@@ -63,6 +63,7 @@ func (r *BillingRepo) DebitInference(ctx context.Context, p billing.DebitParams)
 		OrganizationID:        p.OrganizationID,
 		ServedAt:              pgtype.Timestamptz{Time: p.ServedAt, Valid: true},
 		ChargedUsdMicros:      p.DeltaUsdMicros + p.FeeUsdMicros,
+		UnfundedEntryType:     billing.EntryTypeUnfunded,
 		BalanceFloorUsdMicros: billing.OrganizationBalanceFloorMicros,
 		DeltaUsdMicros:        p.DeltaUsdMicros,
 		NotionalCostMicros:    p.NotionalCostMicros,
@@ -84,11 +85,7 @@ func (r *BillingRepo) DebitInference(ctx context.Context, p billing.DebitParams)
 		return 0, err
 	}
 	if admission.FloorRejected {
-		balance, balanceErr := r.GetBalance(ctx, p.OrganizationID)
-		if balanceErr != nil {
-			return 0, balanceErr
-		}
-		return balance, billing.ErrBalanceFloorExceeded
+		return admission.UpdatedBalance, billing.ErrBalanceFloorExceeded
 	}
 	if !admission.Eligible {
 		return 0, billing.ErrBalanceRowMissing
@@ -99,11 +96,7 @@ func (r *BillingRepo) DebitInference(ctx context.Context, p billing.DebitParams)
 	if !admission.BalanceExists {
 		return 0, billing.ErrDebitReplayed
 	}
-	balance, err := r.GetBalance(ctx, p.OrganizationID)
-	if err != nil {
-		return 0, err
-	}
-	return balance, billing.ErrDebitReplayed
+	return admission.UpdatedBalance, billing.ErrDebitReplayed
 }
 
 func (r *BillingRepo) GetDelegatedTokenSpend(ctx context.Context, issuerKeyID, sessionID, taskID string) (int64, int64, error) {
