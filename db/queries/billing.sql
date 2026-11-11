@@ -54,6 +54,9 @@ SELECT EXISTS (
 -- final SELECT reports balance_exists plus whether this statement admitted a
 -- new debit; a losing retry sees debited=false and reads the committed
 -- balance instead of charging again.
+-- A debit that would take a funded balance below balance_floor_usd_micros is
+-- rejected before the balance moves. The ledger row inserted in this statement
+-- is rolled back by the caller's transaction when floor_rejected is true.
 WITH locked_balance AS (
     SELECT balance_usd_micros
     FROM router.organization_credit_balance
@@ -104,6 +107,10 @@ updated AS (
         updated_at = NOW()
     WHERE organization_id = @organization_id::varchar
       AND EXISTS (SELECT 1 FROM admitted)
+      AND (
+          @charged_usd_micros::bigint >= 0
+          OR balance_usd_micros + @charged_usd_micros::bigint >= @balance_floor_usd_micros::bigint
+      )
     RETURNING balance_usd_micros
 ),
 fee_ledger AS (
@@ -218,11 +225,23 @@ org_month_spend AS (
       AND idempotency_key = sqlc.narg('idempotency_key')::varchar
       AND @entry_type::varchar = 'inference'
       AND EXISTS (SELECT 1 FROM ledger_balance)
+      AND (
+          NOT EXISTS (SELECT 1 FROM admitted)
+          OR EXISTS (SELECT 1 FROM updated)
+          OR NOT EXISTS (SELECT 1 FROM locked_balance)
+      )
 )
 SELECT
     EXISTS (SELECT 1 FROM locked_balance) AS balance_exists,
     EXISTS (SELECT 1 FROM ledger_balance) AS eligible,
     EXISTS (SELECT 1 FROM admitted) AS debited,
+    CASE
+        WHEN EXISTS (SELECT 1 FROM admitted)
+         AND NOT EXISTS (SELECT 1 FROM updated)
+         AND EXISTS (SELECT 1 FROM locked_balance)
+        THEN true
+        ELSE false
+    END AS floor_rejected,
     COALESCE((SELECT balance_usd_micros FROM updated), 0)::bigint AS updated_balance;
 
 -- Returns true if every table the billing path touches exists in the router

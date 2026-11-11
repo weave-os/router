@@ -60,27 +60,35 @@ func (r *BillingRepo) DebitInference(ctx context.Context, p billing.DebitParams)
 		feeEntryType = p.EntryType
 	}
 	admission, err := q.DebitOrgCredits(ctx, sqlc.DebitOrgCreditsParams{
-		OrganizationID:     p.OrganizationID,
-		ServedAt:           pgtype.Timestamptz{Time: p.ServedAt, Valid: true},
-		ChargedUsdMicros:   p.DeltaUsdMicros + p.FeeUsdMicros,
-		DeltaUsdMicros:     p.DeltaUsdMicros,
-		NotionalCostMicros: p.NotionalCostMicros,
-		EntryType:          p.EntryType,
-		FeeUsdMicros:       p.FeeUsdMicros,
-		FeeEntryType:       feeEntryType,
-		RouterRequestID:    stringPtrOrNil(p.RouterRequestID),
-		RouterModel:        stringPtrOrNil(p.RouterModel),
-		IdempotencyKey:     stringPtrOrNil(p.IdempotencyKey),
-		APIKeyID:           uuidOrNil(p.APIKeyID),
-		DelegatedSessionID: stringPtrOrNil(p.DelegatedSessionID),
-		DelegatedTaskID:    stringPtrOrNil(p.DelegatedTaskID),
-		RouterUserID:       uuidOrNil(p.RouterUserID),
+		OrganizationID:        p.OrganizationID,
+		ServedAt:              pgtype.Timestamptz{Time: p.ServedAt, Valid: true},
+		ChargedUsdMicros:      p.DeltaUsdMicros + p.FeeUsdMicros,
+		BalanceFloorUsdMicros: billing.OrganizationBalanceFloorMicros,
+		DeltaUsdMicros:        p.DeltaUsdMicros,
+		NotionalCostMicros:    p.NotionalCostMicros,
+		EntryType:             p.EntryType,
+		FeeUsdMicros:          p.FeeUsdMicros,
+		FeeEntryType:          feeEntryType,
+		RouterRequestID:       stringPtrOrNil(p.RouterRequestID),
+		RouterModel:           stringPtrOrNil(p.RouterModel),
+		IdempotencyKey:        stringPtrOrNil(p.IdempotencyKey),
+		APIKeyID:              uuidOrNil(p.APIKeyID),
+		DelegatedSessionID:    stringPtrOrNil(p.DelegatedSessionID),
+		DelegatedTaskID:       stringPtrOrNil(p.DelegatedTaskID),
+		RouterUserID:          uuidOrNil(p.RouterUserID),
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return 0, billing.ErrBalanceRowMissing
 		}
 		return 0, err
+	}
+	if admission.FloorRejected {
+		balance, balanceErr := r.GetBalance(ctx, p.OrganizationID)
+		if balanceErr != nil {
+			return 0, balanceErr
+		}
+		return balance, billing.ErrBalanceFloorExceeded
 	}
 	if !admission.Eligible {
 		return 0, billing.ErrBalanceRowMissing
