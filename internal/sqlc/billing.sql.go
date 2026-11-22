@@ -126,6 +126,17 @@ admitted AS (
             ELSE $5::varchar || ':unfunded'
         END
     FROM outcome
+    WHERE $5::varchar IS NULL
+       OR NOT EXISTS (
+           SELECT 1
+           FROM router.organization_credit_ledger AS existing
+           WHERE existing.organization_id = $1::varchar
+             AND existing.entry_type IN ($4::varchar, $9::varchar)
+             AND existing.idempotency_key IN (
+                 $5::varchar,
+                 $5::varchar || ':unfunded'
+             )
+       )
     ON CONFLICT (organization_id, idempotency_key, entry_type)
         WHERE idempotency_key IS NOT NULL
         DO NOTHING
@@ -401,6 +412,17 @@ type DebitOrgCreditsRow struct {
 //	            ELSE $5::varchar || ':unfunded'
 //	        END
 //	    FROM outcome
+//	    WHERE $5::varchar IS NULL
+//	       OR NOT EXISTS (
+//	           SELECT 1
+//	           FROM router.organization_credit_ledger AS existing
+//	           WHERE existing.organization_id = $1::varchar
+//	             AND existing.entry_type IN ($4::varchar, $9::varchar)
+//	             AND existing.idempotency_key IN (
+//	                 $5::varchar,
+//	                 $5::varchar || ':unfunded'
+//	             )
+//	       )
 //	    ON CONFLICT (organization_id, idempotency_key, entry_type)
 //	        WHERE idempotency_key IS NOT NULL
 //	        DO NOTHING

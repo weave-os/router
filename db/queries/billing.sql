@@ -121,6 +121,17 @@ admitted AS (
             ELSE sqlc.narg('idempotency_key')::varchar || ':unfunded'
         END
     FROM outcome
+    WHERE sqlc.narg('idempotency_key')::varchar IS NULL
+       OR NOT EXISTS (
+           SELECT 1
+           FROM router.organization_credit_ledger AS existing
+           WHERE existing.organization_id = @organization_id::varchar
+             AND existing.entry_type IN (@entry_type::varchar, @unfunded_entry_type::varchar)
+             AND existing.idempotency_key IN (
+                 sqlc.narg('idempotency_key')::varchar,
+                 sqlc.narg('idempotency_key')::varchar || ':unfunded'
+             )
+       )
     ON CONFLICT (organization_id, idempotency_key, entry_type)
         WHERE idempotency_key IS NOT NULL
         DO NOTHING
