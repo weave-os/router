@@ -9396,7 +9396,12 @@ weave_sync_commands() {
 
   local url_base="${WEAVE_COMMANDS_URL_BASE:-$WEAVE_RELEASE_REPO_URL/$WEAVE_RELEASE_TAG/install/commands}"
   url_base="${url_base%/}"
-  local manifest_base="${url_base%/*}"
+  # MANIFEST sits in the parent of the wrapper directory; a wrapper directory
+  # at the host root keeps the authority and uses the root.
+  local manifest_base="$url_base" url_path="${url_base#*://}"
+  case "$url_path" in
+    */*) manifest_base="${url_base%/*}" ;;
+  esac
   local sentinel="$baseline_dir/.manifest-seeded"
   local name installed raw prev tmp new_body installed_body scope_args
   local manifest="$baseline_dir/.MANIFEST.tmp.$$" seeding="false" unsigned="false"
