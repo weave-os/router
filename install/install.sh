@@ -7200,7 +7200,7 @@ weave_self_refresh() {
     # Detach stdin so curl can't accidentally consume it, and silence all
     # output so nothing leaks into the client's display.
     exec </dev/null
-    local base url outcome=fail unsigned=0 tag=""
+    local base url outcome=fail unsigned=0 tag="" body_tag=""
     if [ -n "${WEAVE_CODEX_STATUS_URL:-}" ]; then
       url="$WEAVE_CODEX_STATUS_URL"
       base="${url%/*}"
@@ -7220,9 +7220,9 @@ weave_self_refresh() {
     fi
     # Verify before anything touches $self: the MANIFEST signature under the
     # embedded key, then this body's SHA-256 against its MANIFEST row. The
-    # signature does not name a release, so a body fetched from a tag must also
-    # carry that tag; an older signed release replayed under a newer tag name
-    # is refused. The shape checks stay as a second line of defence, and are
+    # signature does not name a release, so the body's own WEAVE_RELEASE_TAG
+    # must be newer than this copy's and, when fetched from a tag, equal it; an
+    # older signed release replayed under a newer name or URL is refused. The shape checks stay as a second line of defence, and are
     # the only check for a source trusted unsigned. A body that downloaded but
     # failed a check is "rejected", not "fail": retrying it next turn would
     # fetch the same bytes again.
@@ -7235,7 +7235,9 @@ weave_self_refresh() {
       outcome=rejected
       if weave_verify_manifest "$tmp.MANIFEST" "$tmp.MANIFEST.sig.b64" "$WEAVE_RELEASE_PUBKEY_PEM" \
          && weave_verify_file "$tmp.MANIFEST" "install/codex-status.sh" "$tmp" \
-         && { [ -z "$tag" ] || [ "$(weave_release_advertised_tag "$tmp")" = "$tag" ]; }; then
+         && body_tag="$(weave_release_advertised_tag "$tmp")" \
+         && weave_release_tag_newer "$body_tag" "$WEAVE_RELEASE_TAG" \
+         && { [ -z "$tag" ] || [ "$body_tag" = "$tag" ]; }; then
         outcome=fetched
       fi
     fi
@@ -9188,7 +9190,7 @@ weave_self_refresh() {
     # Detach stdin so curl can't accidentally consume it, and silence all
     # output so nothing leaks into the client's display.
     exec </dev/null
-    local base url outcome=fail unsigned=0 tag=""
+    local base url outcome=fail unsigned=0 tag="" body_tag=""
     if [ -n "${WEAVE_STATUSLINE_URL:-}" ]; then
       url="$WEAVE_STATUSLINE_URL"
       base="${url%/*}"
@@ -9208,9 +9210,9 @@ weave_self_refresh() {
     fi
     # Verify before anything touches $self: the MANIFEST signature under the
     # embedded key, then this body's SHA-256 against its MANIFEST row. The
-    # signature does not name a release, so a body fetched from a tag must also
-    # carry that tag; an older signed release replayed under a newer tag name
-    # is refused. The shape checks stay as a second line of defence, and are
+    # signature does not name a release, so the body's own WEAVE_RELEASE_TAG
+    # must be newer than this copy's and, when fetched from a tag, equal it; an
+    # older signed release replayed under a newer name or URL is refused. The shape checks stay as a second line of defence, and are
     # the only check for a source trusted unsigned. A body that downloaded but
     # failed a check is "rejected", not "fail": retrying it next turn would
     # fetch the same bytes again.
@@ -9223,7 +9225,9 @@ weave_self_refresh() {
       outcome=rejected
       if weave_verify_manifest "$tmp.MANIFEST" "$tmp.MANIFEST.sig.b64" "$WEAVE_RELEASE_PUBKEY_PEM" \
          && weave_verify_file "$tmp.MANIFEST" "install/cc-statusline.sh" "$tmp" \
-         && { [ -z "$tag" ] || [ "$(weave_release_advertised_tag "$tmp")" = "$tag" ]; }; then
+         && body_tag="$(weave_release_advertised_tag "$tmp")" \
+         && weave_release_tag_newer "$body_tag" "$WEAVE_RELEASE_TAG" \
+         && { [ -z "$tag" ] || [ "$body_tag" = "$tag" ]; }; then
         outcome=fetched
       fi
     fi
@@ -9291,13 +9295,14 @@ weave_self_refresh 2>/dev/null || true
 # "what we shipped" reference. The sentinel $baseline_dir/.manifest-seeded
 # marks a cache seeded under the manifest. While it is absent, the first
 # refresh whose MANIFEST verifies re-seeds once: each verified body becomes
-# the baseline, an installed wrapper that differs from it is replaced with it
-# without consulting the old baseline, and the sentinel is written. A wrapper
+# the baseline, an installed wrapper Router owns (in-body marker, a sidecar
+# recording its exact body, or a body equal to the old baseline) that differs
+# from it is replaced with it, and the sentinel is written. A wrapper
 # whose body could not be fetched or verified in that cycle has its untrusted
 # baseline removed, so it can only be refreshed against a verified one later.
-# Users who edited a wrapper before upgrading to a manifest-aware statusline
-# therefore see it reset once on the first post-upgrade refresh; from then on
-# the baseline comparison preserves local edits as before.
+# A marker-carrying wrapper edited before upgrading is therefore reset once on
+# the first post-upgrade refresh; from then on the baseline comparison
+# preserves local edits as before.
 #
 # Never touch a wrapper git tracks either. A project-scope install writes the
 # wrappers into the repo's own .claude/commands/, and unlike cc-statusline.sh
