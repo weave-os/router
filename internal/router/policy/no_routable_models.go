@@ -21,6 +21,10 @@ var ErrContextWindowExceeded = errors.New("policy: request context exceeds every
 var ErrImageLimitExceeded = fmt.Errorf(
 	"policy: request images exceed every eligible model's per-request image limit: %w", ErrNoRoutableModels)
 
+func IsRequestLimitRejection(err error) bool {
+	return errors.Is(err, ErrContextWindowExceeded) || errors.Is(err, ErrImageLimitExceeded)
+}
+
 func emptyCandidateError(diagnostics []Diagnostic) error {
 	if slices.ContainsFunc(diagnostics, func(d Diagnostic) bool { return d.Reason == ExclusionContextWindow }) {
 		return ErrContextWindowExceeded
