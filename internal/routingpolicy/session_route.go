@@ -2,7 +2,6 @@ package routingpolicy
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"strings"
 	"time"
@@ -127,7 +126,7 @@ func (t SessionTurn) score(ctx context.Context, res *TurnRoute) (fresh router.De
 			return router.Decision{}, true, nil
 		}
 		level := slog.LevelError
-		if emptyCandidatePool(err) {
+		if policy.IsRequestLimitRejection(err) {
 			level = slog.LevelWarn
 		}
 		log.Log(ctx, level, "turnloop scorer failed", "err", err, "requested_model", req.RequestedModel)
@@ -191,8 +190,4 @@ func HasTextUserBoundary(messages []router.ConversationMessage) bool {
 		}
 	}
 	return false
-}
-
-func emptyCandidatePool(err error) bool {
-	return errors.Is(err, policy.ErrNoRoutableModels) || errors.Is(err, policy.ErrContextWindowExceeded) || errors.Is(err, policy.ErrNoEligibleArm)
 }

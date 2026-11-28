@@ -13,11 +13,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/routingpolicy"
 )
 
-func TestRouteTurnLogsClientRoutingRejectionsAtWarn(t *testing.T) {
+func TestRouteTurnLogsRequestLimitRejectionsAtWarn(t *testing.T) {
 	tests := []struct {
 		name  string
 		err   error
@@ -25,6 +26,8 @@ func TestRouteTurnLogsClientRoutingRejectionsAtWarn(t *testing.T) {
 	}{
 		{name: "image limit", err: fmt.Errorf("hmm: no eligible candidate: %w", policy.ErrImageLimitExceeded), level: "WARN"},
 		{name: "context window", err: fmt.Errorf("hmm: no eligible candidate: %w", policy.ErrContextWindowExceeded), level: "WARN"},
+		{name: "no provider credentials", err: fmt.Errorf("hmm: no eligible candidate: %w", policy.ErrNoProviderCredentials), level: "ERROR"},
+		{name: "unscorable strategy unavailable", err: fmt.Errorf("hmm: unscorable escalation has no valid floor: %w: %w", policy.ErrNoEligibleArm, router.ErrHMMUnavailable), level: "ERROR"},
 		{name: "unclassified", err: errors.New("sidecar unavailable"), level: "ERROR"},
 	}
 	for _, test := range tests {
