@@ -247,7 +247,7 @@ func (e *RequestEnvelope) buildAnthropicFromOpenAI(opts EmitOptions) []byte {
 	kind, _ := openAIToolChoice(e.body)
 	suppressTools := kind == toolChoiceNone
 	if !suppressTools {
-		writeAnthropicTools(jw, e.body)
+		writeAnthropicTools(jw, e.body, opts.Capabilities.Supports(router.CapStrictTools))
 		writeAnthropicToolChoice(jw, e.body, opts.Capabilities.Supports(router.CapAutoToolChoiceOnly))
 	}
 	jw.EndObj()
@@ -634,7 +634,7 @@ func writeAnthropicStopSequences(jw *jsonWriter, body []byte) {
 	}
 }
 
-func writeAnthropicTools(jw *jsonWriter, body []byte) {
+func writeAnthropicTools(jw *jsonWriter, body []byte, strictToolsOK bool) {
 	tools := gjson.GetBytes(body, "tools")
 	if !tools.Exists() || !tools.IsArray() || tools.Get("#").Int() == 0 {
 		return
@@ -653,18 +653,115 @@ func writeAnthropicTools(jw *jsonWriter, body []byte) {
 			jw.Key("description")
 			jw.Raw(desc.Raw)
 		}
-		if strict := fn.Get("strict"); isJSONBool(strict) && strict.Bool() {
+		var inputSchema any
+		if params := fn.Get("parameters"); params.Exists() {
+			inputSchema = sanitizeAnthropicInputSchema(params.Value())
+			if raw, err := json.Marshal(inputSchema); err == nil {
+				jw.Key("input_schema")
+				jw.Raw(string(raw))
+			} else {
+				jw.Key("input_schema")
+				jw.Raw(params.Raw)
+				inputSchema = nil
+			}
+		}
+		if strict := fn.Get("strict"); isJSONBool(strict) && strict.Bool() &&
+			strictToolsOK && anthropicStrictSchemaCompatible(inputSchema) {
 			jw.Key("strict")
 			jw.Bool(true)
-		}
-		if params := fn.Get("parameters"); params.Exists() {
-			jw.Key("input_schema")
-			jw.Raw(anthropicToolSchemaRaw(params))
 		}
 		jw.EndObj()
 		return true
 	})
 	jw.EndArr()
+}
+
+// anthropicStrictForbiddenKeys are JSON Schema keywords Anthropic rejects under
+// strict tool use / structured outputs. Presence means we omit strict rather
+// than rewriting the schema.
+var anthropicStrictForbiddenKeys = map[string]struct{}{
+	"minimum":           {},
+	"maximum":           {},
+	"multipleOf":        {},
+	"exclusiveMinimum":  {},
+	"exclusiveMaximum":  {},
+	"minLength":         {},
+	"maxLength":         {},
+	"maxItems":          {},
+	"uniqueItems":       {},
+	"oneOf":             {},
+	"not":               {},
+}
+
+func anthropicStrictSchemaCompatible(v any) bool {
+	if v == nil {
+		return true
+	}
+	switch node := v.(type) {
+	case map[string]any:
+		// Anthropic strict objects require an explicit additionalProperties:false;
+		// absence is treated as incompatible (do not rewrite the schema).
+		if anthropicSchemaDescribesObject(node) {
+			ap, ok := node["additionalProperties"]
+			if !ok || ap != false {
+				return false
+			}
+		}
+		for k, child := range node {
+			if _, forbidden := anthropicStrictForbiddenKeys[k]; forbidden {
+				return false
+			}
+			if k == "minItems" {
+				switch n := child.(type) {
+				case float64:
+					if n != 0 && n != 1 {
+						return false
+					}
+				case int:
+					if n != 0 && n != 1 {
+						return false
+					}
+				case json.Number:
+					f, err := n.Float64()
+					if err != nil || (f != 0 && f != 1) {
+						return false
+					}
+				default:
+					return false
+				}
+			}
+			if !anthropicStrictSchemaCompatible(child) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		for _, child := range node {
+			if !anthropicStrictSchemaCompatible(child) {
+				return false
+			}
+		}
+		return true
+	default:
+		return true
+	}
+}
+
+// anthropicSchemaDescribesObject reports whether a schema node is an object
+// type (string "object" or a type union containing "object"). The properties
+// bag itself is a map but not an object schema, so it is not flagged here.
+func anthropicSchemaDescribesObject(node map[string]any) bool {
+	switch t := node["type"].(type) {
+	case string:
+		return t == "object"
+	case []any:
+		for _, v := range t {
+			if s, ok := v.(string); ok && s == "object" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func hasAnthropicFunctionTools(body []byte) bool {
