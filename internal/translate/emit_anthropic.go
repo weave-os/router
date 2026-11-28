@@ -653,6 +653,10 @@ func writeAnthropicTools(jw *jsonWriter, body []byte) {
 			jw.Key("description")
 			jw.Raw(desc.Raw)
 		}
+		if strict := fn.Get("strict"); isJSONBool(strict) && strict.Bool() {
+			jw.Key("strict")
+			jw.Bool(true)
+		}
 		if params := fn.Get("parameters"); params.Exists() {
 			jw.Key("input_schema")
 			jw.Raw(anthropicToolSchemaRaw(params))

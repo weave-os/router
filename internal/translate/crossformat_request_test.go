@@ -1480,6 +1480,74 @@ func TestCrossFormat_OpenAIToAnthropic_ToolParametersBecomesInputSchema(t *testi
 	assert.NotContains(t, tool, "function")
 }
 
+// TestCrossFormat_OpenAIToAnthropic_PreservesFunctionStrict covers #1385 case 2:
+// OpenAI Chat function.strict must become a top-level Anthropic tool strict flag.
+func TestCrossFormat_OpenAIToAnthropic_PreservesFunctionStrict(t *testing.T) {
+	cases := []struct {
+		name       string
+		strictJSON string
+		wantStrict any
+	}{
+		{"true", `"strict": true,`, true},
+		{"false", `"strict": false,`, nil},
+		{"absent", ``, nil},
+		{"null", `"strict": null,`, nil},
+		{"non-boolean", `"strict": "true",`, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(`{
+				"model": "gpt-4",
+				"messages": [{"role": "user", "content": "hi"}],
+				"tools": [{
+					"type": "function",
+					"function": {
+						"name": "get_weather",
+						"description": "Get weather",
+						` + tc.strictJSON + `
+						"parameters": {
+							"type": "object",
+							"properties": {
+								"location": {"type": "string"},
+								"unit": {"type": ["string", "null"], "enum": ["celsius", "fahrenheit", null]}
+							},
+							"required": ["location", "unit"],
+							"additionalProperties": false
+						}
+					}
+				}],
+				"max_tokens": 512
+			}`)
+			env, err := translate.ParseOpenAI(body)
+			require.NoError(t, err)
+			prep, err := env.PrepareAnthropic(http.Header{}, translate.EmitOptions{
+				TargetModel: "claude-sonnet-4-20250514",
+			})
+			require.NoError(t, err)
+
+			doc := unmarshalBody(t, prep.Body)
+			tools := getArray(t, doc, "tools")
+			require.Len(t, tools, 1)
+			tool := mustAs[map[string]any](t, tools[0])
+			assert.Equal(t, "get_weather", tool["name"])
+			assert.Equal(t, "Get weather", tool["description"])
+			assert.NotContains(t, tool, "parameters")
+			assert.NotContains(t, tool, "function")
+
+			inputSchema := getMap(t, tool, "input_schema")
+			assert.Equal(t, "object", inputSchema["type"])
+			assert.Equal(t, false, inputSchema["additionalProperties"])
+			assert.ElementsMatch(t, []any{"location", "unit"}, inputSchema["required"])
+
+			if tc.wantStrict == nil {
+				assert.NotContains(t, tool, "strict")
+				return
+			}
+			assert.Equal(t, tc.wantStrict, tool["strict"])
+		})
+	}
+}
+
 func TestCrossFormat_AnthropicToOpenAI_InputSchemaBecomesParameters(t *testing.T) {
 	body := []byte(`{
 		"model": "claude-sonnet-4-20250514",
