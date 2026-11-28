@@ -25,7 +25,11 @@ func routeTurn(ctx context.Context, s *Service, clock auth.Clock, log *slog.Logg
 	spans.FinishRoutingSpan(routeSpan, routeRes.Decision, err)
 	routeMs := clock.Now().Sub(turn.Started).Milliseconds()
 	if err != nil {
-		log.Error(turn.FailureMessage, "err", err, "route_ms", routeMs, "requested_model", turn.Request.RequestedModel, "total_input_tokens", turn.Request.EstimatedInputTokens)
+		level := slog.LevelError
+		if cls, ok := ClassifyDispatchError(err); ok && cls.Kind.IsClientError() {
+			level = slog.LevelWarn
+		}
+		log.Log(ctx, level, turn.FailureMessage, "err", err, "route_ms", routeMs, "requested_model", turn.Request.RequestedModel, "total_input_tokens", turn.Request.EstimatedInputTokens)
 		s.recordPolicyPinRouteFailure(ctx, turn.Failure, routeRes.TurnType, turn.IsUserPrompt, err)
 	}
 	return routeRes, routeMs, err

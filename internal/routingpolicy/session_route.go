@@ -2,6 +2,8 @@ package routingpolicy
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -11,6 +13,7 @@ import (
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/continuity"
 	"weave-os/router/internal/router/escalation/floor"
+	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/router/turntype"
 )
@@ -123,7 +126,11 @@ func (t SessionTurn) score(ctx context.Context, res *TurnRoute) (fresh router.De
 		if t.Serving.TryServeScorerFallback(ctx, res, err, req) {
 			return router.Decision{}, true, nil
 		}
-		log.Error("turnloop scorer failed", "err", err, "requested_model", req.RequestedModel)
+		level := slog.LevelError
+		if emptyCandidatePool(err) {
+			level = slog.LevelWarn
+		}
+		log.Log(ctx, level, "turnloop scorer failed", "err", err, "requested_model", req.RequestedModel)
 		return router.Decision{}, false, err
 	}
 	return dec, false, nil
@@ -184,4 +191,8 @@ func HasTextUserBoundary(messages []router.ConversationMessage) bool {
 		}
 	}
 	return false
+}
+
+func emptyCandidatePool(err error) bool {
+	return errors.Is(err, policy.ErrNoRoutableModels) || errors.Is(err, policy.ErrContextWindowExceeded) || errors.Is(err, policy.ErrNoEligibleArm)
 }
