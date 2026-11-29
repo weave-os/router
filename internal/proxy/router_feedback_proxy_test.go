@@ -489,6 +489,7 @@ func TestService_RouterFeedbackCommand_OmitsTrainingTranscriptWithoutPermission(
 	payload := policyFeedback.Payloads()[0]
 	assert.Equal(t, false, payload["training_allowed"])
 	assert.NotContains(t, payload, "training_conversation_delta")
+	assert.NotContains(t, payload, "training_conversation_delta_truncated")
 }
 
 func TestService_RouterFeedbackCommand_CorrelatesCompactedHMMEmbeddingRoute(t *testing.T) {
@@ -555,6 +556,7 @@ func TestService_RouterFeedbackCommand_CorrelatesCompactedHMMEmbeddingRoute(t *t
 	assert.Equal(t, requests[0].FeedbackRole, payloads[0]["feedback_role"])
 	assert.Equal(t, "org-test", payloads[0]["organization_id"])
 	assert.Equal(t, true, payloads[0]["training_allowed"])
+	assert.Equal(t, false, payloads[0]["training_conversation_delta_truncated"])
 	delta, ok := payloads[0]["training_conversation_delta"].([]router.ConversationMessage)
 	require.True(t, ok)
 	require.Len(t, delta, 2)
@@ -562,6 +564,80 @@ func TestService_RouterFeedbackCommand_CorrelatesCompactedHMMEmbeddingRoute(t *t
 	assert.Equal(t, "latest request", delta[0].Text)
 	assert.Equal(t, "assistant", delta[1].Role)
 	assert.Equal(t, "done", delta[1].Text)
+}
+
+func TestService_RouterFeedbackCommand_BoundsOversizedTrainingToolResult(t *testing.T) {
+	const maxTrainingDeltaBytes = 256 * 1024
+	const toolResultBytes = 500_000
+	body := []byte(`{
+		"model":"claude-sonnet-4-6",
+		"max_tokens":1024,
+		"messages":[
+			{"role":"assistant","content":"working"},
+			{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_large","content":"` + strings.Repeat("x", toolResultBytes) + `"}]},
+			{"role":"assistant","content":"Done reading."},
+			{"role":"user","content":"/rf+"}
+		]
+	}`)
+	policyFeedback := &fakePolicyFeedbackRouter{}
+	fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-4-6", Reason: "cluster"}}
+	svc := newPinSvc(fr, newFakePinStore()).WithHMMRouter(policyFeedback)
+	ctx := router.WithStrategy(authedCtx(uuid.NewString()), router.StrategyHMM)
+	ctx = context.WithValue(ctx, requestcontext.PolicyTrainingAllowedContextKey{}, true)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
+	require.NoError(t, svc.ProxyMessages(ctx, body, httptest.NewRecorder(), req))
+	require.Eventually(t, func() bool { return len(policyFeedback.Payloads()) == 1 }, time.Second, 10*time.Millisecond)
+
+	payloads := policyFeedback.Payloads()
+	require.Len(t, payloads, 1)
+	assert.Equal(t, true, payloads[0]["training_allowed"])
+	assert.Equal(t, true, payloads[0]["training_conversation_delta_truncated"])
+	delta, ok := payloads[0]["training_conversation_delta"].([]router.ConversationMessage)
+	require.True(t, ok)
+	require.Len(t, delta, 2)
+	assert.Equal(t, "Done reading.", delta[1].Text)
+	require.Len(t, delta[0].ToolResults, 1)
+	result := delta[0].ToolResults[0]
+	assert.Equal(t, toolResultBytes, result.CharCount)
+	assert.Equal(t, toolResultBytes, result.ByteCount)
+	assert.Len(t, result.Text, maxTrainingDeltaBytes-len("Done reading."))
+	assert.LessOrEqual(t, len(result.Text)+len(delta[1].Text), maxTrainingDeltaBytes)
+}
+
+func TestService_RouterFeedbackCommand_BoundsOversizedTrainingToolInput(t *testing.T) {
+	const maxTrainingDeltaBytes = 256 * 1024
+	const toolInputBytes = 300_000
+	body := []byte(`{
+		"model":"claude-sonnet-4-6",
+		"max_tokens":1024,
+		"messages":[
+			{"role":"user","content":"start the task"},
+			{"role":"assistant","content":"starting"},
+			{"role":"user","content":"continue"},
+			{"role":"assistant","content":[{"type":"tool_use","id":"toolu_large","name":"exec","input":{"payload":"` + strings.Repeat("x", toolInputBytes) + `"}}]},
+			{"role":"user","content":"/rf+"}
+		]
+	}`)
+	policyFeedback := &fakePolicyFeedbackRouter{}
+	fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-4-6", Reason: "cluster"}}
+	svc := newPinSvc(fr, newFakePinStore()).WithHMMRouter(policyFeedback)
+	ctx := router.WithStrategy(authedCtx(uuid.NewString()), router.StrategyHMM)
+	ctx = context.WithValue(ctx, requestcontext.PolicyTrainingAllowedContextKey{}, true)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
+	require.NoError(t, svc.ProxyMessages(ctx, body, httptest.NewRecorder(), req))
+	require.Eventually(t, func() bool { return len(policyFeedback.Payloads()) == 1 }, time.Second, 10*time.Millisecond)
+
+	payloads := policyFeedback.Payloads()
+	require.Len(t, payloads, 1)
+	assert.Equal(t, true, payloads[0]["training_conversation_delta_truncated"])
+	delta, ok := payloads[0]["training_conversation_delta"].([]router.ConversationMessage)
+	require.True(t, ok)
+	require.Len(t, delta, 2)
+	assert.Equal(t, "continue", delta[0].Text)
+	require.Len(t, delta[1].ToolCalls, 1)
+	inputJSON := delta[1].ToolCalls[0].InputJSON
+	assert.NotEmpty(t, inputJSON)
+	assert.LessOrEqual(t, len(inputJSON)+len(delta[0].Text), maxTrainingDeltaBytes)
 }
 
 func TestService_RouterFeedbackCommand_DoesNotForwardPolicyFeedbackOutsideHMM(t *testing.T) {
