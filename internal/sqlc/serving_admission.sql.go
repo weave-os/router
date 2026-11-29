@@ -70,10 +70,11 @@ func (q *Queries) GetServingConversationLock(ctx context.Context, admissionLockK
 }
 
 const getServingCredentialForAdmission = `-- name: GetServingCredentialForAdmission :one
-SELECT id, spend_budget_id, credential_subject_id, scope
-FROM router.model_router_api_keys
-WHERE id = $1::uuid AND installation_id = $2::uuid AND deleted_at IS NULL
-FOR SHARE
+SELECT k.id, k.spend_budget_id, budget.spend_cap_usd_micros, k.credential_subject_id, k.scope
+FROM router.model_router_api_keys AS k
+JOIN router.model_router_api_keys AS budget ON budget.id = k.spend_budget_id
+WHERE k.id = $1::uuid AND k.installation_id = $2::uuid AND k.deleted_at IS NULL
+FOR SHARE OF k, budget
 `
 
 type GetServingCredentialForAdmissionParams struct {
@@ -84,6 +85,7 @@ type GetServingCredentialForAdmissionParams struct {
 type GetServingCredentialForAdmissionRow struct {
 	ID                  uuid.UUID
 	SpendBudgetID       uuid.UUID
+	SpendCapUsdMicros   *int64
 	CredentialSubjectID pgtype.UUID
 	Scope               string
 }
@@ -97,7 +99,7 @@ type GetServingCredentialForAdmissionRow struct {
 func (q *Queries) GetServingCredentialForAdmission(ctx context.Context, arg GetServingCredentialForAdmissionParams) (GetServingCredentialForAdmissionRow, error) {
 	row := q.db.QueryRow(ctx, getServingCredentialForAdmission, arg.APIKeyID, arg.InstallationID)
 	var i GetServingCredentialForAdmissionRow
-	err := row.Scan(&i.ID, &i.SpendBudgetID, &i.CredentialSubjectID, &i.Scope)
+	err := row.Scan(&i.ID, &i.SpendBudgetID, &i.SpendCapUsdMicros, &i.CredentialSubjectID, &i.Scope)
 	return i, err
 }
 
