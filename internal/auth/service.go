@@ -294,6 +294,9 @@ func (s *Service) IssueAPIKey(ctx context.Context, installationID string, name *
 // IssueAPIKeyWithCap creates a new routing key with an optional lifetime spend cap.
 // A nil cap leaves the key uncapped.
 func (s *Service) IssueAPIKeyWithCap(ctx context.Context, installationID string, name *string, createdBy *string, spendCapUsdMicros *int64) (*APIKey, string, error) {
+	if spendCapUsdMicros != nil && *spendCapUsdMicros < 0 {
+		return nil, "", fmt.Errorf("spend cap must be non-negative")
+	}
 	return s.issueScopedAPIKey(ctx, installationID, ScopeRouting, name, createdBy, "", spendCapUsdMicros)
 }
 
