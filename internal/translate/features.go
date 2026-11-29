@@ -425,7 +425,7 @@ func userPromptTextWithClientWrappers(content gjson.Result, normalizeKnownWrappe
 	}
 	if content.Type == gjson.String {
 		if normalizeKnownWrappers {
-			return WithoutLeadingClientInjectedText(content.String())
+			return stripLeadingClientInjectedTextForRouting(content.String())
 		}
 		return content.String()
 	}
@@ -445,7 +445,7 @@ func userPromptTextWithClientWrappers(content gjson.Result, normalizeKnownWrappe
 			if !normalizeKnownWrappers {
 				return true
 			}
-			text = WithoutLeadingClientInjectedText(text)
+			text = stripLeadingClientInjectedTextForRouting(text)
 			if text == "" {
 				return true
 			}
@@ -457,6 +457,19 @@ func userPromptTextWithClientWrappers(content gjson.Result, normalizeKnownWrappe
 		return true
 	})
 	return b.String()
+}
+
+func stripLeadingClientInjectedTextForRouting(text string) string {
+	if !isClaudeCodeInjectedBlock(text) {
+		return text
+	}
+	remainder := WithoutLeadingClientInjectedText(text)
+	// An unrecognized or incomplete wrapper is still marked as injected.
+	// Do not let its raw contents enter the routing-only prompt view.
+	if isClaudeCodeInjectedBlock(remainder) {
+		return ""
+	}
+	return remainder
 }
 
 var claudeCodeInjectedBlockPrefixes = []string{
@@ -483,20 +496,31 @@ func isClaudeCodeInjectedBlock(text string) bool {
 
 func leadingClaudeCodeInjectedBlockEnd(trimmed string) int {
 	if strings.HasPrefix(trimmed, "</summary>\n<result>") {
+		// The result body is arbitrary background-task output, not trusted
+		// markup. A literal closing tag inside it must not be mistaken for
+		// the wrapper boundary. Only accept the known result + usage envelope
+		// when each structural marker occurs exactly once.
+		if strings.Count(trimmed, "</summary>") != 1 ||
+			strings.Count(trimmed, "<result>") != 1 ||
+			strings.Count(trimmed, "</result>") != 1 ||
+			strings.Count(trimmed, "<usage>") != 1 ||
+			strings.Count(trimmed, "</usage>") != 1 {
+			return 0
+		}
 		resultEnd := strings.Index(trimmed, "</result>")
 		if resultEnd < 0 {
 			return 0
 		}
 		blockEnd := resultEnd + len("</result>")
 		remainder := strings.TrimLeft(trimmed[blockEnd:], " \t\r\n")
-		if strings.HasPrefix(remainder, "<usage>") {
-			usageEnd := strings.Index(remainder, "</usage>")
-			if usageEnd < 0 {
-				return 0
-			}
-			blockEnd = len(trimmed) - len(remainder) + usageEnd + len("</usage>")
+		if !strings.HasPrefix(remainder, "<usage>") {
+			return 0
 		}
-		return blockEnd
+		usageEnd := strings.Index(remainder, "</usage>")
+		if usageEnd < 0 {
+			return 0
+		}
+		return len(trimmed) - len(remainder) + usageEnd + len("</usage>")
 	}
 	if !isClaudeCodeInjectedBlock(trimmed) {
 		return 0
