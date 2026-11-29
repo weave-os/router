@@ -224,3 +224,65 @@ func TestAPIKeyRepositoryCreatesAndRotatesStableSpendBudget(t *testing.T) {
 		require.Zero(t, spent)
 	}
 }
+
+
+func TestPersonalCredentialRotationPreservesSpendBudget(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	installationID := uuid.New()
+	externalID := uuid.NewString()
+	_, err := pool.Exec(ctx,
+		"INSERT INTO router.model_router_installations (id, external_id, name) VALUES ($1, $2, $3)",
+		installationID, externalID, "personal-spend-budget-lineage",
+	)
+	require.NoError(t, err)
+
+	repo := postgres.NewCredentialSubjectRepo(pool)
+	original, err := repo.CreatePending(ctx, externalID, auth.CreateAPIKeyParams{
+		InstallationID: installationID.String(),
+		ExternalID:     uuid.NewString(),
+		KeyPrefix:      "rk_",
+		KeyHash:        uuid.NewString(),
+		KeySuffix:      "0000",
+		Scope:          auth.ScopeRouting,
+	})
+	require.NoError(t, err)
+	subjectID := uuid.MustParse(original.CredentialSubjectID)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, "DELETE FROM router.model_router_api_keys WHERE installation_id = $1", installationID)
+		_, _ = pool.Exec(ctx, "DELETE FROM router.credential_subject_installations WHERE installation_id = $1", installationID)
+		_, _ = pool.Exec(ctx, "DELETE FROM router.credential_subjects WHERE id = $1", subjectID)
+		_, _ = pool.Exec(ctx, "DELETE FROM router.model_router_installations WHERE id = $1", installationID)
+	})
+
+	const (
+		spendCapMicros = int64(5_000_000)
+		spentMicros    = int64(2_250_000)
+	)
+	_, err = pool.Exec(ctx, "UPDATE router.credential_subject_installations SET access_enabled = TRUE WHERE subject_id = $1 AND installation_id = $2", subjectID, installationID)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, "UPDATE router.credential_subjects SET projection_complete = TRUE WHERE id = $1", subjectID)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, "UPDATE router.model_router_api_keys SET spend_cap_usd_micros = $2, spent_usd_micros = $3 WHERE id = $1", uuid.MustParse(original.ID), spendCapMicros, spentMicros)
+	require.NoError(t, err)
+
+	replacement, err := repo.Rotate(ctx, externalID, subjectID.String(), original.ID, auth.CreateAPIKeyParams{
+		InstallationID: installationID.String(),
+		ExternalID:     uuid.NewString(),
+		KeyPrefix:      "rk_",
+		KeyHash:        uuid.NewString(),
+		KeySuffix:      "1111",
+		Scope:          auth.ScopeRouting,
+	})
+	require.NoError(t, err)
+	require.Equal(t, original.SpendBudgetID, replacement.SpendBudgetID)
+	require.NotNil(t, replacement.SpendCapUsdMicros)
+	require.Equal(t, spendCapMicros, *replacement.SpendCapUsdMicros)
+
+	spent, cap, found, err := postgres.NewBillingRepo(pool).GetAPIKeySpend(ctx, replacement.ID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.NotNil(t, cap)
+	require.Equal(t, spendCapMicros, *cap)
+	require.Equal(t, spentMicros, spent, "personal rotation must retain the original lifetime spend")
+}
