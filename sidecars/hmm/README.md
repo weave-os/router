@@ -48,7 +48,11 @@ The host-side staging script uses the gcloud CLI's
 read-only service account. It downloads only the selected stable lane head,
 the referenced release, and the referenced policy, then verifies the
 content-addressed SHA-256 references before writing them to the ignored
-`.local/hmm-policy` directory. The Router container mounts that directory
+`.local/hmm-policy` directory. The helper prints the SHA-256 digest of the exact
+head bytes fetched from GCS; `make up-hmm` passes that value as
+`ROUTER_POLICY_RELEASE_HEAD_SHA256`. The Router compares the pin with the
+staged `head.json` before decoding it, so replacing the head after staging
+causes startup to fail rather than silently selecting another release. The Router container mounts that directory
 read-only at `/policy/releases`; no ADC file, user refresh token, service
 account key, or GCS access is mounted into the server container.
 
