@@ -3,6 +3,9 @@ BEGIN;
 -- A spend budget is anchored to the first credential row in a rotation lineage.
 -- Historical rows remain present after soft deletion so post-response debits
 -- from already-admitted requests can still resolve their shared budget owner.
+-- Legacy credentials are backfilled as individual owners: the pre-lineage
+-- schema did not retain parent/rotation links, so prior generations cannot be
+-- safely grouped without guessing. Rotations after this migration share an owner.
 ALTER TABLE router.model_router_api_keys
     ADD COLUMN spend_budget_id UUID;
 
