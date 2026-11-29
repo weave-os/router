@@ -21,8 +21,7 @@ func NewCloudCodeUpstream(baseURL string) (*CloudCodeUpstream, error) {
 	}
 	return &CloudCodeUpstream{proxy: &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
-			upstreamPath := r.In.URL.Path
-			r.Out.URL = &url.URL{Scheme: target.Scheme, Host: target.Host, Path: target.Path + upstreamPath, RawQuery: r.In.URL.RawQuery}
+			r.Out.URL = &url.URL{Scheme: target.Scheme, Host: target.Host, Path: target.Path + r.In.URL.Path, RawQuery: r.In.URL.RawQuery}
 			r.Out.Host = target.Host
 			r.Out.Header = http.Header{}
 			for _, name := range cloudCodeForwardedHeaders {

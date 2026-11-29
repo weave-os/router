@@ -64,3 +64,13 @@ func TestStreamGenerateRejectsEnvelopeWithoutRequest(t *testing.T) {
 	assert.False(t, called)
 	assert.Equal(t, http.StatusBadRequest, recorder.Code)
 }
+
+func TestStreamGenerateDropsBufferedFragmentWhenTheTurnFails(t *testing.T) {
+	recorder := serveStreamGenerate(t, `{"model":"m","request":{}}`, func(c *gin.Context) {
+		_, _ = c.Writer.WriteString(`data: {"candidates"`)
+		c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"code": 503, "status": "UNAVAILABLE", "message": "down"}})
+	})
+
+	assert.Equal(t, http.StatusServiceUnavailable, recorder.Code)
+	assert.JSONEq(t, `{"error":{"code":503,"status":"UNAVAILABLE","message":"down"}}`, recorder.Body.String())
+}

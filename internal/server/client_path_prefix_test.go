@@ -50,13 +50,13 @@ func TestClientPathPrefixesIdentifyAntigravity(t *testing.T) {
 // logs or the upstream.
 func TestClientPathPrefixesMoveAntigravityPathKeyToHeader(t *testing.T) {
 	for _, test := range []struct {
-		name, path                   string
-		wantPath, wantRawQuery, want string
+		name, path                      string
+		wantPath, wantRawQuery, wantKey string
 	}{
-		{name: "path key", path: "/antigravity/k/rk_path_key/v1internal:streamGenerateContent?alt=sse", wantPath: "/v1internal/rpc/streamGenerateContent", wantRawQuery: "alt=sse", want: "rk_path_key"},
-		{name: "cloud code resource path", path: "/antigravity/k/rk_path_key/v1internal/cascadeNuxes?page_size=1000", wantPath: "/v1internal/cascadeNuxes", wantRawQuery: "page_size=1000", want: "rk_path_key"},
+		{name: "path key", path: "/antigravity/k/rk_path_key/v1internal:streamGenerateContent?alt=sse", wantPath: "/v1internal/rpc/streamGenerateContent", wantRawQuery: "alt=sse", wantKey: "rk_path_key"},
+		{name: "cloud code resource path", path: "/antigravity/k/rk_path_key/v1internal/cascadeNuxes?page_size=1000", wantPath: "/v1internal/cascadeNuxes", wantRawQuery: "page_size=1000", wantKey: "rk_path_key"},
 		{name: "empty key segment untouched", path: "/antigravity/k//v1internal:loadCodeAssist", wantPath: "/k//v1internal:loadCodeAssist"},
-		{name: "key without a following path untouched", path: "/antigravity/k/rk_path_key", wantPath: "/k/rk_path_key"},
+		{name: "key without a following path", path: "/antigravity/k/rk_path_key", wantPath: "/", wantKey: "rk_path_key"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var gotPath, gotRawQuery, gotRequestURI, gotKey, gotClientApp string
@@ -72,9 +72,9 @@ func TestClientPathPrefixesMoveAntigravityPathKeyToHeader(t *testing.T) {
 			assert.Equal(t, test.wantPath, gotPath)
 			assert.Equal(t, test.wantRawQuery, gotRawQuery)
 			assert.Equal(t, requestcontext.ClientAppAntigravity, gotClientApp)
-			if test.want != "" {
-				assert.NotContains(t, gotRequestURI, test.want, "the raw request target is dumped by panic recovery")
-				assert.Equal(t, test.want, gotKey)
+			if test.wantKey != "" {
+				assert.NotContains(t, gotRequestURI, test.wantKey, "the raw request target is dumped by panic recovery")
+				assert.Equal(t, test.wantKey, gotKey)
 			} else {
 				assert.Equal(t, "rk_header_key", gotKey)
 			}

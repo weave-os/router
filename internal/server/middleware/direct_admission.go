@@ -97,6 +97,8 @@ func directRoutingModel(r *http.Request, body []byte) (router.RoutingModel, bool
 	return "", false
 }
 
+const cloudCodeStreamGeneratePath = "/v1internal/rpc/streamGenerateContent"
+
 func directConversationID(r *http.Request, body []byte) string {
 	surface := requestcontext.ConversationChat
 	switch r.URL.Path {
@@ -104,6 +106,8 @@ func directConversationID(r *http.Request, body []byte) string {
 		surface = requestcontext.ConversationAnthropic
 	case "/v1/responses":
 		surface = requestcontext.ConversationResponses
+	case cloudCodeStreamGeneratePath:
+		surface, body = requestcontext.ConversationGemini, []byte(gjson.GetBytes(body, "request").Raw)
 	default:
 		if strings.HasPrefix(r.URL.Path, "/v1beta/models/") {
 			surface = requestcontext.ConversationGemini

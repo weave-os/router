@@ -31,8 +31,8 @@ func moveAntigravityPathKeyToHeader(r *http.Request) {
 	if !ok {
 		return
 	}
-	key, path, ok := strings.Cut(rest, "/")
-	if !ok || key == "" {
+	key, path, _ := strings.Cut(rest, "/")
+	if key == "" {
 		return
 	}
 	r.URL.Path = "/" + path

@@ -17,6 +17,7 @@ type responseEnvelopeWriter struct {
 
 func (w *responseEnvelopeWriter) Write(data []byte) (int, error) {
 	if w.Status() >= http.StatusMultipleChoices {
+		w.pending = nil
 		return w.ResponseWriter.Write(data)
 	}
 	w.pending = append(w.pending, data...)
