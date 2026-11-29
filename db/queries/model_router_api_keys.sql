@@ -3,27 +3,13 @@
 -- 'session_issuer' stores the public_jwk that verifies rs_ session tokens.
 -- name: CreateModelRouterAPIKey :one
 INSERT INTO router.model_router_api_keys (
-    installation_id,
-    external_id,
-    name,
-    key_prefix,
-    key_hash,
-    key_suffix,
-    created_by,
-    scope,
-    harness,
-    public_jwk
+    id, spend_budget_id, installation_id, external_id, name,
+    key_prefix, key_hash, key_suffix, created_by, scope, harness, public_jwk
 )
 VALUES (
-    @installation_id::uuid,
-    @external_id::varchar,
-    @name,
-    @key_prefix::varchar,
-    @key_hash::varchar,
-    @key_suffix::varchar,
-    @created_by,
-    @scope::varchar,
-    @harness,
+    @id::uuid, @spend_budget_id::uuid, @installation_id::uuid,
+    @external_id::varchar, @name, @key_prefix::varchar, @key_hash::varchar,
+    @key_suffix::varchar, @created_by, @scope::varchar, @harness,
     sqlc.narg(public_jwk)::jsonb
 )
 RETURNING *;
@@ -65,16 +51,15 @@ WHERE id = @id::uuid
   AND deleted_at IS NULL
   AND last_used_at < NOW() - INTERVAL '1 minute';
 
--- Fresh per-request read of a key's lifetime spend cap and spend-to-date for
--- the spend-cap gate. Read straight from Postgres (not the auth cache) so a
--- hot cached key cannot overrun its cap within the cache TTL window — mirrors
--- the per-request balance read in WithBalanceCheck. Returns sql.ErrNoRows when
--- the key is missing/soft-deleted.
+-- Resolve the credential to its stable budget owner. The owner row is
+-- intentionally allowed to be soft-deleted: it remains the durable spend
+-- anchor after rotation, including for requests admitted with an older key.
 -- name: GetModelRouterAPIKeySpend :one
-SELECT spend_cap_usd_micros, spent_usd_micros
-FROM router.model_router_api_keys
-WHERE id = @id::uuid
-  AND deleted_at IS NULL;
+SELECT budget.spend_cap_usd_micros, budget.spent_usd_micros
+FROM router.model_router_api_keys AS request_key
+JOIN router.model_router_api_keys AS budget
+  ON budget.id = request_key.spend_budget_id
+WHERE request_key.id = @id::uuid;
 
 -- Soft-deletes a router API key. Cross-tenant safe via installation_id
 -- predicate. :execrows lets callers tell a 0-row no-op from a real transition.
