@@ -27,10 +27,32 @@ registry you do not control as authoritative routing policy.
 
 The router uses Google Application Default Credentials through the Google
 Cloud Storage client. The root Compose file does not mount host ADC credentials
-into the `server` container. An `.env.local` entry alone is not enough:
-provide ADC to the container through a separate, read-only Compose override
-(or run the router natively with ADC). Do not commit credential files or
-service-account keys to the repository.
+into the `server` container. An `.env.local` entry alone is not enough. The
+Makefile accepts `HMM_COMPOSE_EXTRA_FILE` so you can supply a local, read-only
+credential mount without committing credentials to the repository.
+
+For example, create the ignored/local file `.local/hmm-adc-compose.yml`:
+
+```yaml
+services:
+  server:
+    environment:
+      GOOGLE_APPLICATION_CREDENTIALS: /run/gcp/adc.json
+    volumes:
+      - ${HMM_GOOGLE_ADC_HOST_PATH:?set HMM_GOOGLE_ADC_HOST_PATH}:/run/gcp/adc.json:ro
+```
+
+Then provide a host ADC file path and start the sidecar with the override:
+
+```bash
+export HMM_GOOGLE_ADC_HOST_PATH="$HOME/.config/gcloud/application_default_credentials.json"
+make up-hmm HMM_COMPOSE_EXTRA_FILE=.local/hmm-adc-compose.yml
+```
+
+Use an ADC identity with read-only access to the policy objects needed by the
+router. Keep the policy-publishing identity separate; only trusted release
+operators should be able to update the mutable lane head. Do not commit ADC
+files, service-account keys, or the local Compose override.
 
 For a locally controlled registry, the configuration shape is:
 
