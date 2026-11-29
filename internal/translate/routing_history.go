@@ -39,7 +39,7 @@ func (e *RequestEnvelope) RoutingInput(profile RoutingHistoryProfile, promptText
 
 func (e *RequestEnvelope) RoutingEndsWithUserPrompt(profile RoutingHistoryProfile) bool {
 	if profile == RoutingHistoryClaudeCode && e.format == FormatAnthropic {
-		return e.endsWithUserPrompt(func(content gjson.Result) bool {
+		return e.endsWithUserPrompt(func(content gjson.Result, _ string) bool {
 			return strings.TrimSpace(userPromptTextWithClientWrappers(content, true)) != ""
 		})
 	}
