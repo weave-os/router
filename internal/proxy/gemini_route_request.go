@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/candidates"
 	"weave-os/router/internal/subscriptions/entitlement"
@@ -29,7 +30,7 @@ func geminiRouteRequest(ctx context.Context, s *Service, headers http.Header, in
 		HasTools:                     input.feats.HasTools,
 		HasImages:                    input.feats.HasImages,
 		ImageCount:                   input.feats.ImageCount,
-		TranslationRequirements:      input.env.TranslationRequirements(router.EndpointGeminiGenerate),
+		TranslationRequirements:      geminiTranslationRequirements(ctx, input.env),
 		ReasoningConfigurationSHA256: input.env.ReasoningConfigurationSHA256(),
 		ToolConfigurationSHA256:      input.env.ToolConfigurationSHA256(),
 		PromptText:                   routingPromptText,
@@ -47,4 +48,10 @@ func geminiRouteRequest(ctx context.Context, s *Service, headers http.Header, in
 		ClusterArmOverrides:          clusterArmOverridesForRequest(ctx),
 		ProductEligibility:           entitlement.ModelBoundaryFromContext(ctx),
 	}
+}
+
+func geminiTranslationRequirements(ctx context.Context, env *translate.RequestEnvelope) router.TranslationRequirements {
+	requirements := env.TranslationRequirements(router.EndpointGeminiGenerate)
+	requirements.CrossFormatEmit = requestcontext.ClientIdentityFrom(ctx).ClientApp == requestcontext.ClientAppAntigravity
+	return requirements
 }

@@ -153,7 +153,7 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 		reqPricing: reqPricing, actPricing: actPricing, start: requestStart,
 	})
 
-	if err := s.ingress.Gemini.CheckTarget(decision.Provider); err != nil {
+	if err := s.ingress.Gemini.CheckTarget(decision.Provider); err != nil && !routeRequest.TranslationRequirements.CrossFormatEmit {
 		return err
 	}
 
@@ -197,12 +197,17 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 		if noticeErr != nil {
 			return fmt.Errorf("emit Gemini router notice: %w", noticeErr)
 		}
-		proxySink := attemptSink
+		target, targetErr := geminiAttemptTargetFor(env, r.Header, opts, prep, d, attemptSink)
+		if targetErr != nil {
+			log.Error("Failed to translate Gemini request for the target provider", "err", targetErr, "decision_provider", d.Provider)
+			return targetErr
+		}
+		proxySink := target.upstream
 		if s.usageRequired() {
-			extractor, proxySink = s.turnTelemetry.newUsageExtractor(attemptSink, d.Provider)
+			extractor, proxySink = s.turnTelemetry.newUsageExtractor(target.upstream, d.Provider)
 		}
 		preludeBuf.Seal()
-		err := p.Proxy(actx, d, prep, proxySink, r)
+		err := finalizeAfterProxy(p.Proxy(actx, d, target.prep, proxySink, r), target.finalize)
 		if err == nil && env.Stream() && !preludeBuf.Committed() {
 			return translate.ErrStreamEmpty
 		}

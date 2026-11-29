@@ -36,6 +36,13 @@ func isAnthropicSystemOnlyContentBlock(blockType string) bool {
 }
 
 func (e *RequestEnvelope) PrepareAnthropic(in http.Header, opts EmitOptions) (providers.PreparedRequest, error) {
+	if e.format == FormatGemini {
+		chat, err := e.openAIChatEnvelopeFromGemini()
+		if err != nil {
+			return providers.PreparedRequest{}, err
+		}
+		return chat.PrepareAnthropic(in, opts)
+	}
 	var body []byte
 	var err error
 	switch e.format {

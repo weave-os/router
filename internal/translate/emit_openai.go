@@ -69,6 +69,13 @@ func hasNonEmptyTools(body []byte) bool {
 }
 
 func (e *RequestEnvelope) PrepareOpenAI(in http.Header, opts EmitOptions) (providers.PreparedRequest, error) {
+	if e.format == FormatGemini {
+		chat, err := e.openAIChatEnvelopeFromGemini()
+		if err != nil {
+			return providers.PreparedRequest{}, err
+		}
+		return chat.PrepareOpenAI(in, opts)
+	}
 	e, err := e.withRouterSystemAppends(opts)
 	if err != nil {
 		return providers.PreparedRequest{}, err
