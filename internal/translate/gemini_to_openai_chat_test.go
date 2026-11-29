@@ -32,7 +32,7 @@ func TestGeminiToOpenAIChatBodyMapsAgentTurn(t *testing.T) {
 	assert.Equal(t, "system", got.Get("messages.0.role").String())
 	assert.Equal(t, "You are an agent.", got.Get("messages.0.content").String())
 	assert.Equal(t, "read main.go", got.Get("messages.1.content.0.text").String())
-	assert.Equal(t, "", got.Get("messages.2.content").String())
+	assert.Empty(t, got.Get("messages.2.content").String())
 	assert.Equal(t, "call_gemini_0", got.Get("messages.2.tool_calls.0.id").String())
 	assert.Equal(t, `{"path":"main.go"}`, got.Get("messages.2.tool_calls.0.function.arguments").String())
 	assert.Equal(t, "tool", got.Get("messages.3.role").String())
@@ -146,7 +146,7 @@ func TestOpenAIChatToGeminiWriterReportsTruncatedStream(t *testing.T) {
 				_, err := w.Write([]byte(frame + "\n\n"))
 				require.NoError(t, err)
 			}
-			assert.ErrorIs(t, w.Finalize(), ErrStreamIncomplete)
+			require.ErrorIs(t, w.Finalize(), ErrStreamIncomplete)
 		})
 	}
 }
@@ -175,7 +175,7 @@ func TestOpenAIChatToGeminiWriterRejectsEmptyStreamAndNamelessCalls(t *testing.T
 	w.WriteHeader(http.StatusOK)
 	_, err := w.Write([]byte(`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{}"}}]},"finish_reason":"tool_calls"}]}` + "\n\ndata: [DONE]\n\n"))
 	require.NoError(t, err)
-	assert.ErrorIs(t, w.Finalize(), ErrStreamEmpty)
+	require.ErrorIs(t, w.Finalize(), ErrStreamEmpty)
 	assert.Empty(t, rec.Body.String())
 }
 
