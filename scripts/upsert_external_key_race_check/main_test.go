@@ -120,3 +120,31 @@ func TestPrintExternalKeyRowsReturnsScanError(t *testing.T) {
 		t.Fatal("expected rows to be closed after scan error")
 	}
 }
+
+type failingExternalKeyWriter struct {
+	err error
+}
+
+func (w failingExternalKeyWriter) Write([]byte) (int, error) {
+	return 0, w.err
+}
+
+func TestPrintExternalKeyRowsReturnsWriterError(t *testing.T) {
+	writeErr := errors.New("synthetic output failure")
+	rows := &fakeExternalKeyRows{
+		items: []fakeExternalKeyRow{{
+			id:      "synthetic-key-id",
+			prefix:  "sk-test",
+			active:  true,
+			created: time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC),
+		}},
+	}
+
+	err := printExternalKeyRows(failingExternalKeyWriter{err: writeErr}, rows)
+	if !errors.Is(err, writeErr) {
+		t.Fatalf("expected writer error to be returned, got %v", err)
+	}
+	if !rows.closed {
+		t.Fatal("expected rows to be closed after writer error")
+	}
+}
