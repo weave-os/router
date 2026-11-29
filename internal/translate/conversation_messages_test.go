@@ -100,6 +100,11 @@ func TestClaudeCodeRoutingEndsWithUserPromptUsesSanitizedText(t *testing.T) {
 			want: true,
 		},
 		{
+			name: "injected-only user message does not erase an earlier typed message",
+			body: `{"messages":[{"role":"user","content":"please run the tests"},{"role":"user","content":"</summary>\\n<result>background output</result>\\n<usage><total_tokens>0</total_tokens></usage>"}]}`,
+			want: true,
+		},
+		{
 			name: "same-block suffix after quoted result is not trusted",
 			body: `{"messages":[{"role":"user","content":"</summary>\n<result>task output</result>\n<usage><total_tokens>0</total_tokens></usage>please run the tests"}]}`,
 			want: false,
@@ -116,6 +121,12 @@ func TestClaudeCodeRoutingEndsWithUserPromptUsesSanitizedText(t *testing.T) {
 			assert.Equal(t, test.want, env.RoutingEndsWithUserPrompt(translate.RoutingHistoryClaudeCode))
 		})
 	}
+}
+
+func TestClaudeCodeRoutingPromptStateFallsBackForNonAnthropicFormats(t *testing.T) {
+	openAI, err := translate.ParseOpenAI([]byte(`{"model":"gpt-5","messages":[{"role":"user","content":"please run the tests"}]}`))
+	require.NoError(t, err)
+	assert.Equal(t, openAI.EndsWithUserPrompt(), openAI.RoutingEndsWithUserPrompt(translate.RoutingHistoryClaudeCode))
 }
 
 func TestConversationMessagesDropsScalarClaudeTaskNotificationOnly(t *testing.T) {
