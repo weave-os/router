@@ -45,3 +45,14 @@ func TestParseRequestRequiresJSONObject(t *testing.T) {
 		})
 	}
 }
+func BenchmarkParseAnthropicLargeJSONObject(b *testing.B) {
+	body := []byte(`{"model":"benchmark","padding":"` + strings.Repeat("x", 500*1024) + `"}`)
+	b.SetBytes(int64(len(body)))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := translate.ParseAnthropic(body); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
