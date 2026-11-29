@@ -107,7 +107,7 @@ func validateJSONObject(body []byte) error {
 	}
 	for i := 0; i < len(body); i++ {
 		switch body[i] {
-		case ' ', '\\t', '\\r', '\\n':
+		case ' ', '\t', '\r', '\n':
 			continue
 		default:
 			if body[i] != '{' {
