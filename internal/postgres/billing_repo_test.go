@@ -165,7 +165,6 @@ func TestAPIKeySpendBudgetSurvivesRotationAndLateDebit(t *testing.T) {
 	assert.Equal(t, int64(3_500_000), spent, "late old-key and new-key debits must accumulate on one budget")
 }
 
-
 func TestAPIKeyRepositoryCreatesAndRotatesStableSpendBudget(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
@@ -223,7 +222,6 @@ func TestAPIKeyRepositoryCreatesAndRotatesStableSpendBudget(t *testing.T) {
 		require.Zero(t, spent)
 	}
 }
-
 
 func TestPersonalCredentialRotationPreservesSpendBudget(t *testing.T) {
 	pool := testPool(t)
