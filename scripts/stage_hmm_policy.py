@@ -19,6 +19,7 @@ ENVIRONMENTS = {"staging-01", "prod-01"}
 LANE = "stable"
 RELEASE_PREFIX = "router_policy/v1/releases/sha256/"
 POLICY_PREFIX = "router_policy/v1/policies/sha256/"
+MAX_POLICY_OBJECT_BYTES = 8 * 1024 * 1024
 
 
 class StageError(RuntimeError):
@@ -30,7 +31,10 @@ def digest(payload: bytes) -> str:
 
 
 def parse_registry_root(value: str) -> str:
-    parsed = urlsplit(value.strip())
+    try:
+        parsed = urlsplit(value.strip())
+    except ValueError as exc:
+        raise StageError("WEAVE_REGISTRY_URI must be gs://<bucket>/<owned-prefix>") from exc
     prefix = parsed.path.strip("/")
     if parsed.scheme != "gs" or not parsed.netloc or not prefix or parsed.query or parsed.fragment:
         raise StageError("WEAVE_REGISTRY_URI must be gs://<bucket>/<owned-prefix>")
@@ -76,7 +80,8 @@ def fetch_policy_bundle(
     head = decode_object(head_payload, "stable lane head")
     if head.get("environment") != environment or head.get("lane") != LANE:
         raise StageError("stable lane head environment/lane does not match the requested selection")
-    if not isinstance(head.get("release_generation"), int) or head["release_generation"] <= 0:
+    generation = head.get("release_generation")
+    if type(generation) is not int or not 0 < generation <= 2**63 - 1:
         raise StageError("stable lane head has an invalid release generation")
 
     release_sha = require_digest(head.get("release_sha256"), "head.release_sha256")
@@ -113,13 +118,45 @@ def gcloud_fetcher(service_account: str) -> Callable[[str], bytes]:
             f"--impersonate-service-account={service_account}",
         ]
         try:
-            result = subprocess.run(command, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        except FileNotFoundError as exc:
-            raise StageError("gcloud CLI was not found; install the Google Cloud CLI on the host") from exc
-        except subprocess.CalledProcessError as exc:
-            detail = exc.stderr.decode("utf-8", errors="replace").strip()
-            raise StageError(f"gcloud could not read {uri}: {detail}") from exc
-        return result.stdout
+            with tempfile.TemporaryFile() as stderr_file:
+                try:
+                    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=stderr_file)
+                except FileNotFoundError as exc:
+                    raise StageError("gcloud CLI was not found; install the Google Cloud CLI on the host") from exc
+
+                assert process.stdout is not None
+                chunks: list[bytes] = []
+                total_bytes = 0
+                oversized = False
+                try:
+                    while True:
+                        read_size = min(64 * 1024, MAX_POLICY_OBJECT_BYTES + 1 - total_bytes)
+                        chunk = process.stdout.read(read_size)
+                        if not chunk:
+                            break
+                        total_bytes += len(chunk)
+                        if total_bytes > MAX_POLICY_OBJECT_BYTES:
+                            oversized = True
+                            process.kill()
+                            break
+                        chunks.append(chunk)
+                finally:
+                    process.stdout.close()
+
+                return_code = process.wait()
+                if oversized:
+                    raise StageError(
+                        f"policy object {uri} exceeds the {MAX_POLICY_OBJECT_BYTES}-byte staging limit"
+                    )
+                if return_code != 0:
+                    stderr_file.seek(0, os.SEEK_END)
+                    stderr_size = stderr_file.tell()
+                    stderr_file.seek(max(0, stderr_size - 64 * 1024))
+                    detail = stderr_file.read(64 * 1024).decode("utf-8", errors="replace").strip()
+                    raise StageError(f"gcloud could not read {uri}: {detail}")
+                return b"".join(chunks)
+        except OSError as exc:
+            raise StageError(f"could not stage policy object {uri}: {exc}") from exc
 
     return fetch
 
