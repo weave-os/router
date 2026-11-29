@@ -635,9 +635,10 @@ func TestService_RouterFeedbackCommand_BoundsOversizedTrainingToolInput(t *testi
 	assert.Equal(t, true, payloads[0]["training_conversation_delta_truncated"])
 	delta, ok := payloads[0]["training_conversation_delta"].([]router.ConversationMessage)
 	require.True(t, ok)
-	require.Len(t, delta, 2)
+	require.Len(t, delta, 1)
+	assert.Equal(t, "assistant", delta[0].Role)
 	assert.Empty(t, delta[0].Text, "the newest tool input consumes the remaining content budget")
-	require.Len(t, delta[1].ToolCalls, 1)
+	require.Len(t, delta[0].ToolCalls, 1)
 	assert.Equal(t, "exec", delta[0].ToolCalls[0].Name)
 	inputJSON := delta[0].ToolCalls[0].InputJSON
 	const inputPrefix = `{"payload":"`

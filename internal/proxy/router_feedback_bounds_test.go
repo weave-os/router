@@ -81,3 +81,33 @@ func TestBoundRouterFeedbackTrainingDeltaBoundsMessagesToolItemsAndMetadata(t *t
 		t.Fatalf("retained %d string bytes, want at most %d", stringBytes, maxRouterFeedbackTrainingDeltaBytes)
 	}
 }
+
+func TestBoundRouterFeedbackTrainingDeltaCapsManySmallToolItems(t *testing.T) {
+	messages := make([]router.ConversationMessage, maxRouterFeedbackTrainingMessages)
+	for i := range messages {
+		calls := make([]router.ConversationToolCall, 4)
+		results := make([]router.ConversationToolResult, 4)
+		for j := range calls {
+			calls[j] = router.ConversationToolCall{Name: "exec", InputKeys: []string{"path"}}
+			results[j] = router.ConversationToolResult{ToolUseID: "toolu", ExitCategory: "success"}
+		}
+		messages[i] = router.ConversationMessage{
+			Role:        "assistant",
+			Text:        "short message",
+			ToolCalls:   calls,
+			ToolResults: results,
+		}
+	}
+
+	bounded, truncated := boundRouterFeedbackTrainingDelta(messages)
+	if !truncated {
+		t.Fatal("expected truncation when the total tool-item limit is exceeded")
+	}
+	toolItems := 0
+	for _, message := range bounded {
+		toolItems += len(message.ToolCalls) + len(message.ToolResults)
+	}
+	if toolItems != maxRouterFeedbackTrainingToolItems {
+		t.Fatalf("retained %d tool payloads, want exactly %d", toolItems, maxRouterFeedbackTrainingToolItems)
+	}
+}

@@ -188,7 +188,6 @@ func boundRouterFeedbackTrainingDelta(messages []router.ConversationMessage) ([]
 		truncated = true
 	}
 
-	out := make([]router.ConversationMessage, len(messages))
 	remainingBytes := maxRouterFeedbackTrainingDeltaBytes
 	remainingToolItems := maxRouterFeedbackTrainingToolItems
 
