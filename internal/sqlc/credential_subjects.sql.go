@@ -90,14 +90,17 @@ func (q *Queries) InsertCredentialSubjectInstallation(ctx context.Context, arg I
 
 const insertPersonalRoutingKey = `-- name: InsertPersonalRoutingKey :one
 INSERT INTO router.model_router_api_keys (
-    installation_id, external_id, name, key_prefix, key_hash, key_suffix, scope, credential_subject_id
+    id, spend_budget_id, installation_id, external_id, name,
+    key_prefix, key_hash, key_suffix, scope, credential_subject_id
 ) VALUES (
-    $1::uuid, $2::varchar, $3::varchar,
-    $4::varchar, $5::varchar, $6::varchar, 'routing', $7::uuid
-) RETURNING id, installation_id, external_id, name, key_prefix, key_hash, key_suffix, last_used_at, created_at, deleted_at, created_by, spend_cap_usd_micros, spent_usd_micros, scope, credential_subject_id, harness, shared_subscription_access, paid_fallback_on_subscription_refusal, public_jwk
+    $1::uuid, $2::uuid, $3::uuid, $4::varchar, $5::varchar,
+    $6::varchar, $7::varchar, $8::varchar, 'routing', $9::uuid
+) RETURNING id, installation_id, external_id, name, key_prefix, key_hash, key_suffix, last_used_at, created_at, deleted_at, created_by, spend_cap_usd_micros, spent_usd_micros, scope, credential_subject_id, harness, shared_subscription_access, paid_fallback_on_subscription_refusal, public_jwk, spend_budget_id
 `
 
 type InsertPersonalRoutingKeyParams struct {
+	ID             uuid.UUID
+	SpendBudgetID  uuid.UUID
 	InstallationID uuid.UUID
 	ExternalID     string
 	Name           *string
@@ -117,6 +120,8 @@ type InsertPersonalRoutingKeyParams struct {
 //	) RETURNING id, installation_id, external_id, name, key_prefix, key_hash, key_suffix, last_used_at, created_at, deleted_at, created_by, spend_cap_usd_micros, spent_usd_micros, scope, credential_subject_id, harness, shared_subscription_access, paid_fallback_on_subscription_refusal, public_jwk
 func (q *Queries) InsertPersonalRoutingKey(ctx context.Context, arg InsertPersonalRoutingKeyParams) (RouterModelRouterAPIKey, error) {
 	row := q.db.QueryRow(ctx, insertPersonalRoutingKey,
+		arg.ID,
+		arg.SpendBudgetID,
 		arg.InstallationID,
 		arg.ExternalID,
 		arg.Name,
@@ -146,6 +151,7 @@ func (q *Queries) InsertPersonalRoutingKey(ctx context.Context, arg InsertPerson
 		&i.SharedSubscriptionAccess,
 		&i.PaidFallbackOnSubscriptionRefusal,
 		&i.PublicJwk,
+		&i.SpendBudgetID,
 	)
 	return i, err
 }
