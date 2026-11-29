@@ -15,8 +15,7 @@ func (e *RequestEnvelope) EndsWithUserPrompt() bool {
 	default:
 		return false
 	}
-	return e.endsWithUserPrompt(func(content gjson.Result) bool {
-		_, text := userTurnText(content)
+	return e.endsWithUserPrompt(func(_ gjson.Result, text string) bool {
 		return !isOnlyKnownInjectedText(text)
 	})
 }
@@ -24,7 +23,7 @@ func (e *RequestEnvelope) EndsWithUserPrompt() bool {
 // endsWithUserPrompt owns the shared reverse conversation scan. Callers can
 // provide a client-aware predicate for deciding whether a user message contains
 // human-authored text, without duplicating tool/assistant ordering semantics.
-func (e *RequestEnvelope) endsWithUserPrompt(isTypedUserText func(gjson.Result) bool) bool {
+func (e *RequestEnvelope) endsWithUserPrompt(isTypedUserText func(gjson.Result, string) bool) bool {
 	msgs := gjson.GetBytes(e.body, "messages")
 	if !msgs.IsArray() {
 		return false
@@ -35,11 +34,11 @@ func (e *RequestEnvelope) endsWithUserPrompt(isTypedUserText func(gjson.Result) 
 		switch all[i].Get("role").String() {
 		case "user":
 			content := all[i].Get("content")
-			answersToolCall, _ := userTurnText(content)
+			answersToolCall, text := userTurnText(content)
 			if answersToolCall {
 				return false
 			}
-			if !isTypedUserText(content) {
+			if !isTypedUserText(content, text) {
 				continue
 			}
 			sawTypedText = true
