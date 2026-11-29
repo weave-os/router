@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"weave-os/router/internal/auth"
@@ -111,16 +112,75 @@ func TestVerificationPlatformReusesCompletedFullEntry(t *testing.T) {
 	require.EqualValues(t, 1, repo.calls.Load())
 }
 
+func TestVerificationPlatformFreshness(t *testing.T) {
+	for _, full := range []bool{false, true} {
+		repo := new(heldVerification)
+		repo.release = make(chan struct{})
+		close(repo.release)
+		var elapsed atomic.Int64
+		svc := auth.NewService(&fakeInstallationRepository{}, repo, nil, nil, newRecordingAPIKeyCache(), nil, func() time.Time { return time.Unix(0, elapsed.Load()) })
+		const token = "rk_freshness"
+		if full {
+			_, _, _, _, err := svc.VerifyAPIKey(t.Context(), token)
+			require.NoError(t, err)
+		} else {
+			_, _, _, err := svc.VerifyPlatformAPIKey(t.Context(), token)
+			require.NoError(t, err)
+		}
+		repo.revoked.Store(true)
+		elapsed.Store(int64(30*time.Second - time.Nanosecond))
+		_, _, _, err := svc.VerifyPlatformAPIKey(t.Context(), token)
+		require.NoError(t, err)
+		elapsed.Add(1)
+		_, _, _, err = svc.VerifyPlatformAPIKey(t.Context(), token)
+		require.ErrorIs(t, err, auth.ErrInvalidToken)
+		require.EqualValues(t, 2, repo.calls.Load())
+	}
+}
+
+type changingVerification struct {
+	heldVerification
+	invalidate func(string)
+}
+
+func (r *changingVerification) GetActiveByHashWithInstallation(ctx context.Context, hash string) (*auth.APIKey, *auth.Installation, error) {
+	k, i, err := r.heldVerification.GetActiveByHashWithInstallation(ctx, hash)
+	if err == nil && r.calls.Load() <= 2 {
+		r.invalidate(i.ID)
+	}
+	return k, i, err
+}
+
+func TestVerificationBoundsInvalidationRetries(t *testing.T) {
+	repo := new(changingVerification)
+	repo.release = make(chan struct{})
+	close(repo.release)
+	svc := auth.NewService(&fakeInstallationRepository{}, repo, nil, nil, newRecordingAPIKeyCache(), nil, frozenClock())
+	repo.invalidate = svc.APIKeyInvalidator().InvalidateInstallation
+	_, key, _, _, err := svc.VerifyAPIKey(t.Context(), "rk_changing")
+	require.Error(t, err)
+	require.NotErrorIs(t, err, auth.ErrInvalidToken)
+	require.Nil(t, key)
+	require.EqualValues(t, 2, repo.calls.Load())
+	_, _, _, _, err = svc.VerifyAPIKey(t.Context(), "rk_changing")
+	require.NoError(t, err)
+	require.EqualValues(t, 3, repo.calls.Load())
+}
+
 type heldExternal struct {
 	fakeExternalAPIKeyRepo
 	started chan struct{}
 	release chan struct{}
 }
 
-func (r *heldExternal) GetForInstallation(context.Context, string) ([]*auth.ExternalAPIKey, error) {
+func (r *heldExternal) GetForInstallation(ctx context.Context, _ string) ([]*auth.ExternalAPIKey, error) {
 	close(r.started)
-	<-r.release
-	return []*auth.ExternalAPIKey{{ID: "upstream", Provider: "openai", Plaintext: []byte("fixture")}}, nil
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-r.release:
+		return []*auth.ExternalAPIKey{{ID: "upstream", Plaintext: []byte("fixture")}}, nil
+	}
 }
 
 type countedLists struct {

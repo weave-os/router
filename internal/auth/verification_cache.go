@@ -14,6 +14,9 @@ import (
 )
 
 const verificationTimeout = 5 * time.Second
+const platformFreshness = 30 * time.Second
+
+var errVerificationChanged = errors.New("auth: installation changed during API key verification; retry")
 
 type verificationCache struct {
 	APIKeyCache
@@ -58,11 +61,15 @@ func (c *verificationCache) InvalidateInstallation(id string) {
 	c.changes = c.changes.next
 }
 
-func (c *verificationCache) cachedVerification(key, hash string) (CachedKey, bool) {
+func (c *verificationCache) cachedVerification(key, hash string, now Clock) (CachedKey, bool) {
 	entry, ok := c.Get(key)
 	if key != hash {
-		if !ok {
+		at := now()
+		if !ok || (!entry.Negative && !at.Before(entry.platformValidUntil)) {
 			entry, ok = c.Get(hash)
+		}
+		if !entry.Negative && !at.Before(entry.platformValidUntil) {
+			return CachedKey{}, false
 		}
 		entry.ExternalKeys = nil
 	}
@@ -75,28 +82,17 @@ func (s *Service) verificationEntry(ctx context.Context, hash string, full bool)
 		key = "platform:" + hash
 	}
 	c := s.cache
-	if entry, ok := c.cachedVerification(key, hash); ok {
+	if entry, ok := c.cachedVerification(key, hash, s.now); ok {
 		return entry, nil
 	}
 	wait, cancel := context.WithTimeout(ctx, verificationTimeout)
 	defer cancel()
-	for wait.Err() == nil {
+	for range 2 {
+		if err := wait.Err(); err != nil {
+			return CachedKey{}, err
+		}
 		ch := c.flights.DoChan(key, func() (any, error) {
-			c.mu.RLock()
-			start := c.changes
-			c.mu.RUnlock()
-			if entry, ok := c.cachedVerification(key, hash); ok {
-				return verifiedEntry{entry, start}, nil
-			}
-			fetch, cancel := context.WithTimeout(context.WithoutCancel(ctx), verificationTimeout)
-			defer cancel()
-			entry, cacheable, err := s.loadVerification(fetch, hash, full)
-			c.mu.RLock()
-			defer c.mu.RUnlock()
-			if cacheable && !start.invalidates(entry) {
-				c.Set(key, entry)
-			}
-			return verifiedEntry{entry, start}, err
+			return s.fillVerification(ctx, key, hash, full)
 		})
 		select {
 		case <-wait.Done():
@@ -118,7 +114,30 @@ func (s *Service) verificationEntry(ctx context.Context, hash string, full bool)
 			return verified.entry, nil
 		}
 	}
-	return CachedKey{}, wait.Err()
+	return CachedKey{}, errVerificationChanged
+}
+
+func (s *Service) fillVerification(ctx context.Context, key, hash string, full bool) (verifiedEntry, error) {
+	c := s.cache
+	c.mu.RLock()
+	start := c.changes
+	c.mu.RUnlock()
+	if entry, ok := c.cachedVerification(key, hash, s.now); ok {
+		return verifiedEntry{entry, start}, nil
+	}
+	fetch, cancel := context.WithTimeout(context.WithoutCancel(ctx), verificationTimeout)
+	defer cancel()
+	validUntil := s.now().Add(platformFreshness)
+	entry, cacheable, err := s.loadVerification(fetch, hash, full)
+	if entry.APIKey != nil {
+		entry.platformValidUntil = validUntil
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if cacheable && !start.invalidates(entry) {
+		c.Set(key, entry)
+	}
+	return verifiedEntry{entry, start}, err
 }
 
 func (s *Service) loadVerification(ctx context.Context, hash string, full bool) (CachedKey, bool, error) {
