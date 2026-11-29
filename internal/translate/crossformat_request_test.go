@@ -2383,6 +2383,88 @@ func TestCrossFormat_OpenAIToAnthropic_OmitsStrictForLegacySchemaSideChannels(t 
 	}
 }
 
+// Dynamic / recursive JSON Schema reference keywords are unsupported under
+// Anthropic strict: omit the flag and leave the schema unchanged.
+func TestCrossFormat_OpenAIToAnthropic_OmitsStrictForDynamicRefs(t *testing.T) {
+	for _, keyword := range []string{"$recursiveRef", "$recursiveAnchor", "$dynamicRef", "$dynamicAnchor"} {
+		t.Run(keyword, func(t *testing.T) {
+			body := []byte(`{
+				"model": "gpt-4",
+				"messages": [{"role": "user", "content": "hi"}],
+				"tools": [{
+					"type": "function",
+					"function": {
+						"name": "dyn",
+						"strict": true,
+						"parameters": {
+							"type": "object",
+							"properties": {
+								"child": {"` + keyword + `": "#"}
+							},
+							"required": ["child"],
+							"additionalProperties": false
+						}
+					}
+				}]
+			}`)
+			env, err := translate.ParseOpenAI(body)
+			require.NoError(t, err)
+			prep, err := env.PrepareAnthropic(http.Header{}, translate.EmitOptions{
+				TargetModel:  "claude-sonnet-4-6",
+				Capabilities: router.Lookup("claude-sonnet-4-6"),
+			})
+			require.NoError(t, err)
+			tool := mustAs[map[string]any](t, getArray(t, unmarshalBody(t, prep.Body), "tools")[0])
+			assert.NotContains(t, tool, "strict")
+			child := getMap(t, getMap(t, getMap(t, tool, "input_schema"), "properties"), "child")
+			assert.Equal(t, "#", child[keyword], "dynamic ref must be preserved; only strict is dropped")
+		})
+	}
+}
+
+// Escaped one-segment local $refs under $defs must keep strict when the target
+// schema is compatible.
+func TestCrossFormat_OpenAIToAnthropic_PreservesStrictForEscapedLocalRef(t *testing.T) {
+	body := []byte(`{
+		"model": "gpt-4",
+		"messages": [{"role": "user", "content": "hi"}],
+		"tools": [{
+			"type": "function",
+			"function": {
+				"name": "escaped_ref",
+				"strict": true,
+				"parameters": {
+					"type": "object",
+					"properties": {
+						"item": {"$ref": "#/$defs/a~1b"}
+					},
+					"required": ["item"],
+					"additionalProperties": false,
+					"$defs": {
+						"a/b": {
+							"type": "object",
+							"properties": {"n": {"type": "string"}},
+							"required": ["n"],
+							"additionalProperties": false
+						}
+					}
+				}
+			}
+		}]
+	}`)
+	env, err := translate.ParseOpenAI(body)
+	require.NoError(t, err)
+	prep, err := env.PrepareAnthropic(http.Header{}, translate.EmitOptions{
+		TargetModel:  "claude-sonnet-4-6",
+		Capabilities: router.Lookup("claude-sonnet-4-6"),
+	})
+	require.NoError(t, err)
+	tool := mustAs[map[string]any](t, getArray(t, unmarshalBody(t, prep.Body), "tools")[0])
+	assert.Equal(t, true, tool["strict"])
+	defs := getMap(t, getMap(t, tool, "input_schema"), "$defs")
+	assert.Contains(t, defs, "a/b")
+}
+
 func TestCrossFormat_AnthropicToOpenAI_InputSchemaBecomesParameters(t *testing.T) {
 	body := []byte(`{
 		"model": "claude-sonnet-4-20250514",

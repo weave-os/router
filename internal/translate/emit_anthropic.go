@@ -654,12 +654,18 @@ func writeAnthropicTools(jw *jsonWriter, body []byte, strictToolsOK bool) {
 			jw.Raw(desc.Raw)
 		}
 		var inputSchema any
+		strictField := fn.Get("strict")
+		wantStrict := isJSONBool(strictField) && strictField.Bool()
 		strictSchemaOK := true
 		if params := fn.Get("parameters"); params.Exists() {
 			rawParams := params.Value()
-			// Compatibility runs on the pattern-sanitized original so top-level
-			// composition lifted for emit cannot hide incompatibilities.
-			strictSchemaOK = anthropicStrictSchemaCompatible(sanitizeAnthropicSchema(rawParams))
+			// Analyze only when strict would actually be emitted: boolean true
+			// plus CapStrictTools. Do not pattern-sanitize solely for the check.
+			if anthropicStrictShouldAnalyze(wantStrict, strictToolsOK) {
+				// Compatibility runs on the pattern-sanitized original so
+				// top-level composition lifted for emit cannot hide issues.
+				strictSchemaOK = anthropicStrictSchemaCompatible(sanitizeAnthropicSchema(rawParams))
+			}
 			inputSchema = sanitizeAnthropicInputSchema(rawParams)
 			if raw, err := json.Marshal(inputSchema); err == nil {
 				jw.Key("input_schema")
@@ -670,8 +676,7 @@ func writeAnthropicTools(jw *jsonWriter, body []byte, strictToolsOK bool) {
 				inputSchema = nil
 			}
 		}
-		if strict := fn.Get("strict"); isJSONBool(strict) && strict.Bool() &&
-			strictToolsOK && strictSchemaOK {
+		if wantStrict && strictToolsOK && strictSchemaOK {
 			jw.Key("strict")
 			jw.Bool(true)
 		}
@@ -681,11 +686,25 @@ func writeAnthropicTools(jw *jsonWriter, body []byte, strictToolsOK bool) {
 	jw.EndArr()
 }
 
+// anthropicStrictShouldAnalyze reports whether the expensive compatibility walk
+// should run. Emit of strict requires the same predicates.
+func anthropicStrictShouldAnalyze(wantStrict, strictToolsOK bool) bool {
+	return wantStrict && strictToolsOK
+}
+
+// Traversal budgets for one tool-schema compatibility walk. Exceeding either
+// fails closed (omit strict). Sized for legitimate nested tools while bounding
+// adversarial diamond $ref graphs.
+const (
+	anthropicStrictMaxVisits = 4096
+	anthropicStrictMaxDepth  = 64
+)
+
 // anthropicStrictForbiddenKeys are JSON Schema keywords that are unsupported or
 // not confidently supported under Anthropic strict tool use. Presence on a
 // schema node means we omit strict rather than rewriting the schema. Property /
 // definition / patternProperties / dependentSchemas names are not checked
-// against this set (see anthropicStrictSchemaNodeCompatible).
+// against this set (see anthropicStrictWalkState.node).
 var anthropicStrictForbiddenKeys = map[string]struct{}{
 	"minimum":               {},
 	"maximum":               {},
@@ -713,6 +732,10 @@ var anthropicStrictForbiddenKeys = map[string]struct{}{
 	"unevaluatedProperties": {},
 	"unevaluatedItems":      {},
 	"contentSchema":         {},
+	"$recursiveRef":         {},
+	"$recursiveAnchor":      {},
+	"$dynamicRef":           {},
+	"$dynamicAnchor":        {},
 }
 
 // anthropicStrictNameBagKeys map names → schemas. Keys are never treated as
@@ -743,38 +766,70 @@ var anthropicStrictSchemaChildKeys = []string{
 	"contentSchema",
 }
 
-func anthropicStrictSchemaCompatible(v any) bool {
-	root, _ := v.(map[string]any)
-	return anthropicStrictSchemaNodeCompatible(v, root, nil)
+type anthropicStrictWalkState struct {
+	root     map[string]any
+	visits   int
+	maxVisit int
+	maxDepth int
+	// memo stores completed $ref outcomes for the whole walk (not just the
+	// active stack). visiting tracks the in-progress ref stack for cycles.
+	memo     map[string]bool
+	visiting map[string]struct{}
 }
 
-// anthropicStrictSchemaNodeCompatible is a schema-aware walk: keyword and object
-// checks apply only to schema nodes; name-bag keys are ignored as keywords.
-// Nested schemas under known schema-valued keywords are still validated. This is
-// not a full JSON Schema validator — unknown constructs stay conservative via
-// the forbid list, and incompatibility only omits strict.
-func anthropicStrictSchemaNodeCompatible(v any, root map[string]any, visiting map[string]struct{}) bool {
+func anthropicStrictSchemaCompatible(v any) bool {
+	ok, _ := anthropicStrictSchemaCompatibleCounted(v, anthropicStrictMaxVisits, anthropicStrictMaxDepth)
+	return ok
+}
+
+// anthropicStrictSchemaCompatibleCounted runs the schema-aware walk with the
+// given budgets and returns whether the schema is strict-compatible plus the
+// number of nodes visited. Used by production (fixed budgets) and unit tests.
+func anthropicStrictSchemaCompatibleCounted(v any, maxVisits, maxDepth int) (ok bool, visits int) {
+	root, _ := v.(map[string]any)
+	st := &anthropicStrictWalkState{
+		root:     root,
+		maxVisit: maxVisits,
+		maxDepth: maxDepth,
+		memo:     map[string]bool{},
+		visiting: map[string]struct{}{},
+	}
+	return st.node(v, 0), st.visits
+}
+
+// node walks one schema value. depth is nesting from the walk root; every
+// entered node consumes one visit against the shared budget.
+func (st *anthropicStrictWalkState) node(v any, depth int) bool {
 	if v == nil {
 		return true
+	}
+	st.visits++
+	if st.visits > st.maxVisit || depth > st.maxDepth {
+		return false
 	}
 	switch node := v.(type) {
 	case map[string]any:
 		if ref, ok := node["$ref"].(string); ok {
-			if visiting == nil {
-				visiting = map[string]struct{}{}
-			}
-			if _, seen := visiting[ref]; seen {
-				return false
-			}
-			target, resolved := anthropicStrictResolveLocalRef(root, ref)
-			if !resolved {
-				return false
-			}
-			visiting[ref] = struct{}{}
-			ok := anthropicStrictSchemaNodeCompatible(target, root, visiting)
-			delete(visiting, ref)
-			if !ok {
-				return false
+			if cached, done := st.memo[ref]; done {
+				if !cached {
+					return false
+				}
+			} else {
+				if _, cycle := st.visiting[ref]; cycle {
+					return false
+				}
+				target, resolved := anthropicStrictResolveLocalRef(st.root, ref)
+				if !resolved {
+					st.memo[ref] = false
+					return false
+				}
+				st.visiting[ref] = struct{}{}
+				refOK := st.node(target, depth+1)
+				delete(st.visiting, ref)
+				st.memo[ref] = refOK
+				if !refOK {
+					return false
+				}
 			}
 		}
 		// Draft-07 schema dependencies are side channels the forbid list's
@@ -819,7 +874,7 @@ func anthropicStrictSchemaNodeCompatible(v any, root map[string]any, visiting ma
 				continue
 			}
 			for _, child := range bag {
-				if !anthropicStrictSchemaNodeCompatible(child, root, visiting) {
+				if !st.node(child, depth+1) {
 					return false
 				}
 			}
@@ -835,14 +890,14 @@ func anthropicStrictSchemaNodeCompatible(v any, root map[string]any, visiting ma
 					continue
 				}
 			}
-			if !anthropicStrictSchemaNodeCompatible(child, root, visiting) {
+			if !st.node(child, depth+1) {
 				return false
 			}
 		}
 		return true
 	case []any:
 		for _, child := range node {
-			if !anthropicStrictSchemaNodeCompatible(child, root, visiting) {
+			if !st.node(child, depth+1) {
 				return false
 			}
 		}
@@ -852,17 +907,26 @@ func anthropicStrictSchemaNodeCompatible(v any, root map[string]any, visiting ma
 	}
 }
 
-// anthropicStrictResolveLocalRef resolves only single-segment local pointers
-// into the root's $defs or definitions. Anything else (external, nested
-// pointer, missing target) is treated as unresolvable.
+// anthropicStrictResolveLocalRef resolves only one-segment local JSON Pointers
+// into the root's $defs or definitions, decoding ~0/~1 escapes. Extra segments,
+// malformed escapes, and missing targets fail closed.
 func anthropicStrictResolveLocalRef(root map[string]any, ref string) (any, bool) {
 	if root == nil || ref == "" {
 		return nil, false
 	}
 	for _, defsKey := range []string{"$defs", "definitions"} {
-		name, ok := strings.CutPrefix(ref, "#/"+defsKey+"/")
-		if !ok || name == "" || strings.Contains(name, "/") {
+		seg, ok := strings.CutPrefix(ref, "#/"+defsKey+"/")
+		if !ok || seg == "" {
 			continue
+		}
+		// Undecoded segments must not contain '/'; that would be another path
+		// step. Decoded keys may contain '/' via ~1.
+		if strings.Contains(seg, "/") {
+			return nil, false
+		}
+		name, ok := anthropicStrictDecodePointerSegment(seg)
+		if !ok {
+			return nil, false
 		}
 		defs, _ := root[defsKey].(map[string]any)
 		target, exists := defs[name]
@@ -872,6 +936,32 @@ func anthropicStrictResolveLocalRef(root map[string]any, ref string) (any, bool)
 		return target, true
 	}
 	return nil, false
+}
+
+// anthropicStrictDecodePointerSegment applies JSON Pointer unescaping:
+// ~1 → "/", then ~0 → "~". Any other ~ escape is malformed.
+func anthropicStrictDecodePointerSegment(seg string) (string, bool) {
+	var b strings.Builder
+	b.Grow(len(seg))
+	for i := 0; i < len(seg); i++ {
+		if seg[i] != '~' {
+			b.WriteByte(seg[i])
+			continue
+		}
+		if i+1 >= len(seg) {
+			return "", false
+		}
+		switch seg[i+1] {
+		case '1':
+			b.WriteByte('/')
+		case '0':
+			b.WriteByte('~')
+		default:
+			return "", false
+		}
+		i++
+	}
+	return b.String(), true
 }
 
 func anthropicStrictMinItemsOK(v any) bool {
