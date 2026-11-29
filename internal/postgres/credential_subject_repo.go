@@ -118,6 +118,10 @@ func (r *CredentialSubjectRepo) Rotate(ctx context.Context, externalID, subjectI
 		if !key.CredentialSubjectID.Valid || uuid.UUID(key.CredentialSubjectID.Bytes) != subjectUUID {
 			return auth.ErrPersonalCredentialRequired
 		}
+		budget, err := queries.GetModelRouterAPIKeySpend(ctx, keyUUID)
+		if err != nil {
+			return err
+		}
 		projection, err := queries.GetServingSubjectForAdmission(ctx, sqlc.GetServingSubjectForAdmissionParams{SubjectID: subjectUUID, InstallationID: installationID})
 		if err != nil {
 			return err
@@ -133,7 +137,7 @@ func (r *CredentialSubjectRepo) Rotate(ctx context.Context, externalID, subjectI
 			return auth.ErrAPIKeyNotFound
 		}
 		keyID := uuid.New()
-		row, err := queries.InsertPersonalRoutingKey(ctx, sqlc.InsertPersonalRoutingKeyParams{ID: keyID, SpendBudgetID: key.SpendBudgetID, InstallationID: installationID, SubjectID: subjectUUID, ExternalID: replacement.ExternalID, Name: replacement.Name, KeyPrefix: replacement.KeyPrefix, KeyHash: replacement.KeyHash, KeySuffix: replacement.KeySuffix, SpendCapUsdMicros: key.SpendCapUsdMicros})
+		row, err := queries.InsertPersonalRoutingKey(ctx, sqlc.InsertPersonalRoutingKeyParams{ID: keyID, SpendBudgetID: key.SpendBudgetID, InstallationID: installationID, SubjectID: subjectUUID, ExternalID: replacement.ExternalID, Name: replacement.Name, KeyPrefix: replacement.KeyPrefix, KeyHash: replacement.KeyHash, KeySuffix: replacement.KeySuffix, SpendCapUsdMicros: budget.SpendCapUsdMicros})
 		if err != nil {
 			return err
 		}
