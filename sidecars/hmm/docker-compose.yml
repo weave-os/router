@@ -3,9 +3,14 @@ services:
     environment:
       ROUTER_HMM_SIDECAR_URL: http://hmm-sidecar:8093
       ROUTER_HMM_SIDECAR_AUTH: none
-      # Local-dev only. The stub serving registry pins the stub classifier, and the
-      # frozen sidecar still serves the legacy v4 /route API, so it reads its
-      # policy release from ROUTER_POLICY_ENVIRONMENT.
+      # Host-side staging fetches and verifies the release. The server receives
+      # policy files only; all GCS credentials stay on the host.
       # TODO(public v5 classifier package): serve /v5/classify instead.
       ROUTER_SERVING_TARGET: ""
-      ROUTER_POLICY_RELEASE_DIR: ""
+      ROUTER_POLICY_ENVIRONMENT: ""
+      ROUTER_POLICY_RELEASE_DIR: /policy/releases
+      WEAVE_REGISTRY_URI: ""
+      HMM_READONLY_SERVICE_ACCOUNT: ""
+      GOOGLE_APPLICATION_CREDENTIALS: ""
+    volumes:
+      - ./.local/hmm-policy:/policy/releases:ro
