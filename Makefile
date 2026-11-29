@@ -209,7 +209,7 @@ up: ## Start the compose stack in the background on the stub HMM policy (no inst
 
 HMM_BASE_COMPOSE_FILES = -f docker-compose.yml -f sidecars/hmm/docker-compose.yml
 
-up-hmm: ## Local-only legacy v4 sidecar; requires ADC via an HMM_COMPOSE_EXTRA_FILE and an owned GCS stable lane
+up-hmm: ## Legacy HMM v4; requires existing ROUTER_POLICY_ENVIRONMENT stable lane and ADC override (staging-01/prod-01)
 	@set -eu; \
 	compose() { \
 		if [ -n "$${HMM_COMPOSE_EXTRA_FILE:-}" ]; then \
