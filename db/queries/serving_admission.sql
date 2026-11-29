@@ -6,11 +6,10 @@ FOR SHARE;
 
 -- Read the credential again after authentication so cache staleness cannot bypass revocation.
 -- name: GetServingCredentialForAdmission :one
-SELECT k.id, k.spend_budget_id, budget.spend_cap_usd_micros, k.credential_subject_id, k.scope
-FROM router.model_router_api_keys AS k
-JOIN router.model_router_api_keys AS budget ON budget.id = k.spend_budget_id
-WHERE k.id = @api_key_id::uuid AND k.installation_id = @installation_id::uuid AND k.deleted_at IS NULL
-FOR SHARE OF k, budget;
+SELECT id, spend_budget_id, credential_subject_id, scope
+FROM router.model_router_api_keys
+WHERE id = @api_key_id::uuid AND installation_id = @installation_id::uuid AND deleted_at IS NULL
+FOR SHARE;
 
 -- Subject state is authoritative on each admission, independent of client metadata.
 -- name: GetServingSubjectForAdmission :one
