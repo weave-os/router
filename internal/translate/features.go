@@ -460,16 +460,25 @@ func userPromptTextWithClientWrappers(content gjson.Result, normalizeKnownWrappe
 }
 
 func stripLeadingClientInjectedTextForRouting(text string) string {
-	if !isClaudeCodeInjectedBlock(text) {
-		return text
+	remainder := text
+	stripped := false
+	for {
+		trimmed := strings.TrimLeft(remainder, " \t\r\n")
+		if !isClaudeCodeInjectedBlock(trimmed) {
+			if stripped {
+				return strings.TrimSpace(remainder)
+			}
+			return remainder
+		}
+		blockEnd := leadingClaudeCodeInjectedBlockEndForRouting(trimmed)
+		if blockEnd == 0 {
+			// An unrecognized or incomplete wrapper must never enter the
+			// routing-only prompt view as user-authored text.
+			return ""
+		}
+		remainder = trimmed[blockEnd:]
+		stripped = true
 	}
-	remainder := WithoutLeadingClientInjectedText(text)
-	// An unrecognized or incomplete wrapper is still marked as injected.
-	// Do not let its raw contents enter the routing-only prompt view.
-	if isClaudeCodeInjectedBlock(remainder) {
-		return ""
-	}
-	return remainder
 }
 
 var claudeCodeInjectedBlockPrefixes = []string{
@@ -485,43 +494,22 @@ var claudeCodeInjectedBlockPrefixes = []string{
 }
 
 func isClaudeCodeInjectedBlock(text string) bool {
-	trimmed := strings.TrimLeft(text, " \t\r\n")
-	for _, prefix := range claudeCodeInjectedBlockPrefixes {
-		if strings.HasPrefix(trimmed, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
-func leadingClaudeCodeInjectedBlockEnd(trimmed string) int {
+	trimfunc leadingClaudeCodeInjectedBlockEnd(trimmed string) int {
 	if strings.HasPrefix(trimmed, "</summary>\n<result>") {
-		// The result body is arbitrary background-task output, not trusted
-		// markup. Validate structural markers only through the wrapper's
-		// closing usage tag; later user instructions may contain literal tags.
 		resultEnd := strings.Index(trimmed, "</result>")
 		if resultEnd < 0 {
 			return 0
 		}
 		blockEnd := resultEnd + len("</result>")
 		remainder := strings.TrimLeft(trimmed[blockEnd:], " \t\r\n")
-		if !strings.HasPrefix(remainder, "<usage>") {
-			return 0
+		if strings.HasPrefix(remainder, "<usage>") {
+			usageEnd := strings.Index(remainder, "</usage>")
+			if usageEnd < 0 {
+				return 0
+			}
+			blockEnd = len(trimmed) - len(remainder) + usageEnd + len("</usage>")
 		}
-		usageEnd := strings.Index(remainder, "</usage>")
-		if usageEnd < 0 {
-			return 0
-		}
-		wrapperEnd := len(trimmed) - len(remainder) + usageEnd + len("</usage>")
-		wrapper := trimmed[:wrapperEnd]
-		if strings.Count(wrapper, "</summary>") != 1 ||
-			strings.Count(wrapper, "<result>") != 1 ||
-			strings.Count(wrapper, "</result>") != 1 ||
-			strings.Count(wrapper, "<usage>") != 1 ||
-			strings.Count(wrapper, "</usage>") != 1 {
-			return 0
-		}
-		return wrapperEnd
+		return blockEnd
 	}
 	if !isClaudeCodeInjectedBlock(trimmed) {
 		return 0
@@ -531,6 +519,47 @@ func leadingClaudeCodeInjectedBlockEnd(trimmed string) int {
 		return 0
 	}
 	closingTag := "</" + trimmed[1:openingTagEnd] + ">"
+	closingTagStart := strings.Index(trimmed[openingTagEnd+1:], closingTag)
+	if closingTagStart < 0 {
+		return 0
+	}
+	return openingTagEnd + 1 + closingTagStart + len(closingTag)
+}
+
+func leadingClaudeCodeInjectedBlockEndForRouting(trimmed string) int {
+	if !strings.HasPrefix(trimmed, "</summary>\n<result>") {
+		return leadingClaudeCodeInjectedBlockEnd(trimmed)
+	}
+
+	// The result body is arbitrary background-task output, not trusted
+	// markup. Validate only the wrapper envelope; later user instructions
+	// may legitimately contain literal wrapper tags.
+	resultEnd := strings.Index(trimmed, "</result>")
+	if resultEnd < 0 {
+		return 0
+	}
+	blockEnd := resultEnd + len("</result>")
+	remainder := strings.TrimLeft(trimmed[blockEnd:], " \t\r\n")
+	if !strings.HasPrefix(remainder, "<usage>") {
+		return 0
+	}
+	usageEnd := strings.Index(remainder, "</usage>")
+	if usageEnd < 0 {
+		return 0
+	}
+	wrapperEnd := len(trimmed) - len(remainder) + usageEnd + len("</usage>")
+	wrapper := trimmed[:wrapperEnd]
+	if strings.Count(wrapper, "</summary>") != 1 ||
+		strings.Count(wrapper, "<result>") != 1 ||
+		strings.Count(wrapper, "</result>") != 1 ||
+		strings.Count(wrapper, "<usage>") != 1 ||
+		strings.Count(wrapper, "</usage>") != 1 {
+		return 0
+	}
+	return wrapperEnd
+}
+
+>"
 	closingTagStart := strings.Index(trimmed[openingTagEnd+1:], closingTag)
 	if closingTagStart < 0 {
 		return 0
