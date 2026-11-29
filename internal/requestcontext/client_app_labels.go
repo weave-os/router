@@ -18,6 +18,8 @@ func CompletionLogClientApp(id ClientIdentity) string {
 		return ClientAppGeminiCLI
 	case ClientAppOpencode:
 		return ClientAppOpencode
+	case ClientAppAntigravity:
+		return ClientAppAntigravity
 	default:
 		return "other"
 	}
