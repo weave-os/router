@@ -91,18 +91,19 @@ func (q *Queries) InsertCredentialSubjectInstallation(ctx context.Context, arg I
 const insertPersonalRoutingKey = `-- name: InsertPersonalRoutingKey :one
 INSERT INTO router.model_router_api_keys (
     id, spend_budget_id, installation_id, external_id, name,
-    key_prefix, key_hash, key_suffix, scope, credential_subject_id
+    key_prefix, key_hash, key_suffix, scope, credential_subject_id, spend_cap_usd_micros
 ) VALUES (
     $1::uuid, $2::uuid, $3::uuid, $4::varchar, $5::varchar,
-    $6::varchar, $7::varchar, $8::varchar, 'routing', $9::uuid
+    $6::varchar, $7::varchar, $8::varchar, 'routing', $9::uuid, $10::bigint
 ) RETURNING id, installation_id, external_id, name, key_prefix, key_hash, key_suffix, last_used_at, created_at, deleted_at, created_by, spend_cap_usd_micros, spent_usd_micros, scope, credential_subject_id, harness, shared_subscription_access, paid_fallback_on_subscription_refusal, public_jwk, spend_budget_id
 `
 
 type InsertPersonalRoutingKeyParams struct {
-	ID             uuid.UUID
-	SpendBudgetID  uuid.UUID
-	InstallationID uuid.UUID
-	ExternalID     string
+	ID               uuid.UUID
+	SpendBudgetID    uuid.UUID
+	InstallationID   uuid.UUID
+	ExternalID       string
+	SpendCapUsdMicros *int64
 	Name           *string
 	KeyPrefix      string
 	KeyHash        string
@@ -129,6 +130,7 @@ func (q *Queries) InsertPersonalRoutingKey(ctx context.Context, arg InsertPerson
 		arg.KeyHash,
 		arg.KeySuffix,
 		arg.SubjectID,
+		arg.SpendCapUsdMicros,
 	)
 	var i RouterModelRouterAPIKey
 	err := row.Scan(
