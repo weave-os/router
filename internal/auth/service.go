@@ -310,16 +310,16 @@ func (s *Service) issueScopedAPIKey(ctx context.Context, installationID string, 
 	keyHash, keyPrefix, keySuffix := APITokenFingerprint(rawToken)
 	externalID := GenerateID("kid")
 	key, err := s.apiKeys.Create(ctx, CreateAPIKeyParams{
-		SpendBudgetID:    spendBudgetID,
+		SpendBudgetID:     spendBudgetID,
 		SpendCapUsdMicros: spendCapUsdMicros,
-		InstallationID:   installationID,
-		ExternalID:     externalID,
-		Name:           name,
-		KeyPrefix:      keyPrefix,
-		KeyHash:        keyHash,
-		KeySuffix:      keySuffix,
-		Scope:          scope,
-		CreatedBy:      createdBy,
+		InstallationID:    installationID,
+		ExternalID: externalID,
+		Name:       name,
+		KeyPrefix:  keyPrefix,
+		KeyHash:    keyHash,
+		KeySuffix:  keySuffix,
+		Scope:      scope,
+		CreatedBy:  createdBy,
 	})
 	if err != nil {
 		return nil, "", err
