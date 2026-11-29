@@ -2786,6 +2786,11 @@ write_claude_beta_settings() {
 # path without our marker is the user's and stays untouched.
 WEAVE_ANTIGRAVITY_LAUNCHER_MARKER="# Weave Router Antigravity launcher."
 
+write_antigravity_key() {
+  (umask 077 && printf '%s\n' "$1" >"$antigravity_key_file")
+  chmod 600 "$antigravity_key_file"
+}
+
 # write_antigravity_launcher writes an agy wrapper that execs the next agy on
 # PATH with the router endpoint and key. The key is read at launch, so a
 # rotation only rewrites the key file.
@@ -7502,8 +7507,7 @@ fi
 
 if [ "$target" = "antigravity" ]; then
   if [ -n "$api_key" ]; then
-    printf '%s\n' "$api_key" >"$antigravity_key_file"
-    chmod 600 "$antigravity_key_file"
+    write_antigravity_key "$api_key"
     ok "Router key written to $antigravity_key_file"
   fi
   write_antigravity_launcher "$antigravity_launcher" "$antigravity_key_file" "${base_url%/}/antigravity"
