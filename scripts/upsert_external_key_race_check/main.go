@@ -49,7 +49,6 @@ func main() {
 	}
 }
 
-
 type externalKeyRowIterator interface {
 	Next() bool
 	Scan(dest ...any) error
