@@ -48,7 +48,7 @@ func TestCodexSharedWorkspaceSeatsAndLegacyReconnect(t *testing.T) {
 		require.NoError(t, err)
 		_, err = tx.Exec(ctx, `INSERT INTO router.credential_subject_installations(subject_id,installation_id,access_enabled) VALUES($1,$2,true)`, subject, installation)
 		require.NoError(t, err)
-		_, err = tx.Exec(ctx, `INSERT INTO router.model_router_api_keys(id,installation_id,external_id,key_prefix,key_hash,key_suffix,credential_subject_id) VALUES($1,$2,$3,'rk_',$4,'test',$5)`, key, installation, key.String(), uuid.NewString(), subject)
+		_, err = tx.Exec(ctx, `INSERT INTO router.model_router_api_keys(id,spend_budget_id,installation_id,external_id,key_prefix,key_hash,key_suffix,credential_subject_id) VALUES($1,$1,$2,$3,'rk_',$4,'test',$5)`, key, installation, key.String(), uuid.NewString(), subject)
 		require.NoError(t, err)
 		owners[i] = auth.SubscriptionOwner{SubscriberID: subject.String(), APIKeyID: key.String(), InstallationID: installation.String()}
 	}
