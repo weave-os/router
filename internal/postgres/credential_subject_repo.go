@@ -133,7 +133,7 @@ func (r *CredentialSubjectRepo) Rotate(ctx context.Context, externalID, subjectI
 			return auth.ErrAPIKeyNotFound
 		}
 		keyID := uuid.New()
-		row, err := queries.InsertPersonalRoutingKey(ctx, sqlc.InsertPersonalRoutingKeyParams{ID: keyID, SpendBudgetID: key.SpendBudgetID, InstallationID: installationID, SubjectID: subjectUUID, ExternalID: replacement.ExternalID, Name: replacement.Name, KeyPrefix: replacement.KeyPrefix, KeyHash: replacement.KeyHash, KeySuffix: replacement.KeySuffix})
+		row, err := queries.InsertPersonalRoutingKey(ctx, sqlc.InsertPersonalRoutingKeyParams{ID: keyID, SpendBudgetID: key.SpendBudgetID, InstallationID: installationID, SubjectID: subjectUUID, ExternalID: replacement.ExternalID, Name: replacement.Name, KeyPrefix: replacement.KeyPrefix, KeyHash: replacement.KeyHash, KeySuffix: replacement.KeySuffix, SpendCapUsdMicros: key.SpendCapUsdMicros})
 		if err != nil {
 			return err
 		}
