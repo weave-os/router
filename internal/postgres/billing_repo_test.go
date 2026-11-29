@@ -184,12 +184,12 @@ func TestAPIKeyRepositoryCreatesAndRotatesStableSpendBudget(t *testing.T) {
 
 	capMicros := int64(5_000_000)
 	original, err := repositories.APIKeys.Create(ctx, auth.CreateAPIKeyParams{
-		InstallationID: installation.ID,
-		ExternalID:     uuid.NewString(),
-		KeyPrefix:      "rk_",
-		KeyHash:        uuid.NewString(),
-		KeySuffix:      "0000",
-		Scope:          auth.ScopeRouting,
+		InstallationID:    installation.ID,
+		ExternalID:        uuid.NewString(),
+		KeyPrefix:         "rk_",
+		KeyHash:           uuid.NewString(),
+		KeySuffix:         "0000",
+		Scope:             auth.ScopeRouting,
 		SpendCapUsdMicros: &capMicros,
 	})
 	require.NoError(t, err)
