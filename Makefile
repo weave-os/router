@@ -218,9 +218,8 @@ up-hmm: ## Local-only legacy v4 sidecar; requires HMM_COMPOSE_EXTRA_FILE for ADC
 down: ## Stop the compose stack, including the optional HMM sidecar (keeps the postgres volume)
 	docker compose --profile hmm down
 
-down-hmm: ## Stop the compose stack including the optional HMM sidecar
-	docker compose -f docker-compose.yml -f sidecars/hmm/docker-compose.yml \
-		--profile hmm down
+down-hmm: ## Stop the compose stack including the optional HMM sidecar (pass HMM_COMPOSE_EXTRA_FILE used at startup)
+	docker compose $(HMM_COMPOSE_FILES) --profile hmm down
 
 logs: ## Tail the server logs
 	docker compose logs -f server
