@@ -140,6 +140,8 @@ func (c routerFeedbackCommand) handle(ctx context.Context, s *Service) error {
 
 const (
 	maxRouterFeedbackTrainingDeltaBytes = 256 * 1024
+	maxRouterFeedbackTrainingMessages   = 96
+	maxRouterFeedbackTrainingToolItems  = 256
 	maxRouterFeedbackToolFieldBytes     = 80
 	maxRouterFeedbackToolInputKeys      = 24
 )
@@ -171,64 +173,91 @@ func routerFeedbackTrainingDelta(env *translate.RequestEnvelope) ([]router.Conve
 			start++
 		}
 	}
-	return boundRouterFeedbackTrainingDelta(messages[start:ratedAssistant+1])
+	return boundRouterFeedbackTrainingDelta(messages[start : ratedAssistant+1])
 }
 
-// boundRouterFeedbackTrainingDelta applies the same 256 KiB content budget as
-// HMM's /route training delta. Newest messages and fields win; the output keeps
-// the original chronological order. The caller sends the truncation bit only
-// when a non-empty training delta is actually included.
+// boundRouterFeedbackTrainingDelta bounds both content and structure. The
+// newest messages and tool payloads win; the returned slice stays chronological.
 func boundRouterFeedbackTrainingDelta(messages []router.ConversationMessage) ([]router.ConversationMessage, bool) {
 	if len(messages) == 0 {
 		return nil, false
 	}
-	out := make([]router.ConversationMessage, len(messages))
-	remaining := maxRouterFeedbackTrainingDeltaBytes
 	truncated := false
+	if len(messages) > maxRouterFeedbackTrainingMessages {
+		messages = messages[len(messages)-maxRouterFeedbackTrainingMessages:]
+		truncated = true
+	}
+
+	out := make([]router.ConversationMessage, len(messages))
+	remainingBytes := maxRouterFeedbackTrainingDeltaBytes
+	remainingToolItems := maxRouterFeedbackTrainingToolItems
 
 	for i := len(messages) - 1; i >= 0; i-- {
 		message := messages[i]
-		message.Text, truncated = clipRouterFeedbackTrainingText(message.Text, &remaining, truncated)
+		message.Text, truncated = clipRouterFeedbackTrainingText(message.Text, &remainingBytes, truncated)
 
-		if len(message.ToolCalls) > 0 {
-			calls := make([]router.ConversationToolCall, len(message.ToolCalls))
-			for j := len(message.ToolCalls) - 1; j >= 0; j-- {
-				call := message.ToolCalls[j]
-				var fieldTruncated bool
-				call.Name, fieldTruncated = clipRouterFeedbackMetadata(call.Name, maxRouterFeedbackToolFieldBytes)
-				truncated = truncated || fieldTruncated
-
-				keys := call.InputKeys
-				if len(keys) > maxRouterFeedbackToolInputKeys {
-					keys = keys[:maxRouterFeedbackToolInputKeys]
-					truncated = true
-				}
-				if len(keys) > 0 {
-					call.InputKeys = make([]string, 0, len(keys))
-					for _, key := range keys {
-						clippedKey, keyTruncated := clipRouterFeedbackMetadata(key, maxRouterFeedbackToolFieldBytes)
-						truncated = truncated || keyTruncated
-						call.InputKeys = append(call.InputKeys, clippedKey)
-					}
-				}
-
-				call.InputJSON, truncated = clipRouterFeedbackTrainingText(call.InputJSON, &remaining, truncated)
-				calls[j] = call
+		calls := message.ToolCalls
+		if len(calls) > remainingToolItems {
+			calls = calls[len(calls)-remainingToolItems:]
+			truncated = true
+		}
+		boundedCalls := make([]router.ConversationToolCall, 0, len(calls))
+		for j := len(calls) - 1; j >= 0; j-- {
+			call := calls[j]
+			var fieldTruncated bool
+			call.Name, fieldTruncated = clipRouterFeedbackMetadata(call.Name, maxRouterFeedbackToolFieldBytes, &remainingBytes)
+			truncated = truncated || fieldTruncated
+			if call.Name == "" {
+				truncated = true
+				continue
 			}
-			message.ToolCalls = calls
+
+			keys := call.InputKeys
+			if len(keys) > maxRouterFeedbackToolInputKeys {
+				keys = keys[:maxRouterFeedbackToolInputKeys]
+				truncated = true
+			}
+			call.InputKeys = make([]string, 0, len(keys))
+			for _, key := range keys {
+				clippedKey, keyTruncated := clipRouterFeedbackMetadata(key, maxRouterFeedbackToolFieldBytes, &remainingBytes)
+				truncated = truncated || keyTruncated
+				if clippedKey != "" {
+					call.InputKeys = append(call.InputKeys, clippedKey)
+				}
+			}
+			call.InputJSON, truncated = clipRouterFeedbackTrainingText(call.InputJSON, &remainingBytes, truncated)
+			boundedCalls = append(boundedCalls, call)
+		}
+		for left, right := 0, len(boundedCalls)-1; left < right; left, right = left+1, right-1 {
+			boundedCalls[left], boundedCalls[right] = boundedCalls[right], boundedCalls[left]
+		}
+		message.ToolCalls = boundedCalls
+		remainingToolItems -= len(boundedCalls)
+		if remainingToolItems < 0 {
+			remainingToolItems = 0
 		}
 
-		if len(message.ToolResults) > 0 {
-			results := make([]router.ConversationToolResult, len(message.ToolResults))
-			for j := len(message.ToolResults) - 1; j >= 0; j-- {
-				result := message.ToolResults[j]
-				var fieldTruncated bool
-				result.ToolUseID, fieldTruncated = clipRouterFeedbackMetadata(result.ToolUseID, maxRouterFeedbackToolFieldBytes)
-				truncated = truncated || fieldTruncated
-				result.Text, truncated = clipRouterFeedbackTrainingText(result.Text, &remaining, truncated)
-				results[j] = result
-			}
-			message.ToolResults = results
+		results := message.ToolResults
+		if len(results) > remainingToolItems {
+			results = results[len(results)-remainingToolItems:]
+			truncated = true
+		}
+		boundedResults := make([]router.ConversationToolResult, 0, len(results))
+		for j := len(results) - 1; j >= 0; j-- {
+			result := results[j]
+			var fieldTruncated bool
+			result.ToolUseID, fieldTruncated = clipRouterFeedbackMetadata(result.ToolUseID, maxRouterFeedbackToolFieldBytes, &remainingBytes)
+			truncated = truncated || fieldTruncated
+			result.Text, truncated = clipRouterFeedbackTrainingText(result.Text, &remainingBytes, truncated)
+			boundedResults = append(boundedResults, result)
+		}
+		for left, right := 0, len(boundedResults)-1; left < right; left, right = left+1, right-1 {
+			boundedResults[left], boundedResults[right] = boundedResults[right], boundedResults[left]
+		}
+		message.ToolResults = boundedResults
+		remainingToolItems -= len(boundedResults)
+		if remainingToolItems < 0 {
+			remainingToolItems = 0
 		}
 		out[i] = message
 	}
@@ -250,14 +279,17 @@ func clipRouterFeedbackTrainingText(value string, remaining *int, alreadyTruncat
 	return clipped, true
 }
 
-func clipRouterFeedbackMetadata(value string, limit int) (string, bool) {
+func clipRouterFeedbackMetadata(value string, limit int, remaining *int) (string, bool) {
 	value = strings.TrimSpace(value)
-	if len(value) <= limit {
-		return value, false
+	truncated := false
+	if len(value) > limit {
+		end := limit
+		for end > 0 && !utf8.RuneStart(value[end]) {
+			end--
+		}
+		value = strings.TrimSpace(value[:end])
+		truncated = true
 	}
-	end := limit
-	for end > 0 && !utf8.RuneStart(value[end]) {
-		end--
-	}
-	return strings.TrimSpace(value[:end]), true
+	clipped, budgetTruncated := clipRouterFeedbackTrainingText(value, remaining, false)
+	return clipped, truncated || budgetTruncated
 }

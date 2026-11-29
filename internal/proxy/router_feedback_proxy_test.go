@@ -615,7 +615,10 @@ func TestService_RouterFeedbackCommand_BoundsOversizedTrainingToolInput(t *testi
 			{"role":"assistant","content":"starting"},
 			{"role":"user","content":"continue"},
 			{"role":"assistant","content":[{"type":"tool_use","id":"toolu_large","name":"exec","input":{"payload":"` + strings.Repeat("x", toolInputBytes) + `"}}]},
-			{"role":"user","content":"/rf+"}
+			{"role":"user","content":[
+				{"type":"tool_result","tool_use_id":"toolu_large","content":"tool completed"},
+				{"type":"text","text":"/rf+"}
+			]}
 		]
 	}`)
 	policyFeedback := &fakePolicyFeedbackRouter{}
@@ -633,11 +636,12 @@ func TestService_RouterFeedbackCommand_BoundsOversizedTrainingToolInput(t *testi
 	delta, ok := payloads[0]["training_conversation_delta"].([]router.ConversationMessage)
 	require.True(t, ok)
 	require.Len(t, delta, 2)
-	assert.Equal(t, "continue", delta[0].Text)
+	assert.Empty(t, delta[0].Text, "the newest tool input consumes the remaining content budget")
 	require.Len(t, delta[1].ToolCalls, 1)
+	assert.Equal(t, "exec", delta[1].ToolCalls[0].Name)
 	inputJSON := delta[1].ToolCalls[0].InputJSON
-	assert.NotEmpty(t, inputJSON)
-	assert.LessOrEqual(t, len(inputJSON)+len(delta[0].Text), maxTrainingDeltaBytes)
+	const inputPrefix = `{"payload":"`
+	assert.Equal(t, inputPrefix+strings.Repeat("x", maxTrainingDeltaBytes-len("exec")-len(inputPrefix)), inputJSON)
 }
 
 func TestService_RouterFeedbackCommand_DoesNotForwardPolicyFeedbackOutsideHMM(t *testing.T) {
