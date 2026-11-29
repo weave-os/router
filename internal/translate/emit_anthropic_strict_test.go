@@ -183,11 +183,32 @@ func TestAnthropicStrictSchemaCompatible_MemoizedRefRespectsDeeperDepth(t *testi
 			"L": map[string]any{"type": "string"},
 		},
 	}
-	ok, _ := anthropicStrictSchemaCompatibleCounted(schema, anthropicStrictMaxVisits, 6)
+	// maxDepth=7 reaches the deep $ref node so the memoized depth check runs;
+	// maxDepth=6 would reject that node earlier via depth > maxDepth alone.
+	ok, _ := anthropicStrictSchemaCompatibleCounted(schema, anthropicStrictMaxVisits, 7)
 	assert.False(t, ok, "memoized shallow $ref must still fail when reused past max depth")
 
 	ok, _ = anthropicStrictSchemaCompatibleCounted(schema, anthropicStrictMaxVisits, anthropicStrictMaxDepth)
 	assert.True(t, ok, "same schema must pass with a sufficient depth budget")
+}
+
+func TestAnthropicStrictSchemaCompatible_NullSubschemaInRefTarget(t *testing.T) {
+	schema := map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties": map[string]any{
+			"item": map[string]any{"$ref": "#/$defs/L"},
+		},
+		"required": []any{"item"},
+		"$defs": map[string]any{
+			"L": map[string]any{
+				"type":  "array",
+				"items": nil,
+			},
+		},
+	}
+	ok, _ := anthropicStrictSchemaCompatibleCounted(schema, anthropicStrictMaxVisits, anthropicStrictMaxDepth)
+	assert.False(t, ok, "null schema under a referenced definition must be incompatible")
 }
 
 func TestAnthropicStrictSchemaCompatible_DynamicRefsRejected(t *testing.T) {

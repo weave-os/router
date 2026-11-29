@@ -812,7 +812,9 @@ func anthropicStrictSchemaCompatibleCounted(v any, maxVisits, maxDepth int) (ok 
 // deepest absolute depth visited in this subtree (including this node).
 func (st *anthropicStrictWalkState) node(v any, depth int) (ok bool, maxReached int) {
 	if v == nil {
-		return true, depth
+		// JSON null is not a valid schema node; fail closed so it cannot be
+		// treated as compatible or inflate memoized relative depth.
+		return false, depth
 	}
 	st.visits++
 	if st.visits > st.maxVisit || depth > st.maxDepth {
