@@ -193,7 +193,6 @@ FROM router.model_router_api_keys AS request_key
 JOIN router.model_router_api_keys AS budget
   ON budget.id = request_key.spend_budget_id
 WHERE request_key.id = $1::uuid
-  AND request_key.deleted_at IS NULL
 `
 
 type GetModelRouterAPIKeySpendRow struct {
@@ -201,10 +200,10 @@ type GetModelRouterAPIKeySpendRow struct {
 	SpentUsdMicros    int64
 }
 
-// Resolve the stable spend-budget owner for every credential. Do not filter
-// the request key's soft-delete state: a request admitted before rotation may
-// reach this gate after the old key has been revoked. The owner row remains
-// durable and is shared by replacement keys.
+// Resolve the stable spend-budget owner for every credential, including a
+// soft-deleted request-key row. A request may authenticate before rotation
+// and reach the cap gate after revocation. New authentication and serving
+// admission still require the credential to be active.
 func (q *Queries) GetModelRouterAPIKeySpend(ctx context.Context, id uuid.UUID) (GetModelRouterAPIKeySpendRow, error) {
 	row := q.db.QueryRow(ctx, getModelRouterAPIKeySpend, id)
 	var i GetModelRouterAPIKeySpendRow
