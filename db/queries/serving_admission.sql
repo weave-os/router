@@ -6,7 +6,7 @@ FOR SHARE;
 
 -- Read the credential again after authentication so cache staleness cannot bypass revocation.
 -- name: GetServingCredentialForAdmission :one
-SELECT id, spend_budget_id, credential_subject_id, scope
+SELECT id, credential_subject_id, scope
 FROM router.model_router_api_keys
 WHERE id = @api_key_id::uuid AND installation_id = @installation_id::uuid AND deleted_at IS NULL
 FOR SHARE;
