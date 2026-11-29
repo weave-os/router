@@ -427,10 +427,6 @@ func userPromptTextGJSON(content gjson.Result) string {
 	return userPromptTextWithClientWrappers(content, false)
 }
 
-func userPromptTextGJSON(content gjson.Result) string {
-	return userPromptTextWithClientWrappers(content, false)
-}
-
 func hasUserPromptTextGJSON(content gjson.Result) bool {
 	if !content.Exists() {
 		return false
@@ -495,59 +491,33 @@ func userPromptTextWithClientWrappers(content gjson.Result, normalizeKnownWrappe
 // stripLeadingClientInjectedTextForRouting is deliberately separate from
 // WithoutLeadingClientInjectedText: routing requires fail-closed handling,
 // while other callers retain the legacy transcript/task-domain semantics.
+// stripLeadingClientInjectedTextForRouting removes client-injected wrappers
+// from the routing-only view. A quoted-result block is different: its body is
+// arbitrary background-task output and may contain the same closing tags as
+// the outer wrapper. There is no trustworthy textual boundary to extract a
+// suffix from, so discard that entire block. The caller still processes later
+// independent Anthropic text blocks.
 func stripLeadingClientInjectedTextForRouting(text string) string {
 	remainder := text
 	stripped := false
 	for {
-		trimmed := strings.TrimLeft(remainder, " \t\r\n")
+		trimmed := strings.TrimLeft(remainder, " \\t\\r\\n")
 		if !isClaudeCodeInjectedBlock(trimmed) {
 			if stripped {
 				return strings.TrimSpace(remainder)
 			}
 			return remainder
 		}
-		blockEnd := leadingClaudeCodeInjectedBlockEndForRouting(trimmed)
+		if strings.HasPrefix(trimmed, "</summary>\\n<result>") {
+			return ""
+		}
+		blockEnd := leadingClaudeCodeInjectedBlockEnd(trimmed)
 		if blockEnd == 0 {
 			return ""
 		}
 		remainder = trimmed[blockEnd:]
 		stripped = true
 	}
-}
-
-// leadingClaudeCodeInjectedBlockEndForRouting rejects ambiguous quoted-result
-// envelopes in this routing-only path. The usage trailer anchors the wrapper;
-// structural tokens after that trailer belong to the user's instruction and
-// are intentionally not counted as part of the wrapper.
-func leadingClaudeCodeInjectedBlockEndForRouting(trimmed string) int {
-	if strings.HasPrefix(trimmed, "</summary>\n<result>") {
-		resultEnd := strings.Index(trimmed, "</result>")
-		if resultEnd < 0 {
-			return 0
-		}
-		resultCloseEnd := resultEnd + len("</result>")
-		remainder := strings.TrimLeft(trimmed[resultCloseEnd:], " \t\r\n")
-		if !strings.HasPrefix(remainder, "<usage>") {
-			return 0
-		}
-		usageEnd := strings.Index(remainder, "</usage>")
-		if usageEnd < 0 {
-			return 0
-		}
-		wrapperEnd := len(trimmed) - len(remainder) + usageEnd + len("</usage>")
-		wrapper := trimmed[:wrapperEnd]
-		if strings.Count(wrapper, "</summary>") != 1 ||
-			strings.Count(wrapper, "<result>") != 1 ||
-			strings.Count(wrapper, "</result>") != 1 ||
-			strings.Count(wrapper, "<usage>") != 1 ||
-			strings.Count(wrapper, "</usage>") != 1 {
-			return 0
-		}
-		return wrapperEnd
-	}
-	// Preserve the established parser for the other known wrappers. A missing
-	// closing tag still returns zero, which the routing-only caller rejects.
-	return leadingClaudeCodeInjectedBlockEnd(trimmed)
 }
 
 var claudeCodeInjectedBlockPrefixes = []string{
