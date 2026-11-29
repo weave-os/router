@@ -211,8 +211,8 @@ HMM_COMPOSE_FILES = -f docker-compose.yml -f sidecars/hmm/docker-compose.yml $(i
 
 up-hmm: ## Local-only legacy v4 sidecar; requires HMM_COMPOSE_EXTRA_FILE for ADC + owned GCS stable lane (staging-01/prod-01)
 	docker compose $(HMM_COMPOSE_FILES) --profile hmm build hmm-sidecar
-	CLASSIFIER_IMAGE_DIGEST=$(docker image inspect --format '{{.Id}}' \
-		$(docker compose $(HMM_COMPOSE_FILES) --profile hmm config --images hmm-sidecar)) \
+	CLASSIFIER_IMAGE_DIGEST=$$(docker image inspect --format '{{.Id}}' \
+		$$(docker compose $(HMM_COMPOSE_FILES) --profile hmm config --images hmm-sidecar)) \
 		docker compose $(HMM_COMPOSE_FILES) --profile hmm up --build -d
 
 down: ## Stop the compose stack, including the optional HMM sidecar (keeps the postgres volume)
