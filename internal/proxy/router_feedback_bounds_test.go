@@ -46,7 +46,7 @@ func TestBoundRouterFeedbackTrainingDeltaBoundsMessagesToolItemsAndMetadata(t *t
 	toolItems := 0
 	stringBytes := 0
 	for _, message := range bounded {
-		stringBytes += len(message.Text)
+		stringBytes += len(message.Role) + len(message.Text)
 		for _, call := range message.ToolCalls {
 			toolItems++
 			stringBytes += len(call.Name) + len(call.InputJSON)
@@ -65,9 +65,12 @@ func TestBoundRouterFeedbackTrainingDeltaBoundsMessagesToolItemsAndMetadata(t *t
 		}
 		for _, result := range message.ToolResults {
 			toolItems++
-			stringBytes += len(result.ToolUseID) + len(result.Text)
+			stringBytes += len(result.ToolUseID) + len(result.ExitCategory) + len(result.Text)
 			if len(result.ToolUseID) > maxRouterFeedbackToolFieldBytes {
 				t.Fatalf("tool result ID length %d exceeds %d", len(result.ToolUseID), maxRouterFeedbackToolFieldBytes)
+			}
+			if len(result.ExitCategory) > maxRouterFeedbackToolFieldBytes {
+				t.Fatalf("tool result exit category length %d exceeds %d", len(result.ExitCategory), maxRouterFeedbackToolFieldBytes)
 			}
 		}
 	}

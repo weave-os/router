@@ -192,8 +192,10 @@ func boundRouterFeedbackTrainingDelta(messages []router.ConversationMessage) ([]
 	remainingBytes := maxRouterFeedbackTrainingDeltaBytes
 	remainingToolItems := maxRouterFeedbackTrainingToolItems
 
+	boundedMessages := make([]router.ConversationMessage, 0, len(messages))
 	for i := len(messages) - 1; i >= 0; i-- {
 		message := messages[i]
+		message.Role, truncated = clipRouterFeedbackMetadata(message.Role, maxRouterFeedbackToolFieldBytes, &remainingBytes)
 		message.Text, truncated = clipRouterFeedbackTrainingText(message.Text, &remainingBytes, truncated)
 
 		calls := message.ToolCalls
@@ -248,6 +250,8 @@ func boundRouterFeedbackTrainingDelta(messages []router.ConversationMessage) ([]
 			var fieldTruncated bool
 			result.ToolUseID, fieldTruncated = clipRouterFeedbackMetadata(result.ToolUseID, maxRouterFeedbackToolFieldBytes, &remainingBytes)
 			truncated = truncated || fieldTruncated
+			result.ExitCategory, fieldTruncated = clipRouterFeedbackMetadata(result.ExitCategory, maxRouterFeedbackToolFieldBytes, &remainingBytes)
+			truncated = truncated || fieldTruncated
 			result.Text, truncated = clipRouterFeedbackTrainingText(result.Text, &remainingBytes, truncated)
 			boundedResults = append(boundedResults, result)
 		}
@@ -259,9 +263,16 @@ func boundRouterFeedbackTrainingDelta(messages []router.ConversationMessage) ([]
 		if remainingToolItems < 0 {
 			remainingToolItems = 0
 		}
-		out[i] = message
+		if message.Role != "" {
+			boundedMessages = append(boundedMessages, message)
+		} else {
+			truncated = true
+		}
 	}
-	return out, truncated
+	for left, right := 0, len(boundedMessages)-1; left < right; left, right = left+1, right-1 {
+		boundedMessages[left], boundedMessages[right] = boundedMessages[right], boundedMessages[left]
+	}
+	return boundedMessages, truncated
 }
 
 func clipRouterFeedbackTrainingText(value string, remaining *int, alreadyTruncated bool) (string, bool) {
