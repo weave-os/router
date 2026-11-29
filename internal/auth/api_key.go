@@ -41,6 +41,7 @@ func (s APIKeyScope) TokenPrefix() string {
 type APIKey struct {
 	ID                                string
 	SpendBudgetID                     string
+	SpendCapUsdMicros                 *int64
 	InstallationID                    string
 	ExternalID                        string
 	Name                              *string
@@ -59,7 +60,8 @@ type APIKey struct {
 }
 
 type CreateAPIKeyParams struct {
-	SpendBudgetID  string
+	SpendBudgetID    string
+	SpendCapUsdMicros *int64
 	InstallationID string
 	ExternalID     string
 	Name           *string
