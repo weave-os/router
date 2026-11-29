@@ -39,11 +39,18 @@ conversations receive promotions or roster rollback. See
 [SERVING_CONTROL.md](SERVING_CONTROL.md#shared-code-cohorts-and-roster-configuration-selection-v3)
 for schema, retention and reader-rollout requirements.
 
-Rosters come from the admitted serving selection, not a boot file. The local
+Rosters come from the admitted serving selection, not a boot file. The plain local
 compose stack serves the same runtime from the stub's read-only serving
 registry directory (`ROUTER_SERVING_REGISTRY_URI` set to a local path). The
 legacy `ROUTER_POLICY_ENVIRONMENT` lane-head reader remains, local-dev only, for
-`make up-hmm` until a public v5 classifier package exists; managed boot refuses it. With no serving target or release, HMM strategies return HTTP 503.
+`make up-hmm` until a public v5 classifier package exists; managed boot refuses it.
+The `make up-hmm` overlay disables `ROUTER_SERVING_TARGET` and leaves
+`ROUTER_POLICY_RELEASE_DIR` empty, so it requires an already-published stable
+lane in the policy registry. Set `ROUTER_POLICY_ENVIRONMENT` in the server's
+`.env.local` and ensure it can read `WEAVE_REGISTRY_URI` (default
+`gs://weave_ml/weave_registry`). The target does not provision this registry
+or lane; without them the sidecar may start but HMM routes remain unavailable.
+With no serving target or valid policy release, HMM strategies return HTTP 503.
 
 Per decision: Go's deterministic pick serves (reason suffixed `:go_selection`)
 and the sidecar's classifier label/confidence is kept. Explicit force-cluster
