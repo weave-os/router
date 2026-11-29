@@ -2258,6 +2258,131 @@ func TestCrossFormat_OpenAIToAnthropic_PreservesStrictWhenNestedContainerPropert
 	}
 }
 
+// Legacy / side-channel schema keywords the walker must refuse under strict
+// without rewriting the emitted input_schema.
+func TestCrossFormat_OpenAIToAnthropic_OmitsStrictForLegacySchemaSideChannels(t *testing.T) {
+	cases := []struct {
+		name           string
+		parametersJSON string
+		assertSchema   func(t *testing.T, inputSchema map[string]any)
+	}{
+		{
+			name: "dependencies schema dependency",
+			parametersJSON: `{
+				"type": "object",
+				"properties": {
+					"a": {"type": "string"},
+					"b": {"type": "string"}
+				},
+				"required": ["a", "b"],
+				"additionalProperties": false,
+				"dependencies": {
+					"a": {"minLength": 8}
+				}
+			}`,
+			assertSchema: func(t *testing.T, inputSchema map[string]any) {
+				deps := getMap(t, inputSchema, "dependencies")
+				a := getMap(t, deps, "a")
+				assert.InDelta(t, float64(8), a["minLength"], 1e-9,
+					"schema dependency must be preserved; only strict is dropped")
+			},
+		},
+		{
+			name: "additionalItems schema",
+			parametersJSON: `{
+				"type": "object",
+				"properties": {
+					"tuple": {
+						"type": "array",
+						"items": [{"type": "string"}],
+						"additionalItems": {
+							"type": "object",
+							"additionalProperties": true
+						}
+					}
+				},
+				"required": ["tuple"],
+				"additionalProperties": false
+			}`,
+			assertSchema: func(t *testing.T, inputSchema map[string]any) {
+				tuple := getMap(t, getMap(t, inputSchema, "properties"), "tuple")
+				ai := getMap(t, tuple, "additionalItems")
+				assert.Equal(t, true, ai["additionalProperties"],
+					"additionalItems schema must be preserved; only strict is dropped")
+			},
+		},
+		{
+			name: "contentSchema present",
+			parametersJSON: `{
+				"type": "object",
+				"properties": {
+					"blob": {
+						"type": "string",
+						"contentMediaType": "application/json",
+						"contentSchema": {
+							"type": "object",
+							"properties": {"k": {"type": "string"}},
+							"required": ["k"],
+							"additionalProperties": false
+						}
+					}
+				},
+				"required": ["blob"],
+				"additionalProperties": false
+			}`,
+			assertSchema: func(t *testing.T, inputSchema map[string]any) {
+				blob := getMap(t, getMap(t, inputSchema, "properties"), "blob")
+				assert.Contains(t, blob, "contentSchema",
+					"contentSchema must be preserved; only strict is dropped")
+			},
+		},
+		{
+			name: "non-local $ref",
+			parametersJSON: `{
+				"type": "object",
+				"properties": {
+					"item": {"$ref": "#/components/schemas/X"}
+				},
+				"required": ["item"],
+				"additionalProperties": false
+			}`,
+			assertSchema: func(t *testing.T, inputSchema map[string]any) {
+				item := getMap(t, getMap(t, inputSchema, "properties"), "item")
+				assert.Equal(t, "#/components/schemas/X", item["$ref"],
+					"non-local $ref must be preserved; only strict is dropped")
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(`{
+				"model": "gpt-4",
+				"messages": [{"role": "user", "content": "hi"}],
+				"tools": [{
+					"type": "function",
+					"function": {
+						"name": "side_channel",
+						"description": "Legacy schema side channel",
+						"strict": true,
+						"parameters": ` + tc.parametersJSON + `
+					}
+				}]
+			}`)
+			env, err := translate.ParseOpenAI(body)
+			require.NoError(t, err)
+			prep, err := env.PrepareAnthropic(http.Header{}, translate.EmitOptions{
+				TargetModel:  "claude-sonnet-4-6",
+				Capabilities: router.Lookup("claude-sonnet-4-6"),
+			})
+			require.NoError(t, err)
+
+			tool := mustAs[map[string]any](t, getArray(t, unmarshalBody(t, prep.Body), "tools")[0])
+			assert.NotContains(t, tool, "strict")
+			tc.assertSchema(t, getMap(t, tool, "input_schema"))
+		})
+	}
+}
+
 func TestCrossFormat_AnthropicToOpenAI_InputSchemaBecomesParameters(t *testing.T) {
 	body := []byte(`{
 		"model": "claude-sonnet-4-20250514",

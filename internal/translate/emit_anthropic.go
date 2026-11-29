@@ -712,6 +712,7 @@ var anthropicStrictForbiddenKeys = map[string]struct{}{
 	"dependentSchemas":      {},
 	"unevaluatedProperties": {},
 	"unevaluatedItems":      {},
+	"contentSchema":         {},
 }
 
 // anthropicStrictNameBagKeys map names → schemas. Keys are never treated as
@@ -725,7 +726,8 @@ var anthropicStrictNameBagKeys = []string{
 }
 
 // anthropicStrictSchemaChildKeys hold a nested schema or schema array. Boolean
-// additionalProperties / unevaluated* values are not walked as schemas.
+// additionalProperties / unevaluated* / additionalItems values are not walked
+// as schemas.
 var anthropicStrictSchemaChildKeys = []string{
 	"items",
 	"prefixItems",
@@ -735,12 +737,15 @@ var anthropicStrictSchemaChildKeys = []string{
 	"else",
 	"propertyNames",
 	"additionalProperties",
+	"additionalItems",
 	"unevaluatedProperties",
 	"unevaluatedItems",
+	"contentSchema",
 }
 
 func anthropicStrictSchemaCompatible(v any) bool {
-	return anthropicStrictSchemaNodeCompatible(v)
+	root, _ := v.(map[string]any)
+	return anthropicStrictSchemaNodeCompatible(v, root, nil)
 }
 
 // anthropicStrictSchemaNodeCompatible is a schema-aware walk: keyword and object
@@ -748,12 +753,47 @@ func anthropicStrictSchemaCompatible(v any) bool {
 // Nested schemas under known schema-valued keywords are still validated. This is
 // not a full JSON Schema validator — unknown constructs stay conservative via
 // the forbid list, and incompatibility only omits strict.
-func anthropicStrictSchemaNodeCompatible(v any) bool {
+func anthropicStrictSchemaNodeCompatible(v any, root map[string]any, visiting map[string]struct{}) bool {
 	if v == nil {
 		return true
 	}
 	switch node := v.(type) {
 	case map[string]any:
+		if ref, ok := node["$ref"].(string); ok {
+			if visiting == nil {
+				visiting = map[string]struct{}{}
+			}
+			if _, seen := visiting[ref]; seen {
+				return false
+			}
+			target, resolved := anthropicStrictResolveLocalRef(root, ref)
+			if !resolved {
+				return false
+			}
+			visiting[ref] = struct{}{}
+			ok := anthropicStrictSchemaNodeCompatible(target, root, visiting)
+			delete(visiting, ref)
+			if !ok {
+				return false
+			}
+		}
+		// Draft-07 schema dependencies are side channels the forbid list's
+		// dependentSchemas entry does not cover; property dependencies (string
+		// arrays) are left alone.
+		if deps, ok := node["dependencies"].(map[string]any); ok {
+			for _, dep := range deps {
+				if _, isSchema := dep.(map[string]any); isSchema {
+					return false
+				}
+			}
+		}
+		// additionalItems as a schema is unsupported under Anthropic strict;
+		// boolean forms are handled below without a blind forbid.
+		if ai, ok := node["additionalItems"]; ok {
+			if _, isSchema := ai.(map[string]any); isSchema {
+				return false
+			}
+		}
 		// Anthropic strict objects require an explicit additionalProperties:false;
 		// absence is treated as incompatible (do not rewrite the schema).
 		if anthropicSchemaDescribesObject(node) {
@@ -763,6 +803,9 @@ func anthropicStrictSchemaNodeCompatible(v any) bool {
 			}
 		}
 		for k, child := range node {
+			if k == "$ref" {
+				continue
+			}
 			if _, forbidden := anthropicStrictForbiddenKeys[k]; forbidden {
 				return false
 			}
@@ -776,7 +819,7 @@ func anthropicStrictSchemaNodeCompatible(v any) bool {
 				continue
 			}
 			for _, child := range bag {
-				if !anthropicStrictSchemaNodeCompatible(child) {
+				if !anthropicStrictSchemaNodeCompatible(child, root, visiting) {
 					return false
 				}
 			}
@@ -787,19 +830,19 @@ func anthropicStrictSchemaNodeCompatible(v any) bool {
 				continue
 			}
 			switch childKey {
-			case "additionalProperties", "unevaluatedProperties", "unevaluatedItems":
+			case "additionalProperties", "additionalItems", "unevaluatedProperties", "unevaluatedItems":
 				if _, isBool := child.(bool); isBool {
 					continue
 				}
 			}
-			if !anthropicStrictSchemaNodeCompatible(child) {
+			if !anthropicStrictSchemaNodeCompatible(child, root, visiting) {
 				return false
 			}
 		}
 		return true
 	case []any:
 		for _, child := range node {
-			if !anthropicStrictSchemaNodeCompatible(child) {
+			if !anthropicStrictSchemaNodeCompatible(child, root, visiting) {
 				return false
 			}
 		}
@@ -807,6 +850,28 @@ func anthropicStrictSchemaNodeCompatible(v any) bool {
 	default:
 		return true
 	}
+}
+
+// anthropicStrictResolveLocalRef resolves only single-segment local pointers
+// into the root's $defs or definitions. Anything else (external, nested
+// pointer, missing target) is treated as unresolvable.
+func anthropicStrictResolveLocalRef(root map[string]any, ref string) (any, bool) {
+	if root == nil || ref == "" {
+		return nil, false
+	}
+	for _, defsKey := range []string{"$defs", "definitions"} {
+		name, ok := strings.CutPrefix(ref, "#/"+defsKey+"/")
+		if !ok || name == "" || strings.Contains(name, "/") {
+			continue
+		}
+		defs, _ := root[defsKey].(map[string]any)
+		target, exists := defs[name]
+		if !exists {
+			return nil, false
+		}
+		return target, true
+	}
+	return nil, false
 }
 
 func anthropicStrictMinItemsOK(v any) bool {
