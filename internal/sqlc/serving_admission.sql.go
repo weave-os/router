@@ -90,7 +90,7 @@ type GetServingCredentialForAdmissionRow struct {
 
 // Read the credential again after authentication so cache staleness cannot bypass revocation.
 //
-//	SELECT id, credential_subject_id, scope
+//	SELECT id, spend_budget_id, credential_subject_id, scope
 //	FROM router.model_router_api_keys
 //	WHERE id = $1::uuid AND installation_id = $2::uuid AND deleted_at IS NULL
 //	FOR SHARE
