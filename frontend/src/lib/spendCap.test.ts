@@ -1,6 +1,6 @@
 import { parseSpendCapUsdMicros } from "./spendCap";
 
-test.each([
+test.each<[string, number]>([
   ["50", 50_000_000],
   ["0", 0],
   ["1.2", 1_200_000],
@@ -10,11 +10,11 @@ test.each([
   expect(parseSpendCapUsdMicros(input)).toBe(expected);
 });
 
-test.each(["", "   "])("leaves a blank cap uncapped", input => {
+test.each<string>(["", "   "])("leaves a blank cap uncapped", input => {
   expect(parseSpendCapUsdMicros(input)).toBeUndefined();
 });
 
-test.each(["-1", ".5", "1.", "1e2", "1.1234567", "$50"])(
+test.each<string>(["-1", ".5", "1.", "1e2", "1.1234567", "$50"])(
   "rejects invalid spend-cap input %s",
   input => {
     expect(() => parseSpendCapUsdMicros(input)).toThrow();
