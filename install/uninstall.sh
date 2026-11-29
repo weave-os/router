@@ -1033,6 +1033,11 @@ fi
 # ---------- antigravity uninstall path ----------
 
 if [ "$target" = "antigravity" ]; then
+  if [ "$scope" = "project" ]; then
+    [ -n "${WEAVE_UNINSTALL_ALL_CHILD:-}" ] && exit 3
+    err "--antigravity installs in user scope only. Drop --scope project."
+    exit 2
+  fi
   antigravity_base="$HOME"
   if [ -n "$install_dir" ]; then
     antigravity_base="$(cd "$install_dir" 2>/dev/null && pwd || echo "$install_dir")"
