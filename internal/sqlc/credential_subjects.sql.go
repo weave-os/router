@@ -111,14 +111,15 @@ type InsertPersonalRoutingKeyParams struct {
 	SpendCapUsdMicros *int64
 }
 
-// Personal issuance never rebinds or rotates an installation-shared key.
-//
+// Personal issuance creates a new budget owner; rotation passes the existing
+// owner ID and its cap into this same insert.
 //	INSERT INTO router.model_router_api_keys (
-//	    installation_id, external_id, name, key_prefix, key_hash, key_suffix, scope, credential_subject_id
+//	    id, spend_budget_id, installation_id, external_id, name,
+//	    key_prefix, key_hash, key_suffix, scope, credential_subject_id, spend_cap_usd_micros
 //	) VALUES (
-//	    $1::uuid, $2::varchar, $3::varchar,
-//	    $4::varchar, $5::varchar, $6::varchar, 'routing', $7::uuid
-//	) RETURNING id, installation_id, external_id, name, key_prefix, key_hash, key_suffix, last_used_at, created_at, deleted_at, created_by, spend_cap_usd_micros, spent_usd_micros, scope, credential_subject_id, harness, shared_subscription_access, paid_fallback_on_subscription_refusal, public_jwk
+//	    $1::uuid, $2::uuid, $3::uuid, $4::varchar, $5::varchar,
+//	    $6::varchar, $7::varchar, $8::varchar, 'routing', $9::uuid, $10::bigint
+//	) RETURNING id, installation_id, external_id, name, key_prefix, key_hash, key_suffix, last_used_at, created_at, deleted_at, created_by, spend_cap_usd_micros, spent_usd_micros, scope, credential_subject_id, harness, shared_subscription_access, paid_fallback_on_subscription_refusal, public_jwk, spend_budget_id
 func (q *Queries) InsertPersonalRoutingKey(ctx context.Context, arg InsertPersonalRoutingKeyParams) (RouterModelRouterAPIKey, error) {
 	row := q.db.QueryRow(ctx, insertPersonalRoutingKey,
 		arg.ID,
