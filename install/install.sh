@@ -3321,6 +3321,12 @@ resolve_installed_endpoint() {
       found="${found%/}"
       found="${found%/v1}"
       ;;
+    antigravity)
+      if grep -Fq "$WEAVE_ANTIGRAVITY_LAUNCHER_MARKER" "$antigravity_launcher" 2>/dev/null; then
+        found="$(sed -n 's/^endpoint=//p' "$antigravity_launcher" | head -n 1)"
+      fi
+      found="${found%/antigravity}"
+      ;;
   esac
   printf '%s' "${found%/}"
 }
