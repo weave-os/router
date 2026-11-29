@@ -4,7 +4,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -1864,6 +1866,249 @@ func TestCrossFormat_OpenAIToAnthropic_PreservesStrictForNullableObject(t *testi
 	address := getMap(t, getMap(t, inputSchema, "properties"), "address")
 	assert.Equal(t, []any{"object", "null"}, address["type"])
 	assert.Equal(t, false, address["additionalProperties"])
+}
+
+// Root composition is lifted for emit but remains incompatible for Anthropic
+// strict: omit the flag while keeping the lifted input_schema.
+func TestCrossFormat_OpenAIToAnthropic_OmitsStrictForRootComposition(t *testing.T) {
+	cases := []struct {
+		name      string
+		compKey   string
+		compJSON  string
+		wantProps []string
+	}{
+		{
+			name:     "root oneOf",
+			compKey:  "oneOf",
+			compJSON: `"oneOf":[{"type":"object","properties":{"a":{"type":"string"}},"required":["a"],"additionalProperties":false},{"type":"object","properties":{"b":{"type":"string"}},"required":["b"],"additionalProperties":false}]`,
+			wantProps: []string{"base", "a", "b"},
+		},
+		{
+			name:     "root anyOf",
+			compKey:  "anyOf",
+			compJSON: `"anyOf":[{"type":"object","properties":{"a":{"type":"string"}},"required":["a"],"additionalProperties":false},{"type":"object","properties":{"b":{"type":"string"}},"required":["b"],"additionalProperties":false}]`,
+			wantProps: []string{"base", "a", "b"},
+		},
+		{
+			name:     "root allOf",
+			compKey:  "allOf",
+			compJSON: `"allOf":[{"properties":{"extra":{"type":"string"}},"required":["extra"]}]`,
+			wantProps: []string{"base", "extra"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(`{
+				"model": "gpt-4",
+				"messages": [{"role": "user", "content": "hi"}],
+				"tools": [{
+					"type": "function",
+					"function": {
+						"name": "compose",
+						"description": "Composition",
+						"strict": true,
+						"parameters": {
+							"type": "object",
+							"properties": {"base": {"type": "string"}},
+							"required": ["base"],
+							"additionalProperties": false,
+							` + tc.compJSON + `
+						}
+					}
+				}]
+			}`)
+			env, err := translate.ParseOpenAI(body)
+			require.NoError(t, err)
+			prep, err := env.PrepareAnthropic(http.Header{}, translate.EmitOptions{
+				TargetModel:  "claude-sonnet-4-6",
+				Capabilities: router.Lookup("claude-sonnet-4-6"),
+			})
+			require.NoError(t, err)
+
+			tool := mustAs[map[string]any](t, getArray(t, unmarshalBody(t, prep.Body), "tools")[0])
+			assert.Equal(t, "compose", tool["name"])
+			assert.NotContains(t, tool, "strict",
+				"original root %s must omit strict even though emit lifts composition", tc.compKey)
+			inputSchema := getMap(t, tool, "input_schema")
+			assert.NotContains(t, inputSchema, tc.compKey, "emit must still lift top-level composition")
+			assert.Equal(t, "object", inputSchema["type"])
+			assert.Equal(t, false, inputSchema["additionalProperties"], "lifted schema content must be preserved")
+			props := getMap(t, inputSchema, "properties")
+			assert.ElementsMatch(t, tc.wantProps, slices.Collect(maps.Keys(props)))
+		})
+	}
+}
+
+// Implicit object schemas (properties/required without type) still require an
+// explicit additionalProperties:false under Anthropic strict.
+func TestCrossFormat_OpenAIToAnthropic_ImplicitObjectAdditionalPropertiesStrict(t *testing.T) {
+	cases := []struct {
+		name       string
+		apFragment string
+		wantStrict bool
+		apAbsent   bool
+		wantAP     any
+	}{
+		{
+			name:       "implicit object missing additionalProperties omits strict",
+			apFragment: "",
+			wantStrict: false,
+			apAbsent:   true,
+		},
+		{
+			name:       "implicit object with additionalProperties false keeps strict",
+			apFragment: `,"additionalProperties": false`,
+			wantStrict: true,
+			wantAP:     false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(`{
+				"model": "gpt-4",
+				"messages": [{"role": "user", "content": "hi"}],
+				"tools": [{
+					"type": "function",
+					"function": {
+						"name": "implicit_root",
+						"description": "Implicit object",
+						"strict": true,
+						"parameters": {
+							"properties": {"location": {"type": "string"}},
+							"required": ["location"]` + tc.apFragment + `
+						}
+					}
+				}]
+			}`)
+			env, err := translate.ParseOpenAI(body)
+			require.NoError(t, err)
+			prep, err := env.PrepareAnthropic(http.Header{}, translate.EmitOptions{
+				TargetModel:  "claude-sonnet-4-6",
+				Capabilities: router.Lookup("claude-sonnet-4-6"),
+			})
+			require.NoError(t, err)
+
+			tool := mustAs[map[string]any](t, getArray(t, unmarshalBody(t, prep.Body), "tools")[0])
+			assert.Equal(t, "implicit_root", tool["name"])
+			if tc.wantStrict {
+				assert.Equal(t, true, tool["strict"])
+			} else {
+				assert.NotContains(t, tool, "strict")
+			}
+			inputSchema := getMap(t, tool, "input_schema")
+			assert.Equal(t, "string", getMap(t, getMap(t, inputSchema, "properties"), "location")["type"])
+			assert.ElementsMatch(t, []any{"location"}, inputSchema["required"])
+			if tc.apAbsent {
+				assert.NotContains(t, inputSchema, "additionalProperties",
+					"missing additionalProperties must be preserved; only strict is dropped")
+				return
+			}
+			assert.Equal(t, tc.wantAP, inputSchema["additionalProperties"])
+		})
+	}
+}
+
+// Property names that collide with forbidden schema keywords must not drop
+// strict; only real keyword usage on schema nodes does.
+func TestCrossFormat_OpenAIToAnthropic_PreservesStrictWhenPropertyNameCollides(t *testing.T) {
+	cases := []struct {
+		name         string
+		propertyName string
+	}{
+		{name: "property named minimum", propertyName: "minimum"},
+		{name: "property named oneOf", propertyName: "oneOf"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(`{
+				"model": "gpt-4",
+				"messages": [{"role": "user", "content": "hi"}],
+				"tools": [{
+					"type": "function",
+					"function": {
+						"name": "named_field",
+						"description": "Name collision",
+						"strict": true,
+						"parameters": {
+							"type": "object",
+							"properties": {
+								"` + tc.propertyName + `": {"type": "string"}
+							},
+							"required": ["` + tc.propertyName + `"],
+							"additionalProperties": false
+						}
+					}
+				}]
+			}`)
+			env, err := translate.ParseOpenAI(body)
+			require.NoError(t, err)
+			prep, err := env.PrepareAnthropic(http.Header{}, translate.EmitOptions{
+				TargetModel:  "claude-sonnet-4-6",
+				Capabilities: router.Lookup("claude-sonnet-4-6"),
+			})
+			require.NoError(t, err)
+
+			tool := mustAs[map[string]any](t, getArray(t, unmarshalBody(t, prep.Body), "tools")[0])
+			assert.Equal(t, "named_field", tool["name"])
+			assert.Equal(t, true, tool["strict"],
+				"property name %q must not be treated as a schema keyword", tc.propertyName)
+			inputSchema := getMap(t, tool, "input_schema")
+			assert.Equal(t, false, inputSchema["additionalProperties"])
+			prop := getMap(t, getMap(t, inputSchema, "properties"), tc.propertyName)
+			assert.Equal(t, "string", prop["type"])
+		})
+	}
+}
+
+// Definition names that collide with forbidden keywords are name-bag keys, not
+// schema keywords; compatible definition bodies keep strict.
+func TestCrossFormat_OpenAIToAnthropic_PreservesStrictWhenDefinitionNameCollides(t *testing.T) {
+	body := []byte(`{
+		"model": "gpt-4",
+		"messages": [{"role": "user", "content": "hi"}],
+		"tools": [{
+			"type": "function",
+			"function": {
+				"name": "uses_def",
+				"description": "Definition name collision",
+				"strict": true,
+				"parameters": {
+					"type": "object",
+					"properties": {
+						"item": {"$ref": "#/$defs/minimum"}
+					},
+					"required": ["item"],
+					"additionalProperties": false,
+					"$defs": {
+						"minimum": {
+							"type": "object",
+							"properties": {"label": {"type": "string"}},
+							"required": ["label"],
+							"additionalProperties": false
+						}
+					}
+				}
+			}
+		}]
+	}`)
+	env, err := translate.ParseOpenAI(body)
+	require.NoError(t, err)
+	prep, err := env.PrepareAnthropic(http.Header{}, translate.EmitOptions{
+		TargetModel:  "claude-sonnet-4-6",
+		Capabilities: router.Lookup("claude-sonnet-4-6"),
+	})
+	require.NoError(t, err)
+
+	tool := mustAs[map[string]any](t, getArray(t, unmarshalBody(t, prep.Body), "tools")[0])
+	assert.Equal(t, "uses_def", tool["name"])
+	assert.Equal(t, true, tool["strict"],
+		"definition name minimum must not be treated as a schema keyword")
+	inputSchema := getMap(t, tool, "input_schema")
+	assert.Equal(t, false, inputSchema["additionalProperties"])
+	defs := getMap(t, inputSchema, "$defs")
+	minimum := getMap(t, defs, "minimum")
+	assert.Equal(t, "object", minimum["type"])
+	assert.Equal(t, false, minimum["additionalProperties"])
 }
 
 func TestCrossFormat_AnthropicToOpenAI_InputSchemaBecomesParameters(t *testing.T) {

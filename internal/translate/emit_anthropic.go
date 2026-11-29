@@ -654,8 +654,13 @@ func writeAnthropicTools(jw *jsonWriter, body []byte, strictToolsOK bool) {
 			jw.Raw(desc.Raw)
 		}
 		var inputSchema any
+		strictSchemaOK := true
 		if params := fn.Get("parameters"); params.Exists() {
-			inputSchema = sanitizeAnthropicInputSchema(params.Value())
+			rawParams := params.Value()
+			// Compatibility runs on the pattern-sanitized original so top-level
+			// composition lifted for emit cannot hide incompatibilities.
+			strictSchemaOK = anthropicStrictSchemaCompatible(sanitizeAnthropicSchema(rawParams))
+			inputSchema = sanitizeAnthropicInputSchema(rawParams)
 			if raw, err := json.Marshal(inputSchema); err == nil {
 				jw.Key("input_schema")
 				jw.Raw(string(raw))
@@ -666,7 +671,7 @@ func writeAnthropicTools(jw *jsonWriter, body []byte, strictToolsOK bool) {
 			}
 		}
 		if strict := fn.Get("strict"); isJSONBool(strict) && strict.Bool() &&
-			strictToolsOK && anthropicStrictSchemaCompatible(inputSchema) {
+			strictToolsOK && strictSchemaOK {
 			jw.Key("strict")
 			jw.Bool(true)
 		}
@@ -677,23 +682,34 @@ func writeAnthropicTools(jw *jsonWriter, body []byte, strictToolsOK bool) {
 }
 
 // anthropicStrictForbiddenKeys are JSON Schema keywords Anthropic rejects under
-// strict tool use / structured outputs. Presence means we omit strict rather
-// than rewriting the schema.
+// strict tool use / structured outputs. Presence on a schema node means we omit
+// strict rather than rewriting the schema. Property / definition names are not
+// checked against this set (see anthropicStrictSchemaNodeCompatible).
 var anthropicStrictForbiddenKeys = map[string]struct{}{
-	"minimum":           {},
-	"maximum":           {},
-	"multipleOf":        {},
-	"exclusiveMinimum":  {},
-	"exclusiveMaximum":  {},
-	"minLength":         {},
-	"maxLength":         {},
-	"maxItems":          {},
-	"uniqueItems":       {},
-	"oneOf":             {},
-	"not":               {},
+	"minimum":          {},
+	"maximum":          {},
+	"multipleOf":       {},
+	"exclusiveMinimum": {},
+	"exclusiveMaximum": {},
+	"minLength":        {},
+	"maxLength":        {},
+	"maxItems":         {},
+	"uniqueItems":      {},
+	"oneOf":            {},
+	"anyOf":            {},
+	"allOf":            {},
+	"not":              {},
 }
 
 func anthropicStrictSchemaCompatible(v any) bool {
+	return anthropicStrictSchemaNodeCompatible(v)
+}
+
+// anthropicStrictSchemaNodeCompatible walks a JSON Schema node. Keyword checks
+// apply only to schema objects; properties / $defs / definitions maps are name
+// bags whose keys are never treated as keywords. Nested property schemas, array
+// items, additionalProperties schemas, and definitions are still validated.
+func anthropicStrictSchemaNodeCompatible(v any) bool {
 	if v == nil {
 		return true
 	}
@@ -711,33 +727,40 @@ func anthropicStrictSchemaCompatible(v any) bool {
 			if _, forbidden := anthropicStrictForbiddenKeys[k]; forbidden {
 				return false
 			}
-			if k == "minItems" {
-				switch n := child.(type) {
-				case float64:
-					if n != 0 && n != 1 {
-						return false
-					}
-				case int:
-					if n != 0 && n != 1 {
-						return false
-					}
-				case json.Number:
-					f, err := n.Float64()
-					if err != nil || (f != 0 && f != 1) {
-						return false
-					}
-				default:
+			if k == "minItems" && !anthropicStrictMinItemsOK(child) {
+				return false
+			}
+		}
+		if props, ok := node["properties"].(map[string]any); ok {
+			for _, propSchema := range props {
+				if !anthropicStrictSchemaNodeCompatible(propSchema) {
 					return false
 				}
 			}
-			if !anthropicStrictSchemaCompatible(child) {
+		}
+		if items, present := node["items"]; present {
+			if !anthropicStrictSchemaNodeCompatible(items) {
 				return false
+			}
+		}
+		if ap, ok := node["additionalProperties"].(map[string]any); ok {
+			if !anthropicStrictSchemaNodeCompatible(ap) {
+				return false
+			}
+		}
+		for _, defsKey := range []string{"$defs", "definitions"} {
+			if defs, ok := node[defsKey].(map[string]any); ok {
+				for _, def := range defs {
+					if !anthropicStrictSchemaNodeCompatible(def) {
+						return false
+					}
+				}
 			}
 		}
 		return true
 	case []any:
 		for _, child := range node {
-			if !anthropicStrictSchemaCompatible(child) {
+			if !anthropicStrictSchemaNodeCompatible(child) {
 				return false
 			}
 		}
@@ -747,19 +770,42 @@ func anthropicStrictSchemaCompatible(v any) bool {
 	}
 }
 
-// anthropicSchemaDescribesObject reports whether a schema node is an object
-// type (string "object" or a type union containing "object"). The properties
-// bag itself is a map but not an object schema, so it is not flagged here.
+func anthropicStrictMinItemsOK(v any) bool {
+	switch n := v.(type) {
+	case float64:
+		return n == 0 || n == 1
+	case int:
+		return n == 0 || n == 1
+	case json.Number:
+		f, err := n.Float64()
+		return err == nil && (f == 0 || f == 1)
+	default:
+		return false
+	}
+}
+
+// anthropicSchemaDescribesObject reports whether a schema node is an object:
+// explicit type "object" (or a type union containing it), or an implicit object
+// indicated by properties / required. Callers must only pass schema nodes — not
+// property-name or definition-name maps.
 func anthropicSchemaDescribesObject(node map[string]any) bool {
 	switch t := node["type"].(type) {
 	case string:
-		return t == "object"
+		if t == "object" {
+			return true
+		}
 	case []any:
 		for _, v := range t {
 			if s, ok := v.(string); ok && s == "object" {
 				return true
 			}
 		}
+	}
+	if _, ok := node["properties"]; ok {
+		return true
+	}
+	if _, ok := node["required"]; ok {
+		return true
 	}
 	return false
 }
