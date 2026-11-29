@@ -217,12 +217,12 @@ test-stage-hmm-policy: ## Run unit tests for the local HMM policy staging helper
 
 up-hmm: ## Stage a pinned policy release and start the legacy HMM v4 sidecar
 	@set -eu; \
-	head_sha256=$(python3 scripts/stage_hmm_policy.py); \
-	export HMM_POLICY_HEAD_SHA256="$head_sha256"; \
+	head_sha256=$$(python3 scripts/stage_hmm_policy.py); \
+	export HMM_POLICY_HEAD_SHA256="$$head_sha256"; \
 	docker compose $(HMM_BASE_COMPOSE_FILES) --profile hmm build hmm-sidecar; \
-	image=$(docker compose $(HMM_BASE_COMPOSE_FILES) --profile hmm config --images hmm-sidecar); \
-	digest=$(docker image inspect --format '{{.Id}}' "$image"); \
-	CLASSIFIER_IMAGE_DIGEST="$digest" docker compose $(HMM_BASE_COMPOSE_FILES) --profile hmm up --build -d
+	image=$$(docker compose $(HMM_BASE_COMPOSE_FILES) --profile hmm config --images hmm-sidecar); \
+	digest=$$(docker image inspect --format '{{.Id}}' "$$image"); \
+	CLASSIFIER_IMAGE_DIGEST="$$digest" docker compose $(HMM_BASE_COMPOSE_FILES) --profile hmm up --build -d
 
 down: ## Stop the compose stack, including the optional HMM sidecar (keeps the postgres volume)
 	docker compose --profile hmm down
