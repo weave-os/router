@@ -108,10 +108,12 @@ func TestInternalTestBookAndGrantIsolation(t *testing.T) {
 	require.NoError(t, err)
 
 	debit.DeltaUsdMicros = -100000
+	debit.RouterRequestID = "synthetic-request-late-old-key"
 	_, err = book.Debit(ctx, debit) // late debit attributed to the revoked key
 	require.NoError(t, err)
 	debit.APIKeyID = replacementKey.String()
 	debit.DeltaUsdMicros = -150000
+	debit.RouterRequestID = "synthetic-request-new-key"
 	balance, err = book.Debit(ctx, debit)
 	require.NoError(t, err)
 	require.Equal(t, int64(500000), balance)
@@ -125,7 +127,7 @@ func TestInternalTestBookAndGrantIsolation(t *testing.T) {
 	require.Zero(t, replacementSpend, "successor credential row is not a second spend counter")
 	err = pool.QueryRow(ctx, `SELECT count(*) FROM router.internal_test_credit_ledger WHERE subject_id=$1`, subject).Scan(&ledgerCount)
 	require.NoError(t, err)
-	require.Equal(t, int64(1), ledgerCount)
+	require.Equal(t, int64(3), ledgerCount, "initial, late-old-key, and successor debits each create one ledger row")
 	debit.APIKeyID = otherKey.String()
 	_, err = book.Debit(ctx, debit)
 	require.Error(t, err)
