@@ -114,3 +114,40 @@ func TestBoundRouterFeedbackTrainingDeltaCapsManySmallToolItems(t *testing.T) {
 		t.Fatalf("retained %d tool payloads, want exactly %d", toolItems, maxRouterFeedbackTrainingToolItems)
 	}
 }
+
+func TestBoundRouterFeedbackTrainingDeltaPreservesMessageCountTruncation(t *testing.T) {
+	messages := make([]router.ConversationMessage, maxRouterFeedbackTrainingMessages+1)
+	for i := range messages {
+		messages[i] = router.ConversationMessage{Role: "assistant", Text: "short"}
+	}
+
+	bounded, truncated := boundRouterFeedbackTrainingDelta(messages)
+	if !truncated {
+		t.Fatal("expected message-count truncation to be reported")
+	}
+	if len(bounded) != maxRouterFeedbackTrainingMessages {
+		t.Fatalf("retained %d messages, want %d", len(bounded), maxRouterFeedbackTrainingMessages)
+	}
+}
+
+func TestBoundRouterFeedbackTrainingDeltaPreservesToolItemTruncation(t *testing.T) {
+	newest := router.ConversationMessage{
+		Role: "assistant",
+		ToolCalls: make([]router.ConversationToolCall, maxRouterFeedbackTrainingToolItems+1),
+	}
+	for i := range newest.ToolCalls {
+		newest.ToolCalls[i] = router.ConversationToolCall{Name: "exec"}
+	}
+	older := router.ConversationMessage{Role: "user", Text: "older"}
+
+	bounded, truncated := boundRouterFeedbackTrainingDelta([]router.ConversationMessage{older, newest})
+	if !truncated {
+		t.Fatal("expected tool-item truncation to be reported")
+	}
+	if len(bounded) != 2 {
+		t.Fatalf("retained %d messages, want 2", len(bounded))
+	}
+	if len(bounded[1].ToolCalls) != maxRouterFeedbackTrainingToolItems {
+		t.Fatalf("retained %d tool calls, want %d", len(bounded[1].ToolCalls), maxRouterFeedbackTrainingToolItems)
+	}
+}
