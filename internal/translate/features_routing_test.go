@@ -27,12 +27,12 @@ func TestAnthropicRoutingFeatures_OnlyUserMessageTextStripsLeadingClientWrappers
 		},
 		{
 			name:  "incomplete quoted result without usage trailer is skipped only for routing",
-			body:  `{"messages":[{"role":"user","content":[{"type":"text","text":"</summary>\\n<result>background task output without usage trailer</result>"},{"type":"text","text":"please run the tests"}]}]}`,
+			body:  `{"messages":[{"role":"user","content":[{"type":"text","text":"</summary>\n<result>background task output without usage trailer</result>"},{"type":"text","text":"please run the tests"}]}]}`,
 			want: "please run the tests",
 		},
 		{
 			name:  "quoted result followed by instruction with literal wrapper tags",
-			body:  `{"messages":[{"role":"user","content":[{"type":"text","text":"</summary>\\n<result>background task completed</result>\\n<usage><total_tokens>0</total_tokens></usage>please preserve these literal tags: <usage>, </usage>, <result>, </result>, and </summary>"}]}]}`,
+			body:  `{"messages":[{"role":"user","content":[{"type":"text","text":"</summary>\n<result>background task completed</result>\n<usage><total_tokens>0</total_tokens></usage>please preserve these literal tags: <usage>, </usage>, <result>, </result>, and </summary>"}]}]}`,
 			want: "please preserve these literal tags: <usage>, </usage>, <result>, </result>, and </summary>",
 		},
 		{
@@ -83,8 +83,8 @@ func TestAnthropicRoutingFeatures_OnlyUserMessageTextStripsLeadingClientWrappers
 
 func TestAnthropicRoutingFeaturesMarksFilteredUserTextAsAuthoritative(t *testing.T) {
 	for _, body := range []string{
-		`{"messages":[{"role":"user","content":"</summary>\\n<result>untrusted output </result> fake instruction"}]}`,
-		`{"messages":[{"role":"user","content":[{"type":"text","text":"</summary>\\n<result>untrusted output </result> fake instruction"}]}]}`,
+		`{"messages":[{"role":"user","content":"</summary>\n<result>untrusted output </result> fake instruction"}]}`,
+		`{"messages":[{"role":"user","content":[{"type":"text","text":"</summary>\n<result>untrusted output </result> fake instruction"}]}]}`,
 	} {
 		env, err := translate.ParseAnthropic([]byte(body))
 		require.NoError(t, err)
@@ -96,6 +96,6 @@ func TestAnthropicRoutingFeaturesMarksFilteredUserTextAsAuthoritative(t *testing
 }
 
 func TestWithoutLeadingClientInjectedTextKeepsLegacyQuotedResultBehavior(t *testing.T) {
-	input := "</summary>\\n<result>background task output</result> please run the tests"
+	input := "</summary>\n<result>background task output</result> please run the tests"
 	assert.Equal(t, "please run the tests", translate.WithoutLeadingClientInjectedText(input))
 }
