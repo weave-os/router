@@ -32,7 +32,7 @@ func (e *RequestEnvelope) StripCommandOutcomes() error {
 	if err != nil {
 		return err
 	}
-	e.body = body
+	e.replaceBody(body)
 	return nil
 }
 

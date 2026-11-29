@@ -85,7 +85,7 @@ func (e *RequestEnvelope) coalesceOpenAIToolResults() int {
 	if err != nil {
 		return 0
 	}
-	e.body = body
+	e.replaceBody(body)
 	return removed
 }
 
@@ -206,7 +206,7 @@ func (e *RequestEnvelope) coalesceAnthropicToolResults() int {
 	if err != nil {
 		return 0
 	}
-	e.body = body
+	e.replaceBody(body)
 	return removed
 }
 

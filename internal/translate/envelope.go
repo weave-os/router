@@ -71,13 +71,7 @@ type RequestEnvelope struct {
 	format Format
 
 	threadDiscriminator *string
-}
-
-func (e *RequestEnvelope) Clone() *RequestEnvelope {
-	if e == nil {
-		return nil
-	}
-	return &RequestEnvelope{body: append([]byte(nil), e.body...), format: e.format, threadDiscriminator: e.threadDiscriminator}
+	estimates           estimateCache
 }
 
 func ParseOpenAI(body []byte) (*RequestEnvelope, error) {
@@ -396,42 +390,6 @@ func freshCodexResponsesUserText(input gjson.Result) (string, bool) {
 	return userText, userText != ""
 }
 
-type EmitOverrides struct {
-	Model                   string
-	DeleteKeys              []string
-	SetMaxCompletionTokens  *int64
-	ClampMaxTokensKey       string
-	ClampMaxTokensValue     int64
-	ClampMaxCompTokensValue int64
-	DefaultMaxTokensKey     string
-	DefaultMaxTokensValue   int64
-	InjectStreamUsage       bool
-	StripThinkingBlocks     bool
-
-	StripUnsignedThinkingBlocks bool
-
-	StripForeignSignedThinkingBlocks bool
-
-	SanitizeToolUseIDs bool
-
-	StripThoughtSignature bool
-
-	SanitizeAnthropicToolSchemas bool
-
-	RewriteThinkingAdaptive bool
-	OutputConfigEffort      string
-
-	FloorMaxTokensValue int64
-
-	ForceOutputConfigEffort string
-
-	StripOutputConfigFormat bool
-
-	ClampEffortXhighTo string
-
-	DowngradeForcedToolChoice bool
-}
-
 func (e *RequestEnvelope) emitSameFormat(ov EmitOverrides) ([]byte, error) {
 	return applyOverrides(e.body, ov)
 }
@@ -481,6 +439,22 @@ func applyOverrides(body []byte, ov EmitOverrides) ([]byte, error) {
 		}
 	}
 
+	return applyMetadataOverrides(out, ov)
+}
+
+func editMetadata(out []byte, ov EmitOverrides) ([]byte, error) {
+	var err error
+	for _, edit := range [...]func([]byte, EmitOverrides) ([]byte, error){editTokenLimits, editStreamAndThinking, editEffort, editToolChoiceAndDeletes} {
+		out, err = edit(out, ov)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func editTokenLimits(out []byte, ov EmitOverrides) ([]byte, error) {
+	var err error
 	if ov.Model != "" {
 		out, err = sjson.SetBytes(out, "model", ov.Model)
 		if err != nil {
@@ -519,6 +493,11 @@ func applyOverrides(body []byte, ov EmitOverrides) ([]byte, error) {
 		}
 	}
 
+	return out, nil
+}
+
+func editStreamAndThinking(out []byte, ov EmitOverrides) ([]byte, error) {
+	var err error
 	if ov.InjectStreamUsage {
 		if gjson.GetBytes(out, "stream").Bool() {
 			out, err = sjson.SetBytes(out, "stream_options.include_usage", true)
@@ -543,6 +522,11 @@ func applyOverrides(body []byte, ov EmitOverrides) ([]byte, error) {
 		}
 	}
 
+	return out, nil
+}
+
+func editEffort(out []byte, ov EmitOverrides) ([]byte, error) {
+	var err error
 	if ov.ClampEffortXhighTo != "" {
 		for _, key := range []string{"effort", "output_config.effort"} {
 			if gjson.GetBytes(out, key).String() != effortXhigh {
@@ -566,6 +550,11 @@ func applyOverrides(body []byte, ov EmitOverrides) ([]byte, error) {
 		}
 	}
 
+	return out, nil
+}
+
+func editToolChoiceAndDeletes(out []byte, ov EmitOverrides) ([]byte, error) {
+	var err error
 	if ov.DowngradeForcedToolChoice {
 		out, err = downgradeForcedToolChoiceBytes(out)
 		if err != nil {
@@ -1335,6 +1324,6 @@ func (e *RequestEnvelope) setMessages(rebuilt []string, ret int) int {
 	if err != nil {
 		return 0
 	}
-	e.body = out
+	e.replaceBody(out)
 	return ret
 }
