@@ -21,9 +21,12 @@ The code's fallback `gs://weave_ml/weave_registry` is a shared Weave registry,
 not a self-hosted registry provisioned by this repository. A lane head is a
 mutable GCS object; the router validates its schema and content-addressed
 release references, but does not verify a cryptographic signature on the head.
-GCS IAM on that object is therefore the trust boundary: anyone with write
-access to the head can change which policy release is selected. Do not use a
-registry you do not control as authoritative routing policy.
+GCS IAM on that object is therefore the upstream trust boundary: anyone with
+write access to the head can change which policy release is selected. The
+host-side digest pin protects the staged snapshot from a different local
+`head.json` being substituted after fetch; it does not authenticate the
+upstream mutable head or replace registry IAM. Do not use a registry you do
+not control as authoritative routing policy.
 
 The Router supports a local policy-directory reader, so the server does
 **not** need GCS credentials at runtime. This quickstart uses that path rather
@@ -41,6 +44,9 @@ Set the local values in `.env.local`:
 export ROUTER_POLICY_ENVIRONMENT=staging-01 # or prod-01
 export WEAVE_REGISTRY_URI=gs://<your-owned-bucket>/<your-prefix>
 export HMM_READONLY_SERVICE_ACCOUNT=router-policy-reader@YOUR_PROJECT.iam.gserviceaccount.com
+# The frozen package defaults to Gemini embeddings; supply a Gemini API key.
+export HMM_EMBEDDING_PROVIDER=google
+export GOOGLE_API_KEY=...
 ```
 
 The host-side staging script uses the gcloud CLI's
@@ -52,9 +58,13 @@ content-addressed SHA-256 references before writing them to the ignored
 head bytes fetched from GCS; `make up-hmm` passes that value as
 `ROUTER_POLICY_RELEASE_HEAD_SHA256`. The Router compares the pin with the
 staged `head.json` before decoding it, so replacing the head after staging
-causes startup to fail rather than silently selecting another release. The Router container mounts that directory
-read-only at `/policy/releases`; no ADC file, user refresh token, service
-account key, or GCS access is mounted into the server container.
+causes startup to fail rather than silently selecting another release. Every
+`ROUTER_POLICY_RELEASE_DIR` must have a valid head pin; there is no silent
+unpinned fallback. The Router container mounts that directory read-only at
+`/policy/releases`; no ADC file, user refresh token, service-account key, or
+GCS credential/access is mounted into the request-serving container. A
+separately configured provider API key such as `GOOGLE_API_KEY` is not a GCS
+credential and may still be present in the Compose environment.
 
 Run the focused staging tests and prepare the release:
 
@@ -64,10 +74,12 @@ make prepare-hmm-policy
 make up-hmm
 ```
 
-`make up-hmm` automatically refreshes the staged snapshot before starting.
-The host's gcloud identity is used only by the staging command; the router
-receives the local files, not credentials. The impersonated reader cannot
-update the lane head or publish a release. Stop the stack with
+`make up-hmm` automatically refreshes the staged snapshot before starting and
+force-recreates the Router and HMM sidecar so they cannot keep using a previous
+bind-mounted directory or boot-loaded policy. The host's gcloud identity is
+used only by the staging command; the Router receives the local files, not
+GCS credentials. The impersonated reader cannot update the lane head or
+publish a release. Stop the stack with
 `make down-hmm`; teardown needs no registry credentials.
 
 The values in `.env.local` can be written directly or exported in the
@@ -91,8 +103,9 @@ docker compose -f docker-compose.yml -f sidecars/hmm/docker-compose.yml \
   --profile hmm logs server
 ```
 
-Stop the stack with `make down-hmm`; no Google credential or staging override
-is needed for teardown.
+Stop the stack with `make down-hmm`; no GCS credential or staging digest
+override is needed for teardown. The Compose overlay also remains loadable for
+the documented `logs` command without a staging digest.
 
 The Compose configuration downloads the public
 [`hmm-model-v1`](https://github.com/weave-os/router/releases/tag/hmm-model-v1)
