@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"time"
+	cloudcodeapi "weave-os/router/internal/api/cloudcode"
 
 	"weave-os/router/internal/api/admin"
 	anthropicapi "weave-os/router/internal/api/anthropic"
@@ -47,4 +48,8 @@ func registerClientPassthroughRoutes(engine *gin.Engine, authSvc *auth.Service, 
 	passthroughGroup.GET("/v1/models/:model", anthropicapi.PassthroughHandler(services.Passthrough, services.ErrorVocab))
 	passthroughGroup.GET("/v1/codex/models", withCodexCatalogExperimentState, openaiapi.CodexCatalogHandler(services.CodexSelectionCatalog))
 	passthroughGroup.GET("/v1/display-settings", admin.DisplaySettingsHandler(authSvc, resolveCaller, authSvc, features.SeatUsage))
+	if services.CloudCode != nil {
+		passthroughGroup.POST("/v1internal/rpc/:method", cloudcodeapi.RPCPassthroughHandler(services.CloudCode))
+		passthroughGroup.GET("/v1internal/:resource", cloudcodeapi.ResourcePassthroughHandler(services.CloudCode))
+	}
 }
