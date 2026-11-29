@@ -24,7 +24,7 @@ type OpenAIChatToGeminiWriter struct {
 	buf        bytes.Buffer
 	scanner    sse.Scanner
 
-	toolCalls     map[int]*geminiPendingCall
+	toolCalls      map[int]*geminiPendingCall
 	finishReason   string
 	usageMetadata  map[string]any
 	finished       bool
