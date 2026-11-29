@@ -246,6 +246,11 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 	engine.POST("/v1/router/threads", threadHandlers...)
 	adminAuthed.Use(servingAdmissionMiddleware...)
 	adminAuthed.GET("/validate", admin.ValidateHandler)
+	fundingCheck := append([]gin.HandlerFunc{}, subscriberAllowanceMiddleware...)
+	if billingSvc != nil {
+		fundingCheck = append(fundingCheck, middleware.WithBalanceCheck(billingSvc, billing.MinBalanceMicros, features.CustomerFunding))
+	}
+	adminAuthed.GET("/validate/funding", append(fundingCheck, admin.FundingDryRunPassedHandler)...)
 	adminAuthed.POST("/v1/client-events", admin.ClientEventHandler(authSvc))
 	if authSvc.SubscriptionAccountsEnabled() {
 		subscriptionGroup := engine.Group("/v1", middleware.WithTimeout(subscriptionAccountTimeout), middleware.WithAuth(authSvc, byokRequiresOptIn, features.ServingAdmission))

@@ -4423,6 +4423,26 @@ status_problem() {
   [ -z "${2:-}" ] || printf '      %sfix:%s %s\n' "$C_DIM" "$C_RESET" "$2"
 }
 
+# print_funding_status runs the router's funding gate as a dry run: nothing is
+# dispatched or charged. Routers older than /validate/funding stay unchecked.
+print_funding_status() {
+  local message providers_url
+  if models_api GET "/validate/funding"; then
+    printf '  Key      %s accepted, requests can be served (dry run, nothing sent)\n' "$1"
+  elif [ "$models_http_status" = "402" ]; then
+    printf '  Key      %s accepted, but requests will be refused\n' "$1"
+    message="$(printf '%s' "$models_http_body" | jq -r '.message // .error // empty' 2>/dev/null || true)"
+    providers_url="$(printf '%s' "$models_http_body" | jq -r '.providers_url // empty' 2>/dev/null || true)"
+    if [ -n "$providers_url" ]; then
+      status_problem "${message:-No funding source can serve requests.}" "add a provider key and turn on \"Use my provider keys\": $providers_url"
+    else
+      status_problem "${message:-No funding source can serve requests.}"
+    fi
+  else
+    printf '  Key      %s accepted (inference not checked)\n' "$1"
+  fi
+}
+
 # run_router_status prints one block per client configured in this scope, each
 # problem followed by the command that fixes it. It describes saved config, not
 # a running session.
@@ -4476,7 +4496,7 @@ run_router_status() {
   elif models_api GET "/validate"; then
     printf '  Router   %s\n' "$base_url"
     key_ok="true"
-    printf '  Key      %s accepted (inference not checked)\n' "$redacted_key"
+    print_funding_status "$redacted_key"
   elif [ "$models_http_status" = "401" ] || [ "$models_http_status" = "403" ]; then
     printf '  Router   %s\n' "$base_url"
     printf '  Key      %s rejected\n' "$redacted_key"

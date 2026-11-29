@@ -12,6 +12,7 @@ import (
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/billing"
 	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/refusal"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/server/middleware"
 	"weave-os/router/internal/subscriptions/entitlement"
@@ -152,7 +153,7 @@ func authAndBalanceRefusals() []refusalScenario {
 				return rr
 			},
 			status:      http.StatusPaymentRequired,
-			body:        `{"type":"error","error":{"type":"billing_error","code":"insufficient_credits","message":"MESSAGE","top_up_url":"` + middleware.TopUpURL + `","balance_usd_micros":0}}`,
+			body:        `{"type":"error","error":{"type":"billing_error","code":"insufficient_credits","message":"MESSAGE","top_up_url":"` + middleware.TopUpURL + `","providers_url":"` + refusal.ProvidersURL + `","balance_usd_micros":0}}`,
 			shouldRetry: "false",
 		},
 		{
