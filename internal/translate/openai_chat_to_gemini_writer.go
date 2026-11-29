@@ -208,14 +208,15 @@ func (t *OpenAIChatToGeminiWriter) emitFinal() error {
 			parts = append(parts, geminiFunctionCallPart(call.id, call.name, call.arguments.String()))
 		}
 	}
-	if len(parts) == 0 && !t.sawOutput {
+	finishReason := geminiFinishReasonFromOpenAI(t.finishReason)
+	if len(parts) == 0 && !t.sawOutput && finishReason == "STOP" {
 		t.emptyStream = true
 		return nil
 	}
 	if len(parts) == 0 {
 		parts = append(parts, map[string]any{"text": ""})
 	}
-	return t.writeEvent(t.candidateJSON(parts, geminiFinishReasonFromOpenAI(t.finishReason)))
+	return t.writeEvent(t.candidateJSON(parts, finishReason))
 }
 
 func (t *OpenAIChatToGeminiWriter) candidateJSON(parts []any, finishReason string) []byte {

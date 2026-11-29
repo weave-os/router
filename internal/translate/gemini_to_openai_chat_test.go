@@ -193,3 +193,28 @@ func TestGeminiRequirementsKeepJSONModeAndCloudStorageMediaNative(t *testing.T) 
 	_, files = geminiMediaRequirements([]byte(`{"contents":[{"parts":[{"fileData":{"mimeType":"image/png","fileUri":"https://example.com/a.png"}}]}]}`))
 	assert.False(t, files)
 }
+
+func TestGeminiToOpenAIChatBodySnakeCaseToolsAndKeywordProperties(t *testing.T) {
+	body, err := geminiToOpenAIChatBody([]byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}],
+"tools":[{"function_declarations":[
+ {"name":"a","parameters_json_schema":{"type":"OBJECT","properties":{"default":{"type":"STRING"},"enum":{"type":"INTEGER"}},"required":["default"]}},
+ {"name":"b"}]}],
+"tool_config":{"function_calling_config":{"mode":"ANY","allowed_function_names":["a"]}}}`))
+	require.NoError(t, err)
+	got := gjson.ParseBytes(body)
+	assert.Equal(t, `["a"]`, got.Get("tools.#.function.name").Raw)
+	assert.Equal(t, "string", got.Get("tools.0.function.parameters.properties.default.type").String())
+	assert.Equal(t, "integer", got.Get("tools.0.function.parameters.properties.enum.type").String())
+	assert.Equal(t, "a", got.Get("tool_choice.function.name").String())
+}
+
+func TestOpenAIChatToGeminiWriterKeepsNonStopFinishWithoutOutput(t *testing.T) {
+	rec := httptest.NewRecorder()
+	rec.Header().Set("Content-Type", "text/event-stream")
+	w := NewOpenAIChatToGeminiWriter(rec, "gpt-5.5")
+	w.WriteHeader(http.StatusOK)
+	_, err := w.Write([]byte(`data: {"choices":[{"index":0,"delta":{},"finish_reason":"content_filter"}]}` + "\n\ndata: [DONE]\n\n"))
+	require.NoError(t, err)
+	require.NoError(t, w.Finalize())
+	assert.Contains(t, rec.Body.String(), `"finishReason":"SAFETY"`)
+}
