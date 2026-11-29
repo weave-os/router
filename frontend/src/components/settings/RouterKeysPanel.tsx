@@ -3,6 +3,7 @@
 import { Input } from "@/components/Input";
 import { InstallCommandPicker } from "@/components/InstallCommandPicker";
 import { api, type APIKey, type APIKeyScope, type IssueAPIKeyResponse } from "@/lib/api";
+import { parseSpendCapUsdMicros } from "@/lib/spendCap";
 import { Text } from "@/shared/components/atoms/Text";
 import { Button } from "@/shared/components/molecules/Button";
 import { Card } from "@/shared/components/molecules/Card";
@@ -41,26 +42,6 @@ const SCOPE_OPTIONS: { value: APIKeyScope; label: string; hint: string }[] = [
 
 function scopeLabel(scope: APIKeyScope): string {
   return SCOPE_OPTIONS.find(o => o.value === scope)?.label ?? scope;
-}
-
-// The API stores USD in integer micros. Parse decimal text without multiplying a
-// floating-point dollar value, so six fractional digits round-trip exactly.
-function parseSpendCapUsdMicros(value: string): number | undefined {
-  const normalized = value.trim();
-  if (normalized === "") return undefined;
-
-  const match = /^(\d+)(?:\.(\d{1,6}))?$/.exec(normalized);
-  if (!match) {
-    throw new Error("Enter a non-negative USD amount with up to 6 decimal places.");
-  }
-
-  const wholeMicros = Number(match[1]) * 1_000_000;
-  const fractionalMicros = Number((match[2] ?? "").padEnd(6, "0"));
-  const micros = wholeMicros + fractionalMicros;
-  if (!Number.isSafeInteger(micros)) {
-    throw new Error("Spend cap is too large to represent safely.");
-  }
-  return micros;
 }
 
 function formatSpendCap(micros: number): string {
