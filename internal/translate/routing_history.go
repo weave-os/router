@@ -34,6 +34,36 @@ func (e *RequestEnvelope) RoutingInput(profile RoutingHistoryProfile, promptText
 }
 
 func (e *RequestEnvelope) RoutingEndsWithUserPrompt(profile RoutingHistoryProfile) bool {
+	if profile == RoutingHistoryClaudeCode {
+		messages := gjson.GetBytes(e.body, "messages")
+		if !messages.IsArray() {
+			return false
+		}
+		all := messages.Array()
+		sawTypedText := false
+		for i := len(all) - 1; i >= 0; i-- {
+			switch all[i].Get("role").String() {
+			case "user":
+				answersToolCall, _ := userTurnText(all[i].Get("content"))
+				if answersToolCall {
+					return false
+				}
+				// Use the same fail-closed text projection as Claude Code routing.
+				// An injected quoted-result block alone must not count as a new
+				// human prompt, even if its body contains forged closing tags.
+				safeText := userPromptTextWithClientWrappers(all[i].Get("content"), true)
+				if strings.TrimSpace(safeText) == "" {
+					return false
+				}
+				sawTypedText = true
+			case "tool":
+				return false
+			case "assistant":
+				return sawTypedText && !assistantCallsTools(all[i])
+			}
+		}
+		return sawTypedText
+	}
 	if profile == RoutingHistoryOpenCode {
 		messages, projected := e.routingMessages(profile)
 		if projected {
