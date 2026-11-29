@@ -43,6 +43,34 @@ function scopeLabel(scope: APIKeyScope): string {
   return SCOPE_OPTIONS.find(o => o.value === scope)?.label ?? scope;
 }
 
+// The API stores USD in integer micros. Parse decimal text without multiplying a
+// floating-point dollar value, so six fractional digits round-trip exactly.
+function parseSpendCapUsdMicros(value: string): number | undefined {
+  const normalized = value.trim();
+  if (normalized === "") return undefined;
+
+  const match = /^(\\d+)(?:\\.(\\d{1,6}))?$/.exec(normalized);
+  if (!match) {
+    throw new Error("Enter a non-negative USD amount with up to 6 decimal places.");
+  }
+
+  const wholeMicros = Number(match[1]) * 1_000_000;
+  const fractionalMicros = Number((match[2] ?? "").padEnd(6, "0"));
+  const micros = wholeMicros + fractionalMicros;
+  if (!Number.isSafeInteger(micros)) {
+    throw new Error("Spend cap is too large to represent safely.");
+  }
+  return micros;
+}
+
+function formatSpendCap(micros: number): string {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: 6,
+  }).format(micros / 1_000_000);
+}
+
 // Case-insensitive substring match over what the row actually shows: the label
 // ("Unnamed key" when there's no name), the scope badge, the raw prefix/suffix
 // (so the last few characters of a token match), and the exact "prefix…suffix"
@@ -51,8 +79,9 @@ function keyMatchesQuery(k: APIKey, query: string): boolean {
   if (query === "") return true;
   const label = k.name ?? UNNAMED_KEY_LABEL;
   const badge = k.scope === "analytics_read" ? scopeLabel(k.scope) : "";
+  const cap = k.spend_cap_usd_micros == null ? "" : formatSpendCap(k.spend_cap_usd_micros);
   const haystack =
-    `${label} ${badge} ${k.key_prefix} ${k.key_suffix} ${k.key_prefix}…${k.key_suffix}`.toLowerCase();
+    `${label} ${badge} ${cap} ${k.key_prefix} ${k.key_suffix} ${k.key_prefix}…${k.key_suffix}`.toLowerCase();
   return haystack.includes(query);
 }
 
@@ -63,6 +92,7 @@ export function RouterKeysPanel() {
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [scope, setScope] = useState<APIKeyScope>("routing");
+  const [spendCapUsd, setSpendCapUsd] = useState("");
   const [creating, setCreating] = useState(false);
   const [rotating, setRotating] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
@@ -101,11 +131,21 @@ export function RouterKeysPanel() {
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
+    let spendCapUsdMicros: number | undefined;
+    try {
+      spendCapUsdMicros = scope === "routing" ? parseSpendCapUsdMicros(spendCapUsd) : undefined;
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Invalid spend cap.");
+      return;
+    }
+
+    setError(null);
     setCreating(true);
     try {
-      const res = await api.keys.issue(name.trim() || undefined, scope);
+      const res = await api.keys.issue(name.trim() || undefined, scope, spendCapUsdMicros);
       setIssued(res);
       setName("");
+      setSpendCapUsd("");
       load();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to create key.");
@@ -223,7 +263,10 @@ export function RouterKeysPanel() {
                           : undefined
                       }
                       title={o.hint}
-                      onClick={() => setScope(o.value)}
+                      onClick={() => {
+                        setScope(o.value);
+                        if (o.value !== "routing") setSpendCapUsd("");
+                      }}
                     >
                       {o.label}
                     </Button>
@@ -233,8 +276,8 @@ export function RouterKeysPanel() {
                   {SCOPE_OPTIONS.find(o => o.value === scope)?.hint}
                 </Text>
               </div>
-              <div className="flex items-end gap-3">
-                <div className="flex-1">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
                   <Input
                     label="Name (optional)"
                     name="router-key-label"
@@ -247,6 +290,22 @@ export function RouterKeysPanel() {
                     onChange={e => setName(e.target.value)}
                   />
                 </div>
+                {scope === "routing" && (
+                  <div>
+                    <Input
+                      type="number"
+                      min="0"
+                      step="0.000001"
+                      label="Lifetime spend cap (USD, optional)"
+                      name="router-key-spend-cap"
+                      placeholder="e.g. 50.00"
+                      value={spendCapUsd}
+                      onChange={e => setSpendCapUsd(e.target.value)}
+                      hint="Leave blank for no cap. Maximum precision: 6 decimal places."
+                    />
+                  </div>
+                )}
+                <div className="flex items-end justify-start sm:col-span-2">
                 <Button
                   type="submit"
                   appearance={Appearance.Tinted}
@@ -256,6 +315,7 @@ export function RouterKeysPanel() {
                 >
                   {creating ? "Creating…" : "Create key"}
                 </Button>
+                </div>
               </div>
             </form>
           </Card.Content>
@@ -303,6 +363,8 @@ export function RouterKeysPanel() {
                         <span className="ml-2 font-sans">
                           · created {formatDate(k.created_at)}
                           {k.last_used_at != null && ` · last used ${formatDate(k.last_used_at)}`}
+                          {k.spend_cap_usd_micros != null &&
+                            ` · lifetime cap ${formatSpendCap(k.spend_cap_usd_micros)}`}
                         </span>
                       </p>
                     </div>
