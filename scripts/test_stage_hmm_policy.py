@@ -72,7 +72,7 @@ class StagePolicyTests(unittest.TestCase):
         release_data = json.loads(release)
         calls = {
             head_uri: head,
-            release_data and json.loads(head)["release_uri"]: release,
+            json.loads(head)["release_uri"]: release,
             release_data["selection_policy"]["uri"]: b"tampered-policy",
         }
         with self.assertRaisesRegex(StageError, "policy bytes do not match"):
