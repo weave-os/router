@@ -37,6 +37,10 @@ type RoutingFeatures struct {
 	LastPreview string
 
 	OnlyUserMessageText string
+
+	// OnlyUserMessageTextAuthoritative is true when user text was present, even if
+	// client-injected content was deliberately removed and the safe result is empty.
+	OnlyUserMessageTextAuthoritative bool
 }
 
 func (e *RequestEnvelope) FullTokenEstimate() int {
@@ -130,15 +134,18 @@ func (e *RequestEnvelope) anthropicRoutingFeatures() RoutingFeatures {
 	msgs := gjson.GetBytes(e.body, "messages")
 	var (
 		msgCount  int
-		lastMsg   gjson.Result
-		onlyUserB strings.Builder
+		lastMsg                   gjson.Result
+		onlyUserB                 strings.Builder
+		onlyUserTextAuthoritative bool
 	)
 	msgs.ForEach(func(_, msg gjson.Result) bool {
 		msgCount++
 		appendText(&b, contentTextGJSON(msg.Get("content")))
 		lastMsg = msg
 		if msg.Get("role").String() == "user" {
-			if text := userPromptTextWithClientWrappers(msg.Get("content"), true); text != "" {
+			content := msg.Get("content")
+			onlyUserTextAuthoritative = onlyUserTextAuthoritative || hasUserPromptTextGJSON(content)
+			if text := userPromptTextWithClientWrappers(content, true); text != "" {
 				appendText(&onlyUserB, text)
 			}
 		}
@@ -155,7 +162,8 @@ func (e *RequestEnvelope) anthropicRoutingFeatures() RoutingFeatures {
 		ImageCount:   imageCount,
 		PromptText:   text,
 		MessageCount: msgCount,
-		MaxTokens:    intGJSON(gjson.GetBytes(e.body, "max_tokens")),
+		MaxTokens:                         intGJSON(gjson.GetBytes(e.body, "max_tokens")),
+		OnlyUserMessageTextAuthoritative: onlyUserTextAuthoritative,
 	}
 
 	if msgCount > 0 {
@@ -419,6 +427,31 @@ func userPromptTextGJSON(content gjson.Result) string {
 	return userPromptTextWithClientWrappers(content, false)
 }
 
+func userPromptTextGJSON(content gjson.Result) string {
+	return userPromptTextWithClientWrappers(content, false)
+}
+
+func hasUserPromptTextGJSON(content gjson.Result) bool {
+	if !content.Exists() {
+		return false
+	}
+	if content.Type == gjson.String {
+		return content.String() != ""
+	}
+	if !content.IsArray() {
+		return false
+	}
+	found := false
+	content.ForEach(func(_, block gjson.Result) bool {
+		if block.Get("type").String() != "tool_result" && block.Get("text").String() != "" {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
 func userPromptTextWithClientWrappers(content gjson.Result, normalizeKnownWrappers bool) string {
 	if !content.Exists() {
 		return ""
@@ -451,7 +484,7 @@ func userPromptTextWithClientWrappers(content gjson.Result, normalizeKnownWrappe
 			}
 		}
 		if b.Len() > 0 {
-			b.WriteByte('\n')
+			b.WriteByte('\\n')
 		}
 		b.WriteString(text)
 		return true
@@ -459,11 +492,14 @@ func userPromptTextWithClientWrappers(content gjson.Result, normalizeKnownWrappe
 	return b.String()
 }
 
+// stripLeadingClientInjectedTextForRouting is deliberately separate from
+// WithoutLeadingClientInjectedText: routing requires fail-closed handling,
+// while other callers retain the legacy transcript/task-domain semantics.
 func stripLeadingClientInjectedTextForRouting(text string) string {
 	remainder := text
 	stripped := false
 	for {
-		trimmed := strings.TrimLeft(remainder, " \t\r\n")
+		trimmed := strings.TrimLeft(remainder, " \\t\\r\\n")
 		if !isClaudeCodeInjectedBlock(trimmed) {
 			if stripped {
 				return strings.TrimSpace(remainder)
@@ -472,13 +508,46 @@ func stripLeadingClientInjectedTextForRouting(text string) string {
 		}
 		blockEnd := leadingClaudeCodeInjectedBlockEndForRouting(trimmed)
 		if blockEnd == 0 {
-			// An unrecognized or incomplete wrapper must never enter the
-			// routing-only prompt view as user-authored text.
 			return ""
 		}
 		remainder = trimmed[blockEnd:]
 		stripped = true
 	}
+}
+
+// leadingClaudeCodeInjectedBlockEndForRouting rejects ambiguous quoted-result
+// envelopes in this routing-only path. The usage trailer anchors the wrapper;
+// structural tokens after that trailer belong to the user's instruction and
+// are intentionally not counted as part of the wrapper.
+func leadingClaudeCodeInjectedBlockEndForRouting(trimmed string) int {
+	if strings.HasPrefix(trimmed, "</summary>\\n<result>") {
+		resultEnd := strings.Index(trimmed, "</result>")
+		if resultEnd < 0 {
+			return 0
+		}
+		resultCloseEnd := resultEnd + len("</result>")
+		remainder := strings.TrimLeft(trimmed[resultCloseEnd:], " \\t\\r\\n")
+		if !strings.HasPrefix(remainder, "<usage>") {
+			return 0
+		}
+		usageEnd := strings.Index(remainder, "</usage>")
+		if usageEnd < 0 {
+			return 0
+		}
+		wrapperEnd := len(trimmed) - len(remainder) + usageEnd + len("</usage>")
+		wrapper := trimmed[:wrapperEnd]
+		if strings.Count(wrapper, "</summary>") != 1 ||
+			strings.Count(wrapper, "<result>") != 1 ||
+			strings.Count(wrapper, "</result>") != 1 ||
+			strings.Count(wrapper, "<usage>") != 1 ||
+			strings.Count(wrapper, "</usage>") != 1 {
+			return 0
+		}
+		return wrapperEnd
+	}
+	// Preserve the established parser for the other known wrappers. A missing
+	// closing tag still returns zero, which the routing-only caller rejects.
+	return leadingClaudeCodeInjectedBlockEnd(trimmed)
 }
 
 var claudeCodeInjectedBlockPrefixes = []string{
@@ -490,18 +559,30 @@ var claudeCodeInjectedBlockPrefixes = []string{
 	"<local-command-stderr>",
 	"<local-command-caveat>",
 	"<task-notification>",
-	"</summary>\n<result>",
+	"</summary>\\n<result>",
 }
 
 func isClaudeCodeInjectedBlock(text string) bool {
-	trimfunc leadingClaudeCodeInjectedBlockEnd(trimmed string) int {
-	if strings.HasPrefix(trimmed, "</summary>\n<result>") {
+	trimmed := strings.TrimLeft(text, " \\t\\r\\n")
+	for _, prefix := range claudeCodeInjectedBlockPrefixes {
+		if strings.HasPrefix(trimmed, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// leadingClaudeCodeInjectedBlockEnd is the legacy shared parser used by
+// task-domain, escalation, and transcript features. Keep its historical
+// semantics isolated from the stricter routing-only parser above.
+func leadingClaudeCodeInjectedBlockEnd(trimmed string) int {
+	if strings.HasPrefix(trimmed, "</summary>\\n<result>") {
 		resultEnd := strings.Index(trimmed, "</result>")
 		if resultEnd < 0 {
 			return 0
 		}
 		blockEnd := resultEnd + len("</result>")
-		remainder := strings.TrimLeft(trimmed[blockEnd:], " \t\r\n")
+		remainder := strings.TrimLeft(trimmed[blockEnd:], " \\t\\r\\n")
 		if strings.HasPrefix(remainder, "<usage>") {
 			usageEnd := strings.Index(remainder, "</usage>")
 			if usageEnd < 0 {
@@ -519,47 +600,6 @@ func isClaudeCodeInjectedBlock(text string) bool {
 		return 0
 	}
 	closingTag := "</" + trimmed[1:openingTagEnd] + ">"
-	closingTagStart := strings.Index(trimmed[openingTagEnd+1:], closingTag)
-	if closingTagStart < 0 {
-		return 0
-	}
-	return openingTagEnd + 1 + closingTagStart + len(closingTag)
-}
-
-func leadingClaudeCodeInjectedBlockEndForRouting(trimmed string) int {
-	if !strings.HasPrefix(trimmed, "</summary>\n<result>") {
-		return leadingClaudeCodeInjectedBlockEnd(trimmed)
-	}
-
-	// The result body is arbitrary background-task output, not trusted
-	// markup. Validate only the wrapper envelope; later user instructions
-	// may legitimately contain literal wrapper tags.
-	resultEnd := strings.Index(trimmed, "</result>")
-	if resultEnd < 0 {
-		return 0
-	}
-	blockEnd := resultEnd + len("</result>")
-	remainder := strings.TrimLeft(trimmed[blockEnd:], " \t\r\n")
-	if !strings.HasPrefix(remainder, "<usage>") {
-		return 0
-	}
-	usageEnd := strings.Index(remainder, "</usage>")
-	if usageEnd < 0 {
-		return 0
-	}
-	wrapperEnd := len(trimmed) - len(remainder) + usageEnd + len("</usage>")
-	wrapper := trimmed[:wrapperEnd]
-	if strings.Count(wrapper, "</summary>") != 1 ||
-		strings.Count(wrapper, "<result>") != 1 ||
-		strings.Count(wrapper, "</result>") != 1 ||
-		strings.Count(wrapper, "<usage>") != 1 ||
-		strings.Count(wrapper, "</usage>") != 1 {
-		return 0
-	}
-	return wrapperEnd
-}
-
->"
 	closingTagStart := strings.Index(trimmed[openingTagEnd+1:], closingTag)
 	if closingTagStart < 0 {
 		return 0
