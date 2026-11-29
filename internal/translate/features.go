@@ -497,16 +497,8 @@ func isClaudeCodeInjectedBlock(text string) bool {
 func leadingClaudeCodeInjectedBlockEnd(trimmed string) int {
 	if strings.HasPrefix(trimmed, "</summary>\n<result>") {
 		// The result body is arbitrary background-task output, not trusted
-		// markup. A literal closing tag inside it must not be mistaken for
-		// the wrapper boundary. Only accept the known result + usage envelope
-		// when each structural marker occurs exactly once.
-		if strings.Count(trimmed, "</summary>") != 1 ||
-			strings.Count(trimmed, "<result>") != 1 ||
-			strings.Count(trimmed, "</result>") != 1 ||
-			strings.Count(trimmed, "<usage>") != 1 ||
-			strings.Count(trimmed, "</usage>") != 1 {
-			return 0
-		}
+		// markup. Validate structural markers only through the wrapper's
+		// closing usage tag; later user instructions may contain literal tags.
 		resultEnd := strings.Index(trimmed, "</result>")
 		if resultEnd < 0 {
 			return 0
@@ -520,7 +512,16 @@ func leadingClaudeCodeInjectedBlockEnd(trimmed string) int {
 		if usageEnd < 0 {
 			return 0
 		}
-		return len(trimmed) - len(remainder) + usageEnd + len("</usage>")
+		wrapperEnd := len(trimmed) - len(remainder) + usageEnd + len("</usage>")
+		wrapper := trimmed[:wrapperEnd]
+		if strings.Count(wrapper, "</summary>") != 1 ||
+			strings.Count(wrapper, "<result>") != 1 ||
+			strings.Count(wrapper, "</result>") != 1 ||
+			strings.Count(wrapper, "<usage>") != 1 ||
+			strings.Count(wrapper, "</usage>") != 1 {
+			return 0
+		}
+		return wrapperEnd
 	}
 	if !isClaudeCodeInjectedBlock(trimmed) {
 		return 0
