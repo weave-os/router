@@ -70,7 +70,7 @@ func (q *Queries) GetServingConversationLock(ctx context.Context, admissionLockK
 }
 
 const getServingCredentialForAdmission = `-- name: GetServingCredentialForAdmission :one
-SELECT id, credential_subject_id, scope
+SELECT id, spend_budget_id, credential_subject_id, scope
 FROM router.model_router_api_keys
 WHERE id = $1::uuid AND installation_id = $2::uuid AND deleted_at IS NULL
 FOR SHARE
@@ -83,6 +83,7 @@ type GetServingCredentialForAdmissionParams struct {
 
 type GetServingCredentialForAdmissionRow struct {
 	ID                  uuid.UUID
+	SpendBudgetID       uuid.UUID
 	CredentialSubjectID pgtype.UUID
 	Scope               string
 }
@@ -96,7 +97,7 @@ type GetServingCredentialForAdmissionRow struct {
 func (q *Queries) GetServingCredentialForAdmission(ctx context.Context, arg GetServingCredentialForAdmissionParams) (GetServingCredentialForAdmissionRow, error) {
 	row := q.db.QueryRow(ctx, getServingCredentialForAdmission, arg.APIKeyID, arg.InstallationID)
 	var i GetServingCredentialForAdmissionRow
-	err := row.Scan(&i.ID, &i.CredentialSubjectID, &i.Scope)
+	err := row.Scan(&i.ID, &i.SpendBudgetID, &i.CredentialSubjectID, &i.Scope)
 	return i, err
 }
 
