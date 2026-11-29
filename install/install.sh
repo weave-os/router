@@ -7516,11 +7516,11 @@ fi
 # ---------- antigravity install path (dispatch + exit before the Claude-only writes) ----------
 
 if [ "$target" = "antigravity" ]; then
+  write_antigravity_launcher "$antigravity_launcher" "$antigravity_key_file" "${base_url%/}/antigravity"
   if [ -n "$api_key" ]; then
     write_antigravity_key "$api_key"
     ok "Router key written to $antigravity_key_file"
   fi
-  write_antigravity_launcher "$antigravity_launcher" "$antigravity_key_file" "${base_url%/}/antigravity"
   verify_install
   announce_done "Antigravity CLI"
   case ":$PATH:" in
