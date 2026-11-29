@@ -196,19 +196,26 @@ func TestRotateAPIKey_PreservesSpendBudgetLineageAcrossGenerations(t *testing.T)
 	svc := auth.NewService(nil, repo, nil, nil, auth.NoOpAPIKeyCache{}, nil, time.Now)
 
 	name := "budget-lineage"
-	original, _, err := svc.IssueAPIKey(context.Background(), raceInstallID, &name, nil)
+	capMicros := int64(5_000_000)
+	original, _, err := svc.IssueAPIKeyWithCap(context.Background(), raceInstallID, &name, nil, &capMicros)
 	require.NoError(t, err)
 	require.Equal(t, original.ID, original.SpendBudgetID, "a new key owns its own spend budget")
+	require.NotNil(t, original.SpendCapUsdMicros)
+	require.Equal(t, capMicros, *original.SpendCapUsdMicros)
 
 	firstSuccessor, _, err := svc.RotateAPIKey(context.Background(), raceInstallID, original.ID, nil)
 	require.NoError(t, err)
 	require.Equal(t, original.SpendBudgetID, firstSuccessor.SpendBudgetID,
 		"the replacement must share the original key's budget owner")
+	require.NotNil(t, firstSuccessor.SpendCapUsdMicros)
+	require.Equal(t, capMicros, *firstSuccessor.SpendCapUsdMicros)
 
 	secondSuccessor, _, err := svc.RotateAPIKey(context.Background(), raceInstallID, firstSuccessor.ID, nil)
 	require.NoError(t, err)
 	require.Equal(t, original.SpendBudgetID, secondSuccessor.SpendBudgetID,
 		"later rotations must keep the original budget owner rather than fork a new counter")
+	require.NotNil(t, secondSuccessor.SpendCapUsdMicros)
+	require.Equal(t, capMicros, *secondSuccessor.SpendCapUsdMicros)
 }
 
 // TestRotateAPIKey_ConcurrentRace_OnlyOneSucceeds verifies the #817 fix:
