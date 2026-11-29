@@ -40,13 +40,13 @@ func (r *statefulAPIKeyRepo) Create(_ context.Context, params auth.CreateAPIKeyP
 		SpendBudgetID:     spendBudgetID,
 		SpendCapUsdMicros: params.SpendCapUsdMicros,
 		InstallationID:    params.InstallationID,
-		ExternalID:     params.ExternalID,
-		Name:           params.Name,
-		KeyPrefix:      params.KeyPrefix,
-		KeyHash:        params.KeyHash,
-		KeySuffix:      params.KeySuffix,
-		CreatedBy:      params.CreatedBy,
-		CreatedAt:      time.Now(),
+		ExternalID: params.ExternalID,
+		Name:       params.Name,
+		KeyPrefix:  params.KeyPrefix,
+		KeyHash:    params.KeyHash,
+		KeySuffix:  params.KeySuffix,
+		CreatedBy:  params.CreatedBy,
+		CreatedAt:  time.Now(),
 	}
 	r.keys = append(r.keys, key)
 	return key, nil
