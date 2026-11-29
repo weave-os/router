@@ -129,11 +129,8 @@ func geminiUserTurnToOpenAI(content gjson.Result, calls *geminiCallIDs) []any {
 			})
 			return true
 		}
-		if inline := part.Get("inlineData"); inline.Exists() {
-			parts = append(parts, map[string]any{
-				"type":      "image_url",
-				"image_url": map[string]any{"url": "data:" + inline.Get("mimeType").String() + ";base64," + inline.Get("data").String()},
-			})
+		if url := geminiImageURL(part); url != "" {
+			parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]any{"url": url}})
 			return true
 		}
 		if text := part.Get("text"); text.Exists() {
@@ -155,11 +152,11 @@ func geminiToolsToOpenAI(tools gjson.Result) []any {
 			if !params.Exists() {
 				params = decl.Get("parameters")
 			}
-			fn := map[string]any{"name": decl.Get("name").String()}
+			fn := map[string]any{"name": decl.Get("name").String(), "parameters": map[string]any{"type": "object", "properties": map[string]any{}}}
 			if description := decl.Get("description").String(); description != "" {
 				fn["description"] = description
 			}
-			if params.Exists() {
+			if params.IsObject() {
 				fn["parameters"] = lowerGeminiSchemaTypes(params.Value())
 			}
 			out = append(out, map[string]any{"type": "function", "function": fn})
@@ -190,11 +187,13 @@ func lowerGeminiSchemaTypes(node any) any {
 
 func geminiToolChoiceToOpenAI(config gjson.Result) (any, bool) {
 	switch strings.ToUpper(config.Get("mode").String()) {
-	case "ANY", "VALIDATED":
+	case "ANY":
 		if names := config.Get("allowedFunctionNames").Array(); len(names) == 1 {
 			return map[string]any{"type": "function", "function": map[string]any{"name": names[0].String()}}, true
 		}
 		return "required", true
+	case "VALIDATED":
+		return "auto", true
 	case "NONE":
 		return "none", true
 	case "AUTO":
@@ -243,4 +242,18 @@ func geminiThinkingEffort(thinking gjson.Result) string {
 	default:
 		return "high"
 	}
+}
+
+func geminiImageURL(part gjson.Result) string {
+	if inline := geminiPartField(part, "inlineData", "inline_data"); inline.Exists() {
+		return "data:" + geminiPartField(inline, "mimeType", "mime_type").String() + ";base64," + inline.Get("data").String()
+	}
+	return geminiPartField(geminiPartField(part, "fileData", "file_data"), "fileUri", "file_uri").String()
+}
+
+func geminiPartField(part gjson.Result, camel, snake string) gjson.Result {
+	if field := part.Get(camel); field.Exists() {
+		return field
+	}
+	return part.Get(snake)
 }

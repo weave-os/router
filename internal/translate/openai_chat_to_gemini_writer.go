@@ -25,9 +25,10 @@ type OpenAIChatToGeminiWriter struct {
 	scanner    sse.Scanner
 
 	toolCalls     map[int]*geminiPendingCall
-	finishReason  string
-	usageMetadata map[string]any
-	finished      bool
+	finishReason   string
+	usageMetadata  map[string]any
+	finished       bool
+	upstreamFailed bool
 }
 
 type geminiPendingCall struct {
@@ -87,6 +88,9 @@ func (t *OpenAIChatToGeminiWriter) Finalize() error {
 		if t.finishReason != "" && !t.finished {
 			return t.emitFinal()
 		}
+		if t.upstreamFailed || !t.finished {
+			return ErrStreamIncomplete
+		}
 		return nil
 	}
 	t.inner.Header().Set("Content-Type", "application/json")
@@ -134,6 +138,7 @@ func (t *OpenAIChatToGeminiWriter) translateEvent(raw []byte) error {
 	chunk := gjson.ParseBytes(data)
 	if upstreamErr := chunk.Get("error"); upstreamErr.Exists() {
 		t.finished = true
+		t.upstreamFailed = true
 		return t.writeEvent(geminiErrorFromOpenAI(http.StatusBadGateway, data))
 	}
 	if u := chunk.Get("usage"); u.IsObject() {

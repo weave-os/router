@@ -102,3 +102,49 @@ func TestOpenAIChatToGeminiWriterTranslatesNonStreamResponseAndError(t *testing.
 	assert.Equal(t, http.StatusTooManyRequests, rec.Code)
 	assert.JSONEq(t, `{"error":{"code":429,"message":"slow down","status":"RESOURCE_EXHAUSTED"}}`, rec.Body.String())
 }
+
+func TestGeminiToOpenAIChatBodyToolSchemaAndChoice(t *testing.T) {
+	body, err := geminiToOpenAIChatBody([]byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}],
+"tools":[{"functionDeclarations":[{"name":"list_plugin_accounts"}]}],
+"toolConfig":{"functionCallingConfig":{"mode":"VALIDATED"}}}`))
+	require.NoError(t, err)
+	got := gjson.ParseBytes(body)
+	assert.JSONEq(t, `{"type":"object","properties":{}}`, got.Get("tools.0.function.parameters").Raw)
+	assert.Equal(t, "auto", got.Get("tool_choice").String())
+
+	env, err := ParseGemini([]byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"tools":[{"functionDeclarations":[{"name":"list_plugin_accounts"}]}]}`))
+	require.NoError(t, err)
+	prep, err := env.PrepareAnthropic(http.Header{}, EmitOptions{TargetModel: "claude-sonnet-4-6"})
+	require.NoError(t, err)
+	assert.Equal(t, "object", gjson.GetBytes(prep.Body, "tools.0.input_schema.type").String())
+}
+
+func TestGeminiToOpenAIChatBodyKeepsImageParts(t *testing.T) {
+	body, err := geminiToOpenAIChatBody([]byte(`{"contents":[{"role":"user","parts":[
+ {"text":"what is this"},
+ {"inline_data":{"mime_type":"image/png","data":"iVBO"}},
+ {"fileData":{"mimeType":"image/jpeg","fileUri":"https://example.com/a.jpg"}}]}]}`))
+	require.NoError(t, err)
+	got := gjson.ParseBytes(body)
+	assert.Equal(t, "data:image/png;base64,iVBO", got.Get("messages.0.content.1.image_url.url").String())
+	assert.Equal(t, "https://example.com/a.jpg", got.Get("messages.0.content.2.image_url.url").String())
+}
+
+func TestOpenAIChatToGeminiWriterReportsTruncatedStream(t *testing.T) {
+	for name, frames := range map[string][]string{
+		"no terminal frame": {`data: {"choices":[{"index":0,"delta":{"content":"partial"}}]}`},
+		"upstream error":    {`data: {"choices":[{"index":0,"delta":{"content":"partial"}}]}`, `data: {"error":{"message":"overloaded"}}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			rec.Header().Set("Content-Type", "text/event-stream")
+			w := NewOpenAIChatToGeminiWriter(rec, "gpt-5.5")
+			w.WriteHeader(http.StatusOK)
+			for _, frame := range frames {
+				_, err := w.Write([]byte(frame + "\n\n"))
+				require.NoError(t, err)
+			}
+			assert.ErrorIs(t, w.Finalize(), ErrStreamIncomplete)
+		})
+	}
+}
