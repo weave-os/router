@@ -83,7 +83,8 @@ docker compose -f docker-compose.yml -f sidecars/hmm/docker-compose.yml \
 This path is local-dev only and still uses the legacy v4 `/route` API, because
 the published frozen package cannot serve `/v5/classify`. TODO: move it to
 `/v5/classify` once a public v5 classifier package exists. Stop the stack
-with `make down-hmm`.
+with `make down-hmm HMM_COMPOSE_EXTRA_FILE=.local/hmm-adc-compose.yml` so the
+same Compose override is used for teardown.
 
 The Compose configuration downloads the public
 [`hmm-model-v1`](https://github.com/weave-os/router/releases/tag/hmm-model-v1)
