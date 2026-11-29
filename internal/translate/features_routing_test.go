@@ -21,6 +21,11 @@ func TestAnthropicRoutingFeatures_OnlyUserMessageTextStripsLeadingClientWrappers
 			want: "please run the tests",
 		},
 		{
+			name:  "leading newline before injected reminder preserves typed suffix",
+			body:  `{"messages":[{"role":"user","content":[{"type":"text","text":"\\n<system-reminder>background context</system-reminder>\\nplease run the tests"}]}]}`,
+			want: "please run the tests",
+		},
+		{
 			name:  "quoted result and same-block suffix are discarded",
 			body:  `{"messages":[{"role":"user","content":[{"type":"text","text":"</summary>\n<result>background task completed</result>\n<usage><total_tokens>0</total_tokens></usage>please run the tests"}]}]}`,
 			want: "",
