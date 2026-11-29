@@ -28,9 +28,9 @@ func geminiAttemptTargetFor(env *translate.RequestEnvelope, headers http.Header,
 		}
 		toGemini := translate.NewOpenAIChatToGeminiWriter(sink, d.Model)
 		chat := translate.NewSSETranslator(toGemini, d.Model, nil)
-		toolNames := translate.NewAnthropicToolNameWriter(chat, prep.ResponseToolNames)
-		return geminiAttemptTarget{prep: prep, upstream: toolNames, finalize: func() error {
-			return finalizeAfterProxy(finalizeAfterProxy(toolNames.Finalize(), chat.Finalize), toGemini.Finalize)
+		toolNameWriter := translate.NewAnthropicToolNameWriter(chat, prep.ResponseToolNames)
+		return geminiAttemptTarget{prep: prep, upstream: toolNameWriter, finalize: func() error {
+			return finalizeAfterProxy(finalizeAfterProxy(toolNameWriter.Finalize(), chat.Finalize), toGemini.Finalize)
 		}}, nil
 	case providers.FamilyOpenAICompat:
 		prep, err := env.PrepareOpenAI(headers, opts)
@@ -38,9 +38,9 @@ func geminiAttemptTargetFor(env *translate.RequestEnvelope, headers http.Header,
 			return geminiAttemptTarget{}, fmt.Errorf("translate gemini request to openai: %w", err)
 		}
 		toGemini := translate.NewOpenAIChatToGeminiWriter(sink, d.Model)
-		toolNames := translate.NewOpenAIToolNameWriter(toGemini, prep.ResponseToolNames)
-		return geminiAttemptTarget{prep: prep, upstream: toolNames, finalize: func() error {
-			return finalizeAfterProxy(toolNames.Finalize(), toGemini.Finalize)
+		toolNameWriter := translate.NewOpenAIToolNameWriter(toGemini, prep.ResponseToolNames)
+		return geminiAttemptTarget{prep: prep, upstream: toolNameWriter, finalize: func() error {
+			return finalizeAfterProxy(toolNameWriter.Finalize(), toGemini.Finalize)
 		}}, nil
 	default:
 		return geminiAttemptTarget{}, fmt.Errorf("%w: provider %q", ingress.ErrGeminiCrossFormatUnsupported, d.Provider)

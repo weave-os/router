@@ -76,7 +76,7 @@ func geminiToOpenAIChatBody(body []byte) ([]byte, error) {
 		return true
 	})
 	out["messages"] = messages
-	if tools := geminiToolsToOpenAI(root.Get("tools")); len(tools) > 0 {
+	if tools := geminiToolsToOpenAI(root.Get("tools"), geminiAllowedFunctionNames(root.Get("toolConfig.functionCallingConfig"))); len(tools) > 0 {
 		out["tools"] = tools
 		if choice, ok := geminiToolChoiceToOpenAI(root.Get("toolConfig.functionCallingConfig")); ok {
 			out["tool_choice"] = choice
@@ -90,7 +90,7 @@ func geminiModelTurnToOpenAI(content gjson.Result, calls *geminiCallIDs) (map[st
 	var text strings.Builder
 	var toolCalls []any
 	content.Get("parts").ForEach(func(_, part gjson.Result) bool {
-		if call := part.Get("functionCall"); call.Exists() {
+		if call := geminiPartField(part, "functionCall", "function_call"); call.Exists() {
 			args := call.Get("args").Raw
 			if args == "" || args == "null" {
 				args = "{}"
@@ -121,7 +121,7 @@ func geminiUserTurnToOpenAI(content gjson.Result, calls *geminiCallIDs) []any {
 	var out []any
 	var parts []any
 	content.Get("parts").ForEach(func(_, part gjson.Result) bool {
-		if response := part.Get("functionResponse"); response.Exists() {
+		if response := geminiPartField(part, "functionResponse", "function_response"); response.Exists() {
 			out = append(out, map[string]any{
 				"role":         "tool",
 				"tool_call_id": calls.close(response),
@@ -144,10 +144,25 @@ func geminiUserTurnToOpenAI(content gjson.Result, calls *geminiCallIDs) []any {
 	return append(out, map[string]any{"role": "user", "content": parts})
 }
 
-func geminiToolsToOpenAI(tools gjson.Result) []any {
+func geminiAllowedFunctionNames(config gjson.Result) map[string]bool {
+	names := config.Get("allowedFunctionNames").Array()
+	if len(names) == 0 {
+		return nil
+	}
+	allowed := make(map[string]bool, len(names))
+	for _, name := range names {
+		allowed[name.String()] = true
+	}
+	return allowed
+}
+
+func geminiToolsToOpenAI(tools gjson.Result, allowed map[string]bool) []any {
 	var out []any
 	tools.ForEach(func(_, tool gjson.Result) bool {
-		tool.Get("functionDeclarations").ForEach(func(_, decl gjson.Result) bool {
+		geminiPartField(tool, "functionDeclarations", "function_declarations").ForEach(func(_, decl gjson.Result) bool {
+			if allowed != nil && !allowed[decl.Get("name").String()] {
+				return true
+			}
 			params := decl.Get("parametersJsonSchema")
 			if !params.Exists() {
 				params = decl.Get("parameters")
@@ -167,10 +182,15 @@ func geminiToolsToOpenAI(tools gjson.Result) []any {
 	return out
 }
 
+var geminiSchemaLiteralKeys = map[string]bool{"enum": true, "const": true, "default": true, "example": true, "examples": true}
+
 func lowerGeminiSchemaTypes(node any) any {
 	switch typed := node.(type) {
 	case map[string]any:
 		for key, value := range typed {
+			if geminiSchemaLiteralKeys[key] {
+				continue
+			}
 			if s, ok := value.(string); ok && key == "type" {
 				typed[key] = strings.ToLower(s)
 				continue

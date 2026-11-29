@@ -29,6 +29,8 @@ type OpenAIChatToGeminiWriter struct {
 	usageMetadata  map[string]any
 	finished       bool
 	upstreamFailed bool
+	sawOutput      bool
+	emptyStream    bool
 }
 
 type geminiPendingCall struct {
@@ -86,9 +88,14 @@ func (t *OpenAIChatToGeminiWriter) Finalize() error {
 			}
 		}
 		if t.finishReason != "" && !t.finished {
-			return t.emitFinal()
+			if err := t.emitFinal(); err != nil {
+				return err
+			}
 		}
-		if t.upstreamFailed || !t.finished {
+		switch {
+		case t.emptyStream:
+			return ErrStreamEmpty
+		case t.upstreamFailed || !t.finished:
 			return ErrStreamIncomplete
 		}
 		return nil
@@ -183,6 +190,7 @@ func (t *OpenAIChatToGeminiWriter) translateEvent(raw []byte) error {
 }
 
 func (t *OpenAIChatToGeminiWriter) emitParts(parts []any) error {
+	t.sawOutput = true
 	return t.writeEvent(t.candidateJSON(parts, ""))
 }
 
@@ -196,7 +204,13 @@ func (t *OpenAIChatToGeminiWriter) emitFinal() error {
 	parts := make([]any, 0, len(indexes))
 	for _, idx := range indexes {
 		call := t.toolCalls[idx]
-		parts = append(parts, geminiFunctionCallPart(call.id, call.name, call.arguments.String()))
+		if call.name != "" {
+			parts = append(parts, geminiFunctionCallPart(call.id, call.name, call.arguments.String()))
+		}
+	}
+	if len(parts) == 0 && !t.sawOutput {
+		t.emptyStream = true
+		return nil
 	}
 	if len(parts) == 0 {
 		parts = append(parts, map[string]any{"text": ""})

@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"weave-os/router/internal/router"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
@@ -147,4 +149,47 @@ func TestOpenAIChatToGeminiWriterReportsTruncatedStream(t *testing.T) {
 			assert.ErrorIs(t, w.Finalize(), ErrStreamIncomplete)
 		})
 	}
+}
+
+func TestGeminiToOpenAIChatBodyRespectsAllowedNamesAndSchemaLiterals(t *testing.T) {
+	body, err := geminiToOpenAIChatBody([]byte(`{"contents":[
+ {"role":"model","parts":[{"function_call":{"name":"a","args":{}}}]},
+ {"role":"user","parts":[{"function_response":{"name":"a","response":{}}}]}],
+"tools":[{"functionDeclarations":[
+ {"name":"a","parameters":{"type":"OBJECT","properties":{"kind":{"type":"STRING","enum":["FOO"],"default":{"type":"KEEP"}}}}},
+ {"name":"b"},{"name":"c"}]}],
+"toolConfig":{"functionCallingConfig":{"mode":"ANY","allowedFunctionNames":["a","b"]}}}`))
+	require.NoError(t, err)
+	got := gjson.ParseBytes(body)
+	assert.Equal(t, `["a","b"]`, got.Get("tools.#.function.name").Raw)
+	assert.Equal(t, "required", got.Get("tool_choice").String())
+	assert.Equal(t, "KEEP", got.Get("tools.0.function.parameters.properties.kind.default.type").String())
+	assert.Equal(t, "string", got.Get("tools.0.function.parameters.properties.kind.type").String())
+	assert.Equal(t, "call_gemini_0", got.Get("messages.1.tool_call_id").String())
+}
+
+func TestOpenAIChatToGeminiWriterRejectsEmptyStreamAndNamelessCalls(t *testing.T) {
+	rec := httptest.NewRecorder()
+	rec.Header().Set("Content-Type", "text/event-stream")
+	w := NewOpenAIChatToGeminiWriter(rec, "gpt-5.5")
+	w.WriteHeader(http.StatusOK)
+	_, err := w.Write([]byte(`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{}"}}]},"finish_reason":"tool_calls"}]}` + "\n\ndata: [DONE]\n\n"))
+	require.NoError(t, err)
+	assert.ErrorIs(t, w.Finalize(), ErrStreamEmpty)
+	assert.Empty(t, rec.Body.String())
+}
+
+func TestGeminiRequirementsKeepJSONModeAndCloudStorageMediaNative(t *testing.T) {
+	for name, body := range map[string]string{
+		"json mime":   `{"contents":[],"generationConfig":{"responseMimeType":"application/json"}}`,
+		"json schema": `{"contents":[],"generationConfig":{"responseJsonSchema":{"type":"object"}}}`,
+	} {
+		env, err := ParseGemini([]byte(body))
+		require.NoError(t, err, name)
+		assert.True(t, env.TranslationRequirements(router.EndpointGeminiGenerate).StructuredOutput, name)
+	}
+	_, files := geminiMediaRequirements([]byte(`{"contents":[{"parts":[{"fileData":{"mimeType":"image/png","fileUri":"gs://bucket/a.png"}}]}]}`))
+	assert.True(t, files)
+	_, files = geminiMediaRequirements([]byte(`{"contents":[{"parts":[{"fileData":{"mimeType":"image/png","fileUri":"https://example.com/a.png"}}]}]}`))
+	assert.False(t, files)
 }
