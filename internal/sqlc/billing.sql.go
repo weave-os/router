@@ -127,9 +127,11 @@ key_spend AS (
     -- (the debit no-ops and the app sees ErrBalanceRowMissing) we must NOT bump
     -- the key's lifetime spend, or a capped key could trip its cap with no
     -- matching ledger debit.
-    UPDATE router.model_router_api_keys
-    SET spent_usd_micros = spent_usd_micros - $1::bigint
-    WHERE id = $10::uuid
+    UPDATE router.model_router_api_keys AS budget
+    SET spent_usd_micros = budget.spent_usd_micros - $1::bigint
+    FROM router.model_router_api_keys AS request_key
+    WHERE request_key.id = $10::uuid
+      AND budget.id = request_key.spend_budget_id
       AND EXISTS (SELECT 1 FROM updated)
 ),
 delegated_spend AS (
