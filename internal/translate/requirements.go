@@ -138,10 +138,10 @@ func geminiMediaRequirements(body []byte) (audio, files bool) {
 }
 
 func geminiStructuredOutput(body []byte) bool {
-	config := gjson.GetBytes(body, "generationConfig")
-	return config.Get("responseSchema").Exists() || config.Get("responseJsonSchema").Exists() ||
-		config.Get("response_json_schema").Exists() ||
-		strings.EqualFold(config.Get("responseMimeType").String(), "application/json")
+	config := geminiPartField(gjson.ParseBytes(body), "generationConfig", "generation_config")
+	return geminiPartField(config, "responseSchema", "response_schema").Exists() ||
+		geminiPartField(config, "responseJsonSchema", "response_json_schema").Exists() ||
+		strings.EqualFold(geminiPartField(config, "responseMimeType", "response_mime_type").String(), "application/json")
 }
 
 func geminiMediaFetchable(media gjson.Result) bool {

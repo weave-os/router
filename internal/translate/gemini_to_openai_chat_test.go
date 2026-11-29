@@ -181,8 +181,10 @@ func TestOpenAIChatToGeminiWriterRejectsEmptyStreamAndNamelessCalls(t *testing.T
 
 func TestGeminiRequirementsKeepJSONModeAndCloudStorageMediaNative(t *testing.T) {
 	for name, body := range map[string]string{
-		"json mime":   `{"contents":[],"generationConfig":{"responseMimeType":"application/json"}}`,
-		"json schema": `{"contents":[],"generationConfig":{"responseJsonSchema":{"type":"object"}}}`,
+		"json mime":    `{"contents":[],"generationConfig":{"responseMimeType":"application/json"}}`,
+		"json schema":  `{"contents":[],"generationConfig":{"responseJsonSchema":{"type":"object"}}}`,
+		"snake mime":   `{"contents":[],"generation_config":{"response_mime_type":"application/json"}}`,
+		"snake schema": `{"contents":[],"generation_config":{"response_schema":{"type":"OBJECT"}}}`,
 	} {
 		env, err := ParseGemini([]byte(body))
 		require.NoError(t, err, name)

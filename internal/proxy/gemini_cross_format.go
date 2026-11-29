@@ -55,7 +55,7 @@ func geminiAttemptTargetFor(env *translate.RequestEnvelope, headers http.Header,
 	case providers.FamilyGemini:
 		return geminiAttemptTarget{prep: nativePrep, upstream: sink, finalize: func() error { return nil }}, nil
 	case providers.FamilyAnthropic:
-		prep, err := env.PrepareAnthropic(headers, opts)
+		prep, err := env.PrepareAnthropic(withoutAnthropicClientHeaders(headers), opts)
 		if err != nil {
 			return geminiAttemptTarget{}, fmt.Errorf("translate gemini request to anthropic: %w", err)
 		}
@@ -78,4 +78,11 @@ func geminiAttemptTargetFor(env *translate.RequestEnvelope, headers http.Header,
 	default:
 		return geminiAttemptTarget{}, fmt.Errorf("%w: provider %q", ingress.ErrGeminiCrossFormatUnsupported, d.Provider)
 	}
+}
+
+func withoutAnthropicClientHeaders(headers http.Header) http.Header {
+	stripped := headers.Clone()
+	stripped.Del("anthropic-beta")
+	stripped.Del("anthropic-version")
+	return stripped
 }
