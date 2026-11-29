@@ -60,17 +60,18 @@ type APIKey struct {
 }
 
 type CreateAPIKeyParams struct {
-	SpendBudgetID    string
+	SpendBudgetID     string
 	SpendCapUsdMicros *int64
-	InstallationID string
-	ExternalID     string
-	Name           *string
-	KeyPrefix      string
-	KeyHash        string
-	KeySuffix      string
-	Scope          APIKeyScope
-	CreatedBy      *string
-	PublicJWK      []byte
+	InstallationID    string
+	ExternalID        string
+	Name              *string
+	KeyPrefix         string
+	KeyHash           string
+	KeySuffix         string
+	Scope             APIKeyScope
+	CreatedBy         *string
+	PublicJWK         []byte
+}
 }
 
 type APIKeyRepository interface {
