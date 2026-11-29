@@ -16,11 +16,11 @@ type apiKeyResponse struct {
 	ID                string     `json:"id"`
 	Name              *string    `json:"name"`
 	SpendCapUsdMicros *int64     `json:"spend_cap_usd_micros,omitempty"`
-	KeyPrefix  string     `json:"key_prefix"`
-	KeySuffix  string     `json:"key_suffix"`
-	Scope      string     `json:"scope"`
-	LastUsedAt *time.Time `json:"last_used_at"`
-	CreatedAt  time.Time  `json:"created_at"`
+	KeyPrefix         string     `json:"key_prefix"`
+	KeySuffix         string     `json:"key_suffix"`
+	Scope             string     `json:"scope"`
+	LastUsedAt        *time.Time `json:"last_used_at"`
+	CreatedAt         time.Time  `json:"created_at"`
 }
 
 type issueAPIKeyRequest struct {
@@ -36,14 +36,14 @@ type issueAPIKeyResponse struct {
 
 func toAPIKeyResponse(k *auth.APIKey) apiKeyResponse {
 	return apiKeyResponse{
-		ID:         k.ID,
+		ID:                k.ID,
 		Name:              k.Name,
 		SpendCapUsdMicros: k.SpendCapUsdMicros,
 		KeyPrefix:         k.KeyPrefix,
-		KeySuffix:  k.KeySuffix,
-		Scope:      string(k.Scope),
-		LastUsedAt: k.LastUsedAt,
-		CreatedAt:  k.CreatedAt,
+		KeySuffix:         k.KeySuffix,
+		Scope:             string(k.Scope),
+		LastUsedAt:        k.LastUsedAt,
+		CreatedAt:         k.CreatedAt,
 	}
 }
 
