@@ -132,6 +132,7 @@ func TestRoutingInputDoesNotFallBackToMalformedClaudeWrapper(t *testing.T) {
 			ctx := context.WithValue(context.Background(), ClientIdentityContextKey{}, ClientIdentity{ClientApp: requestcontext.ClientAppClaudeCode})
 			routingPrompt, routingMessages := routingInputForRequest(ctx, env, promptText)
 			assert.Equal(t, test.want, routingPrompt)
+			assert.Equal(t, test.want != "", env.RoutingEndsWithUserPrompt(translate.RoutingHistoryClaudeCode))
 			if test.want == "" {
 				assert.Empty(t, routingMessages)
 			} else {
