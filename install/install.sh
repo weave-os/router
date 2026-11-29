@@ -731,16 +731,6 @@ resolve_user_email() {
 #   5. Compare decoded paths. The command value is a TOML basic string and the
 #      writer escapes it, so a raw comparison misses any path with a quote or
 #      backslash.
-# A .gitignore whose last line has no newline would fuse it with the
-# appended entry, breaking both rules.
-append_gitignore_entry() { # append_gitignore_entry <gitignore> <entry>
-  if [ -s "$1" ] && [ -n "$(tail -c 1 "$1")" ]; then
-    printf '\n%s\n' "$2" >>"$1"
-  else
-    printf '%s\n' "$2" >>"$1"
-  fi
-}
-
 # warn_if_symlink reports a symlinked path and returns non-zero so the caller
 # can skip just that file. refuse_if_symlink exits the process, which is right
 # for a path we are about to write but wrong for these helpers: one symlinked
@@ -3082,6 +3072,16 @@ report_client_event() {
     ) >/dev/null 2>&1 </dev/null &
   ) >/dev/null 2>&1 || true
   return 0
+}
+
+# A .gitignore whose last line has no newline would fuse it with the
+# appended entry, breaking both rules.
+append_gitignore_entry() {
+  if [ -s "$1" ] && [ -n "$(tail -c 1 "$1")" ]; then
+    printf '\n%s\n' "$2" >>"$1"
+  else
+    printf '%s\n' "$2" >>"$1"
+  fi
 }
 
 # gitignore_add appends an entry to the repo .gitignore in project scope so a
