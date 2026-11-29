@@ -46,11 +46,16 @@ legacy `ROUTER_POLICY_ENVIRONMENT` lane-head reader remains, local-dev only, for
 `make up-hmm` until a public v5 classifier package exists; managed boot refuses it.
 The `make up-hmm` overlay disables `ROUTER_SERVING_TARGET` and leaves
 `ROUTER_POLICY_RELEASE_DIR` empty, so it requires an already-published stable
-lane in the policy registry. Set `ROUTER_POLICY_ENVIRONMENT` in the server's
-`.env.local` and ensure it can read `WEAVE_REGISTRY_URI` (default
-`gs://weave_ml/weave_registry`). The target does not provision this registry
-or lane; without them the sidecar may start but HMM routes remain unavailable.
-With no serving target or valid policy release, HMM strategies return HTTP 503.
+lane in a GCS registry controlled by the operator. The only accepted
+`ROUTER_POLICY_ENVIRONMENT` values are `staging-01` and `prod-01`; the code's
+fallback registry root is the shared `gs://weave_ml/weave_registry`, which must
+not be treated as trusted unless the operator controls its IAM and stable lane
+head. The head is mutable and has no cryptographic signature; registry IAM is
+the trust boundary. The target does not provision the registry or lane, and
+the default Compose stack does not mount Google ADC credentials into the
+server container. If the environment is unset, HMM strategies return HTTP 503;
+if it is set but the registry or stable lane cannot be loaded, the server
+refuses to boot.
 
 Per decision: Go's deterministic pick serves (reason suffixed `:go_selection`)
 and the sidecar's classifier label/confidence is kept. Explicit force-cluster
