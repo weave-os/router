@@ -9,21 +9,42 @@ outside this package.
 
 ## Quickstart
 
-Add a Google API key to `.env.local`, then start the optional profile:
+`make up-hmm` starts the frozen sidecar, but it does not create a policy
+registry or publish a lane head. The router's legacy v4 adapter is enabled only
+when `ROUTER_POLICY_ENVIRONMENT` identifies an existing policy-registry
+environment whose stable lane head pins a release for this sidecar. The router
+reads that lane from `WEAVE_REGISTRY_URI` (default:
+`gs://weave_ml/weave_registry`), so the server container must also have access
+to that registry. This is separate from the Gemini API key used for sidecar
+embeddings.
+
+Put the required values in `.env.local` (loaded by the Compose `server`
+service). Substitute the environment name assigned in your policy registry;
+there is no built-in local environment or seeded policy lane:
 
 ```bash
 echo 'GOOGLE_API_KEY=...' >> .env.local
+echo 'ROUTER_POLICY_ENVIRONMENT=<your-policy-environment>' >> .env.local
+# Set this only when your policy registry is not the default shown above.
+# echo 'WEAVE_REGISTRY_URI=gs://your-registry-root' >> .env.local
 make up-hmm
 ```
 
-The router defaults to `hmm_embedding`. Plain `make up` serves a
-local-dev-only stub classifier; `make up-hmm` (local dev only) routes through
-this sidecar instead and takes its
-policy release from `ROUTER_POLICY_ENVIRONMENT`, which must pin this sidecar.
+Plain `make up` serves the local stub classifier. The `make up-hmm` overlay
+disables that serving target and the local policy-release directory, so without
+the existing registry lane the sidecar container can start while the router
+continues to report that HMM routing is unavailable. When wiring succeeds, the
+server log includes `Local-dev HMM policy release wired`. Check it with:
+
+```bash
+docker compose -f docker-compose.yml -f sidecars/hmm/docker-compose.yml \
+  --profile hmm logs server
+```
+
 This path is local-dev only and still uses the legacy v4 `/route` API, because
 the published frozen package cannot serve `/v5/classify`. TODO: move it to
-`/v5/classify` once a public v5 classifier package exists.
-Stop the stack with `make down-hmm`.
+`/v5/classify` once a public v5 classifier package exists. Stop the stack
+with `make down-hmm`.
 
 The Compose configuration downloads the public
 [`hmm-model-v1`](https://github.com/weave-os/router/releases/tag/hmm-model-v1)
