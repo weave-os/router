@@ -207,14 +207,13 @@ dev: ## Run with hot-reload (CompileDaemon)
 up: ## Start the compose stack in the background on the stub HMM policy (no install.sh wiring)
 	docker compose up --build -d
 
-up-hmm: ## Local-only legacy v4 sidecar; requires ADC in server container + owned GCS stable lane (staging-01/prod-01)
-	docker compose -f docker-compose.yml -f sidecars/hmm/docker-compose.yml \
-		--profile hmm build hmm-sidecar
-	CLASSIFIER_IMAGE_DIGEST=$$(docker image inspect --format '{{.Id}}' \
-		$$(docker compose -f docker-compose.yml -f sidecars/hmm/docker-compose.yml \
-			--profile hmm config --images hmm-sidecar)) \
-		docker compose -f docker-compose.yml -f sidecars/hmm/docker-compose.yml \
-		--profile hmm up --build -d
+HMM_COMPOSE_FILES = -f docker-compose.yml -f sidecars/hmm/docker-compose.yml $(if $(HMM_COMPOSE_EXTRA_FILE),-f $(HMM_COMPOSE_EXTRA_FILE))
+
+up-hmm: ## Local-only legacy v4 sidecar; requires HMM_COMPOSE_EXTRA_FILE for ADC + owned GCS stable lane (staging-01/prod-01)
+	docker compose $(HMM_COMPOSE_FILES) --profile hmm build hmm-sidecar
+	CLASSIFIER_IMAGE_DIGEST=$(docker image inspect --format '{{.Id}}' \
+		$(docker compose $(HMM_COMPOSE_FILES) --profile hmm config --images hmm-sidecar)) \
+		docker compose $(HMM_COMPOSE_FILES) --profile hmm up --build -d
 
 down: ## Stop the compose stack, including the optional HMM sidecar (keeps the postgres volume)
 	docker compose --profile hmm down
