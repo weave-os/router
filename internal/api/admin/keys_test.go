@@ -46,14 +46,14 @@ func (f *fakeAPIKeyRepository) Create(_ context.Context, params auth.CreateAPIKe
 		SpendBudgetID:     spendBudgetID,
 		SpendCapUsdMicros: params.SpendCapUsdMicros,
 		InstallationID:    params.InstallationID,
-		ExternalID:     params.ExternalID,
-		Name:           params.Name,
-		KeyPrefix:      params.KeyPrefix,
-		KeyHash:        params.KeyHash,
-		KeySuffix:      params.KeySuffix,
-		Scope:          params.Scope,
-		CreatedBy:      params.CreatedBy,
-		CreatedAt: time.Now(),
+		ExternalID: params.ExternalID,
+		Name:       params.Name,
+		KeyPrefix:  params.KeyPrefix,
+		KeyHash:    params.KeyHash,
+		KeySuffix:  params.KeySuffix,
+		Scope:      params.Scope,
+		CreatedBy:  params.CreatedBy,
+		CreatedAt:  time.Now(),
 	}
 	f.keys = append(f.keys, key)
 	return key, nil
