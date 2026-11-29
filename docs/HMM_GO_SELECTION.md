@@ -44,18 +44,18 @@ compose stack serves the same runtime from the stub's read-only serving
 registry directory (`ROUTER_SERVING_REGISTRY_URI` set to a local path). The
 legacy `ROUTER_POLICY_ENVIRONMENT` lane-head reader remains, local-dev only, for
 `make up-hmm` until a public v5 classifier package exists; managed boot refuses it.
-The `make up-hmm` overlay disables `ROUTER_SERVING_TARGET` and leaves
-`ROUTER_POLICY_RELEASE_DIR` empty, so it requires an already-published stable
-lane in a GCS registry controlled by the operator. The only accepted
-`ROUTER_POLICY_ENVIRONMENT` values are `staging-01` and `prod-01`; the code's
-fallback registry root is the shared `gs://weave_ml/weave_registry`, which must
-not be treated as trusted unless the operator controls its IAM and stable lane
-head. The head is mutable and has no cryptographic signature; registry IAM is
-the trust boundary. The target does not provision the registry or lane, and
-the default Compose stack does not mount Google ADC credentials into the
-server container. If the environment is unset, HMM strategies return HTTP 503;
-if it is set but the registry or stable lane cannot be loaded, the server
-refuses to boot.
+The `make up-hmm` overlay disables `ROUTER_SERVING_TARGET` and sets
+`ROUTER_POLICY_RELEASE_DIR=/policy/releases`. Before Compose starts, the
+host-side `scripts/stage_hmm_policy.py` reads the existing `stable` lane for
+`ROUTER_POLICY_ENVIRONMENT` (`staging-01` or `prod-01`) from the operator's
+`WEAVE_REGISTRY_URI`. It uses a host `gcloud storage cat
+--impersonate-service-account` invocation, downloads only the lane head, its
+release, and its selection policy, and verifies the release/policy SHA-256
+references. The Router container mounts the staged directory read-only and
+receives no GCS credential or registry client. If the environment or registry
+is invalid, staging stops before Compose starts; if the staged directory is
+missing or tampered with, the router refuses to boot. The shared GCS fallback
+is not used by this path.
 
 Per decision: Go's deterministic pick serves (reason suffixed `:go_selection`)
 and the sidecar's classifier label/confidence is kept. Explicit force-cluster
