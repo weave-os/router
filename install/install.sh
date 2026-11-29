@@ -2796,6 +2796,9 @@ write_antigravity_key() {
 # rotation only rewrites the key file.
 write_antigravity_launcher() {
   local launcher="$1" key_file="$2" endpoint="$3" tmp
+  case "$endpoint" in
+    *"'"*) err "Router URL must not contain a single quote: $endpoint"; exit 2 ;;
+  esac
   if [ -e "$launcher" ] && ! grep -Fq "$WEAVE_ANTIGRAVITY_LAUNCHER_MARKER" "$launcher" 2>/dev/null; then
     err "Refusing to overwrite user-owned $launcher."
     exit 1
@@ -2807,7 +2810,7 @@ write_antigravity_launcher() {
     printf '%s\n' '# Runs the Antigravity CLI through the Weave Router.' \
       '# npx @weave-os/router --uninstall --antigravity removes it.'
     printf 'key_file=%q\n' "$key_file"
-    printf 'endpoint=%q\n' "$endpoint"
+    printf "endpoint='%s'\n" "$endpoint"
     cat <<'LAUNCHER_EOF'
 real_agy=""
 IFS=: read -r -a path_dirs <<<"$PATH"
@@ -3323,7 +3326,7 @@ resolve_installed_endpoint() {
       ;;
     antigravity)
       if grep -Fq "$WEAVE_ANTIGRAVITY_LAUNCHER_MARKER" "$antigravity_launcher" 2>/dev/null; then
-        found="$(sed -n 's/^endpoint=//p' "$antigravity_launcher" | head -n 1)"
+        found="$(sed -n "s/^endpoint='\(.*\)'\$/\1/p" "$antigravity_launcher" | head -n 1)"
       fi
       found="${found%/antigravity}"
       ;;

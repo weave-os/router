@@ -70,7 +70,7 @@ output="$(HOME="$home" PATH="$home/.weave/bin:$test_path" agy)"
 
 run env WEAVE_ROUTER_KEY=rk_antigravity_two bash "$installer" update --antigravity --quiet >/dev/null 2>&1 \
   || fail "update failed"
-grep -Fxq 'endpoint=http://127.0.0.1:9/antigravity' "$launcher" || fail "update replaced the saved endpoint"
+grep -Fxq "endpoint='http://127.0.0.1:9/antigravity'" "$launcher" || fail "update replaced the saved endpoint"
 
 run bash "$uninstaller" --antigravity --scope project >/dev/null 2>&1 && fail "project-scope uninstall was accepted"
 [ -e "$launcher" ] || fail "project-scope uninstall removed the user launcher"
