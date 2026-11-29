@@ -26,6 +26,11 @@ func TestAnthropicRoutingFeatures_OnlyUserMessageTextStripsLeadingClientWrappers
 			want: "please run the tests",
 		},
 		{
+			name:  "quoted result followed by instruction with literal wrapper tags",
+			body:  `{"messages":[{"role":"user","content":[{"type":"text","text":"</summary>\\n<result>background task completed</result>\\n<usage><total_tokens>0</total_tokens></usage>please preserve these literal tags: <usage>, </usage>, <result>, </result>, and </summary>"}]}]}`,
+			want: "please preserve these literal tags: <usage>, </usage>, <result>, </result>, and </summary>",
+		},
+		{
 			name:  "incomplete quoted result is skipped and later instruction survives",
 			body:  `{"messages":[{"role":"user","content":[{"type":"text","text":"</summary>\n<result>background task output without a closing wrapper"},{"type":"text","text":"please run the tests"}]}]}`,
 			want: "please run the tests",
