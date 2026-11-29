@@ -87,8 +87,8 @@ func (f subscriptionFixture) insertKey(t *testing.T, keyID uuid.UUID, subjectID 
 	t.Helper()
 	_, err := f.pool.Exec(context.Background(), `
 		INSERT INTO router.model_router_api_keys
-			(id, installation_id, external_id, key_prefix, key_hash, key_suffix, credential_subject_id)
-		VALUES ($1, $2, $3, $4, $5, 'test', $6)`,
+			(id, spend_budget_id, installation_id, external_id, key_prefix, key_hash, key_suffix, credential_subject_id)
+		VALUES ($1, $1, $2, $3, $4, $5, 'test', $6)`,
 		keyID, f.installationID, keyID.String()[:8], "wv_"+keyID.String()[:8],
 		"hash-"+keyID.String(), subjectID)
 	require.NoError(t, err)
