@@ -30,8 +30,14 @@ func (r *statefulAPIKeyRepo) Create(_ context.Context, params auth.CreateAPIKeyP
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.nextID++
+	keyID := "key-" + itoa(r.nextID)
+	spendBudgetID := params.SpendBudgetID
+	if spendBudgetID == "" {
+		spendBudgetID = keyID
+	}
 	key := &auth.APIKey{
-		ID:             "key-" + itoa(r.nextID),
+		ID:             keyID,
+		SpendBudgetID:  spendBudgetID,
 		InstallationID: params.InstallationID,
 		ExternalID:     params.ExternalID,
 		Name:           params.Name,
@@ -183,6 +189,26 @@ func (r *signalListRepo) SoftDelete(ctx context.Context, installationID, id stri
 }
 
 const raceInstallID = "inst-rotate-race"
+
+func TestRotateAPIKey_PreservesSpendBudgetLineageAcrossGenerations(t *testing.T) {
+	repo := newStatefulAPIKeyRepo()
+	svc := auth.NewService(nil, repo, nil, nil, auth.NoOpAPIKeyCache{}, nil, time.Now)
+
+	name := "budget-lineage"
+	original, _, err := svc.IssueAPIKey(context.Background(), raceInstallID, &name, nil)
+	require.NoError(t, err)
+	require.Equal(t, original.ID, original.SpendBudgetID, "a new key owns its own spend budget")
+
+	firstSuccessor, _, err := svc.RotateAPIKey(context.Background(), raceInstallID, original.ID, nil)
+	require.NoError(t, err)
+	require.Equal(t, original.SpendBudgetID, firstSuccessor.SpendBudgetID,
+		"the replacement must share the original key's budget owner")
+
+	secondSuccessor, _, err := svc.RotateAPIKey(context.Background(), raceInstallID, firstSuccessor.ID, nil)
+	require.NoError(t, err)
+	require.Equal(t, original.SpendBudgetID, secondSuccessor.SpendBudgetID,
+		"later rotations must keep the original budget owner rather than fork a new counter")
+}
 
 // TestRotateAPIKey_ConcurrentRace_OnlyOneSucceeds verifies the #817 fix:
 // the losing racer must return ErrAPIKeyNotFound, not mint an orphan key.
