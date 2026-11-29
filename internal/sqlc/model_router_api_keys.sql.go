@@ -14,37 +14,39 @@ import (
 const createModelRouterAPIKey = `-- name: CreateModelRouterAPIKey :one
 INSERT INTO router.model_router_api_keys (
     id, spend_budget_id, installation_id, external_id, name,
-    key_prefix, key_hash, key_suffix, created_by, scope, harness, public_jwk
+    key_prefix, key_hash, key_suffix, created_by, scope, harness,
+    spend_cap_usd_micros, public_jwk
 )
 VALUES (
     $1::uuid, $2::uuid, $3::uuid, $4::varchar, $5,
     $6::varchar, $7::varchar, $8::varchar, $9, $10::varchar,
-    $11, $12::jsonb
+    $11, $12::bigint, $13::jsonb
 )
 RETURNING id, installation_id, external_id, name, key_prefix, key_hash, key_suffix, last_used_at, created_at, deleted_at, created_by, spend_cap_usd_micros, spent_usd_micros, scope, credential_subject_id, harness, shared_subscription_access, paid_fallback_on_subscription_refusal, public_jwk, spend_budget_id
 `
 
 type CreateModelRouterAPIKeyParams struct {
-	ID             uuid.UUID
-	SpendBudgetID  uuid.UUID
-	InstallationID uuid.UUID
-	ExternalID     string
-	Name           *string
-	KeyPrefix      string
-	KeyHash        string
-	KeySuffix      string
-	CreatedBy      *string
-	Scope          string
-	Harness        *string
-	PublicJwk      []byte
+	ID               uuid.UUID
+	SpendBudgetID    uuid.UUID
+	InstallationID   uuid.UUID
+	ExternalID       string
+	Name             *string
+	KeyPrefix        string
+	KeyHash          string
+	KeySuffix        string
+	CreatedBy        *string
+	Scope            string
+	Harness          *string
+	SpendCapUsdMicros *int64
+	PublicJwk        []byte
 }
 
 // Creates a router API key. scope decides what the credential can do:
 // 'routing' proxies inference (and can spend), 'analytics_read' is read-only,
 // 'session_issuer' stores the public_jwk that verifies rs_ session tokens.
 //
-//	INSERT INTO router.model_router_api_keys (id, spend_budget_id, installation_id, external_id, name, key_prefix, key_hash, key_suffix, created_by, scope, harness, public_jwk)
-//	VALUES ($1::uuid, $2::uuid, $3::uuid, $4::varchar, $5, $6::varchar, $7::varchar, $8::varchar, $9, $10::varchar, $11, $12::jsonb)
+//	INSERT INTO router.model_router_api_keys (id, spend_budget_id, installation_id, external_id, name, key_prefix, key_hash, key_suffix, created_by, scope, harness, spend_cap_usd_micros, public_jwk)
+//	VALUES ($1::uuid, $2::uuid, $3::uuid, $4::varchar, $5, $6::varchar, $7::varchar, $8::varchar, $9, $10::varchar, $11, $12::bigint, $13::jsonb)
 //	RETURNING id, installation_id, external_id, name, key_prefix, key_hash, key_suffix, last_used_at, created_at, deleted_at, created_by, spend_cap_usd_micros, spent_usd_micros, scope, credential_subject_id, harness, shared_subscription_access, paid_fallback_on_subscription_refusal, public_jwk, spend_budget_id
 func (q *Queries) CreateModelRouterAPIKey(ctx context.Context, arg CreateModelRouterAPIKeyParams) (RouterModelRouterAPIKey, error) {
 	row := q.db.QueryRow(ctx, createModelRouterAPIKey,
@@ -59,6 +61,7 @@ func (q *Queries) CreateModelRouterAPIKey(ctx context.Context, arg CreateModelRo
 		arg.CreatedBy,
 		arg.Scope,
 		arg.Harness,
+		arg.SpendCapUsdMicros,
 		arg.PublicJwk,
 	)
 	var i RouterModelRouterAPIKey
