@@ -101,7 +101,7 @@ func TestClaudeCodeRoutingEndsWithUserPromptUsesSanitizedText(t *testing.T) {
 		},
 		{
 			name: "injected-only user message does not erase an earlier typed message",
-			body: `{"messages":[{"role":"user","content":"please run the tests"},{"role":"user","content":"</summary>\\n<result>background output</result>\\n<usage><total_tokens>0</total_tokens></usage>"}]}`,
+			body: `{"messages":[{"role":"user","content":"please run the tests"},{"role":"user","content":"</summary>\n<result>background output</result>\n<usage><total_tokens>0</total_tokens></usage>"}]}`,
 			want: true,
 		},
 		{
