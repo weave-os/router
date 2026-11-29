@@ -1,10 +1,21 @@
 import hashlib
+import io
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from stage_hmm_policy import StageError, fetch_policy_bundle, parse_registry_root, write_staged_bundle
+from stage_hmm_policy import (
+    MAX_POLICY_OBJECT_BYTES,
+    POLICY_PREFIX,
+    RELEASE_PREFIX,
+    StageError,
+    fetch_policy_bundle,
+    gcloud_fetcher,
+    parse_registry_root,
+    write_staged_bundle,
+)
 
 
 class StagePolicyTests(unittest.TestCase):
@@ -30,7 +41,7 @@ class StagePolicyTests(unittest.TestCase):
 
     def test_parse_registry_root_requires_bucket_and_prefix(self):
         self.assertEqual("gs://example-bucket/prefix", parse_registry_root("gs://example-bucket/prefix/"))
-        for bad in ("", "https://example-bucket/prefix", "gs://example-bucket", "gs://bucket/prefix?x=1"):
+        for bad in ("", "https://example-bucket/prefix", "gs://example-bucket", "gs://bucket/prefix?x=1", "gs://[broken/prefix"):
             with self.subTest(bad=bad):
                 with self.assertRaises(StageError):
                     parse_registry_root(bad)
@@ -46,14 +57,45 @@ class StagePolicyTests(unittest.TestCase):
         objects[release_data["selection_policy"]["uri"]] = policy
 
         bundle = fetch_policy_bundle(root, "staging-01", lambda uri: objects[uri])
+        release_key = f"{RELEASE_PREFIX}{hashlib.sha256(release).hexdigest()}.json"
+        policy_key = f"{POLICY_PREFIX}{hashlib.sha256(policy).hexdigest()}.json"
+        self.assertEqual({"head.json", release_key, policy_key}, set(bundle))
         self.assertEqual(head, bundle["head.json"])
-        self.assertIn("router_policy/v1/releases/sha256/", next(k for k in bundle if "releases/" in k))
-        self.assertIn("router_policy/v1/policies/sha256/", next(k for k in bundle if "policies/" in k))
+        self.assertEqual(release, bundle[release_key])
+        self.assertEqual(policy, bundle[policy_key])
 
     def test_rejects_wrong_environment(self):
         root, head, _, _ = self._bundle()
         with self.assertRaisesRegex(StageError, "staging-01 or prod-01"):
             fetch_policy_bundle(root, "development", lambda _: head)
+
+    def test_rejects_invalid_release_generation_values(self):
+        root, head, _, _ = self._bundle()
+        for generation in (True, 0, 2**63):
+            with self.subTest(generation=generation):
+                head_data = json.loads(head)
+                head_data["release_generation"] = generation
+                invalid_head = json.dumps(head_data).encode()
+                with self.assertRaisesRegex(StageError, "invalid release generation"):
+                    fetch_policy_bundle(root, "staging-01", lambda _: invalid_head)
+
+    def test_gcloud_fetcher_rejects_oversized_objects(self):
+        class FakeProcess:
+            def __init__(self):
+                self.stdout = io.BytesIO(b"x" * (MAX_POLICY_OBJECT_BYTES + 1))
+                self.killed = False
+
+            def kill(self):
+                self.killed = True
+
+            def wait(self):
+                return -9 if self.killed else 0
+
+        process = FakeProcess()
+        with patch("stage_hmm_policy.subprocess.Popen", return_value=process):
+            with self.assertRaisesRegex(StageError, "exceeds the .* staging limit"):
+                gcloud_fetcher("reader@example.iam.gserviceaccount.com")("gs://example-bucket/prefix/object")
+        self.assertTrue(process.killed)
 
     def test_rejects_release_digest_mismatch(self):
         root, head, _, _ = self._bundle()
@@ -84,14 +126,17 @@ class StagePolicyTests(unittest.TestCase):
             output = Path(temp) / "hmm-policy"
             output.mkdir()
             (output / "stale.txt").write_text("old")
+            release_key = f"{RELEASE_PREFIX}{hashlib.sha256(release).hexdigest()}.json"
+            policy_key = f"{POLICY_PREFIX}{hashlib.sha256(policy).hexdigest()}.json"
             write_staged_bundle(output, {
                 "head.json": head,
-                "router_policy/v1/releases/sha256/release.json": release,
-                "router_policy/v1/policies/sha256/policy.json": policy,
+                release_key: release,
+                policy_key: policy,
             })
             self.assertFalse((output / "stale.txt").exists())
             self.assertEqual(head, (output / "head.json").read_bytes())
-            self.assertEqual(release, (output / "router_policy/v1/releases/sha256/release.json").read_bytes())
+            self.assertEqual(release, (output / release_key).read_bytes())
+            self.assertEqual(policy, (output / policy_key).read_bytes())
 
 
 if __name__ == "__main__":
