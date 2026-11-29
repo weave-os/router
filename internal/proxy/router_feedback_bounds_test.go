@@ -28,7 +28,7 @@ func TestBoundRouterFeedbackTrainingDeltaBoundsMessagesToolItemsAndMetadata(t *t
 			}
 		}
 		messages[i] = router.ConversationMessage{
-			Role:        "assistant",
+			Role:        strings.Repeat("r", maxRouterFeedbackToolFieldBytes+20),
 			Text:        strings.Repeat("m", 700),
 			ToolCalls:   calls,
 			ToolResults: results,
@@ -46,6 +46,9 @@ func TestBoundRouterFeedbackTrainingDeltaBoundsMessagesToolItemsAndMetadata(t *t
 	toolItems := 0
 	stringBytes := 0
 	for _, message := range bounded {
+		if len(message.Role) > maxRouterFeedbackToolFieldBytes {
+			t.Fatalf("message role length %d exceeds %d", len(message.Role), maxRouterFeedbackToolFieldBytes)
+		}
 		stringBytes += len(message.Role) + len(message.Text)
 		for _, call := range message.ToolCalls {
 			toolItems++
