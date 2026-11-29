@@ -107,6 +107,9 @@ func directConversationID(r *http.Request, body []byte) string {
 	case "/v1/responses":
 		surface = requestcontext.ConversationResponses
 	case cloudCodeStreamGeneratePath:
+		if session := requestcontext.NormalizeClientIdentifier(gjson.GetBytes(body, "request.sessionId").String()); session != "" {
+			return "cloud_code_session:" + session
+		}
 		surface, body = requestcontext.ConversationGemini, []byte(gjson.GetBytes(body, "request").Raw)
 	default:
 		if strings.HasPrefix(r.URL.Path, "/v1beta/models/") {
