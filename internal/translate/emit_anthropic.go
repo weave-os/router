@@ -681,34 +681,73 @@ func writeAnthropicTools(jw *jsonWriter, body []byte, strictToolsOK bool) {
 	jw.EndArr()
 }
 
-// anthropicStrictForbiddenKeys are JSON Schema keywords Anthropic rejects under
-// strict tool use / structured outputs. Presence on a schema node means we omit
-// strict rather than rewriting the schema. Property / definition names are not
-// checked against this set (see anthropicStrictSchemaNodeCompatible).
+// anthropicStrictForbiddenKeys are JSON Schema keywords that are unsupported or
+// not confidently supported under Anthropic strict tool use. Presence on a
+// schema node means we omit strict rather than rewriting the schema. Property /
+// definition / patternProperties / dependentSchemas names are not checked
+// against this set (see anthropicStrictSchemaNodeCompatible).
 var anthropicStrictForbiddenKeys = map[string]struct{}{
-	"minimum":          {},
-	"maximum":          {},
-	"multipleOf":       {},
-	"exclusiveMinimum": {},
-	"exclusiveMaximum": {},
-	"minLength":        {},
-	"maxLength":        {},
-	"maxItems":         {},
-	"uniqueItems":      {},
-	"oneOf":            {},
-	"anyOf":            {},
-	"allOf":            {},
-	"not":              {},
+	"minimum":               {},
+	"maximum":               {},
+	"multipleOf":            {},
+	"exclusiveMinimum":      {},
+	"exclusiveMaximum":      {},
+	"minLength":             {},
+	"maxLength":             {},
+	"maxItems":              {},
+	"uniqueItems":           {},
+	"oneOf":                 {},
+	"anyOf":                 {},
+	"allOf":                 {},
+	"not":                   {},
+	"prefixItems":           {},
+	"contains":              {},
+	"minContains":           {},
+	"maxContains":           {},
+	"if":                    {},
+	"then":                  {},
+	"else":                  {},
+	"propertyNames":         {},
+	"patternProperties":     {},
+	"dependentSchemas":      {},
+	"unevaluatedProperties": {},
+	"unevaluatedItems":      {},
+}
+
+// anthropicStrictNameBagKeys map names → schemas. Keys are never treated as
+// keywords; only values are walked.
+var anthropicStrictNameBagKeys = []string{
+	"properties",
+	"$defs",
+	"definitions",
+	"patternProperties",
+	"dependentSchemas",
+}
+
+// anthropicStrictSchemaChildKeys hold a nested schema or schema array. Boolean
+// additionalProperties / unevaluated* values are not walked as schemas.
+var anthropicStrictSchemaChildKeys = []string{
+	"items",
+	"prefixItems",
+	"contains",
+	"if",
+	"then",
+	"else",
+	"propertyNames",
+	"additionalProperties",
+	"unevaluatedProperties",
+	"unevaluatedItems",
 }
 
 func anthropicStrictSchemaCompatible(v any) bool {
 	return anthropicStrictSchemaNodeCompatible(v)
 }
 
-// anthropicStrictSchemaNodeCompatible walks a JSON Schema node. Keyword checks
-// apply only to schema objects; properties / $defs / definitions maps are name
-// bags whose keys are never treated as keywords. Nested property schemas, array
-// items, additionalProperties schemas, and definitions are still validated.
+// anthropicStrictSchemaNodeCompatible is a schema-aware walk: keyword and object
+// checks apply only to schema nodes; name-bag keys are ignored as keywords.
+// Nested schemas under known schema-valued keywords are still validated. This is
+// not a full JSON Schema validator — unknown constructs stay conservative via
+// the forbid list, and incompatibility only omits strict.
 func anthropicStrictSchemaNodeCompatible(v any) bool {
 	if v == nil {
 		return true
@@ -731,30 +770,30 @@ func anthropicStrictSchemaNodeCompatible(v any) bool {
 				return false
 			}
 		}
-		if props, ok := node["properties"].(map[string]any); ok {
-			for _, propSchema := range props {
-				if !anthropicStrictSchemaNodeCompatible(propSchema) {
+		for _, bagKey := range anthropicStrictNameBagKeys {
+			bag, ok := node[bagKey].(map[string]any)
+			if !ok {
+				continue
+			}
+			for _, child := range bag {
+				if !anthropicStrictSchemaNodeCompatible(child) {
 					return false
 				}
 			}
 		}
-		if items, present := node["items"]; present {
-			if !anthropicStrictSchemaNodeCompatible(items) {
-				return false
+		for _, childKey := range anthropicStrictSchemaChildKeys {
+			child, present := node[childKey]
+			if !present {
+				continue
 			}
-		}
-		if ap, ok := node["additionalProperties"].(map[string]any); ok {
-			if !anthropicStrictSchemaNodeCompatible(ap) {
-				return false
-			}
-		}
-		for _, defsKey := range []string{"$defs", "definitions"} {
-			if defs, ok := node[defsKey].(map[string]any); ok {
-				for _, def := range defs {
-					if !anthropicStrictSchemaNodeCompatible(def) {
-						return false
-					}
+			switch childKey {
+			case "additionalProperties", "unevaluatedProperties", "unevaluatedItems":
+				if _, isBool := child.(bool); isBool {
+					continue
 				}
+			}
+			if !anthropicStrictSchemaNodeCompatible(child) {
+				return false
 			}
 		}
 		return true

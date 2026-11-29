@@ -2111,6 +2111,153 @@ func TestCrossFormat_OpenAIToAnthropic_PreservesStrictWhenDefinitionNameCollides
 	assert.Equal(t, false, minimum["additionalProperties"])
 }
 
+// Nested schema containers the walker must inspect (or treat as unsupported):
+// forbidden constraints / open objects under them omit strict without rewriting.
+func TestCrossFormat_OpenAIToAnthropic_OmitsStrictForNestedSchemaContainers(t *testing.T) {
+	cases := []struct {
+		name           string
+		parametersJSON string
+		assertSchema   func(t *testing.T, inputSchema map[string]any)
+	}{
+		{
+			// Exact Parameter AI reproduction: minLength under prefixItems.
+			name: "prefixItems nested minLength",
+			parametersJSON: `{
+				"type": "object",
+				"properties": {
+					"p": {
+						"type": "array",
+						"prefixItems": [{"type": "string", "minLength": 3}]
+					}
+				},
+				"required": ["p"],
+				"additionalProperties": false
+			}`,
+			assertSchema: func(t *testing.T, inputSchema map[string]any) {
+				p := getMap(t, getMap(t, inputSchema, "properties"), "p")
+				prefixItems := mustAs[[]any](t, p["prefixItems"])
+				require.Len(t, prefixItems, 1)
+				item := mustAs[map[string]any](t, prefixItems[0])
+				assert.InDelta(t, float64(3), item["minLength"], 1e-9,
+					"prefixItems schema must keep minLength; only strict is dropped")
+			},
+		},
+		{
+			name: "contains nested minimum",
+			parametersJSON: `{
+				"type": "object",
+				"properties": {
+					"nums": {
+						"type": "array",
+						"items": {"type": "integer"},
+						"contains": {"type": "integer", "minimum": 1}
+					}
+				},
+				"required": ["nums"],
+				"additionalProperties": false
+			}`,
+			assertSchema: func(t *testing.T, inputSchema map[string]any) {
+				nums := getMap(t, getMap(t, inputSchema, "properties"), "nums")
+				contains := getMap(t, nums, "contains")
+				assert.InDelta(t, float64(1), contains["minimum"], 1e-9,
+					"contains schema must keep minimum; only strict is dropped")
+			},
+		},
+		{
+			name: "conditional if/then nested maximum",
+			parametersJSON: `{
+				"type": "object",
+				"properties": {
+					"mode": {"type": "string"},
+					"count": {"type": "integer"}
+				},
+				"required": ["mode", "count"],
+				"additionalProperties": false,
+				"if": {"properties": {"mode": {"const": "limited"}}},
+				"then": {"properties": {"count": {"type": "integer", "maximum": 10}}}
+			}`,
+			assertSchema: func(t *testing.T, inputSchema map[string]any) {
+				assert.Contains(t, inputSchema, "if")
+				thenSchema := getMap(t, inputSchema, "then")
+				count := getMap(t, getMap(t, thenSchema, "properties"), "count")
+				assert.InDelta(t, float64(10), count["maximum"], 1e-9,
+					"conditional schema must keep maximum; only strict is dropped")
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(`{
+				"model": "gpt-4",
+				"messages": [{"role": "user", "content": "hi"}],
+				"tools": [{
+					"type": "function",
+					"function": {
+						"name": "nested_container",
+						"description": "Nested schema container",
+						"strict": true,
+						"parameters": ` + tc.parametersJSON + `
+					}
+				}]
+			}`)
+			env, err := translate.ParseOpenAI(body)
+			require.NoError(t, err)
+			prep, err := env.PrepareAnthropic(http.Header{}, translate.EmitOptions{
+				TargetModel:  "claude-sonnet-4-6",
+				Capabilities: router.Lookup("claude-sonnet-4-6"),
+			})
+			require.NoError(t, err)
+
+			tool := mustAs[map[string]any](t, getArray(t, unmarshalBody(t, prep.Body), "tools")[0])
+			assert.NotContains(t, tool, "strict")
+			tc.assertSchema(t, getMap(t, tool, "input_schema"))
+		})
+	}
+}
+
+// Property names that collide with nested-container keywords must keep strict
+// when the property schemas themselves are compatible.
+func TestCrossFormat_OpenAIToAnthropic_PreservesStrictWhenNestedContainerPropertyNameCollides(t *testing.T) {
+	cases := []string{"prefixItems", "contains", "if"}
+	for _, propertyName := range cases {
+		t.Run("property named "+propertyName, func(t *testing.T) {
+			body := []byte(`{
+				"model": "gpt-4",
+				"messages": [{"role": "user", "content": "hi"}],
+				"tools": [{
+					"type": "function",
+					"function": {
+						"name": "named_field",
+						"description": "Container name collision",
+						"strict": true,
+						"parameters": {
+							"type": "object",
+							"properties": {
+								"` + propertyName + `": {"type": "string"}
+							},
+							"required": ["` + propertyName + `"],
+							"additionalProperties": false
+						}
+					}
+				}]
+			}`)
+			env, err := translate.ParseOpenAI(body)
+			require.NoError(t, err)
+			prep, err := env.PrepareAnthropic(http.Header{}, translate.EmitOptions{
+				TargetModel:  "claude-sonnet-4-6",
+				Capabilities: router.Lookup("claude-sonnet-4-6"),
+			})
+			require.NoError(t, err)
+
+			tool := mustAs[map[string]any](t, getArray(t, unmarshalBody(t, prep.Body), "tools")[0])
+			assert.Equal(t, true, tool["strict"],
+				"property name %q must not be treated as a schema keyword", propertyName)
+			prop := getMap(t, getMap(t, getMap(t, tool, "input_schema"), "properties"), propertyName)
+			assert.Equal(t, "string", prop["type"])
+		})
+	}
+}
+
 func TestCrossFormat_AnthropicToOpenAI_InputSchemaBecomesParameters(t *testing.T) {
 	body := []byte(`{
 		"model": "claude-sonnet-4-20250514",
