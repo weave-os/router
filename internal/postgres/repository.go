@@ -369,6 +369,9 @@ func (r *apiKeyRepo) Create(ctx context.Context, params auth.CreateAPIKeyParams)
 		if err != nil {
 			return nil, err
 		}
+		if spendBudgetID == uuid.Nil {
+			return nil, errors.New("spend budget id must not be nil")
+		}
 	}
 	q := dbbudget.Queries(r.tx)
 	row, err := q.CreateModelRouterAPIKey(ctx, sqlc.CreateModelRouterAPIKeyParams{
