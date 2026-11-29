@@ -20,6 +20,7 @@ func WithClientPathPrefixes(next http.Handler) http.Handler {
 			r.Header.Set("X-App", requestcontext.ClientAppAntigravity)
 			moveAntigravityPathKeyToHeader(r)
 			r.URL.Path = cloudCodeRoutePath(r.URL.Path)
+			r.RequestURI = r.URL.RequestURI()
 		}
 		next.ServeHTTP(w, r)
 	})

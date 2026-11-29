@@ -59,9 +59,9 @@ func TestClientPathPrefixesMoveAntigravityPathKeyToHeader(t *testing.T) {
 		{name: "key without a following path untouched", path: "/antigravity/k/rk_path_key", wantPath: "/k/rk_path_key"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			var gotPath, gotRawQuery, gotKey, gotClientApp string
+			var gotPath, gotRawQuery, gotRequestURI, gotKey, gotClientApp string
 			handler := server.WithClientPathPrefixes(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-				gotPath, gotRawQuery = r.URL.Path, r.URL.RawQuery
+				gotPath, gotRawQuery, gotRequestURI = r.URL.Path, r.URL.RawQuery, r.RequestURI
 				gotKey = r.Header.Get("X-Weave-Router-Key")
 				gotClientApp = requestcontext.ClientIdentityFromHeaders(r.Header).ClientApp
 			}))
@@ -73,6 +73,7 @@ func TestClientPathPrefixesMoveAntigravityPathKeyToHeader(t *testing.T) {
 			assert.Equal(t, test.wantRawQuery, gotRawQuery)
 			assert.Equal(t, requestcontext.ClientAppAntigravity, gotClientApp)
 			if test.want != "" {
+				assert.NotContains(t, gotRequestURI, test.want, "the raw request target is dumped by panic recovery")
 				assert.Equal(t, test.want, gotKey)
 			} else {
 				assert.Equal(t, "rk_header_key", gotKey)
