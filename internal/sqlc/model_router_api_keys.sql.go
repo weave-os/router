@@ -188,7 +188,7 @@ func (q *Queries) GetActiveModelRouterAPIKeyWithInstallationByHash(ctx context.C
 }
 
 const getModelRouterAPIKeySpend = `-- name: GetModelRouterAPIKeySpend :one
-SELECT budget.spend_cap_usd_micros, budget.spent_usd_micros
+SELECT budget.id AS spend_budget_id, budget.spend_cap_usd_micros, budget.spent_usd_micros
 FROM router.model_router_api_keys AS request_key
 JOIN router.model_router_api_keys AS budget
   ON budget.id = request_key.spend_budget_id
@@ -196,6 +196,7 @@ WHERE request_key.id = $1::uuid
 `
 
 type GetModelRouterAPIKeySpendRow struct {
+	SpendBudgetID     uuid.UUID
 	SpendCapUsdMicros *int64
 	SpentUsdMicros    int64
 }
@@ -207,7 +208,7 @@ type GetModelRouterAPIKeySpendRow struct {
 func (q *Queries) GetModelRouterAPIKeySpend(ctx context.Context, id uuid.UUID) (GetModelRouterAPIKeySpendRow, error) {
 	row := q.db.QueryRow(ctx, getModelRouterAPIKeySpend, id)
 	var i GetModelRouterAPIKeySpendRow
-	err := row.Scan(&i.SpendCapUsdMicros, &i.SpentUsdMicros)
+	err := row.Scan(&i.SpendBudgetID, &i.SpendCapUsdMicros, &i.SpentUsdMicros)
 	return i, err
 }
 
