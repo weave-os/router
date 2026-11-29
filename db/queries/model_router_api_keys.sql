@@ -57,7 +57,7 @@ WHERE id = @id::uuid
 -- before rotation and reach the spend-cap gate after revocation. New requests
 -- are still rejected by the active-key authentication/admission checks.
 -- name: GetModelRouterAPIKeySpend :one
-SELECT budget.spend_cap_usd_micros, budget.spent_usd_micros
+SELECT budget.id AS spend_budget_id, budget.spend_cap_usd_micros, budget.spent_usd_micros
 FROM router.model_router_api_keys AS request_key
 JOIN router.model_router_api_keys AS budget
   ON budget.id = request_key.spend_budget_id
