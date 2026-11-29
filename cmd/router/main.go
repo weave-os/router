@@ -821,7 +821,14 @@ func main() {
 		policyLane := policyregistry.LaneStable
 		defaultSidecarAuth := policySidecarAuthGoogleIDToken
 		if policyReleaseDir != "" {
-			directoryRegistry, registryErr := policyregistry.NewDirectoryRegistry(policyReleaseDir, config.GetOr("ROUTER_HMM_SIDECAR_URL", ""))
+			expectedHeadSHA256 := strings.TrimSpace(config.GetOr("ROUTER_POLICY_RELEASE_HEAD_SHA256", ""))
+			var directoryRegistry *policyregistry.DirectoryRegistry
+			var registryErr error
+			if expectedHeadSHA256 != "" {
+				directoryRegistry, registryErr = policyregistry.NewDirectoryRegistryWithPinnedHead(policyReleaseDir, config.GetOr("ROUTER_HMM_SIDECAR_URL", ""), expectedHeadSHA256)
+			} else {
+				directoryRegistry, registryErr = policyregistry.NewDirectoryRegistry(policyReleaseDir, config.GetOr("ROUTER_HMM_SIDECAR_URL", ""))
+			}
 			if registryErr != nil {
 				logger.Error("Local router policy release is invalid; refusing to boot", "dir", policyReleaseDir, "err", registryErr)
 				panic(registryErr)
