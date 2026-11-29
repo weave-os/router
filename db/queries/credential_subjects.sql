@@ -10,10 +10,13 @@ VALUES (@subject_id::uuid, @installation_id::uuid);
 -- Personal issuance never rebinds or rotates an installation-shared key.
 -- name: InsertPersonalRoutingKey :one
 INSERT INTO router.model_router_api_keys (
-    installation_id, external_id, name, key_prefix, key_hash, key_suffix, scope, credential_subject_id
+    id, spend_budget_id, installation_id, external_id, name,
+    key_prefix, key_hash, key_suffix, scope, credential_subject_id
 ) VALUES (
-    @installation_id::uuid, @external_id::varchar, sqlc.narg(name)::varchar,
-    @key_prefix::varchar, @key_hash::varchar, @key_suffix::varchar, 'routing', @subject_id::uuid
+    @id::uuid, @spend_budget_id::uuid, @installation_id::uuid,
+    @external_id::varchar, sqlc.narg(name)::varchar,
+    @key_prefix::varchar, @key_hash::varchar, @key_suffix::varchar,
+    'routing', @subject_id::uuid
 ) RETURNING *;
 
 -- The backend calls completion only after persisting its authenticated account mapping.
