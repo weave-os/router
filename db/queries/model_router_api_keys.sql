@@ -4,13 +4,14 @@
 -- name: CreateModelRouterAPIKey :one
 INSERT INTO router.model_router_api_keys (
     id, spend_budget_id, installation_id, external_id, name,
-    key_prefix, key_hash, key_suffix, created_by, scope, harness, public_jwk
+    key_prefix, key_hash, key_suffix, created_by, scope, harness,
+    spend_cap_usd_micros, public_jwk
 )
 VALUES (
     @id::uuid, @spend_budget_id::uuid, @installation_id::uuid,
     @external_id::varchar, @name, @key_prefix::varchar, @key_hash::varchar,
     @key_suffix::varchar, @created_by, @scope::varchar, @harness,
-    sqlc.narg(public_jwk)::jsonb
+    sqlc.narg('spend_cap_usd_micros')::bigint, sqlc.narg(public_jwk)::jsonb
 )
 RETURNING *;
 
