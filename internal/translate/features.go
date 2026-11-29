@@ -576,13 +576,13 @@ func isClaudeCodeInjectedBlock(text string) bool {
 // task-domain, escalation, and transcript features. Keep its historical
 // semantics isolated from the stricter routing-only parser above.
 func leadingClaudeCodeInjectedBlockEnd(trimmed string) int {
-	if strings.HasPrefix(trimmed, "</summary>\\n<result>") {
+	if strings.HasPrefix(trimmed, "</summary>\n<result>") {
 		resultEnd := strings.Index(trimmed, "</result>")
 		if resultEnd < 0 {
 			return 0
 		}
 		blockEnd := resultEnd + len("</result>")
-		remainder := strings.TrimLeft(trimmed[blockEnd:], " \\t\\r\\n")
+		remainder := strings.TrimLeft(trimmed[blockEnd:], " \t\r\n")
 		if strings.HasPrefix(remainder, "<usage>") {
 			usageEnd := strings.Index(remainder, "</usage>")
 			if usageEnd < 0 {
