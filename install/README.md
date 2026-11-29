@@ -908,6 +908,28 @@ errors invoking `cc-statusline.sh`. The script needs `jq` on PATH.
 3. Check the router's dashboard at `<base-url>/ui/dashboard` — traffic
    should be tagged `X-App: opencode`.
 
+### When the routing marker shows
+
+The `✦ **Weave Router** → <model>` line starts the reply of a routed turn whose
+model differs from the previous turn's, so the first routed reply of a session
+carries it. It is hidden in these cases, and the reply runs on the model shown
+in the response's `model` field:
+
+- **Passthrough turns.** The router served the model your client asked for and
+  made no routing decision, for example while your installation is outside the
+  routing rollout. The dashboard's projected model mix covers routed turns only,
+  so a passthrough model may not appear there.
+- **Background turns:** suggestions, title and recap generation, probes and
+  compaction.
+- **Pinned turns** (`/force-model`), unless the pin is dropped.
+- **Hidden terminal surfaces.** Your organization turned router surfaces off,
+  which includes blind experiments.
+- **Opt-out header.** The request sent `X-Weave-Routing-Marker: off`.
+- **Responses wire with an OpenAI model.** These replies stream through verbatim.
+
+When "Show model selection reasoning" is on, the marker also names why the
+model was picked (`→ <model> · <reason>`), except on sub-agent dispatch.
+
 ## Uninstall
 
 ```bash
