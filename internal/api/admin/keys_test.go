@@ -46,7 +46,8 @@ func (f *fakeAPIKeyRepository) Create(_ context.Context, params auth.CreateAPIKe
 		KeySuffix:      params.KeySuffix,
 		Scope:          params.Scope,
 		CreatedBy:      params.CreatedBy,
-		CreatedAt:      time.Now(),
+		CreatedAt:         time.Now(),
+		SpendCapUsdMicros: params.SpendCapUsdMicros,
 	}
 	f.keys = append(f.keys, key)
 	return key, nil
@@ -203,6 +204,49 @@ func TestIssueAPIKeyHandler_ScopeSelectsCredentialKind(t *testing.T) {
 			assert.Equal(t, tt.wantScope, resp.Key.Scope)
 			assert.True(t, strings.HasPrefix(resp.Token, tt.wantPrefix),
 				"token %q must be fronted by %q", resp.Token, tt.wantPrefix)
+		})
+	}
+}
+
+func TestIssueAPIKeyHandler_AcceptsSpendCap(t *testing.T) {
+	svc := newAuthServiceForKeyTests(&fakeAPIKeyRepository{}, nil)
+
+	body, _ := json.Marshal(map[string]any{"name": "budgeted", "spend_cap_usd_micros": int64(5_000_000)})
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/admin/v1/keys", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	apiKeysEngine(svc).ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusCreated, rec.Code)
+	var resp struct {
+		Key struct {
+			Scope             string `json:"scope"`
+			SpendCapUsdMicros *int64 `json:"spend_cap_usd_micros"`
+		} `json:"key"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.Equal(t, "routing", resp.Key.Scope)
+	require.NotNil(t, resp.Key.SpendCapUsdMicros)
+	assert.Equal(t, int64(5_000_000), *resp.Key.SpendCapUsdMicros)
+}
+
+func TestIssueAPIKeyHandler_RejectsNegativeOrNonRoutingSpendCap(t *testing.T) {
+	cases := []struct {
+		name string
+		body map[string]any
+	}{
+		{"negative cap", map[string]any{"spend_cap_usd_micros": int64(-1)}},
+		{"analytics cap", map[string]any{"scope": "analytics_read", "spend_cap_usd_micros": int64(5_000_000)}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := newAuthServiceForKeyTests(&fakeAPIKeyRepository{}, nil)
+			body, _ := json.Marshal(tc.body)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/admin/v1/keys", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			apiKeysEngine(svc).ServeHTTP(rec, req)
+			assert.Equal(t, http.StatusBadRequest, rec.Code)
 		})
 	}
 }
