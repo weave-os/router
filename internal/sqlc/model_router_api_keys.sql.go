@@ -190,6 +190,7 @@ FROM router.model_router_api_keys AS request_key
 JOIN router.model_router_api_keys AS budget
   ON budget.id = request_key.spend_budget_id
 WHERE request_key.id = $1::uuid
+  AND request_key.deleted_at IS NULL
 `
 
 type GetModelRouterAPIKeySpendRow struct {
