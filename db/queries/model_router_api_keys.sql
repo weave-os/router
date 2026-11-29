@@ -59,7 +59,8 @@ SELECT budget.spend_cap_usd_micros, budget.spent_usd_micros
 FROM router.model_router_api_keys AS request_key
 JOIN router.model_router_api_keys AS budget
   ON budget.id = request_key.spend_budget_id
-WHERE request_key.id = @id::uuid;
+WHERE request_key.id = @id::uuid
+  AND request_key.deleted_at IS NULL;
 
 -- Soft-deletes a router API key. Cross-tenant safe via installation_id
 -- predicate. :execrows lets callers tell a 0-row no-op from a real transition.
