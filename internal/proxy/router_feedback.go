@@ -194,9 +194,13 @@ func boundRouterFeedbackTrainingDelta(messages []router.ConversationMessage) ([]
 	boundedMessages := make([]router.ConversationMessage, 0, len(messages))
 	for i := len(messages) - 1; i >= 0; i-- {
 		message := messages[i]
-		var roleTruncated bool
-		message.Role, roleTruncated = clipRouterFeedbackMetadata(message.Role, maxRouterFeedbackToolFieldBytes, &remainingBytes)
-		truncated = truncated || roleTruncated
+		role := strings.TrimSpace(message.Role)
+		if role == "" || len(role) > maxRouterFeedbackToolFieldBytes || len(role) > remainingBytes {
+			truncated = true
+			continue
+		}
+		message.Role = role
+		remainingBytes -= len(role)
 		message.Text, truncated = clipRouterFeedbackTrainingText(message.Text, &remainingBytes, truncated)
 
 		calls := message.ToolCalls

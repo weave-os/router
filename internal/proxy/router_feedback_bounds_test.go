@@ -28,7 +28,7 @@ func TestBoundRouterFeedbackTrainingDeltaBoundsMessagesToolItemsAndMetadata(t *t
 			}
 		}
 		messages[i] = router.ConversationMessage{
-			Role:        strings.Repeat("r", maxRouterFeedbackToolFieldBytes+20),
+			Role:        "assistant",
 			Text:        strings.Repeat("m", 700),
 			ToolCalls:   calls,
 			ToolResults: results,
@@ -39,8 +39,8 @@ func TestBoundRouterFeedbackTrainingDeltaBoundsMessagesToolItemsAndMetadata(t *t
 	if !truncated {
 		t.Fatal("expected truncation for oversized message history and tool payloads")
 	}
-	if len(bounded) != maxRouterFeedbackTrainingMessages {
-		t.Fatalf("retained %d messages, want %d", len(bounded), maxRouterFeedbackTrainingMessages)
+	if len(bounded) == 0 || len(bounded) > maxRouterFeedbackTrainingMessages {
+		t.Fatalf("retained %d messages, want between 1 and %d", len(bounded), maxRouterFeedbackTrainingMessages)
 	}
 
 	toolItems := 0
@@ -149,5 +149,41 @@ func TestBoundRouterFeedbackTrainingDeltaPreservesToolItemTruncation(t *testing.
 	}
 	if len(bounded[1].ToolCalls) != maxRouterFeedbackTrainingToolItems {
 		t.Fatalf("retained %d tool calls, want %d", len(bounded[1].ToolCalls), maxRouterFeedbackTrainingToolItems)
+	}
+}
+
+func TestBoundRouterFeedbackTrainingDeltaDropsRoleThatDoesNotFit(t *testing.T) {
+	messages := []router.ConversationMessage{
+		{Role: "user", Text: "older prompt"},
+		{
+			Role: "assistant",
+			Text: strings.Repeat("x", maxRouterFeedbackTrainingDeltaBytes-len("assistant")-1),
+		},
+	}
+
+	bounded, truncated := boundRouterFeedbackTrainingDelta(messages)
+	if !truncated {
+		t.Fatal("expected role to be dropped when it does not fit the remaining budget")
+	}
+	if len(bounded) != 1 {
+		t.Fatalf("retained %d messages, want only the newest complete-role message", len(bounded))
+	}
+	if bounded[0].Role != "assistant" {
+		t.Fatalf("retained partial or unexpected role %q", bounded[0].Role)
+	}
+}
+
+func TestBoundRouterFeedbackTrainingDeltaDropsOversizedRole(t *testing.T) {
+	messages := []router.ConversationMessage{
+		{Role: strings.Repeat("u", maxRouterFeedbackToolFieldBytes+1), Text: "untrusted role"},
+		{Role: "assistant", Text: "valid message"},
+	}
+
+	bounded, truncated := boundRouterFeedbackTrainingDelta(messages)
+	if !truncated {
+		t.Fatal("expected oversized role to be dropped")
+	}
+	if len(bounded) != 1 || bounded[0].Role != "assistant" {
+		t.Fatalf("retained messages %#v, want only the valid assistant message", bounded)
 	}
 }
