@@ -222,7 +222,7 @@ up-hmm: ## Stage a pinned policy release and start the legacy HMM v4 sidecar
 	docker compose $(HMM_BASE_COMPOSE_FILES) --profile hmm build hmm-sidecar; \
 	image=$$(docker compose $(HMM_BASE_COMPOSE_FILES) --profile hmm config --images hmm-sidecar); \
 	digest=$$(docker image inspect --format '{{.Id}}' "$$image"); \
-	CLASSIFIER_IMAGE_DIGEST="$$digest" docker compose $(HMM_BASE_COMPOSE_FILES) --profile hmm up --build -d
+	CLASSIFIER_IMAGE_DIGEST="$digest" docker compose $(HMM_BASE_COMPOSE_FILES) --profile hmm up --build --force-recreate -d server hmm-sidecar
 
 down: ## Stop the compose stack, including the optional HMM sidecar (keeps the postgres volume)
 	docker compose --profile hmm down
