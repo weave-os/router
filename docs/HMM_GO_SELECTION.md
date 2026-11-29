@@ -50,8 +50,11 @@ host-side `scripts/stage_hmm_policy.py` reads the existing `stable` lane for
 `ROUTER_POLICY_ENVIRONMENT` (`staging-01` or `prod-01`) from the operator's
 `WEAVE_REGISTRY_URI`. It uses a host `gcloud storage cat --impersonate-service-account` invocation,
 downloads only the lane head, its release, and its selection policy, and
-verifies the release/policy SHA-256 references. The Router container mounts the staged directory read-only and
-receives no GCS credential or registry client. If the environment or registry
+verifies the release/policy SHA-256 references. It prints the SHA-256 of the
+exact lane-head bytes fetched; Make passes it as
+`ROUTER_POLICY_RELEASE_HEAD_SHA256`. The Router checks this pin before
+decoding the staged `head.json`. The container mounts the staged directory
+read-only and receives no GCS credential or registry client. If the environment or registry
 is invalid, staging stops before Compose starts; if the staged directory is
 missing or tampered with, the router refuses to boot. The shared GCS fallback
 is not used by this path.
