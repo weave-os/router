@@ -124,6 +124,16 @@ func TestAPIKeySpendBudgetSurvivesRotationAndLateDebit(t *testing.T) {
 	require.Equal(t, spendCapMicros, *cap)
 	require.Equal(t, initialSpend, spent)
 
+	// The old request may already have authenticated before rotation. Its
+	// spend-cap gate must still resolve the shared owner, not interpret the
+	// revoked request-key row as an uncapped/missing credential.
+	spent, cap, found, err = repo.GetAPIKeySpend(ctx, originalKeyID.String())
+	require.NoError(t, err)
+	require.True(t, found, "in-flight requests retain access to the shared cap record")
+	require.NotNil(t, cap)
+	require.Equal(t, spendCapMicros, *cap)
+	require.Equal(t, initialSpend, spent)
+
 	// This debit arrives after rotation and still carries the old authenticated
 	// key ID. It must increment the shared owner rather than the revoked row.
 	_, err = repo.DebitInference(ctx, billing.DebitParams{
