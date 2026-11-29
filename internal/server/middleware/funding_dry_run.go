@@ -25,11 +25,11 @@ func CoverageForRoute(routePath string, coverage credentials.SubscriptionCoverag
 	}
 }
 
-func RequireFundingWhenCreditsDenied(svc *billing.Service, funding credentials.CustomerFunding) gin.HandlerFunc {
+func RequireFundingWhenCreditsDenied(funding credentials.CustomerFunding) gin.HandlerFunc {
 	requireCustomerFunding(funding)
 	return func(c *gin.Context) {
 		ctx := c.Request.Context()
-		if billing.WeaveCreditsDeniedFromContext(ctx) && !funding(ctx, c.Request.Header, c.FullPath(), svc.ByokFeeOwed(ctx)) {
+		if billing.WeaveCreditsDeniedFromContext(ctx) && !funding(ctx, c.Request.Header, c.FullPath(), false) {
 			abortRefusal(c, refusal.WeaveCreditsDisabled, gin.H{
 				"message":       fundingDryRunRefusedMessage,
 				"providers_url": refusal.ProvidersURL,

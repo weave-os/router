@@ -30,7 +30,7 @@ func runFundingDryRun(t *testing.T, creditsAllowed bool, funding credentials.Cus
 	reached := false
 	engine.GET(fundingDryRunPath, func(c *gin.Context) {
 		c.Set("router_installation", &auth.Installation{ID: "00000000-0000-0000-0000-000000000001", ExternalID: "org_x", WeaveCreditInferenceEnabled: creditsAllowed})
-		for _, handler := range []gin.HandlerFunc{middleware.WithBalanceCheck(svc, 0, bound), middleware.RequireFundingWhenCreditsDenied(svc, bound)} {
+		for _, handler := range []gin.HandlerFunc{middleware.WithBalanceCheck(svc, 0, bound), middleware.RequireFundingWhenCreditsDenied(bound)} {
 			handler(c)
 			if c.IsAborted() {
 				return
@@ -73,4 +73,13 @@ func TestFundingDryRun_FundingIsJudgedForTheInferenceSurface(t *testing.T) {
 	for _, routePath := range seen {
 		assert.Equal(t, requestcontext.RoutePathMessages, routePath)
 	}
+}
+
+func TestFundingDryRun_OwedByokFeeDoesNotDisqualifyByok(t *testing.T) {
+	byokUnlessFeeOwed := func(_ context.Context, _ http.Header, _ string, byokFeeOwed bool) bool {
+		return !byokFeeOwed
+	}
+	w, reached := runFundingDryRun(t, false, byokUnlessFeeOwed)
+	require.Equal(t, http.StatusOK, w.Code)
+	require.True(t, reached)
 }

@@ -253,7 +253,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 		}
 		if billingSvc != nil {
 			funding := middleware.FundingForRoute(surface, features.CustomerFunding)
-			fundingCheck = append(fundingCheck, middleware.WithBalanceCheck(billingSvc, billing.MinBalanceMicros, funding), middleware.RequireFundingWhenCreditsDenied(billingSvc, funding))
+			fundingCheck = append(fundingCheck, middleware.WithBalanceCheck(billingSvc, billing.MinBalanceMicros, funding), middleware.RequireFundingWhenCreditsDenied(funding))
 		}
 		adminAuthed.GET("/validate/funding/"+name, append(fundingCheck, admin.FundingDryRunPassedHandler)...)
 	}
