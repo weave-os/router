@@ -11,12 +11,12 @@ VALUES (@subject_id::uuid, @installation_id::uuid);
 -- name: InsertPersonalRoutingKey :one
 INSERT INTO router.model_router_api_keys (
     id, spend_budget_id, installation_id, external_id, name,
-    key_prefix, key_hash, key_suffix, scope, credential_subject_id
+    key_prefix, key_hash, key_suffix, scope, credential_subject_id, spend_cap_usd_micros
 ) VALUES (
     @id::uuid, @spend_budget_id::uuid, @installation_id::uuid,
     @external_id::varchar, sqlc.narg(name)::varchar,
     @key_prefix::varchar, @key_hash::varchar, @key_suffix::varchar,
-    'routing', @subject_id::uuid
+    'routing', @subject_id::uuid, sqlc.narg('spend_cap_usd_micros')::bigint
 ) RETURNING *;
 
 -- The backend calls completion only after persisting its authenticated account mapping.
