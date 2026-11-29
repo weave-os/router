@@ -501,14 +501,14 @@ func stripLeadingClientInjectedTextForRouting(text string) string {
 	remainder := text
 	stripped := false
 	for {
-		trimmed := strings.TrimLeft(remainder, " \\t\\r\\n")
+		trimmed := strings.TrimLeft(remainder, " \t\r\n")
 		if !isClaudeCodeInjectedBlock(trimmed) {
 			if stripped {
 				return strings.TrimSpace(remainder)
 			}
 			return remainder
 		}
-		if strings.HasPrefix(trimmed, "</summary>\\n<result>") {
+		if strings.HasPrefix(trimmed, "</summary>\n<result>") {
 			return ""
 		}
 		blockEnd := leadingClaudeCodeInjectedBlockEnd(trimmed)
