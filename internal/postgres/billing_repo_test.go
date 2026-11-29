@@ -236,6 +236,14 @@ func TestPersonalCredentialRotationPreservesSpendBudget(t *testing.T) {
 	)
 	require.NoError(t, err)
 
+	var subjectID uuid.UUID
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, "DELETE FROM router.model_router_api_keys WHERE installation_id = $1", installationID)
+		_, _ = pool.Exec(ctx, "DELETE FROM router.credential_subject_installations WHERE installation_id = $1", installationID)
+		_, _ = pool.Exec(ctx, "DELETE FROM router.credential_subjects WHERE id = $1", subjectID)
+		_, _ = pool.Exec(ctx, "DELETE FROM router.model_router_installations WHERE id = $1", installationID)
+	})
+
 	repo := postgres.NewCredentialSubjectRepo(pool)
 	original, err := repo.CreatePending(ctx, externalID, auth.CreateAPIKeyParams{
 		InstallationID: installationID.String(),
@@ -246,13 +254,7 @@ func TestPersonalCredentialRotationPreservesSpendBudget(t *testing.T) {
 		Scope:          auth.ScopeRouting,
 	})
 	require.NoError(t, err)
-	subjectID := uuid.MustParse(original.CredentialSubjectID)
-	t.Cleanup(func() {
-		_, _ = pool.Exec(ctx, "DELETE FROM router.model_router_api_keys WHERE installation_id = $1", installationID)
-		_, _ = pool.Exec(ctx, "DELETE FROM router.credential_subject_installations WHERE installation_id = $1", installationID)
-		_, _ = pool.Exec(ctx, "DELETE FROM router.credential_subjects WHERE id = $1", subjectID)
-		_, _ = pool.Exec(ctx, "DELETE FROM router.model_router_installations WHERE id = $1", installationID)
-	})
+	subjectID = uuid.MustParse(original.CredentialSubjectID)
 
 	const (
 		spendCapMicros = int64(5_000_000)
