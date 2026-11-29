@@ -5810,6 +5810,7 @@ rewrite_installed_key() {
       chmod 600 "$pi_key_file"
       ;;
     copilot) write_copilot_providers "$copilot_providers_file" "$base_url" "$key" "$user_email" "$user_name" ;;
+    antigravity) write_antigravity_key "$key" ;;
     claude-desktop)
       write_desktop_shim_config "$key"
       start_desktop_shim_service
