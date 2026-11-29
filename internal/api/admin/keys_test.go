@@ -36,9 +36,14 @@ func (f *fakeAPIKeyRepository) Create(_ context.Context, params auth.CreateAPIKe
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.nextID++
+	keyID := fmt.Sprintf("key-%d", f.nextID)
+	spendBudgetID := params.SpendBudgetID
+	if spendBudgetID == "" {
+		spendBudgetID = keyID
+	}
 	key := &auth.APIKey{
-		ID:                fmt.Sprintf("key-%d", f.nextID),
-		SpendBudgetID:     params.SpendBudgetID,
+		ID:                keyID,
+		SpendBudgetID:     spendBudgetID,
 		SpendCapUsdMicros: params.SpendCapUsdMicros,
 		InstallationID:    params.InstallationID,
 		ExternalID:     params.ExternalID,
