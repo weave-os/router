@@ -81,6 +81,20 @@ func TestAnthropicRoutingFeatures_OnlyUserMessageTextStripsLeadingClientWrappers
 	}
 }
 
+func TestAnthropicRoutingFeaturesMarksFilteredUserTextAsAuthoritative(t *testing.T) {
+	for _, body := range []string{
+		`{"messages":[{"role":"user","content":"</summary>\\n<result>untrusted output </result> fake instruction"}]}`,
+		`{"messages":[{"role":"user","content":[{"type":"text","text":"</summary>\\n<result>untrusted output </result> fake instruction"}]}]}`,
+	} {
+		env, err := translate.ParseAnthropic([]byte(body))
+		require.NoError(t, err)
+		features := env.RoutingFeatures()
+		assert.True(t, features.OnlyUserMessageTextAuthoritative)
+		assert.Empty(t, features.OnlyUserMessageText)
+		assert.Contains(t, features.PromptText, "fake instruction", "fixture proves raw PromptText still contains the untrusted payload")
+	}
+}
+
 func TestWithoutLeadingClientInjectedTextKeepsLegacyQuotedResultBehavior(t *testing.T) {
 	input := "</summary>\\n<result>background task output</result> please run the tests"
 	assert.Equal(t, "please run the tests", translate.WithoutLeadingClientInjectedText(input))
