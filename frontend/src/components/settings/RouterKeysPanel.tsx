@@ -49,7 +49,7 @@ function parseSpendCapUsdMicros(value: string): number | undefined {
   const normalized = value.trim();
   if (normalized === "") return undefined;
 
-  const match = /^(\\d+)(?:\\.(\\d{1,6}))?$/.exec(normalized);
+  const match = /^(\d+)(?:\.(\d{1,6}))?$/.exec(normalized);
   if (!match) {
     throw new Error("Enter a non-negative USD amount with up to 6 decimal places.");
   }
@@ -306,15 +306,15 @@ export function RouterKeysPanel() {
                   </div>
                 )}
                 <div className="flex items-end justify-start sm:col-span-2">
-                <Button
-                  type="submit"
-                  appearance={Appearance.Tinted}
-                  intent={Intent.Primary}
-                  className="!border-brand !bg-brand !text-wv-on-action hover:!bg-brand/90"
-                  disabled={creating}
-                >
-                  {creating ? "Creating…" : "Create key"}
-                </Button>
+                  <Button
+                    type="submit"
+                    appearance={Appearance.Tinted}
+                    intent={Intent.Primary}
+                    className="!border-brand !bg-brand !text-wv-on-action hover:!bg-brand/90"
+                    disabled={creating}
+                  >
+                    {creating ? "Creating…" : "Create key"}
+                  </Button>
                 </div>
               </div>
             </form>
