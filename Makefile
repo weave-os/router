@@ -207,7 +207,7 @@ dev: ## Run with hot-reload (CompileDaemon)
 up: ## Start the compose stack in the background on the stub HMM policy (no install.sh wiring)
 	docker compose up --build -d
 
-up-hmm: ## Local-dev only: start frozen HMM v4 sidecar (requires ROUTER_POLICY_ENVIRONMENT and access to WEAVE_REGISTRY_URI)
+up-hmm: ## Local-only legacy v4 sidecar; requires ADC in server container + owned GCS stable lane (staging-01/prod-01)
 	docker compose -f docker-compose.yml -f sidecars/hmm/docker-compose.yml \
 		--profile hmm build hmm-sidecar
 	CLASSIFIER_IMAGE_DIGEST=$$(docker image inspect --format '{{.Id}}' \
