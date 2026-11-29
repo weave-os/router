@@ -21,6 +21,9 @@ endif
 ifneq ($(filter-out $(SAFE_AGENT_GOALS),$(or $(MAKECMDGOALS),help)),)
 -include .env.development
 -include .env.local
+# Freeze the raw optional override before exporting it. Otherwise a command-line
+# value containing Make syntax such as $(shell ...) could execute during export.
+override HMM_COMPOSE_EXTRA_FILE := $(value HMM_COMPOSE_EXTRA_FILE)
 export
 endif
 
