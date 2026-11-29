@@ -99,16 +99,16 @@ INSERT INTO router.model_router_api_keys (
 `
 
 type InsertPersonalRoutingKeyParams struct {
-	ID               uuid.UUID
-	SpendBudgetID    uuid.UUID
-	InstallationID   uuid.UUID
-	ExternalID       string
+	ID                uuid.UUID
+	SpendBudgetID     uuid.UUID
+	InstallationID    uuid.UUID
+	ExternalID        string
+	Name              *string
+	KeyPrefix         string
+	KeyHash           string
+	KeySuffix         string
+	SubjectID         uuid.UUID
 	SpendCapUsdMicros *int64
-	Name           *string
-	KeyPrefix      string
-	KeyHash        string
-	KeySuffix      string
-	SubjectID      uuid.UUID
 }
 
 // Personal issuance never rebinds or rotates an installation-shared key.
