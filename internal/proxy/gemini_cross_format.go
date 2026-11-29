@@ -1,14 +1,47 @@
 package proxy
 
 import (
+	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/telemetry"
 	"weave-os/router/internal/translate"
 )
+
+type geminiAttempt struct {
+	env           *translate.RequestEnvelope
+	r             *http.Request
+	opts          translate.EmitOptions
+	nativePrep    providers.PreparedRequest
+	decision      router.Decision
+	upstream      dispatch.Upstream
+	sink          http.ResponseWriter
+	prelude       *preludeBuffer
+	telemetry     turnTelemetry
+	usageRequired bool
+	extractor     **telemetry.UsageExtractor
+	log           *slog.Logger
+}
+
+func proxyGeminiAttempt(ctx context.Context, a geminiAttempt) error {
+	target, err := geminiAttemptTargetFor(a.env, a.r.Header, a.opts, a.nativePrep, a.decision, a.sink)
+	if err != nil {
+		a.log.Error("Failed to translate Gemini request for the target provider", "err", err, "decision_provider", a.decision.Provider)
+		return err
+	}
+	proxySink := target.upstream
+	if a.usageRequired {
+		*a.extractor, proxySink = a.telemetry.newUsageExtractor(target.upstream, a.decision.Provider)
+	}
+	a.prelude.Seal()
+	return finalizeAfterProxy(a.upstream.Proxy(ctx, a.decision, target.prep, proxySink, a.r), target.finalize)
+}
 
 type geminiAttemptTarget struct {
 	prep     providers.PreparedRequest
