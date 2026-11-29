@@ -530,7 +530,7 @@ func main() {
 	defer deleteSubscription()
 	logger.Info("Created per-replica invalidation subscription", "subscription", subscriptionName)
 
-	invalidators := []auth.InstallationInvalidator{cache, userClusterCache, blindExperimentCache, routingPolicyCache}
+	invalidators := []auth.InstallationInvalidator{authSvc.APIKeyInvalidator(), userClusterCache, blindExperimentCache, routingPolicyCache}
 	if admissionDecisions != nil {
 		invalidators = append(invalidators, admissionDecisions)
 	}

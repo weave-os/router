@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"strconv"
@@ -62,7 +61,7 @@ type Service struct {
 	blindExperiments           BlindExperimentRepository
 	routingPolicies            RoutingPolicyRepository
 	routingPolicyCache         *RoutingPolicyCache
-	cache                      APIKeyCache
+	cache                      *verificationCache
 	userCache                  UserCache
 	userClusterCache           UserClusterListCache
 	blindExperimentCache       BlindExperimentCache
@@ -135,7 +134,7 @@ func NewService(
 		apiKeys:              apiKeys,
 		externalKeys:         externalKeys,
 		users:                users,
-		cache:                cache,
+		cache:                &verificationCache{APIKeyCache: cache, changes: new(verificationChange)},
 		userCache:            userCache,
 		userClusterCache:     NoOpUserClusterListCache{},
 		blindExperimentCache: NoOpBlindExperimentCache{},
@@ -755,62 +754,23 @@ func (s *Service) verifyAPIKey(ctx context.Context, rawToken string, includeUpst
 
 	keyHash := HashAPIKeySHA256(rawToken)
 
-	if cached, ok := s.cache.Get(keyHash); ok {
-		if cached.Negative {
-			return nil, nil, nil, nil, ErrInvalidToken
-		}
-		if cached.APIKey != nil {
-			if cached.APIKey.Scope.Normalized() != ScopeRouting {
-				return nil, nil, nil, nil, ErrWrongKeyScope
-			}
-			s.fireMarkUsed(ctx, cached.APIKey, cached.Installation)
-			s.fireMarkFirstRequestServed(ctx, cached.APIKey.InstallationID)
-			if !includeUpstreamKeys {
-				return cached.Installation, cached.APIKey, nil, cached.ClusterModelLists, nil
-			}
-			return cached.Installation, cached.APIKey, s.resolveUpstreamSecrets(ctx, cached.ExternalKeys), cached.ClusterModelLists, nil
-		}
-	}
-
-	apiKey, installation, err := s.apiKeys.GetActiveByHashWithInstallation(ctx, keyHash)
+	entry, err := s.verificationEntry(ctx, keyHash, includeUpstreamKeys)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			s.cache.Set(keyHash, CachedKey{Negative: true})
-			return nil, nil, nil, nil, ErrInvalidToken
-		}
 		return nil, nil, nil, nil, err
 	}
-
-	if apiKey.Scope.Normalized() != ScopeRouting {
+	if entry.Negative {
+		return nil, nil, nil, nil, ErrInvalidToken
+	}
+	if entry.APIKey.Scope.Normalized() != ScopeRouting {
 		return nil, nil, nil, nil, ErrWrongKeyScope
 	}
-
-	var externalKeys []*ExternalAPIKey
-	cacheable := true
-	if includeUpstreamKeys && s.externalKeys != nil {
-		externalKeys, err = s.externalKeys.GetForInstallation(ctx, apiKey.InstallationID)
-		if err != nil {
-			observability.FromContext(ctx).Warn("Failed to fetch external API keys", "installation_id", apiKey.InstallationID, "err", err)
-			cacheable = false
-		}
+	s.fireMarkUsed(ctx, entry.APIKey, entry.Installation)
+	s.fireMarkFirstRequestServed(ctx, entry.APIKey.InstallationID)
+	var external []*ExternalAPIKey
+	if includeUpstreamKeys {
+		external = s.resolveUpstreamSecrets(ctx, entry.ExternalKeys)
 	}
-
-	var clusterModelLists []ClusterModelList
-	if s.clusterModelLists != nil {
-		clusterModelLists, err = s.clusterModelLists.GetForAPIKey(ctx, apiKey.ID)
-		if err != nil {
-			observability.FromContext(ctx).Warn("Failed to fetch cluster model lists", "api_key_id", apiKey.ID, "err", err)
-			clusterModelLists = nil
-			cacheable = false
-		}
-	}
-
-	if cacheable && includeUpstreamKeys {
-		s.cache.Set(keyHash, CachedKey{APIKey: apiKey, Installation: installation, ExternalKeys: externalKeys, ClusterModelLists: clusterModelLists})
-	}
-	s.fireMarkUsed(ctx, apiKey, installation)
-	s.fireMarkFirstRequestServed(ctx, apiKey.InstallationID)
-	return installation, apiKey, s.resolveUpstreamSecrets(ctx, externalKeys), clusterModelLists, nil
+	return entry.Installation, entry.APIKey, external, entry.ClusterModelLists, nil
 }
 
 func (s *Service) ResolveAndStashUser(ctx context.Context, installationID, email, claudeAccountUUID, displayName string) context.Context {
