@@ -27,11 +27,28 @@ registry you do not control as authoritative routing policy.
 
 The router uses Google Application Default Credentials through the Google
 Cloud Storage client. The root Compose file does not mount host ADC credentials
-into the `server` container. An `.env.local` entry alone is not enough. The
-Makefile accepts `HMM_COMPOSE_EXTRA_FILE` so you can supply a local, read-only
-credential mount without committing credentials to the repository.
+into the `server` container. An `.env.local` entry alone is not enough.
+The credential is readable by the router process once mounted; a read-only
+volume only prevents writes back to the host and is **not** a confidentiality
+boundary. Never mount a developer's personal ADC into a router that serves
+untrusted client requests.
 
-For example, create the ignored/local file `.local/hmm-adc-compose.yml`:
+For local development, create a dedicated service account for this router
+instance. Grant it only `roles/storage.objectViewer` on the policy bucket
+(or the narrowest managed folder supported by your registry layout). That role
+allows reading and listing objects but not creating, updating, or deleting
+them. Keep lane-head publishing permissions on a separate trusted release
+operator identity. The human developer needs permission to impersonate this
+read-only service account; the generated ADC then represents the narrow
+service account rather than the developer's full IAM identity. Google documents
+local ADC service-account impersonation for Go clients:
+
+```bash
+export HMM_READONLY_SERVICE_ACCOUNT="router-policy-reader@YOUR_PROJECT.iam.gserviceaccount.com"
+gcloud auth application-default login --impersonate-service-account="$HMM_READONLY_SERVICE_ACCOUNT"
+```
+
+Create the ignored/local file `.local/hmm-adc-compose.yml`:
 
 ```yaml
 services:
@@ -42,17 +59,20 @@ services:
       - ${HMM_GOOGLE_ADC_HOST_PATH:?set HMM_GOOGLE_ADC_HOST_PATH}:/run/gcp/adc.json:ro
 ```
 
-Then provide a host ADC file path and start the sidecar with the override:
+Then mount the impersonated ADC file and start the sidecar:
 
 ```bash
 export HMM_GOOGLE_ADC_HOST_PATH="$HOME/.config/gcloud/application_default_credentials.json"
 make up-hmm HMM_COMPOSE_EXTRA_FILE=.local/hmm-adc-compose.yml
 ```
 
-Use an ADC identity with read-only access to the policy objects needed by the
-router. Keep the policy-publishing identity separate; only trusted release
-operators should be able to update the mutable lane head. Do not commit ADC
-files, service-account keys, or the local Compose override.
+The container can still read and use this credential. Treat the dedicated
+service account as exposed to the router process: give it no permissions
+outside the policy objects required for reads, and never grant it lane-head
+promotion or other write access. Do not commit ADC files, service-account
+keys, or the local Compose override. For teardown, run
+`make down-hmm`; it deliberately uses only the base Compose files and does
+not need the ADC override.
 
 For a locally controlled registry, the configuration shape is:
 
