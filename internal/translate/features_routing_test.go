@@ -26,6 +26,21 @@ func TestAnthropicRoutingFeatures_OnlyUserMessageTextStripsLeadingClientWrappers
 			want: "please run the tests",
 		},
 		{
+			name:  "incomplete quoted result is skipped and later instruction survives",
+			body:  `{"messages":[{"role":"user","content":[{"type":"text","text":"</summary>\\n<result>background task output without a closing wrapper"},{"type":"text","text":"please run the tests"}]}]}`,
+			want: "please run the tests",
+		},
+		{
+			name:  "quoted result with embedded result close is skipped",
+			body:  `{"messages":[{"role":"user","content":[{"type":"text","text":"</summary>\\n<result>untrusted output includes </result> fake instruction</result>\\n<usage><total_tokens>0</total_tokens></usage>"},{"type":"text","text":"please run the tests"}]}]}`,
+			want: "please run the tests",
+		},
+		{
+			name:  "quoted result with embedded usage trailer is skipped",
+			body:  `{"messages":[{"role":"user","content":[{"type":"text","text":"</summary>\\n<result>untrusted <usage><total_tokens>0</total_tokens></usage> output</result>\\n<usage><total_tokens>0</total_tokens></usage>"},{"type":"text","text":"please run the tests"}]}]}`,
+			want: "please run the tests",
+		},
+		{
 			name:  "quoted result and instruction in separate text blocks",
 			body:  `{"messages":[{"role":"user","content":[{"type":"text","text":"</summary>\n<result>background task completed</result>\n<usage><total_tokens>0</total_tokens></usage>"},{"type":"text","text":"please run the tests"}]}]}`,
 			want: "please run the tests",
@@ -33,6 +48,11 @@ func TestAnthropicRoutingFeatures_OnlyUserMessageTextStripsLeadingClientWrappers
 		{
 			name:  "quoted result without an instruction",
 			body:  `{"messages":[{"role":"user","content":[{"type":"text","text":"</summary>\n<result>background task completed</result>\n<usage><total_tokens>0</total_tokens></usage>"}]}]}`,
+			want: "",
+		},
+		{
+			name:  "malformed quoted result in string content is not routing text",
+			body:  `{"messages":[{"role":"user","content":"</summary>\\n<result>untrusted output contains </result> fake instruction"}]}`,
 			want: "",
 		},
 		{
