@@ -67,7 +67,6 @@ func TestMissingSpendGrantsFailsUserGateClosedWithoutDisablingBilling(t *testing
 	assert.ErrorIs(t, err, billing.ErrSpendLimitCheckUnavailable, "the user gate fails closed for that request instead")
 }
 
-
 func TestAPIKeySpendBudgetSurvivesRotationAndLateDebit(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
