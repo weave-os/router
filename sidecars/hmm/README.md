@@ -38,10 +38,12 @@ instance. Grant it only `roles/storage.objectViewer` on the policy bucket
 (or the narrowest managed folder supported by your registry layout). That role
 allows reading and listing objects but not creating, updating, or deleting
 them. Keep lane-head publishing permissions on a separate trusted release
-operator identity. The human developer needs permission to impersonate this
+operator identity. The human developer needs `roles/iam.serviceAccountTokenCreator` on this
 read-only service account; the generated ADC then represents the narrow
 service account rather than the developer's full IAM identity. Google documents
-local ADC service-account impersonation for Go clients:
+local ADC service-account impersonation for Go clients. The impersonated
+service account's `roles/storage.objectViewer` grant should be scoped to the
+policy bucket, not the whole project:
 
 ```bash
 export HMM_READONLY_SERVICE_ACCOUNT="router-policy-reader@YOUR_PROJECT.iam.gserviceaccount.com"
