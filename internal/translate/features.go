@@ -133,7 +133,7 @@ func (e *RequestEnvelope) anthropicRoutingFeatures() RoutingFeatures {
 
 	msgs := gjson.GetBytes(e.body, "messages")
 	var (
-		msgCount  int
+		msgCount                  int
 		lastMsg                   gjson.Result
 		onlyUserB                 strings.Builder
 		onlyUserTextAuthoritative bool
@@ -155,14 +155,14 @@ func (e *RequestEnvelope) anthropicRoutingFeatures() RoutingFeatures {
 
 	imageCount := e.ImageCount()
 	feats := RoutingFeatures{
-		Tokens:       len(text) / 4,
-		Model:        e.Model(),
-		HasTools:     e.HasTools(),
-		HasImages:    imageCount > 0,
-		ImageCount:   imageCount,
-		PromptText:   text,
-		MessageCount: msgCount,
-		MaxTokens:                         intGJSON(gjson.GetBytes(e.body, "max_tokens")),
+		Tokens:                           len(text) / 4,
+		Model:                            e.Model(),
+		HasTools:                         e.HasTools(),
+		HasImages:                        imageCount > 0,
+		ImageCount:                       imageCount,
+		PromptText:                       text,
+		MessageCount:                     msgCount,
+		MaxTokens:                        intGJSON(gjson.GetBytes(e.body, "max_tokens")),
 		OnlyUserMessageTextAuthoritative: onlyUserTextAuthoritative,
 	}
 
