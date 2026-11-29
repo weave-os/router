@@ -66,37 +66,29 @@ receives the local files, not credentials. The impersonated reader cannot
 update the lane head or publish a release. Stop the stack with
 `make down-hmm`; teardown needs no registry credentials.
 
-For a locally controlled registry, the configuration shape is:
+The values in `.env.local` can be written directly or exported in the
+shell; Make loads and exports that file before running the staging helper.
+The selected environment's `stable` lane head and referenced content-addressed
+release must already exist in the registry. The policy publish workflow is
+separate from `make up-hmm`; the target does not create or promote policies.
+`make up-hmm` runs the staging helper before Compose, and staging fails before
+the router starts if credentials, the stable lane, or any referenced digest is
+invalid. The Router then validates the staged directory again during boot.
+Plain `make up` remains the self-contained local path and serves the local
+stub classifier from its read-only v5 serving registry.
 
-```bash
-echo 'GOOGLE_API_KEY=...' >> .env.local
-echo 'ROUTER_POLICY_ENVIRONMENT=staging-01' >> .env.local # or prod-01
-echo 'WEAVE_REGISTRY_URI=gs://<your-owned-bucket>/<your-prefix>' >> .env.local
-```
-
-Before starting, the selected environment's `stable` lane head and referenced
-release must already exist in that registry. The policy publish workflow is
-separate from `make up-hmm`; this target does not seed or promote a policy.
-Plain `make up` is the self-contained local path and serves the local stub
-classifier from its read-only v5 serving registry.
-
-The `make up-hmm` overlay disables that stub serving target and leaves
-`ROUTER_POLICY_RELEASE_DIR` empty. If `ROUTER_POLICY_ENVIRONMENT` is unset,
-the router can boot but HMM strategies return HTTP 503. If it is set and the
-registry is unreadable or the stable lane is missing/invalid, the server
-refuses to boot. When wiring succeeds, the server log includes
-`Local-dev HMM policy release wired`. Check it with:
+This path is local-dev only and still uses the legacy v4 `/route` API, because
+the published frozen package cannot serve `/v5/classify`. TODO: move it to
+`/v5/classify` once a public v5 classifier package exists. Check successful
+wiring in the server log with `Local-dev HMM policy release wired`:
 
 ```bash
 docker compose -f docker-compose.yml -f sidecars/hmm/docker-compose.yml \
   --profile hmm logs server
 ```
 
-This path is local-dev only and still uses the legacy v4 `/route` API, because
-the published frozen package cannot serve `/v5/classify`. TODO: move it to
-`/v5/classify` once a public v5 classifier package exists. Stop the stack
-with `make down-hmm HMM_COMPOSE_EXTRA_FILE=.local/hmm-adc-compose.yml` so the
-same Compose override is used for teardown.
+Stop the stack with `make down-hmm`; no Google credential or staging override
+is needed for teardown.
 
 The Compose configuration downloads the public
 [`hmm-model-v1`](https://github.com/weave-os/router/releases/tag/hmm-model-v1)
