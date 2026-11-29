@@ -484,7 +484,7 @@ func userPromptTextWithClientWrappers(content gjson.Result, normalizeKnownWrappe
 			}
 		}
 		if b.Len() > 0 {
-			b.WriteByte('\\n')
+			b.WriteByte('\n')
 		}
 		b.WriteString(text)
 		return true
@@ -499,7 +499,7 @@ func stripLeadingClientInjectedTextForRouting(text string) string {
 	remainder := text
 	stripped := false
 	for {
-		trimmed := strings.TrimLeft(remainder, " \\t\\r\\n")
+		trimmed := strings.TrimLeft(remainder, " \t\r\n")
 		if !isClaudeCodeInjectedBlock(trimmed) {
 			if stripped {
 				return strings.TrimSpace(remainder)
@@ -520,13 +520,13 @@ func stripLeadingClientInjectedTextForRouting(text string) string {
 // structural tokens after that trailer belong to the user's instruction and
 // are intentionally not counted as part of the wrapper.
 func leadingClaudeCodeInjectedBlockEndForRouting(trimmed string) int {
-	if strings.HasPrefix(trimmed, "</summary>\\n<result>") {
+	if strings.HasPrefix(trimmed, "</summary>\n<result>") {
 		resultEnd := strings.Index(trimmed, "</result>")
 		if resultEnd < 0 {
 			return 0
 		}
 		resultCloseEnd := resultEnd + len("</result>")
-		remainder := strings.TrimLeft(trimmed[resultCloseEnd:], " \\t\\r\\n")
+		remainder := strings.TrimLeft(trimmed[resultCloseEnd:], " \t\r\n")
 		if !strings.HasPrefix(remainder, "<usage>") {
 			return 0
 		}
@@ -559,11 +559,11 @@ var claudeCodeInjectedBlockPrefixes = []string{
 	"<local-command-stderr>",
 	"<local-command-caveat>",
 	"<task-notification>",
-	"</summary>\\n<result>",
+	"</summary>\n<result>",
 }
 
 func isClaudeCodeInjectedBlock(text string) bool {
-	trimmed := strings.TrimLeft(text, " \\t\\r\\n")
+	trimmed := strings.TrimLeft(text, " \t\r\n")
 	for _, prefix := range claudeCodeInjectedBlockPrefixes {
 		if strings.HasPrefix(trimmed, prefix) {
 			return true
