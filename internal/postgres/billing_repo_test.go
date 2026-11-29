@@ -7,6 +7,7 @@ import (
 	"weave-os/router/internal/billing"
 	"weave-os/router/internal/postgres"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -62,4 +63,90 @@ func TestMissingSpendGrantsFailsUserGateClosedWithoutDisablingBilling(t *testing
 
 	_, err = billing.CheckUserMonthlySpendLimit(ctx, billing.NewService(postgres.NewBillingRepo(tx)), "spend-grant-missing-org", "7c000000-0000-0000-0000-0000000000a1", func() bool { return false })
 	assert.ErrorIs(t, err, billing.ErrSpendLimitCheckUnavailable, "the user gate fails closed for that request instead")
+}
+
+
+func TestAPIKeySpendBudgetSurvivesRotationAndLateDebit(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	installationID := uuid.New()
+	originalKeyID := uuid.New()
+	successorKeyID := uuid.New()
+	organizationID := "org-spend-budget-" + uuid.NewString()
+
+	_, err := pool.Exec(ctx,
+		"INSERT INTO router.model_router_installations (id, external_id, name) VALUES ($1, $2, $3)",
+		installationID, installationID.String(), "spend-budget-lineage-test",
+	)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, "DELETE FROM router.model_router_installations WHERE id = $1", installationID)
+		_, _ = pool.Exec(ctx, "DELETE FROM router.organization_credit_balance WHERE organization_id = $1", organizationID)
+	})
+	_, err = pool.Exec(ctx,
+		"INSERT INTO router.organization_credit_balance (organization_id, balance_usd_micros) VALUES ($1, $2)",
+		organizationID, int64(10_000_000),
+	)
+	require.NoError(t, err)
+
+	const (
+		spendCapMicros = int64(5_000_000)
+		initialSpend   = int64(2_000_000)
+	)
+	_, err = pool.Exec(ctx, `
+		INSERT INTO router.model_router_api_keys
+			(id, spend_budget_id, installation_id, external_id, key_prefix, key_hash, key_suffix, scope, spend_cap_usd_micros, spent_usd_micros)
+		VALUES ($1, $1, $2, $3, 'rk_', $4, '0000', 'routing', $5, $6)
+	`, originalKeyID, installationID, originalKeyID.String(), "spend-budget-original-"+originalKeyID.String(), spendCapMicros, initialSpend)
+	require.NoError(t, err)
+
+	// Rotation soft-deletes the old credential but deliberately leaves its row
+	// as the durable owner for the replacement and any already-admitted calls.
+	_, err = pool.Exec(ctx,
+		"UPDATE router.model_router_api_keys SET deleted_at = NOW() WHERE id = $1",
+		originalKeyID,
+	)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, `
+		INSERT INTO router.model_router_api_keys
+			(id, spend_budget_id, installation_id, external_id, key_prefix, key_hash, key_suffix, scope)
+		VALUES ($1, $2, $3, $4, 'rk_', $5, '1111', 'routing')
+	`, successorKeyID, originalKeyID, installationID, successorKeyID.String(), "spend-budget-successor-"+successorKeyID.String())
+	require.NoError(t, err)
+
+	repo := postgres.NewBillingRepo(pool)
+	spent, cap, found, err := repo.GetAPIKeySpend(ctx, successorKeyID.String())
+	require.NoError(t, err)
+	require.True(t, found)
+	require.NotNil(t, cap)
+	require.Equal(t, spendCapMicros, *cap)
+	require.Equal(t, initialSpend, spent)
+
+	// This debit arrives after rotation and still carries the old authenticated
+	// key ID. It must increment the shared owner rather than the revoked row.
+	_, err = repo.DebitInference(ctx, billing.DebitParams{
+		OrganizationID:     organizationID,
+		DeltaUsdMicros:     -1_250_000,
+		NotionalCostMicros: 1_250_000,
+		EntryType:          "inference",
+		APIKeyID:           originalKeyID.String(),
+	})
+	require.NoError(t, err)
+
+	// Subsequent usage from the new key increments the same counter.
+	_, err = repo.DebitInference(ctx, billing.DebitParams{
+		OrganizationID:     organizationID,
+		DeltaUsdMicros:     -250_000,
+		NotionalCostMicros: 250_000,
+		EntryType:          "inference",
+		APIKeyID:           successorKeyID.String(),
+	})
+	require.NoError(t, err)
+
+	spent, cap, found, err = repo.GetAPIKeySpend(ctx, successorKeyID.String())
+	require.NoError(t, err)
+	require.True(t, found)
+	require.NotNil(t, cap)
+	assert.Equal(t, spendCapMicros, *cap, "rotation must preserve the original cap")
+	assert.Equal(t, int64(3_500_000), spent, "late old-key and new-key debits must accumulate on one budget")
 }
