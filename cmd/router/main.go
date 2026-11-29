@@ -817,11 +817,12 @@ func main() {
 		logger.Info("Managed serving admission enabled", "target", admission.Identity.Target, "revision", admission.Identity.Revision)
 	} else if policyEnvironmentRaw != "" || policyReleaseDir != "" {
 		var policyRegistry policyregistry.Loader
+		var expectedHeadSHA256 string
 		var policyEnvironment policyregistry.Environment
 		policyLane := policyregistry.LaneStable
 		defaultSidecarAuth := policySidecarAuthGoogleIDToken
 		if policyReleaseDir != "" {
-			expectedHeadSHA256 := strings.TrimSpace(config.GetOr("ROUTER_POLICY_RELEASE_HEAD_SHA256", ""))
+			expectedHeadSHA256 = strings.TrimSpace(config.GetOr("ROUTER_POLICY_RELEASE_HEAD_SHA256", ""))
 			directoryRegistry, registryErr := policyregistry.NewDirectoryRegistryWithPinnedHead(
 				policyReleaseDir,
 				config.GetOr("ROUTER_HMM_SIDECAR_URL", ""),
