@@ -3,7 +3,9 @@ package postgres_test
 import (
 	"context"
 	"testing"
+	"time"
 
+	"weave-os/router/internal/auth"
 	"weave-os/router/internal/billing"
 	"weave-os/router/internal/postgres"
 
@@ -162,4 +164,63 @@ func TestAPIKeySpendBudgetSurvivesRotationAndLateDebit(t *testing.T) {
 	require.NotNil(t, cap)
 	assert.Equal(t, spendCapMicros, *cap, "rotation must preserve the original cap")
 	assert.Equal(t, int64(3_500_000), spent, "late old-key and new-key debits must accumulate on one budget")
+}
+
+
+func TestAPIKeyRepositoryCreatesAndRotatesStableSpendBudget(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	repositories := postgres.NewRepository(pool, auth.NoOpEncryptor{})
+
+	installation, err := repositories.Installations.Create(ctx, auth.CreateInstallationParams{
+		ExternalID: uuid.NewString(),
+		Name:       "api-key-spend-budget-lineage",
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, "DELETE FROM router.model_router_api_keys WHERE installation_id = $1", uuid.MustParse(installation.ID))
+		_, _ = pool.Exec(ctx, "DELETE FROM router.model_router_installations WHERE id = $1", uuid.MustParse(installation.ID))
+	})
+
+	capMicros := int64(5_000_000)
+	original, err := repositories.APIKeys.Create(ctx, auth.CreateAPIKeyParams{
+		InstallationID: installation.ID,
+		ExternalID:     uuid.NewString(),
+		KeyPrefix:      "rk_",
+		KeyHash:        uuid.NewString(),
+		KeySuffix:      "0000",
+		Scope:          auth.ScopeRouting,
+		SpendCapUsdMicros: &capMicros,
+	})
+	require.NoError(t, err)
+	require.Equal(t, original.ID, original.SpendBudgetID, "a newly issued key owns its own budget row")
+	require.NotNil(t, original.SpendCapUsdMicros)
+	require.Equal(t, capMicros, *original.SpendCapUsdMicros)
+
+	service := auth.NewService(
+		repositories.Installations,
+		repositories.APIKeys,
+		repositories.ExternalAPIKeys,
+		repositories.Users,
+		auth.NoOpAPIKeyCache{},
+		nil,
+		time.Now,
+	)
+	firstReplacement, _, err := service.RotateAPIKey(ctx, installation.ID, original.ID, nil)
+	require.NoError(t, err)
+	secondReplacement, _, err := service.RotateAPIKey(ctx, installation.ID, firstReplacement.ID, nil)
+	require.NoError(t, err)
+
+	for _, replacement := range []*auth.APIKey{firstReplacement, secondReplacement} {
+		require.Equal(t, original.SpendBudgetID, replacement.SpendBudgetID,
+			"every generation must retain the original spend owner")
+		require.NotNil(t, replacement.SpendCapUsdMicros)
+		require.Equal(t, capMicros, *replacement.SpendCapUsdMicros)
+		spent, cap, found, err := postgres.NewBillingRepo(pool).GetAPIKeySpend(ctx, replacement.ID)
+		require.NoError(t, err)
+		require.True(t, found)
+		require.NotNil(t, cap)
+		require.Equal(t, capMicros, *cap)
+		require.Zero(t, spent)
+	}
 }
