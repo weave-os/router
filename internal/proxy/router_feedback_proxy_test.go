@@ -640,9 +640,12 @@ func TestService_RouterFeedbackCommand_BoundsOversizedTrainingToolInput(t *testi
 	assert.Empty(t, delta[0].Text, "the newest tool input consumes the remaining content budget")
 	require.Len(t, delta[0].ToolCalls, 1)
 	assert.Equal(t, "exec", delta[0].ToolCalls[0].Name)
+	assert.Equal(t, []string{"payload"}, delta[0].ToolCalls[0].InputKeys)
 	inputJSON := delta[0].ToolCalls[0].InputJSON
 	const inputPrefix = `{"payload":"`
-	assert.Equal(t, inputPrefix+strings.Repeat("x", maxTrainingDeltaBytes-len("assistant")-len("exec")-len(inputPrefix)), inputJSON)
+	const inputSuffix = `"}`
+	inputJSONBytes := maxTrainingDeltaBytes - len("assistant") - len("exec") - len("payload")
+	assert.Equal(t, inputPrefix+strings.Repeat("x", inputJSONBytes-len(inputPrefix)-len(inputSuffix))+inputSuffix, inputJSON)
 }
 
 func TestService_RouterFeedbackCommand_DoesNotForwardPolicyFeedbackOutsideHMM(t *testing.T) {
