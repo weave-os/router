@@ -80,6 +80,7 @@ func TestAPIKeySpendBudgetSurvivesRotationAndLateDebit(t *testing.T) {
 	)
 	require.NoError(t, err)
 	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, "DELETE FROM router.model_router_api_keys WHERE installation_id = $1", installationID)
 		_, _ = pool.Exec(ctx, "DELETE FROM router.model_router_installations WHERE id = $1", installationID)
 		_, _ = pool.Exec(ctx, "DELETE FROM router.organization_credit_ledger WHERE organization_id = $1", organizationID)
 		_, _ = pool.Exec(ctx, "DELETE FROM router.organization_monthly_spend WHERE organization_id = $1", organizationID)
