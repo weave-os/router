@@ -100,7 +100,7 @@ func TestVerificationPlatformReusesCompletedFullEntry(t *testing.T) {
 	repo := new(heldVerification)
 	repo.release = make(chan struct{})
 	close(repo.release)
-	svc := auth.NewService(&fakeInstallationRepository{}, repo, &fakeExternalAPIKeyRepo{keys: []*auth.ExternalAPIKey{{Plaintext: []byte("fixture")}}}, nil, newRecordingAPIKeyCache(), nil, frozenClock())
+	svc := auth.NewService(&fakeInstallationRepository{}, repo, &fakeExternalAPIKeyRepo{keys: []*auth.ExternalAPIKey{{Plaintext: []byte("fixture")}}}, nil, newRecordingAPIKeyCache(), nil, nil)
 	const token = "rk_completed"
 	_, _, keys, _, err := svc.VerifyAPIKey(t.Context(), token)
 	require.NoError(t, err)

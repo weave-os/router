@@ -46,7 +46,8 @@ subscription serving in [SUBSCRIPTION_ROUTING.md](../../docs/SUBSCRIPTION_ROUTIN
   inference lookup or fetches upstream credentials. `VerifyAPIKey` cannot use
   a platform-only record. Neither mode caches a positive result if a requested
   cluster-list or external-key read failed.
-- A verification invalidated during its lookup retries once. If the installation
+- A lookup that finds an active key retries once if its installation was
+  invalidated during the lookup. If the installation
   changes again during the retry, verification fails temporarily rather than
   authorizing a potentially revoked key.
 - `LRUAPIKeyCache` and `LRUUserClusterListCache` index entries by installation.

@@ -64,7 +64,7 @@ func (c *verificationCache) InvalidateInstallation(id string) {
 func (c *verificationCache) cachedVerification(key, hash string, now Clock) (CachedKey, bool) {
 	entry, ok := c.Get(key)
 	if key != hash {
-		at := now()
+		at := now.Now()
 		if !ok || (!entry.Negative && !at.Before(entry.platformValidUntil)) {
 			entry, ok = c.Get(hash)
 		}
@@ -127,7 +127,7 @@ func (s *Service) fillVerification(ctx context.Context, key, hash string, full b
 	}
 	fetch, cancel := context.WithTimeout(context.WithoutCancel(ctx), verificationTimeout)
 	defer cancel()
-	validUntil := s.now().Add(platformFreshness)
+	validUntil := s.now.Now().Add(platformFreshness)
 	entry, cacheable, err := s.loadVerification(fetch, hash, full)
 	if entry.APIKey != nil {
 		entry.platformValidUntil = validUntil
