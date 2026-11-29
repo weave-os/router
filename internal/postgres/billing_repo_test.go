@@ -72,7 +72,7 @@ func TestAPIKeySpendBudgetSurvivesRotationAndLateDebit(t *testing.T) {
 	installationID := uuid.New()
 	originalKeyID := uuid.New()
 	successorKeyID := uuid.New()
-	organizationID := "org-spend-budget-" + uuid.NewString()
+	organizationID := uuid.NewString()
 
 	_, err := pool.Exec(ctx,
 		"INSERT INTO router.model_router_installations (id, external_id, name) VALUES ($1, $2, $3)",
