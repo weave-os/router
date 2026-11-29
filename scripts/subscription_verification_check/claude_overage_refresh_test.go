@@ -33,7 +33,7 @@ func TestVerificationSQLClaudeOverageRefreshGate(t *testing.T) {
 	installationID, keyID := uuid.New(), uuid.New()
 	_, err = tx.Exec(ctx, `INSERT INTO router.model_router_installations(id,external_id,name) VALUES($1,$2,'overage-verification')`, installationID, installationID.String())
 	require.NoError(t, err)
-	_, err = tx.Exec(ctx, `INSERT INTO router.model_router_api_keys(id,installation_id,external_id,key_prefix,key_hash,key_suffix) VALUES($1,$2,$3,'verify',$3,'test')`, keyID, installationID, keyID.String())
+	_, err = tx.Exec(ctx, `INSERT INTO router.model_router_api_keys(id,spend_budget_id,installation_id,external_id,key_prefix,key_hash,key_suffix) VALUES($1,$1,$2,$3,'verify',$3,'test')`, keyID, installationID, keyID.String())
 	require.NoError(t, err)
 	repo := postgres.NewSubscriptionAccountRepo(tx)
 	owner := auth.SubscriptionOwner{APIKeyID: keyID.String()}
