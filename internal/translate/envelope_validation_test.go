@@ -9,7 +9,7 @@ import (
 
 func TestParseRequestRequiresJSONObject(t *testing.T) {
 	parsers := []struct {
-		name string
+		name  string
 		parse func([]byte) (*translate.RequestEnvelope, error)
 	}{
 		{name: "openai", parse: translate.ParseOpenAI},
@@ -45,6 +45,7 @@ func TestParseRequestRequiresJSONObject(t *testing.T) {
 		})
 	}
 }
+
 func BenchmarkParseAnthropicLargeJSONObject(b *testing.B) {
 	body := []byte(`{"model":"benchmark","padding":"` + strings.Repeat("x", 500*1024) + `"}`)
 	b.SetBytes(int64(len(body)))
