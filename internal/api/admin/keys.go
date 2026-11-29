@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"time"
 
@@ -73,7 +74,7 @@ func IssueAPIKeyHandler(authSvc *auth.Service) gin.HandlerFunc {
 			return
 		}
 		var req issueAPIKeyRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
+		if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "Invalid API key request."})
 			return
 		}
