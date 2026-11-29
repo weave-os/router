@@ -209,6 +209,22 @@ func TestIssueAPIKeyHandler_ScopeSelectsCredentialKind(t *testing.T) {
 	}
 }
 
+func TestIssueAPIKeyHandler_AllowsEmptyBodyForUncappedKey(t *testing.T) {
+	svc := newAuthServiceForKeyTests(&fakeAPIKeyRepository{}, nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/admin/v1/keys", nil)
+	rec := httptest.NewRecorder()
+	apiKeysEngine(svc).ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusCreated, rec.Code)
+	var resp struct {
+		Key struct {
+			SpendCapUsdMicros *int64 `json:"spend_cap_usd_micros"`
+		} `json:"key"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	assert.Nil(t, resp.Key.SpendCapUsdMicros)
+}
+
 func TestIssueAPIKeyHandler_AcceptsSpendCap(t *testing.T) {
 	svc := newAuthServiceForKeyTests(&fakeAPIKeyRepository{}, nil)
 
