@@ -766,6 +766,15 @@ var anthropicStrictSchemaChildKeys = []string{
 	"contentSchema",
 }
 
+// anthropicStrictRefMemo records a completed $ref walk: whether the target is
+// compatible and how many nesting levels the target subtree spans below its
+// entry node (maxReached-entryDepth). Reuse checks currentDepth+1+relDepth
+// against the walk max depth so a shallow success cannot bypass the limit.
+type anthropicStrictRefMemo struct {
+	ok       bool
+	relDepth int
+}
+
 type anthropicStrictWalkState struct {
 	root     map[string]any
 	visits   int
@@ -773,7 +782,7 @@ type anthropicStrictWalkState struct {
 	maxDepth int
 	// memo stores completed $ref outcomes for the whole walk (not just the
 	// active stack). visiting tracks the in-progress ref stack for cycles.
-	memo     map[string]bool
+	memo     map[string]anthropicStrictRefMemo
 	visiting map[string]struct{}
 }
 
@@ -791,44 +800,62 @@ func anthropicStrictSchemaCompatibleCounted(v any, maxVisits, maxDepth int) (ok 
 		root:     root,
 		maxVisit: maxVisits,
 		maxDepth: maxDepth,
-		memo:     map[string]bool{},
+		memo:     map[string]anthropicStrictRefMemo{},
 		visiting: map[string]struct{}{},
 	}
-	return st.node(v, 0), st.visits
+	ok, _ = st.node(v, 0)
+	return ok, st.visits
 }
 
 // node walks one schema value. depth is nesting from the walk root; every
-// entered node consumes one visit against the shared budget.
-func (st *anthropicStrictWalkState) node(v any, depth int) bool {
+// entered node consumes one visit against the shared budget. maxReached is the
+// deepest absolute depth visited in this subtree (including this node).
+func (st *anthropicStrictWalkState) node(v any, depth int) (ok bool, maxReached int) {
 	if v == nil {
-		return true
+		return true, depth
 	}
 	st.visits++
 	if st.visits > st.maxVisit || depth > st.maxDepth {
-		return false
+		return false, depth
 	}
+	maxReached = depth
 	switch node := v.(type) {
 	case map[string]any:
 		if ref, ok := node["$ref"].(string); ok {
 			if cached, done := st.memo[ref]; done {
-				if !cached {
-					return false
+				if !cached.ok {
+					return false, maxReached
+				}
+				// Target would enter at depth+1; ensure its cached span fits.
+				if depth+1+cached.relDepth > st.maxDepth {
+					return false, maxReached
+				}
+				if reach := depth + 1 + cached.relDepth; reach > maxReached {
+					maxReached = reach
 				}
 			} else {
 				if _, cycle := st.visiting[ref]; cycle {
-					return false
+					return false, maxReached
 				}
 				target, resolved := anthropicStrictResolveLocalRef(st.root, ref)
 				if !resolved {
-					st.memo[ref] = false
-					return false
+					st.memo[ref] = anthropicStrictRefMemo{}
+					return false, maxReached
 				}
+				entryDepth := depth + 1
 				st.visiting[ref] = struct{}{}
-				refOK := st.node(target, depth+1)
+				refOK, targetMax := st.node(target, entryDepth)
 				delete(st.visiting, ref)
-				st.memo[ref] = refOK
+				rel := 0
+				if refOK && targetMax > entryDepth {
+					rel = targetMax - entryDepth
+				}
+				st.memo[ref] = anthropicStrictRefMemo{ok: refOK, relDepth: rel}
 				if !refOK {
-					return false
+					return false, max(maxReached, targetMax)
+				}
+				if targetMax > maxReached {
+					maxReached = targetMax
 				}
 			}
 		}
@@ -838,7 +865,7 @@ func (st *anthropicStrictWalkState) node(v any, depth int) bool {
 		if deps, ok := node["dependencies"].(map[string]any); ok {
 			for _, dep := range deps {
 				if _, isSchema := dep.(map[string]any); isSchema {
-					return false
+					return false, maxReached
 				}
 			}
 		}
@@ -846,7 +873,7 @@ func (st *anthropicStrictWalkState) node(v any, depth int) bool {
 		// boolean forms are handled below without a blind forbid.
 		if ai, ok := node["additionalItems"]; ok {
 			if _, isSchema := ai.(map[string]any); isSchema {
-				return false
+				return false, maxReached
 			}
 		}
 		// Anthropic strict objects require an explicit additionalProperties:false;
@@ -854,7 +881,7 @@ func (st *anthropicStrictWalkState) node(v any, depth int) bool {
 		if anthropicSchemaDescribesObject(node) {
 			ap, ok := node["additionalProperties"]
 			if !ok || ap != false {
-				return false
+				return false, maxReached
 			}
 		}
 		for k, child := range node {
@@ -862,10 +889,10 @@ func (st *anthropicStrictWalkState) node(v any, depth int) bool {
 				continue
 			}
 			if _, forbidden := anthropicStrictForbiddenKeys[k]; forbidden {
-				return false
+				return false, maxReached
 			}
 			if k == "minItems" && !anthropicStrictMinItemsOK(child) {
-				return false
+				return false, maxReached
 			}
 		}
 		for _, bagKey := range anthropicStrictNameBagKeys {
@@ -874,8 +901,12 @@ func (st *anthropicStrictWalkState) node(v any, depth int) bool {
 				continue
 			}
 			for _, child := range bag {
-				if !st.node(child, depth+1) {
-					return false
+				childOK, childMax := st.node(child, depth+1)
+				if childMax > maxReached {
+					maxReached = childMax
+				}
+				if !childOK {
+					return false, maxReached
 				}
 			}
 		}
@@ -890,20 +921,28 @@ func (st *anthropicStrictWalkState) node(v any, depth int) bool {
 					continue
 				}
 			}
-			if !st.node(child, depth+1) {
-				return false
+			childOK, childMax := st.node(child, depth+1)
+			if childMax > maxReached {
+				maxReached = childMax
+			}
+			if !childOK {
+				return false, maxReached
 			}
 		}
-		return true
+		return true, maxReached
 	case []any:
 		for _, child := range node {
-			if !st.node(child, depth+1) {
-				return false
+			childOK, childMax := st.node(child, depth+1)
+			if childMax > maxReached {
+				maxReached = childMax
+			}
+			if !childOK {
+				return false, maxReached
 			}
 		}
-		return true
+		return true, maxReached
 	default:
-		return true
+		return true, maxReached
 	}
 }
 

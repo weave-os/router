@@ -2386,8 +2386,18 @@ func TestCrossFormat_OpenAIToAnthropic_OmitsStrictForLegacySchemaSideChannels(t 
 // Dynamic / recursive JSON Schema reference keywords are unsupported under
 // Anthropic strict: omit the flag and leave the schema unchanged.
 func TestCrossFormat_OpenAIToAnthropic_OmitsStrictForDynamicRefs(t *testing.T) {
-	for _, keyword := range []string{"$recursiveRef", "$recursiveAnchor", "$dynamicRef", "$dynamicAnchor"} {
-		t.Run(keyword, func(t *testing.T) {
+	cases := []struct {
+		keyword   string
+		valueJSON string
+		wantValue any
+	}{
+		{"$recursiveRef", `"#"`, "#"},
+		{"$recursiveAnchor", `true`, true},
+		{"$dynamicRef", `"#"`, "#"},
+		{"$dynamicAnchor", `"node"`, "node"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.keyword, func(t *testing.T) {
 			body := []byte(`{
 				"model": "gpt-4",
 				"messages": [{"role": "user", "content": "hi"}],
@@ -2399,7 +2409,7 @@ func TestCrossFormat_OpenAIToAnthropic_OmitsStrictForDynamicRefs(t *testing.T) {
 						"parameters": {
 							"type": "object",
 							"properties": {
-								"child": {"` + keyword + `": "#"}
+								"child": {"` + tc.keyword + `": ` + tc.valueJSON + `}
 							},
 							"required": ["child"],
 							"additionalProperties": false
@@ -2417,7 +2427,8 @@ func TestCrossFormat_OpenAIToAnthropic_OmitsStrictForDynamicRefs(t *testing.T) {
 			tool := mustAs[map[string]any](t, getArray(t, unmarshalBody(t, prep.Body), "tools")[0])
 			assert.NotContains(t, tool, "strict")
 			child := getMap(t, getMap(t, getMap(t, tool, "input_schema"), "properties"), "child")
-			assert.Equal(t, "#", child[keyword], "dynamic ref must be preserved; only strict is dropped")
+			assert.Equal(t, tc.wantValue, child[tc.keyword],
+				"dynamic ref must be preserved; only strict is dropped")
 		})
 	}
 }

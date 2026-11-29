@@ -154,19 +154,64 @@ func TestAnthropicStrictSchemaCompatible_DepthExceeded(t *testing.T) {
 	assert.False(t, ok, "exceeding nesting depth must fail closed")
 }
 
+func TestAnthropicStrictSchemaCompatible_MemoizedRefRespectsDeeperDepth(t *testing.T) {
+	// Visit #$defs/L shallowly first (ordered array items), memoize success with
+	// relDepth 0, then reuse the same ref under a deeper nest that exceeds maxDepth.
+	deep := map[string]any{"$ref": "#/$defs/L"}
+	for i := 0; i < 4; i++ {
+		deep = map[string]any{
+			"type":                 "object",
+			"additionalProperties": false,
+			"properties":           map[string]any{"n": deep},
+			"required":             []any{"n"},
+		}
+	}
+	schema := map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties": map[string]any{
+			"seq": map[string]any{
+				"type": "array",
+				"items": []any{
+					map[string]any{"$ref": "#/$defs/L"},
+					deep,
+				},
+			},
+		},
+		"required": []any{"seq"},
+		"$defs": map[string]any{
+			"L": map[string]any{"type": "string"},
+		},
+	}
+	ok, _ := anthropicStrictSchemaCompatibleCounted(schema, anthropicStrictMaxVisits, 6)
+	assert.False(t, ok, "memoized shallow $ref must still fail when reused past max depth")
+
+	ok, _ = anthropicStrictSchemaCompatibleCounted(schema, anthropicStrictMaxVisits, anthropicStrictMaxDepth)
+	assert.True(t, ok, "same schema must pass with a sufficient depth budget")
+}
+
 func TestAnthropicStrictSchemaCompatible_DynamicRefsRejected(t *testing.T) {
-	for _, keyword := range []string{"$recursiveRef", "$recursiveAnchor", "$dynamicRef", "$dynamicAnchor"} {
-		t.Run(keyword, func(t *testing.T) {
+	cases := []struct {
+		keyword string
+		value   any
+	}{
+		{"$recursiveRef", "#"},
+		{"$recursiveAnchor", true},
+		{"$dynamicRef", "#"},
+		{"$dynamicAnchor", "node"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.keyword, func(t *testing.T) {
 			schema := map[string]any{
 				"type":                 "object",
 				"additionalProperties": false,
 				"properties": map[string]any{
-					"child": map[string]any{keyword: "#"},
+					"child": map[string]any{tc.keyword: tc.value},
 				},
 				"required": []any{"child"},
 			}
 			ok, _ := anthropicStrictSchemaCompatibleCounted(schema, anthropicStrictMaxVisits, anthropicStrictMaxDepth)
-			assert.False(t, ok, "%s must omit strict compatibility", keyword)
+			assert.False(t, ok, "%s must omit strict compatibility", tc.keyword)
 		})
 	}
 }
