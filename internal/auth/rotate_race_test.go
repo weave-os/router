@@ -37,8 +37,9 @@ func (r *statefulAPIKeyRepo) Create(_ context.Context, params auth.CreateAPIKeyP
 	}
 	key := &auth.APIKey{
 		ID:             keyID,
-		SpendBudgetID:  spendBudgetID,
-		InstallationID: params.InstallationID,
+		SpendBudgetID:     spendBudgetID,
+		SpendCapUsdMicros: params.SpendCapUsdMicros,
+		InstallationID:   params.InstallationID,
 		ExternalID:     params.ExternalID,
 		Name:           params.Name,
 		KeyPrefix:      params.KeyPrefix,
