@@ -203,7 +203,7 @@ def main() -> int:
         write_staged_bundle(output_dir, objects)
         print(
             f"Staged verified {environment}/{LANE} policy release to {output_dir}. "
-            "No Google credential is mounted into the router container.",
+            "No Google Cloud Storage credential is mounted into the router container.",
             file=sys.stderr,
         )
         # Return the digest of the exact head bytes fetched from GCS, not a
