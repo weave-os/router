@@ -25,56 +25,46 @@ GCS IAM on that object is therefore the trust boundary: anyone with write
 access to the head can change which policy release is selected. Do not use a
 registry you do not control as authoritative routing policy.
 
-The router uses Google Application Default Credentials through the Google
-Cloud Storage client. The root Compose file does not mount host ADC credentials
-into the `server` container. An `.env.local` entry alone is not enough.
-The credential is readable by the router process once mounted; a read-only
-volume only prevents writes back to the host and is **not** a confidentiality
-boundary. Never mount a developer's personal ADC into a router that serves
-untrusted client requests.
+The Router supports a local policy-directory reader, so the server does
+**not** need GCS credentials at runtime. This quickstart uses that path rather
+than mounting ADC into a request-serving process.
 
-For local development, create a dedicated service account for this router
-instance. Grant it only `roles/storage.objectViewer` on the policy bucket
-(or the narrowest managed folder supported by your registry layout). That role
-allows reading and listing objects but not creating, updating, or deleting
-them. Keep lane-head publishing permissions on a separate trusted release
-operator identity. The human developer needs `roles/iam.serviceAccountTokenCreator` on this
-read-only service account; the generated ADC then represents the narrow
-service account rather than the developer's full IAM identity. Google documents
-local ADC service-account impersonation for Go clients. The impersonated
-service account's `roles/storage.objectViewer` grant should be scoped to the
-policy bucket, not the whole project:
+Create a dedicated read-only service account for the policy bucket. Grant it
+only `roles/storage.objectViewer` on a bucket dedicated to policy artifacts
+(or a narrower managed folder if your registry layout supports it). Grant your
+host's active gcloud principal `roles/iam.serviceAccountTokenCreator` on that
+service account. Keep lane-head publishing permissions separate.
+
+Set the local values in `.env.local`:
 
 ```bash
-export HMM_READONLY_SERVICE_ACCOUNT="router-policy-reader@YOUR_PROJECT.iam.gserviceaccount.com"
-gcloud auth application-default login --impersonate-service-account="$HMM_READONLY_SERVICE_ACCOUNT"
+export ROUTER_POLICY_ENVIRONMENT=staging-01 # or prod-01
+export WEAVE_REGISTRY_URI=gs://<your-owned-bucket>/<your-prefix>
+export HMM_READONLY_SERVICE_ACCOUNT=router-policy-reader@YOUR_PROJECT.iam.gserviceaccount.com
 ```
 
-Create the ignored/local file `.local/hmm-adc-compose.yml`:
+The host-side staging script uses the gcloud CLI's
+`--impersonate-service-account` flag to request short-lived access for the
+read-only service account. It downloads only the selected stable lane head,
+the referenced release, and the referenced policy, then verifies the
+content-addressed SHA-256 references before writing them to the ignored
+`.local/hmm-policy` directory. The Router container mounts that directory
+read-only at `/policy/releases`; no ADC file, user refresh token, service
+account key, or GCS access is mounted into the server container.
 
-```yaml
-services:
-  server:
-    environment:
-      GOOGLE_APPLICATION_CREDENTIALS: /run/gcp/adc.json
-    volumes:
-      - ${HMM_GOOGLE_ADC_HOST_PATH:?set HMM_GOOGLE_ADC_HOST_PATH}:/run/gcp/adc.json:ro
-```
-
-Then mount the impersonated ADC file and start the sidecar:
+Run the focused staging tests and prepare the release:
 
 ```bash
-export HMM_GOOGLE_ADC_HOST_PATH="$HOME/.config/gcloud/application_default_credentials.json"
-make up-hmm HMM_COMPOSE_EXTRA_FILE=.local/hmm-adc-compose.yml
+make test-stage-hmm-policy
+make prepare-hmm-policy
+make up-hmm
 ```
 
-The container can still read and use this credential. Treat the dedicated
-service account as exposed to the router process: give it no permissions
-outside the policy objects required for reads, and never grant it lane-head
-promotion or other write access. Do not commit ADC files, service-account
-keys, or the local Compose override. For teardown, run
-`make down-hmm`; it deliberately uses only the base Compose files and does
-not need the ADC override.
+`make up-hmm` automatically refreshes the staged snapshot before starting.
+The host's gcloud identity is used only by the staging command; the router
+receives the local files, not credentials. The impersonated reader cannot
+update the lane head or publish a release. Stop the stack with
+`make down-hmm`; teardown needs no registry credentials.
 
 For a locally controlled registry, the configuration shape is:
 
