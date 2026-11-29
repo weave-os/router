@@ -110,6 +110,7 @@ func toAuthAPIKey(row sqlc.RouterModelRouterAPIKey) *auth.APIKey {
 	return &auth.APIKey{
 		ID:                                row.ID.String(),
 		SpendBudgetID:                     row.SpendBudgetID.String(),
+		SpendCapUsdMicros:                 row.SpendCapUsdMicros,
 		InstallationID:                    row.InstallationID.String(),
 		ExternalID:                        row.ExternalID,
 		Name:                              row.Name,
