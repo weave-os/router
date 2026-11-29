@@ -95,11 +95,34 @@ func TestInternalTestBookAndGrantIsolation(t *testing.T) {
 	balance, err = book.Balance(ctx, billing.InternalTestOwner(subject.String()))
 	require.NoError(t, err)
 	require.Equal(t, int64(750000), balance)
-	debit.DeltaUsdMicros = -250000
-	var spent, ledgerCount int64
+	// Simulate a request that authenticated with the old key but reaches
+	// its debit step after rotation. Both the late debit and a new-key debit
+	// must land on the original budget owner.
+	replacementKey := uuid.New()
+	_, err = pool.Exec(ctx, `UPDATE router.model_router_api_keys SET deleted_at=NOW() WHERE id=$1`, key)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, `INSERT INTO router.model_router_api_keys
+		(id,spend_budget_id,installation_id,external_id,key_prefix,key_hash,key_suffix,credential_subject_id)
+		VALUES($1,$2,$3,'synthetic-replacement-key','rk_replacement',$4,'test',$5)`,
+		replacementKey, key, installation, uuid.NewString(), subject)
+	require.NoError(t, err)
+
+	debit.DeltaUsdMicros = -100000
+	_, err = book.Debit(ctx, debit) // late debit attributed to the revoked key
+	require.NoError(t, err)
+	debit.APIKeyID = replacementKey.String()
+	debit.DeltaUsdMicros = -150000
+	balance, err = book.Debit(ctx, debit)
+	require.NoError(t, err)
+	require.Equal(t, int64(500000), balance)
+
+	var spent, replacementSpend, ledgerCount int64
 	err = pool.QueryRow(ctx, `SELECT spent_usd_micros FROM router.model_router_api_keys WHERE id=$1`, key).Scan(&spent)
 	require.NoError(t, err)
-	require.Equal(t, int64(250000), spent)
+	require.Equal(t, int64(500000), spent, "old-key late debit and replacement-key usage share the original owner")
+	err = pool.QueryRow(ctx, `SELECT spent_usd_micros FROM router.model_router_api_keys WHERE id=$1`, replacementKey).Scan(&replacementSpend)
+	require.NoError(t, err)
+	require.Zero(t, replacementSpend, "successor credential row is not a second spend counter")
 	err = pool.QueryRow(ctx, `SELECT count(*) FROM router.internal_test_credit_ledger WHERE subject_id=$1`, subject).Scan(&ledgerCount)
 	require.NoError(t, err)
 	require.Equal(t, int64(1), ledgerCount)
