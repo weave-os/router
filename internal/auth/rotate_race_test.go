@@ -191,6 +191,18 @@ func (r *signalListRepo) SoftDelete(ctx context.Context, installationID, id stri
 
 const raceInstallID = "inst-rotate-race"
 
+func TestIssueAPIKeyWithCapRejectsNegativeValue(t *testing.T) {
+	repo := newStatefulAPIKeyRepo()
+	svc := auth.NewService(nil, repo, nil, nil, auth.NoOpAPIKeyCache{}, nil, time.Now)
+	negativeCap := int64(-1)
+
+	key, token, err := svc.IssueAPIKeyWithCap(context.Background(), raceInstallID, nil, nil, &negativeCap)
+	require.Error(t, err)
+	require.Nil(t, key)
+	require.Empty(t, token)
+	require.Empty(t, repo.keys, "invalid cap must not create a credential")
+}
+
 func TestRotateAPIKey_PreservesSpendBudgetLineageAcrossGenerations(t *testing.T) {
 	repo := newStatefulAPIKeyRepo()
 	svc := auth.NewService(nil, repo, nil, nil, auth.NoOpAPIKeyCache{}, nil, time.Now)
