@@ -59,6 +59,7 @@ class StagePolicyTests(unittest.TestCase):
         root, head, _, _ = self._bundle()
         head_data = json.loads(head)
         head_data["release_sha256"] = "0" * 64
+        head_data["release_uri"] = f"{root}/router_policy/v1/releases/sha256/{head_data['release_sha256']}.json"
         forged_head = json.dumps(head_data).encode()
         head_uri = f"{root}/runtime_state/router_policy/v1/environments/staging-01/lanes/stable/head.json"
         calls = {head_uri: forged_head, head_data["release_uri"]: b"not-the-release"}
