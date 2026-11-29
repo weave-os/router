@@ -10,31 +10,48 @@ outside this package.
 ## Quickstart
 
 `make up-hmm` starts the frozen sidecar, but it does not create a policy
-registry or publish a lane head. The router's legacy v4 adapter is enabled only
-when `ROUTER_POLICY_ENVIRONMENT` identifies an existing policy-registry
-environment whose stable lane head pins a release for this sidecar. The router
-reads that lane from `WEAVE_REGISTRY_URI` (default:
-`gs://weave_ml/weave_registry`), so the server container must also have access
-to that registry. This is separate from the Gemini API key used for sidecar
-embeddings.
+registry, publish a lane head, or configure Google Cloud credentials for the
+router container. The legacy v4 adapter reads an existing stable lane at boot.
+The current validator accepts only `staging-01` and `prod-01` as
+`ROUTER_POLICY_ENVIRONMENT` values; these are environment names, while the
+lane is `stable`.
 
-Put the required values in `.env.local` (loaded by the Compose `server`
-service). Substitute the environment name assigned in your policy registry;
-there is no built-in local environment or seeded policy lane:
+**Use only a registry root and stable lane that your organisation controls.**
+The code's fallback `gs://weave_ml/weave_registry` is a shared Weave registry,
+not a self-hosted registry provisioned by this repository. A lane head is a
+mutable GCS object; the router validates its schema and content-addressed
+release references, but does not verify a cryptographic signature on the head.
+GCS IAM on that object is therefore the trust boundary: anyone with write
+access to the head can change which policy release is selected. Do not use a
+registry you do not control as authoritative routing policy.
+
+The router uses Google Application Default Credentials through the Google
+Cloud Storage client. The root Compose file does not mount host ADC credentials
+into the `server` container. An `.env.local` entry alone is not enough:
+provide ADC to the container through a separate, read-only Compose override
+(or run the router natively with ADC). Do not commit credential files or
+service-account keys to the repository.
+
+For a locally controlled registry, the configuration shape is:
 
 ```bash
 echo 'GOOGLE_API_KEY=...' >> .env.local
-echo 'ROUTER_POLICY_ENVIRONMENT=<your-policy-environment>' >> .env.local
-# Set this only when your policy registry is not the default shown above.
-# echo 'WEAVE_REGISTRY_URI=gs://your-registry-root' >> .env.local
-make up-hmm
+echo 'ROUTER_POLICY_ENVIRONMENT=staging-01' >> .env.local # or prod-01
+echo 'WEAVE_REGISTRY_URI=gs://<your-owned-bucket>/<your-prefix>' >> .env.local
 ```
 
-Plain `make up` serves the local stub classifier. The `make up-hmm` overlay
-disables that serving target and the local policy-release directory, so without
-the existing registry lane the sidecar container can start while the router
-continues to report that HMM routing is unavailable. When wiring succeeds, the
-server log includes `Local-dev HMM policy release wired`. Check it with:
+Before starting, the selected environment's `stable` lane head and referenced
+release must already exist in that registry. The policy publish workflow is
+separate from `make up-hmm`; this target does not seed or promote a policy.
+Plain `make up` is the self-contained local path and serves the local stub
+classifier from its read-only v5 serving registry.
+
+The `make up-hmm` overlay disables that stub serving target and leaves
+`ROUTER_POLICY_RELEASE_DIR` empty. If `ROUTER_POLICY_ENVIRONMENT` is unset,
+the router can boot but HMM strategies return HTTP 503. If it is set and the
+registry is unreadable or the stable lane is missing/invalid, the server
+refuses to boot. When wiring succeeds, the server log includes
+`Local-dev HMM policy release wired`. Check it with:
 
 ```bash
 docker compose -f docker-compose.yml -f sidecars/hmm/docker-compose.yml \
