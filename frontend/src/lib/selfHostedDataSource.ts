@@ -118,7 +118,8 @@ export const selfHostedDataSource: RouterDashboardDataSource = {
   settings: {
     apiKeys: {
       delete: id => api.keys.delete(id),
-      issue: ({ name, scope }) => api.keys.issue(name, scope),
+      issue: ({ name, scope, spend_cap_usd_micros }) =>
+        api.keys.issue(name, scope, spend_cap_usd_micros),
       list: async () => (await api.keys.list()).keys,
       rotate: id => api.keys.rotate(id),
     },
