@@ -1041,8 +1041,10 @@ if [ "$target" = "antigravity" ]; then
   antigravity_launcher="$antigravity_base/.weave/bin/agy"
   [ -n "${WEAVE_UNINSTALL_ALL_CHILD:-}" ] && [ ! -e "$antigravity_key_file" ] \
     && ! grep -Fq "# Weave Router Antigravity launcher." "$antigravity_launcher" 2>/dev/null && exit 3
-  refuse_if_symlink "$antigravity_launcher"
-  refuse_if_symlink "$antigravity_key_file"
+  for antigravity_path in "$antigravity_base/.weave" "$(dirname "$antigravity_key_file")" \
+      "$(dirname "$antigravity_launcher")" "$antigravity_launcher" "$antigravity_key_file"; do
+    refuse_if_symlink "$antigravity_path"
+  done
   if [ -f "$antigravity_launcher" ] && grep -Fq "# Weave Router Antigravity launcher." "$antigravity_launcher"; then
     rm -f "$antigravity_launcher"
     ok "Removed $antigravity_launcher"
