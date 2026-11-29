@@ -17,7 +17,9 @@ ALTER TABLE router.model_router_api_keys
 -- installation or its owner removes the complete lineage.
 ALTER TABLE router.model_router_api_keys
     ADD CONSTRAINT model_router_api_keys_id_installation_unique
-        UNIQUE (id, installation_id),
+        UNIQUE (id, installation_id);
+
+ALTER TABLE router.model_router_api_keys
     ADD CONSTRAINT model_router_api_keys_spend_budget_same_installation_fk
         FOREIGN KEY (spend_budget_id, installation_id)
         REFERENCES router.model_router_api_keys (id, installation_id)
