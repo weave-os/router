@@ -244,6 +244,7 @@ uninstall_cmd() {
     opencode) cmd="$cmd --opencode" ;;
     pi)       cmd="$cmd --pi" ;;
     copilot)  cmd="$cmd --copilot" ;;
+    antigravity) cmd="$cmd --antigravity" ;;
     claude-desktop) cmd="$cmd --claude-desktop" ;;
   esac
   [ "$scope" = "project" ] && cmd="$cmd --scope project"
@@ -272,6 +273,7 @@ print_banner() {
     opencode) target_label="opencode installer" ;;
     pi)       target_label="pi installer" ;;
     copilot)  target_label="GitHub Copilot CLI installer" ;;
+    antigravity) target_label="Antigravity CLI installer" ;;
     claude-desktop) target_label="Claude Desktop installer" ;;
     *)        target_label="Claude Code installer" ;;
   esac
@@ -394,6 +396,7 @@ Set up
   $npx --claude | --codex       install for Claude Code or Codex
   $npx setup --claude --codex   install for both (one key prompt)
   $npx --opencode | --pi        install for opencode or pi
+  $npx --antigravity      install a router launcher for the Antigravity CLI (agy)
   $npx --copilot                add Weave Router to Copilot CLI's /model picker
   $npx --copilot --vscode       add Weave Router to VS Code Copilot Chat
   $npx --claude-desktop         route Claude Desktop's Code tab and Cowork (local proxy)
@@ -1824,6 +1827,9 @@ while [ $# -gt 0 ]; do
     --copilot)
       target="copilot"; target_explicit="true"; shift
       ;;
+    --antigravity)
+      target="antigravity"; target_explicit="true"; shift
+      ;;
     --wire)
       copilot_wire="${2:-}"; shift 2
       [ "$copilot_wire" = "anthropic" ] || [ "$copilot_wire" = "openai" ] || { err "--wire must be 'anthropic' or 'openai'."; exit 2; }
@@ -2094,6 +2100,16 @@ if [ "$mode" != "install" ] && [ "$mode" != "update" ] && [ "$target" = "pi" ]; 
   err "Toggle verbs (off/on/status) aren't supported for --pi. Use 'npx $npm_package_name --uninstall --pi' to remove, or re-run the installer to refresh."
   exit 2
 fi
+# Antigravity is routed by a launcher that only exists on PATH, so there is no
+# config to park, and the launcher is per-user.
+if [ "$target" = "antigravity" ] && [ "$mode" != "install" ] && [ "$mode" != "update" ]; then
+  err "Toggle verbs (off/on/status) aren't supported for --antigravity. Run the Antigravity CLI's own 'agy' binary to go direct, or 'npx $npm_package_name --uninstall --antigravity' to remove."
+  exit 2
+fi
+if [ "$target" = "antigravity" ] && [ "$scope" = "project" ]; then
+  err "--antigravity installs in user scope only. Drop --scope project, or use --dir for a throwaway install."
+  exit 2
+fi
 
 if [ "$copilot_wire_explicit" = "true" ] && [ "$target" != "copilot" ]; then
   err "--wire only applies to --copilot."
@@ -2305,6 +2321,12 @@ case "$target" in
   claude-desktop)
     require_cmd node    "the proxy runs on Node.js 18+: https://nodejs.org"
     require_cmd openssl "macOS: preinstalled; Linux: install openssl from your package manager"
+    ;;
+  antigravity)
+    if ! command -v agy >/dev/null 2>&1; then
+      warn "'agy' not found on PATH. Install the Antigravity CLI from https://antigravity.google/download, then re-run this script."
+      warn "Continuing — the launcher will be written and take effect once agy is installed."
+    fi
     ;;
   copilot)
     if ! command -v copilot >/dev/null 2>&1; then
@@ -2595,6 +2617,19 @@ elif [ "$target" = "pi" ]; then
   fi
 
   mkdir -p "$pi_dir"
+elif [ "$target" = "antigravity" ]; then
+  # agy reads its Gemini API key and base URL only from the environment, so a
+  # launcher named agy sets them per session and passes modelProvider through
+  # --settings, leaving ~/.gemini/antigravity-cli/settings.json untouched.
+  antigravity_dir="$settings_base/.weave/antigravity"
+  antigravity_key_file="$antigravity_dir/router_key"
+  antigravity_launcher="$settings_base/.weave/bin/agy"
+  refuse_if_symlink "$settings_base/.weave"
+  refuse_if_symlink "$antigravity_dir"
+  refuse_if_symlink "$antigravity_key_file"
+  refuse_if_symlink "$(dirname "$antigravity_launcher")"
+  refuse_if_symlink "$antigravity_launcher"
+  mkdir -p "$antigravity_dir" "$(dirname "$antigravity_launcher")"
 elif [ "$target" = "copilot" ]; then
   # Copilot CLI reads $COPILOT_HOME (default ~/.copilot). --dir is a throwaway
   # COPILOT_HOME, launched with COPILOT_HOME=<dir>/.copilot.
@@ -2749,6 +2784,44 @@ write_claude_beta_settings() {
 
 # install_claude_beta_launcher writes the claude-beta command. A file at that
 # path without our marker is the user's and stays untouched.
+WEAVE_ANTIGRAVITY_LAUNCHER_MARKER="# Weave Router Antigravity launcher."
+
+# write_antigravity_launcher writes an agy wrapper that execs the next agy on
+# PATH with the router endpoint and key. The key is read at launch, so a
+# rotation only rewrites the key file.
+write_antigravity_launcher() {
+  local launcher="$1" key_file="$2" endpoint="$3" tmp
+  if [ -e "$launcher" ] && ! grep -Fq "$WEAVE_ANTIGRAVITY_LAUNCHER_MARKER" "$launcher" 2>/dev/null; then
+    err "Refusing to overwrite user-owned $launcher."
+    exit 1
+  fi
+  tmp="$(mktemp "$(dirname "$launcher")/.agy.XXXXXX")"
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf '%s\n' "$WEAVE_ANTIGRAVITY_LAUNCHER_MARKER"
+    printf '%s\n' '# Runs the Antigravity CLI through the Weave Router.' \
+      '# npx @weave-os/router --uninstall --antigravity removes it.'
+    printf 'key_file=%q\n' "$key_file"
+    printf 'endpoint=%q\n' "$endpoint"
+    cat <<'LAUNCHER_EOF'
+real_agy=""
+IFS=: read -r -a path_dirs <<<"$PATH"
+for dir in "${path_dirs[@]}"; do
+  [ -x "$dir/agy" ] && [ ! "$dir/agy" -ef "$0" ] || continue
+  grep -Fq "# Weave Router Antigravity launcher." "$dir/agy" 2>/dev/null && continue
+  real_agy="$dir/agy"
+  break
+done
+[ -n "$real_agy" ] || { echo "agy: the Antigravity CLI is not on PATH" >&2; exit 127; }
+GEMINI_API_KEY="$(head -n 1 "$key_file")" GOOGLE_GEMINI_BASE_URL="$endpoint" \
+  exec "$real_agy" --settings '{"modelProvider":"gemini"}' "$@"
+LAUNCHER_EOF
+  } >"$tmp"
+  chmod 755 "$tmp"
+  mv -f "$tmp" "$launcher"
+  ok "Antigravity launcher installed at $launcher"
+}
+
 install_claude_beta_launcher() {
   local beta_file="$1" launcher="$2" launcher_dir tmp
   launcher_dir="$(dirname "$launcher")"
@@ -3060,6 +3133,7 @@ read_installed_key() {
     opencode) read_opencode_key "$opencode_config_file" ;;
     pi)       read_pi_key ;;
     copilot)  read_copilot_key ;;
+    antigravity) if [ -f "$antigravity_key_file" ]; then head -n 1 "$antigravity_key_file"; fi ;;
     claude-desktop) json_get "$desktop_shim_config" '.router_key' ;;
   esac
 }
@@ -7420,6 +7494,26 @@ if [ "$target" = "claude-desktop" ]; then
   if [ "$mode" = "install" ] && [ "$quiet" != "true" ]; then
     printf "\n%sNext:%s quit and reopen Claude Desktop. New Code sessions, and Cowork tasks that run on this computer, go through Weave Router; Cowork tasks running in Anthropic's cloud do not. You stay signed in to Claude.\n" "$C_BOLD" "$C_RESET"
   fi
+  [ "$mode" = "update" ] || print_uninstall_hint
+  exit 0
+fi
+
+# ---------- antigravity install path (dispatch + exit before the Claude-only writes) ----------
+
+if [ "$target" = "antigravity" ]; then
+  if [ -n "$api_key" ]; then
+    printf '%s\n' "$api_key" >"$antigravity_key_file"
+    chmod 600 "$antigravity_key_file"
+    ok "Router key written to $antigravity_key_file"
+  fi
+  write_antigravity_launcher "$antigravity_launcher" "$antigravity_key_file" "${base_url%/}/antigravity"
+  verify_install
+  announce_done "Antigravity CLI"
+  case ":$PATH:" in
+    *":$(dirname "$antigravity_launcher"):"*) ;;
+    *) info "Put $(dirname "$antigravity_launcher") first on your PATH so agy runs through the router." ;;
+  esac
+  info "The Antigravity App and IDE sign in with Google and are not routed by this launcher."
   [ "$mode" = "update" ] || print_uninstall_hint
   exit 0
 fi
