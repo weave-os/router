@@ -65,7 +65,7 @@ func TestVerificationSQLUnsignedEmailCannotClaimPersonalServing(t *testing.T) {
 		token string
 		owner any
 	}{{orgKey, legacyToken, nil}, {personalKey, personalToken, subject}} {
-		_, err = pool.Exec(ctx, `INSERT INTO router.model_router_api_keys(id,installation_id,external_id,key_prefix,key_hash,key_suffix,credential_subject_id) VALUES($1,$2,$3,'rk_',$4,'test',$5)`, key.id, org, key.id.String(), auth.HashAPIKeySHA256(key.token), key.owner)
+		_, err = pool.Exec(ctx, `INSERT INTO router.model_router_api_keys(id,spend_budget_id,installation_id,external_id,key_prefix,key_hash,key_suffix,credential_subject_id) VALUES($1,$1,$2,$3,'rk_',$4,'test',$5)`, key.id, org, key.id.String(), auth.HashAPIKeySHA256(key.token), key.owner)
 		require.NoError(t, err)
 	}
 	repositories := postgres.NewRepository(pool, auth.NoOpEncryptor{})
