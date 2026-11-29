@@ -67,7 +67,7 @@ func printExternalKeyRows(w io.Writer, rows externalKeyRowIterator) error {
 		if err := rows.Scan(&id, &prefix, &activeRow, &created); err != nil {
 			return fmt.Errorf("scan external API key row: %w", err)
 		}
-		if _, err := fmt.Fprintf(w, "  id=%s prefix=%s active=%v created_at=%s\\n",
+		if _, err := fmt.Fprintf(w, "  id=%s prefix=%s active=%v created_at=%s\n",
 			id, prefix, activeRow, created.Format(time.RFC3339Nano)); err != nil {
 			return fmt.Errorf("write external API key row: %w", err)
 		}
