@@ -9,7 +9,7 @@
 #   (and .env.local if present). Start Postgres via `make db` or point
 #   DATABASE_URL at any Postgres you already have running.
 
-.PHONY: generate generate-statusline generate-inference-policy check-inference-policy generate-candidate-requirements check-candidate-requirements inference-boundary generate-agent-guides check-agent-guides check-docs build test test-verbose test-statusline setup-install-tests test-install smoke initdb migrate-up migrate-down migrate-create seed setup full-setup db dev check fmt vet precommit install-hooks help install-cc uninstall-cc up up-hmm down down-hmm logs
+.PHONY: generate generate-statusline generate-inference-policy check-inference-policy generate-candidate-requirements check-candidate-requirements inference-boundary generate-agent-guides check-agent-guides check-docs build test test-verbose test-statusline setup-install-tests test-install smoke initdb migrate-up migrate-down migrate-create seed setup full-setup db dev check fmt vet precommit install-hooks help install-cc uninstall-cc up prepare-hmm-policy test-stage-hmm-policy up-hmm down down-hmm logs
 
 # Load DATABASE_URL from .env files (matches docker-compose defaults).
 SAFE_AGENT_GOALS := doctor check-plan check-changed smoke
@@ -21,9 +21,6 @@ endif
 ifneq ($(filter-out $(SAFE_AGENT_GOALS),$(or $(MAKECMDGOALS),help)),)
 -include .env.development
 -include .env.local
-# Freeze the raw optional override before exporting it. Otherwise a command-line
-# value containing Make syntax such as $(shell ...) could execute during export.
-override HMM_COMPOSE_EXTRA_FILE := $(value HMM_COMPOSE_EXTRA_FILE)
 export
 endif
 
@@ -212,25 +209,22 @@ up: ## Start the compose stack in the background on the stub HMM policy (no inst
 
 HMM_BASE_COMPOSE_FILES = -f docker-compose.yml -f sidecars/hmm/docker-compose.yml
 
-up-hmm: ## Legacy HMM v4; requires existing ROUTER_POLICY_ENVIRONMENT stable lane and ADC override (staging-01/prod-01)
-	@set -eu; \
-	compose() { \
-		if [ -n "$${HMM_COMPOSE_EXTRA_FILE:-}" ]; then \
-			docker compose $(HMM_BASE_COMPOSE_FILES) -f "$${HMM_COMPOSE_EXTRA_FILE}" "$$@"; \
-		else \
-			docker compose $(HMM_BASE_COMPOSE_FILES) "$$@"; \
-		fi; \
-	}; \
-	compose --profile hmm build hmm-sidecar; \
-	image=$$(compose --profile hmm config --images hmm-sidecar); \
-	digest=$$(docker image inspect --format '{{.Id}}' "$$image"); \
-	export CLASSIFIER_IMAGE_DIGEST="$$digest"; \
-	compose --profile hmm up --build -d
+prepare-hmm-policy: ## Stage the existing stable policy release to .local using host gcloud impersonation
+	python3 scripts/stage_hmm_policy.py
+
+test-stage-hmm-policy: ## Run unit tests for the local HMM policy staging helper
+	python3 scripts/test_stage_hmm_policy.py
+
+up-hmm: prepare-hmm-policy ## Start legacy HMM v4 with a staged, hash-verified local policy release
+	docker compose $(HMM_BASE_COMPOSE_FILES) --profile hmm build hmm-sidecar
+	CLASSIFIER_IMAGE_DIGEST=$$(docker image inspect --format '{{.Id}}' \
+		$$(docker compose $(HMM_BASE_COMPOSE_FILES) --profile hmm config --images hmm-sidecar)) \
+		docker compose $(HMM_BASE_COMPOSE_FILES) --profile hmm up --build -d
 
 down: ## Stop the compose stack, including the optional HMM sidecar (keeps the postgres volume)
 	docker compose --profile hmm down
 
-down-hmm: ## Stop the compose stack including the optional HMM sidecar (ADC override is not needed for teardown)
+down-hmm: ## Stop the compose stack including the optional HMM sidecar
 	docker compose $(HMM_BASE_COMPOSE_FILES) --profile hmm down
 
 logs: ## Tail the server logs
