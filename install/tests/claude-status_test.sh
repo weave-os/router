@@ -27,7 +27,7 @@ case "$method $url" in
     printf '{}' >"$out"
     printf '%s' "${VALIDATE_STATUS:-200}"
     ;;
-  'GET https://router.example.test/validate/funding')
+  'GET https://router.example.test/validate/funding/messages')
     case "${FUNDING_STATUS:-200}" in
       402) printf '{"error":"insufficient_credits","message":"Your organization'"'"'s prepaid credits are depleted.","providers_url":"https://dashboard.example.test/providers"}' >"$out" ;;
       *) printf '{"servable":true}' >"$out" ;;

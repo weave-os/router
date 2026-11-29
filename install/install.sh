@@ -4426,8 +4426,9 @@ status_problem() {
 # print_funding_status runs the router's funding gate as a dry run: nothing is
 # dispatched or charged. Routers older than /validate/funding stay unchecked.
 print_funding_status() {
-  local message providers_url
-  if models_api GET "/validate/funding"; then
+  local message providers_url surface="messages"
+  [ "$target" != "codex" ] || surface="responses"
+  if models_api GET "/validate/funding/$surface"; then
     printf '  Key      %s accepted, requests can be served (dry run, nothing sent)\n' "$1"
   elif [ "$models_http_status" = "402" ]; then
     printf '  Key      %s accepted, but requests will be refused\n' "$1"
