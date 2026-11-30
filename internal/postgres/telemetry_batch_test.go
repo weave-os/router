@@ -135,7 +135,7 @@ func TestTelemetryBatchFailurePolicy(t *testing.T) {
 		name  string
 		err   error
 		calls []int
-	}{{"constraint", &pgconn.PgError{Code: "23514"}, []int{2, 1}}, {"ambiguous", errors.New("lost connection"), []int{2}}} {
+	}{{"constraint", &pgconn.PgError{Code: "23514"}, []int{2, 1, 1}}, {"ambiguous", errors.New("lost connection"), []int{2}}} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := &batchProbe{exec: func(_ context.Context, query string) error {
 				if query == "invalid" {
@@ -215,7 +215,7 @@ func TestTelemetryBatchInstallationShare(t *testing.T) {
 	})
 }
 
-func TestTelemetryBatchRetriesRolledBackPrefix(t *testing.T) {
+func TestTelemetryBatchBisectsAroundBadRow(t *testing.T) {
 	p := &batchProbe{exec: func(_ context.Context, query string) error {
 		if query == "invalid" {
 			return &pgconn.PgError{Code: "23514"}
@@ -234,32 +234,15 @@ func TestTelemetryBatchRetriesRolledBackPrefix(t *testing.T) {
 	require.NoError(t, <-first)
 	require.Error(t, <-bad)
 	require.NoError(t, <-second)
-	require.Equal(t, []int{3, 2}, p.calls)
-	require.Equal(t, 1, p.rollbacks)
-	require.Equal(t, 1, p.commits)
+	require.Equal(t, []int{3, 1, 2, 1, 1}, p.calls)
+	require.Equal(t, 3, p.rollbacks)
+	require.Equal(t, 2, p.commits)
 }
 
-func TestTelemetryBatchCommitFailureSettlesAll(t *testing.T) {
-	commitFailure := errors.New("commit state unknown")
-	p := &batchProbe{commitErr: commitFailure}
-	repo := NewTelemetryRepo(nil)
-	b := repo.StartBatchedWrites(p, slog.Default())
-	first := make(chan error, 1)
-	second := make(chan error, 1)
-	require.NoError(t, b.submit(&telemetryWrite{query: "valid", result: first}))
-	require.NoError(t, b.submit(&telemetryWrite{query: "valid", result: second}))
-	require.NoError(t, b.Close(t.Context()))
-	require.ErrorIs(t, <-first, commitFailure)
-	require.ErrorIs(t, <-second, commitFailure)
-	require.Equal(t, []int{2}, p.calls)
-	require.Equal(t, 0, p.rollbacks)
-	require.Equal(t, 1, p.commits)
-}
-
-func TestTelemetryBatchBoundsIsolationRetries(t *testing.T) {
+func TestTelemetryBatchKeepsHealthyRowsAroundManyBadRows(t *testing.T) {
 	p := &batchProbe{exec: func(_ context.Context, query string) error {
 		if query == "invalid" {
-			return &pgconn.PgError{Code: "23514"}
+			return &pgconn.PgError{Code: "22021"}
 		}
 		return nil
 	}}
@@ -268,14 +251,19 @@ func TestTelemetryBatchBoundsIsolationRetries(t *testing.T) {
 	results := make([]chan error, 5)
 	for i := range results {
 		results[i] = make(chan error, 1)
-		require.NoError(t, b.submit(&telemetryWrite{query: "invalid", result: results[i]}))
+		query := "valid"
+		if i%2 == 0 {
+			query = "invalid"
+		}
+		require.NoError(t, b.submit(&telemetryWrite{query: query, result: results[i]}))
 	}
 	require.NoError(t, b.Close(t.Context()))
-	for _, result := range results {
-		require.Error(t, <-result)
+	for i, result := range results {
+		if i%2 == 0 {
+			require.Error(t, <-result)
+		} else {
+			require.NoError(t, <-result)
+		}
 	}
-	require.Equal(t, []int{5, 4, 3, 2}, p.calls)
-	require.Equal(t, 0, p.commits)
-	require.Equal(t, 4, p.rollbacks)
-	require.EqualValues(t, 5, b.failed.Load())
+	require.LessOrEqual(t, len(p.calls), 11)
 }

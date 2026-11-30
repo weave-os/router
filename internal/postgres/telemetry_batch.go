@@ -206,37 +206,37 @@ func (b *TelemetryBatcher) flush(rows []*telemetryWrite) {
 }
 
 func (b *TelemetryBatcher) persist(ctx context.Context, active []*telemetryWrite) {
-	retries := 0
-	for len(active) > 0 {
-		executed, err := b.send(ctx, active)
-		if err == nil {
-			for _, w := range active {
-				b.settle(w, nil)
-			}
-			return
-		}
-		b.logFailure(active, executed, err)
-		if executed < 0 || executed == len(active) {
-			for _, w := range active {
-				b.settle(w, err)
-			}
-			return
-		}
-		bad := active[executed]
-		b.settle(bad, err)
-		rest := make([]*telemetryWrite, 0, len(active)-1)
-		rest = append(rest, active[:executed]...)
-		rest = append(rest, active[executed+1:]...)
-		var pgErr *pgconn.PgError
-		if !errors.As(err, &pgErr) || (!strings.HasPrefix(pgErr.Code, "22") && !strings.HasPrefix(pgErr.Code, "23")) || retries >= telemetryIsolationRetries {
-			for _, w := range rest {
-				b.settle(w, err)
-			}
-			return
-		}
-		retries++
-		active = rest
+	b.persistSegment(ctx, active)
+}
+
+func (b *TelemetryBatcher) persistSegment(ctx context.Context, segment []*telemetryWrite) {
+	if len(segment) == 0 {
+		return
 	}
+	executed, err := b.send(ctx, segment)
+	if err == nil {
+		for _, w := range segment {
+			b.settle(w, nil)
+		}
+		return
+	}
+	b.logFailure(segment, executed, err)
+	if executed < 0 || executed == len(segment) || len(segment) == 1 {
+		for _, w := range segment {
+			b.settle(w, err)
+		}
+		return
+	}
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || (!strings.HasPrefix(pgErr.Code, "22") && !strings.HasPrefix(pgErr.Code, "23")) {
+		for _, w := range segment {
+			b.settle(w, err)
+		}
+		return
+	}
+	middle := len(segment) / 2
+	b.persistSegment(ctx, segment[:middle])
+	b.persistSegment(ctx, segment[middle:])
 }
 
 func (b *TelemetryBatcher) send(ctx context.Context, active []*telemetryWrite) (int, error) {
