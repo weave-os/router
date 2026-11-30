@@ -1078,7 +1078,7 @@ if [ "$target" = "antigravity" ]; then
     rm -f "$antigravity_path"
     ok "Removed $antigravity_path"
   done
-  if [ "$(uname -s)" = "Darwin" ] && [ -n "$antigravity_cloud_code_url" ] \
+  if [ "$(uname -s)" = "Darwin" ] && [ -z "$install_dir" ] && [ -n "$antigravity_cloud_code_url" ] \
       && [ "$(launchctl getenv CLOUD_CODE_URL 2>/dev/null)" = "$antigravity_cloud_code_url" ]; then
     launchctl unsetenv CLOUD_CODE_URL >/dev/null 2>&1 || true
   fi
