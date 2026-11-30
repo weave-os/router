@@ -245,3 +245,19 @@ func TestPlanBoundConversationCannotSwitchToAutoEfficient(t *testing.T) {
 	_, _, err = routingAdmissionCache(t, store).AdmitRoutingModel(context.Background(), "installation", "credential", "plan-conversation", router.ModelAutoEfficient, routingReleaseDecision)
 	require.ErrorIs(t, err, ErrRoutingModelChanged, "a conversation bound under the plan must not silently move to the efficient profile")
 }
+
+func TestRoutingModelAdmissionTypesAnUnservedAssignedProfile(t *testing.T) {
+	store := &routingAdmissionStore{projection: AdmissionProjection{Target: TargetBeta, ProfileKey: "10000000-0000-4000-8000-000000000001"}}
+	cache := routingAdmissionCache(t, store)
+	unserved := func(context.Context, SerializedAdmission) (SessionReleaseBinding, error) {
+		return SessionReleaseBinding{}, ErrAssignedProfileUnserved
+	}
+
+	_, _, err := cache.AdmitRoutingModel(context.Background(), "installation", "credential", "conversation", router.ModelAutoEfficient, unserved)
+	require.ErrorIs(t, err, ErrRoutingModelNotAssigned, "a non-default routing model the target cannot serve is not permitted here")
+	require.ErrorIs(t, err, ErrAssignedProfileUnserved)
+
+	_, _, err = cache.AdmitRoutingModel(context.Background(), "installation", "credential", "default-conversation", router.ModelAutomatic, unserved)
+	require.ErrorIs(t, err, ErrAssignedProfileUnserved)
+	require.NotErrorIs(t, err, ErrRoutingModelNotAssigned, "the default lane is always permitted; only this target lacks its profile")
+}
