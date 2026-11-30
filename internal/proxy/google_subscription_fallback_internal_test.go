@@ -34,7 +34,9 @@ func TestGoogleSubscriptionFailureRetriesOnRouterFunding(t *testing.T) {
 	require.Len(t, attempted, 2)
 	assert.Equal(t, requestcontext.SourceGoogleSubscription, attempted[0].Source)
 	assert.Nil(t, attempted[1], "the retry must not reuse the Google sign-in")
-	assert.Nil(t, credentials.CredentialsFromContext(ctx), "billing must see the credentials that served the turn")
+	usage := managedSubscriptionUsageOf(ctx)
+	assert.True(t, usage.GoogleSignInRetryServedPaid, "billing must see that router funding served the turn")
+	assert.Nil(t, usage.GoogleSignInRetryCredentials)
 }
 
 func TestGoogleSubscriptionFailureAfterCommitIsNotRetried(t *testing.T) {

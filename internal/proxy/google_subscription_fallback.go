@@ -13,6 +13,10 @@ import (
 
 func withGoogleSubscriptionPaidFallback(attempt dispatch.UpstreamAttempt, committed func() bool) dispatch.UpstreamAttempt {
 	return func(ctx context.Context, decision router.Decision, upstream dispatch.Upstream) error {
+		usage := managedSubscriptionUsageOf(ctx)
+		if usage != nil {
+			usage.GoogleSignInRetryServedPaid = false
+		}
 		err := attempt(ctx, decision, upstream)
 		creds := requestcontext.CredentialsFromContext(ctx)
 		if err == nil || committed() || ctx.Err() != nil || creds == nil || creds.Source != requestcontext.SourceGoogleSubscription {
@@ -28,7 +32,9 @@ func withGoogleSubscriptionPaidFallback(attempt dispatch.UpstreamAttempt, commit
 		if paidErr := attempt(paidCtx, decision, upstream); paidErr != nil {
 			return paidErr
 		}
-		recordWinningCredentials(ctx, paidCtx)
+		if usage != nil {
+			usage.GoogleSignInRetryServedPaid, usage.GoogleSignInRetryCredentials = true, requestcontext.CredentialsFromContext(paidCtx)
+		}
 		return nil
 	}
 }
