@@ -33,7 +33,7 @@ func StreamGenerateHandler(generateContent gin.HandlerFunc) gin.HandlerFunc {
 		c.Request.Header.Del("Authorization")
 		c.Request.Body = io.NopCloser(bytes.NewReader([]byte(request.Raw)))
 		c.Request.ContentLength = int64(len(request.Raw))
-		c.Params = append(c.Params, gin.Param{Key: "modelAction", Value: model + streamGenerateContentAction})
+		c.Params = append(c.Params, gin.Param{Key: "modelAction", Value: catalogModel(model) + streamGenerateContentAction})
 		writer := &responseEnvelopeWriter{ResponseWriter: c.Writer}
 		c.Writer = writer
 		generateContent(c)
