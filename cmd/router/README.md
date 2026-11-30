@@ -22,14 +22,15 @@ into `auth.Service` and `proxy.Service`. Operator-facing variables are listed in
   acquisition wait, rows persisted per second, queue depth, and rejected/failed
   rows under the same burst before raising the limits.
 - **Telemetry writes.** One worker pipelines up to 50 request and attempt inserts
-  per implicit transaction, flushing every 200 ms or when the batch fills. The
+  per transaction, flushing every 200 ms or when the batch fills. The
   queue admits 128 additional rows, reserving the last 32 slots for requests and
   capping one installation at half the queue. A full or closed queue rejects new
   writes; canceling a waiter does not discard an accepted row.
   Attempts return after admission; background request writers receive the commit
   result. Billing writes remain independent. A flush has a 1.5 s budget. Confirmed
-  data/constraint failures split the batch to isolate a bad row; uncertain commits
-  are never replayed. Failed attempt writes log the operation ID and attempt index.
+  data/constraint failures roll back and retry the batch without the bad row;
+  uncertain commits are never replayed. Each attempt spans the flush, and failed
+  attempt writes log the operation ID and attempt index.
   Shutdown drains accepted rows for up to 1.5 seconds before
   canceling outstanding writes and closing the pool.
 - **Startup ping.** pgxpool connects lazily, so boot pings once; a failure keeps

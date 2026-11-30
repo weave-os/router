@@ -43,13 +43,29 @@ func (r *telemetryBatchResult) QueryRow() pgx.Row { return nil }
 func (r *telemetryBatchResult) Close() error { return nil }
 
 type batchProbe struct {
-	calls []int
-	exec  func(context.Context, string) error
+	calls     []int
+	exec      func(context.Context, string) error
+	commits   int
+	rollbacks int
 }
 
-func (p *batchProbe) SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults {
-	p.calls = append(p.calls, b.Len())
-	return &telemetryBatchResult{batch: b, ctx: ctx, exec: p.exec}
+func (p *batchProbe) Begin(context.Context) (batchTx, error) { return &probeTx{p: p}, nil }
+
+type probeTx struct{ p *batchProbe }
+
+func (t *probeTx) SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults {
+	t.p.calls = append(t.p.calls, b.Len())
+	return &telemetryBatchResult{batch: b, ctx: ctx, exec: t.p.exec}
+}
+
+func (t *probeTx) Commit(context.Context) error {
+	t.p.commits++
+	return nil
+}
+
+func (t *probeTx) Rollback(context.Context) error {
+	t.p.rollbacks++
+	return nil
 }
 
 func TestTelemetryBatchThresholdTimerAndDrain(t *testing.T) {
@@ -196,4 +212,28 @@ func TestTelemetryBatchInstallationShare(t *testing.T) {
 		require.ErrorIs(t, b.Close(ctx), context.DeadlineExceeded)
 		require.NoError(t, b.Close(t.Context()))
 	})
+}
+
+func TestTelemetryBatchRetriesRolledBackPrefix(t *testing.T) {
+	p := &batchProbe{exec: func(_ context.Context, query string) error {
+		if query == "invalid" {
+			return &pgconn.PgError{Code: "23514"}
+		}
+		return nil
+	}}
+	repo := NewTelemetryRepo(nil)
+	b := repo.StartBatchedWrites(p, slog.Default())
+	first := make(chan error, 1)
+	bad := make(chan error, 1)
+	second := make(chan error, 1)
+	require.NoError(t, b.submit(&telemetryWrite{query: "valid", result: first}))
+	require.NoError(t, b.submit(&telemetryWrite{query: "invalid", result: bad}))
+	require.NoError(t, b.submit(&telemetryWrite{query: "valid", result: second}))
+	require.NoError(t, b.Close(t.Context()))
+	require.NoError(t, <-first)
+	require.Error(t, <-bad)
+	require.NoError(t, <-second)
+	require.Equal(t, []int{3, 2}, p.calls)
+	require.Equal(t, 1, p.rollbacks)
+	require.Equal(t, 1, p.commits)
 }

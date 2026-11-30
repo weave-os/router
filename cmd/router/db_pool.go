@@ -24,7 +24,7 @@ func configurePool(cfg *pgxpool.Config) {
 }
 
 func startTelemetryWrites(repo *postgres.Repository, pool *pgxpool.Pool, logger *slog.Logger) func() {
-	writer := repo.Telemetry.StartBatchedWrites(pool, logger)
+	writer := repo.Telemetry.StartBatchedWrites(postgres.NewBatchSender(pool), logger)
 	return sync.OnceFunc(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 		defer cancel()

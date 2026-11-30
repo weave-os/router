@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -37,8 +38,30 @@ func NewTelemetryRepo(tx sqlc.DBTX) *TelemetryRepo {
 	return &TelemetryRepo{tx: tx, requests: q, attempts: q}
 }
 
-type batchSender interface {
+type batchTx interface {
 	SendBatch(context.Context, *pgx.Batch) pgx.BatchResults
+	Commit(context.Context) error
+	Rollback(context.Context) error
+}
+
+type batchSender interface {
+	Begin(context.Context) (batchTx, error)
+}
+
+type poolBatchSender struct {
+	pool *pgxpool.Pool
+}
+
+func NewBatchSender(pool *pgxpool.Pool) batchSender {
+	return poolBatchSender{pool: pool}
+}
+
+func (s poolBatchSender) Begin(ctx context.Context) (batchTx, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return tx, nil
 }
 
 type telemetryWrite struct {
@@ -184,63 +207,75 @@ func (b *TelemetryBatcher) flush(rows []*telemetryWrite) {
 func (b *TelemetryBatcher) persist(ctx context.Context, active []*telemetryWrite) {
 	for len(active) > 0 {
 		executed, err := b.send(ctx, active)
-		for _, w := range active[:executed] {
-			b.settle(w, nil)
-		}
 		if err == nil {
-			for _, w := range active[executed:] {
+			for _, w := range active {
 				b.settle(w, nil)
 			}
 			return
 		}
 		b.logFailure(active, executed, err)
-		b.settle(active[executed], err)
-		active = active[executed+1:]
-		var pgErr *pgconn.PgError
-		if !errors.As(err, &pgErr) || (!strings.HasPrefix(pgErr.Code, "22") && !strings.HasPrefix(pgErr.Code, "23")) {
+		if executed < 0 || executed == len(active) {
 			for _, w := range active {
 				b.settle(w, err)
 			}
 			return
 		}
+		bad := active[executed]
+		b.settle(bad, err)
+		rest := make([]*telemetryWrite, 0, len(active)-1)
+		rest = append(rest, active[:executed]...)
+		rest = append(rest, active[executed+1:]...)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || (!strings.HasPrefix(pgErr.Code, "22") && !strings.HasPrefix(pgErr.Code, "23")) {
+			for _, w := range rest {
+				b.settle(w, err)
+			}
+			return
+		}
+		active = rest
 	}
 }
 
 func (b *TelemetryBatcher) send(ctx context.Context, active []*telemetryWrite) (int, error) {
 	if err := ctx.Err(); err != nil {
-		return 0, err
+		return -1, err
+	}
+	tx, err := b.sender.Begin(ctx)
+	if err != nil {
+		return -1, err
 	}
 	batch := new(pgx.Batch)
 	for _, w := range active {
 		batch.Queue(w.query, w.args...)
 	}
 	batchCtx, span := otel.Tracer(tracerName).Start(ctx, "postgres.telemetry.batch", trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(attribute.Int("db.operation.batch.size", batch.Len()), attribute.String("db.system.name", "postgresql")))
-	results := b.sender.SendBatch(batchCtx, batch)
+	results := tx.SendBatch(batchCtx, batch)
 	executed := 0
-	var err error
+	var execErr error
 	for range active {
-		if _, err = results.Exec(); err != nil {
+		if _, execErr = results.Exec(); execErr != nil {
 			break
 		}
 		executed++
 	}
 	closeErr := results.Close()
-	if executed == len(active) {
-		if closeErr != nil {
-			b.logger.Warn("Telemetry batch resync failed", "rows", executed, "err", closeErr)
+	if execErr != nil || closeErr != nil {
+		_ = tx.Rollback(ctx)
+		err := execErr
+		if err == nil {
+			err = closeErr
 		}
+		span.SetStatus(codes.Error, "telemetry batch failed")
 		span.End()
-		return executed, nil
+		return executed, err
 	}
-	if err == nil {
-		err = closeErr
+	if err := tx.Commit(ctx); err != nil {
+		span.SetStatus(codes.Error, "telemetry batch commit failed")
+		span.End()
+		return executed, err
 	}
-	if err == nil {
-		err = errors.New("telemetry batch ended early")
-	}
-	span.SetStatus(codes.Error, "telemetry batch failed")
 	span.End()
-	return executed, err
+	return executed, nil
 }
 
 func (b *TelemetryBatcher) logFailure(active []*telemetryWrite, executed int, err error) {
