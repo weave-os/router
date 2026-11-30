@@ -1056,6 +1056,23 @@ if [ "$target" = "antigravity" ]; then
   elif [ -e "$antigravity_launcher" ]; then
     warn "Leaving user-owned $antigravity_launcher untouched."
   fi
+  antigravity_app_launcher="$antigravity_base/.weave/bin/antigravity-app"
+  antigravity_app_entry="${XDG_DATA_HOME:-$antigravity_base/.local/share}/applications/weave-antigravity.desktop"
+  if [ "$(uname -s)" = "Darwin" ]; then
+    antigravity_app_entry="$antigravity_base/Library/LaunchAgents/ai.workweave.router-antigravity-app.plist"
+  fi
+  for antigravity_path in "$antigravity_app_launcher" "$antigravity_app_entry"; do
+    refuse_if_symlink "$antigravity_path"
+    grep -Fq "Weave Router Antigravity App launcher." "$antigravity_path" 2>/dev/null || continue
+    case "$antigravity_path" in
+      *.plist)
+        launchctl bootout "gui/$(id -u)/ai.workweave.router-antigravity-app" >/dev/null 2>&1 || true
+        launchctl unsetenv CLOUD_CODE_URL >/dev/null 2>&1 || true
+        ;;
+    esac
+    rm -f "$antigravity_path"
+    ok "Removed $antigravity_path"
+  done
   if [ -f "$antigravity_key_file" ]; then
     rm -f "$antigravity_key_file"
     rmdir "$(dirname "$antigravity_key_file")" 2>/dev/null || true

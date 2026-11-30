@@ -32,7 +32,11 @@ cat >"$fake_bin/agy" <<'FAKE_AGY'
 #!/usr/bin/env bash
 printf 'key=%s\nbase=%s\nargs=%s\n' "${GEMINI_API_KEY:-}" "${GOOGLE_GEMINI_BASE_URL:-}" "$*"
 FAKE_AGY
-chmod +x "$fake_bin/curl" "$fake_bin/agy"
+cat >"$fake_bin/antigravity" <<'FAKE_APP'
+#!/usr/bin/env bash
+printf 'cloud_code_url=%s\nargs=%s\n' "${CLOUD_CODE_URL:-}" "$*"
+FAKE_APP
+chmod +x "$fake_bin/curl" "$fake_bin/agy" "$fake_bin/antigravity"
 test_path="$fake_bin:$PATH"
 settings="$home/.gemini/antigravity-cli/settings.json"
 printf '%s\n' '{"theme":"dark"}' >"$settings"
@@ -64,6 +68,23 @@ output="$(HOME="$home" PATH="$home/.weave/bin:$test_path" agy --print hi)"
 [ "$output" = "$(printf 'key=rk_antigravity_one\nbase=http://127.0.0.1:9/antigravity\nargs=--settings {"modelProvider":"gemini"} --print hi')" ] \
   || fail "launcher did not exec the real agy with router env: $output"
 
+app_launcher="$home/.weave/bin/antigravity-app"
+app_entry="$home/.local/share/applications/weave-antigravity.desktop"
+grep -Fq rk_antigravity_one "$app_launcher" && fail "App launcher embeds the router key"
+grep -Fxq "Exec=$app_launcher %U" "$app_entry" || fail "desktop entry does not start the App launcher"
+output="$(HOME="$home" PATH="$test_path" "$app_launcher" --new-window)"
+[ "$output" = "$(printf 'cloud_code_url=http://127.0.0.1:9/antigravity/k/rk_antigravity_one\nargs=--new-window')" ] \
+  || fail "App launcher did not start the App with the router Cloud Code URL: $output"
+
+mac_bin="$work/mac-bin"
+mkdir -p "$mac_bin"
+printf '%s\n' '#!/usr/bin/env bash' 'echo Darwin' >"$mac_bin/uname"
+printf '%s\n' '#!/usr/bin/env bash' "printf '%s\\n' \"\$*\" >>\"$work/launchctl.log\"" >"$mac_bin/launchctl"
+chmod +x "$mac_bin/uname" "$mac_bin/launchctl"
+HOME="$home" PATH="$mac_bin:$test_path" "$app_launcher" --env-only || fail "macOS App launcher failed"
+grep -Fxq "setenv CLOUD_CODE_URL http://127.0.0.1:9/antigravity/k/rk_antigravity_one" "$work/launchctl.log" \
+  || fail "macOS App launcher did not set CLOUD_CODE_URL: $(cat "$work/launchctl.log")"
+
 install_with_key rk_antigravity_two || fail "reinstall failed"
 output="$(HOME="$home" PATH="$home/.weave/bin:$test_path" agy)"
 [ "$(head -n 1 <<<"$output")" = "key=rk_antigravity_two" ] || fail "reinstall did not rotate the key: $output"
@@ -78,6 +99,8 @@ run bash "$uninstaller" --antigravity --scope project >/dev/null 2>&1 && fail "p
 run bash "$uninstaller" --antigravity >/dev/null 2>&1 || fail "uninstall failed"
 [ ! -e "$launcher" ] || fail "uninstall left the launcher"
 [ ! -e "$key_file" ] || fail "uninstall left the key file"
+[ ! -e "$app_launcher" ] || fail "uninstall left the App launcher"
+[ ! -e "$app_entry" ] || fail "uninstall left the desktop entry"
 
 printf '%s\n' '#!/usr/bin/env bash' 'echo mine' >"$launcher"
 chmod +x "$launcher"
