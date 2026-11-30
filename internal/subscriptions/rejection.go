@@ -119,7 +119,7 @@ func (r *Runtime) strikeRejectedMaintenanceRefresh(ctx context.Context, op refre
 	}
 	log := observability.FromContext(ctx).With("owner_id", op.owner.LogKey(), "account_id", op.account.ID, "provider", op.account.Provider,
 		"reason", reason, "strikes", rejection.Count, "first_rejected_at", rejection.FirstRejectedAt, "upstream_status", oauthErr.Status)
-	if !reconnectWarranted(rejection, reason, now) {
+	if !reconnectWarranted(rejection, reason, now) || now.Sub(rejection.FirstRejectedAt) < credentialRejectionBackoff[0] {
 		log.Warn("Subscription maintenance refresh rejected", "subscription_event", auth.SubscriptionCredentialEventRejected)
 		return refreshErr
 	}

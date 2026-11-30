@@ -406,7 +406,8 @@ saved. A transient sweep failure (timeout, 5xx) never strikes the seat. A
 provider rejection (400, 401 or 403) on a seat whose access token has expired
 records a credential strike under the same
 rule serving uses, without the per-strike cooldown: two consecutive
-`invalid_grant` rejections, or three rejections spanning at least six hours,
+`invalid_grant` rejections at least a minute apart, or three rejections
+spanning at least six hours,
 mark the seat reconnect-required, which drops it from routing and from later
 sweeps. A first strike leaves the seat's routing and quota state unchanged.
 

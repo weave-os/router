@@ -224,6 +224,27 @@ func TestRuntimeKeepWarmRevokedExhaustedSeatKeepsQuotaReset(t *testing.T) {
 	require.Empty(t, store.cooldowns)
 }
 
+func TestRuntimeKeepWarmBackToBackRejectionsDoNotReconnect(t *testing.T) {
+	clock := &steppedClock{now: time.Now()}
+	store := newKeepWarmStore(clock.Now, keepWarmSeat("revoked", auth.SubscriptionProviderClaude, true, auth.SubscriptionAccountStateActive))
+	runtime := subscriptions.NewRuntime(store, runtimeRefreshFunc(func(_ context.Context, provider subscriptions.Provider, _ string) (subscriptions.RefreshedToken, error) {
+		return subscriptions.RefreshedToken{}, &subscriptions.OAuthRefreshError{Provider: provider, Status: http.StatusBadRequest, Code: "invalid_grant"}
+	}), clock.Now)
+
+	for range 2 {
+		_, err := runtime.KeepWarm(context.Background(), keepWarmWeek)
+		require.NoError(t, err)
+		clock.Advance(time.Second)
+	}
+	require.Equal(t, 2, store.rejections["revoked"].Count)
+	require.True(t, store.accounts[0].Enabled, "overlapping sweeps seconds apart must not count as two separate rejections")
+
+	clock.Advance(time.Minute)
+	_, err := runtime.KeepWarm(context.Background(), keepWarmWeek)
+	require.NoError(t, err)
+	require.False(t, store.accounts[0].Enabled, "a rejection after the spacing window requires reconnect")
+}
+
 func TestRuntimeKeepWarmRejectionWaitsForLiveAccessTokenToExpire(t *testing.T) {
 	clock := &steppedClock{now: time.Now()}
 	store := newKeepWarmStore(clock.Now, keepWarmSeat("live", auth.SubscriptionProviderClaude, true, auth.SubscriptionAccountStateActive))
