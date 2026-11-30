@@ -32,7 +32,7 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 	w, finishBlindExperimentWriter := ingress.WithBlindExperimentWriter(ctx, w, body)
 	defer finishBlindExperimentWriter()
 	ctx = withAttemptTrace(ctx, s.ingress.Gemini.TraceBody(body), r.Header)
-	ctx = s.withSubscriptionFundingAuthorization(ctx, r.Header)
+	ctx = withoutCodexFundingForGeminiCrossFormat(s.withSubscriptionFundingAuthorization(ctx, r.Header))
 	ctx, strategy, returnErr := withTurnClassifierInput(ctx, s, body, router.EndpointGeminiGenerate)
 	if returnErr != nil {
 		return returnErr
@@ -153,7 +153,7 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 		reqPricing: reqPricing, actPricing: actPricing, start: requestStart,
 	})
 
-	if err := s.ingress.Gemini.CheckTarget(decision.Provider); err != nil {
+	if err := s.ingress.Gemini.CheckTarget(decision.Provider); err != nil && !routeRequest.TranslationRequirements.CrossFormatEmit {
 		return err
 	}
 
@@ -197,12 +197,7 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 		if noticeErr != nil {
 			return fmt.Errorf("emit Gemini router notice: %w", noticeErr)
 		}
-		proxySink := attemptSink
-		if s.usageRequired() {
-			extractor, proxySink = s.turnTelemetry.newUsageExtractor(attemptSink, d.Provider)
-		}
-		preludeBuf.Seal()
-		err := p.Proxy(actx, d, prep, proxySink, r)
+		err := proxyGeminiAttempt(actx, geminiAttempt{env: env, r: r, opts: opts, nativePrep: prep, decision: d, upstream: p, sink: attemptSink, prelude: preludeBuf, telemetry: s.turnTelemetry, usageRequired: s.usageRequired(), extractor: &extractor, log: log})
 		if err == nil && env.Stream() && !preludeBuf.Committed() {
 			return translate.ErrStreamEmpty
 		}
