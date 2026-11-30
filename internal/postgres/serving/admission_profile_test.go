@@ -89,13 +89,29 @@ func (row profileProjectionRow) Scan(dest ...any) error {
 	for i, value := range row.values {
 		switch target := dest[i].(type) {
 		case *int64:
-			*target = value.(int64)
+			v, ok := value.(int64)
+			if !ok {
+				return fmt.Errorf("value %T does not match *int64", value)
+			}
+			*target = v
 		case *string:
-			*target = value.(string)
+			v, ok := value.(string)
+			if !ok {
+				return fmt.Errorf("value %T does not match *string", value)
+			}
+			*target = v
 		case *uuid.UUID:
-			*target = value.(uuid.UUID)
+			v, ok := value.(uuid.UUID)
+			if !ok {
+				return fmt.Errorf("value %T does not match *uuid.UUID", value)
+			}
+			*target = v
 		case *pgtype.UUID:
-			*target = value.(pgtype.UUID)
+			v, ok := value.(pgtype.UUID)
+			if !ok {
+				return fmt.Errorf("value %T does not match *pgtype.UUID", value)
+			}
+			*target = v
 		default:
 			return fmt.Errorf("unsupported scan target %T", target)
 		}
