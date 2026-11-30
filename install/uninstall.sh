@@ -1069,12 +1069,16 @@ if [ "$target" = "antigravity" ]; then
     case "$antigravity_path" in
       *.plist)
         launchctl bootout "gui/$(id -u)/ai.workweave.router-antigravity-app" >/dev/null 2>&1 || true
-        launchctl unsetenv CLOUD_CODE_URL >/dev/null 2>&1 || true
         ;;
     esac
     rm -f "$antigravity_path"
     ok "Removed $antigravity_path"
   done
+  if [ "$(uname -s)" = "Darwin" ] && [ -z "$install_dir" ]; then
+    case "$(launchctl getenv CLOUD_CODE_URL 2>/dev/null)" in
+      */antigravity/k/*) launchctl unsetenv CLOUD_CODE_URL >/dev/null 2>&1 || true ;;
+    esac
+  fi
   if [ -f "$antigravity_key_file" ]; then
     rm -f "$antigravity_key_file"
     rmdir "$(dirname "$antigravity_key_file")" 2>/dev/null || true
