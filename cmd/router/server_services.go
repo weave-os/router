@@ -15,6 +15,7 @@ func serverServices(proxySvc *proxy.Service, ingressFormats ingress.Formats) ser
 		ChatCompletions:           proxySvc,
 		Responses:                 proxySvc,
 		GenerateContent:           proxySvc,
+		CloudCode:                 antigravityCloudCodeUpstream(),
 		CodexImages:               proxy.NewCodexImages(proxySvc).ForwardWithCallerCredential,
 		CodexModelCatalog:         proxySvc.CodexModelCatalog,
 		CodexSelectionCatalog:     proxySvc.CodexSelectionCatalog,

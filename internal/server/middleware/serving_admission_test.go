@@ -153,6 +153,25 @@ func TestDirectConversationIDUsesAnthropicHandoffEnvelope(t *testing.T) {
 	assert.Equal(t, "anthropic-session", directConversationID(request, body))
 }
 
+func TestDirectConversationIDReadsTheCloudCodeInnerRequest(t *testing.T) {
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1internal/rpc/streamGenerateContent", nil)
+	firstTurn := []byte(`{"model":"m","requestId":"r1","request":{"contents":[{"role":"user","parts":[{"text":"fix the build"}]}]}}`)
+	laterTurn := []byte(`{"model":"m","requestId":"r2","request":{"contents":[{"role":"user","parts":[{"text":"fix the build"}]},{"role":"model","parts":[{"text":"done"}]}]}}`)
+
+	first := directConversationID(request, firstTurn)
+	require.NotEmpty(t, first)
+	assert.Equal(t, first, directConversationID(request, laterTurn))
+}
+
+func TestDirectConversationIDSeparatesCloudCodeSessionsWithTheSameOpener(t *testing.T) {
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1internal/rpc/streamGenerateContent", nil)
+	opener := `"contents":[{"role":"user","parts":[{"text":"fix the build"}]}]`
+
+	first := directConversationID(request, []byte(`{"model":"m","request":{"sessionId":"-101",`+opener+`}}`))
+	assert.Equal(t, "cloud_code_session:-101", first)
+	assert.NotEqual(t, first, directConversationID(request, []byte(`{"model":"m","request":{"sessionId":"-202",`+opener+`}}`)))
+}
+
 func runAdmissionMiddleware(t *testing.T, cfg *ServingAdmissionConfig, assertion policyregistry.ServingAssertion, handler gin.HandlerFunc) *httptest.ResponseRecorder {
 	t.Helper()
 	return runAdmissionMiddlewareWithBody(t, cfg, assertion, admissionTestBody, handler)
