@@ -281,10 +281,7 @@ func SelectSessionRelease(previous *SessionReleaseBinding, projection AdmissionP
 			if !exists {
 				return SessionReleaseBinding{}, errors.New("persisted session references an unknown activation")
 			}
-			selected, err := selectionForActivation(activation, previous.ProfileKey, sets, root, projection.Target)
-			if errors.Is(err, ErrAssignedProfileUnserved) {
-				return SessionReleaseBinding{}, fmt.Errorf("persisted session profile is absent from its own activation: %v", err)
-			}
+			selected, err := retainedSelectionForActivation(activation, previous.ProfileKey, sets, root, projection.Target)
 			if err != nil {
 				return SessionReleaseBinding{}, err
 			}
@@ -304,6 +301,14 @@ func SelectSessionRelease(previous *SessionReleaseBinding, projection AdmissionP
 		return SessionReleaseBinding{}, err
 	}
 	return SessionReleaseBinding{RoutingModel: routingModel, Target: projection.Target, ActivationID: current.ID, Selection: selection, ProfileKey: projection.ProfileKey, ProfileName: projection.ProfileName, Plan: projection.Plan, EntitlementVersion: projection.EntitlementVersion, EnrollmentGeneration: projection.EnrollmentGeneration, AssignmentGeneration: projection.AssignmentGeneration, RoutingControlsDigest: projection.RoutingControlsDigest, BindingGeneration: generation, CreatedAt: createdAt, LastAdmittedAt: now}, nil
+}
+
+func retainedSelectionForActivation(activation Activation, profileKey string, sets map[string]SelectionSetView, root string, target ServingTarget) (ServingSelection, error) {
+	selection, err := selectionForActivation(activation, profileKey, sets, root, target)
+	if errors.Is(err, ErrAssignedProfileUnserved) {
+		return ServingSelection{}, fmt.Errorf("persisted session profile is absent from its own activation: %v", err)
+	}
+	return selection, err
 }
 
 func selectionForActivation(activation Activation, profileKey string, sets map[string]SelectionSetView, root string, target ServingTarget) (ServingSelection, error) {
