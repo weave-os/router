@@ -2875,11 +2875,18 @@ LAUNCHER_EOF
   mv -f "$tmp" "$launcher"
 }
 
+antigravity_app_entry_path() {
+  case "$(uname -s)" in
+    Darwin) printf '%s\n' "$HOME/Library/LaunchAgents/$antigravity_app_launchd_label.plist" ;;
+    *) printf '%s\n' "${XDG_DATA_HOME:-$HOME/.local/share}/applications/weave-antigravity.desktop" ;;
+  esac
+}
+
 install_antigravity_app_entry() {
-  local launcher="$1" entry uid
+  local launcher="$1" entry uid attempt=1
+  entry="$(antigravity_app_entry_path)"
   case "$(uname -s)" in
     Darwin)
-      entry="$HOME/Library/LaunchAgents/$antigravity_app_launchd_label.plist"
       refuse_if_symlink "$entry"
       refuse_unowned_antigravity_app_file "$entry"
       mkdir -p "$(dirname "$entry")"
@@ -2897,11 +2904,17 @@ install_antigravity_app_entry() {
 PLIST_EOF
       uid="$(id -u)"
       launchctl bootout "gui/$uid/$antigravity_app_launchd_label" >/dev/null 2>&1 || true
-      launchctl bootstrap "gui/$uid" "$entry" 2>/dev/null || warn "launchctl could not load $entry; it loads at your next login."
+      until launchctl bootstrap "gui/$uid" "$entry" 2>/dev/null; do
+        if [ "$attempt" -ge 5 ]; then
+          warn "launchctl could not load $entry; the Antigravity App routes through the router after your next login."
+          return 0
+        fi
+        attempt=$((attempt + 1))
+        sleep 1
+      done
       ok "Antigravity App routed through the router; restart the App if it is open."
       ;;
     *)
-      entry="${XDG_DATA_HOME:-$HOME/.local/share}/applications/weave-antigravity.desktop"
       refuse_if_symlink "$entry"
       refuse_unowned_antigravity_app_file "$entry"
       mkdir -p "$(dirname "$entry")"
@@ -7598,6 +7611,8 @@ fi
 # ---------- antigravity install path (dispatch + exit before the Claude-only writes) ----------
 
 if [ "$target" = "antigravity" ]; then
+  refuse_unowned_antigravity_app_file "$antigravity_app_launcher"
+  [ -n "$install_dir" ] || refuse_unowned_antigravity_app_file "$(antigravity_app_entry_path)"
   write_antigravity_launcher "$antigravity_launcher" "$antigravity_key_file" "${base_url%/}/antigravity"
   if [ -n "$api_key" ]; then
     write_antigravity_key "$api_key"
