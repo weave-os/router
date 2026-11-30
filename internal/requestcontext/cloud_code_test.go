@@ -24,4 +24,5 @@ func TestCloudCodeSignInIsAGoogleSubscriptionOnly(t *testing.T) {
 		assert.Nil(t, requestcontext.ExtractClientCredentials(provider, headers), provider)
 	}
 	assert.Nil(t, requestcontext.CloudCodeSubscriptionCreds(http.Header{requestcontext.CloudCodeAuthorizationHeader: []string{"Bearer "}}))
+	assert.Nil(t, requestcontext.CloudCodeSubscriptionCreds(http.Header{requestcontext.CloudCodeAuthorizationHeader: []string{"Bearer rk_router-key"}}), "a Router key is never a Google sign-in")
 }
