@@ -49,6 +49,7 @@ func TestNativeClientServesCloudCodeSubscriptionTurnsOnCloudCode(t *testing.T) {
 	assert.Equal(t, "gemini-3.8-flash-low", gjson.GetBytes(gotBody, "model").String())
 	assert.JSONEq(t, string(prep.Body), gjson.GetBytes(gotBody, "request").Raw)
 	assert.Equal(t, "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hi\"}]}}]}\r\n\r\n", recorder.Body.String())
+	assert.Equal(t, "true", prep.Headers.Get(translate.GeminiStreamHintHeader), "a retry of the same prepared request must still stream")
 }
 
 func TestNativeClientKeepsAPIKeyTurnsOnGenerativeLanguage(t *testing.T) {

@@ -73,6 +73,7 @@ func (c *NativeClient) Proxy(ctx context.Context, decision router.Decision, prep
 	defer cancel(nil)
 
 	stream := prep.Headers.Get(translate.GeminiStreamHintHeader) == "true"
+	prep.Headers = prep.Headers.Clone()
 	prep.Headers.Del(translate.GeminiStreamHintHeader)
 
 	if creds := requestcontext.CredentialsFromContext(ctx); creds != nil && creds.OAuth {
