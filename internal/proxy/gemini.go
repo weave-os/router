@@ -32,7 +32,7 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 	w, finishBlindExperimentWriter := ingress.WithBlindExperimentWriter(ctx, w, body)
 	defer finishBlindExperimentWriter()
 	ctx = withAttemptTrace(ctx, s.ingress.Gemini.TraceBody(body), r.Header)
-	ctx = s.withSubscriptionFundingAuthorization(ctx, r.Header)
+	ctx = withoutCodexFundingForGeminiCrossFormat(s.withSubscriptionFundingAuthorization(ctx, r.Header))
 	ctx, strategy, returnErr := withTurnClassifierInput(ctx, s, body, router.EndpointGeminiGenerate)
 	if returnErr != nil {
 		return returnErr

@@ -56,6 +56,13 @@ func geminiTranslationRequirements(ctx context.Context, env *translate.RequestEn
 	return requirements
 }
 
+func withoutCodexFundingForGeminiCrossFormat(ctx context.Context) context.Context {
+	if !geminiCrossFormatAllowed(ctx) {
+		return ctx
+	}
+	return credentials.WithSuppressedCodexSubscription(ctx)
+}
+
 func geminiCrossFormatAllowed(ctx context.Context) bool {
 	return requestcontext.ClientIdentityFrom(ctx).ClientApp == requestcontext.ClientAppAntigravity
 }

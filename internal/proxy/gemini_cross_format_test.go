@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -8,7 +9,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/translate"
 )
@@ -27,4 +30,12 @@ func TestGeminiAttemptTargetIgnoresClientAnthropicHeaders(t *testing.T) {
 	assert.NotContains(t, target.prep.Headers.Get("anthropic-beta"), "context-1m")
 	assert.NotEqual(t, "2099-01-01", target.prep.Headers.Get("anthropic-version"))
 	assert.Equal(t, "context-1m-2025-08-07", headers.Get("anthropic-beta"))
+}
+
+func TestWithoutCodexFundingForGeminiCrossFormatSuppressesCodexOnlyForAntigravity(t *testing.T) {
+	antigravity := requestcontext.WithClientIdentity(context.Background(), requestcontext.ClientIdentity{ClientApp: requestcontext.ClientAppAntigravity})
+	assert.True(t, credentials.CodexSubscriptionSuppressed(withoutCodexFundingForGeminiCrossFormat(antigravity)))
+
+	geminiCLI := requestcontext.WithClientIdentity(context.Background(), requestcontext.ClientIdentity{ClientApp: requestcontext.ClientAppGeminiCLI})
+	assert.False(t, credentials.CodexSubscriptionSuppressed(withoutCodexFundingForGeminiCrossFormat(geminiCLI)))
 }
