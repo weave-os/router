@@ -2669,10 +2669,10 @@ WEAVE_BETA_SWITCH_NAME=".weave-beta-switch.json"
 beta_base_url() {
   local configured="${WEAVE_ROUTER_BETA_URL:-}"
   if [ -n "$configured" ]; then
-    case "$configured" in
-      http://*|https://*) strip_trailing_slashes "$configured"; return 0 ;;
-      *) return 0 ;;
-    esac
+    # Only https, or http on loopback: beta sessions send the router key there.
+    router_url_safe "$configured" || return 0
+    strip_trailing_slashes "$configured"
+    return 0
   fi
   case "$(strip_trailing_slashes "$base_url")" in
     "$HOSTED_BASE_URL"|"$LEGACY_HOSTED_BASE_URL"|"$BETA_HOSTED_BASE_URL")
@@ -2707,8 +2707,8 @@ printable_url() { printf '%s' "$1" | tr -d '[:cntrl:]'; }
 # router_url_safe is true for an https URL, or an http URL on loopback, made of
 # a host, an optional port and an optional path. Credentials, a query, a
 # fragment, whitespace and control characters all fail it.
-WEAVE_SAFE_HTTPS_URL='^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?(/[A-Za-z0-9._~%/-]*)?$'
-WEAVE_SAFE_LOOPBACK_URL='^http://(127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|localhost|\[::1\])(:[0-9]{1,5})?(/[A-Za-z0-9._~%/-]*)?$'
+WEAVE_SAFE_HTTPS_URL='^https://(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?)(:[0-9]{1,5})?(/[A-Za-z0-9._~%+!$&()*,;=:@/-]*)?$'
+WEAVE_SAFE_LOOPBACK_URL='^http://(127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|localhost|\[::1\])(:[0-9]{1,5})?(/[A-Za-z0-9._~%+!$&()*,;=:@/-]*)?$'
 router_url_safe() {
   [[ "$1" =~ $WEAVE_SAFE_HTTPS_URL ]] || [[ "$1" =~ $WEAVE_SAFE_LOOPBACK_URL ]]
 }
@@ -2720,14 +2720,22 @@ router_url_safe() {
 # origins. A self-hosted stable URL is taken only from the sidecar under $HOME,
 # never from a --dir tree, and never names the hosted router.
 beta_stable_url_trusted() {
-  local stable="$1" beta="$2"
+  local stable="$1" current="$2" recorded_beta="$3"
   router_url_safe "$stable" || return 1
-  [ "$stable" != "$beta" ] || return 1
+  [ "$stable" != "$current" ] || return 1
   case "$stable" in
     "$HOSTED_BASE_URL"|"$LEGACY_HOSTED_BASE_URL") return 0 ;;
     "$BETA_HOSTED_BASE_URL") return 1 ;;
   esac
-  [ "$beta" != "$BETA_HOSTED_BASE_URL" ] && [ -z "$install_dir" ]
+  # A self-hosted stable URL is restored only for a self-hosted beta endpoint
+  # that `beta on` recorded and settings.json still holds. A hosted install
+  # never takes one, so a tampered sidecar cannot move its key off the hosted
+  # router. A --dir tree is never trusted.
+  [ -z "$install_dir" ] || return 1
+  case "$current" in
+    "$HOSTED_BASE_URL"|"$LEGACY_HOSTED_BASE_URL"|"$BETA_HOSTED_BASE_URL") return 1 ;;
+  esac
+  [ -n "$recorded_beta" ] && [ "$recorded_beta" = "$current" ]
 }
 
 # restore_beta_statusline_override undoes the WEAVE_ROUTER_BETA_URL that
@@ -2840,6 +2848,10 @@ toggle_claude_beta() {
     if [ -z "$install_dir" ]; then
       switched_beta="$(strip_trailing_slashes "$(json_get "$switch_file" '.beta_base_url')")"
       router_url_safe "$switched_beta" || switched_beta=""
+      # A hosted origin is never a self-hosted beta host, whatever the sidecar says.
+      case "$switched_beta" in
+        "$HOSTED_BASE_URL"|"$LEGACY_HOSTED_BASE_URL"|"$BETA_HOSTED_BASE_URL") switched_beta="" ;;
+      esac
     fi
   fi
   # The beta host follows the endpoint settings.json holds now, never the saved
@@ -2877,7 +2889,7 @@ toggle_claude_beta() {
       fi
       # `beta off` restores only a stable URL it can trust, so never switch away
       # from one it would refuse to put back.
-      if ! beta_stable_url_trusted "$current" "$beta_url"; then
+      if ! router_url_safe "$current"; then
         warn "Can't switch $(printable_url "$current") to beta: 'beta off' restores only an https (or loopback) stable endpoint. Use claude-beta for beta sessions instead."
         return 0
       fi
@@ -2917,7 +2929,7 @@ toggle_claude_beta() {
         stable="$HOSTED_BASE_URL"
       fi
       stable="$(strip_trailing_slashes "$stable")"
-      if ! beta_stable_url_trusted "$stable" "$beta_url"; then
+      if ! beta_stable_url_trusted "$stable" "$current" "$switched_beta"; then
         warn "The saved stable endpoint in $switch_file is not one the installer writes. Leaving Claude Code on beta; re-run the installer with --base-url <your router> to go back to stable."
         return 0
       fi

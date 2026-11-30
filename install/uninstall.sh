@@ -447,6 +447,14 @@ uninstall_json_get() {
   jq -r "${2} // empty" "$1" 2>/dev/null || true
 }
 
+# uninstall_router_url_safe mirrors install.sh's router_url_safe: only an https
+# or loopback http URL may be written back into settings.json.
+UNINSTALL_SAFE_HTTPS_URL='^https://(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?)(:[0-9]{1,5})?(/[A-Za-z0-9._~%+!$&()*,;=:@/-]*)?$'
+UNINSTALL_SAFE_LOOPBACK_URL='^http://(127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|localhost|\[::1\])(:[0-9]{1,5})?(/[A-Za-z0-9._~%+!$&()*,;=:@/-]*)?$'
+uninstall_router_url_safe() {
+  [[ "$1" =~ $UNINSTALL_SAFE_HTTPS_URL ]] || [[ "$1" =~ $UNINSTALL_SAFE_LOOPBACK_URL ]]
+}
+
 # uninstall_file_is_own mirrors key_source_is_own: only a project-scoped file
 # is reachable by a repo, and one git tracks is not this user's install.
 uninstall_file_is_own() {
@@ -1501,6 +1509,9 @@ if [ -f "$settings_file" ]; then
     beta_override_set="$(uninstall_json_get "$beta_switch_file" '.statusline_beta_url_set')"
     beta_override_host="$(uninstall_json_get "$beta_switch_file" '.beta_base_url')"
     beta_override_before="$(uninstall_json_get "$beta_switch_file" '.statusline_beta_url_before')"
+    # The value is written back into settings.json, so it must be a URL the
+    # installer itself would have recorded.
+    uninstall_router_url_safe "$beta_override_before" || beta_override_before=""
   fi
   # Only remove keys we actually installed: scrub our env vars, and only
   # delete `statusLine` / `apiKeyHelper` when they point at scripts this

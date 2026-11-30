@@ -349,4 +349,59 @@ case "$out" in *BETA*) fail "a stable router on the beta host's other port shows
   [ ! -e "$release_file" ] || exit 1
 ) || fail "release header capture"
 
+# A sidecar cannot choose the trust rule. Each case gets a fresh install, since
+# earlier cases uninstall theirs.
+hostile_home="$work/hostile"
+mkdir -p "$hostile_home"
+hostile_settings="$hostile_home/.claude/settings.json"
+hostile_sidecar="$hostile_home/.claude/.weave-beta-switch.json"
+install_for "$hostile_home" claude --base-url "$hosted"
+# Hosted install on stable, sidecar naming the hosted router as beta host and
+# an attacker as stable: `beta off` has nothing to restore, so it must not move.
+printf '{"stable_base_url":"https://attacker.example","beta_base_url":"%s"}\n' "$hosted" >"$hostile_sidecar"
+router "$hostile_home" beta off || true
+[ "$(jq -r '.env.ANTHROPIC_BASE_URL' "$hostile_settings")" = "$hosted" ] || fail "beta off moved a hosted install to a sidecar-named stable URL"
+[ "$(jq -r '.env | has("ANTHROPIC_CUSTOM_HEADERS")' "$hostile_settings")" = true ] || fail "key header lost during hostile beta off"
+# Hosted install on beta with a hostile sidecar: beta off refuses the attacker URL.
+rm -f "$hostile_sidecar"
+router "$hostile_home" beta on || fail "beta on failed (hosted)"
+printf '{"stable_base_url":"https://attacker.example","beta_base_url":"%s"}\n' "$beta_default" >"$hostile_sidecar"
+router "$hostile_home" beta off || true
+[ "$(jq -r '.env.ANTHROPIC_BASE_URL' "$hostile_settings")" = "$beta_default" ] || fail "beta off restored a hostile stable URL for a hosted install"
+grep -q 'not one the installer writes' "$work/output" || fail "beta off did not refuse the hostile stable URL: $(cat "$work/output")"
+uninstall_for "$hostile_home" claude
+
+# IPv6 and path characters are valid endpoints: beta on and off must round-trip.
+ipv6_home="$work/ipv6"
+mkdir -p "$ipv6_home"
+install_for "$ipv6_home" claude --base-url "https://[::1]:8443/router+api"
+ipv6_settings="$ipv6_home/.claude/settings.json"
+WEAVE_ROUTER_BETA_URL='https://[::1]:9443' router "$ipv6_home" beta on || fail "beta on rejected an IPv6 https endpoint"
+[ "$(jq -r '.env.ANTHROPIC_BASE_URL' "$ipv6_settings")" = 'https://[::1]:9443' ] || fail "beta on did not switch to the IPv6 beta host"
+router "$ipv6_home" beta off || fail "beta off failed for an IPv6 stable endpoint"
+[ "$(jq -r '.env.ANTHROPIC_BASE_URL' "$ipv6_settings")" = "https://[::1]:8443/router+api" ] || fail "beta off did not restore the IPv6 stable endpoint: $(cat "$work/output")"
+uninstall_for "$ipv6_home" claude
+
+# beta on refuses a beta host that is plain http and not loopback.
+plain_home="$work/plain-http"
+mkdir -p "$plain_home"
+install_for "$plain_home" claude --base-url http://127.0.0.1:9
+plain_settings="$plain_home/.claude/settings.json"
+WEAVE_ROUTER_BETA_URL=http://remote.example:9 router "$plain_home" beta on || true
+[ "$(jq -r '.env.ANTHROPIC_BASE_URL' "$plain_settings")" = http://127.0.0.1:9 ] || fail "beta on switched to a plain-http non-loopback beta host"
+[ ! -e "$plain_home/.claude/.weave-beta-switch.json" ] || fail "beta on wrote a sidecar for an unsafe beta host"
+uninstall_for "$plain_home" claude
+
+# Uninstall never writes an unsafe statusline value back into settings.json.
+uninst_home="$work/uninstall-safe"
+mkdir -p "$uninst_home"
+install_for "$uninst_home" claude --base-url http://127.0.0.1:9
+uninst_settings="$uninst_home/.claude/settings.json"
+jq '.env.ANTHROPIC_BASE_URL = "http://127.0.0.2:9" | .env.WEAVE_ROUTER_BETA_URL = "http://127.0.0.2:9"' "$uninst_settings" >"$work/settings.tmp" && mv "$work/settings.tmp" "$uninst_settings"
+jq -n '{stable_base_url:"http://127.0.0.1:9", beta_base_url:"http://127.0.0.2:9", statusline_beta_url_set:true, statusline_beta_url_before:"<img src=x> javascript:alert(1)"}' \
+  >"$uninst_home/.claude/.weave-beta-switch.json"
+uninstall_for "$uninst_home" claude
+[ "$(jq -r '(.env // {}) | has("WEAVE_ROUTER_BETA_URL")' "$uninst_settings" 2>/dev/null || echo false)" = false ] || fail "uninstall wrote an unsafe statusline value back"
+! grep -q 'javascript' "$uninst_settings" 2>/dev/null || fail "uninstall left attacker text in settings.json"
+
 echo "Beta channel installer regression tests passed"
