@@ -36,7 +36,11 @@ cat >"$fake_bin/antigravity" <<'FAKE_APP'
 #!/usr/bin/env bash
 printf 'cloud_code_url=%s\nargs=%s\n' "${CLOUD_CODE_URL:-}" "$*"
 FAKE_APP
-printf '%s\n' '#!/usr/bin/env bash' "printf '%s\\n' \"\$*\" >>\"$work/launchctl.log\"" >"$fake_bin/launchctl"
+cat >"$fake_bin/launchctl" <<FAKE_LAUNCHCTL
+#!/usr/bin/env bash
+printf '%s\\n' "\$*" >>"$work/launchctl.log"
+[ "\$1" != getenv ] || cat "$work/session_cloud_code_url" 2>/dev/null
+FAKE_LAUNCHCTL
 linux_bin="$work/linux-bin"
 mkdir -p "$linux_bin"
 printf '%s\n' '#!/usr/bin/env bash' 'echo Linux' >"$linux_bin/uname"
@@ -135,4 +139,17 @@ run bash "$uninstaller" --antigravity >/dev/null 2>&1 || fail "uninstall with a 
 run bash "$installer" --antigravity --scope project --non-interactive >/dev/null 2>&1 \
   && fail "--scope project was accepted"
 
+uninstall_on_macos_with_session_url() {
+  rm -f "$launcher"
+  install_with_key rk_antigravity_mac || fail "reinstall before macOS uninstall failed"
+  printf '%s\n' "$1" >"$work/session_cloud_code_url"
+  : >"$work/launchctl.log"
+  env -u WEAVE_ROUTER_KEY HOME="$home" PATH="$mac_bin:$test_path" NO_COLOR=1 \
+    bash "$uninstaller" --antigravity >/dev/null 2>&1 || fail "macOS uninstall failed"
+}
+uninstall_on_macos_with_session_url http://127.0.0.1:9/antigravity/k/rk_antigravity_mac
+grep -Fxq "unsetenv CLOUD_CODE_URL" "$work/launchctl.log" \
+  || fail "macOS uninstall left the installer's CLOUD_CODE_URL without a LaunchAgent: $(cat "$work/launchctl.log")"
+uninstall_on_macos_with_session_url https://other.example/antigravity/k/rk_other
+grep -Fq "unsetenv" "$work/launchctl.log" && fail "macOS uninstall cleared a CLOUD_CODE_URL it did not set"
 echo "antigravity install tests passed"

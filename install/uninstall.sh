@@ -1063,6 +1063,10 @@ if [ "$target" = "antigravity" ]; then
   fi
   antigravity_app_paths=("$antigravity_app_launcher")
   [ -n "$install_dir" ] || antigravity_app_paths+=("$antigravity_app_entry")
+  antigravity_cloud_code_url=""
+  if grep -Fq "Weave Router Antigravity App launcher." "$antigravity_app_launcher" 2>/dev/null && [ -f "$antigravity_key_file" ]; then
+    antigravity_cloud_code_url="$(sed -n "s/^endpoint='\(.*\)'$/\1/p" "$antigravity_app_launcher")/k/$(head -n 1 "$antigravity_key_file")"
+  fi
   for antigravity_path in "${antigravity_app_paths[@]}"; do
     refuse_if_symlink "$antigravity_path"
     grep -Fq "Weave Router Antigravity App launcher." "$antigravity_path" 2>/dev/null || continue
@@ -1074,10 +1078,9 @@ if [ "$target" = "antigravity" ]; then
     rm -f "$antigravity_path"
     ok "Removed $antigravity_path"
   done
-  if [ "$(uname -s)" = "Darwin" ] && [ -z "$install_dir" ]; then
-    case "$(launchctl getenv CLOUD_CODE_URL 2>/dev/null)" in
-      */antigravity/k/*) launchctl unsetenv CLOUD_CODE_URL >/dev/null 2>&1 || true ;;
-    esac
+  if [ "$(uname -s)" = "Darwin" ] && [ -z "$install_dir" ] && [ -n "$antigravity_cloud_code_url" ] \
+      && [ "$(launchctl getenv CLOUD_CODE_URL 2>/dev/null)" = "$antigravity_cloud_code_url" ]; then
+    launchctl unsetenv CLOUD_CODE_URL >/dev/null 2>&1 || true
   fi
   if [ -f "$antigravity_key_file" ]; then
     rm -f "$antigravity_key_file"
