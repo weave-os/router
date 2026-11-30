@@ -1085,7 +1085,11 @@ if [ "$target" = "antigravity" ]; then
   if [ "$(uname -s)" = "Darwin" ] && [ -n "$antigravity_cloud_code_url" ] \
       && [ "$antigravity_cloud_code_url" != "$antigravity_user_cloud_code_url" ] \
       && [ "$(launchctl getenv CLOUD_CODE_URL 2>/dev/null)" = "$antigravity_cloud_code_url" ]; then
-    launchctl unsetenv CLOUD_CODE_URL >/dev/null 2>&1 || true
+    if [ -n "$antigravity_user_cloud_code_url" ]; then
+      launchctl setenv CLOUD_CODE_URL "$antigravity_user_cloud_code_url" >/dev/null 2>&1 || true
+    else
+      launchctl unsetenv CLOUD_CODE_URL >/dev/null 2>&1 || true
+    fi
   fi
   if [ -f "$antigravity_key_file" ]; then
     rm -f "$antigravity_key_file"

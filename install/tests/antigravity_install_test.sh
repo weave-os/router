@@ -172,4 +172,7 @@ grep -Fxq "unsetenv CLOUD_CODE_URL" "$work/launchctl.log" \
 install_with_key rk_antigravity_shared || fail "reinstall before shared-key sandbox uninstall failed"
 uninstall_sandbox_on_macos_with_session_url rk_antigravity_shared
 grep -Fq "unsetenv" "$work/launchctl.log" && fail "macOS sandbox uninstall cleared the user install's CLOUD_CODE_URL"
+uninstall_sandbox_on_macos_with_session_url rk_antigravity_sandbox_other
+grep -Fxq "setenv CLOUD_CODE_URL http://127.0.0.1:9/antigravity/k/rk_antigravity_shared" "$work/launchctl.log" \
+  || fail "macOS sandbox uninstall did not restore the user install's CLOUD_CODE_URL: $(cat "$work/launchctl.log")"
 echo "antigravity install tests passed"
