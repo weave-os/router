@@ -11,6 +11,7 @@ import (
 type Suppression struct {
 	Claude bool
 	Codex  bool
+	Google bool
 }
 
 type Resolution struct {
@@ -25,7 +26,8 @@ func Resolve(facts requestcontext.RequestFacts, provider string, skip Suppressio
 		return Resolution{Credentials: byok[provider]}
 	}
 	suppressed := provider == providers.ProviderAnthropic && skip.Claude ||
-		provider == providers.ProviderOpenAI && skip.Codex
+		provider == providers.ProviderOpenAI && skip.Codex ||
+		provider == providers.ProviderGoogle && skip.Google
 	if !suppressed {
 		var stored *requestcontext.Credentials
 		switch provider {

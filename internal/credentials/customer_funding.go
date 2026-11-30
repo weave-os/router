@@ -12,6 +12,9 @@ func RequestPresentsCoveringSubscription(ctx context.Context, headers http.Heade
 	if SubscriptionFundingOutOfPlayForRequest(ctx) {
 		return false
 	}
+	if requestcontext.CloudCodeSubscriptionCreds(headers) != nil {
+		return true
+	}
 	codex, anthropic := PresentSubscriptionTokens(ctx, headers)
 	switch routePath {
 	case requestcontext.RoutePathMessages, requestcontext.RoutePathPiHandoff:
