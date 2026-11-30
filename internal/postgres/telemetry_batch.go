@@ -40,6 +40,7 @@ func NewTelemetryRepo(tx sqlc.DBTX) *TelemetryRepo {
 
 type batchSender interface {
 	SendBatch(context.Context, *pgx.Batch) pgx.BatchResults
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
 }
 
 type poolBatchSender struct {
@@ -52,6 +53,10 @@ func NewBatchSender(pool *pgxpool.Pool) batchSender {
 
 func (s poolBatchSender) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
 	return s.pool.SendBatch(ctx, batch)
+}
+
+func (s poolBatchSender) Exec(ctx context.Context, query string, args ...any) (pgconn.CommandTag, error) {
+	return s.pool.Exec(ctx, query, args...)
 }
 
 type telemetryWrite struct {
@@ -196,39 +201,35 @@ func (b *TelemetryBatcher) flush(rows []*telemetryWrite) {
 
 func (b *TelemetryBatcher) persist(ctx context.Context, active []*telemetryWrite) {
 	logged := false
-	for len(active) > 0 {
-		executed, err := b.send(ctx, active)
-		if err == nil {
-			for _, w := range active {
-				b.settle(w, nil)
-			}
-			return
+	executed, err := b.send(ctx, active)
+	if err == nil {
+		for _, w := range active {
+			b.settle(w, nil)
 		}
-		b.logFailure(active, executed, err, &logged)
-		if executed < 0 || executed >= len(active) || !constraintFailure(err) {
-			for _, w := range active {
-				b.settle(w, err)
-			}
-			return
-		}
-		b.commitPrefix(ctx, active[:executed])
-		b.settle(active[executed], err)
-		active = active[executed+1:]
-	}
-}
-
-func (b *TelemetryBatcher) commitPrefix(ctx context.Context, prefix []*telemetryWrite) {
-	if len(prefix) == 0 {
 		return
 	}
-	if _, err := b.send(ctx, prefix); err != nil {
-		for _, w := range prefix {
+	b.logFailure(active, executed, err, &logged)
+	if executed < 0 || executed >= len(active) || !constraintFailure(err) {
+		for _, w := range active {
 			b.settle(w, err)
 		}
 		return
 	}
-	for _, w := range prefix {
-		b.settle(w, nil)
+	for i, w := range active {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			for _, rest := range active[i:] {
+				b.settle(rest, ctxErr)
+			}
+			return
+		}
+		_, rowErr := b.sender.Exec(ctx, w.query, w.args...)
+		if rowErr != nil && !constraintFailure(rowErr) {
+			for _, rest := range active[i:] {
+				b.settle(rest, rowErr)
+			}
+			return
+		}
+		b.settle(w, rowErr)
 	}
 }
 

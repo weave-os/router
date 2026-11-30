@@ -57,6 +57,7 @@ func (r *telemetryBatchResult) Close() error {
 
 type batchProbe struct {
 	calls    []int
+	execs    []string
 	exec     func(context.Context, string) error
 	closeErr error
 }
@@ -64,6 +65,16 @@ type batchProbe struct {
 func (p *batchProbe) SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults {
 	p.calls = append(p.calls, b.Len())
 	return &telemetryBatchResult{batch: b, ctx: ctx, exec: p.exec, closeErr: p.closeErr}
+}
+
+func (p *batchProbe) Exec(ctx context.Context, query string, _ ...any) (pgconn.CommandTag, error) {
+	p.execs = append(p.execs, query)
+	if p.exec != nil {
+		if err := p.exec(ctx, query); err != nil {
+			return pgconn.CommandTag{}, err
+		}
+	}
+	return pgconn.CommandTag{}, nil
 }
 
 func TestTelemetryBatchThresholdTimerAndDrain(t *testing.T) {
@@ -132,7 +143,8 @@ func TestTelemetryBatchFailurePolicy(t *testing.T) {
 		name  string
 		err   error
 		calls []int
-	}{{"constraint", &pgconn.PgError{Code: "23514"}, []int{2, 1}}, {"ambiguous", errors.New("lost connection"), []int{2}}} {
+		execs []string
+	}{{"constraint", &pgconn.PgError{Code: "23514"}, []int{2}, []string{"invalid", "valid"}}, {"ambiguous", errors.New("lost connection"), []int{2}, nil}} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := &batchProbe{exec: func(_ context.Context, query string) error {
 				if query == "invalid" {
@@ -148,6 +160,7 @@ func TestTelemetryBatchFailurePolicy(t *testing.T) {
 			require.NoError(t, b.Close(t.Context()))
 			require.ErrorIs(t, <-r, tc.err)
 			require.Equal(t, tc.calls, p.calls)
+			require.Equal(t, tc.execs, p.execs)
 		})
 	}
 }
@@ -231,7 +244,8 @@ func TestTelemetryBatchRetriesOnlyRowsAfterBadRow(t *testing.T) {
 	require.NoError(t, <-first)
 	require.Error(t, <-bad)
 	require.NoError(t, <-second)
-	require.Equal(t, []int{3, 1, 1}, p.calls)
+	require.Equal(t, []int{3}, p.calls)
+	require.Equal(t, []string{"valid", "invalid", "valid"}, p.execs)
 }
 
 func TestTelemetryBatchKeepsHealthyRowsAroundManyBadRows(t *testing.T) {
@@ -260,7 +274,8 @@ func TestTelemetryBatchKeepsHealthyRowsAroundManyBadRows(t *testing.T) {
 			require.NoError(t, <-result)
 		}
 	}
-	require.Equal(t, []int{5, 4, 1, 2, 1}, p.calls)
+	require.Equal(t, []int{5}, p.calls)
+	require.Equal(t, []string{"invalid", "valid", "invalid", "valid", "invalid"}, p.execs)
 }
 
 func TestTelemetryBatchTestsEveryBadRow(t *testing.T) {
@@ -281,7 +296,8 @@ func TestTelemetryBatchTestsEveryBadRow(t *testing.T) {
 	for _, result := range results {
 		require.Error(t, <-result)
 	}
-	require.Len(t, p.calls, len(results))
+	require.Equal(t, []int{50}, p.calls)
+	require.Len(t, p.execs, len(results))
 	require.EqualValues(t, len(results), b.failed.Load())
 }
 
