@@ -402,14 +402,15 @@ manual refresh path: the cross-replica refresh-holder lease, heartbeat, identity
 check and version-fenced token save still apply, so a sweep and a request-path
 refresh never both exchange the same generation. The exchange runs on a context
 detached from the sweep, bounded by the lease TTL, so a rotated token is always
-saved. A transient sweep failure (timeout, 5xx) never strikes the seat. A
-provider rejection (400, 401 or 403) on a seat whose access token has expired
-records a credential strike under the same
-rule serving uses, without the per-strike cooldown: two consecutive
-`invalid_grant` rejections at least a minute apart, or three rejections
-spanning at least six hours,
-mark the seat reconnect-required, which drops it from routing and from later
-sweeps. A first strike leaves the seat's routing and quota state unchanged.
+saved. A sweep strikes a seat only when the provider says its refresh token is
+revoked (`invalid_grant`, `refresh_token_invalidated`, `refresh_token_expired`
+or `refresh_token_reused`) and its access token has expired; timeouts, 5xx and
+client-level or edge rejections never strike. Strikes follow the rule serving
+uses, without the per-strike cooldown: two consecutive `invalid_grant`
+rejections at least a minute apart, or three rejections spanning at least six
+hours, mark the seat reconnect-required, which drops it from routing and from
+later sweeps. A first strike leaves the seat's routing and quota state
+unchanged.
 
 Early refresh is off by default. To select a canary, set both
 `ROUTER_SUBSCRIPTION_EARLY_REFRESH_ACCOUNT_IDS` to explicit subscription-account

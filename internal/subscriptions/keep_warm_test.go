@@ -266,22 +266,34 @@ func TestRuntimeKeepWarmRejectionWaitsForLiveAccessTokenToExpire(t *testing.T) {
 	require.Equal(t, 1, store.rejections["live"].Count, "once the access token expires the rejection strikes")
 }
 
-func TestRuntimeKeepWarmTransientFailureNeverStrikesSeat(t *testing.T) {
-	clock := &steppedClock{now: time.Now()}
-	store := newKeepWarmStore(clock.Now, keepWarmSeat("claude-idle", auth.SubscriptionProviderClaude, true, auth.SubscriptionAccountStateActive))
-	runtime := subscriptions.NewRuntime(store, runtimeRefreshFunc(func(_ context.Context, provider subscriptions.Provider, _ string) (subscriptions.RefreshedToken, error) {
-		return subscriptions.RefreshedToken{}, &subscriptions.OAuthRefreshError{Provider: provider, Status: http.StatusServiceUnavailable}
-	}), clock.Now)
+func TestRuntimeKeepWarmNonRevocationFailureNeverStrikesSeat(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		code   string
+	}{
+		{name: "provider outage", status: http.StatusServiceUnavailable},
+		{name: "client-level rejection", status: http.StatusUnauthorized, code: "invalid_client"},
+		{name: "edge block without a code", status: http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clock := &steppedClock{now: time.Now()}
+			store := newKeepWarmStore(clock.Now, keepWarmSeat("claude-idle", auth.SubscriptionProviderClaude, true, auth.SubscriptionAccountStateActive))
+			runtime := subscriptions.NewRuntime(store, runtimeRefreshFunc(func(_ context.Context, provider subscriptions.Provider, _ string) (subscriptions.RefreshedToken, error) {
+				return subscriptions.RefreshedToken{}, &subscriptions.OAuthRefreshError{Provider: provider, Status: tc.status, Code: tc.code}
+			}), clock.Now)
 
-	for range 3 {
-		result, err := runtime.KeepWarm(context.Background(), keepWarmWeek)
-		require.NoError(t, err)
-		require.Equal(t, subscriptions.KeepWarmResult{Due: 1, Failed: 1}, result)
-		clock.Advance(time.Hour)
+			for range 3 {
+				result, err := runtime.KeepWarm(context.Background(), keepWarmWeek)
+				require.NoError(t, err)
+				require.Equal(t, subscriptions.KeepWarmResult{Due: 1, Failed: 1}, result)
+				clock.Advance(4 * time.Hour)
+			}
+			require.True(t, store.accounts[0].Enabled, "a failure that does not revoke this seat's refresh token must not require reconnect")
+			require.Zero(t, store.rejections["claude-idle"].Count)
+			require.Empty(t, store.cooldowns)
+		})
 	}
-	require.True(t, store.accounts[0].Enabled, "a transient background refresh failure must not require reconnect")
-	require.Zero(t, store.rejections["claude-idle"].Count)
-	require.Empty(t, store.cooldowns)
 }
 
 func TestRuntimeKeepWarmExchangeSurvivesSweepCancellation(t *testing.T) {

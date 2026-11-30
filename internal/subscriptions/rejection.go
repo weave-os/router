@@ -20,6 +20,13 @@ const (
 
 var credentialRejectionBackoff = []time.Duration{time.Minute, 5 * time.Minute, 30 * time.Minute, 2 * time.Hour}
 
+var revokedRefreshTokenCodes = map[string]bool{
+	oauthErrorInvalidGrant:      true,
+	"refresh_token_invalidated": true,
+	"refresh_token_expired":     true,
+	"refresh_token_reused":      true,
+}
+
 type credentialRejectionStore interface {
 	RecordSubscriptionCredentialRejection(context.Context, auth.SubscriptionOwner, string, auth.SubscriptionCredentialRejectionInput) (auth.SubscriptionCredentialRejection, error)
 }
@@ -99,7 +106,7 @@ func (r *Runtime) RejectCredential(ctx context.Context, owner auth.SubscriptionO
 func (r *Runtime) strikeRejectedMaintenanceRefresh(ctx context.Context, op refreshOperation, holder refreshHolder, credentials auth.SubscriptionCredentials, refreshErr error) error {
 	var oauthErr *OAuthRefreshError
 	store, ok := r.store.(credentialRejectionStore)
-	if !ok || holder.tookOver || !errors.As(refreshErr, &oauthErr) || !oauthErr.Terminal() {
+	if !ok || holder.tookOver || !errors.As(refreshErr, &oauthErr) || !oauthErr.Terminal() || !revokedRefreshTokenCodes[oauthErr.Code] {
 		return refreshErr
 	}
 	now := r.clock()
