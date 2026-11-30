@@ -111,6 +111,8 @@ func WithServingAdmission(cfg *ServingAdmissionConfig) gin.HandlerFunc {
 	}
 }
 
+const assignedProfileUnservedMessage = "This installation's assigned routing profile is not served by this router host."
+
 func abortAdmissionRejected(c *gin.Context, cfg *ServingAdmissionConfig, err error) {
 	if status, body, rejected := routingModelAdmissionError(err); rejected {
 		c.AbortWithStatusJSON(status, body)
@@ -126,6 +128,10 @@ func abortAdmissionRejected(c *gin.Context, cfg *ServingAdmissionConfig, err err
 	}
 	if errors.Is(err, errServingFleetMismatch) {
 		abortRefusal(c, refusal.ServingAdmissionRejected, nil)
+		return
+	}
+	if errors.Is(err, policyregistry.ErrAssignedProfileUnserved) {
+		abortRefusal(c, refusal.ServingAdmissionRejected, gin.H{"message": assignedProfileUnservedMessage})
 		return
 	}
 	abortRefusal(c, refusal.ServingAdmissionUnavailable, nil)

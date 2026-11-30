@@ -24,6 +24,8 @@ const MaxServingRequestIDLength = 128
 
 var ErrSelectionSetLayoutFloor = errors.New("new activations require an artifacts/ selection set")
 
+var ErrAssignedProfileUnserved = errors.New("assigned profile is not in this target's active selection; default fallback is forbidden")
+
 func ValidateServingRequestID(id string) error {
 	if strings.TrimSpace(id) == "" || len(id) > MaxServingRequestIDLength {
 		return errors.New("request ID must be a non-empty string of at most 128 bytes")
@@ -280,6 +282,9 @@ func SelectSessionRelease(previous *SessionReleaseBinding, projection AdmissionP
 				return SessionReleaseBinding{}, errors.New("persisted session references an unknown activation")
 			}
 			selected, err := selectionForActivation(activation, previous.ProfileKey, sets, root, projection.Target)
+			if errors.Is(err, ErrAssignedProfileUnserved) {
+				return SessionReleaseBinding{}, fmt.Errorf("persisted session profile is absent from its own activation: %v", err)
+			}
 			if err != nil {
 				return SessionReleaseBinding{}, err
 			}
@@ -317,7 +322,7 @@ func selectionForActivation(activation Activation, profileKey string, sets map[s
 	}
 	selection, exists := set.Profiles[profileKey]
 	if !exists {
-		return ServingSelection{}, errors.New("assigned profile unavailable; default fallback is forbidden")
+		return ServingSelection{}, ErrAssignedProfileUnserved
 	}
 	return selection, nil
 }

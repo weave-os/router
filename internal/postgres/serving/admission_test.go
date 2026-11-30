@@ -1,6 +1,7 @@
 package serving
 
 import (
+	"errors"
 	"testing"
 
 	"weave-os/router/internal/auth"
@@ -88,6 +89,8 @@ func TestAdmissionRefusalsAreDeniedNotFailed(t *testing.T) {
 
 	assert.Equal(t, admissionDenied, admissionOutcomeFor(policyregistry.ErrServingChannelNotPermitted))
 	assert.Equal(t, admissionDenied, admissionOutcomeFor(policyregistry.ErrServingChannelChanged))
+	assert.Equal(t, admissionDenied, admissionOutcomeFor(policyregistry.ErrAssignedProfileUnserved))
+	assert.Equal(t, admissionFailed, admissionOutcomeFor(errors.New("conn reset by peer")))
 }
 
 func TestServingAdmissionRepoRefusesAWorkerWithoutIdentityOrChannel(t *testing.T) {

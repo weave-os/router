@@ -92,3 +92,19 @@ func TestAdmissionSamplesDatabaseClockAfterAuthoritativeReads(t *testing.T) {
 	require.GreaterOrEqual(t, len(events), 3)
 	assert.Equal(t, []string{"state", "object", "clock"}, events, "an activation committed during GCS I/O must not look like it came from the future")
 }
+
+func TestAdmissionRefusesAnAssignedProfileTheTargetDoesNotServe(t *testing.T) {
+	memory, _, first := controllerFixture(t)
+	first.Profiles[profileKeyOne] = registerProfileFixture(t, memory, first.Default, profileKeyOne, mustAs[*policyregistry.ServingRelease](t, memory.object(t, policyregistry.ServingReleases, first.Default.Release)).Policy)
+	memory.states[policyregistry.TargetStable] = storedActivateFixture(t, memory, policyregistry.ServingStateSnapshot{}, first, servingEpoch)
+	admission := policyregistry.ServingAdmission{Store: memory}
+	clock := func(context.Context) (time.Time, error) { return servingEpoch, nil }
+
+	served, err := admission.Decide(context.Background(), policyregistry.SerializedAdmission{Projection: policyregistry.AdmissionProjection{Target: policyregistry.TargetStable, ProfileKey: profileKeyOne, AssignmentGeneration: 1}, Clock: clock})
+	require.NoError(t, err)
+	assert.Equal(t, profileKeyOne, served.ProfileKey)
+	require.NotNil(t, served.Selection.Profile, "a served profile is admitted with its exact profile revision")
+
+	_, err = admission.Decide(context.Background(), policyregistry.SerializedAdmission{Projection: policyregistry.AdmissionProjection{Target: policyregistry.TargetStable, ProfileKey: profileKeyTwo, AssignmentGeneration: 1}, Clock: clock})
+	require.ErrorIs(t, err, policyregistry.ErrAssignedProfileUnserved, "an unserved profile is a typed refusal, never the default lane")
+}
