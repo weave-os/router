@@ -234,7 +234,7 @@ func (l *accountLoop) recordAccountAttempt(bookkeepingCtx, credentialCtx context
 
 func (l *accountLoop) recordServed(ctx, credentialCtx, bookkeepingCtx context.Context, leased leasedAccount) {
 	s, decision := l.s, l.decision
-	if usage := managedSubscriptionUsageOf(ctx); usage != nil {
+	if usage := managedSubscriptionUsageOf(ctx); usage != nil && !usage.Finished {
 		usage.WinningCredentials = requestcontext.CredentialsFromContext(credentialCtx)
 		usage.Finished = true
 	}
