@@ -12,7 +12,7 @@ import (
 	"weave-os/router/internal/postgres"
 )
 
-func configurePool(cfg *pgxpool.Config) {
+func configurePool(cfg *pgxpool.Config, logger *slog.Logger) {
 	maxConns, minConns, err := config.PostgresPoolLimits()
 	if err != nil {
 		panic(err)
@@ -23,6 +23,7 @@ func configurePool(cfg *pgxpool.Config) {
 	cfg.MaxConnIdleTime = 10 * time.Minute
 	cfg.HealthCheckPeriod = time.Minute
 	if cfg.ConnConfig.DefaultQueryExecMode == pgx.QueryExecModeSimpleProtocol {
+		logger.Warn("Simple query protocol is incompatible with per-row telemetry commits; using the extended protocol", "configured_mode", "simple_protocol")
 		cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
 	}
 }
