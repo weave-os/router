@@ -225,7 +225,7 @@ func TestTelemetryBatchInstallationShare(t *testing.T) {
 	})
 }
 
-func TestTelemetryBatchRetriesOnlyRowsAfterBadRow(t *testing.T) {
+func TestTelemetryBatchRetriesEachRowAfterBadBatch(t *testing.T) {
 	p := &batchProbe{exec: func(_ context.Context, query string) error {
 		if query == "invalid" {
 			return &pgconn.PgError{Code: "23514"}
