@@ -6,20 +6,19 @@ import (
 	"weave-os/router/internal/router/catalog"
 )
 
+const maxCloudCodeVariantSuffixes = 2
+
 var cloudCodeModelVariantSuffixes = []string{"-low", "-medium", "-high", "-xhigh", "-tiered", "-thinking"}
 
 func catalogModel(cloudCodeModel string) string {
 	model := cloudCodeModel
-	for {
+	for range maxCloudCodeVariantSuffixes + 1 {
 		if _, known := catalog.ByID(model); known {
 			return model
 		}
-		trimmed := trimVariantSuffix(model)
-		if trimmed == model {
-			return cloudCodeModel
-		}
-		model = trimmed
+		model = trimVariantSuffix(model)
 	}
+	return cloudCodeModel
 }
 
 func trimVariantSuffix(model string) string {

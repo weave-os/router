@@ -19,6 +19,7 @@ func TestCatalogModelMapsAntigravityVariantsToCatalogModels(t *testing.T) {
 		"claude-sonnet-4-6":              "claude-sonnet-4-6",
 		"gpt-oss-120b-medium":            "gpt-oss-120b-medium",
 		"MODEL_PLACEHOLDER_M527":         "MODEL_PLACEHOLDER_M527",
+		"gemini-3.8-flash-low-low-low":   "gemini-3.8-flash-low-low-low",
 	} {
 		assert.Equal(t, want, catalogModel(cloudCodeModel), cloudCodeModel)
 	}
