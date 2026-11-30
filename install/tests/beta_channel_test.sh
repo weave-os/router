@@ -397,6 +397,39 @@ WEAVE_ROUTER_BETA_URL="$hosted" router "$strand_home" beta on || true
 [ "$(jq -r '.env.ANTHROPIC_BASE_URL' "$strand_settings")" = https://self.example.net ] || fail "beta on switched a self-hosted install to a hosted origin"
 uninstall_for "$strand_home" claude
 
+# A second beta on, moving from one beta host to another, keeps the stable
+# endpoint and status line value the first beta on recorded.
+move_home="$work/move-beta"
+mkdir -p "$move_home"
+install_for "$move_home" claude --base-url https://self.example.net
+move_settings="$move_home/.claude/settings.json"
+jq '.env.WEAVE_ROUTER_BETA_URL = "https://earlier.example.net"' "$move_settings" >"$work/settings.tmp" && mv "$work/settings.tmp" "$move_settings"
+WEAVE_ROUTER_BETA_URL=https://beta1.self.example.net router "$move_home" beta on || fail "first beta on failed"
+WEAVE_ROUTER_BETA_URL=https://beta2.self.example.net router "$move_home" beta on || fail "second beta on failed"
+[ "$(jq -r '.env.ANTHROPIC_BASE_URL' "$move_settings")" = https://beta2.self.example.net ] || fail "second beta on did not move to the new beta host"
+[ "$(jq -r '.stable_base_url' "$move_home/.claude/.weave-beta-switch.json")" = https://self.example.net ] \
+  || fail "second beta on recorded a beta host as the stable endpoint"
+router "$move_home" beta off || fail "beta off after a beta-host move failed"
+[ "$(jq -r '.env.ANTHROPIC_BASE_URL' "$move_settings")" = https://self.example.net ] || fail "beta off after a beta-host move did not restore stable: $(cat "$work/output")"
+[ "$(jq -r '.env.WEAVE_ROUTER_BETA_URL' "$move_settings")" = https://earlier.example.net ] || fail "beta off after a beta-host move lost the earlier status line value"
+uninstall_for "$move_home" claude
+
+# A --dir tree never reads a recorded beta host back, so beta on there refuses
+# any beta host but the hosted one instead of stranding the key.
+dir_beta_home="$work/dir-beta"
+mkdir -p "$dir_beta_home/tree"
+HOME="$dir_beta_home" XDG_CACHE_HOME="$dir_beta_home/.cache" PATH="$work/bin:$PATH" NO_COLOR=1 WEAVE_ROUTER_KEY=rk_beta_test \
+  bash "$installer" --claude --quiet --non-interactive --dir "$dir_beta_home/tree" --base-url "$hosted" </dev/null >"$work/output" 2>&1 \
+  || { cat "$work/output" >&2; fail "--dir install"; }
+dir_settings="$dir_beta_home/tree/.claude/settings.json"
+WEAVE_ROUTER_BETA_URL=https://beta.self.example.net router "$dir_beta_home" beta on --dir "$dir_beta_home/tree" || true
+[ "$(jq -r '.env.ANTHROPIC_BASE_URL' "$dir_settings")" = "$hosted" ] || fail "--dir beta on switched to a beta host beta off cannot undo"
+grep -q 'only the hosted beta host' "$work/output" || fail "--dir beta on did not explain the refusal: $(cat "$work/output")"
+router "$dir_beta_home" beta on --dir "$dir_beta_home/tree" || fail "--dir beta on (hosted beta) failed"
+[ "$(jq -r '.env.ANTHROPIC_BASE_URL' "$dir_settings")" = "$beta_default" ] || fail "--dir beta on did not use the hosted beta host"
+router "$dir_beta_home" beta off --dir "$dir_beta_home/tree" || fail "--dir beta off failed"
+[ "$(jq -r '.env.ANTHROPIC_BASE_URL' "$dir_settings")" = "$hosted" ] || fail "--dir beta off did not restore stable"
+
 # IPv6 and path characters are valid endpoints: beta on and off must round-trip.
 ipv6_home="$work/ipv6"
 mkdir -p "$ipv6_home"

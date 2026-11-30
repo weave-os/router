@@ -2842,12 +2842,14 @@ install_claude_beta_launcher() {
 # that URL is back in settings.json.
 toggle_claude_beta() {
   local switch_file="$settings_dir/$WEAVE_BETA_SWITCH_NAME" parked="$settings_dir/.weave-parked.json"
-  local current beta_url stable="" switched_beta="" merged tmp override_before override_set="false"
+  local current beta_url stable="" switched_beta="" recorded_beta="" merged tmp override_before override_set="false"
+  local stable_to_record override_set_before=""
   local WEAVE_ROUTER_BETA_URL="${WEAVE_ROUTER_BETA_URL:-$(saved_beta_override)}"
   current="$(strip_trailing_slashes "$(json_get "$settings_file" '.env.ANTHROPIC_BASE_URL')")"
   [ -n "$install_dir" ] && refuse_if_symlink "$switch_file"
   if [ -f "$switch_file" ] && [ ! -L "$switch_file" ]; then
     stable="$(json_get "$switch_file" '.stable_base_url')"
+    recorded_beta="$(strip_trailing_slashes "$(json_get "$switch_file" '.beta_base_url')")"
     # Like saved_beta_override, a beta host read back from a file is trusted
     # only under $HOME, never from a --dir tree.
     if [ -z "$install_dir" ]; then
@@ -2888,19 +2890,36 @@ toggle_claude_beta() {
         ok "Claude Code is already on beta — nothing to do."
         return 0
       fi
+      # A --dir tree never reads a recorded beta host back, so `beta off` there
+      # recognizes only the hosted beta host. Refuse any other one.
+      if [ -n "$install_dir" ] && [ "$beta_url" != "$BETA_HOSTED_BASE_URL" ]; then
+        warn "In a --dir tree, 'beta on' supports only the hosted beta host. Start beta sessions with: claude --settings $settings_dir/$WEAVE_BETA_SETTINGS_NAME"
+        return 0
+      fi
+      # Moving from one beta host to another keeps the stable endpoint and the
+      # status line value the first `beta on` recorded; the current base URL is
+      # a beta host, not the stable one.
+      stable_to_record="$current"
+      override_before="$(json_get "$settings_file" '.env.WEAVE_ROUTER_BETA_URL')"
+      if [ -n "$stable" ] && [ -n "$recorded_beta" ] && [ "$current" = "$recorded_beta" ]; then
+        stable_to_record="$(strip_trailing_slashes "$stable")"
+        override_set_before="$(json_get "$switch_file" '.statusline_beta_url_set')"
+        if [ "$override_set_before" = "true" ]; then
+          override_before="$(json_get "$switch_file" '.statusline_beta_url_before')"
+        fi
+      fi
       # Never switch to a beta host that `beta off` would refuse to undo: run the
       # check `beta off` will run, with the beta host it would find recorded.
-      if ! beta_stable_url_trusted "$current" "$beta_url" "$beta_url"; then
-        warn "Can't switch to beta ($(printable_url "$beta_url")): 'beta off' could not restore $(printable_url "$current") from it. Use claude-beta for beta sessions instead."
+      if ! beta_stable_url_trusted "$stable_to_record" "$beta_url" "$beta_url"; then
+        warn "Can't switch to beta ($(printable_url "$beta_url")): 'beta off' could not restore $(printable_url "$stable_to_record") from it. Use claude-beta for beta sessions instead."
         return 0
       fi
       # The status line shows BETA when the base URL matches WEAVE_ROUTER_BETA_URL
       # (default: the hosted beta host), so a self-hosted beta host is named in
       # settings.json too, and the value it replaces is kept for `beta off`.
-      override_before="$(json_get "$settings_file" '.env.WEAVE_ROUTER_BETA_URL')"
       [ "$beta_url" = "$BETA_HOSTED_BASE_URL" ] || override_set="true"
       tmp="$(mktemp "$settings_dir/.weave-beta-switch.XXXXXX")"
-      jq -n --arg url "$current" --arg beta "$beta_url" --arg before "$override_before" --arg set "$override_set" '
+      jq -n --arg url "$stable_to_record" --arg beta "$beta_url" --arg before "$override_before" --arg set "$override_set" '
         {stable_base_url: $url, beta_base_url: $beta}
         + (if $set == "true" then {statusline_beta_url_set: true, statusline_beta_url_before: $before} else {} end)' >"$tmp"
       mv -f "$tmp" "$switch_file"
