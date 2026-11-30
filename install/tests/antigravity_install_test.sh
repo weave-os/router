@@ -158,4 +158,18 @@ grep -Fxq "unsetenv CLOUD_CODE_URL" "$work/launchctl.log" \
   || fail "macOS uninstall left the installer's CLOUD_CODE_URL without a LaunchAgent: $(cat "$work/launchctl.log")"
 uninstall_on_macos_with_session_url https://other.example/antigravity/k/rk_other
 grep -Fq "unsetenv" "$work/launchctl.log" && fail "macOS uninstall cleared a CLOUD_CODE_URL it did not set"
+uninstall_sandbox_on_macos_with_session_url() {
+  run env WEAVE_ROUTER_KEY="$1" bash "$installer" --antigravity --quiet --non-interactive \
+    --dir "$sandbox" --base-url http://127.0.0.1:9 --email dev@example.com >/dev/null 2>&1 || fail "sandbox reinstall failed"
+  printf '%s\n' http://127.0.0.1:9/antigravity/k/"$1" >"$work/session_cloud_code_url"
+  : >"$work/launchctl.log"
+  env -u WEAVE_ROUTER_KEY HOME="$home" PATH="$mac_bin:$test_path" NO_COLOR=1 \
+    bash "$uninstaller" --antigravity --dir "$sandbox" >/dev/null 2>&1 || fail "macOS sandbox uninstall failed"
+}
+uninstall_sandbox_on_macos_with_session_url rk_antigravity_sandbox_mac
+grep -Fxq "unsetenv CLOUD_CODE_URL" "$work/launchctl.log" \
+  || fail "macOS sandbox uninstall left the sandbox launcher's CLOUD_CODE_URL: $(cat "$work/launchctl.log")"
+install_with_key rk_antigravity_shared || fail "reinstall before shared-key sandbox uninstall failed"
+uninstall_sandbox_on_macos_with_session_url rk_antigravity_shared
+grep -Fq "unsetenv" "$work/launchctl.log" && fail "macOS sandbox uninstall cleared the user install's CLOUD_CODE_URL"
 echo "antigravity install tests passed"
