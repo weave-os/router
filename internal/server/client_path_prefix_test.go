@@ -81,3 +81,16 @@ func TestClientPathPrefixesMoveAntigravityPathKeyToHeader(t *testing.T) {
 		})
 	}
 }
+
+func TestClientPathPrefixesDropClientSuppliedCloudCodeCredentials(t *testing.T) {
+	var got http.Header
+	handler := server.WithClientPathPrefixes(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = r.Header.Clone() }))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)
+	req.Header.Set(requestcontext.CloudCodeAuthorizationHeader, "Bearer google-oauth-token")
+	req.Header.Set(requestcontext.CloudCodeProjectHeader, "project-1")
+
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+
+	assert.Empty(t, got.Get(requestcontext.CloudCodeAuthorizationHeader))
+	assert.Empty(t, got.Get(requestcontext.CloudCodeProjectHeader))
+}

@@ -19,6 +19,9 @@ func SubscriptionServableProviders(ctx context.Context, headers http.Header) map
 	if anthropic != "" || ManagedSubscriptionEnrolled(ctx, subscriptions.ProviderClaude) {
 		out[providers.ProviderAnthropic] = struct{}{}
 	}
+	if requestcontext.CloudCodeSubscriptionCreds(headers) != nil {
+		out[providers.ProviderGoogle] = struct{}{}
+	}
 	return out
 }
 

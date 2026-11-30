@@ -211,7 +211,7 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 		Prelude:         preludeBuf,
 		InitialDecision: decision,
 		Bindings:        bindings,
-		Attempt:         attempt,
+		Attempt:         withGoogleSubscriptionPaidFallback(attempt, preludeBuf.Committed),
 		FlushErr: func(w http.ResponseWriter, err error) {
 			if env.Stream() && preludeBuf.PreludeSent() {
 				s.ingress.Gemini.WriteStreamError(w)

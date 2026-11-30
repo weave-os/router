@@ -101,6 +101,8 @@ func addRoutingFundingSource(ctx context.Context, seats seatAdmission, provider,
 		return setFundingSource(notice, "Claude subscription overage")
 	case requestcontext.SourceCodexSubscription:
 		return setFundingSource(notice, "Codex subscription")
+	case requestcontext.SourceGoogleSubscription:
+		return setFundingSource(notice, "Google subscription")
 	case requestcontext.SourceBYOK, requestcontext.SourceClient:
 		return setFundingSource(notice, "your provider API key")
 	}

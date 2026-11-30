@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"weave-os/router/internal/api/cloudcode"
+	"weave-os/router/internal/requestcontext"
 )
 
 func serveStreamGenerate(t *testing.T, body string, generate gin.HandlerFunc) *httptest.ResponseRecorder {
@@ -26,13 +27,14 @@ func serveStreamGenerate(t *testing.T, body string, generate gin.HandlerFunc) *h
 }
 
 func TestStreamGenerateUnwrapsEnvelopeAndWrapsStreamedChunks(t *testing.T) {
-	var gotBody, gotModelAction, gotAuthorization string
+	var gotBody, gotModelAction, gotAuthorization, gotCloudCodeAuthorization, gotProject string
 	recorder := serveStreamGenerate(t,
 		`{"project":"p","requestId":"r","model":"gemini-3.8-flash-high","requestType":"agent","request":{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}}`,
 		func(c *gin.Context) {
 			raw, err := io.ReadAll(c.Request.Body)
 			require.NoError(t, err)
 			gotBody, gotModelAction, gotAuthorization = string(raw), c.Param("modelAction"), c.GetHeader("Authorization")
+			gotCloudCodeAuthorization, gotProject = c.GetHeader(requestcontext.CloudCodeAuthorizationHeader), c.GetHeader(requestcontext.CloudCodeProjectHeader)
 			c.Header("Content-Type", "text/event-stream")
 			c.Status(http.StatusOK)
 			_, _ = c.Writer.WriteString("data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"he\"}]}}]}\r\n\r\ndata: {\"candidates\"")
@@ -41,7 +43,9 @@ func TestStreamGenerateUnwrapsEnvelopeAndWrapsStreamedChunks(t *testing.T) {
 
 	assert.JSONEq(t, `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`, gotBody)
 	assert.Equal(t, "gemini-3.8-flash:streamGenerateContent", gotModelAction)
-	assert.Empty(t, gotAuthorization, "the Google sign-in token must not reach routed dispatch")
+	assert.Empty(t, gotAuthorization, "the Google sign-in token must not be read as a Gemini API key")
+	assert.Equal(t, "Bearer google-oauth-token", gotCloudCodeAuthorization)
+	assert.Equal(t, "p", gotProject)
 	assert.Equal(t, http.StatusOK, recorder.Code)
 	assert.Equal(t,
 		"data: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"he\"}]}}]}}\r\n\r\ndata: {\"response\":{\"candidates\":[{\"finishReason\":\"STOP\"}]}}\r\n\r\n",

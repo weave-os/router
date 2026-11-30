@@ -9,7 +9,7 @@ import (
 	providerhttp "weave-os/router/internal/providers/httputil"
 )
 
-const CloudCodeBaseURL = "https://cloudcode-pa.googleapis.com"
+const CloudCodeBaseURL = "https://daily-cloudcode-pa.googleapis.com"
 
 var cloudCodeForwardedHeaders = []string{"Authorization", "Content-Type", "Accept", "User-Agent"}
 

@@ -30,6 +30,8 @@ func StreamGenerateHandler(generateContent gin.HandlerFunc) gin.HandlerFunc {
 			return
 		}
 
+		c.Request.Header.Set(requestcontext.CloudCodeAuthorizationHeader, c.Request.Header.Get("Authorization"))
+		c.Request.Header.Set(requestcontext.CloudCodeProjectHeader, gjson.GetBytes(envelope, "project").String())
 		c.Request.Header.Del("Authorization")
 		c.Request.Body = io.NopCloser(bytes.NewReader([]byte(request.Raw)))
 		c.Request.ContentLength = int64(len(request.Raw))
