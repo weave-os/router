@@ -268,7 +268,7 @@ func TestTelemetryBatchKeepsHealthyRowsAroundManyBadRows(t *testing.T) {
 	require.Equal(t, []int{5, 2, 1, 1, 3, 1, 2, 1, 1}, p.calls)
 }
 
-func TestTelemetryBatchStopsBisectingAtBudget(t *testing.T) {
+func TestTelemetryBatchTestsEveryBadRow(t *testing.T) {
 	p := &batchProbe{exec: func(_ context.Context, query string) error {
 		if query == "invalid" {
 			return &pgconn.PgError{Code: "23514"}
@@ -286,7 +286,7 @@ func TestTelemetryBatchStopsBisectingAtBudget(t *testing.T) {
 	for _, result := range results {
 		require.Error(t, <-result)
 	}
-	require.Len(t, p.calls, isolationBudget(len(results)))
+	require.Len(t, p.calls, 2*len(results)-1)
 	require.Equal(t, 0, p.commits)
-	require.EqualValues(t, 50, b.failed.Load())
+	require.EqualValues(t, len(results), b.failed.Load())
 }

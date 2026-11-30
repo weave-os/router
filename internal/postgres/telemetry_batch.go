@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"math/bits"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -207,23 +206,14 @@ func (b *TelemetryBatcher) flush(rows []*telemetryWrite) {
 }
 
 func (b *TelemetryBatcher) persist(ctx context.Context, active []*telemetryWrite) {
-	budget := isolationBudget(len(active))
 	logged := false
-	b.persistSegment(ctx, active, &budget, &logged)
+	b.persistSegment(ctx, active, &logged)
 }
 
-func isolationBudget(rows int) int {
-	if rows < 2 {
-		return 1
-	}
-	return 4*bits.Len(uint(rows-1)) + 4
-}
-
-func (b *TelemetryBatcher) persistSegment(ctx context.Context, segment []*telemetryWrite, budget *int, logged *bool) {
+func (b *TelemetryBatcher) persistSegment(ctx context.Context, segment []*telemetryWrite, logged *bool) {
 	if len(segment) == 0 {
 		return
 	}
-	*budget--
 	executed, err := b.send(ctx, segment)
 	if err == nil {
 		for _, w := range segment {
@@ -232,7 +222,7 @@ func (b *TelemetryBatcher) persistSegment(ctx context.Context, segment []*teleme
 		return
 	}
 	b.logFailure(segment, executed, err, logged)
-	if executed < 0 || executed == len(segment) || len(segment) == 1 || *budget < 2 {
+	if executed < 0 || executed == len(segment) || len(segment) == 1 {
 		for _, w := range segment {
 			b.settle(w, err)
 		}
@@ -246,14 +236,8 @@ func (b *TelemetryBatcher) persistSegment(ctx context.Context, segment []*teleme
 		return
 	}
 	middle := len(segment) / 2
-	b.persistSegment(ctx, segment[:middle], budget, logged)
-	if *budget <= 0 {
-		for _, w := range segment[middle:] {
-			b.settle(w, err)
-		}
-		return
-	}
-	b.persistSegment(ctx, segment[middle:], budget, logged)
+	b.persistSegment(ctx, segment[:middle], logged)
+	b.persistSegment(ctx, segment[middle:], logged)
 }
 
 func (b *TelemetryBatcher) send(ctx context.Context, active []*telemetryWrite) (int, error) {
