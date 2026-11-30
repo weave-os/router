@@ -23,12 +23,14 @@ into `auth.Service` and `proxy.Service`. Operator-facing variables are listed in
   rows under the same burst before raising the limits.
 - **Telemetry writes.** One worker pipelines up to 50 request and attempt inserts
   per implicit transaction, flushing every 200 ms or when the batch fills. The
-  queue admits 128 additional rows, reserving the last 32 slots for requests.
-  A full or closed queue rejects new writes; canceling a waiter does not discard an accepted row.
+  queue admits 128 additional rows, reserving the last 32 slots for requests and
+  capping one installation at half the queue. A full or closed queue rejects new
+  writes; canceling a waiter does not discard an accepted row.
   Attempts return after admission; background request writers receive the commit
   result. Billing writes remain independent. A flush has a 1.5 s budget. Confirmed
   data/constraint failures split the batch to isolate a bad row; uncertain commits
-  are never replayed. Shutdown drains accepted rows for up to one second before
+  are never replayed. Failed attempt writes log the operation ID and attempt index.
+  Shutdown drains accepted rows for up to 1.5 seconds before
   canceling outstanding writes and closing the pool.
 - **Startup ping.** pgxpool connects lazily, so boot pings once; a failure keeps
   `/startupz` unsuccessful until the database recovers instead of making the first
@@ -70,8 +72,9 @@ into `auth.Service` and `proxy.Service`. Operator-facing variables are listed in
 - **HTTP server.** No server-wide `ReadTimeout`/`WriteTimeout` (they would cut
   streams); non-streaming routes carry per-route timeouts.
 - **Shutdown budget.** Cloud Run allows 10 s between SIGTERM and SIGKILL: server
-  shutdown 5 s, database telemetry drain 1 s, emitter flush 1.5 s and APM flush 1.5 s leave ~1 s of slack. A
-  `ListenAndServe` failure flushes APM itself because it bypasses that path.
+  shutdown 5 s, database telemetry drain 1.5 s, emitter flush 1.5 s and APM
+  flush 1.5 s leave ~0.5 s of slack. A `ListenAndServe` failure flushes APM
+  itself because it bypasses that path.
 - **Flag registry.** Boot publishes the compiled-in flag registry with the
   defaults this process resolved, best effort; nothing on the request path reads
   it.

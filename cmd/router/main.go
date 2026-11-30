@@ -179,6 +179,7 @@ func main() {
 
 	repo := postgres.NewRepository(pool, encryptor)
 	closeTelemetryWrites := startTelemetryWrites(repo, pool, logger)
+	defer closeTelemetryWrites()
 	discoveryHTTPClient, err := providerHTTP.NewModelDiscoveryClient(config.GetOr("ROUTER_MODEL_DISCOVERY_PRIVATE_ORIGINS", ""))
 	if err != nil {
 		logger.Error("Invalid model discovery private-origin configuration", "err", err)

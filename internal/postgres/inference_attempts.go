@@ -16,7 +16,7 @@ func (r *TelemetryRepo) InsertInferenceAttempt(ctx context.Context, p telemetry.
 	if err != nil {
 		return err
 	}
-	return r.attempts.InsertInferenceAttempt(ctx, inferenceAttemptParams(id, p.Event))
+	return r.attemptQueries(p.InstallationID, p.Event).InsertInferenceAttempt(ctx, inferenceAttemptParams(id, p.Event))
 }
 
 func inferenceAttemptParams(installationID uuid.UUID, event inference.AttemptEvent) sqlc.InsertInferenceAttemptParams {

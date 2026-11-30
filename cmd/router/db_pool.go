@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -24,11 +25,11 @@ func configurePool(cfg *pgxpool.Config) {
 
 func startTelemetryWrites(repo *postgres.Repository, pool *pgxpool.Pool, logger *slog.Logger) func() {
 	writer := repo.Telemetry.StartBatchedWrites(pool, logger)
-	return func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	return sync.OnceFunc(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 		defer cancel()
 		if err := writer.Close(ctx); err != nil {
 			logger.Warn("Telemetry batch drain incomplete", "err", err)
 		}
-	}
+	})
 }

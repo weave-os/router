@@ -217,7 +217,7 @@ func (r *TelemetryRepo) InsertRequestTelemetry(ctx context.Context, p turnrecord
 		LatestToolCallCounts:                     p.LatestToolCallCounts,
 	}
 	applyServingTelemetryParams(&params, p)
-	return r.requests.InsertRequestTelemetry(ctx, params)
+	return r.requestQueries(p.InstallationID).InsertRequestTelemetry(ctx, params)
 }
 
 func inferenceSummaryString(summary *inference.OperationSummary, field func(inference.OperationSummary) string) *string {

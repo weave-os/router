@@ -15,13 +15,21 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
+	"weave-os/router/internal/inference"
 	"weave-os/router/internal/postgres/dbbudget"
 	"weave-os/router/internal/sqlc"
+)
+
+const (
+	telemetryQueueSize     = 128
+	reservedRequestSlots   = 32
+	installationQueueShare = telemetryQueueSize / 2
 )
 
 type TelemetryRepo struct {
 	tx                 sqlc.DBTX
 	requests, attempts *sqlc.Queries
+	batch              *TelemetryBatcher
 }
 
 func NewTelemetryRepo(tx sqlc.DBTX) *TelemetryRepo {
@@ -34,9 +42,12 @@ type batchSender interface {
 }
 
 type telemetryWrite struct {
-	query  string
-	args   []any
-	result chan error
+	query          string
+	args           []any
+	result         chan error
+	installationID string
+	operationID    string
+	attemptIndex   int
 }
 type TelemetryBatcher struct {
 	sender   batchSender
@@ -44,6 +55,7 @@ type TelemetryBatcher struct {
 	queue    chan *telemetryWrite
 	mu       sync.RWMutex
 	closed   bool
+	counts   map[string]int
 	done     chan struct{}
 	ctx      context.Context
 	cancel   context.CancelFunc
@@ -53,17 +65,19 @@ type TelemetryBatcher struct {
 
 func (r *TelemetryRepo) StartBatchedWrites(pool batchSender, logger *slog.Logger) *TelemetryBatcher {
 	ctx, cancel := context.WithCancel(context.Background())
-	b := &TelemetryBatcher{sender: pool, logger: logger, queue: make(chan *telemetryWrite, 128), done: make(chan struct{}), ctx: ctx, cancel: cancel}
-	r.requests = sqlc.New(batchInsert{r.tx, b, true})
-	r.attempts = sqlc.New(batchInsert{r.tx, b, false})
+	b := &TelemetryBatcher{sender: pool, logger: logger, queue: make(chan *telemetryWrite, telemetryQueueSize), counts: make(map[string]int), done: make(chan struct{}), ctx: ctx, cancel: cancel}
+	r.batch = b
 	go b.run()
 	return b
 }
 
 type batchInsert struct {
 	sqlc.DBTX
-	b    *TelemetryBatcher
-	wait bool
+	b              *TelemetryBatcher
+	wait           bool
+	installationID string
+	operationID    string
+	attemptIndex   int
 }
 
 func (q batchInsert) Exec(ctx context.Context, query string, args ...any) (pgconn.CommandTag, error) {
@@ -71,7 +85,7 @@ func (q batchInsert) Exec(ctx context.Context, query string, args ...any) (pgcon
 	if err := ctx.Err(); err != nil {
 		return tag, err
 	}
-	w := &telemetryWrite{query: query, args: args}
+	w := &telemetryWrite{query: query, args: args, installationID: q.installationID, operationID: q.operationID, attemptIndex: q.attemptIndex}
 	if q.wait {
 		w.result = make(chan error, 1)
 	}
@@ -96,16 +110,36 @@ func (b *TelemetryBatcher) submit(w *telemetryWrite) error {
 		b.rejected.Add(1)
 		return errors.New("telemetry batcher closed")
 	}
-	if w.result == nil && len(b.queue) >= cap(b.queue)-32 {
+	if w.result == nil && len(b.queue) >= cap(b.queue)-reservedRequestSlots {
 		b.rejected.Add(1)
 		return errors.New("telemetry attempt queue full")
 	}
+	if w.installationID != "" && b.counts[w.installationID] >= installationQueueShare {
+		b.rejected.Add(1)
+		return errors.New("telemetry installation queue share exhausted")
+	}
 	select {
 	case b.queue <- w:
+		if w.installationID != "" {
+			b.counts[w.installationID]++
+		}
 		return nil
 	default:
 		b.rejected.Add(1)
 		return errors.New("telemetry queue full")
+	}
+}
+
+func (b *TelemetryBatcher) dequeued(w *telemetryWrite) {
+	if w.installationID == "" {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if n := b.counts[w.installationID]; n > 1 {
+		b.counts[w.installationID] = n - 1
+	} else {
+		delete(b.counts, w.installationID)
 	}
 }
 
@@ -130,6 +164,7 @@ func (b *TelemetryBatcher) run() {
 				flush()
 				return
 			}
+			b.dequeued(w)
 			rows = append(rows, w)
 			if len(rows) == cap(rows) {
 				flush()
@@ -147,40 +182,85 @@ func (b *TelemetryBatcher) flush(rows []*telemetryWrite) {
 }
 
 func (b *TelemetryBatcher) persist(ctx context.Context, active []*telemetryWrite) {
-	err := ctx.Err()
-	if err == nil {
-		batch := new(pgx.Batch)
-		for _, w := range active {
-			batch.Queue(w.query, w.args...)
+	for len(active) > 0 {
+		executed, err := b.send(ctx, active)
+		for _, w := range active[:executed] {
+			b.settle(w, nil)
 		}
-		batchCtx, span := otel.Tracer("weave-os/router/internal/postgres").Start(ctx, "postgres.telemetry.batch", trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(attribute.Int("db.operation.batch.size", batch.Len()), attribute.String("db.system.name", "postgresql")))
-		err = b.sender.SendBatch(batchCtx, batch).Close()
-		if err != nil {
-			span.SetStatus(codes.Error, "telemetry batch failed")
+		if err == nil {
+			for _, w := range active[executed:] {
+				b.settle(w, nil)
+			}
+			return
+		}
+		b.logFailure(active, executed, err)
+		b.settle(active[executed], err)
+		active = active[executed+1:]
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || (!strings.HasPrefix(pgErr.Code, "22") && !strings.HasPrefix(pgErr.Code, "23")) {
+			for _, w := range active {
+				b.settle(w, err)
+			}
+			return
+		}
+	}
+}
+
+func (b *TelemetryBatcher) send(ctx context.Context, active []*telemetryWrite) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	batch := new(pgx.Batch)
+	for _, w := range active {
+		batch.Queue(w.query, w.args...)
+	}
+	batchCtx, span := otel.Tracer(tracerName).Start(ctx, "postgres.telemetry.batch", trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(attribute.Int("db.operation.batch.size", batch.Len()), attribute.String("db.system.name", "postgresql")))
+	results := b.sender.SendBatch(batchCtx, batch)
+	executed := 0
+	var err error
+	for range active {
+		if _, err = results.Exec(); err != nil {
+			break
+		}
+		executed++
+	}
+	closeErr := results.Close()
+	if executed == len(active) {
+		if closeErr != nil {
+			b.logger.Warn("Telemetry batch resync failed", "rows", executed, "err", closeErr)
 		}
 		span.End()
+		return executed, nil
 	}
+	if err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = errors.New("telemetry batch ended early")
+	}
+	span.SetStatus(codes.Error, "telemetry batch failed")
+	span.End()
+	return executed, err
+}
+
+func (b *TelemetryBatcher) logFailure(active []*telemetryWrite, executed int, err error) {
+	code := ""
 	var pgErr *pgconn.PgError
-	if len(active) > 1 && errors.As(err, &pgErr) && (strings.HasPrefix(pgErr.Code, "22") || strings.HasPrefix(pgErr.Code, "23")) {
-		half := len(active) / 2
-		b.persist(ctx, active[:half])
-		b.persist(ctx, active[half:])
-		return
+	if errors.As(err, &pgErr) {
+		code = pgErr.Code
 	}
+	b.logger.Warn("Telemetry batch failed", "rows", len(active), "executed", executed, "queue_depth", len(b.queue), "sqlstate", code, "err", err)
+}
+
+func (b *TelemetryBatcher) settle(w *telemetryWrite, err error) {
 	if err != nil {
-		failed := b.failed.Add(uint64(len(active)))
-		code := ""
-		if pgErr != nil {
-			code = pgErr.Code
+		b.failed.Add(1)
+		if w.result == nil {
+			b.logger.Warn("Inference attempt persist failed", "operation_id", w.operationID, "attempt_index", w.attemptIndex, "err", err)
 		}
-		b.logger.Warn("Telemetry batch failed", "rows", len(active), "total_failed", failed, "queue_depth", len(b.queue), "sqlstate", code)
-	} else {
-		b.logger.Debug("Telemetry batch persisted", "rows", len(active), "queue_depth", len(b.queue), "total_rejected", b.rejected.Load())
 	}
-	for _, w := range active {
-		if w.result != nil {
-			w.result <- err
-		}
+	if w.result != nil {
+		w.result <- err
 	}
 }
 
@@ -199,4 +279,18 @@ func (b *TelemetryBatcher) Close(ctx context.Context) error {
 		b.logger.Info("Telemetry queue drained", "failed", b.failed.Load(), "rejected", b.rejected.Load())
 		return nil
 	}
+}
+
+func (r *TelemetryRepo) requestQueries(installationID string) *sqlc.Queries {
+	if r.batch == nil {
+		return r.requests
+	}
+	return sqlc.New(batchInsert{DBTX: r.tx, b: r.batch, wait: true, installationID: installationID})
+}
+
+func (r *TelemetryRepo) attemptQueries(installationID string, event inference.AttemptEvent) *sqlc.Queries {
+	if r.batch == nil {
+		return r.attempts
+	}
+	return sqlc.New(batchInsert{DBTX: r.tx, b: r.batch, installationID: installationID, operationID: event.OperationID, attemptIndex: event.AttemptIndex})
 }

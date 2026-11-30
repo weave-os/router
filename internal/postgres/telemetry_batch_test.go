@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 	"log/slog"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -15,24 +16,40 @@ import (
 )
 
 type telemetryBatchResult struct {
-	pgx.BatchResults
-	err error
+	batch *pgx.Batch
+	index int
+	ctx   context.Context
+	exec  func(context.Context, string) error
 }
 
-func (r telemetryBatchResult) Close() error { return r.err }
+func (r *telemetryBatchResult) Exec() (pgconn.CommandTag, error) {
+	if r.index >= len(r.batch.QueuedQueries) {
+		return pgconn.CommandTag{}, errors.New("no more results in batch")
+	}
+	query := r.batch.QueuedQueries[r.index]
+	r.index++
+	if r.exec != nil {
+		return pgconn.CommandTag{}, r.exec(r.ctx, query.SQL)
+	}
+	return pgconn.CommandTag{}, nil
+}
+
+func (r *telemetryBatchResult) Query() (pgx.Rows, error) {
+	return nil, errors.New("query is not supported by the telemetry batch probe")
+}
+
+func (r *telemetryBatchResult) QueryRow() pgx.Row { return nil }
+
+func (r *telemetryBatchResult) Close() error { return nil }
 
 type batchProbe struct {
 	calls []int
-	send  func(context.Context, *pgx.Batch) error
+	exec  func(context.Context, string) error
 }
 
 func (p *batchProbe) SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults {
 	p.calls = append(p.calls, b.Len())
-	var err error
-	if p.send != nil {
-		err = p.send(ctx, b)
-	}
-	return telemetryBatchResult{err: err}
+	return &telemetryBatchResult{batch: b, ctx: ctx, exec: p.exec}
 }
 
 func TestTelemetryBatchThresholdTimerAndDrain(t *testing.T) {
@@ -69,7 +86,7 @@ func TestTelemetryBatchThresholdTimerAndDrain(t *testing.T) {
 
 func TestTelemetryBatchFullAndDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		p := &batchProbe{send: func(ctx context.Context, _ *pgx.Batch) error { <-ctx.Done(); return ctx.Err() }}
+		p := &batchProbe{exec: func(ctx context.Context, _ string) error { <-ctx.Done(); return ctx.Err() }}
 		repo := NewTelemetryRepo(nil)
 		b := repo.StartBatchedWrites(p, slog.Default())
 		q := batchInsert{b: b}
@@ -101,13 +118,11 @@ func TestTelemetryBatchFailurePolicy(t *testing.T) {
 		name  string
 		err   error
 		calls []int
-	}{{"constraint", &pgconn.PgError{Code: "23514"}, []int{2, 1, 1}}, {"ambiguous", errors.New("lost connection"), []int{2}}} {
+	}{{"constraint", &pgconn.PgError{Code: "23514"}, []int{2, 1}}, {"ambiguous", errors.New("lost connection"), []int{2}}} {
 		t.Run(tc.name, func(t *testing.T) {
-			p := &batchProbe{send: func(_ context.Context, b *pgx.Batch) error {
-				for _, q := range b.QueuedQueries {
-					if q.SQL == "invalid" {
-						return tc.err
-					}
+			p := &batchProbe{exec: func(_ context.Context, query string) error {
+				if query == "invalid" {
+					return tc.err
 				}
 				return nil
 			}}
@@ -127,7 +142,7 @@ func TestRequestTelemetryWaitResult(t *testing.T) {
 	for _, cancelled := range []bool{true, false} {
 		synctest.Test(t, func(t *testing.T) {
 			failure := errors.New("batch unavailable")
-			p := &batchProbe{send: func(context.Context, *pgx.Batch) error { return failure }}
+			p := &batchProbe{exec: func(context.Context, string) error { return failure }}
 			repo := NewTelemetryRepo(nil)
 			b := repo.StartBatchedWrites(p, slog.Default())
 			ctx, cancel := context.WithCancel(t.Context())
@@ -148,4 +163,37 @@ func TestRequestTelemetryWaitResult(t *testing.T) {
 			require.Equal(t, []int{1}, p.calls)
 		})
 	}
+}
+
+func TestTelemetryBatchInstallationShare(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		started := make(chan struct{})
+		var once sync.Once
+		p := &batchProbe{exec: func(ctx context.Context, _ string) error {
+			once.Do(func() { close(started) })
+			<-ctx.Done()
+			return ctx.Err()
+		}}
+		repo := NewTelemetryRepo(nil)
+		b := repo.StartBatchedWrites(p, slog.Default())
+		first := batchInsert{b: b, installationID: "installation-a"}
+		for range 50 {
+			_, err := first.Exec(t.Context(), "attempt")
+			require.NoError(t, err)
+		}
+		<-started
+		for range installationQueueShare {
+			_, err := first.Exec(t.Context(), "attempt")
+			require.NoError(t, err)
+		}
+		_, err := first.Exec(t.Context(), "attempt")
+		require.Error(t, err)
+		second := batchInsert{b: b, installationID: "installation-b"}
+		_, err = second.Exec(t.Context(), "attempt")
+		require.NoError(t, err)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
+		defer cancel()
+		require.ErrorIs(t, b.Close(ctx), context.DeadlineExceeded)
+		require.NoError(t, b.Close(t.Context()))
+	})
 }
