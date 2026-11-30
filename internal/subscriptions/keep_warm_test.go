@@ -224,6 +224,27 @@ func TestRuntimeKeepWarmRevokedExhaustedSeatKeepsQuotaReset(t *testing.T) {
 	require.Empty(t, store.cooldowns)
 }
 
+func TestRuntimeKeepWarmRejectionWaitsForLiveAccessTokenToExpire(t *testing.T) {
+	clock := &steppedClock{now: time.Now()}
+	store := newKeepWarmStore(clock.Now, keepWarmSeat("live", auth.SubscriptionProviderClaude, true, auth.SubscriptionAccountStateActive))
+	store.accessTokens["live"] = []byte("access-live")
+	store.accessExpiry["live"] = clock.Now().Add(2 * time.Hour)
+	runtime := subscriptions.NewRuntime(store, runtimeRefreshFunc(func(_ context.Context, provider subscriptions.Provider, _ string) (subscriptions.RefreshedToken, error) {
+		return subscriptions.RefreshedToken{}, &subscriptions.OAuthRefreshError{Provider: provider, Status: http.StatusBadRequest, Code: "invalid_grant"}
+	}), clock.Now)
+
+	result, err := runtime.KeepWarm(context.Background(), keepWarmWeek)
+	require.NoError(t, err)
+	require.Equal(t, subscriptions.KeepWarmResult{Due: 1, Failed: 1}, result)
+	require.Zero(t, store.rejections["live"].Count, "a seat still serving on a live access token keeps a clean credential record")
+
+	clock.Advance(3 * time.Hour)
+	result, err = runtime.KeepWarm(context.Background(), keepWarmWeek)
+	require.NoError(t, err)
+	require.Equal(t, subscriptions.KeepWarmResult{Due: 1, Failed: 1}, result)
+	require.Equal(t, 1, store.rejections["live"].Count, "once the access token expires the rejection strikes")
+}
+
 func TestRuntimeKeepWarmTransientFailureNeverStrikesSeat(t *testing.T) {
 	clock := &steppedClock{now: time.Now()}
 	store := newKeepWarmStore(clock.Now, keepWarmSeat("claude-idle", auth.SubscriptionProviderClaude, true, auth.SubscriptionAccountStateActive))

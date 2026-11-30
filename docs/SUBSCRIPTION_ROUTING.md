@@ -403,7 +403,8 @@ check and version-fenced token save still apply, so a sweep and a request-path
 refresh never both exchange the same generation. The exchange runs on a context
 detached from the sweep, bounded by the lease TTL, so a rotated token is always
 saved. A transient sweep failure (timeout, 5xx) never strikes the seat. A
-provider rejection (400, 401 or 403) records a credential strike under the same
+provider rejection (400, 401 or 403) on a seat whose access token has expired
+records a credential strike under the same
 rule serving uses, without the per-strike cooldown: two consecutive
 `invalid_grant` rejections, or three rejections spanning at least six hours,
 mark the seat reconnect-required, which drops it from routing and from later

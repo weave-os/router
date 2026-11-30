@@ -103,6 +103,9 @@ func (r *Runtime) strikeRejectedMaintenanceRefresh(ctx context.Context, op refre
 		return refreshErr
 	}
 	now := r.clock()
+	if credentials.AccessTokenExpiresAt != nil && credentials.AccessTokenExpiresAt.After(now) {
+		return refreshErr
+	}
 	reason := refreshRejectionReason(refreshErr)
 	rejection, err := store.RecordSubscriptionCredentialRejection(ctx, op.owner, op.account.ID, auth.SubscriptionCredentialRejectionInput{
 		Reason: reason, RejectedAt: now, Window: credentialRejectionWindow, LeaseID: holder.leaseID, ExpectedVersion: credentials.TokenRefreshVersion,
