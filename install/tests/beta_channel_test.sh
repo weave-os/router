@@ -68,6 +68,19 @@ CLAUDE_ARGS_OUT="$work/claude-args" PATH="$work/bin:$PATH" "$launcher" --resume 
 [ "$(cat "$work/claude-args")" = "$(printf '%s\n' --settings "$beta_file" --resume abc)" ] || fail "claude-beta argv: $(cat "$work/claude-args")"
 printf '%s\n' '#!/usr/bin/env bash' 'exit 0' >"$work/bin/claude"
 
+# The PATH hint checks the caller's PATH, not the one the installer extends
+# with ~/.weave/bin for its own use, so a new launcher dir is always named.
+hint_home="$work/path-hint"
+mkdir -p "$hint_home"
+HOME="$hint_home" XDG_CACHE_HOME="$hint_home/.cache" PATH="$work/bin:$PATH" ANTHROPIC_MODEL="" NO_COLOR=1 WEAVE_ROUTER_KEY=rk_beta_test \
+  bash "$installer" --claude --non-interactive --scope user --base-url "$hosted" </dev/null >"$work/output" 2>&1 \
+  || { cat "$work/output" >&2; fail "non-quiet install"; }
+grep -Fq "Add $hint_home/.weave/bin to your PATH" "$work/output" || fail "install did not print the PATH hint for claude-beta: $(cat "$work/output")"
+HOME="$hint_home" XDG_CACHE_HOME="$hint_home/.cache" PATH="$work/bin:$hint_home/.weave/bin:$PATH" ANTHROPIC_MODEL="" NO_COLOR=1 WEAVE_ROUTER_KEY=rk_beta_test \
+  bash "$installer" --claude --non-interactive --scope user --base-url "$hosted" </dev/null >"$work/output" 2>&1 \
+  || { cat "$work/output" >&2; fail "non-quiet reinstall"; }
+if grep -Fq "to your PATH to run claude-beta" "$work/output"; then fail "PATH hint printed although the launcher dir is on PATH"; fi
+
 # A user-owned file at the launcher path is left alone on reinstall.
 user_home="$work/user-launcher"
 mkdir -p "$user_home/.weave/bin"
@@ -124,6 +137,21 @@ router "$claude_home" beta off || true
 router "$claude_home" on --claude || fail "on failed"
 router "$claude_home" beta off || fail "beta off failed"
 [ "$(jq -r '.env.ANTHROPIC_BASE_URL' "$settings")" = "$hosted" ] || fail "beta off after on did not restore stable"
+# beta off writes back only a stable URL the installer would have recorded. A
+# tampered sidecar must not send the router key to another host.
+for tampered in "https://router.example.net" "https://user:secret@router.weaveos.com" \
+    "http://router.weaveos.com" "$beta_default" "https://router.weaveos.com/v1?x=1" \
+    "$(printf 'https://router.weaveos.com\nhttps://router.example.net')"; do
+  router "$claude_home" beta on || fail "beta on failed"
+  jq -n --arg url "$tampered" --arg beta "$beta_default" '{stable_base_url: $url, beta_base_url: $beta}' \
+    >"$claude_home/.claude/.weave-beta-switch.json"
+  router "$claude_home" beta off || true
+  [ "$(jq -r '.env.ANTHROPIC_BASE_URL' "$settings")" = "$beta_default" ] || fail "beta off wrote a tampered stable URL: $tampered"
+  grep -q 'not one the installer writes' "$work/output" || fail "beta off did not explain the refused stable URL: $(cat "$work/output")"
+  printf '{"stable_base_url":"%s"}\n' "$hosted" >"$claude_home/.claude/.weave-beta-switch.json"
+  router "$claude_home" beta off || fail "beta off failed"
+  [ "$(jq -r '.env.ANTHROPIC_BASE_URL' "$settings")" = "$hosted" ] || fail "beta off did not restore stable after a refused sidecar"
+done
 
 # --- Self-hosted: no beta unless WEAVE_ROUTER_BETA_URL names one. ---
 selfhosted_home="$work/selfhosted"
@@ -143,6 +171,42 @@ router "$selfhosted_home" beta on || fail "self-hosted beta on failed"
 [ "$(jq -r '.env.ANTHROPIC_BASE_URL' "$selfhosted_settings")" = http://127.0.0.2:9 ] || fail "self-hosted beta on did not use the saved beta host"
 router "$selfhosted_home" beta off || fail "self-hosted beta off failed"
 [ "$(jq -r '.env.ANTHROPIC_BASE_URL' "$selfhosted_settings")" = http://127.0.0.1:9 ] || fail "self-hosted beta off did not restore stable: $(cat "$work/output")"
+# For a self-hosted beta host, beta on also names it for the status line's
+# BETA badge, and beta off puts back the value it replaced.
+router "$selfhosted_home" beta on || fail "self-hosted beta on failed"
+[ "$(jq -r '.env.WEAVE_ROUTER_BETA_URL' "$selfhosted_settings")" = http://127.0.0.2:9 ] || fail "self-hosted beta on did not set the status line beta host"
+out="$(printf '%s' '{"session_id":"s1","model":{"id":"claude-opus-5"}}' \
+  | env HOME="$selfhosted_home" XDG_CACHE_HOME="$selfhosted_home/.cache" WEAVE_DISPLAY_SETTINGS_COLD_WAIT_TENTHS=0 PATH="$work/bin:$PATH" \
+    ANTHROPIC_BASE_URL="$(jq -r '.env.ANTHROPIC_BASE_URL' "$selfhosted_settings")" WEAVE_ROUTER_BETA_URL="$(jq -r '.env.WEAVE_ROUTER_BETA_URL' "$selfhosted_settings")" \
+    bash "$statusline" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g')"
+case "$out" in *BETA*) ;; *) fail "self-hosted beta on leaves the status line without BETA: $out" ;; esac
+router "$selfhosted_home" beta off || fail "self-hosted beta off failed"
+[ "$(jq -r '.env | has("WEAVE_ROUTER_BETA_URL")' "$selfhosted_settings")" = false ] || fail "beta off left the status line beta host"
+jq '.env.WEAVE_ROUTER_BETA_URL = "http://127.0.0.4:9"' "$selfhosted_settings" >"$work/settings.tmp" && mv "$work/settings.tmp" "$selfhosted_settings"
+router "$selfhosted_home" beta on || fail "self-hosted beta on failed"
+router "$selfhosted_home" beta off || fail "self-hosted beta off failed"
+[ "$(jq -r '.env.WEAVE_ROUTER_BETA_URL' "$selfhosted_settings")" = http://127.0.0.4:9 ] || fail "beta off did not restore the earlier WEAVE_ROUTER_BETA_URL"
+jq '.env |= del(.WEAVE_ROUTER_BETA_URL)' "$selfhosted_settings" >"$work/settings.tmp" && mv "$work/settings.tmp" "$selfhosted_settings"
+# A tampered sidecar cannot move a self-hosted key to a plain-http remote host.
+router "$selfhosted_home" beta on || fail "self-hosted beta on failed"
+jq '.stable_base_url = "http://router.example.net:9"' "$selfhosted_home/.claude/.weave-beta-switch.json" >"$work/switch.tmp" \
+  && mv "$work/switch.tmp" "$selfhosted_home/.claude/.weave-beta-switch.json"
+router "$selfhosted_home" beta off || true
+[ "$(jq -r '.env.ANTHROPIC_BASE_URL' "$selfhosted_settings")" = http://127.0.0.2:9 ] || fail "self-hosted beta off wrote a tampered stable URL"
+jq '.stable_base_url = "http://127.0.0.1:9"' "$selfhosted_home/.claude/.weave-beta-switch.json" >"$work/switch.tmp" \
+  && mv "$work/switch.tmp" "$selfhosted_home/.claude/.weave-beta-switch.json"
+router "$selfhosted_home" beta off || fail "self-hosted beta off failed"
+[ "$(jq -r '.env.ANTHROPIC_BASE_URL' "$selfhosted_settings")" = http://127.0.0.1:9 ] || fail "self-hosted beta off did not restore stable"
+# update with a replacement key keeps the saved self-hosted beta endpoint and
+# rewrites weave-beta.json with the new key.
+HOME="$selfhosted_home" XDG_CACHE_HOME="$selfhosted_home/.cache" PATH="$work/bin:$PATH" NO_COLOR=1 WEAVE_ROUTER_KEY=rk_beta_replacement \
+  bash "$installer" update --claude --quiet --scope user </dev/null >"$work/output" 2>&1 || true
+grep -q 'rk_beta_replacement' "$selfhosted_settings" || fail "update did not write the replacement key: $(cat "$work/output")"
+[ -f "$selfhosted_home/.claude/weave-beta.json" ] || fail "update with a replacement key deleted the self-hosted beta settings"
+[ "$(jq -r '.env.ANTHROPIC_BASE_URL' "$selfhosted_home/.claude/weave-beta.json")" = http://127.0.0.2:9 ] || fail "update with a replacement key lost the self-hosted beta endpoint"
+[ "$(jq -r '.env.ANTHROPIC_CUSTOM_HEADERS' "$selfhosted_home/.claude/weave-beta.json")" = "$(jq -r '.env.ANTHROPIC_CUSTOM_HEADERS' "$selfhosted_settings")" ] \
+  || fail "update with a replacement key left the old key in weave-beta.json"
+[ -x "$selfhosted_home/.weave/bin/claude-beta" ] || fail "update with a replacement key deleted claude-beta"
 # Without the saved stable URL, beta off never falls back to the hosted router.
 router "$selfhosted_home" beta on || fail "self-hosted beta on failed"
 rm -f "$selfhosted_home/.claude/.weave-beta-switch.json"
@@ -157,6 +221,31 @@ rm -f "$selfhosted_home/.claude/weave-beta.json"
 router "$selfhosted_home" beta on || true
 [ "$(jq -r '.env.ANTHROPIC_BASE_URL' "$selfhosted_settings")" = http://127.0.0.1:9 ] || fail "beta on took the beta host from a stale sidecar"
 rm -f "$selfhosted_home/.claude/.weave-beta-switch.json"
+# A beta host named only for `beta on` is recorded, so a later beta off (or
+# status) without the variable still finds it and restores stable.
+envonly_home="$work/envonly"
+mkdir -p "$envonly_home"
+install_for "$envonly_home" claude --base-url http://127.0.0.1:9
+envonly_settings="$envonly_home/.claude/settings.json"
+WEAVE_ROUTER_BETA_URL=http://127.0.0.5:9 router "$envonly_home" beta on || fail "env-only beta on failed"
+[ "$(jq -r '.env.ANTHROPIC_BASE_URL' "$envonly_settings")" = http://127.0.0.5:9 ] || fail "env-only beta on did not use WEAVE_ROUTER_BETA_URL"
+router "$envonly_home" beta status || fail "beta status failed"
+grep -q 'Claude Code: beta' "$work/output" || fail "beta status without the variable did not report beta: $(cat "$work/output")"
+router "$envonly_home" update --claude --quiet --scope user || true
+[ -e "$envonly_home/.claude/.weave-beta-switch.json" ] || fail "update dropped the sidecar of an env-only beta on"
+router "$envonly_home" beta off || fail "env-only beta off failed"
+[ "$(jq -r '.env.ANTHROPIC_BASE_URL' "$envonly_settings")" = http://127.0.0.1:9 ] || fail "beta off without the variable left beta active: $(cat "$work/output")"
+[ "$(jq -r '.env | has("WEAVE_ROUTER_BETA_URL")' "$envonly_settings")" = false ] || fail "env-only beta off left the status line beta host"
+# beta on refuses a stable endpoint beta off could not put back.
+jq '.env.ANTHROPIC_BASE_URL = "http://router.example.net:9"' "$envonly_settings" >"$work/settings.tmp" && mv "$work/settings.tmp" "$envonly_settings"
+WEAVE_ROUTER_BETA_URL=http://127.0.0.5:9 router "$envonly_home" beta on || true
+[ "$(jq -r '.env.ANTHROPIC_BASE_URL' "$envonly_settings")" = http://router.example.net:9 ] || fail "beta on switched away from a stable URL beta off cannot restore"
+# Uninstall while on a self-hosted beta host removes the status line override.
+jq '.env.ANTHROPIC_BASE_URL = "http://127.0.0.1:9"' "$envonly_settings" >"$work/settings.tmp" && mv "$work/settings.tmp" "$envonly_settings"
+WEAVE_ROUTER_BETA_URL=http://127.0.0.5:9 router "$envonly_home" beta on || fail "env-only beta on failed"
+uninstall_for "$envonly_home" claude
+[ "$(jq -r '(.env // {}) | has("WEAVE_ROUTER_BETA_URL")' "$envonly_settings")" = false ] || fail "uninstall left the beta on status line override"
+
 # Retargeting to a router with no beta channel removes the old beta files.
 install_for "$selfhosted_home" claude --base-url http://127.0.0.1:9
 [ ! -e "$selfhosted_home/.claude/weave-beta.json" ] || fail "retarget kept weave-beta.json for the old beta host"

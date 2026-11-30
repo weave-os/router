@@ -775,6 +775,14 @@ codex --profile weave-beta          # one beta Codex run
   `on`/`off` do, and keeps the stable URL in `~/.claude/.weave-beta-switch.json`
   so `beta off` restores it. Restart Claude Code after switching. `update`
   keeps you on beta; a fresh install points back at the endpoint it was given.
+  The sidecar also records the beta host, so a `WEAVE_ROUTER_BETA_URL` given
+  only to `beta on` still works for `beta off`. `beta off` restores only a
+  stable URL the installer would write: a hosted router origin, or an https
+  (or loopback) self-hosted URL with no credentials, query or fragment.
+  Anything else is refused, and `beta on` refuses to switch away from such a
+  URL. For a self-hosted beta host, `beta on` also sets
+  `WEAVE_ROUTER_BETA_URL` in `settings.json` so the status line shows `BETA`;
+  `beta off` and uninstall put back the earlier value.
 - Codex gets a `[model_providers.weave-beta]` provider and a
   `[profiles.weave-beta]` profile inside the managed block of `config.toml`.
 - The status line shows `BETA` when a session's base URL is the beta host.

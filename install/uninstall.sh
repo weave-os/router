@@ -1492,13 +1492,28 @@ report_claude_uninstall_event || true
 
 
 if [ -f "$settings_file" ]; then
+  # `beta on` for a self-hosted beta host also names it in WEAVE_ROUTER_BETA_URL
+  # so the status line shows BETA; the switch sidecar records the value it
+  # replaced. Put that back while the setting still holds the beta host.
+  beta_switch_file="$(dirname "$settings_file")/.weave-beta-switch.json"
+  beta_override_set="" beta_override_host="" beta_override_before=""
+  if [ -f "$beta_switch_file" ] && [ ! -L "$beta_switch_file" ]; then
+    beta_override_set="$(uninstall_json_get "$beta_switch_file" '.statusline_beta_url_set')"
+    beta_override_host="$(uninstall_json_get "$beta_switch_file" '.beta_base_url')"
+    beta_override_before="$(uninstall_json_get "$beta_switch_file" '.statusline_beta_url_before')"
+  fi
   # Only remove keys we actually installed: scrub our env vars, and only
   # delete `statusLine` / `apiKeyHelper` when they point at scripts this
   # installer used in older versions. Otherwise an unrelated user-configured
   # statusLine or apiKeyHelper would be silently clobbered.
-  cleaned="$(jq --arg statusline_setting_owned "$statusline_setting_owned" "$CLAUDE_WEAVE_AUTO_STRIP_JQ"' | 
+  cleaned="$(jq --arg statusline_setting_owned "$statusline_setting_owned" \
+    --arg beta_override_set "$beta_override_set" --arg beta_override_host "$beta_override_host" \
+    --arg beta_override_before "$beta_override_before" "$CLAUDE_WEAVE_AUTO_STRIP_JQ"' | 
     if .env then
       .env |= (del(.ANTHROPIC_BASE_URL, .ANTHROPIC_AUTH_TOKEN, .ANTHROPIC_CUSTOM_HEADERS, .ENABLE_TOOL_SEARCH, .CLAUDE_CODE_AUTO_MODE_SERVER))
+      | (if $beta_override_set == "true" and $beta_override_host != "" and .env.WEAVE_ROUTER_BETA_URL == $beta_override_host then
+           (if $beta_override_before == "" then .env |= del(.WEAVE_ROUTER_BETA_URL) else .env.WEAVE_ROUTER_BETA_URL = $beta_override_before end)
+         else . end)
       | (if (.env | length) == 0 then del(.env) else . end)
     else . end
     | (if $statusline_setting_owned == "true" then del(.statusLine) else . end)

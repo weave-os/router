@@ -106,6 +106,9 @@
 # it rather than editing.
 
 set -euo pipefail
+# The caller's own PATH, before this process adds ~/.weave/bin to it. A hint
+# about running something from ~/.weave/bin has to check this one.
+caller_path="$PATH"
 export PATH="$PATH:$HOME/.weave/bin"
 
 # ---------- defaults ----------
@@ -2701,6 +2704,47 @@ saved_beta_override() {
 # file before it reaches the terminal.
 printable_url() { printf '%s' "$1" | tr -d '[:cntrl:]'; }
 
+# router_url_safe is true for an https URL, or an http URL on loopback, made of
+# a host, an optional port and an optional path. Credentials, a query, a
+# fragment, whitespace and control characters all fail it.
+WEAVE_SAFE_HTTPS_URL='^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?(/[A-Za-z0-9._~%/-]*)?$'
+WEAVE_SAFE_LOOPBACK_URL='^http://(127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|localhost|\[::1\])(:[0-9]{1,5})?(/[A-Za-z0-9._~%/-]*)?$'
+router_url_safe() {
+  [[ "$1" =~ $WEAVE_SAFE_HTTPS_URL ]] || [[ "$1" =~ $WEAVE_SAFE_LOOPBACK_URL ]]
+}
+
+# beta_stable_url_trusted is true when `beta off` may write the stable URL a
+# switch sidecar recorded ($1) for the beta host settings.json is on ($2). The
+# sidecar sits beside settings.json, so a tampered one must not move the router
+# key to another host. A hosted beta host pairs only with the hosted stable
+# origins. A self-hosted stable URL is taken only from the sidecar under $HOME,
+# never from a --dir tree, and never names the hosted router.
+beta_stable_url_trusted() {
+  local stable="$1" beta="$2"
+  router_url_safe "$stable" || return 1
+  [ "$stable" != "$beta" ] || return 1
+  case "$stable" in
+    "$HOSTED_BASE_URL"|"$LEGACY_HOSTED_BASE_URL") return 0 ;;
+    "$BETA_HOSTED_BASE_URL") return 1 ;;
+  esac
+  [ "$beta" != "$BETA_HOSTED_BASE_URL" ] && [ -z "$install_dir" ]
+}
+
+# restore_beta_statusline_override undoes the WEAVE_ROUTER_BETA_URL that
+# `beta on` set in settings.json for a self-hosted beta host, putting back the
+# value recorded in the switch sidecar ($1). A value changed since is left alone.
+restore_beta_statusline_override() {
+  local switch_file="$1" beta before merged
+  [ "$(json_get "$switch_file" '.statusline_beta_url_set')" = "true" ] || return 0
+  beta="$(json_get "$switch_file" '.beta_base_url')"
+  [ -n "$beta" ] && [ "$(json_get "$settings_file" '.env.WEAVE_ROUTER_BETA_URL')" = "$beta" ] || return 0
+  before="$(json_get "$switch_file" '.statusline_beta_url_before')"
+  router_url_safe "$before" || before=""
+  merged="$(jq --arg before "$before" '
+    if $before == "" then .env |= del(.WEAVE_ROUTER_BETA_URL) else .env.WEAVE_ROUTER_BETA_URL = $before end' "$settings_file")"
+  printf '%s\n' "$merged" >"$settings_file"
+}
+
 # write_claude_beta_settings writes weave-beta.json: the router-owned env from
 # the stable settings with the base URL moved to the beta host. Claude Code
 # layers a --settings file over the user's own settings, so everything else
@@ -2709,11 +2753,11 @@ printable_url() { printf '%s' "$1" | tr -d '[:cntrl:]'; }
 # parked the stable config. Only user-scope installs (including a throwaway
 # --dir) get it: a project install shares settings.json with the team.
 write_claude_beta_settings() {
-  local custom_headers="$1" beta_url beta_file launcher override="" tmp
+  local custom_headers="$1" saved_endpoint="${2:-}" beta_url beta_file launcher override="" tmp
   [ "$scope" = "user" ] || return 0
-  if [ "$mode" = "update" ]; then
-    local WEAVE_ROUTER_BETA_URL="${WEAVE_ROUTER_BETA_URL:-$(saved_beta_override)}"
-  fi
+  # $2 is the endpoint saved_beta_override read before settings.json was
+  # rewritten: a replacement key changes the headers it compares against.
+  local WEAVE_ROUTER_BETA_URL="${WEAVE_ROUTER_BETA_URL:-$saved_endpoint}"
   beta_url="$(beta_base_url)"
   beta_file="$settings_dir/$WEAVE_BETA_SETTINGS_NAME"
   launcher="$settings_base/.weave/bin/$WEAVE_BETA_LAUNCHER_NAME"
@@ -2773,7 +2817,7 @@ install_claude_beta_launcher() {
   chmod 755 "$tmp"
   mv -f "$tmp" "$launcher"
   ok "Beta launcher installed at $launcher"
-  case ":$PATH:" in
+  case ":$caller_path:" in
     *":$launcher_dir:"*) ;;
     *) [ "$quiet" = "true" ] || info "Add $launcher_dir to your PATH to run claude-beta, or run: claude --settings $beta_file" ;;
   esac
@@ -2785,16 +2829,29 @@ install_claude_beta_launcher() {
 # that URL is back in settings.json.
 toggle_claude_beta() {
   local switch_file="$settings_dir/$WEAVE_BETA_SWITCH_NAME" parked="$settings_dir/.weave-parked.json"
-  local current beta_url stable="" merged tmp
+  local current beta_url stable="" switched_beta="" merged tmp override_before override_set="false"
   local WEAVE_ROUTER_BETA_URL="${WEAVE_ROUTER_BETA_URL:-$(saved_beta_override)}"
   current="$(strip_trailing_slashes "$(json_get "$settings_file" '.env.ANTHROPIC_BASE_URL')")"
   [ -n "$install_dir" ] && refuse_if_symlink "$switch_file"
-  [ ! -f "$switch_file" ] || stable="$(json_get "$switch_file" '.stable_base_url')"
+  if [ -f "$switch_file" ] && [ ! -L "$switch_file" ]; then
+    stable="$(json_get "$switch_file" '.stable_base_url')"
+    # Like saved_beta_override, a beta host read back from a file is trusted
+    # only under $HOME, never from a --dir tree.
+    if [ -z "$install_dir" ]; then
+      switched_beta="$(strip_trailing_slashes "$(json_get "$switch_file" '.beta_base_url')")"
+      router_url_safe "$switched_beta" || switched_beta=""
+    fi
+  fi
   # The beta host follows the endpoint settings.json holds now, never the saved
   # stable URL: a sidecar left from before a retarget must not move this
-  # installation's key to another router's beta host.
+  # installation's key to another router's beta host. The host `beta on`
+  # recorded counts only while settings.json is still on it, so `beta off`
+  # still recognizes a host named only for that one `beta on`.
   base_url="$current"
   beta_url="$(beta_base_url)"
+  if [ "$beta_action" != "on" ] && [ -n "$switched_beta" ] && [ "$current" = "$switched_beta" ]; then
+    beta_url="$switched_beta"
+  fi
   case "$beta_action" in
     status)
       if [ -n "$beta_url" ] && [ "$current" = "$beta_url" ]; then
@@ -2818,10 +2875,24 @@ toggle_claude_beta() {
         ok "Claude Code is already on beta — nothing to do."
         return 0
       fi
+      # `beta off` restores only a stable URL it can trust, so never switch away
+      # from one it would refuse to put back.
+      if ! beta_stable_url_trusted "$current" "$beta_url"; then
+        warn "Can't switch $(printable_url "$current") to beta: 'beta off' restores only an https (or loopback) stable endpoint. Use claude-beta for beta sessions instead."
+        return 0
+      fi
+      # The status line shows BETA when the base URL matches WEAVE_ROUTER_BETA_URL
+      # (default: the hosted beta host), so a self-hosted beta host is named in
+      # settings.json too, and the value it replaces is kept for `beta off`.
+      override_before="$(json_get "$settings_file" '.env.WEAVE_ROUTER_BETA_URL')"
+      [ "$beta_url" = "$BETA_HOSTED_BASE_URL" ] || override_set="true"
       tmp="$(mktemp "$settings_dir/.weave-beta-switch.XXXXXX")"
-      jq -n --arg url "$current" '{stable_base_url: $url}' >"$tmp"
+      jq -n --arg url "$current" --arg beta "$beta_url" --arg before "$override_before" --arg set "$override_set" '
+        {stable_base_url: $url, beta_base_url: $beta}
+        + (if $set == "true" then {statusline_beta_url_set: true, statusline_beta_url_before: $before} else {} end)' >"$tmp"
       mv -f "$tmp" "$switch_file"
-      merged="$(jq --arg url "$beta_url" '.env.ANTHROPIC_BASE_URL = $url' "$settings_file")"
+      merged="$(jq --arg url "$beta_url" --arg set "$override_set" '.env.ANTHROPIC_BASE_URL = $url
+        | (if $set == "true" then .env.WEAVE_ROUTER_BETA_URL = $url else . end)' "$settings_file")"
       printf '%s\n' "$merged" >"$settings_file"
       ok "Claude Code is on ${C_BOLD}beta${C_RESET} ($(printable_url "$beta_url")). Restart Claude Code for it to take effect."
       ;;
@@ -2845,6 +2916,12 @@ toggle_claude_beta() {
         fi
         stable="$HOSTED_BASE_URL"
       fi
+      stable="$(strip_trailing_slashes "$stable")"
+      if ! beta_stable_url_trusted "$stable" "$beta_url"; then
+        warn "The saved stable endpoint in $switch_file is not one the installer writes. Leaving Claude Code on beta; re-run the installer with --base-url <your router> to go back to stable."
+        return 0
+      fi
+      restore_beta_statusline_override "$switch_file"
       merged="$(jq --arg url "$stable" '.env.ANTHROPIC_BASE_URL = $url' "$settings_file")"
       printf '%s\n' "$merged" >"$settings_file"
       rm -f "$switch_file"
@@ -8970,7 +9047,11 @@ trap '_spin_cleanup; rm -f "$tmp_patch"' EXIT INT TERM HUP
 # Factored out so the /validate fallback can rewrite both files with a
 # replacement key without re-running the whole install.
 write_claude_settings() {
-  local block_key="$1"
+  local block_key="$1" saved_beta_endpoint=""
+  # Read the self-hosted beta endpoint while settings.json still holds the key
+  # weave-beta.json was written for: a replacement key rewrites those headers
+  # below, and the old file would then no longer match.
+  [ "$mode" != "update" ] || saved_beta_endpoint="$(saved_beta_override)"
   prepare_claude_context_window
   # Before passthrough every model was routed, so a model saved back then was
   # never a pin. Move those installs (and new ones) to Weave Auto once; later
@@ -9106,7 +9187,7 @@ write_claude_settings() {
     context_window_action="update"
   fi
   apply_claude_context_window "$context_window_action" "$context_settings_file"
-  write_claude_beta_settings "$custom_headers"
+  write_claude_beta_settings "$custom_headers" "$saved_beta_endpoint"
 }
 
 # write_claude_settings rewrites the full router config live, so a parked
@@ -9123,9 +9204,13 @@ if [ "$target" = "claude" ] && [ -f "$settings_dir/.weave-parked.json" ]; then
 fi
 # A fresh install points settings.json at the endpoint it was given, so a
 # leftover `beta on` sidecar no longer describes it. `update` keeps the
-# sidecar only while settings.json is still on this install's beta endpoint.
+# sidecar only while settings.json is still on this install's beta endpoint,
+# or on the one that `beta on` recorded.
+beta_switch_current="$(json_get "$settings_file" '.env.ANTHROPIC_BASE_URL')"
 if [ -f "$settings_dir/$WEAVE_BETA_SWITCH_NAME" ] && { [ "$mode" = "install" ] \
-    || [ "$(json_get "$settings_file" '.env.ANTHROPIC_BASE_URL')" != "$(json_get "$settings_dir/$WEAVE_BETA_SETTINGS_NAME" '.env.ANTHROPIC_BASE_URL')" ]; }; then
+    || { [ "$beta_switch_current" != "$(json_get "$settings_dir/$WEAVE_BETA_SETTINGS_NAME" '.env.ANTHROPIC_BASE_URL')" ] \
+         && [ "$beta_switch_current" != "$(json_get "$settings_dir/$WEAVE_BETA_SWITCH_NAME" '.beta_base_url')" ]; }; }; then
+  [ -L "$settings_dir/$WEAVE_BETA_SWITCH_NAME" ] || restore_beta_statusline_override "$settings_dir/$WEAVE_BETA_SWITCH_NAME"
   rm -f "$settings_dir/$WEAVE_BETA_SWITCH_NAME"
 fi
 
