@@ -33,6 +33,8 @@ func Resolve(facts requestcontext.RequestFacts, provider string, skip Suppressio
 			stored = requestcontext.SubscriptionCredsFromToken(strings.TrimSpace(facts.AnthropicSubscription))
 		case providers.ProviderOpenAI:
 			stored = requestcontext.CodexSubscriptionCreds(facts.OpenAISubscription, facts.OpenAIAccountID)
+		case providers.ProviderGoogle:
+			stored = requestcontext.CloudCodeSubscriptionCreds(facts.Headers)
 		}
 		if stored != nil {
 			return Resolution{Credentials: stored}
