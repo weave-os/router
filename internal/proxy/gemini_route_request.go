@@ -60,7 +60,7 @@ func withoutCodexFundingForGeminiCrossFormat(ctx context.Context) context.Contex
 	if !geminiCrossFormatAllowed(ctx) {
 		return ctx
 	}
-	return credentials.WithSuppressedCodexSubscription(ctx)
+	return credentials.WithCodexChatEndpoint(credentials.WithSuppressedCodexSubscription(ctx))
 }
 
 func geminiCrossFormatAllowed(ctx context.Context) bool {

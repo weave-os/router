@@ -34,8 +34,12 @@ func TestGeminiAttemptTargetIgnoresClientAnthropicHeaders(t *testing.T) {
 
 func TestWithoutCodexFundingForGeminiCrossFormatSuppressesCodexOnlyForAntigravity(t *testing.T) {
 	antigravity := requestcontext.WithClientIdentity(context.Background(), requestcontext.ClientIdentity{ClientApp: requestcontext.ClientAppAntigravity})
-	assert.True(t, credentials.CodexSubscriptionSuppressed(withoutCodexFundingForGeminiCrossFormat(antigravity)))
+	antigravity = withoutCodexFundingForGeminiCrossFormat(antigravity)
+	assert.True(t, credentials.CodexSubscriptionSuppressed(antigravity))
+	assert.True(t, credentials.CodexChatEndpoint(antigravity), "managed Codex pool leases must be skipped too")
 
 	geminiCLI := requestcontext.WithClientIdentity(context.Background(), requestcontext.ClientIdentity{ClientApp: requestcontext.ClientAppGeminiCLI})
-	assert.False(t, credentials.CodexSubscriptionSuppressed(withoutCodexFundingForGeminiCrossFormat(geminiCLI)))
+	geminiCLI = withoutCodexFundingForGeminiCrossFormat(geminiCLI)
+	assert.False(t, credentials.CodexSubscriptionSuppressed(geminiCLI))
+	assert.False(t, credentials.CodexChatEndpoint(geminiCLI))
 }
