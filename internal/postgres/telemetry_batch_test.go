@@ -16,20 +16,28 @@ import (
 )
 
 type telemetryBatchResult struct {
-	batch *pgx.Batch
-	index int
-	ctx   context.Context
-	exec  func(context.Context, string) error
+	batch    *pgx.Batch
+	index    int
+	ctx      context.Context
+	exec     func(context.Context, string) error
+	closeErr error
+	err      error
 }
 
 func (r *telemetryBatchResult) Exec() (pgconn.CommandTag, error) {
+	if r.err != nil {
+		return pgconn.CommandTag{}, r.err
+	}
 	if r.index >= len(r.batch.QueuedQueries) {
 		return pgconn.CommandTag{}, errors.New("no more results in batch")
 	}
 	query := r.batch.QueuedQueries[r.index]
 	r.index++
 	if r.exec != nil {
-		return pgconn.CommandTag{}, r.exec(r.ctx, query.SQL)
+		if err := r.exec(r.ctx, query.SQL); err != nil {
+			r.err = err
+			return pgconn.CommandTag{}, err
+		}
 	}
 	return pgconn.CommandTag{}, nil
 }
@@ -40,33 +48,22 @@ func (r *telemetryBatchResult) Query() (pgx.Rows, error) {
 
 func (r *telemetryBatchResult) QueryRow() pgx.Row { return nil }
 
-func (r *telemetryBatchResult) Close() error { return nil }
+func (r *telemetryBatchResult) Close() error {
+	if r.err != nil {
+		return r.err
+	}
+	return r.closeErr
+}
 
 type batchProbe struct {
-	calls     []int
-	exec      func(context.Context, string) error
-	commitErr error
-	commits   int
-	rollbacks int
+	calls    []int
+	exec     func(context.Context, string) error
+	closeErr error
 }
 
-func (p *batchProbe) Begin(context.Context) (batchTx, error) { return &probeTx{p: p}, nil }
-
-type probeTx struct{ p *batchProbe }
-
-func (t *probeTx) SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults {
-	t.p.calls = append(t.p.calls, b.Len())
-	return &telemetryBatchResult{batch: b, ctx: ctx, exec: t.p.exec}
-}
-
-func (t *probeTx) Commit(context.Context) error {
-	t.p.commits++
-	return t.p.commitErr
-}
-
-func (t *probeTx) Rollback(context.Context) error {
-	t.p.rollbacks++
-	return nil
+func (p *batchProbe) SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults {
+	p.calls = append(p.calls, b.Len())
+	return &telemetryBatchResult{batch: b, ctx: ctx, exec: p.exec, closeErr: p.closeErr}
 }
 
 func TestTelemetryBatchThresholdTimerAndDrain(t *testing.T) {
@@ -135,7 +132,7 @@ func TestTelemetryBatchFailurePolicy(t *testing.T) {
 		name  string
 		err   error
 		calls []int
-	}{{"constraint", &pgconn.PgError{Code: "23514"}, []int{2, 1, 1}}, {"ambiguous", errors.New("lost connection"), []int{2}}} {
+	}{{"constraint", &pgconn.PgError{Code: "23514"}, []int{2, 1}}, {"ambiguous", errors.New("lost connection"), []int{2}}} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := &batchProbe{exec: func(_ context.Context, query string) error {
 				if query == "invalid" {
@@ -215,7 +212,7 @@ func TestTelemetryBatchInstallationShare(t *testing.T) {
 	})
 }
 
-func TestTelemetryBatchBisectsAroundBadRow(t *testing.T) {
+func TestTelemetryBatchRetriesOnlyRowsAfterBadRow(t *testing.T) {
 	p := &batchProbe{exec: func(_ context.Context, query string) error {
 		if query == "invalid" {
 			return &pgconn.PgError{Code: "23514"}
@@ -234,9 +231,7 @@ func TestTelemetryBatchBisectsAroundBadRow(t *testing.T) {
 	require.NoError(t, <-first)
 	require.Error(t, <-bad)
 	require.NoError(t, <-second)
-	require.Equal(t, []int{3, 1, 2, 1, 1}, p.calls)
-	require.Equal(t, 3, p.rollbacks)
-	require.Equal(t, 2, p.commits)
+	require.Equal(t, []int{3, 1}, p.calls)
 }
 
 func TestTelemetryBatchKeepsHealthyRowsAroundManyBadRows(t *testing.T) {
@@ -265,7 +260,7 @@ func TestTelemetryBatchKeepsHealthyRowsAroundManyBadRows(t *testing.T) {
 			require.NoError(t, <-result)
 		}
 	}
-	require.Equal(t, []int{5, 2, 1, 1, 3, 1, 2, 1, 1}, p.calls)
+	require.Equal(t, []int{5, 4, 2}, p.calls)
 }
 
 func TestTelemetryBatchTestsEveryBadRow(t *testing.T) {
@@ -286,7 +281,6 @@ func TestTelemetryBatchTestsEveryBadRow(t *testing.T) {
 	for _, result := range results {
 		require.Error(t, <-result)
 	}
-	require.Len(t, p.calls, 2*len(results)-1)
-	require.Equal(t, 0, p.commits)
+	require.Len(t, p.calls, len(results))
 	require.EqualValues(t, len(results), b.failed.Load())
 }

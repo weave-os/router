@@ -22,10 +22,9 @@ import (
 )
 
 const (
-	telemetryQueueSize        = 128
-	reservedRequestSlots      = 32
-	installationQueueShare    = telemetryQueueSize / 2
-	telemetryIsolationRetries = 3
+	telemetryQueueSize     = 128
+	reservedRequestSlots   = 32
+	installationQueueShare = telemetryQueueSize / 2
 )
 
 type TelemetryRepo struct {
@@ -39,14 +38,8 @@ func NewTelemetryRepo(tx sqlc.DBTX) *TelemetryRepo {
 	return &TelemetryRepo{tx: tx, requests: q, attempts: q}
 }
 
-type batchTx interface {
-	SendBatch(context.Context, *pgx.Batch) pgx.BatchResults
-	Commit(context.Context) error
-	Rollback(context.Context) error
-}
-
 type batchSender interface {
-	Begin(context.Context) (batchTx, error)
+	SendBatch(context.Context, *pgx.Batch) pgx.BatchResults
 }
 
 type poolBatchSender struct {
@@ -57,12 +50,8 @@ func NewBatchSender(pool *pgxpool.Pool) batchSender {
 	return poolBatchSender{pool: pool}
 }
 
-func (s poolBatchSender) Begin(ctx context.Context) (batchTx, error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return tx, nil
+func (s poolBatchSender) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
+	return s.pool.SendBatch(ctx, batch)
 }
 
 type telemetryWrite struct {
@@ -207,45 +196,42 @@ func (b *TelemetryBatcher) flush(rows []*telemetryWrite) {
 
 func (b *TelemetryBatcher) persist(ctx context.Context, active []*telemetryWrite) {
 	logged := false
-	b.persistSegment(ctx, active, &logged)
-}
-
-func (b *TelemetryBatcher) persistSegment(ctx context.Context, segment []*telemetryWrite, logged *bool) {
-	if len(segment) == 0 {
-		return
-	}
-	executed, err := b.send(ctx, segment)
-	if err == nil {
-		for _, w := range segment {
+	for len(active) > 0 {
+		executed, err := b.send(ctx, active)
+		if err == nil {
+			for _, w := range active {
+				b.settle(w, nil)
+			}
+			return
+		}
+		b.logFailure(active, executed, err, &logged)
+		if executed < 0 || executed >= len(active) {
+			for _, w := range active {
+				b.settle(w, err)
+			}
+			return
+		}
+		for _, w := range active[:executed] {
 			b.settle(w, nil)
 		}
-		return
-	}
-	b.logFailure(segment, executed, err, logged)
-	if executed < 0 || executed == len(segment) || len(segment) == 1 {
-		for _, w := range segment {
-			b.settle(w, err)
+		if !constraintFailure(err) {
+			for _, w := range active[executed:] {
+				b.settle(w, err)
+			}
+			return
 		}
-		return
+		b.settle(active[executed], err)
+		active = active[executed+1:]
 	}
+}
+
+func constraintFailure(err error) bool {
 	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || (!strings.HasPrefix(pgErr.Code, "22") && !strings.HasPrefix(pgErr.Code, "23")) {
-		for _, w := range segment {
-			b.settle(w, err)
-		}
-		return
-	}
-	middle := len(segment) / 2
-	b.persistSegment(ctx, segment[:middle], logged)
-	b.persistSegment(ctx, segment[middle:], logged)
+	return errors.As(err, &pgErr) && (strings.HasPrefix(pgErr.Code, "22") || strings.HasPrefix(pgErr.Code, "23"))
 }
 
 func (b *TelemetryBatcher) send(ctx context.Context, active []*telemetryWrite) (int, error) {
 	if err := ctx.Err(); err != nil {
-		return -1, err
-	}
-	tx, err := b.sender.Begin(ctx)
-	if err != nil {
 		return -1, err
 	}
 	batch := new(pgx.Batch)
@@ -253,7 +239,7 @@ func (b *TelemetryBatcher) send(ctx context.Context, active []*telemetryWrite) (
 		batch.Queue(w.query, w.args...)
 	}
 	batchCtx, span := otel.Tracer(tracerName).Start(ctx, "postgres.telemetry.batch", trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(attribute.Int("db.operation.batch.size", batch.Len()), attribute.String("db.system.name", "postgresql")))
-	results := tx.SendBatch(batchCtx, batch)
+	results := b.sender.SendBatch(batchCtx, batch)
 	executed := 0
 	var execErr error
 	for range active {
@@ -264,17 +250,11 @@ func (b *TelemetryBatcher) send(ctx context.Context, active []*telemetryWrite) (
 	}
 	closeErr := results.Close()
 	if execErr != nil || closeErr != nil {
-		_ = tx.Rollback(ctx)
 		err := execErr
 		if err == nil {
 			err = closeErr
 		}
 		span.SetStatus(codes.Error, "telemetry batch failed")
-		span.End()
-		return executed, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		span.SetStatus(codes.Error, "telemetry batch commit failed")
 		span.End()
 		return executed, err
 	}

@@ -28,8 +28,11 @@ into `auth.Service` and `proxy.Service`. Operator-facing variables are listed in
   writes; canceling a waiter does not discard an accepted row.
   Attempts return after admission; background request writers receive the commit
   result. Billing writes remain independent. A flush has a 1.5 s budget. Confirmed
-  data/constraint failures bisect the batch until each row is tested, so only
-  the failing row is dropped; uncertain commits are never replayed. Each batch send gets its own span, and failed
+  data/constraint failures keep the rows committed before the failure and retry
+  only the rows after it, so a bad row costs one extra send and healthy rows are
+  never re-sent or dropped. Rows still pending when the 1.5 s flush deadline
+  expires fail with the deadline error. Simple query protocol is upgraded to the
+  extended protocol so each row commits independently. Each batch send gets its own span, and failed
   attempt writes log the operation ID and attempt index.
   Shutdown drains accepted rows for up to 1.5 seconds before
   canceling outstanding writes and closing the pool.
