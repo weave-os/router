@@ -2732,6 +2732,11 @@ beta_stable_url_trusted() {
   # never takes one, so a tampered sidecar cannot move its key off the hosted
   # router. A --dir tree is never trusted.
   [ -z "$install_dir" ] || return 1
+  # Only a hosted install's beta host is a hosted origin, and a hosted install
+  # never restores a self-hosted stable URL, so a sidecar cannot move its key.
+  case "$recorded_beta" in
+    "$HOSTED_BASE_URL"|"$LEGACY_HOSTED_BASE_URL"|"$BETA_HOSTED_BASE_URL") return 1 ;;
+  esac
   case "$current" in
     "$HOSTED_BASE_URL"|"$LEGACY_HOSTED_BASE_URL"|"$BETA_HOSTED_BASE_URL") return 1 ;;
   esac
@@ -2848,10 +2853,6 @@ toggle_claude_beta() {
     if [ -z "$install_dir" ]; then
       switched_beta="$(strip_trailing_slashes "$(json_get "$switch_file" '.beta_base_url')")"
       router_url_safe "$switched_beta" || switched_beta=""
-      # A hosted origin is never a self-hosted beta host, whatever the sidecar says.
-      case "$switched_beta" in
-        "$HOSTED_BASE_URL"|"$LEGACY_HOSTED_BASE_URL"|"$BETA_HOSTED_BASE_URL") switched_beta="" ;;
-      esac
     fi
   fi
   # The beta host follows the endpoint settings.json holds now, never the saved
@@ -2888,7 +2889,8 @@ toggle_claude_beta() {
         return 0
       fi
       # `beta off` restores only a stable URL it can trust, so never switch away
-      # from one it would refuse to put back.
+      # from one it would refuse to put back. Checked against the endpoint `beta
+      # off` will restore, which is the current one.
       if ! router_url_safe "$current"; then
         warn "Can't switch $(printable_url "$current") to beta: 'beta off' restores only an https (or loopback) stable endpoint. Use claude-beta for beta sessions instead."
         return 0

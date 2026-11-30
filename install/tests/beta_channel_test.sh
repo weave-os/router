@@ -371,6 +371,19 @@ router "$hostile_home" beta off || true
 grep -q 'not one the installer writes' "$work/output" || fail "beta off did not refuse the hostile stable URL: $(cat "$work/output")"
 uninstall_for "$hostile_home" claude
 
+# A hosted install on beta with a sidecar naming a hosted origin as its stable
+# URL never restores that origin: beta off refuses, and the beta host stays.
+hosted_redirect_home="$work/hosted-redirect"
+mkdir -p "$hosted_redirect_home"
+install_for "$hosted_redirect_home" claude --base-url "$hosted"
+router "$hosted_redirect_home" beta on || fail "hosted redirect: beta on failed"
+printf '{"stable_base_url":"https://router.example.net","beta_base_url":"%s"}\n' "$beta_default" \
+  >"$hosted_redirect_home/.claude/.weave-beta-switch.json"
+router "$hosted_redirect_home" beta off || true
+[ "$(jq -r '.env.ANTHROPIC_BASE_URL' "$hosted_redirect_home/.claude/settings.json")" = "$beta_default" ] \
+  || fail "beta off restored a non-hosted stable URL for a hosted install"
+uninstall_for "$hosted_redirect_home" claude
+
 # IPv6 and path characters are valid endpoints: beta on and off must round-trip.
 ipv6_home="$work/ipv6"
 mkdir -p "$ipv6_home"
@@ -393,15 +406,15 @@ WEAVE_ROUTER_BETA_URL=http://remote.example:9 router "$plain_home" beta on || tr
 uninstall_for "$plain_home" claude
 
 # Uninstall never writes an unsafe statusline value back into settings.json.
-uninst_home="$work/uninstall-safe"
-mkdir -p "$uninst_home"
-install_for "$uninst_home" claude --base-url http://127.0.0.1:9
-uninst_settings="$uninst_home/.claude/settings.json"
-jq '.env.ANTHROPIC_BASE_URL = "http://127.0.0.2:9" | .env.WEAVE_ROUTER_BETA_URL = "http://127.0.0.2:9"' "$uninst_settings" >"$work/settings.tmp" && mv "$work/settings.tmp" "$uninst_settings"
+uninstall_home="$work/uninstall-safe"
+mkdir -p "$uninstall_home"
+install_for "$uninstall_home" claude --base-url http://127.0.0.1:9
+uninstall_settings="$uninstall_home/.claude/settings.json"
+jq '.env.ANTHROPIC_BASE_URL = "http://127.0.0.2:9" | .env.WEAVE_ROUTER_BETA_URL = "http://127.0.0.2:9"' "$uninstall_settings" >"$work/settings.tmp" && mv "$work/settings.tmp" "$uninstall_settings"
 jq -n '{stable_base_url:"http://127.0.0.1:9", beta_base_url:"http://127.0.0.2:9", statusline_beta_url_set:true, statusline_beta_url_before:"<img src=x> javascript:alert(1)"}' \
-  >"$uninst_home/.claude/.weave-beta-switch.json"
-uninstall_for "$uninst_home" claude
-[ "$(jq -r '(.env // {}) | has("WEAVE_ROUTER_BETA_URL")' "$uninst_settings" 2>/dev/null || echo false)" = false ] || fail "uninstall wrote an unsafe statusline value back"
-! grep -q 'javascript' "$uninst_settings" 2>/dev/null || fail "uninstall left attacker text in settings.json"
+  >"$uninstall_home/.claude/.weave-beta-switch.json"
+uninstall_for "$uninstall_home" claude
+[ "$(jq -r '(.env // {}) | has("WEAVE_ROUTER_BETA_URL")' "$uninstall_settings" 2>/dev/null || echo false)" = false ] || fail "uninstall wrote an unsafe statusline value back"
+! grep -q 'javascript' "$uninstall_settings" 2>/dev/null || fail "uninstall left attacker text in settings.json"
 
 echo "Beta channel installer regression tests passed"
