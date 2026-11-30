@@ -36,7 +36,11 @@ cat >"$fake_bin/antigravity" <<'FAKE_APP'
 #!/usr/bin/env bash
 printf 'cloud_code_url=%s\nargs=%s\n' "${CLOUD_CODE_URL:-}" "$*"
 FAKE_APP
-chmod +x "$fake_bin/curl" "$fake_bin/agy" "$fake_bin/antigravity"
+printf '%s\n' '#!/usr/bin/env bash' "printf '%s\\n' \"\$*\" >>\"$work/launchctl.log\"" >"$fake_bin/launchctl"
+linux_bin="$work/linux-bin"
+mkdir -p "$linux_bin"
+printf '%s\n' '#!/usr/bin/env bash' 'echo Linux' >"$linux_bin/uname"
+chmod +x "$fake_bin/curl" "$fake_bin/agy" "$fake_bin/antigravity" "$fake_bin/launchctl" "$linux_bin/uname"
 test_path="$fake_bin:$PATH"
 settings="$home/.gemini/antigravity-cli/settings.json"
 printf '%s\n' '{"theme":"dark"}' >"$settings"
@@ -49,7 +53,7 @@ fail() {
 }
 
 run() {
-  env -u WEAVE_ROUTER_KEY HOME="$home" PATH="$test_path" NO_COLOR=1 "$@"
+  env -u WEAVE_ROUTER_KEY -u XDG_DATA_HOME HOME="$home" PATH="$test_path" NO_COLOR=1 "$@"
 }
 
 install_with_key() {
@@ -69,21 +73,31 @@ output="$(HOME="$home" PATH="$home/.weave/bin:$test_path" agy --print hi)"
   || fail "launcher did not exec the real agy with router env: $output"
 
 app_launcher="$home/.weave/bin/antigravity-app"
-app_entry="$home/.local/share/applications/weave-antigravity.desktop"
+if [ "$(uname -s)" = "Darwin" ]; then
+  app_entry="$home/Library/LaunchAgents/ai.workweave.router-antigravity-app.plist"
+  grep -Fq "<string>$app_launcher</string><string>--env-only</string>" "$app_entry" || fail "LaunchAgent does not run the App launcher"
+else
+  app_entry="$home/.local/share/applications/weave-antigravity.desktop"
+  grep -Fxq "Exec=\"$app_launcher\" %U" "$app_entry" || fail "desktop entry does not start the App launcher"
+fi
 grep -Fq rk_antigravity_one "$app_launcher" && fail "App launcher embeds the router key"
-grep -Fxq "Exec=\"$app_launcher\" %U" "$app_entry" || fail "desktop entry does not start the App launcher"
-output="$(HOME="$home" PATH="$test_path" "$app_launcher" --new-window)"
+output="$(HOME="$home" PATH="$linux_bin:$test_path" "$app_launcher" --new-window)"
 [ "$output" = "$(printf 'cloud_code_url=http://127.0.0.1:9/antigravity/k/rk_antigravity_one\nargs=--new-window')" ] \
   || fail "App launcher did not start the App with the router Cloud Code URL: $output"
 
 mac_bin="$work/mac-bin"
 mkdir -p "$mac_bin"
 printf '%s\n' '#!/usr/bin/env bash' 'echo Darwin' >"$mac_bin/uname"
-printf '%s\n' '#!/usr/bin/env bash' "printf '%s\\n' \"\$*\" >>\"$work/launchctl.log\"" >"$mac_bin/launchctl"
-chmod +x "$mac_bin/uname" "$mac_bin/launchctl"
+chmod +x "$mac_bin/uname"
 HOME="$home" PATH="$mac_bin:$test_path" "$app_launcher" --env-only || fail "macOS App launcher failed"
 grep -Fxq "setenv CLOUD_CODE_URL http://127.0.0.1:9/antigravity/k/rk_antigravity_one" "$work/launchctl.log" \
   || fail "macOS App launcher did not set CLOUD_CODE_URL: $(cat "$work/launchctl.log")"
+
+mv "$app_launcher" "$work/antigravity-app.owned"
+printf '%s\n' '#!/usr/bin/env bash' >"$app_launcher"
+install_with_key rk_antigravity_unowned && fail "install overwrote a user-owned App launcher"
+[ "$(cat "$key_file")" = rk_antigravity_one ] || fail "install rotated the key before refusing the user-owned App launcher"
+mv "$work/antigravity-app.owned" "$app_launcher"
 
 install_with_key rk_antigravity_two || fail "reinstall failed"
 output="$(HOME="$home" PATH="$home/.weave/bin:$test_path" agy)"
