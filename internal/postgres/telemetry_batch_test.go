@@ -78,12 +78,15 @@ func TestTelemetryBatchFullAndDeadline(t *testing.T) {
 			require.NoError(t, err)
 		}
 		synctest.Wait()
-		for range 128 {
+		for range 96 {
 			_, err := q.Exec(t.Context(), "attempt")
 			require.NoError(t, err)
 		}
 		_, err := q.Exec(t.Context(), "overflow")
 		require.Error(t, err)
+		for range 32 {
+			require.NoError(t, b.submit(&telemetryWrite{query: "request", result: make(chan error, 1)}))
+		}
 		ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
 		defer cancel()
 		require.ErrorIs(t, b.Close(ctx), context.DeadlineExceeded)
@@ -116,6 +119,33 @@ func TestTelemetryBatchFailurePolicy(t *testing.T) {
 			require.NoError(t, b.Close(t.Context()))
 			require.ErrorIs(t, <-r, tc.err)
 			require.Equal(t, tc.calls, p.calls)
+		})
+	}
+}
+
+func TestRequestTelemetryWaitResult(t *testing.T) {
+	for _, cancelled := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			failure := errors.New("batch unavailable")
+			p := &batchProbe{send: func(context.Context, *pgx.Batch) error { return failure }}
+			repo := NewTelemetryRepo(nil)
+			b := repo.StartBatchedWrites(p, slog.Default())
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			result := make(chan error, 1)
+			go func() {
+				result <- repo.InsertRequestTelemetry(ctx, turnrecord.InsertTelemetryParams{InstallationID: "00000000-0000-0000-0000-000000000001"})
+			}()
+			synctest.Wait()
+			if cancelled {
+				cancel()
+				require.ErrorIs(t, <-result, context.Canceled)
+			}
+			require.NoError(t, b.Close(t.Context()))
+			if !cancelled {
+				require.ErrorIs(t, <-result, failure)
+			}
+			require.Equal(t, []int{1}, p.calls)
 		})
 	}
 }

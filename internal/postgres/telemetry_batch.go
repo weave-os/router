@@ -11,6 +11,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 	"weave-os/router/internal/postgres/dbbudget"
 	"weave-os/router/internal/sqlc"
 )
@@ -30,10 +34,9 @@ type batchSender interface {
 }
 
 type telemetryWrite struct {
-	query   string
-	args    []any
-	result  chan error
-	claimed atomic.Bool
+	query  string
+	args   []any
+	result chan error
 }
 type TelemetryBatcher struct {
 	sender   batchSender
@@ -82,20 +85,20 @@ func (q batchInsert) Exec(ctx context.Context, query string, args ...any) (pgcon
 	case err := <-w.result:
 		return tag, err
 	case <-ctx.Done():
-		if w.claimed.CompareAndSwap(false, true) {
-			q.b.rejected.Add(1)
-			return tag, ctx.Err()
-		}
-		return tag, <-w.result
+		return tag, ctx.Err()
 	}
 }
 
 func (b *TelemetryBatcher) submit(w *telemetryWrite) error {
-	b.mu.RLock()
-	defer b.mu.RUnlock()
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	if b.closed {
 		b.rejected.Add(1)
 		return errors.New("telemetry batcher closed")
+	}
+	if w.result == nil && len(b.queue) >= cap(b.queue)-32 {
+		b.rejected.Add(1)
+		return errors.New("telemetry attempt queue full")
 	}
 	select {
 	case b.queue <- w:
@@ -138,19 +141,9 @@ func (b *TelemetryBatcher) run() {
 }
 
 func (b *TelemetryBatcher) flush(rows []*telemetryWrite) {
-	active := rows[:0]
-	for _, w := range rows {
-		if w.result != nil && !w.claimed.CompareAndSwap(false, true) {
-			continue
-		}
-		active = append(active, w)
-	}
-	if len(active) == 0 {
-		return
-	}
 	ctx, cancel := context.WithTimeout(b.ctx, 1500*time.Millisecond)
 	defer cancel()
-	b.persist(ctx, active)
+	b.persist(ctx, rows)
 }
 
 func (b *TelemetryBatcher) persist(ctx context.Context, active []*telemetryWrite) {
@@ -160,7 +153,12 @@ func (b *TelemetryBatcher) persist(ctx context.Context, active []*telemetryWrite
 		for _, w := range active {
 			batch.Queue(w.query, w.args...)
 		}
-		err = b.sender.SendBatch(ctx, batch).Close()
+		batchCtx, span := otel.Tracer("weave-os/router/internal/postgres").Start(ctx, "postgres.telemetry.batch", trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(attribute.Int("db.operation.batch.size", batch.Len()), attribute.String("db.system.name", "postgresql")))
+		err = b.sender.SendBatch(batchCtx, batch).Close()
+		if err != nil {
+			span.SetStatus(codes.Error, "telemetry batch failed")
+		}
+		span.End()
 	}
 	var pgErr *pgconn.PgError
 	if len(active) > 1 && errors.As(err, &pgErr) && (strings.HasPrefix(pgErr.Code, "22") || strings.HasPrefix(pgErr.Code, "23")) {

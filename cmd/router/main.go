@@ -178,7 +178,7 @@ func main() {
 	}
 
 	repo := postgres.NewRepository(pool, encryptor)
-	defer startTelemetryWrites(repo, pool, logger)()
+	closeTelemetryWrites := startTelemetryWrites(repo, pool, logger)
 	discoveryHTTPClient, err := providerHTTP.NewModelDiscoveryClient(config.GetOr("ROUTER_MODEL_DISCOVERY_PRIVATE_ORIGINS", ""))
 	if err != nil {
 		logger.Error("Invalid model discovery private-origin configuration", "err", err)
@@ -1139,6 +1139,7 @@ func main() {
 
 	select {
 	case err := <-serverErr:
+		closeTelemetryWrites()
 		logger.Error("Server exited with error", "err", err)
 		apmFailCtx, apmFailCancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 		defer apmFailCancel()
@@ -1148,9 +1149,10 @@ func main() {
 		logger.Info("Received shutdown signal; draining")
 	}
 
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	drainServer(shutdownCtx, srv, logger, waitForKeepWarm)
+	closeTelemetryWrites()
 	emitterCtx, emitterCancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer emitterCancel()
 	if err := emitter.Shutdown(emitterCtx); err != nil {
