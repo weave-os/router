@@ -570,11 +570,6 @@ Set `DATABASE_URL` directly, or compose it from the individual vars:
 | `POSTGRES_SERVER_CA_CERT`  | *(none)*                          | PEM CA the server certificate must chain to. Cloud SQL certificates name the instance, not the dialed IP, so the chain is checked instead of the hostname, and pgx's sslmode fallbacks are disabled. |
 | `POSTGRES_SERVER_NAME`     | *(none)*                          | Identity (subject CN or DNS SAN) the server certificate must carry, e.g. the instance connection name. Set it whenever the CA signs more than one endpoint. |
 
-Batched telemetry inserts rely on each statement autocommitting. A connection
-string that sets `default_query_exec_mode=simple_protocol` is upgraded to the
-extended protocol (`exec` mode) at startup with a warning; other exec modes are
-left unchanged.
-
 ## Server
 
 | Variable                 | Default      | Purpose |

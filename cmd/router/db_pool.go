@@ -6,13 +6,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"weave-os/router/internal/config"
 	"weave-os/router/internal/postgres"
 )
 
-func configurePool(cfg *pgxpool.Config, logger *slog.Logger) {
+func configurePool(cfg *pgxpool.Config) {
 	maxConns, minConns, err := config.PostgresPoolLimits()
 	if err != nil {
 		panic(err)
@@ -22,10 +21,6 @@ func configurePool(cfg *pgxpool.Config, logger *slog.Logger) {
 	cfg.MaxConnLifetime = 30 * time.Minute
 	cfg.MaxConnIdleTime = 10 * time.Minute
 	cfg.HealthCheckPeriod = time.Minute
-	if cfg.ConnConfig.DefaultQueryExecMode == pgx.QueryExecModeSimpleProtocol {
-		logger.Warn("Simple query protocol is incompatible with per-row telemetry commits; using the extended protocol", "configured_mode", "simple_protocol")
-		cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
-	}
 }
 
 func startTelemetryWrites(repo *postgres.Repository, pool *pgxpool.Pool, logger *slog.Logger) func() {

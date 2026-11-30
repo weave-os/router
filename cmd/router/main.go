@@ -119,7 +119,7 @@ func main() {
 		_, err := conn.Exec(ctx, "SET search_path TO router, public")
 		return err
 	}
-	configurePool(cfg, logger)
+	configurePool(cfg)
 
 	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
 	if err != nil {

@@ -205,23 +205,30 @@ func (b *TelemetryBatcher) persist(ctx context.Context, active []*telemetryWrite
 			return
 		}
 		b.logFailure(active, executed, err, &logged)
-		if executed < 0 || executed >= len(active) {
+		if executed < 0 || executed >= len(active) || !constraintFailure(err) {
 			for _, w := range active {
 				b.settle(w, err)
 			}
 			return
 		}
-		for _, w := range active[:executed] {
-			b.settle(w, nil)
-		}
-		if !constraintFailure(err) {
-			for _, w := range active[executed:] {
-				b.settle(w, err)
-			}
-			return
-		}
+		b.commitPrefix(ctx, active[:executed])
 		b.settle(active[executed], err)
 		active = active[executed+1:]
+	}
+}
+
+func (b *TelemetryBatcher) commitPrefix(ctx context.Context, prefix []*telemetryWrite) {
+	if len(prefix) == 0 {
+		return
+	}
+	if _, err := b.send(ctx, prefix); err != nil {
+		for _, w := range prefix {
+			b.settle(w, err)
+		}
+		return
+	}
+	for _, w := range prefix {
+		b.settle(w, nil)
 	}
 }
 

@@ -231,7 +231,7 @@ func TestTelemetryBatchRetriesOnlyRowsAfterBadRow(t *testing.T) {
 	require.NoError(t, <-first)
 	require.Error(t, <-bad)
 	require.NoError(t, <-second)
-	require.Equal(t, []int{3, 1}, p.calls)
+	require.Equal(t, []int{3, 1, 1}, p.calls)
 }
 
 func TestTelemetryBatchKeepsHealthyRowsAroundManyBadRows(t *testing.T) {
@@ -260,7 +260,7 @@ func TestTelemetryBatchKeepsHealthyRowsAroundManyBadRows(t *testing.T) {
 			require.NoError(t, <-result)
 		}
 	}
-	require.Equal(t, []int{5, 4, 2}, p.calls)
+	require.Equal(t, []int{5, 4, 1, 2, 1}, p.calls)
 }
 
 func TestTelemetryBatchTestsEveryBadRow(t *testing.T) {
@@ -283,4 +283,16 @@ func TestTelemetryBatchTestsEveryBadRow(t *testing.T) {
 	}
 	require.Len(t, p.calls, len(results))
 	require.EqualValues(t, len(results), b.failed.Load())
+}
+
+func TestTelemetryBatchCloseFailureSettlesAll(t *testing.T) {
+	p := &batchProbe{closeErr: errors.New("lost connection")}
+	repo := NewTelemetryRepo(nil)
+	b := repo.StartBatchedWrites(p, slog.Default())
+	r := make(chan error, 1)
+	require.NoError(t, b.submit(&telemetryWrite{query: "valid", result: r}))
+	require.NoError(t, b.submit(&telemetryWrite{query: "valid"}))
+	require.NoError(t, b.Close(t.Context()))
+	require.ErrorIs(t, <-r, p.closeErr)
+	require.Equal(t, []int{2}, p.calls)
 }
