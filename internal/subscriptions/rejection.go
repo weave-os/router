@@ -96,6 +96,43 @@ func (r *Runtime) RejectCredential(ctx context.Context, owner auth.SubscriptionO
 	return false, r.store.UpdateSubscriptionAccountCooldown(ctx, physicalOwner, accountID, until)
 }
 
+func (r *Runtime) strikeRejectedMaintenanceRefresh(ctx context.Context, op refreshOperation, holder refreshHolder, credentials auth.SubscriptionCredentials, refreshErr error) error {
+	var oauthErr *OAuthRefreshError
+	store, ok := r.store.(credentialRejectionStore)
+	if !ok || holder.tookOver || !errors.As(refreshErr, &oauthErr) || !oauthErr.Terminal() {
+		return refreshErr
+	}
+	now := r.clock()
+	reason := refreshRejectionReason(refreshErr)
+	rejection, err := store.RecordSubscriptionCredentialRejection(ctx, op.owner, op.account.ID, auth.SubscriptionCredentialRejectionInput{
+		Reason: reason, RejectedAt: now, Window: credentialRejectionWindow, LeaseID: holder.leaseID, ExpectedVersion: credentials.TokenRefreshVersion,
+		UpstreamStatus: oauthErr.Status, ProviderErrorType: oauthErr.ErrorType, ProviderRequestID: oauthErr.RequestID, RequestID: observability.RequestIDFromContext(ctx),
+	})
+	if errors.Is(err, auth.ErrSubscriptionRefreshConflict) {
+		return refreshErr
+	}
+	if err != nil {
+		return errors.Join(refreshErr, fmt.Errorf("record subscription credential rejection: %w", err))
+	}
+	log := observability.FromContext(ctx).With("owner_id", op.owner.LogKey(), "account_id", op.account.ID, "provider", op.account.Provider,
+		"reason", reason, "strikes", rejection.Count, "first_rejected_at", rejection.FirstRejectedAt, "upstream_status", oauthErr.Status)
+	if !reconnectWarranted(rejection, reason, now) {
+		log.Warn("Subscription maintenance refresh rejected", "subscription_event", auth.SubscriptionCredentialEventRejected)
+		return refreshErr
+	}
+	err = r.store.DisableSubscriptionAccountIfRefreshHolder(ctx, op.owner, op.account.ID, holder.leaseID, credentials.TokenRefreshVersion)
+	if errors.Is(err, auth.ErrSubscriptionRefreshConflict) {
+		return refreshErr
+	}
+	if err != nil {
+		return errors.Join(refreshErr, fmt.Errorf("persist disabled subscription account state: %w", err))
+	}
+	r.manager.ReconnectRequired(op.account.OwnerID, op.account.Provider, op.account.ID)
+	log.Warn("Subscription account needs reconnect after repeated refresh rejections",
+		"subscription_event", auth.SubscriptionCredentialEventReconnectRequired, "repeated_disconnect", rejection.RepeatedDisconnect)
+	return refreshErr
+}
+
 func sanitizeOAuthErrorCode(code string) string {
 	code = strings.ToLower(strings.TrimSpace(code))
 	if code == "" || len(code) > 64 {

@@ -21,9 +21,10 @@ const (
 var errRefreshPending = errors.New("subscription refresh is in progress")
 
 type refreshOperation struct {
-	owner        auth.SubscriptionOwner
-	account      Account
-	afterVersion *int64
+	owner            auth.SubscriptionOwner
+	account          Account
+	afterVersion     *int64
+	strikeRejections bool
 }
 
 func (r *Runtime) refresh(owner auth.SubscriptionOwner) Refresher {
@@ -156,7 +157,7 @@ func (r *Runtime) operationRefreshError(ctx context.Context, op refreshOperation
 		return Account{}, r.releaseRefreshLease(ctx, op.owner, op.account.ID, holder.leaseID, errRefreshLeaseLost)
 	}
 	if op.afterVersion != nil {
-		return r.manualRefreshError(ctx, op, holder, refreshErr)
+		return r.manualRefreshError(ctx, op, holder, credentials, refreshErr)
 	}
 	var terminal terminalRefreshError
 	proactive := r.refreshReason(op, credentials) == RefreshReasonAge

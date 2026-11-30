@@ -31,18 +31,19 @@ func (r *Runtime) RefreshAccount(ctx context.Context, owner auth.SubscriptionOwn
 		if seat.ID != accountID || seat.SubscriberID == "" || seat.SubscriberID != owner.SubscriberID {
 			continue
 		}
-		account := accountFromSubscription(seat)
-		return r.refreshOwnedAccount(ctx, owner, account)
+		return r.refreshOwnedAccount(ctx, refreshOperation{owner: owner, account: accountFromSubscription(seat)})
 	}
 	return AccountRefreshResult{}, auth.ErrSubscriptionAccountNotFound
 }
 
-func (r *Runtime) refreshOwnedAccount(ctx context.Context, owner auth.SubscriptionOwner, account Account) (AccountRefreshResult, error) {
+func (r *Runtime) refreshOwnedAccount(ctx context.Context, op refreshOperation) (AccountRefreshResult, error) {
+	owner, account := op.owner, op.account
 	before, err := r.store.LoadSubscriptionCredentials(ctx, owner, account.ID)
 	if err != nil {
 		return AccountRefreshResult{}, err
 	}
-	_, err = r.runRefresh(ctx, refreshOperation{owner: owner, account: account, afterVersion: &before.TokenRefreshVersion})
+	op.afterVersion = &before.TokenRefreshVersion
+	_, err = r.runRefresh(ctx, op)
 	if err != nil {
 		return AccountRefreshResult{}, err
 	}
@@ -57,10 +58,13 @@ func (r *Runtime) refreshOwnedAccount(ctx context.Context, owner auth.Subscripti
 		QuotaReactivated: r.reactivateRestoredQuota(ctx, owner, account, after)}, nil
 }
 
-func (r *Runtime) manualRefreshError(ctx context.Context, op refreshOperation, holder refreshHolder, refreshErr error) (Account, error) {
+func (r *Runtime) manualRefreshError(ctx context.Context, op refreshOperation, holder refreshHolder, credentials auth.SubscriptionCredentials, refreshErr error) (Account, error) {
 	account, reloadErr := r.observeRefresh(ctx, op)
 	if reloadErr == nil {
 		return account, r.releaseRefreshLease(ctx, op.owner, op.account.ID, holder.leaseID, nil)
+	}
+	if op.strikeRejections {
+		refreshErr = r.strikeRejectedMaintenanceRefresh(ctx, op, holder, credentials, refreshErr)
 	}
 	observability.FromContext(ctx).Warn("Requested subscription credential refresh failed", "account_id", op.account.ID,
 		"provider", op.account.Provider, "reason", RefreshReasonManual, "token_refresh_version", *op.afterVersion, "err", refreshErr)

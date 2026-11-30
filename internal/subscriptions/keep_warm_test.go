@@ -163,11 +163,72 @@ func TestRuntimeKeepWarmConcurrentRefreshersExchangeOnce(t *testing.T) {
 	}
 }
 
-func TestRuntimeKeepWarmFailureNeverDisconnectsSeat(t *testing.T) {
+func TestRuntimeKeepWarmRevokedSeatNeedsReconnect(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		provider auth.SubscriptionProvider
+		rejected *subscriptions.OAuthRefreshError
+		sweepGap time.Duration
+		strikes  int
+	}{
+		{name: "claude invalid_grant", provider: auth.SubscriptionProviderClaude, sweepGap: time.Hour, strikes: 2,
+			rejected: &subscriptions.OAuthRefreshError{Provider: subscriptions.ProviderClaude, Status: http.StatusBadRequest, Code: "invalid_grant"}},
+		{name: "codex refresh_token_invalidated", provider: auth.SubscriptionProviderCodex, sweepGap: 3 * time.Hour, strikes: 3,
+			rejected: &subscriptions.OAuthRefreshError{Provider: subscriptions.ProviderCodex, Status: http.StatusUnauthorized, Code: "refresh_token_invalidated"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clock := &steppedClock{now: time.Now()}
+			store := newKeepWarmStore(clock.Now, keepWarmSeat("revoked", tc.provider, true, auth.SubscriptionAccountStateActive))
+			runtime := subscriptions.NewRuntime(store, runtimeRefreshFunc(func(context.Context, subscriptions.Provider, string) (subscriptions.RefreshedToken, error) {
+				return subscriptions.RefreshedToken{}, tc.rejected
+			}), clock.Now)
+
+			for strike := 1; strike < tc.strikes; strike++ {
+				result, err := runtime.KeepWarm(context.Background(), keepWarmWeek)
+				require.NoError(t, err)
+				require.Equal(t, subscriptions.KeepWarmResult{Due: 1, Failed: 1}, result)
+				require.True(t, store.accounts[0].Enabled, "strike %d alone must not require reconnect", strike)
+				require.Equal(t, strike, store.rejections["revoked"].Count)
+				require.Empty(t, store.cooldowns, "a background strike must not take a usable seat out of routing")
+				clock.Advance(tc.sweepGap)
+			}
+			result, err := runtime.KeepWarm(context.Background(), keepWarmWeek)
+			require.NoError(t, err)
+			require.Equal(t, subscriptions.KeepWarmResult{Due: 1, Failed: 1}, result)
+			require.False(t, store.accounts[0].Enabled, "a refresh token the provider keeps rejecting must require reconnect")
+			require.Equal(t, tc.strikes, store.rejections["revoked"].Count)
+
+			result, err = runtime.KeepWarm(context.Background(), keepWarmWeek)
+			require.NoError(t, err)
+			require.Equal(t, subscriptions.KeepWarmResult{}, result, "a seat that needs reconnect leaves the keep-warm sweep")
+		})
+	}
+}
+
+func TestRuntimeKeepWarmRevokedExhaustedSeatKeepsQuotaReset(t *testing.T) {
+	clock := &steppedClock{now: time.Now()}
+	reset := clock.Now().Add(72 * time.Hour)
+	seat := keepWarmSeat("exhausted", auth.SubscriptionProviderCodex, true, auth.SubscriptionAccountStateExhausted)
+	seat.CooldownUntil = &reset
+	store := newKeepWarmStore(clock.Now, seat)
+	runtime := subscriptions.NewRuntime(store, runtimeRefreshFunc(func(_ context.Context, provider subscriptions.Provider, _ string) (subscriptions.RefreshedToken, error) {
+		return subscriptions.RefreshedToken{}, &subscriptions.OAuthRefreshError{Provider: provider, Status: http.StatusUnauthorized, Code: "refresh_token_invalidated"}
+	}), clock.Now)
+
+	result, err := runtime.KeepWarm(context.Background(), keepWarmWeek)
+	require.NoError(t, err)
+	require.Equal(t, subscriptions.KeepWarmResult{Due: 1, Failed: 1}, result)
+	require.Equal(t, 1, store.rejections["exhausted"].Count)
+	require.Equal(t, auth.SubscriptionAccountStateExhausted, store.accounts[0].State)
+	require.Equal(t, reset, *store.accounts[0].CooldownUntil)
+	require.Empty(t, store.cooldowns)
+}
+
+func TestRuntimeKeepWarmTransientFailureNeverStrikesSeat(t *testing.T) {
 	clock := &steppedClock{now: time.Now()}
 	store := newKeepWarmStore(clock.Now, keepWarmSeat("claude-idle", auth.SubscriptionProviderClaude, true, auth.SubscriptionAccountStateActive))
 	runtime := subscriptions.NewRuntime(store, runtimeRefreshFunc(func(_ context.Context, provider subscriptions.Provider, _ string) (subscriptions.RefreshedToken, error) {
-		return subscriptions.RefreshedToken{}, &subscriptions.OAuthRefreshError{Provider: provider, Status: http.StatusBadRequest, Code: "invalid_grant"}
+		return subscriptions.RefreshedToken{}, &subscriptions.OAuthRefreshError{Provider: provider, Status: http.StatusServiceUnavailable}
 	}), clock.Now)
 
 	for range 3 {
@@ -176,9 +237,9 @@ func TestRuntimeKeepWarmFailureNeverDisconnectsSeat(t *testing.T) {
 		require.Equal(t, subscriptions.KeepWarmResult{Due: 1, Failed: 1}, result)
 		clock.Advance(time.Hour)
 	}
-	require.True(t, store.accounts[0].Enabled, "a background refresh failure must not require reconnect")
-	require.NotEqual(t, auth.SubscriptionAccountStateReconnectRequired, store.healthStates["claude-idle"])
+	require.True(t, store.accounts[0].Enabled, "a transient background refresh failure must not require reconnect")
 	require.Zero(t, store.rejections["claude-idle"].Count)
+	require.Empty(t, store.cooldowns)
 }
 
 func TestRuntimeKeepWarmExchangeSurvivesSweepCancellation(t *testing.T) {
