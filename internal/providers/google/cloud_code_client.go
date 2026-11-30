@@ -104,30 +104,29 @@ func (c *NativeClient) proxyCloudCode(ctx context.Context, cancel context.Cancel
 		_, err = w.Write([]byte(gjson.GetBytes(raw, "response").Raw))
 		return err
 	}
-	return httputil.StreamBody(ctx, cancel, c.idleTimeout(), cloudCodeResponseUnwrapper(resp.Body), resp.StatusCode, w, t)
+	return httputil.StreamBody(ctx, cancel, c.idleTimeout(), newCloudCodeResponseUnwrapper(resp.Body), resp.StatusCode, w, t)
 }
 
-func cloudCodeResponseUnwrapper(body io.Reader) io.Reader {
-	reader, writer := io.Pipe()
-	go func() {
-		lines := bufio.NewReader(body)
-		for {
-			line, err := lines.ReadBytes('\n')
-			if len(line) > 0 {
-				if _, writeErr := writer.Write(unwrapCloudCodeSSELine(line)); writeErr != nil {
-					return
-				}
-			}
-			if err != nil {
-				if err == io.EOF {
-					err = nil
-				}
-				writer.CloseWithError(err)
-				return
-			}
+type cloudCodeResponseUnwrapper struct {
+	lines   *bufio.Reader
+	pending []byte
+}
+
+func newCloudCodeResponseUnwrapper(body io.Reader) *cloudCodeResponseUnwrapper {
+	return &cloudCodeResponseUnwrapper{lines: bufio.NewReader(body)}
+}
+
+func (u *cloudCodeResponseUnwrapper) Read(p []byte) (int, error) {
+	for len(u.pending) == 0 {
+		line, err := u.lines.ReadBytes('\n')
+		u.pending = unwrapCloudCodeSSELine(line)
+		if err != nil && len(u.pending) == 0 {
+			return 0, err
 		}
-	}()
-	return reader
+	}
+	n := copy(p, u.pending)
+	u.pending = u.pending[n:]
+	return n, nil
 }
 
 func unwrapCloudCodeSSELine(line []byte) []byte {
