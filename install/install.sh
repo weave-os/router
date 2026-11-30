@@ -7612,7 +7612,10 @@ fi
 
 if [ "$target" = "antigravity" ]; then
   refuse_unowned_antigravity_app_file "$antigravity_app_launcher"
-  [ -n "$install_dir" ] || refuse_unowned_antigravity_app_file "$(antigravity_app_entry_path)"
+  if [ -z "$install_dir" ]; then
+    refuse_if_symlink "$(antigravity_app_entry_path)"
+    refuse_unowned_antigravity_app_file "$(antigravity_app_entry_path)"
+  fi
   write_antigravity_launcher "$antigravity_launcher" "$antigravity_key_file" "${base_url%/}/antigravity"
   if [ -n "$api_key" ]; then
     write_antigravity_key "$api_key"
