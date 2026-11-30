@@ -2888,11 +2888,10 @@ toggle_claude_beta() {
         ok "Claude Code is already on beta — nothing to do."
         return 0
       fi
-      # `beta off` restores only a stable URL it can trust, so never switch away
-      # from one it would refuse to put back. Checked against the endpoint `beta
-      # off` will restore, which is the current one.
-      if ! router_url_safe "$current"; then
-        warn "Can't switch $(printable_url "$current") to beta: 'beta off' restores only an https (or loopback) stable endpoint. Use claude-beta for beta sessions instead."
+      # Never switch to a beta host that `beta off` would refuse to undo: run the
+      # check `beta off` will run, with the beta host it would find recorded.
+      if ! beta_stable_url_trusted "$current" "$beta_url" "$beta_url"; then
+        warn "Can't switch to beta ($(printable_url "$beta_url")): 'beta off' could not restore $(printable_url "$current") from it. Use claude-beta for beta sessions instead."
         return 0
       fi
       # The status line shows BETA when the base URL matches WEAVE_ROUTER_BETA_URL

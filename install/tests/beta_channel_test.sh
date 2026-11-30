@@ -384,6 +384,19 @@ router "$hosted_redirect_home" beta off || true
   || fail "beta off restored a non-hosted stable URL for a hosted install"
 uninstall_for "$hosted_redirect_home" claude
 
+# A self-hosted install never switches to a beta host that beta off could not
+# undo: the hosted beta host, and a hosted origin named as a moved beta host.
+strand_home="$work/strand"
+mkdir -p "$strand_home"
+install_for "$strand_home" claude --base-url https://self.example.net
+strand_settings="$strand_home/.claude/settings.json"
+WEAVE_ROUTER_BETA_URL="$beta_default" router "$strand_home" beta on || true
+[ "$(jq -r '.env.ANTHROPIC_BASE_URL' "$strand_settings")" = https://self.example.net ] || fail "beta on switched a self-hosted install to the hosted beta host"
+[ ! -e "$strand_home/.claude/.weave-beta-switch.json" ] || fail "beta on left a sidecar for a switch it refused"
+WEAVE_ROUTER_BETA_URL="$hosted" router "$strand_home" beta on || true
+[ "$(jq -r '.env.ANTHROPIC_BASE_URL' "$strand_settings")" = https://self.example.net ] || fail "beta on switched a self-hosted install to a hosted origin"
+uninstall_for "$strand_home" claude
+
 # IPv6 and path characters are valid endpoints: beta on and off must round-trip.
 ipv6_home="$work/ipv6"
 mkdir -p "$ipv6_home"
