@@ -42,7 +42,7 @@ func TestStreamGenerateUnwrapsEnvelopeAndWrapsStreamedChunks(t *testing.T) {
 		})
 
 	assert.JSONEq(t, `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`, gotBody)
-	assert.Equal(t, "gemini-3.8-flash-high:streamGenerateContent", gotModelAction)
+	assert.Equal(t, "gemini-3.8-flash:streamGenerateContent", gotModelAction)
 	assert.Empty(t, gotAuthorization, "the Google sign-in token must not be read as a Gemini API key")
 	assert.Equal(t, "Bearer google-oauth-token", gotCloudCodeAuthorization)
 	assert.Equal(t, "p", gotProject)

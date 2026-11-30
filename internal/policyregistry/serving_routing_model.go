@@ -3,6 +3,7 @@ package policyregistry
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/subscriptions/entitlement"
@@ -54,6 +55,9 @@ func (c *AdmissionDecisionCache) AdmitRoutingModel(ctx context.Context, installa
 			return SessionReleaseBinding{}, ErrRoutingModelChanged
 		}
 		binding, err := decide(ctx, admission)
+		if errors.Is(err, ErrAssignedProfileUnserved) && router.UsesAssignedProfile(model) {
+			return SessionReleaseBinding{}, fmt.Errorf("%w: %w", ErrRoutingModelNotAssigned, err)
+		}
 		if err != nil {
 			return SessionReleaseBinding{}, err
 		}

@@ -1012,6 +1012,12 @@ not listed in `/v1/models` or the installers.
   An installation without a `weave-auto-efficient` row, or a request admitted
   through a subscriber plan, gets `403 routing_model_not_permitted`; it never
   falls back to the `weave-auto` profile.
+- **Unserved assignment.** Each serving target serves only the profiles in its
+  active selection set. A request whose assigned profile is absent from the
+  target that received it is refused, never served from the default lane:
+  `weave-auto-efficient` gets `403 routing_model_not_permitted`, and a
+  `weave-auto` profile assignment gets `403 serving_admission_rejected`. Both
+  are expected refusals, not admission outages (`503`).
 - **Conversation pinning.** A conversation keeps the routing model it started
   with: switching between `weave-auto` and `weave-auto-efficient` returns
   `409 start_new_thread_to_change_router`. A request that omits `model` is

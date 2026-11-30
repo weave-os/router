@@ -502,7 +502,7 @@ func TestProfileAssignmentsDoNotFallBackAndGenerationChangesRebind(t *testing.T)
 	assert.Equal(t, profileKeyOne, next.ProfileKey)
 	projection.ProfileKey = profileKeyTwo
 	_, err = policyregistry.SelectSessionRelease(&initial, projection, first, sets, testRegistryRoot, servingEpoch.Add(time.Minute))
-	require.ErrorContains(t, err, "default fallback is forbidden")
+	require.ErrorIs(t, err, policyregistry.ErrAssignedProfileUnserved)
 	initial.ActivationID = uuid.NewString()
 	_, err = policyregistry.SelectSessionRelease(&initial, projection, first, sets, testRegistryRoot, servingEpoch.Add(time.Minute))
 	require.ErrorContains(t, err, "unknown activation")
