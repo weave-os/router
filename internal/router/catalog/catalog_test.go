@@ -79,15 +79,12 @@ func TestCatalog_BindingsHavePositivePrice(t *testing.T) {
 }
 
 func TestByID_DateStrippedFallback(t *testing.T) {
-	// claude-opus-4-7-20251001 should resolve to claude-opus-4-7.
 	m, ok := ByID("claude-opus-4-7-20251001")
 	require.True(t, ok)
 	assert.Equal(t, "claude-opus-4-7", m.ID)
 }
 
 func TestByID_OpenAIDashedDateStrippedFallback(t *testing.T) {
-	// Regression: catalog's stripper previously only handled Anthropic's compact
-	// 8-digit suffix and missed OpenAI's dashed YYYY-MM-DD shape.
 	m, ok := ByID("gpt-4o-2024-08-06")
 	require.True(t, ok)
 	assert.Equal(t, "gpt-4o", m.ID)
@@ -120,7 +117,6 @@ func TestCodexSubscriptionCoverageComesFromCatalog(t *testing.T) {
 }
 
 func TestPriceFor_UnknownProviderForKnownModel(t *testing.T) {
-	// claude-opus-4-7 is anthropic-only — asking for openai must miss.
 	_, ok := PriceFor(providers.ProviderOpenAI, "claude-opus-4-7")
 	assert.False(t, ok)
 }
@@ -133,11 +129,6 @@ func TestPriceFor_KnownPair(t *testing.T) {
 }
 
 func TestPrimaryPriceFor_LegacyOpusIDsResolve(t *testing.T) {
-	// claude-opus-4-0/4-1/4-5 are legacy passthrough IDs (finding [30]):
-	// registered as capability specs in internal/router/model.go but were
-	// missing from catalog.Models, so PrimaryPriceFor silently returned a
-	// zero Pricing and billing debited $0 for real usage. Prices per the
-	// opus-4-6 comment in catalog.go: 4.1-and-earlier = $15/$75, 4.5 = $5/$25.
 	cases := []struct {
 		id             string
 		inputUSDPer1M  float64
@@ -155,8 +146,22 @@ func TestPrimaryPriceFor_LegacyOpusIDsResolve(t *testing.T) {
 	}
 }
 
+func TestSpendReportingModels_ArePricedButNeverServed(t *testing.T) {
+	prices := map[string]Pricing{}
+	for _, m := range SpendReportingModels {
+		require.NotEmpty(t, m.Providers, "%s needs a priced binding", m.ID)
+		prices[m.ID] = m.Providers[0].Price
+		_, servable := ByID(m.ID)
+		assert.False(t, servable, "%s must stay out of the served catalog", m.ID)
+		assert.Equal(t, TierUnknown, TierFor(m.ID), "%s must stay out of routing tiers", m.ID)
+	}
+	assert.Equal(t, map[string]Pricing{
+		"gpt-5.6":     {InputUSDPer1M: 5.00, OutputUSDPer1M: 30.00, CacheReadMultiplier: 0.10},
+		"gpt-image-2": {InputUSDPer1M: 5.00, OutputUSDPer1M: 10.00, CacheReadMultiplier: 0.25},
+	}, prices)
+}
+
 func TestResolveBinding_PicksFirstAvailable(t *testing.T) {
-	// claude-opus-4-7 is anthropic-only, so it should resolve only when anthropic is available.
 	avail := map[string]struct{}{providers.ProviderAnthropic: {}}
 	b, ok := ResolveBinding("claude-opus-4-7", avail)
 	require.True(t, ok)
@@ -228,18 +233,12 @@ func TestValidateDeployed_FlagsMissingAndUntiered(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "definitely-not-a-model")
 
-	// gpt-4o is priced but has no tier (passthrough only); flag it.
 	err = ValidateDeployed([]string{"gpt-4o"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "gpt-4o")
 }
 
-// TestResolveBinding_WaferTrailingBindings pin the trailing-binding order:
-// Wafer only resolves when the earlier providers are absent, so a deploy with
-// Makora/Together/Fireworks wired never displaces them onto Wafer.
 func TestResolveBinding_WaferTrailingBindings(t *testing.T) {
-	// glm-5.3-flash: DeepInfra leads; Makora, Together, and Wafer trail it,
-	// with Fireworks last.
 	b, ok := ResolveBinding("z-ai/glm-5.3-flash", map[string]struct{}{providers.ProviderDeepInfra: {}})
 	require.True(t, ok)
 	assert.Equal(t, providers.ProviderDeepInfra, b.Provider)
@@ -275,13 +274,11 @@ func TestResolveBinding_WaferTrailingBindings(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, providers.ProviderWaferAnthropic, b.Provider)
 
-	// glm-5.3 (full) is Fireworks-only.
 	b, ok = ResolveBinding("z-ai/glm-5.3", map[string]struct{}{providers.ProviderFireworks: {}})
 	require.True(t, ok)
 	assert.Equal(t, providers.ProviderFireworks, b.Provider)
 	assert.Equal(t, "accounts/fireworks/models/glm-5p3", b.UpstreamID)
 
-	// glm-5.2: Together leads; Wafer is retired and no longer resolves.
 	b, ok = ResolveBinding("z-ai/glm-5.2", map[string]struct{}{providers.ProviderTogether: {}, providers.ProviderWafer: {}})
 	require.True(t, ok)
 	assert.Equal(t, providers.ProviderTogether, b.Provider)
@@ -295,7 +292,6 @@ func TestResolveBinding_WaferTrailingBindings(t *testing.T) {
 	_, ok = ResolveBinding("z-ai/glm-5.2", map[string]struct{}{providers.ProviderWafer: {}, providers.ProviderWaferAnthropic: {}})
 	assert.False(t, ok)
 
-	// kimi-k3.1: Fireworks leads, Together second, OpenRouter last.
 	b, ok = ResolveBinding("moonshotai/kimi-k3.1", map[string]struct{}{providers.ProviderFireworks: {}, providers.ProviderTogether: {}, providers.ProviderOpenRouter: {}})
 	require.True(t, ok)
 	assert.Equal(t, providers.ProviderFireworks, b.Provider)
@@ -310,7 +306,6 @@ func TestResolveBinding_WaferTrailingBindings(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "moonshotai/kimi-k3.1-pro", UpstreamIDFor("moonshotai/kimi-k3.1", b.UpstreamID))
 
-	// kimi-k3: Fireworks leads, OpenRouter second, Wafer last.
 	b, ok = ResolveBinding("moonshotai/kimi-k3", map[string]struct{}{providers.ProviderOpenRouter: {}, providers.ProviderWafer: {}})
 	require.True(t, ok)
 	assert.Equal(t, providers.ProviderOpenRouter, b.Provider)
@@ -324,8 +319,6 @@ func TestResolveBinding_WaferTrailingBindings(t *testing.T) {
 	assert.Equal(t, providers.ProviderWaferAnthropic, b.Provider)
 	assert.Equal(t, "Kimi-K3", b.UpstreamID)
 
-	// deepseek-v4-flash: Makora leads, OpenRouter second, Wafer's fast-tier
-	// binding last; wafer_anthropic trails it.
 	b, ok = ResolveBinding("deepseek/deepseek-v4-flash", map[string]struct{}{providers.ProviderOpenRouter: {}, providers.ProviderWafer: {}})
 	require.True(t, ok)
 	assert.Equal(t, providers.ProviderOpenRouter, b.Provider)
@@ -421,8 +414,6 @@ func TestMiMoV26ProDeepInfraImageLimit(t *testing.T) {
 	assert.Equal(t, 4, binding.MaxImagesPerRequest)
 }
 
-// TestWaferPricing pins the per-1M rates and cache multipliers as published on
-// wafer.ai, since billing debits flow straight through these numbers.
 func TestWaferPricing(t *testing.T) {
 	cases := []struct {
 		model     string
@@ -508,8 +499,6 @@ func TestSubscriptionOverflowBindingsTrailOpenRouterVendorModels(t *testing.T) {
 }
 
 func TestCustomToolUnsupportedSet(t *testing.T) {
-	// MiMo v2.6 Pro returns {} for Codex's projected exec tool on DeepInfra and
-	// OpenRouter alike, so the flag is model-wide. Its Flash sibling is unaffected.
 	set := CustomToolUnsupportedSet()
 	assert.Contains(t, set, ModelMiMoV26Pro)
 	assert.NotContains(t, set, ModelMiMoV26Flash)
