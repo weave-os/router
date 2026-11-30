@@ -1061,7 +1061,8 @@ if [ "$target" = "antigravity" ]; then
   if [ "$(uname -s)" = "Darwin" ]; then
     antigravity_app_entry="$antigravity_base/Library/LaunchAgents/ai.workweave.router-antigravity-app.plist"
   fi
-  for antigravity_path in "$antigravity_app_launcher" "$antigravity_app_entry"; do
+  [ -z "$install_dir" ] || antigravity_app_entry=""
+  for antigravity_path in "$antigravity_app_launcher" $antigravity_app_entry; do
     refuse_if_symlink "$antigravity_path"
     grep -Fq "Weave Router Antigravity App launcher." "$antigravity_path" 2>/dev/null || continue
     case "$antigravity_path" in

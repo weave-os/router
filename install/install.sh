@@ -2906,7 +2906,7 @@ PLIST_EOF
       refuse_unowned_antigravity_app_file "$entry"
       mkdir -p "$(dirname "$entry")"
       printf '%s\n' '[Desktop Entry]' "# $WEAVE_ANTIGRAVITY_APP_MARKER" 'Type=Application' \
-        'Name=Antigravity (Weave Router)' "Exec=$launcher %U" 'Icon=antigravity' 'Categories=Development;' >"$entry"
+        'Name=Antigravity (Weave Router)' "Exec=\"$launcher\" %U" 'Icon=antigravity' 'Categories=Development;' >"$entry"
       ok "Start 'Antigravity (Weave Router)' or run $launcher to route the Antigravity App."
       ;;
   esac
@@ -7610,7 +7610,7 @@ if [ "$target" = "antigravity" ]; then
     *) info "Put $(dirname "$antigravity_launcher") first on your PATH so agy runs through the router." ;;
   esac
   write_antigravity_app_launcher "$antigravity_app_launcher" "$antigravity_key_file" "${base_url%/}/antigravity"
-  install_antigravity_app_entry "$antigravity_app_launcher"
+  [ -n "$install_dir" ] || install_antigravity_app_entry "$antigravity_app_launcher"
   [ "$mode" = "update" ] || print_uninstall_hint
   exit 0
 fi
