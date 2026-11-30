@@ -22,9 +22,10 @@ import (
 )
 
 const (
-	telemetryQueueSize     = 128
-	reservedRequestSlots   = 32
-	installationQueueShare = telemetryQueueSize / 2
+	telemetryQueueSize        = 128
+	reservedRequestSlots      = 32
+	installationQueueShare    = telemetryQueueSize / 2
+	telemetryIsolationRetries = 3
 )
 
 type TelemetryRepo struct {
@@ -205,6 +206,7 @@ func (b *TelemetryBatcher) flush(rows []*telemetryWrite) {
 }
 
 func (b *TelemetryBatcher) persist(ctx context.Context, active []*telemetryWrite) {
+	retries := 0
 	for len(active) > 0 {
 		executed, err := b.send(ctx, active)
 		if err == nil {
@@ -226,12 +228,13 @@ func (b *TelemetryBatcher) persist(ctx context.Context, active []*telemetryWrite
 		rest = append(rest, active[:executed]...)
 		rest = append(rest, active[executed+1:]...)
 		var pgErr *pgconn.PgError
-		if !errors.As(err, &pgErr) || (!strings.HasPrefix(pgErr.Code, "22") && !strings.HasPrefix(pgErr.Code, "23")) {
+		if !errors.As(err, &pgErr) || (!strings.HasPrefix(pgErr.Code, "22") && !strings.HasPrefix(pgErr.Code, "23")) || retries >= telemetryIsolationRetries {
 			for _, w := range rest {
 				b.settle(w, err)
 			}
 			return
 		}
+		retries++
 		active = rest
 	}
 }

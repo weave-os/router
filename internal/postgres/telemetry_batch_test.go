@@ -255,3 +255,27 @@ func TestTelemetryBatchCommitFailureSettlesAll(t *testing.T) {
 	require.Equal(t, 0, p.rollbacks)
 	require.Equal(t, 1, p.commits)
 }
+
+func TestTelemetryBatchBoundsIsolationRetries(t *testing.T) {
+	p := &batchProbe{exec: func(_ context.Context, query string) error {
+		if query == "invalid" {
+			return &pgconn.PgError{Code: "23514"}
+		}
+		return nil
+	}}
+	repo := NewTelemetryRepo(nil)
+	b := repo.StartBatchedWrites(p, slog.Default())
+	results := make([]chan error, 5)
+	for i := range results {
+		results[i] = make(chan error, 1)
+		require.NoError(t, b.submit(&telemetryWrite{query: "invalid", result: results[i]}))
+	}
+	require.NoError(t, b.Close(t.Context()))
+	for _, result := range results {
+		require.Error(t, <-result)
+	}
+	require.Equal(t, []int{5, 4, 3, 2}, p.calls)
+	require.Equal(t, 0, p.commits)
+	require.Equal(t, 4, p.rollbacks)
+	require.EqualValues(t, 5, b.failed.Load())
+}
