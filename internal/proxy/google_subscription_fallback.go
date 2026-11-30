@@ -22,6 +22,9 @@ func withGoogleSubscriptionPaidFallback(attempt dispatch.UpstreamAttempt, commit
 		if authorize := dispatch.AuthorizationFromContext(paidCtx); authorize != nil && authorize(paidCtx, inference.Target{Provider: decision.Provider, CatalogID: decision.Model}) != nil {
 			return err
 		}
+		if paidAttemptForbidden(paidCtx, requestcontext.CredentialsFromContext(paidCtx)) {
+			return err
+		}
 		if paidErr := attempt(paidCtx, decision, upstream); paidErr != nil {
 			return paidErr
 		}
