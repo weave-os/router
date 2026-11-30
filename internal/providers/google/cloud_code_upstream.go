@@ -4,6 +4,9 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"time"
+
+	providerhttp "weave-os/router/internal/providers/httputil"
 )
 
 const CloudCodeBaseURL = "https://cloudcode-pa.googleapis.com"
@@ -30,6 +33,7 @@ func NewCloudCodeUpstream(baseURL string) (*CloudCodeUpstream, error) {
 				}
 			}
 		},
+		Transport:     providerhttp.NewTransport(5*time.Second, 5*time.Second),
 		FlushInterval: -1,
 	}}, nil
 }
