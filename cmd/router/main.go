@@ -119,11 +119,7 @@ func main() {
 		_, err := conn.Exec(ctx, "SET search_path TO router, public")
 		return err
 	}
-	cfg.MaxConns = 6
-	cfg.MinConns = 1
-	cfg.MaxConnLifetime = 30 * time.Minute
-	cfg.MaxConnIdleTime = 10 * time.Minute
-	cfg.HealthCheckPeriod = 1 * time.Minute
+	configurePool(cfg)
 
 	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
 	if err != nil {
@@ -182,6 +178,7 @@ func main() {
 	}
 
 	repo := postgres.NewRepository(pool, encryptor)
+	defer startTelemetryWrites(repo, pool, logger)()
 	discoveryHTTPClient, err := providerHTTP.NewModelDiscoveryClient(config.GetOr("ROUTER_MODEL_DISCOVERY_PRIVATE_ORIGINS", ""))
 	if err != nil {
 		logger.Error("Invalid model discovery private-origin configuration", "err", err)

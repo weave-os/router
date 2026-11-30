@@ -14,9 +14,21 @@ into `auth.Service` and `proxy.Service`. Operator-facing variables are listed in
   first even when `DATABASE_URL` omits `?search_path=router`. It is not an
   isolation boundary: names missing from `router` and qualified `public.*`
   references still reach `public`.
-- **Small pool.** The pool is capped at 6 connections; the API-key cache and the
+- **Small pool.** The pool defaults to 1–6 connections; the API-key cache and the
   in-process LRUs absorb most reads. Sustained pool wait above ~1 ms with session
   pinning on is the signal to move pin traffic off Postgres, not to grow the pool.
+  Budget `ROUTER_DB_MAX_CONNS × peak replicas` across overlapping revisions,
+  leaving room for migrations, operators, and other applications. Compare pool
+  acquisition wait, rows persisted per second, queue depth, and rejected/failed
+  rows under the same burst before raising the limits.
+- **Telemetry writes.** One worker pipelines up to 50 request and attempt inserts
+  per implicit transaction, flushing every 200 ms or when the batch fills. The
+  queue admits 128 additional rows and rejects new writes when full or closed.
+  Attempts return after admission; background request writers receive the commit
+  result. Billing writes remain independent. A flush has a 1.5 s budget. Confirmed
+  data/constraint failures split the batch to isolate a bad row; uncertain commits
+  are never replayed. Shutdown drains accepted rows for up to one second before
+  canceling outstanding writes and closing the pool.
 - **Startup ping.** pgxpool connects lazily, so boot pings once; a failure keeps
   `/startupz` unsuccessful until the database recovers instead of making the first
   request build the pool inside its own budget.

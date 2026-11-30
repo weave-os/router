@@ -4,7 +4,6 @@ import (
 	"context"
 	"github.com/google/uuid"
 	"weave-os/router/internal/inference"
-	"weave-os/router/internal/postgres/dbbudget"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/sqlc"
 	"weave-os/router/internal/telemetry"
@@ -17,7 +16,7 @@ func (r *TelemetryRepo) InsertInferenceAttempt(ctx context.Context, p telemetry.
 	if err != nil {
 		return err
 	}
-	return dbbudget.Queries(r.tx).InsertInferenceAttempt(ctx, inferenceAttemptParams(id, p.Event))
+	return r.attempts.InsertInferenceAttempt(ctx, inferenceAttemptParams(id, p.Event))
 }
 
 func inferenceAttemptParams(installationID uuid.UUID, event inference.AttemptEvent) sqlc.InsertInferenceAttemptParams {

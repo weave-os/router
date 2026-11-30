@@ -30,14 +30,6 @@ func int64PtrFromUSD(usd *float64) *int64 {
 	return &v
 }
 
-type TelemetryRepo struct {
-	tx sqlc.DBTX
-}
-
-func NewTelemetryRepo(tx sqlc.DBTX) *TelemetryRepo {
-	return &TelemetryRepo{tx: tx}
-}
-
 var _ turnrecord.TelemetryRepository = (*TelemetryRepo)(nil)
 
 func (r *TelemetryRepo) InsertRequestTelemetry(ctx context.Context, p turnrecord.InsertTelemetryParams) error {
@@ -225,7 +217,7 @@ func (r *TelemetryRepo) InsertRequestTelemetry(ctx context.Context, p turnrecord
 		LatestToolCallCounts:                     p.LatestToolCallCounts,
 	}
 	applyServingTelemetryParams(&params, p)
-	return dbbudget.Queries(r.tx).InsertRequestTelemetry(ctx, params)
+	return r.requests.InsertRequestTelemetry(ctx, params)
 }
 
 func inferenceSummaryString(summary *inference.OperationSummary, field func(inference.OperationSummary) string) *string {
