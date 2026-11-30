@@ -45,6 +45,7 @@ func (r *telemetryBatchResult) Close() error { return nil }
 type batchProbe struct {
 	calls     []int
 	exec      func(context.Context, string) error
+	commitErr error
 	commits   int
 	rollbacks int
 }
@@ -60,7 +61,7 @@ func (t *probeTx) SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults 
 
 func (t *probeTx) Commit(context.Context) error {
 	t.p.commits++
-	return nil
+	return t.p.commitErr
 }
 
 func (t *probeTx) Rollback(context.Context) error {
@@ -235,5 +236,22 @@ func TestTelemetryBatchRetriesRolledBackPrefix(t *testing.T) {
 	require.NoError(t, <-second)
 	require.Equal(t, []int{3, 2}, p.calls)
 	require.Equal(t, 1, p.rollbacks)
+	require.Equal(t, 1, p.commits)
+}
+
+func TestTelemetryBatchCommitFailureSettlesAll(t *testing.T) {
+	commitFailure := errors.New("commit state unknown")
+	p := &batchProbe{commitErr: commitFailure}
+	repo := NewTelemetryRepo(nil)
+	b := repo.StartBatchedWrites(p, slog.Default())
+	first := make(chan error, 1)
+	second := make(chan error, 1)
+	require.NoError(t, b.submit(&telemetryWrite{query: "valid", result: first}))
+	require.NoError(t, b.submit(&telemetryWrite{query: "valid", result: second}))
+	require.NoError(t, b.Close(t.Context()))
+	require.ErrorIs(t, <-first, commitFailure)
+	require.ErrorIs(t, <-second, commitFailure)
+	require.Equal(t, []int{2}, p.calls)
+	require.Equal(t, 0, p.rollbacks)
 	require.Equal(t, 1, p.commits)
 }
