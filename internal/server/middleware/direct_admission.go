@@ -41,6 +41,7 @@ func prepareDirectTest(c *gin.Context, svc *auth.Service, cfg *ServingAdmissionC
 	credential := extractToken(c)
 	c.Request.Header.Del("Authorization")
 	c.Request.Header.Del("x-api-key")
+	c.Request.Header.Del("x-goog-api-key")
 	c.Request.Header.Del("X-Weave-User-Email")
 	c.Request.Header.Del("X-Weave-User-Name")
 	c.Request.Header.Set(auth.RouterKeyHeader, credential)
