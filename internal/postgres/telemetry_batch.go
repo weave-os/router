@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math/bits"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -206,13 +207,23 @@ func (b *TelemetryBatcher) flush(rows []*telemetryWrite) {
 }
 
 func (b *TelemetryBatcher) persist(ctx context.Context, active []*telemetryWrite) {
-	b.persistSegment(ctx, active)
+	budget := isolationBudget(len(active))
+	logged := false
+	b.persistSegment(ctx, active, &budget, &logged)
 }
 
-func (b *TelemetryBatcher) persistSegment(ctx context.Context, segment []*telemetryWrite) {
+func isolationBudget(rows int) int {
+	if rows < 2 {
+		return 1
+	}
+	return 4*bits.Len(uint(rows-1)) + 4
+}
+
+func (b *TelemetryBatcher) persistSegment(ctx context.Context, segment []*telemetryWrite, budget *int, logged *bool) {
 	if len(segment) == 0 {
 		return
 	}
+	*budget--
 	executed, err := b.send(ctx, segment)
 	if err == nil {
 		for _, w := range segment {
@@ -220,8 +231,8 @@ func (b *TelemetryBatcher) persistSegment(ctx context.Context, segment []*teleme
 		}
 		return
 	}
-	b.logFailure(segment, executed, err)
-	if executed < 0 || executed == len(segment) || len(segment) == 1 {
+	b.logFailure(segment, executed, err, logged)
+	if executed < 0 || executed == len(segment) || len(segment) == 1 || *budget < 2 {
 		for _, w := range segment {
 			b.settle(w, err)
 		}
@@ -235,8 +246,14 @@ func (b *TelemetryBatcher) persistSegment(ctx context.Context, segment []*teleme
 		return
 	}
 	middle := len(segment) / 2
-	b.persistSegment(ctx, segment[:middle])
-	b.persistSegment(ctx, segment[middle:])
+	b.persistSegment(ctx, segment[:middle], budget, logged)
+	if *budget <= 0 {
+		for _, w := range segment[middle:] {
+			b.settle(w, err)
+		}
+		return
+	}
+	b.persistSegment(ctx, segment[middle:], budget, logged)
 }
 
 func (b *TelemetryBatcher) send(ctx context.Context, active []*telemetryWrite) (int, error) {
@@ -281,13 +298,18 @@ func (b *TelemetryBatcher) send(ctx context.Context, active []*telemetryWrite) (
 	return executed, nil
 }
 
-func (b *TelemetryBatcher) logFailure(active []*telemetryWrite, executed int, err error) {
+func (b *TelemetryBatcher) logFailure(active []*telemetryWrite, executed int, err error, logged *bool) {
 	code := ""
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		code = pgErr.Code
 	}
-	b.logger.Warn("Telemetry batch failed", "rows", len(active), "executed", executed, "queue_depth", len(b.queue), "sqlstate", code, "err", err)
+	if !*logged {
+		*logged = true
+		b.logger.Warn("Telemetry batch failed", "rows", len(active), "executed", executed, "queue_depth", len(b.queue), "sqlstate", code, "err", err)
+		return
+	}
+	b.logger.Debug("Telemetry batch failed", "rows", len(active), "executed", executed, "queue_depth", len(b.queue), "sqlstate", code, "err", err)
 }
 
 func (b *TelemetryBatcher) settle(w *telemetryWrite, err error) {

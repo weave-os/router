@@ -28,8 +28,8 @@ into `auth.Service` and `proxy.Service`. Operator-facing variables are listed in
   writes; canceling a waiter does not discard an accepted row.
   Attempts return after admission; background request writers receive the commit
   result. Billing writes remain independent. A flush has a 1.5 s budget. Confirmed
-  data/constraint failures bisect the batch to isolate a bad row; uncertain
-  commits are never replayed. Each batch send gets its own span, and failed
+  data/constraint failures bisect the batch within a bounded send budget to
+  isolate a bad row; uncertain commits are never replayed. Each batch send gets its own span, and failed
   attempt writes log the operation ID and attempt index.
   Shutdown drains accepted rows for up to 1.5 seconds before
   canceling outstanding writes and closing the pool.

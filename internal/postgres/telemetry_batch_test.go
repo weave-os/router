@@ -265,5 +265,28 @@ func TestTelemetryBatchKeepsHealthyRowsAroundManyBadRows(t *testing.T) {
 			require.NoError(t, <-result)
 		}
 	}
-	require.LessOrEqual(t, len(p.calls), 11)
+	require.Equal(t, []int{5, 2, 1, 1, 3, 1, 2, 1, 1}, p.calls)
+}
+
+func TestTelemetryBatchStopsBisectingAtBudget(t *testing.T) {
+	p := &batchProbe{exec: func(_ context.Context, query string) error {
+		if query == "invalid" {
+			return &pgconn.PgError{Code: "23514"}
+		}
+		return nil
+	}}
+	repo := NewTelemetryRepo(nil)
+	b := repo.StartBatchedWrites(p, slog.Default())
+	results := make([]chan error, 50)
+	for i := range results {
+		results[i] = make(chan error, 1)
+		require.NoError(t, b.submit(&telemetryWrite{query: "invalid", result: results[i]}))
+	}
+	require.NoError(t, b.Close(t.Context()))
+	for _, result := range results {
+		require.Error(t, <-result)
+	}
+	require.Len(t, p.calls, isolationBudget(len(results)))
+	require.Equal(t, 0, p.commits)
+	require.EqualValues(t, 50, b.failed.Load())
 }
