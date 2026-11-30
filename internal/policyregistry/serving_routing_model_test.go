@@ -233,3 +233,15 @@ func TestAdmissionRoutingModelKeepsTheConversationsAssignedProfile(t *testing.T)
 		})
 	}
 }
+
+func TestPlanBoundConversationCannotSwitchToAutoEfficient(t *testing.T) {
+	maxProfile, ok := entitlement.ServingProfileFor(entitlement.PlanMax)
+	require.True(t, ok)
+	store := &routingAdmissionStore{projection: AdmissionProjection{Target: TargetStable, ProfileKey: maxProfile.Key, ProfileName: maxProfile.Name, Plan: entitlement.PlanMax, EntitlementVersion: 3, AssignmentGeneration: 3}}
+	_, planBound, err := routingAdmissionCache(t, store).AdmitRoutingModel(context.Background(), "installation", "credential", "plan-conversation", router.ModelAutomatic, routingReleaseDecision)
+	require.NoError(t, err)
+	assert.Equal(t, entitlement.PlanMax, planBound.Plan)
+
+	_, _, err = routingAdmissionCache(t, store).AdmitRoutingModel(context.Background(), "installation", "credential", "plan-conversation", router.ModelAutoEfficient, routingReleaseDecision)
+	require.ErrorIs(t, err, ErrRoutingModelChanged, "a conversation bound under the plan must not silently move to the efficient profile")
+}
