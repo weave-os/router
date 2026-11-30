@@ -24,3 +24,12 @@ func TestCloudCodeSignInFundsOnlyGoogle(t *testing.T) {
 		assert.True(t, creds == nil || string(creds.APIKey) != "google-oauth-token", provider)
 	}
 }
+
+func TestCloudCodeSignInCountsAsCustomerFundingBeforeIngressCopiesIt(t *testing.T) {
+	signedIn := http.Header{"Authorization": []string{"Bearer google-oauth-token"}}
+	routerKey := http.Header{"Authorization": []string{"Bearer rk_router-key"}}
+
+	assert.True(t, credentials.RequestPresentsCoveringSubscription(t.Context(), signedIn, requestcontext.RoutePathCloudCodeStream))
+	assert.False(t, credentials.RequestPresentsCoveringSubscription(t.Context(), routerKey, requestcontext.RoutePathCloudCodeStream))
+	assert.False(t, credentials.RequestPresentsCoveringSubscription(t.Context(), signedIn, requestcontext.RoutePathMessages))
+}

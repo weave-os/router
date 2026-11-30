@@ -21,6 +21,8 @@ func RequestPresentsCoveringSubscription(ctx context.Context, headers http.Heade
 		return anthropic != "" || ManagedSubscriptionEnrolled(ctx, subscriptions.ProviderClaude)
 	case requestcontext.RoutePathChatCompletions, requestcontext.RoutePathResponses:
 		return codex != "" || ManagedSubscriptionEnrolled(ctx, subscriptions.ProviderCodex)
+	case requestcontext.RoutePathCloudCodeStream:
+		return requestcontext.CloudCodeSignInToken(headers.Get("Authorization")) != ""
 	default:
 		return false
 	}
