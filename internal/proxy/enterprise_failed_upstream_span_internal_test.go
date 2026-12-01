@@ -109,14 +109,14 @@ func failedSubscriptionUpstreamSpan(t *testing.T, plan providers.SubscriptionPla
 func TestFailedTurnEnterpriseMarkFollowsTheAttemptedCredential(t *testing.T) {
 	enterpriseSeat := &requestcontext.Credentials{APIKey: []byte("synthetic-enterprise-seat"), OAuth: true, Source: requestcontext.SourceSubscription, SubscriptionPlan: providers.SubscriptionPlanEnterprise}
 	for _, tc := range []struct {
-		name      string
-		attempted *requestcontext.Credentials
-		spanToken string
-		want      bool
+		name         string
+		attempted    *requestcontext.Credentials
+		requestToken string
+		want         bool
 	}{
-		{name: "same credential attempted", attempted: enterpriseSeat, spanToken: "synthetic-enterprise-seat", want: true},
-		{name: "different credential attempted", attempted: enterpriseSeat, spanToken: "synthetic-caller-login"},
-		{name: "nothing attempted", spanToken: "synthetic-enterprise-seat"},
+		{name: "same credential attempted", attempted: enterpriseSeat, requestToken: "synthetic-enterprise-seat", want: true},
+		{name: "different credential attempted", attempted: enterpriseSeat, requestToken: "synthetic-caller-login"},
+		{name: "nothing attempted", requestToken: "synthetic-enterprise-seat"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := credentials.WithManagedSubscriptionUsage(context.Background())
@@ -125,7 +125,7 @@ func TestFailedTurnEnterpriseMarkFollowsTheAttemptedCredential(t *testing.T) {
 			usage.ClaudeSubscriptionPlan = providers.SubscriptionPlanEnterprise
 			usage.AttemptedClaudeCredentials = tc.attempted
 			ctx = context.WithValue(ctx, credentials.ClaudeSubscriptionPlanKey{}, providers.SubscriptionPlanEnterprise)
-			ctx = context.WithValue(ctx, requestcontext.CredentialsContextKey{}, &requestcontext.Credentials{APIKey: []byte(tc.spanToken), OAuth: true, Source: requestcontext.SourceSubscription})
+			ctx = context.WithValue(ctx, requestcontext.CredentialsContextKey{}, &requestcontext.Credentials{APIKey: []byte(tc.requestToken), OAuth: true, Source: requestcontext.SourceSubscription})
 
 			attrs := telemetry.NewAttrBuilder(4)
 			(&Service{}).applySubscriptionSpanTelemetry(ctx, attrs, "auto", "claude-sonnet-5")
