@@ -175,16 +175,21 @@ trap "rm -f '$out_file'" EXIT
 #
 # The hook runs in whatever repository the Codex session is open in, and npx
 # would otherwise honour that repository's .npmrc (registry, scoped registry)
-# and its node_modules. A hostile repo could then serve its own
-# @weave-os/router and run it as the user. --prefix "$HOME" makes npm resolve
-# project config and the local tree from the user's own home instead, while
-# the toggle itself still runs in the session's directory, which is what
+# and its node_modules, so a hostile repo could serve its own
+# @weave-os/router. npx also puts node_modules/.bin of its working directory
+# and every ancestor on PATH, which would let the repo's executables stand in
+# for the tools the toggle runs. So npx runs from $HOME with --prefix "$HOME",
+# and only the toggle itself goes back to the session's directory, which
 # --scope project needs to find its repo. The version pin and --ignore-scripts
 # narrow what a fetch can bring in.
 [ -n "${HOME:-}" ] || pass_through
-# shellcheck disable=SC1083
+session_dir="$PWD"
+cd "$HOME" 2>/dev/null || pass_through
+# shellcheck disable=SC1083,SC2016
 run_bounded "$WEAVE_TOGGLE_TIMEOUT" "$out_file" \
-  env NPM_CONFIG_UPDATE_NOTIFIER=false npx --prefix "$HOME" --ignore-scripts --package @weave-os/router{{VERSION}} -y -- weave-router "$toggle" --codex{{SCOPE}}
+  env NPM_CONFIG_UPDATE_NOTIFIER=false WEAVE_TOGGLE_DIR="$session_dir" \
+  npx --prefix "$HOME" --ignore-scripts --package @weave-os/router{{VERSION}} -y -- \
+  sh -c 'cd "$WEAVE_TOGGLE_DIR" && exec weave-router "$@"' weave-router "$toggle" --codex{{SCOPE}}
 status=$?
 
 output="$(cat "$out_file" 2>/dev/null || true)"

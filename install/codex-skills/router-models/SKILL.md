@@ -15,7 +15,7 @@ router dashboard's settings page.
 Start by running:
 
 ```bash
-npx --prefix "$HOME" --ignore-scripts --package @weave-os/router{{VERSION}} -y -- weave-router models --codex{{SCOPE}}
+(cd "$HOME" && WEAVE_TOGGLE_DIR="$OLDPWD" npx --prefix "$HOME" --ignore-scripts --package @weave-os/router{{VERSION}} -y -- sh -c 'cd "$WEAVE_TOGGLE_DIR" && exec weave-router "$@"' weave-router models --codex{{SCOPE}})
 ```
 
 That prints every deployed model grouped by provider, with `[x]` for models the

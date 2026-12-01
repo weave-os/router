@@ -150,7 +150,7 @@ pkg_json="$(dirname "$installer")/package.json"
 [ -f "$pkg_json" ] || pkg_json="$(dirname "$installer")/npm/package.json"
 pkg_version="$(sed -nE 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/p' "$pkg_json" | head -n 1)"
 [ -n "$pkg_version" ] || fail "could not read the installer's package version from $pkg_json"
-grep -Fq "npx --prefix \"\$HOME\" --ignore-scripts --package @weave-os/router@$pkg_version -y -- weave-router off --codex" "$skill" \
+grep -Fq "(cd \"\$HOME\" && WEAVE_TOGGLE_DIR=\"\$OLDPWD\" npx --prefix \"\$HOME\" --ignore-scripts --package @weave-os/router@$pkg_version -y -- sh -c 'cd \"\$WEAVE_TOGGLE_DIR\" && exec weave-router \"\$@\"' weave-router off --codex" "$skill" \
   || fail "Codex disable-routing skill does not run a pinned, repo-independent npx"
 grep -Fq '{{VERSION}}' "$skill" \
   && fail "Codex disable-routing skill still carries the unsubstituted {{VERSION}} token"
