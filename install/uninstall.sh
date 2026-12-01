@@ -1070,7 +1070,8 @@ if [ "$target" = "antigravity" ]; then
   }
   antigravity_cloud_code_url="$(antigravity_app_cloud_code_url "$antigravity_base")"
   antigravity_user_cloud_code_url=""
-  [ "$antigravity_base" = "$(cd "$HOME" && pwd)" ] || antigravity_user_cloud_code_url="$(antigravity_app_cloud_code_url "$HOME")"
+  [ -z "$install_dir" ] || [ "$(cd "$antigravity_base" 2>/dev/null && pwd -P)" = "$(cd "$HOME" && pwd -P)" ] \
+    || antigravity_user_cloud_code_url="$(antigravity_app_cloud_code_url "$HOME")"
   for antigravity_path in "${antigravity_app_paths[@]}"; do
     refuse_if_symlink "$antigravity_path"
     grep -Fq "Weave Router Antigravity App launcher." "$antigravity_path" 2>/dev/null || continue
