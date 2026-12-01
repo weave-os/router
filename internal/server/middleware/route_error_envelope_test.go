@@ -139,3 +139,33 @@ func TestRouteErrorEnvelope_PanicStillReturns500(t *testing.T) {
 
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
 }
+
+func TestRouteErrorEnvelope_InvalidKeyUsesTheContractCode(t *testing.T) {
+	for _, format := range []flags.RouteDecisionFormat{flags.RouteDecisionFormatFull, flags.RouteDecisionFormatCompact} {
+		t.Run(string(format), func(t *testing.T) {
+			engine := routeEnvelopeEngine(format, func(c *gin.Context) {
+				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"type": "error", "error": gin.H{"type": "authentication_error", "code": "invalid_key", "message": "Invalid or missing Router API key."}})
+			})
+
+			rec, got := serveRoute(t, engine)
+
+			require.Equal(t, http.StatusUnauthorized, rec.Code)
+			errorBody, ok := got["error"].(map[string]any)
+			require.True(t, ok)
+			assert.Equal(t, "invalid_api_key", errorBody["code"])
+		})
+	}
+}
+
+func TestRouteErrorEnvelope_UnauthenticatedRefusalUsesTheContractCode(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	engine.POST("/v1/route", middleware.WithRouteErrorEnvelope(), func(c *gin.Context) {
+		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"type": "error", "error": gin.H{"type": "authentication_error", "code": "invalid_key", "message": "Invalid or missing Router API key."}})
+	})
+
+	rec, got := serveRoute(t, engine)
+
+	require.Equal(t, http.StatusUnauthorized, rec.Code)
+	assert.Equal(t, map[string]any{"type": "error", "error": map[string]any{"type": "authentication_error", "code": "invalid_api_key", "message": "Invalid or missing Router API key."}}, got)
+}

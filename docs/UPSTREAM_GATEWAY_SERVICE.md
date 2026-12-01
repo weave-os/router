@@ -95,7 +95,8 @@ mode.
   refusals written before the organization's flag overrides load (an invalid
   key, a gateway surface or hop refusal), errors keep their existing body and
   a nested `error` object gains `error.code` (its `type`, or `no_decision` /
-  `invalid_request` when it has none), so one parser reads both shapes.
+  `invalid_request` when it has none), so one parser reads both shapes. A
+  missing or invalid key is `401 invalid_api_key` in both modes.
 - **Credential isolation.** After verification the router removes
   `Authorization`, `x-api-key` and the router-key header from the request, so
   the inbound token can never be copied onto an upstream call.

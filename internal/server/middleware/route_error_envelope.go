@@ -10,6 +10,7 @@ import (
 	"github.com/tidwall/sjson"
 
 	"weave-os/router/internal/flags"
+	"weave-os/router/internal/refusal"
 )
 
 type RouteErrorCode string
@@ -17,7 +18,12 @@ type RouteErrorCode string
 const (
 	RouteErrorInvalidRequest RouteErrorCode = "invalid_request"
 	RouteErrorNoDecision     RouteErrorCode = "no_decision"
+	RouteErrorInvalidAPIKey  RouteErrorCode = "invalid_api_key"
 )
+
+var routeErrorCodeByRefusalCode = map[string]RouteErrorCode{
+	refusal.InvalidKey.Contract().Code: RouteErrorInvalidAPIKey,
+}
 
 func AbortRouteError(c *gin.Context, status int, code RouteErrorCode, message string) {
 	c.AbortWithStatusJSON(status, compactRouteError(string(code), message, ""))
@@ -104,10 +110,17 @@ func (w *routeErrorEnvelopeWriter) flush() {
 
 func withRouteErrorCode(status int, raw []byte) []byte {
 	errField := gjson.GetBytes(raw, "error")
-	if !errField.IsObject() || errField.Get("code").Exists() {
+	if !errField.IsObject() {
 		return raw
 	}
-	withCode, err := sjson.SetBytes(raw, "error.code", routeErrorCode(status, errField.Get("type").String()))
+	code := errField.Get("code").String()
+	if code == "" {
+		code = errField.Get("type").String()
+	}
+	if errField.Get("code").Exists() && routeErrorCode(status, code) == code {
+		return raw
+	}
+	withCode, err := sjson.SetBytes(raw, "error.code", routeErrorCode(status, code))
 	if err != nil {
 		return raw
 	}
@@ -115,6 +128,9 @@ func withRouteErrorCode(status int, raw []byte) []byte {
 }
 
 func routeErrorCode(status int, code string) string {
+	if contractCode, ok := routeErrorCodeByRefusalCode[code]; ok {
+		return string(contractCode)
+	}
 	switch {
 	case code != "":
 		return code
