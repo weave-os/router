@@ -147,6 +147,9 @@ func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispat
 	if in.InitialDecision.UserForcedModel() {
 		request.ForceModel = in.InitialDecision.Model
 	}
+	if callerModelPassthroughActive(ctx) && !compatibilityExcludesModel(request, in.InitialDecision.Model) {
+		request = candidates.ReadmitForcedContextEstimate(request, in.InitialDecision.Model)
+	}
 	in.SubscriptionStateRequest = nil
 	in.Alternatives = nil
 	includedModels := s.includedSubscriptionModels(ctx, request, in.SubscriptionStateHeaders)

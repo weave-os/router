@@ -84,7 +84,7 @@ func TestSubscriptionStateModelsFundingOrder(t *testing.T) {
 		name                                                                                                                                                                                    string
 		claude, codex, emptyPaid, depleted, liveReject, committedFailure, forced, forcedPin, forceWithRequestSubset, demoteClaude, cooldownClaude, claudeOnlyActive, readmitClaude, rejectCodex bool
 		paidSetIncludesClaude, claudeOnCredits                                                                                                                                                  bool
-		utilityTarget, passthroughTarget                                                                                                                                                        bool
+		utilityTarget, passthroughTarget, passthroughPastEstimate                                                                                                                               bool
 		want                                                                                                                                                                                    string
 		wantErr                                                                                                                                                                                 bool
 	}{
@@ -101,6 +101,7 @@ func TestSubscriptionStateModelsFundingOrder(t *testing.T) {
 		{name: "force model overrides request subset", forced: true, forceWithRequestSubset: true, claude: true, want: stateClaudeModel},
 		{name: "utility target follows subscription state model sets", utilityTarget: true, claude: true, want: stateClaudeModel},
 		{name: "passthrough target follows exhausted funding set", passthroughTarget: true, claude: true, codex: true, want: statePaidModel},
+		{name: "passthrough target past only the context estimate keeps included capacity", passthroughPastEstimate: true, claude: true, codex: true, want: stateClaudeModel},
 		{name: "session-demoted Claude selects healthy Codex", claude: true, codex: true, demoteClaude: true, want: stateCodexModel},
 		{name: "turn-struck Claude rescues failed Codex", claude: true, codex: true, demoteClaude: true, readmitClaude: true, rejectCodex: true, depleted: true, want: stateClaudeModel},
 		{name: "session-cooling Claude selects healthy Codex", claude: true, codex: true, cooldownClaude: true, want: stateCodexModel},
@@ -148,7 +149,7 @@ func TestSubscriptionStateModelsFundingOrder(t *testing.T) {
 			if scenario.cooldownClaude {
 				ctx = context.WithValue(ctx, SessionCooldownModelsContextKey{}, map[string]time.Time{stateClaudeModel: time.Now().Add(time.Minute)})
 			}
-			if scenario.passthroughTarget {
+			if scenario.passthroughTarget || scenario.passthroughPastEstimate {
 				authService := auth.NewService(nil, nil, nil, nil, nil, nil, time.Now).WithRoutingPolicies(routingPolicyStub{mode: auth.RoutingPolicyPassthrough}, nil)
 				var err error
 				ctx, err = authService.WithRoutingPolicy(ctx, "state-model-test-installation")
@@ -163,6 +164,12 @@ func TestSubscriptionStateModelsFundingOrder(t *testing.T) {
 			}
 			if scenario.forceWithRequestSubset {
 				req.Candidates.AllowedModels = candidates.ModelSet([]string{stateCodexModel})
+			}
+			if scenario.passthroughPastEstimate {
+				pastEstimate := candidates.ModelSet([]string{stateClaudeModel})
+				req.Candidates.ExcludedModels = pastEstimate
+				req.Candidates.SafetyExcludedModels = pastEstimate
+				req.Candidates.ContextWindowExcludedModels = pastEstimate
 			}
 			initialModel := stateClaudeModel
 			if scenario.utilityTarget {
