@@ -161,6 +161,19 @@ func TestSpendReportingModels_ArePricedButNeverServed(t *testing.T) {
 	}, prices)
 }
 
+func TestSpendReportingAliases_NameOnlyUnservedSpellingsOfPricedModels(t *testing.T) {
+	spendReporting := map[string]bool{}
+	for _, m := range SpendReportingModels {
+		spendReporting[m.ID] = true
+	}
+	for alias, target := range SpendReportingAliases {
+		_, aliasServed := ByID(alias)
+		assert.False(t, aliasServed || spendReporting[alias], "%s is a catalog model, not an alias", alias)
+		_, targetServed := ByID(target)
+		assert.True(t, targetServed || spendReporting[target], "%s aliases %s, which the catalog does not price", alias, target)
+	}
+}
+
 func TestResolveBinding_PicksFirstAvailable(t *testing.T) {
 	avail := map[string]struct{}{providers.ProviderAnthropic: {}}
 	b, ok := ResolveBinding("claude-opus-4-7", avail)
