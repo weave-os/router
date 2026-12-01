@@ -84,7 +84,7 @@ func TestSubscriptionStateModelsFundingOrder(t *testing.T) {
 		name                                                                                                                                                                                    string
 		claude, codex, emptyPaid, depleted, liveReject, committedFailure, forced, forcedPin, forceWithRequestSubset, demoteClaude, cooldownClaude, claudeOnlyActive, readmitClaude, rejectCodex bool
 		paidSetIncludesClaude, claudeOnCredits                                                                                                                                                  bool
-		utilityTarget, passthroughTarget, passthroughPastEstimate                                                                                                                               bool
+		utilityTarget, passthroughTarget                                                                                                                                                        bool
 		want                                                                                                                                                                                    string
 		wantErr                                                                                                                                                                                 bool
 	}{
@@ -101,7 +101,6 @@ func TestSubscriptionStateModelsFundingOrder(t *testing.T) {
 		{name: "force model overrides request subset", forced: true, forceWithRequestSubset: true, claude: true, want: stateClaudeModel},
 		{name: "utility target follows subscription state model sets", utilityTarget: true, claude: true, want: stateClaudeModel},
 		{name: "passthrough target follows exhausted funding set", passthroughTarget: true, claude: true, codex: true, want: statePaidModel},
-		{name: "passthrough target past only the context estimate keeps included capacity", passthroughPastEstimate: true, claude: true, codex: true, want: stateClaudeModel},
 		{name: "session-demoted Claude selects healthy Codex", claude: true, codex: true, demoteClaude: true, want: stateCodexModel},
 		{name: "turn-struck Claude rescues failed Codex", claude: true, codex: true, demoteClaude: true, readmitClaude: true, rejectCodex: true, depleted: true, want: stateClaudeModel},
 		{name: "session-cooling Claude selects healthy Codex", claude: true, codex: true, cooldownClaude: true, want: stateCodexModel},
@@ -149,7 +148,7 @@ func TestSubscriptionStateModelsFundingOrder(t *testing.T) {
 			if scenario.cooldownClaude {
 				ctx = context.WithValue(ctx, SessionCooldownModelsContextKey{}, map[string]time.Time{stateClaudeModel: time.Now().Add(time.Minute)})
 			}
-			if scenario.passthroughTarget || scenario.passthroughPastEstimate {
+			if scenario.passthroughTarget {
 				authService := auth.NewService(nil, nil, nil, nil, nil, nil, time.Now).WithRoutingPolicies(routingPolicyStub{mode: auth.RoutingPolicyPassthrough}, nil)
 				var err error
 				ctx, err = authService.WithRoutingPolicy(ctx, "state-model-test-installation")
@@ -164,12 +163,6 @@ func TestSubscriptionStateModelsFundingOrder(t *testing.T) {
 			}
 			if scenario.forceWithRequestSubset {
 				req.Candidates.AllowedModels = candidates.ModelSet([]string{stateCodexModel})
-			}
-			if scenario.passthroughPastEstimate {
-				pastEstimate := candidates.ModelSet([]string{stateClaudeModel})
-				req.Candidates.ExcludedModels = pastEstimate
-				req.Candidates.SafetyExcludedModels = pastEstimate
-				req.Candidates.ContextWindowExcludedModels = pastEstimate
 			}
 			initialModel := stateClaudeModel
 			if scenario.utilityTarget {
@@ -966,4 +959,48 @@ func TestSubscriptionStateModelAvailableFollowsLeaseAdmission(t *testing.T) {
 
 func servedOnStateCredits(model string, claudeOnCredits bool) bool {
 	return model == statePaidModel || claudeOnCredits
+}
+
+func TestSubscriptionStateModelsReadmitPassthroughTargetPastContextEstimate(t *testing.T) {
+	claude := &fakeClient{name: providers.ProviderAnthropic, outcomes: []fakeOutcome{{writeBytes: []byte("included Claude answer")}}}
+	paid := &fakeClient{name: providers.ProviderOpenRouter, outcomes: []fakeOutcome{{writeBytes: []byte("cheap paid answer")}}}
+	svc := withHMMPorts(NewService(stateModelRouter{}, dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: claude, providers.ProviderOpenRouter: paid}), nil, nil, false, "", "", nil)).
+		WithManagedSubscriptions(&stateModelLeaser{activeProviders: map[subscriptions.Provider]bool{subscriptions.ProviderClaude: true}})
+	ctx := context.WithValue(managedSubscriptionTestContext(), credentials.ManagedSubscriptionProvidersContextKey{}, map[auth.SubscriptionProvider]struct{}{auth.SubscriptionProviderClaude: {}})
+	ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenActiveContextKey{}, []string{stateClaudeModel})
+	ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenInactiveContextKey{}, []string{statePaidModel})
+	ctx = requestcontext.WithTurnFailures(ctx)
+	authService := auth.NewService(nil, nil, nil, nil, nil, nil, time.Now).WithRoutingPolicies(routingPolicyStub{mode: auth.RoutingPolicyPassthrough}, nil)
+	ctx, err := authService.WithRoutingPolicy(ctx, "state-model-test-installation")
+	require.NoError(t, err)
+	pastEstimate := candidates.ModelSet([]string{stateClaudeModel})
+	req := router.Request{
+		Candidates: router.Candidates{
+			AllowedModels:               allowedModelsForRequest(ctx),
+			ExcludedModels:              pastEstimate,
+			SafetyExcludedModels:        pastEstimate,
+			ContextWindowExcludedModels: pastEstimate,
+		},
+		EnabledProviders: candidates.ModelSet([]string{providers.ProviderAnthropic, providers.ProviderOpenRouter}),
+	}
+	rec := httptest.NewRecorder()
+	buffer := newPreludeBuffer(rec)
+	var winner router.Decision
+	failover := dispatch.FailoverInputs{
+		Writer: rec, Prelude: buffer, SubscriptionStateRequest: &req,
+		SubscriptionStateWinnerProvider: new(string),
+		InitialDecision:                 router.Decision{Model: stateClaudeModel, Provider: providers.ProviderAnthropic},
+		Purpose:                         inference.PurposeAnthropicMessages,
+		BuildAlternative: func(router.Decision) (dispatch.UpstreamAttempt, error) {
+			return func(attemptCtx context.Context, decision router.Decision, client dispatch.Upstream) error {
+				buffer.Seal()
+				return client.Proxy(attemptCtx, decision, providers.PreparedRequest{}, buffer, httptest.NewRequestWithContext(attemptCtx, http.MethodPost, "/v1/messages", nil))
+			}, nil
+		},
+		OnAlternative: func(decision router.Decision) { winner = decision },
+	}
+	_, err = fallbackFor(svc).Dispatch(ctx, failover)
+	require.NoError(t, err)
+	require.Equal(t, stateClaudeModel, winner.Model)
+	require.Zero(t, paid.calls)
 }

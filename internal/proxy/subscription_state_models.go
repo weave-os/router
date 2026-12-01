@@ -131,6 +131,16 @@ func beginSubscriptionStateLane(ctx context.Context, initial router.Decision) co
 	return credentials.WithClientAppRefusalPaidFallback(ctx, initial)
 }
 
+func subscriptionStateTargetRequest(ctx context.Context, request router.Request, target router.Decision) router.Request {
+	if target.UserForcedModel() {
+		request.ForceModel = target.Model
+	}
+	if callerModelPassthroughActive(ctx) && !compatibilityExcludesModel(request, target.Model) {
+		request = candidates.ReadmitForcedContextEstimate(request, target.Model)
+	}
+	return request
+}
+
 func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispatch.FailoverInputs) (int, error) {
 	request := *in.SubscriptionStateRequest
 	ctx = beginSubscriptionStateLane(ctx, in.InitialDecision)
@@ -144,12 +154,7 @@ func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispat
 		}
 	}
 	request.Candidates.AutomaticExcludedModels = candidates.MergeExcludedModels(request.Candidates.AutomaticExcludedModels, sessionUnavailableModels)
-	if in.InitialDecision.UserForcedModel() {
-		request.ForceModel = in.InitialDecision.Model
-	}
-	if callerModelPassthroughActive(ctx) && !compatibilityExcludesModel(request, in.InitialDecision.Model) {
-		request = candidates.ReadmitForcedContextEstimate(request, in.InitialDecision.Model)
-	}
+	request = subscriptionStateTargetRequest(ctx, request, in.InitialDecision)
 	in.SubscriptionStateRequest = nil
 	in.Alternatives = nil
 	includedModels := s.includedSubscriptionModels(ctx, request, in.SubscriptionStateHeaders)
