@@ -119,6 +119,10 @@ printf '%s\n' '{"model":"opus"}' >"$shadowed_repo/.claude/settings.local.json"
 (cd "$shadowed_repo" && run "$shadowed" --scope user)
 if grep -qF "won't start on Weave Auto" "$work/output"; then exit 1; fi
 rm -f "$shadowed_repo/.claude/settings.json"
+# A startup file may belong to another shell, so its Weave Auto export doesn't hide a pin.
+rm -rf "$shadowed/.claude" && mkdir -p "$shadowed/.claude"
+(cd "$shadowed_repo" && run "$shadowed" --scope user)
+grep -qF "model opus in $shadowed_repo/.claude/settings.local.json" "$work/output"
 
 # Project scope keeps the default and the passthrough header out of committed settings.
 project_home="$work/project-home"
