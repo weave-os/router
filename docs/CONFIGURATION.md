@@ -561,11 +561,15 @@ existing provider keys (for example `auth_type=wif`). See
 [UPSTREAM_GATEWAY_SERVICE.md](UPSTREAM_GATEWAY_SERVICE.md).
 
 `route_decision_format` is an organization-only string flag override
-(Admin → Router → Flags): `compact` (default) returns only `model`, `effort`
-and `thinking`, and returns route errors as `{"error":{"code","message"}}`;
-`full` returns `model`, `effort`, `provider` and `reason` with Anthropic
-errors. It
-applies to `/v1/route` for any credential, including a router key.
+(Admin → Router → Flags): `full` (default) returns `model`, `effort`,
+`provider` and `reason` with the existing error bodies plus `error.code`;
+`compact` returns only `model`, `effort` and `thinking`, limited to
+`claude-opus-5-5`, `claude-sonnet-5-5` and `claude-haiku-5-5` (any other pick is
+`503 no_decision`), writes the decision as the session pin, and returns route
+errors as `{"error":{"code","message"}}`. It applies to `/v1/route` for any
+credential, including a router key. Set `compact` on an upstream gateway's
+organization and restrict its installation's `AllowedModels` to the same three
+models.
 
 `ROUTER_UPSTREAM_GATEWAY_ISSUERS` holds a JSON array. Unset or empty disables
 the mode, and an invalid entry aborts boot:

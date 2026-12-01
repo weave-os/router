@@ -8,7 +8,7 @@ concrete model and effort to use, then serves the turn itself.
 ```text
 Claude Code ──▶ upstream gateway ──(OIDC ID token, POST /v1/route, weave-auto)──▶ router
                      ▲                                                            │
-                     └────────────── { model, effort, provider, reason } ─────────┘
+                     └────────────── { model, effort?, thinking? } ───────────────┘
 ```
 
 This decision-only surface is the default. An issuer can also be allowed on
@@ -56,24 +56,37 @@ mode.
   tokens before a turn; the router answers it with a local estimate and never
   calls upstream). Anything else returns `upstream_gateway_surface_rejected`.
 - **Decision.** `/v1/route` takes the Anthropic Messages body the client sent
-  and returns only `model`, an `effort` (omitted when there is none) and a
-  `thinking` object. The router makes no upstream call, and the prompt is used
-  only to route. Routing models such as `weave-auto-efficient` and
+  and returns a decision. The router makes no upstream call, and the prompt is
+  used only to route. Routing models such as `weave-auto-efficient` and
   `weave-auto-beta` (on the beta host) are selected by the request's `model`,
-  with the same admission rules as other clients. `thinking` is present only
-  when the request turned thinking off on an adaptive-thinking model: it is the
-  model's off mode (`between_tools` or `disabled`, with effort capped at
-  `high`), or it is omitted, with effort `low`, for models that only think
-  adaptively. Restrict the installation's `AllowedModels` to the models the
-  gateway can serve.
-- **Errors.** Every error on the route, including admission refusals, is
+  with the same admission rules as other clients. The response shape is set by
+  the organization's `route_decision_format` flag override: `full` (the
+  default) returns `model`, `effort`, `provider` and `reason`; `compact` is the
+  gateway contract below. Set `compact` on the gateway's organization.
+- **Compact decision.** The response is only `model`, an optional `effort` and
+  an optional `thinking` object. `model` is one of `claude-opus-5-5`,
+  `claude-sonnet-5-5` or `claude-haiku-5-5`; any other routed model returns
+  `503 no_decision`, so also restrict the installation's `AllowedModels` to
+  those three. `effort` is the router's own effort when it chose one,
+  otherwise the request's `output_config.effort` clamped to the model, and is
+  omitted only when neither exists (the gateway then uses `medium`).
+  `thinking` is present only when the request turned thinking off: it is the
+  model's off mode (`between_tools` for Sonnet or `disabled` for Haiku, with
+  effort capped at `high`), or it is omitted, with effort `low`, for Opus,
+  which only thinks adaptively. This matches what the router sends upstream
+  when it serves the same turn on `/v1/messages`.
+- **Session pins.** In compact mode `/v1/route` runs the same pin lookup and
+  write as a served turn, so a session stays on its model while the pin
+  holds. Without token usage from the gateway, usage-based pin decisions see
+  no cache reads. `full` decisions do not read or write pins.
+- **Errors.** In compact mode every error after authentication is
   `{"error":{"code","message"}}`, plus `beta_url` on
   `421 misdirected_serving_channel`. Routing failures are `503 no_decision`,
-  so the caller falls back to its default model. An organization with the
-  `route_decision_format` flag override set to `full` gets the previous
-  response (`model`, `effort`, `provider`, `reason`) and Anthropic errors,
-  except for refusals written before its flag overrides load (an invalid key,
-  a gateway surface or hop refusal), which always use the compact envelope.
+  so the caller falls back to its default model. In `full` mode, and for
+  refusals written before the organization's flag overrides load (an invalid
+  key, a gateway surface or hop refusal), errors keep their existing body and
+  a nested `error` object gains `error.code` (its `type`, or `no_decision` /
+  `invalid_request` when it has none), so one parser reads both shapes.
 - **Credential isolation.** After verification the router removes
   `Authorization`, `x-api-key` and the router-key header from the request, so
   the inbound token can never be copied onto an upstream call.
