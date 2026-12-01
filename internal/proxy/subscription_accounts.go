@@ -208,6 +208,7 @@ func (l *accountLoop) admitLeased(ctx, credentialCtx context.Context, leased lea
 			state.SubscriptionAttempted = true
 			if creds.Source == requestcontext.SourceSubscription && creds.SubscriptionPlan != "" {
 				state.ClaudeSubscriptionPlan = creds.SubscriptionPlan
+				state.AttemptedClaudeCredentials = creds
 				state.ClaudePlanUnverified = state.ClaudePlanUnverified || creds.SubscriptionPlan == providers.SubscriptionPlanUnknown
 			}
 		}

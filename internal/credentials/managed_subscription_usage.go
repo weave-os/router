@@ -32,6 +32,7 @@ type ManagedSubscriptionUsage struct {
 	Finished                     bool
 	WinningCredentials           *requestcontext.Credentials
 	ClaudeSubscriptionPlan       providers.SubscriptionPlan
+	AttemptedClaudeCredentials   *requestcontext.Credentials
 	ClaudePlanUnverified         bool
 	CallerCredentialRejected     bool
 	ClaudeEnterpriseCapRefused   bool

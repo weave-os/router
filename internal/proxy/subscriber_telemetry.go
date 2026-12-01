@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"crypto/subtle"
 
 	"weave-os/router/internal/billing"
 	"weave-os/router/internal/credentials"
@@ -172,7 +173,7 @@ func (s *Service) applySubscriptionSpanTelemetry(ctx context.Context, attrs *tel
 		attrs.String("credential.source", source)
 	}
 	if source == requestcontext.SourceSubscription || source == requestcontext.SourceSubscriptionOverage {
-		if creds := credentials.CredentialsFromContext(ctx); creds != nil && creds.OAuth && creds.SubscriptionPlan == providers.SubscriptionPlanEnterprise {
+		if creds := credentials.CredentialsFromContext(ctx); creds != nil && creds.OAuth && servedClaudeSubscriptionPlan(ctx, creds) == providers.SubscriptionPlanEnterprise {
 			attrs.Bool("subscription.claude_enterprise", true)
 		}
 	}
@@ -189,6 +190,17 @@ func (s *Service) applySubscriptionSpanTelemetry(ctx context.Context, attrs *tel
 	if telemetry.FinalModelFamily != "" {
 		attrs.String("model.final_family", telemetry.FinalModelFamily)
 	}
+}
+
+func servedClaudeSubscriptionPlan(ctx context.Context, creds *requestcontext.Credentials) providers.SubscriptionPlan {
+	if creds.SubscriptionPlan != "" {
+		return creds.SubscriptionPlan
+	}
+	usage, _ := ctx.Value(credentials.ManagedSubscriptionUsageContextKey{}).(*credentials.ManagedSubscriptionUsage)
+	if usage == nil || usage.Finished || usage.AttemptedClaudeCredentials == nil || subtle.ConstantTimeCompare(usage.AttemptedClaudeCredentials.APIKey, creds.APIKey) != 1 {
+		return ""
+	}
+	return usage.AttemptedClaudeCredentials.SubscriptionPlan
 }
 
 func applySubscriptionDecisionSpanTelemetry(ctx context.Context, attrs *telemetry.AttrBuilder, requestedModel, selectedModel string) {
