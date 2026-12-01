@@ -1042,6 +1042,10 @@ if [ "$target" = "antigravity" ]; then
   if [ -n "$install_dir" ]; then
     antigravity_base="$(cd "$install_dir" 2>/dev/null && pwd || echo "$install_dir")"
   fi
+  antigravity_user_install=false
+  if [ -z "$install_dir" ] || [ "$(cd "$antigravity_base" 2>/dev/null && pwd -P)" = "$(cd "$HOME" && pwd -P)" ]; then
+    antigravity_user_install=true
+  fi
   antigravity_key_file="$antigravity_base/.weave/antigravity/router_key"
   antigravity_launcher="$antigravity_base/.weave/bin/agy"
   [ -n "${WEAVE_UNINSTALL_ALL_CHILD:-}" ] && [ ! -e "$antigravity_key_file" ] \
@@ -1062,7 +1066,7 @@ if [ "$target" = "antigravity" ]; then
     antigravity_app_entry="$antigravity_base/Library/LaunchAgents/ai.workweave.router-antigravity-app.plist"
   fi
   antigravity_app_paths=("$antigravity_app_launcher")
-  [ -n "$install_dir" ] || antigravity_app_paths+=("$antigravity_app_entry")
+  [ "$antigravity_user_install" = false ] || antigravity_app_paths+=("$antigravity_app_entry")
   antigravity_app_cloud_code_url() {
     local launcher="$1/.weave/bin/antigravity-app" key_file="$1/.weave/antigravity/router_key"
     grep -Fq "Weave Router Antigravity App launcher." "$launcher" 2>/dev/null && [ -f "$key_file" ] || return 0
@@ -1070,8 +1074,7 @@ if [ "$target" = "antigravity" ]; then
   }
   antigravity_cloud_code_url="$(antigravity_app_cloud_code_url "$antigravity_base")"
   antigravity_user_cloud_code_url=""
-  [ -z "$install_dir" ] || [ "$(cd "$antigravity_base" 2>/dev/null && pwd -P)" = "$(cd "$HOME" && pwd -P)" ] \
-    || antigravity_user_cloud_code_url="$(antigravity_app_cloud_code_url "$HOME")"
+  [ "$antigravity_user_install" = true ] || antigravity_user_cloud_code_url="$(antigravity_app_cloud_code_url "$HOME")"
   for antigravity_path in "${antigravity_app_paths[@]}"; do
     refuse_if_symlink "$antigravity_path"
     grep -Fq "Weave Router Antigravity App launcher." "$antigravity_path" 2>/dev/null || continue
