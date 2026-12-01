@@ -127,3 +127,41 @@ func TestHMMCostGateDecideSwitchesOnPricierPhaseChange(t *testing.T) {
 	assert.Equal(t, planner.OutcomeSwitch, plan.Outcome)
 	assert.Equal(t, hmm.ReasonPhaseChange, plan.Reason)
 }
+
+func TestHMMCostGateNormalizeStayPinResetsCacheOnProviderRebindAndChecksLimits(t *testing.T) {
+	gate := hmm.CostGate{
+		RegisteredProviders: func() map[string]struct{} {
+			return map[string]struct{}{providers.ProviderDeepInfra: {}, providers.ProviderOpenRouter: {}}
+		},
+	}
+	pin := sessionpin.Pin{
+		Provider:              providers.ProviderDeepInfra,
+		Model:                 catalog.ModelMiMoV26Pro,
+		Reason:                "hmm_policy",
+		LastTurnEndedAt:       gateNow.Add(-10 * time.Second),
+		PinnedUntil:           gateNow.Add(time.Hour),
+		LastCachedReadTokens:  8000,
+		LastCachedWriteTokens: 2000,
+		LastInputTokens:       10000,
+	}
+
+	// CustomTools is unsupported on MiMo v2.6 Pro -> reject stay pin.
+	_, ok := gate.NormalizeStayPin(router.Request{
+		TranslationRequirements: router.TranslationRequirements{CustomTools: true},
+	}, pin, gateNow)
+	assert.False(t, ok, "custom-tool unsupported model must not stay pinned")
+
+	// DeepInfra caps MiMo v2.6 Pro at 4 images; 6 images must rebind to OpenRouter and clear stale KV-cache telemetry.
+	rebound, ok := gate.NormalizeStayPin(router.Request{
+		HasImages:        true,
+		ImageCount:       6,
+		EnabledProviders: map[string]struct{}{providers.ProviderDeepInfra: {}, providers.ProviderOpenRouter: {}},
+	}, pin, gateNow)
+	require.True(t, ok)
+	assert.Equal(t, providers.ProviderOpenRouter, rebound.Provider)
+	assert.Zero(t, rebound.LastCachedReadTokens)
+	assert.Zero(t, rebound.LastCachedWriteTokens)
+	assert.Zero(t, rebound.LastInputTokens)
+	assert.False(t, rebound.LastTurnEndedAt.IsZero())
+	assert.True(t, gateNow.Sub(rebound.LastTurnEndedAt) > time.Hour)
+}

@@ -995,7 +995,7 @@ prices='{
     "grok-4.5":                         0.25,
     "grok-4.6":                         0.25,
     "grok-4.7":                         0.25,
-    "inclusionai/ling-3.0-flash":       0.2,
+    "inclusionai/ling-3.0-flash":       1,
     "meta/muse-spark-open":             0.12,
     "minimax/minimax-m2.7":             0.2,
     "minimax/minimax-m3":               0.2,

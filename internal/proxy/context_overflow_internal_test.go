@@ -37,6 +37,7 @@ func TestIsUpstreamContextOverflow_ProviderShapes(t *testing.T) {
 		"openai":    overflow(400, `{"error":{"message":"Your input exceeds the context window of this model.","type":"invalid_request_error","code":"context_length_exceeded"}}`),
 		"gemini":    overflow(400, `{"error":{"code":400,"message":"The input token count (1200000) exceeds the maximum number of tokens allowed (1048576).","status":"INVALID_ARGUMENT"}}`),
 		"vllm":      overflow(400, `{"object":"error","message":"This model's maximum context length is 131072 tokens. However, you requested 140000 tokens."}`),
+		"deepinfra": overflow(400, `{"type":"error","error":{"type":"invalid_request_error","message":"The input (156530 tokens) is longer than the model's context length (131072 tokens)."}}`),
 		"wrapped":   fmt.Errorf("attempt 2: %w", overflow(400, `{"error":{"code":"context_length_exceeded"}}`)),
 	} {
 		assert.True(t, isUpstreamContextOverflow(err), name)

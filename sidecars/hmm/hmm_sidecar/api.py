@@ -167,7 +167,24 @@ async def lifespan(application: FastAPI):
         local_classifier_resolver.resolver = None
         application.state.classifier_release_id = None
         application.state.classifier_selection_id = None
-    yield
+    try:
+        yield
+    finally:
+        seen_embedders: set[int] = set()
+        for policy in (getattr(application.state, "policies", None) or {}).values():
+            embedder = getattr(policy, "embedder", None)
+            if embedder is None:
+                continue
+            target = getattr(embedder, "inner", embedder)
+            if id(target) in seen_embedders:
+                continue
+            seen_embedders.add(id(target))
+            aclose = getattr(embedder, "aclose", None)
+            if aclose is not None:
+                try:
+                    await aclose()
+                except Exception:
+                    log.exception("Failed to close HMM sidecar embedder client")
 
 
 app = FastAPI(title="WorkWeave frozen HMM sidecar", lifespan=lifespan)

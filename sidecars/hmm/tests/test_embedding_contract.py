@@ -205,3 +205,49 @@ async def test_embed_returns_the_same_vectors_with_or_without_stats() -> None:
     assert len(plain) == len(with_stats) == 2
     for left, right in zip(plain, with_stats, strict=True):
         np.testing.assert_array_equal(left, right)
+
+
+@respx.mock
+async def test_google_embedder_reuses_pooled_async_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GOOGLE_API_KEY", "test-key")
+    respx.post(
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        "gemini-embedding-2:batchEmbedContents?key=test-key"
+    ).mock(return_value=Response(200, json={"embeddings": [{"values": [1, 2, 3]}]}))
+
+    embedder = GoogleEmbedder(contract())
+    try:
+        await embedder.embed(["first"])
+        first_client = embedder._client
+        await embedder.embed(["second"])
+        assert embedder._client is first_client
+        assert first_client is not None and not first_client.is_closed
+    finally:
+        await embedder.aclose()
+    assert embedder._client is not None and embedder._client.is_closed
+
+
+@respx.mock
+async def test_openai_compatible_embedder_reuses_pooled_async_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("HMM_EMBEDDING_BASE_URL", "https://embed.example/v1")
+    monkeypatch.setenv("HMM_EMBEDDING_API_KEY", "test-key")
+    monkeypatch.setenv("HMM_EMBEDDING_MODEL", "text-embedding-test")
+    respx.post("https://embed.example/v1/embeddings").mock(
+        return_value=Response(200, json={"data": [{"index": 0, "embedding": [1.0, 2.0, 3.0]}]})
+    )
+
+    embedder = OpenAICompatibleEmbedder(contract())
+    cached = CachedEmbedder(embedder, dimensions=3)
+    try:
+        await cached.embed(["first"])
+        first_client = embedder._client
+        await cached.embed(["second"])
+        assert embedder._client is first_client
+        assert first_client is not None and not first_client.is_closed
+    finally:
+        await cached.aclose()
+    assert embedder._client is not None and embedder._client.is_closed
