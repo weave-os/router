@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -49,6 +50,7 @@ func TestGoldenPickedModelNotice(t *testing.T) {
 		{name: "echoed_notice_not_repeated", body: goldenPickedModelBody(echoed, true), ctx: goldenPickedModelCtx},
 		{name: "experiment_passthrough_arm_silent", body: goldenPickedModelBody("", true), ctx: goldenPickedModelExperimentCtx},
 		{name: "toolless_background_call_silent", body: goldenPickedModelBody("", false), ctx: goldenPickedModelCtx},
+		{name: "structured_output_reply_silent", body: strings.Replace(goldenPickedModelBody("", true), `"stream":true,`, `"stream":true,"output_config":{"format":{"type":"json_schema","schema":{"type":"object"}}},`, 1), ctx: goldenPickedModelCtx},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sc := goldenScenario{name: ingressAnthropic + "_" + tc.name, ingress: ingressAnthropic, decisions: []router.Decision{goldenAnthropicDecision},
