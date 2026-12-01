@@ -1042,6 +1042,10 @@ if [ "$target" = "antigravity" ]; then
   if [ -n "$install_dir" ]; then
     antigravity_base="$(cd "$install_dir" 2>/dev/null && pwd || echo "$install_dir")"
   fi
+  antigravity_user_install=false
+  if [ -z "$install_dir" ] || [ "$(cd "$antigravity_base" 2>/dev/null && pwd -P)" = "$(cd "$HOME" && pwd -P)" ]; then
+    antigravity_user_install=true
+  fi
   antigravity_key_file="$antigravity_base/.weave/antigravity/router_key"
   antigravity_launcher="$antigravity_base/.weave/bin/agy"
   [ -n "${WEAVE_UNINSTALL_ALL_CHILD:-}" ] && [ ! -e "$antigravity_key_file" ] \
@@ -1055,6 +1059,41 @@ if [ "$target" = "antigravity" ]; then
     ok "Removed $antigravity_launcher"
   elif [ -e "$antigravity_launcher" ]; then
     warn "Leaving user-owned $antigravity_launcher untouched."
+  fi
+  antigravity_app_launcher="$antigravity_base/.weave/bin/antigravity-app"
+  antigravity_app_entry="${XDG_DATA_HOME:-$antigravity_base/.local/share}/applications/weave-antigravity.desktop"
+  if [ "$(uname -s)" = "Darwin" ]; then
+    antigravity_app_entry="$antigravity_base/Library/LaunchAgents/ai.workweave.router-antigravity-app.plist"
+  fi
+  antigravity_app_paths=("$antigravity_app_launcher")
+  [ "$antigravity_user_install" = false ] || antigravity_app_paths+=("$antigravity_app_entry")
+  antigravity_app_cloud_code_url() {
+    local launcher="$1/.weave/bin/antigravity-app" key_file="$1/.weave/antigravity/router_key"
+    grep -Fq "Weave Router Antigravity App launcher." "$launcher" 2>/dev/null && [ -f "$key_file" ] || return 0
+    printf '%s\n' "$(sed -n "s/^endpoint='\(.*\)'$/\1/p" "$launcher")/k/$(head -n 1 "$key_file")"
+  }
+  antigravity_cloud_code_url="$(antigravity_app_cloud_code_url "$antigravity_base")"
+  antigravity_user_cloud_code_url=""
+  [ "$antigravity_user_install" = true ] || antigravity_user_cloud_code_url="$(antigravity_app_cloud_code_url "$HOME")"
+  for antigravity_path in "${antigravity_app_paths[@]}"; do
+    refuse_if_symlink "$antigravity_path"
+    grep -Fq "Weave Router Antigravity App launcher." "$antigravity_path" 2>/dev/null || continue
+    case "$antigravity_path" in
+      *.plist)
+        launchctl bootout "gui/$(id -u)/ai.workweave.router-antigravity-app" >/dev/null 2>&1 || true
+        ;;
+    esac
+    rm -f "$antigravity_path"
+    ok "Removed $antigravity_path"
+  done
+  if [ "$(uname -s)" = "Darwin" ] && [ -n "$antigravity_cloud_code_url" ] \
+      && [ "$antigravity_cloud_code_url" != "$antigravity_user_cloud_code_url" ] \
+      && [ "$(launchctl getenv CLOUD_CODE_URL 2>/dev/null)" = "$antigravity_cloud_code_url" ]; then
+    if [ -n "$antigravity_user_cloud_code_url" ]; then
+      launchctl setenv CLOUD_CODE_URL "$antigravity_user_cloud_code_url" >/dev/null 2>&1 || true
+    else
+      launchctl unsetenv CLOUD_CODE_URL >/dev/null 2>&1 || true
+    fi
   fi
   if [ -f "$antigravity_key_file" ]; then
     rm -f "$antigravity_key_file"

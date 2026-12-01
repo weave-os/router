@@ -2624,6 +2624,8 @@ elif [ "$target" = "antigravity" ]; then
   antigravity_dir="$settings_base/.weave/antigravity"
   antigravity_key_file="$antigravity_dir/router_key"
   antigravity_launcher="$settings_base/.weave/bin/agy"
+  antigravity_app_launcher="$settings_base/.weave/bin/antigravity-app"
+  refuse_if_symlink "$antigravity_app_launcher"
   refuse_if_symlink "$settings_base/.weave"
   refuse_if_symlink "$antigravity_dir"
   refuse_if_symlink "$antigravity_key_file"
@@ -2785,6 +2787,8 @@ write_claude_beta_settings() {
 # install_claude_beta_launcher writes the claude-beta command. A file at that
 # path without our marker is the user's and stays untouched.
 WEAVE_ANTIGRAVITY_LAUNCHER_MARKER="# Weave Router Antigravity launcher."
+WEAVE_ANTIGRAVITY_APP_MARKER="Weave Router Antigravity App launcher."
+antigravity_app_launchd_label="ai.workweave.router-antigravity-app"
 
 write_antigravity_key() {
   (umask 077 && printf '%s\n' "$1" >"$antigravity_key_file")
@@ -2828,6 +2832,97 @@ LAUNCHER_EOF
   chmod 755 "$tmp"
   mv -f "$tmp" "$launcher"
   ok "Antigravity launcher installed at $launcher"
+}
+
+refuse_unowned_antigravity_app_file() {
+  if [ -e "$1" ] && ! grep -Fq "$WEAVE_ANTIGRAVITY_APP_MARKER" "$1" 2>/dev/null; then
+    err "Refusing to overwrite user-owned $1."
+    exit 1
+  fi
+}
+
+# write_antigravity_app_launcher writes antigravity-app, which points the
+# Antigravity App at the router through CLOUD_CODE_URL, the App's only endpoint
+# override. The App reads it from its environment, so on macOS a LaunchAgent
+# runs the launcher with --env-only at login, and on Linux a desktop entry
+# starts the App through it.
+write_antigravity_app_launcher() {
+  local launcher="$1" key_file="$2" endpoint="$3" tmp
+  refuse_unowned_antigravity_app_file "$launcher"
+  tmp="$(mktemp "$(dirname "$launcher")/.antigravity-app.XXXXXX")"
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf '# %s\n' "$WEAVE_ANTIGRAVITY_APP_MARKER"
+    printf '%s\n' '# npx @weave-os/router --uninstall --antigravity removes it.'
+    printf 'key_file=%q\n' "$key_file"
+    printf "endpoint='%s'\n" "$endpoint"
+    cat <<'LAUNCHER_EOF'
+cloud_code_url="$endpoint/k/$(head -n 1 "$key_file")"
+if [ "$(uname -s)" = "Darwin" ]; then
+  launchctl setenv CLOUD_CODE_URL "$cloud_code_url"
+  [ "${1:-}" = "--env-only" ] && exit 0
+  exec open -a Antigravity "$@"
+fi
+for app in antigravity /usr/share/antigravity/antigravity /opt/Antigravity/antigravity; do
+  app_path="$(command -v "$app" 2>/dev/null)" || continue
+  CLOUD_CODE_URL="$cloud_code_url" exec "$app_path" "$@"
+done
+echo "antigravity-app: the Antigravity App is not installed" >&2
+exit 127
+LAUNCHER_EOF
+  } >"$tmp"
+  chmod 755 "$tmp"
+  mv -f "$tmp" "$launcher"
+}
+
+antigravity_app_entry_path() {
+  case "$(uname -s)" in
+    Darwin) printf '%s\n' "$HOME/Library/LaunchAgents/$antigravity_app_launchd_label.plist" ;;
+    *) printf '%s\n' "${XDG_DATA_HOME:-$HOME/.local/share}/applications/weave-antigravity.desktop" ;;
+  esac
+}
+
+install_antigravity_app_entry() {
+  local launcher="$1" entry uid attempt=1
+  entry="$(antigravity_app_entry_path)"
+  case "$(uname -s)" in
+    Darwin)
+      refuse_if_symlink "$entry"
+      refuse_unowned_antigravity_app_file "$entry"
+      mkdir -p "$(dirname "$entry")"
+      cat >"$entry" <<PLIST_EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- $WEAVE_ANTIGRAVITY_APP_MARKER -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$antigravity_app_launchd_label</string>
+  <key>ProgramArguments</key><array><string>$(xml_escape "$launcher")</string><string>--env-only</string></array>
+  <key>RunAtLoad</key><true/>
+</dict>
+</plist>
+PLIST_EOF
+      uid="$(id -u)"
+      launchctl bootout "gui/$uid/$antigravity_app_launchd_label" >/dev/null 2>&1 || true
+      until launchctl bootstrap "gui/$uid" "$entry" 2>/dev/null; do
+        if [ "$attempt" -ge 5 ]; then
+          warn "launchctl could not load $entry; the Antigravity App routes through the router after your next login."
+          return 0
+        fi
+        attempt=$((attempt + 1))
+        sleep 1
+      done
+      ok "Antigravity App routed through the router; restart the App if it is open."
+      ;;
+    *)
+      refuse_if_symlink "$entry"
+      refuse_unowned_antigravity_app_file "$entry"
+      mkdir -p "$(dirname "$entry")"
+      printf '%s\n' '[Desktop Entry]' "# $WEAVE_ANTIGRAVITY_APP_MARKER" 'Type=Application' \
+        'Name=Antigravity (Weave Router)' "Exec=\"$launcher\" %U" 'Icon=antigravity' 'Categories=Development;' >"$entry"
+      ok "Start 'Antigravity (Weave Router)' or run $launcher to route the Antigravity App."
+      ;;
+  esac
 }
 
 install_claude_beta_launcher() {
@@ -7516,6 +7611,11 @@ fi
 # ---------- antigravity install path (dispatch + exit before the Claude-only writes) ----------
 
 if [ "$target" = "antigravity" ]; then
+  refuse_unowned_antigravity_app_file "$antigravity_app_launcher"
+  if [ -z "$install_dir" ]; then
+    refuse_if_symlink "$(antigravity_app_entry_path)"
+    refuse_unowned_antigravity_app_file "$(antigravity_app_entry_path)"
+  fi
   write_antigravity_launcher "$antigravity_launcher" "$antigravity_key_file" "${base_url%/}/antigravity"
   if [ -n "$api_key" ]; then
     write_antigravity_key "$api_key"
@@ -7524,7 +7624,8 @@ if [ "$target" = "antigravity" ]; then
   verify_install
   announce_done "Antigravity CLI"
   info "Put $(dirname "$antigravity_launcher") first on your PATH, ahead of the Antigravity CLI, so agy runs through the router."
-  info "The Antigravity App and IDE sign in with Google and are not routed by this launcher."
+  write_antigravity_app_launcher "$antigravity_app_launcher" "$antigravity_key_file" "${base_url%/}/antigravity"
+  [ -n "$install_dir" ] || install_antigravity_app_entry "$antigravity_app_launcher"
   [ "$mode" = "update" ] || print_uninstall_hint
   exit 0
 fi
