@@ -163,6 +163,11 @@ run_bounded() {
   wait "$pid"
 }
 
+# npx runs from $HOME (see below). Move there before creating the output
+# file so a relative TMPDIR resolves the same way for both.
+[ -n "${HOME:-}" ] || pass_through
+session_dir="$PWD"
+cd "$HOME" 2>/dev/null || pass_through
 out_file="$(mktemp -t weave-codex-toggle.XXXXXX)" || pass_through
 # shellcheck disable=SC2064  # expand out_file now; it never changes after this
 trap "rm -f '$out_file'" EXIT
@@ -182,9 +187,6 @@ trap "rm -f '$out_file'" EXIT
 # and only the toggle itself goes back to the session's directory, which
 # --scope project needs to find its repo. The version pin and --ignore-scripts
 # narrow what a fetch can bring in.
-[ -n "${HOME:-}" ] || pass_through
-session_dir="$PWD"
-cd "$HOME" 2>/dev/null || pass_through
 # shellcheck disable=SC1083,SC2016
 run_bounded "$WEAVE_TOGGLE_TIMEOUT" "$out_file" \
   env NPM_CONFIG_UPDATE_NOTIFIER=false WEAVE_TOGGLE_DIR="$session_dir" \
