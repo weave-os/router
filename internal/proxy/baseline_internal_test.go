@@ -21,6 +21,13 @@ func TestBaselineFor(t *testing.T) {
 		assert.Equal(t, "claude-sonnet-4-5", s.baselineFor(context.Background(), "weave-router"))
 	})
 
+	t.Run("priced but unroutable models return baseline", func(t *testing.T) {
+		s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), routing: routingpolicy.New(nil).WithDefaultBaselineModel("claude-sonnet-4-5")}
+		for _, requested := range []string{"claude-haiku-4-6", "gpt-image-2"} {
+			assert.Equal(t, "claude-sonnet-4-5", s.baselineFor(context.Background(), requested), requested)
+		}
+	})
+
 	t.Run("empty model returns baseline", func(t *testing.T) {
 		s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), routing: routingpolicy.New(nil).WithDefaultBaselineModel("claude-sonnet-4-5")}
 		assert.Equal(t, "claude-sonnet-4-5", s.baselineFor(context.Background(), ""))
