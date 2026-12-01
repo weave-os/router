@@ -82,8 +82,13 @@ func init() {
 	logconfig.Configure()
 }
 
-// replicaSubscriptionStartupBudget bounds subscription retries well inside the router startup probe (18 x 10s).
-const replicaSubscriptionStartupBudget = 2 * time.Minute
+// Both subscriptions are created before the HTTP server starts, so together they stay inside the
+// router startup probe (18 x 10s). The policy-release subscription is optional (TTL stays
+// authoritative without it), so it gets the smaller share.
+const (
+	replicaSubscriptionStartupBudget       = 2 * time.Minute
+	policyReleaseSubscriptionStartupBudget = 30 * time.Second
+)
 
 func main() {
 	logger := observability.Get()
@@ -804,7 +809,7 @@ func main() {
 			hmmRosterSources[router.StrategyHMMQwen] = rosterSource
 		}
 		if topic := strings.TrimSpace(config.GetOr("PUBSUB_TOPIC_ROUTER_POLICY_INVALIDATION", "")); topic != "" {
-			subscriptionCtx, cancelSubscription := context.WithTimeout(context.Background(), replicaSubscriptionStartupBudget)
+			subscriptionCtx, cancelSubscription := context.WithTimeout(context.Background(), policyReleaseSubscriptionStartupBudget)
 			subscriptionName, cleanup, err := routerpubsub.CreateReplicaSubscription(subscriptionCtx, pubsubClient, pubsubProjectID, topic, config.GetOr("PUBSUB_SUBSCRIPTION_ROUTER_POLICY_INVALIDATION", topic))
 			cancelSubscription()
 			if err != nil {
