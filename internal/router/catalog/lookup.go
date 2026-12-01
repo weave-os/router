@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -10,10 +11,16 @@ import (
 
 var byID map[string]Model
 
+var spendReportingByID map[string]Model
+
 func init() {
 	byID = make(map[string]Model, len(Models))
 	for _, m := range Models {
 		byID[m.ID] = m
+	}
+	spendReportingByID = make(map[string]Model, len(SpendReportingModels))
+	for _, m := range SpendReportingModels {
+		spendReportingByID[m.ID] = m
 	}
 }
 
@@ -27,6 +34,26 @@ func ByID(id string) (Model, bool) {
 		}
 	}
 	return Model{}, false
+}
+
+func PricedModel(id string) (Model, bool) {
+	if target, ok := SpendReportingAliases[id]; ok {
+		id = target
+	}
+	if m, ok := ByID(id); ok {
+		return m, true
+	}
+	if m, ok := spendReportingByID[id]; ok {
+		return m, true
+	}
+	if m, ok := spendReportingByID[router.StripDateSuffix(id)]; ok {
+		return m, true
+	}
+	return Model{}, false
+}
+
+func PricedModels() []Model {
+	return append(slices.Clone(Models), SpendReportingModels...)
 }
 
 func CodexSubscriptionModels() []string {
@@ -241,7 +268,7 @@ func UpstreamIDFor(catalogID, bindingID string) string {
 }
 
 func PriceFor(provider, id string) (Pricing, bool) {
-	m, ok := ByID(id)
+	m, ok := PricedModel(id)
 	if !ok {
 		return Pricing{}, false
 	}
@@ -254,7 +281,7 @@ func PriceFor(provider, id string) (Pricing, bool) {
 }
 
 func PrimaryPriceFor(id string) (Pricing, bool) {
-	m, ok := ByID(id)
+	m, ok := PricedModel(id)
 	if !ok {
 		return Pricing{}, false
 	}
@@ -289,7 +316,14 @@ const DefaultContextWindow = 128_000
 
 func ContextWindowFor(id string) int {
 	m, ok := ByID(id)
-	if !ok || m.ContextWindow <= 0 {
+	if !ok {
+		return DefaultContextWindow
+	}
+	return m.ContextWindowOrDefault()
+}
+
+func (m Model) ContextWindowOrDefault() int {
+	if m.ContextWindow <= 0 {
 		return DefaultContextWindow
 	}
 	return m.ContextWindow

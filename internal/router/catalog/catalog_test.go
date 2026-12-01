@@ -146,11 +146,14 @@ func TestPrimaryPriceFor_LegacyOpusIDsResolve(t *testing.T) {
 	}
 }
 
-func TestSpendReportingModels_ArePricedButNeverServed(t *testing.T) {
+func TestSpendReportingModels_ArePricedButNeverRoutable(t *testing.T) {
 	prices := map[string]Pricing{}
 	for _, m := range SpendReportingModels {
 		require.NotEmpty(t, m.Providers, "%s needs a priced binding", m.ID)
 		prices[m.ID] = m.Providers[0].Price
+		primary, priced := PrimaryPriceFor(m.ID)
+		assert.True(t, priced, "%s must resolve a price", m.ID)
+		assert.Equal(t, m.Providers[0].Price, primary, "%s primary price", m.ID)
 		_, servable := ByID(m.ID)
 		assert.False(t, servable, "%s must stay out of the served catalog", m.ID)
 		assert.Equal(t, TierUnknown, TierFor(m.ID), "%s must stay out of routing tiers", m.ID)
@@ -171,6 +174,43 @@ func TestSpendReportingAliases_NameOnlyUnservedSpellingsOfPricedModels(t *testin
 		assert.False(t, aliasServed || spendReporting[alias], "%s is a catalog model, not an alias", alias)
 		_, targetServed := ByID(target)
 		assert.True(t, targetServed || spendReporting[target], "%s aliases %s, which the catalog does not price", alias, target)
+	}
+}
+
+func TestPricedModel_ResolvesSpendReportingAliasesAndModels(t *testing.T) {
+	for alias, target := range SpendReportingAliases {
+		m, ok := PricedModel(alias)
+		require.True(t, ok, "%s must price", alias)
+		assert.Equal(t, target, m.ID, "%s must price as %s", alias, target)
+	}
+	imagePrice, ok := PriceFor(providers.ProviderOpenAI, "gpt-image-2")
+	require.True(t, ok, "Codex image passthrough model gpt-image-2 must price")
+	assert.Equal(t, Pricing{InputUSDPer1M: 5.00, OutputUSDPer1M: 10.00, CacheReadMultiplier: 0.25}, imagePrice)
+	_, ok = PricedModel("not-a-catalog-model")
+	assert.False(t, ok)
+}
+
+func TestSpendReportingModelsAndAliases_NeverEnterRoutingTargets(t *testing.T) {
+	everyProvider := map[string]struct{}{}
+	for _, m := range PricedModels() {
+		for _, b := range m.Providers {
+			everyProvider[b.Provider] = struct{}{}
+		}
+	}
+	spendReportingIDs := make([]string, 0, len(SpendReportingModels)+len(SpendReportingAliases))
+	for _, m := range SpendReportingModels {
+		spendReportingIDs = append(spendReportingIDs, m.ID)
+	}
+	for alias := range SpendReportingAliases {
+		spendReportingIDs = append(spendReportingIDs, alias)
+	}
+	routingTargets := RoutingTargetSet(everyProvider)
+	hmmTargets := HMMRoutingTargetSet(everyProvider)
+	for _, id := range spendReportingIDs {
+		assert.NotContains(t, routingTargets, id, "%s must never be a routing target", id)
+		assert.NotContains(t, hmmTargets, id, "%s must never be an HMM routing target", id)
+		_, resolvable := ResolveBinding(id, everyProvider)
+		assert.False(t, resolvable, "%s must never resolve to a serving binding", id)
 	}
 }
 

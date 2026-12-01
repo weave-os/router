@@ -30,8 +30,9 @@ type LongContextPrice struct {
 }
 
 func PriceBook() []ModelPrice {
-	out := make([]ModelPrice, 0, len(catalog.Models))
-	for _, m := range catalog.Models {
+	pricedModels := catalog.PricedModels()
+	out := make([]ModelPrice, 0, len(pricedModels))
+	for _, m := range pricedModels {
 		bindings := make([]ProviderPrice, 0, len(m.Providers))
 		for _, b := range m.Providers {
 			price := ProviderPrice{
@@ -59,7 +60,7 @@ func PriceBook() []ModelPrice {
 		out = append(out, ModelPrice{
 			ID:            m.ID,
 			Tier:          m.Tier.String(),
-			ContextWindow: catalog.ContextWindowFor(m.ID),
+			ContextWindow: m.ContextWindowOrDefault(),
 			Providers:     bindings,
 		})
 	}
