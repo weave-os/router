@@ -21,10 +21,6 @@ const (
 	RouteErrorInvalidAPIKey  RouteErrorCode = "invalid_api_key"
 )
 
-var routeErrorCodeByRefusalCode = map[string]RouteErrorCode{
-	refusal.InvalidKey.Contract().Code: RouteErrorInvalidAPIKey,
-}
-
 func AbortRouteError(c *gin.Context, status int, code RouteErrorCode, message string) {
 	c.AbortWithStatusJSON(status, compactRouteError(string(code), message, ""))
 }
@@ -128,10 +124,9 @@ func withRouteErrorCode(status int, raw []byte) []byte {
 }
 
 func routeErrorCode(status int, code string) string {
-	if contractCode, ok := routeErrorCodeByRefusalCode[code]; ok {
-		return string(contractCode)
-	}
 	switch {
+	case code == refusal.InvalidKey.Contract().Code:
+		return string(RouteErrorInvalidAPIKey)
 	case code != "":
 		return code
 	case status >= http.StatusInternalServerError:
