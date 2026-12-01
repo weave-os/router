@@ -15,7 +15,6 @@ import (
 	anthropicapi "weave-os/router/internal/api/anthropic"
 	classifierapi "weave-os/router/internal/api/classifier"
 	feedbackapi "weave-os/router/internal/api/feedback"
-	geminiapi "weave-os/router/internal/api/gemini"
 	openaiapi "weave-os/router/internal/api/openai"
 	subscriptionsapi "weave-os/router/internal/api/subscriptions"
 	"weave-os/router/internal/auth"
@@ -366,7 +365,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 	chatCompletionGroup.POST("/v1/chat/completions", openaiapi.ChatCompletionHandler(services.ChatCompletions, authSvc, services.ErrorVocab))
 	chatCompletionWithoutPolicyPinGroup := engine.Group("", chatCompletionWithoutPolicyPin...)
 	chatCompletionWithoutPolicyPinGroup.POST("/v1/responses", openaiapi.ResponsesHandler(services.Responses, authSvc, services.ErrorVocab))
-	chatCompletionWithoutPolicyPinGroup.POST("/v1beta/models/:modelAction", geminiapi.GenerateContentHandler(services.GenerateContent, authSvc, services.ErrorVocab))
+	registerGeminiRoutes(chatCompletionWithoutPolicyPinGroup, authSvc, services)
 
 	registerClientPassthroughRoutes(engine, authSvc, services, byokRequiresOptIn, servingAdmissionMiddleware, features)
 

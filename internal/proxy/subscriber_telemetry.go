@@ -117,7 +117,7 @@ func telemetryCapacitySource(ctx context.Context, credentialSource string) entit
 		return entitlement.CapacitySourceLinkedClaude
 	case requestcontext.SourceCodexSubscription:
 		return entitlement.CapacitySourceLinkedCodex
-	case requestcontext.SourceBYOK:
+	case requestcontext.SourceBYOK, requestcontext.SourceGoogleSubscription:
 		return ""
 	}
 	if _, ok := entitlement.CoverageFromContext(ctx); ok {

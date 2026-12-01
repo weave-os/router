@@ -2,6 +2,7 @@ package pubsub
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -11,7 +12,10 @@ import (
 
 	gcppubsub "cloud.google.com/go/pubsub/v2"
 	"cloud.google.com/go/pubsub/v2/apiv1/pubsubpb"
+	"github.com/cenkalti/backoff/v5"
 	"github.com/google/uuid"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
@@ -20,6 +24,11 @@ const notifyTimeout = 2 * time.Second
 const replicaSubscriptionTTL = 24 * time.Hour
 
 const subscriptionDeleteTimeout = 10 * time.Second
+
+const (
+	subscriptionCreateAttemptTimeout = 20 * time.Second
+	subscriptionCreateRetryInterval  = time.Second
+)
 
 type publisher interface {
 	Publish(ctx context.Context, installationID string) error
@@ -116,7 +125,7 @@ func CreateReplicaSubscription(
 	subscriptionName = fmt.Sprintf("projects/%s/subscriptions/%s", projectID, subID)
 	topicName := fmt.Sprintf("projects/%s/topics/%s", projectID, topicID)
 
-	_, err = client.SubscriptionAdminClient.CreateSubscription(ctx, &pubsubpb.Subscription{
+	err = createSubscriptionWithRetry(ctx, client, &pubsubpb.Subscription{
 		Name:  subscriptionName,
 		Topic: topicName,
 		ExpirationPolicy: &pubsubpb.ExpirationPolicy{
@@ -142,4 +151,46 @@ func CreateReplicaSubscription(
 		}
 	}
 	return subscriptionName, cleanup, nil
+}
+
+func createSubscriptionWithRetry(ctx context.Context, client *gcppubsub.Client, subscription *pubsubpb.Subscription) error {
+	schedule := backoff.NewExponentialBackOff()
+	schedule.InitialInterval = subscriptionCreateRetryInterval
+
+	attempt := 0
+	var lastErr error
+	_, err := backoff.Retry(ctx, func() (struct{}, error) {
+		attempt++
+		attemptCtx, cancel := context.WithTimeout(ctx, subscriptionCreateAttemptTimeout)
+		defer cancel()
+		_, lastErr = client.SubscriptionAdminClient.CreateSubscription(attemptCtx, subscription)
+		switch {
+		case lastErr == nil:
+			return struct{}{}, nil
+		case attempt > 1 && status.Code(lastErr) == codes.AlreadyExists:
+			return struct{}{}, nil
+		case isTransientSubscriptionError(lastErr):
+			return struct{}{}, lastErr
+		default:
+			return struct{}{}, backoff.Permanent(lastErr)
+		}
+	}, backoff.WithBackOff(schedule), backoff.WithMaxElapsedTime(0), backoff.WithNotify(func(err error, wait time.Duration) {
+		observability.FromContext(ctx).Warn("Retrying per-replica subscription creation", "subscription", subscription.GetName(), "attempt", attempt, "retry_in", wait, "err", err)
+	}))
+	if err != nil && lastErr != nil && !errors.Is(err, lastErr) {
+		return fmt.Errorf("%w after %d attempts, last: %w", err, attempt, lastErr)
+	}
+	return err
+}
+
+func isTransientSubscriptionError(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	switch status.Code(err) {
+	case codes.DeadlineExceeded, codes.Unavailable, codes.ResourceExhausted, codes.Aborted, codes.Internal:
+		return true
+	default:
+		return false
+	}
 }

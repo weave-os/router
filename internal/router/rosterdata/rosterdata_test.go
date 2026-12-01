@@ -218,6 +218,10 @@ func TestParseDynamicRosterHarnessVocabulary(t *testing.T) {
 	assert.Equal(t, []string{"provider/other"}, low.ManualPinsByHarness[rosterdata.HarnessOpenCode])
 	assert.Equal(t, []string{"provider"}, low.PreferredVendorsByHarness[rosterdata.HarnessOpenCode])
 
+	roster, err = rosterdata.Parse(policyFor(string(rosterdata.HarnessAntigravity)))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"provider/other", "provider/scored"}, roster.Clusters["low"].ArmsByHarness[rosterdata.HarnessAntigravity])
+
 	_, err = rosterdata.Parse(policyFor("cursor"))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `unknown`)

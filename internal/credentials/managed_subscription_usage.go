@@ -11,28 +11,30 @@ import (
 )
 
 type ManagedSubscriptionUsage struct {
-	Served                     bool
-	SubscriptionAttempted      bool
-	CredentialSource           string
-	OverageInUse               bool
-	SubscriptionAccountID      string
-	SubscriptionOwnerID        string
-	SubscriptionTier           auth.SubscriptionTier
-	IntendedModel              string
-	AttemptedAccounts          map[string]struct{}
-	LeasedOutPools             map[string]struct{}
-	QuotaExhaustedAccounts     map[string]time.Time
-	QuotaExhaustedProviders    map[subscriptions.Provider]time.Time
-	ThrottledAccounts          map[string]time.Time
-	ThrottledProviders         map[subscriptions.Provider]time.Time
-	UnavailableProviders       map[subscriptions.Provider]time.Time
-	ClientAppRefused           bool
-	Finished                   bool
-	WinningCredentials         *requestcontext.Credentials
-	ClaudeSubscriptionPlan     providers.SubscriptionPlan
-	ClaudePlanUnverified       bool
-	CallerCredentialRejected   bool
-	ClaudeEnterpriseCapRefused bool
+	GoogleSignInRetryServedPaid  bool
+	GoogleSignInRetryCredentials *requestcontext.Credentials
+	Served                       bool
+	SubscriptionAttempted        bool
+	CredentialSource             string
+	OverageInUse                 bool
+	SubscriptionAccountID        string
+	SubscriptionOwnerID          string
+	SubscriptionTier             auth.SubscriptionTier
+	IntendedModel                string
+	AttemptedAccounts            map[string]struct{}
+	LeasedOutPools               map[string]struct{}
+	QuotaExhaustedAccounts       map[string]time.Time
+	QuotaExhaustedProviders      map[subscriptions.Provider]time.Time
+	ThrottledAccounts            map[string]time.Time
+	ThrottledProviders           map[subscriptions.Provider]time.Time
+	UnavailableProviders         map[subscriptions.Provider]time.Time
+	ClientAppRefused             bool
+	Finished                     bool
+	WinningCredentials           *requestcontext.Credentials
+	ClaudeSubscriptionPlan       providers.SubscriptionPlan
+	ClaudePlanUnverified         bool
+	CallerCredentialRejected     bool
+	ClaudeEnterpriseCapRefused   bool
 }
 
 func WithManagedSubscriptionUsage(ctx context.Context) context.Context {

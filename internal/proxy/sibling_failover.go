@@ -314,7 +314,7 @@ func (s *Service) subscriptionSiblingAllowed(ctx context.Context) bool {
 
 func rescueCredentialContext(ctx context.Context, rescueProvider string) context.Context {
 	creds := credentials.CredentialsFromContext(ctx)
-	if creds == nil || !creds.OAuth || oauthCredentialProvider(creds) == rescueProvider {
+	if creds == nil || !creds.OAuth || creds.Source != requestcontext.SourceGoogleSubscription && oauthCredentialProvider(creds) == rescueProvider {
 		return ctx
 	}
 	return credentials.ClearCredentials(ctx)

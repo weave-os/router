@@ -236,6 +236,9 @@ func (l *accountLoop) recordServed(ctx, credentialCtx, bookkeepingCtx context.Co
 	s, decision := l.s, l.decision
 	if usage := managedSubscriptionUsageOf(ctx); usage != nil {
 		usage.WinningCredentials = requestcontext.CredentialsFromContext(credentialCtx)
+		if usage.GoogleSignInRetryServedPaid {
+			usage.WinningCredentials = usage.GoogleSignInRetryCredentials
+		}
 		usage.Finished = true
 	}
 	if leased.managed {

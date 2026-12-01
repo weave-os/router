@@ -440,7 +440,7 @@ func main() {
 		registerDeploymentKeyedProvider(providerMap, envKeyedProviders, logger,
 			providers.ProviderGoogle, "Google (Gemini) native", "GOOGLE_API_KEY", googleBaseURL, byokOnly,
 			func(key, baseURL string) providers.Client {
-				return googleProvider.NewNativeClient(key, baseURL)
+				return googleProvider.NewNativeClient(key, baseURL).WithCloudCodeBaseURL(config.GetOr("ANTIGRAVITY_CLOUD_CODE_URL", googleProvider.CloudCodeBaseURL))
 			})
 	}
 
@@ -518,7 +518,7 @@ func main() {
 	subscriptionPoolsEnabled := config.GetOr("ROUTER_SUBSCRIPTION_POOLS_ENABLED", "false") == "true"
 	subscriptionRuntime, subscriptionLogins := buildSubscriptionRuntime(subscriptionPoolsEnabled, authSvc, repo.SubscriptionAccounts, subscriptionQuotaProber(providerMap[providers.ProviderOpenAI]), logger)
 
-	subCtx, subCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	subCtx, subCancel := context.WithTimeout(context.Background(), replicaSubscriptionStartupBudget)
 	subscriptionName, deleteSubscription, err := routerpubsub.CreateReplicaSubscription(
 		subCtx, pubsubClient, pubsubProjectID, pubsubTopicID, pubsubSubscriptionPrefix,
 	)
@@ -801,7 +801,7 @@ func main() {
 			hmmRosterSources[router.StrategyHMMQwen] = rosterSource
 		}
 		if topic := strings.TrimSpace(config.GetOr("PUBSUB_TOPIC_ROUTER_POLICY_INVALIDATION", "")); topic != "" {
-			subscriptionCtx, cancelSubscription := context.WithTimeout(context.Background(), 30*time.Second)
+			subscriptionCtx, cancelSubscription := context.WithTimeout(context.Background(), policyReleaseSubscriptionStartupBudget)
 			subscriptionName, cleanup, err := routerpubsub.CreateReplicaSubscription(subscriptionCtx, pubsubClient, pubsubProjectID, topic, config.GetOr("PUBSUB_SUBSCRIPTION_ROUTER_POLICY_INVALIDATION", topic))
 			cancelSubscription()
 			if err != nil {
@@ -1121,7 +1121,7 @@ func main() {
 	}
 	srv := &http.Server{
 		Addr:              address,
-		Handler:           engine,
+		Handler:           server.WithClientPathPrefixes(engine),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    1 << 20,
