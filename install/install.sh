@@ -2184,7 +2184,7 @@ fi
 # they keep the user-scope default unless the caller explicitly selects a
 # project scope. Non-interactive installs (CI, `curl | sh --non-interactive`)
 # silently use the "user" default.
-if [ "$mode" = "install" ] && [ -z "$install_dir" ] && [ "$scope_explicit" = "false" ] && [ "$non_interactive" = "false" ] && [ "$target" != "copilot" ] && [ "$target" != "claude-desktop" ] && [ -r /dev/tty ]; then
+if [ "$mode" = "install" ] && [ -z "$install_dir" ] && [ "$scope_explicit" = "false" ] && [ "$non_interactive" = "false" ] && [ "$target" != "copilot" ] && [ "$target" != "claude-desktop" ] && [ "$target" != "antigravity" ] && [ -r /dev/tty ]; then
   # Per-target paths so the prompt text matches what actually gets written.
   case "$target" in
     codex)
@@ -7523,10 +7523,7 @@ if [ "$target" = "antigravity" ]; then
   fi
   verify_install
   announce_done "Antigravity CLI"
-  case ":$PATH:" in
-    *":$(dirname "$antigravity_launcher"):"*) ;;
-    *) info "Put $(dirname "$antigravity_launcher") first on your PATH so agy runs through the router." ;;
-  esac
+  info "Put $(dirname "$antigravity_launcher") first on your PATH, ahead of the Antigravity CLI, so agy runs through the router."
   info "The Antigravity App and IDE sign in with Google and are not routed by this launcher."
   [ "$mode" = "update" ] || print_uninstall_hint
   exit 0
