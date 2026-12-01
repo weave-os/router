@@ -56,6 +56,5 @@ func TestTracingTransportKeepsAnExplicitTraceparent(t *testing.T) {
 }
 
 func TestTracingTransportInjectsTraceparentWhenAbsent(t *testing.T) {
-	got := roundTrip(t, tracedContext(t), "")
-	assert.Equal(t, "0123456789abcdef0123456789abcdef", got[3:35])
+	assert.Equal(t, "0123456789abcdef0123456789abcdef", roundTrip(t, tracedContext(t), "")[3:35])
 }

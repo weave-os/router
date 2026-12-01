@@ -79,12 +79,12 @@ func (k *KeySet) VerificationKey(ctx context.Context, issuerURL, kid string) (cr
 	}
 	refreshed, err := k.refresh(ctx, issuerURL)
 	if err != nil {
-		key, staleErr := k.lastGoodKey(set, ok, kid, err)
-		if staleErr == nil {
+		key, fallbackErr := k.lastGoodKey(set, ok, kid, err)
+		if fallbackErr == nil {
 			observability.FromContext(ctx).Warn("OIDC issuer key refresh failed; using last-good keys",
 				"issuer", issuerURL, "keys_age", k.now().Sub(set.fetchedAt).String(), "err", err)
 		}
-		return key, staleErr
+		return key, fallbackErr
 	}
 	if key, found := refreshed.keys[kid]; found {
 		return key, nil

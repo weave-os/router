@@ -2,6 +2,7 @@ package anthropic
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -26,6 +27,8 @@ func PrepareHandoffHandler(svc MessagesProxy, authSvc *auth.Service, vocab ingre
 	}
 }
 
+var errRequestBodyTooLarge = errors.New("request body too large")
+
 type MessagesProxy interface {
 	ProxyMessages(ctx context.Context, body []byte, w http.ResponseWriter, r *http.Request) error
 }
@@ -34,15 +37,8 @@ func MessagesHandler(svc MessagesProxy, authSvc *auth.Service, vocab ingress.Err
 	return func(c *gin.Context) {
 		log := observability.FromGin(c)
 
-		body, err := io.ReadAll(io.LimitReader(c.Request.Body, requestcontext.MaxRequestBodyBytes+1))
+		body, err := readMessagesBody(c, log)
 		if err != nil {
-			log.Debug("Failed to read request body", "err", err)
-			writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", "Failed to read request body.")
-			return
-		}
-		if len(body) > requestcontext.MaxRequestBodyBytes {
-			logOversizeBody(log, c.Request)
-			writeAnthropicError(c, http.StatusRequestEntityTooLarge, "invalid_request_error", "Request body too large.")
 			return
 		}
 
@@ -56,7 +52,6 @@ func MessagesHandler(svc MessagesProxy, authSvc *auth.Service, vocab ingress.Err
 			"session_id", c.Request.Header.Get("X-Claude-Code-Session-Id"),
 		)
 
-		body = withoutUpstreamGatewayEndUser(c.Request.Context(), body)
 		ctx := stashClientIdentity(c.Request.Context(), c.Request.Header, body)
 		if _, agentShadow := requestcontext.AgentShadowEvalFromContext(ctx); !agentShadow {
 			ctx = auth.ResolveUserFromContext(ctx, authSvc, middleware.InstallationFrom(c), middleware.APIKeyFrom(c), requestcontext.CallerFrom(ctx))
@@ -101,15 +96,32 @@ func MessagesHandler(svc MessagesProxy, authSvc *auth.Service, vocab ingress.Err
 	}
 }
 
-func withoutUpstreamGatewayEndUser(ctx context.Context, body []byte) []byte {
-	if _, gateway := requestcontext.UpstreamGatewayFrom(ctx); !gateway || !gjson.GetBytes(body, "metadata.user_id").Exists() {
-		return body
-	}
-	stripped, err := sjson.DeleteBytes(body, "metadata.user_id")
+func readMessagesBody(c *gin.Context, log *slog.Logger) ([]byte, error) {
+	body, err := io.ReadAll(io.LimitReader(c.Request.Body, requestcontext.MaxRequestBodyBytes+1))
 	if err != nil {
-		return body
+		log.Debug("Failed to read request body", "err", err)
+		writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", "Failed to read request body.")
+		return nil, err
 	}
-	return stripped
+	if len(body) > requestcontext.MaxRequestBodyBytes {
+		logOversizeBody(log, c.Request)
+		writeAnthropicError(c, http.StatusRequestEntityTooLarge, "invalid_request_error", "Request body too large.")
+		return nil, errRequestBodyTooLarge
+	}
+	body, err = withoutUpstreamGatewayEndUser(c.Request.Context(), body)
+	if err != nil {
+		log.Warn("Failed to strip end-user metadata from gateway request", "err", err)
+		writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", "Request body must be a JSON object.")
+		return nil, err
+	}
+	return body, nil
+}
+
+func withoutUpstreamGatewayEndUser(ctx context.Context, body []byte) ([]byte, error) {
+	if _, isUpstreamGateway := requestcontext.UpstreamGatewayFrom(ctx); !isUpstreamGateway {
+		return body, nil
+	}
+	return sjson.DeleteBytes(body, "metadata.user_id")
 }
 
 func stashClientIdentity(ctx context.Context, h http.Header, body []byte) context.Context {

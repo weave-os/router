@@ -583,7 +583,7 @@ the mode, and an invalid entry aborts boot:
 | `subjects` | *(required)* | Allowed `sub` claims. |
 | `algorithms` | `RS256`, `ES256` | Allowed asymmetric signing algorithms. `HS*` and `none` are rejected. |
 | `max_lifetime` | `1h` | Longest accepted `exp - iat`. |
-| `session_issuer_kid` | *(required)* | A registered session issuer. It binds the gateway to one installation, and that installation's routing policy, allowed models, provider keys and billing apply. Revoking the issuer disables the gateway. `rs_` session tokens signed by this issuer also run in gateway mode. |
+| `session_issuer_kid` | *(required)* | A registered session issuer. It binds the gateway to one installation, and that installation's routing policy, allowed models, provider keys and billing apply. Revoking the issuer disables the gateway. `rs_` session tokens signed by this issuer also run in gateway mode and are limited to its `surfaces`, so register a dedicated issuer for the gateway rather than one the installation's clients already use. |
 | `session_headers` | *(none)* | For OIDC tokens, inbound headers to read the session ID from, in order. Falls back to `X-Claude-Code-Session-Id`. A request without one is served unpinned. An `rs_` token's `sub` is always the session. |
 | `surfaces` | `route` | Where the credential is accepted: `route` is the decision-only `POST /v1/route`; `messages` is `/v1/messages` and `/v1/messages/count_tokens`, served by the router. |
 
