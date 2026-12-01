@@ -36,7 +36,7 @@ func clientBaselineModel(ctx context.Context) string {
 func (s *Service) baselineFor(ctx context.Context, requested string) string {
 	requested = clientRequestedModel(ctx, requested)
 	if requested != "" {
-		if _, ok := catalog.PrimaryPriceFor(requested); ok {
+		if _, ok := catalog.ByID(requested); ok {
 			return requested
 		}
 	}
