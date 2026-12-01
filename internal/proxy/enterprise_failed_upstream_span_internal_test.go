@@ -17,6 +17,7 @@ import (
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/telemetry"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -100,4 +101,41 @@ func failedSubscriptionUpstreamSpan(t *testing.T, plan providers.SubscriptionPla
 	defer mu.Unlock()
 	require.Len(t, upstreamSpans, 1)
 	return upstreamSpans[0]
+}
+
+// A failed turn takes the Enterprise mark only from the credential it actually
+// attempted: an Enterprise pool seat that failed cannot mark the caller's own
+// re-resolved login, and a request-wide plan alone marks nothing.
+func TestFailedTurnEnterpriseMarkFollowsTheAttemptedCredential(t *testing.T) {
+	enterpriseSeat := &requestcontext.Credentials{APIKey: []byte("synthetic-enterprise-seat"), OAuth: true, Source: requestcontext.SourceSubscription, SubscriptionPlan: providers.SubscriptionPlanEnterprise}
+	for _, tc := range []struct {
+		name      string
+		attempted *requestcontext.Credentials
+		spanToken string
+		want      bool
+	}{
+		{name: "same credential attempted", attempted: enterpriseSeat, spanToken: "synthetic-enterprise-seat", want: true},
+		{name: "different credential attempted", attempted: enterpriseSeat, spanToken: "synthetic-caller-login"},
+		{name: "nothing attempted", spanToken: "synthetic-enterprise-seat"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := credentials.WithManagedSubscriptionUsage(context.Background())
+			usage := mustAs[*credentials.ManagedSubscriptionUsage](t, ctx.Value(credentials.ManagedSubscriptionUsageContextKey{}))
+			usage.SubscriptionAttempted = tc.attempted != nil
+			usage.ClaudeSubscriptionPlan = providers.SubscriptionPlanEnterprise
+			usage.AttemptedClaudeCredentials = tc.attempted
+			ctx = context.WithValue(ctx, credentials.ClaudeSubscriptionPlanKey{}, providers.SubscriptionPlanEnterprise)
+			ctx = context.WithValue(ctx, requestcontext.CredentialsContextKey{}, &requestcontext.Credentials{APIKey: []byte(tc.spanToken), OAuth: true, Source: requestcontext.SourceSubscription})
+
+			attrs := telemetry.NewAttrBuilder(4)
+			(&Service{}).applySubscriptionSpanTelemetry(ctx, attrs, "auto", "claude-sonnet-5")
+			marked := false
+			for _, attr := range attrs.Build() {
+				if attr.Key == "subscription.claude_enterprise" {
+					marked = attr.Value.GetBoolValue()
+				}
+			}
+			assert.Equal(t, tc.want, marked)
+		})
+	}
 }

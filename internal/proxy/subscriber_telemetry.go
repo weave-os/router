@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"crypto/subtle"
 
 	"weave-os/router/internal/billing"
 	"weave-os/router/internal/credentials"
@@ -195,10 +196,11 @@ func servedClaudeSubscriptionPlan(ctx context.Context, creds *requestcontext.Cre
 	if creds.SubscriptionPlan != "" {
 		return creds.SubscriptionPlan
 	}
-	if usage, _ := ctx.Value(credentials.ManagedSubscriptionUsageContextKey{}).(*credentials.ManagedSubscriptionUsage); usage != nil && usage.Finished {
+	usage, _ := ctx.Value(credentials.ManagedSubscriptionUsageContextKey{}).(*credentials.ManagedSubscriptionUsage)
+	if usage == nil || usage.Finished || usage.AttemptedClaudeCredentials == nil || subtle.ConstantTimeCompare(usage.AttemptedClaudeCredentials.APIKey, creds.APIKey) != 1 {
 		return ""
 	}
-	return credentials.ClaudeSubscriptionPlan(ctx)
+	return usage.AttemptedClaudeCredentials.SubscriptionPlan
 }
 
 func applySubscriptionDecisionSpanTelemetry(ctx context.Context, attrs *telemetry.AttrBuilder, requestedModel, selectedModel string) {
