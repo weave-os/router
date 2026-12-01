@@ -34,11 +34,14 @@ func ParseRouteDecisionFormat(raw string) (RouteDecisionFormat, error) {
 
 func ParseRouteDecisionModels(raw string) ([]string, error) {
 	var models []string
+	seen := map[string]struct{}{}
 	for _, model := range strings.Split(raw, ",") {
 		model = strings.TrimSpace(model)
-		if model != "" && !slices.Contains(models, model) {
-			models = append(models, model)
+		if _, duplicate := seen[model]; model == "" || duplicate {
+			continue
 		}
+		seen[model] = struct{}{}
+		models = append(models, model)
 	}
 	if len(models) == 0 {
 		return nil, fmt.Errorf("route decision models must list at least one model, got %q", raw)
@@ -47,10 +50,8 @@ func ParseRouteDecisionModels(raw string) ([]string, error) {
 }
 
 func RouteDecisionModelsFrom(ctx context.Context) []string {
-	models, err := ParseRouteDecisionModels(StringOr(ctx, KeyRouteDecisionModels, ""))
-	if err != nil {
-		return nil
-	}
+	stored, _ := StoredOverridesFromContext(ctx)
+	models, _ := ParseRouteDecisionModels(stored.Strings[KeyRouteDecisionModels])
 	return models
 }
 

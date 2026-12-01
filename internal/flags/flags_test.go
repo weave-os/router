@@ -356,6 +356,15 @@ func TestRouteDecisionModelsOverride(t *testing.T) {
 	assert.ErrorIs(t, flags.ValidateOverrides(empty), flags.ErrInvalidValue)
 }
 
+func TestRouteDecisionModelsIgnoreTheRequestOverlay(t *testing.T) {
+	stored := flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionModels: "claude-opus-5-5"}}
+	requested := flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionModels: "gpt-5"}}
+	ctx := flags.WithRequestOverlay(context.Background(), stored, stored.Overlay(requested))
+	assert.Equal(t, []string{"claude-opus-5-5"}, flags.RouteDecisionModelsFrom(ctx))
+	unset := flags.WithRequestOverlay(context.Background(), flags.Overrides{}, requested)
+	assert.Nil(t, flags.RouteDecisionModelsFrom(unset))
+}
+
 func TestRouteDecisionFormatOverride(t *testing.T) {
 	compact := flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionFormat: string(flags.RouteDecisionFormatCompact)}}
 	require.NoError(t, flags.ValidateOverrides(compact))

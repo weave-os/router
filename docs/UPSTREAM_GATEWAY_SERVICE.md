@@ -66,7 +66,9 @@ mode.
 - **Compact decision.** The response is only `model`, an optional `effort` and
   an optional `thinking` object. `model` is one of the organization's
   `route_decision_models` flag override (comma-separated catalog model IDs;
-  default `claude-opus-5-5`, `claude-sonnet-5-5` and `claude-haiku-5-5`):
+  default `claude-opus-5-5`, `claude-sonnet-5-5` and `claude-haiku-5-5`;
+  read from the stored organization overrides only, so an
+  `x-weave-flag-overrides` header cannot change it):
   routing and pin reuse are limited to that list (intersected with the
   installation's `AllowedModels`), and an installation that allows none of
   them gets `503 no_decision`. Widen the list only when the gateway can serve

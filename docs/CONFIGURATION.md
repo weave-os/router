@@ -565,7 +565,8 @@ existing provider keys (for example `auth_type=wif`). See
 `provider` and `reason` with the existing error bodies plus `error.code`;
 `compact` returns only `model`, `effort` and `thinking`, limited to the
 `route_decision_models` organization string override (comma-separated catalog
-model IDs, default `claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5`; any
+model IDs, default `claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5`, read
+from the stored organization overrides and never from `x-weave-flag-overrides`; any
 other pick is `503 no_decision`), writes the decision as the session pin, and returns route
 errors as `{"error":{"code","message"}}`. It applies to `/v1/route` for any
 credential, including a router key. Set `compact` on an upstream gateway's

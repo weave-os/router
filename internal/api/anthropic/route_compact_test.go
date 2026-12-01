@@ -115,9 +115,7 @@ func TestRouteHandler_CompactReturnsTheOrganizationsConfiguredModels(t *testing.
 }
 
 func TestRouteHandler_CompactRefusesModelsOutsideTheConfiguredModels(t *testing.T) {
-	decision := router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-5-5"}
-
-	status, got := serveCompactRouteForModels(t, &fakeRouter{decision: decision}, "claude-opus-5-5,gpt-5", validAnthropicBody)
+	status, got := serveCompactRouteForModels(t, &fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-5-5"}}, "claude-opus-5-5,gpt-5", validAnthropicBody)
 
 	require.Equal(t, http.StatusServiceUnavailable, status)
 	errObj, ok := got["error"].(map[string]any)
