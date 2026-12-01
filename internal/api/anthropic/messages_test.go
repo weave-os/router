@@ -13,6 +13,7 @@ import (
 	anthropicapi "weave-os/router/internal/api/anthropic"
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/dispatch"
+	"weave-os/router/internal/flags"
 	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/proxy"
@@ -379,6 +380,11 @@ func TestMessagesHandler_AgentShadowDoesNotUpsertRouterUser(t *testing.T) {
 func routeEngine(svc *proxy.Service) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
+	engine.Use(func(c *gin.Context) {
+		overrides := flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionFormat: string(flags.RouteDecisionFormatFull)}}
+		c.Request = c.Request.WithContext(flags.WithOverrides(c.Request.Context(), overrides))
+		c.Next()
+	})
 	engine.POST("/v1/route", anthropicapi.RouteHandler(svc))
 	return engine
 }

@@ -351,7 +351,9 @@ func TestRouteDecisionFormatOverride(t *testing.T) {
 	compact := flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionFormat: string(flags.RouteDecisionFormatCompact)}}
 	require.NoError(t, flags.ValidateOverrides(compact))
 	assert.Equal(t, flags.RouteDecisionFormatCompact, flags.RouteDecisionFormatFrom(flags.WithOverrides(context.Background(), compact)))
-	assert.Equal(t, flags.RouteDecisionFormatFull, flags.RouteDecisionFormatFrom(context.Background()))
+	assert.Equal(t, flags.RouteDecisionFormatCompact, flags.RouteDecisionFormatFrom(context.Background()))
+	full := flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionFormat: string(flags.RouteDecisionFormatFull)}}
+	assert.Equal(t, flags.RouteDecisionFormatFull, flags.RouteDecisionFormatFrom(flags.WithOverrides(context.Background(), full)))
 
 	invalid := flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionFormat: "tiny"}}
 	require.ErrorIs(t, flags.ValidateOverrides(invalid), flags.ErrInvalidValue)

@@ -5,7 +5,7 @@
 | `POST /v1/messages`            | Anthropic Messages, routed               |
 | `POST /v1/chat/completions`    | OpenAI Chat Completions, routed          |
 | `POST /v1beta/models/:action`  | Gemini `generateContent`, routed         |
-| `POST /v1/route`               | Returns the decision, no upstream call; `route_decision_format=compact` returns only model, effort and thinking ([docs](UPSTREAM_GATEWAY_SERVICE.md)) |
+| `POST /v1/route`               | Returns the decision (model, effort, thinking), no upstream call; `route_decision_format=full` adds provider and reason ([docs](UPSTREAM_GATEWAY_SERVICE.md)) |
 | `GET /v1/models` &nbsp;·&nbsp; `POST /v1/messages/count_tokens` | Anthropic passthrough |
 | `GET /livez` &nbsp;·&nbsp; `GET /startupz` | process responsive check + completed initialization |
 | `GET /health` &nbsp;·&nbsp; `GET /readyz` &nbsp;·&nbsp; `GET /validate` | responsive-check alias + dependency diagnostics + key check |

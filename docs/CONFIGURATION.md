@@ -561,9 +561,10 @@ existing provider keys (for example `auth_type=wif`). See
 [UPSTREAM_GATEWAY_SERVICE.md](UPSTREAM_GATEWAY_SERVICE.md).
 
 `route_decision_format` is an organization-only string flag override
-(Admin → Router → Flags): `full` (default) returns `model`, `effort`,
-`provider` and `reason`; `compact` returns only `model`, `effort` and
-`thinking`, and returns route errors as `{"error":{"code","message"}}`. It
+(Admin → Router → Flags): `compact` (default) returns only `model`, `effort`
+and `thinking`, and returns route errors as `{"error":{"code","message"}}`;
+`full` returns `model`, `effort`, `provider` and `reason` with Anthropic
+errors. It
 applies to `/v1/route` for any credential, including a router key.
 
 `ROUTER_UPSTREAM_GATEWAY_ISSUERS` holds a JSON array. Unset or empty disables

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"log/slog"
 	"net/http"
 
 	"weave-os/router/internal/flags"
@@ -74,7 +73,7 @@ func RouteHandler(svc AnthropicRouter) gin.HandlerFunc {
 		}
 
 		if compact {
-			writeCompactRouteDecision(c, log, body, decision)
+			writeCompactRouteDecision(c, body, decision)
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{
@@ -86,13 +85,8 @@ func RouteHandler(svc AnthropicRouter) gin.HandlerFunc {
 	}
 }
 
-func writeCompactRouteDecision(c *gin.Context, log *slog.Logger, body []byte, decision router.Decision) {
+func writeCompactRouteDecision(c *gin.Context, body []byte, decision router.Decision) {
 	caps := router.Lookup(decision.Model)
-	if !caps.Supports(router.CapAdaptiveThinking) {
-		log.Error("Routed model has no compact route decision", "model", decision.Model)
-		middleware.AbortRouteError(c, http.StatusServiceUnavailable, middleware.RouteErrorNoDecision, "Routing picked a model this decision format can't describe.")
-		return
-	}
 	thinkingOff := gjson.GetBytes(body, "thinking.type").String() == string(router.RouteThinkingDisabled)
 	thinking, effort := router.RouteThinkingOff(caps, thinkingOff, decision.Effort)
 	response := gin.H{"model": decision.Model}

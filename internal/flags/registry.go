@@ -350,7 +350,7 @@ var Registry = []Definition{
 	{
 		Key:            KeyRouteDecisionFormat,
 		Kind:           KindString,
-		Description:    "Response shape of POST /v1/route: full (model, effort, provider, reason) or compact (model, optional effort and thinking, with errors as {error:{code,message}}). Setting; default full.",
+		Description:    "Response shape of POST /v1/route: full (model, effort, provider, reason) or compact (model, optional effort and thinking, with errors as {error:{code,message}}). Setting; default compact.",
 		OrgOverridable: true,
 	},
 }
