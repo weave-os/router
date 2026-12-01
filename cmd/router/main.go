@@ -82,11 +82,6 @@ func init() {
 	logconfig.Configure()
 }
 
-const (
-	replicaSubscriptionStartupBudget       = 2 * time.Minute
-	policyReleaseSubscriptionStartupBudget = 30 * time.Second
-)
-
 func main() {
 	logger := observability.Get()
 	egressProbe, err := newStartupEgressProbe(config.GetOr("ROUTER_STARTUP_EGRESS_ORIGINS", ""))
