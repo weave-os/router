@@ -444,4 +444,17 @@ func TestCallerPassthroughReadmitsContextEstimateOnlyExclusion(t *testing.T) {
 
 	_, err = service.callerModelPassthroughDecision(ctx, request(nil))
 	require.ErrorIs(t, err, router.ErrNoEligibleProvider, "a non-estimate exclusion still refuses the requested model")
+
+	customToolUnsupported := catalog.ModelMiMoV26Pro
+	incompatible := map[string]struct{}{customToolUnsupported: {}}
+	_, err = service.callerModelPassthroughDecision(ctx, router.Request{
+		RequestedModel:          customToolUnsupported,
+		TranslationRequirements: router.TranslationRequirements{CustomTools: true},
+		Candidates: router.Candidates{
+			ExcludedModels:              incompatible,
+			SafetyExcludedModels:        incompatible,
+			ContextWindowExcludedModels: incompatible,
+		},
+	})
+	require.ErrorIs(t, err, router.ErrNoEligibleProvider, "a compatibility exclusion layered on the estimate still refuses the requested model")
 }
