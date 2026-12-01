@@ -75,6 +75,7 @@ type Request struct {
 	ForceModel                   string
 	ForceCluster                 string
 	SkipSessionPin               bool
+	DecisionOnly                 bool
 	EstimatedInputTokens         int
 	OrganizationID               string
 	InstallationID               string

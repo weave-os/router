@@ -15,6 +15,53 @@ type Key string
 
 type Kind string
 
+type RouteDecisionFormat string
+
+const (
+	RouteDecisionFormatFull    RouteDecisionFormat = "full"
+	RouteDecisionFormatCompact RouteDecisionFormat = "compact"
+)
+
+func ParseRouteDecisionFormat(raw string) (RouteDecisionFormat, error) {
+	format := RouteDecisionFormat(raw)
+	switch format {
+	case RouteDecisionFormatFull, RouteDecisionFormatCompact:
+		return format, nil
+	default:
+		return "", fmt.Errorf("route decision format must be full or compact, got %q", raw)
+	}
+}
+
+func ParseRouteDecisionModels(raw string) ([]string, error) {
+	var models []string
+	seen := map[string]struct{}{}
+	for _, model := range strings.Split(raw, ",") {
+		model = strings.TrimSpace(model)
+		if _, duplicate := seen[model]; model == "" || duplicate {
+			continue
+		}
+		seen[model] = struct{}{}
+		models = append(models, model)
+	}
+	if len(models) == 0 {
+		return nil, fmt.Errorf("route decision models must list at least one model, got %q", raw)
+	}
+	return models, nil
+}
+
+func RouteDecisionModelsFrom(ctx context.Context) []string {
+	stored, _ := StoredOverridesFromContext(ctx)
+	models, _ := ParseRouteDecisionModels(stored.Strings[KeyRouteDecisionModels])
+	return models
+}
+
+func RouteDecisionFormatFrom(ctx context.Context) RouteDecisionFormat {
+	if StringOr(ctx, KeyRouteDecisionFormat, "") == string(RouteDecisionFormatCompact) {
+		return RouteDecisionFormatCompact
+	}
+	return RouteDecisionFormatFull
+}
+
 const (
 	KindBool   Kind = "bool"
 	KindInt    Kind = "int"
@@ -116,6 +163,8 @@ const (
 	KeyNativeAnthropicResponseSignals       Key = "native_anthropic_response_signals"
 	KeyNativeOpenAIResponseSignals          Key = "native_openai_response_signals"
 	KeyPlanUserClusterLists                 Key = "plan_user_cluster_lists"
+	KeyRouteDecisionFormat                  Key = "route_decision_format"
+	KeyRouteDecisionModels                  Key = "route_decision_models"
 )
 
 type Definition struct {
@@ -227,7 +276,30 @@ func ValidateOverrides(o Overrides) error {
 			}
 		}
 	}
+	return validateFeatureOverrides(o)
+}
+
+func validateFeatureOverrides(o Overrides) error {
+	if err := validateRouteDecisionFormatOverride(o); err != nil {
+		return err
+	}
+	if value, ok := o.Strings[KeyRouteDecisionModels]; ok {
+		if _, err := ParseRouteDecisionModels(value); err != nil {
+			return fmt.Errorf("%w: %q: %w", ErrInvalidValue, KeyRouteDecisionModels, err)
+		}
+	}
 	return validateEscalationOverrides(o)
+}
+
+func validateRouteDecisionFormatOverride(o Overrides) error {
+	value, ok := o.Strings[KeyRouteDecisionFormat]
+	if !ok {
+		return nil
+	}
+	if _, err := ParseRouteDecisionFormat(value); err != nil {
+		return fmt.Errorf("%w: %q: %w", ErrInvalidValue, KeyRouteDecisionFormat, err)
+	}
+	return nil
 }
 
 func (o Overrides) Overlay(top Overrides) Overrides {

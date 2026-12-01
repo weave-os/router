@@ -5,7 +5,9 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 
+	"weave-os/router/internal/flags"
 	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/requestcontext"
@@ -14,6 +16,7 @@ import (
 	"weave-os/router/internal/server/middleware"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 )
 
 type AnthropicRouter interface {
@@ -23,16 +26,24 @@ type AnthropicRouter interface {
 func RouteHandler(svc AnthropicRouter) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		log := observability.FromGin(c)
+		compact := flags.RouteDecisionFormatFrom(c.Request.Context()) == flags.RouteDecisionFormatCompact
+		fail := func(status int, errType string, code middleware.RouteErrorCode, message string) {
+			if compact {
+				middleware.AbortRouteError(c, status, code, message)
+				return
+			}
+			writeAnthropicError(c, status, errType, message)
+		}
 
 		body, err := io.ReadAll(io.LimitReader(c.Request.Body, requestcontext.MaxRequestBodyBytes+1))
 		if err != nil {
 			log.Debug("Failed to read request body", "err", err)
-			writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", "Failed to read request body.")
+			fail(http.StatusBadRequest, "invalid_request_error", middleware.RouteErrorInvalidRequest, "Failed to read request body.")
 			return
 		}
 		if len(body) > requestcontext.MaxRequestBodyBytes {
 			logOversizeBody(log, c.Request)
-			writeAnthropicError(c, http.StatusRequestEntityTooLarge, "invalid_request_error", "Request body too large.")
+			fail(http.StatusRequestEntityTooLarge, "invalid_request_error", middleware.RouteErrorInvalidRequest, "Request body too large.")
 			return
 		}
 
@@ -40,30 +51,58 @@ func RouteHandler(svc AnthropicRouter) gin.HandlerFunc {
 		decision, routeErr := svc.RouteAnthropicRequest(ctx, body, c.Request.Header)
 		if routeErr != nil {
 			if errors.Is(routeErr, ingress.ErrRequestNotJSONObject) {
-				writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", "Request body must be a JSON object.")
+				fail(http.StatusBadRequest, "invalid_request_error", middleware.RouteErrorInvalidRequest, "Request body must be a JSON object.")
 				return
 			}
 			if errors.Is(routeErr, router.ErrInvalidRoutingKnobs) {
 				log.Warn("Invalid routing knobs supplied on route", "err", routeErr)
-				writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", "Invalid routing knobs supplied.")
+				fail(http.StatusBadRequest, "invalid_request_error", middleware.RouteErrorInvalidRequest, "Invalid routing knobs supplied.")
 				return
 			}
 			if errors.Is(routeErr, router.ErrPolicyPinUnavailable) {
 				log.Warn("Policy pin unavailable on route", "err", routeErr)
-				writeAnthropicError(c, http.StatusServiceUnavailable, "api_error", router.PolicyPinUnavailableReason)
+				fail(http.StatusServiceUnavailable, "api_error", middleware.RouteErrorNoDecision, router.PolicyPinUnavailableReason)
 				return
 			}
 			log.Error("Routing failed", "err", routeErr)
+			if compact {
+				middleware.AbortRouteError(c, http.StatusServiceUnavailable, middleware.RouteErrorNoDecision, "Routing failed.")
+				return
+			}
 			writeAnthropicError(c, http.StatusBadGateway, "api_error", "Routing failed.")
 			return
 		}
 
+		if compact {
+			writeCompactRouteDecision(c, body, decision)
+			return
+		}
 		c.JSON(http.StatusOK, gin.H{
 			"model":    decision.Model,
+			"effort":   decision.Effort,
 			"provider": decision.Provider,
 			"reason":   decision.Reason,
 		})
 	}
+}
+
+func writeCompactRouteDecision(c *gin.Context, body []byte, decision router.Decision) {
+	if !slices.Contains(router.RouteDecisionModels(flags.RouteDecisionModelsFrom(c.Request.Context())), decision.Model) {
+		observability.FromGin(c).Warn("Routed model is outside the route decision models", "model", decision.Model)
+		middleware.AbortRouteError(c, http.StatusServiceUnavailable, middleware.RouteErrorNoDecision, "No route decision model is available for this request.")
+		return
+	}
+	caps := router.Lookup(decision.Model)
+	thinkingOff := gjson.GetBytes(body, "thinking.type").String() == string(router.RouteThinkingDisabled)
+	thinking, effort := router.RouteThinkingOff(caps, thinkingOff, decision.Effort)
+	compactDecision := gin.H{"model": decision.Model}
+	if router.IsValidEffort(effort) {
+		compactDecision["effort"] = router.CanonicalizeEffort(effort)
+	}
+	if thinking != router.RouteThinkingDefault {
+		compactDecision["thinking"] = gin.H{"type": string(thinking)}
+	}
+	c.JSON(http.StatusOK, compactDecision)
 }
 
 type RoutePreviewer interface {

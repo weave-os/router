@@ -377,7 +377,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 	sessionCostGroup.GET("/v1/sessions/:session_id/cost", admin.SessionCostHandler(features.TelemetryQueries))
 
 	routeMiddleware := []gin.HandlerFunc{
-		middleware.WithTimeout(routeTimeout),
+		middleware.WithRouteErrorEnvelope(), middleware.WithTimeout(routeTimeout),
 		middleware.WithAuth(authSvc, byokRequiresOptIn, features.ServingAdmission),
 	}
 	routeMiddleware = append(routeMiddleware, servingAdmissionMiddleware...)

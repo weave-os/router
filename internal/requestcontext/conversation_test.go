@@ -87,3 +87,18 @@ func TestCursorAgentSessionIDStorePathWithSpaces(t *testing.T) {
 	personalOnly := strings.Replace(body, "Current agent's store: /Users/dev/Library/Application Support/Cursor/AgentStores/cursor_agent_stores/"+agentID+"/files", "Current agent's store: none", 1)
 	assert.Empty(t, requestcontext.CursorAgentSessionID([]byte(personalOnly)), "the personal store must never be read as the agent id")
 }
+
+func TestAnthropicClientSessionID(t *testing.T) {
+	openCode := http.Header{}
+	openCode.Set("User-Agent", "opencode/1.0.0")
+	openCode.Set(requestcontext.OpenCodeSessionHeader, "ses_opencode")
+	assert.Equal(t, "ses_opencode", requestcontext.AnthropicClientSessionID(openCode, requestcontext.ClaudeCodeMetadata{}))
+
+	openCode.Set(requestcontext.ClaudeCodeSessionHeader, "claude-session")
+	assert.Equal(t, "claude-session", requestcontext.AnthropicClientSessionID(openCode, requestcontext.ClaudeCodeMetadata{}))
+	assert.Equal(t, "metadata-session", requestcontext.AnthropicClientSessionID(openCode, requestcontext.ClaudeCodeMetadata{SessionID: "metadata-session"}))
+
+	other := http.Header{}
+	other.Set(requestcontext.OpenCodeSessionHeader, "ses_not_opencode")
+	assert.Empty(t, requestcontext.AnthropicClientSessionID(other, requestcontext.ClaudeCodeMetadata{}))
+}

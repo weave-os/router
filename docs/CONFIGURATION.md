@@ -11,6 +11,7 @@ This page is the exhaustive reference; the [README](../README.md) has the
   - [Key-pair auth](#key-pair-auth)
   - [Snowflake workload identity federation](#workload-identity-federation)
   - [Anthropic workload identity federation](#anthropic-workload-identity-federation)
+  - [Upstream gateway service mode](#upstream-gateway-service-mode)
 - [Postgres](#postgres)
 - [Server](#server)
 - [Upstream transport and stream watchdogs](#upstream-transport-and-stream-watchdogs)
@@ -548,6 +549,76 @@ fee, and no `byok_fee` row is written. A turn the organization cannot pay
 for (credits depleted or a spend cap reached) still serves on the customer's
 own key at a zero rate. With a rate above zero the organization cannot pay
 the fee, so that turn is refused with the usual 402 before the key is called.
+
+### Upstream gateway service mode
+
+An upstream AI gateway can call the router server-to-server for Claude Code.
+The gateway authenticates with a short-lived OIDC ID token that it signs as its
+own issuer. By default it calls `POST /v1/route` and gets back a model and
+effort to serve itself. An issuer with the `messages` surface can instead send
+`/v1/messages`, and the router serves the turn through the installation's
+existing provider keys (for example `auth_type=wif`). See
+[UPSTREAM_GATEWAY_SERVICE.md](UPSTREAM_GATEWAY_SERVICE.md).
+
+`route_decision_format` is an organization-only string flag override
+(Admin → Router → Flags): `full` (default) returns `model`, `effort`,
+`provider` and `reason` with the existing error bodies plus `error.code`;
+`compact` returns only `model`, `effort` and `thinking`, limited to the
+`route_decision_models` organization string override (comma-separated catalog
+model IDs, default `claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5`, read
+from the stored organization overrides and never from `x-weave-flag-overrides`; any
+other pick is `503 no_decision`), writes the decision as the session pin, and returns route
+errors as `{"error":{"code","message"}}`. It applies to `/v1/route` for any
+credential, including a router key. Set `compact` on an upstream gateway's
+organization and restrict its installation's `AllowedModels` to the same
+models.
+
+`ROUTER_UPSTREAM_GATEWAY_ISSUERS` holds a JSON array. Unset or empty disables
+the mode, and an invalid entry aborts boot:
+
+```json
+[{
+  "issuer_url": "https://issuer.gateway.example",
+  "audience": "router-inference",
+  "subjects": ["gateway-workload"],
+  "algorithms": ["RS256"],
+  "max_lifetime": "1h",
+  "session_issuer_kid": "<kid returned by POST /internal/v1/session-issuers>",
+  "session_headers": ["X-Gateway-Session-Id"],
+  "surfaces": ["route"]
+}]
+```
+
+| Field | Default | Effect |
+| ----- | ------- | ------ |
+| `issuer_url` | *(required)* | Exact `iss` claim. Must be `https`. Keys come from `<issuer_url>/.well-known/openid-configuration` → `jwks_uri`, cached for 10 minutes. |
+| `audience` | *(required)* | Required `aud` claim. |
+| `subjects` | *(required)* | Allowed `sub` claims. |
+| `algorithms` | `RS256`, `ES256` | Allowed asymmetric signing algorithms. `HS*` and `none` are rejected. |
+| `max_lifetime` | `1h` | Longest accepted `exp - iat`. |
+| `session_issuer_kid` | *(required)* | A registered session issuer. It binds the gateway to one installation, and that installation's routing policy, allowed models, provider keys and billing apply. Revoking the issuer disables the gateway. `rs_` session tokens signed by this issuer also run in gateway mode and are limited to its `surfaces`, so register a dedicated issuer for the gateway rather than one the installation's clients already use. |
+| `session_headers` | *(none)* | For OIDC tokens, inbound headers to read the session ID from, in order. Falls back to `X-Claude-Code-Session-Id`. A request without one is served unpinned. An `rs_` token's `sub` is always the session. |
+| `surfaces` | `route` | Where the credential is accepted: `route` is the decision-only `POST /v1/route`; `messages` is `/v1/messages` and `/v1/messages/count_tokens`, served by the router. An empty list fails boot. |
+
+Unknown fields are rejected, so a stale `user_email_headers` entry aborts boot.
+
+In this mode the router:
+
+- applies to the gateway's OIDC token and to `rs_` session tokens signed by
+  the bound session issuer alike;
+- accepts the credential only on the issuer's `surfaces`, and removes it from
+  the request once it is verified, so it is never forwarded upstream;
+- stores and forwards no end-user email: `X-Weave-User-Email`,
+  `X-Weave-User-Name` and Claude Code's `metadata.user_id` are dropped, and no
+  baggage or identity header is sent upstream;
+- copies the provider key's `forwarded_client_headers` (for example
+  `traceparent` or a request ID) from the inbound request. An echoed
+  `traceparent` wins over the one the router's tracing would inject;
+- marks its inner call with `X-Weave-Router-Hop` and refuses an inbound
+  gateway request that carries it (`upstream_gateway_loop_detected`);
+- refuses to send any routing model (`weave-*`) to an upstream provider;
+- hides terminal surfaces (routing markers and feedback links), as
+  `hide_terminal_surfaces` does.
 
 ## Postgres
 

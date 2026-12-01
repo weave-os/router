@@ -13,6 +13,7 @@ import (
 	anthropicapi "weave-os/router/internal/api/anthropic"
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/dispatch"
+	"weave-os/router/internal/flags"
 	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/proxy"
@@ -379,6 +380,11 @@ func TestMessagesHandler_AgentShadowDoesNotUpsertRouterUser(t *testing.T) {
 func routeEngine(svc *proxy.Service) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
+	engine.Use(func(c *gin.Context) {
+		overrides := flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionFormat: string(flags.RouteDecisionFormatFull)}}
+		c.Request = c.Request.WithContext(flags.WithOverrides(c.Request.Context(), overrides))
+		c.Next()
+	})
 	engine.POST("/v1/route", anthropicapi.RouteHandler(svc))
 	return engine
 }
@@ -445,6 +451,22 @@ func TestRouteHandler_HappyPathReturnsDecision(t *testing.T) {
 	assert.Equal(t, "claude-haiku-4-5", got["model"])
 	assert.Equal(t, providers.ProviderAnthropic, got["provider"])
 	assert.Equal(t, "cheap_and_cheerful", got["reason"])
+	assert.Contains(t, got, "effort")
+}
+
+func TestRouteHandler_ReturnsTheEffortToSend(t *testing.T) {
+	decision := router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-opus-4-8", Effort: "high"}
+	svc := newTestService(&fakeRouter{decision: decision}, "", nil)
+	engine := routeEngine(svc)
+
+	rec := httptest.NewRecorder()
+	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/route", bytes.NewReader([]byte(validAnthropicBody))))
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	assert.Equal(t, "claude-opus-4-8", got["model"])
+	assert.Equal(t, "high", got["effort"])
 }
 
 func TestRouteHandler_ForwardsAuthorizationForProviderEligibility(t *testing.T) {
@@ -637,3 +659,61 @@ func TestMessagesHandler_UnservableCompactionTellsClientNotToRetry(t *testing.T)
 }
 
 var errorVocabulary = ingress.ErrorVocabulary{Classify: proxy.ClassifyDispatchError, TerminalMessage: proxy.TerminalErrorMessage}
+
+type capturingMessagesProxy struct {
+	body []byte
+	ctx  context.Context
+}
+
+func (p *capturingMessagesProxy) ProxyMessages(ctx context.Context, body []byte, w http.ResponseWriter, _ *http.Request) error {
+	p.body, p.ctx = body, ctx
+	w.WriteHeader(http.StatusOK)
+	return nil
+}
+
+func TestMessagesHandler_UpstreamGatewayDropsClaudeCodeUserMetadata(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	body := []byte(`{"model":"weave-auto","max_tokens":4096,"messages":[{"role":"user","content":"hi"}],"metadata":{"user_id":"{\"device_id\":\"d1\",\"account_uuid\":\"a1\",\"session_id\":\"s1\",\"email\":\"engineer@example.com\"}"}}`)
+	for name, gateway := range map[string]bool{"gateway": true, "direct": false} {
+		t.Run(name, func(t *testing.T) {
+			proxySvc := &capturingMessagesProxy{}
+			engine := gin.New()
+			engine.POST("/v1/messages", anthropicapi.MessagesHandler(proxySvc, nil, errorVocabulary))
+			ctx := t.Context()
+			if gateway {
+				ctx = requestcontext.WithUpstreamGateway(ctx, requestcontext.UpstreamGatewaySession{Asserted: "signed-session"}, http.Header{})
+			}
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages", bytes.NewReader(body))
+			req.Header.Set("X-Weave-User-Email", "engineer@example.com")
+			rec := httptest.NewRecorder()
+			engine.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusOK, rec.Code)
+
+			id := requestcontext.ClientIdentityFrom(proxySvc.ctx)
+			if !gateway {
+				assert.Equal(t, "engineer@example.com", id.Email, "direct callers keep their Claude Code identity")
+				return
+			}
+			assert.NotContains(t, string(proxySvc.body), "engineer@example.com", "the inner call body must not carry the end user")
+			assert.Empty(t, id.Email)
+			assert.Empty(t, id.AccountID)
+			assert.Equal(t, "signed-session", id.SessionID)
+		})
+	}
+}
+
+func TestMessagesHandler_OpenCodeNativeSessionHeaderIsTheSession(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	proxySvc := &capturingMessagesProxy{}
+	engine := gin.New()
+	engine.POST("/v1/messages", anthropicapi.MessagesHandler(proxySvc, nil, errorVocabulary))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", bytes.NewReader([]byte(validAnthropicBody)))
+	req.Header.Set("User-Agent", "opencode/1.0.0")
+	req.Header.Set(requestcontext.OpenCodeSessionHeader, "ses_opencode_route")
+	rec := httptest.NewRecorder()
+
+	engine.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "ses_opencode_route", requestcontext.ClientIdentityFrom(proxySvc.ctx).SessionID)
+}
