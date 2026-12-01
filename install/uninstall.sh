@@ -336,6 +336,9 @@ while [ $# -gt 0 ]; do
     --pi)
       target="pi"; target_explicit="true"; shift
       ;;
+    --antigravity)
+      target="antigravity"; target_explicit="true"; shift
+      ;;
     --copilot)
       target="copilot"; target_explicit="true"; shift
       ;;
@@ -378,6 +381,7 @@ client_label() {
     claude) printf 'Claude Code' ;;
     codex)  printf 'Codex' ;;
     copilot) printf 'Copilot CLI' ;;
+    antigravity) printf 'Antigravity CLI' ;;
     claude-desktop) printf 'Claude Desktop' ;;
     *)      printf '%s' "$1" ;;
   esac
@@ -398,7 +402,7 @@ if [ "$target_explicit" = "false" ] && [ -z "${WEAVE_UNINSTALL_ALL_CHILD:-}" ] \
   fi
   removed=""
   failed=""
-  for client in claude codex opencode pi copilot claude-desktop; do
+  for client in claude codex opencode pi copilot antigravity claude-desktop; do
     child_status=0
     WEAVE_UNINSTALL_ALL_CHILD=1 bash "$uninstall_self" "${uninstall_args[@]+"${uninstall_args[@]}"}" "--$client" || child_status=$?
     case "$child_status" in
@@ -1022,6 +1026,40 @@ EOF
     ok "Weave Router uninstalled from $install_dir (opencode)."
   else
     ok "Weave Router uninstalled (opencode, scope=$scope)."
+  fi
+  exit 0
+fi
+
+# ---------- antigravity uninstall path ----------
+
+if [ "$target" = "antigravity" ]; then
+  if [ "$scope" = "project" ]; then
+    [ -n "${WEAVE_UNINSTALL_ALL_CHILD:-}" ] && exit 3
+    err "--antigravity installs in user scope only. Drop --scope project."
+    exit 2
+  fi
+  antigravity_base="$HOME"
+  if [ -n "$install_dir" ]; then
+    antigravity_base="$(cd "$install_dir" 2>/dev/null && pwd || echo "$install_dir")"
+  fi
+  antigravity_key_file="$antigravity_base/.weave/antigravity/router_key"
+  antigravity_launcher="$antigravity_base/.weave/bin/agy"
+  [ -n "${WEAVE_UNINSTALL_ALL_CHILD:-}" ] && [ ! -e "$antigravity_key_file" ] \
+    && ! grep -Fq "# Weave Router Antigravity launcher." "$antigravity_launcher" 2>/dev/null && exit 3
+  for antigravity_path in "$antigravity_base/.weave" "$(dirname "$antigravity_key_file")" \
+      "$(dirname "$antigravity_launcher")" "$antigravity_launcher" "$antigravity_key_file"; do
+    refuse_if_symlink "$antigravity_path"
+  done
+  if [ -f "$antigravity_launcher" ] && grep -Fq "# Weave Router Antigravity launcher." "$antigravity_launcher"; then
+    rm -f "$antigravity_launcher"
+    ok "Removed $antigravity_launcher"
+  elif [ -e "$antigravity_launcher" ]; then
+    warn "Leaving user-owned $antigravity_launcher untouched."
+  fi
+  if [ -f "$antigravity_key_file" ]; then
+    rm -f "$antigravity_key_file"
+    rmdir "$(dirname "$antigravity_key_file")" 2>/dev/null || true
+    ok "Removed $antigravity_key_file"
   fi
   exit 0
 fi

@@ -297,6 +297,17 @@ The `--scope project` step only needs to run once per checkout (re-run if
 `cc-statusline.sh` is updated upstream; the re-run reuses your installed key,
 so no key paste is needed).
 
+### Antigravity CLI (`--antigravity`)
+
+The Antigravity CLI (`agy`) reads its Gemini API key and base URL only from the environment, so the installer writes a launcher instead of editing `~/.gemini/antigravity-cli/settings.json`. Put `~/.weave/bin` first on your `PATH`; running the vendor `agy` by its full path goes direct to Google. User scope only.
+
+| Path | What it does |
+| --- | --- |
+| `~/.weave/bin/agy` | Runs the next `agy` on `PATH` with `GEMINI_API_KEY` from the key file, `GOOGLE_GEMINI_BASE_URL=<router>/antigravity` and `--settings '{"modelProvider":"gemini"}'`. A user-owned file at this path is never overwritten. |
+| `~/.weave/antigravity/router_key` | The router key, mode `0600`. Re-running the installer rotates it in place. |
+
+The Antigravity App and IDE sign in with Google and are not routed by this launcher.
+
 ### GitHub Copilot CLI (`--copilot`)
 
 Weave Router shows up as a selectable model in Copilot CLI, the same way GitHub's
