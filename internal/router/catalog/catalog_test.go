@@ -182,7 +182,13 @@ func TestPricedModel_ResolvesSpendReportingAliasesAndModels(t *testing.T) {
 		m, ok := PricedModel(alias)
 		require.True(t, ok, "%s must price", alias)
 		assert.Equal(t, target, m.ID, "%s must price as %s", alias, target)
+		dated, ok := PricedModel(alias + "-20260101")
+		require.True(t, ok, "%s with a date suffix must price", alias)
+		assert.Equal(t, target, dated.ID, "%s with a date suffix must price as %s", alias, target)
 	}
+	datedImage, ok := PricedModel("gpt-image-2-20260101")
+	require.True(t, ok)
+	assert.Equal(t, "gpt-image-2", datedImage.ID)
 	imagePrice, ok := PriceFor(providers.ProviderOpenAI, "gpt-image-2")
 	require.True(t, ok, "Codex image passthrough model gpt-image-2 must price")
 	assert.Equal(t, Pricing{InputUSDPer1M: 5.00, OutputUSDPer1M: 10.00, CacheReadMultiplier: 0.25}, imagePrice)

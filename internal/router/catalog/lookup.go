@@ -37,17 +37,16 @@ func ByID(id string) (Model, bool) {
 }
 
 func PricedModel(id string) (Model, bool) {
-	if target, ok := SpendReportingAliases[id]; ok {
-		id = target
-	}
-	if m, ok := ByID(id); ok {
-		return m, true
-	}
-	if m, ok := spendReportingByID[id]; ok {
-		return m, true
-	}
-	if m, ok := spendReportingByID[router.StripDateSuffix(id)]; ok {
-		return m, true
+	for _, candidate := range []string{id, router.StripDateSuffix(id)} {
+		if target, ok := SpendReportingAliases[candidate]; ok {
+			candidate = target
+		}
+		if m, ok := byID[candidate]; ok {
+			return m, true
+		}
+		if m, ok := spendReportingByID[candidate]; ok {
+			return m, true
+		}
 	}
 	return Model{}, false
 }
