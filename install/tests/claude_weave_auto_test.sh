@@ -73,6 +73,23 @@ run "$chosen" off --scope user
 run "$chosen" on --scope user
 test "$(jq -r '.model' "$chosen/.claude/settings.json")" = opus
 
+# A source the install can't edit can still pick a model ahead of Weave Auto,
+# so the install names each one; a clean setup gets no warning.
+shadowed="$work/shadowed"
+shadowed_repo="$work/shadowed-repo"
+mkdir -p "$shadowed/.claude" "$shadowed_repo/.claude"
+git -C "$shadowed_repo" init -q
+(cd "$work" && run "$shadowed" --scope user)
+if grep -qF "won't start on Weave Auto" "$work/output"; then exit 1; fi
+rm -rf "$shadowed/.claude" && mkdir -p "$shadowed/.claude"
+printf '%s\n' 'export ANTHROPIC_MODEL=opus' >"$shadowed/.zshrc"
+printf '%s\n' '{"model":"opus"}' >"$shadowed_repo/.claude/settings.local.json"
+(cd "$shadowed_repo" && run "$shadowed" --scope user)
+test "$(jq -r '.model' "$shadowed/.claude/settings.json")" = 'weave-auto[1m]'
+grep -qF "won't start on Weave Auto" "$work/output"
+grep -qF "ANTHROPIC_MODEL set in $shadowed/.zshrc" "$work/output"
+grep -qF "model opus in $shadowed_repo/.claude/settings.local.json" "$work/output"
+
 # Project scope keeps the default and the passthrough header out of committed settings.
 project_home="$work/project-home"
 project="$work/project"

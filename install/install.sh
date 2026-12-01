@@ -3593,6 +3593,54 @@ claude_passthrough_installed() {
   return 1
 }
 
+# claude_model_overrides prints, one per line, each source that would keep
+# Claude Code off the model selected in settings file $1: ANTHROPIC_MODEL in the
+# shell or any settings env outranks every model setting, and a model in a
+# higher settings layer (project, local, managed) outranks $1's.
+claude_model_overrides() {
+  local target="$1" repo layer rc higher="false"
+  if [ -n "${ANTHROPIC_MODEL:-}" ]; then
+    printf 'ANTHROPIC_MODEL=%s in your shell\n' "$ANTHROPIC_MODEL"
+  fi
+  for rc in "$HOME/.zshenv" "$HOME/.zprofile" "$HOME/.zshrc" "$HOME/.bash_profile" "$HOME/.bashrc" "$HOME/.profile" "$HOME/.config/fish/config.fish"; do
+    if [ -f "$rc" ] && grep -Eq '^[[:space:]]*(export[[:space:]]+|set[[:space:]]+(-[[:alpha:]]+[[:space:]]+)*)?ANTHROPIC_MODEL([=[:space:]]|$)' "$rc"; then
+      printf 'ANTHROPIC_MODEL set in %s\n' "$rc"
+    fi
+  done
+  local -a layers=("$HOME/.claude/settings.json")
+  repo="$settings_base"
+  if [ "$scope" = "user" ]; then
+    repo="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+  fi
+  if [ -n "$repo" ] && [ "$repo" != "$HOME" ]; then
+    layers+=("$repo/.claude/settings.json" "$repo/.claude/settings.local.json")
+  fi
+  layers+=("/etc/claude-code/managed-settings.json" "/Library/Application Support/ClaudeCode/managed-settings.json")
+  for layer in "${layers[@]}"; do
+    if [ "$layer" = "$target" ]; then
+      higher="true"
+      continue
+    fi
+    [ -f "$layer" ] || continue
+    jq -r --arg higher "$higher" --arg layer "$layer" '
+      (if (.env.ANTHROPIC_MODEL // "") != "" then "ANTHROPIC_MODEL=\(.env.ANTHROPIC_MODEL) in \($layer)" else empty end),
+      (if $higher == "true" and (.model // "") != "" and .model != "weave-auto" and .model != "weave-auto[1m]"
+        then "model \(.model) in \($layer)" else empty end)' "$layer" 2>/dev/null || true
+  done
+}
+
+# warn_claude_model_overrides names every source that would keep Claude Code off
+# the Weave Auto default just written to $1, since the install cannot edit them.
+warn_claude_model_overrides() {
+  local overrides line
+  overrides="$(claude_model_overrides "$1")"
+  [ -n "$overrides" ] || return 0
+  warn "Claude Code won't start on Weave Auto: another setting picks its model, which Weave serves unrouted. Remove it to use Weave Auto:"
+  while IFS= read -r line; do
+    printf '  - %s\n' "$line" >&2
+  done <<<"$overrides"
+}
+
 # apply_claude_weave_auto creates $1 when missing and keeps a non-shared
 # settings file private (mode 600). $2 is "force" (select Weave Auto over any
 # saved model), "true" (select it only when no model is set) or "false".
@@ -9299,13 +9347,13 @@ write_claude_settings() {
   local weave_auto_default="false"
   if [ "$weave_auto_rollout" = "true" ]; then
     weave_auto_default="force"
-    if [ -n "${ANTHROPIC_MODEL:-}" ]; then
-      warn "ANTHROPIC_MODEL=$ANTHROPIC_MODEL in your shell pins that model and skips Weave routing. Unset it to use Weave Auto."
-    fi
   elif claude_model_unset "$context_settings_file" "$settings_file" "$HOME/.claude/settings.json"; then
     weave_auto_default="true"
   fi
   apply_claude_weave_auto "$context_settings_file" "$weave_auto_default"
+  if [ "$weave_auto_default" != "false" ] && [ -z "$install_dir" ]; then
+    warn_claude_model_overrides "$context_settings_file"
+  fi
   hide_claude_weave_auto_for_experiment "$context_settings_file" "$block_key"
   context_window_action="install"
   if [ "$mode" = "update" ] && [ ! -f "$settings_dir/.weave-parked.json" ]; then
