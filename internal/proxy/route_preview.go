@@ -176,7 +176,7 @@ func (s *Service) RouteAnthropicRequest(ctx context.Context, body []byte, header
 }
 
 func messagesWireEffort(caps router.ModelSpec, sent string) string {
-	if !caps.Supports(router.CapAdaptiveThinking) {
+	if caps.Supports(router.CapExtendedThinking) && !caps.Supports(router.CapAdaptiveThinking) {
 		return ""
 	}
 	return sent
