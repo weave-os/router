@@ -198,7 +198,11 @@ func translationConstraints(req router.TranslationRequirements) ([]translationCo
 func sourceNativeConstraint(req router.TranslationRequirements, code string) (translationConstraint, bool) {
 	switch req.SourceFormat {
 	case router.WireFormatAnthropic:
-		return translationConstraint{Code: code, TargetFamily: providers.FamilyAnthropic, ExactProviders: singletonProviderSet(providers.ProviderAnthropic)}, true
+		return translationConstraint{
+			Code:           code,
+			TargetFamily:   providers.FamilyAnthropic,
+			ExactProviders: anthropicNativeConstraintProviders(code),
+		}, true
 	case router.WireFormatOpenAI:
 		constraint := translationConstraint{Code: code, TargetFamily: providers.FamilyOpenAICompat}
 		if req.Endpoint == router.EndpointOpenAIResponses {
@@ -209,6 +213,22 @@ func sourceNativeConstraint(req router.TranslationRequirements, code string) (tr
 		return translationConstraint{Code: code, TargetFamily: providers.FamilyGemini, ExactProviders: singletonProviderSet(providers.ProviderGoogle)}, true
 	default:
 		return translationConstraint{}, false
+	}
+}
+
+func anthropicNativeConstraintProviders(code string) map[string]struct{} {
+	switch code {
+	case "native_wire_family_required",
+		"prompt_cache_control_native_required",
+		"reasoning_replay_native_required",
+		"reasoning_signature_native_required",
+		"structured_output_native_required":
+		return map[string]struct{}{
+			providers.ProviderAnthropic:        {},
+			providers.ProviderAnthropicGateway: {},
+		}
+	default:
+		return singletonProviderSet(providers.ProviderAnthropic)
 	}
 }
 

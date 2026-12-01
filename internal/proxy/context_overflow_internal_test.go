@@ -101,3 +101,16 @@ func TestSSEErrorEventsCarryNativeOverflow(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), `"code":"context_length_exceeded"`)
 	assert.Contains(t, rec.Body.String(), `prompt is too long`)
 }
+
+func TestPastRequestedWindow_NormalizesEffortAndDateSuffixes(t *testing.T) {
+	assert.True(t, pastRequestedWindow("claude-haiku-4-5-20251001:high", "gpt-6-luna", 210_000, 8_000),
+		"dated requested model with effort suffix must resolve its catalog window")
+	assert.False(t, pastRequestedWindow("claude-haiku-4-5-20251001:high", "claude-haiku-4-5:high", 210_000, 8_000),
+		"requested and served resolving to the same canonical model must not count as past requested window")
+	assert.False(t, pastRequestedWindow("claude-haiku-4-5:high", "claude-haiku-4-5-20251001", 210_000, 8_000),
+		"canonical equality must hold regardless of which side carries the date or effort suffix")
+	assert.False(t, pastRequestedWindow("claude-haiku-4-5-20251001:low", "claude-haiku-4-5-20251001:high", 210_000, 8_000),
+		"distinct effort suffixes on the same dated canonical model still match")
+	assert.False(t, pastRequestedWindow("unknown-model-20251001:high", "gpt-6-luna", 210_000, 8_000),
+		"unknown requested model remains false after suffix normalization")
+}

@@ -178,3 +178,35 @@ func TestSignatureTokenSavings_NeverNegative(t *testing.T) {
 	e := &RequestEnvelope{body: body, format: FormatAnthropic}
 	assert.Zero(t, e.SignatureTokenSavings(), "a spaced body the byte scan misses must not shrink the window")
 }
+
+func TestSignatureTokenSavings_IncludesStrippedThinkingAndRedactedBodies(t *testing.T) {
+	thinking := strings.Repeat("t", 4000)
+	redacted := strings.Repeat("r", 2000)
+	anthropicSig := strings.Repeat("S", 800)
+	minted := encodeOpenAIReasoningSignature("rs_1", strings.Repeat("E", 1200), "scope")
+	mintedThinking := strings.Repeat("m", 800)
+	userDecoy := strings.Repeat("u", 1600)
+	body := []byte(`{"messages":[` +
+		`{"role":"user","content":[{"type":"thinking","thinking":"` + userDecoy + `"},{"type":"text","text":"hi"}]},` +
+		`{"role":"assistant","content":[` +
+		`{"type":"thinking","thinking":"` + mintedThinking + `","signature":"` + minted + `"},` +
+		`{"type":"thinking","thinking":"` + thinking + `","signature":"` + anthropicSig + `"},` +
+		`{"type":"redacted_thinking","data":"` + redacted + `"},` +
+		`{"type":"text","text":"done"}]}]}`)
+	e := &RequestEnvelope{body: body, format: FormatAnthropic}
+
+	wantSavings := (len(anthropicSig) + len(thinking) + len(redacted)) / contentBytesPerToken
+	assert.Equal(t, wantSavings, e.SignatureTokenSavings(), "assistant Anthropic thinking and redacted_thinking payloads are saved, while router-minted and user-role blocks are excluded")
+	assert.Greater(t, e.ContextOverflowTokenEstimate(), e.SignatureTokenSavings())
+
+	// Escape-heavy thinking traces and spaced JSON must measure raw wire bytes
+	// consistently with ContextOverflowTokenEstimate and never exceed it.
+	// Spaced `"signature": "` is intentionally skipped by base64SignatureBytes
+	// (see TestSignatureTokenSavings_NeverNegative), so only the raw thinking
+	// payload bytes are saved here.
+	escapedRaw := strings.Repeat(`\n\"\u003c`, 400) // 4000 raw wire bytes
+	spacedBody := []byte(`{"messages": [{"role": "assistant", "content": [{"type": "thinking", "thinking": "` + escapedRaw + `", "signature": "` + anthropicSig + `"}, {"type": "text", "text": "ok"}]}]}`)
+	spaced := &RequestEnvelope{body: spacedBody, format: FormatAnthropic}
+	assert.Equal(t, len(escapedRaw)/contentBytesPerToken, spaced.SignatureTokenSavings(), "raw wire bytes of escaped thinking trace match ContextOverflowTokenEstimate scale")
+	assert.Less(t, spaced.SignatureTokenSavings(), spaced.ContextOverflowTokenEstimate())
+}
