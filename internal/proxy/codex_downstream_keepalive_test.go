@@ -2,8 +2,8 @@ package proxy_test
 
 // Regression coverage for the downstream SSE keepalive on the OpenAI surfaces.
 //
-// A client times a stream out on received BYTES, not on semantic events (see
-// the #1001 commit body). sse.KeepaliveWriter bounds that byte-idle gap on the
+// A client times a stream out on received BYTES, not on semantic events.
+// sse.KeepaliveWriter bounds that byte-idle gap on the
 // Anthropic Messages surface; these tests pin the same protection on OpenAI
 // Chat Completions and on both the translated and native-passthrough OpenAI
 // Responses paths, and pin the kill switch and the retry/partial-frame
