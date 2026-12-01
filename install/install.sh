@@ -3598,14 +3598,23 @@ claude_passthrough_installed() {
 # shell or any settings env outranks every model setting, and a model in a
 # higher settings layer (project, local, managed) outranks $1's.
 claude_model_overrides() {
-  local target="$1" repo layer rc higher="false" layer_report line pin=""
+  local target="$1" repo layer rc outranks_target="false" env_model="" layer_report line pin=""
   case "${ANTHROPIC_MODEL:-}" in
-    "" | weave-auto | "weave-auto[1m]") ;;
-    *) printf 'ANTHROPIC_MODEL=%s in your shell\n' "$ANTHROPIC_MODEL" ;;
+    "") ;;
+    weave-auto | "weave-auto[1m]") env_model="auto" ;;
+    *)
+      env_model="other"
+      printf 'ANTHROPIC_MODEL=%s in your shell\n' "$(printf '%s' "$ANTHROPIC_MODEL" | LC_ALL=C tr -d '\000-\037\177')"
+      ;;
   esac
   for rc in "$HOME/.zshenv" "$HOME/.zprofile" "$HOME/.zshrc" "$HOME/.bash_profile" "$HOME/.bashrc" "$HOME/.profile" "$HOME/.config/fish/config.fish"; do
     [ -f "$rc" ] || continue
-    if grep -Eq '^[[:space:]]*(export[[:space:]]+ANTHROPIC_MODEL=|set[[:space:]]+(-[[:alpha:]]+[[:space:]]+)*(-[[:alpha:]]*x[[:alpha:]]*|--export)[[:space:]]+(-[[:alpha:]]+[[:space:]]+)*ANTHROPIC_MODEL[[:space:]])' "$rc"; then
+    local exports
+    exports="$(grep -E '^[[:space:]]*(export[[:space:]]+ANTHROPIC_MODEL=|set[[:space:]]+(-[[:alpha:]]+[[:space:]]+)*(-[[:alpha:]]*x[[:alpha:]]*|--export)[[:space:]]+(-[[:alpha:]]+[[:space:]]+)*ANTHROPIC_MODEL[[:space:]])' "$rc" || true)"
+    [ -n "$exports" ] || continue
+    [ -n "$env_model" ] || env_model="auto"
+    if grep -Evq 'ANTHROPIC_MODEL(=|[[:space:]]+)["'"'"']?weave-auto(\[1m\])?["'"'"']?[[:space:]]*(#.*)?$' <<<"$exports"; then
+      env_model="other"
       printf 'ANTHROPIC_MODEL exported in %s\n' "$rc"
     fi
   done
@@ -3621,25 +3630,30 @@ claude_model_overrides() {
   # Layers run lowest precedence first, so the last model above $1 is the one Claude Code uses.
   for layer in "${layers[@]}"; do
     if [ "$layer" = "$target" ]; then
-      higher="true"
+      outranks_target="true"
       continue
     fi
     [ -f "$layer" ] || continue
-    layer_report="$(jq -r --arg higher "$higher" --arg layer "$layer" '
+    layer_report="$(jq -r --arg outranks_target "$outranks_target" --arg layer "$layer" '
       def weave_auto: . == "weave-auto" or . == "weave-auto[1m]";
+      def printable: tostring | gsub("[[:cntrl:]]"; "");
+      (if (.env.ANTHROPIC_MODEL // "") != "" and (.env.ANTHROPIC_MODEL | weave_auto) then "env:auto" else empty end),
       (if (.env.ANTHROPIC_MODEL // "") != "" and (.env.ANTHROPIC_MODEL | weave_auto | not)
-        then "env ANTHROPIC_MODEL=\(.env.ANTHROPIC_MODEL) in \($layer)" else empty end),
-      (if $higher == "true" and (.model // "") != ""
-        then (if (.model | weave_auto) then "pin:" else "pin:model \(.model) in \($layer)" end) else empty end)' "$layer" 2>/dev/null || true)"
+        then "env:other", "env ANTHROPIC_MODEL=\(.env.ANTHROPIC_MODEL | printable) in \($layer)" else empty end),
+      (if $outranks_target == "true" and (.model // "") != ""
+        then (if (.model | weave_auto) then "pin:" else "pin:model \(.model | printable) in \($layer)" end) else empty end)' "$layer" 2>/dev/null || true)"
     while IFS= read -r line; do
       case "$line" in
         "") ;;
+        env:auto) [ -n "$env_model" ] || env_model="auto" ;;
+        env:other) env_model="other" ;;
         pin:*) pin="${line#pin:}" ;;
         *) printf '%s\n' "$line" ;;
       esac
     done <<<"$layer_report"
   done
-  [ -z "$pin" ] || printf '%s\n' "$pin"
+  # A Weave Auto ANTHROPIC_MODEL outranks every model setting, so the pin loses to it.
+  [ "$env_model" = "auto" ] || [ -z "$pin" ] || printf '%s\n' "$pin"
 }
 
 # warn_claude_model_overrides names every source that would keep Claude Code off

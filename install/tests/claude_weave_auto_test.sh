@@ -101,10 +101,24 @@ if grep -qF "won't start on Weave Auto" "$work/output"; then exit 1; fi
 
 # Shared settings can't smuggle terminal escapes into the warning.
 rm -rf "$shadowed/.claude" && mkdir -p "$shadowed/.claude"
+rm -f "$shadowed_repo/.claude/settings.json"
 printf '{"model":"opus\\u001b[2Jx"}\n' >"$shadowed_repo/.claude/settings.local.json"
 (cd "$shadowed_repo" && run "$shadowed" --scope user)
 grep -qF "model opus[2Jx in $shadowed_repo/.claude/settings.local.json" "$work/output"
 if grep -q $'\x1b' "$work/output"; then exit 1; fi
+rm -rf "$shadowed/.claude" && mkdir -p "$shadowed/.claude"
+printf '{"model":"opus\\nfake step"}\n' >"$shadowed_repo/.claude/settings.local.json"
+(cd "$shadowed_repo" && run "$shadowed" --scope user)
+grep -qF "model opusfake step in $shadowed_repo/.claude/settings.local.json" "$work/output"
+
+# A Weave Auto ANTHROPIC_MODEL anywhere outranks every model pin.
+rm -rf "$shadowed/.claude" && mkdir -p "$shadowed/.claude"
+printf '%s\n' 'export ANTHROPIC_MODEL="weave-auto[1m]"' >"$shadowed/.zshrc"
+printf '%s\n' '{"env":{"ANTHROPIC_MODEL":"weave-auto"}}' >"$shadowed_repo/.claude/settings.json"
+printf '%s\n' '{"model":"opus"}' >"$shadowed_repo/.claude/settings.local.json"
+(cd "$shadowed_repo" && run "$shadowed" --scope user)
+if grep -qF "won't start on Weave Auto" "$work/output"; then exit 1; fi
+rm -f "$shadowed_repo/.claude/settings.json"
 
 # Project scope keeps the default and the passthrough header out of committed settings.
 project_home="$work/project-home"
