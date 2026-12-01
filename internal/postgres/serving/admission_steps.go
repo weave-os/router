@@ -144,7 +144,7 @@ func admittedProfile(admitted policyregistry.SessionReleaseBinding) (pgtype.UUID
 }
 
 func admissionRefused(err error) bool {
-	return errors.Is(err, auth.ErrPersonalCredentialRequired) || errors.Is(err, auth.ErrInvalidKeyScope) || errors.Is(err, sql.ErrNoRows) || errors.Is(err, policyregistry.ErrStaleServingGeneration) || errors.Is(err, policyregistry.ErrRoutingModelNotAssigned) || errors.Is(err, policyregistry.ErrServingChannelNotPermitted) || errors.Is(err, policyregistry.ErrServingChannelChanged)
+	return errors.Is(err, auth.ErrPersonalCredentialRequired) || errors.Is(err, auth.ErrInvalidKeyScope) || errors.Is(err, sql.ErrNoRows) || errors.Is(err, policyregistry.ErrStaleServingGeneration) || errors.Is(err, policyregistry.ErrRoutingModelNotAssigned) || errors.Is(err, policyregistry.ErrServingChannelNotPermitted) || errors.Is(err, policyregistry.ErrServingChannelChanged) || errors.Is(err, policyregistry.ErrAssignedProfileUnserved)
 }
 
 func admissionOutcomeFor(err error) admissionOutcome {

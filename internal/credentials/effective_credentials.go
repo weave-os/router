@@ -41,6 +41,7 @@ func ResolveAndInjectCredentials(ctx context.Context, provider, model string, he
 	resolution := Resolve(RequestFactsFrom(ctx, headers), provider, Suppression{
 		Claude: ClaudeSubscriptionSuppressed(ctx) || subDisabled || claudeModelSuppressed(ctx, model),
 		Codex:  CodexSubscriptionSuppressed(ctx) || codexModelSuppressed(ctx, model) || CodexChatEndpoint(ctx) || subDisabled || !requestcontext.CodexSubscriptionCanAttemptModel(model),
+		Google: subDisabled,
 	})
 	if resolution.Credentials == nil {
 		if resolution.Clear {

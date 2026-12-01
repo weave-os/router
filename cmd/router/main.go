@@ -440,7 +440,7 @@ func main() {
 		registerDeploymentKeyedProvider(providerMap, envKeyedProviders, logger,
 			providers.ProviderGoogle, "Google (Gemini) native", "GOOGLE_API_KEY", googleBaseURL, byokOnly,
 			func(key, baseURL string) providers.Client {
-				return googleProvider.NewNativeClient(key, baseURL)
+				return googleProvider.NewNativeClient(key, baseURL).WithCloudCodeBaseURL(config.GetOr("ANTIGRAVITY_CLOUD_CODE_URL", googleProvider.CloudCodeBaseURL))
 			})
 	}
 
@@ -1121,7 +1121,7 @@ func main() {
 	}
 	srv := &http.Server{
 		Addr:              address,
-		Handler:           engine,
+		Handler:           server.WithClientPathPrefixes(engine),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    1 << 20,

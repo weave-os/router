@@ -49,6 +49,8 @@ type accountLoop struct {
 	decision            router.Decision
 	trace               *dispatch.AttemptTrace
 	lastSubscriptionErr error
+
+	quotaUnverifiedRetries int
 }
 
 type leasedAccount struct {
@@ -234,6 +236,9 @@ func (l *accountLoop) recordServed(ctx, credentialCtx, bookkeepingCtx context.Co
 	s, decision := l.s, l.decision
 	if usage := managedSubscriptionUsageOf(ctx); usage != nil {
 		usage.WinningCredentials = requestcontext.CredentialsFromContext(credentialCtx)
+		if usage.GoogleSignInRetryServedPaid {
+			usage.WinningCredentials = usage.GoogleSignInRetryCredentials
+		}
 		usage.Finished = true
 	}
 	if leased.managed {
@@ -254,6 +259,9 @@ func (l *accountLoop) rotationAfterFailure(bookkeepingCtx, credentialCtx, attemp
 	rotate := leased.managed && (s.recordManagedSubscriptionFailure(bookkeepingCtx, decision.Provider, decision.Model, leased.lease, attemptErr) || providers.IsRetryable(attemptErr))
 	if leased.managed && !committed(l.in.Prelude) {
 		recordSubscriptionUnavailable(bookkeepingCtx, decision.Provider, decision.Model, attemptErr, s.clock.Now())
+	}
+	if !leased.managed && !committed(l.in.Prelude) && l.retryUnverifiedQuotaOnSameLogin(bookkeepingCtx, credentialCtx, attemptErr) {
+		return attemptCtx, true
 	}
 	if !leased.managed && !committed(l.in.Prelude) && credentials.CodexSubscriptionRotates(credentialCtx, attemptErr) {
 		s.recordCodexCredentialUnusable(bookkeepingCtx, credentials.CredentialsFromContext(credentialCtx), attemptErr)

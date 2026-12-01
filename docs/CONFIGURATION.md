@@ -652,7 +652,7 @@ Set `DATABASE_URL` directly, or compose it from the individual vars:
 
 ### Admin authentication
 
-- Inference routes accept a router key (`rk_` as a bearer token, `x-api-key` or the router key header) or a delegated session token, never the admin cookie. `/v1/analytics/*` takes only `ra_` analytics keys, and public discovery routes such as `/v1/version` need no key.
+- Inference routes accept a router key (`rk_` as a bearer token, `x-api-key` or the router key header) or a delegated session token, never the admin cookie. The deprecated `/v1/analytics/*` routes take only `ra_` analytics keys, and public discovery routes such as `/v1/version` need no key.
 - Read-only `/admin/v1/*` routes accept the admin cookie or a router key. A missing, stale or tampered cookie falls through to router-key auth.
 - Control-plane mutations (minting or rotating keys, provider credentials) require the admin cookie; a leaked router key is rejected.
 - Login is throttled per immediate TCP peer, not `X-Forwarded-For`, so rotating that header cannot bypass the failure limit.
@@ -1068,6 +1068,12 @@ not listed in `/v1/models` or the installers.
   An installation without a `weave-auto-efficient` row, or a request admitted
   through a subscriber plan, gets `403 routing_model_not_permitted`; it never
   falls back to the `weave-auto` profile.
+- **Unserved assignment.** Each serving target serves only the profiles in its
+  active selection set. A request whose assigned profile is absent from the
+  target that received it is refused, never served from the default lane:
+  `weave-auto-efficient` gets `403 routing_model_not_permitted`, and a
+  `weave-auto` profile assignment gets `403 serving_admission_rejected`. Both
+  are expected refusals, not admission outages (`503`).
 - **Conversation pinning.** A conversation keeps the routing model it started
   with: switching between `weave-auto` and `weave-auto-efficient` returns
   `409 start_new_thread_to_change_router`. A request that omits `model` is

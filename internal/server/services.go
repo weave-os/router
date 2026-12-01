@@ -7,6 +7,7 @@ import (
 	"weave-os/router/internal/api/admin"
 	anthropicapi "weave-os/router/internal/api/anthropic"
 	classifierapi "weave-os/router/internal/api/classifier"
+	cloudcodeapi "weave-os/router/internal/api/cloudcode"
 	geminiapi "weave-os/router/internal/api/gemini"
 	openaiapi "weave-os/router/internal/api/openai"
 	"weave-os/router/internal/dispatch"
@@ -22,6 +23,7 @@ type Services struct {
 	ChatCompletions           openaiapi.ChatCompletions
 	Responses                 openaiapi.Responses
 	GenerateContent           geminiapi.GenerateContent
+	CloudCode                 cloudcodeapi.Upstream
 	CodexImages               openaiapi.CodexImageForwarder
 	CodexModelCatalog         func(context.Context, http.Header, string) ([]byte, error)
 	CodexSelectionCatalog     func(context.Context, http.Header, string) ([]byte, error)

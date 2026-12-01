@@ -117,6 +117,10 @@ LEGACY_HOSTED_BASE_URL="https://router.workweave.ai"
 # Where a hosted user gets a key; the same page the no-argument npx command opens.
 HOSTED_KEY_SETUP_URL="https://router.workweave.ai/start"
 DEFAULT_BASE_URL="${WEAVE_ROUTER_URL:-$HOSTED_BASE_URL}"
+# The hosted beta channel. Sessions sent here run the beta release; the router
+# still admits only installations granted beta access. WEAVE_ROUTER_BETA_URL
+# overrides it (and turns beta on for a self-hosted router that runs one).
+BETA_HOSTED_BASE_URL="https://beta.router.workweave.ai"
 # npm package name is supplied by the Node wrapper; direct shell installs keep
 # the current package name; WEAVE_ROUTER_NPM_PACKAGE remains an escape hatch for
 # compatibility with wrappers that explicitly select another package.
@@ -168,6 +172,7 @@ setup_codex="false"
 # `set -u` would not. --json switches the output to the raw API payload.
 models_args=""
 models_json="false"
+beta_action=""
 models_auto_target="false"
 
 # --lsp <langs>: comma-separated languages whose language servers to install
@@ -182,6 +187,10 @@ rotate_key="false"
 api_key_source=""
 # Set by verify_install; a return URL is opened only after both probes pass.
 install_verification_succeeded="false"
+# Exit status of a non-interactive install whose key the router refused. It is
+# its own status so `setup` can tell it from a failed write and still install
+# the next client, which may hold a different key.
+EXIT_KEY_REJECTED=3
 # Set by verify_install: valid | rejected | unverified (router unreachable),
 # or empty when there was no key to check.
 key_verdict=""
@@ -392,6 +401,7 @@ Set up
 Every day
   $npx status                   is each tool routed, signed in, working?
   $npx off --claude             go direct to Anthropic (on --claude to undo)
+  $npx beta on | off            send Claude Code to the beta channel (restart after)
   $npx models                   which models the router can pick
   $npx update --claude          refresh an install without prompting
 
@@ -1028,6 +1038,31 @@ TOML
 )"
     fi
   fi
+  # The beta channel rides alongside as its own provider and profile, chosen
+  # per run with `codex --profile weave-beta`. Same key and headers; only the
+  # host differs. Project installs skip it: the profile is a personal choice.
+  local beta_block="" beta_url=""
+  if [ "$scope" = "user" ] && [ "$block_url" = "$2" ]; then
+    beta_url="$(base_url="$block_url" beta_base_url)"
+  fi
+  if [ -n "$beta_url" ]; then
+    local esc_beta_url
+    esc_beta_url="$(toml_escape "$beta_url")"
+    beta_block="$(cat <<TOML
+
+[model_providers.weave-beta]
+name = "Weave Router (beta)"
+base_url = "${esc_beta_url}/v1"
+wire_api = "responses"
+requires_openai_auth = true
+model_catalog_url = "${esc_beta_url}/v1/codex/models"
+${headers_line}
+
+[profiles.weave-beta]
+model_provider = "weave-beta"
+TOML
+)"
+  fi
   local block
   block="$(cat <<TOML
 ${WEAVE_CODEX_BEGIN_MARKER}
@@ -1044,6 +1079,7 @@ wire_api = "responses"
 requires_openai_auth = true
 model_catalog_url = "${esc_url}/v1/codex/models"
 ${headers_line}
+${beta_block}
 ${hook_block}
 ${WEAVE_CODEX_END_MARKER}
 TOML
@@ -1076,7 +1112,8 @@ TOML
       /^[[:space:]]*\[/ {
         after_managed = 0
         in_section = 1
-        if ($0 ~ /^[[:space:]]*\[[[:space:]]*model_providers[[:space:]]*\.[[:space:]]*weave[[:space:]]*(\.[^]]*)?\][[:space:]]*(#.*)?$/) {
+        if ($0 ~ /^[[:space:]]*\[[[:space:]]*model_providers[[:space:]]*\.[[:space:]]*weave[[:space:]]*(\.[^]]*)?\][[:space:]]*(#.*)?$/ \
+            || $0 ~ /^[[:space:]]*\[[[:space:]]*(model_providers|profiles)[[:space:]]*\.[[:space:]]*"?weave-beta"?[[:space:]]*(\.[^]]*)?\][[:space:]]*(#.*)?$/) {
           in_weave_provider = 1
           next
         }
@@ -1112,8 +1149,31 @@ $(weave_owned_codex_helpers)
 EOF
     strip_weave_codex_hooks "$tmp" ${owned_helpers[@]+"${owned_helpers[@]}"}
     local first_section
-    first_section="$(awk '/^[[:space:]]*\[/ { print NR; exit }' "$tmp")"
-    if [ -n "$first_section" ]; then
+    # The Weave Codex telemetry plugin opens its marked region with a begin
+    # marker above its first table and deletes everything between its markers
+    # when it reinstalls. When that table is the first header, splice above
+    # the marker so the managed block stays outside the region. Keys
+    # between the marker and its table move out with it: left below the
+    # block they would become members of its last table. Comments stay.
+    local first_section telemetry_begin_line
+    read -r first_section telemetry_begin_line <<EOF
+$(awk '
+      /^[[:space:]]*\[/ { print NR, telemetry_begin_line + 0; exit }
+      index($0, "# --- BEGIN WEAVE TELEMETRY") == 1 { telemetry_begin_line = NR }
+    ' "$tmp")
+EOF
+    if [ "${telemetry_begin_line:-0}" -gt 0 ]; then
+      {
+        if [ "$telemetry_begin_line" -gt 1 ]; then
+          head -n "$((telemetry_begin_line - 1))" "$tmp"
+        fi
+        awk -v begin="$telemetry_begin_line" -v table_line="$first_section" \
+          'NR > begin && NR < table_line && !/^[[:space:]]*(#.*)?$/' "$tmp"
+        printf "%s\n" "$codex_insertion"
+        awk -v begin="$telemetry_begin_line" -v table_line="$first_section" \
+          'NR == begin || NR >= table_line || (NR > begin && /^[[:space:]]*(#.*)?$/)' "$tmp"
+      } >"$config_file"
+    elif [ -n "$first_section" ]; then
       # BSD `head -n 0` (macOS default) errors with "illegal line count"
       # and trips `set -euo pipefail`, leaving an empty config. Skip the
       # head call entirely when the file starts with a section header.
@@ -1783,10 +1843,20 @@ while [ $# -gt 0 ]; do
       target="claude"; target_explicit="true"; shift
       setup_claude="true"
       ;;
+    beta|--beta)
+      # `beta on|off|status`: the action word is collected by the catch-all
+      # arm below, like a `models` sub-verb.
+      mode="beta"; shift
+      ;;
     off|--off|on|--on|status|--status)
       # Toggle/report verbs. Bare (off) or dashed (--off) both accepted; the
-      # npm wrapper forwards argv verbatim so either form reaches us.
-      mode="${1#--}"; shift
+      # npm wrapper forwards argv verbatim so either form reaches us. After
+      # `beta`, either form is that command's action instead.
+      if [ "$mode" = "beta" ]; then
+        models_args="${models_args}${models_args:+$'\n'}${1#--}"; shift
+      else
+        mode="${1#--}"; shift
+      fi
       ;;
     update|--update)
       # Non-interactive refresh of an existing install. Takes the same target
@@ -1827,7 +1897,7 @@ while [ $# -gt 0 ]; do
       # between them (`models --claude enable x` and `models enable x --claude`
       # both work). A dashed token nothing above matched is still an error,
       # models mode or not.
-      if { [ "$mode" = "models" ] || [ "$mode" = "accounts" ] || [ "$mode" = "login" ]; } && [ "${1#-}" = "$1" ]; then
+      if { [ "$mode" = "models" ] || [ "$mode" = "accounts" ] || [ "$mode" = "login" ] || [ "$mode" = "beta" ]; } && [ "${1#-}" = "$1" ]; then
         models_args="${models_args}${models_args:+$'\n'}$1"; shift
       else
         err "Unknown flag: $1."; usage 2
@@ -1869,6 +1939,7 @@ if [ "$mode" = "setup" ]; then
   # handoff file so the Codex run doesn't ask again. The key travels by file
   # and environment, never argv.
   setup_handoff=""
+  setup_status=0
   shared_key=""
   shared_email=""
   identity_resolved=""
@@ -1878,7 +1949,11 @@ if [ "$mode" = "setup" ]; then
   fi
   if [ "$setup_claude" = "true" ]; then
     WEAVE_SETUP_HANDOFF_FILE="$setup_handoff" bash "$0" "${setup_args[@]}" --claude \
-      || { setup_status=$?; [ -z "$setup_handoff" ] || rm -f "$setup_handoff"; exit "$setup_status"; }
+      || setup_status=$?
+    if [ "$setup_status" -ne 0 ] && [ "$setup_status" -ne "$EXIT_KEY_REJECTED" ]; then
+      [ -z "$setup_handoff" ] || rm -f "$setup_handoff"
+      exit "$setup_status"
+    fi
   fi
   if [ -n "$setup_handoff" ]; then
     if [ -s "$setup_handoff" ]; then
@@ -1890,9 +1965,9 @@ if [ "$mode" = "setup" ]; then
   if [ "$setup_codex" = "true" ]; then
     WEAVE_SETUP_SHARED_KEY="$shared_key" WEAVE_SETUP_SHARED_EMAIL="$shared_email" \
       WEAVE_SETUP_IDENTITY_RESOLVED="$identity_resolved" \
-      bash "$0" "${setup_args[@]}" --codex
+      bash "$0" "${setup_args[@]}" --codex || exit $?
   fi
-  exit 0
+  exit "$setup_status"
 fi
 
 if [ -n "$return_url" ] && [ "$mode" != "install" ]; then
@@ -1938,6 +2013,23 @@ if [ "$mode" = "login" ]; then
   esac
 elif [ "$mode" = "accounts" ] || [ "$mode" = "status" ]; then
   target_explicit="true"
+elif [ "$mode" = "beta" ]; then
+  # The persistent switch rewrites Claude Code's base URL. Codex selects beta
+  # per run with its own profile, so there is nothing to switch there.
+  if [ "$target_explicit" = "true" ] && [ "$target" != "claude" ]; then
+    err "'beta on|off' switches Claude Code only. For Codex, run: codex --profile weave-beta"
+    exit 2
+  fi
+  target="claude"
+  target_explicit="true"
+  case "$models_args" in
+    on|off|status) beta_action="$models_args" ;;
+    *) err "Usage: npx $npm_package_name beta on|off|status"; exit 2 ;;
+  esac
+  if [ "$scope" = "project" ]; then
+    err "'beta on|off' changes your own Claude Code settings; drop --scope project."
+    exit 2
+  fi
 elif [ "$mode" = "models" ] && [ "$target_explicit" != "true" ]; then
   # Model selection belongs to the installation, not the client, so any
   # installed client's endpoint and key will do: Claude Code, then Codex.
@@ -2550,6 +2642,217 @@ else
   mkdir -p "$opencode_dir"
 fi
 
+# ---------- beta channel (direct clients) ----------
+#
+# A direct client picks the beta channel per session by its base URL: Claude
+# Code reads ANTHROPIC_BASE_URL once at launch, so one session never mixes
+# channels. The installer offers three ways in, all pointing at the same beta
+# host with the same router key:
+#   claude-beta                  launcher: claude --settings <weave-beta.json>
+#   beta on|off                  persistent switch of settings.json's base URL
+#   codex --profile weave-beta   Codex profile written beside the stable one
+# The router still admits a beta request only for an installation that has
+# beta access, so writing these files grants nothing by itself.
+
+WEAVE_BETA_SETTINGS_NAME="weave-beta.json"
+WEAVE_BETA_LAUNCHER_NAME="claude-beta"
+WEAVE_BETA_LAUNCHER_MARKER="# Weave Router beta launcher."
+WEAVE_BETA_SWITCH_NAME=".weave-beta-switch.json"
+
+# beta_base_url prints the beta host for the router this install targets, or
+# nothing when there is none. A hosted install gets the hosted beta host;
+# WEAVE_ROUTER_BETA_URL names one explicitly (a self-hosted router that runs a
+# beta channel, or a moved hosted host).
+beta_base_url() {
+  local configured="${WEAVE_ROUTER_BETA_URL:-}"
+  if [ -n "$configured" ]; then
+    case "$configured" in
+      http://*|https://*) strip_trailing_slashes "$configured"; return 0 ;;
+      *) return 0 ;;
+    esac
+  fi
+  case "$(strip_trailing_slashes "$base_url")" in
+    "$HOSTED_BASE_URL"|"$LEGACY_HOSTED_BASE_URL"|"$BETA_HOSTED_BASE_URL")
+      printf '%s' "$BETA_HOSTED_BASE_URL" ;;
+  esac
+}
+
+# beta_settings_owned is true when weave-beta.json holds only what
+# write_claude_beta_settings writes; any other file at that path is the user's.
+beta_settings_owned() {
+  jq -e '(keys == ["env"]) and (.env | keys - ["ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS",
+          "ENABLE_TOOL_SEARCH", "CLAUDE_CODE_AUTO_MODE_SERVER", "WEAVE_ROUTER_BETA_URL"] | length == 0)' "$1" >/dev/null 2>&1
+}
+
+# saved_beta_override prints the beta endpoint an earlier install recorded in
+# weave-beta.json, so `beta on|off` and `update` keep a self-hosted beta host
+# without WEAVE_ROUTER_BETA_URL in the caller's shell. A --dir tree may be
+# hostile, so only the copy under $HOME is trusted, and only when the installer
+# wrote it for this installation's key: a file left from another router must
+# not move this key to that router's beta host.
+saved_beta_override() {
+  local beta_file="$settings_dir/$WEAVE_BETA_SETTINGS_NAME"
+  [ -z "$install_dir" ] && [ -f "$beta_file" ] && beta_settings_owned "$beta_file" || return 0
+  [ "$(json_get "$beta_file" '.env.ANTHROPIC_CUSTOM_HEADERS')" = "$(json_get "$settings_file" '.env.ANTHROPIC_CUSTOM_HEADERS')" ] || return 0
+  json_get "$beta_file" '.env.WEAVE_ROUTER_BETA_URL'
+}
+
+# printable_url drops control characters from a URL read out of a settings
+# file before it reaches the terminal.
+printable_url() { printf '%s' "$1" | tr -d '[:cntrl:]'; }
+
+# write_claude_beta_settings writes weave-beta.json: the router-owned env from
+# the stable settings with the base URL moved to the beta host. Claude Code
+# layers a --settings file over the user's own settings, so everything else
+# (status line, hooks, model) still comes from settings.json. Copying the full
+# router env, key included, keeps claude-beta routed even while `off` has
+# parked the stable config. Only user-scope installs (including a throwaway
+# --dir) get it: a project install shares settings.json with the team.
+write_claude_beta_settings() {
+  local custom_headers="$1" beta_url beta_file launcher override="" tmp
+  [ "$scope" = "user" ] || return 0
+  if [ "$mode" = "update" ]; then
+    local WEAVE_ROUTER_BETA_URL="${WEAVE_ROUTER_BETA_URL:-$(saved_beta_override)}"
+  fi
+  beta_url="$(beta_base_url)"
+  beta_file="$settings_dir/$WEAVE_BETA_SETTINGS_NAME"
+  launcher="$settings_base/.weave/bin/$WEAVE_BETA_LAUNCHER_NAME"
+  if [ -z "$beta_url" ]; then
+    # This endpoint has no beta channel. Beta files left by an earlier install
+    # would keep sending the key and every claude-beta prompt to the old host.
+    if [ -f "$beta_file" ] && [ ! -L "$beta_file" ] && beta_settings_owned "$beta_file"; then
+      rm -f "$beta_file"
+      ok "Removed $beta_file (this router has no beta channel)"
+    fi
+    if [ -f "$launcher" ] && [ ! -L "$launcher" ] && grep -Fq "$WEAVE_BETA_LAUNCHER_MARKER" "$launcher" 2>/dev/null; then
+      rm -f "$launcher"
+    fi
+    return 0
+  fi
+  refuse_if_symlink "$beta_file"
+  if [ -f "$beta_file" ] && ! beta_settings_owned "$beta_file"; then
+    warn "Leaving user-owned $beta_file untouched."
+    return 0
+  fi
+  [ "$beta_url" = "$BETA_HOSTED_BASE_URL" ] || override="$beta_url"
+  # mktemp creates the file 0600 under a name nothing could have planted.
+  tmp="$(mktemp "$settings_dir/.weave-beta.XXXXXX")"
+  jq -n --arg url "$beta_url" --arg header "$custom_headers" --arg override "$override" '{
+    env: ({ ANTHROPIC_BASE_URL: $url, ANTHROPIC_CUSTOM_HEADERS: $header,
+            ENABLE_TOOL_SEARCH: "true", CLAUDE_CODE_AUTO_MODE_SERVER: "0" }
+          + (if $override == "" then {} else { WEAVE_ROUTER_BETA_URL: $override } end))
+  }' >"$tmp"
+  mv -f "$tmp" "$beta_file"
+  ok "Beta settings written to $beta_file"
+  install_claude_beta_launcher "$beta_file" "$launcher"
+}
+
+# install_claude_beta_launcher writes the claude-beta command. A file at that
+# path without our marker is the user's and stays untouched.
+install_claude_beta_launcher() {
+  local beta_file="$1" launcher="$2" launcher_dir tmp
+  launcher_dir="$(dirname "$launcher")"
+  if [ -n "$install_dir" ]; then
+    refuse_if_symlink "$settings_base/.weave"
+    refuse_if_symlink "$launcher_dir"
+  fi
+  mkdir -p "$launcher_dir"
+  refuse_if_symlink "$launcher"
+  if [ -e "$launcher" ] && ! grep -Fq "$WEAVE_BETA_LAUNCHER_MARKER" "$launcher" 2>/dev/null; then
+    warn "Leaving user-owned $launcher untouched; start beta sessions with: claude --settings $beta_file"
+    return 0
+  fi
+  tmp="$(mktemp "$launcher_dir/.claude-beta.XXXXXX")"
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf '%s\n' "$WEAVE_BETA_LAUNCHER_MARKER"
+    printf '%s\n' '# Starts Claude Code on the Weave Router beta channel. Stable claude' \
+      '# sessions are unaffected. npx @weave-os/router --uninstall removes it.'
+    printf 'exec claude --settings %q "$@"\n' "$beta_file"
+  } >"$tmp"
+  chmod 755 "$tmp"
+  mv -f "$tmp" "$launcher"
+  ok "Beta launcher installed at $launcher"
+  case ":$PATH:" in
+    *":$launcher_dir:"*) ;;
+    *) [ "$quiet" = "true" ] || info "Add $launcher_dir to your PATH to run claude-beta, or run: claude --settings $beta_file" ;;
+  esac
+}
+
+# toggle_claude_beta is `beta on|off|status`: it moves the stable settings.json
+# base URL to the beta host and back, keeping the stable URL in a sidecar so
+# `beta off` restores exactly what was there. The sidecar is removed only once
+# that URL is back in settings.json.
+toggle_claude_beta() {
+  local switch_file="$settings_dir/$WEAVE_BETA_SWITCH_NAME" parked="$settings_dir/.weave-parked.json"
+  local current beta_url stable="" merged tmp
+  local WEAVE_ROUTER_BETA_URL="${WEAVE_ROUTER_BETA_URL:-$(saved_beta_override)}"
+  current="$(strip_trailing_slashes "$(json_get "$settings_file" '.env.ANTHROPIC_BASE_URL')")"
+  [ -n "$install_dir" ] && refuse_if_symlink "$switch_file"
+  [ ! -f "$switch_file" ] || stable="$(json_get "$switch_file" '.stable_base_url')"
+  # The beta host follows the endpoint settings.json holds now, never the saved
+  # stable URL: a sidecar left from before a retarget must not move this
+  # installation's key to another router's beta host.
+  base_url="$current"
+  beta_url="$(beta_base_url)"
+  case "$beta_action" in
+    status)
+      if [ -n "$beta_url" ] && [ "$current" = "$beta_url" ]; then
+        ok "Claude Code: ${C_BOLD}beta${C_RESET} — sessions use $(printable_url "$beta_url")."
+      elif router_shaped_url "$current"; then
+        ok "Claude Code: ${C_BOLD}stable${C_RESET} — sessions use $(printable_url "$current")."
+      else
+        info "Claude Code isn't routed through the Weave Router in this scope."
+      fi
+      ;;
+    on)
+      if [ -f "$parked" ] || ! router_shaped_url "$current" || ! claude_key_present "$settings_file"; then
+        warn "Claude Code isn't routed through the Weave Router. Run 'npx $npm_package_name on --claude' (or the installer) first."
+        return 0
+      fi
+      if [ -z "$beta_url" ]; then
+        warn "This router ($(printable_url "$current")) has no beta channel. Set WEAVE_ROUTER_BETA_URL if it runs one."
+        return 0
+      fi
+      if [ "$current" = "$beta_url" ]; then
+        ok "Claude Code is already on beta — nothing to do."
+        return 0
+      fi
+      tmp="$(mktemp "$settings_dir/.weave-beta-switch.XXXXXX")"
+      jq -n --arg url "$current" '{stable_base_url: $url}' >"$tmp"
+      mv -f "$tmp" "$switch_file"
+      merged="$(jq --arg url "$beta_url" '.env.ANTHROPIC_BASE_URL = $url' "$settings_file")"
+      printf '%s\n' "$merged" >"$settings_file"
+      ok "Claude Code is on ${C_BOLD}beta${C_RESET} ($(printable_url "$beta_url")). Restart Claude Code for it to take effect."
+      ;;
+    off)
+      # `off` parked the router env, beta URL included; `on` restores it. Keep
+      # the sidecar so `beta off` still knows the stable URL after that.
+      if [ -f "$parked" ]; then
+        warn "Claude Code is off. Run 'npx $npm_package_name on --claude' first, then 'beta off'."
+        return 0
+      fi
+      if [ -z "$beta_url" ] || [ "$current" != "$beta_url" ]; then
+        ok "Claude Code is already on stable — nothing to do."
+        return 0
+      fi
+      if [ -z "$stable" ]; then
+        # Without the saved URL only the hosted pairing is known. Never point a
+        # self-hosted installation's key at the hosted router.
+        if [ "$beta_url" != "$BETA_HOSTED_BASE_URL" ]; then
+          warn "The saved stable endpoint is missing. Re-run the installer with --base-url <your router> to go back to stable."
+          return 0
+        fi
+        stable="$HOSTED_BASE_URL"
+      fi
+      merged="$(jq --arg url "$stable" '.env.ANTHROPIC_BASE_URL = $url' "$settings_file")"
+      printf '%s\n' "$merged" >"$settings_file"
+      rm -f "$switch_file"
+      ok "Claude Code is back on ${C_BOLD}stable${C_RESET} ($(printable_url "$stable")). Restart Claude Code for it to take effect."
+      ;;
+  esac
+}
+
 # ---------- off / on / status (toggle an existing install) ----------
 #
 # Flip a client between the Weave Router and talking to its provider directly,
@@ -2961,6 +3264,7 @@ models_endpoint_is_trusted() {
   [ "$base_url_explicit" = "true" ] && return 0
   [ "$normalized_url" = "$(strip_trailing_slashes "$HOSTED_BASE_URL")" ] && return 0
   [ "$normalized_url" = "$(strip_trailing_slashes "$LEGACY_HOSTED_BASE_URL")" ] && return 0
+  [ "$normalized_url" = "$(strip_trailing_slashes "$BETA_HOSTED_BASE_URL")" ] && return 0
   [ -n "$base_src" ] && [ "$base_src" = "$key_src" ] && return 0
   # Project-scoped self-hosted installs intentionally split the endpoint and
   # key. The installer writes a gitignored marker beside the key; require that
@@ -3042,6 +3346,16 @@ report_client_event() {
   return 0
 }
 
+# A .gitignore whose last line has no newline would fuse it with the
+# appended entry, breaking both rules.
+append_gitignore_entry() {
+  if [ -s "$1" ] && [ -n "$(tail -c 1 "$1")" ]; then
+    printf '\n%s\n' "$2" >>"$1"
+  else
+    printf '%s\n' "$2" >>"$1"
+  fi
+}
+
 # gitignore_add appends an entry to the repo .gitignore in project scope so a
 # parked sidecar (which may carry the router key header) never gets committed.
 # No-op for user scope and --dir, matching how install handles its own ignores.
@@ -3050,7 +3364,7 @@ gitignore_add() {
   local gi="$git_root/.gitignore" entry="$1"
   refuse_if_symlink "$gi"
   if [ ! -f "$gi" ] || ! grep -qxF "$entry" "$gi"; then
-    printf '%s\n' "$entry" >>"$gi"
+    append_gitignore_entry "$gi" "$entry"
   fi
 }
 
@@ -3099,6 +3413,33 @@ claude_passthrough_installed() {
 # apply_claude_weave_auto creates $1 when missing and keeps a non-shared
 # settings file private (mode 600). $2 is "force" (select Weave Auto over any
 # saved model), "true" (select it only when no model is set) or "false".
+# Blind experiment subjects pick models freely and their arm decides what
+# serves, so the Weave Auto row would only hint at the treatment. The install
+# leaves it out for them, with a marker the statusline uses to bring the row
+# (and a Weave Auto pick) back once the experiment ends.
+hide_claude_weave_auto_for_experiment() {
+  local target="$1" api_key="$2" marker current tmp user_model models_user_email="$user_email"
+  jq -e 'any(.modelPicker.options[]?; .model == "weave-auto" or .model == "weave-auto[1m]")' "$target" >/dev/null 2>&1 || return 0
+  models_api GET "/v1/display-settings" || return 0
+  [ "$(printf '%s' "$models_http_body" | jq -r '.hide_weave_auto // false' 2>/dev/null)" = "true" ] || return 0
+  marker="$(dirname "$target")/.weave-auto-hidden-$(basename "$target")"
+  user_model=""
+  [ "$target" = "$HOME/.claude/settings.json" ] || user_model="$(jq -c '.model // null' "$HOME/.claude/settings.json" 2>/dev/null || printf 'null')"
+  current="$(jq -c --arg user_model "$user_model" '{option: first(.modelPicker.options[] | select(.model == "weave-auto" or .model == "weave-auto[1m]")), model: (if (.model == "weave-auto" or .model == "weave-auto[1m]") then .model else null end)}
+    + (if $user_model == "" then {} else {user_model: ($user_model | fromjson)} end)' "$target")"
+  if [ -f "$marker" ]; then
+    current="$(jq -c --argjson new "$current" '{option: (.option // $new.option), model: (.model // $new.model)}
+      + (if has("user_model") then {user_model} elif ($new | has("user_model")) then {user_model: $new.user_model} else {} end)' "$marker" 2>/dev/null || printf '%s' "$current")"
+  fi
+  tmp="$(mktemp "$marker.XXXXXX")" || return 0
+  if ! { printf '%s\n' "$current" >"$tmp" && mv "$tmp" "$marker"; }; then
+    rm -f "$tmp"
+    return 0
+  fi
+  current="$(jq "$CLAUDE_WEAVE_AUTO_STRIP_JQ" "$target")" || return 0
+  printf '%s\n' "$current" >"$target"
+}
+
 apply_claude_weave_auto() {
   local target="$1" set_model="$2" merged
   [ -f "$target" ] || printf '{}\n' >"$target"
@@ -3628,6 +3969,7 @@ models_api() {
   request_headers="$(mktemp)" || { rm -f "$out"; err "Could not create a temp file."; exit 1; }
   chmod 600 "$request_headers"
   printf '%s: %s\n' "$router_key_header" "$api_key" >"$request_headers"
+  [ -z "${models_user_email:-}" ] || printf 'X-Weave-User-Email: %s\n' "$models_user_email" >>"$request_headers"
   if [ -n "$body" ]; then
     request_body="$(mktemp)" || { rm -f "$out" "$request_headers"; err "Could not create a temp file."; exit 1; }
     chmod 600 "$request_body"
@@ -3670,7 +4012,7 @@ shared_key_login_hint() {
 # are connected by the person signed in to Weave rather than by a router key.
 hosted_router() {
   case "$base_url" in
-    "$HOSTED_BASE_URL"|"$LEGACY_HOSTED_BASE_URL") return 0 ;;
+    "$HOSTED_BASE_URL"|"$LEGACY_HOSTED_BASE_URL"|"$BETA_HOSTED_BASE_URL") return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -4709,6 +5051,11 @@ if [ "$mode" = "models" ] || [ "$mode" = "accounts" ] || [ "$mode" = "login" ] |
   exit 0
 fi
 
+if [ "$mode" = "beta" ]; then
+  toggle_claude_beta
+  exit 0
+fi
+
 if [ "$mode" != "install" ] && [ "$mode" != "update" ]; then
   case "$target" in
     claude)   toggle_claude ;;
@@ -5462,6 +5809,13 @@ announce_done() {
       printf "%s✗%s %sWeave Router is configured for %s, but not working yet:%s %s.\n" \
         "$C_RED" "$C_RESET" "$C_BOLD" "$1" "$C_RESET" "$(key_problem)"
       printf "  Fix: %s\n" "$(key_fix_hint "--$target")"
+      # A script that asked for no prompts reads the exit status, not the
+      # output, so a key the router refused is a failed install. An unreachable
+      # router proves nothing about the key and stays a success.
+      if [ "$key_verdict" = "rejected" ] && [ "$non_interactive" = "true" ]; then
+        print_uninstall_hint
+        exit "$EXIT_KEY_REJECTED"
+      fi
       ;;
     *)
       printf "%s✓%s %s%sWeave Router installed for %s.%s\n" \
@@ -5527,6 +5881,12 @@ finish_install() {
     printf "  %-14s %s\n" "Check routing" "$pkg status $flags"
     printf "  %-14s %s\n" "Turn off" "$pkg off $flags"
     printf "  %-14s %s\n" "Turn back on" "$pkg on $flags"
+    if [ "$scope" = "user" ] && [ -n "$(beta_base_url)" ]; then
+      case "$target" in
+        claude) printf "  %-14s %s\n" "Try beta" "claude-beta  (or $pkg beta on)" ;;
+        codex)  printf "  %-14s %s\n" "Try beta" "codex --profile weave-beta" ;;
+      esac
+    fi
     printf "  %-14s %s\n" "Give feedback" "$feedback"
     printf "  %-14s %s\n" "Uninstall" "$(uninstall_cmd)"
   elif [ "$mode" != "update" ]; then
@@ -5719,6 +6079,44 @@ refresh_display_settings() {
   [ "$(jq -r '.hide_terminal_surfaces // false' <<<"$display_body" 2>/dev/null)" = "true" ] && hidden="1"
   printf '%s' "$hidden" >"$hidden_file.tmp.$$" 2>/dev/null && mv "$hidden_file.tmp.$$" "$hidden_file" 2>/dev/null
   rm -f "$hidden_file.tmp.$$" 2>/dev/null
+  sync_weave_auto_model "$(jq -r 'if has("hide_weave_auto") then .hide_weave_auto | tostring else "" end' <<<"$display_body" 2>/dev/null)"
+}
+
+# Blind experiment subjects pick models freely and their arm decides what
+# serves, so the router leaves Weave Auto out of their model list. A config
+# still set to weave-auto falls back to Codex's default model instead, and a
+# marker beside the config brings it back once the experiment ends, unless the
+# user chose another model in between. A response without hide_weave_auto
+# changes nothing.
+sync_weave_auto_model() {
+  local hide="$1" config marker tmp
+  [ "$hide" = "true" ] || [ "$hide" = "false" ] || return 0
+  config="$(codex_config_path)"
+  [ -n "$config" ] && [ ! -L "$config" ] || return 0
+  marker="$(dirname "$config")/.weave-auto-hidden"
+  if [ "$hide" = "true" ]; then
+    awk '/^[[:space:]]*\[/ { exit } /^[[:space:]]*model[[:space:]]*=[[:space:]]*"weave-auto"[[:space:]]*$/ { found = 1 } END { exit(found ? 0 : 1) }' "$config" || return 0
+    tmp="$(mktemp "$marker.XXXXXX" 2>/dev/null)" || return 0
+    mv "$tmp" "$marker" 2>/dev/null || { rm -f "$tmp" 2>/dev/null; return 0; }
+    tmp="$(mktemp "$config.weave-tmp.XXXXXX" 2>/dev/null)" || return 0
+    if awk '/^[[:space:]]*\[/ { in_section = 1 } !in_section && /^[[:space:]]*model[[:space:]]*=[[:space:]]*"weave-auto"[[:space:]]*$/ { next } { print }' "$config" >"$tmp" 2>/dev/null; then
+      mv "$tmp" "$config" 2>/dev/null
+    fi
+    rm -f "$tmp" 2>/dev/null
+    return 0
+  fi
+  [ -f "$marker" ] || return 0
+  # Restore only while Codex still routes through Weave and has no model of
+  # its own; an "off" config or a newer pick keeps what the user has.
+  if awk '/^[[:space:]]*\[/ { exit } /^[[:space:]]*model[[:space:]]*=/ { model = 1 } /^[[:space:]]*model_provider[[:space:]]*=[[:space:]]*"weave"[[:space:]]*$/ { routed = 1 } END { exit(routed && !model ? 0 : 1) }' "$config"; then
+    tmp="$(mktemp "$config.weave-tmp.XXXXXX" 2>/dev/null)" || return 0
+    if ! { awk '/^[[:space:]]*model_provider[[:space:]]*=[[:space:]]*"weave"[[:space:]]*$/ && !done { print; print "model = \"weave-auto\""; done = 1; next } { print }' "$config" >"$tmp" 2>/dev/null \
+      && mv "$tmp" "$config" 2>/dev/null; }; then
+      rm -f "$tmp" 2>/dev/null
+      return 0
+    fi
+  fi
+  rm -f "$marker" 2>/dev/null
 }
 
 # A cold cache fetches the setting once in the foreground, briefly, so a
@@ -5944,17 +6342,21 @@ context_clause() {
 # as a subtable with the header name unquoted. A marker-scoped, quoted-only read
 # resolved nothing on any config Codex had touched, which silently dropped the
 # savings figure from the title with no error anywhere.
-read_codex_endpoint() {
-  local config=""
-  # Project/custom installs name the helper weave-status.sh and keep it next
-  # to their config.toml. Falling through to ~/.codex would fetch another
-  # installation's session cost with that key. The user-scope helper
-  # (codex-status.sh in ~/.weave) has no adjacent config and owns HOME.
+# Project/custom installs name the helper weave-status.sh and keep it next
+# to their config.toml. Falling through to ~/.codex would fetch another
+# installation's session cost with that key. The user-scope helper
+# (codex-status.sh in ~/.weave) has no adjacent config and owns HOME.
+codex_config_path() {
   if [ -f "$helper_dir/config.toml" ]; then
-    config="$helper_dir/config.toml"
+    printf '%s' "$helper_dir/config.toml"
   elif [ "$(basename "$0")" != "weave-status.sh" ] && [ -f "$HOME/.codex/config.toml" ]; then
-    config="$HOME/.codex/config.toml"
+    printf '%s' "$HOME/.codex/config.toml"
   fi
+}
+
+read_codex_endpoint() {
+  local config
+  config="$(codex_config_path)"
   [ -n "$config" ] || return 0
   awk '
     # Cut a TOML comment, honouring quoted strings so a # inside a value stays.
@@ -6191,6 +6593,10 @@ case "${1:-hook}" in
     : >"$disabled_marker"
     chmod 600 "$disabled_marker"
     emit_title "Codex · direct"
+    exit 0
+    ;;
+  --sync-weave-auto)
+    sync_weave_auto_model "${2:-}"
     exit 0
     ;;
 esac
@@ -6664,6 +7070,19 @@ CODEX_TOGGLE_EOF
   ok "Codex local-toggle hook installed at $codex_directive_file"
 }
 
+# The status hooks keep a blind experiment subject's Codex config off Weave
+# Auto, but an install that skipped them (existing hooks, no jq) never runs
+# them, so the install applies the same display setting once itself.
+sync_codex_weave_auto_for_experiment() {
+  local hide="false" models_user_email="$user_email"
+  weave_owns_codex_helper "$codex_status_file" '<!-- weave-router managed codex status -->' rewrite || return 0
+  models_api GET "/v1/display-settings" || return 0
+  printf '%s' "$models_http_body" | grep -Eq '"hide_weave_auto"[[:space:]]*:' || return 0
+  if printf '%s' "$models_http_body" | grep -Eq '"hide_weave_auto"[[:space:]]*:[[:space:]]*true'; then
+    hide="true"
+  fi
+  "$codex_status_file" --sync-weave-auto "$hide" >/dev/null 2>&1 || true
+}
 
 if [ "$target" = "codex" ]; then
   if ! install_codex_status_script; then
@@ -6693,16 +7112,18 @@ if [ "$target" = "codex" ]; then
       ".codex/config.toml" \
       ".codex/weave-status.sh" \
       ".codex/weave-directive.sh" \
-      ".codex/.weave-router-disabled"
+      ".codex/.weave-router-disabled" \
+      ".codex/.weave-auto-hidden"
     do
       if [ ! -f "$gitignore" ] || ! grep -qxF "$entry" "$gitignore"; then
-        printf '%s\n' "$entry" >>"$gitignore"
+        append_gitignore_entry "$gitignore" "$entry"
       fi
     done
     ok "Updated $gitignore (ignored Codex router config and status helper)"
   fi
 
   verify_install
+  sync_codex_weave_auto_for_experiment
 
   announce_done "Codex"
   if [ "$scope" = "project" ] || [ -n "$install_dir" ]; then
@@ -7049,7 +7470,7 @@ if [ "$target" = "opencode" ]; then
       ".weave-parked.json"
     do
       if [ ! -f "$gitignore" ] || ! grep -qxF "$entry" "$gitignore"; then
-        printf '%s\n' "$entry" >>"$gitignore"
+        append_gitignore_entry "$gitignore" "$entry"
       fi
     done
     ok "Updated $gitignore (ignored opencode.json)"
@@ -7123,7 +7544,7 @@ if [ "$target" = "pi" ]; then
       ".pi/.weave_router_key"
     do
       if [ ! -f "$gitignore" ] || ! grep -qxF "$entry" "$gitignore"; then
-        printf '%s\n' "$entry" >>"$gitignore"
+        append_gitignore_entry "$gitignore" "$entry"
       fi
     done
     ok "Updated $gitignore (ignored repo-local .pi router config)"
@@ -7526,6 +7947,60 @@ EOF
 }
 weave_sync_commands 2>/dev/null || true
 
+# ---------- Weave Auto picker sync for blind experiments ----------
+#
+# Blind experiment subjects pick models freely and their arm decides what
+# serves, so the Weave Auto row would only hint at the treatment. When
+# display-settings reports hide_weave_auto, the refresh below removes the row
+# from each settings file that has it and clears a Weave Auto pick so Claude
+# Code falls back to its default. A marker beside the file keeps the row and
+# pick; once the experiment ends the row comes back, and so does the pick
+# unless the user chose another model in between. A response without the
+# field changes nothing.
+weave_sync_weave_auto_picker() { # weave_sync_weave_auto_picker <true|false> <settings files...>
+  local hide="$1" f marker merged mode tmp user_model is_auto='(. == "weave-auto" or . == "weave-auto[1m]")'
+  shift
+  for f in "$@"; do
+    [ -f "$f" ] || continue
+    marker="$(dirname "$f")/.weave-auto-hidden-$(basename "$f")"
+    user_model=""
+    [ "$f" = "$HOME/.claude/settings.json" ] || user_model="$(jq -c '.model // null' "$HOME/.claude/settings.json" 2>/dev/null || printf 'null')"
+    if [ "$hide" = "true" ]; then
+      jq -e "any(.modelPicker.options[]?; .model | $is_auto)" "$f" >/dev/null 2>&1 || continue
+      merged="$(jq -c --arg user_model "$user_model" "{option: first(.modelPicker.options[] | select(.model | $is_auto)), model: (if (.model | $is_auto) then .model else null end)}
+        + (if \$user_model == \"\" then {} else {user_model: (\$user_model | fromjson)} end)" "$f" 2>/dev/null)" || continue
+      if [ -f "$marker" ]; then
+        merged="$(jq -c --argjson new "$merged" '{option: (.option // $new.option), model: (.model // $new.model)}
+          + (if has("user_model") then {user_model} elif ($new | has("user_model")) then {user_model: $new.user_model} else {} end)' "$marker" 2>/dev/null)" || continue
+      fi
+      tmp="$(mktemp "$marker.XXXXXX" 2>/dev/null)" || continue
+      if ! { printf '%s\n' "$merged" >"$tmp" && mv "$tmp" "$marker"; }; then
+        rm -f "$tmp"
+        continue
+      fi
+      merged="$(jq "(if (.model | $is_auto) then del(.model) else . end)
+        | .modelPicker.options |= map(select(.model | $is_auto | not))
+        | (if (.modelPicker.options | length) == 0 then del(.modelPicker.options) else . end)
+        | (if (.modelPicker | length) == 0 then del(.modelPicker) else . end)" "$f" 2>/dev/null)" || continue
+    elif [ "$hide" = "false" ] && [ -f "$marker" ]; then
+      merged="$(jq --slurpfile hidden "$marker" --arg user_model "$user_model" "\$hidden[0] as \$h
+        | (if \$h.option != null then .modelPicker = ((.modelPicker // {}) | .options = ([\$h.option] + ((.options // []) | map(select(.model | $is_auto | not))))) else . end)
+        | (if \$h.model != null and (has(\"model\") | not)
+             and ((\$h | has(\"user_model\") | not) or (\$user_model != \"\" and ((\$user_model | fromjson) as \$settings_model
+               | \$settings_model == \$h.user_model or (\$settings_model == null and (\$h.user_model | $is_auto)))))
+           then .model = \$h.model else . end)" "$f" 2>/dev/null)" || continue
+    else
+      continue
+    fi
+    mode="$(stat -c %a "$f" 2>/dev/null || stat -f %Lp "$f" 2>/dev/null)" || mode=""
+    tmp="$(mktemp "$f.weave-tmp.XXXXXX" 2>/dev/null)" || continue
+    printf '%s\n' "$merged" >"$tmp" 2>/dev/null || { rm -f "$tmp"; continue; }
+    chmod "$mode" "$tmp" 2>/dev/null
+    mv "$tmp" "$f" 2>/dev/null || { rm -f "$tmp"; continue; }
+    [ "$hide" = "true" ] || rm -f "$marker"
+  done
+}
+
 # ---------- org "hide terminal surfaces" gate ----------
 #
 # When the org has hidden the router's terminal surfaces, the statusline
@@ -7549,6 +8024,64 @@ weave_sync_commands 2>/dev/null || true
 # than queueing — the in-flight one is at least as fresh as anything it would
 # fetch, so waiting only to overwrite it is the bug. The one path that is not
 # strictly exclusive is reclaiming a lock whose holder died; see below.
+# ---------- release channel ----------
+#
+# A session whose base URL is the beta endpoint shows a BETA badge. Beta is a
+# per-session choice (claude-beta, or `npx @weave-os/router beta on`), so the
+# badge reflects this process's environment. WEAVE_ROUTER_BETA_URL overrides
+# the hosted beta endpoint; the beta settings file sets it when it is not the
+# default.
+WEAVE_BETA_URL_DEFAULT="https://beta.router.workweave.ai"
+# A router response may name the release and policy it served. The status line
+# shows the short form so a user can quote what they ran.
+WEAVE_RELEASE_HEADERS='x-weave-release-sha|x-weave-policy-sha'
+
+# weave_url_key normalizes a base URL for comparison: scheme, host, port and
+# path all count, so two routers on one host stay distinct.
+weave_url_key() {
+  local url="$1"
+  while [ "${url%/}" != "$url" ]; do url="${url%/}"; done
+  printf '%s' "$url" | tr '[:upper:]' '[:lower:]'
+}
+
+weave_release_cache() {
+  local key
+  key="$(weave_url_key "$1")"
+  [ -n "$key" ] || return 1
+  printf '%s' "${XDG_CACHE_HOME:-$HOME/.cache}/weave-router/release-$(printf '%s' "$key" | cksum | cut -d ' ' -f 1)"
+}
+
+# weave_store_release keeps the release named in a response's headers, per
+# router endpoint, so a stable session never shows a beta release or the
+# reverse. A response without the header clears the cached value.
+weave_store_release() {
+  local headers_file="$1" base="$2" cache release
+  cache="$(weave_release_cache "$base")" || return 0
+  release="$(tr -d '\r' <"$headers_file" 2>/dev/null \
+    | awk -F ':' -v names="$WEAVE_RELEASE_HEADERS" '
+        BEGIN { n = split(names, want, "|") }
+        { name = tolower($1); sub(/^[^:]*:[[:space:]]*/, ""); value = $0
+          for (i = 1; i <= n; i++) if (name == want[i] && !(i in seen)) seen[i] = value }
+        END { for (i = 1; i <= n; i++) if (i in seen) { print seen[i]; exit } }')"
+  if [[ "$release" =~ ^[0-9a-fA-F]{7,64}$ ]]; then
+    printf '%s' "$release" | cut -c1-7 | tr '[:upper:]' '[:lower:]' >"$cache.$$" 2>/dev/null && mv -f "$cache.$$" "$cache"
+  else
+    rm -f "$cache" 2>/dev/null
+  fi
+}
+
+# weave_channel_clause prints " · BETA" (plus " <release>" when the router
+# named one) for a beta session, and nothing otherwise.
+weave_channel_clause() {
+  local base cache release=""
+  base="$(weave_url_key "${ANTHROPIC_BASE_URL:-}")"
+  [ -n "$base" ] || return 0
+  [ "$base" = "$(weave_url_key "${WEAVE_ROUTER_BETA_URL:-$WEAVE_BETA_URL_DEFAULT}")" ] || return 0
+  cache="$(weave_release_cache "$base")" && release="$(cat "$cache" 2>/dev/null)"
+  [[ "$release" =~ ^[0-9a-f]{7}$ ]] || release=""
+  printf ' · \033[1mBETA\033[0m%s' "${release:+ $release}"
+}
+
 weave_hidden_gate() {
   command -v curl >/dev/null 2>&1 || return 1
   command -v jq >/dev/null 2>&1 || return 1
@@ -7674,11 +8207,14 @@ weave_hidden_gate() {
     done
     printf '%s\n' "$custom_headers" | grep -E '^X-Weave-User-(Email|Name):[[:space:]]*[A-Za-z0-9@._+ -]+$' \
       | sed 's/^\(.*\)$/header = "\1"/' >>"$header_file" 2>/dev/null || true
-    if ! body="$(curl -fsS --max-time 5 -K "$header_file" "$url" 2>/dev/null)"; then
-      rm -f "$header_file"
+    response_headers="$(mktemp "$cache_dir/.response-headers.XXXXXX")" || { rm -f "$header_file"; exit 0; }
+    if ! body="$(curl -fsS --max-time 5 -D "$response_headers" -K "$header_file" "$url" 2>/dev/null)"; then
+      rm -f "$header_file" "$response_headers"
       exit 0
     fi
     rm -f "$header_file"
+    weave_store_release "$response_headers" "$base_url"
+    rm -f "$response_headers"
     hidden="$(printf '%s' "$body" | jq -r '.hide_terminal_surfaces // false' 2>/dev/null)"
     tmp="$cache.tmp.$$"
     if [ "$hidden" = "true" ]; then
@@ -7689,6 +8225,8 @@ weave_hidden_gate() {
     plans="$(printf '%s' "$body" | jq -r '[.disconnected_plans[]? | select(type == "string" and test("^[a-z]+$"))] | join(" ")' 2>/dev/null)"
     printf '%s' "$plans" >"$tmp" 2>/dev/null && mv "$tmp" "$cache.plans" 2>/dev/null
     rm -f "$tmp" 2>/dev/null
+    weave_sync_weave_auto_picker "$(printf '%s' "$body" | jq -r 'if has("hide_weave_auto") then .hide_weave_auto | tostring else "" end' 2>/dev/null)" \
+      "$settings" "$local_settings"
   ) >/dev/null 2>&1 &
   disown 2>/dev/null || true
   # A cold cache waits briefly for its first refresh so a subject whose
@@ -8406,7 +8944,7 @@ weave_cache_status_line() {
 }
 weave_cache_status_line 2>/dev/null || true
 
-printf '%s%s' "$brand" "$status_text"
+printf '%s%s%s' "$brand" "$(weave_channel_clause 2>/dev/null)" "$status_text"
 printf '%s' "$context_clause"
 STATUSLINE_EOF
 chmod +x "$statusline_file"
@@ -8562,11 +9100,13 @@ write_claude_settings() {
     weave_auto_default="true"
   fi
   apply_claude_weave_auto "$context_settings_file" "$weave_auto_default"
+  hide_claude_weave_auto_for_experiment "$context_settings_file" "$block_key"
   context_window_action="install"
   if [ "$mode" = "update" ] && [ ! -f "$settings_dir/.weave-parked.json" ]; then
     context_window_action="update"
   fi
   apply_claude_context_window "$context_window_action" "$context_settings_file"
+  write_claude_beta_settings "$custom_headers"
 }
 
 # write_claude_settings rewrites the full router config live, so a parked
@@ -8580,6 +9120,13 @@ write_claude_settings "$api_key"
 
 if [ "$target" = "claude" ] && [ -f "$settings_dir/.weave-parked.json" ]; then
   rm -f "$settings_dir/.weave-parked.json"
+fi
+# A fresh install points settings.json at the endpoint it was given, so a
+# leftover `beta on` sidecar no longer describes it. `update` keeps the
+# sidecar only while settings.json is still on this install's beta endpoint.
+if [ -f "$settings_dir/$WEAVE_BETA_SWITCH_NAME" ] && { [ "$mode" = "install" ] \
+    || [ "$(json_get "$settings_file" '.env.ANTHROPIC_BASE_URL')" != "$(json_get "$settings_dir/$WEAVE_BETA_SETTINGS_NAME" '.env.ANTHROPIC_BASE_URL')" ]; }; then
+  rm -f "$settings_dir/$WEAVE_BETA_SWITCH_NAME"
 fi
 
 # Slash command wrappers — see install_slash_commands() below for the why.
@@ -8600,12 +9147,13 @@ if [ "$scope" = "project" ] && [ -z "$install_dir" ] && [ -n "${git_root:-}" ]; 
   for entry in \
     ".claude/settings.local.json" \
     ".claude/.credentials.json" \
+    ".claude/.weave-auto-hidden-*" \
     ".claude/cc-statusline.sh" \
     ".claude/cc-statusline.sh.weave-router"
   do
     [[ "$entry" == .claude/cc-statusline.sh* ]] && [ "$statusline_install" != "true" ] && continue
     if [ ! -f "$gitignore" ] || ! grep -qxF "$entry" "$gitignore"; then
-      printf '%s\n' "$entry" >>"$gitignore"
+      append_gitignore_entry "$gitignore" "$entry"
     fi
   done
   ok "Updated $gitignore (ignored credentials + local helpers)"
@@ -8619,3 +9167,4 @@ verify_install
 
 announce_done "Claude Code"
 finish_install
+

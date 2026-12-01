@@ -29,16 +29,16 @@ func (Responses) DispatchBodies(body []byte, terminalResponses bool) (nativeBody
 	return nativeBody, conversionBody, nil
 }
 
-func (Responses) ConvertCodexResponses(ctx context.Context, body []byte, portableCodex bool, shouldRescue func(model string) bool) (translate.ResponsesConversion, error) {
+func (Responses) ConvertCodexResponses(ctx context.Context, body []byte, portableCodex bool, shouldRescue func(conversion translate.ResponsesConversion) bool) (translate.ResponsesConversion, error) {
 	conversion, err := translate.ConvertResponsesToChatCompletionsWithOptions(body, translate.ResponsesConversionOptions{PortableCodex: portableCodex})
-	if err != nil || !portableCodex || !conversion.Requirements.NativeOnly || !shouldRescue(conversion.Model) {
+	if err != nil || !portableCodex || !conversion.Requirements.NativeOnly || !shouldRescue(conversion) {
 		return conversion, err
 	}
 	rescued, _ := translate.ConvertResponsesToChatCompletionsWithOptions(body, translate.ResponsesConversionOptions{PortableCodex: true, LossyRescue: true})
 	if len(rescued.Body) == 0 || rescued.Requirements.NativeOnly {
 		return conversion, nil
 	}
-	observability.FromContext(ctx).Info("Codex plan and seats cannot serve; converting native-only history lossily",
+	observability.FromContext(ctx).Info("Converting native-only Codex history lossily for a turn the Responses wire family cannot serve",
 		"native_only_reasons", NativeOnlyReasons(conversion.Report, body))
 	return rescued, nil
 }

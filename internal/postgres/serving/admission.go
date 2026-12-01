@@ -171,7 +171,7 @@ func enrollmentProjection(lane sqlc.GetServingInstallationLaneEnrollmentRow, sub
 }
 
 func projectServingProfile(ctx context.Context, queries *sqlc.Queries, installationUUID uuid.UUID, subject *auth.CredentialSubject, routingModel router.RoutingModel, projection *policyregistry.AdmissionProjection) error {
-	if subject != nil {
+	if subject != nil && routingModel == router.ModelAutomatic {
 		activePlan, err := queries.GetActiveServingSubscriberPlan(ctx, uuid.MustParse(subject.ID))
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
@@ -186,9 +186,6 @@ func projectServingProfile(ctx context.Context, queries *sqlc.Queries, installat
 			projection.Plan = planProjection.Plan
 			projection.EntitlementVersion = planProjection.EntitlementVersion
 			projection.AssignmentGeneration = planProjection.AssignmentGeneration
-			if routingModel != router.ModelAutomatic {
-				return policyregistry.ErrRoutingModelNotAssigned
-			}
 			return nil
 		}
 	}
