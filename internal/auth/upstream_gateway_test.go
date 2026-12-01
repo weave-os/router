@@ -207,19 +207,20 @@ func TestParseUpstreamGatewayIssuers(t *testing.T) {
 	assert.Empty(t, empty)
 
 	for name, raw := range map[string]string{
-		"not json":            `{`,
-		"plain http issuer":   `[{"issuer_url":"http://issuer.example","audience":"a","subjects":["s"],"session_issuer_kid":"k"}]`,
-		"missing audience":    `[{"issuer_url":"https://issuer.example","subjects":["s"],"session_issuer_kid":"k"}]`,
-		"missing subjects":    `[{"issuer_url":"https://issuer.example","audience":"a","session_issuer_kid":"k"}]`,
-		"missing issuer kid":  `[{"issuer_url":"https://issuer.example","audience":"a","subjects":["s"]}]`,
-		"symmetric algorithm": `[{"issuer_url":"https://issuer.example","audience":"a","subjects":["s"],"session_issuer_kid":"k","algorithms":["HS256"]}]`,
-		"none algorithm":      `[{"issuer_url":"https://issuer.example","audience":"a","subjects":["s"],"session_issuer_kid":"k","algorithms":["none"]}]`,
-		"bad session header":  `[{"issuer_url":"https://issuer.example","audience":"a","subjects":["s"],"session_issuer_kid":"k","session_headers":["bad header"]}]`,
-		"user email header":   `[{"issuer_url":"https://issuer.example","audience":"a","subjects":["s"],"session_issuer_kid":"k","user_email_headers":["X-Gateway-User-Email"]}]`,
-		"duplicate issuer":    `[{"issuer_url":"https://issuer.example","audience":"a","subjects":["s"],"session_issuer_kid":"k"},{"issuer_url":"https://issuer.example","audience":"b","subjects":["s"],"session_issuer_kid":"k"}]`,
-		"unknown surface":     `[{"issuer_url":"https://issuer.example","audience":"a","subjects":["s"],"session_issuer_kid":"k","surfaces":["chat"]}]`,
-		"bad max lifetime":    `[{"issuer_url":"https://issuer.example","audience":"a","subjects":["s"],"session_issuer_kid":"k","max_lifetime":"forever"}]`,
-		"trailing value":      `[{"issuer_url":"https://issuer.example","audience":"a","subjects":["s"],"session_issuer_kid":"k"}] [{"issuer_url":"https://other.example"}]`,
+		"not json":                   `{`,
+		"plain http issuer":          `[{"issuer_url":"http://issuer.example","audience":"a","subjects":["s"],"session_issuer_kid":"k"}]`,
+		"missing audience":           `[{"issuer_url":"https://issuer.example","subjects":["s"],"session_issuer_kid":"k"}]`,
+		"missing subjects":           `[{"issuer_url":"https://issuer.example","audience":"a","session_issuer_kid":"k"}]`,
+		"missing issuer kid":         `[{"issuer_url":"https://issuer.example","audience":"a","subjects":["s"]}]`,
+		"symmetric algorithm":        `[{"issuer_url":"https://issuer.example","audience":"a","subjects":["s"],"session_issuer_kid":"k","algorithms":["HS256"]}]`,
+		"none algorithm":             `[{"issuer_url":"https://issuer.example","audience":"a","subjects":["s"],"session_issuer_kid":"k","algorithms":["none"]}]`,
+		"bad session header":         `[{"issuer_url":"https://issuer.example","audience":"a","subjects":["s"],"session_issuer_kid":"k","session_headers":["bad header"]}]`,
+		"user email header":          `[{"issuer_url":"https://issuer.example","audience":"a","subjects":["s"],"session_issuer_kid":"k","user_email_headers":["X-Gateway-User-Email"]}]`,
+		"duplicate issuer":           `[{"issuer_url":"https://issuer.example","audience":"a","subjects":["s"],"session_issuer_kid":"k"},{"issuer_url":"https://issuer.example","audience":"b","subjects":["s"],"session_issuer_kid":"k"}]`,
+		"session issuer bound twice": `[{"issuer_url":"https://a.example","audience":"a","subjects":["s"],"session_issuer_kid":"k"},{"issuer_url":"https://b.example","audience":"a","subjects":["s"],"session_issuer_kid":"k","surfaces":["messages"]}]`,
+		"unknown surface":            `[{"issuer_url":"https://issuer.example","audience":"a","subjects":["s"],"session_issuer_kid":"k","surfaces":["chat"]}]`,
+		"bad max lifetime":           `[{"issuer_url":"https://issuer.example","audience":"a","subjects":["s"],"session_issuer_kid":"k","max_lifetime":"forever"}]`,
+		"trailing value":             `[{"issuer_url":"https://issuer.example","audience":"a","subjects":["s"],"session_issuer_kid":"k"}] [{"issuer_url":"https://other.example"}]`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := auth.ParseUpstreamGatewayIssuers(raw)

@@ -90,6 +90,7 @@ func ParseUpstreamGatewayIssuers(raw string) ([]UpstreamGatewayIssuer, error) {
 	}
 	issuers := make([]UpstreamGatewayIssuer, 0, len(entries))
 	seen := make(map[string]struct{}, len(entries))
+	boundSessionIssuers := make(map[string]struct{}, len(entries))
 	for _, entry := range entries {
 		issuer, err := entry.validate()
 		if err != nil {
@@ -98,7 +99,11 @@ func ParseUpstreamGatewayIssuers(raw string) ([]UpstreamGatewayIssuer, error) {
 		if _, dup := seen[issuer.IssuerURL]; dup {
 			return nil, fmt.Errorf("%w: issuer %q is configured twice", ErrInvalidUpstreamGatewayIssuer, issuer.IssuerURL)
 		}
+		if _, dup := boundSessionIssuers[issuer.SessionIssuerKID]; dup {
+			return nil, fmt.Errorf("%w: session issuer %q is bound to more than one gateway issuer", ErrInvalidUpstreamGatewayIssuer, issuer.SessionIssuerKID)
+		}
 		seen[issuer.IssuerURL] = struct{}{}
+		boundSessionIssuers[issuer.SessionIssuerKID] = struct{}{}
 		issuers = append(issuers, issuer)
 	}
 	return issuers, nil
