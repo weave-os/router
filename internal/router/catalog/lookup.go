@@ -267,7 +267,7 @@ func UpstreamIDFor(catalogID, bindingID string) string {
 }
 
 func PriceFor(provider, id string) (Pricing, bool) {
-	m, ok := PricedModel(id)
+	m, ok := ByID(id)
 	if !ok {
 		return Pricing{}, false
 	}
@@ -280,7 +280,7 @@ func PriceFor(provider, id string) (Pricing, bool) {
 }
 
 func PrimaryPriceFor(id string) (Pricing, bool) {
-	m, ok := PricedModel(id)
+	m, ok := ByID(id)
 	if !ok {
 		return Pricing{}, false
 	}

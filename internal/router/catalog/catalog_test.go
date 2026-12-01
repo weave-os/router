@@ -151,9 +151,11 @@ func TestSpendReportingModels_ArePricedButNeverRoutable(t *testing.T) {
 	for _, m := range SpendReportingModels {
 		require.NotEmpty(t, m.Providers, "%s needs a priced binding", m.ID)
 		prices[m.ID] = m.Providers[0].Price
-		primary, priced := PrimaryPriceFor(m.ID)
-		assert.True(t, priced, "%s must resolve a price", m.ID)
-		assert.Equal(t, m.Providers[0].Price, primary, "%s primary price", m.ID)
+		reported, priced := PricedModel(m.ID)
+		assert.True(t, priced, "%s must resolve a reporting price", m.ID)
+		assert.Equal(t, m.Providers[0].Price, reported.Providers[0].Price, "%s reporting price", m.ID)
+		_, billable := PrimaryPriceFor(m.ID)
+		assert.False(t, billable, "%s is for reporting, never billing", m.ID)
 		_, servable := ByID(m.ID)
 		assert.False(t, servable, "%s must stay out of the served catalog", m.ID)
 		assert.Equal(t, TierUnknown, TierFor(m.ID), "%s must stay out of routing tiers", m.ID)
@@ -189,9 +191,9 @@ func TestPricedModel_ResolvesSpendReportingAliasesAndModels(t *testing.T) {
 	datedImage, ok := PricedModel("gpt-image-2-20260101")
 	require.True(t, ok)
 	assert.Equal(t, "gpt-image-2", datedImage.ID)
-	imagePrice, ok := PriceFor(providers.ProviderOpenAI, "gpt-image-2")
-	require.True(t, ok, "Codex image passthrough model gpt-image-2 must price")
-	assert.Equal(t, Pricing{InputUSDPer1M: 5.00, OutputUSDPer1M: 10.00, CacheReadMultiplier: 0.25}, imagePrice)
+	image, ok := PricedModel("gpt-image-2")
+	require.True(t, ok, "Codex image passthrough model gpt-image-2 must have a reporting price")
+	assert.Equal(t, Pricing{InputUSDPer1M: 5.00, OutputUSDPer1M: 10.00, CacheReadMultiplier: 0.25}, image.Providers[0].Price)
 	_, ok = PricedModel("not-a-catalog-model")
 	assert.False(t, ok)
 }
