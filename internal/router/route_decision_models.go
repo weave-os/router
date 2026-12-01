@@ -14,3 +14,13 @@ func IsRouteDecisionModel(model string) bool {
 	}
 	return false
 }
+
+func RouteDecisionModelsAllowedBy(allowed map[string]struct{}) []string {
+	var models []string
+	for _, model := range routeDecisionModels {
+		if _, ok := allowed[model]; allowed == nil || ok {
+			models = append(models, model)
+		}
+	}
+	return models
+}

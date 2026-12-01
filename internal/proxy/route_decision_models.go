@@ -6,18 +6,13 @@ import (
 
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/candidates"
 )
 
 var errNoRouteDecisionModel = errors.New("no route decision model is allowed for this installation")
 
 func withRouteDecisionModels(ctx context.Context) (context.Context, error) {
-	allowed := allowedModelsForRequest(ctx)
-	var effective []string
-	for _, model := range router.RouteDecisionModels() {
-		if _, ok := allowed[model]; allowed == nil || ok {
-			effective = append(effective, model)
-		}
-	}
+	effective := router.RouteDecisionModelsAllowedBy(allowedModelsForRequest(ctx))
 	if len(effective) == 0 {
 		return ctx, errNoRouteDecisionModel
 	}
@@ -25,9 +20,5 @@ func withRouteDecisionModels(ctx context.Context) (context.Context, error) {
 }
 
 func routeDecisionModelSet() map[string]struct{} {
-	set := make(map[string]struct{}, len(router.RouteDecisionModels()))
-	for _, model := range router.RouteDecisionModels() {
-		set[model] = struct{}{}
-	}
-	return set
+	return candidates.ModelSet(router.RouteDecisionModels())
 }

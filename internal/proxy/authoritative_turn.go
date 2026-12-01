@@ -85,9 +85,6 @@ func (t turnServing) BandSwap(ctx context.Context, turnType turntype.TurnType, p
 }
 
 func (t turnServing) Handover(ctx context.Context, req router.Request, pinModel, freshModel string) (handover.Outcome, int, bool) {
-	if req.DecisionOnly {
-		return handover.Outcome{}, 0, false
-	}
 	outcome, rewritten := conversation.ModelSwitchSummary{
 		Summarizer: t.s.lifecycle.Summarizer(),
 		Access:     summarizerAccess{s: t.s, headers: t.headers},
