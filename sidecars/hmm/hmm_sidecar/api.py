@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import sys
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -90,8 +91,20 @@ def _probe_key(artifacts: FrozenArtifacts) -> tuple[object, ...]:
     )
 
 
+async def _run_cleanup_callbacks(
+    callbacks: list[Callable[[], Awaitable[None]]],
+) -> None:
+    while callbacks:
+        callback = callbacks.pop()
+        try:
+            await callback()
+        except Exception:
+            log.exception("Failed to close HMM sidecar embedder client")
+
+
 async def load_policies(
     registry: ArtifactRegistry,
+    register_cleanup: Callable[[Callable[[], Awaitable[None]]], None] | None = None,
 ) -> tuple[dict[str, FrozenPolicy | PackagePolicy], float | None]:
     """Build one policy per registry package, probing the embedding endpoint
     once per distinct embedding contract (packages sharing a contract share the
@@ -99,30 +112,50 @@ async def load_policies(
     """
     policies: dict[str, FrozenPolicy | PackagePolicy] = {}
     probed: dict[tuple[object, ...], tuple[Embedder, float]] = {}
+    local_cleanups: list[Callable[[], Awaitable[None]]] = []
+    seen_targets: set[int] = set()
     package_probes = 0
     similarity = None
-    for package_sha256, artifacts in registry.by_sha256.items():
-        if artifacts.package_manifest is not None:
-            package_policy = PackagePolicy(artifacts)
-            await package_policy.runtime.verify_embedding_config()
-            policies[package_sha256] = package_policy
-            package_probes += 1
-            continue
-        key = _probe_key(artifacts)
-        if key not in probed:
-            embedder = build_embedder(artifacts.manifest.embedding_contract)
-            probe_similarity = await verify_embedding_contract(
-                embedder,
-                artifacts.manifest.embedding_contract,
-                artifacts.probe_vector,
-            )
-            probed[key] = (embedder, probe_similarity)
-        embedder, probe_similarity = probed[key]
-        policies[package_sha256] = FrozenPolicy(artifacts, embedder)
-        if artifacts is registry.default:
-            similarity = probe_similarity
-    if registry.default.package_sha256 not in policies:
-        raise RuntimeError("artifact registry default is not among its packages")
+
+    def _track_cleanup(obj: object) -> None:
+        aclose = getattr(obj, "aclose", None)
+        if aclose is None or id(obj) in seen_targets:
+            return
+        seen_targets.add(id(obj))
+        if register_cleanup is not None:
+            register_cleanup(aclose)
+        else:
+            local_cleanups.append(aclose)
+
+    try:
+        for package_sha256, artifacts in registry.by_sha256.items():
+            if artifacts.package_manifest is not None:
+                package_policy = PackagePolicy(artifacts)
+                _track_cleanup(package_policy)
+                await package_policy.runtime.verify_embedding_config()
+                policies[package_sha256] = package_policy
+                package_probes += 1
+                continue
+            key = _probe_key(artifacts)
+            if key not in probed:
+                embedder = build_embedder(artifacts.manifest.embedding_contract)
+                _track_cleanup(embedder)
+                probe_similarity = await verify_embedding_contract(
+                    embedder,
+                    artifacts.manifest.embedding_contract,
+                    artifacts.probe_vector,
+                )
+                probed[key] = (embedder, probe_similarity)
+            embedder, probe_similarity = probed[key]
+            policies[package_sha256] = FrozenPolicy(artifacts, embedder)
+            if artifacts is registry.default:
+                similarity = probe_similarity
+        if registry.default.package_sha256 not in policies:
+            raise RuntimeError("artifact registry default is not among its packages")
+    except Exception:
+        if register_cleanup is None:
+            await _run_cleanup_callbacks(local_cleanups)
+        raise
     log.info(
         "HMM sidecar probed %d embedding contract(s) for %d package(s)",
         len(probed) + package_probes,
@@ -134,9 +167,12 @@ async def load_policies(
 @asynccontextmanager
 async def lifespan(application: FastAPI):
     configure_logging()
+    cleanup_callbacks: list[Callable[[], Awaitable[None]]] = []
     try:
         registry = resolve_artifact_registry()
-        policies, similarity = await load_policies(registry)
+        policies, similarity = await load_policies(
+            registry, register_cleanup=cleanup_callbacks.append
+        )
         application.state.artifacts = registry.default
         application.state.registry = registry
         application.state.policy = policies[registry.default.package_sha256]
@@ -158,6 +194,7 @@ async def lifespan(application: FastAPI):
         )
     except Exception as exc:  # fail readiness while preserving liveness diagnostics
         log.exception("HMM sidecar failed to initialize")
+        await _run_cleanup_callbacks(cleanup_callbacks)
         application.state.artifacts = None
         application.state.registry = None
         application.state.policy = None
@@ -170,21 +207,7 @@ async def lifespan(application: FastAPI):
     try:
         yield
     finally:
-        seen_embedders: set[int] = set()
-        for policy in (getattr(application.state, "policies", None) or {}).values():
-            embedder = getattr(policy, "embedder", None)
-            if embedder is None:
-                continue
-            target = getattr(embedder, "inner", embedder)
-            if id(target) in seen_embedders:
-                continue
-            seen_embedders.add(id(target))
-            aclose = getattr(embedder, "aclose", None)
-            if aclose is not None:
-                try:
-                    await aclose()
-                except Exception:
-                    log.exception("Failed to close HMM sidecar embedder client")
+        await _run_cleanup_callbacks(cleanup_callbacks)
 
 
 app = FastAPI(title="WorkWeave frozen HMM sidecar", lifespan=lifespan)

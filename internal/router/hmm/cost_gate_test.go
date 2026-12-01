@@ -13,6 +13,7 @@ import (
 	"weave-os/router/internal/router/hmm"
 	"weave-os/router/internal/router/planner"
 	"weave-os/router/internal/router/sessionpin"
+	"weave-os/router/internal/routingpolicy"
 )
 
 var (
@@ -151,17 +152,49 @@ func TestHMMCostGateNormalizeStayPinResetsCacheOnProviderRebindAndChecksLimits(t
 	}, pin, gateNow)
 	assert.False(t, ok, "custom-tool unsupported model must not stay pinned")
 
-	// DeepInfra caps MiMo v2.6 Pro at 4 images; 6 images must rebind to OpenRouter and clear stale KV-cache telemetry.
-	rebound, ok := gate.NormalizeStayPin(router.Request{
+	// DeepInfra caps MiMo v2.6 Pro at 4 images; 6 images must rebind to OpenRouter,
+	// mark the rebound cache cold, and preserve LastTurnEndedAt so recency is not lost.
+	imgReq := router.Request{
 		HasImages:        true,
 		ImageCount:       6,
 		EnabledProviders: map[string]struct{}{providers.ProviderDeepInfra: {}, providers.ProviderOpenRouter: {}},
-	}, pin, gateNow)
+	}
+	rebound, ok := gate.NormalizeStayPin(imgReq, pin, gateNow)
 	require.True(t, ok)
 	assert.Equal(t, providers.ProviderOpenRouter, rebound.Provider)
 	assert.Zero(t, rebound.LastCachedReadTokens)
 	assert.Zero(t, rebound.LastCachedWriteTokens)
 	assert.Zero(t, rebound.LastInputTokens)
-	assert.False(t, rebound.LastTurnEndedAt.IsZero())
-	assert.True(t, gateNow.Sub(rebound.LastTurnEndedAt) > time.Hour)
+	assert.True(t, rebound.CacheCold)
+	assert.Equal(t, pin.LastTurnEndedAt, rebound.LastTurnEndedAt)
+	assert.True(t, routingpolicy.PinCacheCold(rebound, false, gateNow))
+	prefix, known := routingpolicy.CacheablePrefixTokens(rebound, 10000, false)
+	assert.Zero(t, prefix)
+	assert.True(t, known)
+
+	// A newer rebound active pin must still beat older HMM history in StayPin,
+	// while Decide treats its rebound provider cache as cold.
+	olderHistory := sessionpin.Pin{
+		Provider:        providers.ProviderOpenRouter,
+		Model:           catalog.ModelMiMoV26Flash,
+		Reason:          hmm.HistoryReason,
+		LastTurnEndedAt: gateNow.Add(-2 * time.Minute),
+		PinnedUntil:     gateNow.Add(time.Hour),
+	}
+	chosen, ok := gate.StayPin(imgReq, pin, olderHistory, gateNow)
+	require.True(t, ok)
+	assert.Equal(t, catalog.ModelMiMoV26Pro, chosen.Model)
+	assert.Equal(t, providers.ProviderOpenRouter, chosen.Provider)
+	assert.Equal(t, pin.LastTurnEndedAt, chosen.LastTurnEndedAt)
+
+	_, plan, _ := gate.Decide(hmm.CostGateInput{
+		Request:              imgReq,
+		ActivePin:            pin,
+		HMMHistory:           olderHistory,
+		Fresh:                router.Decision{Model: catalog.ModelMiMoV26Flash, Provider: providers.ProviderOpenRouter, Reason: "hmm_policy"},
+		EstimatedInputTokens: 10000,
+		Planner:              planner.EVConfig{ThresholdUSD: 0.001, ExpectedRemainingTurns: 4},
+		Now:                  gateNow,
+	})
+	assert.True(t, plan.PinCacheCold, "rebound provider must not reuse old provider KV cache")
 }

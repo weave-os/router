@@ -177,7 +177,7 @@ func (g CostGate) NormalizeStayPin(req router.Request, p sessionpin.Pin, now tim
 	if p.Provider != "" {
 		if _, enabled := providerSet[p.Provider]; enabled {
 			pinned := map[string]struct{}{p.Provider: {}}
-			if (!req.HasImages || req.ImageCount <= 0 || catalog.AcceptsImageCount(model, req.ImageCount, pinned)) {
+			if !req.HasImages || req.ImageCount <= 0 || catalog.AcceptsImageCount(model, req.ImageCount, pinned) {
 				if _, valid := catalog.ResolveBindingWithCustom(model, pinned, req.CustomBindings); valid {
 					return p, true
 				}
@@ -201,7 +201,7 @@ func (g CostGate) NormalizeStayPin(req router.Request, p sessionpin.Pin, now tim
 		p.LastCachedReadTokens = 0
 		p.LastCachedWriteTokens = 0
 		p.LastInputTokens = 0
-		p.LastTurnEndedAt = time.Unix(1, 0).UTC()
+		p.CacheCold = true
 	}
 	p.Provider = binding.Provider
 	return p, true

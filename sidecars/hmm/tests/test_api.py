@@ -540,3 +540,116 @@ def test_readiness_fails_closed_when_the_embedding_probe_fails(
     assert ready.status_code == 503
     assert ready.json()["ready"] is False
     assert "HMM_VERTEX_PROJECT" in ready.json()["error"]
+
+
+def test_lifespan_closes_embedder_clients_on_failed_startup_and_shutdown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first_contract = _contract(model="gemini-embedding-001")
+    second_contract = _contract(model="text-embedding-3-large")
+    probe = np.array([1.0, 0.0, 0.0])
+    first = _artifacts("1" * 64, first_contract, probe)
+    second = _artifacts("2" * 64, second_contract, probe.copy())
+    registry = ArtifactRegistry(
+        default=first,
+        by_sha256={first.package_sha256: first, second.package_sha256: second},
+    )
+
+    class TrackingEmbedder:
+        def __init__(self, label: str) -> None:
+            self.label = label
+            self.closed = 0
+
+        async def aclose(self) -> None:
+            self.closed += 1
+
+    class FakeClassifier:
+        classes = ("easy", "hard")
+
+    class FakePolicy:
+        def __init__(self, artifacts: FrozenArtifacts, embedder: object) -> None:
+            self.artifacts = artifacts
+            self.embedder = embedder
+            self.classifier = FakeClassifier()
+
+    # Case 1: probe fails on the second contract after the first embedder was opened.
+    created_probe_fail: list[TrackingEmbedder] = []
+
+    def build_probe_fail(contract: EmbeddingContract) -> TrackingEmbedder:
+        emb = TrackingEmbedder(contract.model)
+        created_probe_fail.append(emb)
+        return emb
+
+    async def verify_probe_fail(
+        embedder: TrackingEmbedder, contract: EmbeddingContract, reference: np.ndarray
+    ) -> float:
+        del reference
+        if contract.model == second_contract.model:
+            raise api_module.EmbeddingError("second probe failed")
+        return 1.0
+
+    monkeypatch.setattr(api_module, "resolve_artifact_registry", lambda: registry)
+    monkeypatch.setattr(api_module, "build_embedder", build_probe_fail)
+    monkeypatch.setattr(api_module, "verify_embedding_contract", verify_probe_fail)
+    monkeypatch.setattr(api_module, "FrozenPolicy", FakePolicy)
+
+    with TestClient(app) as client:
+        ready = client.get("/readyz")
+        assert ready.status_code == 503
+        assert len(created_probe_fail) == 2
+        assert all(emb.closed == 1 for emb in created_probe_fail)
+    assert all(emb.closed == 1 for emb in created_probe_fail)
+
+    # Case 2: load_policies succeeds, then a later startup step raises and clears state.policies.
+    created_late_fail: list[TrackingEmbedder] = []
+
+    def build_late_fail(contract: EmbeddingContract) -> TrackingEmbedder:
+        emb = TrackingEmbedder(contract.model)
+        created_late_fail.append(emb)
+        return emb
+
+    async def verify_ok(
+        embedder: TrackingEmbedder, contract: EmbeddingContract, reference: np.ndarray
+    ) -> float:
+        del embedder, contract, reference
+        return 1.0
+
+    def fail_classifier_resolver(*args: object, **kwargs: object) -> object:
+        del args, kwargs
+        raise RuntimeError("classifier resolver boom")
+
+    monkeypatch.setattr(api_module, "build_embedder", build_late_fail)
+    monkeypatch.setattr(api_module, "verify_embedding_contract", verify_ok)
+    monkeypatch.setattr(
+        api_module, "resolve_local_classifier_resolver", fail_classifier_resolver
+    )
+
+    with TestClient(app) as client:
+        ready = client.get("/readyz")
+        assert ready.status_code == 503
+        assert len(created_late_fail) == 2
+        assert all(emb.closed == 1 for emb in created_late_fail)
+    assert all(emb.closed == 1 for emb in created_late_fail)
+
+    # Case 3: normal startup and shutdown closes each unique embedder once on exit.
+    created_ok: list[TrackingEmbedder] = []
+
+    def build_ok(contract: EmbeddingContract) -> TrackingEmbedder:
+        emb = TrackingEmbedder(contract.model)
+        created_ok.append(emb)
+        return emb
+
+    monkeypatch.setenv("CLASSIFIER_IMAGE_DIGEST", "sha256:" + "0" * 64)
+    monkeypatch.setattr(api_module, "build_embedder", build_ok)
+    monkeypatch.setattr(
+        api_module, "resolve_local_classifier_resolver", lambda *a, **kw: None
+    )
+
+    with TestClient(app) as client:
+        live = client.get("/livez")
+        assert live.status_code == 200
+        assert app.state.startup_error is None
+        assert len(app.state.policies) == 2
+        assert all(emb.closed == 0 for emb in created_ok)
+    assert len(created_ok) == 2
+    assert all(emb.closed == 1 for emb in created_ok)

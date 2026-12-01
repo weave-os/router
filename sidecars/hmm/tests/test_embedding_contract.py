@@ -237,7 +237,9 @@ async def test_openai_compatible_embedder_reuses_pooled_async_client(
     monkeypatch.setenv("HMM_EMBEDDING_API_KEY", "test-key")
     monkeypatch.setenv("HMM_EMBEDDING_MODEL", "text-embedding-test")
     respx.post("https://embed.example/v1/embeddings").mock(
-        return_value=Response(200, json={"data": [{"index": 0, "embedding": [1.0, 2.0, 3.0]}]})
+        return_value=Response(
+            200, json={"data": [{"index": 0, "embedding": [1.0, 2.0, 3.0]}]}
+        )
     )
 
     embedder = OpenAICompatibleEmbedder(contract())

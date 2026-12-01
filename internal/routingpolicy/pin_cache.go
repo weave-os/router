@@ -20,7 +20,7 @@ func HMMEffectiveInputUSDPer1M(model string, inputTokens int) (float64, bool) {
 }
 
 func CacheablePrefixTokens(pin sessionpin.Pin, total int, prefixBroken bool) (int, bool) {
-	if prefixBroken {
+	if prefixBroken || pin.CacheCold {
 		return 0, true
 	}
 	cached := pin.LastCachedReadTokens + pin.LastCachedWriteTokens
@@ -40,7 +40,7 @@ func PriorPromptTokens(pin sessionpin.Pin) int {
 }
 
 func CacheWarm(pin sessionpin.Pin, now time.Time) bool {
-	if pin.LastTurnEndedAt.IsZero() {
+	if pin.CacheCold || pin.LastTurnEndedAt.IsZero() {
 		return false
 	}
 	return now.Sub(pin.LastTurnEndedAt) < providers.CacheTTLFor(pin.Provider)
