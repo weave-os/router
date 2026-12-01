@@ -23,5 +23,5 @@ func pickedModelNoticeDue(ctx context.Context, res routingpolicy.TurnRoute, env 
 	if _, source := callerRoutingState(ctx); source != callerRoutingSourceClientModel {
 		return false
 	}
-	return !auth.RoutingPassthroughFrom(auth.WithoutClientModelPassthrough(ctx)) && !reconnectNudgeEchoed(ctx, pickedModelNoticeAdvice)
+	return !callerModelPassthroughActive(auth.WithoutClientModelPassthrough(ctx)) && !reconnectNudgeEchoed(ctx, pickedModelNoticeAdvice)
 }
