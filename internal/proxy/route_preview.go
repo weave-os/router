@@ -170,6 +170,14 @@ func (s *Service) RouteAnthropicRequest(ctx context.Context, body []byte, header
 	if err != nil {
 		return decision, err
 	}
-	decision.Effort = s.resolveEffort(ctx, decision, router.Lookup(decision.Model), false).Sent
+	caps := router.Lookup(decision.Model)
+	decision.Effort = messagesWireEffort(caps, s.resolveEffort(ctx, decision, caps, false).Sent)
 	return decision, nil
+}
+
+func messagesWireEffort(caps router.ModelSpec, sent string) string {
+	if !caps.Supports(router.CapAdaptiveThinking) {
+		return ""
+	}
+	return sent
 }
