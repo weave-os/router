@@ -25,9 +25,9 @@ import (
 const goldenCodexForceAnthropicCommand = `{"model":"auto","stream":true,` +
 	`"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"/force-model ` + goldenAnthropicModel + `"}]}]}`
 
-// goldenCodexProjectableOpaqueHistoryTurn continues the agent turn after a
+// goldenCodexReadableTextOpaqueHistoryTurn continues the agent turn after a
 // sub-agent reply that carries readable text beside its encrypted payload.
-const goldenCodexProjectableOpaqueHistoryTurn = goldenCodexToolTurnPrefix + `,` +
+const goldenCodexReadableTextOpaqueHistoryTurn = goldenCodexToolTurnPrefix + `,` +
 	`{"type":"agent_message","author":"child","recipient":"parent","content":[{"type":"input_text","text":"child finished: tests pass"},{"type":"encrypted_content","encrypted_content":"opaque"}]}]}`
 
 // goldenCodexForceParentAnthropicCommand pins the parent thread of the same
@@ -85,8 +85,8 @@ func TestForcedClaudeModelServesOpaqueCodexHistory(t *testing.T) {
 	for _, sc := range []goldenScenario{
 		goldenCodexForcedOpaqueHistoryScenario("force_header_serves_encrypted_only_agent_message_on_claude",
 			goldenRequest{body: goldenCodexOpaqueHistoryTurn, headers: headers("f0a1", true), decorateContext: goldenCodexPlanHealthyClaudeSeatCtx}),
-		goldenCodexForcedOpaqueHistoryScenario("force_header_serves_projectable_agent_message_on_claude",
-			goldenRequest{body: goldenCodexProjectableOpaqueHistoryTurn, headers: headers("f0a2", true), decorateContext: goldenCodexPlanHealthyClaudeSeatCtx}),
+		goldenCodexForcedOpaqueHistoryScenario("force_header_serves_readable_text_agent_message_on_claude",
+			goldenRequest{body: goldenCodexReadableTextOpaqueHistoryTurn, headers: headers("f0a2", true), decorateContext: goldenCodexPlanHealthyClaudeSeatCtx}),
 		goldenCodexForcedOpaqueHistoryScenario("force_pin_serves_encrypted_only_agent_message_on_claude",
 			goldenRequest{body: goldenCodexForceAnthropicCommand, headers: headers("f0a3", false), decorateContext: goldenCodexPlanHealthyClaudeSeatCtx, noTelemetry: true},
 			goldenRequest{body: goldenCodexOpaqueHistoryTurn, headers: headers("f0a3", false), decorateContext: goldenCodexPlanHealthyClaudeSeatCtx, advance: time.Second}),

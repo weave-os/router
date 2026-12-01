@@ -9,6 +9,7 @@ import (
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/turntype"
 	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/subscriptions"
@@ -17,7 +18,7 @@ import (
 
 func codexLossyRescueNeeded(ctx context.Context, s *Service, headers http.Header, nativeBody []byte) func(conversion translate.ResponsesConversion) bool {
 	return func(conversion translate.ResponsesConversion) bool {
-		if provider, forced := forcedProviderForResponsesTurn(ctx, s, headers, nativeBody, conversion.Body); forced && provider != providers.ProviderOpenAI {
+		if provider, forced := forcedProviderForResponsesTurn(ctx, s, headers, nativeBody, conversion.Body); forced && !forcedProviderServesNativeHistory(provider, conversion.Requirements) {
 			observability.FromContext(ctx).Info("Forced model is outside the Responses wire family; converting native-only history lossily",
 				"forced_provider", provider)
 			return true
@@ -26,6 +27,11 @@ func codexLossyRescueNeeded(ctx context.Context, s *Service, headers http.Header
 		return s.codexSubscriptionExhausted(ctx, headers) && !s.credentials.LinkedSeatCanCover(ctx, providers.ProviderOpenAI, model) &&
 			(requestcontext.CodexSubscriptionCanAttemptModel(model) || !codexPoolHasFreeSeat(ctx, s))
 	}
+}
+
+func forcedProviderServesNativeHistory(provider string, requirements router.TranslationRequirements) bool {
+	constraints, valid := translationConstraints(requirements)
+	return valid && supportsAllConstraints(provider, constraints)
 }
 
 func forcedProviderForResponsesTurn(ctx context.Context, s *Service, headers http.Header, nativeBody, chatBody []byte) (string, bool) {
