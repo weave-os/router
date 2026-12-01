@@ -69,11 +69,11 @@ mode.
 - **Errors.** Every error on the route, including admission refusals, is
   `{"error":{"code","message"}}`, plus `beta_url` on
   `421 misdirected_serving_channel`. Routing failures are `503 no_decision`,
-  so the caller falls back to its default model. A key rejected before the
-  installation is known keeps the Anthropic error envelope, which also carries
-  `error.code` and `error.message`. An organization with the
+  so the caller falls back to its default model. An organization with the
   `route_decision_format` flag override set to `full` gets the previous
-  response (`model`, `effort`, `provider`, `reason`) and Anthropic errors.
+  response (`model`, `effort`, `provider`, `reason`) and Anthropic errors,
+  except for refusals written before its flag overrides load (an invalid key,
+  a gateway surface or hop refusal), which always use the compact envelope.
 - **Credential isolation.** After verification the router removes
   `Authorization`, `x-api-key` and the router-key header from the request, so
   the inbound token can never be copied onto an upstream call.
