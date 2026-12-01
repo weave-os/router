@@ -1,26 +1,20 @@
 package router
 
-var routeDecisionModels = []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"}
+var defaultRouteDecisionModels = []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"}
 
-func RouteDecisionModels() []string {
-	return append([]string(nil), routeDecisionModels...)
-}
-
-func IsRouteDecisionModel(model string) bool {
-	for _, allowed := range routeDecisionModels {
-		if model == allowed {
-			return true
-		}
+func RouteDecisionModels(configured []string) []string {
+	if len(configured) == 0 {
+		configured = defaultRouteDecisionModels
 	}
-	return false
+	return append([]string(nil), configured...)
 }
 
-func RouteDecisionModelsAllowedBy(allowed map[string]struct{}) []string {
-	var models []string
-	for _, model := range routeDecisionModels {
+func RouteDecisionModelsAllowedBy(models []string, allowed map[string]struct{}) []string {
+	var effective []string
+	for _, model := range models {
 		if _, ok := allowed[model]; allowed == nil || ok {
-			models = append(models, model)
+			effective = append(effective, model)
 		}
 	}
-	return models
+	return effective
 }

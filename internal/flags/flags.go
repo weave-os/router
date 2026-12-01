@@ -32,6 +32,28 @@ func ParseRouteDecisionFormat(raw string) (RouteDecisionFormat, error) {
 	}
 }
 
+func ParseRouteDecisionModels(raw string) ([]string, error) {
+	var models []string
+	for _, model := range strings.Split(raw, ",") {
+		model = strings.TrimSpace(model)
+		if model != "" && !slices.Contains(models, model) {
+			models = append(models, model)
+		}
+	}
+	if len(models) == 0 {
+		return nil, fmt.Errorf("route decision models must list at least one model, got %q", raw)
+	}
+	return models, nil
+}
+
+func RouteDecisionModelsFrom(ctx context.Context) []string {
+	models, err := ParseRouteDecisionModels(StringOr(ctx, KeyRouteDecisionModels, ""))
+	if err != nil {
+		return nil
+	}
+	return models
+}
+
 func RouteDecisionFormatFrom(ctx context.Context) RouteDecisionFormat {
 	if StringOr(ctx, KeyRouteDecisionFormat, "") == string(RouteDecisionFormatCompact) {
 		return RouteDecisionFormatCompact
@@ -141,6 +163,7 @@ const (
 	KeyNativeOpenAIResponseSignals          Key = "native_openai_response_signals"
 	KeyPlanUserClusterLists                 Key = "plan_user_cluster_lists"
 	KeyRouteDecisionFormat                  Key = "route_decision_format"
+	KeyRouteDecisionModels                  Key = "route_decision_models"
 )
 
 type Definition struct {
@@ -258,6 +281,11 @@ func ValidateOverrides(o Overrides) error {
 func validateFeatureOverrides(o Overrides) error {
 	if err := validateRouteDecisionFormatOverride(o); err != nil {
 		return err
+	}
+	if value, ok := o.Strings[KeyRouteDecisionModels]; ok {
+		if _, err := ParseRouteDecisionModels(value); err != nil {
+			return fmt.Errorf("%w: %q: %w", ErrInvalidValue, KeyRouteDecisionModels, err)
+		}
 	}
 	return validateEscalationOverrides(o)
 }

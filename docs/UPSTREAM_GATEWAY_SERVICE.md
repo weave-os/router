@@ -64,13 +64,18 @@ mode.
   default) returns `model`, `effort`, `provider` and `reason`; `compact` is the
   gateway contract below. Set `compact` on the gateway's organization.
 - **Compact decision.** The response is only `model`, an optional `effort` and
-  an optional `thinking` object. `model` is one of `claude-opus-5-5`,
-  `claude-sonnet-5-5` or `claude-haiku-5-5`: routing and pin reuse are limited
-  to those three (intersected with the installation's `AllowedModels`), and an
-  installation that allows none of them gets `503 no_decision`. `effort` is the router's own effort when it chose one,
+  an optional `thinking` object. `model` is one of the organization's
+  `route_decision_models` flag override (comma-separated catalog model IDs;
+  default `claude-opus-5-5`, `claude-sonnet-5-5` and `claude-haiku-5-5`):
+  routing and pin reuse are limited to that list (intersected with the
+  installation's `AllowedModels`), and an installation that allows none of
+  them gets `503 no_decision`. Widen the list only when the gateway can serve
+  the added models. `effort` is the router's own effort when it chose one,
   otherwise the request's `output_config.effort` (even with thinking off)
-  clamped to the model, and is
-  omitted only when neither exists (the gateway then uses `medium`).
+  clamped to the model and mapped to `low`, `medium`, `high`, `xhigh` or
+  `max`, and is omitted when neither exists or the level has no contract
+  equivalent (the gateway then uses `medium`). A model without adaptive
+  thinking never gets a `thinking` object.
   `thinking` is present only when the request turned thinking off: it is the
   model's off mode (`between_tools` for Sonnet or `disabled` for Haiku, with
   effort capped at `high`), or it is omitted, with effort `low`, for Opus,

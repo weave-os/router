@@ -158,8 +158,9 @@ func routeWithSpan(ctx context.Context, s *Service, strategy router.Strategy, re
 
 func (s *Service) RouteAnthropicRequest(ctx context.Context, body []byte, headers http.Header) (decision router.Decision, err error) {
 	compact := flags.RouteDecisionFormatFrom(ctx) == flags.RouteDecisionFormatCompact
+	var routeModels []string
 	if compact {
-		if ctx, err = withRouteDecisionModels(ctx); err != nil {
+		if ctx, routeModels, err = withRouteDecisionModels(ctx); err != nil {
 			return decision, err
 		}
 	}
@@ -179,7 +180,7 @@ func (s *Service) RouteAnthropicRequest(ctx context.Context, body []byte, header
 	apiKeyID, _ := ctx.Value(requestcontext.APIKeyIDContextKey{}).(string)
 	turn := turnRequest{Strategy: strategy, APIKeyID: apiKeyID, InstallationID: requestcontext.InstallationIDFromContext(ctx)}
 	req.DecisionOnly = true
-	req.Candidates.AllowedModels = candidates.IntersectAllowed(req.Candidates.AllowedModels, routeDecisionModelSet())
+	req.Candidates.AllowedModels = candidates.IntersectAllowed(req.Candidates.AllowedModels, candidates.ModelSet(routeModels))
 	routeCtx, span := spans.StartRoutingSpan(ctx, strategy, req)
 	res, err := s.runTurnLoop(routeCtx, env, env.RoutingFeatures(), turn, "", headers, req)
 	defer res.ReleaseCooldownProbes()

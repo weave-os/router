@@ -35,8 +35,14 @@ func TestRouteThinkingOff(t *testing.T) {
 	}
 }
 
+func TestRouteDecisionModels(t *testing.T) {
+	assert.Equal(t, []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"}, router.RouteDecisionModels(nil))
+	assert.Equal(t, []string{"gpt-5", "claude-opus-5-5"}, router.RouteDecisionModels([]string{"gpt-5", "claude-opus-5-5"}))
+}
+
 func TestRouteDecisionModelsAllowedBy(t *testing.T) {
-	assert.Equal(t, router.RouteDecisionModels(), router.RouteDecisionModelsAllowedBy(nil))
-	assert.Equal(t, []string{"claude-sonnet-5-5"}, router.RouteDecisionModelsAllowedBy(map[string]struct{}{"claude-sonnet-5-5": {}, "gpt-5": {}}))
-	assert.Empty(t, router.RouteDecisionModelsAllowedBy(map[string]struct{}{"gpt-5": {}}))
+	models := router.RouteDecisionModels(nil)
+	assert.Equal(t, models, router.RouteDecisionModelsAllowedBy(models, nil))
+	assert.Equal(t, []string{"claude-sonnet-5-5"}, router.RouteDecisionModelsAllowedBy(models, map[string]struct{}{"claude-sonnet-5-5": {}, "gpt-5": {}}))
+	assert.Empty(t, router.RouteDecisionModelsAllowedBy(models, map[string]struct{}{"gpt-5": {}}))
 }

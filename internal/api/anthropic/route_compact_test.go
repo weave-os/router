@@ -18,11 +18,14 @@ import (
 	"weave-os/router/internal/router"
 )
 
-func compactRouteEngine(fake *fakeRouter) *gin.Engine {
+func compactRouteEngine(fake *fakeRouter, routeModels string) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
 	engine.Use(func(c *gin.Context) {
 		overrides := flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionFormat: string(flags.RouteDecisionFormatCompact)}}
+		if routeModels != "" {
+			overrides.Strings[flags.KeyRouteDecisionModels] = routeModels
+		}
 		c.Request = c.Request.WithContext(flags.WithOverrides(c.Request.Context(), overrides))
 		c.Next()
 	})
@@ -32,8 +35,13 @@ func compactRouteEngine(fake *fakeRouter) *gin.Engine {
 
 func serveCompactRoute(t *testing.T, fake *fakeRouter, body string) (int, map[string]any) {
 	t.Helper()
+	return serveCompactRouteForModels(t, fake, "", body)
+}
+
+func serveCompactRouteForModels(t *testing.T, fake *fakeRouter, routeModels, body string) (int, map[string]any) {
+	t.Helper()
 	rec := httptest.NewRecorder()
-	compactRouteEngine(fake).ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/route", bytes.NewReader([]byte(body))))
+	compactRouteEngine(fake, routeModels).ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/route", bytes.NewReader([]byte(body))))
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 	return rec.Code, got
@@ -88,6 +96,33 @@ func TestRouteHandler_CompactReturnsEachContractModel(t *testing.T) {
 		require.Equal(t, http.StatusOK, status, model)
 		assert.Equal(t, model, got["model"])
 	}
+}
+
+func TestRouteHandler_CompactReturnsTheOrganizationsConfiguredModels(t *testing.T) {
+	cases := []struct {
+		decision router.Decision
+		want     map[string]any
+	}{
+		{router.Decision{Provider: providers.ProviderOpenAI, Model: "gpt-5", Effort: "minimal"}, map[string]any{"model": "gpt-5", "effort": "low"}},
+		{router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-opus-5-5", Effort: "xhigh"}, map[string]any{"model": "claude-opus-5-5", "effort": "xhigh"}},
+	}
+	for _, tc := range cases {
+		status, got := serveCompactRouteForModels(t, &fakeRouter{decision: tc.decision}, "claude-opus-5-5,gpt-5", validAnthropicBody)
+
+		require.Equal(t, http.StatusOK, status, tc.decision.Effort)
+		assert.Equal(t, tc.want, got, tc.decision.Effort)
+	}
+}
+
+func TestRouteHandler_CompactRefusesModelsOutsideTheConfiguredModels(t *testing.T) {
+	decision := router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-5-5"}
+
+	status, got := serveCompactRouteForModels(t, &fakeRouter{decision: decision}, "claude-opus-5-5,gpt-5", validAnthropicBody)
+
+	require.Equal(t, http.StatusServiceUnavailable, status)
+	errObj, ok := got["error"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "no_decision", errObj["code"])
 }
 
 func TestRouteHandler_FullIsTheDefault(t *testing.T) {

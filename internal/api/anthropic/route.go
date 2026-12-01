@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/ingress"
@@ -86,17 +87,17 @@ func RouteHandler(svc AnthropicRouter) gin.HandlerFunc {
 }
 
 func writeCompactRouteDecision(c *gin.Context, body []byte, decision router.Decision) {
-	if !router.IsRouteDecisionModel(decision.Model) {
-		observability.FromGin(c).Warn("Routed model is outside the route decision contract", "model", decision.Model)
-		middleware.AbortRouteError(c, http.StatusServiceUnavailable, middleware.RouteErrorNoDecision, "No contract model is available for this request.")
+	if !slices.Contains(router.RouteDecisionModels(flags.RouteDecisionModelsFrom(c.Request.Context())), decision.Model) {
+		observability.FromGin(c).Warn("Routed model is outside the route decision models", "model", decision.Model)
+		middleware.AbortRouteError(c, http.StatusServiceUnavailable, middleware.RouteErrorNoDecision, "No route decision model is available for this request.")
 		return
 	}
 	caps := router.Lookup(decision.Model)
 	thinkingOff := gjson.GetBytes(body, "thinking.type").String() == string(router.RouteThinkingDisabled)
 	thinking, effort := router.RouteThinkingOff(caps, thinkingOff, decision.Effort)
 	compactDecision := gin.H{"model": decision.Model}
-	if effort != "" {
-		compactDecision["effort"] = effort
+	if router.IsValidEffort(effort) {
+		compactDecision["effort"] = router.CanonicalizeEffort(effort)
 	}
 	if thinking != router.RouteThinkingDefault {
 		compactDecision["thinking"] = gin.H{"type": string(thinking)}

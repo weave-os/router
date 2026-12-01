@@ -275,7 +275,7 @@ func TestAuthoritativeDowngradeControlsAreOrgOverridable(t *testing.T) {
 }
 
 func TestRegistryVersionTracksRegistryMembership(t *testing.T) {
-	const membershipAtVersion41 = "de60da80eac6d2e5edf435227eeb2634cfae3420bb72634882f0048c87d733bb"
+	const membershipAtVersion41 = "5cdb8d943e106523aeeb51e0362e6eef371872ed3ad6c9b46fc439611d427648"
 	keys := make([]string, 0, len(flags.Registry))
 	for _, def := range flags.Registry {
 		keys = append(keys, string(def.Key))
@@ -345,6 +345,15 @@ func TestStoredOverridesIgnoreTheRequestOverlay(t *testing.T) {
 	storedOverrides, found = flags.StoredOverridesFromContext(flags.WithOverrides(context.Background(), stored))
 	require.True(t, found)
 	assert.Equal(t, stored, storedOverrides)
+}
+
+func TestRouteDecisionModelsOverride(t *testing.T) {
+	assert.Nil(t, flags.RouteDecisionModelsFrom(context.Background()))
+	configured := flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionModels: " claude-opus-5-5, gpt-5 ,claude-opus-5-5"}}
+	require.NoError(t, flags.ValidateOverrides(configured))
+	assert.Equal(t, []string{"claude-opus-5-5", "gpt-5"}, flags.RouteDecisionModelsFrom(flags.WithOverrides(context.Background(), configured)))
+	empty := flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionModels: " , "}}
+	assert.ErrorIs(t, flags.ValidateOverrides(empty), flags.ErrInvalidValue)
 }
 
 func TestRouteDecisionFormatOverride(t *testing.T) {

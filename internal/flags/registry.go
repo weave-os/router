@@ -350,7 +350,13 @@ var Registry = []Definition{
 	{
 		Key:            KeyRouteDecisionFormat,
 		Kind:           KindString,
-		Description:    "Response shape of POST /v1/route: full (model, effort, provider, reason) or compact (model, optional effort and thinking, with errors as {error:{code,message}}, limited to the upstream gateway contract models and served with session pins). Setting; default full.",
+		Description:    "Response shape of POST /v1/route: full (model, effort, provider, reason) or compact (model, optional effort and thinking, with errors as {error:{code,message}}, limited to route_decision_models and served with session pins). Setting; default full.",
+		OrgOverridable: true,
+	},
+	{
+		Key:            KeyRouteDecisionModels,
+		Kind:           KindString,
+		Description:    "Comma-separated catalog model IDs a compact POST /v1/route decision may return; routing and pin reuse are limited to them. Setting; default claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5.",
 		OrgOverridable: true,
 	},
 }

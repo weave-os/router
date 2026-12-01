@@ -112,6 +112,25 @@ func TestRouteAnthropicRequest_CompactRoutesOnlyAmongTheContractModels(t *testin
 	assert.Equal(t, map[string]struct{}{"claude-opus-5-5": {}, "claude-sonnet-5-5": {}, "claude-haiku-5-5": {}}, fr.capturedReq.Candidates.AllowedModels)
 }
 
+func TestRouteAnthropicRequest_CompactRoutesAmongTheOrganizationsConfiguredModels(t *testing.T) {
+	fr := &fakeRouter{decision: router.Decision{Provider: "openai", Model: "gpt-5", Reason: "cluster:v0.2"}}
+	svc := newPinSvc(fr, newFakePinStore())
+	headers := http.Header{}
+	headers.Set(requestcontext.ClaudeCodeSessionHeader, "route-decision-session")
+	overrides := flags.Overrides{Strings: map[flags.Key]string{
+		flags.KeyRouteDecisionFormat: string(flags.RouteDecisionFormatCompact),
+		flags.KeyRouteDecisionModels: "gpt-5,claude-opus-5-5",
+	}}
+	ctx := flags.WithOverrides(authedCtx(uuid.New().String()), overrides)
+
+	decision, err := svc.RouteAnthropicRequest(ctx, []byte(pinTestBody), headers)
+
+	require.NoError(t, err)
+	assert.Equal(t, "gpt-5", decision.Model)
+	require.NotNil(t, fr.capturedReq)
+	assert.Equal(t, map[string]struct{}{"gpt-5": {}, "claude-opus-5-5": {}}, fr.capturedReq.Candidates.AllowedModels)
+}
+
 func TestRouteAnthropicRequest_CompactRefusesWhenNoContractModelIsAllowed(t *testing.T) {
 	fr := &fakeRouter{decision: router.Decision{Provider: "openai", Model: "gpt-5", Reason: "cluster:v0.2"}}
 	svc := newPinSvc(fr, newFakePinStore())
