@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/google/uuid"
+	"github.com/tidwall/gjson"
 
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/observability"
@@ -48,7 +49,7 @@ func (s *Service) anthropicRoutingRequest(
 		return ctx, "", nil, router.Request{}, fmt.Errorf("parse request: %w", err)
 	}
 
-	clientIdentity := routeClientIdentity(ctx, headers)
+	clientIdentity := routeClientIdentity(ctx, headers, cleanBody)
 	ctx = requestcontext.WithClientIdentity(ctx, clientIdentity)
 	ctx = requestcontext.WithClientBudget(ctx, resolveClientBudget(clientIdentity, headers, env.Model(), modelVariant1M))
 
@@ -192,7 +193,7 @@ func messagesWireEffort(caps router.ModelSpec, sent string) string {
 	return sent
 }
 
-func routeClientIdentity(ctx context.Context, headers http.Header) requestcontext.ClientIdentity {
+func routeClientIdentity(ctx context.Context, headers http.Header, body []byte) requestcontext.ClientIdentity {
 	clientIdentity := requestcontext.ClientIdentityFrom(ctx)
 	headerIdentity := requestcontext.ClientIdentityFromHeaders(headers)
 	if clientIdentity.ClientApp == "" {
@@ -201,8 +202,8 @@ func routeClientIdentity(ctx context.Context, headers http.Header) requestcontex
 	if clientIdentity.UserAgent == "" {
 		clientIdentity.UserAgent = headerIdentity.UserAgent
 	}
-	if clientIdentity.SessionID == "" && flags.RouteDecisionFormatFrom(ctx) == flags.RouteDecisionFormatCompact {
-		clientIdentity.SessionID = headerIdentity.SessionID
+	if clientIdentity.SessionID == "" {
+		clientIdentity.SessionID = requestcontext.AnthropicHeaderSessionID(headers, requestcontext.ParseClaudeCodeMetadata(gjson.GetBytes(body, "metadata.user_id").String()))
 	}
 	return clientIdentity
 }
