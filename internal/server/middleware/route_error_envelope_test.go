@@ -90,3 +90,17 @@ func TestRouteErrorEnvelope_FullFormatLeavesErrorsAlone(t *testing.T) {
 	require.Equal(t, http.StatusConflict, rec.Code)
 	assert.Equal(t, map[string]any{"error": "start_new_thread_to_change_router"}, got)
 }
+
+func TestRouteErrorEnvelope_PanicStillReturns500(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	engine.Use(gin.Recovery())
+	engine.POST("/v1/route", middleware.WithRouteErrorEnvelope(), func(*gin.Context) {
+		panic("route handler failed")
+	})
+	rec := httptest.NewRecorder()
+
+	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/route", nil))
+
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+}

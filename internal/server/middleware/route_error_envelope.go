@@ -2,10 +2,10 @@ package middleware
 
 import (
 	"bytes"
-	"encoding/json"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/render"
 	"github.com/tidwall/gjson"
 
 	"weave-os/router/internal/flags"
@@ -26,8 +26,11 @@ func WithRouteErrorEnvelope() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		writer := &routeErrorEnvelopeWriter{ResponseWriter: c.Writer, c: c}
 		c.Writer = writer
+		defer func() {
+			writer.flush()
+			c.Writer = writer.ResponseWriter
+		}()
 		c.Next()
-		writer.flush()
 	}
 }
 
@@ -87,14 +90,11 @@ func (w *routeErrorEnvelopeWriter) flush() {
 		return
 	}
 	w.buffering = false
-	body, err := json.Marshal(compactRouteErrorBody(w.status, w.body.Bytes()))
-	if err != nil {
-		body = w.body.Bytes()
-	}
+	errorBody := compactRouteErrorBody(w.status, w.body.Bytes())
 	w.ResponseWriter.Header().Del("Content-Length")
 	w.ResponseWriter.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.ResponseWriter.WriteHeader(w.status)
-	_, _ = w.ResponseWriter.Write(body)
+	_ = render.JSON{Data: errorBody}.Render(w.ResponseWriter)
 }
 
 func compactRouteErrorBody(status int, raw []byte) gin.H {
@@ -128,9 +128,9 @@ func compactRouteErrorBody(status int, raw []byte) gin.H {
 }
 
 func compactRouteError(code, message, betaURL string) gin.H {
-	inner := gin.H{"code": code, "message": message}
+	errorBody := gin.H{"code": code, "message": message}
 	if betaURL != "" {
-		inner["beta_url"] = betaURL
+		errorBody["beta_url"] = betaURL
 	}
-	return gin.H{"error": inner}
+	return gin.H{"error": errorBody}
 }

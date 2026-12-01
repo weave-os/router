@@ -89,14 +89,14 @@ func writeCompactRouteDecision(c *gin.Context, body []byte, decision router.Deci
 	caps := router.Lookup(decision.Model)
 	thinkingOff := gjson.GetBytes(body, "thinking.type").String() == string(router.RouteThinkingDisabled)
 	thinking, effort := router.RouteThinkingOff(caps, thinkingOff, decision.Effort)
-	response := gin.H{"model": decision.Model}
+	compactDecision := gin.H{"model": decision.Model}
 	if effort != "" {
-		response["effort"] = effort
+		compactDecision["effort"] = effort
 	}
 	if thinking != router.RouteThinkingDefault {
-		response["thinking"] = gin.H{"type": string(thinking)}
+		compactDecision["thinking"] = gin.H{"type": string(thinking)}
 	}
-	c.JSON(http.StatusOK, response)
+	c.JSON(http.StatusOK, compactDecision)
 }
 
 type RoutePreviewer interface {
