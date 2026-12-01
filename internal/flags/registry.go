@@ -1,6 +1,6 @@
 package flags
 
-const RegistryVersion = 40
+const RegistryVersion = 41
 
 var Registry = []Definition{
 	{Key: KeyEscalationActiveClassifier, Kind: KindString, Description: "Active escalation classifier: none, xgb, switchyard_llm_v1, or llm_escalation. Absent preserves legacy XGB flags.", OrgOverridable: true},
@@ -345,6 +345,12 @@ var Registry = []Definition{
 		EnvVar:         "ROUTER_SWITCH_CORRECTED_ECONOMICS",
 		Kind:           KindBool,
 		Description:    "Use full-request token estimates and corrected cache economics in the switch planner. Off by default.",
+		OrgOverridable: true,
+	},
+	{
+		Key:            KeyRouteDecisionFormat,
+		Kind:           KindString,
+		Description:    "Response shape of POST /v1/route: full (model, effort, provider, reason) or compact (model, optional effort and thinking, with errors as {error:{code,message}}). Setting; default full.",
 		OrgOverridable: true,
 	},
 }

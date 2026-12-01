@@ -15,6 +15,30 @@ type Key string
 
 type Kind string
 
+type RouteDecisionFormat string
+
+const (
+	RouteDecisionFormatFull    RouteDecisionFormat = "full"
+	RouteDecisionFormatCompact RouteDecisionFormat = "compact"
+)
+
+func ParseRouteDecisionFormat(raw string) (RouteDecisionFormat, error) {
+	format := RouteDecisionFormat(raw)
+	switch format {
+	case RouteDecisionFormatFull, RouteDecisionFormatCompact:
+		return format, nil
+	default:
+		return "", fmt.Errorf("route decision format must be full or compact, got %q", raw)
+	}
+}
+
+func RouteDecisionFormatFrom(ctx context.Context) RouteDecisionFormat {
+	if StringOr(ctx, KeyRouteDecisionFormat, "") == string(RouteDecisionFormatCompact) {
+		return RouteDecisionFormatCompact
+	}
+	return RouteDecisionFormatFull
+}
+
 const (
 	KindBool   Kind = "bool"
 	KindInt    Kind = "int"
@@ -116,6 +140,7 @@ const (
 	KeyNativeAnthropicResponseSignals       Key = "native_anthropic_response_signals"
 	KeyNativeOpenAIResponseSignals          Key = "native_openai_response_signals"
 	KeyPlanUserClusterLists                 Key = "plan_user_cluster_lists"
+	KeyRouteDecisionFormat                  Key = "route_decision_format"
 )
 
 type Definition struct {
@@ -227,7 +252,25 @@ func ValidateOverrides(o Overrides) error {
 			}
 		}
 	}
+	return validateFeatureOverrides(o)
+}
+
+func validateFeatureOverrides(o Overrides) error {
+	if err := validateRouteDecisionFormatOverride(o); err != nil {
+		return err
+	}
 	return validateEscalationOverrides(o)
+}
+
+func validateRouteDecisionFormatOverride(o Overrides) error {
+	value, ok := o.Strings[KeyRouteDecisionFormat]
+	if !ok {
+		return nil
+	}
+	if _, err := ParseRouteDecisionFormat(value); err != nil {
+		return fmt.Errorf("%w: %q: %w", ErrInvalidValue, KeyRouteDecisionFormat, err)
+	}
+	return nil
 }
 
 func (o Overrides) Overlay(top Overrides) Overrides {

@@ -61,6 +61,18 @@ mode.
   call, and the prompt is used only to route. Routing models such as
   `weave-auto-efficient` and `weave-auto-beta` (on the beta host) are selected
   by the request's `model`, with the same admission rules as other clients.
+- **Compact decision.** With the `route_decision_format` flag override set to
+  `compact`, `/v1/route` returns only `model`, an `effort` (omitted when there
+  is none) and a `thinking` object. `thinking` is present only when the request
+  turned thinking off: it is the selected model's off mode (`between_tools` or
+  `disabled`, with effort capped at `high`), or it is omitted, with effort `low`,
+  for models that only think adaptively. A pick without adaptive thinking is
+  `503 no_decision`. Every error on the route, including admission refusals,
+  becomes `{"error":{"code","message"}}`, plus `beta_url` on
+  `421 misdirected_serving_channel`. Routing failures are `503 no_decision`,
+  so the caller falls back to its default model. A key rejected before the
+  installation is known keeps the Anthropic error envelope, which also carries
+  `error.code` and `error.message`.
 - **Credential isolation.** After verification the router removes
   `Authorization`, `x-api-key` and the router-key header from the request, so
   the inbound token can never be copied onto an upstream call.

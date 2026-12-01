@@ -1,0 +1,95 @@
+package anthropic_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	anthropicapi "weave-os/router/internal/api/anthropic"
+	"weave-os/router/internal/flags"
+	"weave-os/router/internal/providers"
+	"weave-os/router/internal/router"
+)
+
+func compactRouteEngine(fake *fakeRouter) *gin.Engine {
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	engine.Use(func(c *gin.Context) {
+		overrides := flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionFormat: string(flags.RouteDecisionFormatCompact)}}
+		c.Request = c.Request.WithContext(flags.WithOverrides(c.Request.Context(), overrides))
+		c.Next()
+	})
+	engine.POST("/v1/route", anthropicapi.RouteHandler(newTestService(fake, "", nil)))
+	return engine
+}
+
+func serveCompactRoute(t *testing.T, fake *fakeRouter, body string) (int, map[string]any) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	compactRouteEngine(fake).ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/route", bytes.NewReader([]byte(body))))
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	return rec.Code, got
+}
+
+func TestRouteHandler_CompactReturnsOnlyTheDecision(t *testing.T) {
+	decision := router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-opus-5-5", Effort: "xhigh", Reason: "hard_task"}
+
+	status, got := serveCompactRoute(t, &fakeRouter{decision: decision}, validAnthropicBody)
+
+	require.Equal(t, http.StatusOK, status)
+	assert.Equal(t, map[string]any{"model": "claude-opus-5-5", "effort": "xhigh"}, got)
+}
+
+func TestRouteHandler_CompactOmitsEmptyEffort(t *testing.T) {
+	decision := router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-5-5"}
+
+	status, got := serveCompactRoute(t, &fakeRouter{decision: decision}, validAnthropicBody)
+
+	require.Equal(t, http.StatusOK, status)
+	assert.Equal(t, map[string]any{"model": "claude-sonnet-5-5"}, got)
+}
+
+func TestRouteHandler_CompactMapsThinkingOffToTheModelsMode(t *testing.T) {
+	decision := router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-5-5", Effort: "max"}
+	body := `{"model":"weave-auto","max_tokens":16,"thinking":{"type":"disabled"},"messages":[{"role":"user","content":"hi"}]}`
+
+	status, got := serveCompactRoute(t, &fakeRouter{decision: decision}, body)
+
+	require.Equal(t, http.StatusOK, status)
+	assert.Equal(t, map[string]any{"model": "claude-sonnet-5-5", "effort": "high", "thinking": map[string]any{"type": "between_tools"}}, got)
+}
+
+func TestRouteHandler_CompactRejectsModelsItCannotDescribe(t *testing.T) {
+	decision := router.Decision{Provider: providers.ProviderOpenAI, Model: "gpt-5", Effort: "high"}
+
+	status, got := serveCompactRoute(t, &fakeRouter{decision: decision}, validAnthropicBody)
+
+	require.Equal(t, http.StatusServiceUnavailable, status)
+	errObj, ok := got["error"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "no_decision", errObj["code"])
+}
+
+func TestRouteHandler_CompactRoutingFailureIsNoDecision(t *testing.T) {
+	status, got := serveCompactRoute(t, &fakeRouter{err: errors.New("scorer exploded")}, validAnthropicBody)
+
+	require.Equal(t, http.StatusServiceUnavailable, status)
+	assert.Equal(t, map[string]any{"error": map[string]any{"code": "no_decision", "message": "Routing failed."}}, got)
+}
+
+func TestRouteHandler_CompactInvalidKnobsIsInvalidRequest(t *testing.T) {
+	status, got := serveCompactRoute(t, &fakeRouter{err: router.ErrInvalidRoutingKnobs}, validAnthropicBody)
+
+	require.Equal(t, http.StatusBadRequest, status)
+	errObj, ok := got["error"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "invalid_request", errObj["code"])
+}

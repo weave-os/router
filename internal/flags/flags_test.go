@@ -275,15 +275,15 @@ func TestAuthoritativeDowngradeControlsAreOrgOverridable(t *testing.T) {
 }
 
 func TestRegistryVersionTracksRegistryMembership(t *testing.T) {
-	const membershipAtVersion40 = "c207549437776e5b801dbeee31e9f23417ccfab75a275a3fc6ff7baaefc46a35"
+	const membershipAtVersion41 = "de60da80eac6d2e5edf435227eeb2634cfae3420bb72634882f0048c87d733bb"
 	keys := make([]string, 0, len(flags.Registry))
 	for _, def := range flags.Registry {
 		keys = append(keys, string(def.Key))
 	}
 	sort.Strings(keys)
 	digest := sha256.Sum256([]byte(strings.Join(keys, "\n")))
-	require.Equal(t, 40, flags.RegistryVersion, "re-pin the membership digest for the new RegistryVersion")
-	assert.Equal(t, membershipAtVersion40, hex.EncodeToString(digest[:]),
+	require.Equal(t, 41, flags.RegistryVersion, "re-pin the membership digest for the new RegistryVersion")
+	assert.Equal(t, membershipAtVersion41, hex.EncodeToString(digest[:]),
 		"Registry membership changed: bump flags.RegistryVersion (currently %d) and re-pin this digest", flags.RegistryVersion)
 }
 
@@ -345,4 +345,14 @@ func TestStoredOverridesIgnoreTheRequestOverlay(t *testing.T) {
 	storedOverrides, found = flags.StoredOverridesFromContext(flags.WithOverrides(context.Background(), stored))
 	require.True(t, found)
 	assert.Equal(t, stored, storedOverrides)
+}
+
+func TestRouteDecisionFormatOverride(t *testing.T) {
+	compact := flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionFormat: string(flags.RouteDecisionFormatCompact)}}
+	require.NoError(t, flags.ValidateOverrides(compact))
+	assert.Equal(t, flags.RouteDecisionFormatCompact, flags.RouteDecisionFormatFrom(flags.WithOverrides(context.Background(), compact)))
+	assert.Equal(t, flags.RouteDecisionFormatFull, flags.RouteDecisionFormatFrom(context.Background()))
+
+	invalid := flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionFormat: "tiny"}}
+	require.ErrorIs(t, flags.ValidateOverrides(invalid), flags.ErrInvalidValue)
 }
