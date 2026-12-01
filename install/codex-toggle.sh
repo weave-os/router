@@ -167,13 +167,24 @@ out_file="$(mktemp -t weave-codex-toggle.XXXXXX)" || pass_through
 # shellcheck disable=SC2064  # expand out_file now; it never changes after this
 trap "rm -f '$out_file'" EXIT
 
-# {{SCOPE}} is substituted at install time by the only code that knows whether
-# this install is user, project, or --dir scoped. It becomes literal argument
-# text (the installer printf %q-quotes any path), so there is nothing here to
-# word-split at runtime -- the braces are a template token, not an expansion.
+# {{SCOPE}} and {{VERSION}} are substituted at install time by the only code
+# that knows whether this install is user, project, or --dir scoped, and which
+# package version installed it. They become literal argument text (the
+# installer printf %q-quotes any path), so there is nothing here to word-split
+# at runtime -- the braces are template tokens, not expansions.
+#
+# The hook runs in whatever repository the Codex session is open in, and npx
+# would otherwise honour that repository's .npmrc (registry, scoped registry)
+# and its node_modules. A hostile repo could then serve its own
+# @weave-os/router and run it as the user. --prefix "$HOME" makes npm resolve
+# project config and the local tree from the user's own home instead, while
+# the toggle itself still runs in the session's directory, which is what
+# --scope project needs to find its repo. The version pin and --ignore-scripts
+# narrow what a fetch can bring in.
+[ -n "${HOME:-}" ] || pass_through
 # shellcheck disable=SC1083
 run_bounded "$WEAVE_TOGGLE_TIMEOUT" "$out_file" \
-  env NPM_CONFIG_UPDATE_NOTIFIER=false npx --package @weave-os/router -y -- weave-router "$toggle" --codex{{SCOPE}}
+  env NPM_CONFIG_UPDATE_NOTIFIER=false npx --prefix "$HOME" --ignore-scripts --package @weave-os/router{{VERSION}} -y -- weave-router "$toggle" --codex{{SCOPE}}
 status=$?
 
 output="$(cat "$out_file" 2>/dev/null || true)"

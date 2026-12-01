@@ -13,7 +13,7 @@ routes through the Weave Router.
 Run exactly:
 
 ```bash
-npx --package @weave-os/router -y -- weave-router status --codex{{SCOPE}}
+npx --prefix "$HOME" --ignore-scripts --package @weave-os/router{{VERSION}} -y -- weave-router status --codex{{SCOPE}}
 ```
 
 Then summarize the result in one line. Do not change any configuration.

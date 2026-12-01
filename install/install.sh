@@ -1686,6 +1686,7 @@ install_copilot_skills() {
     mkdir -p "$dst_dir"
     body="$(<"$skill_src")"
     body="${body//\{\{SCOPE\}\}/$scope_args}"
+    body="${body//\{\{VERSION\}\}/$npm_package_pin}"
     # shellcheck disable=SC2016 # literal backticks and $ in the sed patterns
     printf '%s\n' "$body" | sed \
       -e 's/`\$\([a-z][a-z-]*\)/`\/\1/g' \
@@ -2339,6 +2340,26 @@ fi
 
 if ! script_dir="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"; then
   script_dir=""
+fi
+
+# npm_package_pin is "@<version>" of the npm package this installer shipped in,
+# baked into the npx lines of the Codex toggle hook and skills ({{VERSION}}) so
+# a toggle runs the release that installed it rather than whatever "latest"
+# resolves to. A standalone `curl | sh` install has no package.json beside it
+# and leaves the spec unpinned. Only a plain semver is accepted: the value is
+# written into a shell script.
+npm_package_pin=""
+if [ -n "$script_dir" ]; then
+  for candidate in "$script_dir/package.json" "$script_dir/npm/package.json"; do
+    [ -f "$candidate" ] || continue
+    grep -Eq '"name"[[:space:]]*:[[:space:]]*"@(weave-os|workweave)/router"' "$candidate" || continue
+    candidate_version="$(sed -nE 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/p' "$candidate" | head -n 1)"
+    if printf '%s' "$candidate_version" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?'; then
+      npm_package_pin="@$candidate_version"
+    fi
+    break
+  done
+  unset candidate candidate_version
 fi
 
 # ---------- directive registry (embedded) ----------
@@ -5715,6 +5736,7 @@ install_codex_prompt_skills() {
     elif [ "$scope" = project ]; then scope_args=" --scope project"; fi
     body="$(<"$skill_src")"
     body="${body//\{\{SCOPE\}\}/$scope_args}"
+    body="${body//\{\{VERSION\}\}/$npm_package_pin}"
     printf '%s\n' "$body" >"$dst_file"
     # Prompt skills emit their directive through a script Codex execs; toggles
     # shell out to the installer's own verbs and ship none.
@@ -7177,13 +7199,24 @@ out_file="$(mktemp -t weave-codex-toggle.XXXXXX)" || pass_through
 # shellcheck disable=SC2064  # expand out_file now; it never changes after this
 trap "rm -f '$out_file'" EXIT
 
-# {{SCOPE}} is substituted at install time by the only code that knows whether
-# this install is user, project, or --dir scoped. It becomes literal argument
-# text (the installer printf %q-quotes any path), so there is nothing here to
-# word-split at runtime -- the braces are a template token, not an expansion.
+# {{SCOPE}} and {{VERSION}} are substituted at install time by the only code
+# that knows whether this install is user, project, or --dir scoped, and which
+# package version installed it. They become literal argument text (the
+# installer printf %q-quotes any path), so there is nothing here to word-split
+# at runtime -- the braces are template tokens, not expansions.
+#
+# The hook runs in whatever repository the Codex session is open in, and npx
+# would otherwise honour that repository's .npmrc (registry, scoped registry)
+# and its node_modules. A hostile repo could then serve its own
+# @weave-os/router and run it as the user. --prefix "$HOME" makes npm resolve
+# project config and the local tree from the user's own home instead, while
+# the toggle itself still runs in the session's directory, which is what
+# --scope project needs to find its repo. The version pin and --ignore-scripts
+# narrow what a fetch can bring in.
+[ -n "${HOME:-}" ] || pass_through
 # shellcheck disable=SC1083
 run_bounded "$WEAVE_TOGGLE_TIMEOUT" "$out_file" \
-  env NPM_CONFIG_UPDATE_NOTIFIER=false npx --package @weave-os/router -y -- weave-router "$toggle" --codex{{SCOPE}}
+  env NPM_CONFIG_UPDATE_NOTIFIER=false npx --prefix "$HOME" --ignore-scripts --package @weave-os/router{{VERSION}} -y -- weave-router "$toggle" --codex{{SCOPE}}
 status=$?
 
 output="$(cat "$out_file" 2>/dev/null || true)"
@@ -7249,7 +7282,8 @@ CODEX_TOGGLE_EOF
   local body
   body="$(cat "$directive_src")" || { [ -n "$embedded_src" ] && rm -f "$embedded_src"; return 0; }
   [ -n "$embedded_src" ] && rm -f "$embedded_src"
-  printf '%s\n' "${body//\{\{SCOPE\}\}/$scope_args}" >"$codex_directive_file" || return 0
+  body="${body//\{\{SCOPE\}\}/$scope_args}"
+  printf '%s\n' "${body//\{\{VERSION\}\}/$npm_package_pin}" >"$codex_directive_file" || return 0
   chmod 700 "$codex_directive_file"
   ok "Codex local-toggle hook installed at $codex_directive_file"
 }

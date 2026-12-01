@@ -17,7 +17,7 @@ If you are reading this instead, the router did not answer the directive (an old
 router, or the directive was not the whole message). Run:
 
 ```bash
-npx --package @weave-os/router -y -- weave-router models --codex{{SCOPE}}
+npx --prefix "$HOME" --ignore-scripts --package @weave-os/router{{VERSION}} -y -- weave-router models --codex{{SCOPE}}
 ```
 
 and present the models it lists by exact id, grouped by provider. Models marked

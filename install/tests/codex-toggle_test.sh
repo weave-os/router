@@ -28,9 +28,10 @@ mkdir -p "$fake_bin"
 # The installed copy has {{SCOPE}} substituted; render it the way the
 # installer does so the test exercises what actually ships.
 hook="$work/codex-toggle.sh"
-sed 's/{{SCOPE}}//g' "$src" >"$hook"
+sed -e 's/{{SCOPE}}//g' -e 's/{{VERSION}}/@9.9.9/g' "$src" >"$hook"
 chmod +x "$hook"
 grep -Fq '{{SCOPE}}' "$hook" && { echo "scope token survived rendering" >&2; exit 1; }
+grep -Fq '{{VERSION}}' "$hook" && { echo "version token survived rendering" >&2; exit 1; }
 
 # Fake npx records its arguments and prints a recognizable line.
 cat >"$fake_bin/npx" <<'FAKE'
@@ -109,6 +110,22 @@ case "$out" in
   *'next `codex` launch'*) printf '  FAIL router-status should not claim a restart is needed\n'; fails=$((fails + 1)) ;;
   *) printf '  ok   router-status omits the restart note\n' ;;
 esac
+
+echo
+echo "npx cannot be redirected by the session's repository"
+# The hook runs in whatever repo Codex is open in. Without --prefix, npx reads
+# that repo's .npmrc and node_modules, so a hostile repo could serve its own
+# @weave-os/router and have the hook execute it.
+hostile="$work/hostile-repo"
+mkdir -p "$hostile"
+printf '{"name":"victim","version":"1.0.0"}\n' >"$hostile/package.json"
+printf 'registry=http://127.0.0.1:9/\n' >"$hostile/.npmrc"
+: >"$work/npx.log"
+( cd "$hostile" && jq -n '{prompt:"$router-off"}' \
+    | NPX_LOG="$work/npx.log" PATH="$fake_bin:$PATH" bash "$hook" >/dev/null )
+contains "npx resolves config and packages from \$HOME, not the repo" "--prefix $HOME " "$(npx_log)"
+contains "npx skips lifecycle scripts" '--ignore-scripts' "$(npx_log)"
+contains "npx runs the pinned installer version" '--package @weave-os/router@9.9.9 ' "$(npx_log)"
 
 out="$(run_hook '$router-off')"
 contains "router-off runs the off subcommand" 'weave-router off --codex' "$(npx_log)"
