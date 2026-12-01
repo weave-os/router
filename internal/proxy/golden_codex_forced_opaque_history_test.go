@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,6 +29,11 @@ const goldenCodexForceAnthropicCommand = `{"model":"auto","stream":true,` +
 // sub-agent reply that carries readable text beside its encrypted payload.
 const goldenCodexProjectableOpaqueHistoryTurn = goldenCodexToolTurnPrefix + `,` +
 	`{"type":"agent_message","author":"child","recipient":"parent","content":[{"type":"input_text","text":"child finished: tests pass"},{"type":"encrypted_content","encrypted_content":"opaque"}]}]}`
+
+// goldenCodexForceParentAnthropicCommand pins the parent thread of the same
+// agent turn to a Claude model with /force-parent.
+const goldenCodexForceParentAnthropicCommand = goldenCodexToolTurnPrefix + `,` +
+	`{"type":"message","role":"user","content":[{"type":"input_text","text":"/force-parent ` + goldenAnthropicModel + `"}]}]}`
 
 func withHealthyCodexSeatAndClaudeSeat(svc *proxy.Service, h *goldenHarness) *proxy.Service {
 	return svc.WithUsageObserver(usage.NewObserver([]byte("golden-salt"), 10*time.Minute, h.clock.Now)).
@@ -84,6 +90,9 @@ func TestForcedClaudeModelServesOpaqueCodexHistory(t *testing.T) {
 		goldenCodexForcedOpaqueHistoryScenario("force_pin_serves_encrypted_only_agent_message_on_claude",
 			goldenRequest{body: goldenCodexForceAnthropicCommand, headers: headers("f0a3", false), decorateContext: goldenCodexPlanHealthyClaudeSeatCtx, noTelemetry: true},
 			goldenRequest{body: goldenCodexOpaqueHistoryTurn, headers: headers("f0a3", false), decorateContext: goldenCodexPlanHealthyClaudeSeatCtx, advance: time.Second}),
+		goldenCodexForcedOpaqueHistoryScenario("force_parent_pin_serves_encrypted_only_agent_message_on_claude",
+			goldenRequest{body: goldenCodexForceParentAnthropicCommand, headers: headers("f0a5", false), decorateContext: goldenCodexPlanHealthyClaudeSeatCtx, noTelemetry: true},
+			goldenRequest{body: goldenCodexOpaqueHistoryTurn, headers: headers("f0a5", false), decorateContext: goldenCodexPlanHealthyClaudeSeatCtx, advance: time.Second}),
 	} {
 		t.Run(sc.name, func(t *testing.T) {
 			t.Parallel()
@@ -112,6 +121,26 @@ func TestForcedOpenAIModelKeepsOpaqueCodexHistoryNative(t *testing.T) {
 		goldenRequest{body: goldenCodexOpaqueHistoryTurn, headers: headers, decorateContext: goldenCodexPlanHealthyClaudeSeatCtx})
 	h := newGoldenHarness(t, sc)
 	served := h.serve(t, sc.ingress, sc.requests[0])
+	require.Equal(t, http.StatusOK, served.Response.Status, "response: %+v", served.Response.Body)
+	last := served.Attempts[len(served.Attempts)-1]
+	require.Equal(t, providers.ProviderOpenAI, last.Provider, "attempts: %+v", served.Attempts)
+	require.Contains(t, fmt.Sprint(last.Body), "encrypted_content")
+}
+
+// TestForceParentPinKeepsOtherThreadOpaqueHistoryNative states the invariant: a
+// /force-parent pin that does not apply to the current thread leaves the
+// encrypted history native, so automatic routing that prefers Claude still
+// cannot leave OpenAI by dropping it.
+func TestForceParentPinKeepsOtherThreadOpaqueHistoryNative(t *testing.T) {
+	t.Parallel()
+	otherThread := strings.Replace(goldenCodexOpaqueHistoryTurn, "fix the failing build", "review the release notes", 1)
+	sc := goldenCodexForcedOpaqueHistoryScenario("force_parent_pin_on_other_thread_keeps_opaque_history_native",
+		goldenRequest{body: goldenCodexForceParentAnthropicCommand, headers: goldenCodexSessionHeadersFor("f0a6"), decorateContext: goldenCodexPlanHealthyClaudeSeatCtx, noTelemetry: true},
+		goldenRequest{body: otherThread, headers: goldenCodexSessionHeadersFor("f0a6"), decorateContext: goldenCodexPlanHealthyClaudeSeatCtx, advance: time.Second})
+	sc.decisions = []router.Decision{decision(providers.ProviderAnthropic, goldenAnthropicModel), decision(providers.ProviderOpenAI, goldenCodexModel)}
+	h := newGoldenHarness(t, sc)
+	h.serve(t, sc.ingress, sc.requests[0])
+	served := h.serve(t, sc.ingress, sc.requests[1])
 	require.Equal(t, http.StatusOK, served.Response.Status, "response: %+v", served.Response.Body)
 	last := served.Attempts[len(served.Attempts)-1]
 	require.Equal(t, providers.ProviderOpenAI, last.Provider, "attempts: %+v", served.Attempts)
