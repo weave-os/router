@@ -175,7 +175,7 @@ func createSubscriptionWithRetry(ctx context.Context, client *gcppubsub.Client, 
 			return struct{}{}, backoff.Permanent(lastErr)
 		}
 	}, backoff.WithBackOff(schedule), backoff.WithMaxElapsedTime(0), backoff.WithNotify(func(err error, wait time.Duration) {
-		observability.Get().Warn("Retrying per-replica subscription creation", "subscription", subscription.GetName(), "attempt", attempt, "retry_in", wait, "err", err)
+		observability.FromContext(ctx).Warn("Retrying per-replica subscription creation", "subscription", subscription.GetName(), "attempt", attempt, "retry_in", wait, "err", err)
 	}))
 	if err != nil && lastErr != nil && !errors.Is(err, lastErr) {
 		return fmt.Errorf("%w after %d attempts, last: %w", err, attempt, lastErr)
