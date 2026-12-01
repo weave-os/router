@@ -458,8 +458,8 @@ func TestCallerPassthroughReadmitsContextEstimateOnlyExclusion(t *testing.T) {
 	})
 	require.ErrorIs(t, err, router.ErrNoEligibleProvider, "a compatibility exclusion layered on the estimate still refuses the requested model")
 
-	observedOverflow := request(excluded)
-	observedOverflow.Candidates.ObservedOverflowModels = excluded
-	_, err = service.callerModelPassthroughDecision(ctx, observedOverflow)
+	observedOverflowRequest := request(excluded)
+	observedOverflowRequest.Candidates.ObservedOverflowModels = excluded
+	_, err = service.callerModelPassthroughDecision(ctx, observedOverflowRequest)
 	require.ErrorIs(t, err, router.ErrNoEligibleProvider, "a calibrated observed overflow still refuses the requested model")
 }
