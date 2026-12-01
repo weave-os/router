@@ -4,10 +4,12 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"time"
 
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/sessionpin"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -91,4 +93,72 @@ func TestRouteAnthropicRequest_CompactKeepsTheRoutersOwnEffort(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, "low", decision.Effort)
+}
+
+func TestRouteAnthropicRequest_CompactRoutesOnlyAmongTheContractModels(t *testing.T) {
+	store := newFakePinStore()
+	store.hasPin = true
+	store.pin = sessionpin.Pin{Provider: "openai", Model: "gpt-5", Reason: "cluster:v0.2", PinnedUntil: time.Now().Add(30 * time.Minute), FirstPinnedAt: time.Now().Add(-time.Minute)}
+	fr := &fakeRouter{decision: router.Decision{Provider: "anthropic", Model: "claude-sonnet-5-5", Reason: "cluster:v0.2"}}
+	svc := newPinSvc(fr, store)
+	ctx, headers := routeDecisionCtx(flags.RouteDecisionFormatCompact)
+
+	decision, err := svc.RouteAnthropicRequest(ctx, []byte(pinTestBody), headers)
+
+	require.NoError(t, err)
+	assert.Equal(t, "claude-sonnet-5-5", decision.Model)
+	require.NotNil(t, fr.capturedReq)
+	assert.Equal(t, map[string]struct{}{"claude-opus-5-5": {}, "claude-sonnet-5-5": {}, "claude-haiku-5-5": {}}, fr.capturedReq.Candidates.AllowedModels)
+}
+
+func TestRouteAnthropicRequest_CompactRefusesWhenNoContractModelIsAllowed(t *testing.T) {
+	fr := &fakeRouter{decision: router.Decision{Provider: "openai", Model: "gpt-5", Reason: "cluster:v0.2"}}
+	svc := newPinSvc(fr, newFakePinStore())
+	ctx, headers := routeDecisionCtx(flags.RouteDecisionFormatCompact)
+	ctx = context.WithValue(ctx, requestcontext.InstallationAllowedModelsContextKey{}, []string{"gpt-5"})
+
+	_, err := svc.RouteAnthropicRequest(ctx, []byte(pinTestBody), headers)
+
+	require.Error(t, err)
+	assert.Zero(t, fr.routeCalls)
+}
+
+func TestRouteAnthropicRequest_CompactKeepsTheRequestedEffortWithThinkingOff(t *testing.T) {
+	svc := newPinSvc(&fakeRouter{decision: router.Decision{Provider: "anthropic", Model: "claude-opus-5-5", Reason: "cluster:v0.2"}}, newFakePinStore())
+	ctx, headers := routeDecisionCtx(flags.RouteDecisionFormatCompact)
+	body := `{"model":"weave-auto","thinking":{"type":"disabled"},"output_config":{"effort":"xhigh"},"messages":[{"role":"user","content":"original prompt"}]}`
+
+	decision, err := svc.RouteAnthropicRequest(ctx, []byte(body), headers)
+
+	require.NoError(t, err)
+	assert.Equal(t, "xhigh", decision.Effort)
+}
+
+func TestRouteAnthropicRequest_CompactKeysOpenCodeSessionsOnTheirNativeHeader(t *testing.T) {
+	store := newFakePinStore()
+	store.persistUpserts = true
+	fr := &fakeRouter{decision: router.Decision{Provider: "anthropic", Model: "claude-sonnet-5-5", Reason: "cluster:v0.2"}}
+	svc := newPinSvc(fr, store)
+	overrides := flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionFormat: string(flags.RouteDecisionFormatCompact)}}
+	ctx := flags.WithOverrides(authedCtx(uuid.New().String()), overrides)
+	openCodeHeaders := func(session string) http.Header {
+		headers := http.Header{}
+		headers.Set("User-Agent", "opencode/1.0.0")
+		headers.Set(requestcontext.OpenCodeSessionHeader, session)
+		return headers
+	}
+
+	_, err := svc.RouteAnthropicRequest(ctx, []byte(pinTestBody), openCodeHeaders("opencode-session-a"))
+	require.NoError(t, err)
+	waitForUpsert(t, store)
+	firstKey := store.upserts[len(store.upserts)-1].SessionKey
+	fr.decision = router.Decision{Provider: "anthropic", Model: "claude-opus-5-5", Reason: "cluster:v0.2"}
+
+	_, err = svc.RouteAnthropicRequest(ctx, []byte(pinTestBody), openCodeHeaders("opencode-session-b"))
+	require.NoError(t, err)
+	waitForUpsert(t, store)
+
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	assert.NotEqual(t, firstKey, store.upserts[len(store.upserts)-1].SessionKey)
 }

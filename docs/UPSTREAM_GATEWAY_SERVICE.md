@@ -65,10 +65,11 @@ mode.
   gateway contract below. Set `compact` on the gateway's organization.
 - **Compact decision.** The response is only `model`, an optional `effort` and
   an optional `thinking` object. `model` is one of `claude-opus-5-5`,
-  `claude-sonnet-5-5` or `claude-haiku-5-5`; any other routed model returns
-  `503 no_decision`, so also restrict the installation's `AllowedModels` to
-  those three. `effort` is the router's own effort when it chose one,
-  otherwise the request's `output_config.effort` clamped to the model, and is
+  `claude-sonnet-5-5` or `claude-haiku-5-5`: routing and pin reuse are limited
+  to those three (intersected with the installation's `AllowedModels`), and an
+  installation that allows none of them gets `503 no_decision`. `effort` is the router's own effort when it chose one,
+  otherwise the request's `output_config.effort` (even with thinking off)
+  clamped to the model, and is
   omitted only when neither exists (the gateway then uses `medium`).
   `thinking` is present only when the request turned thinking off: it is the
   model's off mode (`between_tools` for Sonnet or `disabled` for Haiku, with
@@ -77,8 +78,9 @@ mode.
   when it serves the same turn on `/v1/messages`.
 - **Session pins.** In compact mode `/v1/route` runs the same pin lookup and
   write as a served turn, so a session stays on its model while the pin
-  holds. Without token usage from the gateway, usage-based pin decisions see
-  no cache reads. `full` decisions do not read or write pins.
+  holds. A model switch never runs the history summarizer, so the route makes
+  no inference call. Without token usage from the gateway, usage-based pin
+  decisions see no cache reads. `full` decisions do not read or write pins.
 - **Errors.** In compact mode every error after authentication is
   `{"error":{"code","message"}}`, plus `beta_url` on
   `421 misdirected_serving_channel`. Routing failures are `503 no_decision`,

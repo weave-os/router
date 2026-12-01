@@ -1,12 +1,16 @@
 package router
 
-var routeDecisionModels = map[string]struct{}{
-	"claude-opus-5-5":   {},
-	"claude-sonnet-5-5": {},
-	"claude-haiku-5-5":  {},
+var routeDecisionModels = []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"}
+
+func RouteDecisionModels() []string {
+	return append([]string(nil), routeDecisionModels...)
 }
 
 func IsRouteDecisionModel(model string) bool {
-	_, ok := routeDecisionModels[model]
-	return ok
+	for _, allowed := range routeDecisionModels {
+		if model == allowed {
+			return true
+		}
+	}
+	return false
 }

@@ -157,11 +157,17 @@ func routeWithSpan(ctx context.Context, s *Service, strategy router.Strategy, re
 }
 
 func (s *Service) RouteAnthropicRequest(ctx context.Context, body []byte, headers http.Header) (decision router.Decision, err error) {
+	compact := flags.RouteDecisionFormatFrom(ctx) == flags.RouteDecisionFormatCompact
+	if compact {
+		if ctx, err = withRouteDecisionModels(ctx); err != nil {
+			return decision, err
+		}
+	}
 	ctx, strategy, env, req, err := s.anthropicRoutingRequest(ctx, body, headers, "anthropic_route")
 	if err != nil {
 		return decision, err
 	}
-	if flags.RouteDecisionFormatFrom(ctx) != flags.RouteDecisionFormatCompact {
+	if !compact {
 		decision, err = routeWithSpan(ctx, s, strategy, req)
 		if err != nil {
 			return decision, err
@@ -172,6 +178,7 @@ func (s *Service) RouteAnthropicRequest(ctx context.Context, body []byte, header
 	}
 	apiKeyID, _ := ctx.Value(requestcontext.APIKeyIDContextKey{}).(string)
 	turn := turnRequest{Strategy: strategy, APIKeyID: apiKeyID, InstallationID: requestcontext.InstallationIDFromContext(ctx)}
+	req.DecisionOnly = true
 	routeCtx, span := spans.StartRoutingSpan(ctx, strategy, req)
 	res, err := s.runTurnLoop(routeCtx, env, env.RoutingFeatures(), turn, "", headers, req)
 	defer res.ReleaseCooldownProbes()
@@ -182,7 +189,7 @@ func (s *Service) RouteAnthropicRequest(ctx context.Context, body []byte, header
 	decision = res.Decision
 	s.recordTurnUsage(routeCtx, res, decision.Provider, decision.Model, 0, 0, 0, 0, false)
 	caps := router.Lookup(decision.Model)
-	decision.Effort = messagesWireEffort(caps, routeDecisionEffort(env, caps, s.resolveEffort(routeCtx, decision, caps, false).Sent))
+	decision.Effort = messagesWireEffort(caps, routeDecisionEffort(body, caps, s.resolveEffort(routeCtx, decision, caps, false).Sent))
 	return decision, nil
 }
 
@@ -204,6 +211,9 @@ func routeClientIdentity(ctx context.Context, headers http.Header, body []byte) 
 	}
 	if clientIdentity.SessionID == "" {
 		clientIdentity.SessionID = requestcontext.AnthropicHeaderSessionID(headers, requestcontext.ParseClaudeCodeMetadata(gjson.GetBytes(body, "metadata.user_id").String()))
+	}
+	if clientIdentity.SessionID == "" {
+		clientIdentity.SessionID = headerIdentity.SessionID
 	}
 	return clientIdentity
 }

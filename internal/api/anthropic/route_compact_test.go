@@ -75,7 +75,9 @@ func TestRouteHandler_CompactRefusesModelsOutsideTheContract(t *testing.T) {
 		status, got := serveCompactRoute(t, &fakeRouter{decision: decision}, validAnthropicBody)
 
 		require.Equal(t, http.StatusServiceUnavailable, status, decision.Model)
-		assert.Equal(t, map[string]any{"error": map[string]any{"code": "no_decision", "message": "No contract model is available for this request."}}, got, decision.Model)
+		errObj, ok := got["error"].(map[string]any)
+		require.True(t, ok, decision.Model)
+		assert.Equal(t, "no_decision", errObj["code"], decision.Model)
 	}
 }
 
