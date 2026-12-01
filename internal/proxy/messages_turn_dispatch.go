@@ -178,6 +178,9 @@ func (t *messagesTurnDispatch) prepareSinks(ctx context.Context, clientSink http
 func (t *messagesTurnDispatch) prepareAttempt(ctx, credentialCtx context.Context) context.Context {
 	announcementTurn := announcementTurnFor(t.routeRes, t.replayedModel)
 	t.marker = suppressMarkerIfRequested(ctx, t.r.Header, modelSelectionMarkerForRequest(t.s.strategyPorts, ctx, announcementTurn, routingMarkerFor(announcementTurn), t.decision.Model, ""))
+	if t.marker == "" && pickedModelNoticeDue(ctx, t.routeRes, t.env) {
+		t.marker = suppressMarkerIfRequested(ctx, t.r.Header, pickedModelNotice(t.decision.Model))
+	}
 	muteSlowStartFor(ctx, t.routeRes)
 	fundingCtx := ctx
 	if credentials.CredentialsFromContext(fundingCtx) == nil {

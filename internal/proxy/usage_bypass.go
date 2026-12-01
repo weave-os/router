@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/requestcontext"
@@ -126,6 +127,8 @@ const ownClaudePlanSpentNudge = routingMarkerPrefix +
 
 var subscriptionReconnectNudges = []string{ownCodexPlanSpentNudge, ownCodexCredentialRejectedNudge, ownClaudePlanSpentNudge, ownClaudeCredentialRejectedNudge}
 
+var oncePerConversationNotices = append(slices.Clone(subscriptionReconnectNudges), pickedModelNoticeAdvice)
+
 type subscriptionReconnectNudgeContextKey struct{}
 
 type subscriptionReconnectNudgesEchoedContextKey struct{}
@@ -168,10 +171,10 @@ func withSubscriptionOnlyWarningEcho(ctx context.Context, body []byte) context.C
 		echoed[warning] = seen[warning.text()] || prior[warning]
 	}
 	ctx = context.WithValue(ctx, subscriptionOnlyWarningsEchoedContextKey{}, echoed)
-	nudgesSeen := translate.EchoedInAssistantText(body, subscriptionReconnectNudges)
+	nudgesSeen := translate.EchoedInAssistantText(body, oncePerConversationNotices)
 	priorNudges, _ := ctx.Value(subscriptionReconnectNudgesEchoedContextKey{}).(map[string]bool)
-	nudgesEchoed := make(map[string]bool, len(subscriptionReconnectNudges))
-	for _, nudge := range subscriptionReconnectNudges {
+	nudgesEchoed := make(map[string]bool, len(oncePerConversationNotices))
+	for _, nudge := range oncePerConversationNotices {
 		nudgesEchoed[nudge] = nudgesSeen[nudge] || priorNudges[nudge]
 	}
 	return context.WithValue(ctx, subscriptionReconnectNudgesEchoedContextKey{}, nudgesEchoed)
