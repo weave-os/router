@@ -8,9 +8,10 @@ import (
 )
 
 var (
-	safeGoMu     sync.Mutex
-	safeGoActive int
-	safeGoIdle   chan struct{}
+	safeGoMu           sync.Mutex
+	safeGoActive       int
+	safeGoIdle         chan struct{}
+	safeGoClosingCount int
 )
 
 func SafeGo(log *slog.Logger, timeout time.Duration, name string, fn func(ctx context.Context)) {
@@ -19,6 +20,13 @@ func SafeGo(log *slog.Logger, timeout time.Duration, name string, fn func(ctx co
 
 func SafeGoContext(parent context.Context, log *slog.Logger, timeout time.Duration, name string, fn func(ctx context.Context)) {
 	safeGoMu.Lock()
+	if safeGoClosingCount > 0 {
+		safeGoMu.Unlock()
+		if log != nil {
+			log.Warn("Skipping background goroutine during shutdown", "goroutine", name)
+		}
+		return
+	}
 	if safeGoActive == 0 {
 		safeGoIdle = make(chan struct{})
 	}
@@ -43,6 +51,22 @@ func SafeGoContext(parent context.Context, log *slog.Logger, timeout time.Durati
 		defer cancel()
 		fn(ctx)
 	}()
+}
+
+func BeginSafeGoShutdown() func() {
+	safeGoMu.Lock()
+	safeGoClosingCount++
+	safeGoMu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			safeGoMu.Lock()
+			if safeGoClosingCount > 0 {
+				safeGoClosingCount--
+			}
+			safeGoMu.Unlock()
+		})
+	}
 }
 
 func DrainSafeGo(ctx context.Context) error {

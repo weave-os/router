@@ -628,6 +628,8 @@ def test_lifespan_closes_embedder_clients_on_failed_startup_and_shutdown(
         ready = client.get("/readyz")
         assert ready.status_code == 503
         assert len(created_late_fail) == 2
+        assert app.state.policies == {}
+        assert "classifier resolver boom" in (app.state.startup_error or "")
         assert all(emb.closed == 1 for emb in created_late_fail)
     assert all(emb.closed == 1 for emb in created_late_fail)
 

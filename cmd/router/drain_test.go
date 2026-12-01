@@ -57,9 +57,19 @@ func TestDrainServerDrainsSafeGoWithDedicatedBudget(t *testing.T) {
 		close(release)
 	}()
 
-	drainServer(expiredHTTP, 2*time.Second, &http.Server{}, okLogger, func(context.Context) {})
+	reopen := drainServer(expiredHTTP, 2*time.Second, &http.Server{}, okLogger, func(context.Context) {})
+	t.Cleanup(reopen)
 	assert.True(t, finished.Load(), "drainServer must wait for pending SafeGo work")
 	assert.NotContains(t, okLogs.String(), "Background SafeGo drain incomplete")
+
+	// Late SafeGo calls after drainServer closes admission must not start new work.
+	var lateRan atomic.Bool
+	observability.SafeGo(okLogger, time.Second, "late-after-drain", func(ctx context.Context) {
+		lateRan.Store(true)
+	})
+	assert.False(t, lateRan.Load(), "late SafeGo work must be rejected once shutdown admission is closed")
+	assert.Contains(t, okLogs.String(), "Skipping background goroutine during shutdown")
+	reopen()
 
 	// When the dedicated SafeGo drain budget expires while SafeGo work is still blocked, drainServer must warn.
 	stuckStarted := make(chan struct{})
@@ -69,16 +79,17 @@ func TestDrainServerDrainsSafeGoWithDedicatedBudget(t *testing.T) {
 		<-stuckRelease
 	})
 	<-stuckStarted
+
+	var warnLogs syncLogBuffer
+	warnLogger := slog.New(slog.NewTextHandler(&warnLogs, nil))
+
+	reopenWarn := drainServer(context.Background(), 20*time.Millisecond, &http.Server{}, warnLogger, func(context.Context) {})
 	t.Cleanup(func() {
+		reopenWarn()
 		close(stuckRelease)
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		_ = observability.DrainSafeGo(cleanupCtx)
 	})
-
-	var warnLogs syncLogBuffer
-	warnLogger := slog.New(slog.NewTextHandler(&warnLogs, nil))
-
-	drainServer(context.Background(), 20*time.Millisecond, &http.Server{}, warnLogger, func(context.Context) {})
 	assert.Contains(t, warnLogs.String(), "Background SafeGo drain incomplete")
 }

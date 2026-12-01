@@ -1,5 +1,5 @@
 {
-  "pricing_version": "catalog-sha256:d2279646d8475d0c",
+  "pricing_version": "catalog-sha256:0d33dc4d29fa3947",
   "models": {
     "claude-fable-5": {
       "input_usd_per_million": 10,
@@ -442,7 +442,7 @@
     "inclusionai/ling-3.0-flash": {
       "input_usd_per_million": 0.06,
       "output_usd_per_million": 0.18,
-      "cache_read_multiplier": 1,
+      "cache_read_multiplier": 0.2,
       "cache_write_multiplier": 1.25
     },
     "meta/muse-spark-open": {
