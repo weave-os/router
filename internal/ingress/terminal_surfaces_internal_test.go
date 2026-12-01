@@ -65,12 +65,6 @@ func TestSetServingReleaseHeaders(t *testing.T) {
 	}
 }
 
-func TestUpstreamGatewayModeHidesTerminalSurfaces(t *testing.T) {
-	ctx := requestcontext.WithUpstreamGateway(context.Background(), requestcontext.UpstreamGatewaySession{}, http.Header{})
-	assert.True(t, TerminalSurfacesHidden(ctx))
-	assert.False(t, TerminalSurfacesHidden(context.Background()))
-}
-
 func TestBlindExperimentWriterStripsServingReleaseHeaders(t *testing.T) {
 	h := http.Header{}
 	h.Set(requestcontext.HeaderServingReleaseSHA, "0123456789ab")
@@ -78,4 +72,11 @@ func TestBlindExperimentWriterStripsServingReleaseHeaders(t *testing.T) {
 	stripRouterResponseHeaders(h)
 	assert.Empty(t, h.Get(requestcontext.HeaderServingReleaseSHA))
 	assert.Empty(t, h.Get(requestcontext.HeaderServingPolicySHA))
+}
+
+func TestUpstreamGatewayModeHidesTerminalSurfaces(t *testing.T) {
+	ctx := requestcontext.WithUpstreamGateway(context.Background(), requestcontext.UpstreamGatewaySession{}, http.Header{})
+	assert.True(t, TerminalSurfacesHidden(ctx))
+	assert.False(t, ServingReleaseHeadersVisible(context.WithValue(ctx, requestcontext.InstallationServingReleaseHeadersContextKey{}, true)))
+	assert.False(t, TerminalSurfacesHidden(context.Background()))
 }

@@ -445,6 +445,22 @@ func TestRouteHandler_HappyPathReturnsDecision(t *testing.T) {
 	assert.Equal(t, "claude-haiku-4-5", got["model"])
 	assert.Equal(t, providers.ProviderAnthropic, got["provider"])
 	assert.Equal(t, "cheap_and_cheerful", got["reason"])
+	assert.Contains(t, got, "effort")
+}
+
+func TestRouteHandler_ReturnsTheEffortToSend(t *testing.T) {
+	decision := router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-opus-4-8", Effort: "high"}
+	svc := newTestService(&fakeRouter{decision: decision}, "", nil)
+	engine := routeEngine(svc)
+
+	rec := httptest.NewRecorder()
+	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/route", bytes.NewReader([]byte(validAnthropicBody))))
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	assert.Equal(t, "claude-opus-4-8", got["model"])
+	assert.Equal(t, "high", got["effort"])
 }
 
 func TestRouteHandler_ForwardsAuthorizationForProviderEligibility(t *testing.T) {

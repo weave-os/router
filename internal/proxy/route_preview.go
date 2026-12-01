@@ -166,5 +166,10 @@ func (s *Service) RouteAnthropicRequest(ctx context.Context, body []byte, header
 	if err != nil {
 		return decision, err
 	}
-	return routeWithSpan(ctx, s, strategy, req)
+	decision, err = routeWithSpan(ctx, s, strategy, req)
+	if err != nil {
+		return decision, err
+	}
+	decision.Effort = s.resolveEffort(ctx, decision, router.Lookup(decision.Model), false).Sent
+	return decision, nil
 }

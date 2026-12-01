@@ -99,6 +99,8 @@ func TestVerifyUpstreamGatewayToken_AuthenticatesAsTheBoundIssuer(t *testing.T) 
 	assert.Equal(t, gatewayIssuerURL, principal.IssuerURL)
 	assert.Equal(t, gatewaySubject, principal.Subject)
 	assert.Equal(t, []string{"X-Gateway-Session"}, principal.SessionHeaders)
+	assert.True(t, principal.Serves(auth.UpstreamGatewaySurfaceRoute), "an issuer without surfaces is decision-only")
+	assert.False(t, principal.Serves(auth.UpstreamGatewaySurfaceMessages))
 	assert.Empty(t, principal.SessionID, "an OIDC gateway token names a workload, not a session")
 }
 
@@ -194,6 +196,11 @@ func TestParseUpstreamGatewayIssuers(t *testing.T) {
 	assert.Equal(t, []string{"X-Gateway-Session"}, issuers[0].SessionHeaders)
 	assert.Equal(t, auth.DefaultUpstreamGatewayAlgorithms, issuers[0].Algorithms)
 	assert.Equal(t, auth.DefaultUpstreamGatewayMaxLifetime, issuers[0].MaxLifetime)
+	assert.Equal(t, []auth.UpstreamGatewaySurface{auth.UpstreamGatewaySurfaceRoute}, issuers[0].Surfaces, "decision-only routing is the default surface")
+
+	both, err := auth.ParseUpstreamGatewayIssuers(`[{"issuer_url":"https://issuer.gateway.example","audience":"a","subjects":["s"],"session_issuer_kid":"k","surfaces":["route","messages"]}]`)
+	require.NoError(t, err)
+	assert.Equal(t, []auth.UpstreamGatewaySurface{auth.UpstreamGatewaySurfaceRoute, auth.UpstreamGatewaySurfaceMessages}, both[0].Surfaces)
 
 	empty, err := auth.ParseUpstreamGatewayIssuers("  ")
 	require.NoError(t, err)
@@ -210,6 +217,7 @@ func TestParseUpstreamGatewayIssuers(t *testing.T) {
 		"bad session header":  `[{"issuer_url":"https://issuer.example","audience":"a","subjects":["s"],"session_issuer_kid":"k","session_headers":["bad header"]}]`,
 		"user email header":   `[{"issuer_url":"https://issuer.example","audience":"a","subjects":["s"],"session_issuer_kid":"k","user_email_headers":["X-Gateway-User-Email"]}]`,
 		"duplicate issuer":    `[{"issuer_url":"https://issuer.example","audience":"a","subjects":["s"],"session_issuer_kid":"k"},{"issuer_url":"https://issuer.example","audience":"b","subjects":["s"],"session_issuer_kid":"k"}]`,
+		"unknown surface":     `[{"issuer_url":"https://issuer.example","audience":"a","subjects":["s"],"session_issuer_kid":"k","surfaces":["chat"]}]`,
 		"bad max lifetime":    `[{"issuer_url":"https://issuer.example","audience":"a","subjects":["s"],"session_issuer_kid":"k","max_lifetime":"forever"}]`,
 		"trailing value":      `[{"issuer_url":"https://issuer.example","audience":"a","subjects":["s"],"session_issuer_kid":"k"}] [{"issuer_url":"https://other.example"}]`,
 	} {

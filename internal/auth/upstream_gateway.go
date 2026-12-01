@@ -22,6 +22,17 @@ const (
 
 var DefaultUpstreamGatewayAlgorithms = []string{"RS256", "ES256"}
 
+type UpstreamGatewaySurface string
+
+const (
+	UpstreamGatewaySurfaceRoute    UpstreamGatewaySurface = "route"
+	UpstreamGatewaySurfaceMessages UpstreamGatewaySurface = "messages"
+)
+
+var DefaultUpstreamGatewaySurfaces = []UpstreamGatewaySurface{UpstreamGatewaySurfaceRoute}
+
+var upstreamGatewaySurfaces = []UpstreamGatewaySurface{UpstreamGatewaySurfaceRoute, UpstreamGatewaySurfaceMessages}
+
 var upstreamGatewayAlgorithms = []string{"RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"}
 
 var ErrInvalidUpstreamGatewayIssuer = errors.New("auth: invalid upstream gateway issuer config")
@@ -34,6 +45,7 @@ type UpstreamGatewayIssuer struct {
 	MaxLifetime      time.Duration
 	SessionIssuerKID string
 	SessionHeaders   []string
+	Surfaces         []UpstreamGatewaySurface
 }
 
 type UpstreamGatewayPrincipal struct {
@@ -41,6 +53,11 @@ type UpstreamGatewayPrincipal struct {
 	Subject        string
 	SessionID      string
 	SessionHeaders []string
+	Surfaces       []UpstreamGatewaySurface
+}
+
+func (p *UpstreamGatewayPrincipal) Serves(surface UpstreamGatewaySurface) bool {
+	return p != nil && slices.Contains(p.Surfaces, surface)
 }
 
 type OIDCKeySet interface {
@@ -55,6 +72,7 @@ type upstreamGatewayIssuerJSON struct {
 	MaxLifetime      string   `json:"max_lifetime"`
 	SessionIssuerKID string   `json:"session_issuer_kid"`
 	SessionHeaders   []string `json:"session_headers"`
+	Surfaces         []string `json:"surfaces"`
 }
 
 func ParseUpstreamGatewayIssuers(raw string) ([]UpstreamGatewayIssuer, error) {
@@ -117,6 +135,17 @@ func (e upstreamGatewayIssuerJSON) validate() (UpstreamGatewayIssuer, error) {
 			return invalid("issuer %q session header %q is not a valid header name", e.IssuerURL, name)
 		}
 	}
+	surfaces := slices.Clone(DefaultUpstreamGatewaySurfaces)
+	if len(e.Surfaces) > 0 {
+		surfaces = make([]UpstreamGatewaySurface, 0, len(e.Surfaces))
+		for _, name := range e.Surfaces {
+			surface := UpstreamGatewaySurface(name)
+			if !slices.Contains(upstreamGatewaySurfaces, surface) {
+				return invalid("issuer %q surface %q is not one of route, messages", e.IssuerURL, name)
+			}
+			surfaces = append(surfaces, surface)
+		}
+	}
 	maxLifetime := DefaultUpstreamGatewayMaxLifetime
 	if e.MaxLifetime != "" {
 		maxLifetime, err = time.ParseDuration(e.MaxLifetime)
@@ -132,6 +161,7 @@ func (e upstreamGatewayIssuerJSON) validate() (UpstreamGatewayIssuer, error) {
 		MaxLifetime:      maxLifetime,
 		SessionIssuerKID: e.SessionIssuerKID,
 		SessionHeaders:   slices.Clone(e.SessionHeaders),
+		Surfaces:         surfaces,
 	}, nil
 }
 
@@ -154,6 +184,13 @@ func (i UpstreamGatewayIssuer) maxLifetime() time.Duration {
 		return DefaultUpstreamGatewayMaxLifetime
 	}
 	return i.MaxLifetime
+}
+
+func (i UpstreamGatewayIssuer) surfaces() []UpstreamGatewaySurface {
+	if len(i.Surfaces) == 0 {
+		return slices.Clone(DefaultUpstreamGatewaySurfaces)
+	}
+	return slices.Clone(i.Surfaces)
 }
 
 func (i UpstreamGatewayIssuer) algorithms() []string {
@@ -196,6 +233,7 @@ func (s *Service) VerifyUpstreamGatewayToken(ctx context.Context, rawToken strin
 		IssuerURL:      issuer.IssuerURL,
 		Subject:        claims.Subject,
 		SessionHeaders: issuer.SessionHeaders,
+		Surfaces:       issuer.surfaces(),
 	}
 	s.fireMarkUsed(ctx, bound.APIKey, bound.Installation)
 	s.fireMarkFirstRequestServed(ctx, bound.APIKey.InstallationID)
@@ -239,7 +277,7 @@ func (s *Service) UpstreamGatewayForSessionToken(issuerKey *APIKey, session *Del
 	}
 	for _, issuer := range s.upstreamGateway.issuers {
 		if issuerKey.KeyHash == SessionIssuerKeyHash(issuer.SessionIssuerKID) {
-			return &UpstreamGatewayPrincipal{IssuerURL: issuer.IssuerURL, Subject: session.SessionID, SessionID: session.SessionID}
+			return &UpstreamGatewayPrincipal{IssuerURL: issuer.IssuerURL, Subject: session.SessionID, SessionID: session.SessionID, Surfaces: issuer.surfaces()}
 		}
 	}
 	return nil

@@ -552,10 +552,11 @@ the fee, so that turn is refused with the usual 402 before the key is called.
 
 ### Upstream gateway service mode
 
-An upstream AI gateway can call the router server-to-server as an inference
-provider for Claude Code on `/v1/messages`. The gateway authenticates with a
-short-lived OIDC ID token that it signs as its own issuer. The router routes
-`weave-auto` and calls back into the same gateway through the installation's
+An upstream AI gateway can call the router server-to-server for Claude Code.
+The gateway authenticates with a short-lived OIDC ID token that it signs as its
+own issuer. By default it calls `POST /v1/route` and gets back a model and
+effort to serve itself. An issuer with the `messages` surface can instead send
+`/v1/messages`, and the router serves the turn through the installation's
 existing provider keys (for example `auth_type=wif`). See
 [UPSTREAM_GATEWAY_SERVICE.md](UPSTREAM_GATEWAY_SERVICE.md).
 
@@ -570,7 +571,8 @@ the mode, and an invalid entry aborts boot:
   "algorithms": ["RS256"],
   "max_lifetime": "1h",
   "session_issuer_kid": "<kid returned by POST /internal/v1/session-issuers>",
-  "session_headers": ["X-Gateway-Session-Id"]
+  "session_headers": ["X-Gateway-Session-Id"],
+  "surfaces": ["route"]
 }]
 ```
 
@@ -583,6 +585,7 @@ the mode, and an invalid entry aborts boot:
 | `max_lifetime` | `1h` | Longest accepted `exp - iat`. |
 | `session_issuer_kid` | *(required)* | A registered session issuer. It binds the gateway to one installation, and that installation's routing policy, allowed models, provider keys and billing apply. Revoking the issuer disables the gateway. `rs_` session tokens signed by this issuer also run in gateway mode. |
 | `session_headers` | *(none)* | For OIDC tokens, inbound headers to read the session ID from, in order. Falls back to `X-Claude-Code-Session-Id`. A request without one is served unpinned. An `rs_` token's `sub` is always the session. |
+| `surfaces` | `route` | Where the credential is accepted: `route` is the decision-only `POST /v1/route`; `messages` is `/v1/messages` and `/v1/messages/count_tokens`, served by the router. |
 
 Unknown fields are rejected, so a stale `user_email_headers` entry aborts boot.
 
@@ -590,9 +593,8 @@ In this mode the router:
 
 - applies to the gateway's OIDC token and to `rs_` session tokens signed by
   the bound session issuer alike;
-- accepts the credential only on `/v1/messages` and
-  `/v1/messages/count_tokens`, and removes it from the request once it is
-  verified, so it is never forwarded upstream;
+- accepts the credential only on the issuer's `surfaces`, and removes it from
+  the request once it is verified, so it is never forwarded upstream;
 - stores and forwards no end-user email: `X-Weave-User-Email`,
   `X-Weave-User-Name` and Claude Code's `metadata.user_id` are dropped, and no
   baggage or identity header is sent upstream;

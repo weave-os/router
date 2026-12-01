@@ -12,10 +12,15 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-var upstreamGatewayRoutes = map[string]struct{}{"/v1/messages": {}, "/v1/messages/count_tokens": {}}
+var upstreamGatewayRouteSurfaces = map[string]auth.UpstreamGatewaySurface{
+	"/v1/route":                 auth.UpstreamGatewaySurfaceRoute,
+	"/v1/messages":              auth.UpstreamGatewaySurfaceMessages,
+	"/v1/messages/count_tokens": auth.UpstreamGatewaySurfaceMessages,
+}
 
-func upstreamGatewayRefusal(c *gin.Context) (refusal.Kind, bool) {
-	if _, allowed := upstreamGatewayRoutes[c.FullPath()]; !allowed {
+func upstreamGatewayRefusal(c *gin.Context, principal *auth.UpstreamGatewayPrincipal) (refusal.Kind, bool) {
+	surface, known := upstreamGatewayRouteSurfaces[c.FullPath()]
+	if !known || !principal.Serves(surface) {
 		return refusal.UpstreamGatewaySurfaceRejected, true
 	}
 	if c.Request.Header.Get(requestcontext.UpstreamGatewayHopHeader) != "" {
@@ -36,7 +41,7 @@ func refuseUpstreamGateway(c *gin.Context, principal *auth.UpstreamGatewayPrinci
 	if principal == nil {
 		return false
 	}
-	if kind, refused := upstreamGatewayRefusal(c); refused {
+	if kind, refused := upstreamGatewayRefusal(c, principal); refused {
 		finishAuthSpan(authSpan, nil)
 		abortRefusal(c, kind, nil)
 		return true

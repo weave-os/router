@@ -60,6 +60,7 @@ func RouteHandler(svc AnthropicRouter) gin.HandlerFunc {
 
 		c.JSON(http.StatusOK, gin.H{
 			"model":    decision.Model,
+			"effort":   decision.Effort,
 			"provider": decision.Provider,
 			"reason":   decision.Reason,
 		})

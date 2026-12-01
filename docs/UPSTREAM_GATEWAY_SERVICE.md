@@ -1,16 +1,21 @@
 # Upstream gateway service mode
 
-An enterprise AI gateway can put the router behind itself as an inference
-provider. Developers keep authenticating to their gateway as they do today.
-When one picks a routing model such as `weave-auto` in Claude Code, the gateway
-calls the router server-to-server; the router picks a concrete model and calls
-back into the same gateway for inference.
+An enterprise AI gateway can call the router server-to-server. Developers keep
+authenticating to their gateway as they do today. When one picks a routing
+model such as `weave-auto` in Claude Code, the gateway asks the router which
+concrete model and effort to use, then serves the turn itself.
 
 ```text
-Claude Code ──▶ upstream gateway ──(OIDC ID token, /v1/messages, weave-auto)──▶ router
-                     ▲                                                          │
-                     └──(provider key, e.g. auth_type=wif, concrete model)──────┘
+Claude Code ──▶ upstream gateway ──(OIDC ID token, POST /v1/route, weave-auto)──▶ router
+                     ▲                                                            │
+                     └────────────── { model, effort, provider, reason } ─────────┘
 ```
+
+This decision-only surface is the default. An issuer can also be allowed on
+`/v1/messages`, where the router serves the turn and calls back into the
+gateway through the installation's provider keys (for example
+`auth_type=wif`); see `surfaces` in
+[CONFIGURATION.md](CONFIGURATION.md#upstream-gateway-service-mode).
 
 Configuration is in [CONFIGURATION.md](CONFIGURATION.md#upstream-gateway-service-mode).
 
@@ -45,10 +50,17 @@ mode.
 
 ## Request handling
 
-- **Surface.** The credential is accepted only on `POST /v1/messages` and
-  `POST /v1/messages/count_tokens` (Claude Code counts tokens before a turn;
-  the router answers it with a local estimate and never calls upstream);
-  anything else returns `upstream_gateway_surface_rejected`.
+- **Surface.** The issuer's `surfaces` decide where the credential is
+  accepted. `route` (the default) is `POST /v1/route`. `messages` is
+  `POST /v1/messages` and `POST /v1/messages/count_tokens` (Claude Code counts
+  tokens before a turn; the router answers it with a local estimate and never
+  calls upstream). Anything else returns `upstream_gateway_surface_rejected`.
+- **Decision.** `/v1/route` takes the Anthropic Messages body the client sent
+  and returns `model`, `effort` (the reasoning effort to send, empty when the
+  model takes none), `provider` and `reason`. The router makes no upstream
+  call, and the prompt is used only to route. Routing models such as
+  `weave-auto-efficient` and `weave-auto-beta` (on the beta host) are selected
+  by the request's `model`, with the same admission rules as other clients.
 - **Credential isolation.** After verification the router removes
   `Authorization`, `x-api-key` and the router-key header from the request, so
   the inbound token can never be copied onto an upstream call.
@@ -60,10 +72,12 @@ mode.
   identity (`X-Weave-User-Email`, `X-Weave-User-Name`, Claude Code account,
   device and email in `metadata.user_id`) is dropped, and the turn is
   unidentified. No identity header and no baggage are sent upstream.
-- **Correlation.** The provider key's `forwarded_client_headers` are copied from
+- **Correlation.** On `/v1/route`, an inbound `X-Request-Id` is logged as
+  `upstream_request_id` and the router returns its own `X-Request-Id`. On
+  `/v1/messages`, the provider key's `forwarded_client_headers` are copied from
   the inbound request. An echoed `traceparent` is kept; the router's own tracing
   injects one only when none is present.
-- **Loop protection.** The inner call carries `X-Weave-Router-Hop`, and an
+- **Loop protection** (`messages` only). The inner call carries `X-Weave-Router-Hop`, and an
   inbound gateway request carrying it is refused with
   `upstream_gateway_loop_detected`. Dispatch also refuses to send any routing
   model (`weave-*`) to an upstream provider, and a model alias cannot name one.

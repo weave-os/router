@@ -36,7 +36,7 @@ type gatewayAuthHarness struct {
 	seen         *http.Request
 }
 
-func newGatewayAuthHarness(t *testing.T) *gatewayAuthHarness {
+func newGatewayAuthHarness(t *testing.T, surfaces ...auth.UpstreamGatewaySurface) *gatewayAuthHarness {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	now := time.Date(2026, 5, 5, 0, 0, 0, 0, time.UTC)
@@ -54,7 +54,7 @@ func newGatewayAuthHarness(t *testing.T) *gatewayAuthHarness {
 	svc := auth.NewService(fakeInstallationRepository{}, repo, nil, nil, auth.NoOpAPIKeyCache{}, nil, func() time.Time { return now }).
 		WithUpstreamGatewayIssuers([]auth.UpstreamGatewayIssuer{{
 			IssuerURL: "https://issuer.gateway.example", Audience: "router-inference", Subjects: []string{"gateway-workload"},
-			SessionIssuerKID: issuerKID, SessionHeaders: []string{"X-Gateway-Session"},
+			SessionIssuerKID: issuerKID, SessionHeaders: []string{"X-Gateway-Session"}, Surfaces: surfaces,
 		}}, staticOIDCKeys{key: &signing.PublicKey})
 
 	token := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.RegisteredClaims{
@@ -82,6 +82,7 @@ func newGatewayAuthHarness(t *testing.T) *gatewayAuthHarness {
 		h.seen = c.Request
 		c.Status(http.StatusOK)
 	}
+	h.engine.POST("/v1/route", probe)
 	h.engine.POST("/v1/messages", probe)
 	h.engine.POST("/v1/messages/count_tokens", probe)
 	h.engine.POST("/v1/chat/completions", probe)
@@ -119,7 +120,7 @@ func refusalCode(t *testing.T, rr *httptest.ResponseRecorder) string {
 }
 
 func TestWithAuth_UpstreamGatewayTokenEntersGatewayMode(t *testing.T) {
-	h := newGatewayAuthHarness(t)
+	h := newGatewayAuthHarness(t, auth.UpstreamGatewaySurfaceMessages)
 	rr := h.serve(t, "/v1/messages", map[string]string{
 		"X-Gateway-Session":  "gw-session-1",
 		"X-Weave-User-Email": "engineer@example.com",
@@ -138,7 +139,7 @@ func TestWithAuth_UpstreamGatewayTokenEntersGatewayMode(t *testing.T) {
 }
 
 func TestWithAuth_UpstreamGatewayAllowsCountTokens(t *testing.T) {
-	h := newGatewayAuthHarness(t)
+	h := newGatewayAuthHarness(t, auth.UpstreamGatewaySurfaceMessages)
 	rr := h.serve(t, "/v1/messages/count_tokens", nil)
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 	_, ok := requestcontext.UpstreamGatewayFrom(h.seen.Context())
@@ -146,7 +147,7 @@ func TestWithAuth_UpstreamGatewayAllowsCountTokens(t *testing.T) {
 }
 
 func TestWithAuth_SessionTokenFromGatewayBoundIssuerGetsGatewayProtections(t *testing.T) {
-	h := newGatewayAuthHarness(t)
+	h := newGatewayAuthHarness(t, auth.UpstreamGatewaySurfaceMessages)
 
 	rr := h.serveWith(t, h.sessionToken, "/v1/messages", map[string]string{
 		"X-Gateway-Session":  "header-session",
@@ -171,8 +172,8 @@ func TestWithAuth_SessionTokenFromGatewayBoundIssuerGetsGatewayProtections(t *te
 	assert.Nil(t, h.seen)
 }
 
-func TestWithAuth_UpstreamGatewayTokenOnlyServesMessages(t *testing.T) {
-	h := newGatewayAuthHarness(t)
+func TestWithAuth_UpstreamGatewayTokenOnlyServesConfiguredSurfaces(t *testing.T) {
+	h := newGatewayAuthHarness(t, auth.UpstreamGatewaySurfaceMessages)
 	for _, path := range []string{"/v1/chat/completions", "/v1/display-settings"} {
 		rr := h.serve(t, path, nil)
 		require.Equal(t, http.StatusForbidden, rr.Code, path)
@@ -182,9 +183,51 @@ func TestWithAuth_UpstreamGatewayTokenOnlyServesMessages(t *testing.T) {
 }
 
 func TestWithAuth_UpstreamGatewayRejectsTheRoutersOwnInnerCall(t *testing.T) {
-	h := newGatewayAuthHarness(t)
+	h := newGatewayAuthHarness(t, auth.UpstreamGatewaySurfaceMessages)
 	rr := h.serve(t, "/v1/messages", map[string]string{requestcontext.UpstreamGatewayHopHeader: "1"})
 	require.Equal(t, http.StatusForbidden, rr.Code)
 	assert.Equal(t, "upstream_gateway_loop_detected", refusalCode(t, rr))
 	assert.Nil(t, h.seen)
+}
+
+func TestWithAuth_UpstreamGatewayDefaultsToDecisionOnlyRoute(t *testing.T) {
+	h := newGatewayAuthHarness(t)
+	rr := h.serve(t, "/v1/route", map[string]string{
+		"X-Gateway-Session":  "gw-session-1",
+		"X-Weave-User-Email": "engineer@example.com",
+	})
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	upstreamGateway, ok := requestcontext.UpstreamGatewayFrom(h.seen.Context())
+	require.True(t, ok)
+	assert.Equal(t, "gw-session-1", upstreamGateway.SessionID)
+	assert.Empty(t, h.seen.Header.Get("Authorization"))
+	assert.Empty(t, h.seen.Header.Get("X-Weave-User-Email"))
+
+	for _, path := range []string{"/v1/messages", "/v1/messages/count_tokens", "/v1/chat/completions"} {
+		rr = h.serve(t, path, nil)
+		require.Equal(t, http.StatusForbidden, rr.Code, path)
+		assert.Equal(t, "upstream_gateway_surface_rejected", refusalCode(t, rr), path)
+		assert.Nil(t, h.seen, path)
+	}
+}
+
+func TestWithAuth_UpstreamGatewayMessagesOnlyIssuerRefusesRoute(t *testing.T) {
+	h := newGatewayAuthHarness(t, auth.UpstreamGatewaySurfaceMessages)
+	rr := h.serve(t, "/v1/route", nil)
+	require.Equal(t, http.StatusForbidden, rr.Code)
+	assert.Equal(t, "upstream_gateway_surface_rejected", refusalCode(t, rr))
+	assert.Nil(t, h.seen)
+}
+
+func TestWithAuth_SessionTokenFromGatewayBoundIssuerDefaultsToRoute(t *testing.T) {
+	h := newGatewayAuthHarness(t)
+	rr := h.serveWith(t, h.sessionToken, "/v1/route", nil)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	upstreamGateway, ok := requestcontext.UpstreamGatewayFrom(h.seen.Context())
+	require.True(t, ok)
+	assert.Equal(t, "signed-session-1", upstreamGateway.SessionID)
+
+	rr = h.serveWith(t, h.sessionToken, "/v1/messages", nil)
+	require.Equal(t, http.StatusForbidden, rr.Code)
+	assert.Equal(t, "upstream_gateway_surface_rejected", refusalCode(t, rr))
 }
