@@ -445,10 +445,10 @@ func TestCallerPassthroughReadmitsContextEstimateOnlyExclusion(t *testing.T) {
 	_, err = service.callerModelPassthroughDecision(ctx, request(nil))
 	require.ErrorIs(t, err, router.ErrNoEligibleProvider, "a non-estimate exclusion still refuses the requested model")
 
-	customToolUnsupported := catalog.ModelMiMoV26Pro
-	incompatible := map[string]struct{}{customToolUnsupported: {}}
+	customToolIncompatibleModel := catalog.ModelMiMoV26Pro
+	incompatible := map[string]struct{}{customToolIncompatibleModel: {}}
 	_, err = service.callerModelPassthroughDecision(ctx, router.Request{
-		RequestedModel:          customToolUnsupported,
+		RequestedModel:          customToolIncompatibleModel,
 		TranslationRequirements: router.TranslationRequirements{CustomTools: true},
 		Candidates: router.Candidates{
 			ExcludedModels:              incompatible,
@@ -457,4 +457,9 @@ func TestCallerPassthroughReadmitsContextEstimateOnlyExclusion(t *testing.T) {
 		},
 	})
 	require.ErrorIs(t, err, router.ErrNoEligibleProvider, "a compatibility exclusion layered on the estimate still refuses the requested model")
+
+	observedOverflow := request(excluded)
+	observedOverflow.Candidates.ObservedOverflowModels = excluded
+	_, err = service.callerModelPassthroughDecision(ctx, observedOverflow)
+	require.ErrorIs(t, err, router.ErrNoEligibleProvider, "a calibrated observed overflow still refuses the requested model")
 }

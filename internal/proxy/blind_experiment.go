@@ -228,9 +228,14 @@ func controlModelApplies(requestedModel string) bool {
 	return router.CanonicalRoutingModel(requestedModel) == router.ModelAutomatic
 }
 
+func passthroughReadmitsContextEstimate(req router.Request, model string) bool {
+	_, observedOverflow := req.Candidates.ObservedOverflowModels[model]
+	return !observedOverflow && !compatibilityExcludesModel(req, model)
+}
+
 func (s *Service) callerModelPassthroughDecision(ctx context.Context, req router.Request) (router.Decision, error) {
 	req.RequestedModel = passthroughServedModel(ctx, req)
-	if !compatibilityExcludesModel(req, req.RequestedModel) {
+	if passthroughReadmitsContextEstimate(req, req.RequestedModel) {
 		req = candidates.ReadmitForcedContextEstimate(req, req.RequestedModel)
 	}
 	if !modelPermittedByAllowlist(ctx, req.RequestedModel) || !modelInRequestSubset(ctx, req.RequestedModel) {

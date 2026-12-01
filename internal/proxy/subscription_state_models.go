@@ -135,7 +135,7 @@ func subscriptionStateTargetRequest(ctx context.Context, request router.Request,
 	if target.UserForcedModel() {
 		request.ForceModel = target.Model
 	}
-	if callerModelPassthroughActive(ctx) && !compatibilityExcludesModel(request, target.Model) {
+	if callerModelPassthroughActive(ctx) && passthroughReadmitsContextEstimate(request, target.Model) {
 		request = candidates.ReadmitForcedContextEstimate(request, target.Model)
 	}
 	return request

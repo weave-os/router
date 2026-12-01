@@ -9,6 +9,7 @@ type Candidates struct {
 	UnsignedHistoryExcludedModels map[string]struct{}
 	OverflowAdmittedModels        map[string]struct{}
 	AutomaticExcludedModels       map[string]struct{}
+	ObservedOverflowModels        map[string]struct{}
 }
 
 type CandidateViolation string
