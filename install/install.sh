@@ -3609,11 +3609,11 @@ claude_model_overrides() {
   esac
   for rc in "$HOME/.zshenv" "$HOME/.zprofile" "$HOME/.zshrc" "$HOME/.bash_profile" "$HOME/.bashrc" "$HOME/.profile" "$HOME/.config/fish/config.fish"; do
     [ -f "$rc" ] || continue
-    local exports
-    exports="$(grep -E '^[[:space:]]*(export[[:space:]]+ANTHROPIC_MODEL=|set[[:space:]]+(-[[:alpha:]]+[[:space:]]+)*(-[[:alpha:]]*x[[:alpha:]]*|--export)[[:space:]]+(-[[:alpha:]]+[[:space:]]+)*ANTHROPIC_MODEL[[:space:]])' "$rc" || true)"
-    [ -n "$exports" ] || continue
+    local model_exports
+    model_exports="$(grep -E '^[[:space:]]*(export[[:space:]]+ANTHROPIC_MODEL=|set[[:space:]]+(-[[:alpha:]]+[[:space:]]+)*(-[[:alpha:]]*x[[:alpha:]]*|--export)[[:space:]]+(-[[:alpha:]]+[[:space:]]+)*ANTHROPIC_MODEL[[:space:]])' "$rc" || true)"
+    [ -n "$model_exports" ] || continue
     [ -n "$env_model" ] || env_model="auto"
-    if grep -Evq 'ANTHROPIC_MODEL(=|[[:space:]]+)["'"'"']?weave-auto(\[1m\])?["'"'"']?[[:space:]]*(#.*)?$' <<<"$exports"; then
+    if grep -Evq 'ANTHROPIC_MODEL(=|[[:space:]]+)["'"'"']?weave-auto(\[1m\])?["'"'"']?[[:space:]]*(#.*)?$' <<<"$model_exports"; then
       env_model="other"
       printf 'ANTHROPIC_MODEL exported in %s\n' "$rc"
     fi
