@@ -218,6 +218,7 @@ func TestParseUpstreamGatewayIssuers(t *testing.T) {
 		"user email header":          `[{"issuer_url":"https://issuer.example","audience":"a","subjects":["s"],"session_issuer_kid":"k","user_email_headers":["X-Gateway-User-Email"]}]`,
 		"duplicate issuer":           `[{"issuer_url":"https://issuer.example","audience":"a","subjects":["s"],"session_issuer_kid":"k"},{"issuer_url":"https://issuer.example","audience":"b","subjects":["s"],"session_issuer_kid":"k"}]`,
 		"session issuer bound twice": `[{"issuer_url":"https://a.example","audience":"a","subjects":["s"],"session_issuer_kid":"k"},{"issuer_url":"https://b.example","audience":"a","subjects":["s"],"session_issuer_kid":"k","surfaces":["messages"]}]`,
+		"empty surfaces":             `[{"issuer_url":"https://a.example","audience":"a","subjects":["s"],"session_issuer_kid":"k","surfaces":[]}]`,
 		"unknown surface":            `[{"issuer_url":"https://issuer.example","audience":"a","subjects":["s"],"session_issuer_kid":"k","surfaces":["chat"]}]`,
 		"bad max lifetime":           `[{"issuer_url":"https://issuer.example","audience":"a","subjects":["s"],"session_issuer_kid":"k","max_lifetime":"forever"}]`,
 		"trailing value":             `[{"issuer_url":"https://issuer.example","audience":"a","subjects":["s"],"session_issuer_kid":"k"}] [{"issuer_url":"https://other.example"}]`,

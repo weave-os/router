@@ -140,6 +140,9 @@ func (e upstreamGatewayIssuerJSON) validate() (UpstreamGatewayIssuer, error) {
 			return invalid("issuer %q session header %q is not a valid header name", e.IssuerURL, name)
 		}
 	}
+	if e.Surfaces != nil && len(e.Surfaces) == 0 {
+		return invalid("issuer %q surfaces must name at least one of route, messages", e.IssuerURL)
+	}
 	surfaces := slices.Clone(DefaultUpstreamGatewaySurfaces)
 	if len(e.Surfaces) > 0 {
 		surfaces = make([]UpstreamGatewaySurface, 0, len(e.Surfaces))
