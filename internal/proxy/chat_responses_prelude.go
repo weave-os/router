@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
@@ -29,6 +30,7 @@ type chatResponsesPreludeDeps struct {
 	notice                  translate.RouterNotice
 	stream                  bool
 	log                     *slog.Logger
+	keepaliveInterval       time.Duration
 }
 
 type chatResponsesPrelude struct {
@@ -41,14 +43,18 @@ type chatResponsesPrelude struct {
 	preludeBuf          *preludeBuffer
 	sink                http.ResponseWriter
 	makeMarkerSink      func(notice translate.RouterNotice) (http.ResponseWriter, error)
+	closeKeepalive      func()
 }
 
 func prepareChatResponsesPrelude(ctx context.Context, d chatResponsesPreludeDeps) (chatResponsesPrelude, error) {
 	p := chatResponsesPrelude{responsesBody: d.responsesBody}
 	initialNativeResponses, responsesPreludeWillEmit := p.selectProtocol(ctx, d)
-	if err := p.wrapResponsesNotice(ctx, d, initialNativeResponses); err != nil {
+	closeKeepalive, err := p.wrapResponsesNotice(ctx, d, initialNativeResponses)
+	if err != nil {
+		closeKeepalive()
 		return chatResponsesPrelude{}, err
 	}
+	p.closeKeepalive = closeKeepalive
 	if p.responsesPreludeBuf != nil {
 		p.preludeBuf = p.responsesPreludeBuf
 		p.sink = d.contentSink
@@ -59,6 +65,7 @@ func prepareChatResponsesPrelude(ctx context.Context, d chatResponsesPreludeDeps
 	p.responseSwitch.buffer = p.preludeBuf
 	if p.isResponses {
 		if err := p.startResponses(ctx, d, initialNativeResponses, responsesPreludeWillEmit); err != nil {
+			p.closeKeepalive()
 			return chatResponsesPrelude{}, err
 		}
 	}
@@ -95,13 +102,17 @@ func (p *chatResponsesPrelude) selectProtocol(ctx context.Context, d chatRespons
 	return initialNativeResponses, responsesPreludeWillEmit
 }
 
-func (p *chatResponsesPrelude) wrapResponsesNotice(ctx context.Context, d chatResponsesPreludeDeps, initialNativeResponses bool) error {
+func (p *chatResponsesPrelude) wrapResponsesNotice(ctx context.Context, d chatResponsesPreludeDeps, initialNativeResponses bool) (func(), error) {
 	rw, ok := d.contentSink.(*translate.ResponsesWriter)
 	if !ok {
-		return nil
+		return func() {}, nil
 	}
 	var noticeErr error
+	closeKeepalive := func() {}
 	rw.WrapInner(func(inner http.ResponseWriter) http.ResponseWriter {
+		if d.stream {
+			inner, closeKeepalive = openAIStreamSink(inner, d.keepaliveInterval)
+		}
 		p.responsesPreludeBuf = newPreludeBuffer(inner)
 		preludeNotice := d.notice
 		if initialNativeResponses && !requestcontext.SupportsResponsesTerminalSurfaces(d.facts.Client.ClientApp) {
@@ -115,9 +126,9 @@ func (p *chatResponsesPrelude) wrapResponsesNotice(ctx context.Context, d chatRe
 		return noticeSink
 	})
 	if noticeErr != nil {
-		return fmt.Errorf("emit Responses router notice: %w", noticeErr)
+		return closeKeepalive, fmt.Errorf("emit Responses router notice: %w", noticeErr)
 	}
-	return nil
+	return closeKeepalive, nil
 }
 
 func (p *chatResponsesPrelude) startResponses(ctx context.Context, d chatResponsesPreludeDeps, initialNativeResponses, responsesPreludeWillEmit bool) error {

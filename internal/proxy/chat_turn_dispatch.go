@@ -76,6 +76,7 @@ type chatTurnDispatch struct {
 	preludeBuf           *preludeBuffer
 	sink                 http.ResponseWriter
 	makeMarkerSink       func(notice translate.RouterNotice) (http.ResponseWriter, error)
+	closeKeepalive       func()
 	toolValidator        *toolcheck.Validator
 	proxyStart           time.Time
 	inferenceParentCtx   context.Context
@@ -103,8 +104,10 @@ func dispatchChatTurn(ctx, credentialCtx context.Context, t *chatTurnDispatch) (
 	}
 	fundingCtx, err := t.prepareSinks(ctx, credentialCtx)
 	if err != nil {
+		t.closeKeepalive()
 		return ctx, err
 	}
+	defer t.closeKeepalive()
 	t.proxyStart = t.s.clock.Now()
 	t.inferenceParentCtx = ctx
 	ctx, t.inferenceSpan = spans.StartInferenceSpan(ctx, t.decision, clientSessionIDForRequest(ctx, t.env))
@@ -136,10 +139,13 @@ func (t *chatTurnDispatch) bindAndGate(ctx context.Context) (context.Context, er
 }
 
 func (t *chatTurnDispatch) prepareSinks(ctx, credentialCtx context.Context) (context.Context, error) {
+	t.closeKeepalive = func() {}
 	clientSink := t.w
-	if _, isResponses := t.w.(*translate.ResponsesWriter); t.env.Stream() && !isResponses {
+	_, isResponses := t.w.(*translate.ResponsesWriter)
+	if t.env.Stream() && !isResponses {
+		clientSink, t.closeKeepalive = openAIStreamSink(clientSink, t.s.ingress.Keepalive)
 		if footer := t.s.feedbackFooter(ctx, requestcontext.ClientIdentityFrom(ctx).ClientApp, t.routeRes.TurnType, t.footerEchoed); footer != "" {
-			clientSink = translate.NewOpenAIRoutingFooterWriter(t.w, footer)
+			clientSink = translate.NewOpenAIRoutingFooterWriter(clientSink, footer)
 		}
 	}
 	clientSink, *t.escalationCapture = t.s.captureEscalationResponse(clientSink, t.routeRes)
@@ -163,12 +169,16 @@ func (t *chatTurnDispatch) prepareSinks(ctx, credentialCtx context.Context) (con
 		svc: t.s, responseWriter: t.w, contentSink: t.contentSink, responsesBody: t.responsesBody, openAIResponsesEndpoint: t.openAIResponsesEndpoint,
 		handoverInvoked: t.routeRes.Handover.Invoked, turnType: t.routeRes.TurnType, decision: t.decision, facts: t.facts, footerEchoed: t.footerEchoed,
 		bindingCount: len(t.bindings), marker: t.marker, notice: notice, stream: t.env.Stream(), log: t.log,
+		keepaliveInterval: t.s.ingress.Keepalive,
 	})
 	if err != nil {
 		return nil, err
 	}
 	t.responsesBody, t.responsesWriter, t.isResponses, t.responseSwitch = prelude.responsesBody, prelude.responsesWriter, prelude.isResponses, prelude.responseSwitch
 	t.responsesNotices, t.responsesPreludeBuf, t.preludeBuf, t.sink, t.makeMarkerSink = prelude.responsesNotices, prelude.responsesPreludeBuf, prelude.preludeBuf, prelude.sink, prelude.makeMarkerSink
+	if isResponses {
+		t.closeKeepalive = prelude.closeKeepalive
+	}
 
 	t.toolValidator = t.env.ToolValidator()
 	return fundingCtx, nil
