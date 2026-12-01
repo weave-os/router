@@ -142,8 +142,10 @@ func (t *chatTurnDispatch) prepareSinks(ctx, credentialCtx context.Context) (con
 	t.closeKeepalive = func() {}
 	clientSink := t.w
 	_, isResponses := t.w.(*translate.ResponsesWriter)
+	if t.env.Stream() {
+		clientSink, t.closeKeepalive = openAIClientLegSink(clientSink, t.s.ingress.Keepalive)
+	}
 	if t.env.Stream() && !isResponses {
-		clientSink, t.closeKeepalive = openAIStreamSink(clientSink, t.s.ingress.Keepalive)
 		if footer := t.s.feedbackFooter(ctx, requestcontext.ClientIdentityFrom(ctx).ClientApp, t.routeRes.TurnType, t.footerEchoed); footer != "" {
 			clientSink = translate.NewOpenAIRoutingFooterWriter(clientSink, footer)
 		}
@@ -169,17 +171,12 @@ func (t *chatTurnDispatch) prepareSinks(ctx, credentialCtx context.Context) (con
 		svc: t.s, responseWriter: t.w, contentSink: t.contentSink, responsesBody: t.responsesBody, openAIResponsesEndpoint: t.openAIResponsesEndpoint,
 		handoverInvoked: t.routeRes.Handover.Invoked, turnType: t.routeRes.TurnType, decision: t.decision, facts: t.facts, footerEchoed: t.footerEchoed,
 		bindingCount: len(t.bindings), marker: t.marker, notice: notice, stream: t.env.Stream(), log: t.log,
-		keepaliveInterval: t.s.ingress.Keepalive,
 	})
 	if err != nil {
 		return nil, err
 	}
 	t.responsesBody, t.responsesWriter, t.isResponses, t.responseSwitch = prelude.responsesBody, prelude.responsesWriter, prelude.isResponses, prelude.responseSwitch
 	t.responsesNotices, t.responsesPreludeBuf, t.preludeBuf, t.sink, t.makeMarkerSink = prelude.responsesNotices, prelude.responsesPreludeBuf, prelude.preludeBuf, prelude.sink, prelude.makeMarkerSink
-	if isResponses {
-		t.closeKeepalive = prelude.closeKeepalive
-	}
-
 	t.toolValidator = t.env.ToolValidator()
 	return fundingCtx, nil
 }
