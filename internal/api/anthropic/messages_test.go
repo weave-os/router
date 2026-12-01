@@ -701,3 +701,19 @@ func TestMessagesHandler_UpstreamGatewayDropsClaudeCodeUserMetadata(t *testing.T
 		})
 	}
 }
+
+func TestMessagesHandler_OpenCodeNativeSessionHeaderIsTheSession(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	proxySvc := &capturingMessagesProxy{}
+	engine := gin.New()
+	engine.POST("/v1/messages", anthropicapi.MessagesHandler(proxySvc, nil, errorVocabulary))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", bytes.NewReader([]byte(validAnthropicBody)))
+	req.Header.Set("User-Agent", "opencode/1.0.0")
+	req.Header.Set(requestcontext.OpenCodeSessionHeader, "ses_opencode_route")
+	rec := httptest.NewRecorder()
+
+	engine.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "ses_opencode_route", requestcontext.ClientIdentityFrom(proxySvc.ctx).SessionID)
+}

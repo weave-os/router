@@ -10,6 +10,7 @@ import (
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/sessionpin"
+	"weave-os/router/internal/subscriptions/entitlement"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -161,4 +162,17 @@ func TestRouteAnthropicRequest_CompactKeysOpenCodeSessionsOnTheirNativeHeader(t 
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	assert.NotEqual(t, firstKey, store.upserts[len(store.upserts)-1].SessionKey)
+}
+
+func TestRouteAnthropicRequest_CompactLimitsTheScorerOnADedicatedServingPlan(t *testing.T) {
+	fr := &fakeRouter{decision: router.Decision{Provider: "anthropic", Model: "claude-sonnet-5-5", Reason: "cluster:v0.2"}}
+	svc := newPinSvc(fr, newFakePinStore())
+	ctx, headers := routeDecisionCtx(flags.RouteDecisionFormatCompact)
+	ctx = requestcontext.WithServingIdentity(ctx, requestcontext.ServingIdentity{Plan: string(entitlement.PlanMax), StateNamespace: "synthetic-binding", ReleaseID: "synthetic-release", BindingID: "synthetic-binding"})
+
+	_, err := svc.RouteAnthropicRequest(ctx, []byte(pinTestBody), headers)
+
+	require.NoError(t, err)
+	require.NotNil(t, fr.capturedReq)
+	assert.Equal(t, map[string]struct{}{"claude-opus-5-5": {}, "claude-sonnet-5-5": {}, "claude-haiku-5-5": {}}, fr.capturedReq.Candidates.AllowedModels)
 }

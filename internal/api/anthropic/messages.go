@@ -131,7 +131,7 @@ func stashClientIdentity(ctx context.Context, h http.Header, body []byte) contex
 	id := requestcontext.ClientIdentityFromHeaders(h)
 	id.DeviceID = requestcontext.NormalizeClientIdentifier(meta.DeviceID)
 	id.AccountID = requestcontext.NormalizeClientIdentifier(meta.AccountID)
-	id.SessionID = requestcontext.AnthropicHeaderSessionID(h, meta)
+	id.SessionID = requestcontext.AnthropicClientSessionID(h, meta)
 	if metaEmail := requestcontext.NormalizeEmail(meta.Email); metaEmail != "" {
 		id.Email = metaEmail
 	}

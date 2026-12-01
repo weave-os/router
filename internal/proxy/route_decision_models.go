@@ -23,3 +23,11 @@ func withRouteDecisionModels(ctx context.Context) (context.Context, error) {
 	}
 	return context.WithValue(ctx, requestcontext.RequestAllowedModelsContextKey{}, RequestAllowedModels{Requested: router.RouteDecisionModels(), Effective: effective}), nil
 }
+
+func routeDecisionModelSet() map[string]struct{} {
+	set := make(map[string]struct{}, len(router.RouteDecisionModels()))
+	for _, model := range router.RouteDecisionModels() {
+		set[model] = struct{}{}
+	}
+	return set
+}

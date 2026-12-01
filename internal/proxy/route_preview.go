@@ -179,6 +179,7 @@ func (s *Service) RouteAnthropicRequest(ctx context.Context, body []byte, header
 	apiKeyID, _ := ctx.Value(requestcontext.APIKeyIDContextKey{}).(string)
 	turn := turnRequest{Strategy: strategy, APIKeyID: apiKeyID, InstallationID: requestcontext.InstallationIDFromContext(ctx)}
 	req.DecisionOnly = true
+	req.Candidates.AllowedModels = candidates.IntersectAllowed(req.Candidates.AllowedModels, routeDecisionModelSet())
 	routeCtx, span := spans.StartRoutingSpan(ctx, strategy, req)
 	res, err := s.runTurnLoop(routeCtx, env, env.RoutingFeatures(), turn, "", headers, req)
 	defer res.ReleaseCooldownProbes()
@@ -210,10 +211,7 @@ func routeClientIdentity(ctx context.Context, headers http.Header, body []byte) 
 		clientIdentity.UserAgent = headerIdentity.UserAgent
 	}
 	if clientIdentity.SessionID == "" {
-		clientIdentity.SessionID = requestcontext.AnthropicHeaderSessionID(headers, requestcontext.ParseClaudeCodeMetadata(gjson.GetBytes(body, "metadata.user_id").String()))
-	}
-	if clientIdentity.SessionID == "" {
-		clientIdentity.SessionID = headerIdentity.SessionID
+		clientIdentity.SessionID = requestcontext.AnthropicClientSessionID(headers, requestcontext.ParseClaudeCodeMetadata(gjson.GetBytes(body, "metadata.user_id").String()))
 	}
 	return clientIdentity
 }
