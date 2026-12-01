@@ -38,7 +38,7 @@ func (Responses) ConvertCodexResponses(ctx context.Context, body []byte, portabl
 	if len(rescued.Body) == 0 || rescued.Requirements.NativeOnly {
 		return conversion, nil
 	}
-	observability.FromContext(ctx).Info("Codex plan and seats cannot serve; converting native-only history lossily",
+	observability.FromContext(ctx).Info("Converting native-only Codex history lossily for a turn the Responses wire family cannot serve",
 		"native_only_reasons", NativeOnlyReasons(conversion.Report, body))
 	return rescued, nil
 }

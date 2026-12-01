@@ -134,3 +134,21 @@ func (fp ForceModelPins) LoadHistory(ctx context.Context, sessionKey [sessionpin
 	}
 	return pin
 }
+
+func (fp ForceModelPins) ForcedProvider(
+	ctx context.Context,
+	sessionKey [sessionpin.SessionKeyLen]byte,
+	isSubagent bool,
+) (string, bool) {
+	if fp.store == nil {
+		return "", false
+	}
+	pin, found, err := fp.store.Get(ctx, sessionKey, ForceModelSessionRole)
+	if err != nil || !found || !pin.PinnedUntil.After(fp.now()) || !IsUserForcedReason(pin.Reason) || pin.Provider == "" {
+		return "", false
+	}
+	if pin.ForcedThreadKey != "" && isSubagent {
+		return "", false
+	}
+	return pin.Provider, true
+}
