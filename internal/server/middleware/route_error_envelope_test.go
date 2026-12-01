@@ -91,6 +91,41 @@ func TestRouteErrorEnvelope_FullFormatLeavesErrorsAlone(t *testing.T) {
 	assert.Equal(t, map[string]any{"error": "start_new_thread_to_change_router"}, got)
 }
 
+func TestRouteErrorEnvelope_FullFormatAddsCodeToAnthropicErrors(t *testing.T) {
+	engine := routeEnvelopeEngine(flags.RouteDecisionFormatFull, func(c *gin.Context) {
+		c.AbortWithStatusJSON(http.StatusBadGateway, gin.H{"type": "error", "error": gin.H{"type": "api_error", "message": "Routing failed."}})
+	})
+
+	rec, got := serveRoute(t, engine)
+
+	require.Equal(t, http.StatusBadGateway, rec.Code)
+	assert.Equal(t, map[string]any{"type": "error", "error": map[string]any{"type": "api_error", "code": "api_error", "message": "Routing failed."}}, got)
+}
+
+func TestRouteErrorEnvelope_FullFormatKeepsAnExistingCode(t *testing.T) {
+	engine := routeEnvelopeEngine(flags.RouteDecisionFormatFull, func(c *gin.Context) {
+		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"type": "error", "error": gin.H{"type": "authentication_error", "code": "invalid_api_key", "message": "Invalid API key."}})
+	})
+
+	rec, got := serveRoute(t, engine)
+
+	require.Equal(t, http.StatusUnauthorized, rec.Code)
+	assert.Equal(t, map[string]any{"type": "error", "error": map[string]any{"type": "authentication_error", "code": "invalid_api_key", "message": "Invalid API key."}}, got)
+}
+
+func TestRouteErrorEnvelope_UnsetFormatIsFull(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	engine.POST("/v1/route", middleware.WithRouteErrorEnvelope(), func(c *gin.Context) {
+		c.AbortWithStatusJSON(http.StatusMisdirectedRequest, gin.H{"error": "misdirected_serving_channel", "base_url": "https://beta.example"})
+	})
+
+	rec, got := serveRoute(t, engine)
+
+	require.Equal(t, http.StatusMisdirectedRequest, rec.Code)
+	assert.Equal(t, map[string]any{"error": "misdirected_serving_channel", "base_url": "https://beta.example"}, got)
+}
+
 func TestRouteErrorEnvelope_PanicStillReturns500(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()

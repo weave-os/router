@@ -67,17 +67,28 @@ func TestRouteHandler_CompactMapsThinkingOffToTheModelsMode(t *testing.T) {
 	assert.Equal(t, map[string]any{"model": "claude-sonnet-5-5", "effort": "high", "thinking": map[string]any{"type": "between_tools"}}, got)
 }
 
-func TestRouteHandler_CompactReturnsNonAnthropicModelsWithoutThinking(t *testing.T) {
-	decision := router.Decision{Provider: providers.ProviderOpenAI, Model: "gpt-5", Effort: "high"}
-	body := `{"model":"weave-auto","max_tokens":16,"thinking":{"type":"disabled"},"messages":[{"role":"user","content":"hi"}]}`
+func TestRouteHandler_CompactRefusesModelsOutsideTheContract(t *testing.T) {
+	for _, decision := range []router.Decision{
+		{Provider: providers.ProviderOpenAI, Model: "gpt-5", Effort: "high"},
+		{Provider: providers.ProviderAnthropic, Model: "claude-opus-4-8", Effort: "high"},
+	} {
+		status, got := serveCompactRoute(t, &fakeRouter{decision: decision}, validAnthropicBody)
 
-	status, got := serveCompactRoute(t, &fakeRouter{decision: decision}, body)
-
-	require.Equal(t, http.StatusOK, status)
-	assert.Equal(t, map[string]any{"model": "gpt-5", "effort": "high"}, got)
+		require.Equal(t, http.StatusServiceUnavailable, status, decision.Model)
+		assert.Equal(t, map[string]any{"error": map[string]any{"code": "no_decision", "message": "No contract model is available for this request."}}, got, decision.Model)
+	}
 }
 
-func TestRouteHandler_CompactIsTheDefault(t *testing.T) {
+func TestRouteHandler_CompactReturnsEachContractModel(t *testing.T) {
+	for _, model := range []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"} {
+		status, got := serveCompactRoute(t, &fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: model}}, validAnthropicBody)
+
+		require.Equal(t, http.StatusOK, status, model)
+		assert.Equal(t, model, got["model"])
+	}
+}
+
+func TestRouteHandler_FullIsTheDefault(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
 	decision := router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-opus-5-5", Effort: "high", Reason: "hard_task"}
@@ -87,7 +98,7 @@ func TestRouteHandler_CompactIsTheDefault(t *testing.T) {
 	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/route", bytes.NewReader([]byte(validAnthropicBody))))
 
 	require.Equal(t, http.StatusOK, rec.Code)
-	assert.JSONEq(t, `{"model":"claude-opus-5-5","effort":"high"}`, rec.Body.String())
+	assert.JSONEq(t, `{"model":"claude-opus-5-5","effort":"high","provider":"anthropic","reason":"hard_task"}`, rec.Body.String())
 }
 
 func TestRouteHandler_CompactRoutingFailureIsNoDecision(t *testing.T) {

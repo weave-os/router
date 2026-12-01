@@ -33,10 +33,10 @@ func ParseRouteDecisionFormat(raw string) (RouteDecisionFormat, error) {
 }
 
 func RouteDecisionFormatFrom(ctx context.Context) RouteDecisionFormat {
-	if StringOr(ctx, KeyRouteDecisionFormat, "") == string(RouteDecisionFormatFull) {
-		return RouteDecisionFormatFull
+	if StringOr(ctx, KeyRouteDecisionFormat, "") == string(RouteDecisionFormatCompact) {
+		return RouteDecisionFormatCompact
 	}
-	return RouteDecisionFormatCompact
+	return RouteDecisionFormatFull
 }
 
 const (

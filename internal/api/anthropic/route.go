@@ -86,6 +86,11 @@ func RouteHandler(svc AnthropicRouter) gin.HandlerFunc {
 }
 
 func writeCompactRouteDecision(c *gin.Context, body []byte, decision router.Decision) {
+	if !router.IsRouteDecisionModel(decision.Model) {
+		observability.FromGin(c).Warn("Routed model is outside the route decision contract", "model", decision.Model)
+		middleware.AbortRouteError(c, http.StatusServiceUnavailable, middleware.RouteErrorNoDecision, "No contract model is available for this request.")
+		return
+	}
 	caps := router.Lookup(decision.Model)
 	thinkingOff := gjson.GetBytes(body, "thinking.type").String() == string(router.RouteThinkingDisabled)
 	thinking, effort := router.RouteThinkingOff(caps, thinkingOff, decision.Effort)

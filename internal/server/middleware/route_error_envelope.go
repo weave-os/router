@@ -7,6 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/render"
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 
 	"weave-os/router/internal/flags"
 )
@@ -43,8 +44,7 @@ type routeErrorEnvelopeWriter struct {
 }
 
 func (w *routeErrorEnvelopeWriter) WriteHeader(status int) {
-	if !w.buffering && !w.ResponseWriter.Written() && status >= http.StatusBadRequest &&
-		flags.RouteDecisionFormatFrom(w.c.Request.Context()) == flags.RouteDecisionFormatCompact {
+	if !w.buffering && !w.ResponseWriter.Written() && status >= http.StatusBadRequest {
 		w.buffering = true
 	}
 	if w.buffering {
@@ -90,11 +90,39 @@ func (w *routeErrorEnvelopeWriter) flush() {
 		return
 	}
 	w.buffering = false
-	errorBody := compactRouteErrorBody(w.status, w.body.Bytes())
 	w.ResponseWriter.Header().Del("Content-Length")
+	if flags.RouteDecisionFormatFrom(w.c.Request.Context()) != flags.RouteDecisionFormatCompact {
+		w.ResponseWriter.WriteHeader(w.status)
+		_, _ = w.ResponseWriter.Write(withRouteErrorCode(w.status, w.body.Bytes()))
+		return
+	}
+	errorBody := compactRouteErrorBody(w.status, w.body.Bytes())
 	w.ResponseWriter.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.ResponseWriter.WriteHeader(w.status)
 	_ = render.JSON{Data: errorBody}.Render(w.ResponseWriter)
+}
+
+func withRouteErrorCode(status int, raw []byte) []byte {
+	errField := gjson.GetBytes(raw, "error")
+	if !errField.IsObject() || errField.Get("code").Exists() {
+		return raw
+	}
+	withCode, err := sjson.SetBytes(raw, "error.code", routeErrorCode(status, errField.Get("type").String()))
+	if err != nil {
+		return raw
+	}
+	return withCode
+}
+
+func routeErrorCode(status int, code string) string {
+	switch {
+	case code != "":
+		return code
+	case status >= http.StatusInternalServerError:
+		return string(RouteErrorNoDecision)
+	default:
+		return string(RouteErrorInvalidRequest)
+	}
 }
 
 func compactRouteErrorBody(status int, raw []byte) gin.H {
@@ -116,11 +144,7 @@ func compactRouteErrorBody(status int, raw []byte) gin.H {
 	if betaURL == "" {
 		betaURL = parsed.Get("base_url").String()
 	}
-	if code == "" && status >= http.StatusInternalServerError {
-		code = string(RouteErrorNoDecision)
-	} else if code == "" {
-		code = string(RouteErrorInvalidRequest)
-	}
+	code = routeErrorCode(status, code)
 	if message == "" {
 		message = http.StatusText(status)
 	}
