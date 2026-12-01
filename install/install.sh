@@ -3598,42 +3598,56 @@ claude_passthrough_installed() {
 # shell or any settings env outranks every model setting, and a model in a
 # higher settings layer (project, local, managed) outranks $1's.
 claude_model_overrides() {
-  local target="$1" repo layer rc higher="false"
-  if [ -n "${ANTHROPIC_MODEL:-}" ]; then
-    printf 'ANTHROPIC_MODEL=%s in your shell\n' "$ANTHROPIC_MODEL"
-  fi
+  local target="$1" repo layer rc higher="false" layer_report line pin=""
+  case "${ANTHROPIC_MODEL:-}" in
+    "" | weave-auto | "weave-auto[1m]") ;;
+    *) printf 'ANTHROPIC_MODEL=%s in your shell\n' "$ANTHROPIC_MODEL" ;;
+  esac
   for rc in "$HOME/.zshenv" "$HOME/.zprofile" "$HOME/.zshrc" "$HOME/.bash_profile" "$HOME/.bashrc" "$HOME/.profile" "$HOME/.config/fish/config.fish"; do
-    if [ -f "$rc" ] && grep -Eq '^[[:space:]]*(export[[:space:]]+|set[[:space:]]+(-[[:alpha:]]+[[:space:]]+)*)?ANTHROPIC_MODEL([=[:space:]]|$)' "$rc"; then
-      printf 'ANTHROPIC_MODEL set in %s\n' "$rc"
+    [ -f "$rc" ] || continue
+    if grep -Eq '^[[:space:]]*(export[[:space:]]+ANTHROPIC_MODEL=|set[[:space:]]+(-[[:alpha:]]+[[:space:]]+)*(-[[:alpha:]]*x[[:alpha:]]*|--export)[[:space:]]+(-[[:alpha:]]+[[:space:]]+)*ANTHROPIC_MODEL[[:space:]])' "$rc"; then
+      printf 'ANTHROPIC_MODEL exported in %s\n' "$rc"
     fi
   done
   local -a layers=("$HOME/.claude/settings.json")
   repo="$settings_base"
-  if [ "$scope" = "user" ]; then
+  if [ "$scope" = "user" ] && [ -z "$install_dir" ]; then
     repo="$(git rev-parse --show-toplevel 2>/dev/null || true)"
   fi
   if [ -n "$repo" ] && [ "$repo" != "$HOME" ]; then
     layers+=("$repo/.claude/settings.json" "$repo/.claude/settings.local.json")
   fi
   layers+=("/etc/claude-code/managed-settings.json" "/Library/Application Support/ClaudeCode/managed-settings.json")
+  # Layers run lowest precedence first, so the last model above $1 is the one Claude Code uses.
   for layer in "${layers[@]}"; do
     if [ "$layer" = "$target" ]; then
       higher="true"
       continue
     fi
     [ -f "$layer" ] || continue
-    jq -r --arg higher "$higher" --arg layer "$layer" '
-      (if (.env.ANTHROPIC_MODEL // "") != "" then "ANTHROPIC_MODEL=\(.env.ANTHROPIC_MODEL) in \($layer)" else empty end),
-      (if $higher == "true" and (.model // "") != "" and .model != "weave-auto" and .model != "weave-auto[1m]"
-        then "model \(.model) in \($layer)" else empty end)' "$layer" 2>/dev/null || true
+    layer_report="$(jq -r --arg higher "$higher" --arg layer "$layer" '
+      def weave_auto: . == "weave-auto" or . == "weave-auto[1m]";
+      (if (.env.ANTHROPIC_MODEL // "") != "" and (.env.ANTHROPIC_MODEL | weave_auto | not)
+        then "env ANTHROPIC_MODEL=\(.env.ANTHROPIC_MODEL) in \($layer)" else empty end),
+      (if $higher == "true" and (.model // "") != ""
+        then (if (.model | weave_auto) then "pin:" else "pin:model \(.model) in \($layer)" end) else empty end)' "$layer" 2>/dev/null || true)"
+    while IFS= read -r line; do
+      case "$line" in
+        "") ;;
+        pin:*) pin="${line#pin:}" ;;
+        *) printf '%s\n' "$line" ;;
+      esac
+    done <<<"$layer_report"
   done
+  [ -z "$pin" ] || printf '%s\n' "$pin"
 }
 
 # warn_claude_model_overrides names every source that would keep Claude Code off
 # the Weave Auto default just written to $1, since the install cannot edit them.
 warn_claude_model_overrides() {
   local overrides line
-  overrides="$(claude_model_overrides "$1")"
+  # Settings files can be shared, so drop control characters before echoing their values.
+  overrides="$(claude_model_overrides "$1" | LC_ALL=C tr -d '\000-\011\013-\037\177')"
   [ -n "$overrides" ] || return 0
   warn "Claude Code won't start on Weave Auto: another setting picks its model, which Weave serves unrouted. Remove it to use Weave Auto:"
   while IFS= read -r line; do
@@ -9351,7 +9365,7 @@ write_claude_settings() {
     weave_auto_default="true"
   fi
   apply_claude_weave_auto "$context_settings_file" "$weave_auto_default"
-  if [ "$weave_auto_default" != "false" ] && [ -z "$install_dir" ]; then
+  if [ "$weave_auto_default" != "false" ]; then
     warn_claude_model_overrides "$context_settings_file"
   fi
   hide_claude_weave_auto_for_experiment "$context_settings_file" "$block_key"
