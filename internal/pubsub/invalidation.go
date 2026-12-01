@@ -25,9 +25,6 @@ const replicaSubscriptionTTL = 24 * time.Hour
 
 const subscriptionDeleteTimeout = 10 * time.Second
 
-// A replica's first outbound calls can stall while its egress comes up, so creating the subscription
-// retries transient failures until the caller's deadline. Each attempt gets its own budget so one
-// stalled call cannot consume it all.
 const (
 	subscriptionCreateAttemptTimeout = 20 * time.Second
 	subscriptionCreateRetryInterval  = time.Second
@@ -156,9 +153,6 @@ func CreateReplicaSubscription(
 	return subscriptionName, cleanup, nil
 }
 
-// createSubscriptionWithRetry keeps the subscription name fixed across attempts, so an attempt that
-// timed out after the server created the subscription surfaces as AlreadyExists on the retry and
-// counts as success.
 func createSubscriptionWithRetry(ctx context.Context, client *gcppubsub.Client, subscription *pubsubpb.Subscription) error {
 	schedule := backoff.NewExponentialBackOff()
 	schedule.InitialInterval = subscriptionCreateRetryInterval

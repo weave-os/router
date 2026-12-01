@@ -82,9 +82,6 @@ func init() {
 	logconfig.Configure()
 }
 
-// Both subscriptions are created before the HTTP server starts, so together they stay inside the
-// router startup probe (18 x 10s). The policy-release subscription is optional (TTL stays
-// authoritative without it), so it gets the smaller share.
 const (
 	replicaSubscriptionStartupBudget       = 2 * time.Minute
 	policyReleaseSubscriptionStartupBudget = 30 * time.Second
