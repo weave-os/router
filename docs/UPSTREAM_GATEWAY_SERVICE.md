@@ -90,7 +90,8 @@ mode.
   decisions see no cache reads. `full` decisions do not read or write pins.
 - **Errors.** In compact mode every error after authentication is
   `{"error":{"code","message"}}`, plus `beta_url` on
-  `421 misdirected_serving_channel`. Routing failures are `503 no_decision`,
+  `421 misdirected_serving_channel`. A rejected body (`400`, or `413` over
+  32 MB) is always `invalid_request`. Routing failures are `503 no_decision`,
   so the caller falls back to its default model. In `full` mode, and for
   refusals written before the organization's flag overrides load (an invalid
   key, a gateway surface or hop refusal), errors keep their existing body and

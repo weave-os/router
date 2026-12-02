@@ -169,3 +169,34 @@ func TestRouteErrorEnvelope_UnauthenticatedRefusalUsesTheContractCode(t *testing
 	require.Equal(t, http.StatusUnauthorized, rec.Code)
 	assert.Equal(t, map[string]any{"type": "error", "error": map[string]any{"type": "authentication_error", "code": "invalid_api_key", "message": "Invalid or missing Router API key."}}, got)
 }
+
+func TestRouteErrorEnvelope_CompactClientErrorsUseTheContractCode(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		body   gin.H
+	}{
+		{http.StatusBadRequest, gin.H{"error": "invalid_request_body"}},
+		{http.StatusRequestEntityTooLarge, gin.H{"error": "request_body_too_large"}},
+		{http.StatusBadRequest, gin.H{"error": "unknown_routing_model"}},
+	} {
+		engine := routeEnvelopeEngine(flags.RouteDecisionFormatCompact, func(c *gin.Context) {
+			c.AbortWithStatusJSON(tc.status, tc.body)
+		})
+
+		rec, got := serveRoute(t, engine)
+
+		require.Equal(t, tc.status, rec.Code)
+		assert.Equal(t, map[string]any{"error": map[string]any{"code": "invalid_request", "message": http.StatusText(tc.status)}}, got)
+	}
+}
+
+func TestRouteErrorEnvelope_FullFormatKeepsClientErrorCodes(t *testing.T) {
+	engine := routeEnvelopeEngine(flags.RouteDecisionFormatFull, func(c *gin.Context) {
+		c.AbortWithStatusJSON(http.StatusRequestEntityTooLarge, gin.H{"error": "request_body_too_large"})
+	})
+
+	rec, got := serveRoute(t, engine)
+
+	require.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
+	assert.Equal(t, map[string]any{"error": "request_body_too_large"}, got)
+}

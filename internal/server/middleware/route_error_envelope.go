@@ -155,11 +155,18 @@ func compactRouteErrorBody(status int, raw []byte) gin.H {
 	if betaURL == "" {
 		betaURL = parsed.Get("base_url").String()
 	}
-	code = routeErrorCode(status, code)
+	code = compactRouteErrorCode(status, code)
 	if message == "" {
 		message = http.StatusText(status)
 	}
 	return compactRouteError(code, message, betaURL)
+}
+
+func compactRouteErrorCode(status int, code string) string {
+	if status == http.StatusBadRequest || status == http.StatusRequestEntityTooLarge {
+		return string(RouteErrorInvalidRequest)
+	}
+	return routeErrorCode(status, code)
 }
 
 func compactRouteError(code, message, betaURL string) gin.H {
