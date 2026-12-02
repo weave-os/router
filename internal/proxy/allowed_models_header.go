@@ -83,7 +83,7 @@ func routeDecisionAliasResolver(aliases map[string]string) func(string) string {
 	for model, alias := range aliases {
 		alias = strings.TrimSpace(alias)
 		exact[alias] = model
-		key := strings.ToLower(alias)
+		key := foldRouteDecisionAlias(alias)
 		if _, dup := folded[key]; dup {
 			ambiguous[key] = struct{}{}
 		}
@@ -96,11 +96,16 @@ func routeDecisionAliasResolver(aliases map[string]string) func(string) string {
 		if model, ok := exact[name]; ok {
 			return model
 		}
-		if model, ok := folded[strings.ToLower(name)]; ok {
+		if model, ok := folded[foldRouteDecisionAlias(name)]; ok {
 			return model
 		}
 		return name
 	}
+}
+
+func foldRouteDecisionAlias(name string) string {
+	_, name = routingpolicy.StripEffortSuffix(name)
+	return routingpolicy.FoldModelSpelling(strings.ToLower(strings.TrimSpace(name)))
 }
 
 func requestAllowedModelsFromContext(ctx context.Context) (RequestAllowedModels, bool) {

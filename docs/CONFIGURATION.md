@@ -1184,9 +1184,10 @@ overload circuit is open joins the same soft set.
 `x-weave-allowed-models` narrows one request to a comma-separated list of
 catalog IDs or aliases. On an installation with a route-decision model map,
 each entry is first looked up among the map's returned names (exact match,
-then case-insensitive unless two names differ only by case) and replaced by
-its catalog model, so a gateway can send back the names `/v1/route` returns;
-a returned name that equals another catalog ID means the mapped model. The list is intersected with the installation's
+then ignoring case, `.`/`_`/space-vs-`-` spelling and any `:effort` suffix,
+unless two names fold to the same spelling) and replaced by its catalog model,
+so a gateway can send back the names `/v1/route` returns; a returned name that
+equals another catalog ID means the mapped model. The list is intersected with the installation's
 `allowed_models` and never widens it. Only installations with policy-header
 overrides enabled, or organizations with the `allowed_models_header` flag on,
 may send it; any other caller gets HTTP 403. The header is ignored, and the

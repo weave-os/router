@@ -90,6 +90,12 @@ func TestParseAllowedModelsHeader_CatalogNamesStillResolveWithRouteDecisionAlias
 	assert.Equal(t, []string{testTerra, testSol}, got.Requested)
 }
 
+func TestParseAllowedModelsHeader_RouteDecisionAliasAcceptsCatalogSpellingVariants(t *testing.T) {
+	got, err := ParseAllowedModelsHeader("gateway_sol:high, GATEWAY-SOL", nil, map[string]string{testSol: "Gateway.Sol"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{testSol}, got.Requested)
+}
+
 func TestParseAllowedModelsHeader_CaseOnlyAliasCollisionNeedsExactName(t *testing.T) {
 	aliases := map[string]string{testSol: "Gateway-Model", testTerra: "gateway-model"}
 	got, err := ParseAllowedModelsHeader("Gateway-Model,gateway-model", nil, aliases)
