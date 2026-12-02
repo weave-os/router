@@ -96,6 +96,9 @@ func routeDecisionAliasResolver(aliases map[string]string) func(string) string {
 		if model, ok := exact[name]; ok {
 			return model
 		}
+		if _, _, known := resolveForceModel(name); known {
+			return name
+		}
 		if model, ok := folded[foldRouteDecisionAlias(name)]; ok {
 			return model
 		}

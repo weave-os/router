@@ -96,6 +96,12 @@ func TestParseAllowedModelsHeader_RouteDecisionAliasAcceptsCatalogSpellingVarian
 	assert.Equal(t, []string{testSol}, got.Requested)
 }
 
+func TestParseAllowedModelsHeader_FoldedAliasDoesNotShadowCatalogName(t *testing.T) {
+	got, err := ParseAllowedModelsHeader(testTerra, nil, map[string]string{testSol: "GPT-6.1_Terra:high"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{testTerra}, got.Requested)
+}
+
 func TestParseAllowedModelsHeader_CaseOnlyAliasCollisionNeedsExactName(t *testing.T) {
 	aliases := map[string]string{testSol: "Gateway-Model", testTerra: "gateway-model"}
 	got, err := ParseAllowedModelsHeader("Gateway-Model,gateway-model", nil, aliases)

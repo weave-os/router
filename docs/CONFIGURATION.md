@@ -1185,7 +1185,8 @@ overload circuit is open joins the same soft set.
 catalog IDs or aliases. On an installation with a route-decision model map,
 each entry is first looked up among the map's returned names (exact match,
 then ignoring case, `.`/`_`/space-vs-`-` spelling and any `:effort` suffix,
-unless two names fold to the same spelling) and replaced by its catalog model,
+unless two names fold to the same spelling or the entry already names a known
+model) and replaced by its catalog model,
 so a gateway can send back the names `/v1/route` returns; a returned name that
 equals another catalog ID means the mapped model. The list is intersected with the installation's
 `allowed_models` and never widens it. Only installations with policy-header
