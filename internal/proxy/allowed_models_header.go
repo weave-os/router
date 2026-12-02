@@ -3,6 +3,7 @@ package proxy
 import (
 	"context"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 
@@ -159,6 +160,12 @@ func (s *Service) readmitForcedModel(
 	pin sessionpin.Pin,
 ) map[string]struct{} {
 	excluded := req.Candidates.ExcludedModels
+	if catalog.RequiresSignedToolHistory(pin.Model) && env.HasUnsignedToolCallHistory() {
+		out := make(map[string]struct{}, len(excluded)+1)
+		maps.Copy(out, excluded)
+		out[pin.Model] = struct{}{}
+		return out
+	}
 	bypassesAllowlist := len(s.gatewayProvidersForRequest(ctx)) > 0 && !modelPermittedByAllowlist(ctx, pin.Model)
 	if modelInRequestSubset(ctx, pin.Model) && !bypassesAllowlist {
 		return excluded
@@ -170,9 +177,6 @@ func (s *Service) readmitForcedModel(
 		return excluded
 	}
 	if candidates.AdvisorRejectsModel(env, pin.Model) {
-		return excluded
-	}
-	if catalog.RequiresSignedToolHistory(pin.Model) && env.HasUnsignedToolCallHistory() {
 		return excluded
 	}
 	outputReserve := contextWindowOutputReserve
