@@ -13,6 +13,7 @@ import (
 	"weave-os/router/internal/api/admin"
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/proxy"
 	"weave-os/router/internal/router"
 
 	"github.com/gin-gonic/gin"
@@ -39,7 +40,7 @@ func routeDecisionModelsEngine(repo *routeDecisionAliasesRepo, installation *aut
 	inject := func(c *gin.Context) { c.Set("router_installation", installation) }
 	engine := gin.New()
 	engine.GET("/admin/v1/route-decision-models", inject, admin.GetRouteDecisionModelsHandler(authSvc))
-	engine.PUT("/admin/v1/route-decision-models", inject, admin.UpdateRouteDecisionModelsHandler(authSvc, roster))
+	engine.PUT("/admin/v1/route-decision-models", inject, admin.UpdateRouteDecisionModelsHandler(authSvc, roster, proxy.ResolveModelName))
 	return engine
 }
 
@@ -111,6 +112,7 @@ func TestUpdateRouteDecisionModelsHandler_RejectsInvalidEntries(t *testing.T) {
 		"empty alias":                       {"gpt-6-luna": ""},
 		"routing model alias":               {"gpt-6-luna": "weave-auto"},
 		"duplicate alias":                   {"gpt-6-luna": "gw", "claude-opus-5-5": "gw"},
+		"alias names another catalog model": {"gpt-6-luna": "Claude.Opus.5.5"},
 	} {
 		repo := &routeDecisionAliasesRepo{}
 		engine := routeDecisionModelsEngine(repo, &auth.Installation{ID: "inst-1"}, routeDecisionRoster)

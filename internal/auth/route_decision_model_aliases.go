@@ -8,7 +8,9 @@ import (
 	"weave-os/router/internal/router"
 )
 
-func NormalizeRouteDecisionModelAliases(raw map[string]string, allowed map[string]struct{}) (map[string]string, error) {
+type ModelNameResolver func(name string) (catalogID string, known bool)
+
+func NormalizeRouteDecisionModelAliases(raw map[string]string, allowed map[string]struct{}, resolve ModelNameResolver) (map[string]string, error) {
 	if len(raw) > maxModelAliases {
 		return nil, fmt.Errorf("%w: %d entries exceeds the limit of %d", ErrInvalidModelAlias, len(raw), maxModelAliases)
 	}
@@ -26,6 +28,9 @@ func NormalizeRouteDecisionModelAliases(raw map[string]string, allowed map[strin
 		if router.IsRoutingModel(model) {
 			return nil, fmt.Errorf("%w: %q is a routing model, not a catalog model", ErrInvalidModelAlias, model)
 		}
+		if other, known := resolve(alias); known && other != model {
+			return nil, fmt.Errorf("%w: %q names the catalog model %q, not %q", ErrInvalidModelAlias, alias, other, model)
+		}
 		if _, dup := trimmed[model]; dup {
 			return nil, fmt.Errorf("%w: %q is listed more than once", ErrInvalidModelAlias, model)
 		}
@@ -38,8 +43,8 @@ func NormalizeRouteDecisionModelAliases(raw map[string]string, allowed map[strin
 	return NormalizeModelAliases(trimmed, allowed)
 }
 
-func (s *Service) SetInstallationRouteDecisionModelAliases(ctx context.Context, externalID, installationID string, aliases map[string]string, allowed map[string]struct{}) (map[string]string, error) {
-	normalized, err := NormalizeRouteDecisionModelAliases(aliases, allowed)
+func (s *Service) SetInstallationRouteDecisionModelAliases(ctx context.Context, externalID, installationID string, aliases map[string]string, allowed map[string]struct{}, resolve ModelNameResolver) (map[string]string, error) {
+	normalized, err := NormalizeRouteDecisionModelAliases(aliases, allowed, resolve)
 	if err != nil {
 		return nil, err
 	}

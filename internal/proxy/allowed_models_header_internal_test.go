@@ -78,7 +78,7 @@ func TestParseAllowedModelsHeader_RouteDecisionAliasStillIntersectsAllowlist(t *
 	assert.Equal(t, []string{testSol}, got.Effective)
 }
 
-func TestParseAllowedModelsHeader_RouteDecisionAliasTakesPrecedenceOverCatalogName(t *testing.T) {
+func TestParseAllowedModelsHeader_UnvalidatedCatalogCollisionStillParses(t *testing.T) {
 	got, err := ParseAllowedModelsHeader(testTerra, nil, map[string]string{testSol: testTerra})
 	require.NoError(t, err)
 	assert.Equal(t, []string{testSol}, got.Requested)
@@ -94,12 +94,6 @@ func TestParseAllowedModelsHeader_RouteDecisionAliasAcceptsCatalogSpellingVarian
 	got, err := ParseAllowedModelsHeader("gateway_sol:high, GATEWAY-SOL", nil, map[string]string{testSol: "Gateway.Sol"})
 	require.NoError(t, err)
 	assert.Equal(t, []string{testSol}, got.Requested)
-}
-
-func TestParseAllowedModelsHeader_FoldedAliasDoesNotShadowCatalogName(t *testing.T) {
-	got, err := ParseAllowedModelsHeader(testTerra, nil, map[string]string{testSol: "GPT-6.1_Terra:high"})
-	require.NoError(t, err)
-	assert.Equal(t, []string{testTerra}, got.Requested)
 }
 
 func TestParseAllowedModelsHeader_CaseOnlyAliasCollisionNeedsExactName(t *testing.T) {

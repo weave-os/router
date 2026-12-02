@@ -42,6 +42,11 @@ func resolveForceModel(model string) (canonicalID, provider string, known bool) 
 	return canon, prov, kn
 }
 
+func ResolveModelName(name string) (catalogID string, known bool) {
+	canon, _, known := resolveForceModel(name)
+	return canon, known
+}
+
 func resolveForceModelWithEffort(model string) (canonicalID, provider string, known bool, effort string) {
 	effortLevel, stripped := routingpolicy.StripEffortSuffix(model)
 	model = stripped

@@ -10,6 +10,7 @@ import (
 	cloudcodeapi "weave-os/router/internal/api/cloudcode"
 	geminiapi "weave-os/router/internal/api/gemini"
 	openaiapi "weave-os/router/internal/api/openai"
+	"weave-os/router/internal/auth"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/server/middleware"
@@ -32,6 +33,7 @@ type Services struct {
 	ClassifierThreadAdmission middleware.ClassifierThreadAdmission
 	AllowedModelsHeader       middleware.AllowedModelsHeaderGate
 	ParseAllowedModelsHeader  middleware.AllowedModelsHeaderParser
+	ResolveModelName          auth.ModelNameResolver
 	RoutingCatalog            admin.RoutingCatalog
 	UpstreamModels            dispatch.UpstreamModelLister
 	InferencePlans            dispatch.InferencePlanInspector

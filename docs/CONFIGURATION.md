@@ -578,7 +578,9 @@ keys become the compact model list and each pick is returned under its mapped
 name, so a gateway that names a model differently from the catalog gets its
 own name back. An identity entry keeps the catalog name; `{}` clears the map
 and restores the flag list. Keys must be in the deployed roster, and names
-must be non-empty, unique, comma-free and not a `weave-*` routing model. A model new to
+must be non-empty, unique, comma-free, not a `weave-*` routing model, and not
+a spelling of a different catalog model (`gpt-5-6-sol` cannot name another model
+than `gpt-5.6-sol`); the PUT returns 400 otherwise. A model new to
 the router still needs a catalog and roster entry before routing can pick it. Set `compact` on an upstream gateway's
 organization and restrict its installation's `AllowedModels` to the same
 models.
@@ -1185,10 +1187,8 @@ overload circuit is open joins the same soft set.
 catalog IDs or aliases. On an installation with a route-decision model map,
 each entry is first looked up among the map's returned names (exact match,
 then ignoring case, `.`/`_`/space-vs-`-` spelling and any `:effort` suffix,
-unless two names fold to the same spelling or the entry already names a known
-model) and replaced by its catalog model,
-so a gateway can send back the names `/v1/route` returns; a returned name that
-equals another catalog ID means the mapped model. The list is intersected with the installation's
+unless two names fold to the same spelling) and replaced by its catalog model,
+so a gateway can send back the names `/v1/route` returns. The list is intersected with the installation's
 `allowed_models` and never widens it. Only installations with policy-header
 overrides enabled, or organizations with the `allowed_models_header` flag on,
 may send it; any other caller gets HTTP 403. The header is ignored, and the

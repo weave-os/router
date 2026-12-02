@@ -31,7 +31,7 @@ func GetRouteDecisionModelsHandler(authSvc *auth.Service) gin.HandlerFunc {
 	}
 }
 
-func UpdateRouteDecisionModelsHandler(authSvc *auth.Service, models HMMRosterSource) gin.HandlerFunc {
+func UpdateRouteDecisionModelsHandler(authSvc *auth.Service, models HMMRosterSource, resolveModel auth.ModelNameResolver) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		installation, ok := resolveInstallation(c, authSvc)
 		if !ok {
@@ -47,7 +47,7 @@ func UpdateRouteDecisionModelsHandler(authSvc *auth.Service, models HMMRosterSou
 			abortRosterUnavailable(c, err)
 			return
 		}
-		stored, err := authSvc.SetInstallationRouteDecisionModelAliases(c.Request.Context(), installation.ExternalID, installation.ID, req.ModelAliases, allowed)
+		stored, err := authSvc.SetInstallationRouteDecisionModelAliases(c.Request.Context(), installation.ExternalID, installation.ID, req.ModelAliases, allowed, resolveModel)
 		if err != nil {
 			if errors.Is(err, auth.ErrUnknownModel) || errors.Is(err, auth.ErrInvalidModelAlias) {
 				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": err.Error()})
