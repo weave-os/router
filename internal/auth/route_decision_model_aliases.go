@@ -20,6 +20,9 @@ func NormalizeRouteDecisionModelAliases(raw map[string]string, allowed map[strin
 		if model == "" || alias == "" {
 			return nil, fmt.Errorf("%w: every entry needs a catalog model and a returned name", ErrInvalidModelAlias)
 		}
+		if strings.Contains(alias, ",") {
+			return nil, fmt.Errorf("%w: %q contains a comma, which x-weave-allowed-models cannot carry", ErrInvalidModelAlias, alias)
+		}
 		if router.IsRoutingModel(model) {
 			return nil, fmt.Errorf("%w: %q is a routing model, not a catalog model", ErrInvalidModelAlias, model)
 		}

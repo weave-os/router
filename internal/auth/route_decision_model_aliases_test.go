@@ -45,6 +45,7 @@ func TestNormalizeRouteDecisionModelAliases(t *testing.T) {
 		"alias too long":    {map[string]string{"gpt-6-luna": strings.Repeat("a", 256)}, deployed, auth.ErrInvalidModelAlias},
 		"too many entries":  {oversized, nil, auth.ErrInvalidModelAlias},
 		"routing model key": {map[string]string{"weave-auto": "gw"}, nil, auth.ErrInvalidModelAlias},
+		"comma in alias":    {map[string]string{"gpt-6-luna": "gw,luna"}, deployed, auth.ErrInvalidModelAlias},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := auth.NormalizeRouteDecisionModelAliases(tc.in, tc.allowed)

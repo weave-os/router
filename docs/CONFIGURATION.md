@@ -578,7 +578,7 @@ keys become the compact model list and each pick is returned under its mapped
 name, so a gateway that names a model differently from the catalog gets its
 own name back. An identity entry keeps the catalog name; `{}` clears the map
 and restores the flag list. Keys must be in the deployed roster, and names
-must be non-empty, unique and not a `weave-*` routing model. A model new to
+must be non-empty, unique, comma-free and not a `weave-*` routing model. A model new to
 the router still needs a catalog and roster entry before routing can pick it. Set `compact` on an upstream gateway's
 organization and restrict its installation's `AllowedModels` to the same
 models.
