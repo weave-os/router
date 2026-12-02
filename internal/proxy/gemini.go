@@ -105,7 +105,7 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 		outputReserve = feats.MaxTokens
 	}
 	prefiltered := candidates.Prefilter(candidates.PrefilterRequest{
-		Envelope: env, ImageCount: feats.ImageCount, OutputReserve: outputReserve, Eligibility: eligibility,
+		Envelope: env, RequestedModel: feats.Model, ImageCount: feats.ImageCount, OutputReserve: outputReserve, Eligibility: eligibility,
 		Excluded: excluded, Available: s.routing.AvailableModels(),
 		AdvisorExclusions: candidates.AdvisorExclusions(env, s.routableUniverse()),
 	})
