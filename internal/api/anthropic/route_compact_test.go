@@ -165,6 +165,8 @@ func TestRouteHandler_CompactRejectsRequestsWithoutARoutingDecisionInput(t *test
 		{"empty model", `{"model":"","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`, http.StatusBadRequest, "invalid_request"},
 		{"missing messages", `{"model":"weave-auto","max_tokens":16}`, http.StatusBadRequest, "invalid_request"},
 		{"empty messages", `{"model":"weave-auto","max_tokens":16,"messages":[]}`, http.StatusBadRequest, "invalid_request"},
+		{"messages object", `{"model":"weave-auto","max_tokens":16,"messages":{"0":null}}`, http.StatusBadRequest, "invalid_request"},
+		{"trailing garbage", `{"model":"claude-sonnet-5-5","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}garbage`, http.StatusBadRequest, "invalid_request"},
 		{"concrete contract model", `{"model":"claude-sonnet-5-5","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`, http.StatusForbidden, "routing_model_not_permitted"},
 		{"other provider model", `{"model":"gpt-6-luna","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`, http.StatusForbidden, "routing_model_not_permitted"},
 	}

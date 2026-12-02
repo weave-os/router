@@ -91,10 +91,13 @@ func RouteHandler(svc AnthropicRouter) gin.HandlerFunc {
 
 func compactRouteInputValid(c *gin.Context, body []byte) bool {
 	model := gjson.GetBytes(body, "model").String()
+	messages := gjson.GetBytes(body, "messages")
 	switch {
+	case !gjson.ValidBytes(body):
+		middleware.AbortRouteError(c, http.StatusBadRequest, middleware.RouteErrorInvalidRequest, "Request body must be a JSON object.")
 	case model == "":
 		middleware.AbortRouteError(c, http.StatusBadRequest, middleware.RouteErrorInvalidRequest, "Request body must include model.")
-	case !gjson.GetBytes(body, "messages.0").Exists():
+	case !messages.IsArray() || !messages.Get("0").Exists():
 		middleware.AbortRouteError(c, http.StatusBadRequest, middleware.RouteErrorInvalidRequest, "Request body must include at least one message.")
 	case !router.IsRoutingModel(model):
 		observability.FromGin(c).Debug("Concrete model refused on compact route", "model", model)
