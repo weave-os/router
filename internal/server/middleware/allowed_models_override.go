@@ -16,7 +16,7 @@ type AllowedModelsHeaderGate interface {
 	ResolveAllowedModelsHeader(ctx context.Context) bool
 }
 
-type AllowedModelsHeaderParser func(raw string, installationAllowed []string) (any, error)
+type AllowedModelsHeaderParser func(raw string, installationAllowed []string, routeDecisionAliases map[string]string) (any, error)
 
 func WithAllowedModelsOverride(gate AllowedModelsHeaderGate, parse AllowedModelsHeaderParser) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -40,7 +40,7 @@ func WithAllowedModelsOverride(gate AllowedModelsHeaderGate, parse AllowedModels
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "allowed_models_header_not_authorized"})
 			return
 		}
-		subset, err := parse(raw, installation.AllowedModels)
+		subset, err := parse(raw, installation.AllowedModels, installation.RouteDecisionModelAliases)
 		if err != nil {
 			observability.FromGin(c).Warn("Allowed-models override rejected", "installation_id", installation.ID, "err", err)
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "allowed_models_header_invalid", "message": err.Error()})

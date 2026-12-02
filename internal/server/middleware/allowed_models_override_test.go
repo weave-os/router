@@ -39,8 +39,8 @@ func runAllowedModelsMiddlewareWithDefault(t *testing.T, installation *auth.Inst
 		}
 		c.Next()
 	})
-	engine.Use(middleware.WithAllowedModelsOverride(stubAllowedModelsGate(deploymentDefault), func(raw string, installationAllowed []string) (any, error) {
-		return proxy.ParseAllowedModelsHeader(raw, installationAllowed)
+	engine.Use(middleware.WithAllowedModelsOverride(stubAllowedModelsGate(deploymentDefault), func(raw string, installationAllowed []string, routeDecisionAliases map[string]string) (any, error) {
+		return proxy.ParseAllowedModelsHeader(raw, installationAllowed, routeDecisionAliases)
 	}))
 	var observed proxy.RequestAllowedModels
 	var ok bool
@@ -104,6 +104,18 @@ func TestAllowedModelsOverride_UnknownModelIsBadRequest(t *testing.T) {
 	status, _, ok := runAllowedModelsMiddleware(t, &auth.Installation{PolicyHeaderOverridesEnabled: true}, "gpt-5-6-sol,nope")
 	assert.Equal(t, http.StatusBadRequest, status)
 	assert.False(t, ok)
+}
+
+func TestAllowedModelsOverride_TranslatesRouteDecisionAliases(t *testing.T) {
+	installation := &auth.Installation{
+		PolicyHeaderOverridesEnabled: true,
+		AllowedModels:                []string{"gpt-5.6-sol", "gpt-5.6-terra"},
+		RouteDecisionModelAliases:    map[string]string{"gpt-5.6-sol": "gateway-sol", "gpt-5.6-terra": "gateway-terra"},
+	}
+	status, got, ok := runAllowedModelsMiddleware(t, installation, "gateway-sol,gateway-terra")
+	require.Equal(t, http.StatusOK, status)
+	require.True(t, ok)
+	assert.Equal(t, []string{"gpt-5.6-sol", "gpt-5.6-terra"}, got.Effective)
 }
 
 func TestAllowedModelsOverride_DeploymentDefaultAuthorizes(t *testing.T) {

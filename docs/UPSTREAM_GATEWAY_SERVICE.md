@@ -118,7 +118,8 @@ mode.
   returned under the mapped name, for a gateway whose names differ from the
   catalog's (for example catalog `gpt-6-luna` returned as
   `openai-gpt-6-luna`). Map a model to itself to keep its catalog name, and
-  send `{}` to fall back to the flag list. Routing, pins, pricing, telemetry
+  send `{}` to fall back to the flag list. `x-weave-allowed-models` accepts
+  the mapped names too and translates them back to catalog models. Routing, pins, pricing, telemetry
   and the `effort`/`thinking` mapping below keep using the catalog model.
   Keys must already be in the router's catalog and deployed roster; the map
   renames and selects models but cannot add a model the router does not
