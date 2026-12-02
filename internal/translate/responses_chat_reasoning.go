@@ -11,6 +11,8 @@ import (
 
 const routerReasoningItemIDPrefix = "rs_router"
 
+const routerReasoningEncryptedMarker = "weave-router-reasoning:v1"
+
 type responsesSummaryItem struct {
 	itemID      string
 	outputIndex int
@@ -73,17 +75,20 @@ func (t *ResponsesWriter) writeReasoningSummary(item *responsesSummaryItem) erro
 
 func reasoningOutputItem(itemID, text string) map[string]any {
 	return map[string]any{
-		"id":      itemID,
-		"type":    "reasoning",
-		"summary": []any{map[string]any{"type": "summary_text", "text": text}},
+		"id":                itemID,
+		"type":              "reasoning",
+		"summary":           []any{map[string]any{"type": "summary_text", "text": text}},
+		"encrypted_content": routerReasoningEncryptedMarker,
 	}
 }
 
 func isRouterReasoningItem(item gjson.Result) bool {
-	if item.Get("type").Str != "reasoning" || !strings.HasPrefix(item.Get("id").Str, routerReasoningItemIDPrefix+"_") {
+	if item.Get("type").Str != "reasoning" {
 		return false
 	}
-	if encrypted := item.Get("encrypted_content"); encrypted.Type == gjson.String && encrypted.Str != "" {
+	encrypted := item.Get("encrypted_content").Str
+	mintedID := strings.HasPrefix(item.Get("id").Str, routerReasoningItemIDPrefix+"_")
+	if encrypted != routerReasoningEncryptedMarker && (!mintedID || encrypted != "") {
 		return false
 	}
 	content := item.Get("content")
