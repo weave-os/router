@@ -24,6 +24,18 @@ var SpendReportingModels = []Model{
 	{ID: "o4-mini", Source: SourceClosedSource, ContextWindow: 200_000, Providers: []ProviderBinding{
 		{Provider: providers.ProviderOpenAI, Price: Pricing{InputUSDPer1M: 1.10, OutputUSDPer1M: 4.40, CacheReadMultiplier: 0.25}},
 	}},
+	{ID: "o3-pro", Source: SourceClosedSource, ContextWindow: 200_000, Providers: []ProviderBinding{
+		{Provider: providers.ProviderOpenAI, Price: Pricing{InputUSDPer1M: 20.00, OutputUSDPer1M: 80.00, CacheReadMultiplier: 1.00}},
+	}},
+	{ID: "o1-pro", Source: SourceClosedSource, ContextWindow: 200_000, Providers: []ProviderBinding{
+		{Provider: providers.ProviderOpenAI, Price: Pricing{InputUSDPer1M: 150.00, OutputUSDPer1M: 600.00, CacheReadMultiplier: 1.00}},
+	}},
+	{ID: "gpt-4o-mini-transcribe", Source: SourceClosedSource, ContextWindow: 16_000, Providers: []ProviderBinding{
+		{Provider: providers.ProviderOpenAI, Price: Pricing{InputUSDPer1M: 1.25, OutputUSDPer1M: 5.00, CacheReadMultiplier: 1.00}},
+	}},
+	{ID: "gpt-4o-mini-tts", Source: SourceClosedSource, ContextWindow: 2_000, Providers: []ProviderBinding{
+		{Provider: providers.ProviderOpenAI, Price: Pricing{InputUSDPer1M: 0.60, OutputUSDPer1M: 12.00, CacheReadMultiplier: 1.00}},
+	}},
 	{ID: "gpt-4-turbo", Source: SourceClosedSource, ContextWindow: 128_000, Providers: []ProviderBinding{
 		{Provider: providers.ProviderOpenAI, Price: Pricing{InputUSDPer1M: 10.00, OutputUSDPer1M: 30.00, CacheReadMultiplier: 1.00}},
 	}},
