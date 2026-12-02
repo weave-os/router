@@ -2,6 +2,8 @@ package flags
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -12,6 +14,53 @@ import (
 type Key string
 
 type Kind string
+
+type RouteDecisionFormat string
+
+const (
+	RouteDecisionFormatFull    RouteDecisionFormat = "full"
+	RouteDecisionFormatCompact RouteDecisionFormat = "compact"
+)
+
+func ParseRouteDecisionFormat(raw string) (RouteDecisionFormat, error) {
+	format := RouteDecisionFormat(raw)
+	switch format {
+	case RouteDecisionFormatFull, RouteDecisionFormatCompact:
+		return format, nil
+	default:
+		return "", fmt.Errorf("route decision format must be full or compact, got %q", raw)
+	}
+}
+
+func ParseRouteDecisionModels(raw string) ([]string, error) {
+	var models []string
+	seen := map[string]struct{}{}
+	for _, model := range strings.Split(raw, ",") {
+		model = strings.TrimSpace(model)
+		if _, duplicate := seen[model]; model == "" || duplicate {
+			continue
+		}
+		seen[model] = struct{}{}
+		models = append(models, model)
+	}
+	if len(models) == 0 {
+		return nil, fmt.Errorf("route decision models must list at least one model, got %q", raw)
+	}
+	return models, nil
+}
+
+func RouteDecisionModelsFrom(ctx context.Context) []string {
+	stored, _ := StoredOverridesFromContext(ctx)
+	models, _ := ParseRouteDecisionModels(stored.Strings[KeyRouteDecisionModels])
+	return models
+}
+
+func RouteDecisionFormatFrom(ctx context.Context) RouteDecisionFormat {
+	if StringOr(ctx, KeyRouteDecisionFormat, "") == string(RouteDecisionFormatCompact) {
+		return RouteDecisionFormatCompact
+	}
+	return RouteDecisionFormatFull
+}
 
 const (
 	KindBool   Kind = "bool"
@@ -65,7 +114,6 @@ const (
 	KeyEscalationXGBoostShadowMarkerEnabled Key = "escalation_xgb_shadow_marker_enabled"
 	KeyEscalationXGBoostEpoch               Key = "escalation_xgb_epoch"
 	KeyTurnSignalCapture                    Key = "turn_signal_capture_enabled"
-	KeyTextRepetitionBreak                  Key = "text_repetition_break_enabled"
 	KeyPlannerEnabled                       Key = "planner_enabled"
 	KeyScoreToolResultTurns                 Key = "score_tool_result_turns"
 	KeyHMMToolResultHold                    Key = "hmm_tool_result_hold"
@@ -80,6 +128,7 @@ const (
 	KeySwitchDecideShadow                   Key = "switch_decide_shadow"
 	KeyAuthorityCacheShadow                 Key = "authority_cache_shadow"
 	KeyAgreementShadowEpoch                 Key = "agreement_shadow_epoch"
+	KeyRecipeShadow                         Key = "recipe_shadow"
 	KeySiblingFailover                      Key = "sibling_failover"
 	KeyOwnSeatFirst                         Key = "own_seat_first"
 	KeyOwnOverageBeforePool                 Key = "own_overage_before_pool"
@@ -114,6 +163,8 @@ const (
 	KeyNativeAnthropicResponseSignals       Key = "native_anthropic_response_signals"
 	KeyNativeOpenAIResponseSignals          Key = "native_openai_response_signals"
 	KeyPlanUserClusterLists                 Key = "plan_user_cluster_lists"
+	KeyRouteDecisionFormat                  Key = "route_decision_format"
+	KeyRouteDecisionModels                  Key = "route_decision_models"
 )
 
 type Definition struct {
@@ -225,7 +276,30 @@ func ValidateOverrides(o Overrides) error {
 			}
 		}
 	}
+	return validateFeatureOverrides(o)
+}
+
+func validateFeatureOverrides(o Overrides) error {
+	if err := validateRouteDecisionFormatOverride(o); err != nil {
+		return err
+	}
+	if value, ok := o.Strings[KeyRouteDecisionModels]; ok {
+		if _, err := ParseRouteDecisionModels(value); err != nil {
+			return fmt.Errorf("%w: %q: %w", ErrInvalidValue, KeyRouteDecisionModels, err)
+		}
+	}
 	return validateEscalationOverrides(o)
+}
+
+func validateRouteDecisionFormatOverride(o Overrides) error {
+	value, ok := o.Strings[KeyRouteDecisionFormat]
+	if !ok {
+		return nil
+	}
+	if _, err := ParseRouteDecisionFormat(value); err != nil {
+		return fmt.Errorf("%w: %q: %w", ErrInvalidValue, KeyRouteDecisionFormat, err)
+	}
+	return nil
 }
 
 func (o Overrides) Overlay(top Overrides) Overrides {
@@ -367,7 +441,32 @@ func (o Overrides) MarshalJSON() (data []byte, err error) {
 	return json.Marshal(flat)
 }
 
+func (o Overrides) Digest() (digest string, err error) {
+	if o.IsEmpty() {
+		return "", nil
+	}
+	payload, err := o.MarshalJSON()
+	if err != nil {
+		return "", fmt.Errorf("digest flag overrides: %w", err)
+	}
+	sum := sha256.Sum256(payload)
+	return hex.EncodeToString(sum[:]), nil
+}
+
 type overridesContextKey struct{}
+
+type storedOverridesContextKey struct{}
+
+func WithRequestOverlay(ctx context.Context, stored, effective Overrides) context.Context {
+	return WithOverrides(context.WithValue(ctx, storedOverridesContextKey{}, stored), effective)
+}
+
+func StoredOverridesFromContext(ctx context.Context) (o Overrides, ok bool) {
+	if stored, overlaid := ctx.Value(storedOverridesContextKey{}).(Overrides); overlaid {
+		return stored, !stored.IsEmpty()
+	}
+	return OverridesFromContext(ctx)
+}
 
 func WithOverrides(ctx context.Context, o Overrides) context.Context {
 	if o.IsEmpty() {

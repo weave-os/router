@@ -7,6 +7,7 @@ import (
 	"weave-os/router/internal/billing"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/subscriptions/entitlement"
+	"weave-os/router/internal/telemetry/turnrecord"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -24,7 +25,7 @@ func TestApplySubscriberTelemetryIncludedUsage(t *testing.T) {
 		ReleaseID:       "release-id",
 		BindingID:       "binding-id",
 	})
-	telemetry := InsertTelemetryParams{
+	telemetry := turnrecord.InsertTelemetryParams{
 		ActualInputCostUSD:  0.0000015,
 		ActualOutputCostUSD: 0.0000025,
 		InputTokens:         1,
@@ -50,7 +51,6 @@ func TestApplySubscriberTelemetryIncludedUsage(t *testing.T) {
 }
 
 func TestApplySubscriberTelemetryCapacitySources(t *testing.T) {
-	prepaid := billing.PrepaidAuthorization{CapacitySource: entitlement.CapacitySourcePrepaid}
 	tests := []struct {
 		name             string
 		ctx              context.Context
@@ -60,19 +60,14 @@ func TestApplySubscriberTelemetryCapacitySources(t *testing.T) {
 		{
 			name:             "linked claude",
 			ctx:              entitlement.WithProductScope(context.Background(), entitlement.PlanBoost),
-			credentialSource: credSourceSubscription,
+			credentialSource: requestcontext.SourceSubscription,
 			want:             entitlement.CapacitySourceLinkedClaude,
 		},
 		{
 			name:             "linked codex",
 			ctx:              entitlement.WithProductScope(context.Background(), entitlement.PlanBoost),
-			credentialSource: credSourceCodexSubscription,
+			credentialSource: requestcontext.SourceCodexSubscription,
 			want:             entitlement.CapacitySourceLinkedCodex,
-		},
-		{
-			name: "prepaid",
-			ctx:  billing.WithPrepaidAuthorization(context.Background(), prepaid),
-			want: entitlement.CapacitySourcePrepaid,
 		},
 		{
 			name: "organization-paid subscriber",
@@ -87,7 +82,7 @@ func TestApplySubscriberTelemetryCapacitySources(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			telemetry := InsertTelemetryParams{
+			telemetry := turnrecord.InsertTelemetryParams{
 				ActualInputCostUSD:  0.25,
 				ActualOutputCostUSD: 0.75,
 				CredentialSource:    tt.credentialSource,
@@ -126,19 +121,12 @@ func TestApplySubscriberTelemetryCapacitySources(t *testing.T) {
 func TestApplySubscriberSettlementTelemetry(t *testing.T) {
 	includedContext := entitlement.WithCoverage(context.Background(), entitlement.Coverage{})
 	entitlement.MarkSettlementFailed(includedContext)
-	included := InsertTelemetryParams{CapacitySource: string(entitlement.CapacitySourceIncludedRouter)}
+	included := turnrecord.InsertTelemetryParams{CapacitySource: string(entitlement.CapacitySourceIncludedRouter)}
 	applySubscriberSettlementTelemetry(captureSubscriberSettlementState(includedContext), &included)
 	require.NotNil(t, included.SettlementFailed)
 	assert.True(t, *included.SettlementFailed)
 
-	prepaidContext := billing.WithPrepaidAuthorization(context.Background(), billing.PrepaidAuthorization{})
-	billing.MarkPrepaidSettlementFailed(prepaidContext)
-	prepaid := InsertTelemetryParams{CapacitySource: string(entitlement.CapacitySourcePrepaid)}
-	applySubscriberSettlementTelemetry(captureSubscriberSettlementState(prepaidContext), &prepaid)
-	require.NotNil(t, prepaid.SettlementFailed)
-	assert.True(t, *prepaid.SettlementFailed)
-
-	linked := InsertTelemetryParams{CapacitySource: string(entitlement.CapacitySourceLinkedClaude)}
+	linked := turnrecord.InsertTelemetryParams{CapacitySource: string(entitlement.CapacitySourceLinkedClaude)}
 	applySubscriberSettlementTelemetry(subscriberSettlementState{}, &linked)
 	assert.Nil(t, linked.SettlementFailed)
 }
@@ -148,7 +136,7 @@ func TestApplySubscriberSettlementTelemetryUsesCapturedState(t *testing.T) {
 	state := captureSubscriberSettlementState(ctx)
 	entitlement.MarkSettlementFailed(ctx)
 
-	telemetry := InsertTelemetryParams{
+	telemetry := turnrecord.InsertTelemetryParams{
 		CapacitySource: string(entitlement.CapacitySourceIncludedRouter),
 	}
 	applySubscriberSettlementTelemetry(state, &telemetry)
@@ -162,9 +150,9 @@ func TestApplySubscriberTelemetryLeavesBYOKAndUnknownUsageUnattributed(t *testin
 		EntitlementVersion: 17,
 		Plan:               entitlement.PlanMax,
 	})
-	for _, telemetry := range []InsertTelemetryParams{
+	for _, telemetry := range []turnrecord.InsertTelemetryParams{
 		{
-			CredentialSource:   credSourceBYOK,
+			CredentialSource:   requestcontext.SourceBYOK,
 			InputTokens:        1,
 			ActualInputCostUSD: 0.25,
 		},
@@ -178,10 +166,10 @@ func TestApplySubscriberTelemetryLeavesBYOKAndUnknownUsageUnattributed(t *testin
 }
 
 func TestApplySubscriberTelemetryLeavesUsageEmptyWithoutCapacitySource(t *testing.T) {
-	telemetry := InsertTelemetryParams{
+	telemetry := turnrecord.InsertTelemetryParams{
 		ActualInputCostUSD:  0.25,
 		ActualOutputCostUSD: 0.75,
-		CredentialSource:    credSourceSubscription,
+		CredentialSource:    requestcontext.SourceSubscription,
 	}
 
 	applySubscriberTelemetry(context.Background(), &telemetry)
@@ -199,7 +187,7 @@ func TestApplySubscriberTelemetryStampsServingIdentityWithoutSubscription(t *tes
 		ReleaseID: "release-id",
 		BindingID: "binding-id",
 	})
-	var telemetry InsertTelemetryParams
+	var telemetry turnrecord.InsertTelemetryParams
 
 	applySubscriberTelemetry(ctx, &telemetry)
 

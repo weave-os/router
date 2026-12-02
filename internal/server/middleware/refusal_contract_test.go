@@ -11,6 +11,8 @@ import (
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/billing"
+	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/refusal"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/server/middleware"
 	"weave-os/router/internal/subscriptions/entitlement"
@@ -40,7 +42,7 @@ func runTestBudgetCheck(t *testing.T, book stubTestBudgetBook) *httptest.Respons
 	engine := gin.New()
 	engine.POST("/v1/messages", func(c *gin.Context) {
 		c.Request = c.Request.WithContext(requestcontext.WithInternalTestIdentity(c.Request.Context(), requestcontext.InternalTestIdentity{SubjectID: "subject-1"}))
-		middleware.WithBalanceCheck(svc, 0)(c)
+		middleware.WithBalanceCheck(svc, 0, credentials.RequestHasCustomerFunding)(c)
 		if !c.IsAborted() {
 			c.Status(http.StatusOK)
 		}
@@ -151,7 +153,7 @@ func authAndBalanceRefusals() []refusalScenario {
 				return rr
 			},
 			status:      http.StatusPaymentRequired,
-			body:        `{"type":"error","error":{"type":"billing_error","code":"insufficient_credits","message":"MESSAGE","top_up_url":"` + middleware.TopUpURL + `","balance_usd_micros":0}}`,
+			body:        `{"type":"error","error":{"type":"billing_error","code":"insufficient_credits","message":"MESSAGE","top_up_url":"` + middleware.TopUpURL + `","providers_url":"` + refusal.ProvidersURL + `","balance_usd_micros":0}}`,
 			shouldRetry: "false",
 		},
 		{
@@ -269,7 +271,9 @@ func capAndSubscriberRefusals() []refusalScenario {
 			name: "subscriber allowance read failure",
 			run: func(t *testing.T) *httptest.ResponseRecorder {
 				t.Helper()
-				return runSubscriberGate(t, middleware.WithSubscriberAllowance, &stubEntitlements{err: errRefusalBillingDown}, &stubAllowances{})
+				return runSubscriberGate(t, func(svc *entitlement.Service) gin.HandlerFunc {
+					return middleware.WithSubscriberAllowance(svc, credentials.RequestPresentsCoveringSubscription)
+				}, &stubEntitlements{err: errRefusalBillingDown}, &stubAllowances{})
 			},
 			status:     http.StatusServiceUnavailable,
 			body:       `{"type":"error","error":{"type":"api_error","code":"billing_unavailable","message":"MESSAGE"}}`,
@@ -304,6 +308,7 @@ func TestRefusalContract_PerFormat(t *testing.T) {
 		{path: "/v1/chat/completions", body: `{"error":{"type":"invalid_request_error","message":"MESSAGE","param":null,"code":"invalid_key"}}`},
 		{path: "/v1/responses", body: `{"error":{"type":"invalid_request_error","message":"MESSAGE","param":null,"code":"invalid_key"}}`},
 		{path: "/v1beta/models/gemini:generateContent", body: `{"error":{"code":401,"message":"MESSAGE","status":"UNAUTHENTICATED","details":[{"reason":"invalid_key"}]}}`},
+		{path: "/v1internal/rpc/streamGenerateContent", body: `{"error":{"code":401,"message":"MESSAGE","status":"UNAUTHENTICATED","details":[{"reason":"invalid_key"}]}}`},
 	} {
 		t.Run(scenario.path, func(t *testing.T) {
 			rr := runAuthAt(t, &fakeAPIKeyRepository{byHash: map[string]fakeKeyRow{}}, "rk_no_such_key", scenario.path)

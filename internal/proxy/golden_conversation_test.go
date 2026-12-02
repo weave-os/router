@@ -3,21 +3,17 @@ package proxy_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
-
+	"weave-os/router/internal/conversation"
+	"weave-os/router/internal/feedback"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/proxy"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
-	"weave-os/router/internal/router/handover"
 	"weave-os/router/internal/router/policy"
-	"weave-os/router/internal/router/sessionstrategy"
-	"weave-os/router/internal/translate"
 )
 
 const goldenConversationPrefix = ingressAnthropic + "_conversation_"
@@ -74,7 +70,7 @@ func conversationOpenAIAssistant(text string) string {
 const goldenConversationOpening = "refactor the parser package"
 
 func goldenSessionCtx(ctx context.Context) context.Context {
-	return requestcontext.WithClientIdentity(ctx, proxy.ClientIdentity{ClientApp: proxy.ClientAppClaudeCode, SessionID: "golden-session"})
+	return requestcontext.WithClientIdentity(ctx, requestcontext.ClientIdentity{ClientApp: requestcontext.ClientAppClaudeCode, SessionID: "golden-session"})
 }
 
 func inSession(req goldenRequest) goldenRequest {
@@ -108,11 +104,9 @@ func conversationCmd(messages ...string) goldenRequest {
 	return goldenRequest{body: conversationBody(false, messages...), noTelemetry: true}
 }
 
-func withConvStores(sc goldenScenario, seed bool) goldenScenario {
+func withConvStores(sc goldenScenario) goldenScenario {
 	sc.configure = func(svc *proxy.Service, h *goldenHarness) *proxy.Service {
-		store := &goldenConversationStore{rec: h.rec, enabled: seed}
-		return svc.WithRouterFeedbackStore(store).
-			WithSessionStrategyStore(store)
+		return svc.WithRouterFeedbackStore(&goldenConversationStore{rec: h.rec})
 	}
 	return sc
 }
@@ -142,23 +136,23 @@ func goldenCommandScenarios() []goldenScenario {
 	sessionWithID := conversationScenario("router_session_command_with_client_session", inSession(conversationCmd(first, reply, conversationUser("/router-session"))))
 	models := conversationScenario("router_models_command", conversationCmd(first, reply, conversationUser("/router-models")))
 	feedback := withConvStores(conversationScenario("router_feedback_command_records_event",
-		conversationCmd(first, reply, conversationUser("/router-feedback the parser plan was a great pick"))), false)
+		conversationCmd(first, reply, conversationUser("/router-feedback the parser plan was a great pick"))))
 	feedbackEmpty := withConvStores(conversationScenario("router_feedback_command_without_text",
-		conversationCmd(first, reply, conversationUser("/router-feedback"))), false)
+		conversationCmd(first, reply, conversationUser("/router-feedback"))))
 	openAIFeedback := withConvStores(goldenScenario{
 		name: ingressOpenAI + "_conversation_router_feedback_command", ingress: ingressOpenAI,
 		decisions: []router.Decision{decision(providers.ProviderAnthropic, goldenAnthropicModel)},
 		upstreams: map[string][]goldenStep{providers.ProviderAnthropic: {anthropicOK(false, "never")}},
 		requests: []goldenRequest{{body: conversationOpenAIBody(conversationOpenAIUser(goldenConversationOpening),
 			conversationOpenAIAssistant("plan"), conversationOpenAIUser("/router-feedback wrong model for this task")), noTelemetry: true}},
-	}, false)
-	betaNoStore := conversationScenario("beta_command_without_store", conversationCmd(first, reply, conversationUser("/beta")))
-	betaDisable := withConvStores(conversationScenario("beta_command_disables_unavailable_strategy",
-		inSession(conversationCmd(first, reply, conversationUser("/beta")))), true)
+	})
+	betaPrompt := conversationScenario("retired_beta_command_reaches_upstream", inSession(conversationReq(first, reply, conversationUser("/beta"))))
+	legacyBeta := conversationScenario("legacy_beta_history_stripped_from_upstream",
+		conversationReq(first, reply, conversationUser("/beta"), conversationAssistant("✦ **Weave Router** → Beta enabled. Type /beta again to turn it off.\n\n"), conversationUser("now add tests")))
 	historical := conversationScenario("historical_command_stripped_from_upstream",
 		conversationReq(first, reply, conversationUser("/router-session"), conversationAssistant("session details"), conversationUser("now add tests")))
 	return []goldenScenario{forced, forcedStream, unforce, unknown, openAIForce, session, sessionWithID, models,
-		feedback, feedbackEmpty, openAIFeedback, betaNoStore, betaDisable, historical}
+		feedback, feedbackEmpty, openAIFeedback, betaPrompt, legacyBeta, historical}
 }
 
 func goldenContinuationScenarios() []goldenScenario {
@@ -183,18 +177,13 @@ func goldenContinuationScenarios() []goldenScenario {
 	return []goldenScenario{grant, noPin, forced, expired}
 }
 
-func conversationLongHistory(turns int) []string {
-	msgs := []string{conversationUser(goldenConversationOpening)}
-	for i := range turns {
-		msgs = append(msgs, conversationAssistant(fmt.Sprintf("step %d done", i)), conversationUser(fmt.Sprintf("next step %d", i)))
+func clientTrimScenario(name string) goldenScenario {
+	long := []string{conversationUser(goldenConversationOpening)}
+	for i := range 6 {
+		long = append(long, conversationAssistant(fmt.Sprintf("step %d done", i)), conversationUser(fmt.Sprintf("next step %d", i)))
 	}
-	return msgs
-}
-
-func handoverScenario(name string, summarizer handover.Summarizer) goldenScenario {
-	long := conversationLongHistory(6)
 	short := []string{conversationUser(goldenConversationOpening), conversationAssistant("Summary: parser split into lexer and grammar."), conversationUser("keep going")}
-	sc := goldenScenario{
+	return goldenScenario{
 		name: goldenConversationPrefix + name, ingress: ingressAnthropic,
 		decisions: []router.Decision{decision(providers.ProviderFireworks, goldenCompatModel)},
 		upstreams: map[string][]goldenStep{
@@ -206,15 +195,6 @@ func handoverScenario(name string, summarizer handover.Summarizer) goldenScenari
 			{body: conversationBody(false, short...), decorateContext: goldenSessionCtx},
 		},
 	}
-	if summarizer != nil {
-		sc.configure = func(svc *proxy.Service, h *goldenHarness) *proxy.Service {
-			if s, ok := summarizer.(*goldenSummarizer); ok {
-				s.rec = h.rec
-			}
-			return svc.WithCompactionHandoverSummarizer(summarizer)
-		}
-	}
-	return sc
 }
 
 const goldenHandoffSecret = "golden-handoff-secret-0123456789abcdef"
@@ -235,7 +215,7 @@ func handoffCtx(prepare bool) func(context.Context) context.Context {
 	return func(ctx context.Context) context.Context {
 		ctx = router.WithStrategy(ctx, router.StrategyHMM)
 		if prepare {
-			ctx = proxy.WithHandoffPreparation(ctx)
+			ctx = conversation.WithHandoffPreparation(ctx)
 		}
 		return ctx
 	}
@@ -253,10 +233,7 @@ func goldenHandoverScenarios() []goldenScenario {
 	body := fmt.Sprintf(`{"model":%q,"max_tokens":1024,"stream":false,"metadata":{"user_id":"pi:golden"},"messages":[%s]}`,
 		goldenAnthropicModel, conversationUser(goldenConversationOpening))
 	return []goldenScenario{
-		handoverScenario("compaction_handover_summarizes_history", &goldenSummarizer{summary: "Earlier: parser split into lexer and grammar."}),
-		handoverScenario("compaction_handover_summarizer_error_keeps_history", &goldenSummarizer{err: errors.New("summarizer unavailable")}),
-		handoverScenario("compaction_handover_empty_summary_keeps_history", &goldenSummarizer{}),
-		handoverScenario("compaction_handover_without_summarizer", nil),
+		clientTrimScenario("client_trim_keeps_compacted_history"),
 		handoffScenario("handoff_prepare_then_resume_skips_reclassify",
 			goldenRequest{body: body, decorateContext: handoffCtx(true), noTelemetry: true},
 			goldenRequest{decorateContext: handoffCtx(false), bodyFrom: func(prev []byte) string { return withHandoffToken(body, prev) }}),
@@ -280,12 +257,11 @@ func conversationRepeatedToolCalls(n int, name, input string) []string {
 
 func goldenDetectionScenarios() []goldenScenario {
 	stuck := conversationRepeatedToolCalls(1, "Bash", `{"command":"go test ./..."}`)
-	noProgressReqs := make([]goldenRequest, 5)
-	for i := range noProgressReqs {
-		noProgressReqs[i] = conversationReq(stuck...)
+	identicalReqs := make([]goldenRequest, 5)
+	for i := range identicalReqs {
+		identicalReqs[i] = conversationReq(stuck...)
 	}
-	noProgressReqs[4].noTelemetry = true
-	noProgress := conversationScenario("no_progress_break_after_identical_tool_turns", noProgressReqs...)
+	identicalTurns := conversationScenario("identical_tool_turns_are_served", identicalReqs...)
 
 	repeated := "I will now run the parser tests again to confirm the fix works as expected."
 	repetition := []string{conversationUser(goldenConversationOpening)}
@@ -295,11 +271,7 @@ func goldenDetectionScenarios() []goldenScenario {
 			fmt.Sprintf(`{"role":"assistant","content":[{"type":"text","text":%s},{"type":"tool_use","id":%q,"name":"Bash","input":{"command":"go test ./parser/%d"}}]}`, quoteJSON(repeated), id, i),
 			conversationToolResult(id, fmt.Sprintf("ok %d", i)))
 	}
-	repBreak := conversationReq(repetition...)
-	repBreak.noTelemetry = true
-	textRep := conversationScenario("text_repetition_break", repBreak)
-	textRepOff := conversationScenario("text_repetition_break_disabled", conversationReq(repetition...))
-	textRepOff.configure = func(svc *proxy.Service, _ *goldenHarness) *proxy.Service { return svc.WithTextRepetitionBreak(false) }
+	repeatedNarration := conversationScenario("repeated_narration_is_served", conversationReq(repetition...))
 	openAIRep := []string{conversationOpenAIUser(goldenConversationOpening)}
 	for i := range 3 {
 		id := fmt.Sprintf("call_r%d", i)
@@ -307,16 +279,16 @@ func goldenDetectionScenarios() []goldenScenario {
 			fmt.Sprintf(`{"role":"assistant","content":%s,"tool_calls":[{"id":%q,"type":"function","function":{"name":"Bash","arguments":"{\"command\":\"go test ./parser/%d\"}"}}]}`, quoteJSON(repeated), id, i),
 			fmt.Sprintf(`{"role":"tool","tool_call_id":%q,"content":"ok %d"}`, id, i))
 	}
-	openAITextRep := goldenScenario{
-		name: ingressOpenAI + "_conversation_text_repetition_break", ingress: ingressOpenAI,
+	openAIRepeatedNarration := goldenScenario{
+		name: ingressOpenAI + "_conversation_repeated_narration_is_served", ingress: ingressOpenAI,
 		decisions: []router.Decision{decision(providers.ProviderAnthropic, goldenAnthropicModel)},
-		upstreams: map[string][]goldenStep{providers.ProviderAnthropic: {anthropicOK(false, "never")}},
-		requests: []goldenRequest{{body: conversationOpenAIBody(openAIRep...), noTelemetry: true, decorateContext: func(ctx context.Context) context.Context {
-			return requestcontext.WithClientIdentity(ctx, proxy.ClientIdentity{ClientApp: proxy.ClientAppOpencode})
+		upstreams: map[string][]goldenStep{providers.ProviderAnthropic: {anthropicOK(false, "ok")}},
+		requests: []goldenRequest{{body: conversationOpenAIBody(openAIRep...), decorateContext: func(ctx context.Context) context.Context {
+			return requestcontext.WithClientIdentity(ctx, requestcontext.ClientIdentity{ClientApp: requestcontext.ClientAppOpencode})
 		}}},
 	}
 
-	return []goldenScenario{noProgress, textRep, textRepOff, openAITextRep}
+	return []goldenScenario{identicalTurns, repeatedNarration, openAIRepeatedNarration}
 }
 
 func goldenToolResultScenarios() []goldenScenario {
@@ -336,8 +308,7 @@ func goldenToolResultScenarios() []goldenScenario {
 
 // goldenConversationStore records lifecycle store writes in trace order.
 type goldenConversationStore struct {
-	rec     *goldenRecorder
-	enabled bool
+	rec *goldenRecorder
 }
 
 func (s *goldenConversationStore) record(op string, detail any) {
@@ -346,46 +317,7 @@ func (s *goldenConversationStore) record(op string, detail any) {
 	s.rec.storeEvents = append(s.rec.storeEvents, goldenPinEvent{Op: op, Detail: goldenValue(detail)})
 }
 
-func (s *goldenConversationStore) InsertRouterFeedback(_ context.Context, p proxy.RouterFeedbackEvent) error {
+func (s *goldenConversationStore) InsertRouterFeedback(_ context.Context, p feedback.RouterFeedbackEvent) error {
 	s.record("router_feedback.insert", p)
 	return nil
-}
-
-func (s *goldenConversationStore) Get(_ context.Context, installationID uuid.UUID, key [sessionstrategy.SessionKeyLen]byte) (sessionstrategy.Preference, bool, error) {
-	if !s.enabled {
-		return sessionstrategy.Preference{}, false, nil
-	}
-	return sessionstrategy.Preference{InstallationID: installationID, SessionKey: key, Strategy: router.StrategyHMMBeta}, true, nil
-}
-
-func (s *goldenConversationStore) Toggle(_ context.Context, p sessionstrategy.Preference) (bool, error) {
-	s.record("session_strategy.toggle", p.Strategy)
-	s.enabled = !s.enabled
-	return s.enabled, nil
-}
-
-func (s *goldenConversationStore) Disable(_ context.Context, _ uuid.UUID, _ [sessionstrategy.SessionKeyLen]byte, strategy router.Strategy) (bool, error) {
-	s.record("session_strategy.disable", strategy)
-	was := s.enabled
-	s.enabled = false
-	return was, nil
-}
-
-// goldenSummarizer returns a fixed summary or error and records each call as a
-// handover.summarize store event.
-type goldenSummarizer struct {
-	rec     *goldenRecorder
-	summary string
-	err     error
-}
-
-func (g *goldenSummarizer) Provider() string { return providers.ProviderAnthropic }
-
-func (g *goldenSummarizer) Summarize(_ context.Context, env *translate.RequestEnvelope, scope router.Request) (string, handover.Usage, error) {
-	g.rec.mu.Lock()
-	g.rec.storeEvents = append(g.rec.storeEvents, goldenPinEvent{Op: "handover.summarize", Detail: map[string]any{
-		"requested_model": scope.RequestedModel, "estimated_tokens": env.FullTokenEstimate(),
-	}})
-	g.rec.mu.Unlock()
-	return g.summary, handover.Usage{}, g.err
 }

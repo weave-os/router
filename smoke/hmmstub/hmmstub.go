@@ -14,6 +14,7 @@ import (
 
 const (
 	ClassLabel   = "low"
+	RegistryRoot = registryRoot
 	registryRoot = "gs://hmm-stub-fixture/registry"
 	policyJSON   = `{
   "schema_version":"hmm_go_selection_policy_v1",
@@ -109,6 +110,7 @@ func Handler() http.Handler {
 	}
 	mux.HandleFunc("POST /route", classify)
 	mux.HandleFunc("POST /preview", classify)
+	handleV5(mux)
 	noContent := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }
 	mux.HandleFunc("POST /outcome", noContent)
 	mux.HandleFunc("POST /feedback", noContent)

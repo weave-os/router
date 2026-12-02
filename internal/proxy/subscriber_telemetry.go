@@ -2,15 +2,22 @@ package proxy
 
 import (
 	"context"
+	"crypto/subtle"
 
 	"weave-os/router/internal/billing"
+	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/flags"
+	"weave-os/router/internal/observability"
+	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/subscriptions/entitlement"
 	"weave-os/router/internal/telemetry"
+	"weave-os/router/internal/telemetry/turnrecord"
 )
 
-func applyServingTelemetry(ctx context.Context, telemetry *InsertTelemetryParams) {
+func applyServingTelemetry(ctx context.Context, telemetry *turnrecord.InsertTelemetryParams) {
 	identity, ok := requestcontext.ServingIdentityFromContext(ctx)
 	if !ok {
 		return
@@ -20,15 +27,30 @@ func applyServingTelemetry(ctx context.Context, telemetry *InsertTelemetryParams
 	telemetry.ServingProfileVersion = identity.ProfileRevision
 	telemetry.ServingReleaseID = identity.ReleaseID
 	telemetry.ServingBindingID = identity.BindingID
+	servedPolicySHA256 := telemetry.ServingRecipe.PolicySHA256
+	telemetry.ServingRecipe.ServingRecipe = identity.Recipe
+	if servedPolicySHA256 != "" {
+		telemetry.ServingRecipe.PolicySHA256 = servedPolicySHA256
+	}
+	telemetry.ServingRecipe.EffectiveStrategy = telemetry.Strategy
+	if telemetry.ServingRecipe.EffectiveStrategy == "" {
+		telemetry.ServingRecipe.EffectiveStrategy = string(router.StrategySelectionFromContext(ctx).Effective())
+	}
+	if overrides, found := flags.StoredOverridesFromContext(ctx); found {
+		digest, err := overrides.Digest()
+		if err != nil {
+			observability.FromContext(ctx).Error("Failed to digest flag overrides for turn telemetry", "err", err)
+		}
+		telemetry.ServingRecipe.FlagOverridesSHA256 = digest
+	}
 }
 
-func applySubscriberTelemetry(ctx context.Context, telemetry *InsertTelemetryParams) {
+func applySubscriberTelemetry(ctx context.Context, telemetry *turnrecord.InsertTelemetryParams) {
 	applyServingTelemetry(ctx, telemetry)
 	applySubscriptionWinnerTelemetry(ctx, telemetry)
 	plan, hasPlan := entitlement.ProductScopeFromContext(ctx)
 	coverage, hasCoverage := entitlement.CoverageFromContext(ctx)
-	_, hasPrepaidAuthorization := billing.PrepaidAuthorizationFromContext(ctx)
-	if !hasPlan && !hasCoverage && !hasPrepaidAuthorization && !billing.HasOverrideFromContext(ctx) {
+	if !hasPlan && !hasCoverage && !billing.HasOverrideFromContext(ctx) {
 		return
 	}
 	if hasPlan {
@@ -61,17 +83,15 @@ func applySubscriberTelemetry(ctx context.Context, telemetry *InsertTelemetryPar
 
 type subscriberSettlementState struct {
 	includedFailed bool
-	prepaidFailed  bool
 }
 
 func captureSubscriberSettlementState(ctx context.Context) subscriberSettlementState {
 	return subscriberSettlementState{
 		includedFailed: entitlement.SettlementFailed(ctx),
-		prepaidFailed:  billing.PrepaidSettlementFailed(ctx),
 	}
 }
 
-func markSubscriberTelemetryUnsettled(telemetry *InsertTelemetryParams) {
+func markSubscriberTelemetryUnsettled(telemetry *turnrecord.InsertTelemetryParams) {
 	switch entitlement.CapacitySource(telemetry.CapacitySource) {
 	case entitlement.CapacitySourceIncludedRouter, entitlement.CapacitySourcePrepaid:
 		failed := true
@@ -80,13 +100,10 @@ func markSubscriberTelemetryUnsettled(telemetry *InsertTelemetryParams) {
 	}
 }
 
-func applySubscriberSettlementTelemetry(state subscriberSettlementState, telemetry *InsertTelemetryParams) {
+func applySubscriberSettlementTelemetry(state subscriberSettlementState, telemetry *turnrecord.InsertTelemetryParams) {
 	switch entitlement.CapacitySource(telemetry.CapacitySource) {
 	case entitlement.CapacitySourceIncludedRouter:
 		failed := state.includedFailed
-		telemetry.SettlementFailed = &failed
-	case entitlement.CapacitySourcePrepaid:
-		failed := state.prepaidFailed
 		telemetry.SettlementFailed = &failed
 	case entitlement.CapacitySourceLinkedClaude, entitlement.CapacitySourceLinkedCodex, entitlement.CapacitySourceBillingOverride:
 	}
@@ -97,15 +114,12 @@ func telemetryCapacitySource(ctx context.Context, credentialSource string) entit
 		return entitlement.CapacitySourceBillingOverride
 	}
 	switch credentialSource {
-	case credSourceSubscription, credSourceSubscriptionOverage:
+	case requestcontext.SourceSubscription, requestcontext.SourceSubscriptionOverage:
 		return entitlement.CapacitySourceLinkedClaude
-	case credSourceCodexSubscription:
+	case requestcontext.SourceCodexSubscription:
 		return entitlement.CapacitySourceLinkedCodex
-	case credSourceBYOK:
+	case requestcontext.SourceBYOK, requestcontext.SourceGoogleSubscription:
 		return ""
-	}
-	if _, ok := billing.PrepaidAuthorizationFromContext(ctx); ok {
-		return entitlement.CapacitySourcePrepaid
 	}
 	if _, ok := entitlement.CoverageFromContext(ctx); ok {
 		return entitlement.CapacitySourceIncludedRouter
@@ -113,7 +127,7 @@ func telemetryCapacitySource(ctx context.Context, credentialSource string) entit
 	return ""
 }
 
-func subscriberUsageObserved(telemetry *InsertTelemetryParams) bool {
+func subscriberUsageObserved(telemetry *turnrecord.InsertTelemetryParams) bool {
 	return telemetry.InputTokens != 0 ||
 		telemetry.OutputTokens != 0 ||
 		telemetry.CacheCreationTokens != nil ||
@@ -132,10 +146,10 @@ func canonicalTelemetryModelFamily(model string) string {
 	return canonical.ID
 }
 
-func applySubscriptionWinnerTelemetry(ctx context.Context, telemetry *InsertTelemetryParams) {
+func applySubscriptionWinnerTelemetry(ctx context.Context, telemetry *turnrecord.InsertTelemetryParams) {
 	telemetry.FinalModelFamily = canonicalTelemetryModelFamily(telemetry.DecisionModel)
 	telemetry.IntendedModelFamily = canonicalTelemetryModelFamily(telemetry.RequestedModel)
-	winningUsage, _ := ctx.Value(ManagedSubscriptionUsageContextKey{}).(*ManagedSubscriptionUsage)
+	winningUsage, _ := ctx.Value(credentials.ManagedSubscriptionUsageContextKey{}).(*credentials.ManagedSubscriptionUsage)
 	if winningUsage == nil {
 		return
 	}
@@ -151,14 +165,19 @@ func applySubscriptionWinnerTelemetry(ctx context.Context, telemetry *InsertTele
 }
 
 func (s *Service) applySubscriptionSpanTelemetry(ctx context.Context, attrs *telemetry.AttrBuilder, requestedModel, selectedModel string) {
-	if keyID := apiKeyIDFromContext(ctx); keyID != "" {
+	if keyID := requestcontext.APIKeyIDFromContext(ctx); keyID != "" {
 		attrs.String("api_key_id", keyID)
 	}
 	_, _, source := s.credentialKeyParts(ctx)
 	if source != "" {
 		attrs.String("credential.source", source)
 	}
-	telemetry := InsertTelemetryParams{RequestedModel: requestedModel, DecisionModel: selectedModel}
+	if source == requestcontext.SourceSubscription || source == requestcontext.SourceSubscriptionOverage {
+		if creds := credentials.CredentialsFromContext(ctx); creds != nil && creds.OAuth && servedClaudeSubscriptionPlan(ctx, creds) == providers.SubscriptionPlanEnterprise {
+			attrs.Bool("subscription.claude_enterprise", true)
+		}
+	}
+	telemetry := turnrecord.InsertTelemetryParams{RequestedModel: requestedModel, DecisionModel: selectedModel}
 	applySubscriptionWinnerTelemetry(ctx, &telemetry)
 	if telemetry.SubscriptionAccountID != "" {
 		attrs.String("subscription.account_id", telemetry.SubscriptionAccountID).
@@ -173,8 +192,19 @@ func (s *Service) applySubscriptionSpanTelemetry(ctx context.Context, attrs *tel
 	}
 }
 
+func servedClaudeSubscriptionPlan(ctx context.Context, creds *requestcontext.Credentials) providers.SubscriptionPlan {
+	if creds.SubscriptionPlan != "" {
+		return creds.SubscriptionPlan
+	}
+	usage, _ := ctx.Value(credentials.ManagedSubscriptionUsageContextKey{}).(*credentials.ManagedSubscriptionUsage)
+	if usage == nil || usage.Finished || usage.AttemptedClaudeCredentials == nil || subtle.ConstantTimeCompare(usage.AttemptedClaudeCredentials.APIKey, creds.APIKey) != 1 {
+		return ""
+	}
+	return usage.AttemptedClaudeCredentials.SubscriptionPlan
+}
+
 func applySubscriptionDecisionSpanTelemetry(ctx context.Context, attrs *telemetry.AttrBuilder, requestedModel, selectedModel string) {
-	if keyID := apiKeyIDFromContext(ctx); keyID != "" {
+	if keyID := requestcontext.APIKeyIDFromContext(ctx); keyID != "" {
 		attrs.String("api_key_id", keyID)
 	}
 	intendedModel := requestedModel
@@ -188,7 +218,7 @@ func applySubscriptionDecisionSpanTelemetry(ctx context.Context, attrs *telemetr
 
 func (s *Service) servedCredentialLogValues(ctx context.Context) (source, tier string) {
 	_, _, source = s.credentialKeyParts(ctx)
-	var telemetry InsertTelemetryParams
+	var telemetry turnrecord.InsertTelemetryParams
 	applySubscriptionWinnerTelemetry(ctx, &telemetry)
 	return source, string(telemetry.SubscriptionTier)
 }

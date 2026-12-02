@@ -3,13 +3,19 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"slices"
 	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"weave-os/router/internal/config"
+	"weave-os/router/internal/gcsregistry"
 	"weave-os/router/internal/policyclient"
 	"weave-os/router/internal/policyregistry"
+	servingpostgres "weave-os/router/internal/postgres/serving"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/server"
 	"weave-os/router/internal/server/middleware"
@@ -38,13 +44,39 @@ var managedServingEnvVars = []string{
 	"ROUTER_SERVING_ASSERTION_KEY",
 }
 
-func managedServingEnabled(mode server.DeploymentMode) bool {
-	return mode == server.DeploymentModeManaged && strings.TrimSpace(config.GetOr("ROUTER_SERVING_TARGET", "")) != ""
+func buildAdmissionDecisions(pool *pgxpool.Pool) (*policyregistry.AdmissionDecisionCache, error) {
+	if !servingTargetConfigured() {
+		return nil, nil
+	}
+	target := policyregistry.ServingTarget(config.MustGet("ROUTER_SERVING_TARGET"))
+	environment, err := target.Environment()
+	if err != nil {
+		return nil, err
+	}
+	admissions, err := servingpostgres.NewServingAdmissionRepo(pool, environment)
+	if err != nil {
+		return nil, err
+	}
+	channel, _ := target.Channel()
+	scoped, err := admissions.ForWorker(target, channel)
+	if err != nil {
+		return nil, err
+	}
+	return policyregistry.NewAdmissionDecisionCache(scoped, 10000, 30*time.Second, time.Now)
+}
+
+func servingTargetConfigured() bool {
+	return strings.TrimSpace(config.GetOr("ROUTER_SERVING_TARGET", "")) != ""
 }
 
 func validateManagedServingBoot(mode server.DeploymentMode, lookup func(string) (string, bool)) error {
 	if mode != server.DeploymentModeManaged {
 		return nil
+	}
+	for _, name := range localDevPolicyReleaseEnvVars {
+		if value, present := lookup(name); present && strings.TrimSpace(value) != "" {
+			return fmt.Errorf("%s is a local-dev-only policy release reader; managed workers serve from ROUTER_SERVING_TARGET", name)
+		}
 	}
 	if target, present := lookup("ROUTER_SERVING_TARGET"); present {
 		if strings.TrimSpace(target) == "" {
@@ -94,7 +126,7 @@ func strategyList(strategies []router.Strategy) string {
 
 func osEnvLookup(key string) (string, bool) { return os.LookupEnv(key) }
 
-func buildManagedServingRuntime(ctx context.Context, availableProviders map[string]struct{}, taskRuntimes ...*taskDomainRuntime) (*middleware.ServingAdmissionConfig, *policyregistry.Snapshot, func(), error) {
+func buildManagedServingRuntime(ctx context.Context, mode server.DeploymentMode, availableProviders map[string]struct{}, taskRuntimes ...*taskDomainRuntime) (*middleware.ServingAdmissionConfig, *policyregistry.Snapshot, func(), error) {
 	identity := policyregistry.WorkerIdentity{
 		Target:  policyregistry.ServingTarget(config.MustGet("ROUTER_SERVING_TARGET")),
 		Project: config.MustGet("ROUTER_SERVING_PROJECT"), Region: config.MustGet("ROUTER_SERVING_REGION"),
@@ -106,11 +138,10 @@ func buildManagedServingRuntime(ctx context.Context, availableProviders map[stri
 		return nil, nil, nil, err
 	}
 	registryURI := strings.TrimSpace(config.GetOr("ROUTER_SERVING_REGISTRY_URI", config.GetOr("WEAVE_REGISTRY_URI", "gs://weave_ml/weave_registry")))
-	registry, err := policyregistry.NewGCSRegistry(ctx, registryURI)
+	registry, closeRegistry, err := openServingStore(ctx, mode, registryURI)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	closeRegistry := func() { _ = registry.Close() }
 	timeout := parseEnvDurationMs("ROUTER_HMM_SIDECAR_TIMEOUT_MS", policyclient.DefaultTimeout)
 	attemptTimeout := parseEnvAttemptTimeoutMs(policyclient.DeriveAttemptTimeout(timeout))
 	cache, err := policyregistry.NewServingRuntimeCache(registry, hmmPolicySnapshotBuilder(
@@ -127,7 +158,25 @@ func buildManagedServingRuntime(ctx context.Context, availableProviders map[stri
 		closeRegistry()
 		return nil, nil, nil, err
 	}
-	return &middleware.ServingAdmissionConfig{Store: registry, Identity: identity, Cache: cache}, baseline, closeRegistry, nil
+	return &middleware.ServingAdmissionConfig{Store: registry, Identity: identity, Cache: cache, StableBaseURL: strings.TrimSpace(config.GetOr("ROUTER_STABLE_BASE_URL", "")), BetaBaseURL: strings.TrimSpace(config.GetOr("ROUTER_BETA_BASE_URL", ""))}, baseline, closeRegistry, nil
+}
+
+func openServingStore(ctx context.Context, mode server.DeploymentMode, registryURI string) (policyregistry.ServingStore, func(), error) {
+	if !strings.HasPrefix(registryURI, "gs://") {
+		switch {
+		case strings.EqualFold(strings.TrimSpace(config.GetOr("ROUTER_ALLOW_LOCAL_SERVING_REGISTRY", "false")), "true"):
+			slog.Warn("Serving from a local directory registry; ROUTER_ALLOW_LOCAL_SERVING_REGISTRY must only be set for a local stack", "registry_uri", registryURI)
+		case mode == server.DeploymentModeManaged:
+			return nil, nil, fmt.Errorf("managed workers require a gs:// serving registry, got %q (set ROUTER_ALLOW_LOCAL_SERVING_REGISTRY=true only for a local stack)", registryURI)
+		}
+		store, err := policyregistry.NewDirectoryServingStore(registryURI)
+		return store, func() {}, err
+	}
+	registry, err := gcsregistry.NewGCSRegistry(ctx, registryURI)
+	if err != nil {
+		return nil, nil, err
+	}
+	return registry, func() { _ = registry.Close() }, nil
 }
 
 func servingReferenceFromEnv(prefix string) policyregistry.ObjectRef {
@@ -136,3 +185,5 @@ func servingReferenceFromEnv(prefix string) policyregistry.ObjectRef {
 		Generation: int64(parseEnvInt(prefix+"_GENERATION", 0)),
 	}
 }
+
+var localDevPolicyReleaseEnvVars = []string{"ROUTER_POLICY_ENVIRONMENT", "ROUTER_POLICY_RELEASE_DIR"}

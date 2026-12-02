@@ -14,7 +14,7 @@ run() {
   local home="$1"
   shift
   HOME="$home" XDG_CACHE_HOME="$home/.cache" PATH="$work/bin:$PATH" ANTHROPIC_MODEL="" \
-    NO_COLOR=1 WEAVE_ROUTER_KEY=rk_test \
+    NO_COLOR=1 WEAVE_ROUTER_KEY=rk_test WEAVE_TEST_DISPLAY_SETTINGS="${WEAVE_TEST_DISPLAY_SETTINGS:-}" \
     bash "$installer" --claude --quiet --non-interactive --base-url http://127.0.0.1:9 "$@" </dev/null >"$work/output" 2>&1
 }
 uninstall() {
@@ -73,6 +73,57 @@ run "$chosen" off --scope user
 run "$chosen" on --scope user
 test "$(jq -r '.model' "$chosen/.claude/settings.json")" = opus
 
+# A source the install can't edit can still pick a model ahead of Weave Auto,
+# so the install names each one; a clean setup gets no warning.
+shadowed="$work/shadowed"
+shadowed_repo="$work/shadowed-repo"
+mkdir -p "$shadowed/.claude" "$shadowed_repo/.claude"
+git -C "$shadowed_repo" init -q
+(cd "$work" && run "$shadowed" --scope user)
+if grep -qF "won't start on Weave Auto" "$work/output"; then exit 1; fi
+rm -rf "$shadowed/.claude" && mkdir -p "$shadowed/.claude"
+printf '%s\n' 'export ANTHROPIC_MODEL=opus' >"$shadowed/.zshrc"
+printf '%s\n' '{"model":"opus"}' >"$shadowed_repo/.claude/settings.local.json"
+(cd "$shadowed_repo" && run "$shadowed" --scope user)
+test "$(jq -r '.model' "$shadowed/.claude/settings.json")" = 'weave-auto[1m]'
+grep -qF "won't start on Weave Auto" "$work/output"
+grep -qF "ANTHROPIC_MODEL exported in $shadowed/.zshrc" "$work/output"
+grep -qF "model opus in $shadowed_repo/.claude/settings.local.json" "$work/output"
+
+# Only settings that actually win are named: an unexported assignment, a
+# Weave Auto env, or a project pin under a Weave Auto local pick stay quiet.
+rm -rf "$shadowed/.claude" && mkdir -p "$shadowed/.claude"
+printf '%s\n' 'ANTHROPIC_MODEL=opus' >"$shadowed/.zshrc"
+printf '%s\n' '{"model":"opus","env":{"ANTHROPIC_MODEL":"weave-auto[1m]"}}' >"$shadowed_repo/.claude/settings.json"
+printf '%s\n' '{"model":"weave-auto[1m]"}' >"$shadowed_repo/.claude/settings.local.json"
+(cd "$shadowed_repo" && run "$shadowed" --scope user)
+if grep -qF "won't start on Weave Auto" "$work/output"; then exit 1; fi
+
+# Shared settings can't smuggle terminal escapes into the warning.
+rm -rf "$shadowed/.claude" && mkdir -p "$shadowed/.claude"
+rm -f "$shadowed_repo/.claude/settings.json"
+printf '{"model":"opus\\u001b[2Jx"}\n' >"$shadowed_repo/.claude/settings.local.json"
+(cd "$shadowed_repo" && run "$shadowed" --scope user)
+grep -qF "model opus[2Jx in $shadowed_repo/.claude/settings.local.json" "$work/output"
+if grep -q $'\x1b' "$work/output"; then exit 1; fi
+rm -rf "$shadowed/.claude" && mkdir -p "$shadowed/.claude"
+printf '{"model":"opus\\nfake step"}\n' >"$shadowed_repo/.claude/settings.local.json"
+(cd "$shadowed_repo" && run "$shadowed" --scope user)
+grep -qF "model opusfake step in $shadowed_repo/.claude/settings.local.json" "$work/output"
+
+# A Weave Auto ANTHROPIC_MODEL anywhere outranks every model pin.
+rm -rf "$shadowed/.claude" && mkdir -p "$shadowed/.claude"
+printf '%s\n' 'export ANTHROPIC_MODEL="weave-auto[1m]"' >"$shadowed/.zshrc"
+printf '%s\n' '{"env":{"ANTHROPIC_MODEL":"weave-auto"}}' >"$shadowed_repo/.claude/settings.json"
+printf '%s\n' '{"model":"opus"}' >"$shadowed_repo/.claude/settings.local.json"
+(cd "$shadowed_repo" && run "$shadowed" --scope user)
+if grep -qF "won't start on Weave Auto" "$work/output"; then exit 1; fi
+rm -f "$shadowed_repo/.claude/settings.json"
+# A startup file may belong to another shell, so its Weave Auto export doesn't hide a pin.
+rm -rf "$shadowed/.claude" && mkdir -p "$shadowed/.claude"
+(cd "$shadowed_repo" && run "$shadowed" --scope user)
+grep -qF "model opus in $shadowed_repo/.claude/settings.local.json" "$work/output"
+
 # Project scope keeps the default and the passthrough header out of committed settings.
 project_home="$work/project-home"
 project="$work/project"
@@ -101,5 +152,42 @@ test "$(jq -r '.model' "$user_and_project/.claude/settings.local.json")" = opus
 (cd "$user_and_project" && run "$user_and_project_home" on --scope project)
 test "$(jq -r '.model' "$user_and_project/.claude/settings.local.json")" = 'weave-auto[1m]'
 test "$(picker_rows "$project/.claude/settings.local.json")" = 0
+
+# A blind experiment subject installs without the Weave Auto row or pick; the
+# statusline restores both from the marker once the experiment ends.
+cat >"$work/bin/curl" <<'SHIM'
+#!/usr/bin/env bash
+out="" url=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift ;;
+    -w|-X|-H|--header|--max-time|--data-binary|-K) shift ;;
+    -*) ;;
+    *) url="$1" ;;
+  esac
+  shift
+done
+case "$url" in
+  */v1/display-settings) [ -n "${WEAVE_TEST_DISPLAY_SETTINGS:-}" ] || exit 22 ;;
+  *) exit 22 ;;
+esac
+if [ -n "$out" ]; then
+  printf '%s' "$WEAVE_TEST_DISPLAY_SETTINGS" >"$out"
+  printf '200'
+else
+  printf '%s' "$WEAVE_TEST_DISPLAY_SETTINGS"
+fi
+SHIM
+chmod +x "$work/bin/curl"
+subject="$work/subject"
+mkdir -p "$subject/.claude"
+printf '%s\n' '{"modelPicker":{"options":[{"model":"my-model","label":"Mine"}]}}' >"$subject/.claude/settings.json"
+WEAVE_TEST_DISPLAY_SETTINGS='{"hide_weave_auto": true}' run "$subject" --scope user
+test "$(jq -r '.model // "unset"' "$subject/.claude/settings.json")" = unset
+test "$(jq -c '[.modelPicker.options[].model]' "$subject/.claude/settings.json")" = '["my-model"]'
+test "$(jq -r '.model' "$subject/.claude/.weave-auto-hidden-settings.json")" = 'weave-auto[1m]'
+test "$(jq -r '.option.label' "$subject/.claude/.weave-auto-hidden-settings.json")" = "Weave Auto"
+WEAVE_TEST_DISPLAY_SETTINGS='{"hide_weave_auto": false}' run "$subject" --scope user
+test "$(picker_rows "$subject/.claude/settings.json")" = 1
 
 echo "Claude Weave Auto installer regression tests passed"

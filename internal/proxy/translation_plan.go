@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
@@ -13,12 +14,12 @@ import (
 	"weave-os/router/internal/translate"
 )
 
-type TranslationCompatibilityMode string
+type TranslationCompatibilityMode = dispatch.TranslationCompatibilityMode
 
 const (
-	TranslationCompatibilityOff     TranslationCompatibilityMode = "off"
-	TranslationCompatibilityShadow  TranslationCompatibilityMode = "shadow"
-	TranslationCompatibilityEnforce TranslationCompatibilityMode = "enforce"
+	TranslationCompatibilityOff     = dispatch.TranslationCompatibilityOff
+	TranslationCompatibilityShadow  = dispatch.TranslationCompatibilityShadow
+	TranslationCompatibilityEnforce = dispatch.TranslationCompatibilityEnforce
 )
 
 var ErrTranslationIntrinsicallyIncompatible = errors.New("translation requirements are intrinsically incompatible")
@@ -118,13 +119,13 @@ func (s *Service) planTranslation(req router.Request) TranslationPlan {
 	}
 	if len(constraints) > 0 {
 		plan.TargetFamily = constraints[0].TargetFamily
-		candidates := candidateProviders(req.EnabledProviders, s.clients.NameSet())
+		candidates := candidateProviders(req.EnabledProviders, s.engine.Clients().NameSet())
 		for _, constraint := range constraints {
 			plan.Exclusions = append(plan.Exclusions, constraintExclusions(candidates, constraint, plan.Enforced)...)
 		}
 		if plan.Enforced {
 			plan.EnabledProviders = filterProvidersByConstraints(candidates, constraints)
-			plan.Unavailable = len(configuredProviders(plan.EnabledProviders, s.clients.NameSet())) == 0
+			plan.Unavailable = len(configuredProviders(plan.EnabledProviders, s.engine.Clients().NameSet())) == 0
 		}
 	}
 
@@ -170,7 +171,8 @@ func translationConstraints(req router.TranslationRequirements) ([]translationCo
 	if req.NativeOnly && !addSourceNative("native_wire_family_required") {
 		return nil, false
 	}
-	if req.SourceFormat == router.WireFormatGemini && !req.NativeOnly && !addSourceNative("native_wire_family_required") {
+	geminiCrossFormat := req.SourceFormat == router.WireFormatGemini && req.CrossFormatEmit
+	if req.SourceFormat == router.WireFormatGemini && !req.NativeOnly && !geminiCrossFormat && !addSourceNative("native_wire_family_required") {
 		return nil, false
 	}
 
@@ -179,7 +181,7 @@ func translationConstraints(req router.TranslationRequirements) ([]translationCo
 		code    string
 	}{
 		{req.ReasoningReplay, "reasoning_replay_native_required"},
-		{req.ReasoningSignature, "reasoning_signature_native_required"},
+		{req.ReasoningSignature && !geminiCrossFormat, "reasoning_signature_native_required"},
 		{req.PromptCacheControl, "prompt_cache_control_native_required"},
 		{req.CitationsOrSearch, "citations_or_search_native_required"},
 		{req.StructuredOutput, "structured_output_native_required"},

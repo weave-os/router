@@ -3,8 +3,8 @@ package proxy
 import (
 	"context"
 	"sync"
+	"time"
 
-	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/translate"
@@ -12,7 +12,10 @@ import (
 	lru "github.com/hashicorp/golang-lru/v2/expirable"
 )
 
-const DefaultSearchRequirementDecayTurns = 3
+const (
+	searchUseCacheSize = 4096
+	searchUseCacheTTL  = 5 * time.Minute
+)
 
 type searchUseTracker struct {
 	mu    sync.Mutex
@@ -21,7 +24,7 @@ type searchUseTracker struct {
 
 func newSearchUseTracker() *searchUseTracker {
 	return &searchUseTracker{
-		cache: lru.NewLRU[string, int](conversation.NoProgressCacheSize, nil, conversation.NoProgressCacheTTL),
+		cache: lru.NewLRU[string, int](searchUseCacheSize, nil, searchUseCacheTTL),
 	}
 }
 
@@ -43,12 +46,12 @@ func (t *searchUseTracker) observe(key string, recency, decayTurns int) bool {
 }
 
 func (s *Service) scopeSearchRequirement(sessionKey [sessionpin.SessionKeyLen]byte, env *translate.RequestEnvelope, reqs router.TranslationRequirements) router.TranslationRequirements {
-	if !s.scopedSearchRequirement || env == nil || !reqs.CitationsOrSearch ||
+	if !s.ingress.ScopedSearchRequirement || env == nil || !reqs.CitationsOrSearch ||
 		reqs.SourceFormat == router.WireFormatGemini {
 		return reqs
 	}
 	reqs.CitationsOrSearch = s.searchUse.observe(
-		string(sessionKey[:]), env.SearchToolUseRecency(), s.searchRequirementDecayTurns)
+		string(sessionKey[:]), env.SearchToolUseRecency(), s.ingress.SearchRequirementDecayTurns)
 	return reqs
 }
 

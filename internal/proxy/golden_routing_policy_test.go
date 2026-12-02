@@ -8,8 +8,10 @@ import (
 	"time"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/proxy"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/bandswap"
 	"weave-os/router/internal/router/continuity"
@@ -224,25 +226,25 @@ func routingPolicyCtx(decorators ...func(context.Context) context.Context) func(
 
 func routingPolicyExcludeModels(models ...string) func(context.Context) context.Context {
 	return func(ctx context.Context) context.Context {
-		return context.WithValue(ctx, proxy.InstallationExcludedModelsContextKey{}, models)
+		return context.WithValue(ctx, requestcontext.InstallationExcludedModelsContextKey{}, models)
 	}
 }
 
 func routingPolicyAllowModels(models ...string) func(context.Context) context.Context {
 	return func(ctx context.Context) context.Context {
-		return context.WithValue(ctx, proxy.InstallationAllowedModelsContextKey{}, models)
+		return context.WithValue(ctx, requestcontext.InstallationAllowedModelsContextKey{}, models)
 	}
 }
 
 func routingPolicyPreferModels(models ...string) func(context.Context) context.Context {
 	return func(ctx context.Context) context.Context {
-		return context.WithValue(ctx, proxy.InstallationPreferredModelsContextKey{}, models)
+		return context.WithValue(ctx, requestcontext.InstallationPreferredModelsContextKey{}, models)
 	}
 }
 
 func routingPolicyExternalKeys(keys ...*auth.ExternalAPIKey) func(context.Context) context.Context {
 	return func(ctx context.Context) context.Context {
-		return context.WithValue(ctx, proxy.ExternalAPIKeysContextKey{}, keys)
+		return context.WithValue(ctx, credentials.ExternalAPIKeysContextKey{}, keys)
 	}
 }
 
@@ -276,7 +278,7 @@ func routingPolicyRefused(body string, headers map[string]string, decorators ...
 }
 
 func routingPolicyForce(model string) map[string]string {
-	return map[string]string{proxy.ForceModelHeader: model}
+	return map[string]string{requestcontext.ForceModelHeader: model}
 }
 
 func withAvailable(svc *proxy.Service) *proxy.Service {
@@ -353,7 +355,7 @@ func routingPolicyEscalationAndClassifierScenarios() []goldenScenario {
 		routingPolicyScenario("classifier_strategy_rejects_utility_turn", routingPolicySetup{turns: routingPolicyTurns(routingPolicyAnthropic(routingPolicyLow))},
 			routingPolicyRefused(goldenClassifierBody, nil, routingPolicyStrategy(router.StrategyLLMClassifier))),
 		routingPolicyScenario("strategy_without_router_fails_closed", routingPolicySetup{turns: routingPolicyTurns(routingPolicyAnthropic(routingPolicyLow))},
-			routingPolicyRefused(routingPolicyFirstTurn, nil, routingPolicyStrategy(router.StrategyRL))),
+			routingPolicyRefused(routingPolicyFirstTurn, nil, routingPolicyStrategy(router.Strategy("rl")))),
 		routingPolicyScenario("policy_pin_not_honoured_fails_closed", routingPolicySetup{turns: routingPolicyTurns(routingPolicyAnthropic(routingPolicyLow))},
 			// Not routingPolicyRefused: this refusal writes its routing_refused row asynchronously, so the trace waits for it.
 			routingPolicyRequest(routingPolicyFirstTurn, routingPolicyAuthorizedPin)),
@@ -423,7 +425,7 @@ func routingPolicyForceModelScenarios() []goldenScenario {
 		routingPolicyScenario("force_model_text_only_dropped_for_image_turn", routingPolicySetup{turns: routingPolicyTurns(routingPolicyAnthropic(routingPolicyHigh))},
 			goldenRequest{body: routingPolicyFirstTurn, headers: routingPolicyForce(routingPolicyTextOnly)}, goldenRequest{body: routingPolicyImageTurn}),
 		routingPolicyScenario("force_cluster_on_non_hmm_strategy_fails_closed", routingPolicySetup{turns: routingPolicyTurns(routingPolicyAnthropic(routingPolicyLow))},
-			routingPolicyRefused(routingPolicyFirstTurn, map[string]string{proxy.ForceClusterHeader: "golden-group"}, routingPolicyStrategy(router.StrategyRL))),
+			routingPolicyRefused(routingPolicyFirstTurn, map[string]string{proxy.ForceClusterHeader: "golden-group"}, routingPolicyStrategy(router.Strategy("rl")))),
 		routingPolicyScenario("force_cluster_forwarded_to_policy", routingPolicySetup{turns: routingPolicyTurns(routingPolicyAnthropic(routingPolicyLow)), trace: true},
 			goldenRequest{body: routingPolicyFirstTurn, headers: map[string]string{proxy.ForceClusterHeader: "golden-group"}}),
 	}

@@ -1,7 +1,7 @@
 package candidates
 
 import (
-	"strings"
+	"maps"
 
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
@@ -140,8 +140,27 @@ func MaxedOutServedModel(pin sessionpin.Pin) string {
 }
 
 func BaseModelOf(servedIdentity string) string {
-	if idx := strings.LastIndex(servedIdentity, ":"); idx > 0 {
-		return servedIdentity[:idx]
+	return sessionpin.BaseModelOf(servedIdentity)
+}
+
+func ExcludeMaxedModel(req router.Request, model string) router.Request {
+	excluded := make(map[string]struct{}, len(req.Candidates.ExcludedModels)+1)
+	maps.Copy(excluded, req.Candidates.ExcludedModels)
+	excluded[model] = struct{}{}
+	req.Candidates.ExcludedModels = excluded
+	safety := make(map[string]struct{}, len(req.Candidates.SafetyExcludedModels)+1)
+	maps.Copy(safety, req.Candidates.SafetyExcludedModels)
+	safety[model] = struct{}{}
+	req.Candidates.SafetyExcludedModels = safety
+	return req
+}
+
+func ReadmitPinnedModel(req router.Request, model string) router.Request {
+	if len(req.Candidates.ExcludedModels) > 0 {
+		pruned := maps.Clone(req.Candidates.ExcludedModels)
+		delete(pruned, model)
+		req.Candidates.ExcludedModels = pruned
 	}
-	return servedIdentity
+	delete(req.Candidates.SafetyExcludedModels, model)
+	return req
 }

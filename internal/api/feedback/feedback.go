@@ -1,6 +1,7 @@
 package feedback
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -9,14 +10,19 @@ import (
 	"strings"
 	"time"
 
-	token "weave-os/router/internal/feedback"
+	"weave-os/router/internal/feedback"
 	"weave-os/router/internal/observability"
-	"weave-os/router/internal/proxy"
 
 	"github.com/gin-gonic/gin"
 )
 
 const maxBodyBytes = 64 * 1024
+
+type LinkService interface {
+	VerifyFeedbackToken(token string) (feedback.Claims, error)
+	GetFeedbackContext(ctx context.Context, installationID, requestID string) (feedback.FeedbackContext, error)
+	SubmitFeedback(ctx context.Context, p feedback.SubmitFeedbackParams) error
+}
 
 type submittedFeedback struct {
 	Rating  string  `json:"rating"`
@@ -38,7 +44,7 @@ type submitRequest struct {
 	Comment *string `json:"comment"`
 }
 
-func GetContextHandler(svc *proxy.Service) gin.HandlerFunc {
+func GetContextHandler(svc LinkService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		log := observability.FromGin(c)
 
@@ -62,7 +68,7 @@ func GetContextHandler(svc *proxy.Service) gin.HandlerFunc {
 	}
 }
 
-func SubmitHandler(svc *proxy.Service) gin.HandlerFunc {
+func SubmitHandler(svc LinkService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		log := observability.FromGin(c)
 
@@ -87,7 +93,7 @@ func SubmitHandler(svc *proxy.Service) gin.HandlerFunc {
 			return
 		}
 
-		err = svc.SubmitFeedback(c.Request.Context(), proxy.SubmitFeedbackParams{
+		err = svc.SubmitFeedback(c.Request.Context(), feedback.SubmitFeedbackParams{
 			InstallationID: claims.InstallationID,
 			ExternalID:     claims.ExternalID,
 			RequestID:      claims.RequestID,
@@ -104,7 +110,7 @@ func SubmitHandler(svc *proxy.Service) gin.HandlerFunc {
 	}
 }
 
-func RateHandler(svc *proxy.Service) gin.HandlerFunc {
+func RateHandler(svc LinkService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		log := observability.FromGin(c)
 
@@ -117,18 +123,18 @@ func RateHandler(svc *proxy.Service) gin.HandlerFunc {
 		claims, err := svc.VerifyFeedbackToken(c.Query("t"))
 		if err != nil {
 			msg := "This feedback link is invalid."
-			if errors.Is(err, token.ErrExpiredToken) {
+			if errors.Is(err, feedback.ErrExpiredToken) {
 				msg = "This feedback link has expired."
 			}
 			status := http.StatusNotFound
-			if errors.Is(err, token.ErrExpiredToken) {
+			if errors.Is(err, feedback.ErrExpiredToken) {
 				status = http.StatusGone
 			}
 			c.Data(status, "text/html; charset=utf-8", ratePageError(msg))
 			return
 		}
 
-		err = svc.SubmitFeedback(c.Request.Context(), proxy.SubmitFeedbackParams{
+		err = svc.SubmitFeedback(c.Request.Context(), feedback.SubmitFeedbackParams{
 			InstallationID: claims.InstallationID,
 			ExternalID:     claims.ExternalID,
 			RequestID:      claims.RequestID,
@@ -145,7 +151,7 @@ func RateHandler(svc *proxy.Service) gin.HandlerFunc {
 	}
 }
 
-func toContextResponse(f proxy.FeedbackContext) contextResponse {
+func toContextResponse(f feedback.FeedbackContext) contextResponse {
 	resp := contextResponse{
 		RequestID:      f.RequestID,
 		ChosenModel:    f.ChosenModel,
@@ -173,7 +179,7 @@ func normalizeComment(comment *string) *string {
 }
 
 func writeTokenError(c *gin.Context, err error) {
-	if errors.Is(err, token.ErrExpiredToken) {
+	if errors.Is(err, feedback.ErrExpiredToken) {
 		c.AbortWithStatusJSON(http.StatusGone, gin.H{"error": "expired"})
 		return
 	}

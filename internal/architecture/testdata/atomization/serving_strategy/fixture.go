@@ -1,5 +1,10 @@
 package servingstrategy
 
-import "weave-os/router/internal/router/rl"
+import (
+	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/decisionmodel"
+)
 
-var _ = rl.NewHTTPDecider
+var _ = decisionmodel.ErrUnavailable
+
+var _ = router.StrategyHMM == router.Strategy("x")

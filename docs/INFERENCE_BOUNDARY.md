@@ -18,7 +18,6 @@ Router PRs [#884](https://github.com/weave-os/router/pull/884) and [#792](https:
 | Gemini Generate Content | `gemini_generate_content` | main inference | `proxy.Service.ProxyGeminiGenerateContent` | Phase 8 |
 | Switch handover summary | `handover_summary` | auxiliary inference | `proxy.ProviderSummarizer` | Phase 6 |
 | Proactive compaction summary | `precompaction_summary` | auxiliary inference | not invoked (router compaction removed); its reviewed catalog set gates the Claude Code compaction-turn pin | Phase 7 |
-| Post-trim compaction handover | `compaction_handover_summary` | auxiliary inference | `proxy.Service.runCompactionHandover` | Phase 7 |
 | Title generation | ingress purpose by default; `title_generation` for explicit hard pin | auxiliary inference | request-aware scorer without conversation state, or explicit deployment override | Phase 7 |
 | Classifier turn | `classifier` | main inference (scored, no session pin) | ingress surface purpose; `aux-classifier` policy retained but no longer dispatched | Phase 7 |
 | Probe turn | ingress purpose for auto/empty/`weave-*` routing models; `probe` for concrete requested target or explicit override | auxiliary inference | independent scorer without conversation state, concrete requested target, or explicit override | Phase 7 |
@@ -27,7 +26,7 @@ Router PRs [#884](https://github.com/weave-os/router/pull/884) and [#792](https:
 | Agent shadow evaluation | `agent_shadow_evaluation` | auxiliary inference | request-scoped explicit catalog target | Phase 8 |
 | Anthropic `count_tokens` | `count_tokens` | metadata passthrough | named-provider passthrough with local estimate rescue | Phase 5 metadata method |
 | Upstream model listing | `upstream_model_listing` | metadata passthrough | provider adapter list methods | remains non-selection |
-| Policy decision/preview/outcome/feedback | `policy_sidecar_*` | control plane | `internal/policyclient` and legacy `internal/router/rl` HTTP clients | remains non-inference |
+| Policy decision/preview/outcome/feedback | `policy_sidecar_*` | control plane | `internal/policyclient` HTTP client | remains non-inference |
 | Initial-task domain classification | `task_domain_classification` | control plane | `internal/policyclient.TaskDomainClassifier` with bounded `proxy.TaskDomainResolver` orchestration | remains non-inference |
 | Cluster/cache embeddings | `cluster_embedding`, `semantic_cache_embedding` | local support | none in workers: the semantic cache is deleted and the legacy cluster scorer is being removed | purposes stay registered until removed |
 | Native/Cortex web search | `native_web_search` | web-search tool | explicit `websearch.Executor` | remains separate from generic inference |
@@ -37,18 +36,11 @@ The generated static registry in [`POLICY_INFERENCE.md`](POLICY_INFERENCE.md) is
 
 ## Direct Provider Calls
 
-These are the complete production `providers.Client.Proxy`/`Passthrough` call sites at the baseline. No new call site may be added outside `internal/dispatch` or a provider adapter. Handover, compaction-handover, and precompaction summaries run through `dispatch.Buffered` since Phases 6–7; `ProviderSummarizer` no longer holds a provider client.
+No production `providers.Client.Proxy`/`Passthrough` call site remains outside `internal/dispatch` and the provider adapters, and none may be added. Named-provider passthrough and the usage-bypass path send through `dispatch.Upstream` from `dispatch.Clients.Upstream`. Handover and precompaction summaries run through `dispatch.Buffered` since Phases 6–7; `ProviderSummarizer` no longer holds a provider client.
 
-| File / symbol | Operation |
-| --- | --- |
-| `internal/proxy/usage_bypass.go` — `Service.bypassToAnthropic` | subscription-token main inference |
-| `internal/proxy/gemini.go` — `Service.ProxyGeminiGenerateContent` | Gemini main inference |
-| `internal/proxy/service.go` — `Service.PassthroughToNamedProvider` | metadata/passthrough |
-| `internal/proxy/service.go` — `Service.anthropicNativeAttempt` | Anthropic main inference |
-| `internal/proxy/service.go` — two calls in `Service.ProxyMessages` | OpenAI-compatible and Gemini translations |
-| `internal/proxy/service.go` — three calls in `Service.ProxyOpenAIChatCompletion` | OpenAI, Anthropic, and Gemini dispatch branches |
+Executor attempts do not hold a provider client: `dispatchPlanned` hands each attempt closure a `dispatch.Upstream` wrapping the client the executor selected and guarded for the planned target, and the closure sends through it.
 
-`proxy.Service`, `NewService`, and the two provider-filter helpers in `internal/proxy/translation_plan.go` are the only non-composition-root owners of `map[string]providers.Client`. Phase 5 moves that ownership to `internal/dispatch`.
+Only `cmd/router` builds `map[string]providers.Client`. `NewService` takes the resulting `*dispatch.Clients`, and `proxy.Service` reaches clients, the executor and plan resolution through `dispatch.Engine`.
 
 ## Approved Upstream Adapters
 
@@ -70,7 +62,6 @@ These clients are explicitly classified so they cannot be mistaken for inference
 | --- | --- |
 | `internal/policyclient/client.go` | policy-sidecar health, capabilities, roster, decision, preview, outcome, and feedback control-plane I/O |
 | `internal/policyclient/task_domain.go` | admitted, digest-pinned task classifier; returns five domain bits, never a provider/model selection |
-| `internal/router/rl/client.go` | legacy policy-sidecar decision I/O |
 | `internal/subscriptions/oauth.go` | subscription OAuth token refresh |
 | `internal/entra/client_credentials.go` | Entra client-credential minting |
 | `internal/observability/otel/emitter.go` | telemetry export |

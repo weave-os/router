@@ -28,7 +28,7 @@ func registerDiscovery(t *testing.T, features server.Features) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
 	sources := map[router.Strategy]policy.RosterSource{router.StrategyHMM: fixtureClusterRoster{}}
-	server.RegisterWithFeatures(engine, nil, nil, nil, server.DeploymentModeSelfHosted, nil, nil, sources, nil, features)
+	server.RegisterWithFeatures(engine, nil, server.Services{}, nil, server.DeploymentModeSelfHosted, nil, nil, sources, nil, features)
 	return engine
 }
 
@@ -54,14 +54,13 @@ func TestHMMRosterRouteRequiresCatalogProjection(t *testing.T) {
 func TestHMMRosterRouteRequiresRosterSources(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
-	server.RegisterWithFeatures(engine, nil, nil, nil, server.DeploymentModeSelfHosted, nil, nil, nil, nil, server.Features{RosterCatalogID: func(arm string) string { return arm }})
+	server.RegisterWithFeatures(engine, nil, server.Services{}, nil, server.DeploymentModeSelfHosted, nil, nil, nil, nil, server.Features{RosterCatalogID: func(arm string) string { return arm }})
 	assert.NotContains(t, routeSet(engine), "GET /v1/router/hmm-roster")
 }
 
 func TestTaskDomainPreviewRouteRequiresPreviewer(t *testing.T) {
-	t.Setenv("ROUTER_INTERNAL_SERVICE_TOKEN", "internal-fixture-token")
 	const route = "POST /internal/v1/task-domain/preview"
-	assert.NotContains(t, routeSet(registerDiscovery(t, server.Features{})), route,
+	assert.NotContains(t, routeSet(registerDiscovery(t, server.Features{InternalServiceToken: "internal-fixture-token"})), route,
 		"without a previewer the preview route stays unmounted")
-	assert.Contains(t, routeSet(registerDiscovery(t, server.Features{TaskDomainPreview: selection.TaskDomainPreviewer{}})), route)
+	assert.Contains(t, routeSet(registerDiscovery(t, server.Features{InternalServiceToken: "internal-fixture-token", TaskDomainPreview: selection.TaskDomainPreviewer{}})), route)
 }

@@ -9,8 +9,11 @@ import (
 	"slices"
 	"time"
 
+	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/candidates"
 	"weave-os/router/internal/router/catalog"
@@ -20,8 +23,8 @@ import (
 type subscriptionStateAllowedModelsKey struct{}
 
 func subscriptionStateModelsEnabled(ctx context.Context) bool {
-	enabled, _ := ctx.Value(InstallationSubscriptionStateModelsEnabledContextKey{}).(bool)
-	return !subscriptionFundingOutOfPlayForRequest(ctx) &&
+	enabled, _ := ctx.Value(requestcontext.InstallationSubscriptionStateModelsEnabledContextKey{}).(bool)
+	return !credentials.SubscriptionFundingOutOfPlayForRequest(ctx) &&
 		(enabled || openRouterOverflowEnabled(ctx) ||
 			len(installationSubscriptionModelsWhenActiveFromContext(ctx)) > 0 ||
 			len(installationSubscriptionModelsWhenInactiveFromContext(ctx)) > 0)
@@ -61,8 +64,8 @@ func (s *Service) memberPickPaidContext(ctx context.Context, req router.Request,
 		return ctx, false
 	}
 	if !slices.Contains(installationSubscriptionModelsWhenInactiveFromContext(ctx), pick.Model) {
-		paidModels, _ := ctx.Value(InstallationSubscriptionModelsWhenInactiveContextKey{}).([]string)
-		ctx = context.WithValue(ctx, InstallationSubscriptionModelsWhenInactiveContextKey{}, append(slices.Clone(paidModels), pick.Model))
+		paidModels, _ := ctx.Value(requestcontext.InstallationSubscriptionModelsWhenInactiveContextKey{}).([]string)
+		ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenInactiveContextKey{}, append(slices.Clone(paidModels), pick.Model))
 	}
 	paidModels := installationSubscriptionModelsWhenInactiveFromContext(ctx)
 	if !slices.Contains(paidModels, pick.Model) {
@@ -96,8 +99,8 @@ func (s *Service) subscriptionStateModelAvailable(ctx context.Context, req route
 		if seatAdmissionOf(s).mayAdmit(ctx, binding.Provider, model) {
 			return true
 		}
-		resolvedCredentials := s.resolveCredentials(clearCredentials(ctx), binding.Provider, model, headers)
-		if !servedOnSubscription(resolvedCredentials) {
+		resolvedCredentials := s.resolveCredentials(credentials.ClearCredentials(ctx), binding.Provider, model, headers)
+		if !credentials.ServedOnSubscription(resolvedCredentials) {
 			continue
 		}
 		if binding.Provider == providers.ProviderAnthropic && !s.claudeSubscriptionExhausted(ctx, headers) ||
@@ -122,16 +125,16 @@ func readmitSessionStrikes(ctx context.Context, request *router.Request) bool {
 }
 
 func beginSubscriptionStateLane(ctx context.Context, initial router.Decision) context.Context {
-	if usage, _ := ctx.Value(ManagedSubscriptionUsageContextKey{}).(*ManagedSubscriptionUsage); usage != nil && usage.IntendedModel == "" {
+	if usage, _ := ctx.Value(credentials.ManagedSubscriptionUsageContextKey{}).(*credentials.ManagedSubscriptionUsage); usage != nil && usage.IntendedModel == "" {
 		usage.IntendedModel = initial.Model
 	}
-	return withClientAppRefusalPaidFallback(ctx, initial)
+	return credentials.WithClientAppRefusalPaidFallback(ctx, initial)
 }
 
-func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in failoverInputs) (int, error) {
-	request := *in.subscriptionStateRequest
-	ctx = beginSubscriptionStateLane(ctx, in.initialDecision)
-	sessionUnavailableModels := modelSet(sessionDemotedModelsFromContext(ctx))
+func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispatch.FailoverInputs) (int, error) {
+	request := *in.SubscriptionStateRequest
+	ctx = beginSubscriptionStateLane(ctx, in.InitialDecision)
+	sessionUnavailableModels := candidates.ModelSet(sessionDemotedModelsFromContext(ctx))
 	if sessionUnavailableModels == nil {
 		sessionUnavailableModels = make(map[string]struct{})
 	}
@@ -141,24 +144,24 @@ func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in failov
 		}
 	}
 	request.Candidates.AutomaticExcludedModels = candidates.MergeExcludedModels(request.Candidates.AutomaticExcludedModels, sessionUnavailableModels)
-	if in.initialDecision.UserForcedModel() {
-		request.ForceModel = in.initialDecision.Model
+	if in.InitialDecision.UserForcedModel() {
+		request.ForceModel = in.InitialDecision.Model
 	}
-	in.subscriptionStateRequest = nil
-	in.alternatives = nil
-	includedModels := s.includedSubscriptionModels(ctx, request, in.subscriptionStateHeaders)
-	if pickCtx, served := s.memberPickPaidContext(ctx, request, in.subscriptionStateHeaders, in.initialDecision, includedModels); served {
+	in.SubscriptionStateRequest = nil
+	in.Alternatives = nil
+	includedModels := s.includedSubscriptionModels(ctx, request, in.SubscriptionStateHeaders)
+	if pickCtx, served := s.memberPickPaidContext(ctx, request, in.SubscriptionStateHeaders, in.InitialDecision, includedModels); served {
 		ctx = pickCtx
 		includedModels = nil
 	}
-	ctx, rotationBudget := withSubscriptionAdmissionBudget(ctx)
+	ctx, rotationBudget := credentials.WithSubscriptionAdmissionBudget(ctx)
 	hasFixedTarget := request.ForceModel != "" || callerModelPassthroughActive(ctx) ||
-		in.origin == policy.OverrideSourceDeployment || in.origin == policy.OverrideSourceRequest
+		in.Origin == policy.OverrideSourceDeployment || in.Origin == policy.OverrideSourceRequest
 	readmitted := false
 	var includedFailure error
 	var throttleWaited time.Duration
 	var spentCodexModels map[string]struct{}
-	for len(includedModels) > 0 && rotationBudget.remaining > 0 {
+	for len(includedModels) > 0 && rotationBudget.Remaining > 0 {
 		attemptModels := includedModels
 		if !hasFixedTarget {
 			attemptModels = s.withoutHeldSubscriptionModels(ctx, includedModels)
@@ -177,9 +180,9 @@ func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in failov
 				attemptReq.EnabledProviders[provider] = struct{}{}
 			}
 		}
-		target := in.initialDecision
+		target := in.InitialDecision
 		if !hasFixedTarget {
-			if provider, engaged := s.usageBypassEngaged(ctx, in.subscriptionStateHeaders, attemptReq); engaged {
+			if provider, engaged := s.usageBypassEngaged(ctx, in.SubscriptionStateHeaders, attemptReq); engaged {
 				target.Model = request.RequestedModel
 				target.Provider = provider
 				target.Reason = reasonUsageBypass
@@ -206,28 +209,28 @@ func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in failov
 			break
 		}
 		winner, err := s.dispatchSubscriptionStateTarget(attemptCtx, in, target, true)
-		if err == nil || committed(in.buf) || ctx.Err() != nil {
+		if err == nil || committed(in.Prelude) || ctx.Err() != nil {
 			return winner, err
 		}
-		if !isSubscriptionPoolError(err) && !subscriptionLaneRefused(err) && !providers.IsRetryable(err) &&
-			!codexSubscriptionModelRejected(err) && !anthropicSubscriptionModelRejected(err) && !codexOAuthCredentialRejected(err) && !anthropicOAuthCredentialRejected(err) && !anthropicClientAppRefused(ctx, err) {
+		if !credentials.IsSubscriptionPoolError(err) && !credentials.SubscriptionLaneRefused(err) && !providers.IsRetryable(err) &&
+			!credentials.CodexSubscriptionModelRejected(err) && !credentials.AnthropicSubscriptionModelRejected(err) && !credentials.CodexOAuthCredentialRejected(err) && !credentials.AnthropicOAuthCredentialRejected(err) && !credentials.AnthropicClientAppRefused(ctx, err) {
 			return winner, err
 		}
-		if !anotherSeatPoolCanServe(ctx, seatAdmissionOf(s), includedModels, target) && waitOutShortSeatThrottle(ctx, target.Provider, target.Model, err, s.clock.Now(), s.retrySleep, &throttleWaited) {
+		if !anotherSeatPoolCanServe(ctx, seatAdmissionOf(s), includedModels, target) && credentials.WaitOutShortSeatThrottle(ctx, target.Provider, target.Model, err, s.clock.Now(), s.engine.RetrySleep(), &throttleWaited) {
 			continue
 		}
-		includedFailure = includedFailureAfter(includedFailure, err, ownCodexLoginRejected(ctx, in.subscriptionStateHeaders, s.usageObserver))
+		includedFailure = includedFailureAfter(includedFailure, err, ownCodexLoginRejected(ctx, in.SubscriptionStateHeaders, s.credentials.UsageObserver))
 		observability.FromContext(ctx).Info("Subscription model unavailable; selecting another included target", "model", target.Model, "provider", target.Provider)
-		strikeModelUnlessFundingFailure(ctx, target.Model, err)
+		credentials.StrikeModelUnlessFundingFailure(ctx, target.Model, err)
 		if !hasFixedTarget {
 			s.holdSessionOffSubscriptionPool(ctx, target.Provider, target.Model)
 		}
-		includedModels, spentCodexModels = dropFailedIncludedModels(includedModels, target.Model, spentCodexModels, codexPlanSpentForTurn(ctx, in.subscriptionStateHeaders, s.usageObserver, target.Provider, err, s.codexSubscriptionExhausted(ctx, in.subscriptionStateHeaders)))
+		includedModels, spentCodexModels = dropFailedIncludedModels(includedModels, target.Model, spentCodexModels, codexPlanSpentForTurn(ctx, in.SubscriptionStateHeaders, s.credentials.UsageObserver, target.Provider, err, s.codexSubscriptionExhausted(ctx, in.SubscriptionStateHeaders)))
 		if hasFixedTarget {
 			break
 		}
 	}
-	if err := includedLaneVerdict(s.sessionHolds.withUnservedHoldsReleased(ctx)); err != nil {
+	if err := includedLaneVerdict(withUnservedHoldsReleased(ctx, &s.credentials.SessionHolds, request.EnabledProviders)); err != nil {
 		return -1, flushIncludedLaneVerdict(in, err)
 	}
 	if ctx.Err() != nil {
@@ -236,10 +239,10 @@ func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in failov
 	paidModels := installationSubscriptionModelsWhenInactiveFromContext(ctx)
 	paidCtx, paidReq := s.subscriptionStateRequest(ctx, request, paidModels)
 	paidCtx = withIncludedLaneExhausted(paidCtx)
-	target := in.initialDecision
+	target := in.InitialDecision
 	for {
 		target = openRouterOverflowTarget(paidCtx, target)
-		refusal := s.subscriptionStatePaidTargetRefusal(paidCtx, in.subscriptionStateHeaders, paidReq, target)
+		refusal := s.subscriptionStatePaidTargetRefusal(paidCtx, in.SubscriptionStateHeaders, paidReq, target)
 		if refusal == nil {
 			break
 		}
@@ -256,7 +259,7 @@ func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in failov
 		var err error
 		target, err = s.Route(paidCtx, paidReq)
 		if err != nil {
-			fallback, ok := s.openRouterOverflowFallbackTarget(paidCtx, paidReq, paidModels, in.initialDecision)
+			fallback, ok := s.openRouterOverflowFallbackTarget(paidCtx, paidReq, paidModels, in.InitialDecision)
 			if !ok {
 				return -1, includedFailureOr(includedFailure, err)
 			}
@@ -304,8 +307,8 @@ func (s *Service) subscriptionStatePaidTargetRefusal(ctx context.Context, header
 	if _, permitted := paidReq.Candidates.AllowedModels[target.Model]; !permitted {
 		return router.ErrAllowlistEmptiesPool
 	}
-	resolvedCredentials := s.resolveCredentials(clearCredentials(ctx), target.Provider, target.Model, headers)
-	if servedOnSubscription(resolvedCredentials) || servedOnCodexSubscription(resolvedCredentials) {
+	resolvedCredentials := s.resolveCredentials(credentials.ClearCredentials(ctx), target.Provider, target.Model, headers)
+	if credentials.ServedOnSubscription(resolvedCredentials) || credentials.ServedOnCodexSubscription(resolvedCredentials) {
 		return router.ErrAllowlistEmptiesPool
 	}
 	if err := s.subscriptionAPIAuthorization(s.withSubscriptionFundingAuthorization(ctx, headers), target.Provider, target.Model); err != nil {
@@ -317,34 +320,34 @@ func (s *Service) subscriptionStatePaidTargetRefusal(ctx context.Context, header
 	return nil
 }
 
-func (s *Service) dispatchSubscriptionStateTarget(ctx context.Context, in failoverInputs, target router.Decision, usesIncludedSubscription bool) (int, error) {
-	ctx = s.resolveCredentials(clearCredentials(ctx), target.Provider, target.Model, in.subscriptionStateHeaders)
+func (s *Service) dispatchSubscriptionStateTarget(ctx context.Context, in dispatch.FailoverInputs, target router.Decision, usesIncludedSubscription bool) (int, error) {
+	ctx = s.resolveCredentials(credentials.ClearCredentials(ctx), target.Provider, target.Model, in.SubscriptionStateHeaders)
 	resolvedTargetBindings := s.subscriptionStateTargetBindings(ctx, target)
-	if !usesIncludedSubscription && in.onSubscriptionStatePaidTarget != nil {
-		in.onSubscriptionStatePaidTarget(target, resolvedTargetBindings)
+	if !usesIncludedSubscription && in.OnSubscriptionStatePaidTarget != nil {
+		in.OnSubscriptionStatePaidTarget(target, resolvedTargetBindings)
 	}
-	attempt, err := in.buildAlternative(target)
+	attempt, err := in.BuildAlternative(target)
 	if err != nil {
 		return -1, err
 	}
-	if in.buf != nil {
-		in.buf.Discard()
+	if in.Prelude != nil {
+		in.Prelude.Discard()
 	}
-	in.initialDecision = target
-	in.attempt = attempt
-	in.bindings = resolvedTargetBindings
+	in.InitialDecision = target
+	in.Attempt = attempt
+	in.Bindings = resolvedTargetBindings
 	if usesIncludedSubscription {
-		in.bindings = []catalog.ProviderBinding{{Provider: target.Provider}}
-		in.deferFlushOnExhaustion = true
+		in.Bindings = []catalog.ProviderBinding{{Provider: target.Provider}}
+		in.DeferFlushOnExhaustion = true
 	}
-	if in.onSubscriptionStateTarget != nil {
-		in.onSubscriptionStateTarget(target, in.bindings)
-	} else if in.onAlternative != nil {
-		in.onAlternative(target)
+	if in.OnSubscriptionStateTarget != nil {
+		in.OnSubscriptionStateTarget(target, in.Bindings)
+	} else if in.OnAlternative != nil {
+		in.OnAlternative(target)
 	}
-	winner, err := s.dispatchWithFallback(ctx, in)
-	if err == nil && in.subscriptionStateWinnerProvider != nil && winner >= 0 && winner < len(resolvedTargetBindings) {
-		*in.subscriptionStateWinnerProvider = resolvedTargetBindings[winner].Provider
+	winner, err := fallbackFor(s).Dispatch(ctx, in)
+	if err == nil && in.SubscriptionStateWinnerProvider != nil && winner >= 0 && winner < len(resolvedTargetBindings) {
+		*in.SubscriptionStateWinnerProvider = resolvedTargetBindings[winner].Provider
 	}
 	return winner, err
 }

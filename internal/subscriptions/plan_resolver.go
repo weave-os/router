@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"time"
 
+	"weave-os/router/internal/credentials/usage"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
-	"weave-os/router/internal/proxy/usage"
 
 	"github.com/google/uuid"
 	lru "github.com/hashicorp/golang-lru/v2"
@@ -65,6 +65,9 @@ func (r *PlanResolver) Resolve(ctx context.Context, token []byte) providers.Subs
 		if err != nil || plan == providers.SubscriptionPlanUnknown {
 			plan = providers.SubscriptionPlanUnknown
 			ttl = 15 * time.Second
+			if previous, seen := r.entries.Peek(key); err != nil && seen {
+				plan = previous.plan
+			}
 		}
 		reading := subscriptionPlanReading{plan: plan, expiresAt: r.now().Add(ttl)}
 		r.entries.Add(key, reading)

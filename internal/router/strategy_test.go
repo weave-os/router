@@ -12,7 +12,13 @@ func TestIsHMMStrategy(t *testing.T) {
 	assert.True(t, IsHMMStrategy(StrategyHMMEmbedding))
 	assert.True(t, IsHMMStrategy(StrategyHMMBeta))
 	assert.False(t, IsHMMStrategy(Strategy("cluster")))
-	assert.False(t, IsHMMStrategy(StrategyRL))
+	assert.False(t, IsHMMStrategy(Strategy("rl")))
+}
+
+func TestClassifiesThreads(t *testing.T) {
+	assert.True(t, ClassifiesThreads(StrategyLLMClassifier))
+	assert.False(t, ClassifiesThreads(StrategyHMM))
+	assert.False(t, ClassifiesThreads(""))
 }
 
 func TestStrategySelectionCarriesStrategyAndRoutingModelInOneValue(t *testing.T) {

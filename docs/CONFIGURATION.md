@@ -11,6 +11,7 @@ This page is the exhaustive reference; the [README](../README.md) has the
   - [Key-pair auth](#key-pair-auth)
   - [Snowflake workload identity federation](#workload-identity-federation)
   - [Anthropic workload identity federation](#anthropic-workload-identity-federation)
+  - [Upstream gateway service mode](#upstream-gateway-service-mode)
 - [Postgres](#postgres)
 - [Server](#server)
 - [Upstream transport and stream watchdogs](#upstream-transport-and-stream-watchdogs)
@@ -20,6 +21,7 @@ This page is the exhaustive reference; the [README](../README.md) has the
 - [Per-organization flag overrides](#per-organization-flag-overrides)
   - [Task-arm experiment](#task-arm-experiment)
 - [Plan-aware subscription routing](#plan-aware-subscription-routing)
+- [The `weave-auto-efficient` routing model](#the-weave-auto-efficient-routing-model)
 - [Provider and model exclusions](#provider-and-model-exclusions)
 - [Policy sidecars](#policy-sidecars)
 - [Task-domain classifier](#task-domain-classifier)
@@ -543,9 +545,80 @@ prepaid credits. Once enabled, a BYOK turn debits no inference cost (the
 customer paid their own provider). A platform fee can be charged on top,
 recorded as a separate `byok_fee` ledger row: set `BYOK_FEE_RATE` to a
 fraction of upstream cost (e.g. `0.05` for 5%). The default is `0` — no
-fee, and no `byok_fee` row is written. A BYOK turn served while credits are
-depleted or a spend cap is reached is never charged the fee, so it adds
-nothing to the balance or to any spend cap.
+fee, and no `byok_fee` row is written. A turn the organization cannot pay
+for (credits depleted or a spend cap reached) still serves on the customer's
+own key at a zero rate. With a rate above zero the organization cannot pay
+the fee, so that turn is refused with the usual 402 before the key is called.
+
+### Upstream gateway service mode
+
+An upstream AI gateway can call the router server-to-server for Claude Code.
+The gateway authenticates with a short-lived OIDC ID token that it signs as its
+own issuer. By default it calls `POST /v1/route` and gets back a model and
+effort to serve itself. An issuer with the `messages` surface can instead send
+`/v1/messages`, and the router serves the turn through the installation's
+existing provider keys (for example `auth_type=wif`). See
+[UPSTREAM_GATEWAY_SERVICE.md](UPSTREAM_GATEWAY_SERVICE.md).
+
+`route_decision_format` is an organization-only string flag override
+(Admin → Router → Flags): `full` (default) returns `model`, `effort`,
+`provider` and `reason` with the existing error bodies plus `error.code`;
+`compact` returns only `model`, `effort` and `thinking`, limited to the
+`route_decision_models` organization string override (comma-separated catalog
+model IDs, default `claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5`, read
+from the stored organization overrides and never from `x-weave-flag-overrides`; any
+other pick is `503 no_decision`), writes the decision as the session pin, and returns route
+errors as `{"error":{"code","message"}}`. It applies to `/v1/route` for any
+credential, including a router key. Set `compact` on an upstream gateway's
+organization and restrict its installation's `AllowedModels` to the same
+models.
+
+`ROUTER_UPSTREAM_GATEWAY_ISSUERS` holds a JSON array. Unset or empty disables
+the mode, and an invalid entry aborts boot:
+
+```json
+[{
+  "issuer_url": "https://issuer.gateway.example",
+  "audience": "router-inference",
+  "subjects": ["gateway-workload"],
+  "algorithms": ["RS256"],
+  "max_lifetime": "1h",
+  "session_issuer_kid": "<kid returned by POST /internal/v1/session-issuers>",
+  "session_headers": ["X-Gateway-Session-Id"],
+  "surfaces": ["route"]
+}]
+```
+
+| Field | Default | Effect |
+| ----- | ------- | ------ |
+| `issuer_url` | *(required)* | Exact `iss` claim. Must be `https`. Keys come from `<issuer_url>/.well-known/openid-configuration` → `jwks_uri`, cached for 10 minutes. |
+| `audience` | *(required)* | Required `aud` claim. |
+| `subjects` | *(required)* | Allowed `sub` claims. |
+| `algorithms` | `RS256`, `ES256` | Allowed asymmetric signing algorithms. `HS*` and `none` are rejected. |
+| `max_lifetime` | `1h` | Longest accepted `exp - iat`. |
+| `session_issuer_kid` | *(required)* | A registered session issuer. It binds the gateway to one installation, and that installation's routing policy, allowed models, provider keys and billing apply. Revoking the issuer disables the gateway. `rs_` session tokens signed by this issuer also run in gateway mode and are limited to its `surfaces`, so register a dedicated issuer for the gateway rather than one the installation's clients already use. |
+| `session_headers` | *(none)* | For OIDC tokens, inbound headers to read the session ID from, in order. Falls back to `X-Claude-Code-Session-Id`. A request without one is served unpinned. An `rs_` token's `sub` is always the session. |
+| `surfaces` | `route` | Where the credential is accepted: `route` is the decision-only `POST /v1/route`; `messages` is `/v1/messages` and `/v1/messages/count_tokens`, served by the router. An empty list fails boot. |
+
+Unknown fields are rejected, so a stale `user_email_headers` entry aborts boot.
+
+In this mode the router:
+
+- applies to the gateway's OIDC token and to `rs_` session tokens signed by
+  the bound session issuer alike;
+- accepts the credential only on the issuer's `surfaces`, and removes it from
+  the request once it is verified, so it is never forwarded upstream;
+- stores and forwards no end-user email: `X-Weave-User-Email`,
+  `X-Weave-User-Name` and Claude Code's `metadata.user_id` are dropped, and no
+  baggage or identity header is sent upstream;
+- copies the provider key's `forwarded_client_headers` (for example
+  `traceparent` or a request ID) from the inbound request. An echoed
+  `traceparent` wins over the one the router's tracing would inject;
+- marks its inner call with `X-Weave-Router-Hop` and refuses an inbound
+  gateway request that carries it (`upstream_gateway_loop_detected`);
+- refuses to send any routing model (`weave-*`) to an upstream provider;
+- hides terminal surfaces (routing markers and feedback links), as
+  `hide_terminal_surfaces` does.
 
 ## Postgres
 
@@ -572,15 +645,29 @@ Set `DATABASE_URL` directly, or compose it from the individual vars:
 | ------------------------ | ------------ | ------- |
 | `PORT`                   | `8080`       | HTTP listen port. |
 | `ROUTER_DEPLOYMENT_MODE` | `selfhosted` | `selfhosted` mounts `/ui/*` and `/admin/v1/*`. `managed` skips both (for SaaS deployments with a separate admin UI). |
+| `ROUTER_UI_ENABLED`      | *(auto)*     | A boolean: `true`/`yes`/`on`/`1` or `false`/`no`/`off`/`0`, any case. Off stops a `selfhosted` router from mounting `/`, `/ui/*` and `/admin/v1/*`. `/v1/*`, `/internal/v1/*`, the health probes and `/v1/version` stay mounted. Any other non-empty value also turns it off, so a misspelling never leaves the console exposed. Unset or empty, the dashboard is on unless `ROUTER_INTERNAL_SERVICE_TOKEN` is set, which means a self-hosted Weave app owns the router's keys and settings (see [`SELF_HOSTED.md`](SELF_HOSTED.md)). Has no effect in `managed` mode, which never mounts the dashboard. |
 | `ROUTER_ADMIN_PASSWORD`  | *(none)*     | Dashboard password. When unset, inference stays available but dashboard login and management endpoints return `admin_login_disabled`. |
 | `ROUTER_COOKIE_INSECURE` | `false`      | Set to `true` only for plain-HTTP local development; otherwise the admin session cookie is always `Secure`, `HttpOnly` and `SameSite=Lax`. |
 | `ROUTER_RESTRICT_UPSTREAM_EGRESS` | follows `ROUTER_DEPLOYMENT_MODE` | When true, provider adapters refuse to dial an upstream that resolves outside the public internet (loopback, private, link-local, CGNAT). Defaults to true in `managed` mode and false in `selfhosted`, where pointing a provider at an in-cluster or loopback gateway is normal. While on, provider adapters also ignore `HTTP_PROXY`/`HTTPS_PROXY`, since a proxied connection makes the destination unverifiable. |
 | `ROUTER_INFERENCE_ORGANIZATION_ALLOWLIST` | *(none)* | Comma-separated organization IDs (installation external IDs) allowed to authenticate. When set, router keys and session tokens for any other organization get `403 organization_not_allowed` before routing or dispatch. Signed internal test plans are exempt. Use it on shared non-production deployments so self-serve signups cannot spend provider keys. |
 | `ROUTER_MODEL_DISCOVERY_PRIVATE_ORIGINS` | *(none)* | Comma-separated exact origins allowed to use private addresses for model discovery (for example, `https://gateway.internal:8443`). Discovery always blocks non-public destinations otherwise and always ignores ambient proxies, regardless of `ROUTER_RESTRICT_UPSTREAM_EGRESS`. Entries may contain only scheme, host, and port; paths, wildcards, and CIDRs are rejected at startup. |
 
+### Version endpoint
+
+`GET /v1/version` needs no key. Besides the build fields it reports:
+
+- `router_schema_version`: the highest applied router migration, read from
+  `router.schema_migrations` on each request. It is omitted when the database is
+  unreachable or the migration row is dirty, so callers treat a missing value as
+  unknown.
+- `serving_source`: `{target, activation_id, selection_set_sha256}` of the managed
+  activation a self-hosted serving registry was exported from (see
+  [`SERVING_CONTROL.md`](SERVING_CONTROL.md#self-hosted-export)). It is omitted
+  for managed workers and for registries without export provenance.
+
 ### Admin authentication
 
-- Inference routes accept a router key (`rk_` as a bearer token, `x-api-key` or the router key header) or a delegated session token, never the admin cookie. `/v1/analytics/*` takes only `ra_` analytics keys, and public discovery routes such as `/v1/version` need no key.
+- Inference routes accept a router key (`rk_` as a bearer token, `x-api-key` or the router key header) or a delegated session token, never the admin cookie. The deprecated `/v1/analytics/*` routes take only `ra_` analytics keys, and public discovery routes such as `/v1/version` need no key.
 - Read-only `/admin/v1/*` routes accept the admin cookie or a router key. A missing, stale or tampered cookie falls through to router-key auth.
 - Control-plane mutations (minting or rotating keys, provider credentials) require the admin cookie; a leaked router key is rejected.
 - Login is throttled per immediate TCP peer, not `X-Forwarded-For`, so rotating that header cannot bypass the failure limit.
@@ -604,7 +691,9 @@ Every value is whole seconds (or a count); an unset, unparsable or non-positive 
 
 ## Managed serving (`ROUTER_SERVING_*`)
 
-These variables apply to managed workers that admit and serve requests directly.
+These variables apply to managed workers that admit and serve requests directly,
+and to self-hosted routers serving an exported registry: `policyctl serving
+export-selfhosted` prints the exact values under `router_env`.
 The public hostname selects the stable fleet (Default, Boost and Max); a separate
 internal hostname selects the isolated internal fleet. Self-hosted deployments
 leave them unset.
@@ -621,8 +710,9 @@ kept out of revision-specific stamping.
 
 | Variable | Read by | Source | Absent or invalid |
 | --- | --- | --- | --- |
-| `ROUTER_SERVING_REGISTRY_URI` | Worker | Terraform and deploy script (worker) | Falls back to `WEAVE_REGISTRY_URI`, then `gs://weave_ml/weave_registry`; set it explicitly. |
-| `ROUTER_SERVING_TARGET` | Worker | Deploy script and Terraform | Boot fails. Must name a known target (`staging`, `prod/stable`, `prod/weave-internal`). |
+| `ROUTER_SERVING_REGISTRY_URI` | Worker | Terraform and deploy script (worker) | Falls back to `WEAVE_REGISTRY_URI`, then `gs://weave_ml/weave_registry`; set it explicitly. A local path instead serves a read-only serving registry directory, which the local compose stack bakes from `smoke/hmmstub` and a self-hosted install receives from `policyctl serving export-selfhosted`. A local directory's classifier runtime bindings get the same schema, environment, release, revision and digest checks as GCS, but skip the managed project and https Cloud Run origin checks, because the local stub classifier is a plain-http compose container. |
+| `ROUTER_ALLOW_LOCAL_SERVING_REGISTRY` | Worker | Local compose and smoke only | `true` lets `ROUTER_DEPLOYMENT_MODE=managed` serve from a local `ROUTER_SERVING_REGISTRY_URI` directory and logs a startup warning. Unset, a managed worker refuses a non-`gs://` serving registry. Never set it on a deployed worker. |
+| `ROUTER_SERVING_TARGET` | Worker | Deploy script and Terraform | Boot fails. Must name a known target (`staging`, `prod/stable`, `prod/weave-internal`, `prod/beta`). The target's channel scopes admission; see [Serving channels](#serving-channels-and-channel-permission). |
 | `ROUTER_SERVING_PROJECT` | Worker | Deploy script and Terraform | Boot fails. |
 | `ROUTER_SERVING_REGION` | Worker | Deploy script and Terraform | Boot fails. |
 | `ROUTER_SERVING_IMAGE_DIGEST` | Worker | Deploy script | Boot fails. Must be an exact image digest. |
@@ -653,6 +743,49 @@ The `policyctl serving` runner and worker fleets must also share `PUBSUB_PROJECT
 and `PUBSUB_TOPIC_ROUTER_POLICY_INVALIDATION` so activation invalidations reach
 the admission caches using the same Pub/Sub project and topic.
 
+### Serving channels and channel permission
+
+A worker serves one channel: `prod/stable` is `stable`, `prod/weave-internal`
+is `internal`, and `prod/beta` is `beta`. The host a client calls decides the channel; the alias decides the role.
+The three channels are permanent serving configuration, not an experiment: `beta` is the
+supported channel for running a release ahead of stable, and is not scheduled for removal.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `ROUTER_STABLE_BASE_URL` | *(none)* | Stable client base URL, named in the `403 serving_channel_not_permitted` body so a refused client can fall back. |
+| `ROUTER_BETA_BASE_URL` | *(none)* | Beta client base URL, named in the `421 misdirected_serving_channel` body. |
+
+Admission resolves the target from the worker's channel and
+`router.installation_channel_permissions`. A managed worker refuses to start
+unless its admission is scoped to its own target and channel, and admission
+with no worker identity fails closed rather than skipping the permission check:
+
+- **Stable and internal** keep the enrollment-decided target
+  (`installation_lane_enrollments.internal_enrolled` and credential-subject
+  internal enrollment), exactly as before permissions existed. Stable needs no
+  row. A permission row never grants `internal`: experimental strategies and
+  classifier variants stay staff-only through internal enrollment and
+  `ExperimentalRoutingModelsPermitted`.
+- **Any other channel (beta)** is opt-in and fails closed: an installation
+  without that channel's row gets `403 serving_channel_not_permitted`, which
+  names the channel and the stable base URL. The permission generation is
+  folded into the enrollment generation, so a revoke and re-grant rebinds live
+  sessions.
+- `weave-auto-beta` is a synonym of `weave-auto` that only a beta worker serves.
+  Any other worker returns `421 misdirected_serving_channel` with the beta base
+  URL before admission, so no session binding or attribution row is written.
+- The session binding key carries no target. Inside the locked admission
+  transaction, before the upsert, a conversation bound to one host-decided
+  target that arrives on another gets `409 start_new_thread_to_change_router`.
+  Moves between enrollment-decided targets still rebind, as an enrollment flip
+  always has.
+
+Writers of `installation_channel_permissions` take the installation row's
+exclusive lock. A write reaches the next uncached admission at once; a cached
+admission decision keeps serving for up to its 30-second TTL. A writer that
+must cut access sooner publishes an installation invalidation, which drops that
+installation's cached admissions on every replica.
+
 Cache invalidation is a broadcast: each replica creates its own subscription
 (with an expiration TTL that reclaims subscriptions leaked by a crashed replica)
 because a shared subscription would load-balance messages and leave other
@@ -682,7 +815,6 @@ sweep backstops any lost signal.
 | `ROUTER_HANDOVER_PROVIDER`        | `anthropic`                  | Provider whose registered client runs handover and compaction summaries. Must have a catalog binding for `ROUTER_HANDOVER_MODEL` and `ROUTER_COMPACTION_MODEL`; otherwise boot fails. |
 | `ROUTER_HANDOVER_MODEL`           | `claude-haiku-4-5`           | Model for switch-turn handover summaries. Must be one of the `handover_summary` policy's fixed catalog models in [`POLICY_INFERENCE.md`](POLICY_INFERENCE.md); any other value fails boot rather than substituting a default. |
 | `ROUTER_COMPACTION_MODEL`         | `claude-sonnet-5`            | Fallback Anthropic family for compaction when no eligible session model is available. Selection upgrades to the newest eligible catalog version in that family, including session-derived choices. The configured model must bind on `ROUTER_HANDOVER_PROVIDER` and belong to the compaction policies' reviewed catalog set in [`POLICY_INFERENCE.md`](POLICY_INFERENCE.md); otherwise boot fails. Claude Code's client-side compaction still requires direct Anthropic; Codex checkpoint compaction can reuse other providers. Explicit `ROUTER_HARD_PIN_MODEL` overrides remain exact. |
-| `ROUTER_COMPACTION_TIMEOUT_MS`    | `90000`                      | Hard timeout for one compaction-handover summary call (separate from `ROUTER_HANDOVER_TIMEOUT_MS`; a Sonnet-class summary of a near-full window is slow). On timeout the full history is kept. |
 | `ROUTER_ESCALATION_JUDGE_ENABLED` | `false` | Enables the optional Weave-funded Switchyard LLM judge and requires `FIREWORKS_API_KEY`. The judge uses only the Fireworks binding for `z-ai/glm-5.3-flash`. |
 | `ROUTER_ESCALATION_SHADOW_CLASSIFIER_DEFAULT` | `none` | Shadow classifier (`llm_escalation` or `switchyard_llm_v1`) for installations with no escalation selection and no active classifier. `switchyard_llm_v1` requires `ROUTER_ESCALATION_JUDGE_ENABLED=true`; `llm_escalation` requires `ROUTER_LLM_ESCALATION_URL` and `ROUTER_LLM_ESCALATION_API_KEY`; startup fails otherwise. Shadow judging uses its own pool of 8 slots per instance. Each successful verdict is written to the judge's auxiliary telemetry row (`classifier_predicted_label`); failed judgments keep their cost row with no label. |
 | `ROUTER_ESCALATION_JUDGE_ACTIVE_ENABLED` | `false` | Allows `switchyard_llm_v1` to be selected as the active classifier. Keep false during shadow evaluation; requires `ROUTER_ESCALATION_JUDGE_ENABLED=true`. |
@@ -723,7 +855,6 @@ and keeps the default.
 | `ROUTER_NATIVE_OPENAI_RESPONSE_SIGNALS` | `true` | The same extraction for the OpenAI-native chat/completions and `/v1/responses` passthrough surfaces. |
 | `ROUTER_BAND_SWAP` | `false` | Per-turn large-vs-small action-classifier swap; enabling loads the compiled-in head. |
 | `ROUTER_TURN_SIGNAL_CAPTURE_ENABLED` | `true` | Per-turn signal snapshot on telemetry rows. Always skipped for opted-out installations. |
-| `ROUTER_TEXT_REPETITION_BREAK_ENABLED` | `true` | Enforcing text-repetition break; turn off if it false-positives on legitimately repeated narration. |
 | `ROUTER_HMM_DOWNGRADE_GATE` | `false` | Confidence floor for authoritative HMM picks that are cheaper than the pin (mirror of the upgrade gate). |
 | `ROUTER_HMM_DOWNGRADE_HYSTERESIS_TURNS` | `hmm.DefaultDowngradeHysteresisTurns`, 0 allowed | Consecutive cheaper-than-pin authoritative HMM votes required before a downgrade is served. Set to `0` to switch on the first vote. |
 | `ROUTER_HMM_DOWNGRADE_HYSTERESIS_SHADOW_TURNS` | `2`, 0 allowed | Telemetry threshold for served authoritative HMM downgrades. Set to `0` to disable this shadow. |
@@ -758,7 +889,7 @@ without that floor.
 | `ROUTER_HMM_UPGRADE_VOTES` | `3` | Consecutive same-group expensive votes required before the shadow evidence policy would switch. `0` disables vote hysteresis. |
 | `ROUTER_HMM_UPGRADE_SHADOW_MARGIN` | unset | Top-1 minus top-2 classifier margin threshold in `[0,1]`. Unset falls back to the score gate for margin-needed cases. |
 | `ROUTER_HMM_UPGRADE_SHADOW_STALE_AFTER` | unset | Pin-age cutoff as a Go duration. Unset or `0s` disables the stale-pin rule. |
-| (no env var; installation override `switch_decide_shadow`) | `true` | Experiment, expires 2026-12-02. Logs `router.switch_shadow` with what the unified switch rule would serve on HMM cost-gate turns. Observation only. |
+| (no env var; installation override `switch_decide_shadow`) | `true` | Experiment, expires 2026-12-21. Logs `router.switch_shadow` with what the eviction-cost switch rule (downgrade horizon 10 turns, upgrade 25) would serve on HMM cost-gate turns, with its predicted rewrite cost and move value. Observation only. |
 | `ROUTER_HMM_UPGRADE_CONFIDENCE_THRESHOLD` | `0.50` | Minimum top-class classifier probability (four groups, floor 0.25) for an upgrade to a pricier model than the session pin. |
 | `ROUTER_HMM_UPGRADE_GATE` | `true` | Confidence-floor kill switch, used when policy is `score`. |
 | `ROUTER_HMM_UPGRADE_SLIDING_THRESHOLD` | `false` | Upgrade by the predicted class's probability, bypassing the confidence floor. From a low/medium pin, maximum at 0.3-0.5 serves high and at >=0.5 maximum; from low, high at 0.3-0.5 serves medium and at >=0.5 high, and medium at >=0.3 serves medium; from medium, high needs >=0.4; from high, maximum needs >=0.5. Below a band, and for other transitions, the gates above decide. Installation override `authoritative_upgrade_sliding_threshold`. |
@@ -936,6 +1067,45 @@ OpenRouter overflow lane is on and the model has no OpenRouter binding). Turns
 with no paid capacity behind them (credits depleted or spend cap reached) still
 serve on the subscription.
 
+## The `weave-auto-efficient` routing model
+
+`weave-auto-efficient` is an automatic routing model served from its own
+serving profile lane, so one installation serves `weave-auto` and
+`weave-auto-efficient` side by side, chosen per request by model name. It is
+not listed in `/v1/models` or the installers.
+
+- **Roster.** The efficient roster is an ordinary profile policy: it is
+  authored, compiled, catalog-validated, published and promoted like any other
+  profile lane (see [SERVING_CONTROL.md](SERVING_CONTROL.md#shared-code-cohorts-and-roster-configuration-selection-v3)).
+- **Assignment.** `router.installation_routing_model_profile_assignments`
+  names, per installation and routing model, the profile key whose policy
+  serves it. `weave-auto` keeps using `router.installation_profile_assignments`.
+  An installation without a `weave-auto-efficient` row, or a request admitted
+  through a subscriber plan, gets `403 routing_model_not_permitted`; it never
+  falls back to the `weave-auto` profile.
+- **Unserved assignment.** Each serving target serves only the profiles in its
+  active selection set. A request whose assigned profile is absent from the
+  target that received it is refused, never served from the default lane:
+  `weave-auto-efficient` gets `403 routing_model_not_permitted`, and a
+  `weave-auto` profile assignment gets `403 serving_admission_rejected`. Both
+  are expected refusals, not admission outages (`503`).
+- **Conversation pinning.** A conversation keeps the routing model it started
+  with: switching between `weave-auto` and `weave-auto-efficient` returns
+  `409 start_new_thread_to_change_router`. A request that omits `model` is
+  served as `weave-auto`, so it counts as that switch. A request in that
+  conversation that names no routing model (`/v1/messages/count_tokens`, or a
+  concrete model) keeps the conversation's `weave-auto-efficient` profile
+  instead of rebinding it to the `weave-auto` profile.
+- **Managed only.** The efficient profile exists only under managed serving
+  admission. A self-hosted router without it refuses `weave-auto-efficient`
+  with `403 routing_model_not_permitted` rather than serving the default roster.
+- **Savings.** Its counterfactual and dashboard comparison price turns at
+  `claude-sonnet-5-5` (`policy.SavingsComparisonFor`) instead of
+  the client baseline. The admin dashboard summary and drill-down name the
+  comparison model each report used; a report that spans both reads
+  `mixed (Claude Opus 5.5 / Claude Sonnet 5.5)` and lists savings per
+  comparison model in `comparison_models`.
+
 ## Provider and model exclusions
 
 Exclusions keep traffic away from a provider or model — the control to reach
@@ -1097,17 +1267,13 @@ Go-owned deterministic selection are documented in
 | `ROUTER_POLICY_SIDECAR_AUTH`       | *(none)* | JSON object mapping configured generic strategy IDs to `none`, `google-id-token`, or `bearer`. Google ID-token mode uses the exact sidecar origin as the token audience and fails startup when application default credentials cannot build the client. |
 | `ROUTER_POLICY_SIDECAR_BEARER_TOKENS` | *(none)* | Secret JSON object mapping each strategy using `bearer` auth to its token. Bearer auth requires HTTPS by default. Set `allow_http_bearer: true` in the endpoint object only for sidecars on a private network, such as the benchmark Docker network. |
 | `ROUTER_POLICY_SIDECAR_TIMEOUT_MS` | `3000`  | Total timeout for each generic policy decision, including transient retries. Also bounds startup capability discovery. |
-| `ROUTER_POLICY_ENVIRONMENT`        | *(none)* | Policy registry environment the HMM strategies load their release from (`WEAVE_REGISTRY_URI`). Ignored under managed serving admission. An invalid release refuses boot. |
+| `ROUTER_POLICY_ENVIRONMENT`        | *(none)* | Local-dev only (`make up-hmm`): policy registry environment whose stable lane head the frozen HMM sidecar's v4 release is read from (`WEAVE_REGISTRY_URI`). Managed boot refuses it. TODO: remove once a public v5 classifier package exists. |
 | `ROUTER_POLICY_RELEASE_DIR`        | *(none)* | Local policy release directory, used instead of the registry for local and benchmark runs; sidecar auth defaults to `none`. With neither variable set, HMM strategies return 503. |
 | `ROUTER_HMM_SIDECAR_URL`           | *(none)* | HMM sidecar origin for a `ROUTER_POLICY_RELEASE_DIR` release. |
 | `ROUTER_HMM_SIDECAR_TIMEOUT_MS`    | `3000`  | Total HMM decision timeout. |
 | `ROUTER_HMM_SIDECAR_ATTEMPT_TIMEOUT_MS` | 60% of the decision timeout | Bounds a single HMM attempt so one stalled sidecar instance cannot spend the whole decision budget before the retries run. Set it equal to `ROUTER_HMM_SIDECAR_TIMEOUT_MS`, or to `0`, to let one attempt use the full budget. |
 | `ROUTER_HMM_SIDECAR_AUTH`          | `none`  | Authentication for the HMM sidecar. Use `google-id-token` for managed Cloud Run; the exact sidecar origin is used as the token audience. |
 | `ROUTER_POLICY_PIN_ENABLED`        | `false` | Registers the `x-weave-policy-pin: <policy_artifact_sha256>@<roster_sha256>` header on `/v1/messages`, `/v1/chat/completions`, `/v1/route` and `/v1/route/preview`. Off (default) the middleware is not registered, so the header has no effect and the telemetry columns `policy_pin_requested` / `policy_pin_honoured` stay NULL. On, the header value is only parsed for installations with `policy_header_overrides_enabled`: for every other installation the value (valid or not) is never inspected, the response is identical to a request without the header, and telemetry records `requested=true, honoured=false`. For an authorized installation a malformed value is HTTP 400 (`policy_pin_malformed`); a well-formed pin is honoured on policy-scored turns, which are scored fresh by the HMM sidecar with exactly that artifact (`HMM_PACKAGE_REGISTRY`) and select the arm from exactly that roster — session-sticky pins, `/force-model`, usage-bypass, blind-experiment passthrough and planner stays are not consulted. Auto/empty/`weave-*` routing-model probes are independently scored without conversation state, including under an authorized policy pin. Non-scored utility exceptions retain their own path: probes with concrete models preserve the requested target unless explicitly overridden, compaction keeps its safeguard, and explicitly deployment-pinned titles keep their override. These exceptions may succeed with `policy_pin_honoured=false`. On policy-scored turns, if the artifact or roster is not loaded, or any path would serve a model the pinned policy did not pick, the turn fails HTTP 503 with typed reason `policy_pin_unavailable` and the telemetry row is written with `policy_pin_honoured=false` — an authorized pin never yields a 2xx with `policy_pin_honoured=false` on these turns, and the router never falls through to the current artifact or roster. |
-| `ROUTER_RL_SIDECAR_URL`            | *(none)* | Legacy built-in RL registration. Prefer the generic map for new strategies. |
-| `ROUTER_RL_SIDECAR_TIMEOUT_MS`     | `3000`  | Total RL decision timeout. |
-| `ROUTER_RL_SIDECAR_MODAL_KEY`      | *(none)* | Optional Modal proxy token id (`Modal-Key`) when the RL sidecar is a Modal ASGI app with `requires_proxy_auth`. |
-| `ROUTER_RL_SIDECAR_MODAL_SECRET`   | *(none)* | Optional Modal proxy token secret (`Modal-Secret`); required when `ROUTER_RL_SIDECAR_MODAL_KEY` is set. |
 
 `GET /capabilities` is queried at router startup. A failed probe does not
 silently remove the strategy: serving stays registered and fails closed if
@@ -1200,7 +1366,7 @@ fully disabled at zero runtime cost. Everything the router records leaves the
 process over OTLP only — there is no hardcoded analytics endpoint.
 
 Router-originated provider calls that are not the client's turn (switch
-handover, pre-compaction and compaction-handover summaries) are billed to the
+handover and pre-compaction summaries) are billed to the
 customer and recorded with span type `router.auxiliary_inference`, never
 `router.upstream`, so request counts and policy training data exclude them.
 Weave-funded overhead uses `router.platform_auxiliary_inference` and stays out
@@ -1275,6 +1441,8 @@ Successful proxied responses report a per-request context snapshot in headers:
 The estimate describes input to this Router request. The window describes the binding that served it, including provider failover. It does not describe the client's private context budget or the maximum window of the eligible pool. A conservative estimate can exceed the served window when the Router admits the widest candidates for the provider to decide actual fit. Do not derive client usage percentages or warnings from it. Omitted, unknown-version, or invalid values are unavailable, never zero. Clients must retain existing model displays when companions are absent. Native CLI integrations need no CORS changes.
 
 Anthropic Messages, OpenAI Chat Completions/Responses through the HTTP adapter, and Gemini replies carry this contract. Non-HTTP transports that cannot preserve headers must omit the display.
+
+The serving release headers `X-Weave-Release-SHA` and `X-Weave-Policy-SHA` are not part of this contract. They appear only on `GET /v1/display-settings` for an installation that opted in, never on model or inference responses or refusals; see "Release response headers" in [SERVING_CONTROL.md](SERVING_CONTROL.md).
 
 The authenticated `GET /v1/sessions/:session_id/cost` response optionally includes `context_snapshot` for the latest conversation request (main loop, tool result, or client compaction) in that installation/session. It contains version, estimate kind/tokens, served window, output reserve, requested/served models, request ID, and UTC request/completion times. Snapshots expire five minutes after completion; a missing, malformed, failed latest request, or older Router omits the field. Title generation, probes, classifiers, recaps, and subagent dispatches do not replace the conversation snapshot. The existing read-key authentication and rate limits apply, and responses use `Cache-Control: no-store`. No eligible-model pool, private thresholds, credentials, or prompt content is returned. Telemetry is asynchronous, so a fetch can lag the completed turn.
 

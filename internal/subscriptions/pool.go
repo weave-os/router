@@ -10,6 +10,7 @@ import (
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 )
 
@@ -19,6 +20,16 @@ const (
 	ProviderClaude Provider = "claude"
 	ProviderCodex  Provider = "codex"
 )
+
+var upstreamPools = map[string]Provider{
+	providers.ProviderAnthropic: ProviderClaude,
+	providers.ProviderOpenAI:    ProviderCodex,
+}
+
+func PoolForUpstream(upstream string) (Provider, bool) {
+	pool, ok := upstreamPools[upstream]
+	return pool, ok
+}
 
 type Account struct {
 	ID                   string
@@ -91,6 +102,8 @@ func (p *Pool) Upsert(account Account) error {
 		if existing.account.Provider != account.Provider || existing.account.OwnerID != account.OwnerID {
 			return ErrProviderMismatch
 		}
+		quotaReactivated := account.TokenRefreshVersion > existing.account.TokenRefreshVersion &&
+			existing.account.State == auth.SubscriptionAccountStateExhausted && account.State.Routable()
 		if account.TokenRefreshVersion < existing.account.TokenRefreshVersion ||
 			account.AccessToken == "" && account.TokenRefreshVersion == existing.account.TokenRefreshVersion {
 			account.TokenRefreshVersion = existing.account.TokenRefreshVersion
@@ -100,8 +113,8 @@ func (p *Pool) Upsert(account Account) error {
 		if existing.account.State == auth.SubscriptionAccountStateActive && account.State == auth.SubscriptionAccountStateUnknown {
 			account.State = existing.account.State
 		}
-		if existing.account.CooldownTil.After(account.CooldownTil) ||
-			existing.account.State == auth.SubscriptionAccountStateCooldown && account.State == auth.SubscriptionAccountStateExhausted && existing.account.CooldownTil.After(p.clock()) {
+		if !quotaReactivated && (existing.account.CooldownTil.After(account.CooldownTil) ||
+			existing.account.State == auth.SubscriptionAccountStateCooldown && account.State == auth.SubscriptionAccountStateExhausted && existing.account.CooldownTil.After(p.clock())) {
 			if existing.account.CooldownTil.After(account.CooldownTil) {
 				account.CooldownTil = existing.account.CooldownTil
 			}

@@ -8,13 +8,12 @@ adapter in `internal/pubsub`, both wired by `cmd/router`.
 
 ## Funding owners
 
-Money lives in typed prepaid books keyed by `Owner`: an organization's balance,
-an individual Max/Boost subscriber's balance (keyed by credential subject, never
-by an organization they work in), and an isolated internal test book. A kind
+Money lives in typed prepaid books keyed by `Owner`: an organization's balance
+and an isolated internal test book. A kind
 with no registered book fails closed with `ErrOwnerKindUnsupported`, meaning
 "this owner cannot pay here", never a fall back to another owner's funds.
-`NewService` binds only the organization book; `WithSubscriberPrepaid` and
-`WithInternalTestPrepaid` opt the others in. `prepaid_test.go` and
+`NewService` binds only the organization book; `WithInternalTestPrepaid` opts
+the test book in. `prepaid_test.go` and
 `test_budget_test.go` pin the isolation.
 
 ## Preflight gates
@@ -32,6 +31,13 @@ with no registered book fails closed with `ErrOwnerKindUnsupported`, meaning
   flight when a cap is nearly reached can together exceed it. A read failure fails closed
   with 503 (`ErrSpendLimitCheckUnavailable`); a key deleted mid-request has no cap
   to enforce.
+- `CheckUserMonthlySpendLimit` decides the engineer UTC-month cap. The effective
+  cap is the base limit (per-user override, else org default) plus this UTC
+  month's approved grants in `model_router_user_spend_grants`; an uncapped user
+  stays uncapped and grants never carry into the next month. A reached cap
+  serves subscription-only when the caller's subscription covers the route and
+  refuses with 402 (`ErrUserMonthlySpendLimitReached`) otherwise. The caller
+  supplies the coverage check, so billing never reads credentials.
 
 ## Subscription-only reasons
 

@@ -86,6 +86,7 @@ test-install: ## Run offline installer regression tests (after make setup-instal
 	@bash install/tests/build_skill_install_test.sh
 	@bash install/tests/opencode_install_test.sh
 	@bash install/tests/copilot_install_test.sh
+	@bash install/tests/antigravity_install_test.sh
 	@bash install/tests/claude_desktop_install_test.sh
 	@node --test install/tests/desktop_shim_test.js
 	@python3 -m unittest discover -s install/pi-router/test -p 'test_*.py'
@@ -104,6 +105,7 @@ test-install: ## Run offline installer regression tests (after make setup-instal
 	@bash install/tests/context_window_test.sh
 	@bash install/tests/claude_weave_auto_test.sh
 	@bash install/tests/client_events_test.sh
+	@bash install/tests/beta_channel_test.sh
 
 embed-registry: ## Re-embed install/directives.tsv + registry.sh into install.sh
 	@bash install/scripts/embed-registry.sh
@@ -207,7 +209,7 @@ dev: ## Run with hot-reload (CompileDaemon)
 up: ## Start the compose stack in the background on the stub HMM policy (no install.sh wiring)
 	docker compose up --build -d
 
-up-hmm: ## Local dev only: start the stack with the frozen HMM sidecar instead of the stub (needs ROUTER_POLICY_ENVIRONMENT)
+up-hmm: ## Local-dev only: start the stack with the frozen HMM sidecar on the legacy v4 lane head from ROUTER_POLICY_ENVIRONMENT (TODO: public v5 classifier package)
 	docker compose -f docker-compose.yml -f sidecars/hmm/docker-compose.yml \
 		--profile hmm build hmm-sidecar
 	CLASSIFIER_IMAGE_DIGEST=$$(docker image inspect --format '{{.Id}}' \

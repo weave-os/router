@@ -17,7 +17,7 @@ import (
 const (
 	directoryHeadFile     = "head.json"
 	releaseObjectPrefix   = "router_policy/v1/releases/sha256/"
-	policyObjectPrefix    = "router_policy/v1/policies/sha256/"
+	PolicyObjectPrefix    = "router_policy/v1/policies/sha256/"
 	directoryHeadRevision = 1
 )
 
@@ -33,7 +33,7 @@ func NewDirectoryRegistry(dir, classifierURL string) (*DirectoryRegistry, error)
 		return nil, err
 	}
 	var probe LaneHead
-	if err := strictDecode(payload, &probe); err != nil {
+	if err := StrictDecode(payload, &probe); err != nil {
 		return nil, fmt.Errorf("decode local lane head: %w", err)
 	}
 	rootURI, found := strings.CutSuffix(probe.ReleaseURI, "/"+releaseObjectPrefix+probe.ReleaseSHA256+".json")
@@ -76,7 +76,7 @@ func (r *DirectoryRegistry) ReadRelease(_ context.Context, ref ObjectRef) (Relea
 }
 
 func (r *DirectoryRegistry) ReadPolicy(_ context.Context, ref ObjectRef) (*rosterdata.Roster, error) {
-	payload, err := r.readExact(ref, policyObjectPrefix)
+	payload, err := r.readExact(ref, PolicyObjectPrefix)
 	if err != nil {
 		return nil, err
 	}
@@ -92,14 +92,18 @@ func (r *DirectoryRegistry) ReadPolicy(_ context.Context, ref ObjectRef) (*roste
 }
 
 func (r *DirectoryRegistry) readExact(ref ObjectRef, requiredPathPrefix string) ([]byte, error) {
-	if !validDigest(ref.SHA256) {
+	return readDirectoryObject(r.dir, r.rootURI, ref, requiredPathPrefix)
+}
+
+func readDirectoryObject(dir, rootURI string, ref ObjectRef, requiredPathPrefix string) ([]byte, error) {
+	if !ValidDigest(ref.SHA256) {
 		return nil, errors.New("immutable object reference has an invalid digest")
 	}
-	relative, found := strings.CutPrefix(ref.URI, r.rootURI+"/")
+	relative, found := strings.CutPrefix(ref.URI, rootURI+"/")
 	if !found || relative != requiredPathPrefix+ref.SHA256+".json" {
 		return nil, errors.New("immutable object URI does not match its digest path")
 	}
-	payload, err := readLocalObject(filepath.Join(r.dir, filepath.FromSlash(relative)))
+	payload, err := readLocalObject(filepath.Join(dir, filepath.FromSlash(relative)))
 	if err != nil {
 		return nil, err
 	}
@@ -118,12 +122,12 @@ func readLocalObject(path string) ([]byte, error) {
 		return nil, fmt.Errorf("open local policy object: %w", err)
 	}
 	defer func() { _ = file.Close() }()
-	payload, err := io.ReadAll(io.LimitReader(file, maxPolicyObjectBytes+1))
+	payload, err := io.ReadAll(io.LimitReader(file, MaxPolicyObjectBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read local policy object: %w", err)
 	}
-	if len(payload) > maxPolicyObjectBytes {
-		return nil, fmt.Errorf("local policy object exceeds %d bytes", maxPolicyObjectBytes)
+	if len(payload) > MaxPolicyObjectBytes {
+		return nil, fmt.Errorf("local policy object exceeds %d bytes", MaxPolicyObjectBytes)
 	}
 	return payload, nil
 }
@@ -138,7 +142,7 @@ func WriteDirectoryRelease(dir string, head LaneHead, releasePayload, policyPayl
 	}
 	objects := map[string][]byte{
 		releaseObjectPrefix + head.ReleaseSHA256 + ".json":   releasePayload,
-		policyObjectPrefix + Digest(policyPayload) + ".json": policyPayload,
+		PolicyObjectPrefix + Digest(policyPayload) + ".json": policyPayload,
 	}
 	for relative, payload := range objects {
 		path := filepath.Join(dir, filepath.FromSlash(relative))
@@ -166,6 +170,26 @@ func WriteDirectoryRelease(dir string, head LaneHead, releasePayload, policyPayl
 	}
 	if err := os.Rename(staged.Name(), filepath.Join(dir, directoryHeadFile)); err != nil {
 		return fmt.Errorf("replace local lane head: %w", err)
+	}
+	return nil
+}
+
+func WriteDirectoryServingRegistry(dir, rootURI string, objects map[string][]byte) error {
+	if err := validateDirectoryServingRoot(rootURI); err != nil {
+		return err
+	}
+	objects[directoryServingRootFile] = []byte(rootURI + "\n")
+	for relative, payload := range objects {
+		if !filepath.IsLocal(filepath.FromSlash(relative)) {
+			return fmt.Errorf("invalid local serving object path %q", relative)
+		}
+		path := filepath.Join(dir, filepath.FromSlash(relative))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return fmt.Errorf("create local serving directory: %w", err)
+		}
+		if err := os.WriteFile(path, payload, 0o644); err != nil {
+			return fmt.Errorf("write local serving object: %w", err)
+		}
 	}
 	return nil
 }

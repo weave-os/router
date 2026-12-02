@@ -66,10 +66,9 @@ targets are unavailable, the router selects a request-compatible model from the
 exhausted set, subject to the same funding authorization. The installation allowlist and request safety constraints still
 apply to both lanes. An empty exhausted set refuses paid fallback. Disabling the sets retains
 ordinary routing; Max continues to ignore linked subscriptions and these sets.
-Paid switch and compaction handover summaries respect the exhausted set instead
-of silently buying an active-only model. If a switch summary is rejected, the
-original history is preserved; if a compaction summary is rejected, the already
-compacted body remains unchanged. Committed streams are never replayed, and
+Paid switch handover summaries respect the exhausted set instead of silently
+buying an active-only model. If a switch summary is rejected, the original
+history is preserved. Committed streams are never replayed, and
 terminal upstream failures are accounted as errors.
 
 A model the user picked in the client (sent with `X-Weave-Model-Passthrough: 1`
@@ -258,7 +257,11 @@ every customer-funded option before the 402: the caller's own plan, and the
 customer's usable connected provider key in its funding-priority order
 (`key_first` before the plan, `plan_first` once the plan is observed exhausted).
 Weave's deployment keys never fund it, and a failed key attempt is not rescued
-on them.
+on them. Admission (`RequestHasCustomerFunding`) applies the same rule: a caller
+with a usable connected key but no plan is flagged unfunded instead of refused,
+and only a caller with neither gets the 402 at the gate. When `BYOK_FEE_RATE` is
+above zero the organization cannot pay the fee, so the key no longer counts and a
+key-only caller gets the 402 at the gate.
 
 Quota-verification failures are not inference-capacity failures. Preflight
 timeouts, quota-endpoint errors, and unverifiable responses retain a shared typed

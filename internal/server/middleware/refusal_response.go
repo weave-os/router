@@ -49,7 +49,7 @@ func abortRefusal(c *gin.Context, kind refusal.Kind, fields gin.H) {
 
 func inferenceAPIFormat(path string) (apiFormat, bool) {
 	switch {
-	case strings.HasPrefix(path, "/v1beta/"):
+	case strings.HasPrefix(path, "/v1beta/"), underPath(path, "/v1internal"):
 		return apiFormatGemini, true
 	case underPath(path, "/v1/messages"), underPath(path, "/v1/route"):
 		return apiFormatAnthropic, true

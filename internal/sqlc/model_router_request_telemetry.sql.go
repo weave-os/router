@@ -903,8 +903,7 @@ SELECT
         WHEN t.decision_reason LIKE '%\_hard\_pin' OR t.decision_reason IN ('usage_bypass', 'classifier_subscription_passthrough') THEN 'utility'
         ELSE 'router_pick'
     END)::text AS decision_type,
-    (lower(COALESCE(t.requested_model, '')) IN ('weave', 'auto', 'weave-auto')
-        OR lower(COALESCE(t.requested_model, '')) LIKE 'weave-hmm-%')::boolean AS automatic_alias,
+    (CASE WHEN lower(COALESCE(t.requested_model, '')) = 'weave-auto-efficient' THEN 'weave-auto-efficient' ELSE '' END)::text AS comparison_routing_model,
     MIN(t.timestamp)::timestamptz AS started_at,
     MAX(t.timestamp)::timestamptz AS finished_at,
     COUNT(*)::bigint AS request_count,
@@ -931,26 +930,26 @@ type GetTelemetryDashboardDrillDownParams struct {
 }
 
 type GetTelemetryDashboardDrillDownRow struct {
-	PersonID            string
-	Linked              bool
-	DisplayName         string
-	Email               string
-	SessionID           string
-	ClientApp           string
-	RequestedModel      string
-	DecisionModel       string
-	Providers           []string
-	SubscriptionServed  bool
-	DecisionType        string
-	AutomaticAlias      bool
-	StartedAt           pgtype.Timestamptz
-	FinishedAt          pgtype.Timestamptz
-	RequestCount        int64
-	InputTokens         int64
-	OutputTokens        int64
-	CacheCreationTokens int64
-	CacheReadTokens     int64
-	ActualCostUsd       int64
+	PersonID               string
+	Linked                 bool
+	DisplayName            string
+	Email                  string
+	SessionID              string
+	ClientApp              string
+	RequestedModel         string
+	DecisionModel          string
+	Providers              []string
+	SubscriptionServed     bool
+	DecisionType           string
+	ComparisonRoutingModel string
+	StartedAt              pgtype.Timestamptz
+	FinishedAt             pgtype.Timestamptz
+	RequestCount           int64
+	InputTokens            int64
+	OutputTokens           int64
+	CacheCreationTokens    int64
+	CacheReadTokens        int64
+	ActualCostUsd          int64
 }
 
 // One row per person, session and requested/decision model pair, for the
@@ -976,8 +975,7 @@ type GetTelemetryDashboardDrillDownRow struct {
 //	        WHEN t.decision_reason LIKE '%\_hard\_pin' OR t.decision_reason IN ('usage_bypass', 'classifier_subscription_passthrough') THEN 'utility'
 //	        ELSE 'router_pick'
 //	    END)::text AS decision_type,
-//	    (lower(COALESCE(t.requested_model, '')) IN ('weave', 'auto', 'weave-auto')
-//	        OR lower(COALESCE(t.requested_model, '')) LIKE 'weave-hmm-%')::boolean AS automatic_alias,
+//	    (CASE WHEN lower(COALESCE(t.requested_model, '')) = 'weave-auto-efficient' THEN 'weave-auto-efficient' ELSE '' END)::text AS comparison_routing_model,
 //	    MIN(t.timestamp)::timestamptz AS started_at,
 //	    MAX(t.timestamp)::timestamptz AS finished_at,
 //	    COUNT(*)::bigint AS request_count,
@@ -1016,7 +1014,7 @@ func (q *Queries) GetTelemetryDashboardDrillDown(ctx context.Context, arg GetTel
 			&i.Providers,
 			&i.SubscriptionServed,
 			&i.DecisionType,
-			&i.AutomaticAlias,
+			&i.ComparisonRoutingModel,
 			&i.StartedAt,
 			&i.FinishedAt,
 			&i.RequestCount,
@@ -1050,8 +1048,7 @@ SELECT
         WHEN decision_reason LIKE '%\_hard\_pin' OR decision_reason IN ('usage_bypass', 'classifier_subscription_passthrough') THEN 'utility'
         ELSE 'router_pick'
     END)::text AS decision_type,
-    (lower(COALESCE(requested_model, '')) IN ('weave', 'auto', 'weave-auto')
-        OR lower(COALESCE(requested_model, '')) LIKE 'weave-hmm-%')::boolean AS automatic_alias,
+    (CASE WHEN lower(COALESCE(requested_model, '')) = 'weave-auto-efficient' THEN 'weave-auto-efficient' ELSE '' END)::text AS comparison_routing_model,
     COUNT(*)::bigint AS request_count,
     COALESCE(SUM(input_tokens), 0)::bigint AS input_tokens,
     COALESCE(SUM(output_tokens), 0)::bigint AS output_tokens,
@@ -1075,17 +1072,17 @@ type GetTelemetryDashboardFactsParams struct {
 }
 
 type GetTelemetryDashboardFactsRow struct {
-	Bucket              pgtype.Timestamptz
-	DecisionModel       string
-	SubscriptionServed  bool
-	DecisionType        string
-	AutomaticAlias      bool
-	RequestCount        int64
-	InputTokens         int64
-	OutputTokens        int64
-	CacheCreationTokens int64
-	CacheReadTokens     int64
-	ActualCostUsd       int64
+	Bucket                 pgtype.Timestamptz
+	DecisionModel          string
+	SubscriptionServed     bool
+	DecisionType           string
+	ComparisonRoutingModel string
+	RequestCount           int64
+	InputTokens            int64
+	OutputTokens           int64
+	CacheCreationTokens    int64
+	CacheReadTokens        int64
+	ActualCostUsd          int64
 }
 
 // Dashboard facts per bucket and dimension; the admin layer derives every
@@ -1105,8 +1102,7 @@ type GetTelemetryDashboardFactsRow struct {
 //	        WHEN decision_reason LIKE '%\_hard\_pin' OR decision_reason IN ('usage_bypass', 'classifier_subscription_passthrough') THEN 'utility'
 //	        ELSE 'router_pick'
 //	    END)::text AS decision_type,
-//	    (lower(COALESCE(requested_model, '')) IN ('weave', 'auto', 'weave-auto')
-//	        OR lower(COALESCE(requested_model, '')) LIKE 'weave-hmm-%')::boolean AS automatic_alias,
+//	    (CASE WHEN lower(COALESCE(requested_model, '')) = 'weave-auto-efficient' THEN 'weave-auto-efficient' ELSE '' END)::text AS comparison_routing_model,
 //	    COUNT(*)::bigint AS request_count,
 //	    COALESCE(SUM(input_tokens), 0)::bigint AS input_tokens,
 //	    COALESCE(SUM(output_tokens), 0)::bigint AS output_tokens,
@@ -1139,7 +1135,7 @@ func (q *Queries) GetTelemetryDashboardFacts(ctx context.Context, arg GetTelemet
 			&i.DecisionModel,
 			&i.SubscriptionServed,
 			&i.DecisionType,
-			&i.AutomaticAlias,
+			&i.ComparisonRoutingModel,
 			&i.RequestCount,
 			&i.InputTokens,
 			&i.OutputTokens,
@@ -1175,8 +1171,7 @@ SELECT
         WHEN t.decision_reason LIKE '%\_hard\_pin' OR t.decision_reason IN ('usage_bypass', 'classifier_subscription_passthrough') THEN 'utility'
         ELSE 'router_pick'
     END)::text AS decision_type,
-    (lower(COALESCE(t.requested_model, '')) IN ('weave', 'auto', 'weave-auto')
-        OR lower(COALESCE(t.requested_model, '')) LIKE 'weave-hmm-%')::boolean AS automatic_alias,
+    (CASE WHEN lower(COALESCE(t.requested_model, '')) = 'weave-auto-efficient' THEN 'weave-auto-efficient' ELSE '' END)::text AS comparison_routing_model,
     COUNT(*)::bigint AS request_count,
     COALESCE(SUM(t.input_tokens), 0)::bigint AS input_tokens,
     COALESCE(SUM(t.output_tokens), 0)::bigint AS output_tokens,
@@ -1202,21 +1197,21 @@ type GetTelemetryDashboardIndividualFactsParams struct {
 }
 
 type GetTelemetryDashboardIndividualFactsRow struct {
-	PersonID            string
-	Linked              bool
-	DisplayName         string
-	Email               string
-	Bucket              pgtype.Timestamptz
-	DecisionModel       string
-	SubscriptionServed  bool
-	DecisionType        string
-	AutomaticAlias      bool
-	RequestCount        int64
-	InputTokens         int64
-	OutputTokens        int64
-	CacheCreationTokens int64
-	CacheReadTokens     int64
-	ActualCostUsd       int64
+	PersonID               string
+	Linked                 bool
+	DisplayName            string
+	Email                  string
+	Bucket                 pgtype.Timestamptz
+	DecisionModel          string
+	SubscriptionServed     bool
+	DecisionType           string
+	ComparisonRoutingModel string
+	RequestCount           int64
+	InputTokens            int64
+	OutputTokens           int64
+	CacheCreationTokens    int64
+	CacheReadTokens        int64
+	ActualCostUsd          int64
 }
 
 // Dashboard facts per person, bucket and dimension, for the Individuals page.
@@ -1239,8 +1234,7 @@ type GetTelemetryDashboardIndividualFactsRow struct {
 //	        WHEN t.decision_reason LIKE '%\_hard\_pin' OR t.decision_reason IN ('usage_bypass', 'classifier_subscription_passthrough') THEN 'utility'
 //	        ELSE 'router_pick'
 //	    END)::text AS decision_type,
-//	    (lower(COALESCE(t.requested_model, '')) IN ('weave', 'auto', 'weave-auto')
-//	        OR lower(COALESCE(t.requested_model, '')) LIKE 'weave-hmm-%')::boolean AS automatic_alias,
+//	    (CASE WHEN lower(COALESCE(t.requested_model, '')) = 'weave-auto-efficient' THEN 'weave-auto-efficient' ELSE '' END)::text AS comparison_routing_model,
 //	    COUNT(*)::bigint AS request_count,
 //	    COALESCE(SUM(t.input_tokens), 0)::bigint AS input_tokens,
 //	    COALESCE(SUM(t.output_tokens), 0)::bigint AS output_tokens,
@@ -1279,7 +1273,7 @@ func (q *Queries) GetTelemetryDashboardIndividualFacts(ctx context.Context, arg 
 			&i.DecisionModel,
 			&i.SubscriptionServed,
 			&i.DecisionType,
-			&i.AutomaticAlias,
+			&i.ComparisonRoutingModel,
 			&i.RequestCount,
 			&i.InputTokens,
 			&i.OutputTokens,
@@ -2896,6 +2890,14 @@ INSERT INTO router.model_router_request_telemetry (
     serving_release_id,
     serving_binding_id,
     serving_target,
+    worker_revision,
+    worker_image_digest,
+    worker_configuration_sha256,
+    serving_policy_sha256,
+    effective_strategy,
+    classifier_release_id,
+    classifier_enabled_variants,
+    flag_overrides_sha256,
     boost_optimizer_version,
     user_prompt,
     user_prompt_gap_ms,
@@ -3080,13 +3082,21 @@ INSERT INTO router.model_router_request_telemetry (
     $173::varchar,
     $174::varchar,
     $175::varchar,
-    $176::boolean,
-    $177::bigint,
+    $176::varchar,
+    $177::varchar,
     $178::varchar,
     $179::varchar,
     $180::varchar,
-    $181::jsonb,
-    $182::jsonb
+    $181::varchar,
+    $182::varchar,
+    $183::varchar,
+    $184::boolean,
+    $185::bigint,
+    $186::varchar,
+    $187::varchar,
+    $188::varchar,
+    $189::jsonb,
+    $190::jsonb
 )
 ON CONFLICT (installation_id, request_id, span_type) DO NOTHING
 `
@@ -3266,6 +3276,14 @@ type InsertRequestTelemetryParams struct {
 	ServingReleaseID                         *string
 	ServingBindingID                         *string
 	ServingTarget                            *string
+	WorkerRevision                           *string
+	WorkerImageDigest                        *string
+	WorkerConfigurationSha256                *string
+	ServingPolicySha256                      *string
+	EffectiveStrategy                        *string
+	ClassifierReleaseID                      *string
+	ClassifierEnabledVariants                *string
+	FlagOverridesSha256                      *string
 	BoostOptimizerVersion                    *string
 	UserPrompt                               *bool
 	UserPromptGapMs                          *int64
@@ -3332,6 +3350,13 @@ type InsertRequestTelemetryParams struct {
 // normal completion) and failure_owner names who owns that failure. latest_tool_call_counts is {tool: {calls, errors}} over
 // only the tool results this request delivered, unlike tool_error_counts,
 // which re-counts the whole history on every turn.
+// worker_* / serving_policy_sha256 / effective_strategy / classifier_release_id /
+// classifier_enabled_variants / flag_overrides_sha256 record the recipe a managed worker
+// actually ran: a retained conversation runs current worker code with its
+// historical policy and classifier, so serving_release_id alone does not
+// identify it. flag_overrides_sha256 digests the installation's flag overrides
+// (deployment defaults are covered by worker_configuration_sha256) and is NULL
+// when the installation has none. All NULL outside managed serving.
 // failover_used marks a turn a rescue served; failover_attempted marks any turn
 // on which a rescue was dispatched, whether or not it served.
 //
@@ -3510,6 +3535,14 @@ type InsertRequestTelemetryParams struct {
 //	    serving_release_id,
 //	    serving_binding_id,
 //	    serving_target,
+//	    worker_revision,
+//	    worker_image_digest,
+//	    worker_configuration_sha256,
+//	    serving_policy_sha256,
+//	    effective_strategy,
+//	    classifier_release_id,
+//	    classifier_enabled_variants,
+//	    flag_overrides_sha256,
 //	    boost_optimizer_version,
 //	    user_prompt,
 //	    user_prompt_gap_ms,
@@ -3694,13 +3727,21 @@ type InsertRequestTelemetryParams struct {
 //	    $173::varchar,
 //	    $174::varchar,
 //	    $175::varchar,
-//	    $176::boolean,
-//	    $177::bigint,
+//	    $176::varchar,
+//	    $177::varchar,
 //	    $178::varchar,
 //	    $179::varchar,
 //	    $180::varchar,
-//	    $181::jsonb,
-//	    $182::jsonb
+//	    $181::varchar,
+//	    $182::varchar,
+//	    $183::varchar,
+//	    $184::boolean,
+//	    $185::bigint,
+//	    $186::varchar,
+//	    $187::varchar,
+//	    $188::varchar,
+//	    $189::jsonb,
+//	    $190::jsonb
 //	)
 //	ON CONFLICT (installation_id, request_id, span_type) DO NOTHING
 func (q *Queries) InsertRequestTelemetry(ctx context.Context, arg InsertRequestTelemetryParams) error {
@@ -3879,6 +3920,14 @@ func (q *Queries) InsertRequestTelemetry(ctx context.Context, arg InsertRequestT
 		arg.ServingReleaseID,
 		arg.ServingBindingID,
 		arg.ServingTarget,
+		arg.WorkerRevision,
+		arg.WorkerImageDigest,
+		arg.WorkerConfigurationSha256,
+		arg.ServingPolicySha256,
+		arg.EffectiveStrategy,
+		arg.ClassifierReleaseID,
+		arg.ClassifierEnabledVariants,
+		arg.FlagOverridesSha256,
 		arg.BoostOptimizerVersion,
 		arg.UserPrompt,
 		arg.UserPromptGapMs,

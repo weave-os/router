@@ -13,7 +13,10 @@ import (
 	"github.com/tidwall/gjson"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/armid"
 	"weave-os/router/internal/router/catalog"
@@ -22,10 +25,11 @@ import (
 	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/router/rosterdata"
 	"weave-os/router/internal/router/turntype"
+	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/translate"
 )
 
-type classifierResponseProvider struct{ betaCaptureProvider }
+type classifierResponseProvider struct{ captureTestProvider }
 
 func (p *classifierResponseProvider) Proxy(_ context.Context, decision router.Decision, request providers.PreparedRequest, w http.ResponseWriter, _ *http.Request) error {
 	p.body = append([]byte(nil), request.Body...)
@@ -81,8 +85,8 @@ func TestClassifierDispatchAcrossProtocols(t *testing.T) {
 				return classifierMedium(ctx, input)
 			})
 			upstream := &classifierResponseProvider{}
-			baseline := &betaTestRouter{}
-			svc := withHMMPorts(NewService(baseline, map[string]providers.Client{test.provider: upstream}, nil, nil, false, test.provider, test.model, nil))
+			baseline := &captureTestRouter{}
+			svc := withHMMPorts(NewService(baseline, dispatch.NewClients(map[string]providers.Client{test.provider: upstream}), nil, nil, false, test.provider, test.model, nil))
 			require.NoError(t, svc.WithClassifierSessions(fixtureService.classifierSessions.config, store, fixtureService.classifierSessions.classifier))
 			escalationClasses := []string{string(escalation.Low), string(escalation.Medium), string(escalation.High), string(escalation.Maximum)}
 			roster := &rosterdata.Roster{SchemaVersion: rosterdata.SchemaVersionPolicyV1, SHA256: strings.Repeat("b", 64), ClassOrder: escalationClasses, Clusters: map[string]rosterdata.Cluster{}}
@@ -167,12 +171,12 @@ func TestClassifierDispatchUsesConfiguredSubscriptionState(t *testing.T) {
 	const model = "claude-sonnet-4-6"
 	fixtureService, principal, store := classifierSessionFixture(t, classifierMedium)
 	upstream := &classifierResponseProvider{}
-	svc := withHMMPorts(NewService(nil, map[string]providers.Client{providers.ProviderAnthropic: upstream}, nil, nil, false, "", "", nil))
+	svc := withHMMPorts(NewService(nil, dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: upstream}), nil, nil, false, "", "", nil))
 	require.NoError(t, svc.WithClassifierSessions(fixtureService.classifierSessions.config, store, fixtureService.classifierSessions.classifier))
 	ctx := classifierAdmit(t, svc, principal)
-	ctx = context.WithValue(ctx, InstallationSubscriptionModelsWhenActiveContextKey{}, []string{model})
-	ctx = context.WithValue(ctx, InstallationSubscriptionModelsWhenInactiveContextKey{}, []string{})
-	ctx = context.WithValue(ctx, ManagedSubscriptionProvidersContextKey{}, map[auth.SubscriptionProvider]struct{}{auth.SubscriptionProviderClaude: {}})
+	ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenActiveContextKey{}, []string{model})
+	ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenInactiveContextKey{}, []string{})
+	ctx = context.WithValue(ctx, credentials.ManagedSubscriptionProvidersContextKey{}, map[auth.SubscriptionProvider]struct{}{auth.SubscriptionProviderClaude: {}})
 	modelRecord, found := catalog.ByID(model)
 	require.True(t, found)
 	arm := armid.ForModel(modelRecord)
@@ -196,7 +200,7 @@ func TestClassifierRecapServesWithoutAnchoringPin(t *testing.T) {
 	fixtureService, principal, store := classifierSessionFixture(t, classifierMedium)
 	upstream := &classifierResponseProvider{}
 	pins := newStubPinStore()
-	svc := withHMMPorts(NewService(&betaTestRouter{}, map[string]providers.Client{providers.ProviderAnthropic: upstream}, nil, pins, false, providers.ProviderAnthropic, model, nil))
+	svc := withHMMPorts(NewService(&captureTestRouter{}, dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: upstream}), nil, pins, false, providers.ProviderAnthropic, model, nil))
 	require.NoError(t, svc.WithClassifierSessions(fixtureService.classifierSessions.config, store, fixtureService.classifierSessions.classifier))
 	escalationClasses := []string{string(escalation.Low), string(escalation.Medium), string(escalation.High), string(escalation.Maximum)}
 	roster := &rosterdata.Roster{SchemaVersion: rosterdata.SchemaVersionPolicyV1, SHA256: strings.Repeat("b", 64), ClassOrder: escalationClasses, Clusters: map[string]rosterdata.Cluster{}}
@@ -236,24 +240,23 @@ func TestClassifierInputRejectsControlBypasses(t *testing.T) {
 	svc, ctx, _ := classifierSessionFixture(t, classifierMedium)
 	ctx = classifierAdmit(t, svc, ctx)
 	for _, body := range []string{
-		`{"messages":[{"role":"user","content":"/beta"}]}`,
 		`{"messages":[{"role":"user","content":"/force-model example"}]}`,
 		`{"messages":[{"role":"user","content":"first"}],"weave_handoff":"ticket"}`,
 		`{"messages":[{"role":"user","content":"first"}],"weave_session":"ticket"}`,
 	} {
-		_, err := svc.withClassifierInput(ctx, []byte(body), router.EndpointAnthropicMessages)
+		_, err := svc.withClassifierInput(ctx, router.StrategyFromContext(ctx), []byte(body), router.EndpointAnthropicMessages)
 		require.Error(t, err, gjson.Get(body, "messages.0.content").String())
 	}
-	for _, command := range []string{"/beta", "/force-model example", "/router-session", "/router-models"} {
+	for _, command := range []string{"/force-model example", "/router-session", "/router-models"} {
 		body := fmt.Sprintf(`{"model":"auto","input":[{"role":"user","content":%q}]}`, command)
 		err := svc.ProxyOpenAIResponses(ctx, []byte(body), httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", nil))
 		require.Error(t, err, command)
 	}
 	for _, override := range []context.Context{
-		context.WithValue(ctx, AgentShadowEvalContextKey{}, AgentShadowEvaluation{Model: catalog.ModelIDGPT55.String(), RolloutID: "fixture", StateID: "fixture"}),
+		context.WithValue(ctx, requestcontext.AgentShadowEvalContextKey{}, requestcontext.AgentShadowEvaluation{Model: catalog.ModelIDGPT55.String(), RolloutID: "fixture", StateID: "fixture"}),
 		router.WithPolicyPinRequest(ctx, router.PolicyPinRequest{Authorized: true, Pin: router.PolicyPin{ArtifactSHA256: strings.Repeat("a", 64), RosterSHA256: strings.Repeat("b", 64)}}),
 	} {
-		_, err := svc.withClassifierInput(override, []byte(`{"messages":[{"role":"user","content":"first"}]}`), router.EndpointAnthropicMessages)
+		_, err := svc.withClassifierInput(override, router.StrategyFromContext(override), []byte(`{"messages":[{"role":"user","content":"first"}]}`), router.EndpointAnthropicMessages)
 		require.ErrorIs(t, err, router.ErrClassifierThreadInvalid)
 	}
 }
@@ -262,9 +265,9 @@ func TestClassifierUtilityRequestsDoNotEstablishThreadRoot(t *testing.T) {
 	const utilityModel catalog.ModelID = "claude-sonnet-4-6"
 	fixture, principal, store := classifierSessionFixture(t, classifierMedium)
 	upstream := &classifierResponseProvider{}
-	baseline := &betaTestRouter{}
+	baseline := &captureTestRouter{}
 	pins := newStubPinStore()
-	svc := withHMMPorts(NewService(baseline, map[string]providers.Client{providers.ProviderAnthropic: upstream}, nil, pins, false, providers.ProviderAnthropic, utilityModel.String(), nil))
+	svc := withHMMPorts(NewService(baseline, dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: upstream}), nil, pins, false, providers.ProviderAnthropic, utilityModel.String(), nil))
 	require.NoError(t, svc.WithClassifierSessions(fixture.classifierSessions.config, store, fixture.classifierSessions.classifier))
 	ctx := classifierAdmit(t, svc, principal)
 	for _, utility := range []struct {
@@ -292,7 +295,7 @@ func TestClassifierUtilityRequestsDoNotEstablishThreadRoot(t *testing.T) {
 			require.Empty(t, pins.upserts)
 		})
 	}
-	input, err := classifierContextForCall(classifierTestObservation(classifierTestText(translate.EscalationRoleUser, "real request")))
+	input, err := routingpolicy.ClassifierContextForCall(classifierTestObservation(classifierTestText(translate.EscalationRoleUser, "real request")))
 	require.NoError(t, err)
 	prediction, err := svc.classifyThread(ctx, input)
 	require.NoError(t, err)

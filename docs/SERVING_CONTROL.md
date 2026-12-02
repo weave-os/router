@@ -3,10 +3,9 @@
 The `policyctl serving` group is the low-level interface for a trusted deployment
 workflow. It does not build images, deploy Cloud Run services, change revision tags,
 grant IAM access, or turn on managed serving. Those preparation steps belong
-to the environment's orchestrator. Existing top-level policy commands (`compile`,
-`check-rosters`, `validate`, `publish`, `promote`, `rollback`, `status`) remain the
-legacy lane-head interface for the self-hosted HMM path; they must not be used to
-manage migrated targets.
+to the environment's orchestrator. The remaining top-level policy commands
+(`compile`, `check-rosters`) only build and check policy artifacts; the lane-head
+`validate`, `publish`, `promote`, `rollback`, `status` and `export` commands are removed.
 
 The trust model is a single operator team publishing through one workflow identity.
 The registry therefore keeps the guarantees that prevent state corruption (immutable
@@ -16,14 +15,19 @@ registry writer. The kept list is at the end of this document.
 
 ## Command surface
 
-`policyctl serving` exposes exactly four verbs. Every verb accepts
-`--registry gs://<bucket>/<prefix>` (default `gs://weave_ml/weave_registry`).
+`policyctl serving` exposes five verbs. The four control-plane verbs accept
+`--registry gs://<bucket>/<prefix>` (default `gs://weave_ml/weave_registry`);
+the managed serving registry is `gs://weave_ml/weave_registry/router/serving`.
+`export-selfhosted` defaults `--registry` to that serving registry.
 
 ```bash
 policyctl serving publish  --kind candidate|selection_set|proposal --manifest <file> [--dry-run]
 policyctl serving publish-release --candidate <file> --selection-set <file> --proposal <file> [--dry-run]
 policyctl serving apply    --proposal <ObjectRef.json> | --proposal-sha256 <sha256> [--dry-run]
 policyctl serving status   --target staging|prod/stable|prod/weave-internal | --proposal <ObjectRef.json>
+policyctl serving export-selfhosted --target prod/stable [--activation <id>] [--registry <root>] [--previous <running export>] --out <dir>
+                           --router-image-digest sha256:<64 hex> --classifier-url http://classifier:8080 [--classifier-image-digest sha256:<64 hex>]
+                           [--worker-project selfhosted] [--worker-region local] [--worker-revision selfhosted-router]
 ```
 
 | Command | Required inputs | Effect | Stdout on success |
@@ -35,6 +39,7 @@ policyctl serving status   --target staging|prod/stable|prod/weave-internal | --
 | `serving apply` | `--proposal <ObjectRef.json>` **or** `--proposal-sha256 <digest>` | Reads the proposal at its exact generation, checks `sha256(stored bytes) == ref.sha256`, computes the activation transition against the authoritative target state (replay detection first), validates the proposal (evidence, candidate attestation, every lane against its live worker and classifier revision, scope rules), then CASes the target's single state object, superseding the outgoing activation and applying explicit withdrawals in the same write. A proposal with `scope: rollback` — or any proposal listing `withdraw_activations` — additionally has its `source_candidate` checked against the target's retained activation history before the CAS, on the dry run as well as the commit. | `ActivationResult` — `{"snapshot":{"state","generation"},"activation","outcome":"activated"\|"superseded","replayed"}` |
 | `serving apply --dry-run` | Same | Everything above except the CAS: no registry write, no infrastructure change. A proposal that was already activated reconciles to its original outcome instead of re-validating destinations, so completed retries never require healthy old revisions. | `PreparationResult` — `{"proposal","prepared",` `"activation"?}`; `prepared:true` means ready to apply, `prepared:false` with `activation` means already applied |
 | `serving status --target` | `--target` | Authoritative target state read (`state/<env>/<target>.json`, falling back to the legacy path for targets that have not applied since the layout move). Never validates against reachable workers. | `ServingStateSnapshot` — `{"state","generation"}` |
+| `serving export-selfhosted` | `--target`, `--out`, `--router-image-digest`, `--classifier-url` (`--classifier-image-digest` and `--previous` optional) | Read-only against the source registry. Copies one activation's (default: current) candidate, classifier release and policies into an empty directory unchanged, writes a fresh selection set, serving state and classifier runtime binding bound to a self-hosted worker, and reads the result back through the directory store and `PrepareWorker` before printing. See [Self-hosted export](#self-hosted-export). | `{"router_env","classifier","sidecar_env","source"}` |
 | `serving status --proposal` | `--proposal <ObjectRef.json>` | Outcome reconciliation for that exact proposal: scans the target's activations for `activation.proposal == ref`. | `ActivationResult` with `replayed:true` if activated; otherwise `{"proposal","activated":false,"generation"}` |
 
 Removed verbs `validate`, `resolve`, `prepare`, `activate`, and `rollback` exit
@@ -63,7 +68,7 @@ destination validation calls the HTTPS origins the selection set's lanes declare
   proposal: run `status --proposal` (or re-run `apply` with the same proposal) to
   reconcile the outcome without creating another activation.
 
-### Legacy lane-head commands
+### Roster commands
 
 - `policyctl check-rosters` prints a JSON report with `compiled`, `skipped` and
   `failed` rosters. A roster in a source schema the compiler does not accept is a
@@ -71,14 +76,9 @@ destination validation calls the HTTPS origins the selection set's lanes declare
   rejects fails: that drift would strand production without a publishable policy.
   Every compiled roster must also pass the catalog validation `publish` applies,
   because a policy that fails it can never become a release.
-- `policyctl promote` and `rollback` take `--classifier-verification`. `probe` (the
-  default) calls the tagged revision's `/readyz`. `control-plane` serves callers
-  outside the VPC that cannot reach an internal-ingress revision: instead of calling
-  it, policyctl compares what Cloud Run reports for the revision (the container image
-  plus the pinned classifier package env the sidecar refuses to boot without) with
-  the release. The router still probes `/readyz` at boot.
-- `policyctl export` snapshots a promoted lane into the directory layout read from
-  `ROUTER_POLICY_RELEASE_DIR`, so a self-hosted router can run that exact release.
+- The lane-head verbs `validate`, `publish`, `promote`, `rollback`, `status` and
+  `export` are removed; `policyctl serving` publishes and inspects v5 serving releases,
+  and `serving export-selfhosted` replaces the lane-head `export`.
 - The retired serving verbs `validate`, `resolve`, `prepare` and `activate` exit
   non-zero and name the `publish`/`apply` invocation that replaced them.
 - `serving publish` digests the manifest bytes exactly as they would be stored;
@@ -97,8 +97,10 @@ destination validation calls the HTTPS origins the selection set's lanes declare
 <root>/runtime_state/router_serving/v1/targets/<env>/<target>/state.json   v1 state — read-only history
 ```
 
-`<env>` is `staging` or `prod`; `<target>` is `staging`, `prod/stable`, or
-`prod/weave-internal`. Beta targets are rejected.
+`<env>` is `staging` or `prod`; `<target>` is `staging`, `prod/stable`,
+`prod/weave-internal`, or `prod/beta`. `prod/beta` is a production cohort on the
+beta channel: admission there needs the installation's beta channel permission, and
+like stable it enables only the `primary` classifier variant.
 
 Objects under `artifacts/` are content-addressed by the digest of the exact bytes
 published; the object's `schema_version` selects the decoder, and `artifacts/` holds
@@ -193,9 +195,10 @@ organization admission without a subscriber plan. Classifier variants use the
 existing classifier sidecar.
 
 `GET /v1/router/models?scope=selection` lists these IDs and upstream model IDs
-with a description and a `kind` of `router` or `direct`. Explicit router IDs take
-precedence over legacy session beta preferences. Legacy beta commands in those
-sessions direct clients to the model selector instead of changing hidden state.
+with a description and a `kind` of `router` or `direct`. These IDs are the only
+way to select an alternate router: the in-session `/beta` and `/beta-llm`
+commands are retired, a `/beta` typed now is an ordinary prompt, and stored
+session beta preferences are no longer read.
 Signed atomic-classifier thread enrollment remains authoritative for `weave-auto`;
 selecting an alternate router requires a fresh thread.
 
@@ -447,7 +450,7 @@ error text.
 | `admission_gcs_selection_set_read_ms` | Sum of the selection-set reads |
 | `admission_gcs_selection_set_reads` | Number of distinct selection sets read (2 when a previous binding names another activation) |
 | `admission_decide_ms` | `ServingAdmission.Decide` |
-| `admission_projection_queries_ms` | Identity, lane-enrollment, plan and assignment projection SQL, measured up to the conversation lock so neither the lock wait nor the session-binding read is attributed to it |
+| `admission_projection_queries_ms` | Identity, lane-enrollment, channel-permission, plan and assignment projection SQL, measured up to the conversation lock so neither the lock wait nor the session-binding read is attributed to it |
 | `admission_persistent` | Whether the request carried a conversation |
 | `admission_outcome` | `admitted`, `denied` or `error` |
 | `target`, `activation_id` | Serving target and admitted activation (empty when nothing was admitted) |
@@ -744,6 +747,138 @@ Each classify/preview attempt sends its remaining budget as
 classifier API bounds inference by it, answering 503 `classifier_unavailable`
 when it expires, and rejects a malformed or out-of-range budget with 422 before
 inference.
+
+### Per-turn recipe telemetry
+
+A release ID alone does not say what served a turn. A retained conversation runs
+the current worker code with its historical policy and classifier. Each managed
+turn therefore records the recipe that ran, in nullable columns on
+`model_router_request_telemetry` (migration `0168`):
+
+| Column | Source |
+| --- | --- |
+| `worker_revision`, `worker_image_digest`, `worker_configuration_sha256` | The attested identity of the worker that admitted the request |
+| `serving_policy_sha256` | The selection policy that scored the turn. Turns without a classifier decision use the admitted snapshot's policy |
+| `effective_strategy` | The strategy that won precedence (plan, then installation, then managed default). Unscored and passthrough turns record the resolved request strategy |
+| `classifier_release_id`, `classifier_enabled_variants` | The classifier release and its enabled variants (sorted, comma-joined). Both come from the admitted snapshot |
+| `flag_overrides_sha256` | Content digest of the installation's stored flag overrides; NULL when it has none. A per-request `x-weave-flag-overrides` overlay is not included. Deployment defaults are covered by `worker_configuration_sha256` |
+
+Every column is NULL outside managed serving. Beta-versus-stable comparisons
+group by these columns together with `serving_target` and `requested_model`,
+because the host decides the channel and a model name alone does not.
+
+`policy_shadow_decisions` gains nullable `serving_target`, `requested_model` and
+`serving_release_id` columns in the same migration. Shadowing behavior is
+unchanged.
+
+### Release response headers
+
+`GET /v1/display-settings`, the route the installer status line reads, may answer
+with `X-Weave-Release-SHA` and `X-Weave-Policy-SHA`: the first 12 hex characters
+of the admitted release and policy digests. The status line shows them next to its
+channel badge so a user can quote what served them. They appear on that route
+only: never on model, inference, routing or discovery responses, and never on a
+4xx or 5xx refusal, so an API client of the installation cannot read the
+deployment's release from its own traffic.
+
+On `/v1/display-settings` the headers appear only when the installation has
+`serving_release_headers_enabled` set (default false) and terminal surfaces are
+not hidden for the caller: a blind experiment (for the caller or, for an
+unidentified caller, the installation), `hide_terminal_surfaces`, or upstream
+gateway mode removes them, exactly as it sets `hide_terminal_surfaces` in the
+response body. `ServingReleaseHeadersVisible` in
+`internal/ingress/terminal_surfaces.go` is the one predicate to extend.
+
+`serving_release_headers_enabled` is a temporary opt-in. Its owner is serving
+admission. It is removed, or promoted to a documented permanent per-installation
+setting, once the release-attribution rollout is decided.
+
+## Self-hosted export
+
+`policyctl serving export-selfhosted` turns one managed activation into a
+directory serving registry that a self-hosted router reads through
+`ROUTER_SERVING_REGISTRY_URI=<dir>`. The managed validators are unchanged;
+the export satisfies them by writing new objects rather than relaxing any check.
+
+Copied byte for byte (each copy must still hash to the digest the source
+selection set pinned, or the export fails):
+
+- the v3 router candidate (so `router_image_digest` and the candidate requirements are prod's);
+- the v1 classifier release (so the classifier image, package and taxonomy are prod's);
+- the default, profile and strategy policies.
+
+Pass `--previous <dir>` with the export the install currently runs. Its objects
+and activations are carried forward, the earlier activations are withdrawn in
+favor of the new one, and saved sessions rebind on their next turn instead of
+failing on an unknown or changed activation. Activation IDs derive from the
+selection set and sequence, so re-exporting the running release is a no-op.
+
+Written fresh, bound to the self-hosted worker:
+
+| Object | Why it cannot be copied |
+| --- | --- |
+| Selection set (`router_serving_selection_set_v4`) | `code` names prod's project, region, Cloud Run revision and HTTPS origins, which `PrepareWorker` compares with the worker identity. The rebound set keeps the candidate, release, enabled variants and policies and replaces `code` with `--worker-project`, `--worker-region`, `--worker-revision` and the router digest. The classifier `service_url`/`audience` are dropped; the runtime binding supplies the URL. |
+| Serving state | Prod's state carries every retained activation and its proposals. The export writes one activation (sequence 1) whose `request_id` is the source activation ID. |
+| Classifier runtime binding | Prod's binding names the Cloud Run classifier worker. The export binds `--classifier-url` and the release's runtime image digest. A directory store skips the managed Cloud Run origin and project checks, as it already does for the local stub. |
+| Provenance artifact (`router_selfhosted_export_provenance_v1`) | The source configuration and attestation live under `artifacts/sha256/`, a layout the directory store does not serve. One artifact records the source target, activation, selection-set ref, configuration ref and attestation ref, and serves as the worker configuration, code attestation and activation proposal ref. The router reads it at boot to report `serving_source` on `/v1/version`. |
+
+`--router-image-digest` must equal the copied candidate's `router_image_digest`:
+`PrepareWorker` rejects any other digest, so a self-hosted install runs prod's exact
+router image. Only `v4` selection sets (classifier API v5) can be exported.
+
+The output directory must be empty. It holds the registry objects, `registry_root`
+(a label, `gs://weave-router-selfhosted/serving`; the directory store never reads
+GCS), and the classifier service's local inputs:
+
+- `classifier/release.json`: the classifier release manifest bytes.
+- `classifier/selection.json`: the rebound selection-set bytes. The router sends
+  SHA-256 of these bytes as `classifier_selection_id`, and the classifier's local
+  resolver keys its selection on the same bytes, so the two ids match by
+  construction.
+
+Stdout is one JSON document:
+
+```json
+{
+  "router_env": {
+    "ROUTER_SERVING_TARGET": "prod/stable",
+    "ROUTER_SERVING_PROJECT": "selfhosted",
+    "ROUTER_SERVING_REGION": "local",
+    "ROUTER_SERVING_REVISION": "selfhosted-router",
+    "ROUTER_SERVING_IMAGE_DIGEST": "sha256:…",
+    "ROUTER_SERVING_CONFIGURATION_URI": "gs://weave-router-selfhosted/serving/artifacts/<sha256>.json",
+    "ROUTER_SERVING_CONFIGURATION_SHA256": "<sha256>",
+    "ROUTER_SERVING_CONFIGURATION_GENERATION": "1",
+    "ROUTER_SERVING_SELECTION_SET_URI": "gs://weave-router-selfhosted/serving/artifacts/<sha256>.json",
+    "ROUTER_SERVING_SELECTION_SET_SHA256": "<sha256>",
+    "ROUTER_SERVING_SELECTION_SET_GENERATION": "1"
+  },
+  "classifier": {
+    "image_digest": "sha256:…",
+    "package_uri": "gs://…/package.tar.gz",
+    "package_sha256": "<sha256>",
+    "release_manifest_path": "classifier/release.json",
+    "selection_path": "classifier/selection.json",
+    "rebound": false,
+    "rebind_reason": "classifier image … differs from the released image …; release re-bound to the customer image"
+  },
+  "classifier_env": {
+    "CLASSIFIER_LOCAL_RELEASE_MANIFEST_PATH": "classifier/release.json",
+    "CLASSIFIER_LOCAL_SELECTION_PATH": "classifier/selection.json"
+  },}
+```
+
+`router_env` values go to the router as-is, plus `ROUTER_SERVING_REGISTRY_URI`
+pointing at the copied directory. `classifier_env` paths are relative to `--out`;
+the deployment prefixes them with the directory the classifier service mounts.
+`classifier.rebound` is `false` when the release is copied unchanged, which happens
+when `--classifier-image-digest` is omitted or equals the release's runtime image.
+When it differs, the release is re-bound to that digest and `rebind_reason` says why.
+`classifier.image_digest` is the classifier image the release pins, which the
+classifier service must report as `CLASSIFIER_IMAGE_DIGEST`. The command does not download
+the classifier package; fetch `package_uri` separately and verify it against
+`package_sha256`. Running the export twice against the same activation produces
+identical bytes.
 
 ## Internal production plan tests
 

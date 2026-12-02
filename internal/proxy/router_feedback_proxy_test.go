@@ -13,11 +13,14 @@ import (
 	"testing"
 	"time"
 
+	"weave-os/router/internal/feedback"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/proxy"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/router/sessionpin"
+	"weave-os/router/internal/telemetry/turnrecord"
 	"weave-os/router/internal/translate"
 
 	"github.com/google/uuid"
@@ -27,10 +30,10 @@ import (
 
 type fakeFeedbackStore struct {
 	mu     sync.Mutex
-	events []proxy.RouterFeedbackEvent
+	events []feedback.RouterFeedbackEvent
 }
 
-func (f *fakeFeedbackStore) InsertRouterFeedback(ctx context.Context, p proxy.RouterFeedbackEvent) error {
+func (f *fakeFeedbackStore) InsertRouterFeedback(ctx context.Context, p feedback.RouterFeedbackEvent) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.events = append(f.events, p)
@@ -215,12 +218,12 @@ func TestService_RouterFeedbackCommand_PreservesAutomaticPinForOneFollowup(t *te
 	followupRecorder := httptest.NewRecorder()
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(followupBody), followupRecorder, httpReq))
 	assert.Empty(t, policyRouter.Requests(), "the first normal turn after a slash command must reuse the automatic pin")
-	assert.Equal(t, "claude-haiku-4-5", followupRecorder.Header().Get(proxy.HeaderRouterModel))
+	assert.Equal(t, "claude-haiku-4-5", followupRecorder.Header().Get(requestcontext.HeaderRouterModel))
 
 	laterRecorder := httptest.NewRecorder()
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(laterBody), laterRecorder, httpReq))
 	require.Len(t, policyRouter.Requests(), 1, "the one-shot continuation must be consumed after one normal turn")
-	assert.Equal(t, "claude-sonnet-4-6", laterRecorder.Header().Get(proxy.HeaderRouterModel))
+	assert.Equal(t, "claude-sonnet-4-6", laterRecorder.Header().Get(requestcontext.HeaderRouterModel))
 }
 
 func TestService_RouterFeedbackCommand_DoesNotContinueMaxedPin(t *testing.T) {
@@ -292,7 +295,7 @@ func TestService_RouterFeedbackCommand_DoesNotContinueMaxedPin(t *testing.T) {
 	followupRecorder := httptest.NewRecorder()
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(followupBody), followupRecorder, httpReq))
 	require.Len(t, policyRouter.Requests(), 1, "the maxed source pin must be excluded before fresh routing")
-	assert.Equal(t, "claude-sonnet-4-6", followupRecorder.Header().Get(proxy.HeaderRouterModel))
+	assert.Equal(t, "claude-sonnet-4-6", followupRecorder.Header().Get(requestcontext.HeaderRouterModel))
 }
 
 func TestService_RouterFeedbackCommand_DoesNotResurrectClearedPin(t *testing.T) {
@@ -366,7 +369,7 @@ func TestService_RouterFeedbackCommand_DoesNotResurrectClearedPin(t *testing.T) 
 	followupRecorder := httptest.NewRecorder()
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(followupBody), followupRecorder, httpReq))
 	require.Len(t, policyRouter.Requests(), 1, "a stale continuation must not restore an intentionally cleared route")
-	assert.Equal(t, "claude-sonnet-4-6", followupRecorder.Header().Get(proxy.HeaderRouterModel))
+	assert.Equal(t, "claude-sonnet-4-6", followupRecorder.Header().Get(requestcontext.HeaderRouterModel))
 	store.mu.Lock()
 	continuationCount = len(store.commandContinuations)
 	store.mu.Unlock()
@@ -389,10 +392,10 @@ func TestService_RouterFeedbackCommand_ForwardsPolicyFeedback(t *testing.T) {
 	fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-4-6", Reason: "cluster"}}
 	svc := newPinSvc(fr, store).
 		WithRouterFeedbackStore(feedback).
-		WithPolicyStrategy(policy.StrategySpec{Strategy: router.StrategyRL, Router: policyFeedback})
+		WithPolicyStrategy(policy.StrategySpec{Strategy: router.Strategy("rl"), Router: policyFeedback})
 
 	installationID := uuid.New().String()
-	ctx := router.WithStrategy(authedCtx(installationID), router.StrategyRL)
+	ctx := router.WithStrategy(authedCtx(installationID), router.Strategy("rl"))
 	rec := httptest.NewRecorder()
 	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(body), rec, httpReq))
@@ -410,7 +413,7 @@ func TestService_RouterFeedbackCommand_ForwardsPolicyFeedback(t *testing.T) {
 	assert.Equal(t, "claude-sonnet-4-6", payload["requested_model"])
 	assert.Equal(t, "claude-haiku-4-5", payload["served_model"])
 	assert.Equal(t, installationID, payload["installation_id"])
-	assert.Equal(t, string(router.StrategyRL), payload["strategy"])
+	assert.Equal(t, string(router.Strategy("rl")), payload["strategy"])
 	assert.NotContains(t, payload, "training_conversation_delta")
 	assert.NotEmpty(t, payload["feedback_key"])
 	assert.NotEmpty(t, payload["feedback_role"])
@@ -520,8 +523,8 @@ func TestService_RouterFeedbackCommand_CorrelatesCompactedHMMEmbeddingRoute(t *t
 		WithAvailableModels(map[string]struct{}{"claude-haiku-4-5": {}})
 	installationID := uuid.NewString()
 	ctx := router.WithStrategy(authedCtx(installationID), router.StrategyHMMEmbedding)
-	ctx = context.WithValue(ctx, proxy.ExternalIDContextKey{}, "org-test")
-	ctx = context.WithValue(ctx, proxy.PolicyTrainingAllowedContextKey{}, true)
+	ctx = context.WithValue(ctx, requestcontext.ExternalIDContextKey{}, "org-test")
+	ctx = context.WithValue(ctx, requestcontext.PolicyTrainingAllowedContextKey{}, true)
 	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, routeBody, httptest.NewRecorder(), httpReq))
 
@@ -728,18 +731,18 @@ func TestService_RouterFeedbackCommand_ThumbsDownShortcutWithNote(t *testing.T) 
 
 type recordingFeedbackRepo struct {
 	mu      sync.Mutex
-	upserts []proxy.UpsertFeedbackParams
+	upserts []feedback.UpsertFeedbackParams
 }
 
-func (f *recordingFeedbackRepo) Upsert(_ context.Context, p proxy.UpsertFeedbackParams) error {
+func (f *recordingFeedbackRepo) Upsert(_ context.Context, p feedback.UpsertFeedbackParams) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.upserts = append(f.upserts, p)
 	return nil
 }
 
-func (f *recordingFeedbackRepo) GetContext(_ context.Context, _, _ string) (proxy.FeedbackContext, error) {
-	return proxy.FeedbackContext{}, nil
+func (f *recordingFeedbackRepo) GetContext(_ context.Context, _, _ string) (feedback.FeedbackContext, error) {
+	return feedback.FeedbackContext{}, nil
 }
 
 func TestService_RouterFeedbackCommand_SequenceResolvesTelemetryTurn(t *testing.T) {
@@ -755,7 +758,7 @@ func TestService_RouterFeedbackCommand_SequenceResolvesTelemetryTurn(t *testing.
 	store.pin = sessionpin.Pin{Provider: providers.ProviderAnthropic, Model: "claude-haiku-4-5", LastServedModel: "claude-haiku-4-5"}
 	feedback := &fakeFeedbackStore{}
 	telem := newCaptureTelemetry()
-	telem.seqResult = proxy.TelemetryTurnResult{RequestID: "req-abc", DecisionModel: "claude-opus-4-7", RouteID: "hmm:xyz"}
+	telem.seqResult = turnrecord.TelemetryTurnResult{RequestID: "req-abc", DecisionModel: "claude-opus-4-7", RouteID: "hmm:xyz"}
 	fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-4-6", Reason: "cluster"}}
 	svc := newPinSvcWithTelemetry(fr, store, telem).WithRouterFeedbackStore(feedback)
 
@@ -883,10 +886,10 @@ func TestService_RouterFeedbackCommand_SequenceNoteOnlySkipsRequestFeedbackUpser
 	store := newFakePinStore()
 	feedback := &fakeFeedbackStore{}
 	telem := newCaptureTelemetry()
-	telem.seqResult = proxy.TelemetryTurnResult{RequestID: "req-note-only", DecisionModel: "claude-opus-4-7"}
+	telem.seqResult = turnrecord.TelemetryTurnResult{RequestID: "req-note-only", DecisionModel: "claude-opus-4-7"}
 	repo := &recordingFeedbackRepo{}
 	fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-4-6", Reason: "cluster"}}
-	svc := newPinSvcWithTelemetry(fr, store, telem).WithRouterFeedbackStore(feedback).WithFeedback(repo, nil, "")
+	svc := newPinSvcWithTelemetry(fr, store, telem).WithRouterFeedbackStore(feedback).WithFeedback(repoOnlyFeedbackLinks(repo))
 
 	ctx := authedCtx(uuid.New().String())
 	rec := httptest.NewRecorder()
@@ -909,10 +912,10 @@ func TestService_RouterFeedbackCommand_SequenceWithRatingUpsertsRequestFeedback(
 	store := newFakePinStore()
 	feedback := &fakeFeedbackStore{}
 	telem := newCaptureTelemetry()
-	telem.seqResult = proxy.TelemetryTurnResult{RequestID: "req-rated", DecisionModel: "claude-opus-4-7"}
+	telem.seqResult = turnrecord.TelemetryTurnResult{RequestID: "req-rated", DecisionModel: "claude-opus-4-7"}
 	repo := &recordingFeedbackRepo{}
 	fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-4-6", Reason: "cluster"}}
-	svc := newPinSvcWithTelemetry(fr, store, telem).WithRouterFeedbackStore(feedback).WithFeedback(repo, nil, "")
+	svc := newPinSvcWithTelemetry(fr, store, telem).WithRouterFeedbackStore(feedback).WithFeedback(repoOnlyFeedbackLinks(repo))
 
 	ctx := authedCtx(uuid.New().String())
 	rec := httptest.NewRecorder()
@@ -938,7 +941,7 @@ func TestService_RouterFeedbackCommand_SequenceResolvesStrategyRoutesToItsReport
 	store := newFakePinStore()
 	feedback := &fakeFeedbackStore{}
 	telem := newCaptureTelemetry()
-	telem.seqResult = proxy.TelemetryTurnResult{
+	telem.seqResult = turnrecord.TelemetryTurnResult{
 		RequestID:     "req-resolved-on-RL",
 		DecisionModel: "claude-opus-4-7",
 		Strategy:      "rl",
@@ -949,7 +952,7 @@ func TestService_RouterFeedbackCommand_SequenceResolvesStrategyRoutesToItsReport
 	ctx := authedCtx(uuid.New().String())
 	svc := newPinSvcWithTelemetry(fr, store, telem).
 		WithRouterFeedbackStore(feedback).
-		WithPolicyStrategy(policy.StrategySpec{Strategy: router.StrategyRL, Router: rlReporter}).
+		WithPolicyStrategy(policy.StrategySpec{Strategy: router.Strategy("rl"), Router: rlReporter}).
 		WithHMMRouter(hmmReporter)
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(body), httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))))
 
@@ -975,7 +978,7 @@ func TestService_RouterFeedbackCommand_SequenceRejectsHMMDeltaWithResolvedStrate
 	store := newFakePinStore()
 	feedback := &fakeFeedbackStore{}
 	telem := newCaptureTelemetry()
-	telem.seqResult = proxy.TelemetryTurnResult{
+	telem.seqResult = turnrecord.TelemetryTurnResult{
 		RequestID:     "req-resolved-hmm",
 		DecisionModel: "claude-opus-4-7",
 		Strategy:      "hmm_embedding",
@@ -991,7 +994,7 @@ func TestService_RouterFeedbackCommand_SequenceRejectsHMMDeltaWithResolvedStrate
 			Unavailable: router.ErrStrategyUnavailable,
 		}).
 		WithAvailableModels(map[string]struct{}{"claude-opus-4-7": {}})
-	ctx = context.WithValue(ctx, proxy.PolicyTrainingAllowedContextKey{}, true)
+	ctx = context.WithValue(ctx, requestcontext.PolicyTrainingAllowedContextKey{}, true)
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(body), httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))))
 
 	require.Eventually(t, func() bool { return len(hmmReporter.Payloads()) == 1 }, time.Second, 10*time.Millisecond)
@@ -1016,7 +1019,7 @@ func TestService_RouterFeedbackCommand_NegativeOnePreservesTrainingDelta(t *test
 	store := newFakePinStore()
 	feedback := &fakeFeedbackStore{}
 	telem := newCaptureTelemetry()
-	telem.seqResult = proxy.TelemetryTurnResult{RequestID: "req-prev", DecisionModel: "claude-haiku-4-5", Strategy: "hmm_embedding"}
+	telem.seqResult = turnrecord.TelemetryTurnResult{RequestID: "req-prev", DecisionModel: "claude-haiku-4-5", Strategy: "hmm_embedding"}
 	hmmReporter := &fakePolicyFeedbackRouter{}
 	fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-haiku-4-5", Reason: "cluster"}}
 	svc := newPinSvcWithTelemetry(fr, store, telem).
@@ -1028,7 +1031,7 @@ func TestService_RouterFeedbackCommand_NegativeOnePreservesTrainingDelta(t *test
 		}).
 		WithAvailableModels(map[string]struct{}{"claude-haiku-4-5": {}})
 	ctx := router.WithStrategy(authedCtx(uuid.NewString()), router.StrategyHMMEmbedding)
-	ctx = context.WithValue(ctx, proxy.PolicyTrainingAllowedContextKey{}, true)
+	ctx = context.WithValue(ctx, requestcontext.PolicyTrainingAllowedContextKey{}, true)
 	require.NoError(t, svc.ProxyMessages(ctx, body, httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))))
 	require.Eventually(t, func() bool { return len(hmmReporter.Payloads()) == 1 }, time.Second, 10*time.Millisecond)
 	payload := hmmReporter.Payloads()[0]
@@ -1055,7 +1058,7 @@ func TestService_RouterFeedbackCommand_ClusterResolvedTurnSkipsPolicyFeedback(t 
 	store := newFakePinStore()
 	feedback := &fakeFeedbackStore{}
 	telem := newCaptureTelemetry()
-	telem.seqResult = proxy.TelemetryTurnResult{
+	telem.seqResult = turnrecord.TelemetryTurnResult{
 		RequestID:     "req-cluster-turn",
 		DecisionModel: "claude-haiku-4-5",
 		Strategy:      "cluster",
@@ -1073,4 +1076,8 @@ func TestService_RouterFeedbackCommand_ClusterResolvedTurnSkipsPolicyFeedback(t 
 	// Policy feedback must not fire: give the async path a moment, then confirm silence.
 	time.Sleep(50 * time.Millisecond)
 	assert.Empty(t, hmmReporter.Payloads(), "a cluster-resolved turn must not be credited to the active HMM reporter")
+}
+
+func repoOnlyFeedbackLinks(repo feedback.FeedbackRepository) *feedback.Links {
+	return feedback.NewLinks(repo, nil, "", nil, time.Now)
 }

@@ -13,7 +13,6 @@ import (
 
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/policyregistry"
-	"weave-os/router/internal/proxy"
 	"weave-os/router/internal/refusal"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/subscriptions/entitlement"
@@ -31,6 +30,8 @@ type ServingAdmissionConfig struct {
 	Identity          policyregistry.WorkerIdentity
 	Cache             *policyregistry.ServingRuntimeCache
 	Attribution       policyregistry.RequestAttributionStore
+	StableBaseURL     string
+	BetaBaseURL       string
 }
 
 func WithServingAdmission(cfg *ServingAdmissionConfig) gin.HandlerFunc {
@@ -56,6 +57,9 @@ func WithServingAdmission(cfg *ServingAdmissionConfig) gin.HandlerFunc {
 			}
 		}
 		c.Request.Body = io.NopCloser(bytes.NewReader(body))
+		if rejectMisdirectedChannelModel(c, cfg, body) {
+			return
+		}
 		key := APIKeyFrom(c)
 		installation := InstallationFrom(c)
 		if key == nil || installation == nil {
@@ -65,23 +69,7 @@ func WithServingAdmission(cfg *ServingAdmissionConfig) gin.HandlerFunc {
 		assertion, err := directAssertion(c.Request.Context(), cfg, installation.ID, key.ID, c.Request, body)
 		if err != nil {
 			observability.FromGin(c).Warn("Worker admission rejected", "err", err)
-			if errors.Is(err, policyregistry.ErrRoutingModelChanged) {
-				c.AbortWithStatusJSON(http.StatusConflict, gin.H{"error": "start_new_thread_to_change_router"})
-				return
-			}
-			if errors.Is(err, policyregistry.ErrRoutingModelSessionRequired) {
-				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "routing_model_requires_conversation_id", "message": err.Error()})
-				return
-			}
-			if isAuthFailure(err) {
-				handleAuthError(c, err)
-				return
-			}
-			if errors.Is(err, errServingFleetMismatch) {
-				abortRefusal(c, refusal.ServingAdmissionRejected, nil)
-				return
-			}
-			abortRefusal(c, refusal.ServingAdmissionUnavailable, nil)
+			abortAdmissionRejected(c, cfg, err)
 			return
 		}
 		snapshot, err := cfg.Cache.Snapshot(c.Request.Context(), assertion.Admission)
@@ -97,17 +85,7 @@ func WithServingAdmission(cfg *ServingAdmissionConfig) gin.HandlerFunc {
 		}
 		ctx := policyregistry.WithServingAssertion(c.Request.Context(), assertion)
 		ctx = policyregistry.WithServingSnapshot(ctx, snapshot)
-		if assertion.Admission.Target != policyregistry.TargetInternal {
-			retired, err := proxy.WriteRetiredBetaRequest(c.Writer, c.Request, body)
-			if err != nil {
-				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid_request_body"})
-				return
-			}
-			if retired {
-				c.Abort()
-				return
-			}
-		}
+		ctx = policyregistry.WithServingRecipe(ctx, cfg.Identity, snapshot)
 		if assertion.TestPlan != nil && assertion.TestPlan.Plan != policyregistry.TestPlanStable {
 			ctx = entitlement.WithProductScope(ctx, entitlement.Plan(assertion.TestPlan.Plan))
 		}
@@ -131,4 +109,42 @@ func WithServingAdmission(cfg *ServingAdmissionConfig) gin.HandlerFunc {
 		c.Request = c.Request.WithContext(ctx)
 		c.Next()
 	}
+}
+
+const assignedProfileUnservedMessage = "This installation's assigned routing profile is not served by this router host."
+
+func abortAdmissionRejected(c *gin.Context, cfg *ServingAdmissionConfig, err error) {
+	if status, body, rejected := routingModelAdmissionError(err); rejected {
+		c.AbortWithStatusJSON(status, body)
+		return
+	}
+	if status, body, rejected := servingChannelAdmissionError(cfg, err); rejected {
+		c.AbortWithStatusJSON(status, body)
+		return
+	}
+	if isAuthFailure(err) {
+		handleAuthError(c, err)
+		return
+	}
+	if errors.Is(err, errServingFleetMismatch) {
+		abortRefusal(c, refusal.ServingAdmissionRejected, nil)
+		return
+	}
+	if errors.Is(err, policyregistry.ErrAssignedProfileUnserved) {
+		abortRefusal(c, refusal.ServingAdmissionRejected, gin.H{"message": assignedProfileUnservedMessage})
+		return
+	}
+	abortRefusal(c, refusal.ServingAdmissionUnavailable, nil)
+}
+
+func routingModelAdmissionError(err error) (int, gin.H, bool) {
+	switch {
+	case errors.Is(err, policyregistry.ErrRoutingModelChanged):
+		return http.StatusConflict, gin.H{"error": "start_new_thread_to_change_router"}, true
+	case errors.Is(err, policyregistry.ErrRoutingModelNotAssigned):
+		return http.StatusForbidden, gin.H{"error": "routing_model_not_permitted"}, true
+	case errors.Is(err, policyregistry.ErrRoutingModelSessionRequired):
+		return http.StatusBadRequest, gin.H{"error": "routing_model_requires_conversation_id", "message": err.Error()}, true
+	}
+	return 0, nil, false
 }

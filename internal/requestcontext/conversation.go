@@ -78,6 +78,13 @@ func AnthropicHeaderSessionID(headers http.Header, metadata ClaudeCodeMetadata) 
 	return SessionIDFromHeaders(headers)
 }
 
+func AnthropicClientSessionID(headers http.Header, metadata ClaudeCodeMetadata) string {
+	if id := AnthropicHeaderSessionID(headers, metadata); id != "" {
+		return id
+	}
+	return ClientIdentityFromHeaders(headers).SessionID
+}
+
 var clientSessionEmbeddedUUID = regexp.MustCompile(`(?i)session[_\-]?(?:id[=:])?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})`)
 var clientSessionTrailingUUID = regexp.MustCompile(`([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$`)
 

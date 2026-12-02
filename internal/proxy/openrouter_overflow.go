@@ -3,8 +3,11 @@ package proxy
 import (
 	"context"
 
+	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
 )
@@ -69,7 +72,7 @@ func (s *Service) openRouterOverflowBindings(ctx context.Context, target router.
 	if !ok {
 		return nil
 	}
-	if !binding.AcceptsImageCount(requestImageCountFromContext(ctx)) {
+	if !binding.AcceptsImageCount(requestcontext.RequestImageCountFromContext(ctx)) {
 		return nil
 	}
 	if _, excluded := s.excludedProvidersForRequest(ctx)[providers.ProviderOpenRouter]; excluded {
@@ -77,7 +80,7 @@ func (s *Service) openRouterOverflowBindings(ctx context.Context, target router.
 	}
 	if s.credentials.KeyedProviders != nil {
 		_, keyed := s.credentials.KeyedProviders[providers.ProviderOpenRouter]
-		if !keyed && BuildCredentialsMap(externalKeysFromContext(ctx))[providers.ProviderOpenRouter] == nil {
+		if !keyed && credentials.BuildCredentialsMap(credentials.ExternalKeysFromContext(ctx))[providers.ProviderOpenRouter] == nil {
 			return nil
 		}
 	}
@@ -85,33 +88,33 @@ func (s *Service) openRouterOverflowBindings(ctx context.Context, target router.
 }
 
 func (s *Service) subscriptionStateTargetBindings(ctx context.Context, target router.Decision) []catalog.ProviderBinding {
-	if !openRouterOverflowEnabled(ctx) || subscriptionAttemptOnly(ctx) {
+	if !openRouterOverflowEnabled(ctx) || credentials.SubscriptionAttemptOnly(ctx) {
 		return s.resolveBindingsForDispatch(ctx, target)
 	}
 	return s.openRouterOverflowBindings(ctx, target)
 }
 
-func (s *Service) withOpenRouterOverflowTarget(ctx context.Context, in failoverInputs) (context.Context, failoverInputs, error) {
-	target := openRouterOverflowTarget(ctx, in.initialDecision)
+func (s *Service) withOpenRouterOverflowTarget(ctx context.Context, in dispatch.FailoverInputs) (context.Context, dispatch.FailoverInputs, error) {
+	target := openRouterOverflowTarget(ctx, in.InitialDecision)
 	bindings := s.openRouterOverflowBindings(ctx, target)
 	if len(bindings) == 0 {
 		return ctx, in, router.ErrAllowlistEmptiesPool
 	}
-	if in.initialDecision.Provider != target.Provider {
-		if in.buildAlternative == nil {
+	if in.InitialDecision.Provider != target.Provider {
+		if in.BuildAlternative == nil {
 			return ctx, in, router.ErrAllowlistEmptiesPool
 		}
-		attempt, err := in.buildAlternative(target)
+		attempt, err := in.BuildAlternative(target)
 		if err != nil {
 			return ctx, in, err
 		}
-		in.attempt = attempt
-		ctx = s.resolveCredentials(clearCredentials(ctx), target.Provider, target.Model, in.subscriptionStateHeaders)
-		if in.onSubscriptionStateTarget != nil {
-			in.onSubscriptionStateTarget(target, bindings)
+		in.Attempt = attempt
+		ctx = s.resolveCredentials(credentials.ClearCredentials(ctx), target.Provider, target.Model, in.SubscriptionStateHeaders)
+		if in.OnSubscriptionStateTarget != nil {
+			in.OnSubscriptionStateTarget(target, bindings)
 		}
 	}
-	in.initialDecision = target
-	in.bindings = bindings
+	in.InitialDecision = target
+	in.Bindings = bindings
 	return ctx, in, nil
 }

@@ -8,7 +8,6 @@ import (
 
 	"weave-os/router/internal/policyregistry"
 	"weave-os/router/internal/requestcontext"
-	"weave-os/router/internal/router"
 	"weave-os/router/internal/translate"
 )
 
@@ -55,13 +54,4 @@ func TestManagedRebindIsolatesLearnedStateAndPreservesForceIntent(t *testing.T) 
 	require.Equal(t, oldForce, newForce, "explicit force intent belongs to the conversation, not its release")
 	_, _, loggedKey := bindRequestLogger(rebound, env, "key", "request", "chat")
 	require.Equal(t, newKey, loggedKey, "attribution and state reads must use the same namespace")
-}
-
-func TestManagedAdmissionIgnoresPersistedBetaPreference(t *testing.T) {
-	ctx := router.WithStrategy(context.Background(), router.StrategyHMMEmbedding)
-	ctx = requestcontext.WithServingIdentity(ctx, requestcontext.ServingIdentity{StateNamespace: "admitted"})
-	svc := (&Service{hmmServing: hmmPorts()}).WithSessionStrategyStore(&betaTestPreferenceStore{getErr: context.DeadlineExceeded})
-	selected, err := svc.applySessionStrategy(ctx, [16]byte{1}, [16]byte{1})
-	require.NoError(t, err, "managed requests must not even read retired beta preferences")
-	require.Equal(t, router.StrategyHMMEmbedding, router.StrategyFromContext(selected))
 }
