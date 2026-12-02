@@ -362,17 +362,31 @@ func (r *apiKeyRepo) Create(ctx context.Context, params auth.CreateAPIKeyParams)
 	if err != nil {
 		return nil, err
 	}
+	id := uuid.New()
+	spendBudgetID := id
+	if params.SpendBudgetID != "" {
+		spendBudgetID, err = uuid.Parse(params.SpendBudgetID)
+		if err != nil {
+			return nil, err
+		}
+		if spendBudgetID == uuid.Nil {
+			return nil, errors.New("spend budget id must not be nil")
+		}
+	}
 	q := dbbudget.Queries(r.tx)
 	row, err := q.CreateModelRouterAPIKey(ctx, sqlc.CreateModelRouterAPIKeyParams{
-		InstallationID: installationID,
-		ExternalID:     params.ExternalID,
-		Name:           params.Name,
-		KeyPrefix:      params.KeyPrefix,
-		KeyHash:        params.KeyHash,
-		KeySuffix:      params.KeySuffix,
-		CreatedBy:      params.CreatedBy,
-		Scope:          string(params.Scope),
-		PublicJwk:      params.PublicJWK,
+		ID:                id,
+		SpendBudgetID:     spendBudgetID,
+		SpendCapUsdMicros: params.SpendCapUsdMicros,
+		InstallationID:    installationID,
+		ExternalID:        params.ExternalID,
+		Name:              params.Name,
+		KeyPrefix:         params.KeyPrefix,
+		KeyHash:           params.KeyHash,
+		KeySuffix:         params.KeySuffix,
+		CreatedBy:         params.CreatedBy,
+		Scope:             string(params.Scope),
+		PublicJwk:         params.PublicJWK,
 	})
 	if err != nil {
 		return nil, err

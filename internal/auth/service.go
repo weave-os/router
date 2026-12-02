@@ -285,10 +285,23 @@ func (s *Service) InvalidateInstallation(installationID string) {
 }
 
 func (s *Service) IssueAPIKey(ctx context.Context, installationID string, name *string, createdBy *string) (*APIKey, string, error) {
-	return s.IssueScopedAPIKey(ctx, installationID, ScopeRouting, name, createdBy)
+	return s.IssueAPIKeyWithCap(ctx, installationID, name, createdBy, nil)
+}
+
+// IssueAPIKeyWithCap creates a new routing key with an optional lifetime spend cap.
+// A nil cap leaves the key uncapped.
+func (s *Service) IssueAPIKeyWithCap(ctx context.Context, installationID string, name *string, createdBy *string, spendCapUsdMicros *int64) (*APIKey, string, error) {
+	if spendCapUsdMicros != nil && *spendCapUsdMicros < 0 {
+		return nil, "", fmt.Errorf("spend cap must be non-negative")
+	}
+	return s.issueScopedAPIKey(ctx, installationID, ScopeRouting, name, createdBy, "", spendCapUsdMicros)
 }
 
 func (s *Service) IssueScopedAPIKey(ctx context.Context, installationID string, scope APIKeyScope, name *string, createdBy *string) (*APIKey, string, error) {
+	return s.issueScopedAPIKey(ctx, installationID, scope, name, createdBy, "", nil)
+}
+
+func (s *Service) issueScopedAPIKey(ctx context.Context, installationID string, scope APIKeyScope, name *string, createdBy *string, spendBudgetID string, spendCapUsdMicros *int64) (*APIKey, string, error) {
 	if !scope.UserIssuable() {
 		return nil, "", fmt.Errorf("%w: %q", ErrInvalidKeyScope, scope)
 	}
@@ -297,14 +310,16 @@ func (s *Service) IssueScopedAPIKey(ctx context.Context, installationID string, 
 	keyHash, keyPrefix, keySuffix := APITokenFingerprint(rawToken)
 	externalID := GenerateID("kid")
 	key, err := s.apiKeys.Create(ctx, CreateAPIKeyParams{
-		InstallationID: installationID,
-		ExternalID:     externalID,
-		Name:           name,
-		KeyPrefix:      keyPrefix,
-		KeyHash:        keyHash,
-		KeySuffix:      keySuffix,
-		Scope:          scope,
-		CreatedBy:      createdBy,
+		SpendBudgetID:     spendBudgetID,
+		SpendCapUsdMicros: spendCapUsdMicros,
+		InstallationID:    installationID,
+		ExternalID:        externalID,
+		Name:              name,
+		KeyPrefix:         keyPrefix,
+		KeyHash:           keyHash,
+		KeySuffix:         keySuffix,
+		Scope:             scope,
+		CreatedBy:         createdBy,
 	})
 	if err != nil {
 		return nil, "", err
@@ -351,7 +366,12 @@ func (s *Service) RotateAPIKey(ctx context.Context, installationID, keyID string
 	if n == 0 {
 		return nil, "", ErrAPIKeyNotFound
 	}
-	key, raw, err := s.IssueScopedAPIKey(ctx, installationID, target.Scope, target.Name, createdBy)
+	spendBudgetID := target.SpendBudgetID
+	if spendBudgetID == "" {
+		// Pre-lineage test doubles and pre-migration rows use their own key id.
+		spendBudgetID = target.ID
+	}
+	key, raw, err := s.issueScopedAPIKey(ctx, installationID, target.Scope, target.Name, createdBy, spendBudgetID, target.SpendCapUsdMicros)
 	if err != nil {
 		return nil, "", err
 	}

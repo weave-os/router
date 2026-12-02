@@ -63,7 +63,9 @@ func TestClaudeLoginReconnectsThroughAPIAndPostgres(t *testing.T) {
 	require.NoError(t, err)
 	keys := map[string]*auth.APIKey{}
 	for _, token := range []string{"rk_fixture_first", "rk_fixture_rotated"} {
+		keyID := uuid.New()
 		key, createErr := queries.InsertPersonalRoutingKey(ctx, sqlc.InsertPersonalRoutingKeyParams{
+			ID: keyID, SpendBudgetID: keyID,
 			InstallationID: installation.ID, SubjectID: subject.ID, ExternalID: uuid.NewString(),
 			KeyPrefix: "rk_fixture", KeySuffix: "test", KeyHash: uuid.NewString(),
 		})

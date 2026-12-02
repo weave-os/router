@@ -47,7 +47,7 @@ func TestVerificationSQLSharingOwnershipAndIsolation(t *testing.T) {
 		_, err = tx.Exec(ctx, `INSERT INTO router.credential_subject_installations(subject_id,installation_id,access_enabled) VALUES($1,$2,true)`, subject, installation)
 		require.NoError(t, err)
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO router.model_router_api_keys(id,installation_id,external_id,key_prefix,key_hash,key_suffix) VALUES($1,$2,$3,'verify',$3,'test')`, key, org, key.String())
+	_, err = tx.Exec(ctx, `INSERT INTO router.model_router_api_keys(id,spend_budget_id,installation_id,external_id,key_prefix,key_hash,key_suffix) VALUES($1,$1,$2,$3,'verify',$3,'test')`, key, org, key.String())
 	require.NoError(t, err)
 	personalAccount, sharedAccount, unownedAccount, foreignAccount := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	for i, account := range []uuid.UUID{personalAccount, sharedAccount, unownedAccount, foreignAccount} {
@@ -132,7 +132,7 @@ func TestVerificationSQLSharingOwnershipAndIsolation(t *testing.T) {
 	assertCandidates([]string{})
 
 	duplicateA, duplicateB, duplicateKey := uuid.New(), uuid.New(), uuid.New()
-	_, err = tx.Exec(ctx, `INSERT INTO router.model_router_api_keys(id,installation_id,external_id,key_prefix,key_hash,key_suffix) VALUES($1,$2,$3,'verify',$3,'test')`, duplicateKey, org, duplicateKey.String())
+	_, err = tx.Exec(ctx, `INSERT INTO router.model_router_api_keys(id,spend_budget_id,installation_id,external_id,key_prefix,key_hash,key_suffix) VALUES($1,$1,$2,$3,'verify',$3,'test')`, duplicateKey, org, duplicateKey.String())
 	require.NoError(t, err)
 	for _, account := range []struct {
 		id         uuid.UUID

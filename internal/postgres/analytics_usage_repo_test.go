@@ -31,8 +31,8 @@ func seedUsageFixture(t *testing.T, ctx context.Context, tx pgx.Tx) {
 			('` + usageOtherInstallation + `', '` + usageOtherOrgID + `', 'other')`,
 		`INSERT INTO router.model_router_users (id, installation_id, email, display_name) VALUES
 			('` + usageUserID + `', '` + usageInstallation + `', 'dev@example.com', 'Dev')`,
-		`INSERT INTO router.model_router_api_keys (id, installation_id, external_id, name, key_prefix, key_hash, key_suffix, scope) VALUES
-			('` + usageAPIKeyID + `', '` + usageInstallation + `', 'ext', 'ci-key', 'rk_', 'usage-test-hash', '0000', 'routing')`,
+		`INSERT INTO router.model_router_api_keys (id, spend_budget_id, installation_id, external_id, name, key_prefix, key_hash, key_suffix, scope) VALUES
+			('` + usageAPIKeyID + `', '` + usageAPIKeyID + `', '` + usageInstallation + `', 'ext', 'ci-key', 'rk_', 'usage-test-hash', '0000', 'routing')`,
 		`INSERT INTO router.model_router_request_telemetry
 			(installation_id, request_id, trace_id, span_type, created_at, timestamp, router_user_id, api_key_id,
 			 decision_model, decision_provider, requested_model, input_tokens, output_tokens, cache_read_tokens,

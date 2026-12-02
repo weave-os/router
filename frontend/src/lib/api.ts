@@ -120,10 +120,14 @@ export const api = {
   subscriptionPool: () => request<SubscriptionPoolResponse>("/subscription-pool"),
   keys: {
     list: () => request<{ keys: APIKey[] }>("/keys"),
-    issue: (name?: string, scope: APIKeyScope = "routing") =>
+    issue: (name?: string, scope: APIKeyScope = "routing", spendCapUsdMicros?: number) =>
       request<IssueAPIKeyResponse>("/keys", {
         method: "POST",
-        body: JSON.stringify({ name: name ?? "", scope }),
+        body: JSON.stringify({
+          name: name ?? "",
+          scope,
+          spend_cap_usd_micros: spendCapUsdMicros,
+        }),
       }),
     // Soft-deletes the named key and issues a replacement in one round-trip.
     // The previous token stops working immediately. Carries forward the

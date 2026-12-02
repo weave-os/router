@@ -75,6 +75,8 @@ export type APIKeyScope = "routing" | "analytics_read";
 export interface APIKey {
   id: string;
   name: string | null;
+  /** Optional lifetime spend cap in USD micros; absent for uncapped keys. */
+  spend_cap_usd_micros?: number;
   key_prefix: string;
   key_suffix: string;
   scope: APIKeyScope;

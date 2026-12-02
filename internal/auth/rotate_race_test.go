@@ -30,16 +30,23 @@ func (r *statefulAPIKeyRepo) Create(_ context.Context, params auth.CreateAPIKeyP
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.nextID++
+	keyID := "key-" + itoa(r.nextID)
+	spendBudgetID := params.SpendBudgetID
+	if spendBudgetID == "" {
+		spendBudgetID = keyID
+	}
 	key := &auth.APIKey{
-		ID:             "key-" + itoa(r.nextID),
-		InstallationID: params.InstallationID,
-		ExternalID:     params.ExternalID,
-		Name:           params.Name,
-		KeyPrefix:      params.KeyPrefix,
-		KeyHash:        params.KeyHash,
-		KeySuffix:      params.KeySuffix,
-		CreatedBy:      params.CreatedBy,
-		CreatedAt:      time.Now(),
+		ID:                keyID,
+		SpendBudgetID:     spendBudgetID,
+		SpendCapUsdMicros: params.SpendCapUsdMicros,
+		InstallationID:    params.InstallationID,
+		ExternalID: params.ExternalID,
+		Name:       params.Name,
+		KeyPrefix:  params.KeyPrefix,
+		KeyHash:    params.KeyHash,
+		KeySuffix:  params.KeySuffix,
+		CreatedBy:  params.CreatedBy,
+		CreatedAt:  time.Now(),
 	}
 	r.keys = append(r.keys, key)
 	return key, nil
@@ -183,6 +190,45 @@ func (r *signalListRepo) SoftDelete(ctx context.Context, installationID, id stri
 }
 
 const raceInstallID = "inst-rotate-race"
+
+func TestIssueAPIKeyWithCapRejectsNegativeValue(t *testing.T) {
+	repo := newStatefulAPIKeyRepo()
+	svc := auth.NewService(nil, repo, nil, nil, auth.NoOpAPIKeyCache{}, nil, time.Now)
+	negativeCap := int64(-1)
+
+	key, token, err := svc.IssueAPIKeyWithCap(context.Background(), raceInstallID, nil, nil, &negativeCap)
+	require.Error(t, err)
+	require.Nil(t, key)
+	require.Empty(t, token)
+	require.Empty(t, repo.keys, "invalid cap must not create a credential")
+}
+
+func TestRotateAPIKey_PreservesSpendBudgetLineageAcrossGenerations(t *testing.T) {
+	repo := newStatefulAPIKeyRepo()
+	svc := auth.NewService(nil, repo, nil, nil, auth.NoOpAPIKeyCache{}, nil, time.Now)
+
+	name := "budget-lineage"
+	capMicros := int64(5_000_000)
+	original, _, err := svc.IssueAPIKeyWithCap(context.Background(), raceInstallID, &name, nil, &capMicros)
+	require.NoError(t, err)
+	require.Equal(t, original.ID, original.SpendBudgetID, "a new key owns its own spend budget")
+	require.NotNil(t, original.SpendCapUsdMicros)
+	require.Equal(t, capMicros, *original.SpendCapUsdMicros)
+
+	firstSuccessor, _, err := svc.RotateAPIKey(context.Background(), raceInstallID, original.ID, nil)
+	require.NoError(t, err)
+	require.Equal(t, original.SpendBudgetID, firstSuccessor.SpendBudgetID,
+		"the replacement must share the original key's budget owner")
+	require.NotNil(t, firstSuccessor.SpendCapUsdMicros)
+	require.Equal(t, capMicros, *firstSuccessor.SpendCapUsdMicros)
+
+	secondSuccessor, _, err := svc.RotateAPIKey(context.Background(), raceInstallID, firstSuccessor.ID, nil)
+	require.NoError(t, err)
+	require.Equal(t, original.SpendBudgetID, secondSuccessor.SpendBudgetID,
+		"later rotations must keep the original budget owner rather than fork a new counter")
+	require.NotNil(t, secondSuccessor.SpendCapUsdMicros)
+	require.Equal(t, capMicros, *secondSuccessor.SpendCapUsdMicros)
+}
 
 // TestRotateAPIKey_ConcurrentRace_OnlyOneSucceeds verifies the #817 fix:
 // the losing racer must return ErrAPIKeyNotFound, not mint an orphan key.

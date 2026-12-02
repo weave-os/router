@@ -58,7 +58,7 @@ func TestVerificationSQLConcurrentSharedRefreshAndReset(t *testing.T) {
 		_, err = pool.Exec(ctx, `INSERT INTO router.credential_subject_installations(subject_id,installation_id,access_enabled) VALUES($1,$2,true)`, subject, org)
 		require.NoError(t, err)
 	}
-	_, err = pool.Exec(ctx, `INSERT INTO router.model_router_api_keys(id,installation_id,external_id,key_prefix,key_hash,key_suffix) VALUES($1,$2,$3,'verify',$3,'test')`, key, org, key.String())
+	_, err = pool.Exec(ctx, `INSERT INTO router.model_router_api_keys(id,spend_budget_id,installation_id,external_id,key_prefix,key_hash,key_suffix) VALUES($1,$1,$2,$3,'verify',$3,'test')`, key, org, key.String())
 	require.NoError(t, err)
 	handle, err := keyset.NewHandle(aead.AES256GCMKeyTemplate())
 	require.NoError(t, err)

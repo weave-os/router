@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"time"
 
@@ -13,18 +14,20 @@ import (
 )
 
 type apiKeyResponse struct {
-	ID         string     `json:"id"`
-	Name       *string    `json:"name"`
-	KeyPrefix  string     `json:"key_prefix"`
-	KeySuffix  string     `json:"key_suffix"`
-	Scope      string     `json:"scope"`
-	LastUsedAt *time.Time `json:"last_used_at"`
-	CreatedAt  time.Time  `json:"created_at"`
+	ID                string     `json:"id"`
+	Name              *string    `json:"name"`
+	SpendCapUsdMicros *int64     `json:"spend_cap_usd_micros,omitempty"`
+	KeyPrefix         string     `json:"key_prefix"`
+	KeySuffix         string     `json:"key_suffix"`
+	Scope             string     `json:"scope"`
+	LastUsedAt        *time.Time `json:"last_used_at"`
+	CreatedAt         time.Time  `json:"created_at"`
 }
 
 type issueAPIKeyRequest struct {
-	Name  string `json:"name"`
-	Scope string `json:"scope"`
+	Name              string `json:"name"`
+	Scope             string `json:"scope"`
+	SpendCapUsdMicros *int64 `json:"spend_cap_usd_micros"`
 }
 
 type issueAPIKeyResponse struct {
@@ -34,13 +37,14 @@ type issueAPIKeyResponse struct {
 
 func toAPIKeyResponse(k *auth.APIKey) apiKeyResponse {
 	return apiKeyResponse{
-		ID:         k.ID,
-		Name:       k.Name,
-		KeyPrefix:  k.KeyPrefix,
-		KeySuffix:  k.KeySuffix,
-		Scope:      string(k.Scope),
-		LastUsedAt: k.LastUsedAt,
-		CreatedAt:  k.CreatedAt,
+		ID:                k.ID,
+		Name:              k.Name,
+		SpendCapUsdMicros: k.SpendCapUsdMicros,
+		KeyPrefix:         k.KeyPrefix,
+		KeySuffix:         k.KeySuffix,
+		Scope:             string(k.Scope),
+		LastUsedAt:        k.LastUsedAt,
+		CreatedAt:         k.CreatedAt,
 	}
 }
 
@@ -70,7 +74,10 @@ func IssueAPIKeyHandler(authSvc *auth.Service) gin.HandlerFunc {
 			return
 		}
 		var req issueAPIKeyRequest
-		_ = c.ShouldBindJSON(&req)
+		if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "Invalid API key request."})
+			return
+		}
 		var name *string
 		if req.Name != "" {
 			name = &req.Name
@@ -79,7 +86,22 @@ func IssueAPIKeyHandler(authSvc *auth.Service) gin.HandlerFunc {
 		if req.Scope != "" {
 			scope = auth.APIKeyScope(req.Scope)
 		}
-		key, rawToken, err := authSvc.IssueScopedAPIKey(c.Request.Context(), installation.ID, scope, name, nil)
+		if req.SpendCapUsdMicros != nil && *req.SpendCapUsdMicros < 0 {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "spend_cap_usd_micros must be non-negative."})
+			return
+		}
+		if req.SpendCapUsdMicros != nil && scope != auth.ScopeRouting {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "Spend caps are only supported for routing keys."})
+			return
+		}
+		var key *auth.APIKey
+		var rawToken string
+		var err error
+		if scope == auth.ScopeRouting {
+			key, rawToken, err = authSvc.IssueAPIKeyWithCap(c.Request.Context(), installation.ID, name, nil, req.SpendCapUsdMicros)
+		} else {
+			key, rawToken, err = authSvc.IssueScopedAPIKey(c.Request.Context(), installation.ID, scope, name, nil)
+		}
 		if err != nil {
 			if errors.Is(err, auth.ErrInvalidKeyScope) {
 				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "Unknown key scope."})

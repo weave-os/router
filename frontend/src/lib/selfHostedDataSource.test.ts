@@ -42,6 +42,25 @@ test("API key list unwraps the response envelope", async () => {
   expect(requestedURL().pathname).toBe("/admin/v1/keys");
 });
 
+test("API key issuance forwards an optional lifetime spend cap in USD micros", async () => {
+  const { apiKeys } = selfHostedDataSource.settings;
+  if (isUnavailable(apiKeys)) throw new Error("api keys should be available");
+
+  await apiKeys.issue({
+    name: "budgeted key",
+    scope: "routing",
+    spend_cap_usd_micros: 5_000_000,
+  });
+
+  expect(requestedURL().pathname).toBe("/admin/v1/keys");
+  const requestInit = fetchMock.mock.lastCall?.[1] as RequestInit | undefined;
+  expect(JSON.parse(String(requestInit?.body))).toEqual({
+    name: "budgeted key",
+    scope: "routing",
+    spend_cap_usd_micros: 5_000_000,
+  });
+});
+
 test("capabilities without an /admin/v1 endpoint are declared unavailable", () => {
   expect(isUnavailable(selfHostedDataSource.settings.usage)).toBe(true);
 });

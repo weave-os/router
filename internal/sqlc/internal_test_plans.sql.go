@@ -147,8 +147,11 @@ WITH charged AS (
  SELECT subject_id, $1::bigint, $4::varchar, $5::varchar, $3::uuid FROM charged
  RETURNING api_key_id
 ), metered AS (
- UPDATE router.model_router_api_keys SET spent_usd_micros = spent_usd_micros - $1::bigint
- WHERE id IN (SELECT api_key_id FROM ledger)
+ UPDATE router.model_router_api_keys AS budget
+ SET spent_usd_micros = budget.spent_usd_micros - $1::bigint
+ FROM router.model_router_api_keys AS request_key
+ WHERE request_key.id IN (SELECT api_key_id FROM ledger)
+   AND budget.id = request_key.spend_budget_id
 )
 SELECT balance_usd_micros FROM charged
 `
@@ -176,8 +179,11 @@ type InsertInternalTestInferenceDebitParams struct {
 //	 SELECT subject_id, $1::bigint, $4::varchar, $5::varchar, $3::uuid FROM charged
 //	 RETURNING api_key_id
 //	), metered AS (
-//	 UPDATE router.model_router_api_keys SET spent_usd_micros = spent_usd_micros - $1::bigint
-//	 WHERE id IN (SELECT api_key_id FROM ledger)
+//	 UPDATE router.model_router_api_keys AS budget
+//	 SET spent_usd_micros = budget.spent_usd_micros - $1::bigint
+//	 FROM router.model_router_api_keys AS request_key
+//	 WHERE request_key.id IN (SELECT api_key_id FROM ledger)
+//	   AND budget.id = request_key.spend_budget_id
 //	)
 //	SELECT balance_usd_micros FROM charged
 func (q *Queries) InsertInternalTestInferenceDebit(ctx context.Context, arg InsertInternalTestInferenceDebitParams) (int64, error) {

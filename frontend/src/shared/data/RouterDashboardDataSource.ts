@@ -85,7 +85,11 @@ export interface RoutingSettingsDataSource {
 
 export interface APIKeysDataSource {
   list(): Promise<APIKey[]>;
-  issue(input: { name?: string; scope: APIKeyScope }): Promise<IssueAPIKeyResponse>;
+  issue(input: {
+    name?: string;
+    scope: APIKeyScope;
+    spend_cap_usd_micros?: number;
+  }): Promise<IssueAPIKeyResponse>;
   rotate(id: string): Promise<IssueAPIKeyResponse>;
   delete(id: string): Promise<void>;
 }

@@ -71,7 +71,8 @@ func (r *CredentialSubjectRepo) CreatePending(ctx context.Context, externalID st
 		if err := queries.InsertCredentialSubjectInstallation(ctx, sqlc.InsertCredentialSubjectInstallationParams{SubjectID: subject.ID, InstallationID: installationID}); err != nil {
 			return err
 		}
-		row, err := queries.InsertPersonalRoutingKey(ctx, sqlc.InsertPersonalRoutingKeyParams{InstallationID: installationID, SubjectID: subject.ID, ExternalID: key.ExternalID, Name: key.Name, KeyPrefix: key.KeyPrefix, KeyHash: key.KeyHash, KeySuffix: key.KeySuffix})
+		keyID := uuid.New()
+		row, err := queries.InsertPersonalRoutingKey(ctx, sqlc.InsertPersonalRoutingKeyParams{ID: keyID, SpendBudgetID: keyID, InstallationID: installationID, SubjectID: subject.ID, ExternalID: key.ExternalID, Name: key.Name, KeyPrefix: key.KeyPrefix, KeyHash: key.KeyHash, KeySuffix: key.KeySuffix})
 		if err != nil {
 			return err
 		}
@@ -117,6 +118,10 @@ func (r *CredentialSubjectRepo) Rotate(ctx context.Context, externalID, subjectI
 		if !key.CredentialSubjectID.Valid || uuid.UUID(key.CredentialSubjectID.Bytes) != subjectUUID {
 			return auth.ErrPersonalCredentialRequired
 		}
+		budget, err := queries.GetModelRouterAPIKeySpend(ctx, keyUUID)
+		if err != nil {
+			return err
+		}
 		projection, err := queries.GetServingSubjectForAdmission(ctx, sqlc.GetServingSubjectForAdmissionParams{SubjectID: subjectUUID, InstallationID: installationID})
 		if err != nil {
 			return err
@@ -131,7 +136,8 @@ func (r *CredentialSubjectRepo) Rotate(ctx context.Context, externalID, subjectI
 		if changed != 1 {
 			return auth.ErrAPIKeyNotFound
 		}
-		row, err := queries.InsertPersonalRoutingKey(ctx, sqlc.InsertPersonalRoutingKeyParams{InstallationID: installationID, SubjectID: subjectUUID, ExternalID: replacement.ExternalID, Name: replacement.Name, KeyPrefix: replacement.KeyPrefix, KeyHash: replacement.KeyHash, KeySuffix: replacement.KeySuffix})
+		keyID := uuid.New()
+		row, err := queries.InsertPersonalRoutingKey(ctx, sqlc.InsertPersonalRoutingKeyParams{ID: keyID, SpendBudgetID: budget.SpendBudgetID, InstallationID: installationID, SubjectID: subjectUUID, ExternalID: replacement.ExternalID, Name: replacement.Name, KeyPrefix: replacement.KeyPrefix, KeyHash: replacement.KeyHash, KeySuffix: replacement.KeySuffix, SpendCapUsdMicros: budget.SpendCapUsdMicros})
 		if err != nil {
 			return err
 		}
