@@ -30,15 +30,16 @@ func (e *AllowedModelsHeaderError) Error() string {
 	return fmt.Sprintf("invalid %s header: %s", requestcontext.AllowedModelsHeader, e.Reason)
 }
 
-func ParseAllowedModelsHeader(raw string, installationAllowed []string) (RequestAllowedModels, error) {
+func ParseAllowedModelsHeader(raw string, installationAllowed []string, routeDecisionAliases map[string]string) (RequestAllowedModels, error) {
 	requested := make([]string, 0, 4)
 	seen := make(map[string]struct{}, 4)
+	fromAlias := routeDecisionAliasResolver(routeDecisionAliases)
 	for _, part := range strings.Split(raw, ",") {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
 		}
-		canonical, _, known := resolveForceModel(part)
+		canonical, _, known := resolveForceModel(fromAlias(part))
 		if !known {
 			return RequestAllowedModels{}, &AllowedModelsHeaderError{Reason: fmt.Sprintf("%q is not a known model", part)}
 		}
@@ -70,6 +71,41 @@ func ParseAllowedModelsHeader(raw string, installationAllowed []string) (Request
 		}
 	}
 	return RequestAllowedModels{Requested: requested, Effective: effective}, nil
+}
+
+func routeDecisionAliasResolver(aliases map[string]string) func(string) string {
+	if len(aliases) == 0 {
+		return func(name string) string { return name }
+	}
+	exact := make(map[string]string, len(aliases))
+	folded := make(map[string]string, len(aliases))
+	ambiguous := make(map[string]struct{})
+	for model, alias := range aliases {
+		alias = strings.TrimSpace(alias)
+		exact[alias] = model
+		key := foldRouteDecisionAlias(alias)
+		if _, dup := folded[key]; dup {
+			ambiguous[key] = struct{}{}
+		}
+		folded[key] = model
+	}
+	for key := range ambiguous {
+		delete(folded, key)
+	}
+	return func(name string) string {
+		if model, ok := exact[name]; ok {
+			return model
+		}
+		if model, ok := folded[foldRouteDecisionAlias(name)]; ok {
+			return model
+		}
+		return name
+	}
+}
+
+func foldRouteDecisionAlias(name string) string {
+	_, name = routingpolicy.StripEffortSuffix(name)
+	return routingpolicy.FoldModelSpelling(strings.ToLower(strings.TrimSpace(name)))
 }
 
 func requestAllowedModelsFromContext(ctx context.Context) (RequestAllowedModels, bool) {
