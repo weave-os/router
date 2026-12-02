@@ -9,6 +9,7 @@ import (
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
+	"weave-os/router/internal/router/eligibility"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -302,4 +303,61 @@ func requireModelExclusion(t *testing.T, plan TranslationPlan, code, model strin
 		}
 	}
 	t.Fatalf("missing exclusion code=%q model=%q in %#v", code, model, plan.Exclusions)
+}
+
+func nativeResponsesRequest(boundary eligibility.Boundary) router.Request {
+	return router.Request{
+		EnabledProviders: map[string]struct{}{
+			providers.ProviderAnthropic: {},
+			providers.ProviderOpenAI:    {},
+			providers.ProviderGoogle:    {},
+		},
+		ProductEligibility: boundary,
+		TranslationRequirements: router.TranslationRequirements{
+			SourceFormat: router.WireFormatOpenAI,
+			Endpoint:     router.EndpointOpenAIResponses,
+			NativeOnly:   true,
+		},
+	}
+}
+
+func TestApplyTranslationPlan_NativeConstraintOutsidePlanBoundary(t *testing.T) {
+	svc := compatibilityService(TranslationCompatibilityShadow)
+
+	_, err := svc.applyTranslationPlan(context.Background(), nativeResponsesRequest(eligibility.MaxOpenSourceOnly))
+
+	assert.ErrorIs(t, err, ErrTranslationExcludedByPlan)
+	assert.NotErrorIs(t, err, ErrTranslationCompatibleProviderUnavailable)
+}
+
+func TestApplyTranslationPlan_NativeConstraintWithoutPlanBoundary(t *testing.T) {
+	svc := compatibilityService(TranslationCompatibilityShadow)
+
+	req, err := svc.applyTranslationPlan(context.Background(), nativeResponsesRequest(eligibility.Unrestricted()))
+
+	require.NoError(t, err)
+	assert.Equal(t, map[string]struct{}{providers.ProviderOpenAI: {}}, req.EnabledProviders)
+}
+
+func TestApplyTranslationPlan_PlanBoundaryWithoutNativeConstraint(t *testing.T) {
+	svc := compatibilityService(TranslationCompatibilityShadow)
+	req := nativeResponsesRequest(eligibility.MaxOpenSourceOnly)
+	req.TranslationRequirements = router.TranslationRequirements{
+		SourceFormat: router.WireFormatOpenAI,
+		Endpoint:     router.EndpointOpenAIResponses,
+	}
+
+	_, err := svc.applyTranslationPlan(context.Background(), req)
+
+	require.NoError(t, err)
+}
+
+func TestApplyTranslationPlan_PlanBoundaryDefersToCustomGatewayBindings(t *testing.T) {
+	svc := compatibilityService(TranslationCompatibilityShadow)
+	req := nativeResponsesRequest(eligibility.MaxOpenSourceOnly)
+	req.CustomBindings = map[string][]string{"z-ai/glm-5.3": {providers.ProviderOpenAI}}
+
+	_, err := svc.applyTranslationPlan(context.Background(), req)
+
+	require.NoError(t, err)
 }
