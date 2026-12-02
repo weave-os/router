@@ -123,6 +123,13 @@ func TestRouterSessionMessage_NamesTheIDAndTheClientsOwnSigil(t *testing.T) {
 	assert.Contains(t, claude, routingMarkerPrefix)
 }
 
+func TestRouterSessionMessage_LinksTheSessionPage(t *testing.T) {
+	for _, format := range []translate.Format{translate.FormatOpenAI, translate.FormatAnthropic} {
+		msg := conversation.RouterSessionMessage("sess abc", requestcontext.DirectivePrefix(requestcontext.ClientAppClaudeCode), format)
+		assert.Contains(t, msg, "https://app.weaveos.com/home/router/sessions/sess%20abc")
+	}
+}
+
 // Naming a substitute id would send support at the wrong session, so an
 // absent id has to read as absent.
 func TestRouterSessionMessage_MissingIDSaysSoRatherThanGuessing(t *testing.T) {

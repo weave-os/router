@@ -2,12 +2,15 @@ package conversation
 
 import (
 	"fmt"
+	"net/url"
 	"sort"
 	"strings"
 
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/translate"
 )
+
+const sessionPageURLPrefix = "https://app.weaveos.com/home/router/sessions/"
 
 func RouterSessionMessage(sessionID, prefix string, format translate.Format) string {
 	if sessionID == "" {
@@ -18,10 +21,11 @@ func RouterSessionMessage(sessionID, prefix string, format translate.Format) str
 		return "✦ **Weave Router** → " + detail + "\n\n"
 	}
 	hint := prefix + "router-feedback"
+	sessionURL := sessionPageURLPrefix + url.PathEscape(sessionID)
 	if format == translate.FormatOpenAI {
-		return fmt.Sprintf("Weave Router: session id: %s. Quote it in support requests; %s attaches feedback to this session.", sessionID, hint)
+		return fmt.Sprintf("Weave Router: session id: %s. Open it at %s. Quote it in support requests; %s attaches feedback to this session.", sessionID, sessionURL, hint)
 	}
-	return fmt.Sprintf("✦ **Weave Router** → session id: `%s` · quote it in support requests; `%s` attaches feedback to this session\n\n", sessionID, hint)
+	return fmt.Sprintf("✦ **Weave Router** → session id: `%s` · open it at %s · quote it in support requests; `%s` attaches feedback to this session\n\n", sessionID, sessionURL, hint)
 }
 
 func RouterModelsMessage(routable, excluded, automaticExcluded map[string]struct{}, prefix string, format translate.Format) string {
