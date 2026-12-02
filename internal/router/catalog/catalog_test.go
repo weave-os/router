@@ -161,9 +161,60 @@ func TestSpendReportingModels_ArePricedButNeverRoutable(t *testing.T) {
 		assert.Equal(t, TierUnknown, TierFor(m.ID), "%s must stay out of routing tiers", m.ID)
 	}
 	assert.Equal(t, map[string]Pricing{
-		"gpt-5.6":     {InputUSDPer1M: 5.00, OutputUSDPer1M: 30.00, CacheReadMultiplier: 0.10},
-		"gpt-image-2": {InputUSDPer1M: 5.00, OutputUSDPer1M: 10.00, CacheReadMultiplier: 0.25},
+		"gpt-5.6":                {InputUSDPer1M: 5.00, OutputUSDPer1M: 30.00, CacheReadMultiplier: 0.10},
+		"gpt-image-2":            {InputUSDPer1M: 5.00, OutputUSDPer1M: 10.00, CacheReadMultiplier: 0.25},
+		"o1":                     {InputUSDPer1M: 15.00, OutputUSDPer1M: 60.00, CacheReadMultiplier: 0.50},
+		"o1-mini":                {InputUSDPer1M: 1.10, OutputUSDPer1M: 4.40, CacheReadMultiplier: 0.50},
+		"o3":                     {InputUSDPer1M: 2.00, OutputUSDPer1M: 8.00, CacheReadMultiplier: 0.25},
+		"o3-mini":                {InputUSDPer1M: 1.10, OutputUSDPer1M: 4.40, CacheReadMultiplier: 0.50},
+		"o4-mini":                {InputUSDPer1M: 1.10, OutputUSDPer1M: 4.40, CacheReadMultiplier: 0.25},
+		"gpt-4-turbo":            {InputUSDPer1M: 10.00, OutputUSDPer1M: 30.00, CacheReadMultiplier: 1.00},
+		"gpt-4":                  {InputUSDPer1M: 30.00, OutputUSDPer1M: 60.00, CacheReadMultiplier: 1.00},
+		"gpt-3.5-turbo":          {InputUSDPer1M: 0.50, OutputUSDPer1M: 1.50, CacheReadMultiplier: 1.00},
+		"text-embedding-3-small": {InputUSDPer1M: 0.02, CacheReadMultiplier: 1.00},
+		"text-embedding-3-large": {InputUSDPer1M: 0.13, CacheReadMultiplier: 1.00},
+		"text-embedding-ada-002": {InputUSDPer1M: 0.10, CacheReadMultiplier: 1.00},
 	}, prices)
+}
+
+func TestPricedModel_PricesEveryOpenAIAPIModelAtItsListRate(t *testing.T) {
+	listRates := map[string]struct{ input, cachedInput, output float64 }{
+		"gpt-5.5-pro":            {30.00, 30.00, 180.00},
+		"gpt-5.5":                {5.00, 0.50, 30.00},
+		"gpt-5.4-pro":            {30.00, 30.00, 180.00},
+		"gpt-5.4-nano":           {0.20, 0.02, 1.25},
+		"gpt-5.4-mini":           {0.75, 0.075, 4.50},
+		"gpt-5.4":                {2.50, 0.25, 15.00},
+		"gpt-4o-mini":            {0.15, 0.075, 0.60},
+		"gpt-4o":                 {2.50, 1.25, 10.00},
+		"gpt-4.1-nano":           {0.10, 0.025, 0.40},
+		"gpt-4.1-mini":           {0.40, 0.10, 1.60},
+		"gpt-4.1":                {2.00, 0.50, 8.00},
+		"gpt-4-turbo":            {10.00, 10.00, 30.00},
+		"gpt-4":                  {30.00, 30.00, 60.00},
+		"gpt-3.5-turbo":          {0.50, 0.50, 1.50},
+		"o4-mini":                {1.10, 0.275, 4.40},
+		"o3-mini":                {1.10, 0.55, 4.40},
+		"o3":                     {2.00, 0.50, 8.00},
+		"o1-mini":                {1.10, 0.55, 4.40},
+		"o1":                     {15.00, 7.50, 60.00},
+		"text-embedding-3-small": {0.02, 0.02, 0.00},
+		"text-embedding-3-large": {0.13, 0.13, 0.00},
+		"text-embedding-ada-002": {0.10, 0.10, 0.00},
+	}
+	for id, want := range listRates {
+		m, ok := PricedModel(id)
+		require.True(t, ok, "%s must have a reporting price", id)
+		var price Pricing
+		for _, b := range m.Providers {
+			if b.Provider == providers.ProviderOpenAI {
+				price = b.Price
+			}
+		}
+		assert.InDelta(t, want.input, price.InputUSDPer1M, 1e-9, "%s input", id)
+		assert.InDelta(t, want.cachedInput, price.InputUSDPer1M*price.CacheReadMultiplier, 1e-9, "%s cached input", id)
+		assert.InDelta(t, want.output, price.OutputUSDPer1M, 1e-9, "%s output", id)
+	}
 }
 
 func TestSpendReportingAliases_NameOnlyUnservedSpellingsOfPricedModels(t *testing.T) {
