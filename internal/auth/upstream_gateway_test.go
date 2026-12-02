@@ -46,7 +46,7 @@ func newGatewayFixture(t *testing.T) gatewayFixture {
 		issuer:  issuer,
 		signing: signing,
 		config: auth.UpstreamGatewayIssuer{
-			IssuerURL:        gatewayIssuerURL,
+			Issuer:           gatewayIssuerURL,
 			Audience:         gatewayAudience,
 			Subjects:         []string{gatewaySubject},
 			Algorithms:       []string{"RS256"},
@@ -96,7 +96,7 @@ func TestVerifyUpstreamGatewayToken_AuthenticatesAsTheBoundIssuer(t *testing.T) 
 	assert.Equal(t, f.issuer.inst, inst)
 	assert.Equal(t, f.issuer.apiKey.ID, key.ID)
 	require.NotNil(t, principal)
-	assert.Equal(t, gatewayIssuerURL, principal.IssuerURL)
+	assert.Equal(t, gatewayIssuerURL, principal.Issuer)
 	assert.Equal(t, gatewaySubject, principal.Subject)
 	assert.Equal(t, []string{"X-Gateway-Session"}, principal.SessionHeaders)
 	assert.True(t, principal.Serves(auth.UpstreamGatewaySurfaceRoute), "an issuer without surfaces is decision-only")
@@ -112,7 +112,7 @@ func TestUpstreamGatewayForSessionToken_FollowsTheBoundIssuer(t *testing.T) {
 
 	principal := svc.UpstreamGatewayForSessionToken(key, session)
 	require.NotNil(t, principal, "an rs_ token from a gateway-bound issuer runs in gateway mode")
-	assert.Equal(t, gatewayIssuerURL, principal.IssuerURL)
+	assert.Equal(t, gatewayIssuerURL, principal.Issuer)
 	assert.Equal(t, "session-1", principal.SessionID, "the signed sub is the gateway session")
 
 	unbound, _ := f.issuer.service(t)
