@@ -290,3 +290,18 @@ func TestReadmitForcedModel_GatewayBypassKeepsUnsignedHistoryGeminiExclusion(t *
 	assert.Contains(t, s.readmitForcedModel(ctx, req, unsigned, translate.RoutingFeatures{MaxTokens: 16}, pin), gemini,
 		"gemini-3.x cannot take unsigned tool-call history")
 }
+
+func TestReadmitForcedModel_ExcludesSignedHistoryModelOutsideRoutingPool(t *testing.T) {
+	gemini := router.ModelGemini4Carbon
+	s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), routing: routingpolicy.New(nil).WithAvailableModels(map[string]struct{}{testOpus: {}})}
+	ctx := context.Background()
+	req := router.Request{Candidates: router.Candidates{ExcludedModels: s.excludedModelsForRequest(ctx)}}
+	require.NotContains(t, req.Candidates.ExcludedModels, gemini)
+	pin := sessionpin.Pin{Model: gemini, Provider: providers.ProviderGoogle}
+
+	unsigned, err := translate.ParseAnthropic([]byte(`{"model":"x","max_tokens":16,"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{}}]}]}`))
+	require.NoError(t, err)
+	assert.Contains(t, s.readmitForcedModel(ctx, req, unsigned, translate.RoutingFeatures{MaxTokens: 16}, pin), gemini,
+		"a forced model outside the routing pool must not bypass the signed-history requirement")
+	assert.NotContains(t, req.Candidates.ExcludedModels, gemini, "input map must not be mutated")
+}
