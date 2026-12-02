@@ -4426,13 +4426,12 @@ status_problem() {
 # print_funding_status runs the router's funding gate as a dry run: nothing is
 # dispatched or charged. Routers older than /validate/funding stay unchecked.
 print_funding_status() {
-  local message providers_url surface="messages"
+  local message providers_url saved_wire surface="messages"
   case "$target" in
     codex|opencode) surface="responses" ;;
     copilot)
-      if [ "$copilot_wire" = "openai" ] || [ "$(jq -r '[(.providers // [])[] | select(.name == "weave") | .type][0] // empty' "$copilot_providers_file" 2>/dev/null || true)" = "openai" ]; then
-        surface="responses"
-      fi
+      saved_wire="$(jq -r '[(.providers // [])[] | select(.name == "weave") | .type][0] // empty' "$copilot_providers_file" 2>/dev/null || true)"
+      [ "${saved_wire:-$copilot_wire}" != "openai" ] || surface="responses"
       ;;
   esac
   if models_api GET "/validate/funding/$surface"; then
