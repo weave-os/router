@@ -21,11 +21,11 @@ func RouterSessionMessage(sessionID, prefix string, format translate.Format) str
 		return "✦ **Weave Router** → " + detail + "\n\n"
 	}
 	hint := prefix + "router-feedback"
-	page := sessionPageURLPrefix + url.PathEscape(sessionID)
+	sessionURL := sessionPageURLPrefix + url.PathEscape(sessionID)
 	if format == translate.FormatOpenAI {
-		return fmt.Sprintf("Weave Router: session id: %s. Open it at %s. Quote it in support requests; %s attaches feedback to this session.", sessionID, page, hint)
+		return fmt.Sprintf("Weave Router: session id: %s. Open it at %s. Quote it in support requests; %s attaches feedback to this session.", sessionID, sessionURL, hint)
 	}
-	return fmt.Sprintf("✦ **Weave Router** → session id: `%s` · open it at %s · quote it in support requests; `%s` attaches feedback to this session\n\n", sessionID, page, hint)
+	return fmt.Sprintf("✦ **Weave Router** → session id: `%s` · open it at %s · quote it in support requests; `%s` attaches feedback to this session\n\n", sessionID, sessionURL, hint)
 }
 
 func RouterModelsMessage(routable, excluded, automaticExcluded map[string]struct{}, prefix string, format translate.Format) string {
