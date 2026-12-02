@@ -50,6 +50,15 @@ func TestPlanBoundaryServableOn(t *testing.T) {
 			want: false,
 		},
 		{
+			name: "gateway alias outside the narrowed set, as the resolver serves gateways unnarrowed",
+			req: router.Request{
+				ProductEligibility: eligibility.MaxOpenSourceOnly,
+				GatewayProviders:   map[string]struct{}{providers.ProviderOpenAI: {}, providers.ProviderAnthropic: {}},
+				CustomBindings:     map[string][]string{catalog.ModelMiMoV26Flash: {providers.ProviderAnthropic}},
+			},
+			want: true,
+		},
+		{
 			name: "gateway alias on the narrowed provider",
 			req: router.Request{
 				ProductEligibility: eligibility.MaxOpenSourceOnly,

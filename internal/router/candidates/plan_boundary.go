@@ -23,9 +23,7 @@ func planBindings(id string, req router.Request, providerSet map[string]struct{}
 	}
 	aliased := make(map[string]struct{}, len(req.CustomBindings[id]))
 	for _, provider := range req.CustomBindings[id] {
-		_, gateway := req.GatewayProviders[provider]
-		_, remaining := providerSet[provider]
-		if gateway && remaining {
+		if _, gateway := req.GatewayProviders[provider]; gateway {
 			aliased[provider] = struct{}{}
 		}
 	}
