@@ -147,16 +147,16 @@ func (f Features) defaultStrategy() router.Strategy {
 
 func registerValidate(adminAuthed *gin.RouterGroup, billingSvc *billing.Service, features Features) {
 	adminAuthed.GET("/validate", admin.ValidateHandler)
-	for name, surface := range map[string]string{"messages": requestcontext.RoutePathMessages, "responses": requestcontext.RoutePathResponses} {
+	for surface, routePath := range map[string]string{"messages": requestcontext.RoutePathMessages, "responses": requestcontext.RoutePathResponses} {
 		var fundingCheck []gin.HandlerFunc
 		if features.SubscriberAllowance != nil {
-			fundingCheck = append(fundingCheck, middleware.WithSubscriberAllowance(features.SubscriberAllowance, middleware.CoverageForRoute(surface, features.SubscriptionCoverage)))
+			fundingCheck = append(fundingCheck, middleware.WithSubscriberAllowance(features.SubscriberAllowance, middleware.CoverageForRoute(routePath, features.SubscriptionCoverage)))
 		}
 		if billingSvc != nil {
-			funding := middleware.FundingForRoute(surface, features.CustomerFunding)
+			funding := middleware.FundingForRoute(routePath, features.CustomerFunding)
 			fundingCheck = append(fundingCheck, middleware.WithBalanceCheck(billingSvc, billing.MinBalanceMicros, funding), middleware.RequireFundingWhenCreditsDenied(funding))
 		}
-		adminAuthed.GET("/validate/funding/"+name, append(fundingCheck, admin.FundingDryRunPassedHandler)...)
+		adminAuthed.GET("/validate/funding/"+surface, append(fundingCheck, admin.FundingDryRunPassedHandler)...)
 	}
 }
 

@@ -25,12 +25,12 @@ func runFundingDryRun(t *testing.T, creditsAllowed bool, funding credentials.Cus
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	svc := billing.NewService(&stubBillingRepo{balance: -1})
-	bound := middleware.FundingForRoute(requestcontext.RoutePathMessages, funding)
+	routeFunding := middleware.FundingForRoute(requestcontext.RoutePathMessages, funding)
 	engine := gin.New()
 	reached := false
 	engine.GET(fundingDryRunPath, func(c *gin.Context) {
 		c.Set("router_installation", &auth.Installation{ID: "00000000-0000-0000-0000-000000000001", ExternalID: "org_x", WeaveCreditInferenceEnabled: creditsAllowed})
-		for _, handler := range []gin.HandlerFunc{middleware.WithBalanceCheck(svc, 0, bound), middleware.RequireFundingWhenCreditsDenied(bound)} {
+		for _, handler := range []gin.HandlerFunc{middleware.WithBalanceCheck(svc, 0, routeFunding), middleware.RequireFundingWhenCreditsDenied(routeFunding)} {
 			handler(c)
 			if c.IsAborted() {
 				return

@@ -4427,13 +4427,24 @@ status_problem() {
 # dispatched or charged. Routers older than /validate/funding stay unchecked.
 print_funding_status() {
   local message providers_url surface="messages"
-  [ "$target" != "codex" ] || surface="responses"
+  case "$target" in
+    codex|opencode) surface="responses" ;;
+    copilot)
+      if [ "$copilot_wire" = "openai" ] || [ "$(jq -r '[(.providers // [])[] | select(.name == "weave") | .type][0] // empty' "$copilot_providers_file" 2>/dev/null || true)" = "openai" ]; then
+        surface="responses"
+      fi
+      ;;
+  esac
   if models_api GET "/validate/funding/$surface"; then
     printf '  Key      %s accepted, requests can be served (dry run, nothing sent)\n' "$1"
   elif [ "$models_http_status" = "402" ]; then
     printf '  Key      %s accepted, but requests will be refused\n' "$1"
-    message="$(printf '%s' "$models_http_body" | jq -r '.message // .error // empty' 2>/dev/null || true)"
+    message="$(printf '%s' "$models_http_body" | jq -r '.message // .error // empty' 2>/dev/null | tr -d '[:cntrl:]' | cut -c1-400 || true)"
     providers_url="$(printf '%s' "$models_http_body" | jq -r '.providers_url // empty' 2>/dev/null || true)"
+    case "$providers_url" in
+      https://*) providers_url="$(printf '%s' "$providers_url" | sed 's/[^A-Za-z0-9._:\/?=&%#~+-]//g')" ;;
+      *) providers_url="" ;;
+    esac
     if [ -n "$providers_url" ]; then
       status_problem "${message:-No funding source can serve requests.}" "add a provider key and turn on \"Use my provider keys\": $providers_url"
     else

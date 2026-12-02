@@ -13,6 +13,8 @@ import (
 
 const fundingDryRunRefusedMessage = "Weave credits are turned off for your organization, and none of your plans or provider API keys can serve requests. Add a provider key and turn on \"Use my provider keys\", or allow Weave credits in settings."
 
+const byokFeeSettledByBalanceGate = false
+
 func FundingForRoute(routePath string, funding credentials.CustomerFunding) credentials.CustomerFunding {
 	return func(ctx context.Context, headers http.Header, _ string, byokFeeOwed bool) bool {
 		return funding(ctx, headers, routePath, byokFeeOwed)
@@ -29,7 +31,7 @@ func RequireFundingWhenCreditsDenied(funding credentials.CustomerFunding) gin.Ha
 	requireCustomerFunding(funding)
 	return func(c *gin.Context) {
 		ctx := c.Request.Context()
-		if billing.WeaveCreditsDeniedFromContext(ctx) && !funding(ctx, c.Request.Header, c.FullPath(), false) {
+		if billing.WeaveCreditsDeniedFromContext(ctx) && !funding(ctx, c.Request.Header, c.FullPath(), byokFeeSettledByBalanceGate) {
 			abortRefusal(c, refusal.WeaveCreditsDisabled, gin.H{
 				"message":       fundingDryRunRefusedMessage,
 				"providers_url": refusal.ProvidersURL,
