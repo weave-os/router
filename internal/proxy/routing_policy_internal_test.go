@@ -3,6 +3,7 @@ package proxy
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"testing"
 	"time"
@@ -400,37 +401,6 @@ func TestClientSelectedModelRoutesWhenNotServableAsIs(t *testing.T) {
 	}
 }
 
-func TestClientSelectedSignedHistoryModelRoutesOnUnsignedToolHistory(t *testing.T) {
-	routed := router.Decision{Provider: providers.ProviderAnthropic, Model: catalog.ModelIDClaudeHaiku45.String(), Reason: "cluster_argmax"}
-	requested := router.ModelGemini4Carbon
-	envelope, err := translate.ParseAnthropic([]byte(`{"model":"` + requested + `","messages":[{"role":"user","content":"list files"},{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"ls"}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"a.txt"}]}]}`))
-	require.NoError(t, err)
-	enabled := map[string]struct{}{providers.ProviderAnthropic: {}, providers.ProviderGoogle: {}}
-	prefiltered := candidates.Prefilter(candidates.PrefilterRequest{
-		Envelope:          envelope,
-		Excluded:          map[string]struct{}{},
-		Available:         map[string]struct{}{catalog.ModelIDClaudeHaiku45.String(): {}},
-		RequestedModel:    requested,
-		Eligibility:       credentials.Eligibility{EnabledProviders: enabled},
-		AdvisorExclusions: func(excluded map[string]struct{}) (map[string]struct{}, []string) { return excluded, nil },
-	})
-	request := router.Request{
-		RequestedModel:   requested,
-		EnabledProviders: enabled,
-		Candidates:       candidates.PrefilteredCandidates(prefiltered.Excluded, nil, prefiltered),
-	}
-	routerSpy := &blindExperimentRouterSpy{decision: routed}
-	service := withHMMPorts(NewService(routerSpy, dispatch.NewClients(nil), nil, newStubPinStore(), false, providers.ProviderAnthropic, catalog.ModelIDClaudeHaiku45.String(), nil))
-	ctx := auth.WithClientModelPassthrough(context.Background())
-
-	turn, err := service.runTurnLoop(ctx, envelope, envelope.RoutingFeatures(), testTurnRequest(ctx, "api-key", uuid.New()), "", http.Header{}, request)
-
-	require.NoError(t, err)
-	assert.False(t, turn.CallerModelPassthrough, "a model that requires signed tool history cannot serve unsigned history as-is")
-	assert.Equal(t, routed.Model, turn.Decision.Model)
-	assert.Equal(t, 1, routerSpy.routeCalls)
-}
-
 func TestClientSelectedModelKeepsPolicyPassthroughStrict(t *testing.T) {
 	routerSpy := &blindExperimentRouterSpy{err: errors.New("scorer must not run")}
 	service := withHMMPorts(NewService(routerSpy, dispatch.NewClients(nil), nil, nil, false, providers.ProviderAnthropic, catalog.ModelIDClaudeHaiku45.String(), nil))
@@ -448,4 +418,24 @@ func TestClientSelectedModelKeepsPolicyPassthroughStrict(t *testing.T) {
 
 	require.ErrorIs(t, err, router.ErrNoEligibleProvider)
 	assert.Equal(t, 0, routerSpy.routeCalls)
+}
+
+func TestClientSelectedSignedHistoryModelOutsideRosterRoutesUnsignedToolHistory(t *testing.T) {
+	routed := router.Decision{Model: catalog.ModelIDClaudeHaiku45.String(), Provider: providers.ProviderAnthropic}
+	routerSpy := &blindExperimentRouterSpy{decision: routed}
+	service := withHMMPorts(NewService(routerSpy, dispatch.NewClients(nil), nil, newStubPinStore(), false, providers.ProviderAnthropic, catalog.ModelIDClaudeHaiku45.String(), nil))
+	ctx := auth.WithClientModelPassthrough(context.Background())
+	envelope, err := translate.ParseAnthropic([]byte(`{"model":"gemini-4-carbon","messages":[{"role":"user","content":"look it up"},{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"lookup","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}]}]}`))
+	require.NoError(t, err)
+	features := envelope.RoutingFeatures()
+	eligible := credentials.Eligibility{EnabledProviders: map[string]struct{}{providers.ProviderAnthropic: {}, providers.ProviderGoogle: {}}}
+	_, prefiltered := prefilterTurn(ctx, service, turnPrefilterInput{env: envelope, feats: features, eligibility: eligible, header: http.Header{}, log: slog.New(slog.DiscardHandler)})
+	request := router.Request{RequestedModel: router.ModelGemini4Carbon, EnabledProviders: eligible.EnabledProviders, Candidates: candidates.PrefilteredCandidates(prefiltered.Excluded, nil, prefiltered)}
+
+	turn, err := service.runTurnLoop(ctx, envelope, features, testTurnRequest(ctx, "api-key", uuid.New()), "", http.Header{}, request)
+
+	require.NoError(t, err)
+	assert.False(t, turn.CallerModelPassthrough, "a model that cannot replay unsigned tool history must not be served by client passthrough")
+	assert.Equal(t, routed.Model, turn.Decision.Model)
+	assert.Equal(t, 1, routerSpy.routeCalls)
 }

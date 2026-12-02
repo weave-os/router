@@ -89,7 +89,7 @@ func (s *Service) anthropicRoutingRequest(
 		excluded,
 		s.routing.AvailableModels(),
 	)
-	excluded, _ = candidates.ExcludeGemini3xOnUnsignedHistory(env, excluded, s.routing.AvailableModels())
+	excluded, _ = candidates.ExcludeGemini3xOnUnsignedHistory(env, excluded, candidates.WithModel(s.routing.AvailableModels(), features.Model))
 	excluded, _ = candidates.ExcludeAdvisorOutrankingModels(env, excluded, s.routableUniverse())
 
 	organizationID, _ := ctx.Value(requestcontext.ExternalIDContextKey{}).(string)

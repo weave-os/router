@@ -26,8 +26,8 @@ func prefilterTurn(ctx context.Context, s *Service, in turnPrefilterInput) (int,
 	outputReserve := max(contextWindowOutputReserve, in.feats.MaxTokens)
 	baseExcluded := s.excludeCodexOAuthOnlyModels(ctx, in.header, in.eligibility.EnabledProviders, s.excludedModelsForRequest(ctx))
 	prefiltered := candidates.Prefilter(candidates.PrefilterRequest{
-		Envelope: in.env, ImageCount: in.feats.ImageCount, OutputReserve: outputReserve, Eligibility: in.eligibility,
-		Excluded: baseExcluded, Available: s.routing.AvailableModels(), RequestedModel: in.feats.Model,
+		Envelope: in.env, RequestedModel: in.feats.Model, ImageCount: in.feats.ImageCount, OutputReserve: outputReserve, Eligibility: in.eligibility,
+		Excluded: baseExcluded, Available: s.routing.AvailableModels(),
 		AdvisorExclusions: candidates.AdvisorExclusions(in.env, s.routableUniverse()), ExcludeAdvisorOutranking: in.excludeAdvisorOutranking,
 	})
 	candidates.LogPrefilter(in.log, in.env, in.feats.ImageCount, outputReserve, prefiltered)

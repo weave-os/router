@@ -42,6 +42,9 @@ func (s *Service) runAgentShadowEvaluationRoute(
 	if _, excluded := req.Candidates.ExcludedModels[model]; excluded {
 		return routingpolicy.TurnRoute{}, fmt.Errorf("agent-shadow planned model %q is no longer eligible: %w", model, router.ErrNoEligibleProvider)
 	}
+	if catalog.RequiresSignedToolHistory(model) && env.HasUnsignedToolCallHistory() {
+		return routingpolicy.TurnRoute{}, fmt.Errorf("agent-shadow planned model %q cannot replay unsigned tool history: %w", model, router.ErrNoEligibleProvider)
+	}
 	if req.EnabledProviders != nil {
 		if _, enabled := req.EnabledProviders[provider]; !enabled {
 			provider = ""
