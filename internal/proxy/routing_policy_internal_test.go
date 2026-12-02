@@ -19,6 +19,7 @@ import (
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/candidates"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/subscriptions"
@@ -397,6 +398,37 @@ func TestClientSelectedModelRoutesWhenNotServableAsIs(t *testing.T) {
 			assert.Equal(t, 1, routerSpy.routeCalls)
 		})
 	}
+}
+
+func TestClientSelectedSignedHistoryModelRoutesOnUnsignedToolHistory(t *testing.T) {
+	routed := router.Decision{Provider: providers.ProviderAnthropic, Model: catalog.ModelIDClaudeHaiku45.String(), Reason: "cluster_argmax"}
+	requested := router.ModelGemini4Carbon
+	envelope, err := translate.ParseAnthropic([]byte(`{"model":"` + requested + `","messages":[{"role":"user","content":"list files"},{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"ls"}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"a.txt"}]}]}`))
+	require.NoError(t, err)
+	enabled := map[string]struct{}{providers.ProviderAnthropic: {}, providers.ProviderGoogle: {}}
+	prefiltered := candidates.Prefilter(candidates.PrefilterRequest{
+		Envelope:          envelope,
+		Excluded:          map[string]struct{}{},
+		Available:         map[string]struct{}{catalog.ModelIDClaudeHaiku45.String(): {}},
+		RequestedModel:    requested,
+		Eligibility:       credentials.Eligibility{EnabledProviders: enabled},
+		AdvisorExclusions: func(excluded map[string]struct{}) (map[string]struct{}, []string) { return excluded, nil },
+	})
+	request := router.Request{
+		RequestedModel:   requested,
+		EnabledProviders: enabled,
+		Candidates:       candidates.PrefilteredCandidates(prefiltered.Excluded, nil, prefiltered),
+	}
+	routerSpy := &blindExperimentRouterSpy{decision: routed}
+	service := withHMMPorts(NewService(routerSpy, dispatch.NewClients(nil), nil, newStubPinStore(), false, providers.ProviderAnthropic, catalog.ModelIDClaudeHaiku45.String(), nil))
+	ctx := auth.WithClientModelPassthrough(context.Background())
+
+	turn, err := service.runTurnLoop(ctx, envelope, envelope.RoutingFeatures(), testTurnRequest(ctx, "api-key", uuid.New()), "", http.Header{}, request)
+
+	require.NoError(t, err)
+	assert.False(t, turn.CallerModelPassthrough, "a model that requires signed tool history cannot serve unsigned history as-is")
+	assert.Equal(t, routed.Model, turn.Decision.Model)
+	assert.Equal(t, 1, routerSpy.routeCalls)
 }
 
 func TestClientSelectedModelKeepsPolicyPassthroughStrict(t *testing.T) {

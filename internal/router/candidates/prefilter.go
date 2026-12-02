@@ -1,6 +1,7 @@
 package candidates
 
 import (
+	"maps"
 	"sort"
 
 	"weave-os/router/internal/credentials"
@@ -276,6 +277,7 @@ type PrefilterRequest struct {
 	Eligibility              credentials.Eligibility
 	Excluded                 map[string]struct{}
 	Available                map[string]struct{}
+	RequestedModel           string
 	AdvisorExclusions        func(excluded map[string]struct{}) (map[string]struct{}, []string)
 	ExcludeAdvisorOutranking bool
 }
@@ -296,7 +298,7 @@ func Prefilter(req PrefilterRequest) Prefiltered {
 	env, available := req.Envelope, req.Available
 	enabled, customBindings := req.Eligibility.EnabledProviders, req.Eligibility.CustomBindings
 	var out Prefiltered
-	excluded, unsigned := ExcludeGemini3xOnUnsignedHistory(env, req.Excluded, available)
+	excluded, unsigned := ExcludeGemini3xOnUnsignedHistory(env, req.Excluded, withModels(available, []string{req.RequestedModel}))
 	out.UnsignedHistory = unsigned
 	if req.ExcludeAdvisorOutranking {
 		excluded, out.AdvisorOutranking = req.AdvisorExclusions(excluded)
@@ -309,6 +311,18 @@ func Prefilter(req PrefilterRequest) Prefiltered {
 	hardExcluded := append(append(append([]string(nil), out.UnsignedHistory...), out.AdvisorOutranking...), out.ImageLimited...)
 	_, safetyAdvisor := req.AdvisorExclusions(nil)
 	out.Safety = WithoutModelsKeep(SafetyExcludedModels(env, req.OutputReserve, enabled, customBindings, available, safetyAdvisor), out.OverflowAdmitted, hardExcluded)
+	out.Safety = withModels(out.Safety, out.UnsignedHistory)
 	out.ContextWindowOnly = ContextWindowOnlyExclusions(out.ContextOverflowed, out.OverflowAdmitted, hardExcluded)
+	return out
+}
+
+func withModels(set map[string]struct{}, models []string) map[string]struct{} {
+	out := make(map[string]struct{}, len(set)+len(models))
+	maps.Copy(out, set)
+	for _, model := range models {
+		if model != "" {
+			out[model] = struct{}{}
+		}
+	}
 	return out
 }

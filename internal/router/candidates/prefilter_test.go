@@ -340,6 +340,30 @@ func TestPrefilter_UnsignedHistoryExcludesGeminiFromRoutingAndSafety(t *testing.
 	assert.Empty(t, pre.ContextWindowOnly, "a hard exclusion is not a context-window exclusion")
 }
 
+func TestPrefilter_UnsignedHistoryExcludesRequestedGeminiOutsideRoutingPool(t *testing.T) {
+	requested := router.ModelGemini4Carbon
+	available := map[string]struct{}{"claude-opus-4-8": {}}
+	env, err := translate.ParseAnthropic([]byte(`{"model":"` + requested + `","messages":[{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{}}]}]}`))
+	require.NoError(t, err)
+
+	pre := candidates.Prefilter(candidates.PrefilterRequest{
+		Envelope:       env,
+		Excluded:       map[string]struct{}{},
+		Available:      available,
+		RequestedModel: requested,
+		Eligibility: credentials.Eligibility{EnabledProviders: map[string]struct{}{
+			providers.ProviderGoogle: {}, providers.ProviderAnthropic: {},
+		}},
+		AdvisorExclusions: func(excluded map[string]struct{}) (map[string]struct{}, []string) { return excluded, nil },
+	})
+
+	assert.Equal(t, []string{requested}, pre.UnsignedHistory)
+	assert.Contains(t, pre.Excluded, requested, "a client-selected model outside the routing pool must not bypass the signed-history requirement")
+	assert.Contains(t, pre.Safety, requested)
+	assert.NotContains(t, pre.Excluded, "claude-opus-4-8")
+	assert.NotContains(t, available, requested, "the routing pool is not widened")
+}
+
 func TestPrefilter_AdvisorOutrankingAppliesOnlyWhenRequested(t *testing.T) {
 	available := map[string]struct{}{"claude-opus-4-8": {}}
 	env, err := translate.ParseAnthropic([]byte(`{"model":"x","messages":[{"role":"user","content":"hi"}]}`))
