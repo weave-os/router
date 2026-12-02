@@ -19,12 +19,21 @@ func upstreamGatewayIssuers(logger *slog.Logger) ([]auth.UpstreamGatewayIssuer, 
 	if len(issuers) == 0 {
 		return nil, nil
 	}
+	discovery := 0
+	for _, issuer := range issuers {
+		if issuer.UsesOIDCDiscovery() {
+			discovery++
+		}
+	}
+	logger.Info("Upstream gateway service authentication enabled", "issuers", len(issuers), "oidc_issuers", discovery, "static_key_issuers", len(issuers)-discovery)
+	if discovery == 0 {
+		return issuers, nil
+	}
 	jwksClient := &http.Client{
 		Timeout: 10 * time.Second,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
-	logger.Info("Upstream gateway service authentication enabled", "issuers", len(issuers))
 	return issuers, oidcjwks.New(jwksClient, time.Now)
 }

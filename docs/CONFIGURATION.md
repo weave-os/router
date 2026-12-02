@@ -574,7 +574,9 @@ organization and restrict its installation's `AllowedModels` to the same
 models.
 
 `ROUTER_UPSTREAM_GATEWAY_ISSUERS` holds a JSON array. Unset or empty disables
-the mode, and an invalid entry aborts boot:
+the mode, and an invalid entry aborts boot. An entry uses OIDC discovery
+(`issuer_url`) or static public keys (`issuer` plus `public_keys`), and both
+kinds can be configured together:
 
 ```json
 [{
@@ -586,25 +588,37 @@ the mode, and an invalid entry aborts boot:
   "session_issuer_kid": "<kid returned by POST /internal/v1/session-issuers>",
   "session_headers": ["X-Gateway-Session-Id"],
   "surfaces": ["route"]
+}, {
+  "issuer": "example-gateway",
+  "public_keys": ["-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----\n"],
+  "audience": "router.example.test",
+  "subjects": ["example-gateway"],
+  "algorithms": ["RS256"],
+  "max_lifetime": "5m",
+  "leeway": "60s",
+  "session_issuer_kid": "<kid returned by POST /internal/v1/session-issuers>"
 }]
 ```
 
 | Field | Default | Effect |
 | ----- | ------- | ------ |
-| `issuer_url` | *(required)* | Exact `iss` claim. Must be `https`. Keys come from `<issuer_url>/.well-known/openid-configuration` → `jwks_uri`, cached for 10 minutes. |
+| `issuer_url` | *(one of `issuer_url`, `issuer`)* | Exact `iss` claim for an OIDC issuer. Must be `https`. Keys come from `<issuer_url>/.well-known/openid-configuration` → `jwks_uri`, cached for 10 minutes. |
+| `issuer` | *(one of `issuer_url`, `issuer`)* | Exact `iss` claim for a static-key issuer. Any non-empty string. Requires `public_keys`; no discovery or JWKS fetch. |
+| `public_keys` | *(required with `issuer`)* | PEM `PUBLIC KEY` or `RSA PUBLIC KEY` blocks. Each key's `kid` is `SHA256:<base64url(sha256(DER SubjectPublicKeyInfo))>`, computed by the router; standard base64 in the token's `kid` also matches. RSA keys under 2048 bits abort boot. List old and new keys together while rotating. |
 | `audience` | *(required)* | Required `aud` claim. |
 | `subjects` | *(required)* | Allowed `sub` claims. |
 | `algorithms` | `RS256`, `ES256` | Allowed asymmetric signing algorithms. `HS*` and `none` are rejected. |
 | `max_lifetime` | `1h` | Longest accepted `exp - iat`. |
+| `leeway` | `30s` | Clock skew allowed on `exp`, `iat` and `nbf`. At most `5m`. |
 | `session_issuer_kid` | *(required)* | A registered session issuer. It binds the gateway to one installation, and that installation's routing policy, allowed models, provider keys and billing apply. Revoking the issuer disables the gateway. `rs_` session tokens signed by this issuer also run in gateway mode and are limited to its `surfaces`, so register a dedicated issuer for the gateway rather than one the installation's clients already use. |
-| `session_headers` | *(none)* | For OIDC tokens, inbound headers to read the session ID from, in order. Falls back to `X-Claude-Code-Session-Id`. A request without one is served unpinned. An `rs_` token's `sub` is always the session. |
+| `session_headers` | *(none)* | For gateway JWTs, inbound headers to read the session ID from, in order. Falls back to `X-Claude-Code-Session-Id`. A request without one is served unpinned. An `rs_` token's `sub` is always the session. |
 | `surfaces` | `route` | Where the credential is accepted: `route` is the decision-only `POST /v1/route`; `messages` is `/v1/messages` and `/v1/messages/count_tokens`, served by the router. An empty list fails boot. |
 
 Unknown fields are rejected, so a stale `user_email_headers` entry aborts boot.
 
 In this mode the router:
 
-- applies to the gateway's OIDC token and to `rs_` session tokens signed by
+- applies to the gateway's JWT and to `rs_` session tokens signed by
   the bound session issuer alike;
 - accepts the credential only on the issuer's `surfaces`, and removes it from
   the request once it is verified, so it is never forwarded upstream;

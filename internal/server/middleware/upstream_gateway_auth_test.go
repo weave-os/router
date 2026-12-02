@@ -53,7 +53,7 @@ func newGatewayAuthHarness(t *testing.T, surfaces ...auth.UpstreamGatewaySurface
 	repo := &fakeAPIKeyRepository{byHash: map[string]fakeKeyRow{issuer.KeyHash: {apiKey: issuer, installation: installation}}}
 	svc := auth.NewService(fakeInstallationRepository{}, repo, nil, nil, auth.NoOpAPIKeyCache{}, nil, func() time.Time { return now }).
 		WithUpstreamGatewayIssuers([]auth.UpstreamGatewayIssuer{{
-			IssuerURL: "https://issuer.gateway.example", Audience: "router-inference", Subjects: []string{"gateway-workload"},
+			Issuer: "https://issuer.gateway.example", Audience: "router-inference", Subjects: []string{"gateway-workload"},
 			SessionIssuerKID: issuerKID, SessionHeaders: []string{"X-Gateway-Session"}, Surfaces: surfaces,
 		}}, staticOIDCKeys{key: &signing.PublicKey})
 

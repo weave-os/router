@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -17,7 +16,8 @@ import (
 const (
 	UpstreamGatewayTokenMaxBytes      = 8192
 	DefaultUpstreamGatewayMaxLifetime = time.Hour
-	upstreamGatewayLeeway             = 30 * time.Second
+	DefaultUpstreamGatewayLeeway      = 30 * time.Second
+	MaxUpstreamGatewayLeeway          = 5 * time.Minute
 )
 
 var DefaultUpstreamGatewayAlgorithms = []string{"RS256", "ES256"}
@@ -38,7 +38,9 @@ var upstreamGatewayAlgorithms = []string{"RS256", "RS384", "RS512", "PS256", "PS
 var ErrInvalidUpstreamGatewayIssuer = errors.New("auth: invalid upstream gateway issuer config")
 
 type UpstreamGatewayIssuer struct {
-	IssuerURL        string
+	Issuer           string
+	PublicKeys       []UpstreamGatewayPublicKey
+	Leeway           time.Duration
 	Audience         string
 	Subjects         []string
 	Algorithms       []string
@@ -49,7 +51,7 @@ type UpstreamGatewayIssuer struct {
 }
 
 type UpstreamGatewayPrincipal struct {
-	IssuerURL      string
+	Issuer         string
 	Subject        string
 	SessionID      string
 	SessionHeaders []string
@@ -66,6 +68,9 @@ type OIDCKeySet interface {
 
 type upstreamGatewayIssuerJSON struct {
 	IssuerURL        string   `json:"issuer_url"`
+	Issuer           string   `json:"issuer"`
+	PublicKeys       []string `json:"public_keys"`
+	Leeway           string   `json:"leeway"`
 	Audience         string   `json:"audience"`
 	Subjects         []string `json:"subjects"`
 	Algorithms       []string `json:"algorithms"`
@@ -96,13 +101,13 @@ func ParseUpstreamGatewayIssuers(raw string) ([]UpstreamGatewayIssuer, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, dup := seen[issuer.IssuerURL]; dup {
-			return nil, fmt.Errorf("%w: issuer %q is configured twice", ErrInvalidUpstreamGatewayIssuer, issuer.IssuerURL)
+		if _, dup := seen[issuer.Issuer]; dup {
+			return nil, fmt.Errorf("%w: issuer %q is configured twice", ErrInvalidUpstreamGatewayIssuer, issuer.Issuer)
 		}
 		if _, dup := boundSessionIssuers[issuer.SessionIssuerKID]; dup {
 			return nil, fmt.Errorf("%w: session issuer %q is bound to more than one gateway issuer", ErrInvalidUpstreamGatewayIssuer, issuer.SessionIssuerKID)
 		}
-		seen[issuer.IssuerURL] = struct{}{}
+		seen[issuer.Issuer] = struct{}{}
 		boundSessionIssuers[issuer.SessionIssuerKID] = struct{}{}
 		issuers = append(issuers, issuer)
 	}
@@ -113,18 +118,22 @@ func (e upstreamGatewayIssuerJSON) validate() (UpstreamGatewayIssuer, error) {
 	invalid := func(format string, args ...any) (UpstreamGatewayIssuer, error) {
 		return UpstreamGatewayIssuer{}, fmt.Errorf("%w: "+format, append([]any{ErrInvalidUpstreamGatewayIssuer}, args...)...)
 	}
-	parsed, err := url.Parse(e.IssuerURL)
-	if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
-		return invalid("issuer_url %q must be an https URL", e.IssuerURL)
+	issuerName, publicKeys, err := e.issuerKeys()
+	if err != nil {
+		return UpstreamGatewayIssuer{}, err
+	}
+	leeway, err := e.leeway(issuerName)
+	if err != nil {
+		return UpstreamGatewayIssuer{}, err
 	}
 	if strings.TrimSpace(e.Audience) == "" {
-		return invalid("issuer %q needs an audience", e.IssuerURL)
+		return invalid("issuer %q needs an audience", issuerName)
 	}
 	if len(e.Subjects) == 0 || slices.Contains(e.Subjects, "") {
-		return invalid("issuer %q needs non-empty allowed subjects", e.IssuerURL)
+		return invalid("issuer %q needs non-empty allowed subjects", issuerName)
 	}
 	if strings.TrimSpace(e.SessionIssuerKID) == "" {
-		return invalid("issuer %q needs a session_issuer_kid", e.IssuerURL)
+		return invalid("issuer %q needs a session_issuer_kid", issuerName)
 	}
 	algorithms := e.Algorithms
 	if len(algorithms) == 0 {
@@ -132,16 +141,16 @@ func (e upstreamGatewayIssuerJSON) validate() (UpstreamGatewayIssuer, error) {
 	}
 	for _, alg := range algorithms {
 		if !slices.Contains(upstreamGatewayAlgorithms, alg) {
-			return invalid("issuer %q algorithm %q is not an allowed asymmetric algorithm", e.IssuerURL, alg)
+			return invalid("issuer %q algorithm %q is not an allowed asymmetric algorithm", issuerName, alg)
 		}
 	}
 	for _, name := range e.SessionHeaders {
 		if !validHeaderName(name) {
-			return invalid("issuer %q session header %q is not a valid header name", e.IssuerURL, name)
+			return invalid("issuer %q session header %q is not a valid header name", issuerName, name)
 		}
 	}
 	if e.Surfaces != nil && len(e.Surfaces) == 0 {
-		return invalid("issuer %q surfaces must name at least one of route, messages", e.IssuerURL)
+		return invalid("issuer %q surfaces must name at least one of route, messages", issuerName)
 	}
 	surfaces := slices.Clone(DefaultUpstreamGatewaySurfaces)
 	if len(e.Surfaces) > 0 {
@@ -149,7 +158,7 @@ func (e upstreamGatewayIssuerJSON) validate() (UpstreamGatewayIssuer, error) {
 		for _, name := range e.Surfaces {
 			surface := UpstreamGatewaySurface(name)
 			if !slices.Contains(upstreamGatewaySurfaces, surface) {
-				return invalid("issuer %q surface %q is not one of route, messages", e.IssuerURL, name)
+				return invalid("issuer %q surface %q is not one of route, messages", issuerName, name)
 			}
 			surfaces = append(surfaces, surface)
 		}
@@ -158,11 +167,13 @@ func (e upstreamGatewayIssuerJSON) validate() (UpstreamGatewayIssuer, error) {
 	if e.MaxLifetime != "" {
 		maxLifetime, err = time.ParseDuration(e.MaxLifetime)
 		if err != nil || maxLifetime <= 0 {
-			return invalid("issuer %q max_lifetime %q must be a positive duration", e.IssuerURL, e.MaxLifetime)
+			return invalid("issuer %q max_lifetime %q must be a positive duration", issuerName, e.MaxLifetime)
 		}
 	}
 	return UpstreamGatewayIssuer{
-		IssuerURL:        e.IssuerURL,
+		Issuer:           issuerName,
+		PublicKeys:       publicKeys,
+		Leeway:           leeway,
 		Audience:         e.Audience,
 		Subjects:         slices.Clone(e.Subjects),
 		Algorithms:       slices.Clone(algorithms),
@@ -194,6 +205,13 @@ func (i UpstreamGatewayIssuer) maxLifetime() time.Duration {
 	return i.MaxLifetime
 }
 
+func (i UpstreamGatewayIssuer) leeway() time.Duration {
+	if i.Leeway <= 0 {
+		return DefaultUpstreamGatewayLeeway
+	}
+	return i.Leeway
+}
+
 func (i UpstreamGatewayIssuer) surfaces() []UpstreamGatewaySurface {
 	if len(i.Surfaces) == 0 {
 		return slices.Clone(DefaultUpstreamGatewaySurfaces)
@@ -210,7 +228,7 @@ func (i UpstreamGatewayIssuer) algorithms() []string {
 
 func (s *Service) upstreamGatewayIssuer(iss string) (UpstreamGatewayIssuer, bool) {
 	for _, issuer := range s.upstreamGateway.issuers {
-		if issuer.IssuerURL == iss {
+		if issuer.Issuer == iss {
 			return issuer, true
 		}
 	}
@@ -218,7 +236,7 @@ func (s *Service) upstreamGatewayIssuer(iss string) (UpstreamGatewayIssuer, bool
 }
 
 func (s *Service) VerifyUpstreamGatewayToken(ctx context.Context, rawToken string) (*Installation, *APIKey, []*ExternalAPIKey, []ClusterModelList, *UpstreamGatewayPrincipal, error) {
-	if s.upstreamGateway.keys == nil || !IsUpstreamGatewayToken(rawToken) || len(rawToken) > UpstreamGatewayTokenMaxBytes {
+	if len(s.upstreamGateway.issuers) == 0 || !IsUpstreamGatewayToken(rawToken) || len(rawToken) > UpstreamGatewayTokenMaxBytes {
 		return nil, nil, nil, nil, nil, ErrInvalidToken
 	}
 	unverified := &jwt.RegisteredClaims{}
@@ -238,7 +256,7 @@ func (s *Service) VerifyUpstreamGatewayToken(ctx context.Context, rawToken strin
 		return nil, nil, nil, nil, nil, err
 	}
 	principal := &UpstreamGatewayPrincipal{
-		IssuerURL:      issuer.IssuerURL,
+		Issuer:         issuer.Issuer,
 		Subject:        claims.Subject,
 		SessionHeaders: issuer.SessionHeaders,
 		Surfaces:       issuer.surfaces(),
@@ -258,15 +276,15 @@ func (s *Service) verifyUpstreamGatewayClaims(ctx context.Context, rawToken stri
 				return nil, ErrInvalidToken
 			}
 			var key crypto.PublicKey
-			key, lookupErr = s.upstreamGateway.keys.VerificationKey(ctx, issuer.IssuerURL, kid)
+			key, lookupErr = s.upstreamGateway.verificationKey(ctx, issuer, kid)
 			return key, lookupErr
 		},
 		jwt.WithValidMethods(issuer.algorithms()),
-		jwt.WithIssuer(issuer.IssuerURL),
+		jwt.WithIssuer(issuer.Issuer),
 		jwt.WithAudience(issuer.Audience),
 		jwt.WithExpirationRequired(),
 		jwt.WithIssuedAt(),
-		jwt.WithLeeway(upstreamGatewayLeeway),
+		jwt.WithLeeway(issuer.leeway()),
 		jwt.WithTimeFunc(s.now),
 	)
 	if lookupErr != nil && !errors.Is(lookupErr, ErrInvalidToken) {
@@ -285,7 +303,7 @@ func (s *Service) UpstreamGatewayForSessionToken(issuerKey *APIKey, session *Del
 	}
 	for _, issuer := range s.upstreamGateway.issuers {
 		if issuerKey.KeyHash == SessionIssuerKeyHash(issuer.SessionIssuerKID) {
-			return &UpstreamGatewayPrincipal{IssuerURL: issuer.IssuerURL, Subject: session.SessionID, SessionID: session.SessionID, Surfaces: issuer.surfaces()}
+			return &UpstreamGatewayPrincipal{Issuer: issuer.Issuer, Subject: session.SessionID, SessionID: session.SessionID, Surfaces: issuer.surfaces()}
 		}
 	}
 	return nil

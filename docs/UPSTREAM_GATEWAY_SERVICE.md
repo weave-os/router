@@ -6,9 +6,9 @@ model such as `weave-auto` in Claude Code, the gateway asks the router which
 concrete model and effort to use, then serves the turn itself.
 
 ```text
-Claude Code ──▶ upstream gateway ──(OIDC ID token, POST /v1/route, weave-auto)──▶ router
-                     ▲                                                            │
-                     └────────────── { model, effort?, thinking? } ───────────────┘
+Claude Code ──▶ upstream gateway ──(signed JWT, POST /v1/route, weave-auto)──▶ router
+                     ▲                                                        │
+                     └──────────── { model, effort?, thinking? } ─────────────┘
 ```
 
 This decision-only surface is the default. An issuer can also be allowed on
@@ -21,14 +21,28 @@ Configuration is in [CONFIGURATION.md](CONFIGURATION.md#upstream-gateway-service
 
 ## Inbound authentication
 
-The gateway signs a short-lived JWT as its own OIDC issuer. The router accepts
-it when:
+The gateway sends `Authorization: Bearer <jwt>`, a short-lived JWT it signs
+itself. Each issuer entry gets its verification keys one of two ways:
 
-- `iss` matches a configured `issuer_url` exactly;
-- the signature verifies against a key from that issuer's discovery document
-  (`jwks_uri`), using an allowed asymmetric algorithm and a `kid`;
+- **OIDC discovery** (`issuer_url`). The gateway is its own OIDC issuer and
+  keys come from its discovery document (`jwks_uri`).
+- **Static public keys** (`issuer` plus `public_keys`). The gateway hands over
+  one or more PEM public keys and the router never fetches anything. `iss`
+  can be any fixed string, for example `example-gateway`.
+
+The router accepts the token when:
+
+- `iss` matches a configured `issuer_url` or `issuer` exactly;
+- the signature verifies against that issuer's key for the header `kid`,
+  using an allowed asymmetric algorithm;
 - `aud` contains the configured audience and `sub` is an allowed subject;
-- `exp` and `iat` are present and `exp - iat` is within `max_lifetime`.
+- `exp` and `iat` are present, `exp - iat` is within `max_lifetime`, and
+  `exp`, `iat` and `nbf` hold within the issuer's `leeway` (30s by default,
+  at most 5m).
+
+Audience is the configured string only; the request's `Host` plays no part.
+A token minted for one audience therefore verifies on every router host whose
+configuration lists that audience.
 
 Key retrieval sits behind the `auth.OIDCKeySet` port (`internal/oidcjwks`
 implements it), so another inbound method can plug in without touching the
@@ -37,10 +51,35 @@ minute) for an unknown `kid`. If a refresh fails, keys the issuer last served
 keep verifying for up to 24 hours; an unknown `kid`, older keys, or a
 discovery document naming another issuer fail closed.
 
+### Static public keys
+
+Each `public_keys` entry is a PEM `PUBLIC KEY` (SubjectPublicKeyInfo) or
+`RSA PUBLIC KEY` (PKCS #1) block. RSA keys under 2048 bits, malformed PEM and
+repeated keys abort boot. Pin `algorithms` to what the gateway signs with,
+for example `["RS256"]`.
+
+A key's `kid` is its fingerprint:
+`SHA256:<base64url(sha256(DER SubjectPublicKeyInfo))>`. The router computes
+it from the configured PEM, so there is nothing else to configure. It matches
+the header `kid` on the decoded digest, so padded or unpadded base64url and
+standard base64 all work; a `kid` without the `SHA256:` prefix, or one for
+another configured key, fails.
+
+To rotate, add the new key alongside the old one, let the gateway switch to
+it, then remove the old key. Both verify while both are listed.
+
+A gateway minting a fresh token per call should keep `exp - iat` at about
+5 minutes. Set `max_lifetime` to that lifetime so longer-lived tokens are
+refused, and use `leeway` only for clock skew between the two sides.
+
+### Installation binding
+
 The issuer entry names an existing session issuer (`session_issuer_kid`). That
 binds the gateway to one installation: its routing policy, allowed models,
 provider keys, spend caps and billing apply, and revoking the issuer turns the
-gateway off.
+gateway off. A static-key gateway signs with its own keys, so register a
+dedicated session issuer for the binding and keep its private key out of
+circulation; `rs_` tokens it signs would also run in gateway mode.
 
 Gateway mode follows the bound issuer, not the token format. A delegated
 session token (`rs_`) signed by a session issuer that a configured gateway is
@@ -105,7 +144,7 @@ mode.
   `Authorization`, `x-api-key` and the router-key header from the request, so
   the inbound token can never be copied onto an upstream call.
 - **Session.** An `rs_` token's signed `sub` is the session and keys pins.
-  For an OIDC token the session ID comes from the configured `session_headers`,
+  For a gateway JWT the session ID comes from the configured `session_headers`,
   then `X-Claude-Code-Session-Id`. A request without one is served unpinned.
   Session pins and blind experiments work as they do for other clients.
 - **Identity.** No end-user email is stored or forwarded. Client-supplied
