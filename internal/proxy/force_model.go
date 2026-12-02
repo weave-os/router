@@ -43,8 +43,8 @@ func resolveForceModel(model string) (canonicalID, provider string, known bool) 
 }
 
 func ResolveModelName(name string) (catalogID string, known bool) {
-	canon, _, known := resolveForceModel(name)
-	return canon, known
+	canonicalID, _, known := resolveForceModel(name)
+	return canonicalID, known
 }
 
 func resolveForceModelWithEffort(model string) (canonicalID, provider string, known bool, effort string) {
