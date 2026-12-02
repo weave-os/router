@@ -107,3 +107,11 @@ func TestToAuthInstallationSubscriptionStateModelsDisabledIgnoresLegacyLists(t *
 	assert.Empty(t, inst.ModelsWhenSubscriptionActive)
 	assert.Empty(t, inst.ModelsWhenSubscriptionInactive)
 }
+
+func TestToAuthInstallationRouteDecisionModelAliases(t *testing.T) {
+	set := toAuthInstallation(sqlc.RouterModelRouterInstallation{ID: uuid.New(), RouteDecisionModelAliases: []byte(`{"gpt-6-luna":"openai-gpt-6-luna"}`)})
+	unset := toAuthInstallation(sqlc.RouterModelRouterInstallation{ID: uuid.New()})
+
+	assert.Equal(t, map[string]string{"gpt-6-luna": "openai-gpt-6-luna"}, set.RouteDecisionModelAliases)
+	assert.Nil(t, unset.RouteDecisionModelAliases)
+}

@@ -538,6 +538,8 @@ type RouterModelRouterInstallation struct {
 	WeaveCreditInferenceEnabled            bool
 	PoolSubjectID                          pgtype.UUID
 	ServingReleaseHeadersEnabled           bool
+	// Catalog model id -> model name compact /v1/route returns; keys are the route-decision model list; NULL means the route_decision_models flag list with catalog ids
+	RouteDecisionModelAliases []byte
 }
 
 type RouterModelRouterRequestTelemetry struct {

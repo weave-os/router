@@ -160,6 +160,18 @@ WHERE id = @id::uuid
   AND external_id = @external_id::varchar
   AND deleted_at IS NULL;
 
+-- Replaces the per-installation compact /v1/route model map (catalog model id
+-- -> returned name), scoped to an external_id to prevent cross-tenant updates.
+-- NULL clears it back to the route_decision_models flag list. Bumps updated_at
+-- so dashboards see the change.
+-- name: UpdateModelRouterInstallationRouteDecisionModelAliases :execrows
+UPDATE router.model_router_installations
+SET route_decision_model_aliases = sqlc.narg('route_decision_model_aliases')::jsonb,
+    updated_at = NOW()
+WHERE id = @id::uuid
+  AND external_id = @external_id::varchar
+  AND deleted_at IS NULL;
+
 -- Replaces the per-installation fast-mode opt-in list, scoped to an
 -- external_id to prevent cross-tenant updates. Listed models dispatch on the
 -- provider's fast tier; empty array means no model runs fast. Bumps updated_at
