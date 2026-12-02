@@ -35,15 +35,8 @@ func RouteHandler(svc AnthropicRouter) gin.HandlerFunc {
 			writeAnthropicError(c, status, errType, message)
 		}
 
-		body, err := io.ReadAll(io.LimitReader(c.Request.Body, requestcontext.MaxRequestBodyBytes+1))
-		if err != nil {
-			log.Debug("Failed to read request body", "err", err)
-			fail(http.StatusBadRequest, "invalid_request_error", middleware.RouteErrorInvalidRequest, "Failed to read request body.")
-			return
-		}
-		if len(body) > requestcontext.MaxRequestBodyBytes {
-			logOversizeBody(log, c.Request)
-			fail(http.StatusRequestEntityTooLarge, "invalid_request_error", middleware.RouteErrorInvalidRequest, "Request body too large.")
+		body, ok := readRouteBody(c, fail)
+		if !ok || compact && !compactRouteInputValid(c, body) {
 			return
 		}
 
@@ -84,6 +77,40 @@ func RouteHandler(svc AnthropicRouter) gin.HandlerFunc {
 			"reason":   decision.Reason,
 		})
 	}
+}
+
+func readRouteBody(c *gin.Context, fail func(status int, errType string, code middleware.RouteErrorCode, message string)) ([]byte, bool) {
+	body, err := io.ReadAll(io.LimitReader(c.Request.Body, requestcontext.MaxRequestBodyBytes+1))
+	if err != nil {
+		observability.FromGin(c).Debug("Failed to read request body", "err", err)
+		fail(http.StatusBadRequest, "invalid_request_error", middleware.RouteErrorInvalidRequest, "Failed to read request body.")
+		return nil, false
+	}
+	if len(body) > requestcontext.MaxRequestBodyBytes {
+		logOversizeBody(observability.FromGin(c), c.Request)
+		fail(http.StatusRequestEntityTooLarge, "invalid_request_error", middleware.RouteErrorInvalidRequest, "Request body too large.")
+		return nil, false
+	}
+	return body, true
+}
+
+func compactRouteInputValid(c *gin.Context, body []byte) bool {
+	model := gjson.GetBytes(body, "model").String()
+	messages := gjson.GetBytes(body, "messages")
+	switch {
+	case !gjson.ValidBytes(body):
+		middleware.AbortRouteError(c, http.StatusBadRequest, middleware.RouteErrorInvalidRequest, "Request body must be a JSON object.")
+	case model == "":
+		middleware.AbortRouteError(c, http.StatusBadRequest, middleware.RouteErrorInvalidRequest, "Request body must include model.")
+	case !messages.IsArray() || !messages.Get("0").Exists():
+		middleware.AbortRouteError(c, http.StatusBadRequest, middleware.RouteErrorInvalidRequest, "Request body must include at least one message.")
+	case !router.IsRoutingModel(model):
+		observability.FromGin(c).Debug("Concrete model refused on compact route", "model", model)
+		middleware.AbortRouteError(c, http.StatusForbidden, middleware.RouteErrorRoutingModelNotPermitted, "Only weave-* routing models can be routed.")
+	default:
+		return true
+	}
+	return false
 }
 
 func writeCompactRouteDecision(c *gin.Context, body []byte, decision router.Decision) {
