@@ -91,7 +91,10 @@ mode.
 - **Errors.** In compact mode every error after authentication is
   `{"error":{"code","message"}}`, plus `beta_url` on
   `421 misdirected_serving_channel`. A rejected body (`400`, or `413` over
-  32 MB) is always `invalid_request`. Routing failures are `503 no_decision`,
+  32 MB) is always `invalid_request`; so is a body without `model` or with
+  no `messages`. A `model` that is not a `weave-*` routing model is
+  `403 routing_model_not_permitted` rather than being silently re-routed.
+  Routing failures are `503 no_decision`,
   so the caller falls back to its default model. In `full` mode, and for
   refusals written before the organization's flag overrides load (an invalid
   key, a gateway surface or hop refusal), errors keep their existing body and

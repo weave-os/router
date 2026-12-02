@@ -19,6 +19,8 @@ const (
 	RouteErrorInvalidRequest RouteErrorCode = "invalid_request"
 	RouteErrorNoDecision     RouteErrorCode = "no_decision"
 	RouteErrorInvalidAPIKey  RouteErrorCode = "invalid_api_key"
+
+	RouteErrorRoutingModelNotPermitted RouteErrorCode = "routing_model_not_permitted"
 )
 
 func AbortRouteError(c *gin.Context, status int, code RouteErrorCode, message string) {

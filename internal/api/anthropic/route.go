@@ -46,6 +46,9 @@ func RouteHandler(svc AnthropicRouter) gin.HandlerFunc {
 			fail(http.StatusRequestEntityTooLarge, "invalid_request_error", middleware.RouteErrorInvalidRequest, "Request body too large.")
 			return
 		}
+		if compact && !compactRouteInputValid(c, body) {
+			return
+		}
 
 		ctx := c.Request.Context()
 		decision, routeErr := svc.RouteAnthropicRequest(ctx, body, c.Request.Header)
@@ -84,6 +87,22 @@ func RouteHandler(svc AnthropicRouter) gin.HandlerFunc {
 			"reason":   decision.Reason,
 		})
 	}
+}
+
+func compactRouteInputValid(c *gin.Context, body []byte) bool {
+	model := gjson.GetBytes(body, "model").String()
+	switch {
+	case model == "":
+		middleware.AbortRouteError(c, http.StatusBadRequest, middleware.RouteErrorInvalidRequest, "Request body must include model.")
+	case !gjson.GetBytes(body, "messages.0").Exists():
+		middleware.AbortRouteError(c, http.StatusBadRequest, middleware.RouteErrorInvalidRequest, "Request body must include at least one message.")
+	case !router.IsRoutingModel(model):
+		observability.FromGin(c).Debug("Concrete model refused on compact route", "model", model)
+		middleware.AbortRouteError(c, http.StatusForbidden, middleware.RouteErrorRoutingModelNotPermitted, "Only weave-* routing models can be routed.")
+	default:
+		return true
+	}
+	return false
 }
 
 func writeCompactRouteDecision(c *gin.Context, body []byte, decision router.Decision) {
