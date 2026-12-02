@@ -161,7 +161,7 @@ func TestProjectServingProfileHonoursPlansAndRoutingModelAssignments(t *testing.
 			routingModel: router.ModelAutoEfficient,
 			db:           &profileProjectionDB{plan: activeMaxPlan(), installationAssignment: installationAssignment()},
 			wantErr:      policyregistry.ErrRoutingModelNotAssigned,
-			wantIssued:   []string{routingModelAssignmentQuery},
+			wantIssued:   []string{routingModelAssignmentQuery, activePlanQuery},
 		},
 		{
 			name:         "plan holder on weave-auto keeps the plan's profile and entitlement",
@@ -183,11 +183,25 @@ func TestProjectServingProfileHonoursPlansAndRoutingModelAssignments(t *testing.
 			wantIssued:   []string{routingModelAssignmentQuery},
 		},
 		{
-			name:         "key without a plan on weave-auto-efficient and no efficient assignment is refused",
+			name:         "key without a plan on weave-auto-efficient and no efficient assignment serves the default efficient profile",
 			subject:      planSubject,
 			routingModel: router.ModelAutoEfficient,
 			db:           &profileProjectionDB{installationAssignment: installationAssignment()},
-			wantErr:      policyregistry.ErrRoutingModelNotAssigned,
+			want:         policyregistry.AdmissionProjection{Target: policyregistry.TargetStable, ProfileKey: entitlement.DefaultEfficientProfileKey},
+			wantIssued:   []string{routingModelAssignmentQuery, activePlanQuery},
+		},
+		{
+			name:         "installation key without a subject on weave-auto-efficient serves the default efficient profile",
+			routingModel: router.ModelAutoEfficient,
+			db:           &profileProjectionDB{installationAssignment: installationAssignment()},
+			want:         policyregistry.AdmissionProjection{Target: policyregistry.TargetStable, ProfileKey: entitlement.DefaultEfficientProfileKey},
+			wantIssued:   []string{routingModelAssignmentQuery},
+		},
+		{
+			name:         "installation key without a subject on weave-auto-efficient keeps its explicit assignment",
+			routingModel: router.ModelAutoEfficient,
+			db:           &profileProjectionDB{efficientAssignment: efficientAssignment()},
+			want:         policyregistry.AdmissionProjection{Target: policyregistry.TargetStable, ProfileKey: efficientProfileKey, AssignmentGeneration: efficientAssignmentGen},
 			wantIssued:   []string{routingModelAssignmentQuery},
 		},
 		{
