@@ -4439,7 +4439,7 @@ print_funding_status() {
   elif [ "$models_http_status" = "402" ]; then
     printf '  Key      %s accepted, but requests will be refused\n' "$1"
     message="$(printf '%s' "$models_http_body" | jq -r '.message // .error // empty' 2>/dev/null | tr -d '[:cntrl:]' | cut -c1-400 || true)"
-    providers_url="$(printf '%s' "$models_http_body" | jq -r '.providers_url // empty' 2>/dev/null || true)"
+    providers_url="$(printf '%s' "$models_http_body" | jq -r '.providers_url // empty' 2>/dev/null | tr -d '[:cntrl:]' || true)"
     case "$providers_url" in
       https://*) providers_url="$(printf '%s' "$providers_url" | sed 's/[^A-Za-z0-9._:\/?=&%#~+-]//g')" ;;
       *) providers_url="" ;;
