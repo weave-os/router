@@ -46,6 +46,7 @@ func TestExcludeObservedOverflowModelsDropsModelsPastTheThreadsUsage(t *testing.
 
 	assert.Contains(t, got.Candidates.ExcludedModels, gatewayCompactionOpusModel)
 	assert.Contains(t, got.Candidates.ContextWindowExcludedModels, gatewayCompactionOpusModel)
+	assert.Contains(t, got.Candidates.ObservedOverflowModels, gatewayCompactionOpusModel)
 	assert.NotContains(t, got.Candidates.OverflowAdmittedModels, gatewayCompactionOpusModel)
 	assert.NotContains(t, got.Candidates.ExcludedModels, catalog.ModelGPT6Luna, "700k still fits Luna")
 	assert.Contains(t, got.Candidates.SafetyExcludedModels, gatewayCompactionOpusModel, "subscription bypass honors it too")

@@ -417,3 +417,49 @@ func TestClientSelectedModelKeepsPolicyPassthroughStrict(t *testing.T) {
 	require.ErrorIs(t, err, router.ErrNoEligibleProvider)
 	assert.Equal(t, 0, routerSpy.routeCalls)
 }
+
+// The body-size context estimate over-counts some long agentic sessions, so a
+// caller's explicit model must reach the upstream, which returns an
+// authoritative context-length error if the conversation really overflows.
+func TestCallerPassthroughReadmitsContextEstimateOnlyExclusion(t *testing.T) {
+	service := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, nil, false, providers.ProviderAnthropic, catalog.ModelIDClaudeHaiku45.String(), nil))
+	model := "claude-opus-5-5"
+	excluded := map[string]struct{}{model: {}}
+	request := func(contextWindowOnly map[string]struct{}) router.Request {
+		return router.Request{
+			RequestedModel:   model,
+			EnabledProviders: map[string]struct{}{providers.ProviderAnthropic: {}},
+			Candidates: router.Candidates{
+				ExcludedModels:              excluded,
+				SafetyExcludedModels:        excluded,
+				ContextWindowExcludedModels: contextWindowOnly,
+			},
+		}
+	}
+	ctx := auth.WithClientModelPassthrough(context.Background())
+
+	decision, err := service.callerModelPassthroughDecision(ctx, request(excluded))
+	require.NoError(t, err)
+	assert.Equal(t, model, decision.Model)
+
+	_, err = service.callerModelPassthroughDecision(ctx, request(nil))
+	require.ErrorIs(t, err, router.ErrNoEligibleProvider, "a non-estimate exclusion still refuses the requested model")
+
+	customToolIncompatibleModel := catalog.ModelMiMoV26Pro
+	incompatible := map[string]struct{}{customToolIncompatibleModel: {}}
+	_, err = service.callerModelPassthroughDecision(ctx, router.Request{
+		RequestedModel:          customToolIncompatibleModel,
+		TranslationRequirements: router.TranslationRequirements{CustomTools: true},
+		Candidates: router.Candidates{
+			ExcludedModels:              incompatible,
+			SafetyExcludedModels:        incompatible,
+			ContextWindowExcludedModels: incompatible,
+		},
+	})
+	require.ErrorIs(t, err, router.ErrNoEligibleProvider, "a compatibility exclusion layered on the estimate still refuses the requested model")
+
+	observedOverflowRequest := request(excluded)
+	observedOverflowRequest.Candidates.ObservedOverflowModels = excluded
+	_, err = service.callerModelPassthroughDecision(ctx, observedOverflowRequest)
+	require.ErrorIs(t, err, router.ErrNoEligibleProvider, "a calibrated observed overflow still refuses the requested model")
+}

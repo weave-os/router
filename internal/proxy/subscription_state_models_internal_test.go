@@ -960,3 +960,47 @@ func TestSubscriptionStateModelAvailableFollowsLeaseAdmission(t *testing.T) {
 func servedOnStateCredits(model string, claudeOnCredits bool) bool {
 	return model == statePaidModel || claudeOnCredits
 }
+
+func TestSubscriptionStateModelsReadmitPassthroughTargetPastContextEstimate(t *testing.T) {
+	claude := &fakeClient{name: providers.ProviderAnthropic, outcomes: []fakeOutcome{{writeBytes: []byte("included Claude answer")}}}
+	paid := &fakeClient{name: providers.ProviderOpenRouter, outcomes: []fakeOutcome{{writeBytes: []byte("cheap paid answer")}}}
+	svc := withHMMPorts(NewService(stateModelRouter{}, dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: claude, providers.ProviderOpenRouter: paid}), nil, nil, false, "", "", nil)).
+		WithManagedSubscriptions(&stateModelLeaser{activeProviders: map[subscriptions.Provider]bool{subscriptions.ProviderClaude: true}})
+	ctx := context.WithValue(managedSubscriptionTestContext(), credentials.ManagedSubscriptionProvidersContextKey{}, map[auth.SubscriptionProvider]struct{}{auth.SubscriptionProviderClaude: {}})
+	ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenActiveContextKey{}, []string{stateClaudeModel})
+	ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenInactiveContextKey{}, []string{statePaidModel})
+	ctx = requestcontext.WithTurnFailures(ctx)
+	authService := auth.NewService(nil, nil, nil, nil, nil, nil, time.Now).WithRoutingPolicies(routingPolicyStub{mode: auth.RoutingPolicyPassthrough}, nil)
+	ctx, err := authService.WithRoutingPolicy(ctx, "state-model-test-installation")
+	require.NoError(t, err)
+	pastEstimate := candidates.ModelSet([]string{stateClaudeModel})
+	req := router.Request{
+		Candidates: router.Candidates{
+			AllowedModels:               allowedModelsForRequest(ctx),
+			ExcludedModels:              pastEstimate,
+			SafetyExcludedModels:        pastEstimate,
+			ContextWindowExcludedModels: pastEstimate,
+		},
+		EnabledProviders: candidates.ModelSet([]string{providers.ProviderAnthropic, providers.ProviderOpenRouter}),
+	}
+	rec := httptest.NewRecorder()
+	buffer := newPreludeBuffer(rec)
+	var winner router.Decision
+	failover := dispatch.FailoverInputs{
+		Writer: rec, Prelude: buffer, SubscriptionStateRequest: &req,
+		SubscriptionStateWinnerProvider: new(string),
+		InitialDecision:                 router.Decision{Model: stateClaudeModel, Provider: providers.ProviderAnthropic},
+		Purpose:                         inference.PurposeAnthropicMessages,
+		BuildAlternative: func(router.Decision) (dispatch.UpstreamAttempt, error) {
+			return func(attemptCtx context.Context, decision router.Decision, client dispatch.Upstream) error {
+				buffer.Seal()
+				return client.Proxy(attemptCtx, decision, providers.PreparedRequest{}, buffer, httptest.NewRequestWithContext(attemptCtx, http.MethodPost, "/v1/messages", nil))
+			}, nil
+		},
+		OnAlternative: func(decision router.Decision) { winner = decision },
+	}
+	_, err = fallbackFor(svc).Dispatch(ctx, failover)
+	require.NoError(t, err)
+	require.Equal(t, stateClaudeModel, winner.Model)
+	require.Zero(t, paid.calls)
+}
