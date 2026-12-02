@@ -49,8 +49,9 @@ bytes.
   assistant-authored image stays native.
 - A reasoning item the router minted from Chat reasoning is dropped without
   pinning the turn, and stripped from the body forwarded to native Responses,
-  which never issued it. It is recognized by its `rs_router_` id or by the
-  router marker in `encrypted_content`; Codex replays reasoning without the id.
+  which never issued it. It is recognized when it has no `content` and either
+  carries the router marker in `encrypted_content` or has an `rs_router_` id
+  and no `encrypted_content`; Codex replays reasoning without the id.
 - A reasoning summary is a display digest of the encrypted reasoning beside
   it and is dropped with that reasoning rather than pinning the session to
   OpenAI. Encrypted agent-to-agent messages stay native: their plaintext can
