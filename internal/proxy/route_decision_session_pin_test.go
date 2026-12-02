@@ -6,9 +6,14 @@ import (
 	"testing"
 	"time"
 
+	"weave-os/router/internal/auth"
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/flags"
+	"weave-os/router/internal/providers"
+	"weave-os/router/internal/proxy"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/hmm"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/subscriptions/entitlement"
 
@@ -194,4 +199,18 @@ func TestRouteAnthropicRequest_CompactLimitsTheScorerOnADedicatedServingPlan(t *
 	require.NoError(t, err)
 	require.NotNil(t, fr.capturedReq)
 	assert.Equal(t, map[string]struct{}{"claude-opus-5-5": {}, "claude-sonnet-5-5": {}, "claude-haiku-5-5": {}}, fr.capturedReq.Candidates.AllowedModels)
+}
+
+func TestRouteAnthropicRequest_ClientSelectedSignedHistoryModelOutsideRosterRoutesUnsignedToolHistory(t *testing.T) {
+	fr := &fakeRouter{decision: router.Decision{Provider: "anthropic", Model: "claude-sonnet-5-5", Reason: "cluster:v0.2"}}
+	svc := proxy.WithStrategyPorts(proxy.NewService(fr, dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}, providers.ProviderGoogle: &fakeProvider{}}), nil, newFakePinStore(), false, providers.ProviderAnthropic, "claude-haiku-4-5", nil), hmm.ServingPorts())
+	ctx, headers := routeDecisionCtx(flags.RouteDecisionFormatFull)
+	ctx = auth.WithClientModelPassthrough(ctx)
+	body := `{"model":"gemini-4-carbon","max_tokens":64,"messages":[{"role":"user","content":"look it up"},{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"lookup","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}]}]}`
+
+	decision, err := svc.RouteAnthropicRequest(ctx, []byte(body), headers)
+
+	require.NoError(t, err)
+	assert.Equal(t, "claude-sonnet-5-5", decision.Model, "route preview must not hand back a model serving refuses for unsigned tool history")
+	assert.Equal(t, 1, fr.routeCalls)
 }

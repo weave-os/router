@@ -293,7 +293,7 @@ type Prefiltered struct {
 	OverflowEstimate  int
 }
 
-func withModel(models map[string]struct{}, model string) map[string]struct{} {
+func WithModel(models map[string]struct{}, model string) map[string]struct{} {
 	if _, present := models[model]; model == "" || present {
 		return models
 	}
@@ -309,7 +309,7 @@ func Prefilter(req PrefilterRequest) Prefiltered {
 	env, available := req.Envelope, req.Available
 	enabled, customBindings := req.Eligibility.EnabledProviders, req.Eligibility.CustomBindings
 	var out Prefiltered
-	excluded, unsigned := ExcludeGemini3xOnUnsignedHistory(env, req.Excluded, withModel(available, req.RequestedModel))
+	excluded, unsigned := ExcludeGemini3xOnUnsignedHistory(env, req.Excluded, WithModel(available, req.RequestedModel))
 	out.UnsignedHistory = unsigned
 	if req.ExcludeAdvisorOutranking {
 		excluded, out.AdvisorOutranking = req.AdvisorExclusions(excluded)
