@@ -27,6 +27,13 @@ case "$method $url" in
     printf '{}' >"$out"
     printf '%s' "${VALIDATE_STATUS:-200}"
     ;;
+  'GET https://router.example.test/validate/funding/messages')
+    case "${FUNDING_STATUS:-200}" in
+      402) printf '{"error":"insufficient_credits","message":"Your organization'"'"'s prepaid credits are depleted.","providers_url":"https://dashboard.example.test/providers"}' >"$out" ;;
+      *) printf '{"servable":true}' >"$out" ;;
+    esac
+    printf '%s' "${FUNDING_STATUS:-200}"
+    ;;
   'GET https://proxy.example.test/validate')
     printf '{}' >"$out"
     printf '401'
@@ -72,6 +79,15 @@ run_status() {
   fi
 }
 
+funding_root="$work/funding"
+mkdir -p "$funding_root/.claude"
+printf '%s\n' '{"env":{"ANTHROPIC_BASE_URL":"https://router.example.test","ANTHROPIC_CUSTOM_HEADERS":"X-Weave-Router-Key: rk_synthetic_status_1234"}}' >"$funding_root/.claude/settings.json"
+funding_output="$(FUNDING_STATUS=402 run_status "$funding_root" user)"
+assert_contains "unfunded key is not reported ready" "$funding_output" 'accepted, but requests will be refused'
+assert_contains "unfunded key shows the router's refusal" "$funding_output" "prepaid credits are depleted"
+assert_contains "unfunded key links to Providers" "$funding_output" 'https://dashboard.example.test/providers'
+assert_not_contains "unfunded key is not reported servable" "$funding_output" 'requests can be served'
+
 for scope in user project; do
   config_root="$work/$scope"
   mkdir -p "$config_root/.claude"
@@ -91,7 +107,8 @@ JSON
   assert_contains "$scope parked install reports off" "$status_output" 'Claude Code  off'
   assert_not_contains "$scope parked install does not report active routing" "$status_output" 'Claude Code  on'
   assert_contains "$scope status can authenticate while off" "$status_output" 'accepted'
-  assert_contains "$scope status separates authentication from inference" "$status_output" 'inference not checked'
+  assert_contains "$scope status dry-runs the funding gate" "$status_output" 'requests can be served (dry run, nothing sent)'
+  assert_not_contains "$scope status no longer stops at authentication" "$status_output" 'inference not checked'
   assert_contains "$scope status identifies settings being inspected" "$status_output" "$config_root/.claude"
   assert_contains "$scope status explains running-session limitation" "$status_output" 'Restart Claude Code'
   after="$(find "$config_root/.claude" -type f -exec cksum {} \; | sort)"

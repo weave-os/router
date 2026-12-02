@@ -144,6 +144,21 @@ func (f Features) defaultStrategy() router.Strategy {
 	return f.DefaultStrategy
 }
 
+func registerValidate(adminAuthed *gin.RouterGroup, billingSvc *billing.Service, features Features) {
+	adminAuthed.GET("/validate", admin.ValidateHandler)
+	for surface, routePath := range map[string]string{"messages": requestcontext.RoutePathMessages, "responses": requestcontext.RoutePathResponses} {
+		var fundingCheck []gin.HandlerFunc
+		if features.SubscriberAllowance != nil {
+			fundingCheck = append(fundingCheck, middleware.WithSubscriberAllowance(features.SubscriberAllowance, middleware.CoverageForRoute(routePath, features.SubscriptionCoverage)))
+		}
+		if billingSvc != nil {
+			funding := middleware.FundingForRoute(routePath, features.CustomerFunding)
+			fundingCheck = append(fundingCheck, middleware.WithBalanceCheck(billingSvc, billing.MinBalanceMicros, funding), middleware.RequireFundingWhenCreditsDenied(funding))
+		}
+		adminAuthed.GET("/validate/funding/"+surface, append(fundingCheck, admin.FundingDryRunPassedHandler)...)
+	}
+}
+
 func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Services, hmmModels admin.HMMRosterSource, mode DeploymentMode, billingSvc *billing.Service, readinessChecker admin.HealthChecker, hmmRosterSources map[router.Strategy]policy.RosterSource, analyticsSvc *analytics.Service, features Features) {
 	engine.Use(func(c *gin.Context) {
 		c.Header("Access-Control-Expose-Headers", strings.Join([]string{
@@ -244,7 +259,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 	threadHandlers = append(threadHandlers, classifierapi.StartThreadHandler(services.ClassifierThreads))
 	engine.POST("/v1/router/threads", threadHandlers...)
 	adminAuthed.Use(servingAdmissionMiddleware...)
-	adminAuthed.GET("/validate", admin.ValidateHandler)
+	registerValidate(adminAuthed, billingSvc, features)
 	adminAuthed.POST("/v1/client-events", admin.ClientEventHandler(authSvc))
 	if authSvc.SubscriptionAccountsEnabled() {
 		subscriptionGroup := engine.Group("/v1", middleware.WithTimeout(subscriptionAccountTimeout), middleware.WithAuth(authSvc, byokRequiresOptIn, features.ServingAdmission))

@@ -2,6 +2,8 @@ package refusal
 
 import "net/http"
 
+const ProvidersURL = "https://app.weaveos.com/organization/settings/weave-router/providers"
+
 type Kind int
 
 const (
