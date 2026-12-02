@@ -25,6 +25,7 @@ type Installation struct {
 	ExcludedProviders                []string
 	PreferredModels                  []string
 	FastModeModels                   []string
+	RouteDecisionModelAliases        map[string]string
 	RoutingQualityWeight             *float64
 	UsageBypassEnabled               bool
 	UsageBypassThreshold             *float64
@@ -62,6 +63,7 @@ type InstallationRepository interface {
 	SoftDelete(ctx context.Context, externalID, id string) error
 	MarkFirstRequestServed(ctx context.Context, id string) error
 	UpdateFastModeModels(ctx context.Context, externalID, id string, models []string) error
+	UpdateRouteDecisionModelAliases(ctx context.Context, externalID, id string, aliases map[string]string) error
 	UpdateExcludedModels(ctx context.Context, externalID, id string, models []string) error
 	UpdateAllowedModels(ctx context.Context, externalID, id string, models []string) error
 	UpdateExcludedProviders(ctx context.Context, externalID, id string, providerNames []string) error

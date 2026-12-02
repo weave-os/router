@@ -135,12 +135,7 @@ func withAPIKey(svc *auth.Service, byokRequiresOptIn bool, serving ...*ServingAd
 			if installation.ID != "" {
 				ctx = context.WithValue(ctx, requestcontext.InstallationIDContextKey{}, installation.ID)
 			}
-			if len(installation.ExcludedModels) > 0 {
-				ctx = context.WithValue(ctx, requestcontext.InstallationExcludedModelsContextKey{}, installation.ExcludedModels)
-			}
-			if len(installation.AllowedModels) > 0 {
-				ctx = context.WithValue(ctx, requestcontext.InstallationAllowedModelsContextKey{}, installation.AllowedModels)
-			}
+			ctx = withInstallationModelLists(ctx, installation)
 			if installation.SubscriptionStateModelsEnabled {
 				ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionStateModelsEnabledContextKey{}, true)
 			}
@@ -218,6 +213,19 @@ func withAPIKey(svc *auth.Service, byokRequiresOptIn bool, serving ...*ServingAd
 		c.Request = c.Request.WithContext(ctx)
 		c.Next()
 	}
+}
+
+func withInstallationModelLists(ctx context.Context, installation *auth.Installation) context.Context {
+	if len(installation.ExcludedModels) > 0 {
+		ctx = context.WithValue(ctx, requestcontext.InstallationExcludedModelsContextKey{}, installation.ExcludedModels)
+	}
+	if len(installation.AllowedModels) > 0 {
+		ctx = context.WithValue(ctx, requestcontext.InstallationAllowedModelsContextKey{}, installation.AllowedModels)
+	}
+	if len(installation.RouteDecisionModelAliases) > 0 {
+		ctx = requestcontext.WithRouteDecisionModelAliases(ctx, installation.RouteDecisionModelAliases)
+	}
+	return ctx
 }
 
 func withClusterModelListOverrides(ctx context.Context, lists []auth.ClusterModelList) context.Context {

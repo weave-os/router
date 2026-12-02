@@ -111,7 +111,18 @@ mode.
   routing and pin reuse are limited to that list (intersected with the
   installation's `AllowedModels`), and an installation that allows none of
   them gets `503 no_decision`. Widen the list only when the gateway can serve
-  the added models. `effort` is the router's own effort when it chose one,
+  the added models. An installation's route-decision model map
+  (`GET`/`PUT /admin/v1/route-decision-models`, body
+  `{"model_aliases":{"<catalog model id>":"<returned name>"}}`) replaces the
+  flag list without a deploy: its keys are the model list and `model` is
+  returned under the mapped name, for a gateway whose names differ from the
+  catalog's (for example catalog `gpt-6-luna` returned as
+  `openai-gpt-6-luna`). Map a model to itself to keep its catalog name, and
+  send `{}` to fall back to the flag list. Routing, pins, pricing, telemetry
+  and the `effort`/`thinking` mapping below keep using the catalog model.
+  Keys must already be in the router's catalog and deployed roster; the map
+  renames and selects models but cannot add a model the router does not
+  serve. `effort` is the router's own effort when it chose one,
   otherwise the request's `output_config.effort` (even with thinking off)
   clamped to the model and mapped to `low`, `medium`, `high`, `xhigh` or
   `max`, and is omitted when neither exists or the level has no contract

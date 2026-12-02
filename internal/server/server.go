@@ -306,8 +306,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 		mgmt.PUT("/routing-preferences", admin.UpdateRoutingPreferencesHandler(authSvc))
 		mgmt.GET("/content-capture", admin.GetContentCaptureHandler(authSvc, features.ContentCaptureMode))
 		mgmt.PUT("/content-capture", admin.UpdateContentCaptureHandler(authSvc, features.ContentCaptureMode))
-		mgmt.GET("/fast-mode-models", admin.GetFastModeModelsHandler(authSvc))
-		mgmt.PUT("/fast-mode-models", admin.UpdateFastModeModelsHandler(authSvc))
+		registerInstallationModelRoutes(mgmt, authSvc, hmmModels)
 		if hmmModels != nil {
 			mgmt.GET("/excluded-models", admin.GetExcludedModelsHandler(authSvc, routingCatalog))
 			mgmt.PUT("/excluded-models", admin.UpdateExcludedModelsHandler(authSvc, routingCatalog))
@@ -508,4 +507,11 @@ func registerStrategyDiscovery(discovery gin.IRoutes, hmmRosterSources map[route
 	if len(hmmRosterSources) > 0 && features.RosterCatalogID != nil {
 		discovery.GET("/v1/router/hmm-roster", middleware.WithTimeout(readinessTimeout), admin.HMMRosterHandler(hmmRosterSources, features.RosterCatalogID))
 	}
+}
+
+func registerInstallationModelRoutes(mgmt *gin.RouterGroup, authSvc *auth.Service, hmmModels admin.HMMRosterSource) {
+	mgmt.GET("/fast-mode-models", admin.GetFastModeModelsHandler(authSvc))
+	mgmt.PUT("/fast-mode-models", admin.UpdateFastModeModelsHandler(authSvc))
+	mgmt.GET("/route-decision-models", admin.GetRouteDecisionModelsHandler(authSvc))
+	mgmt.PUT("/route-decision-models", admin.UpdateRouteDecisionModelsHandler(authSvc, hmmModels))
 }

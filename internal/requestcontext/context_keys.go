@@ -9,6 +9,7 @@ type (
 	ClusterModelListsContextKey                          struct{}
 	ExternalIDContextKey                                 struct{}
 	InstallationAllowedModelsContextKey                  struct{}
+	InstallationRouteDecisionModelAliasesContextKey      struct{}
 	InstallationCaptureModeContextKey                    struct{}
 	InstallationExcludedModelsContextKey                 struct{}
 	InstallationExcludedProvidersContextKey              struct{}

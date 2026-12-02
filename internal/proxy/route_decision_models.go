@@ -12,7 +12,7 @@ import (
 var errNoRouteDecisionModel = errors.New("no route decision model is allowed for this installation")
 
 func withRouteDecisionModels(ctx context.Context) (context.Context, []string, error) {
-	models := router.RouteDecisionModels(flags.RouteDecisionModelsFrom(ctx))
+	models := router.RouteDecisionModelsFor(requestcontext.RouteDecisionModelAliasesFromContext(ctx), flags.RouteDecisionModelsFrom(ctx))
 	effective := router.RouteDecisionModelsAllowedBy(models, allowedModelsForRequest(ctx))
 	if len(effective) == 0 {
 		return ctx, nil, errNoRouteDecisionModel

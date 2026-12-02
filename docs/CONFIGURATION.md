@@ -569,7 +569,17 @@ model IDs, default `claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5`, read
 from the stored organization overrides and never from `x-weave-flag-overrides`; any
 other pick is `503 no_decision`), writes the decision as the session pin, and returns route
 errors as `{"error":{"code","message"}}`. It applies to `/v1/route` for any
-credential, including a router key. Set `compact` on an upstream gateway's
+credential, including a router key. An installation can replace that list
+without a deploy by setting its route-decision model map
+(`PUT /admin/v1/route-decision-models` with
+`{"model_aliases":{"<catalog model id>":"<returned name>"}}`, stored in
+`router.model_router_installations.route_decision_model_aliases`): the map's
+keys become the compact model list and each pick is returned under its mapped
+name, so a gateway that names a model differently from the catalog gets its
+own name back. An identity entry keeps the catalog name; `{}` clears the map
+and restores the flag list. Keys must be in the deployed roster, and names
+must be non-empty, unique and not a `weave-*` routing model. A model new to
+the router still needs a catalog and roster entry before routing can pick it. Set `compact` on an upstream gateway's
 organization and restrict its installation's `AllowedModels` to the same
 models.
 
