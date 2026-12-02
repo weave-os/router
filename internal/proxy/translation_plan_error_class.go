@@ -30,7 +30,7 @@ func translationPlanErrorClass(err error) ingress.DispatchErrorClass {
 		return ingress.DispatchErrorClass{
 			Kind:          ingress.DispatchErrorTranslationExcludedByPlan,
 			Status:        http.StatusBadRequest,
-			Message:       "This turn's history can only be served by models your plan does not include, for example reasoning or web search that only its original provider can replay. Start a new session to continue.",
+			Message:       "No model included in your plan can serve this request with its current tools, settings, or conversation history. Remove any provider-specific tools or settings, or start a new session if the restriction comes from earlier turns.",
 			NoClientRetry: true,
 			LogLevel:      "warn",
 			LogMessage:    "Translation requirements exclude every model the plan permits",

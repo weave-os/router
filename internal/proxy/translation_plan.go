@@ -9,6 +9,7 @@ import (
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
+	candidatefilter "weave-os/router/internal/router/candidates"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/telemetry"
 	"weave-os/router/internal/translate"
@@ -130,7 +131,7 @@ func (s *Service) planTranslation(req router.Request) TranslationPlan {
 			plan.EnabledProviders = filterProvidersByConstraints(candidates, constraints)
 			configured := configuredProviders(plan.EnabledProviders, s.engine.Clients().NameSet())
 			plan.Unavailable = len(configured) == 0
-			plan.ExcludedByPlan = !plan.Unavailable && !boundaryServableOnProviders(req, configured)
+			plan.ExcludedByPlan = !plan.Unavailable && !candidatefilter.PlanBoundaryServableOn(req, configured)
 		}
 	}
 

@@ -352,12 +352,46 @@ func TestApplyTranslationPlan_PlanBoundaryWithoutNativeConstraint(t *testing.T) 
 	require.NoError(t, err)
 }
 
-func TestApplyTranslationPlan_PlanBoundaryDefersToCustomGatewayBindings(t *testing.T) {
+func TestApplyTranslationPlan_NativeConstraintWithinRestrictedPlanBoundary(t *testing.T) {
+	svc := compatibilityService(TranslationCompatibilityShadow)
+	boundary := eligibility.New("test_closed_source_only", eligibility.SourceClosedSource)
+
+	req, err := svc.applyTranslationPlan(context.Background(), nativeResponsesRequest(boundary))
+
+	require.NoError(t, err)
+	assert.Equal(t, map[string]struct{}{providers.ProviderOpenAI: {}}, req.EnabledProviders)
+}
+
+func TestApplyTranslationPlan_FreshHostedSearchOutsidePlanBoundary(t *testing.T) {
 	svc := compatibilityService(TranslationCompatibilityShadow)
 	req := nativeResponsesRequest(eligibility.MaxOpenSourceOnly)
-	req.CustomBindings = map[string][]string{"z-ai/glm-5.3": {providers.ProviderOpenAI}}
+	req.TranslationRequirements = router.TranslationRequirements{
+		SourceFormat:      router.WireFormatOpenAI,
+		Endpoint:          router.EndpointOpenAIResponses,
+		CitationsOrSearch: true,
+	}
+
+	_, err := svc.applyTranslationPlan(context.Background(), req)
+
+	assert.ErrorIs(t, err, ErrTranslationExcludedByPlan)
+}
+
+func TestApplyTranslationPlan_CustomBindingOnNarrowedProviderKeepsTurnServable(t *testing.T) {
+	svc := compatibilityService(TranslationCompatibilityShadow)
+	req := nativeResponsesRequest(eligibility.MaxOpenSourceOnly)
+	req.CustomBindings = map[string][]string{catalog.ModelMiMoV26Flash: {providers.ProviderOpenAI}}
 
 	_, err := svc.applyTranslationPlan(context.Background(), req)
 
 	require.NoError(t, err)
+}
+
+func TestApplyTranslationPlan_UnrelatedCustomBindingStillNamesPlanBoundary(t *testing.T) {
+	svc := compatibilityService(TranslationCompatibilityShadow)
+	req := nativeResponsesRequest(eligibility.MaxOpenSourceOnly)
+	req.CustomBindings = map[string][]string{catalog.ModelMiMoV26Flash: {providers.ProviderAnthropic}}
+
+	_, err := svc.applyTranslationPlan(context.Background(), req)
+
+	assert.ErrorIs(t, err, ErrTranslationExcludedByPlan)
 }
