@@ -35,7 +35,7 @@ func validWorkMetadataValue(raw string) string {
 func workMetadataAttrs(ctx context.Context, headers http.Header) []telemetry.Attr {
 	workItemID := validWorkMetadataValue(headers.Get(workItemIDHeader))
 	if session := auth.DelegatedSessionFrom(ctx); session != nil && session.TaskID != "" {
-		workItemID = session.TaskID
+		workItemID = validWorkMetadataValue(session.TaskID)
 	}
 	attrs := telemetry.NewAttrBuilder(4)
 	for _, field := range []struct{ key, value string }{

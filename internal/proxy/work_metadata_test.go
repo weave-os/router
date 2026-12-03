@@ -47,36 +47,36 @@ type callLogCollector struct {
 
 func startCallLogCollector(t *testing.T) (*callLogCollector, *otel.Emitter) {
 	t.Helper()
-	collected := &callLogCollector{attrs: map[string]string{}}
+	collector := &callLogCollector{attrs: map[string]string{}}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		if strings.HasSuffix(r.URL.Path, "/v1/logs") {
 			var exported collogspb.ExportLogsServiceRequest
 			assert.NoError(t, proto.Unmarshal(body, &exported))
-			collected.mu.Lock()
+			collector.mu.Lock()
 			for _, resource := range exported.ResourceLogs {
 				for _, scope := range resource.ScopeLogs {
 					for _, record := range scope.LogRecords {
-						collected.records++
+						collector.records++
 						for _, attribute := range record.Attributes {
-							collected.attrs[attribute.Key] = attribute.Value.GetStringValue()
+							collector.attrs[attribute.Key] = attribute.Value.GetStringValue()
 						}
 					}
 				}
 			}
-			collected.mu.Unlock()
+			collector.mu.Unlock()
 		}
 		w.WriteHeader(http.StatusOK)
 	}))
 	t.Cleanup(server.Close)
 	emitter, err := otel.NewEmitter(otel.EmitterConfig{Endpoint: server.URL, ServiceName: "test", Workers: 1, QueueSize: 100, BatchSize: 1, FlushInterval: time.Millisecond})
 	require.NoError(t, err)
-	return collected, emitter
+	return collector, emitter
 }
 
 func serveWorkMetadataTurn(t *testing.T, ctx context.Context, inbound map[string]string) workMetadataTurn {
 	t.Helper()
-	collected, emitter := startCallLogCollector(t)
+	collector, emitter := startCallLogCollector(t)
 
 	var upstreamHeaders http.Header
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -105,10 +105,10 @@ func serveWorkMetadataTurn(t *testing.T, ctx context.Context, inbound map[string
 	proxyErr := svc.ProxyMessages(ctx, []byte(body), recorder, request)
 
 	require.NoError(t, emitter.Shutdown(ctx))
-	collected.mu.Lock()
-	defer collected.mu.Unlock()
-	require.Equal(t, 1, collected.records, "one router.call log per upstream call")
-	return workMetadataTurn{callLogAttrs: collected.attrs, upstreamHeaders: upstreamHeaders, proxyErr: proxyErr, responseRecorder: recorder}
+	collector.mu.Lock()
+	defer collector.mu.Unlock()
+	require.Equal(t, 1, collector.records, "one router.call log per upstream call")
+	return workMetadataTurn{callLogAttrs: collector.attrs, upstreamHeaders: upstreamHeaders, proxyErr: proxyErr, responseRecorder: recorder}
 }
 
 func TestRouterCallCarriesCallerWorkMetadataOnEverySurface(t *testing.T) {
@@ -123,7 +123,7 @@ func TestRouterCallCarriesCallerWorkMetadataOnEverySurface(t *testing.T) {
 		{"gemini", "gemini", providers.ProviderGoogle, capGeminiModel},
 	} {
 		t.Run(surface.ingress, func(t *testing.T) {
-			collected, emitter := startCallLogCollector(t)
+			collector, emitter := startCallLogCollector(t)
 			provider := &fakeProvider{proxyResponse: func(w http.ResponseWriter) {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusOK)
@@ -152,17 +152,16 @@ func TestRouterCallCarriesCallerWorkMetadataOnEverySurface(t *testing.T) {
 			case "responses":
 				proxyErr = svc.ProxyOpenAIResponses(ctx, []byte(`{"model":"auto","input":"hello"}`), httptest.NewRecorder(), newRequest("/v1/responses"))
 			case "gemini":
-				body := []byte(`{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`)
-				proxyErr = svc.ProxyGeminiGenerateContent(ctx, body, httptest.NewRecorder(), newRequest("/v1beta/models/"+surface.model+":generateContent"))
+				proxyErr = svc.ProxyGeminiGenerateContent(ctx, []byte(`{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`), httptest.NewRecorder(), newRequest("/v1beta/models/"+surface.model+":generateContent"))
 			}
 
 			require.NoError(t, proxyErr)
 			require.NoError(t, emitter.Shutdown(ctx))
-			collected.mu.Lock()
-			defer collected.mu.Unlock()
-			require.Equal(t, 1, collected.records, "one router.call log per upstream call")
+			collector.mu.Lock()
+			defer collector.mu.Unlock()
+			require.Equal(t, 1, collector.records, "one router.call log per upstream call")
 			for _, attribute := range workMetadataAttributes {
-				assert.Equal(t, "value-"+attribute, collected.attrs[attribute])
+				assert.Equal(t, "value-"+attribute, collector.attrs[attribute])
 			}
 		})
 	}
@@ -275,4 +274,15 @@ func TestSessionTokenWithoutTaskClaimFallsBackToWorkItemHeader(t *testing.T) {
 
 	require.NoError(t, turn.proxyErr)
 	assert.Equal(t, "wo-from-header", turn.callLogAttrs["work.item.id"])
+}
+
+func TestMalformedTaskClaimIsDroppedAndTheHeaderStaysIgnored(t *testing.T) {
+	for _, claim := range []string{"task with spaces", "task\nwork.item.id=other", strings.Repeat("a", 129)} {
+		ctx := auth.WithDelegatedSession(context.Background(), &auth.DelegatedSession{SessionID: "session-1", TaskID: claim})
+
+		turn := serveWorkMetadataTurn(t, ctx, map[string]string{"X-Weave-Work-Item-Id": "wo-from-header"})
+
+		require.NoError(t, turn.proxyErr)
+		assert.NotContains(t, turn.callLogAttrs, "work.item.id")
+	}
 }
