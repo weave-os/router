@@ -32,6 +32,7 @@ type SubscriptionCoverage interface {
 	WithAttempt(ctx context.Context) context.Context
 	WithAPIOnly(ctx context.Context) context.Context
 	PaidFallbackForbidden(ctx context.Context) bool
+	CustomerKeyFunds(ctx context.Context, provider string) bool
 	RotationBudgetSpent(ctx context.Context) bool
 	NoteIntendedModel(ctx context.Context, model string)
 	EligibilityRefusal(ctx context.Context, model string) error
@@ -139,55 +140,112 @@ func unboundDispatchError(in FailoverInputs) error {
 func (f Fallback) dispatchAlternatives(ctx context.Context, in FailoverInputs) (int, error) {
 	selected := in.InitialDecision
 	f.Coverage.NoteIntendedModel(ctx, selected.Model)
-	targets := append([]router.Decision{selected}, in.Alternatives...)
-	for index, target := range targets {
+	var customerKeyErr error
+	customerKeyTried := false
+	for index, step := range customerKeyBeforeOtherProviderSteps(selected, in.Alternatives) {
 		if ctx.Err() != nil || f.Coverage.RotationBudgetSpent(ctx) {
 			break
 		}
-		attemptIn := in
-		attemptIn.Alternatives = nil
-		attemptIn.DeferFlushOnExhaustion = true
-		if index > 0 {
-			attempt, buildErr := in.BuildAlternative(target)
-			if buildErr != nil {
-				continue
-			}
-			attemptIn.InitialDecision = target
-			attemptIn.Attempt = attempt
-			attemptIn.Bindings = f.Bindings.ResolveBindingsForDispatch(ctx, target)
+		if step.customerKey && !f.Coverage.CustomerKeyFunds(ctx, selected.Provider) {
+			continue
 		}
-		if in.Prelude != nil {
-			in.Prelude.Discard()
+		var outcome stepOutcome
+		if step.customerKey {
+			customerKeyTried = true
+			outcome = f.dispatchCustomerKeyStep(ctx, in)
+			customerKeyErr = outcome.err
+		} else {
+			outcome = f.dispatchSubscriptionStep(ctx, in, index, step.target)
 		}
-		attemptCtx := f.Coverage.WithAttempt(ctx)
-		selectedProviderInboundHeaders := in.SubscriptionStateHeaders
-		if target.Provider != selected.Provider {
-			attemptCtx = f.Credentials.ClearCredentials(attemptCtx)
-			selectedProviderInboundHeaders = http.Header{}
-		}
-		attemptCtx = f.Credentials.ResolveCredentials(attemptCtx, target.Provider, target.Model, selectedProviderInboundHeaders)
-		winner, attemptErr := f.Dispatch(attemptCtx, attemptIn)
-		if attemptErr == nil {
-			if index > 0 && in.OnAlternative != nil {
-				in.OnAlternative(target)
-			}
-			return winner, nil
-		}
-		if preludeCommitted(in.Prelude) || ctx.Err() != nil {
-			return winner, attemptErr
+		if outcome.final {
+			return outcome.winner, outcome.err
 		}
 	}
 	if ctx.Err() != nil {
 		return 0, ctx.Err()
 	}
+	if customerKeyTried {
+		if in.FlushErr != nil && !in.DeferFlushOnExhaustion && !preludeCommitted(in.Prelude) {
+			in.FlushErr(in.Writer, customerKeyErr)
+		}
+		return 0, customerKeyErr
+	}
 	if f.Coverage.PaidFallbackForbidden(ctx) {
 		return 0, f.Coverage.PoolExhausted(ctx)
+	}
+	return f.dispatchSelectedOnAPI(ctx, in)
+}
+
+type fallbackStep struct {
+	target      router.Decision
+	customerKey bool
+}
+
+type stepOutcome struct {
+	winner int
+	err    error
+	final  bool
+}
+
+func customerKeyBeforeOtherProviderSteps(selected router.Decision, alternatives []router.Decision) []fallbackStep {
+	steps := []fallbackStep{{target: selected}}
+	keyStepPlaced := false
+	for _, alternative := range alternatives {
+		if !keyStepPlaced && alternative.Provider != selected.Provider {
+			steps = append(steps, fallbackStep{target: selected, customerKey: true})
+			keyStepPlaced = true
+		}
+		steps = append(steps, fallbackStep{target: alternative})
+	}
+	return steps
+}
+
+func (f Fallback) dispatchCustomerKeyStep(ctx context.Context, in FailoverInputs) stepOutcome {
+	in.DeferFlushOnExhaustion = true
+	winner, err := f.dispatchSelectedOnAPI(ctx, in)
+	return stepOutcome{winner: winner, err: err, final: err == nil || preludeCommitted(in.Prelude) || ctx.Err() != nil}
+}
+
+func (f Fallback) dispatchSubscriptionStep(ctx context.Context, in FailoverInputs, index int, target router.Decision) stepOutcome {
+	selected := in.InitialDecision
+	attemptIn := in
+	attemptIn.Alternatives = nil
+	attemptIn.DeferFlushOnExhaustion = true
+	if index > 0 {
+		attempt, buildErr := in.BuildAlternative(target)
+		if buildErr != nil {
+			return stepOutcome{}
+		}
+		attemptIn.InitialDecision = target
+		attemptIn.Attempt = attempt
+		attemptIn.Bindings = f.Bindings.ResolveBindingsForDispatch(ctx, target)
 	}
 	if in.Prelude != nil {
 		in.Prelude.Discard()
 	}
+	attemptCtx := f.Coverage.WithAttempt(ctx)
+	selectedProviderInboundHeaders := in.SubscriptionStateHeaders
+	if target.Provider != selected.Provider {
+		attemptCtx = f.Credentials.ClearCredentials(attemptCtx)
+		selectedProviderInboundHeaders = http.Header{}
+	}
+	attemptCtx = f.Credentials.ResolveCredentials(attemptCtx, target.Provider, target.Model, selectedProviderInboundHeaders)
+	winner, attemptErr := f.Dispatch(attemptCtx, attemptIn)
+	if attemptErr == nil {
+		if index > 0 && in.OnAlternative != nil {
+			in.OnAlternative(target)
+		}
+		return stepOutcome{winner: winner, final: true}
+	}
+	return stepOutcome{winner: winner, err: attemptErr, final: preludeCommitted(in.Prelude) || ctx.Err() != nil}
+}
+
+func (f Fallback) dispatchSelectedOnAPI(ctx context.Context, in FailoverInputs) (int, error) {
+	if in.Prelude != nil {
+		in.Prelude.Discard()
+	}
 	in.Alternatives = nil
-	apiCtx := f.Credentials.ResolveCredentials(f.Coverage.WithAPIOnly(ctx), selected.Provider, selected.Model, http.Header{})
+	apiCtx := f.Credentials.ResolveCredentials(f.Coverage.WithAPIOnly(ctx), in.InitialDecision.Provider, in.InitialDecision.Model, http.Header{})
 	return f.Dispatch(apiCtx, in)
 }
 

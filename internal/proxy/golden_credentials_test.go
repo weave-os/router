@@ -404,7 +404,7 @@ func goldenCredentialScenarios() []goldenScenario {
 	for _, c := range cases {
 		out = append(out, c.scenario())
 	}
-	return append(out, goldenPickedModelKeyBeforeCrossProviderSeatScenario(), goldenCrossProviderSeatBeforeCreditsScenario())
+	return append(out, goldenPickedModelKeyBeforeCrossProviderSeatScenario(), goldenRejectedKeyFallsToCrossProviderSeatScenario(), goldenCrossProviderSeatBeforeCreditsScenario())
 }
 
 func goldenSubscriptionOnlyCtx(ctx context.Context) context.Context {
@@ -475,6 +475,17 @@ func goldenCrossProviderSeatBeforeCreditsScenario() goldenScenario {
 	sc.name = ingressAnthropic + "_nonstream_credentials_cross_provider_seat_before_credits"
 	sc.requests = []goldenRequest{req}
 	sc.credentials = map[string]string{"golden-seat-seat-a": "codex_seat"}
+	return sc
+}
+
+// goldenRejectedKeyFallsToCrossProviderSeatScenario pins the same pick when the
+// customer's key is rejected upstream: the other provider's seat still serves.
+func goldenRejectedKeyFallsToCrossProviderSeatScenario() goldenScenario {
+	sc := goldenPickedModelKeyBeforeCrossProviderSeatScenario()
+	sc.name = ingressAnthropic + "_nonstream_credentials_rejected_key_falls_to_cross_provider_seat"
+	sc.upstreams = map[string][]goldenStep{
+		providers.ProviderAnthropic: {goldenUpstreamError(http.StatusUnauthorized, goldenUnauthorizedBody)},
+		providers.ProviderOpenAI:    {credentialResponsesOK()}}
 	return sc
 }
 
