@@ -13,30 +13,21 @@ import (
 )
 
 func TestServingCandidatePinsAnIndependentQwenRoster(t *testing.T) {
-	store, _, legacySet := controllerFixture(t)
-	fixture := newV2Fixture(t, store, legacySet)
-	baseCandidate := mustAs[*policyregistry.CandidateV2](t, store.object(t, policyregistry.ServingCandidate, fixture.candidate))
-	strategyPolicy := publishRosterArm(t, store, baseCandidate.Policy)
-	candidate := *baseCandidate
-	candidate.StrategyPolicies = map[router.Strategy]policyregistry.PolicyObject{router.StrategyHMMQwen: strategyPolicy}
-	candidate.Classifier.Identity.Variants = map[router.Strategy]policy.ClassifierArtifact{
-		router.StrategyHMMQwen: {
-			ArtifactID: "qwen-test", PackageSHA256: strings.Repeat("d", 64),
-			Endpoint: "https://qwen-test.modal.run/", Audience: "https://qwen-test.modal.run",
-		},
+	store, _, set := controllerFixture(t)
+	strategyPolicy := publishRosterArm(t, store, set.DefaultPolicy)
+	release := fixtureClassifierRelease(store.policies[policyregistry.ObjectRef{URI: set.DefaultPolicy.URI, SHA256: set.DefaultPolicy.SHA256, Generation: set.DefaultPolicy.Generation}].ClassOrder)
+	release.Variants[policy.ClassifierVariantQwen] = policyregistry.ClassifierVariantManifest{
+		Kind: policyregistry.ClassifierVariantKindQwenBundle, ArtifactID: "qwen-test",
+		ArtifactSHA256: strings.Repeat("d", 64), BundleSHA256: strings.Repeat("d", 64),
+		AuxiliaryModels: map[string]policyregistry.ObjectRef{}, SemanticConfigurationSHA256: strings.Repeat("f", 64),
 	}
-	candidateRef := store.publishArtifact(t, policyregistry.ServingCandidate, candidate)
-	require.NoError(t, candidate.Validate(testRegistryRoot))
-	defaultLane := fixture.set.Default
-	defaultLane.Candidate = candidateRef
-	set := policyregistry.SelectionSetV2{
-		SchemaVersion: policyregistry.ServingSelectionSetV2,
-		Target:        fixture.set.Target,
-		Default:       defaultLane,
-		Profiles:      map[string]policyregistry.ServingLane{},
-	}
-	selectionSetRef := store.publishArtifact(t, policyregistry.ServingSelectionSet, set)
-	selection := policyregistry.ServingSelection{Release: candidateRef, Binding: selectionSetRef}
+	set.Target = policyregistry.TargetInternal
+	set.Classifier.Release = store.publishArtifact(t, policyregistry.ServingClassifierReleases, release)
+	store.putRuntimeBinding(t, set.Classifier.Release.SHA256, testRuntimeBinding(policyregistry.EnvironmentProd, set.Classifier.Release.SHA256))
+	set.Classifier.EnabledVariants = []policy.ClassifierVariantID{policy.ClassifierVariantPrimary, policy.ClassifierVariantQwen}
+	set.StrategyPolicies = map[router.Strategy]policyregistry.PolicyObject{router.StrategyHMMQwen: strategyPolicy}
+	store.publishArtifact(t, policyregistry.ServingSelectionSet, set)
+	selection := selectionSetView(t, set).Default
 
 	var received policyregistry.Candidate
 	cache, err := policyregistry.NewServingRuntimeCache(store, func(_ context.Context, runtime policyregistry.Candidate) (map[router.Strategy]router.Router, error) {
@@ -48,11 +39,11 @@ func TestServingCandidatePinsAnIndependentQwenRoster(t *testing.T) {
 	})
 	require.NoError(t, err)
 	snapshot, err := cache.Snapshot(context.Background(), policyregistry.SessionReleaseBinding{
-		Target:    fixture.set.Target,
+		Target:    set.Target,
 		Selection: selection,
 	})
 	require.NoError(t, err)
-	require.Equal(t, baseCandidate.Policy, received.Release.Policy)
+	require.Equal(t, set.DefaultPolicy, received.Release.Policy)
 	qwenPolicy, exists := received.StrategyPolicies[router.StrategyHMMQwen]
 	require.True(t, exists)
 	require.Equal(t, strategyPolicy.SHA256, qwenPolicy.Reference.SHA256)
@@ -63,7 +54,7 @@ func TestServingCandidatePinsAnIndependentQwenRoster(t *testing.T) {
 	for _, strategy := range []router.Strategy{router.StrategyHMM, router.StrategyHMMBeta, router.StrategyHMMQwen} {
 		t.Run(string(strategy), func(t *testing.T) {
 			ctx := router.WithStrategy(policyregistry.WithServingSnapshot(context.Background(), snapshot), strategy)
-			expectedRoster, expectedReference := snapshot.Policy, baseCandidate.Policy
+			expectedRoster, expectedReference := snapshot.Policy, set.DefaultPolicy
 			if strategy == router.StrategyHMMQwen {
 				expectedRoster, expectedReference = qwenPolicy.Roster, strategyPolicy
 			}
@@ -78,17 +69,14 @@ func TestServingCandidatePinsAnIndependentQwenRoster(t *testing.T) {
 			require.Equal(t, expectedReference.SHA256, clusters.PolicySHA256)
 		})
 	}
-	require.Equal(t, baseCandidate.Policy, snapshot.Release.Policy, "strategy discovery must not mutate the default snapshot")
+	require.Equal(t, set.DefaultPolicy, snapshot.Release.Policy, "strategy discovery must not mutate the default snapshot")
 
-	t.Run("missing classifier variant", func(t *testing.T) {
-		invalid := candidate
-		invalid.Classifier.Identity.Variants = nil
-		require.ErrorContains(t, invalid.Validate(testRegistryRoot), "has no classifier variant")
-	})
-	t.Run("policy identity affects composition", func(t *testing.T) {
-		changed := candidate.CandidateComposition
-		changed.StrategyPolicies = map[router.Strategy]policyregistry.PolicyObject{router.StrategyHMMQwen: baseCandidate.Policy}
-		require.False(t, candidate.Equal(changed))
+	t.Run("strategy policy requires an enabled classifier variant", func(t *testing.T) {
+		invalid := set
+		invalid.Classifier.EnabledVariants = []policy.ClassifierVariantID{policy.ClassifierVariantPrimary}
+		store.publishArtifact(t, policyregistry.ServingSelectionSet, invalid)
+		_, err := policyregistry.ReadPreparedSelection(context.Background(), store, invalid.Target, "", selectionSetView(t, invalid).Default)
+		require.ErrorContains(t, err, "strategy variant")
 	})
 	t.Run("incompatible strategy taxonomy fails closed", func(t *testing.T) {
 		incompatible := *qwenPolicy.Roster

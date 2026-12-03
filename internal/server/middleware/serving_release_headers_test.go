@@ -16,7 +16,7 @@ import (
 func noopAttribution(context.Context, string, policyregistry.ServingAssertion) error { return nil }
 
 func TestServingAdmissionRecordsWorkerRecipe(t *testing.T) {
-	cfg, admitted, _, _ := admissionMiddlewareFixture(t)
+	cfg, admitted, store, _ := admissionMiddlewareFixture(t)
 	cfg.Attribution = admissionAttributionFunc(noopAttribution)
 	response := runAdmissionMiddleware(t, cfg, admitted, func(c *gin.Context) {
 		identity, managed := requestcontext.ServingIdentityFromContext(c.Request.Context())
@@ -28,6 +28,8 @@ func TestServingAdmissionRecordsWorkerRecipe(t *testing.T) {
 			WorkerImageDigest:         cfg.Identity.ImageDigest,
 			WorkerConfigurationSHA256: cfg.Identity.Configuration.SHA256,
 			PolicySHA256:              snapshot.Release.Policy.SHA256,
+			ClassifierReleaseID:       store.set.Classifier.Release.SHA256,
+			ClassifierEnabledVariants: "primary",
 		}, identity.Recipe)
 		c.Status(http.StatusAccepted)
 	})

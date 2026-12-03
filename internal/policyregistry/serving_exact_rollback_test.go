@@ -23,13 +23,11 @@ func TestExactRollbackRestoresProfileInventoryAndRetainsSessions(t *testing.T) {
 
 	profileSet := initialSet
 	profileSet.Profiles = maps.Clone(initialSet.Profiles)
-	defaultRelease := mustAs[*policyregistry.ServingRelease](t, store.object(t, policyregistry.ServingReleases, initialSet.Default.Release))
-	profileSet.Profiles[profileKeyOne] = registerProfileFixture(t, store, initialSet.Default, profileKeyOne, defaultRelease.Policy)
-	store.publish(t, policyregistry.ServingSelectionSets, profileSet)
+	profileSet.Profiles[profileKeyOne] = initialSet.DefaultPolicy
+	store.publishArtifact(t, policyregistry.ServingSelectionSet, profileSet)
 	profileProposal := storedProposal(t, store, initial.Snapshot, profileSet, servingEpoch)
 	profileProposal.Scope = policyregistry.ChangeProfile
 	profileProposal.ProfileKey = profileKeyOne
-	profileProposal.SourceCandidate = foldCandidate(t, store, profileSet.Profiles[profileKeyOne].Release)
 	profileRef := store.publishArtifact(t, policyregistry.ServingProposal, profileProposal)
 	forward, err := controller.Activate(ctx, profileRef, "workflow")
 	require.NoError(t, err)
@@ -87,9 +85,8 @@ func TestExactRollbackRejectsUnservedSetEvenWithHistoricalSource(t *testing.T) {
 	proposal := storedProposal(t, store, policyregistry.ServingStateSnapshot{}, selectionSet, servingEpoch)
 	initial, err := controller.Activate(ctx, store.publishArtifact(t, policyregistry.ServingProposal, proposal), "workflow")
 	require.NoError(t, err)
-	defaultRelease := mustAs[*policyregistry.ServingRelease](t, store.object(t, policyregistry.ServingReleases, selectionSet.Default.Release))
-	selectionSet.Profiles[profileKeyOne] = registerProfileFixture(t, store, selectionSet.Default, profileKeyOne, defaultRelease.Policy)
-	store.publish(t, policyregistry.ServingSelectionSets, selectionSet)
+	selectionSet.Profiles[profileKeyOne] = selectionSet.DefaultPolicy
+	store.publishArtifact(t, policyregistry.ServingSelectionSet, selectionSet)
 	proposal = storedProposal(t, store, initial.Snapshot, selectionSet, servingEpoch)
 	proposal.Scope = policyregistry.ChangeRollback
 	ref := store.publishArtifact(t, policyregistry.ServingProposal, proposal)
@@ -140,13 +137,12 @@ func TestExactRollbackBindsHistoricalGenerationAndSource(t *testing.T) {
 			expectedError := "selection set previously activated on the same target"
 			switch mismatch {
 			case "generation":
-				folded, _ := foldSelectionSet(t, store, selectionSet)
 				proposal.SelectionSet.Generation++
-				store.putRaw(proposal.SelectionSet, servingPayload(t, folded))
+				store.putRaw(proposal.SelectionSet, servingPayload(t, selectionSet))
 			case "source":
-				release := *mustAs[*policyregistry.ServingRelease](t, store.object(t, policyregistry.ServingReleases, selectionSet.Default.Release))
-				release.Provenance.RouterRevision = "4444444444444444444444444444444444444444"
-				proposal.SourceCandidate = foldCandidate(t, store, store.publish(t, policyregistry.ServingReleases, release))
+				candidate := fixtureCandidate()
+				candidate.Provenance.RouterRevision = "4444444444444444444444444444444444444444"
+				proposal.SourceCandidate = store.publishArtifact(t, policyregistry.ServingCandidate, candidate)
 				expectedError = "exact selected source composition"
 			case "target":
 				proposal.Target = policyregistry.TargetStaging
@@ -158,61 +154,54 @@ func TestExactRollbackBindsHistoricalGenerationAndSource(t *testing.T) {
 	}
 }
 
-// legacyV1Snapshot seeds the state a target activated before the layout floor: a v1 selection set
-// activated by a v1 proposal, which only history, admission and withdrawal may still read.
-func legacyV1Snapshot(t *testing.T, store *servingMemoryStore, set policyregistry.SelectionSet) (policyregistry.ServingStateSnapshot, policyregistry.ObjectRef) {
+// retiredHistorySnapshot seeds a target whose only activation names a selection set in the retired
+// router_serving/v1 layout, which this build no longer decodes.
+func retiredHistorySnapshot(t *testing.T, store *servingMemoryStore, target policyregistry.ServingTarget) policyregistry.ServingStateSnapshot {
 	t.Helper()
-	setRef := store.publish(t, policyregistry.ServingSelectionSets, set)
-	proposal := policyregistry.DeploymentProposal{SchemaVersion: policyregistry.ServingProposalV1, Target: set.Target, SelectionSet: setRef, SourceRelease: set.Default.Release, Scope: policyregistry.ChangeFull, Actor: "legacy-operator", Reason: "activation predating the layout floor", RequestID: "legacy-run:lane-0", CreatedAt: servingEpoch, Evidence: []policyregistry.ObjectRef{artifactRef("evidence")}, WithdrawActivations: []string{}}
-	require.NoError(t, proposal.Validate(testRegistryRoot))
-	ref := store.publish(t, policyregistry.ServingProposals, proposal)
+	retired := func(kind, label string) policyregistry.ObjectRef {
+		digest := policyregistry.Digest([]byte(label))
+		return policyregistry.ObjectRef{URI: testRegistryRoot + "/router_serving/v1/" + kind + "/sha256/" + digest + ".json", SHA256: digest, Generation: 1}
+	}
 	id := uuid.NewString()
-	state := policyregistry.ServingControlState{SchemaVersion: policyregistry.ServingControlStateV1, Target: set.Target, CurrentActivationID: id, Sequence: 1, Activations: map[string]policyregistry.Activation{id: {ID: id, Sequence: 1, SelectionSet: setRef, ActivatedAt: servingEpoch, Proposal: ref, RequestID: proposal.RequestID, Actor: proposal.Actor, WorkflowActor: "legacy-workflow"}}}
-	require.NoError(t, state.Validate(testRegistryRoot, set.Target))
+	state := policyregistry.ServingControlState{SchemaVersion: policyregistry.ServingControlStateV1, Target: target, CurrentActivationID: id, Sequence: 1, Activations: map[string]policyregistry.Activation{id: {ID: id, Sequence: 1, SelectionSet: retired("selection_sets", "retired-set"), ActivatedAt: servingEpoch, Proposal: retired("proposals", "retired-proposal"), RequestID: "legacy-run:lane-0", Actor: "legacy-operator", WorkflowActor: "legacy-workflow"}}}
+	require.NoError(t, state.Validate(testRegistryRoot, target), "retained history keeps validating after its schema retires")
 	snapshot := policyregistry.ServingStateSnapshot{State: state, Generation: 1}
-	store.states[set.Target] = snapshot
-	return snapshot, setRef
+	store.states[target] = snapshot
+	return snapshot
 }
 
-// A rollback to the v1 selection set a target really served fails closed on the layout floor,
-// while that activation stays readable for in-flight sessions and withdrawable.
-func TestLayoutFloorRefusesRollbackToAServedV1SelectionSet(t *testing.T) {
+func TestRetiredSelectionSetHistoryCannotServeButCanBeWithdrawn(t *testing.T) {
 	ctx := context.Background()
-	store, controller, initialSet := controllerFixture(t)
-	legacy, legacySetRef := legacyV1Snapshot(t, store, initialSet)
+	store, controller, set := controllerFixture(t)
+	legacy := retiredHistorySnapshot(t, store, set.Target)
 	legacyID := legacy.State.CurrentActivationID
-	sets := map[string]policyregistry.SelectionSetView{legacySetRef.SHA256: initialSet.View()}
-	projection := policyregistry.AdmissionProjection{Target: initialSet.Target}
-	session, err := policyregistry.SelectSessionRelease(nil, projection, legacy, sets, testRegistryRoot, servingEpoch)
-	require.NoError(t, err)
-	require.Equal(t, legacyID, session.ActivationID)
+	legacyActivation := legacy.State.Activations[legacyID]
+	_, err := policyregistry.ServingAdmission{Store: store}.Decide(ctx, policyregistry.SerializedAdmission{Projection: policyregistry.AdmissionProjection{Target: set.Target}, Clock: func(context.Context) (time.Time, error) { return servingEpoch, nil }})
+	require.ErrorIs(t, err, policyregistry.ErrUnsupportedServingSchema)
+	_, err = controller.Activate(ctx, store.publishArtifact(t, policyregistry.ServingProposal, storedProposal(t, store, legacy, set, servingEpoch)), "workflow")
+	require.ErrorIs(t, err, policyregistry.ErrUnsupportedServingSchema, "a retired incumbent is never read as a promotion base")
 
-	// Only the newly served set is floored: the incumbent binding still names the v1 set exactly.
-	forwardProposal := storedProposal(t, store, legacy, initialSet, servingEpoch)
-	require.Equal(t, legacySetRef, *forwardProposal.PreviousSelectionSet)
-	require.Contains(t, forwardProposal.SelectionSet.URI, "/artifacts/")
-	forward, err := controller.Activate(ctx, store.publishArtifact(t, policyregistry.ServingProposal, forwardProposal), "workflow")
+	delete(store.states, set.Target)
+	bootstrap, err := controller.Activate(ctx, store.publishArtifact(t, policyregistry.ServingProposal, storedProposal(t, store, policyregistry.ServingStateSnapshot{}, set, servingEpoch)), "workflow")
 	require.NoError(t, err)
-	require.NotNil(t, forward.Snapshot.State.Activations[legacyID].SupersededAt)
+	current := bootstrap.Activation
+	current.Sequence = 2
+	superseded := current.ActivatedAt
+	legacyActivation.ActivatedAt, legacyActivation.SupersededAt = superseded.Add(-time.Hour), &superseded
+	state := policyregistry.ServingControlState{SchemaVersion: policyregistry.ServingControlStateV1, Target: set.Target, CurrentActivationID: current.ID, Sequence: 2, Activations: map[string]policyregistry.Activation{legacyID: legacyActivation, current.ID: current}}
+	require.NoError(t, state.Validate(testRegistryRoot, set.Target))
+	mixed := policyregistry.ServingStateSnapshot{State: state, Generation: bootstrap.Snapshot.Generation + 1}
+	store.states[set.Target] = mixed
 
-	rollback := storedProposal(t, store, forward.Snapshot, initialSet, servingEpoch)
+	rollback := storedProposal(t, store, mixed, set, servingEpoch)
 	rollback.Scope = policyregistry.ChangeRollback
-	rollback.SelectionSet = legacySetRef
+	rollback.SelectionSet = legacyActivation.SelectionSet
 	_, err = controller.Activate(ctx, store.publishArtifact(t, policyregistry.ServingProposal, rollback), "workflow")
 	require.ErrorIs(t, err, policyregistry.ErrSelectionSetLayoutFloor)
-	require.ErrorContains(t, err, legacySetRef.SHA256)
-	require.Equal(t, forward.Snapshot, store.states[initialSet.Target])
 
-	maps.Copy(sets, storedViews(t, store, forwardProposal.SelectionSet))
-	retained, err := policyregistry.SelectSessionRelease(&session, projection, forward.Snapshot, sets, testRegistryRoot, servingEpoch.Add(time.Minute))
-	require.NoError(t, err)
-	require.Equal(t, legacyID, retained.ActivationID)
-	require.Equal(t, session.Selection, retained.Selection)
-
-	withdrawal := storedProposal(t, store, forward.Snapshot, initialSet, servingEpoch)
+	withdrawal := storedProposal(t, store, mixed, variantSet(t, store, set, "worker-0002"), servingEpoch)
 	withdrawal.WithdrawActivations = []string{legacyID}
 	withdrawn, err := controller.Activate(ctx, store.publishArtifact(t, policyregistry.ServingProposal, withdrawal), "workflow")
-	require.NoError(t, err)
+	require.NoError(t, err, "a withdrawal skips retired history when it looks for a known-good source")
 	require.NotNil(t, withdrawn.Snapshot.State.Activations[legacyID].WithdrawnAt)
-	require.Equal(t, withdrawn.Activation.ID, withdrawn.Snapshot.State.Activations[legacyID].ReplacementID)
 }

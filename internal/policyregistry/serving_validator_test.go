@@ -7,7 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"maps"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,31 +15,60 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"weave-os/router/internal/policyregistry"
+	"weave-os/router/internal/router/policy"
 )
 
 type staticDestinationEndpoints struct {
-	worker     policyregistry.WorkerAttestation
-	classifier policyregistry.ClassifierAttestation
-	err        error
+	worker            policyregistry.WorkerAttestation
+	classifierWorker  policyregistry.ClassifierWorkerAttestation
+	classifierService policyregistry.ClassifierServiceAttestation
+	err               error
 }
 
 func (e staticDestinationEndpoints) ValidateWorker(context.Context, policyregistry.RevisionBinding, policyregistry.WorkerValidationRequest) (policyregistry.WorkerAttestation, error) {
 	return e.worker, e.err
 }
 func (e staticDestinationEndpoints) AttestClassifier(context.Context, policyregistry.RevisionBinding) (policyregistry.ClassifierAttestation, error) {
-	return e.classifier, e.err
+	return policyregistry.ClassifierAttestation{}, errors.New("unexpected legacy classifier attestation")
+}
+func (e staticDestinationEndpoints) AttestClassifierWorker(context.Context, policyregistry.ClassifierRuntimeBinding) (policyregistry.ClassifierWorkerAttestation, error) {
+	return e.classifierWorker, e.err
+}
+func (e staticDestinationEndpoints) AttestClassifierService(context.Context, policyregistry.ClassifierRuntimeBinding, string) (policyregistry.ClassifierServiceAttestation, error) {
+	return e.classifierService, e.err
+}
+
+func classifierAttestations(prepared policyregistry.PreparedSelection) (policyregistry.ClassifierWorkerAttestation, policyregistry.ClassifierServiceAttestation) {
+	release, binding := prepared.ClassifierReleaseV5, prepared.ClassifierRuntimeBinding.Binding
+	variants := map[policy.ClassifierVariantID]policyregistry.ClassifierWorkerVariantAttestation{}
+	for _, variant := range prepared.ClassifierServiceBinding.EnabledVariants {
+		variants[variant] = policyregistry.ClassifierWorkerVariantAttestation{ArtifactID: release.Variants[variant].ArtifactID, ArtifactSHA256: release.Variants[variant].ArtifactSHA256}
+	}
+	worker := policyregistry.ClassifierWorkerAttestation{
+		SchemaVersion: policyregistry.ClassifierWorkerAttestationSchemaV1, Status: policyregistry.ClassifierWorkerReady,
+		Environment: binding.Environment, ReleaseID: prepared.ClassifierServiceBinding.Release.SHA256, WorkerRevision: binding.WorkerRevision,
+		ImageDigest: binding.ImageDigest, ConfigurationSHA256: binding.ConfigurationSHA256, Variants: variants,
+	}
+	service := policyregistry.ClassifierServiceAttestation{
+		SchemaVersion: policy.SchemaVersionV5, APIMajor: release.APIMajor, WireSchema: release.WireSchema,
+		ClassifierSelectionID: prepared.Selection.Binding.SHA256, ClassifierReleaseID: prepared.ClassifierServiceBinding.Release.SHA256,
+		ClassOrder: release.Taxonomy.ClassOrder, TaxonomySHA256: release.Taxonomy.SHA256,
+		ClassifierVariants: prepared.ClassifierServiceBinding.EnabledVariants, SupportsPreview: true,
+	}
+	return worker, service
 }
 
 func validatedEndpoints(prepared policyregistry.PreparedSelection) staticDestinationEndpoints {
+	classifierWorker, classifierService := classifierAttestations(prepared)
 	return staticDestinationEndpoints{
-		classifier: policyregistry.ClassifierAttestation{Identity: prepared.Candidate.Classifier.Identity, Package: prepared.Candidate.Classifier.Package, Configuration: prepared.Candidate.Classifier.Configuration, AuxiliaryModels: maps.Clone(prepared.Candidate.Classifier.AuxiliaryModels), Revision: prepared.Binding.Classifier.Name, Ready: true},
-		worker:     policyregistry.WorkerAttestation{Identity: policyregistry.WorkerIdentity{Target: prepared.Target, Project: prepared.Binding.Project, Region: prepared.Binding.Region, Revision: prepared.Binding.Router.Name, ImageDigest: prepared.Binding.Router.ImageDigest, Configuration: prepared.Binding.Router.Configuration}, Requirements: prepared.Candidate.Requirements, Selection: prepared.Selection, CatalogArms: prepared.Policy.AllArms(), Ready: true},
+		classifierWorker: classifierWorker, classifierService: classifierService,
+		worker: policyregistry.WorkerAttestation{Identity: policyregistry.WorkerIdentity{Target: prepared.Target, Project: prepared.Binding.Project, Region: prepared.Binding.Region, Revision: prepared.Binding.Router.Name, ImageDigest: prepared.Binding.Router.ImageDigest, Configuration: prepared.Binding.Router.Configuration}, Requirements: prepared.Candidate.Requirements, SupportedAPIMajors: prepared.Candidate.SupportedAPIMajors, Selection: prepared.Selection, CatalogArms: prepared.Policy.AllArms(), Ready: true},
 	}
 }
 
 func TestDestinationValidatorRequiresActualCompleteDestinationIdentity(t *testing.T) {
 	store, _, set := controllerFixture(t)
-	prepared, err := policyregistry.ReadPreparedSelection(context.Background(), store, policyregistry.TargetStable, "", set.Default)
+	prepared, err := policyregistry.ReadPreparedSelection(context.Background(), store, policyregistry.TargetStable, "", selectionSetView(t, set).Default)
 	require.NoError(t, err)
 	for _, test := range []struct {
 		name     string
@@ -52,18 +81,16 @@ func TestDestinationValidatorRequiresActualCompleteDestinationIdentity(t *testin
 		{"worker revision", func(e *staticDestinationEndpoints) { e.worker.Identity.Revision += "changed" }, "worker readiness"},
 		{"worker config", func(e *staticDestinationEndpoints) { e.worker.Identity.Configuration = artifactRef("other-config") }, "worker readiness"},
 		{"wrong snapshot", func(e *staticDestinationEndpoints) {
-			e.worker.Selection.Release = namespaceRef(policyregistry.ServingReleases, "other")
+			e.worker.Selection.Release = artifactStoredRef([]byte("other"))
 		}, "worker readiness"},
 		{"worker unready", func(e *staticDestinationEndpoints) { e.worker.Ready = false }, "worker readiness"},
-		{"classifier image", func(e *staticDestinationEndpoints) { e.classifier.Identity.ImageDigest += "changed" }, "classifier readiness"},
-		{"classifier revision", func(e *staticDestinationEndpoints) { e.classifier.Revision += "changed" }, "classifier readiness"},
-		{"classifier unready", func(e *staticDestinationEndpoints) { e.classifier.Ready = false }, "classifier readiness"},
-		{"changed auxiliary", func(e *staticDestinationEndpoints) {
-			e.classifier.AuxiliaryModels["escalation"] = artifactRef("other-model")
-		}, "auxiliary"},
-		{"missing inventory", func(e *staticDestinationEndpoints) { e.classifier.AuxiliaryModels = nil }, "auxiliary"},
-		{"changed classifier config", func(e *staticDestinationEndpoints) { e.classifier.Configuration = artifactRef("other-config") }, "configuration"},
-		{"private endpoint unavailable", func(e *staticDestinationEndpoints) { e.err = errors.New("HTTP 403") }, "full serving attestation"},
+		{"classifier image", func(e *staticDestinationEndpoints) { e.classifierWorker.ImageDigest += "changed" }, "classifier worker readiness"},
+		{"classifier revision", func(e *staticDestinationEndpoints) { e.classifierWorker.WorkerRevision += "changed" }, "classifier worker readiness"},
+		{"classifier unready", func(e *staticDestinationEndpoints) { e.classifierWorker.Status = "" }, "classifier worker readiness"},
+		{"changed classifier config", func(e *staticDestinationEndpoints) { e.classifierWorker.ConfigurationSHA256 = strings.Repeat("0", 64) }, "classifier worker readiness"},
+		{"missing classifier variant", func(e *staticDestinationEndpoints) { e.classifierWorker.Variants = nil }, "artifact differs"},
+		{"changed taxonomy", func(e *staticDestinationEndpoints) { e.classifierService.ClassOrder = nil }, "v5 capabilities"},
+		{"private endpoint unavailable", func(e *staticDestinationEndpoints) { e.err = errors.New("HTTP 403") }, "HTTP 403"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			endpoints := validatedEndpoints(prepared)
@@ -76,8 +103,7 @@ func TestDestinationValidatorRequiresActualCompleteDestinationIdentity(t *testin
 
 func TestServingPreparationNeverActivatesAndRetryDoesNotRequireHealthyDestination(t *testing.T) {
 	store, _, set := controllerFixture(t)
-	foldedSet, foldedRef := foldSelectionSet(t, store, set)
-	prepared, err := policyregistry.ReadPreparedSelection(context.Background(), store, policyregistry.TargetStable, "", foldedSet.View(foldedRef).Default)
+	prepared, err := policyregistry.ReadPreparedSelection(context.Background(), store, policyregistry.TargetStable, "", selectionSetView(t, set).Default)
 	require.NoError(t, err)
 	controller, err := policyregistry.NewServingController(store, policyregistry.DestinationValidator{Endpoints: validatedEndpoints(prepared)}, func() time.Time { return servingEpoch }, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	require.NoError(t, err)
@@ -133,30 +159,43 @@ func TestServingControllerVerifiesSourceBuildEvidenceForDerivedCompositions(t *t
 	proposal := storedProposal(t, store, policyregistry.ServingStateSnapshot{}, set, servingEpoch)
 	initial, err := controller.Activate(context.Background(), store.publishArtifact(t, policyregistry.ServingProposal, proposal), "workflow")
 	require.NoError(t, err)
-	source := *mustAs[*policyregistry.ServingRelease](t, store.object(t, policyregistry.ServingReleases, set.Default.Release))
+	source := fixtureCandidate()
 	source.Provenance.BuildAttestation = artifactRef("unpublished-source-attestation")
 	proposal = storedProposal(t, store, initial.Snapshot, set, servingEpoch)
 	proposal.Scope = policyregistry.ChangeRouter
-	proposal.SourceCandidate = foldCandidate(t, store, store.publish(t, policyregistry.ServingReleases, source))
+	proposal.SourceCandidate = store.publishArtifact(t, policyregistry.ServingCandidate, source)
 	_, err = controller.Activate(context.Background(), store.publishArtifact(t, policyregistry.ServingProposal, proposal), "workflow")
 	require.ErrorContains(t, err, "source build attestation")
 	require.Equal(t, initial.Snapshot.Generation, store.states[set.Target].Generation)
 }
 
 // countingDestinationEndpoints answers like the real destinations — the classifier attests its own
-// revision, the worker derives its attestation from the validation request — and records every call.
+// runtime binding and selection, the worker derives its attestation from the validation request — and
+// records every call.
 type countingDestinationEndpoints struct {
 	t               *testing.T
 	store           policyregistry.ServingStore
-	classifier      policyregistry.ClassifierAttestation
+	classifier      staticDestinationEndpoints
 	classifierCalls int
+	selectionCalls  int
 	workerCalls     int
 }
 
-func (e *countingDestinationEndpoints) AttestClassifier(_ context.Context, binding policyregistry.RevisionBinding) (policyregistry.ClassifierAttestation, error) {
+func (e *countingDestinationEndpoints) AttestClassifier(context.Context, policyregistry.RevisionBinding) (policyregistry.ClassifierAttestation, error) {
+	return policyregistry.ClassifierAttestation{}, errors.New("unexpected legacy classifier attestation")
+}
+
+func (e *countingDestinationEndpoints) AttestClassifierWorker(_ context.Context, binding policyregistry.ClassifierRuntimeBinding) (policyregistry.ClassifierWorkerAttestation, error) {
 	e.classifierCalls++
-	attestation := e.classifier
-	attestation.Revision = binding.Name
+	attestation := e.classifier.classifierWorker
+	attestation.WorkerRevision = binding.WorkerRevision
+	return attestation, nil
+}
+
+func (e *countingDestinationEndpoints) AttestClassifierService(_ context.Context, _ policyregistry.ClassifierRuntimeBinding, selectionID string) (policyregistry.ClassifierServiceAttestation, error) {
+	e.selectionCalls++
+	attestation := e.classifier.classifierService
+	attestation.ClassifierSelectionID = selectionID
 	return attestation, nil
 }
 
@@ -167,14 +206,15 @@ func (e *countingDestinationEndpoints) ValidateWorker(ctx context.Context, _ pol
 	return validatedEndpoints(prepared).worker, nil
 }
 
-func preparedLanes(t *testing.T, store policyregistry.ServingStore, set policyregistry.SelectionSet) []policyregistry.PreparedSelection {
+func preparedLanes(t *testing.T, store *servingMemoryStore, set policyregistry.SelectionSetV4) []policyregistry.PreparedSelection {
 	t.Helper()
+	store.publishArtifact(t, policyregistry.ServingSelectionSet, set)
 	lanes := make([]policyregistry.PreparedSelection, 0, len(set.Profiles)+1)
-	prepared, err := policyregistry.ReadPreparedSelection(context.Background(), store, set.Target, "", set.Default)
+	prepared, err := policyregistry.ReadPreparedSelection(context.Background(), store, set.Target, "", selectionSetView(t, set).Default)
 	require.NoError(t, err)
 	lanes = append(lanes, prepared)
-	for key, selection := range set.Profiles {
-		profile, err := policyregistry.ReadPreparedSelection(context.Background(), store, set.Target, key, selection)
+	for key := range set.Profiles {
+		profile, err := policyregistry.ReadPreparedSelection(context.Background(), store, set.Target, key, selectionSetView(t, set).Profiles[key])
 		require.NoError(t, err)
 		lanes = append(lanes, profile)
 	}
@@ -183,16 +223,15 @@ func preparedLanes(t *testing.T, store policyregistry.ServingStore, set policyre
 
 func TestActivationMemoizesDestinationAttestationsPerRevisionBinding(t *testing.T) {
 	store, _, set := controllerFixture(t)
-	base := mustAs[*policyregistry.ServingRelease](t, store.object(t, policyregistry.ServingReleases, set.Default.Release))
-	set.Profiles[profileKeyOne] = registerProfileFixture(t, store, set.Default, profileKeyOne, base.Policy)
-	set.Profiles[profileKeyTwo] = registerProfileFixture(t, store, set.Default, profileKeyTwo, base.Policy)
+	set.Profiles[profileKeyOne] = set.DefaultPolicy
+	set.Profiles[profileKeyTwo] = set.DefaultPolicy
 	lanes := preparedLanes(t, store, set)
 	require.Len(t, lanes, 3)
 	for _, lane := range lanes[1:] {
 		require.Equal(t, lanes[0].Binding.Classifier, lane.Binding.Classifier)
 		require.Equal(t, lanes[0].Binding.Router, lane.Binding.Router)
 	}
-	endpoints := &countingDestinationEndpoints{t: t, store: store, classifier: validatedEndpoints(lanes[0]).classifier}
+	endpoints := &countingDestinationEndpoints{t: t, store: store, classifier: validatedEndpoints(lanes[0])}
 
 	unmemoized := policyregistry.DestinationValidator{Endpoints: endpoints}
 	for _, lane := range lanes {
@@ -215,8 +254,8 @@ func TestActivationMemoizesDestinationAttestationsPerRevisionBinding(t *testing.
 	entry := destinationValidationEntry(t, &audit)
 	require.Equal(t, "attested", entry["destination_validation_outcome"])
 	require.InDelta(t, float64(3), entry["destination_validation_lanes"], 1e-9)
-	require.InDelta(t, float64(4), entry["destination_validation_http_calls"], 1e-9)
-	require.InDelta(t, float64(2), entry["destination_validation_cache_hits"], 1e-9)
+	require.InDelta(t, float64(5), entry["destination_validation_http_calls"], 1e-9)
+	require.InDelta(t, float64(4), entry["destination_validation_cache_hits"], 1e-9)
 
 	// A second activation re-attests: the memo never outlives one validation.
 	endpoints.classifierCalls = 0
@@ -230,22 +269,19 @@ func TestActivationAttestsEveryDistinctRevisionBinding(t *testing.T) {
 	store, _, set := controllerFixture(t)
 	lanes := preparedLanes(t, store, set)
 	require.Len(t, lanes, 1)
-	binding := *mustAs[*policyregistry.DeploymentBinding](t, store.object(t, policyregistry.ServingBindings, set.Default.Binding))
-	binding.Router.Name = "worker-0002"
-	binding.Router.URL = "https://worker-0002.example"
-	binding.Classifier.Name = "classifier-0002"
-	binding.Classifier.URL = "https://classifier-0002.example"
-	other, err := policyregistry.ReadPreparedSelection(context.Background(), store, set.Target, "", policyregistry.ServingSelection{Release: set.Default.Release, Binding: store.publish(t, policyregistry.ServingBindings, binding)})
+	otherSet := variantSet(t, store, set, "worker-0002")
+	other, err := policyregistry.ReadPreparedSelection(context.Background(), store, set.Target, "", selectionSetView(t, otherSet).Default)
 	require.NoError(t, err)
-	require.NotEqual(t, lanes[0].Binding.Classifier, other.Binding.Classifier)
+	require.NotEqual(t, lanes[0].Binding.Router, other.Binding.Router)
 
-	endpoints := &countingDestinationEndpoints{t: t, store: store, classifier: validatedEndpoints(lanes[0]).classifier}
+	endpoints := &countingDestinationEndpoints{t: t, store: store, classifier: validatedEndpoints(lanes[0])}
 	validator := (policyregistry.DestinationValidator{Endpoints: endpoints}).BeginActivation()
 	require.NoError(t, validator.ValidatePreparedSelection(context.Background(), lanes[0]))
 	require.NoError(t, validator.ValidatePreparedSelection(context.Background(), other))
-	require.Equal(t, 2, endpoints.classifierCalls, "a different classifier revision must never reuse another revision's attestation")
-	require.Equal(t, 2, endpoints.workerCalls)
-	require.Equal(t, policyregistry.ValidationStats{HTTPCalls: 4}, validator.Stats())
+	require.Equal(t, 1, endpoints.classifierCalls, "one classifier runtime binding is attested once per activation")
+	require.Equal(t, 2, endpoints.selectionCalls, "a different selection must never reuse another selection's attestation")
+	require.Equal(t, 2, endpoints.workerCalls, "a different Router revision must never reuse another revision's attestation")
+	require.Equal(t, policyregistry.ValidationStats{HTTPCalls: 5, CacheHits: 1}, validator.Stats())
 }
 
 func TestActivationMemoizesDestinationFailuresFailClosed(t *testing.T) {
@@ -253,16 +289,15 @@ func TestActivationMemoizesDestinationFailuresFailClosed(t *testing.T) {
 	lanes := preparedLanes(t, store, set)
 	failing := &flakyDestinationEndpoints{}
 	validator := (policyregistry.DestinationValidator{Endpoints: failing}).BeginActivation()
-	require.ErrorContains(t, validator.ValidatePreparedSelection(context.Background(), lanes[0]), "full serving attestation")
-	require.ErrorContains(t, validator.ValidatePreparedSelection(context.Background(), lanes[0]), "full serving attestation")
+	require.ErrorContains(t, validator.ValidatePreparedSelection(context.Background(), lanes[0]), "HTTP 503")
+	require.ErrorContains(t, validator.ValidatePreparedSelection(context.Background(), lanes[0]), "HTTP 503")
 	require.Equal(t, 1, failing.calls, "a recorded attestation failure is replayed instead of retried")
 	require.Equal(t, policyregistry.ValidationStats{HTTPCalls: 1, CacheHits: 1}, validator.Stats())
 }
 
 func TestBlockedActivationLogsPartialDestinationValidation(t *testing.T) {
 	store, _, set := controllerFixture(t)
-	base := mustAs[*policyregistry.ServingRelease](t, store.object(t, policyregistry.ServingReleases, set.Default.Release))
-	set.Profiles[profileKeyOne] = registerProfileFixture(t, store, set.Default, profileKeyOne, base.Policy)
+	set.Profiles[profileKeyOne] = set.DefaultPolicy
 	var audit bytes.Buffer
 	validator := policyregistry.DestinationValidator{Endpoints: &flakyDestinationEndpoints{}}
 	controller, err := policyregistry.NewServingController(store, validator, func() time.Time { return servingEpoch }, slog.New(slog.NewJSONHandler(&audit, nil)))
@@ -279,7 +314,7 @@ func TestBlockedActivationLogsPartialDestinationValidation(t *testing.T) {
 func TestAttestedLanesStayAttestedWhenAProposalCheckRejects(t *testing.T) {
 	store, _, set := controllerFixture(t)
 	lanes := preparedLanes(t, store, set)
-	endpoints := &countingDestinationEndpoints{t: t, store: store, classifier: validatedEndpoints(lanes[0]).classifier}
+	endpoints := &countingDestinationEndpoints{t: t, store: store, classifier: validatedEndpoints(lanes[0])}
 	var audit bytes.Buffer
 	controller, err := policyregistry.NewServingController(store, policyregistry.DestinationValidator{Endpoints: endpoints}, func() time.Time { return servingEpoch }, slog.New(slog.NewJSONHandler(&audit, nil)))
 	require.NoError(t, err)
@@ -293,17 +328,25 @@ func TestAttestedLanesStayAttestedWhenAProposalCheckRejects(t *testing.T) {
 	require.InDelta(t, float64(1), entry["destination_validation_lanes"], 1e-9)
 }
 
-// flakyDestinationEndpoints fails the first classifier attestation and would succeed afterwards.
+// flakyDestinationEndpoints fails the first classifier worker attestation and would succeed afterwards.
 type flakyDestinationEndpoints struct {
 	calls int
 }
 
 func (e *flakyDestinationEndpoints) AttestClassifier(context.Context, policyregistry.RevisionBinding) (policyregistry.ClassifierAttestation, error) {
+	return policyregistry.ClassifierAttestation{}, errors.New("unexpected legacy classifier attestation")
+}
+
+func (e *flakyDestinationEndpoints) AttestClassifierWorker(context.Context, policyregistry.ClassifierRuntimeBinding) (policyregistry.ClassifierWorkerAttestation, error) {
 	e.calls++
 	if e.calls == 1 {
-		return policyregistry.ClassifierAttestation{}, errors.New("HTTP 503")
+		return policyregistry.ClassifierWorkerAttestation{}, errors.New("HTTP 503")
 	}
-	return policyregistry.ClassifierAttestation{Ready: true}, nil
+	return policyregistry.ClassifierWorkerAttestation{Status: policyregistry.ClassifierWorkerReady}, nil
+}
+
+func (e *flakyDestinationEndpoints) AttestClassifierService(context.Context, policyregistry.ClassifierRuntimeBinding, string) (policyregistry.ClassifierServiceAttestation, error) {
+	return policyregistry.ClassifierServiceAttestation{}, errors.New("unexpected classifier service attestation")
 }
 
 func (e *flakyDestinationEndpoints) ValidateWorker(context.Context, policyregistry.RevisionBinding, policyregistry.WorkerValidationRequest) (policyregistry.WorkerAttestation, error) {

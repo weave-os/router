@@ -15,6 +15,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"weave-os/router/internal/policyregistry"
+	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/router/rosterdata"
 )
 
@@ -27,6 +29,7 @@ type cliServingRegistry struct {
 	artifacts map[policyregistry.ObjectRef][]byte
 	candidate policyregistry.ObjectRef
 	selection policyregistry.ObjectRef
+	runtime   policyregistry.ResolvedClassifierRuntimeBinding
 	// objectWrites counts create-only manifest writes; publishing bytes already stored is not one.
 	objectWrites int
 	// published maps an object's digest to the reference it was created under, so a second
@@ -66,8 +69,11 @@ func (r *cliServingRegistry) readServingObject(kind policyregistry.ServingKind, 
 	}
 	return manifest, payload, nil
 }
-func (r *cliServingRegistry) ReadClassifierRuntimeBinding(context.Context, policyregistry.Environment, string) (policyregistry.ResolvedClassifierRuntimeBinding, error) {
-	return policyregistry.ResolvedClassifierRuntimeBinding{}, policyregistry.ErrNotFound
+func (r *cliServingRegistry) ReadClassifierRuntimeBinding(_ context.Context, environment policyregistry.Environment, releaseSHA256 string) (policyregistry.ResolvedClassifierRuntimeBinding, error) {
+	if r.runtime.Binding.Environment != environment || r.runtime.Binding.ReleaseSHA256 != releaseSHA256 {
+		return policyregistry.ResolvedClassifierRuntimeBinding{}, policyregistry.ErrNotFound
+	}
+	return r.runtime, nil
 }
 func (r *cliServingRegistry) ReadServingPolicy(context.Context, policyregistry.ObjectRef) (*rosterdata.Roster, error) {
 	return r.policy, nil
@@ -90,8 +96,6 @@ func (r *cliServingRegistry) CompareAndSwapServingState(_ context.Context, state
 	return r.state, nil
 }
 
-// PublishServingManifest also accepts v1 kinds so fixtures can seed the legacy objects that a
-// real registry only reads.
 func (r *cliServingRegistry) PublishServingManifest(_ context.Context, kind policyregistry.ServingKind, payload []byte) (policyregistry.ObjectRef, error) {
 	return r.publishServingManifest(kind, payload)
 }
@@ -101,10 +105,7 @@ func (r *cliServingRegistry) publishServingManifest(kind policyregistry.ServingK
 		return policyregistry.ObjectRef{}, err
 	}
 	digest := policyregistry.Digest(payload)
-	ref := policyregistry.ObjectRef{URI: r.RootURI() + "/router_serving/v1/" + string(kind) + "/sha256/" + digest + ".json", SHA256: digest, Generation: 1}
-	if policyregistry.ValidatePublishableServingKind(kind) == nil {
-		ref.URI = r.RootURI() + "/artifacts/" + digest + ".json"
-	}
+	ref := policyregistry.ObjectRef{URI: r.RootURI() + "/artifacts/" + digest + ".json", SHA256: digest, Generation: 1}
 	if r.published == nil {
 		r.published = map[string]policyregistry.ObjectRef{}
 	}
@@ -128,19 +129,38 @@ func (r *cliServingRegistry) ServingRef(_ context.Context, kind policyregistry.S
 
 type cliDestinationEndpoints struct {
 	registry *cliServingRegistry
-	bundle   policyregistry.ClassifierBundle
+	release  policyregistry.ClassifierReleaseManifestV1
 	err      error
 }
 
-func (e *cliDestinationEndpoints) AttestClassifier(_ context.Context, revision policyregistry.RevisionBinding) (policyregistry.ClassifierAttestation, error) {
-	return policyregistry.ClassifierAttestation{Ready: true, Revision: revision.Name, Identity: e.bundle.Identity, Package: e.bundle.Package, AuxiliaryModels: e.bundle.AuxiliaryModels, Configuration: e.bundle.Configuration}, e.err
+func (e *cliDestinationEndpoints) AttestClassifier(context.Context, policyregistry.RevisionBinding) (policyregistry.ClassifierAttestation, error) {
+	return policyregistry.ClassifierAttestation{}, errors.New("unexpected legacy classifier attestation")
+}
+func (e *cliDestinationEndpoints) AttestClassifierWorker(_ context.Context, binding policyregistry.ClassifierRuntimeBinding) (policyregistry.ClassifierWorkerAttestation, error) {
+	variants := map[policy.ClassifierVariantID]policyregistry.ClassifierWorkerVariantAttestation{}
+	for id, variant := range e.release.Variants {
+		variants[id] = policyregistry.ClassifierWorkerVariantAttestation{ArtifactID: variant.ArtifactID, ArtifactSHA256: variant.ArtifactSHA256}
+	}
+	return policyregistry.ClassifierWorkerAttestation{
+		SchemaVersion: policyregistry.ClassifierWorkerAttestationSchemaV1, Status: policyregistry.ClassifierWorkerReady,
+		Environment: binding.Environment, ReleaseID: binding.ReleaseSHA256, WorkerRevision: binding.WorkerRevision,
+		ImageDigest: binding.ImageDigest, ConfigurationSHA256: binding.ConfigurationSHA256, Variants: variants,
+	}, e.err
+}
+func (e *cliDestinationEndpoints) AttestClassifierService(_ context.Context, binding policyregistry.ClassifierRuntimeBinding, selectionID string) (policyregistry.ClassifierServiceAttestation, error) {
+	return policyregistry.ClassifierServiceAttestation{
+		SchemaVersion: policy.SchemaVersionV5, APIMajor: e.release.APIMajor, WireSchema: e.release.WireSchema,
+		ClassifierSelectionID: selectionID, ClassifierReleaseID: binding.ReleaseSHA256,
+		ClassOrder: e.release.Taxonomy.ClassOrder, TaxonomySHA256: e.release.Taxonomy.SHA256,
+		ClassifierVariants: []policy.ClassifierVariantID{policy.ClassifierVariantPrimary}, SupportsPreview: true,
+	}, e.err
 }
 func (e *cliDestinationEndpoints) ValidateWorker(ctx context.Context, _ policyregistry.RevisionBinding, request policyregistry.WorkerValidationRequest) (policyregistry.WorkerAttestation, error) {
 	prepared, err := policyregistry.ReadPreparedSelection(ctx, e.registry, request.Target, request.ProfileKey, request.Selection)
 	if err != nil {
 		return policyregistry.WorkerAttestation{}, err
 	}
-	return policyregistry.WorkerAttestation{Ready: true, Selection: request.Selection, Requirements: prepared.Candidate.Requirements, CatalogArms: e.registry.policy.AllArms(), Identity: policyregistry.WorkerIdentity{Target: request.Target, Project: prepared.Binding.Project, Region: prepared.Binding.Region, Revision: prepared.Binding.Router.Name, ImageDigest: prepared.Binding.Router.ImageDigest, Configuration: prepared.Binding.Router.Configuration}}, e.err
+	return policyregistry.WorkerAttestation{Ready: true, Selection: request.Selection, Requirements: prepared.Candidate.Requirements, SupportedAPIMajors: prepared.Candidate.SupportedAPIMajors, CatalogArms: e.registry.policy.AllArms(), Identity: policyregistry.WorkerIdentity{Target: request.Target, Project: prepared.Binding.Project, Region: prepared.Binding.Region, Revision: prepared.Binding.Router.Name, ImageDigest: prepared.Binding.Router.ImageDigest, Configuration: prepared.Binding.Router.Configuration}}, e.err
 }
 
 func cliPublish(t *testing.T, registry *cliServingRegistry, kind policyregistry.ServingKind, manifest policyregistry.ServingManifest) policyregistry.ObjectRef {
@@ -161,30 +181,62 @@ func cliProposalFile(t *testing.T, ref policyregistry.ObjectRef) string {
 	return path
 }
 
-func cliServingFixture(t *testing.T) (*cliServingRegistry, *cliDestinationEndpoints, policyregistry.DeploymentProposal) {
+func cliServingFixture(t *testing.T) (*cliServingRegistry, *cliDestinationEndpoints, policyregistry.DeploymentProposalV2) {
 	t.Helper()
-	policy, err := rosterdata.ParseValidated([]byte(`{"schema_version":"hmm_go_selection_policy_v1","class_order":["low"],"ranking":{"alpha":{"low":0.4},"alpha_min":{"low":0.1},"alpha_max":{"low":0.8},"quality_bias_neutral":0.7,"wii_score_version":"wii-v1","wii_normalization_sha256":"wii","wpi_score_version":"wpi-v1","wpi_normalization_sha256":"wpi"},"preferences":{"preferred_model_bonus":0.5,"subscription_bonus":0.35},"clusters":{"low":{"complexity_label":"low","arms":["openai/gpt-5.6-sol"],"cost_ref_usd":1,"latency_ref_ms":1,"arm_scores":{"openai/gpt-5.6-sol":1},"arm_indices":{"openai/gpt-5.6-sol":{"wii_v1":80,"wpi_v1":40}}}}}`))
+	roster, err := rosterdata.ParseValidated([]byte(`{"schema_version":"hmm_go_selection_policy_v1","class_order":["low"],"ranking":{"alpha":{"low":0.4},"alpha_min":{"low":0.1},"alpha_max":{"low":0.8},"quality_bias_neutral":0.7,"wii_score_version":"wii-v1","wii_normalization_sha256":"wii","wpi_score_version":"wpi-v1","wpi_normalization_sha256":"wpi"},"preferences":{"preferred_model_bonus":0.5,"subscription_bonus":0.35},"clusters":{"low":{"complexity_label":"low","arms":["openai/gpt-5.6-sol"],"cost_ref_usd":1,"latency_ref_ms":1,"arm_scores":{"openai/gpt-5.6-sol":1},"arm_indices":{"openai/gpt-5.6-sol":{"wii_v1":80,"wpi_v1":40}}}}}`))
 	require.NoError(t, err)
-	registry := &cliServingRegistry{objects: make(map[policyregistry.ObjectRef][]byte), policy: policy}
+	registry := &cliServingRegistry{objects: make(map[policyregistry.ObjectRef][]byte), policy: roster}
 	artifact := policyregistry.ObjectRef{URI: defaultRegistryURI + "/fixture/artifact", SHA256: policyregistry.Digest([]byte("artifact")), Generation: 1}
 	registry.artifacts = map[policyregistry.ObjectRef][]byte{artifact: []byte("artifact")}
 	image := "sha256:" + strings.Repeat("b", 64)
-	bundle := policyregistry.ClassifierBundle{SchemaVersion: policyregistry.ServingClassifierV1, Identity: policyregistry.ClassifierIdentity{ArtifactID: "fixture", PackageSHA256: artifact.SHA256, ImageDigest: image, WireSchema: policyregistry.ClassifierWireSchemaV4, ClassOrder: policy.ClassOrder, TaxonomySHA256: policyregistry.TaxonomyDigest(policy.ClassOrder)}, Package: artifact, Configuration: artifact, AuxiliaryModels: map[string]policyregistry.ObjectRef{}}
-	bundleRef := cliPublish(t, registry, policyregistry.ServingClassifiers, bundle)
-	policyBytes, err := rosterdata.CanonicalBytes(policy)
+	policyBytes, err := rosterdata.CanonicalBytes(roster)
 	require.NoError(t, err)
 	policyDigest := policyregistry.Digest(policyBytes)
-	release := policyregistry.ServingRelease{SchemaVersion: policyregistry.ServingReleaseV1, RouterImageDigest: image, Policy: policyregistry.PolicyObject{URI: defaultRegistryURI + "/router_policy/v1/policies/sha256/" + policyDigest + ".json", SHA256: policyDigest, Generation: 1, SchemaVersion: policy.SchemaVersion}, Classifier: bundleRef, Requirements: policyregistry.ServingRequirements{RuntimeContract: policyregistry.ManagedRuntimeContractV1, PolicySchema: policy.SchemaVersion, ClassifierWireSchema: bundle.Identity.WireSchema, TaxonomySHA256: bundle.Identity.TaxonomySHA256}, Provenance: policyregistry.ServingProvenance{RouterRevision: strings.Repeat("c", 40), WeaveRevision: strings.Repeat("d", 40), BuildAttestation: artifact}}
-	releaseRef := cliPublish(t, registry, policyregistry.ServingReleases, release)
-	binding := policyregistry.DeploymentBinding{SchemaVersion: policyregistry.ServingBindingV1, Target: policyregistry.TargetStable, Project: "test-project", Region: "test-region", Release: releaseRef, Router: policyregistry.RevisionBinding{Name: "worker-1", URL: "https://worker-1.example", Audience: "https://worker.example", ImageDigest: image, Configuration: artifact}, Classifier: policyregistry.RevisionBinding{Name: "classifier-1", URL: "https://classifier-1.example", Audience: "https://classifier.example", ImageDigest: image, Configuration: artifact}, ClassifierBundleSHA256: bundleRef.SHA256, Attestation: artifact}
-	bindingRef := cliPublish(t, registry, policyregistry.ServingBindings, binding)
-	setRef := cliPublish(t, registry, policyregistry.ServingSelectionSets, policyregistry.SelectionSet{SchemaVersion: policyregistry.ServingSelectionSetV1, Target: binding.Target, Default: policyregistry.ServingSelection{Release: releaseRef, Binding: bindingRef}, Profiles: map[string]policyregistry.ServingSelection{}})
-	candidate := policyregistry.CandidateV2{SchemaVersion: policyregistry.ServingCandidateV2, CandidateComposition: policyregistry.CandidateComposition{RouterImageDigest: release.RouterImageDigest, Policy: release.Policy, Classifier: policyregistry.ClassifierComponent{Identity: bundle.Identity, Package: bundle.Package, AuxiliaryModels: bundle.AuxiliaryModels, Configuration: bundle.Configuration}, Requirements: release.Requirements, Provenance: release.Provenance}}
+	policyObject := policyregistry.PolicyObject{URI: defaultRegistryURI + "/router_policy/v1/policies/sha256/" + policyDigest + ".json", SHA256: policyDigest, Generation: 1, SchemaVersion: roster.SchemaVersion}
+	packageSHA := strings.Repeat("e", 64)
+	release := policyregistry.ClassifierReleaseManifestV1{
+		SchemaVersion: policyregistry.ServingClassifierReleaseV1, APIMajor: policy.ClassifierAPIMajorV5, WireSchema: policy.SchemaVersionV5,
+		Taxonomy: policyregistry.ClassifierTaxonomy{ClassOrder: roster.ClassOrder, SHA256: policyregistry.TaxonomyDigest(roster.ClassOrder)},
+		Variants: map[policy.ClassifierVariantID]policyregistry.ClassifierVariantManifest{policy.ClassifierVariantPrimary: {
+			Kind: policyregistry.ClassifierVariantKindHMMPackage, ArtifactID: "hmm_router_sidecar_package_eeeeeeeeeeeeeeee", ArtifactSHA256: packageSHA,
+			PackageWeaveDataRef: &policyregistry.WeaveDataModelArtifactRef{
+				DataID: "weave_model_artifact_test", DataKind: policyregistry.ClassifierModelArtifactDataKind, SchemaVersion: "hmm_router_classifier_package_v1", Version: "v1",
+				StorageURI: "gs://model-artifacts/classifier.tar.gz", ContentSHA256: packageSHA, Role: policyregistry.ClassifierModelArtifactRoleTrainedPolicy, Required: true,
+			},
+			AuxiliaryModels: map[string]policyregistry.ObjectRef{}, SemanticConfigurationSHA256: strings.Repeat("a", 64), EmbeddingContractSHA256: strings.Repeat("c", 64),
+		}},
+		RuntimeImageDigest: "sha256:" + strings.Repeat("6", 64),
+		Provenance:         policyregistry.ClassifierReleaseProvenance{RouterRevision: strings.Repeat("c", 40), WeaveRevision: strings.Repeat("d", 40), BuildAttestation: artifact},
+	}
+	releaseRef := cliPublish(t, registry, policyregistry.ServingClassifierReleases, release)
+	registry.runtime = policyregistry.ResolvedClassifierRuntimeBinding{
+		Ref: policyregistry.ObjectRef{URI: policyregistry.ClassifierRuntimeBindingURI(defaultRegistryURI, policyregistry.EnvironmentProd, releaseRef.SHA256), SHA256: strings.Repeat("9", 64), Generation: 1},
+		Binding: policyregistry.ClassifierRuntimeBinding{
+			Environment: policyregistry.EnvironmentProd, ReleaseSHA256: releaseRef.SHA256, WorkerRevision: "classifier-worker-1",
+			WorkerURL: "https://classifier-worker-1.example", WorkerAudience: "https://classifier-worker.example",
+			ImageDigest: release.RuntimeImageDigest, ConfigurationSHA256: strings.Repeat("5", 64),
+		},
+	}
+	candidate := policyregistry.CandidateV3{
+		SchemaVersion: policyregistry.ServingCandidateV3, RouterImageDigest: image,
+		Requirements: policyregistry.CandidateRequirementsV3{RuntimeContract: policyregistry.ManagedRuntimeContractV1, PolicySchema: roster.SchemaVersion, SupportedAPIMajors: []policy.ClassifierAPIMajor{policy.ClassifierAPIMajorV5}},
+		Provenance:   policyregistry.ServingProvenance{RouterRevision: strings.Repeat("c", 40), WeaveRevision: strings.Repeat("d", 40), BuildAttestation: artifact},
+	}
 	registry.candidate = cliPublish(t, registry, policyregistry.ServingCandidate, candidate)
-	lane := policyregistry.ServingLane{Candidate: registry.candidate, LaneBinding: policyregistry.LaneBinding{Project: binding.Project, Region: binding.Region, Router: binding.Router, Classifier: binding.Classifier, Attestation: binding.Attestation}}
-	registry.selection = cliPublish(t, registry, policyregistry.ServingSelectionSet, policyregistry.SelectionSetV2{SchemaVersion: policyregistry.ServingSelectionSetV2, Target: binding.Target, Default: lane, Profiles: map[string]policyregistry.ServingLane{}})
-	proposal := policyregistry.DeploymentProposal{SchemaVersion: policyregistry.ServingProposalV1, Target: binding.Target, SelectionSet: setRef, SourceRelease: releaseRef, Scope: policyregistry.ChangeFull, Actor: "original-operator", Reason: "fixture activation", RequestID: "run-1:lane-0", CreatedAt: time.Date(2026, 9, 12, 0, 0, 0, 0, time.UTC), Evidence: []policyregistry.ObjectRef{artifact}, WithdrawActivations: []string{}}
-	return registry, &cliDestinationEndpoints{registry: registry, bundle: bundle}, proposal
+	set := policyregistry.SelectionSetV4{
+		SchemaVersion: policyregistry.ServingSelectionSetV4, Target: policyregistry.TargetStable,
+		Code: policyregistry.CandidateCodeV4{
+			Candidate: registry.candidate, Project: "test-project", Region: "test-region", Attestation: artifact,
+			Router: policyregistry.RevisionBinding{Name: "worker-1", URL: "https://worker-1.example", Audience: "https://worker.example", ImageDigest: image, Configuration: artifact},
+		},
+		Classifier:       policyregistry.ClassifierServiceBinding{Release: releaseRef, EnabledVariants: []policy.ClassifierVariantID{policy.ClassifierVariantPrimary}},
+		DefaultPolicy:    policyObject,
+		StrategyPolicies: map[router.Strategy]policyregistry.PolicyObject{},
+		Profiles:         map[string]policyregistry.PolicyObject{},
+	}
+	registry.selection = cliPublish(t, registry, policyregistry.ServingSelectionSet, set)
+	proposal := policyregistry.DeploymentProposalV2{SchemaVersion: policyregistry.ServingProposalV2, Target: set.Target, SelectionSet: registry.selection, SourceCandidate: registry.candidate, Scope: policyregistry.ChangeFull, Actor: "v2-operator", Reason: "v2 proposal", RequestID: "run-1:lane-0", CreatedAt: time.Date(2026, 9, 12, 0, 0, 0, 0, time.UTC), Evidence: []policyregistry.ObjectRef{artifact}, WithdrawActivations: []string{}}
+	return registry, &cliDestinationEndpoints{registry: registry, release: release}, proposal
 }
 
 func cliManifestFile(t *testing.T, payload []byte) string {
@@ -206,10 +258,10 @@ func cliDependencies(registry *cliServingRegistry, endpoints *cliDestinationEndp
 	}
 }
 
-// cliV2Proposal composes a v2 proposal over the fixture's folded artifacts/ candidate and
-// selection set, which the activation layout floor requires.
-func cliV2Proposal(registry *cliServingRegistry, proposal policyregistry.DeploymentProposal, requestID string) policyregistry.DeploymentProposalV2 {
-	return policyregistry.DeploymentProposalV2{SchemaVersion: policyregistry.ServingProposalV2, Target: proposal.Target, SelectionSet: registry.selection, SourceCandidate: registry.candidate, Scope: policyregistry.ChangeFull, Actor: "v2-operator", Reason: "v2 proposal", RequestID: requestID, CreatedAt: proposal.CreatedAt, Evidence: proposal.Evidence, WithdrawActivations: []string{}}
+// cliV2Proposal names the fixture proposal under a fresh request identity.
+func cliV2Proposal(_ *cliServingRegistry, proposal policyregistry.DeploymentProposalV2, requestID string) policyregistry.DeploymentProposalV2 {
+	proposal.RequestID = requestID
+	return proposal
 }
 
 func TestServingCLIPublishDryRunReportsStoredDigestWithoutWriting(t *testing.T) {
@@ -249,9 +301,9 @@ func TestServingCLIPublishDryRunReportsStoredDigestWithoutWriting(t *testing.T) 
 
 func TestServingCLIPublishDryRunAppliesEveryPublishRejection(t *testing.T) {
 	registry, _, proposal := cliServingFixture(t)
-	v1Payload, err := policyregistry.CanonicalBytes(proposal)
+	canonical, err := policyregistry.CanonicalBytes(proposal)
 	require.NoError(t, err)
-	path := cliManifestFile(t, v1Payload)
+	path := cliManifestFile(t, []byte(strings.Replace(string(canonical), string(policyregistry.ServingProposalV2), "router_serving_proposal_v1", 1)))
 	opened := 0
 	var output any
 	dependencies := cliDependencies(registry, nil, &output, nil)
@@ -265,11 +317,10 @@ func TestServingCLIPublishDryRunAppliesEveryPublishRejection(t *testing.T) {
 			}
 			return runServingWith(ctx, args, dependencies)
 		}
-		for kind, folded := range map[string]string{"releases": "candidate", "classifiers": "candidate", "bindings": "selection_set", "profiles": "selection_set", "selection_sets": "selection_set", "proposals": "proposal"} {
-			require.ErrorContains(t, publish(kind), "folded into \""+folded+"\"", "dry_run=%t --kind %s", dryRun, kind)
+		for _, kind := range []string{"releases", "classifiers", "bindings", "profiles", "selection_sets", "proposals", "lanes"} {
+			require.ErrorContains(t, publish(kind), "unsupported serving object kind", "dry_run=%t --kind %s", dryRun, kind)
 		}
-		require.ErrorContains(t, publish("lanes"), "unsupported serving object kind")
-		require.ErrorContains(t, publish(string(policyregistry.ServingProposal)), "requires an artifacts/ schema; v1 objects are read-only")
+		require.ErrorIs(t, publish(string(policyregistry.ServingProposal)), policyregistry.ErrUnsupportedServingSchema)
 	}
 	require.Zero(t, opened, "kind and schema rejections are offered before the registry is opened")
 	malformed := cliManifestFile(t, []byte(`{"schema_version":"router_serving_proposal_v2","unknown":true}`))
@@ -412,28 +463,6 @@ func TestServingCLIApplyValidatesAndCommitsRollbackScopedProposals(t *testing.T)
 	require.NoError(t, runServingWith(ctx, []string{string(commandStatus), "--proposal", rollbackPath}, dependencies))
 	require.Equal(t, rolled.Activation.ID, mustAs[policyregistry.ActivationResult](t, output).Activation.ID, "status reconciles by proposal ref, not request ID")
 	require.Equal(t, 2, registry.writes)
-}
-
-// A v1 proposal still resolves and reads, but its v1 selection set can no longer be activated:
-// the layout floor rejects it before any CAS write, on both the dry run and the commit.
-func TestServingCLIApplyFloorsLegacySelectionSetsBeforeAnyWrite(t *testing.T) {
-	registry, endpoints, proposal := cliServingFixture(t)
-	var output any
-	dependencies := cliDependencies(registry, endpoints, &output, map[string]string{"GITHUB_ACTOR": "ci-bot", "GITHUB_RUN_ID": "4243"})
-	ctx := context.Background()
-	ref := cliPublish(t, registry, policyregistry.ServingProposals, proposal)
-	require.Contains(t, ref.URI, "/router_serving/v1/proposals/")
-	require.Contains(t, proposal.SelectionSet.URI, "/router_serving/v1/selection_sets/")
-	require.ErrorIs(t, runServingWith(ctx, []string{string(commandApply), "--proposal-sha256", ref.SHA256}, dependencies), policyregistry.ErrSelectionSetLayoutFloor)
-	path := cliProposalFile(t, ref)
-	require.ErrorIs(t, runServingWith(ctx, []string{string(commandApply), "--dry-run", "--proposal", path}, dependencies), policyregistry.ErrSelectionSetLayoutFloor)
-	require.Nil(t, output)
-	require.Zero(t, registry.writes)
-
-	// The same proposal contents over the folded artifacts/ selection set activate normally.
-	require.NoError(t, runServingWith(ctx, []string{string(commandApply), "--proposal", cliProposalFile(t, cliPublish(t, registry, policyregistry.ServingProposal, cliV2Proposal(registry, proposal, "run-2:lane-0")))}, dependencies))
-	require.EqualValues(t, 1, mustAs[policyregistry.ActivationResult](t, output).Snapshot.Generation)
-	require.Equal(t, 1, registry.writes)
 }
 
 func TestServingCLIApplyCommittedOutputFailureReconcilesThroughStatus(t *testing.T) {

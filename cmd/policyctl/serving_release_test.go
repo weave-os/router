@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"weave-os/router/internal/policyregistry"
@@ -18,7 +17,7 @@ import (
 // candidate is complete, while the references to objects that do not exist yet are left for
 // `publish-release` to fill in.
 type cliReleaseFiles struct {
-	candidate    policyregistry.CandidateV2
+	candidate    policyregistry.CandidateV3
 	selectionSet map[string]any
 	proposal     map[string]any
 }
@@ -41,31 +40,24 @@ func cliDocument(t *testing.T, value any) map[string]any {
 	return document
 }
 
-// cliReleaseFixture rebuilds the fixture's v1 composition as a v2 release whose selection set and
-// proposal carry no usable generations, which is the only shape a caller can write before the
-// candidate exists. Its provenance differs from the fixture's already-published v2 candidate so
-// the release is genuinely unpublished.
-func cliReleaseFixture(t *testing.T, registry *cliServingRegistry, v1 policyregistry.DeploymentProposal) cliReleaseFiles {
+// cliReleaseFixture rebuilds the fixture's selection set as a release whose code lane and proposal
+// carry no usable generations, which is the only shape a caller can write before the candidate
+// exists. Its provenance differs from the fixture's already-published candidate so the release is
+// genuinely unpublished.
+func cliReleaseFixture(t *testing.T, registry *cliServingRegistry, base policyregistry.DeploymentProposalV2) cliReleaseFiles {
 	t.Helper()
-	release := cliObject[*policyregistry.ServingRelease](t, registry, policyregistry.ServingReleases, v1.SourceRelease)
-	bundle := cliObject[*policyregistry.ClassifierBundle](t, registry, policyregistry.ServingClassifiers, release.Classifier)
-	set := cliObject[*policyregistry.SelectionSet](t, registry, policyregistry.ServingSelectionSets, v1.SelectionSet)
-	binding := cliObject[*policyregistry.DeploymentBinding](t, registry, policyregistry.ServingBindings, set.Default.Binding)
-	candidate := policyregistry.CandidateV2{SchemaVersion: policyregistry.ServingCandidateV2, CandidateComposition: policyregistry.CandidateComposition{
-		RouterImageDigest: release.RouterImageDigest,
-		Policy:            release.Policy,
-		Classifier:        policyregistry.ClassifierComponent{Identity: bundle.Identity, Package: bundle.Package, AuxiliaryModels: bundle.AuxiliaryModels, Configuration: bundle.Configuration},
-		Requirements:      release.Requirements,
-		Provenance:        release.Provenance,
-	}}
+	candidate := *cliObject[*policyregistry.CandidateV3](t, registry, policyregistry.ServingCandidate, base.SourceCandidate)
 	candidate.Provenance.RouterRevision = strings.Repeat("f", 40)
-	lane := policyregistry.ServingLane{LaneBinding: policyregistry.LaneBinding{Project: binding.Project, Region: binding.Region, Router: binding.Router, Classifier: binding.Classifier, Attestation: binding.Attestation}}
-	selectionSet := cliDocument(t, policyregistry.SelectionSetV2{SchemaVersion: policyregistry.ServingSelectionSetV2, Target: set.Target, Default: lane, Profiles: map[string]policyregistry.ServingLane{}})
+	set := *cliObject[*policyregistry.SelectionSetV4](t, registry, policyregistry.ServingSelectionSet, base.SelectionSet)
+	selectionSet := cliDocument(t, set)
+	delete(mustAs[map[string]any](t, selectionSet["code"]), "candidate")
 	proposal := cliDocument(t, policyregistry.DeploymentProposalV2{
 		SchemaVersion: policyregistry.ServingProposalV2, Target: set.Target, Scope: policyregistry.ChangeFull,
 		Actor: "release-operator", Reason: "publish release", RequestID: "run-1:lane-0",
-		CreatedAt: v1.CreatedAt, Evidence: v1.Evidence, WithdrawActivations: []string{},
+		CreatedAt: base.CreatedAt, Evidence: base.Evidence, WithdrawActivations: []string{},
 	})
+	delete(proposal, "selection_set")
+	delete(proposal, "source_candidate")
 	return cliReleaseFiles{candidate: candidate, selectionSet: selectionSet, proposal: proposal}
 }
 
@@ -94,8 +86,8 @@ func cliCandidateDigest(t *testing.T, files cliReleaseFiles) string {
 // A fresh release is publishable in one invocation: the caller cannot know the generation GCS
 // assigns, so the lane and proposal references come from the objects actually published.
 func TestServingCLIPublishReleaseFillsReferencesFromWhatItPublished(t *testing.T) {
-	registry, _, v1 := cliServingFixture(t)
-	files := cliReleaseFixture(t, registry, v1)
+	registry, _, base := cliServingFixture(t)
+	files := cliReleaseFixture(t, registry, base)
 	args := cliReleaseArgs(t, files)
 	var output any
 	dependencies := cliDependencies(registry, nil, &output, nil)
@@ -111,8 +103,8 @@ func TestServingCLIPublishReleaseFillsReferencesFromWhatItPublished(t *testing.T
 		require.Equal(t, policyregistry.Digest(registry.objects[ref]), ref.SHA256)
 		require.GreaterOrEqual(t, ref.Generation, cliFirstGeneration, "the generation comes from the registry, not the input file")
 	}
-	published := cliObject[*policyregistry.SelectionSetV2](t, registry, policyregistry.ServingSelectionSet, refs.SelectionSet)
-	require.Equal(t, refs.Candidate, published.Default.Candidate, "the published lane names the candidate that was just created")
+	published := cliObject[*policyregistry.SelectionSetV4](t, registry, policyregistry.ServingSelectionSet, refs.SelectionSet)
+	require.Equal(t, refs.Candidate, published.Code.Candidate, "the published code lane names the candidate that was just created")
 	proposal := cliObject[*policyregistry.DeploymentProposalV2](t, registry, policyregistry.ServingProposal, refs.Proposal)
 	require.Equal(t, refs.SelectionSet, proposal.SelectionSet)
 	require.Equal(t, refs.Candidate, proposal.SourceCandidate)
@@ -126,8 +118,8 @@ func TestServingCLIPublishReleaseFillsReferencesFromWhatItPublished(t *testing.T
 
 // A release that failed after the candidate was published resumes without republishing it.
 func TestServingCLIPublishReleaseResumesAfterPartialPublish(t *testing.T) {
-	registry, _, v1 := cliServingFixture(t)
-	files := cliReleaseFixture(t, registry, v1)
+	registry, _, base := cliServingFixture(t)
+	files := cliReleaseFixture(t, registry, base)
 	var output any
 	dependencies := cliDependencies(registry, nil, &output, nil)
 	ctx := context.Background()
@@ -174,8 +166,8 @@ func TestServingCLIPublishReleaseRejectsManifestsNamingAnotherRelease(t *testing
 		},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
-			registry, _, v1 := cliServingFixture(t)
-			files := cliReleaseFixture(t, registry, v1)
+			registry, _, base := cliServingFixture(t)
+			files := cliReleaseFixture(t, registry, base)
 			scenario.mutate(files)
 			var output any
 			dependencies := cliDependencies(registry, nil, &output, nil)
@@ -189,36 +181,9 @@ func TestServingCLIPublishReleaseRejectsManifestsNamingAnotherRelease(t *testing
 	}
 }
 
-// A lane already pinned to a different, published candidate is left alone.
-func TestServingCLIPublishReleaseLeavesLanesPinnedToAnotherCandidate(t *testing.T) {
-	registry, _, v1 := cliServingFixture(t)
-	files := cliReleaseFixture(t, registry, v1)
-	pinned := cliReleaseFixture(t, registry, v1)
-	pinned.candidate.Provenance.RouterRevision = strings.Repeat("e", 40)
-	pinnedPayload, err := json.Marshal(pinned.candidate)
-	require.NoError(t, err)
-	pinnedRef, err := registry.PublishServingManifest(context.Background(), policyregistry.ServingCandidate, pinnedPayload)
-	require.NoError(t, err)
-	profileKey := uuid.NewString()
-	profile := cliDocument(t, lane(t, files))
-	profile["candidate"] = map[string]any{"uri": pinnedRef.URI, "sha256": pinnedRef.SHA256, "generation": pinnedRef.Generation}
-	profile["profile_key"] = profileKey
-	profile["profile_policy"] = cliDocument(t, files.candidate.Policy)
-	profile["profile_requirements"] = cliDocument(t, files.candidate.Requirements)
-	files.selectionSet["profiles"] = map[string]any{profileKey: profile}
-	var output any
-	dependencies := cliDependencies(registry, nil, &output, nil)
-
-	require.NoError(t, runServingWith(context.Background(), cliReleaseArgs(t, files), dependencies))
-	refs := mustAs[servingReleaseRefs](t, output)
-	published := cliObject[*policyregistry.SelectionSetV2](t, registry, policyregistry.ServingSelectionSet, refs.SelectionSet)
-	require.Equal(t, refs.Candidate, published.Default.Candidate)
-	require.Equal(t, pinnedRef, published.Profiles[profileKey].Candidate, "a lane pinned to another candidate keeps it")
-}
-
 func TestServingCLIPublishReleaseDryRunValidatesWithoutOpeningTheRegistry(t *testing.T) {
-	registry, _, v1 := cliServingFixture(t)
-	files := cliReleaseFixture(t, registry, v1)
+	registry, _, base := cliServingFixture(t)
+	files := cliReleaseFixture(t, registry, base)
 	opened := 0
 	var output any
 	dependencies := cliDependencies(registry, nil, &output, nil)
@@ -241,8 +206,8 @@ func TestServingCLIPublishReleaseDryRunValidatesWithoutOpeningTheRegistry(t *tes
 // A dry run previews the same release the publish path would accept, so a registry root written
 // with a trailing separator must not turn into an invalid placeholder URI.
 func TestServingCLIPublishReleaseDryRunAcceptsATrailingSlashRegistryRoot(t *testing.T) {
-	registry, _, v1 := cliServingFixture(t)
-	files := cliReleaseFixture(t, registry, v1)
+	registry, _, base := cliServingFixture(t)
+	files := cliReleaseFixture(t, registry, base)
 	var output any
 	dependencies := cliDependencies(registry, nil, &output, nil)
 	args := append(cliReleaseArgs(t, files), "--dry-run", "--registry", defaultRegistryURI+"/")
@@ -254,8 +219,8 @@ func TestServingCLIPublishReleaseDryRunAcceptsATrailingSlashRegistryRoot(t *test
 // A caller may state the reference it expects; only the generation is left to this command, so a
 // reference that names another object's URI is rejected rather than overwritten.
 func TestServingCLIPublishReleaseRejectsReferencesNamingAnotherURI(t *testing.T) {
-	registry, _, v1 := cliServingFixture(t)
-	files := cliReleaseFixture(t, registry, v1)
+	registry, _, base := cliServingFixture(t)
+	files := cliReleaseFixture(t, registry, base)
 	digest := cliCandidateDigest(t, files)
 	published := defaultRegistryURI + "/artifacts/" + digest + ".json"
 	ctx := context.Background()
@@ -280,8 +245,8 @@ func TestServingCLIPublishReleaseRejectsReferencesNamingAnotherURI(t *testing.T)
 		},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
-			registry, _, v1 := cliServingFixture(t)
-			files := cliReleaseFixture(t, registry, v1)
+			registry, _, base := cliServingFixture(t)
+			files := cliReleaseFixture(t, registry, base)
 			lane(t, files)["candidate"] = scenario.reference
 			var output any
 			dependencies := cliDependencies(registry, nil, &output, nil)
@@ -319,8 +284,8 @@ func TestServingCLIPublishReleaseRejectsMalformedReferences(t *testing.T) {
 		},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
-			registry, _, v1 := cliServingFixture(t)
-			files := cliReleaseFixture(t, registry, v1)
+			registry, _, base := cliServingFixture(t)
+			files := cliReleaseFixture(t, registry, base)
 			scenario.mutate(files, cliCandidateDigest(t, files))
 			var output any
 			dependencies := cliDependencies(registry, nil, &output, nil)
@@ -332,8 +297,8 @@ func TestServingCLIPublishReleaseRejectsMalformedReferences(t *testing.T) {
 }
 
 func TestServingCLIPublishReleaseRequiresEveryManifestFlag(t *testing.T) {
-	registry, _, v1 := cliServingFixture(t)
-	args := cliReleaseArgs(t, cliReleaseFixture(t, registry, v1))
+	registry, _, base := cliServingFixture(t)
+	args := cliReleaseArgs(t, cliReleaseFixture(t, registry, base))
 	var output any
 	dependencies := cliDependencies(registry, nil, &output, nil)
 	ctx := context.Background()
@@ -347,32 +312,23 @@ func TestServingCLIPublishReleaseRequiresEveryManifestFlag(t *testing.T) {
 
 func lane(t *testing.T, files cliReleaseFiles) map[string]any {
 	t.Helper()
-	return mustAs[map[string]any](t, files.selectionSet["default"])
+	return mustAs[map[string]any](t, files.selectionSet["code"])
 }
 
-func TestServingCLIPublishReleaseV3BindsOnlySharedCode(t *testing.T) {
-	registry, _, legacy := cliServingFixture(t)
-	files := cliReleaseFixture(t, registry, legacy)
-	files.selectionSet = map[string]any{
-		"schema_version": string(policyregistry.ServingSelectionSetV3), "target": string(policyregistry.TargetStable),
-		"code": files.selectionSet["default"], "default_policy": cliDocument(t, files.candidate.Policy),
-		"profiles": map[string]any{"10000000-0000-4000-8000-000000000001": cliDocument(t, files.candidate.Policy)},
+func TestServingCLIPublishReleaseRejectsRetiredSelectionSetSchemas(t *testing.T) {
+	for _, retired := range []string{"router_serving_selection_set_v1", "router_serving_selection_set_v2", "router_serving_selection_set_v3"} {
+		t.Run(retired, func(t *testing.T) {
+			registry, _, base := cliServingFixture(t)
+			files := cliReleaseFixture(t, registry, base)
+			files.selectionSet["schema_version"] = retired
+			var output any
+			dependencies := cliDependencies(registry, nil, &output, nil)
+			seeded := registry.objectWrites
+			for _, args := range [][]string{append(cliReleaseArgs(t, files), "--dry-run"), cliReleaseArgs(t, files)} {
+				require.ErrorContains(t, runServingWith(context.Background(), args, dependencies), "selection set must declare schema_version")
+			}
+			require.Nil(t, output)
+			require.LessOrEqual(t, registry.objectWrites, seeded+1, "a retired selection set is never published")
+		})
 	}
-	var output any
-	opens := 0
-	dependencies := cliDependencies(registry, nil, &output, nil)
-	dependencies.openRegistry = func(context.Context, string) (servingRegistry, error) { opens++; return registry, nil }
-	args := cliReleaseArgs(t, files)
-	require.NoError(t, runServingWith(context.Background(), append(args, "--dry-run"), dependencies))
-	require.Zero(t, opens)
-	require.NoError(t, runServingWith(context.Background(), args, dependencies))
-	refs := mustAs[servingReleaseRefs](t, output)
-	published := cliObject[*policyregistry.SelectionSetV3](t, registry, policyregistry.ServingSelectionSet, refs.SelectionSet)
-	require.Equal(t, refs.Candidate, published.Code.Candidate)
-	require.GreaterOrEqual(t, published.Code.Candidate.Generation, cliFirstGeneration)
-	require.Equal(t, files.candidate.Policy, published.DefaultPolicy)
-	require.Equal(t, files.candidate.Policy, published.Profiles["10000000-0000-4000-8000-000000000001"])
-	require.Zero(t, registry.writes)
-	require.NoError(t, runServingWith(context.Background(), args, dependencies))
-	require.Equal(t, refs, mustAs[servingReleaseRefs](t, output))
 }

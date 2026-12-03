@@ -122,9 +122,9 @@ func TestGCSCompareAndSwapServingStateMigratesLegacyStateToNewPathOnce(t *testin
 func TestActivationRejectsV2ProposalBindingIncumbentOnEmptyTarget(t *testing.T) {
 	ctx := context.Background()
 	store, controller, set := controllerFixture(t)
-	fixture := newV2Fixture(t, store, set)
-	phantom := namespaceRef(policyregistry.ServingSelectionSets, "never-activated")
-	proposal := fixtureProposalV2(fixture, &phantom)
+	phantom := artifactStoredRef([]byte("never-activated"))
+	proposal := storedProposal(t, store, policyregistry.ServingStateSnapshot{}, set, servingEpoch)
+	proposal.PreviousSelectionSet = &phantom
 	proposal.Scope = policyregistry.ChangeRoster
 	require.NoError(t, proposal.Validate(testRegistryRoot))
 
@@ -137,8 +137,8 @@ func TestActivationRejectsV2ProposalBindingIncumbentOnEmptyTarget(t *testing.T) 
 	_, err = store.ReadServingState(ctx, set.Target)
 	require.ErrorIs(t, err, policyregistry.ErrNotFound, "a rejected bootstrap must not create target state")
 
-	bootstrap := fixtureProposalV2(fixture, nil)
+	bootstrap := storedProposal(t, store, policyregistry.ServingStateSnapshot{}, set, servingEpoch)
 	activation, err := controller.Activate(ctx, store.publishArtifact(t, policyregistry.ServingProposal, bootstrap), "workflow")
 	require.NoError(t, err)
-	assert.Equal(t, fixture.setRef, activation.Activation.SelectionSet)
+	assert.Equal(t, selectionSetRef(t, set), activation.Activation.SelectionSet)
 }

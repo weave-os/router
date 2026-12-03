@@ -2,7 +2,6 @@ package middleware
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -50,14 +49,15 @@ func TestWorkerLoadsExactTestProfileWithoutSubscriberEntitlement(t *testing.T) {
 		t.Run(string(plan), func(t *testing.T) {
 			cfg, admitted, store, _ := admissionMiddlewareFixture(t)
 			cfg.TestBudgetEnabled = true
-			var release policyregistry.ServingRelease
-			require.NoError(t, json.Unmarshal(store.objects[admitted.Admission.Selection.Release], &release))
+			release := struct{ Policy policyregistry.PolicyObject }{Policy: store.set.DefaultPolicy}
 			profile, err := plan.Profile()
 			require.NoError(t, err)
 			if profile.Key != "" {
-				ref := store.put(t, policyregistry.ServingProfiles, &policyregistry.RoutingProfile{SchemaVersion: policyregistry.ServingProfileV1, ProfileKey: profile.Key, Policy: release.Policy, Requirements: release.Requirements})
+				set := store.set
+				set.Profiles = map[string]policyregistry.PolicyObject{profile.Key: release.Policy}
+				ref := store.put(t, policyregistry.ServingSelectionSet, &set)
 				admitted.Admission.ProfileKey = profile.Key
-				admitted.Admission.Selection.Profile = &ref
+				admitted.Admission.Selection = set.View(ref).Profiles[profile.Key]
 			}
 			subject, launch, session := uuid.NewString(), uuid.NewString(), uuid.NewString()
 			admitted.Scope.CredentialIdentity = subject
