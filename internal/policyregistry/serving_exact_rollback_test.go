@@ -199,6 +199,13 @@ func TestRetiredSelectionSetHistoryCannotServeButCanBeWithdrawn(t *testing.T) {
 	_, err = controller.Activate(ctx, store.publishArtifact(t, policyregistry.ServingProposal, rollback), "workflow")
 	require.ErrorIs(t, err, policyregistry.ErrSelectionSetLayoutFloor)
 
+	clock := func(context.Context) (time.Time, error) { return superseded, nil }
+	pinned := policyregistry.SessionReleaseBinding{Target: set.Target, ActivationID: legacyID, Selection: policyregistry.ServingSelection{Release: artifactRef("retired-release"), Binding: legacyActivation.SelectionSet}, BindingGeneration: 1, CreatedAt: superseded.Add(-time.Minute), LastAdmittedAt: superseded.Add(-time.Minute)}
+	rebound, err := policyregistry.ServingAdmission{Store: store}.Decide(ctx, policyregistry.SerializedAdmission{Projection: policyregistry.AdmissionProjection{Target: set.Target}, Previous: &pinned, Clock: clock})
+	require.NoError(t, err, "a conversation pinned to retired history rebinds instead of failing admission")
+	require.Equal(t, current.ID, rebound.ActivationID)
+	require.Equal(t, int64(2), rebound.BindingGeneration)
+
 	withdrawal := storedProposal(t, store, mixed, variantSet(t, store, set, "worker-0002"), servingEpoch)
 	withdrawal.WithdrawActivations = []string{legacyID}
 	withdrawn, err := controller.Activate(ctx, store.publishArtifact(t, policyregistry.ServingProposal, withdrawal), "workflow")
