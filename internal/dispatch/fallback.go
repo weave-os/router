@@ -145,7 +145,7 @@ func (f Fallback) dispatchAlternatives(ctx context.Context, in FailoverInputs) (
 	customerKeyTried := false
 	steps := customerKeyBeforeOtherProviderSteps(selected, in.Alternatives, f.Coverage.CustomerKeyHeld(ctx, selected.Provider))
 	for index, step := range steps {
-		if ctx.Err() != nil || f.Coverage.RotationBudgetSpent(ctx) {
+		if ctx.Err() != nil {
 			break
 		}
 		if step.customerKey && f.Coverage.CustomerKeyFunds(ctx, selected.Provider) {
@@ -159,7 +159,7 @@ func (f Fallback) dispatchAlternatives(ctx context.Context, in FailoverInputs) (
 			customerKeyErr = keyErr
 			continue
 		}
-		if step.customerKey {
+		if step.customerKey || f.Coverage.RotationBudgetSpent(ctx) {
 			continue
 		}
 		if outcome := f.dispatchSubscriptionStep(ctx, in, index, step.target); outcome.final {
