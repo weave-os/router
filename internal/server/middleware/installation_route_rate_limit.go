@@ -15,14 +15,22 @@ type RouteRateLimiter interface {
 	Admit(installationID string, perMinute int) ratelimit.Decision
 }
 
-func WithInstallationRouteRateLimit(limiter RouteRateLimiter) gin.HandlerFunc {
+func WithInstallationRouteRateLimit(limiter RouteRateLimiter, defaultPerMinute int) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		installation := InstallationFrom(c)
-		if limiter == nil || installation == nil || installation.RouteRequestsPerMinute == nil {
+		if limiter == nil || installation == nil {
 			c.Next()
 			return
 		}
-		decision := limiter.Admit(installation.ID, *installation.RouteRequestsPerMinute)
+		perMinute := defaultPerMinute
+		if installation.RouteRequestsPerMinute != nil {
+			perMinute = *installation.RouteRequestsPerMinute
+		}
+		if perMinute <= 0 {
+			c.Next()
+			return
+		}
+		decision := limiter.Admit(installation.ID, perMinute)
 		c.Header("X-RateLimit-Limit", strconv.Itoa(decision.Limit))
 		c.Header("X-RateLimit-Remaining", strconv.Itoa(decision.Remaining))
 		c.Header("X-RateLimit-Reset", strconv.FormatInt(decision.Reset.Unix(), 10))

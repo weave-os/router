@@ -80,33 +80,34 @@ func ParseDefaultStrategy(raw string) (router.Strategy, error) {
 }
 
 type Features struct {
-	StartupDatabasePing      func(context.Context) error
-	TrafficCapture           trafficcapture.Recorder
-	PolicyPinEnabled         bool
-	ServingAdmission         *middleware.ServingAdmissionConfig
-	TestPlans                *policyregistry.TestPlanTools
-	SubscriberAllowance      *entitlement.Service
-	SubscriptionPoolsEnabled bool
-	SubscriptionLogins       admin.SubscriptionLoginFlow
-	SubscriptionRefresh      subscriptions.AccountRefresher
-	PolicyStatus             admin.PolicyStatusSource
-	Version                  admin.VersionDetails
-	UIDisabled               bool
-	RoutingDistribution      admin.DistributionRosterSource
-	RosterCatalogID          func(string) string
-	TaskDomainPreview        taskdomain.Previewer
-	SeatUsage                admin.SeatUsageReader
-	SubscriptionCoverage     credentials.SubscriptionCoverage
-	CustomerFunding          credentials.CustomerFunding
-	DefaultStrategy          router.Strategy
-	InternalServiceToken     string
-	Admin                    admin.Config
-	ContentCaptureMode       capture.Mode
-	TelemetryQueries         turnrecord.Queries
-	FeedbackLinks            *feedback.Links
-	EscalationAdmin          admin.EscalationAdmin
-	UsageAnalytics           *analytics.UsageService
-	RouteRateLimiter         middleware.RouteRateLimiter
+	StartupDatabasePing           func(context.Context) error
+	TrafficCapture                trafficcapture.Recorder
+	PolicyPinEnabled              bool
+	ServingAdmission              *middleware.ServingAdmissionConfig
+	TestPlans                     *policyregistry.TestPlanTools
+	SubscriberAllowance           *entitlement.Service
+	SubscriptionPoolsEnabled      bool
+	SubscriptionLogins            admin.SubscriptionLoginFlow
+	SubscriptionRefresh           subscriptions.AccountRefresher
+	PolicyStatus                  admin.PolicyStatusSource
+	Version                       admin.VersionDetails
+	UIDisabled                    bool
+	RoutingDistribution           admin.DistributionRosterSource
+	RosterCatalogID               func(string) string
+	TaskDomainPreview             taskdomain.Previewer
+	SeatUsage                     admin.SeatUsageReader
+	SubscriptionCoverage          credentials.SubscriptionCoverage
+	CustomerFunding               credentials.CustomerFunding
+	DefaultStrategy               router.Strategy
+	InternalServiceToken          string
+	Admin                         admin.Config
+	ContentCaptureMode            capture.Mode
+	TelemetryQueries              turnrecord.Queries
+	FeedbackLinks                 *feedback.Links
+	EscalationAdmin               admin.EscalationAdmin
+	UsageAnalytics                *analytics.UsageService
+	RouteRateLimiter              middleware.RouteRateLimiter
+	RouteDefaultRequestsPerMinute int
 }
 
 func registerAnalytics(engine *gin.Engine, authSvc *auth.Service, analyticsSvc *analytics.Service, features Features) {
@@ -394,7 +395,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 		middleware.WithRouteErrorEnvelope(), middleware.WithTimeout(routeTimeout),
 		middleware.WithAuth(authSvc, byokRequiresOptIn, features.ServingAdmission),
 	}
-	routeMiddleware = append(append(routeMiddleware, middleware.WithInstallationRouteRateLimit(features.RouteRateLimiter)), servingAdmissionMiddleware...)
+	routeMiddleware = append(append(routeMiddleware, middleware.WithInstallationRouteRateLimit(features.RouteRateLimiter, features.RouteDefaultRequestsPerMinute)), servingAdmissionMiddleware...)
 	routeMiddleware = append(routeMiddleware, subscriberProductScopeMiddleware...)
 	if billingSvc != nil {
 		routeMiddleware = append(routeMiddleware,
@@ -422,7 +423,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 		middleware.WithTimingEntry(),
 		middleware.WithTimeout(routeTimeout),
 		middleware.WithAuth(authSvc, byokRequiresOptIn, features.ServingAdmission),
-		middleware.WithInstallationRouteRateLimit(features.RouteRateLimiter),
+		middleware.WithInstallationRouteRateLimit(features.RouteRateLimiter, features.RouteDefaultRequestsPerMinute),
 	}
 	previewMiddleware = append(previewMiddleware, servingAdmissionMiddleware...)
 	previewMiddleware = append(previewMiddleware, subscriberProductScopeMiddleware...)

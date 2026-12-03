@@ -648,14 +648,14 @@ In this mode the router:
 
 ### Per-installation `/v1/route` request limit
 
-`POST /v1/route` can be limited per authenticated installation rather than per caller IP, so an upstream gateway keeps one limit whether it sends a router API key or a rotating JWT, and from any egress IP. The limit is stored on the installation (`route_requests_per_minute`; `NULL`, the default, means no in-router limit) and applies to every replica and serving channel that shares the database, as one sliding one-minute window. Replicas add their counts to Postgres about once a second, so the limit can be exceeded by about a second of traffic; if Postgres is unreachable each replica keeps limiting on its local counts. Over the limit the router returns `429` with `Retry-After` (seconds) and `error.code` `rate_limited`.
+`POST /v1/route` is limited per authenticated installation rather than per caller IP, so an upstream gateway keeps one limit whether it sends a router API key or a rotating JWT, and from any egress IP. The limit is stored on the installation (`route_requests_per_minute`); an installation without one gets `ROUTER_ROUTE_DEFAULT_REQUESTS_PER_MINUTE` (default `2000` in `managed` mode and `0`, no limit, in `selfhosted` mode; `0` disables the default). The limit covers `POST /v1/route` and `POST /v1/route/preview` and applies to every replica and serving channel that shares the database, as one sliding one-minute window. Replicas add their counts to Postgres about once a second, so the limit can be exceeded by about a second of traffic; if Postgres is unreachable each replica keeps limiting on its local counts. Over the limit the router returns `429` with `Retry-After` (seconds) and `error.code` `rate_limited`.
 
 Set or clear it with the internal service token (no deploy needed; cached installations are invalidated):
 
 ```bash
 curl -X PUT "$ROUTER_URL/internal/v1/installations/$INSTALLATION_ID/route-rate-limit" \
   -H "X-Weave-Internal-Token: $ROUTER_INTERNAL_SERVICE_TOKEN" -H "Content-Type: application/json" \
-  -d '{"requests_per_minute": 10000}'   # or null to remove the limit
+  -d '{"requests_per_minute": 25000}'   # or null to fall back to the default
 ```
 
 Edge limits in front of the router still apply; raise the edge per-IP ceiling for credentialed `/v1/route` traffic above this limit, or the edge rejects first.

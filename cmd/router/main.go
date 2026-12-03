@@ -1111,7 +1111,7 @@ func main() {
 	if trafficCapture != nil {
 		serverFeatures.TrafficCapture = trafficCapture
 	}
-	server.RegisterWithFeatures(engine, authSvc, serverServices(proxySvc, ingressFormats), deployedModelsSource(hmmRosterModels), deploymentMode, billingSvc, readinessChecker, hmmRosterSources, analyticsSvc, withRouteRateLimiter(processCtx, serverFeatures, pool, logger))
+	server.RegisterWithFeatures(engine, authSvc, serverServices(proxySvc, ingressFormats), deployedModelsSource(hmmRosterModels), deploymentMode, billingSvc, readinessChecker, hmmRosterSources, analyticsSvc, withRouteRateLimiter(processCtx, serverFeatures, pool, deploymentMode, logger))
 
 	port := config.GetOr("PORT", "8080")
 	address := ":" + port

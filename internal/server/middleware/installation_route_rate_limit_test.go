@@ -24,7 +24,7 @@ func (s *countingWindowStore) AddRequests(_ context.Context, _ string, windowSta
 
 func (*countingWindowStore) DeleteWindowsBefore(context.Context, time.Time) error { return nil }
 
-func routeRateLimitEngine(limiter RouteRateLimiter, installation *auth.Installation) *gin.Engine {
+func routeRateLimitEngine(limiter RouteRateLimiter, defaultPerMinute int, installation *auth.Installation) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
 	engine.POST("/v1/route",
@@ -33,7 +33,7 @@ func routeRateLimitEngine(limiter RouteRateLimiter, installation *auth.Installat
 				c.Set(ctxKeyInstallation, installation)
 			}
 		},
-		WithInstallationRouteRateLimit(limiter),
+		WithInstallationRouteRateLimit(limiter, defaultPerMinute),
 		func(c *gin.Context) { c.Status(http.StatusOK) },
 	)
 	return engine
@@ -50,7 +50,7 @@ func TestInstallationRouteRateLimitRejectsWithRetryAfter(t *testing.T) {
 	at := time.Date(2026, 1, 1, 12, 0, 50, 0, time.UTC)
 	limiter := ratelimit.NewSharedLimiter(&countingWindowStore{counts: map[time.Time]int64{}}, func() time.Time { return at }, nil)
 	perMinute := 2
-	engine := routeRateLimitEngine(limiter, &auth.Installation{ID: "11111111-1111-1111-1111-111111111111", RouteRequestsPerMinute: &perMinute})
+	engine := routeRateLimitEngine(limiter, 1000, &auth.Installation{ID: "11111111-1111-1111-1111-111111111111", RouteRequestsPerMinute: &perMinute})
 
 	for range perMinute {
 		rec := postRoute(t, engine)
@@ -64,10 +64,23 @@ func TestInstallationRouteRateLimitRejectsWithRetryAfter(t *testing.T) {
 	assert.JSONEq(t, `{"error":{"code":"rate_limited","message":"Installation route request limit exceeded. Retry after 40s."}}`, rec.Body.String())
 }
 
-func TestInstallationRouteRateLimitSkipsInstallationsWithoutLimit(t *testing.T) {
+func TestInstallationRouteRateLimitAppliesDefaultToInstallationsWithoutLimit(t *testing.T) {
+	at := time.Date(2026, 1, 1, 12, 0, 50, 0, time.UTC)
+	limiter := ratelimit.NewSharedLimiter(&countingWindowStore{counts: map[time.Time]int64{}}, func() time.Time { return at }, nil)
+	engine := routeRateLimitEngine(limiter, 2, &auth.Installation{ID: "11111111-1111-1111-1111-111111111111"})
+
+	for range 2 {
+		rec := postRoute(t, engine)
+		require.Equal(t, http.StatusOK, rec.Code)
+		assert.Equal(t, "2", rec.Header().Get("X-RateLimit-Limit"))
+	}
+	assert.Equal(t, http.StatusTooManyRequests, postRoute(t, engine).Code)
+}
+
+func TestInstallationRouteRateLimitSkipsWithoutLimitOrDefault(t *testing.T) {
 	limiter := ratelimit.NewSharedLimiter(&countingWindowStore{counts: map[time.Time]int64{}}, nil, nil)
 	for _, installation := range []*auth.Installation{nil, {ID: "11111111-1111-1111-1111-111111111111"}} {
-		engine := routeRateLimitEngine(limiter, installation)
+		engine := routeRateLimitEngine(limiter, 0, installation)
 		for range 3 {
 			rec := postRoute(t, engine)
 			require.Equal(t, http.StatusOK, rec.Code)
