@@ -163,7 +163,7 @@ func (f Fallback) dispatchAlternatives(ctx context.Context, in FailoverInputs) (
 		if target.Provider != selected.Provider {
 			attemptCtx = f.Credentials.ClearCredentials(attemptCtx)
 		}
-		attemptCtx = f.Credentials.ResolveCredentials(attemptCtx, target.Provider, target.Model, http.Header{})
+		attemptCtx = f.Credentials.ResolveCredentials(attemptCtx, target.Provider, target.Model, in.SubscriptionStateHeaders)
 		winner, attemptErr := f.Dispatch(attemptCtx, attemptIn)
 		if attemptErr == nil {
 			if index > 0 && in.OnAlternative != nil {

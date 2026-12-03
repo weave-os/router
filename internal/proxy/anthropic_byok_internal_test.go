@@ -174,3 +174,35 @@ func TestAnthropicBYOKDoesNotAuthorizeGatewayBindings(t *testing.T) {
 	require.ErrorIs(t, svc.subscriptionAPIAuthorization(ctx, providers.ProviderOpenRouter, model), credentials.ErrSubscriptionPoolUnavailable,
 		"a native Anthropic key must not authorize spending through a different provider")
 }
+
+func TestPlanFirstAnthropicBYOKKeepsCallerLoginAcrossAlternatives(t *testing.T) {
+	const callerLogin = "sk-ant-oat01-synthetic-caller-login"
+	claude := &bypassFakeProvider{respBody: "claude answer"}
+	codex := &bypassFakeProvider{respBody: "codex answer"}
+	leaser := &scriptedSubscriptionLeaser{leases: []subscriptions.Lease{{AccountID: "synthetic-codex-seat", AccessToken: "synthetic-codex-seat"}}}
+	svc := newServiceWithProviders(t, map[string]providers.Client{providers.ProviderAnthropic: claude, providers.ProviderOpenAI: codex}).WithManagedSubscriptions(leaser)
+	byok := &auth.ExternalAPIKey{Provider: providers.ProviderAnthropic, FundingPriority: auth.FundingPriorityPlanFirst, Plaintext: []byte("synthetic-byok")}
+	ctx := context.WithValue(context.Background(), credentials.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{byok})
+	ctx = credentials.WithManagedSubscriptionCandidates(ctx, []*auth.SubscriptionAccount{{ID: "synthetic-codex-seat", Provider: auth.SubscriptionProviderCodex, Enabled: true, State: auth.SubscriptionAccountStateUnknown}})
+	headers := http.Header{}
+	headers.Set("Authorization", "Bearer "+callerLogin)
+	model := catalog.ModelIDClaudeOpus48.String()
+	ctx = svc.resolveCredentials(ctx, providers.ProviderAnthropic, model, headers)
+
+	recorder := httptest.NewRecorder()
+	buffer := newPreludeBuffer(recorder)
+	in := plannedInputs(t.Context(), recorder, buffer, []catalog.ProviderBinding{{Provider: providers.ProviderAnthropic}}, nil)
+	in.InitialDecision = router.Decision{Provider: providers.ProviderAnthropic, Model: model}
+	in.SubscriptionStateHeaders = headers
+	in.Alternatives = []router.Decision{{Provider: providers.ProviderOpenAI, Model: codexCoveredModel}}
+	in.BuildAlternative = func(router.Decision) (dispatch.UpstreamAttempt, error) { return in.Attempt, nil }
+	_, err := fallbackFor(svc).Dispatch(ctx, in)
+
+	require.NoError(t, err)
+	require.Equal(t, 1, claude.dispatches, "the caller's own Claude login must serve before any alternative")
+	require.Zero(t, codex.dispatches, "a linked Codex seat rescues only after the caller's Claude plan is exhausted")
+	creds := credentials.CredentialsFromContext(claude.capturedCtx)
+	require.NotNil(t, creds)
+	require.True(t, creds.OAuth, "a plan_first key must not displace the caller's login")
+	require.Equal(t, []byte(callerLogin), creds.APIKey)
+}
