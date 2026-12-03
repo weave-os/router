@@ -392,7 +392,11 @@ func (s *Service) subscriptionAlternativeDecisions(ctx context.Context, req rout
 	if selected.Metadata == nil {
 		return nil
 	}
+	ownKeyFundsSelected := credentials.UsableBYOK(ctx, selected.Provider) != nil
 	return candidates.SubscriptionAlternatives(req, selected, s.strategyPorts.Facts.ClassifierTelemetryOf(selected.Metadata).SelectionTrace, func(provider, model string) bool {
+		if ownKeyFundsSelected && provider != selected.Provider {
+			return false
+		}
 		return s.supportsSubscriptionTransport(provider) && credentials.ManagedSubscriptionCanServe(ctx, provider, model)
 	})
 }
