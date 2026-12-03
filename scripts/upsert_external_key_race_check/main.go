@@ -186,6 +186,10 @@ func checkUpsertExternalRace(ctx context.Context, pool *pgxpool.Pool) error {
 		}
 		fmt.Printf("  id=%s prefix=%s active=%v created_at=%s\n", id, prefix, activeRow, created.Format(time.RFC3339Nano))
 	}
+	// Next returns false on a terminal error too, so a listing that died mid-stream would print as a complete one.
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read keys: %w", err)
+	}
 
 	switch {
 	case okCount == 1 && errCount == 1 && active == 1:
