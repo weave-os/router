@@ -160,10 +160,12 @@ func (f Fallback) dispatchAlternatives(ctx context.Context, in FailoverInputs) (
 			in.Prelude.Discard()
 		}
 		attemptCtx := f.Coverage.WithAttempt(ctx)
+		selectedProviderInboundHeaders := in.SubscriptionStateHeaders
 		if target.Provider != selected.Provider {
 			attemptCtx = f.Credentials.ClearCredentials(attemptCtx)
+			selectedProviderInboundHeaders = http.Header{}
 		}
-		attemptCtx = f.Credentials.ResolveCredentials(attemptCtx, target.Provider, target.Model, http.Header{})
+		attemptCtx = f.Credentials.ResolveCredentials(attemptCtx, target.Provider, target.Model, selectedProviderInboundHeaders)
 		winner, attemptErr := f.Dispatch(attemptCtx, attemptIn)
 		if attemptErr == nil {
 			if index > 0 && in.OnAlternative != nil {
