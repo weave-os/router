@@ -155,14 +155,14 @@ func TestFallbackAlternativesFallBackToAPIOnlyWhenPaidFallbackAllowed(t *testing
 	assert.Equal(t, []string{"provider-a", "provider-a", "provider-a"}, creds.resolved)
 }
 
-func TestFallbackAlternativesTryCustomerKeyBeforeOtherProviderThenKeepWalking(t *testing.T) {
+func TestFallbackAlternativesTrySameProviderSeatsThenCustomerKeyBeforeOtherProviders(t *testing.T) {
 	coverage := &fakeCoverage{keyFunds: true, paidForbidden: true}
 	creds := &fakeFallbackCredentials{}
 	in := dispatch.FailoverInputs{
 		InitialDecision: router.Decision{Model: "model-a", Provider: "provider-a"},
 		Alternatives: []router.Decision{
-			{Model: "model-b", Provider: "provider-a"},
 			{Model: "model-c", Provider: "provider-b"},
+			{Model: "model-b", Provider: "provider-a"},
 		},
 		BuildAlternative: func(router.Decision) (dispatch.UpstreamAttempt, error) { return nil, nil },
 	}

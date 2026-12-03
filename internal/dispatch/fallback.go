@@ -142,12 +142,10 @@ func (f Fallback) dispatchAlternatives(ctx context.Context, in FailoverInputs) (
 	f.Coverage.NoteIntendedModel(ctx, selected.Model)
 	var customerKeyErr error
 	customerKeyTried := false
-	for index, step := range customerKeyBeforeOtherProviderSteps(selected, in.Alternatives) {
+	steps := customerKeyBeforeOtherProviderSteps(selected, in.Alternatives, f.Coverage.CustomerKeyFunds(ctx, selected.Provider))
+	for index, step := range steps {
 		if ctx.Err() != nil || f.Coverage.RotationBudgetSpent(ctx) {
 			break
-		}
-		if step.customerKey && !f.Coverage.CustomerKeyFunds(ctx, selected.Provider) {
-			continue
 		}
 		if step.customerKey {
 			customerKeyTried = true
@@ -190,17 +188,21 @@ type stepOutcome struct {
 	final  bool
 }
 
-func customerKeyBeforeOtherProviderSteps(selected router.Decision, alternatives []router.Decision) []fallbackStep {
+func customerKeyBeforeOtherProviderSteps(selected router.Decision, alternatives []router.Decision, customerKeyFunds bool) []fallbackStep {
 	steps := []fallbackStep{{target: selected}}
-	keyStepPlaced := false
+	var otherProviderSteps []fallbackStep
 	for _, alternative := range alternatives {
-		if !keyStepPlaced && alternative.Provider != selected.Provider {
-			steps = append(steps, fallbackStep{target: selected, customerKey: true})
-			keyStepPlaced = true
+		if customerKeyFunds && alternative.Provider != selected.Provider {
+			otherProviderSteps = append(otherProviderSteps, fallbackStep{target: alternative})
+			continue
 		}
 		steps = append(steps, fallbackStep{target: alternative})
 	}
-	return steps
+	if len(otherProviderSteps) == 0 {
+		return steps
+	}
+	steps = append(steps, fallbackStep{target: selected, customerKey: true})
+	return append(steps, otherProviderSteps...)
 }
 
 func (f Fallback) dispatchSubscriptionStep(ctx context.Context, in FailoverInputs, index int, target router.Decision) stepOutcome {
