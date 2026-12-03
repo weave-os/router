@@ -7195,11 +7195,13 @@ trap "rm -f '$out_file'" EXIT
 # for the tools the toggle runs. So npx runs from $HOME with --prefix "$HOME",
 # and only the toggle itself goes back to the session's directory, which
 # --scope project needs to find its repo. --ignore-scripts keeps a fetch from
-# running package lifecycle scripts.
+# running package lifecycle scripts. @latest, unlike a bare name, makes npx
+# check the registry rather than accept any older @weave-os/router already
+# installed under $HOME.
 # shellcheck disable=SC1083,SC2016
 run_bounded "$WEAVE_TOGGLE_TIMEOUT" "$out_file" \
   env NPM_CONFIG_UPDATE_NOTIFIER=false WEAVE_SESSION_DIR="$session_dir" \
-  npx --prefix "$HOME" --ignore-scripts --package @weave-os/router -y -- \
+  npx --prefix "$HOME" --ignore-scripts --package @weave-os/router@latest -y -- \
   /bin/sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router "$toggle" --codex{{SCOPE}}
 status=$?
 

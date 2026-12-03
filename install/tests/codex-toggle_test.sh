@@ -128,7 +128,7 @@ printf 'registry=http://127.0.0.1:9/\n' >"$hostile/.npmrc"
     | NPX_LOG="$work/npx.log" PATH="$fake_bin:$PATH" bash "$hook" >/dev/null )
 contains "npx resolves config and packages from \$HOME, not the repo" "--prefix $HOME " "$(npx_log)"
 contains "npx skips lifecycle scripts" '--ignore-scripts' "$(npx_log)"
-contains "npx runs the published package" '--package @weave-os/router -y ' "$(npx_log)"
+contains "npx runs the published package" '--package @weave-os/router@latest -y ' "$(npx_log)"
 
 # npx puts node_modules/.bin of its working directory and every ancestor on
 # PATH ahead of the user's own, even for a package it fetched itself. Run from

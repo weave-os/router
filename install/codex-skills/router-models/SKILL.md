@@ -15,7 +15,7 @@ router dashboard's settings page.
 Start by running:
 
 ```bash
-(cd "$HOME" && WEAVE_SESSION_DIR="$OLDPWD" npx --prefix "$HOME" --ignore-scripts --package @weave-os/router -y -- /bin/sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router models --codex{{SCOPE}})
+(cd "$HOME" && WEAVE_SESSION_DIR="$OLDPWD" npx --prefix "$HOME" --ignore-scripts --package @weave-os/router@latest -y -- /bin/sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router models --codex{{SCOPE}})
 ```
 
 That prints every deployed model grouped by provider, with `[x]` for models the
@@ -29,7 +29,7 @@ router comes from the published package and not from whatever `weave-router` is
 first on `PATH` in this repository. For example:
 
 ```bash
-(cd "$HOME" && WEAVE_SESSION_DIR="$OLDPWD" npx --prefix "$HOME" --ignore-scripts --package @weave-os/router -y -- /bin/sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router models disable <id>... --codex{{SCOPE}})
+(cd "$HOME" && WEAVE_SESSION_DIR="$OLDPWD" npx --prefix "$HOME" --ignore-scripts --package @weave-os/router@latest -y -- /bin/sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router models disable <id>... --codex{{SCOPE}})
 ```
 
 Then:
