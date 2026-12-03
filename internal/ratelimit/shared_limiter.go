@@ -73,14 +73,15 @@ func (l *SharedLimiter) Admit(installationID string, perMinute int) Decision {
 	state := l.stateAt(installationID, at)
 	state.lastSeen = at
 	current := state.shared.Current + state.localIn(state.windowStart)
-	weightedPrevious := float64(state.shared.Previous+state.localIn(state.windowStart.Add(-Window))) * (1 - float64(max(at.Sub(state.windowStart), 0))/float64(Window))
+	previous := state.shared.Previous + state.localIn(state.windowStart.Add(-Window))
+	weightedPrevious := float64(previous) * (1 - float64(max(at.Sub(state.windowStart), 0))/float64(Window))
 	estimate := weightedPrevious + float64(current)
 	reset := state.windowStart.Add(Window)
 	if estimate+1 <= float64(perMinute) {
 		state.addPending(state.windowStart, 1)
 		return Decision{Allowed: true, Limit: perMinute, Remaining: max(int(float64(perMinute)-estimate-1), 0), Reset: reset}
 	}
-	return Decision{Limit: perMinute, RetryAfter: retryAfter(state.windowStart, at, state.shared.Previous, current, perMinute), Reset: reset}
+	return Decision{Limit: perMinute, RetryAfter: retryAfter(state.windowStart, at, previous, current, perMinute), Reset: reset}
 }
 
 func (l *SharedLimiter) stateAt(installationID string, at time.Time) *keyState {
