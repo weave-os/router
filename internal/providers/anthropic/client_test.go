@@ -370,6 +370,32 @@ func TestProxy_BuffersUpstream4xx(t *testing.T) {
 	assert.Empty(t, rec.Body.String(), "buffered upstream errors must not write through the response writer")
 }
 
+func TestPassthrough_BuffersUpstream4xx(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Custom-Upstream", "abc")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"bad field"}}`))
+	}))
+	defer upstream.Close()
+
+	c := anthropic.NewClient("k", upstream.URL)
+	rec := httptest.NewRecorder()
+	clientReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages/count_tokens", strings.NewReader(`{}`))
+	prep := providers.PreparedRequest{Body: []byte(`{}`), Headers: make(http.Header)}
+
+	err := c.Passthrough(context.Background(), prep, rec, clientReq)
+
+	var buffered *providers.UpstreamErrorResponse
+	require.ErrorAs(t, err, &buffered,
+		"non-2xx passthrough responses must be buffered so dispatch can fail over")
+	assert.Equal(t, http.StatusBadRequest, buffered.Status)
+	assert.Equal(t, "abc", buffered.Headers.Get("X-Custom-Upstream"))
+	assert.Contains(t, string(buffered.Body), "bad field")
+	assert.Empty(t, rec.Body.String(), "buffered upstream errors must not write through the response writer")
+	assert.Empty(t, rec.Header().Get("X-Custom-Upstream"), "buffered upstream errors must not commit upstream headers")
+}
+
 func TestProxy_ClassifiesRejectionOfAPreparedField(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -701,8 +727,8 @@ func TestPassthrough_ErrorStatusLogsThroughContextLogger(t *testing.T) {
 
 	err := anthropic.NewClient("test-key", upstream.URL).Passthrough(ctx, prep, httptest.NewRecorder(), clientReq)
 
-	var statusErr *providers.UpstreamStatusError
-	require.ErrorAs(t, err, &statusErr)
+	var buffered *providers.UpstreamErrorResponse
+	require.ErrorAs(t, err, &buffered)
 	assert.Contains(t, logs.String(), `"request_id":"req-bound"`)
 	assert.Contains(t, logs.String(), `"status":400`)
 }
