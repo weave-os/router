@@ -151,9 +151,9 @@ func (f Fallback) dispatchAlternatives(ctx context.Context, in FailoverInputs) (
 		}
 		if step.customerKey {
 			customerKeyTried = true
-			keyIn := in
-			keyIn.DeferFlushOnExhaustion = true
-			winner, keyErr := f.dispatchSelectedOnAPI(ctx, keyIn)
+			customerKeyIn := in
+			customerKeyIn.DeferFlushOnExhaustion = true
+			winner, keyErr := f.dispatchSelectedOnAPI(ctx, customerKeyIn)
 			if keyErr == nil || preludeCommitted(in.Prelude) || ctx.Err() != nil {
 				return winner, keyErr
 			}
