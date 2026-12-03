@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 
+	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/observability"
@@ -123,7 +124,7 @@ func writeCompactRouteDecision(c *gin.Context, body []byte, decision router.Deci
 	caps := router.Lookup(decision.Model)
 	thinkingOff := gjson.GetBytes(body, "thinking.type").String() == string(router.RouteThinkingDisabled)
 	thinking, effort := router.RouteThinkingOff(caps, thinkingOff, decision.Effort)
-	compactDecision := gin.H{"model": router.RouteDecisionModelName(aliases, decision.Model)}
+	compactDecision := gin.H{"model": compactModelName(c.Request.Context(), aliases, decision)}
 	if router.IsValidEffort(effort) {
 		compactDecision["effort"] = router.CanonicalizeEffort(effort)
 	}
@@ -131,6 +132,16 @@ func writeCompactRouteDecision(c *gin.Context, body []byte, decision router.Deci
 		compactDecision["thinking"] = gin.H{"type": string(thinking)}
 	}
 	c.JSON(http.StatusOK, compactDecision)
+}
+
+func compactModelName(ctx context.Context, aliases map[string]string, decision router.Decision) string {
+	if alias, ok := aliases[decision.Model]; ok {
+		return alias
+	}
+	if alias, ok := credentials.GatewayModelAlias(credentials.ExternalKeysFromContext(ctx), decision.Provider, decision.Model); ok {
+		return alias
+	}
+	return decision.Model
 }
 
 type RoutePreviewer interface {

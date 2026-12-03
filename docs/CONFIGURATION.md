@@ -576,7 +576,9 @@ without a deploy by setting its route-decision model map
 `router.model_router_installations.route_decision_model_aliases`): the map's
 keys become the compact model list and each pick is returned under its mapped
 name, so a gateway that names a model differently from the catalog gets its
-own name back. An identity entry keeps the catalog name; `{}` clears the map
+own name back. Without an entry, a pick served by the installation's BYOK
+gateway key is returned under that key's `model_aliases` name, so an
+installation whose gateway key already names its models needs no map. An identity entry keeps the catalog name; `{}` clears the map
 and restores the flag list. Keys must be in the deployed roster, and names
 must be non-empty, unique, comma-free, not a `weave-*` routing model, and not
 a spelling of a different catalog model (`gpt-5-6-sol` cannot name another model
