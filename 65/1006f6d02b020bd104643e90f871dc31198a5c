@@ -1,0 +1,95 @@
+internal/auth/service_test.go
+  s_47d66e5292cd17::t_40d8d4f3cfefff 51-54,131-132
+internal/auth/wif_verify_test.go
+  s_47d66e5292cd17::t_40d8d4f3cfefff 130
+scripts/serving_admission_check/main.go
+  s_47d66e5292cd17::t_a3f4bb548ef115 147,289-312
+  s_47d66e5292cd17::t_7a73de7e05e835 313-315
+internal/api/admin/keys_test.go
+  s_47d66e5292cd17::t_40d8d4f3cfefff 38-54,339,369-371,532,597,643,663
+internal/server/middleware/auth_test.go
+  s_47d66e5292cd17::t_40d8d4f3cfefff 39-40,75-76
+  s_47d66e5292cd17::t_26548f5ac3b1d5 77-78
+internal/auth/service.go
+  s_47d66e5292cd17::t_f6989b89fb5637 295-303,307,316,351-352,476
+  s_47d66e5292cd17::t_40d8d4f3cfefff 309
+internal/auth/external_api_key.go
+  s_47d66e5292cd17::t_f6989b89fb5637 396
+db/queries/model_router_external_api_keys.sql
+  s_47d66e5292cd17::t_f6989b89fb5637 99-101
+internal/dispatch/prelude_commit.go
+  s_47d66e5292cd17::t_401a8980518ab3 96-98
+internal/postgres/external_api_key_repo.go
+  s_47d66e5292cd17::t_40d8d4f3cfefff 125
+  s_47d66e5292cd17::t_f6989b89fb5637 15,112-113,115,117-124,126-130,132-135
+internal/dispatch/README.md
+  s_47d66e5292cd17::t_401a8980518ab3 91-94
+internal/server/middleware/apm_spans_internal_test.go
+  s_47d66e5292cd17::t_40d8d4f3cfefff 28-31
+internal/auth/api_key.go
+  s_47d66e5292cd17::t_f6989b89fb5637 73
+internal/sqlc/model_router_external_api_keys.sql.go
+  s_47d66e5292cd17::t_f6989b89fb5637 282-285,289-293
+  s_47d66e5292cd17::t_0206d9c40c17af 286-288
+scripts/rotate_key_race_check/main.go
+  s_47d66e5292cd17::t_40d8d4f3cfefff 184-187
+internal/proxy/early_stop_redo.go
+  s_47d66e5292cd17::t_8cda22a44e353b 77-78,98
+  s_47d66e5292cd17::t_26936d39e3c032 74-76,97,101
+internal/routingpolicy/global_automatic_exclusions.go
+  s_47d66e5292cd17::t_26936d39e3c032 5,32,37,42,46,53,56
+  s_47d66e5292cd17::t_8bbdee6b49d394 62
+internal/postgres/admission_pool_test.go
+  s_47d66e5292cd17::t_b2a4f172affa0b 122
+  s_47d66e5292cd17::t_240c5f2114ca51 8,74-75,77-78
+  s_47d66e5292cd17::t_a3f4bb548ef115 51-73,76,79-82
+  s_47d66e5292cd17::t_1d374cbba55378 1-7,9-50,83-121,123-127
+scripts/rotate_key_race_ext_check/main.go
+  s_47d66e5292cd17::t_40d8d4f3cfefff 273-276,448-451,522-524
+  s_47d66e5292cd17::t_e24b05f9acdb38 525
+internal/dispatch/early_stop_gate.go
+  s_47d66e5292cd17::t_8cda22a44e353b 72-81
+  s_47d66e5292cd17::t_26936d39e3c032 7,35-39,49-53,65-71,82-83,91,100,105-106,175,178,190-192,216-219,242-244,249,269-272
+  s_47d66e5292cd17::t_240c5f2114ca51 88
+internal/postgres/serving/admission.go
+  s_47d66e5292cd17::t_8cda22a44e353b 7,69-77,83-96,98-99,101-108,110,112-113,116,118-127,129,131,133-134,136-144,146-152,154,156,158,160,162-169,171-179,182-184,186-188,190-193,195-197,200
+  s_47d66e5292cd17::t_228033ba588d37 67-68,78-82,97,100,114,128,153,155,161,170,180-181,185,189,194,198-199
+docs/SERVING_CONTROL.md
+  s_47d66e5292cd17::t_401a8980518ab3 432-441,454-456,458-459,477,479
+scripts/upsert_external_key_race_check/main.go
+  s_47d66e5292cd17::t_40d8d4f3cfefff 91,93-95,154-155,190-191,193,222-224,233-234,236
+db/queries/serving_admission.sql
+  s_47d66e5292cd17::t_401a8980518ab3 62
+internal/sqlc/serving_admission.sql.go
+  s_47d66e5292cd17::t_b91974ce6f576e 50
+internal/postgres/key_replacement_test.go
+  s_47d66e5292cd17::t_ae719cd11d7934 1-67
+internal/auth/rotate_race_test.go
+  s_47d66e5292cd17::t_40d8d4f3cfefff 32-48,142-145,184-186
+  s_47d66e5292cd17::t_17e2479ebf7faf 187
+internal/postgres/repository.go
+  s_47d66e5292cd17::t_f6989b89fb5637 13,384-401
+  s_47d66e5292cd17::t_5b519dfd9bf319 402-403
+scripts/upsert_external_key_race_check/README.md
+  s_47d66e5292cd17::t_401a8980518ab3 4-6
+internal/dispatch/early_stop_gate_test.go
+  s_47d66e5292cd17::t_799eb01ec13859 130-168
+internal/routingpolicy/global_automatic_exclusions_test.go
+  s_47d66e5292cd17::t_3e42b7f26b78cd 6-9,16,72-108
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "651006f6d02b020bd104643e90f871dc31198a5c",
+  "prompts": {},
+  "sessions": {
+    "s_47d66e5292cd17": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6e8a484a-9283-4441-8c1b-ca151bccabac",
+        "model": "unknown"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

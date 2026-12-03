@@ -1,0 +1,21 @@
+install/install.sh
+  s_97814baf65ff66::t_2ee5d8f1e66356 2891-2894
+install/tests/beta_channel_test.sh
+  s_97814baf65ff66::t_3666e9f4e2d5fd 387-399
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6ba6f169aa41016f3ede65b076640f6fb373291b",
+  "prompts": {},
+  "sessions": {
+    "s_97814baf65ff66": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "492d8ade-f425-4b9c-9876-99e3bb63e9e1",
+        "model": "claude-haiku-5-5"
+      },
+      "human_author": "review <r@x>"
+    }
+  }
+}
