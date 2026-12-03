@@ -89,7 +89,7 @@ func (l *Lifecycle) SetFeedbackLinks(links *feedback.Links) {
 	l.feedbackLinks = links
 }
 
-func (l *Lifecycle) UserNotices(now func() time.Time) UserNoticeLedger {
+func (l *Lifecycle) NoticeLedger(now func() time.Time) UserNoticeLedger {
 	if l == nil {
 		return UserNoticeLedger{Now: now}
 	}

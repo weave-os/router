@@ -19,7 +19,7 @@ var reconnectNudgeUserNotices = map[string]conversation.UserNotice{
 }
 
 func userNoticeLedgerOf(s *Service) conversation.UserNoticeLedger {
-	return s.lifecycle.UserNotices(s.clock)
+	return s.lifecycle.NoticeLedger(s.clock)
 }
 
 func userNoticeAudience(ctx context.Context) conversation.UserNoticeAudience {
