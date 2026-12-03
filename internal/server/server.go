@@ -422,6 +422,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 		middleware.WithTimingEntry(),
 		middleware.WithTimeout(routeTimeout),
 		middleware.WithAuth(authSvc, byokRequiresOptIn, features.ServingAdmission),
+		middleware.WithInstallationRouteRateLimit(features.RouteRateLimiter),
 	}
 	previewMiddleware = append(previewMiddleware, servingAdmissionMiddleware...)
 	previewMiddleware = append(previewMiddleware, subscriberProductScopeMiddleware...)
