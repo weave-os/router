@@ -23,7 +23,8 @@ The single source of truth for per-model data: tier, per-provider upstream IDs a
 | `AgenticUse` (`AgenticUnknown`) | Stricter than tool use: `AgenticLow` models emit valid tool calls but can't sustain a harness loop (e.g. grepping for a skill instead of invoking it). Excluded alongside `ToolUseLowSet` so a cost demotion lands on a harness-capable model. |
 | `ImageInput` (`ImageInputUnknown`, image-capable) | `ImageInputUnsupported` on text-only models that 4xx on image parts. Unknown models default to image-capable so a passthrough or force-model target is never wrongly evicted. |
 | `CustomToolInput` (`CustomToolInputUnknown`) | `CustomToolInputUnsupported` when the model cannot fill a projected Responses custom tool's `{"input": string}` wrapper. |
-| `ThinkTagReasoning` | Streams inline `<think>…</think>` instead of `reasoning_content`; the Anthropic translator reroutes a leading block into thinking. |
+| `ThinkTagReasoning` | The Anthropic translator reroutes a leading inline `<think>…</think>` block into thinking. |
+| `NormalizeInlineThinking` | Dispatch moves a leading inline `<think>…</think>` block into `reasoning_content` before translating the Chat Completions response. |
 | `AdvisorRank` (no advisor) | Orders Claude models for Anthropic's advisor tool, which rejects an advisor ranked below the request model; mirrors Claude Code's model catalog. |
 | `RequiresSignedToolHistory` | Model 400s on function-call history lacking the `thoughtSignature` it issued. |
 | `ForceModelOnly` | Serves only when named; never a newer stand-in for an older sibling in `LatestInFamily`. |

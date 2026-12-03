@@ -11,6 +11,11 @@ import (
 )
 
 func (s *Service) PassthroughToProvider(ctx context.Context, body []byte, w http.ResponseWriter, r *http.Request) error {
+	if isModelDiscoveryRequest(r) {
+		if handled, err := writeProductModelDiscovery(ctx, s, w, r); handled {
+			return err
+		}
+	}
 	if isCountTokensRequest(r) {
 		return s.countTokens(ctx, body, w, r)
 	}

@@ -128,26 +128,6 @@ func (id ModelID) String() string {
 	return string(id)
 }
 
-type Model struct {
-	ID                        string
-	Source                    Source
-	Tier                      Tier
-	HMMTarget                 bool
-	CodexSubscription         bool
-	ContextWindow             int
-	MaxOutputTokens           int
-	ToolUseQuality            ToolUseQuality
-	AgenticUse                AgenticUse
-	ImageInput                ImageInput
-	CustomToolInput           CustomToolInput
-	ThinkTagReasoning         bool
-	AdvisorRank               int
-	RequiresSignedToolHistory bool
-	ForceModelOnly            bool
-	CodexSubscriptionFallback bool
-	Providers                 []ProviderBinding
-}
-
 var Models = append([]Model{
 	{ID: "claude-haiku-4-5", Source: SourceClosedSource, Tier: TierLow, AdvisorRank: 1, ContextWindow: 200_000, Providers: []ProviderBinding{
 		{Provider: providers.ProviderAnthropic, Price: Pricing{InputUSDPer1M: 1.00, OutputUSDPer1M: 5.00, CacheReadMultiplier: 0.10}},
@@ -468,7 +448,7 @@ var Models = append([]Model{
 			Price: Pricing{InputUSDPer1M: 0.220, OutputUSDPer1M: 0.660, CacheReadMultiplier: 0.007 / 0.220}},
 		{Provider: providers.ProviderOpenRouter, Price: Pricing{InputUSDPer1M: 0.100, OutputUSDPer1M: 0.500, CacheReadMultiplier: 0.10}},
 	}},
-	{ID: "inclusionai/ling-3.0-flash", Source: SourceOpenSource, Tier: TierLow, ContextWindow: 262_144, ImageInput: ImageInputUnsupported, Providers: []ProviderBinding{
+	{ID: "inclusionai/ling-3.0-flash", Source: SourceOpenSource, NormalizeInlineThinking: true, Tier: TierLow, ContextWindow: 262_144, ImageInput: ImageInputUnsupported, Providers: []ProviderBinding{
 		{Provider: providers.ProviderDeepInfra, UpstreamID: "inclusionAI/Ling-3.0-flash",
 			Price: Pricing{InputUSDPer1M: 0.060, OutputUSDPer1M: 0.180, CacheReadMultiplier: 0.20}},
 		{Provider: providers.ProviderOpenRouter, Price: Pricing{InputUSDPer1M: 0.060, OutputUSDPer1M: 0.180, CacheReadMultiplier: 0.10}},
