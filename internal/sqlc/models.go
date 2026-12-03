@@ -270,6 +270,13 @@ type RouterInstallationProfileAssignment struct {
 	UpdatedAt            pgtype.Timestamptz
 }
 
+type RouterInstallationRequestWindow struct {
+	InstallationID uuid.UUID
+	Surface        string
+	WindowStart    pgtype.Timestamptz
+	RequestCount   int64
+}
+
 type RouterInstallationRoutingAssignment struct {
 	InstallationID uuid.UUID
 	RouterUserID   uuid.UUID
@@ -540,6 +547,8 @@ type RouterModelRouterInstallation struct {
 	ServingReleaseHeadersEnabled           bool
 	// Catalog model id -> model name compact /v1/route returns; keys are the route-decision model list; NULL means the route_decision_models flag list with catalog ids
 	RouteDecisionModelAliases []byte
+	// POST /v1/route requests per minute across every router replica and serving channel; NULL means no in-router limit
+	RouteRequestsPerMinute *int32
 }
 
 type RouterModelRouterRequestTelemetry struct {

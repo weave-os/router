@@ -106,6 +106,7 @@ type Features struct {
 	FeedbackLinks            *feedback.Links
 	EscalationAdmin          admin.EscalationAdmin
 	UsageAnalytics           *analytics.UsageService
+	RouteRateLimiter         middleware.RouteRateLimiter
 }
 
 func registerAnalytics(engine *gin.Engine, authSvc *auth.Service, analyticsSvc *analytics.Service, features Features) {
@@ -240,8 +241,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 			internalGroup.DELETE("/test-plans/launches/:id", admin.InternalTestPlanRevokeHandler(features.TestPlans))
 		}
 		internalGroup.POST("/provider-keys/models", admin.InternalListUpstreamModelsHandler(authSvc, services.UpstreamModels))
-		internalGroup.POST("/session-issuers", admin.InternalRegisterSessionIssuerHandler(authSvc))
-		internalGroup.DELETE("/session-issuers/:installationID/:kid", admin.InternalRevokeSessionIssuerHandler(authSvc))
+		registerInternalInstallationAdmin(internalGroup, authSvc)
 		registerInternalSubscriptions(engine, internalGroup, authSvc, features, internalToken)
 
 		internalGroup.GET("/inference-policies", admin.InternalInferencePoliciesHandler(services.InferencePlans))
@@ -394,7 +394,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 		middleware.WithRouteErrorEnvelope(), middleware.WithTimeout(routeTimeout),
 		middleware.WithAuth(authSvc, byokRequiresOptIn, features.ServingAdmission),
 	}
-	routeMiddleware = append(routeMiddleware, servingAdmissionMiddleware...)
+	routeMiddleware = append(append(routeMiddleware, routeRateLimitMiddleware(features)...), servingAdmissionMiddleware...)
 	routeMiddleware = append(routeMiddleware, subscriberProductScopeMiddleware...)
 	if billingSvc != nil {
 		routeMiddleware = append(routeMiddleware,

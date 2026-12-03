@@ -1,0 +1,183 @@
+package ratelimit
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+)
+
+type memoryWindowStore struct {
+	mu      sync.Mutex
+	counts  map[WindowKey]map[time.Time]int64
+	failing bool
+	pruned  []time.Time
+}
+
+func newMemoryWindowStore() *memoryWindowStore {
+	return &memoryWindowStore{counts: make(map[WindowKey]map[time.Time]int64)}
+}
+
+func (s *memoryWindowStore) AddRequests(_ context.Context, key WindowKey, windowStart, previousWindowStart time.Time, count int64) (WindowTotals, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failing {
+		return WindowTotals{}, errors.New("store unavailable")
+	}
+	windows := s.counts[key]
+	if windows == nil {
+		windows = make(map[time.Time]int64)
+		s.counts[key] = windows
+	}
+	windows[windowStart] += count
+	return WindowTotals{Current: windows[windowStart], Previous: windows[previousWindowStart]}, nil
+}
+
+func (s *memoryWindowStore) DeleteWindowsBefore(_ context.Context, cutoff time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pruned = append(s.pruned, cutoff)
+	return nil
+}
+
+func (s *memoryWindowStore) total(key WindowKey, windowStart time.Time) int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.counts[key][windowStart]
+}
+
+type testClock struct{ at time.Time }
+
+func (c *testClock) now() time.Time { return c.at }
+
+var (
+	windowOrigin = time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	routeKey     = WindowKey{InstallationID: "11111111-1111-1111-1111-111111111111", Surface: SurfaceRoute}
+)
+
+func admitN(t *testing.T, limiter *SharedLimiter, key WindowKey, perMinute, n int) int {
+	t.Helper()
+	allowed := 0
+	for range n {
+		if limiter.Admit(key, perMinute).Allowed {
+			allowed++
+		}
+	}
+	return allowed
+}
+
+func TestSharedLimiterEnforcesOneLimitAcrossReplicas(t *testing.T) {
+	store := newMemoryWindowStore()
+	clock := &testClock{at: windowOrigin.Add(10 * time.Second)}
+	first := NewSharedLimiter(store, clock.now, nil)
+	second := NewSharedLimiter(store, clock.now, nil)
+
+	if got := admitN(t, first, routeKey, 10, 6); got != 6 {
+		t.Fatalf("first replica admitted %d, want 6", got)
+	}
+	if got := admitN(t, second, routeKey, 10, 1); got != 1 {
+		t.Fatalf("second replica admitted %d, want 1", got)
+	}
+	first.Sync(context.Background())
+	second.Sync(context.Background())
+
+	if got := admitN(t, second, routeKey, 10, 10); got != 3 {
+		t.Fatalf("second replica admitted %d after sync, want the 3 left in the shared limit", got)
+	}
+	decision := second.Admit(routeKey, 10)
+	if decision.Allowed || decision.RetryAfter < time.Second {
+		t.Fatalf("decision = %+v, want a rejection with a Retry-After of at least 1s", decision)
+	}
+	second.Sync(context.Background())
+	if got := store.total(routeKey, windowOrigin); got != 10 {
+		t.Fatalf("shared count = %d, want 10 admitted requests", got)
+	}
+}
+
+func TestSharedLimiterSlidesPreviousWindow(t *testing.T) {
+	store := newMemoryWindowStore()
+	clock := &testClock{at: windowOrigin.Add(30 * time.Second)}
+	limiter := NewSharedLimiter(store, clock.now, nil)
+	if got := admitN(t, limiter, routeKey, 10, 10); got != 10 {
+		t.Fatalf("admitted %d, want 10", got)
+	}
+	limiter.Sync(context.Background())
+
+	clock.at = windowOrigin.Add(Window + 30*time.Second)
+	if got := admitN(t, limiter, routeKey, 10, 10); got != 5 {
+		t.Fatalf("admitted %d halfway through the next window, want 5 (half the previous window still counts)", got)
+	}
+
+	clock.at = windowOrigin.Add(3 * Window)
+	if got := admitN(t, limiter, routeKey, 10, 10); got != 10 {
+		t.Fatalf("admitted %d after the old windows expired, want 10", got)
+	}
+}
+
+func TestSharedLimiterKeepsCountsWhenSyncFails(t *testing.T) {
+	store := newMemoryWindowStore()
+	store.failing = true
+	clock := &testClock{at: windowOrigin.Add(5 * time.Second)}
+	var syncErrors int
+	limiter := NewSharedLimiter(store, clock.now, func(error) { syncErrors++ })
+
+	if got := admitN(t, limiter, routeKey, 10, 3); got != 3 {
+		t.Fatalf("admitted %d, want 3", got)
+	}
+	limiter.Sync(context.Background())
+	if syncErrors != 1 {
+		t.Fatalf("sync errors = %d, want 1 per sync", syncErrors)
+	}
+	if got := admitN(t, limiter, routeKey, 10, 10); got != 7 {
+		t.Fatalf("admitted %d while the store is down, want the local limit of 7 left", got)
+	}
+
+	store.failing = false
+	limiter.Sync(context.Background())
+	if got := store.total(routeKey, windowOrigin); got != 10 {
+		t.Fatalf("shared count = %d after recovery, want all 10 admitted requests flushed", got)
+	}
+}
+
+func TestSharedLimiterKeysAreIndependent(t *testing.T) {
+	clock := &testClock{at: windowOrigin}
+	limiter := NewSharedLimiter(newMemoryWindowStore(), clock.now, nil)
+	other := WindowKey{InstallationID: "22222222-2222-2222-2222-222222222222", Surface: SurfaceRoute}
+	admitN(t, limiter, routeKey, 2, 2)
+	if !limiter.Admit(other, 2).Allowed {
+		t.Fatal("another installation was limited by the first installation's requests")
+	}
+}
+
+func TestSharedLimiterEvictsIdleKeysAndPrunesWindows(t *testing.T) {
+	store := newMemoryWindowStore()
+	clock := &testClock{at: windowOrigin}
+	limiter := NewSharedLimiter(store, clock.now, nil)
+	admitN(t, limiter, routeKey, 10, 1)
+	limiter.Sync(context.Background())
+
+	clock.at = windowOrigin.Add(5 * Window)
+	limiter.Sync(context.Background())
+	if len(limiter.keys) != 0 {
+		t.Fatalf("tracked keys = %d, want idle key evicted", len(limiter.keys))
+	}
+	if len(store.pruned) != 2 || !store.pruned[1].Equal(windowOrigin.Add(2*Window)) {
+		t.Fatalf("pruned cutoffs = %v, want one prune per minute keeping 3 windows", store.pruned)
+	}
+}
+
+func TestSharedLimiterRunStopsWithContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		NewSharedLimiter(newMemoryWindowStore(), nil, nil).Run(ctx, time.Millisecond)
+		close(done)
+	}()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("Run did not stop after its context was cancelled")
+	}
+}

@@ -82,6 +82,7 @@ func toAuthInstallation(row sqlc.RouterModelRouterInstallation) *auth.Installati
 		PreferredModels:                  preferred,
 		FastModeModels:                   fastModeModels,
 		RouteDecisionModelAliases:        routeDecisionModelAliases(row.RouteDecisionModelAliases),
+		RouteRequestsPerMinute:           routeRequestsPerMinute(row.RouteRequestsPerMinute),
 		RoutingQualityWeight:             row.RoutingQualityWeight,
 		UsageBypassEnabled:               row.UsageBypassEnabled,
 		UsageBypassThreshold:             row.UsageBypassThreshold,

@@ -27,6 +27,10 @@ type routeDecisionAliasesRepo struct {
 	written bool
 }
 
+func (r *routeDecisionAliasesRepo) UpdateRouteRequestsPerMinute(context.Context, string, *int) error {
+	return nil
+}
+
 func (r *routeDecisionAliasesRepo) UpdateRouteDecisionModelAliases(_ context.Context, externalID, _ string, aliases map[string]string) error {
 	r.stored = aliases
 	r.written = true
