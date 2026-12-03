@@ -69,6 +69,36 @@ func TestServingAdmissionRetriesAfterAnotherRequestBinds(t *testing.T) {
 	require.True(t, winner.CreatedAt.Equal(admitted.CreatedAt))
 }
 
+func TestRetainedServingAdmissionDoesNotRereadAfterTimestampRefresh(t *testing.T) {
+	fixture := newAdmissionPoolFixture(t)
+	admit := func(choose policyregistry.AdmissionDecision) (policyregistry.SessionReleaseBinding, error) {
+		_, binding, err := fixture.admissions.Admit(t.Context(), fixture.installationID, fixture.key.ID, "conversation", choose)
+		return binding, err
+	}
+	_, err := admit(syntheticFirstBinding)
+	require.NoError(t, err)
+	var reads int
+	var refreshed time.Time
+	result, err := admit(func(ctx context.Context, input policyregistry.SerializedAdmission) (policyregistry.SessionReleaseBinding, error) {
+		reads++
+		binding := *input.Previous
+		binding.LastAdmittedAt, err = input.Clock(ctx)
+		if err != nil || reads != 1 {
+			return binding, err
+		}
+		peer, peerErr := admit(func(ctx context.Context, input policyregistry.SerializedAdmission) (policyregistry.SessionReleaseBinding, error) {
+			peer := *input.Previous
+			peer.LastAdmittedAt, err = input.Clock(ctx)
+			return peer, err
+		})
+		refreshed = peer.LastAdmittedAt
+		return binding, peerErr
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, reads)
+	require.True(t, result.LastAdmittedAt.Equal(refreshed))
+}
+
 func syntheticFirstBinding(ctx context.Context, input policyregistry.SerializedAdmission) (policyregistry.SessionReleaseBinding, error) {
 	now, err := input.Clock(ctx)
 	digest := strings.Repeat("a", 64)

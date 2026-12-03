@@ -88,10 +88,19 @@ type admissionInput struct {
 	inherited    bool
 }
 
-func (a admissionInput) matches(current admissionInput) bool {
-	return a.scope == current.scope && a.projection == current.projection &&
-		a.routingModel == current.routingModel && a.inherited == current.inherited &&
-		reflect.DeepEqual(a.previous, current.previous)
+func (a admissionInput) canCommit(current admissionInput, admitted policyregistry.SessionReleaseBinding) bool {
+	if a.scope != current.scope || a.projection != current.projection || a.routingModel != current.routingModel || a.inherited != current.inherited {
+		return false
+	}
+	if reflect.DeepEqual(a.previous, current.previous) {
+		return true
+	}
+	if a.previous == nil || current.previous == nil || admitted.BindingGeneration != a.previous.BindingGeneration || current.previous.LastAdmittedAt.Before(a.previous.LastAdmittedAt) {
+		return false
+	}
+	refreshed := *current.previous
+	refreshed.LastAdmittedAt = a.previous.LastAdmittedAt
+	return reflect.DeepEqual(*a.previous, refreshed)
 }
 
 func (r *ServingAdmissionRepo) admitWithProjection(ctx context.Context, request admissionRequest, decide policyregistry.AdmissionDecision, timing *admissionTiming) (policyregistry.AdmissionScope, policyregistry.SessionReleaseBinding, error) {
@@ -102,9 +111,13 @@ func (r *ServingAdmissionRepo) admitWithProjection(ctx context.Context, request 
 	}); err != nil {
 		return policyregistry.AdmissionScope{}, policyregistry.SessionReleaseBinding{}, err
 	}
+	clock := func(ctx context.Context) (time.Time, error) {
+		stamp, err := dbbudget.Queries(r.pool).GetServingAdmissionClock(ctx)
+		return stamp.Time, err
+	}
 	for ctx.Err() == nil {
 		started := time.Now()
-		admitted, err := decide(ctx, policyregistry.SerializedAdmission{Projection: input.projection, Previous: input.previous, Clock: r.admissionClock, Timings: &timing.registry})
+		admitted, err := decide(ctx, policyregistry.SerializedAdmission{Projection: input.projection, Previous: input.previous, Clock: clock, Timings: &timing.registry})
 		timing.decide += time.Since(started)
 		if err != nil {
 			return policyregistry.AdmissionScope{}, policyregistry.SessionReleaseBinding{}, err
@@ -115,12 +128,15 @@ func (r *ServingAdmissionRepo) admitWithProjection(ctx context.Context, request 
 			if err != nil {
 				return err
 			}
-			if changed = !input.matches(current); changed {
+			if changed = !input.canCommit(current, admitted); changed {
 				input = current
 				return nil
 			}
 			if !current.scope.Persistent {
 				return nil
+			}
+			if current.previous != nil && current.previous.LastAdmittedAt.After(admitted.LastAdmittedAt) {
+				admitted.LastAdmittedAt = current.previous.LastAdmittedAt
 			}
 			if current.inherited && current.previous.Target == admitted.Target {
 				admitted.RoutingModel = current.routingModel
@@ -145,14 +161,9 @@ func (r *ServingAdmissionRepo) admissionTransaction(ctx context.Context, timing 
 	})
 }
 
-func (r *ServingAdmissionRepo) admissionClock(ctx context.Context) (time.Time, error) {
-	stamp, err := dbbudget.Queries(r.pool).GetServingAdmissionClock(ctx)
-	return stamp.Time, err
-}
-
 func (r *ServingAdmissionRepo) loadAdmissionInput(ctx context.Context, queries *sqlc.Queries, request admissionRequest, timing *admissionTiming) (admissionInput, error) {
 	projectionStart := time.Now()
-	input, err := r.loadAdmissionScope(ctx, queries, request)
+	input, subject, err := r.loadAdmissionScope(ctx, queries, request)
 	timing.projection += time.Since(projectionStart)
 	if err != nil {
 		return admissionInput{}, err
@@ -167,28 +178,23 @@ func (r *ServingAdmissionRepo) loadAdmissionInput(ctx context.Context, queries *
 	}
 	profileStart := time.Now()
 	input.routingModel, input.inherited = policyregistry.AdmissionRoutingModel(ctx, input.previous)
-	err = projectServingProfile(ctx, queries, request.installationUUID, input.subject, input.routingModel, &input.projection)
+	err = projectServingProfile(ctx, queries, request.installationUUID, subject, input.routingModel, &input.projection)
 	timing.projection += time.Since(profileStart)
-	return input.admissionInput, err
+	return input, err
 }
 
-type admissionScopeProjection struct {
-	admissionInput
-	subject *auth.CredentialSubject
-}
-
-func (r *ServingAdmissionRepo) loadAdmissionScope(ctx context.Context, queries *sqlc.Queries, request admissionRequest) (admissionScopeProjection, error) {
+func (r *ServingAdmissionRepo) loadAdmissionScope(ctx context.Context, queries *sqlc.Queries, request admissionRequest) (admissionInput, *auth.CredentialSubject, error) {
 	installation, err := queries.GetServingInstallationForAdmission(ctx, request.installationUUID)
 	if err != nil {
-		return admissionScopeProjection{}, err
+		return admissionInput{}, nil, err
 	}
 	subject, err := admitServingCredential(ctx, queries, request.installationUUID, request.keyUUID, request.keyID, request.installationID)
 	if err != nil {
-		return admissionScopeProjection{}, err
+		return admissionInput{}, nil, err
 	}
 	projection, err := r.projectServingTarget(ctx, queries, request.installationUUID, subject)
 	if err != nil {
-		return admissionScopeProjection{}, err
+		return admissionInput{}, nil, err
 	}
 	projection.RoutingControlsDigest = policyregistry.RoutingControlsDigest(installation.AllowedModels, installation.ExcludedModels, installation.ExcludedProviders, installation.RoutingStrategy)
 	identity := request.keyID
@@ -197,7 +203,7 @@ func (r *ServingAdmissionRepo) loadAdmissionScope(ctx context.Context, queries *
 	}
 	digest, persistent := policyregistry.ServingConversationDigest(identity, request.sessionID)
 	scope := policyregistry.AdmissionScope{InstallationID: request.installationID, CredentialIdentity: identity, ConversationDigest: digest, Persistent: persistent}
-	return admissionScopeProjection{admissionInput: admissionInput{scope: scope, projection: projection}, subject: subject}, nil
+	return admissionInput{scope: scope, projection: projection}, subject, nil
 }
 
 var _ policyregistry.ServingAdmissionStore = (*ServingAdmissionRepo)(nil)

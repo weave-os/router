@@ -22,7 +22,7 @@ const earlyStopStoppedStream = "event: message_start\ndata: {\"type\":\"message_
 
 func TestEarlyStopGate_WithholdsAStopSplitAcrossWrites(t *testing.T) {
 	rec := httptest.NewRecorder()
-	g := dispatch.NewEarlyStopGate(rec, slog.Default())
+	g := dispatch.NewEarlyStopGate(rec, nil, slog.Default())
 	g.Observe(true)
 	for i := 0; i < len(earlyStopStoppedStream); i += 7 {
 		end := min(i+7, len(earlyStopStoppedStream))
@@ -38,7 +38,7 @@ func TestEarlyStopGate_WithholdsAStopSplitAcrossWrites(t *testing.T) {
 
 func TestEarlyStopGate_ReleasesAtFirstToolUse(t *testing.T) {
 	rec := httptest.NewRecorder()
-	g := dispatch.NewEarlyStopGate(rec, slog.Default())
+	g := dispatch.NewEarlyStopGate(rec, nil, slog.Default())
 	g.Observe(true)
 	_, _ = g.Write([]byte("event: message_start\ndata: {\"type\":\"message_start\"}\n\n"))
 	assert.Empty(t, rec.Body.String())
@@ -51,7 +51,7 @@ func TestEarlyStopGate_ReleasesAtFirstToolUse(t *testing.T) {
 
 func TestEarlyStopGate_ReleasesAfterHoldMaxWithoutAnotherWrite(t *testing.T) {
 	rec := newSyncRecorder()
-	g := dispatch.NewEarlyStopGate(rec, slog.Default())
+	g := dispatch.NewEarlyStopGate(rec, nil, slog.Default())
 	g.SetHoldMax(10 * time.Millisecond)
 	g.Observe(true)
 	_, _ = g.Write([]byte("event: message_start\ndata: {\"type\":\"message_start\"}\n\n"))
@@ -63,7 +63,7 @@ func TestEarlyStopGate_ReleasesAfterHoldMaxWithoutAnotherWrite(t *testing.T) {
 
 func TestEarlyStopGate_ReleasesAtHoldCap(t *testing.T) {
 	rec := httptest.NewRecorder()
-	g := dispatch.NewEarlyStopGate(rec, slog.Default())
+	g := dispatch.NewEarlyStopGate(rec, nil, slog.Default())
 	g.Observe(true)
 	_, err := g.Write([]byte(strings.Repeat("x", dispatch.EarlyStopHoldCap)))
 	require.NoError(t, err)
@@ -80,7 +80,7 @@ func TestEarlyStopGate_HoldMaxLeavesARedoInsideClaudeCodeIdleWindow(t *testing.T
 
 func TestEarlyStopGate_ShadowPassesThrough(t *testing.T) {
 	rec := httptest.NewRecorder()
-	g := dispatch.NewEarlyStopGate(rec, slog.Default())
+	g := dispatch.NewEarlyStopGate(rec, nil, slog.Default())
 	g.Observe(false)
 	_, _ = g.Write([]byte(earlyStopStoppedStream))
 	assert.Equal(t, earlyStopStoppedStream, rec.Body.String())
@@ -90,7 +90,7 @@ func TestEarlyStopGate_ShadowPassesThrough(t *testing.T) {
 
 func TestEarlyStopGate_DiscardStartsTheNextAttemptClean(t *testing.T) {
 	rec := httptest.NewRecorder()
-	g := dispatch.NewEarlyStopGate(rec, slog.Default())
+	g := dispatch.NewEarlyStopGate(rec, nil, slog.Default())
 	g.Observe(true)
 	_, _ = g.Write([]byte(earlyStopStoppedStream))
 	g.ResetAttempt()
@@ -130,7 +130,7 @@ func (r *syncRecorder) body() string {
 
 func TestEarlyStopGate_TimeoutUsesFrozenCommitHeaders(t *testing.T) {
 	writer := &gatedHeaderRecorder{ResponseRecorder: httptest.NewRecorder(), entered: make(chan struct{}), proceed: make(chan struct{})}
-	g := dispatch.NewEarlyStopGate(writer, slog.Default())
+	g := dispatch.NewEarlyStopGate(writer, nil, slog.Default())
 	g.SetHoldMax(time.Millisecond)
 	g.Observe(true)
 	headers := g.Header()
@@ -154,6 +154,22 @@ func TestEarlyStopGate_TimeoutUsesFrozenCommitHeaders(t *testing.T) {
 	require.Equal(t, "text/event-stream", committed.Get("Content-Type"))
 	require.Equal(t, "original", committed.Get("X-Synthetic"))
 	require.Empty(t, committed.Get("X-Late"))
+}
+
+func TestEarlyStopGate_ForwardsHeadersAddedAfterBufferedPrelude(t *testing.T) {
+	writer := httptest.NewRecorder()
+	prelude := dispatch.NewPreludeBuffer(writer)
+	g := dispatch.NewEarlyStopGate(prelude, prelude, slog.Default())
+	g.Header().Set("Content-Type", "text/event-stream")
+	g.WriteHeader(http.StatusOK)
+	_, err := g.Write([]byte(earlyStopStoppedStream))
+	require.NoError(t, err)
+	require.False(t, prelude.Committed())
+	g.Header().Set("X-Upstream-Request-Id", "synthetic-request")
+	prelude.Seal()
+	_, err = g.Write([]byte(earlyStopStoppedStream))
+	require.NoError(t, err)
+	require.Equal(t, "synthetic-request", writer.Result().Header.Get("X-Upstream-Request-Id"))
 }
 
 type gatedHeaderRecorder struct {

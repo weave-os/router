@@ -32,10 +32,12 @@ type EarlyStopGate struct {
 	held    bytes.Buffer
 	status  int
 
-	initialHeaders http.Header
-	header         http.Header
-	headersReady   bool
-	attempt        uint64
+	initialHeaders   http.Header
+	publishedHeaders http.Header
+	header           http.Header
+	prelude          *PreludeBuffer
+	headersCommitted bool
+	attempt          uint64
 
 	scan    []byte
 	framing sse.Scanner
@@ -45,12 +47,13 @@ type EarlyStopGate struct {
 	releaseCause string
 }
 
-func NewEarlyStopGate(inner http.ResponseWriter, log *slog.Logger) *EarlyStopGate {
+func NewEarlyStopGate(inner http.ResponseWriter, prelude *PreludeBuffer, log *slog.Logger) *EarlyStopGate {
 	header := inner.Header().Clone()
 	if header == nil {
 		header = make(http.Header)
 	}
-	return &EarlyStopGate{inner: inner, body: inner, holdMax: earlyStopHoldMax, log: log, initialHeaders: header.Clone(), header: header}
+	initial := header.Clone()
+	return &EarlyStopGate{inner: inner, body: inner, holdMax: earlyStopHoldMax, log: log, initialHeaders: initial, publishedHeaders: initial, header: header, prelude: prelude}
 }
 
 func (g *EarlyStopGate) Observe(withhold bool) {
@@ -65,21 +68,21 @@ func (g *EarlyStopGate) Observe(withhold bool) {
 func (g *EarlyStopGate) Header() http.Header { return g.header }
 
 func (g *EarlyStopGate) prepareHeadersLocked() {
-	if g.headersReady {
+	if g.headersCommitted || (g.prelude != nil && (g.prelude.Committed() || g.prelude.PreludeSent())) {
 		return
 	}
 	headers := g.inner.Header()
-	for key := range g.initialHeaders {
+	for key := range g.publishedHeaders {
 		if _, present := g.header[key]; !present {
 			delete(headers, key)
 		}
 	}
 	for key, values := range g.header {
-		if !slices.Equal(g.initialHeaders[key], values) {
+		if before, found := g.publishedHeaders[key]; !found || !slices.Equal(before, values) {
 			headers[key] = slices.Clone(values)
 		}
 	}
-	g.headersReady = true
+	g.publishedHeaders = g.header.Clone()
 }
 
 func (g *EarlyStopGate) WriteHeader(status int) {
@@ -90,6 +93,7 @@ func (g *EarlyStopGate) WriteHeader(status int) {
 		g.status = status
 		return
 	}
+	g.headersCommitted = g.prelude == nil
 	g.inner.WriteHeader(status)
 }
 
@@ -99,6 +103,7 @@ func (g *EarlyStopGate) Write(p []byte) (int, error) {
 	g.classify(p)
 	g.prepareHeadersLocked()
 	if !g.holding {
+		g.headersCommitted = g.prelude == nil
 		return g.body.Write(p)
 	}
 	if g.held.Len() == 0 && g.timer == nil {
@@ -198,6 +203,7 @@ func (g *EarlyStopGate) flushLocked() {
 		return
 	}
 	if f, ok := g.inner.(http.Flusher); ok {
+		g.headersCommitted = g.prelude == nil
 		f.Flush()
 	}
 }
@@ -213,6 +219,9 @@ func (g *EarlyStopGate) ArmOutputProgress(mark func()) (armed bool) {
 func (g *EarlyStopGate) release() error {
 	g.stopTimer()
 	g.holding = false
+	if g.prelude == nil && (g.status != 0 || g.held.Len() > 0) {
+		g.headersCommitted = true
+	}
 	if g.status != 0 {
 		g.inner.WriteHeader(g.status)
 		g.status = 0
@@ -254,6 +263,9 @@ func (g *EarlyStopGate) Disarm() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.armed = false
+	if g.holding {
+		g.prepareHeadersLocked()
+	}
 	return g.release()
 }
 
@@ -269,7 +281,7 @@ func (g *EarlyStopGate) resetAttemptLocked() {
 	g.attempt++
 	clear(g.header)
 	maps.Copy(g.header, g.initialHeaders.Clone())
-	g.headersReady = false
+	g.publishedHeaders = g.initialHeaders
 	g.held.Reset()
 	g.status = 0
 	g.scan = g.scan[:0]
