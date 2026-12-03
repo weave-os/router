@@ -2,6 +2,7 @@ package proxy_test
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -38,34 +39,44 @@ type workMetadataTurn struct {
 	responseRecorder *httptest.ResponseRecorder
 }
 
-func serveWorkMetadataTurn(t *testing.T, ctx context.Context, inbound map[string]string) workMetadataTurn {
+type callLogCollector struct {
+	mu      sync.Mutex
+	attrs   map[string]string
+	records int
+}
+
+func startCallLogCollector(t *testing.T) (*callLogCollector, *otel.Emitter) {
 	t.Helper()
-	var mu sync.Mutex
-	callLogAttrs := map[string]string{}
-	callLogs := 0
-	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	collected := &callLogCollector{attrs: map[string]string{}}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		if strings.HasSuffix(r.URL.Path, "/v1/logs") {
 			var exported collogspb.ExportLogsServiceRequest
 			assert.NoError(t, proto.Unmarshal(body, &exported))
-			mu.Lock()
+			collected.mu.Lock()
 			for _, resource := range exported.ResourceLogs {
 				for _, scope := range resource.ScopeLogs {
 					for _, record := range scope.LogRecords {
-						callLogs++
+						collected.records++
 						for _, attribute := range record.Attributes {
-							callLogAttrs[attribute.Key] = attribute.Value.GetStringValue()
+							collected.attrs[attribute.Key] = attribute.Value.GetStringValue()
 						}
 					}
 				}
 			}
-			mu.Unlock()
+			collected.mu.Unlock()
 		}
 		w.WriteHeader(http.StatusOK)
 	}))
-	defer collector.Close()
-	emitter, err := otel.NewEmitter(otel.EmitterConfig{Endpoint: collector.URL, ServiceName: "test", Workers: 1, QueueSize: 100, BatchSize: 1, FlushInterval: time.Millisecond})
+	t.Cleanup(server.Close)
+	emitter, err := otel.NewEmitter(otel.EmitterConfig{Endpoint: server.URL, ServiceName: "test", Workers: 1, QueueSize: 100, BatchSize: 1, FlushInterval: time.Millisecond})
 	require.NoError(t, err)
+	return collected, emitter
+}
+
+func serveWorkMetadataTurn(t *testing.T, ctx context.Context, inbound map[string]string) workMetadataTurn {
+	t.Helper()
+	collected, emitter := startCallLogCollector(t)
 
 	var upstreamHeaders http.Header
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -94,10 +105,67 @@ func serveWorkMetadataTurn(t *testing.T, ctx context.Context, inbound map[string
 	proxyErr := svc.ProxyMessages(ctx, []byte(body), recorder, request)
 
 	require.NoError(t, emitter.Shutdown(ctx))
-	mu.Lock()
-	defer mu.Unlock()
-	require.Equal(t, 1, callLogs, "one router.call log per upstream call")
-	return workMetadataTurn{callLogAttrs: callLogAttrs, upstreamHeaders: upstreamHeaders, proxyErr: proxyErr, responseRecorder: recorder}
+	collected.mu.Lock()
+	defer collected.mu.Unlock()
+	require.Equal(t, 1, collected.records, "one router.call log per upstream call")
+	return workMetadataTurn{callLogAttrs: collected.attrs, upstreamHeaders: upstreamHeaders, proxyErr: proxyErr, responseRecorder: recorder}
+}
+
+func TestRouterCallCarriesCallerWorkMetadataOnEverySurface(t *testing.T) {
+	for _, surface := range []struct {
+		ingress  string
+		wire     string
+		provider string
+		model    string
+	}{
+		{"chat", "chat", providers.ProviderOpenRouter, capChatModel},
+		{"responses", "responses", providers.ProviderOpenAI, capResponsesModel},
+		{"gemini", "gemini", providers.ProviderGoogle, capGeminiModel},
+	} {
+		t.Run(surface.ingress, func(t *testing.T) {
+			collected, emitter := startCallLogCollector(t)
+			provider := &fakeProvider{proxyResponse: func(w http.ResponseWriter) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(capWireResponse(surface.wire, false, false)))
+			}}
+			svc := proxy.WithDeps(proxy.WithStrategyPorts(proxy.NewService(
+				&fakeRouter{decision: router.Decision{Provider: surface.provider, Model: surface.model, Reason: "fresh"}},
+				dispatch.NewClients(map[string]providers.Client{surface.provider: provider}),
+				emitter, nil, false, surface.provider, surface.model, nil), hmm.ServingPorts()),
+				proxy.Deps{Telemetry: proxy.TelemetryDeps{Clock: time.Now, ContentCapture: capture.Hashed}}).
+				WithIngress(responsesBroadFormats(surface.wire == "responses"))
+			ctx := authedCtx("11111111-1111-1111-1111-111111111111")
+			newRequest := func(path string) *http.Request {
+				request := httptest.NewRequestWithContext(ctx, http.MethodPost, path, nil)
+				for index, name := range workMetadataHeaders {
+					request.Header.Set(name, "value-"+workMetadataAttributes[index])
+				}
+				return request
+			}
+
+			var proxyErr error
+			switch surface.ingress {
+			case "chat":
+				body := []byte(fmt.Sprintf(`{"model":%q,"max_tokens":64,"messages":[{"role":"user","content":"hello"}]}`, surface.model))
+				proxyErr = svc.ProxyOpenAIChatCompletion(ctx, body, httptest.NewRecorder(), newRequest("/v1/chat/completions"))
+			case "responses":
+				proxyErr = svc.ProxyOpenAIResponses(ctx, []byte(`{"model":"auto","input":"hello"}`), httptest.NewRecorder(), newRequest("/v1/responses"))
+			case "gemini":
+				body := []byte(`{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`)
+				proxyErr = svc.ProxyGeminiGenerateContent(ctx, body, httptest.NewRecorder(), newRequest("/v1beta/models/"+surface.model+":generateContent"))
+			}
+
+			require.NoError(t, proxyErr)
+			require.NoError(t, emitter.Shutdown(ctx))
+			collected.mu.Lock()
+			defer collected.mu.Unlock()
+			require.Equal(t, 1, collected.records, "one router.call log per upstream call")
+			for _, attribute := range workMetadataAttributes {
+				assert.Equal(t, "value-"+attribute, collected.attrs[attribute])
+			}
+		})
+	}
 }
 
 func TestRouterCallCarriesCallerWorkMetadata(t *testing.T) {
