@@ -23,7 +23,9 @@ type fakeCoverage struct {
 	stateModels    bool
 	covered        bool
 	paidForbidden  bool
+	keyHeld        bool
 	keyFunds       bool
+	keyFundsAfter  int
 	attempts       int
 	apiOnlyEntered bool
 	intendedModel  string
@@ -45,9 +47,12 @@ func (c *fakeCoverage) WithAPIOnly(ctx context.Context) context.Context {
 	c.apiOnlyEntered = true
 	return ctx
 }
-func (c *fakeCoverage) PaidFallbackForbidden(context.Context) bool    { return c.paidForbidden }
-func (c *fakeCoverage) CustomerKeyFunds(context.Context, string) bool { return c.keyFunds }
-func (c *fakeCoverage) RotationBudgetSpent(context.Context) bool      { return false }
+func (c *fakeCoverage) PaidFallbackForbidden(context.Context) bool   { return c.paidForbidden }
+func (c *fakeCoverage) CustomerKeyHeld(context.Context, string) bool { return c.keyHeld }
+func (c *fakeCoverage) CustomerKeyFunds(context.Context, string) bool {
+	return c.keyFunds || c.keyFundsAfter > 0 && c.attempts >= c.keyFundsAfter
+}
+func (c *fakeCoverage) RotationBudgetSpent(context.Context) bool { return false }
 func (c *fakeCoverage) NoteIntendedModel(_ context.Context, model string) {
 	c.intendedModel = model
 }
@@ -156,7 +161,7 @@ func TestFallbackAlternativesFallBackToAPIOnlyWhenPaidFallbackAllowed(t *testing
 }
 
 func TestFallbackAlternativesTrySameProviderSeatsThenCustomerKeyBeforeOtherProviders(t *testing.T) {
-	coverage := &fakeCoverage{keyFunds: true, paidForbidden: true}
+	coverage := &fakeCoverage{keyHeld: true, keyFunds: true, paidForbidden: true}
 	creds := &fakeFallbackCredentials{}
 	in := dispatch.FailoverInputs{
 		InitialDecision: router.Decision{Model: "model-a", Provider: "provider-a"},
@@ -172,4 +177,19 @@ func TestFallbackAlternativesTrySameProviderSeatsThenCustomerKeyBeforeOtherProvi
 	assert.True(t, coverage.apiOnlyEntered)
 	assert.Equal(t, 3, coverage.attempts)
 	assert.Equal(t, []string{"provider-a", "provider-a", "provider-a", "provider-b"}, creds.resolved)
+}
+
+func TestFallbackAlternativesTryCustomerKeyUnlockedByASubscriptionRefusal(t *testing.T) {
+	coverage := &fakeCoverage{keyHeld: true, keyFundsAfter: 1, paidForbidden: true}
+	creds := &fakeFallbackCredentials{}
+	in := dispatch.FailoverInputs{
+		InitialDecision:  router.Decision{Model: "model-a", Provider: "provider-a"},
+		Alternatives:     []router.Decision{{Model: "model-c", Provider: "provider-b"}},
+		BuildAlternative: func(router.Decision) (dispatch.UpstreamAttempt, error) { return nil, nil },
+	}
+	_, err := fallbackWith(coverage, creds).Dispatch(context.Background(), in)
+
+	require.ErrorIs(t, err, dispatch.ErrDispatchWithoutPurpose)
+	assert.True(t, coverage.apiOnlyEntered)
+	assert.Equal(t, []string{"provider-a", "provider-a", "provider-b"}, creds.resolved)
 }

@@ -66,6 +66,10 @@ func (subscriptionCoverage) PaidFallbackForbidden(ctx context.Context) bool {
 	return paidFallbackForbidden(ctx)
 }
 
+func (subscriptionCoverage) CustomerKeyHeld(ctx context.Context, provider string) bool {
+	return credentials.UsableBYOK(ctx, provider) != nil
+}
+
 func (subscriptionCoverage) CustomerKeyFunds(ctx context.Context, provider string) bool {
 	return credentials.UsableBYOK(ctx, provider) != nil && !paidFallbackForbiddenFor(ctx, provider)
 }
