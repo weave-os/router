@@ -13,7 +13,7 @@ routes through the Weave Router.
 Run exactly:
 
 ```bash
-(cd "$HOME" && WEAVE_SESSION_DIR="$OLDPWD" npx --prefix "$HOME" --ignore-scripts --package @weave-os/router@latest -y -- /bin/sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router status --codex{{SCOPE}})
+(cd "$HOME" && WEAVE_SESSION_DIR="$OLDPWD" npx --prefix "$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router status --codex{{SCOPE}})
 ```
 
 Then summarize the result in one line. Do not change any configuration.

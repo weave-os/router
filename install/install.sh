@@ -7202,7 +7202,7 @@ trap "rm -f '$out_file'" EXIT
 run_bounded "$WEAVE_TOGGLE_TIMEOUT" "$out_file" \
   env NPM_CONFIG_UPDATE_NOTIFIER=false WEAVE_SESSION_DIR="$session_dir" \
   npx --prefix "$HOME" --ignore-scripts --package @weave-os/router@latest -y -- \
-  /bin/sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router "$toggle" --codex{{SCOPE}}
+  sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router "$toggle" --codex{{SCOPE}}
 status=$?
 
 output="$(cat "$out_file" 2>/dev/null || true)"
