@@ -32,7 +32,6 @@ type SubscriptionCoverage interface {
 	WithAttempt(ctx context.Context) context.Context
 	WithAPIOnly(ctx context.Context) context.Context
 	PaidFallbackForbidden(ctx context.Context) bool
-	CustomerKeyHeld(ctx context.Context, provider string) bool
 	CustomerKeyFunds(ctx context.Context, provider string) bool
 	RotationBudgetSpent(ctx context.Context) bool
 	NoteIntendedModel(ctx context.Context, model string)
@@ -143,8 +142,13 @@ func (f Fallback) dispatchAlternatives(ctx context.Context, in FailoverInputs) (
 	f.Coverage.NoteIntendedModel(ctx, selected.Model)
 	var customerKeyErr error
 	customerKeyTried := false
-	steps := customerKeyBeforeOtherProviderSteps(selected, in.Alternatives, f.Coverage.CustomerKeyHeld(ctx, selected.Provider))
-	for index, step := range steps {
+	if ctx.Err() == nil && !f.Coverage.RotationBudgetSpent(ctx) {
+		if outcome := f.dispatchSubscriptionStep(ctx, in, 0, selected); outcome.final {
+			return outcome.winner, outcome.err
+		}
+	}
+	steps := customerKeyBeforeOtherProviderSteps(selected, in.Alternatives, f.Coverage.CustomerKeyFunds(ctx, selected.Provider))
+	for offset, step := range steps {
 		if ctx.Err() != nil {
 			break
 		}
@@ -162,7 +166,7 @@ func (f Fallback) dispatchAlternatives(ctx context.Context, in FailoverInputs) (
 		if step.customerKey || f.Coverage.RotationBudgetSpent(ctx) {
 			continue
 		}
-		if outcome := f.dispatchSubscriptionStep(ctx, in, index, step.target); outcome.final {
+		if outcome := f.dispatchSubscriptionStep(ctx, in, offset+1, step.target); outcome.final {
 			return outcome.winner, outcome.err
 		}
 	}
@@ -192,11 +196,10 @@ type stepOutcome struct {
 	final  bool
 }
 
-func customerKeyBeforeOtherProviderSteps(selected router.Decision, alternatives []router.Decision, customerKeyHeld bool) []fallbackStep {
-	steps := []fallbackStep{{target: selected}}
-	var otherProviderSteps []fallbackStep
+func customerKeyBeforeOtherProviderSteps(selected router.Decision, alternatives []router.Decision, customerKeyFunds bool) []fallbackStep {
+	var steps, otherProviderSteps []fallbackStep
 	for _, alternative := range alternatives {
-		if customerKeyHeld && alternative.Provider != selected.Provider {
+		if customerKeyFunds && alternative.Provider != selected.Provider {
 			otherProviderSteps = append(otherProviderSteps, fallbackStep{target: alternative})
 			continue
 		}
