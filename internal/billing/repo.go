@@ -33,6 +33,7 @@ type DebitParams struct {
 	DelegatedSessionID string
 	DelegatedTaskID    string
 	RouterUserID       string
+	IdempotencyKey     string
 }
 
 type DelegatedSpendReader interface {

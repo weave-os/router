@@ -202,7 +202,7 @@ func (r *TelemetryRepo) InsertRequestTelemetry(ctx context.Context, p turnrecord
 		PlanModel:                                inferenceSummaryString(p.Inference, func(s inference.OperationSummary) string { return s.PlanTarget.CatalogID }),
 		PlanProvider:                             inferenceSummaryString(p.Inference, func(s inference.OperationSummary) string { return s.PlanTarget.Provider }),
 		FallbackReason:                           inferenceSummaryString(p.Inference, func(s inference.OperationSummary) string { return s.FallbackReason }),
-		AccountingOutcome:                        inferenceSummaryString(p.Inference, func(s inference.OperationSummary) string { return string(s.AccountingOutcome) }),
+		AccountingOutcome:                        turnAccountingOutcome(p),
 		UsageKnown:                               inferenceUsageKnown(p.Inference),
 		EffortArm:                                stringPtrOrNil(p.EffortArm),
 		EffortSelected:                           stringPtrOrNil(p.EffortSelected),
@@ -233,6 +233,13 @@ func inferenceSummaryString(summary *inference.OperationSummary, field func(infe
 		return nil
 	}
 	return stringPtrOrNil(field(*summary))
+}
+
+func turnAccountingOutcome(p turnrecord.InsertTelemetryParams) *string {
+	if p.AccountingOutcome != "" {
+		return stringPtrOrNil(p.AccountingOutcome)
+	}
+	return inferenceSummaryString(p.Inference, func(s inference.OperationSummary) string { return string(s.AccountingOutcome) })
 }
 
 func inferenceUsageKnown(summary *inference.OperationSummary) *bool {

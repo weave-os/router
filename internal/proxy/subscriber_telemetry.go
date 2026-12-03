@@ -81,8 +81,14 @@ func applySubscriberTelemetry(ctx context.Context, telemetry *turnrecord.InsertT
 	}
 }
 
+type billingDebitResult struct {
+	attempted bool
+	billed    bool
+}
+
 type subscriberSettlementState struct {
 	includedFailed bool
+	billing        billingDebitResult
 }
 
 func captureSubscriberSettlementState(ctx context.Context) subscriberSettlementState {

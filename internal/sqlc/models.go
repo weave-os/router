@@ -951,6 +951,7 @@ type RouterOrganizationCreditLedger struct {
 	RouterModel           *string
 	CreatedAt             pgtype.Timestamptz
 	Memo                  *string
+	IdempotencyKey        *string
 }
 
 type RouterOrganizationMonthlySpend struct {
