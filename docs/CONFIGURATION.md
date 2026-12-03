@@ -74,6 +74,8 @@ Claude Code keep using the user's logged-in plan.
 | `CONCENTRATE_API_KEY` | *(none)* | Enables Concentrate (both its OpenAI-compatible `concentrate` and Anthropic-compatible `concentrate_anthropic` surfaces; one key covers both). A stored Concentrate BYOK key without a custom base URL also covers both surfaces. |
 | `CONCENTRATE_BASE_URL` | `https://api.concentrate.ai/v1` | Override for the Concentrate OpenAI-compatible endpoint. |
 | `CONCENTRATE_MESSAGES_BASE_URL` | `https://api.concentrate.ai` | Override for the Concentrate Anthropic-compatible endpoint (`/v1/messages` is appended). |
+| `AIMLAPI_API_KEY` | *(none)* | Enables AI/ML API through its OpenAI-compatible endpoint. |
+| `AIMLAPI_BASE_URL` | `https://api.aimlapi.com/v1` | Override for AI/ML API. |
 | `AWS_BEARER_TOKEN_BEDROCK` | *(none)* | Enables Bedrock through its OpenAI-compatible `bedrock-mantle` surface, which AWS recommends over `bedrock-runtime` for OpenAI-format traffic. The value is a long-term Bedrock API key sent as a bearer token, not SigV4 access keys. Model IDs are rewritten to Bedrock's dot form from the catalog. |
 | `AWS_REGION` | `us-east-1` | Region of the default Bedrock endpoint, `https://bedrock-mantle.<region>.api.aws/v1`. |
 | `BEDROCK_BASE_URL` | regional default | Override the Bedrock endpoint. |

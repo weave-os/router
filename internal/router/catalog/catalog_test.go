@@ -45,6 +45,7 @@ func TestCatalog_BindingsReferenceCanonicalProviders(t *testing.T) {
 		providers.ProviderConcentrateAnthropic: {},
 		providers.ProviderAnthropicGateway:     {},
 		providers.ProviderOpenAIGateway:        {},
+		providers.ProviderAIMLAPI:              {},
 	}
 	for _, m := range Models {
 		for i, b := range m.Providers {

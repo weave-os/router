@@ -60,6 +60,7 @@ func TestFamilyForKnownProviders(t *testing.T) {
 		providers.ProviderWaferAnthropic:       providers.FamilyAnthropic,
 		providers.ProviderConcentrate:          providers.FamilyOpenAICompat,
 		providers.ProviderConcentrateAnthropic: providers.FamilyAnthropic,
+		providers.ProviderAIMLAPI:              providers.FamilyOpenAICompat,
 	}
 	for p, want := range cases {
 		assert.Equalf(t, want, providers.FamilyFor(p), "family for %q", p)
