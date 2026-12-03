@@ -15,13 +15,22 @@ router dashboard's settings page.
 Start by running:
 
 ```bash
-(cd "$HOME" && WEAVE_TOGGLE_DIR="$OLDPWD" npx --prefix "$HOME" --ignore-scripts --package @weave-os/router -y -- sh -c 'cd "$WEAVE_TOGGLE_DIR" && exec weave-router "$@"' weave-router models --codex{{SCOPE}})
+(cd "$HOME" && WEAVE_SESSION_DIR="$OLDPWD" npx --prefix "$HOME" --ignore-scripts --package @weave-os/router -y -- /bin/sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router models --codex{{SCOPE}})
 ```
 
 That prints every deployed model grouped by provider, with `[x]` for models the
 router may pick and `[ ]` for models it may not. Present it back as a compact
 checklist in that same `[x]` / `[ ]` form, keeping the provider grouping and the
 exact model ids — the user selects models by id.
+
+Run every other `weave-router models ...` command below the same way: keep the
+wrapper and replace `models` at the end with that command's arguments, so the
+router comes from the published package and not from whatever `weave-router` is
+first on `PATH` in this repository. For example:
+
+```bash
+(cd "$HOME" && WEAVE_SESSION_DIR="$OLDPWD" npx --prefix "$HOME" --ignore-scripts --package @weave-os/router -y -- /bin/sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router models disable <id>... --codex{{SCOPE}})
+```
 
 Then:
 

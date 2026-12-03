@@ -97,6 +97,10 @@ check "a toggle with an argument passes through" \
 check "an unknown \$directive passes through" \
   "$passthrough" "$(run_hook '$not-a-real-directive')"
 
+out="$(jq -Rn '{prompt:"$router-off", session_id:"sess-1"}' \
+  | NPX_LOG="$work/npx.log" PATH="$fake_bin:$PATH" env -u HOME bash "$hook" 2>/dev/null)"
+check "an unset HOME passes the prompt through" "$passthrough" "$out"
+
 echo
 echo "toggles"
 

@@ -146,7 +146,7 @@ grep -Fq 'weave-router off --codex' "$skill" \
   || fail "Codex disable-routing skill does not use the safe off toggle"
 # The skill's npx line must not let the session's repo (its .npmrc or
 # node_modules) pick the package.
-grep -Fq "(cd \"\$HOME\" && WEAVE_TOGGLE_DIR=\"\$OLDPWD\" npx --prefix \"\$HOME\" --ignore-scripts --package @weave-os/router -y -- sh -c 'cd \"\$WEAVE_TOGGLE_DIR\" && exec weave-router \"\$@\"' weave-router off --codex" "$skill" \
+grep -Fq "(cd \"\$HOME\" && WEAVE_SESSION_DIR=\"\$OLDPWD\" npx --prefix \"\$HOME\" --ignore-scripts --package @weave-os/router -y -- /bin/sh -c 'cd \"\$WEAVE_SESSION_DIR\" && exec weave-router \"\$@\"' weave-router off --codex" "$skill" \
   || fail "Codex disable-routing skill does not run a repo-independent npx"
 
 for alias in fm ufm rf; do

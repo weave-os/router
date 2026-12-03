@@ -13,7 +13,7 @@ Weave Router without logging out or deleting its router configuration.
 Run exactly:
 
 ```bash
-(cd "$HOME" && WEAVE_TOGGLE_DIR="$OLDPWD" npx --prefix "$HOME" --ignore-scripts --package @weave-os/router -y -- sh -c 'cd "$WEAVE_TOGGLE_DIR" && exec weave-router "$@"' weave-router off --codex{{SCOPE}})
+(cd "$HOME" && WEAVE_SESSION_DIR="$OLDPWD" npx --prefix "$HOME" --ignore-scripts --package @weave-os/router -y -- /bin/sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router off --codex{{SCOPE}})
 ```
 
 Then report the result and tell the user the change takes effect on their next

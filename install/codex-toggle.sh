@@ -29,7 +29,7 @@
 # fire.
 
 set -uo pipefail
-export PATH="$PATH:$HOME/.weave/bin"
+export PATH="$PATH${HOME:+:$HOME/.weave/bin}"
 
 # How long the toggle may take before the hook gives up and passes the prompt
 # through. npx resolves from cache after first use; the budget covers a cold
@@ -188,9 +188,9 @@ trap "rm -f '$out_file'" EXIT
 # running package lifecycle scripts.
 # shellcheck disable=SC1083,SC2016
 run_bounded "$WEAVE_TOGGLE_TIMEOUT" "$out_file" \
-  env NPM_CONFIG_UPDATE_NOTIFIER=false WEAVE_TOGGLE_DIR="$session_dir" \
+  env NPM_CONFIG_UPDATE_NOTIFIER=false WEAVE_SESSION_DIR="$session_dir" \
   npx --prefix "$HOME" --ignore-scripts --package @weave-os/router -y -- \
-  sh -c 'cd "$WEAVE_TOGGLE_DIR" && exec weave-router "$@"' weave-router "$toggle" --codex{{SCOPE}}
+  /bin/sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router "$toggle" --codex{{SCOPE}}
 status=$?
 
 output="$(cat "$out_file" 2>/dev/null || true)"
