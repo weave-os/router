@@ -15,10 +15,9 @@ COMMENT ON COLUMN router.model_router_installations.route_requests_per_minute IS
 -- than a few minutes are deleted by the limiter.
 CREATE TABLE router.installation_request_windows (
   installation_id UUID NOT NULL,
-  surface TEXT NOT NULL,
   window_start TIMESTAMPTZ NOT NULL,
   request_count BIGINT NOT NULL DEFAULT 0,
-  PRIMARY KEY (installation_id, surface, window_start)
+  PRIMARY KEY (installation_id, window_start)
 );
 
 CREATE INDEX installation_request_windows_window_start_idx

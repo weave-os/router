@@ -394,7 +394,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 		middleware.WithRouteErrorEnvelope(), middleware.WithTimeout(routeTimeout),
 		middleware.WithAuth(authSvc, byokRequiresOptIn, features.ServingAdmission),
 	}
-	routeMiddleware = append(append(routeMiddleware, routeRateLimitMiddleware(features)...), servingAdmissionMiddleware...)
+	routeMiddleware = append(append(routeMiddleware, middleware.WithInstallationRouteRateLimit(features.RouteRateLimiter)), servingAdmissionMiddleware...)
 	routeMiddleware = append(routeMiddleware, subscriberProductScopeMiddleware...)
 	if billingSvc != nil {
 		routeMiddleware = append(routeMiddleware,

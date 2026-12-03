@@ -45,28 +45,28 @@ func TestRouteRequestsPerMinuteRoundTrip(t *testing.T) {
 func TestRequestWindowRepoSharesCountsAcrossReplicas(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
-	key := ratelimit.WindowKey{InstallationID: uuid.NewString(), Surface: ratelimit.SurfaceRoute}
+	installationID := uuid.NewString()
 	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), "DELETE FROM router.installation_request_windows WHERE installation_id = $1", key.InstallationID)
+		_, _ = pool.Exec(context.Background(), "DELETE FROM router.installation_request_windows WHERE installation_id = $1", installationID)
 	})
 	repo := postgres.NewRequestWindowRepo(pool)
 	previous := time.Now().UTC().Truncate(ratelimit.Window).Add(-ratelimit.Window)
 	current := previous.Add(ratelimit.Window)
 
-	_, err := repo.AddRequests(ctx, key, previous, previous.Add(-ratelimit.Window), 7)
+	_, err := repo.AddRequests(ctx, installationID, previous, previous.Add(-ratelimit.Window), 7)
 	require.NoError(t, err)
-	totals, err := repo.AddRequests(ctx, key, current, previous, 3)
-	require.NoError(t, err)
-	assert.Equal(t, ratelimit.WindowTotals{Current: 3, Previous: 7}, totals)
-	totals, err = repo.AddRequests(ctx, key, current, previous, 0)
+	totals, err := repo.AddRequests(ctx, installationID, current, previous, 3)
 	require.NoError(t, err)
 	assert.Equal(t, ratelimit.WindowTotals{Current: 3, Previous: 7}, totals)
-	totals, err = repo.AddRequests(ctx, key, current, previous, 2)
+	totals, err = repo.AddRequests(ctx, installationID, current, previous, 0)
+	require.NoError(t, err)
+	assert.Equal(t, ratelimit.WindowTotals{Current: 3, Previous: 7}, totals)
+	totals, err = repo.AddRequests(ctx, installationID, current, previous, 2)
 	require.NoError(t, err)
 	assert.Equal(t, ratelimit.WindowTotals{Current: 5, Previous: 7}, totals)
 
 	require.NoError(t, repo.DeleteWindowsBefore(ctx, current))
-	totals, err = repo.AddRequests(ctx, key, current, previous, 0)
+	totals, err = repo.AddRequests(ctx, installationID, current, previous, 0)
 	require.NoError(t, err)
 	assert.Equal(t, ratelimit.WindowTotals{Current: 5}, totals)
 }

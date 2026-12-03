@@ -14,9 +14,9 @@ import (
 
 const addInstallationRequestWindowCount = `-- name: AddInstallationRequestWindowCount :one
 WITH bumped AS (
-    INSERT INTO router.installation_request_windows (installation_id, surface, window_start, request_count)
-    VALUES ($1::uuid, $2::text, $4::timestamptz, $5::bigint)
-    ON CONFLICT (installation_id, surface, window_start) DO UPDATE
+    INSERT INTO router.installation_request_windows (installation_id, window_start, request_count)
+    VALUES ($1::uuid, $3::timestamptz, $4::bigint)
+    ON CONFLICT (installation_id, window_start) DO UPDATE
     SET request_count = router.installation_request_windows.request_count + EXCLUDED.request_count
     RETURNING request_count
 )
@@ -26,15 +26,13 @@ SELECT
         SELECT previous.request_count
         FROM router.installation_request_windows AS previous
         WHERE previous.installation_id = $1::uuid
-          AND previous.surface = $2::text
-          AND previous.window_start = $3::timestamptz
+          AND previous.window_start = $2::timestamptz
     ), 0)::bigint AS previous_count
 FROM bumped
 `
 
 type AddInstallationRequestWindowCountParams struct {
 	InstallationID      uuid.UUID
-	Surface             string
 	PreviousWindowStart pgtype.Timestamptz
 	WindowStart         pgtype.Timestamptz
 	RequestCount        int64
@@ -51,9 +49,9 @@ type AddInstallationRequestWindowCountRow struct {
 // still refreshes the totals.
 //
 //	WITH bumped AS (
-//	    INSERT INTO router.installation_request_windows (installation_id, surface, window_start, request_count)
-//	    VALUES ($1::uuid, $2::text, $4::timestamptz, $5::bigint)
-//	    ON CONFLICT (installation_id, surface, window_start) DO UPDATE
+//	    INSERT INTO router.installation_request_windows (installation_id, window_start, request_count)
+//	    VALUES ($1::uuid, $3::timestamptz, $4::bigint)
+//	    ON CONFLICT (installation_id, window_start) DO UPDATE
 //	    SET request_count = router.installation_request_windows.request_count + EXCLUDED.request_count
 //	    RETURNING request_count
 //	)
@@ -63,14 +61,12 @@ type AddInstallationRequestWindowCountRow struct {
 //	        SELECT previous.request_count
 //	        FROM router.installation_request_windows AS previous
 //	        WHERE previous.installation_id = $1::uuid
-//	          AND previous.surface = $2::text
-//	          AND previous.window_start = $3::timestamptz
+//	          AND previous.window_start = $2::timestamptz
 //	    ), 0)::bigint AS previous_count
 //	FROM bumped
 func (q *Queries) AddInstallationRequestWindowCount(ctx context.Context, arg AddInstallationRequestWindowCountParams) (AddInstallationRequestWindowCountRow, error) {
 	row := q.db.QueryRow(ctx, addInstallationRequestWindowCount,
 		arg.InstallationID,
-		arg.Surface,
 		arg.PreviousWindowStart,
 		arg.WindowStart,
 		arg.RequestCount,

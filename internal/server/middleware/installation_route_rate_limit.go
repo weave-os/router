@@ -12,7 +12,7 @@ import (
 const RouteErrorRateLimited RouteErrorCode = "rate_limited"
 
 type RouteRateLimiter interface {
-	Admit(key ratelimit.WindowKey, perMinute int) ratelimit.Decision
+	Admit(installationID string, perMinute int) ratelimit.Decision
 }
 
 func WithInstallationRouteRateLimit(limiter RouteRateLimiter) gin.HandlerFunc {
@@ -22,7 +22,7 @@ func WithInstallationRouteRateLimit(limiter RouteRateLimiter) gin.HandlerFunc {
 			c.Next()
 			return
 		}
-		decision := limiter.Admit(ratelimit.WindowKey{InstallationID: installation.ID, Surface: ratelimit.SurfaceRoute}, *installation.RouteRequestsPerMinute)
+		decision := limiter.Admit(installation.ID, *installation.RouteRequestsPerMinute)
 		c.Header("X-RateLimit-Limit", strconv.Itoa(decision.Limit))
 		c.Header("X-RateLimit-Remaining", strconv.Itoa(decision.Remaining))
 		c.Header("X-RateLimit-Reset", strconv.FormatInt(decision.Reset.Unix(), 10))
@@ -30,7 +30,7 @@ func WithInstallationRouteRateLimit(limiter RouteRateLimiter) gin.HandlerFunc {
 			c.Next()
 			return
 		}
-		retryAfterSeconds := strconv.Itoa(max(int(decision.RetryAfter.Seconds()), 1))
+		retryAfterSeconds := strconv.Itoa(int(decision.RetryAfter.Seconds()))
 		c.Header("Retry-After", retryAfterSeconds)
 		c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": gin.H{
 			"code":    string(RouteErrorRateLimited),

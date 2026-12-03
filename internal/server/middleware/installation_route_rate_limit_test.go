@@ -17,7 +17,7 @@ import (
 
 type countingWindowStore struct{ counts map[time.Time]int64 }
 
-func (s *countingWindowStore) AddRequests(_ context.Context, _ ratelimit.WindowKey, windowStart, previousWindowStart time.Time, count int64) (ratelimit.WindowTotals, error) {
+func (s *countingWindowStore) AddRequests(_ context.Context, _ string, windowStart, previousWindowStart time.Time, count int64) (ratelimit.WindowTotals, error) {
 	s.counts[windowStart] += count
 	return ratelimit.WindowTotals{Current: s.counts[windowStart], Previous: s.counts[previousWindowStart]}, nil
 }

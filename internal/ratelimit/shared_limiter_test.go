@@ -10,25 +10,25 @@ import (
 
 type memoryWindowStore struct {
 	mu      sync.Mutex
-	counts  map[WindowKey]map[time.Time]int64
+	counts  map[string]map[time.Time]int64
 	failing bool
 	pruned  []time.Time
 }
 
 func newMemoryWindowStore() *memoryWindowStore {
-	return &memoryWindowStore{counts: make(map[WindowKey]map[time.Time]int64)}
+	return &memoryWindowStore{counts: make(map[string]map[time.Time]int64)}
 }
 
-func (s *memoryWindowStore) AddRequests(_ context.Context, key WindowKey, windowStart, previousWindowStart time.Time, count int64) (WindowTotals, error) {
+func (s *memoryWindowStore) AddRequests(_ context.Context, installationID string, windowStart, previousWindowStart time.Time, count int64) (WindowTotals, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.failing {
 		return WindowTotals{}, errors.New("store unavailable")
 	}
-	windows := s.counts[key]
+	windows := s.counts[installationID]
 	if windows == nil {
 		windows = make(map[time.Time]int64)
-		s.counts[key] = windows
+		s.counts[installationID] = windows
 	}
 	windows[windowStart] += count
 	return WindowTotals{Current: windows[windowStart], Previous: windows[previousWindowStart]}, nil
@@ -41,10 +41,10 @@ func (s *memoryWindowStore) DeleteWindowsBefore(_ context.Context, cutoff time.T
 	return nil
 }
 
-func (s *memoryWindowStore) total(key WindowKey, windowStart time.Time) int64 {
+func (s *memoryWindowStore) total(installationID string, windowStart time.Time) int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.counts[key][windowStart]
+	return s.counts[installationID][windowStart]
 }
 
 type testClock struct{ at time.Time }
@@ -53,14 +53,14 @@ func (c *testClock) now() time.Time { return c.at }
 
 var (
 	windowOrigin = time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
-	routeKey     = WindowKey{InstallationID: "11111111-1111-1111-1111-111111111111", Surface: SurfaceRoute}
+	routeKey     = "11111111-1111-1111-1111-111111111111"
 )
 
-func admitN(t *testing.T, limiter *SharedLimiter, key WindowKey, perMinute, n int) int {
+func admitN(t *testing.T, limiter *SharedLimiter, installationID string, perMinute, n int) int {
 	t.Helper()
 	allowed := 0
 	for range n {
-		if limiter.Admit(key, perMinute).Allowed {
+		if limiter.Admit(installationID, perMinute).Allowed {
 			allowed++
 		}
 	}
@@ -143,7 +143,7 @@ func TestSharedLimiterKeepsCountsWhenSyncFails(t *testing.T) {
 func TestSharedLimiterKeysAreIndependent(t *testing.T) {
 	clock := &testClock{at: windowOrigin}
 	limiter := NewSharedLimiter(newMemoryWindowStore(), clock.now, nil)
-	other := WindowKey{InstallationID: "22222222-2222-2222-2222-222222222222", Surface: SurfaceRoute}
+	other := "22222222-2222-2222-2222-222222222222"
 	admitN(t, limiter, routeKey, 2, 2)
 	if !limiter.Admit(other, 2).Allowed {
 		t.Fatal("another installation was limited by the first installation's requests")

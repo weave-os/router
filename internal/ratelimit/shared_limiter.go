@@ -8,10 +8,6 @@ import (
 	"time"
 )
 
-type Surface string
-
-const SurfaceRoute Surface = "route"
-
 const (
 	Window              = time.Minute
 	DefaultSyncInterval = time.Second
@@ -19,18 +15,13 @@ const (
 	idleEviction        = 2 * Window
 )
 
-type WindowKey struct {
-	InstallationID string
-	Surface        Surface
-}
-
 type WindowTotals struct {
 	Current  int64
 	Previous int64
 }
 
 type WindowStore interface {
-	AddRequests(ctx context.Context, key WindowKey, windowStart, previousWindowStart time.Time, count int64) (WindowTotals, error)
+	AddRequests(ctx context.Context, installationID string, windowStart, previousWindowStart time.Time, count int64) (WindowTotals, error)
 	DeleteWindowsBefore(ctx context.Context, cutoff time.Time) error
 }
 
@@ -60,7 +51,7 @@ type SharedLimiter struct {
 	onSyncError func(error)
 
 	mu         sync.Mutex
-	keys       map[WindowKey]*keyState
+	keys       map[string]*keyState
 	lastPruned time.Time
 }
 
@@ -71,17 +62,17 @@ func NewSharedLimiter(store WindowStore, now func() time.Time, onSyncError func(
 	if onSyncError == nil {
 		onSyncError = func(error) {}
 	}
-	return &SharedLimiter{store: store, now: now, onSyncError: onSyncError, keys: make(map[WindowKey]*keyState)}
+	return &SharedLimiter{store: store, now: now, onSyncError: onSyncError, keys: make(map[string]*keyState)}
 }
 
-func (l *SharedLimiter) Admit(key WindowKey, perMinute int) Decision {
+func (l *SharedLimiter) Admit(installationID string, perMinute int) Decision {
 	at := l.now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	state := l.stateAt(key, at)
+	state := l.stateAt(installationID, at)
 	state.lastSeen = at
 	current := state.shared.Current + state.pendingIn(state.windowStart)
-	weightedPrevious := float64(state.shared.Previous) * (1 - windowElapsed(state.windowStart, at))
+	weightedPrevious := float64(state.shared.Previous) * (1 - float64(at.Sub(state.windowStart))/float64(Window))
 	estimate := weightedPrevious + float64(current)
 	reset := state.windowStart.Add(Window)
 	if estimate+1 <= float64(perMinute) {
@@ -91,12 +82,12 @@ func (l *SharedLimiter) Admit(key WindowKey, perMinute int) Decision {
 	return Decision{Limit: perMinute, RetryAfter: retryAfter(state.windowStart, at, state.shared.Previous, current, perMinute), Reset: reset}
 }
 
-func (l *SharedLimiter) stateAt(key WindowKey, at time.Time) *keyState {
+func (l *SharedLimiter) stateAt(installationID string, at time.Time) *keyState {
 	windowStart := at.Truncate(Window)
-	state, ok := l.keys[key]
+	state, ok := l.keys[installationID]
 	if !ok {
 		state = &keyState{windowStart: windowStart}
-		l.keys[key] = state
+		l.keys[installationID] = state
 		return state
 	}
 	if state.windowStart.Equal(windowStart) {
@@ -131,22 +122,18 @@ func (s *keyState) addPending(windowStart time.Time, count int64) {
 	s.pending = append(s.pending, pendingCount{windowStart: windowStart, count: count})
 }
 
-func windowElapsed(windowStart, at time.Time) float64 {
-	return min(max(float64(at.Sub(windowStart))/float64(Window), 0), 1)
-}
-
 func retryAfter(windowStart, at time.Time, previous, current int64, perMinute int) time.Duration {
 	limit := float64(perMinute)
 	if float64(current)+1 <= limit && previous > 0 {
-		admitsAt := 1 - (limit-float64(current)-1)/float64(previous)
-		return atLeastOneSecond(windowStart.Add(time.Duration(admitsAt * float64(Window))).Sub(at))
+		admitFraction := 1 - (limit-float64(current)-1)/float64(previous)
+		return atLeastOneSecond(windowStart.Add(time.Duration(admitFraction * float64(Window))).Sub(at))
 	}
 	nextWindow := windowStart.Add(Window)
-	admitsAt := 0.0
+	admitFraction := 0.0
 	if current > 0 {
-		admitsAt = max(1-(limit-1)/float64(current), 0)
+		admitFraction = max(1-(limit-1)/float64(current), 0)
 	}
-	return atLeastOneSecond(nextWindow.Add(time.Duration(admitsAt * float64(Window))).Sub(at))
+	return atLeastOneSecond(nextWindow.Add(time.Duration(admitFraction * float64(Window))).Sub(at))
 }
 
 func atLeastOneSecond(wait time.Duration) time.Duration {
@@ -154,16 +141,16 @@ func atLeastOneSecond(wait time.Duration) time.Duration {
 }
 
 type syncItem struct {
-	key         WindowKey
-	windowStart time.Time
-	count       int64
+	installationID string
+	windowStart    time.Time
+	count          int64
 }
 
 func (l *SharedLimiter) Sync(ctx context.Context) {
 	at := l.now()
 	var syncErr error
 	for _, item := range l.takePending(at) {
-		totals, err := l.store.AddRequests(ctx, item.key, item.windowStart, item.windowStart.Add(-Window), item.count)
+		totals, err := l.store.AddRequests(ctx, item.installationID, item.windowStart, item.windowStart.Add(-Window), item.count)
 		l.applySync(item, totals, err)
 		syncErr = errors.Join(syncErr, err)
 	}
@@ -177,10 +164,10 @@ func (l *SharedLimiter) takePending(at time.Time) []syncItem {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	var items []syncItem
-	for key, state := range l.keys {
-		l.stateAt(key, at)
+	for installationID, state := range l.keys {
+		l.stateAt(installationID, at)
 		if len(state.pending) == 0 && at.Sub(state.lastSeen) > idleEviction {
-			delete(l.keys, key)
+			delete(l.keys, installationID)
 			continue
 		}
 		hasCurrent := false
@@ -188,12 +175,12 @@ func (l *SharedLimiter) takePending(at time.Time) []syncItem {
 			if entry.windowStart.Before(at.Add(-windowRetention)) {
 				continue
 			}
-			items = append(items, syncItem{key: key, windowStart: entry.windowStart, count: entry.count})
+			items = append(items, syncItem{installationID: installationID, windowStart: entry.windowStart, count: entry.count})
 			hasCurrent = hasCurrent || entry.windowStart.Equal(state.windowStart)
 		}
 		state.pending = nil
 		if !hasCurrent {
-			items = append(items, syncItem{key: key, windowStart: state.windowStart})
+			items = append(items, syncItem{installationID: installationID, windowStart: state.windowStart})
 		}
 	}
 	return items
@@ -202,7 +189,7 @@ func (l *SharedLimiter) takePending(at time.Time) []syncItem {
 func (l *SharedLimiter) applySync(item syncItem, totals WindowTotals, err error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	state, ok := l.keys[item.key]
+	state, ok := l.keys[item.installationID]
 	if !ok {
 		return
 	}

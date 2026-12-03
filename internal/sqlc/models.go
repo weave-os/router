@@ -272,7 +272,6 @@ type RouterInstallationProfileAssignment struct {
 
 type RouterInstallationRequestWindow struct {
 	InstallationID uuid.UUID
-	Surface        string
 	WindowStart    pgtype.Timestamptz
 	RequestCount   int64
 }

@@ -4,9 +4,9 @@
 -- still refreshes the totals.
 -- name: AddInstallationRequestWindowCount :one
 WITH bumped AS (
-    INSERT INTO router.installation_request_windows (installation_id, surface, window_start, request_count)
-    VALUES (@installation_id::uuid, @surface::text, @window_start::timestamptz, @request_count::bigint)
-    ON CONFLICT (installation_id, surface, window_start) DO UPDATE
+    INSERT INTO router.installation_request_windows (installation_id, window_start, request_count)
+    VALUES (@installation_id::uuid, @window_start::timestamptz, @request_count::bigint)
+    ON CONFLICT (installation_id, window_start) DO UPDATE
     SET request_count = router.installation_request_windows.request_count + EXCLUDED.request_count
     RETURNING request_count
 )
@@ -16,7 +16,6 @@ SELECT
         SELECT previous.request_count
         FROM router.installation_request_windows AS previous
         WHERE previous.installation_id = @installation_id::uuid
-          AND previous.surface = @surface::text
           AND previous.window_start = @previous_window_start::timestamptz
     ), 0)::bigint AS previous_count
 FROM bumped;
