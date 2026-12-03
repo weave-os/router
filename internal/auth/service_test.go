@@ -48,6 +48,10 @@ type fakeKeyRow struct {
 	installation *auth.Installation
 }
 
+func (*fakeAPIKeyRepository) Replace(context.Context, string, auth.CreateAPIKeyParams) (*auth.APIKey, error) {
+	return nil, errors.New("not used")
+}
+
 func (f *fakeAPIKeyRepository) Create(ctx context.Context, params auth.CreateAPIKeyParams) (*auth.APIKey, error) {
 	if !f.echoCreate {
 		return nil, errors.New("not used by these tests")
@@ -124,8 +128,8 @@ func (f *fakeExternalAPIKeyRepo) GetForInstallation(ctx context.Context, install
 	return f.keys, nil
 }
 
-func (f *fakeExternalAPIKeyRepo) SoftDeleteByProvider(ctx context.Context, installationID, provider string) error {
-	return nil
+func (f *fakeExternalAPIKeyRepo) Replace(ctx context.Context, params auth.CreateExternalAPIKeyParams) (*auth.ExternalAPIKey, error) {
+	return f.Create(ctx, params)
 }
 
 func (f *fakeExternalAPIKeyRepo) SoftDelete(ctx context.Context, installationID, id string) error {

@@ -279,6 +279,18 @@ func (q *Queries) GetActiveExternalAPIKeysForInstallation(ctx context.Context, i
 	return items, nil
 }
 
+const lockExternalAPIKeyReplacement = `-- name: LockExternalAPIKeyReplacement :exec
+SELECT pg_advisory_xact_lock(hashtextextended($1::text, 1))
+`
+
+// LockExternalAPIKeyReplacement
+//
+//	SELECT pg_advisory_xact_lock(hashtextextended($1::text, 1))
+func (q *Queries) LockExternalAPIKeyReplacement(ctx context.Context, replacementKey string) error {
+	_, err := q.db.Exec(ctx, lockExternalAPIKeyReplacement, replacementKey)
+	return err
+}
+
 const markExternalAPIKeyUsed = `-- name: MarkExternalAPIKeyUsed :exec
 UPDATE router.model_router_external_api_keys
 SET last_used_at = NOW()

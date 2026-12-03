@@ -88,7 +88,10 @@ classifies the Anthropic stream. Armed, it withholds the stream until the first
 `tool_use` block or a non-`end_turn` stop reason; a turn that ends on
 `end_turn` without a tool call stays withheld so the caller can re-serve it.
 In shadow mode it only observes. It releases after 1 MiB of held bytes or after
-60 s on a timer (a reasoning upstream may write nothing). Claude Code drops a
+60 s on a timer (a reasoning upstream may write nothing). The request owns a
+private header map; the gate transfers the staged header changes before arming
+the timer, so the timer can commit without reading concurrent header edits.
+Claude Code drops a
 stream after 180 s without bytes and a redo still has to stream inside that
 window, so the hold must stay well under 180 s. Upstream bytes go out through
 an `io.Writer` field rather than `ResponseWriter.Write` so CodeQL's

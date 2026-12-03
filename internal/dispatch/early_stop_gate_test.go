@@ -127,3 +127,42 @@ func (r *syncRecorder) body() string {
 	defer r.mu.Unlock()
 	return r.rec.Body.String()
 }
+
+func TestEarlyStopGate_TimeoutUsesFrozenCommitHeaders(t *testing.T) {
+	writer := &gatedHeaderRecorder{ResponseRecorder: httptest.NewRecorder(), entered: make(chan struct{}), proceed: make(chan struct{})}
+	g := dispatch.NewEarlyStopGate(writer, slog.Default())
+	g.SetHoldMax(time.Millisecond)
+	g.Observe(true)
+	headers := g.Header()
+	headers.Set("Content-Type", "text/event-stream")
+	headers["X-Synthetic"] = []string{"original"}
+	_, err := g.Write([]byte(earlyStopStoppedStream))
+	require.NoError(t, err)
+	select {
+	case <-writer.entered:
+	case <-time.After(time.Second):
+		close(writer.proceed)
+		t.Fatal("timer did not start writing the held response")
+	}
+	// The request still owns the map returned by Header, but the timer must
+	// commit only the earlier snapshot, including its own header value slices.
+	headers["X-Synthetic"][0] = "late"
+	headers.Set("X-Late", "not committed")
+	close(writer.proceed)
+	require.Eventually(t, func() bool { return !g.Withheld() }, time.Second, time.Millisecond)
+	committed := writer.Result().Header
+	require.Equal(t, "text/event-stream", committed.Get("Content-Type"))
+	require.Equal(t, "original", committed.Get("X-Synthetic"))
+	require.Empty(t, committed.Get("X-Late"))
+}
+
+type gatedHeaderRecorder struct {
+	*httptest.ResponseRecorder
+	entered, proceed chan struct{}
+}
+
+func (w *gatedHeaderRecorder) Write(p []byte) (int, error) {
+	close(w.entered)
+	<-w.proceed
+	return w.ResponseRecorder.Write(p)
+}

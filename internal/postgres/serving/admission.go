@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"reflect"
 	"time"
 
 	"github.com/google/uuid"
@@ -63,73 +64,8 @@ func (r *ServingAdmissionRepo) Admit(ctx context.Context, installationID, apiKey
 	if decide == nil {
 		return scope, admitted, errors.New("admission decision is required")
 	}
-	transactionStart := time.Now()
-	err = pgx.BeginTxFunc(ctx, dbbudget.NewDBTX(r.pool), pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
-		projectionStart := time.Now()
-		recordProjection := func() {
-			if timing.projection == 0 {
-				timing.projection = time.Since(projectionStart)
-			}
-		}
-		defer recordProjection()
-		queries := dbbudget.Queries(tx)
-		installation, err := queries.GetServingInstallationForAdmission(ctx, installationUUID)
-		if err != nil {
-			return err
-		}
-		subject, err := admitServingCredential(ctx, queries, installationUUID, keyUUID, apiKeyID, installationID)
-		if err != nil {
-			return err
-		}
-		projection, err := r.projectServingTarget(ctx, queries, installationUUID, subject)
-		if err != nil {
-			return err
-		}
-		projection.RoutingControlsDigest = policyregistry.RoutingControlsDigest(installation.AllowedModels, installation.ExcludedModels, installation.ExcludedProviders, installation.RoutingStrategy)
-		identity := apiKeyID
-		if subject != nil {
-			identity = subject.ID
-		}
-		timing.target = projection.Target
-		digest, persistent := policyregistry.ServingConversationDigest(identity, clientSessionID)
-		scope = policyregistry.AdmissionScope{InstallationID: installationID, CredentialIdentity: identity, ConversationDigest: digest, Persistent: persistent}
-		timing.persistent = persistent
-		recordProjection()
-		previous, err := lockSessionBinding(ctx, queries, installationUUID, scope, &timing)
-		if err != nil {
-			return err
-		}
-		if err := policyregistry.RejectSessionChannelChange(previous, projection.Target); err != nil {
-			return err
-		}
-		profileStart := time.Now()
-		routingModel, inherited := policyregistry.AdmissionRoutingModel(ctx, previous)
-		if err := projectServingProfile(ctx, queries, installationUUID, subject, routingModel, &projection); err != nil {
-			return err
-		}
-		timing.projection += time.Since(profileStart)
-		clock := func(clockCtx context.Context) (time.Time, error) {
-			stamp, err := queries.GetServingAdmissionClock(clockCtx)
-			if err != nil {
-				return time.Time{}, err
-			}
-			return stamp.Time, nil
-		}
-		decideStart := time.Now()
-		admitted, err = decide(ctx, policyregistry.SerializedAdmission{Projection: projection, Previous: previous, Clock: clock, Timings: &timing.registry})
-		timing.decide = time.Since(decideStart)
-		if err != nil {
-			return err
-		}
-		if !persistent {
-			return nil
-		}
-		if inherited && previous.Target == admitted.Target {
-			admitted.RoutingModel = routingModel
-		}
-		return persistSessionBinding(ctx, queries, installationUUID, scope, previous, admitted)
-	})
-	timing.transaction = time.Since(transactionStart)
+	request := admissionRequest{installationUUID: installationUUID, keyUUID: keyUUID, installationID: installationID, keyID: apiKeyID, sessionID: clientSessionID}
+	scope, admitted, err = r.admitWithProjection(ctx, request, decide, &timing)
 	if err != nil {
 		timing.outcome = admissionOutcomeFor(err)
 		return policyregistry.AdmissionScope{}, policyregistry.SessionReleaseBinding{}, logAdmissionFailure(ctx, installationID, err)
@@ -137,6 +73,131 @@ func (r *ServingAdmissionRepo) Admit(ctx context.Context, installationID, apiKey
 	timing.outcome = admissionAdmitted
 	timing.activationID = admitted.ActivationID
 	return scope, admitted, nil
+}
+
+type admissionRequest struct {
+	installationUUID, keyUUID        uuid.UUID
+	installationID, keyID, sessionID string
+}
+
+type admissionInput struct {
+	scope        policyregistry.AdmissionScope
+	projection   policyregistry.AdmissionProjection
+	previous     *policyregistry.SessionReleaseBinding
+	routingModel router.RoutingModel
+	inherited    bool
+}
+
+func (a admissionInput) matches(current admissionInput) bool {
+	return a.scope == current.scope && a.projection == current.projection &&
+		a.routingModel == current.routingModel && a.inherited == current.inherited &&
+		reflect.DeepEqual(a.previous, current.previous)
+}
+
+func (r *ServingAdmissionRepo) admitWithProjection(ctx context.Context, request admissionRequest, decide policyregistry.AdmissionDecision, timing *admissionTiming) (policyregistry.AdmissionScope, policyregistry.SessionReleaseBinding, error) {
+	var input admissionInput
+	if err := r.admissionTransaction(ctx, timing, func(queries *sqlc.Queries) (err error) {
+		input, err = r.loadAdmissionInput(ctx, queries, request, timing)
+		return err
+	}); err != nil {
+		return policyregistry.AdmissionScope{}, policyregistry.SessionReleaseBinding{}, err
+	}
+	for ctx.Err() == nil {
+		started := time.Now()
+		admitted, err := decide(ctx, policyregistry.SerializedAdmission{Projection: input.projection, Previous: input.previous, Clock: r.admissionClock, Timings: &timing.registry})
+		timing.decide += time.Since(started)
+		if err != nil {
+			return policyregistry.AdmissionScope{}, policyregistry.SessionReleaseBinding{}, err
+		}
+		var changed bool
+		err = r.admissionTransaction(ctx, timing, func(queries *sqlc.Queries) error {
+			current, err := r.loadAdmissionInput(ctx, queries, request, timing)
+			if err != nil {
+				return err
+			}
+			if changed = !input.matches(current); changed {
+				input = current
+				return nil
+			}
+			if !current.scope.Persistent {
+				return nil
+			}
+			if current.inherited && current.previous.Target == admitted.Target {
+				admitted.RoutingModel = current.routingModel
+			}
+			return persistSessionBinding(ctx, queries, request.installationUUID, current.scope, current.previous, admitted)
+		})
+		if err != nil {
+			return policyregistry.AdmissionScope{}, policyregistry.SessionReleaseBinding{}, err
+		}
+		if !changed {
+			return input.scope, admitted, nil
+		}
+	}
+	return policyregistry.AdmissionScope{}, policyregistry.SessionReleaseBinding{}, ctx.Err()
+}
+
+func (r *ServingAdmissionRepo) admissionTransaction(ctx context.Context, timing *admissionTiming, run func(*sqlc.Queries) error) error {
+	started := time.Now()
+	defer func() { timing.transaction += time.Since(started) }()
+	return pgx.BeginTxFunc(ctx, dbbudget.NewDBTX(r.pool), pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		return run(dbbudget.Queries(tx))
+	})
+}
+
+func (r *ServingAdmissionRepo) admissionClock(ctx context.Context) (time.Time, error) {
+	stamp, err := dbbudget.Queries(r.pool).GetServingAdmissionClock(ctx)
+	return stamp.Time, err
+}
+
+func (r *ServingAdmissionRepo) loadAdmissionInput(ctx context.Context, queries *sqlc.Queries, request admissionRequest, timing *admissionTiming) (admissionInput, error) {
+	projectionStart := time.Now()
+	input, err := r.loadAdmissionScope(ctx, queries, request)
+	timing.projection += time.Since(projectionStart)
+	if err != nil {
+		return admissionInput{}, err
+	}
+	timing.target, timing.persistent = input.projection.Target, input.scope.Persistent
+	input.previous, err = lockSessionBinding(ctx, queries, request.installationUUID, input.scope, timing)
+	if err != nil {
+		return admissionInput{}, err
+	}
+	if err := policyregistry.RejectSessionChannelChange(input.previous, input.projection.Target); err != nil {
+		return admissionInput{}, err
+	}
+	profileStart := time.Now()
+	input.routingModel, input.inherited = policyregistry.AdmissionRoutingModel(ctx, input.previous)
+	err = projectServingProfile(ctx, queries, request.installationUUID, input.subject, input.routingModel, &input.projection)
+	timing.projection += time.Since(profileStart)
+	return input.admissionInput, err
+}
+
+type admissionScopeProjection struct {
+	admissionInput
+	subject *auth.CredentialSubject
+}
+
+func (r *ServingAdmissionRepo) loadAdmissionScope(ctx context.Context, queries *sqlc.Queries, request admissionRequest) (admissionScopeProjection, error) {
+	installation, err := queries.GetServingInstallationForAdmission(ctx, request.installationUUID)
+	if err != nil {
+		return admissionScopeProjection{}, err
+	}
+	subject, err := admitServingCredential(ctx, queries, request.installationUUID, request.keyUUID, request.keyID, request.installationID)
+	if err != nil {
+		return admissionScopeProjection{}, err
+	}
+	projection, err := r.projectServingTarget(ctx, queries, request.installationUUID, subject)
+	if err != nil {
+		return admissionScopeProjection{}, err
+	}
+	projection.RoutingControlsDigest = policyregistry.RoutingControlsDigest(installation.AllowedModels, installation.ExcludedModels, installation.ExcludedProviders, installation.RoutingStrategy)
+	identity := request.keyID
+	if subject != nil {
+		identity = subject.ID
+	}
+	digest, persistent := policyregistry.ServingConversationDigest(identity, request.sessionID)
+	scope := policyregistry.AdmissionScope{InstallationID: request.installationID, CredentialIdentity: identity, ConversationDigest: digest, Persistent: persistent}
+	return admissionScopeProjection{admissionInput: admissionInput{scope: scope, projection: projection}, subject: subject}, nil
 }
 
 var _ policyregistry.ServingAdmissionStore = (*ServingAdmissionRepo)(nil)

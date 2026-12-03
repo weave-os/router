@@ -2,6 +2,7 @@ package routingpolicy
 
 import (
 	"context"
+	"maps"
 	"sync"
 	"time"
 
@@ -28,34 +29,35 @@ func NewGlobalAutomaticExclusionCache(store candidates.GlobalAutomaticExclusionS
 func (c *GlobalAutomaticExclusionCache) Snapshot(ctx context.Context, now func() time.Time) map[string]string {
 	c.mu.Lock()
 	if c.loaded && now().Sub(c.refreshedAt) < GlobalAutomaticExclusionTTL {
-		byModel := c.byModel
+		byModel := maps.Clone(c.byModel)
 		c.mu.Unlock()
 		return byModel
 	}
 	if c.refreshing {
-		byModel := c.byModel
+		byModel := maps.Clone(c.byModel)
 		c.mu.Unlock()
 		return byModel
 	}
 	c.refreshing = true
-	stale := c.byModel
+	stale, loaded := c.byModel, c.loaded
 	c.mu.Unlock()
 
 	byModel, err := c.store.ListGlobalAutomaticRoutingExclusions(ctx)
+	byModel = maps.Clone(byModel)
 	c.mu.Lock()
 	c.refreshing = false
 	if err != nil {
 		c.mu.Unlock()
 		observability.FromContext(ctx).Error("Failed to refresh global automatic-routing exclusions",
 			"err", err,
-			"serving_stale_snapshot", c.loaded,
+			"serving_stale_snapshot", loaded,
 			"cached_model_count", len(stale),
 		)
-		return stale
+		return maps.Clone(stale)
 	}
 	c.byModel = byModel
 	c.refreshedAt = now()
 	c.loaded = true
 	c.mu.Unlock()
-	return byModel
+	return maps.Clone(byModel)
 }

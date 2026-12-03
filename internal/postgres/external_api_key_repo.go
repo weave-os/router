@@ -12,6 +12,7 @@ import (
 	"weave-os/router/internal/sqlc"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 type ExternalAPIKeyRepo struct {
@@ -108,16 +109,30 @@ func (r *ExternalAPIKeyRepo) GetForInstallation(ctx context.Context, installatio
 	return keys, nil
 }
 
-func (r *ExternalAPIKeyRepo) SoftDeleteByProvider(ctx context.Context, installationID, provider string) error {
-	installationUUID, err := uuid.Parse(installationID)
+func (r *ExternalAPIKeyRepo) Replace(ctx context.Context, params auth.CreateExternalAPIKeyParams) (*auth.ExternalAPIKey, error) {
+	installationUUID, err := uuid.Parse(params.InstallationID)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	q := dbbudget.Queries(r.tx)
-	return q.SoftDeleteExternalAPIKeyByProvider(ctx, sqlc.SoftDeleteExternalAPIKeyByProviderParams{
-		InstallationID: installationUUID,
-		Provider:       provider,
+	var created *auth.ExternalAPIKey
+	err = pgx.BeginFunc(ctx, dbbudget.NewDBTX(r.tx), func(tx pgx.Tx) error {
+		queries := dbbudget.Queries(tx)
+		if err := queries.LockExternalAPIKeyReplacement(ctx, installationUUID.String()+"/"+params.Provider); err != nil {
+			return err
+		}
+		if err := queries.SoftDeleteExternalAPIKeyByProvider(ctx, sqlc.SoftDeleteExternalAPIKeyByProviderParams{
+			InstallationID: installationUUID,
+			Provider:       params.Provider,
+		}); err != nil {
+			return err
+		}
+		created, err = (&ExternalAPIKeyRepo{tx: tx}).Create(ctx, params)
+		return err
 	})
+	if err != nil {
+		return nil, err
+	}
+	return created, nil
 }
 
 func (r *ExternalAPIKeyRepo) UpdateModelAliases(ctx context.Context, installationID, id string, aliases map[string]string) (*auth.ExternalAPIKey, error) {

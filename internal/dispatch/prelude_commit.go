@@ -93,6 +93,9 @@ func (b *PreludeBuffer) Discard() {
 	}
 	if b.OnDiscard != nil {
 		b.OnDiscard()
+		if b.committed.Load() {
+			return
+		}
 	}
 	b.bufStatus = 0
 	b.bufBody.Reset()

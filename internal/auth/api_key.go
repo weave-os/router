@@ -70,6 +70,7 @@ type CreateAPIKeyParams struct {
 }
 
 type APIKeyRepository interface {
+	Replace(ctx context.Context, oldID string, params CreateAPIKeyParams) (*APIKey, error)
 	Create(ctx context.Context, params CreateAPIKeyParams) (*APIKey, error)
 	GetActiveByHashWithInstallation(ctx context.Context, keyHash string) (*APIKey, *Installation, error)
 	ListForInstallation(ctx context.Context, installationID string) ([]*APIKey, error)
