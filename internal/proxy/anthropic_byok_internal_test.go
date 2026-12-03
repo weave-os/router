@@ -15,6 +15,7 @@ import (
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/credentials/usage"
 	"weave-os/router/internal/dispatch"
+	"weave-os/router/internal/flags"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/providers/anthropic"
 	"weave-os/router/internal/requestcontext"
@@ -223,4 +224,36 @@ func TestPlanFirstAnthropicBYOKKeepsCallerLoginAcrossAlternatives(t *testing.T) 
 			}
 		})
 	}
+}
+
+func TestAlternativeOfAnotherProviderIgnoresCallerHeaders(t *testing.T) {
+	const callerChosenToken = "synthetic-caller-chosen-token"
+	claude := &bypassFakeProvider{proxyErr: &providers.UpstreamErrorResponse{Status: http.StatusServiceUnavailable}}
+	codex := &bypassFakeProvider{respBody: "codex answer"}
+	leaser := &scriptedSubscriptionLeaser{leases: []subscriptions.Lease{{AccountID: "synthetic-codex-seat", AccessToken: "synthetic-codex-seat"}}}
+	svc := newServiceWithProviders(t, map[string]providers.Client{providers.ProviderAnthropic: claude, providers.ProviderOpenAI: codex}).WithManagedSubscriptions(leaser)
+	byok := &auth.ExternalAPIKey{Provider: providers.ProviderAnthropic, FundingPriority: auth.FundingPriorityPlanFirst, Plaintext: []byte("synthetic-byok")}
+	ctx := context.WithValue(context.Background(), credentials.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{byok})
+	ctx = credentials.WithManagedSubscriptionCandidates(ctx, []*auth.SubscriptionAccount{{ID: "synthetic-codex-seat", Provider: auth.SubscriptionProviderCodex, Enabled: true, State: auth.SubscriptionAccountStateUnknown}})
+	ctx = flags.WithOverrides(ctx, flags.Overrides{Bools: map[flags.Key]bool{flags.KeyOwnSeatFirst: true}})
+	headers := http.Header{}
+	headers.Set("x-api-key", "sk-ant-api03-synthetic-caller-key")
+	headers.Set("Authorization", "Bearer "+callerChosenToken)
+	headers.Set(requestcontext.ChatGPTAccountIDHeader, "synthetic-caller-chosen-account")
+	model := catalog.ModelIDClaudeOpus48.String()
+	ctx = svc.resolveCredentials(ctx, providers.ProviderAnthropic, model, headers)
+
+	recorder := httptest.NewRecorder()
+	buffer := newPreludeBuffer(recorder)
+	in := plannedInputs(t.Context(), recorder, buffer, []catalog.ProviderBinding{{Provider: providers.ProviderAnthropic}}, nil)
+	in.InitialDecision = router.Decision{Provider: providers.ProviderAnthropic, Model: model}
+	in.SubscriptionStateHeaders = headers
+	in.Alternatives = []router.Decision{{Provider: providers.ProviderOpenAI, Model: codexCoveredModel}}
+	in.BuildAlternative = func(router.Decision) (dispatch.UpstreamAttempt, error) { return in.Attempt, nil }
+	_, _ = fallbackFor(svc).Dispatch(ctx, in)
+
+	require.Equal(t, 1, codex.dispatches, "the Codex alternative must be attempted after the Claude target fails")
+	creds := credentials.CredentialsFromContext(codex.capturedCtx)
+	require.NotNil(t, creds)
+	require.NotEqual(t, []byte(callerChosenToken), creds.APIKey, "an inbound header must not fund an alternative on another provider")
 }
