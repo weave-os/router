@@ -654,7 +654,7 @@ Set or clear it with the internal service token (no deploy needed; cached instal
 
 ```bash
 curl -X PUT "$ROUTER_URL/internal/v1/installations/$INSTALLATION_ID/route-rate-limit" \
-  -H "Authorization: Bearer $ROUTER_INTERNAL_SERVICE_TOKEN" -H "Content-Type: application/json" \
+  -H "X-Weave-Internal-Token: $ROUTER_INTERNAL_SERVICE_TOKEN" -H "Content-Type: application/json" \
   -d '{"requests_per_minute": 10000}'   # or null to remove the limit
 ```
 

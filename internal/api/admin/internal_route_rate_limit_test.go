@@ -65,7 +65,7 @@ func TestInternalSetRouteRateLimitClearsLimit(t *testing.T) {
 }
 
 func TestInternalSetRouteRateLimitRejectsInvalidLimits(t *testing.T) {
-	for _, body := range []string{`{"requests_per_minute":0}`, `{"requests_per_minute":-5}`, `{"requests_per_minute":10000001}`, `not json`} {
+	for _, body := range []string{`{"requests_per_minute":0}`, `{"requests_per_minute":-5}`, `{"requests_per_minute":10000001}`, `not json`, `{}`, `{"request_per_minute":null}`, `{"requests_per_minute":"10"}`} {
 		repo := &routeRateLimitRepo{}
 		rec := putRouteRateLimit(t, repo, routeRateLimitInstallationID, body)
 		assert.Equal(t, http.StatusBadRequest, rec.Code, body)

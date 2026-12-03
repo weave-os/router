@@ -42,6 +42,7 @@ type keyState struct {
 	windowStart time.Time
 	shared      WindowTotals
 	pending     []pendingCount
+	inFlight    []pendingCount
 	lastSeen    time.Time
 }
 
@@ -66,13 +67,13 @@ func NewSharedLimiter(store WindowStore, now func() time.Time, onSyncError func(
 }
 
 func (l *SharedLimiter) Admit(installationID string, perMinute int) Decision {
-	at := l.now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	at := l.now()
 	state := l.stateAt(installationID, at)
 	state.lastSeen = at
-	current := state.shared.Current + state.pendingIn(state.windowStart)
-	weightedPrevious := float64(state.shared.Previous) * (1 - float64(at.Sub(state.windowStart))/float64(Window))
+	current := state.shared.Current + state.localIn(state.windowStart)
+	weightedPrevious := float64(state.shared.Previous+state.localIn(state.windowStart.Add(-Window))) * (1 - float64(max(at.Sub(state.windowStart), 0))/float64(Window))
 	estimate := weightedPrevious + float64(current)
 	reset := state.windowStart.Add(Window)
 	if estimate+1 <= float64(perMinute) {
@@ -90,21 +91,25 @@ func (l *SharedLimiter) stateAt(installationID string, at time.Time) *keyState {
 		l.keys[installationID] = state
 		return state
 	}
-	if state.windowStart.Equal(windowStart) {
+	if !windowStart.After(state.windowStart) {
 		return state
 	}
 	previous := int64(0)
 	if state.windowStart.Equal(windowStart.Add(-Window)) {
-		previous = state.shared.Current + state.pendingIn(state.windowStart)
+		previous = state.shared.Current
 	}
 	state.windowStart = windowStart
 	state.shared = WindowTotals{Previous: previous}
 	return state
 }
 
-func (s *keyState) pendingIn(windowStart time.Time) int64 {
+func (s *keyState) localIn(windowStart time.Time) int64 {
+	return countIn(s.pending, windowStart) + countIn(s.inFlight, windowStart)
+}
+
+func countIn(counts []pendingCount, windowStart time.Time) int64 {
 	var total int64
-	for _, entry := range s.pending {
+	for _, entry := range counts {
 		if entry.windowStart.Equal(windowStart) {
 			total += entry.count
 		}
@@ -113,13 +118,17 @@ func (s *keyState) pendingIn(windowStart time.Time) int64 {
 }
 
 func (s *keyState) addPending(windowStart time.Time, count int64) {
-	for i := range s.pending {
-		if s.pending[i].windowStart.Equal(windowStart) {
-			s.pending[i].count += count
-			return
+	s.pending = addCount(s.pending, windowStart, count)
+}
+
+func addCount(counts []pendingCount, windowStart time.Time, count int64) []pendingCount {
+	for i := range counts {
+		if counts[i].windowStart.Equal(windowStart) {
+			counts[i].count += count
+			return counts
 		}
 	}
-	s.pending = append(s.pending, pendingCount{windowStart: windowStart, count: count})
+	return append(counts, pendingCount{windowStart: windowStart, count: count})
 }
 
 func retryAfter(windowStart, at time.Time, previous, current int64, perMinute int) time.Duration {
@@ -171,11 +180,13 @@ func (l *SharedLimiter) takePending(at time.Time) []syncItem {
 			continue
 		}
 		hasCurrent := false
+		state.inFlight = nil
 		for _, entry := range state.pending {
 			if entry.windowStart.Before(at.Add(-windowRetention)) {
 				continue
 			}
 			items = append(items, syncItem{installationID: installationID, windowStart: entry.windowStart, count: entry.count})
+			state.inFlight = append(state.inFlight, entry)
 			hasCurrent = hasCurrent || entry.windowStart.Equal(state.windowStart)
 		}
 		state.pending = nil
@@ -193,14 +204,18 @@ func (l *SharedLimiter) applySync(item syncItem, totals WindowTotals, err error)
 	if !ok {
 		return
 	}
+	state.inFlight = addCount(state.inFlight, item.windowStart, -item.count)
 	if err != nil {
 		if item.count > 0 {
 			state.addPending(item.windowStart, item.count)
 		}
 		return
 	}
-	if state.windowStart.Equal(item.windowStart) {
+	switch {
+	case state.windowStart.Equal(item.windowStart):
 		state.shared = totals
+	case state.windowStart.Add(-Window).Equal(item.windowStart):
+		state.shared.Previous = totals.Current
 	}
 }
 

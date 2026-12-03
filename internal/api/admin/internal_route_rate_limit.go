@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -11,7 +12,7 @@ import (
 )
 
 type internalRouteRateLimitRequest struct {
-	RequestsPerMinute *int `json:"requests_per_minute"`
+	RequestsPerMinute json.RawMessage `json:"requests_per_minute"`
 }
 
 type internalRouteRateLimitResponse struct {
@@ -23,11 +24,12 @@ func InternalSetRouteRateLimitHandler(authSvc *auth.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		installationID := c.Param("installationID")
 		var req internalRouteRateLimitRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "Invalid request body."})
+		var perMinute *int
+		if err := c.ShouldBindJSON(&req); err != nil || len(req.RequestsPerMinute) == 0 || json.Unmarshal(req.RequestsPerMinute, &perMinute) != nil {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "Body must set requests_per_minute to a positive integer or null."})
 			return
 		}
-		err := authSvc.SetInstallationRouteRequestsPerMinute(c.Request.Context(), installationID, req.RequestsPerMinute)
+		err := authSvc.SetInstallationRouteRequestsPerMinute(c.Request.Context(), installationID, perMinute)
 		switch {
 		case errors.Is(err, auth.ErrInvalidRouteRequestsPerMinute):
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -37,7 +39,7 @@ func InternalSetRouteRateLimitHandler(authSvc *auth.Service) gin.HandlerFunc {
 			observability.FromGin(c).Error("Failed to set installation route rate limit", "installation_id", installationID, "err", err)
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Failed to set installation route rate limit."})
 		default:
-			c.JSON(http.StatusOK, internalRouteRateLimitResponse{InstallationID: installationID, RequestsPerMinute: req.RequestsPerMinute})
+			c.JSON(http.StatusOK, internalRouteRateLimitResponse{InstallationID: installationID, RequestsPerMinute: perMinute})
 		}
 	}
 }

@@ -181,3 +181,60 @@ func TestSharedLimiterRunStopsWithContext(t *testing.T) {
 		t.Fatal("Run did not stop after its context was cancelled")
 	}
 }
+
+type hookedWindowStore struct {
+	*memoryWindowStore
+	duringAdd func()
+}
+
+func (s *hookedWindowStore) AddRequests(ctx context.Context, installationID string, windowStart, previousWindowStart time.Time, count int64) (WindowTotals, error) {
+	if s.duringAdd != nil {
+		s.duringAdd()
+	}
+	return s.memoryWindowStore.AddRequests(ctx, installationID, windowStart, previousWindowStart, count)
+}
+
+func TestSharedLimiterCountsRequestsWhileTheirSyncIsInFlight(t *testing.T) {
+	store := &hookedWindowStore{memoryWindowStore: newMemoryWindowStore()}
+	clock := &testClock{at: windowOrigin.Add(5 * time.Second)}
+	limiter := NewSharedLimiter(store, clock.now, nil)
+	if got := admitN(t, limiter, routeKey, 10, 10); got != 10 {
+		t.Fatalf("admitted %d, want 10", got)
+	}
+	inFlightAdmits := -1
+	store.duringAdd = func() { inFlightAdmits = admitN(t, limiter, routeKey, 10, 5) }
+	limiter.Sync(context.Background())
+	if inFlightAdmits != 0 {
+		t.Fatalf("admitted %d while the batch was being written, want 0", inFlightAdmits)
+	}
+}
+
+func TestSharedLimiterKeepsUnflushedPreviousWindowCounts(t *testing.T) {
+	store := newMemoryWindowStore()
+	store.failing = true
+	clock := &testClock{at: windowOrigin.Add(55 * time.Second)}
+	limiter := NewSharedLimiter(store, clock.now, nil)
+	if got := admitN(t, limiter, routeKey, 10, 10); got != 10 {
+		t.Fatalf("admitted %d, want 10", got)
+	}
+	clock.at = windowOrigin.Add(Window + time.Second)
+	limiter.Sync(context.Background())
+	if got := admitN(t, limiter, routeKey, 10, 5); got != 0 {
+		t.Fatalf("admitted %d with the previous minute unflushed and nearly unweighted, want 0", got)
+	}
+}
+
+func TestSharedLimiterIgnoresOlderTimestampsAfterRollover(t *testing.T) {
+	store := newMemoryWindowStore()
+	clock := &testClock{at: windowOrigin.Add(30 * time.Second)}
+	limiter := NewSharedLimiter(store, clock.now, nil)
+	admitN(t, limiter, routeKey, 10, 4)
+	limiter.Sync(context.Background())
+	clock.at = windowOrigin.Add(Window)
+	admitN(t, limiter, routeKey, 10, 1)
+	clock.at = windowOrigin.Add(Window - time.Millisecond)
+	admitN(t, limiter, routeKey, 10, 1)
+	if got := limiter.keys[routeKey].shared.Previous; got != 4 {
+		t.Fatalf("previous window = %d after an older timestamp, want the synced 4 kept", got)
+	}
+}
