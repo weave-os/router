@@ -1,0 +1,41 @@
+docs/CONFIGURATION.md
+  s_7f129a79c4208e::t_f670f1e3d7bcf4 1015-1020
+internal/policyregistry/serving_admission_timing_test.go
+  s_7f129a79c4208e::t_2cf734095ac96b 95-110
+internal/policyregistry/serving_contract_v3_test.go
+  s_7f129a79c4208e::t_d59408169bde0e 407
+internal/policyregistry/serving_exact_rollback_test.go
+  s_7f129a79c4208e::t_d6f9a817a7f7fd 72
+internal/policyregistry/serving_lifecycle.go
+  s_7f129a79c4208e::t_a13f6157fa4237 27-28,285-287,325
+internal/policyregistry/serving_routing_model.go
+  s_7f129a79c4208e::t_175c56719bf9c9 6,58-60
+internal/policyregistry/serving_routing_model_test.go
+  s_7f129a79c4208e::t_98ce7b77a5a6c5 236,249-263
+internal/policyregistry/serving_test.go
+  s_7f129a79c4208e::t_270918523639b8 505
+internal/postgres/serving/admission_steps.go
+  s_7f129a79c4208e::t_cc0822b88c911a 147
+internal/postgres/serving/admission_test.go
+  s_7f129a79c4208e::t_cd7f75fa1857a6 4,92-93
+internal/server/middleware/serving_admission.go
+  s_7f129a79c4208e::t_6cbbdd06b7291f 114-115,133-136
+internal/server/middleware/serving_admission_test.go
+  s_7f129a79c4208e::t_fd864cb3b82043 5,7,364-421
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "da187f72d27d9cf027f5a926b743beb9de7e4936",
+  "prompts": {},
+  "sessions": {
+    "s_7f129a79c4208e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "eb24494a-9a52-4702-abbf-2e9c71e35553",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "review <r@x>"
+    }
+  }
+}
