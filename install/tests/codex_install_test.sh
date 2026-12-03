@@ -145,15 +145,9 @@ grep -Fq '<!-- weave-router managed disable-routing skill -->' "$skill" \
 grep -Fq 'weave-router off --codex' "$skill" \
   || fail "Codex disable-routing skill does not use the safe off toggle"
 # The skill's npx line must not let the session's repo (its .npmrc or
-# node_modules) pick the package, and runs the version that installed it.
-pkg_json="$(dirname "$installer")/package.json"
-[ -f "$pkg_json" ] || pkg_json="$(dirname "$installer")/npm/package.json"
-pkg_version="$(sed -nE 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/p' "$pkg_json" | head -n 1)"
-[ -n "$pkg_version" ] || fail "could not read the installer's package version from $pkg_json"
-grep -Fq "(cd \"\$HOME\" && WEAVE_TOGGLE_DIR=\"\$OLDPWD\" npx --prefix \"\$HOME\" --ignore-scripts --package @weave-os/router@$pkg_version -y -- sh -c 'cd \"\$WEAVE_TOGGLE_DIR\" && exec weave-router \"\$@\"' weave-router off --codex" "$skill" \
-  || fail "Codex disable-routing skill does not run a pinned, repo-independent npx"
-grep -Fq '{{VERSION}}' "$skill" \
-  && fail "Codex disable-routing skill still carries the unsubstituted {{VERSION}} token"
+# node_modules) pick the package.
+grep -Fq "(cd \"\$HOME\" && WEAVE_TOGGLE_DIR=\"\$OLDPWD\" npx --prefix \"\$HOME\" --ignore-scripts --package @weave-os/router -y -- sh -c 'cd \"\$WEAVE_TOGGLE_DIR\" && exec weave-router \"\$@\"' weave-router off --codex" "$skill" \
+  || fail "Codex disable-routing skill does not run a repo-independent npx"
 
 for alias in fm ufm rf; do
   alias_skill="$home/.codex/skills/$alias/SKILL.md"
@@ -906,10 +900,8 @@ grep -Fq -- '--scope project' "$proj_hook" \
   || fail "project-scope hook did not bake in its scope; it would flip the user-scope install"
 grep -Fq '{{SCOPE}}' "$proj_hook" \
   && fail "the installed hook still carries the unsubstituted {{SCOPE}} token"
-grep -Fq '{{VERSION}}' "$proj_hook" \
-  && fail "the installed hook still carries the unsubstituted {{VERSION}} token"
-grep -Fq -- "--prefix \"\$HOME\" --ignore-scripts --package @weave-os/router@$pkg_version -y" "$proj_hook" \
-  || fail "the installed hook does not run a pinned, repo-independent npx"
+grep -Fq -- "--prefix \"\$HOME\" --ignore-scripts --package @weave-os/router -y" "$proj_hook" \
+  || fail "the installed hook does not run a repo-independent npx"
 
 
 # ---------- an unowned file at the hook path is never registered ----------

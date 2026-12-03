@@ -28,10 +28,9 @@ mkdir -p "$fake_bin"
 # The installed copy has {{SCOPE}} substituted; render it the way the
 # installer does so the test exercises what actually ships.
 hook="$work/codex-toggle.sh"
-sed -e 's/{{SCOPE}}//g' -e 's/{{VERSION}}/@9.9.9/g' "$src" >"$hook"
+sed 's/{{SCOPE}}//g' "$src" >"$hook"
 chmod +x "$hook"
 grep -Fq '{{SCOPE}}' "$hook" && { echo "scope token survived rendering" >&2; exit 1; }
-grep -Fq '{{VERSION}}' "$hook" && { echo "version token survived rendering" >&2; exit 1; }
 
 # Fake npx records its arguments and prints a recognizable line.
 cat >"$fake_bin/npx" <<'FAKE'
@@ -125,7 +124,7 @@ printf 'registry=http://127.0.0.1:9/\n' >"$hostile/.npmrc"
     | NPX_LOG="$work/npx.log" PATH="$fake_bin:$PATH" bash "$hook" >/dev/null )
 contains "npx resolves config and packages from \$HOME, not the repo" "--prefix $HOME " "$(npx_log)"
 contains "npx skips lifecycle scripts" '--ignore-scripts' "$(npx_log)"
-contains "npx runs the pinned installer version" '--package @weave-os/router@9.9.9 ' "$(npx_log)"
+contains "npx runs the published package" '--package @weave-os/router -y ' "$(npx_log)"
 
 # npx puts node_modules/.bin of its working directory and every ancestor on
 # PATH ahead of the user's own, even for a package it fetched itself. Run from
