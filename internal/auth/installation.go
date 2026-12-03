@@ -26,6 +26,7 @@ type Installation struct {
 	PreferredModels                  []string
 	FastModeModels                   []string
 	RouteDecisionModelAliases        map[string]string
+	RouteRequestsPerMinute           *int
 	RoutingQualityWeight             *float64
 	UsageBypassEnabled               bool
 	UsageBypassThreshold             *float64
@@ -64,6 +65,7 @@ type InstallationRepository interface {
 	MarkFirstRequestServed(ctx context.Context, id string) error
 	UpdateFastModeModels(ctx context.Context, externalID, id string, models []string) error
 	UpdateRouteDecisionModelAliases(ctx context.Context, externalID, id string, aliases map[string]string) error
+	UpdateRouteRequestsPerMinute(ctx context.Context, id string, perMinute *int) error
 	UpdateExcludedModels(ctx context.Context, externalID, id string, models []string) error
 	UpdateAllowedModels(ctx context.Context, externalID, id string, models []string) error
 	UpdateExcludedProviders(ctx context.Context, externalID, id string, providerNames []string) error

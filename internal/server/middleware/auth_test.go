@@ -173,6 +173,10 @@ func (fakeInstallationRepository) UpdateExcludedModels(ctx context.Context, exte
 	return errors.New("not used")
 }
 
+func (fakeInstallationRepository) UpdateRouteRequestsPerMinute(context.Context, string, *int) error {
+	return nil
+}
+
 func (fakeInstallationRepository) UpdateRouteDecisionModelAliases(context.Context, string, string, map[string]string) error {
 	return errors.New("not used")
 }
