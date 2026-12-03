@@ -30,10 +30,10 @@ func (e *AllowedModelsHeaderError) Error() string {
 	return fmt.Sprintf("invalid %s header: %s", requestcontext.AllowedModelsHeader, e.Reason)
 }
 
-func ParseAllowedModelsHeader(raw string, installationAllowed []string, routeDecisionAliases map[string]string) (RequestAllowedModels, error) {
+func ParseAllowedModelsHeader(raw string, installationAllowed []string, returnedModelNames ...map[string]string) (RequestAllowedModels, error) {
 	requested := make([]string, 0, 4)
 	seen := make(map[string]struct{}, 4)
-	fromAlias := routeDecisionAliasResolver(routeDecisionAliases)
+	fromAlias := routeDecisionAliasResolver(returnedModelNames)
 	for _, part := range strings.Split(raw, ",") {
 		part = strings.TrimSpace(part)
 		if part == "" {
@@ -73,12 +73,31 @@ func ParseAllowedModelsHeader(raw string, installationAllowed []string, routeDec
 	return RequestAllowedModels{Requested: requested, Effective: effective}, nil
 }
 
-func routeDecisionAliasResolver(aliases map[string]string) func(string) string {
-	if len(aliases) == 0 {
+func routeDecisionAliasResolver(aliasMaps []map[string]string) func(string) string {
+	exact := map[string]string{}
+	folded := map[string]string{}
+	for _, aliases := range aliasMaps {
+		mapExact, mapFolded := indexRouteDecisionAliases(aliases)
+		addMissingNames(exact, mapExact)
+		addMissingNames(folded, mapFolded)
+	}
+	if len(exact) == 0 {
 		return func(name string) string { return name }
 	}
-	exact := make(map[string]string, len(aliases))
-	folded := make(map[string]string, len(aliases))
+	return func(name string) string {
+		if model, ok := exact[name]; ok {
+			return model
+		}
+		if model, ok := folded[foldRouteDecisionAlias(name)]; ok {
+			return model
+		}
+		return name
+	}
+}
+
+func indexRouteDecisionAliases(aliases map[string]string) (exact, folded map[string]string) {
+	exact = make(map[string]string, len(aliases))
+	folded = make(map[string]string, len(aliases))
 	ambiguous := make(map[string]struct{})
 	for model, alias := range aliases {
 		alias = strings.TrimSpace(alias)
@@ -92,14 +111,14 @@ func routeDecisionAliasResolver(aliases map[string]string) func(string) string {
 	for key := range ambiguous {
 		delete(folded, key)
 	}
-	return func(name string) string {
-		if model, ok := exact[name]; ok {
-			return model
+	return exact, folded
+}
+
+func addMissingNames(names, more map[string]string) {
+	for name, model := range more {
+		if _, taken := names[name]; !taken {
+			names[name] = model
 		}
-		if model, ok := folded[foldRouteDecisionAlias(name)]; ok {
-			return model
-		}
-		return name
 	}
 }
 

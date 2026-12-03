@@ -23,8 +23,8 @@ func serverServices(proxySvc *proxy.Service, ingressFormats ingress.Formats) ser
 		ClassifierThreads:         proxySvc,
 		ClassifierThreadAdmission: proxySvc,
 		AllowedModelsHeader:       ingressFormats,
-		ParseAllowedModelsHeader: func(raw string, installationAllowed []string, routeDecisionAliases map[string]string) (any, error) {
-			return proxy.ParseAllowedModelsHeader(raw, installationAllowed, routeDecisionAliases)
+		ParseAllowedModelsHeader: func(raw string, installationAllowed []string, returnedModelNames ...map[string]string) (any, error) {
+			return proxy.ParseAllowedModelsHeader(raw, installationAllowed, returnedModelNames...)
 		},
 		ResolveModelName: proxy.ResolveModelName,
 		RoutingCatalog:   proxy.NewRoutingCatalog(proxySvc),

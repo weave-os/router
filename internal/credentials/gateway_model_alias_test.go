@@ -28,3 +28,16 @@ func TestGatewayModelAlias_ReadsOnlyTheNamedGatewaysUsableKey(t *testing.T) {
 	_, ok = credentials.GatewayModelAlias(keys, providers.ProviderOpenAIGateway, "gpt-5.6-sol")
 	assert.False(t, ok)
 }
+
+func TestGatewayModelAliasMaps_ListsUsableGatewayKeysInProviderOrder(t *testing.T) {
+	keys := []*auth.ExternalAPIKey{
+		{Provider: providers.ProviderOpenAIGateway, Plaintext: []byte("k"), ModelAliases: map[string]string{"gpt-6-luna": "openai-gpt-6-luna"}},
+		{Provider: providers.ProviderAnthropicGateway, Plaintext: []byte("k"), ModelAliases: map[string]string{"claude-sonnet-5-5": "gateway-sonnet"}},
+		{Provider: providers.ProviderOpenAI, Plaintext: []byte("k"), ModelAliases: map[string]string{"gpt-6-luna": "deployment-luna"}},
+	}
+
+	assert.Equal(t, []map[string]string{
+		{"claude-sonnet-5-5": "gateway-sonnet"},
+		{"gpt-6-luna": "openai-gpt-6-luna"},
+	}, credentials.GatewayModelAliasMaps(keys))
+}

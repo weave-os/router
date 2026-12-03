@@ -1200,8 +1200,9 @@ overload circuit is open joins the same soft set.
 ### Request-scoped model subset (`x-weave-allowed-models`)
 
 `x-weave-allowed-models` narrows one request to a comma-separated list of
-catalog IDs or aliases. On an installation with a route-decision model map,
-each entry is first looked up among the map's returned names (exact match,
+catalog IDs or aliases. Each entry is first looked up among the names compact
+`/v1/route` can return: the installation's route-decision model map, then the
+`model_aliases` of its usable BYOK gateway keys (exact match,
 then ignoring case, `.`/`_`/space-vs-`-` spelling and any `:effort` suffix,
 unless two names fold to the same spelling) and replaced by its catalog model,
 so a gateway can send back the names `/v1/route` returns. The list is intersected with the installation's

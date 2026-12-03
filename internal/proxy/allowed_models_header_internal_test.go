@@ -290,3 +290,15 @@ func TestReadmitForcedModel_GatewayBypassKeepsUnsignedHistoryGeminiExclusion(t *
 	assert.Contains(t, s.readmitForcedModel(ctx, req, unsigned, translate.RoutingFeatures{MaxTokens: 16}, pin), gemini,
 		"gemini-3.x cannot take unsigned tool-call history")
 }
+
+func TestParseAllowedModelsHeader_TranslatesGatewayKeyNames(t *testing.T) {
+	got, err := ParseAllowedModelsHeader("gateway-sol", nil, nil, map[string]string{testSol: "gateway-sol"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{testSol}, got.Effective)
+}
+
+func TestParseAllowedModelsHeader_EarlierNameMapWinsASharedName(t *testing.T) {
+	got, err := ParseAllowedModelsHeader("shared-name", nil, map[string]string{testSol: "shared-name"}, map[string]string{testTerra: "shared-name"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{testSol}, got.Effective)
+}

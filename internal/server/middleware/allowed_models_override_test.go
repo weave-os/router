@@ -39,8 +39,8 @@ func runAllowedModelsMiddlewareWithDefault(t *testing.T, installation *auth.Inst
 		}
 		c.Next()
 	})
-	engine.Use(middleware.WithAllowedModelsOverride(stubAllowedModelsGate(deploymentDefault), func(raw string, installationAllowed []string, routeDecisionAliases map[string]string) (any, error) {
-		return proxy.ParseAllowedModelsHeader(raw, installationAllowed, routeDecisionAliases)
+	engine.Use(middleware.WithAllowedModelsOverride(stubAllowedModelsGate(deploymentDefault), func(raw string, installationAllowed []string, returnedModelNames ...map[string]string) (any, error) {
+		return proxy.ParseAllowedModelsHeader(raw, installationAllowed, returnedModelNames...)
 	}))
 	var observed proxy.RequestAllowedModels
 	var ok bool
