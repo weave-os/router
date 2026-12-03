@@ -338,7 +338,7 @@ func (s *Service) runTurnLoop(
 		var decision router.Decision
 		var passthrough bool
 		var err error
-		ctx, decision, passthrough, err = s.passthroughDecision(ctx, req)
+		ctx, decision, passthrough, err = turnPassthroughDecision(ctx, s, req, res.TurnType)
 		if err != nil {
 			return res, err
 		}

@@ -44,8 +44,12 @@ func registerClientPassthroughRoutes(engine *gin.Engine, authSvc *auth.Service, 
 	)
 	passthroughGroup.Use(servingAdmissionMiddleware...)
 	passthroughGroup.POST("/v1/messages/count_tokens", anthropicapi.PassthroughHandler(services.Passthrough, services.ErrorVocab))
-	passthroughGroup.GET("/v1/models", withCodexCatalogExperimentState, openaiapi.ModelsHandler(anthropicapi.PassthroughHandler(services.Passthrough, services.ErrorVocab), services.CodexModelCatalog))
-	passthroughGroup.GET("/v1/models/:model", anthropicapi.PassthroughHandler(services.Passthrough, services.ErrorVocab))
+	modelsGroup := passthroughGroup.Group("")
+	if features.SubscriberAllowance != nil {
+		modelsGroup.Use(middleware.WithSubscriberProductScope(features.SubscriberAllowance))
+	}
+	modelsGroup.GET("/v1/models", withCodexCatalogExperimentState, openaiapi.ModelsHandler(anthropicapi.PassthroughHandler(services.Passthrough, services.ErrorVocab), services.CodexModelCatalog))
+	modelsGroup.GET("/v1/models/:model", anthropicapi.PassthroughHandler(services.Passthrough, services.ErrorVocab))
 	passthroughGroup.GET("/v1/codex/models", withCodexCatalogExperimentState, openaiapi.CodexCatalogHandler(services.CodexSelectionCatalog))
 	passthroughGroup.GET("/v1/display-settings", admin.DisplaySettingsHandler(authSvc, resolveCaller, authSvc, features.SeatUsage))
 	if services.CloudCode != nil {

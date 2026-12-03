@@ -24,6 +24,7 @@ type ToolNameWriter struct {
 	flusher        http.Flusher
 	names          map[string]string
 	restore        func([]byte, map[string]string) ([]byte, error)
+	transform      func([]byte, bool) ([]byte, error)
 	pending        bytes.Buffer
 	scanner        sse.Scanner
 	status         int
@@ -55,7 +56,7 @@ func (w *ToolNameWriter) WriteHeader(status int) {
 	w.status = status
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.streaming = strings.Contains(w.inner.Header().Get("Content-Type"), "text/event-stream") && status < 400
-	if (len(w.names) > 0 && status < 400) || w.streaming || isJSONMediaType(w.inner.Header().Get("Content-Type")) {
+	if (w.rewrites() && status < 400) || w.streaming || isJSONMediaType(w.inner.Header().Get("Content-Type")) {
 		w.Header().Del("Content-Length")
 	}
 	w.headersEmitted = true
@@ -89,7 +90,7 @@ func (w *ToolNameWriter) Write(chunk []byte) (int, error) {
 	if !w.headersEmitted {
 		w.WriteHeader(http.StatusOK)
 	}
-	if len(w.names) == 0 || w.status >= 400 {
+	if !w.rewrites() || w.status >= 400 {
 		return sse.WriteJSONChunk(w.inner, chunk)
 	}
 	w.pending.Write(chunk)
@@ -113,9 +114,27 @@ func (w *ToolNameWriter) Write(chunk []byte) (int, error) {
 	return len(chunk), nil
 }
 
+func (w *ToolNameWriter) rewrites() bool {
+	return len(w.names) > 0 || w.transform != nil
+}
+
+func (w *ToolNameWriter) rewrite(body []byte, stream bool) ([]byte, error) {
+	var err error
+	if w.transform != nil {
+		body, err = w.transform(body, stream)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(w.names) > 0 {
+		return w.restore(body, w.names)
+	}
+	return body, nil
+}
+
 func (w *ToolNameWriter) restoreRecord(record []byte) ([]byte, error) {
 	_, payload := sse.ParseEvent(record)
-	rewritten, err := w.restore(payload, w.names)
+	rewritten, err := w.rewrite(payload, true)
 	if err != nil || bytes.Equal(payload, rewritten) {
 		return record, err
 	}
@@ -133,7 +152,7 @@ func (w *ToolNameWriter) Finalize() error {
 		}
 	} else {
 		var err error
-		body, err = w.restore(body, w.names)
+		body, err = w.rewrite(body, false)
 		if err != nil {
 			return err
 		}

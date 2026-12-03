@@ -9,6 +9,7 @@ import (
 
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/router/catalog"
+	"weave-os/router/internal/subscriptions/entitlement"
 )
 
 var ErrForcedModelExcluded = errors.New("forced model is excluded")
@@ -17,6 +18,7 @@ type ForcedModelExcludedError struct {
 	Model           string
 	Reason          string
 	CreditsDisabled bool
+	ProductRefusal  error
 }
 
 func (e *ForcedModelExcludedError) Error() string { return e.Reason }
@@ -24,6 +26,9 @@ func (e *ForcedModelExcludedError) Error() string { return e.Reason }
 func (e *ForcedModelExcludedError) Unwrap() []error {
 	if e.CreditsDisabled {
 		return []error{ErrForcedModelExcluded, credentials.ErrWeaveCreditsDisabled}
+	}
+	if e.ProductRefusal != nil {
+		return []error{ErrForcedModelExcluded, e.ProductRefusal}
 	}
 	return []error{ErrForcedModelExcluded}
 }
@@ -33,6 +38,9 @@ func forcedModelExcluded(model, reason string) *ForcedModelExcludedError {
 }
 
 func (s *Service) forcedModelBinding(ctx context.Context, model, provider string) (string, *ForcedModelExcludedError) {
+	if refusal := credentials.ProductEligibilityRefusal(ctx, entitlement.ModelBoundaryFromContext(ctx), model); refusal != nil {
+		return "", &ForcedModelExcludedError{Model: model, Reason: refusal.Error(), ProductRefusal: refusal}
+	}
 	gateways := s.gatewayProvidersForRequest(ctx)
 	if len(gateways) == 0 && !modelPermittedByAllowlist(ctx, model) {
 		return "", forcedModelExcluded(model, fmt.Sprintf("%s is not on this organization's allowed-model list", model))

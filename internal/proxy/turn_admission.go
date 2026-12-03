@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/tidwall/gjson"
+
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/dispatch"
@@ -36,6 +38,11 @@ func withTurnInput(ctx context.Context, s turnAdmissionServices, body []byte, he
 
 func withTurnClassifierInput(ctx context.Context, s turnAdmissionServices, body []byte, endpoint router.TranslationEndpoint) (context.Context, router.Strategy, error) {
 	strategy := router.StrategyFromContext(ctx)
+	if responseSurface, _ := ctx.Value(responsesSurfaceContextKey{}).(bool); !responseSurface || endpoint == router.EndpointOpenAIResponses {
+		if err := refuseRequestedModelOutsideProduct(ctx, gjson.GetBytes(body, "model").String(), endpoint); err != nil {
+			return ctx, strategy, err
+		}
+	}
 	ctx, err := s.withClassifierInput(ctx, strategy, body, endpoint)
 	return ctx, strategy, err
 }
