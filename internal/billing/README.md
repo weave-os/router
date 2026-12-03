@@ -73,6 +73,32 @@ balance. Ledger `entry_type` values must stay in the
 (`TestLedgerEntryTypesMatchTheLatestCheckConstraint`). A billable turn whose
 model has no catalog pricing logs a warning because it is about to debit zero.
 
+### Idempotent debit retries
+
+A served turn bills exactly once even when the first debit commits but reports
+an error (for example, the 5s deadline fires while the transaction is
+committing). The proxy passes the billed action's stable request ID as
+`DebitInferenceParams.IdempotencyKey`; `DebitOrgCredits` inserts the inference
+ledger row first on a partial unique index over
+`(organization_id, idempotency_key, entry_type)`, and only moves the balance,
+spend counters, and fee row when that insert admitted a new row. A retry that
+loses the insert race reports the committed balance and changes nothing.
+
+`fireBilling` retries transient failures up to `billingDebitAttempts` times
+within its existing 5s budget. Only errors wrapping `ErrPrepaidDebitFailed` are
+retried; permanent admission failures (`ErrBalanceRowMissing`, `ErrInvalidOwner`,
+`ErrOwnerKindUnsupported`), subscriber-settlement failures, and debits that
+fail after the allowance already settled (`ErrAllowanceSettledBeforeDebit`) are
+not. Internal-test funding books do not honour `IdempotencyKey`, so their
+debits are never retried. A replayed debit (`ErrDebitReplayed`) is treated as
+success for accounting but does not re-signal the autopay threshold crossing.
+If every attempt fails, the turn's telemetry row records
+`accounting_outcome = unbilled` so served-but-unbilled turns are queryable
+instead of existing only as a log line. Successful turns leave the column NULL,
+as before. If the process could not reach Postgres after a commit, the debit may
+still have landed; reconcile an `unbilled` turn by joining its request id to
+`organization_credit_ledger.router_request_id`.
+
 ## Autopay
 
 After a debit that moves the balance, the service signals a recharge once, on

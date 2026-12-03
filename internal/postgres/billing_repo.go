@@ -59,6 +59,7 @@ func (r *BillingRepo) DebitInference(ctx context.Context, p billing.DebitParams)
 		FeeEntryType:       feeEntryType,
 		RouterRequestID:    stringPtrOrNil(p.RouterRequestID),
 		RouterModel:        stringPtrOrNil(p.RouterModel),
+		IdempotencyKey:     stringPtrOrNil(p.IdempotencyKey),
 		APIKeyID:           uuidOrNil(p.APIKeyID),
 		DelegatedSessionID: stringPtrOrNil(p.DelegatedSessionID),
 		DelegatedTaskID:    stringPtrOrNil(p.DelegatedTaskID),
@@ -70,7 +71,17 @@ func (r *BillingRepo) DebitInference(ctx context.Context, p billing.DebitParams)
 		}
 		return 0, err
 	}
-	return balanceAfter, nil
+	if !balanceAfter.BalanceExists {
+		return 0, billing.ErrBalanceRowMissing
+	}
+	if balanceAfter.Debited {
+		return balanceAfter.UpdatedBalance, nil
+	}
+	balance, err := r.GetBalance(ctx, p.OrganizationID)
+	if err != nil {
+		return 0, err
+	}
+	return balance, billing.ErrDebitReplayed
 }
 
 func (r *BillingRepo) GetDelegatedTokenSpend(ctx context.Context, issuerKeyID, sessionID, taskID string) (int64, int64, error) {

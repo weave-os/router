@@ -143,6 +143,19 @@ func TestDebitForInferenceLeavesTheOrgAloneWhenTheHoldStands(t *testing.T) {
 		"a hold that stands already draws the windows down, so the org must not be charged")
 }
 
+func TestDebitForInferenceMarksAllowanceSettledWhenTheDebitFails(t *testing.T) {
+	repo := &fakeRepo{balanceRowExists: true, balanceMicros: 10_000_000, debitErr: errors.New("conn refused")}
+	settler := &fakeSettler{}
+	svc := billing.NewService(repo).WithSubscriberAllowance(settler)
+
+	_, err := svc.DebitForInference(coveredContext(), subscriberParams())
+
+	require.ErrorIs(t, err, billing.ErrPrepaidDebitFailed)
+	require.ErrorIs(t, err, billing.ErrAllowanceSettledBeforeDebit,
+		"a metered allowance must not be settled a second time by a retry")
+	require.Len(t, settler.recorded(), 1)
+}
+
 func TestDebitForInferenceKeepsRequestedAndServedModelApart(t *testing.T) {
 	repo := &fakeRepo{balanceRowExists: true, balanceMicros: 10_000_000}
 	settler := &fakeSettler{}
