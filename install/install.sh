@@ -881,9 +881,9 @@ codex_existing_option() {
 
 # write_codex_config writes a managed [model_providers.weave] block to the
 # Codex CLI's config.toml. Sets `model_provider = "weave"` at the top level so
-# Codex picks the routed provider by default. The provider requires OpenAI
-# authentication, preserving the user's ChatGPT plan credential while the
-# router key is sent independently. The router applies OAuth only to its
+# Codex picks the routed provider by default. When subscription routing is
+# available the provider preserves the user's ChatGPT login and sends the
+# router key independently. The router applies OAuth only to its
 # native gpt-5.6 Sol/Terra/Luna family; all other routed models use WorkWeave
 # deployment or BYOK credentials. The model choice stays outside the managed
 # markers so Codex can update it without a reinstall resetting it. We strip any
@@ -956,6 +956,13 @@ write_codex_config() {
   # policy was current at install time, so a deployment-default change never
   # reaches them. Every endpoint, hosted or self-hosted, uses its own default.
   local headers_line="http_headers = { ${headers_parts} }"
+  # Older or unreachable routers cannot confirm that the login is unnecessary.
+  local auth_config="requires_openai_auth = true"
+  if models_api GET "/validate/codex/requires-openai-auth" && [ "$models_http_body" = false ]; then
+    # Codex still uses cached OpenAI credentials unless the provider supplies a bearer.
+    auth_config="requires_openai_auth = false
+experimental_bearer_token = \"$esc_key\""
+  fi
   local codex_model_line='model = "weave-auto"' codex_effort_line="" saved_option
   saved_option="$(codex_existing_option "$config_file" model)"
   case "${saved_option:0:1}" in
@@ -1060,7 +1067,7 @@ TOML
 name = "Weave Router (beta)"
 base_url = "${esc_beta_url}/v1"
 wire_api = "responses"
-requires_openai_auth = true
+${auth_config}
 model_catalog_url = "${esc_beta_url}/v1/codex/models"
 ${headers_line}
 
@@ -1082,7 +1089,7 @@ model_provider = "weave"
 name = "Weave Router"
 base_url = "${esc_url}/v1"
 wire_api = "responses"
-requires_openai_auth = true
+${auth_config}
 model_catalog_url = "${esc_url}/v1/codex/models"
 ${headers_line}
 ${beta_block}
@@ -4998,6 +5005,11 @@ claude_login_missing() {
 }
 
 codex_login_missing() {
+  if awk '/^\[/ { weave = ($0 == "[model_providers.weave]") }
+          weave && /^requires_openai_auth = false$/ { skip = 1 }
+          END { exit !skip }' "$codex_config_file" 2>/dev/null; then
+    return 1
+  fi
   command -v codex >/dev/null 2>&1 || return 1
   local login_status
   login_status="$(capture_bounded 10 env CODEX_HOME="$codex_dir" sh -c 'codex login status 2>&1' || true)"
