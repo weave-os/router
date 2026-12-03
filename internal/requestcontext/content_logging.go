@@ -9,6 +9,6 @@ func WithContentLogging(ctx context.Context, allowed bool) context.Context {
 }
 
 func ContentLoggingAllowed(ctx context.Context) bool {
-	allowed, ok := ctx.Value(contentLoggingKey{}).(bool)
-	return !ok || allowed
+	allowed, _ := ctx.Value(contentLoggingKey{}).(bool)
+	return allowed
 }

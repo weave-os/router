@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
@@ -79,8 +78,8 @@ func (d *deferredCallLog) run() {
 	}
 }
 
-func (s *Service) zdrLogField(ctx context.Context, v string) string {
-	if s.effectiveCaptureMode(ctx) == capture.Off {
+func contentLogField(ctx context.Context, v string) string {
+	if !requestcontext.ContentLoggingAllowed(ctx) {
 		return ""
 	}
 	return v
@@ -135,8 +134,6 @@ func (s *Service) recordCallLog(ctx context.Context, base []telemetry.Attr, rout
 }
 
 const permanentErrorEventName = "router.permanent_error"
-
-const maxLoggedErrorResponseBytes = 4 << 10
 
 type permanentErrorClass string
 
@@ -218,17 +215,16 @@ func (s *Service) recordPermanentError(ctx context.Context, base []telemetry.Att
 			}
 		}
 	}
-	attrs = append(attrs, permanentErrorDiagnosticAttrs(proxyErr, requestBytes, s.redactor, responsesSurface)...)
+	attrs = append(attrs, permanentErrorDiagnosticAttrs(proxyErr, requestBytes, responsesSurface)...)
 	telemetry.RecordLog(ctx, telemetry.LogRecord{
 		Name: permanentErrorEventName, Time: s.clock.Now(),
 		Severity: telemetry.SeverityError, Attrs: attrs,
 	})
 }
 
-func permanentErrorDiagnosticAttrs(proxyErr error, requestBytes int, redact capture.Redactor, responsesSurface ...bool) []telemetry.Attr {
-	isResponsesSurface := len(responsesSurface) > 0 && responsesSurface[0]
+func permanentErrorDiagnosticAttrs(proxyErr error, requestBytes int, responsesSurface bool) []telemetry.Attr {
 	attrs := telemetry.NewAttrBuilder(8).
-		String("upstream.error_class", string(classifyPermanentError(proxyErr, isResponsesSurface))).
+		String("upstream.error_class", string(classifyPermanentError(proxyErr, responsesSurface))).
 		String("request.size_bucket", string(requestSizeBucketFor(requestBytes)))
 
 	bufferedErr := errorResponseFor(proxyErr)
@@ -245,29 +241,10 @@ func permanentErrorDiagnosticAttrs(proxyErr error, requestBytes int, redact capt
 	attrs.String("upstream.error_body_format", string(bodyFormat)).
 		Int64("upstream.error_body_bytes", bufferedErr.BodyBytes).
 		Bool("upstream.error_body_capped", bufferedErr.Capped)
-	errorResponse, errorResponseTruncated := boundedErrorResponse(bufferedErr.Body, redact)
-	attrs.String("upstream.error_response", errorResponse).
-		Bool("upstream.error_response_truncated", errorResponseTruncated)
 	if upstreamRequestID := safeUpstreamRequestID(bufferedErr.Headers); upstreamRequestID != "" {
 		attrs.String("upstream.request_id", upstreamRequestID)
 	}
 	return attrs.Build()
-}
-
-func boundedErrorResponse(body []byte, redact capture.Redactor) (string, bool) {
-	errorResponse := string(body)
-	if redact != nil {
-		errorResponse = redact(errorResponse, capture.ContentKindResponse)
-	}
-	errorResponse = strings.ToValidUTF8(errorResponse, "�")
-	if len(errorResponse) <= maxLoggedErrorResponseBytes {
-		return errorResponse, false
-	}
-	truncatedAt := maxLoggedErrorResponseBytes
-	for !utf8.ValidString(errorResponse[:truncatedAt]) {
-		truncatedAt--
-	}
-	return errorResponse[:truncatedAt], true
 }
 
 type permanentErrorBody struct {

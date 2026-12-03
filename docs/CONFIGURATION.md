@@ -1426,13 +1426,15 @@ OTLP **log record** per upstream call to `${OTEL_EXPORTER_OTLP_ENDPOINT}/v1/logs
 Each record carries the same routing/decision metadata as the spans plus the
 call outcome, and — depending on the mode — the request/response bodies. This
 is the ML-ready event stream (one record per LLM call, full inputs and
-outputs). It is **opt-in**: with `WV_CAPTURE_CONTENT` unset (the default) no
-log records are emitted and behavior is unchanged.
+outputs). It is **opt-in**: with `WV_CAPTURE_CONTENT` unset (the default), no
+`router.call` records are emitted. Separate `router.permanent_error` records
+retain diagnostic metadata only, not upstream response text.
 
 | Variable             | Default | Purpose |
 | -------------------- | ------- | ------- |
-| `WV_CAPTURE_CONTENT` | `off`   | `off` = no log records; `hashed` = metadata + SHA-256 content hashes (no raw text); `full` = metadata + raw request/response bodies. |
+| `WV_CAPTURE_CONTENT` | `off`   | `off` = no `router.call` records; `hashed` = metadata + SHA-256 content hashes (no raw text); `full` = metadata + request/response bodies. |
 | `WV_CAPTURE_MAX_BYTES` | `1048576` | Max buffered response bytes; larger responses are dropped and flagged `io.truncated=true` (the client still receives the full stream). |
+| `WV_CAPTURE_REDACT_PATTERN` | *(unset)* | Go regular expression; matches in full-capture request and response bodies are replaced with `[REDACTED]` before export. Required for managed `full`. A missing managed pattern or invalid configured pattern downgrades `full` to `hashed`. |
 
 Captured bodies are in the client's native wire format (Anthropic / OpenAI /
 Gemini, matching the inbound surface). The `router.deployment_mode` resource
@@ -1444,7 +1446,11 @@ tighten it below that (`GET`/`PUT /admin/v1/content-capture`, body
 `{"mode": "off" | "hashed" | "full"}`; `{"mode": null}` clears the override),
 and the effective mode for a request is the stricter of the two — so a tenant
 on a `full` deployment can opt down to `hashed` or `off`, but an installation
-asking for `full` under a `hashed` deployment still gets `hashed`.
+asking for `full` under a `hashed` deployment still gets `hashed`. Ordinary
+application logs omit prompt, history, and upstream body previews unless the
+effective mode is `full` and no redactor is configured (the explicit
+self-hosted raw capture opt-in). A redaction pattern only removes what it
+matches; use `hashed` when no raw content should leave the router.
 
 
 | Variable                         | Default      | Purpose |
