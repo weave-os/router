@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"weave-os/router/internal/billing"
+	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
@@ -543,4 +544,31 @@ func goldenCredentialSource(ctx context.Context) string {
 		return creds.Source
 	}
 	return ""
+}
+
+type goldenUserNoticeKey struct {
+	audience conversation.UserNoticeAudience
+	notice   conversation.UserNotice
+}
+
+type goldenUserNoticeStore struct {
+	mu    sync.Mutex
+	shown map[goldenUserNoticeKey]conversation.UserNoticeShown
+}
+
+func (s *goldenUserNoticeStore) LastUserNoticeShown(_ context.Context, audience conversation.UserNoticeAudience, notice conversation.UserNotice) (conversation.UserNoticeShown, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	shown, found := s.shown[goldenUserNoticeKey{audience: audience, notice: notice}]
+	return shown, found, nil
+}
+
+func (s *goldenUserNoticeStore) RecordUserNoticeShown(_ context.Context, audience conversation.UserNoticeAudience, notice conversation.UserNotice, shown conversation.UserNoticeShown) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.shown == nil {
+		s.shown = map[goldenUserNoticeKey]conversation.UserNoticeShown{}
+	}
+	s.shown[goldenUserNoticeKey{audience: audience, notice: notice}] = shown
+	return nil
 }

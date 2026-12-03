@@ -13,6 +13,7 @@ type Lifecycle struct {
 	routerFeedback  feedback.RouterFeedbackStore
 	piHandoffSecret []byte
 	feedbackLinks   *feedback.Links
+	userNotices     UserNoticeStore
 }
 
 type Config struct {
@@ -20,12 +21,14 @@ type Config struct {
 	RouterFeedbackStore feedback.RouterFeedbackStore
 	FeedbackLinks       *feedback.Links
 	PiHandoffSecret     string
+	UserNotices         UserNoticeStore
 }
 
 func (l *Lifecycle) Configure(cfg Config) {
 	l.summarizer = cfg.Summarizer
 	l.routerFeedback = cfg.RouterFeedbackStore
 	l.feedbackLinks = cfg.FeedbackLinks
+	l.userNotices = cfg.UserNotices
 	if len(cfg.PiHandoffSecret) >= 32 {
 		l.piHandoffSecret = []byte(cfg.PiHandoffSecret)
 	}
@@ -84,4 +87,11 @@ func (l *Lifecycle) FeedbackLinks() *feedback.Links {
 
 func (l *Lifecycle) SetFeedbackLinks(links *feedback.Links) {
 	l.feedbackLinks = links
+}
+
+func (l *Lifecycle) UserNotices(now func() time.Time) UserNoticeLedger {
+	if l == nil {
+		return UserNoticeLedger{Now: now}
+	}
+	return UserNoticeLedger{Store: l.userNotices, Now: now}
 }

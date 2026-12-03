@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -67,5 +68,58 @@ func TestGoldenPickedModelNotice(t *testing.T) {
 			}
 			require.NotContains(t, string(trace), "not routing")
 		})
+	}
+}
+
+const goldenPickedModelUser = "00000000-0000-4000-8000-0000000005e1"
+
+func goldenPickedModelUserCtx(user string) func(context.Context) context.Context {
+	return func(ctx context.Context) context.Context {
+		return context.WithValue(goldenPickedModelCtx(ctx), auth.UserIDContextKey{}, user)
+	}
+}
+
+func goldenPickedModelSession(suffix string) map[string]string {
+	return map[string]string{"Session-Id": "00000000-0000-4000-8000-0000000" + suffix}
+}
+
+// TestGoldenPickedModelNoticeOncePerUser pins that a user who was told their
+// picked model isn't routed is not told again when the client drops the notice
+// from history (a compaction) or opens a new session, while a different picked
+// model, a different user, or a month later shows it again.
+func TestGoldenPickedModelNoticeOncePerUser(t *testing.T) {
+	compacted := `{"role":"user","content":"This session is being continued from a previous conversation. Summary: the parser was half fixed."},{"role":"assistant","content":[{"type":"text","text":"Continuing with the parser."}]},`
+	siblingBody := strings.Replace(goldenPickedModelBody("", true), `"model":"`+goldenAnthropicModel+`"`, `"model":"`+goldenSiblingModel+`"`, 1)
+	steps := []struct {
+		name  string
+		req   goldenRequest
+		shown bool
+	}{
+		{name: "first_session_shows_notice", shown: true,
+			req: goldenRequest{body: goldenPickedModelBody("", true), headers: goldenPickedModelSession("a01"), decorateContext: goldenPickedModelUserCtx(goldenPickedModelUser)}},
+		{name: "after_compaction_silent",
+			req: goldenRequest{body: goldenPickedModelBody(compacted, true), headers: goldenPickedModelSession("a01"), decorateContext: goldenPickedModelUserCtx(goldenPickedModelUser)}},
+		{name: "new_session_silent",
+			req: goldenRequest{body: goldenPickedModelBody("", true), headers: goldenPickedModelSession("a02"), decorateContext: goldenPickedModelUserCtx(goldenPickedModelUser)}},
+		{name: "other_user_shows_notice", shown: true,
+			req: goldenRequest{body: goldenPickedModelBody("", true), headers: goldenPickedModelSession("a03"), decorateContext: goldenPickedModelUserCtx("00000000-0000-4000-8000-0000000005e2")}},
+		{name: "different_picked_model_shows_notice", shown: true,
+			req: goldenRequest{body: siblingBody, headers: goldenPickedModelSession("a04"), decorateContext: goldenPickedModelUserCtx(goldenPickedModelUser)}},
+		{name: "same_model_after_a_month_shows_notice", shown: true,
+			req: goldenRequest{body: siblingBody, headers: goldenPickedModelSession("a05"), decorateContext: goldenPickedModelUserCtx(goldenPickedModelUser), advance: 31 * 24 * time.Hour}},
+	}
+	sc := goldenScenario{name: ingressAnthropic + "_picked_model_notice_once_per_user", ingress: ingressAnthropic,
+		decisions: []router.Decision{goldenAnthropicDecision},
+		upstreams: map[string][]goldenStep{providers.ProviderAnthropic: {anthropicOK(true, "found it")}}}
+	h := newGoldenHarness(t, sc)
+	for _, step := range steps {
+		trace, err := json.Marshal(h.serve(t, sc.ingress, step.req))
+		require.NoError(t, err)
+		require.Contains(t, string(trace), "found it", step.name)
+		if step.shown {
+			require.Contains(t, string(trace), "not routing", step.name)
+			continue
+		}
+		require.NotContains(t, string(trace), "not routing", step.name)
 	}
 }

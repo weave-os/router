@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/credentials/usage"
 	"weave-os/router/internal/observability"
@@ -26,11 +27,11 @@ func codexSubscriptionReconnectNudge(ctx context.Context, headers http.Header, o
 	return ownCodexPlanSpentNudge
 }
 
-func withOwnCodexRejectionNudge(ctx context.Context, headers http.Header, observer *usage.Observer) context.Context {
+func withOwnCodexRejectionNudge(ctx context.Context, headers http.Header, observer *usage.Observer, ledger conversation.UserNoticeLedger) context.Context {
 	if !ownCodexLoginRejected(ctx, headers, observer) {
 		return ctx
 	}
-	return withSubscriptionReconnectNudge(ctx, ownCodexCredentialRejectedNudge)
+	return withSubscriptionReconnectNudge(ctx, ledger, ownCodexCredentialRejectedNudge)
 }
 
 const ownClaudeCredentialRejectedNudge = routingMarkerPrefix +
@@ -49,11 +50,11 @@ func claudeSubscriptionReconnectNudge(ctx context.Context, headers http.Header, 
 	return ownClaudePlanSpentNudge
 }
 
-func withOwnClaudeRejectionNudge(ctx context.Context, headers http.Header, observer *usage.Observer) context.Context {
+func withOwnClaudeRejectionNudge(ctx context.Context, headers http.Header, observer *usage.Observer, ledger conversation.UserNoticeLedger) context.Context {
 	if !ownClaudeLoginRejected(ctx, headers, observer) {
 		return ctx
 	}
-	return withSubscriptionReconnectNudge(ctx, ownClaudeCredentialRejectedNudge)
+	return withSubscriptionReconnectNudge(ctx, ledger, ownClaudeCredentialRejectedNudge)
 }
 
 func recordOwnClaudeLoginRejected(ctx context.Context, headers http.Header, observer *usage.Observer, now time.Time, err error) {

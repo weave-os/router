@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"weave-os/router/internal/routingpolicy"
 
+	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/credentials/usage"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/router"
@@ -18,6 +19,7 @@ type rescueMarkers struct {
 	header        http.Header
 	routeRes      routingpolicy.TurnRoute
 	usageObserver *usage.Observer
+	userNotices   conversation.UserNoticeLedger
 }
 
 var _ dispatch.RescueMarkers = rescueMarkers{}
@@ -51,5 +53,5 @@ func (m rescueMarkers) ClaudeNotice(ctx context.Context, model, marker string) t
 }
 
 func (m rescueMarkers) WithOwnClaudeRejectionNudge(ctx context.Context) context.Context {
-	return withOwnClaudeRejectionNudge(ctx, m.header, m.usageObserver)
+	return withOwnClaudeRejectionNudge(ctx, m.header, m.usageObserver, m.userNotices)
 }

@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/router/turntype"
 	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/translate"
@@ -24,7 +25,7 @@ func TestPickedModelNoticeSilentWhenWeaveAutoWouldStillPassThrough(t *testing.T)
 	require.NoError(t, err)
 	res := routingpolicy.TurnRoute{CallerModelPassthrough: true, TurnType: turntype.MainLoop}
 
-	require.True(t, pickedModelNoticeDue(ctx, res, env), "an assigned user who picked a model routes again on Weave Auto")
+	require.True(t, pickedModelNoticeDue(ctx, res, env, "claude-opus-5", conversation.UserNoticeLedger{}), "an assigned user who picked a model routes again on Weave Auto")
 	inPassthroughArm := context.WithValue(ctx, auth.BlindExperimentContextKey{}, auth.BlindExperimentState{Active: true, Arm: auth.BlindExperimentArmPassthrough})
-	require.False(t, pickedModelNoticeDue(inPassthroughArm, res, env), "the experiment passthrough arm still serves Weave Auto as-is")
+	require.False(t, pickedModelNoticeDue(inPassthroughArm, res, env, "claude-opus-5", conversation.UserNoticeLedger{}), "the experiment passthrough arm still serves Weave Auto as-is")
 }

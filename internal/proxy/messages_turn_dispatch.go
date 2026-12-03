@@ -178,7 +178,7 @@ func (t *messagesTurnDispatch) prepareSinks(ctx context.Context, clientSink http
 func (t *messagesTurnDispatch) prepareAttempt(ctx, credentialCtx context.Context) context.Context {
 	announcementTurn := announcementTurnFor(t.routeRes, t.replayedModel)
 	t.marker = suppressMarkerIfRequested(ctx, t.r.Header, modelSelectionMarkerForRequest(t.s.strategyPorts, ctx, announcementTurn, routingMarkerFor(announcementTurn), t.decision.Model, ""))
-	if t.marker == "" && pickedModelNoticeDue(ctx, t.routeRes, t.env) {
+	if t.marker == "" && pickedModelNoticeDue(ctx, t.routeRes, t.env, t.decision.Model, userNoticeLedgerOf(t.s)) {
 		t.marker = suppressMarkerIfRequested(ctx, t.r.Header, pickedModelNotice(t.decision.Model))
 	}
 	muteSlowStartFor(ctx, t.routeRes)
@@ -191,7 +191,7 @@ func (t *messagesTurnDispatch) prepareAttempt(ctx, credentialCtx context.Context
 	t.marker = notice.Text
 	t.toolValidator = t.env.ToolValidator()
 	t.setExtractor = func(e *telemetry.UsageExtractor) { t.extractor = e }
-	t.anthropicPrelude = &requestNoticeStream{now: t.s.clock.Now}
+	t.anthropicPrelude = &requestNoticeStream{now: t.s.clock.Now, ledger: userNoticeLedgerOf(t.s)}
 	t.setStreamCost = func(d router.Decision, inputIncludesCache bool, requestCacheTTL1h func() bool) {
 		if t.streamCost != nil {
 			t.streamCost.SetCostCalculator(routerCostCalculatorFor(d.Model, d.Provider, t.fastServed), inputIncludesCache, requestCacheTTL1h)
@@ -258,7 +258,7 @@ func (t *messagesTurnDispatch) dispatchAttempts(ctx, fundingCtx context.Context)
 
 	t.rescue = &dispatch.MessagesRescue{
 		RescueChain: &dispatch.RescueChain{
-			RescuePorts: rescuePortsFor(t.s), Markers: rescueMarkers{t.s.strategyPorts, t.r.Header, t.routeRes, t.s.credentials.UsageObserver},
+			RescuePorts: rescuePortsFor(t.s), Markers: rescueMarkers{t.s.strategyPorts, t.r.Header, t.routeRes, t.s.credentials.UsageObserver, userNoticeLedgerOf(t.s)},
 			HTTPRequest:      t.r,
 			Log:              t.log,
 			Env:              t.env,

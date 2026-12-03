@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"weave-os/router/internal/billing"
+	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/subscriptions"
@@ -19,6 +20,7 @@ type requestNoticeStream struct {
 	delivery   *translate.NoticeDelivery
 	lastNotice translate.RouterNotice
 	modelShown bool
+	ledger     conversation.UserNoticeLedger
 }
 
 func (s *requestNoticeStream) prepare(ctx context.Context, sink http.ResponseWriter, prelude *preludeBuffer, format translate.Format, streaming bool, notice translate.RouterNotice) (http.ResponseWriter, error) {
@@ -43,7 +45,7 @@ func (s *requestNoticeStream) prepare(ctx context.Context, sink http.ResponseWri
 	if s.modelShown && notice.Kind == translate.NoticeModelSelection && s.delivery.DeferIfEager(notice) {
 		return s.delivery, nil
 	}
-	if err := s.deliver(notice); err != nil {
+	if err := s.deliver(ctx, notice); err != nil {
 		return nil, err
 	}
 	return s.delivery, nil
@@ -59,7 +61,7 @@ func (s *requestNoticeStream) suppressed(notice translate.RouterNotice) bool {
 	return notice.Text == "" || (notice.Kind == s.lastNotice.Kind && notice.Text == s.lastNotice.Text)
 }
 
-func (s *requestNoticeStream) deliver(notice translate.RouterNotice) error {
+func (s *requestNoticeStream) deliver(ctx context.Context, notice translate.RouterNotice) error {
 	if s.suppressed(notice) {
 		return nil
 	}
@@ -69,6 +71,7 @@ func (s *requestNoticeStream) deliver(notice translate.RouterNotice) error {
 	}
 	if outcome == translate.NoticeDelivered {
 		s.lastNotice = notice
+		recordDeliveredUserNotice(ctx, s.ledger, notice)
 		s.modelShown = s.modelShown || notice.Kind == translate.NoticeModelSelection
 	}
 	return nil
