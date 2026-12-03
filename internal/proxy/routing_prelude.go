@@ -21,6 +21,7 @@ type requestNoticeStream struct {
 	lastNotice translate.RouterNotice
 	modelShown bool
 	ledger     conversation.UserNoticeLedger
+	prelude    *preludeBuffer
 }
 
 func (s *requestNoticeStream) prepare(ctx context.Context, sink http.ResponseWriter, prelude *preludeBuffer, format translate.Format, streaming bool, notice translate.RouterNotice) (http.ResponseWriter, error) {
@@ -33,6 +34,7 @@ func (s *requestNoticeStream) prepare(ctx context.Context, sink http.ResponseWri
 			return slowStartNotice(ctx, trace, slowStarts, s.now())
 		})
 	}
+	s.prelude = prelude
 	retainNotices := prelude == nil || prelude.PreludeSent()
 	s.delivery.ResetAttempt(retainNotices)
 	if !retainNotices {
@@ -71,7 +73,7 @@ func (s *requestNoticeStream) deliver(ctx context.Context, notice translate.Rout
 	}
 	if outcome == translate.NoticeDelivered {
 		s.lastNotice = notice
-		recordDeliveredUserNotice(ctx, s.ledger, notice)
+		s.recordWhenSent(ctx, notice)
 		s.modelShown = s.modelShown || notice.Kind == translate.NoticeModelSelection
 	}
 	return nil
@@ -143,4 +145,15 @@ func setFundingSource(notice translate.RouterNotice, source string) translate.Ro
 	}
 	notice.Text = firstLine + notice.Text[lineEnd:]
 	return notice
+}
+
+func (s *requestNoticeStream) recordWhenSent(ctx context.Context, notice translate.RouterNotice) {
+	if _, _, tracked := userNoticeFor(notice); !tracked {
+		return
+	}
+	if s.prelude == nil {
+		recordDeliveredUserNotice(ctx, s.ledger, notice)
+		return
+	}
+	s.prelude.AfterPreludeSent(func() { recordDeliveredUserNotice(ctx, s.ledger, notice) })
 }

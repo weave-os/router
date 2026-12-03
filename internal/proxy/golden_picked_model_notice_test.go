@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -122,4 +123,25 @@ func TestGoldenPickedModelNoticeOncePerUser(t *testing.T) {
 		}
 		require.NotContains(t, string(trace), "not routing", step.name)
 	}
+}
+
+// TestGoldenPickedModelNoticeNotRecordedWhenAttemptFails pins that a notice
+// buffered for an attempt that fails before any output reached the client is
+// not recorded as shown, so the user's next turn still gets it.
+func TestGoldenPickedModelNoticeNotRecordedWhenAttemptFails(t *testing.T) {
+	sc := goldenScenario{name: ingressAnthropic + "_picked_model_notice_failed_attempt", ingress: ingressAnthropic,
+		decisions: []router.Decision{goldenAnthropicDecision},
+		upstreams: map[string][]goldenStep{providers.ProviderAnthropic: {
+			goldenUpstreamError(http.StatusBadRequest, `{"type":"error","error":{"type":"invalid_request_error","message":"synthetic rejection"}}`),
+			anthropicOK(true, "found it"),
+		}}}
+	h := newGoldenHarness(t, sc)
+	failed, err := json.Marshal(h.serve(t, sc.ingress, goldenRequest{body: goldenPickedModelBody("", true), headers: goldenPickedModelSession("b01"), decorateContext: goldenPickedModelUserCtx(goldenPickedModelUser)}))
+	require.NoError(t, err)
+	require.NotContains(t, string(failed), "found it")
+
+	retried, err := json.Marshal(h.serve(t, sc.ingress, goldenRequest{body: goldenPickedModelBody("", true), headers: goldenPickedModelSession("b01"), decorateContext: goldenPickedModelUserCtx(goldenPickedModelUser)}))
+	require.NoError(t, err)
+	require.Contains(t, string(retried), "found it")
+	require.Contains(t, string(retried), "not routing", "the notice never reached the client, so it is shown on the next turn")
 }
