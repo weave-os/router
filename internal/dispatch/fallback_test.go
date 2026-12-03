@@ -231,3 +231,21 @@ func TestFallbackAlternativesKeepRankWhenCustomerKeyCannotFund(t *testing.T) {
 	assert.False(t, coverage.apiOnlyEntered)
 	assert.Equal(t, []string{"provider-a", "provider-b", "provider-a"}, creds.resolved)
 }
+
+func TestFallbackAlternativesTryCustomerKeyUnlockedByALaterSeatRefusal(t *testing.T) {
+	coverage := &fakeCoverage{keyFundsAfter: 2, paidForbidden: true}
+	creds := &fakeFallbackCredentials{}
+	in := dispatch.FailoverInputs{
+		InitialDecision: router.Decision{Model: "model-a", Provider: "provider-a"},
+		Alternatives: []router.Decision{
+			{Model: "model-c", Provider: "provider-b"},
+			{Model: "model-b", Provider: "provider-a"},
+		},
+		BuildAlternative: func(router.Decision) (dispatch.UpstreamAttempt, error) { return nil, nil },
+	}
+	_, err := fallbackWith(coverage, creds).Dispatch(context.Background(), in)
+
+	require.ErrorIs(t, err, dispatch.ErrDispatchWithoutPurpose)
+	assert.True(t, coverage.apiOnlyEntered)
+	assert.Equal(t, []string{"provider-a", "provider-b", "provider-a", "provider-a"}, creds.resolved)
+}

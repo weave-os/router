@@ -205,9 +205,6 @@ func customerKeyBeforeOtherProviderSteps(selected router.Decision, alternatives 
 		}
 		steps = append(steps, fallbackStep{target: alternative})
 	}
-	if len(otherProviderSteps) == 0 {
-		return steps
-	}
 	steps = append(steps, fallbackStep{target: selected, customerKey: true})
 	return append(steps, otherProviderSteps...)
 }
