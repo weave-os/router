@@ -546,7 +546,7 @@ type RouterModelRouterInstallation struct {
 	ServingReleaseHeadersEnabled           bool
 	// Catalog model id -> model name compact /v1/route returns; keys are the route-decision model list; NULL means the route_decision_models flag list with catalog ids
 	RouteDecisionModelAliases []byte
-	// POST /v1/route requests per minute across every router replica and serving channel; NULL means no in-router limit
+	// POST /v1/route requests per minute across every router replica and serving channel; NULL uses the router default (ROUTER_ROUTE_DEFAULT_REQUESTS_PER_MINUTE)
 	RouteRequestsPerMinute *int32
 }
 

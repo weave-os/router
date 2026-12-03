@@ -581,8 +581,8 @@ type UpdateModelRouterInstallationRouteRequestsPerMinuteParams struct {
 }
 
 // Sets the per-installation POST /v1/route requests-per-minute limit by
-// installation id (internal service callers only). NULL removes the in-router
-// limit. Bumps updated_at so dashboards see the change.
+// installation id (internal service callers only). NULL falls back to the
+// router default limit. Bumps updated_at so dashboards see the change.
 //
 //	UPDATE router.model_router_installations
 //	SET route_requests_per_minute = $1::integer,
