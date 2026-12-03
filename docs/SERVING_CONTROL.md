@@ -109,8 +109,10 @@ schemas are `router_serving_candidate_v3`, `router_serving_selection_set_v4`,
 schema, including the retired v1–v3 selection sets, fails with
 `policyregistry.ErrUnsupportedServingSchema`. Objects under the legacy
 `router_serving/v1/...` namespaces are never decoded: activation history may still
-reference them, so control-state validation accepts those references, but admission,
-promotion and rollback that would need to read one fail closed. A proposal whose
+reference them, so control-state validation accepts those references, but promotion and
+rollback that would need to read one fail closed. A target whose current activation is
+retired refuses admission; a conversation pinned to a retired, non-current activation is
+rebound to the current activation instead of being retained. A proposal whose
 `selection_set` lies outside `artifacts/` is rejected before the CAS with an error
 wrapping `policyregistry.ErrSelectionSetLayoutFloor`, on every activation path
 including rollback. Retired activations can still be withdrawn. New writes go only to
