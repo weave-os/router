@@ -58,6 +58,7 @@ const (
 	ProviderConcentrateAnthropic = "concentrate_anthropic"
 	ProviderAnthropicGateway     = "anthropic_gateway"
 	ProviderOpenAIGateway        = "openai_gateway"
+	ProviderAIMLAPI              = "aimlapi"
 )
 
 type TranslationFamily int
@@ -83,6 +84,7 @@ var ProviderFamilies = map[string]TranslationFamily{
 	ProviderXAI:        FamilyOpenAICompat,
 	ProviderMeta:       FamilyOpenAICompat,
 	ProviderWafer:      FamilyOpenAICompat,
+	ProviderAIMLAPI:    FamilyOpenAICompat,
 
 	ProviderWaferAnthropic:       FamilyAnthropic,
 	ProviderConcentrate:          FamilyOpenAICompat,
@@ -154,6 +156,7 @@ var APIKeyEnvVars = map[string]string{
 	ProviderConcentrateAnthropic: "CONCENTRATE_API_KEY",
 	ProviderAnthropicGateway:     "ANTHROPIC_GATEWAY_TOKEN",
 	ProviderOpenAIGateway:        "OPENAI_GATEWAY_TOKEN",
+	ProviderAIMLAPI:              "AIMLAPI_API_KEY",
 }
 
 func APIKeyEnvVar(provider string) string {
@@ -173,6 +176,7 @@ func RequiresBaseURL(provider string) bool {
 func OutputExcludesReasoning(provider string) bool {
 	return provider == ProviderXAI
 }
+
 
 var HopByHopHeaders = map[string]struct{}{
 	"Connection":          {},
