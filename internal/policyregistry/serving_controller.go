@@ -514,40 +514,40 @@ func (r *laneReader) effectiveCandidate(ctx context.Context, lane resolvedLane) 
 }
 
 func (r *laneReader) selectionSet(ctx context.Context, ref ObjectRef) (resolvedSelectionSet, error) {
-	typed, err := readServing[*SelectionSetV4](ctx, r.store, ServingSelectionSet, ref)
+	selectionSet, err := readServing[*SelectionSetV4](ctx, r.store, ServingSelectionSet, ref)
 	if err != nil {
 		return resolvedSelectionSet{}, err
 	}
-	candidate, err := readServing[*CandidateV3](ctx, r.store, ServingCandidate, typed.Code.Candidate)
+	candidate, err := readServing[*CandidateV3](ctx, r.store, ServingCandidate, selectionSet.Code.Candidate)
 	if err != nil {
-		return resolvedSelectionSet{}, fmt.Errorf("read code candidate %s: %w", typed.Code.Candidate.SHA256, err)
+		return resolvedSelectionSet{}, fmt.Errorf("read code candidate %s: %w", selectionSet.Code.Candidate.SHA256, err)
 	}
-	release, err := readServing[*ClassifierReleaseManifestV1](ctx, r.store, ServingClassifierReleases, typed.Classifier.Release)
+	release, err := readServing[*ClassifierReleaseManifestV1](ctx, r.store, ServingClassifierReleases, selectionSet.Classifier.Release)
 	if err != nil {
-		return resolvedSelectionSet{}, fmt.Errorf("read classifier release %s: %w", typed.Classifier.Release.SHA256, err)
+		return resolvedSelectionSet{}, fmt.Errorf("read classifier release %s: %w", selectionSet.Classifier.Release.SHA256, err)
 	}
-	view := typed.View(ref)
-	profiles := make(map[string]resolvedLane, len(typed.Profiles))
-	for key, policy := range typed.Profiles {
-		composition, err := classifierCandidateCompositionV5(*candidate, *release, typed.Classifier, typed.StrategyPolicies, policy, typed.Classifier.Release.SHA256)
+	view := selectionSet.View(ref)
+	profiles := make(map[string]resolvedLane, len(selectionSet.Profiles))
+	for key, policy := range selectionSet.Profiles {
+		composition, err := classifierCandidateCompositionV5(*candidate, *release, selectionSet.Classifier, selectionSet.StrategyPolicies, policy, selectionSet.Classifier.Release.SHA256)
 		if err != nil {
 			return resolvedSelectionSet{}, fmt.Errorf("profile %q classifier selection: %w", key, err)
 		}
-		profiles[key] = resolvedLane{Selection: view.Profiles[key], Candidate: typed.Code.Candidate, Binding: v4WorkerBinding(typed.Code), Profile: &laneProfile{Key: key, Policy: policy, Requirements: composition.Requirements}, PolicyReference: policy, ClassifierService: &typed.Classifier, ClassifierRelease: release, ClassifierSelectionID: ref.SHA256, CandidateComposition: &composition}
+		profiles[key] = resolvedLane{Selection: view.Profiles[key], Candidate: selectionSet.Code.Candidate, Binding: v4WorkerBinding(selectionSet.Code), Profile: &laneProfile{Key: key, Policy: policy, Requirements: composition.Requirements}, PolicyReference: policy, ClassifierService: &selectionSet.Classifier, ClassifierRelease: release, ClassifierSelectionID: ref.SHA256, CandidateComposition: &composition}
 	}
-	defaultComposition, err := classifierCandidateCompositionV5(*candidate, *release, typed.Classifier, typed.StrategyPolicies, typed.DefaultPolicy, typed.Classifier.Release.SHA256)
+	defaultComposition, err := classifierCandidateCompositionV5(*candidate, *release, selectionSet.Classifier, selectionSet.StrategyPolicies, selectionSet.DefaultPolicy, selectionSet.Classifier.Release.SHA256)
 	if err != nil {
 		return resolvedSelectionSet{}, fmt.Errorf("default classifier selection: %w", err)
 	}
-	return resolvedSelectionSet{Target: typed.Target, Default: resolvedLane{Selection: view.Default, Candidate: typed.Code.Candidate, Binding: v4WorkerBinding(typed.Code), PolicyReference: typed.DefaultPolicy, ClassifierService: &typed.Classifier, ClassifierRelease: release, ClassifierSelectionID: ref.SHA256, CandidateComposition: &defaultComposition}, Profiles: profiles}, nil
+	return resolvedSelectionSet{Target: selectionSet.Target, Default: resolvedLane{Selection: view.Default, Candidate: selectionSet.Code.Candidate, Binding: v4WorkerBinding(selectionSet.Code), PolicyReference: selectionSet.DefaultPolicy, ClassifierService: &selectionSet.Classifier, ClassifierRelease: release, ClassifierSelectionID: ref.SHA256, CandidateComposition: &defaultComposition}, Profiles: profiles}, nil
 }
 
 func readSelectionSetView(ctx context.Context, store ServingStore, ref ObjectRef) (SelectionSetView, error) {
-	typed, err := readServing[*SelectionSetV4](ctx, store, ServingSelectionSet, ref)
+	selectionSet, err := readServing[*SelectionSetV4](ctx, store, ServingSelectionSet, ref)
 	if err != nil {
 		return SelectionSetView{}, err
 	}
-	return typed.View(ref), nil
+	return selectionSet.View(ref), nil
 }
 
 const (

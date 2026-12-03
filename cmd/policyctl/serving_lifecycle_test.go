@@ -258,7 +258,7 @@ func cliDependencies(registry *cliServingRegistry, endpoints *cliDestinationEndp
 	}
 }
 
-// cliV2Proposal names the fixture proposal under a fresh request identity.
+// cliV2Proposal gives each activation its own RequestID, which apply treats as the idempotency key.
 func cliV2Proposal(_ *cliServingRegistry, proposal policyregistry.DeploymentProposalV2, requestID string) policyregistry.DeploymentProposalV2 {
 	proposal.RequestID = requestID
 	return proposal

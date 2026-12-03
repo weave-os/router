@@ -80,7 +80,7 @@ func activateFixture(t *testing.T, snapshot policyregistry.ServingStateSnapshot,
 	return activated.Snapshot, proposal
 }
 
-// storedProposal publishes the selection set and proposes it for the given incumbent snapshot.
+// storedProposal publishes the set into artifacts/, which the activation layout floor requires.
 func storedProposal(t *testing.T, store *servingMemoryStore, snapshot policyregistry.ServingStateSnapshot, set policyregistry.SelectionSetV4, now time.Time) policyregistry.DeploymentProposalV2 {
 	t.Helper()
 	proposal := fixtureProposal(t, snapshot, set, now)

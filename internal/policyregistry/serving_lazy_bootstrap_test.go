@@ -142,3 +142,42 @@ func TestActivationRejectsV2ProposalBindingIncumbentOnEmptyTarget(t *testing.T) 
 	require.NoError(t, err)
 	assert.Equal(t, selectionSetRef(t, set), activation.Activation.SelectionSet)
 }
+
+func TestGCSReadServingStatePrefersNewPathAndFallsBackToLegacy(t *testing.T) {
+	registry, fixture := newServingGCSFixture(t)
+	ctx := context.Background()
+	set := fixtureSet("active")
+	legacySnapshot, _ := activateFixture(t, policyregistry.ServingStateSnapshot{}, set, servingEpoch)
+	newSnapshot, _ := activateFixture(t, legacySnapshot, fixtureSet("next"), servingEpoch.Add(time.Hour))
+	legacyName := "weave_registry/runtime_state/router_serving/v1/targets/prod-01/prod/stable/state.json"
+	newName := "weave_registry/state/prod-01/prod/stable.json"
+	seed := func(name string, state policyregistry.ServingControlState) int64 {
+		payload, err := json.Marshal(state)
+		require.NoError(t, err)
+		fixture.mu.Lock()
+		defer fixture.mu.Unlock()
+		fixture.generation++
+		fixture.objects[name] = map[int64][]byte{fixture.generation: payload}
+		fixture.current[name] = fixture.generation
+		return fixture.generation
+	}
+
+	_, err := registry.ReadServingState(ctx, policyregistry.TargetStable)
+	require.ErrorIs(t, err, policyregistry.ErrNotFound)
+
+	legacyGeneration := seed(legacyName, legacySnapshot.State)
+	observed, err := registry.ReadServingState(ctx, policyregistry.TargetStable)
+	require.NoError(t, err)
+	assert.Equal(t, policyregistry.ServingStateSnapshot{State: legacySnapshot.State, Generation: legacyGeneration, LegacyPath: true}, observed)
+
+	newGeneration := seed(newName, newSnapshot.State)
+	observed, err = registry.ReadServingState(ctx, policyregistry.TargetStable)
+	require.NoError(t, err)
+	assert.Equal(t, policyregistry.ServingStateSnapshot{State: newSnapshot.State, Generation: newGeneration}, observed, "the new path is authoritative even while the legacy object still exists")
+
+	fixture.mu.Lock()
+	fixture.objects[newName] = map[int64][]byte{fixture.current[newName]: []byte(`{"schema_version":"router_serving_control_state_v1"}`)}
+	fixture.mu.Unlock()
+	_, err = registry.ReadServingState(ctx, policyregistry.TargetStable)
+	require.Error(t, err, "an invalid new-path object is a failure, never a silent fall back to legacy state")
+}

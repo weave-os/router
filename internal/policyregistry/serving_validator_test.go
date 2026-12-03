@@ -175,7 +175,7 @@ func TestServingControllerVerifiesSourceBuildEvidenceForDerivedCompositions(t *t
 type countingDestinationEndpoints struct {
 	t               *testing.T
 	store           policyregistry.ServingStore
-	classifier      staticDestinationEndpoints
+	endpoints       staticDestinationEndpoints
 	classifierCalls int
 	selectionCalls  int
 	workerCalls     int
@@ -187,14 +187,14 @@ func (e *countingDestinationEndpoints) AttestClassifier(context.Context, policyr
 
 func (e *countingDestinationEndpoints) AttestClassifierWorker(_ context.Context, binding policyregistry.ClassifierRuntimeBinding) (policyregistry.ClassifierWorkerAttestation, error) {
 	e.classifierCalls++
-	attestation := e.classifier.classifierWorker
+	attestation := e.endpoints.classifierWorker
 	attestation.WorkerRevision = binding.WorkerRevision
 	return attestation, nil
 }
 
 func (e *countingDestinationEndpoints) AttestClassifierService(_ context.Context, _ policyregistry.ClassifierRuntimeBinding, selectionID string) (policyregistry.ClassifierServiceAttestation, error) {
 	e.selectionCalls++
-	attestation := e.classifier.classifierService
+	attestation := e.endpoints.classifierService
 	attestation.ClassifierSelectionID = selectionID
 	return attestation, nil
 }
@@ -231,7 +231,7 @@ func TestActivationMemoizesDestinationAttestationsPerRevisionBinding(t *testing.
 		require.Equal(t, lanes[0].Binding.Classifier, lane.Binding.Classifier)
 		require.Equal(t, lanes[0].Binding.Router, lane.Binding.Router)
 	}
-	endpoints := &countingDestinationEndpoints{t: t, store: store, classifier: validatedEndpoints(lanes[0])}
+	endpoints := &countingDestinationEndpoints{t: t, store: store, endpoints: validatedEndpoints(lanes[0])}
 
 	unmemoized := policyregistry.DestinationValidator{Endpoints: endpoints}
 	for _, lane := range lanes {
@@ -274,7 +274,7 @@ func TestActivationAttestsEveryDistinctRevisionBinding(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEqual(t, lanes[0].Binding.Router, other.Binding.Router)
 
-	endpoints := &countingDestinationEndpoints{t: t, store: store, classifier: validatedEndpoints(lanes[0])}
+	endpoints := &countingDestinationEndpoints{t: t, store: store, endpoints: validatedEndpoints(lanes[0])}
 	validator := (policyregistry.DestinationValidator{Endpoints: endpoints}).BeginActivation()
 	require.NoError(t, validator.ValidatePreparedSelection(context.Background(), lanes[0]))
 	require.NoError(t, validator.ValidatePreparedSelection(context.Background(), other))
@@ -314,7 +314,7 @@ func TestBlockedActivationLogsPartialDestinationValidation(t *testing.T) {
 func TestAttestedLanesStayAttestedWhenAProposalCheckRejects(t *testing.T) {
 	store, _, set := controllerFixture(t)
 	lanes := preparedLanes(t, store, set)
-	endpoints := &countingDestinationEndpoints{t: t, store: store, classifier: validatedEndpoints(lanes[0])}
+	endpoints := &countingDestinationEndpoints{t: t, store: store, endpoints: validatedEndpoints(lanes[0])}
 	var audit bytes.Buffer
 	controller, err := policyregistry.NewServingController(store, policyregistry.DestinationValidator{Endpoints: endpoints}, func() time.Time { return servingEpoch }, slog.New(slog.NewJSONHandler(&audit, nil)))
 	require.NoError(t, err)

@@ -247,9 +247,6 @@ func (v DestinationValidator) ValidatePreparedSelection(ctx context.Context, pre
 	if v.Endpoints == nil {
 		return errors.New("destination validator requires private revision endpoints")
 	}
-	if prepared.ClassifierServiceBinding == nil {
-		return errors.New("destination validation requires a v4 classifier service binding")
-	}
 	if err := validateClassifierServiceAttestation(ctx, v.Endpoints, prepared); err != nil {
 		return err
 	}
