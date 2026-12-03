@@ -149,15 +149,18 @@ func (f Fallback) dispatchAlternatives(ctx context.Context, in FailoverInputs) (
 		if step.customerKey && !f.Coverage.CustomerKeyFunds(ctx, selected.Provider) {
 			continue
 		}
-		var outcome stepOutcome
 		if step.customerKey {
 			customerKeyTried = true
-			outcome = f.dispatchCustomerKeyStep(ctx, in)
-			customerKeyErr = outcome.err
-		} else {
-			outcome = f.dispatchSubscriptionStep(ctx, in, index, step.target)
+			keyIn := in
+			keyIn.DeferFlushOnExhaustion = true
+			winner, keyErr := f.dispatchSelectedOnAPI(ctx, keyIn)
+			if keyErr == nil || preludeCommitted(in.Prelude) || ctx.Err() != nil {
+				return winner, keyErr
+			}
+			customerKeyErr = keyErr
+			continue
 		}
-		if outcome.final {
+		if outcome := f.dispatchSubscriptionStep(ctx, in, index, step.target); outcome.final {
 			return outcome.winner, outcome.err
 		}
 	}
@@ -198,12 +201,6 @@ func customerKeyBeforeOtherProviderSteps(selected router.Decision, alternatives 
 		steps = append(steps, fallbackStep{target: alternative})
 	}
 	return steps
-}
-
-func (f Fallback) dispatchCustomerKeyStep(ctx context.Context, in FailoverInputs) stepOutcome {
-	in.DeferFlushOnExhaustion = true
-	winner, err := f.dispatchSelectedOnAPI(ctx, in)
-	return stepOutcome{winner: winner, err: err, final: err == nil || preludeCommitted(in.Prelude) || ctx.Err() != nil}
 }
 
 func (f Fallback) dispatchSubscriptionStep(ctx context.Context, in FailoverInputs, index int, target router.Decision) stepOutcome {
