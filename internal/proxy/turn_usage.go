@@ -6,7 +6,6 @@ import (
 
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/router"
-	"weave-os/router/internal/router/continuity"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/translate"
 )
@@ -18,10 +17,6 @@ func withRoutingTranslationRequirements(ctx context.Context, env *translate.Requ
 		req.TranslationRequirements = env.TranslationRequirements(translationEndpointFor(env))
 	}
 	return req
-}
-
-func recordsSwitchHistory(hasPinStore bool, ports continuity.StrategyPorts, res routingpolicy.TurnRoute) bool {
-	return hasPinStore && !res.HardPinned && !res.CallerModelPassthrough && isHMMTurn(ports, res)
 }
 
 func (s *Service) recordTurnUsage(ctx context.Context, res routingpolicy.TurnRoute, servedProvider, servedModel string, in, out, cacheCreation, cacheRead int, outputLimitReached bool) {

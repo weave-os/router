@@ -3,6 +3,8 @@ package hmm
 import (
 	"context"
 
+	"github.com/google/uuid"
+
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/continuity"
@@ -35,33 +37,49 @@ func LoadHistory(ctx context.Context, rows continuity.HistoryRows, sessionKey [s
 func RecordTurnHistory(ctx context.Context, rows continuity.HistoryRows, rec continuity.TurnHistoryRecord) (role string, usageRecorded bool) {
 	usage := rec.Usage
 	hasUsage := usage.InputTokens != 0 || usage.OutputTokens != 0 || usage.CachedWriteTokens != 0 || usage.CachedReadTokens != 0
-	servedDecision := !hasUsage && rec.DecisionOnly && usage.ServedModel != ""
 	historyProvider := usage.ServedProvider
-	if !hasUsage && !servedDecision {
+	if !hasUsage {
 		if prior := LoadHistory(ctx, rows, rec.SessionKey, rec.PinRole); prior.Provider != "" {
 			historyProvider = prior.Provider
 		}
 	}
-	role = HistoryRole(rec.PinRole)
+	role = upsertHistory(ctx, rows, rec, historyProvider)
+	if !hasUsage {
+		return role, false
+	}
+	writeHistoryUsage(ctx, rows, rec.SessionKey, role, usage)
+	return role, true
+}
+
+func RecordDecisionHistory(ctx context.Context, rows continuity.HistoryRows, rec continuity.TurnHistoryRecord) {
+	if rec.Usage.ServedModel == "" || rec.InstallationID == uuid.Nil || rec.SessionKey == ([sessionpin.SessionKeyLen]byte{}) {
+		return
+	}
+	role := upsertHistory(ctx, rows, rec, rec.Usage.ServedProvider)
+	writeHistoryUsage(ctx, rows, rec.SessionKey, role, rec.Usage)
+}
+
+func upsertHistory(ctx context.Context, rows continuity.HistoryRows, rec continuity.TurnHistoryRecord, provider string) string {
+	role := HistoryRole(rec.PinRole)
 	routingpolicy.NewSessionPins(rows.Store, rows.Now, rows.Strategy).Upsert(ctx, sessionpin.Pin{
 		SessionKey:     rec.SessionKey,
 		Role:           role,
 		InstallationID: rec.InstallationID,
-		Provider:       historyProvider,
+		Provider:       provider,
 		Reason:         historyStoredReason(rec.Fresh, rec.Decision),
 		Strategy:       rows.Strategy,
 		TurnCount:      1,
 		PinnedUntil:    routingpolicy.PinExpiry(HistoryReason, rows.Now()),
 	})
-	if !hasUsage && !servedDecision {
-		return role, false
-	}
+	return role
+}
+
+func writeHistoryUsage(ctx context.Context, rows continuity.HistoryRows, sessionKey [sessionpin.SessionKeyLen]byte, role string, usage sessionpin.Usage) {
 	usage.Strategy = rows.Strategy
 	usage.EndedAt = rows.Now()
-	if err := rows.Store.UpdateUsage(ctx, rec.SessionKey, role, usage); err != nil {
+	if err := rows.Store.UpdateUsage(ctx, sessionKey, role, usage); err != nil {
 		observability.FromContext(ctx).Error("HMM switch-history writeback failed", "err", err)
 	}
-	return role, hasUsage
 }
 
 func historyStoredReason(fresh, decision router.Decision) string {

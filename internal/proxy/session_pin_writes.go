@@ -25,12 +25,6 @@ func (s *Service) recordSwitchHistory(ctx context.Context, res routingpolicy.Tur
 	}
 }
 
-func decisionHistoryRecord(res routingpolicy.TurnRoute) continuity.TurnHistoryRecord {
-	rec := switchHistoryRecord(res, sessionpin.Usage{ServedModel: res.Decision.Model, ServedProvider: res.Decision.Provider})
-	rec.DecisionOnly = true
-	return rec
-}
-
 func switchHistoryRecord(res routingpolicy.TurnRoute, served sessionpin.Usage) continuity.TurnHistoryRecord {
 	served.PriorServedModel = res.PriorServedModel
 	served.SessionEverSwitched = res.SessionEverSwitched
