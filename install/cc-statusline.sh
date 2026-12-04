@@ -665,7 +665,8 @@ weave_sync_commands() {
                       && [ "$(sed -n '1p' "$ownership_file" 2>/dev/null)" = "weave-router managed command: $name" ] \
                       && [ "$(sed '1d' "$ownership_file" 2>/dev/null)" = "$(cat "$installed" 2>/dev/null)" ]; }; } \
                && { ! grep -q '{{SCOPE}}' "$raw" \
-                    || [[ "$installed_body" == *"--claude$scope_args)"* || "$installed_body" == *"--claude$scope_args\`"* ]]; }; then
+                    || [[ "$installed_body" == *"--claude$scope_args)"* || "$installed_body" == *"--claude$scope_args\`"* \
+                          || "$installed_body" == *"--claude$scope_args"$'\n'* || "$installed_body" == *"--claude$scope_args" ]]; }; then
               :
             elif [ -f "$prev" ] && [ "$(weave_render_command "$prev" "$scope_args")" = "$installed_body" ]; then
               :

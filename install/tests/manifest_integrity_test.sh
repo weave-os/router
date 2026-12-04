@@ -509,6 +509,19 @@ sync_settle() { # sync_settle <fragment>: bounded wait for the wrapper cycle to 
   sleep 0.3
 }
 
+# A marked wrapper whose selector ends its line (the invocation moved into a
+# fenced block) is still reset by the re-seed.
+commands_lab cmd-seed-fenced
+cp "$script_dir/../commands/router-on.md" "$release_dir/commands/router-on.md"
+sign_commands
+printf '%s\n' '<!-- weave-router managed command: router-on -->' '```bash' 'npx @weave-os/router on --claude' '```' \
+  >"$cmd_dir/router-on.md"
+run_tool cc "$installed"
+wait_for 20 test -f "$baseline/.manifest-seeded"
+sync_settle "commands/router-on.md"
+on_template="$(cat "$release_dir/commands/router-on.md")"
+check "re-seed resets a marked wrapper whose selector ends its line" "$(cat "$cmd_dir/router-on.md")" "${on_template//"{{SCOPE}}"/}"
+
 # One-shot re-seed: with no sentinel the pre-manifest baseline is untrusted, so
 # the first verified cycle installs the verified bodies and writes the sentinel.
 commands_lab cmd-seed
