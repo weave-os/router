@@ -61,3 +61,29 @@ func TestCompactRouteModelName_KeepsGatewayNamesThatDifferOnlyByEffortSuffix(t *
 	_, err = ParseAllowedModelsHeader("Gateway.Model", nil, nil, gateways)
 	assert.Error(t, err)
 }
+
+func TestParseAllowedModelsHeader_TakesBackEveryNameAGatewayKeyGivesOneModel(t *testing.T) {
+	gateways := map[string]map[string]string{
+		providers.ProviderOpenAIGateway:    {testSol: "openai-gateway-sol"},
+		providers.ProviderAnthropicGateway: {testSol: "anthropic-gateway-sol"},
+	}
+	for _, name := range []string{"openai-gateway-sol", "anthropic-gateway-sol"} {
+		got, err := ParseAllowedModelsHeader(name, nil, nil, gateways)
+		assert.NoError(t, err, name)
+		assert.Equal(t, []string{testSol}, got.Effective, name)
+	}
+}
+
+func TestParseAllowedModelsHeader_SharedGatewayNameDoesNotFoldToAThirdModel(t *testing.T) {
+	gateways := map[string]map[string]string{
+		providers.ProviderOpenAIGateway:    {testSol: "shared-name", testTerra: "shared-name"},
+		providers.ProviderAnthropicGateway: {testOpus: "shared-name:high"},
+	}
+
+	assert.Equal(t, "shared-name:high", CompactRouteModelName(nil, gateways, providers.ProviderAnthropicGateway, testOpus))
+	got, err := ParseAllowedModelsHeader("shared-name:high", nil, nil, gateways)
+	assert.NoError(t, err)
+	assert.Equal(t, []string{testOpus}, got.Effective)
+	_, err = ParseAllowedModelsHeader("shared-name", nil, nil, gateways)
+	assert.Error(t, err)
+}

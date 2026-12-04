@@ -38,6 +38,27 @@ func returnableGatewayNames(routeDecisionAliases map[string]string, gatewayModel
 	return names
 }
 
+func indexReturnableGatewayNames(routeDecisionAliases map[string]string, gatewayModelAliases map[string]map[string]string) returnedModelNameIndex {
+	folded := make(map[string]string)
+	ambiguousFolded := make(map[string]struct{})
+	for _, aliases := range gatewayModelAliases {
+		for model, name := range aliases {
+			addReturnedModelName(folded, ambiguousFolded, foldRouteDecisionAlias(name), model)
+		}
+	}
+	index := returnedModelNameIndex{exact: make(map[string]string), folded: make(map[string]string)}
+	for _, aliases := range returnableGatewayNames(routeDecisionAliases, gatewayModelAliases) {
+		for model, name := range aliases {
+			name = strings.TrimSpace(name)
+			index.exact[name] = model
+			if _, ambiguous := ambiguousFolded[foldRouteDecisionAlias(name)]; !ambiguous {
+				index.folded[foldRouteDecisionAlias(name)] = model
+			}
+		}
+	}
+	return index
+}
+
 func returnableGatewayName(installation returnedModelNameIndex, claimedByManyModels map[string]struct{}, name, model string) bool {
 	name = strings.TrimSpace(name)
 	if _, shared := claimedByManyModels[name]; shared || name == "" || strings.Contains(name, ",") {
