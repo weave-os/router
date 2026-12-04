@@ -192,6 +192,7 @@ rotate_key="false"
 # when /validate rejects a key we read back off disk.
 api_key_source=""
 sign_in_app_url=""
+sign_in_interrupted="false"
 # Set by verify_install; a return URL is opened only after both probes pass.
 install_verification_succeeded="false"
 # Exit status of a non-interactive install whose key the router refused. It is
@@ -5621,7 +5622,7 @@ device_login_post() {
 # named after its hostname, into $api_key. Returns 1 when sign-in is
 # unavailable, denied or expired so the caller can fall back to pasting a key.
 sign_in_with_weave() {
-  local app_url="$1" device_hostname device_os response status body device_code user_code verify_url interval expires_in deadline grant_error
+  local app_url="$1" device_hostname device_os response status body device_code user_code verify_url interval expires_in
   # The poll's answer carries the router key, so it never travels over plain
   # HTTP except to a Weave app on this machine.
   if ! router_url_safe "$app_url"; then
@@ -5657,11 +5658,32 @@ sign_in_with_weave() {
   open_url_in_browser "$verify_url" </dev/null >/dev/null 2>&1 &
   printf "%sWaiting for approval (Ctrl-C to cancel)…%s\n" "$C_DIM" "$C_RESET"
 
+  # Ctrl-C during the wait cancels sign-in and falls back to pasting a key;
+  # the global trap would otherwise swallow it and keep polling.
+  sign_in_interrupted="false"
+  trap '_spin_cleanup; sign_in_interrupted=true' INT
+  local poll_status=0
+  poll_device_login "$app_url" "$device_code" "$interval" "$expires_in" || poll_status=$?
+  trap _spin_cleanup INT
+  return "$poll_status"
+}
+
+# poll_device_login polls until the sign-in is approved, denied, expired or
+# interrupted, putting the issued key in $api_key on approval.
+poll_device_login() {
+  local app_url="$1" device_code="$2" interval="$3" expires_in="$4" response status body grant_error deadline
   deadline=$(( $(date +%s) + expires_in ))
   while [ "$(date +%s)" -lt "$deadline" ]; do
-    sleep "$interval"
+    sleep "$interval" || true
+    if [ "$sign_in_interrupted" = "true" ]; then
+      warn "Sign-in cancelled."
+      return 1
+    fi
     response="$(printf '{"device_code":"%s"}' "$device_code" \
-      | device_login_post "$app_url/api/install/device-logins/token")" || continue
+      | device_login_post "$app_url/api/install/device-logins/token")" || {
+      [ "$sign_in_interrupted" = "false" ] || { warn "Sign-in cancelled."; return 1; }
+      continue
+    }
     status="${response##*$'\n'}"
     body="${response%$'\n'*}"
     if [ "$status" = "200" ]; then
