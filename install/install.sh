@@ -8059,16 +8059,24 @@ weave_sync_commands() {
   [ "${WEAVE_COMMANDS_UPDATE:-1}" = "0" ] && return 0
   command -v curl >/dev/null 2>&1 || return 0
 
-  local self="${BASH_SOURCE[0]:-$0}" self_dir cmd_dir
+  local self="${BASH_SOURCE[0]:-$0}" self_dir cmd_dir install_base
+  local -a scope_candidates
   self_dir="$(cd "$(dirname "$self")" 2>/dev/null && pwd -P)" || return 0
-  # User scope installs this script at <base>/.weave/, project and --dir at
-  # <base>/.claude/. Claude Code reads commands from <base>/.claude/commands in
-  # both layouts.
+  # The installer places project statuslines next to settings. --dir can
+  # override the base in either layout.
   case "${self_dir##*/}" in
-    .weave)  cmd_dir="${self_dir%/*}/.claude/commands" ;;
-    .claude) cmd_dir="$self_dir/commands" ;;
-    *)       return 0 ;;
+    .weave)
+      cmd_dir="${self_dir%/*}/.claude/commands"
+      scope_candidates=("")
+      ;;
+    .claude)
+      cmd_dir="$self_dir/commands"
+      scope_candidates=(" --scope project")
+      ;;
+    *) return 0 ;;
   esac
+  install_base="$(cd "$(dirname "$self")/.." 2>/dev/null && pwd -L)" || return 0
+  scope_candidates+=(" --dir $(printf '%q' "$install_base")")
   [ -d "$cmd_dir" ] && [ -w "$cmd_dir" ] || return 0
 
   local cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/weave-router"
@@ -8097,27 +8105,8 @@ weave_sync_commands() {
   # every turn and concurrent invocations must not all start downloading.
   : > "$stamp" 2>/dev/null || return 0
 
-  # router-off/on/status bake this install's scope selector into their npx
-  # line (upstream carries {{SCOPE}} there). Recover it from the installed copy
-  # so a project or --dir install keeps toggling its own config; when it can't
-  # be recovered those three are skipped rather than rewritten to point at the
-  # user-scope install.
-  local scope_args="" scope_known="false" off="$cmd_dir/router-off.md"
-  if [ -f "$off" ]; then
-    # Keep --claude in the match to distinguish user scope from no match.
-    # shellcheck disable=SC2016 # Backticks are literal Markdown delimiters.
-    scope_args="$(sed -En \
-      -e 's#^`npx @(workweave|weave-os)/router off (--claude( .*)?)`$#\2#p' \
-      -e 's#^`\(cd .* weave-router off (--claude( .*)?)\)`$#\1#p' \
-      "$off" | head -n 1)"
-    if [ -n "$scope_args" ]; then
-      scope_known="true"
-      scope_args="${scope_args#--claude}"
-    fi
-  fi
-
   local url_base="${WEAVE_COMMANDS_URL_BASE:-https://raw.githubusercontent.com/weave-os/router/main/install/commands}"
-  local name installed raw prev tmp new_body prev_body installed_body
+  local name installed raw prev tmp new_body installed_body scope_args
   (
     # Detach stdin (CC pipes JSON to us) so curl can't consume it, and silence
     # everything so no output leaks into the statusline.
@@ -8143,16 +8132,14 @@ weave_sync_commands() {
       fi
 
       prev="$baseline_dir/$name.md"
-      if grep -q '{{SCOPE}}' "$raw" && [ "$scope_known" != "true" ]; then
-        mv "$raw" "$prev" 2>/dev/null || rm -f "$raw"
-        continue
-      fi
-
       if [ -f "$prev" ]; then
-        new_body="$(weave_render_command "$raw" "$scope_args")"
-        prev_body="$(weave_render_command "$prev" "$scope_args")"
         installed_body="$(sed '/^<!-- weave-router managed command: .* -->$/d' "$installed" 2>/dev/null)" || installed_body=""
-        if [ "$prev_body" = "$installed_body" ] && [ "$new_body" != "$installed_body" ]; then
+        # Match this wrapper against its own baseline using only installer
+        # scope selectors. One edited or tracked wrapper cannot affect another.
+        for scope_args in "${scope_candidates[@]}"; do
+          [ "$(weave_render_command "$prev" "$scope_args")" = "$installed_body" ] || continue
+          new_body="$(weave_render_command "$raw" "$scope_args")"
+          [ "$new_body" != "$installed_body" ] || break
           tmp="$installed.tmp.$$"
           if printf '%s\n' "$new_body" >"$tmp" 2>/dev/null; then
             mv "$tmp" "$installed" 2>/dev/null || rm -f "$tmp"
@@ -8164,7 +8151,8 @@ weave_sync_commands() {
           else
             rm -f "$tmp"
           fi
-        fi
+          break
+        done
       fi
       mv "$raw" "$prev" 2>/dev/null || rm -f "$raw"
     done <<EOF

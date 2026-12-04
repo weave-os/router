@@ -454,9 +454,11 @@ cp "$script_dir/../commands"/*.md "$commands_upstream/"
 # unrendered canonical bodies.
 make_command_install() { # make_command_install <root> <cache_home> [scope_args]
   local root="$1" cache="$2" scope_args="${3:-}" name body
-  mkdir -p "$root/.weave" "$root/.claude/commands"
-  cp "$upstream" "$root/.weave/cc-statusline.sh"
-  chmod +x "$root/.weave/cc-statusline.sh"
+  local statusline_dir="$root/.weave"
+  [ "$scope_args" != " --scope project" ] || statusline_dir="$root/.claude"
+  mkdir -p "$statusline_dir" "$root/.claude/commands"
+  cp "$upstream" "$statusline_dir/cc-statusline.sh"
+  chmod +x "$statusline_dir/cc-statusline.sh"
   local baseline
   baseline="$cache/weave-router/commands$(printf '%s' "$(cd "$root/.claude/commands" && pwd -P)" | tr -c 'A-Za-z0-9._-' '_')"
   mkdir -p "$baseline"
@@ -474,9 +476,11 @@ make_command_install() { # make_command_install <root> <cache_home> [scope_args]
 # so these cases can't use it to isolate the wrapper refresh. Point the script's
 # own refresh at the same offline fixture instead — it lands as a content no-op.
 sync_commands() { # sync_commands <root> <cache_home> <commands_url_base>
+  local statusline="$1/.weave/cc-statusline.sh"
+  [ ! -f "$1/.claude/cc-statusline.sh" ] || statusline="$1/.claude/cc-statusline.sh"
   echo "{\"model\":{\"id\":\"$STALE_MODEL\"},\"transcript_path\":\"$transcript\"}" \
     | XDG_CACHE_HOME="$2" WEAVE_STATUSLINE_URL="file://$upstream" WEAVE_COMMANDS_URL_BASE="$3" \
-      bash "$1/.weave/cc-statusline.sh" >/dev/null 2>&1
+      bash "$statusline" >/dev/null 2>&1
 }
 
 # An upstream wrapper change reaches an untouched install.
@@ -520,13 +524,23 @@ check "a git-tracked wrapper is never overwritten" \
 # The router-* wrappers bake this install's scope into their npx line. A
 # refresh that dropped it would point a project install's toggle at the
 # user-scope config — silently flipping the wrong install.
-scope_args=" --scope project"
+weave_expected_command() {
+  local template
+  template="$(cat "$1")"
+  printf '%s' "${template//\{\{SCOPE\}\}/$2}"
+}
 sed 's/^description:.*/description: refreshed off./' "$script_dir/../commands/router-off.md" \
   >"$commands_upstream/router-off.md"
-for previous_format in legacy hardened; do
-  c="$work/cmd3-$previous_format"; mkdir -p "$c/cache"
-  make_command_install "$c/root" "$c/cache" "$scope_args"
-  installed_off="$c/root/.claude/commands/router-off.md"
+for previous_format in legacy hardened explicit-dir; do
+  c="$work/cmd3-$previous_format"
+  command_root="$c/root"
+  scope_args=" --scope project"
+  if [ "$previous_format" = explicit-dir ]; then
+    command_root="$c/root with spaces"
+    scope_args=" --dir $(printf '%q' "$command_root")"
+  fi
+  make_command_install "$command_root" "$c/cache" "$scope_args"
+  installed_off="$command_root/.claude/commands/router-off.md"
   if [ "$previous_format" = legacy ]; then
     baseline="$c/cache/weave-router/commands$(printf '%s' "$(cd "$(dirname "$installed_off")" && pwd -P)" | tr -c 'A-Za-z0-9._-' '_')"
     # shellcheck disable=SC2016 # Preserve the literal command template for scope rendering.
@@ -534,14 +548,33 @@ for previous_format in legacy hardened; do
       >"$baseline/router-off.md"
     sed "s/{{SCOPE}}/$scope_args/" "$baseline/router-off.md" >"$installed_off"
   fi
-  sync_commands "$c/root" "$c/cache" "file://$commands_upstream"
+  sync_commands "$command_root" "$c/cache" "file://$commands_upstream"
   if wait_for 20 grep -q 'refreshed off.' "$installed_off"; then
     check "refreshed $previous_format router-off keeps this install's scope" \
-      "$(cat "$installed_off")" "$(sed "s/{{SCOPE}}/$scope_args/" "$commands_upstream/router-off.md")"
+      "$(cat "$installed_off")" "$(weave_expected_command "$commands_upstream/router-off.md" "$scope_args")"
   else
     no "refreshed $previous_format router-off keeps this install's scope" "refreshed body" "not refreshed"
   fi
 done
+
+# A tracked custom wrapper must not affect the refresh of other commands.
+c="$work/cmd3-tracked-off"
+make_command_install "$c/root" "$c/cache" " --scope project"
+printf '%s\n' 'Custom router-off command' >"$c/root/.claude/commands/router-off.md"
+git -C "$c/root" init -q
+git -C "$c/root" add .claude/commands/router-off.md
+sed 's/^description:.*/description: refreshed on./' "$script_dir/../commands/router-on.md" \
+  >"$commands_upstream/router-on.md"
+sync_commands "$c/root" "$c/cache" "file://$commands_upstream"
+installed_on="$c/root/.claude/commands/router-on.md"
+if wait_for 20 grep -q 'refreshed on.' "$installed_on"; then
+  check "a tracked router-off does not block router-on refresh" \
+    "$(cat "$installed_on")" "$(weave_expected_command "$commands_upstream/router-on.md" " --scope project")"
+else
+  no "a tracked router-off does not block router-on refresh" "refreshed body" "not refreshed"
+fi
+check "the tracked router-off command stays intact" "Custom router-off command" \
+  "$(cat "$c/root/.claude/commands/router-off.md")"
 
 # A 404 (or any HTML error page) must never land as a slash command.
 c="$work/cmd4"; mkdir -p "$c/cache"; make_command_install "$c/root" "$c/cache"
