@@ -26,6 +26,7 @@ func TestHandleAuthError_LogsTypedRejectionReason(t *testing.T) {
 		"wrong scope":             {auth.ErrWrongKeyScope, auth.RejectionWrongKeyScope},
 		"untyped invalid token":   {auth.ErrInvalidToken, auth.RejectionInvalidToken},
 		"personal credential off": {auth.ErrPersonalCredentialRequired, auth.RejectionPersonalCredentialRequired},
+		"typed jwt rejection":     {&auth.RejectionError{Reason: auth.RejectionExpired, Sentinel: auth.ErrInvalidToken}, auth.RejectionExpired},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
