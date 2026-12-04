@@ -191,12 +191,12 @@ func (s *Service) RouteAnthropicRequest(ctx context.Context, body []byte, header
 		return router.Decision{}, err
 	}
 	decision = res.Decision
+	caps := router.Lookup(decision.Model)
+	decision.Effort = messagesWireEffort(caps, routeDecisionEffort(body, caps, s.resolveEffort(routeCtx, decision, caps, false).Sent))
 	if s.pinStore != nil && !res.HardPinned && !res.CallerModelPassthrough && isHMMTurn(s.strategyPorts, res) {
 		strategy := routingpolicy.StrategyForTurnRoute(res)
 		s.strategyPorts.History.RecordDecisionHistory(routingpolicy.StrategyContext(routeCtx, strategy), routingpolicy.NewSessionPins(s.pinStore, s.clock.Now, strategy).HistoryRows(), switchHistoryRecord(res, sessionpin.Usage{ServedModel: decision.ServedIdentity(), ServedProvider: decision.Provider}))
 	}
-	caps := router.Lookup(decision.Model)
-	decision.Effort = messagesWireEffort(caps, routeDecisionEffort(body, caps, s.resolveEffort(routeCtx, decision, caps, false).Sent))
 	return decision, nil
 }
 
