@@ -9,21 +9,103 @@ outside this package.
 
 ## Quickstart
 
-Add a Google API key to `.env.local`, then start the optional profile:
+`make up-hmm` starts the frozen sidecar, but it does not create a policy
+registry, publish a lane head, or configure Google Cloud credentials for the
+router container. The legacy v4 adapter reads an existing stable lane at boot.
+The current validator accepts only `staging-01` and `prod-01` as
+`ROUTER_POLICY_ENVIRONMENT` values; these are environment names, while the
+lane is `stable`.
+
+**Use only a registry root and stable lane that your organisation controls.**
+The code's fallback `gs://weave_ml/weave_registry` is a shared Weave registry,
+not a self-hosted registry provisioned by this repository. A lane head is a
+mutable GCS object; the router validates its schema and content-addressed
+release references, but does not verify a cryptographic signature on the head.
+GCS IAM on that object is therefore the upstream trust boundary: anyone with
+write access to the head can change which policy release is selected. The
+host-side digest pin protects the staged snapshot from a different local
+`head.json` being substituted after fetch; it does not authenticate the
+upstream mutable head or replace registry IAM. Do not use a registry you do
+not control as authoritative routing policy.
+
+The Router supports a local policy-directory reader, so the server does
+**not** need GCS credentials at runtime. This quickstart uses that path rather
+than mounting ADC into a request-serving process.
+
+Create a dedicated read-only service account for the policy bucket. Grant it
+only `roles/storage.objectViewer` on a bucket dedicated to policy artifacts
+(or a narrower managed folder if your registry layout supports it). Grant your
+host's active gcloud principal `roles/iam.serviceAccountTokenCreator` on that
+service account. Keep lane-head publishing permissions separate.
+
+Set the local values in `.env.local`:
 
 ```bash
-echo 'GOOGLE_API_KEY=...' >> .env.local
+export ROUTER_POLICY_ENVIRONMENT=staging-01 # or prod-01
+export WEAVE_REGISTRY_URI=gs://<your-owned-bucket>/<your-prefix>
+export HMM_READONLY_SERVICE_ACCOUNT=router-policy-reader@YOUR_PROJECT.iam.gserviceaccount.com
+# The frozen package defaults to Gemini embeddings; supply a Gemini API key.
+export HMM_EMBEDDING_PROVIDER=google
+export GOOGLE_API_KEY=...
+```
+
+The host-side staging script uses the gcloud CLI's
+`--impersonate-service-account` flag to request short-lived access for the
+read-only service account. It downloads only the selected stable lane head,
+the referenced release, and the referenced policy, then verifies the
+content-addressed SHA-256 references before writing them to the ignored
+`.local/hmm-policy` directory. The helper prints the SHA-256 digest of the exact
+head bytes fetched from GCS; `make up-hmm` passes that value as
+`ROUTER_POLICY_RELEASE_HEAD_SHA256`. The Router compares the pin with the
+staged `head.json` before decoding it, so replacing the head after staging
+causes startup to fail rather than silently selecting another release. Every
+`ROUTER_POLICY_RELEASE_DIR` must have a valid head pin; there is no silent
+unpinned fallback. The Router container mounts that directory read-only at
+`/policy/releases`; no ADC file, user refresh token, service-account key, or
+GCS credential/access is mounted into the request-serving container. A
+separately configured provider API key such as `GOOGLE_API_KEY` is not a GCS
+credential and may still be present in the Compose environment.
+
+Run the focused staging tests and prepare the release:
+
+```bash
+make test-stage-hmm-policy
+make prepare-hmm-policy
 make up-hmm
 ```
 
-The router defaults to `hmm_embedding`. Plain `make up` serves a
-local-dev-only stub classifier; `make up-hmm` (local dev only) routes through
-this sidecar instead and takes its
-policy release from `ROUTER_POLICY_ENVIRONMENT`, which must pin this sidecar.
+`make up-hmm` automatically refreshes the staged snapshot before starting and
+force-recreates the Router and HMM sidecar so they cannot keep using a previous
+bind-mounted directory or boot-loaded policy. The host's gcloud identity is
+used only by the staging command; the Router receives the local files, not
+GCS credentials. The impersonated reader cannot update the lane head or
+publish a release. Stop the stack with
+`make down-hmm`; teardown needs no registry credentials.
+
+The values in `.env.local` can be written directly or exported in the
+shell; Make loads and exports that file before running the staging helper.
+The selected environment's `stable` lane head and referenced content-addressed
+release must already exist in the registry. The policy publish workflow is
+separate from `make up-hmm`; the target does not create or promote policies.
+`make up-hmm` runs the staging helper before Compose, and staging fails before
+the router starts if credentials, the stable lane, or any referenced digest is
+invalid. The Router then validates the staged directory again during boot.
+Plain `make up` remains the self-contained local path and serves the local
+stub classifier from its read-only v5 serving registry.
+
 This path is local-dev only and still uses the legacy v4 `/route` API, because
 the published frozen package cannot serve `/v5/classify`. TODO: move it to
-`/v5/classify` once a public v5 classifier package exists.
-Stop the stack with `make down-hmm`.
+`/v5/classify` once a public v5 classifier package exists. Check successful
+wiring in the server log with `Local-dev HMM policy release wired`:
+
+```bash
+docker compose -f docker-compose.yml -f sidecars/hmm/docker-compose.yml \
+  --profile hmm logs server
+```
+
+Stop the stack with `make down-hmm`; no GCS credential or staging digest
+override is needed for teardown. The Compose overlay also remains loadable for
+the documented `logs` command without a staging digest.
 
 The Compose configuration downloads the public
 [`hmm-model-v1`](https://github.com/weave-os/router/releases/tag/hmm-model-v1)

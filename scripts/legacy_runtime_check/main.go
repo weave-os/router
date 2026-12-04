@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -82,9 +84,14 @@ func run() error {
 	if err := hmmstub.WriteRelease(releaseDir); err != nil {
 		return err
 	}
+	headPayload, err := os.ReadFile(filepath.Join(releaseDir, "head.json"))
+	if err != nil {
+		return fmt.Errorf("read local policy fixture head: %w", err)
+	}
+	headDigest := sha256.Sum256(headPayload)
 	classifier := httptest.NewServer(hmmstub.Handler())
 	defer classifier.Close()
-	policy := policyFixture{releaseDir: releaseDir, classifierURL: classifier.URL}
+	policy := policyFixture{releaseDir: releaseDir, classifierURL: classifier.URL, headSHA256: hex.EncodeToString(headDigest[:])}
 	pubsub := grpc.NewServer()
 	pubsubpb.RegisterSubscriberServer(pubsub, pubsubFixture{})
 	defer pubsub.Stop()
@@ -136,6 +143,7 @@ func waitForWorkerReady(ctx context.Context, client *http.Client, readyURL strin
 type policyFixture struct {
 	releaseDir    string
 	classifierURL string
+	headSHA256    string
 }
 
 func checkWorker(ctx context.Context, binary, dsn, pubsubAddress, token string, policy policyFixture, mode server.DeploymentMode) error {
@@ -209,6 +217,7 @@ func workerEnv(dsn, pubsubAddress string, port int, policy policyFixture, mode s
 		"OPENAI_BASE_URL=http://127.0.0.1:1",
 		"ROUTER_SEMANTIC_CACHE_ENABLED=false",
 		"ROUTER_POLICY_RELEASE_DIR=" + policy.releaseDir,
+		"ROUTER_POLICY_RELEASE_HEAD_SHA256=" + policy.headSHA256,
 		"ROUTER_HMM_SIDECAR_URL=" + policy.classifierURL,
 		"ROUTER_HMM_SIDECAR_AUTH=none",
 		"GIN_MODE=release",

@@ -817,11 +817,17 @@ func main() {
 		logger.Info("Managed serving admission enabled", "target", admission.Identity.Target, "revision", admission.Identity.Revision)
 	} else if policyEnvironmentRaw != "" || policyReleaseDir != "" {
 		var policyRegistry policyregistry.Loader
+		var expectedHeadSHA256 string
 		var policyEnvironment policyregistry.Environment
 		policyLane := policyregistry.LaneStable
 		defaultSidecarAuth := policySidecarAuthGoogleIDToken
 		if policyReleaseDir != "" {
-			directoryRegistry, registryErr := policyregistry.NewDirectoryRegistry(policyReleaseDir, config.GetOr("ROUTER_HMM_SIDECAR_URL", ""))
+			expectedHeadSHA256 = strings.TrimSpace(config.GetOr("ROUTER_POLICY_RELEASE_HEAD_SHA256", ""))
+			directoryRegistry, registryErr := policyregistry.NewDirectoryRegistryWithPinnedHead(
+				policyReleaseDir,
+				config.GetOr("ROUTER_HMM_SIDECAR_URL", ""),
+				expectedHeadSHA256,
+			)
 			if registryErr != nil {
 				logger.Error("Local router policy release is invalid; refusing to boot", "dir", policyReleaseDir, "err", registryErr)
 				panic(registryErr)
@@ -879,7 +885,11 @@ func main() {
 		routingDistribution = hmmRoutingDistribution(stableManager)
 		escalationObserver = stableDynamicRouter
 
-		logger.Info("Local-dev HMM policy release wired", "registry_uri", policyRegistry.RootURI(), "environment", policyEnvironment, "candidate_models", len(routingTargets))
+		if policyReleaseDir != "" {
+			logger.Info("Local-dev HMM policy release wired", "registry_uri", policyRegistry.RootURI(), "environment", policyEnvironment, "head_sha256", expectedHeadSHA256, "candidate_models", len(routingTargets))
+		} else {
+			logger.Info("Local-dev HMM policy release wired", "registry_uri", policyRegistry.RootURI(), "environment", policyEnvironment, "candidate_models", len(routingTargets))
+		}
 	} else {
 		logger.Info("HMM policy routers disabled (ROUTER_SERVING_TARGET, ROUTER_POLICY_ENVIRONMENT and ROUTER_POLICY_RELEASE_DIR unset); HMM strategies will return 503")
 	}

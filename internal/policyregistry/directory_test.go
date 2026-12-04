@@ -115,6 +115,33 @@ func TestDirectoryRegistryRejectsTamperedPolicyBytes(t *testing.T) {
 	assert.Empty(t, urls)
 }
 
+func TestDirectoryRegistryWithPinnedHeadRejectsTampering(t *testing.T) {
+	baked := writeBakedRegistry(t)
+	headPath := filepath.Join(baked.dir, "head.json")
+	original, err := os.ReadFile(headPath)
+	require.NoError(t, err)
+	expected := policyregistry.Digest(original)
+
+	registry, err := policyregistry.NewDirectoryRegistryWithPinnedHead(baked.dir, "", expected)
+	require.NoError(t, err)
+	assert.Equal(t, testRegistryRoot, registry.RootURI())
+
+	tampered := strings.Replace(string(original), "operator", "attacker", 1)
+	require.NotEqual(t, string(original), tampered)
+	require.NoError(t, os.WriteFile(headPath, []byte(tampered), 0o600))
+
+	_, err = policyregistry.NewDirectoryRegistryWithPinnedHead(baked.dir, "", expected)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "does not match staged digest")
+}
+
+func TestDirectoryRegistryWithPinnedHeadRequiresValidDigest(t *testing.T) {
+	baked := writeBakedRegistry(t)
+	_, err := policyregistry.NewDirectoryRegistryWithPinnedHead(baked.dir, "", "not-a-digest")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not a valid SHA-256 digest")
+}
+
 func TestDirectoryRegistryFailsClosedOnMissingHeadOrBadSidecarURL(t *testing.T) {
 	_, err := policyregistry.NewDirectoryRegistry(t.TempDir(), "")
 	require.ErrorIs(t, err, policyregistry.ErrNotFound)
