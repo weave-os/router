@@ -201,8 +201,12 @@ for wrapper in router-on router-off router-status models router-models; do
   esac
   command_file="$session_dir/.claude/commands/$wrapper.md"
   command="$(awk -F '`' '/`.*npx / {print $2; exit}' "$command_file")"
-  output="$(cd "$session_dir" && HOME="$home" PATH="$home/bin:$PATH" \
-    ROUTER_TEST_BIN="$work/router-bin" bash -c "$command" || true)"
+  if output="$(cd "$session_dir" && HOME="$home" PATH="$home/bin:$PATH" \
+    ROUTER_TEST_BIN="$work/router-bin" bash -c "$command")"; then
+    :
+  else
+    output=""
+  fi
   check "the installed project /$wrapper isolates npm and preserves project scope" \
     "$(cd "$session_dir" && printf '%s\n' "$PWD" "$verb --claude --scope project")" "$output"
 done
