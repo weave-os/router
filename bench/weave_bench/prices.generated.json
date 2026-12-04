@@ -1,5 +1,5 @@
 {
-  "pricing_version": "catalog-sha256:0d33dc4d29fa3947",
+  "pricing_version": "catalog-sha256:9c497095a060f860",
   "models": {
     "claude-fable-5": {
       "input_usd_per_million": 10,
@@ -592,7 +592,7 @@
     "xiaomi/mimo-v2.6-pro": {
       "input_usd_per_million": 0.435,
       "output_usd_per_million": 0.87,
-      "cache_read_multiplier": 0.00827586,
+      "cache_read_multiplier": 0.008275862068965517,
       "cache_write_multiplier": 1.25
     },
     "z-ai/glm-5": {
