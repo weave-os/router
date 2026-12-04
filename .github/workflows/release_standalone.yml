@@ -1,0 +1,131 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+name: Release public standalone router
+
+on:
+  push:
+    tags:
+      - 'selfhosted-v*'
+
+permissions: {}
+concurrency:
+  group: public-standalone-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.repository == 'weave-os/router'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write
+      packages: write
+    env:
+      IMAGE_ROOT: ghcr.io/weave-os/router-standalone
+    steps:
+      - name: Checkout release source
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify release tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^selfhosted-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo 'Expected selfhosted-vMAJOR.MINOR.PATCH' >&2
+            exit 1
+          fi
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo 'Refusing to replace an existing release' >&2
+            exit 1
+          fi
+
+      - name: Set up Go
+        uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version: '1.26.10'
+          cache: false
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@29109295f81e9208d7d86ff1c6c12d2833863392 # v3.6.0
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+
+      - name: Log in to GHCR
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Build and push source images
+        id: images
+        shell: bash
+        run: |
+          publish() {
+            local key="$1" repo="$2"; shift 2
+            local metadata="$RUNNER_TEMP/$key-build.json" digest
+            docker buildx build --platform linux/amd64,linux/arm64 --push \
+              --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              --tag "$repo:$GITHUB_REF_NAME" --metadata-file "$metadata" "$@" .
+            digest=$(jq -er '."containerimage.digest" | select(test("^sha256:[0-9a-f]{64}$"))' "$metadata")
+            echo "$key=$repo@$digest" >> "$GITHUB_OUTPUT"
+          }
+          publish router "$IMAGE_ROOT" --target build-release-stage \
+            --build-arg "VERSION=${GITHUB_REF_NAME#selfhosted-v}" \
+            --build-arg "ROUTER_SHA=$GITHUB_SHA" \
+            --build-arg "ROUTER_BUILD_TIME=$(git show -s --format=%cI "$GITHUB_SHA")"
+          dockerfile=deploy/selfhosted/standalone/Dockerfile
+          publish migrate "$IMAGE_ROOT-migrate" --file "$dockerfile" --target migrate
+          publish classifier "$IMAGE_ROOT-classifier" --file "$dockerfile" --target classifier
+
+      - name: Package standalone release
+        shell: bash
+        env:
+          ROUTER_IMAGE: ${{ steps.images.outputs.router }}
+          MIGRATE_IMAGE: ${{ steps.images.outputs.migrate }}
+          CLASSIFIER_IMAGE: ${{ steps.images.outputs.classifier }}
+        run: |
+          python3 -I deploy/selfhosted/standalone/package.py --tag "$GITHUB_REF_NAME" --revision "$GITHUB_SHA" \
+            --router "$ROUTER_IMAGE" --migrate "$MIGRATE_IMAGE" --classifier "$CLASSIFIER_IMAGE" \
+            --output "$RUNNER_TEMP/standalone-release"
+
+      - name: Verify anonymous image availability
+        shell: bash
+        run: |
+          docker logout ghcr.io >/dev/null
+          release="$RUNNER_TEMP/standalone-release/router-standalone-$GITHUB_REF_NAME.tar.gz"
+          tar -xOf "$release" "router-standalone-$GITHUB_REF_NAME/manifest.json" > "$RUNNER_TEMP/standalone-manifest.json"
+          export DOCKER_CONFIG
+          DOCKER_CONFIG=$(mktemp -d)
+          for image in $(jq -er '.images[]' "$RUNNER_TEMP/standalone-manifest.json"); do
+            if ! docker buildx imagetools inspect "$image"; then
+              echo "Image is not anonymously readable: $image" >&2
+              echo 'On first GHCR publish, an owner must make all three GHCR packages public, then rerun this job.' >&2
+              exit 1
+            fi
+          done
+
+      - name: Verify the bundle boots
+        shell: bash
+        run: |
+          bundle="router-standalone-$GITHUB_REF_NAME"
+          mkdir "$RUNNER_TEMP/standalone-test"
+          tar -xzf "$RUNNER_TEMP/standalone-release/$bundle.tar.gz" -C "$RUNNER_TEMP/standalone-test"
+          bash deploy/selfhosted/standalone/smoke.sh "$RUNNER_TEMP/standalone-test/$bundle"
+
+      - name: Publish GitHub Release assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          archive="$RUNNER_TEMP/standalone-release/router-standalone-$GITHUB_REF_NAME.tar.gz"
+          gh release create "$GITHUB_REF_NAME" "$archive" "$archive.sha256" \
+            --verify-tag --latest=false --title "Standalone router $GITHUB_REF_NAME" \
+            --notes 'This standalone release uses a stub classifier and does not provide intelligent routing. See docs/SELF_HOSTED.md for setup and upgrade instructions.'
