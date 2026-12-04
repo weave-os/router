@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 
+	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/observability"
@@ -23,7 +24,9 @@ type AnthropicRouter interface {
 	RouteAnthropicRequest(ctx context.Context, body []byte, headers http.Header) (router.Decision, error)
 }
 
-func RouteHandler(svc AnthropicRouter) gin.HandlerFunc {
+type CompactModelNamer func(routeDecisionAliases map[string]string, gatewayModelAliases map[string]map[string]string, provider, model string) string
+
+func RouteHandler(svc AnthropicRouter, compactModelName CompactModelNamer) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		log := observability.FromGin(c)
 		compact := flags.RouteDecisionFormatFrom(c.Request.Context()) == flags.RouteDecisionFormatCompact
@@ -67,7 +70,7 @@ func RouteHandler(svc AnthropicRouter) gin.HandlerFunc {
 		}
 
 		if compact {
-			writeCompactRouteDecision(c, body, decision)
+			writeCompactRouteDecision(c, body, decision, compactModelName)
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{
@@ -113,7 +116,7 @@ func compactRouteInputValid(c *gin.Context, body []byte) bool {
 	return false
 }
 
-func writeCompactRouteDecision(c *gin.Context, body []byte, decision router.Decision) {
+func writeCompactRouteDecision(c *gin.Context, body []byte, decision router.Decision, compactModelName CompactModelNamer) {
 	aliases := requestcontext.RouteDecisionModelAliasesFromContext(c.Request.Context())
 	if !slices.Contains(router.RouteDecisionModelsFor(aliases, flags.RouteDecisionModelsFrom(c.Request.Context())), decision.Model) {
 		observability.FromGin(c).Warn("Routed model is outside the route decision models", "model", decision.Model)
@@ -123,7 +126,7 @@ func writeCompactRouteDecision(c *gin.Context, body []byte, decision router.Deci
 	caps := router.Lookup(decision.Model)
 	thinkingOff := gjson.GetBytes(body, "thinking.type").String() == string(router.RouteThinkingDisabled)
 	thinking, effort := router.RouteThinkingOff(caps, thinkingOff, decision.Effort)
-	compactDecision := gin.H{"model": router.RouteDecisionModelName(aliases, decision.Model)}
+	compactDecision := gin.H{"model": compactModelName(aliases, credentials.GatewayModelAliasMaps(credentials.ExternalKeysFromContext(c.Request.Context())), decision.Provider, decision.Model)}
 	if router.IsValidEffort(effort) {
 		compactDecision["effort"] = router.CanonicalizeEffort(effort)
 	}

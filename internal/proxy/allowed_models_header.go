@@ -30,10 +30,10 @@ func (e *AllowedModelsHeaderError) Error() string {
 	return fmt.Sprintf("invalid %s header: %s", requestcontext.AllowedModelsHeader, e.Reason)
 }
 
-func ParseAllowedModelsHeader(raw string, installationAllowed []string, routeDecisionAliases map[string]string) (RequestAllowedModels, error) {
+func ParseAllowedModelsHeader(raw string, installationAllowed []string, routeDecisionAliases map[string]string, gatewayModelAliases map[string]map[string]string) (RequestAllowedModels, error) {
 	requested := make([]string, 0, 4)
 	seen := make(map[string]struct{}, 4)
-	fromAlias := routeDecisionAliasResolver(routeDecisionAliases)
+	fromAlias := returnedModelNameResolver(routeDecisionAliases, gatewayModelAliases)
 	for _, part := range strings.Split(raw, ",") {
 		part = strings.TrimSpace(part)
 		if part == "" {
@@ -73,34 +73,51 @@ func ParseAllowedModelsHeader(raw string, installationAllowed []string, routeDec
 	return RequestAllowedModels{Requested: requested, Effective: effective}, nil
 }
 
-func routeDecisionAliasResolver(aliases map[string]string) func(string) string {
-	if len(aliases) == 0 {
-		return func(name string) string { return name }
-	}
-	exact := make(map[string]string, len(aliases))
-	folded := make(map[string]string, len(aliases))
-	ambiguous := make(map[string]struct{})
-	for model, alias := range aliases {
-		alias = strings.TrimSpace(alias)
-		exact[alias] = model
-		key := foldRouteDecisionAlias(alias)
-		if _, dup := folded[key]; dup {
-			ambiguous[key] = struct{}{}
-		}
-		folded[key] = model
-	}
-	for key := range ambiguous {
-		delete(folded, key)
-	}
+type returnedModelNameIndex struct {
+	exact  map[string]string
+	folded map[string]string
+}
+
+func returnedModelNameResolver(routeDecisionAliases map[string]string, gatewayModelAliases map[string]map[string]string) func(string) string {
+	installation := indexReturnedModelNames(routeDecisionAliases)
+	gatewayNames := indexReturnableGatewayNames(routeDecisionAliases, gatewayModelAliases)
 	return func(name string) string {
-		if model, ok := exact[name]; ok {
-			return model
-		}
-		if model, ok := folded[foldRouteDecisionAlias(name)]; ok {
-			return model
+		key := foldRouteDecisionAlias(name)
+		for _, index := range []returnedModelNameIndex{installation, gatewayNames} {
+			if model, ok := index.exact[name]; ok {
+				return model
+			}
+			if model, ok := index.folded[key]; ok {
+				return model
+			}
 		}
 		return name
 	}
+}
+
+func indexReturnedModelNames(aliases map[string]string) returnedModelNameIndex {
+	index := returnedModelNameIndex{exact: make(map[string]string, len(aliases)), folded: make(map[string]string, len(aliases))}
+	ambiguous := make(map[string]struct{})
+	ambiguousFolded := make(map[string]struct{})
+	for model, alias := range aliases {
+		alias = strings.TrimSpace(alias)
+		addReturnedModelName(index.exact, ambiguous, alias, model)
+		addReturnedModelName(index.folded, ambiguousFolded, foldRouteDecisionAlias(alias), model)
+	}
+	for name := range ambiguous {
+		delete(index.exact, name)
+	}
+	for key := range ambiguousFolded {
+		delete(index.folded, key)
+	}
+	return index
+}
+
+func addReturnedModelName(names map[string]string, ambiguous map[string]struct{}, name, model string) {
+	if existing, ok := names[name]; ok && existing != model {
+		ambiguous[name] = struct{}{}
+	}
+	names[name] = model
 }
 
 func foldRouteDecisionAlias(name string) string {

@@ -32,10 +32,3 @@ func RouteDecisionModelsFor(aliases map[string]string, configured []string) []st
 	slices.Sort(models)
 	return models
 }
-
-func RouteDecisionModelName(aliases map[string]string, model string) string {
-	if alias, ok := aliases[model]; ok {
-		return alias
-	}
-	return model
-}

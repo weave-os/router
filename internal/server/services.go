@@ -32,6 +32,7 @@ type Services struct {
 	ClassifierThreads         classifierapi.ClassifierThreads
 	ClassifierThreadAdmission middleware.ClassifierThreadAdmission
 	AllowedModelsHeader       middleware.AllowedModelsHeaderGate
+	CompactRouteModelName     anthropicapi.CompactModelNamer
 	ParseAllowedModelsHeader  middleware.AllowedModelsHeaderParser
 	ResolveModelName          auth.ModelNameResolver
 	RoutingCatalog            admin.RoutingCatalog

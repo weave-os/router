@@ -576,7 +576,9 @@ without a deploy by setting its route-decision model map
 `router.model_router_installations.route_decision_model_aliases`): the map's
 keys become the compact model list and each pick is returned under its mapped
 name, so a gateway that names a model differently from the catalog gets its
-own name back. An identity entry keeps the catalog name; `{}` clears the map
+own name back. Without an entry, a pick served by the installation's BYOK
+gateway key is returned under that key's `model_aliases` name, so an
+installation whose gateway key already names its models needs no map. An identity entry keeps the catalog name; `{}` clears the map
 and restores the flag list. Keys must be in the deployed roster, and names
 must be non-empty, unique, comma-free, not a `weave-*` routing model, and not
 a spelling of a different catalog model (`gpt-5-6-sol` cannot name another model
@@ -1198,11 +1200,16 @@ overload circuit is open joins the same soft set.
 ### Request-scoped model subset (`x-weave-allowed-models`)
 
 `x-weave-allowed-models` narrows one request to a comma-separated list of
-catalog IDs or aliases. On an installation with a route-decision model map,
-each entry is first looked up among the map's returned names (exact match,
+catalog IDs or aliases. Each entry is first looked up among the names compact
+`/v1/route` can return: the installation's route-decision model map, then the
+`model_aliases` of its usable BYOK gateway keys (exact match,
 then ignoring case, `.`/`_`/space-vs-`-` spelling and any `:effort` suffix,
 unless two names fold to the same spelling) and replaced by its catalog model,
-so a gateway can send back the names `/v1/route` returns. The list is intersected with the installation's
+so a gateway can send back the names `/v1/route` returns. The installation
+map wins over gateway keys. A gateway key name that spells another catalog
+model, that another model already uses (in the installation map or on another
+gateway key), or that holds a comma or a routing-model name is ignored, and
+`/v1/route` returns the catalog model instead. The list is intersected with the installation's
 `allowed_models` and never widens it. Only installations with policy-header
 overrides enabled, or organizations with the `allowed_models_header` flag on,
 may send it; any other caller gets HTTP 403. The header is ignored, and the

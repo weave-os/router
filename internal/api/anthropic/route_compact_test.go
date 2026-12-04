@@ -31,7 +31,7 @@ func compactRouteEngine(fake *fakeRouter, routeModels string) *gin.Engine {
 		c.Request = c.Request.WithContext(flags.WithOverrides(c.Request.Context(), overrides))
 		c.Next()
 	})
-	engine.POST("/v1/route", anthropicapi.RouteHandler(newTestService(fake, "", nil)))
+	engine.POST("/v1/route", anthropicapi.RouteHandler(newTestService(fake, "", nil), compactRouteModelName))
 	return engine
 }
 
@@ -129,7 +129,7 @@ func TestRouteHandler_FullIsTheDefault(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
 	decision := router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-opus-5-5", Effort: "high", Reason: "hard_task"}
-	engine.POST("/v1/route", anthropicapi.RouteHandler(newTestService(&fakeRouter{decision: decision}, "", nil)))
+	engine.POST("/v1/route", anthropicapi.RouteHandler(newTestService(&fakeRouter{decision: decision}, "", nil), compactRouteModelName))
 	rec := httptest.NewRecorder()
 
 	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/route", bytes.NewReader([]byte(validAnthropicBody))))
@@ -197,7 +197,7 @@ func TestRouteHandler_CompactAcceptsEachRoutingModel(t *testing.T) {
 func TestRouteHandler_FullStillRoutesConcreteModels(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
-	engine.POST("/v1/route", anthropicapi.RouteHandler(newTestService(&fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-opus-5-5"}}, "", nil)))
+	engine.POST("/v1/route", anthropicapi.RouteHandler(newTestService(&fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-opus-5-5"}}, "", nil), compactRouteModelName))
 	rec := httptest.NewRecorder()
 
 	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/route", bytes.NewReader([]byte(validAnthropicBody))))
