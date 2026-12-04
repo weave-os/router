@@ -304,13 +304,17 @@ weave_sync_commands() {
   # be recovered those three are skipped rather than rewritten to point at the
   # user-scope install.
   local scope_args="" scope_known="false" off="$cmd_dir/router-off.md"
-  # Backticks are literal Markdown delimiters.
-  # shellcheck disable=SC2016
-  if [ -f "$off" ] && grep -Eq '^`npx @(workweave/router|weave-os/router) off --claude.*`$' "$off" 2>/dev/null; then
-    scope_known="true"
-    # Backticks are literal Markdown delimiters.
-    # shellcheck disable=SC2016
-    scope_args="$(sed -En 's#^`npx @(workweave/router|weave-os/router) off --claude(.*)`$#\2#p' "$off" | head -n 1)"
+  if [ -f "$off" ]; then
+    # Keep --claude in the match to distinguish user scope from no match.
+    # shellcheck disable=SC2016 # Backticks are literal Markdown delimiters.
+    scope_args="$(sed -En \
+      -e 's#^`npx @(workweave|weave-os)/router off (--claude( .*)?)`$#\2#p' \
+      -e 's#^`\(cd .* weave-router off (--claude( .*)?)\)`$#\1#p' \
+      "$off" | head -n 1)"
+    if [ -n "$scope_args" ]; then
+      scope_known="true"
+      scope_args="${scope_args#--claude}"
+    fi
   fi
 
   local url_base="${WEAVE_COMMANDS_URL_BASE:-https://raw.githubusercontent.com/weave-os/router/main/install/commands}"

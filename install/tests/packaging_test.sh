@@ -166,6 +166,47 @@ installed="$(cd "$home/.claude/commands" 2>/dev/null && ls *.md 2>/dev/null | se
 check "the packed entrypoint installs every Claude command" \
   "$(weave_registry_names claude | sort | tr '\n' ' ' | sed 's/ $//')" "$installed"
 
+# Exercise the rendered project-scope commands with offline npm and router stubs.
+# npm checks its cwd before adding package executables to PATH. The router stub
+# records the cwd and arguments it receives after that boundary.
+session_dir="$work/Claude project"
+mkdir -p "$session_dir" "$work/router-bin"
+git -C "$session_dir" init -q
+(
+  cd "$session_dir"
+  HOME="$home" PATH="$home/bin:$PATH" WEAVE_ROUTER_KEY="rk_test_key" NO_COLOR=1 \
+    node "$root/bin.js" --claude --scope project --quiet --base-url http://127.0.0.1:9 >/dev/null 2>&1 || true
+)
+cat >"$home/bin/npx" <<'NPX'
+#!/usr/bin/env bash
+set -eu
+if [[ "$PWD" != "$HOME" || "$#" -lt 8 || "$1" != --prefix || "$2" != "$HOME" ||
+  "$3" != --ignore-scripts || "$4" != --package || "$5" != @weave-os/router@latest ||
+  "$6" != -y || "$7" != -- ]]; then
+  printf 'unexpected npm cwd or arguments: %s | %s\n' "$PWD" "$*"
+  exit 1
+fi
+shift 7
+PATH="$ROUTER_TEST_BIN:$PATH" exec "$@"
+NPX
+cat >"$work/router-bin/weave-router" <<'ROUTER'
+#!/usr/bin/env bash
+printf '%s\n' "$PWD" "$*"
+ROUTER
+chmod +x "$home/bin/npx" "$work/router-bin/weave-router"
+for wrapper in router-on router-off router-status models router-models; do
+  case "$wrapper" in
+    router-on|router-off|router-status) verb="${wrapper#router-}" ;;
+    models|router-models) verb=models ;;
+  esac
+  command_file="$session_dir/.claude/commands/$wrapper.md"
+  command="$(awk -F '`' '/`.*npx / {print $2; exit}' "$command_file")"
+  output="$(cd "$session_dir" && HOME="$home" PATH="$home/bin:$PATH" \
+    ROUTER_TEST_BIN="$work/router-bin" bash -c "$command" || true)"
+  check "the installed project /$wrapper isolates npm and preserves project scope" \
+    "$(cd "$session_dir" && printf '%s\n' "$PWD" "$verb --claude --scope project")" "$output"
+done
+
 HOME="$home" PATH="$home/bin:$PATH" WEAVE_ROUTER_KEY="rk_test_key" NO_COLOR=1 \
   node "$root/bin.js" --pi --scope user --quiet --base-url http://127.0.0.1:9 >/dev/null 2>&1 || true
 check "the packed entrypoint registers its own pi package" \

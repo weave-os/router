@@ -520,18 +520,27 @@ check "a git-tracked wrapper is never overwritten" \
 # The router-* wrappers bake this install's scope into their npx line. A
 # refresh that dropped it would point a project install's toggle at the
 # user-scope config — silently flipping the wrong install.
-c="$work/cmd3"; mkdir -p "$c/cache"
-make_command_install "$c/root" "$c/cache" " --scope project"
-printf '%s\n' '---' 'description: refreshed off.' 'allowed-tools: Bash(npx:*)' '---' '' \
-  'Turn it off:' '' "\`npx @workweave/router off --claude{{SCOPE}}\`" \
+scope_args=" --scope project"
+sed 's/^description:.*/description: refreshed off./' "$script_dir/../commands/router-off.md" \
   >"$commands_upstream/router-off.md"
-sync_commands "$c/root" "$c/cache" "file://$commands_upstream"
-if wait_for 20 grep -q 'refreshed off.' "$c/root/.claude/commands/router-off.md"; then
-  check_contains "refreshed router-off keeps this install's scope" \
-    "$(cat "$c/root/.claude/commands/router-off.md")" 'off --claude --scope project'
-else
-  no "refreshed router-off keeps this install's scope" "refreshed body" "not refreshed"
-fi
+for previous_format in legacy hardened; do
+  c="$work/cmd3-$previous_format"; mkdir -p "$c/cache"
+  make_command_install "$c/root" "$c/cache" "$scope_args"
+  installed_off="$c/root/.claude/commands/router-off.md"
+  if [ "$previous_format" = legacy ]; then
+    baseline="$c/cache/weave-router/commands$(printf '%s' "$(cd "$(dirname "$installed_off")" && pwd -P)" | tr -c 'A-Za-z0-9._-' '_')"
+    printf '%s\n' '---' 'description: legacy off.' '---' '' '`npx @workweave/router off --claude{{SCOPE}}`' \
+      >"$baseline/router-off.md"
+    sed "s/{{SCOPE}}/$scope_args/" "$baseline/router-off.md" >"$installed_off"
+  fi
+  sync_commands "$c/root" "$c/cache" "file://$commands_upstream"
+  if wait_for 20 grep -q 'refreshed off.' "$installed_off"; then
+    check "refreshed $previous_format router-off keeps this install's scope" \
+      "$(cat "$installed_off")" "$(sed "s/{{SCOPE}}/$scope_args/" "$commands_upstream/router-off.md")"
+  else
+    no "refreshed $previous_format router-off keeps this install's scope" "refreshed body" "not refreshed"
+  fi
+done
 
 # A 404 (or any HTML error page) must never land as a slash command.
 c="$work/cmd4"; mkdir -p "$c/cache"; make_command_install "$c/root" "$c/cache"
