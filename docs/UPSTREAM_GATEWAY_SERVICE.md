@@ -49,7 +49,9 @@ implements it), so another inbound method can plug in without touching the
 middleware. Keys are refreshed every 10 minutes, and at once (at most once a
 minute) for an unknown `kid`. If a refresh fails, keys the issuer last served
 keep verifying for up to 24 hours; an unknown `kid`, older keys, or a
-discovery document naming another issuer fail closed.
+discovery document naming another issuer fail closed. JWKS members the router
+can't parse are skipped, but a refresh that leaves none parsable, or that can
+no longer parse a key the issuer last served, counts as failed.
 
 ### Static public keys
 
