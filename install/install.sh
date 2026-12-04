@@ -9026,7 +9026,7 @@ prices='{
     "qwen/qwen3.8-max":                 0.125,
     "xiaomi/mimo-v2.5-pro":             0.1,
     "xiaomi/mimo-v2.6-flash":           0.015384615384615385,
-    "xiaomi/mimo-v2.6-pro":             0.00827586,
+    "xiaomi/mimo-v2.6-pro":             0.008275862068965517,
     "z-ai/glm-5":                       0.2,
     "z-ai/glm-5.1":                     0.18571428571428572,
     "z-ai/glm-5.2":                     0.18571428571428572,
