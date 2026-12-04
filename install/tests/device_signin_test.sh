@@ -7,7 +7,7 @@
 # interactive prompts run. Run directly or via `make test-install`.
 
 set -uo pipefail
-unset WEAVE_ROUTER_KEY WEAVE_USER_EMAIL WEAVE_ROUTER_URL WEAVE_APP_URL
+unset WEAVE_ROUTER_KEY WEAVE_USER_EMAIL WEAVE_ROUTER_URL WEAVE_APP_URL XDG_CONFIG_HOME COPILOT_HOME
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 installer="${INSTALLER:-$script_dir/../install.sh}"
@@ -221,6 +221,25 @@ mkdir -p "$home/repo"
   FAKE_STATE_DIR="$home/state" WEAVE_APP_URL="https://app.test" COPILOT_HOME="$home/repo/.copilot" \
   script -qe -c "bash $(printf '%q' "$installer") --copilot --scope user --email dev@example.com --base-url http://127.0.0.1:9" /dev/null >/dev/null 2>&1)
 check "a COPILOT_HOME inside a checkout does not get the signed-in key" lacks "$(cat "$home/repo/.copilot/providers.json" 2>/dev/null)" "rk_signed_in_device"
+
+home="$work/fresh-absolute-xdg"
+mkdir -p "$home/repo" "$home/state"
+out="$(cd "$home/repo" && printf 'rk_pasted_fresh_xdg\n' | env HOME="$home" XDG_CACHE_HOME="$home/.cache" TMPDIR="$work/tmp" PATH="$test_path" NO_COLOR=1 \
+  FAKE_STATE_DIR="$home/state" WEAVE_APP_URL="https://app.test" XDG_CONFIG_HOME="$home/repo/.config" \
+  script -qe -c "bash $(printf '%q' "$installer") --opencode --scope user --email dev@example.com --base-url http://127.0.0.1:9" /dev/null 2>&1 | tr -d '\r')"
+check "an XDG_CONFIG_HOME inside a checkout is not offered sign-in" lacks "$out" "Sign in to Weave in your browser"
+check "an XDG_CONFIG_HOME inside a checkout does not contact the app" eq "$(cat "$home/state/polls" 2>/dev/null || echo none)" "none"
+check "an XDG_CONFIG_HOME inside a checkout takes a pasted key" has "$(cat "$home/repo/.config/opencode/opencode.json" 2>/dev/null)" "rk_pasted_fresh_xdg"
+check "an XDG_CONFIG_HOME inside a checkout leaves no machine key" eq "$(cat "$home/.weave/router-keys" 2>/dev/null || echo none)" "none"
+
+home="$work/fresh-project"
+mkdir -p "$home/repo" "$home/state" && git -C "$home/repo" init -q
+out="$(cd "$home/repo" && printf 'rk_pasted_fresh_project\n' | env HOME="$home" XDG_CACHE_HOME="$home/.cache" TMPDIR="$work/tmp" PATH="$test_path" NO_COLOR=1 \
+  FAKE_STATE_DIR="$home/state" WEAVE_APP_URL="https://app.test" \
+  script -qe -c "bash $(printf '%q' "$installer") --codex --scope project --email dev@example.com --base-url http://127.0.0.1:9" /dev/null 2>&1 | tr -d '\r')"
+check "a project install on a new machine is not offered sign-in" lacks "$out" "Sign in to Weave in your browser"
+check "a project install on a new machine takes a pasted key" has "$(cat "$home/repo/.codex/config.toml" 2>/dev/null)" "rk_pasted_fresh_project"
+check "a project install on a new machine leaves no machine key" eq "$(cat "$home/.weave/router-keys" 2>/dev/null || echo none)" "none"
 
 home="$work/default-opencode"
 pty_install "$home" '\n' -- --claude >/dev/null

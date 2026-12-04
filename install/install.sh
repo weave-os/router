@@ -5801,9 +5801,12 @@ case "$target" in
   opencode) [ "${XDG_CONFIG_HOME:-$HOME/.config}" = "$HOME/.config" ] || user_config_dir_default="false" ;;
   copilot) [ "${COPILOT_HOME:-$HOME/.copilot}" = "$HOME/.copilot" ] || user_config_dir_default="false" ;;
 esac
+own_user_config="false"
+if [ "$scope" = "user" ] && [ -z "$install_dir" ] && [ "$user_config_dir_default" = "true" ]; then
+  own_user_config="true"
+fi
 signed_in_key=""
-if [ "$non_interactive" != "true" ] && [ "$scope" = "user" ] && [ -z "$install_dir" ] &&
-  [ "$user_config_dir_default" = "true" ] && { : </dev/tty; } 2>/dev/null; then
+if [ "$non_interactive" != "true" ] && [ "$own_user_config" = "true" ] && { : </dev/tty; } 2>/dev/null; then
   signed_in_key="$machine_signed_in_key"
 fi
 
@@ -5847,6 +5850,10 @@ else
   if [ -n "$machine_signed_in_key" ]; then
     # Signing in again would revoke the machine's key that other clients use.
     info "This machine is already signed in to Weave. Paste a key for this install."
+    prompt_for_key
+  elif [ "$own_user_config" != "true" ]; then
+    # A signed-in key is the machine's key; it never goes into a checkout or a moved config home.
+    info "Sign in to Weave only sets up your own user config. Paste a key for this install."
     prompt_for_key
   elif [ -z "$sign_in_app_url" ] || ! offer_sign_in "$sign_in_app_url"; then
     prompt_for_key
