@@ -347,7 +347,7 @@ func (s *Service) bypassToAnthropic(
 	telemetry.Flush(ctx)
 
 	if installationID := requestcontext.InstallationIDFromContext(ctx); installationID != uuid.Nil {
-		userPrompt := env.EndsWithUserPrompt()
+		userPrompt := routingEndsWithUserPrompt(ctx, env)
 		credentialKeyPrefix, credentialKeySuffix, credSource := s.credentialKeyParts(ctx)
 		s.markServedExternalKeyUsed(ctx, outcomeErr)
 		sessionKey := deriveSessionKeyForRequest(ctx, env, requestcontext.APIKeyIDFromContext(ctx))

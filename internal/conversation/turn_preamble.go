@@ -7,7 +7,7 @@ import (
 )
 
 func TurnPromptText(feats translate.RoutingFeatures) (promptText, embedInput string) {
-	if feats.OnlyUserMessageText != "" {
+	if feats.OnlyUserMessageTextAuthoritative || feats.OnlyUserMessageText != "" {
 		return feats.OnlyUserMessageText, "only_user_message"
 	}
 	return feats.PromptText, "concatenated_stream"

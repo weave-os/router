@@ -68,7 +68,7 @@ func (s *Service) anthropicRoutingRequest(
 	features := env.RoutingFeatures()
 	ctx = requestcontext.WithRequestImageCount(ctx, features.ImageCount)
 	promptText := features.PromptText
-	if features.OnlyUserMessageText != "" {
+	if features.OnlyUserMessageTextAuthoritative || features.OnlyUserMessageText != "" {
 		promptText = features.OnlyUserMessageText
 	}
 

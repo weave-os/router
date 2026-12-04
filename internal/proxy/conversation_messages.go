@@ -41,7 +41,7 @@ func routingInputForRequest(ctx context.Context, env *translate.RequestEnvelope,
 	if routingEnv != env {
 		features := routingEnv.RoutingFeatures()
 		promptText = features.PromptText
-		if features.OnlyUserMessageText != "" {
+		if features.OnlyUserMessageTextAuthoritative || features.OnlyUserMessageText != "" {
 			promptText = features.OnlyUserMessageText
 		}
 	}

@@ -1,6 +1,10 @@
 package translate
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/tidwall/gjson"
+)
 
 type RoutingHistoryProfile uint8
 
@@ -34,6 +38,11 @@ func (e *RequestEnvelope) RoutingInput(profile RoutingHistoryProfile, promptText
 }
 
 func (e *RequestEnvelope) RoutingEndsWithUserPrompt(profile RoutingHistoryProfile) bool {
+	if profile == RoutingHistoryClaudeCode && e.format == FormatAnthropic {
+		return e.endsWithUserPrompt(func(content gjson.Result, _ string) bool {
+			return strings.TrimSpace(userPromptTextWithClientWrappers(content, true)) != ""
+		})
+	}
 	if profile == RoutingHistoryOpenCode {
 		messages, projected := e.routingMessages(profile)
 		if projected {
