@@ -101,12 +101,12 @@ func buildCatalogExport() ([]byte, error) {
 	export := catalogExport{Aliases: map[string]string{}, ModelIDRules: exportModelIDRules()}
 	maps.Copy(export.Aliases, catalog.SpendReportingAliases)
 	maps.Copy(export.Aliases, catalog.SpendReportingLabelAliases)
-	for _, catalogModels := range []struct {
+	for _, modelGroup := range []struct {
 		models   []catalog.Model
 		routable bool
 	}{{catalog.Models, true}, {catalog.SpendReportingModels, false}} {
-		for _, model := range catalogModels.models {
-			exported, err := exportModel(model, catalogModels.routable)
+		for _, model := range modelGroup.models {
+			exported, err := exportModel(model, modelGroup.routable)
 			if err != nil {
 				return nil, err
 			}
@@ -199,7 +199,7 @@ func exportPrice(price catalog.Pricing, provider string) (exportedPrice, error) 
 }
 
 func exportRates(price catalog.Pricing, provider string, geoMultiplier float64) (exportedRates, error) {
-	input := price.InputUSDPer1M * geoMultiplier
+	inputUSDPer1M := price.InputUSDPer1M * geoMultiplier
 	var rates exportedRates
 	var err error
 	for _, rate := range []struct {
@@ -207,11 +207,11 @@ func exportRates(price catalog.Pricing, provider string, geoMultiplier float64) 
 		usdPer1M  float64
 		rateLabel string
 	}{
-		{&rates.InputPicoUSDPerToken, input, "input"},
+		{&rates.InputPicoUSDPerToken, inputUSDPer1M, "input"},
 		{&rates.OutputPicoUSDPerToken, price.OutputUSDPer1M * geoMultiplier, "output"},
-		{&rates.CacheReadPicoUSDPerToken, input * price.EffectiveCacheReadMultiplier(), "cache read"},
-		{&rates.CacheWritePicoUSDPerToken, input * price.EffectiveCacheWriteMultiplier(), "cache write"},
-		{&rates.CacheWrite1hPicoUSDPerToken, input * price.EffectiveCacheWrite1hMultiplier(provider), "1h cache write"},
+		{&rates.CacheReadPicoUSDPerToken, inputUSDPer1M * price.EffectiveCacheReadMultiplier(), "cache read"},
+		{&rates.CacheWritePicoUSDPerToken, inputUSDPer1M * price.EffectiveCacheWriteMultiplier(), "cache write"},
+		{&rates.CacheWrite1hPicoUSDPerToken, inputUSDPer1M * price.EffectiveCacheWrite1hMultiplier(provider), "1h cache write"},
 	} {
 		if *rate.target, err = picoUSDPerToken(rate.usdPer1M); err != nil {
 			return exportedRates{}, fmt.Errorf("%s rate: %w", rate.rateLabel, err)
