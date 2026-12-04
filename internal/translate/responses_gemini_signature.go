@@ -104,3 +104,14 @@ func (t *ResponsesWriter) emitGeminiSignatureCarrier(externalID, callID string) 
 	}
 	return t.writeEvent("response.output_item.done", map[string]any{"output_index": item.outputIndex, "item": payload})
 }
+
+func parseSignedResponsesRequest(original []byte) ([]byte, gjson.Result, error) {
+	if err := validateResponsesRequest(original); err != nil {
+		return nil, gjson.Result{}, err
+	}
+	signed, err := restoreGeminiSignaturesInResponsesInput(original)
+	if err != nil {
+		return nil, gjson.Result{}, err
+	}
+	return signed, gjson.ParseBytes(signed), nil
+}

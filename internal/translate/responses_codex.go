@@ -171,17 +171,11 @@ func routerFeedbackCommandFound(text string) bool {
 	return found
 }
 
-func convertPortableCodexResponses(body []byte, lossy bool) (ResponsesConversion, error) {
-	if err := validateResponsesRequest(body); err != nil {
-		return ResponsesConversion{}, err
-	}
-	original := body
-	body, err := restoreGeminiSignaturesInResponsesInput(body)
+func convertPortableCodexResponses(original []byte, lossy bool) (ResponsesConversion, error) {
+	body, root, err := parseSignedResponsesRequest(original)
 	if err != nil {
 		return ResponsesConversion{}, err
 	}
-
-	root := gjson.ParseBytes(body)
 	converter := portableCodexResponsesConverter{
 		lossy: lossy,
 		result: ResponsesConversion{
@@ -911,45 +905,4 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
-}
-
-func schemaContainsDefinitionsOrRefs(node any) bool {
-	var visit func(any) bool
-	visit = func(value any) bool {
-		switch typed := value.(type) {
-		case map[string]any:
-			if _, ok := typed["$ref"]; ok {
-				return true
-			}
-			if _, ok := typed["$defs"]; ok {
-				return true
-			}
-			if _, ok := typed["definitions"]; ok {
-				return true
-			}
-			for key, child := range typed {
-				if key == "properties" {
-					if properties, ok := child.(map[string]any); ok {
-						for _, propertySchema := range properties {
-							if visit(propertySchema) {
-								return true
-							}
-						}
-					}
-					continue
-				}
-				if visit(child) {
-					return true
-				}
-			}
-		case []any:
-			for _, child := range typed {
-				if visit(child) {
-					return true
-				}
-			}
-		}
-		return false
-	}
-	return visit(node)
 }
