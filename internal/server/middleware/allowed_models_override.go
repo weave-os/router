@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"strings"
 
-	"weave-os/router/internal/auth"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/requestcontext"
@@ -18,9 +17,9 @@ type AllowedModelsHeaderGate interface {
 	ResolveAllowedModelsHeader(ctx context.Context) bool
 }
 
-type AllowedModelsHeaderParser func(raw string, installationAllowed []string, routeDecisionAliases map[string]string, gatewayModelAliases ...map[string]string) (any, error)
+type AllowedModelsHeaderParser func(raw string, installationAllowed []string, routeDecisionAliases map[string]string, gatewayModelAliases map[string]map[string]string) (any, error)
 
-func WithAllowedModelsOverride(gate AllowedModelsHeaderGate, parse AllowedModelsHeaderParser, resolve auth.ModelNameResolver) gin.HandlerFunc {
+func WithAllowedModelsOverride(gate AllowedModelsHeaderGate, parse AllowedModelsHeaderParser) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if identity, managed := requestcontext.ServingIdentityFromContext(c.Request.Context()); managed && entitlement.PlanHasServingProfile(entitlement.Plan(identity.Plan)) {
 			c.Next()
@@ -42,7 +41,7 @@ func WithAllowedModelsOverride(gate AllowedModelsHeaderGate, parse AllowedModels
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "allowed_models_header_not_authorized"})
 			return
 		}
-		subset, err := parse(raw, installation.AllowedModels, installation.RouteDecisionModelAliases, credentials.GatewayModelAliasMaps(credentials.ExternalKeysFromContext(ctx), resolve)...)
+		subset, err := parse(raw, installation.AllowedModels, installation.RouteDecisionModelAliases, credentials.GatewayModelAliasMaps(credentials.ExternalKeysFromContext(ctx)))
 		if err != nil {
 			observability.FromGin(c).Warn("Allowed-models override rejected", "installation_id", installation.ID, "err", err)
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "allowed_models_header_invalid", "message": err.Error()})

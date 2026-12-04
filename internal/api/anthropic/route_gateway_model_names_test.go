@@ -17,6 +17,7 @@ import (
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/proxy"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 )
@@ -37,7 +38,7 @@ func serveCompactRouteWithKeys(t *testing.T, decision router.Decision, routeAlia
 		c.Request = c.Request.WithContext(ctx)
 		c.Next()
 	})
-	engine.POST("/v1/route", anthropicapi.RouteHandler(newTestService(&fakeRouter{decision: decision}, "", nil), resolveTestModelName))
+	engine.POST("/v1/route", anthropicapi.RouteHandler(newTestService(&fakeRouter{decision: decision}, "", nil), compactRouteModelName))
 	rec := httptest.NewRecorder()
 	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/route", bytes.NewReader([]byte(compactRouteBody))))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -88,4 +89,4 @@ func TestRouteHandler_CompactIgnoresAliasesOfKeysThatAreNotTheServingGateway(t *
 	}
 }
 
-func resolveTestModelName(string) (string, bool) { return "", false }
+var compactRouteModelName = proxy.CompactRouteModelName

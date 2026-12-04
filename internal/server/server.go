@@ -339,7 +339,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 	messagesMiddleware = append(messagesMiddleware,
 		middleware.WithRouterStrategyDefault(defaultStrategy, strategyAvailability, registeredStrategies...),
 		middleware.WithPolicyDebugOverride(), middleware.WithFlagOverridesHeader(authSvc),
-		middleware.WithAllowedModelsOverride(services.AllowedModelsHeader, services.ParseAllowedModelsHeader, services.ResolveModelName),
+		middleware.WithAllowedModelsOverride(services.AllowedModelsHeader, services.ParseAllowedModelsHeader),
 		middleware.WithRoutingKnobsOverride(),
 		middleware.WithForceEffortOverride(),
 	)
@@ -369,7 +369,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 	chatCompletionMiddleware = append(chatCompletionMiddleware,
 		middleware.WithRouterStrategyDefault(defaultStrategy, strategyAvailability, registeredStrategies...),
 		middleware.WithPolicyDebugOverride(), middleware.WithFlagOverridesHeader(authSvc),
-		middleware.WithAllowedModelsOverride(services.AllowedModelsHeader, services.ParseAllowedModelsHeader, services.ResolveModelName),
+		middleware.WithAllowedModelsOverride(services.AllowedModelsHeader, services.ParseAllowedModelsHeader),
 		middleware.WithRoutingKnobsOverride(),
 		middleware.WithForceEffortOverride(),
 	)
@@ -410,14 +410,14 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 	routeMiddleware = append(routeMiddleware,
 		middleware.WithRouterStrategyDefault(defaultStrategy, strategyAvailability, registeredStrategies...),
 		middleware.WithPolicyDebugOverride(), middleware.WithFlagOverridesHeader(authSvc),
-		middleware.WithAllowedModelsOverride(services.AllowedModelsHeader, services.ParseAllowedModelsHeader, services.ResolveModelName),
+		middleware.WithAllowedModelsOverride(services.AllowedModelsHeader, services.ParseAllowedModelsHeader),
 		middleware.WithRoutingKnobsOverride(),
 		middleware.WithForceEffortOverride(),
 	)
 	routeMiddleware = append(routeMiddleware, policyPinMiddleware...)
 	routeMiddleware = append(routeMiddleware, middleware.WithClassifierThread(services.ClassifierThreadAdmission, strategyAvailability))
 	routeGroup := engine.Group("", routeMiddleware...)
-	routeGroup.POST("/v1/route", anthropicapi.RouteHandler(services.Router, services.ResolveModelName))
+	routeGroup.POST("/v1/route", anthropicapi.RouteHandler(services.Router, services.CompactRouteModelName))
 
 	previewMiddleware := []gin.HandlerFunc{
 		middleware.WithTimingEntry(),
@@ -430,7 +430,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 	previewMiddleware = append(previewMiddleware,
 		middleware.WithRouterStrategyDefault(defaultStrategy, strategyAvailability, registeredStrategies...),
 		middleware.WithPolicyDebugOverride(), middleware.WithFlagOverridesHeader(authSvc),
-		middleware.WithAllowedModelsOverride(services.AllowedModelsHeader, services.ParseAllowedModelsHeader, services.ResolveModelName),
+		middleware.WithAllowedModelsOverride(services.AllowedModelsHeader, services.ParseAllowedModelsHeader),
 		middleware.WithRoutingKnobsOverride(),
 	)
 	previewMiddleware = append(previewMiddleware, policyPinMiddleware...)

@@ -120,7 +120,9 @@ mode.
   `openai-gpt-6-luna`). Map a model to itself to keep its catalog name, and
   send `{}` to fall back to the flag list. A model the map does not name, picked
   on the installation's BYOK gateway key, is returned under that key's
-  `model_aliases` name, so the gateway gets its own names back without a map. `x-weave-allowed-models` accepts
+  `model_aliases` name, so the gateway gets its own names back without a map,
+  unless that name is ambiguous (another model's catalog id or returned name).
+  `x-weave-allowed-models` accepts
   both kinds of returned name and translates them back to catalog models. Routing, pins, pricing, telemetry
   and the `effort`/`thinking` mapping below keep using the catalog model.
   Keys must already be in the router's catalog and deployed roster; the map

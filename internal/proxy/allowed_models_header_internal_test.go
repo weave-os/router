@@ -29,34 +29,34 @@ func ctxWithRequestSubset(ctx context.Context, models ...string) context.Context
 }
 
 func TestParseAllowedModelsHeader_ResolvesAliasesAndDedupes(t *testing.T) {
-	got, err := ParseAllowedModelsHeader(" gpt-5-6-sol, terra ,gpt-5.6-sol,", nil, nil)
+	got, err := ParseAllowedModelsHeader(" gpt-5-6-sol, terra ,gpt-5.6-sol,", nil, nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, []string{testSol, testTerra}, got.Requested)
 	assert.Equal(t, []string{testSol, testTerra}, got.Effective)
 }
 
 func TestParseAllowedModelsHeader_UnknownAliasRejected(t *testing.T) {
-	_, err := ParseAllowedModelsHeader("sol,not-a-model", nil, nil)
+	_, err := ParseAllowedModelsHeader("sol,not-a-model", nil, nil, nil)
 	var headerErr *AllowedModelsHeaderError
 	require.ErrorAs(t, err, &headerErr)
 	assert.Contains(t, headerErr.Reason, "not-a-model")
 }
 
 func TestParseAllowedModelsHeader_BlankRejected(t *testing.T) {
-	_, err := ParseAllowedModelsHeader(" , ", nil, nil)
+	_, err := ParseAllowedModelsHeader(" , ", nil, nil, nil)
 	var headerErr *AllowedModelsHeaderError
 	require.ErrorAs(t, err, &headerErr)
 }
 
 func TestParseAllowedModelsHeader_IntersectsInstallationAllowlist(t *testing.T) {
-	got, err := ParseAllowedModelsHeader("gpt-5-6-sol,terra", []string{testSol, testOpus}, nil)
+	got, err := ParseAllowedModelsHeader("gpt-5-6-sol,terra", []string{testSol, testOpus}, nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, []string{testSol, testTerra}, got.Requested)
 	assert.Equal(t, []string{testSol}, got.Effective)
 }
 
 func TestParseAllowedModelsHeader_EmptyIntersectionFailsClosed(t *testing.T) {
-	_, err := ParseAllowedModelsHeader("terra", []string{testSol}, nil)
+	_, err := ParseAllowedModelsHeader("terra", []string{testSol}, nil, nil)
 	var headerErr *AllowedModelsHeaderError
 	require.ErrorAs(t, err, &headerErr)
 	assert.Contains(t, headerErr.Reason, testTerra)
@@ -64,7 +64,7 @@ func TestParseAllowedModelsHeader_EmptyIntersectionFailsClosed(t *testing.T) {
 
 func TestParseAllowedModelsHeader_TranslatesRouteDecisionAliases(t *testing.T) {
 	aliases := map[string]string{testSol: "openai-sol", testTerra: "openai-terra"}
-	got, err := ParseAllowedModelsHeader("openai-sol, OPENAI-TERRA ,"+testSol, nil, aliases)
+	got, err := ParseAllowedModelsHeader("openai-sol, OPENAI-TERRA ,"+testSol, nil, aliases, nil)
 	require.NoError(t, err)
 	assert.Equal(t, []string{testSol, testTerra}, got.Requested)
 	assert.Equal(t, []string{testSol, testTerra}, got.Effective)
@@ -72,44 +72,44 @@ func TestParseAllowedModelsHeader_TranslatesRouteDecisionAliases(t *testing.T) {
 
 func TestParseAllowedModelsHeader_RouteDecisionAliasStillIntersectsAllowlist(t *testing.T) {
 	aliases := map[string]string{testSol: "openai-sol", testTerra: "openai-terra"}
-	got, err := ParseAllowedModelsHeader("openai-sol,openai-terra", []string{testSol}, aliases)
+	got, err := ParseAllowedModelsHeader("openai-sol,openai-terra", []string{testSol}, aliases, nil)
 	require.NoError(t, err)
 	assert.Equal(t, []string{testSol, testTerra}, got.Requested)
 	assert.Equal(t, []string{testSol}, got.Effective)
 }
 
 func TestParseAllowedModelsHeader_UnvalidatedCatalogCollisionStillParses(t *testing.T) {
-	got, err := ParseAllowedModelsHeader(testTerra, nil, map[string]string{testSol: testTerra})
+	got, err := ParseAllowedModelsHeader(testTerra, nil, map[string]string{testSol: testTerra}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, []string{testSol}, got.Requested)
 }
 
 func TestParseAllowedModelsHeader_CatalogNamesStillResolveWithRouteDecisionAliases(t *testing.T) {
-	got, err := ParseAllowedModelsHeader("terra,"+testSol, nil, map[string]string{testSol: "openai-sol"})
+	got, err := ParseAllowedModelsHeader("terra,"+testSol, nil, map[string]string{testSol: "openai-sol"}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, []string{testTerra, testSol}, got.Requested)
 }
 
 func TestParseAllowedModelsHeader_RouteDecisionAliasAcceptsCatalogSpellingVariants(t *testing.T) {
-	got, err := ParseAllowedModelsHeader("gateway_sol:high, GATEWAY-SOL", nil, map[string]string{testSol: "Gateway.Sol"})
+	got, err := ParseAllowedModelsHeader("gateway_sol:high, GATEWAY-SOL", nil, map[string]string{testSol: "Gateway.Sol"}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, []string{testSol}, got.Requested)
 }
 
 func TestParseAllowedModelsHeader_CaseOnlyAliasCollisionNeedsExactName(t *testing.T) {
 	aliases := map[string]string{testSol: "Gateway-Model", testTerra: "gateway-model"}
-	got, err := ParseAllowedModelsHeader("Gateway-Model,gateway-model", nil, aliases)
+	got, err := ParseAllowedModelsHeader("Gateway-Model,gateway-model", nil, aliases, nil)
 	require.NoError(t, err)
 	assert.Equal(t, []string{testSol, testTerra}, got.Requested)
 
-	_, err = ParseAllowedModelsHeader("GATEWAY-MODEL", nil, aliases)
+	_, err = ParseAllowedModelsHeader("GATEWAY-MODEL", nil, aliases, nil)
 	var headerErr *AllowedModelsHeaderError
 	require.ErrorAs(t, err, &headerErr)
 	assert.Contains(t, headerErr.Reason, "GATEWAY-MODEL")
 }
 
 func TestParseAllowedModelsHeader_UnknownNameRejectedWithRouteDecisionAliases(t *testing.T) {
-	_, err := ParseAllowedModelsHeader("openai-sol,openai-unknown", nil, map[string]string{testSol: "openai-sol"})
+	_, err := ParseAllowedModelsHeader("openai-sol,openai-unknown", nil, map[string]string{testSol: "openai-sol"}, nil)
 	var headerErr *AllowedModelsHeaderError
 	require.ErrorAs(t, err, &headerErr)
 	assert.Contains(t, headerErr.Reason, "openai-unknown")
@@ -292,30 +292,43 @@ func TestReadmitForcedModel_GatewayBypassKeepsUnsignedHistoryGeminiExclusion(t *
 }
 
 func TestParseAllowedModelsHeader_TranslatesGatewayKeyNames(t *testing.T) {
-	got, err := ParseAllowedModelsHeader("gateway-sol", nil, nil, map[string]string{testSol: "gateway-sol"})
+	got, err := ParseAllowedModelsHeader("gateway-sol", nil, nil, map[string]map[string]string{providers.ProviderOpenAIGateway: {testSol: "gateway-sol"}})
 	require.NoError(t, err)
 	assert.Equal(t, []string{testSol}, got.Effective)
 }
 
-func TestParseAllowedModelsHeader_EarlierNameMapWinsASharedName(t *testing.T) {
-	got, err := ParseAllowedModelsHeader("shared-name", nil, map[string]string{testSol: "shared-name"}, map[string]string{testTerra: "shared-name"})
-	require.NoError(t, err)
-	assert.Equal(t, []string{testSol}, got.Effective)
-}
-
-func TestParseAllowedModelsHeader_InstallationSpellingBeatsAnExactGatewayName(t *testing.T) {
-	got, err := ParseAllowedModelsHeader("gateway-sol", nil, map[string]string{testSol: "Gateway.Sol"}, map[string]string{testTerra: "gateway-sol"})
-	require.NoError(t, err)
-	assert.Equal(t, []string{testSol}, got.Effective)
+func TestParseAllowedModelsHeader_InstallationMapWinsAGatewayKeyName(t *testing.T) {
+	cases := map[string]map[string]string{
+		"same name":     {testSol: "gateway-sol"},
+		"same spelling": {testSol: "Gateway.Sol"},
+	}
+	for name, installation := range cases {
+		t.Run(name, func(t *testing.T) {
+			got, err := ParseAllowedModelsHeader("gateway-sol", nil, installation, map[string]map[string]string{providers.ProviderOpenAIGateway: {testTerra: "gateway-sol"}})
+			require.NoError(t, err)
+			assert.Equal(t, []string{testSol}, got.Effective)
+		})
+	}
 }
 
 func TestParseAllowedModelsHeader_GatewayNameSharedByTwoModelsIsUnknown(t *testing.T) {
-	_, err := ParseAllowedModelsHeader("shared-name", nil, nil, map[string]string{testSol: "shared-name", testTerra: "shared-name"})
-	require.Error(t, err)
+	cases := map[string]map[string]map[string]string{
+		"one key": {providers.ProviderOpenAIGateway: {testSol: "shared-name", testTerra: "shared-name"}},
+		"two keys": {
+			providers.ProviderOpenAIGateway:    {testSol: "shared-name"},
+			providers.ProviderAnthropicGateway: {testOpus: "Shared.Name"},
+		},
+	}
+	for name, gateways := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := ParseAllowedModelsHeader("shared-name", nil, nil, gateways)
+			require.Error(t, err)
+		})
+	}
 }
 
-func TestParseAllowedModelsHeader_ExactGatewayNameBeatsAnEarlierGatewaysSpelling(t *testing.T) {
-	got, err := ParseAllowedModelsHeader("gateway-sol", nil, nil, map[string]string{testTerra: "Gateway.Sol"}, map[string]string{testSol: "gateway-sol"})
+func TestParseAllowedModelsHeader_GatewayNameSpellingAnotherModelKeepsThatModel(t *testing.T) {
+	got, err := ParseAllowedModelsHeader(testTerra, nil, nil, map[string]map[string]string{providers.ProviderOpenAIGateway: {testSol: testTerra}})
 	require.NoError(t, err)
-	assert.Equal(t, []string{testSol}, got.Effective)
+	assert.Equal(t, []string{testTerra}, got.Effective)
 }

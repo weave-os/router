@@ -1206,8 +1206,10 @@ catalog IDs or aliases. Each entry is first looked up among the names compact
 then ignoring case, `.`/`_`/space-vs-`-` spelling and any `:effort` suffix,
 unless two names fold to the same spelling) and replaced by its catalog model,
 so a gateway can send back the names `/v1/route` returns. The installation
-map wins over gateway keys, and a gateway key name that spells another catalog
-model, or that two models share, is ignored. The list is intersected with the installation's
+map wins over gateway keys. A gateway key name that spells another catalog
+model, that another model already uses (in the installation map or on another
+gateway key), or that holds a comma or a routing-model name is ignored, and
+`/v1/route` returns the catalog model instead. The list is intersected with the installation's
 `allowed_models` and never widens it. Only installations with policy-header
 overrides enabled, or organizations with the `allowed_models_header` flag on,
 may send it; any other caller gets HTTP 403. The header is ignored, and the

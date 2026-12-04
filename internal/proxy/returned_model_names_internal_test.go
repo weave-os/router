@@ -1,0 +1,53 @@
+package proxy
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+
+	"weave-os/router/internal/providers"
+)
+
+func TestCompactRouteModelName_PrefersInstallationThenServingGatewayThenCatalogID(t *testing.T) {
+	gateways := map[string]map[string]string{
+		providers.ProviderOpenAIGateway:    {testSol: "gateway-sol"},
+		providers.ProviderAnthropicGateway: {testOpus: "gateway-opus"},
+	}
+
+	assert.Equal(t, "installation-sol", CompactRouteModelName(map[string]string{testSol: "installation-sol"}, gateways, providers.ProviderOpenAIGateway, testSol))
+	assert.Equal(t, "gateway-sol", CompactRouteModelName(nil, gateways, providers.ProviderOpenAIGateway, testSol))
+	assert.Equal(t, testOpus, CompactRouteModelName(nil, gateways, providers.ProviderOpenAIGateway, testOpus))
+	assert.Equal(t, testSol, CompactRouteModelName(nil, gateways, providers.ProviderOpenAI, testSol))
+}
+
+func TestCompactRouteModelName_ReturnsTheCatalogIDForAGatewayNameItCannotTakeBack(t *testing.T) {
+	cases := map[string]struct {
+		installation map[string]string
+		gateways     map[string]map[string]string
+	}{
+		"installation name of another model": {
+			installation: map[string]string{testOpus: "Shared.Name"},
+			gateways:     map[string]map[string]string{providers.ProviderOpenAIGateway: {testSol: "shared-name"}},
+		},
+		"name another gateway key uses": {
+			gateways: map[string]map[string]string{
+				providers.ProviderOpenAIGateway:    {testSol: "shared-name"},
+				providers.ProviderAnthropicGateway: {testOpus: "shared-name"},
+			},
+		},
+		"name of another catalog model": {
+			gateways: map[string]map[string]string{providers.ProviderOpenAIGateway: {testSol: testTerra}},
+		},
+		"comma": {
+			gateways: map[string]map[string]string{providers.ProviderOpenAIGateway: {testSol: "gateway,sol"}},
+		},
+		"routing model": {
+			gateways: map[string]map[string]string{providers.ProviderOpenAIGateway: {testSol: "weave-auto"}},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, testSol, CompactRouteModelName(tc.installation, tc.gateways, providers.ProviderOpenAIGateway, testSol))
+		})
+	}
+}

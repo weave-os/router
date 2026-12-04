@@ -30,7 +30,7 @@ func (e *AllowedModelsHeaderError) Error() string {
 	return fmt.Sprintf("invalid %s header: %s", requestcontext.AllowedModelsHeader, e.Reason)
 }
 
-func ParseAllowedModelsHeader(raw string, installationAllowed []string, routeDecisionAliases map[string]string, gatewayModelAliases ...map[string]string) (RequestAllowedModels, error) {
+func ParseAllowedModelsHeader(raw string, installationAllowed []string, routeDecisionAliases map[string]string, gatewayModelAliases map[string]map[string]string) (RequestAllowedModels, error) {
 	requested := make([]string, 0, 4)
 	seen := make(map[string]struct{}, 4)
 	fromAlias := returnedModelNameResolver(routeDecisionAliases, gatewayModelAliases)
@@ -78,27 +78,23 @@ type returnedModelNameIndex struct {
 	folded map[string]string
 }
 
-func returnedModelNameResolver(routeDecisionAliases map[string]string, gatewayModelAliases []map[string]string) func(string) string {
+func returnedModelNameResolver(routeDecisionAliases map[string]string, gatewayModelAliases map[string]map[string]string) func(string) string {
 	installation := indexReturnedModelNames(routeDecisionAliases)
-	gateways := make([]returnedModelNameIndex, 0, len(gatewayModelAliases))
-	for _, aliases := range gatewayModelAliases {
-		gateways = append(gateways, indexReturnedModelNames(aliases))
+	gateway := returnedModelNameIndex{exact: make(map[string]string), folded: make(map[string]string)}
+	for _, aliases := range returnableGatewayNames(routeDecisionAliases, gatewayModelAliases) {
+		for model, name := range aliases {
+			name = strings.TrimSpace(name)
+			gateway.exact[name] = model
+			gateway.folded[foldRouteDecisionAlias(name)] = model
+		}
 	}
 	return func(name string) string {
 		key := foldRouteDecisionAlias(name)
-		if model, ok := installation.exact[name]; ok {
-			return model
-		}
-		if model, ok := installation.folded[key]; ok {
-			return model
-		}
-		for _, gateway := range gateways {
-			if model, ok := gateway.exact[name]; ok {
+		for _, index := range []returnedModelNameIndex{installation, gateway} {
+			if model, ok := index.exact[name]; ok {
 				return model
 			}
-		}
-		for _, gateway := range gateways {
-			if model, ok := gateway.folded[key]; ok {
+			if model, ok := index.folded[key]; ok {
 				return model
 			}
 		}
