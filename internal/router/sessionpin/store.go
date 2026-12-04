@@ -35,6 +35,7 @@ type Pin struct {
 	LastCachedReadTokens      int
 	LastCachedWriteTokens     int
 	LastOutputTokens          int
+	CacheCold                 bool
 	LastTurnEndedAt           time.Time
 	LastOutputLimitAt         time.Time
 	ConsecutiveUpstreamErrors int

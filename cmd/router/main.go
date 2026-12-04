@@ -1151,9 +1151,9 @@ func main() {
 		logger.Info("Received shutdown signal; draining")
 	}
 
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	drainServer(shutdownCtx, srv, logger, waitForKeepWarm)
+	drainServer(shutdownCtx, 1500*time.Millisecond, srv, logger, waitForKeepWarm)
 	emitterCtx, emitterCancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer emitterCancel()
 	if err := emitter.Shutdown(emitterCtx); err != nil {
