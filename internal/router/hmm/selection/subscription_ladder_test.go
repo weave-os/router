@@ -182,7 +182,7 @@ func TestSubscriptionLadderFollowsTheProvidersThatCanServeTheTurn(t *testing.T) 
 		{name: "both with only openai selectable in codex serves the codex ladder", harness: "codex", candidates: openAIOnly, wantArm: "openai/terra"},
 		{name: "both with only openai selectable in claude code keeps the claude code order", harness: "claude_code", candidates: openAIOnly, wantArm: "openai/luna"},
 		{name: "both with only anthropic selectable in claude code serves the claude ladder", harness: "claude_code", candidates: anthropicOnly, wantArm: "anthropic/sonnet"},
-		{name: "both with no subscription provider selectable keeps the harness order", harness: "codex", candidates: candidateSet("xiaomi/mimo", "openai/sol"), wantArm: "openai/sol"},
+		{name: "both with only anthropic selectable in codex keeps the both ladder", harness: "codex", candidates: anthropicOnly, wantArm: "anthropic/sonnet"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pick, _, _, _, ok := selection.SelectGroupsWithSubscriptions(roster, []selection.Group{{Label: "medium"}}, tc.harness, bothProviders, tc.candidates, nil, nil, nil, nil)

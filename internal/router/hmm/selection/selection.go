@@ -86,7 +86,11 @@ func SelectGroupsWithSubscriptions(
 	if len(subscriptionProviders) == 0 {
 		return selectGroups(roster, groups, harness, NoSubscriptionLadder, candidates, qualityBias, preferredModels, evidence, profile)
 	}
-	return selectGroups(roster, groups, harness, subscriptionLadder(roster, harness, selectableSubscriptionProviders(subscriptionProviders, candidates)), candidates, qualityBias, preferredModels, evidence, profile)
+	ladderProvider := subscriptionLadder(roster, harness, selectableSubscriptionProviders(subscriptionProviders, candidates))
+	if ladderProvider == "" {
+		ladderProvider = subscriptionLadder(roster, harness, subscriptionProviders)
+	}
+	return selectGroups(roster, groups, harness, ladderProvider, candidates, qualityBias, preferredModels, evidence, profile)
 }
 
 func selectableSubscriptionProviders(subscriptionProviders []string, candidates map[string]struct{}) []string {
@@ -95,9 +99,6 @@ func selectableSubscriptionProviders(subscriptionProviders []string, candidates 
 		if hasCandidateFrom(provider, candidates) {
 			selectable = append(selectable, provider)
 		}
-	}
-	if len(selectable) == 0 {
-		return subscriptionProviders
 	}
 	return selectable
 }
