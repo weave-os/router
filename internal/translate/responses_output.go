@@ -25,6 +25,10 @@ type indexedOutputItem struct {
 func (t *ResponsesWriter) assembleOutput() []any {
 	items := make([]indexedOutputItem, 0, len(t.toolItems)+len(t.reasoningItems)+1)
 	for _, reasoning := range t.reasoningItems {
+		if reasoning.encryptedContent != "" {
+			items = append(items, indexedOutputItem{reasoning.outputIndex, geminiSignatureCarrierOutputItem(reasoning.itemID, reasoning.encryptedContent)})
+			continue
+		}
 		items = append(items, indexedOutputItem{reasoning.outputIndex, reasoningOutputItem(reasoning.itemID, reasoning.text)})
 	}
 	if t.textItem != nil {

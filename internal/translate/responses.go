@@ -66,10 +66,15 @@ func ConvertResponsesToChatCompletions(body []byte) (ResponsesConversion, error)
 	if err := validateResponsesRequest(body); err != nil {
 		return ResponsesConversion{}, err
 	}
+	original := body
+	body, err := restoreGeminiSignaturesInResponsesInput(body)
+	if err != nil {
+		return ResponsesConversion{}, err
+	}
 
 	root := gjson.ParseBytes(body)
 	result := ResponsesConversion{
-		OriginalBody: body,
+		OriginalBody: original,
 		Requirements: router.TranslationRequirements{
 			SourceFormat: router.WireFormatOpenAI,
 			Endpoint:     router.EndpointOpenAIResponses,
@@ -2049,6 +2054,9 @@ func (t *ResponsesWriter) appendToolCall(idx int, tc gjson.Result) error {
 		mapping = ResponsesToolMapping{Name: entry.Name}
 	}
 	item := &responsesToolItem{mapping: mapping, name: mapping.Name, callID: t.toolLedger.ProjectID(idx, clampOpenAIToolCallID), itemID: newResponsesID(toolCallItemIDPrefix(mapping.Custom))}
+	if err := t.emitGeminiSignatureCarrier(entry.ExternalID, item.callID); err != nil {
+		return err
+	}
 	t.toolItems[idx] = item
 	item.outputIndex = t.nextOutputIndex()
 	if err := t.lifecycle.Output(item.outputIndex); err != nil {
@@ -2441,10 +2449,14 @@ func chatCompletionToResponse(body []byte, responseID, model string, createdAt i
 		if !mapped {
 			mapping = ResponsesToolMapping{Name: alias}
 		}
+		callID := wireIDs.ProjectID(index, clampOpenAIToolCallID)
+		if _, signature := extractSignatureFromID(call.ID); signature != "" {
+			output = append(output, geminiSignatureCarrierOutputItem(newResponsesID(geminiSignatureCarrierIDPrefix), geminiSignatureCarrierContent(callID, signature)))
+		}
 		item := map[string]any{
 			"id":      newResponsesID(toolCallItemIDPrefix(mapping.Custom)),
 			"status":  "completed",
-			"call_id": wireIDs.ProjectID(index, clampOpenAIToolCallID),
+			"call_id": callID,
 			"name":    mapping.Name,
 		}
 		if mapping.Namespace != "" {

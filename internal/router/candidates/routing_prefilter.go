@@ -16,7 +16,7 @@ func AdvisorExclusions(env *translate.RequestEnvelope, routable map[string]struc
 
 func LogPrefilter(log *slog.Logger, env *translate.RequestEnvelope, imageCount, outputReserve int, prefiltered Prefiltered) {
 	if len(prefiltered.UnsignedHistory) > 0 {
-		log.Info("gemini pre-filter: excluded gemini-3.x for unsigned tool-call history",
+		log.Info("gemini pre-filter: excluded signed-history Gemini models for unsigned tool-call history",
 			"excluded_models", strings.Join(prefiltered.UnsignedHistory, ","),
 		)
 	}

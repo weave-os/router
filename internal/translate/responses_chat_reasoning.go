@@ -12,9 +12,10 @@ import (
 const routerReasoningItemIDPrefix = "rs_router"
 
 type responsesSummaryItem struct {
-	itemID      string
-	outputIndex int
-	text        string
+	itemID           string
+	outputIndex      int
+	text             string
+	encryptedContent string
 }
 
 func chatDeltaReasoning(delta gjson.Result) string {
@@ -94,7 +95,7 @@ func StripRouterReasoningFromResponsesInput(body []byte) ([]byte, error) {
 	items := gjson.GetBytes(body, "input").Array()
 	out := body
 	for index := len(items) - 1; index >= 0; index-- {
-		if !isRouterReasoningItem(items[index]) {
+		if !isRouterReasoningItem(items[index]) && !isGeminiSignatureCarrier(items[index]) {
 			continue
 		}
 		stripped, err := sjson.DeleteBytes(out, "input."+strconv.Itoa(index))

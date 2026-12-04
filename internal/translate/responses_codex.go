@@ -175,12 +175,17 @@ func convertPortableCodexResponses(body []byte, lossy bool) (ResponsesConversion
 	if err := validateResponsesRequest(body); err != nil {
 		return ResponsesConversion{}, err
 	}
+	original := body
+	body, err := restoreGeminiSignaturesInResponsesInput(body)
+	if err != nil {
+		return ResponsesConversion{}, err
+	}
 
 	root := gjson.ParseBytes(body)
 	converter := portableCodexResponsesConverter{
 		lossy: lossy,
 		result: ResponsesConversion{
-			OriginalBody: body,
+			OriginalBody: original,
 			Requirements: router.TranslationRequirements{
 				SourceFormat: router.WireFormatOpenAI,
 				Endpoint:     router.EndpointOpenAIResponses,
