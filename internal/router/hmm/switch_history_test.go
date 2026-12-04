@@ -158,3 +158,27 @@ func TestRecordDecisionHistoryKeepsPriorServedUsage(t *testing.T) {
 	assert.Equal(t, []int{10, 20, 30, 40, 60}, []int{got.InputTokens, got.CachedReadTokens, got.CachedWriteTokens, got.OutputTokens, got.PromptTokens})
 	assert.True(t, got.OutputLimitReached, "a maxed-out served model stays maxed out")
 }
+
+func TestRecordDecisionHistoryDropsPriorUsageOnAModelSwitch(t *testing.T) {
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	store := newHistoryPinStore()
+	key := [sessionpin.SessionKeyLen]byte{10}
+	prior := now.Add(-time.Minute)
+	store.pins[historyRowKey{key, hmm.HistoryRole("")}] = sessionpin.Pin{
+		Model: "previous", Provider: "anthropic", Strategy: "hmm", LastServedModel: "previous",
+		LastInputTokens: 10, LastCachedReadTokens: 20, LastOutputTokens: 40,
+		LastTurnEndedAt: prior, LastOutputLimitAt: prior,
+	}
+
+	hmm.RecordDecisionHistory(context.Background(), historyRows(store, now), continuity.TurnHistoryRecord{
+		SessionKey:     key,
+		InstallationID: uuid.New(),
+		Usage:          sessionpin.Usage{ServedModel: "decided", ServedProvider: "anthropic"},
+	})
+
+	require.Len(t, store.usage, 1)
+	got := store.usage[0]
+	assert.Equal(t, "decided", got.ServedModel)
+	assert.Equal(t, []int{0, 0, 0, 0, 0}, []int{got.InputTokens, got.CachedReadTokens, got.CachedWriteTokens, got.OutputTokens, got.PromptTokens})
+	assert.False(t, got.OutputLimitReached)
+}

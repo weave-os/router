@@ -56,14 +56,15 @@ func RecordDecisionHistory(ctx context.Context, rows continuity.HistoryRows, rec
 	if rec.Usage.ServedModel == "" || rec.InstallationID == uuid.Nil || rec.SessionKey == ([sessionpin.SessionKeyLen]byte{}) {
 		return
 	}
-	prior := LoadHistory(ctx, rows, rec.SessionKey, rec.PinRole)
 	usage := rec.Usage
-	usage.InputTokens = prior.LastInputTokens
-	usage.CachedReadTokens = prior.LastCachedReadTokens
-	usage.CachedWriteTokens = prior.LastCachedWriteTokens
-	usage.OutputTokens = prior.LastOutputTokens
-	usage.PromptTokens = routingpolicy.PriorPromptTokens(prior)
-	usage.OutputLimitReached = candidates.MaxedOutServedModel(prior) != "" && candidates.MaxedOutServedModel(prior) == candidates.BaseModelOf(usage.ServedModel)
+	if prior := LoadHistory(ctx, rows, rec.SessionKey, rec.PinRole); priorServedBase(prior) == candidates.BaseModelOf(usage.ServedModel) {
+		usage.InputTokens = prior.LastInputTokens
+		usage.CachedReadTokens = prior.LastCachedReadTokens
+		usage.CachedWriteTokens = prior.LastCachedWriteTokens
+		usage.OutputTokens = prior.LastOutputTokens
+		usage.PromptTokens = routingpolicy.PriorPromptTokens(prior)
+		usage.OutputLimitReached = candidates.MaxedOutServedModel(prior) != ""
+	}
 	role := upsertHistory(ctx, rows, rec, rec.Usage.ServedProvider)
 	writeHistoryUsage(ctx, rows, rec.SessionKey, role, usage)
 }
@@ -99,4 +100,11 @@ func historyStoredReason(fresh, decision router.Decision) string {
 		return decision.Reason
 	}
 	return HistoryReason
+}
+
+func priorServedBase(prior sessionpin.Pin) string {
+	if prior.LastServedModel != "" {
+		return candidates.BaseModelOf(prior.LastServedModel)
+	}
+	return candidates.BaseModelOf(prior.Model)
 }
