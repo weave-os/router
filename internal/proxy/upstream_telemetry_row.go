@@ -2,12 +2,13 @@ package proxy
 
 import (
 	"context"
-	"weave-os/router/internal/routingpolicy"
 
 	"weave-os/router/internal/dispatch"
+	"weave-os/router/internal/inference"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/continuity"
+	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/telemetry/turnrecord"
 )
 
@@ -31,4 +32,16 @@ func applyTelemetrySettlement(tel *turnrecord.InsertTelemetryParams, billable bo
 	} else {
 		markSubscriberTelemetryUnsettled(tel)
 	}
+	applyBillingAccountingOutcome(tel, settlement.billing)
+}
+
+func applyBillingAccountingOutcome(tel *turnrecord.InsertTelemetryParams, debit billingDebitResult) {
+	if !debit.attempted || debit.billed {
+		return
+	}
+	if debit.allowanceSettled {
+		tel.AccountingOutcome = inference.AccountingOutcomeAllowanceSettled
+		return
+	}
+	tel.AccountingOutcome = inference.AccountingOutcomeUnbilled
 }
