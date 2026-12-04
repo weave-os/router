@@ -1416,3 +1416,26 @@ type RouterTaskDomainProfile struct {
 	ExpiresAt       pgtype.Timestamptz
 	RetryAfter      pgtype.Timestamptz
 }
+
+type RouterUpstreamGatewayIssuer struct {
+	Issuer             string
+	Audience           string
+	Subjects           []string
+	Algorithms         []string
+	MaxLifetimeSeconds int32
+	LeewaySeconds      int32
+	SessionIssuerKid   string
+	SessionHeaders     []string
+	Surfaces           []string
+	DisabledAt         pgtype.Timestamptz
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+}
+
+type RouterUpstreamGatewayPublicKey struct {
+	Issuer       string
+	Kid          string
+	PublicKeyPem string
+	CreatedAt    pgtype.Timestamptz
+	RevokedAt    pgtype.Timestamptz
+}

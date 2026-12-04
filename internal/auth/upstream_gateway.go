@@ -48,6 +48,7 @@ type UpstreamGatewayIssuer struct {
 	SessionIssuerKID string
 	SessionHeaders   []string
 	Surfaces         []UpstreamGatewaySurface
+	staticKeys       bool
 }
 
 type UpstreamGatewayPrincipal struct {
@@ -187,10 +188,12 @@ func (e upstreamGatewayIssuerJSON) validate() (UpstreamGatewayIssuer, error) {
 type upstreamGatewayVerifier struct {
 	issuers []UpstreamGatewayIssuer
 	keys    OIDCKeySet
+	store   *upstreamGatewayIssuerCache
 }
 
 func (s *Service) WithUpstreamGatewayIssuers(issuers []UpstreamGatewayIssuer, keys OIDCKeySet) *Service {
-	s.upstreamGateway = upstreamGatewayVerifier{issuers: issuers, keys: keys}
+	s.upstreamGateway.issuers = issuers
+	s.upstreamGateway.keys = keys
 	return s
 }
 
@@ -226,8 +229,8 @@ func (i UpstreamGatewayIssuer) algorithms() []string {
 	return i.Algorithms
 }
 
-func (s *Service) upstreamGatewayIssuer(iss string) (UpstreamGatewayIssuer, bool) {
-	for _, issuer := range s.upstreamGateway.issuers {
+func upstreamGatewayIssuerNamed(issuers []UpstreamGatewayIssuer, iss string) (UpstreamGatewayIssuer, bool) {
+	for _, issuer := range issuers {
 		if issuer.Issuer == iss {
 			return issuer, true
 		}
@@ -236,14 +239,21 @@ func (s *Service) upstreamGatewayIssuer(iss string) (UpstreamGatewayIssuer, bool
 }
 
 func (s *Service) VerifyUpstreamGatewayToken(ctx context.Context, rawToken string) (*Installation, *APIKey, []*ExternalAPIKey, []ClusterModelList, *UpstreamGatewayPrincipal, error) {
-	if len(s.upstreamGateway.issuers) == 0 || !IsUpstreamGatewayToken(rawToken) || len(rawToken) > UpstreamGatewayTokenMaxBytes {
+	if !IsUpstreamGatewayToken(rawToken) || len(rawToken) > UpstreamGatewayTokenMaxBytes {
+		return nil, nil, nil, nil, nil, ErrInvalidToken
+	}
+	issuers, err := s.upstreamGateway.currentIssuers(ctx)
+	if err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
+	if len(issuers) == 0 {
 		return nil, nil, nil, nil, nil, ErrInvalidToken
 	}
 	unverified := &jwt.RegisteredClaims{}
 	if _, _, err := jwt.NewParser().ParseUnverified(rawToken, unverified); err != nil {
 		return nil, nil, nil, nil, nil, ErrInvalidToken
 	}
-	issuer, ok := s.upstreamGatewayIssuer(unverified.Issuer)
+	issuer, ok := upstreamGatewayIssuerNamed(issuers, unverified.Issuer)
 	if !ok {
 		return nil, nil, nil, nil, nil, ErrInvalidToken
 	}
@@ -301,7 +311,7 @@ func (s *Service) UpstreamGatewayForSessionToken(issuerKey *APIKey, session *Del
 	if issuerKey == nil || session == nil {
 		return nil
 	}
-	for _, issuer := range s.upstreamGateway.issuers {
+	for _, issuer := range s.upstreamGateway.cachedIssuers() {
 		if issuerKey.KeyHash == SessionIssuerKeyHash(issuer.SessionIssuerKID) {
 			return &UpstreamGatewayPrincipal{Issuer: issuer.Issuer, Subject: session.SessionID, SessionID: session.SessionID, Surfaces: issuer.surfaces()}
 		}

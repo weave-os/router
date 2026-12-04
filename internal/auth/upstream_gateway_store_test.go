@@ -1,0 +1,271 @@
+package auth_test
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/pem"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"weave-os/router/internal/auth"
+
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+type fakeGatewayIssuerStore struct {
+	mu      sync.Mutex
+	records map[string]auth.UpstreamGatewayIssuerRecord
+	failing error
+	lists   int
+}
+
+func newFakeGatewayIssuerStore() *fakeGatewayIssuerStore {
+	return &fakeGatewayIssuerStore{records: map[string]auth.UpstreamGatewayIssuerRecord{}}
+}
+
+func (s *fakeGatewayIssuerStore) ListUpstreamGatewayIssuers(context.Context) ([]auth.UpstreamGatewayIssuerRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lists++
+	if s.failing != nil {
+		return nil, s.failing
+	}
+	out := make([]auth.UpstreamGatewayIssuerRecord, 0, len(s.records))
+	for _, record := range s.records {
+		out = append(out, record)
+	}
+	return out, nil
+}
+
+func (s *fakeGatewayIssuerStore) UpsertUpstreamGatewayIssuer(_ context.Context, record auth.UpstreamGatewayIssuerRecord) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	record.PublicKeys = s.records[record.Issuer].PublicKeys
+	s.records[record.Issuer] = record
+	return nil
+}
+
+func (s *fakeGatewayIssuerStore) DisableUpstreamGatewayIssuer(_ context.Context, issuer string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	record, ok := s.records[issuer]
+	if !ok {
+		return auth.ErrUpstreamGatewayIssuerNotFound
+	}
+	record.Disabled = true
+	s.records[issuer] = record
+	return nil
+}
+
+func (s *fakeGatewayIssuerStore) AddUpstreamGatewayPublicKey(_ context.Context, issuer string, key auth.UpstreamGatewayPublicKeyRecord) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	record, ok := s.records[issuer]
+	if !ok {
+		return auth.ErrUpstreamGatewayIssuerNotFound
+	}
+	record.PublicKeys = append(record.PublicKeys, key)
+	s.records[issuer] = record
+	return nil
+}
+
+func (s *fakeGatewayIssuerStore) RevokeUpstreamGatewayPublicKey(_ context.Context, issuer, kid string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	record := s.records[issuer]
+	for n, key := range record.PublicKeys {
+		if key.KID == kid {
+			record.PublicKeys = append(record.PublicKeys[:n], record.PublicKeys[n+1:]...)
+			s.records[issuer] = record
+			return nil
+		}
+	}
+	return auth.ErrUpstreamGatewayPublicKeyNotFound
+}
+
+type storeGatewayFixture struct {
+	staticGatewayFixture
+	store *fakeGatewayIssuerStore
+	clock *time.Time
+	svc   *auth.Service
+}
+
+func newStoreGatewayFixture(t *testing.T, static []auth.UpstreamGatewayIssuer) storeGatewayFixture {
+	t.Helper()
+	f := storeGatewayFixture{staticGatewayFixture: newStaticGatewayFixture(t), store: newFakeGatewayIssuerStore()}
+	now := sessionClock
+	f.clock = &now
+	f.svc = f.service(t, static, nil).WithUpstreamGatewayIssuerStore(f.store, func() time.Time { return *f.clock })
+	return f
+}
+
+func (f storeGatewayFixture) issuerRecord() auth.UpstreamGatewayIssuerRecord {
+	return auth.UpstreamGatewayIssuerRecord{
+		Issuer:           staticGatewayIssuer,
+		Audience:         staticGatewayAudience,
+		Subjects:         []string{staticGatewayIssuer},
+		Algorithms:       []string{"RS256"},
+		MaxLifetime:      5 * time.Minute,
+		Leeway:           time.Minute,
+		SessionIssuerKID: f.issuer.kid,
+	}
+}
+
+func (f storeGatewayFixture) token(t *testing.T, key *rsa.PrivateKey) string {
+	t.Helper()
+	return signStatic(t, jwt.SigningMethodRS256, key, keyFingerprint(t, &key.PublicKey, base64.RawURLEncoding), f.claims())
+}
+
+func (f storeGatewayFixture) verify(t *testing.T, token string) error {
+	t.Helper()
+	_, _, _, _, _, err := f.svc.VerifyUpstreamGatewayToken(context.Background(), token)
+	return err
+}
+
+func TestUpstreamGatewayIssuerStore_AddsAndRotatesKeysWithoutRestart(t *testing.T) {
+	f := newStoreGatewayFixture(t, nil)
+	ctx := context.Background()
+	require.ErrorIs(t, f.verify(t, f.token(t, f.signing)), auth.ErrInvalidToken)
+
+	require.NoError(t, f.svc.UpsertUpstreamGatewayIssuer(ctx, f.issuerRecord()))
+	kid, err := f.svc.AddUpstreamGatewayPublicKey(ctx, staticGatewayIssuer, publicKeyPEM(t, &f.signing.PublicKey))
+	require.NoError(t, err)
+	assert.Equal(t, keyFingerprint(t, &f.signing.PublicKey, base64.RawURLEncoding), kid, "kid is the SHA-256 DER fingerprint")
+	require.NoError(t, f.verify(t, f.token(t, f.signing)), "a write on this replica is visible immediately")
+
+	_, err = f.svc.AddUpstreamGatewayPublicKey(ctx, staticGatewayIssuer, publicKeyPEM(t, &f.rotated.PublicKey))
+	require.NoError(t, err)
+	require.NoError(t, f.verify(t, f.token(t, f.rotated)), "both keys verify during rotation")
+	require.NoError(t, f.svc.RevokeUpstreamGatewayPublicKey(ctx, staticGatewayIssuer, kid))
+	err = f.verify(t, f.token(t, f.signing))
+	require.ErrorIs(t, err, auth.ErrInvalidToken)
+	require.NoError(t, f.verify(t, f.token(t, f.rotated)))
+}
+
+func TestUpstreamGatewayIssuerStore_OtherReplicasRefreshWithinTTL(t *testing.T) {
+	f := newStoreGatewayFixture(t, nil)
+	ctx := context.Background()
+	require.ErrorIs(t, f.verify(t, f.token(t, f.signing)), auth.ErrInvalidToken)
+
+	require.NoError(t, f.store.UpsertUpstreamGatewayIssuer(ctx, f.issuerRecord()))
+	require.NoError(t, f.store.AddUpstreamGatewayPublicKey(ctx, staticGatewayIssuer, auth.UpstreamGatewayPublicKeyRecord{
+		KID: keyFingerprint(t, &f.signing.PublicKey, base64.RawURLEncoding), PEM: publicKeyPEM(t, &f.signing.PublicKey),
+	}))
+	require.ErrorIs(t, f.verify(t, f.token(t, f.signing)), auth.ErrInvalidToken, "the cached snapshot is still fresh")
+	*f.clock = f.clock.Add(auth.UpstreamGatewayIssuerCacheTTL)
+	require.NoError(t, f.verify(t, f.token(t, f.signing)))
+	assert.LessOrEqual(t, auth.UpstreamGatewayIssuerCacheTTL, 5*time.Minute)
+}
+
+func TestUpstreamGatewayIssuerStore_StoredIssuerReplacesStaticEntry(t *testing.T) {
+	f := newStaticGatewayFixture(t)
+	static, err := parseIssuers(t, f.entry(t, nil))
+	require.NoError(t, err)
+	sf := newStoreGatewayFixture(t, static)
+	sf.staticGatewayFixture = f
+	sf.svc = f.service(t, static, nil).WithUpstreamGatewayIssuerStore(sf.store, func() time.Time { return *sf.clock })
+	ctx := context.Background()
+	require.NoError(t, sf.verify(t, sf.token(t, f.signing)), "static entry keeps working until the store names the issuer")
+
+	require.NoError(t, sf.svc.UpsertUpstreamGatewayIssuer(ctx, sf.issuerRecord()))
+	err = sf.verify(t, sf.token(t, f.signing))
+	require.ErrorIs(t, err, auth.ErrInvalidToken, "a stored issuer without keys rejects instead of falling back")
+
+	_, err = sf.svc.AddUpstreamGatewayPublicKey(ctx, staticGatewayIssuer, publicKeyPEM(t, &f.rotated.PublicKey))
+	require.NoError(t, err)
+	require.NoError(t, sf.verify(t, sf.token(t, f.rotated)))
+	require.ErrorIs(t, sf.verify(t, sf.token(t, f.signing)), auth.ErrInvalidToken, "static keys no longer apply")
+
+	require.NoError(t, sf.svc.DisableUpstreamGatewayIssuer(ctx, staticGatewayIssuer))
+	require.ErrorIs(t, sf.verify(t, sf.token(t, f.rotated)), auth.ErrInvalidToken, "a disabled issuer rejects every token")
+}
+
+func TestUpstreamGatewayIssuerStore_FailsClosed(t *testing.T) {
+	f := newStoreGatewayFixture(t, nil)
+	ctx := context.Background()
+	f.store.failing = errors.New("database unavailable")
+	err := f.verify(t, f.token(t, f.signing))
+	require.ErrorIs(t, err, auth.ErrUpstreamGatewayIssuersUnavailable)
+	require.NotErrorIs(t, err, auth.ErrInvalidToken, "an unreadable store is an outage, not a bad credential")
+
+	f.store.failing = nil
+	*f.clock = f.clock.Add(time.Minute)
+	require.NoError(t, f.store.UpsertUpstreamGatewayIssuer(ctx, f.issuerRecord()))
+	require.NoError(t, f.store.AddUpstreamGatewayPublicKey(ctx, staticGatewayIssuer, auth.UpstreamGatewayPublicKeyRecord{
+		KID: keyFingerprint(t, &f.signing.PublicKey, base64.RawURLEncoding), PEM: publicKeyPEM(t, &f.signing.PublicKey),
+	}))
+	require.NoError(t, f.verify(t, f.token(t, f.signing)))
+
+	f.store.failing = errors.New("database unavailable")
+	*f.clock = f.clock.Add(auth.UpstreamGatewayIssuerCacheTTL)
+	require.NoError(t, f.verify(t, f.token(t, f.signing)), "a recent snapshot survives a failed refresh")
+	*f.clock = f.clock.Add(auth.UpstreamGatewayIssuerMaxStaleness)
+	require.ErrorIs(t, f.verify(t, f.token(t, f.signing)), auth.ErrUpstreamGatewayIssuersUnavailable)
+}
+
+func TestAddUpstreamGatewayPublicKey_Validation(t *testing.T) {
+	f := newStoreGatewayFixture(t, nil)
+	ctx := context.Background()
+	require.NoError(t, f.svc.UpsertUpstreamGatewayIssuer(ctx, f.issuerRecord()))
+	weak, err := rsa.GenerateKey(rand.Reader, 1024) //nolint:gosec // undersized on purpose: the store must reject it
+	require.NoError(t, err)
+	ec, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	private := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: mustPKCS8(t, f.signing)}))
+	cases := map[string]string{
+		"private key":         private,
+		"rsa private key":     string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(f.signing)})),
+		"public then private": publicKeyPEM(t, &f.signing.PublicKey) + private,
+		"rsa under 2048 bits": publicKeyPEM(t, &weak.PublicKey),
+		"non-rsa key":         publicKeyPEM(t, &ec.PublicKey),
+		"not pem":             "not a key",
+	}
+	for name, raw := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := f.svc.AddUpstreamGatewayPublicKey(ctx, staticGatewayIssuer, raw)
+			require.ErrorIs(t, err, auth.ErrInvalidUpstreamGatewayIssuer)
+			assert.NotContains(t, err.Error(), "PRIVATE KEY-----\n", "errors never echo key material")
+		})
+	}
+	_, err = f.svc.AddUpstreamGatewayPublicKey(ctx, "missing-issuer", publicKeyPEM(t, &f.signing.PublicKey))
+	require.ErrorIs(t, err, auth.ErrUpstreamGatewayIssuerNotFound)
+}
+
+func TestUpsertUpstreamGatewayIssuer_Validation(t *testing.T) {
+	f := newStoreGatewayFixture(t, nil)
+	cases := map[string]func(*auth.UpstreamGatewayIssuerRecord){
+		"empty issuer":           func(r *auth.UpstreamGatewayIssuerRecord) { r.Issuer = "" },
+		"empty audience":         func(r *auth.UpstreamGatewayIssuerRecord) { r.Audience = "" },
+		"no subjects":            func(r *auth.UpstreamGatewayIssuerRecord) { r.Subjects = nil },
+		"symmetric algorithm":    func(r *auth.UpstreamGatewayIssuerRecord) { r.Algorithms = []string{"HS256"} },
+		"non-rsa algorithm":      func(r *auth.UpstreamGatewayIssuerRecord) { r.Algorithms = []string{"ES256"} },
+		"leeway above maximum":   func(r *auth.UpstreamGatewayIssuerRecord) { r.Leeway = auth.MaxUpstreamGatewayLeeway + time.Second },
+		"no max lifetime":        func(r *auth.UpstreamGatewayIssuerRecord) { r.MaxLifetime = 0 },
+		"missing session issuer": func(r *auth.UpstreamGatewayIssuerRecord) { r.SessionIssuerKID = "" },
+		"unknown surface":        func(r *auth.UpstreamGatewayIssuerRecord) { r.Surfaces = []auth.UpstreamGatewaySurface{"embeddings"} },
+		"bad session header":     func(r *auth.UpstreamGatewayIssuerRecord) { r.SessionHeaders = []string{"bad header"} },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			record := f.issuerRecord()
+			mutate(&record)
+			require.ErrorIs(t, f.svc.UpsertUpstreamGatewayIssuer(context.Background(), record), auth.ErrInvalidUpstreamGatewayIssuer)
+		})
+	}
+}
+
+func mustPKCS8(t *testing.T, key *rsa.PrivateKey) []byte {
+	t.Helper()
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	require.NoError(t, err)
+	return der
+}
