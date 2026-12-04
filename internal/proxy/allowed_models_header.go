@@ -30,10 +30,10 @@ func (e *AllowedModelsHeaderError) Error() string {
 	return fmt.Sprintf("invalid %s header: %s", requestcontext.AllowedModelsHeader, e.Reason)
 }
 
-func ParseAllowedModelsHeader(raw string, installationAllowed []string, returnedModelNames ...map[string]string) (RequestAllowedModels, error) {
+func ParseAllowedModelsHeader(raw string, installationAllowed []string, routeDecisionAliases map[string]string, gatewayModelAliases ...map[string]string) (RequestAllowedModels, error) {
 	requested := make([]string, 0, 4)
 	seen := make(map[string]struct{}, 4)
-	fromAlias := routeDecisionAliasResolver(returnedModelNames)
+	fromAlias := returnedModelNameResolver(routeDecisionAliases, gatewayModelAliases)
 	for _, part := range strings.Split(raw, ",") {
 		part = strings.TrimSpace(part)
 		if part == "" {
@@ -73,53 +73,64 @@ func ParseAllowedModelsHeader(raw string, installationAllowed []string, returned
 	return RequestAllowedModels{Requested: requested, Effective: effective}, nil
 }
 
-func routeDecisionAliasResolver(aliasMaps []map[string]string) func(string) string {
-	exact := map[string]string{}
-	folded := map[string]string{}
-	for _, aliases := range aliasMaps {
-		mapExact, mapFolded := indexRouteDecisionAliases(aliases)
-		addMissingNames(exact, mapExact)
-		addMissingNames(folded, mapFolded)
-	}
-	if len(exact) == 0 {
-		return func(name string) string { return name }
+type returnedModelNameIndex struct {
+	exact  map[string]string
+	folded map[string]string
+}
+
+func returnedModelNameResolver(routeDecisionAliases map[string]string, gatewayModelAliases []map[string]string) func(string) string {
+	indexes := []returnedModelNameIndex{indexReturnedModelNames(routeDecisionAliases)}
+	for _, aliases := range gatewayModelAliases {
+		indexes = append(indexes, indexReturnedModelNames(withoutCatalogCollisions(aliases)))
 	}
 	return func(name string) string {
-		if model, ok := exact[name]; ok {
-			return model
-		}
-		if model, ok := folded[foldRouteDecisionAlias(name)]; ok {
-			return model
+		key := foldRouteDecisionAlias(name)
+		for _, index := range indexes {
+			if model, ok := index.exact[name]; ok {
+				return model
+			}
+			if model, ok := index.folded[key]; ok {
+				return model
+			}
 		}
 		return name
 	}
 }
 
-func indexRouteDecisionAliases(aliases map[string]string) (exact, folded map[string]string) {
-	exact = make(map[string]string, len(aliases))
-	folded = make(map[string]string, len(aliases))
-	ambiguous := make(map[string]struct{})
+func indexReturnedModelNames(aliases map[string]string) returnedModelNameIndex {
+	index := returnedModelNameIndex{exact: make(map[string]string, len(aliases)), folded: make(map[string]string, len(aliases))}
+	shared := make(map[string]struct{})
+	sharedFolded := make(map[string]struct{})
 	for model, alias := range aliases {
 		alias = strings.TrimSpace(alias)
-		exact[alias] = model
-		key := foldRouteDecisionAlias(alias)
-		if _, dup := folded[key]; dup {
-			ambiguous[key] = struct{}{}
-		}
-		folded[key] = model
+		addReturnedModelName(index.exact, shared, alias, model)
+		addReturnedModelName(index.folded, sharedFolded, foldRouteDecisionAlias(alias), model)
 	}
-	for key := range ambiguous {
-		delete(folded, key)
+	for name := range shared {
+		delete(index.exact, name)
 	}
-	return exact, folded
+	for key := range sharedFolded {
+		delete(index.folded, key)
+	}
+	return index
 }
 
-func addMissingNames(names, more map[string]string) {
-	for name, model := range more {
-		if _, taken := names[name]; !taken {
-			names[name] = model
-		}
+func addReturnedModelName(names map[string]string, shared map[string]struct{}, name, model string) {
+	if existing, ok := names[name]; ok && existing != model {
+		shared[name] = struct{}{}
 	}
+	names[name] = model
+}
+
+func withoutCatalogCollisions(aliases map[string]string) map[string]string {
+	kept := make(map[string]string, len(aliases))
+	for model, alias := range aliases {
+		if canonical, _, known := resolveForceModel(alias); known && canonical != model {
+			continue
+		}
+		kept[model] = alias
+	}
+	return kept
 }
 
 func foldRouteDecisionAlias(name string) string {

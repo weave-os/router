@@ -28,8 +28,8 @@ func TestAllowedModelsOverride_AcceptsTheGatewayKeysNameThatCompactRouteReturns(
 		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), credentials.ExternalAPIKeysContextKey{}, keys))
 		c.Next()
 	})
-	engine.Use(middleware.WithAllowedModelsOverride(stubAllowedModelsGate(false), func(raw string, installationAllowed []string, returnedModelNames ...map[string]string) (any, error) {
-		return proxy.ParseAllowedModelsHeader(raw, installationAllowed, returnedModelNames...)
+	engine.Use(middleware.WithAllowedModelsOverride(stubAllowedModelsGate(false), func(raw string, installationAllowed []string, routeDecisionAliases map[string]string, gatewayModelAliases ...map[string]string) (any, error) {
+		return proxy.ParseAllowedModelsHeader(raw, installationAllowed, routeDecisionAliases, gatewayModelAliases...)
 	}))
 	var observed proxy.RequestAllowedModels
 	engine.POST("/v1/route", func(c *gin.Context) {

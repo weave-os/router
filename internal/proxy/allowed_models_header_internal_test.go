@@ -302,3 +302,20 @@ func TestParseAllowedModelsHeader_EarlierNameMapWinsASharedName(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{testSol}, got.Effective)
 }
+
+func TestParseAllowedModelsHeader_InstallationSpellingBeatsAnExactGatewayName(t *testing.T) {
+	got, err := ParseAllowedModelsHeader("gateway-sol", nil, map[string]string{testSol: "Gateway.Sol"}, map[string]string{testTerra: "gateway-sol"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{testSol}, got.Effective)
+}
+
+func TestParseAllowedModelsHeader_GatewayNameSpellingAnotherCatalogModelIsIgnored(t *testing.T) {
+	got, err := ParseAllowedModelsHeader(testTerra, nil, nil, map[string]string{testSol: testTerra})
+	require.NoError(t, err)
+	assert.Equal(t, []string{testTerra}, got.Effective)
+}
+
+func TestParseAllowedModelsHeader_GatewayNameSharedByTwoModelsIsUnknown(t *testing.T) {
+	_, err := ParseAllowedModelsHeader("shared-name", nil, nil, map[string]string{testSol: "shared-name", testTerra: "shared-name"})
+	require.Error(t, err)
+}
