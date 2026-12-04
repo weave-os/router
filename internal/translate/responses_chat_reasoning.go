@@ -108,6 +108,10 @@ func StripRouterReasoningFromResponsesInput(body []byte) ([]byte, error) {
 }
 
 func (r *ResponsesConversion) addReasoningInput(item gjson.Result, path string) {
+	if _, _, carrier := parseGeminiSignatureCarrier(item); carrier {
+		r.Report = append(r.Report, ResponseTransform{Code: "responses_gemini_signature_restored", Action: "dropped", Path: path})
+		return
+	}
 	if isRouterReasoningItem(item) {
 		r.Report = append(r.Report, ResponseTransform{Code: "responses_router_reasoning_dropped", Action: "dropped", Path: path})
 		return
@@ -118,6 +122,10 @@ func (r *ResponsesConversion) addReasoningInput(item gjson.Result, path string) 
 }
 
 func (c *portableCodexResponsesConverter) convertReasoning(item gjson.Result, path string) {
+	if _, _, carrier := parseGeminiSignatureCarrier(item); carrier {
+		c.report("responses_gemini_signature_restored", "dropped", path)
+		return
+	}
 	if isRouterReasoningItem(item) {
 		c.report("responses_router_reasoning_dropped", "dropped", path)
 		return

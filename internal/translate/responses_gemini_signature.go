@@ -42,14 +42,12 @@ func parseGeminiSignatureCarrier(item gjson.Result) (callID, signature string, o
 func restoreGeminiSignaturesInResponsesInput(body []byte) ([]byte, error) {
 	items := gjson.GetBytes(body, "input").Array()
 	signatures := map[string]string{}
-	var carriers []int
-	for index, item := range items {
+	for _, item := range items {
 		if callID, signature, ok := parseGeminiSignatureCarrier(item); ok {
 			signatures[callID] = signature
-			carriers = append(carriers, index)
 		}
 	}
-	if len(carriers) == 0 {
+	if len(signatures) == 0 {
 		return body, nil
 	}
 	out := body
@@ -64,13 +62,6 @@ func restoreGeminiSignaturesInResponsesInput(body []byte) ([]byte, error) {
 			return nil, fmt.Errorf("restore gemini thought signature on input %d: %w", index, err)
 		}
 		out = restored
-	}
-	for i := len(carriers) - 1; i >= 0; i-- {
-		stripped, err := sjson.DeleteBytes(out, "input."+strconv.Itoa(carriers[i]))
-		if err != nil {
-			return nil, fmt.Errorf("strip gemini signature carrier %d: %w", carriers[i], err)
-		}
-		out = stripped
 	}
 	return out, nil
 }
