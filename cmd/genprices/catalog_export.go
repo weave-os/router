@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"math"
 	"sort"
 	"strings"
 
@@ -14,13 +15,22 @@ import (
 
 const catalogExportPath = "export/model_catalog.json"
 
+const (
+	picoUSDPerTokenPerUSDPer1M = 1_000_000
+	floatNoisePicoUSD          = 1e-6
+)
+
+type exportedRates struct {
+	InputPicoUSDPerToken        int64 `json:"input_pico_usd_per_token"`
+	OutputPicoUSDPerToken       int64 `json:"output_pico_usd_per_token"`
+	CacheReadPicoUSDPerToken    int64 `json:"cache_read_pico_usd_per_token"`
+	CacheWritePicoUSDPerToken   int64 `json:"cache_write_pico_usd_per_token"`
+	CacheWrite1hPicoUSDPerToken int64 `json:"cache_write_1h_pico_usd_per_token"`
+}
+
 type exportedPrice struct {
-	InputUSDPerMillion       float64 `json:"input_usd_per_million"`
-	OutputUSDPerMillion      float64 `json:"output_usd_per_million"`
-	CacheReadMultiplier      float64 `json:"cache_read_multiplier"`
-	CacheWriteMultiplier     float64 `json:"cache_write_multiplier"`
-	CacheWrite1hMultiplier   float64 `json:"cache_write_1h_multiplier"`
-	USInferenceGeoMultiplier float64 `json:"us_inference_geo_multiplier"`
+	exportedRates
+	USInferenceGeo *exportedRates `json:"us_inference_geo,omitempty"`
 }
 
 type exportedLongContext struct {
@@ -91,11 +101,17 @@ func buildCatalogExport() ([]byte, error) {
 	export := catalogExport{Aliases: map[string]string{}, ModelIDRules: exportModelIDRules()}
 	maps.Copy(export.Aliases, catalog.SpendReportingAliases)
 	maps.Copy(export.Aliases, catalog.SpendReportingLabelAliases)
-	for _, model := range catalog.Models {
-		export.Models = append(export.Models, exportModel(model, true))
-	}
-	for _, model := range catalog.SpendReportingModels {
-		export.Models = append(export.Models, exportModel(model, false))
+	for _, catalogModels := range []struct {
+		models   []catalog.Model
+		routable bool
+	}{{catalog.Models, true}, {catalog.SpendReportingModels, false}} {
+		for _, model := range catalogModels.models {
+			exported, err := exportModel(model, catalogModels.routable)
+			if err != nil {
+				return nil, err
+			}
+			export.Models = append(export.Models, exported)
+		}
 	}
 	for _, label := range catalog.SpendReportingLabels {
 		export.Models = append(export.Models, exportedModel{ID: label.ID, Vendor: label.Vendor})
@@ -114,9 +130,12 @@ func buildCatalogExport() ([]byte, error) {
 	return append(encoded, '\n'), nil
 }
 
-func exportModel(model catalog.Model, routable bool) exportedModel {
+func exportModel(model catalog.Model, routable bool) (exportedModel, error) {
 	primary := model.Providers[0]
-	price := exportPrice(primary.Price, primary.Provider)
+	price, err := exportPrice(primary.Price, primary.Provider)
+	if err != nil {
+		return exportedModel{}, fmt.Errorf("model %s: %w", model.ID, err)
+	}
 	exported := exportedModel{
 		ID:       model.ID,
 		Routable: routable,
@@ -126,21 +145,34 @@ func exportModel(model catalog.Model, routable bool) exportedModel {
 		RosterID: armid.ForModel(model),
 		Price:    &price,
 	}
-	if fastPricing, ok := primary.FastPricing(); ok {
-		exported.FastPrice = &exportedFastPrice{exportedPrice: exportPrice(fastPricing, primary.Provider), LongContext: exportLongContext(fastPricing, primary.Provider)}
+	if exported.LongContext, err = exportLongContext(primary.Price, primary.Provider); err != nil {
+		return exportedModel{}, fmt.Errorf("model %s long context: %w", model.ID, err)
 	}
-	exported.LongContext = exportLongContext(primary.Price, primary.Provider)
-	return exported
+	fastPricing, hasFastPricing := primary.FastPricing()
+	if !hasFastPricing {
+		return exported, nil
+	}
+	fastPrice, err := exportPrice(fastPricing, primary.Provider)
+	if err != nil {
+		return exportedModel{}, fmt.Errorf("model %s fast price: %w", model.ID, err)
+	}
+	fastLongContext, err := exportLongContext(fastPricing, primary.Provider)
+	if err != nil {
+		return exportedModel{}, fmt.Errorf("model %s fast long context: %w", model.ID, err)
+	}
+	exported.FastPrice = &exportedFastPrice{exportedPrice: fastPrice, LongContext: fastLongContext}
+	return exported, nil
 }
 
-func exportLongContext(price catalog.Pricing, provider string) *exportedLongContext {
+func exportLongContext(price catalog.Pricing, provider string) (*exportedLongContext, error) {
 	if price.LongContext == nil {
-		return nil
+		return nil, nil
 	}
-	return &exportedLongContext{
-		ThresholdTokens: price.LongContext.ThresholdTokens,
-		exportedPrice:   exportPrice(price.ForInputTokens(price.LongContext.ThresholdTokens+1), provider),
+	longContextPrice, err := exportPrice(price.ForInputTokens(price.LongContext.ThresholdTokens+1), provider)
+	if err != nil {
+		return nil, err
 	}
+	return &exportedLongContext{ThresholdTokens: price.LongContext.ThresholdTokens, exportedPrice: longContextPrice}, nil
 }
 
 func modelVendor(modelID, primaryProvider string) string {
@@ -150,15 +182,51 @@ func modelVendor(modelID, primaryProvider string) string {
 	return primaryProvider
 }
 
-func exportPrice(price catalog.Pricing, provider string) exportedPrice {
-	return exportedPrice{
-		InputUSDPerMillion:       price.InputUSDPer1M,
-		OutputUSDPerMillion:      price.OutputUSDPer1M,
-		CacheReadMultiplier:      price.EffectiveCacheReadMultiplier(),
-		CacheWriteMultiplier:     price.EffectiveCacheWriteMultiplier(),
-		CacheWrite1hMultiplier:   price.EffectiveCacheWrite1hMultiplier(provider),
-		USInferenceGeoMultiplier: price.EffectiveUSInferenceGeoMultiplier(),
+func exportPrice(price catalog.Pricing, provider string) (exportedPrice, error) {
+	rates, err := exportRates(price, provider, 1)
+	if err != nil {
+		return exportedPrice{}, err
 	}
+	exported := exportedPrice{exportedRates: rates}
+	if geoMultiplier := price.EffectiveUSInferenceGeoMultiplier(); geoMultiplier != 1 {
+		geoRates, err := exportRates(price, provider, geoMultiplier)
+		if err != nil {
+			return exportedPrice{}, err
+		}
+		exported.USInferenceGeo = &geoRates
+	}
+	return exported, nil
+}
+
+func exportRates(price catalog.Pricing, provider string, geoMultiplier float64) (exportedRates, error) {
+	input := price.InputUSDPer1M * geoMultiplier
+	var rates exportedRates
+	var err error
+	for _, rate := range []struct {
+		target    *int64
+		usdPer1M  float64
+		rateLabel string
+	}{
+		{&rates.InputPicoUSDPerToken, input, "input"},
+		{&rates.OutputPicoUSDPerToken, price.OutputUSDPer1M * geoMultiplier, "output"},
+		{&rates.CacheReadPicoUSDPerToken, input * price.EffectiveCacheReadMultiplier(), "cache read"},
+		{&rates.CacheWritePicoUSDPerToken, input * price.EffectiveCacheWriteMultiplier(), "cache write"},
+		{&rates.CacheWrite1hPicoUSDPerToken, input * price.EffectiveCacheWrite1hMultiplier(provider), "1h cache write"},
+	} {
+		if *rate.target, err = picoUSDPerToken(rate.usdPer1M); err != nil {
+			return exportedRates{}, fmt.Errorf("%s rate: %w", rate.rateLabel, err)
+		}
+	}
+	return rates, nil
+}
+
+func picoUSDPerToken(usdPer1M float64) (int64, error) {
+	scaled := usdPer1M * picoUSDPerTokenPerUSDPer1M
+	rounded := math.Round(scaled)
+	if math.Abs(scaled-rounded) > floatNoisePicoUSD || rounded < 0 || rounded > math.MaxInt64/2 {
+		return 0, fmt.Errorf("$%v per 1M tokens is not a whole number of pico-USD per token", usdPer1M)
+	}
+	return int64(rounded), nil
 }
 
 func exportModelIDRules() exportedModelIDRules {

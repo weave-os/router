@@ -1,5 +1,5 @@
 {
-  "pricing_version": "catalog-sha256:8068756f7fb8e7af",
+  "pricing_version": "catalog-sha256:eca94098bf2b6d70",
   "models": [
     {
       "id": "claude-fable-5",
@@ -9,12 +9,18 @@
       "vendor": "anthropic",
       "roster_id": "anthropic/claude-fable-5",
       "price": {
-        "input_usd_per_million": 10,
-        "output_usd_per_million": 50,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 2,
-        "us_inference_geo_multiplier": 1.1
+        "input_pico_usd_per_token": 10000000,
+        "output_pico_usd_per_token": 50000000,
+        "cache_read_pico_usd_per_token": 1000000,
+        "cache_write_pico_usd_per_token": 12500000,
+        "cache_write_1h_pico_usd_per_token": 20000000,
+        "us_inference_geo": {
+          "input_pico_usd_per_token": 11000000,
+          "output_pico_usd_per_token": 55000000,
+          "cache_read_pico_usd_per_token": 1100000,
+          "cache_write_pico_usd_per_token": 13750000,
+          "cache_write_1h_pico_usd_per_token": 22000000
+        }
       }
     },
     {
@@ -25,12 +31,18 @@
       "vendor": "anthropic",
       "roster_id": "anthropic/claude-fable-5.1",
       "price": {
-        "input_usd_per_million": 10,
-        "output_usd_per_million": 50,
-        "cache_read_multiplier": 0.025,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 2,
-        "us_inference_geo_multiplier": 1.1
+        "input_pico_usd_per_token": 10000000,
+        "output_pico_usd_per_token": 50000000,
+        "cache_read_pico_usd_per_token": 250000,
+        "cache_write_pico_usd_per_token": 12500000,
+        "cache_write_1h_pico_usd_per_token": 20000000,
+        "us_inference_geo": {
+          "input_pico_usd_per_token": 11000000,
+          "output_pico_usd_per_token": 55000000,
+          "cache_read_pico_usd_per_token": 275000,
+          "cache_write_pico_usd_per_token": 13750000,
+          "cache_write_1h_pico_usd_per_token": 22000000
+        }
       }
     },
     {
@@ -41,20 +53,32 @@
       "vendor": "anthropic",
       "roster_id": "anthropic/claude-fable-5.2",
       "price": {
-        "input_usd_per_million": 8,
-        "output_usd_per_million": 40,
-        "cache_read_multiplier": 0.025,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 2,
-        "us_inference_geo_multiplier": 1.1
+        "input_pico_usd_per_token": 8000000,
+        "output_pico_usd_per_token": 40000000,
+        "cache_read_pico_usd_per_token": 200000,
+        "cache_write_pico_usd_per_token": 10000000,
+        "cache_write_1h_pico_usd_per_token": 16000000,
+        "us_inference_geo": {
+          "input_pico_usd_per_token": 8800000,
+          "output_pico_usd_per_token": 44000000,
+          "cache_read_pico_usd_per_token": 220000,
+          "cache_write_pico_usd_per_token": 11000000,
+          "cache_write_1h_pico_usd_per_token": 17600000
+        }
       },
       "fast_price": {
-        "input_usd_per_million": 16,
-        "output_usd_per_million": 80,
-        "cache_read_multiplier": 0.025,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 2,
-        "us_inference_geo_multiplier": 1.1
+        "input_pico_usd_per_token": 16000000,
+        "output_pico_usd_per_token": 80000000,
+        "cache_read_pico_usd_per_token": 400000,
+        "cache_write_pico_usd_per_token": 20000000,
+        "cache_write_1h_pico_usd_per_token": 32000000,
+        "us_inference_geo": {
+          "input_pico_usd_per_token": 17600000,
+          "output_pico_usd_per_token": 88000000,
+          "cache_read_pico_usd_per_token": 440000,
+          "cache_write_pico_usd_per_token": 22000000,
+          "cache_write_1h_pico_usd_per_token": 35200000
+        }
       }
     },
     {
@@ -65,12 +89,11 @@
       "vendor": "anthropic",
       "roster_id": "anthropic/claude-haiku-4.5",
       "price": {
-        "input_usd_per_million": 1,
-        "output_usd_per_million": 5,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 2,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 1000000,
+        "output_pico_usd_per_token": 5000000,
+        "cache_read_pico_usd_per_token": 100000,
+        "cache_write_pico_usd_per_token": 1250000,
+        "cache_write_1h_pico_usd_per_token": 2000000
       }
     },
     {
@@ -81,21 +104,33 @@
       "vendor": "anthropic",
       "roster_id": "anthropic/claude-haiku-5.5",
       "price": {
-        "input_usd_per_million": 0.1,
-        "output_usd_per_million": 0.5,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 2,
-        "us_inference_geo_multiplier": 1.1
+        "input_pico_usd_per_token": 100000,
+        "output_pico_usd_per_token": 500000,
+        "cache_read_pico_usd_per_token": 10000,
+        "cache_write_pico_usd_per_token": 125000,
+        "cache_write_1h_pico_usd_per_token": 200000,
+        "us_inference_geo": {
+          "input_pico_usd_per_token": 110000,
+          "output_pico_usd_per_token": 550000,
+          "cache_read_pico_usd_per_token": 11000,
+          "cache_write_pico_usd_per_token": 137500,
+          "cache_write_1h_pico_usd_per_token": 220000
+        }
       },
       "long_context": {
         "threshold_tokens": 100000,
-        "input_usd_per_million": 0.5,
-        "output_usd_per_million": 2.5,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 2,
-        "us_inference_geo_multiplier": 1.1
+        "input_pico_usd_per_token": 500000,
+        "output_pico_usd_per_token": 2500000,
+        "cache_read_pico_usd_per_token": 50000,
+        "cache_write_pico_usd_per_token": 625000,
+        "cache_write_1h_pico_usd_per_token": 1000000,
+        "us_inference_geo": {
+          "input_pico_usd_per_token": 550000,
+          "output_pico_usd_per_token": 2750000,
+          "cache_read_pico_usd_per_token": 55000,
+          "cache_write_pico_usd_per_token": 687500,
+          "cache_write_1h_pico_usd_per_token": 1100000
+        }
       }
     },
     {
@@ -106,20 +141,32 @@
       "vendor": "anthropic",
       "roster_id": "anthropic/claude-mythos-5-2",
       "price": {
-        "input_usd_per_million": 8,
-        "output_usd_per_million": 40,
-        "cache_read_multiplier": 0.025,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 2,
-        "us_inference_geo_multiplier": 1.1
+        "input_pico_usd_per_token": 8000000,
+        "output_pico_usd_per_token": 40000000,
+        "cache_read_pico_usd_per_token": 200000,
+        "cache_write_pico_usd_per_token": 10000000,
+        "cache_write_1h_pico_usd_per_token": 16000000,
+        "us_inference_geo": {
+          "input_pico_usd_per_token": 8800000,
+          "output_pico_usd_per_token": 44000000,
+          "cache_read_pico_usd_per_token": 220000,
+          "cache_write_pico_usd_per_token": 11000000,
+          "cache_write_1h_pico_usd_per_token": 17600000
+        }
       },
       "fast_price": {
-        "input_usd_per_million": 16,
-        "output_usd_per_million": 80,
-        "cache_read_multiplier": 0.025,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 2,
-        "us_inference_geo_multiplier": 1.1
+        "input_pico_usd_per_token": 16000000,
+        "output_pico_usd_per_token": 80000000,
+        "cache_read_pico_usd_per_token": 400000,
+        "cache_write_pico_usd_per_token": 20000000,
+        "cache_write_1h_pico_usd_per_token": 32000000,
+        "us_inference_geo": {
+          "input_pico_usd_per_token": 17600000,
+          "output_pico_usd_per_token": 88000000,
+          "cache_read_pico_usd_per_token": 440000,
+          "cache_write_pico_usd_per_token": 22000000,
+          "cache_write_1h_pico_usd_per_token": 35200000
+        }
       }
     },
     {
@@ -130,12 +177,11 @@
       "vendor": "anthropic",
       "roster_id": "anthropic/claude-opus-4-0",
       "price": {
-        "input_usd_per_million": 15,
-        "output_usd_per_million": 75,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 2,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 15000000,
+        "output_pico_usd_per_token": 75000000,
+        "cache_read_pico_usd_per_token": 1500000,
+        "cache_write_pico_usd_per_token": 18750000,
+        "cache_write_1h_pico_usd_per_token": 30000000
       }
     },
     {
@@ -146,12 +192,11 @@
       "vendor": "anthropic",
       "roster_id": "anthropic/claude-opus-4-1",
       "price": {
-        "input_usd_per_million": 15,
-        "output_usd_per_million": 75,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 2,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 15000000,
+        "output_pico_usd_per_token": 75000000,
+        "cache_read_pico_usd_per_token": 1500000,
+        "cache_write_pico_usd_per_token": 18750000,
+        "cache_write_1h_pico_usd_per_token": 30000000
       }
     },
     {
@@ -162,12 +207,11 @@
       "vendor": "anthropic",
       "roster_id": "anthropic/claude-opus-4-5",
       "price": {
-        "input_usd_per_million": 5,
-        "output_usd_per_million": 25,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 2,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 5000000,
+        "output_pico_usd_per_token": 25000000,
+        "cache_read_pico_usd_per_token": 500000,
+        "cache_write_pico_usd_per_token": 6250000,
+        "cache_write_1h_pico_usd_per_token": 10000000
       }
     },
     {
@@ -178,12 +222,18 @@
       "vendor": "anthropic",
       "roster_id": "anthropic/claude-opus-4-6",
       "price": {
-        "input_usd_per_million": 5,
-        "output_usd_per_million": 25,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 2,
-        "us_inference_geo_multiplier": 1.1
+        "input_pico_usd_per_token": 5000000,
+        "output_pico_usd_per_token": 25000000,
+        "cache_read_pico_usd_per_token": 500000,
+        "cache_write_pico_usd_per_token": 6250000,
+        "cache_write_1h_pico_usd_per_token": 10000000,
+        "us_inference_geo": {
+          "input_pico_usd_per_token": 5500000,
+          "output_pico_usd_per_token": 27500000,
+          "cache_read_pico_usd_per_token": 550000,
+          "cache_write_pico_usd_per_token": 6875000,
+          "cache_write_1h_pico_usd_per_token": 11000000
+        }
       }
     },
     {
@@ -194,12 +244,18 @@
       "vendor": "anthropic",
       "roster_id": "anthropic/claude-opus-4-7",
       "price": {
-        "input_usd_per_million": 5,
-        "output_usd_per_million": 25,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 2,
-        "us_inference_geo_multiplier": 1.1
+        "input_pico_usd_per_token": 5000000,
+        "output_pico_usd_per_token": 25000000,
+        "cache_read_pico_usd_per_token": 500000,
+        "cache_write_pico_usd_per_token": 6250000,
+        "cache_write_1h_pico_usd_per_token": 10000000,
+        "us_inference_geo": {
+          "input_pico_usd_per_token": 5500000,
+          "output_pico_usd_per_token": 27500000,
+          "cache_read_pico_usd_per_token": 550000,
+          "cache_write_pico_usd_per_token": 6875000,
+          "cache_write_1h_pico_usd_per_token": 11000000
+        }
       }
     },
     {
@@ -210,20 +266,32 @@
       "vendor": "anthropic",
       "roster_id": "anthropic/claude-opus-4.8",
       "price": {
-        "input_usd_per_million": 5,
-        "output_usd_per_million": 25,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 2,
-        "us_inference_geo_multiplier": 1.1
+        "input_pico_usd_per_token": 5000000,
+        "output_pico_usd_per_token": 25000000,
+        "cache_read_pico_usd_per_token": 500000,
+        "cache_write_pico_usd_per_token": 6250000,
+        "cache_write_1h_pico_usd_per_token": 10000000,
+        "us_inference_geo": {
+          "input_pico_usd_per_token": 5500000,
+          "output_pico_usd_per_token": 27500000,
+          "cache_read_pico_usd_per_token": 550000,
+          "cache_write_pico_usd_per_token": 6875000,
+          "cache_write_1h_pico_usd_per_token": 11000000
+        }
       },
       "fast_price": {
-        "input_usd_per_million": 10,
-        "output_usd_per_million": 50,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 2,
-        "us_inference_geo_multiplier": 1.1
+        "input_pico_usd_per_token": 10000000,
+        "output_pico_usd_per_token": 50000000,
+        "cache_read_pico_usd_per_token": 1000000,
+        "cache_write_pico_usd_per_token": 12500000,
+        "cache_write_1h_pico_usd_per_token": 20000000,
+        "us_inference_geo": {
+          "input_pico_usd_per_token": 11000000,
+          "output_pico_usd_per_token": 55000000,
+          "cache_read_pico_usd_per_token": 1100000,
+          "cache_write_pico_usd_per_token": 13750000,
+          "cache_write_1h_pico_usd_per_token": 22000000
+        }
       }
     },
     {
@@ -234,20 +302,32 @@
       "vendor": "anthropic",
       "roster_id": "anthropic/claude-opus-5",
       "price": {
-        "input_usd_per_million": 5,
-        "output_usd_per_million": 25,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 2,
-        "us_inference_geo_multiplier": 1.1
+        "input_pico_usd_per_token": 5000000,
+        "output_pico_usd_per_token": 25000000,
+        "cache_read_pico_usd_per_token": 500000,
+        "cache_write_pico_usd_per_token": 6250000,
+        "cache_write_1h_pico_usd_per_token": 10000000,
+        "us_inference_geo": {
+          "input_pico_usd_per_token": 5500000,
+          "output_pico_usd_per_token": 27500000,
+          "cache_read_pico_usd_per_token": 550000,
+          "cache_write_pico_usd_per_token": 6875000,
+          "cache_write_1h_pico_usd_per_token": 11000000
+        }
       },
       "fast_price": {
-        "input_usd_per_million": 10,
-        "output_usd_per_million": 50,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 2,
-        "us_inference_geo_multiplier": 1.1
+        "input_pico_usd_per_token": 10000000,
+        "output_pico_usd_per_token": 50000000,
+        "cache_read_pico_usd_per_token": 1000000,
+        "cache_write_pico_usd_per_token": 12500000,
+        "cache_write_1h_pico_usd_per_token": 20000000,
+        "us_inference_geo": {
+          "input_pico_usd_per_token": 11000000,
+          "output_pico_usd_per_token": 55000000,
+          "cache_read_pico_usd_per_token": 1100000,
+          "cache_write_pico_usd_per_token": 13750000,
+          "cache_write_1h_pico_usd_per_token": 22000000
+        }
       }
     },
     {
@@ -258,20 +338,32 @@
       "vendor": "anthropic",
       "roster_id": "anthropic/claude-opus-5.5",
       "price": {
-        "input_usd_per_million": 4,
-        "output_usd_per_million": 20,
-        "cache_read_multiplier": 0.05,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 2,
-        "us_inference_geo_multiplier": 1.1
+        "input_pico_usd_per_token": 4000000,
+        "output_pico_usd_per_token": 20000000,
+        "cache_read_pico_usd_per_token": 200000,
+        "cache_write_pico_usd_per_token": 5000000,
+        "cache_write_1h_pico_usd_per_token": 8000000,
+        "us_inference_geo": {
+          "input_pico_usd_per_token": 4400000,
+          "output_pico_usd_per_token": 22000000,
+          "cache_read_pico_usd_per_token": 220000,
+          "cache_write_pico_usd_per_token": 5500000,
+          "cache_write_1h_pico_usd_per_token": 8800000
+        }
       },
       "fast_price": {
-        "input_usd_per_million": 8,
-        "output_usd_per_million": 40,
-        "cache_read_multiplier": 0.05,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 2,
-        "us_inference_geo_multiplier": 1.1
+        "input_pico_usd_per_token": 8000000,
+        "output_pico_usd_per_token": 40000000,
+        "cache_read_pico_usd_per_token": 400000,
+        "cache_write_pico_usd_per_token": 10000000,
+        "cache_write_1h_pico_usd_per_token": 16000000,
+        "us_inference_geo": {
+          "input_pico_usd_per_token": 8800000,
+          "output_pico_usd_per_token": 44000000,
+          "cache_read_pico_usd_per_token": 440000,
+          "cache_write_pico_usd_per_token": 11000000,
+          "cache_write_1h_pico_usd_per_token": 17600000
+        }
       }
     },
     {
@@ -282,12 +374,11 @@
       "vendor": "anthropic",
       "roster_id": "anthropic/claude-sonnet-4-5",
       "price": {
-        "input_usd_per_million": 3,
-        "output_usd_per_million": 15,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 2,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 3000000,
+        "output_pico_usd_per_token": 15000000,
+        "cache_read_pico_usd_per_token": 300000,
+        "cache_write_pico_usd_per_token": 3750000,
+        "cache_write_1h_pico_usd_per_token": 6000000
       }
     },
     {
@@ -298,12 +389,18 @@
       "vendor": "anthropic",
       "roster_id": "anthropic/claude-sonnet-4.6",
       "price": {
-        "input_usd_per_million": 3,
-        "output_usd_per_million": 15,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 2,
-        "us_inference_geo_multiplier": 1.1
+        "input_pico_usd_per_token": 3000000,
+        "output_pico_usd_per_token": 15000000,
+        "cache_read_pico_usd_per_token": 300000,
+        "cache_write_pico_usd_per_token": 3750000,
+        "cache_write_1h_pico_usd_per_token": 6000000,
+        "us_inference_geo": {
+          "input_pico_usd_per_token": 3300000,
+          "output_pico_usd_per_token": 16500000,
+          "cache_read_pico_usd_per_token": 330000,
+          "cache_write_pico_usd_per_token": 4125000,
+          "cache_write_1h_pico_usd_per_token": 6600000
+        }
       }
     },
     {
@@ -314,12 +411,18 @@
       "vendor": "anthropic",
       "roster_id": "anthropic/claude-sonnet-5",
       "price": {
-        "input_usd_per_million": 2,
-        "output_usd_per_million": 10,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 2,
-        "us_inference_geo_multiplier": 1.1
+        "input_pico_usd_per_token": 2000000,
+        "output_pico_usd_per_token": 10000000,
+        "cache_read_pico_usd_per_token": 200000,
+        "cache_write_pico_usd_per_token": 2500000,
+        "cache_write_1h_pico_usd_per_token": 4000000,
+        "us_inference_geo": {
+          "input_pico_usd_per_token": 2200000,
+          "output_pico_usd_per_token": 11000000,
+          "cache_read_pico_usd_per_token": 220000,
+          "cache_write_pico_usd_per_token": 2750000,
+          "cache_write_1h_pico_usd_per_token": 4400000
+        }
       }
     },
     {
@@ -330,12 +433,18 @@
       "vendor": "anthropic",
       "roster_id": "anthropic/claude-sonnet-5.5",
       "price": {
-        "input_usd_per_million": 2,
-        "output_usd_per_million": 10,
-        "cache_read_multiplier": 0.05,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 2,
-        "us_inference_geo_multiplier": 1.1
+        "input_pico_usd_per_token": 2000000,
+        "output_pico_usd_per_token": 10000000,
+        "cache_read_pico_usd_per_token": 100000,
+        "cache_write_pico_usd_per_token": 2500000,
+        "cache_write_1h_pico_usd_per_token": 4000000,
+        "us_inference_geo": {
+          "input_pico_usd_per_token": 2200000,
+          "output_pico_usd_per_token": 11000000,
+          "cache_read_pico_usd_per_token": 110000,
+          "cache_write_pico_usd_per_token": 2750000,
+          "cache_write_1h_pico_usd_per_token": 4400000
+        }
       }
     },
     {
@@ -410,12 +519,11 @@
       "vendor": "deepseek",
       "roster_id": "deepseek/deepseek-v4-flash",
       "price": {
-        "input_usd_per_million": 0.14,
-        "output_usd_per_million": 0.28,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 140000,
+        "output_pico_usd_per_token": 280000,
+        "cache_read_pico_usd_per_token": 14000,
+        "cache_write_pico_usd_per_token": 175000,
+        "cache_write_1h_pico_usd_per_token": 175000
       }
     },
     {
@@ -426,12 +534,11 @@
       "vendor": "deepseek",
       "roster_id": "deepseek/deepseek-v4-pro",
       "price": {
-        "input_usd_per_million": 1.74,
-        "output_usd_per_million": 3.48,
-        "cache_read_multiplier": 0.0862,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 1740000,
+        "output_pico_usd_per_token": 3480000,
+        "cache_read_pico_usd_per_token": 149988,
+        "cache_write_pico_usd_per_token": 2175000,
+        "cache_write_1h_pico_usd_per_token": 2175000
       }
     },
     {
@@ -442,12 +549,11 @@
       "vendor": "deepseek",
       "roster_id": "deepseek/deepseek-v4-pro-0813",
       "price": {
-        "input_usd_per_million": 1.74,
-        "output_usd_per_million": 3.48,
-        "cache_read_multiplier": 0.0862,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 1740000,
+        "output_pico_usd_per_token": 3480000,
+        "cache_read_pico_usd_per_token": 149988,
+        "cache_write_pico_usd_per_token": 2175000,
+        "cache_write_1h_pico_usd_per_token": 2175000
       }
     },
     {
@@ -458,12 +564,11 @@
       "vendor": "deepseek",
       "roster_id": "deepseek/deepseek-v4.1-flash",
       "price": {
-        "input_usd_per_million": 0.2,
-        "output_usd_per_million": 0.99,
-        "cache_read_multiplier": 0.03,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 200000,
+        "output_pico_usd_per_token": 990000,
+        "cache_read_pico_usd_per_token": 6000,
+        "cache_write_pico_usd_per_token": 250000,
+        "cache_write_1h_pico_usd_per_token": 250000
       }
     },
     {
@@ -474,12 +579,11 @@
       "vendor": "google",
       "roster_id": "google/gemini-2.0-flash",
       "price": {
-        "input_usd_per_million": 0.1,
-        "output_usd_per_million": 0.4,
-        "cache_read_multiplier": 0.25,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 100000,
+        "output_pico_usd_per_token": 400000,
+        "cache_read_pico_usd_per_token": 25000,
+        "cache_write_pico_usd_per_token": 125000,
+        "cache_write_1h_pico_usd_per_token": 125000
       }
     },
     {
@@ -490,12 +594,11 @@
       "vendor": "google",
       "roster_id": "google/gemini-2.0-flash-lite",
       "price": {
-        "input_usd_per_million": 0.075,
-        "output_usd_per_million": 0.3,
-        "cache_read_multiplier": 0.25,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 75000,
+        "output_pico_usd_per_token": 300000,
+        "cache_read_pico_usd_per_token": 18750,
+        "cache_write_pico_usd_per_token": 93750,
+        "cache_write_1h_pico_usd_per_token": 93750
       }
     },
     {
@@ -506,12 +609,11 @@
       "vendor": "google",
       "roster_id": "google/gemini-2.5-flash",
       "price": {
-        "input_usd_per_million": 0.3,
-        "output_usd_per_million": 1.2,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 300000,
+        "output_pico_usd_per_token": 1200000,
+        "cache_read_pico_usd_per_token": 30000,
+        "cache_write_pico_usd_per_token": 375000,
+        "cache_write_1h_pico_usd_per_token": 375000
       }
     },
     {
@@ -522,12 +624,11 @@
       "vendor": "google",
       "roster_id": "google/gemini-2.5-flash-lite",
       "price": {
-        "input_usd_per_million": 0.1,
-        "output_usd_per_million": 0.4,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 100000,
+        "output_pico_usd_per_token": 400000,
+        "cache_read_pico_usd_per_token": 10000,
+        "cache_write_pico_usd_per_token": 125000,
+        "cache_write_1h_pico_usd_per_token": 125000
       }
     },
     {
@@ -538,12 +639,11 @@
       "vendor": "google",
       "roster_id": "google/gemini-2.5-pro",
       "price": {
-        "input_usd_per_million": 1.25,
-        "output_usd_per_million": 5,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 1250000,
+        "output_pico_usd_per_token": 5000000,
+        "cache_read_pico_usd_per_token": 125000,
+        "cache_write_pico_usd_per_token": 1562500,
+        "cache_write_1h_pico_usd_per_token": 1562500
       }
     },
     {
@@ -562,12 +662,11 @@
       "vendor": "google",
       "roster_id": "google/gemini-3-flash-preview",
       "price": {
-        "input_usd_per_million": 0.5,
-        "output_usd_per_million": 2,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 500000,
+        "output_pico_usd_per_token": 2000000,
+        "cache_read_pico_usd_per_token": 50000,
+        "cache_write_pico_usd_per_token": 625000,
+        "cache_write_1h_pico_usd_per_token": 625000
       }
     },
     {
@@ -586,12 +685,11 @@
       "vendor": "google",
       "roster_id": "google/gemini-3-pro-preview",
       "price": {
-        "input_usd_per_million": 2,
-        "output_usd_per_million": 8,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 2000000,
+        "output_pico_usd_per_token": 8000000,
+        "cache_read_pico_usd_per_token": 200000,
+        "cache_write_pico_usd_per_token": 2500000,
+        "cache_write_1h_pico_usd_per_token": 2500000
       }
     },
     {
@@ -602,12 +700,11 @@
       "vendor": "google",
       "roster_id": "google/gemini-3.1-flash-lite-preview",
       "price": {
-        "input_usd_per_million": 0.1,
-        "output_usd_per_million": 0.4,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 100000,
+        "output_pico_usd_per_token": 400000,
+        "cache_read_pico_usd_per_token": 10000,
+        "cache_write_pico_usd_per_token": 125000,
+        "cache_write_1h_pico_usd_per_token": 125000
       }
     },
     {
@@ -618,12 +715,11 @@
       "vendor": "google",
       "roster_id": "google/gemini-3.1-pro-preview",
       "price": {
-        "input_usd_per_million": 2,
-        "output_usd_per_million": 8,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 2000000,
+        "output_pico_usd_per_token": 8000000,
+        "cache_read_pico_usd_per_token": 200000,
+        "cache_write_pico_usd_per_token": 2500000,
+        "cache_write_1h_pico_usd_per_token": 2500000
       }
     },
     {
@@ -634,12 +730,11 @@
       "vendor": "google",
       "roster_id": "google/gemini-3.5-flash",
       "price": {
-        "input_usd_per_million": 1.5,
-        "output_usd_per_million": 9,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 1500000,
+        "output_pico_usd_per_token": 9000000,
+        "cache_read_pico_usd_per_token": 150000,
+        "cache_write_pico_usd_per_token": 1875000,
+        "cache_write_1h_pico_usd_per_token": 1875000
       }
     },
     {
@@ -650,12 +745,11 @@
       "vendor": "google",
       "roster_id": "google/gemini-3.5-flash-lite",
       "price": {
-        "input_usd_per_million": 0.3,
-        "output_usd_per_million": 2.5,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 300000,
+        "output_pico_usd_per_token": 2500000,
+        "cache_read_pico_usd_per_token": 30000,
+        "cache_write_pico_usd_per_token": 375000,
+        "cache_write_1h_pico_usd_per_token": 375000
       }
     },
     {
@@ -666,12 +760,11 @@
       "vendor": "google",
       "roster_id": "google/gemini-3.6-flash",
       "price": {
-        "input_usd_per_million": 1.5,
-        "output_usd_per_million": 7.5,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 1500000,
+        "output_pico_usd_per_token": 7500000,
+        "cache_read_pico_usd_per_token": 150000,
+        "cache_write_pico_usd_per_token": 1875000,
+        "cache_write_1h_pico_usd_per_token": 1875000
       }
     },
     {
@@ -682,12 +775,11 @@
       "vendor": "google",
       "roster_id": "google/gemini-3.7-flash",
       "price": {
-        "input_usd_per_million": 1.5,
-        "output_usd_per_million": 7.5,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 1500000,
+        "output_pico_usd_per_token": 7500000,
+        "cache_read_pico_usd_per_token": 150000,
+        "cache_write_pico_usd_per_token": 1875000,
+        "cache_write_1h_pico_usd_per_token": 1875000
       }
     },
     {
@@ -698,12 +790,11 @@
       "vendor": "google",
       "roster_id": "google/gemini-3.8-flash",
       "price": {
-        "input_usd_per_million": 1.5,
-        "output_usd_per_million": 7.5,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 1500000,
+        "output_pico_usd_per_token": 7500000,
+        "cache_read_pico_usd_per_token": 150000,
+        "cache_write_pico_usd_per_token": 1875000,
+        "cache_write_1h_pico_usd_per_token": 1875000
       }
     },
     {
@@ -714,12 +805,11 @@
       "vendor": "google",
       "roster_id": "google/gemini-4-argon",
       "price": {
-        "input_usd_per_million": 2,
-        "output_usd_per_million": 10,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 2000000,
+        "output_pico_usd_per_token": 10000000,
+        "cache_read_pico_usd_per_token": 200000,
+        "cache_write_pico_usd_per_token": 2500000,
+        "cache_write_1h_pico_usd_per_token": 2500000
       }
     },
     {
@@ -730,12 +820,11 @@
       "vendor": "google",
       "roster_id": "google/gemini-4-carbon",
       "price": {
-        "input_usd_per_million": 2,
-        "output_usd_per_million": 10,
-        "cache_read_multiplier": 0.05,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 2000000,
+        "output_pico_usd_per_token": 10000000,
+        "cache_read_pico_usd_per_token": 100000,
+        "cache_write_pico_usd_per_token": 2500000,
+        "cache_write_1h_pico_usd_per_token": 2500000
       }
     },
     {
@@ -746,12 +835,11 @@
       "vendor": "google",
       "roster_id": "google/gemini-4-hydrogen",
       "price": {
-        "input_usd_per_million": 1.5,
-        "output_usd_per_million": 7.5,
-        "cache_read_multiplier": 0.05,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 1500000,
+        "output_pico_usd_per_token": 7500000,
+        "cache_read_pico_usd_per_token": 75000,
+        "cache_write_pico_usd_per_token": 1875000,
+        "cache_write_1h_pico_usd_per_token": 1875000
       }
     },
     {
@@ -762,12 +850,11 @@
       "vendor": "google",
       "roster_id": "google/gemini-4-neon",
       "price": {
-        "input_usd_per_million": 3,
-        "output_usd_per_million": 15,
-        "cache_read_multiplier": 0.05,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 3000000,
+        "output_pico_usd_per_token": 15000000,
+        "cache_read_pico_usd_per_token": 150000,
+        "cache_write_pico_usd_per_token": 3750000,
+        "cache_write_1h_pico_usd_per_token": 3750000
       }
     },
     {
@@ -778,12 +865,11 @@
       "vendor": "google",
       "roster_id": "google/gemma-4-26b-a4b-it",
       "price": {
-        "input_usd_per_million": 0.15,
-        "output_usd_per_million": 0.6,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 150000,
+        "output_pico_usd_per_token": 600000,
+        "cache_read_pico_usd_per_token": 15000,
+        "cache_write_pico_usd_per_token": 187500,
+        "cache_write_1h_pico_usd_per_token": 187500
       }
     },
     {
@@ -794,12 +880,11 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-3.5-turbo",
       "price": {
-        "input_usd_per_million": 0.5,
-        "output_usd_per_million": 1.5,
-        "cache_read_multiplier": 1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 500000,
+        "output_pico_usd_per_token": 1500000,
+        "cache_read_pico_usd_per_token": 500000,
+        "cache_write_pico_usd_per_token": 625000,
+        "cache_write_1h_pico_usd_per_token": 625000
       }
     },
     {
@@ -810,12 +895,11 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-4",
       "price": {
-        "input_usd_per_million": 30,
-        "output_usd_per_million": 60,
-        "cache_read_multiplier": 1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 30000000,
+        "output_pico_usd_per_token": 60000000,
+        "cache_read_pico_usd_per_token": 30000000,
+        "cache_write_pico_usd_per_token": 37500000,
+        "cache_write_1h_pico_usd_per_token": 37500000
       }
     },
     {
@@ -826,12 +910,11 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-4-turbo",
       "price": {
-        "input_usd_per_million": 10,
-        "output_usd_per_million": 30,
-        "cache_read_multiplier": 1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 10000000,
+        "output_pico_usd_per_token": 30000000,
+        "cache_read_pico_usd_per_token": 10000000,
+        "cache_write_pico_usd_per_token": 12500000,
+        "cache_write_1h_pico_usd_per_token": 12500000
       }
     },
     {
@@ -842,20 +925,18 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-4.1",
       "price": {
-        "input_usd_per_million": 2,
-        "output_usd_per_million": 8,
-        "cache_read_multiplier": 0.25,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 2000000,
+        "output_pico_usd_per_token": 8000000,
+        "cache_read_pico_usd_per_token": 500000,
+        "cache_write_pico_usd_per_token": 2500000,
+        "cache_write_1h_pico_usd_per_token": 2500000
       },
       "fast_price": {
-        "input_usd_per_million": 3.5,
-        "output_usd_per_million": 14,
-        "cache_read_multiplier": 0.25,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 3500000,
+        "output_pico_usd_per_token": 14000000,
+        "cache_read_pico_usd_per_token": 875000,
+        "cache_write_pico_usd_per_token": 4375000,
+        "cache_write_1h_pico_usd_per_token": 4375000
       }
     },
     {
@@ -866,20 +947,18 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-4.1-mini",
       "price": {
-        "input_usd_per_million": 0.4,
-        "output_usd_per_million": 1.6,
-        "cache_read_multiplier": 0.25,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 400000,
+        "output_pico_usd_per_token": 1600000,
+        "cache_read_pico_usd_per_token": 100000,
+        "cache_write_pico_usd_per_token": 500000,
+        "cache_write_1h_pico_usd_per_token": 500000
       },
       "fast_price": {
-        "input_usd_per_million": 0.7,
-        "output_usd_per_million": 2.8,
-        "cache_read_multiplier": 0.25,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 700000,
+        "output_pico_usd_per_token": 2800000,
+        "cache_read_pico_usd_per_token": 175000,
+        "cache_write_pico_usd_per_token": 875000,
+        "cache_write_1h_pico_usd_per_token": 875000
       }
     },
     {
@@ -890,20 +969,18 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-4.1-nano",
       "price": {
-        "input_usd_per_million": 0.1,
-        "output_usd_per_million": 0.4,
-        "cache_read_multiplier": 0.25,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 100000,
+        "output_pico_usd_per_token": 400000,
+        "cache_read_pico_usd_per_token": 25000,
+        "cache_write_pico_usd_per_token": 125000,
+        "cache_write_1h_pico_usd_per_token": 125000
       },
       "fast_price": {
-        "input_usd_per_million": 0.2,
-        "output_usd_per_million": 0.8,
-        "cache_read_multiplier": 0.25,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 200000,
+        "output_pico_usd_per_token": 800000,
+        "cache_read_pico_usd_per_token": 50000,
+        "cache_write_pico_usd_per_token": 250000,
+        "cache_write_1h_pico_usd_per_token": 250000
       }
     },
     {
@@ -914,20 +991,18 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-4o",
       "price": {
-        "input_usd_per_million": 2.5,
-        "output_usd_per_million": 10,
-        "cache_read_multiplier": 0.5,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 2500000,
+        "output_pico_usd_per_token": 10000000,
+        "cache_read_pico_usd_per_token": 1250000,
+        "cache_write_pico_usd_per_token": 3125000,
+        "cache_write_1h_pico_usd_per_token": 3125000
       },
       "fast_price": {
-        "input_usd_per_million": 4.25,
-        "output_usd_per_million": 17,
-        "cache_read_multiplier": 0.5,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 4250000,
+        "output_pico_usd_per_token": 17000000,
+        "cache_read_pico_usd_per_token": 2125000,
+        "cache_write_pico_usd_per_token": 5312500,
+        "cache_write_1h_pico_usd_per_token": 5312500
       }
     },
     {
@@ -938,20 +1013,18 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-4o-mini",
       "price": {
-        "input_usd_per_million": 0.15,
-        "output_usd_per_million": 0.6,
-        "cache_read_multiplier": 0.5,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 150000,
+        "output_pico_usd_per_token": 600000,
+        "cache_read_pico_usd_per_token": 75000,
+        "cache_write_pico_usd_per_token": 187500,
+        "cache_write_1h_pico_usd_per_token": 187500
       },
       "fast_price": {
-        "input_usd_per_million": 0.25,
-        "output_usd_per_million": 1,
-        "cache_read_multiplier": 0.5,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 250000,
+        "output_pico_usd_per_token": 1000000,
+        "cache_read_pico_usd_per_token": 125000,
+        "cache_write_pico_usd_per_token": 312500,
+        "cache_write_1h_pico_usd_per_token": 312500
       }
     },
     {
@@ -962,12 +1035,11 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-4o-mini-transcribe",
       "price": {
-        "input_usd_per_million": 1.25,
-        "output_usd_per_million": 5,
-        "cache_read_multiplier": 1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 1250000,
+        "output_pico_usd_per_token": 5000000,
+        "cache_read_pico_usd_per_token": 1250000,
+        "cache_write_pico_usd_per_token": 1562500,
+        "cache_write_1h_pico_usd_per_token": 1562500
       }
     },
     {
@@ -978,12 +1050,11 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-4o-mini-tts",
       "price": {
-        "input_usd_per_million": 0.6,
-        "output_usd_per_million": 12,
-        "cache_read_multiplier": 1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 600000,
+        "output_pico_usd_per_token": 12000000,
+        "cache_read_pico_usd_per_token": 600000,
+        "cache_write_pico_usd_per_token": 750000,
+        "cache_write_1h_pico_usd_per_token": 750000
       }
     },
     {
@@ -994,20 +1065,18 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-5",
       "price": {
-        "input_usd_per_million": 2.5,
-        "output_usd_per_million": 10,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 2500000,
+        "output_pico_usd_per_token": 10000000,
+        "cache_read_pico_usd_per_token": 250000,
+        "cache_write_pico_usd_per_token": 3125000,
+        "cache_write_1h_pico_usd_per_token": 3125000
       },
       "fast_price": {
-        "input_usd_per_million": 2.5,
-        "output_usd_per_million": 20,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 2500000,
+        "output_pico_usd_per_token": 20000000,
+        "cache_read_pico_usd_per_token": 250000,
+        "cache_write_pico_usd_per_token": 3125000,
+        "cache_write_1h_pico_usd_per_token": 3125000
       }
     },
     {
@@ -1018,12 +1087,11 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-5-chat",
       "price": {
-        "input_usd_per_million": 2.5,
-        "output_usd_per_million": 10,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 2500000,
+        "output_pico_usd_per_token": 10000000,
+        "cache_read_pico_usd_per_token": 250000,
+        "cache_write_pico_usd_per_token": 3125000,
+        "cache_write_1h_pico_usd_per_token": 3125000
       }
     },
     {
@@ -1034,20 +1102,18 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-5-mini",
       "price": {
-        "input_usd_per_million": 0.5,
-        "output_usd_per_million": 2,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 500000,
+        "output_pico_usd_per_token": 2000000,
+        "cache_read_pico_usd_per_token": 50000,
+        "cache_write_pico_usd_per_token": 625000,
+        "cache_write_1h_pico_usd_per_token": 625000
       },
       "fast_price": {
-        "input_usd_per_million": 0.45,
-        "output_usd_per_million": 3.6,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 450000,
+        "output_pico_usd_per_token": 3600000,
+        "cache_read_pico_usd_per_token": 45000,
+        "cache_write_pico_usd_per_token": 562500,
+        "cache_write_1h_pico_usd_per_token": 562500
       }
     },
     {
@@ -1058,12 +1124,11 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-5-nano",
       "price": {
-        "input_usd_per_million": 0.1,
-        "output_usd_per_million": 0.4,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 100000,
+        "output_pico_usd_per_token": 400000,
+        "cache_read_pico_usd_per_token": 10000,
+        "cache_write_pico_usd_per_token": 125000,
+        "cache_write_1h_pico_usd_per_token": 125000
       }
     },
     {
@@ -1138,20 +1203,18 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-5.4",
       "price": {
-        "input_usd_per_million": 2.5,
-        "output_usd_per_million": 15,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 2500000,
+        "output_pico_usd_per_token": 15000000,
+        "cache_read_pico_usd_per_token": 250000,
+        "cache_write_pico_usd_per_token": 3125000,
+        "cache_write_1h_pico_usd_per_token": 3125000
       },
       "fast_price": {
-        "input_usd_per_million": 5,
-        "output_usd_per_million": 30,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 5000000,
+        "output_pico_usd_per_token": 30000000,
+        "cache_read_pico_usd_per_token": 500000,
+        "cache_write_pico_usd_per_token": 6250000,
+        "cache_write_1h_pico_usd_per_token": 6250000
       }
     },
     {
@@ -1162,20 +1225,18 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-5.4-mini",
       "price": {
-        "input_usd_per_million": 0.75,
-        "output_usd_per_million": 4.5,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 750000,
+        "output_pico_usd_per_token": 4500000,
+        "cache_read_pico_usd_per_token": 75000,
+        "cache_write_pico_usd_per_token": 937500,
+        "cache_write_1h_pico_usd_per_token": 937500
       },
       "fast_price": {
-        "input_usd_per_million": 1.5,
-        "output_usd_per_million": 9,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 1500000,
+        "output_pico_usd_per_token": 9000000,
+        "cache_read_pico_usd_per_token": 150000,
+        "cache_write_pico_usd_per_token": 1875000,
+        "cache_write_1h_pico_usd_per_token": 1875000
       }
     },
     {
@@ -1186,12 +1247,11 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-5.4-nano",
       "price": {
-        "input_usd_per_million": 0.2,
-        "output_usd_per_million": 1.25,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 200000,
+        "output_pico_usd_per_token": 1250000,
+        "cache_read_pico_usd_per_token": 20000,
+        "cache_write_pico_usd_per_token": 250000,
+        "cache_write_1h_pico_usd_per_token": 250000
       }
     },
     {
@@ -1202,12 +1262,11 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-5.4-pro",
       "price": {
-        "input_usd_per_million": 30,
-        "output_usd_per_million": 180,
-        "cache_read_multiplier": 1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 30000000,
+        "output_pico_usd_per_token": 180000000,
+        "cache_read_pico_usd_per_token": 30000000,
+        "cache_write_pico_usd_per_token": 37500000,
+        "cache_write_1h_pico_usd_per_token": 37500000
       }
     },
     {
@@ -1218,20 +1277,18 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-5.5",
       "price": {
-        "input_usd_per_million": 5,
-        "output_usd_per_million": 30,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 5000000,
+        "output_pico_usd_per_token": 30000000,
+        "cache_read_pico_usd_per_token": 500000,
+        "cache_write_pico_usd_per_token": 6250000,
+        "cache_write_1h_pico_usd_per_token": 6250000
       },
       "fast_price": {
-        "input_usd_per_million": 12.5,
-        "output_usd_per_million": 75,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 12500000,
+        "output_pico_usd_per_token": 75000000,
+        "cache_read_pico_usd_per_token": 1250000,
+        "cache_write_pico_usd_per_token": 15625000,
+        "cache_write_1h_pico_usd_per_token": 15625000
       }
     },
     {
@@ -1242,12 +1299,11 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-5.5-mini",
       "price": {
-        "input_usd_per_million": 0.5,
-        "output_usd_per_million": 2.5,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 500000,
+        "output_pico_usd_per_token": 2500000,
+        "cache_read_pico_usd_per_token": 50000,
+        "cache_write_pico_usd_per_token": 625000,
+        "cache_write_1h_pico_usd_per_token": 625000
       }
     },
     {
@@ -1258,12 +1314,11 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-5.5-nano",
       "price": {
-        "input_usd_per_million": 0.15,
-        "output_usd_per_million": 0.6,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 150000,
+        "output_pico_usd_per_token": 600000,
+        "cache_read_pico_usd_per_token": 15000,
+        "cache_write_pico_usd_per_token": 187500,
+        "cache_write_1h_pico_usd_per_token": 187500
       }
     },
     {
@@ -1274,12 +1329,11 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-5.5-pro",
       "price": {
-        "input_usd_per_million": 30,
-        "output_usd_per_million": 180,
-        "cache_read_multiplier": 1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 30000000,
+        "output_pico_usd_per_token": 180000000,
+        "cache_read_pico_usd_per_token": 30000000,
+        "cache_write_pico_usd_per_token": 37500000,
+        "cache_write_1h_pico_usd_per_token": 37500000
       }
     },
     {
@@ -1290,12 +1344,11 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-5.6",
       "price": {
-        "input_usd_per_million": 5,
-        "output_usd_per_million": 30,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 5000000,
+        "output_pico_usd_per_token": 30000000,
+        "cache_read_pico_usd_per_token": 500000,
+        "cache_write_pico_usd_per_token": 6250000,
+        "cache_write_1h_pico_usd_per_token": 6250000
       }
     },
     {
@@ -1306,38 +1359,34 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-5.6-luna",
       "price": {
-        "input_usd_per_million": 0.2,
-        "output_usd_per_million": 1.2,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 200000,
+        "output_pico_usd_per_token": 1200000,
+        "cache_read_pico_usd_per_token": 20000,
+        "cache_write_pico_usd_per_token": 250000,
+        "cache_write_1h_pico_usd_per_token": 250000
       },
       "fast_price": {
-        "input_usd_per_million": 0.4,
-        "output_usd_per_million": 2.4,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1,
+        "input_pico_usd_per_token": 400000,
+        "output_pico_usd_per_token": 2400000,
+        "cache_read_pico_usd_per_token": 40000,
+        "cache_write_pico_usd_per_token": 500000,
+        "cache_write_1h_pico_usd_per_token": 500000,
         "long_context": {
           "threshold_tokens": 272000,
-          "input_usd_per_million": 0.8,
-          "output_usd_per_million": 3.6,
-          "cache_read_multiplier": 0.1,
-          "cache_write_multiplier": 1.25,
-          "cache_write_1h_multiplier": 1.25,
-          "us_inference_geo_multiplier": 1
+          "input_pico_usd_per_token": 800000,
+          "output_pico_usd_per_token": 3600000,
+          "cache_read_pico_usd_per_token": 80000,
+          "cache_write_pico_usd_per_token": 1000000,
+          "cache_write_1h_pico_usd_per_token": 1000000
         }
       },
       "long_context": {
         "threshold_tokens": 272000,
-        "input_usd_per_million": 0.4,
-        "output_usd_per_million": 1.8,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 400000,
+        "output_pico_usd_per_token": 1800000,
+        "cache_read_pico_usd_per_token": 40000,
+        "cache_write_pico_usd_per_token": 500000,
+        "cache_write_1h_pico_usd_per_token": 500000
       }
     },
     {
@@ -1348,38 +1397,34 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-5.6-luna-pro",
       "price": {
-        "input_usd_per_million": 0.2,
-        "output_usd_per_million": 1.2,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 200000,
+        "output_pico_usd_per_token": 1200000,
+        "cache_read_pico_usd_per_token": 20000,
+        "cache_write_pico_usd_per_token": 250000,
+        "cache_write_1h_pico_usd_per_token": 250000
       },
       "fast_price": {
-        "input_usd_per_million": 0.4,
-        "output_usd_per_million": 2.4,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1,
+        "input_pico_usd_per_token": 400000,
+        "output_pico_usd_per_token": 2400000,
+        "cache_read_pico_usd_per_token": 40000,
+        "cache_write_pico_usd_per_token": 500000,
+        "cache_write_1h_pico_usd_per_token": 500000,
         "long_context": {
           "threshold_tokens": 272000,
-          "input_usd_per_million": 0.8,
-          "output_usd_per_million": 3.6,
-          "cache_read_multiplier": 0.1,
-          "cache_write_multiplier": 1.25,
-          "cache_write_1h_multiplier": 1.25,
-          "us_inference_geo_multiplier": 1
+          "input_pico_usd_per_token": 800000,
+          "output_pico_usd_per_token": 3600000,
+          "cache_read_pico_usd_per_token": 80000,
+          "cache_write_pico_usd_per_token": 1000000,
+          "cache_write_1h_pico_usd_per_token": 1000000
         }
       },
       "long_context": {
         "threshold_tokens": 272000,
-        "input_usd_per_million": 0.4,
-        "output_usd_per_million": 1.8,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 400000,
+        "output_pico_usd_per_token": 1800000,
+        "cache_read_pico_usd_per_token": 40000,
+        "cache_write_pico_usd_per_token": 500000,
+        "cache_write_1h_pico_usd_per_token": 500000
       }
     },
     {
@@ -1390,38 +1435,34 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-5.6-sol",
       "price": {
-        "input_usd_per_million": 4,
-        "output_usd_per_million": 20,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 4000000,
+        "output_pico_usd_per_token": 20000000,
+        "cache_read_pico_usd_per_token": 400000,
+        "cache_write_pico_usd_per_token": 5000000,
+        "cache_write_1h_pico_usd_per_token": 5000000
       },
       "fast_price": {
-        "input_usd_per_million": 8,
-        "output_usd_per_million": 40,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1,
+        "input_pico_usd_per_token": 8000000,
+        "output_pico_usd_per_token": 40000000,
+        "cache_read_pico_usd_per_token": 800000,
+        "cache_write_pico_usd_per_token": 10000000,
+        "cache_write_1h_pico_usd_per_token": 10000000,
         "long_context": {
           "threshold_tokens": 272000,
-          "input_usd_per_million": 16,
-          "output_usd_per_million": 60,
-          "cache_read_multiplier": 0.1,
-          "cache_write_multiplier": 1.25,
-          "cache_write_1h_multiplier": 1.25,
-          "us_inference_geo_multiplier": 1
+          "input_pico_usd_per_token": 16000000,
+          "output_pico_usd_per_token": 60000000,
+          "cache_read_pico_usd_per_token": 1600000,
+          "cache_write_pico_usd_per_token": 20000000,
+          "cache_write_1h_pico_usd_per_token": 20000000
         }
       },
       "long_context": {
         "threshold_tokens": 272000,
-        "input_usd_per_million": 8,
-        "output_usd_per_million": 30,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 8000000,
+        "output_pico_usd_per_token": 30000000,
+        "cache_read_pico_usd_per_token": 800000,
+        "cache_write_pico_usd_per_token": 10000000,
+        "cache_write_1h_pico_usd_per_token": 10000000
       }
     },
     {
@@ -1432,38 +1473,34 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-5.6-sol-pro",
       "price": {
-        "input_usd_per_million": 4,
-        "output_usd_per_million": 20,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 4000000,
+        "output_pico_usd_per_token": 20000000,
+        "cache_read_pico_usd_per_token": 400000,
+        "cache_write_pico_usd_per_token": 5000000,
+        "cache_write_1h_pico_usd_per_token": 5000000
       },
       "fast_price": {
-        "input_usd_per_million": 8,
-        "output_usd_per_million": 40,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1,
+        "input_pico_usd_per_token": 8000000,
+        "output_pico_usd_per_token": 40000000,
+        "cache_read_pico_usd_per_token": 800000,
+        "cache_write_pico_usd_per_token": 10000000,
+        "cache_write_1h_pico_usd_per_token": 10000000,
         "long_context": {
           "threshold_tokens": 272000,
-          "input_usd_per_million": 16,
-          "output_usd_per_million": 60,
-          "cache_read_multiplier": 0.1,
-          "cache_write_multiplier": 1.25,
-          "cache_write_1h_multiplier": 1.25,
-          "us_inference_geo_multiplier": 1
+          "input_pico_usd_per_token": 16000000,
+          "output_pico_usd_per_token": 60000000,
+          "cache_read_pico_usd_per_token": 1600000,
+          "cache_write_pico_usd_per_token": 20000000,
+          "cache_write_1h_pico_usd_per_token": 20000000
         }
       },
       "long_context": {
         "threshold_tokens": 272000,
-        "input_usd_per_million": 8,
-        "output_usd_per_million": 30,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 8000000,
+        "output_pico_usd_per_token": 30000000,
+        "cache_read_pico_usd_per_token": 800000,
+        "cache_write_pico_usd_per_token": 10000000,
+        "cache_write_1h_pico_usd_per_token": 10000000
       }
     },
     {
@@ -1474,38 +1511,34 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-5.6-terra",
       "price": {
-        "input_usd_per_million": 2,
-        "output_usd_per_million": 12,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 2000000,
+        "output_pico_usd_per_token": 12000000,
+        "cache_read_pico_usd_per_token": 200000,
+        "cache_write_pico_usd_per_token": 2500000,
+        "cache_write_1h_pico_usd_per_token": 2500000
       },
       "fast_price": {
-        "input_usd_per_million": 4,
-        "output_usd_per_million": 24,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1,
+        "input_pico_usd_per_token": 4000000,
+        "output_pico_usd_per_token": 24000000,
+        "cache_read_pico_usd_per_token": 400000,
+        "cache_write_pico_usd_per_token": 5000000,
+        "cache_write_1h_pico_usd_per_token": 5000000,
         "long_context": {
           "threshold_tokens": 272000,
-          "input_usd_per_million": 8,
-          "output_usd_per_million": 36,
-          "cache_read_multiplier": 0.1,
-          "cache_write_multiplier": 1.25,
-          "cache_write_1h_multiplier": 1.25,
-          "us_inference_geo_multiplier": 1
+          "input_pico_usd_per_token": 8000000,
+          "output_pico_usd_per_token": 36000000,
+          "cache_read_pico_usd_per_token": 800000,
+          "cache_write_pico_usd_per_token": 10000000,
+          "cache_write_1h_pico_usd_per_token": 10000000
         }
       },
       "long_context": {
         "threshold_tokens": 272000,
-        "input_usd_per_million": 4,
-        "output_usd_per_million": 18,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 4000000,
+        "output_pico_usd_per_token": 18000000,
+        "cache_read_pico_usd_per_token": 400000,
+        "cache_write_pico_usd_per_token": 5000000,
+        "cache_write_1h_pico_usd_per_token": 5000000
       }
     },
     {
@@ -1516,38 +1549,34 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-6-astra",
       "price": {
-        "input_usd_per_million": 10,
-        "output_usd_per_million": 50,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 10000000,
+        "output_pico_usd_per_token": 50000000,
+        "cache_read_pico_usd_per_token": 1000000,
+        "cache_write_pico_usd_per_token": 12500000,
+        "cache_write_1h_pico_usd_per_token": 12500000
       },
       "fast_price": {
-        "input_usd_per_million": 20,
-        "output_usd_per_million": 100,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1,
+        "input_pico_usd_per_token": 20000000,
+        "output_pico_usd_per_token": 100000000,
+        "cache_read_pico_usd_per_token": 2000000,
+        "cache_write_pico_usd_per_token": 25000000,
+        "cache_write_1h_pico_usd_per_token": 25000000,
         "long_context": {
           "threshold_tokens": 272000,
-          "input_usd_per_million": 40,
-          "output_usd_per_million": 150,
-          "cache_read_multiplier": 0.1,
-          "cache_write_multiplier": 1.25,
-          "cache_write_1h_multiplier": 1.25,
-          "us_inference_geo_multiplier": 1
+          "input_pico_usd_per_token": 40000000,
+          "output_pico_usd_per_token": 150000000,
+          "cache_read_pico_usd_per_token": 4000000,
+          "cache_write_pico_usd_per_token": 50000000,
+          "cache_write_1h_pico_usd_per_token": 50000000
         }
       },
       "long_context": {
         "threshold_tokens": 272000,
-        "input_usd_per_million": 20,
-        "output_usd_per_million": 75,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 20000000,
+        "output_pico_usd_per_token": 75000000,
+        "cache_read_pico_usd_per_token": 2000000,
+        "cache_write_pico_usd_per_token": 25000000,
+        "cache_write_1h_pico_usd_per_token": 25000000
       }
     },
     {
@@ -1558,38 +1587,34 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-6-luna",
       "price": {
-        "input_usd_per_million": 0.1,
-        "output_usd_per_million": 0.5,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 100000,
+        "output_pico_usd_per_token": 500000,
+        "cache_read_pico_usd_per_token": 10000,
+        "cache_write_pico_usd_per_token": 125000,
+        "cache_write_1h_pico_usd_per_token": 125000
       },
       "fast_price": {
-        "input_usd_per_million": 0.2,
-        "output_usd_per_million": 1,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1,
+        "input_pico_usd_per_token": 200000,
+        "output_pico_usd_per_token": 1000000,
+        "cache_read_pico_usd_per_token": 20000,
+        "cache_write_pico_usd_per_token": 250000,
+        "cache_write_1h_pico_usd_per_token": 250000,
         "long_context": {
           "threshold_tokens": 272000,
-          "input_usd_per_million": 0.4,
-          "output_usd_per_million": 1.5,
-          "cache_read_multiplier": 0.1,
-          "cache_write_multiplier": 1.25,
-          "cache_write_1h_multiplier": 1.25,
-          "us_inference_geo_multiplier": 1
+          "input_pico_usd_per_token": 400000,
+          "output_pico_usd_per_token": 1500000,
+          "cache_read_pico_usd_per_token": 40000,
+          "cache_write_pico_usd_per_token": 500000,
+          "cache_write_1h_pico_usd_per_token": 500000
         }
       },
       "long_context": {
         "threshold_tokens": 272000,
-        "input_usd_per_million": 0.2,
-        "output_usd_per_million": 0.75,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 200000,
+        "output_pico_usd_per_token": 750000,
+        "cache_read_pico_usd_per_token": 20000,
+        "cache_write_pico_usd_per_token": 250000,
+        "cache_write_1h_pico_usd_per_token": 250000
       }
     },
     {
@@ -1600,38 +1625,34 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-6-sol",
       "price": {
-        "input_usd_per_million": 2,
-        "output_usd_per_million": 10,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 2000000,
+        "output_pico_usd_per_token": 10000000,
+        "cache_read_pico_usd_per_token": 200000,
+        "cache_write_pico_usd_per_token": 2500000,
+        "cache_write_1h_pico_usd_per_token": 2500000
       },
       "fast_price": {
-        "input_usd_per_million": 4,
-        "output_usd_per_million": 20,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1,
+        "input_pico_usd_per_token": 4000000,
+        "output_pico_usd_per_token": 20000000,
+        "cache_read_pico_usd_per_token": 400000,
+        "cache_write_pico_usd_per_token": 5000000,
+        "cache_write_1h_pico_usd_per_token": 5000000,
         "long_context": {
           "threshold_tokens": 272000,
-          "input_usd_per_million": 8,
-          "output_usd_per_million": 30,
-          "cache_read_multiplier": 0.1,
-          "cache_write_multiplier": 1.25,
-          "cache_write_1h_multiplier": 1.25,
-          "us_inference_geo_multiplier": 1
+          "input_pico_usd_per_token": 8000000,
+          "output_pico_usd_per_token": 30000000,
+          "cache_read_pico_usd_per_token": 800000,
+          "cache_write_pico_usd_per_token": 10000000,
+          "cache_write_1h_pico_usd_per_token": 10000000
         }
       },
       "long_context": {
         "threshold_tokens": 272000,
-        "input_usd_per_million": 4,
-        "output_usd_per_million": 15,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 4000000,
+        "output_pico_usd_per_token": 15000000,
+        "cache_read_pico_usd_per_token": 400000,
+        "cache_write_pico_usd_per_token": 5000000,
+        "cache_write_1h_pico_usd_per_token": 5000000
       }
     },
     {
@@ -1642,38 +1663,34 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-6.1-sol",
       "price": {
-        "input_usd_per_million": 2,
-        "output_usd_per_million": 10,
-        "cache_read_multiplier": 0.05,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 2000000,
+        "output_pico_usd_per_token": 10000000,
+        "cache_read_pico_usd_per_token": 100000,
+        "cache_write_pico_usd_per_token": 2500000,
+        "cache_write_1h_pico_usd_per_token": 2500000
       },
       "fast_price": {
-        "input_usd_per_million": 4,
-        "output_usd_per_million": 20,
-        "cache_read_multiplier": 0.05,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1,
+        "input_pico_usd_per_token": 4000000,
+        "output_pico_usd_per_token": 20000000,
+        "cache_read_pico_usd_per_token": 200000,
+        "cache_write_pico_usd_per_token": 5000000,
+        "cache_write_1h_pico_usd_per_token": 5000000,
         "long_context": {
           "threshold_tokens": 272000,
-          "input_usd_per_million": 8,
-          "output_usd_per_million": 30,
-          "cache_read_multiplier": 0.05,
-          "cache_write_multiplier": 1.25,
-          "cache_write_1h_multiplier": 1.25,
-          "us_inference_geo_multiplier": 1
+          "input_pico_usd_per_token": 8000000,
+          "output_pico_usd_per_token": 30000000,
+          "cache_read_pico_usd_per_token": 400000,
+          "cache_write_pico_usd_per_token": 10000000,
+          "cache_write_1h_pico_usd_per_token": 10000000
         }
       },
       "long_context": {
         "threshold_tokens": 272000,
-        "input_usd_per_million": 4,
-        "output_usd_per_million": 15,
-        "cache_read_multiplier": 0.05,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 4000000,
+        "output_pico_usd_per_token": 15000000,
+        "cache_read_pico_usd_per_token": 200000,
+        "cache_write_pico_usd_per_token": 5000000,
+        "cache_write_1h_pico_usd_per_token": 5000000
       }
     },
     {
@@ -1684,38 +1701,34 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-6.1-terra",
       "price": {
-        "input_usd_per_million": 1,
-        "output_usd_per_million": 5,
-        "cache_read_multiplier": 0.05,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 1000000,
+        "output_pico_usd_per_token": 5000000,
+        "cache_read_pico_usd_per_token": 50000,
+        "cache_write_pico_usd_per_token": 1250000,
+        "cache_write_1h_pico_usd_per_token": 1250000
       },
       "fast_price": {
-        "input_usd_per_million": 2,
-        "output_usd_per_million": 10,
-        "cache_read_multiplier": 0.05,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1,
+        "input_pico_usd_per_token": 2000000,
+        "output_pico_usd_per_token": 10000000,
+        "cache_read_pico_usd_per_token": 100000,
+        "cache_write_pico_usd_per_token": 2500000,
+        "cache_write_1h_pico_usd_per_token": 2500000,
         "long_context": {
           "threshold_tokens": 272000,
-          "input_usd_per_million": 4,
-          "output_usd_per_million": 15,
-          "cache_read_multiplier": 0.05,
-          "cache_write_multiplier": 1.25,
-          "cache_write_1h_multiplier": 1.25,
-          "us_inference_geo_multiplier": 1
+          "input_pico_usd_per_token": 4000000,
+          "output_pico_usd_per_token": 15000000,
+          "cache_read_pico_usd_per_token": 200000,
+          "cache_write_pico_usd_per_token": 5000000,
+          "cache_write_1h_pico_usd_per_token": 5000000
         }
       },
       "long_context": {
         "threshold_tokens": 272000,
-        "input_usd_per_million": 2,
-        "output_usd_per_million": 7.5,
-        "cache_read_multiplier": 0.05,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 2000000,
+        "output_pico_usd_per_token": 7500000,
+        "cache_read_pico_usd_per_token": 100000,
+        "cache_write_pico_usd_per_token": 2500000,
+        "cache_write_1h_pico_usd_per_token": 2500000
       }
     },
     {
@@ -1726,38 +1739,34 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-6.2-astra",
       "price": {
-        "input_usd_per_million": 8,
-        "output_usd_per_million": 40,
-        "cache_read_multiplier": 0.05,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 8000000,
+        "output_pico_usd_per_token": 40000000,
+        "cache_read_pico_usd_per_token": 400000,
+        "cache_write_pico_usd_per_token": 10000000,
+        "cache_write_1h_pico_usd_per_token": 10000000
       },
       "fast_price": {
-        "input_usd_per_million": 16,
-        "output_usd_per_million": 80,
-        "cache_read_multiplier": 0.05,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1,
+        "input_pico_usd_per_token": 16000000,
+        "output_pico_usd_per_token": 80000000,
+        "cache_read_pico_usd_per_token": 800000,
+        "cache_write_pico_usd_per_token": 20000000,
+        "cache_write_1h_pico_usd_per_token": 20000000,
         "long_context": {
           "threshold_tokens": 272000,
-          "input_usd_per_million": 32,
-          "output_usd_per_million": 120,
-          "cache_read_multiplier": 0.05,
-          "cache_write_multiplier": 1.25,
-          "cache_write_1h_multiplier": 1.25,
-          "us_inference_geo_multiplier": 1
+          "input_pico_usd_per_token": 32000000,
+          "output_pico_usd_per_token": 120000000,
+          "cache_read_pico_usd_per_token": 1600000,
+          "cache_write_pico_usd_per_token": 40000000,
+          "cache_write_1h_pico_usd_per_token": 40000000
         }
       },
       "long_context": {
         "threshold_tokens": 272000,
-        "input_usd_per_million": 16,
-        "output_usd_per_million": 60,
-        "cache_read_multiplier": 0.05,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 16000000,
+        "output_pico_usd_per_token": 60000000,
+        "cache_read_pico_usd_per_token": 800000,
+        "cache_write_pico_usd_per_token": 20000000,
+        "cache_write_1h_pico_usd_per_token": 20000000
       }
     },
     {
@@ -1768,38 +1777,34 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-6.2-sol",
       "price": {
-        "input_usd_per_million": 2,
-        "output_usd_per_million": 10,
-        "cache_read_multiplier": 0.05,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 2000000,
+        "output_pico_usd_per_token": 10000000,
+        "cache_read_pico_usd_per_token": 100000,
+        "cache_write_pico_usd_per_token": 2500000,
+        "cache_write_1h_pico_usd_per_token": 2500000
       },
       "fast_price": {
-        "input_usd_per_million": 4,
-        "output_usd_per_million": 20,
-        "cache_read_multiplier": 0.05,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1,
+        "input_pico_usd_per_token": 4000000,
+        "output_pico_usd_per_token": 20000000,
+        "cache_read_pico_usd_per_token": 200000,
+        "cache_write_pico_usd_per_token": 5000000,
+        "cache_write_1h_pico_usd_per_token": 5000000,
         "long_context": {
           "threshold_tokens": 272000,
-          "input_usd_per_million": 8,
-          "output_usd_per_million": 30,
-          "cache_read_multiplier": 0.05,
-          "cache_write_multiplier": 1.25,
-          "cache_write_1h_multiplier": 1.25,
-          "us_inference_geo_multiplier": 1
+          "input_pico_usd_per_token": 8000000,
+          "output_pico_usd_per_token": 30000000,
+          "cache_read_pico_usd_per_token": 400000,
+          "cache_write_pico_usd_per_token": 10000000,
+          "cache_write_1h_pico_usd_per_token": 10000000
         }
       },
       "long_context": {
         "threshold_tokens": 272000,
-        "input_usd_per_million": 4,
-        "output_usd_per_million": 15,
-        "cache_read_multiplier": 0.05,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 4000000,
+        "output_pico_usd_per_token": 15000000,
+        "cache_read_pico_usd_per_token": 200000,
+        "cache_write_pico_usd_per_token": 5000000,
+        "cache_write_1h_pico_usd_per_token": 5000000
       }
     },
     {
@@ -1810,12 +1815,11 @@
       "vendor": "openai",
       "roster_id": "openai/gpt-image-2",
       "price": {
-        "input_usd_per_million": 5,
-        "output_usd_per_million": 10,
-        "cache_read_multiplier": 0.25,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 5000000,
+        "output_pico_usd_per_token": 10000000,
+        "cache_read_pico_usd_per_token": 1250000,
+        "cache_write_pico_usd_per_token": 6250000,
+        "cache_write_1h_pico_usd_per_token": 6250000
       }
     },
     {
@@ -1834,12 +1838,11 @@
       "vendor": "xai",
       "roster_id": "x-ai/grok-4.5",
       "price": {
-        "input_usd_per_million": 2,
-        "output_usd_per_million": 6,
-        "cache_read_multiplier": 0.25,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 2000000,
+        "output_pico_usd_per_token": 6000000,
+        "cache_read_pico_usd_per_token": 500000,
+        "cache_write_pico_usd_per_token": 2500000,
+        "cache_write_1h_pico_usd_per_token": 2500000
       }
     },
     {
@@ -1858,12 +1861,11 @@
       "vendor": "xai",
       "roster_id": "x-ai/grok-4.6",
       "price": {
-        "input_usd_per_million": 2,
-        "output_usd_per_million": 6,
-        "cache_read_multiplier": 0.25,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 2000000,
+        "output_pico_usd_per_token": 6000000,
+        "cache_read_pico_usd_per_token": 500000,
+        "cache_write_pico_usd_per_token": 2500000,
+        "cache_write_1h_pico_usd_per_token": 2500000
       }
     },
     {
@@ -1874,12 +1876,11 @@
       "vendor": "xai",
       "roster_id": "x-ai/grok-4.7",
       "price": {
-        "input_usd_per_million": 2,
-        "output_usd_per_million": 6,
-        "cache_read_multiplier": 0.25,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 2000000,
+        "output_pico_usd_per_token": 6000000,
+        "cache_read_pico_usd_per_token": 500000,
+        "cache_write_pico_usd_per_token": 2500000,
+        "cache_write_1h_pico_usd_per_token": 2500000
       }
     },
     {
@@ -1890,12 +1891,11 @@
       "vendor": "inclusionai",
       "roster_id": "inclusionai/ling-3.0-flash",
       "price": {
-        "input_usd_per_million": 0.06,
-        "output_usd_per_million": 0.18,
-        "cache_read_multiplier": 0.2,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 60000,
+        "output_pico_usd_per_token": 180000,
+        "cache_read_pico_usd_per_token": 12000,
+        "cache_write_pico_usd_per_token": 75000,
+        "cache_write_1h_pico_usd_per_token": 75000
       }
     },
     {
@@ -1906,12 +1906,11 @@
       "vendor": "meta",
       "roster_id": "meta/muse-spark-open",
       "price": {
-        "input_usd_per_million": 1.25,
-        "output_usd_per_million": 4.25,
-        "cache_read_multiplier": 0.12,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 1250000,
+        "output_pico_usd_per_token": 4250000,
+        "cache_read_pico_usd_per_token": 150000,
+        "cache_write_pico_usd_per_token": 1562500,
+        "cache_write_1h_pico_usd_per_token": 1562500
       }
     },
     {
@@ -1922,12 +1921,11 @@
       "vendor": "minimax",
       "roster_id": "minimax/minimax-m2.7",
       "price": {
-        "input_usd_per_million": 0.3,
-        "output_usd_per_million": 1.2,
-        "cache_read_multiplier": 0.2,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 300000,
+        "output_pico_usd_per_token": 1200000,
+        "cache_read_pico_usd_per_token": 60000,
+        "cache_write_pico_usd_per_token": 375000,
+        "cache_write_1h_pico_usd_per_token": 375000
       }
     },
     {
@@ -1938,12 +1936,11 @@
       "vendor": "minimax",
       "roster_id": "minimax/minimax-m3",
       "price": {
-        "input_usd_per_million": 0.3,
-        "output_usd_per_million": 1.2,
-        "cache_read_multiplier": 0.2,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 300000,
+        "output_pico_usd_per_token": 1200000,
+        "cache_read_pico_usd_per_token": 60000,
+        "cache_write_pico_usd_per_token": 375000,
+        "cache_write_1h_pico_usd_per_token": 375000
       }
     },
     {
@@ -1954,12 +1951,11 @@
       "vendor": "minimax",
       "roster_id": "minimax/minimax-m3.1-flash",
       "price": {
-        "input_usd_per_million": 0.15,
-        "output_usd_per_million": 0.6,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 150000,
+        "output_pico_usd_per_token": 600000,
+        "cache_read_pico_usd_per_token": 15000,
+        "cache_write_pico_usd_per_token": 187500,
+        "cache_write_1h_pico_usd_per_token": 187500
       }
     },
     {
@@ -1970,12 +1966,11 @@
       "vendor": "mistralai",
       "roster_id": "mistralai/mistral-small-2603",
       "price": {
-        "input_usd_per_million": 0.2,
-        "output_usd_per_million": 0.6,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 200000,
+        "output_pico_usd_per_token": 600000,
+        "cache_read_pico_usd_per_token": 20000,
+        "cache_write_pico_usd_per_token": 250000,
+        "cache_write_1h_pico_usd_per_token": 250000
       }
     },
     {
@@ -1994,12 +1989,11 @@
       "vendor": "moonshotai",
       "roster_id": "moonshotai/kimi-k2.5",
       "price": {
-        "input_usd_per_million": 0.6,
-        "output_usd_per_million": 3,
-        "cache_read_multiplier": 0.5,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 600000,
+        "output_pico_usd_per_token": 3000000,
+        "cache_read_pico_usd_per_token": 300000,
+        "cache_write_pico_usd_per_token": 750000,
+        "cache_write_1h_pico_usd_per_token": 750000
       }
     },
     {
@@ -2010,12 +2004,11 @@
       "vendor": "moonshotai",
       "roster_id": "moonshotai/kimi-k2.6",
       "price": {
-        "input_usd_per_million": 0.95,
-        "output_usd_per_million": 4,
-        "cache_read_multiplier": 0.1684,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 950000,
+        "output_pico_usd_per_token": 4000000,
+        "cache_read_pico_usd_per_token": 159980,
+        "cache_write_pico_usd_per_token": 1187500,
+        "cache_write_1h_pico_usd_per_token": 1187500
       }
     },
     {
@@ -2026,12 +2019,11 @@
       "vendor": "moonshotai",
       "roster_id": "moonshotai/kimi-k2.7-code",
       "price": {
-        "input_usd_per_million": 0.95,
-        "output_usd_per_million": 4,
-        "cache_read_multiplier": 0.2,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 950000,
+        "output_pico_usd_per_token": 4000000,
+        "cache_read_pico_usd_per_token": 190000,
+        "cache_write_pico_usd_per_token": 1187500,
+        "cache_write_1h_pico_usd_per_token": 1187500
       }
     },
     {
@@ -2050,12 +2042,11 @@
       "vendor": "moonshotai",
       "roster_id": "moonshotai/kimi-k3",
       "price": {
-        "input_usd_per_million": 3,
-        "output_usd_per_million": 15,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 3000000,
+        "output_pico_usd_per_token": 15000000,
+        "cache_read_pico_usd_per_token": 300000,
+        "cache_write_pico_usd_per_token": 3750000,
+        "cache_write_1h_pico_usd_per_token": 3750000
       }
     },
     {
@@ -2066,12 +2057,11 @@
       "vendor": "moonshotai",
       "roster_id": "moonshotai/kimi-k3.1",
       "price": {
-        "input_usd_per_million": 2,
-        "output_usd_per_million": 10,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 2000000,
+        "output_pico_usd_per_token": 10000000,
+        "cache_read_pico_usd_per_token": 200000,
+        "cache_write_pico_usd_per_token": 2500000,
+        "cache_write_1h_pico_usd_per_token": 2500000
       }
     },
     {
@@ -2082,12 +2072,11 @@
       "vendor": "meta",
       "roster_id": "meta/muse-ember-1.0",
       "price": {
-        "input_usd_per_million": 0.1,
-        "output_usd_per_million": 0.5,
-        "cache_read_multiplier": 0.04,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 100000,
+        "output_pico_usd_per_token": 500000,
+        "cache_read_pico_usd_per_token": 4000,
+        "cache_write_pico_usd_per_token": 125000,
+        "cache_write_1h_pico_usd_per_token": 125000
       }
     },
     {
@@ -2098,12 +2087,11 @@
       "vendor": "meta",
       "roster_id": "meta/muse-spark-1.3",
       "price": {
-        "input_usd_per_million": 1.25,
-        "output_usd_per_million": 4.25,
-        "cache_read_multiplier": 0.12,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 1250000,
+        "output_pico_usd_per_token": 4250000,
+        "cache_read_pico_usd_per_token": 150000,
+        "cache_write_pico_usd_per_token": 1562500,
+        "cache_write_1h_pico_usd_per_token": 1562500
       }
     },
     {
@@ -2114,12 +2102,11 @@
       "vendor": "meta",
       "roster_id": "meta/muse-wonder-1.0",
       "price": {
-        "input_usd_per_million": 4,
-        "output_usd_per_million": 20,
-        "cache_read_multiplier": 0.05,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 4000000,
+        "output_pico_usd_per_token": 20000000,
+        "cache_read_pico_usd_per_token": 200000,
+        "cache_write_pico_usd_per_token": 5000000,
+        "cache_write_1h_pico_usd_per_token": 5000000
       }
     },
     {
@@ -2130,12 +2117,11 @@
       "vendor": "openai",
       "roster_id": "openai/o1",
       "price": {
-        "input_usd_per_million": 15,
-        "output_usd_per_million": 60,
-        "cache_read_multiplier": 0.5,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 15000000,
+        "output_pico_usd_per_token": 60000000,
+        "cache_read_pico_usd_per_token": 7500000,
+        "cache_write_pico_usd_per_token": 18750000,
+        "cache_write_1h_pico_usd_per_token": 18750000
       }
     },
     {
@@ -2146,12 +2132,11 @@
       "vendor": "openai",
       "roster_id": "openai/o1-mini",
       "price": {
-        "input_usd_per_million": 1.1,
-        "output_usd_per_million": 4.4,
-        "cache_read_multiplier": 0.5,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 1100000,
+        "output_pico_usd_per_token": 4400000,
+        "cache_read_pico_usd_per_token": 550000,
+        "cache_write_pico_usd_per_token": 1375000,
+        "cache_write_1h_pico_usd_per_token": 1375000
       }
     },
     {
@@ -2162,12 +2147,11 @@
       "vendor": "openai",
       "roster_id": "openai/o1-pro",
       "price": {
-        "input_usd_per_million": 150,
-        "output_usd_per_million": 600,
-        "cache_read_multiplier": 1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 150000000,
+        "output_pico_usd_per_token": 600000000,
+        "cache_read_pico_usd_per_token": 150000000,
+        "cache_write_pico_usd_per_token": 187500000,
+        "cache_write_1h_pico_usd_per_token": 187500000
       }
     },
     {
@@ -2178,12 +2162,11 @@
       "vendor": "openai",
       "roster_id": "openai/o3",
       "price": {
-        "input_usd_per_million": 2,
-        "output_usd_per_million": 8,
-        "cache_read_multiplier": 0.25,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 2000000,
+        "output_pico_usd_per_token": 8000000,
+        "cache_read_pico_usd_per_token": 500000,
+        "cache_write_pico_usd_per_token": 2500000,
+        "cache_write_1h_pico_usd_per_token": 2500000
       }
     },
     {
@@ -2194,12 +2177,11 @@
       "vendor": "openai",
       "roster_id": "openai/o3-mini",
       "price": {
-        "input_usd_per_million": 1.1,
-        "output_usd_per_million": 4.4,
-        "cache_read_multiplier": 0.5,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 1100000,
+        "output_pico_usd_per_token": 4400000,
+        "cache_read_pico_usd_per_token": 550000,
+        "cache_write_pico_usd_per_token": 1375000,
+        "cache_write_1h_pico_usd_per_token": 1375000
       }
     },
     {
@@ -2210,12 +2192,11 @@
       "vendor": "openai",
       "roster_id": "openai/o3-pro",
       "price": {
-        "input_usd_per_million": 20,
-        "output_usd_per_million": 80,
-        "cache_read_multiplier": 1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 20000000,
+        "output_pico_usd_per_token": 80000000,
+        "cache_read_pico_usd_per_token": 20000000,
+        "cache_write_pico_usd_per_token": 25000000,
+        "cache_write_1h_pico_usd_per_token": 25000000
       }
     },
     {
@@ -2226,12 +2207,11 @@
       "vendor": "openai",
       "roster_id": "openai/o4-mini",
       "price": {
-        "input_usd_per_million": 1.1,
-        "output_usd_per_million": 4.4,
-        "cache_read_multiplier": 0.25,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 1100000,
+        "output_pico_usd_per_token": 4400000,
+        "cache_read_pico_usd_per_token": 275000,
+        "cache_write_pico_usd_per_token": 1375000,
+        "cache_write_1h_pico_usd_per_token": 1375000
       }
     },
     {
@@ -2242,12 +2222,11 @@
       "vendor": "qwen",
       "roster_id": "qwen/qwen3-235b-a22b-2507",
       "price": {
-        "input_usd_per_million": 0.2266,
-        "output_usd_per_million": 0.9064,
-        "cache_read_multiplier": 0.5,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 226600,
+        "output_pico_usd_per_token": 906400,
+        "cache_read_pico_usd_per_token": 113300,
+        "cache_write_pico_usd_per_token": 283250,
+        "cache_write_1h_pico_usd_per_token": 283250
       }
     },
     {
@@ -2258,12 +2237,11 @@
       "vendor": "qwen",
       "roster_id": "qwen/qwen3-30b-a3b-instruct-2507",
       "price": {
-        "input_usd_per_million": 0.15,
-        "output_usd_per_million": 0.6,
-        "cache_read_multiplier": 0.1684,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 150000,
+        "output_pico_usd_per_token": 600000,
+        "cache_read_pico_usd_per_token": 25260,
+        "cache_write_pico_usd_per_token": 187500,
+        "cache_write_1h_pico_usd_per_token": 187500
       }
     },
     {
@@ -2274,12 +2252,11 @@
       "vendor": "qwen",
       "roster_id": "qwen/qwen3-coder",
       "price": {
-        "input_usd_per_million": 0.9,
-        "output_usd_per_million": 2.7,
-        "cache_read_multiplier": 0.1684,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 900000,
+        "output_pico_usd_per_token": 2700000,
+        "cache_read_pico_usd_per_token": 151560,
+        "cache_write_pico_usd_per_token": 1125000,
+        "cache_write_1h_pico_usd_per_token": 1125000
       }
     },
     {
@@ -2298,12 +2275,11 @@
       "vendor": "qwen",
       "roster_id": "qwen/qwen3-coder-next",
       "price": {
-        "input_usd_per_million": 0.5,
-        "output_usd_per_million": 1.2,
-        "cache_read_multiplier": 0.5,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 500000,
+        "output_pico_usd_per_token": 1200000,
+        "cache_read_pico_usd_per_token": 250000,
+        "cache_write_pico_usd_per_token": 625000,
+        "cache_write_1h_pico_usd_per_token": 625000
       }
     },
     {
@@ -2314,12 +2290,11 @@
       "vendor": "qwen",
       "roster_id": "qwen/qwen3-next-80b-a3b-instruct",
       "price": {
-        "input_usd_per_million": 0.15,
-        "output_usd_per_million": 1.2,
-        "cache_read_multiplier": 0.5,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 150000,
+        "output_pico_usd_per_token": 1200000,
+        "cache_read_pico_usd_per_token": 75000,
+        "cache_write_pico_usd_per_token": 187500,
+        "cache_write_1h_pico_usd_per_token": 187500
       }
     },
     {
@@ -2338,12 +2313,11 @@
       "vendor": "qwen",
       "roster_id": "qwen/qwen3.5-flash-02-23",
       "price": {
-        "input_usd_per_million": 0.05,
-        "output_usd_per_million": 0.15,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 50000,
+        "output_pico_usd_per_token": 150000,
+        "cache_read_pico_usd_per_token": 5000,
+        "cache_write_pico_usd_per_token": 62500,
+        "cache_write_1h_pico_usd_per_token": 62500
       }
     },
     {
@@ -2362,12 +2336,11 @@
       "vendor": "qwen",
       "roster_id": "qwen/qwen3.6-35b-a3b",
       "price": {
-        "input_usd_per_million": 0.15,
-        "output_usd_per_million": 1,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 150000,
+        "output_pico_usd_per_token": 1000000,
+        "cache_read_pico_usd_per_token": 15000,
+        "cache_write_pico_usd_per_token": 187500,
+        "cache_write_1h_pico_usd_per_token": 187500
       }
     },
     {
@@ -2378,12 +2351,11 @@
       "vendor": "qwen",
       "roster_id": "qwen/qwen3.7-plus",
       "price": {
-        "input_usd_per_million": 0.4,
-        "output_usd_per_million": 1.6,
-        "cache_read_multiplier": 0.2,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 400000,
+        "output_pico_usd_per_token": 1600000,
+        "cache_read_pico_usd_per_token": 80000,
+        "cache_write_pico_usd_per_token": 500000,
+        "cache_write_1h_pico_usd_per_token": 500000
       }
     },
     {
@@ -2394,12 +2366,11 @@
       "vendor": "qwen",
       "roster_id": "qwen/qwen3.8-max",
       "price": {
-        "input_usd_per_million": 2,
-        "output_usd_per_million": 6,
-        "cache_read_multiplier": 0.125,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 2000000,
+        "output_pico_usd_per_token": 6000000,
+        "cache_read_pico_usd_per_token": 250000,
+        "cache_write_pico_usd_per_token": 2500000,
+        "cache_write_1h_pico_usd_per_token": 2500000
       }
     },
     {
@@ -2410,12 +2381,11 @@
       "vendor": "openai",
       "roster_id": "openai/text-embedding-3-large",
       "price": {
-        "input_usd_per_million": 0.13,
-        "output_usd_per_million": 0,
-        "cache_read_multiplier": 1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 130000,
+        "output_pico_usd_per_token": 0,
+        "cache_read_pico_usd_per_token": 130000,
+        "cache_write_pico_usd_per_token": 162500,
+        "cache_write_1h_pico_usd_per_token": 162500
       }
     },
     {
@@ -2426,12 +2396,11 @@
       "vendor": "openai",
       "roster_id": "openai/text-embedding-3-small",
       "price": {
-        "input_usd_per_million": 0.02,
-        "output_usd_per_million": 0,
-        "cache_read_multiplier": 1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 20000,
+        "output_pico_usd_per_token": 0,
+        "cache_read_pico_usd_per_token": 20000,
+        "cache_write_pico_usd_per_token": 25000,
+        "cache_write_1h_pico_usd_per_token": 25000
       }
     },
     {
@@ -2442,12 +2411,11 @@
       "vendor": "openai",
       "roster_id": "openai/text-embedding-ada-002",
       "price": {
-        "input_usd_per_million": 0.1,
-        "output_usd_per_million": 0,
-        "cache_read_multiplier": 1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 100000,
+        "output_pico_usd_per_token": 0,
+        "cache_read_pico_usd_per_token": 100000,
+        "cache_write_pico_usd_per_token": 125000,
+        "cache_write_1h_pico_usd_per_token": 125000
       }
     },
     {
@@ -2466,12 +2434,11 @@
       "vendor": "xiaomi",
       "roster_id": "xiaomi/mimo-v2.5-pro",
       "price": {
-        "input_usd_per_million": 1,
-        "output_usd_per_million": 3,
-        "cache_read_multiplier": 0.1,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 1000000,
+        "output_pico_usd_per_token": 3000000,
+        "cache_read_pico_usd_per_token": 100000,
+        "cache_write_pico_usd_per_token": 1250000,
+        "cache_write_1h_pico_usd_per_token": 1250000
       }
     },
     {
@@ -2482,12 +2449,11 @@
       "vendor": "xiaomi",
       "roster_id": "xiaomi/mimo-v2.6-flash",
       "price": {
-        "input_usd_per_million": 0.13,
-        "output_usd_per_million": 0.28,
-        "cache_read_multiplier": 0.015384615384615385,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 130000,
+        "output_pico_usd_per_token": 280000,
+        "cache_read_pico_usd_per_token": 2000,
+        "cache_write_pico_usd_per_token": 162500,
+        "cache_write_1h_pico_usd_per_token": 162500
       }
     },
     {
@@ -2498,12 +2464,11 @@
       "vendor": "xiaomi",
       "roster_id": "xiaomi/mimo-v2.6-pro",
       "price": {
-        "input_usd_per_million": 0.435,
-        "output_usd_per_million": 0.87,
-        "cache_read_multiplier": 0.00827586,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 435000,
+        "output_pico_usd_per_token": 870000,
+        "cache_read_pico_usd_per_token": 3600,
+        "cache_write_pico_usd_per_token": 543750,
+        "cache_write_1h_pico_usd_per_token": 543750
       }
     },
     {
@@ -2522,12 +2487,11 @@
       "vendor": "z-ai",
       "roster_id": "z-ai/glm-5",
       "price": {
-        "input_usd_per_million": 1,
-        "output_usd_per_million": 3.2,
-        "cache_read_multiplier": 0.2,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 1000000,
+        "output_pico_usd_per_token": 3200000,
+        "cache_read_pico_usd_per_token": 200000,
+        "cache_write_pico_usd_per_token": 1250000,
+        "cache_write_1h_pico_usd_per_token": 1250000
       }
     },
     {
@@ -2538,12 +2502,11 @@
       "vendor": "z-ai",
       "roster_id": "z-ai/glm-5.1",
       "price": {
-        "input_usd_per_million": 1.4,
-        "output_usd_per_million": 4.4,
-        "cache_read_multiplier": 0.18571428571428572,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 1400000,
+        "output_pico_usd_per_token": 4400000,
+        "cache_read_pico_usd_per_token": 260000,
+        "cache_write_pico_usd_per_token": 1750000,
+        "cache_write_1h_pico_usd_per_token": 1750000
       }
     },
     {
@@ -2554,12 +2517,11 @@
       "vendor": "z-ai",
       "roster_id": "z-ai/glm-5.2",
       "price": {
-        "input_usd_per_million": 1.4,
-        "output_usd_per_million": 4.4,
-        "cache_read_multiplier": 0.18571428571428572,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 1400000,
+        "output_pico_usd_per_token": 4400000,
+        "cache_read_pico_usd_per_token": 260000,
+        "cache_write_pico_usd_per_token": 1750000,
+        "cache_write_1h_pico_usd_per_token": 1750000
       }
     },
     {
@@ -2570,12 +2532,11 @@
       "vendor": "z-ai",
       "roster_id": "z-ai/glm-5.3",
       "price": {
-        "input_usd_per_million": 1.4,
-        "output_usd_per_million": 4.4,
-        "cache_read_multiplier": 0.18571428571428572,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 1400000,
+        "output_pico_usd_per_token": 4400000,
+        "cache_read_pico_usd_per_token": 260000,
+        "cache_write_pico_usd_per_token": 1750000,
+        "cache_write_1h_pico_usd_per_token": 1750000
       }
     },
     {
@@ -2586,12 +2547,11 @@
       "vendor": "z-ai",
       "roster_id": "z-ai/glm-5.3-flash",
       "price": {
-        "input_usd_per_million": 0.15,
-        "output_usd_per_million": 0.5,
-        "cache_read_multiplier": 0.2,
-        "cache_write_multiplier": 1.25,
-        "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "input_pico_usd_per_token": 150000,
+        "output_pico_usd_per_token": 500000,
+        "cache_read_pico_usd_per_token": 30000,
+        "cache_write_pico_usd_per_token": 187500,
+        "cache_write_1h_pico_usd_per_token": 187500
       }
     }
   ],

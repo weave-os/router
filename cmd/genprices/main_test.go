@@ -167,9 +167,12 @@ func TestCatalogExportLongContextUsesEffectiveCacheMultipliers(t *testing.T) {
 			ThresholdTokens: 200_000, InputUSDPer1M: 2, OutputUSDPer1M: 4,
 		}},
 	}}}
-	longContext := exportModel(model, true).LongContext
-	if longContext.CacheReadMultiplier != catalog.DefaultCacheReadMultiplier || longContext.CacheWriteMultiplier != catalog.DefaultCacheWriteMultiplier {
-		t.Fatalf("long-context cache multipliers = %v/%v, want router defaults", longContext.CacheReadMultiplier, longContext.CacheWriteMultiplier)
+	exported, err := exportModel(model, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rates := exported.LongContext.exportedRates; rates.CacheReadPicoUSDPerToken != 1_000_000 || rates.CacheWritePicoUSDPerToken != 2_500_000 || rates.CacheWrite1hPicoUSDPerToken != 4_000_000 {
+		t.Fatalf("long-context cache rates = %+v, want router default multipliers on $2/1M", rates)
 	}
 }
 
@@ -212,8 +215,37 @@ func TestCatalogExportFastPriceKeepsLongContextTier(t *testing.T) {
 		Price:     catalog.Pricing{InputUSDPer1M: 2, OutputUSDPer1M: 8, LongContext: &catalog.LongContextPricing{ThresholdTokens: 1000, InputUSDPer1M: 4, OutputUSDPer1M: 16}},
 		FastPrice: catalog.Pricing{InputUSDPer1M: 6, OutputUSDPer1M: 24, LongContext: &catalog.LongContextPricing{ThresholdTokens: 1000, InputUSDPer1M: 12, OutputUSDPer1M: 48}},
 	}}}
-	fastPrice := exportModel(model, true).FastPrice
-	if fastPrice == nil || fastPrice.LongContext == nil || fastPrice.LongContext.InputUSDPerMillion != 12 || fastPrice.LongContext.OutputUSDPerMillion != 48 {
+	exported, err := exportModel(model, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fastPrice := exported.FastPrice
+	if fastPrice == nil || fastPrice.LongContext == nil || fastPrice.LongContext.InputPicoUSDPerToken != 12_000_000 || fastPrice.LongContext.OutputPicoUSDPerToken != 48_000_000 {
 		t.Fatalf("fast price %+v does not carry its long-context tier", fastPrice)
+	}
+}
+
+func TestCatalogExportRejectsPricesBelowOnePicoUSDPerToken(t *testing.T) {
+	model := catalog.Model{ID: "sub-pico-price", Providers: []catalog.ProviderBinding{{
+		Provider: "openai",
+		Price:    catalog.Pricing{InputUSDPer1M: 0.0000005, OutputUSDPer1M: 1},
+	}}}
+	if _, err := exportModel(model, true); err == nil {
+		t.Fatal("a price with more than 6 decimal places per 1M tokens exported without error")
+	}
+}
+
+func TestCatalogExportGeoRatesApplyTheGeoMultiplier(t *testing.T) {
+	model := catalog.Model{ID: "geo-priced", Providers: []catalog.ProviderBinding{{
+		Provider: "anthropic",
+		Price:    catalog.Pricing{InputUSDPer1M: 5, OutputUSDPer1M: 25, CacheReadMultiplier: 0.1, USInferenceGeoMultiplier: catalog.USInferenceGeoMultiplier},
+	}}}
+	exported, err := exportModel(model, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := exportedRates{InputPicoUSDPerToken: 5_500_000, OutputPicoUSDPerToken: 27_500_000, CacheReadPicoUSDPerToken: 550_000, CacheWritePicoUSDPerToken: 6_875_000, CacheWrite1hPicoUSDPerToken: 11_000_000}
+	if exported.Price.USInferenceGeo == nil || *exported.Price.USInferenceGeo != want {
+		t.Fatalf("US geo rates = %+v, want %+v", exported.Price.USInferenceGeo, want)
 	}
 }
