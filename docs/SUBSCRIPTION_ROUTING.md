@@ -59,7 +59,10 @@ until someone excludes it. With those sets enabled, the
 active set is a preference for included Claude/Codex targets and the exhausted
 set limits paid fallback. Any request-compatible model a live subscription can
 serve stays eligible on included capacity, so a failed active-set model is
-rescued by another included model before paid fallback. Exhausting Claude does
+rescued by another included model before paid fallback. When the customer's own
+key can fund the picked model's provider, that key serves the picked model after
+the provider's included models and before another provider's included model;
+if the key is rejected, the walk continues to those seats. Exhausting Claude does
 not make its models eligible for paid use while Codex remains available. Every
 selected included target must actually use a subscription; after included
 targets are unavailable, the router selects a request-compatible model from the
@@ -138,9 +141,10 @@ continue to use normal API funding. Each BYOK key carries a funding priority
 (`funding_priority`): a `key_first` key retains precedence over caller OAuth,
 linked accounts and Enterprise-only billing, including an explicit organization
 override; a `plan_first` key (the default for newly connected keys) leaves
-those subscriptions first and funds only turns no subscription can serve, such
-as another provider's harness routed to this provider, or a plan with quota
-exhaustion evidence. Anthropic keys connected before funding priorities were
+its provider's subscriptions first and funds only turns no subscription on that
+provider can serve, such as another provider's harness routed to this provider,
+a plan with quota exhaustion evidence, or an auto-routed pick whose provider has
+no seat left (before any other provider's seat). Anthropic keys connected before funding priorities were
 introduced are `key_first`; OpenAI keys default to `plan_first`.
 A key's `last_used_at` is stamped (at most once a minute per key and replica)
 after it successfully serves a request; a turn on a subscription, a caller
