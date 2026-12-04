@@ -138,7 +138,7 @@ func recordChatUpstream(ctx context.Context, s *Service, t *chatFinishedTurn, us
 			},
 		},
 	})
-	callLogBase := openaiUpstreamBuilder.Build()
+	callLogBase := append(openaiUpstreamBuilder.Build(), workMetadataAttrs(ctx, t.facts.Headers)...)
 	emitCallLog := func() {
 		reqBody := t.body
 		if h := deferredCallLogFrom(ctx); h != nil && h.requestBody != nil {
