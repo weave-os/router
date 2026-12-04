@@ -5608,6 +5608,30 @@ weave_machine_id() {
   printf '%s' "$id"
 }
 
+# The key browser sign-in issued this machine, with the router it was issued
+# for. Weave keeps one installer key per machine and revokes the previous key
+# on each sign-in, so every client installed here reuses this one instead.
+signed_in_key_file="$HOME/.weave/router-key"
+
+# read_signed_in_key prints the key sign-in saved for this router, if any.
+read_signed_in_key() {
+  local saved_url="" key=""
+  [ -f "$signed_in_key_file" ] && [ ! -L "$signed_in_key_file" ] || return 0
+  { IFS= read -r saved_url && IFS= read -r key; } <"$signed_in_key_file" 2>/dev/null || true
+  [ "$saved_url" = "$base_url" ] || return 0
+  case "$key" in
+    rk_*[!A-Za-z0-9_-]* | rk_) ;;
+    rk_*) printf '%s' "$key" ;;
+  esac
+}
+
+save_signed_in_key() {
+  mkdir -p "$HOME/.weave"
+  rm -f "$signed_in_key_file"
+  (umask 077 && printf '%s\n%s\n' "$base_url" "$1" >"$signed_in_key_file") ||
+    warn "Could not save the signed-in key for other clients on this machine."
+}
+
 # device_login_seconds <value> <min> <max> <default> prints value as a decimal
 # when it is a whole number in [min, max], else the default. Leading zeros are
 # stripped first so Bash arithmetic does not read them as octal.
@@ -5734,6 +5758,7 @@ offer_sign_in() {
   case "$answer" in [Nn]*) return 1 ;; esac
   if sign_in_with_weave "$app_url"; then
     api_key_source="signin"
+    save_signed_in_key "$api_key"
     ok "Signed in. This machine has its own key, named after its hostname."
     return 0
   fi
@@ -5745,6 +5770,7 @@ api_key=""
 installed_key=""
 [ "$rotate_key" = "true" ] || installed_key="$(read_installed_key)"
 [ -n "$installed_key" ] || [ "$rotate_key" = "true" ] || installed_key="$desktop_cli_key"
+[ -n "$installed_key" ] || [ "$rotate_key" = "true" ] || installed_key="$(read_signed_in_key)"
 
 if [ -n "${WEAVE_ROUTER_KEY:-}" ]; then
   api_key="$WEAVE_ROUTER_KEY"

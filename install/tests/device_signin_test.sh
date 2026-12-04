@@ -150,6 +150,23 @@ out="$(pty_install "$home" '' -- --claude)"
 check "a configured machine keeps its key without signing in again" lacks "$out" "Sign in to Weave"
 check "a configured machine does not contact the app" eq "$(cat "$home/state/polls" 2>/dev/null || echo none)" "none"
 
+home="$work/second-client"
+pty_install "$home" '\n' -- --claude >/dev/null
+rm -f "$home/state/polls"
+out="$(pty_install "$home" '' -- --codex)"
+check "a second client on a signed-in machine does not sign in again" lacks "$out" "Sign in to Weave"
+check "a second client on a signed-in machine does not contact the app" eq "$(cat "$home/state/polls" 2>/dev/null || echo none)" "none"
+check "a second client reuses the machine's signed-in key" has "$(cat "$home/.codex/config.toml" 2>/dev/null)" "rk_signed_in_device"
+check "keeps the signed-in key private" eq "$(stat -c %a "$home/.weave/router-key" 2>/dev/null || stat -f %Lp "$home/.weave/router-key")" "600"
+
+home="$work/other-router"
+pty_install "$home" '\n' -- --claude >/dev/null
+printf 'http://127.0.0.1:8\nrk_signed_in_device\n' >"$home/.weave/router-key"
+rm -f "$home/state/polls"
+out="$(pty_install "$home" 'n\nrk_pasted_other_router\n' -- --codex)"
+check "a key signed in for another router is not reused" has "$out" "Sign in to Weave in your browser"
+check "a key signed in for another router stays out of the config" lacks "$(cat "$home/.codex/config.toml" 2>/dev/null)" "rk_signed_in_device"
+
 home="$work/self-hosted"
 mkdir -p "$home/state"
 out="$(printf 'rk_self_hosted\n' | env HOME="$home" XDG_CACHE_HOME="$home/.cache" TMPDIR="$work/tmp" PATH="$test_path" NO_COLOR=1 \
