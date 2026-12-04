@@ -159,3 +159,23 @@ func TestCatalogExportMarksOnlyCatalogModelsRoutable(t *testing.T) {
 		}
 	}
 }
+
+func TestCatalogExportLongContextUsesEffectiveCacheMultipliers(t *testing.T) {
+	model := catalog.Model{ID: "long-context-default-cache", Providers: []catalog.ProviderBinding{{
+		Provider: "anthropic",
+		Price: catalog.Pricing{InputUSDPer1M: 1, OutputUSDPer1M: 2, LongContext: &catalog.LongContextPricing{
+			ThresholdTokens: 200_000, InputUSDPer1M: 2, OutputUSDPer1M: 4,
+		}},
+	}}}
+	long := exportModel(model, true).LongContext
+	if long.CacheReadMultiplier != catalog.DefaultCacheReadMultiplier || long.CacheWriteMultiplier != catalog.DefaultCacheWriteMultiplier {
+		t.Fatalf("long-context cache multipliers = %v/%v, want router defaults", long.CacheReadMultiplier, long.CacheWriteMultiplier)
+	}
+}
+
+func TestModelIDCandidatesNormalizeDottedClaudeVersions(t *testing.T) {
+	candidates := catalog.ModelIDCandidates(" Claude-Sonnet-4.6 ")
+	if got := candidates[len(candidates)-1]; got != "claude-sonnet-4-6" {
+		t.Fatalf("last candidate = %q, want claude-sonnet-4-6", got)
+	}
+}

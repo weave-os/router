@@ -1,5 +1,5 @@
 {
-  "pricing_version": "catalog-sha256:16da10760fdc7dd4",
+  "pricing_version": "catalog-sha256:830a8e26b47ae652",
   "models": [
     {
       "id": "claude-fable-5",
@@ -1684,6 +1684,7 @@
   "model_id_rules": {
     "trimmed_characters": " \t\n\u000b\f\r",
     "removed_characters": "​",
+    "replacement_syntax": "${N} inserts capture group N; every other character is literal",
     "candidate_stages": [
       [],
       [
@@ -1774,6 +1775,176 @@
           "replacement": "claude-${2}-${1}"
         }
       ]
+    ],
+    "examples": [
+      {
+        "input": " Claude-Sonnet-4.6 ",
+        "candidates": [
+          "claude-sonnet-4.6",
+          "claude-sonnet-4.6",
+          "claude-sonnet-4.6",
+          "claude-sonnet-4.6",
+          "claude-sonnet-4.6",
+          "claude-sonnet-4.6",
+          "claude-sonnet-4.6",
+          "claude-sonnet-4.6",
+          "claude-sonnet-4-6"
+        ]
+      },
+      {
+        "input": "anthropic/claude-opus-4-5-20251101",
+        "candidates": [
+          "anthropic/claude-opus-4-5-20251101",
+          "claude-opus-4-5-20251101",
+          "claude-opus-4-5-20251101",
+          "claude-opus-4-5-20251101",
+          "claude-opus-4-5-20251101",
+          "claude-opus-4-5-20251101",
+          "claude-opus-4-5",
+          "claude-opus-4-5",
+          "claude-opus-4-5"
+        ]
+      },
+      {
+        "input": "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        "candidates": [
+          "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+          "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+          "claude-sonnet-4-5-20250929",
+          "claude-sonnet-4-5-20250929",
+          "claude-sonnet-4-5-20250929",
+          "claude-sonnet-4-5-20250929",
+          "claude-sonnet-4-5",
+          "claude-sonnet-4-5",
+          "claude-sonnet-4-5"
+        ]
+      },
+      {
+        "input": "claude-3.7-sonnet",
+        "candidates": [
+          "claude-3.7-sonnet",
+          "claude-3.7-sonnet",
+          "claude-3.7-sonnet",
+          "claude-3.7-sonnet",
+          "claude-3.7-sonnet",
+          "claude-3.7-sonnet",
+          "claude-3.7-sonnet",
+          "claude-3.7-sonnet",
+          "claude-sonnet-3-7"
+        ]
+      },
+      {
+        "input": "gpt-5.4-pro",
+        "candidates": [
+          "gpt-5.4-pro",
+          "gpt-5.4-pro",
+          "gpt-5.4-pro",
+          "gpt-5.4-pro",
+          "gpt-5.4-pro",
+          "gpt-5.4-pro",
+          "gpt-5.4-pro",
+          "gpt-5.4-pro",
+          "gpt-5.4-pro"
+        ]
+      },
+      {
+        "input": "gpt-5.5-codex",
+        "candidates": [
+          "gpt-5.5-codex",
+          "gpt-5.5-codex",
+          "gpt-5.5-codex",
+          "gpt-5.5-codex",
+          "gpt-5.5-codex",
+          "gpt-5.5-codex",
+          "gpt-5.5-codex",
+          "gpt-5.5",
+          "gpt-5.5"
+        ]
+      },
+      {
+        "input": "gpt-5.4-mini-2026-03-17",
+        "candidates": [
+          "gpt-5.4-mini-2026-03-17",
+          "gpt-5.4-mini-2026-03-17",
+          "gpt-5.4-mini-2026-03-17",
+          "gpt-5.4-mini-2026-03-17",
+          "gpt-5.4-mini-2026-03-17",
+          "gpt-5.4-mini-2026-03-17",
+          "gpt-5.4-mini",
+          "gpt-5.4-mini",
+          "gpt-5.4-mini"
+        ]
+      },
+      {
+        "input": "claude-opus-4-8-thinking-high",
+        "candidates": [
+          "claude-opus-4-8-thinking-high",
+          "claude-opus-4-8-thinking-high",
+          "claude-opus-4-8-thinking-high",
+          "claude-opus-4-8-thinking-high",
+          "claude-opus-4-8-thinking-high",
+          "claude-opus-4-8",
+          "claude-opus-4-8",
+          "claude-opus-4-8",
+          "claude-opus-4-8"
+        ]
+      },
+      {
+        "input": "claude-sonnet-4-5 (thinking)",
+        "candidates": [
+          "claude-sonnet-4-5 (thinking)",
+          "claude-sonnet-4-5 (thinking)",
+          "claude-sonnet-4-5",
+          "claude-sonnet-4-5",
+          "claude-sonnet-4-5",
+          "claude-sonnet-4-5",
+          "claude-sonnet-4-5",
+          "claude-sonnet-4-5",
+          "claude-sonnet-4-5"
+        ]
+      },
+      {
+        "input": "deepseek-v3-0731",
+        "candidates": [
+          "deepseek-v3-0731",
+          "deepseek-v3-0731",
+          "deepseek-v3-0731",
+          "deepseek-v3-0731",
+          "deepseek-v3-0731",
+          "deepseek-v3-0731",
+          "deepseek-v3",
+          "deepseek-v3",
+          "deepseek-v3"
+        ]
+      },
+      {
+        "input": "claude-opus-4-6[1m]",
+        "candidates": [
+          "claude-opus-4-6[1m]",
+          "claude-opus-4-6[1m]",
+          "claude-opus-4-6",
+          "claude-opus-4-6",
+          "claude-opus-4-6",
+          "claude-opus-4-6",
+          "claude-opus-4-6",
+          "claude-opus-4-6",
+          "claude-opus-4-6"
+        ]
+      },
+      {
+        "input": "gemini-3-pro:free",
+        "candidates": [
+          "gemini-3-pro:free",
+          "gemini-3-pro:free",
+          "gemini-3-pro:free",
+          "gemini-3-pro",
+          "gemini-3-pro",
+          "gemini-3-pro",
+          "gemini-3-pro",
+          "gemini-3-pro",
+          "gemini-3-pro"
+        ]
+      }
     ]
   }
 }

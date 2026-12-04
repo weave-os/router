@@ -42,7 +42,29 @@ type exportedRewrite struct {
 type exportedModelIDRules struct {
 	TrimmedCharacters string              `json:"trimmed_characters"`
 	RemovedCharacters string              `json:"removed_characters"`
+	ReplacementSyntax string              `json:"replacement_syntax"`
 	CandidateStages   [][]exportedRewrite `json:"candidate_stages"`
+	Examples          []exportedExample   `json:"examples"`
+}
+
+type exportedExample struct {
+	Input      string   `json:"input"`
+	Candidates []string `json:"candidates"`
+}
+
+var modelIDRuleExampleInputs = []string{
+	" Claude-Sonnet-4.6 ",
+	"anthropic/claude-opus-4-5-20251101",
+	"us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+	"claude-3.7-sonnet",
+	"gpt-5.4-pro",
+	"gpt-5.5-codex",
+	"gpt-5.4-mini-2026-03-17",
+	"claude-opus-4-8-thinking-high",
+	"claude-sonnet-4-5 (thinking)",
+	"deepseek-v3-0731",
+	"claude-opus-4-6[1m]",
+	"gemini-3-pro:free",
 }
 
 type catalogExport struct {
@@ -85,9 +107,10 @@ func exportModel(model catalog.Model, routable bool) exportedModel {
 		Price:    exportPrice(primary.Price.InputUSDPer1M, primary.Price.OutputUSDPer1M, primary.Price.EffectiveCacheReadMultiplier(), primary.Price.EffectiveCacheWriteMultiplier()),
 	}
 	if longContext := primary.Price.LongContext; longContext != nil {
+		long := primary.Price.ForInputTokens(longContext.ThresholdTokens + 1)
 		exported.LongContext = &exportedLongContext{
 			ThresholdTokens: longContext.ThresholdTokens,
-			exportedPrice:   exportPrice(longContext.InputUSDPer1M, longContext.OutputUSDPer1M, longContext.CacheReadMultiplier, longContext.CacheWriteMultiplier),
+			exportedPrice:   exportPrice(long.InputUSDPer1M, long.OutputUSDPer1M, long.EffectiveCacheReadMultiplier(), long.EffectiveCacheWriteMultiplier()),
 		}
 	}
 	return exported
@@ -98,7 +121,14 @@ func exportPrice(input, output, cacheRead, cacheWrite float64) exportedPrice {
 }
 
 func exportModelIDRules() exportedModelIDRules {
-	rules := exportedModelIDRules{TrimmedCharacters: catalog.ModelIDTrimmedCharacters, RemovedCharacters: catalog.ModelIDRemovedCharacters}
+	rules := exportedModelIDRules{
+		TrimmedCharacters: catalog.ModelIDTrimmedCharacters,
+		RemovedCharacters: catalog.ModelIDRemovedCharacters,
+		ReplacementSyntax: "${N} inserts capture group N; every other character is literal",
+	}
+	for _, input := range modelIDRuleExampleInputs {
+		rules.Examples = append(rules.Examples, exportedExample{Input: input, Candidates: catalog.ModelIDCandidates(input)})
+	}
 	for _, stage := range catalog.ModelIDCandidateStages {
 		rewrites := make([]exportedRewrite, 0, len(stage))
 		for _, rewrite := range stage {
