@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"regexp"
 	"strings"
@@ -134,15 +135,27 @@ func TestCatalogExportModelIDRulesCompile(t *testing.T) {
 	}
 }
 
-func TestCatalogExportKeepsSpendReportingModelsUnroutable(t *testing.T) {
+func TestCatalogExportMarksOnlyCatalogModelsRoutable(t *testing.T) {
+	encoded, err := buildCatalogExport()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var export catalogExport
+	if err := json.Unmarshal(encoded, &export); err != nil {
+		t.Fatal(err)
+	}
 	routable := map[string]bool{}
+	for _, model := range export.Models {
+		routable[model.ID] = model.Routable
+	}
 	for _, model := range catalog.Models {
-		routable[model.ID] = true
+		if !routable[model.ID] {
+			t.Fatalf("catalog model %s is not exported as routable", model.ID)
+		}
 	}
 	for _, model := range catalog.SpendReportingModels {
-		exported := exportModel(model, false)
-		if exported.Routable || routable[model.ID] {
-			t.Fatalf("spend-reporting model %s is routable", model.ID)
+		if isRoutable, exported := routable[model.ID]; !exported || isRoutable {
+			t.Fatalf("spend-reporting model %s must be exported as unroutable", model.ID)
 		}
 	}
 }
