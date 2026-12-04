@@ -5792,10 +5792,11 @@ installed_key=""
 [ -n "$installed_key" ] || [ "$rotate_key" = "true" ] || installed_key="$desktop_cli_key"
 # The machine's signed-in key only fills the user's own config on an install
 # that could have prompted for it, never a checkout or --dir another party controls.
+machine_signed_in_key=""
+[ "$rotate_key" = "true" ] || [ "$mode" = "update" ] || machine_signed_in_key="$(read_signed_in_key)"
 signed_in_key=""
-if [ "$rotate_key" != "true" ] && [ "$mode" != "update" ] && [ "$non_interactive" != "true" ] &&
-  [ "$scope" = "user" ] && [ -z "$install_dir" ]; then
-  signed_in_key="$(read_signed_in_key)"
+if [ "$non_interactive" != "true" ] && [ "$scope" = "user" ] && [ -z "$install_dir" ]; then
+  signed_in_key="$machine_signed_in_key"
 fi
 
 if [ -n "${WEAVE_ROUTER_KEY:-}" ]; then
@@ -5835,7 +5836,11 @@ else
     exit 1
   fi
   sign_in_app_url="$(weave_app_url)"
-  if [ -z "$sign_in_app_url" ] || ! offer_sign_in "$sign_in_app_url"; then
+  if [ -n "$machine_signed_in_key" ]; then
+    # Signing in again would revoke the machine's key that other clients use.
+    info "This machine is already signed in to Weave. Paste a key for this install."
+    prompt_for_key
+  elif [ -z "$sign_in_app_url" ] || ! offer_sign_in "$sign_in_app_url"; then
     prompt_for_key
   fi
 fi

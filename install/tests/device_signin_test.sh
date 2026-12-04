@@ -173,11 +173,14 @@ check "the key setup just verified wins over the signed-in key" has "$(cat "$hom
 home="$work/project-scope"
 pty_install "$home" '\n' -- --claude >/dev/null
 mkdir -p "$home/repo" && git -C "$home/repo" init -q
-out="$(cd "$home/repo" && printf 'n\nrk_pasted_project\n' | env HOME="$home" XDG_CACHE_HOME="$home/.cache" TMPDIR="$work/tmp" PATH="$test_path" NO_COLOR=1 \
+rm -f "$home/state/polls"
+out="$(cd "$home/repo" && printf 'rk_pasted_project\n' | env HOME="$home" XDG_CACHE_HOME="$home/.cache" TMPDIR="$work/tmp" PATH="$test_path" NO_COLOR=1 \
   FAKE_STATE_DIR="$home/state" WEAVE_APP_URL="https://app.test" \
   script -qe -c "bash $(printf '%q' "$installer") --codex --scope project --email dev@example.com --base-url http://127.0.0.1:9" /dev/null 2>&1 | tr -d '\r')"
 check "a project install does not copy the signed-in key into the checkout" lacks "$(cat "$home/repo/.codex/config.toml" 2>/dev/null)" "rk_signed_in_device"
-check "a project install still asks for its key" has "$out" "Sign in to Weave in your browser"
+check "a project install takes a pasted key" has "$(cat "$home/repo/.codex/config.toml" 2>/dev/null)" "rk_pasted_project"
+check "a project install does not sign in again and revoke the machine's key" eq "$(cat "$home/state/polls" 2>/dev/null || echo none)" "none"
+check "a project install keeps the machine's other clients on their key" eq "$(installed_key "$home/.claude/settings.json")" "rk_signed_in_device"
 
 home="$work/non-interactive"
 pty_install "$home" '\n' -- --claude >/dev/null
