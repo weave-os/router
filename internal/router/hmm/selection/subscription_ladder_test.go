@@ -166,3 +166,29 @@ func TestBothSubscriptionsLadderLeadsWhenAnthropicAndOpenAIAreSelectable(t *test
 		})
 	}
 }
+
+func TestSubscriptionLadderFollowsTheProvidersThatCanServeTheTurn(t *testing.T) {
+	roster := ladderRoster()
+	roster.SubscriptionLadders[selection.BothSubscriptionsLadder] = map[string]string{"medium": "anthropic/sonnet"}
+	bothProviders := []string{providers.ProviderAnthropic, providers.ProviderOpenAI}
+	openAIOnly := candidateSet("openai/luna", "openai/sol", "openai/terra")
+	anthropicOnly := candidateSet("anthropic/haiku", "anthropic/sonnet")
+	for _, tc := range []struct {
+		name       string
+		harness    string
+		candidates map[string]struct{}
+		wantArm    string
+	}{
+		{name: "both with only openai selectable in codex serves the codex ladder", harness: "codex", candidates: openAIOnly, wantArm: "openai/terra"},
+		{name: "both with only openai selectable in claude code keeps the claude code order", harness: "claude_code", candidates: openAIOnly, wantArm: "openai/luna"},
+		{name: "both with only anthropic selectable in claude code serves the claude ladder", harness: "claude_code", candidates: anthropicOnly, wantArm: "anthropic/sonnet"},
+		{name: "both with no subscription provider selectable keeps the harness order", harness: "codex", candidates: candidateSet("xiaomi/mimo", "openai/sol"), wantArm: "openai/sol"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pick, _, _, _, ok := selection.SelectGroupsWithSubscriptions(roster, []selection.Group{{Label: "medium"}}, tc.harness, bothProviders, tc.candidates, nil, nil, nil, nil)
+
+			require.True(t, ok)
+			assert.Equal(t, tc.wantArm, pick.Arm)
+		})
+	}
+}
