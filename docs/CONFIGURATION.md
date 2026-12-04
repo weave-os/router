@@ -76,6 +76,7 @@ Claude Code keep using the user's logged-in plan.
 | `BEDROCK_BASE_URL` | regional default | Override the Bedrock endpoint. |
 | `ROUTER_GROK_HEADER_TIMEOUT_SECONDS` | `90` | Time-to-first-byte guard for Grok models on OpenAI-compatible upstreams (30s for every other model). Snowflake Cortex prefill can push Grok's first byte past 30s; stream inactivity stays bounded by the SSE idle watchdog. |
 | `ROUTER_ANTHROPIC_LARGE_PROMPT_HEADER_TIMEOUT_SECONDS` | `120` | Time-to-first-byte guard for Anthropic Messages request bodies over 1 MiB (30s for smaller bodies). Anthropic withholds response headers until prefill completes, even when streaming, and cache-miss prefill near the 1M-token window can run past 30s. Dead connections are still caught by the HTTP/2 keepalive PING and stream inactivity by the SSE idle watchdog. |
+| `ROUTER_GOOGLE_RESPONSE_HEADER_TIMEOUT_SECONDS` | `120` | Time-to-first-byte guard for native Gemini and Cloud Code generation calls, regardless of prompt size. Gemini withholds response headers until its first streamed chunk, and a thinking model can think past 30s before emitting one even on a small prompt. |
 
 **Anthropic-compatible gateway.** Some enterprises front Claude with their own
 gateway that speaks the Anthropic Messages spec but authenticates with a bearer

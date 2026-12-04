@@ -19,18 +19,16 @@ import (
 
 const NativeBaseURL = "https://generativelanguage.googleapis.com"
 
-const largePromptBodyBytes = 1 << 20
+const DefaultResponseHeaderTimeout = 120 * time.Second
 
-const DefaultLargePromptResponseHeaderTimeout = 120 * time.Second
-
-var largePromptResponseHeaderTimeout = DefaultLargePromptResponseHeaderTimeout
+var responseHeaderTimeout = DefaultResponseHeaderTimeout
 
 type Config struct {
-	LargePromptResponseHeaderTimeout time.Duration
+	ResponseHeaderTimeout time.Duration
 }
 
 func Configure(cfg Config) {
-	largePromptResponseHeaderTimeout = cfg.LargePromptResponseHeaderTimeout
+	responseHeaderTimeout = cfg.ResponseHeaderTimeout
 }
 
 type NativeClient struct {
@@ -38,7 +36,6 @@ type NativeClient struct {
 	baseURL          string
 	cloudCodeBaseURL string
 	http             *http.Client
-	largePromptHTTP  *http.Client
 	sseIdleTimeout   time.Duration
 	outputStall      time.Duration
 }
@@ -51,23 +48,14 @@ func NewNativeClient(apiKey, baseURL string) *NativeClient {
 		apiKey:           apiKey,
 		baseURL:          baseURL,
 		cloudCodeBaseURL: CloudCodeBaseURL,
-		http:             httputil.NewClient(httputil.NewTransport(5*time.Second, 5*time.Second)),
-		largePromptHTTP:  httputil.NewClient(httputil.NewTransportWithResponseHeaderTimeout(5*time.Second, 5*time.Second, largePromptResponseHeaderTimeout)),
+		http:             httputil.NewClient(httputil.NewTransportWithResponseHeaderTimeout(5*time.Second, 5*time.Second, responseHeaderTimeout)),
 	}
 }
 
-func NewNativeClientWithHeaderTimeouts(apiKey, baseURL string, defaultTimeout, largePromptTimeout time.Duration) *NativeClient {
+func NewNativeClientWithResponseHeaderTimeout(apiKey, baseURL string, timeout time.Duration) *NativeClient {
 	c := NewNativeClient(apiKey, baseURL)
-	c.http = httputil.NewClient(httputil.NewTransportWithResponseHeaderTimeout(5*time.Second, 5*time.Second, defaultTimeout))
-	c.largePromptHTTP = httputil.NewClient(httputil.NewTransportWithResponseHeaderTimeout(5*time.Second, 5*time.Second, largePromptTimeout))
+	c.http = httputil.NewClient(httputil.NewTransportWithResponseHeaderTimeout(5*time.Second, 5*time.Second, timeout))
 	return c
-}
-
-func (c *NativeClient) httpFor(body []byte) *http.Client {
-	if len(body) >= largePromptBodyBytes {
-		return c.largePromptHTTP
-	}
-	return c.http
 }
 
 func (c *NativeClient) SupportsSubscriptions() bool { return true }
@@ -135,7 +123,7 @@ func (c *NativeClient) Proxy(ctx context.Context, decision router.Decision, prep
 
 	t := timing.TimingFrom(ctx)
 	t.StampUpstreamRequest()
-	resp, err := c.httpFor(prep.Body).Do(upstream)
+	resp, err := c.http.Do(upstream)
 	if err != nil {
 		return fmt.Errorf("upstream call: %w", err)
 	}
@@ -205,7 +193,7 @@ func (c *NativeClient) Passthrough(ctx context.Context, prep providers.PreparedR
 		upstream.Header.Set("Accept", v)
 	}
 
-	resp, err := c.httpFor(prep.Body).Do(upstream)
+	resp, err := c.http.Do(upstream)
 	if err != nil {
 		return fmt.Errorf("upstream passthrough call: %w", err)
 	}

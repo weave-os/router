@@ -35,7 +35,7 @@ func anthropicConfigFromEnv() anthropic.Config {
 
 func googleConfigFromEnv() googleProvider.Config {
 	return googleProvider.Config{
-		LargePromptResponseHeaderTimeout: httputil.ParseTimeoutSeconds(os.Getenv("ROUTER_GOOGLE_LARGE_PROMPT_HEADER_TIMEOUT_SECONDS"), googleProvider.DefaultLargePromptResponseHeaderTimeout),
+		ResponseHeaderTimeout: httputil.ParseTimeoutSeconds(os.Getenv("ROUTER_GOOGLE_RESPONSE_HEADER_TIMEOUT_SECONDS"), googleProvider.DefaultResponseHeaderTimeout),
 	}
 }
 
