@@ -5608,27 +5608,40 @@ weave_machine_id() {
   printf '%s' "$id"
 }
 
-# The key browser sign-in issued this machine, with the router it was issued
-# for. Weave keeps one installer key per machine and revokes the previous key
-# on each sign-in, so every client installed here reuses this one instead.
-signed_in_key_file="$HOME/.weave/router-key"
+# The keys browser sign-in issued this machine, one "<router url> <key>" line
+# per router. Weave keeps one installer key per machine and revokes the
+# previous key on each sign-in, so every client installed here for the same
+# router reuses its key instead of signing in again.
+signed_in_key_file="$HOME/.weave/router-keys"
 
 # read_signed_in_key prints the key sign-in saved for this router, if any.
 read_signed_in_key() {
   local saved_url="" key=""
   [ -f "$signed_in_key_file" ] && [ ! -L "$signed_in_key_file" ] || return 0
-  { IFS= read -r saved_url && IFS= read -r key; } <"$signed_in_key_file" 2>/dev/null || true
-  [ "$saved_url" = "$base_url" ] || return 0
-  case "$key" in
-    rk_*[!A-Za-z0-9_-]* | rk_) ;;
-    rk_*) printf '%s' "$key" ;;
-  esac
+  while IFS=' ' read -r saved_url key; do
+    [ "$saved_url" = "$base_url" ] || continue
+    case "$key" in
+      rk_*[!A-Za-z0-9_-]* | rk_) ;;
+      rk_*) printf '%s' "$key" ;;
+    esac
+    return 0
+  done <"$signed_in_key_file"
 }
 
+# save_signed_in_key <key> records the key for this router, keeping the keys
+# saved for other routers.
 save_signed_in_key() {
+  local others="" saved_url="" key=""
   mkdir -p "$HOME/.weave"
+  if [ -f "$signed_in_key_file" ] && [ ! -L "$signed_in_key_file" ]; then
+    while IFS=' ' read -r saved_url key; do
+      [ -n "$saved_url" ] && [ "$saved_url" != "$base_url" ] || continue
+      others="$others$saved_url $key
+"
+    done <"$signed_in_key_file"
+  fi
   rm -f "$signed_in_key_file"
-  (umask 077 && printf '%s\n%s\n' "$base_url" "$1" >"$signed_in_key_file") ||
+  (umask 077 && printf '%s%s %s\n' "$others" "$base_url" "$1" >"$signed_in_key_file") ||
     warn "Could not save the signed-in key for other clients on this machine."
 }
 
@@ -5770,7 +5783,8 @@ api_key=""
 installed_key=""
 [ "$rotate_key" = "true" ] || installed_key="$(read_installed_key)"
 [ -n "$installed_key" ] || [ "$rotate_key" = "true" ] || installed_key="$desktop_cli_key"
-[ -n "$installed_key" ] || [ "$rotate_key" = "true" ] || installed_key="$(read_signed_in_key)"
+signed_in_key=""
+[ "$rotate_key" = "true" ] || [ "$mode" = "update" ] || signed_in_key="$(read_signed_in_key)"
 
 if [ -n "${WEAVE_ROUTER_KEY:-}" ]; then
   api_key="$WEAVE_ROUTER_KEY"
@@ -5784,6 +5798,10 @@ elif [ -n "${WEAVE_SETUP_SHARED_KEY:-}" ]; then
   api_key="$WEAVE_SETUP_SHARED_KEY"
   api_key_source="setup"
   [ "$quiet" = "true" ] || info "Using the router key from the Claude Code setup above."
+elif [ -n "$signed_in_key" ]; then
+  api_key="$signed_in_key"
+  api_key_source="disk"
+  [ "$quiet" = "true" ] || info "Reusing the key this machine signed in with (pass --rotate-key to replace it)."
 elif [ "$mode" = "update" ]; then
   err "No router key found for $target. Export WEAVE_ROUTER_KEY, or run the installer once to set one up."
   exit 1

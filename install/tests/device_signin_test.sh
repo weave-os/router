@@ -157,15 +157,33 @@ out="$(pty_install "$home" '' -- --codex)"
 check "a second client on a signed-in machine does not sign in again" lacks "$out" "Sign in to Weave"
 check "a second client on a signed-in machine does not contact the app" eq "$(cat "$home/state/polls" 2>/dev/null || echo none)" "none"
 check "a second client reuses the machine's signed-in key" has "$(cat "$home/.codex/config.toml" 2>/dev/null)" "rk_signed_in_device"
-check "keeps the signed-in key private" eq "$(stat -c %a "$home/.weave/router-key" 2>/dev/null || stat -f %Lp "$home/.weave/router-key")" "600"
+check "keeps the signed-in key private" eq "$(stat -c %a "$home/.weave/router-keys" 2>/dev/null || stat -f %Lp "$home/.weave/router-keys")" "600"
+
+home="$work/update-uninstalled"
+pty_install "$home" '\n' -- --claude >/dev/null
+out="$(pty_install "$home" '' -- update --codex)"
+check "update does not configure a client that was never installed" has "$out" "No router key found for codex"
+check "update leaves the uninstalled client's config alone" lacks "$(cat "$home/.codex/config.toml" 2>/dev/null)" "rk_signed_in_device"
+
+home="$work/setup-handoff"
+pty_install "$home" '\n' -- --claude >/dev/null
+out="$(pty_install "$home" '' WEAVE_SETUP_SHARED_KEY=rk_from_setup -- --codex)"
+check "the key setup just verified wins over the signed-in key" has "$(cat "$home/.codex/config.toml" 2>/dev/null)" "rk_from_setup"
 
 home="$work/other-router"
 pty_install "$home" '\n' -- --claude >/dev/null
-printf 'http://127.0.0.1:8\nrk_signed_in_device\n' >"$home/.weave/router-key"
+printf 'http://127.0.0.1:8 rk_signed_in_device\n' >"$home/.weave/router-keys"
 rm -f "$home/state/polls"
 out="$(pty_install "$home" 'n\nrk_pasted_other_router\n' -- --codex)"
 check "a key signed in for another router is not reused" has "$out" "Sign in to Weave in your browser"
 check "a key signed in for another router stays out of the config" lacks "$(cat "$home/.codex/config.toml" 2>/dev/null)" "rk_signed_in_device"
+
+home="$work/two-routers"
+mkdir -p "$home/.weave"
+printf 'http://127.0.0.1:8 rk_other_router\n' >"$home/.weave/router-keys"
+pty_install "$home" '\n' -- --claude >/dev/null
+check "signing in for one router keeps the key saved for another" has "$(cat "$home/.weave/router-keys")" "http://127.0.0.1:8 rk_other_router"
+check "signing in saves this router's key too" has "$(cat "$home/.weave/router-keys")" "http://127.0.0.1:9 rk_signed_in_device"
 
 home="$work/self-hosted"
 mkdir -p "$home/state"
