@@ -206,6 +206,27 @@ mkdir -p "$home/repo"
   script -qe -c "bash $(printf '%q' "$installer") --opencode --scope user --email dev@example.com --base-url http://127.0.0.1:9" /dev/null >/dev/null 2>&1)
 check "a relative XDG_CONFIG_HOME does not get the signed-in key" lacks "$(cat "$home/repo/.config/opencode/opencode.json" 2>/dev/null)" "rk_signed_in_device"
 
+home="$work/absolute-xdg"
+pty_install "$home" '\n' -- --claude >/dev/null
+mkdir -p "$home/repo"
+(cd "$home/repo" && printf 'rk_pasted_absolute_xdg\n' | env HOME="$home" XDG_CACHE_HOME="$home/.cache" TMPDIR="$work/tmp" PATH="$test_path" NO_COLOR=1 \
+  FAKE_STATE_DIR="$home/state" WEAVE_APP_URL="https://app.test" XDG_CONFIG_HOME="$home/repo/.config" \
+  script -qe -c "bash $(printf '%q' "$installer") --opencode --scope user --email dev@example.com --base-url http://127.0.0.1:9" /dev/null >/dev/null 2>&1)
+check "an XDG_CONFIG_HOME inside a checkout does not get the signed-in key" lacks "$(cat "$home/repo/.config/opencode/opencode.json" 2>/dev/null)" "rk_signed_in_device"
+
+home="$work/absolute-copilot-home"
+pty_install "$home" '\n' -- --claude >/dev/null
+mkdir -p "$home/repo"
+(cd "$home/repo" && printf 'rk_pasted_copilot_home\n' | env HOME="$home" XDG_CACHE_HOME="$home/.cache" TMPDIR="$work/tmp" PATH="$test_path" NO_COLOR=1 \
+  FAKE_STATE_DIR="$home/state" WEAVE_APP_URL="https://app.test" COPILOT_HOME="$home/repo/.copilot" \
+  script -qe -c "bash $(printf '%q' "$installer") --copilot --scope user --email dev@example.com --base-url http://127.0.0.1:9" /dev/null >/dev/null 2>&1)
+check "a COPILOT_HOME inside a checkout does not get the signed-in key" lacks "$(cat "$home/repo/.copilot/providers.json" 2>/dev/null)" "rk_signed_in_device"
+
+home="$work/default-opencode"
+pty_install "$home" '\n' -- --claude >/dev/null
+out="$(pty_install "$home" '' -- --opencode)"
+check "OpenCode in its default config home reuses the signed-in key" has "$(cat "$home/.config/opencode/opencode.json" 2>/dev/null)" "rk_signed_in_device"
+
 home="$work/other-router"
 pty_install "$home" '\n' -- --claude >/dev/null
 printf 'http://127.0.0.1:8 rk_signed_in_device\n' >"$home/.weave/router-keys"

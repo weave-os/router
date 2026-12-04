@@ -5635,7 +5635,7 @@ save_signed_in_key() {
   mkdir -p "$HOME/.weave"
   if [ -f "$signed_in_key_file" ] && [ ! -L "$signed_in_key_file" ]; then
     while IFS=' ' read -r saved_url key; do
-      [ -n "$saved_url" ] && [ "$saved_url" != "$base_url" ] || continue
+      if [ -z "$saved_url" ] || [ "$saved_url" = "$base_url" ]; then continue; fi
       others="$others$saved_url $key
 "
     done <"$signed_in_key_file"
@@ -5795,14 +5795,15 @@ installed_key=""
 machine_signed_in_key=""
 [ "$rotate_key" = "true" ] || [ "$mode" = "update" ] || machine_signed_in_key="$(read_signed_in_key)"
 # `[ -r /dev/tty ]` is true with no controlling terminal, so only an open proves one.
-user_config_dir_absolute="true"
+# A moved XDG_CONFIG_HOME/COPILOT_HOME can point into a checkout, so only the default home counts.
+user_config_dir_default="true"
 case "$target" in
-  opencode) case "${XDG_CONFIG_HOME:-/}" in /*) ;; *) user_config_dir_absolute="false" ;; esac ;;
-  copilot) case "${COPILOT_HOME:-/}" in /*) ;; *) user_config_dir_absolute="false" ;; esac ;;
+  opencode) [ "${XDG_CONFIG_HOME:-$HOME/.config}" = "$HOME/.config" ] || user_config_dir_default="false" ;;
+  copilot) [ "${COPILOT_HOME:-$HOME/.copilot}" = "$HOME/.copilot" ] || user_config_dir_default="false" ;;
 esac
 signed_in_key=""
 if [ "$non_interactive" != "true" ] && [ "$scope" = "user" ] && [ -z "$install_dir" ] &&
-  [ "$user_config_dir_absolute" = "true" ] && { : </dev/tty; } 2>/dev/null; then
+  [ "$user_config_dir_default" = "true" ] && { : </dev/tty; } 2>/dev/null; then
   signed_in_key="$machine_signed_in_key"
 fi
 
