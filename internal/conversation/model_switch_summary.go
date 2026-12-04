@@ -17,6 +17,9 @@ type ModelSwitchSummary struct {
 }
 
 func (m ModelSwitchSummary) Run(ctx context.Context, env *translate.RequestEnvelope, scope router.Request, pinModel, freshModel string) (handover.Outcome, bool) {
+	if scope.DecisionOnly {
+		return handover.Outcome{}, false
+	}
 	log := observability.FromContext(ctx)
 	out := handover.Outcome{Invoked: true}
 	if m.Summarizer == nil {

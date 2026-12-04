@@ -2,6 +2,7 @@ package routingpolicy
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/continuity"
 	"weave-os/router/internal/router/escalation/floor"
+	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/router/turntype"
 )
@@ -123,7 +125,11 @@ func (t SessionTurn) score(ctx context.Context, res *TurnRoute) (fresh router.De
 		if t.Serving.TryServeScorerFallback(ctx, res, err, req) {
 			return router.Decision{}, true, nil
 		}
-		log.Error("turnloop scorer failed", "err", err, "requested_model", req.RequestedModel)
+		level := slog.LevelError
+		if policy.IsRequestLimitRejection(err) {
+			level = slog.LevelWarn
+		}
+		log.Log(ctx, level, "turnloop scorer failed", "err", err, "requested_model", req.RequestedModel)
 		return router.Decision{}, false, err
 	}
 	return dec, false, nil
@@ -162,7 +168,7 @@ func (t SessionTurn) serveCostGate(ctx context.Context, res *TurnRoute) TurnRout
 		res.StickyRole = t.Ports.History.HistoryRole(res.PinRole)
 	}
 	shadowStayPin, _ := t.Ports.CostGate.StayPin(t.Settings.CostGate, t.Request, activePin, t.SwitchHistory, t.Now())
-	logSwitchShadow(ctx, shadowStayPin, gateInput, t.Now(), *res)
+	logSwitchShadow(ctx, switchShadowTurn{StayPin: shadowStayPin, Gate: gateInput, Served: served, Now: t.Now()}, *res)
 	return *res
 }
 

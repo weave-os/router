@@ -25,9 +25,11 @@ func (s *Service) withSubscriptionFundingAuthorization(ctx context.Context, head
 	}
 	codexToken, claudeToken := credentials.PresentSubscriptionTokens(ctx, headers)
 	if creds := credentials.CredentialsFromContext(ctx); creds != nil && creds.OAuth {
-		if creds.Source == requestcontext.SourceCodexSubscription {
+		switch creds.Source {
+		case requestcontext.SourceCodexSubscription:
 			codexToken = string(creds.APIKey)
-		} else {
+		case requestcontext.SourceGoogleSubscription:
+		default:
 			claudeToken = string(creds.APIKey)
 		}
 	}

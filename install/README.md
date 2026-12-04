@@ -121,6 +121,7 @@ explicitly to its managed Codex config.
 | `<repo>/.gitignore`                 | ✅ commit  | Adds the four `.claude/` paths below to the ignore list.       |
 | `<repo>/.claude/cc-statusline.sh`   | ❌ ignored | Status line script — runs on every CC session.                 |
 | `<repo>/.claude/settings.local.json`| ❌ ignored | Stores your local `ANTHROPIC_CUSTOM_HEADERS` router-key header and any other per-teammate overrides. |
+| `<repo>/.claude/.weave-auto-hidden-*` | ❌ ignored | Local marker that restores Weave Auto after a blind experiment ends. |
 | `<repo>/.claude/.credentials.json`  | ❌ ignored | CC's per-user credentials cache.                               |
 
 The installer also adds a **Weave Auto** row to Claude Code's `/model` picker
@@ -198,6 +199,7 @@ The status helper is installed with mode `0700`, stores only the session's reque
 | `<repo>/.codex/config.toml`      | ❌ ignored | Per-teammate config (holds the router key). Each teammate runs the installer for their own key. |
 | `<repo>/.codex/weave-status.sh`  | ❌ ignored | Per-teammate Codex lifecycle helper used by the managed status hooks. |
 | `<repo>/.codex/.weave-router-disabled` | ❌ ignored | Local off-state marker used by the helper. |
+| `<repo>/.codex/.weave-auto-hidden` | ❌ ignored | Local marker that restores Weave Auto after a blind experiment ends. |
 | `<repo>/.gitignore`              | ✅ commit  | Adds the Codex config, status helper, and off-state marker to the ignore list. |
 
 Run Codex from the repo with `CODEX_HOME=<repo>/.codex codex` so it picks
@@ -294,6 +296,17 @@ claude                                             # or `CODEX_HOME=.codex codex
 The `--scope project` step only needs to run once per checkout (re-run if
 `cc-statusline.sh` is updated upstream; the re-run reuses your installed key,
 so no key paste is needed).
+
+### Antigravity CLI (`--antigravity`)
+
+The Antigravity CLI (`agy`) reads its Gemini API key and base URL only from the environment, so the installer writes a launcher instead of editing `~/.gemini/antigravity-cli/settings.json`. Put `~/.weave/bin` first on your `PATH`; running the vendor `agy` by its full path goes direct to Google. User scope only.
+
+| Path | What it does |
+| --- | --- |
+| `~/.weave/bin/agy` | Runs the next `agy` on `PATH` with `GEMINI_API_KEY` from the key file, `GOOGLE_GEMINI_BASE_URL=<router>/antigravity` and `--settings '{"modelProvider":"gemini"}'`. A user-owned file at this path is never overwritten. |
+| `~/.weave/antigravity/router_key` | The router key, mode `0600`. Re-running the installer rotates it in place. |
+
+The Antigravity App and IDE sign in with Google and are not routed by this launcher.
 
 ### GitHub Copilot CLI (`--copilot`)
 
@@ -524,7 +537,7 @@ The same three pieces map onto standard device-management payloads:
 | `--base-url <url>`         | `https://router.weaveos.com` | Override the router endpoint. Use for self-hosted / custom port.        |
 | `--email <email>`          | auto-detected                 | Set the router identity email and skip the email prompt.                |
 | `--return-url <url>`       | off                           | Open the URL in the default browser after `/health` and `/validate` both succeed. |
-| `--non-interactive`        | off                           | Fail if `$WEAVE_ROUTER_KEY` isn't set instead of prompting. Defaults target to Claude Code so existing CI pipelines don't shift semantics. |
+| `--non-interactive`        | off                           | Fail if `$WEAVE_ROUTER_KEY` isn't set instead of prompting, and exit with status 3 when the router rejects the key. Defaults target to Claude Code so existing CI pipelines don't shift semantics. |
 | `--no-attribution`         | off                           | Don't add the `Co-Authored-By: Weave Router` commit trailer or PR line to Claude Code's settings. Reinstalls keep the choice; an `attribution` you set yourself is never replaced. |
 | `--rotate-key`             | off                           | Ignore the key already installed and prompt for a new one (or take `$WEAVE_ROUTER_KEY`). Use when rotating a key. |
 
@@ -823,6 +836,59 @@ alongside `/force-model` (alias `/fm`), `/unforce-model` (alias `/ufm`),
 `/router-feedback` (alias `/rf`), `/router-models` (alias `/models`), and
 `/list-models`.
 
+### Beta channel
+
+The hosted router also runs a beta channel at `beta.router.workweave.ai`.
+Requests sent there run the beta release with your normal model names
+(`weave-auto` and the rest). The router serves them only if your
+installation has beta access; without it you get a clear error, and writing
+these files grants nothing by itself. Claude Code reads its base URL once at
+launch, so the channel is chosen per session: one session never mixes stable
+and beta.
+
+A user-scope install sets up three ways in, all using the same router key:
+
+```bash
+claude-beta                         # one beta session; stable `claude` is untouched
+npx @weave-os/router beta on        # make every new Claude Code session beta
+npx @weave-os/router beta off       # back to stable
+npx @weave-os/router beta status    # which channel Claude Code starts on
+codex --profile weave-beta          # one beta Codex run
+```
+
+- `claude-beta` is a launcher in `~/.weave/bin` that runs
+  `claude --settings ~/.claude/weave-beta.json`. That file copies the router
+  env from `settings.json` with the base URL moved to the beta host. Your
+  status line, hooks, and model still come from `settings.json`. Add
+  `~/.weave/bin` to `PATH` or run the `claude --settings` command directly.
+  An existing file at that path that the installer did not write stays.
+- `beta on|off` rewrites the base URL in `~/.claude/settings.json`, the way
+  `on`/`off` do, and keeps the stable URL in `~/.claude/.weave-beta-switch.json`
+  so `beta off` restores it. Restart Claude Code after switching. `update`
+  keeps you on beta; a fresh install points back at the endpoint it was given.
+  The sidecar also records the beta host, so a `WEAVE_ROUTER_BETA_URL` given
+  only to `beta on` still works for `beta off`. `beta off` restores only a
+  stable URL the installer would write: a hosted router origin, or an https
+  (or loopback) self-hosted URL with no credentials, query or fragment.
+  Anything else is refused, and `beta on` refuses to switch away from such a
+  URL. For a self-hosted beta host, `beta on` also sets
+  `WEAVE_ROUTER_BETA_URL` in `settings.json` so the status line shows `BETA`;
+  `beta off` and uninstall put back the earlier value.
+- Codex gets a `[model_providers.weave-beta]` provider and a
+  `[profiles.weave-beta]` profile inside the managed block of `config.toml`.
+- The status line shows `BETA` when a session's base URL is the beta host.
+  When the router names its release in an `X-Weave-Release-SHA` (or
+  `X-Weave-Policy-SHA`) response header, the short SHA follows the badge, so
+  you can quote what you ran in a report.
+
+Project installs skip all of this, since `settings.json` is shared with the
+team. Self-hosted installs skip it unless `WEAVE_ROUTER_BETA_URL` names a beta
+endpoint; set it at install time to use your own beta host, or to follow the
+hosted one if it moves. `update` and `beta on|off` reuse the endpoint saved in
+`weave-beta.json`; an install against a router with no beta channel removes
+`weave-beta.json` and the `claude-beta` launcher. Org admins can push `weave-beta.json` through managed
+settings instead.
+
 ### Which directives each client gets
 
 The installer derives this table from `install/directives.tsv`, the single
@@ -988,6 +1054,28 @@ errors invoking `cc-statusline.sh`. The script needs `jq` on PATH.
 3. Check the router's dashboard at `<base-url>/ui/dashboard` — traffic
    should be tagged `X-App: opencode`.
 
+### When the routing marker shows
+
+The `✦ **Weave Router** → <model>` line starts the reply of a routed turn whose
+model differs from the previous turn's, so the first routed reply of a session
+carries it. It is hidden in these cases, and the reply runs on the model shown
+in the response's `model` field:
+
+- **Passthrough turns.** The router served the model your client asked for and
+  made no routing decision, for example while your installation is outside the
+  routing rollout. The dashboard's projected model mix covers routed turns only,
+  so a passthrough model may not appear there.
+- **Background turns:** suggestions, title and recap generation, probes and
+  compaction.
+- **Pinned turns** (`/force-model`), unless the pin is dropped.
+- **Hidden terminal surfaces.** Your organization turned router surfaces off,
+  which includes blind experiments.
+- **Opt-out header.** The request sent `X-Weave-Routing-Marker: off`.
+- **Responses wire with an OpenAI model.** These replies stream through verbatim.
+
+When "Show model selection reasoning" is on, the marker also names why the
+model was picked (`→ <model> · <reason>`), except on sub-agent dispatch.
+
 ## Uninstall
 
 ```bash
@@ -1002,7 +1090,9 @@ npx @weave-os/router --uninstall --opencode --scope project
 ```
 
 Removes only the keys / block this installer added; everything else in
-`settings.json` / `config.toml` is left alone.
+`settings.json` / `config.toml` is left alone. The beta channel files
+(`weave-beta.json`, the `beta on` sidecar, the `claude-beta` launcher, and the
+Codex `weave-beta` provider and profile) go with them.
 
 
 ## Context indicators

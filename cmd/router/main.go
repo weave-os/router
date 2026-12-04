@@ -62,7 +62,6 @@ import (
 	"weave-os/router/internal/router/llmescalation"
 	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/router/sessionpin"
-	"weave-os/router/internal/router/sessionstrategy"
 	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/server"
 	"weave-os/router/internal/server/middleware"
@@ -441,7 +440,7 @@ func main() {
 		registerDeploymentKeyedProvider(providerMap, envKeyedProviders, logger,
 			providers.ProviderGoogle, "Google (Gemini) native", "GOOGLE_API_KEY", googleBaseURL, byokOnly,
 			func(key, baseURL string) providers.Client {
-				return googleProvider.NewNativeClient(key, baseURL)
+				return googleProvider.NewNativeClient(key, baseURL).WithCloudCodeBaseURL(config.GetOr("ANTIGRAVITY_CLOUD_CODE_URL", googleProvider.CloudCodeBaseURL))
 			})
 	}
 
@@ -464,21 +463,9 @@ func main() {
 		panic(err)
 	}
 
-	var admissionDecisions *policyregistry.AdmissionDecisionCache
-	if servingTargetConfigured() {
-		target := policyregistry.ServingTarget(config.MustGet("ROUTER_SERVING_TARGET"))
-		environment, err := target.Environment()
-		if err != nil {
-			panic(err)
-		}
-		admissions, err := servingpostgres.NewServingAdmissionRepo(pool, environment)
-		if err != nil {
-			panic(err)
-		}
-		admissionDecisions, err = policyregistry.NewAdmissionDecisionCache(admissions, 10000, 30*time.Second, time.Now)
-		if err != nil {
-			panic(err)
-		}
+	admissionDecisions, err := buildAdmissionDecisions(pool)
+	if err != nil {
+		panic(err)
 	}
 	cache := auth.NewLRUAPIKeyCache(10000, 50000, 5*time.Minute, 60*time.Second)
 	userCache := auth.NewLRUUserCache(50000, 10*time.Minute)
@@ -527,11 +514,11 @@ func main() {
 		WithAnthropicFederationTokenSource(buildAnthropicFederationTokenSource(deploymentMode)).
 		WithEntraTokenSource(buildEntraTokenSource(logger)).
 		WithFlagOverridesDisabled(flagOverridesDisabled).
-		WithSessionSpendCaps(billingSvc != nil)
+		WithSessionSpendCaps(billingSvc != nil).WithUpstreamGatewayIssuers(upstreamGatewayIssuers(logger))
 	subscriptionPoolsEnabled := config.GetOr("ROUTER_SUBSCRIPTION_POOLS_ENABLED", "false") == "true"
-	subscriptionRuntime, subscriptionLogins := buildSubscriptionRuntime(subscriptionPoolsEnabled, authSvc, repo.SubscriptionAccounts, logger)
+	subscriptionRuntime, subscriptionLogins := buildSubscriptionRuntime(subscriptionPoolsEnabled, authSvc, repo.SubscriptionAccounts, subscriptionQuotaProber(providerMap[providers.ProviderOpenAI]), logger)
 
-	subCtx, subCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	subCtx, subCancel := context.WithTimeout(context.Background(), replicaSubscriptionStartupBudget)
 	subscriptionName, deleteSubscription, err := routerpubsub.CreateReplicaSubscription(
 		subCtx, pubsubClient, pubsubProjectID, pubsubTopicID, pubsubSubscriptionPrefix,
 	)
@@ -599,13 +586,7 @@ func main() {
 	}
 	logger.Info("Hard-pin model resolved", "provider", hardPinProvider, "model", hardPinModel, "byok_only", byokOnly)
 
-	var hardPinResolver proxy.HardPinResolver
-	if !hardPinOverrideConfigured {
-		hardPinResolver = proxy.CatalogUtilityHardPin
-		logger.Info("Hard-pin resolver wired (per-request catalog utility target, applies excluded_models)", "default_model", policy.UtilityHardPinDefaultModel, "byok_only", byokOnly)
-	} else {
-		logger.Info("Hard-pin resolver not wired: ROUTER_HARD_PIN_MODEL operator override is set and absolute by design", "model", hardPinModel)
-	}
+	hardPinResolver := selectHardPinResolver(logger, hardPinOverrideConfigured, byokOnly, hardPinModel)
 
 	subAgentProvider := config.GetOr("ROUTER_SUBAGENT_PROVIDER", "")
 	subAgentModel := config.GetOr("ROUTER_SUBAGENT_MODEL", "")
@@ -665,7 +646,6 @@ func main() {
 	bandSwapEnabled := config.GetOr("ROUTER_BAND_SWAP", "false") == "true"
 	turnSignalCaptureEnabled := config.GetOr("ROUTER_TURN_SIGNAL_CAPTURE_ENABLED", "true") == "true"
 
-	textRepetitionBreakEnabled := config.GetOr("ROUTER_TEXT_REPETITION_BREAK_ENABLED", "true") == "true"
 	prefixTrimFreeSwitch := config.GetOr("ROUTER_PREFIX_TRIM_FREE_SWITCH", "true") == "true"
 	hmmConfig, err := hmmConfigFromEnv()
 	if err != nil {
@@ -677,7 +657,6 @@ func main() {
 	handoverProviderName := config.GetOr("ROUTER_HANDOVER_PROVIDER", providers.ProviderAnthropic)
 	handoverModel := config.GetOr("ROUTER_HANDOVER_MODEL", policy.HandoverSummaryDefaultModel)
 	handoverTimeout := parseEnvDurationMs("ROUTER_HANDOVER_TIMEOUT_MS", proxy.DefaultHandoverTimeout)
-	compactionTimeout := parseEnvDurationMs("ROUTER_COMPACTION_TIMEOUT_MS", proxy.DefaultCompactionTimeout)
 	compactionModel, err := resolveCompactionModel(handoverProviderName)
 	if err != nil {
 		logger.Error("Invalid compaction model configuration; refusing to boot", "err", err)
@@ -697,7 +676,6 @@ func main() {
 	deploymentTargets := []policy.PurposeTargetOverride{
 		{Purpose: policy.PurposeHandoverSummary, Target: policy.TargetOverride{Source: policy.OverrideSourceDeployment, CatalogID: handoverModel, Provider: handoverProviderName}},
 		{Purpose: policy.PurposePrecompactionSummary, Target: policy.TargetOverride{Source: policy.OverrideSourceDeployment, CatalogID: compactionModel, Provider: handoverProviderName}},
-		{Purpose: policy.PurposeCompactionHandoverSummary, Target: policy.TargetOverride{Source: policy.OverrideSourceDeployment, CatalogID: compactionModel, Provider: handoverProviderName}},
 		{Purpose: policy.PurposeTitleGeneration, Target: policy.TargetOverride{Source: policy.OverrideSourceDeployment, CatalogID: hardPinModel, Provider: hardPinProvider}},
 		{Purpose: policy.PurposeClassifier, Target: policy.TargetOverride{Source: policy.OverrideSourceDeployment, CatalogID: hardPinModel, Provider: hardPinProvider}},
 		{Purpose: policy.PurposeProbe, Target: policy.TargetOverride{Source: policy.OverrideSourceDeployment, CatalogID: hardPinModel, Provider: hardPinProvider}},
@@ -750,14 +728,9 @@ func main() {
 		panic(fmt.Sprintf("inference plan resolver: %v", err))
 	}
 	var summarizer handover.Summarizer
-	var compactionHandoverSz handover.Summarizer
 	if _, ok := providerMap[handoverProviderName]; ok {
-		ps := proxy.NewProviderSummarizer(inferencePlans, inferenceExecutor, handoverProviderName, handoverModel, handoverTimeout).
-			WithCompactionModel(compactionModel).
-			WithCompactionTimeout(compactionTimeout)
-		summarizer = ps
-		compactionHandoverSz = ps.CompactionHandover()
-		logger.Info("Handover summarizer wired", "provider", handoverProviderName, "model", handoverModel, "timeout_ms", handoverTimeout.Milliseconds(), "compaction_timeout_ms", compactionTimeout.Milliseconds())
+		summarizer = proxy.NewProviderSummarizer(inferencePlans, inferenceExecutor, handoverProviderName, handoverModel, handoverTimeout)
+		logger.Info("Handover summarizer wired", "provider", handoverProviderName, "model", handoverModel, "timeout_ms", handoverTimeout.Milliseconds())
 	} else {
 		logger.Info("Handover summarizer disabled (provider not registered); switch turns will preserve full history instead", "requested_provider", handoverProviderName)
 	}
@@ -828,7 +801,7 @@ func main() {
 			hmmRosterSources[router.StrategyHMMQwen] = rosterSource
 		}
 		if topic := strings.TrimSpace(config.GetOr("PUBSUB_TOPIC_ROUTER_POLICY_INVALIDATION", "")); topic != "" {
-			subscriptionCtx, cancelSubscription := context.WithTimeout(context.Background(), 30*time.Second)
+			subscriptionCtx, cancelSubscription := context.WithTimeout(context.Background(), policyReleaseSubscriptionStartupBudget)
 			subscriptionName, cleanup, err := routerpubsub.CreateReplicaSubscription(subscriptionCtx, pubsubClient, pubsubProjectID, topic, config.GetOr("PUBSUB_SUBSCRIPTION_ROUTER_POLICY_INVALIDATION", topic))
 			cancelSubscription()
 			if err != nil {
@@ -931,7 +904,6 @@ func main() {
 		flags.KeySubscriptionExhaustedOpenRouterOnly:  boolDefault(false),
 		flags.KeyPlanUserClusterLists:                 boolDefault(false),
 		flags.KeyTurnSignalCapture:                    boolDefault(turnSignalCaptureEnabled),
-		flags.KeyTextRepetitionBreak:                  boolDefault(textRepetitionBreakEnabled),
 		flags.KeyPlannerEnabled:                       boolDefault(continuityConfig.PlannerEnabled),
 		flags.KeyScoreToolResultTurns:                 boolDefault(continuityConfig.ScoreToolResultTurns),
 		flags.KeyHMMToolResultHold:                    boolDefault(false),
@@ -966,8 +938,6 @@ func main() {
 		flags.KeyCyberRefusalFallback:                 cyberRefusalFallbackModel,
 		flags.KeyAnthropicServerFallback:              boolDefault(anthropicServerSideFallback),
 	}, hardPinExplore, ccOrchToolsCrossVendor, escapeNormalize, continuityConfig.Planner))
-
-	var sessionStrategyStore sessionstrategy.Store = postgres.NewSessionStrategyRepo(pool)
 
 	escalationStore := postgres.NewEscalationRepo(pool)
 	escalationDashboardStore := postgres.NewEscalationDashboardRepo(pool)
@@ -1016,12 +986,12 @@ func main() {
 	proxySvc := proxy.WithDeps(proxy.WithStrategyPorts(proxy.NewService(nil, dispatch.NewClients(providerMap), telemetryEmitter, pinStore, hardPinExplore, hardPinProvider, hardPinModel, repo.Telemetry), hmm.ServingPorts()), proxy.Deps{
 		Telemetry: proxy.TelemetryDeps{Clock: time.Now, SessionTurnClock: sessionTurnClock, ContentCapture: captureMode, ContentCaptureMaxBytes: captureMaxBytes, Billing: billingSvc, Flags: &proxy.TelemetryFlags{
 			TurnSignalCapture: turnSignalCaptureEnabled, NativeAnthropicResponseSignals: nativeAnthropicResponseSignals, NativeOpenAIResponseSignals: nativeOpenAIResponseSignals}},
-		Conversation: conversation.Config{Summarizer: summarizer, CompactionHandoverSummarizer: compactionHandoverSz, RouterFeedbackStore: repo.Telemetry, SessionStrategies: sessionStrategyStore,
-			FeedbackLinks: feedbackLinks, PiHandoffSecret: config.GetOr("ROUTER_PI_HANDOFF_SECRET", ""), TextRepetitionBreak: &textRepetitionBreakEnabled},
+		Conversation: conversation.Config{Summarizer: summarizer, RouterFeedbackStore: repo.Telemetry,
+			FeedbackLinks: feedbackLinks, PiHandoffSecret: config.GetOr("ROUTER_PI_HANDOFF_SECRET", "")},
 		Routing: &proxy.RoutingDeps{PrefixTrimFreeSwitch: &prefixTrimFreeSwitch, EffortEscalation: effortEscalation, AvailableModels: servedModels, DefaultBaselineModel: resolveDefaultBaselineModel(), ExcludedModels: excludedModels,
 			HardPinResolver: hardPinResolver, ExplicitUtilityHardPin: hardPinOverrideConfigured, SubAgentProvider: subAgentProvider, SubAgentModel: subAgentModel,
 			Deadline: routingpolicy.PolicyDeadline{Fallback: policyDeadlineFallback, DefaultModel: policyDeadlineDefaultModel}, GlobalAutomaticExclusions: repo.GlobalAutomaticExclusions,
-			Plans: inferencePlans, Continuity: &continuityConfig, HMM: &hmmConfig, BandSwap: bandSwapEnabled, ClassifierSessions: classifierSessions,
+			Plans: inferencePlans, Continuity: &continuityConfig, HMM: &hmmConfig, BandSwap: bandSwapEnabled, ClassifierSessions: classifierSessions, RecipeShadow: recipeShadowFor(pool, servingAdmission, availableProviders),
 			Strategies: append(append([]policy.StrategySpec{
 				{Strategy: router.StrategyHMM, Router: hmmRouter, Unavailable: hmm.ErrHMMUnavailable, Capabilities: hmmCapabilities},
 				{Strategy: router.StrategyHMMEmbedding, Router: hmmEmbeddingRouter, Unavailable: hmm.ErrHMMUnavailable, Capabilities: hmmCapabilities},
@@ -1048,7 +1018,6 @@ func main() {
 	logger.Info("Effort escalation configured", "enabled", effortEscalation)
 	logger.Info("Cross-vendor Claude Code orchestration tools configured", "enabled", ccOrchToolsCrossVendor, "task_tools_enabled", ccTaskToolsCrossVendor)
 	logger.Info("Turn signal capture configured", "enabled", turnSignalCaptureEnabled)
-	logger.Info("Text-repetition break configured", "enabled", textRepetitionBreakEnabled)
 	logger.Info("Planner configured", "enabled", continuityConfig.PlannerEnabled, "threshold_usd", continuityConfig.Planner.ThresholdUSD, "expected_remaining_turns", continuityConfig.Planner.ExpectedRemainingTurns, "tier_upgrade_enabled", continuityConfig.Planner.TierUpgradeEnabled, "corrected_economics", continuityConfig.Planner.CorrectedEconomics, "prefix_trim_free_switch", prefixTrimFreeSwitch, "routing_targets_count", len(routingTargets))
 	logger.Info("Tool-result scoring configured", "enabled", continuityConfig.ScoreToolResultTurns)
 
@@ -1125,7 +1094,7 @@ func main() {
 	waitForKeepWarm := startSubscriptionKeepWarm(processCtx, subscriptionRuntime, logger)
 	egressProbe.prepare(processCtx, logger, providerMap, envKeyedProviders, initializedOrigins)
 	logger.Info("Router startup initialization complete")
-	serverFeatures := withContentCaptureMode(withTelemetryQueries(withCredentialPorts(withEnvServerConfig(withHMMAdminPorts(server.Features{
+	serverFeatures := withContentCaptureMode(withRepositoryQueries(withVersionDetails(withCredentialPorts(withEnvServerConfig(withHMMAdminPorts(server.Features{
 		SeatUsage:                seatUsage,
 		SubscriptionLogins:       subscriptionLogins,
 		SubscriptionRefresh:      subscriptionRuntime,
@@ -1137,12 +1106,12 @@ func main() {
 		SubscriptionPoolsEnabled: subscriptionPoolsEnabled,
 		PolicyStatus:             policyStatus,
 		FeedbackLinks:            feedbackLinks,
-	}, servingAdmission, routingDistribution), defaultStrategy)), repo.Telemetry), captureMode)
+	}, servingAdmission, routingDistribution), defaultStrategy)), pool), repo), captureMode)
 	serverFeatures.EscalationAdmin = &floor.Admin{Dashboard: escalationDashboardStore, Sessions: llmEscalationStore, Configuration: llmEscalationStore, InvalidateSelection: authSvc.InvalidateInstallation, SwitchyardJudge: escalationJudge, QwenJudge: qwenEscalationJudge, SwitchyardActive: escalationJudgeActiveEnabled, Clock: time.Now}
 	if trafficCapture != nil {
 		serverFeatures.TrafficCapture = trafficCapture
 	}
-	server.RegisterWithFeatures(engine, authSvc, serverServices(proxySvc, ingressFormats), deployedModelsSource(hmmRosterModels), deploymentMode, billingSvc, readinessChecker, hmmRosterSources, analyticsSvc, serverFeatures)
+	server.RegisterWithFeatures(engine, authSvc, serverServices(proxySvc, ingressFormats), deployedModelsSource(hmmRosterModels), deploymentMode, billingSvc, readinessChecker, hmmRosterSources, analyticsSvc, withRouteRateLimiter(processCtx, serverFeatures, pool, deploymentMode, logger))
 
 	port := config.GetOr("PORT", "8080")
 	address := ":" + port
@@ -1152,7 +1121,7 @@ func main() {
 	}
 	srv := &http.Server{
 		Addr:              address,
-		Handler:           engine,
+		Handler:           server.WithClientPathPrefixes(engine),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    1 << 20,

@@ -8,21 +8,22 @@ import (
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/sessionpin"
-	"weave-os/router/internal/router/turntype"
 	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/telemetry/capture"
+	"weave-os/router/internal/telemetry/iolog"
 	"weave-os/router/internal/translate"
 )
 
 func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w http.ResponseWriter, r *http.Request) (returnErr error) {
 	ctx = credentials.WithWeaveCreditsFunding(ctx, r.Header)
-	w, finishBlindExperimentWriter := withBlindExperimentWriter(ctx, w, body)
+	w, finishBlindExperimentWriter := ingress.WithBlindExperimentWriter(ctx, w, body)
 	defer finishBlindExperimentWriter()
 	ctx = s.withSubscriptionFundingAuthorization(ctx, r.Header)
 	ctx, strategy, returnErr := withTurnInput(ctx, s, body, r.Header, router.EndpointOpenAIChat)
@@ -74,21 +75,11 @@ func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w 
 	promptText, embedInput := conversation.TurnPromptText(feats)
 	conversation.LogTurnStart(log, "ProxyOpenAIChatCompletion start", env.Stream(), feats, s.zdrLogField(ctx, observability.Preview(promptText, 200)))
 
-	betaSessionKey := deriveBetaSessionKeyForRequest(ctx, env, facts.APIKeyID, sessionKey)
-	if cmd, hasCmd := env.ExtractBetaCommand(); hasCmd {
-		log.Info("ProxyOpenAIChatCompletion beta command")
-		return (betaCommands{s}).handle(ctx, w, env, cmd, facts.InstallationID, sessionKey, betaSessionKey, feats.Tokens)
-	}
-	ctx, strategy, err = s.applySessionStrategy(ctx, strategy, facts.InstallationID, betaSessionKey)
-	if err != nil {
-		return err
-	}
-	*r = *r.WithContext(ctx)
 	forceModelSessionKey := deriveForceModelSessionKeyForRequest(ctx, env, facts.APIKeyID, sessionKey)
 
 	outcome, err := conversation.CommandDispatch{
 		Source:                  chatCommandSource{RequestEnvelope: env, routing: routingEnvelopeForRequest(ctx, env)},
-		Handlers:                turnCommands{s: s, w: w, env: env, target: sessionTarget{strategy: strategy, installationID: facts.InstallationID, sessionKey: sessionKey}, forceModelSessionKey: forceModelSessionKey, inputTokens: feats.Tokens, requestedModel: feats.Model},
+		Handlers:                turnCommands{s: s, w: w, env: env, target: routingpolicy.SessionTarget{Strategy: strategy, InstallationID: facts.InstallationID, SessionKey: sessionKey}, forceModelSessionKey: forceModelSessionKey, inputTokens: feats.Tokens, requestedModel: feats.Model},
 		Protocol:                "ProxyOpenAIChatCompletion",
 		ForceModelEnabled:       s.pinStore != nil,
 		ForceModelContinuesTurn: func(cmd translate.ForceModelResult) bool { return conversation.AgentForceModelContinuesTurn(ctx, cmd) },
@@ -131,7 +122,7 @@ func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w 
 		forceModel = headerForceModel
 	}
 	if forceModel == "" {
-		forceModel = codexSelectedModel(ctx)
+		forceModel = requestcontext.CodexSelectedModel(ctx)
 	}
 	forceCluster, taskArm, forceErr := forceClusterForTurn(s.strategyPorts, ctx, turnRequest{Strategy: strategy, InstallationID: facts.InstallationID}, r, env, feats, forceModel)
 	if forceErr != nil {
@@ -139,7 +130,7 @@ func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w 
 	}
 
 	if s.effectiveCaptureMode(ctx) != capture.Off {
-		logInboundRequestDiagnostics(log, env)
+		iolog.LogInboundRequestDiagnostics(log, env)
 	}
 
 	subAgentHint := r.Header.Get("x-weave-subagent-type")
@@ -192,7 +183,7 @@ func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w 
 	ctx = requestcontext.WithCallerModelPassthrough(ctx, routeRes.CallerModelPassthrough)
 	ctx = withPickedModelFunding(ctx, routeRes.CallerModelPassthrough, routeRes.Decision.Provider)
 	ctx = withCodexPickFunding(ctx, routeRes.Decision.Model, routeRes.Decision.Provider)
-	ctx = s.withTurnOverloadProbe(ctx, routeRes)
+	ctx = withTurnOverloadProbe(ctx, s.throttling.Overload, routeRes)
 	ctx = withRouteSessionState(ctx, routeRes)
 	routeRes.SuggestionMode = r.Header.Get("x-weave-suggestion-mode") == "true"
 	decision := routeRes.Decision
@@ -202,13 +193,6 @@ func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w 
 	pinTier := routeRes.PinTier
 	pinAgeSec := routeRes.PinAgeSec
 	logPlannerOutcome(ctx, s.strategyPorts, routeRes)
-
-	if facts.Client.ClientApp == requestcontext.ClientAppOpencode && !routeRes.CallerModelPassthrough && !routeRes.AuthoritativePerTurn && s.lifecycle.TextRepetitionBreakEnabled(ctx) && (tt == turntype.MainLoop || tt == turntype.ToolResult) {
-		if looped, count, sampleHash := conversation.DetectTextRepetition(env); looped {
-			role := roleForTier(catalog.TierFor(feats.Model))
-			return writeLoopStop(ctx, w, env, newLoopBreak(s, strategy, facts.InstallationID, sessionKey, role, decision).TextRepetition(ctx, env, count, sampleHash), feats.Tokens)
-		}
-	}
 
 	credentialCtx := credentials.ResolveAndInjectCredentials(ctx, decision.Provider, decision.Model, r.Header)
 

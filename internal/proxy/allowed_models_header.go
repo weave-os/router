@@ -8,8 +8,10 @@ import (
 
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/candidates"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/sessionpin"
+	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/translate"
 )
 
@@ -28,15 +30,16 @@ func (e *AllowedModelsHeaderError) Error() string {
 	return fmt.Sprintf("invalid %s header: %s", requestcontext.AllowedModelsHeader, e.Reason)
 }
 
-func ParseAllowedModelsHeader(raw string, installationAllowed []string) (RequestAllowedModels, error) {
+func ParseAllowedModelsHeader(raw string, installationAllowed []string, routeDecisionAliases map[string]string, gatewayModelAliases map[string]map[string]string) (RequestAllowedModels, error) {
 	requested := make([]string, 0, 4)
 	seen := make(map[string]struct{}, 4)
+	fromAlias := returnedModelNameResolver(routeDecisionAliases, gatewayModelAliases)
 	for _, part := range strings.Split(raw, ",") {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
 		}
-		canonical, _, known := resolveForceModel(part)
+		canonical, _, known := resolveForceModel(fromAlias(part))
 		if !known {
 			return RequestAllowedModels{}, &AllowedModelsHeaderError{Reason: fmt.Sprintf("%q is not a known model", part)}
 		}
@@ -68,6 +71,58 @@ func ParseAllowedModelsHeader(raw string, installationAllowed []string) (Request
 		}
 	}
 	return RequestAllowedModels{Requested: requested, Effective: effective}, nil
+}
+
+type returnedModelNameIndex struct {
+	exact  map[string]string
+	folded map[string]string
+}
+
+func returnedModelNameResolver(routeDecisionAliases map[string]string, gatewayModelAliases map[string]map[string]string) func(string) string {
+	installation := indexReturnedModelNames(routeDecisionAliases)
+	gatewayNames := indexReturnableGatewayNames(routeDecisionAliases, gatewayModelAliases)
+	return func(name string) string {
+		key := foldRouteDecisionAlias(name)
+		for _, index := range []returnedModelNameIndex{installation, gatewayNames} {
+			if model, ok := index.exact[name]; ok {
+				return model
+			}
+			if model, ok := index.folded[key]; ok {
+				return model
+			}
+		}
+		return name
+	}
+}
+
+func indexReturnedModelNames(aliases map[string]string) returnedModelNameIndex {
+	index := returnedModelNameIndex{exact: make(map[string]string, len(aliases)), folded: make(map[string]string, len(aliases))}
+	ambiguous := make(map[string]struct{})
+	ambiguousFolded := make(map[string]struct{})
+	for model, alias := range aliases {
+		alias = strings.TrimSpace(alias)
+		addReturnedModelName(index.exact, ambiguous, alias, model)
+		addReturnedModelName(index.folded, ambiguousFolded, foldRouteDecisionAlias(alias), model)
+	}
+	for name := range ambiguous {
+		delete(index.exact, name)
+	}
+	for key := range ambiguousFolded {
+		delete(index.folded, key)
+	}
+	return index
+}
+
+func addReturnedModelName(names map[string]string, ambiguous map[string]struct{}, name, model string) {
+	if existing, ok := names[name]; ok && existing != model {
+		ambiguous[name] = struct{}{}
+	}
+	names[name] = model
+}
+
+func foldRouteDecisionAlias(name string) string {
+	_, name = routingpolicy.StripEffortSuffix(name)
+	return routingpolicy.FoldModelSpelling(strings.ToLower(strings.TrimSpace(name)))
 }
 
 func requestAllowedModelsFromContext(ctx context.Context) (RequestAllowedModels, bool) {
@@ -107,7 +162,7 @@ func requestedAllowedModelsForTelemetry(ctx context.Context) []string {
 }
 
 func telemetryDecisionReason(ctx context.Context, reason string) string {
-	if _, ok := requestAllowedModelsFromContext(ctx); !ok || isUserForcedReason(reason) {
+	if _, ok := requestAllowedModelsFromContext(ctx); !ok || routingpolicy.IsUserForcedReason(reason) {
 		return reason
 	}
 	return AllowlistOverrideReasonPrefix + reason
@@ -131,7 +186,7 @@ func (s *Service) readmitForcedModel(
 	if _, ok := s.forcePolicyExcludedModels(ctx)[pin.Model]; ok {
 		return excluded
 	}
-	if advisorRejectsModel(env, pin.Model) {
+	if candidates.AdvisorRejectsModel(env, pin.Model) {
 		return excluded
 	}
 	if catalog.RequiresSignedToolHistory(pin.Model) && env.HasUnsignedToolCallHistory() {
@@ -142,10 +197,10 @@ func (s *Service) readmitForcedModel(
 		outputReserve = feats.MaxTokens
 	}
 	estimate := env.ContextOverflowTokenEstimate()
-	if modelStripsAnthropicSignatures(pin.Model) {
+	if candidates.StripsAnthropicSignatures(pin.Model) {
 		estimate -= env.SignatureTokenSavings()
 	}
-	if estimate+outputReserve > contextWindowForRequest(pin.Model, pin.Provider) {
+	if estimate+outputReserve > candidates.ContextWindow(pin.Model, pin.Provider) {
 		return excluded
 	}
 	out := make(map[string]struct{}, len(excluded))

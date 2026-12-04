@@ -144,6 +144,10 @@ grep -Fq '<!-- weave-router managed disable-routing skill -->' "$skill" \
   || fail "Codex disable-routing skill has no ownership marker"
 grep -Fq 'weave-router off --codex' "$skill" \
   || fail "Codex disable-routing skill does not use the safe off toggle"
+# The skill's npx line must not let the session's repo (its .npmrc or
+# node_modules) pick the package.
+grep -Fq "(cd \"\$HOME\" && WEAVE_SESSION_DIR=\"\$OLDPWD\" npx --prefix \"\$HOME\" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd \"\$WEAVE_SESSION_DIR\" && exec weave-router \"\$@\"' weave-router off --codex" "$skill" \
+  || fail "Codex disable-routing skill does not run a repo-independent npx"
 
 for alias in fm ufm rf; do
   alias_skill="$home/.codex/skills/$alias/SKILL.md"
@@ -174,8 +178,13 @@ grep -qx 'model = "weave-auto"' "$config" \
 
 # A repeat install must refresh one managed block, not duplicate its auth rule.
 run_hosted_install
-[ "$(grep -cx 'requires_openai_auth = true' "$config")" -eq 1 ] \
+# The beta provider carries its own copy, so expect one per managed provider.
+[ "$(grep -cx 'requires_openai_auth = true' "$config")" -eq "$(grep -cE '^\[model_providers\.(weave|weave-beta)\]$' "$config")" ] \
   || fail "repeat install duplicated the OAuth requirement"
+[ "$(grep -c '^\[model_providers\.weave\]$' "$config")" -eq 1 ] \
+  || fail "repeat install duplicated the managed provider"
+[ "$(grep -c '^\[model_providers\.weave-beta\]$' "$config")" -le 1 ] \
+  || fail "repeat install duplicated the beta provider"
 
 run_uninstall
 [ ! -e "$skill" ] || fail "uninstall did not remove the Codex disable-routing skill"
@@ -839,11 +848,34 @@ for entry in \
   ".codex/config.toml" \
   ".codex/weave-status.sh" \
   ".codex/weave-directive.sh" \
-  ".codex/.weave-router-disabled"
+  ".codex/.weave-router-disabled" \
+  ".codex/.weave-auto-hidden"
 do
   grep -qxF "$entry" "$proj_repo/.gitignore" \
     || fail "project install did not gitignore $entry"
 done
+
+# A .gitignore whose last line has no newline keeps that rule intact.
+unterminated_repo="$work/proj-repo-unterminated"
+mkdir -p "$unterminated_repo"
+git -C "$unterminated_repo" init -q .
+printf 'node_modules' >"$unterminated_repo/.gitignore"
+( cd "$unterminated_repo" && HOME="$proj_home" PATH="$test_path" WEAVE_ROUTER_KEY="rk_test_key" NO_COLOR=1 \
+    bash "$installer" --codex --scope project --quiet \
+      --base-url https://router.weaveos.com >/dev/null 2>&1 )
+grep -qxF node_modules "$unterminated_repo/.gitignore" \
+  || fail "project install fused its rule onto an unterminated .gitignore line"
+grep -qxF .codex/config.toml "$unterminated_repo/.gitignore" \
+  || fail "project install did not add its rule after an unterminated .gitignore line"
+# A read-only .gitignore that already has every rule is left alone.
+printf '%s' "$(cat "$unterminated_repo/.gitignore")" >"$unterminated_repo/.gitignore.new"
+mv "$unterminated_repo/.gitignore.new" "$unterminated_repo/.gitignore"
+chmod 444 "$unterminated_repo/.gitignore"
+( cd "$unterminated_repo" && HOME="$proj_home" PATH="$test_path" WEAVE_ROUTER_KEY="rk_test_key" NO_COLOR=1 \
+    bash "$installer" --codex --scope project --quiet \
+      --base-url https://router.weaveos.com >/dev/null 2>&1 ) \
+  || fail "project install failed on a complete read-only .gitignore"
+chmod 644 "$unterminated_repo/.gitignore"
 
 # Whatever the installer generated in .codex must actually be covered by those
 # rules -- an entry list that drifts from the files written is the failure mode.
@@ -868,6 +900,8 @@ grep -Fq -- '--scope project' "$proj_hook" \
   || fail "project-scope hook did not bake in its scope; it would flip the user-scope install"
 grep -Fq '{{SCOPE}}' "$proj_hook" \
   && fail "the installed hook still carries the unsubstituted {{SCOPE}} token"
+grep -Fq -- "--prefix \"\$HOME\" --ignore-scripts --package @weave-os/router@latest -y" "$proj_hook" \
+  || fail "the installed hook does not run a repo-independent npx"
 
 
 # ---------- an unowned file at the hook path is never registered ----------
@@ -974,5 +1008,109 @@ fi
 if [ -f "$config" ] && grep -Fq 'base_url = "http://127.0.0.1:41984/v1"' "$config"; then
   fail "failed classifier probe modified the Codex provider"
 fi
+
+# A blind experiment subject whose install skipped the Weave hooks still loses
+# the Weave Auto default at install time, and gets it back after the
+# experiment ends.
+cat >"$fake_bin/curl" <<'SHIM'
+#!/usr/bin/env bash
+out="" url=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift ;;
+    -w|-X|-H|--header|--max-time|--data-binary|-K) shift ;;
+    -*) ;;
+    *) url="$1" ;;
+  esac
+  shift
+done
+case "$url" in
+  */v1/display-settings) [ -n "${WEAVE_TEST_DISPLAY_SETTINGS:-}" ] || exit 22 ;;
+  *) exit 22 ;;
+esac
+printf '%s' "$WEAVE_TEST_DISPLAY_SETTINGS" >"$out"
+printf '200'
+SHIM
+chmod +x "$fake_bin/curl"
+rm -rf "$home/.codex" "$home/.weave"
+mkdir -p "$home/.codex"
+printf '%s\n' '[hooks]' 'SessionStart = []' >"$config"
+WEAVE_TEST_DISPLAY_SETTINGS='{"hide_weave_auto": true}' run_hosted_install
+if grep -q 'weave-router managed codex status' "$config" || grep -Fq 'weave-status.sh' "$config"; then
+  fail "the install registered Weave hooks over existing hooks"
+fi
+if grep -qx 'model = "weave-auto"' "$config"; then
+  fail "a blind experiment subject kept the Weave Auto default after install"
+fi
+grep -qx 'model_provider = "weave"' "$config" \
+  || fail "hiding Weave Auto removed the Weave provider"
+WEAVE_TEST_DISPLAY_SETTINGS='{"hide_weave_auto": false}' run_hosted_install
+grep -qx 'model = "weave-auto"' "$config" \
+  || fail "Weave Auto did not come back after the experiment ended"
+sed 's/^model = "weave-auto"$/model = "gpt-6-sol"/' "$config" >"$work/named.toml" && mv "$work/named.toml" "$config"
+WEAVE_TEST_DISPLAY_SETTINGS='{"hide_weave_auto": true}' run_hosted_install
+grep -qx 'model = "gpt-6-sol"' "$config" \
+  || fail "a subject's named model did not survive the install"
+printf '%s\n' '#!/usr/bin/env bash' 'exit 22' >"$fake_bin/curl"
+
+# ---------- another installer's marked region is never split ----------
+#
+# The Weave Codex telemetry plugin wraps its tables in begin/end comment
+# markers and deletes everything between them when it reinstalls. Its begin
+# marker sits directly above the first table header, so splicing the managed
+# block "before the first header" put routing inside that region.
+rm -rf "$home/.codex" "$home/.weave"
+mkdir -p "$home/.codex"
+cat >"$config" <<'TOML'
+approval_policy = "on-request"
+
+# --- BEGIN WEAVE TELEMETRY (managed by Weave) ---
+model = "weave-auto"
+sandbox_mode = "workspace-write"
+# telemetry settings
+
+[otel]
+environment = "prod"
+# --- END WEAVE TELEMETRY (managed by Weave) ---
+[profiles.work]
+model = "gpt-5"
+TOML
+run_install
+run_install
+python3 - "$config" <<'PY' || fail "router block was spliced into another installer's marked region"
+import sys
+import tomllib
+
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+tomllib.loads("\n".join(lines))
+foreign_begin = lines.index("# --- BEGIN WEAVE TELEMETRY (managed by Weave) ---")
+foreign_end = lines.index("# --- END WEAVE TELEMETRY (managed by Weave) ---")
+assert lines[foreign_begin + 1 : foreign_begin + 4] == ["# telemetry settings", "", "[otel]"], lines[foreign_begin + 1 : foreign_begin + 4]
+router_end = lines.index("# <<< weave-router managed <<<")
+assert router_end < foreign_begin, (router_end, foreign_begin)
+assert not any("weave-router" in line or "model_provider" in line for line in lines[foreign_begin:foreign_end])
+PY
+assert_top_level_setting model_provider weave
+assert_top_level_setting model weave-auto
+assert_top_level_setting sandbox_mode workspace-write
+assert_top_level_setting approval_policy on-request
+
+# A comment above the first header that is not the telemetry begin marker
+# stays where it is: an end marker there closes a region the block must not
+# be pulled into.
+cat >"$config" <<'TOML'
+# --- BEGIN OTHER TOOL ---
+sandbox_mode = "workspace-write"
+# --- END OTHER TOOL ---
+[profiles.work]
+model = "gpt-5"
+TOML
+run_install
+python3 - "$config" <<'PY' || fail "router block was pulled above a comment that closes another region"
+import sys
+
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+assert lines.index("# --- END OTHER TOOL ---") < lines.index("# >>> weave-router managed (do not edit between markers) >>>")
+PY
 
 echo "Codex installer routing regression tests passed"

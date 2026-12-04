@@ -6,16 +6,7 @@ import (
 	"weave-os/router/internal/feedback"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router/handover"
-	"weave-os/router/internal/router/sessionstrategy"
 )
-
-func (s *Service) WithSessionStrategyStore(store sessionstrategy.Store) *Service {
-	if s.lifecycle == nil {
-		s.lifecycle = &conversation.Lifecycle{}
-	}
-	s.lifecycle.SetSessionStrategies(store)
-	return s
-}
 
 func (s *Service) WithRouterFeedbackStore(store feedback.RouterFeedbackStore) *Service {
 	if s.lifecycle == nil {
@@ -45,26 +36,6 @@ func (s *Service) WithSummarizer(sz handover.Summarizer) *Service {
 	}
 	s.lifecycle.SetSummarizer(sz)
 	return s
-}
-
-func (s *Service) WithCompactionHandoverSummarizer(sz handover.Summarizer) *Service {
-	if s.lifecycle == nil {
-		s.lifecycle = &conversation.Lifecycle{}
-	}
-	s.lifecycle.SetCompactionHandoverSummarizer(sz)
-	return s
-}
-
-func (s *Service) WithTextRepetitionBreak(enabled bool) *Service {
-	if s.lifecycle == nil {
-		s.lifecycle = &conversation.Lifecycle{}
-	}
-	s.lifecycle.SetTextRepetitionBreak(enabled)
-	return s
-}
-
-func (s *Service) ResolveTextRepetitionBreakEnabled(ctx context.Context) bool {
-	return s.lifecycle.TextRepetitionBreakEnabled(ctx)
 }
 
 func (s *Service) WithFeedback(links *feedback.Links) *Service {

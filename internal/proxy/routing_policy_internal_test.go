@@ -3,12 +3,14 @@ package proxy
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"testing"
 	"time"
 
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/dispatch"
+	"weave-os/router/internal/routingpolicy"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -18,6 +20,7 @@ import (
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/candidates"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/subscriptions"
@@ -94,10 +97,10 @@ func TestRoutingPolicyPreservesExplicitForcedModel(t *testing.T) {
 					pins.getFound = true
 					pins.getPin = sessionpin.Pin{
 						Model: catalog.ModelIDClaudeHaiku45.String(), Provider: providers.ProviderAnthropic,
-						Reason: translate.ReasonUserForceModel, PinnedUntil: pinNeverExpires,
+						Reason: translate.ReasonUserForceModel, PinnedUntil: routingpolicy.PinNeverExpires,
 					}
 					if tc.cleared {
-						pins.getPin.Reason = userUnforcedReason
+						pins.getPin.Reason = routingpolicy.ReasonUserUnforced
 					}
 				}
 				routerSpy := &blindExperimentRouterSpy{err: errors.New("scorer must not run")}
@@ -339,7 +342,7 @@ func TestPickedCodexModelMaySpendOwnCredits(t *testing.T) {
 }
 
 func TestCodexPickFundsOnOwnPlan(t *testing.T) {
-	selected := withCodexSelectedModel(context.WithValue(context.Background(), credentials.OpenAISubscriptionContextKey{}, "codex-jwt"), "gpt-6-astra", []byte(`{"reasoning":{"effort":"high"}}`))
+	selected := requestcontext.WithCodexSelectedModel(context.WithValue(context.Background(), credentials.OpenAISubscriptionContextKey{}, "codex-jwt"), "gpt-6-astra", []byte(`{"reasoning":{"effort":"high"}}`))
 	creditFallback := context.WithValue(selected, requestcontext.InstallationPickedModelCreditFallbackContextKey{}, true)
 
 	served := withCodexPickFunding(selected, "gpt-6-astra", providers.ProviderOpenAI)
@@ -415,4 +418,24 @@ func TestClientSelectedModelKeepsPolicyPassthroughStrict(t *testing.T) {
 
 	require.ErrorIs(t, err, router.ErrNoEligibleProvider)
 	assert.Equal(t, 0, routerSpy.routeCalls)
+}
+
+func TestClientSelectedSignedHistoryModelOutsideRosterRoutesUnsignedToolHistory(t *testing.T) {
+	routed := router.Decision{Model: catalog.ModelIDClaudeHaiku45.String(), Provider: providers.ProviderAnthropic}
+	routerSpy := &blindExperimentRouterSpy{decision: routed}
+	service := withHMMPorts(NewService(routerSpy, dispatch.NewClients(nil), nil, newStubPinStore(), false, providers.ProviderAnthropic, catalog.ModelIDClaudeHaiku45.String(), nil))
+	ctx := auth.WithClientModelPassthrough(context.Background())
+	envelope, err := translate.ParseAnthropic([]byte(`{"model":"gemini-4-carbon","messages":[{"role":"user","content":"look it up"},{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"lookup","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}]}]}`))
+	require.NoError(t, err)
+	features := envelope.RoutingFeatures()
+	eligible := credentials.Eligibility{EnabledProviders: map[string]struct{}{providers.ProviderAnthropic: {}, providers.ProviderGoogle: {}}}
+	_, prefiltered := prefilterTurn(ctx, service, turnPrefilterInput{env: envelope, feats: features, eligibility: eligible, header: http.Header{}, log: slog.New(slog.DiscardHandler)})
+	request := router.Request{RequestedModel: router.ModelGemini4Carbon, EnabledProviders: eligible.EnabledProviders, Candidates: candidates.PrefilteredCandidates(prefiltered.Excluded, nil, prefiltered)}
+
+	turn, err := service.runTurnLoop(ctx, envelope, features, testTurnRequest(ctx, "api-key", uuid.New()), "", http.Header{}, request)
+
+	require.NoError(t, err)
+	assert.False(t, turn.CallerModelPassthrough, "a model that cannot replay unsigned tool history must not be served by client passthrough")
+	assert.Equal(t, routed.Model, turn.Decision.Model)
+	assert.Equal(t, 1, routerSpy.routeCalls)
 }

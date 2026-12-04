@@ -14,13 +14,14 @@ import (
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
-	"weave-os/router/internal/router/handover"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/router/turntype"
 	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/subscriptions"
 	"weave-os/router/internal/telemetry"
 	"weave-os/router/internal/telemetry/capture"
+	"weave-os/router/internal/telemetry/respobserve"
+	"weave-os/router/internal/telemetry/spans"
 	"weave-os/router/internal/translate"
 	"weave-os/router/internal/translate/toolcheck"
 	providerusage "weave-os/router/internal/usage"
@@ -29,46 +30,45 @@ import (
 )
 
 type messagesTurnDispatch struct {
-	s                         *Service
-	w                         http.ResponseWriter
-	r                         *http.Request
-	body                      []byte
-	requestStart              time.Time
-	facts                     requestcontext.RequestFacts
-	rateLimit                 *dispatch.ThrottleLedger
-	log                       *slog.Logger
-	env                       *translate.RequestEnvelope
-	sessionKey                [sessionpin.SessionKeyLen]byte
-	feats                     translate.RoutingFeatures
-	promptText                string
-	embedInput                string
-	strategy                  router.Strategy
-	taskArm                   taskArmTurn
-	inboundLastUser           translate.LastUserMessageInfo
-	inboundUserPrompt         bool
-	inboundLatestToolCalls    []byte
-	inboundSpiralSignals      conversation.SpiralSignals
-	inboundSpiralReasons      []conversation.SpiralReason
-	inboundSpiralComputed     bool
-	req                       router.Request
-	routeRes                  routingpolicy.TurnRoute
-	routeMs                   int64
-	decision                  router.Decision
-	tt                        turntype.TurnType
-	stickyHit                 bool
-	pinAgeSec                 int64
-	reqPricing                catalog.Pricing
-	actPricing                catalog.Pricing
-	effortServed              dispatch.EffortResolution
-	opts                      translate.EmitOptions
-	replayedModel             string
-	footerEchoed              bool
-	agentShadowMode           bool
-	responseBuffer            *responseCostBuffer
-	overflowEstimate          int
-	outputReserve             int
-	compactionHandoverOutcome handover.Outcome
-	escalationCapture         **capture.Writer
+	s                      *Service
+	w                      http.ResponseWriter
+	r                      *http.Request
+	body                   []byte
+	requestStart           time.Time
+	facts                  requestcontext.RequestFacts
+	rateLimit              *dispatch.ThrottleLedger
+	log                    *slog.Logger
+	env                    *translate.RequestEnvelope
+	sessionKey             [sessionpin.SessionKeyLen]byte
+	feats                  translate.RoutingFeatures
+	promptText             string
+	embedInput             string
+	strategy               router.Strategy
+	taskArm                taskArmTurn
+	inboundLastUser        translate.LastUserMessageInfo
+	inboundUserPrompt      bool
+	inboundLatestToolCalls []byte
+	inboundSpiralSignals   conversation.SpiralSignals
+	inboundSpiralReasons   []conversation.SpiralReason
+	inboundSpiralComputed  bool
+	req                    router.Request
+	routeRes               routingpolicy.TurnRoute
+	routeMs                int64
+	decision               router.Decision
+	tt                     turntype.TurnType
+	stickyHit              bool
+	pinAgeSec              int64
+	reqPricing             catalog.Pricing
+	actPricing             catalog.Pricing
+	effortServed           dispatch.EffortResolution
+	opts                   translate.EmitOptions
+	replayedModel          string
+	footerEchoed           bool
+	agentShadowMode        bool
+	responseBuffer         *responseCostBuffer
+	overflowEstimate       int
+	outputReserve          int
+	escalationCapture      **capture.Writer
 
 	bindings                []catalog.ProviderBinding
 	streamCost              *streamCostWriter
@@ -77,10 +77,10 @@ type messagesTurnDispatch struct {
 	policyOutcomeCap        *capture.Writer
 	preludeBuf              *preludeBuffer
 	sink                    http.ResponseWriter
-	refusalObs              *refusalObserver
-	toolUseObs              *toolUseObserver
+	refusalObs              *respobserve.RefusalObserver
+	toolUseObs              *respobserve.ToolUseObserver
 	earlyStop               *dispatch.EarlyStopGate
-	streamCut               *streamCutObserver
+	streamCut               *dispatch.StreamCutObserver
 	proxyStart              time.Time
 	inferenceParentCtx      context.Context
 	inferenceSpan           trace.Span
@@ -120,7 +120,7 @@ func dispatchMessagesTurn(ctx, credentialCtx context.Context, t *messagesTurnDis
 	t.prepareSinks(ctx, clientSink)
 	t.proxyStart = t.s.clock.Now()
 	t.inferenceParentCtx = ctx
-	ctx, t.inferenceSpan = startInferenceSpan(ctx, t.decision, clientSessionIDForRequest(ctx, t.env))
+	ctx, t.inferenceSpan = spans.StartInferenceSpan(ctx, t.decision, clientSessionIDForRequest(ctx, t.env))
 	defer t.inferenceSpan.End()
 	fundingCtx := t.prepareAttempt(ctx, credentialCtx)
 	ctx, err = t.dispatchAttempts(ctx, fundingCtx)
@@ -164,20 +164,23 @@ func (t *messagesTurnDispatch) prepareSinks(ctx context.Context, clientSink http
 	t.preludeBuf = newPreludeBuffer(t.contentSink)
 	var rootSink http.ResponseWriter = t.preludeBuf
 	t.sink = rootSink
-	t.refusalObs = newRefusalObserver(t.sink)
+	t.refusalObs = respobserve.NewRefusalObserver(t.sink)
 	t.sink = t.refusalObs
-	t.toolUseObs = newToolUseObserver(t.sink)
+	t.toolUseObs = respobserve.NewToolUseObserver(t.sink)
 	t.sink = t.toolUseObs
 	t.earlyStop = dispatch.NewEarlyStopGate(t.sink, t.log)
 	t.sink = t.earlyStop
 	t.preludeBuf.OnDiscard = t.earlyStop.ResetAttempt
-	t.streamCut = newStreamCutObserver(t.s.clock.Now)
-	t.streamCut.describeRequest(len(t.body), t.env)
+	t.streamCut = dispatch.NewStreamCutObserver(t.s.clock.Now)
+	t.streamCut.DescribeRequest(len(t.body), t.env)
 }
 
 func (t *messagesTurnDispatch) prepareAttempt(ctx, credentialCtx context.Context) context.Context {
 	announcementTurn := announcementTurnFor(t.routeRes, t.replayedModel)
 	t.marker = suppressMarkerIfRequested(ctx, t.r.Header, modelSelectionMarkerForRequest(t.s.strategyPorts, ctx, announcementTurn, routingMarkerFor(announcementTurn), t.decision.Model, ""))
+	if t.marker == "" && pickedModelNoticeDue(ctx, t.routeRes, t.env) {
+		t.marker = suppressMarkerIfRequested(ctx, t.r.Header, pickedModelNotice(t.decision.Model))
+	}
 	muteSlowStartFor(ctx, t.routeRes)
 	fundingCtx := ctx
 	if credentials.CredentialsFromContext(fundingCtx) == nil {
@@ -249,7 +252,7 @@ func (t *messagesTurnDispatch) dispatchAttempts(ctx, fundingCtx context.Context)
 	}
 	attempt, attemptBuildErr := buildAttempt(t.decision, t.opts, t.marker, fundingCtx)
 	if attemptBuildErr != nil && !translate.IsIntrinsicallyIncompatible(attemptBuildErr) {
-		finishInferenceSpan(t.inferenceSpan, t.decision, t.decision.Provider, -1, attemptBuildErr)
+		spans.FinishInferenceSpan(t.inferenceSpan, t.decision, t.decision.Provider, -1, attemptBuildErr)
 		return ctx, attemptBuildErr
 	}
 
@@ -280,14 +283,13 @@ func (t *messagesTurnDispatch) dispatchAttempts(ctx, fundingCtx context.Context)
 		Feats:           t.feats,
 		AgentShadowMode: t.agentShadowMode,
 
-		EarlyStop:                 t.earlyStop,
-		NoteStreamCut:             t.streamCut.noteCut,
-		AttemptBuildErr:           attemptBuildErr,
-		AnthropicTierAttempt:      boundTierAttempt(t.anthropicTierAttemptFor, t.recordFastServed),
-		Extractor:                 &t.extractor,
-		FastServed:                &t.fastServed,
-		CrossFormat:               &t.crossFormat,
-		CompactionHandoverOutcome: t.compactionHandoverOutcome,
+		EarlyStop:            t.earlyStop,
+		NoteStreamCut:        t.streamCut.NoteCut,
+		AttemptBuildErr:      attemptBuildErr,
+		AnthropicTierAttempt: boundTierAttempt(t.anthropicTierAttemptFor, t.recordFastServed),
+		Extractor:            &t.extractor,
+		FastServed:           &t.fastServed,
+		CrossFormat:          &t.crossFormat,
 	}
 	t.rescue.FlushErr = t.rescue.FlushErrAsAnthropic
 	t.rescue.ArmBaseline(ctx)
@@ -304,7 +306,6 @@ func (t *messagesTurnDispatch) dispatchAttempts(ctx, fundingCtx context.Context)
 	t.rescue.SiblingRescue(ctx)
 	t.rescue.Finish(ctx)
 	t.decision, t.marker, t.proxyErr, t.effortServed = t.rescue.Decision, t.rescue.Marker, t.rescue.ProxyErr, t.rescue.EffortServed
-	t.compactionHandoverOutcome = t.rescue.CompactionHandoverOutcome
 	t.winnerIdx, t.finalProvider = t.rescue.WinnerIdx, t.rescue.FinalProvider
 	return ctx, nil
 }
@@ -323,8 +324,8 @@ func (t *messagesTurnDispatch) settle(ctx context.Context) context.Context {
 	}
 
 	t.proxyMs = t.s.clock.Now().Sub(t.proxyStart).Milliseconds()
-	finishInferenceSpan(t.inferenceSpan, t.decision, t.finalProvider, t.winnerIdx, t.proxyErr)
-	ctx = restoreParentSpan(ctx, t.inferenceParentCtx)
+	spans.FinishInferenceSpan(t.inferenceSpan, t.decision, t.finalProvider, t.winnerIdx, t.proxyErr)
+	ctx = spans.RestoreParentSpan(ctx, t.inferenceParentCtx)
 	return ctx
 }
 
@@ -334,7 +335,7 @@ func (t *messagesTurnDispatch) finishTurn(ctx context.Context) error {
 		env: t.env, responseBuffer: t.responseBuffer, agentShadowMode: t.agentShadowMode, sessionKey: t.sessionKey, feats: t.feats, promptText: t.promptText,
 		embedInput: t.embedInput, strategy: t.strategy, taskArm: t.taskArm, inboundSpiralSignals: t.inboundSpiralSignals, inboundSpiralReasons: t.inboundSpiralReasons, inboundSpiralComputed: t.inboundSpiralComputed,
 		inboundLastUser: t.inboundLastUser, inboundUserPrompt: t.inboundUserPrompt, inboundLatestToolCalls: t.inboundLatestToolCalls, overflowEstimate: t.overflowEstimate, req: t.req, routeRes: t.routeRes,
-		decision: t.decision, tt: t.tt, stickyHit: t.stickyHit, pinAgeSec: t.pinAgeSec, routeMs: t.routeMs, compactionHandoverOutcome: t.compactionHandoverOutcome,
+		decision: t.decision, tt: t.tt, stickyHit: t.stickyHit, pinAgeSec: t.pinAgeSec, routeMs: t.routeMs,
 		reqPricing: t.reqPricing, actPricing: t.actPricing, opts: t.opts, effortServed: t.effortServed, contentCap: t.contentCap, policyOutcomeCap: t.policyOutcomeCap,
 		preludeBuf: t.preludeBuf, refusalObs: t.refusalObs, toolUseObs: t.toolUseObs, streamCut: t.streamCut, proxyStart: t.proxyStart, proxyErr: t.proxyErr,
 		crossFormat: t.crossFormat, extractor: t.extractor, respSummary: t.respSummary, reqStats: t.reqStats, marker: t.marker, fastServed: t.fastServed,

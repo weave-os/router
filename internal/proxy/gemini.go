@@ -18,21 +18,22 @@ import (
 	"weave-os/router/internal/router/candidates"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/sessionpin"
-	"weave-os/router/internal/subscriptions/entitlement"
 	"weave-os/router/internal/telemetry"
 	"weave-os/router/internal/telemetry/capture"
+	"weave-os/router/internal/telemetry/iolog"
+	"weave-os/router/internal/telemetry/spans"
 	"weave-os/router/internal/translate"
 )
 
 var ErrGeminiCrossFormatUnsupported = ingress.ErrGeminiCrossFormatUnsupported
 
 func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w http.ResponseWriter, r *http.Request) (returnErr error) {
-	ctx, strategy := credentials.WithWeaveCreditsFunding(ctx, r.Header), router.StrategyFromContext(ctx)
-	w, finishBlindExperimentWriter := withBlindExperimentWriter(ctx, w, body)
+	ctx = credentials.WithWeaveCreditsFunding(ctx, r.Header)
+	w, finishBlindExperimentWriter := ingress.WithBlindExperimentWriter(ctx, w, body)
 	defer finishBlindExperimentWriter()
 	ctx = withAttemptTrace(ctx, s.ingress.Gemini.TraceBody(body), r.Header)
-	ctx = s.withSubscriptionFundingAuthorization(ctx, r.Header)
-	ctx, returnErr = s.withClassifierInput(ctx, strategy, body, router.EndpointGeminiGenerate)
+	ctx = withoutCodexFundingForGeminiCrossFormat(s.withSubscriptionFundingAuthorization(ctx, r.Header))
+	ctx, strategy, returnErr := withTurnClassifierInput(ctx, s, body, router.EndpointGeminiGenerate)
 	if returnErr != nil {
 		return returnErr
 	}
@@ -43,7 +44,7 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 	}
 
 	if subscriptionStateModelsEnabled(ctx) {
-		ctx = context.WithValue(ctx, subscriptionStateAllowedModelsKey{}, modelSet(installationSubscriptionModelsWhenInactiveFromContext(ctx)))
+		ctx = context.WithValue(ctx, subscriptionStateAllowedModelsKey{}, candidates.ModelSet(installationSubscriptionModelsWhenInactiveFromContext(ctx)))
 		ctx = context.WithValue(ctx, credentials.SubscriptionAPIOnlyKey{}, true)
 	}
 	ctx, rateLimit := s.withRateLimitTurn(ctx)
@@ -84,7 +85,7 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 	)
 
 	if s.effectiveCaptureMode(ctx) != capture.Off {
-		logInboundRequestDiagnostics(log, env)
+		iolog.LogInboundRequestDiagnostics(log, env)
 	}
 
 	subAgentHint := r.Header.Get("x-weave-subagent-type")
@@ -98,45 +99,20 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 	if eligibilityErr != nil {
 		return eligibilityErr
 	}
-	enabledProviders := eligibility.EnabledProviders
 	excluded := s.excludedModelsForRequest(ctx)
 	outputReserve := contextWindowOutputReserve
 	if feats.MaxTokens > outputReserve {
 		outputReserve = feats.MaxTokens
 	}
 	prefiltered := candidates.Prefilter(candidates.PrefilterRequest{
-		Envelope: env, ImageCount: feats.ImageCount, OutputReserve: outputReserve, Eligibility: eligibility,
+		Envelope: env, RequestedModel: feats.Model, ImageCount: feats.ImageCount, OutputReserve: outputReserve, Eligibility: eligibility,
 		Excluded: excluded, Available: s.routing.AvailableModels(),
-		AdvisorExclusions: advisorExclusions(env, s.routableUniverse()),
+		AdvisorExclusions: candidates.AdvisorExclusions(env, s.routableUniverse()),
 	})
-	logPrefilter(log, env, feats.ImageCount, outputReserve, prefiltered)
-	excluded, overflowEstimate := prefiltered.Excluded, prefiltered.OverflowEstimate
+	candidates.LogPrefilter(log, env, feats.ImageCount, outputReserve, prefiltered)
+	overflowEstimate := prefiltered.OverflowEstimate
 
-	routingPromptText, routingMessages := routingInputForRequest(ctx, env, promptText)
-	routeRequest := router.Request{
-		RequestedModel:               feats.Model,
-		ForceCluster:                 forceCluster,
-		EstimatedInputTokens:         feats.Tokens,
-		HasTools:                     feats.HasTools,
-		HasImages:                    feats.HasImages,
-		ImageCount:                   feats.ImageCount,
-		TranslationRequirements:      env.TranslationRequirements(router.EndpointGeminiGenerate),
-		ReasoningConfigurationSHA256: env.ReasoningConfigurationSHA256(),
-		ToolConfigurationSHA256:      env.ToolConfigurationSHA256(),
-		PromptText:                   routingPromptText,
-		ConversationMessages:         routingMessages,
-		AvailableTools:               availableToolsForRouting(env),
-		Tools:                        toolsForRouting(env),
-		ClientSessionID:              clientSessionIDForRequest(ctx, env),
-		EnabledProviders:             enabledProviders,
-		CustomBindings:               eligibility.CustomBindings,
-		GatewayProviders:             s.gatewayProvidersForRequest(ctx),
-		Candidates:                   prefilteredCandidates(ctx, excluded, prefiltered),
-		PreferredModels:              preferredModelsForRequest(ctx),
-		RoutingKnobs:                 router.RoutingKnobsFromContext(ctx),
-		ClusterArmOverrides:          clusterArmOverridesForRequest(ctx),
-		ProductEligibility:           entitlement.ModelBoundaryFromContext(ctx),
-	}
+	routeRequest := geminiRouteRequest(ctx, s, r.Header, geminiRouteInput{env: env, feats: feats, forceCluster: forceCluster, promptText: promptText, eligibility: eligibility, prefiltered: prefiltered})
 	routeRes, routeMs, err := routeTurn(ctx, s, s.clock, log, routeTurnRequest{
 		Request:        routeRequest,
 		Started:        s.clock.Now(),
@@ -177,7 +153,7 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 		reqPricing: reqPricing, actPricing: actPricing, start: requestStart,
 	})
 
-	if err := s.ingress.Gemini.CheckTarget(decision.Provider); err != nil {
+	if err := s.ingress.Gemini.CheckTarget(decision.Provider); err != nil && !routeRequest.TranslationRequirements.CrossFormatEmit {
 		return err
 	}
 
@@ -191,7 +167,7 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 	effortServed.Apply(&opts)
 	ctx = credentials.ResolveAndInjectCredentials(ctx, decision.Provider, decision.Model, r.Header)
 
-	prep, emitErr := env.PrepareGemini(r.Header, geminiOptionsForTurn(opts, routeRes.TurnType))
+	prep, emitErr := env.PrepareGemini(r.Header, routingpolicy.GeminiOptionsForTurn(opts, routeRes.TurnType))
 	if emitErr != nil {
 		log.Error("Failed to emit Gemini body", "err", emitErr)
 		return fmt.Errorf("emit body: %w", emitErr)
@@ -199,7 +175,7 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 
 	proxyStart := s.clock.Now()
 	inferenceParentCtx := ctx
-	ctx, inferenceSpan := startInferenceSpan(ctx, decision, clientSessionIDForRequest(ctx, env))
+	ctx, inferenceSpan := spans.StartInferenceSpan(ctx, decision, clientSessionIDForRequest(ctx, env))
 	defer inferenceSpan.End()
 	var extractor *telemetry.UsageExtractor
 	clientSink := w
@@ -221,12 +197,7 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 		if noticeErr != nil {
 			return fmt.Errorf("emit Gemini router notice: %w", noticeErr)
 		}
-		proxySink := attemptSink
-		if s.usageRequired() {
-			extractor, proxySink = s.turnTelemetry.newUsageExtractor(attemptSink, d.Provider)
-		}
-		preludeBuf.Seal()
-		err := p.Proxy(actx, d, prep, proxySink, r)
+		err := proxyGeminiAttempt(actx, geminiAttempt{env: env, r: r, opts: opts, nativePrep: prep, decision: d, upstream: p, sink: attemptSink, prelude: preludeBuf, telemetry: s.turnTelemetry, usageRequired: s.usageRequired(), extractor: &extractor, log: log})
 		if err == nil && env.Stream() && !preludeBuf.Committed() {
 			return translate.ErrStreamEmpty
 		}
@@ -235,12 +206,12 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 		}
 		return err
 	}
-	winnerIdx, proxyErr := s.dispatchWithFallback(ctx, dispatch.FailoverInputs{
+	winnerIdx, proxyErr := fallbackFor(s).Dispatch(ctx, dispatch.FailoverInputs{
 		Writer:          contentSink,
 		Prelude:         preludeBuf,
 		InitialDecision: decision,
 		Bindings:        bindings,
-		Attempt:         attempt,
+		Attempt:         withGoogleSubscriptionPaidFallback(attempt, preludeBuf.Committed),
 		FlushErr: func(w http.ResponseWriter, err error) {
 			if env.Stream() && preludeBuf.PreludeSent() {
 				s.ingress.Gemini.WriteStreamError(w)
@@ -258,8 +229,8 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 	if winnerIdx >= 0 && winnerIdx < len(bindings) {
 		finalProvider = bindings[winnerIdx].Provider
 	}
-	finishInferenceSpan(inferenceSpan, decision, finalProvider, winnerIdx, proxyErr)
-	ctx = restoreParentSpan(ctx, inferenceParentCtx)
+	spans.FinishInferenceSpan(inferenceSpan, decision, finalProvider, winnerIdx, proxyErr)
+	ctx = spans.RestoreParentSpan(ctx, inferenceParentCtx)
 	decision.Provider = finalProvider
 	if actBindingPricing, ok := servedPricing(finalProvider, decision.Model, false); ok {
 		actPricing = actBindingPricing

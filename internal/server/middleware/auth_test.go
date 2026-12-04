@@ -173,6 +173,14 @@ func (fakeInstallationRepository) UpdateExcludedModels(ctx context.Context, exte
 	return errors.New("not used")
 }
 
+func (fakeInstallationRepository) UpdateRouteRequestsPerMinute(context.Context, string, *int) error {
+	return nil
+}
+
+func (fakeInstallationRepository) UpdateRouteDecisionModelAliases(context.Context, string, string, map[string]string) error {
+	return errors.New("not used")
+}
+
 func (fakeInstallationRepository) UpdateFastModeModels(ctx context.Context, externalID, id string, models []string) error {
 	return errors.New("not used")
 }
@@ -219,6 +227,7 @@ func TestWithAuthPrefersRouterKeyHeader(t *testing.T) {
 		PolicyShadowStrategy: "future-policy", PolicyDebugEnabled: true,
 		PolicyRoutingIntent: "high", AITrainingAllowed: true,
 		ShowModelSelectionReasoning: true,
+		RouteDecisionModelAliases:   map[string]string{"gpt-6-luna": "openai-gpt-6-luna"},
 	}
 	repo := &fakeAPIKeyRepository{byHash: map[string]fakeKeyRow{
 		hash: {apiKey: apiKey, installation: installation},
@@ -239,6 +248,7 @@ func TestWithAuthPrefersRouterKeyHeader(t *testing.T) {
 		assert.Equal(t, "high", ctx.Value(requestcontext.PolicyRoutingIntentContextKey{}))
 		assert.Equal(t, true, ctx.Value(requestcontext.PolicyTrainingAllowedContextKey{}))
 		assert.Equal(t, true, ctx.Value(requestcontext.InstallationShowModelSelectionReasoningContextKey{}))
+		assert.Equal(t, map[string]string{"gpt-6-luna": "openai-gpt-6-luna"}, requestcontext.RouteDecisionModelAliasesFromContext(ctx))
 		c.Status(http.StatusOK)
 	})
 

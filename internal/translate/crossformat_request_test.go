@@ -1255,7 +1255,7 @@ func TestCrossFormat_AnthropicToGemini_EmptyToolInput(t *testing.T) {
 	require.True(t, ok, "args must be a JSON object")
 	assert.Empty(t, args)
 }
-func TestCrossFormat_GeminiToAnthropic_IsUnsupported(t *testing.T) {
+func TestCrossFormat_GeminiToAnthropic_TranslatesRequest(t *testing.T) {
 	body := []byte(`{
 		"model": "gemini-2.5-pro",
 		"contents": [{"role": "user", "parts": [{"text": "hello"}]}]
@@ -1263,11 +1263,13 @@ func TestCrossFormat_GeminiToAnthropic_IsUnsupported(t *testing.T) {
 	env, err := translate.ParseGemini(body)
 	require.NoError(t, err)
 
-	_, err = env.PrepareAnthropic(http.Header{}, translate.EmitOptions{TargetModel: "claude-sonnet-4-20250514"})
-	assert.Error(t, err, "Gemini→Anthropic request translation is not implemented and must return an error")
+	prep, err := env.PrepareAnthropic(http.Header{}, translate.EmitOptions{TargetModel: "claude-sonnet-4-20250514"})
+	require.NoError(t, err)
+	assert.Equal(t, "claude-sonnet-4-20250514", gjson.GetBytes(prep.Body, "model").String())
+	assert.Equal(t, "hello", gjson.GetBytes(prep.Body, "messages.0.content.0.text").String())
 }
 
-func TestCrossFormat_GeminiToOpenAI_IsUnsupported(t *testing.T) {
+func TestCrossFormat_GeminiToOpenAI_TranslatesRequest(t *testing.T) {
 	body := []byte(`{
 		"model": "gemini-2.5-pro",
 		"contents": [{"role": "user", "parts": [{"text": "hello"}]}]
@@ -1275,9 +1277,12 @@ func TestCrossFormat_GeminiToOpenAI_IsUnsupported(t *testing.T) {
 	env, err := translate.ParseGemini(body)
 	require.NoError(t, err)
 
-	_, err = env.PrepareOpenAI(http.Header{}, translate.EmitOptions{TargetModel: "gpt-4", TargetProvider: "openai"})
-	assert.Error(t, err, "Gemini→OpenAI request translation is not implemented and must return an error")
+	prep, err := env.PrepareOpenAI(http.Header{}, translate.EmitOptions{TargetModel: "gpt-4", TargetProvider: "openai"})
+	require.NoError(t, err)
+	assert.Equal(t, "gpt-4", gjson.GetBytes(prep.Body, "model").String())
+	assert.Equal(t, "user", gjson.GetBytes(prep.Body, "messages.0.role").String())
 }
+
 func TestCrossFormat_OpenAIToAnthropic_ScalarFieldsCarriedThrough(t *testing.T) {
 	body := []byte(`{
 		"model": "gpt-4",

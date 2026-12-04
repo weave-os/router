@@ -50,6 +50,8 @@ type RouterBlindRouterExperimentConfiguration struct {
 	CohortTimezone     *string
 	CohortRevision     *int32
 	SessionMode        bool
+	// Model every experiment-passthrough turn serves. NULL keeps the client-detected baseline, which exists only for Claude Code and Codex.
+	ControlModel *string
 }
 
 type RouterBlindRouterExperimentEmergencyOverride struct {
@@ -245,6 +247,14 @@ type RouterGlobalAutomaticRoutingExclusion struct {
 	CreatedBy *string
 }
 
+// Opt-in serving channels an installation may be admitted to; stable and internal stay enrollment-decided
+type RouterInstallationChannelPermission struct {
+	InstallationID uuid.UUID
+	Channel        string
+	Generation     int64
+	UpdatedAt      pgtype.Timestamptz
+}
+
 type RouterInstallationLaneEnrollment struct {
 	InstallationID       uuid.UUID
 	InternalEnrolled     bool
@@ -260,10 +270,25 @@ type RouterInstallationProfileAssignment struct {
 	UpdatedAt            pgtype.Timestamptz
 }
 
+type RouterInstallationRequestWindow struct {
+	InstallationID uuid.UUID
+	WindowStart    pgtype.Timestamptz
+	RequestCount   int64
+}
+
 type RouterInstallationRoutingAssignment struct {
 	InstallationID uuid.UUID
 	RouterUserID   uuid.UUID
 	Revision       int64
+}
+
+// Serving profile key per installation for automatic routing models other than weave-auto; exact active revisions are owned by GCS selection sets
+type RouterInstallationRoutingModelProfileAssignment struct {
+	InstallationID       uuid.UUID
+	RoutingModel         string
+	ProfileKey           uuid.UUID
+	AssignmentGeneration int64
+	UpdatedAt            pgtype.Timestamptz
 }
 
 type RouterInstallationRoutingPolicy struct {
@@ -518,6 +543,11 @@ type RouterModelRouterInstallation struct {
 	PickedModelCreditFallbackEnabled       bool
 	WeaveCreditInferenceEnabled            bool
 	PoolSubjectID                          pgtype.UUID
+	ServingReleaseHeadersEnabled           bool
+	// Catalog model id -> model name compact /v1/route returns; keys are the route-decision model list; NULL means the route_decision_models flag list with catalog ids
+	RouteDecisionModelAliases []byte
+	// POST /v1/route requests per minute across every router replica and serving channel; NULL uses the router default (ROUTER_ROUTE_DEFAULT_REQUESTS_PER_MINUTE)
+	RouteRequestsPerMinute *int32
 }
 
 type RouterModelRouterRequestTelemetry struct {
@@ -759,6 +789,14 @@ type RouterModelRouterRequestTelemetry struct {
 	BlindExperimentModelChanged     *bool
 	BlindExperimentMode             *string
 	BlindExperimentSessionKey       *string
+	WorkerRevision                  *string
+	WorkerImageDigest               *string
+	WorkerConfigurationSha256       *string
+	ServingPolicySha256             *string
+	EffectiveStrategy               *string
+	ClassifierReleaseID             *string
+	ClassifierEnabledVariants       *string
+	FlagOverridesSha256             *string
 }
 
 type RouterModelRouterSubscriptionAccount struct {
@@ -785,6 +823,7 @@ type RouterModelRouterSubscriptionAccount struct {
 	CredentialFirstRejectedAt     pgtype.Timestamp
 	CredentialLastRejectionReason *string
 	TokenRefreshedAt              pgtype.Timestamptz
+	QuotaReactivatedAt            pgtype.Timestamptz
 }
 
 type RouterModelRouterSubscriptionAccountInstallation struct {
@@ -842,6 +881,18 @@ type RouterModelRouterUserSeatUsage struct {
 	SecondaryResetsAt      pgtype.Timestamptz
 	OverageInUse           bool
 	ObservedAt             pgtype.Timestamptz
+}
+
+type RouterModelRouterUserSpendGrant struct {
+	ID              uuid.UUID
+	RouterUserID    uuid.UUID
+	Month           pgtype.Date
+	AmountUsdMicros int64
+	Reason          *string
+	ApprovedBy      *string
+	CreatedBy       string
+	IdempotencyKey  *string
+	CreatedAt       pgtype.Timestamptz
 }
 
 type RouterModelRouterUserSpendLimit struct {
@@ -943,6 +994,17 @@ type RouterPolicyShadowDecision struct {
 	ShadowLatencyMs             int64
 	ShadowError                 *string
 	ModelsAgree                 bool
+	ShadowRoutingModel          *string
+	ServingProfileKey           *string
+	ShadowProfileKey            *string
+	ClassifierPredictedLabel    *string
+	ServingPolicyGroup          *string
+	ShadowPolicyGroup           *string
+	ServingRosterArmID          *string
+	ShadowRosterArmID           *string
+	ServingTarget               *string
+	RequestedModel              *string
+	ServingReleaseID            *string
 }
 
 type RouterProductionRequestTelemetry struct {
@@ -1090,6 +1152,7 @@ type RouterSessionPin struct {
 	TurnStrikes               []string
 	ForcedThreadKey           string
 	TokenizerCalibration      []byte
+	ModelCaches               []byte
 }
 
 type RouterSessionPinRecoveryProbeLease struct {
@@ -1132,6 +1195,19 @@ type RouterSessionTurnClock struct {
 	LastResponseEndedAt pgtype.Timestamptz
 	LastServedModel     string
 	UpdatedAt           pgtype.Timestamptz
+}
+
+type RouterSpendLimitChange struct {
+	ID             uuid.UUID
+	OrganizationID string
+	RouterUserID   pgtype.UUID
+	Kind           string
+	OldValue       []byte
+	NewValue       []byte
+	Reason         *string
+	ApprovedBy     *string
+	Actor          string
+	CreatedAt      pgtype.Timestamptz
 }
 
 // ARCHIVED: retired shadow spiral detections, kept read-only for posterity. Nothing writes here.

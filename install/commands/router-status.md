@@ -5,6 +5,6 @@ allowed-tools: Bash(npx:*)
 
 Report whether Claude Code is using the Weave Router by running:
 
-`npx @weave-os/router status --claude{{SCOPE}}`
+`(cd "${HOME:?}" && WEAVE_SESSION_DIR="$OLDPWD" npx --prefix "$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router status --claude{{SCOPE}})`
 
 Then summarize the result for me in one line.

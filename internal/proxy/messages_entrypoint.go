@@ -16,7 +16,6 @@ import (
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
-	"weave-os/router/internal/router/handover"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/router/turntype"
 	"weave-os/router/internal/routingpolicy"
@@ -27,7 +26,7 @@ import (
 
 func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.ResponseWriter, r *http.Request) (returnErr error) {
 	ctx = credentials.WithWeaveCreditsFunding(ctx, r.Header)
-	w, finishBlindExperimentWriter := withBlindExperimentWriter(ctx, w, body)
+	w, finishBlindExperimentWriter := ingress.WithBlindExperimentWriter(ctx, w, body)
 	defer finishBlindExperimentWriter()
 	if websearch.IsClaudeCodeWebSearchHelper(body) {
 		r = r.Clone(ctx)
@@ -104,18 +103,6 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 	promptText, embedInput := conversation.TurnPromptText(feats)
 	conversation.LogTurnStart(log, "ProxyMessages start", env.Stream(), feats, s.zdrLogField(ctx, observability.Preview(promptText, 200)))
 
-	if !agentShadowMode {
-		betaSessionKey := deriveBetaSessionKeyForRequest(ctx, env, facts.APIKeyID, sessionKey)
-		if cmd, hasCmd := env.ExtractBetaCommand(); hasCmd {
-			log.Info("ProxyMessages beta command")
-			return (betaCommands{s}).handle(ctx, w, env, cmd, facts.InstallationID, sessionKey, betaSessionKey, feats.Tokens)
-		}
-		ctx, strategy, err = s.applySessionStrategy(ctx, strategy, facts.InstallationID, betaSessionKey)
-		if err != nil {
-			return err
-		}
-		*r = *r.WithContext(ctx)
-	}
 	forceModelSessionKey := deriveForceModelSessionKeyForRequest(ctx, env, facts.APIKeyID, sessionKey)
 	if conversation.PreparingHandoff(ctx) && !s.authoritativePerTurnSelection(ctx, strategy) {
 		return writePreparedHandoff(w, preparedHandoff{Bypass: true})
@@ -126,7 +113,7 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 	if !agentShadowMode {
 		outcome, err := conversation.CommandDispatch{
 			Source:                  env,
-			Handlers:                turnCommands{s: s, w: w, env: env, target: sessionTarget{strategy: strategy, installationID: facts.InstallationID, sessionKey: sessionKey}, forceModelSessionKey: forceModelSessionKey, inputTokens: feats.Tokens, requestedModel: feats.Model},
+			Handlers:                turnCommands{s: s, w: w, env: env, target: routingpolicy.SessionTarget{Strategy: strategy, InstallationID: facts.InstallationID, SessionKey: sessionKey}, forceModelSessionKey: forceModelSessionKey, inputTokens: feats.Tokens, requestedModel: feats.Model},
 			Protocol:                "ProxyMessages",
 			ForceModelEnabled:       s.pinStore != nil,
 			ForceModelContinuesTurn: func(cmd translate.ForceModelResult) bool { return cmd.FromToolResult },
@@ -149,7 +136,7 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 	feats, promptText, embedInput = preRoute.feats, preRoute.promptText, preRoute.embedInput
 	taskArm, req, routeStart, outputReserve, overflowEstimate := preRoute.taskArm, preRoute.req, preRoute.routeStart, preRoute.outputReserve, preRoute.overflowEstimate
 	inboundSpiralSignals, inboundSpiralReasons, inboundSpiralComputed := preRoute.inboundSpiralSignals, preRoute.inboundSpiralReasons, preRoute.inboundSpiralComputed
-	inboundToolCallCount, inboundLastUser, inboundUserPrompt, inboundLatestToolCalls := preRoute.inboundToolCallCount, preRoute.inboundLastUser, preRoute.inboundUserPrompt, preRoute.inboundLatestToolCalls
+	inboundLastUser, inboundUserPrompt, inboundLatestToolCalls := preRoute.inboundLastUser, preRoute.inboundUserPrompt, preRoute.inboundLatestToolCalls
 	routeRes, _, routeErr := routeTurn(ctx, s, s.clock, log, routeTurnRequest{
 		Request:        req,
 		Started:        routeStart,
@@ -177,7 +164,7 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 	}
 	ctx = requestcontext.WithCallerModelPassthrough(ctx, routeRes.CallerModelPassthrough)
 	ctx = withPickedModelFunding(ctx, routeRes.CallerModelPassthrough, routeRes.Decision.Provider)
-	ctx = s.withTurnOverloadProbe(ctx, routeRes)
+	ctx = withTurnOverloadProbe(ctx, s.throttling.Overload, routeRes)
 	if conversation.PreparingHandoff(ctx) {
 		return s.finishHandoffPreparation(ctx, strategy, w, env, req, routeRes)
 	}
@@ -218,24 +205,12 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 	routeMs := s.clock.Now().Sub(routeStart).Milliseconds()
 	logPlannerOutcome(ctx, s.strategyPorts, routeRes)
 
-	postOutcome, err := conversation.PostRouteChecks{
-		AgentShadowMode: agentShadowMode, Route: routeRes, Env: env, Features: feats, PromptText: promptText, ToolCallCount: inboundToolCallCount,
-		ToolBearing: inboundToolCallCount > 0 || inboundLastUser.HasToolResult, ClientBudget: clientBudget, Scope: req,
-		LoopBreak:  newLoopBreak(s, strategy, facts.InstallationID, routeRes.SessionKey, roleForTier(catalog.TierFor(feats.Model)), decision),
-		NoProgress: s.lifecycle.NoProgress(), Now: s.clock.Now, TextRepetitionEnabled: s.lifecycle.TextRepetitionBreakEnabled(ctx),
+	if err := (conversation.PostRouteChecks{
+		AgentShadowMode: agentShadowMode, Route: routeRes, Env: env, ClientBudget: clientBudget, Scope: req,
 		RecoverClientCompaction: !callerModelPassthroughActive(ctx), SummaryMaxTokens: DefaultCompactionMaxTokens, ClientDefaultWindow: claudeCodeDefaultWindow,
-		HandoverEligible: !subscriptionStateModelsEnabled(ctx) && decision.Provider != providers.ProviderAnthropic,
-		RunCompactionHandover: func(ctx context.Context) handover.Outcome {
-			return s.runCompactionHandover(ctx, env, r.Header, decision.Model, req)
-		},
-	}.Run(ctx)
-	if err != nil {
+	}).Run(ctx); err != nil {
 		return err
 	}
-	if postOutcome.LoopStopped {
-		return writeLoopStop(ctx, w, env, postOutcome.LoopStopMessage, feats.Tokens)
-	}
-	compactionHandoverOutcome := postOutcome.CompactionHandover
 
 	credentialCtx := credentials.ResolveAndInjectCredentials(ctx, decision.Provider, decision.Model, r.Header)
 
@@ -292,7 +267,7 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 		inboundSpiralReasons: inboundSpiralReasons, inboundSpiralComputed: inboundSpiralComputed, req: req, routeRes: routeRes, routeMs: routeMs,
 		decision: decision, tt: tt, stickyHit: stickyHit, pinAgeSec: pinAgeSec, reqPricing: reqPricing, actPricing: actPricing, effortServed: effortServed,
 		opts: opts, replayedModel: replayedModel, footerEchoed: footerEchoed, agentShadowMode: agentShadowMode, responseBuffer: responseBuffer,
-		overflowEstimate: overflowEstimate, outputReserve: outputReserve, compactionHandoverOutcome: compactionHandoverOutcome,
+		overflowEstimate: overflowEstimate, outputReserve: outputReserve,
 		escalationCapture: &escalationCapture,
 	})
 	return err

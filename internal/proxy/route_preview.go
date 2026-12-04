@@ -6,14 +6,16 @@ import (
 	"net/http"
 
 	"github.com/google/uuid"
+	"github.com/tidwall/gjson"
 
+	"weave-os/router/internal/flags"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/candidates"
 	"weave-os/router/internal/router/policy"
-	"weave-os/router/internal/router/sessionpin"
+	"weave-os/router/internal/telemetry/spans"
 	"weave-os/router/internal/translate"
 )
 
@@ -22,12 +24,12 @@ func (s *Service) anthropicRoutingRequest(
 	body []byte,
 	headers http.Header,
 	ingress string,
-) (context.Context, router.Request, error) {
+) (context.Context, router.Strategy, *translate.RequestEnvelope, router.Request, error) {
 	ctx = s.withUsageObserver(ctx, headers)
 	log := observability.FromContext(ctx)
 	cleanBody, err := stripRoutingMarkerFromMessages(body)
 	if err != nil {
-		return ctx, router.Request{}, fmt.Errorf("strip routing marker: %w", err)
+		return ctx, "", nil, router.Request{}, fmt.Errorf("strip routing marker: %w", err)
 	}
 	if withoutFooter, footerErr := translate.StripFeedbackFooterFromMessages(cleanBody); footerErr != nil {
 		log.Error("Failed to strip feedback footer from route preview", "err", footerErr)
@@ -44,33 +46,25 @@ func (s *Service) anthropicRoutingRequest(
 
 	env, err := translate.ParseAnthropic(cleanBody)
 	if err != nil {
-		return ctx, router.Request{}, fmt.Errorf("parse request: %w", err)
+		return ctx, "", nil, router.Request{}, fmt.Errorf("parse request: %w", err)
 	}
 
-	clientIdentity := requestcontext.ClientIdentityFrom(ctx)
-	headerIdentity := requestcontext.ClientIdentityFromHeaders(headers)
-	if clientIdentity.ClientApp == "" {
-		clientIdentity.ClientApp = headerIdentity.ClientApp
-	}
-	if clientIdentity.UserAgent == "" {
-		clientIdentity.UserAgent = headerIdentity.UserAgent
-	}
+	clientIdentity := routeClientIdentity(ctx, headers, cleanBody)
 	ctx = requestcontext.WithClientIdentity(ctx, clientIdentity)
 	ctx = requestcontext.WithClientBudget(ctx, resolveClientBudget(clientIdentity, headers, env.Model(), modelVariant1M))
 
 	apiKeyID, _ := ctx.Value(requestcontext.APIKeyIDContextKey{}).(string)
-	var sessionKey [sessionpin.SessionKeyLen]byte
-	ctx, log, sessionKey = bindRequestLogger(ctx, env, apiKeyID, "", ingress)
+	ctx, log, _ = bindRequestLogger(ctx, env, apiKeyID, "", ingress)
 	if removed := env.StripRouterFeedbackArtifacts(); removed > 0 {
 		log.Info("Stripped router-feedback artifacts from route preview", "removed_messages", removed)
 	}
-	if removed := env.StripBetaArtifacts(); removed > 0 {
-		log.Info("Stripped beta artifacts from route preview", "removed_messages", removed)
+	if removed := env.StripRetiredBetaHistory(); removed > 0 {
+		log.Info("Stripped retired beta history from route preview", "removed_messages", removed)
 	}
-	ctx, _, err = s.applySessionStrategy(ctx, router.StrategyFromContext(ctx), requestcontext.InstallationIDFromContext(ctx), deriveBetaSessionKeyForRequest(ctx, env, apiKeyID, sessionKey))
-	if err != nil {
-		return ctx, router.Request{}, err
+	if removed := env.StripRetiredBetaNotices(); removed > 0 {
+		log.Info("Stripped retired beta notices from route preview", "removed_messages", removed)
 	}
+	strategy := router.StrategyFromContext(ctx)
 	features := env.RoutingFeatures()
 	ctx = requestcontext.WithRequestImageCount(ctx, features.ImageCount)
 	promptText := features.PromptText
@@ -95,8 +89,8 @@ func (s *Service) anthropicRoutingRequest(
 		excluded,
 		s.routing.AvailableModels(),
 	)
-	excluded, _ = candidates.ExcludeGemini3xOnUnsignedHistory(env, excluded, s.routing.AvailableModels())
-	excluded, _ = excludeAdvisorOutrankingModels(env, excluded, s.routableUniverse())
+	excluded, _ = candidates.ExcludeGemini3xOnUnsignedHistory(env, excluded, candidates.WithModel(s.routing.AvailableModels(), features.Model))
+	excluded, _ = candidates.ExcludeAdvisorOutrankingModels(env, excluded, s.routableUniverse())
 
 	organizationID, _ := ctx.Value(requestcontext.ExternalIDContextKey{}).(string)
 	installationID := ""
@@ -104,7 +98,7 @@ func (s *Service) anthropicRoutingRequest(
 		installationID = id.String()
 	}
 	routingPromptText, routingMessages := routingInputForRequest(ctx, env, promptText)
-	return ctx, router.Request{
+	return ctx, strategy, env, router.Request{
 		RequestedModel:               features.Model,
 		ClientBudget:                 requestcontext.ClientBudgetFrom(ctx),
 		EstimatedInputTokens:         features.Tokens,
@@ -131,7 +125,7 @@ func (s *Service) anthropicRoutingRequest(
 }
 
 func (s *Service) PreviewAnthropicRoute(ctx context.Context, body []byte, headers http.Header) (policy.PreviewResult, error) {
-	ctx, req, err := s.anthropicRoutingRequest(ctx, body, headers, "anthropic_route_preview")
+	ctx, strategy, _, req, err := s.anthropicRoutingRequest(ctx, body, headers, "anthropic_route_preview")
 	if err != nil {
 		return policy.PreviewResult{}, err
 	}
@@ -140,7 +134,6 @@ func (s *Service) PreviewAnthropicRoute(ctx context.Context, body []byte, header
 		return policy.PreviewResult{}, err
 	}
 	req = s.withPolicyRequestContext(ctx, req)
-	strategy := router.StrategyFromContext(ctx)
 	registered, ok := s.strategies[strategy]
 	if !ok || registered.router == nil {
 		return policy.PreviewResult{}, fmt.Errorf("strategy %q requested but no router configured: %w", strategy, router.StrategyUnavailableError(strategy))
@@ -150,4 +143,76 @@ func (s *Service) PreviewAnthropicRoute(ctx context.Context, body []byte, header
 		return policy.PreviewResult{}, fmt.Errorf("strategy %q has no route preview contract: %w", strategy, registered.unavailable)
 	}
 	return previewer.PreviewRoute(ctx, req)
+}
+
+func (s *Service) Route(ctx context.Context, req router.Request) (router.Decision, error) {
+	return routeWithSpan(ctx, s, router.StrategyFromContext(ctx), req)
+}
+
+func routeWithSpan(ctx context.Context, s *Service, strategy router.Strategy, req router.Request) (router.Decision, error) {
+	routeCtx, span := spans.StartRoutingSpan(ctx, strategy, req)
+	decision, err := s.routeFor(routeCtx, strategy, req)
+	spans.FinishRoutingSpan(span, decision, err)
+	return decision, err
+}
+
+func (s *Service) RouteAnthropicRequest(ctx context.Context, body []byte, headers http.Header) (decision router.Decision, err error) {
+	compact := flags.RouteDecisionFormatFrom(ctx) == flags.RouteDecisionFormatCompact
+	var routeModels []string
+	if compact {
+		if ctx, routeModels, err = withRouteDecisionModels(ctx); err != nil {
+			return decision, err
+		}
+	}
+	ctx, strategy, env, req, err := s.anthropicRoutingRequest(ctx, body, headers, "anthropic_route")
+	if err != nil {
+		return decision, err
+	}
+	if !compact {
+		decision, err = routeWithSpan(ctx, s, strategy, req)
+		if err != nil {
+			return decision, err
+		}
+		caps := router.Lookup(decision.Model)
+		decision.Effort = messagesWireEffort(caps, s.resolveEffort(ctx, decision, caps, false).Sent)
+		return decision, nil
+	}
+	apiKeyID, _ := ctx.Value(requestcontext.APIKeyIDContextKey{}).(string)
+	turn := turnRequest{Strategy: strategy, APIKeyID: apiKeyID, InstallationID: requestcontext.InstallationIDFromContext(ctx)}
+	req.DecisionOnly = true
+	req.Candidates.AllowedModels = candidates.IntersectAllowed(req.Candidates.AllowedModels, candidates.ModelSet(routeModels))
+	routeCtx, span := spans.StartRoutingSpan(ctx, strategy, req)
+	res, err := s.runTurnLoop(routeCtx, env, env.RoutingFeatures(), turn, "", headers, req)
+	defer res.ReleaseCooldownProbes()
+	spans.FinishRoutingSpan(span, res.Decision, err)
+	if err != nil {
+		return router.Decision{}, err
+	}
+	decision = res.Decision
+	s.recordTurnUsage(routeCtx, res, decision.Provider, decision.Model, 0, 0, 0, 0, false)
+	caps := router.Lookup(decision.Model)
+	decision.Effort = messagesWireEffort(caps, routeDecisionEffort(body, caps, s.resolveEffort(routeCtx, decision, caps, false).Sent))
+	return decision, nil
+}
+
+func messagesWireEffort(caps router.ModelSpec, sent string) string {
+	if caps.Supports(router.CapExtendedThinking) && !caps.Supports(router.CapAdaptiveThinking) {
+		return ""
+	}
+	return sent
+}
+
+func routeClientIdentity(ctx context.Context, headers http.Header, body []byte) requestcontext.ClientIdentity {
+	clientIdentity := requestcontext.ClientIdentityFrom(ctx)
+	headerIdentity := requestcontext.ClientIdentityFromHeaders(headers)
+	if clientIdentity.ClientApp == "" {
+		clientIdentity.ClientApp = headerIdentity.ClientApp
+	}
+	if clientIdentity.UserAgent == "" {
+		clientIdentity.UserAgent = headerIdentity.UserAgent
+	}
+	if clientIdentity.SessionID == "" {
+		clientIdentity.SessionID = requestcontext.AnthropicClientSessionID(headers, requestcontext.ParseClaudeCodeMetadata(gjson.GetBytes(body, "metadata.user_id").String()))
+	}
+	return clientIdentity
 }

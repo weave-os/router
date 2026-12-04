@@ -37,7 +37,7 @@ func writePreparedHandoff(w http.ResponseWriter, prepared preparedHandoff) error
 }
 
 func (s *Service) finishHandoffPreparation(ctx context.Context, strategy router.Strategy, w http.ResponseWriter, env *translate.RequestEnvelope, req router.Request, route routingpolicy.TurnRoute) error {
-	if route.UsageBypass || route.HardPinned || isUserForcedReason(route.Decision.Reason) {
+	if route.UsageBypass || route.HardPinned || routingpolicy.IsUserForcedReason(route.Decision.Reason) {
 		return writePreparedHandoff(w, preparedHandoff{Bypass: true})
 	}
 	apiKeyID, _ := ctx.Value(requestcontext.APIKeyIDContextKey{}).(string)
@@ -52,7 +52,7 @@ func (s *Service) finishHandoffPreparation(ctx context.Context, strategy router.
 	}
 	prepared := preparedHandoff{
 		Token: token, Model: route.Decision.Model, Provider: route.Decision.Provider,
-		Complexity: decisionPolicyGroup(route.Decision),
+		Complexity: routingpolicy.DecisionPolicyGroup(route.Decision),
 	}
 	prepared.SessionToken, err = mintPiSession(ctx, s.lifecycle.PiHandoff(s.clock.Now), env, deriveSessionKeyForRequest(ctx, env, apiKeyID))
 	if err != nil {
@@ -109,7 +109,9 @@ func (s *Service) resumeHandoff(ctx context.Context, strategy router.Strategy, e
 	if !candidates.AutomaticPinEligible(pin, req) {
 		return routingpolicy.TurnRoute{}, conversation.ErrHandoffInvalid
 	}
-	return claims.Route, nil
+	route := claims.Route
+	route.SetCacheShape(turnCacheShape(ctx, env, env.RoutingFeatures()))
+	return route, nil
 }
 
 func validateHandoffEnvelope(ctx context.Context, env *translate.RequestEnvelope, headers http.Header, body []byte) error {
@@ -120,11 +122,10 @@ func validateHandoffEnvelope(ctx context.Context, env *translate.RequestEnvelope
 	if session := conversation.PiSessionFromContext(ctx); session != nil && claims.Route.SessionKey != ([sessionpin.SessionKeyLen]byte{}) && session.SessionKey != claims.Route.SessionKey {
 		return conversation.ErrHandoffInvalid
 	}
-	_, beta := env.ExtractBetaCommand()
 	_, force := env.ExtractForceModelCommand()
 	_, feedback := env.ExtractRouterFeedbackCommand()
 	_, serverTool := websearch.FindServerTool(body)
-	if beta || force || feedback || serverTool || headers.Get(requestcontext.ForceModelHeader) != "" ||
+	if force || feedback || serverTool || headers.Get(requestcontext.ForceModelHeader) != "" ||
 		claims.SessionID != clientSessionIDForRequest(ctx, env) || claims.RequestedModel != env.Model() {
 		return conversation.ErrHandoffInvalid
 	}
@@ -133,12 +134,11 @@ func validateHandoffEnvelope(ctx context.Context, env *translate.RequestEnvelope
 
 func (s *Service) canPrepareHandoff(ctx context.Context, env *translate.RequestEnvelope, feats translate.RoutingFeatures, headers http.Header, body []byte) bool {
 	_, shadow := requestcontext.AgentShadowEvalFromContext(ctx)
-	_, betaCommand := env.ExtractBetaCommand()
 	_, forceCommand := env.ExtractForceModelCommand()
 	_, feedbackCommand := env.ExtractRouterFeedbackCommand()
 	_, serverTool := websearch.FindServerTool(body)
 	return !shadow && !billing.SubscriptionOnlyFromContext(ctx) &&
 		strings.HasPrefix(env.MetadataUserID(), "pi:") && headers.Get(requestcontext.ForceModelHeader) == "" &&
-		!betaCommand && !forceCommand && !feedbackCommand && !serverTool &&
+		!forceCommand && !feedbackCommand && !serverTool &&
 		authoritativePolicyTurn(turntype.DetectFromEnvelope(env, feats, ""))
 }

@@ -171,7 +171,8 @@ func translationConstraints(req router.TranslationRequirements) ([]translationCo
 	if req.NativeOnly && !addSourceNative("native_wire_family_required") {
 		return nil, false
 	}
-	if req.SourceFormat == router.WireFormatGemini && !req.NativeOnly && !addSourceNative("native_wire_family_required") {
+	geminiCrossFormat := req.SourceFormat == router.WireFormatGemini && req.CrossFormatEmit
+	if req.SourceFormat == router.WireFormatGemini && !req.NativeOnly && !geminiCrossFormat && !addSourceNative("native_wire_family_required") {
 		return nil, false
 	}
 
@@ -180,7 +181,7 @@ func translationConstraints(req router.TranslationRequirements) ([]translationCo
 		code    string
 	}{
 		{req.ReasoningReplay, "reasoning_replay_native_required"},
-		{req.ReasoningSignature, "reasoning_signature_native_required"},
+		{req.ReasoningSignature && !geminiCrossFormat, "reasoning_signature_native_required"},
 		{req.PromptCacheControl, "prompt_cache_control_native_required"},
 		{req.CitationsOrSearch, "citations_or_search_native_required"},
 		{req.StructuredOutput, "structured_output_native_required"},

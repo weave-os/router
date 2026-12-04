@@ -89,7 +89,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:c9cc4fb18551b00509b6e0dc6dd7d8ce7df173730d9b4129f20fd44970165a2a"
+            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
           },
           "Target": {
             "CatalogID": "gpt-5.6-sol",
@@ -270,7 +270,9 @@
           "role": "default",
           "detail": {
             "InputTokens": 12,
+            "MessageCount": 3,
             "OutputTokens": 7,
+            "PromptTokens": 12,
             "ServedModel": "gpt-5.6-sol",
             "ServedProvider": "openai",
             "Strategy": "hmm_embedding"
@@ -391,6 +393,8 @@
             "gemini-3.7-flash",
             "gemini-3.8-flash",
             "gemini-4-argon",
+            "gemini-4-carbon",
+            "gemini-4-hydrogen",
             "gemini-4-neon",
             "google/gemma-4-26b-a4b-it",
             "gpt-4.1",
@@ -484,6 +488,8 @@
             "gemini-3.7-flash",
             "gemini-3.8-flash",
             "gemini-4-argon",
+            "gemini-4-carbon",
+            "gemini-4-hydrogen",
             "gemini-4-neon",
             "google/gemma-4-26b-a4b-it",
             "gpt-4.1",
@@ -672,7 +678,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:c9cc4fb18551b00509b6e0dc6dd7d8ce7df173730d9b4129f20fd44970165a2a"
+            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
           },
           "Target": {
             "CatalogID": "gpt-5.6-sol",
@@ -692,7 +698,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:c9cc4fb18551b00509b6e0dc6dd7d8ce7df173730d9b4129f20fd44970165a2a"
+            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
           },
           "Target": {
             "CatalogID": "claude-haiku-4-5",
@@ -709,7 +715,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:c9cc4fb18551b00509b6e0dc6dd7d8ce7df173730d9b4129f20fd44970165a2a"
+            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
           },
           "Target": {
             "CatalogID": "gpt-5.6-sol",
@@ -1097,6 +1103,12 @@
             "LastOutputTokens": 7,
             "LastServedModel": "gpt-5.6-sol",
             "Model": "gpt-5.6-sol",
+            "ModelCaches": {
+              "gpt-5.6-sol": {
+                "MessageCount": 3,
+                "PromptTokens": 12
+              }
+            },
             "Provider": "openai",
             "Reason": "golden_route",
             "Role": "default",
@@ -1109,8 +1121,10 @@
           "role": "default",
           "detail": {
             "InputTokens": 12,
+            "MessageCount": 3,
             "OutputTokens": 7,
             "PriorServedModel": "gpt-5.6-sol",
+            "PromptTokens": 12,
             "ServedModel": "gpt-5.6-sol",
             "ServedProvider": "openai",
             "Strategy": "hmm_embedding"
@@ -1270,7 +1284,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:c9cc4fb18551b00509b6e0dc6dd7d8ce7df173730d9b4129f20fd44970165a2a"
+            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
           },
           "Target": {
             "CatalogID": "gpt-5.6-sol",
@@ -1442,6 +1456,12 @@
             "LastOutputTokens": 7,
             "LastServedModel": "gpt-5.6-sol",
             "Model": "gpt-5.6-sol",
+            "ModelCaches": {
+              "gpt-5.6-sol": {
+                "MessageCount": 3,
+                "PromptTokens": 12
+              }
+            },
             "Provider": "openai",
             "Reason": "golden_route",
             "Role": "default",
@@ -1454,8 +1474,10 @@
           "role": "default",
           "detail": {
             "InputTokens": 12,
+            "MessageCount": 3,
             "OutputTokens": 7,
             "PriorServedModel": "gpt-5.6-sol",
+            "PromptTokens": 12,
             "ServedModel": "gpt-5.6-sol",
             "ServedProvider": "openai",
             "Strategy": "hmm_embedding"
@@ -1615,7 +1637,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:c9cc4fb18551b00509b6e0dc6dd7d8ce7df173730d9b4129f20fd44970165a2a"
+            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
           },
           "Target": {
             "CatalogID": "gpt-5.6-sol",
@@ -1787,6 +1809,12 @@
             "LastOutputTokens": 7,
             "LastServedModel": "gpt-5.6-sol",
             "Model": "gpt-5.6-sol",
+            "ModelCaches": {
+              "gpt-5.6-sol": {
+                "MessageCount": 3,
+                "PromptTokens": 12
+              }
+            },
             "Provider": "openai",
             "Reason": "golden_route",
             "Role": "default",
@@ -1799,8 +1827,10 @@
           "role": "default",
           "detail": {
             "InputTokens": 12,
+            "MessageCount": 3,
             "OutputTokens": 7,
             "PriorServedModel": "gpt-5.6-sol",
+            "PromptTokens": 12,
             "ServedModel": "gpt-5.6-sol",
             "ServedProvider": "openai",
             "Strategy": "hmm_embedding"

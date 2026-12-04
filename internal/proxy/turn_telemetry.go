@@ -4,9 +4,11 @@ import (
 	"context"
 	"net/http"
 
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/flags"
 
 	"weave-os/router/internal/telemetry"
+	"weave-os/router/internal/telemetry/policyshadow"
 	"weave-os/router/internal/telemetry/turnrecord"
 )
 
@@ -15,6 +17,7 @@ type turnTelemetry struct {
 	repo      turnrecord.TelemetryRepository
 	turnClock telemetry.SessionTurnClock
 	flags     TelemetryFlags
+	recipe    policyshadow.RecipeRecorder
 }
 
 type TelemetryFlags struct {
@@ -37,7 +40,7 @@ func (f TelemetryFlags) resolveNativeOpenAIResponseSignals(ctx context.Context) 
 
 func (t turnTelemetry) newUsageExtractor(inner http.ResponseWriter, provider string) (*telemetry.UsageExtractor, http.ResponseWriter) {
 	if t.emitter == nil {
-		return newFallbackUsageExtractor(inner, provider)
+		return dispatch.NewFallbackUsageExtractor(inner, provider)
 	}
 	return t.emitter.NewUsageExtractor(inner, provider)
 }

@@ -53,10 +53,9 @@ func (s *Service) withClassifierInput(ctx context.Context, strategy router.Strat
 		return ctx, router.ErrClassifierThreadInvalid
 	}
 	if err == nil && env != nil {
-		_, beta := env.ExtractBetaCommand()
 		_, forced := env.ExtractForceModelCommand()
 		_, feedback := env.ExtractRouterFeedbackCommand()
-		if beta || forced || feedback || env.ExtractRouterSessionCommand() || env.ExtractRouterModelsCommand() || env.ExtractListModelsCommand() {
+		if forced || feedback || env.ExtractRouterSessionCommand() || env.ExtractRouterModelsCommand() || env.ExtractListModelsCommand() {
 			return ctx, router.ErrClassifierHistoryUnavailable
 		}
 		if !captured {
@@ -70,7 +69,7 @@ func (s *Service) withClassifierInput(ctx context.Context, strategy router.Strat
 		return ctx, nil
 	}
 	observation.CodexToolResults = endpoint == router.EndpointOpenAIResponses && requestcontext.ClientIdentityFrom(ctx).ClientApp == requestcontext.ClientAppCodex
-	input, err := classifierContextForCall(observation)
+	input, err := routingpolicy.ClassifierContextForCall(observation)
 	if err != nil {
 		observability.FromContext(ctx).Warn("Classifier input rejected", "err", err, "endpoint", endpoint)
 		return ctx, err

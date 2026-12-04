@@ -1,6 +1,6 @@
 package flags
 
-const RegistryVersion = 38
+const RegistryVersion = 41
 
 var Registry = []Definition{
 	{Key: KeyEscalationActiveClassifier, Kind: KindString, Description: "Active escalation classifier: none, xgb, switchyard_llm_v1, or llm_escalation. Absent preserves legacy XGB flags.", OrgOverridable: true},
@@ -40,13 +40,6 @@ var Registry = []Definition{
 		EnvVar:         "ROUTER_TURN_SIGNAL_CAPTURE_ENABLED",
 		Kind:           KindBool,
 		Description:    "Persist the per-turn behavioral signal snapshot onto telemetry rows. Skipped regardless for installations that opted out of AI training or set content capture to off.",
-		OrgOverridable: true,
-	},
-	{
-		Key:            KeyTextRepetitionBreak,
-		EnvVar:         "ROUTER_TEXT_REPETITION_BREAK_ENABLED",
-		Kind:           KindBool,
-		Description:    "Enforcing text-repetition loop break.",
 		OrgOverridable: true,
 	},
 	{
@@ -128,7 +121,7 @@ var Registry = []Definition{
 	{
 		Key:            KeySwitchDecideShadow,
 		Kind:           KindBool,
-		Description:    "Experiment, expires 2026-12-02. Log what the unified switch rule (routingpolicy.DecideSwitch) would serve on HMM cost-gate turns. Observation only; never changes what is served.",
+		Description:    "Experiment, expires 2026-12-21. Log what the eviction-cost switch rule (routingpolicy.DecideSwitch, downgrade horizon 10 turns, upgrade 25) would serve on HMM cost-gate turns, with its predicted rewrite cost. Observation only; never changes what is served.",
 		OrgOverridable: true,
 	},
 	{
@@ -142,6 +135,12 @@ var Registry = []Definition{
 		Key:            KeyAgreementShadowEpoch,
 		Kind:           KindInt,
 		Description:    "Observation-only internal agreement comparison: 0 disables; choose a fresh positive epoch for each activation/resumption. Compares 1-up/5-down with 2-up/5-down without affecting serving.",
+		OrgOverridable: true,
+	},
+	{
+		Key:            KeyRecipeShadow,
+		Kind:           KindBool,
+		Description:    "Experiment (owner steventohme, expires 2027-03-31): on default-recipe HMM turns, record what the installation's assigned weave-auto-efficient profile would have picked from the same classifier facts. No provider or classifier call; stores identifiers, model, arm and label only. Never changes what is served. The replay runs the stateless selector without the turn loop's session pins, subscription, forced-group, escalation and final-exclusion rules, so its agreement with serving is biased low.",
 		OrgOverridable: true,
 	},
 	{
@@ -346,6 +345,18 @@ var Registry = []Definition{
 		EnvVar:         "ROUTER_SWITCH_CORRECTED_ECONOMICS",
 		Kind:           KindBool,
 		Description:    "Use full-request token estimates and corrected cache economics in the switch planner. Off by default.",
+		OrgOverridable: true,
+	},
+	{
+		Key:            KeyRouteDecisionFormat,
+		Kind:           KindString,
+		Description:    "Response shape of POST /v1/route: full (model, effort, provider, reason) or compact (model, optional effort and thinking, with errors as {error:{code,message}}, limited to route_decision_models and served with session pins). Setting; default full.",
+		OrgOverridable: true,
+	},
+	{
+		Key:            KeyRouteDecisionModels,
+		Kind:           KindString,
+		Description:    "Comma-separated catalog model IDs a compact POST /v1/route decision may return; routing and pin reuse are limited to them. Setting; default claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5.",
 		OrgOverridable: true,
 	},
 }

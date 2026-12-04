@@ -126,7 +126,7 @@ func TestDispatchRefusesAnIneligibleDecisionTheTurnLoopMinted(t *testing.T) {
 	in := plannedInputs(t.Context(), rec, newPreludeBuffer(rec), []catalog.ProviderBinding{{Provider: providers.ProviderAnthropic}}, nil)
 	in.InitialDecision = router.Decision{Model: "claude-opus-4-8", Provider: providers.ProviderAnthropic}
 
-	_, err := svc.dispatchWithFallback(maxScopedContext(), in)
+	_, err := fallbackFor(svc).Dispatch(maxScopedContext(), in)
 
 	require.ErrorIs(t, err, eligibility.ErrModelIneligible)
 	assert.Zero(t, anthropic.calls)
@@ -139,7 +139,7 @@ func TestDispatchServesAnEligibleDecision(t *testing.T) {
 	rec := httptest.NewRecorder()
 	in := plannedInputs(t.Context(), rec, newPreludeBuffer(rec), []catalog.ProviderBinding{{Provider: providers.ProviderFireworks}}, nil)
 
-	_, err := svc.dispatchWithFallback(maxScopedContext(), in)
+	_, err := fallbackFor(svc).Dispatch(maxScopedContext(), in)
 
 	require.NoError(t, err)
 	assert.Equal(t, 1, fireworks.calls)
@@ -178,6 +178,20 @@ func TestAgentShadowEvaluationRefusesAnIneligibleModel(t *testing.T) {
 	)
 
 	require.ErrorIs(t, err, eligibility.ErrModelIneligible)
+}
+
+func TestAgentShadowEvaluationRefusesASignedHistoryModelOnUnsignedToolHistory(t *testing.T) {
+	svc := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts()}
+	env, err := translate.ParseAnthropic([]byte(`{"model":"claude-sonnet-5-5","messages":[{"role":"user","content":"look it up"},{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"lookup","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}]}]}`))
+	require.NoError(t, err)
+
+	_, err = svc.runAgentShadowEvaluationRoute(
+		context.Background(), env, translate.RoutingFeatures{Model: "claude-sonnet-5-5"}, uuid.Nil,
+		router.Request{},
+		requestcontext.AgentShadowEvaluation{Model: "gemini-4-carbon", RolloutID: "rollout-1", StateID: "state-1"},
+	)
+
+	require.ErrorIs(t, err, router.ErrNoEligibleProvider)
 }
 
 // A refusal is the caller's problem to fix (pick a covered model), not an

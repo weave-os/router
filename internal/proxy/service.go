@@ -181,7 +181,7 @@ func routingMarkerFor(res routingpolicy.TurnRoute) string {
 	if res.EscalationShadowMarked {
 		return routingMarkerPrefix + decision.Model + " · " + markerReasonShadowEscalation + "\n\n"
 	}
-	if baseModelOf(res.PriorServedModel) == res.Decision.Model {
+	if candidates.BaseModelOf(res.PriorServedModel) == res.Decision.Model {
 		return ""
 	}
 	if decision.Metadata != nil {
@@ -283,7 +283,7 @@ func baselineRoutingMarkerFor(res routingpolicy.TurnRoute, baselineModel string)
 	if res.SuggestionMode || isUnpinnedScoredTurn(res.TurnType) || res.TurnType == turntype.Probe || baselineModel == "" {
 		return ""
 	}
-	if baseModelOf(res.PriorServedModel) == baselineModel {
+	if candidates.BaseModelOf(res.PriorServedModel) == baselineModel {
 		return ""
 	}
 	return "✦ **Weave Router** → " + baselineModel + " · " + markerReasonBaseline + "\n\n"
@@ -309,7 +309,7 @@ func switchMarkerFor(ports continuity.StrategyPorts, ctx context.Context, h http
 }
 
 func siblingRoutingMarkerFor(res routingpolicy.TurnRoute, reason, siblingModel string) string {
-	if res.SuggestionMode || isUnpinnedScoredTurn(res.TurnType) || res.TurnType == turntype.Probe || siblingModel == "" || baseModelOf(res.PriorServedModel) == siblingModel {
+	if res.SuggestionMode || isUnpinnedScoredTurn(res.TurnType) || res.TurnType == turntype.Probe || siblingModel == "" || candidates.BaseModelOf(res.PriorServedModel) == siblingModel {
 		return ""
 	}
 	return "✦ **Weave Router** → " + siblingModel + " · " + reason + "\n\n"
@@ -326,7 +326,7 @@ func subscriptionTargetMarker(ports continuity.StrategyPorts, ctx context.Contex
 }
 
 func cyberRefusalRoutingMarkerFor(res routingpolicy.TurnRoute, fallbackModel string) string {
-	if res.SuggestionMode || isUnpinnedScoredTurn(res.TurnType) || res.TurnType == turntype.Probe || fallbackModel == "" || baseModelOf(res.PriorServedModel) == fallbackModel {
+	if res.SuggestionMode || isUnpinnedScoredTurn(res.TurnType) || res.TurnType == turntype.Probe || fallbackModel == "" || candidates.BaseModelOf(res.PriorServedModel) == fallbackModel {
 		return ""
 	}
 	return "✦ **Weave Router** → " + fallbackModel + " · " + markerReasonCyberRefusal + "\n\n"
@@ -403,7 +403,7 @@ func installationAllowedModelSet(ctx context.Context) map[string]struct{} {
 	var allowed map[string]struct{}
 	if !planHasDedicatedServingPolicy(ctx) || subscriptionStateModelsEnabled(ctx) {
 		if base := installationAllowedModelsFromContext(ctx); len(base) > 0 {
-			allowed = modelSet(base)
+			allowed = candidates.ModelSet(base)
 		}
 	}
 	if !subscriptionStateModelsEnabled(ctx) {
@@ -433,11 +433,7 @@ func (s *Service) routableUniverse() map[string]struct{} {
 }
 
 func hideTerminalSurfacesForRequest(ctx context.Context) bool {
-	if _, active := auth.BlindExperimentFrom(ctx); active {
-		return true
-	}
-	hide, _ := ctx.Value(requestcontext.InstallationHideTerminalSurfacesContextKey{}).(bool)
-	return hide
+	return ingress.TerminalSurfacesHidden(ctx)
 }
 
 func routingKnobsForRequest(ctx context.Context) *router.Overrides {
@@ -473,7 +469,7 @@ func (s *Service) excludedModelsFor(ctx context.Context, allowed map[string]stru
 }
 
 func (s *Service) productIneligibleModels(ctx context.Context) map[string]struct{} {
-	return modelSet(catalog.IneligibleIDs(entitlement.ModelBoundaryFromContext(ctx)))
+	return candidates.ModelSet(catalog.IneligibleIDs(entitlement.ModelBoundaryFromContext(ctx)))
 }
 
 func installationExcludedProvidersFromContext(ctx context.Context) []string {
@@ -566,12 +562,12 @@ func clusterArmOverridesForRequest(ctx context.Context) map[string][]string {
 		if !flags.BoolOr(ctx, flags.KeyPlanUserClusterLists, false) {
 			return nil
 		}
-		return mergeClusterOverrides(nil, auth.UserClusterModelListsFrom(ctx))
+		return routingpolicy.MergeClusterOverrides(nil, auth.UserClusterModelListsFrom(ctx))
 	}
 	v := ctx.Value(requestcontext.ClusterModelListsContextKey{})
 	keyScoped, _ := v.(map[string][]string)
 	userScoped := auth.UserClusterModelListsFrom(ctx)
-	return mergeClusterOverrides(keyScoped, userScoped)
+	return routingpolicy.MergeClusterOverrides(keyScoped, userScoped)
 }
 
 func memberSelectedModel(ctx context.Context, model string) bool {
@@ -704,36 +700,6 @@ type HardPinRequest = overrides.HardPinRequest
 
 type HardPinResolver = overrides.HardPinResolver
 
-func clientRequestedModel(ctx context.Context, requested string) string {
-	if !router.IsRoutingModel(requested) {
-		return requested
-	}
-	if baseline := clientBaselineModel(ctx); baseline != "" {
-		return baseline
-	}
-	return requested
-}
-
-func clientBaselineModel(ctx context.Context) string {
-	switch requestcontext.ClientIdentityFrom(ctx).ClientApp {
-	case requestcontext.ClientAppClaudeCode:
-		return "claude-opus-5-5"
-	case requestcontext.ClientAppCodex:
-		return "gpt-6.1-sol"
-	}
-	return ""
-}
-
-func (s *Service) baselineFor(ctx context.Context, requested string) string {
-	requested = clientRequestedModel(ctx, requested)
-	if requested != "" {
-		if _, ok := catalog.PrimaryPriceFor(requested); ok {
-			return requested
-		}
-	}
-	return s.routing.DefaultBaselineModel()
-}
-
 func (s *Service) InferenceExecutor() *dispatch.Executor {
 	return s.engine.Executor()
 }
@@ -760,16 +726,12 @@ func gatewayModelKey(endpoint, provider, model string) string {
 	return endpoint + "|" + model
 }
 
-func (s *Service) gatewayLacksModel(key string) bool {
-	return s.engine.GatewayLacksModel(key)
-}
-
-func (s *Service) rememberGatewayLacksModel(ctx context.Context, provider, model string) {
+func rememberGatewayLacksModel(ctx context.Context, engine *dispatch.Engine, provider, model string) {
 	key := gatewayModelKey(requestcontext.EffectiveBaseURL(ctx, ""), provider, model)
 	if key == "" {
 		return
 	}
-	s.engine.RememberGatewayLacksModel(key)
+	engine.RememberGatewayLacksModel(key)
 }
 
 func (s *Service) newTelemetryRecorder() telemetry.Recorder {
@@ -892,22 +854,6 @@ func policyRolloutIDFromContext(ctx context.Context) string {
 	return requestcontext.ClientIdentityFrom(ctx).RolloutID
 }
 
-func (s *Service) Route(ctx context.Context, req router.Request) (router.Decision, error) {
-	strategy := router.StrategyFromContext(ctx)
-	routeCtx, span := startRoutingSpan(ctx, strategy, req)
-	decision, err := s.routeFor(routeCtx, strategy, req)
-	finishRoutingSpan(span, decision, err)
-	return decision, err
-}
-
-func (s *Service) RouteAnthropicRequest(ctx context.Context, body []byte, headers http.Header) (decision router.Decision, err error) {
-	ctx, req, err := s.anthropicRoutingRequest(ctx, body, headers, "anthropic_route")
-	if err != nil {
-		return decision, err
-	}
-	return s.Route(ctx, req)
-}
-
 func logUpstreamBody(log *slog.Logger, sessionKey [sessionpin.SessionKeyLen]byte, decision router.Decision, feats translate.RoutingFeatures, body []byte) {
 	log.Info("upstream prepared request",
 		"session_key", hex.EncodeToString(sessionKey[:8]),
@@ -925,7 +871,7 @@ func (s *Service) anthropicNativeAttempt(
 	sink http.ResponseWriter,
 	preludeBuf *preludeBuffer,
 	preludeState *requestNoticeStream,
-	streamCut *streamCutObserver,
+	streamCut *dispatch.StreamCutObserver,
 	notice translate.RouterNotice,
 	setExtractor func(*telemetry.UsageExtractor),
 	setStreamCost func(router.Decision, bool, func() bool),
@@ -940,33 +886,26 @@ func (s *Service) anthropicNativeAttempt(
 		ex, proxyWriter := s.turnTelemetry.newUsageExtractor(attemptSink, d.Provider)
 		ex.SetRequestCacheTTL1h(requestCacheTTL1h)
 		setExtractor(ex)
-		var terminal *streamTerminalObserver
+		var terminal *dispatch.StreamTerminalObserver
 		if env.Stream() {
-			terminal = newStreamTerminalObserver(proxyWriter, nativeStreamAnthropic)
+			terminal = dispatch.NewStreamTerminalObserver(proxyWriter, dispatch.NativeStreamAnthropic)
 			proxyWriter = terminal
 		}
 		if preludeBuf != nil {
 			preludeBuf.Seal()
 		}
 		toolNames := translate.NewAnthropicToolNameWriter(proxyWriter, prep.ResponseToolNames)
-		err := p.Proxy(actx, d, prep, streamCut.attach(toolNames), r)
+		err := p.Proxy(actx, d, prep, streamCut.Attach(toolNames), r)
 		err = finalizeAfterProxy(err, toolNames.Finalize)
 		if err == nil && terminal != nil {
-			err = terminal.streamErr()
+			err = terminal.StreamErr()
 		}
 		if err != nil && env.Stream() && preludeBuf.Committed() {
-			streamCut.noteCut(err)
+			streamCut.NoteCut(err)
 			err = emitAnthropicSSEErrorEvent(sink, attributeStreamError(actx, d.Provider, err))
 		}
 		return err
 	}
-}
-
-func (s *Service) maybeRepinOnRefusal(ctx context.Context, strategy router.Strategy, obs *refusalObserver, sessionKey [sessionpin.SessionKeyLen]byte, role string, served router.Decision) {
-	if obs == nil || !obs.refused {
-		return
-	}
-	s.repinOffRefusingModel(ctx, strategy, sessionKey, role, served, obs.category, "")
 }
 
 func (s *Service) repinOffRefusingModel(ctx context.Context, strategy router.Strategy, sessionKey [sessionpin.SessionKeyLen]byte, role string, served router.Decision, category, avoidProvider string) {
