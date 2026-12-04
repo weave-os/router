@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"weave-os/router/internal/providers"
 )
@@ -56,7 +57,7 @@ func TestCompactRouteModelName_KeepsGatewayNamesThatDifferOnlyByEffortSuffix(t *
 	assert.Equal(t, "gateway-model:low", CompactRouteModelName(nil, gateways, providers.ProviderOpenAIGateway, testTerra))
 
 	got, err := ParseAllowedModelsHeader("gateway-model:high", nil, nil, gateways)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	assert.Equal(t, []string{testSol}, got.Effective)
 	_, err = ParseAllowedModelsHeader("Gateway.Model", nil, nil, gateways)
 	assert.Error(t, err)
@@ -69,7 +70,7 @@ func TestParseAllowedModelsHeader_TakesBackEveryNameAGatewayKeyGivesOneModel(t *
 	}
 	for _, name := range []string{"openai-gateway-sol", "anthropic-gateway-sol"} {
 		got, err := ParseAllowedModelsHeader(name, nil, nil, gateways)
-		assert.NoError(t, err, name)
+		require.NoError(t, err, name)
 		assert.Equal(t, []string{testSol}, got.Effective, name)
 	}
 }
@@ -82,7 +83,7 @@ func TestParseAllowedModelsHeader_SharedGatewayNameDoesNotFoldToAThirdModel(t *t
 
 	assert.Equal(t, "shared-name:high", CompactRouteModelName(nil, gateways, providers.ProviderAnthropicGateway, testOpus))
 	got, err := ParseAllowedModelsHeader("shared-name:high", nil, nil, gateways)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	assert.Equal(t, []string{testOpus}, got.Effective)
 	_, err = ParseAllowedModelsHeader("shared-name", nil, nil, gateways)
 	assert.Error(t, err)
