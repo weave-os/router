@@ -21,7 +21,7 @@ func TestService_VerifyAPIKey_SessionTokenNeverReachesBearerLookup(t *testing.T)
 	assert.Empty(t, cache.sets, "a session token must not leave a negative bearer entry behind")
 }
 
-func TestService_VerifyPlatformAPIKey_DoesNotCacheRecordWithoutUpstreamKeys(t *testing.T) {
+func TestService_VerifyPlatformAPIKey_CachesSeparatelyFromFullVerification(t *testing.T) {
 	const rawToken = "rk_platform_token"
 	hash, prefix, suffix := auth.APITokenFingerprint(rawToken)
 	installation := &auth.Installation{ID: "inst-platform", ExternalID: "org-platform"}
@@ -30,13 +30,18 @@ func TestService_VerifyPlatformAPIKey_DoesNotCacheRecordWithoutUpstreamKeys(t *t
 		installation: installation,
 	}
 	cache := newRecordingAPIKeyCache()
-	svc, _ := makeServiceWithCacheAndCounter(t, cache, row)
+	svc, repo := makeServiceWithCacheAndCounter(t, cache, row)
 
 	_, key, _, err := svc.VerifyPlatformAPIKey(context.Background(), rawToken)
 
 	require.NoError(t, err)
 	assert.Equal(t, "key-platform", key.ID)
-	assert.Empty(t, cache.sets, "a record loaded without BYOK keys would strip them from inference for the positive TTL")
+	_, _, _, err = svc.VerifyPlatformAPIKey(t.Context(), rawToken)
+	require.NoError(t, err)
+	require.Equal(t, 1, repo.getCallCount())
+	_, _, _, _, err = svc.VerifyAPIKey(t.Context(), rawToken)
+	require.NoError(t, err)
+	require.Equal(t, 2, repo.getCallCount())
 }
 
 func TestService_VerifyAPIKey_RejectsCachedAnalyticsRecord(t *testing.T) {

@@ -37,14 +37,19 @@ subscription serving in [SUBSCRIPTION_ROUTING.md](../../docs/SUBSCRIPTION_ROUTIN
 
 ## Caches
 
-- Positive API-key entries live 5 minutes, negative ones shorter so a new key is
+- Positive inference entries live 5 minutes, negative ones shorter so a new key is
   not refused for long. Deleting a key or changing installation settings
-  invalidates the installation on every replica.
-- A record is cached only when it was loaded for inference (`VerifyAPIKey`, not
-  `VerifyPlatformAPIKey`) and its cluster model lists loaded cleanly, so a
-  platform lookup or a transient list miss cannot strip keys or restrictions for
-  the whole TTL. A failed BYOK key fetch is only logged; that record is still
-  cached with no BYOK keys.
+  invalidates the installation locally and broadcasts the change to other replicas.
+- `VerifyPlatformAPIKey` caches platform records separately. It can reuse a
+  completed inference record with upstream keys removed. In either case the
+  authoritative lookup must be less than 30 seconds old. Platform auth never waits on an
+  inference lookup or fetches upstream credentials. `VerifyAPIKey` cannot use
+  a platform-only record. Neither mode caches a positive result if a requested
+  cluster-list or external-key read failed.
+- A lookup that finds an active key retries once if its installation was
+  invalidated during the lookup. If the installation
+  changes again during the retry, verification fails temporarily rather than
+  authorizing a potentially revoked key.
 - `LRUAPIKeyCache` and `LRUUserClusterListCache` index entries by installation.
   The LRU eviction callback takes the index mutex, so `Set` cannot hold it
   across the LRU insert; an invalidation generation drops an entry inserted

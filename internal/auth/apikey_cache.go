@@ -8,11 +8,12 @@ import (
 )
 
 type CachedKey struct {
-	APIKey            *APIKey
-	Installation      *Installation
-	ExternalKeys      []*ExternalAPIKey
-	ClusterModelLists []ClusterModelList
-	Negative          bool
+	platformValidUntil time.Time
+	APIKey             *APIKey
+	Installation       *Installation
+	ExternalKeys       []*ExternalAPIKey
+	ClusterModelLists  []ClusterModelList
+	Negative           bool
 }
 
 type APIKeyCache interface {
