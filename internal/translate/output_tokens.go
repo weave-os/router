@@ -89,7 +89,7 @@ func defaultOutputTokensForPrompt(opts EmitOptions, body []byte) int64 {
 
 func anthropicOutputBudget(opts EmitOptions, body []byte, reasoning bool) int64 {
 	if r := gjson.GetBytes(body, "max_tokens"); r.Exists() {
-		return reasoningOutputFloor(r.Int(), reasoning)
+		return max(r.Int(), min(reasoningOutputFloor(r.Int(), reasoning), contextOutputRoom(opts, body)))
 	}
 	return min(reasoningOutputFloor(defaultOutputTokensForPrompt(opts, body), reasoning), contextOutputRoom(opts, body))
 }

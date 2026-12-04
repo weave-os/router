@@ -68,3 +68,15 @@ func TestAnthropicToOpenAIReasoningFloorStaysInsideContextWindow(t *testing.T) {
 	require.NoError(t, err)
 	requireDefaultFitsWindow(t, body, prep.Body)
 }
+
+func TestAnthropicToOpenAIReasoningFloorKeepsExplicitBudgetInsideContextWindow(t *testing.T) {
+	m, ok := catalog.ByID(nearWindowModel)
+	require.True(t, ok)
+	filler := strings.Repeat("a", (m.ContextWindow-10_000)*3)
+	body := []byte(fmt.Sprintf(`{"model":"auto","max_tokens":1000,"messages":[{"role":"user","content":%q}]}`, filler))
+	env, err := translate.ParseAnthropic(body)
+	require.NoError(t, err)
+	prep, err := env.PrepareOpenAI(http.Header{}, translate.EmitOptions{TargetModel: nearWindowModel, Capabilities: router.NewSpec(router.CapReasoning)})
+	require.NoError(t, err)
+	requireDefaultFitsWindow(t, body, prep.Body)
+}
