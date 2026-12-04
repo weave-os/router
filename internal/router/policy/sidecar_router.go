@@ -141,6 +141,11 @@ func (r *SidecarRouter) ReportFeedback(ctx context.Context, payload map[string]i
 	return r.feedbackReporter.ReportFeedback(ctx, payload)
 }
 
+func (r *SidecarRouter) ObservesEscalation(ctx context.Context) bool {
+	observer, ok := r.decider.(escalation.Observer)
+	return ok && escalation.Observes(ctx, observer)
+}
+
 func (r *SidecarRouter) ObserveEscalation(ctx context.Context, request escalation.ObserveRequest) (escalation.ObserveResponse, error) {
 	observer, ok := r.decider.(escalation.Observer)
 	if !ok {

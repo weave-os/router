@@ -294,3 +294,24 @@ func TestActiveEscalationRemainsRestrictedToEmbeddingHMM(t *testing.T) {
 		})
 	}
 }
+
+type unsupportedEscalationObserver struct{ escalationTestObserver }
+
+func (*unsupportedEscalationObserver) ObservesEscalation(context.Context) bool { return false }
+
+func TestEscalationSkippedWhenObserverHasNoEscalationEndpoint(t *testing.T) {
+	for _, mode := range []struct {
+		name           string
+		active, shadow bool
+	}{{"active", true, false}, {"shadow", false, true}} {
+		t.Run(mode.name, func(t *testing.T) {
+			store := newEscalationTestStore()
+			observer := &unsupportedEscalationObserver{}
+			svc := newTestService().WithEscalation(store, observer)
+			res := testResult{Strategy: router.StrategyHMMEmbedding, InstallationID: uuid.New(), TurnType: turntype.MainLoop}
+			require.Nil(t, svc.beginEscalation(escalationTestContext(mode.active, mode.shadow), escalationTestEnvelope(t, 1), router.Request{}, &res))
+			require.Empty(t, observer.requests)
+			require.Empty(t, store.sessions)
+		})
+	}
+}
