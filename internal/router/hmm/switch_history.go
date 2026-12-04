@@ -1,6 +1,7 @@
 package hmm
 
 import (
+	"cmp"
 	"context"
 
 	"github.com/google/uuid"
@@ -57,7 +58,8 @@ func RecordDecisionHistory(ctx context.Context, rows continuity.HistoryRows, rec
 		return
 	}
 	usage := rec.Usage
-	if prior := LoadHistory(ctx, rows, rec.SessionKey, rec.PinRole); priorServedBase(prior) == candidates.BaseModelOf(usage.ServedModel) {
+	prior := LoadHistory(ctx, rows, rec.SessionKey, rec.PinRole)
+	if candidates.BaseModelOf(cmp.Or(prior.LastServedModel, prior.Model)) == candidates.BaseModelOf(usage.ServedModel) {
 		usage.InputTokens = prior.LastInputTokens
 		usage.CachedReadTokens = prior.LastCachedReadTokens
 		usage.CachedWriteTokens = prior.LastCachedWriteTokens
@@ -100,11 +102,4 @@ func historyStoredReason(fresh, decision router.Decision) string {
 		return decision.Reason
 	}
 	return HistoryReason
-}
-
-func priorServedBase(prior sessionpin.Pin) string {
-	if prior.LastServedModel != "" {
-		return candidates.BaseModelOf(prior.LastServedModel)
-	}
-	return candidates.BaseModelOf(prior.Model)
 }
