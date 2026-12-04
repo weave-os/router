@@ -40,22 +40,24 @@ func ObserveUpstreamHeaders(ctx context.Context, h http.Header) {
 }
 
 const (
-	ProviderAnthropic        = "anthropic"
-	ProviderOpenAI           = "openai"
-	ProviderGoogle           = "google"
-	ProviderOpenRouter       = "openrouter"
-	ProviderFireworks        = "fireworks"
-	ProviderDeepInfra        = "deepinfra"
-	ProviderBedrock          = "bedrock"
-	ProviderMakora           = "makora"
-	ProviderMiniMax          = "minimax"
-	ProviderTogether         = "together"
-	ProviderXAI              = "xai"
-	ProviderMeta             = "meta"
-	ProviderWafer            = "wafer"
-	ProviderWaferAnthropic   = "wafer_anthropic"
-	ProviderAnthropicGateway = "anthropic_gateway"
-	ProviderOpenAIGateway    = "openai_gateway"
+	ProviderAnthropic            = "anthropic"
+	ProviderOpenAI               = "openai"
+	ProviderGoogle               = "google"
+	ProviderOpenRouter           = "openrouter"
+	ProviderFireworks            = "fireworks"
+	ProviderDeepInfra            = "deepinfra"
+	ProviderBedrock              = "bedrock"
+	ProviderMakora               = "makora"
+	ProviderMiniMax              = "minimax"
+	ProviderTogether             = "together"
+	ProviderXAI                  = "xai"
+	ProviderMeta                 = "meta"
+	ProviderWafer                = "wafer"
+	ProviderWaferAnthropic       = "wafer_anthropic"
+	ProviderConcentrate          = "concentrate"
+	ProviderConcentrateAnthropic = "concentrate_anthropic"
+	ProviderAnthropicGateway     = "anthropic_gateway"
+	ProviderOpenAIGateway        = "openai_gateway"
 )
 
 type TranslationFamily int
@@ -82,9 +84,11 @@ var ProviderFamilies = map[string]TranslationFamily{
 	ProviderMeta:       FamilyOpenAICompat,
 	ProviderWafer:      FamilyOpenAICompat,
 
-	ProviderWaferAnthropic:   FamilyAnthropic,
-	ProviderAnthropicGateway: FamilyAnthropic,
-	ProviderOpenAIGateway:    FamilyOpenAICompat,
+	ProviderWaferAnthropic:       FamilyAnthropic,
+	ProviderConcentrate:          FamilyOpenAICompat,
+	ProviderConcentrateAnthropic: FamilyAnthropic,
+	ProviderAnthropicGateway:     FamilyAnthropic,
+	ProviderOpenAIGateway:        FamilyOpenAICompat,
 }
 
 func FamilyFor(provider string) TranslationFamily {
@@ -132,22 +136,24 @@ func ValidateDispatchable(registered []string) error {
 }
 
 var APIKeyEnvVars = map[string]string{
-	ProviderAnthropic:        "ANTHROPIC_API_KEY",
-	ProviderOpenAI:           "OPENAI_API_KEY",
-	ProviderGoogle:           "GOOGLE_API_KEY",
-	ProviderOpenRouter:       "OPENROUTER_API_KEY",
-	ProviderFireworks:        "FIREWORKS_API_KEY",
-	ProviderDeepInfra:        "DEEPINFRA_API_KEY",
-	ProviderBedrock:          "AWS_BEARER_TOKEN_BEDROCK",
-	ProviderMakora:           "MAKORA_API_KEY",
-	ProviderMiniMax:          "MINIMAX_API_KEY",
-	ProviderTogether:         "TOGETHER_API_KEY",
-	ProviderXAI:              "XAI_API_KEY",
-	ProviderMeta:             "META_API_KEY",
-	ProviderWafer:            "WAFER_API_KEY",
-	ProviderWaferAnthropic:   "WAFER_API_KEY",
-	ProviderAnthropicGateway: "ANTHROPIC_GATEWAY_TOKEN",
-	ProviderOpenAIGateway:    "OPENAI_GATEWAY_TOKEN",
+	ProviderAnthropic:            "ANTHROPIC_API_KEY",
+	ProviderOpenAI:               "OPENAI_API_KEY",
+	ProviderGoogle:               "GOOGLE_API_KEY",
+	ProviderOpenRouter:           "OPENROUTER_API_KEY",
+	ProviderFireworks:            "FIREWORKS_API_KEY",
+	ProviderDeepInfra:            "DEEPINFRA_API_KEY",
+	ProviderBedrock:              "AWS_BEARER_TOKEN_BEDROCK",
+	ProviderMakora:               "MAKORA_API_KEY",
+	ProviderMiniMax:              "MINIMAX_API_KEY",
+	ProviderTogether:             "TOGETHER_API_KEY",
+	ProviderXAI:                  "XAI_API_KEY",
+	ProviderMeta:                 "META_API_KEY",
+	ProviderWafer:                "WAFER_API_KEY",
+	ProviderWaferAnthropic:       "WAFER_API_KEY",
+	ProviderConcentrate:          "CONCENTRATE_API_KEY",
+	ProviderConcentrateAnthropic: "CONCENTRATE_API_KEY",
+	ProviderAnthropicGateway:     "ANTHROPIC_GATEWAY_TOKEN",
+	ProviderOpenAIGateway:        "OPENAI_GATEWAY_TOKEN",
 }
 
 func APIKeyEnvVar(provider string) string {
@@ -169,19 +175,21 @@ func OutputExcludesReasoning(provider string) bool {
 }
 
 var CacheTTL = map[string]time.Duration{
-	ProviderAnthropic:        time.Hour,
-	ProviderOpenAI:           5 * time.Minute,
-	ProviderGoogle:           5 * time.Minute,
-	ProviderOpenRouter:       5 * time.Minute,
-	ProviderFireworks:        5 * time.Minute,
-	ProviderDeepInfra:        5 * time.Minute,
-	ProviderBedrock:          5 * time.Minute,
-	ProviderXAI:              5 * time.Minute,
-	ProviderMeta:             5 * time.Minute,
-	ProviderWafer:            5 * time.Minute,
-	ProviderWaferAnthropic:   5 * time.Minute,
-	ProviderAnthropicGateway: 5 * time.Minute,
-	ProviderOpenAIGateway:    5 * time.Minute,
+	ProviderAnthropic:            time.Hour,
+	ProviderOpenAI:               5 * time.Minute,
+	ProviderGoogle:               5 * time.Minute,
+	ProviderOpenRouter:           5 * time.Minute,
+	ProviderFireworks:            5 * time.Minute,
+	ProviderDeepInfra:            5 * time.Minute,
+	ProviderBedrock:              5 * time.Minute,
+	ProviderXAI:                  5 * time.Minute,
+	ProviderMeta:                 5 * time.Minute,
+	ProviderWafer:                5 * time.Minute,
+	ProviderWaferAnthropic:       5 * time.Minute,
+	ProviderConcentrate:          5 * time.Minute,
+	ProviderConcentrateAnthropic: 5 * time.Minute,
+	ProviderAnthropicGateway:     5 * time.Minute,
+	ProviderOpenAIGateway:        5 * time.Minute,
 }
 
 const DefaultCacheTTL = 5 * time.Minute

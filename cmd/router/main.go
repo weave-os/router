@@ -392,6 +392,34 @@ func main() {
 	}
 
 	{
+		concentrateBaseURL := config.GetOr("CONCENTRATE_BASE_URL", openaiCompatProvider.ConcentrateBaseURL)
+		registerDeploymentKeyedProvider(providerMap, envKeyedProviders, logger,
+			providers.ProviderConcentrate, "Concentrate", "CONCENTRATE_API_KEY", concentrateBaseURL, byokOnly,
+			func(key, baseURL string) providers.Client {
+				return openaiCompatProvider.NewClientWithModelIDMap(key, baseURL, upstreamIDsForProvider(providers.ProviderConcentrate), openaiCompatProvider.WithModelListHTTPClient(discoveryHTTPClient))
+			})
+	}
+
+	{
+		concentrateAnthropicKey := ""
+		if !byokOnly {
+			concentrateAnthropicKey = config.GetOr(providers.APIKeyEnvVar(providers.ProviderConcentrateAnthropic), "")
+		}
+		concentrateMessagesBaseURL := config.GetOr("CONCENTRATE_MESSAGES_BASE_URL", anthropic.ConcentrateMessagesBaseURL)
+		providerMap[providers.ProviderConcentrateAnthropic] = anthropic.NewClient(
+			concentrateAnthropicKey, concentrateMessagesBaseURL,
+			anthropic.WithAuthScheme(anthropic.AuthBearer),
+			anthropic.WithModelListHTTPClient(discoveryHTTPClient)).
+			WithModelIDMap(upstreamIDsForProvider(providers.ProviderConcentrateAnthropic))
+		if concentrateAnthropicKey != "" {
+			envKeyedProviders[providers.ProviderConcentrateAnthropic] = struct{}{}
+			logger.Info("Concentrate Anthropic provider enabled", "base_url", concentrateMessagesBaseURL)
+		} else {
+			logger.Info("Concentrate Anthropic provider registered (BYOK only — set CONCENTRATE_API_KEY for deployment-level use)", "base_url", concentrateMessagesBaseURL)
+		}
+	}
+
+	{
 		bedrockRegion := config.GetOr("AWS_REGION", "us-east-1")
 		bedrockBaseURL := config.GetOr("BEDROCK_BASE_URL", openaiCompatProvider.BedrockMantleBaseURL(bedrockRegion))
 		registerDeploymentKeyedProvider(providerMap, envKeyedProviders, logger,
