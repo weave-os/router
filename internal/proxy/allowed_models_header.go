@@ -79,17 +79,26 @@ type returnedModelNameIndex struct {
 }
 
 func returnedModelNameResolver(routeDecisionAliases map[string]string, gatewayModelAliases []map[string]string) func(string) string {
-	indexes := []returnedModelNameIndex{indexReturnedModelNames(routeDecisionAliases)}
+	installation := indexReturnedModelNames(routeDecisionAliases)
+	gateways := make([]returnedModelNameIndex, 0, len(gatewayModelAliases))
 	for _, aliases := range gatewayModelAliases {
-		indexes = append(indexes, indexReturnedModelNames(withoutCatalogCollisions(aliases)))
+		gateways = append(gateways, indexReturnedModelNames(aliases))
 	}
 	return func(name string) string {
 		key := foldRouteDecisionAlias(name)
-		for _, index := range indexes {
-			if model, ok := index.exact[name]; ok {
+		if model, ok := installation.exact[name]; ok {
+			return model
+		}
+		if model, ok := installation.folded[key]; ok {
+			return model
+		}
+		for _, gateway := range gateways {
+			if model, ok := gateway.exact[name]; ok {
 				return model
 			}
-			if model, ok := index.folded[key]; ok {
+		}
+		for _, gateway := range gateways {
+			if model, ok := gateway.folded[key]; ok {
 				return model
 			}
 		}
@@ -120,17 +129,6 @@ func addReturnedModelName(names map[string]string, ambiguous map[string]struct{}
 		ambiguous[name] = struct{}{}
 	}
 	names[name] = model
-}
-
-func withoutCatalogCollisions(aliases map[string]string) map[string]string {
-	kept := make(map[string]string, len(aliases))
-	for model, alias := range aliases {
-		if canonical, _, known := resolveForceModel(alias); known && canonical != model {
-			continue
-		}
-		kept[model] = alias
-	}
-	return kept
 }
 
 func foldRouteDecisionAlias(name string) string {

@@ -309,13 +309,13 @@ func TestParseAllowedModelsHeader_InstallationSpellingBeatsAnExactGatewayName(t 
 	assert.Equal(t, []string{testSol}, got.Effective)
 }
 
-func TestParseAllowedModelsHeader_GatewayNameSpellingAnotherCatalogModelIsIgnored(t *testing.T) {
-	got, err := ParseAllowedModelsHeader(testTerra, nil, nil, map[string]string{testSol: testTerra})
-	require.NoError(t, err)
-	assert.Equal(t, []string{testTerra}, got.Effective)
-}
-
 func TestParseAllowedModelsHeader_GatewayNameSharedByTwoModelsIsUnknown(t *testing.T) {
 	_, err := ParseAllowedModelsHeader("shared-name", nil, nil, map[string]string{testSol: "shared-name", testTerra: "shared-name"})
 	require.Error(t, err)
+}
+
+func TestParseAllowedModelsHeader_ExactGatewayNameBeatsAnEarlierGatewaysSpelling(t *testing.T) {
+	got, err := ParseAllowedModelsHeader("gateway-sol", nil, nil, map[string]string{testTerra: "Gateway.Sol"}, map[string]string{testSol: "gateway-sol"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{testSol}, got.Effective)
 }
