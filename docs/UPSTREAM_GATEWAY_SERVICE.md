@@ -140,9 +140,13 @@ mode.
   when it serves the same turn on `/v1/messages`.
 - **Session pins.** In compact mode `/v1/route` runs the same pin lookup and
   write as a served turn, so a session stays on its model while the pin
-  holds. A model switch never runs the history summarizer, so the route makes
-  no inference call. Without token usage from the gateway, usage-based pin
-  decisions see no cache reads. `full` decisions do not read or write pins.
+  holds. Under the HMM strategy the returned model is recorded as the turn's
+  served model on the session's switch history, with no token usage and no
+  telemetry row, so the next turn can stay on it. A model switch never runs
+  the history summarizer, so the route makes no inference call. Without token
+  usage from the gateway, usage-based pin decisions see no cache reads. `full`
+  decisions do not read or write pins. The `Policy router decided` log line
+  carries `requested_model` (the `weave-*` selector) and `installation_id`.
 - **Errors.** In compact mode every error after authentication is
   `{"error":{"code","message"}}`, plus `beta_url` on
   `421 misdirected_serving_channel`. A rejected body (`400`, or `413` over

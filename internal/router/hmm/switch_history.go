@@ -35,8 +35,9 @@ func LoadHistory(ctx context.Context, rows continuity.HistoryRows, sessionKey [s
 func RecordTurnHistory(ctx context.Context, rows continuity.HistoryRows, rec continuity.TurnHistoryRecord) (role string, usageRecorded bool) {
 	usage := rec.Usage
 	hasUsage := usage.InputTokens != 0 || usage.OutputTokens != 0 || usage.CachedWriteTokens != 0 || usage.CachedReadTokens != 0
+	servedDecision := !hasUsage && rec.DecisionOnly && usage.ServedModel != ""
 	historyProvider := usage.ServedProvider
-	if !hasUsage {
+	if !hasUsage && !servedDecision {
 		if prior := LoadHistory(ctx, rows, rec.SessionKey, rec.PinRole); prior.Provider != "" {
 			historyProvider = prior.Provider
 		}
@@ -52,7 +53,7 @@ func RecordTurnHistory(ctx context.Context, rows continuity.HistoryRows, rec con
 		TurnCount:      1,
 		PinnedUntil:    routingpolicy.PinExpiry(HistoryReason, rows.Now()),
 	})
-	if !hasUsage {
+	if !hasUsage && !servedDecision {
 		return role, false
 	}
 	usage.Strategy = rows.Strategy
@@ -60,7 +61,7 @@ func RecordTurnHistory(ctx context.Context, rows continuity.HistoryRows, rec con
 	if err := rows.Store.UpdateUsage(ctx, rec.SessionKey, role, usage); err != nil {
 		observability.FromContext(ctx).Error("HMM switch-history writeback failed", "err", err)
 	}
-	return role, true
+	return role, hasUsage
 }
 
 func historyStoredReason(fresh, decision router.Decision) string {

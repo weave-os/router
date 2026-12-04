@@ -189,7 +189,9 @@ func (s *Service) RouteAnthropicRequest(ctx context.Context, body []byte, header
 		return router.Decision{}, err
 	}
 	decision = res.Decision
-	s.recordTurnUsage(routeCtx, res, decision.Provider, decision.Model, 0, 0, 0, 0, false)
+	if recordsSwitchHistory(s.pinStore != nil, s.strategyPorts, res) {
+		s.recordSwitchHistory(routeCtx, res, decisionHistoryRecord(res))
+	}
 	caps := router.Lookup(decision.Model)
 	decision.Effort = messagesWireEffort(caps, routeDecisionEffort(body, caps, s.resolveEffort(routeCtx, decision, caps, false).Sent))
 	return decision, nil

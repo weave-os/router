@@ -14,34 +14,36 @@ import (
 	"github.com/google/uuid"
 )
 
-func (s *Service) recordSwitchHistory(ctx context.Context, res routingpolicy.TurnRoute, servedProvider, servedModel string, in, out, cacheCreation, cacheRead int, outputLimitReached bool) {
-	if servedModel == "" || res.InstallationID == uuid.Nil || res.SessionKey == ([sessionpin.SessionKeyLen]byte{}) {
+func (s *Service) recordSwitchHistory(ctx context.Context, res routingpolicy.TurnRoute, rec continuity.TurnHistoryRecord) {
+	if rec.Usage.ServedModel == "" || res.InstallationID == uuid.Nil || res.SessionKey == ([sessionpin.SessionKeyLen]byte{}) {
 		return
 	}
 	strategy := routingpolicy.StrategyForTurnRoute(res)
-	role, usageRecorded := s.strategyPorts.History.RecordTurnHistory(routingpolicy.StrategyContext(ctx, strategy), routingpolicy.NewSessionPins(s.pinStore, s.clock.Now, strategy).HistoryRows(), continuity.TurnHistoryRecord{
+	role, usageRecorded := s.strategyPorts.History.RecordTurnHistory(routingpolicy.StrategyContext(ctx, strategy), routingpolicy.NewSessionPins(s.pinStore, s.clock.Now, strategy).HistoryRows(), rec)
+	if usageRecorded {
+		s.recordTokenizerObservation(ctx, res, role, rec.Usage.ServedProvider, rec.Usage.InputTokens, rec.Usage.CachedWriteTokens, rec.Usage.CachedReadTokens)
+	}
+}
+
+func decisionHistoryRecord(res routingpolicy.TurnRoute) continuity.TurnHistoryRecord {
+	rec := switchHistoryRecord(res, sessionpin.Usage{ServedModel: res.Decision.Model, ServedProvider: res.Decision.Provider})
+	rec.DecisionOnly = true
+	return rec
+}
+
+func switchHistoryRecord(res routingpolicy.TurnRoute, served sessionpin.Usage) continuity.TurnHistoryRecord {
+	served.PriorServedModel = res.PriorServedModel
+	served.SessionEverSwitched = res.SessionEverSwitched
+	served.PromptTokens = servedPromptTokens(served.ServedProvider, served.InputTokens, served.CachedReadTokens, served.CachedWriteTokens)
+	served.MessageCount = res.CacheShape().MessageCount
+	served.CacheWriteTTL = res.CacheShape().CacheWriteTTL
+	return continuity.TurnHistoryRecord{
 		SessionKey:     res.SessionKey,
 		InstallationID: res.InstallationID,
 		PinRole:        res.PinRole,
 		Fresh:          res.Fresh,
 		Decision:       res.Decision,
-		Usage: sessionpin.Usage{
-			InputTokens:         in,
-			CachedReadTokens:    cacheRead,
-			CachedWriteTokens:   cacheCreation,
-			OutputTokens:        out,
-			OutputLimitReached:  outputLimitReached,
-			ServedModel:         servedModel,
-			ServedProvider:      servedProvider,
-			PriorServedModel:    res.PriorServedModel,
-			SessionEverSwitched: res.SessionEverSwitched,
-			PromptTokens:        servedPromptTokens(servedProvider, in, cacheRead, cacheCreation),
-			MessageCount:        res.CacheShape().MessageCount,
-			CacheWriteTTL:       res.CacheShape().CacheWriteTTL,
-		},
-	})
-	if usageRecorded {
-		s.recordTokenizerObservation(ctx, res, role, servedProvider, in, cacheCreation, cacheRead)
+		Usage:          served,
 	}
 }
 
