@@ -107,10 +107,10 @@ func exportModel(model catalog.Model, routable bool) exportedModel {
 		Price:    exportPrice(primary.Price.InputUSDPer1M, primary.Price.OutputUSDPer1M, primary.Price.EffectiveCacheReadMultiplier(), primary.Price.EffectiveCacheWriteMultiplier()),
 	}
 	if longContext := primary.Price.LongContext; longContext != nil {
-		long := primary.Price.ForInputTokens(longContext.ThresholdTokens + 1)
+		longContextPrice := primary.Price.ForInputTokens(longContext.ThresholdTokens + 1)
 		exported.LongContext = &exportedLongContext{
 			ThresholdTokens: longContext.ThresholdTokens,
-			exportedPrice:   exportPrice(long.InputUSDPer1M, long.OutputUSDPer1M, long.EffectiveCacheReadMultiplier(), long.EffectiveCacheWriteMultiplier()),
+			exportedPrice:   exportPrice(longContextPrice.InputUSDPer1M, longContextPrice.OutputUSDPer1M, longContextPrice.EffectiveCacheReadMultiplier(), longContextPrice.EffectiveCacheWriteMultiplier()),
 		}
 	}
 	return exported

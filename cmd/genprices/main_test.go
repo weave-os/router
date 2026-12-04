@@ -167,9 +167,9 @@ func TestCatalogExportLongContextUsesEffectiveCacheMultipliers(t *testing.T) {
 			ThresholdTokens: 200_000, InputUSDPer1M: 2, OutputUSDPer1M: 4,
 		}},
 	}}}
-	long := exportModel(model, true).LongContext
-	if long.CacheReadMultiplier != catalog.DefaultCacheReadMultiplier || long.CacheWriteMultiplier != catalog.DefaultCacheWriteMultiplier {
-		t.Fatalf("long-context cache multipliers = %v/%v, want router defaults", long.CacheReadMultiplier, long.CacheWriteMultiplier)
+	longContext := exportModel(model, true).LongContext
+	if longContext.CacheReadMultiplier != catalog.DefaultCacheReadMultiplier || longContext.CacheWriteMultiplier != catalog.DefaultCacheWriteMultiplier {
+		t.Fatalf("long-context cache multipliers = %v/%v, want router defaults", longContext.CacheReadMultiplier, longContext.CacheWriteMultiplier)
 	}
 }
 
