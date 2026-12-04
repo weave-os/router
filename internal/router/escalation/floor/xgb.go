@@ -52,7 +52,7 @@ func (h *Helper) beginXGB(ctx context.Context, facts Facts, req router.Request) 
 	selection := h.selection(ctx)
 	active := selection.Active == flags.EscalationClassifierXGB
 	shadow := selection.Shadow == flags.EscalationClassifierXGB
-	if (!active && !shadow) || h.store == nil || !escalation.Observes(ctx, h.observer) || (active && facts.Strategy != router.StrategyHMMEmbedding) || req.ShadowMode || req.ForceModel != "" || req.ForceCluster != "" || facts.InstallationID == uuid.Nil || (facts.TurnType != turntype.MainLoop && facts.TurnType != turntype.ToolResult) {
+	if (!active && !shadow) || h.store == nil || h.observer == nil || !escalation.Observes(ctx, h.observer) || (active && facts.Strategy != router.StrategyHMMEmbedding) || req.ShadowMode || req.ForceModel != "" || req.ForceCluster != "" || facts.InstallationID == uuid.Nil || (facts.TurnType != turntype.MainLoop && facts.TurnType != turntype.ToolResult) {
 		return nil
 	}
 	mode := escalation.ModeShadow

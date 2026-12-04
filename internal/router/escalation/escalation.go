@@ -175,9 +175,6 @@ type ObservationSupport interface {
 }
 
 func Observes(ctx context.Context, observer Observer) bool {
-	if observer == nil {
-		return false
-	}
 	support, ok := observer.(ObservationSupport)
 	return !ok || support.ObservesEscalation(ctx)
 }
