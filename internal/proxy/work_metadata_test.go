@@ -169,24 +169,24 @@ func TestRouterCallCarriesCallerWorkMetadataOnEverySurface(t *testing.T) {
 
 func TestRouterCallCarriesCallerWorkMetadata(t *testing.T) {
 	turn := serveWorkMetadataTurn(t, context.Background(), map[string]string{
-		"X-Weave-Work-Item-Id":    "wo-812",
-		"X-Weave-Agent-Name":      "builder",
+		"X-Weave-Work-Item-Id":    "item-812",
+		"X-Weave-Agent-Name":      "agent-a",
 		"X-Weave-Agent-Id":        "ag-1",
 		"X-Weave-Parent-Agent-Id": "ag-0",
 	})
 
 	require.NoError(t, turn.proxyErr)
-	assert.Equal(t, "wo-812", turn.callLogAttrs["work.item.id"])
-	assert.Equal(t, "builder", turn.callLogAttrs["gen_ai.agent.name"])
+	assert.Equal(t, "item-812", turn.callLogAttrs["work.item.id"])
+	assert.Equal(t, "agent-a", turn.callLogAttrs["gen_ai.agent.name"])
 	assert.Equal(t, "ag-1", turn.callLogAttrs["gen_ai.agent.id"])
 	assert.Equal(t, "ag-0", turn.callLogAttrs["work.agent.parent.id"])
 }
 
 func TestRouterCallOmitsWorkMetadataTheCallerDidNotSend(t *testing.T) {
-	turn := serveWorkMetadataTurn(t, context.Background(), map[string]string{"X-Weave-Agent-Name": "planner"})
+	turn := serveWorkMetadataTurn(t, context.Background(), map[string]string{"X-Weave-Agent-Name": "agent-b"})
 
 	require.NoError(t, turn.proxyErr)
-	assert.Equal(t, "planner", turn.callLogAttrs["gen_ai.agent.name"])
+	assert.Equal(t, "agent-b", turn.callLogAttrs["gen_ai.agent.name"])
 	for _, attribute := range []string{"work.item.id", "gen_ai.agent.id", "work.agent.parent.id"} {
 		assert.NotContains(t, turn.callLogAttrs, attribute)
 	}
@@ -214,9 +214,9 @@ func TestInvalidWorkMetadataIsDroppedWithoutFailingTheTurn(t *testing.T) {
 	}{
 		{name: "oversized", value: strings.Repeat("a", 129)},
 		{name: "space", value: "work item"},
-		{name: "control character", value: "wo\x01812"},
-		{name: "quote", value: `wo"812`},
-		{name: "non ASCII", value: "wö-812"},
+		{name: "control character", value: "item\x01812"},
+		{name: "quote", value: `item"812`},
+		{name: "non ASCII", value: "itém-812"},
 		{name: "blank", value: "   "},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -249,13 +249,13 @@ func TestSignedTaskClaimOverridesWorkItemHeader(t *testing.T) {
 	ctx := auth.WithDelegatedSession(context.Background(), &auth.DelegatedSession{SessionID: "session-1", TaskID: "task-from-claim"})
 
 	turn := serveWorkMetadataTurn(t, ctx, map[string]string{
-		"X-Weave-Work-Item-Id": "wo-from-header",
-		"X-Weave-Agent-Name":   "builder",
+		"X-Weave-Work-Item-Id": "item-from-header",
+		"X-Weave-Agent-Name":   "agent-a",
 	})
 
 	require.NoError(t, turn.proxyErr)
 	assert.Equal(t, "task-from-claim", turn.callLogAttrs["work.item.id"])
-	assert.Equal(t, "builder", turn.callLogAttrs["gen_ai.agent.name"], "the claim only supplies the work item")
+	assert.Equal(t, "agent-a", turn.callLogAttrs["gen_ai.agent.name"], "the claim only supplies the work item")
 }
 
 func TestSignedTaskClaimWinsEvenWhenTheHeaderIsMalformed(t *testing.T) {
@@ -270,17 +270,17 @@ func TestSignedTaskClaimWinsEvenWhenTheHeaderIsMalformed(t *testing.T) {
 func TestSessionTokenWithoutTaskClaimFallsBackToWorkItemHeader(t *testing.T) {
 	ctx := auth.WithDelegatedSession(context.Background(), &auth.DelegatedSession{SessionID: "session-1"})
 
-	turn := serveWorkMetadataTurn(t, ctx, map[string]string{"X-Weave-Work-Item-Id": "wo-from-header"})
+	turn := serveWorkMetadataTurn(t, ctx, map[string]string{"X-Weave-Work-Item-Id": "item-from-header"})
 
 	require.NoError(t, turn.proxyErr)
-	assert.Equal(t, "wo-from-header", turn.callLogAttrs["work.item.id"])
+	assert.Equal(t, "item-from-header", turn.callLogAttrs["work.item.id"])
 }
 
 func TestMalformedTaskClaimIsDroppedAndTheHeaderStaysIgnored(t *testing.T) {
 	for _, claim := range []string{"task with spaces", "task\nwork.item.id=other", strings.Repeat("a", 129)} {
 		ctx := auth.WithDelegatedSession(context.Background(), &auth.DelegatedSession{SessionID: "session-1", TaskID: claim})
 
-		turn := serveWorkMetadataTurn(t, ctx, map[string]string{"X-Weave-Work-Item-Id": "wo-from-header"})
+		turn := serveWorkMetadataTurn(t, ctx, map[string]string{"X-Weave-Work-Item-Id": "item-from-header"})
 
 		require.NoError(t, turn.proxyErr)
 		assert.NotContains(t, turn.callLogAttrs, "work.item.id")
