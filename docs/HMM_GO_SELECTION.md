@@ -33,11 +33,11 @@ class and shrinks the sidecar's authority to what only it can do: ML inference.
 
 Managed gateway admission loads the conversation's immutable selection from the
 serving registry, validates it in Go, and supplies a request-bound roster. Selection
-v3 shares one code candidate per internal/stable target and assigns default/customer
+sets share one code candidate per internal/stable target and assign default/customer
 rosters as configuration. Existing conversations retain their admitted roster; new
 conversations receive promotions or roster rollback. See
-[SERVING_CONTROL.md](SERVING_CONTROL.md#shared-code-cohorts-and-roster-configuration-selection-v3)
-for schema, retention and reader-rollout requirements.
+[SERVING_CONTROL.md](SERVING_CONTROL.md#shared-code-cohorts-and-roster-configuration)
+for schema and retention requirements.
 
 Rosters come from the admitted serving selection, not a boot file. The local
 compose stack serves the same runtime from the stub's read-only serving

@@ -48,14 +48,13 @@ func (r *testLaunchRepo) RevokeTestLaunch(context.Context, string) error {
 	return nil
 }
 
-func testPlanFixture(t *testing.T) (*policyregistry.TestPlanTools, *testLaunchRepo, *servingMemoryStore, *time.Time, policyregistry.SelectionSet) {
+func testPlanFixture(t *testing.T) (*policyregistry.TestPlanTools, *testLaunchRepo, *servingMemoryStore, *time.Time, policyregistry.SelectionSetV4) {
 	t.Helper()
 	store, _, set := controllerFixture(t)
-	release := mustAs[*policyregistry.ServingRelease](t, store.object(t, policyregistry.ServingReleases, set.Default.Release))
 	for _, plan := range []entitlement.Plan{entitlement.PlanMax, entitlement.PlanBoost} {
 		profile, _ := entitlement.ServingProfileFor(plan)
 		if profile.Key != "" {
-			set.Profiles[profile.Key] = registerProfileFixture(t, store, set.Default, profile.Key, release.Policy)
+			set.Profiles[profile.Key] = set.DefaultPolicy
 		}
 	}
 	snapshot := storedActivateFixture(t, store, policyregistry.ServingStateSnapshot{}, set, servingEpoch)
@@ -82,8 +81,7 @@ func TestInternalPlanLaunchTargetsStableAndSignsExactTestScope(t *testing.T) {
 			case policyregistry.TestPlanBoost:
 				require.Empty(t, preview.Admission.ProfileKey)
 				require.Nil(t, preview.Admission.Selection.Profile)
-				defaultRelease := mustAs[*policyregistry.ServingRelease](t, store.object(t, policyregistry.ServingReleases, selectionSet.Default.Release))
-				require.Equal(t, defaultRelease.Policy.SHA256, preview.PolicyRevision)
+				require.Equal(t, selectionSet.DefaultPolicy.SHA256, preview.PolicyRevision)
 			}
 			_, err = tools.Prepare(context.Background(), preview, false)
 			require.Error(t, err)

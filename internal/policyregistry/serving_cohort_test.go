@@ -164,7 +164,7 @@ func TestCohortTargetsAndAuthenticatedWorkerScopesStayIsolated(t *testing.T) {
 	internal.Target = policyregistry.TargetInternal
 	internal.Profiles = maps.Clone(stable.Profiles)
 	internal.Profiles[profileKeyOne] = stable.Profiles[profileKeyTwo]
-	candidate := *mustAs[*policyregistry.CandidateV2](t, store.object(t, policyregistry.ServingCandidate, stable.Code.Candidate))
+	candidate := *mustAs[*policyregistry.CandidateV3](t, store.object(t, policyregistry.ServingCandidate, stable.Code.Candidate))
 	candidate.RouterImageDigest = "sha256:" + strings.Repeat("9", 64)
 	internal.Code.Candidate = store.publishArtifact(t, policyregistry.ServingCandidate, candidate)
 	internal.Code.Router.Name = "internal-worker-0002"
@@ -172,7 +172,7 @@ func TestCohortTargetsAndAuthenticatedWorkerScopesStayIsolated(t *testing.T) {
 	internalRef := store.publishArtifact(t, policyregistry.ServingSelectionSet, internal)
 	cache := cohortCache(t, store)
 	for _, check := range []struct {
-		set policyregistry.SelectionSetV3
+		set policyregistry.SelectionSetV4
 		ref policyregistry.ObjectRef
 		arm string
 	}{

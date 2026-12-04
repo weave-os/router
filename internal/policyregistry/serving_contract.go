@@ -6,7 +6,6 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -35,25 +34,11 @@ func (t ServingTarget) Environment() (Environment, error) {
 
 type ServingKind string
 
-const (
-	ServingReleases           ServingKind = "releases"
-	ServingClassifiers        ServingKind = "classifiers"
-	ServingBindings           ServingKind = "bindings"
-	ServingProfiles           ServingKind = "profiles"
-	ServingSelectionSets      ServingKind = "selection_sets"
-	ServingProposals          ServingKind = "proposals"
-	ServingClassifierReleases ServingKind = "classifier_releases"
-)
+const ServingClassifierReleases ServingKind = "classifier_releases"
 
 type ServingSchema string
 
 const (
-	ServingReleaseV1           ServingSchema = "router_serving_release_v1"
-	ServingClassifierV1        ServingSchema = "router_serving_classifier_v1"
-	ServingBindingV1           ServingSchema = "router_serving_binding_v1"
-	ServingProfileV1           ServingSchema = "router_serving_profile_v1"
-	ServingSelectionSetV1      ServingSchema = "router_serving_selection_set_v1"
-	ServingProposalV1          ServingSchema = "router_serving_proposal_v1"
 	ServingControlStateV1      ServingSchema = "router_serving_control_state_v1"
 	ServingClassifierReleaseV1 ServingSchema = "router_classifier_release_v1"
 	ServingCandidateV3         ServingSchema = "router_serving_candidate_v3"
@@ -87,30 +72,6 @@ type ServingProvenance struct {
 	BuildAttestation ObjectRef `json:"build_attestation"`
 }
 
-type ClassifierBundle struct {
-	SchemaVersion   ServingSchema        `json:"schema_version"`
-	Identity        ClassifierIdentity   `json:"identity"`
-	Package         ObjectRef            `json:"package"`
-	AuxiliaryModels map[string]ObjectRef `json:"auxiliary_models"`
-	Configuration   ObjectRef            `json:"configuration"`
-}
-
-type ServingRelease struct {
-	SchemaVersion     ServingSchema       `json:"schema_version"`
-	RouterImageDigest string              `json:"router_image_digest"`
-	Policy            PolicyObject        `json:"selection_policy"`
-	Classifier        ObjectRef           `json:"classifier"`
-	Requirements      ServingRequirements `json:"requirements"`
-	Provenance        ServingProvenance   `json:"provenance"`
-}
-
-type RoutingProfile struct {
-	SchemaVersion ServingSchema       `json:"schema_version"`
-	ProfileKey    string              `json:"profile_key"`
-	Policy        PolicyObject        `json:"selection_policy"`
-	Requirements  ServingRequirements `json:"requirements"`
-}
-
 type RevisionBinding struct {
 	Name          string    `json:"name"`
 	URL           string    `json:"url"`
@@ -119,53 +80,10 @@ type RevisionBinding struct {
 	Configuration ObjectRef `json:"configuration"`
 }
 
-type DeploymentBinding struct {
-	SchemaVersion          ServingSchema   `json:"schema_version"`
-	Target                 ServingTarget   `json:"target"`
-	Project                string          `json:"project"`
-	Region                 string          `json:"region"`
-	Release                ObjectRef       `json:"release"`
-	Router                 RevisionBinding `json:"router"`
-	Classifier             RevisionBinding `json:"classifier"`
-	ClassifierBundleSHA256 string          `json:"classifier_bundle_sha256"`
-	Attestation            ObjectRef       `json:"attestation"`
-}
-
 type ServingSelection struct {
 	Release ObjectRef  `json:"release"`
 	Binding ObjectRef  `json:"binding"`
 	Profile *ObjectRef `json:"profile,omitempty"`
-}
-
-type SelectionSet struct {
-	SchemaVersion ServingSchema               `json:"schema_version"`
-	Target        ServingTarget               `json:"target"`
-	Default       ServingSelection            `json:"default"`
-	Profiles      map[string]ServingSelection `json:"profiles"`
-}
-
-type DeploymentProposal struct {
-	SchemaVersion        ServingSchema `json:"schema_version"`
-	Target               ServingTarget `json:"target"`
-	ExpectedGeneration   int64         `json:"expected_generation"`
-	PreviousSelectionSet *ObjectRef    `json:"previous_selection_set,omitempty"`
-	SelectionSet         ObjectRef     `json:"selection_set"`
-	SourceRelease        ObjectRef     `json:"source_release"`
-	Scope                ChangeScope   `json:"scope"`
-	ProfileKey           string        `json:"profile_key,omitempty"`
-	Actor                string        `json:"actor"`
-	Reason               string        `json:"reason"`
-	RequestID            string        `json:"request_id"`
-	CreatedAt            time.Time     `json:"created_at"`
-	Evidence             []ObjectRef   `json:"evidence"`
-	WithdrawActivations  []string      `json:"withdraw_activations"`
-}
-
-func (r ServingRequirements) validate() error {
-	if r.RuntimeContract != ManagedRuntimeContractV1 || r.PolicySchema != rosterdata.SchemaVersionPolicyV1 || r.ClassifierWireSchema != ClassifierWireSchemaV4 || !ValidDigest(r.TaxonomySHA256) {
-		return errors.New("unsupported managed runtime, policy, classifier or taxonomy requirement")
-	}
-	return nil
 }
 
 func validateServingPolicy(policy PolicyObject, root string) error {
@@ -187,22 +105,19 @@ func ValidateArtifactRef(ref ObjectRef) error {
 	return err
 }
 
-func servingLegacyNamespace(kind ServingKind) string {
-	return "router_serving/v1/" + string(kind) + "/sha256/"
-}
+const (
+	retiredSelectionSetHistoryNamespace = "router_serving/v1/selection_sets/sha256/"
+	retiredProposalHistoryNamespace     = "router_serving/v1/proposals/sha256/"
+)
 
 func ServingNamespaces(kind ServingKind) ([]string, error) {
 	switch kind {
-	case ServingReleases, ServingClassifiers, ServingBindings, ServingProfiles, ServingSelectionSets, ServingProposals:
-		return []string{servingLegacyNamespace(kind)}, nil
-	case ServingClassifierReleases:
+	case ServingClassifierReleases, ServingCandidate:
 		return []string{ServingArtifactsNamespace}, nil
-	case ServingCandidate:
-		return []string{ServingArtifactsNamespace, servingLegacyNamespace(ServingReleases)}, nil
 	case ServingSelectionSet:
-		return []string{ServingArtifactsNamespace, servingLegacyNamespace(ServingSelectionSets)}, nil
+		return []string{ServingArtifactsNamespace, retiredSelectionSetHistoryNamespace}, nil
 	case ServingProposal:
-		return []string{ServingArtifactsNamespace, servingLegacyNamespace(ServingProposals)}, nil
+		return []string{ServingArtifactsNamespace, retiredProposalHistoryNamespace}, nil
 	default:
 		return nil, fmt.Errorf("unsupported serving object kind %q", kind)
 	}
@@ -233,30 +148,7 @@ func validImageDigest(digest string) bool {
 	return strings.HasPrefix(digest, "sha256:") && ValidDigest(strings.TrimPrefix(digest, "sha256:"))
 }
 
-func (b ClassifierBundle) Validate(string) error {
-	if b.SchemaVersion != ServingClassifierV1 {
-		return errors.New("invalid classifier bundle identity or schema")
-	}
-	return b.component().validate()
-}
-
 var sourceRevisionPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
-
-func (r ServingRelease) Validate(root string) error {
-	if r.SchemaVersion != ServingReleaseV1 || !validImageDigest(r.RouterImageDigest) {
-		return errors.New("invalid serving release schema or router image digest")
-	}
-	if err := validateServingPolicy(r.Policy, root); err != nil {
-		return err
-	}
-	if err := ValidateServingRef(r.Classifier, root, ServingClassifiers); err != nil {
-		return err
-	}
-	if err := r.Requirements.validate(); err != nil {
-		return err
-	}
-	return r.Provenance.validate()
-}
 
 func validateProfileKey(key string) error {
 	parsed, err := uuid.Parse(key)
@@ -264,19 +156,6 @@ func validateProfileKey(key string) error {
 		return errors.New("profile key must be a canonical nonzero opaque UUID")
 	}
 	return nil
-}
-
-func (p RoutingProfile) Validate(root string) error {
-	if p.SchemaVersion != ServingProfileV1 {
-		return errors.New("unsupported routing profile schema")
-	}
-	if err := validateProfileKey(p.ProfileKey); err != nil {
-		return err
-	}
-	if err := validateServingPolicy(p.Policy, root); err != nil {
-		return err
-	}
-	return p.Requirements.validate()
 }
 
 func (r RevisionBinding) validate() error {
@@ -291,112 +170,23 @@ func (r RevisionBinding) validate() error {
 	return ValidateArtifactRef(r.Configuration)
 }
 
-func (b DeploymentBinding) Validate(root string) error {
-	if b.SchemaVersion != ServingBindingV1 || strings.TrimSpace(b.Project) == "" || strings.TrimSpace(b.Region) == "" || !ValidDigest(b.ClassifierBundleSHA256) {
-		return errors.New("invalid deployment binding schema, location or classifier bundle")
-	}
-	if _, err := b.Target.Environment(); err != nil {
-		return err
-	}
-	if err := ValidateServingRef(b.Release, root, ServingReleases); err != nil {
-		return err
-	}
-	if err := b.Router.validate(); err != nil {
-		return err
-	}
-	if err := b.Classifier.validate(); err != nil {
-		return err
-	}
-	return ValidateArtifactRef(b.Attestation)
-}
-
 func (s ServingSelection) validate(root string, profile bool) error {
 	if profile != (s.Profile != nil) {
 		return errors.New("only named profile selections must carry an exact profile revision")
 	}
-	if s.isLane(root) {
-		if err := ValidateServingRef(s.Release, root, ServingCandidate); err != nil {
-			return err
-		}
-		if err := ValidateServingRef(s.Binding, root, ServingSelectionSet); err != nil {
-			return err
-		}
-		if s.Profile != nil && *s.Profile != s.Binding {
-			return errors.New("lane profile revision must be the selection set that embeds the lane")
-		}
-		return nil
-	}
-	if err := ValidateServingRef(s.Release, root, ServingReleases); err != nil {
+	if err := ValidateServingRef(s.Release, root, ServingCandidate); err != nil {
 		return err
 	}
-	if err := ValidateServingRef(s.Binding, root, ServingBindings); err != nil {
+	if !isServingArtifactURI(s.Binding.URI, root) {
+		return errors.New("selection must name an artifacts/ selection set")
+	}
+	if err := ValidateServingRef(s.Binding, root, ServingSelectionSet); err != nil {
 		return err
 	}
-	if s.Profile != nil {
-		return ValidateServingRef(*s.Profile, root, ServingProfiles)
+	if s.Profile != nil && *s.Profile != s.Binding {
+		return errors.New("lane profile revision must be the selection set that embeds the lane")
 	}
 	return nil
-}
-
-func (s ServingSelection) isLane(root string) bool {
-	return isServingArtifactURI(s.Binding.URI, root)
-}
-
-func (s SelectionSet) Validate(root string) error {
-	if s.SchemaVersion != ServingSelectionSetV1 || s.Profiles == nil {
-		return errors.New("selection set requires a supported schema and explicit profile map")
-	}
-	if _, err := s.Target.Environment(); err != nil {
-		return err
-	}
-	if err := s.Default.validate(root, false); err != nil {
-		return err
-	}
-	for key, selection := range s.Profiles {
-		if err := validateProfileKey(key); err != nil {
-			return err
-		}
-		if err := selection.validate(root, true); err != nil {
-			return fmt.Errorf("profile %q: %w", key, err)
-		}
-	}
-	return nil
-}
-
-func (p DeploymentProposal) Validate(root string) error {
-	if p.SchemaVersion != ServingProposalV1 || p.ExpectedGeneration < 0 || strings.TrimSpace(p.Actor) == "" || strings.TrimSpace(p.Reason) == "" || p.CreatedAt.IsZero() {
-		return errors.New("invalid proposal schema, generation or audit identity")
-	}
-	if err := ValidateServingRequestID(p.RequestID); err != nil {
-		return fmt.Errorf("proposal %w", err)
-	}
-	if _, err := p.Target.Environment(); err != nil {
-		return err
-	}
-	if err := validateProposalScope(p.Scope, p.ProfileKey); err != nil {
-		return err
-	}
-	if (p.ExpectedGeneration > 0) != (p.PreviousSelectionSet != nil) {
-		return errors.New("proposal must bind the previous selection set unless bootstrapping")
-	}
-	if p.Scope == ChangeRollback && p.PreviousSelectionSet == nil {
-		return errors.New("exact rollback requires an existing target activation")
-	}
-	if p.PreviousSelectionSet != nil {
-		if err := ValidateServingRef(*p.PreviousSelectionSet, root, ServingSelectionSets); err != nil {
-			return err
-		}
-	}
-	if err := ValidateServingRef(p.SelectionSet, root, ServingSelectionSets); err != nil {
-		return err
-	}
-	if err := ValidateServingRef(p.SourceRelease, root, ServingReleases); err != nil {
-		return err
-	}
-	if err := validateProposalEvidence(p.Evidence); err != nil {
-		return err
-	}
-	return validateWithdrawals(p.WithdrawActivations)
 }
 
 func validateProposalScope(scope ChangeScope, profileKey string) error {
@@ -446,37 +236,9 @@ type ServingManifest interface {
 func DecodeServingManifest(payload []byte, root string, kind ServingKind) (ServingManifest, error) {
 	var manifest ServingManifest
 	switch kind {
-	case ServingReleases:
-		manifest = &ServingRelease{}
-	case ServingClassifiers:
-		manifest = &ClassifierBundle{}
-	case ServingBindings:
-		manifest = &DeploymentBinding{}
-	case ServingProfiles:
-		manifest = &RoutingProfile{}
-	case ServingSelectionSets:
-		manifest = &SelectionSet{}
-	case ServingProposals:
-		manifest = &DeploymentProposal{}
 	case ServingClassifierReleases:
 		manifest = &ClassifierReleaseManifestV1{}
-	case ServingCandidate:
-		schema, err := servingSchemaOf(payload)
-		if err != nil {
-			return nil, err
-		}
-		if manifest, err = servingFamilyManifest(ServingCandidate, schema); err != nil {
-			return nil, err
-		}
-	case ServingSelectionSet:
-		schema, err := servingSchemaOf(payload)
-		if err != nil {
-			return nil, err
-		}
-		if manifest, err = servingFamilyManifest(ServingSelectionSet, schema); err != nil {
-			return nil, err
-		}
-	case ServingProposal:
+	case ServingCandidate, ServingSelectionSet, ServingProposal:
 		schema, err := servingSchemaOf(payload)
 		if err != nil {
 			return nil, err
@@ -504,7 +266,7 @@ func DecodeServingObject(payload []byte, root string, kind ServingKind, ref Obje
 	if err != nil {
 		return nil, err
 	}
-	if isServingArtifactManifest(manifest) != isServingArtifactURI(ref.URI, root) {
+	if !isServingArtifactURI(ref.URI, root) {
 		return nil, errors.New("serving object schema does not belong to its storage layout")
 	}
 	return manifest, nil
