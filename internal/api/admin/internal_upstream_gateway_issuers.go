@@ -21,8 +21,12 @@ type internalUpstreamGatewayIssuer struct {
 	SessionIssuerKID   string                        `json:"session_issuer_kid"`
 	SessionHeaders     []string                      `json:"session_headers"`
 	Surfaces           []auth.UpstreamGatewaySurface `json:"surfaces"`
-	Disabled           bool                          `json:"disabled"`
-	PublicKeyKIDs      []string                      `json:"public_key_kids"`
+}
+
+type internalUpstreamGatewayIssuerResponse struct {
+	internalUpstreamGatewayIssuer
+	Disabled      bool     `json:"disabled"`
+	PublicKeyKIDs []string `json:"public_key_kids"`
 }
 
 type internalUpstreamGatewayIssuerRef struct {
@@ -46,7 +50,7 @@ func InternalListUpstreamGatewayIssuersHandler(authSvc *auth.Service) gin.Handle
 			writeUpstreamGatewayIssuerError(c, "list", err)
 			return
 		}
-		issuers := make([]internalUpstreamGatewayIssuer, 0, len(records))
+		issuers := make([]internalUpstreamGatewayIssuerResponse, 0, len(records))
 		for _, record := range records {
 			issuers = append(issuers, upstreamGatewayIssuerResponse(record))
 		}
@@ -140,22 +144,24 @@ func writeUpstreamGatewayIssuerError(c *gin.Context, action string, err error) {
 	}
 }
 
-func upstreamGatewayIssuerResponse(record auth.UpstreamGatewayIssuerRecord) internalUpstreamGatewayIssuer {
+func upstreamGatewayIssuerResponse(record auth.UpstreamGatewayIssuerRecord) internalUpstreamGatewayIssuerResponse {
 	kids := make([]string, 0, len(record.PublicKeys))
 	for _, key := range record.PublicKeys {
 		kids = append(kids, key.KID)
 	}
-	return internalUpstreamGatewayIssuer{
-		Issuer:             record.Issuer,
-		Audience:           record.Audience,
-		Subjects:           record.Subjects,
-		Algorithms:         record.Algorithms,
-		MaxLifetimeSeconds: int(record.MaxLifetime / time.Second),
-		LeewaySeconds:      int(record.Leeway / time.Second),
-		SessionIssuerKID:   record.SessionIssuerKID,
-		SessionHeaders:     record.SessionHeaders,
-		Surfaces:           record.Surfaces,
-		Disabled:           record.Disabled,
-		PublicKeyKIDs:      kids,
+	return internalUpstreamGatewayIssuerResponse{
+		internalUpstreamGatewayIssuer: internalUpstreamGatewayIssuer{
+			Issuer:             record.Issuer,
+			Audience:           record.Audience,
+			Subjects:           record.Subjects,
+			Algorithms:         record.Algorithms,
+			MaxLifetimeSeconds: int(record.MaxLifetime / time.Second),
+			LeewaySeconds:      int(record.Leeway / time.Second),
+			SessionIssuerKID:   record.SessionIssuerKID,
+			SessionHeaders:     record.SessionHeaders,
+			Surfaces:           record.Surfaces,
+		},
+		Disabled:      record.Disabled,
+		PublicKeyKIDs: kids,
 	}
 }

@@ -72,7 +72,7 @@ type ListActiveUpstreamGatewayPublicKeysRow struct {
 	PublicKeyPem string
 }
 
-// Lists the unrevoked public keys of every runtime-managed issuer.
+// ListActiveUpstreamGatewayPublicKeys
 //
 //	SELECT issuer, kid, public_key_pem
 //	FROM router.upstream_gateway_public_keys
@@ -167,7 +167,7 @@ type MarkUpstreamGatewayPublicKeyRevokedParams struct {
 	Kid    string
 }
 
-// Revokes one of an issuer's public keys.
+// MarkUpstreamGatewayPublicKeyRevoked
 //
 //	UPDATE router.upstream_gateway_public_keys
 //	SET revoked_at = NOW()

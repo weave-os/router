@@ -6,7 +6,6 @@ SELECT issuer, audience, subjects, algorithms, max_lifetime_seconds, leeway_seco
 FROM router.upstream_gateway_issuers
 ORDER BY issuer;
 
--- Lists the unrevoked public keys of every runtime-managed issuer.
 -- name: ListActiveUpstreamGatewayPublicKeys :many
 SELECT issuer, kid, public_key_pem
 FROM router.upstream_gateway_public_keys
@@ -48,7 +47,6 @@ FROM router.upstream_gateway_issuers AS issuers
 WHERE issuers.issuer = @issuer
 ON CONFLICT (issuer, kid) DO UPDATE SET revoked_at = NULL;
 
--- Revokes one of an issuer's public keys.
 -- name: MarkUpstreamGatewayPublicKeyRevoked :execrows
 UPDATE router.upstream_gateway_public_keys
 SET revoked_at = NOW()
