@@ -5581,13 +5581,15 @@ prompt_for_key() {
   [ -n "$api_key" ] || { err "No key provided."; exit 1; }
 }
 
-# weave_app_url prints the Weave app that can sign this machine in, or nothing
-# when the router is self-hosted and no WEAVE_APP_URL says where its app lives.
+# weave_app_url prints the Weave app that issues keys for this router, or
+# nothing when the router is self-hosted and no WEAVE_APP_URL says where its
+# app lives. The hosted router always pairs with the hosted app, so a key one
+# deployment issues is never sent to another deployment's router.
 weave_app_url() {
-  if [ -n "${WEAVE_APP_URL:-}" ]; then
-    printf '%s' "${WEAVE_APP_URL%/}"
-  elif [ "$(key_setup_url "$base_url")" = "$HOSTED_KEY_SETUP_URL" ]; then
+  if [ "$(key_setup_url "$base_url")" = "$HOSTED_KEY_SETUP_URL" ]; then
     printf '%s' "$HOSTED_APP_URL"
+  elif [ -n "${WEAVE_APP_URL:-}" ]; then
+    printf '%s' "${WEAVE_APP_URL%/}"
   fi
 }
 
@@ -5599,9 +5601,9 @@ weave_machine_id() {
   if [ -z "$id" ]; then
     id="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
     mkdir -p "$HOME/.weave"
-    printf '%s\n' "$id" >"$id_file"
-    chmod 600 "$id_file"
+    (umask 077 && printf '%s\n' "$id" >"$id_file")
   fi
+  chmod 600 "$id_file" 2>/dev/null || true
   printf '%s' "$id"
 }
 
@@ -5620,6 +5622,13 @@ device_login_post() {
 # unavailable, denied or expired so the caller can fall back to pasting a key.
 sign_in_with_weave() {
   local app_url="$1" device_hostname device_os response status body device_code user_code verify_url interval expires_in deadline grant_error
+  # The poll's answer carries the router key, so it never travels over plain
+  # HTTP except to a Weave app on this machine.
+  if ! router_url_safe "$app_url"; then
+    warn "Skipping browser sign-in: $app_url is not https."
+    return 1
+  fi
+  ensure_jq || return 1
   device_hostname="$(hostname 2>/dev/null || uname -n 2>/dev/null || printf 'device')"
   device_os="$(uname -s 2>/dev/null || printf 'unknown')"
   response="$(jq -cn --arg machine_id "$(weave_machine_id)" --arg hostname "$device_hostname" --arg os "$device_os" \
@@ -5628,20 +5637,24 @@ sign_in_with_weave() {
   status="${response##*$'\n'}"
   body="${response%$'\n'*}"
   [ "$status" = "200" ] || return 1
-  device_code="$(printf '%s' "$body" | jq -r '.device_code // empty' 2>/dev/null)"
-  user_code="$(printf '%s' "$body" | jq -r '.user_code // empty' 2>/dev/null)"
-  verify_url="$(printf '%s' "$body" | jq -r '.verification_uri_complete // .verification_uri // empty' 2>/dev/null)"
-  interval="$(printf '%s' "$body" | jq -r '.interval // 5' 2>/dev/null)"
-  expires_in="$(printf '%s' "$body" | jq -r '.expires_in // 600' 2>/dev/null)"
+  device_code="$(printf '%s' "$body" | jq -r '.device_code // empty' 2>/dev/null)" || true
+  user_code="$(printf '%s' "$body" | jq -r '.user_code // empty' 2>/dev/null)" || true
+  verify_url="$(printf '%s' "$body" | jq -r '.verification_uri_complete // .verification_uri // empty' 2>/dev/null)" || true
+  interval="$(printf '%s' "$body" | jq -r '.interval // 5' 2>/dev/null)" || true
+  expires_in="$(printf '%s' "$body" | jq -r '.expires_in // 600' 2>/dev/null)" || true
   case "$device_code" in ""|*[!A-Za-z0-9_-]*) return 1 ;; esac
   case "$verify_url" in https://*|http://*) ;; *) return 1 ;; esac
   case "$interval" in ""|*[!0-9]*) interval=5 ;; esac
   case "$expires_in" in ""|*[!0-9]*) expires_in=600 ;; esac
+  # Bound what the app asks for, so a bad answer cannot spin or hang the install.
+  { [ "$interval" -ge 1 ] && [ "$interval" -le 60 ]; } || interval=5
+  { [ "$expires_in" -ge 1 ] && [ "$expires_in" -le 1800 ]; } || expires_in=600
   [ -n "$user_code" ] || return 1
 
   printf "\n  Confirm this code in your browser: %s%s%s\n" "$C_BOLD" "$user_code" "$C_RESET"
   printf "  If the browser does not open, visit:\n  %s\n" "$verify_url"
-  open_url_in_browser "$verify_url" || true
+  # Backgrounded so a browser that stays in the foreground cannot stall polling.
+  open_url_in_browser "$verify_url" </dev/null >/dev/null 2>&1 &
   printf "%sWaiting for approval (Ctrl-C to cancel)…%s\n" "$C_DIM" "$C_RESET"
 
   deadline=$(( $(date +%s) + expires_in ))
@@ -5652,15 +5665,15 @@ sign_in_with_weave() {
     status="${response##*$'\n'}"
     body="${response%$'\n'*}"
     if [ "$status" = "200" ]; then
-      api_key="$(printf '%s' "$body" | jq -r '.router_key // empty' 2>/dev/null)"
+      api_key="$(printf '%s' "$body" | jq -r '.router_key // empty' 2>/dev/null)" || true
       [ -n "$api_key" ] && return 0
       warn "Weave approved the sign-in but returned no key."
       return 1
     fi
-    grant_error="$(printf '%s' "$body" | jq -r '.error // empty' 2>/dev/null)"
+    grant_error="$(printf '%s' "$body" | jq -r '.error // empty' 2>/dev/null)" || true
     case "$grant_error" in
       authorization_pending) ;;
-      slow_down|rate_limited) interval=$((interval + 5)) ;;
+      slow_down|rate_limited) [ "$interval" -ge 60 ] || interval=$((interval + 5)) ;;
       access_denied) warn "The sign-in was denied in the browser."; return 1 ;;
       expired_token) break ;;
       *) warn "Weave sign-in failed (HTTP $status)."; return 1 ;;

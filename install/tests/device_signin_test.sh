@@ -27,12 +27,18 @@ cat >"$fake_bin/curl" <<'CURL'
 #!/usr/bin/env bash
 url=""
 reads_stdin="false"
+argv_secret="false"
 for arg in "$@"; do
   case "$arg" in
     http://*|https://*) url="$arg" ;;
     @-) reads_stdin="true" ;;
+    *wdevice_*|*rk_*) argv_secret="true" ;;
   esac
 done
+case "$url" in
+  */api/install/device-logins*)
+    [ "$argv_secret" = "false" ] || { echo "$url" >>"$FAKE_STATE_DIR/argv_leaks"; exit 2; } ;;
+esac
 body=""
 [ "$reads_stdin" = "true" ] && body="$(cat)"
 state="$FAKE_STATE_DIR"
@@ -87,7 +93,7 @@ pty_install() {
   shift
   mkdir -p "$home/state"
   printf '%b' "$answers" | env HOME="$home" XDG_CACHE_HOME="$home/.cache" TMPDIR="$work/tmp" PATH="$test_path" NO_COLOR=1 \
-    FAKE_STATE_DIR="$home/state" WEAVE_APP_URL="http://app.test" "${extra_env[@]}" \
+    FAKE_STATE_DIR="$home/state" WEAVE_APP_URL="https://app.test" "${extra_env[@]}" \
     script -qe -c "bash $(printf '%q' "$installer") $* --scope user --email dev@example.com --base-url http://127.0.0.1:9" /dev/null 2>&1 \
     | tr -d '\r'
 }
@@ -107,11 +113,13 @@ check "opens the approval page" eq "$(cat "$home/state/opened" 2>/dev/null)" "ht
 check "saves the key issued for this machine" eq "$(installed_key "$home/.claude/settings.json")" "rk_signed_in_device"
 check "never prints the issued key" lacks "$out" "rk_signed_in_device"
 check "never prints the device code" lacks "$out" "wdevice_abc123"
-check "ends by pointing at the combined dashboard" has "$out" "Usage from all your machines shows at http://app.test/home/router"
+check "ends by pointing at the combined dashboard" has "$out" "Usage from all your machines shows at https://app.test/home/router"
 check "keeps polling while approval is pending" eq "$(cat "$home/state/polls" 2>/dev/null)" "2"
 check "sends the machine id, hostname and OS" eq \
   "$(jq -r '[(.machine_id | length > 0), (.hostname | length > 0), (.os | length > 0)] | all' "$home/state/start_body" 2>/dev/null)" "true"
+check "keeps the machine id private" eq "$(stat -c %a "$home/.weave/machine-id" 2>/dev/null || stat -f %Lp "$home/.weave/machine-id")" "600"
 check "reuses the saved machine id" eq "$(jq -r .machine_id "$home/state/start_body")" "$(cat "$home/.weave/machine-id")"
+check "keeps codes and keys out of curl's argv" eq "$(cat "$home/state/argv_leaks" 2>/dev/null || echo none)" "none"
 check "polls with the device code" eq "$(head -n 1 "$home/state/poll_bodies")" '{"device_code":"wdevice_abc123"}'
 
 home="$work/deny"
@@ -147,6 +155,11 @@ out="$(printf 'rk_self_hosted\n' | env HOME="$home" XDG_CACHE_HOME="$home/.cache
   FAKE_STATE_DIR="$home/state" WEAVE_APP_URL="" \
   script -qe -c "bash $(printf '%q' "$installer") --claude --scope user --email dev@example.com --base-url http://127.0.0.1:9" /dev/null 2>&1 | tr -d '\r')"
 check "a self-hosted router without WEAVE_APP_URL keeps the paste prompt" lacks "$out" "Sign in to Weave"
+
+home="$work/plain-http"
+out="$(pty_install "$home" '\nrk_pasted_plain_http\n' WEAVE_APP_URL=http://app.test -- --claude)"
+check "a plain-http Weave app is not used for sign-in" eq "$(cat "$home/state/polls" 2>/dev/null || echo none)" "none"
+check "a plain-http Weave app falls back to pasting" eq "$(installed_key "$home/.claude/settings.json")" "rk_pasted_plain_http"
 
 echo
 echo "device sign-in: $pass passed, $fail failed"
