@@ -28,7 +28,7 @@ type UpstreamGatewayPublicKey struct {
 }
 
 func (i UpstreamGatewayIssuer) UsesOIDCDiscovery() bool {
-	return !i.staticKeys && len(i.PublicKeys) == 0
+	return !i.storeManaged && len(i.PublicKeys) == 0
 }
 
 func (i UpstreamGatewayIssuer) staticKey(kid string) (crypto.PublicKey, bool) {

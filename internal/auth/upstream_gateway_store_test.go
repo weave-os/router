@@ -164,10 +164,10 @@ func TestUpstreamGatewayIssuerStore_OtherReplicasRefreshWithinTTL(t *testing.T) 
 	require.NoError(t, f.store.AddUpstreamGatewayPublicKey(ctx, staticGatewayIssuer, auth.UpstreamGatewayPublicKeyRecord{
 		KID: keyFingerprint(t, &f.signing.PublicKey, base64.RawURLEncoding), PEM: publicKeyPEM(t, &f.signing.PublicKey),
 	}))
+	*f.clock = f.clock.Add(time.Minute - time.Second)
 	require.ErrorIs(t, f.verify(t, f.token(t, f.signing)), auth.ErrInvalidToken, "the cached snapshot is still fresh")
-	*f.clock = f.clock.Add(auth.UpstreamGatewayIssuerCacheTTL)
-	require.NoError(t, f.verify(t, f.token(t, f.signing)))
-	assert.LessOrEqual(t, auth.UpstreamGatewayIssuerCacheTTL, 5*time.Minute)
+	*f.clock = f.clock.Add(time.Second)
+	require.NoError(t, f.verify(t, f.token(t, f.signing)), "replicas pick up a change within a minute")
 }
 
 func TestUpstreamGatewayIssuerStore_StoredIssuerReplacesStaticEntry(t *testing.T) {
@@ -304,6 +304,26 @@ func TestUpstreamGatewayForSessionToken_StoredBindings(t *testing.T) {
 	principal, err = f.sessionPrincipal(t)
 	require.ErrorIs(t, err, auth.ErrInvalidToken, "a disabled gateway's sessions are rejected, not served as plain sessions")
 	assert.Nil(t, principal)
+}
+
+func TestUpstreamGatewayForSessionToken_ActiveBindingOutranksRetiredGateway(t *testing.T) {
+	f := newStaticGatewayFixture(t)
+	static, err := parseIssuers(t, f.entry(t, nil))
+	require.NoError(t, err)
+	sf := newStoreGatewayFixture(t, static)
+	sf.staticGatewayFixture = f
+	sf.svc = f.service(t, static, nil).WithUpstreamGatewayIssuerStore(sf.store, func() time.Time { return *sf.clock })
+	ctx := context.Background()
+	retired := sf.issuerRecord()
+	retired.Issuer = "retired-gateway"
+	retired.Subjects = []string{"retired-gateway"}
+	require.NoError(t, sf.store.UpsertUpstreamGatewayIssuer(ctx, retired))
+	require.NoError(t, sf.store.DisableUpstreamGatewayIssuer(ctx, retired.Issuer))
+
+	principal, err := sf.sessionPrincipal(t)
+	require.NoError(t, err)
+	require.NotNil(t, principal, "the env gateway that took over the session key keeps its sessions")
+	assert.Equal(t, staticGatewayIssuer, principal.Issuer)
 }
 
 func TestUpstreamGatewayForSessionToken_FailsClosed(t *testing.T) {

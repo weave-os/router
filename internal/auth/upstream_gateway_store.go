@@ -17,7 +17,7 @@ const (
 	upstreamGatewayIssuerRetryInterval = 5 * time.Second
 )
 
-var upstreamGatewayStoredAlgorithms = []string{"RS256", "RS384", "RS512", "PS256", "PS384", "PS512"}
+var upstreamGatewayRSAAlgorithms = []string{"RS256", "RS384", "RS512", "PS256", "PS384", "PS512"}
 
 var (
 	ErrUpstreamGatewayIssuersUnavailable = errors.New("auth: upstream gateway issuers unavailable")
@@ -75,10 +75,10 @@ func (s *Service) WithUpstreamGatewayIssuerStore(store UpstreamGatewayIssuerStor
 	return s
 }
 
-func (c *upstreamGatewayIssuerCache) snapshot(ctx context.Context, force bool) ([]UpstreamGatewayIssuerRecord, error) {
+func (c *upstreamGatewayIssuerCache) reload(ctx context.Context) ([]UpstreamGatewayIssuerRecord, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if err := c.load(ctx, force); err != nil {
+	if err := c.load(ctx, true); err != nil {
 		return nil, err
 	}
 	return c.records, nil
@@ -99,7 +99,7 @@ func (c *upstreamGatewayIssuerCache) load(ctx context.Context, force bool) error
 	fresh := loaded && now.Sub(c.loadedAt) < UpstreamGatewayIssuerCacheTTL
 	recentlyFailed := !c.attemptedAt.IsZero() && c.attemptedAt.After(c.loadedAt) && now.Sub(c.attemptedAt) < upstreamGatewayIssuerRetryInterval
 	if !force && (fresh || recentlyFailed) {
-		return c.usable(now)
+		return c.checkUsable(now)
 	}
 	c.attemptedAt = now
 	records, err := c.store.ListUpstreamGatewayIssuers(ctx)
@@ -107,7 +107,7 @@ func (c *upstreamGatewayIssuerCache) load(ctx context.Context, force bool) error
 		if force {
 			return fmt.Errorf("%w: %w", ErrUpstreamGatewayIssuersUnavailable, err)
 		}
-		return c.usable(now)
+		return c.checkUsable(now)
 	}
 	stored := make([]storedUpstreamGatewayIssuer, 0, len(records))
 	for _, record := range records {
@@ -119,16 +119,11 @@ func (c *upstreamGatewayIssuerCache) load(ctx context.Context, force bool) error
 	return nil
 }
 
-func (c *upstreamGatewayIssuerCache) usable(now time.Time) error {
+func (c *upstreamGatewayIssuerCache) checkUsable(now time.Time) error {
 	if c.loadedAt.IsZero() || now.Sub(c.loadedAt) >= UpstreamGatewayIssuerMaxStaleness {
 		return ErrUpstreamGatewayIssuersUnavailable
 	}
 	return nil
-}
-
-func (v upstreamGatewayVerifier) currentIssuers(ctx context.Context) ([]UpstreamGatewayIssuer, error) {
-	issuers, _, err := v.currentBindings(ctx)
-	return issuers, err
 }
 
 func (v upstreamGatewayVerifier) currentBindings(ctx context.Context) ([]UpstreamGatewayIssuer, []string, error) {
@@ -165,9 +160,9 @@ func mergeUpstreamGatewayIssuers(static []UpstreamGatewayIssuer, stored []stored
 
 func (r UpstreamGatewayIssuerRecord) issuer() UpstreamGatewayIssuer {
 	keys := make([]UpstreamGatewayPublicKey, 0, len(r.PublicKeys))
-	for _, stored := range r.PublicKeys {
-		key, err := parseStoredUpstreamGatewayPublicKey(stored.PEM)
-		if err == nil && key.KID == stored.KID {
+	for _, record := range r.PublicKeys {
+		key, err := parseStoredUpstreamGatewayPublicKey(record.PEM)
+		if err == nil && key.KID == record.KID {
 			keys = append(keys, key)
 		}
 	}
@@ -182,7 +177,7 @@ func (r UpstreamGatewayIssuerRecord) issuer() UpstreamGatewayIssuer {
 		SessionIssuerKID: r.SessionIssuerKID,
 		SessionHeaders:   slices.Clone(r.SessionHeaders),
 		Surfaces:         slices.Clone(r.Surfaces),
-		staticKeys:       true,
+		storeManaged:     true,
 	}
 }
 
@@ -209,7 +204,7 @@ func (s *Service) ListUpstreamGatewayIssuers(ctx context.Context) ([]UpstreamGat
 	if err != nil {
 		return nil, err
 	}
-	return cache.snapshot(ctx, true)
+	return cache.reload(ctx)
 }
 
 func (s *Service) UpsertUpstreamGatewayIssuer(ctx context.Context, record UpstreamGatewayIssuerRecord) error {
@@ -226,7 +221,7 @@ func (s *Service) UpsertUpstreamGatewayIssuer(ctx context.Context, record Upstre
 	} else if err != nil {
 		return err
 	}
-	if _, err := cache.snapshot(ctx, true); err != nil {
+	if _, err := cache.reload(ctx); err != nil {
 		return err
 	}
 	issuers, _, err := s.upstreamGateway.currentBindings(ctx)
@@ -277,7 +272,7 @@ func (s *Service) reloadIssuersAfterWrite(ctx context.Context, cache *upstreamGa
 	if writeErr != nil {
 		return writeErr
 	}
-	if _, err := cache.snapshot(ctx, true); err != nil {
+	if _, err := cache.reload(ctx); err != nil {
 		cache.invalidate()
 		return err
 	}
@@ -314,7 +309,7 @@ func validateUpstreamGatewayIssuerRecord(record UpstreamGatewayIssuerRecord) (Up
 		return invalid("issuer %q needs at least one algorithm", record.Issuer)
 	}
 	for _, alg := range record.Algorithms {
-		if !slices.Contains(upstreamGatewayStoredAlgorithms, alg) {
+		if !slices.Contains(upstreamGatewayRSAAlgorithms, alg) {
 			return invalid("issuer %q algorithm %q is not an RSA signature algorithm", record.Issuer, alg)
 		}
 	}

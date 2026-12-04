@@ -48,7 +48,7 @@ type UpstreamGatewayIssuer struct {
 	SessionIssuerKID string
 	SessionHeaders   []string
 	Surfaces         []UpstreamGatewaySurface
-	staticKeys       bool
+	storeManaged     bool
 }
 
 type UpstreamGatewayPrincipal struct {
@@ -242,7 +242,7 @@ func (s *Service) VerifyUpstreamGatewayToken(ctx context.Context, rawToken strin
 	if !IsUpstreamGatewayToken(rawToken) || len(rawToken) > UpstreamGatewayTokenMaxBytes {
 		return nil, nil, nil, nil, nil, ErrInvalidToken
 	}
-	issuers, err := s.upstreamGateway.currentIssuers(ctx)
+	issuers, _, err := s.upstreamGateway.currentBindings(ctx)
 	if err != nil {
 		return nil, nil, nil, nil, nil, err
 	}
@@ -315,14 +315,14 @@ func (s *Service) UpstreamGatewayForSessionToken(ctx context.Context, issuerKey 
 	if err != nil {
 		return nil, err
 	}
-	for _, kid := range disabledSessionIssuerKIDs {
-		if issuerKey.KeyHash == SessionIssuerKeyHash(kid) {
-			return nil, ErrInvalidToken
-		}
-	}
 	for _, issuer := range issuers {
 		if issuerKey.KeyHash == SessionIssuerKeyHash(issuer.SessionIssuerKID) {
 			return &UpstreamGatewayPrincipal{Issuer: issuer.Issuer, Subject: session.SessionID, SessionID: session.SessionID, Surfaces: issuer.surfaces()}, nil
+		}
+	}
+	for _, kid := range disabledSessionIssuerKIDs {
+		if issuerKey.KeyHash == SessionIssuerKeyHash(kid) {
+			return nil, ErrInvalidToken
 		}
 	}
 	return nil, nil
