@@ -80,3 +80,17 @@ func TestAnthropicToOpenAIReasoningFloorKeepsExplicitBudgetInsideContextWindow(t
 	require.NoError(t, err)
 	requireDefaultFitsWindow(t, body, prep.Body)
 }
+
+func TestAnthropicToOpenAIReasoningFloorIgnoresImageBytes(t *testing.T) {
+	m, ok := catalog.ByID(nearWindowModel)
+	require.True(t, ok)
+	image := strings.Repeat("A", m.ContextWindow*3)
+	body := []byte(fmt.Sprintf(`{"model":"auto","max_tokens":1000,"messages":[{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":%q}},{"type":"text","text":"describe"}]}]}`, image))
+	env, err := translate.ParseAnthropic(body)
+	require.NoError(t, err)
+	prep, err := env.PrepareOpenAI(http.Header{}, translate.EmitOptions{TargetModel: nearWindowModel, Capabilities: router.NewSpec(router.CapReasoning)})
+	require.NoError(t, err)
+	var parsed map[string]any
+	require.NoError(t, json.Unmarshal(prep.Body, &parsed))
+	require.InDelta(t, 16000, parsed["max_completion_tokens"], 1e-9)
+}

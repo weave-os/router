@@ -83,21 +83,27 @@ func modelOutputTokenLimit(model string) int64 {
 	return defaultMaxOutputTokenCap
 }
 
-func defaultOutputTokensForPrompt(opts EmitOptions, body []byte) int64 {
-	return min(modelOutputTokenLimit(opts.TargetModel), contextOutputRoom(opts, body))
+func defaultOutputTokensForPrompt(opts EmitOptions, promptTokens int) int64 {
+	return min(modelOutputTokenLimit(opts.TargetModel), contextOutputRoom(opts, promptTokens))
 }
 
 func anthropicOutputBudget(opts EmitOptions, body []byte, reasoning bool) int64 {
+	imgBytes, imgCount := anthropicImageBytes(body)
+	promptTokens := densePromptTokens(len(body), imgBytes, imgCount)
+	room := contextOutputRoom(opts, promptTokens)
 	if r := gjson.GetBytes(body, "max_tokens"); r.Exists() {
-		return max(r.Int(), min(reasoningOutputFloor(r.Int(), reasoning), contextOutputRoom(opts, body)))
+		return max(r.Int(), min(reasoningOutputFloor(r.Int(), reasoning), room))
 	}
-	return min(reasoningOutputFloor(defaultOutputTokensForPrompt(opts, body), reasoning), contextOutputRoom(opts, body))
+	return min(reasoningOutputFloor(defaultOutputTokensForPrompt(opts, promptTokens), reasoning), room)
 }
 
-func contextOutputRoom(opts EmitOptions, body []byte) int64 {
+func densePromptTokens(bodyBytes, imgBytes, imgCount int) int {
+	return (bodyBytes-imgBytes)/denseBytesPerToken + imgCount*imageTokenEstimate
+}
+
+func contextOutputRoom(opts EmitOptions, promptTokens int) int64 {
 	window := catalog.ContextWindowForBinding(router.StripDateSuffix(opts.TargetModel), opts.TargetProvider)
-	room := int64(window - len(body)/denseBytesPerToken)
-	return max(room, min(modelOutputTokenLimit(opts.TargetModel), defaultMaxOutputTokenCap))
+	return max(int64(window-promptTokens), min(modelOutputTokenLimit(opts.TargetModel), defaultMaxOutputTokenCap))
 }
 
 func defaultAnthropicOutputTokens(model string, capabilities router.ModelSpec) int64 {
