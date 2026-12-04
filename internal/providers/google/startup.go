@@ -6,5 +6,5 @@ import (
 )
 
 func (c *NativeClient) WarmTransport(ctx context.Context, requiredOrigin string) (bool, error) {
-	return httputil.WarmTransport(ctx, c.baseURL, requiredOrigin, c.http)
+	return httputil.WarmTransport(ctx, c.baseURL, requiredOrigin, c.http, c.largePromptHTTP)
 }

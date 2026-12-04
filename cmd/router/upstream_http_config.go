@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"weave-os/router/internal/providers/anthropic"
+	googleProvider "weave-os/router/internal/providers/google"
 	"weave-os/router/internal/providers/httputil"
 	"weave-os/router/internal/providers/openaicompat"
 )
@@ -32,6 +33,12 @@ func anthropicConfigFromEnv() anthropic.Config {
 	}
 }
 
+func googleConfigFromEnv() googleProvider.Config {
+	return googleProvider.Config{
+		LargePromptResponseHeaderTimeout: httputil.ParseTimeoutSeconds(os.Getenv("ROUTER_GOOGLE_LARGE_PROMPT_HEADER_TIMEOUT_SECONDS"), googleProvider.DefaultLargePromptResponseHeaderTimeout),
+	}
+}
+
 func openAICompatConfigFromEnv() openaicompat.Config {
 	return openaicompat.Config{
 		GrokResponseHeaderTimeout: httputil.ParseTimeoutSeconds(os.Getenv("ROUTER_GROK_HEADER_TIMEOUT_SECONDS"), openaicompat.DefaultGrokResponseHeaderTimeout),
@@ -45,5 +52,6 @@ func init() {
 func configureUpstreamHTTP() {
 	httputil.Configure(upstreamHTTPConfigFromEnv())
 	anthropic.Configure(anthropicConfigFromEnv())
+	googleProvider.Configure(googleConfigFromEnv())
 	openaicompat.Configure(openAICompatConfigFromEnv())
 }

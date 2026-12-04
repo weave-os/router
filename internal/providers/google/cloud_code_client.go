@@ -71,7 +71,7 @@ func (c *NativeClient) proxyCloudCode(ctx context.Context, cancel context.Cancel
 
 	t := timing.TimingFrom(ctx)
 	t.StampUpstreamRequest()
-	resp, err := c.http.Do(upstream)
+	resp, err := c.httpFor(body).Do(upstream)
 	if err != nil {
 		return fmt.Errorf("upstream call: %w", err)
 	}

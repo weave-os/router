@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"weave-os/router/internal/providers/anthropic"
+	googleProvider "weave-os/router/internal/providers/google"
 	"weave-os/router/internal/providers/httputil"
 	"weave-os/router/internal/providers/openaicompat"
 
@@ -20,6 +21,7 @@ var upstreamHTTPEnvNames = []string{
 	"ROUTER_MIN_THROUGHPUT_DELTAS_PER_WINDOW", "ROUTER_H2_READ_IDLE_TIMEOUT_SECONDS",
 	"ROUTER_H2_PING_TIMEOUT_SECONDS", "ROUTER_RESTRICT_UPSTREAM_EGRESS", "ROUTER_DEPLOYMENT_MODE",
 	"ROUTER_ANTHROPIC_LARGE_PROMPT_HEADER_TIMEOUT_SECONDS", "ROUTER_GROK_HEADER_TIMEOUT_SECONDS",
+	"ROUTER_GOOGLE_LARGE_PROMPT_HEADER_TIMEOUT_SECONDS",
 }
 
 func clearUpstreamHTTPEnv(t *testing.T) {
@@ -40,6 +42,7 @@ func TestUpstreamHTTPConfigFromEnvDefaults(t *testing.T) {
 	clearUpstreamHTTPEnv(t)
 	assert.Equal(t, httputil.DefaultConfig(), withoutProxy(t, upstreamHTTPConfigFromEnv()))
 	assert.Equal(t, anthropic.Config{LargePromptResponseHeaderTimeout: 120 * time.Second}, anthropicConfigFromEnv())
+	assert.Equal(t, googleProvider.Config{LargePromptResponseHeaderTimeout: 120 * time.Second}, googleConfigFromEnv())
 	assert.Equal(t, openaicompat.Config{GrokResponseHeaderTimeout: 90 * time.Second}, openAICompatConfigFromEnv())
 }
 
@@ -58,6 +61,7 @@ func TestUpstreamHTTPConfigFromEnvOverrides(t *testing.T) {
 		"ROUTER_DEPLOYMENT_MODE":                               "managed",
 		"ROUTER_ANTHROPIC_LARGE_PROMPT_HEADER_TIMEOUT_SECONDS": "200",
 		"ROUTER_GROK_HEADER_TIMEOUT_SECONDS":                   "60",
+		"ROUTER_GOOGLE_LARGE_PROMPT_HEADER_TIMEOUT_SECONDS":    "150",
 	} {
 		t.Setenv(name, value)
 	}
@@ -74,6 +78,7 @@ func TestUpstreamHTTPConfigFromEnvOverrides(t *testing.T) {
 		PublicDestinationsOnly:       true,
 	}, withoutProxy(t, upstreamHTTPConfigFromEnv()))
 	assert.Equal(t, anthropic.Config{LargePromptResponseHeaderTimeout: 200 * time.Second}, anthropicConfigFromEnv())
+	assert.Equal(t, googleProvider.Config{LargePromptResponseHeaderTimeout: 150 * time.Second}, googleConfigFromEnv())
 	assert.Equal(t, openaicompat.Config{GrokResponseHeaderTimeout: 60 * time.Second}, openAICompatConfigFromEnv())
 }
 
