@@ -714,17 +714,12 @@ func writeOpenAIToolsFromAnthropic(jw *jsonWriter, body []byte) {
 }
 
 func writeOpenAIMaxTokensFromAnthropic(jw *jsonWriter, body []byte, opts EmitOptions) {
-	r := gjson.GetBytes(body, "max_tokens")
-	val := defaultOutputTokens(opts.TargetModel)
-	if r.Exists() {
-		val = r.Int()
-	}
 	reasoning := opts.Capabilities.Supports(router.CapReasoning)
 	effort := resolveReasoningEffortFor(opts)
 	if toolTurnNeedsExplicitEffortNone(opts, hasNonEmptyTools(body)) {
 		effort = "none"
 	}
-	val = reasoningOutputFloor(val, reasoning && effort != "none")
+	val := anthropicOutputBudget(opts, body, reasoning && effort != "none")
 	val = clampToModelOutputCap(val, opts.TargetModel)
 	if reasoning {
 		jw.Key("max_completion_tokens")
