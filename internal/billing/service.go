@@ -225,7 +225,7 @@ func (s *Service) DebitForInference(ctx context.Context, p DebitInferenceParams)
 		held, err := s.meterSubscriberAllowance(ctx, p, coverage, notional)
 		if err != nil {
 			if held {
-				return 0, fmt.Errorf("%w: %w", ErrAllowanceSettledBeforeDebit, err)
+				return 0, fmt.Errorf("%w: %w", ErrAllowanceHoldStands, err)
 			}
 			return 0, err
 		}

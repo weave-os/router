@@ -10,6 +10,8 @@ var ErrPrepaidDebitFailed = errors.New("billing: prepaid debit failed")
 
 var ErrAllowanceSettledBeforeDebit = errors.New("billing: allowance settled before debit failed")
 
+var ErrAllowanceHoldStands = errors.New("billing: allowance hold stands")
+
 var ErrDebitReplayed = errors.New("billing: debit replayed")
 
 var ErrUserMonthlySpendLimitReached = errors.New("billing: engineer monthly spend limit reached")

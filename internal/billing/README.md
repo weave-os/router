@@ -94,10 +94,11 @@ debits are never retried. A replayed debit (`ErrDebitReplayed`) is treated as
 success for accounting but does not re-signal the autopay threshold crossing.
 If every attempt fails, the turn's telemetry row records
 `accounting_outcome = unbilled` so served-but-unbilled turns are queryable
-instead of existing only as a log line. A turn whose subscriber allowance was
-already settled before the ledger write failed records
-`accounting_outcome = allowance_settled` instead; it was charged to the
-allowance, but its zero-delta ledger row may be missing. Auxiliary
+instead of existing only as a log line. A turn whose
+subscriber allowance already meters it — settled before the ledger write, or a
+hold whose finalization failed — records `accounting_outcome = allowance_settled`
+instead; it was charged to the allowance, but its zero-delta ledger row may be
+missing. Auxiliary
 handover-summary rows carry the same marker on their own telemetry row.
 Successful turns leave the column NULL, as before. If the process could not
 reach Postgres after a commit, the debit may still have landed; reconcile an
