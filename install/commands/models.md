@@ -10,7 +10,7 @@ setting — as the checkboxes on the router dashboard's settings page.
 
 Start by running:
 
-`npx @weave-os/router models --claude{{SCOPE}}`
+`(cd "${HOME:?}" && WEAVE_SESSION_DIR="$OLDPWD" npx --prefix "$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router models --claude{{SCOPE}})`
 
 That prints every deployed model grouped by provider, with `[x]` for models the
 router may pick and `[ ]` for models it may not. Present it back to me as a
@@ -21,8 +21,8 @@ Then:
 
 - If I named models or providers in `$ARGUMENTS`, work out whether I want them
   on or off from how I phrased it, and apply it with
-  `npx @weave-os/router models enable <id>... --claude{{SCOPE}}` or
-  `npx @weave-os/router models disable <id>... --claude{{SCOPE}}` (add
+  `(cd "${HOME:?}" && WEAVE_SESSION_DIR="$OLDPWD" npx --prefix "$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router models enable <id>... --claude{{SCOPE}})` or
+  `(cd "${HOME:?}" && WEAVE_SESSION_DIR="$OLDPWD" npx --prefix "$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router models disable <id>... --claude{{SCOPE}})` (add
   `providers` before `enable`/`disable` to switch a whole provider). Several
   ids can go in one call. Then re-run the list and show me the result.
 - If I named nothing, stop after the list and ask which ones I want to change.
@@ -31,10 +31,10 @@ Then:
 Other things I might ask for:
 
 - Rank models by preference:
-  `npx @weave-os/router models prefer <id> <id>... --claude{{SCOPE}}` (order
-  matters), or `npx @weave-os/router models prefer clear --claude{{SCOPE}}` to
+  `(cd "${HOME:?}" && WEAVE_SESSION_DIR="$OLDPWD" npx --prefix "$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router models prefer <id> <id>... --claude{{SCOPE}})` (order
+  matters), or `(cd "${HOME:?}" && WEAVE_SESSION_DIR="$OLDPWD" npx --prefix "$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router models prefer clear --claude{{SCOPE}})` to
   drop the ranking.
-- Providers only: `npx @weave-os/router models providers --claude{{SCOPE}}`.
+- Providers only: `(cd "${HOME:?}" && WEAVE_SESSION_DIR="$OLDPWD" npx --prefix "$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router models providers --claude{{SCOPE}})`.
 
 If the command reports that this router doesn't expose model selection, that's
 a Weave-hosted router: model selection belongs to the whole organization there,

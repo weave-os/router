@@ -568,7 +568,7 @@ for wrapper in router-models models; do
     no "$wrapper.md is shipped" "a file at $file" "missing"
     continue
   fi
-  bad="$(grep -o 'npx @weave-os/router models[^`]*' "$file" | grep -cv -- '--claude' || true)"
+  bad="$(grep -o 'weave-router models[^`]*' "$file" | grep -cv -- '--claude' || true)"
   check "every $wrapper.md command line names a client" "$bad" "0"
 done
 
