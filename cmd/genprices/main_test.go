@@ -202,6 +202,17 @@ func TestCatalogExportLabelsAreUnpricedAndUnroutable(t *testing.T) {
 			t.Fatalf("label %s exported as %+v, want unroutable, unpriced, vendor %s", label.ID, model, label.Vendor)
 		}
 	}
+	rosterIDs := map[string]bool{}
+	for _, model := range export.Models {
+		if model.Price != nil {
+			rosterIDs[model.RosterID] = true
+		}
+	}
+	for _, label := range catalog.SpendReportingLabels {
+		if rosterIDs[label.ID] {
+			t.Fatalf("label %s is the roster ID of a priced model", label.ID)
+		}
+	}
 	for alias, target := range catalog.SpendReportingLabelAliases {
 		if _, ok := exported[target]; !ok || export.Aliases[alias] != target {
 			t.Fatalf("label alias %s -> %s is not exported", alias, target)

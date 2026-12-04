@@ -57,6 +57,9 @@ var SpendReportingModels = []Model{
 }
 
 var SpendReportingAliases = map[string]string{
+	"kimi-k2-7-code":               "moonshotai/kimi-k2.7",
+	"kimi-k2.7-code":               "moonshotai/kimi-k2.7",
+	"kimi-k2p7-code":               "moonshotai/kimi-k2.7",
 	"claude-opus-4":                "claude-opus-4-0",
 	"claude-sonnet-4":              "claude-sonnet-4-5",
 	"claude-sonnet-4-0":            "claude-sonnet-4-5",

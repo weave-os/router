@@ -1,5 +1,5 @@
 {
-  "pricing_version": "catalog-sha256:2924b59bf2ec8d2a",
+  "pricing_version": "catalog-sha256:228f6c6d9273c63b",
   "models": [
     {
       "id": "claude-fable-5",
@@ -2027,14 +2027,6 @@
       }
     },
     {
-      "id": "moonshotai/kimi-k2.7-code",
-      "routable": false,
-      "tier": "",
-      "provider": "",
-      "vendor": "moonshotai",
-      "price": null
-    },
-    {
       "id": "moonshotai/kimi-k3",
       "routable": true,
       "tier": "high",
@@ -2587,11 +2579,12 @@
     "kimi-k2-5": "moonshotai/kimi-k2.5",
     "kimi-k2-6": "moonshotai/kimi-k2.6",
     "kimi-k2-7": "moonshotai/kimi-k2.7",
-    "kimi-k2-7-code": "moonshotai/kimi-k2.7-code",
+    "kimi-k2-7-code": "moonshotai/kimi-k2.7",
+    "kimi-k2.7-code": "moonshotai/kimi-k2.7",
     "kimi-k2p5": "moonshotai/kimi-k2.5",
     "kimi-k2p6": "moonshotai/kimi-k2.6",
     "kimi-k2p6-foundations": "moonshotai/kimi-k2.6",
-    "kimi-k2p7-code": "moonshotai/kimi-k2.7-code",
+    "kimi-k2p7-code": "moonshotai/kimi-k2.7",
     "opus-4-5": "claude-opus-4-5",
     "opus-4-6": "claude-opus-4-6",
     "opus-4-7": "claude-opus-4-7",
