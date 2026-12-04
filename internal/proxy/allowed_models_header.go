@@ -99,25 +99,25 @@ func returnedModelNameResolver(routeDecisionAliases map[string]string, gatewayMo
 
 func indexReturnedModelNames(aliases map[string]string) returnedModelNameIndex {
 	index := returnedModelNameIndex{exact: make(map[string]string, len(aliases)), folded: make(map[string]string, len(aliases))}
-	shared := make(map[string]struct{})
-	sharedFolded := make(map[string]struct{})
+	ambiguous := make(map[string]struct{})
+	ambiguousFolded := make(map[string]struct{})
 	for model, alias := range aliases {
 		alias = strings.TrimSpace(alias)
-		addReturnedModelName(index.exact, shared, alias, model)
-		addReturnedModelName(index.folded, sharedFolded, foldRouteDecisionAlias(alias), model)
+		addReturnedModelName(index.exact, ambiguous, alias, model)
+		addReturnedModelName(index.folded, ambiguousFolded, foldRouteDecisionAlias(alias), model)
 	}
-	for name := range shared {
+	for name := range ambiguous {
 		delete(index.exact, name)
 	}
-	for key := range sharedFolded {
+	for key := range ambiguousFolded {
 		delete(index.folded, key)
 	}
 	return index
 }
 
-func addReturnedModelName(names map[string]string, shared map[string]struct{}, name, model string) {
+func addReturnedModelName(names map[string]string, ambiguous map[string]struct{}, name, model string) {
 	if existing, ok := names[name]; ok && existing != model {
-		shared[name] = struct{}{}
+		ambiguous[name] = struct{}{}
 	}
 	names[name] = model
 }
