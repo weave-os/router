@@ -5626,10 +5626,15 @@ sign_in_with_weave() {
   # The poll's answer carries the router key, so it never travels over plain
   # HTTP except to a Weave app on this machine.
   if ! router_url_safe "$app_url"; then
-    warn "Skipping browser sign-in: $app_url is not https."
+    warn "Skipping browser sign-in: the Weave app URL is not https."
     return 1
   fi
-  ensure_jq || return 1
+  # ensure_jq exits when it cannot install jq; the paste fallback needs no jq.
+  if ! (ensure_jq); then
+    warn "Skipping browser sign-in: jq is unavailable."
+    return 1
+  fi
+  jq_meets_minimum jq || export PATH="$HOME/.weave/bin:$PATH"
   device_hostname="$(hostname 2>/dev/null || uname -n 2>/dev/null || printf 'device')"
   device_os="$(uname -s 2>/dev/null || printf 'unknown')"
   response="$(jq -cn --arg machine_id "$(weave_machine_id)" --arg hostname "$device_hostname" --arg os "$device_os" \

@@ -157,7 +157,8 @@ out="$(printf 'rk_self_hosted\n' | env HOME="$home" XDG_CACHE_HOME="$home/.cache
 check "a self-hosted router without WEAVE_APP_URL keeps the paste prompt" lacks "$out" "Sign in to Weave"
 
 home="$work/plain-http"
-out="$(pty_install "$home" '\nrk_pasted_plain_http\n' WEAVE_APP_URL=http://app.test -- --claude)"
+out="$(pty_install "$home" '\nrk_pasted_plain_http\n' WEAVE_APP_URL=http://user:s3cret@app.test -- --claude)"
+check "a rejected Weave app URL is not printed" lacks "$out" "s3cret"
 check "a plain-http Weave app is not used for sign-in" eq "$(cat "$home/state/polls" 2>/dev/null || echo none)" "none"
 check "a plain-http Weave app falls back to pasting" eq "$(installed_key "$home/.claude/settings.json")" "rk_pasted_plain_http"
 
