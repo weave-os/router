@@ -1195,7 +1195,7 @@ func (s *Service) fireBilling(ctx context.Context, p billing.DebitInferenceParam
 		}
 	}
 	logBillingDebitFailure(ctx, p, lastErr)
-	return billingDebitResult{attempted: true}
+	return billingDebitResult{attempted: true, allowanceSettled: errors.Is(lastErr, billing.ErrAllowanceSettledBeforeDebit)}
 }
 
 func billingDebitRetryable(err error) bool {

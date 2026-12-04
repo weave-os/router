@@ -73,12 +73,16 @@ type flakyBillingRepo struct {
 	*auxBillingRepo
 	remainingFailures int
 	debitCalls        int
+	failureErr        error
 }
 
 func (r *flakyBillingRepo) DebitInference(ctx context.Context, p billing.DebitParams) (int64, error) {
 	r.debitCalls++
 	if r.remainingFailures > 0 {
 		r.remainingFailures--
+		if r.failureErr != nil {
+			return 0, r.failureErr
+		}
 		return 0, errors.New("transient database error")
 	}
 	return r.auxBillingRepo.DebitInference(ctx, p)
@@ -209,6 +213,37 @@ func TestFireBilling_DoesNotRetryInternalTestBudgetDebits(t *testing.T) {
 	}
 	if !result.attempted || result.billed {
 		t.Fatalf("result = %+v, want an attempted, unbilled debit", result)
+	}
+}
+
+func TestFireBilling_ReportsAllowanceSettledFailure(t *testing.T) {
+	failure := fmt.Errorf("%w: %w", billing.ErrPrepaidDebitFailed, billing.ErrAllowanceSettledBeforeDebit)
+	repo := &flakyBillingRepo{auxBillingRepo: &auxBillingRepo{}, remainingFailures: 1, failureErr: failure}
+	s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), billing: billing.NewService(repo)}
+
+	result := s.fireBilling(context.Background(), billing.DebitInferenceParams{
+		OrganizationID:  auxTestOrgID,
+		RouterRequestID: auxTestRequestID,
+		Model:           auxTestModel,
+		Provider:        "anthropic",
+		InputTokens:     4000,
+		OutputTokens:    700,
+	})
+
+	if repo.debitCalls != 1 {
+		t.Fatalf("debit attempts = %d, want 1 (allowance-settled failures are not retried)", repo.debitCalls)
+	}
+	if !result.attempted || result.billed || !result.allowanceSettled {
+		t.Fatalf("result = %+v, want an attempted, allowance-settled failure", result)
+	}
+}
+
+func TestApplyBillingAccountingOutcome_MarksAllowanceSettled(t *testing.T) {
+	tel := turnrecord.InsertTelemetryParams{}
+	applyBillingAccountingOutcome(&tel, billingDebitResult{attempted: true, allowanceSettled: true})
+
+	if tel.AccountingOutcome != inference.AccountingOutcomeAllowanceSettled {
+		t.Fatalf("accounting outcome = %q, want %q", tel.AccountingOutcome, inference.AccountingOutcomeAllowanceSettled)
 	}
 }
 
