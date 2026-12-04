@@ -46,7 +46,8 @@ case "$url" in
   */api/install/device-logins)
     printf '%s\n' "$body" >"$state/start_body"
     [ "${FAKE_START_STATUS:-200}" = "200" ] || { printf '{}\n%s' "$FAKE_START_STATUS"; exit 0; }
-    printf '{"device_code":"wdevice_abc123","user_code":"BCDF-GHJK","verification_uri":"https://approve.test/start/device","verification_uri_complete":"https://approve.test/start/device?code=BCDF-GHJK","expires_in":30,"interval":1}\n200'
+    printf '{"device_code":"wdevice_abc123","user_code":"BCDF-GHJK","verification_uri":"%s","verification_uri_complete":"https://approve.test/start/device?code=BCDF-GHJK","expires_in":"%s","interval":"%s"}\n200' \
+      "${FAKE_VERIFY_URI:-https://approve.test/start/device}" "${FAKE_EXPIRES_IN:-30}" "${FAKE_INTERVAL:-1}"
     ;;
   */api/install/device-logins/token)
     printf '%s\n' "$body" >>"$state/poll_bodies"
@@ -57,7 +58,7 @@ case "$url" in
     elif [ "${FAKE_GRANT:-approve}" = "deny" ]; then
       printf '{"error":"access_denied"}\n400'
     else
-      printf '{"router_key":"rk_signed_in_device"}\n200'
+      printf '{"router_key":"%s"}\n200' "${FAKE_ROUTER_KEY:-rk_signed_in_device}"
     fi
     ;;
   */health) exit 0 ;;
@@ -109,7 +110,7 @@ out="$(pty_install "$home" '\n' -- --claude)"
 check "offers sign-in before the paste prompt" has "$out" "Sign in to Weave in your browser"
 check "shows the one-time code" has "$out" "BCDF-GHJK"
 check "prints the approval link" has "$out" "https://approve.test/start/device?code=BCDF-GHJK"
-check "opens the approval page" eq "$(cat "$home/state/opened" 2>/dev/null)" "https://approve.test/start/device?code=BCDF-GHJK"
+check "opens the approval page without the code in the opener's argv" eq "$(cat "$home/state/opened" 2>/dev/null)" "https://approve.test/start/device"
 check "saves the key issued for this machine" eq "$(installed_key "$home/.claude/settings.json")" "rk_signed_in_device"
 check "never prints the issued key" lacks "$out" "rk_signed_in_device"
 check "never prints the device code" lacks "$out" "wdevice_abc123"
@@ -161,6 +162,21 @@ out="$(pty_install "$home" '\nrk_pasted_plain_http\n' WEAVE_APP_URL=http://user:
 check "a rejected Weave app URL is not printed" lacks "$out" "s3cret"
 check "a plain-http Weave app is not used for sign-in" eq "$(cat "$home/state/polls" 2>/dev/null || echo none)" "none"
 check "a plain-http Weave app falls back to pasting" eq "$(installed_key "$home/.claude/settings.json")" "rk_pasted_plain_http"
+
+home="$work/zero-padded"
+out="$(pty_install "$home" '\nrk_pasted_zero_padded\n' FAKE_INTERVAL=0001 FAKE_EXPIRES_IN=0009 -- --claude)"
+check "zero-padded timings still sign in" eq "$(installed_key "$home/.claude/settings.json")" "rk_signed_in_device"
+check "zero-padded timings do not break arithmetic" lacks "$out" "value too great for base"
+
+home="$work/bad-key"
+out="$(pty_install "$home" '\nrk_pasted_after_bad_key\n' 'FAKE_ROUTER_KEY=rk_x\\r\\nX-Injected: 1' -- --claude)"
+check "a malformed issued key is not installed" eq "$(installed_key "$home/.claude/settings.json")" "rk_pasted_after_bad_key"
+check "a malformed issued key does not claim a linked device" lacks "$out" "Usage from all your machines"
+
+home="$work/http-approval"
+out="$(pty_install "$home" '\nrk_pasted_http_approval\n' FAKE_VERIFY_URI=http://approve.test/start/device -- --claude)"
+check "a plain-http approval page is never opened" eq "$(cat "$home/state/opened" 2>/dev/null || echo none)" "none"
+check "a plain-http approval page falls back to pasting" eq "$(installed_key "$home/.claude/settings.json")" "rk_pasted_http_approval"
 
 echo
 echo "device sign-in: $pass passed, $fail failed"

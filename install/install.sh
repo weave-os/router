@@ -5608,6 +5608,20 @@ weave_machine_id() {
   printf '%s' "$id"
 }
 
+# device_login_seconds <value> <min> <max> <default> prints value as a decimal
+# when it is a whole number in [min, max], else the default. Leading zeros are
+# stripped first so Bash arithmetic does not read them as octal.
+device_login_seconds() {
+  local value="$1"
+  case "$value" in ""|*[!0-9]*) printf '%s' "$4"; return 0 ;; esac
+  while [ "${#value}" -gt 1 ] && [ "${value#0}" != "$value" ]; do value="${value#0}"; done
+  if [ "${#value}" -le 5 ] && [ "$value" -ge "$2" ] && [ "$value" -le "$3" ]; then
+    printf '%s' "$value"
+  else
+    printf '%s' "$4"
+  fi
+}
+
 # device_login_post <url> posts the JSON on stdin and prints the response body
 # followed by a line holding the HTTP status. Codes travel in the body, never
 # in argv, so they do not show in `ps`.
@@ -5645,20 +5659,19 @@ sign_in_with_weave() {
   [ "$status" = "200" ] || return 1
   device_code="$(printf '%s' "$body" | jq -r '.device_code // empty' 2>/dev/null)" || true
   user_code="$(printf '%s' "$body" | jq -r '.user_code // empty' 2>/dev/null)" || true
-  verify_url="$(printf '%s' "$body" | jq -r '.verification_uri_complete // .verification_uri // empty' 2>/dev/null)" || true
+  verify_url="$(printf '%s' "$body" | jq -r '.verification_uri // empty' 2>/dev/null)" || true
   interval="$(printf '%s' "$body" | jq -r '.interval // 5' 2>/dev/null)" || true
   expires_in="$(printf '%s' "$body" | jq -r '.expires_in // 600' 2>/dev/null)" || true
   case "$device_code" in ""|*[!A-Za-z0-9_-]*) return 1 ;; esac
-  case "$verify_url" in https://*|http://*) ;; *) return 1 ;; esac
-  case "$interval" in ""|*[!0-9]*) interval=5 ;; esac
-  case "$expires_in" in ""|*[!0-9]*) expires_in=600 ;; esac
-  # Bound what the app asks for, so a bad answer cannot spin or hang the install.
-  { [ "$interval" -ge 1 ] && [ "$interval" -le 60 ]; } || interval=5
-  { [ "$expires_in" -ge 1 ] && [ "$expires_in" -le 1800 ]; } || expires_in=600
-  [ -n "$user_code" ] || return 1
+  case "$user_code" in [A-Z][A-Z][A-Z][A-Z]-[A-Z][A-Z][A-Z][A-Z]) ;; *) return 1 ;; esac
+  router_url_safe "$verify_url" || return 1
+  interval="$(device_login_seconds "$interval" 1 60 5)"
+  expires_in="$(device_login_seconds "$expires_in" 1 1800 600)"
 
   printf "\n  Confirm this code in your browser: %s%s%s\n" "$C_BOLD" "$user_code" "$C_RESET"
-  printf "  If the browser does not open, visit:\n  %s\n" "$verify_url"
+  printf "  If the browser does not open, visit:\n  %s?code=%s\n" "$verify_url" "$user_code"
+  # The browser opens the page without the code: an opener's argv is readable
+  # by other local users, who could approve the sign-in into their own account.
   # Backgrounded so a browser that stays in the foreground cannot stall polling.
   open_url_in_browser "$verify_url" </dev/null >/dev/null 2>&1 &
   printf "%sWaiting for approval (Ctrl-C to cancel)…%s\n" "$C_DIM" "$C_RESET"
@@ -5693,8 +5706,9 @@ poll_device_login() {
     body="${response%$'\n'*}"
     if [ "$status" = "200" ]; then
       api_key="$(printf '%s' "$body" | jq -r '.router_key // empty' 2>/dev/null)" || true
-      [ -n "$api_key" ] && return 0
-      warn "Weave approved the sign-in but returned no key."
+      case "$api_key" in rk_*[!A-Za-z0-9_-]*|rk_) ;; rk_*) return 0 ;; esac
+      api_key=""
+      warn "Weave approved the sign-in but returned no usable key."
       return 1
     fi
     grant_error="$(printf '%s' "$body" | jq -r '.error // empty' 2>/dev/null)" || true
