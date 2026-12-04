@@ -179,3 +179,29 @@ func TestModelIDCandidatesNormalizeDottedClaudeVersions(t *testing.T) {
 		t.Fatalf("last candidate = %q, want claude-sonnet-4-6", got)
 	}
 }
+
+func TestCatalogExportLabelsAreUnpricedAndUnroutable(t *testing.T) {
+	encoded, err := buildCatalogExport()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var export catalogExport
+	if err := json.Unmarshal(encoded, &export); err != nil {
+		t.Fatal(err)
+	}
+	exported := map[string]exportedModel{}
+	for _, model := range export.Models {
+		exported[model.ID] = model
+	}
+	for _, label := range catalog.SpendReportingLabels {
+		model, ok := exported[label.ID]
+		if !ok || model.Routable || model.Price != nil || model.Vendor != label.Vendor {
+			t.Fatalf("label %s exported as %+v, want unroutable, unpriced, vendor %s", label.ID, model, label.Vendor)
+		}
+	}
+	for alias, target := range catalog.SpendReportingLabelAliases {
+		if _, ok := exported[target]; !ok || export.Aliases[alias] != target {
+			t.Fatalf("label alias %s -> %s is not exported", alias, target)
+		}
+	}
+}

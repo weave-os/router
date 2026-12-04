@@ -4,7 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"sort"
+	"strings"
 
 	"weave-os/router/internal/router/armid"
 	"weave-os/router/internal/router/catalog"
@@ -13,10 +15,12 @@ import (
 const catalogExportPath = "export/model_catalog.json"
 
 type exportedPrice struct {
-	InputUSDPerMillion   float64 `json:"input_usd_per_million"`
-	OutputUSDPerMillion  float64 `json:"output_usd_per_million"`
-	CacheReadMultiplier  float64 `json:"cache_read_multiplier"`
-	CacheWriteMultiplier float64 `json:"cache_write_multiplier"`
+	InputUSDPerMillion       float64 `json:"input_usd_per_million"`
+	OutputUSDPerMillion      float64 `json:"output_usd_per_million"`
+	CacheReadMultiplier      float64 `json:"cache_read_multiplier"`
+	CacheWriteMultiplier     float64 `json:"cache_write_multiplier"`
+	CacheWrite1hMultiplier   float64 `json:"cache_write_1h_multiplier"`
+	USInferenceGeoMultiplier float64 `json:"us_inference_geo_multiplier"`
 }
 
 type exportedLongContext struct {
@@ -29,8 +33,10 @@ type exportedModel struct {
 	Routable    bool                 `json:"routable"`
 	Tier        string               `json:"tier"`
 	Provider    string               `json:"provider"`
+	Vendor      string               `json:"vendor"`
 	RosterID    string               `json:"roster_id,omitempty"`
-	Price       exportedPrice        `json:"price"`
+	Price       *exportedPrice       `json:"price"`
+	FastPrice   *exportedPrice       `json:"fast_price,omitempty"`
 	LongContext *exportedLongContext `json:"long_context,omitempty"`
 }
 
@@ -41,6 +47,7 @@ type exportedRewrite struct {
 
 type exportedModelIDRules struct {
 	TrimmedCharacters string              `json:"trimmed_characters"`
+	Lowercase         string              `json:"lowercase"`
 	RemovedCharacters string              `json:"removed_characters"`
 	ReplacementSyntax string              `json:"replacement_syntax"`
 	CandidateStages   [][]exportedRewrite `json:"candidate_stages"`
@@ -65,6 +72,7 @@ var modelIDRuleExampleInputs = []string{
 	"deepseek-v3-0731",
 	"claude-opus-4-6[1m]",
 	"gemini-3-pro:free",
+	"qwen/qwen3.8-max",
 }
 
 type catalogExport struct {
@@ -75,12 +83,17 @@ type catalogExport struct {
 }
 
 func buildCatalogExport() ([]byte, error) {
-	export := catalogExport{Aliases: catalog.SpendReportingAliases, ModelIDRules: exportModelIDRules()}
+	export := catalogExport{Aliases: map[string]string{}, ModelIDRules: exportModelIDRules()}
+	maps.Copy(export.Aliases, catalog.SpendReportingAliases)
+	maps.Copy(export.Aliases, catalog.SpendReportingLabelAliases)
 	for _, model := range catalog.Models {
 		export.Models = append(export.Models, exportModel(model, true))
 	}
 	for _, model := range catalog.SpendReportingModels {
 		export.Models = append(export.Models, exportModel(model, false))
+	}
+	for _, label := range catalog.SpendReportingLabels {
+		export.Models = append(export.Models, exportedModel{ID: label.ID, Vendor: label.Vendor})
 	}
 	sort.Slice(export.Models, func(i, j int) bool { return export.Models[i].ID < export.Models[j].ID })
 	canonical, err := json.Marshal(export)
@@ -98,32 +111,52 @@ func buildCatalogExport() ([]byte, error) {
 
 func exportModel(model catalog.Model, routable bool) exportedModel {
 	primary := model.Providers[0]
+	price := exportPrice(primary.Price, primary.Provider)
 	exported := exportedModel{
 		ID:       model.ID,
 		Routable: routable,
 		Tier:     model.Tier.String(),
 		Provider: primary.Provider,
+		Vendor:   modelVendor(model.ID, primary.Provider),
 		RosterID: armid.ForModel(model),
-		Price:    exportPrice(primary.Price.InputUSDPer1M, primary.Price.OutputUSDPer1M, primary.Price.EffectiveCacheReadMultiplier(), primary.Price.EffectiveCacheWriteMultiplier()),
+		Price:    &price,
+	}
+	if fast, ok := primary.FastPricing(); ok {
+		fastPrice := exportPrice(fast, primary.Provider)
+		exported.FastPrice = &fastPrice
 	}
 	if longContext := primary.Price.LongContext; longContext != nil {
-		longContextPrice := primary.Price.ForInputTokens(longContext.ThresholdTokens + 1)
 		exported.LongContext = &exportedLongContext{
 			ThresholdTokens: longContext.ThresholdTokens,
-			exportedPrice:   exportPrice(longContextPrice.InputUSDPer1M, longContextPrice.OutputUSDPer1M, longContextPrice.EffectiveCacheReadMultiplier(), longContextPrice.EffectiveCacheWriteMultiplier()),
+			exportedPrice:   exportPrice(primary.Price.ForInputTokens(longContext.ThresholdTokens+1), primary.Provider),
 		}
 	}
 	return exported
 }
 
-func exportPrice(input, output, cacheRead, cacheWrite float64) exportedPrice {
-	return exportedPrice{InputUSDPerMillion: input, OutputUSDPerMillion: output, CacheReadMultiplier: cacheRead, CacheWriteMultiplier: cacheWrite}
+func modelVendor(modelID, primaryProvider string) string {
+	if vendor, _, namespaced := strings.Cut(modelID, "/"); namespaced {
+		return vendor
+	}
+	return primaryProvider
+}
+
+func exportPrice(price catalog.Pricing, provider string) exportedPrice {
+	return exportedPrice{
+		InputUSDPerMillion:       price.InputUSDPer1M,
+		OutputUSDPerMillion:      price.OutputUSDPer1M,
+		CacheReadMultiplier:      price.EffectiveCacheReadMultiplier(),
+		CacheWriteMultiplier:     price.EffectiveCacheWriteMultiplier(),
+		CacheWrite1hMultiplier:   price.EffectiveCacheWrite1hMultiplier(provider),
+		USInferenceGeoMultiplier: price.EffectiveUSInferenceGeoMultiplier(),
+	}
 }
 
 func exportModelIDRules() exportedModelIDRules {
 	rules := exportedModelIDRules{
 		TrimmedCharacters: catalog.ModelIDTrimmedCharacters,
 		RemovedCharacters: catalog.ModelIDRemovedCharacters,
+		Lowercase:         "ascii",
 		ReplacementSyntax: "${N} inserts capture group N; every other character is literal",
 	}
 	for _, input := range modelIDRuleExampleInputs {

@@ -48,7 +48,7 @@ var ModelIDCandidateStages = [][]ModelIDRewrite{
 var modelIDReplacementGroup = regexp.MustCompile(`\$\{([0-9]+)\}`)
 
 func ModelIDCandidates(raw string) []string {
-	model := strings.ToLower(strings.ReplaceAll(strings.Trim(raw, ModelIDTrimmedCharacters), ModelIDRemovedCharacters, ""))
+	model := strings.Map(lowerASCII, strings.ReplaceAll(strings.Trim(raw, ModelIDTrimmedCharacters), ModelIDRemovedCharacters, ""))
 	candidates := make([]string, 0, len(ModelIDCandidateStages))
 	for _, stage := range ModelIDCandidateStages {
 		for _, rewrite := range stage {
@@ -57,4 +57,11 @@ func ModelIDCandidates(raw string) []string {
 		candidates = append(candidates, model)
 	}
 	return candidates
+}
+
+func lowerASCII(r rune) rune {
+	if 'A' <= r && r <= 'Z' {
+		return r + 'a' - 'A'
+	}
+	return r
 }
