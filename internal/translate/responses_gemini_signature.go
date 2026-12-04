@@ -3,7 +3,6 @@ package translate
 import (
 	"encoding/base64"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/tidwall/gjson"
@@ -67,18 +66,23 @@ func restoreGeminiSignaturesInResponsesInput(body []byte) ([]byte, error) {
 		}
 		growthBudget -= growth
 	}
-	out := body
+	restored := make([]string, len(items))
 	for index, item := range items {
+		restored[index] = item.Raw
 		callID := item.Get("call_id").Str
 		signature, signed := signatures[callID]
 		if !signed || item.Get("type").Str == "reasoning" {
 			continue
 		}
-		signedBody, err := sjson.SetBytes(out, "input."+strconv.Itoa(index)+".call_id", embedSignatureInID(callID, signature))
+		signedItem, err := sjson.Set(item.Raw, "call_id", embedSignatureInID(callID, signature))
 		if err != nil {
 			return nil, fmt.Errorf("restore gemini thought signature on input %d: %w", index, err)
 		}
-		out = signedBody
+		restored[index] = signedItem
+	}
+	out, err := sjson.SetRawBytes(body, "input", []byte("["+strings.Join(restored, ",")+"]"))
+	if err != nil {
+		return nil, fmt.Errorf("restore gemini thought signatures: %w", err)
 	}
 	return out, nil
 }
