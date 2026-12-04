@@ -20,11 +20,15 @@ cat >"$fake_bin/curl" <<'CURL'
 #!/usr/bin/env bash
 url="${!#}"
 [ "$url" = "https://router.weaveos.com/validate/codex/requires-openai-auth" ] || exit 22
-case "${auth_reply:-}" in false|true) ;; *) exit 7 ;; esac
+case "${auth_reply:-}" in
+  false|true) status=200; body="$auth_reply" ;;
+  404) status=404; body=false ;; # Even a false body requires a successful status.
+  *) exit 7 ;;
+esac
 while [ "$#" -gt 1 ] && [ "$1" != "-o" ]; do shift; done
 [ "$1" = "-o" ] || exit 1
-printf '%s' "$auth_reply" >"$2"
-printf '200'
+printf '%s' "$body" >"$2"
+printf '%s' "$status"
 CURL
 chmod +x "$fake_bin/curl"
 test_path="$fake_bin:$PATH"
@@ -76,10 +80,10 @@ PY
 
 # Reinstall the same hosted config as the key changes plans. An older or
 # unreachable router must restore the default for both managed providers.
-for reply in false true offline; do
+for reply in true false 404 false offline; do
   auth_reply="$reply" run_hosted_install
-  expected="$reply"
-  [ "$reply" != offline ] || expected=true
+  expected=true
+  [ "$reply" != false ] || expected=false
   python3 - "$home/.codex/config.toml" "$expected" <<'PYTHON' || fail "wrong Codex auth for $reply"
 import sys
 import tomllib
