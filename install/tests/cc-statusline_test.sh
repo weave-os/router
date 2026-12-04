@@ -529,8 +529,8 @@ for previous_format in legacy hardened; do
   installed_off="$c/root/.claude/commands/router-off.md"
   if [ "$previous_format" = legacy ]; then
     baseline="$c/cache/weave-router/commands$(printf '%s' "$(cd "$(dirname "$installed_off")" && pwd -P)" | tr -c 'A-Za-z0-9._-' '_')"
-    legacy_command='`npx @workweave/router off --claude{{SCOPE}}`'
-    printf '%s\n' '---' 'description: legacy off.' '---' '' "$legacy_command" \
+    # shellcheck disable=SC2016 # Preserve the literal command template for scope rendering.
+    printf '%s\n' '---' 'description: legacy off.' '---' '' '`npx @workweave/router off --claude{{SCOPE}}`' \
       >"$baseline/router-off.md"
     sed "s/{{SCOPE}}/$scope_args/" "$baseline/router-off.md" >"$installed_off"
   fi
