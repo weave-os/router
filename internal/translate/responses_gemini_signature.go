@@ -51,17 +51,21 @@ func restoreGeminiSignaturesInResponsesInput(body []byte) ([]byte, error) {
 		return body, nil
 	}
 	out := body
+	restored := map[string]struct{}{}
 	for index, item := range items {
 		callID := item.Get("call_id").Str
+		itemType := item.Get("type").Str
 		signature, signed := signatures[callID]
-		if !signed || item.Get("type").Str == "reasoning" {
+		key := itemType + "\x00" + callID
+		if _, done := restored[key]; !signed || done || itemType == "reasoning" {
 			continue
 		}
-		restored, err := sjson.SetBytes(out, "input."+strconv.Itoa(index)+".call_id", embedSignatureInID(callID, signature))
+		restored[key] = struct{}{}
+		signedBody, err := sjson.SetBytes(out, "input."+strconv.Itoa(index)+".call_id", embedSignatureInID(callID, signature))
 		if err != nil {
 			return nil, fmt.Errorf("restore gemini thought signature on input %d: %w", index, err)
 		}
-		out = restored
+		out = signedBody
 	}
 	return out, nil
 }
