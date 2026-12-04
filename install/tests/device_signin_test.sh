@@ -168,6 +168,13 @@ out="$(pty_install "$home" '\nrk_pasted_zero_padded\n' FAKE_INTERVAL=0001 FAKE_E
 check "zero-padded timings still sign in" eq "$(installed_key "$home/.claude/settings.json")" "rk_signed_in_device"
 check "zero-padded timings do not break arithmetic" lacks "$out" "value too great for base"
 
+home="$work/oversized-timing"
+long_zeros="$(printf '%0100000d' 0)"
+started=$SECONDS
+out="$(pty_install "$home" '\nrk_pasted_oversized\n' "FAKE_INTERVAL=${long_zeros}1" -- --claude)"
+check "oversized timings fall back to the default quickly" eq "$((SECONDS - started < 20))" "1"
+check "oversized timings still sign in" eq "$(installed_key "$home/.claude/settings.json")" "rk_signed_in_device"
+
 home="$work/bad-key"
 out="$(pty_install "$home" '\nrk_pasted_after_bad_key\n' 'FAKE_ROUTER_KEY=rk_x\\r\\nX-Injected: 1' -- --claude)"
 check "a malformed issued key is not installed" eq "$(installed_key "$home/.claude/settings.json")" "rk_pasted_after_bad_key"

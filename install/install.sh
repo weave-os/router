@@ -5614,6 +5614,7 @@ weave_machine_id() {
 device_login_seconds() {
   local value="$1"
   case "$value" in ""|*[!0-9]*) printf '%s' "$4"; return 0 ;; esac
+  [ "${#value}" -le 6 ] || { printf '%s' "$4"; return 0; }
   while [ "${#value}" -gt 1 ] && [ "${value#0}" != "$value" ]; do value="${value#0}"; done
   if [ "${#value}" -le 5 ] && [ "$value" -ge "$2" ] && [ "$value" -le "$3" ]; then
     printf '%s' "$value"
