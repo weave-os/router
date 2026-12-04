@@ -5,10 +5,11 @@ import "time"
 type AccountingOutcome string
 
 const (
-	AccountingOutcomeBilled       AccountingOutcome = "billed"
-	AccountingOutcomeUnbilled     AccountingOutcome = "unbilled"
-	AccountingOutcomeUsageUnknown AccountingOutcome = "usage_unknown"
-	AccountingOutcomeFailed       AccountingOutcome = "failed"
+	AccountingOutcomeBilled           AccountingOutcome = "billed"
+	AccountingOutcomeUnbilled         AccountingOutcome = "unbilled"
+	AccountingOutcomeAllowanceSettled AccountingOutcome = "allowance_settled"
+	AccountingOutcomeUsageUnknown     AccountingOutcome = "usage_unknown"
+	AccountingOutcomeFailed           AccountingOutcome = "failed"
 )
 
 type AttemptOutcome string
