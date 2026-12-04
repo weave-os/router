@@ -64,7 +64,7 @@ func NewNativeClientWithHeaderTimeouts(apiKey, baseURL string, defaultTimeout, l
 }
 
 func (c *NativeClient) httpFor(body []byte) *http.Client {
-	if len(body) >= largePromptBodyBytes && c.largePromptHTTP != nil {
+	if len(body) >= largePromptBodyBytes {
 		return c.largePromptHTTP
 	}
 	return c.http
