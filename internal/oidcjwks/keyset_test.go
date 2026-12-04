@@ -314,3 +314,40 @@ func TestKeySetKeepsLastGoodKeysWhenNoJWKSMemberCanBeParsed(t *testing.T) {
 	_, err = keys.VerificationKey(context.Background(), issuer.server.URL, "k1")
 	require.ErrorIs(t, err, oidcjwks.ErrFetch)
 }
+
+func TestKeySetKeepsALastGoodKeyThatTheIssuerRepublishesUnparsable(t *testing.T) {
+	republished := map[string]string{
+		"unknown key type":                `{"kty":"AKP","alg":"ML-DSA-44","kid":"k1","pub":"AAAA"}`,
+		"x5c that does not match the key": mismatchedX5CMember(t, "k1"),
+	}
+	for name, k1 := range republished {
+		t.Run(name, func(t *testing.T) {
+			issuer := newIssuerServer(t)
+			original := issuer.publish(t, "k1")
+			now := time.Date(2026, 5, 5, 0, 0, 0, 0, time.UTC)
+			keys := oidcjwks.New(issuer.server.Client(), func() time.Time { return now })
+			_, err := keys.VerificationKey(context.Background(), issuer.server.URL, "k1")
+			require.NoError(t, err)
+
+			// k1 comes back in a form go-jose cannot parse while a new key still parses,
+			// so skipping it alone would drop a key the router trusted ten minutes ago.
+			rotated, err := rsa.GenerateKey(rand.Reader, 2048)
+			require.NoError(t, err)
+			k2, err := json.Marshal(jose.JSONWebKey{Key: &rotated.PublicKey, KeyID: "k2", Algorithm: "RS256", Use: "sig"})
+			require.NoError(t, err)
+			issuer.publishRaw(`{"keys":[` + k1 + `,` + string(k2) + `]}`)
+
+			now = now.Add(oidcjwks.DefaultTTL + time.Second)
+			got, err := keys.VerificationKey(context.Background(), issuer.server.URL, "k1")
+			require.NoError(t, err, "a last-good key that stops parsing is covered by the grace like an outage")
+			assert.Equal(t, &original.PublicKey, got)
+
+			now = now.Add(oidcjwks.StaleKeyGrace)
+			_, err = keys.VerificationKey(context.Background(), issuer.server.URL, "k1")
+			require.ErrorIs(t, err, auth.ErrInvalidToken, "once the grace is over the unparsable k1 is no longer trusted")
+			got, err = keys.VerificationKey(context.Background(), issuer.server.URL, "k2")
+			require.NoError(t, err, "the keys that do parse are served once the grace is over")
+			assert.Equal(t, &rotated.PublicKey, got)
+		})
+	}
+}
