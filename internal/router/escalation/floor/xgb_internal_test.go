@@ -25,6 +25,7 @@ type escalationTestStore struct {
 		history json.RawMessage
 	}
 	failCommit bool
+	claims     int
 }
 
 func newEscalationTestStore() *escalationTestStore {
@@ -35,6 +36,7 @@ func newEscalationTestStore() *escalationTestStore {
 }
 
 func (s *escalationTestStore) Claim(_ context.Context, scope [32]byte, _, _ string, _ [32]byte) (escalation.Session, bool, error) {
+	s.claims++
 	return s.sessions[scope], true, nil
 }
 
@@ -311,7 +313,7 @@ func TestEscalationSkippedWhenObserverHasNoEscalationEndpoint(t *testing.T) {
 			res := testResult{Strategy: router.StrategyHMMEmbedding, InstallationID: uuid.New(), TurnType: turntype.MainLoop}
 			require.Nil(t, svc.beginEscalation(escalationTestContext(mode.active, mode.shadow), escalationTestEnvelope(t, 1), router.Request{}, &res))
 			require.Empty(t, observer.requests)
-			require.Empty(t, store.sessions)
+			require.Zero(t, store.claims)
 		})
 	}
 }
