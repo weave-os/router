@@ -15,6 +15,8 @@ public [analytics export](../docs/ANALYTICS_EXPORT.md).
 
 For the comparison design, pinned versions, paired-trial caveats, and cost
 provenance, read the [Router benchmark methodology](https://weaveos.com/router/benchmark-methodology).
+Published results and downloadable data are on the
+[Weave Router benchmarks page](https://weaveos.com/router/benchmarks).
 
 Claude Code harnesses are out of scope for these comparisons (Codex only).
 The token-efficiency savings measurement, which covers Claude Code and Codex,

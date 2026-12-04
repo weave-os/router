@@ -50,6 +50,14 @@ For client-specific setup, connection checks, switching back, and uninstall, see
 [Router quickstart](https://weaveos.com/router/quickstart), [Claude Code guide](https://weaveos.com/router/claude-code),
 and [Codex CLI guide](https://weaveos.com/router/codex).
 
+## Benchmarks
+
+See the dated results, cost per solved task, and downloadable data on the
+[Weave Router benchmarks page](https://weaveos.com/router/benchmarks). The
+[benchmark methodology](https://weaveos.com/router/benchmarks/methodology) explains
+the tasks, attempts, scoring, and cost sources. To rerun the published Codex
+comparisons, use the [benchmark harness](bench/README.md).
+
 ## Run it yourself
 
 You'll need Docker, Go 1.26 or later, a provider API key, and a local checkout.
