@@ -144,6 +144,10 @@ grep -Fq '<!-- weave-router managed disable-routing skill -->' "$skill" \
   || fail "Codex disable-routing skill has no ownership marker"
 grep -Fq 'weave-router off --codex' "$skill" \
   || fail "Codex disable-routing skill does not use the safe off toggle"
+# The skill's npx line must not let the session's repo (its .npmrc or
+# node_modules) pick the package.
+grep -Fq "(cd \"\$HOME\" && WEAVE_SESSION_DIR=\"\$OLDPWD\" npx --prefix \"\$HOME\" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd \"\$WEAVE_SESSION_DIR\" && exec weave-router \"\$@\"' weave-router off --codex" "$skill" \
+  || fail "Codex disable-routing skill does not run a repo-independent npx"
 
 for alias in fm ufm rf; do
   alias_skill="$home/.codex/skills/$alias/SKILL.md"
@@ -896,6 +900,8 @@ grep -Fq -- '--scope project' "$proj_hook" \
   || fail "project-scope hook did not bake in its scope; it would flip the user-scope install"
 grep -Fq '{{SCOPE}}' "$proj_hook" \
   && fail "the installed hook still carries the unsubstituted {{SCOPE}} token"
+grep -Fq -- "--prefix \"\$HOME\" --ignore-scripts --package @weave-os/router@latest -y" "$proj_hook" \
+  || fail "the installed hook does not run a repo-independent npx"
 
 
 # ---------- an unowned file at the hook path is never registered ----------
