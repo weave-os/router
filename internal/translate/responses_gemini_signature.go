@@ -50,17 +50,28 @@ func restoreGeminiSignaturesInResponsesInput(body []byte) ([]byte, error) {
 	if len(signatures) == 0 {
 		return body, nil
 	}
-	out := body
-	restored := map[string]struct{}{}
-	for index, item := range items {
-		callID := item.Get("call_id").Str
-		itemType := item.Get("type").Str
-		signature, signed := signatures[callID]
-		key := itemType + "\x00" + callID
-		if _, done := restored[key]; !signed || done || itemType == "reasoning" {
+	references := map[string]int{}
+	for _, item := range items {
+		if _, signed := signatures[item.Get("call_id").Str]; signed && item.Get("type").Str != "reasoning" {
+			references[item.Get("call_id").Str]++
+		}
+	}
+	growthBudget := len(body)
+	for callID, count := range references {
+		growth := count * (len(embedSignatureInID(callID, signatures[callID])) - len(callID))
+		if growth > growthBudget {
+			delete(signatures, callID)
 			continue
 		}
-		restored[key] = struct{}{}
+		growthBudget -= growth
+	}
+	out := body
+	for index, item := range items {
+		callID := item.Get("call_id").Str
+		signature, signed := signatures[callID]
+		if !signed || item.Get("type").Str == "reasoning" {
+			continue
+		}
 		signedBody, err := sjson.SetBytes(out, "input."+strconv.Itoa(index)+".call_id", embedSignatureInID(callID, signature))
 		if err != nil {
 			return nil, fmt.Errorf("restore gemini thought signature on input %d: %w", index, err)

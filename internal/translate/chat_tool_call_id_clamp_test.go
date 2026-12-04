@@ -23,19 +23,32 @@ func TestPrepareOpenAI_ChatTargetClampsSignatureCarryingToolCallIDs(t *testing.T
 	assert.Equal(t, callID, gjson.GetBytes(prep.Body, "messages.2.tool_call_id").Str)
 }
 
-func TestRestoreGeminiSignatures_SignsEachCallOnce(t *testing.T) {
-	carrier := `{"type":"reasoning","id":"rs_gsig_1","summary":[],"encrypted_content":"` + geminiSignatureCarrierContent("call_a", "sig") + `"}`
-	call := `{"type":"function_call","call_id":"call_a","name":"do","arguments":"{}"}`
-	body := []byte(`{"input":[` + carrier + `,` + call + `,` + call + `,{"type":"function_call_output","call_id":"call_a","output":"x"},{"type":"function_call_output","call_id":"call_a","output":"y"}]}`)
-
+func restoredCallIDs(t *testing.T, body []byte) []string {
+	t.Helper()
 	out, err := restoreGeminiSignaturesInResponsesInput(body)
 	require.NoError(t, err)
-
-	signed := embedSignatureInID("call_a", "sig")
-	got := []string{}
+	var ids []string
 	gjson.GetBytes(out, "input.#.call_id").ForEach(func(_, id gjson.Result) bool {
-		got = append(got, id.Str)
+		ids = append(ids, id.Str)
 		return true
 	})
-	assert.Equal(t, []string{signed, "call_a", signed, "call_a"}, got, "a carrier signs at most one call and one output, so a crafted history cannot multiply the signature")
+	return ids
+}
+
+func TestRestoreGeminiSignatures_SignsEveryOutputForTheCall(t *testing.T) {
+	carrier := `{"type":"reasoning","id":"rs_gsig_1","summary":[],"encrypted_content":"` + geminiSignatureCarrierContent("call_a", "sig") + `"}`
+	body := []byte(`{"input":[` + carrier + `,{"type":"function_call","call_id":"call_a","name":"do","arguments":"{}"},{"type":"function_call_output","call_id":"call_a","output":"progress"},{"type":"function_call_output","call_id":"call_a","output":"done"}]}`)
+
+	signed := embedSignatureInID("call_a", "sig")
+	assert.Equal(t, []string{signed, signed, signed}, restoredCallIDs(t, body), "progress outputs must keep pairing with the signed call")
+}
+
+func TestRestoreGeminiSignatures_SkipsACallWhoseSignatureWouldOutgrowTheBody(t *testing.T) {
+	carrier := `{"type":"reasoning","id":"rs_gsig_1","summary":[],"encrypted_content":"` + geminiSignatureCarrierContent("call_a", strings.Repeat("s", 4096)) + `"}`
+	outputs := strings.Repeat(`,{"type":"function_call_output","call_id":"call_a","output":"x"}`, 64)
+	body := []byte(`{"input":[` + carrier + `,{"type":"function_call","call_id":"call_a","name":"do","arguments":"{}"}` + outputs + `]}`)
+
+	for _, id := range restoredCallIDs(t, body) {
+		assert.Equal(t, "call_a", id, "a crafted history must not multiply one signature past the request size")
+	}
 }
