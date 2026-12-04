@@ -7,6 +7,7 @@ import (
 
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/candidates"
 	"weave-os/router/internal/router/continuity"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/routingpolicy"
@@ -55,8 +56,16 @@ func RecordDecisionHistory(ctx context.Context, rows continuity.HistoryRows, rec
 	if rec.Usage.ServedModel == "" || rec.InstallationID == uuid.Nil || rec.SessionKey == ([sessionpin.SessionKeyLen]byte{}) {
 		return
 	}
+	prior := LoadHistory(ctx, rows, rec.SessionKey, rec.PinRole)
+	usage := rec.Usage
+	usage.InputTokens = prior.LastInputTokens
+	usage.CachedReadTokens = prior.LastCachedReadTokens
+	usage.CachedWriteTokens = prior.LastCachedWriteTokens
+	usage.OutputTokens = prior.LastOutputTokens
+	usage.PromptTokens = routingpolicy.PriorPromptTokens(prior)
+	usage.OutputLimitReached = candidates.MaxedOutServedModel(prior) != "" && candidates.MaxedOutServedModel(prior) == candidates.BaseModelOf(usage.ServedModel)
 	role := upsertHistory(ctx, rows, rec, rec.Usage.ServedProvider)
-	writeHistoryUsage(ctx, rows, rec.SessionKey, role, rec.Usage)
+	writeHistoryUsage(ctx, rows, rec.SessionKey, role, usage)
 }
 
 func upsertHistory(ctx context.Context, rows continuity.HistoryRows, rec continuity.TurnHistoryRecord, provider string) string {
