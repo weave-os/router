@@ -15,8 +15,6 @@ import (
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/candidates"
 	"weave-os/router/internal/router/policy"
-	"weave-os/router/internal/router/sessionpin"
-	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/telemetry/spans"
 	"weave-os/router/internal/translate"
 )
@@ -193,10 +191,7 @@ func (s *Service) RouteAnthropicRequest(ctx context.Context, body []byte, header
 	decision = res.Decision
 	caps := router.Lookup(decision.Model)
 	decision.Effort = messagesWireEffort(caps, routeDecisionEffort(body, caps, s.resolveEffort(routeCtx, decision, caps, false).Sent))
-	if s.pinStore != nil && !res.HardPinned && !res.CallerModelPassthrough && isHMMTurn(s.strategyPorts, res) {
-		strategy := routingpolicy.StrategyForTurnRoute(res)
-		s.strategyPorts.History.RecordDecisionHistory(routingpolicy.StrategyContext(routeCtx, strategy), routingpolicy.NewSessionPins(s.pinStore, s.clock.Now, strategy).HistoryRows(), switchHistoryRecord(res, sessionpin.Usage{ServedModel: decision.ServedIdentity(), ServedProvider: decision.Provider}))
-	}
+	recordDecisionHistory(routeCtx, s.strategyPorts, s.pinStore, s.clock.Now, res, decision)
 	return decision, nil
 }
 

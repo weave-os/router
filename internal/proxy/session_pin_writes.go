@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"time"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/bandswap"
@@ -23,6 +24,14 @@ func (s *Service) recordSwitchHistory(ctx context.Context, res routingpolicy.Tur
 	if usageRecorded {
 		s.recordTokenizerObservation(ctx, res, role, rec.Usage.ServedProvider, rec.Usage.InputTokens, rec.Usage.CachedWriteTokens, rec.Usage.CachedReadTokens)
 	}
+}
+
+func recordDecisionHistory(ctx context.Context, ports continuity.StrategyPorts, store sessionpin.Store, now func() time.Time, res routingpolicy.TurnRoute, decision router.Decision) {
+	if store == nil || res.HardPinned || res.CallerModelPassthrough || !isHMMTurn(ports, res) {
+		return
+	}
+	strategy := routingpolicy.StrategyForTurnRoute(res)
+	ports.History.RecordDecisionHistory(routingpolicy.StrategyContext(ctx, strategy), routingpolicy.NewSessionPins(store, now, strategy).HistoryRows(), switchHistoryRecord(res, sessionpin.Usage{ServedModel: decision.ServedIdentity(), ServedProvider: decision.Provider}))
 }
 
 func switchHistoryRecord(res routingpolicy.TurnRoute, served sessionpin.Usage) continuity.TurnHistoryRecord {
