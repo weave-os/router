@@ -87,8 +87,7 @@ func StripRoutingBadgeFromResponsesInput(body []byte) ([]byte, error) {
 			newItemRaws = append(newItemRaws, item.Raw)
 			continue
 		}
-		newContent := "[" + strings.Join(newPartRaws, ",") + "]"
-		newItem, err := replaceResponsesRawField([]byte(item.Raw), "content", []byte(newContent))
+		newItem, err := replaceResponsesRawField([]byte(item.Raw), "content", []byte("["+strings.Join(newPartRaws, ",")+"]"))
 		if err != nil {
 			return nil, fmt.Errorf("replace Responses content after routing badge strip: %w", err)
 		}
