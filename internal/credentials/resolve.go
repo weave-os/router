@@ -53,6 +53,9 @@ func Resolve(facts requestcontext.RequestFacts, provider string, skip Suppressio
 		if client != nil && client.OAuth && suppressed {
 			client = nil
 		}
+		if provider == providers.ProviderConcentrateAnthropic {
+			client = nil
+		}
 		creds = client
 	}
 	if creds != nil {
