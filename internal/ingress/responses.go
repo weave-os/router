@@ -15,6 +15,10 @@ func (Responses) DispatchBodies(body []byte, terminalResponses bool) (nativeBody
 	if err != nil {
 		return nil, nil, err
 	}
+	nativeBody, err = translate.StripCollaborationEncryptionMarkers(nativeBody)
+	if err != nil {
+		return nil, nil, fmt.Errorf("strip collaboration encryption markers: %w", err)
+	}
 	if !terminalResponses {
 		return nativeBody, body, nil
 	}

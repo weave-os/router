@@ -1405,18 +1405,6 @@ func (t *ResponsesWriter) rewriteNativeEventWith(raw []byte, shiftFields bool) [
 	return replaceSSEEventData(raw, data, rewrittenData)
 }
 
-func replaceSSEEventData(raw, data, rewrittenData []byte) []byte {
-	offset := bytes.Index(raw, data)
-	if offset < 0 {
-		return raw
-	}
-	rewritten := make([]byte, 0, len(raw))
-	rewritten = append(rewritten, raw[:offset]...)
-	rewritten = append(rewritten, rewrittenData...)
-	rewritten = append(rewritten, raw[offset+len(data):]...)
-	return rewritten
-}
-
 func (t *ResponsesWriter) writeNativeEvent(eventType string, sequence int64, payload map[string]any) error {
 	payload["type"] = eventType
 	payload["sequence_number"] = sequence
@@ -1502,6 +1490,7 @@ func (t *ResponsesWriter) emitNativeBadgeBeforeOutput(event []byte) error {
 
 func (t *ResponsesWriter) writeNativeResponsesEvent(event, delimiter []byte) error {
 	_, data := sse.ParseEvent(event)
+	event, data = markPlaintextCollaborationEvent(event, data)
 	var eventType responsesEventType
 	var itemType responsesItemType
 	if gjson.ValidBytes(data) {
@@ -1608,6 +1597,7 @@ func (t *ResponsesWriter) flushBufferedNativeBody(upstreamErr error) error {
 		return nil
 	}
 	t.resetSSEScanState()
+	body, _ = markPlaintextCollaborationCalls(body, "output")
 	if rewritten, changed := t.rewriteNativeNonStreamingBody(body); changed {
 		body = rewritten
 	}
