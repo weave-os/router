@@ -5640,9 +5640,16 @@ save_signed_in_key() {
 "
     done <"$signed_in_key_file"
   fi
-  rm -f "$signed_in_key_file"
-  (umask 077 && printf '%s%s %s\n' "$others" "$base_url" "$1" >"$signed_in_key_file") ||
-    warn "Could not save the signed-in key for other clients on this machine."
+  # Write a private temp file, then rename it over the cache, so a failed or
+  # interrupted write never drops the keys saved for other routers.
+  local tmp
+  if tmp=$(umask 077 && mktemp "$signed_in_key_file.XXXXXX") &&
+    printf '%s%s %s\n' "$others" "$base_url" "$1" >"$tmp" &&
+    mv -f "$tmp" "$signed_in_key_file"; then
+    return 0
+  fi
+  [ -z "${tmp:-}" ] || rm -f "$tmp"
+  warn "Could not save the signed-in key for other clients on this machine."
 }
 
 # device_login_seconds <value> <min> <max> <default> prints value as a decimal
