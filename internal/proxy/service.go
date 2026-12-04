@@ -1195,12 +1195,16 @@ func (s *Service) fireBilling(ctx context.Context, p billing.DebitInferenceParam
 		}
 	}
 	logBillingDebitFailure(ctx, p, lastErr)
-	return billingDebitResult{attempted: true, allowanceSettled: errors.Is(lastErr, billing.ErrAllowanceSettledBeforeDebit)}
+	return billingDebitResult{
+		attempted:        true,
+		allowanceSettled: errors.Is(lastErr, billing.ErrAllowanceSettledBeforeDebit) || errors.Is(lastErr, billing.ErrAllowanceHoldStands),
+	}
 }
 
 func billingDebitRetryable(err error) bool {
 	return errors.Is(err, billing.ErrPrepaidDebitFailed) &&
 		!errors.Is(err, billing.ErrAllowanceSettledBeforeDebit) &&
+		!errors.Is(err, billing.ErrAllowanceHoldStands) &&
 		!errors.Is(err, billing.ErrBalanceRowMissing) &&
 		!errors.Is(err, billing.ErrInvalidOwner) &&
 		!errors.Is(err, billing.ErrOwnerKindUnsupported)

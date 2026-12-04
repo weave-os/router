@@ -278,6 +278,7 @@ func TestBillingDebitRetryable(t *testing.T) {
 		fmt.Errorf("%w: %w", billing.ErrPrepaidDebitFailed, billing.ErrInvalidOwner),
 		fmt.Errorf("%w: %w", billing.ErrPrepaidDebitFailed, billing.ErrOwnerKindUnsupported),
 		fmt.Errorf("%w: %w", billing.ErrPrepaidDebitFailed, billing.ErrAllowanceSettledBeforeDebit),
+		fmt.Errorf("%w: %w", billing.ErrPrepaidDebitFailed, billing.ErrAllowanceHoldStands),
 		errors.New("subscriber allowance settlement failed"),
 	} {
 		if billingDebitRetryable(permanent) {

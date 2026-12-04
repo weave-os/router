@@ -139,7 +139,7 @@ func TestDebitForInferenceLeavesTheOrgAloneWhenTheHoldStands(t *testing.T) {
 
 	_, err := svc.DebitForInference(coveredContext(), subscriberParams())
 	require.ErrorIs(t, err, entitlement.ErrAllowanceHeldUnsettled)
-	require.ErrorIs(t, err, billing.ErrAllowanceSettledBeforeDebit,
+	require.ErrorIs(t, err, billing.ErrAllowanceHoldStands,
 		"a standing hold already meters the turn and must not be labelled unbilled")
 	assert.Empty(t, repo.ledgerCalls,
 		"a hold that stands already draws the windows down, so the org must not be charged")
