@@ -37,7 +37,7 @@ func returnableGatewayNames(routeDecisionAliases map[string]string, gatewayModel
 	names := make(map[string]map[string]string, len(gatewayModelAliases))
 	for provider, aliases := range gatewayModelAliases {
 		for model, name := range aliases {
-			if _, shared := ambiguous[foldRouteDecisionAlias(name)]; shared || !returnableGatewayName(name, model) {
+			if _, claimedByManyModels := ambiguous[foldRouteDecisionAlias(name)]; claimedByManyModels || !returnableGatewayName(name, model) {
 				continue
 			}
 			if names[provider] == nil {

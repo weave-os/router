@@ -80,17 +80,17 @@ type returnedModelNameIndex struct {
 
 func returnedModelNameResolver(routeDecisionAliases map[string]string, gatewayModelAliases map[string]map[string]string) func(string) string {
 	installation := indexReturnedModelNames(routeDecisionAliases)
-	gateway := returnedModelNameIndex{exact: make(map[string]string), folded: make(map[string]string)}
+	gatewayNames := returnedModelNameIndex{exact: make(map[string]string), folded: make(map[string]string)}
 	for _, aliases := range returnableGatewayNames(routeDecisionAliases, gatewayModelAliases) {
 		for model, name := range aliases {
 			name = strings.TrimSpace(name)
-			gateway.exact[name] = model
-			gateway.folded[foldRouteDecisionAlias(name)] = model
+			gatewayNames.exact[name] = model
+			gatewayNames.folded[foldRouteDecisionAlias(name)] = model
 		}
 	}
 	return func(name string) string {
 		key := foldRouteDecisionAlias(name)
-		for _, index := range []returnedModelNameIndex{installation, gateway} {
+		for _, index := range []returnedModelNameIndex{installation, gatewayNames} {
 			if model, ok := index.exact[name]; ok {
 				return model
 			}
