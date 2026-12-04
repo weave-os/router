@@ -134,18 +134,18 @@ func (v upstreamGatewayVerifier) currentBindings(ctx context.Context) ([]Upstrea
 	if err != nil {
 		return nil, nil, err
 	}
-	issuers, disabledSessionIssuerKIDs := mergeUpstreamGatewayIssuers(v.issuers, stored)
-	return issuers, disabledSessionIssuerKIDs, nil
+	issuers, retiredSessionIssuerKIDs := mergeUpstreamGatewayIssuers(v.issuers, stored)
+	return issuers, retiredSessionIssuerKIDs, nil
 }
 
 func mergeUpstreamGatewayIssuers(static []UpstreamGatewayIssuer, stored []storedUpstreamGatewayIssuer) ([]UpstreamGatewayIssuer, []string) {
 	names := make(map[string]struct{}, len(stored))
 	merged := make([]UpstreamGatewayIssuer, 0, len(static)+len(stored))
-	var disabledSessionIssuerKIDs []string
+	var retiredSessionIssuerKIDs []string
 	for _, entry := range stored {
 		names[entry.issuer.Issuer] = struct{}{}
 		if entry.disabled {
-			disabledSessionIssuerKIDs = append(disabledSessionIssuerKIDs, entry.issuer.SessionIssuerKID)
+			retiredSessionIssuerKIDs = append(retiredSessionIssuerKIDs, entry.issuer.SessionIssuerKID)
 			continue
 		}
 		merged = append(merged, entry.issuer)
@@ -153,9 +153,11 @@ func mergeUpstreamGatewayIssuers(static []UpstreamGatewayIssuer, stored []stored
 	for _, issuer := range static {
 		if _, shadowed := names[issuer.Issuer]; !shadowed {
 			merged = append(merged, issuer)
+		} else if issuer.SessionIssuerKID != "" {
+			retiredSessionIssuerKIDs = append(retiredSessionIssuerKIDs, issuer.SessionIssuerKID)
 		}
 	}
-	return merged, disabledSessionIssuerKIDs
+	return merged, retiredSessionIssuerKIDs
 }
 
 func (r UpstreamGatewayIssuerRecord) issuer() UpstreamGatewayIssuer {
@@ -215,6 +217,11 @@ func (s *Service) UpsertUpstreamGatewayIssuer(ctx context.Context, record Upstre
 	record, err = validateUpstreamGatewayIssuerRecord(record)
 	if err != nil {
 		return err
+	}
+	for _, issuer := range s.upstreamGateway.issuers {
+		if issuer.Issuer == record.Issuer && issuer.UsesOIDCDiscovery() {
+			return fmt.Errorf("%w: issuer %q uses OIDC discovery", ErrInvalidUpstreamGatewayIssuer, record.Issuer)
+		}
 	}
 	if _, err := s.sessionIssuer(ctx, record.SessionIssuerKID, false); errors.Is(err, ErrInvalidToken) {
 		return fmt.Errorf("%w: session issuer %q is not registered", ErrInvalidUpstreamGatewayIssuer, record.SessionIssuerKID)

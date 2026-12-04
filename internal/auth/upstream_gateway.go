@@ -311,7 +311,7 @@ func (s *Service) UpstreamGatewayForSessionToken(ctx context.Context, issuerKey 
 	if issuerKey == nil || session == nil {
 		return nil, nil
 	}
-	issuers, disabledSessionIssuerKIDs, err := s.upstreamGateway.currentBindings(ctx)
+	issuers, retiredSessionIssuerKIDs, err := s.upstreamGateway.currentBindings(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -320,7 +320,7 @@ func (s *Service) UpstreamGatewayForSessionToken(ctx context.Context, issuerKey 
 			return &UpstreamGatewayPrincipal{Issuer: issuer.Issuer, Subject: session.SessionID, SessionID: session.SessionID, Surfaces: issuer.surfaces()}, nil
 		}
 	}
-	for _, kid := range disabledSessionIssuerKIDs {
+	for _, kid := range retiredSessionIssuerKIDs {
 		if issuerKey.KeyHash == SessionIssuerKeyHash(kid) {
 			return nil, ErrInvalidToken
 		}

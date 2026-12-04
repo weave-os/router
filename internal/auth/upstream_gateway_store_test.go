@@ -326,6 +326,16 @@ func TestUpstreamGatewayForSessionToken_ActiveBindingOutranksRetiredGateway(t *t
 	assert.Equal(t, staticGatewayIssuer, principal.Issuer)
 }
 
+func TestUpsertUpstreamGatewayIssuer_CannotShadowAnOIDCIssuer(t *testing.T) {
+	f := newGatewayFixture(t)
+	svc := f.service(t).WithUpstreamGatewayIssuerStore(newFakeGatewayIssuerStore(), nil)
+	err := svc.UpsertUpstreamGatewayIssuer(context.Background(), auth.UpstreamGatewayIssuerRecord{
+		Issuer: gatewayIssuerURL, Audience: gatewayAudience, Subjects: []string{gatewaySubject}, Algorithms: []string{"RS256"},
+		MaxLifetime: 5 * time.Minute, Leeway: time.Minute, SessionIssuerKID: f.issuer.kid,
+	})
+	require.ErrorIs(t, err, auth.ErrInvalidUpstreamGatewayIssuer, "uploaded keys never replace an identity provider's discovered keys")
+}
+
 func TestUpstreamGatewayForSessionToken_FailsClosed(t *testing.T) {
 	f := newStoreGatewayFixture(t, nil)
 	f.store.failing = errors.New("database unavailable")
