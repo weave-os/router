@@ -1,16 +1,20 @@
 -- Lists every runtime-managed upstream gateway issuer, including disabled
 -- ones, so a disabled row still shadows a static entry with the same issuer.
+-- Active keys are read in the same statement so a key is never paired with
+-- settings from a different revision of its issuer.
 -- name: ListUpstreamGatewayIssuers :many
-SELECT issuer, audience, subjects, algorithms, max_lifetime_seconds, leeway_seconds,
-       session_issuer_kid, session_headers, surfaces, disabled_at
-FROM router.upstream_gateway_issuers
-ORDER BY issuer;
-
--- name: ListActiveUpstreamGatewayPublicKeys :many
-SELECT issuer, kid, public_key_pem
-FROM router.upstream_gateway_public_keys
-WHERE revoked_at IS NULL
-ORDER BY issuer, created_at, kid;
+SELECT issuers.issuer, issuers.audience, issuers.subjects, issuers.algorithms,
+       issuers.max_lifetime_seconds, issuers.leeway_seconds, issuers.session_issuer_kid,
+       issuers.session_headers, issuers.surfaces, issuers.disabled_at,
+       COALESCE(array_agg(public_keys.kid ORDER BY public_keys.created_at, public_keys.kid)
+         FILTER (WHERE public_keys.kid IS NOT NULL), '{}')::text[] AS public_key_kids,
+       COALESCE(array_agg(public_keys.public_key_pem ORDER BY public_keys.created_at, public_keys.kid)
+         FILTER (WHERE public_keys.kid IS NOT NULL), '{}')::text[] AS public_key_pems
+FROM router.upstream_gateway_issuers AS issuers
+LEFT JOIN router.upstream_gateway_public_keys AS public_keys
+  ON public_keys.issuer = issuers.issuer AND public_keys.revoked_at IS NULL
+GROUP BY issuers.issuer
+ORDER BY issuers.issuer;
 
 -- Creates or replaces an issuer's verification settings and re-enables it.
 -- name: UpsertUpstreamGatewayIssuer :exec

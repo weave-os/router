@@ -654,8 +654,9 @@ snapshot for up to 5 minutes and then answers gateway JWTs with
 | `POST /internal/v1/upstream-gateway-issuers/public-keys` | `issuer`, `public_key_pem` | Adds a key and returns its `kid`. Only a single PEM `PUBLIC KEY` or `RSA PUBLIC KEY` block of an RSA key of at least 2048 bits is accepted; private keys are rejected. |
 | `POST /internal/v1/upstream-gateway-issuers/public-keys/revoke` | `issuer`, `kid` | Stops accepting tokens signed with the key. |
 
-To rotate, add the new key, wait for the gateway to sign with it, then revoke
-the old one.
+To rotate, add the new key and wait at least a minute so every replica has
+loaded it. Then switch the gateway to sign with it, and revoke the old key once
+no token signed by it is still unexpired.
 
 In this mode the router:
 

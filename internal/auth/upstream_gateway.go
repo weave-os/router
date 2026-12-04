@@ -186,9 +186,9 @@ func (e upstreamGatewayIssuerJSON) validate() (UpstreamGatewayIssuer, error) {
 }
 
 type upstreamGatewayVerifier struct {
-	issuers []UpstreamGatewayIssuer
-	keys    OIDCKeySet
-	store   *upstreamGatewayIssuerCache
+	issuers     []UpstreamGatewayIssuer
+	keys        OIDCKeySet
+	issuerCache *upstreamGatewayIssuerCache
 }
 
 func (s *Service) WithUpstreamGatewayIssuers(issuers []UpstreamGatewayIssuer, keys OIDCKeySet) *Service {
@@ -307,14 +307,23 @@ func (s *Service) verifyUpstreamGatewayClaims(ctx context.Context, rawToken stri
 	return claims, nil
 }
 
-func (s *Service) UpstreamGatewayForSessionToken(issuerKey *APIKey, session *DelegatedSession) *UpstreamGatewayPrincipal {
+func (s *Service) UpstreamGatewayForSessionToken(ctx context.Context, issuerKey *APIKey, session *DelegatedSession) (*UpstreamGatewayPrincipal, error) {
 	if issuerKey == nil || session == nil {
-		return nil
+		return nil, nil
 	}
-	for _, issuer := range s.upstreamGateway.cachedIssuers() {
-		if issuerKey.KeyHash == SessionIssuerKeyHash(issuer.SessionIssuerKID) {
-			return &UpstreamGatewayPrincipal{Issuer: issuer.Issuer, Subject: session.SessionID, SessionID: session.SessionID, Surfaces: issuer.surfaces()}
+	issuers, disabledSessionIssuerKIDs, err := s.upstreamGateway.currentBindings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, kid := range disabledSessionIssuerKIDs {
+		if issuerKey.KeyHash == SessionIssuerKeyHash(kid) {
+			return nil, ErrInvalidToken
 		}
 	}
-	return nil
+	for _, issuer := range issuers {
+		if issuerKey.KeyHash == SessionIssuerKeyHash(issuer.SessionIssuerKID) {
+			return &UpstreamGatewayPrincipal{Issuer: issuer.Issuer, Subject: session.SessionID, SessionID: session.SessionID, Surfaces: issuer.surfaces()}, nil
+		}
+	}
+	return nil, nil
 }

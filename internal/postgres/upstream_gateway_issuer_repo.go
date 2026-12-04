@@ -22,24 +22,21 @@ func NewUpstreamGatewayIssuerRepo(tx sqlc.DBTX) *UpstreamGatewayIssuerRepo {
 }
 
 func (r *UpstreamGatewayIssuerRepo) ListUpstreamGatewayIssuers(ctx context.Context) ([]auth.UpstreamGatewayIssuerRecord, error) {
-	queries := dbbudget.Queries(r.tx)
-	rows, err := queries.ListUpstreamGatewayIssuers(ctx)
+	rows, err := dbbudget.Queries(r.tx).ListUpstreamGatewayIssuers(ctx)
 	if err != nil {
 		return nil, err
-	}
-	keys, err := queries.ListActiveUpstreamGatewayPublicKeys(ctx)
-	if err != nil {
-		return nil, err
-	}
-	keysByIssuer := make(map[string][]auth.UpstreamGatewayPublicKeyRecord, len(rows))
-	for _, key := range keys {
-		keysByIssuer[key.Issuer] = append(keysByIssuer[key.Issuer], auth.UpstreamGatewayPublicKeyRecord{KID: key.Kid, PEM: key.PublicKeyPem})
 	}
 	records := make([]auth.UpstreamGatewayIssuerRecord, 0, len(rows))
 	for _, row := range rows {
 		surfaces := make([]auth.UpstreamGatewaySurface, 0, len(row.Surfaces))
 		for _, surface := range row.Surfaces {
 			surfaces = append(surfaces, auth.UpstreamGatewaySurface(surface))
+		}
+		keys := make([]auth.UpstreamGatewayPublicKeyRecord, 0, len(row.PublicKeyKids))
+		for n, kid := range row.PublicKeyKids {
+			if n < len(row.PublicKeyPems) {
+				keys = append(keys, auth.UpstreamGatewayPublicKeyRecord{KID: kid, PEM: row.PublicKeyPems[n]})
+			}
 		}
 		records = append(records, auth.UpstreamGatewayIssuerRecord{
 			Issuer:           row.Issuer,
@@ -52,7 +49,7 @@ func (r *UpstreamGatewayIssuerRepo) ListUpstreamGatewayIssuers(ctx context.Conte
 			SessionHeaders:   row.SessionHeaders,
 			Surfaces:         surfaces,
 			Disabled:         row.DisabledAt.Valid,
-			PublicKeys:       keysByIssuer[row.Issuer],
+			PublicKeys:       keys,
 		})
 	}
 	return records, nil
@@ -83,20 +80,20 @@ func (r *UpstreamGatewayIssuerRepo) UpsertUpstreamGatewayIssuer(ctx context.Cont
 
 func (r *UpstreamGatewayIssuerRepo) DisableUpstreamGatewayIssuer(ctx context.Context, issuer string) error {
 	rows, err := dbbudget.Queries(r.tx).DisableUpstreamGatewayIssuer(ctx, issuer)
-	return affectedOr(rows, err, auth.ErrUpstreamGatewayIssuerNotFound)
+	return notFoundIfNoRows(rows, err, auth.ErrUpstreamGatewayIssuerNotFound)
 }
 
 func (r *UpstreamGatewayIssuerRepo) AddUpstreamGatewayPublicKey(ctx context.Context, issuer string, key auth.UpstreamGatewayPublicKeyRecord) error {
 	rows, err := dbbudget.Queries(r.tx).AddUpstreamGatewayPublicKey(ctx, sqlc.AddUpstreamGatewayPublicKeyParams{Issuer: issuer, Kid: key.KID, PublicKeyPem: key.PEM})
-	return affectedOr(rows, err, auth.ErrUpstreamGatewayIssuerNotFound)
+	return notFoundIfNoRows(rows, err, auth.ErrUpstreamGatewayIssuerNotFound)
 }
 
 func (r *UpstreamGatewayIssuerRepo) RevokeUpstreamGatewayPublicKey(ctx context.Context, issuer, kid string) error {
 	rows, err := dbbudget.Queries(r.tx).MarkUpstreamGatewayPublicKeyRevoked(ctx, sqlc.MarkUpstreamGatewayPublicKeyRevokedParams{Issuer: issuer, Kid: kid})
-	return affectedOr(rows, err, auth.ErrUpstreamGatewayPublicKeyNotFound)
+	return notFoundIfNoRows(rows, err, auth.ErrUpstreamGatewayPublicKeyNotFound)
 }
 
-func affectedOr(rows int64, err, notFound error) error {
+func notFoundIfNoRows(rows int64, err, notFound error) error {
 	if err != nil {
 		return err
 	}

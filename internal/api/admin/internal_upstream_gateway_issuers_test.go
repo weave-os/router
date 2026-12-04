@@ -3,9 +3,11 @@ package admin_test
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"database/sql"
 	"encoding/json"
 	"encoding/pem"
 	"net/http"
@@ -71,11 +73,21 @@ func (s *gatewayIssuerStore) RevokeUpstreamGatewayPublicKey(_ context.Context, i
 	return auth.ErrUpstreamGatewayPublicKeyNotFound
 }
 
+type gatewaySessionIssuerKeys struct{ auth.APIKeyRepository }
+
+func (gatewaySessionIssuerKeys) GetActiveByHashWithInstallation(_ context.Context, hash string) (*auth.APIKey, *auth.Installation, error) {
+	if hash != auth.SessionIssuerKeyHash("session-kid") {
+		return nil, nil, sql.ErrNoRows
+	}
+	return &auth.APIKey{ID: "issuer-key", InstallationID: "installation", Scope: auth.ScopeSessionIssuer, IssuerPublicKey: make([]byte, ed25519.PublicKeySize)},
+		&auth.Installation{ID: "installation"}, nil
+}
+
 func gatewayIssuerEngine(t *testing.T) *gin.Engine {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	clock := func() time.Time { return time.Unix(0, 0) }
-	authSvc := auth.NewService(&fastModeInstallationRepo{}, nil, nil, nil, auth.NoOpAPIKeyCache{}, nil, clock).
+	authSvc := auth.NewService(&fastModeInstallationRepo{}, gatewaySessionIssuerKeys{}, nil, nil, auth.NoOpAPIKeyCache{}, nil, clock).
 		WithUpstreamGatewayIssuerStore(&gatewayIssuerStore{records: map[string]auth.UpstreamGatewayIssuerRecord{}}, clock)
 	engine := gin.New()
 	engine.GET("/upstream-gateway-issuers", admin.InternalListUpstreamGatewayIssuersHandler(authSvc))
@@ -114,6 +126,11 @@ func TestInternalUpstreamGatewayIssuerLifecycle(t *testing.T) {
 		"algorithms": []string{"RS256"}, "max_lifetime_seconds": 300, "leeway_seconds": 60, "session_issuer_kid": "session-kid",
 	})
 	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	rec = serveGatewayIssuer(t, engine, http.MethodPut, "/upstream-gateway-issuers", map[string]any{
+		"issuer": "other-gateway", "audience": "router.example.test", "subjects": []string{"other-gateway"},
+		"algorithms": []string{"RS256"}, "max_lifetime_seconds": 300, "leeway_seconds": 60, "session_issuer_kid": "unregistered-kid",
+	})
+	require.Equal(t, http.StatusBadRequest, rec.Code, "an issuer must bind to a registered session issuer")
 	rec = serveGatewayIssuer(t, engine, http.MethodPut, "/upstream-gateway-issuers", map[string]any{"issuer": "example-gateway", "algorithms": []string{"HS256"}})
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 

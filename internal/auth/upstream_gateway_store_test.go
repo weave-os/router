@@ -22,10 +22,11 @@ import (
 )
 
 type fakeGatewayIssuerStore struct {
-	mu      sync.Mutex
-	records map[string]auth.UpstreamGatewayIssuerRecord
-	failing error
-	lists   int
+	mu          sync.Mutex
+	records     map[string]auth.UpstreamGatewayIssuerRecord
+	failing     error
+	failAfterOK bool
+	lists       int
 }
 
 func newFakeGatewayIssuerStore() *fakeGatewayIssuerStore {
@@ -81,6 +82,9 @@ func (s *fakeGatewayIssuerStore) AddUpstreamGatewayPublicKey(_ context.Context, 
 func (s *fakeGatewayIssuerStore) RevokeUpstreamGatewayPublicKey(_ context.Context, issuer, kid string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.failAfterOK {
+		s.failing = errors.New("database unavailable")
+	}
 	record := s.records[issuer]
 	for n, key := range record.PublicKeys {
 		if key.KID == kid {
@@ -253,6 +257,7 @@ func TestUpsertUpstreamGatewayIssuer_Validation(t *testing.T) {
 		"missing session issuer": func(r *auth.UpstreamGatewayIssuerRecord) { r.SessionIssuerKID = "" },
 		"unknown surface":        func(r *auth.UpstreamGatewayIssuerRecord) { r.Surfaces = []auth.UpstreamGatewaySurface{"embeddings"} },
 		"bad session header":     func(r *auth.UpstreamGatewayIssuerRecord) { r.SessionHeaders = []string{"bad header"} },
+		"unknown session issuer": func(r *auth.UpstreamGatewayIssuerRecord) { r.SessionIssuerKID = "unregistered-session-issuer" },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -261,6 +266,65 @@ func TestUpsertUpstreamGatewayIssuer_Validation(t *testing.T) {
 			require.ErrorIs(t, f.svc.UpsertUpstreamGatewayIssuer(context.Background(), record), auth.ErrInvalidUpstreamGatewayIssuer)
 		})
 	}
+}
+
+func (f storeGatewayFixture) sessionPrincipal(t *testing.T) (*auth.UpstreamGatewayPrincipal, error) {
+	t.Helper()
+	ctx := context.Background()
+	_, key, _, _, session, err := f.svc.VerifySessionToken(ctx, f.issuer.sign(t, f.issuer.claims(), nil), true)
+	require.NoError(t, err)
+	return f.svc.UpstreamGatewayForSessionToken(ctx, key, session)
+}
+
+func TestUpstreamGatewayForSessionToken_StaticBindingOnColdStore(t *testing.T) {
+	f := newStaticGatewayFixture(t)
+	static, err := parseIssuers(t, f.entry(t, nil))
+	require.NoError(t, err)
+	sf := newStoreGatewayFixture(t, static)
+	sf.staticGatewayFixture = f
+	sf.svc = f.service(t, static, nil).WithUpstreamGatewayIssuerStore(sf.store, func() time.Time { return *sf.clock })
+
+	principal, err := sf.sessionPrincipal(t)
+	require.NoError(t, err)
+	require.NotNil(t, principal, "a session request is the first one this replica serves; the env binding still applies")
+	assert.Equal(t, staticGatewayIssuer, principal.Issuer)
+}
+
+func TestUpstreamGatewayForSessionToken_StoredBindings(t *testing.T) {
+	f := newStoreGatewayFixture(t, nil)
+	ctx := context.Background()
+	require.NoError(t, f.store.UpsertUpstreamGatewayIssuer(ctx, f.issuerRecord()))
+
+	principal, err := f.sessionPrincipal(t)
+	require.NoError(t, err)
+	require.NotNil(t, principal, "a cold cache loads the stored binding")
+	assert.Equal(t, staticGatewayIssuer, principal.Issuer)
+
+	require.NoError(t, f.svc.DisableUpstreamGatewayIssuer(ctx, staticGatewayIssuer))
+	principal, err = f.sessionPrincipal(t)
+	require.ErrorIs(t, err, auth.ErrInvalidToken, "a disabled gateway's sessions are rejected, not served as plain sessions")
+	assert.Nil(t, principal)
+}
+
+func TestUpstreamGatewayForSessionToken_FailsClosed(t *testing.T) {
+	f := newStoreGatewayFixture(t, nil)
+	f.store.failing = errors.New("database unavailable")
+	principal, err := f.sessionPrincipal(t)
+	require.ErrorIs(t, err, auth.ErrUpstreamGatewayIssuersUnavailable)
+	assert.Nil(t, principal)
+}
+
+func TestUpstreamGatewayIssuerStore_FailedReloadAfterWriteFailsClosed(t *testing.T) {
+	f := newStoreGatewayFixture(t, nil)
+	ctx := context.Background()
+	require.NoError(t, f.svc.UpsertUpstreamGatewayIssuer(ctx, f.issuerRecord()))
+	kid, err := f.svc.AddUpstreamGatewayPublicKey(ctx, staticGatewayIssuer, publicKeyPEM(t, &f.signing.PublicKey))
+	require.NoError(t, err)
+	require.NoError(t, f.verify(t, f.token(t, f.signing)))
+
+	f.store.failAfterOK = true
+	require.ErrorIs(t, f.svc.RevokeUpstreamGatewayPublicKey(ctx, staticGatewayIssuer, kid), auth.ErrUpstreamGatewayIssuersUnavailable)
+	require.ErrorIs(t, f.verify(t, f.token(t, f.signing)), auth.ErrUpstreamGatewayIssuersUnavailable, "a revoked key is never served from the pre-write snapshot")
 }
 
 func mustPKCS8(t *testing.T, key *rsa.PrivateKey) []byte {

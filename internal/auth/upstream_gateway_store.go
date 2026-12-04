@@ -57,21 +57,43 @@ type upstreamGatewayIssuerCache struct {
 	now         func() time.Time
 	mu          sync.Mutex
 	records     []UpstreamGatewayIssuerRecord
+	stored      []storedUpstreamGatewayIssuer
 	loadedAt    time.Time
 	attemptedAt time.Time
+}
+
+type storedUpstreamGatewayIssuer struct {
+	issuer   UpstreamGatewayIssuer
+	disabled bool
 }
 
 func (s *Service) WithUpstreamGatewayIssuerStore(store UpstreamGatewayIssuerStore, now func() time.Time) *Service {
 	if now == nil {
 		now = time.Now
 	}
-	s.upstreamGateway.store = &upstreamGatewayIssuerCache{store: store, now: now}
+	s.upstreamGateway.issuerCache = &upstreamGatewayIssuerCache{store: store, now: now}
 	return s
 }
 
 func (c *upstreamGatewayIssuerCache) snapshot(ctx context.Context, force bool) ([]UpstreamGatewayIssuerRecord, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if err := c.load(ctx, force); err != nil {
+		return nil, err
+	}
+	return c.records, nil
+}
+
+func (c *upstreamGatewayIssuerCache) storedIssuers(ctx context.Context) ([]storedUpstreamGatewayIssuer, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.load(ctx, false); err != nil {
+		return nil, err
+	}
+	return c.stored, nil
+}
+
+func (c *upstreamGatewayIssuerCache) load(ctx context.Context, force bool) error {
 	now := c.now()
 	loaded := !c.loadedAt.IsZero()
 	fresh := loaded && now.Sub(c.loadedAt) < UpstreamGatewayIssuerCacheTTL
@@ -83,68 +105,62 @@ func (c *upstreamGatewayIssuerCache) snapshot(ctx context.Context, force bool) (
 	records, err := c.store.ListUpstreamGatewayIssuers(ctx)
 	if err != nil {
 		if force {
-			return nil, fmt.Errorf("%w: %w", ErrUpstreamGatewayIssuersUnavailable, err)
+			return fmt.Errorf("%w: %w", ErrUpstreamGatewayIssuersUnavailable, err)
 		}
 		return c.usable(now)
 	}
+	stored := make([]storedUpstreamGatewayIssuer, 0, len(records))
+	for _, record := range records {
+		stored = append(stored, storedUpstreamGatewayIssuer{issuer: record.issuer(), disabled: record.Disabled})
+	}
 	c.records = records
+	c.stored = stored
 	c.loadedAt = now
-	return records, nil
+	return nil
 }
 
-func (c *upstreamGatewayIssuerCache) usable(now time.Time) ([]UpstreamGatewayIssuerRecord, error) {
+func (c *upstreamGatewayIssuerCache) usable(now time.Time) error {
 	if c.loadedAt.IsZero() || now.Sub(c.loadedAt) >= UpstreamGatewayIssuerMaxStaleness {
-		return nil, ErrUpstreamGatewayIssuersUnavailable
+		return ErrUpstreamGatewayIssuersUnavailable
 	}
-	return c.records, nil
-}
-
-func (c *upstreamGatewayIssuerCache) cached() ([]UpstreamGatewayIssuerRecord, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if _, err := c.usable(c.now()); err != nil {
-		return nil, false
-	}
-	return c.records, true
+	return nil
 }
 
 func (v upstreamGatewayVerifier) currentIssuers(ctx context.Context) ([]UpstreamGatewayIssuer, error) {
-	if v.store == nil {
-		return v.issuers, nil
+	issuers, _, err := v.currentBindings(ctx)
+	return issuers, err
+}
+
+func (v upstreamGatewayVerifier) currentBindings(ctx context.Context) ([]UpstreamGatewayIssuer, []string, error) {
+	if v.issuerCache == nil {
+		return v.issuers, nil, nil
 	}
-	records, err := v.store.snapshot(ctx, false)
+	stored, err := v.issuerCache.storedIssuers(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return mergeUpstreamGatewayIssuers(v.issuers, records), nil
+	issuers, disabledSessionIssuerKIDs := mergeUpstreamGatewayIssuers(v.issuers, stored)
+	return issuers, disabledSessionIssuerKIDs, nil
 }
 
-func (v upstreamGatewayVerifier) cachedIssuers() []UpstreamGatewayIssuer {
-	if v.store == nil {
-		return v.issuers
-	}
-	records, ok := v.store.cached()
-	if !ok {
-		return nil
-	}
-	return mergeUpstreamGatewayIssuers(v.issuers, records)
-}
-
-func mergeUpstreamGatewayIssuers(static []UpstreamGatewayIssuer, records []UpstreamGatewayIssuerRecord) []UpstreamGatewayIssuer {
-	stored := make(map[string]struct{}, len(records))
-	merged := make([]UpstreamGatewayIssuer, 0, len(static)+len(records))
-	for _, record := range records {
-		stored[record.Issuer] = struct{}{}
-		if !record.Disabled {
-			merged = append(merged, record.issuer())
+func mergeUpstreamGatewayIssuers(static []UpstreamGatewayIssuer, stored []storedUpstreamGatewayIssuer) ([]UpstreamGatewayIssuer, []string) {
+	names := make(map[string]struct{}, len(stored))
+	merged := make([]UpstreamGatewayIssuer, 0, len(static)+len(stored))
+	var disabledSessionIssuerKIDs []string
+	for _, entry := range stored {
+		names[entry.issuer.Issuer] = struct{}{}
+		if entry.disabled {
+			disabledSessionIssuerKIDs = append(disabledSessionIssuerKIDs, entry.issuer.SessionIssuerKID)
+			continue
 		}
+		merged = append(merged, entry.issuer)
 	}
 	for _, issuer := range static {
-		if _, shadowed := stored[issuer.Issuer]; !shadowed {
+		if _, shadowed := names[issuer.Issuer]; !shadowed {
 			merged = append(merged, issuer)
 		}
 	}
-	return merged
+	return merged, disabledSessionIssuerKIDs
 }
 
 func (r UpstreamGatewayIssuerRecord) issuer() UpstreamGatewayIssuer {
@@ -181,15 +197,15 @@ func parseStoredUpstreamGatewayPublicKey(raw string) (UpstreamGatewayPublicKey, 
 	return key, nil
 }
 
-func (s *Service) requireUpstreamGatewayIssuerStore() (*upstreamGatewayIssuerCache, error) {
-	if s.upstreamGateway.store == nil {
+func (s *Service) requireIssuerCache() (*upstreamGatewayIssuerCache, error) {
+	if s.upstreamGateway.issuerCache == nil {
 		return nil, fmt.Errorf("%w: no issuer store is configured", ErrUpstreamGatewayIssuersUnavailable)
 	}
-	return s.upstreamGateway.store, nil
+	return s.upstreamGateway.issuerCache, nil
 }
 
 func (s *Service) ListUpstreamGatewayIssuers(ctx context.Context) ([]UpstreamGatewayIssuerRecord, error) {
-	cache, err := s.requireUpstreamGatewayIssuerStore()
+	cache, err := s.requireIssuerCache()
 	if err != nil {
 		return nil, err
 	}
@@ -197,7 +213,7 @@ func (s *Service) ListUpstreamGatewayIssuers(ctx context.Context) ([]UpstreamGat
 }
 
 func (s *Service) UpsertUpstreamGatewayIssuer(ctx context.Context, record UpstreamGatewayIssuerRecord) error {
-	cache, err := s.requireUpstreamGatewayIssuerStore()
+	cache, err := s.requireIssuerCache()
 	if err != nil {
 		return err
 	}
@@ -205,28 +221,36 @@ func (s *Service) UpsertUpstreamGatewayIssuer(ctx context.Context, record Upstre
 	if err != nil {
 		return err
 	}
-	records, err := cache.snapshot(ctx, true)
+	if _, err := s.sessionIssuer(ctx, record.SessionIssuerKID, false); errors.Is(err, ErrInvalidToken) {
+		return fmt.Errorf("%w: session issuer %q is not registered", ErrInvalidUpstreamGatewayIssuer, record.SessionIssuerKID)
+	} else if err != nil {
+		return err
+	}
+	if _, err := cache.snapshot(ctx, true); err != nil {
+		return err
+	}
+	issuers, _, err := s.upstreamGateway.currentBindings(ctx)
 	if err != nil {
 		return err
 	}
-	for _, issuer := range mergeUpstreamGatewayIssuers(s.upstreamGateway.issuers, records) {
+	for _, issuer := range issuers {
 		if issuer.Issuer != record.Issuer && issuer.SessionIssuerKID == record.SessionIssuerKID {
 			return fmt.Errorf("%w: session issuer is already bound to gateway issuer %q", ErrInvalidUpstreamGatewayIssuer, issuer.Issuer)
 		}
 	}
-	return s.writeUpstreamGatewayIssuers(ctx, cache, cache.store.UpsertUpstreamGatewayIssuer(ctx, record))
+	return s.reloadIssuersAfterWrite(ctx, cache, cache.store.UpsertUpstreamGatewayIssuer(ctx, record))
 }
 
 func (s *Service) DisableUpstreamGatewayIssuer(ctx context.Context, issuer string) error {
-	cache, err := s.requireUpstreamGatewayIssuerStore()
+	cache, err := s.requireIssuerCache()
 	if err != nil {
 		return err
 	}
-	return s.writeUpstreamGatewayIssuers(ctx, cache, cache.store.DisableUpstreamGatewayIssuer(ctx, issuer))
+	return s.reloadIssuersAfterWrite(ctx, cache, cache.store.DisableUpstreamGatewayIssuer(ctx, issuer))
 }
 
 func (s *Service) AddUpstreamGatewayPublicKey(ctx context.Context, issuer, publicKeyPEM string) (string, error) {
-	cache, err := s.requireUpstreamGatewayIssuerStore()
+	cache, err := s.requireIssuerCache()
 	if err != nil {
 		return "", err
 	}
@@ -235,26 +259,37 @@ func (s *Service) AddUpstreamGatewayPublicKey(ctx context.Context, issuer, publi
 		return "", fmt.Errorf("%w: %w", ErrInvalidUpstreamGatewayIssuer, err)
 	}
 	record := UpstreamGatewayPublicKeyRecord{KID: key.KID, PEM: strings.TrimSpace(publicKeyPEM) + "\n"}
-	if err := s.writeUpstreamGatewayIssuers(ctx, cache, cache.store.AddUpstreamGatewayPublicKey(ctx, issuer, record)); err != nil {
+	if err := s.reloadIssuersAfterWrite(ctx, cache, cache.store.AddUpstreamGatewayPublicKey(ctx, issuer, record)); err != nil {
 		return "", err
 	}
 	return key.KID, nil
 }
 
 func (s *Service) RevokeUpstreamGatewayPublicKey(ctx context.Context, issuer, kid string) error {
-	cache, err := s.requireUpstreamGatewayIssuerStore()
+	cache, err := s.requireIssuerCache()
 	if err != nil {
 		return err
 	}
-	return s.writeUpstreamGatewayIssuers(ctx, cache, cache.store.RevokeUpstreamGatewayPublicKey(ctx, issuer, kid))
+	return s.reloadIssuersAfterWrite(ctx, cache, cache.store.RevokeUpstreamGatewayPublicKey(ctx, issuer, kid))
 }
 
-func (s *Service) writeUpstreamGatewayIssuers(ctx context.Context, cache *upstreamGatewayIssuerCache, writeErr error) error {
+func (s *Service) reloadIssuersAfterWrite(ctx context.Context, cache *upstreamGatewayIssuerCache, writeErr error) error {
 	if writeErr != nil {
 		return writeErr
 	}
-	_, err := cache.snapshot(ctx, true)
-	return err
+	if _, err := cache.snapshot(ctx, true); err != nil {
+		cache.invalidate()
+		return err
+	}
+	return nil
+}
+
+func (c *upstreamGatewayIssuerCache) invalidate() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.records = nil
+	c.stored = nil
+	c.loadedAt = time.Time{}
 }
 
 func validateUpstreamGatewayIssuerRecord(record UpstreamGatewayIssuerRecord) (UpstreamGatewayIssuerRecord, error) {
