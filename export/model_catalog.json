@@ -1,5 +1,5 @@
 {
-  "pricing_version": "catalog-sha256:228f6c6d9273c63b",
+  "pricing_version": "catalog-sha256:6853f1faca1ed940",
   "models": [
     {
       "id": "claude-fable-5",
@@ -364,6 +364,21 @@
           "cache_write_pico_usd_per_token": 11000000,
           "cache_write_1h_pico_usd_per_token": 17600000
         }
+      }
+    },
+    {
+      "id": "claude-sonnet-4",
+      "routable": false,
+      "tier": "mid",
+      "provider": "anthropic",
+      "vendor": "anthropic",
+      "roster_id": "anthropic/claude-sonnet-4",
+      "price": {
+        "input_pico_usd_per_token": 3000000,
+        "output_pico_usd_per_token": 15000000,
+        "cache_read_pico_usd_per_token": 300000,
+        "cache_write_pico_usd_per_token": 3750000,
+        "cache_write_1h_pico_usd_per_token": 6000000
       }
     },
     {
@@ -2411,6 +2426,51 @@
       }
     },
     {
+      "id": "x-ai/grok-4.5-fast",
+      "routable": false,
+      "tier": "high",
+      "provider": "xai",
+      "vendor": "x-ai",
+      "roster_id": "x-ai/grok-4.5-fast",
+      "price": {
+        "input_pico_usd_per_token": 2000000,
+        "output_pico_usd_per_token": 6000000,
+        "cache_read_pico_usd_per_token": 500000,
+        "cache_write_pico_usd_per_token": 2500000,
+        "cache_write_1h_pico_usd_per_token": 2500000
+      }
+    },
+    {
+      "id": "x-ai/grok-4.6-fast",
+      "routable": false,
+      "tier": "high",
+      "provider": "xai",
+      "vendor": "x-ai",
+      "roster_id": "x-ai/grok-4.6-fast",
+      "price": {
+        "input_pico_usd_per_token": 2000000,
+        "output_pico_usd_per_token": 6000000,
+        "cache_read_pico_usd_per_token": 500000,
+        "cache_write_pico_usd_per_token": 2500000,
+        "cache_write_1h_pico_usd_per_token": 2500000
+      }
+    },
+    {
+      "id": "x-ai/grok-4.7-fast",
+      "routable": false,
+      "tier": "high",
+      "provider": "xai",
+      "vendor": "x-ai",
+      "roster_id": "x-ai/grok-4.7-fast",
+      "price": {
+        "input_pico_usd_per_token": 2000000,
+        "output_pico_usd_per_token": 6000000,
+        "cache_read_pico_usd_per_token": 500000,
+        "cache_write_pico_usd_per_token": 2500000,
+        "cache_write_1h_pico_usd_per_token": 2500000
+      }
+    },
+    {
       "id": "xiaomi/mimo-v2.5",
       "routable": false,
       "tier": "",
@@ -2550,7 +2610,6 @@
   "aliases": {
     "claude-haiku-4-6": "claude-haiku-4-5",
     "claude-opus-4": "claude-opus-4-0",
-    "claude-sonnet-4": "claude-sonnet-4-5",
     "claude-sonnet-4-0": "claude-sonnet-4-5",
     "claude-sonnet-4-7": "claude-sonnet-4-6",
     "codex-5.3": "gpt-5.3-codex",
@@ -2576,6 +2635,9 @@
     "gpt-5.3-codex-spark-preview": "gpt-5.3-codex-spark",
     "grok-4-6": "grok-4.6",
     "grok-4-7": "grok-4.7",
+    "grok-4.5-fast": "x-ai/grok-4.5-fast",
+    "grok-4.6-fast": "x-ai/grok-4.6-fast",
+    "grok-4.7-fast": "x-ai/grok-4.7-fast",
     "kimi-k2-5": "moonshotai/kimi-k2.5",
     "kimi-k2-6": "moonshotai/kimi-k2.6",
     "kimi-k2-7": "moonshotai/kimi-k2.7",
@@ -2601,6 +2663,11 @@
     "qwen3.6-35b-a3b-fp8": "qwen/qwen3.6-35b-a3b",
     "qwen3.8-max-0902": "qwen/qwen3.8-max",
     "qwen3p7-plus": "qwen/qwen3.7-plus"
+  },
+  "display_groups": {
+    "deepseek/deepseek-v4-pro-0813": "deepseek/deepseek-v4-pro",
+    "gemini-3-flash-preview": "gemini-3-flash",
+    "gemini-3-pro-preview": "gemini-3-pro"
   },
   "model_id_rules": {
     "trimmed_characters": " \t\n\u000b\f\r",

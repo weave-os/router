@@ -94,11 +94,12 @@ type catalogExport struct {
 	PricingVersion string               `json:"pricing_version"`
 	Models         []exportedModel      `json:"models"`
 	Aliases        map[string]string    `json:"aliases"`
+	DisplayGroups  map[string]string    `json:"display_groups"`
 	ModelIDRules   exportedModelIDRules `json:"model_id_rules"`
 }
 
 func buildCatalogExport() ([]byte, error) {
-	export := catalogExport{Aliases: map[string]string{}, ModelIDRules: exportModelIDRules()}
+	export := catalogExport{Aliases: map[string]string{}, DisplayGroups: catalog.SpendReportingDisplayGroups, ModelIDRules: exportModelIDRules()}
 	maps.Copy(export.Aliases, catalog.SpendReportingAliases)
 	maps.Copy(export.Aliases, catalog.SpendReportingLabelAliases)
 	for _, modelGroup := range []struct {

@@ -3,6 +3,18 @@ package catalog
 import "weave-os/router/internal/providers"
 
 var SpendReportingModels = []Model{
+	{ID: "claude-sonnet-4", Source: SourceClosedSource, Tier: TierMid, ContextWindow: 200_000, Providers: []ProviderBinding{
+		{Provider: providers.ProviderAnthropic, Price: Pricing{InputUSDPer1M: 3.00, OutputUSDPer1M: 15.00, CacheReadMultiplier: 0.10}},
+	}},
+	{ID: "x-ai/grok-4.5-fast", Source: SourceClosedSource, Tier: TierHigh, ContextWindow: 500_000, Providers: []ProviderBinding{
+		{Provider: providers.ProviderXAI, Price: Pricing{InputUSDPer1M: 2.00, OutputUSDPer1M: 6.00, CacheReadMultiplier: 0.25}},
+	}},
+	{ID: "x-ai/grok-4.6-fast", Source: SourceClosedSource, Tier: TierHigh, ContextWindow: 500_000, Providers: []ProviderBinding{
+		{Provider: providers.ProviderXAI, Price: Pricing{InputUSDPer1M: 2.00, OutputUSDPer1M: 6.00, CacheReadMultiplier: 0.25}},
+	}},
+	{ID: "x-ai/grok-4.7-fast", Source: SourceClosedSource, Tier: TierHigh, ContextWindow: 500_000, Providers: []ProviderBinding{
+		{Provider: providers.ProviderXAI, Price: Pricing{InputUSDPer1M: 2.00, OutputUSDPer1M: 6.00, CacheReadMultiplier: 0.25}},
+	}},
 	{ID: "gpt-5.6", Source: SourceClosedSource, ContextWindow: 1_050_000, Providers: []ProviderBinding{
 		{Provider: providers.ProviderOpenAI, Price: Pricing{InputUSDPer1M: 5.00, OutputUSDPer1M: 30.00, CacheReadMultiplier: 0.10}},
 	}},
@@ -61,7 +73,6 @@ var SpendReportingAliases = map[string]string{
 	"kimi-k2.7-code":               "moonshotai/kimi-k2.7",
 	"kimi-k2p7-code":               "moonshotai/kimi-k2.7",
 	"claude-opus-4":                "claude-opus-4-0",
-	"claude-sonnet-4":              "claude-sonnet-4-5",
 	"claude-sonnet-4-0":            "claude-sonnet-4-5",
 	"claude-sonnet-4-7":            "claude-sonnet-4-6",
 	"claude-haiku-4-6":             "claude-haiku-4-5",
@@ -102,6 +113,9 @@ var SpendReportingAliases = map[string]string{
 	"qwen3p7-plus":                 "qwen/qwen3.7-plus",
 	"qwen3.8-max-0902":             "qwen/qwen3.8-max",
 	"grok-4-6":                     "grok-4.6",
+	"grok-4.5-fast":                "x-ai/grok-4.5-fast",
+	"grok-4.6-fast":                "x-ai/grok-4.6-fast",
+	"grok-4.7-fast":                "x-ai/grok-4.7-fast",
 	"grok-4-7":                     "grok-4.7",
 	"glm-5p2":                      "z-ai/glm-5.2",
 	"glm-5p3":                      "z-ai/glm-5.3",

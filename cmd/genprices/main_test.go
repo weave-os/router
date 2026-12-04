@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -258,5 +259,42 @@ func TestCatalogExportGeoRatesApplyTheGeoMultiplier(t *testing.T) {
 	want := exportedRates{InputPicoUSDPerToken: 5_500_000, OutputPicoUSDPerToken: 27_500_000, CacheReadPicoUSDPerToken: 550_000, CacheWritePicoUSDPerToken: 6_875_000, CacheWrite1hPicoUSDPerToken: 11_000_000}
 	if exported.Price.USInferenceGeo == nil || *exported.Price.USInferenceGeo != want {
 		t.Fatalf("US geo rates = %+v, want %+v", exported.Price.USInferenceGeo, want)
+	}
+}
+
+func TestCatalogExportKeepsMainReportingPrices(t *testing.T) {
+	encoded, err := buildCatalogExport()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var export catalogExport
+	if err := json.Unmarshal(encoded, &export); err != nil {
+		t.Fatal(err)
+	}
+	exported := map[string]exportedModel{}
+	for _, model := range export.Models {
+		exported[model.ID] = model
+	}
+	for reportingID, pricedLikeID := range map[string]string{
+		"claude-sonnet-4":    "claude-sonnet-4-5",
+		"x-ai/grok-4.5-fast": "grok-4.5",
+		"x-ai/grok-4.6-fast": "grok-4.6",
+		"x-ai/grok-4.7-fast": "grok-4.7",
+	} {
+		reporting, pricedLike := exported[reportingID], exported[pricedLikeID]
+		if reporting.Price == nil || !reflect.DeepEqual(reporting.Price, pricedLike.Price) || reporting.Tier != pricedLike.Tier {
+			t.Fatalf("%s exported as %+v, want the price and tier of %s %+v", reportingID, reporting, pricedLikeID, pricedLike)
+		}
+	}
+	for member, group := range export.DisplayGroups {
+		if _, ok := exported[member]; !ok {
+			t.Fatalf("display group member %s is not an exported model", member)
+		}
+		if _, ok := exported[group]; !ok {
+			t.Fatalf("display group %s is not an exported model", group)
+		}
+		if _, nested := export.DisplayGroups[group]; nested {
+			t.Fatalf("display group %s is itself grouped", group)
+		}
 	}
 }

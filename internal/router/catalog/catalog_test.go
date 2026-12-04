@@ -161,6 +161,10 @@ func TestSpendReportingModels_ArePricedButNeverRoutable(t *testing.T) {
 		assert.Equal(t, TierUnknown, TierFor(m.ID), "%s must stay out of routing tiers", m.ID)
 	}
 	assert.Equal(t, map[string]Pricing{
+		"claude-sonnet-4":        {InputUSDPer1M: 3.00, OutputUSDPer1M: 15.00, CacheReadMultiplier: 0.10},
+		"x-ai/grok-4.5-fast":     {InputUSDPer1M: 2.00, OutputUSDPer1M: 6.00, CacheReadMultiplier: 0.25},
+		"x-ai/grok-4.6-fast":     {InputUSDPer1M: 2.00, OutputUSDPer1M: 6.00, CacheReadMultiplier: 0.25},
+		"x-ai/grok-4.7-fast":     {InputUSDPer1M: 2.00, OutputUSDPer1M: 6.00, CacheReadMultiplier: 0.25},
 		"gpt-5.6":                {InputUSDPer1M: 5.00, OutputUSDPer1M: 30.00, CacheReadMultiplier: 0.10},
 		"gpt-image-2":            {InputUSDPer1M: 5.00, OutputUSDPer1M: 10.00, CacheReadMultiplier: 0.25},
 		"o1":                     {InputUSDPer1M: 15.00, OutputUSDPer1M: 60.00, CacheReadMultiplier: 0.50},

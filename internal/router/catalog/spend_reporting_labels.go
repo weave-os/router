@@ -42,3 +42,9 @@ var SpendReportingLabelAliases = map[string]string{
 	"deepseek/deepseek-chat-v3.1": "deepseek/deepseek-v3.1",
 	"qwen3.6-27b-nvfp4":           "qwen/qwen3.6-27b",
 }
+
+var SpendReportingDisplayGroups = map[string]string{
+	"gemini-3-flash-preview":        "gemini-3-flash",
+	"gemini-3-pro-preview":          "gemini-3-pro",
+	"deepseek/deepseek-v4-pro-0813": "deepseek/deepseek-v4-pro",
+}
