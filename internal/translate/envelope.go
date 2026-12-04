@@ -1064,16 +1064,15 @@ func resolveOpenAIOverrides(body []byte, opts EmitOptions) EmitOverrides {
 		}
 	}
 
-	maxTokens := gjson.GetBytes(body, "max_tokens")
-	hasMaxTokens := maxTokens.Type != gjson.Null
+	hasMaxTokens := gjson.GetBytes(body, "max_tokens").Type != gjson.Null
 	hasMaxComp := gjson.GetBytes(body, "max_completion_tokens").Type != gjson.Null
 
-	if maxTokens.Exists() && supportsReasoning {
-		if hasMaxTokens && !hasMaxComp {
-			val := maxTokens.Int()
-			ov.SetMaxCompletionTokens = &val
-		}
+	if supportsReasoning && gjson.GetBytes(body, "max_tokens").Exists() {
 		ov.DeleteKeys = append(ov.DeleteKeys, "max_tokens")
+	}
+	if supportsReasoning && hasMaxTokens && !hasMaxComp {
+		val := gjson.GetBytes(body, "max_tokens").Int()
+		ov.SetMaxCompletionTokens = &val
 	}
 
 	tokenCap := modelOutputTokenLimit(opts.TargetModel)

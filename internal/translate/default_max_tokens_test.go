@@ -199,7 +199,7 @@ func TestOpenAISameFormat_NullMaxTokenFieldsAreUnsetForReasoningTarget(t *testin
 		fields string
 		want   float64
 	}{
-		{name: "null max_tokens", fields: `"max_tokens":null`, want: 8192},
+		{name: "null max_tokens", fields: `"max_tokens":null`, want: 100000},
 		{name: "null max_completion_tokens beside max_tokens", fields: `"max_tokens":512,"max_completion_tokens":null`, want: 512},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -220,9 +220,10 @@ func TestOpenAISameFormat_NullTokenLimitIsReplacedByDefault(t *testing.T) {
 		model  string
 		fields string
 		key    string
+		want   float64
 	}{
-		{name: "null max_tokens on a non-reasoning target", model: "gpt-4o", fields: `"max_tokens":null`, key: "max_tokens"},
-		{name: "null max_completion_tokens on a reasoning target", model: "o3", fields: `"max_completion_tokens":null`, key: "max_completion_tokens"},
+		{name: "null max_tokens on a non-reasoning target", model: "gpt-4o", fields: `"max_tokens":null`, key: "max_tokens", want: 16384},
+		{name: "null max_completion_tokens on a reasoning target", model: "o3", fields: `"max_completion_tokens":null`, key: "max_completion_tokens", want: 100000},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := []byte(`{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}],` + tc.fields + `}`)
@@ -230,7 +231,7 @@ func TestOpenAISameFormat_NullTokenLimitIsReplacedByDefault(t *testing.T) {
 				TargetModel:  tc.model,
 				Capabilities: router.Lookup(tc.model),
 			})
-			assert.InDelta(t, float64(8192), out[tc.key], 1e-9)
+			assert.InDelta(t, tc.want, out[tc.key], 1e-9)
 		})
 	}
 }
