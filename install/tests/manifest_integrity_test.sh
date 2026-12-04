@@ -509,6 +509,19 @@ sync_settle() { # sync_settle <fragment>: bounded wait for the wrapper cycle to 
   sleep 0.3
 }
 
+# A marked wrapper whose selector ends its line (the invocation moved into a
+# fenced block) is still reset by the re-seed.
+commands_lab cmd-seed-fenced
+cp "$script_dir/../commands/router-on.md" "$release_dir/commands/router-on.md"
+sign_commands
+printf '%s\n' '<!-- weave-router managed command: router-on -->' '```bash' 'npx @weave-os/router on --claude' '```' \
+  >"$cmd_dir/router-on.md"
+run_tool cc "$installed"
+wait_for 20 test -f "$baseline/.manifest-seeded"
+sync_settle "commands/router-on.md"
+on_template="$(cat "$release_dir/commands/router-on.md")"
+check "re-seed resets a marked wrapper whose selector ends its line" "$(cat "$cmd_dir/router-on.md")" "${on_template//"{{SCOPE}}"/}"
+
 # One-shot re-seed: with no sentinel the pre-manifest baseline is untrusted, so
 # the first verified cycle installs the verified bodies and writes the sentinel.
 commands_lab cmd-seed
@@ -749,8 +762,8 @@ sleep 0.5
 check "a cycle that cannot record its release floor installs no wrapper" "$(cat "$cmd_dir/fm.md")" "$fm_before"
 check_not_contains "a cycle that cannot record its release floor fetches no wrapper body" "$(cat "$log")" "commands/fm.md"
 
-# The scope selector recovered from the installed /router-off is unverified, so
-# only the shapes the installer writes are copied into verified wrappers.
+# Scoped wrappers refresh only under the selectors the installer writes for
+# this layout, so no other text reaches a verified wrapper.
 scope_lab() {
   commands_lab "$1"
   : >"$baseline/.manifest-seeded"
@@ -763,7 +776,7 @@ scope_lab() {
   sed 's#^Turn#Now turn#' "$script_dir/../commands/router-on.md" >"$release_dir/commands/router-on.md"
   sign_commands
 }
-scope_lab cmd-scope-project " --scope project"
+scope_lab cmd-scope-user ""
 run_tool cc "$installed"
 if wait_for 20 grep -q '^Now turn' "$cmd_dir/router-on.md"; then
   ok "an installer-shaped scope selector still refreshes scoped wrappers"
@@ -771,7 +784,7 @@ else
   no "an installer-shaped scope selector still refreshes scoped wrappers" "refreshed router-on" "$(cat "$cmd_dir/router-on.md")"
 fi
 sync_settle "commands/router-on.md"
-check_contains "a refreshed scoped wrapper keeps its scope selector" "$(cat "$cmd_dir/router-on.md")" "on --claude --scope project"
+check_contains "a refreshed scoped wrapper keeps its scope selector" "$(cat "$cmd_dir/router-on.md")" "on --claude)"
 
 mkdir -p "$work/cmd-scope-own-dir/home"
 dir_selector=" --dir $(printf '%q' "$(cd "$work/cmd-scope-own-dir/home" && pwd -P)")"
