@@ -1,5 +1,5 @@
 {
-  "pricing_version": "catalog-sha256:01ee47c20799db6e",
+  "pricing_version": "catalog-sha256:8068756f7fb8e7af",
   "models": [
     {
       "id": "claude-fable-5",
@@ -1319,7 +1319,16 @@
         "cache_read_multiplier": 0.1,
         "cache_write_multiplier": 1.25,
         "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "us_inference_geo_multiplier": 1,
+        "long_context": {
+          "threshold_tokens": 272000,
+          "input_usd_per_million": 0.8,
+          "output_usd_per_million": 3.6,
+          "cache_read_multiplier": 0.1,
+          "cache_write_multiplier": 1.25,
+          "cache_write_1h_multiplier": 1.25,
+          "us_inference_geo_multiplier": 1
+        }
       },
       "long_context": {
         "threshold_tokens": 272000,
@@ -1352,7 +1361,16 @@
         "cache_read_multiplier": 0.1,
         "cache_write_multiplier": 1.25,
         "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "us_inference_geo_multiplier": 1,
+        "long_context": {
+          "threshold_tokens": 272000,
+          "input_usd_per_million": 0.8,
+          "output_usd_per_million": 3.6,
+          "cache_read_multiplier": 0.1,
+          "cache_write_multiplier": 1.25,
+          "cache_write_1h_multiplier": 1.25,
+          "us_inference_geo_multiplier": 1
+        }
       },
       "long_context": {
         "threshold_tokens": 272000,
@@ -1385,7 +1403,16 @@
         "cache_read_multiplier": 0.1,
         "cache_write_multiplier": 1.25,
         "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "us_inference_geo_multiplier": 1,
+        "long_context": {
+          "threshold_tokens": 272000,
+          "input_usd_per_million": 16,
+          "output_usd_per_million": 60,
+          "cache_read_multiplier": 0.1,
+          "cache_write_multiplier": 1.25,
+          "cache_write_1h_multiplier": 1.25,
+          "us_inference_geo_multiplier": 1
+        }
       },
       "long_context": {
         "threshold_tokens": 272000,
@@ -1418,7 +1445,16 @@
         "cache_read_multiplier": 0.1,
         "cache_write_multiplier": 1.25,
         "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "us_inference_geo_multiplier": 1,
+        "long_context": {
+          "threshold_tokens": 272000,
+          "input_usd_per_million": 16,
+          "output_usd_per_million": 60,
+          "cache_read_multiplier": 0.1,
+          "cache_write_multiplier": 1.25,
+          "cache_write_1h_multiplier": 1.25,
+          "us_inference_geo_multiplier": 1
+        }
       },
       "long_context": {
         "threshold_tokens": 272000,
@@ -1451,7 +1487,16 @@
         "cache_read_multiplier": 0.1,
         "cache_write_multiplier": 1.25,
         "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "us_inference_geo_multiplier": 1,
+        "long_context": {
+          "threshold_tokens": 272000,
+          "input_usd_per_million": 8,
+          "output_usd_per_million": 36,
+          "cache_read_multiplier": 0.1,
+          "cache_write_multiplier": 1.25,
+          "cache_write_1h_multiplier": 1.25,
+          "us_inference_geo_multiplier": 1
+        }
       },
       "long_context": {
         "threshold_tokens": 272000,
@@ -1484,7 +1529,16 @@
         "cache_read_multiplier": 0.1,
         "cache_write_multiplier": 1.25,
         "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "us_inference_geo_multiplier": 1,
+        "long_context": {
+          "threshold_tokens": 272000,
+          "input_usd_per_million": 40,
+          "output_usd_per_million": 150,
+          "cache_read_multiplier": 0.1,
+          "cache_write_multiplier": 1.25,
+          "cache_write_1h_multiplier": 1.25,
+          "us_inference_geo_multiplier": 1
+        }
       },
       "long_context": {
         "threshold_tokens": 272000,
@@ -1517,7 +1571,16 @@
         "cache_read_multiplier": 0.1,
         "cache_write_multiplier": 1.25,
         "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "us_inference_geo_multiplier": 1,
+        "long_context": {
+          "threshold_tokens": 272000,
+          "input_usd_per_million": 0.4,
+          "output_usd_per_million": 1.5,
+          "cache_read_multiplier": 0.1,
+          "cache_write_multiplier": 1.25,
+          "cache_write_1h_multiplier": 1.25,
+          "us_inference_geo_multiplier": 1
+        }
       },
       "long_context": {
         "threshold_tokens": 272000,
@@ -1550,7 +1613,16 @@
         "cache_read_multiplier": 0.1,
         "cache_write_multiplier": 1.25,
         "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "us_inference_geo_multiplier": 1,
+        "long_context": {
+          "threshold_tokens": 272000,
+          "input_usd_per_million": 8,
+          "output_usd_per_million": 30,
+          "cache_read_multiplier": 0.1,
+          "cache_write_multiplier": 1.25,
+          "cache_write_1h_multiplier": 1.25,
+          "us_inference_geo_multiplier": 1
+        }
       },
       "long_context": {
         "threshold_tokens": 272000,
@@ -1583,7 +1655,16 @@
         "cache_read_multiplier": 0.05,
         "cache_write_multiplier": 1.25,
         "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "us_inference_geo_multiplier": 1,
+        "long_context": {
+          "threshold_tokens": 272000,
+          "input_usd_per_million": 8,
+          "output_usd_per_million": 30,
+          "cache_read_multiplier": 0.05,
+          "cache_write_multiplier": 1.25,
+          "cache_write_1h_multiplier": 1.25,
+          "us_inference_geo_multiplier": 1
+        }
       },
       "long_context": {
         "threshold_tokens": 272000,
@@ -1616,7 +1697,16 @@
         "cache_read_multiplier": 0.05,
         "cache_write_multiplier": 1.25,
         "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "us_inference_geo_multiplier": 1,
+        "long_context": {
+          "threshold_tokens": 272000,
+          "input_usd_per_million": 4,
+          "output_usd_per_million": 15,
+          "cache_read_multiplier": 0.05,
+          "cache_write_multiplier": 1.25,
+          "cache_write_1h_multiplier": 1.25,
+          "us_inference_geo_multiplier": 1
+        }
       },
       "long_context": {
         "threshold_tokens": 272000,
@@ -1649,7 +1739,16 @@
         "cache_read_multiplier": 0.05,
         "cache_write_multiplier": 1.25,
         "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "us_inference_geo_multiplier": 1,
+        "long_context": {
+          "threshold_tokens": 272000,
+          "input_usd_per_million": 32,
+          "output_usd_per_million": 120,
+          "cache_read_multiplier": 0.05,
+          "cache_write_multiplier": 1.25,
+          "cache_write_1h_multiplier": 1.25,
+          "us_inference_geo_multiplier": 1
+        }
       },
       "long_context": {
         "threshold_tokens": 272000,
@@ -1682,7 +1781,16 @@
         "cache_read_multiplier": 0.05,
         "cache_write_multiplier": 1.25,
         "cache_write_1h_multiplier": 1.25,
-        "us_inference_geo_multiplier": 1
+        "us_inference_geo_multiplier": 1,
+        "long_context": {
+          "threshold_tokens": 272000,
+          "input_usd_per_million": 8,
+          "output_usd_per_million": 30,
+          "cache_read_multiplier": 0.05,
+          "cache_write_multiplier": 1.25,
+          "cache_write_1h_multiplier": 1.25,
+          "us_inference_geo_multiplier": 1
+        }
       },
       "long_context": {
         "threshold_tokens": 272000,

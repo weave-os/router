@@ -28,6 +28,11 @@ type exportedLongContext struct {
 	exportedPrice
 }
 
+type exportedFastPrice struct {
+	exportedPrice
+	LongContext *exportedLongContext `json:"long_context,omitempty"`
+}
+
 type exportedModel struct {
 	ID          string               `json:"id"`
 	Routable    bool                 `json:"routable"`
@@ -36,7 +41,7 @@ type exportedModel struct {
 	Vendor      string               `json:"vendor"`
 	RosterID    string               `json:"roster_id,omitempty"`
 	Price       *exportedPrice       `json:"price"`
-	FastPrice   *exportedPrice       `json:"fast_price,omitempty"`
+	FastPrice   *exportedFastPrice   `json:"fast_price,omitempty"`
 	LongContext *exportedLongContext `json:"long_context,omitempty"`
 }
 
@@ -122,16 +127,20 @@ func exportModel(model catalog.Model, routable bool) exportedModel {
 		Price:    &price,
 	}
 	if fastPricing, ok := primary.FastPricing(); ok {
-		fastPrice := exportPrice(fastPricing, primary.Provider)
-		exported.FastPrice = &fastPrice
+		exported.FastPrice = &exportedFastPrice{exportedPrice: exportPrice(fastPricing, primary.Provider), LongContext: exportLongContext(fastPricing, primary.Provider)}
 	}
-	if longContext := primary.Price.LongContext; longContext != nil {
-		exported.LongContext = &exportedLongContext{
-			ThresholdTokens: longContext.ThresholdTokens,
-			exportedPrice:   exportPrice(primary.Price.ForInputTokens(longContext.ThresholdTokens+1), primary.Provider),
-		}
-	}
+	exported.LongContext = exportLongContext(primary.Price, primary.Provider)
 	return exported
+}
+
+func exportLongContext(price catalog.Pricing, provider string) *exportedLongContext {
+	if price.LongContext == nil {
+		return nil
+	}
+	return &exportedLongContext{
+		ThresholdTokens: price.LongContext.ThresholdTokens,
+		exportedPrice:   exportPrice(price.ForInputTokens(price.LongContext.ThresholdTokens+1), provider),
+	}
 }
 
 func modelVendor(modelID, primaryProvider string) string {

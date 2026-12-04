@@ -205,3 +205,15 @@ func TestCatalogExportLabelsAreUnpricedAndUnroutable(t *testing.T) {
 		}
 	}
 }
+
+func TestCatalogExportFastPriceKeepsLongContextTier(t *testing.T) {
+	model := catalog.Model{ID: "fast-long-context", Providers: []catalog.ProviderBinding{{
+		Provider:  "openai",
+		Price:     catalog.Pricing{InputUSDPer1M: 2, OutputUSDPer1M: 8, LongContext: &catalog.LongContextPricing{ThresholdTokens: 1000, InputUSDPer1M: 4, OutputUSDPer1M: 16}},
+		FastPrice: catalog.Pricing{InputUSDPer1M: 6, OutputUSDPer1M: 24, LongContext: &catalog.LongContextPricing{ThresholdTokens: 1000, InputUSDPer1M: 12, OutputUSDPer1M: 48}},
+	}}}
+	fastPrice := exportModel(model, true).FastPrice
+	if fastPrice == nil || fastPrice.LongContext == nil || fastPrice.LongContext.InputUSDPerMillion != 12 || fastPrice.LongContext.OutputUSDPerMillion != 48 {
+		t.Fatalf("fast price %+v does not carry its long-context tier", fastPrice)
+	}
+}
