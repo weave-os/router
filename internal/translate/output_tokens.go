@@ -79,6 +79,13 @@ func modelOutputTokenLimit(model string) int64 {
 	return defaultMaxOutputTokenCap
 }
 
+func defaultOutputTokensForPrompt(opts EmitOptions, body []byte) int64 {
+	limit := modelOutputTokenLimit(opts.TargetModel)
+	window := catalog.ContextWindowForBinding(router.StripDateSuffix(opts.TargetModel), opts.TargetProvider)
+	room := int64(window - len(body)/contentBytesPerToken)
+	return min(limit, max(room, min(limit, defaultMaxOutputTokenCap)))
+}
+
 func defaultAnthropicOutputTokens(model string, capabilities router.ModelSpec) int64 {
 	if !capabilities.Supports(router.CapAdaptiveThinking) {
 		catalogCapabilities := router.Lookup(model)

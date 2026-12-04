@@ -715,7 +715,7 @@ func writeOpenAIToolsFromAnthropic(jw *jsonWriter, body []byte) {
 
 func writeOpenAIMaxTokensFromAnthropic(jw *jsonWriter, body []byte, opts EmitOptions) {
 	r := gjson.GetBytes(body, "max_tokens")
-	val := modelOutputTokenLimit(opts.TargetModel)
+	val := defaultOutputTokensForPrompt(opts, body)
 	if r.Exists() {
 		val = r.Int()
 	}

@@ -1091,7 +1091,7 @@ func resolveOpenAIOverrides(body []byte, opts EmitOptions) EmitOverrides {
 		} else {
 			ov.DefaultMaxTokensKey = "max_tokens"
 		}
-		ov.DefaultMaxTokensValue = tokenCap
+		ov.DefaultMaxTokensValue = defaultOutputTokensForPrompt(opts, body)
 	}
 
 	if opts.IncludeStreamUsage {
