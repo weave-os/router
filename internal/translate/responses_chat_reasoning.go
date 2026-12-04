@@ -95,7 +95,7 @@ func StripRouterReasoningFromResponsesInput(body []byte) ([]byte, error) {
 	items := gjson.GetBytes(body, "input").Array()
 	out := body
 	for index := len(items) - 1; index >= 0; index-- {
-		if !isRouterReasoningItem(items[index]) && !isGeminiSignatureCarrier(items[index]) {
+		if _, _, carrier := parseGeminiSignatureCarrier(items[index]); !isRouterReasoningItem(items[index]) && !carrier {
 			continue
 		}
 		stripped, err := sjson.DeleteBytes(out, "input."+strconv.Itoa(index))

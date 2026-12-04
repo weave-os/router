@@ -39,11 +39,6 @@ func parseGeminiSignatureCarrier(item gjson.Result) (callID, signature string, o
 	return rest[:sep], string(decoded), true
 }
 
-func isGeminiSignatureCarrier(item gjson.Result) bool {
-	_, _, ok := parseGeminiSignatureCarrier(item)
-	return ok
-}
-
 func restoreGeminiSignaturesInResponsesInput(body []byte) ([]byte, error) {
 	items := gjson.GetBytes(body, "input").Array()
 	signatures := map[string]string{}
