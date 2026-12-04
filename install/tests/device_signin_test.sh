@@ -170,6 +170,23 @@ pty_install "$home" '\n' -- --claude >/dev/null
 out="$(pty_install "$home" '' WEAVE_SETUP_SHARED_KEY=rk_from_setup -- --codex)"
 check "the key setup just verified wins over the signed-in key" has "$(cat "$home/.codex/config.toml" 2>/dev/null)" "rk_from_setup"
 
+home="$work/project-scope"
+pty_install "$home" '\n' -- --claude >/dev/null
+mkdir -p "$home/repo" && git -C "$home/repo" init -q
+out="$(cd "$home/repo" && printf 'n\nrk_pasted_project\n' | env HOME="$home" XDG_CACHE_HOME="$home/.cache" TMPDIR="$work/tmp" PATH="$test_path" NO_COLOR=1 \
+  FAKE_STATE_DIR="$home/state" WEAVE_APP_URL="https://app.test" \
+  script -qe -c "bash $(printf '%q' "$installer") --codex --scope project --email dev@example.com --base-url http://127.0.0.1:9" /dev/null 2>&1 | tr -d '\r')"
+check "a project install does not copy the signed-in key into the checkout" lacks "$(cat "$home/repo/.codex/config.toml" 2>/dev/null)" "rk_signed_in_device"
+check "a project install still asks for its key" has "$out" "Sign in to Weave in your browser"
+
+home="$work/non-interactive"
+pty_install "$home" '\n' -- --claude >/dev/null
+out="$(env HOME="$home" XDG_CACHE_HOME="$home/.cache" TMPDIR="$work/tmp" PATH="$test_path" NO_COLOR=1 \
+  FAKE_STATE_DIR="$home/state" WEAVE_APP_URL="https://app.test" \
+  bash "$installer" --codex --scope user --non-interactive --email dev@example.com --base-url http://127.0.0.1:9 </dev/null 2>&1)"
+check "--non-interactive still needs an explicit key" has "$out" "--non-interactive set but WEAVE_ROUTER_KEY is empty"
+check "--non-interactive does not install the signed-in key" lacks "$(cat "$home/.codex/config.toml" 2>/dev/null)" "rk_signed_in_device"
+
 home="$work/other-router"
 pty_install "$home" '\n' -- --claude >/dev/null
 printf 'http://127.0.0.1:8 rk_signed_in_device\n' >"$home/.weave/router-keys"

@@ -5790,8 +5790,13 @@ api_key=""
 installed_key=""
 [ "$rotate_key" = "true" ] || installed_key="$(read_installed_key)"
 [ -n "$installed_key" ] || [ "$rotate_key" = "true" ] || installed_key="$desktop_cli_key"
+# The machine's signed-in key only fills the user's own config on an install
+# that could have prompted for it, never a checkout or --dir another party controls.
 signed_in_key=""
-[ "$rotate_key" = "true" ] || [ "$mode" = "update" ] || signed_in_key="$(read_signed_in_key)"
+if [ "$rotate_key" != "true" ] && [ "$mode" != "update" ] && [ "$non_interactive" != "true" ] &&
+  [ "$scope" = "user" ] && [ -z "$install_dir" ]; then
+  signed_in_key="$(read_signed_in_key)"
+fi
 
 if [ -n "${WEAVE_ROUTER_KEY:-}" ]; then
   api_key="$WEAVE_ROUTER_KEY"
