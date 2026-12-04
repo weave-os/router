@@ -48,6 +48,14 @@ func TestCodexInstallationID(t *testing.T) {
 			body: `{"client_metadata":{"x-codex-installation-id":"` + strings.Repeat("a", requestcontext.MaxClientIdentifierLen+1) + `"}}`,
 		},
 		{
+			name:    "control characters in header",
+			headers: http.Header{"X-Codex-Installation-Id": {"\x1b[31m" + installationID}},
+		},
+		{
+			name: "control characters in client metadata",
+			body: `{"client_metadata":{"x-codex-installation-id":"line\nbreak"}}`,
+		},
+		{
 			name: "invalid body",
 			body: `not json`,
 		},
