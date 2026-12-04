@@ -10,6 +10,8 @@ import (
 	"github.com/tidwall/sjson"
 )
 
+const maxSignatureRestoreGrowth = 4
+
 const (
 	geminiSignatureCarrierIDPrefix      = "rs_gsig"
 	geminiSignatureCarrierContentPrefix = "weave.gemini_thought_signature.v1:"
@@ -56,7 +58,7 @@ func restoreGeminiSignaturesInResponsesInput(body []byte) ([]byte, error) {
 			references[item.Get("call_id").Str]++
 		}
 	}
-	growthBudget := len(body)
+	growthBudget := maxSignatureRestoreGrowth * len(body)
 	for callID, count := range references {
 		growth := count * (len(embedSignatureInID(callID, signatures[callID])) - len(callID))
 		if growth > growthBudget {

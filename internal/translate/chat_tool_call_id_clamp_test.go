@@ -52,3 +52,11 @@ func TestRestoreGeminiSignatures_SkipsACallWhoseSignatureWouldOutgrowTheBody(t *
 		assert.Equal(t, "call_a", id, "a crafted history must not multiply one signature past the request size")
 	}
 }
+
+func TestRestoreGeminiSignatures_SignsACallWhenTheCarrierDominatesTheBody(t *testing.T) {
+	carrier := `{"type":"reasoning","id":"rs_gsig_1","summary":[],"encrypted_content":"` + geminiSignatureCarrierContent("call_a", strings.Repeat("s", 8192)) + `"}`
+	body := []byte(`{"input":[` + carrier + `,{"type":"function_call","call_id":"call_a","name":"do","arguments":"{}"},{"type":"function_call_output","call_id":"call_a","output":"progress"},{"type":"function_call_output","call_id":"call_a","output":"done"}]}`)
+
+	signed := embedSignatureInID("call_a", strings.Repeat("s", 8192))
+	assert.Equal(t, []string{signed, signed, signed}, restoredCallIDs(t, body), "an ordinary signed tool turn must stay eligible for Gemini even when its signature is most of the request")
+}
