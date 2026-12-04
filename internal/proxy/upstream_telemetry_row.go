@@ -39,5 +39,5 @@ func applyBillingAccountingOutcome(tel *turnrecord.InsertTelemetryParams, debit 
 	if !debit.attempted || debit.billed {
 		return
 	}
-	tel.AccountingOutcome = string(inference.AccountingOutcomeUnbilled)
+	tel.AccountingOutcome = inference.AccountingOutcomeUnbilled
 }

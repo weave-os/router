@@ -97,7 +97,7 @@ If every attempt fails, the turn's telemetry row records
 instead of existing only as a log line. Successful turns leave the column NULL,
 as before. If the process could not reach Postgres after a commit, the debit may
 still have landed; reconcile an `unbilled` turn by joining its request id to
-`organization_credit_ledger.router_request_id`.
+`organization_credit_ledger.router_request_id`. Turns that fail with `ErrAllowanceSettledBeforeDebit` have no org ledger row; reconcile those against `router.subscriber_allowance_actions.router_request_id` instead.
 
 ## Autopay
 

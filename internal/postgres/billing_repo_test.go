@@ -92,10 +92,19 @@ func TestDebitInference_ConcurrentRetriesChargeOneTurnOnce(t *testing.T) {
 	}
 	wg.Wait()
 	close(errs)
+	nilCount, replayCount := 0, 0
 	for err := range errs {
-		require.True(t, err == nil || errors.Is(err, billing.ErrDebitReplayed),
-			"every concurrent retry of the same turn must settle, got %v", err)
+		switch {
+		case err == nil:
+			nilCount++
+		case errors.Is(err, billing.ErrDebitReplayed):
+			replayCount++
+		default:
+			require.NoError(t, err, "concurrent retry failed")
+		}
 	}
+	assert.Equal(t, 1, nilCount, "exactly one concurrent attempt admits the debit")
+	assert.Equal(t, attempts-1, replayCount, "every other concurrent attempt is a replay")
 
 	balance, err := repo.GetBalance(ctx, org)
 	require.NoError(t, err)

@@ -237,7 +237,7 @@ func inferenceSummaryString(summary *inference.OperationSummary, field func(infe
 
 func turnAccountingOutcome(p turnrecord.InsertTelemetryParams) *string {
 	if p.AccountingOutcome != "" {
-		return stringPtrOrNil(p.AccountingOutcome)
+		return stringPtrOrNil(string(p.AccountingOutcome))
 	}
 	return inferenceSummaryString(p.Inference, func(s inference.OperationSummary) string { return string(s.AccountingOutcome) })
 }

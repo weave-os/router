@@ -116,7 +116,7 @@ func TestInferenceSummaryProjectionPopulatesColumns(t *testing.T) {
 
 func TestTurnAccountingOutcomePrefersTheExplicitTurnField(t *testing.T) {
 	p := turnrecord.InsertTelemetryParams{
-		AccountingOutcome: string(inference.AccountingOutcomeUnbilled),
+		AccountingOutcome: inference.AccountingOutcomeUnbilled,
 		Inference:         &inference.OperationSummary{AccountingOutcome: inference.AccountingOutcomeBilled},
 	}
 
