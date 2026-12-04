@@ -1490,7 +1490,6 @@ func (t *ResponsesWriter) emitNativeBadgeBeforeOutput(event []byte) error {
 
 func (t *ResponsesWriter) writeNativeResponsesEvent(event, delimiter []byte) error {
 	_, data := sse.ParseEvent(event)
-	event, data = markPlaintextCollaborationEvent(event, data)
 	var eventType responsesEventType
 	var itemType responsesItemType
 	if gjson.ValidBytes(data) {
@@ -1577,7 +1576,7 @@ func (t *ResponsesWriter) processPassthroughSSEBuffer() error {
 		if n == 0 {
 			return nil
 		}
-		err := t.writeNativeResponsesEvent(event, buffered[len(event):n])
+		err := t.writeCollaborationMarkedNativeEvent(event, buffered[len(event):n])
 		t.buf.Next(n)
 		if err != nil {
 			return err
@@ -1597,7 +1596,10 @@ func (t *ResponsesWriter) flushBufferedNativeBody(upstreamErr error) error {
 		return nil
 	}
 	t.resetSSEScanState()
-	body, _ = markPlaintextCollaborationCalls(body, "output")
+	body, _, markErr := markPlaintextCollaborationCalls(body, "output")
+	if markErr != nil {
+		return markErr
+	}
 	if rewritten, changed := t.rewriteNativeNonStreamingBody(body); changed {
 		body = rewritten
 	}
@@ -1629,7 +1631,7 @@ func (t *ResponsesWriter) processFinalPassthroughSSETail() error {
 		event := append([]byte(nil), t.buf.Bytes()...)
 		t.buf.Reset()
 		t.nativeStreamScanner.Reset()
-		if err := t.writeNativeResponsesEvent(event, nil); err != nil {
+		if err := t.writeCollaborationMarkedNativeEvent(event, nil); err != nil {
 			return err
 		}
 	} else {

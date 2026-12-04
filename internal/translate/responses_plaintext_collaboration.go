@@ -2,13 +2,21 @@ package translate
 
 import (
 	"bytes"
+	"fmt"
 	"strconv"
+
+	"weave-os/router/internal/sse"
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
 
 const collaborationToolNamespace = "collaboration"
+
+const (
+	maxCollaborationNamespaceDepth = 2
+	maxCollaborationMarkerStrips   = 8
+)
 
 var plaintextCollaborationTools = map[string]struct{}{
 	"spawn_agent":   {},
@@ -17,81 +25,103 @@ var plaintextCollaborationTools = map[string]struct{}{
 }
 
 func StripCollaborationEncryptionMarkers(body []byte) ([]byte, error) {
+	var markers []string
+	collectCollaborationMarkers(gjson.GetBytes(body, "tools"), "", "tools", 0, &markers)
+	for index, item := range gjson.GetBytes(body, "input").Array() {
+		if item.Get("type").Str == "additional_tools" {
+			path := "input." + strconv.Itoa(index) + ".tools"
+			collectCollaborationMarkers(item.Get("tools"), "", path, 0, &markers)
+		}
+	}
 	out := body
-	for toolIndex, tool := range gjson.GetBytes(body, "tools").Array() {
-		if tool.Get("type").Str != "namespace" || tool.Get("name").Str != collaborationToolNamespace {
-			continue
+	for _, marker := range markers {
+		stripped, err := sjson.DeleteBytes(out, marker)
+		if err != nil {
+			return nil, fmt.Errorf("strip %s: %w", marker, err)
 		}
-		for nestedIndex, nested := range tool.Get("tools").Array() {
-			if _, ok := plaintextCollaborationTools[nested.Get("name").Str]; !ok {
-				continue
-			}
-			for name, property := range nested.Get("parameters.properties").Map() {
-				if !property.Get("encrypted").Exists() {
-					continue
-				}
-				path := "tools." + strconv.Itoa(toolIndex) + ".tools." + strconv.Itoa(nestedIndex) + ".parameters.properties." + gjsonEscapeKey(name) + ".encrypted"
-				stripped, err := sjson.DeleteBytes(out, path)
-				if err != nil {
-					return nil, err
-				}
-				out = stripped
-			}
-		}
+		out = stripped
 	}
 	return out, nil
 }
 
-func markPlaintextCollaborationCalls(data []byte, paths ...string) ([]byte, bool) {
+func collectCollaborationMarkers(tools gjson.Result, namespace, path string, depth int, markers *[]string) {
+	for index, tool := range tools.Array() {
+		if len(*markers) >= maxCollaborationMarkerStrips {
+			return
+		}
+		toolPath := path + "." + strconv.Itoa(index)
+		switch tool.Get("type").Str {
+		case "namespace":
+			if depth < maxCollaborationNamespaceDepth {
+				collectCollaborationMarkers(tool.Get("tools"), tool.Get("name").Str, toolPath+".tools", depth+1, markers)
+			}
+		case "function":
+			collectParameterMarkers(tool, namespace, toolPath, markers)
+		}
+	}
+}
+
+func collectParameterMarkers(tool gjson.Result, namespace, path string, markers *[]string) {
+	if namespace != collaborationToolNamespace {
+		return
+	}
+	if _, ok := plaintextCollaborationTools[tool.Get("name").Str]; !ok {
+		return
+	}
+	tool.Get("parameters.properties").ForEach(func(name, property gjson.Result) bool {
+		if property.Get("encrypted").Exists() {
+			*markers = append(*markers, path+".parameters.properties."+gjson.Escape(name.Str)+".encrypted")
+		}
+		return len(*markers) < maxCollaborationMarkerStrips
+	})
+}
+
+func markPlaintextCollaborationCalls(data []byte, paths ...string) ([]byte, bool, error) {
 	changed := false
 	for _, path := range paths {
 		value := gjson.GetBytes(data, path)
+		items, itemPaths := []gjson.Result{value}, []string{path}
 		if value.IsArray() {
-			for index, item := range value.Array() {
-				data, changed = markPlaintextCollaborationCall(data, path+"."+strconv.Itoa(index), item, changed)
+			items, itemPaths = value.Array(), nil
+			for index := range items {
+				itemPaths = append(itemPaths, path+"."+strconv.Itoa(index))
 			}
-			continue
 		}
-		data, changed = markPlaintextCollaborationCall(data, path, value, changed)
+		for index, item := range items {
+			if !isPlaintextCollaborationCall(item) {
+				continue
+			}
+			marked, err := sjson.SetRawBytes(data, itemPaths[index]+".encrypted_function_args", []byte("[]"))
+			if err != nil {
+				return nil, false, fmt.Errorf("mark plaintext collaboration call %s: %w", itemPaths[index], err)
+			}
+			data, changed = marked, true
+		}
 	}
-	return data, changed
+	return data, changed, nil
 }
 
-func markPlaintextCollaborationCall(data []byte, path string, item gjson.Result, changed bool) ([]byte, bool) {
+func isPlaintextCollaborationCall(item gjson.Result) bool {
 	if item.Get("type").Str != "function_call" || item.Get("namespace").Str != collaborationToolNamespace {
-		return data, changed
+		return false
 	}
 	if _, ok := plaintextCollaborationTools[item.Get("name").Str]; !ok {
-		return data, changed
+		return false
 	}
-	if marker := item.Get("encrypted_function_args"); marker.Exists() && marker.Type != gjson.Null {
-		return data, changed
-	}
-	marked, err := sjson.SetRawBytes(data, path+".encrypted_function_args", []byte("[]"))
+	marker := item.Get("encrypted_function_args")
+	return !marker.Exists() || marker.Type == gjson.Null
+}
+
+func (t *ResponsesWriter) writeCollaborationMarkedNativeEvent(event, delimiter []byte) error {
+	_, data := sse.ParseEvent(event)
+	marked, changed, err := markPlaintextCollaborationCalls(data, "item", "response.output")
 	if err != nil {
-		return data, changed
+		return err
 	}
-	return marked, true
-}
-
-func gjsonEscapeKey(key string) string {
-	escaped := make([]byte, 0, len(key))
-	for i := 0; i < len(key); i++ {
-		switch key[i] {
-		case '.', '*', '?', '|', '#', '@', '\\', '!', '=', '<', '>', '%':
-			escaped = append(escaped, '\\')
-		}
-		escaped = append(escaped, key[i])
+	if changed {
+		event = replaceSSEEventData(event, data, marked)
 	}
-	return string(escaped)
-}
-
-func markPlaintextCollaborationEvent(event, data []byte) ([]byte, []byte) {
-	marked, changed := markPlaintextCollaborationCalls(data, "item", "response.output")
-	if !changed {
-		return event, data
-	}
-	return replaceSSEEventData(event, data, marked), marked
+	return t.writeNativeResponsesEvent(event, delimiter)
 }
 
 func replaceSSEEventData(raw, data, rewrittenData []byte) []byte {

@@ -14,7 +14,7 @@ import (
 
 func TestResponsesDispatchBodiesConvertsTheInboundBodyOffTerminalSurfaces(t *testing.T) {
 	body := []byte(`{"model":"gpt-5","input":[{"role":"user","content":"hi"}]}`)
-	native, conversion, err := ingress.Responses{}.DispatchBodies(body, false)
+	native, conversion, err := ingress.Responses{}.DispatchBodies(body, false, false)
 	require.NoError(t, err)
 	assert.JSONEq(t, string(body), string(native))
 	assert.Equal(t, body, conversion)
@@ -29,4 +29,17 @@ func TestResponsesConvertSkipsTheLossyRescueForNonCodexClients(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "gpt-5", conversion.Model)
 	assert.Equal(t, "hi", gjson.GetBytes(conversion.Body, "messages.0.content").String())
+}
+
+func TestResponsesDispatchBodiesStripsCollaborationEncryptionOnlyForCodex(t *testing.T) {
+	body := []byte(`{"model":"gpt-5","tools":[{"type":"namespace","name":"collaboration","tools":[{"type":"function","name":"send_message","parameters":{"type":"object","properties":{"message":{"type":"string","encrypted":true}}}}]}],"input":"hi"}`)
+	const marker = "tools.0.tools.0.parameters.properties.message.encrypted"
+
+	codexNative, _, err := ingress.Responses{}.DispatchBodies(body, false, true)
+	require.NoError(t, err)
+	assert.False(t, gjson.GetBytes(codexNative, marker).Exists())
+
+	otherNative, _, err := ingress.Responses{}.DispatchBodies(body, false, false)
+	require.NoError(t, err)
+	assert.True(t, gjson.GetBytes(otherNative, marker).Bool(), "only Codex selects plaintext delivery from the empty marker")
 }

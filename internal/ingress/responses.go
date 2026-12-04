@@ -10,14 +10,16 @@ import (
 
 type Responses struct{}
 
-func (Responses) DispatchBodies(body []byte, terminalResponses bool) (nativeBody, conversionBody []byte, err error) {
+func (Responses) DispatchBodies(body []byte, terminalResponses, codexClient bool) (nativeBody, conversionBody []byte, err error) {
 	nativeBody, err = translate.StripRouterReasoningFromResponsesInput(body)
 	if err != nil {
 		return nil, nil, err
 	}
-	nativeBody, err = translate.StripCollaborationEncryptionMarkers(nativeBody)
-	if err != nil {
-		return nil, nil, fmt.Errorf("strip collaboration encryption markers: %w", err)
+	if codexClient {
+		nativeBody, err = translate.StripCollaborationEncryptionMarkers(nativeBody)
+		if err != nil {
+			return nil, nil, fmt.Errorf("strip collaboration encryption markers: %w", err)
+		}
 	}
 	if !terminalResponses {
 		return nativeBody, body, nil
