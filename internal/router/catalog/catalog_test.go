@@ -710,3 +710,22 @@ func TestRetiredModelsNameRoutableTieredSuccessors(t *testing.T) {
 		assert.NotEqual(t, TierUnknown, successor.Tier, "retired model %s names successor %s, which has no tier", retired, successorID)
 	}
 }
+
+// TestAnthropicContextWindowsMatchPlatformDocs pins the windows the resolver,
+// compaction skip list and client headers read directly from the catalog.
+// platform.claude.com/docs/en/about-claude/models/overview lists 1M for the
+// 4.6-and-later Opus/Sonnet generations and 200K for Opus 4.5 and Haiku 4.5.
+func TestAnthropicContextWindowsMatchPlatformDocs(t *testing.T) {
+	want := map[string]int{
+		"claude-sonnet-4-6": 1_000_000,
+		"claude-sonnet-5":   1_000_000,
+		"claude-opus-4-6":   1_000_000,
+		"claude-opus-4-7":   1_000_000,
+		"claude-opus-4-8":   1_000_000,
+		"claude-opus-4-5":   200_000,
+		"claude-haiku-4-5":  200_000,
+	}
+	for model, window := range want {
+		assert.Equalf(t, window, ContextWindowFor(model), "%s context window", model)
+	}
+}
