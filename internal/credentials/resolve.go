@@ -53,15 +53,16 @@ func Resolve(facts requestcontext.RequestFacts, provider string, skip Suppressio
 		if client != nil && client.OAuth && suppressed {
 			client = nil
 		}
-		if provider == providers.ProviderConcentrateAnthropic {
-			client = nil
-		}
 		creds = client
 	}
 	if creds != nil {
 		return Resolution{Credentials: creds}
 	}
-	return Resolution{Clear: suppressed}
+	return Resolution{Clear: clearOnMiss(provider, suppressed)}
+}
+
+func clearOnMiss(provider string, suppressed bool) bool {
+	return suppressed || provider == providers.ProviderConcentrateAnthropic
 }
 
 func KeyFirst(keys []*auth.ExternalAPIKey, provider string) bool {
