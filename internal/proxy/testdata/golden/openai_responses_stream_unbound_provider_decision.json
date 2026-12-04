@@ -16,7 +16,7 @@
           "provider": "fireworks",
           "wire_model": "claude-haiku-4-5",
           "outbound_body": {
-            "max_tokens": 8192,
+            "max_tokens": 64000,
             "messages": [
               {
                 "content": "Say hi",

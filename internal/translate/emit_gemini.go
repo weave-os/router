@@ -1025,14 +1025,7 @@ func geminiThinkingActive(intent ReasoningIntent, opts EmitOptions) bool {
 }
 
 func clampToModelOutputCap(v int64, model string) int64 {
-	outputCap := modelMaxOutputTokens[model]
-	if outputCap == 0 {
-		outputCap = defaultMaxOutputTokenCap
-	}
-	if v > int64(outputCap) {
-		return int64(outputCap)
-	}
-	return v
+	return min(v, modelOutputTokenLimit(model))
 }
 
 func stopToArrayRaw(r gjson.Result) string {

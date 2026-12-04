@@ -135,7 +135,7 @@ func TestOpenAISameFormat_DefaultMaxTokensInjectedForNonReasoningTarget(t *testi
 		Capabilities: router.Lookup("gpt-4o"),
 	}
 	out := parseAndEmit(t, body, "openai", opts)
-	assert.InDelta(t, float64(8192), out["max_tokens"], 1e-9)
+	assert.InDelta(t, float64(16384), out["max_tokens"], 1e-9)
 	assert.NotContains(t, out, "max_completion_tokens")
 }
 
@@ -146,7 +146,7 @@ func TestOpenAISameFormat_DefaultMaxCompletionTokensInjectedForReasoningTarget(t
 		Capabilities: router.Lookup("o3"),
 	}
 	out := parseAndEmit(t, body, "openai", opts)
-	assert.InDelta(t, float64(8192), out["max_completion_tokens"], 1e-9)
+	assert.InDelta(t, float64(100000), out["max_completion_tokens"], 1e-9)
 	assert.NotContains(t, out, "max_tokens")
 }
 
@@ -162,16 +162,14 @@ func TestOpenAISameFormat_DefaultRespectsLowerPerModelCap(t *testing.T) {
 	assert.InDelta(t, float64(4096), out["max_tokens"], 1e-9)
 }
 
-// gpt-4.1 caps at 32768 above the global default (8192); the global cap is
-// the binding floor for the default.
-func TestOpenAISameFormat_DefaultCappedByGlobalCap(t *testing.T) {
+func TestOpenAISameFormat_DefaultUsesModelCapAboveGlobalFallback(t *testing.T) {
 	body := []byte(`{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}`)
 	opts := translate.EmitOptions{
 		TargetModel:  "gpt-4.1",
 		Capabilities: router.Lookup("gpt-4.1"),
 	}
 	out := parseAndEmit(t, body, "openai", opts)
-	assert.InDelta(t, float64(8192), out["max_tokens"], 1e-9)
+	assert.InDelta(t, float64(32768), out["max_tokens"], 1e-9)
 }
 
 func TestOpenAISameFormat_DefaultNotInjectedWhenMaxTokensPresent(t *testing.T) {
@@ -222,11 +220,10 @@ func TestCrossFormat_AnthropicToOpenAI_DefaultMaxTokensInjectedWhenAbsent(t *tes
 	require.NoError(t, err)
 	var out map[string]any
 	require.NoError(t, json.Unmarshal(prep.Body, &out))
-	assert.InDelta(t, float64(8192), out["max_tokens"], 1e-9)
+	assert.InDelta(t, float64(16384), out["max_tokens"], 1e-9)
 }
 
-// Reasoning target: injection, rename to max_completion_tokens, and the
-// reasoning floor on top of the 8192 default.
+// Reasoning target: injection renames the model-cap default to max_completion_tokens.
 func TestCrossFormat_AnthropicToOpenAI_DefaultMaxCompletionTokensForReasoning(t *testing.T) {
 	body := []byte(`{"model":"claude-sonnet-4-20250514","messages":[{"role":"user","content":"hi"}]}`)
 	env, err := translate.ParseAnthropic(body)
@@ -238,7 +235,7 @@ func TestCrossFormat_AnthropicToOpenAI_DefaultMaxCompletionTokensForReasoning(t 
 	require.NoError(t, err)
 	var out map[string]any
 	require.NoError(t, json.Unmarshal(prep.Body, &out))
-	assert.InDelta(t, float64(16000), out["max_completion_tokens"], 1e-9)
+	assert.InDelta(t, float64(100000), out["max_completion_tokens"], 1e-9)
 	assert.NotContains(t, out, "max_tokens")
 }
 

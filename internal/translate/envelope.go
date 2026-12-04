@@ -1076,17 +1076,14 @@ func resolveOpenAIOverrides(body []byte, opts EmitOptions) EmitOverrides {
 		ov.DeleteKeys = append(ov.DeleteKeys, "max_tokens")
 	}
 
-	tokenCap := modelMaxOutputTokens[opts.TargetModel]
-	if tokenCap == 0 {
-		tokenCap = defaultMaxOutputTokenCap
-	}
+	tokenCap := modelOutputTokenLimit(opts.TargetModel)
 	maxTokensDeleted := hasMaxTokens && supportsReasoning
 	if hasMaxTokens && !maxTokensDeleted {
 		ov.ClampMaxTokensKey = "max_tokens"
-		ov.ClampMaxTokensValue = int64(tokenCap)
+		ov.ClampMaxTokensValue = tokenCap
 	}
 	if hasMaxComp || ov.SetMaxCompletionTokens != nil {
-		ov.ClampMaxCompTokensValue = int64(tokenCap)
+		ov.ClampMaxCompTokensValue = tokenCap
 	}
 
 	if !hasMaxTokens && !hasMaxComp {
@@ -1095,7 +1092,7 @@ func resolveOpenAIOverrides(body []byte, opts EmitOptions) EmitOverrides {
 		} else {
 			ov.DefaultMaxTokensKey = "max_tokens"
 		}
-		ov.DefaultMaxTokensValue = defaultOutputTokens(opts.TargetModel)
+		ov.DefaultMaxTokensValue = tokenCap
 	}
 
 	if opts.IncludeStreamUsage {
@@ -1305,8 +1302,19 @@ var modelMaxOutputTokens = map[string]int{
 
 const defaultMaxOutputTokenCap = 8192
 
-func defaultOutputTokens(model string) int64 {
-	if tokenCap, ok := modelMaxOutputTokens[model]; ok && tokenCap < defaultMaxOutputTokenCap {
+func modelOutputTokenCap(model string) int {
+	modelID := router.StripDateSuffix(model)
+	if m, ok := catalog.ByID(modelID); ok && m.MaxOutputTokens > 0 {
+		return m.MaxOutputTokens
+	}
+	if tokenCap, ok := modelMaxOutputTokens[model]; ok {
+		return tokenCap
+	}
+	return modelMaxOutputTokens[modelID]
+}
+
+func modelOutputTokenLimit(model string) int64 {
+	if tokenCap := modelOutputTokenCap(model); tokenCap > 0 {
 		return int64(tokenCap)
 	}
 	return defaultMaxOutputTokenCap
@@ -1319,7 +1327,7 @@ func defaultAnthropicOutputTokens(model string, capabilities router.ModelSpec) i
 			capabilities = catalogCapabilities
 		}
 	}
-	defaultTokens := defaultOutputTokens(model)
+	defaultTokens := min(modelOutputTokenLimit(model), defaultMaxOutputTokenCap)
 	if !capabilities.Supports(router.CapAdaptiveThinking) || !capabilities.Reasoning().AlwaysOn {
 		return defaultTokens
 	}
