@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 )
 
 const chatSplitReasoningThenText = "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"Need \"},\"finish_reason\":null}]}\n\n" +
@@ -49,7 +50,7 @@ func TestResponsesWriter_ChatReasoningStreamsAsSummaryBeforeMessage(t *testing.T
 	}, types[:6])
 	assert.Equal(t, "reasoning", completed.Get("0.type").Str)
 	assert.Equal(t, "Need both.", completed.Get("0.summary.0.text").Str)
-	assert.False(t, completed.Get("0.encrypted_content").Exists())
+	assert.Equal(t, "weave-router-reasoning:v1", completed.Get("0.encrypted_content").Str)
 	assert.Equal(t, "message", completed.Get("1.type").Str)
 }
 
@@ -91,20 +92,26 @@ func TestChatReasoningEchoConvertsWithoutPinningTheTurn(t *testing.T) {
 		}
 	}
 	require.NotEmpty(t, reasoningItem)
-	body := []byte(`{"model":"gpt-5.6-sol","input":[` +
-		`{"type":"message","role":"user","content":[{"type":"input_text","text":"Read both."}]},` + reasoningItem + `,` +
-		`{"type":"function_call","call_id":"call_a","name":"Read","arguments":"{}"},` +
-		`{"type":"function_call_output","call_id":"call_a","output":"a"}]}`)
-	for _, portable := range []bool{false, true} {
-		converted, err := translate.ConvertResponsesToChatCompletionsWithOptions(body, translate.ResponsesConversionOptions{PortableCodex: portable})
-		require.NoError(t, err)
-		assert.False(t, converted.Requirements.NativeOnly, "portable=%v", portable)
-		assert.False(t, converted.Requirements.ReasoningReplay, "portable=%v", portable)
-		assert.NotContains(t, string(converted.Body), "Need both files.")
-	}
-	stripped, err := translate.StripRouterReasoningFromResponsesInput(body)
+	// Codex serializes reasoning items without their id (codex-rs ResponseItem::Reasoning).
+	codexEcho, err := sjson.Delete(reasoningItem, "id")
 	require.NoError(t, err)
-	assert.Equal(t, []string{"message", "function_call", "function_call_output"}, inputTypes(stripped))
+	echoes := map[string]string{"verbatim": reasoningItem, "codex": codexEcho}
+	for name, echo := range echoes {
+		body := []byte(`{"model":"gpt-5.6-sol","input":[` +
+			`{"type":"message","role":"user","content":[{"type":"input_text","text":"Read both."}]},` + echo + `,` +
+			`{"type":"function_call","call_id":"call_a","name":"Read","arguments":"{}"},` +
+			`{"type":"function_call_output","call_id":"call_a","output":"a"}]}`)
+		for _, portable := range []bool{false, true} {
+			converted, err := translate.ConvertResponsesToChatCompletionsWithOptions(body, translate.ResponsesConversionOptions{PortableCodex: portable})
+			require.NoError(t, err)
+			assert.False(t, converted.Requirements.NativeOnly, "echo=%s portable=%v", name, portable)
+			assert.False(t, converted.Requirements.ReasoningReplay, "echo=%s portable=%v", name, portable)
+			assert.NotContains(t, string(converted.Body), "Need both files.")
+		}
+		stripped, err := translate.StripRouterReasoningFromResponsesInput(body)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"message", "function_call", "function_call_output"}, inputTypes(stripped), "echo=%s", name)
+	}
 }
 
 func TestStripRouterReasoningKeepsUpstreamReasoning(t *testing.T) {
