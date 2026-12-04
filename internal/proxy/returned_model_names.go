@@ -2,8 +2,6 @@ package proxy
 
 import (
 	"strings"
-
-	"weave-os/router/internal/router"
 )
 
 func CompactRouteModelName(routeDecisionAliases map[string]string, gatewayModelAliases map[string]map[string]string, provider, model string) string {
@@ -51,7 +49,7 @@ func returnableGatewayNames(routeDecisionAliases map[string]string, gatewayModel
 
 func returnableGatewayName(name, model string) bool {
 	name = strings.TrimSpace(name)
-	if name == "" || strings.Contains(name, ",") || router.IsRoutingModel(name) {
+	if name == "" || strings.Contains(name, ",") {
 		return false
 	}
 	canonical, _, known := resolveForceModel(name)

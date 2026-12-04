@@ -41,9 +41,6 @@ func TestCompactRouteModelName_ReturnsTheCatalogIDForAGatewayNameItCannotTakeBac
 		"comma": {
 			gateways: map[string]map[string]string{providers.ProviderOpenAIGateway: {testSol: "gateway,sol"}},
 		},
-		"routing model": {
-			gateways: map[string]map[string]string{providers.ProviderOpenAIGateway: {testSol: "weave-auto"}},
-		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
