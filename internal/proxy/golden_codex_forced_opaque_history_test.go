@@ -28,7 +28,7 @@ const goldenCodexForceAnthropicCommand = `{"model":"auto","stream":true,` +
 // goldenCodexReadableTextOpaqueHistoryTurn continues the agent turn after a
 // sub-agent reply that carries readable text beside its encrypted payload.
 const goldenCodexReadableTextOpaqueHistoryTurn = goldenCodexToolTurnPrefix + `,` +
-	`{"type":"agent_message","author":"child","recipient":"parent","content":[{"type":"input_text","text":"child finished: tests pass"},{"type":"encrypted_content","encrypted_content":"opaque"}]}]}`
+	`{"type":"agent_message","author":"/root/child","recipient":"/root","content":[{"type":"input_text","text":"child finished: tests pass"},{"type":"encrypted_content","encrypted_content":"opaque"}]}]}`
 
 // goldenCodexForceParentAnthropicCommand pins the parent thread of the same
 // agent turn to a Claude model with /force-parent.
@@ -154,18 +154,18 @@ func TestForceParentPinKeepsOtherThreadOpaqueHistoryNative(t *testing.T) {
 func TestAutomaticRoutingServesReadableAgentReplyOnAnyProvider(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name, suffix, provider, served, absent string
-		decisions                              []router.Decision
+		name, suffix, provider, wantContains, absent string
+		decisions                                    []router.Decision
 	}{
 		{
 			name: "claude_pick_drops_encrypted_payload", suffix: "f0b1", provider: providers.ProviderAnthropic,
-			served: "child finished: tests pass", absent: "opaque",
+			wantContains: "child finished: tests pass", absent: "opaque",
 			decisions: []router.Decision{decision(providers.ProviderAnthropic, goldenAnthropicModel), decision(providers.ProviderOpenAI, goldenCodexModel)},
 		},
 		{
 			name: "openai_pick_keeps_encrypted_payload", suffix: "f0b2", provider: providers.ProviderOpenAI,
-			served:    "encrypted_content",
-			decisions: []router.Decision{decision(providers.ProviderOpenAI, goldenCodexModel), decision(providers.ProviderAnthropic, goldenAnthropicModel)},
+			wantContains: "encrypted_content",
+			decisions:    []router.Decision{decision(providers.ProviderOpenAI, goldenCodexModel), decision(providers.ProviderAnthropic, goldenAnthropicModel)},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -178,7 +178,7 @@ func TestAutomaticRoutingServesReadableAgentReplyOnAnyProvider(t *testing.T) {
 			require.Equal(t, http.StatusOK, served.Response.Status, "response: %+v", served.Response.Body)
 			last := served.Attempts[len(served.Attempts)-1]
 			require.Equal(t, tc.provider, last.Provider, "attempts: %+v", served.Attempts)
-			require.Contains(t, fmt.Sprint(last.Body), tc.served)
+			require.Contains(t, fmt.Sprint(last.Body), tc.wantContains)
 			if tc.absent != "" {
 				require.NotContains(t, fmt.Sprint(last.Body), tc.absent)
 			}

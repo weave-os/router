@@ -38,9 +38,9 @@ func (c *portableCodexResponsesConverter) convertAgentMessage(item gjson.Result,
 		return nil, false
 	}
 	header := strings.TrimSpace(strings.Join(textParts, "\n"))
-	payloadCode := ReadableAgentReplyPayloadNativeOnly
-	if strings.HasPrefix(header, codexNewTaskDeliveryPrefix) {
-		payloadCode = "responses_agent_message_native_only"
+	payloadCode := "responses_agent_message_native_only"
+	if codexAgentReplyToAncestor(item) {
+		payloadCode = ReadableAgentReplyPayloadNativeOnly
 	}
 	for _, partPath := range encryptedPaths {
 		c.tryDropLossy(payloadCode, partPath)
@@ -51,4 +51,9 @@ func (c *portableCodexResponsesConverter) convertAgentMessage(item gjson.Result,
 	}
 	c.report("responses_agent_message_projected", "projected", path)
 	return map[string]any{"role": EscalationRoleUser, "content": strings.Join(textParts, "\n")}, true
+}
+
+func codexAgentReplyToAncestor(item gjson.Result) bool {
+	author, recipient := item.Get("author").String(), item.Get("recipient").String()
+	return validCodexAgentPath(author) && validCodexAgentPath(recipient) && strings.HasPrefix(author, recipient+"/")
 }

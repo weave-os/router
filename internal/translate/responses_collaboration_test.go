@@ -119,4 +119,12 @@ func TestPortableCodexEncryptedReplyPayloadIsDroppableButNewTaskIsNot(t *testing
 	for _, transform := range converted.Report {
 		require.NotEqual(t, translate.ReadableAgentReplyPayloadNativeOnly, transform.Code)
 	}
+
+	downward := []byte(`{"input":[{"type":"agent_message","author":"/root","recipient":"/root/reviewer","content":[{"type":"input_text","text":"Message Type: MESSAGE\nPayload:\n"},{"type":"encrypted_content","encrypted_content":"opaque"}]}]}`)
+	converted, err = translate.ConvertResponsesToChatCompletionsWithOptions(downward, translate.ResponsesConversionOptions{PortableCodex: true})
+	require.NoError(t, err)
+	require.True(t, converted.Requirements.NativeOnly)
+	for _, transform := range converted.Report {
+		require.NotEqual(t, translate.ReadableAgentReplyPayloadNativeOnly, transform.Code)
+	}
 }
