@@ -7,6 +7,8 @@ import (
 	"weave-os/router/internal/translate"
 )
 
+var OpenAIKeepaliveFrame = []byte(": keepalive\n\n")
+
 type OpenAIChat struct{}
 
 var _ Adapter = OpenAIChat{}
