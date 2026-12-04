@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/credentials/usage"
 	"weave-os/router/internal/dispatch"
@@ -242,7 +243,7 @@ func TestSpentOwnCodexPlanNudgesWhenTheLastLinkedSeatRunsOutMidTurn(t *testing.T
 }
 
 func TestDeferredReconnectNudgeShowsOnAPaidTurnWithoutARoutingMarker(t *testing.T) {
-	ctx := withDeferredReconnectNudge(context.Background(), ownClaudePlanSpentNudge)
+	ctx := withDeferredReconnectNudge(context.Background(), conversation.UserNoticeLedger{}, ownClaudePlanSpentNudge)
 	unmarked := translate.NewRouterNotice(translate.NoticeModelSelection, "", "claude-sonnet-4-6", "")
 	notice := reconnectNoticeForAttempt(ctx, http.Header{}, unmarked)
 	require.Equal(t, translate.NoticeSubscriptionReconnect, notice.Kind)
