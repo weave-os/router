@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/tidwall/gjson"
@@ -38,28 +37,48 @@ func clampChatToolCallIDs(body []byte) ([]byte, error) {
 	clampedMessages := make([]string, 0, len(messages.Array()))
 	changed := false
 	for i, msg := range messages.Array() {
-		raw := msg.Raw
-		var err error
-		if id := msg.Get("tool_call_id").Str; needsChatToolCallIDClamp(id) {
-			if raw, err = sjson.Set(raw, "tool_call_id", clampOpenAIToolCallID(id)); err != nil {
-				return nil, fmt.Errorf("clamp chat tool call id on message %d: %w", i, err)
-			}
-			changed = true
+		raw, msgChanged, err := clampChatMessageToolCallIDs(msg)
+		if err != nil {
+			return nil, fmt.Errorf("clamp chat tool call ids on message %d: %w", i, err)
 		}
-		for j, call := range msg.Get("tool_calls").Array() {
-			if id := call.Get("id").Str; needsChatToolCallIDClamp(id) {
-				if raw, err = sjson.Set(raw, "tool_calls."+strconv.Itoa(j)+".id", clampOpenAIToolCallID(id)); err != nil {
-					return nil, fmt.Errorf("clamp chat tool call id on message %d call %d: %w", i, j, err)
-				}
-				changed = true
-			}
-		}
+		changed = changed || msgChanged
 		clampedMessages = append(clampedMessages, raw)
 	}
 	if !changed {
 		return body, nil
 	}
 	return sjson.SetRawBytes(body, "messages", []byte("["+strings.Join(clampedMessages, ",")+"]"))
+}
+
+func clampChatMessageToolCallIDs(msg gjson.Result) (string, bool, error) {
+	raw := msg.Raw
+	changed := false
+	var err error
+	if id := msg.Get("tool_call_id").Str; needsChatToolCallIDClamp(id) {
+		if raw, err = sjson.Set(raw, "tool_call_id", clampOpenAIToolCallID(id)); err != nil {
+			return "", false, err
+		}
+		changed = true
+	}
+	calls := msg.Get("tool_calls").Array()
+	clampedCalls := make([]string, len(calls))
+	callsChanged := false
+	for j, call := range calls {
+		clampedCalls[j] = call.Raw
+		id := call.Get("id").Str
+		if !needsChatToolCallIDClamp(id) {
+			continue
+		}
+		if clampedCalls[j], err = sjson.Set(call.Raw, "id", clampOpenAIToolCallID(id)); err != nil {
+			return "", false, fmt.Errorf("call %d: %w", j, err)
+		}
+		callsChanged = true
+	}
+	if !callsChanged {
+		return raw, changed, nil
+	}
+	raw, err = sjson.SetRaw(raw, "tool_calls", "["+strings.Join(clampedCalls, ",")+"]")
+	return raw, true, err
 }
 
 func (e *RequestEnvelope) emitChatWithClampedToolCallIDs(ov EmitOverrides) ([]byte, error) {
