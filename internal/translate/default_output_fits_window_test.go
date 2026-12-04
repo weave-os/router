@@ -55,3 +55,16 @@ func TestAnthropicToOpenAIDefaultOutputLimitFitsContextWindow(t *testing.T) {
 	require.NoError(t, err)
 	requireDefaultFitsWindow(t, body, prep.Body)
 }
+
+func TestAnthropicToOpenAIReasoningFloorStaysInsideContextWindow(t *testing.T) {
+	m, ok := catalog.ByID(nearWindowModel)
+	require.True(t, ok)
+	filler := strings.Repeat("a", (m.ContextWindow-10_000)*3)
+	body := []byte(fmt.Sprintf(`{"model":"auto","messages":[{"role":"user","content":%q}]}`, filler))
+	env, err := translate.ParseAnthropic(body)
+	require.NoError(t, err)
+	spec := router.NewSpec(router.CapReasoning)
+	prep, err := env.PrepareOpenAI(http.Header{}, translate.EmitOptions{TargetModel: nearWindowModel, Capabilities: spec})
+	require.NoError(t, err)
+	requireDefaultFitsWindow(t, body, prep.Body)
+}

@@ -3,6 +3,8 @@ package translate
 import (
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
+
+	"github.com/tidwall/gjson"
 )
 
 var modelMaxOutputTokens = map[string]int{
@@ -82,10 +84,20 @@ func modelOutputTokenLimit(model string) int64 {
 }
 
 func defaultOutputTokensForPrompt(opts EmitOptions, body []byte) int64 {
-	limit := modelOutputTokenLimit(opts.TargetModel)
+	return min(modelOutputTokenLimit(opts.TargetModel), contextOutputRoom(opts, body))
+}
+
+func anthropicOutputBudget(opts EmitOptions, body []byte, reasoning bool) int64 {
+	if r := gjson.GetBytes(body, "max_tokens"); r.Exists() {
+		return reasoningOutputFloor(r.Int(), reasoning)
+	}
+	return min(reasoningOutputFloor(defaultOutputTokensForPrompt(opts, body), reasoning), contextOutputRoom(opts, body))
+}
+
+func contextOutputRoom(opts EmitOptions, body []byte) int64 {
 	window := catalog.ContextWindowForBinding(router.StripDateSuffix(opts.TargetModel), opts.TargetProvider)
 	room := int64(window - len(body)/denseBytesPerToken)
-	return min(limit, max(room, min(limit, defaultMaxOutputTokenCap)))
+	return max(room, min(modelOutputTokenLimit(opts.TargetModel), defaultMaxOutputTokenCap))
 }
 
 func defaultAnthropicOutputTokens(model string, capabilities router.ModelSpec) int64 {
