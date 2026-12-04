@@ -24,19 +24,24 @@ var plaintextCollaborationTools = map[string]struct{}{
 	"followup_task": {},
 }
 
+type collaborationMarkers struct {
+	paths      []string
+	incomplete bool
+}
+
 func StripCollaborationEncryptionMarkers(body []byte) ([]byte, bool, error) {
-	var markers []string
-	collectCollaborationMarkers(gjson.GetBytes(body, "tools"), "", "tools", 0, &markers)
+	var markers collaborationMarkers
+	markers.collect(gjson.GetBytes(body, "tools"), "", "tools", 0)
 	for index, item := range gjson.GetBytes(body, "input").Array() {
 		if item.Get("type").Str == "additional_tools" {
-			collectCollaborationMarkers(item.Get("tools"), "", "input."+strconv.Itoa(index)+".tools", 0, &markers)
+			markers.collect(item.Get("tools"), "", "input."+strconv.Itoa(index)+".tools", 0)
 		}
 	}
-	if len(markers) == 0 || len(markers) > maxCollaborationMarkerStrips {
+	if len(markers.paths) == 0 || markers.incomplete {
 		return body, false, nil
 	}
 	out := body
-	for _, marker := range markers {
+	for _, marker := range markers.paths {
 		stripped, err := sjson.DeleteBytes(out, marker)
 		if err != nil {
 			return nil, false, fmt.Errorf("strip %s: %w", marker, err)
@@ -46,24 +51,26 @@ func StripCollaborationEncryptionMarkers(body []byte) ([]byte, bool, error) {
 	return out, true, nil
 }
 
-func collectCollaborationMarkers(tools gjson.Result, namespace, path string, depth int, markers *[]string) {
+func (m *collaborationMarkers) collect(tools gjson.Result, namespace, path string, depth int) {
 	for index, tool := range tools.Array() {
-		if len(*markers) > maxCollaborationMarkerStrips {
+		if m.incomplete {
 			return
 		}
 		toolPath := path + "." + strconv.Itoa(index)
 		switch tool.Get("type").Str {
 		case "namespace":
-			if depth < maxCollaborationNamespaceDepth {
-				collectCollaborationMarkers(tool.Get("tools"), tool.Get("name").Str, toolPath+".tools", depth+1, markers)
+			if depth >= maxCollaborationNamespaceDepth {
+				m.incomplete = true
+				return
 			}
+			m.collect(tool.Get("tools"), tool.Get("name").Str, toolPath+".tools", depth+1)
 		case "function":
-			collectParameterMarkers(tool, namespace, toolPath, markers)
+			m.collectParameters(tool, namespace, toolPath)
 		}
 	}
 }
 
-func collectParameterMarkers(tool gjson.Result, namespace, path string, markers *[]string) {
+func (m *collaborationMarkers) collectParameters(tool gjson.Result, namespace, path string) {
 	if namespace != collaborationToolNamespace {
 		return
 	}
@@ -72,9 +79,10 @@ func collectParameterMarkers(tool gjson.Result, namespace, path string, markers 
 	}
 	tool.Get("parameters.properties").ForEach(func(name, property gjson.Result) bool {
 		if property.Get("encrypted").Exists() {
-			*markers = append(*markers, path+".parameters.properties."+gjson.Escape(name.Str)+".encrypted")
+			m.paths = append(m.paths, path+".parameters.properties."+gjson.Escape(name.Str)+".encrypted")
+			m.incomplete = len(m.paths) > maxCollaborationMarkerStrips
 		}
-		return len(*markers) <= maxCollaborationMarkerStrips
+		return !m.incomplete
 	})
 }
 

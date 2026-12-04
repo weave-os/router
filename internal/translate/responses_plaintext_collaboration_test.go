@@ -48,3 +48,15 @@ func TestStripCollaborationEncryptionMarkersKeepsEveryMarkerPastTheBudget(t *tes
 	assert.False(t, changed)
 	assert.Equal(t, body, stripped)
 }
+
+func TestStripCollaborationEncryptionMarkersKeepsEveryMarkerWhenANamespaceIsTooDeep(t *testing.T) {
+	sendMessage := `{"type":"function","name":"send_message","parameters":{"type":"object","properties":{"message":{"type":"string","encrypted":true}}}}`
+	body := []byte(`{"tools":[{"type":"namespace","name":"collaboration","tools":[` + sendMessage + `]},` +
+		`{"type":"namespace","name":"a","tools":[{"type":"namespace","name":"b","tools":[{"type":"namespace","name":"collaboration","tools":[` + sendMessage + `]}]}]}]}`)
+
+	stripped, changed, err := translate.StripCollaborationEncryptionMarkers(body)
+
+	require.NoError(t, err)
+	assert.False(t, changed, "an unreachable marker must not be reported as plaintext")
+	assert.Equal(t, body, stripped)
+}
