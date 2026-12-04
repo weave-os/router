@@ -281,9 +281,9 @@ func TestCatalogExportKeepsMainReportingPrices(t *testing.T) {
 		"x-ai/grok-4.6-fast": "grok-4.6",
 		"x-ai/grok-4.7-fast": "grok-4.7",
 	} {
-		reporting, pricedLike := exported[reportingID], exported[pricedLikeID]
-		if reporting.Price == nil || !reflect.DeepEqual(reporting.Price, pricedLike.Price) || reporting.Tier != pricedLike.Tier {
-			t.Fatalf("%s exported as %+v, want the price and tier of %s %+v", reportingID, reporting, pricedLikeID, pricedLike)
+		reportingModel, pricedLike := exported[reportingID], exported[pricedLikeID]
+		if reportingModel.Price == nil || !reflect.DeepEqual(reportingModel.Price, pricedLike.Price) || reportingModel.Tier != pricedLike.Tier {
+			t.Fatalf("%s exported as %+v, want the price and tier of %s %+v", reportingID, reportingModel, pricedLikeID, pricedLike)
 		}
 	}
 	for member, group := range export.DisplayGroups {
