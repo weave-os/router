@@ -121,8 +121,8 @@ func exportModel(model catalog.Model, routable bool) exportedModel {
 		RosterID: armid.ForModel(model),
 		Price:    &price,
 	}
-	if fast, ok := primary.FastPricing(); ok {
-		fastPrice := exportPrice(fast, primary.Provider)
+	if fastPricing, ok := primary.FastPricing(); ok {
+		fastPrice := exportPrice(fastPricing, primary.Provider)
 		exported.FastPrice = &fastPrice
 	}
 	if longContext := primary.Price.LongContext; longContext != nil {
