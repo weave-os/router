@@ -342,7 +342,7 @@ var Models = append([]Model{
 	}},
 	{ID: "gpt-5.4-pro", Source: SourceClosedSource, Tier: TierHigh, ContextWindow: 1_000_000, Providers: []ProviderBinding{
 		{Provider: providers.ProviderOpenAI, Price: Pricing{InputUSDPer1M: 30.00, OutputUSDPer1M: 180.00, CacheReadMultiplier: 1.0}},
-		{Provider: providers.ProviderConcentrate, UpstreamID: "gpt-5.4-pro", Price: Pricing{InputUSDPer1M: 30.00, OutputUSDPer1M: 180.00}},
+		{Provider: providers.ProviderConcentrate, UpstreamID: "gpt-5.4-pro", Price: Pricing{InputUSDPer1M: 30.00, OutputUSDPer1M: 180.00, CacheReadMultiplier: 1.0}},
 		{Provider: providers.ProviderOpenRouter, UpstreamID: "openai/gpt-5.4-pro", SubscriptionOverflowOnly: true, Price: Pricing{InputUSDPer1M: 30.00, OutputUSDPer1M: 180.00, CacheReadMultiplier: 1.00}},
 	}},
 
@@ -421,7 +421,7 @@ var Models = append([]Model{
 	}},
 	{ID: "grok-4.6", Source: SourceClosedSource, Tier: TierHigh, ContextWindow: 500_000, Providers: []ProviderBinding{
 		{Provider: providers.ProviderXAI, Price: Pricing{InputUSDPer1M: 2.00, OutputUSDPer1M: 6.00, CacheReadMultiplier: 0.25}},
-		{Provider: providers.ProviderConcentrate, UpstreamID: "grok-4.6", ContextWindow: 200_000, Price: Pricing{InputUSDPer1M: 2.00, OutputUSDPer1M: 6.00, CacheReadMultiplier: 0.25}},
+		{Provider: providers.ProviderConcentrate, UpstreamID: "grok-4.6", Price: Pricing{InputUSDPer1M: 2.00, OutputUSDPer1M: 6.00, CacheReadMultiplier: 0.25}},
 	}},
 	{ID: "grok-4.7", Source: SourceClosedSource, Tier: TierHigh, ContextWindow: 500_000, Providers: []ProviderBinding{
 		{Provider: providers.ProviderXAI, Price: Pricing{InputUSDPer1M: 2.00, OutputUSDPer1M: 6.00, CacheReadMultiplier: 0.25}},
@@ -434,7 +434,7 @@ var Models = append([]Model{
 	}},
 	{ID: ModelMuseEmber, Source: SourceUnknown, Tier: TierHigh, ContextWindow: 1_048_576, Providers: []ProviderBinding{
 		{Provider: providers.ProviderMeta, Price: Pricing{InputUSDPer1M: 0.10, OutputUSDPer1M: 0.50, CacheReadMultiplier: 0.004 / 0.10}},
-		{Provider: providers.ProviderConcentrate, UpstreamID: "muse-ember", ContextWindow: 1_000_000, Price: Pricing{InputUSDPer1M: 0.10, OutputUSDPer1M: 0.50, CacheReadMultiplier: 0.04}},
+		{Provider: providers.ProviderConcentrate, UpstreamID: "muse-ember", Price: Pricing{InputUSDPer1M: 0.10, OutputUSDPer1M: 0.50, CacheReadMultiplier: 0.04}},
 	}},
 	{ID: ModelMuseWonder, Source: SourceUnknown, Tier: TierHigh, ContextWindow: 1_048_576, Providers: []ProviderBinding{
 		{Provider: providers.ProviderMeta, Price: Pricing{InputUSDPer1M: 4.00, OutputUSDPer1M: 20.00, CacheReadMultiplier: 0.20 / 4.00}},
@@ -467,42 +467,34 @@ var Models = append([]Model{
 
 	{ID: "gemini-3.1-flash-lite-preview", Source: SourceClosedSource, RequiresSignedToolHistory: true, Tier: TierLow, ContextWindow: 1_048_576, AgenticUse: AgenticLow, Providers: []ProviderBinding{
 		{Provider: providers.ProviderGoogle, Price: Pricing{InputUSDPer1M: 0.10, OutputUSDPer1M: 0.40, CacheReadMultiplier: 0.10}},
-		{Provider: providers.ProviderConcentrate, UpstreamID: "gemini-3.1-flash-lite-preview", Price: Pricing{InputUSDPer1M: 0.25, OutputUSDPer1M: 1.50, CacheReadMultiplier: 0.10}},
 	}},
 	{ID: "gemini-3-flash-preview", Source: SourceClosedSource, RequiresSignedToolHistory: true, Tier: TierMid, ContextWindow: 1_048_576, Providers: []ProviderBinding{
 		{Provider: providers.ProviderGoogle, Price: Pricing{InputUSDPer1M: 0.50, OutputUSDPer1M: 2.00, CacheReadMultiplier: 0.10}},
-		{Provider: providers.ProviderConcentrate, UpstreamID: "gemini-3-flash-preview", Price: Pricing{InputUSDPer1M: 0.50, OutputUSDPer1M: 3.00, CacheReadMultiplier: 0.10}},
 	}},
 	{ID: "gemini-3-pro-preview", Source: SourceClosedSource, RequiresSignedToolHistory: true, Tier: TierHigh, ContextWindow: 1_048_576, Providers: []ProviderBinding{
 		{Provider: providers.ProviderGoogle, Price: Pricing{InputUSDPer1M: 2.00, OutputUSDPer1M: 8.00, CacheReadMultiplier: 0.10}},
 	}},
 	{ID: "gemini-3.1-pro-preview", Source: SourceClosedSource, RequiresSignedToolHistory: true, Tier: TierHigh, ContextWindow: 1_048_576, Providers: []ProviderBinding{
 		{Provider: providers.ProviderGoogle, Price: Pricing{InputUSDPer1M: 2.00, OutputUSDPer1M: 8.00, CacheReadMultiplier: 0.10}},
-		{Provider: providers.ProviderConcentrate, UpstreamID: "gemini-3.1-pro-preview", Price: Pricing{InputUSDPer1M: 2.00, OutputUSDPer1M: 12.00, CacheReadMultiplier: 0.10}},
 	}},
 	{ID: "gemini-3.5-flash", Source: SourceClosedSource, RequiresSignedToolHistory: true, Tier: TierMid, ContextWindow: 1_048_576, Providers: []ProviderBinding{
 		{Provider: providers.ProviderGoogle, Price: Pricing{InputUSDPer1M: 1.50, OutputUSDPer1M: 9.00, CacheReadMultiplier: 0.10}},
-		{Provider: providers.ProviderConcentrate, UpstreamID: "gemini-3.5-flash", Price: Pricing{InputUSDPer1M: 1.50, OutputUSDPer1M: 9.00, CacheReadMultiplier: 0.10}},
 	}},
 	{ID: "gemini-3.5-flash-lite", Source: SourceClosedSource, RequiresSignedToolHistory: true, Tier: TierLow, ContextWindow: 1_048_576, AgenticUse: AgenticLow, Providers: []ProviderBinding{
 		{Provider: providers.ProviderGoogle, Price: Pricing{InputUSDPer1M: 0.30, OutputUSDPer1M: 2.50, CacheReadMultiplier: 0.10}},
-		{Provider: providers.ProviderConcentrate, UpstreamID: "gemini-3.5-flash-lite", Price: Pricing{InputUSDPer1M: 0.30, OutputUSDPer1M: 2.50, CacheReadMultiplier: 0.10}},
 	}},
 	{ID: "gemini-3.6-flash", Source: SourceClosedSource, RequiresSignedToolHistory: true, Tier: TierMid, ContextWindow: 1_048_576, Providers: []ProviderBinding{
 		{Provider: providers.ProviderGoogle, Price: Pricing{InputUSDPer1M: 1.50, OutputUSDPer1M: 7.50, CacheReadMultiplier: 0.10}},
-		{Provider: providers.ProviderConcentrate, UpstreamID: "gemini-3.6-flash", Price: Pricing{InputUSDPer1M: 0.75, OutputUSDPer1M: 3.75, CacheReadMultiplier: 0.10}},
 	}},
 	{ID: "gemini-3.7-flash", Source: SourceClosedSource, RequiresSignedToolHistory: true, Tier: TierMid, ContextWindow: 1_048_576, Providers: []ProviderBinding{
 		{Provider: providers.ProviderGoogle, Price: Pricing{InputUSDPer1M: 1.50, OutputUSDPer1M: 7.50, CacheReadMultiplier: 0.10}},
-		{Provider: providers.ProviderConcentrate, UpstreamID: "gemini-3.7-flash", Price: Pricing{InputUSDPer1M: 0.75, OutputUSDPer1M: 3.75, CacheReadMultiplier: 0.10}},
 	}},
 	{ID: "gemini-3.8-flash", Source: SourceClosedSource, RequiresSignedToolHistory: true, Tier: TierMid, ContextWindow: 1_048_576, Providers: []ProviderBinding{
 		{Provider: providers.ProviderGoogle, Price: Pricing{InputUSDPer1M: 1.50, OutputUSDPer1M: 7.50, CacheReadMultiplier: 0.10}},
-		{Provider: providers.ProviderConcentrate, UpstreamID: "gemini-3.8-flash", Price: Pricing{InputUSDPer1M: 0.75, OutputUSDPer1M: 3.75, CacheReadMultiplier: 0.10}},
 	}},
 	{ID: "google/gemma-4-26b-a4b-it", Source: SourceOpenSource, Tier: TierLow, ContextWindow: 262_144, Providers: []ProviderBinding{
 		{Provider: providers.ProviderGoogle, UpstreamID: "gemma-4-26b-a4b-it", Price: Pricing{InputUSDPer1M: 0.15, OutputUSDPer1M: 0.60, CacheReadMultiplier: 0.10}},
-		{Provider: providers.ProviderConcentrate, UpstreamID: "gemma-4-26b", ContextWindow: 256_000, Price: Pricing{InputUSDPer1M: 0.10, OutputUSDPer1M: 0.30}},
+		{Provider: providers.ProviderConcentrate, UpstreamID: "gemma-4-26b", Price: Pricing{InputUSDPer1M: 0.10, OutputUSDPer1M: 0.30}},
 	}},
 
 	{ID: "qwen/qwen3-235b-a22b-2507", Source: SourceOpenSource, Tier: TierMid, ContextWindow: 262_144, ToolUseQuality: ToolUseLow, ImageInput: ImageInputUnsupported, Providers: []ProviderBinding{
@@ -515,13 +507,13 @@ var Models = append([]Model{
 		{Provider: providers.ProviderBedrock, UpstreamID: "qwen.qwen3-coder-next",
 			Price: Pricing{InputUSDPer1M: 0.500, OutputUSDPer1M: 1.200}},
 		{Provider: providers.ProviderOpenRouter, Price: Pricing{InputUSDPer1M: 0.070, OutputUSDPer1M: 0.300}},
-		{Provider: providers.ProviderConcentrate, UpstreamID: "qwen3-coder-next", ContextWindow: 256_000, Price: Pricing{InputUSDPer1M: 0.50, OutputUSDPer1M: 1.20}},
+		{Provider: providers.ProviderConcentrate, UpstreamID: "qwen3-coder-next", Price: Pricing{InputUSDPer1M: 0.50, OutputUSDPer1M: 1.20}},
 	}},
 	{ID: "qwen/qwen3-next-80b-a3b-instruct", Source: SourceOpenSource, Tier: TierMid, ContextWindow: 262_144, ImageInput: ImageInputUnsupported, AgenticUse: AgenticLow, Providers: []ProviderBinding{
 		{Provider: providers.ProviderBedrock, UpstreamID: "qwen.qwen3-next-80b-a3b-instruct",
 			Price: Pricing{InputUSDPer1M: 0.150, OutputUSDPer1M: 1.200}},
 		{Provider: providers.ProviderOpenRouter, Price: Pricing{InputUSDPer1M: 0.090, OutputUSDPer1M: 1.100}},
-		{Provider: providers.ProviderConcentrate, UpstreamID: "qwen3-next-80b-a3b", ContextWindow: 256_000, Price: Pricing{InputUSDPer1M: 0.14, OutputUSDPer1M: 1.20}},
+		{Provider: providers.ProviderConcentrate, UpstreamID: "qwen3-next-80b-a3b", Price: Pricing{InputUSDPer1M: 0.14, OutputUSDPer1M: 1.20}},
 	}},
 	{ID: "deepseek/deepseek-v4-flash", Source: SourceOpenSource, ContextWindow: 1_048_576, ImageInput: ImageInputUnsupported, AgenticUse: AgenticLow, Providers: []ProviderBinding{
 		{Provider: providers.ProviderOpenRouter, Price: Pricing{InputUSDPer1M: 0.140, OutputUSDPer1M: 0.280, CacheReadMultiplier: 0.10}},
@@ -529,7 +521,7 @@ var Models = append([]Model{
 			Price: Pricing{InputUSDPer1M: 0.280, OutputUSDPer1M: 0.560, CacheReadMultiplier: 0.07 / 0.280}},
 		{Provider: providers.ProviderWaferAnthropic, UpstreamID: "DeepSeek-V4-Flash-0731-Fast",
 			Price: Pricing{InputUSDPer1M: 0.280, OutputUSDPer1M: 0.560, CacheReadMultiplier: 0.07 / 0.280}},
-		{Provider: providers.ProviderConcentrate, UpstreamID: "deepseek-v4-flash-0731", ContextWindow: 1_000_000, Price: Pricing{InputUSDPer1M: 0.44, OutputUSDPer1M: 1.32, CacheReadMultiplier: 0.028 / 0.44}},
+		{Provider: providers.ProviderConcentrate, UpstreamID: "deepseek-v4-flash-0731", Price: Pricing{InputUSDPer1M: 0.44, OutputUSDPer1M: 1.32, CacheReadMultiplier: 0.028 / 0.44}},
 	}},
 	{ID: "deepseek/deepseek-v4.1-flash", Source: SourceOpenSource, Tier: TierLow, ContextWindow: 1_048_576, Providers: []ProviderBinding{
 		{Provider: providers.ProviderMakora, UpstreamID: "deepseek-ai/DeepSeek-V4.1-Flash",
@@ -537,7 +529,7 @@ var Models = append([]Model{
 		{Provider: providers.ProviderFireworks, UpstreamID: "accounts/fireworks/models/deepseek-v4p1-flash",
 			Price: Pricing{InputUSDPer1M: 0.220, OutputUSDPer1M: 0.660, CacheReadMultiplier: 0.007 / 0.220}},
 		{Provider: providers.ProviderOpenRouter, Price: Pricing{InputUSDPer1M: 0.100, OutputUSDPer1M: 0.500, CacheReadMultiplier: 0.10}},
-		{Provider: providers.ProviderConcentrate, UpstreamID: "deepseek-v4-1-flash", ContextWindow: 1_000_000, Price: Pricing{InputUSDPer1M: 0.375, OutputUSDPer1M: 1.50, CacheReadMultiplier: 0.008 / 0.375}},
+		{Provider: providers.ProviderConcentrate, UpstreamID: "deepseek-v4-1-flash", Price: Pricing{InputUSDPer1M: 0.375, OutputUSDPer1M: 1.50, CacheReadMultiplier: 0.008 / 0.375}},
 	}},
 	{ID: "inclusionai/ling-3.0-flash", Source: SourceOpenSource, Tier: TierLow, ContextWindow: 262_144, MaxOutputTokens: 32_768, ImageInput: ImageInputUnsupported, Providers: []ProviderBinding{
 		{Provider: providers.ProviderDeepInfra, UpstreamID: "inclusionAI/Ling-3.0-flash",
@@ -563,7 +555,7 @@ var Models = append([]Model{
 		{Provider: providers.ProviderFireworks, UpstreamID: "accounts/fireworks/models/deepseek-v4-pro",
 			Price: Pricing{InputUSDPer1M: 1.740, OutputUSDPer1M: 3.480, CacheReadMultiplier: 0.0862}},
 		{Provider: providers.ProviderOpenRouter, Price: Pricing{InputUSDPer1M: 0.435, OutputUSDPer1M: 0.870, CacheReadMultiplier: 0.10}},
-		{Provider: providers.ProviderConcentrate, UpstreamID: "deepseek-v4-pro", ContextWindow: 1_000_000, Price: Pricing{InputUSDPer1M: 1.65, OutputUSDPer1M: 3.301, CacheReadMultiplier: 0.138 / 1.65}},
+		{Provider: providers.ProviderConcentrate, UpstreamID: "deepseek-v4-pro", Price: Pricing{InputUSDPer1M: 1.65, OutputUSDPer1M: 3.301, CacheReadMultiplier: 0.138 / 1.65}},
 	}},
 	{ID: "deepseek/deepseek-v4-pro-0813", Source: SourceOpenSource, Tier: TierMid, ContextWindow: 1_048_576, ImageInput: ImageInputUnsupported, Providers: []ProviderBinding{
 		{Provider: providers.ProviderFireworks, UpstreamID: "accounts/fireworks/models/deepseek-v4-pro",
@@ -575,7 +567,7 @@ var Models = append([]Model{
 		{Provider: providers.ProviderBedrock, UpstreamID: "moonshotai.kimi-k2.5",
 			Price: Pricing{InputUSDPer1M: 0.600, OutputUSDPer1M: 3.000}},
 		{Provider: providers.ProviderOpenRouter, Price: Pricing{InputUSDPer1M: 0.440, OutputUSDPer1M: 2.000}},
-		{Provider: providers.ProviderConcentrate, UpstreamID: "kimi-k2-5", ContextWindow: 256_000, Price: Pricing{InputUSDPer1M: 0.60, OutputUSDPer1M: 3.00, CacheReadMultiplier: 0.10 / 0.60}},
+		{Provider: providers.ProviderConcentrate, UpstreamID: "kimi-k2-5", Price: Pricing{InputUSDPer1M: 0.60, OutputUSDPer1M: 3.00, CacheReadMultiplier: 0.10 / 0.60}},
 	}},
 	{ID: "moonshotai/kimi-k2.6", Source: SourceOpenSource, Tier: TierHigh, ContextWindow: 262_144, ImageInput: ImageInputUnsupported, Providers: []ProviderBinding{
 		{Provider: providers.ProviderFireworks, UpstreamID: "accounts/fireworks/models/kimi-k2p6",
@@ -651,7 +643,7 @@ var Models = append([]Model{
 		{Provider: providers.ProviderFireworks, UpstreamID: "accounts/fireworks/models/glm-5p1",
 			Price: Pricing{InputUSDPer1M: 1.400, OutputUSDPer1M: 4.400, CacheReadMultiplier: 0.26 / 1.40}},
 		{Provider: providers.ProviderOpenRouter, Price: Pricing{InputUSDPer1M: 0.980, OutputUSDPer1M: 3.080, CacheReadMultiplier: 0.18 / 0.98}},
-		{Provider: providers.ProviderConcentrate, UpstreamID: "glm-5.1", ContextWindow: 202_745, Price: Pricing{InputUSDPer1M: 1.40, OutputUSDPer1M: 4.40, CacheReadMultiplier: 0.26 / 1.40}},
+		{Provider: providers.ProviderConcentrate, UpstreamID: "glm-5.1", Price: Pricing{InputUSDPer1M: 1.40, OutputUSDPer1M: 4.40, CacheReadMultiplier: 0.26 / 1.40}},
 	}},
 	{ID: "z-ai/glm-5.2", Source: SourceOpenSource, Tier: TierHigh, ContextWindow: 1_048_576, ImageInput: ImageInputUnsupported, Providers: []ProviderBinding{
 		{Provider: providers.ProviderTogether, UpstreamID: "zai-org/GLM-5.2",
@@ -678,7 +670,7 @@ var Models = append([]Model{
 			Price: Pricing{InputUSDPer1M: 0.150, OutputUSDPer1M: 0.500, CacheReadMultiplier: 0.03 / 0.150}},
 		{Provider: providers.ProviderFireworks, UpstreamID: "accounts/fireworks/models/glm-5p3-flash",
 			Price: Pricing{InputUSDPer1M: 0.150, OutputUSDPer1M: 0.500, CacheReadMultiplier: 0.03 / 0.150}},
-		{Provider: providers.ProviderConcentrate, UpstreamID: "glm-5.3-flash", ContextWindow: 1_048_544, Price: Pricing{InputUSDPer1M: 0.45, OutputUSDPer1M: 1.50, CacheReadMultiplier: 0.20}},
+		{Provider: providers.ProviderConcentrate, UpstreamID: "glm-5.3-flash", Price: Pricing{InputUSDPer1M: 0.45, OutputUSDPer1M: 1.50, CacheReadMultiplier: 0.20}},
 	}},
 	{ID: "mistralai/mistral-small-2603", Source: SourceOpenSource, Tier: TierMid, ContextWindow: 262_144, Providers: []ProviderBinding{
 		{Provider: providers.ProviderOpenRouter, Price: Pricing{InputUSDPer1M: 0.200, OutputUSDPer1M: 0.600, CacheReadMultiplier: 0.10}},
