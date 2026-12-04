@@ -2,10 +2,12 @@ package main
 
 import (
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 
 	"weave-os/router/internal/observability/otel"
+	"weave-os/router/internal/router/catalog"
 )
 
 // TestFmtPriceRoundsAwayFloat64Artifacts pins fmtPrice to a clean decimal form
@@ -105,5 +107,42 @@ func TestCheckedInBenchPricingIsCurrent(t *testing.T) {
 	}
 	if string(got) != string(want) {
 		t.Fatal("bench/weave_bench/prices.generated.json is stale; run go run ./cmd/genprices")
+	}
+}
+
+func TestCheckedInCatalogExportIsCurrent(t *testing.T) {
+	want, err := buildCatalogExport()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile("../../" + catalogExportPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(want) {
+		t.Fatalf("%s is stale; run make generate-statusline", catalogExportPath)
+	}
+}
+
+func TestCatalogExportModelIDRulesCompile(t *testing.T) {
+	for _, stage := range catalog.ModelIDCandidateStages {
+		for _, rewrite := range stage {
+			if _, err := regexp.Compile(rewrite.Pattern); err != nil {
+				t.Fatalf("pattern %q: %v", rewrite.Pattern, err)
+			}
+		}
+	}
+}
+
+func TestCatalogExportKeepsSpendReportingModelsUnroutable(t *testing.T) {
+	routable := map[string]bool{}
+	for _, model := range catalog.Models {
+		routable[model.ID] = true
+	}
+	for _, model := range catalog.SpendReportingModels {
+		exported := exportModel(model, false)
+		if exported.Routable || routable[model.ID] {
+			t.Fatalf("spend-reporting model %s is routable", model.ID)
+		}
 	}
 }

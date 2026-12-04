@@ -71,6 +71,7 @@ go_generated_artifacts=(
 	install/install.sh
 	install/pi-router/src/pricing.generated.ts
 	bench/weave_bench/prices.generated.json
+	export/model_catalog.json
 )
 
 # Directories holding at least one Go source file in either tree. A file's
