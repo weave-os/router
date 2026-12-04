@@ -29,8 +29,7 @@ func StripCollaborationEncryptionMarkers(body []byte) ([]byte, error) {
 	collectCollaborationMarkers(gjson.GetBytes(body, "tools"), "", "tools", 0, &markers)
 	for index, item := range gjson.GetBytes(body, "input").Array() {
 		if item.Get("type").Str == "additional_tools" {
-			path := "input." + strconv.Itoa(index) + ".tools"
-			collectCollaborationMarkers(item.Get("tools"), "", path, 0, &markers)
+			collectCollaborationMarkers(item.Get("tools"), "", "input."+strconv.Itoa(index)+".tools", 0, &markers)
 		}
 	}
 	out := body
@@ -108,8 +107,8 @@ func isPlaintextCollaborationCall(item gjson.Result) bool {
 	if _, ok := plaintextCollaborationTools[item.Get("name").Str]; !ok {
 		return false
 	}
-	marker := item.Get("encrypted_function_args")
-	return !marker.Exists() || marker.Type == gjson.Null
+	encryptedArgs := item.Get("encrypted_function_args")
+	return !encryptedArgs.Exists() || encryptedArgs.Type == gjson.Null
 }
 
 func (t *ResponsesWriter) writeCollaborationMarkedNativeEvent(event, delimiter []byte) error {
