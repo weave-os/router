@@ -20,7 +20,7 @@ func nearWindowPrompt(t *testing.T) []byte {
 	t.Helper()
 	m, ok := catalog.ByID(nearWindowModel)
 	require.True(t, ok)
-	filler := strings.Repeat("a", (m.ContextWindow-m.MaxOutputTokens/2)*4)
+	filler := strings.Repeat("a", (m.ContextWindow-m.MaxOutputTokens/2)*3)
 	return []byte(fmt.Sprintf(`{"model":"auto","messages":[{"role":"user","content":%q}]}`, filler))
 }
 
@@ -34,7 +34,7 @@ func requireDefaultFitsWindow(t *testing.T, body, out []byte) {
 	}
 	require.True(t, ok, "outbound body has no output limit")
 	m, _ := catalog.ByID(nearWindowModel)
-	require.LessOrEqual(t, int(limit)+len(body)/4, m.ContextWindow)
+	require.LessOrEqual(t, int(limit)+len(body)/3, m.ContextWindow)
 	require.GreaterOrEqual(t, int(limit), 8192)
 }
 

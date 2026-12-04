@@ -61,6 +61,8 @@ var modelMaxOutputTokens = map[string]int{
 
 const defaultMaxOutputTokenCap = 8192
 
+const denseBytesPerToken = 3
+
 func modelOutputTokenCap(model string) int {
 	modelID := router.StripDateSuffix(model)
 	if m, ok := catalog.ByID(modelID); ok && m.MaxOutputTokens > 0 {
@@ -82,7 +84,7 @@ func modelOutputTokenLimit(model string) int64 {
 func defaultOutputTokensForPrompt(opts EmitOptions, body []byte) int64 {
 	limit := modelOutputTokenLimit(opts.TargetModel)
 	window := catalog.ContextWindowForBinding(router.StripDateSuffix(opts.TargetModel), opts.TargetProvider)
-	room := int64(window - len(body)/contentBytesPerToken)
+	room := int64(window - len(body)/denseBytesPerToken)
 	return min(limit, max(room, min(limit, defaultMaxOutputTokenCap)))
 }
 
