@@ -44,7 +44,7 @@ func TestResponsesWriter_GeminiThoughtSignatureSurvivesCodexRoundTrip(t *testing
 
 	var callID string
 	for _, raw := range items {
-		item := raw.(map[string]any)
+		item := mustAs[map[string]any](t, raw)
 		if item["type"] == "function_call" {
 			callID = mustAs[string](t, item["call_id"])
 		}
