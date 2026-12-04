@@ -244,7 +244,7 @@ jobs:
       - name: Check billing debit idempotency on ephemeral Postgres
         env:
           ROUTER_TEST_DATABASE_URL: postgres://router:router@localhost:5432/router?sslmode=disable&search_path=router
-        run: go test -count=1 ./internal/postgres -run '^TestDebitInference_'
+        run: go test -count=1 -v ./internal/postgres -run '^TestDebitInference_' | tee debit-tests.log && grep -q -- '--- PASS: TestDebitInference_' debit-tests.log
 
       - name: Check subscriber entitlement projection on ephemeral Postgres
         env:

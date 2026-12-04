@@ -183,7 +183,7 @@ func (b *failingPrepaidBook) Balance(context.Context, billing.Owner) (int64, err
 
 func (b *failingPrepaidBook) Debit(context.Context, billing.PrepaidDebit) (int64, error) {
 	b.calls++
-	return 0, errors.New("transient database error")
+	return 0, fmt.Errorf("%w: %w", billing.ErrPrepaidDebitFailed, errors.New("transient database error"))
 }
 
 func TestFireBilling_DoesNotRetryInternalTestBudgetDebits(t *testing.T) {
@@ -216,7 +216,7 @@ func TestApplyBillingAccountingOutcome_MarksUnbilled(t *testing.T) {
 	tel := turnrecord.InsertTelemetryParams{}
 	applyBillingAccountingOutcome(&tel, billingDebitResult{attempted: true})
 
-	if tel.AccountingOutcome != string(inference.AccountingOutcomeUnbilled) {
+	if tel.AccountingOutcome != inference.AccountingOutcomeUnbilled {
 		t.Fatalf("accounting outcome = %q, want %q", tel.AccountingOutcome, inference.AccountingOutcomeUnbilled)
 	}
 	if tel.Inference != nil {
