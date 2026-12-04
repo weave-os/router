@@ -37,7 +37,6 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 	if returnErr != nil {
 		return returnErr
 	}
-	ctx = requestcontext.WithContentLogging(ctx, s.effectiveCaptureMode(ctx) != capture.Off)
 	ctx, err := s.checkUserMonthlySpendLimit(ctx, r.Header, r.URL.Path)
 	if err != nil {
 		return err
@@ -84,9 +83,7 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 		"total_input_tokens", feats.Tokens,
 	)
 
-	if s.effectiveCaptureMode(ctx) != capture.Off {
-		iolog.LogInboundRequestDiagnostics(log, env)
-	}
+	iolog.LogInboundRequestDiagnostics(ctx, log, env)
 
 	subAgentHint := r.Header.Get("x-weave-subagent-type")
 

@@ -15,8 +15,6 @@ import (
 )
 
 type turnAdmissionServices interface {
-	withClassifierInput(ctx context.Context, strategy router.Strategy, body []byte, endpoint router.TranslationEndpoint) (context.Context, error)
-	effectiveCaptureMode(ctx context.Context) capture.Mode
 	checkUserMonthlySpendLimit(ctx context.Context, headers http.Header, routePath string) (context.Context, error)
 	withUsageObserver(ctx context.Context, headers http.Header) context.Context
 	withRateLimitTurn(ctx context.Context) (context.Context, *dispatch.ThrottleLedger)
@@ -25,16 +23,13 @@ type turnAdmissionServices interface {
 
 var _ turnAdmissionServices = (*Service)(nil)
 
-func withTurnInput(ctx context.Context, s turnAdmissionServices, body []byte, headers http.Header, endpoint router.TranslationEndpoint) (context.Context, router.Strategy, error) {
+func withTurnInput(ctx context.Context, s *Service, body []byte, headers http.Header, endpoint router.TranslationEndpoint) (context.Context, router.Strategy, error) {
 	ctx = withAttemptTrace(ctx, body, headers)
-	ctx, strategy, err := withTurnClassifierInput(ctx, s, body, endpoint)
-	if err != nil {
-		return ctx, strategy, err
-	}
-	return requestcontext.WithContentLogging(ctx, s.effectiveCaptureMode(ctx) != capture.Off), strategy, nil
+	return withTurnClassifierInput(ctx, s, body, endpoint)
 }
 
-func withTurnClassifierInput(ctx context.Context, s turnAdmissionServices, body []byte, endpoint router.TranslationEndpoint) (context.Context, router.Strategy, error) {
+func withTurnClassifierInput(ctx context.Context, s *Service, body []byte, endpoint router.TranslationEndpoint) (context.Context, router.Strategy, error) {
+	ctx = requestcontext.WithContentLogging(ctx, s.effectiveCaptureMode(ctx) == capture.Full && s.redactor == nil)
 	strategy := router.StrategyFromContext(ctx)
 	ctx, err := s.withClassifierInput(ctx, strategy, body, endpoint)
 	return ctx, strategy, err

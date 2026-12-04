@@ -72,9 +72,8 @@ namespaces are golden-pinned for the same reason.
 
 ## Other context values
 
-- `ContentLoggingAllowed` defaults to true when unset (admin, passthrough,
-  tests); the serving path clears it for zero-retention installations so
-  adapters and httputil never log their bodies.
+- `ContentLoggingAllowed` defaults to false. The serving path opts into raw
+  previews only for effective `full` capture without a redactor.
 - `ServingIdentity` is verified admission metadata, never client headers.
   `ServingStateKey` returns the key unchanged for legacy requests and a
   namespace-scoped digest for managed ones, so late writes cannot mutate a
