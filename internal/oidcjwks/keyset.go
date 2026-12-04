@@ -122,12 +122,9 @@ func (k *KeySet) refresh(ctx context.Context, issuerURL string) (cachedSet, erro
 	v, err, _ := k.group.Do(issuerURL, func() (any, error) {
 		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fetchTimeout)
 		defer cancel()
-		keys, skipped, err := k.fetch(fetchCtx, issuerURL)
+		keys, err := k.fetch(fetchCtx, issuerURL)
 		k.mu.Lock()
 		defer k.mu.Unlock()
-		if err == nil {
-			err = k.lostLastGoodKey(issuerURL, keys, skipped)
-		}
 		if err != nil {
 			k.failures[issuerURL] = refreshFailure{at: k.now(), err: err}
 			return cachedSet{}, err
@@ -147,63 +144,44 @@ func (k *KeySet) refresh(ctx context.Context, issuerURL string) (cachedSet, erro
 	return set, nil
 }
 
-func (k *KeySet) lostLastGoodKey(issuerURL string, keys map[string]crypto.PublicKey, skipped []string) error {
-	previous, ok := k.sets[issuerURL]
-	if !ok || k.now().Sub(previous.fetchedAt) >= StaleKeyGrace {
-		return nil
-	}
-	for _, kid := range skipped {
-		if _, stillServed := keys[kid]; stillServed {
-			continue
-		}
-		if _, wasGood := previous.keys[kid]; wasGood {
-			return fmt.Errorf("%w: last-good key %q can no longer be parsed", ErrFetch, kid)
-		}
-	}
-	return nil
-}
-
-func (k *KeySet) fetch(ctx context.Context, issuerURL string) (map[string]crypto.PublicKey, []string, error) {
+func (k *KeySet) fetch(ctx context.Context, issuerURL string) (map[string]crypto.PublicKey, error) {
 	var discovery struct {
 		Issuer  string `json:"issuer"`
 		JWKSURI string `json:"jwks_uri"`
 	}
 	if err := k.getJSON(ctx, strings.TrimSuffix(issuerURL, "/")+discoveryPath, &discovery); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if discovery.Issuer != issuerURL {
-		return nil, nil, fmt.Errorf("%w: discovery issuer %q does not match %q", errUntrustedDiscovery, discovery.Issuer, issuerURL)
+		return nil, fmt.Errorf("%w: discovery issuer %q does not match %q", errUntrustedDiscovery, discovery.Issuer, issuerURL)
 	}
 	if parsed, err := url.Parse(discovery.JWKSURI); err != nil || parsed.Scheme != "https" || parsed.Host == "" {
-		return nil, nil, fmt.Errorf("%w: jwks_uri must be an https URL", errUntrustedDiscovery)
+		return nil, fmt.Errorf("%w: jwks_uri must be an https URL", errUntrustedDiscovery)
 	}
 	var set struct {
 		Keys []json.RawMessage `json:"keys"`
 	}
 	if err := k.getJSON(ctx, discovery.JWKSURI, &set); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	keys := make(map[string]crypto.PublicKey, len(set.Keys))
-	parsed := 0
-	var skipped []string
+	skipped := 0
 	for _, member := range set.Keys {
 		var key jose.JSONWebKey
 		if err := key.UnmarshalJSON(member); err != nil {
-			kid := jwkMemberKeyID(member)
-			skipped = append(skipped, kid)
-			observability.FromContext(ctx).Debug("Skipping OIDC issuer JWKS member that cannot be parsed", "issuer", issuerURL, "kid", kid, "err", err)
+			skipped++
+			observability.FromContext(ctx).Debug("Skipping OIDC issuer JWKS member that cannot be parsed", "issuer", issuerURL, "kid", jwkMemberKeyID(member), "err", err)
 			continue
 		}
-		parsed++
 		if key.KeyID == "" || key.Use == "enc" || !key.IsPublic() || !key.Valid() {
 			continue
 		}
 		keys[key.KeyID] = key.Key
 	}
-	if len(set.Keys) > 0 && parsed == 0 {
-		return nil, nil, fmt.Errorf("%w: no JWKS member could be parsed", ErrFetch)
+	if skipped > 0 && len(keys) == 0 {
+		return nil, fmt.Errorf("%w: no usable key left after skipping %d JWKS members that cannot be parsed", ErrFetch, skipped)
 	}
-	return keys, skipped, nil
+	return keys, nil
 }
 
 func jwkMemberKeyID(member json.RawMessage) string {

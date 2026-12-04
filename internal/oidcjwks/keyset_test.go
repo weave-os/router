@@ -315,12 +315,50 @@ func TestKeySetKeepsLastGoodKeysWhenNoJWKSMemberCanBeParsed(t *testing.T) {
 	require.ErrorIs(t, err, oidcjwks.ErrFetch)
 }
 
-func TestKeySetKeepsALastGoodKeyThatTheIssuerRepublishesUnparsable(t *testing.T) {
-	republished := map[string]string{
+func rsaMember(t *testing.T, kid, use string) (*rsa.PrivateKey, string) {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	raw, err := json.Marshal(jose.JSONWebKey{Key: &key.PublicKey, KeyID: kid, Algorithm: "RS256", Use: use})
+	require.NoError(t, err)
+	return key, string(raw)
+}
+
+func republishedUnparsableK1(t *testing.T) map[string]string {
+	t.Helper()
+	return map[string]string{
 		"unknown key type":                `{"kty":"AKP","alg":"ML-DSA-44","kid":"k1","pub":"AAAA"}`,
 		"x5c that does not match the key": mismatchedX5CMember(t, "k1"),
 	}
-	for name, k1 := range republished {
+}
+
+func TestKeySetDropsALastGoodKeyTheIssuerRepublishesUnparsable(t *testing.T) {
+	for name, k1 := range republishedUnparsableK1(t) {
+		t.Run(name, func(t *testing.T) {
+			issuer := newIssuerServer(t)
+			issuer.publish(t, "k1")
+			now := time.Date(2026, 5, 5, 0, 0, 0, 0, time.UTC)
+			keys := oidcjwks.New(issuer.server.Client(), func() time.Time { return now })
+			_, err := keys.VerificationKey(context.Background(), issuer.server.URL, "k1")
+			require.NoError(t, err)
+
+			// The issuer now serves k1 in a form go-jose rejects next to a new key that
+			// parses, so k1 is treated like a key the issuer withdrew.
+			rotated, k2 := rsaMember(t, "k2", "sig")
+			issuer.publishRaw(`{"keys":[` + k1 + `,` + k2 + `]}`)
+
+			now = now.Add(oidcjwks.DefaultTTL + time.Second)
+			_, err = keys.VerificationKey(context.Background(), issuer.server.URL, "k1")
+			require.ErrorIs(t, err, auth.ErrInvalidToken, "a key the issuer no longer publishes in a usable form is not trusted")
+			got, err := keys.VerificationKey(context.Background(), issuer.server.URL, "k2")
+			require.NoError(t, err, "the keys that do parse are served right away")
+			assert.Equal(t, &rotated.PublicKey, got)
+		})
+	}
+}
+
+func TestKeySetKeepsLastGoodKeysWhenSkippingLeavesNoUsableKey(t *testing.T) {
+	for name, k1 := range republishedUnparsableK1(t) {
 		t.Run(name, func(t *testing.T) {
 			issuer := newIssuerServer(t)
 			original := issuer.publish(t, "k1")
@@ -329,25 +367,37 @@ func TestKeySetKeepsALastGoodKeyThatTheIssuerRepublishesUnparsable(t *testing.T)
 			_, err := keys.VerificationKey(context.Background(), issuer.server.URL, "k1")
 			require.NoError(t, err)
 
-			// k1 comes back in a form go-jose cannot parse while a new key still parses,
-			// so skipping it alone would drop a key the router trusted ten minutes ago.
-			rotated, err := rsa.GenerateKey(rand.Reader, 2048)
-			require.NoError(t, err)
-			k2, err := json.Marshal(jose.JSONWebKey{Key: &rotated.PublicKey, KeyID: "k2", Algorithm: "RS256", Use: "sig"})
-			require.NoError(t, err)
-			issuer.publishRaw(`{"keys":[` + k1 + `,` + string(k2) + `]}`)
+			// Every other member parses but none can verify a token, so the document
+			// is treated like an unreachable issuer rather than an empty key set.
+			_, enc := rsaMember(t, "enc-rsa", "enc")
+			_, noKid := rsaMember(t, "", "sig")
+			issuer.publishRaw(`{"keys":[` + k1 + `,` + enc + `,` + noKid + `]}`)
 
 			now = now.Add(oidcjwks.DefaultTTL + time.Second)
 			got, err := keys.VerificationKey(context.Background(), issuer.server.URL, "k1")
-			require.NoError(t, err, "a last-good key that stops parsing is covered by the grace like an outage")
+			require.NoError(t, err)
 			assert.Equal(t, &original.PublicKey, got)
 
 			now = now.Add(oidcjwks.StaleKeyGrace)
 			_, err = keys.VerificationKey(context.Background(), issuer.server.URL, "k1")
-			require.ErrorIs(t, err, auth.ErrInvalidToken, "once the grace is over the unparsable k1 is no longer trusted")
-			got, err = keys.VerificationKey(context.Background(), issuer.server.URL, "k2")
-			require.NoError(t, err, "the keys that do parse are served once the grace is over")
-			assert.Equal(t, &rotated.PublicKey, got)
+			require.ErrorIs(t, err, oidcjwks.ErrFetch)
 		})
 	}
+}
+
+func TestKeySetAcceptsAJWKSWithoutUsableKeysWhenEveryMemberParses(t *testing.T) {
+	issuer := newIssuerServer(t)
+	issuer.publish(t, "k1")
+	now := time.Date(2026, 5, 5, 0, 0, 0, 0, time.UTC)
+	keys := oidcjwks.New(issuer.server.Client(), func() time.Time { return now })
+	_, err := keys.VerificationKey(context.Background(), issuer.server.URL, "k1")
+	require.NoError(t, err)
+
+	// Unchanged from before members were parsed one by one: with nothing skipped,
+	// a document that withdraws every signing key is taken at its word.
+	_, enc := rsaMember(t, "enc-rsa", "enc")
+	issuer.publishRaw(`{"keys":[` + enc + `]}`)
+	now = now.Add(oidcjwks.DefaultTTL + time.Second)
+	_, err = keys.VerificationKey(context.Background(), issuer.server.URL, "k1")
+	require.ErrorIs(t, err, auth.ErrInvalidToken)
 }
