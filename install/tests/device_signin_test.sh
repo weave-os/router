@@ -190,6 +190,22 @@ out="$(env HOME="$home" XDG_CACHE_HOME="$home/.cache" TMPDIR="$work/tmp" PATH="$
 check "--non-interactive still needs an explicit key" has "$out" "--non-interactive set but WEAVE_ROUTER_KEY is empty"
 check "--non-interactive does not install the signed-in key" lacks "$(cat "$home/.codex/config.toml" 2>/dev/null)" "rk_signed_in_device"
 
+home="$work/headless"
+pty_install "$home" '\n' -- --claude >/dev/null
+out="$(env HOME="$home" XDG_CACHE_HOME="$home/.cache" TMPDIR="$work/tmp" PATH="$test_path" NO_COLOR=1 \
+  FAKE_STATE_DIR="$home/state" WEAVE_APP_URL="https://app.test" \
+  setsid bash "$installer" --codex --scope user --email dev@example.com --base-url http://127.0.0.1:9 </dev/null 2>&1)"
+check "a run with no terminal does not install the signed-in key" lacks "$(cat "$home/.codex/config.toml" 2>/dev/null)" "rk_signed_in_device"
+check "a run with no terminal asks for an explicit key" has "$out" "No controlling terminal"
+
+home="$work/relative-xdg"
+pty_install "$home" '\n' -- --claude >/dev/null
+mkdir -p "$home/repo"
+(cd "$home/repo" && printf 'rk_pasted_relative_xdg\n' | env HOME="$home" XDG_CACHE_HOME="$home/.cache" TMPDIR="$work/tmp" PATH="$test_path" NO_COLOR=1 \
+  FAKE_STATE_DIR="$home/state" WEAVE_APP_URL="https://app.test" XDG_CONFIG_HOME=.config \
+  script -qe -c "bash $(printf '%q' "$installer") --opencode --scope user --email dev@example.com --base-url http://127.0.0.1:9" /dev/null >/dev/null 2>&1)
+check "a relative XDG_CONFIG_HOME does not get the signed-in key" lacks "$(cat "$home/repo/.config/opencode/opencode.json" 2>/dev/null)" "rk_signed_in_device"
+
 home="$work/other-router"
 pty_install "$home" '\n' -- --claude >/dev/null
 printf 'http://127.0.0.1:8 rk_signed_in_device\n' >"$home/.weave/router-keys"

@@ -5794,8 +5794,15 @@ installed_key=""
 # that could have prompted for it, never a checkout or --dir another party controls.
 machine_signed_in_key=""
 [ "$rotate_key" = "true" ] || [ "$mode" = "update" ] || machine_signed_in_key="$(read_signed_in_key)"
+# `[ -r /dev/tty ]` is true with no controlling terminal, so only an open proves one.
+user_config_dir_absolute="true"
+case "$target" in
+  opencode) case "${XDG_CONFIG_HOME:-/}" in /*) ;; *) user_config_dir_absolute="false" ;; esac ;;
+  copilot) case "${COPILOT_HOME:-/}" in /*) ;; *) user_config_dir_absolute="false" ;; esac ;;
+esac
 signed_in_key=""
-if [ "$non_interactive" != "true" ] && [ "$scope" = "user" ] && [ -z "$install_dir" ]; then
+if [ "$non_interactive" != "true" ] && [ "$scope" = "user" ] && [ -z "$install_dir" ] &&
+  [ "$user_config_dir_absolute" = "true" ] && { : </dev/tty; } 2>/dev/null; then
   signed_in_key="$machine_signed_in_key"
 fi
 
@@ -5831,7 +5838,7 @@ elif [ "$non_interactive" = "true" ]; then
 else
   # If /dev/tty isn't available (e.g. CI without a controlling terminal) the
   # user must use --non-interactive.
-  if [ ! -r /dev/tty ]; then
+  if ! { : </dev/tty; } 2>/dev/null; then
     err "No controlling terminal — set WEAVE_ROUTER_KEY and re-run with --non-interactive."
     exit 1
   fi
