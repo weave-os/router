@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"weave-os/router/internal/providers"
@@ -29,6 +30,33 @@ func clampOpenAIToolCallID(id string) string {
 	}
 	sum := sha256.Sum256([]byte(cleanID))
 	return "tc_" + hex.EncodeToString(sum[:20])
+}
+
+func clampChatToolCallIDs(body []byte) ([]byte, error) {
+	out := body
+	clamp := func(path, id string) error {
+		if len(id) <= maxToolCallIDLen && !strings.Contains(id, thoughtSignatureIDDelimiter) {
+			return nil
+		}
+		clamped, err := sjson.SetBytes(out, path, clampOpenAIToolCallID(id))
+		if err != nil {
+			return fmt.Errorf("clamp chat tool call id at %s: %w", path, err)
+		}
+		out = clamped
+		return nil
+	}
+	for i, msg := range gjson.GetBytes(body, "messages").Array() {
+		prefix := "messages." + strconv.Itoa(i)
+		if err := clamp(prefix+".tool_call_id", msg.Get("tool_call_id").Str); err != nil {
+			return nil, err
+		}
+		for j, call := range msg.Get("tool_calls").Array() {
+			if err := clamp(prefix+".tool_calls."+strconv.Itoa(j)+".id", call.Get("id").Str); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return out, nil
 }
 
 func hasNonEmptyTools(body []byte) bool {
@@ -163,6 +191,10 @@ func stablePromptCacheKey(body []byte) string {
 func (e *RequestEnvelope) buildOpenAIFromOpenAI(opts EmitOptions) ([]byte, error) {
 	ov := resolveOpenAIOverrides(e.body, opts)
 	body, err := e.emitSameFormat(ov)
+	if err != nil {
+		return nil, err
+	}
+	body, err = clampChatToolCallIDs(body)
 	if err != nil {
 		return nil, err
 	}
