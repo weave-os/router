@@ -1,5 +1,5 @@
 {
-  "pricing_version": "catalog-sha256:eca94098bf2b6d70",
+  "pricing_version": "catalog-sha256:2924b59bf2ec8d2a",
   "models": [
     {
       "id": "claude-fable-5",
@@ -1827,7 +1827,7 @@
       "routable": false,
       "tier": "",
       "provider": "",
-      "vendor": "xai",
+      "vendor": "x-ai",
       "price": null
     },
     {
@@ -1835,7 +1835,7 @@
       "routable": true,
       "tier": "high",
       "provider": "xai",
-      "vendor": "xai",
+      "vendor": "x-ai",
       "roster_id": "x-ai/grok-4.5",
       "price": {
         "input_pico_usd_per_token": 2000000,
@@ -1850,7 +1850,7 @@
       "routable": false,
       "tier": "",
       "provider": "",
-      "vendor": "xai",
+      "vendor": "x-ai",
       "price": null
     },
     {
@@ -1858,7 +1858,7 @@
       "routable": true,
       "tier": "high",
       "provider": "xai",
-      "vendor": "xai",
+      "vendor": "x-ai",
       "roster_id": "x-ai/grok-4.6",
       "price": {
         "input_pico_usd_per_token": 2000000,
@@ -1873,7 +1873,7 @@
       "routable": true,
       "tier": "high",
       "provider": "xai",
-      "vendor": "xai",
+      "vendor": "x-ai",
       "roster_id": "x-ai/grok-4.7",
       "price": {
         "input_pico_usd_per_token": 2000000,

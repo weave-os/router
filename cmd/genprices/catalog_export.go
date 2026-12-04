@@ -136,13 +136,14 @@ func exportModel(model catalog.Model, routable bool) (exportedModel, error) {
 	if err != nil {
 		return exportedModel{}, fmt.Errorf("model %s: %w", model.ID, err)
 	}
+	rosterID := armid.ForModel(model)
 	exported := exportedModel{
 		ID:       model.ID,
 		Routable: routable,
 		Tier:     model.Tier.String(),
 		Provider: primary.Provider,
-		Vendor:   modelVendor(model.ID, primary.Provider),
-		RosterID: armid.ForModel(model),
+		Vendor:   modelVendor(model.ID, rosterID, primary.Provider),
+		RosterID: rosterID,
 		Price:    &price,
 	}
 	if exported.LongContext, err = exportLongContext(primary.Price, primary.Provider); err != nil {
@@ -175,9 +176,11 @@ func exportLongContext(price catalog.Pricing, provider string) (*exportedLongCon
 	return &exportedLongContext{ThresholdTokens: price.LongContext.ThresholdTokens, exportedPrice: longContextPrice}, nil
 }
 
-func modelVendor(modelID, primaryProvider string) string {
-	if vendor, _, namespaced := strings.Cut(modelID, "/"); namespaced {
-		return vendor
+func modelVendor(modelID, rosterID, primaryProvider string) string {
+	for _, namespacedID := range []string{modelID, rosterID} {
+		if vendor, _, namespaced := strings.Cut(namespacedID, "/"); namespaced {
+			return vendor
+		}
 	}
 	return primaryProvider
 }
