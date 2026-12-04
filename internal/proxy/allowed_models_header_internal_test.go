@@ -316,7 +316,7 @@ func TestParseAllowedModelsHeader_GatewayNameSharedByTwoModelsIsUnknown(t *testi
 		"one key": {providers.ProviderOpenAIGateway: {testSol: "shared-name", testTerra: "shared-name"}},
 		"two keys": {
 			providers.ProviderOpenAIGateway:    {testSol: "shared-name"},
-			providers.ProviderAnthropicGateway: {testOpus: "Shared.Name"},
+			providers.ProviderAnthropicGateway: {testOpus: "shared-name"},
 		},
 	}
 	for name, gateways := range cases {

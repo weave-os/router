@@ -48,3 +48,16 @@ func TestCompactRouteModelName_ReturnsTheCatalogIDForAGatewayNameItCannotTakeBac
 		})
 	}
 }
+
+func TestCompactRouteModelName_KeepsGatewayNamesThatDifferOnlyByEffortSuffix(t *testing.T) {
+	gateways := map[string]map[string]string{providers.ProviderOpenAIGateway: {testSol: "gateway-model:high", testTerra: "gateway-model:low"}}
+
+	assert.Equal(t, "gateway-model:high", CompactRouteModelName(nil, gateways, providers.ProviderOpenAIGateway, testSol))
+	assert.Equal(t, "gateway-model:low", CompactRouteModelName(nil, gateways, providers.ProviderOpenAIGateway, testTerra))
+
+	got, err := ParseAllowedModelsHeader("gateway-model:high", nil, nil, gateways)
+	assert.NoError(t, err)
+	assert.Equal(t, []string{testSol}, got.Effective)
+	_, err = ParseAllowedModelsHeader("Gateway.Model", nil, nil, gateways)
+	assert.Error(t, err)
+}

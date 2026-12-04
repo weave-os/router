@@ -15,27 +15,18 @@ func CompactRouteModelName(routeDecisionAliases map[string]string, gatewayModelA
 }
 
 func returnableGatewayNames(routeDecisionAliases map[string]string, gatewayModelAliases map[string]map[string]string) map[string]map[string]string {
+	installation := indexReturnedModelNames(routeDecisionAliases)
 	claimedBy := make(map[string]string)
-	ambiguous := make(map[string]struct{})
-	claim := func(name, model string) {
-		key := foldRouteDecisionAlias(name)
-		if existing, ok := claimedBy[key]; ok && existing != model {
-			ambiguous[key] = struct{}{}
-		}
-		claimedBy[key] = model
-	}
-	for model, name := range routeDecisionAliases {
-		claim(name, model)
-	}
+	claimedByManyModels := make(map[string]struct{})
 	for _, aliases := range gatewayModelAliases {
 		for model, name := range aliases {
-			claim(name, model)
+			addReturnedModelName(claimedBy, claimedByManyModels, strings.TrimSpace(name), model)
 		}
 	}
 	names := make(map[string]map[string]string, len(gatewayModelAliases))
 	for provider, aliases := range gatewayModelAliases {
 		for model, name := range aliases {
-			if _, claimedByManyModels := ambiguous[foldRouteDecisionAlias(name)]; claimedByManyModels || !returnableGatewayName(name, model) {
+			if !returnableGatewayName(installation, claimedByManyModels, name, model) {
 				continue
 			}
 			if names[provider] == nil {
@@ -47,9 +38,15 @@ func returnableGatewayNames(routeDecisionAliases map[string]string, gatewayModel
 	return names
 }
 
-func returnableGatewayName(name, model string) bool {
+func returnableGatewayName(installation returnedModelNameIndex, claimedByManyModels map[string]struct{}, name, model string) bool {
 	name = strings.TrimSpace(name)
-	if name == "" || strings.Contains(name, ",") {
+	if _, shared := claimedByManyModels[name]; shared || name == "" || strings.Contains(name, ",") {
+		return false
+	}
+	if other, ok := installation.exact[name]; ok && other != model {
+		return false
+	}
+	if other, ok := installation.folded[foldRouteDecisionAlias(name)]; ok && other != model {
 		return false
 	}
 	canonical, _, known := resolveForceModel(name)
