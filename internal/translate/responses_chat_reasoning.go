@@ -95,7 +95,7 @@ func StripRouterReasoningFromResponsesInput(body []byte) ([]byte, error) {
 	items := gjson.GetBytes(body, "input").Array()
 	out := body
 	for index := len(items) - 1; index >= 0; index-- {
-		if _, _, carrier := parseGeminiSignatureCarrier(items[index]); !isRouterReasoningItem(items[index]) && !carrier {
+		if _, _, isSignatureCarrier := parseGeminiSignatureCarrier(items[index]); !isRouterReasoningItem(items[index]) && !isSignatureCarrier {
 			continue
 		}
 		stripped, err := sjson.DeleteBytes(out, "input."+strconv.Itoa(index))
@@ -108,7 +108,7 @@ func StripRouterReasoningFromResponsesInput(body []byte) ([]byte, error) {
 }
 
 func (r *ResponsesConversion) addReasoningInput(item gjson.Result, path string) {
-	if _, _, carrier := parseGeminiSignatureCarrier(item); carrier {
+	if _, _, isSignatureCarrier := parseGeminiSignatureCarrier(item); isSignatureCarrier {
 		r.Report = append(r.Report, ResponseTransform{Code: "responses_gemini_signature_restored", Action: "dropped", Path: path})
 		return
 	}
@@ -122,7 +122,7 @@ func (r *ResponsesConversion) addReasoningInput(item gjson.Result, path string) 
 }
 
 func (c *portableCodexResponsesConverter) convertReasoning(item gjson.Result, path string) {
-	if _, _, carrier := parseGeminiSignatureCarrier(item); carrier {
+	if _, _, isSignatureCarrier := parseGeminiSignatureCarrier(item); isSignatureCarrier {
 		c.report("responses_gemini_signature_restored", "dropped", path)
 		return
 	}
