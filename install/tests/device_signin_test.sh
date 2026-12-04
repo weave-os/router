@@ -1,0 +1,153 @@
+#!/usr/bin/env bash
+#
+# Regression tests for the installer's "Sign in to Weave" device-code flow.
+#
+# Fully offline: a fake curl plays the Weave app's device-login endpoints and
+# refuses everything else, and `script` gives the installer a terminal so the
+# interactive prompts run. Run directly or via `make test-install`.
+
+set -uo pipefail
+unset WEAVE_ROUTER_KEY WEAVE_USER_EMAIL WEAVE_ROUTER_URL WEAVE_APP_URL
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+installer="${INSTALLER:-$script_dir/../install.sh}"
+[ -f "$installer" ] || { echo "cannot find installer at $installer" >&2; exit 1; }
+
+if ! script --version 2>/dev/null | grep -q util-linux; then
+  echo "skipping device sign-in tests: needs util-linux script for a terminal"
+  exit 0
+fi
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+fake_bin="$work/bin"
+mkdir -p "$fake_bin" "$work/tmp"
+cat >"$fake_bin/curl" <<'CURL'
+#!/usr/bin/env bash
+url=""
+reads_stdin="false"
+for arg in "$@"; do
+  case "$arg" in
+    http://*|https://*) url="$arg" ;;
+    @-) reads_stdin="true" ;;
+  esac
+done
+body=""
+[ "$reads_stdin" = "true" ] && body="$(cat)"
+state="$FAKE_STATE_DIR"
+case "$url" in
+  */api/install/device-logins)
+    printf '%s\n' "$body" >"$state/start_body"
+    [ "${FAKE_START_STATUS:-200}" = "200" ] || { printf '{}\n%s' "$FAKE_START_STATUS"; exit 0; }
+    printf '{"device_code":"wdevice_abc123","user_code":"BCDF-GHJK","verification_uri":"https://approve.test/start/device","verification_uri_complete":"https://approve.test/start/device?code=BCDF-GHJK","expires_in":30,"interval":1}\n200'
+    ;;
+  */api/install/device-logins/token)
+    printf '%s\n' "$body" >>"$state/poll_bodies"
+    polls=$(( $(cat "$state/polls" 2>/dev/null || echo 0) + 1 ))
+    echo "$polls" >"$state/polls"
+    if [ "$polls" -lt 2 ]; then
+      printf '{"error":"authorization_pending"}\n400'
+    elif [ "${FAKE_GRANT:-approve}" = "deny" ]; then
+      printf '{"error":"access_denied"}\n400'
+    else
+      printf '{"router_key":"rk_signed_in_device"}\n200'
+    fi
+    ;;
+  */health) exit 0 ;;
+  */validate) printf '200' ;;
+  *) exit 22 ;;
+esac
+CURL
+chmod +x "$fake_bin/curl"
+# shellcheck disable=SC2016 # Preserve the stub's literal $1 for its execution.
+printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$1" >>"$FAKE_STATE_DIR/opened"' >"$fake_bin/xdg-open"
+chmod +x "$fake_bin/xdg-open"
+test_path="$fake_bin:$PATH"
+
+pass=0
+fail=0
+check() { # check <name> has|lacks|eq <haystack> <needle>
+  local name="$1" mode="$2" haystack="$3" needle="$4" hit="false"
+  case "$haystack" in *"$needle"*) hit="true" ;; esac
+  if { [ "$mode" = "has" ] && [ "$hit" = "true" ]; } || { [ "$mode" = "lacks" ] && [ "$hit" = "false" ]; } \
+     || { [ "$mode" = "eq" ] && [ "$haystack" = "$needle" ]; }; then
+    echo "  ok   $name"; pass=$((pass + 1))
+  else
+    echo "  FAIL $name"; echo "         $mode: $needle"; echo "         in:  $haystack"; fail=$((fail + 1))
+  fi
+}
+
+# pty_install <home> <answers> [VAR=value...] -- <installer args...> runs the
+# installer on a terminal against the fake Weave app, typing <answers>.
+pty_install() {
+  local home="$1" answers="$2"; shift 2
+  local extra_env=()
+  while [ "${1:-}" != "--" ]; do extra_env+=("$1"); shift; done
+  shift
+  mkdir -p "$home/state"
+  printf '%b' "$answers" | env HOME="$home" XDG_CACHE_HOME="$home/.cache" TMPDIR="$work/tmp" PATH="$test_path" NO_COLOR=1 \
+    FAKE_STATE_DIR="$home/state" WEAVE_APP_URL="http://app.test" "${extra_env[@]}" \
+    script -qe -c "bash $(printf '%q' "$installer") $* --scope user --email dev@example.com --base-url http://127.0.0.1:9" /dev/null 2>&1 \
+    | tr -d '\r'
+}
+
+installed_key() {
+  jq -r '.env.ANTHROPIC_CUSTOM_HEADERS // ""' "$1" 2>/dev/null | sed -n 's/^X-Weave-Router-Key: //p'
+}
+
+echo "install.sh device sign-in"
+
+home="$work/approve"
+out="$(pty_install "$home" '\n' -- --claude)"
+check "offers sign-in before the paste prompt" has "$out" "Sign in to Weave in your browser"
+check "shows the one-time code" has "$out" "BCDF-GHJK"
+check "prints the approval link" has "$out" "https://approve.test/start/device?code=BCDF-GHJK"
+check "opens the approval page" eq "$(cat "$home/state/opened" 2>/dev/null)" "https://approve.test/start/device?code=BCDF-GHJK"
+check "saves the key issued for this machine" eq "$(installed_key "$home/.claude/settings.json")" "rk_signed_in_device"
+check "never prints the issued key" lacks "$out" "rk_signed_in_device"
+check "never prints the device code" lacks "$out" "wdevice_abc123"
+check "ends by pointing at the combined dashboard" has "$out" "Usage from all your machines shows at http://app.test/home/router"
+check "keeps polling while approval is pending" eq "$(cat "$home/state/polls" 2>/dev/null)" "2"
+check "sends the machine id, hostname and OS" eq \
+  "$(jq -r '[(.machine_id | length > 0), (.hostname | length > 0), (.os | length > 0)] | all' "$home/state/start_body" 2>/dev/null)" "true"
+check "reuses the saved machine id" eq "$(jq -r .machine_id "$home/state/start_body")" "$(cat "$home/.weave/machine-id")"
+check "polls with the device code" eq "$(head -n 1 "$home/state/poll_bodies")" '{"device_code":"wdevice_abc123"}'
+
+home="$work/deny"
+out="$(pty_install "$home" '\nrk_pasted_after_deny\n' FAKE_GRANT=deny -- --claude)"
+check "a denied sign-in says so" has "$out" "denied in the browser"
+check "a denied sign-in falls back to pasting a key" eq "$(installed_key "$home/.claude/settings.json")" "rk_pasted_after_deny"
+
+home="$work/decline"
+out="$(pty_install "$home" 'n\nrk_pasted\n' -- --claude)"
+check "answering n goes straight to the paste prompt" eq "$(installed_key "$home/.claude/settings.json")" "rk_pasted"
+check "answering n does not contact the app" eq "$(cat "$home/state/polls" 2>/dev/null || echo none)" "none"
+check "a pasted key does not claim a linked device" lacks "$out" "Usage from all your machines"
+
+home="$work/unavailable"
+out="$(pty_install "$home" '\nrk_pasted_unavailable\n' FAKE_START_STATUS=404 -- --claude)"
+check "an app without device sign-in falls back to pasting" eq "$(installed_key "$home/.claude/settings.json")" "rk_pasted_unavailable"
+
+home="$work/env"
+out="$(pty_install "$home" '' WEAVE_ROUTER_KEY=rk_from_env -- --claude)"
+check "WEAVE_ROUTER_KEY skips sign-in" lacks "$out" "Sign in to Weave"
+check "WEAVE_ROUTER_KEY is still installed" eq "$(installed_key "$home/.claude/settings.json")" "rk_from_env"
+
+home="$work/rerun"
+pty_install "$home" '\n' -- --claude >/dev/null
+rm -f "$home/state/polls"
+out="$(pty_install "$home" '' -- --claude)"
+check "a configured machine keeps its key without signing in again" lacks "$out" "Sign in to Weave"
+check "a configured machine does not contact the app" eq "$(cat "$home/state/polls" 2>/dev/null || echo none)" "none"
+
+home="$work/self-hosted"
+mkdir -p "$home/state"
+out="$(printf 'rk_self_hosted\n' | env HOME="$home" XDG_CACHE_HOME="$home/.cache" TMPDIR="$work/tmp" PATH="$test_path" NO_COLOR=1 \
+  FAKE_STATE_DIR="$home/state" WEAVE_APP_URL="" \
+  script -qe -c "bash $(printf '%q' "$installer") --claude --scope user --email dev@example.com --base-url http://127.0.0.1:9" /dev/null 2>&1 | tr -d '\r')"
+check "a self-hosted router without WEAVE_APP_URL keeps the paste prompt" lacks "$out" "Sign in to Weave"
+
+echo
+echo "device sign-in: $pass passed, $fail failed"
+[ "$fail" -eq 0 ]
