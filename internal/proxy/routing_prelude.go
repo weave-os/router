@@ -24,7 +24,11 @@ type requestNoticeStream struct {
 func (s *requestNoticeStream) prepare(ctx context.Context, sink http.ResponseWriter, prelude *preludeBuffer, format translate.Format, streaming bool, notice translate.RouterNotice) (http.ResponseWriter, error) {
 	if s.delivery == nil {
 		capabilities := translate.NoticeCapabilities{Format: format, Streaming: streaming, Presentation: translate.NoticeText, Eager: streaming && (format == translate.FormatOpenAI || format == translate.FormatOpenAIResponses)}
-		s.delivery = translate.NewNoticeDelivery(ctx, translate.NewProtocolNoticeSink(sink, capabilities), capabilities)
+		noticeSink := translate.NewProtocolNoticeSink(sink, capabilities)
+		if prelude != nil {
+			noticeSink.SetPreludeBuffer(prelude)
+		}
+		s.delivery = translate.NewNoticeDelivery(ctx, noticeSink, capabilities)
 	}
 	if trace := attemptTraceFromContext(ctx); trace != nil && streaming {
 		s.delivery.SetBeforeProviderContent(func() (translate.RouterNotice, bool) {
@@ -47,6 +51,13 @@ func (s *requestNoticeStream) prepare(ctx context.Context, sink http.ResponseWri
 		return nil, err
 	}
 	return s.delivery, nil
+}
+
+func (s *requestNoticeStream) finalize(err error) error {
+	if err != nil || s == nil || s.delivery == nil {
+		return err
+	}
+	return s.delivery.Finalize()
 }
 
 func (s *requestNoticeStream) selectModel(model string) {

@@ -3,6 +3,7 @@ package translate
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 
 	"github.com/tidwall/gjson"
@@ -12,6 +13,7 @@ import (
 type protocolNoticeSink struct {
 	http.ResponseWriter
 	client         http.ResponseWriter
+	prelude        http.ResponseWriter
 	capabilities   NoticeCapabilities
 	streaming      bool
 	format         Format
@@ -50,6 +52,13 @@ func (d *NoticeDelivery) SetRoutedModel(model string) {
 	if sink, ok := d.sink.(*protocolNoticeSink); ok && sink.responses != nil {
 		sink.responses.SetRoutedModel(model)
 	}
+}
+
+// SetPreludeBuffer gives the sink the response's prelude buffer, which may sit
+// below the observer chain wrapped around the client. A final JSON body can
+// discard an uncommitted SSE prelude there instead of concatenating formats.
+func (s *protocolNoticeSink) SetPreludeBuffer(w http.ResponseWriter) {
+	s.prelude = w
 }
 
 func (s *protocolNoticeSink) WriteHeader(status int) {
@@ -185,6 +194,7 @@ func (s *protocolNoticeSink) Committed() bool {
 
 func (s *protocolNoticeSink) ResetNotices() {
 	replacement := NewProtocolNoticeSink(s.client, s.capabilities)
+	replacement.prelude = s.prelude
 	*s = *replacement
 }
 
@@ -208,4 +218,35 @@ func noticeProviderContent(format Format, event []byte) bool {
 		return gjson.GetBytes(payload, "candidates.0.content.parts.#").Int() > 0
 	}
 	return false
+}
+
+func (s *protocolNoticeSink) WriteJSONFinal(payload []byte) error {
+	target := s.client
+	if s.prelude != nil {
+		target = s.prelude
+	}
+	if prelude, ok := target.(interface {
+		PreludeSent() bool
+		Committed() bool
+		Discard()
+		Seal()
+	}); ok {
+		if prelude.Committed() || prelude.PreludeSent() {
+			return ErrJSONFinalAfterCommit
+		}
+		// The notice prelude is still buffered, not delivered. A JSON body is
+		// a non-stream response, so discard the SSE bytes and commit JSON
+		// instead of concatenating the two formats.
+		prelude.Discard()
+		prelude.Seal()
+	} else if committed, ok := target.(interface{ Committed() bool }); ok && committed.Committed() {
+		return ErrJSONFinalAfterCommit
+	}
+	target.Header().Set("Content-Type", "application/json")
+	target.Header().Del("Content-Length")
+	n, err := target.Write(payload)
+	if err == nil && n != len(payload) {
+		return io.ErrShortWrite
+	}
+	return err
 }

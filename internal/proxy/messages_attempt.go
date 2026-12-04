@@ -153,6 +153,7 @@ func buildMessagesAttempt(ctx context.Context, deps messagesAttemptDeps, target 
 					err = emitAnthropicSSEErrorEvent(deps.sink, attributeStreamError(actx, d.Provider, err))
 				}
 				finErr := finalizeAfterProxy(finalizeAfterProxy(err, toolNames.Finalize), translator.Finalize)
+				finErr = deps.anthropicPrelude.finalize(finErr)
 				*deps.respSummary = translator.Summary()
 				return finErr
 			}
@@ -237,6 +238,7 @@ func buildMessagesAttempt(ctx context.Context, deps messagesAttemptDeps, target 
 				}
 				err = finalizeAfterProxy(err, geminiTr.Finalize)
 				finErr := finalizeAfterProxy(err, anthropicTr.Finalize)
+				finErr = deps.anthropicPrelude.finalize(finErr)
 				*deps.respSummary = anthropicTr.Summary()
 				return finErr
 			}

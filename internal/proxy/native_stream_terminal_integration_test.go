@@ -109,6 +109,48 @@ func TestProxyMessages_EmptyNativeStreamRetriedBeforeCommit(t *testing.T) {
 	assert.NotContains(t, rec.Body.String(), "event: error")
 }
 
+func TestProxyMessages_NativeStreamDeliversUnterminatedMessageStop(t *testing.T) {
+	frames := append(append([]string{}, anthropicCutFrames...),
+		"event: message_stop\ndata: {\"type\":\"message_stop\"}")
+	provider := scriptedStream(frames)
+	svc := makeProxyService(
+		router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-opus-4-8", Reason: "test"},
+		map[string]providers.Client{providers.ProviderAnthropic: provider},
+	)
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(streamCutTurnBody))
+	require.NoError(t, svc.ProxyMessages(context.Background(), []byte(streamCutTurnBody), rec, req))
+
+	assert.Contains(t, rec.Body.String(), "message_stop")
+	assert.NotContains(t, rec.Body.String(), "event: error")
+}
+
+func TestProxyMessages_NativeJSONBodyOnStreamRequestIsDelivered(t *testing.T) {
+	body := `{"id":"msg_json","type":"message","role":"assistant","model":"claude-opus-4-8","content":[{"type":"text","text":"` +
+		strings.Repeat("x", 6000) + `"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":2}}`
+	provider := &fakeProvider{proxyResponse: func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, body)
+	}}
+	svc := makeProxyService(
+		router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-opus-4-8", Reason: "test"},
+		map[string]providers.Client{providers.ProviderAnthropic: provider},
+	)
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(streamCutTurnBody))
+	require.NoError(t, svc.ProxyMessages(context.Background(), []byte(streamCutTurnBody), rec, req))
+
+	// The routing notice prelude is buffered, not committed; a JSON body must
+	// discard it rather than prepend SSE frames to the JSON response.
+	assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
+	assert.NotContains(t, rec.Body.String(), "event: message_start")
+	assert.Equal(t, len(body), rec.Body.Len())
+	assert.JSONEq(t, body, rec.Body.String())
+}
+
 func TestProxyOpenAIChatCompletion_NativeStreamWithoutFinishReasonFailsInStream(t *testing.T) {
 	provider := scriptedStream(chatCutFrames)
 	svc := nativeSurfaceService(provider, providers.ProviderOpenRouter, nativeChatModel)
