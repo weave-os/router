@@ -24,7 +24,7 @@ var plaintextCollaborationTools = map[string]struct{}{
 	"followup_task": {},
 }
 
-func StripCollaborationEncryptionMarkers(body []byte) ([]byte, error) {
+func StripCollaborationEncryptionMarkers(body []byte) ([]byte, bool, error) {
 	var markers []string
 	collectCollaborationMarkers(gjson.GetBytes(body, "tools"), "", "tools", 0, &markers)
 	for index, item := range gjson.GetBytes(body, "input").Array() {
@@ -32,20 +32,23 @@ func StripCollaborationEncryptionMarkers(body []byte) ([]byte, error) {
 			collectCollaborationMarkers(item.Get("tools"), "", "input."+strconv.Itoa(index)+".tools", 0, &markers)
 		}
 	}
+	if len(markers) == 0 || len(markers) > maxCollaborationMarkerStrips {
+		return body, false, nil
+	}
 	out := body
 	for _, marker := range markers {
 		stripped, err := sjson.DeleteBytes(out, marker)
 		if err != nil {
-			return nil, fmt.Errorf("strip %s: %w", marker, err)
+			return nil, false, fmt.Errorf("strip %s: %w", marker, err)
 		}
 		out = stripped
 	}
-	return out, nil
+	return out, true, nil
 }
 
 func collectCollaborationMarkers(tools gjson.Result, namespace, path string, depth int, markers *[]string) {
 	for index, tool := range tools.Array() {
-		if len(*markers) >= maxCollaborationMarkerStrips {
+		if len(*markers) > maxCollaborationMarkerStrips {
 			return
 		}
 		toolPath := path + "." + strconv.Itoa(index)
@@ -71,7 +74,7 @@ func collectParameterMarkers(tool gjson.Result, namespace, path string, markers 
 		if property.Get("encrypted").Exists() {
 			*markers = append(*markers, path+".parameters.properties."+gjson.Escape(name.Str)+".encrypted")
 		}
-		return len(*markers) < maxCollaborationMarkerStrips
+		return len(*markers) <= maxCollaborationMarkerStrips
 	})
 }
 
@@ -111,7 +114,22 @@ func isPlaintextCollaborationCall(item gjson.Result) bool {
 	return !encryptedArgs.Exists() || encryptedArgs.Type == gjson.Null
 }
 
+func (t *ResponsesWriter) DeliverCollaborationAsPlaintext(enabled bool) {
+	t.plaintextCollaboration = enabled
+}
+
+func (t *ResponsesWriter) markBufferedCollaborationCalls(body []byte) ([]byte, error) {
+	if !t.plaintextCollaboration {
+		return body, nil
+	}
+	marked, _, err := markPlaintextCollaborationCalls(body, "output")
+	return marked, err
+}
+
 func (t *ResponsesWriter) writeCollaborationMarkedNativeEvent(event, delimiter []byte) error {
+	if !t.plaintextCollaboration {
+		return t.writeNativeResponsesEvent(event, delimiter)
+	}
 	_, data := sse.ParseEvent(event)
 	marked, changed, err := markPlaintextCollaborationCalls(data, "item", "response.output")
 	if err != nil {

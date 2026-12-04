@@ -10,29 +10,29 @@ import (
 
 type Responses struct{}
 
-func (Responses) DispatchBodies(body []byte, terminalResponses, codexClient bool) (nativeBody, conversionBody []byte, err error) {
+func (Responses) DispatchBodies(body []byte, terminalResponses, codexClient bool) (nativeBody, conversionBody []byte, plaintextCollaboration bool, err error) {
 	nativeBody, err = translate.StripRouterReasoningFromResponsesInput(body)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	if codexClient {
-		nativeBody, err = translate.StripCollaborationEncryptionMarkers(nativeBody)
+		nativeBody, plaintextCollaboration, err = translate.StripCollaborationEncryptionMarkers(nativeBody)
 		if err != nil {
-			return nil, nil, fmt.Errorf("strip collaboration encryption markers: %w", err)
+			return nil, nil, false, fmt.Errorf("strip collaboration encryption markers: %w", err)
 		}
 	}
 	if !terminalResponses {
-		return nativeBody, body, nil
+		return nativeBody, body, plaintextCollaboration, nil
 	}
 	nativeBody, err = stripResponsesTerminalArtifacts(nativeBody)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	conversionBody, err = stripResponsesVisualArtifacts(body)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
-	return nativeBody, conversionBody, nil
+	return nativeBody, conversionBody, plaintextCollaboration, nil
 }
 
 func (Responses) ConvertCodexResponses(ctx context.Context, body []byte, portableCodex bool, shouldRescue func(conversion translate.ResponsesConversion) bool) (translate.ResponsesConversion, error) {

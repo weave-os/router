@@ -490,12 +490,13 @@ type ResponsesWriter struct {
 	failureCode    string
 	failureMessage string
 
-	statusCode       int
-	streaming        bool
-	httpHeadersSent  bool
-	passthrough      bool
-	passthroughBadge bool
-	buf              bytes.Buffer
+	statusCode             int
+	streaming              bool
+	httpHeadersSent        bool
+	passthrough            bool
+	passthroughBadge       bool
+	plaintextCollaboration bool
+	buf                    bytes.Buffer
 
 	streamScanner           sse.Scanner
 	nativeStreamScanner     sse.Scanner
@@ -1596,7 +1597,7 @@ func (t *ResponsesWriter) flushBufferedNativeBody(upstreamErr error) error {
 		return nil
 	}
 	t.resetSSEScanState()
-	body, _, markErr := markPlaintextCollaborationCalls(body, "output")
+	body, markErr := t.markBufferedCollaborationCalls(body)
 	if markErr != nil {
 		return markErr
 	}

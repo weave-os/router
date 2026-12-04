@@ -19,9 +19,10 @@ func TestStripCollaborationEncryptionMarkersCoversEveryToolLayout(t *testing.T) 
 		`{"type":"namespace","name":"other","tools":[` + otherTool + `]}],` +
 		`"input":[{"type":"additional_tools","tools":[{"type":"namespace","name":"collaboration","tools":[` + sendMessage + `]}]}]}`)
 
-	stripped, err := translate.StripCollaborationEncryptionMarkers(body)
+	stripped, changed, err := translate.StripCollaborationEncryptionMarkers(body)
 
 	require.NoError(t, err)
+	assert.True(t, changed)
 	for _, path := range []string{
 		"tools.0.tools.0",
 		"tools.1.tools.0.tools.0",
@@ -31,4 +32,19 @@ func TestStripCollaborationEncryptionMarkersCoversEveryToolLayout(t *testing.T) 
 		assert.Equal(t, "string", gjson.GetBytes(stripped, path+".parameters.properties.message.type").Str, path)
 	}
 	assert.True(t, gjson.GetBytes(stripped, "tools.2.tools.0.parameters.properties.q.encrypted").Bool(), "only collaboration tools change")
+}
+
+func TestStripCollaborationEncryptionMarkersKeepsEveryMarkerPastTheBudget(t *testing.T) {
+	sendMessage := `{"type":"function","name":"send_message","parameters":{"type":"object","properties":{"message":{"type":"string","encrypted":true}}}}`
+	tools := sendMessage
+	for range 8 {
+		tools += "," + sendMessage
+	}
+	body := []byte(`{"tools":[{"type":"namespace","name":"collaboration","tools":[` + tools + `]}]}`)
+
+	stripped, changed, err := translate.StripCollaborationEncryptionMarkers(body)
+
+	require.NoError(t, err)
+	assert.False(t, changed)
+	assert.Equal(t, body, stripped)
 }
