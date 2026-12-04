@@ -16,21 +16,6 @@ import (
 	"github.com/tidwall/sjson"
 )
 
-const maxToolCallIDLen = 64
-
-func clampOpenAIToolCallID(id string) string {
-	if id == "" {
-		return id
-	}
-	cleanID, _ := extractSignatureFromID(id)
-	cleanID = sanitizeToolUseID(cleanID)
-	if len(cleanID) <= maxToolCallIDLen {
-		return cleanID
-	}
-	sum := sha256.Sum256([]byte(cleanID))
-	return "tc_" + hex.EncodeToString(sum[:20])
-}
-
 func hasNonEmptyTools(body []byte) bool {
 	tools := gjson.GetBytes(body, "tools")
 	return tools.Exists() && tools.IsArray() && tools.Get("#").Int() > 0
@@ -162,7 +147,7 @@ func stablePromptCacheKey(body []byte) string {
 
 func (e *RequestEnvelope) buildOpenAIFromOpenAI(opts EmitOptions) ([]byte, error) {
 	ov := resolveOpenAIOverrides(e.body, opts)
-	body, err := e.emitSameFormat(ov)
+	body, err := e.emitChatWithClampedToolCallIDs(ov)
 	if err != nil {
 		return nil, err
 	}
