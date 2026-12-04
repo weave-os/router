@@ -110,7 +110,7 @@ func ApplyModelAlias(ctx context.Context, body []byte, model string) []byte {
 }
 
 func ExtractClientCredentials(provider string, headers http.Header) *Credentials {
-	family := clientCredentialFamily(provider)
+	family := providers.FamilyFor(provider)
 	if family == providers.FamilyAnthropic {
 		if key := strings.TrimSpace(headers.Get("x-api-key")); key != "" &&
 			!auth.HasAPIKeyPrefix(key) && strings.HasPrefix(key, "sk-ant-") {
@@ -202,11 +202,4 @@ func ApplyWIFTokenType(ctx context.Context, upstream *http.Request) {
 		return
 	}
 	upstream.Header.Set(auth.WIFTokenTypeHeader, auth.WIFTokenTypeValue)
-}
-
-func clientCredentialFamily(provider string) providers.TranslationFamily {
-	if provider == providers.ProviderConcentrateAnthropic {
-		return providers.FamilyUnknown
-	}
-	return providers.FamilyFor(provider)
 }

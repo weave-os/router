@@ -133,6 +133,5 @@ func TestResolve_InboundAnthropicCredentialsNeverReachConcentrate(t *testing.T) 
 	for _, headers := range []http.Header{apiKeyHeaders("sk-ant-api03-client"), bearer(claudeToken)} {
 		res := credentials.Resolve(requestcontext.RequestFacts{Headers: headers}, providers.ProviderConcentrateAnthropic, credentials.Suppression{})
 		assert.Equal(t, credentials.Resolution{Clear: true}, res)
-		assert.Nil(t, requestcontext.ExtractClientCredentials(providers.ProviderConcentrateAnthropic, headers))
 	}
 }

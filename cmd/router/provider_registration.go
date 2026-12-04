@@ -43,9 +43,8 @@ func registerConcentrateProviders(
 	discoveryHTTPClient *http.Client,
 ) {
 	{
-		concentrateBaseURL := config.GetOr("CONCENTRATE_BASE_URL", openaiCompatProvider.ConcentrateBaseURL)
 		registerDeploymentKeyedProvider(providerMap, envKeyedProviders, logger,
-			providers.ProviderConcentrate, "Concentrate", "CONCENTRATE_API_KEY", concentrateBaseURL, byokOnly,
+			providers.ProviderConcentrate, "Concentrate", "CONCENTRATE_API_KEY", config.GetOr("CONCENTRATE_BASE_URL", openaiCompatProvider.ConcentrateBaseURL), byokOnly,
 			func(key, baseURL string) providers.Client {
 				return openaiCompatProvider.NewClientWithModelIDMap(key, baseURL, upstreamIDsForProvider(providers.ProviderConcentrate), openaiCompatProvider.WithModelListHTTPClient(discoveryHTTPClient))
 			})
