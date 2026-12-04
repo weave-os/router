@@ -73,6 +73,7 @@ test-verbose: ## Run all tests with verbose output
 
 test-statusline: ## Run the cc-statusline.sh regression tests (offline)
 	@bash install/tests/cc-statusline_test.sh
+	@bash install/tests/router_status_own_statusline_test.sh
 	@bash install/tests/context-status_test.sh
 
 setup-install-tests: ## Install npm dependencies before running offline installer tests

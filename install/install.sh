@@ -2513,6 +2513,7 @@ fi
 
 if [ "$target" = "claude" ]; then
   statusline_install="true"
+  hook_install="false"
   statusline_source_file=""
   statusline_expected_command=""
   statusline_candidate_file=""
@@ -2566,6 +2567,19 @@ if [ "$target" = "claude" ]; then
     statusline_install="false"
     skip "Existing Claude Code statusline detected; leaving it unchanged."
   fi
+  if [ "$statusline_install" = "false" ]; then
+    if [ ! -e "$statusline_candidate_file" ] \
+       || grep -Fq "$CLAUDE_STATUSLINE_MARKER" "$statusline_candidate_file" 2>/dev/null \
+       || [ -f "$statusline_candidate_file.weave-router" ]; then
+      hook_install="true"
+    fi
+  else
+    hook_install="true"
+  fi
+  record_install="false"
+  if [ "$statusline_install" = "false" ] && [ "$hook_install" = "true" ]; then
+    record_install="true"
+  fi
   if [ "$statusline_install" = "true" ] \
      && [ -f "$statusline_candidate_file" ] \
      && [ ! -w "$statusline_candidate_file" ]; then
@@ -2579,14 +2593,14 @@ if [ "$target" = "claude" ]; then
     refuse_if_symlink "$settings_dir"
     refuse_if_symlink "$settings_file"
     refuse_if_symlink "$local_settings_file"
-    if [ "$statusline_install" = "true" ]; then
+    if [ "$statusline_install" = "true" ] || [ "$hook_install" = "true" ]; then
       refuse_if_symlink "$statusline_file"
       refuse_if_symlink "$statusline_ownership_file"
     fi
   fi
 
   mkdir -p "$settings_dir"
-  if [ "$statusline_install" = "true" ]; then
+  if [ "$statusline_install" = "true" ] || [ "$hook_install" = "true" ]; then
     mkdir -p "$statusline_dir"
   fi
 elif [ "$target" = "claude-desktop" ]; then
@@ -5230,10 +5244,17 @@ time_ago() {
 
 # last_routed_turn summarizes the newest turn a client's status hook recorded.
 last_routed_turn() {
-  local cache="${XDG_CACHE_HOME:-$HOME/.cache}/weave-router" file detail=""
+  local cache="${XDG_CACHE_HOME:-$HOME/.cache}/weave-router" file detail="" line_file="" turn_file=""
   case "$1" in
     claude)
-      file="$(newest_file "$cache/claude-status" .line)" || return 1
+      line_file="$(newest_file "$cache/claude-status" .line)" || line_file=""
+      turn_file="$(newest_file "$cache/claude-status" .turn)" || turn_file=""
+      if [ -z "$line_file" ] && [ -z "$turn_file" ]; then return 1; fi
+      file="$line_file"
+      if [ -n "$turn_file" ] \
+         && { [ -z "$line_file" ] || [ "$(file_mtime "$turn_file")" -gt "$(file_mtime "$line_file")" ]; }; then
+        file="$turn_file"
+      fi
       detail="$(head -c 512 "$file" | head -n 1)"
       detail="${detail#WEAVE ROUTER · }"
       ;;
@@ -8416,7 +8437,7 @@ fi
 
 # ---------- write the statusline script ----------
 
-if [ "$statusline_install" = "true" ]; then
+if [ "$statusline_install" = "true" ] || [ "$hook_install" = "true" ]; then
 cat > "$statusline_file" << 'STATUSLINE_EOF'
 #!/usr/bin/env bash
 #
@@ -8438,6 +8459,43 @@ cat > "$statusline_file" << 'STATUSLINE_EOF'
 
 set -euo pipefail
 export PATH="$PATH:$HOME/.weave/bin"
+
+# ---------- Stop hook: record the turn without a statusline render ----------
+#
+# Registered as a Stop hook with --record-turn. The statusline only runs when
+# Weave owns the statusLine slot; a user who keeps their own statusline still
+# gets this hook, so `status` and /router-status can name the last served model.
+# The transcript carries the response model, and the hook payload carries the
+# session id and transcript path. Nothing is sent to the router.
+if [ "${1:-}" = "--record-turn" ]; then
+  command -v jq >/dev/null 2>&1 || exit 0
+  case "${ANTHROPIC_BASE_URL:-}" in
+    ''|https://api.anthropic.com*) exit 0 ;;
+  esac
+  payload="$(cat)"
+  session="$(jq -r '.session_id // empty' <<<"$payload" 2>/dev/null)" || exit 0
+  case "$session" in ''|*[!A-Za-z0-9._-]*) exit 0 ;; esac
+  [ "${#session}" -le 128 ] || exit 0
+  transcript="$(jq -r '.transcript_path // empty' <<<"$payload" 2>/dev/null)" || exit 0
+  [ -n "$transcript" ] && [ -f "$transcript" ] || exit 0
+  if command -v tac >/dev/null 2>&1; then
+    reverse=(tac)
+  else
+    reverse=(tail -r)
+  fi
+  model="$("${reverse[@]}" "$transcript" 2>/dev/null \
+    | jq -r 'select(.type=="assistant") | .message.model // empty' 2>/dev/null \
+    | head -n 1 || true)"
+  [ -n "$model" ] && [ "$model" != "<synthetic>" ] && [ "$model" != "weave-router" ] || exit 0
+  model="$(printf '%s' "$model" | sed -E 's/\[[^]]*\]$//; s/-[0-9]{8}$//')"
+  model="${model#claude-}"
+  [ -n "$model" ] || exit 0
+  root="${XDG_CACHE_HOME:-$HOME/.cache}/weave-router/claude-status"
+  mkdir -p "$root" && chmod 700 "$root" || exit 0
+  printf 'served %s\n' "$model" >"$root/$session.turn.$$" \
+    && mv -f "$root/$session.turn.$$" "$root/$session.turn"
+  exit 0
+fi
 
 # ---------- /router-status prompt hook ----------
 #
@@ -8491,8 +8549,12 @@ weave_router_status_hook() {
   fi
   session="$(jq -r '.session_id // empty' <<<"$payload" 2>/dev/null)" || session=""
   root="${XDG_CACHE_HOME:-$HOME/.cache}/weave-router/claude-status"
-  if [[ "$session" =~ ^[A-Za-z0-9._-]{1,128}$ && -f "$root/$session.line" ]]; then
-    line="$(head -c 512 "$root/$session.line" | head -n 1)"
+  if [[ "$session" =~ ^[A-Za-z0-9._-]{1,128}$ ]]; then
+    if [ -f "$root/$session.line" ]; then
+      line="$(head -c 512 "$root/$session.line" | head -n 1)"
+    elif [ -f "$root/$session.turn" ]; then
+      line="$(head -c 512 "$root/$session.turn" | head -n 1)"
+    fi
   fi
   if [[ -n "${ANTHROPIC_BASE_URL:-}" && "${ANTHROPIC_CUSTOM_HEADERS:-}" == *"X-Weave-Router-Key:"* ]]; then
     seats="$(weave_router_status_seats)"
@@ -9976,7 +10038,11 @@ STATUSLINE_EOF
 chmod +x "$statusline_file"
 printf '%s\n' "$CLAUDE_STATUSLINE_MARKER" >"$statusline_ownership_file"
 chmod 600 "$statusline_ownership_file"
-ok "Statusline installed at $statusline_file"
+if [ "$statusline_install" = "true" ]; then
+  ok "Statusline installed at $statusline_file"
+else
+  ok "Router status helper installed at $statusline_file"
+fi
 fi
 
 # ---------- patch settings.json ----------
@@ -10040,21 +10106,23 @@ write_claude_settings() {
     prompt_hook_scope=" --scope project"
   fi
   if [ "$scope" = "project" ] && [ -z "$install_dir" ]; then
-    jq -n --arg attribution "$attribution" --arg url "$base_url" --arg sl "$statusline_path_for_settings" --arg prompt_hook_scope "$prompt_hook_scope" --arg statusline_install "$statusline_install" '{
+    jq -n --arg attribution "$attribution" --arg url "$base_url" --arg sl "$statusline_path_for_settings" --arg prompt_hook_scope "$prompt_hook_scope" --arg statusline_install "$statusline_install" --arg hook_install "$hook_install" --arg record_install "$record_install" '{
       env: { ANTHROPIC_BASE_URL: $url, ENABLE_TOOL_SEARCH: "true" }
     } + (if $attribution == "true" then {attribution: {
         commit: "Co-Authored-By: Weave Router <router@weaveos.com>",
         pr: "🤖 Generated with [Weave Router](https://router.weaveos.com)"
-      }} else {} end) + (if $statusline_install == "true" then {statusLine: { type: "command", command: $sl },
-        hooks: {UserPromptSubmit: [{hooks: [{type: "command", command: ("[ ! -x \"" + $sl + "\" ] || \"" + $sl + "\" --prompt-hook" + $prompt_hook_scope)}]}]}} else {} end)' >"$tmp_patch"
+      }} else {} end) + (if $statusline_install == "true" then {statusLine: { type: "command", command: $sl }} else {} end)
+      + (if ($hook_install == "true" or $record_install == "true") then {hooks: ((if $hook_install == "true" then {UserPromptSubmit: [{hooks: [{type: "command", command: ("[ ! -x \"" + $sl + "\" ] || \"" + $sl + "\" --prompt-hook" + $prompt_hook_scope)}]}]} else {} end)
+        + (if $record_install == "true" then {Stop: [{hooks: [{type: "command", command: ("[ ! -x \"" + $sl + "\" ] || \"" + $sl + "\" --record-turn")}]}]} else {} end))} else {} end)' >"$tmp_patch"
   else
-    jq -n --arg attribution "$attribution" --arg url "$base_url" --arg header "$custom_headers" --arg sl "$statusline_path_for_settings" --arg prompt_hook_scope "$prompt_hook_scope" --arg statusline_install "$statusline_install" '{
+    jq -n --arg attribution "$attribution" --arg url "$base_url" --arg header "$custom_headers" --arg sl "$statusline_path_for_settings" --arg prompt_hook_scope "$prompt_hook_scope" --arg statusline_install "$statusline_install" --arg hook_install "$hook_install" --arg record_install "$record_install" '{
       env: { ANTHROPIC_BASE_URL: $url, ANTHROPIC_CUSTOM_HEADERS: $header, ENABLE_TOOL_SEARCH: "true" }
     } + (if $attribution == "true" then {attribution: {
         commit: "Co-Authored-By: Weave Router <router@weaveos.com>",
         pr: "🤖 Generated with [Weave Router](https://router.weaveos.com)"
-      }} else {} end) + (if $statusline_install == "true" then {statusLine: { type: "command", command: $sl },
-        hooks: {UserPromptSubmit: [{hooks: [{type: "command", command: ("[ ! -x \"" + $sl + "\" ] || \"" + $sl + "\" --prompt-hook" + $prompt_hook_scope)}]}]}} else {} end)' >"$tmp_patch"
+      }} else {} end) + (if $statusline_install == "true" then {statusLine: { type: "command", command: $sl }} else {} end)
+      + (if ($hook_install == "true" or $record_install == "true") then {hooks: ((if $hook_install == "true" then {UserPromptSubmit: [{hooks: [{type: "command", command: ("[ ! -x \"" + $sl + "\" ] || \"" + $sl + "\" --prompt-hook" + $prompt_hook_scope)}]}]} else {} end)
+        + (if $record_install == "true" then {Stop: [{hooks: [{type: "command", command: ("[ ! -x \"" + $sl + "\" ] || \"" + $sl + "\" --record-turn")}]}]} else {} end))} else {} end)' >"$tmp_patch"
   fi
 
   # Merge with existing settings. Deep-merge env and replace statusLine only
@@ -10073,9 +10141,16 @@ write_claude_settings() {
       | del(.apiKeyHelper)
       | (if $b.statusLine then .statusLine = $b.statusLine else . end)
       | (if $b.hooks then .hooks = ((.hooks // {})
-          | .UserPromptSubmit = (((.UserPromptSubmit // [])
-              | map(if (.hooks | type) == "array" then .hooks |= map(select((.command // "" | tostring | test("cc-statusline\\.sh\"? --prompt-hook( |$)")) | not)) else . end) | map(select((.hooks | type) != "array" or (.hooks | length) > 0)))
-            + $b.hooks.UserPromptSubmit))
+          | with_entries(
+              if (.value | type) == "array" then
+                .value |= (map(if (.hooks | type) == "array"
+                    then .hooks |= map(select((.command // "" | tostring | test("cc-statusline\\.sh\"? --(prompt-hook|record-turn)( |$)")) | not))
+                    else . end)
+                  | map(select((.hooks | type) != "array" or (.hooks | length) > 0)))
+              else . end)
+          | with_entries(select((.value | type) != "array" or (.value | length) > 0))
+          | reduce ($b.hooks | to_entries[]) as $entry (.;
+              .[$entry.key] = (((.[$entry.key] // []) + $entry.value))))
          else . end)
       | (($a.attribution.commit // "") | startswith("Co-Authored-By: Weave Router")) as $ours
       | (($a.env // {} | has("ANTHROPIC_BASE_URL")) and $a.attribution == null) as $opted_out
@@ -10184,7 +10259,7 @@ if [ "$scope" = "project" ] && [ -z "$install_dir" ] && [ -n "${git_root:-}" ]; 
     ".claude/cc-statusline.sh" \
     ".claude/cc-statusline.sh.weave-router"
   do
-    [[ "$entry" == .claude/cc-statusline.sh* ]] && [ "$statusline_install" != "true" ] && continue
+    [[ "$entry" == .claude/cc-statusline.sh* ]] && [ "$statusline_install" != "true" ] && [ "$hook_install" != "true" ] && continue
     if [ ! -f "$gitignore" ] || ! grep -qxF "$entry" "$gitignore"; then
       append_gitignore_entry "$gitignore" "$entry"
     fi
