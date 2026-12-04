@@ -541,41 +541,6 @@ func (c *portableCodexResponsesConverter) convertMessageContent(content gjson.Re
 	return parts, true
 }
 
-func (c *portableCodexResponsesConverter) convertAgentMessage(item gjson.Result, path string) (map[string]any, bool) {
-	content := item.Get("content")
-	if !content.IsArray() {
-		c.markNativeOnly("responses_agent_message_native_only", path)
-		return nil, false
-	}
-	textParts := make([]string, 0, len(content.Array()))
-	hasPlainText, encrypted := false, false
-	for index, part := range content.Array() {
-		partPath := path + ".content." + strconv.Itoa(index)
-		switch part.Get("type").Str {
-		case "input_text", "output_text", "text":
-			text := part.Get("text").Str
-			textParts = append(textParts, text)
-			hasPlainText = hasPlainText || strings.TrimSpace(text) != ""
-		case "encrypted_content":
-			c.tryDropLossy("responses_agent_message_native_only", partPath)
-			encrypted = true
-		default:
-			c.markNativeOnly("responses_agent_message_native_only", partPath)
-			return nil, false
-		}
-	}
-	if !hasPlainText {
-		c.tryDropLossy("responses_agent_message_native_only", path)
-		return nil, false
-	}
-	if encrypted {
-		c.report("responses_agent_message_header_projected", "projected", path)
-		return map[string]any{"role": EscalationRoleUser, "content": strings.TrimSpace(strings.Join(textParts, "\n"))}, true
-	}
-	c.report("responses_agent_message_projected", "projected", path)
-	return map[string]any{"role": EscalationRoleUser, "content": strings.Join(textParts, "\n")}, true
-}
-
 func (c *portableCodexResponsesConverter) appendToolCall(messages *[]map[string]any, item gjson.Result, path string, custom bool) {
 	name := item.Get("name").Str
 	callID := firstNonEmpty(item.Get("call_id").Str, item.Get("id").Str)

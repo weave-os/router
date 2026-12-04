@@ -6,6 +6,10 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+const ReadableAgentReplyPayloadNativeOnly = "responses_agent_reply_payload_native_only"
+
+const codexNewTaskDeliveryPrefix = "Message Type: NEW_TASK"
+
 func (c *portableCodexResponsesConverter) report(code, action, path string) {
 	c.result.Report = append(c.result.Report, ResponseTransform{Code: code, Action: action, Path: path})
 }

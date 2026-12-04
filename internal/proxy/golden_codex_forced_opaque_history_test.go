@@ -146,3 +146,42 @@ func TestForceParentPinKeepsOtherThreadOpaqueHistoryNative(t *testing.T) {
 	require.Equal(t, providers.ProviderOpenAI, last.Provider, "attempts: %+v", served.Attempts)
 	require.Contains(t, fmt.Sprint(last.Body), "encrypted_content")
 }
+
+// TestAutomaticRoutingServesReadableAgentReplyOnAnyProvider states the
+// invariant: a sub-agent reply with a readable header beside its encrypted
+// payload does not lock automatic routing to OpenAI. A Claude pick sees the
+// header without the payload; an OpenAI pick still gets the payload verbatim.
+func TestAutomaticRoutingServesReadableAgentReplyOnAnyProvider(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, suffix, provider, served, absent string
+		decisions                              []router.Decision
+	}{
+		{
+			name: "claude_pick_drops_encrypted_payload", suffix: "f0b1", provider: providers.ProviderAnthropic,
+			served: "child finished: tests pass", absent: "opaque",
+			decisions: []router.Decision{decision(providers.ProviderAnthropic, goldenAnthropicModel), decision(providers.ProviderOpenAI, goldenCodexModel)},
+		},
+		{
+			name: "openai_pick_keeps_encrypted_payload", suffix: "f0b2", provider: providers.ProviderOpenAI,
+			served:    "encrypted_content",
+			decisions: []router.Decision{decision(providers.ProviderOpenAI, goldenCodexModel), decision(providers.ProviderAnthropic, goldenAnthropicModel)},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			sc := goldenCodexForcedOpaqueHistoryScenario("automatic_"+tc.name,
+				goldenRequest{body: goldenCodexReadableTextOpaqueHistoryTurn, headers: goldenCodexSessionHeadersFor(tc.suffix), decorateContext: goldenCodexPlanHealthyClaudeSeatCtx})
+			sc.decisions = tc.decisions
+			h := newGoldenHarness(t, sc)
+			served := h.serve(t, sc.ingress, sc.requests[0])
+			require.Equal(t, http.StatusOK, served.Response.Status, "response: %+v", served.Response.Body)
+			last := served.Attempts[len(served.Attempts)-1]
+			require.Equal(t, tc.provider, last.Provider, "attempts: %+v", served.Attempts)
+			require.Contains(t, fmt.Sprint(last.Body), tc.served)
+			if tc.absent != "" {
+				require.NotContains(t, fmt.Sprint(last.Body), tc.absent)
+			}
+		})
+	}
+}
