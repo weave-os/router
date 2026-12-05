@@ -192,12 +192,12 @@ func (s *Service) RouteAnthropicRequest(ctx context.Context, body []byte, header
 	}
 	ctx = telemetry.WithRecorder(ctx, s.newTelemetryRecorder())
 	facts := credentials.RequestFactsFrom(ctx, headers)
-	feats := env.RoutingFeatures()
-	_, embedInput := conversation.TurnPromptText(feats)
 	turn := turnRequest{Strategy: strategy, APIKeyID: facts.APIKeyID, InstallationID: facts.InstallationID}
 	if ctx, req.ForceModel, err = (routeChatCommands{s}).apply(ctx, env, headers, strategy, facts.APIKeyID, turn.InstallationID, routeModels); err != nil {
 		return router.RouteResult{}, err
 	}
+	feats := env.RoutingFeatures()
+	_, embedInput := conversation.TurnPromptText(feats)
 	req.DecisionOnly = true
 	req.Candidates.AllowedModels = candidates.IntersectAllowed(req.Candidates.AllowedModels, candidates.ModelSet(routeModels))
 	routeStart := s.clock.Now()
