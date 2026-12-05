@@ -227,8 +227,8 @@ type requestSubsetForcePins struct {
 const forcedPinDropOutsideAllowedModels = "outside_request_allowed_models"
 
 func callerAllowsModel(ctx context.Context, model string) bool {
-	ram, _ := ctx.Value(requestcontext.RequestAllowedModelsContextKey{}).(RequestAllowedModels)
-	return len(ram.Caller) == 0 || slices.Contains(ram.Caller, model)
+	allowed, _ := ctx.Value(requestcontext.RequestAllowedModelsContextKey{}).(RequestAllowedModels)
+	return len(allowed.Caller) == 0 || slices.Contains(allowed.Caller, model)
 }
 
 func (r requestSubsetForcePins) serves(pin sessionpin.Pin) bool {
