@@ -84,6 +84,15 @@ func (r *UpstreamGatewayIssuerRepo) DisableUpstreamGatewayIssuer(ctx context.Con
 	return notFoundIfNoRows(rows, err, auth.ErrUpstreamGatewayIssuerNotFound)
 }
 
+func (r *UpstreamGatewayIssuerRepo) DeleteUpstreamGatewayIssuer(ctx context.Context, issuer string) error {
+	rows, err := dbbudget.Queries(r.tx).DeleteUpstreamGatewayIssuer(ctx, issuer)
+	return notFoundIfNoRows(rows, err, auth.ErrUpstreamGatewayIssuerNotFound)
+}
+
+func (r *UpstreamGatewayIssuerRepo) ListRetiredUpstreamGatewaySessionIssuerKIDs(ctx context.Context) ([]string, error) {
+	return dbbudget.Queries(r.tx).ListRetiredUpstreamGatewaySessionIssuerKIDs(ctx)
+}
+
 func (r *UpstreamGatewayIssuerRepo) AddUpstreamGatewayPublicKey(ctx context.Context, issuer string, key auth.UpstreamGatewayPublicKeyRecord) error {
 	rows, err := dbbudget.Queries(r.tx).AddUpstreamGatewayPublicKey(ctx, sqlc.AddUpstreamGatewayPublicKeyParams{Issuer: issuer, Kid: key.KID, PublicKeyPem: key.PEM})
 	return notFoundIfNoRows(rows, err, auth.ErrUpstreamGatewayIssuerNotFound)

@@ -33,4 +33,11 @@ CREATE TABLE router.upstream_gateway_public_keys (
   PRIMARY KEY (issuer, kid)
 );
 
+-- Session issuers of deleted issuer rows, so sessions minted under a deleted
+-- binding keep being rejected instead of running as plain sessions.
+CREATE TABLE router.upstream_gateway_retired_session_issuers (
+  session_issuer_kid TEXT PRIMARY KEY CHECK (session_issuer_kid <> ''),
+  retired_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 COMMIT;

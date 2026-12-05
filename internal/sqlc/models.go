@@ -1440,3 +1440,8 @@ type RouterUpstreamGatewayPublicKey struct {
 	CreatedAt    pgtype.Timestamptz
 	RevokedAt    pgtype.Timestamptz
 }
+
+type RouterUpstreamGatewayRetiredSessionIssuer struct {
+	SessionIssuerKid string
+	RetiredAt        pgtype.Timestamptz
+}

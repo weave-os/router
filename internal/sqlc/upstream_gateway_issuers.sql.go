@@ -40,6 +40,42 @@ func (q *Queries) AddUpstreamGatewayPublicKey(ctx context.Context, arg AddUpstre
 	return result.RowsAffected(), nil
 }
 
+const deleteUpstreamGatewayIssuer = `-- name: DeleteUpstreamGatewayIssuer :one
+WITH deleted AS (
+  DELETE FROM router.upstream_gateway_issuers
+  WHERE issuer = $1
+  RETURNING session_issuer_kid, retired_session_issuer_kids
+), retired AS (
+  INSERT INTO router.upstream_gateway_retired_session_issuers (session_issuer_kid)
+  SELECT DISTINCT kid
+  FROM deleted, unnest(array_append(deleted.retired_session_issuer_kids, deleted.session_issuer_kid)) AS kid
+  ON CONFLICT (session_issuer_kid) DO NOTHING
+)
+SELECT COUNT(*) FROM deleted
+`
+
+// Deletes an issuer and its public keys, keeping every session issuer it was
+// bound to in upstream_gateway_retired_session_issuers. Returns how many
+// issuer rows were deleted.
+//
+//	WITH deleted AS (
+//	  DELETE FROM router.upstream_gateway_issuers
+//	  WHERE issuer = $1
+//	  RETURNING session_issuer_kid, retired_session_issuer_kids
+//	), retired AS (
+//	  INSERT INTO router.upstream_gateway_retired_session_issuers (session_issuer_kid)
+//	  SELECT DISTINCT kid
+//	  FROM deleted, unnest(array_append(deleted.retired_session_issuer_kids, deleted.session_issuer_kid)) AS kid
+//	  ON CONFLICT (session_issuer_kid) DO NOTHING
+//	)
+//	SELECT COUNT(*) FROM deleted
+func (q *Queries) DeleteUpstreamGatewayIssuer(ctx context.Context, issuer string) (int64, error) {
+	row := q.db.QueryRow(ctx, deleteUpstreamGatewayIssuer, issuer)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const disableUpstreamGatewayIssuer = `-- name: DisableUpstreamGatewayIssuer :execrows
 UPDATE router.upstream_gateway_issuers
 SET disabled_at = COALESCE(disabled_at, NOW()), updated_at = NOW()
@@ -57,6 +93,37 @@ func (q *Queries) DisableUpstreamGatewayIssuer(ctx context.Context, issuer strin
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const listRetiredUpstreamGatewaySessionIssuerKIDs = `-- name: ListRetiredUpstreamGatewaySessionIssuerKIDs :many
+SELECT session_issuer_kid
+FROM router.upstream_gateway_retired_session_issuers
+ORDER BY session_issuer_kid
+`
+
+// ListRetiredUpstreamGatewaySessionIssuerKIDs
+//
+//	SELECT session_issuer_kid
+//	FROM router.upstream_gateway_retired_session_issuers
+//	ORDER BY session_issuer_kid
+func (q *Queries) ListRetiredUpstreamGatewaySessionIssuerKIDs(ctx context.Context) ([]string, error) {
+	rows, err := q.db.Query(ctx, listRetiredUpstreamGatewaySessionIssuerKIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var session_issuer_kid string
+		if err := rows.Scan(&session_issuer_kid); err != nil {
+			return nil, err
+		}
+		items = append(items, session_issuer_kid)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listUpstreamGatewayIssuers = `-- name: ListUpstreamGatewayIssuers :many

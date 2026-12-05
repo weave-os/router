@@ -99,6 +99,21 @@ func InternalDisableUpstreamGatewayIssuerHandler(authSvc *auth.Service) gin.Hand
 	}
 }
 
+func InternalDeleteUpstreamGatewayIssuerHandler(authSvc *auth.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req internalUpstreamGatewayIssuerRef
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "Body must name an issuer."})
+			return
+		}
+		if err := authSvc.DeleteUpstreamGatewayIssuer(c.Request.Context(), req.Issuer); err != nil {
+			writeUpstreamGatewayIssuerError(c, "delete", err)
+			return
+		}
+		c.Status(http.StatusNoContent)
+	}
+}
+
 func InternalAddUpstreamGatewayPublicKeyHandler(authSvc *auth.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req internalUpstreamGatewayPublicKeyRequest

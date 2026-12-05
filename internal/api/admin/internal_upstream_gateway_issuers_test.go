@@ -51,6 +51,18 @@ func (s *gatewayIssuerStore) DisableUpstreamGatewayIssuer(_ context.Context, iss
 	return nil
 }
 
+func (s *gatewayIssuerStore) DeleteUpstreamGatewayIssuer(_ context.Context, issuer string) error {
+	if _, ok := s.records[issuer]; !ok {
+		return auth.ErrUpstreamGatewayIssuerNotFound
+	}
+	delete(s.records, issuer)
+	return nil
+}
+
+func (s *gatewayIssuerStore) ListRetiredUpstreamGatewaySessionIssuerKIDs(context.Context) ([]string, error) {
+	return nil, nil
+}
+
 func (s *gatewayIssuerStore) AddUpstreamGatewayPublicKey(_ context.Context, issuer string, key auth.UpstreamGatewayPublicKeyRecord) error {
 	record, ok := s.records[issuer]
 	if !ok {
@@ -93,6 +105,7 @@ func gatewayIssuerEngine(t *testing.T) *gin.Engine {
 	engine.GET("/upstream-gateway-issuers", admin.InternalListUpstreamGatewayIssuersHandler(authSvc))
 	engine.PUT("/upstream-gateway-issuers", admin.InternalUpsertUpstreamGatewayIssuerHandler(authSvc))
 	engine.POST("/upstream-gateway-issuers/disable", admin.InternalDisableUpstreamGatewayIssuerHandler(authSvc))
+	engine.POST("/upstream-gateway-issuers/delete", admin.InternalDeleteUpstreamGatewayIssuerHandler(authSvc))
 	engine.POST("/upstream-gateway-issuers/public-keys", admin.InternalAddUpstreamGatewayPublicKeyHandler(authSvc))
 	engine.POST("/upstream-gateway-issuers/public-keys/revoke", admin.InternalRevokeUpstreamGatewayPublicKeyHandler(authSvc))
 	return engine
@@ -160,5 +173,12 @@ func TestInternalUpstreamGatewayIssuerLifecycle(t *testing.T) {
 	rec = serveGatewayIssuer(t, engine, http.MethodPost, "/upstream-gateway-issuers/disable", map[string]string{"issuer": "example-gateway"})
 	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
 	rec = serveGatewayIssuer(t, engine, http.MethodPost, "/upstream-gateway-issuers/disable", map[string]string{"issuer": "missing"})
+	require.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
+
+	rec = serveGatewayIssuer(t, engine, http.MethodPost, "/upstream-gateway-issuers/delete", map[string]string{"issuer": "example-gateway"})
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	rec = serveGatewayIssuer(t, engine, http.MethodGet, "/upstream-gateway-issuers", nil)
+	assert.NotContains(t, rec.Body.String(), "example-gateway")
+	rec = serveGatewayIssuer(t, engine, http.MethodPost, "/upstream-gateway-issuers/delete", map[string]string{"issuer": "example-gateway"})
 	require.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
 }

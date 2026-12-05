@@ -47,6 +47,27 @@ UPDATE router.upstream_gateway_issuers
 SET disabled_at = COALESCE(disabled_at, NOW()), updated_at = NOW()
 WHERE issuer = @issuer;
 
+-- Deletes an issuer and its public keys, keeping every session issuer it was
+-- bound to in upstream_gateway_retired_session_issuers. Returns how many
+-- issuer rows were deleted.
+-- name: DeleteUpstreamGatewayIssuer :one
+WITH deleted AS (
+  DELETE FROM router.upstream_gateway_issuers
+  WHERE issuer = @issuer
+  RETURNING session_issuer_kid, retired_session_issuer_kids
+), retired AS (
+  INSERT INTO router.upstream_gateway_retired_session_issuers (session_issuer_kid)
+  SELECT DISTINCT kid
+  FROM deleted, unnest(array_append(deleted.retired_session_issuer_kids, deleted.session_issuer_kid)) AS kid
+  ON CONFLICT (session_issuer_kid) DO NOTHING
+)
+SELECT COUNT(*) FROM deleted;
+
+-- name: ListRetiredUpstreamGatewaySessionIssuerKIDs :many
+SELECT session_issuer_kid
+FROM router.upstream_gateway_retired_session_issuers
+ORDER BY session_issuer_kid;
+
 -- Adds a public key to an issuer, reactivating it if it was revoked.
 -- name: AddUpstreamGatewayPublicKey :execrows
 INSERT INTO router.upstream_gateway_public_keys (issuer, kid, public_key_pem)

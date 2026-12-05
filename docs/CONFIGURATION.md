@@ -644,7 +644,8 @@ active key, or a disabled one, rejects every token instead of falling back to
 the env entry. An issuer env serves through OIDC discovery cannot be saved,
 disabled, or have keys added or revoked here; change it in `ROUTER_UPSTREAM_GATEWAY_ISSUERS`.
 An older stored row for it is ignored unless disabled, so a disable made
-before env started serving the issuer keeps rejecting its tokens. Each replica re-reads the store every minute, and immediately
+before env started serving the issuer keeps rejecting its tokens. Delete the
+row to clear it; deleting never changes the env OIDC issuer. Each replica re-reads the store every minute, and immediately
 after a write it serves. If the store cannot be read the router keeps the last
 snapshot for up to 5 minutes and then answers gateway JWTs with
 `auth_unavailable` (fail closed) until a read succeeds.
@@ -654,6 +655,7 @@ snapshot for up to 5 minutes and then answers gateway JWTs with
 | `GET /internal/v1/upstream-gateway-issuers` | | Lists stored issuers with their active key ids. Key material is never returned. |
 | `PUT /internal/v1/upstream-gateway-issuers` | `issuer`, `audience`, `subjects`, `algorithms`, `max_lifetime_seconds`, `leeway_seconds`, `session_issuer_kid`, optional `session_headers`, `surfaces` | Creates or replaces the issuer's settings and re-enables it. Algorithms must be `RS*` or `PS*`; `surfaces` defaults to `route`. |
 | `POST /internal/v1/upstream-gateway-issuers/disable` | `issuer` | Rejects every token from the issuer. |
+| `POST /internal/v1/upstream-gateway-issuers/delete` | `issuer` | Removes the stored issuer and its keys, so the env entry with the same `issuer`, if any, applies again. Sessions bound to the deleted issuer stay rejected. Allowed for OIDC-served names. |
 | `POST /internal/v1/upstream-gateway-issuers/public-keys` | `issuer`, `public_key_pem` | Adds a key and returns its `kid`. Only a single PEM `PUBLIC KEY` or `RSA PUBLIC KEY` block of an RSA key of at least 2048 bits is accepted; private keys are rejected. |
 | `POST /internal/v1/upstream-gateway-issuers/public-keys/revoke` | `issuer`, `kid` | Stops accepting tokens signed with the key. |
 

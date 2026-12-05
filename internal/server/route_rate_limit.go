@@ -14,6 +14,7 @@ func registerInternalInstallationAdmin(internalGroup *gin.RouterGroup, authSvc *
 	internalGroup.GET("/upstream-gateway-issuers", admin.InternalListUpstreamGatewayIssuersHandler(authSvc))
 	internalGroup.PUT("/upstream-gateway-issuers", admin.InternalUpsertUpstreamGatewayIssuerHandler(authSvc))
 	internalGroup.POST("/upstream-gateway-issuers/disable", admin.InternalDisableUpstreamGatewayIssuerHandler(authSvc))
+	internalGroup.POST("/upstream-gateway-issuers/delete", admin.InternalDeleteUpstreamGatewayIssuerHandler(authSvc))
 	internalGroup.POST("/upstream-gateway-issuers/public-keys", admin.InternalAddUpstreamGatewayPublicKeyHandler(authSvc))
 	internalGroup.POST("/upstream-gateway-issuers/public-keys/revoke", admin.InternalRevokeUpstreamGatewayPublicKeyHandler(authSvc))
 }

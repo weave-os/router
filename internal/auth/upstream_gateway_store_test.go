@@ -22,11 +22,12 @@ import (
 )
 
 type fakeGatewayIssuerStore struct {
-	mu          sync.Mutex
-	records     map[string]auth.UpstreamGatewayIssuerRecord
-	failing     error
-	failAfterOK bool
-	lists       int
+	mu                       sync.Mutex
+	records                  map[string]auth.UpstreamGatewayIssuerRecord
+	retiredSessionIssuerKIDs []string
+	failing                  error
+	failAfterOK              bool
+	lists                    int
 }
 
 func newFakeGatewayIssuerStore() *fakeGatewayIssuerStore {
@@ -70,6 +71,27 @@ func (s *fakeGatewayIssuerStore) DisableUpstreamGatewayIssuer(_ context.Context,
 	record.Disabled = true
 	s.records[issuer] = record
 	return nil
+}
+
+func (s *fakeGatewayIssuerStore) DeleteUpstreamGatewayIssuer(_ context.Context, issuer string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	record, ok := s.records[issuer]
+	if !ok {
+		return auth.ErrUpstreamGatewayIssuerNotFound
+	}
+	delete(s.records, issuer)
+	s.retiredSessionIssuerKIDs = append(append(s.retiredSessionIssuerKIDs, record.RetiredSessionIssuerKIDs...), record.SessionIssuerKID)
+	return nil
+}
+
+func (s *fakeGatewayIssuerStore) ListRetiredUpstreamGatewaySessionIssuerKIDs(context.Context) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failing != nil {
+		return nil, s.failing
+	}
+	return append([]string{}, s.retiredSessionIssuerKIDs...), nil
 }
 
 func (s *fakeGatewayIssuerStore) AddUpstreamGatewayPublicKey(_ context.Context, issuer string, key auth.UpstreamGatewayPublicKeyRecord) error {
@@ -347,6 +369,41 @@ func TestUpstreamGatewayIssuerStore_RejectsWritesForAnOIDCIssuer(t *testing.T) {
 	_, err := svc.AddUpstreamGatewayPublicKey(ctx, " "+gatewayIssuerURL+" ", publicKeyPEM(t, &f.signing.PublicKey))
 	require.ErrorIs(t, err, auth.ErrInvalidUpstreamGatewayIssuer, "uploaded keys never apply to an identity provider's discovered keys")
 	require.ErrorIs(t, svc.RevokeUpstreamGatewayPublicKey(ctx, gatewayIssuerURL, "SHA256:any"), auth.ErrInvalidUpstreamGatewayIssuer, "a revoke that cannot stop a discovered key is refused, not reported as done")
+}
+
+func TestDeleteUpstreamGatewayIssuer_ClearsAStoredRowWithoutTouchingTheOIDCIssuer(t *testing.T) {
+	f := newGatewayFixture(t)
+	store := newFakeGatewayIssuerStore()
+	store.records[gatewayIssuerURL] = auth.UpstreamGatewayIssuerRecord{
+		Issuer: gatewayIssuerURL, Audience: gatewayAudience, Subjects: []string{gatewaySubject}, Algorithms: []string{"RS256"},
+		MaxLifetime: 5 * time.Minute, Leeway: time.Minute, SessionIssuerKID: "stale-session-kid", Disabled: true,
+		PublicKeys: []auth.UpstreamGatewayPublicKeyRecord{{KID: "SHA256:stale", PEM: publicKeyPEM(t, &f.signing.PublicKey)}},
+	}
+	svc := f.service(t).WithUpstreamGatewayIssuerStore(store, nil)
+	ctx := context.Background()
+	_, _, _, _, _, err := svc.VerifyUpstreamGatewayToken(ctx, f.sign(t, f.claims(), nil))
+	require.ErrorIs(t, err, auth.ErrInvalidToken, "a disabled stored row still cuts the issuer off")
+
+	require.NoError(t, svc.DeleteUpstreamGatewayIssuer(ctx, " "+gatewayIssuerURL+" "), "a stored row env shadows over OIDC can still be removed")
+	assert.Empty(t, store.records, "the row and its uploaded keys are gone, so they cannot come back if env stops serving the name")
+	_, _, _, _, principal, err := svc.VerifyUpstreamGatewayToken(ctx, f.sign(t, f.claims(), nil))
+	require.NoError(t, err, "the env OIDC issuer serves again")
+	assert.Equal(t, gatewayIssuerURL, principal.Issuer)
+	require.ErrorIs(t, svc.DeleteUpstreamGatewayIssuer(ctx, gatewayIssuerURL), auth.ErrUpstreamGatewayIssuerNotFound)
+}
+
+func TestDeleteUpstreamGatewayIssuer_KeepsRejectingItsSessions(t *testing.T) {
+	f := newStoreGatewayFixture(t, nil)
+	ctx := context.Background()
+	require.NoError(t, f.store.UpsertUpstreamGatewayIssuer(ctx, f.issuerRecord()))
+	principal, err := f.sessionPrincipal(t)
+	require.NoError(t, err)
+	require.NotNil(t, principal)
+
+	require.NoError(t, f.svc.DeleteUpstreamGatewayIssuer(ctx, staticGatewayIssuer))
+	principal, err = f.sessionPrincipal(t)
+	require.ErrorIs(t, err, auth.ErrInvalidToken, "a deleted gateway's sessions are rejected, not served as plain sessions")
+	assert.Nil(t, principal)
 }
 
 func TestUpstreamGatewayForSessionToken_FailsClosed(t *testing.T) {
