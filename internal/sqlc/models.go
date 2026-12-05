@@ -1096,6 +1096,7 @@ type RouterRouteDecision struct {
 	CacheWriteTtlMs     int64
 	Telemetry           []byte
 	ConsumedAt          pgtype.Timestamptz
+	CompletedAt         pgtype.Timestamptz
 	ExpiresAt           pgtype.Timestamptz
 }
 

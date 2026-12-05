@@ -29,7 +29,7 @@ func (r *SessionPinRepo) InsertRouteDecision(ctx context.Context, routeDecision 
 
 func (r *SessionPinRepo) ConsumeRouteDecision(ctx context.Context, routeID, installationID uuid.UUID) (sessionpin.RouteDecision, bool, error) {
 	q := dbbudget.Queries(r.tx)
-	row, err := q.ClaimRouteDecision(ctx, sqlc.ClaimRouteDecisionParams{RouteID: routeID, InstallationID: installationID})
+	row, err := q.ClaimRouteDecision(ctx, sqlc.ClaimRouteDecisionParams{RouteID: routeID, InstallationID: installationID, ClaimLeaseSeconds: sessionpin.RouteDecisionClaimLease.Seconds()})
 	if err == nil {
 		return routeDecisionFromRow(row), true, nil
 	}
@@ -46,6 +46,10 @@ func (r *SessionPinRepo) ConsumeRouteDecision(ctx context.Context, routeID, inst
 		return sessionpin.RouteDecision{}, false, sessionpin.ErrRouteDecisionInstallationMismatch
 	}
 	return sessionpin.RouteDecision{}, false, nil
+}
+
+func (r *SessionPinRepo) CompleteRouteDecision(ctx context.Context, routeID, installationID uuid.UUID) error {
+	return dbbudget.Queries(r.tx).MarkRouteDecisionCompleted(ctx, sqlc.MarkRouteDecisionCompletedParams{RouteID: routeID, InstallationID: installationID})
 }
 
 func (r *SessionPinRepo) ReleaseRouteDecision(ctx context.Context, routeID, installationID uuid.UUID) error {

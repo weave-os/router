@@ -57,6 +57,20 @@ func TestSessionPinRepo_RouteDecisionIsConsumedOnceByItsInstallation(t *testing.
 	_, found, err = repo.ConsumeRouteDecision(ctx, stored.RouteID, stored.InstallationID)
 	require.NoError(t, err)
 	assert.True(t, found, "a released decision can be consumed by a retry")
+
+	_, err = pool.Exec(ctx, "UPDATE router.route_decisions SET consumed_at = consumed_at - interval '1 hour' WHERE route_id = $1", stored.RouteID)
+	require.NoError(t, err)
+	_, found, err = repo.ConsumeRouteDecision(ctx, stored.RouteID, stored.InstallationID)
+	require.NoError(t, err)
+	assert.True(t, found, "a claim that never completed is taken again after its lease")
+
+	require.NoError(t, repo.CompleteRouteDecision(ctx, stored.RouteID, stored.InstallationID))
+	require.NoError(t, repo.ReleaseRouteDecision(ctx, stored.RouteID, stored.InstallationID))
+	_, err = pool.Exec(ctx, "UPDATE router.route_decisions SET consumed_at = consumed_at - interval '1 hour' WHERE route_id = $1", stored.RouteID)
+	require.NoError(t, err)
+	_, found, err = repo.ConsumeRouteDecision(ctx, stored.RouteID, stored.InstallationID)
+	require.NoError(t, err)
+	assert.False(t, found, "a completed decision is never claimed again")
 }
 
 func TestSessionPinRepo_SweepRemovesExpiredRouteDecisions(t *testing.T) {

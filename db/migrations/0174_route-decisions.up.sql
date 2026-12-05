@@ -4,7 +4,8 @@ BEGIN;
 -- that the x-weave-route-token carries, so the token itself holds no routing
 -- or identity data. The first usage callback from the owning installation
 -- consumes the row; rows stay until expiry so a callback from another
--- installation is always refused the same way. The session-pin sweep deletes
+-- installation is always refused the same way. A claim that never
+-- completes can be taken again after a short lease. The session-pin sweep deletes
 -- expired rows.
 CREATE TABLE router.route_decisions (
   route_id UUID PRIMARY KEY,
@@ -22,6 +23,7 @@ CREATE TABLE router.route_decisions (
   cache_write_ttl_ms BIGINT NOT NULL DEFAULT 0,
   telemetry JSONB,
   consumed_at TIMESTAMPTZ,
+  completed_at TIMESTAMPTZ,
   expires_at TIMESTAMPTZ NOT NULL
 );
 

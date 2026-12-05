@@ -13,6 +13,7 @@ import (
 type fakeRouteDecision struct {
 	decision  sessionpin.RouteDecision
 	consumed  bool
+	completed bool
 	expiresAt time.Time
 }
 
@@ -46,7 +47,7 @@ func (f *fakePinStore) ConsumeRouteDecision(_ context.Context, routeID, installa
 		return sessionpin.RouteDecision{}, false, nil
 	case row.decision.InstallationID != installationID:
 		return sessionpin.RouteDecision{}, false, sessionpin.ErrRouteDecisionInstallationMismatch
-	case row.consumed:
+	case row.consumed || row.completed:
 		return sessionpin.RouteDecision{}, false, nil
 	}
 	row.consumed = true
@@ -54,10 +55,20 @@ func (f *fakePinStore) ConsumeRouteDecision(_ context.Context, routeID, installa
 	return row.decision, true, nil
 }
 
-func (f *fakePinStore) ReleaseRouteDecision(_ context.Context, routeID, installationID uuid.UUID) error {
+func (f *fakePinStore) CompleteRouteDecision(_ context.Context, routeID, installationID uuid.UUID) error {
 	f.routeDecisions.mu.Lock()
 	defer f.routeDecisions.mu.Unlock()
 	if row, ok := f.routeDecisions.rows[routeID]; ok && row.decision.InstallationID == installationID {
+		row.completed = true
+		f.routeDecisions.rows[routeID] = row
+	}
+	return nil
+}
+
+func (f *fakePinStore) ReleaseRouteDecision(_ context.Context, routeID, installationID uuid.UUID) error {
+	f.routeDecisions.mu.Lock()
+	defer f.routeDecisions.mu.Unlock()
+	if row, ok := f.routeDecisions.rows[routeID]; ok && row.decision.InstallationID == installationID && !row.completed {
 		row.consumed = false
 		f.routeDecisions.rows[routeID] = row
 	}

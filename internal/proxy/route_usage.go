@@ -101,10 +101,12 @@ func (r RouteUsageRecorder) RecordRouteUsage(ctx context.Context, token string, 
 		return false, nil
 	}
 	applied, err := r.applyRouteUsage(ctx, routeDecision, report, routeUsageCaller{})
+	settle := decisions.CompleteRouteDecision
 	if err != nil {
-		if releaseErr := decisions.ReleaseRouteDecision(context.WithoutCancel(ctx), routeID, installationID); releaseErr != nil {
-			observability.FromContext(ctx).Warn("Failed to release route decision after a usage write error", "err", releaseErr)
-		}
+		settle = decisions.ReleaseRouteDecision
+	}
+	if settleErr := settle(context.WithoutCancel(ctx), routeID, installationID); settleErr != nil {
+		observability.FromContext(ctx).Warn("Failed to settle route decision claim; it is retried after the claim lease", "err", settleErr)
 	}
 	return applied, err
 }

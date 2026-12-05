@@ -17,29 +17,33 @@ UPDATE router.route_decisions
 SET consumed_at = CURRENT_TIMESTAMP
 WHERE route_id = $1::uuid
   AND installation_id = $2::uuid
-  AND consumed_at IS NULL
+  AND completed_at IS NULL
+  AND (consumed_at IS NULL OR consumed_at <= CURRENT_TIMESTAMP - make_interval(secs => $3::double precision))
   AND expires_at > CURRENT_TIMESTAMP
-RETURNING route_id, installation_id, session_key, pin_role, history_target, routing_strategy, decided_model, decided_provider, decided_at, prior_served_model, session_ever_switched, message_count, cache_write_ttl_ms, telemetry, consumed_at, expires_at
+RETURNING route_id, installation_id, session_key, pin_role, history_target, routing_strategy, decided_model, decided_provider, decided_at, prior_served_model, session_ever_switched, message_count, cache_write_ttl_ms, telemetry, consumed_at, completed_at, expires_at
 `
 
 type ClaimRouteDecisionParams struct {
-	RouteID        uuid.UUID
-	InstallationID uuid.UUID
+	RouteID           uuid.UUID
+	InstallationID    uuid.UUID
+	ClaimLeaseSeconds float64
 }
 
-// Claim an unexpired decision for the calling installation exactly once.
-// Concurrent callbacks re-check consumed_at under the row lock, so only one
-// of them gets the row.
+// Claim an unexpired, uncompleted decision for the calling installation.
+// Concurrent callbacks re-check the claim under the row lock, so only one of
+// them gets the row; a claim that never completed is taken again after its
+// lease.
 //
 //	UPDATE router.route_decisions
 //	SET consumed_at = CURRENT_TIMESTAMP
 //	WHERE route_id = $1::uuid
 //	  AND installation_id = $2::uuid
-//	  AND consumed_at IS NULL
+//	  AND completed_at IS NULL
+//	  AND (consumed_at IS NULL OR consumed_at <= CURRENT_TIMESTAMP - make_interval(secs => $3::double precision))
 //	  AND expires_at > CURRENT_TIMESTAMP
-//	RETURNING route_id, installation_id, session_key, pin_role, history_target, routing_strategy, decided_model, decided_provider, decided_at, prior_served_model, session_ever_switched, message_count, cache_write_ttl_ms, telemetry, consumed_at, expires_at
+//	RETURNING route_id, installation_id, session_key, pin_role, history_target, routing_strategy, decided_model, decided_provider, decided_at, prior_served_model, session_ever_switched, message_count, cache_write_ttl_ms, telemetry, consumed_at, completed_at, expires_at
 func (q *Queries) ClaimRouteDecision(ctx context.Context, arg ClaimRouteDecisionParams) (RouterRouteDecision, error) {
-	row := q.db.QueryRow(ctx, claimRouteDecision, arg.RouteID, arg.InstallationID)
+	row := q.db.QueryRow(ctx, claimRouteDecision, arg.RouteID, arg.InstallationID, arg.ClaimLeaseSeconds)
 	var i RouterRouteDecision
 	err := row.Scan(
 		&i.RouteID,
@@ -57,6 +61,7 @@ func (q *Queries) ClaimRouteDecision(ctx context.Context, arg ClaimRouteDecision
 		&i.CacheWriteTtlMs,
 		&i.Telemetry,
 		&i.ConsumedAt,
+		&i.CompletedAt,
 		&i.ExpiresAt,
 	)
 	return i, err
@@ -146,11 +151,35 @@ func (q *Queries) InsertRouteDecision(ctx context.Context, arg InsertRouteDecisi
 	return err
 }
 
+const markRouteDecisionCompleted = `-- name: MarkRouteDecisionCompleted :exec
+UPDATE router.route_decisions
+SET completed_at = CURRENT_TIMESTAMP
+WHERE route_id = $1::uuid
+  AND installation_id = $2::uuid
+`
+
+type MarkRouteDecisionCompletedParams struct {
+	RouteID        uuid.UUID
+	InstallationID uuid.UUID
+}
+
+// Mark a claimed decision's usage as recorded so it is never claimed again.
+//
+//	UPDATE router.route_decisions
+//	SET completed_at = CURRENT_TIMESTAMP
+//	WHERE route_id = $1::uuid
+//	  AND installation_id = $2::uuid
+func (q *Queries) MarkRouteDecisionCompleted(ctx context.Context, arg MarkRouteDecisionCompletedParams) error {
+	_, err := q.db.Exec(ctx, markRouteDecisionCompleted, arg.RouteID, arg.InstallationID)
+	return err
+}
+
 const releaseRouteDecision = `-- name: ReleaseRouteDecision :exec
 UPDATE router.route_decisions
 SET consumed_at = NULL
 WHERE route_id = $1::uuid
   AND installation_id = $2::uuid
+  AND completed_at IS NULL
 `
 
 type ReleaseRouteDecisionParams struct {
@@ -165,6 +194,7 @@ type ReleaseRouteDecisionParams struct {
 //	SET consumed_at = NULL
 //	WHERE route_id = $1::uuid
 //	  AND installation_id = $2::uuid
+//	  AND completed_at IS NULL
 func (q *Queries) ReleaseRouteDecision(ctx context.Context, arg ReleaseRouteDecisionParams) error {
 	_, err := q.db.Exec(ctx, releaseRouteDecision, arg.RouteID, arg.InstallationID)
 	return err
