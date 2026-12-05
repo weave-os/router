@@ -292,11 +292,11 @@ func (s *Service) RevokeUpstreamGatewayPublicKey(ctx context.Context, issuer, ki
 	return s.reloadIssuersAfterWrite(ctx, cache, cache.store.RevokeUpstreamGatewayPublicKey(ctx, issuer, kid))
 }
 
-func (s *Service) rejectOIDCIssuer(name string) error {
-	name = strings.TrimSpace(name)
+func (s *Service) rejectOIDCIssuer(issuerURL string) error {
+	issuerURL = strings.TrimSpace(issuerURL)
 	for _, issuer := range s.upstreamGateway.issuers {
-		if issuer.Issuer == name && issuer.UsesOIDCDiscovery() {
-			return fmt.Errorf("%w: issuer %q uses OIDC discovery", ErrInvalidUpstreamGatewayIssuer, name)
+		if issuer.Issuer == issuerURL && issuer.UsesOIDCDiscovery() {
+			return fmt.Errorf("%w: issuer %q uses OIDC discovery", ErrInvalidUpstreamGatewayIssuer, issuerURL)
 		}
 	}
 	return nil
