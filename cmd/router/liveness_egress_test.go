@@ -47,7 +47,7 @@ func TestEgressLivenessIsDisabledBehindAnUpstreamProxy(t *testing.T) {
 	}
 	addresses, err = egressDialAddresses(origins, proxyFirstOnly)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"other.example.com:8443"}, addresses)
+	assert.Empty(t, addresses)
 
 	invalidProxy := func(*http.Request) (*url.URL, error) {
 		return nil, errors.New(`invalid proxy address "http://user:secret@proxy internal"`)

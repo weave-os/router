@@ -20,7 +20,7 @@ connection preparation. `/startupz` also pings PostgreSQL with a two-second
 budget: failure returns 503, so Cloud Run withholds traffic and retries while
 the process stays running. Provider preparation failures only log warnings.
 `/livez` does not contact the database. With `ROUTER_STARTUP_EGRESS_ORIGINS`
-set, it returns 503 once none of the origins dialed without a proxy has
+set and no upstream proxy, it returns 503 once none of those origins has
 accepted a TCP connection for 60 seconds, so Cloud Run restarts the instance. Startup sends no prompts and performs no
 embedding or HMM inference; it cannot guarantee the latency of first inference.
 `/readyz` retains dependency diagnostics.

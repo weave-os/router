@@ -31,7 +31,7 @@ func egressDialAddresses(origins []*url.URL, proxy egressProxyFunc) ([]string, e
 				return nil, fmt.Errorf("upstream proxy configuration for %s is invalid", origin.Host)
 			}
 			if proxyURL != nil {
-				continue
+				return nil, nil
 			}
 		}
 		port := origin.Port()

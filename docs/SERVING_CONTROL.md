@@ -498,7 +498,7 @@ These rules in `internal/policyregistry` are pinned by tests rather than source 
 
 Managed admission is enabled by `ROUTER_SERVING_TARGET`. Bootstrap validates exact
 worker image, revision, configuration and all profile lanes. `/startupz` becomes
-available after initialization; `/livez` is the process responsive check and, for egress origins dialed without a proxy, the egress check.
+available after initialization; `/livez` is the process responsive check and, when no upstream proxy carries the egress origins, the egress check.
 `/readyz` retains database/strategy diagnostics; exact proposal validation
 uses the internal service token in addition to Cloud Run identity. The classifier
 remains IAM-private. Request limits, capacity permits and streaming deadlines are
@@ -937,8 +937,8 @@ without aborting boot. `/startupz` requires a successful PostgreSQL ping within
 two seconds on each request, returning 503 while the database is unreachable
 and permitting startup once it recovers. The process stays running during a
 database outage; `/livez` never contacts the database. When
-`ROUTER_STARTUP_EGRESS_ORIGINS` is set, `/livez` returns 503 once none of the
-origins dialed without an upstream proxy has accepted a TCP connection for 60
+`ROUTER_STARTUP_EGRESS_ORIGINS` is set and no upstream proxy carries any of
+those origins, `/livez` returns 503 once none of them has accepted a TCP connection for 60
 seconds, so the platform replaces an instance whose outbound network is broken.
 Startup performs no synthetic generation, embedding or HMM
 inference, and does not establish a first-inference latency guarantee.
