@@ -2,6 +2,7 @@ package sessionpin
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"time"
 
@@ -91,7 +92,11 @@ type Usage struct {
 	PromptTokens        int
 	MessageCount        int
 	CacheWriteTTL       time.Duration
+	ReplacesTurnEndedAt time.Time
+	ReplacesServedModel string
 }
+
+var ErrUsageSuperseded = errors.New("session history no longer holds the decision this usage belongs to")
 
 type Store interface {
 	Get(ctx context.Context, sessionKey [SessionKeyLen]byte, role string) (Pin, bool, error)

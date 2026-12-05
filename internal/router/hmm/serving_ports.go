@@ -81,6 +81,10 @@ func (servingPorts) RecordTurnHistory(ctx context.Context, rows continuity.Histo
 	return RecordTurnHistory(ctx, rows, rec)
 }
 
-func (servingPorts) RecordDecisionHistory(ctx context.Context, rows continuity.HistoryRows, rec continuity.TurnHistoryRecord) {
-	RecordDecisionHistory(ctx, rows, rec)
+func (servingPorts) RecordDecisionHistory(ctx context.Context, rows continuity.HistoryRows, rec continuity.TurnHistoryRecord) bool {
+	return RecordDecisionHistory(ctx, rows, rec)
+}
+
+func (servingPorts) RecordRouteUsage(ctx context.Context, rows continuity.HistoryRows, rec continuity.RouteUsageRecord) (bool, error) {
+	return RecordRouteUsage(ctx, rows, rec)
 }

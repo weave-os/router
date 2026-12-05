@@ -14,6 +14,7 @@ import (
 
 var upstreamGatewayRouteSurfaces = map[string]auth.UpstreamGatewaySurface{
 	"/v1/route":                 auth.UpstreamGatewaySurfaceRoute,
+	"/v1/route/usage":           auth.UpstreamGatewaySurfaceRoute,
 	"/v1/messages":              auth.UpstreamGatewaySurfaceMessages,
 	"/v1/messages/count_tokens": auth.UpstreamGatewaySurfaceMessages,
 }

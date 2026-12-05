@@ -26,12 +26,13 @@ func (s *Service) recordSwitchHistory(ctx context.Context, res routingpolicy.Tur
 	}
 }
 
-func recordDecisionHistory(ctx context.Context, ports continuity.StrategyPorts, store sessionpin.Store, now func() time.Time, res routingpolicy.TurnRoute, decision router.Decision) {
-	if store == nil || res.HardPinned || res.CallerModelPassthrough || !isHMMTurn(ports, res) {
-		return
+func recordDecisionHistory(ctx context.Context, ports continuity.StrategyPorts, store sessionpin.Store, now func() time.Time, res routingpolicy.TurnRoute, decision router.Decision) (continuity.TurnHistoryRecord, bool) {
+	if store == nil || res.HardPinned || res.CallerModelPassthrough || !isHMMTurn(ports, res) || !sessionpin.Enabled(ctx) {
+		return continuity.TurnHistoryRecord{}, false
 	}
 	strategy := routingpolicy.StrategyForTurnRoute(res)
-	ports.History.RecordDecisionHistory(routingpolicy.StrategyContext(ctx, strategy), routingpolicy.NewSessionPins(store, now, strategy).HistoryRows(), switchHistoryRecord(res, sessionpin.Usage{ServedModel: decision.ServedIdentity(), ServedProvider: decision.Provider}))
+	rec := switchHistoryRecord(res, sessionpin.Usage{ServedModel: decision.ServedIdentity(), ServedProvider: decision.Provider, EndedAt: now().Truncate(time.Microsecond)})
+	return rec, ports.History.RecordDecisionHistory(routingpolicy.StrategyContext(ctx, strategy), routingpolicy.NewSessionPins(store, now, strategy).HistoryRows(), rec)
 }
 
 func switchHistoryRecord(res routingpolicy.TurnRoute, served sessionpin.Usage) continuity.TurnHistoryRecord {
