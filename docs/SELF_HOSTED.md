@@ -16,7 +16,7 @@ classifier and fixed credentials. Don't deploy it.
 | `classifier` | The prod classifier-service image, pinned by digest, in `local` mode | Serves the v5 classifier API from the exported release, selection and package. Embeddings come from Gemini or your own Vertex AI project. The router reaches it at `http://classifier:8080`. |
 | `policy` | Policy bundle | Copies the exported serving registry and the classifier package into the `router_policy` volume, then stays up. |
 | `migrate` | Router migrations | Creates the `router` schema, applies every router migration in this release, then stays up. |
-| `postgres` | `postgres:15-alpine` | Standalone only. |
+| `postgres` | `postgres:15.20-alpine`, pinned by multi-platform digest | Standalone only. |
 | `pubsub-emulator` | Pub/Sub emulator | Standalone only. Carries cache invalidations between router replicas. |
 
 `migrate` and `policy` keep running after they finish because Distr treats any
@@ -143,8 +143,22 @@ from `/ui` when standalone, or from Weave when linked. The router's
 
 ## Upgrade and rollback
 
-Each release pins every image and the routing graph together, so upgrading or
+Each release pins the images and routing graph together, so upgrading or
 rolling back means choosing a different release in Distr.
+
+The standalone database uses the Postgres tag and digest specified by the
+selected release. The checked-in template requires a literal digest for
+additional images. Image references named `postgres` or `postgresql` must use
+the verified standalone Postgres tag and digest pair, regardless of registry
+or service name. When bumping Postgres, verify the new multi-platform digest
+against the official image and update the Compose file and architecture test
+together. Existing release image variables are populated by the release; the
+static template check does not inspect their values.
+
+Before upgrading, check the target release's Compose file for the bundled
+Postgres version and digest. Pulling the same release again won't pick up newer
+Postgres or Alpine security updates. Choose a release that includes the updates
+you need. Treat a Postgres major version change as a separate database migration.
 
 - **Upgrade.** `policy` swaps the volume contents only when the bundle changed.
   `migrate` applies the new release's migrations before the new router starts.
