@@ -8033,6 +8033,21 @@ cat > "$statusline_file" << 'STATUSLINE_EOF'
 set -euo pipefail
 export PATH="$PATH:$HOME/.weave/bin"
 
+# Normalize decimal settings before arithmetic. Limit significant digits so
+# multiplying days by seconds cannot overflow even a 32-bit signed integer.
+weave_decimal_setting() {
+  local value="$1" fallback="$2"
+  case "$value" in
+    ''|*[!0123456789]*) printf '%s\n' "$fallback"; return ;;
+  esac
+  value="${value#"${value%%[!0]*}"}"
+  case "$value" in
+    '') printf '0\n' ;;
+    ?????*) printf '%s\n' "$fallback" ;;
+    *) printf '%s\n' "$value" ;;
+  esac
+}
+
 # ---------- /router-status prompt hook ----------
 #
 # Registered as a UserPromptSubmit hook with --prompt-hook. Every other prompt
@@ -8138,7 +8153,8 @@ weave_self_refresh() {
   local self="${BASH_SOURCE[0]:-$0}"
   [ -f "$self" ] && [ -w "$self" ] || return 0
 
-  local interval_days="${WEAVE_STATUSLINE_UPDATE_INTERVAL_DAYS:-7}"
+  local interval_days
+  interval_days="$(weave_decimal_setting "${WEAVE_STATUSLINE_UPDATE_INTERVAL_DAYS:-7}" 7)"
   local interval_seconds=$(( interval_days * 86400 ))
 
   # Stamp lives in the per-user cache dir, keyed by absolute script path so
@@ -8222,9 +8238,9 @@ weave_self_refresh 2>/dev/null || true
 # stale copy is to remember what we last downloaded, so each canonical file is
 # cached (unrendered) per install under the user cache dir and a wrapper is
 # replaced only when its bytes still match that baseline. With no baseline yet
-# we can't prove anything, so the first run only seeds the cache and a swap can
-# happen from the next one on. install.sh seeds it too, so fresh installs skip
-# that warm-up round.
+# the first run only seeds the cache unless an old packaged grant can be
+# removed from an exact match or an unchanged installer-owned wrapper.
+# install.sh seeds the cache so fresh installs skip that warm-up round.
 #
 # Never touch a wrapper git tracks either. A project-scope install writes the
 # wrappers into the repo's own .claude/commands/, and unlike cc-statusline.sh
@@ -8269,6 +8285,43 @@ weave_render_command() {
   printf '%s' "${body//\{\{SCOPE\}\}/$2}"
 }
 
+weave_without_legacy_command_grant() {
+  case "$1" in
+    models|router-models|router-on|router-off|router-status) ;;
+    *) return 1 ;;
+  esac
+  awk '
+    NR == 1 { frontmatter = ($0 == "---") }
+    NR > 1 && $0 == "---" { frontmatter = 0 }
+    frontmatter && $0 == "allowed-tools: Bash(npx:*)" { removed = 1; next }
+    { print }
+    END { if (!removed) exit 1 }
+  '
+}
+
+weave_command_update_body() {
+  local name="$1" path="$2" current="$3" baseline="$4" downloaded="$5" scope="$6"
+  local candidate without_grant sidecar
+  candidate="$(weave_render_command "$downloaded" "$scope")" || return 1
+  if [ -f "$baseline" ] && [ "$(weave_render_command "$baseline" "$scope")" = "$current" ]; then
+    printf '%s' "$candidate"
+    return
+  fi
+  without_grant="$(printf '%s\n' "$current" | weave_without_legacy_command_grant "$name")" || return 1
+  if [ "$without_grant" = "$candidate" ]; then
+    printf '%s' "$without_grant"
+    return
+  fi
+  sidecar="$path.weave-router"
+  if [ -f "$sidecar" ] && [ ! -L "$sidecar" ] &&
+     [ "$(sed -n '1p' "$sidecar")" = "weave-router managed command: $name" ] &&
+     [ "$(sed '1d' "$sidecar")" = "$current" ]; then
+    printf '%s' "$without_grant"
+    return
+  fi
+  return 1
+}
+
 weave_sync_commands() {
   [ "${WEAVE_STATUSLINE_UPDATE:-1}" = "0" ] && return 0
   [ "${WEAVE_COMMANDS_UPDATE:-1}" = "0" ] && return 0
@@ -8304,7 +8357,8 @@ weave_sync_commands() {
   local stamp="$cache_dir/checked-at${dir_slug}.commands"
   mkdir -p "$baseline_dir" 2>/dev/null || return 0
 
-  local interval_days="${WEAVE_STATUSLINE_UPDATE_INTERVAL_DAYS:-7}"
+  local interval_days
+  interval_days="$(weave_decimal_setting "${WEAVE_STATUSLINE_UPDATE_INTERVAL_DAYS:-7}" 7)"
   local now stamp_mtime
   now="$(date +%s 2>/dev/null)" || return 0
   if [ -f "$stamp" ]; then
@@ -8347,28 +8401,22 @@ weave_sync_commands() {
       fi
 
       prev="$baseline_dir/$name.md"
-      if [ -f "$prev" ]; then
-        installed_body="$(sed '/^<!-- weave-router managed command: .* -->$/d' "$installed" 2>/dev/null)" || installed_body=""
-        # Match this wrapper against its own baseline using only installer
-        # scope selectors. One edited or tracked wrapper cannot affect another.
-        for scope_args in "${scope_candidates[@]}"; do
-          [ "$(weave_render_command "$prev" "$scope_args")" = "$installed_body" ] || continue
-          new_body="$(weave_render_command "$raw" "$scope_args")"
-          [ "$new_body" != "$installed_body" ] || break
-          tmp="$installed.tmp.$$"
-          if printf '%s\n' "$new_body" >"$tmp" 2>/dev/null; then
-            mv "$tmp" "$installed" 2>/dev/null || rm -f "$tmp"
-            ownership_file="$installed.weave-router"
-            if [ ! -L "$ownership_file" ]; then
-              printf 'weave-router managed command: %s\n%s\n' "$name" "$new_body" \
-                >"$ownership_file" 2>/dev/null || true
-            fi
-          else
-            rm -f "$tmp"
+      installed_body="$(sed '/^<!-- weave-router managed command: .* -->$/d' "$installed" 2>/dev/null)" || installed_body=""
+      for scope_args in "${scope_candidates[@]}"; do
+        new_body="$(weave_command_update_body "$name" "$installed" "$installed_body" "$prev" "$raw" "$scope_args")" || continue
+        [ "$new_body" != "$installed_body" ] || break
+        tmp="$installed.tmp.$$"
+        if printf '%s\n' "$new_body" >"$tmp" 2>/dev/null && mv "$tmp" "$installed" 2>/dev/null; then
+          ownership_file="$installed.weave-router"
+          if [ ! -L "$ownership_file" ]; then
+            printf 'weave-router managed command: %s\n%s\n' "$name" "$new_body" \
+              >"$ownership_file" 2>/dev/null || true
           fi
-          break
-        done
-      fi
+        else
+          rm -f "$tmp"
+        fi
+        break
+      done
       mv "$raw" "$prev" 2>/dev/null || rm -f "$raw"
     done <<EOF
 $(weave_installed_command_names "$cmd_dir")
@@ -8665,7 +8713,8 @@ weave_hidden_gate() {
   # surfaces are hidden does not see one full render before the cache exists.
   if [ ! -f "$cache" ] && [ ! -f "$cache.cold-waited" ]; then
     : >"$cache.cold-waited" 2>/dev/null
-    local tries="${WEAVE_DISPLAY_SETTINGS_COLD_WAIT_TENTHS:-20}"
+    local tries
+    tries="$(weave_decimal_setting "${WEAVE_DISPLAY_SETTINGS_COLD_WAIT_TENTHS:-20}" 20)"
     while [ "$tries" -gt 0 ] && [ ! -f "$cache" ]; do
       sleep 0.1 2>/dev/null || break
       tries=$(( tries - 1 ))

@@ -1,7 +1,6 @@
 ---
 description: List the models the Weave Router may route to, and turn them on or off.
 argument-hint: [model or provider to enable/disable]
-allowed-tools: Bash(npx:*)
 ---
 
 Show me which models this installation lets the Weave Router pick from, and
