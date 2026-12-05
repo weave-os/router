@@ -62,29 +62,17 @@ while IFS='|' read -r canonical aliases capability claude codex opencode pi curs
 done < <(weave_registry_rows)
 check "every row declares a known capability and client support" "" "$bad_rows"
 
-# Derive the required grant from every documented invocation, not from
-# the grant itself: a missing or unrelated grant must fail the check.
+# Shell-invoking router wrappers must leave approval to Claude Code. Check
+# front matter rather than trying to validate shell prefix grants.
 bad_grants=""
 for command_file in "$install_dir"/commands/*.md; do
-  grant="$(sed -n 's/^allowed-tools: //p' "$command_file")"
-  invocations="$(awk -F '`' '{ for (i = 2; i <= NF; i += 2) if ($i ~ /(^|[[:space:]])npx[[:space:]]/) print $i }' "$command_file")"
-  if [ -z "$invocations" ]; then
-    case "$grant" in *npx*) bad_grants="$bad_grants $(basename "$command_file")" ;; esac
-    continue
+  if grep -Eq '(^|[[:space:]`])npx[[:space:]]+.*(weave-os/router|workweave/router)' "$command_file" &&
+     sed -n '2,/^---[[:space:]]*$/p' "$command_file" |
+       grep -Eq "^[[:space:]]*['\"]?allowed-tools['\"]?[[:space:]]*:"; then
+    bad_grants="$bad_grants $(basename "$command_file")"
   fi
-  while IFS= read -r invocation; do
-    prefix="${invocation#* && WEAVE_SESSION_DIR=}"
-    tail="${prefix##* weave-router }"
-    action="${tail%% *}"
-    case "$action" in models|status|on|off) ;; *) action="" ;; esac
-    if [ -z "$action" ] || [ "$prefix" = "$invocation" ] || [ "$tail" = "$prefix" ] ||
-       [ "$grant" != "Bash(WEAVE_SESSION_DIR=${prefix% "$tail"} $action:*)" ]; then
-      bad_grants="$bad_grants $(basename "$command_file")"
-      break
-    fi
-  done <<< "$invocations"
 done
-check "every documented npx invocation has a matching subcommand grant" "" "$bad_grants"
+check "router npx wrappers defer tool approval to the client" "" "$bad_grants"
 
 # Names repeated across clients are the same directive installed for each of
 # them (Codex ships most of Claude Code's set as skills). Pinning the exact

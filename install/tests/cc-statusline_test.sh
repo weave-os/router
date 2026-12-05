@@ -575,6 +575,13 @@ for previous_format in legacy hardened explicit-dir; do
       >"$baseline/router-off.md"
     sed "s/{{SCOPE}}/$scope_args/" "$baseline/router-off.md" >"$installed_off"
   fi
+  if [ "$previous_format" = hardened ]; then
+    baseline="$c/cache/weave-router/commands$(printf '%s' "$(cd "$(dirname "$installed_off")" && pwd -P)" | tr -c 'A-Za-z0-9._-' '_')"
+    awk '{ print; if ($0 ~ /^description:/) print "allowed-tools: Bash(npx:*)" }' \
+      "$baseline/router-off.md" > "$baseline/router-off.old"
+    mv "$baseline/router-off.old" "$baseline/router-off.md"
+    weave_expected_command "$baseline/router-off.md" "$scope_args" > "$installed_off"
+  fi
   sync_commands "$command_root" "$c/cache" "file://$commands_upstream"
   if wait_for 20 grep -q 'refreshed off.' "$installed_off"; then
     check "refreshed $previous_format router-off keeps this install's scope" \

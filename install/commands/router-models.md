@@ -1,7 +1,6 @@
 ---
 description: List the models the Weave Router may route to, and turn them on or off.
 argument-hint: [model or provider to enable/disable]
-allowed-tools: Bash(WEAVE_SESSION_DIR="$OLDPWD" npx --prefix "$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router models:*)
 ---
 
 Show me which models this installation lets the Weave Router pick from, and
