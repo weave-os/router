@@ -62,7 +62,7 @@ func (s *Service) anthropicRoutingRequest(
 	ctx = requestcontext.WithClientBudget(ctx, resolveClientBudget(clientIdentity, headers, env.Model(), modelVariant1M))
 
 	apiKeyID, _ := ctx.Value(requestcontext.APIKeyIDContextKey{}).(string)
-	ctx, log, _ = bindRequestLogger(ctx, env, apiKeyID, observability.RequestIDFromContext(ctx), ingress)
+	ctx, log, _ = bindRequestLogger(ctx, env, apiKeyID, "", ingress)
 	if removed := env.StripRouterFeedbackArtifacts(); removed > 0 {
 		log.Info("Stripped router-feedback artifacts from route preview", "removed_messages", removed)
 	}
