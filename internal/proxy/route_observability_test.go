@@ -1,0 +1,199 @@
+package proxy_test
+
+import (
+	"context"
+	"net/http"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"weave-os/router/internal/auth"
+	"weave-os/router/internal/dispatch"
+	"weave-os/router/internal/flags"
+	"weave-os/router/internal/providers"
+	"weave-os/router/internal/proxy"
+	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/hmm"
+	"weave-os/router/internal/router/sessionpin"
+	"weave-os/router/internal/telemetry"
+	"weave-os/router/internal/telemetry/turnrecord"
+)
+
+type captureSpanEmitter struct {
+	mu    sync.Mutex
+	spans []telemetry.Span
+}
+
+func (e *captureSpanEmitter) NewRecorder() telemetry.Recorder {
+	return &captureSpanRecorder{emitter: e}
+}
+
+func (e *captureSpanEmitter) NewUsageExtractor(w http.ResponseWriter, _ string) (*telemetry.UsageExtractor, http.ResponseWriter) {
+	return nil, w
+}
+
+func (e *captureSpanEmitter) spansByName(name string) []telemetry.Span {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var out []telemetry.Span
+	for _, sp := range e.spans {
+		if sp.Name == name {
+			out = append(out, sp)
+		}
+	}
+	return out
+}
+
+type captureSpanRecorder struct {
+	emitter *captureSpanEmitter
+}
+
+func (r *captureSpanRecorder) Record(sp telemetry.Span) {
+	r.emitter.mu.Lock()
+	r.emitter.spans = append(r.emitter.spans, sp)
+	r.emitter.mu.Unlock()
+}
+
+func (r *captureSpanRecorder) RecordLog(telemetry.LogRecord) {}
+
+func (r *captureSpanRecorder) Flush() {}
+
+func spanStringAttr(sp telemetry.Span, key string) string {
+	for _, attr := range sp.Attrs {
+		if attr.Key == key && attr.Value.Kind() == "string" {
+			return attr.Value.GetStringValue()
+		}
+	}
+	return ""
+}
+
+func newObservabilityRouteSvc(fr *fakeRouter, store sessionpin.Store, emitter telemetry.Emitter, repo turnrecord.TelemetryRepository) *proxy.Service {
+	return proxy.WithStrategyPorts(proxy.NewService(
+		fr,
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}}),
+		emitter,
+		store,
+		false,
+		providers.ProviderAnthropic,
+		"claude-haiku-4-5",
+		repo,
+	), hmm.ServingPorts()).WithPiHandoffSecret(routeUsageTestSecret)
+}
+
+func TestRouteObservability_CompactRouteEmitsDecisionSpanAndUsageRecordsTelemetryOnce(t *testing.T) {
+	store := newHistoryRowPinStore()
+	emitter := &captureSpanEmitter{}
+	telem := newCaptureTelemetry()
+	svc := newObservabilityRouteSvc(&fakeRouter{decision: hmmRouteDecision("claude-sonnet-5-5", 0.9)}, store, emitter, telem)
+
+	baseCtx, headers := routeDecisionCtx(flags.RouteDecisionFormatCompact)
+	routeCtx := context.WithValue(baseCtx, auth.UserIDContextKey{}, "router-user-1")
+
+	routed, err := svc.RouteAnthropicRequest(routeCtx, []byte(pinTestBody), headers)
+	require.NoError(t, err)
+	require.NotEmpty(t, routed.UsageToken)
+	require.Eventually(t, func() bool { return store.historyRow().LastServedModel != "" }, 2*time.Second, 10*time.Millisecond)
+
+	decisionSpans := emitter.spansByName("router.decision")
+	require.Len(t, decisionSpans, 1, "compact /v1/route must emit a router.decision span")
+	decisionSpan := decisionSpans[0]
+	spanRequestID := spanStringAttr(decisionSpan, "request_id")
+	assert.NotEmpty(t, spanRequestID)
+	assert.Equal(t, "router-user-1", spanStringAttr(decisionSpan, "router_user_id"))
+	assert.Equal(t, "claude-opus-4-7", spanStringAttr(decisionSpan, "requested.model"))
+	assert.Equal(t, "claude-sonnet-5-5", spanStringAttr(decisionSpan, "decision.model"))
+	assert.Equal(t, providers.ProviderAnthropic, spanStringAttr(decisionSpan, "decision.provider"))
+	assert.NotEmpty(t, spanStringAttr(decisionSpan, "decision.reason"))
+	assert.NotEmpty(t, spanStringAttr(decisionSpan, "routing.session_key"))
+	assert.Equal(t, "route-decision-session", spanStringAttr(decisionSpan, "client.session_id"))
+	assert.Equal(t, "key-1", spanStringAttr(decisionSpan, "api_key_id"))
+
+	report := router.RouteUsageReport{
+		Model:                    routed.Model,
+		StopReason:               "max_tokens",
+		OutputLimitReached:       true,
+		InputTokens:              120,
+		CacheReadInputTokens:     9000,
+		CacheCreationInputTokens: 300,
+		OutputTokens:             450,
+	}
+	applied, err := proxy.NewRouteUsageRecorder(svc).RecordRouteUsage(baseCtx, routed.UsageToken, report)
+	require.NoError(t, err)
+	require.True(t, applied)
+
+	require.Eventually(t, func() bool {
+		telem.mu.Lock()
+		defer telem.mu.Unlock()
+		return len(telem.rows) == 1
+	}, 2*time.Second, 10*time.Millisecond, "RecordRouteUsage must insert a model_router_request_telemetry row")
+
+	again, err := proxy.NewRouteUsageRecorder(svc).RecordRouteUsage(baseCtx, routed.UsageToken, report)
+	require.NoError(t, err)
+	assert.False(t, again)
+
+	time.Sleep(50 * time.Millisecond)
+	telem.mu.Lock()
+	defer telem.mu.Unlock()
+	require.Len(t, telem.rows, 1, "repeated /v1/route/usage callback must not duplicate telemetry rows")
+
+	row := telem.rows[0]
+	assert.Equal(t, "router.upstream", row.SpanType)
+	assert.Equal(t, spanRequestID, row.RequestID)
+	assert.Equal(t, "key-1", row.APIKeyID)
+	assert.Equal(t, "router-user-1", row.RouterUserID)
+	assert.Equal(t, "claude-opus-4-7", row.RequestedModel)
+	assert.Equal(t, "claude-sonnet-5-5", row.DecisionModel)
+	assert.Equal(t, providers.ProviderAnthropic, row.DecisionProvider)
+	assert.NotEmpty(t, row.DecisionReason)
+	assert.Equal(t, int32(120), row.InputTokens)
+	assert.Equal(t, int32(450), row.OutputTokens)
+	require.NotNil(t, row.CacheCreationTokens)
+	assert.Equal(t, int32(300), *row.CacheCreationTokens)
+	require.NotNil(t, row.CacheReadTokens)
+	assert.Equal(t, int32(9000), *row.CacheReadTokens)
+	assert.Greater(t, row.ActualInputCostUSD, 0.0)
+	assert.Greater(t, row.ActualOutputCostUSD, 0.0)
+	assert.Greater(t, row.RequestedInputCostUSD, 0.0)
+	assert.Greater(t, row.RequestedOutputCostUSD, 0.0)
+	assert.Equal(t, int32(http.StatusOK), row.UpstreamStatusCode)
+	assert.Equal(t, "route-decision-session", row.SessionID)
+	assert.Equal(t, string(router.DefaultStrategy), row.Strategy)
+	require.NotNil(t, row.StopReason)
+	assert.Equal(t, "max_tokens", *row.StopReason)
+	assert.NotEmpty(t, row.SessionKey)
+}
+
+func TestRouteObservability_FallbackServedModelReflectedInTelemetry(t *testing.T) {
+	store := newHistoryRowPinStore()
+	emitter := &captureSpanEmitter{}
+	telem := newCaptureTelemetry()
+	svc := newObservabilityRouteSvc(&fakeRouter{decision: hmmRouteDecision("claude-sonnet-5-5", 0.9)}, store, emitter, telem)
+
+	ctx, headers := routeDecisionCtx(flags.RouteDecisionFormatCompact)
+	routed, err := svc.RouteAnthropicRequest(ctx, []byte(pinTestBody), headers)
+	require.NoError(t, err)
+	require.Equal(t, "claude-sonnet-5-5", routed.Model)
+	require.Eventually(t, func() bool { return store.historyRow().LastServedModel != "" }, 2*time.Second, 10*time.Millisecond)
+
+	applied, err := proxy.NewRouteUsageRecorder(svc).RecordRouteUsage(ctx, routed.UsageToken, router.RouteUsageReport{
+		Model:        "claude-opus-5-5",
+		InputTokens:  1000,
+		OutputTokens: 1000,
+	})
+	require.NoError(t, err)
+	require.True(t, applied)
+
+	require.Eventually(t, func() bool {
+		telem.mu.Lock()
+		defer telem.mu.Unlock()
+		return len(telem.rows) == 1
+	}, 2*time.Second, 10*time.Millisecond)
+
+	telem.mu.Lock()
+	defer telem.mu.Unlock()
+	assert.Equal(t, "claude-opus-5-5", telem.rows[0].DecisionModel)
+	assert.Greater(t, telem.rows[0].ActualOutputCostUSD, 0.0)
+}

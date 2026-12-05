@@ -87,9 +87,11 @@ func parseRouteUsageReport(body []byte) (router.RouteUsageReport, string) {
 		}
 		counts[field] = int(value.Int())
 	}
+	stopReason := strings.TrimSpace(gjson.GetBytes(body, "stop_reason").String())
 	return router.RouteUsageReport{
 		Model:                    strings.TrimSpace(model.Str),
-		OutputLimitReached:       gjson.GetBytes(body, "stop_reason").String() == stopReasonMaxTokens,
+		StopReason:               stopReason,
+		OutputLimitReached:       stopReason == stopReasonMaxTokens,
 		InputTokens:              counts[usageInputTokens],
 		CacheReadInputTokens:     counts[usageCacheReadInputTokens],
 		CacheCreationInputTokens: counts[usageCacheCreationInputTokens],

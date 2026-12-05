@@ -51,7 +51,7 @@ func TestRouteUsageHandler_ForwardsAnAnthropicResponseUnmapped(t *testing.T) {
 	require.Equal(t, http.StatusAccepted, rec.Code)
 	assert.JSONEq(t, `{"applied":true}`, rec.Body.String())
 	assert.Equal(t, "signed-token", recorder.token)
-	assert.Equal(t, router.RouteUsageReport{Model: "claude-sonnet-5-5", OutputLimitReached: true, InputTokens: 12, CacheReadInputTokens: 900, CacheCreationInputTokens: 30, OutputTokens: 45}, recorder.report)
+	assert.Equal(t, router.RouteUsageReport{Model: "claude-sonnet-5-5", StopReason: "max_tokens", OutputLimitReached: true, InputTokens: 12, CacheReadInputTokens: 900, CacheCreationInputTokens: 30, OutputTokens: 45}, recorder.report)
 }
 
 func TestRouteUsageHandler_Errors(t *testing.T) {
