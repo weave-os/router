@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
+	"weave-os/router/internal/api/admin"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/providers/httputil"
 
@@ -23,8 +25,9 @@ type startupTransportWarmer interface {
 }
 
 type startupEgressProbe struct {
-	origins []string
-	client  *http.Client
+	origins       []string
+	dialAddresses []string
+	client        *http.Client
 }
 
 func newStartupEgressProbe(rawOrigins string) (*startupEgressProbe, error) {
@@ -32,13 +35,25 @@ func newStartupEgressProbe(rawOrigins string) (*startupEgressProbe, error) {
 	if strings.TrimSpace(rawOrigins) == "" {
 		return probe, nil
 	}
+	upstream := upstreamHTTPConfigFromEnv()
+	var proxy egressProxyFunc
+	if !upstream.PublicDestinationsOnly {
+		proxy = upstream.Proxy
+	}
+	var parsedOrigins []*url.URL
 	for _, origin := range strings.Split(rawOrigins, ",") {
 		parsed, err := url.Parse(strings.TrimSpace(origin))
 		if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil || (parsed.Path != "" && parsed.Path != "/") || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
 			return nil, fmt.Errorf("startup egress entry %d must be an HTTPS origin without credentials, path, query or fragment", len(probe.origins)+1)
 		}
 		probe.origins = append(probe.origins, parsed.Scheme+"://"+parsed.Host)
+		parsedOrigins = append(parsedOrigins, parsed)
 	}
+	dialAddresses, err := egressDialAddresses(parsedOrigins, proxy)
+	if err != nil {
+		return nil, err
+	}
+	probe.dialAddresses = dialAddresses
 	defaultTransport, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
 		return nil, fmt.Errorf("http.DefaultTransport is %T, not *http.Transport", http.DefaultTransport)
@@ -50,10 +65,19 @@ func newStartupEgressProbe(rawOrigins string) (*startupEgressProbe, error) {
 	return probe, nil
 }
 
-func (p *startupEgressProbe) prepare(ctx context.Context, log *slog.Logger, clients map[string]providers.Client, enabled map[string]struct{}, initializedOrigins map[string]struct{}) {
+func (p *startupEgressProbe) prepare(ctx context.Context, log *slog.Logger, clients map[string]providers.Client, enabled map[string]struct{}, initializedOrigins map[string]struct{}) admin.HealthChecker {
 	if err := p.wait(ctx, log, clients, enabled, initializedOrigins); err != nil {
 		log.Warn("Startup connection preparation failed; continuing boot", "err", err)
 	}
+	monitor := newEgressLiveness(p.dialAddresses, (&net.Dialer{}).DialContext)
+	if monitor == nil {
+		if len(p.origins) > 0 {
+			log.Warn("Egress liveness is off because an upstream proxy carries a startup egress origin")
+		}
+		return nil
+	}
+	go monitor.run(ctx, log)
+	return monitor
 }
 
 func (p *startupEgressProbe) wait(ctx context.Context, log *slog.Logger, clients map[string]providers.Client, enabled map[string]struct{}, initializedOrigins map[string]struct{}) error {

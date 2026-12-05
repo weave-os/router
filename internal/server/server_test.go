@@ -336,3 +336,27 @@ func TestParseDefaultStrategyRejectsOptInLanes(t *testing.T) {
 		assert.Contains(t, err.Error(), "not a valid deployment default")
 	}
 }
+
+func TestLivenessFailsWhenEgressCheckerFails(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	server.RegisterWithFeatures(engine, nil, server.Services{}, nil, server.DeploymentModeManaged, nil, nil, nil, nil, server.Features{
+		StartupDatabasePing: func(context.Context) error { return nil },
+		LivenessChecker: healthCheckerFunc(func(context.Context) error {
+			return errors.New("dial tcp api.example.com:443: i/o timeout")
+		}),
+	})
+
+	for _, test := range []struct {
+		path       string
+		wantStatus int
+	}{
+		{path: "/livez", wantStatus: http.StatusServiceUnavailable},
+		{path: "/health", wantStatus: http.StatusOK},
+	} {
+		response := httptest.NewRecorder()
+		engine.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), http.MethodGet, test.path, nil))
+		assert.Equal(t, test.wantStatus, response.Code, test.path)
+		assert.NotContains(t, response.Body.String(), "api.example.com")
+	}
+}
