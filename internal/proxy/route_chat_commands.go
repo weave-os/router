@@ -12,7 +12,11 @@ import (
 	"weave-os/router/internal/translate"
 )
 
-func (s *Service) routeChatCommands(
+type routeChatCommands struct {
+	s *Service
+}
+
+func (c routeChatCommands) apply(
 	ctx context.Context,
 	env *translate.RequestEnvelope,
 	headers http.Header,
@@ -23,20 +27,20 @@ func (s *Service) routeChatCommands(
 	threadSessionKey := deriveSessionKeyForRequest(ctx, env, apiKeyID)
 	forceModelSessionKey := deriveForceModelSessionKeyForRequest(ctx, env, apiKeyID, threadSessionKey)
 	forceModel := ""
-	if cmd, hasCmd := env.ExtractForceModelCommand(); hasCmd && s.pinStore != nil {
-		shown, _, err := (forceModelCommands{s}).apply(ctx, strategy, cmd, installationID, threadSessionKey, forceModelSessionKey)
+	if cmd, hasCmd := env.ExtractForceModelCommand(); hasCmd && c.s.pinStore != nil {
+		forcedModel, _, err := forceModelCommands(c).apply(ctx, strategy, cmd, installationID, threadSessionKey, forceModelSessionKey)
 		if err != nil {
 			return ctx, "", err
 		}
-		forceModel = shown
+		forceModel = forcedModel
 	}
 	if cmd, hasCmd := env.ExtractRouterFeedbackCommand(); hasCmd {
 		target := routingpolicy.SessionTarget{Strategy: strategy, InstallationID: installationID, SessionKey: threadSessionKey}
-		if err := (routerFeedbackCommand{env: env, cmd: cmd, target: target}).handle(ctx, s); err != nil {
+		if err := (routerFeedbackCommand{env: env, cmd: cmd, target: target}).handle(ctx, c.s); err != nil {
 			return ctx, "", err
 		}
 	}
-	ctx, headerForceModel, _, err := s.applyForceModelHeaderValue(ctx, headers.Get(requestcontext.ForceModelHeader), router.RoutingKnobsFromContext(ctx), installationID, forceModelSessionKey)
+	ctx, headerForceModel, _, err := forceModelCommands(c).applyHeader(ctx, headers.Get(requestcontext.ForceModelHeader), router.RoutingKnobsFromContext(ctx), installationID, forceModelSessionKey)
 	if err != nil {
 		return ctx, "", err
 	}

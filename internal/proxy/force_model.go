@@ -330,14 +330,14 @@ func (s *Service) applyForceModelHeader(
 	installationID uuid.UUID,
 	forceModelSessionKey [sessionpin.SessionKeyLen]byte,
 ) (context.Context, string, error) {
-	ctx, forcedModel, knobs, err := s.applyForceModelHeaderValue(ctx, r.Header.Get(requestcontext.ForceModelHeader), router.RoutingKnobsFromContext(r.Context()), installationID, forceModelSessionKey)
+	ctx, forcedModel, knobs, err := (forceModelCommands{s}).applyHeader(ctx, r.Header.Get(requestcontext.ForceModelHeader), router.RoutingKnobsFromContext(r.Context()), installationID, forceModelSessionKey)
 	if knobs != nil {
 		*r = *r.WithContext(router.WithRoutingKnobs(r.Context(), knobs))
 	}
 	return ctx, forcedModel, err
 }
 
-func (s *Service) applyForceModelHeaderValue(
+func (f forceModelCommands) applyHeader(
 	ctx context.Context,
 	headerValue string,
 	existing *router.Overrides,
@@ -370,7 +370,7 @@ func (s *Service) applyForceModelHeaderValue(
 		)
 		return ctx, "", merged, &ForcedModelUnknownError{Model: raw}
 	}
-	binding, refusal := s.forcedModelBinding(ctx, canonicalModel, provider)
+	binding, refusal := f.s.forcedModelBinding(ctx, canonicalModel, provider)
 	if refusal != nil {
 		log.Warn("x-weave-force-model: rejected excluded model",
 			"input_model", raw,
@@ -385,7 +385,7 @@ func (s *Service) applyForceModelHeaderValue(
 	if effortLevel != "" {
 		forcedModel += ":" + effortLevel
 	}
-	if err := routingpolicy.NewForceModelPins(s.pinStore, s.clock.Now).Set(ctx, forceModelSessionKey, installationID, canonicalModel, provider, effortLevel, ""); err != nil {
+	if err := routingpolicy.NewForceModelPins(f.s.pinStore, f.s.clock.Now).Set(ctx, forceModelSessionKey, installationID, canonicalModel, provider, effortLevel, ""); err != nil {
 		log.Error("x-weave-force-model: session pin upsert failed", "err", err)
 		return ctx, forcedModel, merged, nil
 	}
