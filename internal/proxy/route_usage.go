@@ -3,6 +3,7 @@ package proxy
 import (
 	"context"
 	"errors"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -49,13 +50,9 @@ func (r RouteUsageRecorder) RecordRouteUsage(ctx context.Context, token string, 
 	if gateway, ok := requestcontext.UpstreamGatewayFrom(ctx); ok && gateway.SessionID == "" {
 		ctx = requestcontext.WithUpstreamGateway(ctx, requestcontext.UpstreamGatewaySession{Asserted: sessionKeyHex(claims.SessionKey)}, nil)
 	}
-	inputTokens := report.InputTokens
-	if providers.FamilyFor(claims.ServedProvider) != providers.FamilyAnthropic {
-		inputTokens += report.CacheReadInputTokens + report.CacheCreationInputTokens
-	}
 	usage := sessionpin.Usage{
 		ServedModel: routeUsageServedModel(ctx, claims, report.Model), ServedProvider: claims.ServedProvider,
-		InputTokens: inputTokens, CachedReadTokens: report.CacheReadInputTokens, CachedWriteTokens: report.CacheCreationInputTokens, OutputTokens: report.OutputTokens,
+		InputTokens: routeUsageInputTokens(claims.ServedProvider, report), CachedReadTokens: report.CacheReadInputTokens, CachedWriteTokens: report.CacheCreationInputTokens, OutputTokens: report.OutputTokens,
 		OutputLimitReached: report.OutputLimitReached,
 		PriorServedModel:   claims.PriorServedModel, SessionEverSwitched: claims.SessionEverSwitched,
 		MessageCount: claims.MessageCount, CacheWriteTTL: claims.CacheWriteTTL,
@@ -76,4 +73,11 @@ func routeUsageServedModel(ctx context.Context, claims conversation.RouteUsageCl
 		return claims.ServedModel
 	}
 	return model
+}
+
+func routeUsageInputTokens(provider string, report router.RouteUsageReport) int {
+	if providers.FamilyFor(provider) == providers.FamilyAnthropic {
+		return report.InputTokens
+	}
+	return min(report.InputTokens+report.CacheReadInputTokens+report.CacheCreationInputTokens, math.MaxInt32)
 }

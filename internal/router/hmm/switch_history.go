@@ -70,7 +70,7 @@ func RecordDecisionHistory(ctx context.Context, rows continuity.HistoryRows, rec
 		usage.OutputLimitReached = candidates.MaxedOutServedModel(prior) != ""
 	}
 	role := upsertHistory(ctx, rows, rec, rec.Usage.ServedProvider)
-	return writeHistoryUsage(ctx, rows, rec.SessionKey, role, usage, cmp.Or(rec.Usage.EndedAt, rows.Now()))
+	return writeHistoryUsage(ctx, rows, rec.SessionKey, role, usage, rec.Usage.EndedAt)
 }
 
 func RecordRouteUsage(ctx context.Context, rows continuity.HistoryRows, rec continuity.RouteUsageRecord) (bool, error) {
