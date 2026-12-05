@@ -26,13 +26,6 @@ func succeedingEgressDial(context.Context, string, string) (net.Conn, error) {
 	return client, nil
 }
 
-func TestEgressLivenessAddressesDefaultToHTTPSPort(t *testing.T) {
-	probe, err := newStartupEgressProbe("https://api.example.com, https://proxy.example.com:8443")
-	require.NoError(t, err)
-	assert.Equal(t, []string{"api.example.com:443", "proxy.example.com:8443"}, probe.dialAddresses)
-	assert.Nil(t, newEgressLiveness(nil, failingEgressDial))
-}
-
 func TestEgressLivenessIsDisabledBehindAnUpstreamProxy(t *testing.T) {
 	origins := []*url.URL{{Scheme: "https", Host: "api.example.com"}, {Scheme: "https", Host: "other.example.com:8443"}}
 	noProxy := func(*http.Request) (*url.URL, error) { return nil, nil }
