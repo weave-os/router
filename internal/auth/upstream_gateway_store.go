@@ -152,7 +152,8 @@ func mergeUpstreamGatewayIssuers(static []UpstreamGatewayIssuer, stored []stored
 	var retiredSessionIssuerKIDs []string
 	for _, entry := range stored {
 		retiredSessionIssuerKIDs = append(retiredSessionIssuerKIDs, entry.retiredSessionIssuerKIDs...)
-		if _, oidc := oidcIssuers[entry.issuer.Issuer]; oidc {
+		_, oidc := oidcIssuers[entry.issuer.Issuer]
+		if oidc && !entry.disabled {
 			retiredSessionIssuerKIDs = append(retiredSessionIssuerKIDs, entry.issuer.SessionIssuerKID)
 			continue
 		}

@@ -641,7 +641,9 @@ the internal service token. A stored issuer replaces the
 `ROUTER_UPSTREAM_GATEWAY_ISSUERS` entry with the same `issuer`, so the env
 entry keeps working until the issuer is first saved. A stored issuer with no
 active key, or a disabled one, rejects every token instead of falling back to
-the env entry. Each replica re-reads the store every minute, and immediately
+the env entry. An issuer env serves through OIDC discovery cannot be saved,
+and an older stored row for it is ignored unless disabled, in which case it
+rejects every token from that issuer. Each replica re-reads the store every minute, and immediately
 after a write it serves. If the store cannot be read the router keeps the last
 snapshot for up to 5 minutes and then answers gateway JWTs with
 `auth_unavailable` (fail closed) until a read succeeds.

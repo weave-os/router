@@ -39,6 +39,15 @@ func TestMergeUpstreamGatewayIssuers_NeverShadowsAnOIDCIssuer(t *testing.T) {
 	assert.Equal(t, []string{"stored-kid"}, retired, "sessions bound to the ignored stored row are rejected, not served as plain sessions")
 }
 
+func TestMergeUpstreamGatewayIssuers_DisabledStoredRowRejectsAnOIDCIssuer(t *testing.T) {
+	oidc := UpstreamGatewayIssuer{Issuer: "https://idp.example", SessionIssuerKID: "oidc-kid"}
+	stored := []storedUpstreamGatewayIssuer{{issuer: UpstreamGatewayIssuer{Issuer: "https://idp.example", SessionIssuerKID: "stored-kid", storeManaged: true}, disabled: true}}
+
+	merged, retired := mergeUpstreamGatewayIssuers([]UpstreamGatewayIssuer{oidc}, stored)
+	assert.Empty(t, merged, "a stored disable cuts off the issuer even when env serves it over OIDC")
+	assert.ElementsMatch(t, []string{"stored-kid", "oidc-kid"}, retired)
+}
+
 func sessionIssuerKIDs(issuers []UpstreamGatewayIssuer) []string {
 	kids := make([]string, 0, len(issuers))
 	for _, issuer := range issuers {
