@@ -439,6 +439,20 @@ echo "{\"model\":{\"id\":\"$STALE_MODEL\"}}" \
     bash "$c/cc.sh" >/dev/null 2>&1
 check "missing transcript exits 0" "$?" 0
 
+# The update interval is read as a plain non-negative integer. Anything else is
+# ignored in favour of the 7-day default, never handed to bash arithmetic.
+c="$work/c9"; mkdir -p "$c/cache"; make_installed "$c/cc.sh"
+for interval in '-1' '1+1' 'abc' '7d' ''; do
+  label="$interval"
+  rm -rf "$c/cache/weave-router"
+  echo "{\"model\":{\"id\":\"claude-sonnet-4-5\"},\"transcript_path\":\"$transcript\"}" \
+    | XDG_CACHE_HOME="$c/cache" WEAVE_STATUSLINE_URL="file://$upstream" \
+      WEAVE_STATUSLINE_UPDATE_INTERVAL_DAYS="$interval" bash "$c/cc.sh" >/dev/null 2>&1
+  check "update interval '$label' exits 0" "$?" 0
+  wait_for 5 stamp_count_is "$c/cache" checked-at 1
+  check "update interval '$label' falls back to the default check" "$(count_stamps "$c/cache")" 1
+done
+
 # ---------- slash-command refresh ----------
 #
 # The wrappers under <install>/.claude/commands/ have no other refresh point —

@@ -8139,6 +8139,8 @@ weave_self_refresh() {
   [ -f "$self" ] && [ -w "$self" ] || return 0
 
   local interval_days="${WEAVE_STATUSLINE_UPDATE_INTERVAL_DAYS:-7}"
+  # Only plain digits reach arithmetic, which would evaluate anything else as an expression.
+  case "$interval_days" in ''|*[!0-9]*) interval_days=7 ;; esac
   local interval_seconds=$(( interval_days * 86400 ))
 
   # Stamp lives in the per-user cache dir, keyed by absolute script path so
@@ -8305,6 +8307,7 @@ weave_sync_commands() {
   mkdir -p "$baseline_dir" 2>/dev/null || return 0
 
   local interval_days="${WEAVE_STATUSLINE_UPDATE_INTERVAL_DAYS:-7}"
+  case "$interval_days" in ''|*[!0-9]*) interval_days=7 ;; esac
   local now stamp_mtime
   now="$(date +%s 2>/dev/null)" || return 0
   if [ -f "$stamp" ]; then
@@ -8666,6 +8669,7 @@ weave_hidden_gate() {
   if [ ! -f "$cache" ] && [ ! -f "$cache.cold-waited" ]; then
     : >"$cache.cold-waited" 2>/dev/null
     local tries="${WEAVE_DISPLAY_SETTINGS_COLD_WAIT_TENTHS:-20}"
+    case "$tries" in ''|*[!0-9]*) tries=20 ;; esac
     while [ "$tries" -gt 0 ] && [ ! -f "$cache" ]; do
       sleep 0.1 2>/dev/null || break
       tries=$(( tries - 1 ))
