@@ -128,3 +128,10 @@ func TestKeyFirst_LastUsableKeyWins(t *testing.T) {
 	assert.True(t, credentials.KeyFirst(keys[:1], providers.ProviderAnthropic))
 	assert.False(t, credentials.KeyFirst(keys[:1], providers.ProviderOpenAI))
 }
+
+func TestResolve_InboundAnthropicCredentialsNeverReachConcentrate(t *testing.T) {
+	for _, headers := range []http.Header{apiKeyHeaders("sk-ant-api03-client"), bearer(claudeToken)} {
+		res := credentials.Resolve(requestcontext.RequestFacts{Headers: headers}, providers.ProviderConcentrateAnthropic, credentials.Suppression{})
+		assert.Equal(t, credentials.Resolution{Clear: true}, res)
+	}
+}
