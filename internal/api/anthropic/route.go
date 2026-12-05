@@ -21,7 +21,7 @@ import (
 )
 
 type AnthropicRouter interface {
-	RouteAnthropicRequest(ctx context.Context, body []byte, headers http.Header) (router.Decision, error)
+	RouteAnthropicRequest(ctx context.Context, body []byte, headers http.Header) (router.RouteResult, error)
 }
 
 type CompactModelNamer func(routeDecisionAliases map[string]string, gatewayModelAliases map[string]map[string]string, provider, model string) string
@@ -70,7 +70,7 @@ func RouteHandler(svc AnthropicRouter, compactModelName CompactModelNamer) gin.H
 		}
 
 		if compact {
-			writeCompactRouteDecision(c, body, decision, compactModelName)
+			writeCompactRoute(c, body, decision, compactModelName)
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{
@@ -80,6 +80,13 @@ func RouteHandler(svc AnthropicRouter, compactModelName CompactModelNamer) gin.H
 			"reason":   decision.Reason,
 		})
 	}
+}
+
+func writeCompactRoute(c *gin.Context, body []byte, routed router.RouteResult, compactModelName CompactModelNamer) {
+	if routed.UsageToken != "" {
+		c.Header(HeaderRouteToken, routed.UsageToken)
+	}
+	writeCompactRouteDecision(c, body, routed.Decision, compactModelName)
 }
 
 func readRouteBody(c *gin.Context, fail func(status int, errType string, code middleware.RouteErrorCode, message string)) ([]byte, bool) {

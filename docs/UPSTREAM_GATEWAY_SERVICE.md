@@ -143,10 +143,40 @@ mode.
   holds. Under the HMM strategy the returned model is recorded as the turn's
   served model on the session's switch history, with no token usage and no
   telemetry row, so the next turn can stay on it. A model switch never runs
-  the history summarizer, so the route makes no inference call. Without token
-  usage from the gateway, usage-based pin decisions see no cache reads. `full`
+  the history summarizer, so the route makes no inference call. Until the
+  gateway reports the turn's usage on `/v1/route/usage`, usage-based pin
+  decisions see no cache reads. `full`
   decisions do not read or write pins. The `Policy router decided` log line
   carries `requested_model` (the `weave-*` selector) and `installation_id`.
+- **Usage callback.** When a compact HMM decision is recorded on the
+  session's switch history, the `/v1/route` response carries an
+  `x-weave-route-token` header (an opaque signed token, valid for 1 hour; the
+  JSON body is unchanged). It is never issued for `full` decisions,
+  hard-pinned or caller-model passthrough turns, other strategies, or
+  `/v1/messages`, and only when `ROUTER_PI_HANDOFF_SECRET` is configured.
+  After inference the gateway sends `POST /v1/route/usage` with the same
+  `Authorization`, the token echoed in the `x-weave-route-token` request
+  header, and the Anthropic Messages response fields as-is:
+  `{"model": "...", "stop_reason": "...", "usage": {"input_tokens": 0,
+  "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0,
+  "output_tokens": 0}}`. Unknown fields are ignored, so the whole
+  non-streaming response body can be forwarded; for a stream, send
+  `message_start`'s `model` and `usage` merged with the final
+  `message_delta`'s `usage` and `stop_reason`. `model` is the model that
+  actually served: the returned name records the decision, and a fallback name
+  is resolved through the installation's route-decision aliases and gateway
+  alias map. The router writes the counts, the served model and the turn end
+  onto the switch-history row, and `stop_reason: "max_tokens"` marks the
+  output limit. It writes no usage, telemetry or billing row. The response is
+  `202 {"applied": true|false}` with an `X-Request-Id`; `applied` is `false`
+  when the session has a newer decision, the callback is a repeat, or `model`
+  is unknown. Errors use the envelope below: `400 invalid_request` (missing
+  token header, malformed body, missing `model` or `usage`, a negative or
+  non-integer count), `401` as on `/v1/route`, `404 route_not_found` (token
+  expired, invalid, or issued to another installation) and `429 rate_limited`
+  with `Retry-After`. Callbacks have their own per-installation bucket, the
+  same size as `route_requests_per_minute`, shared across hosts. Retry only on
+  `429` or `5xx`.
 - **Errors.** In compact mode every error after authentication is
   `{"error":{"code","message"}}`, plus `beta_url` on
   `421 misdirected_serving_channel`. A rejected body (`400`, or `413` over

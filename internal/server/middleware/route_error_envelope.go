@@ -18,6 +18,7 @@ type RouteErrorCode string
 const (
 	RouteErrorInvalidRequest RouteErrorCode = "invalid_request"
 	RouteErrorNoDecision     RouteErrorCode = "no_decision"
+	RouteErrorRouteNotFound  RouteErrorCode = "route_not_found"
 	RouteErrorInvalidAPIKey  RouteErrorCode = "invalid_api_key"
 
 	RouteErrorRoutingModelNotPermitted RouteErrorCode = "routing_model_not_permitted"
