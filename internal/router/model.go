@@ -17,6 +17,7 @@ const (
 	CapAutoToolChoiceOnly        ModelCapability = "auto_tool_choice_only"
 	CapSamplingParamsUnsupported ModelCapability = "sampling_params_unsupported"
 	CapAssistantPrefill          ModelCapability = "assistant_prefill"
+	CapStrictTools               ModelCapability = "strict_tools"
 )
 
 const (
@@ -115,6 +116,9 @@ func Lookup(model string) ModelSpec {
 
 var (
 	anthropicAdaptive                  = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max"}, AlwaysOn: true}, CapAdaptiveThinking, CapExtendedContext)
+	// anthropicAdaptiveStrictTools is anthropicAdaptive plus CapStrictTools for
+	// models with verified Anthropic strict-tool support (currently Sonnet 4.6).
+	anthropicAdaptiveStrictTools       = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max"}, AlwaysOn: true}, CapAdaptiveThinking, CapExtendedContext, CapStrictTools)
 	anthropicAdaptiveXhigh             = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max", "xhigh"}, AlwaysOn: true}, CapAdaptiveThinking, CapExtendedContext, CapXhighEffort)
 	anthropicAdaptiveFallback          = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max", "xhigh"}, AlwaysOn: true}, CapAdaptiveThinking, CapExtendedContext, CapXhighEffort, CapServerSideFallback)
 	anthropicAdaptiveFallbackAutoTools = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max", "xhigh"}, AlwaysOn: true, ThinkingOff: ThinkingOffBetweenTools}, CapAdaptiveThinking, CapExtendedContext, CapXhighEffort, CapServerSideFallback, CapAutoToolChoiceOnly)
@@ -160,7 +164,7 @@ var registry = map[string]ModelSpec{
 	"claude-opus-4-8":   anthropicAdaptiveXhigh,
 	"claude-opus-4-7":   anthropicAdaptiveXhigh,
 	"claude-sonnet-5":   anthropicAdaptive,
-	"claude-sonnet-4-6": anthropicAdaptive,
+	"claude-sonnet-4-6": anthropicAdaptiveStrictTools,
 	"claude-opus-4-6":   anthropicAdaptive,
 
 	"claude-haiku-4-5": anthropicExtended,
