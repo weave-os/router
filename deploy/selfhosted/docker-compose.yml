@@ -6,8 +6,8 @@
 # in ROUTER_IMAGE, CLASSIFIER_IMAGE, MIGRATE_IMAGE, POLICY_IMAGE,
 # PUBSUB_EMULATOR_IMAGE, the ROUTER_SERVING_* values printed by
 # `policyctl serving export-selfhosted` and the classifier digests; nothing here
-# builds from source. The bundled standalone Postgres is pinned to a minor
-# release tag; bump it deliberately within the same major. The policy image
+# builds from source. Standalone Postgres uses a release tag and its image
+# index digest; see docs/SELF_HOSTED.md for updates. The policy image
 # holds the export (including its classifier/ files) at /bundle/registry and
 # the package at /bundle/package.tgz.
 #
@@ -30,7 +30,7 @@ x-default-logging: &default-logging
 services:
   postgres:
     profiles: ["standalone"]
-    image: postgres:15.20-alpine
+    image: postgres:15.20-alpine@sha256:71280c83ff4f237f613c69f706729310e1ab65f70f6c06824bc53ba6b7480875
     logging: *default-logging
     environment:
       POSTGRES_USER: router

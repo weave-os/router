@@ -16,7 +16,7 @@ classifier and fixed credentials. Don't deploy it.
 | `classifier` | The prod classifier-service image, pinned by digest, in `local` mode | Serves the v5 classifier API from the exported release, selection and package. Embeddings come from Gemini or your own Vertex AI project. The router reaches it at `http://classifier:8080`. |
 | `policy` | Policy bundle | Copies the exported serving registry and the classifier package into the `router_policy` volume, then stays up. |
 | `migrate` | Router migrations | Creates the `router` schema, applies every router migration in this release, then stays up. |
-| `postgres` | `postgres:15.20-alpine` | Standalone only. |
+| `postgres` | Official Postgres 15 Alpine image, pinned by multi-platform digest | Standalone only. |
 | `pubsub-emulator` | Pub/Sub emulator | Standalone only. Carries cache invalidations between router replicas. |
 
 `migrate` and `policy` keep running after they finish because Distr treats any
@@ -143,8 +143,14 @@ from `/ui` when standalone, or from Weave when linked. The router's
 
 ## Upgrade and rollback
 
-Each release pins every image and the routing graph together, so upgrading or
+Each release pins the images and routing graph together, so upgrading or
 rolling back means choosing a different release in Distr.
+
+For the bundled standalone database, check for new Postgres 15 patch and
+Alpine security updates when preparing a release. Update the patch tag and
+its multi-platform image index digest together, then verify the standalone
+Compose configuration before publishing. Treat major upgrades as a separate
+database migration.
 
 - **Upgrade.** `policy` swaps the volume contents only when the bundle changed.
   `migrate` applies the new release's migrations before the new router starts.

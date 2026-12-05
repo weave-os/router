@@ -1,107 +1,173 @@
 package architecture_test
 
 import (
+	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 )
 
-var (
-	composePortsKey          = regexp.MustCompile(`^(\s*)ports:\s*(.*)$`)
-	composeListItem          = regexp.MustCompile(`^(\s*)-\s*(.+?)\s*$`)
-	loopbackPublishedPort    = regexp.MustCompile(`^127\.0\.0\.1:\d*:\d+(/(tcp|udp))?$`)
-	composeImageKey          = regexp.MustCompile(`^\s*image:\s*"?([^"\s]+)"?\s*$`)
-	pinnedPostgresMinorImage = regexp.MustCompile(`^postgres:\d+\.\d+-alpine$`)
-)
+// Leave port/range validation to Docker Compose. This check concerns the host
+// address, which is absent in short syntax unless there are at least two colons.
+var shortPortHost = regexp.MustCompile(`^(\[[^\]]+\]|[^:]+):[0-9-]*:[0-9-]+(?:/[a-z]+)?$`)
+var pinnedPostgresImage = regexp.MustCompile(`^postgres:15\.[0-9]+-alpine@sha256:[a-f0-9]{64}$`)
+
+type composeFile struct {
+	Include  yaml.Node
+	Services map[string]struct {
+		Image       string
+		NetworkMode string `yaml:"network_mode"`
+		Extends     yaml.Node
+		Ports       yaml.Node
+	}
+}
 
 func TestDevComposePublishesPortsOnLoopbackOnly(t *testing.T) {
+	// Check the checked-in base stack, not developer-local override files.
 	content, err := os.ReadFile(filepath.Join(repositoryRoot(t), "docker-compose.yml"))
 	require.NoError(t, err)
-	ports := composePublishedPorts(string(content))
-	require.NotEmpty(t, ports)
-	assert.Empty(t, nonLoopbackPorts(ports), "publish dev compose ports as \"127.0.0.1:<host>:<container>\" so the local stack stays on the developer's machine")
+	require.NoError(t, checkDevComposeLoopback(content))
 }
 
 func TestSelfHostedComposePinsBundledPostgresRelease(t *testing.T) {
 	content, err := os.ReadFile(filepath.Join(repositoryRoot(t), "deploy", "selfhosted", "docker-compose.yml"))
 	require.NoError(t, err)
-	images := postgresImages(string(content))
-	require.NotEmpty(t, images)
-	for _, image := range images {
-		assert.Regexp(t, pinnedPostgresMinorImage, image, "pin the bundled Postgres to a minor release tag such as postgres:15.20-alpine so upgrades are deliberate")
+	var compose composeFile
+	require.NoError(t, yaml.Unmarshal(content, &compose))
+	postgres, ok := compose.Services["postgres"]
+	require.True(t, ok, "expected a bundled Postgres service")
+	assert.Regexp(t, pinnedPostgresImage, postgres.Image, "pin the Postgres 15 Alpine patch tag and its multi-platform SHA-256 digest")
+}
+
+func TestDevComposeLoopbackPortSyntax(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		ports string
+	}{
+		{"short IPv4", `["127.0.0.1:5433:5432"] # developer DB`},
+		{"short IPv6", `["[::1]:8085:8085/udp"]`},
+		{"long form", `
+      - target: 5432
+        published: "5433"
+        host_ip: 127.0.0.1`},
+		{"multiline flow", `[
+      "127.0.0.1::8085",
+      "[::1]:5433:5432"
+    ]`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			require.NoError(t, checkDevComposeLoopback([]byte("services:\n  demo:\n    ports: "+tt.ports+"\n")))
+		})
 	}
+
+	t.Run("anchored loopback ports", func(t *testing.T) {
+		require.NoError(t, checkDevComposeLoopback([]byte(`
+x-local-ports: &local ["127.0.0.1:5433:5432"]
+services:
+  db:
+    ports: *local
+`)))
+	})
 }
 
-func TestComposeHardeningChecksRejectNegativeFixtures(t *testing.T) {
-	fixture := "services:\n  db:\n    image: postgres:15-alpine\n    ports:\n      - \"5433:5432\"\n      - \"127.0.0.1:8085:8085\"\n  web:\n    image: postgres:15.20-alpine\n    ports: [\"0.0.0.0:80:80\", \"127.0.0.1::9000\"]\n    environment:\n      - \"X=1\"\n"
-	assert.Equal(t, []string{"5433:5432", "0.0.0.0:80:80"}, nonLoopbackPorts(composePublishedPorts(fixture)))
-	assert.Equal(t, []string{"postgres:15-alpine", "postgres:15.20-alpine"}, postgresImages(fixture))
-	assert.NotRegexp(t, pinnedPostgresMinorImage, "postgres:15-alpine")
-	assert.NotRegexp(t, pinnedPostgresMinorImage, "postgres:latest")
-	assert.Regexp(t, pinnedPostgresMinorImage, "postgres:15.20-alpine")
+func TestDevComposeRejectsNonLoopbackPort(t *testing.T) {
+	require.ErrorContains(t, checkDevComposeLoopback([]byte(`
+services:
+  demo:
+    ports: ["5433:5432"]
+`)), "demo: port 1 must bind")
 }
 
-func composePublishedPorts(content string) []string {
-	var ports []string
-	inPorts := false
-	portsIndent := 0
-	for line := range strings.SplitSeq(content, "\n") {
-		if strings.TrimSpace(line) == "" || strings.HasPrefix(strings.TrimSpace(line), "#") {
+func checkDevComposeLoopback(content []byte) error {
+	var compose composeFile
+	if err := yaml.Unmarshal(content, &compose); err != nil {
+		return err
+	}
+	if compose.Include.Kind != 0 {
+		return fmt.Errorf("dev Compose loopback check does not load included files")
+	}
+	var names []string
+	for name := range compose.Services {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	count := 0
+	for _, name := range names {
+		service := compose.Services[name]
+		if service.Extends.Kind != 0 {
+			return fmt.Errorf("%s: dev Compose loopback check does not load extended services", name)
+		}
+		if service.NetworkMode == "host" || strings.Contains(service.NetworkMode, "$") {
+			return fmt.Errorf("%s: dev Compose services must not use host networking", name)
+		}
+		ports := service.Ports
+		if ports.Kind == 0 {
 			continue
 		}
-		if match := composePortsKey.FindStringSubmatch(line); match != nil {
-			inline := strings.TrimSpace(match[2])
-			if strings.HasPrefix(inline, "[") {
-				for item := range strings.SplitSeq(strings.Trim(inline, "[]"), ",") {
-					if port := unquote(item); port != "" {
-						ports = append(ports, port)
-					}
-				}
-				inPorts = false
-				continue
-			}
-			inPorts = true
-			portsIndent = len(match[1])
-			continue
+		n, err := checkLoopbackPorts(&ports)
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
 		}
-		if !inPorts {
-			continue
-		}
-		match := composeListItem.FindStringSubmatch(line)
-		if match == nil || len(match[1]) < portsIndent {
-			inPorts = false
-			continue
-		}
-		ports = append(ports, unquote(match[2]))
+		count += n
 	}
-	return ports
+	if count == 0 {
+		return fmt.Errorf("dev Compose expected at least one published port")
+	}
+	return nil
 }
 
-func nonLoopbackPorts(ports []string) []string {
-	var exposed []string
-	for _, port := range ports {
-		if !loopbackPublishedPort.MatchString(port) {
-			exposed = append(exposed, port)
+func checkLoopbackPorts(ports *yaml.Node) (int, error) {
+	if ports.Kind == yaml.AliasNode {
+		ports = ports.Alias
+	}
+	if ports.Kind != yaml.SequenceNode || ports.Tag != "!!seq" {
+		return 0, fmt.Errorf("expected an ordinary Compose ports sequence")
+	}
+	for i, port := range ports.Content {
+		if port.Kind == yaml.AliasNode {
+			port = port.Alias
+		}
+		host, err := publishedPortHost(port)
+		if err != nil {
+			return 0, fmt.Errorf("port %d: %w", i+1, err)
+		}
+		ip, err := netip.ParseAddr(host)
+		if err != nil || ip.Zone() != "" || !ip.IsLoopback() {
+			return 0, fmt.Errorf("port %d must bind to an explicit loopback address", i+1)
 		}
 	}
-	return exposed
+	return len(ports.Content), nil
 }
 
-func postgresImages(content string) []string {
-	var images []string
-	for line := range strings.SplitSeq(content, "\n") {
-		if match := composeImageKey.FindStringSubmatch(line); match != nil && strings.HasPrefix(match[1], "postgres:") {
-			images = append(images, match[1])
+func publishedPortHost(port *yaml.Node) (string, error) {
+	switch {
+	case port.Kind == yaml.ScalarNode && port.Tag == "!!str":
+		match := shortPortHost.FindStringSubmatch(port.Value)
+		if match == nil {
+			return "", nil
 		}
+		host := match[1]
+		if host[0] == '[' {
+			host = host[1 : len(host)-1]
+		}
+		return host, nil
+	case port.Kind == yaml.MappingNode && port.Tag == "!!map":
+		var binding struct {
+			HostIP string `yaml:"host_ip"`
+		}
+		if err := port.Decode(&binding); err != nil {
+			return "", err
+		}
+		return binding.HostIP, nil
+	default:
+		return "", fmt.Errorf("expected a Compose port string or mapping")
 	}
-	return images
-}
-
-func unquote(value string) string {
-	return strings.Trim(strings.TrimSpace(value), `"'`)
 }
