@@ -62,6 +62,21 @@ while IFS='|' read -r canonical aliases capability claude codex opencode pi curs
 done < <(weave_registry_rows)
 check "every row declares a known capability and client support" "" "$bad_rows"
 
+# A command that runs the router through npx pre-approves exactly that
+# invocation, through the weave-router program name, and no other npx command.
+broad_grants=""
+for command_file in "$install_dir"/commands/*.md; do
+  grant="$(sed -n 's/^allowed-tools: //p' "$command_file")"
+  case "$grant" in *npx*) ;; *) continue ;; esac
+  prefix="${grant#Bash(}"
+  prefix="${prefix%:\*)}"
+  invocation="$(awk -F '`' '/`.*npx / {print $2; exit}' "$command_file")"
+  npx_invocation="npx ${invocation#*npx }"
+  case "$prefix" in *" weave-router") ;; *) broad_grants="$broad_grants $(basename "$command_file")"; continue ;; esac
+  case "$npx_invocation" in "$prefix"*) ;; *) broad_grants="$broad_grants $(basename "$command_file")" ;; esac
+done
+check "every npx command grant covers only the router invocation it runs" "" "$broad_grants"
+
 # Names repeated across clients are the same directive installed for each of
 # them (Codex ships most of Claude Code's set as skills). Pinning the exact
 # overlap catches a genuine collision — two *different* directives claiming one

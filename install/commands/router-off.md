@@ -1,6 +1,6 @@
 ---
 description: Route Claude Code directly to Anthropic again (turn the Weave Router off).
-allowed-tools: Bash(npx:*)
+allowed-tools: Bash(npx --prefix "$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router:*)
 ---
 
 Turn the Weave Router **off** for Claude Code by running:
