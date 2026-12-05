@@ -330,15 +330,30 @@ func (s *Service) applyForceModelHeader(
 	installationID uuid.UUID,
 	forceModelSessionKey [sessionpin.SessionKeyLen]byte,
 ) (context.Context, string, error) {
-	raw := strings.TrimSpace(r.Header.Get(requestcontext.ForceModelHeader))
+	ctx, forcedModel, knobs, err := s.applyForceModelHeaderValue(ctx, r.Header.Get(requestcontext.ForceModelHeader), router.RoutingKnobsFromContext(r.Context()), installationID, forceModelSessionKey)
+	if knobs != nil {
+		*r = *r.WithContext(router.WithRoutingKnobs(r.Context(), knobs))
+	}
+	return ctx, forcedModel, err
+}
+
+func (s *Service) applyForceModelHeaderValue(
+	ctx context.Context,
+	headerValue string,
+	existing *router.Overrides,
+	installationID uuid.UUID,
+	forceModelSessionKey [sessionpin.SessionKeyLen]byte,
+) (context.Context, string, *router.Overrides, error) {
+	raw := strings.TrimSpace(headerValue)
 	if raw == "" {
-		return ctx, "", nil
+		return ctx, "", nil, nil
 	}
 	log := observability.FromContext(ctx)
 	canonicalModel, provider, known, effortLevel := resolveForceModelWithEffort(raw)
+	var merged *router.Overrides
 	if effortLevel != "" {
-		merged := router.Overrides{ForceEffort: effortLevel}
-		if existing := router.RoutingKnobsFromContext(r.Context()); existing != nil {
+		merged = &router.Overrides{ForceEffort: effortLevel}
+		if existing != nil {
 			merged.Alpha = existing.Alpha
 			merged.QualityBias = existing.QualityBias
 			merged.SpeedWeight = existing.SpeedWeight
@@ -346,15 +361,14 @@ func (s *Service) applyForceModelHeader(
 			merged.ExpectedOutputTokens = existing.ExpectedOutputTokens
 			merged.PerModelVerbosity = existing.PerModelVerbosity
 		}
-		ctx = router.WithRoutingKnobs(ctx, &merged)
-		*r = *r.WithContext(router.WithRoutingKnobs(r.Context(), &merged))
+		ctx = router.WithRoutingKnobs(ctx, merged)
 	}
 	if !known {
 		log.Warn("x-weave-force-model: rejected unrecognized model",
 			"input_model", raw,
 			"force_model_session_key_hex", fmt.Sprintf("%x", forceModelSessionKey),
 		)
-		return ctx, "", &ForcedModelUnknownError{Model: raw}
+		return ctx, "", merged, &ForcedModelUnknownError{Model: raw}
 	}
 	binding, refusal := s.forcedModelBinding(ctx, canonicalModel, provider)
 	if refusal != nil {
@@ -364,7 +378,7 @@ func (s *Service) applyForceModelHeader(
 			"provider", provider,
 			"reason", refusal.Reason,
 		)
-		return ctx, "", refusal
+		return ctx, "", merged, refusal
 	}
 	provider = binding
 	forcedModel := canonicalModel
@@ -373,7 +387,7 @@ func (s *Service) applyForceModelHeader(
 	}
 	if err := routingpolicy.NewForceModelPins(s.pinStore, s.clock.Now).Set(ctx, forceModelSessionKey, installationID, canonicalModel, provider, effortLevel, ""); err != nil {
 		log.Error("x-weave-force-model: session pin upsert failed", "err", err)
-		return ctx, forcedModel, nil
+		return ctx, forcedModel, merged, nil
 	}
 	log.Info("x-weave-force-model applied",
 		"input_model", raw,
@@ -383,7 +397,7 @@ func (s *Service) applyForceModelHeader(
 		"force_model_session_key_hex", fmt.Sprintf("%x", forceModelSessionKey),
 		"role", forceModelSessionRole,
 	)
-	return ctx, forcedModel, nil
+	return ctx, forcedModel, merged, nil
 }
 
 type forceModelCommands struct {

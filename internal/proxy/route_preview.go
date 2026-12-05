@@ -181,6 +181,9 @@ func (s *Service) RouteAnthropicRequest(ctx context.Context, body []byte, header
 	}
 	apiKeyID, _ := ctx.Value(requestcontext.APIKeyIDContextKey{}).(string)
 	turn := turnRequest{Strategy: strategy, APIKeyID: apiKeyID, InstallationID: requestcontext.InstallationIDFromContext(ctx)}
+	if ctx, req.ForceModel, err = s.routeChatCommands(ctx, env, headers, strategy, apiKeyID, turn.InstallationID); err != nil {
+		return router.RouteResult{}, err
+	}
 	req.DecisionOnly = true
 	req.Candidates.AllowedModels = candidates.IntersectAllowed(req.Candidates.AllowedModels, candidates.ModelSet(routeModels))
 	routeCtx, span := spans.StartRoutingSpan(ctx, strategy, req)
