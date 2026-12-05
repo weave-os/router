@@ -22,7 +22,11 @@ import (
 var shortPortHost = regexp.MustCompile(`^(\[[^\]]+\]|[^:]+):[0-9-]*:[0-9-]+(?:/[a-z]+)?$`)
 var shortPortWithoutHost = regexp.MustCompile(`^(?:[0-9-]*:)?[0-9-]+(?:/[a-z]+)?$`)
 var pinnedLiteralImage = regexp.MustCompile(`^[^@\s$]+@sha256:[a-f0-9]{64}$`)
-var pinnedPostgresImage = regexp.MustCompile(`^postgres:15\.[0-9]+-alpine@sha256:[a-f0-9]{64}$`)
+
+// Verified against the Docker Official Image's multi-platform image index.
+const bundledPostgresTag = "15.20-alpine"
+const bundledPostgresDigest = "sha256:71280c83ff4f237f613c69f706729310e1ab65f70f6c06824bc53ba6b7480875"
+const bundledPostgresRef = "postgres:" + bundledPostgresTag + "@" + bundledPostgresDigest
 
 type composeFile struct {
 	Include  yaml.Node
@@ -88,12 +92,12 @@ var selfHostedReleaseImageVars = map[string]string{
 }
 
 func checkSelfHostedImage(name, image string) error {
-	normalized := normalizeDockerHubImage(image)
-	reference, _, _ := strings.Cut(normalized, "@")
+	imageName := image[strings.LastIndexByte(image, '/')+1:]
+	reference, _, _ := strings.Cut(imageName, "@")
 	repository, _, _ := strings.Cut(reference, ":")
-	if name == "postgres" || repository == "postgres" {
-		if !pinnedPostgresImage.MatchString(normalized) {
-			return errors.New("pin the bundled Postgres to a Postgres 15 Alpine patch tag and SHA-256 digest")
+	if name == "postgres" || repository == "postgres" || repository == "postgresql" {
+		if imageName != bundledPostgresRef || !pinnedLiteralImage.MatchString(image) {
+			return fmt.Errorf("use the verified Postgres tag and digest pair %s", bundledPostgresRef)
 		}
 		return nil
 	}
@@ -106,31 +110,22 @@ func checkSelfHostedImage(name, image string) error {
 	return nil
 }
 
-func normalizeDockerHubImage(image string) string {
-	registry, path, _ := strings.Cut(image, "/")
-	switch strings.ToLower(strings.TrimSuffix(registry, ":443")) {
-	case "docker.io", "index.docker.io", "registry-1.docker.io":
-		image = path
-	}
-	return strings.TrimPrefix(image, "library/")
-}
-
 func TestSelfHostedComposeImagePolicy(t *testing.T) {
 	digest := "@sha256:" + strings.Repeat("a", 64)
 	for _, tt := range []struct {
 		name, service, image, wantError string
 	}{
-		{"bundled", "postgres", "postgres:15.20-alpine" + digest, ""},
-		{"Docker Hub alias", "postgres", "index.docker.io/library/postgres:15.20-alpine" + digest, ""},
-		{"registry host", "postgres", "registry-1.docker.io/library/postgres:15.20-alpine" + digest, ""},
-		{"explicit Docker Hub TLS port", "postgres", "registry-1.docker.io:443/library/postgres:15.20-alpine" + digest, ""},
-		{"bundled patch tag required", "postgres", "postgres:15-alpine" + digest, "Postgres 15 Alpine patch tag"},
-		{"secondary supported patch tag", "analytics-db", "index.docker.io/library/postgres:15.20-alpine" + digest, ""},
-		{"secondary floating tag with digest", "analytics-db", "postgres:15-alpine" + digest, "Postgres 15 Alpine patch tag"},
-		{"secondary wrong major with digest", "analytics-db", "registry-1.docker.io:443/library/postgres:16.6-alpine" + digest, "Postgres 15 Alpine patch tag"},
-		{"secondary digest without version", "analytics-db", "postgres" + digest, "Postgres 15 Alpine patch tag"},
-		{"private registry digest", "analytics-db", "registry.example:5000/team/postgresql" + digest, ""},
-		{"secondary image without digest", "analytics-db", "postgres:15-alpine", "Postgres 15 Alpine patch tag"},
+		{"bundled", "postgres", bundledPostgresRef, ""},
+		{"Docker Hub alias", "postgres", "index.docker.io/library/" + bundledPostgresRef, ""},
+		{"explicit Docker Hub TLS port", "postgres", "registry-1.docker.io:443/library/" + bundledPostgresRef, ""},
+		{"secondary official mirror", "analytics-db", "mirror.gcr.io/library/" + bundledPostgresRef, ""},
+		{"private mirror with port", "analytics-db", "registry.example:5000/team/" + bundledPostgresRef, ""},
+		{"tag does not match approved pair", "postgres", "postgres:15-alpine@" + bundledPostgresDigest, "verified Postgres tag and digest pair"},
+		{"digest does not match approved pair", "postgres", "postgres:" + bundledPostgresTag + digest, "verified Postgres tag and digest pair"},
+		{"mirror digest does not match approved pair", "analytics-db", "mirror.gcr.io/library/postgres:" + bundledPostgresTag + digest, "verified Postgres tag and digest pair"},
+		{"secondary digest without version", "analytics-db", "postgres" + digest, "verified Postgres tag and digest pair"},
+		{"unapproved postgres variant", "analytics-db", "registry.example:5000/team/postgresql" + digest, "verified Postgres tag and digest pair"},
+		{"secondary image without digest", "analytics-db", "postgres:" + bundledPostgresTag, "verified Postgres tag and digest pair"},
 		{"custom image without digest", "analytics-db", "registry.example:5000/team/app:1", "literal image pinned"},
 		{"unknown variable", "analytics-db", "${ANALYTICS_IMAGE:?set ANALYTICS_IMAGE}", "designated release variable"},
 		{"known release variable", "router", "${ROUTER_IMAGE:?set ROUTER_IMAGE}", ""},
@@ -149,8 +144,7 @@ func TestSelfHostedComposeImagePolicy(t *testing.T) {
 }
 
 func TestSelfHostedComposeRejectsExternalServiceDefinitions(t *testing.T) {
-	digest := strings.Repeat("a", 64)
-	base := fmt.Sprintf("services:\n  postgres:\n    image: postgres:15.20-alpine@sha256:%s\n", digest)
+	base := fmt.Sprintf("services:\n  postgres:\n    image: %s\n", bundledPostgresRef)
 	require.NoError(t, checkSelfHostedComposePins([]byte(base)))
 	require.ErrorContains(t, checkSelfHostedComposePins([]byte("include: [common.yml]\n"+base)), "without include")
 	require.ErrorContains(t, checkSelfHostedComposePins([]byte(base+"    extends:\n      service: common\n")), "without extends or build")
@@ -160,13 +154,13 @@ func TestSelfHostedComposeRejectsExternalServiceDefinitions(t *testing.T) {
 func TestSelfHostedComposeChecksEveryDeclaredImage(t *testing.T) {
 	const fixture = `services:
   postgres:
-    image: postgres:15.20-alpine%s
+    image: %s
   worker:
     image: registry.example:5000/team/worker:1%s
 `
 	digest := "@sha256:" + strings.Repeat("a", 64)
-	require.NoError(t, checkSelfHostedComposePins(fmt.Appendf(nil, fixture, digest, digest)))
-	require.ErrorContains(t, checkSelfHostedComposePins(fmt.Appendf(nil, fixture, digest, "")), "worker: expected a literal image pinned")
+	require.NoError(t, checkSelfHostedComposePins(fmt.Appendf(nil, fixture, bundledPostgresRef, digest)))
+	require.ErrorContains(t, checkSelfHostedComposePins(fmt.Appendf(nil, fixture, bundledPostgresRef, "")), "worker: expected a literal image pinned")
 }
 
 func TestDevComposeLoopbackPortSyntax(t *testing.T) {

@@ -148,13 +148,17 @@ rolling back means choosing a different release in Distr.
 
 The standalone database uses the Postgres tag and digest specified by the
 selected release. The checked-in template requires a literal digest for
-additional images, and official Postgres images must also name a Postgres 15
-Alpine patch release. Its existing release image variables are populated by the
-release, not verified by the static template check. Before upgrading, check the target release's Compose file
-for the bundled Postgres version and digest. Pulling the same release again
-won't pick up newer Postgres or Alpine security updates. Choose a release
-that includes the updates you need. Treat a Postgres major version change
-as a separate database migration.
+additional images. Image references named `postgres` or `postgresql` must use
+the verified standalone Postgres tag and digest pair, regardless of registry
+or service name. When bumping Postgres, verify the new multi-platform digest
+against the official image and update the Compose file and architecture test
+together. Existing release image variables are populated by the release; the
+static template check does not inspect their values.
+
+Before upgrading, check the target release's Compose file for the bundled
+Postgres version and digest. Pulling the same release again won't pick up newer
+Postgres or Alpine security updates. Choose a release that includes the updates
+you need. Treat a Postgres major version change as a separate database migration.
 
 - **Upgrade.** `policy` swaps the volume contents only when the bundle changed.
   `migrate` applies the new release's migrations before the new router starts.
