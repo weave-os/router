@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"weave-os/router/internal/api/admin"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/providers/httputil"
 
@@ -50,10 +51,11 @@ func newStartupEgressProbe(rawOrigins string) (*startupEgressProbe, error) {
 	return probe, nil
 }
 
-func (p *startupEgressProbe) prepare(ctx context.Context, log *slog.Logger, clients map[string]providers.Client, enabled map[string]struct{}, initializedOrigins map[string]struct{}) {
+func (p *startupEgressProbe) prepare(ctx context.Context, log *slog.Logger, clients map[string]providers.Client, enabled map[string]struct{}, initializedOrigins map[string]struct{}) admin.HealthChecker {
 	if err := p.wait(ctx, log, clients, enabled, initializedOrigins); err != nil {
 		log.Warn("Startup connection preparation failed; continuing boot", "err", err)
 	}
+	return p.startLiveness(ctx, log)
 }
 
 func (p *startupEgressProbe) wait(ctx context.Context, log *slog.Logger, clients map[string]providers.Client, enabled map[string]struct{}, initializedOrigins map[string]struct{}) error {
