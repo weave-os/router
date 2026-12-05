@@ -147,7 +147,9 @@ Each release pins the images and routing graph together, so upgrading or
 rolling back means choosing a different release in Distr.
 
 The standalone database uses the Postgres tag and digest specified by the
-selected release. Before upgrading, check the target release's Compose file
+selected release. The checked-in template requires a literal digest for
+additional images. Its existing release image variables are populated by the
+release, not verified by the static template check. Before upgrading, check the target release's Compose file
 for the bundled Postgres version and digest. Pulling the same release again
 won't pick up newer Postgres or Alpine security updates. Choose a release
 that includes the updates you need. Treat a Postgres major version change

@@ -13,7 +13,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v3"
 )
@@ -22,12 +21,14 @@ import (
 // address, which is absent in short syntax unless there are at least two colons.
 var shortPortHost = regexp.MustCompile(`^(\[[^\]]+\]|[^:]+):[0-9-]*:[0-9-]+(?:/[a-z]+)?$`)
 var shortPortWithoutHost = regexp.MustCompile(`^(?:[0-9-]*:)?[0-9-]+(?:/[a-z]+)?$`)
+var pinnedLiteralImage = regexp.MustCompile(`^[^@\s$]+@sha256:[a-f0-9]{64}$`)
 var pinnedPostgresImage = regexp.MustCompile(`^postgres:15\.[0-9]+-alpine@sha256:[a-f0-9]{64}$`)
 
 type composeFile struct {
 	Include  yaml.Node
 	Services map[string]struct {
 		Image       string
+		Build       yaml.Node
 		NetworkMode string `yaml:"network_mode"`
 		Extends     yaml.Node
 		Ports       yaml.Node
@@ -44,57 +45,121 @@ func TestDevComposePublishesPortsOnLoopbackOnly(t *testing.T) {
 func TestSelfHostedComposePinsBundledPostgresRelease(t *testing.T) {
 	content, err := os.ReadFile(filepath.Join(repositoryRoot(t), "deploy", "selfhosted", "docker-compose.yml"))
 	require.NoError(t, err)
-	var compose composeFile
-	require.NoError(t, decodeSingleCompose(content, &compose))
-	require.Contains(t, compose.Services, "postgres", "expected a bundled Postgres service")
-	assert.Empty(t, unpinnedPostgresServices(compose), "pin each bundled Postgres image to a Postgres 15 Alpine patch tag and multi-platform SHA-256 digest")
+	require.NoError(t, checkSelfHostedComposePins(content))
 }
 
-func unpinnedPostgresServices(compose composeFile) []string {
-	var unpinned []string
-	for name, service := range compose.Services {
-		image := normalizeDockerHubImage(service.Image)
-		repository, _, _ := strings.Cut(image, "@")
-		repository, _, _ = strings.Cut(repository, ":")
-		if (name == "postgres" || repository == "postgres") && !pinnedPostgresImage.MatchString(image) {
-			unpinned = append(unpinned, name)
+func checkSelfHostedComposePins(content []byte) error {
+	var compose composeFile
+	if err := decodeSingleCompose(content, &compose); err != nil {
+		return err
+	}
+	if compose.Include.Kind != 0 {
+		return errors.New("self-hosted Compose must declare all services without include")
+	}
+	if _, ok := compose.Services["postgres"]; !ok {
+		return errors.New("expected a bundled Postgres service")
+	}
+
+	var names []string
+	for name := range compose.Services {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		service := compose.Services[name]
+		if service.Extends.Kind != 0 || service.Build.Kind != 0 {
+			return fmt.Errorf("%s: self-hosted Compose must use a declared image without extends or build", name)
+		}
+		if err := checkSelfHostedImage(name, service.Image); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
 		}
 	}
-	slices.Sort(unpinned)
-	return unpinned
+	return nil
+}
+
+// These required substitutions are the release interface documented in the
+// template. This static check does not try to validate their runtime values.
+var selfHostedReleaseImageVars = map[string]string{
+	"classifier":      "CLASSIFIER_IMAGE",
+	"migrate":         "MIGRATE_IMAGE",
+	"policy":          "POLICY_IMAGE",
+	"pubsub-emulator": "PUBSUB_EMULATOR_IMAGE",
+	"router":          "ROUTER_IMAGE",
+}
+
+func checkSelfHostedImage(name, image string) error {
+	if name == "postgres" {
+		if !pinnedPostgresImage.MatchString(normalizeDockerHubImage(image)) {
+			return errors.New("pin the bundled Postgres to a Postgres 15 Alpine patch tag and SHA-256 digest")
+		}
+		return nil
+	}
+	if key := selfHostedReleaseImageVars[name]; key != "" && image == "${"+key+":?set "+key+"}" {
+		return nil
+	}
+	if !pinnedLiteralImage.MatchString(image) {
+		return errors.New("expected a literal image pinned by SHA-256 digest or the service's designated release variable")
+	}
+	return nil
 }
 
 func normalizeDockerHubImage(image string) string {
 	registry, path, _ := strings.Cut(image, "/")
-	switch strings.ToLower(registry) {
+	switch strings.ToLower(strings.TrimSuffix(registry, ":443")) {
 	case "docker.io", "index.docker.io", "registry-1.docker.io":
 		image = path
 	}
 	return strings.TrimPrefix(image, "library/")
 }
 
-func TestSelfHostedComposeChecksEveryPostgresImage(t *testing.T) {
+func TestSelfHostedComposeImagePolicy(t *testing.T) {
 	digest := "@sha256:" + strings.Repeat("a", 64)
-	fixture := `services:
-  postgres:
-    image: postgres:15.20-alpine%s
-  analytics-db:
-    image: %spostgres:15.20-alpine%s
-  redis:
-    image: redis:alpine
-  custom:
-    image: example.invalid/team/postgres:15-alpine
-`
-	for _, prefix := range []string{"", "library/", "docker.io/library/", "index.docker.io/library/", "registry-1.docker.io/library/"} {
-		t.Run(prefix+"postgres", func(t *testing.T) {
-			var pinned, unpinned composeFile
-			require.NoError(t, yaml.Unmarshal(fmt.Appendf(nil, fixture, digest, prefix, digest), &pinned))
-			assert.Empty(t, unpinnedPostgresServices(pinned))
-
-			require.NoError(t, yaml.Unmarshal(fmt.Appendf(nil, fixture, digest, prefix, ""), &unpinned))
-			assert.Equal(t, []string{"analytics-db"}, unpinnedPostgresServices(unpinned))
+	for _, tt := range []struct {
+		name, service, image, wantError string
+	}{
+		{"bundled", "postgres", "postgres:15.20-alpine" + digest, ""},
+		{"Docker Hub alias", "postgres", "index.docker.io/library/postgres:15.20-alpine" + digest, ""},
+		{"registry host", "postgres", "registry-1.docker.io/library/postgres:15.20-alpine" + digest, ""},
+		{"explicit Docker Hub TLS port", "postgres", "registry-1.docker.io:443/library/postgres:15.20-alpine" + digest, ""},
+		{"bundled patch tag required", "postgres", "postgres:15-alpine" + digest, "Postgres 15 Alpine patch tag"},
+		{"private registry digest", "analytics-db", "registry.example:5000/team/postgresql" + digest, ""},
+		{"secondary image without digest", "analytics-db", "postgres:15-alpine", "literal image pinned"},
+		{"custom image without digest", "analytics-db", "registry.example:5000/team/app:1", "literal image pinned"},
+		{"unknown variable", "analytics-db", "${ANALYTICS_IMAGE:?set ANALYTICS_IMAGE}", "designated release variable"},
+		{"known release variable", "router", "${ROUTER_IMAGE:?set ROUTER_IMAGE}", ""},
+		{"wrong service variable", "analytics-db", "${ROUTER_IMAGE:?set ROUTER_IMAGE}", "designated release variable"},
+		{"interpolated literal", "analytics-db", "registry.example/team/${IMAGE}" + digest, "literal image pinned"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			err := checkSelfHostedImage(tt.service, tt.image)
+			if tt.wantError != "" {
+				require.ErrorContains(t, err, tt.wantError)
+				return
+			}
+			require.NoError(t, err)
 		})
 	}
+}
+
+func TestSelfHostedComposeRejectsExternalServiceDefinitions(t *testing.T) {
+	digest := strings.Repeat("a", 64)
+	base := fmt.Sprintf("services:\n  postgres:\n    image: postgres:15.20-alpine@sha256:%s\n", digest)
+	require.NoError(t, checkSelfHostedComposePins([]byte(base)))
+	require.ErrorContains(t, checkSelfHostedComposePins([]byte("include: [common.yml]\n"+base)), "without include")
+	require.ErrorContains(t, checkSelfHostedComposePins([]byte(base+"    extends:\n      service: common\n")), "without extends or build")
+	require.ErrorContains(t, checkSelfHostedComposePins([]byte(base+"    build: .\n")), "without extends or build")
+}
+
+func TestSelfHostedComposeChecksEveryDeclaredImage(t *testing.T) {
+	const fixture = `services:
+  postgres:
+    image: postgres:15.20-alpine%s
+  worker:
+    image: registry.example:5000/team/worker:1%s
+`
+	digest := "@sha256:" + strings.Repeat("a", 64)
+	require.NoError(t, checkSelfHostedComposePins(fmt.Appendf(nil, fixture, digest, digest)))
+	require.ErrorContains(t, checkSelfHostedComposePins(fmt.Appendf(nil, fixture, digest, "")), "worker: expected a literal image pinned")
 }
 
 func TestDevComposeLoopbackPortSyntax(t *testing.T) {
