@@ -730,29 +730,31 @@ SET last_input_tokens        = CASE
         THEN $8::varchar
       ELSE pinned_provider
     END,
-    has_ever_switched        = has_ever_switched
-      OR $9::boolean
-      OR (last_served_model <> '' AND last_served_model <> $7::varchar)
-      OR ($10::varchar <> '' AND $10::varchar <> $7::varchar),
+    has_ever_switched        = (
+        $9::timestamptz IS NULL
+        AND (has_ever_switched OR (last_served_model <> '' AND last_served_model <> $7::varchar))
+      )
+      OR $10::boolean
+      OR ($11::varchar <> '' AND $11::varchar <> $7::varchar),
     model_caches             = CASE
-      WHEN $11::varchar = '' OR $12::jsonb IS NULL THEN model_caches
-      WHEN (model_caches -> $11::varchar ->> 'served_at')::timestamptz > ($12::jsonb ->> 'served_at')::timestamptz THEN model_caches
-      ELSE model_caches || jsonb_build_object($11::varchar, $12::jsonb)
+      WHEN $12::varchar = '' OR $13::jsonb IS NULL THEN model_caches
+      WHEN (model_caches -> $12::varchar ->> 'served_at')::timestamptz > ($13::jsonb ->> 'served_at')::timestamptz THEN model_caches
+      ELSE model_caches || jsonb_build_object($12::varchar, $13::jsonb)
     END,
     last_served_model        = CASE
       WHEN last_turn_ended_at IS NULL OR $1::timestamptz >= last_turn_ended_at
         THEN $7::varchar
       ELSE last_served_model
     END
-WHERE session_key = $13::bytea
-  AND role        = $14::varchar
+WHERE session_key = $14::bytea
+  AND role        = $15::varchar
   AND (
-    routing_strategy = $15::varchar
-    OR (routing_strategy = '' AND $15::varchar NOT IN ('hmm_beta', 'hmm_qwen'))
+    routing_strategy = $16::varchar
+    OR (routing_strategy = '' AND $16::varchar NOT IN ('hmm_beta', 'hmm_qwen'))
   )
   AND (
-    $16::timestamptz IS NULL
-    OR (last_turn_ended_at = $16::timestamptz AND last_served_model = $17::varchar)
+    $9::timestamptz IS NULL
+    OR (last_turn_ended_at = $9::timestamptz AND last_served_model = $17::varchar)
   )
 `
 
@@ -765,6 +767,7 @@ type UpdateSessionPinUsageParams struct {
 	OutputLimitReached      bool
 	LastServedModel         string
 	LastServedProvider      string
+	ExpectedTurnEndedAt     pgtype.Timestamptz
 	SessionEverSwitched     bool
 	PriorServedModel        string
 	ModelCacheModel         string
@@ -772,7 +775,6 @@ type UpdateSessionPinUsageParams struct {
 	SessionKey              []byte
 	Role                    string
 	ExpectedRoutingStrategy string
-	ExpectedTurnEndedAt     pgtype.Timestamptz
 	ExpectedServedModel     string
 }
 
@@ -800,6 +802,8 @@ type UpdateSessionPinUsageParams struct {
 // refreshing usage alone cannot attach a stale cap to another served model.
 // A non-NULL expected_turn_ended_at applies the write only while the row still
 // holds that exact decision (turn end and served model), atomically.
+// It also replaces that decision's switch latch with the caller's evidence
+// (session_ever_switched, prior_served_model) so a fallback undoes it.
 //
 //	UPDATE router.session_pins
 //	SET last_input_tokens        = CASE
@@ -843,29 +847,31 @@ type UpdateSessionPinUsageParams struct {
 //	        THEN $8::varchar
 //	      ELSE pinned_provider
 //	    END,
-//	    has_ever_switched        = has_ever_switched
-//	      OR $9::boolean
-//	      OR (last_served_model <> '' AND last_served_model <> $7::varchar)
-//	      OR ($10::varchar <> '' AND $10::varchar <> $7::varchar),
+//	    has_ever_switched        = (
+//	        $9::timestamptz IS NULL
+//	        AND (has_ever_switched OR (last_served_model <> '' AND last_served_model <> $7::varchar))
+//	      )
+//	      OR $10::boolean
+//	      OR ($11::varchar <> '' AND $11::varchar <> $7::varchar),
 //	    model_caches             = CASE
-//	      WHEN $11::varchar = '' OR $12::jsonb IS NULL THEN model_caches
-//	      WHEN (model_caches -> $11::varchar ->> 'served_at')::timestamptz > ($12::jsonb ->> 'served_at')::timestamptz THEN model_caches
-//	      ELSE model_caches || jsonb_build_object($11::varchar, $12::jsonb)
+//	      WHEN $12::varchar = '' OR $13::jsonb IS NULL THEN model_caches
+//	      WHEN (model_caches -> $12::varchar ->> 'served_at')::timestamptz > ($13::jsonb ->> 'served_at')::timestamptz THEN model_caches
+//	      ELSE model_caches || jsonb_build_object($12::varchar, $13::jsonb)
 //	    END,
 //	    last_served_model        = CASE
 //	      WHEN last_turn_ended_at IS NULL OR $1::timestamptz >= last_turn_ended_at
 //	        THEN $7::varchar
 //	      ELSE last_served_model
 //	    END
-//	WHERE session_key = $13::bytea
-//	  AND role        = $14::varchar
+//	WHERE session_key = $14::bytea
+//	  AND role        = $15::varchar
 //	  AND (
-//	    routing_strategy = $15::varchar
-//	    OR (routing_strategy = '' AND $15::varchar NOT IN ('hmm_beta', 'hmm_qwen'))
+//	    routing_strategy = $16::varchar
+//	    OR (routing_strategy = '' AND $16::varchar NOT IN ('hmm_beta', 'hmm_qwen'))
 //	  )
 //	  AND (
-//	    $16::timestamptz IS NULL
-//	    OR (last_turn_ended_at = $16::timestamptz AND last_served_model = $17::varchar)
+//	    $9::timestamptz IS NULL
+//	    OR (last_turn_ended_at = $9::timestamptz AND last_served_model = $17::varchar)
 //	  )
 func (q *Queries) UpdateSessionPinUsage(ctx context.Context, arg UpdateSessionPinUsageParams) (int64, error) {
 	result, err := q.db.Exec(ctx, updateSessionPinUsage,
@@ -877,6 +883,7 @@ func (q *Queries) UpdateSessionPinUsage(ctx context.Context, arg UpdateSessionPi
 		arg.OutputLimitReached,
 		arg.LastServedModel,
 		arg.LastServedProvider,
+		arg.ExpectedTurnEndedAt,
 		arg.SessionEverSwitched,
 		arg.PriorServedModel,
 		arg.ModelCacheModel,
@@ -884,7 +891,6 @@ func (q *Queries) UpdateSessionPinUsage(ctx context.Context, arg UpdateSessionPi
 		arg.SessionKey,
 		arg.Role,
 		arg.ExpectedRoutingStrategy,
-		arg.ExpectedTurnEndedAt,
 		arg.ExpectedServedModel,
 	)
 	if err != nil {
