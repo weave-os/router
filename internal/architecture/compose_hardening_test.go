@@ -18,6 +18,7 @@ import (
 // Leave port/range validation to Docker Compose. This check concerns the host
 // address, which is absent in short syntax unless there are at least two colons.
 var shortPortHost = regexp.MustCompile(`^(\[[^\]]+\]|[^:]+):[0-9-]*:[0-9-]+(?:/[a-z]+)?$`)
+var shortPortWithoutHost = regexp.MustCompile(`^(?:[0-9-]*:)?[0-9-]+(?:/[a-z]+)?$`)
 var pinnedPostgresImage = regexp.MustCompile(`^postgres:15\.[0-9]+-alpine@sha256:[a-f0-9]{64}$`)
 
 type composeFile struct {
@@ -42,9 +43,42 @@ func TestSelfHostedComposePinsBundledPostgresRelease(t *testing.T) {
 	require.NoError(t, err)
 	var compose composeFile
 	require.NoError(t, yaml.Unmarshal(content, &compose))
-	postgres, ok := compose.Services["postgres"]
-	require.True(t, ok, "expected a bundled Postgres service")
-	assert.Regexp(t, pinnedPostgresImage, postgres.Image, "pin the Postgres 15 Alpine patch tag and its multi-platform SHA-256 digest")
+	require.Contains(t, compose.Services, "postgres", "expected a bundled Postgres service")
+	assert.Empty(t, unpinnedPostgresServices(compose), "pin each bundled Postgres image to a Postgres 15 Alpine patch tag and multi-platform SHA-256 digest")
+}
+
+func unpinnedPostgresServices(compose composeFile) []string {
+	var unpinned []string
+	for name, service := range compose.Services {
+		image := strings.TrimPrefix(service.Image, "docker.io/")
+		image = strings.TrimPrefix(image, "library/")
+		repository, _, _ := strings.Cut(image, "@")
+		repository, _, _ = strings.Cut(repository, ":")
+		if (name == "postgres" || repository == "postgres") && !pinnedPostgresImage.MatchString(image) {
+			unpinned = append(unpinned, name)
+		}
+	}
+	slices.Sort(unpinned)
+	return unpinned
+}
+
+func TestSelfHostedComposeChecksEveryPostgresImage(t *testing.T) {
+	digest := "@sha256:" + strings.Repeat("a", 64)
+	fixture := `services:
+  postgres:
+    image: postgres:15.20-alpine%s
+  analytics-db:
+    image: docker.io/library/postgres:15.20-alpine%s
+  redis:
+    image: redis:alpine
+`
+	var compose composeFile
+	require.NoError(t, yaml.Unmarshal(fmt.Appendf(nil, fixture, digest, digest), &compose))
+	assert.Empty(t, unpinnedPostgresServices(compose))
+
+	compose = composeFile{}
+	require.NoError(t, yaml.Unmarshal(fmt.Appendf(nil, fixture, digest, ""), &compose))
+	assert.Equal(t, []string{"analytics-db"}, unpinnedPostgresServices(compose))
 }
 
 func TestDevComposeLoopbackPortSyntax(t *testing.T) {
@@ -84,6 +118,14 @@ services:
   demo:
     ports: ["5433:5432"]
 `)), "demo: port 1 must bind")
+}
+
+func TestDevComposeReportsUnsupportedShortPortSyntax(t *testing.T) {
+	require.ErrorContains(t, checkDevComposeLoopback([]byte(`
+services:
+  demo:
+    ports: ["127.0.0.1:input:8080"]
+`)), "demo: port 1: unsupported Compose short port syntax")
 }
 
 func checkDevComposeLoopback(content []byte) error {
@@ -152,7 +194,10 @@ func publishedPortHost(port *yaml.Node) (string, error) {
 	case port.Kind == yaml.ScalarNode && port.Tag == "!!str":
 		match := shortPortHost.FindStringSubmatch(port.Value)
 		if match == nil {
-			return "", nil
+			if shortPortWithoutHost.MatchString(port.Value) {
+				return "", nil
+			}
+			return "", fmt.Errorf("unsupported Compose short port syntax")
 		}
 		host := match[1]
 		if host[0] == '[' {
