@@ -76,14 +76,14 @@ func (r *blockingDeadlineRouter) Route(ctx context.Context, _ router.Request) (r
 	return router.Decision{}, fmt.Errorf("hmm_embedding: sidecar decide: %w: %w", ctx.Err(), router.ErrHMMUnavailable)
 }
 
-func newCompactDeadlineFallbackSvc(r router.Router, store sessionpin.Store, defaultModel string) *proxy.Service {
+func newDeadlineFallbackSvc(strategyRouter router.Router, store sessionpin.Store, defaultModel string) *proxy.Service {
 	return newHMMRouteDecisionSvc(&fakeRouter{}, store).
 		WithPiHandoffSecret(routeUsageTestSecret).
 		WithPolicyDeadlineFallback(true).
 		WithPolicyDeadlineDefaultModel(defaultModel).
 		WithPolicyStrategy(policy.StrategySpec{
 			Strategy: router.StrategyHMMEmbedding,
-			Router:   r,
+			Router:   strategyRouter,
 			Capabilities: policy.Capabilities{
 				SchemaVersion:                 policy.SchemaVersionV1,
 				AuthoritativePerTurnSelection: true,
@@ -94,7 +94,7 @@ func newCompactDeadlineFallbackSvc(r router.Router, store sessionpin.Store, defa
 func TestRouteAnthropicRequest_ExpiredDeadlineFallbackStillPersistsHistoryAndMintsUsageToken(t *testing.T) {
 	t.Run("tier-3 default fallback", func(t *testing.T) {
 		store := newCtxAwareHistoryPinStore()
-		svc := newCompactDeadlineFallbackSvc(&blockingDeadlineRouter{}, store, "claude-sonnet-5-5")
+		svc := newDeadlineFallbackSvc(&blockingDeadlineRouter{}, store, "claude-sonnet-5-5")
 		baseCtx, headers := routeDecisionCtx(flags.RouteDecisionFormatCompact)
 		baseCtx = router.WithStrategy(baseCtx, router.StrategyHMMEmbedding)
 
@@ -122,7 +122,7 @@ func TestRouteAnthropicRequest_ExpiredDeadlineFallbackStillPersistsHistoryAndMin
 		firstDecision := hmmRouteDecision("claude-sonnet-5-5", 0.9)
 		firstDecision.Metadata.Strategy = string(router.StrategyHMMEmbedding)
 		r := &blockingDeadlineRouter{fallbackAfter: 1, decision: firstDecision}
-		svc := newCompactDeadlineFallbackSvc(r, store, "")
+		svc := newDeadlineFallbackSvc(r, store, "")
 		baseCtx, headers := routeDecisionCtx(flags.RouteDecisionFormatCompact)
 		baseCtx = router.WithStrategy(baseCtx, router.StrategyHMMEmbedding)
 
