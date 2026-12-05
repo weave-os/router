@@ -455,3 +455,17 @@ test("the Windows wrapper looks for Git Bash only at absolute paths", () => {
   assert.deepEqual(spawnCalls.map((call) => call.executable), ["C:\\Tools\\bash.exe", "C:\\Tools\\bash.exe"]);
   assert.deepEqual(Array.from(spawnCalls[1].args), ["C:\\package\\install.sh", "--claude"]);
 });
+
+
+test("the Windows wrapper finds Git Bash in quoted absolute PATH entries", () => {
+  const present = new Set(["relative\\bin\\bash.exe", "C:\\Developer Tools\\Git\\bin\\bash.exe"]);
+  const spawnCalls = runWindowsWrapper({
+    argv: ["--claude"],
+    env: { PATH: '"relative\\bin";"C:\\Developer Tools\\Git\\bin"' },
+    existsSync: (filePath) => present.has(filePath),
+  });
+  assert.deepEqual(spawnCalls.map((call) => call.executable), [
+    "C:\\Developer Tools\\Git\\bin\\bash.exe",
+    "C:\\Developer Tools\\Git\\bin\\bash.exe",
+  ]);
+});

@@ -439,18 +439,31 @@ echo "{\"model\":{\"id\":\"$STALE_MODEL\"}}" \
     bash "$c/cc.sh" >/dev/null 2>&1
 check "missing transcript exits 0" "$?" 0
 
-# The update interval is read as a plain non-negative integer. Anything else is
-# ignored in favour of the 7-day default, never handed to bash arithmetic.
+# Compare the stamp mtime: refreshing rewrites the same file and a
+# rate-limited run must leave it untouched. Check both sides of the default
+# and distinguish padded decimal inputs from their octal interpretations.
 c="$work/c9"; mkdir -p "$c/cache"; make_installed "$c/cc.sh"
-for interval in '-1' '1+1' 'abc' '7d' ''; do
-  label="$interval"
-  rm -rf "$c/cache/weave-router"
+seed_periodic_stamp "$c/cache" "$c/cc.sh"
+stamp="$(find "$c/cache" -type f -name 'checked-at*')"
+stamp_timestamp() {
+  stat -c %Y "$1" 2>/dev/null || stat -f %m "$1"
+}
+touch_time() {
+  date -r "$1" '+%Y%m%d%H%M.%S' 2>/dev/null || date -d "@$1" '+%Y%m%d%H%M.%S'
+}
+for row in '-1:3:skip' '1+1:3:skip' 'abc:3:skip' '7d:3:skip' ':3:skip' \
+           'abc:8:refresh' '08:7:skip' '08:9:refresh' '010:9:skip' '7:8:refresh' \
+           '000:1:refresh' '99999999999999999999:3:skip' '99999999999999999999:8:refresh'; do
+  IFS=: read -r interval age expected <<< "$row"
+  touch -t "$(touch_time "$(( $(date +%s) - age * 86400 ))")" "$stamp"
+  before="$(stamp_timestamp "$stamp")"
   echo "{\"model\":{\"id\":\"claude-sonnet-4-5\"},\"transcript_path\":\"$transcript\"}" \
     | XDG_CACHE_HOME="$c/cache" WEAVE_STATUSLINE_URL="file://$upstream" \
       WEAVE_STATUSLINE_UPDATE_INTERVAL_DAYS="$interval" bash "$c/cc.sh" >/dev/null 2>&1
-  check "update interval '$label' exits 0" "$?" 0
-  wait_for 5 stamp_count_is "$c/cache" checked-at 1
-  check "update interval '$label' falls back to the default check" "$(count_stamps "$c/cache")" 1
+  check "update interval '$interval' exits 0" "$?" 0
+  actual=refresh
+  [ "$(stamp_timestamp "$stamp")" != "$before" ] || actual=skip
+  check "update interval '$interval' follows its decimal/default rate limit" "$actual" "$expected"
 done
 
 # ---------- slash-command refresh ----------
@@ -683,7 +696,7 @@ cache_file="$(gate_cache "$c/cache" "$c/proj/.claude/cc-statusline.sh")"
 out="$(echo "{\"model\":{\"id\":\"$STALE_MODEL\"},\"transcript_path\":\"$transcript\"}" \
   | XDG_CACHE_HOME="$c/cache" WEAVE_STATUSLINE_UPDATE=0 WEAVE_COMMANDS_UPDATE=0 HOME="$c/home" \
     WEAVE_ROUTER_BASE_URL='' ANTHROPIC_BASE_URL='' WEAVE_ROUTER_KEY='' ANTHROPIC_CUSTOM_HEADERS='' \
-    bash "$c/proj/.claude/cc-statusline.sh" 2>&1)"
+    WEAVE_DISPLAY_SETTINGS_COLD_WAIT_TENTHS=020 bash "$c/proj/.claude/cc-statusline.sh" 2>&1)"
 check "cold-cache hidden org renders a blank statusline" "$out" ""
 wait_for 5 test -f "$cache_file"
 check "background refresh caches the hidden setting" "$(cat "$cache_file" 2>/dev/null)" "1"

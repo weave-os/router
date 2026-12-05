@@ -62,20 +62,29 @@ while IFS='|' read -r canonical aliases capability claude codex opencode pi curs
 done < <(weave_registry_rows)
 check "every row declares a known capability and client support" "" "$bad_rows"
 
-# A command that runs the router through npx pre-approves exactly that
-# invocation, through the weave-router program name, and no other npx command.
-broad_grants=""
+# Derive the required grant from every documented invocation, not from
+# the grant itself: a missing or unrelated grant must fail the check.
+bad_grants=""
 for command_file in "$install_dir"/commands/*.md; do
   grant="$(sed -n 's/^allowed-tools: //p' "$command_file")"
-  case "$grant" in *npx*) ;; *) continue ;; esac
-  prefix="${grant#Bash(}"
-  prefix="${prefix%:\*)}"
-  invocation="$(awk -F '`' '/`.*npx / {print $2; exit}' "$command_file")"
-  npx_invocation="npx ${invocation#*npx }"
-  case "$prefix" in *" weave-router") ;; *) broad_grants="$broad_grants $(basename "$command_file")"; continue ;; esac
-  case "$npx_invocation" in "$prefix"*) ;; *) broad_grants="$broad_grants $(basename "$command_file")" ;; esac
+  invocations="$(awk -F '`' '{ for (i = 2; i <= NF; i += 2) if ($i ~ /(^|[[:space:]])npx[[:space:]]/) print $i }' "$command_file")"
+  if [ -z "$invocations" ]; then
+    case "$grant" in *npx*) bad_grants="$bad_grants $(basename "$command_file")" ;; esac
+    continue
+  fi
+  while IFS= read -r invocation; do
+    prefix="${invocation#* && WEAVE_SESSION_DIR=}"
+    tail="${prefix##* weave-router }"
+    action="${tail%% *}"
+    case "$action" in models|status|on|off) ;; *) action="" ;; esac
+    if [ -z "$action" ] || [ "$prefix" = "$invocation" ] || [ "$tail" = "$prefix" ] ||
+       [ "$grant" != "Bash(WEAVE_SESSION_DIR=${prefix% "$tail"} $action:*)" ]; then
+      bad_grants="$bad_grants $(basename "$command_file")"
+      break
+    fi
+  done <<< "$invocations"
 done
-check "every npx command grant covers only the router invocation it runs" "" "$broad_grants"
+check "every documented npx invocation has a matching subcommand grant" "" "$bad_grants"
 
 # Names repeated across clients are the same directive installed for each of
 # them (Codex ships most of Claude Code's set as skills). Pinning the exact

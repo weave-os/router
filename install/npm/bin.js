@@ -109,7 +109,7 @@ function pickBash() {
     process.env.SHELL,
     "C:\\Program Files\\Git\\bin\\bash.exe",
     "C:\\Program Files (x86)\\Git\\bin\\bash.exe",
-    ...String(process.env.PATH || "").split(path.delimiter).map((directory) => path.join(directory, "bash.exe")),
+    ...String(process.env.PATH || "").split(path.delimiter).map((directory) => path.join(directory.replace(/^"(.*)"$/, "$1"), "bash.exe")),
   ].filter((candidate) => candidate && path.isAbsolute(candidate));
   return bashCandidates.find((candidate) => existsSync(candidate) && isGitBash(candidate)) || null;
 }

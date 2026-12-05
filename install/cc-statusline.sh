@@ -19,6 +19,21 @@
 set -euo pipefail
 export PATH="$PATH:$HOME/.weave/bin"
 
+# Normalize decimal settings before arithmetic. Limit significant digits so
+# multiplying days by seconds cannot overflow even a 32-bit signed integer.
+weave_decimal_setting() {
+  local value="$1" fallback="$2"
+  case "$value" in
+    ''|*[!0123456789]*) printf '%s\n' "$fallback"; return ;;
+  esac
+  value="${value#"${value%%[!0]*}"}"
+  case "$value" in
+    '') printf '0\n' ;;
+    ?????*) printf '%s\n' "$fallback" ;;
+    *) printf '%s\n' "$value" ;;
+  esac
+}
+
 # ---------- /router-status prompt hook ----------
 #
 # Registered as a UserPromptSubmit hook with --prompt-hook. Every other prompt
@@ -124,9 +139,8 @@ weave_self_refresh() {
   local self="${BASH_SOURCE[0]:-$0}"
   [ -f "$self" ] && [ -w "$self" ] || return 0
 
-  local interval_days="${WEAVE_STATUSLINE_UPDATE_INTERVAL_DAYS:-7}"
-  # Only plain digits reach arithmetic, which would evaluate anything else as an expression.
-  case "$interval_days" in ''|*[!0-9]*) interval_days=7 ;; esac
+  local interval_days
+  interval_days="$(weave_decimal_setting "${WEAVE_STATUSLINE_UPDATE_INTERVAL_DAYS:-7}" 7)"
   local interval_seconds=$(( interval_days * 86400 ))
 
   # Stamp lives in the per-user cache dir, keyed by absolute script path so
@@ -292,8 +306,8 @@ weave_sync_commands() {
   local stamp="$cache_dir/checked-at${dir_slug}.commands"
   mkdir -p "$baseline_dir" 2>/dev/null || return 0
 
-  local interval_days="${WEAVE_STATUSLINE_UPDATE_INTERVAL_DAYS:-7}"
-  case "$interval_days" in ''|*[!0-9]*) interval_days=7 ;; esac
+  local interval_days
+  interval_days="$(weave_decimal_setting "${WEAVE_STATUSLINE_UPDATE_INTERVAL_DAYS:-7}" 7)"
   local now stamp_mtime
   now="$(date +%s 2>/dev/null)" || return 0
   if [ -f "$stamp" ]; then
@@ -654,8 +668,8 @@ weave_hidden_gate() {
   # surfaces are hidden does not see one full render before the cache exists.
   if [ ! -f "$cache" ] && [ ! -f "$cache.cold-waited" ]; then
     : >"$cache.cold-waited" 2>/dev/null
-    local tries="${WEAVE_DISPLAY_SETTINGS_COLD_WAIT_TENTHS:-20}"
-    case "$tries" in ''|*[!0-9]*) tries=20 ;; esac
+    local tries
+    tries="$(weave_decimal_setting "${WEAVE_DISPLAY_SETTINGS_COLD_WAIT_TENTHS:-20}" 20)"
     while [ "$tries" -gt 0 ] && [ ! -f "$cache" ]; do
       sleep 0.1 2>/dev/null || break
       tries=$(( tries - 1 ))
