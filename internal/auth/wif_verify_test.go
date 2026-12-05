@@ -127,7 +127,7 @@ type recordingExternalKeyRepo struct {
 	created auth.CreateExternalAPIKeyParams
 }
 
-func (r *recordingExternalKeyRepo) Create(ctx context.Context, params auth.CreateExternalAPIKeyParams) (*auth.ExternalAPIKey, error) {
+func (r *recordingExternalKeyRepo) Replace(ctx context.Context, params auth.CreateExternalAPIKeyParams) (*auth.ExternalAPIKey, error) {
 	r.created = params
 	return &auth.ExternalAPIKey{ID: params.ExternalID, Provider: params.Provider, AuthType: params.AuthType}, nil
 }

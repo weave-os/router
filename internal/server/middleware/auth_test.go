@@ -36,8 +36,8 @@ func (f *fakeExternalAPIKeyRepository) GetForInstallation(_ context.Context, ins
 	return f.byInstallationID[installationID], nil
 }
 
-func (f *fakeExternalAPIKeyRepository) SoftDeleteByProvider(context.Context, string, string) error {
-	return errors.New("not used")
+func (f *fakeExternalAPIKeyRepository) Replace(context.Context, auth.CreateExternalAPIKeyParams) (*auth.ExternalAPIKey, error) {
+	return nil, errors.New("not used")
 }
 
 func (f *fakeExternalAPIKeyRepository) SoftDelete(context.Context, string, string) error {
@@ -70,6 +70,10 @@ type fakeAPIKeyRepository struct {
 type fakeKeyRow struct {
 	apiKey       *auth.APIKey
 	installation *auth.Installation
+}
+
+func (*fakeAPIKeyRepository) Replace(context.Context, string, auth.CreateAPIKeyParams) (*auth.APIKey, error) {
+	return nil, errors.New("not used")
 }
 
 func (f *fakeAPIKeyRepository) Create(ctx context.Context, params auth.CreateAPIKeyParams) (*auth.APIKey, error) {

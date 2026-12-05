@@ -88,11 +88,11 @@ func checkUpsertExternalRace(ctx context.Context, pool *pgxpool.Pool) error {
 	fmt.Printf("seeded_key_id=%s\n", seeded.ID)
 
 	hold := newBarrier(n)
-	var softDeleteCalls atomic.Int64
+	var replacementCalls atomic.Int64
 	ext := &holdingExternalRepo{
-		inner:           repo.ExternalAPIKeys,
-		hold:            hold,
-		softDeleteCalls: &softDeleteCalls,
+		inner:            repo.ExternalAPIKeys,
+		hold:             hold,
+		replacementCalls: &replacementCalls,
 	}
 	raceSvc := auth.NewService(
 		repo.Installations,
@@ -151,8 +151,8 @@ func checkUpsertExternalRace(ctx context.Context, pool *pgxpool.Pool) error {
 			fmt.Printf("caller[%d] errors.Unwrap=%v\n", i, errors.Unwrap(r.err))
 		}
 	}
-	fmt.Printf("upsert_successes=%d upsert_errors=%d soft_delete_calls=%d\n",
-		okCount, errCount, softDeleteCalls.Load())
+	fmt.Printf("upsert_successes=%d upsert_errors=%d replacement_calls=%d\n",
+		okCount, errCount, replacementCalls.Load())
 
 	var active, deleted int
 	if err := pool.QueryRow(ctx, `
@@ -187,14 +187,10 @@ func checkUpsertExternalRace(ctx context.Context, pool *pgxpool.Pool) error {
 		fmt.Printf("  id=%s prefix=%s active=%v created_at=%s\n", id, prefix, activeRow, created.Format(time.RFC3339Nano))
 	}
 
-	switch {
-	case okCount == 1 && errCount == 1 && active == 1:
-		fmt.Println("RESULT: unique constraint stops zombie keys; loser error propagates to UpsertExternalAPIKey caller")
-	case okCount == 2 && active == 2:
-		fmt.Println("RESULT: ESCALATE — same zombie-key outcome as RotateAPIKey (constraint did not stop it)")
-	default:
-		fmt.Printf("RESULT: unexpected (ok=%d err=%d active=%d)\n", okCount, errCount, active)
+	if okCount != n || errCount != 0 || active != 1 || deleted != n {
+		return fmt.Errorf("concurrent replacements did not serialize: ok=%d err=%d active=%d deleted=%d", okCount, errCount, active, deleted)
 	}
+	fmt.Println("RESULT: both replacements serialized; exactly one key remains active")
 	return nil
 }
 
@@ -223,9 +219,9 @@ func (h *barrier) Wait() {
 }
 
 type holdingExternalRepo struct {
-	inner           auth.ExternalAPIKeyRepository
-	hold            *barrier
-	softDeleteCalls *atomic.Int64
+	inner            auth.ExternalAPIKeyRepository
+	hold             *barrier
+	replacementCalls *atomic.Int64
 }
 
 func (r *holdingExternalRepo) Create(ctx context.Context, params auth.CreateExternalAPIKeyParams) (*auth.ExternalAPIKey, error) {
@@ -234,14 +230,10 @@ func (r *holdingExternalRepo) Create(ctx context.Context, params auth.CreateExte
 func (r *holdingExternalRepo) GetForInstallation(ctx context.Context, installationID string) ([]*auth.ExternalAPIKey, error) {
 	return r.inner.GetForInstallation(ctx, installationID)
 }
-func (r *holdingExternalRepo) SoftDeleteByProvider(ctx context.Context, installationID, provider string) error {
-	err := r.inner.SoftDeleteByProvider(ctx, installationID, provider)
-	if err != nil {
-		return err
-	}
-	r.softDeleteCalls.Add(1)
+func (r *holdingExternalRepo) Replace(ctx context.Context, params auth.CreateExternalAPIKeyParams) (*auth.ExternalAPIKey, error) {
+	r.replacementCalls.Add(1)
 	r.hold.Wait()
-	return nil
+	return r.inner.Replace(ctx, params)
 }
 func (r *holdingExternalRepo) SoftDelete(ctx context.Context, installationID, id string) error {
 	return r.inner.SoftDelete(ctx, installationID, id)

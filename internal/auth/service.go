@@ -292,24 +292,28 @@ func (s *Service) IssueScopedAPIKey(ctx context.Context, installationID string, 
 	if !scope.UserIssuable() {
 		return nil, "", fmt.Errorf("%w: %q", ErrInvalidKeyScope, scope)
 	}
+	params, rawToken := newScopedAPIKey(installationID, scope, name, createdBy)
+	key, err := s.apiKeys.Create(ctx, params)
+	if err != nil {
+		return nil, "", err
+	}
+	return key, rawToken, nil
+}
+
+func newScopedAPIKey(installationID string, scope APIKeyScope, name, createdBy *string) (CreateAPIKeyParams, string) {
 	scope = scope.Normalized()
 	rawToken := GenerateID(scope.TokenPrefix())
 	keyHash, keyPrefix, keySuffix := APITokenFingerprint(rawToken)
-	externalID := GenerateID("kid")
-	key, err := s.apiKeys.Create(ctx, CreateAPIKeyParams{
+	return CreateAPIKeyParams{
 		InstallationID: installationID,
-		ExternalID:     externalID,
+		ExternalID:     GenerateID("kid"),
 		Name:           name,
 		KeyPrefix:      keyPrefix,
 		KeyHash:        keyHash,
 		KeySuffix:      keySuffix,
 		Scope:          scope,
 		CreatedBy:      createdBy,
-	})
-	if err != nil {
-		return nil, "", err
-	}
-	return key, rawToken, nil
+	}, rawToken
 }
 
 func (s *Service) ListAPIKeys(ctx context.Context, installationID string) ([]*APIKey, error) {
@@ -344,14 +348,8 @@ func (s *Service) RotateAPIKey(ctx context.Context, installationID, keyID string
 	if target.CredentialSubjectID != "" {
 		return nil, "", ErrPersonalCredentialRequired
 	}
-	n, err := s.apiKeys.SoftDelete(ctx, installationID, target.ID)
-	if err != nil {
-		return nil, "", err
-	}
-	if n == 0 {
-		return nil, "", ErrAPIKeyNotFound
-	}
-	key, raw, err := s.IssueScopedAPIKey(ctx, installationID, target.Scope, target.Name, createdBy)
+	params, raw := newScopedAPIKey(installationID, target.Scope, target.Name, createdBy)
+	key, err := s.apiKeys.Replace(ctx, target.ID, params)
 	if err != nil {
 		return nil, "", err
 	}
@@ -475,10 +473,7 @@ func (s *Service) UpsertExternalAPIKey(ctx context.Context, installationID strin
 		}
 		hash, prefix, suffix = APITokenFingerprint(rawKey)
 	}
-	if err := s.externalKeys.SoftDeleteByProvider(ctx, installationID, provider); err != nil {
-		return nil, err
-	}
-	key, err := s.externalKeys.Create(ctx, CreateExternalAPIKeyParams{
+	key, err := s.externalKeys.Replace(ctx, CreateExternalAPIKeyParams{
 		InstallationID: installationID,
 		ExternalID:     externalID,
 		Provider:       provider,

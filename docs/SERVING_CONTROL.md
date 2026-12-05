@@ -429,9 +429,16 @@ proposals, the `--approved-proposal`/`--workflow-actor` binding flags, the
 ## Admission transaction
 
 `ServingAdmissionRepo` is wired only in managed gateway mode; legacy startup never constructs it.
-Every admission takes row locks in the same order — installation, key, subject/access, then
-conversation — so concurrent admissions cannot deadlock. `Admit` fails the whole request when
-either persistence or the authoritative release read fails; it never admits on partial state.
+Each admission transaction takes locks in the same order: installation, key,
+subject/access, then conversation. Admission reads the SQL projection and previous
+binding, releases the connection, then reads authoritative GCS state and exact
+selection sets. It samples the database clock after those reads. A final short
+transaction rechecks the credential and projection and locks the conversation again.
+If the projection or binding changed, admission discards the decision and refreshes
+live registry state against the new inputs within the original deadline. Only an
+unchanged projection and binding can be committed. The decision callback may run
+more than once and must not persist state. Any database or authoritative read failure
+fails closed; no transaction or pool slot is held across GCS I/O.
 
 ## Admission timing measurement
 
@@ -444,12 +451,12 @@ error text.
 | Attribute | Meaning |
 | --- | --- |
 | `admission_total_ms` | Whole `Admit` call |
-| `admission_tx_ms` | `BeginTxFunc` enter to return |
-| `admission_lock_wait_ms` | Time in `GetServingConversationLock`; `0` when not persistent |
-| `admission_gcs_state_read_ms` | Authoritative `ReadServingState` |
+| `admission_tx_ms` | Sum of the short `BeginTxFunc` calls, including any retries |
+| `admission_lock_wait_ms` | Total time in `GetServingConversationLock`; `0` when not persistent |
+| `admission_gcs_state_read_ms` | Total time in authoritative `ReadServingState` |
 | `admission_gcs_selection_set_read_ms` | Sum of the selection-set reads |
-| `admission_gcs_selection_set_reads` | Number of distinct selection sets read (2 when a previous binding names another activation) |
-| `admission_decide_ms` | `ServingAdmission.Decide` |
+| `admission_gcs_selection_set_reads` | Number of selection-set reads across attempts |
+| `admission_decide_ms` | Total time in `ServingAdmission.Decide`, including the post-read database clock |
 | `admission_projection_queries_ms` | Identity, lane-enrollment, channel-permission, plan and assignment projection SQL, measured up to the conversation lock so neither the lock wait nor the session-binding read is attributed to it |
 | `admission_persistent` | Whether the request carried a conversation |
 | `admission_outcome` | `admitted`, `denied` or `error` |
@@ -467,9 +474,9 @@ stale-generation denial reports no activation.
 The timing record measures authoritative cache misses. Workers cache persistent
 admission decisions in a bounded 10,000-entry LRU for 30 seconds. Cache keys bind
 installation, API key and canonical conversation identity. Anonymous turns always
-consult primary. Concurrent misses share one bounded transaction; Postgres remains
+consult primary. Concurrent misses share one bounded admission; Postgres remains
 responsible for binding convergence across processes. Invalidation prevents an
-in-flight transaction from repopulating stale cache entries. Installation changes
+in-flight admission from repopulating stale cache entries. Installation changes
 use the existing broadcast subscription; release traffic changes publish fleet
 invalidation. Missed delivery falls back to TTL expiry.
 
