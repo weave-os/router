@@ -223,8 +223,9 @@ ON CONFLICT (session_key, role) DO UPDATE SET
 -- refreshing usage alone cannot attach a stale cap to another served model.
 -- A non-NULL expected_turn_ended_at applies the write only while the row still
 -- holds that exact decision (turn end and served model), atomically.
--- It also replaces that decision's switch latch with the caller's evidence
--- (session_ever_switched, prior_served_model) so a fallback undoes it.
+-- When that decision alone introduced a switch (prior_served_model differs from
+-- the decided model and session_ever_switched is false) and the report names the
+-- prior model, the switch never happened and the latch is cleared.
 -- name: UpdateSessionPinUsage :execrows
 UPDATE router.session_pins
 SET last_input_tokens        = CASE
@@ -268,12 +269,18 @@ SET last_input_tokens        = CASE
         THEN @last_served_provider::varchar
       ELSE pinned_provider
     END,
-    has_ever_switched        = (
-        sqlc.narg(expected_turn_ended_at)::timestamptz IS NULL
-        AND (has_ever_switched OR (last_served_model <> '' AND last_served_model <> @last_served_model::varchar))
-      )
-      OR @session_ever_switched::boolean
-      OR (@prior_served_model::varchar <> '' AND @prior_served_model::varchar <> @last_served_model::varchar),
+    has_ever_switched        = CASE
+      WHEN sqlc.narg(expected_turn_ended_at)::timestamptz IS NOT NULL
+        AND NOT @session_ever_switched::boolean
+        AND @prior_served_model::varchar <> ''
+        AND @prior_served_model::varchar <> @expected_served_model::varchar
+        AND @prior_served_model::varchar = @last_served_model::varchar
+        THEN FALSE
+      ELSE has_ever_switched
+        OR @session_ever_switched::boolean
+        OR (last_served_model <> '' AND last_served_model <> @last_served_model::varchar)
+        OR (@prior_served_model::varchar <> '' AND @prior_served_model::varchar <> @last_served_model::varchar)
+    END,
     model_caches             = CASE
       WHEN @model_cache_model::varchar = '' OR sqlc.narg(model_cache)::jsonb IS NULL THEN model_caches
       WHEN (model_caches -> @model_cache_model::varchar ->> 'served_at')::timestamptz > (sqlc.narg(model_cache)::jsonb ->> 'served_at')::timestamptz THEN model_caches
