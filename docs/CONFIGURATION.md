@@ -641,8 +641,8 @@ the internal service token. A stored issuer replaces the
 `ROUTER_UPSTREAM_GATEWAY_ISSUERS` entry with the same `issuer`, so the env
 entry keeps working until the issuer is first saved. A stored issuer with no
 active key, or a disabled one, rejects every token instead of falling back to
-the env entry. An issuer env serves through OIDC discovery cannot be saved or
-have keys added or revoked here; change it in `ROUTER_UPSTREAM_GATEWAY_ISSUERS`.
+the env entry. An issuer env serves through OIDC discovery cannot be saved,
+disabled, or have keys added or revoked here; change it in `ROUTER_UPSTREAM_GATEWAY_ISSUERS`.
 An older stored row for it is ignored unless disabled, so a disable made
 before env started serving the issuer keeps rejecting its tokens. Each replica re-reads the store every minute, and immediately
 after a write it serves. If the store cannot be read the router keeps the last

@@ -259,6 +259,9 @@ func (s *Service) DisableUpstreamGatewayIssuer(ctx context.Context, issuer strin
 	if err != nil {
 		return err
 	}
+	if err := s.rejectOIDCIssuer(issuer); err != nil {
+		return err
+	}
 	return s.reloadIssuersAfterWrite(ctx, cache, cache.store.DisableUpstreamGatewayIssuer(ctx, issuer))
 }
 
