@@ -343,9 +343,9 @@ func TestUpstreamGatewayIssuerStore_RejectsWritesForAnOIDCIssuer(t *testing.T) {
 	f := newGatewayFixture(t)
 	svc := f.service(t).WithUpstreamGatewayIssuerStore(newFakeGatewayIssuerStore(), nil)
 	ctx := context.Background()
-	require.ErrorIs(t, svc.DisableUpstreamGatewayIssuer(ctx, gatewayIssuerURL), auth.ErrInvalidUpstreamGatewayIssuer, "a disable that cannot cut off an env OIDC issuer is refused, not reported as done")
 	_, err := svc.AddUpstreamGatewayPublicKey(ctx, " "+gatewayIssuerURL+" ", publicKeyPEM(t, &f.signing.PublicKey))
-	require.ErrorIs(t, err, auth.ErrInvalidUpstreamGatewayIssuer)
+	require.ErrorIs(t, err, auth.ErrInvalidUpstreamGatewayIssuer, "uploaded keys never apply to an identity provider's discovered keys")
+	require.ErrorIs(t, svc.RevokeUpstreamGatewayPublicKey(ctx, gatewayIssuerURL, "SHA256:any"), auth.ErrInvalidUpstreamGatewayIssuer, "a revoke that cannot stop a discovered key is refused, not reported as done")
 }
 
 func TestUpstreamGatewayForSessionToken_FailsClosed(t *testing.T) {

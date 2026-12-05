@@ -152,7 +152,7 @@ func mergeUpstreamGatewayIssuers(static []UpstreamGatewayIssuer, stored []stored
 	var retiredSessionIssuerKIDs []string
 	for _, entry := range stored {
 		retiredSessionIssuerKIDs = append(retiredSessionIssuerKIDs, entry.retiredSessionIssuerKIDs...)
-		if _, oidc := oidcIssuers[entry.issuer.Issuer]; oidc {
+		if _, oidc := oidcIssuers[entry.issuer.Issuer]; oidc && !entry.disabled {
 			retiredSessionIssuerKIDs = append(retiredSessionIssuerKIDs, entry.issuer.SessionIssuerKID)
 			continue
 		}
@@ -259,9 +259,6 @@ func (s *Service) DisableUpstreamGatewayIssuer(ctx context.Context, issuer strin
 	if err != nil {
 		return err
 	}
-	if err := s.rejectOIDCIssuer(issuer); err != nil {
-		return err
-	}
 	return s.reloadIssuersAfterWrite(ctx, cache, cache.store.DisableUpstreamGatewayIssuer(ctx, issuer))
 }
 
@@ -287,6 +284,9 @@ func (s *Service) AddUpstreamGatewayPublicKey(ctx context.Context, issuer, publi
 func (s *Service) RevokeUpstreamGatewayPublicKey(ctx context.Context, issuer, kid string) error {
 	cache, err := s.requireIssuerCache()
 	if err != nil {
+		return err
+	}
+	if err := s.rejectOIDCIssuer(issuer); err != nil {
 		return err
 	}
 	return s.reloadIssuersAfterWrite(ctx, cache, cache.store.RevokeUpstreamGatewayPublicKey(ctx, issuer, kid))
