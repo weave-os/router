@@ -92,9 +92,9 @@ func TestRouteDecision_ForceModelHeaderServesForcedModelAndPinsSession(t *testin
 	require.NoError(t, err)
 	assert.Equal(t, "claude-opus-5-5", later.Model, "the header stores the session force pin for later turns")
 
-	other := http.Header{}
-	other.Set(requestcontext.ClaudeCodeSessionHeader, "another-route-session")
-	unrelated, err := svc.RouteAnthropicRequest(ctx, []byte(routeForceFollowUp), other)
+	otherSessionHeaders := http.Header{}
+	otherSessionHeaders.Set(requestcontext.ClaudeCodeSessionHeader, "another-route-session")
+	unrelated, err := svc.RouteAnthropicRequest(ctx, []byte(routeForceFollowUp), otherSessionHeaders)
 	require.NoError(t, err)
 	assert.Equal(t, "claude-sonnet-5-5", unrelated.Model, "another session does not inherit the force pin")
 }
