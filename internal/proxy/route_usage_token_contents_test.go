@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -25,7 +27,7 @@ import (
 	"weave-os/router/internal/routingpolicy"
 )
 
-func routeTokenClaimNames(t *testing.T, token string) []string {
+func routeTokenClaims(t *testing.T, token string) map[string]any {
 	t.Helper()
 	parts := strings.Split(token, ".")
 	require.Len(t, parts, 3)
@@ -33,11 +35,7 @@ func routeTokenClaimNames(t *testing.T, token string) []string {
 	require.NoError(t, err)
 	claims := map[string]any{}
 	require.NoError(t, json.Unmarshal(raw, &claims))
-	names := make([]string, 0, len(claims))
-	for name := range claims {
-		names = append(names, name)
-	}
-	return names
+	return claims
 }
 
 func TestRouteUsageToken_CarriesOnlyIssuerExpiryAndRouteID(t *testing.T) {
@@ -49,8 +47,12 @@ func TestRouteUsageToken_CarriesOnlyIssuerExpiryAndRouteID(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, routed.UsageToken)
 
-	assert.ElementsMatch(t, []string{"iss", "exp", "jti"}, routeTokenClaimNames(t, routed.UsageToken), "the route token is a bare signed reference")
-	assert.NotContains(t, routed.UsageToken, "router-user-1")
+	claims := routeTokenClaims(t, routed.UsageToken)
+	assert.ElementsMatch(t, []string{"iss", "exp", "jti"}, slices.Collect(maps.Keys(claims)), "the route token is a bare signed reference")
+	assert.Equal(t, "weave-route-usage-v2", claims["iss"])
+	routeID, ok := claims["jti"].(string)
+	require.True(t, ok)
+	assert.NotEqual(t, uuid.Nil, uuid.MustParse(routeID), "the route ID is a random UUID")
 }
 
 func TestRecordRouteUsage_AnotherInstallationCannotConsumeTheDecision(t *testing.T) {

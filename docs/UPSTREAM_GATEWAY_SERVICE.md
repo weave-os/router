@@ -156,9 +156,9 @@ mode.
   `503 no_decision`, so the gateway uses its default model. Both rules also
   apply to a model outside the request's `x-weave-allowed-models`; a stored
   force pin outside that list is not served that turn but stays for later
-  turns. A forced turn gets an `x-weave-route-token`; its callback updates
-  the session's force-model history and writes the same telemetry row as a
-  forced `/v1/messages` turn.
+  turns. A forced turn with a session gets an `x-weave-route-token`; its
+  callback updates the session's force-model history and writes the same
+  telemetry row as a forced `/v1/messages` turn.
 - **Usage callback.** When a compact HMM decision is recorded on the
   session's switch history, or a forced turn has a session, the `/v1/route`
   response carries an `x-weave-route-token` header (valid for 1 hour; the
