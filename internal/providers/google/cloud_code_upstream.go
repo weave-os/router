@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"time"
 
+	"golang.org/x/net/http/httpguts"
+
 	"weave-os/router/internal/providers"
 	providerhttp "weave-os/router/internal/providers/httputil"
 )
@@ -50,7 +52,7 @@ func (u *CloudCodeUpstream) Forward(w http.ResponseWriter, r *http.Request, upst
 
 func filterCloudCodeResponse(response *http.Response) error {
 	providers.RemoveUpstreamOriginHeaders(response.Header)
-	providers.RemoveUpstreamOriginHeaders(response.Trailer)
+	filterCloudCodeTrailers(response.Trailer)
 	if response.Body != nil && response.StatusCode != http.StatusSwitchingProtocols {
 		response.Body = &cloudCodeTrailerFilter{ReadCloser: response.Body, response: response}
 	}
@@ -65,13 +67,23 @@ type cloudCodeTrailerFilter struct {
 func (body *cloudCodeTrailerFilter) Read(p []byte) (int, error) {
 	n, err := body.ReadCloser.Read(p)
 	if err == io.EOF {
-		providers.RemoveUpstreamOriginHeaders(body.response.Trailer)
+		filterCloudCodeTrailers(body.response.Trailer)
 	}
 	return n, err
 }
 
 func (body *cloudCodeTrailerFilter) Close() error {
 	err := body.ReadCloser.Close()
-	providers.RemoveUpstreamOriginHeaders(body.response.Trailer)
+	filterCloudCodeTrailers(body.response.Trailer)
 	return err
+}
+
+func filterCloudCodeTrailers(trailers http.Header) {
+	providers.RemoveUpstreamOriginHeaders(trailers)
+	for name := range trailers {
+		_, hopByHop := providers.HopByHopHeaders[http.CanonicalHeaderKey(name)]
+		if hopByHop || !httpguts.ValidHeaderFieldName(name) || !httpguts.ValidTrailerHeader(name) {
+			delete(trailers, name)
+		}
+	}
 }
