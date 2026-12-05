@@ -68,7 +68,6 @@ type RouteUsageParamsInput struct {
 	PriorServedModel string
 	DecidedAt        time.Time
 	Now              time.Time
-	FallbackReqID    string
 	FallbackAPIKeyID string
 	FallbackUserID   string
 	TelemetryPayload json.RawMessage
@@ -86,7 +85,7 @@ func BuildRouteUsageParams(in RouteUsageParamsInput) (InsertTelemetryParams, boo
 			return InsertTelemetryParams{}, false
 		}
 	}
-	requestID := cmp.Or(tel.RequestID, in.FallbackReqID)
+	requestID := tel.RequestID
 	if requestID == "" {
 		return InsertTelemetryParams{}, false
 	}

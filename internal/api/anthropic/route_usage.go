@@ -95,6 +95,18 @@ func parseRouteUsageReport(body []byte) (router.RouteUsageReport, string) {
 		}
 		cacheCreation1h = int(ephemeral1h.Int())
 	}
+	inferenceGeo := ""
+	if geo := usage.Get("inference_geo"); geo.Exists() && geo.Type != gjson.Null {
+		if geo.Type != gjson.String {
+			return router.RouteUsageReport{}, "usage.inference_geo must be a string."
+		}
+		switch strings.TrimSpace(geo.Str) {
+		case "", "us", "global":
+			inferenceGeo = strings.TrimSpace(geo.Str)
+		default:
+			return router.RouteUsageReport{}, "usage.inference_geo must be \"us\" or \"global\"."
+		}
+	}
 	return router.RouteUsageReport{
 		Model:                      strings.TrimSpace(model.Str),
 		StopReason:                 stopReason,
@@ -104,6 +116,6 @@ func parseRouteUsageReport(body []byte) (router.RouteUsageReport, string) {
 		CacheCreationInputTokens:   counts[usageCacheCreationInputTokens],
 		CacheCreation1hInputTokens: cacheCreation1h,
 		OutputTokens:               counts[usageOutputTokens],
-		InferenceGeo:               strings.TrimSpace(usage.Get("inference_geo").String()),
+		InferenceGeo:               inferenceGeo,
 	}, ""
 }
