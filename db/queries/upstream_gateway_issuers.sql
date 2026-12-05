@@ -48,8 +48,7 @@ SET disabled_at = COALESCE(disabled_at, NOW()), updated_at = NOW()
 WHERE issuer = @issuer;
 
 -- Deletes an issuer and its public keys, keeping every session issuer it was
--- bound to in upstream_gateway_retired_session_issuers. Returns how many
--- issuer rows were deleted.
+-- bound to in upstream_gateway_retired_session_issuers.
 -- name: DeleteUpstreamGatewayIssuer :one
 WITH deleted AS (
   DELETE FROM router.upstream_gateway_issuers

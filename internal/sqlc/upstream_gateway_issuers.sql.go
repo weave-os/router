@@ -55,8 +55,7 @@ SELECT COUNT(*) FROM deleted
 `
 
 // Deletes an issuer and its public keys, keeping every session issuer it was
-// bound to in upstream_gateway_retired_session_issuers. Returns how many
-// issuer rows were deleted.
+// bound to in upstream_gateway_retired_session_issuers.
 //
 //	WITH deleted AS (
 //	  DELETE FROM router.upstream_gateway_issuers
