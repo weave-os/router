@@ -163,9 +163,6 @@ func (g flagGatedStore) InsertRouteDecision(ctx context.Context, decision RouteD
 }
 
 func (g flagGatedStore) ConsumeRouteDecision(ctx context.Context, routeID, installationID uuid.UUID) (RouteDecision, bool, error) {
-	if !Enabled(ctx) {
-		return RouteDecision{}, false, nil
-	}
 	return g.base.ConsumeRouteDecision(ctx, routeID, installationID)
 }
 
