@@ -143,6 +143,14 @@ func TestSelfHostedComposeImagePolicy(t *testing.T) {
 	}
 }
 
+func TestSelfHostedComposeBundledDatabaseRequiresApprovedImage(t *testing.T) {
+	const service = "services:\n  postgres:\n    image: "
+	require.NoError(t, checkSelfHostedComposePins([]byte(service+"mirror.example/library/"+bundledPostgresRef+"\n")))
+	otherPinnedImage := "mirror.example/library/worker:1@sha256:" + strings.Repeat("a", 64)
+	require.ErrorContains(t, checkSelfHostedComposePins([]byte(service+otherPinnedImage+"\n")),
+		"postgres: use the verified Postgres tag and digest pair")
+}
+
 func TestSelfHostedComposeRejectsExternalServiceDefinitions(t *testing.T) {
 	base := fmt.Sprintf("services:\n  postgres:\n    image: %s\n", bundledPostgresRef)
 	require.NoError(t, checkSelfHostedComposePins([]byte(base)))
