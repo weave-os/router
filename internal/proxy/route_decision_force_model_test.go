@@ -188,3 +188,37 @@ func TestRouteDecision_RejectedForceModelCommandLeavesTheHeaderInCharge(t *testi
 	require.NoError(t, err)
 	assert.Equal(t, "claude-opus-5-5", decision.Model, "a rejected command is ignored and the header still forces the turn")
 }
+
+func withRequestAllowedModels(ctx context.Context, models ...string) context.Context {
+	return context.WithValue(ctx, requestcontext.RequestAllowedModelsContextKey{}, proxy.RequestAllowedModels{Requested: models, Effective: models})
+}
+
+func TestRouteDecision_RequestAllowedModelsOverrideStoredForcePinForTheTurn(t *testing.T) {
+	svc, ctx := routeForceModelSetup()
+
+	command, err := svc.RouteAnthropicRequest(ctx, []byte(routeForceCommand), routeForceHeaders())
+	require.NoError(t, err)
+	require.Equal(t, "claude-opus-5-5", command.Model)
+
+	restricted, err := svc.RouteAnthropicRequest(withRequestAllowedModels(ctx, "claude-sonnet-5-5"), []byte(routeForceFollowUp), routeForceHeaders())
+	require.NoError(t, err)
+	assert.Equal(t, "claude-sonnet-5-5", restricted.Model, "x-weave-allowed-models wins over the session's force pin")
+
+	later, err := svc.RouteAnthropicRequest(ctx, []byte(routeForceFollowUp), routeForceHeaders())
+	require.NoError(t, err)
+	assert.Equal(t, "claude-opus-5-5", later.Model, "the force pin survives a restricted turn")
+}
+
+func TestRouteDecision_ForceModelOutsideRequestAllowedModelsIsNotServed(t *testing.T) {
+	svc, ctx := routeForceModelSetup()
+	restrictedCtx := withRequestAllowedModels(ctx, "claude-sonnet-5-5")
+
+	command, err := svc.RouteAnthropicRequest(restrictedCtx, []byte(routeForceCommand), routeForceHeaders())
+	require.NoError(t, err)
+	assert.Equal(t, "claude-sonnet-5-5", command.Model, "a /force-model outside x-weave-allowed-models is not served")
+
+	headers := routeForceHeaders()
+	headers.Set(requestcontext.ForceModelHeader, "claude-opus-5-5")
+	_, err = svc.RouteAnthropicRequest(restrictedCtx, []byte(routeForceFollowUp), headers)
+	require.ErrorIs(t, err, proxy.ErrForcedModelExcluded, "a header force outside x-weave-allowed-models is refused")
+}

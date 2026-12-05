@@ -164,7 +164,7 @@ func TestRequestedAllowedModelsForTelemetry(t *testing.T) {
 	assert.Equal(t, []string{testSol, testTerra}, requestedAllowedModelsForTelemetry(ctx))
 }
 
-func TestReadmitForcedModel_LiftsSubsetOnlyExclusion(t *testing.T) {
+func TestReadmitForcedModel_KeepsRequestSubsetExclusion(t *testing.T) {
 	s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), routing: routingpolicy.New(nil).WithAvailableModels(map[string]struct{}{testSol: {}, testTerra: {}, testOpus: {}})}
 	ctx := ctxWithRequestSubset(context.Background(), testSol)
 	env, err := translate.ParseAnthropic([]byte(`{"model":"claude-opus-5","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`))
@@ -174,9 +174,8 @@ func TestReadmitForcedModel_LiftsSubsetOnlyExclusion(t *testing.T) {
 
 	pin := sessionpin.Pin{Model: testTerra, Provider: providers.ProviderOpenAI}
 	got := s.readmitForcedModel(ctx, req, env, translate.RoutingFeatures{MaxTokens: 16}, pin)
-	assert.NotContains(t, got, testTerra)
+	assert.Contains(t, got, testTerra, "x-weave-allowed-models outranks a force")
 	assert.Contains(t, got, testOpus)
-	assert.Contains(t, req.Candidates.ExcludedModels, testTerra, "input map must not be mutated")
 }
 
 func TestReadmitForcedModel_KeepsPolicyExclusion(t *testing.T) {
@@ -218,13 +217,16 @@ func TestModelInRequestSubset(t *testing.T) {
 	assert.False(t, modelInRequestSubset(ctx, testOpus))
 }
 
-func TestForcedModelBinding_IgnoresRequestSubset(t *testing.T) {
+func TestForcedModelBinding_RefusesModelOutsideRequestSubset(t *testing.T) {
 	s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), routing: routingpolicy.New(nil).WithAvailableModels(map[string]struct{}{testSol: {}, testTerra: {}, testOpus: {}})}
 	ctx := ctxWithRequestSubset(ctxWithAllowedModels(testSol, testTerra), testSol)
 
-	binding, refusal := s.forcedModelBinding(ctx, testTerra, providers.ProviderOpenAI)
+	binding, refusal := s.forcedModelBinding(ctx, testSol, providers.ProviderOpenAI)
 	assert.Nil(t, refusal)
 	assert.Equal(t, providers.ProviderOpenAI, binding)
+
+	_, refusal = s.forcedModelBinding(ctx, testTerra, providers.ProviderOpenAI)
+	assert.NotNil(t, refusal, "x-weave-allowed-models binds a forced model")
 
 	_, refusal = s.forcedModelBinding(ctx, testOpus, providers.ProviderAnthropic)
 	assert.NotNil(t, refusal, "installation allowlist still binds a forced model")

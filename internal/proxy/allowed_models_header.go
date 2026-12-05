@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"weave-os/router/internal/observability"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/candidates"
@@ -177,7 +178,7 @@ func (s *Service) readmitForcedModel(
 ) map[string]struct{} {
 	excluded := req.Candidates.ExcludedModels
 	bypassesAllowlist := len(s.gatewayProvidersForRequest(ctx)) > 0 && !modelPermittedByAllowlist(ctx, pin.Model)
-	if modelInRequestSubset(ctx, pin.Model) && !bypassesAllowlist {
+	if !bypassesAllowlist || !modelInRequestSubset(ctx, pin.Model) {
 		return excluded
 	}
 	if _, ok := excluded[pin.Model]; !ok {
@@ -214,4 +215,24 @@ func (s *Service) readmitForcedModel(
 func requestAllowedModelsPresent(ctx context.Context) bool {
 	_, ok := requestAllowedModelsFromContext(ctx)
 	return ok
+}
+
+type requestSubsetForcePins struct {
+	ctx context.Context
+}
+
+func (r requestSubsetForcePins) serves(pin sessionpin.Pin) bool {
+	if modelInRequestSubset(r.ctx, pin.Model) {
+		return true
+	}
+	observability.FromContext(r.ctx).Info("Force pin outside request allowed-models subset; scoring this turn", "pin_model", pin.Model)
+	return false
+}
+
+func (r requestSubsetForcePins) load(pin sessionpin.Pin, found, cleared bool) (sessionpin.Pin, bool, bool) {
+	return pin, found && r.serves(pin), cleared
+}
+
+func (r requestSubsetForcePins) suppressed(pin sessionpin.Pin, cleared bool) bool {
+	return cleared || !r.serves(pin)
 }

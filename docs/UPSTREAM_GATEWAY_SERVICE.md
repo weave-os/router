@@ -153,8 +153,10 @@ mode.
   as `/v1/messages` does, including the session's force pin. A command turn
   returns a routing decision, not a text reply. A command naming a model
   `/v1/route` can't return is ignored; a header force to such a model is
-  `503 no_decision`, so the gateway uses its default model. Forced turns get
-  no `x-weave-route-token` yet.
+  `503 no_decision`, so the gateway uses its default model. Both rules also
+  apply to a model outside the request's `x-weave-allowed-models`; a stored
+  force pin outside that list is not served that turn but stays for later
+  turns. Forced turns get no `x-weave-route-token` yet.
 - **Usage callback.** When a compact HMM decision is recorded on the
   session's switch history, the `/v1/route` response carries an
   `x-weave-route-token` header (a signed token the gateway treats as opaque, valid for 1 hour; the
