@@ -225,8 +225,6 @@ func TestAddUpstreamGatewayPublicKey_Validation(t *testing.T) {
 	f := newStoreGatewayFixture(t, nil)
 	ctx := context.Background()
 	require.NoError(t, f.svc.UpsertUpstreamGatewayIssuer(ctx, f.issuerRecord()))
-	weak, err := rsa.GenerateKey(rand.Reader, 1024) //nolint:gosec // undersized on purpose: the store must reject it
-	require.NoError(t, err)
 	ec, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
 	private := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: mustPKCS8(t, f.signing)}))
@@ -234,7 +232,7 @@ func TestAddUpstreamGatewayPublicKey_Validation(t *testing.T) {
 		"private key":         private,
 		"rsa private key":     string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(f.signing)})),
 		"public then private": publicKeyPEM(t, &f.signing.PublicKey) + private,
-		"rsa under 2048 bits": publicKeyPEM(t, &weak.PublicKey),
+		"rsa under 2048 bits": rsa1024PublicKeyPEM,
 		"non-rsa key":         publicKeyPEM(t, &ec.PublicKey),
 		"not pem":             "not a key",
 	}
@@ -368,3 +366,11 @@ func mustPKCS8(t *testing.T, key *rsa.PrivateKey) []byte {
 	require.NoError(t, err)
 	return der
 }
+
+const rsa1024PublicKeyPEM = `-----BEGIN PUBLIC KEY-----
+MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQC7mC3dfP+oK5rAbV4P3cgL3vee
+hXkXhutBii9uwRWeVa6+1cFakcgv1ZdaNQ29b4onZOzPC6J1z6uFFjm5UmRU8LUl
+YvKpW9WJz9O2+nSoZ4gLaz+OMFfk6pt6K4iis/tswpMH0ogCboqndZUiVxHWA+m1
+rsZxmWpsfqBoaTe5XwIDAQAB
+-----END PUBLIC KEY-----
+`
