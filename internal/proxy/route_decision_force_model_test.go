@@ -32,6 +32,10 @@ type forceControlPinStore struct {
 	control   map[string]sessionpin.Pin
 }
 
+func forceControlKey(key [sessionpin.SessionKeyLen]byte, role string) string {
+	return string(key[:]) + role
+}
+
 func isForceControlRole(role string) bool {
 	return role == "force_model" || strings.HasSuffix(role, "_force_hist")
 }
@@ -42,14 +46,14 @@ func (s *forceControlPinStore) Get(ctx context.Context, key [sessionpin.SessionK
 	}
 	s.controlMu.Lock()
 	defer s.controlMu.Unlock()
-	pin, ok := s.control[role]
+	pin, ok := s.control[forceControlKey(key, role)]
 	return pin, ok, nil
 }
 
 func (s *forceControlPinStore) Upsert(ctx context.Context, p sessionpin.Pin) error {
 	if isForceControlRole(p.Role) {
 		s.controlMu.Lock()
-		s.control[p.Role] = p
+		s.control[forceControlKey(p.SessionKey, p.Role)] = p
 		s.controlMu.Unlock()
 	}
 	return s.fakePinStore.Upsert(ctx, p)
@@ -60,6 +64,13 @@ func routeForceModelSetup() (*proxy.Service, context.Context) {
 	ctx := flags.WithOverrides(authedCtx(uuid.New().String()), flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionFormat: string(flags.RouteDecisionFormatCompact)}})
 	store := &forceControlPinStore{fakePinStore: newFakePinStore(), control: map[string]sessionpin.Pin{}}
 	return newHMMRouteDecisionSvc(fr, store), ctx
+}
+
+func routeForceModelContractCtx(models string) context.Context {
+	return flags.WithOverrides(authedCtx(uuid.New().String()), flags.Overrides{Strings: map[flags.Key]string{
+		flags.KeyRouteDecisionFormat: string(flags.RouteDecisionFormatCompact),
+		flags.KeyRouteDecisionModels: models,
+	}})
 }
 
 func routeForceHeaders() http.Header {
@@ -80,6 +91,38 @@ func TestRouteDecision_ForceModelHeaderServesForcedModelAndPinsSession(t *testin
 	later, err := svc.RouteAnthropicRequest(ctx, []byte(routeForceFollowUp), routeForceHeaders())
 	require.NoError(t, err)
 	assert.Equal(t, "claude-opus-5-5", later.Model, "the header stores the session force pin for later turns")
+
+	other := http.Header{}
+	other.Set(requestcontext.ClaudeCodeSessionHeader, "another-route-session")
+	unrelated, err := svc.RouteAnthropicRequest(ctx, []byte(routeForceFollowUp), other)
+	require.NoError(t, err)
+	assert.Equal(t, "claude-sonnet-5-5", unrelated.Model, "another session does not inherit the force pin")
+}
+
+func TestRouteDecision_ForceModelOutsideRouteDecisionModelsIsRefusedWithoutPinning(t *testing.T) {
+	for name, forced := range map[string]struct {
+		body    string
+		headers func() http.Header
+	}{
+		"header": {body: routeForceFollowUp, headers: func() http.Header {
+			h := routeForceHeaders()
+			h.Set(requestcontext.ForceModelHeader, "claude-opus-5-5")
+			return h
+		}},
+		"command": {body: routeForceCommand, headers: routeForceHeaders},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc, _ := routeForceModelSetup()
+			ctx := routeForceModelContractCtx("claude-sonnet-5-5")
+
+			_, err := svc.RouteAnthropicRequest(ctx, []byte(forced.body), forced.headers())
+			require.ErrorIs(t, err, proxy.ErrForcedModelExcluded, "the compact response cannot return a model outside the route decision models")
+
+			later, err := svc.RouteAnthropicRequest(ctx, []byte(routeForceFollowUp), routeForceHeaders())
+			require.NoError(t, err)
+			assert.Equal(t, "claude-sonnet-5-5", later.Model, "a refused force does not pin the session")
+		})
+	}
 }
 
 func TestRouteDecision_ForceModelCommandPinsLaterTurns(t *testing.T) {

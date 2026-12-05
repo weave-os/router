@@ -2,7 +2,9 @@ package proxy
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/google/uuid"
 
@@ -23,11 +25,19 @@ func (c routeChatCommands) apply(
 	strategy router.Strategy,
 	apiKeyID string,
 	installationID uuid.UUID,
+	routeModels []string,
 ) (context.Context, string, error) {
+	headerValue := headers.Get(requestcontext.ForceModelHeader)
+	if err := routeDecisionForceRefusal(headerValue, routeModels); err != nil {
+		return ctx, "", err
+	}
 	threadSessionKey := deriveSessionKeyForRequest(ctx, env, apiKeyID)
 	forceModelSessionKey := deriveForceModelSessionKeyForRequest(ctx, env, apiKeyID, threadSessionKey)
 	forceModel := ""
 	if cmd, hasCmd := env.ExtractForceModelCommand(); hasCmd && c.s.pinStore != nil {
+		if err := routeDecisionForceRefusal(cmd.Model, routeModels); !cmd.Clear && err != nil {
+			return ctx, "", err
+		}
 		forcedModel, _, err := forceModelCommands(c).apply(ctx, strategy, cmd, installationID, threadSessionKey, forceModelSessionKey)
 		if err != nil {
 			return ctx, "", err
@@ -40,7 +50,7 @@ func (c routeChatCommands) apply(
 			return ctx, "", err
 		}
 	}
-	ctx, headerForceModel, _, err := forceModelCommands(c).applyHeader(ctx, headers.Get(requestcontext.ForceModelHeader), router.RoutingKnobsFromContext(ctx), installationID, forceModelSessionKey)
+	ctx, headerForceModel, _, err := forceModelCommands(c).applyHeader(ctx, headerValue, router.RoutingKnobsFromContext(ctx), installationID, forceModelSessionKey)
 	if err != nil {
 		return ctx, "", err
 	}
@@ -48,4 +58,12 @@ func (c routeChatCommands) apply(
 		forceModel = headerForceModel
 	}
 	return ctx, forceModel, nil
+}
+
+func routeDecisionForceRefusal(input string, routeModels []string) error {
+	model, _, known, _ := resolveForceModelWithEffort(input)
+	if !known || slices.Contains(routeModels, model) {
+		return nil
+	}
+	return forcedModelExcluded(model, fmt.Sprintf("%s is not a route decision model", model))
 }
