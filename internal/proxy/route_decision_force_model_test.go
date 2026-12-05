@@ -59,6 +59,38 @@ func (s *forceControlPinStore) Upsert(ctx context.Context, p sessionpin.Pin) err
 	return s.fakePinStore.Upsert(ctx, p)
 }
 
+// UpdateUsage applies usage to a force-model history row with the store's
+// replace-if-unchanged rule, so a repeated callback is superseded.
+func (s *forceControlPinStore) UpdateUsage(ctx context.Context, key [sessionpin.SessionKeyLen]byte, role string, usage sessionpin.Usage) error {
+	if !isForceControlRole(role) {
+		return s.fakePinStore.UpdateUsage(ctx, key, role, usage)
+	}
+	s.controlMu.Lock()
+	defer s.controlMu.Unlock()
+	pin, ok := s.control[forceControlKey(key, role)]
+	if !ok {
+		return nil
+	}
+	if !usage.ReplacesTurnEndedAt.IsZero() && (!pin.LastTurnEndedAt.Equal(usage.ReplacesTurnEndedAt) || pin.LastServedModel != usage.ReplacesServedModel) {
+		return sessionpin.ErrUsageSuperseded
+	}
+	pin.LastInputTokens, pin.LastCachedReadTokens, pin.LastCachedWriteTokens, pin.LastOutputTokens = usage.InputTokens, usage.CachedReadTokens, usage.CachedWriteTokens, usage.OutputTokens
+	pin.LastServedModel, pin.LastTurnEndedAt = usage.ServedModel, usage.EndedAt
+	s.control[forceControlKey(key, role)] = pin
+	return nil
+}
+
+func (s *forceControlPinStore) forceHistoryRow() (sessionpin.Pin, bool) {
+	s.controlMu.Lock()
+	defer s.controlMu.Unlock()
+	for _, pin := range s.control {
+		if strings.HasSuffix(pin.Role, "_force_hist") {
+			return pin, true
+		}
+	}
+	return sessionpin.Pin{}, false
+}
+
 func routeForceModelSetup() (*proxy.Service, context.Context) {
 	fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-5-5", Reason: "cluster:v0.2"}}
 	ctx := flags.WithOverrides(authedCtx(uuid.New().String()), flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionFormat: string(flags.RouteDecisionFormatCompact)}})

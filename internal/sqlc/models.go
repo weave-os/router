@@ -1080,6 +1080,27 @@ type RouterRequestFeedback struct {
 	RouterUserID   pgtype.UUID
 }
 
+type RouterRouteDecision struct {
+	RouteID             uuid.UUID
+	InstallationID      uuid.UUID
+	SessionKey          []byte
+	PinRole             string
+	HistoryTarget       string
+	RoutingStrategy     string
+	DecidedModel        string
+	DecidedProvider     string
+	DecidedAt           pgtype.Timestamptz
+	ReplacesTurnEndedAt pgtype.Timestamptz
+	ReplacesServedModel string
+	PriorServedModel    string
+	SessionEverSwitched bool
+	MessageCount        int32
+	CacheWriteTtlMs     int64
+	Telemetry           []byte
+	ConsumedAt          pgtype.Timestamptz
+	ExpiresAt           pgtype.Timestamptz
+}
+
 // User-submitted /router-feedback about routing decisions or model performance
 type RouterRouterFeedback struct {
 	ID             uuid.UUID

@@ -156,11 +156,17 @@ mode.
   `503 no_decision`, so the gateway uses its default model. Both rules also
   apply to a model outside the request's `x-weave-allowed-models`; a stored
   force pin outside that list is not served that turn but stays for later
-  turns. Forced turns get no `x-weave-route-token` yet.
+  turns. A forced turn gets an `x-weave-route-token`; its callback updates
+  the session's force-model history and writes the same telemetry row as a
+  forced `/v1/messages` turn.
 - **Usage callback.** When a compact HMM decision is recorded on the
-  session's switch history, the `/v1/route` response carries an
-  `x-weave-route-token` header (a signed token the gateway treats as opaque, valid for 1 hour; the
-  JSON body is unchanged). It is never issued for `full` decisions,
+  session's switch history, or a forced turn has a session, the `/v1/route`
+  response carries an `x-weave-route-token` header (valid for 1 hour; the
+  JSON body is unchanged). The token is a signed reference holding only its
+  issuer, expiry and a random route ID. The decision state, the telemetry
+  fields and the decision-time key and user are stored server-side in
+  `router.route_decisions` and swept after expiry. If that write fails, the
+  decision is returned without a token. It is never issued for `full` decisions,
   hard-pinned or caller-model passthrough turns, other strategies, or
   `/v1/messages`, and only when `ROUTER_PI_HANDOFF_SECRET` is configured.
   After inference the gateway sends `POST /v1/route/usage` with the same
@@ -177,12 +183,14 @@ mode.
   model the request may use is recorded as a fallback; any other name,
   including a provider-native ID, is recorded as the decided model. The
   router writes the counts, the served model and the turn end onto the
-  switch-history row, and `stop_reason: "max_tokens"` marks the output limit.
-  It writes one telemetry row per decision (a repeated callback adds none)
-  and no usage or billing row. The switch-history write applies atomically
+  switch-history row (the force-model history row for a forced turn), and `stop_reason: "max_tokens"` marks the output limit.
+  It writes one telemetry row per decision and no usage or billing row. The
+  first callback from the owning installation consumes the stored decision,
+  so a repeat writes nothing. The switch-history write applies atomically
   only while the row still holds this decision. The response is
   `202 {"applied": true|false}` with an `X-Request-Id`; `applied` is `false`
-  when the session has a newer decision or the callback is a repeat. Errors
+  when the session has a newer decision, the callback is a repeat, or the
+  stored decision has expired. Errors
   use the envelope below: `400 invalid_request` (missing token header,
   malformed body, missing `model` or `usage`, a negative or non-integer
   count), `401` and `403` as on `/v1/route`, `404 route_not_found` (token
