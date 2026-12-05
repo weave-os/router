@@ -591,6 +591,41 @@ for previous_format in legacy hardened explicit-dir; do
   fi
 done
 
+# Legacy grants can be removed without the command cache when ownership
+# is established by exact packaged content or by a matching sidecar.
+for ownership in exact sidecar edited tracked; do
+  c="$work/no-baseline-$ownership"
+  make_command_install "$c/root" "$c/cache" " --scope project"
+  prior="$c/root/.claude/commands/router-off.md"
+  template="$script_dir/../commands/router-off.md"
+  cp "$template" "$commands_upstream/router-off.md"
+  awk '{ print; if ($0 ~ /^description:/) print "allowed-tools: Bash(npx:*)" }' "$prior" >"$c/legacy"
+  mv "$c/legacy" "$prior"
+  case "$ownership" in
+    sidecar) printf '\nExtra installed help.\n' >>"$prior"
+             printf 'weave-router managed command: router-off\n%s\n' "$(cat "$prior")" >"$prior.weave-router" ;;
+    edited) printf '\nMy local note.\n' >>"$prior" ;;
+    tracked) git -C "$c/root" init -q
+             git -C "$c/root" add .claude/commands/router-off.md ;;
+  esac
+  rm -rf "$c/cache/weave-router"
+  before="$(cat "$prior")"
+  sync_commands "$c/root" "$c/cache" "file://$commands_upstream"
+  stamp_found() {
+    find "$c/cache/weave-router" -type f -name router-status.md | grep -q .
+  }
+  if ! wait_for 20 stamp_found; then
+    no "legacy $ownership refresh reached router-status" "seeded" "not seeded"
+  fi
+  case "$ownership" in
+    exact|sidecar)
+      check "legacy $ownership wrapper drops only its old grant without a cache" \
+        "$(cat "$prior")" "$(printf '%s\n' "$before" | grep -v '^allowed-tools:')" ;;
+    edited|tracked)
+      check "legacy $ownership wrapper is preserved without a cache" "$(cat "$prior")" "$before" ;;
+  esac
+done
+
 # A tracked custom wrapper must not affect the refresh of other commands.
 c="$work/cmd3-tracked-off"
 make_command_install "$c/root" "$c/cache" " --scope project"

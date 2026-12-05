@@ -78,7 +78,11 @@ npx @weave-os/router models enable gpt-5.6 --claude   # put it back
 ```
 
 Inside Claude Code that's `/router-models` (alias `/models`). The installed
-router commands use Claude Code's normal shell approval rules.
+router commands use Claude Code's normal shell approval rules. Refresh can
+remove the old grant from unchanged installer-owned wrappers even if the cache
+is missing. If you edited or committed an old router wrapper, review its
+front matter and remove the old `allowed-tools` grant yourself; background
+refresh does not rewrite those files.
 
 Editing needs a router that serves the model-selection API. Against the
 Weave-hosted router, the list still prints and points you at the dashboard,
