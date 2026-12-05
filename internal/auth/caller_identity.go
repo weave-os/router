@@ -26,6 +26,10 @@ func ResolveUserFromContext(ctx context.Context, authSvc *Service, installation 
 	return withBlindExperimentSession(resolveUserFromContext(ctx, authSvc, installation, apiKey, caller), authSvc, installation, apiKey, caller)
 }
 
+func ResolveUserIdentityFromContext(ctx context.Context, authSvc *Service, installation *Installation, apiKey *APIKey, caller Caller) context.Context {
+	return resolveUserFromContext(ctx, authSvc, installation, apiKey, caller)
+}
+
 func withBlindExperimentSession(ctx context.Context, authSvc *Service, installation *Installation, apiKey *APIKey, caller Caller) context.Context {
 	if authSvc == nil || installation == nil {
 		return ctx

@@ -18,6 +18,7 @@ import (
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 )
 
@@ -209,12 +210,14 @@ func TestRouteHandler_FullStillRoutesConcreteModels(t *testing.T) {
 }
 
 type capturingAnthropicRouter struct {
-	userID string
-	result router.RouteResult
+	userID      string
+	callerEmail string
+	result      router.RouteResult
 }
 
 func (c *capturingAnthropicRouter) RouteAnthropicRequest(ctx context.Context, _ []byte, _ http.Header) (router.RouteResult, error) {
 	c.userID = auth.UserIDFrom(ctx)
+	c.callerEmail = requestcontext.CallerFrom(ctx).Email
 	return c.result, nil
 }
 
@@ -240,4 +243,30 @@ func TestRouteHandler_ResolvesRouterUserForTelemetry(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, 1, users.upserts)
 	assert.Equal(t, "unexpected", capture.userID)
+	assert.Equal(t, "engineer@example.com", capture.callerEmail)
+}
+
+func TestRouteHandler_UpstreamGatewayStripsEndUserMetadata(t *testing.T) {
+	users := &countingUserRepository{}
+	authSvc := auth.NewService(nil, nil, nil, users, nil, nil, nil)
+	capture := &capturingAnthropicRouter{result: router.RouteResult{Decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-5-5"}}}
+
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	engine.Use(func(c *gin.Context) {
+		ctx := requestcontext.WithUpstreamGateway(c.Request.Context(), requestcontext.UpstreamGatewaySession{Asserted: "gw-session"}, nil)
+		ctx = flags.WithOverrides(ctx, flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionFormat: string(flags.RouteDecisionFormatCompact)}})
+		c.Set("router_installation", &auth.Installation{ID: uuid.NewString()})
+		c.Set("router_api_key", &auth.APIKey{ID: "key-1"})
+		c.Request = c.Request.WithContext(ctx)
+		c.Next()
+	})
+	engine.POST("/v1/route", anthropicapi.RouteHandler(capture, authSvc, compactRouteModelName))
+
+	body := `{"model":"weave-auto","messages":[{"role":"user","content":"hi"}],"metadata":{"user_id":"{\"email\":\"victim@example.com\"}"}}`
+	rec := httptest.NewRecorder()
+	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/route", bytes.NewReader([]byte(body))))
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Empty(t, capture.callerEmail)
 }

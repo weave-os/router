@@ -1,16 +1,13 @@
 package proxy
 
 import (
-	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
-	"net/http"
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/google/uuid"
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/conversation"
@@ -21,20 +18,19 @@ import (
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/armid"
-	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/continuity"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/telemetry/turnrecord"
 )
 
-func mintRouteUsageToken(ctx context.Context, tokens conversation.RouteUsageTokens, strategy router.Strategy, rec continuity.TurnHistoryRecord, tel conversation.RouteUsageTelemetry) string {
+func mintRouteUsageToken(ctx context.Context, tokens conversation.RouteUsageTokens, strategy router.Strategy, rec continuity.TurnHistoryRecord, telemetryPayload json.RawMessage) string {
 	token, err := tokens.Mint(conversation.RouteUsageClaims{
 		InstallationID: rec.InstallationID, SessionKey: rec.SessionKey, PinRole: rec.PinRole, Strategy: strategy,
 		ServedModel: rec.Usage.ServedModel, ServedProvider: rec.Usage.ServedProvider, DecidedAtMicros: rec.Usage.EndedAt.UnixMicro(),
 		PriorServedModel: rec.Usage.PriorServedModel, SessionEverSwitched: rec.Usage.SessionEverSwitched,
 		MessageCount: rec.Usage.MessageCount, CacheWriteTTL: rec.Usage.CacheWriteTTL,
-		Telemetry: tel,
+		Telemetry: telemetryPayload,
 	})
 	if err != nil && !errors.Is(err, conversation.ErrHandoffUnavailable) {
 		observability.FromContext(ctx).Warn("Failed to mint route usage token", "err", err)
@@ -70,74 +66,28 @@ func (r RouteUsageRecorder) RecordRouteUsage(ctx context.Context, token string, 
 	applied, err := s.strategyPorts.History.RecordRouteUsage(routingpolicy.StrategyContext(ctx, claims.Strategy), rows, continuity.RouteUsageRecord{
 		SessionKey: claims.SessionKey, PinRole: claims.PinRole, DecidedModel: claims.ServedModel, DecidedAt: time.UnixMicro(claims.DecidedAtMicros), Usage: usage,
 	})
-	if err != nil || !applied {
+	if err != nil {
 		return applied, err
 	}
-	fireRouteUsageTelemetry(ctx, s, claims, usage, report)
-	return true, nil
-}
-
-func fireRouteUsageTelemetry(ctx context.Context, s *Service, claims conversation.RouteUsageClaims, usage sessionpin.Usage, report router.RouteUsageReport) {
-	if claims.InstallationID == uuid.Nil {
-		return
+	if params, ok := turnrecord.BuildRouteUsageParams(turnrecord.RouteUsageParamsInput{
+		InstallationID:   claims.InstallationID,
+		SessionKey:       claims.SessionKey[:],
+		PinRole:          claims.PinRole,
+		Strategy:         string(claims.Strategy),
+		ServedProvider:   claims.ServedProvider,
+		PriorServedModel: claims.PriorServedModel,
+		DecidedAt:        time.UnixMicro(claims.DecidedAtMicros),
+		Now:              s.clock.Now(),
+		FallbackReqID:    observability.RequestIDFromContext(ctx),
+		FallbackAPIKeyID: requestcontext.APIKeyIDFromContext(ctx),
+		FallbackUserID:   auth.UserIDFrom(ctx),
+		TelemetryPayload: claims.Telemetry,
+		Usage:            usage,
+		Report:           report,
+	}); ok {
+		s.fireTelemetry(ctx, params)
 	}
-	tel := claims.Telemetry
-	decidedAt := time.UnixMicro(claims.DecidedAtMicros)
-	servedModel, _ := armid.SplitEffort(usage.ServedModel)
-	requestID := cmp.Or(tel.RequestID, observability.RequestIDFromContext(ctx), uuid.New().String())
-	baselineModel := cmp.Or(tel.BaselineModel, tel.RequestedModel)
-	reqPricing, _ := catalog.PrimaryPriceFor(baselineModel)
-	actPricing, _ := catalog.PrimaryPriceFor(servedModel)
-	promptTokens := catalog.PromptTokens(usage.InputTokens, usage.CachedWriteTokens, usage.CachedReadTokens, claims.ServedProvider)
-	totalLatencyMs := max(s.clock.Now().Sub(decidedAt).Milliseconds(), tel.RouteLatencyMs)
-	s.fireTelemetry(ctx, turnrecord.InsertTelemetryParams{
-		InstallationID:            claims.InstallationID.String(),
-		APIKeyID:                  cmp.Or(tel.APIKeyID, requestcontext.APIKeyIDFromContext(ctx)),
-		RequestID:                 requestID,
-		SpanType:                  "router.upstream",
-		TraceID:                   requestID,
-		Timestamp:                 decidedAt,
-		RequestedModel:            tel.RequestedModel,
-		DecisionModel:             servedModel,
-		DecisionProvider:          claims.ServedProvider,
-		DecisionReason:            tel.DecisionReason,
-		EstimatedInputTokens:      int32(tel.EstimatedInputTokens),
-		StickyHit:                 tel.StickyHit,
-		PinTier:                   tel.PinTier,
-		PinAgeSec:                 int64PtrIf(tel.StickyHit && tel.PinAgeSec > 0, tel.PinAgeSec),
-		InputTokens:               int32(usage.InputTokens),
-		OutputTokens:              int32(usage.OutputTokens),
-		CacheCreationTokens:       cacheTokenPtr(usage.CachedWriteTokens),
-		CacheReadTokens:           cacheTokenPtr(usage.CachedReadTokens),
-		RequestedInputCostUSD:     catalog.EffectiveInputCost(usage.InputTokens, usage.CachedWriteTokens, usage.CachedReadTokens, reqPricing, claims.ServedProvider, catalog.UsageModifiers{}),
-		RequestedOutputCostUSD:    catalog.EffectiveOutputCost(promptTokens, usage.OutputTokens, reqPricing, catalog.UsageModifiers{}),
-		ActualInputCostUSD:        catalog.EffectiveInputCost(usage.InputTokens, usage.CachedWriteTokens, usage.CachedReadTokens, actPricing, claims.ServedProvider, catalog.UsageModifiers{}),
-		ActualOutputCostUSD:       catalog.EffectiveOutputCost(promptTokens, usage.OutputTokens, actPricing, catalog.UsageModifiers{}),
-		RouteLatencyMs:            tel.RouteLatencyMs,
-		TotalLatencyMs:            totalLatencyMs,
-		UpstreamStatusCode:        http.StatusOK,
-		Strategy:                  string(claims.Strategy),
-		RouteID:                   tel.RouteID,
-		DeviceID:                  tel.DeviceID,
-		SessionID:                 tel.ClientSessionID,
-		RouterUserID:              cmp.Or(tel.RouterUserID, auth.UserIDFrom(ctx)),
-		ClientApp:                 tel.ClientApp,
-		TurnType:                  tel.TurnType,
-		StopReason:                stringPtrOrEmpty(report.StopReason),
-		SessionKey:                claims.SessionKey[:],
-		Role:                      claims.PinRole,
-		FreshDecisionModel:        tel.FreshDecisionModel,
-		EffortSelected:            tel.EffortSelected,
-		EffortSent:                tel.EffortSent,
-		EffortSource:              tel.EffortSource,
-		PlannerOutcome:            tel.PlannerOutcome,
-		PlannerReason:             tel.PlannerReason,
-		PlannerPinModel:           tel.PlannerPinModel,
-		PlannerPinProvider:        tel.PlannerPinProvider,
-		PlannerExpectedSavingsUSD: tel.PlannerExpectedSavingsUSD,
-		PlannerEvictionCostUSD:    tel.PlannerEvictionCostUSD,
-		PlannerPinCacheCold:       tel.PlannerPinCacheCold,
-	})
+	return applied, nil
 }
 
 func routeUsageServedModel(ctx context.Context, claims conversation.RouteUsageClaims, reported string) string {

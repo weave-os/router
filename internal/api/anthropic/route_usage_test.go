@@ -44,14 +44,24 @@ func postRouteUsage(t *testing.T, recorder *fakeRouteUsageRecorder, token, body 
 
 func TestRouteUsageHandler_ForwardsAnAnthropicResponseUnmapped(t *testing.T) {
 	recorder := &fakeRouteUsageRecorder{applied: true}
-	body := `{"id":"msg_1","type":"message","model":"claude-sonnet-5-5","content":[],"stop_reason":"max_tokens","usage":{"input_tokens":12,"cache_read_input_tokens":900,"cache_creation_input_tokens":30,"output_tokens":45,"service_tier":"standard","cache_creation":{"ephemeral_5m_input_tokens":30}}}`
+	body := `{"id":"msg_1","type":"message","model":"claude-sonnet-5-5","content":[],"stop_reason":"max_tokens","usage":{"input_tokens":12,"cache_read_input_tokens":900,"cache_creation_input_tokens":30,"output_tokens":45,"service_tier":"standard","inference_geo":"us","cache_creation":{"ephemeral_5m_input_tokens":10,"ephemeral_1h_input_tokens":20}}}`
 
 	rec := postRouteUsage(t, recorder, "signed-token", body)
 
 	require.Equal(t, http.StatusAccepted, rec.Code)
 	assert.JSONEq(t, `{"applied":true}`, rec.Body.String())
 	assert.Equal(t, "signed-token", recorder.token)
-	assert.Equal(t, router.RouteUsageReport{Model: "claude-sonnet-5-5", StopReason: "max_tokens", OutputLimitReached: true, InputTokens: 12, CacheReadInputTokens: 900, CacheCreationInputTokens: 30, OutputTokens: 45}, recorder.report)
+	assert.Equal(t, router.RouteUsageReport{
+		Model:                      "claude-sonnet-5-5",
+		StopReason:                 "max_tokens",
+		OutputLimitReached:         true,
+		InputTokens:                12,
+		CacheReadInputTokens:       900,
+		CacheCreationInputTokens:   30,
+		CacheCreation1hInputTokens: 20,
+		OutputTokens:               45,
+		InferenceGeo:               "us",
+	}, recorder.report)
 }
 
 func TestRouteUsageHandler_Errors(t *testing.T) {

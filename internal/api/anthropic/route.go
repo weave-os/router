@@ -44,8 +44,13 @@ func RouteHandler(svc AnthropicRouter, authSvc *auth.Service, compactModelName C
 			return
 		}
 
+		body, err := withoutUpstreamGatewayEndUser(c.Request.Context(), body)
+		if err != nil {
+			fail(http.StatusBadRequest, "invalid_request_error", middleware.RouteErrorInvalidRequest, "Request body must be a JSON object.")
+			return
+		}
 		ctx := stashClientIdentity(c.Request.Context(), c.Request.Header, body)
-		ctx = auth.ResolveUserFromContext(ctx, authSvc, middleware.InstallationFrom(c), middleware.APIKeyFrom(c), requestcontext.CallerFrom(ctx))
+		ctx = auth.ResolveUserIdentityFromContext(ctx, authSvc, middleware.InstallationFrom(c), middleware.APIKeyFrom(c), requestcontext.CallerFrom(ctx))
 		c.Request = c.Request.WithContext(ctx)
 		decision, routeErr := svc.RouteAnthropicRequest(ctx, body, c.Request.Header)
 		if routeErr != nil {

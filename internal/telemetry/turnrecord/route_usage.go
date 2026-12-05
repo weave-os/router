@@ -1,0 +1,204 @@
+package turnrecord
+
+import (
+	"cmp"
+	"encoding/json"
+	"net/http"
+	"time"
+
+	"github.com/google/uuid"
+
+	"weave-os/router/internal/providers"
+	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/armid"
+	"weave-os/router/internal/router/candidates"
+	"weave-os/router/internal/router/catalog"
+	"weave-os/router/internal/router/sessionpin"
+)
+
+type RouteUsageTelemetry struct {
+	RequestID                 string   `json:"req,omitempty"`
+	RequestedModel            string   `json:"req_model,omitempty"`
+	BaselineModel             string   `json:"base_model,omitempty"`
+	DecisionReason            string   `json:"reason,omitempty"`
+	APIKeyID                  string   `json:"key,omitempty"`
+	RouterUserID              string   `json:"user,omitempty"`
+	ClientSessionID           string   `json:"session,omitempty"`
+	DeviceID                  string   `json:"device,omitempty"`
+	ClientApp                 string   `json:"app,omitempty"`
+	TurnType                  string   `json:"turn,omitempty"`
+	StickyHit                 bool     `json:"sticky,omitempty"`
+	PinTier                   string   `json:"pin_tier,omitempty"`
+	PinAgeSec                 int64    `json:"pin_age,omitempty"`
+	EstimatedInputTokens      int      `json:"est_in,omitempty"`
+	RouteLatencyMs            int64    `json:"route_ms,omitempty"`
+	FreshDecisionModel        string   `json:"fresh,omitempty"`
+	RouteID                   string   `json:"route_id,omitempty"`
+	EffortSelected            string   `json:"eff_sel,omitempty"`
+	EffortSent                string   `json:"eff_sent,omitempty"`
+	EffortSource              string   `json:"eff_src,omitempty"`
+	PlannerOutcome            string   `json:"pl_out,omitempty"`
+	PlannerReason             string   `json:"pl_reason,omitempty"`
+	PlannerPinModel           string   `json:"pl_pin,omitempty"`
+	PlannerPinProvider        string   `json:"pl_prov,omitempty"`
+	PlannerExpectedSavingsUSD *float64 `json:"pes,omitempty"`
+	PlannerEvictionCostUSD    *float64 `json:"pec,omitempty"`
+	PlannerPinCacheCold       *bool    `json:"ppc,omitempty"`
+	PolicyPinRequested        *bool    `json:"pp_req,omitempty"`
+	PolicyPinHonoured         *bool    `json:"pp_hon,omitempty"`
+	PriorPromptTokens         int      `json:"ppt,omitempty"`
+	PriorServedEndedAtMicros  int64    `json:"psea,omitempty"`
+	PrefixTrimmed             bool     `json:"ptrim,omitempty"`
+}
+
+func MarshalRouteUsageTelemetry(t RouteUsageTelemetry) json.RawMessage {
+	raw, err := json.Marshal(t)
+	if err != nil {
+		return nil
+	}
+	return raw
+}
+
+type RouteUsageParamsInput struct {
+	InstallationID   uuid.UUID
+	SessionKey       []byte
+	PinRole          string
+	Strategy         string
+	ServedProvider   string
+	PriorServedModel string
+	DecidedAt        time.Time
+	Now              time.Time
+	FallbackReqID    string
+	FallbackAPIKeyID string
+	FallbackUserID   string
+	TelemetryPayload json.RawMessage
+	Usage            sessionpin.Usage
+	Report           router.RouteUsageReport
+}
+
+func BuildRouteUsageParams(in RouteUsageParamsInput) (InsertTelemetryParams, bool) {
+	if in.InstallationID == uuid.Nil {
+		return InsertTelemetryParams{}, false
+	}
+	var tel RouteUsageTelemetry
+	if len(in.TelemetryPayload) > 0 {
+		if err := json.Unmarshal(in.TelemetryPayload, &tel); err != nil {
+			return InsertTelemetryParams{}, false
+		}
+	}
+	requestID := cmp.Or(tel.RequestID, in.FallbackReqID)
+	if requestID == "" {
+		return InsertTelemetryParams{}, false
+	}
+	servedModel, _ := armid.SplitEffort(in.Usage.ServedModel)
+	baselineModel := cmp.Or(tel.BaselineModel, tel.RequestedModel)
+	reqPricing, _ := catalog.PrimaryPriceFor(baselineModel)
+	actPricing, _ := catalog.PrimaryPriceFor(servedModel)
+	usageMods := catalog.UsageModifiers{
+		CacheCreation1h: in.Report.CacheCreation1hInputTokens,
+		InferenceGeo:    catalog.InferenceGeo(in.Report.InferenceGeo),
+	}
+	promptTokens := catalog.PromptTokens(in.Usage.InputTokens, in.Usage.CachedWriteTokens, in.Usage.CachedReadTokens, in.ServedProvider)
+	warmPrefill := routeUsageWarmPrefill(in, tel, servedModel, baselineModel)
+	totalLatencyMs := max(in.Now.Sub(in.DecidedAt).Milliseconds(), tel.RouteLatencyMs)
+	return InsertTelemetryParams{
+		InstallationID:            in.InstallationID.String(),
+		APIKeyID:                  cmp.Or(tel.APIKeyID, in.FallbackAPIKeyID),
+		RequestID:                 requestID,
+		SpanType:                  "router.upstream",
+		TraceID:                   requestID,
+		Timestamp:                 in.DecidedAt,
+		RequestedModel:            tel.RequestedModel,
+		DecisionModel:             servedModel,
+		DecisionProvider:          in.ServedProvider,
+		DecisionReason:            tel.DecisionReason,
+		EstimatedInputTokens:      int32(tel.EstimatedInputTokens),
+		StickyHit:                 tel.StickyHit,
+		PinTier:                   tel.PinTier,
+		PinAgeSec:                 int64PtrIf(tel.StickyHit && tel.PinAgeSec > 0, tel.PinAgeSec),
+		InputTokens:               int32(in.Usage.InputTokens),
+		OutputTokens:              int32(in.Usage.OutputTokens),
+		CacheCreationTokens:       int32PtrIfPositive(in.Usage.CachedWriteTokens),
+		CacheCreation1hTokens:     cacheCreation1hPtr(in.Usage.CachedWriteTokens, usageMods.CacheCreation1h),
+		CacheReadTokens:           int32PtrIfPositive(in.Usage.CachedReadTokens),
+		InferenceGeo:              string(usageMods.InferenceGeo),
+		RequestedInputCostUSD:     catalog.CounterfactualInputCost(in.Usage.InputTokens, in.Usage.CachedWriteTokens, in.Usage.CachedReadTokens, warmPrefill, reqPricing, in.ServedProvider, usageMods),
+		RequestedOutputCostUSD:    catalog.EffectiveOutputCost(promptTokens, in.Usage.OutputTokens, reqPricing, usageMods),
+		ActualInputCostUSD:        catalog.EffectiveInputCost(in.Usage.InputTokens, in.Usage.CachedWriteTokens, in.Usage.CachedReadTokens, actPricing, in.ServedProvider, usageMods),
+		ActualOutputCostUSD:       catalog.EffectiveOutputCost(promptTokens, in.Usage.OutputTokens, actPricing, usageMods),
+		RouteLatencyMs:            tel.RouteLatencyMs,
+		TotalLatencyMs:            totalLatencyMs,
+		UpstreamStatusCode:        http.StatusOK,
+		Strategy:                  in.Strategy,
+		RouteID:                   tel.RouteID,
+		DeviceID:                  tel.DeviceID,
+		SessionID:                 tel.ClientSessionID,
+		RouterUserID:              cmp.Or(tel.RouterUserID, in.FallbackUserID),
+		ClientApp:                 tel.ClientApp,
+		TurnType:                  tel.TurnType,
+		StopReason:                nonEmptyStringPtr(in.Report.StopReason),
+		SessionKey:                in.SessionKey,
+		Role:                      in.PinRole,
+		FreshDecisionModel:        tel.FreshDecisionModel,
+		EffortSelected:            tel.EffortSelected,
+		EffortSent:                tel.EffortSent,
+		EffortSource:              tel.EffortSource,
+		PlannerOutcome:            tel.PlannerOutcome,
+		PlannerReason:             tel.PlannerReason,
+		PlannerPinModel:           tel.PlannerPinModel,
+		PlannerPinProvider:        tel.PlannerPinProvider,
+		PlannerExpectedSavingsUSD: tel.PlannerExpectedSavingsUSD,
+		PlannerEvictionCostUSD:    tel.PlannerEvictionCostUSD,
+		PlannerPinCacheCold:       tel.PlannerPinCacheCold,
+		PolicyPinRequested:        tel.PolicyPinRequested,
+		PolicyPinHonoured:         tel.PolicyPinHonoured,
+	}, true
+}
+
+func routeUsageWarmPrefill(in RouteUsageParamsInput, tel RouteUsageTelemetry, servedModel, baselineModel string) int {
+	if in.Usage.CachedWriteTokens <= 0 || in.PriorServedModel == "" || tel.PrefixTrimmed || tel.PriorServedEndedAtMicros <= 0 {
+		return 0
+	}
+	if candidates.BaseModelOf(in.PriorServedModel) == servedModel {
+		return 0
+	}
+	baseline, ok := catalog.ByID(baselineModel)
+	if !ok {
+		return 0
+	}
+	if in.DecidedAt.Sub(time.UnixMicro(tel.PriorServedEndedAtMicros)) >= providers.CacheTTLFor(baseline.PrimaryProvider()) {
+		return 0
+	}
+	return min(in.Usage.CachedWriteTokens, max(tel.PriorPromptTokens-in.Usage.CachedReadTokens, 0))
+}
+
+func int64PtrIf(ok bool, v int64) *int64 {
+	if !ok {
+		return nil
+	}
+	return &v
+}
+
+func int32PtrIfPositive(v int) *int32 {
+	if v <= 0 {
+		return nil
+	}
+	n := int32(v)
+	return &n
+}
+
+func cacheCreation1hPtr(total, oneHour int) *int32 {
+	clamped := min(max(oneHour, 0), max(total, 0))
+	if clamped <= 0 {
+		return nil
+	}
+	n := int32(clamped)
+	return &n
+}
+
+func nonEmptyStringPtr(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}

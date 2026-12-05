@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
@@ -24,6 +23,7 @@ import (
 	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/telemetry"
 	"weave-os/router/internal/telemetry/spans"
+	"weave-os/router/internal/telemetry/turnrecord"
 	"weave-os/router/internal/translate"
 )
 
@@ -173,6 +173,9 @@ func (s *Service) RouteAnthropicRequest(ctx context.Context, body []byte, header
 			return router.RouteResult{Decision: decision}, err
 		}
 	}
+	if observability.RequestIDFromContext(ctx) == "" {
+		ctx = observability.WithRequestID(ctx, uuid.NewString())
+	}
 	requestStart := s.clock.Now()
 	ctx, strategy, env, req, err := s.anthropicRoutingRequest(ctx, body, headers, "anthropic_route")
 	if err != nil {
@@ -187,39 +190,16 @@ func (s *Service) RouteAnthropicRequest(ctx context.Context, body []byte, header
 		decision.Effort = messagesWireEffort(caps, s.resolveEffort(ctx, decision, caps, false).Sent)
 		return router.RouteResult{Decision: decision}, nil
 	}
-	return routeCompactAnthropicRequest(ctx, s, compactRouteInput{
-		body:         body,
-		headers:      headers,
-		strategy:     strategy,
-		env:          env,
-		req:          req,
-		routeModels:  routeModels,
-		requestStart: requestStart,
-	})
-}
-
-type compactRouteInput struct {
-	body         []byte
-	headers      http.Header
-	strategy     router.Strategy
-	env          *translate.RequestEnvelope
-	req          router.Request
-	routeModels  []string
-	requestStart time.Time
-}
-
-func routeCompactAnthropicRequest(ctx context.Context, s *Service, in compactRouteInput) (router.RouteResult, error) {
 	ctx = telemetry.WithRecorder(ctx, s.newTelemetryRecorder())
-	facts := credentials.RequestFactsFrom(ctx, in.headers)
-	feats := in.env.RoutingFeatures()
+	facts := credentials.RequestFactsFrom(ctx, headers)
+	feats := env.RoutingFeatures()
 	_, embedInput := conversation.TurnPromptText(feats)
-	turn := turnRequest{Strategy: in.strategy, APIKeyID: facts.APIKeyID, InstallationID: facts.InstallationID}
-	req := in.req
+	turn := turnRequest{Strategy: strategy, APIKeyID: facts.APIKeyID, InstallationID: facts.InstallationID}
 	req.DecisionOnly = true
-	req.Candidates.AllowedModels = candidates.IntersectAllowed(req.Candidates.AllowedModels, candidates.ModelSet(in.routeModels))
+	req.Candidates.AllowedModels = candidates.IntersectAllowed(req.Candidates.AllowedModels, candidates.ModelSet(routeModels))
 	routeStart := s.clock.Now()
-	routeCtx, span := spans.StartRoutingSpan(ctx, in.strategy, req)
-	res, err := s.runTurnLoop(routeCtx, in.env, feats, turn, "", in.headers, req)
+	routeCtx, span := spans.StartRoutingSpan(ctx, strategy, req)
+	res, err := s.runTurnLoop(routeCtx, env, feats, turn, "", headers, req)
 	defer res.ReleaseCooldownProbes()
 	spans.FinishRoutingSpan(span, res.Decision, err)
 	if err != nil {
@@ -227,84 +207,85 @@ func routeCompactAnthropicRequest(ctx context.Context, s *Service, in compactRou
 	}
 	routeMs := s.clock.Now().Sub(routeStart).Milliseconds()
 	logPlannerOutcome(routeCtx, s.strategyPorts, res)
-	decision := res.Decision
+	decision = res.Decision
 	caps := router.Lookup(decision.Model)
 	effortResolved := s.resolveEffort(routeCtx, decision, caps, false)
-	decision.Effort = messagesWireEffort(caps, routeDecisionEffort(in.body, caps, effortResolved.Sent))
+	decision.Effort = messagesWireEffort(caps, routeDecisionEffort(body, caps, effortResolved.Sent))
 	baselineModel := s.baselineFor(routeCtx, feats.Model)
 	reqPricing, _ := catalog.PrimaryPriceFor(baselineModel)
 	actPricing, _ := catalog.PrimaryPriceFor(decision.Model)
 	recordDecisionSpan(routeCtx, s.clock, decisionSpan{
 		surface: decisionSpanWithTaskArmAndSubscriber, facts: facts, feats: feats, decision: decision, routeRes: &res,
 		sessionKey: res.SessionKey, embedInput: embedInput, routeMs: routeMs,
-		reqPricing: reqPricing, actPricing: actPricing, start: in.requestStart,
+		reqPricing: reqPricing, actPricing: actPricing, start: requestStart,
 	})
 	if rec, recorded := recordDecisionHistory(routeCtx, s.strategyPorts, s.pinStore, s.clock.Now, res, decision); recorded {
-		meta := routeUsageTelemetryClaims(routeCtx, routeUsageTelemetryInput{
-			facts:         facts,
-			feats:         feats,
-			baselineModel: baselineModel,
-			res:           res,
-			decision:      decision,
-			effort:        effortResolved,
-			routeMs:       routeMs,
-		})
+		usageTelemetry := routeUsageTelemetryFor(routeCtx, facts, feats, baselineModel, res, effortResolved, routeMs)
 		return router.RouteResult{
 			Decision:   decision,
-			UsageToken: mintRouteUsageToken(routeCtx, s.lifecycle.RouteUsageTokens(s.clock.Now), routingpolicy.StrategyForTurnRoute(res), rec, meta),
+			UsageToken: mintRouteUsageToken(routeCtx, s.lifecycle.RouteUsageTokens(s.clock.Now), routingpolicy.StrategyForTurnRoute(res), rec, turnrecord.MarshalRouteUsageTelemetry(usageTelemetry)),
 		}, nil
 	}
 	return router.RouteResult{Decision: decision}, nil
 }
 
-type routeUsageTelemetryInput struct {
-	facts         requestcontext.RequestFacts
-	feats         translate.RoutingFeatures
-	baselineModel string
-	res           routingpolicy.TurnRoute
-	decision      router.Decision
-	effort        dispatch.EffortResolution
-	routeMs       int64
-}
-
-func routeUsageTelemetryClaims(ctx context.Context, in routeUsageTelemetryInput) conversation.RouteUsageTelemetry {
-	meta := conversation.RouteUsageTelemetry{
-		RequestID:            in.facts.RequestID,
-		RequestedModel:       in.feats.Model,
-		BaselineModel:        in.baselineModel,
-		DecisionReason:       telemetryDecisionReason(ctx, in.decision.Reason),
-		APIKeyID:             in.facts.APIKeyID,
+func routeUsageTelemetryFor(
+	ctx context.Context,
+	facts requestcontext.RequestFacts,
+	feats translate.RoutingFeatures,
+	baselineModel string,
+	res routingpolicy.TurnRoute,
+	effort dispatch.EffortResolution,
+	routeMs int64,
+) turnrecord.RouteUsageTelemetry {
+	decision := res.Decision
+	usageTelemetry := turnrecord.RouteUsageTelemetry{
+		RequestID:            facts.RequestID,
+		RequestedModel:       feats.Model,
+		BaselineModel:        baselineModel,
+		DecisionReason:       telemetryDecisionReason(ctx, decision.Reason),
+		APIKeyID:             facts.APIKeyID,
 		RouterUserID:         auth.UserIDFrom(ctx),
-		ClientSessionID:      in.facts.Client.SessionID,
-		DeviceID:             in.facts.Client.DeviceID,
-		ClientApp:            in.facts.Client.TelemetryClientApp(),
-		TurnType:             string(in.res.TurnType),
-		StickyHit:            in.res.StickyHit,
-		PinTier:              in.res.PinTier,
-		PinAgeSec:            in.res.PinAgeSec,
-		EstimatedInputTokens: in.feats.Tokens,
-		RouteLatencyMs:       in.routeMs,
-		FreshDecisionModel:   in.res.Fresh.Model,
-		EffortSelected:       in.effort.Selected,
-		EffortSent:           in.decision.Effort,
-		EffortSource:         in.effort.Source,
+		ClientSessionID:      facts.Client.SessionID,
+		DeviceID:             facts.Client.DeviceID,
+		ClientApp:            facts.Client.TelemetryClientApp(),
+		TurnType:             string(res.TurnType),
+		StickyHit:            res.StickyHit,
+		PinTier:              res.PinTier,
+		PinAgeSec:            res.PinAgeSec,
+		EstimatedInputTokens: feats.Tokens,
+		RouteLatencyMs:       routeMs,
+		FreshDecisionModel:   res.Fresh.Model,
+		EffortSelected:       effort.Selected,
+		EffortSent:           effort.Sent,
+		EffortSource:         effort.Source,
+		PriorPromptTokens:    res.PriorPromptTokens,
+		PrefixTrimmed:        res.PrefixTrimmed,
 	}
-	if in.decision.Metadata != nil {
-		meta.RouteID = in.decision.Metadata.RouteID
+	if !res.PriorServedEndedAt.IsZero() {
+		usageTelemetry.PriorServedEndedAtMicros = res.PriorServedEndedAt.UnixMicro()
 	}
-	if in.res.PlannerDecision.Evaluated() {
-		savings := in.res.PlannerDecision.ExpectedSavingsUSD
-		eviction := in.res.PlannerDecision.EvictionCostUSD
-		cold := in.res.PlannerDecision.PinCacheCold
-		meta.PlannerOutcome = plannerOutcomeAttr(in.res)
-		meta.PlannerReason = in.res.PlannerDecision.Reason
-		meta.PlannerPinModel = in.res.PinModel
-		meta.PlannerPinProvider = in.res.PinProvider
-		meta.PlannerExpectedSavingsUSD = &savings
-		meta.PlannerEvictionCostUSD = &eviction
-		meta.PlannerPinCacheCold = &cold
+	if decision.Metadata != nil {
+		usageTelemetry.RouteID = decision.Metadata.RouteID
 	}
-	return meta
+	if pinReq, requested := router.PolicyPinRequestFrom(ctx); requested {
+		honoured := pinReq.Authorized && decision.Metadata != nil && decision.Metadata.PolicyPinHonoured
+		usageTelemetry.PolicyPinRequested = &requested
+		usageTelemetry.PolicyPinHonoured = &honoured
+	}
+	if res.PlannerDecision.Evaluated() {
+		savings := res.PlannerDecision.ExpectedSavingsUSD
+		eviction := res.PlannerDecision.EvictionCostUSD
+		cold := res.PlannerDecision.PinCacheCold
+		usageTelemetry.PlannerOutcome = plannerOutcomeAttr(res)
+		usageTelemetry.PlannerReason = res.PlannerDecision.Reason
+		usageTelemetry.PlannerPinModel = res.PinModel
+		usageTelemetry.PlannerPinProvider = res.PinProvider
+		usageTelemetry.PlannerExpectedSavingsUSD = &savings
+		usageTelemetry.PlannerEvictionCostUSD = &eviction
+		usageTelemetry.PlannerPinCacheCold = &cold
+	}
+	return usageTelemetry
 }
 
 func messagesWireEffort(caps router.ModelSpec, sent string) string {

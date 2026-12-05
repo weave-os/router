@@ -83,10 +83,34 @@ func newObservabilityRouteSvc(fr *fakeRouter, store sessionpin.Store, emitter te
 	), hmm.ServingPorts()).WithPiHandoffSecret(routeUsageTestSecret)
 }
 
+type dedupCaptureTelemetry struct {
+	*captureTelemetry
+	seen map[string]struct{}
+}
+
+func newDedupCaptureTelemetry() *dedupCaptureTelemetry {
+	return &dedupCaptureTelemetry{
+		captureTelemetry: newCaptureTelemetry(),
+		seen:             make(map[string]struct{}),
+	}
+}
+
+func (d *dedupCaptureTelemetry) InsertRequestTelemetry(ctx context.Context, p turnrecord.InsertTelemetryParams) error {
+	key := p.InstallationID + "|" + p.RequestID + "|" + p.SpanType
+	d.mu.Lock()
+	if _, exists := d.seen[key]; exists {
+		d.mu.Unlock()
+		return nil
+	}
+	d.seen[key] = struct{}{}
+	d.mu.Unlock()
+	return d.captureTelemetry.InsertRequestTelemetry(ctx, p)
+}
+
 func TestRouteObservability_CompactRouteEmitsDecisionSpanAndUsageRecordsTelemetryOnce(t *testing.T) {
 	store := newHistoryRowPinStore()
 	emitter := &captureSpanEmitter{}
-	telem := newCaptureTelemetry()
+	telem := newDedupCaptureTelemetry()
 	svc := newObservabilityRouteSvc(&fakeRouter{decision: hmmRouteDecision("claude-sonnet-5-5", 0.9)}, store, emitter, telem)
 
 	baseCtx, headers := routeDecisionCtx(flags.RouteDecisionFormatCompact)
@@ -112,13 +136,14 @@ func TestRouteObservability_CompactRouteEmitsDecisionSpanAndUsageRecordsTelemetr
 	assert.Equal(t, "key-1", spanStringAttr(decisionSpan, "api_key_id"))
 
 	report := router.RouteUsageReport{
-		Model:                    routed.Model,
-		StopReason:               "max_tokens",
-		OutputLimitReached:       true,
-		InputTokens:              120,
-		CacheReadInputTokens:     9000,
-		CacheCreationInputTokens: 300,
-		OutputTokens:             450,
+		Model:                      routed.Model,
+		StopReason:                 "max_tokens",
+		OutputLimitReached:         true,
+		InputTokens:                120,
+		CacheReadInputTokens:       9000,
+		CacheCreationInputTokens:   300,
+		CacheCreation1hInputTokens: 200,
+		OutputTokens:               450,
 	}
 	applied, err := proxy.NewRouteUsageRecorder(svc).RecordRouteUsage(baseCtx, routed.UsageToken, report)
 	require.NoError(t, err)
@@ -152,6 +177,8 @@ func TestRouteObservability_CompactRouteEmitsDecisionSpanAndUsageRecordsTelemetr
 	assert.Equal(t, int32(450), row.OutputTokens)
 	require.NotNil(t, row.CacheCreationTokens)
 	assert.Equal(t, int32(300), *row.CacheCreationTokens)
+	require.NotNil(t, row.CacheCreation1hTokens)
+	assert.Equal(t, int32(200), *row.CacheCreation1hTokens)
 	require.NotNil(t, row.CacheReadTokens)
 	assert.Equal(t, int32(9000), *row.CacheReadTokens)
 	assert.Greater(t, row.ActualInputCostUSD, 0.0)
@@ -196,4 +223,34 @@ func TestRouteObservability_FallbackServedModelReflectedInTelemetry(t *testing.T
 	defer telem.mu.Unlock()
 	assert.Equal(t, "claude-opus-5-5", telem.rows[0].DecisionModel)
 	assert.Greater(t, telem.rows[0].ActualOutputCostUSD, 0.0)
+}
+
+func TestRouteObservability_LateCallbackStillRecordsTelemetry(t *testing.T) {
+	store := newHistoryRowPinStore()
+	emitter := &captureSpanEmitter{}
+	telem := newDedupCaptureTelemetry()
+	svc := newObservabilityRouteSvc(&fakeRouter{decision: hmmRouteDecision("claude-sonnet-5-5", 0.9)}, store, emitter, telem)
+
+	ctx, headers := routeDecisionCtx(flags.RouteDecisionFormatCompact)
+	turn1, err := svc.RouteAnthropicRequest(ctx, []byte(pinTestBody), headers)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return store.historyRow().LastServedModel != "" }, 2*time.Second, 10*time.Millisecond)
+
+	turn2, err := svc.RouteAnthropicRequest(ctx, []byte(pinTestBody), headers)
+	require.NoError(t, err)
+	require.NotEqual(t, turn1.UsageToken, turn2.UsageToken)
+
+	applied1, err := proxy.NewRouteUsageRecorder(svc).RecordRouteUsage(ctx, turn1.UsageToken, router.RouteUsageReport{
+		Model:        turn1.Model,
+		InputTokens:  100,
+		OutputTokens: 200,
+	})
+	require.NoError(t, err)
+	assert.False(t, applied1, "superseded turn should not overwrite latest history row")
+
+	require.Eventually(t, func() bool {
+		telem.mu.Lock()
+		defer telem.mu.Unlock()
+		return len(telem.rows) == 1
+	}, 2*time.Second, 10*time.Millisecond, "late callback must still record telemetry row")
 }
