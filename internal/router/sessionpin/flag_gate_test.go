@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -47,6 +48,9 @@ func TestGatedByFlag_DisabledRequestSeesNoPinAndWritesNothing(t *testing.T) {
 	require.NoError(t, store.Upsert(ctx, sessionpin.Pin{Model: "fresh-model"}))
 	assert.Zero(t, base.gets)
 	assert.Zero(t, base.upserts)
+	_, found, err = store.ConsumeRouteDecision(ctx, uuid.New(), uuid.New())
+	require.NoError(t, err)
+	assert.False(t, found, "a disabled request must not consume a route decision it cannot record")
 	assert.False(t, sessionpin.Enabled(ctx))
 	assert.True(t, sessionpin.Enabled(context.Background()))
 }
