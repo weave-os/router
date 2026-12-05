@@ -1,11 +1,12 @@
 version: 2
 updates:
-  # Keeps the commit-SHA pins in .github/workflows current.
+  # Release labels and verified SHAs in .github/action-pins.json are reviewed
+  # together; dependency update PRs do not change the offline pin list.
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
-    groups:
-      github-actions:
-        patterns:
-          - "*"
+    ignore:
+      # The reusable workflow gets its privileged pin reviewed separately.
+      - dependency-name: weave-os/checks/.github/workflows/weave-checks.yml
+      - dependency-name: weave-os/checks

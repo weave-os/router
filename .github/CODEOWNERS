@@ -3,6 +3,9 @@
 /scripts/arch_ratchet/ @steventohme
 /scripts/structural_pr_guard/ @steventohme
 /.github/workflows/ @steventohme
+/.github/actions/ @steventohme
+/.github/action-pins.json @steventohme
+/.github/dependabot.yml @steventohme
 /cmd/geninferencepolicy/ @steventohme
 /docs/POLICY_INFERENCE.* @steventohme
 /.github/CODEOWNERS @steventohme
