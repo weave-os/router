@@ -7,7 +7,7 @@ import type {
 import type { DateRange, MetricsGranularity } from "./types";
 import type { ComponentType } from "react";
 
-import { addDays, addHours, addWeeks, max, min } from "date-fns";
+import { max, min } from "date-fns";
 
 /** The data point a viewer clicked, in the chart's own vocabulary. */
 export interface RouterDrillDownRequest {
@@ -75,9 +75,10 @@ export type LoadRouterDrillDown = (
   request: RouterDrillDownRequest,
 ) => Promise<RouterDrillDownResult>;
 
-const ADD_GRANULARITY = { day: addDays, hour: addHours, week: addWeeks } as const;
+const HOUR_MS = 60 * 60 * 1000;
+const UTC_BUCKET_LENGTH = { hour: HOUR_MS, day: 24 * HOUR_MS, week: 7 * 24 * HOUR_MS } as const;
 
-/** The clicked bucket intersected with the chart range; cumulative charts keep the range start. */
+/** The clicked UTC bucket intersected with the chart range; cumulative charts keep the range start. */
 export function drillDownRange({
   bucketStart,
   cumulative,
@@ -86,8 +87,9 @@ export function drillDownRange({
 }: RouterDrillDownRequest): DateRange {
   if (bucketStart == null || granularity == null) return range;
   const from = new Date(range.from);
+  const bucketEnd = new Date(bucketStart + UTC_BUCKET_LENGTH[granularity]);
   return {
     from: (cumulative === true ? from : max([from, new Date(bucketStart)])).toISOString(),
-    to: min([new Date(range.to), ADD_GRANULARITY[granularity](bucketStart, 1)]).toISOString(),
+    to: min([new Date(range.to), bucketEnd]).toISOString(),
   };
 }
