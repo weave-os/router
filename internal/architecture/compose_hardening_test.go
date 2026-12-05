@@ -88,8 +88,11 @@ var selfHostedReleaseImageVars = map[string]string{
 }
 
 func checkSelfHostedImage(name, image string) error {
-	if name == "postgres" {
-		if !pinnedPostgresImage.MatchString(normalizeDockerHubImage(image)) {
+	normalized := normalizeDockerHubImage(image)
+	reference, _, _ := strings.Cut(normalized, "@")
+	repository, _, _ := strings.Cut(reference, ":")
+	if name == "postgres" || repository == "postgres" {
+		if !pinnedPostgresImage.MatchString(normalized) {
 			return errors.New("pin the bundled Postgres to a Postgres 15 Alpine patch tag and SHA-256 digest")
 		}
 		return nil
@@ -122,8 +125,12 @@ func TestSelfHostedComposeImagePolicy(t *testing.T) {
 		{"registry host", "postgres", "registry-1.docker.io/library/postgres:15.20-alpine" + digest, ""},
 		{"explicit Docker Hub TLS port", "postgres", "registry-1.docker.io:443/library/postgres:15.20-alpine" + digest, ""},
 		{"bundled patch tag required", "postgres", "postgres:15-alpine" + digest, "Postgres 15 Alpine patch tag"},
+		{"secondary supported patch tag", "analytics-db", "index.docker.io/library/postgres:15.20-alpine" + digest, ""},
+		{"secondary floating tag with digest", "analytics-db", "postgres:15-alpine" + digest, "Postgres 15 Alpine patch tag"},
+		{"secondary wrong major with digest", "analytics-db", "registry-1.docker.io:443/library/postgres:16.6-alpine" + digest, "Postgres 15 Alpine patch tag"},
+		{"secondary digest without version", "analytics-db", "postgres" + digest, "Postgres 15 Alpine patch tag"},
 		{"private registry digest", "analytics-db", "registry.example:5000/team/postgresql" + digest, ""},
-		{"secondary image without digest", "analytics-db", "postgres:15-alpine", "literal image pinned"},
+		{"secondary image without digest", "analytics-db", "postgres:15-alpine", "Postgres 15 Alpine patch tag"},
 		{"custom image without digest", "analytics-db", "registry.example:5000/team/app:1", "literal image pinned"},
 		{"unknown variable", "analytics-db", "${ANALYTICS_IMAGE:?set ANALYTICS_IMAGE}", "designated release variable"},
 		{"known release variable", "router", "${ROUTER_IMAGE:?set ROUTER_IMAGE}", ""},
