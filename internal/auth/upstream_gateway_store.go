@@ -278,7 +278,32 @@ func (s *Service) DeleteUpstreamGatewayIssuer(ctx context.Context, issuer string
 	if err != nil {
 		return err
 	}
-	return s.reloadIssuersAfterWrite(ctx, cache, cache.store.DeleteUpstreamGatewayIssuer(ctx, strings.TrimSpace(issuer)))
+	issuer = strings.TrimSpace(issuer)
+	if err := s.rejectRestoredSessionBindingConflict(ctx, cache, issuer); err != nil {
+		return err
+	}
+	return s.reloadIssuersAfterWrite(ctx, cache, cache.store.DeleteUpstreamGatewayIssuer(ctx, issuer))
+}
+
+func (s *Service) rejectRestoredSessionBindingConflict(ctx context.Context, cache *upstreamGatewayIssuerCache, issuer string) error {
+	if _, err := cache.reload(ctx); err != nil {
+		return err
+	}
+	bound, _, err := s.upstreamGateway.currentBindings(ctx)
+	if err != nil {
+		return err
+	}
+	for _, restored := range s.upstreamGateway.issuers {
+		if restored.Issuer != issuer || restored.SessionIssuerKID == "" {
+			continue
+		}
+		for _, other := range bound {
+			if other.Issuer != issuer && other.SessionIssuerKID == restored.SessionIssuerKID {
+				return fmt.Errorf("%w: deleting would restore an env issuer whose session issuer is bound to gateway issuer %q", ErrInvalidUpstreamGatewayIssuer, other.Issuer)
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Service) AddUpstreamGatewayPublicKey(ctx context.Context, issuer, publicKeyPEM string) (string, error) {

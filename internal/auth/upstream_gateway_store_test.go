@@ -406,6 +406,27 @@ func TestDeleteUpstreamGatewayIssuer_KeepsRejectingItsSessions(t *testing.T) {
 	assert.Nil(t, principal)
 }
 
+func TestDeleteUpstreamGatewayIssuer_RefusesToRestoreAConflictingSessionBinding(t *testing.T) {
+	f := newStaticGatewayFixture(t)
+	static, err := parseIssuers(t, f.entry(t, nil))
+	require.NoError(t, err)
+	sf := newStoreGatewayFixture(t, static)
+	sf.staticGatewayFixture = f
+	sf.svc = f.service(t, static, nil).WithUpstreamGatewayIssuerStore(sf.store, func() time.Time { return *sf.clock })
+	ctx := context.Background()
+	override := sf.issuerRecord()
+	override.SessionIssuerKID = "override-session-kid"
+	require.NoError(t, sf.store.UpsertUpstreamGatewayIssuer(ctx, override))
+	second := sf.issuerRecord()
+	second.Issuer = "second-gateway"
+	second.Subjects = []string{"second-gateway"}
+	require.NoError(t, sf.store.UpsertUpstreamGatewayIssuer(ctx, second))
+
+	require.ErrorIs(t, sf.svc.DeleteUpstreamGatewayIssuer(ctx, staticGatewayIssuer), auth.ErrInvalidUpstreamGatewayIssuer,
+		"the env entry it would restore binds a session issuer another gateway already holds")
+	assert.Contains(t, sf.store.records, staticGatewayIssuer)
+}
+
 func TestUpstreamGatewayForSessionToken_FailsClosed(t *testing.T) {
 	f := newStoreGatewayFixture(t, nil)
 	f.store.failing = errors.New("database unavailable")
