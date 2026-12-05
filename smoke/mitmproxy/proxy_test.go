@@ -25,7 +25,7 @@ func TestSanitizeHeadersDropsCredentialsAccountIdentifiersAndRequestCounters(t *
 	h := http.Header{}
 	for _, name := range []string{
 		"Authorization", "X-Api-Key", "Proxy-Authorization", "Cookie", "Set-Cookie",
-		"Anthropic-Organization-Id", "Request-Id", "Cf-Ray",
+		"Anthropic-Organization-Id", "Anthropic-Workspace-Id", "Request-Id", "Cf-Ray",
 		"Anthropic-Ratelimit-Requests-Remaining", "Anthropic-Ratelimit-Tokens-Reset",
 		"Openai-Organization", "Openai-Project", "Openai-Processing-Ms", "X-Request-Id",
 		"X-Ratelimit-Remaining-Tokens", "X-Ratelimit-Reset-Project-Tokens",
@@ -37,6 +37,36 @@ func TestSanitizeHeadersDropsCredentialsAccountIdentifiersAndRequestCounters(t *
 	got := sanitizeHeaders(h)
 	if len(got) != 1 || got["Content-Type"] != "text/event-stream" {
 		t.Fatalf("sanitizeHeaders kept %v, want only Content-Type", got)
+	}
+}
+
+func TestCommittedCassettesCarryOnlySanitizedHeaders(t *testing.T) {
+	paths, err := filepath.Glob(filepath.Join("cassettes", "*.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) == 0 {
+		t.Skip("no committed cassettes")
+	}
+	for _, path := range paths {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var c cassette
+		if err := json.Unmarshal(raw, &c); err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		h := http.Header{}
+		for k, v := range c.Headers {
+			h[k] = []string{v}
+		}
+		kept := sanitizeHeaders(h)
+		for k := range c.Headers {
+			if _, ok := kept[k]; !ok {
+				t.Errorf("%s: header %q is dropped by sanitizeHeaders and must not be committed", filepath.Base(path), k)
+			}
+		}
 	}
 }
 
