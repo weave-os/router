@@ -5,7 +5,7 @@
 -- name: ListUpstreamGatewayIssuers :many
 SELECT issuers.issuer, issuers.audience, issuers.subjects, issuers.algorithms,
        issuers.max_lifetime_seconds, issuers.leeway_seconds, issuers.session_issuer_kid,
-       issuers.session_headers, issuers.surfaces, issuers.disabled_at,
+       issuers.retired_session_issuer_kids, issuers.session_headers, issuers.surfaces, issuers.disabled_at,
        COALESCE(array_agg(public_keys.kid ORDER BY public_keys.created_at, public_keys.kid)
          FILTER (WHERE public_keys.kid IS NOT NULL), '{}')::text[] AS public_key_kids,
        COALESCE(array_agg(public_keys.public_key_pem ORDER BY public_keys.created_at, public_keys.kid)
@@ -16,7 +16,8 @@ LEFT JOIN router.upstream_gateway_public_keys AS public_keys
 GROUP BY issuers.issuer
 ORDER BY issuers.issuer;
 
--- Creates or replaces an issuer's verification settings and re-enables it.
+-- Creates or replaces an issuer's verification settings and re-enables it. A
+-- replaced session issuer moves to retired_session_issuer_kids.
 -- name: UpsertUpstreamGatewayIssuer :exec
 INSERT INTO router.upstream_gateway_issuers (
   issuer, audience, subjects, algorithms, max_lifetime_seconds, leeway_seconds,
@@ -31,6 +32,9 @@ ON CONFLICT (issuer) DO UPDATE SET
   algorithms = EXCLUDED.algorithms,
   max_lifetime_seconds = EXCLUDED.max_lifetime_seconds,
   leeway_seconds = EXCLUDED.leeway_seconds,
+  retired_session_issuer_kids = array_remove(
+    array_append(router.upstream_gateway_issuers.retired_session_issuer_kids, router.upstream_gateway_issuers.session_issuer_kid),
+    EXCLUDED.session_issuer_kid),
   session_issuer_kid = EXCLUDED.session_issuer_kid,
   session_headers = EXCLUDED.session_headers,
   surfaces = EXCLUDED.surfaces,

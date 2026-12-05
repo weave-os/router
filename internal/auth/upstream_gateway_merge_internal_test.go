@@ -7,7 +7,7 @@ import (
 )
 
 func TestMergeUpstreamGatewayIssuers_RetiresShadowedSessionBinding(t *testing.T) {
-	env := []UpstreamGatewayIssuer{{Issuer: "example-gateway", SessionIssuerKID: "env-kid"}}
+	env := []UpstreamGatewayIssuer{{Issuer: "example-gateway", SessionIssuerKID: "env-kid", PublicKeys: []UpstreamGatewayPublicKey{{}}}}
 	stored := []storedUpstreamGatewayIssuer{{issuer: UpstreamGatewayIssuer{Issuer: "example-gateway", SessionIssuerKID: "stored-kid"}}}
 
 	merged, retired := mergeUpstreamGatewayIssuers(env, stored)
@@ -17,6 +17,26 @@ func TestMergeUpstreamGatewayIssuers_RetiresShadowedSessionBinding(t *testing.T)
 	stored[0].disabled = true
 	_, retired = mergeUpstreamGatewayIssuers(env, stored)
 	assert.ElementsMatch(t, []string{"env-kid", "stored-kid"}, retired)
+}
+
+func TestMergeUpstreamGatewayIssuers_KeepsRejectingReplacedStoredBindings(t *testing.T) {
+	stored := []storedUpstreamGatewayIssuer{{
+		issuer:                   UpstreamGatewayIssuer{Issuer: "example-gateway", SessionIssuerKID: "current-kid"},
+		retiredSessionIssuerKIDs: []string{"previous-kid"},
+	}}
+
+	merged, retired := mergeUpstreamGatewayIssuers(nil, stored)
+	assert.Equal(t, []string{"current-kid"}, sessionIssuerKIDs(merged))
+	assert.Equal(t, []string{"previous-kid"}, retired)
+}
+
+func TestMergeUpstreamGatewayIssuers_NeverShadowsAnOIDCIssuer(t *testing.T) {
+	oidc := UpstreamGatewayIssuer{Issuer: "https://idp.example", SessionIssuerKID: "oidc-kid"}
+	stored := []storedUpstreamGatewayIssuer{{issuer: UpstreamGatewayIssuer{Issuer: "https://idp.example", SessionIssuerKID: "stored-kid", storeManaged: true}}}
+
+	merged, retired := mergeUpstreamGatewayIssuers([]UpstreamGatewayIssuer{oidc}, stored)
+	assert.Equal(t, []string{"oidc-kid"}, sessionIssuerKIDs(merged))
+	assert.Empty(t, retired)
 }
 
 func sessionIssuerKIDs(issuers []UpstreamGatewayIssuer) []string {

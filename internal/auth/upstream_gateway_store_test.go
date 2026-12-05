@@ -50,7 +50,12 @@ func (s *fakeGatewayIssuerStore) ListUpstreamGatewayIssuers(context.Context) ([]
 func (s *fakeGatewayIssuerStore) UpsertUpstreamGatewayIssuer(_ context.Context, record auth.UpstreamGatewayIssuerRecord) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	record.PublicKeys = s.records[record.Issuer].PublicKeys
+	previous, exists := s.records[record.Issuer]
+	record.PublicKeys = previous.PublicKeys
+	record.RetiredSessionIssuerKIDs = previous.RetiredSessionIssuerKIDs
+	if exists && previous.SessionIssuerKID != record.SessionIssuerKID {
+		record.RetiredSessionIssuerKIDs = append(record.RetiredSessionIssuerKIDs, previous.SessionIssuerKID)
+	}
 	s.records[record.Issuer] = record
 	return nil
 }

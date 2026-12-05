@@ -1418,18 +1418,19 @@ type RouterTaskDomainProfile struct {
 }
 
 type RouterUpstreamGatewayIssuer struct {
-	Issuer             string
-	Audience           string
-	Subjects           []string
-	Algorithms         []string
-	MaxLifetimeSeconds int32
-	LeewaySeconds      int32
-	SessionIssuerKid   string
-	SessionHeaders     []string
-	Surfaces           []string
-	DisabledAt         pgtype.Timestamptz
-	CreatedAt          pgtype.Timestamptz
-	UpdatedAt          pgtype.Timestamptz
+	Issuer                   string
+	Audience                 string
+	Subjects                 []string
+	Algorithms               []string
+	MaxLifetimeSeconds       int32
+	LeewaySeconds            int32
+	SessionIssuerKid         string
+	RetiredSessionIssuerKids []string
+	SessionHeaders           []string
+	Surfaces                 []string
+	DisabledAt               pgtype.Timestamptz
+	CreatedAt                pgtype.Timestamptz
+	UpdatedAt                pgtype.Timestamptz
 }
 
 type RouterUpstreamGatewayPublicKey struct {

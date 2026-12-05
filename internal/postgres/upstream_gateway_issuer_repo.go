@@ -39,17 +39,18 @@ func (r *UpstreamGatewayIssuerRepo) ListUpstreamGatewayIssuers(ctx context.Conte
 			}
 		}
 		records = append(records, auth.UpstreamGatewayIssuerRecord{
-			Issuer:           row.Issuer,
-			Audience:         row.Audience,
-			Subjects:         row.Subjects,
-			Algorithms:       row.Algorithms,
-			MaxLifetime:      time.Duration(row.MaxLifetimeSeconds) * time.Second,
-			Leeway:           time.Duration(row.LeewaySeconds) * time.Second,
-			SessionIssuerKID: row.SessionIssuerKid,
-			SessionHeaders:   row.SessionHeaders,
-			Surfaces:         surfaces,
-			Disabled:         row.DisabledAt.Valid,
-			PublicKeys:       keys,
+			Issuer:                   row.Issuer,
+			Audience:                 row.Audience,
+			Subjects:                 row.Subjects,
+			Algorithms:               row.Algorithms,
+			MaxLifetime:              time.Duration(row.MaxLifetimeSeconds) * time.Second,
+			Leeway:                   time.Duration(row.LeewaySeconds) * time.Second,
+			SessionIssuerKID:         row.SessionIssuerKid,
+			SessionHeaders:           row.SessionHeaders,
+			Surfaces:                 surfaces,
+			Disabled:                 row.DisabledAt.Valid,
+			RetiredSessionIssuerKIDs: row.RetiredSessionIssuerKids,
+			PublicKeys:               keys,
 		})
 	}
 	return records, nil

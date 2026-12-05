@@ -62,7 +62,7 @@ func (q *Queries) DisableUpstreamGatewayIssuer(ctx context.Context, issuer strin
 const listUpstreamGatewayIssuers = `-- name: ListUpstreamGatewayIssuers :many
 SELECT issuers.issuer, issuers.audience, issuers.subjects, issuers.algorithms,
        issuers.max_lifetime_seconds, issuers.leeway_seconds, issuers.session_issuer_kid,
-       issuers.session_headers, issuers.surfaces, issuers.disabled_at,
+       issuers.retired_session_issuer_kids, issuers.session_headers, issuers.surfaces, issuers.disabled_at,
        COALESCE(array_agg(public_keys.kid ORDER BY public_keys.created_at, public_keys.kid)
          FILTER (WHERE public_keys.kid IS NOT NULL), '{}')::text[] AS public_key_kids,
        COALESCE(array_agg(public_keys.public_key_pem ORDER BY public_keys.created_at, public_keys.kid)
@@ -75,18 +75,19 @@ ORDER BY issuers.issuer
 `
 
 type ListUpstreamGatewayIssuersRow struct {
-	Issuer             string
-	Audience           string
-	Subjects           []string
-	Algorithms         []string
-	MaxLifetimeSeconds int32
-	LeewaySeconds      int32
-	SessionIssuerKid   string
-	SessionHeaders     []string
-	Surfaces           []string
-	DisabledAt         pgtype.Timestamptz
-	PublicKeyKids      []string
-	PublicKeyPems      []string
+	Issuer                   string
+	Audience                 string
+	Subjects                 []string
+	Algorithms               []string
+	MaxLifetimeSeconds       int32
+	LeewaySeconds            int32
+	SessionIssuerKid         string
+	RetiredSessionIssuerKids []string
+	SessionHeaders           []string
+	Surfaces                 []string
+	DisabledAt               pgtype.Timestamptz
+	PublicKeyKids            []string
+	PublicKeyPems            []string
 }
 
 // Lists every runtime-managed upstream gateway issuer, including disabled
@@ -96,7 +97,7 @@ type ListUpstreamGatewayIssuersRow struct {
 //
 //	SELECT issuers.issuer, issuers.audience, issuers.subjects, issuers.algorithms,
 //	       issuers.max_lifetime_seconds, issuers.leeway_seconds, issuers.session_issuer_kid,
-//	       issuers.session_headers, issuers.surfaces, issuers.disabled_at,
+//	       issuers.retired_session_issuer_kids, issuers.session_headers, issuers.surfaces, issuers.disabled_at,
 //	       COALESCE(array_agg(public_keys.kid ORDER BY public_keys.created_at, public_keys.kid)
 //	         FILTER (WHERE public_keys.kid IS NOT NULL), '{}')::text[] AS public_key_kids,
 //	       COALESCE(array_agg(public_keys.public_key_pem ORDER BY public_keys.created_at, public_keys.kid)
@@ -123,6 +124,7 @@ func (q *Queries) ListUpstreamGatewayIssuers(ctx context.Context) ([]ListUpstrea
 			&i.MaxLifetimeSeconds,
 			&i.LeewaySeconds,
 			&i.SessionIssuerKid,
+			&i.RetiredSessionIssuerKids,
 			&i.SessionHeaders,
 			&i.Surfaces,
 			&i.DisabledAt,
@@ -177,6 +179,9 @@ ON CONFLICT (issuer) DO UPDATE SET
   algorithms = EXCLUDED.algorithms,
   max_lifetime_seconds = EXCLUDED.max_lifetime_seconds,
   leeway_seconds = EXCLUDED.leeway_seconds,
+  retired_session_issuer_kids = array_remove(
+    array_append(router.upstream_gateway_issuers.retired_session_issuer_kids, router.upstream_gateway_issuers.session_issuer_kid),
+    EXCLUDED.session_issuer_kid),
   session_issuer_kid = EXCLUDED.session_issuer_kid,
   session_headers = EXCLUDED.session_headers,
   surfaces = EXCLUDED.surfaces,
@@ -196,7 +201,8 @@ type UpsertUpstreamGatewayIssuerParams struct {
 	Surfaces           []string
 }
 
-// Creates or replaces an issuer's verification settings and re-enables it.
+// Creates or replaces an issuer's verification settings and re-enables it. A
+// replaced session issuer moves to retired_session_issuer_kids.
 //
 //	INSERT INTO router.upstream_gateway_issuers (
 //	  issuer, audience, subjects, algorithms, max_lifetime_seconds, leeway_seconds,
@@ -211,6 +217,9 @@ type UpsertUpstreamGatewayIssuerParams struct {
 //	  algorithms = EXCLUDED.algorithms,
 //	  max_lifetime_seconds = EXCLUDED.max_lifetime_seconds,
 //	  leeway_seconds = EXCLUDED.leeway_seconds,
+//	  retired_session_issuer_kids = array_remove(
+//	    array_append(router.upstream_gateway_issuers.retired_session_issuer_kids, router.upstream_gateway_issuers.session_issuer_kid),
+//	    EXCLUDED.session_issuer_kid),
 //	  session_issuer_kid = EXCLUDED.session_issuer_kid,
 //	  session_headers = EXCLUDED.session_headers,
 //	  surfaces = EXCLUDED.surfaces,

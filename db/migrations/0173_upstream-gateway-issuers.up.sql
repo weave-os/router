@@ -4,6 +4,8 @@ BEGIN;
 -- admin API. A row here replaces a ROUTER_UPSTREAM_GATEWAY_ISSUERS entry with
 -- the same issuer; a disabled row, or one without an active key, rejects every
 -- token from that issuer. Routers re-read these tables about once a minute.
+-- retired_session_issuer_kids keeps every session issuer the row was bound to
+-- before, so sessions minted under a replaced binding keep being rejected.
 CREATE TABLE router.upstream_gateway_issuers (
   issuer TEXT PRIMARY KEY CHECK (issuer <> ''),
   audience TEXT NOT NULL CHECK (audience <> ''),
@@ -12,6 +14,7 @@ CREATE TABLE router.upstream_gateway_issuers (
   max_lifetime_seconds INTEGER NOT NULL CHECK (max_lifetime_seconds > 0),
   leeway_seconds INTEGER NOT NULL CHECK (leeway_seconds > 0),
   session_issuer_kid TEXT NOT NULL UNIQUE CHECK (session_issuer_kid <> ''),
+  retired_session_issuer_kids TEXT[] NOT NULL DEFAULT '{}',
   session_headers TEXT[] NOT NULL DEFAULT '{}',
   surfaces TEXT[] NOT NULL CHECK (cardinality(surfaces) > 0),
   disabled_at TIMESTAMPTZ,

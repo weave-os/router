@@ -31,17 +31,18 @@ type UpstreamGatewayPublicKeyRecord struct {
 }
 
 type UpstreamGatewayIssuerRecord struct {
-	Issuer           string
-	Audience         string
-	Subjects         []string
-	Algorithms       []string
-	MaxLifetime      time.Duration
-	Leeway           time.Duration
-	SessionIssuerKID string
-	SessionHeaders   []string
-	Surfaces         []UpstreamGatewaySurface
-	Disabled         bool
-	PublicKeys       []UpstreamGatewayPublicKeyRecord
+	Issuer                   string
+	Audience                 string
+	Subjects                 []string
+	Algorithms               []string
+	MaxLifetime              time.Duration
+	Leeway                   time.Duration
+	SessionIssuerKID         string
+	SessionHeaders           []string
+	Surfaces                 []UpstreamGatewaySurface
+	Disabled                 bool
+	RetiredSessionIssuerKIDs []string
+	PublicKeys               []UpstreamGatewayPublicKeyRecord
 }
 
 type UpstreamGatewayIssuerStore interface {
@@ -63,8 +64,9 @@ type upstreamGatewayIssuerCache struct {
 }
 
 type storedUpstreamGatewayIssuer struct {
-	issuer   UpstreamGatewayIssuer
-	disabled bool
+	issuer                   UpstreamGatewayIssuer
+	disabled                 bool
+	retiredSessionIssuerKIDs []string
 }
 
 func (s *Service) WithUpstreamGatewayIssuerStore(store UpstreamGatewayIssuerStore, now func() time.Time) *Service {
@@ -111,7 +113,7 @@ func (c *upstreamGatewayIssuerCache) load(ctx context.Context, force bool) error
 	}
 	stored := make([]storedUpstreamGatewayIssuer, 0, len(records))
 	for _, record := range records {
-		stored = append(stored, storedUpstreamGatewayIssuer{issuer: record.issuer(), disabled: record.Disabled})
+		stored = append(stored, storedUpstreamGatewayIssuer{issuer: record.issuer(), disabled: record.Disabled, retiredSessionIssuerKIDs: record.RetiredSessionIssuerKIDs})
 	}
 	c.records = records
 	c.stored = stored
@@ -139,11 +141,21 @@ func (v upstreamGatewayVerifier) currentBindings(ctx context.Context) ([]Upstrea
 }
 
 func mergeUpstreamGatewayIssuers(static []UpstreamGatewayIssuer, stored []storedUpstreamGatewayIssuer) ([]UpstreamGatewayIssuer, []string) {
+	oidcIssuers := make(map[string]struct{}, len(static))
+	for _, issuer := range static {
+		if issuer.UsesOIDCDiscovery() {
+			oidcIssuers[issuer.Issuer] = struct{}{}
+		}
+	}
 	names := make(map[string]struct{}, len(stored))
 	merged := make([]UpstreamGatewayIssuer, 0, len(static)+len(stored))
 	var retiredSessionIssuerKIDs []string
 	for _, entry := range stored {
+		if _, oidc := oidcIssuers[entry.issuer.Issuer]; oidc {
+			continue
+		}
 		names[entry.issuer.Issuer] = struct{}{}
+		retiredSessionIssuerKIDs = append(retiredSessionIssuerKIDs, entry.retiredSessionIssuerKIDs...)
 		if entry.disabled {
 			retiredSessionIssuerKIDs = append(retiredSessionIssuerKIDs, entry.issuer.SessionIssuerKID)
 			continue
