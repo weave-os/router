@@ -117,9 +117,9 @@ func TestRouteDecision_ForceModelCommandOutsideRouteDecisionModelsIsIgnored(t *t
 	svc, _ := routeForceModelSetup()
 	ctx := routeForceModelContractCtx("claude-sonnet-5-5")
 
-	command, err := svc.RouteAnthropicRequest(ctx, []byte(routeForceCommand), routeForceHeaders())
+	decision, err := svc.RouteAnthropicRequest(ctx, []byte(routeForceCommand), routeForceHeaders())
 	require.NoError(t, err)
-	assert.Equal(t, "claude-sonnet-5-5", command.Model, "a command the compact response cannot honour is routed normally")
+	assert.Equal(t, "claude-sonnet-5-5", decision.Model, "a command the compact response cannot honour is routed normally")
 
 	later, err := svc.RouteAnthropicRequest(ctx, []byte(routeForceFollowUp), routeForceHeaders())
 	require.NoError(t, err)
