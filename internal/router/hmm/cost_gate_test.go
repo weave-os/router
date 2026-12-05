@@ -77,6 +77,7 @@ func TestHMMCostGateNormalizeStayPinRejectsIneligibleModels(t *testing.T) {
 		req  router.Request
 	}{
 		"excluded":             {hmmGate(), router.Request{Candidates: router.Candidates{ExcludedModels: map[string]struct{}{stayModel: {}}}}},
+		"outside allowed":      {hmmGate(), router.Request{Candidates: router.Candidates{AllowedModels: map[string]struct{}{otherModel: {}}}}},
 		"auto-disabled":        {hmmGate(), router.Request{Candidates: router.Candidates{AutomaticExcludedModels: map[string]struct{}{stayModel: {}}}}},
 		"unavailable":          {unavailable, router.Request{}},
 		"provider not enabled": {hmmGate(), router.Request{EnabledProviders: map[string]struct{}{providers.ProviderOpenAI: {}}}},

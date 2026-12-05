@@ -148,7 +148,7 @@ func (g CostGate) NormalizeStayPin(req router.Request, p sessionpin.Pin, now tim
 	if candidates.MaxedOutServedModel(p) != "" {
 		return sessionpin.Pin{}, false
 	}
-	if _, excluded := req.Candidates.ExcludedModels[model]; excluded {
+	if requestExcludes(req, model) {
 		return sessionpin.Pin{}, false
 	}
 	if candidates.AutomaticallyDisabled(req, model) {
@@ -211,4 +211,12 @@ func FreshIsMoreExpensive(stayModel, freshModel string, inputTokens int) bool {
 	stay, okStay := routingpolicy.HMMEffectiveInputUSDPer1M(stayModel, inputTokens)
 	fresh, okFresh := routingpolicy.HMMEffectiveInputUSDPer1M(freshModel, inputTokens)
 	return okStay && okFresh && fresh > stay
+}
+
+func requestExcludes(req router.Request, model string) bool {
+	if _, excluded := req.Candidates.ExcludedModels[model]; excluded {
+		return true
+	}
+	_, allowed := req.Candidates.AllowedModels[model]
+	return req.Candidates.AllowedModels != nil && !allowed
 }

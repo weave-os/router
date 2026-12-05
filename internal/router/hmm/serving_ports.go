@@ -80,3 +80,7 @@ func (servingPorts) LoadHistory(ctx context.Context, rows continuity.HistoryRows
 func (servingPorts) RecordTurnHistory(ctx context.Context, rows continuity.HistoryRows, rec continuity.TurnHistoryRecord) (string, bool) {
 	return RecordTurnHistory(ctx, rows, rec)
 }
+
+func (servingPorts) RecordDecisionHistory(ctx context.Context, rows continuity.HistoryRows, rec continuity.TurnHistoryRecord) {
+	RecordDecisionHistory(ctx, rows, rec)
+}

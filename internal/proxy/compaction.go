@@ -149,6 +149,9 @@ func (c compactionSession) decision(ctx context.Context, sessionKey [sessionpin.
 			return router.Decision{}, strikes, false
 		}
 	}
+	if _, allowed := req.Candidates.AllowedModels[model]; req.Candidates.AllowedModels != nil && !allowed {
+		return router.Decision{}, strikes, false
+	}
 	pin := sessionpin.Pin{Provider: binding.Provider, Model: model, Effort: effort, Reason: compactionSessionPinTier}
 	fits := req.EstimatedInputTokens <= 0 ||
 		req.EstimatedInputTokens+contextWindowOutputReserve <= gatewayContextWindow(c.cortexGateways, model, binding.Provider)
