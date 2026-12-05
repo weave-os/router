@@ -439,6 +439,33 @@ echo "{\"model\":{\"id\":\"$STALE_MODEL\"}}" \
     bash "$c/cc.sh" >/dev/null 2>&1
 check "missing transcript exits 0" "$?" 0
 
+# Compare the stamp mtime: refreshing rewrites the same file and a
+# rate-limited run must leave it untouched. Check both sides of the default
+# and distinguish padded decimal inputs from their octal interpretations.
+c="$work/c9"; mkdir -p "$c/cache"; make_installed "$c/cc.sh"
+seed_periodic_stamp "$c/cache" "$c/cc.sh"
+stamp="$(find "$c/cache" -type f -name 'checked-at*')"
+stamp_timestamp() {
+  stat -c %Y "$1" 2>/dev/null || stat -f %m "$1"
+}
+touch_time() {
+  date -r "$1" '+%Y%m%d%H%M.%S' 2>/dev/null || date -d "@$1" '+%Y%m%d%H%M.%S'
+}
+for row in '-1:3:skip' '1+1:3:skip' 'abc:3:skip' '7d:3:skip' ':3:skip' \
+           'abc:8:refresh' '08:7:skip' '08:9:refresh' '010:9:skip' '7:8:refresh' \
+           '000:1:refresh' '99999999999999999999:3:skip' '99999999999999999999:8:refresh'; do
+  IFS=: read -r interval age expected <<< "$row"
+  touch -t "$(touch_time "$(( $(date +%s) - age * 86400 ))")" "$stamp"
+  before="$(stamp_timestamp "$stamp")"
+  echo "{\"model\":{\"id\":\"claude-sonnet-4-5\"},\"transcript_path\":\"$transcript\"}" \
+    | XDG_CACHE_HOME="$c/cache" WEAVE_STATUSLINE_URL="file://$upstream" \
+      WEAVE_STATUSLINE_UPDATE_INTERVAL_DAYS="$interval" bash "$c/cc.sh" >/dev/null 2>&1
+  check "update interval '$interval' exits 0" "$?" 0
+  actual=refresh
+  [ "$(stamp_timestamp "$stamp")" != "$before" ] || actual=skip
+  check "update interval '$interval' follows its decimal/default rate limit" "$actual" "$expected"
+done
+
 # ---------- slash-command refresh ----------
 #
 # The wrappers under <install>/.claude/commands/ have no other refresh point —
@@ -548,6 +575,13 @@ for previous_format in legacy hardened explicit-dir; do
       >"$baseline/router-off.md"
     sed "s/{{SCOPE}}/$scope_args/" "$baseline/router-off.md" >"$installed_off"
   fi
+  if [ "$previous_format" = hardened ]; then
+    baseline="$c/cache/weave-router/commands$(printf '%s' "$(cd "$(dirname "$installed_off")" && pwd -P)" | tr -c 'A-Za-z0-9._-' '_')"
+    awk '{ print; if ($0 ~ /^description:/) print "allowed-tools: Bash(npx:*)" }' \
+      "$baseline/router-off.md" > "$baseline/router-off.old"
+    mv "$baseline/router-off.old" "$baseline/router-off.md"
+    weave_expected_command "$baseline/router-off.md" "$scope_args" > "$installed_off"
+  fi
   sync_commands "$command_root" "$c/cache" "file://$commands_upstream"
   if wait_for 20 grep -q 'refreshed off.' "$installed_off"; then
     check "refreshed $previous_format router-off keeps this install's scope" \
@@ -555,6 +589,41 @@ for previous_format in legacy hardened explicit-dir; do
   else
     no "refreshed $previous_format router-off keeps this install's scope" "refreshed body" "not refreshed"
   fi
+done
+
+# Legacy grants can be removed without the command cache when ownership
+# is established by exact packaged content or by a matching sidecar.
+for ownership in exact sidecar edited tracked; do
+  c="$work/no-baseline-$ownership"
+  make_command_install "$c/root" "$c/cache" " --scope project"
+  prior="$c/root/.claude/commands/router-off.md"
+  template="$script_dir/../commands/router-off.md"
+  cp "$template" "$commands_upstream/router-off.md"
+  awk '{ print; if ($0 ~ /^description:/) print "allowed-tools: Bash(npx:*)" }' "$prior" >"$c/legacy"
+  mv "$c/legacy" "$prior"
+  case "$ownership" in
+    sidecar) printf '\nExtra installed help.\n' >>"$prior"
+             printf 'weave-router managed command: router-off\n%s\n' "$(cat "$prior")" >"$prior.weave-router" ;;
+    edited) printf '\nMy local note.\n' >>"$prior" ;;
+    tracked) git -C "$c/root" init -q
+             git -C "$c/root" add .claude/commands/router-off.md ;;
+  esac
+  rm -rf "$c/cache/weave-router"
+  before="$(cat "$prior")"
+  sync_commands "$c/root" "$c/cache" "file://$commands_upstream"
+  stamp_found() {
+    find "$c/cache/weave-router" -type f -name router-status.md | grep -q .
+  }
+  if ! wait_for 20 stamp_found; then
+    no "legacy $ownership refresh reached router-status" "seeded" "not seeded"
+  fi
+  case "$ownership" in
+    exact|sidecar)
+      check "legacy $ownership wrapper drops only its old grant without a cache" \
+        "$(cat "$prior")" "$(printf '%s\n' "$before" | grep -v '^allowed-tools:')" ;;
+    edited|tracked)
+      check "legacy $ownership wrapper is preserved without a cache" "$(cat "$prior")" "$before" ;;
+  esac
 done
 
 # A tracked custom wrapper must not affect the refresh of other commands.
@@ -669,7 +738,7 @@ cache_file="$(gate_cache "$c/cache" "$c/proj/.claude/cc-statusline.sh")"
 out="$(echo "{\"model\":{\"id\":\"$STALE_MODEL\"},\"transcript_path\":\"$transcript\"}" \
   | XDG_CACHE_HOME="$c/cache" WEAVE_STATUSLINE_UPDATE=0 WEAVE_COMMANDS_UPDATE=0 HOME="$c/home" \
     WEAVE_ROUTER_BASE_URL='' ANTHROPIC_BASE_URL='' WEAVE_ROUTER_KEY='' ANTHROPIC_CUSTOM_HEADERS='' \
-    bash "$c/proj/.claude/cc-statusline.sh" 2>&1)"
+    WEAVE_DISPLAY_SETTINGS_COLD_WAIT_TENTHS=020 bash "$c/proj/.claude/cc-statusline.sh" 2>&1)"
 check "cold-cache hidden org renders a blank statusline" "$out" ""
 wait_for 5 test -f "$cache_file"
 check "background refresh caches the hidden setting" "$(cat "$cache_file" 2>/dev/null)" "1"

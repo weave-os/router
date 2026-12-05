@@ -1,6 +1,5 @@
 ---
 description: Show whether Claude Code is routing through the Weave Router or directly to Anthropic.
-allowed-tools: Bash(npx:*)
 ---
 
 Report whether Claude Code is using the Weave Router by running:

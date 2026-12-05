@@ -62,6 +62,21 @@ while IFS='|' read -r canonical aliases capability claude codex opencode pi curs
 done < <(weave_registry_rows)
 check "every row declares a known capability and client support" "" "$bad_rows"
 
+# Treat the shipped front matter as the policy source even for aliases and
+# commands that do not spell out a shell invocation in the body.
+bad_grants=""
+for command_file in "$install_dir"/commands/*.md; do
+  name="$(basename "$command_file")"
+  grants="$(sed -n '2,/^---[[:space:]]*$/p' "$command_file" |
+    grep -E "^[[:space:]]*['\"]?allowed-tools['\"]?[[:space:]]*:" || true)"
+  [ -n "$grants" ] || continue
+  case "$name:$grants" in
+    'router-session.md:allowed-tools: Bash(echo:*)') ;;
+    *) bad_grants="$bad_grants $name" ;;
+  esac
+done
+check "only the session ID wrapper may carry its existing shell grant" "" "$bad_grants"
+
 # Names repeated across clients are the same directive installed for each of
 # them (Codex ships most of Claude Code's set as skills). Pinning the exact
 # overlap catches a genuine collision — two *different* directives claiming one
