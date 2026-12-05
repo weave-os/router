@@ -11,6 +11,7 @@ import (
 	"weave-os/router/internal/sqlc"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type UpstreamGatewayIssuerRepo struct {
@@ -89,8 +90,8 @@ func (r *UpstreamGatewayIssuerRepo) DeleteUpstreamGatewayIssuer(ctx context.Cont
 	return notFoundIfNoRows(rows, err, auth.ErrUpstreamGatewayIssuerNotFound)
 }
 
-func (r *UpstreamGatewayIssuerRepo) ListRetiredUpstreamGatewaySessionIssuerKIDs(ctx context.Context) ([]string, error) {
-	return dbbudget.Queries(r.tx).ListRetiredUpstreamGatewaySessionIssuerKIDs(ctx)
+func (r *UpstreamGatewayIssuerRepo) ListRetiredUpstreamGatewaySessionIssuerKIDs(ctx context.Context, retiredAfter time.Time) ([]string, error) {
+	return dbbudget.Queries(r.tx).ListRetiredUpstreamGatewaySessionIssuerKIDs(ctx, pgtype.Timestamptz{Time: retiredAfter, Valid: true})
 }
 
 func (r *UpstreamGatewayIssuerRepo) AddUpstreamGatewayPublicKey(ctx context.Context, issuer string, key auth.UpstreamGatewayPublicKeyRecord) error {

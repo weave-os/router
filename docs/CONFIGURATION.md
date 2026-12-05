@@ -655,7 +655,7 @@ snapshot for up to 5 minutes and then answers gateway JWTs with
 | `GET /internal/v1/upstream-gateway-issuers` | | Lists stored issuers with their active key ids. Key material is never returned. |
 | `PUT /internal/v1/upstream-gateway-issuers` | `issuer`, `audience`, `subjects`, `algorithms`, `max_lifetime_seconds`, `leeway_seconds`, `session_issuer_kid`, optional `session_headers`, `surfaces` | Creates or replaces the issuer's settings and re-enables it. Algorithms must be `RS*` or `PS*`; `surfaces` defaults to `route`. |
 | `POST /internal/v1/upstream-gateway-issuers/disable` | `issuer` | Rejects every token from the issuer. |
-| `POST /internal/v1/upstream-gateway-issuers/delete` | `issuer` | Removes the stored issuer and its keys, so the env entry with the same `issuer`, if any, applies again. Sessions bound to the deleted issuer stay rejected. Allowed for OIDC-served names. |
+| `POST /internal/v1/upstream-gateway-issuers/delete` | `issuer` | Removes the stored issuer and its keys, so the env entry with the same `issuer`, if any, applies again. Sessions bound to the deleted issuer stay rejected until they expire (at most the session token lifetime of 2 hours plus leeway). Allowed for OIDC-served names. |
 | `POST /internal/v1/upstream-gateway-issuers/public-keys` | `issuer`, `public_key_pem` | Adds a key and returns its `kid`. Only a single PEM `PUBLIC KEY` or `RSA PUBLIC KEY` block of an RSA key of at least 2048 bits is accepted; private keys are rejected. |
 | `POST /internal/v1/upstream-gateway-issuers/public-keys/revoke` | `issuer`, `kid` | Stops accepting tokens signed with the key. |
 

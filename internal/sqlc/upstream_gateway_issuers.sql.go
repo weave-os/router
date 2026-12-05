@@ -49,13 +49,14 @@ WITH deleted AS (
   INSERT INTO router.upstream_gateway_retired_session_issuers (session_issuer_kid)
   SELECT DISTINCT kid
   FROM deleted, unnest(array_append(deleted.retired_session_issuer_kids, deleted.session_issuer_kid)) AS kid
-  ON CONFLICT (session_issuer_kid) DO NOTHING
+  ON CONFLICT (session_issuer_kid) DO UPDATE SET retired_at = NOW()
 )
 SELECT COUNT(*) FROM deleted
 `
 
-// Deletes an issuer and its public keys, keeping every session issuer it was
-// bound to in upstream_gateway_retired_session_issuers.
+// Deletes an issuer and its public keys, recording every session issuer it was
+// bound to in upstream_gateway_retired_session_issuers so sessions minted under
+// the binding stay rejected until they expire.
 //
 //	WITH deleted AS (
 //	  DELETE FROM router.upstream_gateway_issuers
@@ -65,7 +66,7 @@ SELECT COUNT(*) FROM deleted
 //	  INSERT INTO router.upstream_gateway_retired_session_issuers (session_issuer_kid)
 //	  SELECT DISTINCT kid
 //	  FROM deleted, unnest(array_append(deleted.retired_session_issuer_kids, deleted.session_issuer_kid)) AS kid
-//	  ON CONFLICT (session_issuer_kid) DO NOTHING
+//	  ON CONFLICT (session_issuer_kid) DO UPDATE SET retired_at = NOW()
 //	)
 //	SELECT COUNT(*) FROM deleted
 func (q *Queries) DeleteUpstreamGatewayIssuer(ctx context.Context, issuer string) (int64, error) {
@@ -97,6 +98,7 @@ func (q *Queries) DisableUpstreamGatewayIssuer(ctx context.Context, issuer strin
 const listRetiredUpstreamGatewaySessionIssuerKIDs = `-- name: ListRetiredUpstreamGatewaySessionIssuerKIDs :many
 SELECT session_issuer_kid
 FROM router.upstream_gateway_retired_session_issuers
+WHERE retired_at > $1
 ORDER BY session_issuer_kid
 `
 
@@ -104,9 +106,10 @@ ORDER BY session_issuer_kid
 //
 //	SELECT session_issuer_kid
 //	FROM router.upstream_gateway_retired_session_issuers
+//	WHERE retired_at > $1
 //	ORDER BY session_issuer_kid
-func (q *Queries) ListRetiredUpstreamGatewaySessionIssuerKIDs(ctx context.Context) ([]string, error) {
-	rows, err := q.db.Query(ctx, listRetiredUpstreamGatewaySessionIssuerKIDs)
+func (q *Queries) ListRetiredUpstreamGatewaySessionIssuerKIDs(ctx context.Context, retiredAfter pgtype.Timestamptz) ([]string, error) {
+	rows, err := q.db.Query(ctx, listRetiredUpstreamGatewaySessionIssuerKIDs, retiredAfter)
 	if err != nil {
 		return nil, err
 	}

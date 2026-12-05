@@ -24,14 +24,16 @@ import (
 type fakeGatewayIssuerStore struct {
 	mu                       sync.Mutex
 	records                  map[string]auth.UpstreamGatewayIssuerRecord
-	retiredSessionIssuerKIDs []string
+	retiredSessionIssuerKIDs map[string]time.Time
+	clock                    *time.Time
 	failing                  error
 	failAfterOK              bool
 	lists                    int
 }
 
 func newFakeGatewayIssuerStore() *fakeGatewayIssuerStore {
-	return &fakeGatewayIssuerStore{records: map[string]auth.UpstreamGatewayIssuerRecord{}}
+	now := sessionClock
+	return &fakeGatewayIssuerStore{records: map[string]auth.UpstreamGatewayIssuerRecord{}, retiredSessionIssuerKIDs: map[string]time.Time{}, clock: &now}
 }
 
 func (s *fakeGatewayIssuerStore) ListUpstreamGatewayIssuers(context.Context) ([]auth.UpstreamGatewayIssuerRecord, error) {
@@ -81,17 +83,25 @@ func (s *fakeGatewayIssuerStore) DeleteUpstreamGatewayIssuer(_ context.Context, 
 		return auth.ErrUpstreamGatewayIssuerNotFound
 	}
 	delete(s.records, issuer)
-	s.retiredSessionIssuerKIDs = append(append(s.retiredSessionIssuerKIDs, record.RetiredSessionIssuerKIDs...), record.SessionIssuerKID)
+	for _, kid := range append(record.RetiredSessionIssuerKIDs, record.SessionIssuerKID) {
+		s.retiredSessionIssuerKIDs[kid] = *s.clock
+	}
 	return nil
 }
 
-func (s *fakeGatewayIssuerStore) ListRetiredUpstreamGatewaySessionIssuerKIDs(context.Context) ([]string, error) {
+func (s *fakeGatewayIssuerStore) ListRetiredUpstreamGatewaySessionIssuerKIDs(_ context.Context, retiredAfter time.Time) ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.failing != nil {
 		return nil, s.failing
 	}
-	return append([]string{}, s.retiredSessionIssuerKIDs...), nil
+	var kids []string
+	for kid, retiredAt := range s.retiredSessionIssuerKIDs {
+		if retiredAt.After(retiredAfter) {
+			kids = append(kids, kid)
+		}
+	}
+	return kids, nil
 }
 
 func (s *fakeGatewayIssuerStore) AddUpstreamGatewayPublicKey(_ context.Context, issuer string, key auth.UpstreamGatewayPublicKeyRecord) error {
@@ -135,6 +145,7 @@ func newStoreGatewayFixture(t *testing.T, static []auth.UpstreamGatewayIssuer) s
 	f := storeGatewayFixture{staticGatewayFixture: newStaticGatewayFixture(t), store: newFakeGatewayIssuerStore()}
 	now := sessionClock
 	f.clock = &now
+	f.store.clock = f.clock
 	f.svc = f.service(t, static, nil).WithUpstreamGatewayIssuerStore(f.store, func() time.Time { return *f.clock })
 	return f
 }
@@ -403,6 +414,18 @@ func TestDeleteUpstreamGatewayIssuer_KeepsRejectingItsSessions(t *testing.T) {
 	require.NoError(t, f.svc.DeleteUpstreamGatewayIssuer(ctx, staticGatewayIssuer))
 	principal, err = f.sessionPrincipal(t)
 	require.ErrorIs(t, err, auth.ErrInvalidToken, "a deleted gateway's sessions are rejected, not served as plain sessions")
+	assert.Nil(t, principal)
+}
+
+func TestDeleteUpstreamGatewayIssuer_StopsRejectingItsSessionIssuerOnceItsSessionsExpire(t *testing.T) {
+	f := newStoreGatewayFixture(t, nil)
+	ctx := context.Background()
+	require.NoError(t, f.store.UpsertUpstreamGatewayIssuer(ctx, f.issuerRecord()))
+	require.NoError(t, f.svc.DeleteUpstreamGatewayIssuer(ctx, staticGatewayIssuer))
+
+	*f.clock = f.clock.Add(auth.SessionTokenMaxLifetime + auth.SessionTokenLeeway + time.Second)
+	principal, err := f.sessionPrincipal(t)
+	require.NoError(t, err, "no session bound to the deleted gateway can still be valid, so its session issuer serves plain sessions again")
 	assert.Nil(t, principal)
 }
 

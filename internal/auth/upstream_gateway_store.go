@@ -50,7 +50,7 @@ type UpstreamGatewayIssuerStore interface {
 	UpsertUpstreamGatewayIssuer(ctx context.Context, record UpstreamGatewayIssuerRecord) error
 	DisableUpstreamGatewayIssuer(ctx context.Context, issuer string) error
 	DeleteUpstreamGatewayIssuer(ctx context.Context, issuer string) error
-	ListRetiredUpstreamGatewaySessionIssuerKIDs(ctx context.Context) ([]string, error)
+	ListRetiredUpstreamGatewaySessionIssuerKIDs(ctx context.Context, retiredAfter time.Time) ([]string, error)
 	AddUpstreamGatewayPublicKey(ctx context.Context, issuer string, key UpstreamGatewayPublicKeyRecord) error
 	RevokeUpstreamGatewayPublicKey(ctx context.Context, issuer, kid string) error
 }
@@ -110,7 +110,7 @@ func (c *upstreamGatewayIssuerCache) load(ctx context.Context, force bool) error
 	records, err := c.store.ListUpstreamGatewayIssuers(ctx)
 	var deletedKIDs []string
 	if err == nil {
-		deletedKIDs, err = c.store.ListRetiredUpstreamGatewaySessionIssuerKIDs(ctx)
+		deletedKIDs, err = c.store.ListRetiredUpstreamGatewaySessionIssuerKIDs(ctx, now.Add(-SessionTokenMaxLifetime-SessionTokenLeeway))
 	}
 	if err != nil {
 		if force {

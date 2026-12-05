@@ -59,7 +59,7 @@ func (s *gatewayIssuerStore) DeleteUpstreamGatewayIssuer(_ context.Context, issu
 	return nil
 }
 
-func (s *gatewayIssuerStore) ListRetiredUpstreamGatewaySessionIssuerKIDs(context.Context) ([]string, error) {
+func (s *gatewayIssuerStore) ListRetiredUpstreamGatewaySessionIssuerKIDs(context.Context, time.Time) ([]string, error) {
 	return nil, nil
 }
 
