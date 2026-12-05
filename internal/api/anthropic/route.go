@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 
+	"weave-os/router/internal/auth"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/ingress"
@@ -26,7 +27,7 @@ type AnthropicRouter interface {
 
 type CompactModelNamer func(routeDecisionAliases map[string]string, gatewayModelAliases map[string]map[string]string, provider, model string) string
 
-func RouteHandler(svc AnthropicRouter, compactModelName CompactModelNamer) gin.HandlerFunc {
+func RouteHandler(svc AnthropicRouter, authSvc *auth.Service, compactModelName CompactModelNamer) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		log := observability.FromGin(c)
 		compact := flags.RouteDecisionFormatFrom(c.Request.Context()) == flags.RouteDecisionFormatCompact
@@ -43,7 +44,14 @@ func RouteHandler(svc AnthropicRouter, compactModelName CompactModelNamer) gin.H
 			return
 		}
 
-		ctx := c.Request.Context()
+		body, err := withoutUpstreamGatewayEndUser(c.Request.Context(), body)
+		if err != nil {
+			fail(http.StatusBadRequest, "invalid_request_error", middleware.RouteErrorInvalidRequest, "Request body must be a JSON object.")
+			return
+		}
+		ctx := stashClientIdentity(c.Request.Context(), c.Request.Header, body)
+		ctx = auth.ResolveUserIdentityFromContext(ctx, authSvc, middleware.InstallationFrom(c), middleware.APIKeyFrom(c), requestcontext.CallerFrom(ctx))
+		c.Request = c.Request.WithContext(ctx)
 		decision, routeErr := svc.RouteAnthropicRequest(ctx, body, c.Request.Header)
 		if routeErr != nil {
 			if errors.Is(routeErr, ingress.ErrRequestNotJSONObject) {

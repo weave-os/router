@@ -2,12 +2,14 @@ package proxy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
 	"slices"
 	"strings"
 	"time"
 
+	"weave-os/router/internal/auth"
 	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/flags"
@@ -19,14 +21,16 @@ import (
 	"weave-os/router/internal/router/continuity"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/routingpolicy"
+	"weave-os/router/internal/telemetry/turnrecord"
 )
 
-func mintRouteUsageToken(ctx context.Context, tokens conversation.RouteUsageTokens, strategy router.Strategy, rec continuity.TurnHistoryRecord) string {
+func mintRouteUsageToken(ctx context.Context, tokens conversation.RouteUsageTokens, strategy router.Strategy, rec continuity.TurnHistoryRecord, telemetryPayload json.RawMessage) string {
 	token, err := tokens.Mint(conversation.RouteUsageClaims{
 		InstallationID: rec.InstallationID, SessionKey: rec.SessionKey, PinRole: rec.PinRole, Strategy: strategy,
 		ServedModel: rec.Usage.ServedModel, ServedProvider: rec.Usage.ServedProvider, DecidedAtMicros: rec.Usage.EndedAt.UnixMicro(),
 		PriorServedModel: rec.Usage.PriorServedModel, SessionEverSwitched: rec.Usage.SessionEverSwitched,
 		MessageCount: rec.Usage.MessageCount, CacheWriteTTL: rec.Usage.CacheWriteTTL,
+		Telemetry: telemetryPayload,
 	})
 	if err != nil && !errors.Is(err, conversation.ErrHandoffUnavailable) {
 		observability.FromContext(ctx).Warn("Failed to mint route usage token", "err", err)
@@ -59,9 +63,30 @@ func (r RouteUsageRecorder) RecordRouteUsage(ctx context.Context, token string, 
 	}
 	usage.PromptTokens = servedPromptTokens(usage.ServedProvider, usage.InputTokens, usage.CachedReadTokens, usage.CachedWriteTokens)
 	rows := routingpolicy.NewSessionPins(s.pinStore, s.clock.Now, claims.Strategy).HistoryRows()
-	return s.strategyPorts.History.RecordRouteUsage(routingpolicy.StrategyContext(ctx, claims.Strategy), rows, continuity.RouteUsageRecord{
+	applied, err := s.strategyPorts.History.RecordRouteUsage(routingpolicy.StrategyContext(ctx, claims.Strategy), rows, continuity.RouteUsageRecord{
 		SessionKey: claims.SessionKey, PinRole: claims.PinRole, DecidedModel: claims.ServedModel, DecidedAt: time.UnixMicro(claims.DecidedAtMicros), Usage: usage,
 	})
+	if err != nil {
+		return applied, err
+	}
+	if params, ok := turnrecord.BuildRouteUsageParams(turnrecord.RouteUsageParamsInput{
+		InstallationID:   claims.InstallationID,
+		SessionKey:       claims.SessionKey[:],
+		PinRole:          claims.PinRole,
+		Strategy:         string(claims.Strategy),
+		ServedProvider:   claims.ServedProvider,
+		PriorServedModel: claims.PriorServedModel,
+		DecidedAt:        time.UnixMicro(claims.DecidedAtMicros),
+		Now:              s.clock.Now(),
+		FallbackAPIKeyID: requestcontext.APIKeyIDFromContext(ctx),
+		FallbackUserID:   auth.UserIDFrom(ctx),
+		TelemetryPayload: claims.Telemetry,
+		Usage:            usage,
+		Report:           report,
+	}); ok {
+		s.fireTelemetry(ctx, params)
+	}
+	return applied, nil
 }
 
 func routeUsageServedModel(ctx context.Context, claims conversation.RouteUsageClaims, reported string) string {

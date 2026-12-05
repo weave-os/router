@@ -10,10 +10,13 @@ type RouteResult struct {
 }
 
 type RouteUsageReport struct {
-	Model                    string
-	InputTokens              int
-	CacheReadInputTokens     int
-	CacheCreationInputTokens int
-	OutputTokens             int
-	OutputLimitReached       bool
+	Model                      string
+	StopReason                 string
+	InputTokens                int
+	CacheReadInputTokens       int
+	CacheCreationInputTokens   int
+	CacheCreation1hInputTokens int
+	OutputTokens               int
+	OutputLimitReached         bool
+	InferenceGeo               string
 }

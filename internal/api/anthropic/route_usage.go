@@ -87,12 +87,33 @@ func parseRouteUsageReport(body []byte) (router.RouteUsageReport, string) {
 		}
 		counts[field] = int(value.Int())
 	}
+	stopReason := strings.TrimSpace(gjson.GetBytes(body, "stop_reason").String())
+	cacheCreation1h := 0
+	if ephemeral1h := usage.Get("cache_creation.ephemeral_1h_input_tokens"); ephemeral1h.Exists() && ephemeral1h.Type != gjson.Null {
+		if ephemeral1h.Type != gjson.Number || ephemeral1h.Num < 0 || ephemeral1h.Num != math.Trunc(ephemeral1h.Num) || ephemeral1h.Num > math.MaxInt32 {
+			return router.RouteUsageReport{}, "usage.cache_creation.ephemeral_1h_input_tokens must be a non-negative integer."
+		}
+		cacheCreation1h = int(ephemeral1h.Int())
+	}
+	inferenceGeo := ""
+	if geo := usage.Get("inference_geo"); geo.Exists() && geo.Type != gjson.Null {
+		if geo.Type != gjson.String {
+			return router.RouteUsageReport{}, "usage.inference_geo must be a string."
+		}
+		switch strings.TrimSpace(geo.Str) {
+		case "us", "global":
+			inferenceGeo = strings.TrimSpace(geo.Str)
+		}
+	}
 	return router.RouteUsageReport{
-		Model:                    strings.TrimSpace(model.Str),
-		OutputLimitReached:       gjson.GetBytes(body, "stop_reason").String() == stopReasonMaxTokens,
-		InputTokens:              counts[usageInputTokens],
-		CacheReadInputTokens:     counts[usageCacheReadInputTokens],
-		CacheCreationInputTokens: counts[usageCacheCreationInputTokens],
-		OutputTokens:             counts[usageOutputTokens],
+		Model:                      strings.TrimSpace(model.Str),
+		StopReason:                 stopReason,
+		OutputLimitReached:         stopReason == stopReasonMaxTokens,
+		InputTokens:                counts[usageInputTokens],
+		CacheReadInputTokens:       counts[usageCacheReadInputTokens],
+		CacheCreationInputTokens:   counts[usageCacheCreationInputTokens],
+		CacheCreation1hInputTokens: cacheCreation1h,
+		OutputTokens:               counts[usageOutputTokens],
+		InferenceGeo:               inferenceGeo,
 	}, ""
 }

@@ -37,7 +37,7 @@ func serveAliasedCompactRoute(t *testing.T, decision router.Decision, routeModel
 		c.Request = c.Request.WithContext(ctx)
 		c.Next()
 	})
-	engine.POST("/v1/route", anthropicapi.RouteHandler(newTestService(&fakeRouter{decision: decision}, "", nil), compactRouteModelName))
+	engine.POST("/v1/route", anthropicapi.RouteHandler(newTestService(&fakeRouter{decision: decision}, "", nil), nil, compactRouteModelName))
 	rec := httptest.NewRecorder()
 	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/route", bytes.NewReader([]byte(body))))
 	var got map[string]any
