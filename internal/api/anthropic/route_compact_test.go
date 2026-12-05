@@ -204,19 +204,3 @@ func TestRouteHandler_FullStillRoutesConcreteModels(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, rec.Code)
 }
-
-func TestRouteHandler_CompactRejectsARefusedForcedModelAsInvalid(t *testing.T) {
-	decision := router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-opus-5-5", Reason: "hard_task"}
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/route", bytes.NewReader([]byte(compactRouteBody)))
-	req.Header.Set("x-weave-force-model", "not-a-real-model")
-	rec := httptest.NewRecorder()
-
-	compactRouteEngine(&fakeRouter{decision: decision}, "").ServeHTTP(rec, req)
-
-	require.Equal(t, http.StatusBadRequest, rec.Code, "a refused force is a client error, not a retryable routing outage")
-	var got map[string]any
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-	errObj, ok := got["error"].(map[string]any)
-	require.True(t, ok)
-	assert.Equal(t, "invalid_request", errObj["code"])
-}

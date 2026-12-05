@@ -46,9 +46,13 @@ func RouteHandler(svc AnthropicRouter, compactModelName CompactModelNamer) gin.H
 		ctx := c.Request.Context()
 		decision, routeErr := svc.RouteAnthropicRequest(ctx, body, c.Request.Header)
 		if routeErr != nil {
-			if message, invalid := routeInvalidRequestMessage(routeErr); invalid {
-				log.Warn("Invalid route request", "err", routeErr)
-				fail(http.StatusBadRequest, "invalid_request_error", middleware.RouteErrorInvalidRequest, message)
+			if errors.Is(routeErr, ingress.ErrRequestNotJSONObject) {
+				fail(http.StatusBadRequest, "invalid_request_error", middleware.RouteErrorInvalidRequest, "Request body must be a JSON object.")
+				return
+			}
+			if errors.Is(routeErr, router.ErrInvalidRoutingKnobs) {
+				log.Warn("Invalid routing knobs supplied on route", "err", routeErr)
+				fail(http.StatusBadRequest, "invalid_request_error", middleware.RouteErrorInvalidRequest, "Invalid routing knobs supplied.")
 				return
 			}
 			if errors.Is(routeErr, router.ErrPolicyPinUnavailable) {
@@ -91,19 +95,6 @@ func readRouteBody(c *gin.Context, fail func(status int, errType string, code mi
 		return nil, false
 	}
 	return body, true
-}
-
-func routeInvalidRequestMessage(routeErr error) (string, bool) {
-	switch {
-	case errors.Is(routeErr, ingress.ErrRequestNotJSONObject):
-		return "Request body must be a JSON object.", true
-	case errors.Is(routeErr, router.ErrInvalidRoutingKnobs):
-		return "Invalid routing knobs supplied.", true
-	case errors.Is(routeErr, router.ErrForcedModelRefused):
-		return routeErr.Error(), true
-	default:
-		return "", false
-	}
 }
 
 func compactRouteInputValid(c *gin.Context, body []byte) bool {

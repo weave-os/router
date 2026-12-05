@@ -34,19 +34,10 @@ func (c routeChatCommands) apply(
 	threadSessionKey := deriveSessionKeyForRequest(ctx, env, apiKeyID)
 	forceModelSessionKey := deriveForceModelSessionKeyForRequest(ctx, env, apiKeyID, threadSessionKey)
 	forceModel := ""
-	if cmd, hasCmd := env.ExtractForceModelCommand(); hasCmd && c.s.pinStore != nil {
-		if err := routeDecisionForceRefusal(cmd.Model, routeModels); !cmd.Clear && err != nil {
-			return ctx, "", err
-		}
-		forcedModel, ack, err := forceModelCommands(c).apply(ctx, strategy, cmd, installationID, threadSessionKey, forceModelSessionKey)
+	if cmd, hasCmd := env.ExtractForceModelCommand(); hasCmd && c.s.pinStore != nil && (cmd.Clear || routeDecisionForceRefusal(cmd.Model, routeModels) == nil) {
+		forcedModel, _, err := forceModelCommands(c).apply(ctx, strategy, cmd, installationID, threadSessionKey, forceModelSessionKey)
 		if err != nil {
 			return ctx, "", err
-		}
-		switch ack.force.rejection {
-		case forceUnknownModel:
-			return ctx, "", &ForcedModelUnknownError{Model: cmd.Model}
-		case forceExcludedModel:
-			return ctx, "", forcedModelExcluded(cmd.Model, ack.force.reason)
 		}
 		forceModel = forcedModel
 	}

@@ -99,30 +99,31 @@ func TestRouteDecision_ForceModelHeaderServesForcedModelAndPinsSession(t *testin
 	assert.Equal(t, "claude-sonnet-5-5", unrelated.Model, "another session does not inherit the force pin")
 }
 
-func TestRouteDecision_ForceModelOutsideRouteDecisionModelsIsRefusedWithoutPinning(t *testing.T) {
-	for name, forced := range map[string]struct {
-		body    string
-		headers func() http.Header
-	}{
-		"header": {body: routeForceFollowUp, headers: func() http.Header {
-			h := routeForceHeaders()
-			h.Set(requestcontext.ForceModelHeader, "claude-opus-5-5")
-			return h
-		}},
-		"command": {body: routeForceCommand, headers: routeForceHeaders},
-	} {
-		t.Run(name, func(t *testing.T) {
-			svc, _ := routeForceModelSetup()
-			ctx := routeForceModelContractCtx("claude-sonnet-5-5")
+func TestRouteDecision_ForceModelHeaderOutsideRouteDecisionModelsIsRefusedWithoutPinning(t *testing.T) {
+	svc, _ := routeForceModelSetup()
+	ctx := routeForceModelContractCtx("claude-sonnet-5-5")
+	headers := routeForceHeaders()
+	headers.Set(requestcontext.ForceModelHeader, "claude-opus-5-5")
 
-			_, err := svc.RouteAnthropicRequest(ctx, []byte(forced.body), forced.headers())
-			require.ErrorIs(t, err, proxy.ErrForcedModelExcluded, "the compact response cannot return a model outside the route decision models")
+	_, err := svc.RouteAnthropicRequest(ctx, []byte(routeForceFollowUp), headers)
+	require.ErrorIs(t, err, proxy.ErrForcedModelExcluded, "the compact response cannot return a model outside the route decision models")
 
-			later, err := svc.RouteAnthropicRequest(ctx, []byte(routeForceFollowUp), routeForceHeaders())
-			require.NoError(t, err)
-			assert.Equal(t, "claude-sonnet-5-5", later.Model, "a refused force does not pin the session")
-		})
-	}
+	later, err := svc.RouteAnthropicRequest(ctx, []byte(routeForceFollowUp), routeForceHeaders())
+	require.NoError(t, err)
+	assert.Equal(t, "claude-sonnet-5-5", later.Model, "a refused force does not pin the session")
+}
+
+func TestRouteDecision_ForceModelCommandOutsideRouteDecisionModelsIsIgnored(t *testing.T) {
+	svc, _ := routeForceModelSetup()
+	ctx := routeForceModelContractCtx("claude-sonnet-5-5")
+
+	command, err := svc.RouteAnthropicRequest(ctx, []byte(routeForceCommand), routeForceHeaders())
+	require.NoError(t, err)
+	assert.Equal(t, "claude-sonnet-5-5", command.Model, "a command the compact response cannot honour is routed normally")
+
+	later, err := svc.RouteAnthropicRequest(ctx, []byte(routeForceFollowUp), routeForceHeaders())
+	require.NoError(t, err)
+	assert.Equal(t, "claude-sonnet-5-5", later.Model, "an ignored command does not pin the session")
 }
 
 func TestRouteDecision_ForceModelCommandPinsLaterTurns(t *testing.T) {
@@ -176,11 +177,14 @@ func TestRouteDecision_RouterFeedbackCommandIsRecorded(t *testing.T) {
 	assert.Equal(t, "got stuck on the wrong model", feedbackStore.events[0].Feedback)
 }
 
-func TestRouteDecision_RejectedForceModelCommandIsRefused(t *testing.T) {
+func TestRouteDecision_RejectedForceModelCommandLeavesTheHeaderInCharge(t *testing.T) {
 	svc, ctx := routeForceModelSetup()
 	command := `{"model":"weave-auto","system":"sys","messages":[{"role":"user","content":"/force-model not-a-real-model"}]}`
+	headers := routeForceHeaders()
+	headers.Set(requestcontext.ForceModelHeader, "claude-opus-5-5")
 
-	_, err := svc.RouteAnthropicRequest(ctx, []byte(command), routeForceHeaders())
+	decision, err := svc.RouteAnthropicRequest(ctx, []byte(command), headers)
 
-	require.ErrorIs(t, err, proxy.ErrForcedModelUnknown, "a rejected command is refused like the same model in x-weave-force-model")
+	require.NoError(t, err)
+	assert.Equal(t, "claude-opus-5-5", decision.Model, "a rejected command is ignored and the header still forces the turn")
 }

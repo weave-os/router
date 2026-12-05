@@ -11,8 +11,6 @@ var ErrAllowlistEmptiesPool = fmt.Errorf("router: model allowlist leaves no elig
 
 var ErrInvalidRoutingKnobs = errors.New("router: invalid routing knobs")
 
-var ErrForcedModelRefused = errors.New("router: forced model refused")
-
 var ErrRoutingUnavailable = errors.New("router: routing unavailable")
 
 var ErrHMMUnavailable = errors.New("hmm: policy router unavailable")

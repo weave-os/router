@@ -32,9 +32,7 @@ func (e *ForcedModelUnknownError) Error() string {
 	return fmt.Sprintf("%q is not a known model", e.Model)
 }
 
-func (e *ForcedModelUnknownError) Unwrap() []error {
-	return []error{ErrForcedModelUnknown, router.ErrForcedModelRefused}
-}
+func (e *ForcedModelUnknownError) Unwrap() error { return ErrForcedModelUnknown }
 
 var forceModelExamples = fmt.Sprintf("opus, %s, %s, or %s",
 	routingpolicy.ForceModelAliases["opus"], routingpolicy.ForceModelAliases["gpt"], routingpolicy.ForceModelAliases["gemini"])
