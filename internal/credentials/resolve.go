@@ -59,10 +59,10 @@ func Resolve(facts requestcontext.RequestFacts, provider string, skip Suppressio
 	if creds != nil {
 		return Resolution{Credentials: creds}
 	}
-	return Resolution{Clear: clearOnMiss(provider, suppressed)}
+	return Resolution{Clear: shouldClearCredentials(provider, suppressed)}
 }
 
-func clearOnMiss(provider string, suppressed bool) bool {
+func shouldClearCredentials(provider string, suppressed bool) bool {
 	return suppressed || !providers.AcceptsInboundCredentials(provider)
 }
 
