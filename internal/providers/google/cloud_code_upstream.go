@@ -1,6 +1,7 @@
 package google
 
 import (
+	"io"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -34,12 +35,9 @@ func NewCloudCodeUpstream(baseURL string) (*CloudCodeUpstream, error) {
 				}
 			}
 		},
-		ModifyResponse: func(response *http.Response) error {
-			providers.RemoveUpstreamOriginHeaders(response.Header)
-			return nil
-		},
-		Transport:     providerhttp.NewTransport(5*time.Second, 5*time.Second),
-		FlushInterval: -1,
+		ModifyResponse: filterCloudCodeResponse,
+		Transport:      providerhttp.NewTransport(5*time.Second, 5*time.Second),
+		FlushInterval:  -1,
 	}}, nil
 }
 
@@ -48,4 +46,32 @@ func (u *CloudCodeUpstream) Forward(w http.ResponseWriter, r *http.Request, upst
 	out.URL.Path = upstreamPath
 	out.URL.RawPath = ""
 	u.proxy.ServeHTTP(w, out)
+}
+
+func filterCloudCodeResponse(response *http.Response) error {
+	providers.RemoveUpstreamOriginHeaders(response.Header)
+	providers.RemoveUpstreamOriginHeaders(response.Trailer)
+	if response.Body != nil && response.StatusCode != http.StatusSwitchingProtocols {
+		response.Body = &cloudCodeTrailerFilter{ReadCloser: response.Body, response: response}
+	}
+	return nil
+}
+
+type cloudCodeTrailerFilter struct {
+	io.ReadCloser
+	response *http.Response
+}
+
+func (body *cloudCodeTrailerFilter) Read(p []byte) (int, error) {
+	n, err := body.ReadCloser.Read(p)
+	if err == io.EOF {
+		providers.RemoveUpstreamOriginHeaders(body.response.Trailer)
+	}
+	return n, err
+}
+
+func (body *cloudCodeTrailerFilter) Close() error {
+	err := body.ReadCloser.Close()
+	providers.RemoveUpstreamOriginHeaders(body.response.Trailer)
+	return err
 }

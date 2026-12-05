@@ -54,3 +54,25 @@ func TestCloudCodeUpstreamForwardsOnlyTheGoogleSignIn(t *testing.T) {
 	}
 	assert.JSONEq(t, `{"currentTier":{"id":"free-tier"}}`, recorder.Body.String())
 }
+
+func TestCloudCodeUpstreamAppliesOriginPolicyToTrailers(t *testing.T) {
+	upstreamServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Add("Trailer", "X-Fixture-Metric, Server")
+		_, _ = io.WriteString(w, "fixture response")
+		w.Header().Set("X-Fixture-Metric", "kept")
+		w.Header().Set("Server", "internal fixture")
+	}))
+	defer upstreamServer.Close()
+	upstream, err := google.NewCloudCodeUpstream(upstreamServer.URL)
+	require.NoError(t, err)
+
+	recorder := httptest.NewRecorder()
+	upstream.Forward(recorder, httptest.NewRequest(http.MethodPost, "/fixture", nil), "/fixture")
+	result := recorder.Result()
+	defer result.Body.Close()
+	assert.Equal(t, http.StatusOK, result.StatusCode)
+	assert.Equal(t, "fixture response", recorder.Body.String())
+	assert.Equal(t, "X-Fixture-Metric", result.Header.Get("Trailer"))
+	assert.Equal(t, "kept", result.Trailer.Get("X-Fixture-Metric"))
+	assert.Empty(t, result.Trailer.Get("Server"))
+}
