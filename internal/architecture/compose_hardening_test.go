@@ -1,7 +1,10 @@
 package architecture_test
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -42,7 +45,7 @@ func TestSelfHostedComposePinsBundledPostgresRelease(t *testing.T) {
 	content, err := os.ReadFile(filepath.Join(repositoryRoot(t), "deploy", "selfhosted", "docker-compose.yml"))
 	require.NoError(t, err)
 	var compose composeFile
-	require.NoError(t, yaml.Unmarshal(content, &compose))
+	require.NoError(t, decodeSingleCompose(content, &compose))
 	require.Contains(t, compose.Services, "postgres", "expected a bundled Postgres service")
 	assert.Empty(t, unpinnedPostgresServices(compose), "pin each bundled Postgres image to a Postgres 15 Alpine patch tag and multi-platform SHA-256 digest")
 }
@@ -128,9 +131,33 @@ services:
 `)), "demo: port 1: unsupported Compose short port syntax")
 }
 
+func TestComposeChecksRequireSingleYAMLDocument(t *testing.T) {
+	const doc = "---\nservices: {}\n"
+	var compose composeFile
+	require.NoError(t, decodeSingleCompose([]byte(doc), &compose))
+	require.ErrorContains(t, decodeSingleCompose([]byte(doc+"---\nx-note: extra document\n"), &compose), "expected exactly one YAML document")
+	require.ErrorContains(t, decodeSingleCompose([]byte(doc+"---\n"), &compose), "expected exactly one YAML document")
+}
+
+func decodeSingleCompose(content []byte, compose *composeFile) error {
+	decoder := yaml.NewDecoder(bytes.NewReader(content))
+	if err := decoder.Decode(compose); err != nil {
+		return err
+	}
+	var extra yaml.Node
+	switch err := decoder.Decode(&extra); {
+	case errors.Is(err, io.EOF):
+		return nil
+	case err != nil:
+		return fmt.Errorf("invalid trailing Compose YAML: %w", err)
+	default:
+		return fmt.Errorf("expected exactly one YAML document in the tracked Compose file")
+	}
+}
+
 func checkDevComposeLoopback(content []byte) error {
 	var compose composeFile
-	if err := yaml.Unmarshal(content, &compose); err != nil {
+	if err := decodeSingleCompose(content, &compose); err != nil {
 		return err
 	}
 	if compose.Include.Kind != 0 {
