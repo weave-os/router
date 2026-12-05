@@ -146,8 +146,9 @@ func (f Features) defaultStrategy() router.Strategy {
 	return f.DefaultStrategy
 }
 
-func registerValidate(adminAuthed *gin.RouterGroup, billingSvc *billing.Service, features Features) {
+func registerValidate(adminAuthed *gin.RouterGroup, billingSvc *billing.Service, features Features, productScope []gin.HandlerFunc) {
 	adminAuthed.GET("/validate", admin.ValidateHandler)
+	adminAuthed.GET("/validate/codex/requires-openai-auth", append(productScope, admin.CodexRequiresOpenAIAuthHandler)...)
 	for surface, routePath := range map[string]string{"messages": requestcontext.RoutePathMessages, "responses": requestcontext.RoutePathResponses} {
 		var fundingCheck []gin.HandlerFunc
 		if features.SubscriberAllowance != nil {
@@ -260,7 +261,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 	threadHandlers = append(threadHandlers, classifierapi.StartThreadHandler(services.ClassifierThreads))
 	engine.POST("/v1/router/threads", threadHandlers...)
 	adminAuthed.Use(servingAdmissionMiddleware...)
-	registerValidate(adminAuthed, billingSvc, features)
+	registerValidate(adminAuthed, billingSvc, features, subscriberProductScopeMiddleware)
 	adminAuthed.POST("/v1/client-events", admin.ClientEventHandler(authSvc))
 	if authSvc.SubscriptionAccountsEnabled() {
 		subscriptionGroup := engine.Group("/v1", middleware.WithTimeout(subscriptionAccountTimeout), middleware.WithAuth(authSvc, byokRequiresOptIn, features.ServingAdmission))

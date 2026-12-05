@@ -16,7 +16,20 @@ trap 'rm -rf "$work"' EXIT
 home="$work/home"
 fake_bin="$work/bin"
 mkdir -p "$home" "$fake_bin"
-printf '%s\n' '#!/usr/bin/env bash' 'exit 22' >"$fake_bin/curl"
+cat >"$fake_bin/curl" <<'CURL'
+#!/usr/bin/env bash
+url="${!#}"
+[ "$url" = "https://router.weaveos.com/validate/codex/requires-openai-auth" ] || exit 22
+case "${auth_reply:-}" in
+  false|true) status=200; body="$auth_reply" ;;
+  404) status=404; body=false ;; # Even a false body requires a successful status.
+  *) exit 7 ;;
+esac
+while [ "$#" -gt 1 ] && [ "$1" != "-o" ]; do shift; done
+[ "$1" = "-o" ] || exit 1
+printf '%s' "$body" >"$2"
+printf '%s' "$status"
+CURL
 chmod +x "$fake_bin/curl"
 test_path="$fake_bin:$PATH"
 
@@ -64,6 +77,26 @@ with open(sys.argv[1], "rb") as config_file:
 assert config.get(sys.argv[2]) == sys.argv[3], config.get(sys.argv[2])
 PY
 }
+
+# Reinstall the same hosted config as the key changes plans. An older or
+# unreachable router must restore the default for both managed providers.
+for reply in true false 404 false offline; do
+  auth_reply="$reply" run_hosted_install
+  expected=true
+  [ "$reply" != false ] || expected=false
+  python3 - "$home/.codex/config.toml" "$expected" <<'PYTHON' || fail "wrong Codex auth for $reply"
+import sys
+import tomllib
+
+with open(sys.argv[1], "rb") as f:
+    providers = tomllib.load(f)["model_providers"]
+for name in ("weave", "weave-beta"):
+    provider = providers[name]
+    expected = sys.argv[2] == "true"
+    assert provider["requires_openai_auth"] is expected, name
+    assert provider.get("experimental_bearer_token") == (None if expected else "rk_test_key"), name
+PYTHON
+done
 
 # Old installer versions placed Markdown wrappers here, but current Codex does
 # not discover them as slash commands. The upgrade must remove only those

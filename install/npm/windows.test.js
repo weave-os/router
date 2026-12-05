@@ -17,6 +17,10 @@ const server = http.createServer((request, response) => {
   const keyIsAccepted = request.headers["x-weave-router-key"] !== "rk_rejected";
   const routerIsDown = request.url.startsWith("/down/");
   const route = request.url.replace(/^\/down/, "");
+  if (route === "/validate/codex/requires-openai-auth" && !routerIsDown) {
+    response.end(JSON.stringify(request.headers["x-weave-router-key"] !== "rk_max"));
+    return;
+  }
   if (route === "/validate" && !keyIsAccepted) response.writeHead(401);
   else response.writeHead((route === "/health" && !routerIsDown) || route === "/validate" ? 200 : 404);
   response.end("{}");
@@ -96,6 +100,16 @@ test("the native installer writes each client's config and keeps existing settin
   const piSettings = JSON.parse(fs.readFileSync(path.join(temporaryHome, ".pi", "agent", "settings.json"), "utf8"));
   assert.equal(piSettings.defaultProvider, "weave");
   assert.equal(piSettings.defaultModel, "auto");
+});
+
+test("Codex installation only skips OpenAI auth when the router confirms it", async () => {
+  const home = path.join(temporaryHome, "codex-plan");
+  for (const [key, url, expected] of [["rk_max", baseUrl, false], ["rk_boost", baseUrl, true], ["rk_max", baseUrl + "/down", true]]) {
+    await runInstallerAt(home, ["--codex", "--non-interactive", "--base-url", url], { envOverrides: { WEAVE_ROUTER_KEY: key } });
+    const config = TOML.parse(fs.readFileSync(path.join(home, ".codex", "config.toml"), "utf8"));
+    assert.equal(config.model_providers.weave.requires_openai_auth, expected);
+    assert.equal(config.model_providers.weave.experimental_bearer_token, expected ? undefined : key);
+  }
 });
 
 test("native uninstall removes the managed Claude routing variables", async () => {
