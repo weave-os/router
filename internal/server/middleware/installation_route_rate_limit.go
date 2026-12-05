@@ -32,7 +32,7 @@ func routeUsageBucket(installationID string) string {
 	return uuid.NewSHA1(parsed, []byte("route_usage")).String()
 }
 
-func withInstallationRouteBucket(limiter RouteRateLimiter, defaultPerMinute int, bucket func(installationID string) string, exceeded string) gin.HandlerFunc {
+func withInstallationRouteBucket(limiter RouteRateLimiter, defaultPerMinute int, bucket func(installationID string) string, limitMessage string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		installation := InstallationFrom(c)
 		if limiter == nil || installation == nil {
@@ -59,7 +59,7 @@ func withInstallationRouteBucket(limiter RouteRateLimiter, defaultPerMinute int,
 		c.Header("Retry-After", retryAfterSeconds)
 		c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": gin.H{
 			"code":    string(RouteErrorRateLimited),
-			"message": exceeded + ". Retry after " + retryAfterSeconds + "s.",
+			"message": limitMessage + ". Retry after " + retryAfterSeconds + "s.",
 		}})
 	}
 }

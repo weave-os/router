@@ -30,8 +30,6 @@ type RouteUsageClaims struct {
 	CacheWriteTTL       time.Duration                  `json:"cache_ttl,omitempty"`
 }
 
-func (c RouteUsageClaims) DecidedAt() time.Time { return time.UnixMicro(c.DecidedAtMicros) }
-
 type RouteUsageTokens struct {
 	Secret []byte
 	Now    func() time.Time

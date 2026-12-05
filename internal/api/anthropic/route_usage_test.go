@@ -2,6 +2,7 @@ package anthropic_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -50,7 +51,7 @@ func TestRouteUsageHandler_ForwardsAnAnthropicResponseUnmapped(t *testing.T) {
 	require.Equal(t, http.StatusAccepted, rec.Code)
 	assert.JSONEq(t, `{"applied":true}`, rec.Body.String())
 	assert.Equal(t, "signed-token", recorder.token)
-	assert.Equal(t, router.RouteUsageReport{Model: "claude-sonnet-5-5", StopReason: "max_tokens", InputTokens: 12, CacheReadInputTokens: 900, CacheCreationInputTokens: 30, OutputTokens: 45}, recorder.report)
+	assert.Equal(t, router.RouteUsageReport{Model: "claude-sonnet-5-5", OutputLimitReached: true, InputTokens: 12, CacheReadInputTokens: 900, CacheCreationInputTokens: 30, OutputTokens: 45}, recorder.report)
 }
 
 func TestRouteUsageHandler_Errors(t *testing.T) {
@@ -66,6 +67,7 @@ func TestRouteUsageHandler_Errors(t *testing.T) {
 		{name: "missing usage", token: "t", body: `{"model":"m"}`, status: http.StatusBadRequest, want: `{"error":{"code":"invalid_request","message":"Request body must include a usage object."}}`},
 		{name: "negative count", token: "t", body: `{"model":"m","usage":{"output_tokens":-1}}`, status: http.StatusBadRequest, want: `{"error":{"code":"invalid_request","message":"usage.output_tokens must be a non-negative integer."}}`},
 		{name: "expired or foreign token", token: "t", body: valid, err: router.ErrRouteUsageTokenInvalid, status: http.StatusNotFound, want: `{"error":{"code":"route_not_found","message":"Route token is expired, invalid, or was issued to another installation."}}`},
+		{name: "history store unavailable", token: "t", body: valid, err: errors.New("store down"), status: http.StatusServiceUnavailable, want: `{"error":{"code":"unavailable","message":"Route usage could not be recorded. Retry later."}}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

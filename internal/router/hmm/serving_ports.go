@@ -85,6 +85,6 @@ func (servingPorts) RecordDecisionHistory(ctx context.Context, rows continuity.H
 	return RecordDecisionHistory(ctx, rows, rec)
 }
 
-func (servingPorts) RecordRouteUsage(ctx context.Context, rows continuity.HistoryRows, rec continuity.RouteUsageRecord) bool {
+func (servingPorts) RecordRouteUsage(ctx context.Context, rows continuity.HistoryRows, rec continuity.RouteUsageRecord) (bool, error) {
 	return RecordRouteUsage(ctx, rows, rec)
 }

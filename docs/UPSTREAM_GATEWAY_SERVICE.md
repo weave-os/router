@@ -150,7 +150,7 @@ mode.
   carries `requested_model` (the `weave-*` selector) and `installation_id`.
 - **Usage callback.** When a compact HMM decision is recorded on the
   session's switch history, the `/v1/route` response carries an
-  `x-weave-route-token` header (an opaque signed token, valid for 1 hour; the
+  `x-weave-route-token` header (a signed token the gateway treats as opaque, valid for 1 hour; the
   JSON body is unchanged). It is never issued for `full` decisions,
   hard-pinned or caller-model passthrough turns, other strategies, or
   `/v1/messages`, and only when `ROUTER_PI_HANDOFF_SECRET` is configured.
@@ -163,20 +163,24 @@ mode.
   non-streaming response body can be forwarded; for a stream, send
   `message_start`'s `model` and `usage` merged with the final
   `message_delta`'s `usage` and `stop_reason`. `model` is the model that
-  actually served: the returned name records the decision, and a fallback name
-  is resolved through the installation's route-decision aliases and gateway
-  alias map. The router writes the counts, the served model and the turn end
-  onto the switch-history row, and `stop_reason: "max_tokens"` marks the
-  output limit. It writes no usage, telemetry or billing row. The response is
+  actually served. A name that resolves, through the installation's
+  route-decision aliases and gateway alias map, to a different route-decision
+  model the request may use is recorded as a fallback; any other name,
+  including a provider-native ID, is recorded as the decided model. The
+  router writes the counts, the served model and the turn end onto the
+  switch-history row, and `stop_reason: "max_tokens"` marks the output limit.
+  It writes no usage, telemetry or billing row. The write applies atomically
+  only while the row still holds this decision. The response is
   `202 {"applied": true|false}` with an `X-Request-Id`; `applied` is `false`
-  when the session has a newer decision, the callback is a repeat, or `model`
-  is unknown. Errors use the envelope below: `400 invalid_request` (missing
-  token header, malformed body, missing `model` or `usage`, a negative or
-  non-integer count), `401` as on `/v1/route`, `404 route_not_found` (token
-  expired, invalid, or issued to another installation) and `429 rate_limited`
-  with `Retry-After`. Callbacks have their own per-installation bucket, the
-  same size as `route_requests_per_minute`, shared across hosts. Retry only on
-  `429` or `5xx`.
+  when the session has a newer decision or the callback is a repeat. Errors
+  use the envelope below: `400 invalid_request` (missing token header,
+  malformed body, missing `model` or `usage`, a negative or non-integer
+  count), `401` and `403` as on `/v1/route`, `404 route_not_found` (token
+  expired, invalid, or issued to another installation), `429 rate_limited`
+  with `Retry-After` and `503 unavailable` (the history store failed).
+  Callbacks have their own per-installation bucket, the same size as
+  `route_requests_per_minute`, shared across hosts. Retry only on `429` or
+  `5xx`.
 - **Errors.** In compact mode every error after authentication is
   `{"error":{"code","message"}}`, plus `beta_url` on
   `421 misdirected_serving_channel`. A rejected body (`400`, or `413` over

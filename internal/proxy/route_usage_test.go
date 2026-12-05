@@ -24,7 +24,7 @@ func TestRecordRouteUsage_WritesGatewayUsageOntoTheDecidedHistoryRow(t *testing.
 	require.NotEmpty(t, routed.UsageToken)
 	require.Eventually(t, func() bool { return store.historyRow().LastServedModel != "" }, 2*time.Second, 10*time.Millisecond)
 
-	report := router.RouteUsageReport{Model: routed.Model, StopReason: "max_tokens", InputTokens: 120, CacheReadInputTokens: 9000, CacheCreationInputTokens: 300, OutputTokens: 450}
+	report := router.RouteUsageReport{Model: routed.Model, OutputLimitReached: true, InputTokens: 120, CacheReadInputTokens: 9000, CacheCreationInputTokens: 300, OutputTokens: 450}
 	applied, err := proxy.NewRouteUsageRecorder(svc).RecordRouteUsage(ctx, routed.UsageToken, report)
 
 	require.NoError(t, err)
@@ -75,4 +75,20 @@ func TestRouteAnthropicRequest_IssuesNoUsageTokenWithoutASigningSecret(t *testin
 
 	require.NoError(t, err)
 	assert.Empty(t, routed.UsageToken)
+}
+
+func TestRecordRouteUsage_TreatsAnUnrecognizedServedNameAsTheDecidedModel(t *testing.T) {
+	store := newHistoryRowPinStore()
+	svc := newHMMRouteDecisionSvc(&fakeRouter{decision: hmmRouteDecision("claude-sonnet-5-5", 0.9)}, store).WithPiHandoffSecret(routeUsageTestSecret)
+	ctx, headers := routeDecisionCtx(flags.RouteDecisionFormatCompact)
+	routed, err := svc.RouteAnthropicRequest(ctx, []byte(pinTestBody), headers)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return store.historyRow().LastServedModel != "" }, 2*time.Second, 10*time.Millisecond)
+
+	applied, err := proxy.NewRouteUsageRecorder(svc).RecordRouteUsage(ctx, routed.UsageToken, router.RouteUsageReport{Model: "gateway-native-sonnet-name", InputTokens: 7})
+
+	require.NoError(t, err)
+	assert.True(t, applied)
+	assert.Equal(t, "claude-sonnet-5-5", store.historyRow().LastServedModel)
+	assert.Equal(t, 7, store.historyRow().LastInputTokens)
 }

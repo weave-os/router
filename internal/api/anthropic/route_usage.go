@@ -21,6 +21,8 @@ type RouteUsageRecorder interface {
 	RecordRouteUsage(ctx context.Context, token string, report router.RouteUsageReport) (bool, error)
 }
 
+const stopReasonMaxTokens = "max_tokens"
+
 type routeUsageCount string
 
 const (
@@ -43,9 +45,9 @@ func RouteUsageHandler(svc RouteUsageRecorder) gin.HandlerFunc {
 		if !ok {
 			return
 		}
-		report, invalid := parseRouteUsageReport(body)
-		if invalid != "" {
-			middleware.AbortRouteError(c, http.StatusBadRequest, middleware.RouteErrorInvalidRequest, invalid)
+		report, validationMessage := parseRouteUsageReport(body)
+		if validationMessage != "" {
+			middleware.AbortRouteError(c, http.StatusBadRequest, middleware.RouteErrorInvalidRequest, validationMessage)
 			return
 		}
 		applied, err := svc.RecordRouteUsage(c.Request.Context(), token, report)
@@ -55,6 +57,8 @@ func RouteUsageHandler(svc RouteUsageRecorder) gin.HandlerFunc {
 		}
 		if err != nil {
 			observability.FromGin(c).Error("Failed to record route usage", "err", err)
+			middleware.AbortRouteError(c, http.StatusServiceUnavailable, middleware.RouteErrorUnavailable, "Route usage could not be recorded. Retry later.")
+			return
 		}
 		c.JSON(http.StatusAccepted, gin.H{"applied": applied})
 	}
@@ -85,7 +89,7 @@ func parseRouteUsageReport(body []byte) (router.RouteUsageReport, string) {
 	}
 	return router.RouteUsageReport{
 		Model:                    strings.TrimSpace(model.Str),
-		StopReason:               gjson.GetBytes(body, "stop_reason").String(),
+		OutputLimitReached:       gjson.GetBytes(body, "stop_reason").String() == stopReasonMaxTokens,
 		InputTokens:              counts[usageInputTokens],
 		CacheReadInputTokens:     counts[usageCacheReadInputTokens],
 		CacheCreationInputTokens: counts[usageCacheCreationInputTokens],

@@ -5,11 +5,13 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/armid"
@@ -41,33 +43,34 @@ func (r RouteUsageRecorder) RecordRouteUsage(ctx context.Context, token string, 
 	if err != nil {
 		return false, err
 	}
-	served, ok := routeUsageServedModel(ctx, claims, report.Model)
-	if !ok || s.pinStore == nil || s.strategyPorts.History == nil {
-		observability.FromContext(ctx).Info("Route usage not applied", "reported_model", report.Model, "model_known", ok)
+	if s.pinStore == nil || s.strategyPorts.History == nil {
 		return false, nil
 	}
+	inputTokens := report.InputTokens
+	if providers.FamilyFor(claims.ServedProvider) != providers.FamilyAnthropic {
+		inputTokens += report.CacheReadInputTokens + report.CacheCreationInputTokens
+	}
 	usage := sessionpin.Usage{
-		ServedModel: served, ServedProvider: claims.ServedProvider,
-		InputTokens: report.InputTokens, CachedReadTokens: report.CacheReadInputTokens, CachedWriteTokens: report.CacheCreationInputTokens, OutputTokens: report.OutputTokens,
-		OutputLimitReached: report.OutputLimitReached(),
+		ServedModel: routeUsageServedModel(ctx, claims, report.Model), ServedProvider: claims.ServedProvider,
+		InputTokens: inputTokens, CachedReadTokens: report.CacheReadInputTokens, CachedWriteTokens: report.CacheCreationInputTokens, OutputTokens: report.OutputTokens,
+		OutputLimitReached: report.OutputLimitReached,
 		PriorServedModel:   claims.PriorServedModel, SessionEverSwitched: claims.SessionEverSwitched,
 		MessageCount: claims.MessageCount, CacheWriteTTL: claims.CacheWriteTTL,
 	}
 	usage.PromptTokens = servedPromptTokens(usage.ServedProvider, usage.InputTokens, usage.CachedReadTokens, usage.CachedWriteTokens)
 	rows := routingpolicy.NewSessionPins(s.pinStore, s.clock.Now, claims.Strategy).HistoryRows()
 	return s.strategyPorts.History.RecordRouteUsage(routingpolicy.StrategyContext(ctx, claims.Strategy), rows, continuity.RouteUsageRecord{
-		SessionKey: claims.SessionKey, PinRole: claims.PinRole, DecidedModel: claims.ServedModel, DecidedAt: claims.DecidedAt(), Usage: usage,
-	}), nil
+		SessionKey: claims.SessionKey, PinRole: claims.PinRole, DecidedModel: claims.ServedModel, DecidedAt: time.UnixMicro(claims.DecidedAtMicros), Usage: usage,
+	})
 }
 
-func routeUsageServedModel(ctx context.Context, claims conversation.RouteUsageClaims, reported string) (string, bool) {
-	reported = strings.TrimSpace(reported)
+func routeUsageServedModel(ctx context.Context, claims conversation.RouteUsageClaims, reported string) string {
 	decided, _ := armid.SplitEffort(claims.ServedModel)
 	aliases := requestcontext.RouteDecisionModelAliasesFromContext(ctx)
-	gatewayAliases := credentials.GatewayModelAliasMaps(credentials.ExternalKeysFromContext(ctx))
-	model := router.StripDateSuffix(returnedModelNameResolver(aliases, gatewayAliases)(reported))
-	if model == decided || reported == CompactRouteModelName(aliases, gatewayAliases, claims.ServedProvider, decided) {
-		return claims.ServedModel, true
+	model := router.StripDateSuffix(returnedModelNameResolver(aliases, credentials.GatewayModelAliasMaps(credentials.ExternalKeysFromContext(ctx)))(strings.TrimSpace(reported)))
+	fallbacks := router.RouteDecisionModelsAllowedBy(router.RouteDecisionModelsFor(aliases, flags.RouteDecisionModelsFrom(ctx)), allowedModelsForRequest(ctx))
+	if model == decided || !slices.Contains(fallbacks, model) {
+		return claims.ServedModel
 	}
-	return model, slices.Contains(router.RouteDecisionModelsFor(aliases, flags.RouteDecisionModelsFrom(ctx)), model)
+	return model
 }

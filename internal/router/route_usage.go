@@ -11,13 +11,9 @@ type RouteResult struct {
 
 type RouteUsageReport struct {
 	Model                    string
-	StopReason               string
 	InputTokens              int
 	CacheReadInputTokens     int
 	CacheCreationInputTokens int
 	OutputTokens             int
+	OutputLimitReached       bool
 }
-
-const StopReasonMaxTokens = "max_tokens"
-
-func (r RouteUsageReport) OutputLimitReached() bool { return r.StopReason == StopReasonMaxTokens }

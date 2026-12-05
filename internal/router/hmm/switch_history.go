@@ -3,6 +3,7 @@ package hmm
 import (
 	"cmp"
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -72,12 +73,25 @@ func RecordDecisionHistory(ctx context.Context, rows continuity.HistoryRows, rec
 	return writeHistoryUsage(ctx, rows, rec.SessionKey, role, usage, cmp.Or(rec.Usage.EndedAt, rows.Now()))
 }
 
-func RecordRouteUsage(ctx context.Context, rows continuity.HistoryRows, rec continuity.RouteUsageRecord) bool {
-	decided := LoadHistory(ctx, rows, rec.SessionKey, rec.PinRole)
-	if decided.LastServedModel != rec.DecidedModel || !decided.LastTurnEndedAt.Equal(rec.DecidedAt) {
-		return false
+func RecordRouteUsage(ctx context.Context, rows continuity.HistoryRows, rec continuity.RouteUsageRecord) (bool, error) {
+	role := HistoryRole(rec.PinRole)
+	decided, found, err := rows.Store.Get(ctx, rec.SessionKey, role)
+	if err != nil {
+		return false, err
 	}
-	return writeHistoryUsage(ctx, rows, rec.SessionKey, HistoryRole(rec.PinRole), rec.Usage, rows.Now())
+	stillDecided := found && routingpolicy.PinMatchesEffectiveStrategy(rows.Strategy, decided) && decided.LastServedModel == rec.DecidedModel && decided.LastTurnEndedAt.Equal(rec.DecidedAt)
+	if !stillDecided {
+		return false, nil
+	}
+	usage := rec.Usage
+	usage.Strategy = rows.Strategy
+	usage.EndedAt = rows.Now()
+	usage.ReplacesTurnEndedAt, usage.ReplacesServedModel = rec.DecidedAt, rec.DecidedModel
+	err = rows.Store.UpdateUsage(ctx, rec.SessionKey, role, usage)
+	if errors.Is(err, sessionpin.ErrUsageSuperseded) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func upsertHistory(ctx context.Context, rows continuity.HistoryRows, rec continuity.TurnHistoryRecord, provider string) string {

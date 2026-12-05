@@ -38,5 +38,5 @@ type SwitchHistory interface {
 	LoadHistory(ctx context.Context, rows HistoryRows, sessionKey [sessionpin.SessionKeyLen]byte, pinRole string) sessionpin.Pin
 	RecordTurnHistory(ctx context.Context, rows HistoryRows, rec TurnHistoryRecord) (role string, usageRecorded bool)
 	RecordDecisionHistory(ctx context.Context, rows HistoryRows, rec TurnHistoryRecord) bool
-	RecordRouteUsage(ctx context.Context, rows HistoryRows, rec RouteUsageRecord) bool
+	RecordRouteUsage(ctx context.Context, rows HistoryRows, rec RouteUsageRecord) (bool, error)
 }
