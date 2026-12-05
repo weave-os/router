@@ -12,6 +12,7 @@ func serverServices(proxySvc *proxy.Service, ingressFormats ingress.Formats) ser
 		Passthrough:               proxySvc,
 		Router:                    proxySvc,
 		RoutePreviewer:            proxySvc,
+		RouteUsage:                proxy.NewRouteUsageRecorder(proxySvc),
 		ChatCompletions:           proxySvc,
 		Responses:                 proxySvc,
 		GenerateContent:           proxySvc,

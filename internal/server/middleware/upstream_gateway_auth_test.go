@@ -83,6 +83,7 @@ func newGatewayAuthHarness(t *testing.T, surfaces ...auth.UpstreamGatewaySurface
 		c.Status(http.StatusOK)
 	}
 	h.engine.POST("/v1/route", probe)
+	h.engine.POST("/v1/route/usage", probe)
 	h.engine.POST("/v1/messages", probe)
 	h.engine.POST("/v1/messages/count_tokens", probe)
 	h.engine.POST("/v1/chat/completions", probe)
@@ -202,6 +203,9 @@ func TestWithAuth_UpstreamGatewayDefaultsToDecisionOnlyRoute(t *testing.T) {
 	assert.Equal(t, "gw-session-1", upstreamGateway.SessionID)
 	assert.Empty(t, h.seen.Header.Get("Authorization"))
 	assert.Empty(t, h.seen.Header.Get("X-Weave-User-Email"))
+
+	rr = h.serve(t, "/v1/route/usage", nil)
+	require.Equal(t, http.StatusOK, rr.Code, "the route surface also covers its usage callback: %s", rr.Body.String())
 
 	for _, path := range []string{"/v1/messages", "/v1/messages/count_tokens", "/v1/chat/completions"} {
 		rr = h.serve(t, path, nil)

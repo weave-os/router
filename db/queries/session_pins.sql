@@ -221,7 +221,9 @@ ON CONFLICT (session_key, role) DO UPDATE SET
 -- last_output_limit_at shares the usage timestamp on a confirmed cap, else
 -- NULL. Readers require equality with last_turn_ended_at so an older writer
 -- refreshing usage alone cannot attach a stale cap to another served model.
--- name: UpdateSessionPinUsage :exec
+-- A non-NULL expected_turn_ended_at applies the write only while the row still
+-- holds that exact decision (turn end and served model), atomically.
+-- name: UpdateSessionPinUsage :execrows
 UPDATE router.session_pins
 SET last_input_tokens        = CASE
       WHEN last_turn_ended_at IS NULL OR @last_turn_ended_at::timestamptz >= last_turn_ended_at
@@ -283,6 +285,10 @@ WHERE session_key = @session_key::bytea
   AND (
     routing_strategy = @expected_routing_strategy::varchar
     OR (routing_strategy = '' AND @expected_routing_strategy::varchar NOT IN ('hmm_beta', 'hmm_qwen'))
+  )
+  AND (
+    sqlc.narg(expected_turn_ended_at)::timestamptz IS NULL
+    OR (last_turn_ended_at = sqlc.narg(expected_turn_ended_at)::timestamptz AND last_served_model = @expected_served_model::varchar)
   );
 
 -- Replaces the thread's tokenizer calibration (observations and measured

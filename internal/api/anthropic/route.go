@@ -21,7 +21,7 @@ import (
 )
 
 type AnthropicRouter interface {
-	RouteAnthropicRequest(ctx context.Context, body []byte, headers http.Header) (router.Decision, error)
+	RouteAnthropicRequest(ctx context.Context, body []byte, headers http.Header) (router.RouteResult, error)
 }
 
 type CompactModelNamer func(routeDecisionAliases map[string]string, gatewayModelAliases map[string]map[string]string, provider, model string) string
@@ -70,7 +70,7 @@ func RouteHandler(svc AnthropicRouter, compactModelName CompactModelNamer) gin.H
 		}
 
 		if compact {
-			writeCompactRouteDecision(c, body, decision, compactModelName)
+			writeCompactRouteDecision(c, body, decision.Decision, decision.UsageToken, compactModelName)
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{
@@ -116,12 +116,15 @@ func compactRouteInputValid(c *gin.Context, body []byte) bool {
 	return false
 }
 
-func writeCompactRouteDecision(c *gin.Context, body []byte, decision router.Decision, compactModelName CompactModelNamer) {
+func writeCompactRouteDecision(c *gin.Context, body []byte, decision router.Decision, usageToken string, compactModelName CompactModelNamer) {
 	aliases := requestcontext.RouteDecisionModelAliasesFromContext(c.Request.Context())
 	if !slices.Contains(router.RouteDecisionModelsFor(aliases, flags.RouteDecisionModelsFrom(c.Request.Context())), decision.Model) {
 		observability.FromGin(c).Warn("Routed model is outside the route decision models", "model", decision.Model)
 		middleware.AbortRouteError(c, http.StatusServiceUnavailable, middleware.RouteErrorNoDecision, "No route decision model is available for this request.")
 		return
+	}
+	if usageToken != "" {
+		c.Header(HeaderRouteToken, usageToken)
 	}
 	caps := router.Lookup(decision.Model)
 	thinkingOff := gjson.GetBytes(body, "thinking.type").String() == string(router.RouteThinkingDisabled)

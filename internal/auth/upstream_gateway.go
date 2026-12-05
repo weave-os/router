@@ -239,29 +239,42 @@ func upstreamGatewayIssuerNamed(issuers []UpstreamGatewayIssuer, iss string) (Up
 }
 
 func (s *Service) VerifyUpstreamGatewayToken(ctx context.Context, rawToken string) (*Installation, *APIKey, []*ExternalAPIKey, []ClusterModelList, *UpstreamGatewayPrincipal, error) {
-	if !IsUpstreamGatewayToken(rawToken) || len(rawToken) > UpstreamGatewayTokenMaxBytes {
-		return nil, nil, nil, nil, nil, ErrInvalidToken
+	switch {
+	case !IsUpstreamGatewayToken(rawToken):
+		return nil, nil, nil, nil, nil, rejectToken(RejectionMalformedToken)
+	case len(rawToken) > UpstreamGatewayTokenMaxBytes:
+		return nil, nil, nil, nil, nil, rejectToken(RejectionTokenTooLarge)
 	}
 	issuers, _, err := s.upstreamGateway.currentBindings(ctx)
 	if err != nil {
 		return nil, nil, nil, nil, nil, err
 	}
 	if len(issuers) == 0 {
-		return nil, nil, nil, nil, nil, ErrInvalidToken
+		return nil, nil, nil, nil, nil, rejectToken(RejectionNoIssuersConfigured)
 	}
 	unverified := &jwt.RegisteredClaims{}
-	if _, _, err := jwt.NewParser().ParseUnverified(rawToken, unverified); err != nil {
-		return nil, nil, nil, nil, nil, ErrInvalidToken
+	token, _, err := jwt.NewParser().ParseUnverified(rawToken, unverified)
+	if errors.Is(err, jwt.ErrTokenUnverifiable) {
+		return nil, nil, nil, nil, nil, rejectToken(RejectionDisallowedAlgorithm)
+	}
+	if err != nil {
+		return nil, nil, nil, nil, nil, rejectToken(RejectionMalformedToken)
 	}
 	issuer, ok := upstreamGatewayIssuerNamed(issuers, unverified.Issuer)
 	if !ok {
-		return nil, nil, nil, nil, nil, ErrInvalidToken
+		return nil, nil, nil, nil, nil, rejectToken(RejectionUnknownIssuer)
+	}
+	if !slices.Contains(issuer.algorithms(), token.Method.Alg()) {
+		return nil, nil, nil, nil, nil, rejectToken(RejectionDisallowedAlgorithm)
 	}
 	claims, err := s.verifyUpstreamGatewayClaims(ctx, rawToken, issuer)
 	if err != nil {
 		return nil, nil, nil, nil, nil, err
 	}
 	bound, err := s.sessionIssuer(ctx, issuer.SessionIssuerKID, true)
+	if errors.Is(err, ErrInvalidToken) {
+		return nil, nil, nil, nil, nil, rejectToken(RejectionSessionIssuerUnbound)
+	}
 	if err != nil {
 		return nil, nil, nil, nil, nil, err
 	}
@@ -283,7 +296,8 @@ func (s *Service) verifyUpstreamGatewayClaims(ctx context.Context, rawToken stri
 		func(token *jwt.Token) (any, error) {
 			kid, _ := token.Header["kid"].(string)
 			if kid == "" {
-				return nil, ErrInvalidToken
+				lookupErr = rejectToken(RejectionMissingKID)
+				return nil, lookupErr
 			}
 			var key crypto.PublicKey
 			key, lookupErr = s.upstreamGateway.verificationKey(ctx, issuer, kid)
@@ -297,12 +311,22 @@ func (s *Service) verifyUpstreamGatewayClaims(ctx context.Context, rawToken stri
 		jwt.WithLeeway(issuer.leeway()),
 		jwt.WithTimeFunc(s.now),
 	)
-	if lookupErr != nil && !errors.Is(lookupErr, ErrInvalidToken) {
+	var rejection *RejectionError
+	switch {
+	case errors.As(lookupErr, &rejection):
 		return nil, lookupErr
-	}
-	if err != nil || claims.IssuedAt == nil ||
-		claims.ExpiresAt.Sub(claims.IssuedAt.Time) > issuer.maxLifetime() || !slices.Contains(issuer.Subjects, claims.Subject) {
-		return nil, ErrInvalidToken
+	case errors.Is(lookupErr, ErrInvalidToken):
+		return nil, rejectToken(RejectionUnknownKID)
+	case lookupErr != nil:
+		return nil, lookupErr
+	case err != nil:
+		return nil, rejectToken(jwtRejectionReason(err))
+	case claims.IssuedAt == nil:
+		return nil, rejectToken(RejectionMissingClaim)
+	case claims.ExpiresAt.Sub(claims.IssuedAt.Time) > issuer.maxLifetime():
+		return nil, rejectToken(RejectionLifetimeExceedsMax)
+	case !slices.Contains(issuer.Subjects, claims.Subject):
+		return nil, rejectToken(RejectionSubjectNotAllowed)
 	}
 	return claims, nil
 }

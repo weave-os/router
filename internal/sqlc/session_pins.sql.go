@@ -687,7 +687,7 @@ func (q *Queries) UpdateSessionPinTurnStrike(ctx context.Context, arg UpdateSess
 	return err
 }
 
-const updateSessionPinUsage = `-- name: UpdateSessionPinUsage :exec
+const updateSessionPinUsage = `-- name: UpdateSessionPinUsage :execrows
 UPDATE router.session_pins
 SET last_input_tokens        = CASE
       WHEN last_turn_ended_at IS NULL OR $1::timestamptz >= last_turn_ended_at
@@ -750,6 +750,10 @@ WHERE session_key = $13::bytea
     routing_strategy = $15::varchar
     OR (routing_strategy = '' AND $15::varchar NOT IN ('hmm_beta', 'hmm_qwen'))
   )
+  AND (
+    $16::timestamptz IS NULL
+    OR (last_turn_ended_at = $16::timestamptz AND last_served_model = $17::varchar)
+  )
 `
 
 type UpdateSessionPinUsageParams struct {
@@ -768,6 +772,8 @@ type UpdateSessionPinUsageParams struct {
 	SessionKey              []byte
 	Role                    string
 	ExpectedRoutingStrategy string
+	ExpectedTurnEndedAt     pgtype.Timestamptz
+	ExpectedServedModel     string
 }
 
 // Records the previous turn's upstream token usage on an existing pin
@@ -792,6 +798,8 @@ type UpdateSessionPinUsageParams struct {
 // last_output_limit_at shares the usage timestamp on a confirmed cap, else
 // NULL. Readers require equality with last_turn_ended_at so an older writer
 // refreshing usage alone cannot attach a stale cap to another served model.
+// A non-NULL expected_turn_ended_at applies the write only while the row still
+// holds that exact decision (turn end and served model), atomically.
 //
 //	UPDATE router.session_pins
 //	SET last_input_tokens        = CASE
@@ -855,8 +863,12 @@ type UpdateSessionPinUsageParams struct {
 //	    routing_strategy = $15::varchar
 //	    OR (routing_strategy = '' AND $15::varchar NOT IN ('hmm_beta', 'hmm_qwen'))
 //	  )
-func (q *Queries) UpdateSessionPinUsage(ctx context.Context, arg UpdateSessionPinUsageParams) error {
-	_, err := q.db.Exec(ctx, updateSessionPinUsage,
+//	  AND (
+//	    $16::timestamptz IS NULL
+//	    OR (last_turn_ended_at = $16::timestamptz AND last_served_model = $17::varchar)
+//	  )
+func (q *Queries) UpdateSessionPinUsage(ctx context.Context, arg UpdateSessionPinUsageParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateSessionPinUsage,
 		arg.LastTurnEndedAt,
 		arg.LastInputTokens,
 		arg.LastCachedReadTokens,
@@ -872,8 +884,13 @@ func (q *Queries) UpdateSessionPinUsage(ctx context.Context, arg UpdateSessionPi
 		arg.SessionKey,
 		arg.Role,
 		arg.ExpectedRoutingStrategy,
+		arg.ExpectedTurnEndedAt,
+		arg.ExpectedServedModel,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const upsertSessionPin = `-- name: UpsertSessionPin :exec

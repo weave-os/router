@@ -21,6 +21,7 @@ type Services struct {
 	Passthrough               anthropicapi.Passthrough
 	Router                    anthropicapi.AnthropicRouter
 	RoutePreviewer            anthropicapi.RoutePreviewer
+	RouteUsage                anthropicapi.RouteUsageRecorder
 	ChatCompletions           openaiapi.ChatCompletions
 	Responses                 openaiapi.Responses
 	GenerateContent           geminiapi.GenerateContent

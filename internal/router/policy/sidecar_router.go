@@ -647,7 +647,7 @@ func (r *SidecarRouter) Route(ctx context.Context, req router.Request) (router.D
 		"provider", binding.Provider,
 		"arm_id", binding.ArmID,
 		"roster_model", overrideRosterID,
-		"score", res.Score,
+		"score", res.Score, "requested_model", req.RequestedModel, "installation_id", req.InstallationID,
 	)
 	rescueGroups := EscalatingRescueGroups(res.PolicyGroup, req.ForceCluster, res.RankedFallback)
 	rescueOverrides := req.ClusterArmOverrides

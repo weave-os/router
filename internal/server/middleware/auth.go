@@ -268,14 +268,8 @@ func extractToken(c *gin.Context) string {
 func handleAuthError(c *gin.Context, err error) {
 	logger := observability.FromGin(c)
 	switch {
-	case errors.Is(err, auth.ErrInvalidPrefix):
-		logger.Debug("Auth rejected: invalid bearer prefix (expected rk_...)")
-	case errors.Is(err, auth.ErrInvalidToken):
-		logger.Debug("Auth rejected: bearer token did not match an active key")
-	case errors.Is(err, auth.ErrWrongKeyScope):
-		logger.Debug("Auth rejected: bearer key scope does not cover this surface")
-	case errors.Is(err, auth.ErrPersonalCredentialRequired):
-		logger.Debug("Auth rejected: personal credential subject is disabled or revoked")
+	case isAuthFailure(err):
+		logger.Info("Auth rejected", "reason", auth.RejectionReasonOf(err))
 	case errors.Is(err, errOrganizationNotAllowed):
 		logger.Info("Auth rejected: organization is not on the inference allowlist")
 		abortRefusal(c, refusal.OrganizationNotAllowed, nil)

@@ -18,7 +18,7 @@ func (b *Brokerage) SummarizerCredentials(ctx context.Context, provider string, 
 		}
 		return creds
 	}
-	creds := inboundClientCredentials(provider, headers)
+	creds := requestcontext.ExtractClientCredentials(provider, headers)
 	if creds != nil && creds.OAuth {
 		return nil
 	}

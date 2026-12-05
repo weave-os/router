@@ -15,6 +15,7 @@ import (
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/candidates"
 	"weave-os/router/internal/router/policy"
+	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/telemetry/spans"
 	"weave-os/router/internal/translate"
 )
@@ -156,26 +157,27 @@ func routeWithSpan(ctx context.Context, s *Service, strategy router.Strategy, re
 	return decision, err
 }
 
-func (s *Service) RouteAnthropicRequest(ctx context.Context, body []byte, headers http.Header) (decision router.Decision, err error) {
+func (s *Service) RouteAnthropicRequest(ctx context.Context, body []byte, headers http.Header) (_ router.RouteResult, err error) {
+	var decision router.Decision
 	compact := flags.RouteDecisionFormatFrom(ctx) == flags.RouteDecisionFormatCompact
 	var routeModels []string
 	if compact {
 		if ctx, routeModels, err = withRouteDecisionModels(ctx); err != nil {
-			return decision, err
+			return router.RouteResult{Decision: decision}, err
 		}
 	}
 	ctx, strategy, env, req, err := s.anthropicRoutingRequest(ctx, body, headers, "anthropic_route")
 	if err != nil {
-		return decision, err
+		return router.RouteResult{Decision: decision}, err
 	}
 	if !compact {
 		decision, err = routeWithSpan(ctx, s, strategy, req)
 		if err != nil {
-			return decision, err
+			return router.RouteResult{Decision: decision}, err
 		}
 		caps := router.Lookup(decision.Model)
 		decision.Effort = messagesWireEffort(caps, s.resolveEffort(ctx, decision, caps, false).Sent)
-		return decision, nil
+		return router.RouteResult{Decision: decision}, nil
 	}
 	apiKeyID, _ := ctx.Value(requestcontext.APIKeyIDContextKey{}).(string)
 	turn := turnRequest{Strategy: strategy, APIKeyID: apiKeyID, InstallationID: requestcontext.InstallationIDFromContext(ctx)}
@@ -186,13 +188,15 @@ func (s *Service) RouteAnthropicRequest(ctx context.Context, body []byte, header
 	defer res.ReleaseCooldownProbes()
 	spans.FinishRoutingSpan(span, res.Decision, err)
 	if err != nil {
-		return router.Decision{}, err
+		return router.RouteResult{}, err
 	}
 	decision = res.Decision
-	s.recordTurnUsage(routeCtx, res, decision.Provider, decision.Model, 0, 0, 0, 0, false)
 	caps := router.Lookup(decision.Model)
 	decision.Effort = messagesWireEffort(caps, routeDecisionEffort(body, caps, s.resolveEffort(routeCtx, decision, caps, false).Sent))
-	return decision, nil
+	if rec, recorded := recordDecisionHistory(routeCtx, s.strategyPorts, s.pinStore, s.clock.Now, res, decision); recorded {
+		return router.RouteResult{Decision: decision, UsageToken: mintRouteUsageToken(routeCtx, s.lifecycle.RouteUsageTokens(s.clock.Now), routingpolicy.StrategyForTurnRoute(res), rec)}, nil
+	}
+	return router.RouteResult{Decision: decision}, nil
 }
 
 func messagesWireEffort(caps router.ModelSpec, sent string) string {

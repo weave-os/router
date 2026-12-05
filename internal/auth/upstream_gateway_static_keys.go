@@ -63,10 +63,10 @@ func (v upstreamGatewayVerifier) verificationKey(ctx context.Context, issuer Ups
 		if key, ok := issuer.staticKey(kid); ok {
 			return key, nil
 		}
-		return nil, ErrInvalidToken
+		return nil, rejectToken(RejectionUnknownKID)
 	}
 	if v.keys == nil {
-		return nil, ErrInvalidToken
+		return nil, rejectToken(RejectionUnknownKID)
 	}
 	return v.keys.VerificationKey(ctx, issuer.Issuer, kid)
 }
