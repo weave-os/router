@@ -5,6 +5,8 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"net/http"
+	"net/url"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -25,15 +27,26 @@ func succeedingEgressDial(context.Context, string, string) (net.Conn, error) {
 }
 
 func TestEgressLivenessAddressesDefaultToHTTPSPort(t *testing.T) {
-	monitor := newEgressLiveness([]string{"https://api.example.com", "https://proxy.example.com:8443"}, failingEgressDial)
-	require.NotNil(t, monitor)
-	assert.Equal(t, []string{"api.example.com:443", "proxy.example.com:8443"}, monitor.addresses)
+	probe, err := newStartupEgressProbe("https://api.example.com, https://proxy.example.com:8443")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"api.example.com:443", "proxy.example.com:8443"}, probe.dialAddresses)
 	assert.Nil(t, newEgressLiveness(nil, failingEgressDial))
+}
+
+func TestEgressLivenessDialsTheConfiguredProxy(t *testing.T) {
+	origin := &url.URL{Scheme: "https", Host: "api.example.com"}
+	proxyTo := func(raw string) egressProxyFunc {
+		return func(*http.Request) (*url.URL, error) { return url.Parse(raw) }
+	}
+	assert.Equal(t, "proxy.internal:3128", egressDialAddress(origin, proxyTo("http://proxy.internal:3128")))
+	assert.Equal(t, "proxy.internal:80", egressDialAddress(origin, proxyTo("http://proxy.internal")))
+	assert.Equal(t, "api.example.com:443", egressDialAddress(origin, func(*http.Request) (*url.URL, error) { return nil, nil }))
+	assert.Equal(t, "api.example.com:443", egressDialAddress(origin, nil))
 }
 
 func TestEgressLivenessFailsAfterEveryOriginStaysUnreachable(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		monitor := newEgressLiveness([]string{"https://a.example.com", "https://b.example.com"}, failingEgressDial)
+		monitor := newEgressLiveness([]string{"a.example.com:443", "b.example.com:443"}, failingEgressDial)
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		go monitor.run(ctx, slog.Default())
@@ -52,7 +65,7 @@ func TestEgressLivenessFailsAfterEveryOriginStaysUnreachable(t *testing.T) {
 
 func TestEgressLivenessStaysHealthyWhileAnyOriginIsReachable(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		monitor := newEgressLiveness([]string{"https://down.example.com", "https://up.example.com"}, func(ctx context.Context, network, address string) (net.Conn, error) {
+		monitor := newEgressLiveness([]string{"down.example.com:443", "up.example.com:443"}, func(ctx context.Context, network, address string) (net.Conn, error) {
 			if address == "up.example.com:443" {
 				return succeedingEgressDial(ctx, network, address)
 			}
@@ -71,7 +84,7 @@ func TestEgressLivenessStaysHealthyWhileAnyOriginIsReachable(t *testing.T) {
 func TestEgressLivenessRecoversWhenAnOriginBecomesReachable(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var reachable atomic.Bool
-		monitor := newEgressLiveness([]string{"https://api.example.com"}, func(ctx context.Context, network, address string) (net.Conn, error) {
+		monitor := newEgressLiveness([]string{"api.example.com:443"}, func(ctx context.Context, network, address string) (net.Conn, error) {
 			if reachable.Load() {
 				return succeedingEgressDial(ctx, network, address)
 			}
@@ -94,7 +107,7 @@ func TestEgressLivenessRecoversWhenAnOriginBecomesReachable(t *testing.T) {
 
 func TestEgressLivenessBoundsEachDial(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		monitor := newEgressLiveness([]string{"https://api.example.com"}, func(ctx context.Context, _, _ string) (net.Conn, error) {
+		monitor := newEgressLiveness([]string{"api.example.com:443"}, func(ctx context.Context, _, _ string) (net.Conn, error) {
 			<-ctx.Done()
 			return nil, ctx.Err()
 		})

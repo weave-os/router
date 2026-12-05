@@ -24,8 +24,9 @@ type startupTransportWarmer interface {
 }
 
 type startupEgressProbe struct {
-	origins []string
-	client  *http.Client
+	origins       []string
+	dialAddresses []string
+	client        *http.Client
 }
 
 func newStartupEgressProbe(rawOrigins string) (*startupEgressProbe, error) {
@@ -39,6 +40,7 @@ func newStartupEgressProbe(rawOrigins string) (*startupEgressProbe, error) {
 			return nil, fmt.Errorf("startup egress entry %d must be an HTTPS origin without credentials, path, query or fragment", len(probe.origins)+1)
 		}
 		probe.origins = append(probe.origins, parsed.Scheme+"://"+parsed.Host)
+		probe.dialAddresses = append(probe.dialAddresses, egressDialAddress(parsed, upstreamEgressProxy()))
 	}
 	defaultTransport, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
@@ -55,7 +57,12 @@ func (p *startupEgressProbe) prepare(ctx context.Context, log *slog.Logger, clie
 	if err := p.wait(ctx, log, clients, enabled, initializedOrigins); err != nil {
 		log.Warn("Startup connection preparation failed; continuing boot", "err", err)
 	}
-	return p.startLiveness(ctx, log)
+	monitor := newEgressLiveness(p.dialAddresses, egressDialer.DialContext)
+	if monitor == nil {
+		return nil
+	}
+	go monitor.run(ctx, log)
+	return monitor
 }
 
 func (p *startupEgressProbe) wait(ctx context.Context, log *slog.Logger, clients map[string]providers.Client, enabled map[string]struct{}, initializedOrigins map[string]struct{}) error {

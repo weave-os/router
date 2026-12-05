@@ -6,11 +6,10 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/url"
 	"sync"
 	"time"
-
-	"weave-os/router/internal/api/admin"
 )
 
 const (
@@ -21,6 +20,38 @@ const (
 
 type egressDialFunc func(ctx context.Context, network, address string) (net.Conn, error)
 
+type egressProxyFunc func(*http.Request) (*url.URL, error)
+
+var egressDialer = &net.Dialer{}
+
+func upstreamEgressProxy() egressProxyFunc {
+	upstream := upstreamHTTPConfigFromEnv()
+	if upstream.PublicDestinationsOnly {
+		return nil
+	}
+	return upstream.Proxy
+}
+
+func egressDialAddress(origin *url.URL, proxy egressProxyFunc) string {
+	target := origin
+	if proxy != nil {
+		if proxyURL, err := proxy(&http.Request{URL: origin}); err == nil && proxyURL != nil {
+			target = proxyURL
+		}
+	}
+	port := target.Port()
+	switch {
+	case port != "":
+	case target.Scheme == "http":
+		port = "80"
+	case target.Scheme == "socks5":
+		port = "1080"
+	default:
+		port = "443"
+	}
+	return net.JoinHostPort(target.Hostname(), port)
+}
+
 type egressLiveness struct {
 	addresses []string
 	dial      egressDialFunc
@@ -30,35 +61,11 @@ type egressLiveness struct {
 	lastErr       error
 }
 
-func newEgressLiveness(origins []string, dial egressDialFunc) *egressLiveness {
-	if len(origins) == 0 {
-		return nil
-	}
-	addresses := make([]string, 0, len(origins))
-	for _, origin := range origins {
-		parsed, err := url.Parse(origin)
-		if err != nil {
-			continue
-		}
-		port := parsed.Port()
-		if port == "" {
-			port = "443"
-		}
-		addresses = append(addresses, net.JoinHostPort(parsed.Hostname(), port))
-	}
+func newEgressLiveness(addresses []string, dial egressDialFunc) *egressLiveness {
 	if len(addresses) == 0 {
 		return nil
 	}
 	return &egressLiveness{addresses: addresses, dial: dial, lastReachable: time.Now()}
-}
-
-func (p *startupEgressProbe) startLiveness(ctx context.Context, log *slog.Logger) admin.HealthChecker {
-	monitor := newEgressLiveness(p.origins, (&net.Dialer{}).DialContext)
-	if monitor == nil {
-		return nil
-	}
-	go monitor.run(ctx, log)
-	return monitor
 }
 
 func (m *egressLiveness) run(ctx context.Context, log *slog.Logger) {
