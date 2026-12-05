@@ -148,6 +148,13 @@ mode.
   decisions see no cache reads. `full`
   decisions do not read or write pins. The `Policy router decided` log line
   carries `requested_model` (the `weave-*` selector) and `installation_id`.
+- **Force controls.** Compact `/v1/route` honours `x-weave-force-model` and
+  the `/force-model`, `/unforce-model` and `/router-feedback` chat commands
+  as `/v1/messages` does, including the session's force pin. A command turn
+  returns a routing decision, not a text reply. A command naming a model
+  `/v1/route` can't return is ignored; a header force to such a model is
+  `503 no_decision`, so the gateway uses its default model. Forced turns get
+  no `x-weave-route-token` yet.
 - **Usage callback.** When a compact HMM decision is recorded on the
   session's switch history, the `/v1/route` response carries an
   `x-weave-route-token` header (a signed token the gateway treats as opaque, valid for 1 hour; the
@@ -169,7 +176,8 @@ mode.
   including a provider-native ID, is recorded as the decided model. The
   router writes the counts, the served model and the turn end onto the
   switch-history row, and `stop_reason: "max_tokens"` marks the output limit.
-  It writes no usage, telemetry or billing row. The write applies atomically
+  It writes one telemetry row per decision (a repeated callback adds none)
+  and no usage or billing row. The switch-history write applies atomically
   only while the row still holds this decision. The response is
   `202 {"applied": true|false}` with an `X-Request-Id`; `applied` is `false`
   when the session has a newer decision or the callback is a repeat. Errors
