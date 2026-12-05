@@ -2,12 +2,13 @@ package proxy
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"math"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/conversation"
@@ -24,16 +25,49 @@ import (
 	"weave-os/router/internal/telemetry/turnrecord"
 )
 
-func mintRouteUsageToken(ctx context.Context, tokens conversation.RouteUsageTokens, strategy router.Strategy, rec continuity.TurnHistoryRecord, telemetryPayload json.RawMessage) string {
-	token, err := tokens.Mint(conversation.RouteUsageClaims{
-		InstallationID: rec.InstallationID, SessionKey: rec.SessionKey, PinRole: rec.PinRole, Strategy: strategy,
-		ServedModel: rec.Usage.ServedModel, ServedProvider: rec.Usage.ServedProvider, DecidedAtMicros: rec.Usage.EndedAt.UnixMicro(),
+const routeDecisionWriteBudget = 250 * time.Millisecond
+
+func routeUsageDecision(ctx context.Context, store sessionpin.Store, now func() time.Time, res routingpolicy.TurnRoute, decision router.Decision, rec continuity.TurnHistoryRecord, recorded bool) (sessionpin.RouteDecision, bool) {
+	if recorded {
+		return routeDecisionFromHistory(rec, routingpolicy.StrategyForTurnRoute(res), sessionpin.RouteDecisionSwitchHistory), true
+	}
+	if store == nil || res.HardPinned || res.CallerModelPassthrough || !routingpolicy.IsUserForcedReason(res.Decision.Reason) ||
+		res.InstallationID == uuid.Nil || res.SessionKey == ([sessionpin.SessionKeyLen]byte{}) || !sessionpin.Enabled(ctx) {
+		return sessionpin.RouteDecision{}, false
+	}
+	forced := switchHistoryRecord(res, sessionpin.Usage{ServedModel: decision.ServedIdentity(), ServedProvider: decision.Provider, EndedAt: now()})
+	routeDecision := routeDecisionFromHistory(forced, routingpolicy.StrategyForTurnRoute(res), sessionpin.RouteDecisionForceHistory)
+	if routingpolicy.NewForceModelPins(store, now).LoadHistory(ctx, res.SessionKey, res.PinRole).PinnedUntil.IsZero() {
+		return sessionpin.RouteDecision{}, false
+	}
+	return routeDecision, true
+}
+
+func routeDecisionFromHistory(rec continuity.TurnHistoryRecord, strategy router.Strategy, target sessionpin.RouteDecisionTarget) sessionpin.RouteDecision {
+	return sessionpin.RouteDecision{
+		InstallationID: rec.InstallationID, SessionKey: rec.SessionKey, PinRole: rec.PinRole, Target: target, Strategy: strategy,
+		DecidedModel: rec.Usage.ServedModel, DecidedProvider: rec.Usage.ServedProvider, DecidedAt: rec.Usage.EndedAt.Truncate(time.Microsecond),
 		PriorServedModel: rec.Usage.PriorServedModel, SessionEverSwitched: rec.Usage.SessionEverSwitched,
 		MessageCount: rec.Usage.MessageCount, CacheWriteTTL: rec.Usage.CacheWriteTTL,
-		Telemetry: telemetryPayload,
-	})
-	if err != nil && !errors.Is(err, conversation.ErrHandoffUnavailable) {
-		observability.FromContext(ctx).Warn("Failed to mint route usage token", "err", err)
+	}
+}
+
+func issueRouteUsageToken(ctx context.Context, tokens conversation.RouteUsageTokens, store sessionpin.Store, routeDecision sessionpin.RouteDecision) string {
+	decisions, ok := store.(sessionpin.RouteDecisionStore)
+	if !ok {
+		return ""
+	}
+	routeDecision.RouteID = uuid.New()
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), routeDecisionWriteBudget)
+	defer cancel()
+	log := observability.FromContext(ctx)
+	if err := decisions.InsertRouteDecision(writeCtx, routeDecision, conversation.RouteUsageTokenTTL); err != nil {
+		log.Warn("Route decision write failed; returning the decision without a route token", "event", "route_decision_write_failed", "err", err)
+		return ""
+	}
+	token, err := tokens.Mint(routeDecision.RouteID)
+	if err != nil {
+		log.Warn("Failed to mint route usage token", "err", err)
 	}
 	return token
 }
@@ -44,43 +78,95 @@ func NewRouteUsageRecorder(svc *Service) RouteUsageRecorder { return RouteUsageR
 
 func (r RouteUsageRecorder) RecordRouteUsage(ctx context.Context, token string, report router.RouteUsageReport) (bool, error) {
 	s := r.s
-	claims, err := s.lifecycle.RouteUsageTokens(s.clock.Now).Parse(token, requestcontext.InstallationIDFromContext(ctx))
+	tokens := s.lifecycle.RouteUsageTokens(s.clock.Now)
+	installationID := requestcontext.InstallationIDFromContext(ctx)
+	routeID, err := tokens.ParseRouteID(token)
+	if err != nil {
+		return r.recordLegacyRouteUsage(ctx, tokens, token, installationID, report)
+	}
+	if installationID == uuid.Nil {
+		return false, router.ErrRouteUsageTokenInvalid
+	}
+	decisions, ok := s.pinStore.(sessionpin.RouteDecisionStore)
+	if !ok {
+		return false, nil
+	}
+	routeDecision, found, err := decisions.ConsumeRouteDecision(ctx, routeID, installationID)
+	switch {
+	case errors.Is(err, sessionpin.ErrRouteDecisionInstallationMismatch):
+		return false, router.ErrRouteUsageTokenInvalid
+	case err != nil:
+		return false, err
+	case !found:
+		return false, nil
+	}
+	applied, err := r.applyRouteUsage(ctx, routeDecision, report, routeUsageCaller{})
+	settle := decisions.CompleteRouteDecision
+	if err != nil {
+		settle = decisions.ReleaseRouteDecision
+	}
+	if settleErr := settle(context.WithoutCancel(ctx), routeID, installationID); settleErr != nil {
+		observability.FromContext(ctx).Warn("Failed to settle route decision claim; it is retried after the claim lease", "err", settleErr)
+	}
+	return applied, err
+}
+
+func (r RouteUsageRecorder) recordLegacyRouteUsage(ctx context.Context, tokens conversation.RouteUsageTokens, token string, installationID uuid.UUID, report router.RouteUsageReport) (bool, error) {
+	claims, err := tokens.ParseLegacy(token, installationID)
 	if err != nil {
 		return false, err
 	}
-	if s.pinStore == nil || s.strategyPorts.History == nil {
+	return r.applyRouteUsage(ctx, sessionpin.RouteDecision{
+		InstallationID: claims.InstallationID, SessionKey: claims.SessionKey, PinRole: claims.PinRole, Target: sessionpin.RouteDecisionSwitchHistory,
+		Strategy: claims.Strategy, DecidedModel: claims.ServedModel, DecidedProvider: claims.ServedProvider, DecidedAt: time.UnixMicro(claims.DecidedAtMicros),
+		PriorServedModel: claims.PriorServedModel, SessionEverSwitched: claims.SessionEverSwitched,
+		MessageCount: claims.MessageCount, CacheWriteTTL: claims.CacheWriteTTL, Telemetry: claims.Telemetry,
+	}, report, routeUsageCaller{apiKeyID: requestcontext.APIKeyIDFromContext(ctx), userID: auth.UserIDFrom(ctx)})
+}
+
+type routeUsageCaller struct{ apiKeyID, userID string }
+
+func (r RouteUsageRecorder) applyRouteUsage(ctx context.Context, routeDecision sessionpin.RouteDecision, report router.RouteUsageReport, caller routeUsageCaller) (bool, error) {
+	s := r.s
+	if s.pinStore == nil || (routeDecision.Target == sessionpin.RouteDecisionSwitchHistory && s.strategyPorts.History == nil) {
 		return false, nil
 	}
 	if gateway, ok := requestcontext.UpstreamGatewayFrom(ctx); ok && gateway.SessionID == "" {
-		ctx = requestcontext.WithUpstreamGateway(ctx, requestcontext.UpstreamGatewaySession{Asserted: sessionKeyHex(claims.SessionKey)}, nil)
+		ctx = requestcontext.WithUpstreamGateway(ctx, requestcontext.UpstreamGatewaySession{Asserted: sessionKeyHex(routeDecision.SessionKey)}, nil)
 	}
 	usage := sessionpin.Usage{
-		ServedModel: routeUsageServedModel(ctx, claims, report.Model), ServedProvider: claims.ServedProvider,
-		InputTokens: routeUsageInputTokens(claims.ServedProvider, report), CachedReadTokens: report.CacheReadInputTokens, CachedWriteTokens: report.CacheCreationInputTokens, OutputTokens: report.OutputTokens,
+		ServedModel: routeUsageServedModel(ctx, routeDecision.DecidedModel, report.Model), ServedProvider: routeDecision.DecidedProvider,
+		InputTokens: routeUsageInputTokens(routeDecision.DecidedProvider, report), CachedReadTokens: report.CacheReadInputTokens, CachedWriteTokens: report.CacheCreationInputTokens, OutputTokens: report.OutputTokens,
 		OutputLimitReached: report.OutputLimitReached,
-		PriorServedModel:   claims.PriorServedModel, SessionEverSwitched: claims.SessionEverSwitched,
-		MessageCount: claims.MessageCount, CacheWriteTTL: claims.CacheWriteTTL,
+		PriorServedModel:   routeDecision.PriorServedModel, SessionEverSwitched: routeDecision.SessionEverSwitched,
+		MessageCount: routeDecision.MessageCount, CacheWriteTTL: routeDecision.CacheWriteTTL,
 	}
 	usage.PromptTokens = servedPromptTokens(usage.ServedProvider, usage.InputTokens, usage.CachedReadTokens, usage.CachedWriteTokens)
-	rows := routingpolicy.NewSessionPins(s.pinStore, s.clock.Now, claims.Strategy).HistoryRows()
-	applied, err := s.strategyPorts.History.RecordRouteUsage(routingpolicy.StrategyContext(ctx, claims.Strategy), rows, continuity.RouteUsageRecord{
-		SessionKey: claims.SessionKey, PinRole: claims.PinRole, DecidedModel: claims.ServedModel, DecidedAt: time.UnixMicro(claims.DecidedAtMicros), Usage: usage,
-	})
+	var applied bool
+	var err error
+	if routeDecision.Target == sessionpin.RouteDecisionForceHistory {
+		applied, err = recordForcedRouteUsage(ctx, s.pinStore, s.clock.Now(), routeDecision, usage)
+	} else {
+		rows := routingpolicy.NewSessionPins(s.pinStore, s.clock.Now, routeDecision.Strategy).HistoryRows()
+		applied, err = s.strategyPorts.History.RecordRouteUsage(routingpolicy.StrategyContext(ctx, routeDecision.Strategy), rows, continuity.RouteUsageRecord{
+			SessionKey: routeDecision.SessionKey, PinRole: routeDecision.PinRole, DecidedModel: routeDecision.DecidedModel, DecidedAt: routeDecision.DecidedAt, Usage: usage,
+		})
+	}
 	if err != nil {
 		return applied, err
 	}
 	if params, ok := turnrecord.BuildRouteUsageParams(turnrecord.RouteUsageParamsInput{
-		InstallationID:   claims.InstallationID,
-		SessionKey:       claims.SessionKey[:],
-		PinRole:          claims.PinRole,
-		Strategy:         string(claims.Strategy),
-		ServedProvider:   claims.ServedProvider,
-		PriorServedModel: claims.PriorServedModel,
-		DecidedAt:        time.UnixMicro(claims.DecidedAtMicros),
+		InstallationID:   routeDecision.InstallationID,
+		SessionKey:       routeDecision.SessionKey[:],
+		PinRole:          routeDecision.PinRole,
+		Strategy:         string(routeDecision.Strategy),
+		ServedProvider:   routeDecision.DecidedProvider,
+		PriorServedModel: routeDecision.PriorServedModel,
+		DecidedAt:        routeDecision.DecidedAt,
 		Now:              s.clock.Now(),
-		FallbackAPIKeyID: requestcontext.APIKeyIDFromContext(ctx),
-		FallbackUserID:   auth.UserIDFrom(ctx),
-		TelemetryPayload: claims.Telemetry,
+		FallbackAPIKeyID: caller.apiKeyID,
+		FallbackUserID:   caller.userID,
+		TelemetryPayload: routeDecision.Telemetry,
 		Usage:            usage,
 		Report:           report,
 	}); ok {
@@ -89,13 +175,23 @@ func (r RouteUsageRecorder) RecordRouteUsage(ctx context.Context, token string, 
 	return applied, nil
 }
 
-func routeUsageServedModel(ctx context.Context, claims conversation.RouteUsageClaims, reported string) string {
-	decided, _ := armid.SplitEffort(claims.ServedModel)
+func recordForcedRouteUsage(ctx context.Context, store sessionpin.Store, now time.Time, routeDecision sessionpin.RouteDecision, usage sessionpin.Usage) (bool, error) {
+	if usage.InputTokens == 0 && usage.OutputTokens == 0 && usage.CachedReadTokens == 0 && usage.CachedWriteTokens == 0 {
+		return false, nil
+	}
+	usage.Strategy = routeDecision.Strategy
+	usage.EndedAt = now
+	err := store.UpdateUsage(ctx, routeDecision.SessionKey, routingpolicy.ForceModelHistoryRole(routeDecision.PinRole), usage)
+	return err == nil, err
+}
+
+func routeUsageServedModel(ctx context.Context, decidedModel, reported string) string {
+	decided, _ := armid.SplitEffort(decidedModel)
 	aliases := requestcontext.RouteDecisionModelAliasesFromContext(ctx)
 	model := router.StripDateSuffix(returnedModelNameResolver(aliases, credentials.GatewayModelAliasMaps(credentials.ExternalKeysFromContext(ctx)))(strings.TrimSpace(reported)))
 	fallbacks := router.RouteDecisionModelsAllowedBy(router.RouteDecisionModelsFor(aliases, flags.RouteDecisionModelsFrom(ctx)), allowedModelsForRequest(ctx))
 	if model == decided || !slices.Contains(fallbacks, model) {
-		return claims.ServedModel
+		return decidedModel
 	}
 	return model
 }

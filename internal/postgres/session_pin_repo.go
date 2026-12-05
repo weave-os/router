@@ -31,6 +31,7 @@ var _ sessionpin.CooldownStore = (*SessionPinRepo)(nil)
 var _ sessionpin.RecoveryProbeStore = (*SessionPinRepo)(nil)
 var _ sessionpin.TurnStrikeStore = (*SessionPinRepo)(nil)
 var _ sessionpin.TokenizerCalibrationStore = (*SessionPinRepo)(nil)
+var _ sessionpin.RouteDecisionStore = (*SessionPinRepo)(nil)
 
 func (r *SessionPinRepo) Get(ctx context.Context, sessionKey [sessionpin.SessionKeyLen]byte, role string) (sessionpin.Pin, bool, error) {
 	q := dbbudget.Queries(r.tx)
@@ -295,6 +296,9 @@ func (r *SessionPinRepo) SweepExpired(ctx context.Context) error {
 		return err
 	}
 	if err := q.SweepExpiredSessionPinRecoveryProbeLeases(ctx); err != nil {
+		return err
+	}
+	if err := q.SweepExpiredRouteDecisions(ctx); err != nil {
 		return err
 	}
 	return q.SweepAgreementShadowStates(ctx)

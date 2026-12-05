@@ -17,6 +17,7 @@ type FullStore interface {
 	TurnStrikeStore
 	RecoveryProbeStore
 	TokenizerCalibrationStore
+	RouteDecisionStore
 }
 
 type flagGatedStore struct {
@@ -155,4 +156,20 @@ func (g flagGatedStore) UpdateTokenizerCalibration(ctx context.Context, sessionK
 		return nil
 	}
 	return g.base.UpdateTokenizerCalibration(ctx, sessionKey, role, expectedStrategy, cal)
+}
+
+func (g flagGatedStore) InsertRouteDecision(ctx context.Context, decision RouteDecision, ttl time.Duration) error {
+	return g.base.InsertRouteDecision(ctx, decision, ttl)
+}
+
+func (g flagGatedStore) ConsumeRouteDecision(ctx context.Context, routeID, installationID uuid.UUID) (RouteDecision, bool, error) {
+	return g.base.ConsumeRouteDecision(ctx, routeID, installationID)
+}
+
+func (g flagGatedStore) CompleteRouteDecision(ctx context.Context, routeID, installationID uuid.UUID) error {
+	return g.base.CompleteRouteDecision(ctx, routeID, installationID)
+}
+
+func (g flagGatedStore) ReleaseRouteDecision(ctx context.Context, routeID, installationID uuid.UUID) error {
+	return g.base.ReleaseRouteDecision(ctx, routeID, installationID)
 }

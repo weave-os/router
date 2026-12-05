@@ -12,11 +12,53 @@ import (
 )
 
 const (
-	routeUsageTokenTTL    = time.Hour
-	routeUsageTokenIssuer = "weave-route-usage-v1"
+	RouteUsageTokenTTL    = time.Hour
+	routeUsageTokenIssuer = "weave-route-usage-v2"
 )
 
-type RouteUsageClaims struct {
+type RouteUsageTokens struct {
+	Secret []byte
+	Now    func() time.Time
+}
+
+func (l *Lifecycle) RouteUsageTokens(now func() time.Time) RouteUsageTokens {
+	return RouteUsageTokens{Secret: l.PiHandoff(now).Secret, Now: now}
+}
+
+func (t RouteUsageTokens) Enabled() bool { return len(t.Secret) > 0 }
+
+func (t RouteUsageTokens) Mint(routeID uuid.UUID) (string, error) {
+	if !t.Enabled() {
+		return "", ErrHandoffUnavailable
+	}
+	claims := jwt.RegisteredClaims{Issuer: routeUsageTokenIssuer, ExpiresAt: jwt.NewNumericDate(t.Now().Add(RouteUsageTokenTTL)), ID: routeID.String()}
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(t.Secret)
+}
+
+func (t RouteUsageTokens) ParseRouteID(raw string) (uuid.UUID, error) {
+	claims := jwt.RegisteredClaims{}
+	if !t.Enabled() {
+		return uuid.Nil, router.ErrRouteUsageTokenInvalid
+	}
+	if _, err := jwt.ParseWithClaims(raw, &claims, t.key, t.parserOptions(routeUsageTokenIssuer)...); err != nil {
+		return uuid.Nil, router.ErrRouteUsageTokenInvalid
+	}
+	routeID, err := uuid.Parse(claims.ID)
+	if err != nil || routeID == uuid.Nil {
+		return uuid.Nil, router.ErrRouteUsageTokenInvalid
+	}
+	return routeID, nil
+}
+
+func (t RouteUsageTokens) key(_ *jwt.Token) (any, error) { return t.Secret, nil }
+
+func (t RouteUsageTokens) parserOptions(issuer string) []jwt.ParserOption {
+	return []jwt.ParserOption{jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}), jwt.WithExpirationRequired(), jwt.WithIssuer(issuer), jwt.WithTimeFunc(t.Now)}
+}
+
+const LegacyRouteUsageTokenIssuer = "weave-route-usage-v1"
+
+type LegacyRouteUsageClaims struct {
 	jwt.RegisteredClaims
 	InstallationID      uuid.UUID                      `json:"installation"`
 	SessionKey          [sessionpin.SessionKeyLen]byte `json:"thread"`
@@ -32,33 +74,14 @@ type RouteUsageClaims struct {
 	Telemetry           json.RawMessage                `json:"tel,omitempty"`
 }
 
-type RouteUsageTokens struct {
-	Secret []byte
-	Now    func() time.Time
-}
-
-func (l *Lifecycle) RouteUsageTokens(now func() time.Time) RouteUsageTokens {
-	return RouteUsageTokens{Secret: l.PiHandoff(now).Secret, Now: now}
-}
-
-func (t RouteUsageTokens) Mint(claims RouteUsageClaims) (string, error) {
-	if len(t.Secret) == 0 {
-		return "", ErrHandoffUnavailable
-	}
-	claims.RegisteredClaims = jwt.RegisteredClaims{Issuer: routeUsageTokenIssuer, ExpiresAt: jwt.NewNumericDate(t.Now().Add(routeUsageTokenTTL))}
-	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(t.Secret)
-}
-
-func (t RouteUsageTokens) Parse(raw string, installationID uuid.UUID) (RouteUsageClaims, error) {
-	claims := RouteUsageClaims{}
-	if len(t.Secret) == 0 {
+func (t RouteUsageTokens) ParseLegacy(raw string, installationID uuid.UUID) (LegacyRouteUsageClaims, error) {
+	claims := LegacyRouteUsageClaims{}
+	if !t.Enabled() {
 		return claims, router.ErrRouteUsageTokenInvalid
 	}
-	_, err := jwt.ParseWithClaims(raw, &claims, func(_ *jwt.Token) (any, error) {
-		return t.Secret, nil
-	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}), jwt.WithExpirationRequired(), jwt.WithIssuer(routeUsageTokenIssuer), jwt.WithTimeFunc(t.Now))
+	_, err := jwt.ParseWithClaims(raw, &claims, t.key, t.parserOptions(LegacyRouteUsageTokenIssuer)...)
 	if err != nil || installationID == uuid.Nil || claims.InstallationID != installationID {
-		return RouteUsageClaims{}, router.ErrRouteUsageTokenInvalid
+		return LegacyRouteUsageClaims{}, router.ErrRouteUsageTokenInvalid
 	}
 	return claims, nil
 }

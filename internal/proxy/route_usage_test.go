@@ -5,13 +5,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"weave-os/router/internal/flags"
+	"weave-os/router/internal/providers"
 	"weave-os/router/internal/proxy"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/sessionpin"
 )
 
 const routeUsageTestSecret = "route-usage-test-secret-0123456789abcdef"
@@ -122,4 +125,39 @@ func TestRouteAnthropicRequest_IssuesNoUsageTokenForAGatewayTurnWithoutASession(
 
 	require.NoError(t, err)
 	assert.Empty(t, routed.UsageToken)
+}
+
+func TestRecordRouteUsage_ForcedTurnCallbackUpdatesTheForceHistoryRow(t *testing.T) {
+	store := &forceControlPinStore{fakePinStore: newFakePinStore(), control: map[string]sessionpin.Pin{}}
+	svc := newHMMRouteDecisionSvc(&fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-5-5", Reason: "cluster:v0.2"}}, store).WithPiHandoffSecret(routeUsageTestSecret)
+	ctx := flags.WithOverrides(authedCtx(uuid.New().String()), flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionFormat: string(flags.RouteDecisionFormatCompact)}})
+	forced := routeForceHeaders()
+	forced.Set(requestcontext.ForceModelHeader, "claude-opus-5-5")
+
+	headerTurn, err := svc.RouteAnthropicRequest(ctx, []byte(routeForceFollowUp), forced)
+	require.NoError(t, err)
+	require.Equal(t, "claude-opus-5-5", headerTurn.Model)
+	require.NotEmpty(t, headerTurn.UsageToken, "a forced turn issues a route token")
+	applied, err := proxy.NewRouteUsageRecorder(svc).RecordRouteUsage(ctx, headerTurn.UsageToken, router.RouteUsageReport{Model: headerTurn.Model, InputTokens: 120, CacheReadInputTokens: 9000, CacheCreationInputTokens: 300, OutputTokens: 450})
+	require.NoError(t, err)
+	assert.True(t, applied)
+	row, ok := store.forceHistoryRow()
+	require.True(t, ok)
+	assert.Equal(t, []int{120, 9000, 300, 450}, []int{row.LastInputTokens, row.LastCachedReadTokens, row.LastCachedWriteTokens, row.LastOutputTokens})
+	assert.Equal(t, "claude-opus-5-5", row.LastServedModel)
+
+	pinnedTurn, err := svc.RouteAnthropicRequest(ctx, []byte(routeForceFollowUp), routeForceHeaders())
+	require.NoError(t, err)
+	require.Equal(t, "claude-opus-5-5", pinnedTurn.Model)
+	require.NotEmpty(t, pinnedTurn.UsageToken, "a turn served by the stored force pin issues a route token")
+	report := router.RouteUsageReport{Model: pinnedTurn.Model, InputTokens: 15, OutputTokens: 0}
+	applied, err = proxy.NewRouteUsageRecorder(svc).RecordRouteUsage(ctx, pinnedTurn.UsageToken, report)
+	require.NoError(t, err)
+	assert.True(t, applied)
+	row, _ = store.forceHistoryRow()
+	assert.Equal(t, []int{15, 0}, []int{row.LastInputTokens, row.LastOutputTokens})
+
+	again, err := proxy.NewRouteUsageRecorder(svc).RecordRouteUsage(ctx, pinnedTurn.UsageToken, report)
+	require.NoError(t, err)
+	assert.False(t, again, "a repeated callback must not apply twice")
 }

@@ -222,18 +222,18 @@ func (s *Service) RouteAnthropicRequest(ctx context.Context, body []byte, header
 		sessionKey: res.SessionKey, embedInput: embedInput, routeMs: routeMs,
 		reqPricing: reqPricing, actPricing: actPricing, start: requestStart,
 	})
-	if rec, recorded := recordDecisionHistory(routeCtx, s.strategyPorts, s.pinStore, s.clock.Now, res, decision); recorded {
-		usageTelemetry := routeUsageTelemetryFor(routeCtx, facts, feats, baselineModel, res, effortResolved, routeMs)
-		telemetryPayload, marshalErr := turnrecord.MarshalRouteUsageTelemetry(usageTelemetry)
-		if marshalErr != nil {
-			observability.FromContext(routeCtx).Warn("Failed to marshal route usage telemetry", "err", marshalErr)
-		}
-		return router.RouteResult{
-			Decision:   decision,
-			UsageToken: mintRouteUsageToken(routeCtx, s.lifecycle.RouteUsageTokens(s.clock.Now), routingpolicy.StrategyForTurnRoute(res), rec, telemetryPayload),
-		}, nil
+	rec, recorded := recordDecisionHistory(routeCtx, s.strategyPorts, s.pinStore, s.clock.Now, res, decision)
+	tokens := s.lifecycle.RouteUsageTokens(s.clock.Now)
+	usageDecision, issuesToken := routeUsageDecision(routeCtx, s.pinStore, s.clock.Now, res, decision, rec, recorded)
+	if !issuesToken || !tokens.Enabled() {
+		return router.RouteResult{Decision: decision}, nil
 	}
-	return router.RouteResult{Decision: decision}, nil
+	telemetryPayload, marshalErr := turnrecord.MarshalRouteUsageTelemetry(routeUsageTelemetryFor(routeCtx, facts, feats, baselineModel, res, effortResolved, routeMs))
+	if marshalErr != nil {
+		observability.FromContext(routeCtx).Warn("Failed to marshal route usage telemetry", "err", marshalErr)
+	}
+	usageDecision.Telemetry = telemetryPayload
+	return router.RouteResult{Decision: decision, UsageToken: issueRouteUsageToken(routeCtx, tokens, s.pinStore, usageDecision)}, nil
 }
 
 func routeUsageTelemetryFor(
