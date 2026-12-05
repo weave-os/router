@@ -21,7 +21,7 @@ jobs:
     timeout-minutes: 5
     steps:
       # Only reviewed default-branch code runs with destination credentials.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: main
           persist-credentials: false
