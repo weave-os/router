@@ -148,7 +148,7 @@ func TestRecordDecisionHistoryKeepsPriorServedUsage(t *testing.T) {
 	hmm.RecordDecisionHistory(context.Background(), historyRows(store, now), continuity.TurnHistoryRecord{
 		SessionKey:     key,
 		InstallationID: uuid.New(),
-		Usage:          sessionpin.Usage{ServedModel: "decided:high", ServedProvider: "anthropic"},
+		Usage:          sessionpin.Usage{ServedModel: "decided:high", ServedProvider: "anthropic", EndedAt: now},
 	})
 
 	require.Len(t, store.usage, 1)
@@ -173,7 +173,7 @@ func TestRecordDecisionHistoryDropsPriorUsageOnAModelSwitch(t *testing.T) {
 	hmm.RecordDecisionHistory(context.Background(), historyRows(store, now), continuity.TurnHistoryRecord{
 		SessionKey:     key,
 		InstallationID: uuid.New(),
-		Usage:          sessionpin.Usage{ServedModel: "decided", ServedProvider: "anthropic"},
+		Usage:          sessionpin.Usage{ServedModel: "decided", ServedProvider: "anthropic", EndedAt: now},
 	})
 
 	require.Len(t, store.usage, 1)
