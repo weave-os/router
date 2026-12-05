@@ -103,12 +103,14 @@ process.exit(unixBashResult.status ?? 1);
 
 function pickBash() {
   if (process.platform !== "win32") return "bash";
+  // Only absolute candidates: Windows resolves a relative name (an empty or "."
+  // PATH entry included) against the current directory.
   const bashCandidates = [
     process.env.SHELL,
     "C:\\Program Files\\Git\\bin\\bash.exe",
     "C:\\Program Files (x86)\\Git\\bin\\bash.exe",
     ...String(process.env.PATH || "").split(path.delimiter).map((directory) => path.join(directory, "bash.exe")),
-  ].filter(Boolean);
+  ].filter((candidate) => candidate && path.isAbsolute(candidate));
   return bashCandidates.find((candidate) => existsSync(candidate) && isGitBash(candidate)) || null;
 }
 
@@ -123,6 +125,13 @@ function isGitBash(executable) {
   return probe.status === 0 && /^(?:MINGW|MSYS)/.test(probe.stdout.trim());
 }
 
+// Windows resolves a bare executable name against the current directory before
+// PATH, so system tools are spawned from the system directory by absolute path.
+function windowsSystemExecutable(name) {
+  const systemRoot = process.env.SystemRoot;
+  return path.join(systemRoot && path.isAbsolute(systemRoot) ? systemRoot : "C:\\Windows", "System32", name);
+}
+
 function openDefaultEntrypoint(url) {
   console.log(`Weave Router: opening ${url} in your browser to get your key and finish setup.`);
   console.log("Already have a key? Run npx @weave-os/router --claude (or --codex, --opencode, --pi).");
@@ -130,7 +139,7 @@ function openDefaultEntrypoint(url) {
   const opener = process.platform === "darwin"
     ? ["open", [url]]
     : process.platform === "win32"
-      ? ["cmd.exe", ["/c", "start", "", url]]
+      ? [windowsSystemExecutable("cmd.exe"), ["/c", "start", "", url]]
       : ["xdg-open", [url]];
   const result = spawnSync(opener[0], opener[1], { stdio: "ignore" });
   if (result.error || result.status !== 0) {

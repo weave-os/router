@@ -424,3 +424,34 @@ test("native installer rejects a non-http return URL and a return URL on uninsta
   await assert.rejects(runInstaller("--claude", "--uninstall", "--return-url", "https://app.example.test"), (error) => error.stderr.includes("only for install"));
   await assert.rejects(runInstallerAt(path.join(temporaryHome, "env-return-url"), ["--claude", "--non-interactive", "--base-url", baseUrl], { envOverrides: { WEAVE_ROUTER_RETURN_URL: "file:///C:/Windows" } }), (error) => error.stderr.includes("WEAVE_ROUTER_RETURN_URL must be an http:// or https://"));
 });
+
+// Runs bin.js as the Windows wrapper with stubbed modules and returns every spawnSync call.
+function runWindowsWrapper({ argv, env, existsSync }) {
+  const spawnCalls = [];
+  const exitSignal = {};
+  const processStub = { platform: "win32", argv: ["node", "bin.js", ...argv], execPath: "C:\\node\\node.exe", env, exit: () => { throw exitSignal; } };
+  const modules = {
+    "node:child_process": { spawnSync: (executable, args) => { spawnCalls.push({ executable, args }); return { status: 0, stdout: "MINGW64_NT\n" }; } },
+    "node:fs": { readFileSync: () => '{"name":"@weave-os/router"}', existsSync: (filePath) => filePath.startsWith("C:\\package") || existsSync(filePath) },
+    "node:path": path.win32,
+  };
+  const quietConsole = { log() {}, warn() {}, error() {} };
+  assert.throws(() => vm.runInNewContext(fs.readFileSync(path.join(packageDirectory, "bin.js"), "utf8"), { require: (module) => modules[module], __dirname: "C:\\package", process: processStub, console: quietConsole }), (error) => error === exitSignal);
+  return spawnCalls;
+}
+
+test("the Windows wrapper opens the setup page with cmd.exe from the system directory", () => {
+  const opened = runWindowsWrapper({ argv: [], env: { SystemRoot: "D:\\Windows", PATH: "" }, existsSync: () => false });
+  assert.deepEqual(opened.map((call) => call.executable), ["D:\\Windows\\System32\\cmd.exe"]);
+  for (const SystemRoot of [undefined, "Windows"]) {
+    const fallback = runWindowsWrapper({ argv: [], env: { SystemRoot, PATH: "" }, existsSync: () => false });
+    assert.deepEqual(fallback.map((call) => call.executable), ["C:\\Windows\\System32\\cmd.exe"]);
+  }
+});
+
+test("the Windows wrapper looks for Git Bash only at absolute paths", () => {
+  const present = new Set(["bash.exe", "relative\\bin\\bash.exe", "C:\\Tools\\bash.exe"]);
+  const spawnCalls = runWindowsWrapper({ argv: ["--claude"], env: { SHELL: "bash.exe", PATH: ";.;relative\\bin;C:\\Tools" }, existsSync: (filePath) => present.has(filePath) });
+  assert.deepEqual(spawnCalls.map((call) => call.executable), ["C:\\Tools\\bash.exe", "C:\\Tools\\bash.exe"]);
+  assert.deepEqual(Array.from(spawnCalls[1].args), ["C:\\package\\install.sh", "--claude"]);
+});
