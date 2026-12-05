@@ -339,6 +339,15 @@ func TestUpsertUpstreamGatewayIssuer_CannotShadowAnOIDCIssuer(t *testing.T) {
 	require.ErrorIs(t, err, auth.ErrInvalidUpstreamGatewayIssuer, "uploaded keys never replace an identity provider's discovered keys")
 }
 
+func TestUpstreamGatewayIssuerStore_RejectsWritesForAnOIDCIssuer(t *testing.T) {
+	f := newGatewayFixture(t)
+	svc := f.service(t).WithUpstreamGatewayIssuerStore(newFakeGatewayIssuerStore(), nil)
+	ctx := context.Background()
+	require.ErrorIs(t, svc.DisableUpstreamGatewayIssuer(ctx, gatewayIssuerURL), auth.ErrInvalidUpstreamGatewayIssuer, "a disable that cannot cut off an env OIDC issuer is refused, not reported as done")
+	_, err := svc.AddUpstreamGatewayPublicKey(ctx, " "+gatewayIssuerURL+" ", publicKeyPEM(t, &f.signing.PublicKey))
+	require.ErrorIs(t, err, auth.ErrInvalidUpstreamGatewayIssuer)
+}
+
 func TestUpstreamGatewayForSessionToken_FailsClosed(t *testing.T) {
 	f := newStoreGatewayFixture(t, nil)
 	f.store.failing = errors.New("database unavailable")

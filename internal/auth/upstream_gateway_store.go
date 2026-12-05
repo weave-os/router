@@ -152,8 +152,7 @@ func mergeUpstreamGatewayIssuers(static []UpstreamGatewayIssuer, stored []stored
 	var retiredSessionIssuerKIDs []string
 	for _, entry := range stored {
 		retiredSessionIssuerKIDs = append(retiredSessionIssuerKIDs, entry.retiredSessionIssuerKIDs...)
-		_, oidc := oidcIssuers[entry.issuer.Issuer]
-		if oidc && !entry.disabled {
+		if _, oidc := oidcIssuers[entry.issuer.Issuer]; oidc {
 			retiredSessionIssuerKIDs = append(retiredSessionIssuerKIDs, entry.issuer.SessionIssuerKID)
 			continue
 		}
@@ -232,10 +231,8 @@ func (s *Service) UpsertUpstreamGatewayIssuer(ctx context.Context, record Upstre
 	if err != nil {
 		return err
 	}
-	for _, issuer := range s.upstreamGateway.issuers {
-		if issuer.Issuer == record.Issuer && issuer.UsesOIDCDiscovery() {
-			return fmt.Errorf("%w: issuer %q uses OIDC discovery", ErrInvalidUpstreamGatewayIssuer, record.Issuer)
-		}
+	if err := s.rejectOIDCIssuer(record.Issuer); err != nil {
+		return err
 	}
 	if _, err := s.sessionIssuer(ctx, record.SessionIssuerKID, false); errors.Is(err, ErrInvalidToken) {
 		return fmt.Errorf("%w: session issuer %q is not registered", ErrInvalidUpstreamGatewayIssuer, record.SessionIssuerKID)
@@ -262,12 +259,18 @@ func (s *Service) DisableUpstreamGatewayIssuer(ctx context.Context, issuer strin
 	if err != nil {
 		return err
 	}
+	if err := s.rejectOIDCIssuer(issuer); err != nil {
+		return err
+	}
 	return s.reloadIssuersAfterWrite(ctx, cache, cache.store.DisableUpstreamGatewayIssuer(ctx, issuer))
 }
 
 func (s *Service) AddUpstreamGatewayPublicKey(ctx context.Context, issuer, publicKeyPEM string) (string, error) {
 	cache, err := s.requireIssuerCache()
 	if err != nil {
+		return "", err
+	}
+	if err := s.rejectOIDCIssuer(issuer); err != nil {
 		return "", err
 	}
 	key, err := parseStoredUpstreamGatewayPublicKey(publicKeyPEM)
@@ -287,6 +290,16 @@ func (s *Service) RevokeUpstreamGatewayPublicKey(ctx context.Context, issuer, ki
 		return err
 	}
 	return s.reloadIssuersAfterWrite(ctx, cache, cache.store.RevokeUpstreamGatewayPublicKey(ctx, issuer, kid))
+}
+
+func (s *Service) rejectOIDCIssuer(name string) error {
+	name = strings.TrimSpace(name)
+	for _, issuer := range s.upstreamGateway.issuers {
+		if issuer.Issuer == name && issuer.UsesOIDCDiscovery() {
+			return fmt.Errorf("%w: issuer %q uses OIDC discovery", ErrInvalidUpstreamGatewayIssuer, name)
+		}
+	}
+	return nil
 }
 
 func (s *Service) reloadIssuersAfterWrite(ctx context.Context, cache *upstreamGatewayIssuerCache, writeErr error) error {
