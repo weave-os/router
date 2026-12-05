@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
 )
 
@@ -23,9 +24,9 @@ func (e *ForcedModelExcludedError) Error() string { return e.Reason }
 
 func (e *ForcedModelExcludedError) Unwrap() []error {
 	if e.CreditsDisabled {
-		return []error{ErrForcedModelExcluded, credentials.ErrWeaveCreditsDisabled}
+		return []error{ErrForcedModelExcluded, router.ErrForcedModelRefused, credentials.ErrWeaveCreditsDisabled}
 	}
-	return []error{ErrForcedModelExcluded}
+	return []error{ErrForcedModelExcluded, router.ErrForcedModelRefused}
 }
 
 func forcedModelExcluded(model, reason string) *ForcedModelExcludedError {

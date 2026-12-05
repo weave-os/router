@@ -38,8 +38,11 @@ func (c routeChatCommands) apply(
 		if err := routeDecisionForceRefusal(cmd.Model, routeModels); !cmd.Clear && err != nil {
 			return ctx, "", err
 		}
-		forcedModel, _, err := forceModelCommands(c).apply(ctx, strategy, cmd, installationID, threadSessionKey, forceModelSessionKey)
+		forcedModel, ack, err := forceModelCommands(c).apply(ctx, strategy, cmd, installationID, threadSessionKey, forceModelSessionKey)
 		if err != nil {
+			return ctx, "", err
+		}
+		if err := ack.force.refusal(cmd.Model); err != nil {
 			return ctx, "", err
 		}
 		forceModel = forcedModel
@@ -66,4 +69,15 @@ func routeDecisionForceRefusal(input string, routeModels []string) error {
 		return nil
 	}
 	return forcedModelExcluded(model, fmt.Sprintf("%s is not a route decision model", model))
+}
+
+func (a forceAcknowledgment) refusal(input string) error {
+	switch a.rejection {
+	case forceUnknownModel:
+		return &ForcedModelUnknownError{Model: input}
+	case forceExcludedModel:
+		return forcedModelExcluded(input, a.reason)
+	default:
+		return nil
+	}
 }

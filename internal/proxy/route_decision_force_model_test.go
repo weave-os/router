@@ -175,3 +175,12 @@ func TestRouteDecision_RouterFeedbackCommandIsRecorded(t *testing.T) {
 	assert.Equal(t, installationID, feedbackStore.events[0].InstallationID)
 	assert.Equal(t, "got stuck on the wrong model", feedbackStore.events[0].Feedback)
 }
+
+func TestRouteDecision_RejectedForceModelCommandIsRefused(t *testing.T) {
+	svc, ctx := routeForceModelSetup()
+	command := `{"model":"weave-auto","system":"sys","messages":[{"role":"user","content":"/force-model not-a-real-model"}]}`
+
+	_, err := svc.RouteAnthropicRequest(ctx, []byte(command), routeForceHeaders())
+
+	require.ErrorIs(t, err, proxy.ErrForcedModelUnknown, "a rejected command is refused like the same model in x-weave-force-model")
+}
