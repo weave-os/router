@@ -1,6 +1,7 @@
 package conversation
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -28,6 +29,7 @@ type RouteUsageClaims struct {
 	SessionEverSwitched bool                           `json:"switched,omitempty"`
 	MessageCount        int                            `json:"messages,omitempty"`
 	CacheWriteTTL       time.Duration                  `json:"cache_ttl,omitempty"`
+	Telemetry           json.RawMessage                `json:"tel,omitempty"`
 }
 
 type RouteUsageTokens struct {

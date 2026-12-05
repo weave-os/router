@@ -23,7 +23,7 @@ func (c Caller) credentialIdentity(apiKeyID string) string {
 }
 
 func ResolveUserFromContext(ctx context.Context, authSvc *Service, installation *Installation, apiKey *APIKey, caller Caller) context.Context {
-	return withBlindExperimentSession(resolveUserFromContext(ctx, authSvc, installation, apiKey, caller), authSvc, installation, apiKey, caller)
+	return withBlindExperimentSession(ResolveUserIdentityFromContext(ctx, authSvc, installation, apiKey, caller), authSvc, installation, apiKey, caller)
 }
 
 func withBlindExperimentSession(ctx context.Context, authSvc *Service, installation *Installation, apiKey *APIKey, caller Caller) context.Context {
@@ -41,7 +41,7 @@ func withBlindExperimentSession(ctx context.Context, authSvc *Service, installat
 	return authSvc.WithBlindExperimentSession(ctx, installation.ID, sessionKey)
 }
 
-func resolveUserFromContext(ctx context.Context, authSvc *Service, installation *Installation, apiKey *APIKey, caller Caller) context.Context {
+func ResolveUserIdentityFromContext(ctx context.Context, authSvc *Service, installation *Installation, apiKey *APIKey, caller Caller) context.Context {
 	if caller.InternalTest {
 		return ctx
 	}

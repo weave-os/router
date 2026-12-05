@@ -952,7 +952,7 @@ func stickyStateRole(res routingpolicy.TurnRoute) string {
 }
 
 func isHMMTurn(ports continuity.StrategyPorts, res routingpolicy.TurnRoute) bool {
-	return isHMMDecision(ports, res.Decision) || isHMMDecision(ports, res.Fresh)
+	return isHMMDecision(ports, res.Decision) || isHMMDecision(ports, res.Fresh) || (res.PolicyFallback && ports.Ownership.Owns(res.Strategy))
 }
 
 func (s *Service) enabledProvidersForRequest(ctx context.Context, surfaceProvider string, headers http.Header) map[string]struct{} {
