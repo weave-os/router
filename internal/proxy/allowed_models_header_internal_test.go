@@ -7,6 +7,7 @@ import (
 	"weave-os/router/internal/routingpolicy"
 
 	"weave-os/router/internal/dispatch"
+	"weave-os/router/internal/flags"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
@@ -25,7 +26,7 @@ const (
 )
 
 func ctxWithRequestSubset(ctx context.Context, models ...string) context.Context {
-	return context.WithValue(ctx, requestcontext.RequestAllowedModelsContextKey{}, RequestAllowedModels{Requested: models, Effective: models})
+	return context.WithValue(ctx, requestcontext.RequestAllowedModelsContextKey{}, RequestAllowedModels{Requested: models, Effective: models, Caller: models})
 }
 
 func TestParseAllowedModelsHeader_ResolvesAliasesAndDedupes(t *testing.T) {
@@ -333,4 +334,45 @@ func TestParseAllowedModelsHeader_GatewayNameSpellingAnotherModelKeepsThatModel(
 	got, err := ParseAllowedModelsHeader(testTerra, nil, nil, map[string]map[string]string{providers.ProviderOpenAIGateway: {testSol: testTerra}})
 	require.NoError(t, err)
 	assert.Equal(t, []string{testTerra}, got.Effective)
+}
+
+func TestForcedModelBinding_RouteDecisionRosterKeepsGatewayBypass(t *testing.T) {
+	const gemini = "gemini-3.1-pro-preview"
+	s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), routing: routingpolicy.New(nil).WithAvailableModels(map[string]struct{}{testOpus: {}, gemini: {}})}
+	ctx := flags.WithOverrides(context.WithValue(gatewayKeyCtx(gemini), requestcontext.InstallationAllowedModelsContextKey{}, []string{testOpus}),
+		flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionModels: testOpus + "," + gemini}})
+	routeCtx, _, err := withRouteDecisionModels(ctx)
+	require.NoError(t, err)
+
+	_, refusal := s.forcedModelBinding(routeCtx, gemini, providers.ProviderAnthropicGateway)
+	assert.Nil(t, refusal, "without x-weave-allowed-models a gateway force still bypasses the installation allowlist")
+
+	callerCtx, _, err := withRouteDecisionModels(ctxWithRequestSubset(ctx, testOpus))
+	require.NoError(t, err)
+	_, refusal = s.forcedModelBinding(callerCtx, gemini, providers.ProviderAnthropicGateway)
+	assert.NotNil(t, refusal, "x-weave-allowed-models still binds a gateway force")
+}
+
+func TestTurnLoop_ForcePinOutsideRequestSubsetIsReportedDropped(t *testing.T) {
+	store := &overwritingPinStore{pin: sessionpin.Pin{
+		Provider:    providers.ProviderAnthropic,
+		Model:       testOpus,
+		Reason:      translate.ReasonUserForceModel,
+		PinnedUntil: time.Now().Add(time.Hour),
+	}, found: true}
+	svc := withHMMPorts(NewService(&tierProbeRouter{available: map[string]struct{}{testOpus: {}, "gpt-5.4-mini": {}}}, dispatch.NewClients(nil), nil, store, false,
+		providers.ProviderAnthropic, "claude-haiku-4-5", nil)).
+		WithDeploymentKeyedProviders(keyed(providers.ProviderAnthropic, providers.ProviderOpenAI))
+	env := forceCommandEnv(t)
+	feats := env.RoutingFeatures()
+	ctx := ctxWithRequestSubset(context.Background(), "gpt-5.4-mini")
+
+	res, err := svc.runTurnLoop(ctx, env, feats, testTurnRequest(ctx, "key-1", uuid.New()), "", nil,
+		router.Request{RequestedModel: feats.Model, Candidates: router.Candidates{ExcludedModels: svc.excludedModelsForRequest(ctx)}})
+
+	require.NoError(t, err)
+	assert.Equal(t, "gpt-5.4-mini", res.Decision.Model)
+	assert.True(t, res.ForcedPinDropped, "the routing marker tells the user the force was not served")
+	assert.Equal(t, testOpus, res.ForcedPinModel)
+	assert.Equal(t, forcedPinDropOutsideAllowedModels, res.ForcedPinDropReason)
 }

@@ -3,6 +3,7 @@ package proxy
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -21,6 +22,7 @@ const AllowlistOverrideReasonPrefix = "allowlist_override:"
 type RequestAllowedModels struct {
 	Requested []string
 	Effective []string
+	Caller    []string
 }
 
 type AllowedModelsHeaderError struct {
@@ -71,7 +73,7 @@ func ParseAllowedModelsHeader(raw string, installationAllowed []string, routeDec
 			}
 		}
 	}
-	return RequestAllowedModels{Requested: requested, Effective: effective}, nil
+	return RequestAllowedModels{Requested: requested, Effective: effective, Caller: requested}, nil
 }
 
 type returnedModelNameIndex struct {
@@ -178,7 +180,7 @@ func (s *Service) readmitForcedModel(
 ) map[string]struct{} {
 	excluded := req.Candidates.ExcludedModels
 	bypassesAllowlist := len(s.gatewayProvidersForRequest(ctx)) > 0 && !modelPermittedByAllowlist(ctx, pin.Model)
-	if !bypassesAllowlist || !modelInRequestSubset(ctx, pin.Model) {
+	if !bypassesAllowlist || !callerAllowsModel(ctx, pin.Model) {
 		return excluded
 	}
 	if _, ok := excluded[pin.Model]; !ok {
@@ -219,13 +221,24 @@ func requestAllowedModelsPresent(ctx context.Context) bool {
 
 type requestSubsetForcePins struct {
 	ctx context.Context
+	res *routingpolicy.TurnRoute
+}
+
+const forcedPinDropOutsideAllowedModels = "outside_request_allowed_models"
+
+func callerAllowsModel(ctx context.Context, model string) bool {
+	ram, _ := ctx.Value(requestcontext.RequestAllowedModelsContextKey{}).(RequestAllowedModels)
+	return len(ram.Caller) == 0 || slices.Contains(ram.Caller, model)
 }
 
 func (r requestSubsetForcePins) serves(pin sessionpin.Pin) bool {
-	if modelInRequestSubset(r.ctx, pin.Model) {
+	if callerAllowsModel(r.ctx, pin.Model) {
 		return true
 	}
-	observability.FromContext(r.ctx).Info("Force pin outside request allowed-models subset; scoring this turn", "pin_model", pin.Model)
+	r.res.ForcedPinDropped = true
+	r.res.ForcedPinModel = pin.Model
+	r.res.ForcedPinDropReason = forcedPinDropOutsideAllowedModels
+	observability.FromContext(r.ctx).Info("Forced session pin dropped for this turn", "pin_model", pin.Model, "pin_provider", pin.Provider, "drop_reason", forcedPinDropOutsideAllowedModels)
 	return false
 }
 

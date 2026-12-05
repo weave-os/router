@@ -190,7 +190,7 @@ func TestRouteDecision_RejectedForceModelCommandLeavesTheHeaderInCharge(t *testi
 }
 
 func withRequestAllowedModels(ctx context.Context, models ...string) context.Context {
-	return context.WithValue(ctx, requestcontext.RequestAllowedModelsContextKey{}, proxy.RequestAllowedModels{Requested: models, Effective: models})
+	return context.WithValue(ctx, requestcontext.RequestAllowedModelsContextKey{}, proxy.RequestAllowedModels{Requested: models, Effective: models, Caller: models})
 }
 
 func TestRouteDecision_RequestAllowedModelsOverrideStoredForcePinForTheTurn(t *testing.T) {
