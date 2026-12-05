@@ -31,6 +31,7 @@ const (
 	XAIBaseURL           = "https://api.x.ai/v1"
 	MetaBaseURL          = "https://api.meta.ai/v1"
 	WaferBaseURL         = "https://pass.wafer.ai/v1"
+	ConcentrateBaseURL   = "https://api.concentrate.ai/v1"
 )
 
 func MiniMaxBaseURL(region string) string {

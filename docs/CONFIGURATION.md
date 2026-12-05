@@ -71,6 +71,9 @@ Claude Code keep using the user's logged-in plan.
 | `OPENAI_GATEWAY_TOKEN`       | *(none)*                                           | Token for that gateway, sent as `Authorization: Bearer`. Only used when `OPENAI_GATEWAY_BASE_URL` is also set. |
 | `WAFER_API_KEY`   | *(none)*                                                  | Enables Wafer Serverless (both its OpenAI-compatible `wafer` and Anthropic-compatible `wafer_anthropic` surfaces; one key covers both). |
 | `WAFER_BASE_URL`  | `https://pass.wafer.ai/v1`                                | Override for the Wafer OpenAI-compatible endpoint (`wafer_anthropic` uses the fixed `/v1/messages` endpoint). |
+| `CONCENTRATE_API_KEY` | *(none)* | Enables Concentrate (both its OpenAI-compatible `concentrate` and Anthropic-compatible `concentrate_anthropic` surfaces; one key covers both). |
+| `CONCENTRATE_BASE_URL` | `https://api.concentrate.ai/v1` | Override for the Concentrate OpenAI-compatible endpoint. |
+| `CONCENTRATE_MESSAGES_BASE_URL` | `https://api.concentrate.ai` | Override for the Concentrate Anthropic-compatible endpoint (`/v1/messages` is appended). |
 | `AWS_BEARER_TOKEN_BEDROCK` | *(none)* | Enables Bedrock through its OpenAI-compatible `bedrock-mantle` surface, which AWS recommends over `bedrock-runtime` for OpenAI-format traffic. The value is a long-term Bedrock API key sent as a bearer token, not SigV4 access keys. Model IDs are rewritten to Bedrock's dot form from the catalog. |
 | `AWS_REGION` | `us-east-1` | Region of the default Bedrock endpoint, `https://bedrock-mantle.<region>.api.aws/v1`. |
 | `BEDROCK_BASE_URL` | regional default | Override the Bedrock endpoint. |

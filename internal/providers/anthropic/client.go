@@ -38,6 +38,8 @@ func Configure(cfg Config) {
 
 const WaferMessagesBaseURL = "https://pass.wafer.ai"
 
+const ConcentrateMessagesBaseURL = "https://api.concentrate.ai"
+
 type AuthScheme int
 
 const (
