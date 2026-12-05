@@ -36,7 +36,7 @@ func TestMergeUpstreamGatewayIssuers_NeverShadowsAnOIDCIssuer(t *testing.T) {
 
 	merged, retired := mergeUpstreamGatewayIssuers([]UpstreamGatewayIssuer{oidc}, stored)
 	assert.Equal(t, []string{"oidc-kid"}, sessionIssuerKIDs(merged))
-	assert.Empty(t, retired)
+	assert.Equal(t, []string{"stored-kid"}, retired, "sessions bound to the ignored stored row are rejected, not served as plain sessions")
 }
 
 func sessionIssuerKIDs(issuers []UpstreamGatewayIssuer) []string {

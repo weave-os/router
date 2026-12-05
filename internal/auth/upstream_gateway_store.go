@@ -151,11 +151,12 @@ func mergeUpstreamGatewayIssuers(static []UpstreamGatewayIssuer, stored []stored
 	merged := make([]UpstreamGatewayIssuer, 0, len(static)+len(stored))
 	var retiredSessionIssuerKIDs []string
 	for _, entry := range stored {
+		retiredSessionIssuerKIDs = append(retiredSessionIssuerKIDs, entry.retiredSessionIssuerKIDs...)
 		if _, oidc := oidcIssuers[entry.issuer.Issuer]; oidc {
+			retiredSessionIssuerKIDs = append(retiredSessionIssuerKIDs, entry.issuer.SessionIssuerKID)
 			continue
 		}
 		names[entry.issuer.Issuer] = struct{}{}
-		retiredSessionIssuerKIDs = append(retiredSessionIssuerKIDs, entry.retiredSessionIssuerKIDs...)
 		if entry.disabled {
 			retiredSessionIssuerKIDs = append(retiredSessionIssuerKIDs, entry.issuer.SessionIssuerKID)
 			continue
