@@ -71,6 +71,9 @@ func (p *startupEgressProbe) prepare(ctx context.Context, log *slog.Logger, clie
 	}
 	monitor := newEgressLiveness(p.dialAddresses, (&net.Dialer{}).DialContext)
 	if monitor == nil {
+		if len(p.origins) > 0 {
+			log.Warn("Egress liveness is off because an upstream proxy carries every startup egress origin")
+		}
 		return nil
 	}
 	go monitor.run(ctx, log)
