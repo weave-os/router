@@ -48,7 +48,7 @@ jobs:
       smoke: ${{ steps.select.outputs.smoke }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
 
@@ -77,15 +77,15 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - name: Set up Docker Compose
-        uses: docker/setup-compose-action@v2
+        uses: docker/setup-compose-action@54042514f505b273907334ae2b9cdbb9a0213c1a # v2.4.0
         with:
-          version: latest
+          version: v5.8.1
 
       - name: Verify loopback ingress without opening runtime egress
         env:
@@ -96,7 +96,7 @@ jobs:
         run: echo "SMOKE_BUILD_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
 
       - name: Build Smoke images with GitHub Actions cache
-        uses: docker/bake-action@v6
+        uses: docker/bake-action@5be5f02ff8819ecd3092ea6b2e6261c31774f2b4 # v6.10.0
         with:
           source: .
           files: ./docker-bake.smoke.hcl
@@ -116,7 +116,7 @@ jobs:
         run: echo "SMOKE_BUILD_SECONDS=$(( $(date +%s) - SMOKE_BUILD_STARTED_AT ))" >> "$GITHUB_ENV"
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: '1.26.10'
           cache-dependency-path: go.sum
@@ -147,27 +147,22 @@ jobs:
       pull-requests: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          # Push + PR-create as the weave-bot machine user (not the default
-          # GITHUB_TOKEN), so the cassette-refresh branch/PR actually triggers
-          # required CI: PRs opened by GITHUB_TOKEN don't fire pull_request
-          # workflows (anti-recursion), so required checks never run and
-          # auto-merge waits forever. WEAVE_BOT_TOKEN needs push + PRs
-          # (classic repo, or a fine-grained PAT with Contents R/W + Pull
-          # requests R/W); a Contents-only token 403s on gh pr calls.
-          token: ${{ secrets.WEAVE_BOT_TOKEN }}
+          # Keep no git credential in .git/config for the later steps; the
+          # bot token is handed only to the step that pushes and opens the PR.
+          persist-credentials: false
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - name: Set up Docker Compose
-        uses: docker/setup-compose-action@v2
+        uses: docker/setup-compose-action@54042514f505b273907334ae2b9cdbb9a0213c1a # v2.4.0
         with:
-          version: latest
+          version: v5.8.1
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: '1.26.10'
           cache-dependency-path: go.sum
@@ -185,7 +180,7 @@ jobs:
         run: echo "SMOKE_BUILD_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
 
       - name: Build Smoke images with GitHub Actions cache
-        uses: docker/bake-action@v6
+        uses: docker/bake-action@5be5f02ff8819ecd3092ea6b2e6261c31774f2b4 # v6.10.0
         with:
           source: .
           files: ./docker-bake.smoke.hcl
@@ -246,7 +241,20 @@ jobs:
           # rebuilt here is not necessarily a descendant of it, so a plain
           # push can be rejected. No open PR uses this branch, so overwriting
           # it is safe.
-          git push --force --set-upstream origin "$BRANCH"
+          #
+          # Push + PR-create as the weave-bot machine user (not the default
+          # GITHUB_TOKEN), so the cassette-refresh branch/PR actually triggers
+          # required CI: PRs opened by GITHUB_TOKEN don't fire pull_request
+          # workflows (anti-recursion), so required checks never run and
+          # auto-merge waits forever. WEAVE_BOT_TOKEN needs push + PRs
+          # (classic repo, or a fine-grained PAT with Contents R/W + Pull
+          # requests R/W); a Contents-only token 403s on gh pr calls.
+          # Checkout does not persist a credential, so the token is supplied
+          # to this one git command only.
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" \
+            push --force --set-upstream origin "$BRANCH"
           gh pr create --repo "$GITHUB_REPOSITORY" \
             --title "chore(smoke): nightly cassette refresh $(date -u +%Y-%m-%d)" \
             --body "A provider's response shape drifted from what the smoke suite's committed cassettes expect. Review the diff — a real behavior change on the provider's side, or just cosmetic (timestamps/ids)? See docs/SMOKE.md.

@@ -31,7 +31,7 @@ jobs:
       # `id-token: write` and publishes to npm — a retargeted floating tag
       # would let upstream-action compromise publish a malicious package.
       - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           # Full history so the "verify tag is reachable from main" step can
           # walk the commit graph. The default shallow clone (depth 1) only
@@ -47,7 +47,7 @@ jobs:
         with:
           # Node 24 ships with npm ≥ 11.5, which is the minimum that supports
           # OIDC trusted publishing. Node 20 (npm 10) would 401 at publish.
-          node-version: "24"
+          node-version: "24.12.0"
           registry-url: "https://registry.npmjs.org"
 
       # Reject tags pointing at unreviewed commits. Without this, anyone with
