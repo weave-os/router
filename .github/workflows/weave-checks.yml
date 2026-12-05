@@ -8,7 +8,7 @@ on:
 jobs:
   weave-checks:
     if: github.event.pull_request.head.repo.full_name == github.repository
-    uses: weave-os/checks/.github/workflows/weave-checks.yml@v1.0.1
+    uses: weave-os/checks/.github/workflows/weave-checks.yml@309a3b03ca6031c5b1dac6d3fe134f0ec312b8b3 # v1.0.1
     permissions:
       id-token: write
     with:
