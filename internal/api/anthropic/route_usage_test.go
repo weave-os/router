@@ -64,6 +64,16 @@ func TestRouteUsageHandler_ForwardsAnAnthropicResponseUnmapped(t *testing.T) {
 	}, recorder.report)
 }
 
+func TestRouteUsageHandler_NormalizesUnavailableInferenceGeo(t *testing.T) {
+	recorder := &fakeRouteUsageRecorder{applied: true}
+	body := `{"model":"claude-sonnet-5-5","stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":5,"inference_geo":"not_available"}}`
+
+	rec := postRouteUsage(t, recorder, "signed-token", body)
+
+	require.Equal(t, http.StatusAccepted, rec.Code)
+	assert.Empty(t, recorder.report.InferenceGeo)
+}
+
 func TestRouteUsageHandler_Errors(t *testing.T) {
 	valid := `{"model":"claude-sonnet-5-5","usage":{"input_tokens":1}}`
 	cases := []struct {

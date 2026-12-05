@@ -101,10 +101,8 @@ func parseRouteUsageReport(body []byte) (router.RouteUsageReport, string) {
 			return router.RouteUsageReport{}, "usage.inference_geo must be a string."
 		}
 		switch strings.TrimSpace(geo.Str) {
-		case "", "us", "global":
+		case "us", "global":
 			inferenceGeo = strings.TrimSpace(geo.Str)
-		default:
-			return router.RouteUsageReport{}, "usage.inference_geo must be \"us\" or \"global\"."
 		}
 	}
 	return router.RouteUsageReport{
