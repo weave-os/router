@@ -423,7 +423,12 @@ func TestDeleteUpstreamGatewayIssuer_StopsRejectingItsSessionIssuerOnceItsSessio
 	require.NoError(t, f.store.UpsertUpstreamGatewayIssuer(ctx, f.issuerRecord()))
 	require.NoError(t, f.svc.DeleteUpstreamGatewayIssuer(ctx, staticGatewayIssuer))
 
-	*f.clock = f.clock.Add(auth.SessionTokenMaxLifetime + auth.SessionTokenLeeway + time.Second)
+	deletedAt := *f.clock
+	*f.clock = deletedAt.Add(auth.SessionTokenMaxLifetime + auth.SessionTokenLeeway + time.Second)
+	_, err := f.sessionPrincipal(t)
+	require.ErrorIs(t, err, auth.ErrInvalidToken, "a session issued up to the leeway in the future can still be valid")
+
+	*f.clock = deletedAt.Add(auth.SessionTokenMaxLifetime + auth.SessionTokenLeeway + auth.UpstreamGatewayIssuerCacheTTL + time.Second)
 	principal, err := f.sessionPrincipal(t)
 	require.NoError(t, err, "no session bound to the deleted gateway can still be valid, so its session issuer serves plain sessions again")
 	assert.Nil(t, principal)

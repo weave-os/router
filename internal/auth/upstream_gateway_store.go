@@ -110,7 +110,7 @@ func (c *upstreamGatewayIssuerCache) load(ctx context.Context, force bool) error
 	records, err := c.store.ListUpstreamGatewayIssuers(ctx)
 	var deletedKIDs []string
 	if err == nil {
-		deletedKIDs, err = c.store.ListRetiredUpstreamGatewaySessionIssuerKIDs(ctx, now.Add(-SessionTokenMaxLifetime-SessionTokenLeeway))
+		deletedKIDs, err = c.store.ListRetiredUpstreamGatewaySessionIssuerKIDs(ctx, now.Add(-SessionTokenMaxLifetime-2*SessionTokenLeeway))
 	}
 	if err != nil {
 		if force {
