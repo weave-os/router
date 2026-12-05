@@ -60,7 +60,7 @@ func TestRecoveredPanicLogsWithoutRequestHeaders(t *testing.T) {
 	}
 }
 
-func TestRecoveredPanicAfterResponseStartKeepsStatus(t *testing.T) {
+func TestAbortHandlerSentinelReachesNetHTTP(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
 	server.RegisterWithFeatures(engine, nil, server.Services{}, nil, server.DeploymentModeManaged, nil, nil, nil, nil, server.Features{})
@@ -74,7 +74,7 @@ func TestRecoveredPanicAfterResponseStartKeepsStatus(t *testing.T) {
 	req := httptest.NewRequestWithContext(observability.WithLogger(t.Context(), logger), http.MethodGet, "/synthetic-late-panic", nil)
 	rec := httptest.NewRecorder()
 
-	engine.ServeHTTP(rec, req)
+	assert.PanicsWithValue(t, http.ErrAbortHandler, func() { engine.ServeHTTP(rec, req) })
 
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, "partial", rec.Body.String())

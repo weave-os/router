@@ -20,6 +20,12 @@ var upstreamOriginHeaders = map[string]struct{}{
 	"Set-Cookie":                {},
 	"Set-Cookie2":               {},
 	"Strict-Transport-Security": {},
+	"Openai-Organization":       {},
+	"Openai-Project":            {},
+	"Anthropic-Organization-Id": {},
+	"Server":                    {},
+	"Via":                       {},
+	"Cf-Ray":                    {},
 }
 
 func relayedToClient(canon string) bool {

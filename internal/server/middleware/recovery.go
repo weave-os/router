@@ -19,6 +19,9 @@ func Recovery() gin.HandlerFunc {
 			if recovered == nil {
 				return
 			}
+			if err, ok := recovered.(error); ok && errors.Is(err, http.ErrAbortHandler) {
+				panic(http.ErrAbortHandler)
+			}
 			log := observability.FromGin(c)
 			if connectionAborted(recovered) {
 				log.Warn("Request aborted mid-response", "route", c.FullPath(), "panic", fmt.Sprint(recovered))
@@ -41,5 +44,5 @@ func connectionAborted(recovered any) bool {
 	if !ok {
 		return false
 	}
-	return errors.Is(err, http.ErrAbortHandler) || errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET)
+	return errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET)
 }

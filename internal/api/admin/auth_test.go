@@ -1,6 +1,8 @@
 package admin_test
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -29,7 +31,9 @@ func adminLoginEngineWithConfig(cfg admin.Config) *gin.Engine {
 
 func postAdminLogin(t *testing.T, engine *gin.Engine, password, forwardedFor string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/admin/v1/auth/login", strings.NewReader(`{"password":"`+password+`"}`))
+	body, err := json.Marshal(map[string]string{"password": password})
+	require.NoError(t, err)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/admin/v1/auth/login", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.RemoteAddr = "203.0.113.7:4321"
 	if forwardedFor != "" {
@@ -96,4 +100,27 @@ func TestLoginHandlerRejectsMalformedBody(t *testing.T) {
 
 	assert.Equal(t, http.StatusBadRequest, rr.Code)
 	assert.JSONEq(t, `{"error":"missing_password"}`, rr.Body.String())
+}
+
+func TestLoginHandlerBodySizeBoundary(t *testing.T) {
+	const login = `{"password":"operator-password"}`
+	for _, tc := range []struct {
+		name          string
+		size, status  int
+		unknownLength bool
+	}{
+		{"exact limit", 16 << 10, http.StatusOK, false},
+		{"over limit without content length", (16 << 10) + 1, http.StatusRequestEntityTooLarge, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := strings.Repeat(" ", tc.size-len(login)) + login
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/admin/v1/auth/login", strings.NewReader(body))
+			if tc.unknownLength {
+				req.ContentLength = -1
+			}
+			rec := httptest.NewRecorder()
+			adminLoginEngine().ServeHTTP(rec, req)
+			require.Equal(t, tc.status, rec.Code)
+		})
+	}
 }

@@ -1,7 +1,9 @@
 package admin
 
 import (
+	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"time"
@@ -47,13 +49,13 @@ func LoginHandler(authSvc *auth.Service, cfg Config) gin.HandlerFunc {
 		}
 		var req loginRequest
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxLoginBodyBytes)
-		err := c.ShouldBindJSON(&req)
+		body, err := io.ReadAll(c.Request.Body)
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
 			c.AbortWithStatusJSON(http.StatusRequestEntityTooLarge, gin.H{"error": "request_too_large"})
 			return
 		}
-		if err != nil || req.Password == "" {
+		if err != nil || json.Unmarshal(body, &req) != nil || req.Password == "" {
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "missing_password"})
 			return
 		}

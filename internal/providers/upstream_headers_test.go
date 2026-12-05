@@ -10,7 +10,7 @@ import (
 	"weave-os/router/internal/providers"
 )
 
-func TestCopyUpstreamHeadersDropsBrowserPolicyHeaders(t *testing.T) {
+func TestCopyUpstreamHeadersDropsBrowserPolicyAndUpstreamIdentityHeaders(t *testing.T) {
 	resp := &http.Response{Header: http.Header{}}
 	for _, name := range []string{
 		"Set-Cookie",
@@ -19,6 +19,12 @@ func TestCopyUpstreamHeadersDropsBrowserPolicyHeaders(t *testing.T) {
 		"Access-Control-Allow-Credentials",
 		"Access-Control-Expose-Headers",
 		"Strict-Transport-Security",
+		"OpenAI-Organization",
+		"OpenAI-Project",
+		"Anthropic-Organization-Id",
+		"Server",
+		"Via",
+		"CF-Ray",
 	} {
 		resp.Header.Set(name, "synthetic")
 	}
@@ -41,8 +47,6 @@ func TestCopyUpstreamHeadersKeepsContentRequestAndRateLimitHeaders(t *testing.T)
 		"Anthropic-Ratelimit-Requests-Remaining": "9",
 		"X-Ratelimit-Remaining-Tokens":           "1000",
 		"Openai-Processing-Ms":                   "12",
-		"Openai-Organization":                    "org-synthetic",
-		"Anthropic-Organization-Id":              "synthetic-org",
 	}
 	resp := &http.Response{Header: http.Header{}}
 	for name, value := range kept {
