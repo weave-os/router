@@ -14,6 +14,9 @@ Anthropic, OpenAI, and Gemini APIs, so you can use it with coding tools or your
 own application. You can use the hosted router or run it yourself with your own
 provider keys. For the best experience, use the managed router hosted by Weave.
 
+> [!TIP]
+> Want to use the router to get the most out of open source models for $10/month? Try [Weave Max](https://weavemax.com), first month free!
+
 The router uses an HMM classifier policy to choose from enabled models.
 It supports streaming, tool calls, and vision.
 
