@@ -16,7 +16,7 @@ classifier and fixed credentials. Don't deploy it.
 | `classifier` | The prod classifier-service image, pinned by digest, in `local` mode | Serves the v5 classifier API from the exported release, selection and package. Embeddings come from Gemini or your own Vertex AI project. The router reaches it at `http://classifier:8080`. |
 | `policy` | Policy bundle | Copies the exported serving registry and the classifier package into the `router_policy` volume, then stays up. |
 | `migrate` | Router migrations | Creates the `router` schema, applies every router migration in this release, then stays up. |
-| `postgres` | `postgres:15-alpine` | Standalone only. |
+| `postgres` | `postgres:15.20-alpine` | Standalone only. |
 | `pubsub-emulator` | Pub/Sub emulator | Standalone only. Carries cache invalidations between router replicas. |
 
 `migrate` and `policy` keep running after they finish because Distr treats any
