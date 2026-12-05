@@ -33,27 +33,25 @@ func TestEgressLivenessAddressesDefaultToHTTPSPort(t *testing.T) {
 	assert.Nil(t, newEgressLiveness(nil, failingEgressDial))
 }
 
-func TestEgressLivenessDialsTheConfiguredProxy(t *testing.T) {
-	origin := &url.URL{Scheme: "https", Host: "api.example.com"}
-	proxyTo := func(raw string) egressProxyFunc {
-		return func(*http.Request) (*url.URL, error) { return url.Parse(raw) }
+func TestEgressLivenessIsDisabledBehindAnUpstreamProxy(t *testing.T) {
+	origins := []*url.URL{{Scheme: "https", Host: "api.example.com"}, {Scheme: "https", Host: "other.example.com:8443"}}
+	noProxy := func(*http.Request) (*url.URL, error) { return nil, nil }
+	addresses, err := egressDialAddresses(origins, noProxy)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"api.example.com:443", "other.example.com:8443"}, addresses)
+
+	viaProxy := func(*http.Request) (*url.URL, error) { return url.Parse("http://proxy.internal:3128") }
+	addresses, err = egressDialAddresses(origins, viaProxy)
+	require.NoError(t, err)
+	assert.Empty(t, addresses)
+	assert.Nil(t, newEgressLiveness(addresses, failingEgressDial))
+
+	invalidProxy := func(*http.Request) (*url.URL, error) {
+		return nil, errors.New(`invalid proxy address "http://user:secret@proxy internal"`)
 	}
-	for _, test := range []struct {
-		proxy egressProxyFunc
-		want  string
-	}{
-		{proxy: proxyTo("http://proxy.internal:3128"), want: "proxy.internal:3128"},
-		{proxy: proxyTo("http://proxy.internal"), want: "proxy.internal:80"},
-		{proxy: proxyTo("socks5h://proxy.internal"), want: "proxy.internal:1080"},
-		{proxy: func(*http.Request) (*url.URL, error) { return nil, nil }, want: "api.example.com:443"},
-		{proxy: nil, want: "api.example.com:443"},
-	} {
-		address, err := egressDialAddress(origin, test.proxy)
-		require.NoError(t, err)
-		assert.Equal(t, test.want, address)
-	}
-	_, err := egressDialAddress(origin, func(*http.Request) (*url.URL, error) { return nil, errors.New("invalid proxy address") })
-	require.ErrorContains(t, err, "invalid proxy address")
+	_, err = egressDialAddresses(origins, invalidProxy)
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "secret")
 }
 
 func TestEgressLivenessFailsAfterEveryOriginStaysUnreachable(t *testing.T) {

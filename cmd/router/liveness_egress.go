@@ -22,28 +22,25 @@ type egressDialFunc func(ctx context.Context, network, address string) (net.Conn
 
 type egressProxyFunc func(*http.Request) (*url.URL, error)
 
-func egressDialAddress(origin *url.URL, proxy egressProxyFunc) (string, error) {
-	target := origin
-	if proxy != nil {
-		proxyURL, err := proxy(&http.Request{URL: origin})
-		if err != nil {
-			return "", fmt.Errorf("resolve upstream proxy for %s: %w", origin.Host, err)
+func egressDialAddresses(origins []*url.URL, proxy egressProxyFunc) ([]string, error) {
+	addresses := make([]string, 0, len(origins))
+	for _, origin := range origins {
+		if proxy != nil {
+			proxyURL, err := proxy(&http.Request{URL: origin})
+			if err != nil {
+				return nil, fmt.Errorf("upstream proxy configuration for %s is invalid", origin.Host)
+			}
+			if proxyURL != nil {
+				return nil, nil
+			}
 		}
-		if proxyURL != nil {
-			target = proxyURL
+		port := origin.Port()
+		if port == "" {
+			port = "443"
 		}
+		addresses = append(addresses, net.JoinHostPort(origin.Hostname(), port))
 	}
-	port := target.Port()
-	switch {
-	case port != "":
-	case target.Scheme == "http":
-		port = "80"
-	case target.Scheme == "socks5" || target.Scheme == "socks5h":
-		port = "1080"
-	default:
-		port = "443"
-	}
-	return net.JoinHostPort(target.Hostname(), port), nil
+	return addresses, nil
 }
 
 type egressLiveness struct {

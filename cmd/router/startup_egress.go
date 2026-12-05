@@ -40,18 +40,20 @@ func newStartupEgressProbe(rawOrigins string) (*startupEgressProbe, error) {
 	if !upstream.PublicDestinationsOnly {
 		proxy = upstream.Proxy
 	}
+	var parsedOrigins []*url.URL
 	for _, origin := range strings.Split(rawOrigins, ",") {
 		parsed, err := url.Parse(strings.TrimSpace(origin))
 		if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil || (parsed.Path != "" && parsed.Path != "/") || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
 			return nil, fmt.Errorf("startup egress entry %d must be an HTTPS origin without credentials, path, query or fragment", len(probe.origins)+1)
 		}
 		probe.origins = append(probe.origins, parsed.Scheme+"://"+parsed.Host)
-		dialAddress, err := egressDialAddress(parsed, proxy)
-		if err != nil {
-			return nil, err
-		}
-		probe.dialAddresses = append(probe.dialAddresses, dialAddress)
+		parsedOrigins = append(parsedOrigins, parsed)
 	}
+	dialAddresses, err := egressDialAddresses(parsedOrigins, proxy)
+	if err != nil {
+		return nil, err
+	}
+	probe.dialAddresses = dialAddresses
 	defaultTransport, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
 		return nil, fmt.Errorf("http.DefaultTransport is %T, not *http.Transport", http.DefaultTransport)
