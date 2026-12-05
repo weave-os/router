@@ -316,7 +316,7 @@ func (s *Service) runTurnLoop(
 		forceModelFound = true
 	}
 	if !forceModelFound {
-		forceModelPin, forceModelFound, forceModelCleared = routingpolicy.NewForceModelPins(s.pinStore, s.clock.Now).Load(ctx, forceModelSessionKey, sessionKeyHex(threadSessionKey), turntype.IsSubAgent(env, subAgentHint, openCodeCaller(requestcontext.ClientIdentityFrom(ctx))))
+		forceModelPin, forceModelFound, forceModelCleared = (requestSubsetForcePins{ctx, &res}).load(routingpolicy.NewForceModelPins(s.pinStore, s.clock.Now).Load(ctx, forceModelSessionKey, sessionKeyHex(threadSessionKey), turntype.IsSubAgent(env, subAgentHint, openCodeCaller(requestcontext.ClientIdentityFrom(ctx)))))
 	}
 	if forcePinBindsNonClassifierTurn(forceModelFound, res.TurnType) {
 		binding, refusal := s.forcedModelBinding(ctx, forceModelPin.Model, forceModelPin.Provider)
@@ -382,7 +382,7 @@ func (s *Service) runTurnLoop(
 	hardPinnedTurn := isHardPinnedTurn(ctx, s, strategy, res.TurnType)
 	if s.pinStore != nil && hardPinnedTurn && !forceModelFound && !forceModelCleared {
 		legacyPin, found := sessionPins.Load(ctx, threadSessionKey, res.PinRole)
-		if found && routingpolicy.IsUserForcedReason(legacyPin.Reason) {
+		if found && routingpolicy.IsUserForcedReason(legacyPin.Reason) && (requestSubsetForcePins{ctx, &res}).serves(legacyPin) {
 			binding, refusal := s.forcedModelBinding(ctx, legacyPin.Model, legacyPin.Provider)
 			if refusal != nil {
 				return res, refusal
@@ -468,7 +468,7 @@ func (s *Service) runTurnLoop(
 	if forceModelFound || forceModelCleared {
 		forceHistory = s.loadForceModelHistory(ctx, res.SessionKey, res.PinRole)
 	}
-	if !forceModelFound && !forceModelCleared && pinFound && routingpolicy.IsUserForcedReason(pin.Reason) {
+	if !forceModelFound && !forceModelCleared && pinFound && routingpolicy.IsUserForcedReason(pin.Reason) && (requestSubsetForcePins{ctx, &res}).serves(pin) {
 		binding, refusal := s.forcedModelBinding(ctx, pin.Model, pin.Provider)
 		if refusal != nil {
 			return res, refusal
@@ -477,7 +477,7 @@ func (s *Service) runTurnLoop(
 		forceModelPin, forceModelFound = pin, true
 		req.Candidates.ExcludedModels = s.readmitForcedModel(ctx, req, env, feats, forceModelPin)
 	}
-	if forceModelCleared && pinFound && routingpolicy.IsUserForcedReason(pin.Reason) {
+	if pinFound && routingpolicy.IsUserForcedReason(pin.Reason) && (requestSubsetForcePins{ctx, &res}).suppressed(pin, forceModelCleared) {
 		pinFound = false
 		pin = sessionpin.Pin{}
 	}

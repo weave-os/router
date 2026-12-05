@@ -1251,8 +1251,11 @@ request has no installation, and on managed plans that have a serving
 profile. Otherwise an unknown entry, a list of only empty entries (such as
 `,`) or an empty intersection fails the request with HTTP 400 instead of
 falling back to the full roster. A narrowed decision's persisted reason gets the
-`allowlist_override:` prefix; a user force is a strict pin, ignores the subset
-and keeps its reason. Requests carrying the header bypass the semantic cache,
+`allowlist_override:` prefix. The subset also binds forces: a stored force pin
+outside it does not serve that turn, which is scored inside the subset, and
+the pin stays for later turns. A `/force-model` outside it is rejected without
+pinning, and an `x-weave-force-model` outside it is refused. A served force keeps
+its reason. Requests carrying the header bypass the semantic cache,
 because the subset is not part of the cache key.
 
 ## Forcing a model or a routing cluster

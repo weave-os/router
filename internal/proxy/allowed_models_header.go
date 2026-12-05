@@ -3,9 +3,11 @@ package proxy
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
+	"weave-os/router/internal/observability"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/candidates"
@@ -20,6 +22,7 @@ const AllowlistOverrideReasonPrefix = "allowlist_override:"
 type RequestAllowedModels struct {
 	Requested []string
 	Effective []string
+	Caller    []string
 }
 
 type AllowedModelsHeaderError struct {
@@ -70,7 +73,7 @@ func ParseAllowedModelsHeader(raw string, installationAllowed []string, routeDec
 			}
 		}
 	}
-	return RequestAllowedModels{Requested: requested, Effective: effective}, nil
+	return RequestAllowedModels{Requested: requested, Effective: effective, Caller: requested}, nil
 }
 
 type returnedModelNameIndex struct {
@@ -177,7 +180,7 @@ func (s *Service) readmitForcedModel(
 ) map[string]struct{} {
 	excluded := req.Candidates.ExcludedModels
 	bypassesAllowlist := len(s.gatewayProvidersForRequest(ctx)) > 0 && !modelPermittedByAllowlist(ctx, pin.Model)
-	if modelInRequestSubset(ctx, pin.Model) && !bypassesAllowlist {
+	if !bypassesAllowlist || !callerAllowsModel(ctx, pin.Model) {
 		return excluded
 	}
 	if _, ok := excluded[pin.Model]; !ok {
@@ -214,4 +217,35 @@ func (s *Service) readmitForcedModel(
 func requestAllowedModelsPresent(ctx context.Context) bool {
 	_, ok := requestAllowedModelsFromContext(ctx)
 	return ok
+}
+
+type requestSubsetForcePins struct {
+	ctx context.Context
+	res *routingpolicy.TurnRoute
+}
+
+const forcedPinDropOutsideAllowedModels = "outside_request_allowed_models"
+
+func callerAllowsModel(ctx context.Context, model string) bool {
+	allowed, _ := ctx.Value(requestcontext.RequestAllowedModelsContextKey{}).(RequestAllowedModels)
+	return len(allowed.Caller) == 0 || slices.Contains(allowed.Caller, model)
+}
+
+func (r requestSubsetForcePins) serves(pin sessionpin.Pin) bool {
+	if callerAllowsModel(r.ctx, pin.Model) {
+		return true
+	}
+	r.res.ForcedPinDropped = true
+	r.res.ForcedPinModel = pin.Model
+	r.res.ForcedPinDropReason = forcedPinDropOutsideAllowedModels
+	observability.FromContext(r.ctx).Info("Forced session pin dropped for this turn", "pin_model", pin.Model, "pin_provider", pin.Provider, "drop_reason", forcedPinDropOutsideAllowedModels)
+	return false
+}
+
+func (r requestSubsetForcePins) load(pin sessionpin.Pin, found, cleared bool) (sessionpin.Pin, bool, bool) {
+	return pin, found && r.serves(pin), cleared
+}
+
+func (r requestSubsetForcePins) suppressed(pin sessionpin.Pin, cleared bool) bool {
+	return cleared || !r.serves(pin)
 }

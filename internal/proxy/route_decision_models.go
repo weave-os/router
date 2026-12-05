@@ -17,5 +17,6 @@ func withRouteDecisionModels(ctx context.Context) (context.Context, []string, er
 	if len(effective) == 0 {
 		return ctx, nil, errNoRouteDecisionModel
 	}
-	return context.WithValue(ctx, requestcontext.RequestAllowedModelsContextKey{}, RequestAllowedModels{Requested: models, Effective: effective}), models, nil
+	prior, _ := ctx.Value(requestcontext.RequestAllowedModelsContextKey{}).(RequestAllowedModels)
+	return context.WithValue(ctx, requestcontext.RequestAllowedModelsContextKey{}, RequestAllowedModels{Requested: models, Effective: effective, Caller: prior.Caller}), models, nil
 }

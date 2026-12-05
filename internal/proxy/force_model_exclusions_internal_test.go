@@ -561,3 +561,40 @@ func TestForcedModelBinding_GatewayExclusiveKeepsExplicitExclusion(t *testing.T)
 	assert.Empty(t, binding)
 	assert.Contains(t, refusal.Error(), "excluded on this installation")
 }
+
+func TestForceModelCommand_RejectsModelOutsideRequestSubset(t *testing.T) {
+	store := &recordingPinStore{}
+	svc := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, store, false,
+		providers.ProviderAnthropic, "claude-haiku-4-5", nil)).
+		WithDeploymentKeyedProviders(keyed(providers.ProviderAnthropic))
+
+	ctx := ctxWithRequestSubset(context.Background(), "claude-sonnet-5-5")
+	env := forceCommandEnv(t)
+	rec := httptest.NewRecorder()
+	require.NoError(t, (forceModelCommands{svc}).handle(ctx, rec, env,
+		translate.ForceModelResult{Model: "opus"}, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(ctx), InstallationID: uuid.New(), SessionKey: DeriveSessionKey(env, "key-1")},
+		DeriveSessionKey(env, "key-1"), 10))
+
+	assert.Empty(t, store.upserts, "a model outside x-weave-allowed-models must not be pinned")
+	assert.Contains(t, rec.Body.String(), "force-model rejected")
+	assert.Contains(t, rec.Body.String(), "x-weave-allowed-models")
+}
+
+func TestForceModelHeader_RefusesModelOutsideRequestSubset(t *testing.T) {
+	store := &recordingPinStore{}
+	svc := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, store, false,
+		providers.ProviderAnthropic, "claude-haiku-4-5", nil))
+
+	env := forceCommandEnv(t)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)
+	require.NoError(t, err)
+	req.Header.Set(requestcontext.ForceModelHeader, "opus")
+
+	_, model, forceErr := svc.applyForceModelHeader(
+		ctxWithRequestSubset(context.Background(), "claude-sonnet-5-5"), req,
+		uuid.New(), DeriveSessionKey(env, "key-1"))
+
+	require.ErrorIs(t, forceErr, ErrForcedModelExcluded)
+	assert.Empty(t, model)
+	assert.Empty(t, store.upserts, "a refused header force must not write a pin")
+}
