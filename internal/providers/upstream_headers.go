@@ -35,6 +35,14 @@ func relayedToClient(canon string) bool {
 	return !strings.HasPrefix(canon, "Access-Control-")
 }
 
+func RemoveUpstreamOriginHeaders(headers http.Header) {
+	for name := range headers {
+		if !relayedToClient(http.CanonicalHeaderKey(name)) {
+			delete(headers, name)
+		}
+	}
+}
+
 func CopyUpstreamHeaders(w http.ResponseWriter, resp *http.Response) {
 	dynamicHop := make(map[string]struct{})
 	for _, v := range resp.Header.Values("Connection") {

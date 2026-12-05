@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"time"
 
+	"weave-os/router/internal/providers"
 	providerhttp "weave-os/router/internal/providers/httputil"
 )
 
@@ -32,6 +33,10 @@ func NewCloudCodeUpstream(baseURL string) (*CloudCodeUpstream, error) {
 					r.Out.Header.Set(name, value)
 				}
 			}
+		},
+		ModifyResponse: func(response *http.Response) error {
+			providers.RemoveUpstreamOriginHeaders(response.Header)
+			return nil
 		},
 		Transport:     providerhttp.NewTransport(5*time.Second, 5*time.Second),
 		FlushInterval: -1,

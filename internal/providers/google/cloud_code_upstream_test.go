@@ -20,6 +20,10 @@ func TestCloudCodeUpstreamForwardsOnlyTheGoogleSignIn(t *testing.T) {
 		raw, _ := io.ReadAll(r.Body)
 		gotPath, gotQuery, gotBody, gotHeader = r.URL.Path, r.URL.RawQuery, string(raw), r.Header.Clone()
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Retry-After", "2")
+		w.Header().Set("Server", "fixture")
+		w.Header().Set("Set-Cookie", "fixture=value")
+		w.Header().Set("Access-Control-Allow-Origin", "https://example.invalid")
 		_, _ = w.Write([]byte(`{"currentTier":{"id":"free-tier"}}`))
 	}))
 	defer upstreamServer.Close()
@@ -43,5 +47,10 @@ func TestCloudCodeUpstreamForwardsOnlyTheGoogleSignIn(t *testing.T) {
 	assert.Empty(t, gotHeader.Get("X-App"))
 	assert.Empty(t, gotHeader.Get("X-Forwarded-For"))
 	assert.Equal(t, http.StatusOK, recorder.Code)
+	assert.Equal(t, "application/json", recorder.Header().Get("Content-Type"))
+	assert.Equal(t, "2", recorder.Header().Get("Retry-After"))
+	for _, name := range []string{"Server", "Set-Cookie", "Access-Control-Allow-Origin"} {
+		assert.Empty(t, recorder.Header().Get(name), name)
+	}
 	assert.JSONEq(t, `{"currentTier":{"id":"free-tier"}}`, recorder.Body.String())
 }
