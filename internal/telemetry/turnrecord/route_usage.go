@@ -51,12 +51,12 @@ type RouteUsageTelemetry struct {
 	PrefixTrimmed             bool     `json:"ptrim,omitempty"`
 }
 
-func MarshalRouteUsageTelemetry(t RouteUsageTelemetry) json.RawMessage {
+func MarshalRouteUsageTelemetry(t RouteUsageTelemetry) (json.RawMessage, error) {
 	raw, err := json.Marshal(t)
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	return raw
+	return raw, nil
 }
 
 type RouteUsageParamsInput struct {
@@ -94,7 +94,7 @@ func BuildRouteUsageParams(in RouteUsageParamsInput) (InsertTelemetryParams, boo
 	baselineModel := cmp.Or(tel.BaselineModel, tel.RequestedModel)
 	reqPricing, _ := catalog.PrimaryPriceFor(baselineModel)
 	actPricing, _ := catalog.PrimaryPriceFor(servedModel)
-	usageMods := catalog.UsageModifiers{
+	usageModifiers := catalog.UsageModifiers{
 		CacheCreation1h: in.Report.CacheCreation1hInputTokens,
 		InferenceGeo:    catalog.InferenceGeo(in.Report.InferenceGeo),
 	}
@@ -119,13 +119,13 @@ func BuildRouteUsageParams(in RouteUsageParamsInput) (InsertTelemetryParams, boo
 		InputTokens:               int32(in.Usage.InputTokens),
 		OutputTokens:              int32(in.Usage.OutputTokens),
 		CacheCreationTokens:       int32PtrIfPositive(in.Usage.CachedWriteTokens),
-		CacheCreation1hTokens:     cacheCreation1hPtr(in.Usage.CachedWriteTokens, usageMods.CacheCreation1h),
+		CacheCreation1hTokens:     cacheCreation1hPtr(in.Usage.CachedWriteTokens, usageModifiers.CacheCreation1h),
 		CacheReadTokens:           int32PtrIfPositive(in.Usage.CachedReadTokens),
-		InferenceGeo:              string(usageMods.InferenceGeo),
-		RequestedInputCostUSD:     catalog.CounterfactualInputCost(in.Usage.InputTokens, in.Usage.CachedWriteTokens, in.Usage.CachedReadTokens, warmPrefill, reqPricing, in.ServedProvider, usageMods),
-		RequestedOutputCostUSD:    catalog.EffectiveOutputCost(promptTokens, in.Usage.OutputTokens, reqPricing, usageMods),
-		ActualInputCostUSD:        catalog.EffectiveInputCost(in.Usage.InputTokens, in.Usage.CachedWriteTokens, in.Usage.CachedReadTokens, actPricing, in.ServedProvider, usageMods),
-		ActualOutputCostUSD:       catalog.EffectiveOutputCost(promptTokens, in.Usage.OutputTokens, actPricing, usageMods),
+		InferenceGeo:              string(usageModifiers.InferenceGeo),
+		RequestedInputCostUSD:     catalog.CounterfactualInputCost(in.Usage.InputTokens, in.Usage.CachedWriteTokens, in.Usage.CachedReadTokens, warmPrefill, reqPricing, in.ServedProvider, usageModifiers),
+		RequestedOutputCostUSD:    catalog.EffectiveOutputCost(promptTokens, in.Usage.OutputTokens, reqPricing, usageModifiers),
+		ActualInputCostUSD:        catalog.EffectiveInputCost(in.Usage.InputTokens, in.Usage.CachedWriteTokens, in.Usage.CachedReadTokens, actPricing, in.ServedProvider, usageModifiers),
+		ActualOutputCostUSD:       catalog.EffectiveOutputCost(promptTokens, in.Usage.OutputTokens, actPricing, usageModifiers),
 		RouteLatencyMs:            tel.RouteLatencyMs,
 		TotalLatencyMs:            totalLatencyMs,
 		UpstreamStatusCode:        http.StatusOK,

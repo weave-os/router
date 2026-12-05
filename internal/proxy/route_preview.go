@@ -221,9 +221,13 @@ func (s *Service) RouteAnthropicRequest(ctx context.Context, body []byte, header
 	})
 	if rec, recorded := recordDecisionHistory(routeCtx, s.strategyPorts, s.pinStore, s.clock.Now, res, decision); recorded {
 		usageTelemetry := routeUsageTelemetryFor(routeCtx, facts, feats, baselineModel, res, effortResolved, routeMs)
+		telemetryPayload, marshalErr := turnrecord.MarshalRouteUsageTelemetry(usageTelemetry)
+		if marshalErr != nil {
+			observability.FromContext(routeCtx).Warn("Failed to marshal route usage telemetry", "err", marshalErr)
+		}
 		return router.RouteResult{
 			Decision:   decision,
-			UsageToken: mintRouteUsageToken(routeCtx, s.lifecycle.RouteUsageTokens(s.clock.Now), routingpolicy.StrategyForTurnRoute(res), rec, turnrecord.MarshalRouteUsageTelemetry(usageTelemetry)),
+			UsageToken: mintRouteUsageToken(routeCtx, s.lifecycle.RouteUsageTokens(s.clock.Now), routingpolicy.StrategyForTurnRoute(res), rec, telemetryPayload),
 		}, nil
 	}
 	return router.RouteResult{Decision: decision}, nil
