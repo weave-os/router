@@ -22,20 +22,14 @@ type egressDialFunc func(ctx context.Context, network, address string) (net.Conn
 
 type egressProxyFunc func(*http.Request) (*url.URL, error)
 
-var egressDialer = &net.Dialer{}
-
-func upstreamEgressProxy() egressProxyFunc {
-	upstream := upstreamHTTPConfigFromEnv()
-	if upstream.PublicDestinationsOnly {
-		return nil
-	}
-	return upstream.Proxy
-}
-
-func egressDialAddress(origin *url.URL, proxy egressProxyFunc) string {
+func egressDialAddress(origin *url.URL, proxy egressProxyFunc) (string, error) {
 	target := origin
 	if proxy != nil {
-		if proxyURL, err := proxy(&http.Request{URL: origin}); err == nil && proxyURL != nil {
+		proxyURL, err := proxy(&http.Request{URL: origin})
+		if err != nil {
+			return "", fmt.Errorf("resolve upstream proxy for %s: %w", origin.Host, err)
+		}
+		if proxyURL != nil {
 			target = proxyURL
 		}
 	}
@@ -44,12 +38,12 @@ func egressDialAddress(origin *url.URL, proxy egressProxyFunc) string {
 	case port != "":
 	case target.Scheme == "http":
 		port = "80"
-	case target.Scheme == "socks5":
+	case target.Scheme == "socks5" || target.Scheme == "socks5h":
 		port = "1080"
 	default:
 		port = "443"
 	}
-	return net.JoinHostPort(target.Hostname(), port)
+	return net.JoinHostPort(target.Hostname(), port), nil
 }
 
 type egressLiveness struct {

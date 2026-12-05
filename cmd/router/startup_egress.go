@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -34,13 +35,22 @@ func newStartupEgressProbe(rawOrigins string) (*startupEgressProbe, error) {
 	if strings.TrimSpace(rawOrigins) == "" {
 		return probe, nil
 	}
+	upstream := upstreamHTTPConfigFromEnv()
+	var proxy egressProxyFunc
+	if !upstream.PublicDestinationsOnly {
+		proxy = upstream.Proxy
+	}
 	for _, origin := range strings.Split(rawOrigins, ",") {
 		parsed, err := url.Parse(strings.TrimSpace(origin))
 		if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil || (parsed.Path != "" && parsed.Path != "/") || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
 			return nil, fmt.Errorf("startup egress entry %d must be an HTTPS origin without credentials, path, query or fragment", len(probe.origins)+1)
 		}
 		probe.origins = append(probe.origins, parsed.Scheme+"://"+parsed.Host)
-		probe.dialAddresses = append(probe.dialAddresses, egressDialAddress(parsed, upstreamEgressProxy()))
+		dialAddress, err := egressDialAddress(parsed, proxy)
+		if err != nil {
+			return nil, err
+		}
+		probe.dialAddresses = append(probe.dialAddresses, dialAddress)
 	}
 	defaultTransport, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
@@ -57,7 +67,7 @@ func (p *startupEgressProbe) prepare(ctx context.Context, log *slog.Logger, clie
 	if err := p.wait(ctx, log, clients, enabled, initializedOrigins); err != nil {
 		log.Warn("Startup connection preparation failed; continuing boot", "err", err)
 	}
-	monitor := newEgressLiveness(p.dialAddresses, egressDialer.DialContext)
+	monitor := newEgressLiveness(p.dialAddresses, (&net.Dialer{}).DialContext)
 	if monitor == nil {
 		return nil
 	}

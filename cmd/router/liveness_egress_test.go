@@ -38,10 +38,22 @@ func TestEgressLivenessDialsTheConfiguredProxy(t *testing.T) {
 	proxyTo := func(raw string) egressProxyFunc {
 		return func(*http.Request) (*url.URL, error) { return url.Parse(raw) }
 	}
-	assert.Equal(t, "proxy.internal:3128", egressDialAddress(origin, proxyTo("http://proxy.internal:3128")))
-	assert.Equal(t, "proxy.internal:80", egressDialAddress(origin, proxyTo("http://proxy.internal")))
-	assert.Equal(t, "api.example.com:443", egressDialAddress(origin, func(*http.Request) (*url.URL, error) { return nil, nil }))
-	assert.Equal(t, "api.example.com:443", egressDialAddress(origin, nil))
+	for _, test := range []struct {
+		proxy egressProxyFunc
+		want  string
+	}{
+		{proxy: proxyTo("http://proxy.internal:3128"), want: "proxy.internal:3128"},
+		{proxy: proxyTo("http://proxy.internal"), want: "proxy.internal:80"},
+		{proxy: proxyTo("socks5h://proxy.internal"), want: "proxy.internal:1080"},
+		{proxy: func(*http.Request) (*url.URL, error) { return nil, nil }, want: "api.example.com:443"},
+		{proxy: nil, want: "api.example.com:443"},
+	} {
+		address, err := egressDialAddress(origin, test.proxy)
+		require.NoError(t, err)
+		assert.Equal(t, test.want, address)
+	}
+	_, err := egressDialAddress(origin, func(*http.Request) (*url.URL, error) { return nil, errors.New("invalid proxy address") })
+	require.ErrorContains(t, err, "invalid proxy address")
 }
 
 func TestEgressLivenessFailsAfterEveryOriginStaysUnreachable(t *testing.T) {
