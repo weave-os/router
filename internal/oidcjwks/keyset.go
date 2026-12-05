@@ -158,18 +158,40 @@ func (k *KeySet) fetch(ctx context.Context, issuerURL string) (map[string]crypto
 	if parsed, err := url.Parse(discovery.JWKSURI); err != nil || parsed.Scheme != "https" || parsed.Host == "" {
 		return nil, fmt.Errorf("%w: jwks_uri must be an https URL", errUntrustedDiscovery)
 	}
-	var set jose.JSONWebKeySet
+	var set struct {
+		Keys []json.RawMessage `json:"keys"`
+	}
 	if err := k.getJSON(ctx, discovery.JWKSURI, &set); err != nil {
 		return nil, err
 	}
 	keys := make(map[string]crypto.PublicKey, len(set.Keys))
-	for _, key := range set.Keys {
+	skipped := 0
+	for _, member := range set.Keys {
+		var key jose.JSONWebKey
+		if err := key.UnmarshalJSON(member); err != nil {
+			skipped++
+			observability.FromContext(ctx).Debug("Skipping OIDC issuer JWKS member that cannot be parsed", "issuer", issuerURL, "kid", jwkMemberKeyID(member), "err", err)
+			continue
+		}
 		if key.KeyID == "" || key.Use == "enc" || !key.IsPublic() || !key.Valid() {
 			continue
 		}
 		keys[key.KeyID] = key.Key
 	}
+	if skipped > 0 && len(keys) == 0 {
+		return nil, fmt.Errorf("%w: no usable key left after skipping %d JWKS members that cannot be parsed", ErrFetch, skipped)
+	}
 	return keys, nil
+}
+
+func jwkMemberKeyID(member json.RawMessage) string {
+	var probe struct {
+		KeyID string `json:"kid"`
+	}
+	if err := json.Unmarshal(member, &probe); err != nil {
+		return ""
+	}
+	return probe.KeyID
 }
 
 func (k *KeySet) getJSON(ctx context.Context, target string, out any) error {
