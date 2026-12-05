@@ -205,7 +205,7 @@ func TestPromoteRequestLoggerWithoutMiddleware(t *testing.T) {
 	assert.Equal(t, log, observability.FromContext(ctx))
 }
 
-func TestAccessLogReplacesFeedbackLinkTokenWithRouteTemplate(t *testing.T) {
+func TestAccessLogUsesRouteTemplatesInsteadOfRawPaths(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	var buf strings.Builder
@@ -218,20 +218,20 @@ func TestAccessLogReplacesFeedbackLinkTokenWithRouteTemplate(t *testing.T) {
 	engine.GET("/v1/models/:model", func(c *gin.Context) { c.Status(http.StatusOK) })
 
 	const token = "eyJpaWQiOiJ0b2tlbi1tYXJrZXIifQ.c2lnbmF0dXJlLW1hcmtlcg"
-	for _, target := range []string{
-		"/v1/feedback/link/" + token,
-		"//v1/feedback/link/" + token,
-		"/v1/feedback/./link/" + token,
+	for _, tc := range []struct{ target, logged string }{
+		{"/v1/feedback/link/" + token, "/v1/feedback/link/:token"},
+		{"/unrecognized/" + token, "<unmatched>"},
 	} {
 		buf.Reset()
-		engine.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, nil))
-		assert.NotContains(t, buf.String(), token, "feedback-link token must not be logged for %q", target)
+		engine.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, tc.target, nil))
+		assert.NotContains(t, buf.String(), token, "feedback-link token must not be logged for %q", tc.target)
 		line := findLogLine(t, buf.String(), "http request")
-		assert.Equal(t, "/v1/feedback/link/:token", line["path"])
+		assert.Equal(t, tc.logged, line["path"])
 	}
 
 	buf.Reset()
 	engine.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/models/some-model", nil))
 	line := findLogLine(t, buf.String(), "http request")
-	assert.Equal(t, "/v1/models/some-model", line["path"], "other paths are logged unchanged")
+	assert.Equal(t, "/v1/models/:model", line["path"])
+	assert.NotContains(t, buf.String(), "some-model", "matched route parameters are not logged")
 }
