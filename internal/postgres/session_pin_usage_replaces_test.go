@@ -76,10 +76,10 @@ func TestSessionPinRepo_FallbackReportDoesNotKeepTheDecisionsSwitch(t *testing.T
 	}))
 	firstDecision := time.Now().UTC().Truncate(time.Microsecond)
 	switchDecision := firstDecision.Add(time.Second)
-	served := func(model, prior string, at time.Time, replaces time.Time, replacesModel string) error {
+	served := func(servedModel, priorServedModel string, endedAt, replacesTurnEndedAt time.Time, replacesServedModel string) error {
 		return repo.UpdateUsage(ctx, key, sessionpin.DefaultRole, sessionpin.Usage{
-			Strategy: router.StrategyHMMEmbedding, EndedAt: at, ServedModel: model, ServedProvider: providers.ProviderAnthropic,
-			PriorServedModel: prior, ReplacesTurnEndedAt: replaces, ReplacesServedModel: replacesModel,
+			Strategy: router.StrategyHMMEmbedding, EndedAt: endedAt, ServedModel: servedModel, ServedProvider: providers.ProviderAnthropic,
+			PriorServedModel: priorServedModel, ReplacesTurnEndedAt: replacesTurnEndedAt, ReplacesServedModel: replacesServedModel,
 		})
 	}
 	require.NoError(t, served("claude-sonnet-4-5", "", firstDecision, time.Time{}, ""))
