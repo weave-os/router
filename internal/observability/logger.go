@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"path"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -258,7 +259,7 @@ func Middleware() gin.HandlerFunc {
 		logger := slog.Default().With(
 			"request_id", requestID,
 			"method", c.Request.Method,
-			"path", c.Request.URL.Path,
+			"path", loggedRequestPath(c.Request.URL.Path),
 		)
 		logger = LoggerWithTraceContext(c.Request.Context(), logger)
 		if upstream := sanitizeLogValue(c.Request.Header.Get("X-Request-Id")); upstream != "" {
@@ -276,6 +277,18 @@ func Middleware() gin.HandlerFunc {
 
 		c.Next()
 	}
+}
+
+const (
+	feedbackLinkPathPrefix   = "/v1/feedback/link/"
+	feedbackLinkPathTemplate = feedbackLinkPathPrefix + ":token"
+)
+
+func loggedRequestPath(p string) string {
+	if strings.HasPrefix(path.Clean("/"+p), feedbackLinkPathPrefix) {
+		return feedbackLinkPathTemplate
+	}
+	return p
 }
 
 const maxLoggedHeaderLen = 200
