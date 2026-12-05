@@ -46,6 +46,9 @@ func (r RouteUsageRecorder) RecordRouteUsage(ctx context.Context, token string, 
 	if s.pinStore == nil || s.strategyPorts.History == nil {
 		return false, nil
 	}
+	if gateway, ok := requestcontext.UpstreamGatewayFrom(ctx); ok && gateway.SessionID == "" {
+		ctx = requestcontext.WithUpstreamGateway(ctx, requestcontext.UpstreamGatewaySession{Asserted: sessionKeyHex(claims.SessionKey)}, nil)
+	}
 	inputTokens := report.InputTokens
 	if providers.FamilyFor(claims.ServedProvider) != providers.FamilyAnthropic {
 		inputTokens += report.CacheReadInputTokens + report.CacheCreationInputTokens

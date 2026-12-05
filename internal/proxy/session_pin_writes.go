@@ -27,7 +27,7 @@ func (s *Service) recordSwitchHistory(ctx context.Context, res routingpolicy.Tur
 }
 
 func recordDecisionHistory(ctx context.Context, ports continuity.StrategyPorts, store sessionpin.Store, now func() time.Time, res routingpolicy.TurnRoute, decision router.Decision) (continuity.TurnHistoryRecord, bool) {
-	if store == nil || res.HardPinned || res.CallerModelPassthrough || !isHMMTurn(ports, res) {
+	if store == nil || res.HardPinned || res.CallerModelPassthrough || !isHMMTurn(ports, res) || !sessionpin.Enabled(ctx) {
 		return continuity.TurnHistoryRecord{}, false
 	}
 	strategy := routingpolicy.StrategyForTurnRoute(res)

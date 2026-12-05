@@ -1,6 +1,7 @@
 package proxy_test
 
 import (
+	"net/http"
 	"testing"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/proxy"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 )
 
@@ -91,4 +93,33 @@ func TestRecordRouteUsage_TreatsAnUnrecognizedServedNameAsTheDecidedModel(t *tes
 	assert.True(t, applied)
 	assert.Equal(t, "claude-sonnet-5-5", store.historyRow().LastServedModel)
 	assert.Equal(t, 7, store.historyRow().LastInputTokens)
+}
+
+func TestRecordRouteUsage_GatewayCallbackWithoutASessionHeaderUsesTheTokensSession(t *testing.T) {
+	store := newHistoryRowPinStore()
+	svc := newHMMRouteDecisionSvc(&fakeRouter{decision: hmmRouteDecision("claude-sonnet-5-5", 0.9)}, store).WithPiHandoffSecret(routeUsageTestSecret)
+	ctx, headers := routeDecisionCtx(flags.RouteDecisionFormatCompact)
+	routeCtx := requestcontext.WithUpstreamGateway(ctx, requestcontext.UpstreamGatewaySession{Asserted: "gateway-session-1"}, nil)
+	routed, err := svc.RouteAnthropicRequest(routeCtx, []byte(pinTestBody), headers)
+	require.NoError(t, err)
+	require.NotEmpty(t, routed.UsageToken)
+	require.Eventually(t, func() bool { return store.historyRow().LastServedModel != "" }, 2*time.Second, 10*time.Millisecond)
+
+	callbackCtx := requestcontext.WithUpstreamGateway(ctx, requestcontext.UpstreamGatewaySession{}, http.Header{})
+	applied, err := proxy.NewRouteUsageRecorder(svc).RecordRouteUsage(callbackCtx, routed.UsageToken, router.RouteUsageReport{Model: routed.Model, InputTokens: 5})
+
+	require.NoError(t, err)
+	assert.True(t, applied)
+	assert.Equal(t, 5, store.historyRow().LastInputTokens)
+}
+
+func TestRouteAnthropicRequest_IssuesNoUsageTokenForAGatewayTurnWithoutASession(t *testing.T) {
+	svc := newHMMRouteDecisionSvc(&fakeRouter{decision: hmmRouteDecision("claude-sonnet-5-5", 0.9)}, newHistoryRowPinStore()).WithPiHandoffSecret(routeUsageTestSecret)
+	ctx, headers := routeDecisionCtx(flags.RouteDecisionFormatCompact)
+	ctx = requestcontext.WithUpstreamGateway(ctx, requestcontext.UpstreamGatewaySession{}, http.Header{})
+
+	routed, err := svc.RouteAnthropicRequest(ctx, []byte(pinTestBody), headers)
+
+	require.NoError(t, err)
+	assert.Empty(t, routed.UsageToken)
 }
