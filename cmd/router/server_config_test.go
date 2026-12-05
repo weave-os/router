@@ -6,9 +6,32 @@ import (
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestNewServerEngineDefaultsToReleaseMode(t *testing.T) {
+	previous := gin.Mode()
+	t.Cleanup(func() { gin.SetMode(previous) })
+	t.Setenv(gin.EnvGinMode, "")
+	gin.SetMode(gin.DebugMode)
+
+	newServerEngine()
+
+	assert.Equal(t, gin.ReleaseMode, gin.Mode())
+}
+
+func TestNewServerEngineKeepsExplicitGinMode(t *testing.T) {
+	previous := gin.Mode()
+	t.Cleanup(func() { gin.SetMode(previous) })
+	t.Setenv(gin.EnvGinMode, gin.DebugMode)
+	gin.SetMode(gin.DebugMode)
+
+	newServerEngine()
+
+	assert.Equal(t, gin.DebugMode, gin.Mode())
+}
 
 func TestAdminConfigFromEnvDefaults(t *testing.T) {
 	t.Setenv("ROUTER_COOKIE_INSECURE", "")

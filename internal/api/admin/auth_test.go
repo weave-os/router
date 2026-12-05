@@ -70,3 +70,30 @@ func TestLoginHandlerCookieInsecureDropsSecureFlag(t *testing.T) {
 	assert.False(t, cookies[0].Secure)
 	assert.True(t, cookies[0].HttpOnly)
 }
+
+func TestLoginHandlerRejectsOversizedBody(t *testing.T) {
+	engine := adminLoginEngine()
+	body := `{"password":"` + strings.Repeat("a", 64<<10) + `"}`
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/admin/v1/auth/login", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.RemoteAddr = "203.0.113.8:4321"
+	rr := httptest.NewRecorder()
+
+	engine.ServeHTTP(rr, req)
+
+	assert.Equal(t, http.StatusRequestEntityTooLarge, rr.Code)
+	assert.JSONEq(t, `{"error":"request_too_large"}`, rr.Body.String())
+	assert.Equal(t, http.StatusOK, postAdminLogin(t, engine, "operator-password", "").Code)
+}
+
+func TestLoginHandlerRejectsMalformedBody(t *testing.T) {
+	engine := adminLoginEngine()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/admin/v1/auth/login", strings.NewReader(`{"password":`))
+	req.Header.Set("Content-Type", "application/json")
+	rr := httptest.NewRecorder()
+
+	engine.ServeHTTP(rr, req)
+
+	assert.Equal(t, http.StatusBadRequest, rr.Code)
+	assert.JSONEq(t, `{"error":"missing_password"}`, rr.Body.String())
+}
