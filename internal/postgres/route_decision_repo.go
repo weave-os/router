@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"math"
 	"time"
 
 	"github.com/google/uuid"
@@ -15,19 +16,14 @@ import (
 	"weave-os/router/internal/sqlc"
 )
 
-func (r *SessionPinRepo) InsertRouteDecision(ctx context.Context, d sessionpin.RouteDecision, ttl time.Duration) error {
-	replaces := pgtype.Timestamptz{}
-	if !d.ReplacesTurnEndedAt.IsZero() {
-		replaces = pgtype.Timestamptz{Time: d.ReplacesTurnEndedAt.UTC(), Valid: true}
-	}
+func (r *SessionPinRepo) InsertRouteDecision(ctx context.Context, routeDecision sessionpin.RouteDecision, ttl time.Duration) error {
 	return dbbudget.Queries(r.tx).InsertRouteDecision(ctx, sqlc.InsertRouteDecisionParams{
-		RouteID: d.RouteID, InstallationID: d.InstallationID, SessionKey: d.SessionKey[:], PinRole: d.PinRole,
-		HistoryTarget: string(d.Target), RoutingStrategy: string(d.Strategy),
-		DecidedModel: d.DecidedModel, DecidedProvider: d.DecidedProvider, DecidedAt: pgtype.Timestamptz{Time: d.DecidedAt.UTC(), Valid: true},
-		ReplacesTurnEndedAt: replaces, ReplacesServedModel: d.ReplacesServedModel,
-		PriorServedModel: d.PriorServedModel, SessionEverSwitched: d.SessionEverSwitched,
-		MessageCount: int32(min(d.MessageCount, int(^uint32(0)>>1))), CacheWriteTtlMs: d.CacheWriteTTL.Milliseconds(),
-		Telemetry: d.Telemetry, TtlSeconds: ttl.Seconds(),
+		RouteID: routeDecision.RouteID, InstallationID: routeDecision.InstallationID, SessionKey: routeDecision.SessionKey[:], PinRole: routeDecision.PinRole,
+		HistoryTarget: string(routeDecision.Target), RoutingStrategy: string(routeDecision.Strategy),
+		DecidedModel: routeDecision.DecidedModel, DecidedProvider: routeDecision.DecidedProvider, DecidedAt: pgtype.Timestamptz{Time: routeDecision.DecidedAt.UTC(), Valid: true},
+		PriorServedModel: routeDecision.PriorServedModel, SessionEverSwitched: routeDecision.SessionEverSwitched,
+		MessageCount: int32(min(routeDecision.MessageCount, math.MaxInt32)), CacheWriteTtlMs: routeDecision.CacheWriteTTL.Milliseconds(),
+		Telemetry: routeDecision.Telemetry, TtlSeconds: ttl.Seconds(),
 	})
 }
 
@@ -57,17 +53,14 @@ func (r *SessionPinRepo) ReleaseRouteDecision(ctx context.Context, routeID, inst
 }
 
 func routeDecisionFromRow(row sqlc.RouterRouteDecision) sessionpin.RouteDecision {
-	d := sessionpin.RouteDecision{
+	routeDecision := sessionpin.RouteDecision{
 		RouteID: row.RouteID, InstallationID: row.InstallationID, PinRole: row.PinRole,
 		Target: sessionpin.RouteDecisionTarget(row.HistoryTarget), Strategy: router.Strategy(row.RoutingStrategy),
 		DecidedModel: row.DecidedModel, DecidedProvider: row.DecidedProvider, DecidedAt: row.DecidedAt.Time,
-		ReplacesServedModel: row.ReplacesServedModel, PriorServedModel: row.PriorServedModel,
+		PriorServedModel:    row.PriorServedModel,
 		SessionEverSwitched: row.SessionEverSwitched, MessageCount: int(row.MessageCount),
 		CacheWriteTTL: time.Duration(row.CacheWriteTtlMs) * time.Millisecond, Telemetry: row.Telemetry,
 	}
-	copy(d.SessionKey[:], row.SessionKey)
-	if row.ReplacesTurnEndedAt.Valid {
-		d.ReplacesTurnEndedAt = row.ReplacesTurnEndedAt.Time
-	}
-	return d
+	copy(routeDecision.SessionKey[:], row.SessionKey)
+	return routeDecision
 }

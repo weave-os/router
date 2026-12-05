@@ -16,8 +16,6 @@ CREATE TABLE router.route_decisions (
   decided_model VARCHAR NOT NULL,
   decided_provider VARCHAR NOT NULL,
   decided_at TIMESTAMPTZ NOT NULL,
-  replaces_turn_ended_at TIMESTAMPTZ,
-  replaces_served_model VARCHAR NOT NULL DEFAULT '',
   prior_served_model VARCHAR NOT NULL DEFAULT '',
   session_ever_switched BOOLEAN NOT NULL DEFAULT FALSE,
   message_count INTEGER NOT NULL DEFAULT 0,

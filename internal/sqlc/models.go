@@ -1090,8 +1090,6 @@ type RouterRouteDecision struct {
 	DecidedModel        string
 	DecidedProvider     string
 	DecidedAt           pgtype.Timestamptz
-	ReplacesTurnEndedAt pgtype.Timestamptz
-	ReplacesServedModel string
 	PriorServedModel    string
 	SessionEverSwitched bool
 	MessageCount        int32

@@ -26,7 +26,6 @@ func TestSessionPinRepo_RouteDecisionIsConsumedOnceByItsInstallation(t *testing.
 		RouteID: uuid.New(), InstallationID: uuid.New(), SessionKey: key, PinRole: sessionpin.DefaultRole,
 		Target: sessionpin.RouteDecisionForceHistory, Strategy: router.StrategyHMMEmbedding,
 		DecidedModel: "claude-opus-5-5", DecidedProvider: "anthropic", DecidedAt: decidedAt,
-		ReplacesTurnEndedAt: decidedAt.Add(-time.Minute), ReplacesServedModel: "claude-opus-5-5",
 		PriorServedModel: "claude-sonnet-5-5", SessionEverSwitched: true, MessageCount: 7,
 		CacheWriteTTL: time.Hour, Telemetry: []byte(`{"req": "req-1"}`),
 	}
@@ -45,8 +44,7 @@ func TestSessionPinRepo_RouteDecisionIsConsumedOnceByItsInstallation(t *testing.
 	assert.JSONEq(t, string(stored.Telemetry), string(got.Telemetry))
 	got.Telemetry = stored.Telemetry
 	assert.True(t, got.DecidedAt.Equal(stored.DecidedAt))
-	assert.True(t, got.ReplacesTurnEndedAt.Equal(stored.ReplacesTurnEndedAt))
-	got.DecidedAt, got.ReplacesTurnEndedAt = stored.DecidedAt, stored.ReplacesTurnEndedAt
+	got.DecidedAt = stored.DecidedAt
 	assert.Equal(t, stored, got)
 
 	_, found, err = repo.ConsumeRouteDecision(ctx, stored.RouteID, stored.InstallationID)

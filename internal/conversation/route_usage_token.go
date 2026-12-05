@@ -56,7 +56,7 @@ func (t RouteUsageTokens) parserOptions(issuer string) []jwt.ParserOption {
 	return []jwt.ParserOption{jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}), jwt.WithExpirationRequired(), jwt.WithIssuer(issuer), jwt.WithTimeFunc(t.Now)}
 }
 
-const legacyRouteUsageTokenIssuer = "weave-route-usage-v1"
+const LegacyRouteUsageTokenIssuer = "weave-route-usage-v1"
 
 type LegacyRouteUsageClaims struct {
 	jwt.RegisteredClaims
@@ -74,14 +74,12 @@ type LegacyRouteUsageClaims struct {
 	Telemetry           json.RawMessage                `json:"tel,omitempty"`
 }
 
-const LegacyRouteUsageTokenIssuer = legacyRouteUsageTokenIssuer
-
 func (t RouteUsageTokens) ParseLegacy(raw string, installationID uuid.UUID) (LegacyRouteUsageClaims, error) {
 	claims := LegacyRouteUsageClaims{}
 	if !t.Enabled() {
 		return claims, router.ErrRouteUsageTokenInvalid
 	}
-	_, err := jwt.ParseWithClaims(raw, &claims, t.key, t.parserOptions(legacyRouteUsageTokenIssuer)...)
+	_, err := jwt.ParseWithClaims(raw, &claims, t.key, t.parserOptions(LegacyRouteUsageTokenIssuer)...)
 	if err != nil || installationID == uuid.Nil || claims.InstallationID != installationID {
 		return LegacyRouteUsageClaims{}, router.ErrRouteUsageTokenInvalid
 	}

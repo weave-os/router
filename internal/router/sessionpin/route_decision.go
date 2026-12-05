@@ -29,8 +29,6 @@ type RouteDecision struct {
 	DecidedModel        string
 	DecidedProvider     string
 	DecidedAt           time.Time
-	ReplacesTurnEndedAt time.Time
-	ReplacesServedModel string
 	PriorServedModel    string
 	SessionEverSwitched bool
 	MessageCount        int

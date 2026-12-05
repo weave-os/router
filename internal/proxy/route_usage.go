@@ -36,11 +36,11 @@ func routeUsageDecision(ctx context.Context, store sessionpin.Store, now func() 
 		return sessionpin.RouteDecision{}, false
 	}
 	forced := switchHistoryRecord(res, sessionpin.Usage{ServedModel: decision.ServedIdentity(), ServedProvider: decision.Provider, EndedAt: now()})
-	d := routeDecisionFromHistory(forced, routingpolicy.StrategyForTurnRoute(res), sessionpin.RouteDecisionForceHistory)
-	if prior := routingpolicy.NewForceModelPins(store, now).LoadHistory(ctx, res.SessionKey, res.PinRole); !prior.LastTurnEndedAt.IsZero() {
-		d.ReplacesTurnEndedAt, d.ReplacesServedModel = prior.LastTurnEndedAt, prior.LastServedModel
+	routeDecision := routeDecisionFromHistory(forced, routingpolicy.StrategyForTurnRoute(res), sessionpin.RouteDecisionForceHistory)
+	if routingpolicy.NewForceModelPins(store, now).LoadHistory(ctx, res.SessionKey, res.PinRole).PinnedUntil.IsZero() {
+		return sessionpin.RouteDecision{}, false
 	}
-	return d, true
+	return routeDecision, true
 }
 
 func routeDecisionFromHistory(rec continuity.TurnHistoryRecord, strategy router.Strategy, target sessionpin.RouteDecisionTarget) sessionpin.RouteDecision {
@@ -52,20 +52,20 @@ func routeDecisionFromHistory(rec continuity.TurnHistoryRecord, strategy router.
 	}
 }
 
-func issueRouteUsageToken(ctx context.Context, tokens conversation.RouteUsageTokens, store sessionpin.Store, d sessionpin.RouteDecision) string {
+func issueRouteUsageToken(ctx context.Context, tokens conversation.RouteUsageTokens, store sessionpin.Store, routeDecision sessionpin.RouteDecision) string {
 	decisions, ok := store.(sessionpin.RouteDecisionStore)
-	if !ok || !tokens.Enabled() {
+	if !ok {
 		return ""
 	}
-	d.RouteID = uuid.New()
+	routeDecision.RouteID = uuid.New()
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), routeDecisionWriteBudget)
 	defer cancel()
 	log := observability.FromContext(ctx)
-	if err := decisions.InsertRouteDecision(writeCtx, d, conversation.RouteUsageTokenTTL); err != nil {
+	if err := decisions.InsertRouteDecision(writeCtx, routeDecision, conversation.RouteUsageTokenTTL); err != nil {
 		log.Warn("Route decision write failed; returning the decision without a route token", "event", "route_decision_write_failed", "err", err)
 		return ""
 	}
-	token, err := tokens.Mint(d.RouteID)
+	token, err := tokens.Mint(routeDecision.RouteID)
 	if err != nil {
 		log.Warn("Failed to mint route usage token", "err", err)
 	}
@@ -91,7 +91,7 @@ func (r RouteUsageRecorder) RecordRouteUsage(ctx context.Context, token string, 
 	if !ok {
 		return false, nil
 	}
-	d, found, err := decisions.ConsumeRouteDecision(ctx, routeID, installationID)
+	routeDecision, found, err := decisions.ConsumeRouteDecision(ctx, routeID, installationID)
 	switch {
 	case errors.Is(err, sessionpin.ErrRouteDecisionInstallationMismatch):
 		return false, router.ErrRouteUsageTokenInvalid
@@ -100,7 +100,7 @@ func (r RouteUsageRecorder) RecordRouteUsage(ctx context.Context, token string, 
 	case !found:
 		return false, nil
 	}
-	applied, err := r.applyRouteUsage(ctx, d, report, routeUsageCaller{})
+	applied, err := r.applyRouteUsage(ctx, routeDecision, report, routeUsageCaller{})
 	if err != nil {
 		if releaseErr := decisions.ReleaseRouteDecision(context.WithoutCancel(ctx), routeID, installationID); releaseErr != nil {
 			observability.FromContext(ctx).Warn("Failed to release route decision after a usage write error", "err", releaseErr)
@@ -124,47 +124,47 @@ func (r RouteUsageRecorder) recordLegacyRouteUsage(ctx context.Context, tokens c
 
 type routeUsageCaller struct{ apiKeyID, userID string }
 
-func (r RouteUsageRecorder) applyRouteUsage(ctx context.Context, d sessionpin.RouteDecision, report router.RouteUsageReport, caller routeUsageCaller) (bool, error) {
+func (r RouteUsageRecorder) applyRouteUsage(ctx context.Context, routeDecision sessionpin.RouteDecision, report router.RouteUsageReport, caller routeUsageCaller) (bool, error) {
 	s := r.s
-	if s.pinStore == nil || (d.Target == sessionpin.RouteDecisionSwitchHistory && s.strategyPorts.History == nil) {
+	if s.pinStore == nil || (routeDecision.Target == sessionpin.RouteDecisionSwitchHistory && s.strategyPorts.History == nil) {
 		return false, nil
 	}
 	if gateway, ok := requestcontext.UpstreamGatewayFrom(ctx); ok && gateway.SessionID == "" {
-		ctx = requestcontext.WithUpstreamGateway(ctx, requestcontext.UpstreamGatewaySession{Asserted: sessionKeyHex(d.SessionKey)}, nil)
+		ctx = requestcontext.WithUpstreamGateway(ctx, requestcontext.UpstreamGatewaySession{Asserted: sessionKeyHex(routeDecision.SessionKey)}, nil)
 	}
 	usage := sessionpin.Usage{
-		ServedModel: routeUsageServedModel(ctx, d.DecidedModel, report.Model), ServedProvider: d.DecidedProvider,
-		InputTokens: routeUsageInputTokens(d.DecidedProvider, report), CachedReadTokens: report.CacheReadInputTokens, CachedWriteTokens: report.CacheCreationInputTokens, OutputTokens: report.OutputTokens,
+		ServedModel: routeUsageServedModel(ctx, routeDecision.DecidedModel, report.Model), ServedProvider: routeDecision.DecidedProvider,
+		InputTokens: routeUsageInputTokens(routeDecision.DecidedProvider, report), CachedReadTokens: report.CacheReadInputTokens, CachedWriteTokens: report.CacheCreationInputTokens, OutputTokens: report.OutputTokens,
 		OutputLimitReached: report.OutputLimitReached,
-		PriorServedModel:   d.PriorServedModel, SessionEverSwitched: d.SessionEverSwitched,
-		MessageCount: d.MessageCount, CacheWriteTTL: d.CacheWriteTTL,
+		PriorServedModel:   routeDecision.PriorServedModel, SessionEverSwitched: routeDecision.SessionEverSwitched,
+		MessageCount: routeDecision.MessageCount, CacheWriteTTL: routeDecision.CacheWriteTTL,
 	}
 	usage.PromptTokens = servedPromptTokens(usage.ServedProvider, usage.InputTokens, usage.CachedReadTokens, usage.CachedWriteTokens)
 	var applied bool
 	var err error
-	if d.Target == sessionpin.RouteDecisionForceHistory {
-		applied, err = recordForcedRouteUsage(ctx, s.pinStore, s.clock.Now(), d, usage)
+	if routeDecision.Target == sessionpin.RouteDecisionForceHistory {
+		applied, err = recordForcedRouteUsage(ctx, s.pinStore, s.clock.Now(), routeDecision, usage)
 	} else {
-		rows := routingpolicy.NewSessionPins(s.pinStore, s.clock.Now, d.Strategy).HistoryRows()
-		applied, err = s.strategyPorts.History.RecordRouteUsage(routingpolicy.StrategyContext(ctx, d.Strategy), rows, continuity.RouteUsageRecord{
-			SessionKey: d.SessionKey, PinRole: d.PinRole, DecidedModel: d.DecidedModel, DecidedAt: d.DecidedAt, Usage: usage,
+		rows := routingpolicy.NewSessionPins(s.pinStore, s.clock.Now, routeDecision.Strategy).HistoryRows()
+		applied, err = s.strategyPorts.History.RecordRouteUsage(routingpolicy.StrategyContext(ctx, routeDecision.Strategy), rows, continuity.RouteUsageRecord{
+			SessionKey: routeDecision.SessionKey, PinRole: routeDecision.PinRole, DecidedModel: routeDecision.DecidedModel, DecidedAt: routeDecision.DecidedAt, Usage: usage,
 		})
 	}
 	if err != nil {
 		return applied, err
 	}
 	if params, ok := turnrecord.BuildRouteUsageParams(turnrecord.RouteUsageParamsInput{
-		InstallationID:   d.InstallationID,
-		SessionKey:       d.SessionKey[:],
-		PinRole:          d.PinRole,
-		Strategy:         string(d.Strategy),
-		ServedProvider:   d.DecidedProvider,
-		PriorServedModel: d.PriorServedModel,
-		DecidedAt:        d.DecidedAt,
+		InstallationID:   routeDecision.InstallationID,
+		SessionKey:       routeDecision.SessionKey[:],
+		PinRole:          routeDecision.PinRole,
+		Strategy:         string(routeDecision.Strategy),
+		ServedProvider:   routeDecision.DecidedProvider,
+		PriorServedModel: routeDecision.PriorServedModel,
+		DecidedAt:        routeDecision.DecidedAt,
 		Now:              s.clock.Now(),
 		FallbackAPIKeyID: caller.apiKeyID,
 		FallbackUserID:   caller.userID,
-		TelemetryPayload: d.Telemetry,
+		TelemetryPayload: routeDecision.Telemetry,
 		Usage:            usage,
 		Report:           report,
 	}); ok {
@@ -173,17 +173,13 @@ func (r RouteUsageRecorder) applyRouteUsage(ctx context.Context, d sessionpin.Ro
 	return applied, nil
 }
 
-func recordForcedRouteUsage(ctx context.Context, store sessionpin.Store, now time.Time, d sessionpin.RouteDecision, usage sessionpin.Usage) (bool, error) {
+func recordForcedRouteUsage(ctx context.Context, store sessionpin.Store, now time.Time, routeDecision sessionpin.RouteDecision, usage sessionpin.Usage) (bool, error) {
 	if usage.InputTokens == 0 && usage.OutputTokens == 0 && usage.CachedReadTokens == 0 && usage.CachedWriteTokens == 0 {
 		return false, nil
 	}
-	usage.Strategy = d.Strategy
+	usage.Strategy = routeDecision.Strategy
 	usage.EndedAt = now
-	usage.ReplacesTurnEndedAt, usage.ReplacesServedModel = d.ReplacesTurnEndedAt, d.ReplacesServedModel
-	err := store.UpdateUsage(ctx, d.SessionKey, routingpolicy.ForceModelHistoryRole(d.PinRole), usage)
-	if errors.Is(err, sessionpin.ErrUsageSuperseded) {
-		return false, nil
-	}
+	err := store.UpdateUsage(ctx, routeDecision.SessionKey, routingpolicy.ForceModelHistoryRole(routeDecision.PinRole), usage)
 	return err == nil, err
 }
 

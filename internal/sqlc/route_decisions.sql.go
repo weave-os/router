@@ -19,7 +19,7 @@ WHERE route_id = $1::uuid
   AND installation_id = $2::uuid
   AND consumed_at IS NULL
   AND expires_at > CURRENT_TIMESTAMP
-RETURNING route_id, installation_id, session_key, pin_role, history_target, routing_strategy, decided_model, decided_provider, decided_at, replaces_turn_ended_at, replaces_served_model, prior_served_model, session_ever_switched, message_count, cache_write_ttl_ms, telemetry, consumed_at, expires_at
+RETURNING route_id, installation_id, session_key, pin_role, history_target, routing_strategy, decided_model, decided_provider, decided_at, prior_served_model, session_ever_switched, message_count, cache_write_ttl_ms, telemetry, consumed_at, expires_at
 `
 
 type ClaimRouteDecisionParams struct {
@@ -37,7 +37,7 @@ type ClaimRouteDecisionParams struct {
 //	  AND installation_id = $2::uuid
 //	  AND consumed_at IS NULL
 //	  AND expires_at > CURRENT_TIMESTAMP
-//	RETURNING route_id, installation_id, session_key, pin_role, history_target, routing_strategy, decided_model, decided_provider, decided_at, replaces_turn_ended_at, replaces_served_model, prior_served_model, session_ever_switched, message_count, cache_write_ttl_ms, telemetry, consumed_at, expires_at
+//	RETURNING route_id, installation_id, session_key, pin_role, history_target, routing_strategy, decided_model, decided_provider, decided_at, prior_served_model, session_ever_switched, message_count, cache_write_ttl_ms, telemetry, consumed_at, expires_at
 func (q *Queries) ClaimRouteDecision(ctx context.Context, arg ClaimRouteDecisionParams) (RouterRouteDecision, error) {
 	row := q.db.QueryRow(ctx, claimRouteDecision, arg.RouteID, arg.InstallationID)
 	var i RouterRouteDecision
@@ -51,8 +51,6 @@ func (q *Queries) ClaimRouteDecision(ctx context.Context, arg ClaimRouteDecision
 		&i.DecidedModel,
 		&i.DecidedProvider,
 		&i.DecidedAt,
-		&i.ReplacesTurnEndedAt,
-		&i.ReplacesServedModel,
 		&i.PriorServedModel,
 		&i.SessionEverSwitched,
 		&i.MessageCount,
@@ -86,13 +84,13 @@ func (q *Queries) GetRouteDecisionInstallation(ctx context.Context, routeID uuid
 const insertRouteDecision = `-- name: InsertRouteDecision :exec
 INSERT INTO router.route_decisions (
   route_id, installation_id, session_key, pin_role, history_target, routing_strategy,
-  decided_model, decided_provider, decided_at, replaces_turn_ended_at, replaces_served_model,
+  decided_model, decided_provider, decided_at,
   prior_served_model, session_ever_switched, message_count, cache_write_ttl_ms, telemetry, expires_at
 ) VALUES (
   $1::uuid, $2::uuid, $3::bytea, $4::varchar, $5::varchar, $6::varchar,
-  $7::varchar, $8::varchar, $9::timestamptz, $10::timestamptz, $11::varchar,
-  $12::varchar, $13::boolean, $14::int, $15::bigint, $16::jsonb,
-  CURRENT_TIMESTAMP + make_interval(secs => $17::double precision)
+  $7::varchar, $8::varchar, $9::timestamptz,
+  $10::varchar, $11::boolean, $12::int, $13::bigint, $14::jsonb,
+  CURRENT_TIMESTAMP + make_interval(secs => $15::double precision)
 )
 `
 
@@ -106,8 +104,6 @@ type InsertRouteDecisionParams struct {
 	DecidedModel        string
 	DecidedProvider     string
 	DecidedAt           pgtype.Timestamptz
-	ReplacesTurnEndedAt pgtype.Timestamptz
-	ReplacesServedModel string
 	PriorServedModel    string
 	SessionEverSwitched bool
 	MessageCount        int32
@@ -121,13 +117,13 @@ type InsertRouteDecisionParams struct {
 //
 //	INSERT INTO router.route_decisions (
 //	  route_id, installation_id, session_key, pin_role, history_target, routing_strategy,
-//	  decided_model, decided_provider, decided_at, replaces_turn_ended_at, replaces_served_model,
+//	  decided_model, decided_provider, decided_at,
 //	  prior_served_model, session_ever_switched, message_count, cache_write_ttl_ms, telemetry, expires_at
 //	) VALUES (
 //	  $1::uuid, $2::uuid, $3::bytea, $4::varchar, $5::varchar, $6::varchar,
-//	  $7::varchar, $8::varchar, $9::timestamptz, $10::timestamptz, $11::varchar,
-//	  $12::varchar, $13::boolean, $14::int, $15::bigint, $16::jsonb,
-//	  CURRENT_TIMESTAMP + make_interval(secs => $17::double precision)
+//	  $7::varchar, $8::varchar, $9::timestamptz,
+//	  $10::varchar, $11::boolean, $12::int, $13::bigint, $14::jsonb,
+//	  CURRENT_TIMESTAMP + make_interval(secs => $15::double precision)
 //	)
 func (q *Queries) InsertRouteDecision(ctx context.Context, arg InsertRouteDecisionParams) error {
 	_, err := q.db.Exec(ctx, insertRouteDecision,
@@ -140,8 +136,6 @@ func (q *Queries) InsertRouteDecision(ctx context.Context, arg InsertRouteDecisi
 		arg.DecidedModel,
 		arg.DecidedProvider,
 		arg.DecidedAt,
-		arg.ReplacesTurnEndedAt,
-		arg.ReplacesServedModel,
 		arg.PriorServedModel,
 		arg.SessionEverSwitched,
 		arg.MessageCount,
