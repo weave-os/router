@@ -631,6 +631,35 @@ kinds can be configured together:
 
 Unknown fields are rejected, so a stale `user_email_headers` entry aborts boot.
 
+#### Managing static-key issuers without a deploy
+
+Static-key issuers can also be stored in Postgres and edited at runtime with
+the internal service token. A stored issuer replaces the
+`ROUTER_UPSTREAM_GATEWAY_ISSUERS` entry with the same `issuer`, so the env
+entry keeps working until the issuer is first saved. A stored issuer with no
+active key, or a disabled one, rejects every token instead of falling back to
+the env entry. An issuer env serves through OIDC discovery cannot be saved,
+disabled, or have keys added or revoked here; change it in `ROUTER_UPSTREAM_GATEWAY_ISSUERS`.
+An older stored row for it is ignored unless disabled, so a disable made
+before env started serving the issuer keeps rejecting its tokens. Delete the
+row to clear it; deleting never changes the env OIDC issuer. Each replica re-reads the store every minute, and immediately
+after a write it serves. If the store cannot be read the router keeps the last
+snapshot for up to 5 minutes and then answers gateway JWTs with
+`auth_unavailable` (fail closed) until a read succeeds.
+
+| Request | Body | Effect |
+| ------- | ---- | ------ |
+| `GET /internal/v1/upstream-gateway-issuers` | | Lists stored issuers with their active key ids. Key material is never returned. |
+| `PUT /internal/v1/upstream-gateway-issuers` | `issuer`, `audience`, `subjects`, `algorithms`, `max_lifetime_seconds`, `leeway_seconds`, `session_issuer_kid`, optional `session_headers`, `surfaces` | Creates or replaces the issuer's settings and re-enables it. Algorithms must be `RS*` or `PS*`; `surfaces` defaults to `route`. |
+| `POST /internal/v1/upstream-gateway-issuers/disable` | `issuer` | Rejects every token from the issuer. |
+| `POST /internal/v1/upstream-gateway-issuers/delete` | `issuer` | Removes the stored issuer and its keys, so the env entry with the same `issuer`, if any, applies again. Sessions bound to the deleted issuer stay rejected until they expire (at most the 2-hour session token lifetime plus twice its leeway). Allowed for OIDC-served names. |
+| `POST /internal/v1/upstream-gateway-issuers/public-keys` | `issuer`, `public_key_pem` | Adds a key and returns its `kid`. Only a single PEM `PUBLIC KEY` or `RSA PUBLIC KEY` block of an RSA key of at least 2048 bits is accepted; private keys are rejected. |
+| `POST /internal/v1/upstream-gateway-issuers/public-keys/revoke` | `issuer`, `kid` | Stops accepting tokens signed with the key. |
+
+To rotate, add the new key and wait at least a minute so every replica has
+loaded it. Then switch the gateway to sign with it, and revoke the old key once
+no token signed by it is still unexpired.
+
 In this mode the router:
 
 - applies to the gateway's JWT and to `rs_` session tokens signed by

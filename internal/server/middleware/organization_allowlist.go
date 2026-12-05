@@ -66,7 +66,7 @@ func verifyCredential(ctx context.Context, svc *auth.Service, token string, test
 	case auth.IsSessionToken(token):
 		installation, apiKey, externalKeys, clusterModelLists, credential.delegatedSession, err = svc.VerifySessionToken(ctx, token, testPlan == nil)
 		if err == nil {
-			credential.upstreamGateway = svc.UpstreamGatewayForSessionToken(apiKey, credential.delegatedSession)
+			credential.upstreamGateway, err = svc.UpstreamGatewayForSessionToken(ctx, apiKey, credential.delegatedSession)
 		}
 	case testPlan != nil:
 		installation, apiKey, clusterModelLists, err = svc.VerifyPlatformAPIKey(ctx, token)

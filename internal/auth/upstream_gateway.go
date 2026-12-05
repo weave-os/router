@@ -48,6 +48,7 @@ type UpstreamGatewayIssuer struct {
 	SessionIssuerKID string
 	SessionHeaders   []string
 	Surfaces         []UpstreamGatewaySurface
+	storeManaged     bool
 }
 
 type UpstreamGatewayPrincipal struct {
@@ -185,12 +186,14 @@ func (e upstreamGatewayIssuerJSON) validate() (UpstreamGatewayIssuer, error) {
 }
 
 type upstreamGatewayVerifier struct {
-	issuers []UpstreamGatewayIssuer
-	keys    OIDCKeySet
+	issuers     []UpstreamGatewayIssuer
+	keys        OIDCKeySet
+	issuerCache *upstreamGatewayIssuerCache
 }
 
 func (s *Service) WithUpstreamGatewayIssuers(issuers []UpstreamGatewayIssuer, keys OIDCKeySet) *Service {
-	s.upstreamGateway = upstreamGatewayVerifier{issuers: issuers, keys: keys}
+	s.upstreamGateway.issuers = issuers
+	s.upstreamGateway.keys = keys
 	return s
 }
 
@@ -226,8 +229,8 @@ func (i UpstreamGatewayIssuer) algorithms() []string {
 	return i.Algorithms
 }
 
-func (s *Service) upstreamGatewayIssuer(iss string) (UpstreamGatewayIssuer, bool) {
-	for _, issuer := range s.upstreamGateway.issuers {
+func upstreamGatewayIssuerNamed(issuers []UpstreamGatewayIssuer, iss string) (UpstreamGatewayIssuer, bool) {
+	for _, issuer := range issuers {
 		if issuer.Issuer == iss {
 			return issuer, true
 		}
@@ -237,12 +240,17 @@ func (s *Service) upstreamGatewayIssuer(iss string) (UpstreamGatewayIssuer, bool
 
 func (s *Service) VerifyUpstreamGatewayToken(ctx context.Context, rawToken string) (*Installation, *APIKey, []*ExternalAPIKey, []ClusterModelList, *UpstreamGatewayPrincipal, error) {
 	switch {
-	case len(s.upstreamGateway.issuers) == 0:
-		return nil, nil, nil, nil, nil, rejectToken(RejectionNoIssuersConfigured)
 	case !IsUpstreamGatewayToken(rawToken):
 		return nil, nil, nil, nil, nil, rejectToken(RejectionMalformedToken)
 	case len(rawToken) > UpstreamGatewayTokenMaxBytes:
 		return nil, nil, nil, nil, nil, rejectToken(RejectionTokenTooLarge)
+	}
+	issuers, _, err := s.upstreamGateway.currentBindings(ctx)
+	if err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
+	if len(issuers) == 0 {
+		return nil, nil, nil, nil, nil, rejectToken(RejectionNoIssuersConfigured)
 	}
 	unverified := &jwt.RegisteredClaims{}
 	token, _, err := jwt.NewParser().ParseUnverified(rawToken, unverified)
@@ -252,7 +260,7 @@ func (s *Service) VerifyUpstreamGatewayToken(ctx context.Context, rawToken strin
 	if err != nil {
 		return nil, nil, nil, nil, nil, rejectToken(RejectionMalformedToken)
 	}
-	issuer, ok := s.upstreamGatewayIssuer(unverified.Issuer)
+	issuer, ok := upstreamGatewayIssuerNamed(issuers, unverified.Issuer)
 	if !ok {
 		return nil, nil, nil, nil, nil, rejectToken(RejectionUnknownIssuer)
 	}
@@ -323,14 +331,23 @@ func (s *Service) verifyUpstreamGatewayClaims(ctx context.Context, rawToken stri
 	return claims, nil
 }
 
-func (s *Service) UpstreamGatewayForSessionToken(issuerKey *APIKey, session *DelegatedSession) *UpstreamGatewayPrincipal {
+func (s *Service) UpstreamGatewayForSessionToken(ctx context.Context, issuerKey *APIKey, session *DelegatedSession) (*UpstreamGatewayPrincipal, error) {
 	if issuerKey == nil || session == nil {
-		return nil
+		return nil, nil
 	}
-	for _, issuer := range s.upstreamGateway.issuers {
+	issuers, retiredSessionIssuerKIDs, err := s.upstreamGateway.currentBindings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, issuer := range issuers {
 		if issuerKey.KeyHash == SessionIssuerKeyHash(issuer.SessionIssuerKID) {
-			return &UpstreamGatewayPrincipal{Issuer: issuer.Issuer, Subject: session.SessionID, SessionID: session.SessionID, Surfaces: issuer.surfaces()}
+			return &UpstreamGatewayPrincipal{Issuer: issuer.Issuer, Subject: session.SessionID, SessionID: session.SessionID, Surfaces: issuer.surfaces()}, nil
 		}
 	}
-	return nil
+	for _, kid := range retiredSessionIssuerKIDs {
+		if issuerKey.KeyHash == SessionIssuerKeyHash(kid) {
+			return nil, ErrInvalidToken
+		}
+	}
+	return nil, nil
 }

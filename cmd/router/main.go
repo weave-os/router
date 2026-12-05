@@ -513,8 +513,8 @@ func main() {
 		WithWIFTokenSource(buildWIFTokenSource(logger)).
 		WithAnthropicFederationTokenSource(buildAnthropicFederationTokenSource(deploymentMode)).
 		WithEntraTokenSource(buildEntraTokenSource(logger)).
-		WithFlagOverridesDisabled(flagOverridesDisabled).
-		WithSessionSpendCaps(billingSvc != nil).WithUpstreamGatewayIssuers(upstreamGatewayIssuers(logger))
+		WithFlagOverridesDisabled(flagOverridesDisabled).WithSessionSpendCaps(billingSvc != nil).
+		WithUpstreamGatewayIssuers(upstreamGatewayIssuers(logger)).WithUpstreamGatewayIssuerStore(postgres.NewUpstreamGatewayIssuerRepo(pool), time.Now)
 	subscriptionPoolsEnabled := config.GetOr("ROUTER_SUBSCRIPTION_POOLS_ENABLED", "false") == "true"
 	subscriptionRuntime, subscriptionLogins := buildSubscriptionRuntime(subscriptionPoolsEnabled, authSvc, repo.SubscriptionAccounts, subscriptionQuotaProber(providerMap[providers.ProviderOpenAI]), logger)
 

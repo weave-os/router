@@ -110,13 +110,16 @@ func TestUpstreamGatewayForSessionToken_FollowsTheBoundIssuer(t *testing.T) {
 	_, key, _, _, session, err := svc.VerifySessionToken(context.Background(), f.issuer.sign(t, f.issuer.claims(), nil), true)
 	require.NoError(t, err)
 
-	principal := svc.UpstreamGatewayForSessionToken(key, session)
+	principal, err := svc.UpstreamGatewayForSessionToken(context.Background(), key, session)
+	require.NoError(t, err)
 	require.NotNil(t, principal, "an rs_ token from a gateway-bound issuer runs in gateway mode")
 	assert.Equal(t, gatewayIssuerURL, principal.Issuer)
 	assert.Equal(t, "session-1", principal.SessionID, "the signed sub is the gateway session")
 
 	unbound, _ := f.issuer.service(t)
-	assert.Nil(t, unbound.UpstreamGatewayForSessionToken(key, session), "an issuer no gateway is bound to stays on the plain session path")
+	principal, err = unbound.UpstreamGatewayForSessionToken(context.Background(), key, session)
+	require.NoError(t, err)
+	assert.Nil(t, principal, "an issuer no gateway is bound to stays on the plain session path")
 }
 
 func TestVerifyUpstreamGatewayToken_RejectsInvalidTokens(t *testing.T) {
