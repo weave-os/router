@@ -3,6 +3,7 @@ package proxy
 import (
 	"context"
 	"errors"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -51,7 +52,7 @@ func (r RouteUsageRecorder) RecordRouteUsage(ctx context.Context, token string, 
 	}
 	inputTokens := report.InputTokens
 	if providers.FamilyFor(claims.ServedProvider) != providers.FamilyAnthropic {
-		inputTokens += report.CacheReadInputTokens + report.CacheCreationInputTokens
+		inputTokens = min(inputTokens+report.CacheReadInputTokens+report.CacheCreationInputTokens, math.MaxInt32)
 	}
 	usage := sessionpin.Usage{
 		ServedModel: routeUsageServedModel(ctx, claims, report.Model), ServedProvider: claims.ServedProvider,
