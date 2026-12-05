@@ -1,5 +1,5 @@
 package providers
 
 func AcceptsInboundCredentials(provider string) bool {
-	return provider != ProviderConcentrateAnthropic
+	return provider != ProviderConcentrate && provider != ProviderConcentrateAnthropic
 }

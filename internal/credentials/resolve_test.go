@@ -135,3 +135,8 @@ func TestResolve_InboundAnthropicCredentialsNeverReachConcentrate(t *testing.T) 
 		assert.Equal(t, credentials.Resolution{Clear: true}, res)
 	}
 }
+
+func TestResolve_InboundOpenAICredentialsNeverReachConcentrate(t *testing.T) {
+	res := credentials.Resolve(requestcontext.RequestFacts{Headers: bearer("sk-proj-client")}, providers.ProviderConcentrate, credentials.Suppression{})
+	assert.Equal(t, credentials.Resolution{Clear: true}, res)
+}

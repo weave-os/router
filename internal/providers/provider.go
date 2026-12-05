@@ -109,7 +109,7 @@ func IsGateway(provider string) bool {
 }
 
 func SupportsAnthropicServerTools(provider string) bool {
-	return FamilyFor(provider) == FamilyAnthropic && !IsGateway(provider)
+	return FamilyFor(provider) == FamilyAnthropic && !IsGateway(provider) && provider != ProviderConcentrateAnthropic
 }
 
 func AllProviders() []string {
