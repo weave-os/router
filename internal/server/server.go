@@ -181,7 +181,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 	if features.TrafficCapture != nil {
 		engine.Use(middleware.WithTrafficCapture(features.TrafficCapture))
 	}
-	engine.Use(gin.Recovery())
+	engine.Use(middleware.Recovery())
 	byokRequiresOptIn := mode == DeploymentModeManaged
 	var policyPinMiddleware []gin.HandlerFunc
 	if features.PolicyPinEnabled {
@@ -441,7 +441,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 	registerAnalytics(engine, authSvc, analyticsSvc, features)
 
 	if features.FeedbackLinks.Enabled() {
-		feedbackGroup := engine.Group("/v1/feedback", middleware.WithTimeout(feedbackTimeout))
+		feedbackGroup := engine.Group("/v1/feedback", middleware.WithTimeout(feedbackTimeout), browserDocumentHeaders)
 		feedbackGroup.GET("/link/:token", feedbackapi.GetContextHandler(features.FeedbackLinks))
 		feedbackGroup.POST("/link", feedbackapi.SubmitHandler(features.FeedbackLinks))
 		feedbackGroup.GET("/rate", feedbackapi.RateHandler(features.FeedbackLinks))
@@ -495,10 +495,19 @@ func registerUIStatic(engine *gin.Engine, root string) {
 		}
 		c.AbortWithStatus(http.StatusNotFound)
 	}
-	engine.GET("/ui", handler)
-	engine.HEAD("/ui", handler)
-	engine.GET("/ui/*filepath", handler)
-	engine.HEAD("/ui/*filepath", handler)
+	engine.GET("/ui", browserDocumentHeaders, handler)
+	engine.HEAD("/ui", browserDocumentHeaders, handler)
+	engine.GET("/ui/*filepath", browserDocumentHeaders, handler)
+	engine.HEAD("/ui/*filepath", browserDocumentHeaders, handler)
+}
+
+func browserDocumentHeaders(c *gin.Context) {
+	h := c.Writer.Header()
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Content-Security-Policy", "frame-ancestors 'none'")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "no-referrer")
+	c.Next()
 }
 
 func registerStrategyDiscovery(discovery gin.IRoutes, hmmRosterSources map[router.Strategy]policy.RosterSource, features Features) {

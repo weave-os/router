@@ -1,6 +1,8 @@
 package admin_test
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -29,7 +31,9 @@ func adminLoginEngineWithConfig(cfg admin.Config) *gin.Engine {
 
 func postAdminLogin(t *testing.T, engine *gin.Engine, password, forwardedFor string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/admin/v1/auth/login", strings.NewReader(`{"password":"`+password+`"}`))
+	body, err := json.Marshal(map[string]string{"password": password})
+	require.NoError(t, err)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/admin/v1/auth/login", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.RemoteAddr = "203.0.113.7:4321"
 	if forwardedFor != "" {
@@ -69,4 +73,54 @@ func TestLoginHandlerCookieInsecureDropsSecureFlag(t *testing.T) {
 	require.Len(t, cookies, 1)
 	assert.False(t, cookies[0].Secure)
 	assert.True(t, cookies[0].HttpOnly)
+}
+
+func TestLoginHandlerRejectsOversizedBody(t *testing.T) {
+	engine := adminLoginEngine()
+	body := `{"password":"` + strings.Repeat("a", 64<<10) + `"}`
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/admin/v1/auth/login", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.RemoteAddr = "203.0.113.8:4321"
+	rr := httptest.NewRecorder()
+
+	engine.ServeHTTP(rr, req)
+
+	assert.Equal(t, http.StatusRequestEntityTooLarge, rr.Code)
+	assert.JSONEq(t, `{"error":"request_too_large"}`, rr.Body.String())
+	assert.Equal(t, http.StatusOK, postAdminLogin(t, engine, "operator-password", "").Code)
+}
+
+func TestLoginHandlerRejectsMalformedBody(t *testing.T) {
+	engine := adminLoginEngine()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/admin/v1/auth/login", strings.NewReader(`{"password":`))
+	req.Header.Set("Content-Type", "application/json")
+	rr := httptest.NewRecorder()
+
+	engine.ServeHTTP(rr, req)
+
+	assert.Equal(t, http.StatusBadRequest, rr.Code)
+	assert.JSONEq(t, `{"error":"missing_password"}`, rr.Body.String())
+}
+
+func TestLoginHandlerBodySizeBoundary(t *testing.T) {
+	const login = `{"password":"operator-password"}`
+	for _, tc := range []struct {
+		name          string
+		size, status  int
+		unknownLength bool
+	}{
+		{"exact limit", 16 << 10, http.StatusOK, false},
+		{"over limit without content length", (16 << 10) + 1, http.StatusRequestEntityTooLarge, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := strings.Repeat(" ", tc.size-len(login)) + login
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/admin/v1/auth/login", strings.NewReader(body))
+			if tc.unknownLength {
+				req.ContentLength = -1
+			}
+			rec := httptest.NewRecorder()
+			adminLoginEngine().ServeHTTP(rec, req)
+			require.Equal(t, tc.status, rec.Code)
+		})
+	}
 }

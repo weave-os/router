@@ -62,53 +62,62 @@ func WithTrafficCapture(recorder trafficcapture.Recorder) gin.HandlerFunc {
 			closeTrafficCaptureSpool(c, exchangeID, responseWriter.bodySpool)
 		}()
 		c.Writer = responseWriter
-		c.Next()
-
-		request.BodyComplete = requestBody.complete && bodySpoolError(requestBody.spool) == nil
-
-		statusCode := responseWriter.Status()
-		if statusCode == 0 {
-			statusCode = http.StatusOK
-		}
-		responseHeaders := cloneHeaders(c.Writer.Header())
-		responseContentLength := int64(-1)
-		if length, err := strconv.ParseInt(c.Writer.Header().Get("Content-Length"), 10, 64); err == nil {
-			responseContentLength = length
-		}
-		responseWriteErr := responseWriter.completionError(responseContentLength)
-		responseBodyComplete := responseWriteErr == nil && responseWriter.bodySpool.Err() == nil
 		exchange := trafficcapture.Exchange{
 			SchemaVersion: 1,
 			ID:            exchangeID,
 			Direction:     trafficcapture.DirectionInbound,
 			StartedAt:     startedAt,
-			DurationMS:    time.Since(startedAt).Milliseconds(),
 			Request:       request,
-			Response: &trafficcapture.Response{
-				Proto:         c.Request.Proto,
-				StatusCode:    statusCode,
-				Header:        responseHeaders,
-				ContentLength: responseContentLength,
-				BodySpool:     responseWriter.bodySpool,
-				BodyComplete:  responseBodyComplete,
-			},
-			Complete: request.BodyComplete && responseBodyComplete,
 		}
-		if requestBody.readErr != nil {
-			exchange.Error = "read inbound request body: " + requestBody.readErr.Error()
-		}
-		if spoolErr := bodySpoolError(requestBody.spool); spoolErr != nil {
-			exchange.Error = joinTrafficCaptureError(exchange.Error, spoolErr.Error())
-		}
-		if responseWriteErr != nil {
-			exchange.Error = joinTrafficCaptureError(exchange.Error, "write inbound response body: "+responseWriteErr.Error())
-		}
-		if spoolErr := responseWriter.bodySpool.Err(); spoolErr != nil {
-			exchange.Error = joinTrafficCaptureError(exchange.Error, spoolErr.Error())
-		}
-		if err := recorder.Record(exchange); err != nil {
-			observability.FromGin(c).Error("Failed to record local HTTP traffic", "exchange_id", exchangeID, "direction", trafficcapture.DirectionInbound, "err", err)
-		}
+		handlerReturned := false
+		defer func() { recordInboundCapture(c, recorder, exchange, requestBody, responseWriter, handlerReturned) }()
+		c.Next()
+		handlerReturned = true
+	}
+}
+
+func recordInboundCapture(c *gin.Context, recorder trafficcapture.Recorder, exchange trafficcapture.Exchange, requestBody *inboundRequestBodyCapture, writer *trafficCaptureResponseWriter, handlerReturned bool) {
+	exchange.DurationMS = time.Since(exchange.StartedAt).Milliseconds()
+	exchange.Request.BodyComplete = requestBody.complete && bodySpoolError(requestBody.spool) == nil
+
+	statusCode := writer.Status()
+	if !handlerReturned && !writer.Written() {
+		statusCode = 0
+	} else if statusCode == 0 {
+		statusCode = http.StatusOK
+	}
+	responseHeaders := cloneHeaders(writer.Header())
+	responseContentLength := int64(-1)
+	if length, err := strconv.ParseInt(writer.Header().Get("Content-Length"), 10, 64); err == nil {
+		responseContentLength = length
+	}
+	responseWriteErr := writer.completionError(responseContentLength)
+	exchange.Response = &trafficcapture.Response{
+		Proto:         c.Request.Proto,
+		StatusCode:    statusCode,
+		Header:        responseHeaders,
+		ContentLength: responseContentLength,
+		BodySpool:     writer.bodySpool,
+		BodyComplete:  handlerReturned && responseWriteErr == nil && writer.bodySpool.Err() == nil,
+	}
+	exchange.Complete = exchange.Request.BodyComplete && exchange.Response.BodyComplete
+	if requestBody.readErr != nil {
+		exchange.Error = "read inbound request body: " + requestBody.readErr.Error()
+	}
+	if spoolErr := bodySpoolError(requestBody.spool); spoolErr != nil {
+		exchange.Error = joinTrafficCaptureError(exchange.Error, spoolErr.Error())
+	}
+	if !handlerReturned {
+		exchange.Error = joinTrafficCaptureError(exchange.Error, "inbound response aborted")
+	}
+	if responseWriteErr != nil {
+		exchange.Error = joinTrafficCaptureError(exchange.Error, "write inbound response body: "+responseWriteErr.Error())
+	}
+	if spoolErr := writer.bodySpool.Err(); spoolErr != nil {
+		exchange.Error = joinTrafficCaptureError(exchange.Error, spoolErr.Error())
+	}
+	if err := recorder.Record(exchange); err != nil {
+		observability.FromGin(c).Error("Failed to record local HTTP traffic", "exchange_id", exchange.ID, "direction", trafficcapture.DirectionInbound, "err", err)
 	}
 }
 
