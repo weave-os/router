@@ -53,8 +53,7 @@ func TestSelfHostedComposePinsBundledPostgresRelease(t *testing.T) {
 func unpinnedPostgresServices(compose composeFile) []string {
 	var unpinned []string
 	for name, service := range compose.Services {
-		image := strings.TrimPrefix(service.Image, "docker.io/")
-		image = strings.TrimPrefix(image, "library/")
+		image := normalizeDockerHubImage(service.Image)
 		repository, _, _ := strings.Cut(image, "@")
 		repository, _, _ = strings.Cut(repository, ":")
 		if (name == "postgres" || repository == "postgres") && !pinnedPostgresImage.MatchString(image) {
@@ -65,23 +64,37 @@ func unpinnedPostgresServices(compose composeFile) []string {
 	return unpinned
 }
 
+func normalizeDockerHubImage(image string) string {
+	registry, path, _ := strings.Cut(image, "/")
+	switch strings.ToLower(registry) {
+	case "docker.io", "index.docker.io", "registry-1.docker.io":
+		image = path
+	}
+	return strings.TrimPrefix(image, "library/")
+}
+
 func TestSelfHostedComposeChecksEveryPostgresImage(t *testing.T) {
 	digest := "@sha256:" + strings.Repeat("a", 64)
 	fixture := `services:
   postgres:
     image: postgres:15.20-alpine%s
   analytics-db:
-    image: docker.io/library/postgres:15.20-alpine%s
+    image: %spostgres:15.20-alpine%s
   redis:
     image: redis:alpine
+  custom:
+    image: example.invalid/team/postgres:15-alpine
 `
-	var compose composeFile
-	require.NoError(t, yaml.Unmarshal(fmt.Appendf(nil, fixture, digest, digest), &compose))
-	assert.Empty(t, unpinnedPostgresServices(compose))
+	for _, prefix := range []string{"", "library/", "docker.io/library/", "index.docker.io/library/", "registry-1.docker.io/library/"} {
+		t.Run(prefix+"postgres", func(t *testing.T) {
+			var pinned, unpinned composeFile
+			require.NoError(t, yaml.Unmarshal(fmt.Appendf(nil, fixture, digest, prefix, digest), &pinned))
+			assert.Empty(t, unpinnedPostgresServices(pinned))
 
-	compose = composeFile{}
-	require.NoError(t, yaml.Unmarshal(fmt.Appendf(nil, fixture, digest, ""), &compose))
-	assert.Equal(t, []string{"analytics-db"}, unpinnedPostgresServices(compose))
+			require.NoError(t, yaml.Unmarshal(fmt.Appendf(nil, fixture, digest, prefix, ""), &unpinned))
+			assert.Equal(t, []string{"analytics-db"}, unpinnedPostgresServices(unpinned))
+		})
+	}
 }
 
 func TestDevComposeLoopbackPortSyntax(t *testing.T) {
