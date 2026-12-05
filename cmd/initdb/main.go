@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -19,9 +20,9 @@ func main() {
 
 	dsn := config.PostgresDSN()
 
-	u, err := url.Parse(dsn)
+	u, err := parseDatabaseURL(dsn)
 	if err != nil {
-		fatal("Cannot parse DATABASE_URL: %v", err)
+		fatal("%v", err)
 	}
 
 	dbName := strings.TrimPrefix(u.Path, "/")
@@ -31,6 +32,14 @@ func main() {
 
 	ensureDatabase(ctx, u, dbName)
 	ensureSchema(ctx, dsn)
+}
+
+func parseDatabaseURL(dsn string) (*url.URL, error) {
+	u, err := url.Parse(dsn)
+	if err != nil {
+		return nil, errors.New("cannot parse DATABASE_URL; check that it is a valid URL and that the user name and password are URL-encoded")
+	}
+	return u, nil
 }
 
 func ensureDatabase(ctx context.Context, u *url.URL, dbName string) {
