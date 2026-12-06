@@ -119,6 +119,9 @@ HOSTED_BASE_URL="https://router.weaveos.com"
 LEGACY_HOSTED_BASE_URL="https://router.workweave.ai"
 # Where a hosted user gets a key; the same page the no-argument npx command opens.
 HOSTED_KEY_SETUP_URL="https://router.workweave.ai/start"
+# The Weave app that signs a machine in for a hosted router. WEAVE_APP_URL
+# overrides it, and also turns sign-in on for a self-hosted Weave app.
+HOSTED_APP_URL="https://app.weaveos.com"
 DEFAULT_BASE_URL="${WEAVE_ROUTER_URL:-$HOSTED_BASE_URL}"
 # The hosted beta channel. Sessions sent here run the beta release; the router
 # still admits only installations granted beta access. WEAVE_ROUTER_BETA_URL
@@ -188,6 +191,8 @@ rotate_key="false"
 # Where $api_key came from: env | disk | prompt. Drives the fallback re-prompt
 # when /validate rejects a key we read back off disk.
 api_key_source=""
+sign_in_app_url=""
+sign_in_interrupted="false"
 # Set by verify_install; a return URL is opened only after both probes pass.
 install_verification_succeeded="false"
 # Exit status of a non-interactive install whose key the router refused. It is
@@ -5577,10 +5582,233 @@ prompt_for_key() {
   [ -n "$api_key" ] || { err "No key provided."; exit 1; }
 }
 
+# weave_app_url prints the Weave app that issues keys for this router, or
+# nothing when the router is self-hosted and no WEAVE_APP_URL says where its
+# app lives. The hosted router always pairs with the hosted app, so a key one
+# deployment issues is never sent to another deployment's router.
+weave_app_url() {
+  if [ "$(key_setup_url "$base_url")" = "$HOSTED_KEY_SETUP_URL" ]; then
+    printf '%s' "$HOSTED_APP_URL"
+  elif [ -n "${WEAVE_APP_URL:-}" ]; then
+    printf '%s' "${WEAVE_APP_URL%/}"
+  fi
+}
+
+# weave_machine_id prints this machine's install id, shared with the Weave
+# all-agents installer so both name the same machine.
+weave_machine_id() {
+  local id_file="$HOME/.weave/machine-id" id=""
+  [ -f "$id_file" ] && id="$(tr -cd 'A-Za-z0-9_-' <"$id_file" | cut -c1-64)"
+  if [ -z "$id" ]; then
+    id="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+    mkdir -p "$HOME/.weave"
+    (umask 077 && printf '%s\n' "$id" >"$id_file")
+  fi
+  chmod 600 "$id_file" 2>/dev/null || true
+  printf '%s' "$id"
+}
+
+# The keys browser sign-in issued this machine, one "<router url> <key>" line
+# per router. Weave keeps one installer key per machine and revokes the
+# previous key on each sign-in, so every client installed here for the same
+# router reuses its key instead of signing in again.
+signed_in_key_file="$HOME/.weave/router-keys"
+
+# read_signed_in_key prints the key sign-in saved for this router, if any.
+read_signed_in_key() {
+  local saved_url="" key=""
+  [ -f "$signed_in_key_file" ] && [ ! -L "$signed_in_key_file" ] || return 0
+  while IFS=' ' read -r saved_url key; do
+    [ "$saved_url" = "$base_url" ] || continue
+    case "$key" in
+      rk_*[!A-Za-z0-9_-]* | rk_) ;;
+      rk_*) printf '%s' "$key" ;;
+    esac
+    return 0
+  done <"$signed_in_key_file"
+}
+
+# save_signed_in_key <key> records the key for this router, keeping the keys
+# saved for other routers.
+save_signed_in_key() {
+  local others="" saved_url="" key=""
+  mkdir -p "$HOME/.weave"
+  if [ -f "$signed_in_key_file" ] && [ ! -L "$signed_in_key_file" ]; then
+    while IFS=' ' read -r saved_url key; do
+      if [ -z "$saved_url" ] || [ "$saved_url" = "$base_url" ]; then continue; fi
+      others="$others$saved_url $key
+"
+    done <"$signed_in_key_file"
+  fi
+  # Write a private temp file, then rename it over the cache, so a failed or
+  # interrupted write never drops the keys saved for other routers.
+  local tmp
+  if tmp=$(umask 077 && mktemp "$signed_in_key_file.XXXXXX") &&
+    printf '%s%s %s\n' "$others" "$base_url" "$1" >"$tmp" &&
+    mv -f "$tmp" "$signed_in_key_file"; then
+    return 0
+  fi
+  [ -z "${tmp:-}" ] || rm -f "$tmp"
+  warn "Could not save the signed-in key for other clients on this machine."
+}
+
+# device_login_seconds <value> <min> <max> <default> prints value as a decimal
+# when it is a whole number in [min, max], else the default. Leading zeros are
+# stripped first so Bash arithmetic does not read them as octal.
+device_login_seconds() {
+  local value="$1"
+  case "$value" in ""|*[!0-9]*) printf '%s' "$4"; return 0 ;; esac
+  [ "${#value}" -le 6 ] || { printf '%s' "$4"; return 0; }
+  while [ "${#value}" -gt 1 ] && [ "${value#0}" != "$value" ]; do value="${value#0}"; done
+  if [ "${#value}" -le 5 ] && [ "$value" -ge "$2" ] && [ "$value" -le "$3" ]; then
+    printf '%s' "$value"
+  else
+    printf '%s' "$4"
+  fi
+}
+
+# device_login_post <url> posts the JSON on stdin and prints the response body
+# followed by a line holding the HTTP status. Codes travel in the body, never
+# in argv, so they do not show in `ps`.
+device_login_post() {
+  curl -sS --max-time 15 -H 'Content-Type: application/json' --data-binary @- \
+    -w '\n%{http_code}' "$1" 2>/dev/null
+}
+
+# sign_in_with_weave runs the device-code sign-in against the Weave app: it
+# shows a one-time code, opens the approval page, and polls until the person
+# approves in the browser. On approval the app issues a key for this machine,
+# named after its hostname, into $api_key. Returns 1 when sign-in is
+# unavailable, denied or expired so the caller can fall back to pasting a key.
+sign_in_with_weave() {
+  local app_url="$1" device_hostname device_os response status body device_code user_code verify_url interval expires_in
+  # The poll's answer carries the router key, so it never travels over plain
+  # HTTP except to a Weave app on this machine.
+  if ! router_url_safe "$app_url"; then
+    warn "Skipping browser sign-in: the Weave app URL is not https."
+    return 1
+  fi
+  # ensure_jq exits when it cannot install jq; the paste fallback needs no jq.
+  if ! (ensure_jq); then
+    warn "Skipping browser sign-in: jq is unavailable."
+    return 1
+  fi
+  jq_meets_minimum jq || export PATH="$HOME/.weave/bin:$PATH"
+  device_hostname="$(hostname 2>/dev/null || uname -n 2>/dev/null || printf 'device')"
+  device_os="$(uname -s 2>/dev/null || printf 'unknown')"
+  response="$(jq -cn --arg machine_id "$(weave_machine_id)" --arg hostname "$device_hostname" --arg os "$device_os" \
+    '{machine_id: $machine_id, hostname: $hostname, os: $os}' \
+    | device_login_post "$app_url/api/install/device-logins")" || return 1
+  status="${response##*$'\n'}"
+  body="${response%$'\n'*}"
+  [ "$status" = "200" ] || return 1
+  device_code="$(printf '%s' "$body" | jq -r '.device_code // empty' 2>/dev/null)" || true
+  user_code="$(printf '%s' "$body" | jq -r '.user_code // empty' 2>/dev/null)" || true
+  verify_url="$(printf '%s' "$body" | jq -r '.verification_uri // empty' 2>/dev/null)" || true
+  interval="$(printf '%s' "$body" | jq -r '.interval // 5' 2>/dev/null)" || true
+  expires_in="$(printf '%s' "$body" | jq -r '.expires_in // 600' 2>/dev/null)" || true
+  case "$device_code" in ""|*[!A-Za-z0-9_-]*) return 1 ;; esac
+  case "$user_code" in [A-Z][A-Z][A-Z][A-Z]-[A-Z][A-Z][A-Z][A-Z]) ;; *) return 1 ;; esac
+  router_url_safe "$verify_url" || return 1
+  interval="$(device_login_seconds "$interval" 1 60 5)"
+  expires_in="$(device_login_seconds "$expires_in" 1 1800 600)"
+
+  printf "\n  Confirm this code in your browser: %s%s%s\n" "$C_BOLD" "$user_code" "$C_RESET"
+  printf "  If the browser does not open, visit:\n  %s?code=%s\n" "$verify_url" "$user_code"
+  # The browser opens the page without the code: an opener's argv is readable
+  # by other local users, who could approve the sign-in into their own account.
+  # Backgrounded so a browser that stays in the foreground cannot stall polling.
+  open_url_in_browser "$verify_url" </dev/null >/dev/null 2>&1 &
+  printf "%sWaiting for approval (Ctrl-C to cancel)…%s\n" "$C_DIM" "$C_RESET"
+
+  # Ctrl-C during the wait cancels sign-in and falls back to pasting a key;
+  # the global trap would otherwise swallow it and keep polling.
+  sign_in_interrupted="false"
+  trap '_spin_cleanup; sign_in_interrupted=true' INT
+  local poll_status=0
+  poll_device_login "$app_url" "$device_code" "$interval" "$expires_in" || poll_status=$?
+  trap _spin_cleanup INT
+  return "$poll_status"
+}
+
+# poll_device_login polls until the sign-in is approved, denied, expired or
+# interrupted, putting the issued key in $api_key on approval.
+poll_device_login() {
+  local app_url="$1" device_code="$2" interval="$3" expires_in="$4" response status body grant_error deadline
+  deadline=$(( $(date +%s) + expires_in ))
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    sleep "$interval" || true
+    if [ "$sign_in_interrupted" = "true" ]; then
+      warn "Sign-in cancelled."
+      return 1
+    fi
+    response="$(printf '{"device_code":"%s"}' "$device_code" \
+      | device_login_post "$app_url/api/install/device-logins/token")" || {
+      [ "$sign_in_interrupted" = "false" ] || { warn "Sign-in cancelled."; return 1; }
+      continue
+    }
+    status="${response##*$'\n'}"
+    body="${response%$'\n'*}"
+    if [ "$status" = "200" ]; then
+      api_key="$(printf '%s' "$body" | jq -r '.router_key // empty' 2>/dev/null)" || true
+      case "$api_key" in rk_*[!A-Za-z0-9_-]*|rk_) ;; rk_*) return 0 ;; esac
+      api_key=""
+      warn "Weave approved the sign-in but returned no usable key."
+      return 1
+    fi
+    grant_error="$(printf '%s' "$body" | jq -r '.error // empty' 2>/dev/null)" || true
+    case "$grant_error" in
+      authorization_pending) ;;
+      slow_down|rate_limited) [ "$interval" -ge 60 ] || interval=$((interval + 5)) ;;
+      access_denied) warn "The sign-in was denied in the browser."; return 1 ;;
+      expired_token) break ;;
+      *) warn "Weave sign-in failed (HTTP $status)."; return 1 ;;
+    esac
+  done
+  warn "The sign-in code expired before it was approved."
+  return 1
+}
+
+# offer_sign_in asks whether to sign in through the browser instead of pasting
+# a key. Declining, or any sign-in failure, returns 1 so the paste prompt runs.
+offer_sign_in() {
+  local app_url="$1" answer=""
+  printf "%sSign in to Weave in your browser to add this machine? [Y/n] (n to paste a key)%s " "$C_BRAND" "$C_RESET"
+  read -r answer </dev/tty || answer="n"
+  case "$answer" in [Nn]*) return 1 ;; esac
+  if sign_in_with_weave "$app_url"; then
+    api_key_source="signin"
+    save_signed_in_key "$api_key"
+    ok "Signed in. This machine has its own key, named after its hostname."
+    return 0
+  fi
+  info "Falling back to pasting a key."
+  return 1
+}
+
 api_key=""
 installed_key=""
 [ "$rotate_key" = "true" ] || installed_key="$(read_installed_key)"
 [ -n "$installed_key" ] || [ "$rotate_key" = "true" ] || installed_key="$desktop_cli_key"
+# The machine's signed-in key only fills the user's own config on an install
+# that could have prompted for it, never a checkout or --dir another party controls.
+machine_signed_in_key=""
+[ "$rotate_key" = "true" ] || [ "$mode" = "update" ] || machine_signed_in_key="$(read_signed_in_key)"
+# `[ -r /dev/tty ]` is true with no controlling terminal, so only an open proves one.
+# A moved XDG_CONFIG_HOME/COPILOT_HOME can point into a checkout, so only the default home counts.
+user_config_dir_default="true"
+case "$target" in
+  opencode) [ "${XDG_CONFIG_HOME:-$HOME/.config}" = "$HOME/.config" ] || user_config_dir_default="false" ;;
+  copilot) [ "${COPILOT_HOME:-$HOME/.copilot}" = "$HOME/.copilot" ] || user_config_dir_default="false" ;;
+esac
+own_user_config="false"
+if [ "$scope" = "user" ] && [ -z "$install_dir" ] && [ "$user_config_dir_default" = "true" ]; then
+  own_user_config="true"
+fi
+signed_in_key=""
+if [ "$non_interactive" != "true" ] && [ "$own_user_config" = "true" ] && { : </dev/tty; } 2>/dev/null; then
+  signed_in_key="$machine_signed_in_key"
+fi
 
 if [ -n "${WEAVE_ROUTER_KEY:-}" ]; then
   api_key="$WEAVE_ROUTER_KEY"
@@ -5594,6 +5822,10 @@ elif [ -n "${WEAVE_SETUP_SHARED_KEY:-}" ]; then
   api_key="$WEAVE_SETUP_SHARED_KEY"
   api_key_source="setup"
   [ "$quiet" = "true" ] || info "Using the router key from the Claude Code setup above."
+elif [ -n "$signed_in_key" ]; then
+  api_key="$signed_in_key"
+  api_key_source="disk"
+  [ "$quiet" = "true" ] || info "Reusing the key this machine signed in with (pass --rotate-key to replace it)."
 elif [ "$mode" = "update" ]; then
   err "No router key found for $target. Export WEAVE_ROUTER_KEY, or run the installer once to set one up."
   exit 1
@@ -5610,11 +5842,22 @@ elif [ "$non_interactive" = "true" ]; then
 else
   # If /dev/tty isn't available (e.g. CI without a controlling terminal) the
   # user must use --non-interactive.
-  if [ ! -r /dev/tty ]; then
+  if ! { : </dev/tty; } 2>/dev/null; then
     err "No controlling terminal — set WEAVE_ROUTER_KEY and re-run with --non-interactive."
     exit 1
   fi
-  prompt_for_key
+  sign_in_app_url="$(weave_app_url)"
+  if [ -n "$machine_signed_in_key" ]; then
+    # Signing in again would revoke the machine's key that other clients use.
+    info "This machine is already signed in to Weave. Paste a key for this install."
+    prompt_for_key
+  elif [ "$own_user_config" != "true" ]; then
+    # A signed-in key is the machine's key; it never goes into a checkout or a moved config home.
+    info "Sign in to Weave only sets up your own user config. Paste a key for this install."
+    prompt_for_key
+  elif [ -z "$sign_in_app_url" ] || ! offer_sign_in "$sign_in_app_url"; then
+    prompt_for_key
+  fi
 fi
 
 # A project-scoped Claude install intentionally reads its endpoint from the
@@ -6219,6 +6462,9 @@ announce_done() {
     *)
       printf "%s✓%s %s%sWeave Router installed for %s.%s\n" \
         "$C_GREEN" "$C_RESET" "$C_BOLD" "$C_BRAND" "$1" "$C_RESET"
+      if [ "$api_key_source" = "signin" ]; then
+        printf "  Linked to your Weave account. Usage from all your machines shows at %s/home/router\n" "$sign_in_app_url"
+      fi
       ;;
   esac
   open_return_url_if_verified
