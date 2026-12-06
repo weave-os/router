@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"time"
+	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/routingpolicy"
@@ -133,14 +134,14 @@ type subscriptionReconnectNudgeContextKey struct{}
 
 type subscriptionReconnectNudgesEchoedContextKey struct{}
 
-func withSubscriptionReconnectNudge(ctx context.Context, text string) context.Context {
-	return context.WithValue(ctx, subscriptionReconnectNudgeContextKey{}, text)
+func withSubscriptionReconnectNudge(ctx context.Context, ledger conversation.UserNoticeLedger, text string) context.Context {
+	return withRecentReconnectNudgeEchoed(context.WithValue(ctx, subscriptionReconnectNudgeContextKey{}, text), ledger, text)
 }
 
 type deferredReconnectNudgeContextKey struct{}
 
-func withDeferredReconnectNudge(ctx context.Context, text string) context.Context {
-	return context.WithValue(ctx, deferredReconnectNudgeContextKey{}, text)
+func withDeferredReconnectNudge(ctx context.Context, ledger conversation.UserNoticeLedger, text string) context.Context {
+	return withRecentReconnectNudgeEchoed(context.WithValue(ctx, deferredReconnectNudgeContextKey{}, text), ledger, text)
 }
 
 func reconnectNoticeForAttempt(ctx context.Context, headers http.Header, notice translate.RouterNotice) translate.RouterNotice {
@@ -242,7 +243,7 @@ func (s *Service) bypassToAnthropic(
 		respW = streamCost
 	}
 	preludeBuf := newPreludeBuffer(respW)
-	notices := &requestNoticeStream{now: s.clock.Now}
+	notices := &requestNoticeStream{now: s.clock.Now, ledger: userNoticeLedgerOf(s)}
 	notice := routerNoticeForRequest(ctx, r.Header, subscriptions.ProviderClaude, decision.Model, "")
 	respW, noticeErr := notices.prepare(ctx, preludeBuf, preludeBuf, translate.FormatAnthropic, env.Stream(), notice)
 	if noticeErr != nil {

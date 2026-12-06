@@ -24,6 +24,7 @@ type Repository struct {
 	RoutingPolicies           auth.RoutingPolicyRepository
 	SubscriptionAccounts      auth.SubscriptionAccountRepository
 	Telemetry                 *TelemetryRepo
+	UserNotices               *UserNoticeRepo
 	Feedback                  *FeedbackRepo
 	Analytics                 *AnalyticsRepo
 	Usage                     *UsageRepo
@@ -44,6 +45,7 @@ func NewRepository(tx sqlc.DBTX, encryptor auth.Encryptor) *Repository {
 		RoutingPolicies:           NewRoutingPolicyRepo(tx),
 		SubscriptionAccounts:      NewSubscriptionAccountRepo(tx),
 		Telemetry:                 NewTelemetryRepo(tx),
+		UserNotices:               NewUserNoticeRepo(tx),
 		Feedback:                  NewFeedbackRepo(tx),
 		Analytics:                 NewAnalyticsRepo(tx),
 		Usage:                     NewUsageRepo(tx),

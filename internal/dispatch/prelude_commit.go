@@ -17,6 +17,7 @@ type PreludeBuffer struct {
 	preludeSent    bool
 	committed      atomic.Bool
 	OnDiscard      func()
+	afterSent      []func()
 }
 
 func NewPreludeBuffer(w http.ResponseWriter) *PreludeBuffer {
@@ -66,6 +67,23 @@ func (b *PreludeBuffer) Seal() { b.sealed = true }
 
 func (b *PreludeBuffer) PreludeSent() bool { return b.preludeSent }
 
+func (b *PreludeBuffer) AfterPreludeSent(fn func()) {
+	if b.preludeSent {
+		fn()
+		return
+	}
+	b.afterSent = append(b.afterSent, fn)
+}
+
+func (b *PreludeBuffer) markPreludeSent() {
+	b.preludeSent = true
+	pending := b.afterSent
+	b.afterSent = nil
+	for _, fn := range pending {
+		fn()
+	}
+}
+
 func (b *PreludeBuffer) CommitPrelude() error {
 	if !b.preludeSent && b.bufStatus != 0 {
 		sse.PrepareJSONResponse(b.inner)
@@ -78,10 +96,10 @@ func (b *PreludeBuffer) CommitPrelude() error {
 	}
 	b.bufStatus = 0
 	b.bufBody.Reset()
-	b.preludeSent = true
 	if f, ok := b.inner.(http.Flusher); ok {
 		f.Flush()
 	}
+	b.markPreludeSent()
 	return nil
 }
 
@@ -97,6 +115,7 @@ func (b *PreludeBuffer) Discard() {
 	b.bufStatus = 0
 	b.bufBody.Reset()
 	b.sealed = false
+	b.afterSent = nil
 	if b.preludeSent {
 		return
 	}
@@ -125,12 +144,12 @@ func (b *PreludeBuffer) commit() error {
 				return err
 			}
 		}
-		b.preludeSent = true
 	}
 	b.bufStatus = 0
 	b.bufBody.Reset()
 	if f, ok := b.inner.(http.Flusher); ok {
 		f.Flush()
 	}
+	b.markPreludeSent()
 	return nil
 }

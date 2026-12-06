@@ -76,7 +76,7 @@ func (p *chatResponsesPrelude) selectProtocol(ctx context.Context, d chatRespons
 	}
 
 	p.responsesWriter, p.isResponses = d.responseWriter.(*translate.ResponsesWriter)
-	p.responsesNotices = &requestNoticeStream{now: d.svc.clock.Now}
+	p.responsesNotices = &requestNoticeStream{now: d.svc.clock.Now, ledger: userNoticeLedgerOf(d.svc)}
 	p.responseSwitch = &responseProtocolSwitch{
 		notices:             p.responsesNotices,
 		writer:              p.responsesWriter,
@@ -142,11 +142,11 @@ func (p *chatResponsesPrelude) startResponses(ctx context.Context, d chatRespons
 func (p *chatResponsesPrelude) markerSinkFor(ctx context.Context, d chatResponsesPreludeDeps) func(notice translate.RouterNotice) (http.ResponseWriter, error) {
 	sink, preludeBuf, responsesPreludeBuf := p.sink, p.preludeBuf, p.responsesPreludeBuf
 	isResponses, responseSwitch, responsesNotices := p.isResponses, p.responseSwitch, p.responsesNotices
-	openAIPrelude := &requestNoticeStream{now: d.svc.clock.Now}
+	openAIPrelude := &requestNoticeStream{now: d.svc.clock.Now, ledger: userNoticeLedgerOf(d.svc)}
 	return func(notice translate.RouterNotice) (http.ResponseWriter, error) {
 		if isResponses || responseSwitch.passthrough() {
 			if isResponses && responsesPreludeBuf != nil && notice.Kind == translate.NoticeSubscriptionReconnect && (!responseSwitch.passthrough() || requestcontext.SupportsResponsesTerminalSurfaces(d.facts.Client.ClientApp)) {
-				return sink, responsesNotices.deliver(notice)
+				return sink, responsesNotices.deliver(ctx, notice)
 			}
 			return sink, nil
 		}
