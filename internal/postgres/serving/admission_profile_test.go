@@ -138,15 +138,7 @@ func TestProjectServingProfileHonoursPlansAndRoutingModelAssignments(t *testing.
 	require.True(t, ok)
 	planSubject := &auth.CredentialSubject{ID: uuid.NewString()}
 
-	for _, tc := range []struct {
-		name         string
-		subject      *auth.CredentialSubject
-		routingModel router.RoutingModel
-		db           *profileProjectionDB
-		want         policyregistry.AdmissionProjection
-		wantErr      error
-		wantIssued   []string
-	}{
+	runProfileProjectionCases(t, []profileProjectionCase{
 		{
 			name:         "plan holder on weave-auto-efficient is served by the installation's efficient assignment",
 			subject:      planSubject,
@@ -161,7 +153,7 @@ func TestProjectServingProfileHonoursPlansAndRoutingModelAssignments(t *testing.
 			routingModel: router.ModelAutoEfficient,
 			db:           &profileProjectionDB{plan: activeMaxPlan(), installationAssignment: installationAssignment()},
 			wantErr:      policyregistry.ErrRoutingModelNotAssigned,
-			wantIssued:   []string{routingModelAssignmentQuery},
+			wantIssued:   []string{routingModelAssignmentQuery, activePlanQuery},
 		},
 		{
 			name:         "plan holder on weave-auto keeps the plan's profile and entitlement",
@@ -183,14 +175,6 @@ func TestProjectServingProfileHonoursPlansAndRoutingModelAssignments(t *testing.
 			wantIssued:   []string{routingModelAssignmentQuery},
 		},
 		{
-			name:         "key without a plan on weave-auto-efficient and no efficient assignment is refused",
-			subject:      planSubject,
-			routingModel: router.ModelAutoEfficient,
-			db:           &profileProjectionDB{installationAssignment: installationAssignment()},
-			wantErr:      policyregistry.ErrRoutingModelNotAssigned,
-			wantIssued:   []string{routingModelAssignmentQuery},
-		},
-		{
 			name:         "key without a plan on weave-auto uses the installation assignment",
 			subject:      planSubject,
 			routingModel: router.ModelAutomatic,
@@ -205,7 +189,52 @@ func TestProjectServingProfileHonoursPlansAndRoutingModelAssignments(t *testing.
 			want:         policyregistry.AdmissionProjection{Target: policyregistry.TargetStable, ProfileKey: installationProfileKey, AssignmentGeneration: installationAssignmentGen},
 			wantIssued:   []string{installationAssignmentQuery},
 		},
-	} {
+	})
+}
+
+func TestProjectServingProfileDefaultsWeaveAutoEfficientWithoutAnAssignment(t *testing.T) {
+	t.Parallel()
+
+	planSubject := &auth.CredentialSubject{ID: uuid.NewString()}
+	runProfileProjectionCases(t, []profileProjectionCase{
+		{
+			name:         "key without a plan on weave-auto-efficient and no efficient assignment serves the default efficient profile",
+			subject:      planSubject,
+			routingModel: router.ModelAutoEfficient,
+			db:           &profileProjectionDB{installationAssignment: installationAssignment()},
+			want:         policyregistry.AdmissionProjection{Target: policyregistry.TargetStable, ProfileKey: entitlement.DefaultEfficientProfileKey},
+			wantIssued:   []string{routingModelAssignmentQuery, activePlanQuery},
+		},
+		{
+			name:         "installation key without a subject on weave-auto-efficient serves the default efficient profile",
+			routingModel: router.ModelAutoEfficient,
+			db:           &profileProjectionDB{installationAssignment: installationAssignment()},
+			want:         policyregistry.AdmissionProjection{Target: policyregistry.TargetStable, ProfileKey: entitlement.DefaultEfficientProfileKey},
+			wantIssued:   []string{routingModelAssignmentQuery},
+		},
+		{
+			name:         "installation key without a subject on weave-auto-efficient keeps its explicit assignment",
+			routingModel: router.ModelAutoEfficient,
+			db:           &profileProjectionDB{efficientAssignment: efficientAssignment()},
+			want:         policyregistry.AdmissionProjection{Target: policyregistry.TargetStable, ProfileKey: efficientProfileKey, AssignmentGeneration: efficientAssignmentGen},
+			wantIssued:   []string{routingModelAssignmentQuery},
+		},
+	})
+}
+
+type profileProjectionCase struct {
+	name         string
+	subject      *auth.CredentialSubject
+	routingModel router.RoutingModel
+	db           *profileProjectionDB
+	want         policyregistry.AdmissionProjection
+	wantErr      error
+	wantIssued   []string
+}
+
+func runProfileProjectionCases(t *testing.T, cases []profileProjectionCase) {
+	t.Helper()
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 

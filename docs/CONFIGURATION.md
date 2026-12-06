@@ -1152,15 +1152,23 @@ not listed in `/v1/models` or the installers.
 - **Roster.** The efficient roster is an ordinary profile policy: it is
   authored, compiled, catalog-validated, published and promoted like any other
   profile lane (see [SERVING_CONTROL.md](SERVING_CONTROL.md#shared-code-cohorts-and-roster-configuration-selection-v3)).
+- **Default profile.** An installation without a `weave-auto-efficient`
+  assignment is served by the default efficient profile
+  (`entitlement.DefaultEfficientProfileKey`). Like the `weave-auto` default, it
+  resolves to whichever revision of that profile the admitted target's active
+  selection set registers, so promoting a new efficient revision needs no
+  re-assignment. It never falls back to the `weave-auto` profile.
 - **Assignment.** `router.installation_routing_model_profile_assignments`
-  names, per installation and routing model, the profile key whose policy
-  serves it. `weave-auto` keeps using `router.installation_profile_assignments`.
-  An installation without a `weave-auto-efficient` row, or a request admitted
-  through a subscriber plan, gets `403 routing_model_not_permitted`; it never
-  falls back to the `weave-auto` profile.
+  names, per installation and routing model, a profile key that overrides the
+  default. `weave-auto` keeps using `router.installation_profile_assignments`.
+  A request admitted through a subscriber plan still needs an explicit
+  `weave-auto-efficient` row; without one it gets
+  `403 routing_model_not_permitted`.
 - **Unserved assignment.** Each serving target serves only the profiles in its
   active selection set. A request whose assigned profile is absent from the
-  target that received it is refused, never served from the default lane:
+  target that received it is refused, never served from the default lane
+  (this includes the default efficient profile on a target that does not
+  register it):
   `weave-auto-efficient` gets `403 routing_model_not_permitted`, and a
   `weave-auto` profile assignment gets `403 serving_admission_rejected`. Both
   are expected refusals, not admission outages (`503`).

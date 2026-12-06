@@ -261,3 +261,16 @@ func TestRoutingModelAdmissionTypesAnUnservedAssignedProfile(t *testing.T) {
 	require.ErrorIs(t, err, ErrAssignedProfileUnserved)
 	require.NotErrorIs(t, err, ErrRoutingModelNotAssigned, "the default lane is always permitted; only this target lacks its profile")
 }
+
+func TestDefaultEfficientProfileAbsentFromTargetIsNotPermitted(t *testing.T) {
+	t.Parallel()
+
+	store := &routingAdmissionStore{projection: AdmissionProjection{Target: TargetStable, ProfileKey: entitlement.DefaultEfficientProfileKey}}
+	unserved := func(context.Context, SerializedAdmission) (SessionReleaseBinding, error) {
+		return SessionReleaseBinding{}, ErrAssignedProfileUnserved
+	}
+
+	_, _, err := routingAdmissionCache(t, store).AdmitRoutingModel(context.Background(), "installation", "credential", "conversation", router.ModelAutoEfficient, unserved)
+	require.ErrorIs(t, err, ErrRoutingModelNotAssigned)
+	require.ErrorIs(t, err, ErrAssignedProfileUnserved)
+}
