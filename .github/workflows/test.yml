@@ -241,6 +241,14 @@ jobs:
           ROUTER_TEST_DATABASE_URL: postgres://router:router@localhost:5432/router?sslmode=disable&search_path=router
         run: go run ./scripts/database_budget_check
 
+      - name: Check billing debit idempotency on ephemeral Postgres
+        env:
+          ROUTER_TEST_DATABASE_URL: postgres://router:router@localhost:5432/router?sslmode=disable&search_path=router
+        run: |
+          set -o pipefail
+          go test -count=1 -v ./internal/postgres -run '^TestDebitInference_' | tee debit-tests.log
+          grep -q -- '--- PASS: TestDebitInference_' debit-tests.log
+
       - name: Check subscriber entitlement projection on ephemeral Postgres
         env:
           ROUTER_TEST_DATABASE_URL: postgres://router:router@localhost:5432/router?sslmode=disable&search_path=router
