@@ -1,10 +1,6 @@
 package translate
 
-import (
-	"bytes"
-
-	"github.com/tidwall/gjson"
-)
+import "github.com/tidwall/gjson"
 
 func rawJSONStringPayloadBytes(field gjson.Result) int {
 	if field.Type != gjson.String || len(field.Raw) < 2 {
@@ -13,15 +9,41 @@ func rawJSONStringPayloadBytes(field gjson.Result) int {
 	return len(field.Raw) - 2
 }
 
-func (e *RequestEnvelope) anthropicStrippedThinkingBytes() int {
-	if e.format != FormatAnthropic || !bytes.Contains(e.body, []byte("thinking")) {
-		return 0
+func (e *RequestEnvelope) HasAnthropicThinkingSignatures() bool {
+	if e.format != FormatAnthropic {
+		return false
 	}
-	total := 0
+	found := false
 	gjson.GetBytes(e.body, "messages").ForEach(func(_, message gjson.Result) bool {
-		if message.Get("role").String() != "assistant" {
+		content := message.Get("content")
+		if !content.IsArray() {
 			return true
 		}
+		content.ForEach(func(_, block gjson.Result) bool {
+			if block.Get("type").String() != "thinking" {
+				return true
+			}
+			signature := block.Get("signature").String()
+			if signature == "" {
+				return true
+			}
+			if _, routerMinted := decodeOpenAIReasoningSignature(signature); routerMinted {
+				return true
+			}
+			found = true
+			return false
+		})
+		return !found
+	})
+	return found
+}
+
+func (e *RequestEnvelope) anthropicSignatureAndThinkingBytes() (routerSignatureBytes, strippedThinkingBytes int) {
+	if e.format != FormatAnthropic {
+		return 0, 0
+	}
+	gjson.GetBytes(e.body, "messages").ForEach(func(_, message gjson.Result) bool {
+		isAssistant := message.Get("role").String() == "assistant"
 		content := message.Get("content")
 		if !content.IsArray() {
 			return true
@@ -29,16 +51,22 @@ func (e *RequestEnvelope) anthropicStrippedThinkingBytes() int {
 		content.ForEach(func(_, block gjson.Result) bool {
 			switch block.Get("type").String() {
 			case "thinking":
-				if _, routerMinted := decodeOpenAIReasoningSignature(block.Get("signature").String()); routerMinted {
+				signature := block.Get("signature").String()
+				if _, routerMinted := decodeOpenAIReasoningSignature(signature); routerMinted {
+					routerSignatureBytes += len(signature)
 					return true
 				}
-				total += rawJSONStringPayloadBytes(block.Get("thinking"))
+				if isAssistant {
+					strippedThinkingBytes += rawJSONStringPayloadBytes(block.Get("thinking"))
+				}
 			case "redacted_thinking":
-				total += rawJSONStringPayloadBytes(block.Get("data"))
+				if isAssistant {
+					strippedThinkingBytes += rawJSONStringPayloadBytes(block.Get("data"))
+				}
 			}
 			return true
 		})
 		return true
 	})
-	return total
+	return routerSignatureBytes, strippedThinkingBytes
 }

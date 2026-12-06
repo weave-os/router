@@ -58,8 +58,8 @@ func (e *RequestEnvelope) SignatureTokenSavings() int {
 		return 0
 	}
 
-	routerSignatureBytes, _ := e.routerReasoningTransportBytes()
-	return (max(0, base64SignatureBytes(e.body)-routerSignatureBytes) + e.anthropicStrippedThinkingBytes()) / contentBytesPerToken
+	routerSignatureBytes, strippedThinkingBytes := e.anthropicSignatureAndThinkingBytes()
+	return (max(0, base64SignatureBytes(e.body)-routerSignatureBytes) + strippedThinkingBytes) / contentBytesPerToken
 }
 
 func (e *RequestEnvelope) routerReasoningTransportBytes() (signatureBytes, idBytes int) {

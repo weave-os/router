@@ -158,6 +158,17 @@ func (plan *TranslationPlan) excludeModels(code string, models map[string]struct
 	}
 }
 
+const (
+	constraintNativeWireFamily        = "native_wire_family_required"
+	constraintReasoningReplayNative   = "reasoning_replay_native_required"
+	constraintReasoningSignature      = "reasoning_signature_native_required"
+	constraintPromptCacheControl      = "prompt_cache_control_native_required"
+	constraintCitationsOrSearchNative = "citations_or_search_native_required"
+	constraintStructuredOutputNative  = "structured_output_native_required"
+	constraintAudioInputNative        = "audio_input_native_required"
+	constraintFileInputNative         = "file_input_native_required"
+)
+
 func translationConstraints(req router.TranslationRequirements) ([]translationConstraint, bool) {
 	constraints := make([]translationConstraint, 0, 8)
 	addSourceNative := func(code string) bool {
@@ -168,11 +179,11 @@ func translationConstraints(req router.TranslationRequirements) ([]translationCo
 		return ok
 	}
 
-	if req.NativeOnly && !addSourceNative("native_wire_family_required") {
+	if req.NativeOnly && !addSourceNative(constraintNativeWireFamily) {
 		return nil, false
 	}
 	geminiCrossFormat := req.SourceFormat == router.WireFormatGemini && req.CrossFormatEmit
-	if req.SourceFormat == router.WireFormatGemini && !req.NativeOnly && !geminiCrossFormat && !addSourceNative("native_wire_family_required") {
+	if req.SourceFormat == router.WireFormatGemini && !req.NativeOnly && !geminiCrossFormat && !addSourceNative(constraintNativeWireFamily) {
 		return nil, false
 	}
 
@@ -180,13 +191,13 @@ func translationConstraints(req router.TranslationRequirements) ([]translationCo
 		present bool
 		code    string
 	}{
-		{req.ReasoningReplay, "reasoning_replay_native_required"},
-		{req.ReasoningSignature && !geminiCrossFormat, "reasoning_signature_native_required"},
-		{req.PromptCacheControl, "prompt_cache_control_native_required"},
-		{req.CitationsOrSearch, "citations_or_search_native_required"},
-		{req.StructuredOutput, "structured_output_native_required"},
-		{req.Audio, "audio_input_native_required"},
-		{req.Files, "file_input_native_required"},
+		{req.ReasoningReplay, constraintReasoningReplayNative},
+		{req.ReasoningSignature && !geminiCrossFormat, constraintReasoningSignature},
+		{req.PromptCacheControl, constraintPromptCacheControl},
+		{req.CitationsOrSearch, constraintCitationsOrSearchNative},
+		{req.StructuredOutput, constraintStructuredOutputNative},
+		{req.Audio, constraintAudioInputNative},
+		{req.Files, constraintFileInputNative},
 	} {
 		if semantic.present && !addSourceNative(semantic.code) {
 			return nil, false
@@ -218,11 +229,11 @@ func sourceNativeConstraint(req router.TranslationRequirements, code string) (tr
 
 func anthropicNativeConstraintProviders(code string) map[string]struct{} {
 	switch code {
-	case "native_wire_family_required",
-		"prompt_cache_control_native_required",
-		"reasoning_replay_native_required",
-		"reasoning_signature_native_required",
-		"structured_output_native_required":
+	case constraintNativeWireFamily,
+		constraintPromptCacheControl,
+		constraintReasoningReplayNative,
+		constraintReasoningSignature,
+		constraintStructuredOutputNative:
 		return map[string]struct{}{
 			providers.ProviderAnthropic:        {},
 			providers.ProviderAnthropicGateway: {},
