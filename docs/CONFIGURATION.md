@@ -702,6 +702,8 @@ Set `DATABASE_URL` directly, or compose it from the individual vars:
 | Variable                   | Default                           | Purpose |
 | -------------------------- | --------------------------------- | ------- |
 | `DATABASE_URL`             | *(none)*                          | Full connection string (takes precedence). |
+| `ROUTER_DB_MAX_CONNS`      | `6`                               | Maximum PostgreSQL connections per replica; positive 32-bit integer. |
+| `ROUTER_DB_MIN_CONNS`      | `1`                               | Minimum per replica; integer from zero through the configured maximum. |
 | `POSTGRES_USER`            | *(required if no `DATABASE_URL`)* | Username. |
 | `POSTGRES_PASSWORD`        | *(required if no `DATABASE_URL`)* | Password. |
 | `POSTGRES_DB`              | *(required if no `DATABASE_URL`)* | Database name. |
