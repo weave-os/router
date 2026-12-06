@@ -15,6 +15,9 @@ func (e *RequestEnvelope) HasAnthropicThinkingSignatures() bool {
 	}
 	found := false
 	gjson.GetBytes(e.body, "messages").ForEach(func(_, message gjson.Result) bool {
+		if message.Get("role").String() != "assistant" {
+			return true
+		}
 		content := message.Get("content")
 		if !content.IsArray() {
 			return true

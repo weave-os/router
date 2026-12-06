@@ -234,6 +234,12 @@ func TestHasAnthropicThinkingSignatures(t *testing.T) {
 	}
 	assert.False(t, routerMintedOnly.HasAnthropicThinkingSignatures(), "router-minted signatures do not count as Anthropic thinking signatures")
 
+	userRoleDecoy := &RequestEnvelope{
+		body:   []byte(`{"messages":[{"role":"user","content":[{"type":"thinking","thinking":"` + thinking + `","signature":"` + anthropicSig + `"}]}]}`),
+		format: FormatAnthropic,
+	}
+	assert.False(t, userRoleDecoy.HasAnthropicThinkingSignatures(), "user-role thinking blocks with signatures must not count as assistant thinking signatures")
+
 	anthropicSigned := &RequestEnvelope{
 		body:   []byte(`{"messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"` + thinking + `","signature":"` + anthropicSig + `"}]}]}`),
 		format: FormatAnthropic,
