@@ -218,35 +218,14 @@ func fillProposalSources(document map[string]any, selectionSet, candidate policy
 }
 
 func selectionSetLanes(document map[string]any) (map[string]map[string]any, error) {
-	lanes := map[string]map[string]any{}
-	if document["schema_version"] == string(policyregistry.ServingSelectionSetV3) {
-		code, ok := document["code"].(map[string]any)
-		if !ok {
-			return nil, errors.New("selection set requires a code binding")
-		}
-		return map[string]map[string]any{"code": code}, nil
+	if document["schema_version"] != string(policyregistry.ServingSelectionSetV4) {
+		return nil, fmt.Errorf("selection set must declare schema_version %q", policyregistry.ServingSelectionSetV4)
 	}
-	if lane, ok := document["default"].(map[string]any); ok {
-		lanes["default"] = lane
+	code, ok := document["code"].(map[string]any)
+	if !ok {
+		return nil, errors.New("selection set requires a code binding")
 	}
-	profiles, present := document["profiles"]
-	if present {
-		keyed, ok := profiles.(map[string]any)
-		if !ok {
-			return nil, errors.New("selection set profiles must be an object")
-		}
-		for key, lane := range keyed {
-			typed, ok := lane.(map[string]any)
-			if !ok {
-				return nil, fmt.Errorf("selection set lane %q must be an object", key)
-			}
-			lanes[key] = typed
-		}
-	}
-	if len(lanes) == 0 {
-		return nil, errors.New("selection set declares no lanes")
-	}
-	return lanes, nil
+	return map[string]map[string]any{"code": code}, nil
 }
 
 func matchesPublished(stated, published policyregistry.ObjectRef, field string) error {

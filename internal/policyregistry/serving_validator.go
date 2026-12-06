@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 
 	"weave-os/router/internal/router/policy"
@@ -248,22 +247,8 @@ func (v DestinationValidator) ValidatePreparedSelection(ctx context.Context, pre
 	if v.Endpoints == nil {
 		return errors.New("destination validator requires private revision endpoints")
 	}
-	if prepared.ClassifierServiceBinding != nil {
-		if err := validateClassifierServiceAttestation(ctx, v.Endpoints, prepared); err != nil {
-			return err
-		}
-	} else {
-		classifier, err := v.Endpoints.AttestClassifier(ctx, prepared.Binding.Classifier)
-		if err != nil {
-			return fmt.Errorf("attest classifier revision %q (full serving attestation is required): %w", prepared.Binding.Classifier.Name, err)
-		}
-		identity := prepared.Candidate.Classifier.Identity
-		if !classifier.Ready || classifier.Revision != prepared.Binding.Classifier.Name || !classifier.Identity.Equal(identity) {
-			return errors.New("classifier readiness, revision or core identity does not match the selected bundle")
-		}
-		if classifier.Package != prepared.Candidate.Classifier.Package || classifier.Configuration != prepared.Candidate.Classifier.Configuration || classifier.AuxiliaryModels == nil || !maps.Equal(classifier.AuxiliaryModels, prepared.Candidate.Classifier.AuxiliaryModels) {
-			return errors.New("classifier loaded package, auxiliary model inventory or configuration differs from the selected bundle")
-		}
+	if err := validateClassifierServiceAttestation(ctx, v.Endpoints, prepared); err != nil {
+		return err
 	}
 	worker, err := v.Endpoints.ValidateWorker(ctx, prepared.Binding.Router, WorkerValidationRequest{Target: prepared.Target, ProfileKey: prepared.ProfileKey, Selection: prepared.Selection})
 	if err != nil {

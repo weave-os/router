@@ -14,15 +14,14 @@ import (
 
 func TestPrepareWorkerDoesNotDependOnBootstrapClassifierOrOtherTargets(t *testing.T) {
 	store, _, set := controllerFixture(t)
-	binding := *mustAs[*policyregistry.DeploymentBinding](t, store.object(t, policyregistry.ServingBindings, set.Default.Binding))
-	identity := policyregistry.WorkerIdentity{Target: binding.Target, Project: binding.Project, Region: binding.Region, Revision: binding.Router.Name, ImageDigest: binding.Router.ImageDigest, Configuration: binding.Router.Configuration}
+	identity := policyregistry.WorkerIdentity{Target: set.Target, Project: set.Code.Project, Region: set.Code.Region, Revision: set.Code.Router.Name, ImageDigest: set.Code.Router.ImageDigest, Configuration: set.Code.Router.Configuration}
 	builds := 0
 	cache, err := policyregistry.NewServingRuntimeCache(store, func(context.Context, policyregistry.Candidate) (map[router.Strategy]router.Router, error) {
 		builds++
 		return nil, errors.New("bootstrap classifier retired")
 	})
 	require.NoError(t, err)
-	baseline, err := cache.PrepareWorker(context.Background(), identity, servingRef(t, policyregistry.ServingSelectionSets, set))
+	baseline, err := cache.PrepareWorker(context.Background(), identity, selectionSetRef(t, set))
 	require.NoError(t, err, "immutable closure readiness must not depend on a retired classifier or absent lane heads")
 	require.NotNil(t, baseline.Policy)
 	require.Empty(t, baseline.Routers, "bootstrap closure is never an inference runtime")
@@ -31,7 +30,7 @@ func TestPrepareWorkerDoesNotDependOnBootstrapClassifierOrOtherTargets(t *testin
 	require.True(t, runtime.Available())
 	_, err = runtime.Route(context.Background(), router.Request{})
 	require.ErrorIs(t, err, policyregistry.ErrNoActivePolicy)
-	_, err = cache.Snapshot(context.Background(), policyregistry.SessionReleaseBinding{Target: set.Target, Selection: set.Default})
+	_, err = cache.Snapshot(context.Background(), policyregistry.SessionReleaseBinding{Target: set.Target, Selection: selectionSetView(t, set).Default})
 	require.ErrorContains(t, err, "bootstrap classifier retired", "actual admission still requires its own live classifier")
 	require.Equal(t, 1, builds)
 
@@ -44,7 +43,7 @@ func TestPrepareWorkerDoesNotDependOnBootstrapClassifierOrOtherTargets(t *testin
 		t.Run(name, func(t *testing.T) {
 			wrong := identity
 			mutate(&wrong)
-			_, err := cache.PrepareWorker(context.Background(), wrong, servingRef(t, policyregistry.ServingSelectionSets, set))
+			_, err := cache.PrepareWorker(context.Background(), wrong, selectionSetRef(t, set))
 			require.Error(t, err)
 		})
 	}
@@ -52,13 +51,9 @@ func TestPrepareWorkerDoesNotDependOnBootstrapClassifierOrOtherTargets(t *testin
 
 func TestPrepareWorkerRejectsUnavailableAssignedProfile(t *testing.T) {
 	store, _, set := controllerFixture(t)
-	binding := *mustAs[*policyregistry.DeploymentBinding](t, store.object(t, policyregistry.ServingBindings, set.Default.Binding))
-	identity := policyregistry.WorkerIdentity{Target: binding.Target, Project: binding.Project, Region: binding.Region, Revision: binding.Router.Name, ImageDigest: binding.Router.ImageDigest, Configuration: binding.Router.Configuration}
-	profile := namespaceRef(policyregistry.ServingProfiles, "unavailable")
-	selection := set.Default
-	selection.Profile = &profile
-	set.Profiles[profileKeyOne] = selection
-	ref := store.publish(t, policyregistry.ServingSelectionSets, set)
+	identity := policyregistry.WorkerIdentity{Target: set.Target, Project: set.Code.Project, Region: set.Code.Region, Revision: set.Code.Router.Name, ImageDigest: set.Code.Router.ImageDigest, Configuration: set.Code.Router.Configuration}
+	set.Profiles[profileKeyOne] = fixturePolicy("unavailable")
+	ref := store.publishArtifact(t, policyregistry.ServingSelectionSet, set)
 	cache, err := policyregistry.NewServingRuntimeCache(store, func(context.Context, policyregistry.Candidate) (map[router.Strategy]router.Router, error) {
 		t.Fatal("bootstrap must not contact classifiers")
 		return nil, nil

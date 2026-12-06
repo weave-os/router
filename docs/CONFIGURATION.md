@@ -1151,7 +1151,7 @@ not listed in `/v1/models` or the installers.
 
 - **Roster.** The efficient roster is an ordinary profile policy: it is
   authored, compiled, catalog-validated, published and promoted like any other
-  profile lane (see [SERVING_CONTROL.md](SERVING_CONTROL.md#shared-code-cohorts-and-roster-configuration-selection-v3)).
+  profile lane (see [SERVING_CONTROL.md](SERVING_CONTROL.md#shared-code-cohorts-and-roster-configuration)).
 - **Assignment.** `router.installation_routing_model_profile_assignments`
   names, per installation and routing model, the profile key whose policy
   serves it. `weave-auto` keeps using `router.installation_profile_assignments`.

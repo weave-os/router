@@ -96,6 +96,9 @@ func (a ServingAdmission) Decide(ctx context.Context, admission SerializedAdmiss
 		setStart := time.Now()
 		set, err := readSelectionSetView(ctx, a.Store, activation.SelectionSet)
 		admission.Timings.recordSelectionSetRead(time.Since(setStart))
+		if errors.Is(err, ErrUnsupportedServingSchema) && id != snapshot.State.CurrentActivationID {
+			continue
+		}
 		if err != nil {
 			return SessionReleaseBinding{}, err
 		}
