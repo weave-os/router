@@ -348,6 +348,15 @@ func (r *DynamicRouter) ReportFeedback(ctx context.Context, payload map[string]i
 	return reporter.ReportFeedback(ctx, payload)
 }
 
+func (r *DynamicRouter) ObservesEscalation(ctx context.Context) bool {
+	activeRouter, err := r.activeRouter(ctx)
+	if err != nil {
+		return false
+	}
+	observer, ok := activeRouter.(escalation.Observer)
+	return ok && escalation.Observes(ctx, observer)
+}
+
 func (r *DynamicRouter) ObserveEscalation(ctx context.Context, request escalation.ObserveRequest) (escalation.ObserveResponse, error) {
 	activeRouter, err := r.activeRouter(ctx)
 	if err != nil {

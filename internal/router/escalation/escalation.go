@@ -170,6 +170,15 @@ type Observer interface {
 	ObserveEscalation(context.Context, ObserveRequest) (ObserveResponse, error)
 }
 
+type ObservationSupport interface {
+	ObservesEscalation(context.Context) bool
+}
+
+func Observes(ctx context.Context, observer Observer) bool {
+	support, ok := observer.(ObservationSupport)
+	return !ok || support.ObservesEscalation(ctx)
+}
+
 type Session struct {
 	FeatureTurns    int64            `json:"feature_turns"`
 	Ordinal         int64            `json:"ordinal"`
