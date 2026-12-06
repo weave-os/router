@@ -470,7 +470,8 @@ var Models = withConcentrateBindings(append([]Model{
 	}},
 	{ID: "inclusionai/ling-3.0-flash", Source: SourceOpenSource, Tier: TierLow, ContextWindow: 262_144, MaxOutputTokens: 32_768, ImageInput: ImageInputUnsupported, Providers: []ProviderBinding{
 		{Provider: providers.ProviderDeepInfra, UpstreamID: "inclusionAI/Ling-3.0-flash",
-			Price: Pricing{InputUSDPer1M: 0.060, OutputUSDPer1M: 0.180, CacheReadMultiplier: 0.20}},
+			ContextWindow: 131_072,
+			Price:         Pricing{InputUSDPer1M: 0.060, OutputUSDPer1M: 0.180, CacheReadMultiplier: 0.20}},
 		{Provider: providers.ProviderOpenRouter, Price: Pricing{InputUSDPer1M: 0.060, OutputUSDPer1M: 0.180, CacheReadMultiplier: 0.10}},
 	}},
 	{ID: ModelMiMoV26Flash, Source: SourceOpenSource, Tier: TierMid, ContextWindow: 1_048_576, MaxOutputTokens: 131_072, Providers: []ProviderBinding{

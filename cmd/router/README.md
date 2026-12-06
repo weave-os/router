@@ -57,7 +57,8 @@ into `auth.Service` and `proxy.Service`. Operator-facing variables are listed in
 - **HTTP server.** No server-wide `ReadTimeout`/`WriteTimeout` (they would cut
   streams); non-streaming routes carry per-route timeouts.
 - **Shutdown budget.** Cloud Run allows 10 s between SIGTERM and SIGKILL: server
-  shutdown 6 s, emitter flush 1.5 s and APM flush 1.5 s leave ~1 s of slack. A
+  shutdown 5 s, SafeGo background drain 1.5 s, emitter flush 1.5 s and APM flush
+  1.5 s leave ~0.5 s of slack. A
   `ListenAndServe` failure flushes APM itself because it bypasses that path.
 - **Flag registry.** Boot publishes the compiled-in flag registry with the
   defaults this process resolved, best effort; nothing on the request path reads

@@ -28,6 +28,7 @@ var upstreamContextOverflowMarkers = []string{
 	"prompt is too long",
 	"maximum context length",
 	"exceeds the context window",
+	"longer than the model's context length",
 }
 
 func isUpstreamContextOverflow(err error) bool {
