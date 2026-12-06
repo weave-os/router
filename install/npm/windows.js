@@ -81,7 +81,7 @@ async function main() {
   const email = options.email || process.env.WEAVE_USER_EMAIL || "";
   if (/[\x00-\x1f\x7f]/.test(email)) throw new Error("Email must not contain control characters.");
   if (target === "claude") installClaude(paths, baseUrl, key, email, options.attribution);
-  else if (target === "codex") installCodex(paths, baseUrl, key, email);
+  else if (target === "codex") await installCodex(paths, baseUrl, key, email);
   else if (target === "opencode") installOpenCode(paths, baseUrl, key, email);
   else if (target === "copilot") installCopilot(paths, baseUrl, key, email, options.wire);
   else installPi(paths, baseUrl, key, email);
@@ -302,7 +302,10 @@ function installClaude(paths, baseUrl, key, email, attribution) {
   writeJson(paths.state, state);
 }
 
-function installCodex(paths, baseUrl, key, email) {
+async function installCodex(paths, baseUrl, key, email) {
+  const requiresOpenAIAuth = await fetch(`${baseUrl}/validate/codex/requires-openai-auth`, {
+    headers: { "X-Weave-Router-Key": key }, redirect: "error", signal: AbortSignal.timeout(5000),
+  }).then(async (response) => !response.ok || await response.json() !== false).catch(() => true);
   const settings = readToml(paths.config);
   const state = readJson(paths.state);
   state.modelProvider ||= { exists: Object.hasOwn(settings, "model_provider") && settings.model_provider !== "weave", value: settings.model_provider !== "weave" ? settings.model_provider : undefined };
@@ -316,7 +319,8 @@ function installCodex(paths, baseUrl, key, email) {
     name: "Weave Router",
     base_url: `${baseUrl}/v1`,
     wire_api: "responses",
-    requires_openai_auth: true,
+    requires_openai_auth: requiresOpenAIAuth,
+    ...(requiresOpenAIAuth ? {} : { experimental_bearer_token: key }),
     model_catalog_url: `${baseUrl}/v1/codex/models`,
     http_headers: {
       "X-Weave-Router-Key": key,

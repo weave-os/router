@@ -13,7 +13,9 @@ import (
 
 	"weave-os/router/internal/api/admin"
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/server/middleware"
+	"weave-os/router/internal/subscriptions/entitlement"
 )
 
 type validateKeyRepo struct {
@@ -58,6 +60,38 @@ func TestValidateReportsWhetherTheKeyIsShared(t *testing.T) {
 			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &body))
 			require.True(t, body.Valid)
 			require.Equal(t, tc.shared, body.Shared)
+		})
+	}
+}
+
+func TestCodexRequiresOpenAIAuth(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		plan     entitlement.Plan
+		disabled bool
+		want     bool
+	}{
+		{"Max", entitlement.PlanMax, false, false},
+		{"Boost", entitlement.PlanBoost, false, true},
+		{"no plan", "", false, true},
+		{"subscription routing disabled", entitlement.PlanBoost, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			if tc.plan != "" {
+				ctx = entitlement.WithProductScope(ctx, tc.plan)
+			}
+			if tc.disabled {
+				ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionRoutingDisabledContextKey{}, true)
+			}
+			response := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(response)
+			c.Request = httptest.NewRequestWithContext(ctx, http.MethodGet, "/validate/codex/requires-openai-auth", nil)
+			admin.CodexRequiresOpenAIAuthHandler(c)
+			require.Equal(t, http.StatusOK, response.Code)
+			var requiresAuth bool
+			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &requiresAuth))
+			require.Equal(t, tc.want, requiresAuth)
 		})
 	}
 }
