@@ -1,9 +1,11 @@
 package iolog
 
 import (
+	"context"
 	"log/slog"
 	"strings"
 
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/translate"
 )
 
@@ -32,7 +34,10 @@ func logInboundToolTraffic(log *slog.Logger, env *translate.RequestEnvelope) {
 	)
 }
 
-func LogInboundRequestDiagnostics(log *slog.Logger, env *translate.RequestEnvelope) {
+func LogInboundRequestDiagnostics(ctx context.Context, log *slog.Logger, env *translate.RequestEnvelope) {
+	if !requestcontext.ContentLoggingAllowed(ctx) {
+		return
+	}
 	logInboundToolTraffic(log, env)
 	logInboundConversationTail(log, env)
 	logInboundSystemTail(log, env)
