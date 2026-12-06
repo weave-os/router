@@ -114,9 +114,15 @@ key_spend AS (
     -- (the debit no-ops and the app sees ErrBalanceRowMissing) we must NOT bump
     -- the key's lifetime spend, or a capped key could trip its cap with no
     -- matching ledger debit.
-    UPDATE router.model_router_api_keys
-    SET spent_usd_micros = spent_usd_micros - @charged_usd_micros::bigint
-    WHERE id = sqlc.narg('api_key_id')::uuid
+    -- Also gated on the key's installation belonging to the organization being
+    -- debited: a mismatched api_key_id must not move another tenant's key
+    -- spend. organization_id is the installation's external_id.
+    UPDATE router.model_router_api_keys k
+    SET spent_usd_micros = k.spent_usd_micros - @charged_usd_micros::bigint
+    FROM router.model_router_installations i
+    WHERE k.id = sqlc.narg('api_key_id')::uuid
+      AND i.id = k.installation_id
+      AND i.external_id = @organization_id::varchar
       AND EXISTS (SELECT 1 FROM updated)
 ),
 delegated_spend AS (

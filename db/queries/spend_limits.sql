@@ -13,28 +13,35 @@ WHERE organization_id = @organization_id::varchar;
 -- the user has no spend row this month. granted is 0 when no grant rows exist
 -- for the current UTC month; grants from other months never count.
 -- name: GetUserMonthlySpendAndLimit :one
+WITH scoped_user AS (
+    SELECT u.id AS router_user_id
+    FROM router.model_router_users u
+    JOIN router.model_router_installations i ON i.id = u.installation_id
+    WHERE u.id = @router_user_id::uuid
+      AND i.external_id = @organization_id::varchar
+)
 SELECT
     (EXISTS (
         SELECT 1 FROM router.model_router_user_spend_limits ovr
-        WHERE ovr.router_user_id = @router_user_id::uuid
+        JOIN scoped_user su ON su.router_user_id = ovr.router_user_id
     ))::boolean AS has_override,
     (SELECT ovr.monthly_limit_usd_micros
      FROM router.model_router_user_spend_limits ovr
-     WHERE ovr.router_user_id = @router_user_id::uuid) AS override_limit_usd_micros,
+     JOIN scoped_user su ON su.router_user_id = ovr.router_user_id) AS override_limit_usd_micros,
     (SELECT lim.user_monthly_limit_usd_micros
      FROM router.organization_spend_limits lim
      WHERE lim.organization_id = @organization_id::varchar) AS org_default_limit_usd_micros,
     COALESCE((
         SELECT sp.spent_usd_micros
         FROM router.model_router_user_monthly_spend sp
-        WHERE sp.router_user_id = @router_user_id::uuid
-          AND sp.month = DATE_TRUNC('month', NOW() AT TIME ZONE 'utc')::date
+        JOIN scoped_user su ON su.router_user_id = sp.router_user_id
+        WHERE sp.month = DATE_TRUNC('month', NOW() AT TIME ZONE 'utc')::date
     ), 0)::bigint AS spent_usd_micros,
     COALESCE((
         SELECT SUM(g.amount_usd_micros)
         FROM router.model_router_user_spend_grants g
-        WHERE g.router_user_id = @router_user_id::uuid
-          AND g.month = DATE_TRUNC('month', NOW() AT TIME ZONE 'utc')::date
+        JOIN scoped_user su ON su.router_user_id = g.router_user_id
+        WHERE g.month = DATE_TRUNC('month', NOW() AT TIME ZONE 'utc')::date
     ), 0)::bigint AS granted_usd_micros;
 
 -- Reads the org's month-to-date spend alongside its monthly cap for the
