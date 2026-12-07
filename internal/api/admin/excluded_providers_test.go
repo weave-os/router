@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/catalog"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -49,8 +51,41 @@ func TestGetExcludedProvidersHandler_AvailableComesFromHMMRoster(t *testing.T) {
 		Excluded  []string `json:"excluded"`
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
-	assert.Equal(t, []string{providers.ProviderAnthropic, providers.ProviderOpenAI}, body.Available)
+	assert.Equal(t, rosterBindingProviders(t, hmmProviderRoster()), body.Available)
+	assert.Subset(t, body.Available, []string{providers.ProviderAnthropic, providers.ProviderOpenAI})
 	assert.Equal(t, []string{providers.ProviderOpenAI}, body.Excluded)
+}
+
+func TestGetExcludedProvidersHandler_ListsNonPrimaryBindingProviders(t *testing.T) {
+	rec := httptest.NewRecorder()
+	excludedProvidersEngine(hmmProviderRoster()).ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/admin/v1/excluded-providers", nil))
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	var body struct {
+		Available []string `json:"available"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	assert.Subset(t, body.Available, []string{providers.ProviderConcentrate, providers.ProviderConcentrateAnthropic},
+		"a provider that serves a deployed model as a fallback can fund its turns, so it must be excludable")
+}
+
+func rosterBindingProviders(t *testing.T, roster *fakeHMMRoster) []string {
+	t.Helper()
+	seen := map[string]struct{}{}
+	for _, entry := range roster.entries {
+		seen[entry.Provider] = struct{}{}
+		m, ok := catalog.ByID(entry.Model)
+		require.True(t, ok, entry.Model)
+		for _, binding := range m.Providers {
+			seen[binding.Provider] = struct{}{}
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for provider := range seen {
+		out = append(out, provider)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func TestUpdateExcludedProvidersHandler_RejectsProviderOutsideHMMRoster(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/router/catalog"
 
 	"github.com/gin-gonic/gin"
 )
@@ -33,13 +34,16 @@ func deployedProvidersDTO(ctx context.Context, models HMMRosterSource) ([]string
 		return nil, err
 	}
 	seen := make(map[string]struct{})
-	out := make([]string, 0)
 	for _, e := range entries {
-		if _, dup := seen[e.Provider]; dup {
-			continue
-		}
 		seen[e.Provider] = struct{}{}
-		out = append(out, e.Provider)
+		m, _ := catalog.ByID(e.Model)
+		for _, binding := range m.Providers {
+			seen[binding.Provider] = struct{}{}
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for provider := range seen {
+		out = append(out, provider)
 	}
 	sort.Strings(out)
 	return out, nil
