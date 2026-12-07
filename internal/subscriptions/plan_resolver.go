@@ -29,6 +29,8 @@ type PlanResolver struct {
 	lookups singleflight.Group
 }
 
+const seatPlanMemo = time.Hour
+
 func NewPlanResolver(reader providers.SubscriptionPlanReader, now func() time.Time) *PlanResolver {
 	if now == nil {
 		now = time.Now
@@ -40,12 +42,8 @@ func NewPlanResolver(reader providers.SubscriptionPlanReader, now func() time.Ti
 
 func (r *PlanResolver) ResolveSeat(ctx context.Context, accountID string, token []byte) providers.SubscriptionPlan {
 	reading := r.resolve(ctx, token)
-	switch {
-	case accountID == "":
-	case reading.reported:
-		r.seats.Add(accountID, reading)
-	default:
-		r.seats.Remove(accountID)
+	if accountID != "" && reading.reported {
+		r.seats.Add(accountID, subscriptionPlanReading{plan: reading.plan, expiresAt: r.now().Add(seatPlanMemo), reported: true})
 	}
 	return reading.plan
 }

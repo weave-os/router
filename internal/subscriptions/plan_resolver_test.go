@@ -151,12 +151,16 @@ func TestSeatPlanFollowsOnlyReportedProfileReads(t *testing.T) {
 	require.Equal(t, providers.SubscriptionPlanEnterprise, resolver.SeatPlan("seat"))
 	require.Equal(t, providers.SubscriptionPlanUnknown, resolver.SeatPlan("other-seat"))
 
+	start := now
 	now = now.Add(5 * time.Minute)
-	require.Equal(t, providers.SubscriptionPlanUnknown, resolver.SeatPlan("seat"), "the seat memo expires with the profile reading")
+	require.Equal(t, providers.SubscriptionPlanEnterprise, resolver.SeatPlan("seat"), "the seat memo outlives the five-minute profile reading")
 
-	lookupErr = errors.New("synthetic profile failure")
+	now, lookupErr = start.Add(30*time.Minute), errors.New("synthetic profile failure")
 	require.Equal(t, providers.SubscriptionPlanEnterprise, resolver.ResolveSeat(ctx, "seat", []byte("synthetic-token")), "the request keeps the last plan on a failed read")
-	require.Equal(t, providers.SubscriptionPlanUnknown, resolver.SeatPlan("seat"), "a failed read does not re-arm the seat memo")
+	require.Equal(t, providers.SubscriptionPlanEnterprise, resolver.SeatPlan("seat"), "a failed read leaves the reported plan in place")
+
+	now = start.Add(61 * time.Minute)
+	require.Equal(t, providers.SubscriptionPlanUnknown, resolver.SeatPlan("seat"), "a failed read does not extend the seat memo")
 
 	now, lookupErr = now.Add(time.Minute), nil
 	resolver.ResolveSeat(ctx, "seat", []byte("synthetic-token"))
