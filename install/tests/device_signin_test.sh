@@ -401,7 +401,8 @@ check "a plain-http router takes a pasted key" has "$(cat "$home/.codex/config.t
 
 home="$work/forbidden"
 pty_install "$home" '\n' -- --claude >/dev/null
-out="$(pty_install "$home" 'rk_pasted_after_forbidden\n' FAKE_FORBIDDEN_KEY=rk_signed_in_device -- --codex)"
+out="$(pty_install "$home" '' FAKE_FORBIDDEN_KEY=rk_signed_in_device -- --codex)"
+check "a 403 from the router is reported as a key it does not serve" has "$out" "does not serve this key"
 check "a key one router does not serve stays in the machine cache" has "$(cat "$home/.weave/router-keys")" "rk_signed_in_device"
 
 home="$work/self-hosted-no-app"
