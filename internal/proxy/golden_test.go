@@ -553,6 +553,7 @@ func TestGolden(t *testing.T) {
 	scenarios := append(goldenInferenceScenarios(), goldenInferenceExecutionScenarios()...)
 	scenarios = append(scenarios, goldenCredentialScenarios()...)
 	scenarios = append(scenarios, goldenUpstreamGatewayCredentialScenarios()...)
+	scenarios = append(scenarios, goldenBYOKProviderCredentialScenarios()...)
 	scenarios = append(scenarios, goldenRouterAtomScenarios()...)
 	scenarios = append(scenarios, goldenRoutingPolicyScenarios()...)
 	scenarios = append(scenarios, goldenSlidingThresholdUpgradeScenarios()...)

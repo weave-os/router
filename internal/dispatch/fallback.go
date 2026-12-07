@@ -211,7 +211,7 @@ func (f Fallback) dispatchPlanned(ctx context.Context, in FailoverInputs, plan i
 		Prepare: func(ctx context.Context, attempt Attempt) (context.Context, error) {
 			lastIdx = attempt.Index
 			lastProvider = attempt.Target.Provider
-			if attempt.Index == 0 {
+			if attempt.Index == 0 && attempt.Target.Provider == in.InitialDecision.Provider {
 				return ctx, nil
 			}
 			return f.Credentials.InjectCredentials(ctx, attempt.Target.Provider, in.InitialDecision.Model), nil
