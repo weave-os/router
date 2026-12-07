@@ -26,14 +26,7 @@ var (
 )
 
 func (e *RequestEnvelope) PrepareGemini(_ http.Header, opts EmitOptions) (providers.PreparedRequest, error) {
-	if usesGemini3Contract(opts.TargetModel) && e.HasUnsignedToolCallHistory() {
-		return providers.PreparedRequest{}, fmt.Errorf("%w: Gemini 3.x requires a thoughtSignature on every historical function call", ErrGeminiUnsignedToolHistory)
-	}
-	e, err := e.withWorkspaceSystemAppended(opts)
-	if err != nil {
-		return providers.PreparedRequest{}, err
-	}
-	e, err = e.withUnambiguousReadPrefixes()
+	e, err := e.withGeminiEmitPrelude(opts)
 	if err != nil {
 		return providers.PreparedRequest{}, err
 	}
