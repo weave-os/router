@@ -33,7 +33,7 @@ func forward(c *gin.Context, upstream Upstream, prefix, operation string) {
 		return
 	}
 	dropRouterKeyBearer(c.Request.Header)
-	if prefix == "/v1internal:" && operation == fetchAvailableModelsOperation {
+	if prefix == "/v1internal:" && operation == FetchAvailableModelsOperation {
 		forwardModelList(c, upstream, prefix+operation)
 		return
 	}

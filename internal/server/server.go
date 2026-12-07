@@ -382,7 +382,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 	chatCompletionWithoutPolicyPinGroup.POST("/v1/responses", openaiapi.ResponsesHandler(services.Responses, authSvc, services.ErrorVocab))
 	registerGeminiRoutes(chatCompletionWithoutPolicyPinGroup, authSvc, services)
 
-	registerClientPassthroughRoutes(engine, authSvc, services, byokRequiresOptIn, servingAdmissionMiddleware, subscriberProductScopeMiddleware, features)
+	registerClientPassthroughRoutes(engine, authSvc, services, byokRequiresOptIn, servingAdmissionMiddleware, features)
 
 	sessionCostGroup := engine.Group("",
 		middleware.WithTimeout(sessionCostTimeout),

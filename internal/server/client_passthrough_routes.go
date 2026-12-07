@@ -18,7 +18,7 @@ import (
 
 const codexImagesTimeout = 300 * time.Second
 
-func registerClientPassthroughRoutes(engine *gin.Engine, authSvc *auth.Service, services Services, byokRequiresOptIn bool, servingAdmissionMiddleware, productScopeMiddleware []gin.HandlerFunc, features Features) {
+func registerClientPassthroughRoutes(engine *gin.Engine, authSvc *auth.Service, services Services, byokRequiresOptIn bool, servingAdmissionMiddleware []gin.HandlerFunc, features Features) {
 	codexImagesGroup := engine.Group("",
 		middleware.WithTimeout(codexImagesTimeout),
 		middleware.WithAuth(authSvc, byokRequiresOptIn, features.ServingAdmission),
@@ -49,7 +49,19 @@ func registerClientPassthroughRoutes(engine *gin.Engine, authSvc *auth.Service, 
 	passthroughGroup.GET("/v1/codex/models", withCodexCatalogExperimentState, openaiapi.CodexCatalogHandler(services.CodexSelectionCatalog))
 	passthroughGroup.GET("/v1/display-settings", admin.DisplaySettingsHandler(authSvc, resolveCaller, authSvc, features.SeatUsage))
 	if services.CloudCode != nil {
-		passthroughGroup.POST("/v1internal/rpc/:method", append(productScopeMiddleware, cloudcodeapi.RPCPassthroughHandler(services.CloudCode))...)
+		passthroughGroup.POST("/v1internal/rpc/:method", withSubscriberPlanForModelListOnly(features), cloudcodeapi.RPCPassthroughHandler(services.CloudCode))
 		passthroughGroup.GET("/v1internal/:resource", cloudcodeapi.ResourcePassthroughHandler(services.CloudCode))
+	}
+}
+
+func withSubscriberPlanForModelListOnly(features Features) gin.HandlerFunc {
+	if features.SubscriberAllowance == nil {
+		return func(c *gin.Context) {}
+	}
+	productScope := middleware.WithSubscriberProductScope(features.SubscriberAllowance)
+	return func(c *gin.Context) {
+		if c.Param("method") == cloudcodeapi.FetchAvailableModelsOperation {
+			productScope(c)
+		}
 	}
 }

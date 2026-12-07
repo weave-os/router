@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	fetchAvailableModelsOperation = "fetchAvailableModels"
+	FetchAvailableModelsOperation = "fetchAvailableModels"
 	maxModelListBytes             = 4 << 20
 )
 
