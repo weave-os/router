@@ -8,6 +8,7 @@ const providerId = "weave-router";
 const modelRowId = "weave-router-auto";
 const providerName = "Weave Router";
 const hostedBaseUrl = "https://router.weaveos.com";
+const quitApp = "Quit the GitHub Copilot app (including from the system tray or menu bar) and retry.";
 const identityHeaders = ["X-Weave-Router-Key", "X-Weave-User-Email", "X-Weave-User-Name"];
 const usage = "Usage: npx @weave-os/router --copilot --app [--base-url URL | --local] [--uninstall]";
 
@@ -49,8 +50,9 @@ async function setupCopilotApp(args) {
 
   if (uninstall) {
     runSql(database, [
-      `DELETE FROM provider_models WHERE provider_id = ${quote(providerId)};`,
-      `DELETE FROM model_providers WHERE id = ${quote(providerId)};`,
+      `DELETE FROM provider_models WHERE id = ${quote(modelRowId)};`,
+      `DELETE FROM model_providers WHERE id = ${quote(providerId)}
+         AND NOT EXISTS (SELECT 1 FROM provider_models WHERE provider_id = ${quote(providerId)});`,
     ]);
     console.log("Removed Weave Router from the GitHub Copilot app. Other providers were left unchanged.");
     return;
@@ -61,7 +63,10 @@ async function setupCopilotApp(args) {
   const saved = [savedAppProvider(database), savedCliProvider(copilotHome)].filter(Boolean);
   const explicitUrl = baseUrl ?? process.env.WEAVE_ROUTER_URL;
   const root = explicitUrl ? apiRoot(explicitUrl) : (saved[0]?.root ?? hostedBaseUrl);
-  const savedHeaders = saved.find((provider) => provider.root === root)?.headers ?? {};
+  const savedHeaders = Object.assign({}, ...saved
+    .filter((provider) => provider.root === root)
+    .reverse()
+    .map((provider) => provider.headers));
   const headers = Object.fromEntries(identityHeaders
     .filter((name) => typeof savedHeaders[name] === "string" && savedHeaders[name])
     .map((name) => [name, savedHeaders[name]]));
@@ -146,9 +151,11 @@ function quote(value) {
   return `'${String(value).replace(/'/g, "''")}'`;
 }
 
-// The app keeps data.db open while it runs, including from the tray, so a failed
-// exclusive lock means it is open and could overwrite this change.
+// The app keeps data.db open while it runs, including from the tray, and can
+// overwrite this change on exit. SQLite locks the file only during a
+// transaction, so an idle app is detected by its open handle.
 function runSql(database, statements) {
+  if (databaseOpenElsewhere(database)) throw new Error(quitApp);
   const script = ["PRAGMA foreign_keys = ON;", "PRAGMA locking_mode = EXCLUSIVE;", "BEGIN EXCLUSIVE;", ...statements, "COMMIT;"].join("\n");
   let error;
   const sqlite = loadSqlite();
@@ -167,7 +174,7 @@ function runSql(database, statements) {
     if (result.status !== 0) error = (result.stderr || result.error?.message || "sqlite3 failed").trim();
   }
   if (!error) return;
-  if (/locked|busy/i.test(error)) throw new Error("Quit the GitHub Copilot app (including from the system tray or menu bar) and retry.");
+  if (/locked|busy/i.test(error)) throw new Error(quitApp);
   if (/no such (table|column)/i.test(error)) throw new Error("This GitHub Copilot app version stores providers differently. Update the app and retry.");
   throw new Error(`Couldn't update ${database}: ${error}`);
 }
@@ -182,6 +189,35 @@ function loadSqlite() {
   } finally {
     process.emitWarning = emit;
   }
+}
+
+function databaseOpenElsewhere(database) {
+  if (process.platform === "win32") {
+    try {
+      fs.closeSync(fs.openSync(database, fs.constants.O_RDWR | fs.constants.UV_FS_O_EXLOCK));
+      return false;
+    } catch (error) {
+      return error.code === "EBUSY";
+    }
+  }
+  if (process.platform === "linux") {
+    const target = fs.realpathSync(database);
+    return fs.readdirSync("/proc").some((pid) => {
+      if (!/^\d+$/.test(pid) || Number(pid) === process.pid) return false;
+      try {
+        return fs.readdirSync(`/proc/${pid}/fd`).some((fd) => {
+          try {
+            return fs.readlinkSync(`/proc/${pid}/fd/${fd}`) === target;
+          } catch {
+            return false;
+          }
+        });
+      } catch {
+        return false;
+      }
+    });
+  }
+  return spawnSync("lsof", ["-t", "--", database], { stdio: "ignore" }).status === 0;
 }
 
 async function promptKey() {

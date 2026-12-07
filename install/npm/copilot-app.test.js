@@ -175,13 +175,39 @@ test("refuses to write while the app holds the database", (t) => {
   assert.equal(run([]).status, 0);
 });
 
+test("refuses to write while the app has the database open but idle", (t) => {
+  const { database, run, weave } = fixture(t);
+  const holder = spawnSync(process.execPath, ["-e", `
+    const { DatabaseSync } = require("node:sqlite");
+    const { spawnSync } = require("node:child_process");
+    const db = new DatabaseSync(${JSON.stringify(database)});
+    db.prepare("SELECT 1 FROM model_providers").all();
+    const result = spawnSync(process.execPath, process.argv.slice(1), { encoding: "utf8", env: process.env });
+    db.close();
+    process.stdout.write(JSON.stringify(result));
+  `, entrypoint, "--copilot", "--app"], { encoding: "utf8", env: { ...process.env, COPILOT_HOME: path.dirname(database), WEAVE_ROUTER_KEY: "rk_fixture_key" } });
+  const result = JSON.parse(holder.stdout);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Quit the GitHub Copilot app/);
+  assert.equal(weave(), undefined);
+  assert.equal(run([]).status, 0);
+});
+
 test("uninstall removes only the Weave Router rows", (t) => {
-  const { run, rows } = fixture(t);
+  const { database, run, rows } = fixture(t);
   assert.equal(run([]).status, 0);
   const command = run(["--uninstall"], { key: "" });
   assert.equal(command.status, 0, command.stderr);
   assert.deepEqual(rows().providers.map((row) => row.id), ["other"]);
   assert.deepEqual(rows().models.map((row) => row.id), ["other-model"]);
+
+  assert.equal(run([]).status, 0);
+  const db = new DatabaseSync(database);
+  db.exec("INSERT INTO provider_models (id, provider_id, model_id, display_name) VALUES ('user-model', 'weave-router', 'claude-opus', 'Opus')");
+  db.close();
+  assert.equal(run(["--uninstall"], { key: "" }).status, 0);
+  assert.deepEqual(rows().providers.map((row) => row.id), ["other", "weave-router"]);
+  assert.deepEqual(rows().models.map((row) => row.id), ["other-model", "user-model"]);
 });
 
 test("rejects missing app data, insecure URLs, and mixed targets without writing", (t) => {
