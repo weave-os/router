@@ -15,7 +15,8 @@ import (
 )
 
 type routeChatCommands struct {
-	s *Service
+	s       *Service
+	surface string
 }
 
 func (c routeChatCommands) apply(
@@ -35,7 +36,7 @@ func (c routeChatCommands) apply(
 	forceModelSessionKey := deriveForceModelSessionKeyForRequest(ctx, env, apiKeyID, threadSessionKey)
 	forceModel := ""
 	if cmd, hasCmd := env.ExtractForceModelCommand(); hasCmd && c.s.pinStore != nil && (cmd.Clear || routeDecisionForceRefusal(cmd.Model, routeModels) == nil) {
-		forcedModel, _, err := forceModelCommands{s: c.s}.apply(ctx, strategy, cmd, installationID, threadSessionKey, forceModelSessionKey)
+		forcedModel, _, err := forceModelCommands{s: c.s, surface: c.surface, headers: headers}.apply(ctx, strategy, cmd, installationID, threadSessionKey, forceModelSessionKey)
 		if err != nil {
 			return ctx, "", err
 		}
@@ -47,7 +48,7 @@ func (c routeChatCommands) apply(
 			return ctx, "", err
 		}
 	}
-	ctx, headerForceModel, _, err := forceModelCommands{s: c.s}.applyHeader(ctx, headerValue, router.RoutingKnobsFromContext(ctx), installationID, forceModelSessionKey)
+	ctx, headerForceModel, _, err := forceModelCommands{s: c.s, surface: c.surface, headers: headers}.applyHeader(ctx, headerValue, router.RoutingKnobsFromContext(ctx), installationID, forceModelSessionKey)
 	if err != nil {
 		return ctx, "", err
 	}
