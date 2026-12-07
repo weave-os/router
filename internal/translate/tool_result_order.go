@@ -9,27 +9,38 @@ import (
 	"github.com/tidwall/sjson"
 )
 
+type positionedResult struct {
+	block    gjson.Result
+	position int
+}
+
 func anthropicMessagesInCallOrder(body []byte) gjson.Result {
 	messages := gjson.GetBytes(body, "messages")
 	if !messages.IsArray() {
 		return messages
 	}
-	rank := make(map[string]int)
+	calls := make(map[string][]int)
 	var raws []string
-	changed, repeated, inAssistantRun := false, false, false
+	callCount := 0
+	changed, inAssistantRun := false, false
 	for _, msg := range messages.Array() {
 		raw := msg.Raw
 		if msg.Get("role").String() == "assistant" {
 			if !inAssistantRun {
-				clear(rank)
-				repeated = false
+				clear(calls)
+				callCount = 0
 			}
 			inAssistantRun = true
-			repeated = addToolUseRank(rank, msg.Get("content")) || repeated
+			for _, block := range msg.Get("content").Array() {
+				if block.Get("type").String() == "tool_use" {
+					id := block.Get("id").String()
+					calls[id] = append(calls[id], callCount)
+					callCount++
+				}
+			}
 		} else {
 			inAssistantRun = false
-			// A repeated id has no single call position, so keep the client's order.
-			if content, ok := toolResultsByRank(msg.Get("content"), rank); ok && !repeated {
+			if content, ok := toolResultsInCallOrder(msg.Get("content"), calls, callCount); ok {
 				if updated, err := sjson.SetRaw(raw, "content", content); err == nil {
 					raw, changed = updated, true
 				}
@@ -43,49 +54,37 @@ func anthropicMessagesInCallOrder(body []byte) gjson.Result {
 	return gjson.Parse("[" + strings.Join(raws, ",") + "]")
 }
 
-func addToolUseRank(rank map[string]int, content gjson.Result) (repeated bool) {
-	for _, block := range content.Array() {
-		if block.Get("type").String() != "tool_use" {
-			continue
-		}
-		id := block.Get("id").String()
-		if _, seen := rank[id]; seen {
-			repeated = true
-			continue
-		}
-		rank[id] = len(rank)
-	}
-	return repeated
-}
-
-func toolResultsByRank(content gjson.Result, rank map[string]int) (string, bool) {
+func toolResultsInCallOrder(content gjson.Result, calls map[string][]int, callCount int) (string, bool) {
 	if !content.IsArray() {
 		return "", false
 	}
 	blocks := content.Array()
 	var slots []int
-	var results []gjson.Result
+	var results []positionedResult
+	seen := make(map[string]int)
 	for i, block := range blocks {
-		if block.Get("type").String() == "tool_result" {
-			slots = append(slots, i)
-			results = append(results, block)
+		if block.Get("type").String() != "tool_result" {
+			continue
 		}
-	}
-	position := func(result gjson.Result) int {
-		if index, ok := rank[result.Get("tool_use_id").String()]; ok {
-			return index
+		id := block.Get("tool_use_id").String()
+		position := callCount
+		// The nth result for a repeated id answers the nth call with that id.
+		if n := seen[id]; n < len(calls[id]) {
+			position = calls[id][n]
 		}
-		return len(rank)
+		seen[id]++
+		slots = append(slots, i)
+		results = append(results, positionedResult{block: block, position: position})
 	}
-	byCall := func(a, b gjson.Result) int {
-		return cmp.Compare(position(a), position(b))
+	byCall := func(a, b positionedResult) int {
+		return cmp.Compare(a.position, b.position)
 	}
 	if slices.IsSortedFunc(results, byCall) {
 		return "", false
 	}
 	slices.SortStableFunc(results, byCall)
 	for i, slot := range slots {
-		blocks[slot] = results[i]
+		blocks[slot] = results[i].block
 	}
 	raws := make([]string, len(blocks))
 	for i, block := range blocks {
