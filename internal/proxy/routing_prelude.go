@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"github.com/google/uuid"
 	"net/http"
 	"strings"
 	"time"
@@ -74,6 +75,13 @@ func (s *requestNoticeStream) showsSelection(notice translate.RouterNotice) bool
 	return s.modelShown && s.lastNotice.Kind == notice.Kind && setFundingSource(s.lastNotice, "").Text == setFundingSource(notice, "").Text
 }
 
+func (s *requestNoticeStream) withheldSelection(notice translate.RouterNotice, prelude *preludeBuffer) translate.RouterNotice {
+	if s.showsSelection(notice) && (prelude == nil || prelude.PreludeSent()) {
+		return s.lastNotice
+	}
+	return notice
+}
+
 func (s *requestNoticeStream) suppressed(notice translate.RouterNotice) bool {
 	return notice.Text == "" || (notice.Kind == s.lastNotice.Kind && notice.Text == s.lastNotice.Text)
 }
@@ -120,7 +128,11 @@ func addServedFundingSource(ctx context.Context, notice translate.RouterNotice) 
 }
 
 func attemptNotice(ctx context.Context, headers http.Header, notice translate.RouterNotice) translate.RouterNotice {
-	return reconnectNoticeForAttempt(ctx, headers, addServedFundingSource(ctx, notice))
+	labeled := addServedFundingSource(ctx, notice)
+	if labeled.Text != notice.Text {
+		labeled.ID = uuid.NewString()
+	}
+	return reconnectNoticeForAttempt(ctx, headers, labeled)
 }
 
 func credentialFundingSource(ctx context.Context, credentialSource string) string {

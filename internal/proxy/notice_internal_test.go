@@ -212,6 +212,38 @@ func TestAttemptNoticeLabelsServingCredential(t *testing.T) {
 	assert.NotContains(t, planned.Text, "funded by", "a seat that may fund the turn is not claimed before it is leased")
 	assert.Contains(t, leased.Text, "funded by Codex subscription")
 	assert.Contains(t, paid.Text, "funded by Weave credits", "a paid attempt is not labeled with the seat it fell back from")
+
+	rec := httptest.NewRecorder()
+	stream := &requestNoticeStream{now: time.Now}
+	sink, err := stream.prepare(context.Background(), rec, nil, translate.FormatOpenAI, true, leased)
+	require.NoError(t, err)
+	_, err = stream.prepare(context.Background(), rec, nil, translate.FormatOpenAI, true, paid)
+	require.NoError(t, err)
+	_, err = sink.Write([]byte(syntheticOpenAIContentChunk))
+	require.NoError(t, err)
+	assert.Contains(t, rec.Body.String(), "funded by Weave credits", "a same-attempt paid retry still corrects the seat label")
+}
+
+const syntheticOpenAIContentChunk = "data: {\"id\":\"chatcmpl-synthetic\",\"object\":\"chat.completion.chunk\",\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"synthetic answer\"}}]}\n\n"
+
+func TestWithheldSelectionClearsFailedAlternativeNotice(t *testing.T) {
+	rec := httptest.NewRecorder()
+	stream := &requestNoticeStream{now: time.Now}
+	shown := translate.NewRouterNotice(translate.NoticeModelSelection, "✦ **Weave Router** → gpt-6-luna · best pick for this turn\n\n", "gpt-6-luna", "")
+	alternative := translate.NewRouterNotice(translate.NoticeModelSelection, "✦ **Weave Router** → gpt-6-terra · switched after gpt-6-luna failed\n\n", "gpt-6-terra", "")
+	_, err := stream.prepare(context.Background(), rec, nil, translate.FormatOpenAI, true, shown)
+	require.NoError(t, err)
+	_, err = stream.prepare(context.Background(), rec, nil, translate.FormatOpenAI, true, alternative)
+	require.NoError(t, err)
+
+	original := translate.NewRouterNotice(translate.NoticeModelSelection, shown.Text, "gpt-6-luna", "")
+	sink, err := stream.prepare(context.Background(), rec, nil, translate.FormatOpenAI, true, stream.withheldSelection(original, nil))
+	require.NoError(t, err)
+	_, err = sink.Write([]byte(syntheticOpenAIContentChunk))
+	require.NoError(t, err)
+
+	assert.Contains(t, rec.Body.String(), "synthetic answer")
+	assert.NotContains(t, rec.Body.String(), "gpt-6-terra", "the failed alternative is not announced over the original model's answer")
 }
 
 func TestAddRoutingFundingSourceSkipsSpentManagedPool(t *testing.T) {
