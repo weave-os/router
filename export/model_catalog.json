@@ -1,5 +1,5 @@
 {
-  "pricing_version": "catalog-sha256:e45fd47979971063",
+  "pricing_version": "catalog-sha256:f4b5b4bd270c5339",
   "models": [
     {
       "id": "claude-fable-5",
@@ -1917,7 +1917,8 @@
       "routable": true,
       "tier": "unknown",
       "provider": "xai",
-      "vendor": "xai",
+      "vendor": "x-ai",
+      "roster_id": "x-ai/grok-4.20",
       "price": {
         "input_pico_usd_per_token": 1250000,
         "output_pico_usd_per_token": 2500000,
