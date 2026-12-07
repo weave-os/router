@@ -425,7 +425,7 @@
             "event": "response.output_text.delta",
             "data": {
               "content_index": 0,
-              "delta": "⁣⁠⁣⁠✦ **Weave Router** → claude-haiku-4-5 · switched after gpt-5.6-sol hit the Codex usage limit (resets in 1h 29m) · funded by Claude subscription\n\n",
+              "delta": "⁣⁠⁣⁠✦ **Weave Router** → claude-haiku-4-5 · switched after gpt-5.6-sol hit the Codex usage limit (resets in 1h 29m)\n\n",
               "item_id": "msg_\u003cid\u003e",
               "output_index": 1,
               "sequence_number": 9,
@@ -439,7 +439,7 @@
               "item_id": "msg_\u003cid\u003e",
               "output_index": 1,
               "sequence_number": 10,
-              "text": "⁣⁠⁣⁠✦ **Weave Router** → claude-haiku-4-5 · switched after gpt-5.6-sol hit the Codex usage limit (resets in 1h 29m) · funded by Claude subscription\n\n",
+              "text": "⁣⁠⁣⁠✦ **Weave Router** → claude-haiku-4-5 · switched after gpt-5.6-sol hit the Codex usage limit (resets in 1h 29m)\n\n",
               "type": "response.output_text.done"
             }
           },
@@ -451,7 +451,7 @@
               "output_index": 1,
               "part": {
                 "annotations": [],
-                "text": "⁣⁠⁣⁠✦ **Weave Router** → claude-haiku-4-5 · switched after gpt-5.6-sol hit the Codex usage limit (resets in 1h 29m) · funded by Claude subscription\n\n",
+                "text": "⁣⁠⁣⁠✦ **Weave Router** → claude-haiku-4-5 · switched after gpt-5.6-sol hit the Codex usage limit (resets in 1h 29m)\n\n",
                 "type": "output_text"
               },
               "sequence_number": 11,
@@ -465,7 +465,7 @@
                 "content": [
                   {
                     "annotations": [],
-                    "text": "⁣⁠⁣⁠✦ **Weave Router** → claude-haiku-4-5 · switched after gpt-5.6-sol hit the Codex usage limit (resets in 1h 29m) · funded by Claude subscription\n\n",
+                    "text": "⁣⁠⁣⁠✦ **Weave Router** → claude-haiku-4-5 · switched after gpt-5.6-sol hit the Codex usage limit (resets in 1h 29m)\n\n",
                     "type": "output_text"
                   }
                 ],
@@ -592,7 +592,7 @@
                     "content": [
                       {
                         "annotations": [],
-                        "text": "⁣⁠⁣⁠✦ **Weave Router** → claude-haiku-4-5 · switched after gpt-5.6-sol hit the Codex usage limit (resets in 1h 29m) · funded by Claude subscription\n\n",
+                        "text": "⁣⁠⁣⁠✦ **Weave Router** → claude-haiku-4-5 · switched after gpt-5.6-sol hit the Codex usage limit (resets in 1h 29m)\n\n",
                         "type": "output_text"
                       }
                     ],

@@ -3,6 +3,7 @@ package proxy
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -94,10 +95,10 @@ func TestAddRoutingFundingSource(t *testing.T) {
 			}),
 			provider: providers.ProviderAnthropic,
 			model:    "claude-opus-5",
-			want:     "funded by Claude subscription",
+			absent:   true,
 		},
 		{
-			name: "managed Codex subscription is selected over BYOK",
+			name: "managed Codex subscription withholds its label over BYOK",
 			ctx: context.WithValue(requestcontext.WithCredentials(credentials.WithManagedSubscriptionUsage(context.Background()), &requestcontext.Credentials{
 				Source: requestcontext.SourceBYOK,
 			}), credentials.ManagedSubscriptionProvidersContextKey{}, map[auth.SubscriptionProvider]struct{}{
@@ -105,7 +106,7 @@ func TestAddRoutingFundingSource(t *testing.T) {
 			}),
 			provider: providers.ProviderOpenAI,
 			model:    "gpt-6.1-sol",
-			want:     "funded by Codex subscription",
+			absent:   true,
 		},
 		{
 			name: "customer API key",
@@ -195,7 +196,22 @@ func TestRoutingFundingSourceSkipsObservedSpentManagedSeats(t *testing.T) {
 	credited := addRoutingFundingSource(ctx, seatAdmission{now: time.Now(), observer: observer, codexExtraCredits: true}, providers.ProviderOpenAI, "gpt-6-luna", notice)
 
 	assert.Contains(t, spent.Text, "funded by Weave credits")
-	assert.Contains(t, credited.Text, "funded by Codex subscription", "extra credits keep an observed-spent seat fundable")
+	assert.NotContains(t, credited.Text, "funded by", "extra credits keep an observed-spent seat fundable, so its label waits for the lease")
+}
+
+func TestAttemptNoticeLabelsServingCredential(t *testing.T) {
+	seatCandidates := credentials.WithManagedSubscriptionCandidates(billing.WithOrganizationPrepaid(credentials.WithManagedSubscriptionUsage(context.Background())), []*auth.SubscriptionAccount{
+		{ID: "synthetic-active-codex", Provider: auth.SubscriptionProviderCodex, Enabled: true, State: auth.SubscriptionAccountStateActive},
+	})
+	notice := translate.NewRouterNotice(translate.NoticeModelSelection, "✦ **Weave Router** → gpt-6-luna · best pick for this turn\n\n", "gpt-6-luna", "")
+
+	planned := addRoutingFundingSource(seatCandidates, seatAdmission{now: time.Now()}, providers.ProviderOpenAI, "gpt-6-luna", notice)
+	leased := attemptNotice(requestcontext.WithCredentials(seatCandidates, &requestcontext.Credentials{OAuth: true, Source: requestcontext.SourceCodexSubscription}), http.Header{}, planned)
+	paid := attemptNotice(seatCandidates, http.Header{}, planned)
+
+	assert.NotContains(t, planned.Text, "funded by", "a seat that may fund the turn is not claimed before it is leased")
+	assert.Contains(t, leased.Text, "funded by Codex subscription")
+	assert.Contains(t, paid.Text, "funded by Weave credits", "a paid attempt is not labeled with the seat it fell back from")
 }
 
 func TestAddRoutingFundingSourceSkipsSpentManagedPool(t *testing.T) {

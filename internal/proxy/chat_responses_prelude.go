@@ -37,6 +37,7 @@ type chatResponsesPrelude struct {
 	isResponses         bool
 	responseSwitch      *responseProtocolSwitch
 	responsesNotices    *requestNoticeStream
+	openAINotices       *requestNoticeStream
 	responsesPreludeBuf *preludeBuffer
 	preludeBuf          *preludeBuffer
 	sink                http.ResponseWriter
@@ -62,6 +63,7 @@ func prepareChatResponsesPrelude(ctx context.Context, d chatResponsesPreludeDeps
 			return chatResponsesPrelude{}, err
 		}
 	}
+	p.openAINotices = &requestNoticeStream{now: d.svc.clock.Now}
 	p.makeMarkerSink = p.markerSinkFor(ctx, d)
 	return p, nil
 }
@@ -142,7 +144,7 @@ func (p *chatResponsesPrelude) startResponses(ctx context.Context, d chatRespons
 func (p *chatResponsesPrelude) markerSinkFor(ctx context.Context, d chatResponsesPreludeDeps) func(notice translate.RouterNotice) (http.ResponseWriter, error) {
 	sink, preludeBuf, responsesPreludeBuf := p.sink, p.preludeBuf, p.responsesPreludeBuf
 	isResponses, responseSwitch, responsesNotices := p.isResponses, p.responseSwitch, p.responsesNotices
-	openAIPrelude := &requestNoticeStream{now: d.svc.clock.Now}
+	openAIPrelude := p.openAINotices
 	return func(notice translate.RouterNotice) (http.ResponseWriter, error) {
 		if isResponses || responseSwitch.passthrough() {
 			if isResponses && responsesPreludeBuf != nil && notice.Kind == translate.NoticeSubscriptionReconnect && (!responseSwitch.passthrough() || requestcontext.SupportsResponsesTerminalSurfaces(d.facts.Client.ClientApp)) {

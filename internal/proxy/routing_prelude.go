@@ -9,7 +9,6 @@ import (
 	"weave-os/router/internal/billing"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/requestcontext"
-	"weave-os/router/internal/subscriptions"
 	"weave-os/router/internal/subscriptions/entitlement"
 	"weave-os/router/internal/translate"
 )
@@ -55,6 +54,26 @@ func (s *requestNoticeStream) selectModel(model string) {
 	}
 }
 
+func (s *requestNoticeStream) shownMarker() string {
+	if s == nil || s.delivery == nil {
+		return ""
+	}
+	return s.delivery.ShownModelSelection()
+}
+
+func shownRoutingMarker(planned string, streams ...*requestNoticeStream) string {
+	for _, stream := range streams {
+		if shown := stream.shownMarker(); shown != "" {
+			return shown
+		}
+	}
+	return planned
+}
+
+func (s *requestNoticeStream) showsSelection(notice translate.RouterNotice) bool {
+	return s.modelShown && s.lastNotice.Kind == notice.Kind && setFundingSource(s.lastNotice, "").Text == setFundingSource(notice, "").Text
+}
+
 func (s *requestNoticeStream) suppressed(notice translate.RouterNotice) bool {
 	return notice.Text == "" || (notice.Kind == s.lastNotice.Kind && notice.Text == s.lastNotice.Text)
 }
@@ -78,48 +97,59 @@ func addRoutingFundingSource(ctx context.Context, seats seatAdmission, provider,
 	if notice.Kind != translate.NoticeModelSelection || notice.Text == "" {
 		return notice
 	}
+	if fundingPending(ctx, seats, provider, model) {
+		return setFundingSource(notice, "")
+	}
+	return addServedFundingSource(ctx, notice)
+}
+
+func fundingPending(ctx context.Context, seats seatAdmission, provider, model string) bool {
+	seats.verifiedPlanOnly = true
+	return seats.mayAdmit(ctx, provider, model)
+}
+
+func addServedFundingSource(ctx context.Context, notice translate.RouterNotice) translate.RouterNotice {
+	if notice.Kind != translate.NoticeModelSelection || notice.Text == "" {
+		return notice
+	}
 	credentialSource := ""
 	if creds := credentials.CredentialsFromContext(ctx); creds != nil {
 		credentialSource = creds.Source
 	}
-	seats.verifiedPlanOnly = true
-	if seats.mayAdmit(ctx, provider, model) {
-		if source, eligible := credentials.ManagedSubscriptionProviderFromUpstream(provider, model); eligible {
-			switch source {
-			case subscriptions.ProviderClaude:
-				return setFundingSource(notice, "Claude subscription")
-			case subscriptions.ProviderCodex:
-				return setFundingSource(notice, "Codex subscription")
-			}
-		}
-	}
+	return setFundingSource(notice, credentialFundingSource(ctx, credentialSource))
+}
 
+func attemptNotice(ctx context.Context, headers http.Header, notice translate.RouterNotice) translate.RouterNotice {
+	return reconnectNoticeForAttempt(ctx, headers, addServedFundingSource(ctx, notice))
+}
+
+func credentialFundingSource(ctx context.Context, credentialSource string) string {
 	switch credentialSource {
 	case requestcontext.SourceSubscription:
-		return setFundingSource(notice, "Claude subscription")
+		return "Claude subscription"
 	case requestcontext.SourceSubscriptionOverage:
-		return setFundingSource(notice, "Claude subscription overage")
+		return "Claude subscription overage"
 	case requestcontext.SourceCodexSubscription:
-		return setFundingSource(notice, "Codex subscription")
+		return "Codex subscription"
 	case requestcontext.SourceGoogleSubscription:
-		return setFundingSource(notice, "Google subscription")
+		return "Google subscription"
 	case requestcontext.SourceBYOK, requestcontext.SourceClient:
-		return setFundingSource(notice, "your provider API key")
+		return "your provider API key"
 	}
 
 	switch telemetryCapacitySource(ctx, credentialSource) {
 	case entitlement.CapacitySourcePrepaid:
-		return setFundingSource(notice, "Weave credits")
+		return "Weave credits"
 	case entitlement.CapacitySourceIncludedRouter:
-		return setFundingSource(notice, "Weave Router allowance")
+		return "Weave Router allowance"
 	case entitlement.CapacitySourceBillingOverride:
-		return setFundingSource(notice, "Weave-managed billing")
+		return "Weave-managed billing"
 	case entitlement.CapacitySourceLinkedClaude, entitlement.CapacitySourceLinkedCodex:
 	}
 	if billing.OrganizationPrepaidFromContext(ctx) {
-		return setFundingSource(notice, "Weave credits")
+		return "Weave credits"
 	}
-	return setFundingSource(notice, "")
+	return ""
 }
 
 func setFundingSource(notice translate.RouterNotice, source string) translate.RouterNotice {

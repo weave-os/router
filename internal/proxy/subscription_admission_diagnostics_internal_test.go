@@ -49,7 +49,7 @@ func TestSubscriptionAdmissionReportsSkipGateAndPreservesRotation(t *testing.T) 
 			s.credentials.SubscriptionModels.DenyManagedClientApp("skipped", providers.ProviderAnthropic, requestcontext.ClientIdentityFrom(ctx).ClientApp, now.Add(time.Minute))
 			return ctx
 		}},
-		{name: "plan", reason: subscriptionSkipPlanIneligible, configure: func(_ *Service, ctx context.Context, l *scriptedSubscriptionLeaser) context.Context {
+		{name: "plan", reason: subscriptionSkipSpentUntilReset, configure: func(_ *Service, ctx context.Context, l *scriptedSubscriptionLeaser) context.Context {
 			l.leases[0].State = auth.SubscriptionAccountStateExhausted
 			l.leases[0].CooldownUntil = now.Add(time.Hour)
 			return ctx

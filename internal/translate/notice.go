@@ -100,6 +100,7 @@ type NoticeDelivery struct {
 	failure                error
 	beforeContent          func() (RouterNotice, bool)
 	deferred               RouterNotice
+	shownModelSelection    string
 }
 
 func (d *NoticeDelivery) DeferIfEager(notice RouterNotice) bool {
@@ -246,6 +247,7 @@ func (d *NoticeDelivery) ResetAttempt(retainNotices bool) {
 		d.seen = make(map[string]struct{})
 		d.terminal = false
 		d.providerContentStarted = false
+		d.shownModelSelection = ""
 	}
 	d.pending = nil
 	d.deferred = RouterNotice{}
@@ -254,6 +256,12 @@ func (d *NoticeDelivery) ResetAttempt(retainNotices bool) {
 		delete(d.seen, notice.ID)
 	}
 	d.queued = nil
+}
+
+func (d *NoticeDelivery) ShownModelSelection() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.shownModelSelection
 }
 
 func (d *NoticeDelivery) ArmOutputProgress(mark func()) bool {
@@ -300,6 +308,9 @@ func (d *NoticeDelivery) emitOnce(notice RouterNotice) error {
 func (d *NoticeDelivery) emit(notice RouterNotice) error {
 	if err := d.sink.EmitNotice(notice); err != nil {
 		return err
+	}
+	if notice.Kind == NoticeModelSelection {
+		d.shownModelSelection = notice.Text
 	}
 	if d.capabilities.Eager {
 		return d.sink.CommitNotice()

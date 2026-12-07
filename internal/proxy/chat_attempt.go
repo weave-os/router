@@ -51,16 +51,24 @@ type chatAttemptDeps struct {
 	crossFormat          *bool
 }
 
+func prepareResponsesTargetNotice(ctx context.Context, deps chatAttemptDeps, target router.Decision, targetMarker string, targetNotice translate.RouterNotice, fundingCtx context.Context) error {
+	if !deps.isResponses || targetMarker == "" || deps.responseSwitch.passthrough() && !requestcontext.SupportsResponsesTerminalSurfaces(deps.facts.Client.ClientApp) {
+		return nil
+	}
+	if fundingPending(fundingCtx, seatAdmissionOf(deps.svc), target.Provider, target.Model) && deps.responsesNotices.showsSelection(targetNotice) {
+		return nil
+	}
+	if _, err := deps.responsesNotices.prepare(ctx, deps.responsesPreludeBuf, deps.responsesPreludeBuf, translate.FormatOpenAIResponses, deps.env.Stream(), targetNotice); err != nil {
+		return fmt.Errorf("emit Responses router notice: %w", err)
+	}
+	return nil
+}
+
 func buildChatAttempt(ctx context.Context, deps chatAttemptDeps, target router.Decision, targetOpts translate.EmitOptions, targetMarker string, fundingCtx context.Context) (dispatch.UpstreamAttempt, error) {
 	targetNotice := routerNoticeForDecision(withOwnCodexRejectionNudge(ctx, deps.request.Header, deps.svc.credentials.UsageObserver), deps.request.Header, target, targetMarker)
 	targetNotice = addRoutingFundingSource(fundingCtx, seatAdmissionOf(deps.svc), target.Provider, target.Model, targetNotice)
-	if deps.isResponses {
-		if targetMarker != "" && (!deps.responseSwitch.passthrough() || requestcontext.SupportsResponsesTerminalSurfaces(deps.facts.Client.ClientApp)) {
-			_, noticeErr := deps.responsesNotices.prepare(ctx, deps.responsesPreludeBuf, deps.responsesPreludeBuf, translate.FormatOpenAIResponses, deps.env.Stream(), targetNotice)
-			if noticeErr != nil {
-				return nil, fmt.Errorf("emit Responses router notice: %w", noticeErr)
-			}
-		}
+	if err := prepareResponsesTargetNotice(ctx, deps, target, targetMarker, targetNotice, fundingCtx); err != nil {
+		return nil, err
 	}
 	switch providers.FamilyFor(target.Provider) {
 	case providers.FamilyOpenAICompat:
@@ -117,7 +125,7 @@ func buildChatAttempt(ctx context.Context, deps chatAttemptDeps, target router.D
 					return fmt.Errorf("emit body: %w", emitErr)
 				}
 			}
-			noticeSink, noticeErr := deps.makeMarkerSink(reconnectNoticeForAttempt(actx, deps.request.Header, targetNotice))
+			noticeSink, noticeErr := deps.makeMarkerSink(attemptNotice(actx, deps.request.Header, targetNotice))
 			if noticeErr != nil {
 				return fmt.Errorf("emit OpenAI router notice: %w", noticeErr)
 			}
@@ -295,7 +303,7 @@ func buildChatAttempt(ctx context.Context, deps chatAttemptDeps, target router.D
 				*deps.extractor = telemetry.NewUsageExtractor(d.Provider)
 				usage = *deps.extractor
 			}
-			attemptSink, noticeErr := deps.makeMarkerSink(reconnectNoticeForAttempt(actx, deps.request.Header, targetNotice))
+			attemptSink, noticeErr := deps.makeMarkerSink(attemptNotice(actx, deps.request.Header, targetNotice))
 			if noticeErr != nil {
 				return func(err error) error { return err }, noticeErr
 			}
@@ -337,7 +345,7 @@ func buildChatAttempt(ctx context.Context, deps chatAttemptDeps, target router.D
 				(*deps.extractor).SetRequestCacheTTL1h(func() bool { return translate.AnthropicRequestCacheTTL1h(attemptPrep.Body) })
 				usage = *deps.extractor
 			}
-			attemptSink, noticeErr := deps.makeMarkerSink(reconnectNoticeForAttempt(actx, deps.request.Header, targetNotice))
+			attemptSink, noticeErr := deps.makeMarkerSink(attemptNotice(actx, deps.request.Header, targetNotice))
 			if noticeErr != nil {
 				return func(err error) error { return err }, noticeErr
 			}
