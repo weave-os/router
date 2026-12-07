@@ -647,8 +647,7 @@ func TestForceModelBinding_FallsBackToAReachableBinding(t *testing.T) {
 	svc := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, &recordingPinStore{}, false,
 		providers.ProviderOpenAI, "gpt-5.4", nil)).
 		WithDeploymentKeyedProviders(keyed(providers.ProviderBedrock, providers.ProviderOpenRouter))
-	resolver := forceModelResolver{s: svc, surface: providers.ProviderOpenAI, headers: http.Header{}}
-
+	resolver := forceModelResolver{s: svc}
 	binding, ok := resolver.reachableBinding(context.Background(), multiBindingModel, providers.ProviderBedrock, keyed(providers.ProviderOpenRouter))
 	require.True(t, ok)
 	assert.Equal(t, providers.ProviderOpenRouter, binding)
@@ -674,4 +673,18 @@ func TestForceModelHeader_RejectsModelWhoseProviderThisRequestCannotReach(t *tes
 	require.ErrorIs(t, forceErr, ErrForcedModelExcluded)
 	assert.Empty(t, model)
 	assert.Empty(t, store.upserts, "an unreachable header force must not write a pin")
+}
+
+// TestForceModelServedBinding_UsesTheReachableBindingThisTurn: a force whose
+// preferred binding is unreachable serves this turn on the reachable binding
+// it was persisted with, instead of being dropped.
+func TestForceModelServedBinding_UsesTheReachableBindingThisTurn(t *testing.T) {
+	svc := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, &recordingPinStore{}, false,
+		providers.ProviderOpenAI, "gpt-5.4", nil)).
+		WithDeploymentKeyedProviders(keyed(providers.ProviderBedrock, providers.ProviderOpenRouter))
+
+	binding, refusal := forceModelResolver{s: svc}.servedBinding(context.Background(), multiBindingModel, providers.ProviderBedrock, keyed(providers.ProviderOpenRouter))
+
+	require.Nil(t, refusal)
+	assert.Equal(t, providers.ProviderOpenRouter, binding)
 }

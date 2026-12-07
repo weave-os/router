@@ -319,7 +319,7 @@ func (s *Service) runTurnLoop(
 		forceModelPin, forceModelFound, forceModelCleared = (requestSubsetForcePins{ctx, &res}).load(routingpolicy.NewForceModelPins(s.pinStore, s.clock.Now).Load(ctx, forceModelSessionKey, sessionKeyHex(threadSessionKey), turntype.IsSubAgent(env, subAgentHint, openCodeCaller(requestcontext.ClientIdentityFrom(ctx)))))
 	}
 	if forcePinBindsNonClassifierTurn(forceModelFound, res.TurnType) {
-		binding, refusal := s.forcedModelBinding(ctx, forceModelPin.Model, forceModelPin.Provider)
+		binding, refusal := (forceModelResolver{s: s}).servedBinding(ctx, forceModelPin.Model, forceModelPin.Provider, req.EnabledProviders)
 		if refusal != nil {
 			return res, refusal
 		}
