@@ -21,6 +21,7 @@ JOIN router.credential_subject_installations access
 JOIN router.credential_subjects subject
     ON subject.id = identity.subject_id
     AND subject.revoked_at IS NULL
+    AND subject.projection_complete
 WHERE identity.installation_id = $1::uuid
   AND identity.email = $2::varchar
   AND identity.revoked_at IS NULL
@@ -33,8 +34,8 @@ type GetCredentialSubjectForRequestEmailParams struct {
 
 // Resolves the person behind a request's X-Weave-User-Email within the
 // authenticated installation. A subject whose installation access was
-// withdrawn or whose projection was revoked resolves to no rows, so the
-// caller falls back to the key's own identity instead of the stale person.
+// withdrawn, whose projection is incomplete or revoked resolves to no rows, so
+// the turn gets no included allowance instead of funding a stale person.
 //
 //	SELECT identity.subject_id
 //	FROM router.credential_subject_identities identity
@@ -45,6 +46,7 @@ type GetCredentialSubjectForRequestEmailParams struct {
 //	JOIN router.credential_subjects subject
 //	    ON subject.id = identity.subject_id
 //	    AND subject.revoked_at IS NULL
+//	    AND subject.projection_complete
 //	WHERE identity.installation_id = $1::uuid
 //	  AND identity.email = $2::varchar
 //	  AND identity.revoked_at IS NULL
