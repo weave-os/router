@@ -472,28 +472,33 @@ func (r forceModelResolver) Binding(ctx context.Context, model, provider string)
 	if refusal != nil {
 		return "", refusal.Reason, true
 	}
-	if reason, unreachable := r.refuseUnreachableProvider(ctx, model, binding); unreachable {
-		return "", reason, true
-	}
-	return binding, "", false
-}
-
-func (r forceModelResolver) refuseUnreachableProvider(ctx context.Context, model, binding string) (string, bool) {
 	if r.surface == "" {
-		return "", false
+		return binding, "", false
 	}
 	enabled, err := providersReachableIgnoringSessionStrikeOuts(ctx, r.s, r.surface, r.headers)
 	if err != nil {
-		return err.Error(), true
+		return "", err.Error(), true
 	}
-	if enabled == nil {
-		return "", false
+	if reachable, ok := r.reachableBinding(ctx, model, binding, enabled); ok {
+		return reachable, "", false
 	}
-	if _, ok := enabled[binding]; ok {
-		return "", false
-	}
-	return fmt.Sprintf("%s is served by %s, which this key can't reach here (available: %s)",
+	return "", fmt.Sprintf("%s is served by %s, which this key can't reach here (available: %s)",
 		model, binding, strings.Join(routingpolicy.SortedEnabledKeys(enabled), ", ")), true
+}
+
+func (r forceModelResolver) reachableBinding(ctx context.Context, model, binding string, enabled map[string]struct{}) (string, bool) {
+	if enabled == nil {
+		return binding, true
+	}
+	for _, candidate := range append([]string{binding}, r.s.servableBindings(model, binding)...) {
+		if _, ok := enabled[candidate]; !ok {
+			continue
+		}
+		if permitted, refusal := r.s.forcedModelBinding(ctx, model, candidate); refusal == nil && permitted == candidate {
+			return candidate, true
+		}
+	}
+	return "", false
 }
 
 type forceModelControls struct {

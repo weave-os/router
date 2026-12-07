@@ -639,3 +639,20 @@ func TestForceModelCommand_ReachableProviderStillForces(t *testing.T) {
 	require.Len(t, store.upserts, 1)
 	assert.Equal(t, providers.ProviderAnthropic, store.upserts[0].Provider)
 }
+
+// TestForceModelBinding_FallsBackToAReachableBinding: a model with several
+// bindings forces onto one the request can reach rather than being refused
+// because its preferred binding is unreachable.
+func TestForceModelBinding_FallsBackToAReachableBinding(t *testing.T) {
+	svc := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, &recordingPinStore{}, false,
+		providers.ProviderOpenAI, "gpt-5.4", nil)).
+		WithDeploymentKeyedProviders(keyed(providers.ProviderBedrock, providers.ProviderOpenRouter))
+	resolver := forceModelResolver{s: svc, surface: providers.ProviderOpenAI, headers: http.Header{}}
+
+	binding, ok := resolver.reachableBinding(context.Background(), multiBindingModel, providers.ProviderBedrock, keyed(providers.ProviderOpenRouter))
+	require.True(t, ok)
+	assert.Equal(t, providers.ProviderOpenRouter, binding)
+
+	_, ok = resolver.reachableBinding(context.Background(), multiBindingModel, providers.ProviderBedrock, keyed(providers.ProviderOpenAI))
+	assert.False(t, ok, "no binding of the model is reachable")
+}
