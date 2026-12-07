@@ -17,23 +17,18 @@ func WithExternalKeys(ctx context.Context, keys []*auth.ExternalAPIKey, headers 
 }
 
 func WithSharedSurfaceKeys(keys []*auth.ExternalAPIKey) []*auth.ExternalAPIKey {
-	stored := make(map[string]struct{}, len(keys))
-	for _, key := range keys {
-		stored[key.Provider] = struct{}{}
+	if slices.ContainsFunc(keys, func(key *auth.ExternalAPIKey) bool {
+		return key.Provider == providers.ProviderConcentrateAnthropic
+	}) {
+		return keys
 	}
-	out := slices.Clip(keys)
-	for _, key := range keys {
-		surface, ok := providers.SharedKeySurface(key.Provider)
-		if !ok || key.BaseURL != "" {
-			continue
-		}
-		if _, exists := stored[surface]; exists {
-			continue
-		}
-		sibling := *key
-		sibling.Provider = surface
-		out = append(out, &sibling)
-		stored[surface] = struct{}{}
+	i := slices.IndexFunc(keys, func(key *auth.ExternalAPIKey) bool {
+		return key.Provider == providers.ProviderConcentrate && key.BaseURL == ""
+	})
+	if i < 0 {
+		return keys
 	}
-	return out
+	messagesKey := *keys[i]
+	messagesKey.Provider = providers.ProviderConcentrateAnthropic
+	return append(slices.Clip(keys), &messagesKey)
 }
