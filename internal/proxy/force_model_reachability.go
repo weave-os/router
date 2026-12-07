@@ -28,15 +28,28 @@ func (r forceModelResolver) reachableBinding(ctx context.Context, model, binding
 	if enabled == nil {
 		return binding, true
 	}
-	for _, candidate := range append([]string{binding}, r.s.servableBindings(model, binding)...) {
-		if _, ok := enabled[candidate]; !ok {
-			continue
-		}
-		if permitted, refusal := r.s.forcedModelBinding(ctx, model, candidate); refusal == nil && permitted == candidate {
+	gateways := r.s.gatewayProvidersForRequest(ctx)
+	candidates := append([]string{binding}, r.s.servableBindings(model, binding)...)
+	if len(gateways) > 0 {
+		candidates = r.s.customBindingsForRequest(ctx)[model]
+	}
+	for _, candidate := range candidates {
+		if _, ok := enabled[candidate]; ok && r.permitsBinding(ctx, gateways, model, candidate) {
 			return candidate, true
 		}
 	}
 	return "", false
+}
+
+func (r forceModelResolver) permitsBinding(ctx context.Context, gateways map[string]struct{}, model, candidate string) bool {
+	permitted, refusal := r.s.forcedModelBinding(ctx, model, candidate)
+	if refusal != nil {
+		return false
+	}
+	if _, gateway := gateways[candidate]; gateway {
+		return true
+	}
+	return permitted == candidate
 }
 
 func (r forceModelResolver) servedBinding(ctx context.Context, model, provider string, enabled map[string]struct{}) (string, *ForcedModelExcludedError) {

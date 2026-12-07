@@ -713,3 +713,21 @@ func TestRouteCommands_UnreachableHeaderWritesNoCommandPin(t *testing.T) {
 	require.ErrorIs(t, applyErr, ErrForcedModelExcluded)
 	assert.Empty(t, store.upserts, "a refused route request must not persist the command's pin")
 }
+
+// TestForceModelBinding_FallsBackToAReachableGatewayAlias: with several gateway
+// keys aliasing one model, a force lands on an alias this request can reach
+// even when it is not the first alias.
+func TestForceModelBinding_FallsBackToAReachableGatewayAlias(t *testing.T) {
+	svc := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, &recordingPinStore{}, false,
+		providers.ProviderOpenAI, "gpt-5.4", nil))
+	ctx := ctxWithExternalKeys(
+		&auth.ExternalAPIKey{Provider: providers.ProviderAnthropicGateway, Plaintext: []byte("synthetic-a"), ModelAliases: map[string]string{multiBindingModel: "alias-a"}},
+		&auth.ExternalAPIKey{Provider: providers.ProviderOpenAIGateway, Plaintext: []byte("synthetic-b"), ModelAliases: map[string]string{multiBindingModel: "alias-b"}},
+	)
+	resolver := forceModelResolver{s: svc}
+
+	binding, ok := resolver.reachableBinding(ctx, multiBindingModel, providers.ProviderAnthropicGateway, keyed(providers.ProviderOpenAIGateway))
+
+	require.True(t, ok)
+	assert.Equal(t, providers.ProviderOpenAIGateway, binding)
+}
