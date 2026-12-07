@@ -1,6 +1,7 @@
 package candidates
 
 import (
+	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/sessionpin"
@@ -10,6 +11,7 @@ type ForcedPinVerdict struct {
 	Serve               bool
 	PastContextEstimate bool
 	PastImageCap        bool
+	PastUnsignedHistory bool
 	DropReason          string
 	TierFloor           catalog.Tier
 	ExcludeModel        bool
@@ -27,6 +29,10 @@ func JudgeForceModelPin(pin sessionpin.Pin, req router.Request) ForcedPinVerdict
 		verdict.PastImageCap = true
 		excluded = false
 	}
+	if excluded && placeholderSignsUnsignedHistory(pin, req) {
+		verdict.PastUnsignedHistory = true
+		excluded = false
+	}
 	if !excluded && pinProviderEnabled(pin, req) && imageCapable {
 		verdict.Serve = true
 		return verdict
@@ -40,6 +46,10 @@ func JudgeUserForcedPin(pin sessionpin.Pin, req router.Request) ForcedPinVerdict
 	providerEnabled := pinProviderEnabled(pin, req)
 	imageCapable := PinServesImages(pin, req)
 	verdict := ForcedPinVerdict{TierFloor: catalog.TierUnknown}
+	if excluded && placeholderSignsUnsignedHistory(pin, req) {
+		verdict.PastUnsignedHistory = true
+		excluded = false
+	}
 	if !excluded && providerEnabled && imageCapable {
 		verdict.Serve = true
 		return verdict
@@ -61,6 +71,11 @@ func (v ForcedPinVerdict) withDropEffects(pin sessionpin.Pin, excluded, imageCap
 	}
 	v.ExcludeModel = !imageCapable
 	return v
+}
+
+func placeholderSignsUnsignedHistory(pin sessionpin.Pin, req router.Request) bool {
+	_, unsigned := req.Candidates.UnsignedHistoryExcludedModels[pin.Model]
+	return unsigned && providers.FamilyFor(pin.Provider) == providers.FamilyGemini
 }
 
 func pinProviderEnabled(pin sessionpin.Pin, req router.Request) bool {

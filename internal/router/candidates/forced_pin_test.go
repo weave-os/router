@@ -59,3 +59,39 @@ func TestJudgeUserForcedPinExcludesATextOnlyModelFromAnImageTurn(t *testing.T) {
 	assert.True(t, verdict.ExcludeModel)
 	assert.Equal(t, catalog.TierFor(pin.Model), verdict.TierFloor)
 }
+
+func TestJudgeForceModelPinServesPastUnsignedToolHistory(t *testing.T) {
+	pin := sessionpin.Pin{Provider: "google", Model: router.ModelGemini4Neon}
+	var req router.Request
+	req.Candidates.ExcludedModels = map[string]struct{}{pin.Model: {}}
+	req.Candidates.UnsignedHistoryExcludedModels = map[string]struct{}{pin.Model: {}}
+
+	verdict := candidates.JudgeForceModelPin(pin, req)
+
+	assert.True(t, verdict.Serve)
+	assert.True(t, verdict.PastUnsignedHistory)
+}
+
+func TestJudgeUserForcedPinServesPastUnsignedToolHistory(t *testing.T) {
+	pin := sessionpin.Pin{Provider: "google", Model: router.ModelGemini4Neon}
+	var req router.Request
+	req.Candidates.ExcludedModels = map[string]struct{}{pin.Model: {}}
+	req.Candidates.UnsignedHistoryExcludedModels = map[string]struct{}{pin.Model: {}}
+
+	verdict := candidates.JudgeUserForcedPin(pin, req)
+
+	assert.True(t, verdict.Serve)
+	assert.True(t, verdict.PastUnsignedHistory)
+}
+
+func TestJudgeForceModelPinDropsUnsignedToolHistoryOffTheGeminiWire(t *testing.T) {
+	pin := sessionpin.Pin{Provider: "anthropic_gateway", Model: router.ModelGemini4Neon}
+	var req router.Request
+	req.Candidates.ExcludedModels = map[string]struct{}{pin.Model: {}}
+	req.Candidates.UnsignedHistoryExcludedModels = map[string]struct{}{pin.Model: {}}
+
+	verdict := candidates.JudgeForceModelPin(pin, req)
+
+	assert.False(t, verdict.Serve)
+	assert.Equal(t, "excluded", verdict.DropReason)
+}
