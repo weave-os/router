@@ -58,3 +58,45 @@ func TestAnthropicToolResultsAreEmittedInCallOrder(t *testing.T) {
 		})
 	}
 }
+
+// Reordering must not move a result away from a call it already lines up with.
+func TestAnthropicToolResultOrderIsKeptForSplitTurnsAndRepeatedIDs(t *testing.T) {
+	cases := map[string]string{
+		"consecutive assistant messages": `[
+			{"role":"user","content":"go"},
+			{"role":"assistant","content":[
+				{"type":"tool_use","id":"toolu_a","name":"lookup","input":{}},
+				{"type":"tool_use","id":"toolu_b","name":"lookup","input":{}}]},
+			{"role":"assistant","content":[
+				{"type":"tool_use","id":"toolu_c","name":"lookup","input":{}}]},
+			{"role":"user","content":[
+				{"type":"tool_result","tool_use_id":"toolu_a","content":"1"},
+				{"type":"tool_result","tool_use_id":"toolu_b","content":"2"},
+				{"type":"tool_result","tool_use_id":"toolu_c","content":"3"}]}]`,
+		"repeated tool_use id": `[
+			{"role":"user","content":"go"},
+			{"role":"assistant","content":[
+				{"type":"tool_use","id":"toolu_a","name":"lookup","input":{}},
+				{"type":"tool_use","id":"toolu_b","name":"lookup","input":{}},
+				{"type":"tool_use","id":"toolu_a","name":"lookup","input":{}}]},
+			{"role":"user","content":[
+				{"type":"tool_result","tool_use_id":"toolu_a","content":"1"},
+				{"type":"tool_result","tool_use_id":"toolu_b","content":"2"},
+				{"type":"tool_result","tool_use_id":"toolu_a","content":"3"}]}]`,
+	}
+	for name, messages := range cases {
+		t.Run(name, func(t *testing.T) {
+			env, err := translate.ParseAnthropic([]byte(`{"model":"claude-sonnet-5-5","max_tokens":100,"messages":` + messages + `}`))
+			require.NoError(t, err)
+
+			prepared, err := env.PrepareOpenAI(http.Header{}, translate.EmitOptions{TargetModel: "gpt-4.1-mini"})
+			require.NoError(t, err)
+
+			var got []string
+			for _, r := range gjson.GetBytes(prepared.Body, `messages.#(role=="tool")#.content`).Array() {
+				got = append(got, r.String())
+			}
+			assert.Equal(t, []string{"1", "2", "3"}, got)
+		})
+	}
+}

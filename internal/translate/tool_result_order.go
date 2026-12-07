@@ -14,16 +14,25 @@ func anthropicMessagesInCallOrder(body []byte) gjson.Result {
 	if !messages.IsArray() {
 		return messages
 	}
-	var rank map[string]int
+	rank := make(map[string]int)
 	var raws []string
-	changed := false
+	changed, repeated, inAssistantRun := false, false, false
 	for _, msg := range messages.Array() {
 		raw := msg.Raw
 		if msg.Get("role").String() == "assistant" {
-			rank = toolUseRank(msg.Get("content"))
-		} else if content, ok := toolResultsByRank(msg.Get("content"), rank); ok {
-			if updated, err := sjson.SetRaw(raw, "content", content); err == nil {
-				raw, changed = updated, true
+			if !inAssistantRun {
+				clear(rank)
+				repeated = false
+			}
+			inAssistantRun = true
+			repeated = addToolUseRank(rank, msg.Get("content")) || repeated
+		} else {
+			inAssistantRun = false
+			// A repeated id has no single call position, so keep the client's order.
+			if content, ok := toolResultsByRank(msg.Get("content"), rank); ok && !repeated {
+				if updated, err := sjson.SetRaw(raw, "content", content); err == nil {
+					raw, changed = updated, true
+				}
 			}
 		}
 		raws = append(raws, raw)
@@ -34,14 +43,19 @@ func anthropicMessagesInCallOrder(body []byte) gjson.Result {
 	return gjson.Parse("[" + strings.Join(raws, ",") + "]")
 }
 
-func toolUseRank(content gjson.Result) map[string]int {
-	rank := make(map[string]int)
+func addToolUseRank(rank map[string]int, content gjson.Result) (repeated bool) {
 	for _, block := range content.Array() {
-		if block.Get("type").String() == "tool_use" {
-			rank[block.Get("id").String()] = len(rank)
+		if block.Get("type").String() != "tool_use" {
+			continue
 		}
+		id := block.Get("id").String()
+		if _, seen := rank[id]; seen {
+			repeated = true
+			continue
+		}
+		rank[id] = len(rank)
 	}
-	return rank
+	return repeated
 }
 
 func toolResultsByRank(content gjson.Result, rank map[string]int) (string, bool) {
