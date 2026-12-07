@@ -46,6 +46,20 @@ func (r *CredentialSubjectRepo) GetCredentialSubject(ctx context.Context, subjec
 	}, nil
 }
 
+func (r *CredentialSubjectRepo) GetSubscriberForEmail(ctx context.Context, installationID, email string) (string, error) {
+	installationUUID, err := uuid.Parse(installationID)
+	if err != nil {
+		return "", err
+	}
+	subjectID, err := dbbudget.Queries(r.pool).GetCredentialSubjectForRequestEmail(ctx, sqlc.GetCredentialSubjectForRequestEmailParams{
+		InstallationID: installationUUID, Email: email,
+	})
+	if err != nil {
+		return "", err
+	}
+	return subjectID.String(), nil
+}
+
 func (r *CredentialSubjectRepo) CreatePending(ctx context.Context, externalID string, key auth.CreateAPIKeyParams) (*auth.APIKey, error) {
 	installationID, err := uuid.Parse(key.InstallationID)
 	if err != nil {
