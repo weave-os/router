@@ -36,6 +36,7 @@ type exportedPrice struct {
 type exportedLongContext struct {
 	ThresholdTokens int `json:"threshold_tokens"`
 	exportedPrice
+	Above *exportedLongContext `json:"above,omitempty"`
 }
 
 type exportedFastPrice struct {
@@ -167,14 +168,22 @@ func exportModel(model catalog.Model, routable bool) (exportedModel, error) {
 }
 
 func exportLongContext(price catalog.Pricing, provider string) (*exportedLongContext, error) {
-	if price.LongContext == nil {
+	return exportLongContextStep(price, price.LongContext, provider)
+}
+
+func exportLongContextStep(price catalog.Pricing, step *catalog.LongContextPricing, provider string) (*exportedLongContext, error) {
+	if step == nil {
 		return nil, nil
 	}
-	longContextPrice, err := exportPrice(price.ForInputTokens(price.LongContext.ThresholdTokens+1), provider)
+	longContextPrice, err := exportPrice(price.ForInputTokens(step.ThresholdTokens+1), provider)
 	if err != nil {
 		return nil, err
 	}
-	return &exportedLongContext{ThresholdTokens: price.LongContext.ThresholdTokens, exportedPrice: longContextPrice}, nil
+	above, err := exportLongContextStep(price, step.Above, provider)
+	if err != nil {
+		return nil, err
+	}
+	return &exportedLongContext{ThresholdTokens: step.ThresholdTokens, exportedPrice: longContextPrice, Above: above}, nil
 }
 
 func modelVendor(modelID, rosterID, primaryProvider string) string {

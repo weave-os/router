@@ -1,5 +1,5 @@
 {
-  "pricing_version": "catalog-sha256:f4b5b4bd270c5339",
+  "pricing_version": "catalog-sha256:37ce18dea413835e",
   "models": [
     {
       "id": "claude-fable-5",
@@ -791,10 +791,18 @@
       "roster_id": "google/gemini-3.1-pro-preview",
       "price": {
         "input_pico_usd_per_token": 2000000,
-        "output_pico_usd_per_token": 8000000,
+        "output_pico_usd_per_token": 12000000,
         "cache_read_pico_usd_per_token": 200000,
         "cache_write_pico_usd_per_token": 2500000,
         "cache_write_1h_pico_usd_per_token": 2500000
+      },
+      "long_context": {
+        "threshold_tokens": 200000,
+        "input_pico_usd_per_token": 4000000,
+        "output_pico_usd_per_token": 18000000,
+        "cache_read_pico_usd_per_token": 400000,
+        "cache_write_pico_usd_per_token": 5000000,
+        "cache_write_1h_pico_usd_per_token": 5000000
       }
     },
     {
@@ -1953,9 +1961,17 @@
       "price": {
         "input_pico_usd_per_token": 2000000,
         "output_pico_usd_per_token": 6000000,
-        "cache_read_pico_usd_per_token": 500000,
+        "cache_read_pico_usd_per_token": 300000,
         "cache_write_pico_usd_per_token": 2500000,
         "cache_write_1h_pico_usd_per_token": 2500000
+      },
+      "long_context": {
+        "threshold_tokens": 200000,
+        "input_pico_usd_per_token": 4000000,
+        "output_pico_usd_per_token": 12000000,
+        "cache_read_pico_usd_per_token": 600000,
+        "cache_write_pico_usd_per_token": 5000000,
+        "cache_write_1h_pico_usd_per_token": 5000000
       }
     },
     {
@@ -1979,6 +1995,14 @@
         "cache_read_pico_usd_per_token": 500000,
         "cache_write_pico_usd_per_token": 2500000,
         "cache_write_1h_pico_usd_per_token": 2500000
+      },
+      "long_context": {
+        "threshold_tokens": 200000,
+        "input_pico_usd_per_token": 4000000,
+        "output_pico_usd_per_token": 12000000,
+        "cache_read_pico_usd_per_token": 1000000,
+        "cache_write_pico_usd_per_token": 5000000,
+        "cache_write_1h_pico_usd_per_token": 5000000
       }
     },
     {
@@ -1994,6 +2018,14 @@
         "cache_read_pico_usd_per_token": 500000,
         "cache_write_pico_usd_per_token": 2500000,
         "cache_write_1h_pico_usd_per_token": 2500000
+      },
+      "long_context": {
+        "threshold_tokens": 200000,
+        "input_pico_usd_per_token": 4000000,
+        "output_pico_usd_per_token": 12000000,
+        "cache_read_pico_usd_per_token": 1000000,
+        "cache_write_pico_usd_per_token": 5000000,
+        "cache_write_1h_pico_usd_per_token": 5000000
       }
     },
     {
@@ -2513,7 +2545,15 @@
         "output_pico_usd_per_token": 15000000,
         "cache_read_pico_usd_per_token": 1000000,
         "cache_write_pico_usd_per_token": 6250000,
-        "cache_write_1h_pico_usd_per_token": 6250000
+        "cache_write_1h_pico_usd_per_token": 6250000,
+        "above": {
+          "threshold_tokens": 128000,
+          "input_pico_usd_per_token": 6250000,
+          "output_pico_usd_per_token": 18500000,
+          "cache_read_pico_usd_per_token": 1250000,
+          "cache_write_pico_usd_per_token": 7812500,
+          "cache_write_1h_pico_usd_per_token": 7812500
+        }
       }
     },
     {
@@ -2646,9 +2686,17 @@
       "price": {
         "input_pico_usd_per_token": 2000000,
         "output_pico_usd_per_token": 6000000,
-        "cache_read_pico_usd_per_token": 500000,
+        "cache_read_pico_usd_per_token": 300000,
         "cache_write_pico_usd_per_token": 2500000,
         "cache_write_1h_pico_usd_per_token": 2500000
+      },
+      "long_context": {
+        "threshold_tokens": 200000,
+        "input_pico_usd_per_token": 4000000,
+        "output_pico_usd_per_token": 12000000,
+        "cache_read_pico_usd_per_token": 600000,
+        "cache_write_pico_usd_per_token": 5000000,
+        "cache_write_1h_pico_usd_per_token": 5000000
       }
     },
     {
@@ -2664,6 +2712,14 @@
         "cache_read_pico_usd_per_token": 500000,
         "cache_write_pico_usd_per_token": 2500000,
         "cache_write_1h_pico_usd_per_token": 2500000
+      },
+      "long_context": {
+        "threshold_tokens": 200000,
+        "input_pico_usd_per_token": 4000000,
+        "output_pico_usd_per_token": 12000000,
+        "cache_read_pico_usd_per_token": 1000000,
+        "cache_write_pico_usd_per_token": 5000000,
+        "cache_write_1h_pico_usd_per_token": 5000000
       }
     },
     {
@@ -2679,6 +2735,14 @@
         "cache_read_pico_usd_per_token": 500000,
         "cache_write_pico_usd_per_token": 2500000,
         "cache_write_1h_pico_usd_per_token": 2500000
+      },
+      "long_context": {
+        "threshold_tokens": 200000,
+        "input_pico_usd_per_token": 4000000,
+        "output_pico_usd_per_token": 12000000,
+        "cache_read_pico_usd_per_token": 1000000,
+        "cache_write_pico_usd_per_token": 5000000,
+        "cache_write_1h_pico_usd_per_token": 5000000
       }
     },
     {
