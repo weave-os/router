@@ -89,10 +89,12 @@ function fixture(t, { createDatabase = true } = {}) {
 }
 
 test("adds a header-authenticated Anthropic provider and keeps other providers", (t) => {
-  const { run, rows, weave } = fixture(t);
+  const { database, run, rows, weave } = fixture(t);
+  fs.chmodSync(database, 0o644);
   const command = run([]);
   assert.equal(command.status, 0, command.stderr);
   assert.doesNotMatch(command.stdout + command.stderr, /rk_fixture_key/);
+  if (process.platform !== "win32") assert.equal(fs.statSync(database).mode & 0o777, 0o600);
   const provider = weave();
   assert.equal(provider.name, "Weave Router");
   assert.equal(provider.type, "anthropic");

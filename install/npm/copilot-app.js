@@ -195,10 +195,21 @@ function runSql(database, statements) {
     if (sqlite3Run.error?.code === "ENOENT") throw new Error("Use Node.js 22.13 or newer, or install the sqlite3 command, and retry.");
     if (sqlite3Run.status !== 0) error = (sqlite3Run.stderr || sqlite3Run.error?.message || "sqlite3 failed").trim();
   }
-  if (!error) return;
+  if (!error) {
+    restrictToOwner(database);
+    return;
+  }
   if (/locked|busy/i.test(error)) throw new Error(quitApp);
   if (/no such (table|column)/i.test(error)) throw new Error("This GitHub Copilot app version stores providers differently. Update the app and retry.");
   throw new Error(`Couldn't update ${database}: ${error}`);
+}
+
+// The provider row holds the Router key, so only the owner may read the database.
+function restrictToOwner(database) {
+  if (process.platform === "win32") return;
+  for (const file of [database, `${database}-wal`, `${database}-shm`]) {
+    if (fs.existsSync(file)) fs.chmodSync(file, 0o600);
+  }
 }
 
 function loadSqlite() {
@@ -218,8 +229,8 @@ function databaseOpenElsewhere(database) {
     try {
       fs.closeSync(fs.openSync(database, fs.constants.O_RDWR | fs.constants.UV_FS_O_EXLOCK));
       return false;
-    } catch (error) {
-      return error.code === "EBUSY";
+    } catch {
+      return true;
     }
   }
   if (process.platform === "linux") {
@@ -239,7 +250,10 @@ function databaseOpenElsewhere(database) {
       }
     });
   }
-  return spawnSync("lsof", ["-t", "--", database], { stdio: "ignore" }).status === 0;
+  const lsof = spawnSync("lsof", ["-t", "--", database], { stdio: "ignore" });
+  if (lsof.status === 0) return true;
+  if (lsof.status === 1) return false;
+  throw new Error(`Couldn't check whether the GitHub Copilot app is running (lsof is unavailable). ${quitApp}`);
 }
 
 async function promptKey() {
