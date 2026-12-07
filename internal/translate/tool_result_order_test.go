@@ -59,8 +59,8 @@ func TestAnthropicToolResultsAreEmittedInCallOrder(t *testing.T) {
 	}
 }
 
-// Reordering must not move a result away from a call it already lines up with.
-func TestAnthropicToolResultOrderIsKeptForSplitTurnsAndRepeatedIDs(t *testing.T) {
+// Each result takes the position of its own call, including when an id repeats.
+func TestAnthropicToolResultOrderForSplitTurnsAndRepeatedIDs(t *testing.T) {
 	cases := map[string]string{
 		"consecutive assistant messages": `[
 			{"role":"user","content":"go"},
@@ -82,6 +82,17 @@ func TestAnthropicToolResultOrderIsKeptForSplitTurnsAndRepeatedIDs(t *testing.T)
 			{"role":"user","content":[
 				{"type":"tool_result","tool_use_id":"toolu_a","content":"1"},
 				{"type":"tool_result","tool_use_id":"toolu_b","content":"2"},
+				{"type":"tool_result","tool_use_id":"toolu_a","content":"3"}]}]`,
+		"repeated id next to completion-order results": `[
+			{"role":"user","content":"go"},
+			{"role":"assistant","content":[
+				{"type":"tool_use","id":"toolu_a","name":"lookup","input":{}},
+				{"type":"tool_use","id":"toolu_b","name":"lookup","input":{}}]},
+			{"role":"assistant","content":[
+				{"type":"tool_use","id":"toolu_a","name":"lookup","input":{}}]},
+			{"role":"user","content":[
+				{"type":"tool_result","tool_use_id":"toolu_b","content":"2"},
+				{"type":"tool_result","tool_use_id":"toolu_a","content":"1"},
 				{"type":"tool_result","tool_use_id":"toolu_a","content":"3"}]}]`,
 	}
 	for name, messages := range cases {
