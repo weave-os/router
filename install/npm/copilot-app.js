@@ -9,7 +9,7 @@ const modelRowId = "weave-router-auto";
 const providerName = "Weave Router";
 const hostedBaseUrl = "https://router.weaveos.com";
 const quitApp = "Quit the GitHub Copilot app (including from the system tray or menu bar) and retry.";
-const identityHeaders = ["X-Weave-Router-Key", "X-Weave-User-Email", "X-Weave-User-Name"];
+const identityHeaders = ["X-Weave-User-Email", "X-Weave-User-Name"];
 const usage = "Usage: npx @weave-os/router --copilot --app [--base-url URL | --local] [--uninstall]";
 
 async function setupCopilotApp(args) {
@@ -54,7 +54,11 @@ async function setupCopilotApp(args) {
       `DELETE FROM model_providers WHERE id = ${quote(providerId)}
          AND NOT EXISTS (SELECT 1 FROM provider_models WHERE provider_id = ${quote(providerId)});`,
     ]);
-    console.log("Removed Weave Router from the GitHub Copilot app. Other providers were left unchanged.");
+    if (savedAppProvider(database)) {
+      console.log("Removed the Weave Router model. The Weave Router provider and its saved key were kept because other models use it; delete those models in the app to remove it.");
+    } else {
+      console.log("Removed Weave Router from the GitHub Copilot app. Other providers were left unchanged.");
+    }
     return;
   }
 
@@ -63,16 +67,16 @@ async function setupCopilotApp(args) {
   const saved = [savedAppProvider(database), savedCliProvider(copilotHome)].filter(Boolean);
   const explicitUrl = baseUrl ?? process.env.WEAVE_ROUTER_URL;
   const root = explicitUrl ? apiRoot(explicitUrl) : (saved[0]?.root ?? hostedBaseUrl);
-  const savedHeaders = Object.assign({}, ...saved
-    .filter((provider) => provider.root === root)
-    .reverse()
-    .map((provider) => provider.headers));
-  const headers = Object.fromEntries(identityHeaders
-    .filter((name) => typeof savedHeaders[name] === "string" && savedHeaders[name])
-    .map((name) => [name, savedHeaders[name]]));
-  headers["X-App"] = "copilot";
-  const key = process.env.WEAVE_ROUTER_KEY || headers["X-Weave-Router-Key"] || await promptKey();
+  const savedProvider = saved.find((provider) => provider.root === root && savedKey(provider));
+  const reusableKey = savedProvider ? savedKey(savedProvider) : "";
+  const key = process.env.WEAVE_ROUTER_KEY || reusableKey || await promptKey();
   if (!key || /[\s"\\]/.test(key)) throw new Error("Set WEAVE_ROUTER_KEY to your Router key and retry.");
+  // Identity headers belong to the saved key's owner, so they travel only with that key.
+  const identity = reusableKey === key ? savedProvider.headers : {};
+  const headers = Object.fromEntries(identityHeaders
+    .filter((name) => typeof identity[name] === "string" && identity[name])
+    .map((name) => [name, identity[name]]));
+  headers["X-App"] = "copilot";
   headers["X-Weave-Router-Key"] = key;
   // The key travels in a header with authKind "none" so the app never stores it
   // in the OS keychain or forwards it as an Anthropic credential.
@@ -98,6 +102,12 @@ async function setupCopilotApp(args) {
 }
 
 function apiRoot(baseUrl) {
+  const url = routerUrl(baseUrl);
+  url.pathname = url.pathname.replace(/\/+$/, "").replace(/\/v1(\/messages)?$/, "");
+  return url.href.replace(/\/+$/, "");
+}
+
+function routerUrl(baseUrl) {
   let url;
   try {
     url = new URL(baseUrl);
@@ -109,15 +119,27 @@ function apiRoot(baseUrl) {
       || url.username || url.password || url.search || url.hash) {
     throw new Error("Use an HTTPS Router URL or a loopback HTTP URL, without credentials, query parameters, or a fragment.");
   }
-  url.pathname = url.pathname.replace(/\/+$/, "").replace(/\/v1(\/messages)?$/, "");
+  return url;
+}
+
+// Saved URLs are already normalized, so only the CLI's OpenAI "/v1" suffix is removed.
+function savedRoot(baseUrl, versionSuffix = "") {
+  const url = routerUrl(baseUrl);
+  url.pathname = url.pathname.replace(/\/+$/, "");
+  if (versionSuffix && url.pathname.endsWith(versionSuffix)) url.pathname = url.pathname.slice(0, -versionSuffix.length);
   return url.href.replace(/\/+$/, "");
+}
+
+function savedKey(provider) {
+  const key = provider.headers?.["X-Weave-Router-Key"];
+  return typeof key === "string" ? key : "";
 }
 
 function savedCliProvider(copilotHome) {
   try {
     const config = JSON.parse(fs.readFileSync(path.join(copilotHome, "providers.json"), "utf8"));
     const provider = config.providers?.find((entry) => entry?.name === "weave");
-    return provider ? { root: apiRoot(provider.baseUrl), headers: provider.headers ?? {} } : undefined;
+    return provider ? { root: savedRoot(provider.baseUrl, provider.type === "openai" ? "/v1" : ""), headers: provider.headers ?? {} } : undefined;
   } catch {
     return undefined;
   }
@@ -126,7 +148,7 @@ function savedCliProvider(copilotHome) {
 function savedAppProvider(database) {
   try {
     const settings = JSON.parse(querySettings(database));
-    return { root: apiRoot(settings.baseUrl), headers: JSON.parse(settings.headersJson || "{}") };
+    return { root: savedRoot(settings.baseUrl), headers: JSON.parse(settings.headersJson || "{}") };
   } catch {
     return undefined;
   }

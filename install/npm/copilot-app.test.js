@@ -205,9 +205,36 @@ test("uninstall removes only the Weave Router rows", (t) => {
   const db = new DatabaseSync(database);
   db.exec("INSERT INTO provider_models (id, provider_id, model_id, display_name) VALUES ('user-model', 'weave-router', 'claude-opus', 'Opus')");
   db.close();
-  assert.equal(run(["--uninstall"], { key: "" }).status, 0);
+  const kept = run(["--uninstall"], { key: "" });
+  assert.equal(kept.status, 0, kept.stderr);
+  assert.match(kept.stdout, /provider and its saved key were kept/);
   assert.deepEqual(rows().providers.map((row) => row.id), ["other", "weave-router"]);
   assert.deepEqual(rows().models.map((row) => row.id), ["other-model", "user-model"]);
+});
+
+test("keeps saved mount paths and sends CLI identity only with the CLI key", (t) => {
+  const { copilotHome, run, weave } = fixture(t);
+  fs.writeFileSync(path.join(copilotHome, "providers.json"), JSON.stringify({
+    providers: [{
+      name: "weave",
+      type: "anthropic",
+      baseUrl: "https://example.test/v1",
+      headers: { "X-Weave-Router-Key": "rk_cli", "X-Weave-User-Email": "dev@example.test" },
+    }],
+  }));
+  const reuse = run([], { key: "" });
+  assert.equal(reuse.status, 0, reuse.stderr);
+  assert.equal(weave().settings.baseUrl, "https://example.test/v1");
+  assert.equal(weave().headers["X-Weave-User-Email"], "dev@example.test");
+
+  const otherKey = run([], { key: "rk_app" });
+  assert.equal(otherKey.status, 0, otherKey.stderr);
+  assert.equal(weave().settings.baseUrl, "https://example.test/v1");
+  assert.deepEqual(weave().headers, { "X-App": "copilot", "X-Weave-Router-Key": "rk_app" });
+
+  const rerun = run([], { key: "" });
+  assert.equal(rerun.status, 0, rerun.stderr);
+  assert.deepEqual(weave().headers, { "X-App": "copilot", "X-Weave-Router-Key": "rk_app" });
 });
 
 test("rejects missing app data, insecure URLs, and mixed targets without writing", (t) => {
