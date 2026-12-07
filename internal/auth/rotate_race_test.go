@@ -29,6 +29,23 @@ func newStatefulAPIKeyRepo() *statefulAPIKeyRepo {
 func (r *statefulAPIKeyRepo) Create(_ context.Context, params auth.CreateAPIKeyParams) (*auth.APIKey, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.createLocked(params)
+}
+
+func (r *statefulAPIKeyRepo) Replace(_ context.Context, id string, params auth.CreateAPIKeyParams) (*auth.APIKey, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, key := range r.keys {
+		if key.ID == id && key.InstallationID == params.InstallationID && key.DeletedAt == nil {
+			now := time.Now()
+			key.DeletedAt = &now
+			return r.createLocked(params)
+		}
+	}
+	return nil, auth.ErrAPIKeyNotFound
+}
+
+func (r *statefulAPIKeyRepo) createLocked(params auth.CreateAPIKeyParams) (*auth.APIKey, error) {
 	r.nextID++
 	key := &auth.APIKey{
 		ID:             "key-" + itoa(r.nextID),
@@ -122,6 +139,10 @@ func newListHoldRepo(inner *statefulAPIKeyRepo, n int) *listHoldRepo {
 	return &listHoldRepo{inner: inner, n: n, release: make(chan struct{})}
 }
 
+func (r *listHoldRepo) Replace(ctx context.Context, id string, params auth.CreateAPIKeyParams) (*auth.APIKey, error) {
+	return r.inner.Replace(ctx, id, params)
+}
+
 func (r *listHoldRepo) Create(ctx context.Context, params auth.CreateAPIKeyParams) (*auth.APIKey, error) {
 	return r.inner.Create(ctx, params)
 }
@@ -158,6 +179,10 @@ type signalListRepo struct {
 	listed  chan struct{}
 	release chan struct{}
 	once    sync.Once
+}
+
+func (r *signalListRepo) Replace(ctx context.Context, id string, params auth.CreateAPIKeyParams) (*auth.APIKey, error) {
+	return r.inner.Replace(ctx, id, params)
 }
 
 func (r *signalListRepo) Create(ctx context.Context, params auth.CreateAPIKeyParams) (*auth.APIKey, error) {

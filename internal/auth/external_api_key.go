@@ -393,7 +393,7 @@ func trimmedValue(s *string) string {
 type ExternalAPIKeyRepository interface {
 	Create(ctx context.Context, params CreateExternalAPIKeyParams) (*ExternalAPIKey, error)
 	GetForInstallation(ctx context.Context, installationID string) ([]*ExternalAPIKey, error)
-	SoftDeleteByProvider(ctx context.Context, installationID, provider string) error
+	Replace(ctx context.Context, params CreateExternalAPIKeyParams) (*ExternalAPIKey, error)
 	UpdateModelAliases(ctx context.Context, installationID, id string, aliases map[string]string) (*ExternalAPIKey, error)
 	UpdateFundingPriority(ctx context.Context, installationID, id string, priority FundingPriority) (*ExternalAPIKey, error)
 	ActiveFundingPriority(ctx context.Context, installationID, provider string) (FundingPriority, error)

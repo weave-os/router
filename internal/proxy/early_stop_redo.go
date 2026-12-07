@@ -70,8 +70,12 @@ func (s *Service) redoEarlyStop(ctx context.Context, redo dispatch.EarlyStopRedo
 		return false, nil
 	}
 	stopped := redo.Served.Save()
-	header := redo.Header.Clone()
 	status, body := redo.Gate.TakeWithheld()
+	if len(body) == 0 {
+		return false, nil
+	}
+	header := redo.Header.Clone()
+	staged := redo.Gate.Header().Clone()
 	redo.Prelude.Discard()
 	*redo.Served.Summary = translate.ResponseSummary{}
 	*redo.Served.ReqStats = providers.RequestMutationStats{}
@@ -90,9 +94,11 @@ func (s *Service) redoEarlyStop(ctx context.Context, redo dispatch.EarlyStopRedo
 	redo.Prelude.Discard()
 	clear(redo.Header)
 	maps.Copy(redo.Header, header)
+	clear(redo.Gate.Header())
+	maps.Copy(redo.Gate.Header(), staged)
 	redo.Prelude.Seal()
 	if status != 0 {
-		redo.Prelude.WriteHeader(status)
+		redo.Gate.WriteHeader(status)
 	}
 	if _, err := redo.Gate.Write(body); err != nil {
 		return false, err

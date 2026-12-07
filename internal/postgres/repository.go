@@ -10,6 +10,7 @@ import (
 	"weave-os/router/internal/sqlc"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 type Repository struct {
@@ -378,6 +379,26 @@ func (r *apiKeyRepo) Create(ctx context.Context, params auth.CreateAPIKeyParams)
 		return nil, err
 	}
 	return toAuthAPIKey(row), nil
+}
+
+func (r *apiKeyRepo) Replace(ctx context.Context, oldID string, params auth.CreateAPIKeyParams) (*auth.APIKey, error) {
+	var created *auth.APIKey
+	err := pgx.BeginFunc(ctx, dbbudget.NewDBTX(r.tx), func(tx pgx.Tx) error {
+		store := apiKeyRepo{tx: tx}
+		count, err := store.SoftDelete(ctx, params.InstallationID, oldID)
+		if err != nil {
+			return err
+		}
+		if count != 1 {
+			return auth.ErrAPIKeyNotFound
+		}
+		created, err = store.Create(ctx, params)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return created, nil
 }
 
 func (r *apiKeyRepo) GetActiveByHashWithInstallation(ctx context.Context, keyHash string) (*auth.APIKey, *auth.Installation, error) {

@@ -168,7 +168,7 @@ func (t *messagesTurnDispatch) prepareSinks(ctx context.Context, clientSink http
 	t.sink = t.refusalObs
 	t.toolUseObs = respobserve.NewToolUseObserver(t.sink)
 	t.sink = t.toolUseObs
-	t.earlyStop = dispatch.NewEarlyStopGate(t.sink, t.log)
+	t.earlyStop = dispatch.NewEarlyStopGate(t.sink, t.preludeBuf, t.log)
 	t.sink = t.earlyStop
 	t.preludeBuf.OnDiscard = t.earlyStop.ResetAttempt
 	t.streamCut = dispatch.NewStreamCutObserver(t.s.clock.Now)

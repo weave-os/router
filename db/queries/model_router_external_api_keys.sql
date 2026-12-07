@@ -96,6 +96,9 @@ WHERE installation_id = @installation_id::uuid
   AND deleted_at IS NULL
 LIMIT 1;
 
+-- name: LockExternalAPIKeyReplacement :exec
+SELECT pg_advisory_xact_lock(hashtextextended(@replacement_key::text, 1));
+
 -- Soft-deletes the existing key for a provider before upsert.
 -- name: SoftDeleteExternalAPIKeyByProvider :exec
 UPDATE router.model_router_external_api_keys

@@ -181,6 +181,10 @@ type holdingAPIKeyRepo struct {
 	hold  *listHold
 }
 
+func (r *holdingAPIKeyRepo) Replace(ctx context.Context, id string, params auth.CreateAPIKeyParams) (*auth.APIKey, error) {
+	return r.inner.Replace(ctx, id, params)
+}
+
 func (r *holdingAPIKeyRepo) Create(ctx context.Context, params auth.CreateAPIKeyParams) (*auth.APIKey, error) {
 	return r.inner.Create(ctx, params)
 }

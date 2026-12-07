@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"os"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -109,11 +108,7 @@ func checkAdmission(ctx context.Context, pool *pgxpool.Pool, created *fixture) e
 	if err != nil {
 		return err
 	}
-	var firstAdmissions atomic.Int64
 	decide := func(ctx context.Context, admission policyregistry.SerializedAdmission) (policyregistry.SessionReleaseBinding, error) {
-		if admission.Previous == nil {
-			firstAdmissions.Add(1)
-		}
 		now, err := admission.Clock(ctx)
 		if err != nil {
 			return policyregistry.SessionReleaseBinding{}, err
@@ -149,24 +144,8 @@ func checkAdmission(ctx context.Context, pool *pgxpool.Pool, created *fixture) e
 	if err := control.ProjectProfile(ctx, externalID, []string{installation.ID}, profileKey); err != nil {
 		return err
 	}
-	group, concurrentCtx := errgroup.WithContext(ctx)
-	for range 16 {
-		group.Go(func() error {
-			_, binding, err := admissions.Admit(concurrentCtx, installation.ID, personal.ID, "conversation", decide)
-			if err != nil {
-				return err
-			}
-			if binding.BindingGeneration != 1 || binding.Target != policyregistry.TargetInternal || binding.ProfileKey != profileKey {
-				return errors.New("concurrent admission lost its original generation, enrollment or profile")
-			}
-			return nil
-		})
-	}
-	if err := group.Wait(); err != nil {
+	if err := checkConcurrentFirstAdmissions(ctx, admissions, installation.ID, personal.ID, profileKey, decide); err != nil {
 		return err
-	}
-	if firstAdmissions.Load() != 1 {
-		return fmt.Errorf("concurrent first requests created %d bindings", firstAdmissions.Load())
 	}
 	_, sharedBinding, err := admissions.Admit(ctx, installation.ID, shared.ID, "conversation", decide)
 	if err != nil {
@@ -303,6 +282,33 @@ func checkNoFixtureResidue(ctx context.Context, pool *pgxpool.Pool, installation
 	}
 	if len(residue) > 0 {
 		return fmt.Errorf("fixture rows survived cleanup: %s", strings.Join(residue, " "))
+	}
+	return nil
+}
+
+func checkConcurrentFirstAdmissions(ctx context.Context, admissions *serving.ServingAdmissionRepo, installationID, keyID, profileKey string, decide policyregistry.AdmissionDecision) error {
+	group, concurrentCtx := errgroup.WithContext(ctx)
+	var bindings [16]policyregistry.SessionReleaseBinding
+	for index := range bindings {
+		group.Go(func() error {
+			_, binding, err := admissions.Admit(concurrentCtx, installationID, keyID, "conversation", decide)
+			if err != nil {
+				return err
+			}
+			bindings[index] = binding
+			if binding.BindingGeneration != 1 || binding.Target != policyregistry.TargetInternal || binding.ProfileKey != profileKey {
+				return errors.New("concurrent admission lost its original generation, enrollment or profile")
+			}
+			return nil
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return err
+	}
+	for _, binding := range bindings[1:] {
+		if !binding.CreatedAt.Equal(bindings[0].CreatedAt) || binding.ActivationID != bindings[0].ActivationID {
+			return errors.New("concurrent first requests did not converge on one creation time and activation")
+		}
 	}
 	return nil
 }

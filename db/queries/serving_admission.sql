@@ -59,7 +59,7 @@ FOR SHARE;
 -- name: GetServingConversationLock :exec
 SELECT pg_advisory_xact_lock(hashtextextended(@admission_lock_key::text, 0));
 
--- Use database wall time after acquiring the admission lock, not transaction-start time.
+-- Use database wall time after live registry reads, not transaction-start time.
 -- name: GetServingAdmissionClock :one
 SELECT clock_timestamp()::timestamptz AS admitted_at;
 

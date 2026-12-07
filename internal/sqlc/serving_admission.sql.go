@@ -47,7 +47,7 @@ const getServingAdmissionClock = `-- name: GetServingAdmissionClock :one
 SELECT clock_timestamp()::timestamptz AS admitted_at
 `
 
-// Use database wall time after acquiring the admission lock, not transaction-start time.
+// Use database wall time after live registry reads, not transaction-start time.
 //
 //	SELECT clock_timestamp()::timestamptz AS admitted_at
 func (q *Queries) GetServingAdmissionClock(ctx context.Context) (pgtype.Timestamptz, error) {

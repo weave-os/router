@@ -35,6 +35,23 @@ type fakeAPIKeyRepository struct {
 func (f *fakeAPIKeyRepository) Create(_ context.Context, params auth.CreateAPIKeyParams) (*auth.APIKey, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	return f.createLocked(params)
+}
+
+func (f *fakeAPIKeyRepository) Replace(_ context.Context, id string, params auth.CreateAPIKeyParams) (*auth.APIKey, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, key := range f.keys {
+		if key.ID == id && key.InstallationID == params.InstallationID && key.DeletedAt == nil {
+			now := time.Now()
+			key.DeletedAt = &now
+			return f.createLocked(params)
+		}
+	}
+	return nil, auth.ErrAPIKeyNotFound
+}
+
+func (f *fakeAPIKeyRepository) createLocked(params auth.CreateAPIKeyParams) (*auth.APIKey, error) {
 	f.nextID++
 	key := &auth.APIKey{
 		ID:             fmt.Sprintf("key-%d", f.nextID),
@@ -319,7 +336,7 @@ type fakeExternalAPIKeyRepo struct {
 	createdBase           *string
 	createdAliases        map[string]string
 	createdIdentityHeader string
-	softDeletedByProvider int
+	replacements          int
 	keys                  []*auth.ExternalAPIKey
 }
 
@@ -349,9 +366,9 @@ func (f *fakeExternalAPIKeyRepo) GetForInstallation(_ context.Context, installat
 	}
 	return out, nil
 }
-func (f *fakeExternalAPIKeyRepo) SoftDeleteByProvider(context.Context, string, string) error {
-	f.softDeletedByProvider++
-	return nil
+func (f *fakeExternalAPIKeyRepo) Replace(ctx context.Context, params auth.CreateExternalAPIKeyParams) (*auth.ExternalAPIKey, error) {
+	f.replacements++
+	return f.Create(ctx, params)
 }
 func (f *fakeExternalAPIKeyRepo) SoftDelete(context.Context, string, string) error { return nil }
 func (f *fakeExternalAPIKeyRepo) UpdateModelAliases(_ context.Context, installationID, id string, aliases map[string]string) (*auth.ExternalAPIKey, error) {
@@ -512,7 +529,7 @@ func TestUpsertExternalKeyHandler_RejectsGatewayKeyWithSlashOnlyBaseURL(t *testi
 	assert.Equal(t, http.StatusBadRequest, rec.Code,
 		"a value that normalizes away to nothing leaves the same undispatchable key as omitting it")
 	assert.Equal(t, 0, repo.created)
-	assert.Equal(t, 0, repo.softDeletedByProvider,
+	assert.Equal(t, 0, repo.replacements,
 		"a rejected upsert must not take out the working key it would have replaced")
 }
 
@@ -577,7 +594,7 @@ func TestUpsertExternalKeyHandler_RejectsAliasForUnknownModel(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, rec.Code,
 		"a typo'd catalog id would silently never match a routed model, so it must fail at write time")
 	assert.Equal(t, 0, repo.created)
-	assert.Equal(t, 0, repo.softDeletedByProvider,
+	assert.Equal(t, 0, repo.replacements,
 		"a rejected upsert must not take out the working key it would have replaced")
 }
 
@@ -623,7 +640,7 @@ func TestUpsertExternalKeyHandler_RejectsReservedIdentityHeader(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, rec.Code,
 		"forwarding identity into Authorization would overwrite the upstream credential")
 	assert.Equal(t, 0, repo.created)
-	assert.Equal(t, 0, repo.softDeletedByProvider,
+	assert.Equal(t, 0, repo.replacements,
 		"a rejected upsert must not take out the working key it would have replaced")
 }
 
@@ -643,7 +660,7 @@ func TestUpsertExternalKeyHandler_RejectsCollidingHeaderDestinationsBeforeReplac
 
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Zero(t, repo.created)
-	assert.Zero(t, repo.softDeletedByProvider,
+	assert.Zero(t, repo.replacements,
 		"invalid effective configuration must leave the active key untouched")
 }
 

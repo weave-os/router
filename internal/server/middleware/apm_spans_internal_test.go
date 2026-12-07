@@ -25,6 +25,10 @@ type tracingAPIKeyRepository struct {
 	spanID trace.SpanID
 }
 
+func (*tracingAPIKeyRepository) Replace(context.Context, string, auth.CreateAPIKeyParams) (*auth.APIKey, error) {
+	return nil, errors.New("not used")
+}
+
 func (*tracingAPIKeyRepository) Create(context.Context, auth.CreateAPIKeyParams) (*auth.APIKey, error) {
 	return nil, errors.New("not used")
 }
