@@ -177,6 +177,28 @@ func TestCatalogExportLongContextUsesEffectiveCacheMultipliers(t *testing.T) {
 	}
 }
 
+func TestCatalogExportChainsLongContextSteps(t *testing.T) {
+	model := catalog.Model{ID: "multi-step-long-context", Providers: []catalog.ProviderBinding{{
+		Provider: "deepinfra",
+		Price: catalog.Pricing{InputUSDPer1M: 2.5, OutputUSDPer1M: 7.5, LongContext: &catalog.LongContextPricing{
+			ThresholdTokens: 32_000, InputUSDPer1M: 5, OutputUSDPer1M: 15,
+			Above: &catalog.LongContextPricing{ThresholdTokens: 128_000, InputUSDPer1M: 6.25, OutputUSDPer1M: 18.5},
+		}},
+	}}}
+	exported, err := exportModel(model, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := exported.LongContext
+	if first == nil || first.ThresholdTokens != 32_000 || first.InputPicoUSDPerToken != 5_000_000 || first.OutputPicoUSDPerToken != 15_000_000 {
+		t.Fatalf("first long-context step = %+v, want >32K at $5/$15", first)
+	}
+	second := first.Above
+	if second == nil || second.ThresholdTokens != 128_000 || second.InputPicoUSDPerToken != 6_250_000 || second.OutputPicoUSDPerToken != 18_500_000 || second.Above != nil {
+		t.Fatalf("second long-context step = %+v, want >128K at $6.25/$18.50 and no further step", second)
+	}
+}
+
 func TestModelIDCandidatesNormalizeDottedClaudeVersions(t *testing.T) {
 	candidates := catalog.ModelIDCandidates(" Claude-Sonnet-4.6 ")
 	if got := candidates[len(candidates)-1]; got != "claude-sonnet-4-6" {
