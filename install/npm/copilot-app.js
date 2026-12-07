@@ -61,10 +61,10 @@ async function setupCopilotApp(args) {
   const saved = [savedAppProvider(database), savedCliProvider(copilotHome)].filter(Boolean);
   const explicitUrl = baseUrl ?? process.env.WEAVE_ROUTER_URL;
   const root = explicitUrl ? apiRoot(explicitUrl) : (saved[0]?.root ?? hostedBaseUrl);
-  const source = saved.find((provider) => provider.root === root)?.headers ?? {};
+  const savedHeaders = saved.find((provider) => provider.root === root)?.headers ?? {};
   const headers = Object.fromEntries(identityHeaders
-    .filter((name) => typeof source[name] === "string" && source[name])
-    .map((name) => [name, source[name]]));
+    .filter((name) => typeof savedHeaders[name] === "string" && savedHeaders[name])
+    .map((name) => [name, savedHeaders[name]]));
   headers["X-App"] = "copilot";
   const key = process.env.WEAVE_ROUTER_KEY || headers["X-Weave-Router-Key"] || await promptKey();
   if (!key || /[\s"\\]/.test(key)) throw new Error("Set WEAVE_ROUTER_KEY to your Router key and retry.");
@@ -138,8 +138,8 @@ function querySettings(database) {
       db.close();
     }
   }
-  const result = spawnSync("sqlite3", ["-readonly", "-noheader", "-list", database, query], { encoding: "utf8" });
-  return result.status === 0 ? result.stdout.trim() : "";
+  const sqlite3Query = spawnSync("sqlite3", ["-readonly", "-noheader", "-list", database, query], { encoding: "utf8" });
+  return sqlite3Query.status === 0 ? sqlite3Query.stdout.trim() : "";
 }
 
 function quote(value) {

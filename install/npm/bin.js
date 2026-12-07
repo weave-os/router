@@ -29,9 +29,9 @@ if (args.includes("--app")) {
     console.error("Weave Router: Pass either --app or --vscode, not both.");
     process.exit(1);
   }
-  const result = spawnSync(process.execPath, [path.join(__dirname, "copilot-app.js"), ...args], { stdio: "inherit" });
-  if (result.error) console.error("Weave Router:", result.error.message);
-  process.exit(result.status ?? 1);
+  const copilotApp = spawnSync(process.execPath, [path.join(__dirname, "copilot-app.js"), ...args], { stdio: "inherit" });
+  if (copilotApp.error) console.error("Weave Router:", copilotApp.error.message);
+  process.exit(copilotApp.status ?? 1);
 }
 
 if (args.includes("--vscode")) {
