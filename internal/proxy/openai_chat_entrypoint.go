@@ -229,9 +229,9 @@ func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w 
 		nudge := codexSubscriptionReconnectNudge(ctx, r.Header, s.credentials.UsageObserver)
 		ctx = credentials.WithSuppressedCodexSubscription(ctx)
 		if codexSeatsCoverOrThrottled(ctx, s.credentials.LinkedSeatCanCover(ctx, decision.Provider, decision.Model), s.clock.Now()) {
-			ctx = withDeferredReconnectNudge(ctx, nudge)
+			ctx = withDeferredReconnectNudge(ctx, userNoticeLedgerOf(s), nudge)
 		} else {
-			ctx = withSubscriptionReconnectNudge(ctx, nudge)
+			ctx = withSubscriptionReconnectNudge(ctx, userNoticeLedgerOf(s), nudge)
 		}
 	}
 	resolvedCtx := s.resolveCredentials(ctx, decision.Provider, decision.Model, r.Header)

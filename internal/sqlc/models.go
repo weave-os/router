@@ -871,6 +871,14 @@ type RouterModelRouterUserMonthlySpend struct {
 	UpdatedAt      pgtype.Timestamptz
 }
 
+type RouterModelRouterUserNotice struct {
+	InstallationID uuid.UUID
+	RouterUserID   uuid.UUID
+	Notice         string
+	Subject        string
+	ShownAt        pgtype.Timestamptz
+}
+
 type RouterModelRouterUserSeatUsage struct {
 	RouterUserID           uuid.UUID
 	Provider               string

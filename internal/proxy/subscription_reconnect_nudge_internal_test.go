@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"testing"
 
+	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/subscriptions"
 	"weave-os/router/internal/translate"
 
@@ -14,7 +15,7 @@ import (
 
 func TestOwnCodexReconnectNudgeShowsOncePerSession(t *testing.T) {
 	for _, nudge := range []string{ownCodexPlanSpentNudge, ownCodexCredentialRejectedNudge} {
-		ctx := withSubscriptionReconnectNudge(context.Background(), nudge)
+		ctx := withSubscriptionReconnectNudge(context.Background(), conversation.UserNoticeLedger{}, nudge)
 
 		first := withSubscriptionOnlyWarningEcho(ctx, []byte(`{"input":[{"role":"user","content":"hi"}]}`))
 		notice := routerNoticeForRequest(first, http.Header{}, subscriptions.ProviderCodex, "gpt-6", "✦ **Weave Router** → gpt-6\n\n")
