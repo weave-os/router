@@ -32,7 +32,7 @@ check() { if [ "$2" = "$3" ]; then ok "$1"; else no "$1" "$2" "$3"; fi; }
 
 printf 'packaging\n'
 
-node --test "$npm_dir/windows.test.js" "$npm_dir/vscode.test.js"
+node --test "$npm_dir/windows.test.js" "$npm_dir/vscode.test.js" "$npm_dir/copilot-app.test.js"
 
 tarball="$(cd "$npm_dir" && npm pack --pack-destination "$work" 2>/dev/null | tail -1)"
 [ -f "$work/$tarball" ] || { echo "npm pack produced no tarball" >&2; exit 1; }

@@ -18,6 +18,7 @@
     "bin.js",
     "windows.js",
     "vscode.js",
+    "copilot-app.js",
     "install.sh",
     "uninstall.sh",
     "desktop-shim.js",
