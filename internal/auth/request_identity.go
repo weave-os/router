@@ -6,23 +6,14 @@ import (
 	"errors"
 )
 
-type RequestIdentityRepository interface {
-	GetSubscriberForEmail(ctx context.Context, installationID, email string) (string, error)
-}
-
-func (s *Service) WithRequestIdentities(repo RequestIdentityRepository) *Service {
-	s.requestIdentities = repo
-	return s
-}
-
 func (s *Service) AllowanceSubscriberForRequest(ctx context.Context, key *APIKey, email string) (string, error) {
 	if key.CredentialSubjectID != "" {
 		return key.CredentialSubjectID, nil
 	}
-	if s.requestIdentities == nil || email == "" || key.InstallationID == "" {
+	if s.credentialSubjects == nil || email == "" || key.InstallationID == "" {
 		return "", nil
 	}
-	subscriberID, err := s.requestIdentities.GetSubscriberForEmail(ctx, key.InstallationID, email)
+	subscriberID, err := s.credentialSubjects.GetSubscriberForEmail(ctx, key.InstallationID, email)
 	if errors.Is(err, sql.ErrNoRows) {
 		subscriberID, err = "", nil
 	}

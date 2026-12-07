@@ -70,7 +70,6 @@ type Service struct {
 	blindExperimentSessionArms *lru.Cache[string, BlindExperimentArm]
 	blindExperimentFetches     singleflight.Group
 	subscriptionAccounts       SubscriptionAccountRepository
-	requestIdentities          RequestIdentityRepository
 	codexEnrollmentVerifier    CodexEnrollmentVerifier
 	notifier                   InstallationChangeNotifier
 	now                        Clock

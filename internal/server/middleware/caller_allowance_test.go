@@ -41,7 +41,11 @@ func (p projectedEmails) GetSubscriberForEmail(_ context.Context, installationID
 	return subjectID, nil
 }
 
-type unavailableEmails struct{}
+func (projectedEmails) GetCredentialSubject(_ context.Context, subjectID, _ string) (*auth.CredentialSubject, error) {
+	return &auth.CredentialSubject{ID: subjectID, ProjectionComplete: true, AccessEnabled: true}, nil
+}
+
+type unavailableEmails struct{ projectedEmails }
 
 func (unavailableEmails) GetSubscriberForEmail(context.Context, string, string) (string, error) {
 	return "", errors.New("projection unavailable")
@@ -59,7 +63,7 @@ type callerAllowanceResult struct {
 	metered []entitlement.SubscriberID
 }
 
-func runCallerAllowance(t *testing.T, identities auth.RequestIdentityRepository, credentialSubjectID, email string) callerAllowanceResult {
+func runCallerAllowance(t *testing.T, identities auth.CredentialSubjectLookup, credentialSubjectID, email string) callerAllowanceResult {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	const routerToken = "rk_caller_allowance"
@@ -68,7 +72,7 @@ func runCallerAllowance(t *testing.T, identities auth.RequestIdentityRepository,
 	installation := &auth.Installation{ID: callerInstallationID, PoolSubjectID: callerPoolSubjectID}
 	repo := &fakeAPIKeyRepository{byHash: map[string]fakeKeyRow{hash: {apiKey: apiKey, installation: installation}}}
 	svc := auth.NewService(fakeInstallationRepository{}, repo, nil, nil, auth.NoOpAPIKeyCache{}, nil, time.Now).
-		WithRequestIdentities(identities)
+		WithCredentialSubjectLookup(identities)
 
 	var result callerAllowanceResult
 	entitlements := &stubEntitlements{current: activeSubscriberEntitlement(), found: true, observe: func(id entitlement.SubscriberID) {

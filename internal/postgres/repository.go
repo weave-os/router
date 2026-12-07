@@ -23,7 +23,6 @@ type Repository struct {
 	BlindExperimentSessions   auth.BlindExperimentSessionRepository
 	RoutingPolicies           auth.RoutingPolicyRepository
 	SubscriptionAccounts      auth.SubscriptionAccountRepository
-	RequestIdentities         auth.RequestIdentityRepository
 	Telemetry                 *TelemetryRepo
 	Feedback                  *FeedbackRepo
 	Analytics                 *AnalyticsRepo
@@ -44,7 +43,6 @@ func NewRepository(tx sqlc.DBTX, encryptor auth.Encryptor) *Repository {
 		BlindExperimentSessions:   NewBlindExperimentSessionRepo(tx),
 		RoutingPolicies:           NewRoutingPolicyRepo(tx),
 		SubscriptionAccounts:      NewSubscriptionAccountRepo(tx),
-		RequestIdentities:         NewRequestIdentityRepo(tx),
 		Telemetry:                 NewTelemetryRepo(tx),
 		Feedback:                  NewFeedbackRepo(tx),
 		Analytics:                 NewAnalyticsRepo(tx),
