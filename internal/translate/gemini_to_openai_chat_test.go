@@ -228,7 +228,7 @@ func TestGeminiToOpenAIChatBodyNumbersInt64SchemaLimits(t *testing.T) {
 	params := gjson.GetBytes(body, "tools.0.function.parameters")
 
 	assert.JSONEq(t, `{"type":"array","maxItems":12,"minItems":1,"items":{"type":"string","minLength":2,"maxLength":80}}`, params.Get("properties.steps").Raw)
-	assert.Equal(t, gjson.Number, params.Get("properties.meta.minProperties").Type)
-	assert.Equal(t, gjson.Number, params.Get("properties.meta.maxProperties").Type)
+	assert.Equal(t, "0", params.Get("properties.meta.minProperties").Raw)
+	assert.Equal(t, "4", params.Get("properties.meta.maxProperties").Raw)
 	assert.Equal(t, gjson.String, params.Get("properties.meta.properties.maxItems.default").Type)
 }

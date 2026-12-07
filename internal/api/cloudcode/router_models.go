@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"strings"
 
+	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router/catalog"
+	"weave-os/router/internal/router/eligibility"
 )
 
 const (
@@ -17,30 +19,12 @@ const (
 	defaultOutputTokens  = 128_000
 )
 
-type routerModel struct {
-	id, displayName, apiProvider, modelProvider string
+var cloudCodeProviderEnums = map[string][2]string{
+	providers.ProviderAnthropic: {"API_PROVIDER_ANTHROPIC_VERTEX", "MODEL_PROVIDER_ANTHROPIC"},
+	providers.ProviderOpenAI:    {"API_PROVIDER_OPENAI_VERTEX", "MODEL_PROVIDER_OPENAI"},
 }
 
-var routerModels = []routerModel{
-	{"claude-opus-5-5", "Claude Opus 5.5", "API_PROVIDER_ANTHROPIC_VERTEX", "MODEL_PROVIDER_ANTHROPIC"},
-	{"claude-sonnet-5-5", "Claude Sonnet 5.5", "API_PROVIDER_ANTHROPIC_VERTEX", "MODEL_PROVIDER_ANTHROPIC"},
-	{"claude-haiku-5-5", "Claude Haiku 5.5", "API_PROVIDER_ANTHROPIC_VERTEX", "MODEL_PROVIDER_ANTHROPIC"},
-	{"gpt-6.2-sol", "GPT-6.2 Sol", "API_PROVIDER_OPENAI_VERTEX", "MODEL_PROVIDER_OPENAI"},
-	{"gpt-6.2-astra", "GPT-6.2 Astra", "API_PROVIDER_OPENAI_VERTEX", "MODEL_PROVIDER_OPENAI"},
-	{"gpt-6.1-terra", "GPT-6.1 Terra", "API_PROVIDER_OPENAI_VERTEX", "MODEL_PROVIDER_OPENAI"},
-	{catalog.ModelGPT6Luna, "GPT-6 Luna", "API_PROVIDER_OPENAI_VERTEX", "MODEL_PROVIDER_OPENAI"},
-}
-
-func isRouterModel(id string) bool {
-	for _, model := range routerModels {
-		if model.id == id {
-			return true
-		}
-	}
-	return false
-}
-
-func addRouterModels(body []byte) ([]byte, error) {
+func addRouterModels(body []byte, boundary eligibility.Boundary) ([]byte, error) {
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
 	var modelList map[string]any
@@ -51,27 +35,33 @@ func addRouterModels(body []byte) ([]byte, error) {
 	if !ok {
 		return nil, errors.New("model list has no models")
 	}
-	usedEnums := map[any]bool{}
+	usedEnums := map[string]bool{}
 	for _, entry := range models {
-		if fields, ok := entry.(map[string]any); ok {
-			usedEnums[fields["model"]] = true
+		fields, _ := entry.(map[string]any)
+		if enum, ok := fields["model"].(string); ok {
+			usedEnums[enum] = true
 		}
 	}
 	replaced := dropDisabledRouterModels(models)
 	defaultEntry, _ := models[fmt.Sprint(modelList["defaultAgentModelId"])].(map[string]any)
-	enum := routerModelEnumStart
+	placeholderIndex := routerModelEnumStart
 	var added []string
-	for _, model := range routerModels {
-		catalogEntry, known := catalog.ByID(model.id)
-		if _, listed := models[model.id]; listed || !known {
+	for _, model := range catalog.AntigravityPickerModels {
+		catalogEntry, known := catalog.ByID(model.ID)
+		if _, listed := models[model.ID]; listed || !known || !catalog.PermittedBy(boundary, model.ID) {
 			continue
 		}
-		for usedEnums[placeholderEnum(enum)] {
-			enum++
+		for usedEnums[placeholderEnum(placeholderIndex)] {
+			placeholderIndex++
 		}
-		usedEnums[placeholderEnum(enum)] = true
-		models[model.id] = routerModelEntry(model, catalogEntry, placeholderEnum(enum), defaultEntry)
-		added = append(added, model.id)
+		usedEnums[placeholderEnum(placeholderIndex)] = true
+		models[model.ID] = routerModelEntry(model, catalogEntry, placeholderEnum(placeholderIndex), defaultEntry)
+		added = append(added, model.ID)
+	}
+	if defaultID, _ := modelList["defaultAgentModelId"].(string); replaced[defaultID] {
+		if base := strings.TrimSuffix(defaultID, disabledModelSuffix); models[base] != nil {
+			modelList["defaultAgentModelId"] = base
+		}
 	}
 	updateAgentModelSorts(modelList, replaced, added)
 	return json.Marshal(modelList)
@@ -86,7 +76,7 @@ func dropDisabledRouterModels(models map[string]any) map[string]bool {
 	for id, entry := range models {
 		fields, _ := entry.(map[string]any)
 		base, disabled := strings.CutSuffix(id, disabledModelSuffix)
-		if disabled && fields["disabled"] == true && isRouterModel(base) {
+		if disabled && fields["disabled"] == true && catalog.IsAntigravityPickerModel(base) {
 			delete(models, id)
 			replaced[id] = true
 		}
@@ -94,17 +84,17 @@ func dropDisabledRouterModels(models map[string]any) map[string]bool {
 	return replaced
 }
 
-func routerModelEntry(model routerModel, catalogEntry catalog.Model, enum string, defaultEntry map[string]any) map[string]any {
+func routerModelEntry(model catalog.AntigravityPickerModel, catalogEntry catalog.Model, enum string, defaultEntry map[string]any) map[string]any {
 	maxOutputTokens := catalogEntry.MaxOutputTokens
 	if maxOutputTokens == 0 {
 		maxOutputTokens = defaultOutputTokens
 	}
 	entry := map[string]any{
-		"displayName":      model.displayName,
+		"displayName":      model.DisplayName,
 		"model":            enum,
-		"apiProvider":      model.apiProvider,
-		"modelProvider":    model.modelProvider,
-		"supportsImages":   catalog.AcceptsImages(model.id),
+		"apiProvider":      cloudCodeProviderEnums[model.Provider][0],
+		"modelProvider":    cloudCodeProviderEnums[model.Provider][1],
+		"supportsImages":   catalog.AcceptsImages(model.ID),
 		"supportsThinking": true,
 		"recommended":      true,
 		"maxTokens":        catalogEntry.ContextWindowOrDefault(),
@@ -122,9 +112,13 @@ func routerModelEntry(model routerModel, catalogEntry catalog.Model, enum string
 func updateAgentModelSorts(modelList map[string]any, replaced map[string]bool, added []string) {
 	sorts, _ := modelList["agentModelSorts"].([]any)
 	for i, sort := range sorts {
-		groups, _ := sort.(map[string]any)["groups"].([]any)
+		sortFields, _ := sort.(map[string]any)
+		groups, _ := sortFields["groups"].([]any)
 		for j, group := range groups {
-			fields, _ := group.(map[string]any)
+			fields, ok := group.(map[string]any)
+			if !ok {
+				continue
+			}
 			ids, _ := fields["modelIds"].([]any)
 			kept := make([]any, 0, len(ids)+len(added))
 			for _, id := range ids {

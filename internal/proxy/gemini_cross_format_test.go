@@ -46,7 +46,7 @@ func TestWithoutCodexFundingForGeminiCrossFormatSuppressesCodexOnlyForAntigravit
 }
 
 func TestGeminiAttemptTargetSendsOpenAIReasoningToolTurnsToResponses(t *testing.T) {
-	env, err := translate.ParseGemini([]byte(`{"stream":true,"contents":[{"role":"user","parts":[{"text":"plan"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"HIGH"}},"tools":[{"functionDeclarations":[{"name":"update_steps","parameters":{"type":"OBJECT","properties":{"steps":{"type":"ARRAY","maxItems":"12","items":{"type":"STRING"}}}}}]}]}`))
+	env, err := translate.ParseGemini([]byte(`{"stream":true,"contents":[{"role":"user","parts":[{"text":"plan"}]},{"role":"model","parts":[{"functionCall":{"name":"update_steps","args":{"steps":["read"]}}}]},{"role":"user","parts":[{"functionResponse":{"name":"update_steps","response":{"ok":true,"count":1}}}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"HIGH"}},"tools":[{"functionDeclarations":[{"name":"update_steps","parameters":{"type":"OBJECT","properties":{"steps":{"type":"ARRAY","maxItems":"12","items":{"type":"STRING"}}}}}]}]}`))
 	require.NoError(t, err)
 	decision := router.Decision{Provider: providers.ProviderOpenAI, Model: "gpt-6.2-sol"}
 	opts := translate.EmitOptions{TargetModel: decision.Model, TargetProvider: decision.Provider, Capabilities: router.Lookup(decision.Model)}
@@ -57,6 +57,9 @@ func TestGeminiAttemptTargetSendsOpenAIReasoningToolTurnsToResponses(t *testing.
 	require.Equal(t, providers.EndpointResponses, target.prep.Endpoint)
 	assert.Equal(t, "high", gjson.GetBytes(target.prep.Body, "reasoning.effort").String())
 	assert.Equal(t, "update_steps", gjson.GetBytes(target.prep.Body, "tools.0.name").String())
+	assert.Contains(t, gjson.GetBytes(target.prep.Body, "tools.0.parameters.properties.steps.description").String(), "(maxItems: 12)", "strict Responses schemas carry the numbered limit in the description")
+	output := gjson.GetBytes(target.prep.Body, `input.#(type=="function_call_output").output`)
+	assert.JSONEq(t, `{"ok":true,"count":1}`, output.String(), "structured tool results reach the model")
 	assert.False(t, gjson.GetBytes(target.prep.Body, "messages").Exists())
 
 	target.upstream.Header().Set("Content-Type", "text/event-stream")
