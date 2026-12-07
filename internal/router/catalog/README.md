@@ -71,7 +71,7 @@ Why individual rows look the way they do. Re-confirm a served context window bef
 | `gpt-5.5` | Retired to priced passthrough (untiered, see above). |
 | `gpt-5.6-*` | Sol/Terra/Luna family, GA 2026-07-09. `-pro` rows are Pi roster aliases that dispatch to the native OpenAI IDs. |
 | `gpt-6-sol`/`gpt-6-luna` | Same >272K schedule (2x input, 1.5x output) and 2x fast schedule as Astra. |
-| `grok-*` | Native xAI only. Standard (<200K) rate; long-context repricing not modelled yet. |
+| `grok-*` | xAI native, plus Concentrate for `grok-4.5`–`4.7`. Standard (<200K) rate; only `grok-4.20` models the 200K+ long-context rate. |
 | Muse Spark / Ember / Wonder | Meta's hosted Model API at the standard (non-contributor) rate. `SourceUnknown`: no confirmed weight release, so open-source-only products must not dispatch them until the license is verified. Ember $0.10/$0.50 (reads $0.004), Wonder $4/$20 (reads $0.20). |
 | `meta/muse-spark-open` | Open-weight 816B-A42B release; every host lists $1.25/$4.25, Together is the one supported. |
 | `gemini-3.7-flash`/`3.8-flash` | Priced at the post-promo $1.50/$7.50, not the $0.75/$3.75 introductory rate that ends 2026-12-31, so the compiled price doesn't go stale. |

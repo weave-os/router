@@ -22,6 +22,7 @@ var rosterAliases = map[string]string{
 	"moonshotai/kimi-k2.7": "moonshotai/kimi-k2.7-code",
 	"grok-4.5":             "x-ai/grok-4.5",
 	"grok-4.6":             "x-ai/grok-4.6",
+	"grok-4.20":            "x-ai/grok-4.20",
 	"grok-4.7":             "x-ai/grok-4.7",
 	"muse-spark-1.3":       "meta/muse-spark-1.3",
 	"muse-ember-1.0":       "meta/muse-ember-1.0",
