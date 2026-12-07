@@ -15,7 +15,8 @@ import (
 )
 
 type routeChatCommands struct {
-	s *Service
+	s       *Service
+	surface string
 }
 
 func (c routeChatCommands) apply(
@@ -31,11 +32,14 @@ func (c routeChatCommands) apply(
 	if err := routeDecisionForceRefusal(headerValue, routeModels); err != nil {
 		return ctx, "", err
 	}
+	if err := c.headerReachabilityRefusal(ctx, headers, headerValue); err != nil {
+		return ctx, "", err
+	}
 	threadSessionKey := deriveSessionKeyForRequest(ctx, env, apiKeyID)
 	forceModelSessionKey := deriveForceModelSessionKeyForRequest(ctx, env, apiKeyID, threadSessionKey)
 	forceModel := ""
 	if cmd, hasCmd := env.ExtractForceModelCommand(); hasCmd && c.s.pinStore != nil && (cmd.Clear || routeDecisionForceRefusal(cmd.Model, routeModels) == nil) {
-		forcedModel, _, err := forceModelCommands(c).apply(ctx, strategy, cmd, installationID, threadSessionKey, forceModelSessionKey)
+		forcedModel, _, err := forceModelCommands{s: c.s, surface: c.surface, headers: headers}.apply(ctx, strategy, cmd, installationID, threadSessionKey, forceModelSessionKey)
 		if err != nil {
 			return ctx, "", err
 		}
@@ -47,7 +51,7 @@ func (c routeChatCommands) apply(
 			return ctx, "", err
 		}
 	}
-	ctx, headerForceModel, _, err := forceModelCommands(c).applyHeader(ctx, headerValue, router.RoutingKnobsFromContext(ctx), installationID, forceModelSessionKey)
+	ctx, headerForceModel, _, err := forceModelCommands{s: c.s, surface: c.surface, headers: headers}.applyHeader(ctx, headerValue, router.RoutingKnobsFromContext(ctx), installationID, forceModelSessionKey)
 	if err != nil {
 		return ctx, "", err
 	}
@@ -55,6 +59,17 @@ func (c routeChatCommands) apply(
 		forceModel = headerForceModel
 	}
 	return ctx, forceModel, nil
+}
+
+func (c routeChatCommands) headerReachabilityRefusal(ctx context.Context, headers http.Header, headerValue string) error {
+	model, provider, known, _ := resolveForceModelWithEffort(headerValue)
+	if !known {
+		return nil
+	}
+	if _, refusal := (forceModelResolver{s: c.s, surface: c.surface, headers: headers}).reachableForcedBinding(ctx, model, provider); refusal != nil {
+		return refusal
+	}
+	return nil
 }
 
 func routeDecisionForceRefusal(input string, routeModels []string) error {

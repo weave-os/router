@@ -23,3 +23,8 @@ func requestEligibility(ctx context.Context, s *Service, surface string, headers
 		GatewayProviders: s.gatewayProvidersForRequest(ctx),
 	}, nil
 }
+
+func providersReachableIgnoringSessionStrikeOuts(ctx context.Context, s *Service, surface string, headers http.Header) (map[string]struct{}, error) {
+	eligibility, err := requestEligibility(context.WithValue(ctx, SessionDisabledProvidersContextKey{}, []string(nil)), s, surface, headers)
+	return eligibility.EnabledProviders, err
+}

@@ -326,11 +326,12 @@ func (s *Service) clearLegacyForceModelPins(
 
 func (s *Service) applyForceModelHeader(
 	ctx context.Context,
+	surface string,
 	r *http.Request,
 	installationID uuid.UUID,
 	forceModelSessionKey [sessionpin.SessionKeyLen]byte,
 ) (context.Context, string, error) {
-	ctx, forcedModel, knobs, err := (forceModelCommands{s}).applyHeader(ctx, r.Header.Get(requestcontext.ForceModelHeader), router.RoutingKnobsFromContext(r.Context()), installationID, forceModelSessionKey)
+	ctx, forcedModel, knobs, err := (forceModelCommands{s: s, surface: surface, headers: r.Header}).applyHeader(ctx, r.Header.Get(requestcontext.ForceModelHeader), router.RoutingKnobsFromContext(r.Context()), installationID, forceModelSessionKey)
 	if knobs != nil {
 		*r = *r.WithContext(router.WithRoutingKnobs(r.Context(), knobs))
 	}
@@ -370,7 +371,7 @@ func (f forceModelCommands) applyHeader(
 		)
 		return ctx, "", merged, &ForcedModelUnknownError{Model: raw}
 	}
-	binding, refusal := f.s.forcedModelBinding(ctx, canonicalModel, provider)
+	binding, refusal := forceModelResolver(f).reachableForcedBinding(ctx, canonicalModel, provider)
 	if refusal != nil {
 		log.Warn("x-weave-force-model: rejected excluded model",
 			"input_model", raw,
@@ -401,7 +402,9 @@ func (f forceModelCommands) applyHeader(
 }
 
 type forceModelCommands struct {
-	s *Service
+	s       *Service
+	surface string
+	headers http.Header
 }
 
 func (f forceModelCommands) handle(
@@ -454,7 +457,9 @@ func (f forceModelCommands) apply(
 }
 
 type forceModelResolver struct {
-	s *Service
+	s       *Service
+	surface string
+	headers http.Header
 }
 
 func (forceModelResolver) Resolve(model string) (string, string, bool, string) {
@@ -464,7 +469,7 @@ func (forceModelResolver) Resolve(model string) (string, string, bool, string) {
 func (forceModelResolver) Suggest(input string) string { return suggestForceModel(input) }
 
 func (r forceModelResolver) Binding(ctx context.Context, model, provider string) (string, string, bool) {
-	binding, refusal := r.s.forcedModelBinding(ctx, model, provider)
+	binding, refusal := r.reachableForcedBinding(ctx, model, provider)
 	if refusal != nil {
 		return "", refusal.Reason, true
 	}
