@@ -43,26 +43,26 @@ func fetchModelList(t *testing.T, status int) *httptest.ResponseRecorder {
 func TestModelListOffersRouterServedClaudeAndGPTModels(t *testing.T) {
 	recorder := fetchModelList(t, http.StatusOK)
 	require.Equal(t, http.StatusOK, recorder.Code)
-	list := gjson.Parse(recorder.Body.String())
+	modelList := gjson.Parse(recorder.Body.String())
 
 	for _, id := range []string{"claude-opus-5-5", "claude-sonnet-5-5", "gpt-6.2-sol", "gpt-6.2-astra"} {
-		entry := list.Get("models." + gjson.Escape(id))
+		entry := modelList.Get("models." + gjson.Escape(id))
 		require.True(t, entry.Exists(), id)
 		assert.NotEmpty(t, entry.Get("displayName").String(), id)
 		assert.False(t, entry.Get("disabled").Bool(), id)
 		assert.Equal(t, `{"remainingFraction":1}`, entry.Get("quotaInfo").Raw, id)
-		assert.Contains(t, list.Get("agentModelSorts.0.groups.0.modelIds").Raw, `"`+id+`"`)
+		assert.Contains(t, modelList.Get("agentModelSorts.0.groups.0.modelIds").Raw, `"`+id+`"`)
 	}
-	assert.Equal(t, "API_PROVIDER_ANTHROPIC_VERTEX", list.Get("models.claude-opus-5-5.apiProvider").String())
-	assert.Equal(t, "MODEL_PROVIDER_OPENAI", list.Get(`models.gpt-6\.2-sol.modelProvider`).String())
-	assert.Equal(t, "Claude Sonnet 4.6 (Google)", list.Get("models.claude-sonnet-4-6.displayName").String(), "Google's own entries stay as served")
-	assert.Equal(t, int64(106826239), list.Get("experimentIds.0").Int())
+	assert.Equal(t, "API_PROVIDER_ANTHROPIC_VERTEX", modelList.Get("models.claude-opus-5-5.apiProvider").String())
+	assert.Equal(t, "MODEL_PROVIDER_OPENAI", modelList.Get(`models.gpt-6\.2-sol.modelProvider`).String())
+	assert.Equal(t, "Claude Sonnet 4.6 (Google)", modelList.Get("models.claude-sonnet-4-6.displayName").String(), "Google's own entries stay as served")
+	assert.Equal(t, int64(106826239), modelList.Get("experimentIds.0").Int())
 
-	assert.False(t, list.Get("models.claude-opus-5-5-disabled").Exists(), "a disabled entry the router serves is replaced")
-	assert.NotContains(t, list.Get("agentModelSorts").Raw, "claude-opus-5-5-disabled")
+	assert.False(t, modelList.Get("models.claude-opus-5-5-disabled").Exists(), "a disabled entry the router serves is replaced")
+	assert.NotContains(t, modelList.Get("agentModelSorts").Raw, "claude-opus-5-5-disabled")
 
 	enums := map[string]string{}
-	list.Get("models").ForEach(func(id, entry gjson.Result) bool {
+	modelList.Get("models").ForEach(func(id, entry gjson.Result) bool {
 		enum := entry.Get("model").String()
 		assert.NotContains(t, enums, enum, "%s reuses %s's model enum", id.String(), enums[enum])
 		enums[enum] = id.String()

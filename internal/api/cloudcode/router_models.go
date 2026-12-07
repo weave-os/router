@@ -43,11 +43,11 @@ func isRouterModel(id string) bool {
 func addRouterModels(body []byte) ([]byte, error) {
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
-	var list map[string]any
-	if err := decoder.Decode(&list); err != nil {
+	var modelList map[string]any
+	if err := decoder.Decode(&modelList); err != nil {
 		return nil, err
 	}
-	models, ok := list["models"].(map[string]any)
+	models, ok := modelList["models"].(map[string]any)
 	if !ok {
 		return nil, errors.New("model list has no models")
 	}
@@ -58,7 +58,7 @@ func addRouterModels(body []byte) ([]byte, error) {
 		}
 	}
 	replaced := dropDisabledRouterModels(models)
-	defaultEntry, _ := models[fmt.Sprint(list["defaultAgentModelId"])].(map[string]any)
+	defaultEntry, _ := models[fmt.Sprint(modelList["defaultAgentModelId"])].(map[string]any)
 	enum := routerModelEnumStart
 	var added []string
 	for _, model := range routerModels {
@@ -73,8 +73,8 @@ func addRouterModels(body []byte) ([]byte, error) {
 		models[model.id] = routerModelEntry(model, catalogEntry, placeholderEnum(enum), defaultEntry)
 		added = append(added, model.id)
 	}
-	updateAgentModelSorts(list, replaced, added)
-	return json.Marshal(list)
+	updateAgentModelSorts(modelList, replaced, added)
+	return json.Marshal(modelList)
 }
 
 func placeholderEnum(n int) string {
@@ -119,8 +119,8 @@ func routerModelEntry(model routerModel, catalogEntry catalog.Model, enum string
 	return entry
 }
 
-func updateAgentModelSorts(list map[string]any, replaced map[string]bool, added []string) {
-	sorts, _ := list["agentModelSorts"].([]any)
+func updateAgentModelSorts(modelList map[string]any, replaced map[string]bool, added []string) {
+	sorts, _ := modelList["agentModelSorts"].([]any)
 	for i, sort := range sorts {
 		groups, _ := sort.(map[string]any)["groups"].([]any)
 		for j, group := range groups {
