@@ -1,0 +1,40 @@
+name: Windows CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.26.10'
+
+      - name: Generate pricing files
+        run: go run ./cmd/genprices
+        shell: pwsh
+
+      - name: Set test environment variables
+        run: |
+          echo "HARNESS_FIXTURE_ESCALATION_PATH=${{ runner.temp }}\\escalation" >> $GITHUB_ENV
+        shell: pwsh
+
+      - name: Run Windows‑compatible tests
+        run: |
+          go test -count=1 ./cmd/router-warmup ./cmd/logconfig ./cmd/policyctl ./cmd/validate-roster
+        shell: pwsh
