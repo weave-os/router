@@ -38,6 +38,7 @@ func requireServedOnGeminiWithPlaceholder(t *testing.T, served goldenRequestTrac
 	require.NotEmpty(t, served.Attempts)
 	last := served.Attempts[len(served.Attempts)-1]
 	require.Equal(t, providers.ProviderGoogle, last.Provider, "attempts: %+v", served.Attempts)
+	require.Equal(t, goldenSignedHistoryGeminiModel, last.Model, "forced model: %+v", served.Attempts)
 	require.Equal(t, "ok", last.Outcome)
 	require.Contains(t, fmt.Sprint(last.Body), goldenGeminiPlaceholderSignature)
 }

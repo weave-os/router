@@ -21,7 +21,7 @@ func ServeForceModelPinTurn(ctx context.Context, req *router.Request, res *TurnR
 	if verdict.PastImageCap {
 		log.Info("Forced session pin dispatched past the image-count cap; the provider decides", "pin_model", forceModelPin.Model, "pin_provider", forceModelPin.Provider, "role", res.PinRole)
 	}
-	if verdict.PastUnsignedHistory {
+	if verdict.PastUnsignedHistory && verdict.Serve {
 		log.Info("Forced session pin dispatched over unsigned tool-call history with placeholder thought signatures", "pin_model", forceModelPin.Model, "pin_provider", forceModelPin.Provider, "role", res.PinRole)
 	}
 	if verdict.Serve {
