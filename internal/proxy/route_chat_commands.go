@@ -32,6 +32,9 @@ func (c routeChatCommands) apply(
 	if err := routeDecisionForceRefusal(headerValue, routeModels); err != nil {
 		return ctx, "", err
 	}
+	if err := c.headerReachabilityRefusal(ctx, headers, headerValue); err != nil {
+		return ctx, "", err
+	}
 	threadSessionKey := deriveSessionKeyForRequest(ctx, env, apiKeyID)
 	forceModelSessionKey := deriveForceModelSessionKeyForRequest(ctx, env, apiKeyID, threadSessionKey)
 	forceModel := ""
@@ -56,6 +59,17 @@ func (c routeChatCommands) apply(
 		forceModel = headerForceModel
 	}
 	return ctx, forceModel, nil
+}
+
+func (c routeChatCommands) headerReachabilityRefusal(ctx context.Context, headers http.Header, headerValue string) error {
+	model, provider, known, _ := resolveForceModelWithEffort(headerValue)
+	if !known {
+		return nil
+	}
+	if _, refusal := (forceModelResolver{s: c.s, surface: c.surface, headers: headers}).reachableForcedBinding(ctx, model, provider); refusal != nil {
+		return refusal
+	}
+	return nil
 }
 
 func routeDecisionForceRefusal(input string, routeModels []string) error {

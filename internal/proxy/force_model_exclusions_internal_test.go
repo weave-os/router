@@ -688,3 +688,28 @@ func TestForceModelServedBinding_UsesTheReachableBindingThisTurn(t *testing.T) {
 	require.Nil(t, refusal)
 	assert.Equal(t, providers.ProviderOpenRouter, binding)
 }
+
+// TestRouteCommands_UnreachableHeaderWritesNoCommandPin: a route request that
+// pairs a reachable /force-model command with an unreachable force header is
+// refused without persisting the command's pin.
+func TestRouteCommands_UnreachableHeaderWritesNoCommandPin(t *testing.T) {
+	store := &recordingPinStore{}
+	svc := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, store, false,
+		providers.ProviderOpenAI, "gpt-5.4", nil)).
+		WithDeploymentKeyedProviders(keyed(providers.ProviderOpenAI))
+	env, err := translate.ParseAnthropic([]byte(`{
+		"model":"claude-opus-4-8",
+		"messages":[{"role":"user","content":"/force-model gpt-5.4"}]
+	}`))
+	require.NoError(t, err)
+	opus, _, known := resolveForceModel("opus")
+	require.True(t, known)
+	headers := http.Header{}
+	headers.Set(requestcontext.ForceModelHeader, "opus")
+
+	_, _, applyErr := routeChatCommands{s: svc, surface: providers.ProviderAnthropic}.apply(context.Background(), env, headers,
+		router.StrategyFromContext(context.Background()), "key-1", uuid.New(), []string{"gpt-5.4", opus})
+
+	require.ErrorIs(t, applyErr, ErrForcedModelExcluded)
+	assert.Empty(t, store.upserts, "a refused route request must not persist the command's pin")
+}
