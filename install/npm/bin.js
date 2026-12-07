@@ -24,11 +24,19 @@ if (packageName === "@workweave/router") {
   );
 }
 
-if (args.includes("--app") || args.includes("--vscode")) {
+if (args.includes("--app")) {
+  if (args.includes("--vscode")) {
+    console.error("Weave Router: Pass either --app or --vscode, not both.");
+    process.exit(1);
+  }
+  const result = spawnSync(process.execPath, [path.join(__dirname, "copilot-app.js"), ...args], { stdio: "inherit" });
+  if (result.error) console.error("Weave Router:", result.error.message);
+  process.exit(result.status ?? 1);
+}
+
+if (args.includes("--vscode")) {
   try {
-    if (args.includes("--app") && args.includes("--vscode")) throw new Error("Pass either --app or --vscode, not both.");
-    if (args.includes("--app")) require("./copilot-app.js").setupCopilotApp(args);
-    else require("./vscode.js").setupVSCode(args);
+    require("./vscode.js").setupVSCode(args);
   } catch (error) {
     console.error("Weave Router:", error.message);
     process.exit(1);

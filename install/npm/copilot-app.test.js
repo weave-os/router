@@ -3,8 +3,19 @@ const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { test } = require("node:test");
-const { DatabaseSync } = require("node:sqlite");
+const nodeTest = require("node:test");
+
+const sqlite = (() => {
+  try {
+    return require("node:sqlite");
+  } catch {
+    return null;
+  }
+})();
+const DatabaseSync = sqlite?.DatabaseSync;
+const test = (name, options, fn) => fn
+  ? nodeTest.test(name, { ...options, skip: (!sqlite && "node:sqlite unavailable") || options.skip }, fn)
+  : nodeTest.test(name, { skip: !sqlite && "node:sqlite unavailable" }, options);
 
 const entrypoint = path.join(__dirname, "bin.js");
 
@@ -110,19 +121,39 @@ test("rerunning updates the URL and key in place", (t) => {
   assert.equal(rows().providers.length, 2);
   assert.equal(rows().models.length, 2);
 
-  const local = run(["--local"]);
-  assert.equal(local.status, 0, local.stderr);
-  assert.equal(weave().settings.baseUrl, "http://localhost:8080");
+  const rotate = run([], { key: "rk_rotated_again" });
+  assert.equal(rotate.status, 0, rotate.stderr);
+  assert.equal(weave().settings.baseUrl, "https://example.test/router");
+  assert.equal(weave().headers["X-Weave-Router-Key"], "rk_rotated_again");
+
+  const reuse = run([], { key: "" });
+  assert.equal(reuse.status, 0, reuse.stderr);
+  assert.equal(weave().headers["X-Weave-Router-Key"], "rk_rotated_again");
+
+  const local = run(["--local"], { key: "" });
+  assert.notEqual(local.status, 0);
+  assert.match(local.stderr, /WEAVE_ROUTER_KEY/);
+  assert.equal(weave().settings.baseUrl, "https://example.test/router");
 });
 
-test("reuses the Copilot CLI key and identity when WEAVE_ROUTER_KEY is unset", (t) => {
+test("reuses the Copilot CLI key and identity only for the CLI's Router", (t) => {
   const { copilotHome, run, weave } = fixture(t);
   fs.writeFileSync(path.join(copilotHome, "providers.json"), JSON.stringify({
-    providers: [{ name: "weave", headers: { "X-Weave-Router-Key": "rk_cli", "X-Weave-User-Email": "dev@example.test", "X-Custom": "dropped" } }],
+    providers: [{
+      name: "weave",
+      type: "openai",
+      baseUrl: "https://cli-router.example.test/v1",
+      headers: { "X-Weave-Router-Key": "rk_cli", "X-Weave-User-Email": "dev@example.test", "X-Custom": "dropped" },
+    }],
   }));
-  const command = run([], { key: "", url: "https://env-router.example.test/v1" });
+  const elsewhere = run([], { key: "", url: "https://env-router.example.test" });
+  assert.notEqual(elsewhere.status, 0);
+  assert.match(elsewhere.stderr, /WEAVE_ROUTER_KEY/);
+  assert.equal(weave(), undefined);
+
+  const command = run([], { key: "" });
   assert.equal(command.status, 0, command.stderr);
-  assert.equal(weave().settings.baseUrl, "https://env-router.example.test");
+  assert.equal(weave().settings.baseUrl, "https://cli-router.example.test");
   assert.deepEqual(weave().headers, { "X-Weave-Router-Key": "rk_cli", "X-Weave-User-Email": "dev@example.test", "X-App": "copilot" });
 });
 

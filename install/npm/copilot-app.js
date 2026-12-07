@@ -2,14 +2,16 @@ const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { emitKeypressEvents } = require("node:readline");
 
 const providerId = "weave-router";
 const modelRowId = "weave-router-auto";
 const providerName = "Weave Router";
 const hostedBaseUrl = "https://router.weaveos.com";
+const identityHeaders = ["X-Weave-Router-Key", "X-Weave-User-Email", "X-Weave-User-Name"];
 const usage = "Usage: npx @weave-os/router --copilot --app [--base-url URL | --local] [--uninstall]";
 
-function setupCopilotApp(args) {
+async function setupCopilotApp(args) {
   if (!args.includes("--copilot")) throw new Error(usage);
   if (args.includes("--help") || args.includes("-h")) {
     console.log(usage);
@@ -18,8 +20,7 @@ function setupCopilotApp(args) {
   let baseUrl;
   let uninstall = false;
   for (let index = 0; index < args.length; index++) {
-    const option = args[index];
-    switch (option) {
+    switch (args[index]) {
       case "--copilot":
       case "--app":
         break;
@@ -55,9 +56,17 @@ function setupCopilotApp(args) {
     return;
   }
 
-  const root = apiRoot(baseUrl ?? (process.env.WEAVE_ROUTER_URL || hostedBaseUrl));
-  const headers = { ...cliIdentity(copilotHome), "X-App": "copilot" };
-  const key = process.env.WEAVE_ROUTER_KEY || headers["X-Weave-Router-Key"] || promptKey();
+  // Saved keys are reused only for the Router they were saved for, so a key
+  // never reaches a different server.
+  const saved = [savedAppProvider(database), savedCliProvider(copilotHome)].filter(Boolean);
+  const explicitUrl = baseUrl ?? process.env.WEAVE_ROUTER_URL;
+  const root = explicitUrl ? apiRoot(explicitUrl) : (saved[0]?.root ?? hostedBaseUrl);
+  const source = saved.find((provider) => provider.root === root)?.headers ?? {};
+  const headers = Object.fromEntries(identityHeaders
+    .filter((name) => typeof source[name] === "string" && source[name])
+    .map((name) => [name, source[name]]));
+  headers["X-App"] = "copilot";
+  const key = process.env.WEAVE_ROUTER_KEY || headers["X-Weave-Router-Key"] || await promptKey();
   if (!key || /[\s"\\]/.test(key)) throw new Error("Set WEAVE_ROUTER_KEY to your Router key and retry.");
   headers["X-Weave-Router-Key"] = key;
   // The key travels in a header with authKind "none" so the app never stores it
@@ -99,17 +108,38 @@ function apiRoot(baseUrl) {
   return url.href.replace(/\/+$/, "");
 }
 
-// Reuses the key and identity headers from a Copilot CLI install, if present.
-function cliIdentity(copilotHome) {
+function savedCliProvider(copilotHome) {
   try {
     const config = JSON.parse(fs.readFileSync(path.join(copilotHome, "providers.json"), "utf8"));
-    const headers = config.providers?.find((provider) => provider?.name === "weave")?.headers ?? {};
-    return Object.fromEntries(["X-Weave-Router-Key", "X-Weave-User-Email", "X-Weave-User-Name"]
-      .filter((name) => typeof headers[name] === "string" && headers[name])
-      .map((name) => [name, headers[name]]));
+    const provider = config.providers?.find((entry) => entry?.name === "weave");
+    return provider ? { root: apiRoot(provider.baseUrl), headers: provider.headers ?? {} } : undefined;
   } catch {
-    return {};
+    return undefined;
   }
+}
+
+function savedAppProvider(database) {
+  try {
+    const settings = JSON.parse(querySettings(database));
+    return { root: apiRoot(settings.baseUrl), headers: JSON.parse(settings.headersJson || "{}") };
+  } catch {
+    return undefined;
+  }
+}
+
+function querySettings(database) {
+  const query = `SELECT settings_json FROM model_providers WHERE id = ${quote(providerId)};`;
+  const sqlite = loadSqlite();
+  if (sqlite) {
+    const db = new sqlite.DatabaseSync(database, { readOnly: true });
+    try {
+      return db.prepare(query).get()?.settings_json ?? "";
+    } finally {
+      db.close();
+    }
+  }
+  const result = spawnSync("sqlite3", ["-readonly", "-noheader", "-list", database, query], { encoding: "utf8" });
+  return result.status === 0 ? result.stdout.trim() : "";
 }
 
 function quote(value) {
@@ -154,29 +184,36 @@ function loadSqlite() {
   }
 }
 
-function promptKey() {
-  let fd;
-  try {
-    fd = fs.openSync(process.platform === "win32" ? "CONIN$" : "/dev/tty", "r");
-  } catch {
-    return "";
-  }
-  try {
-    process.stdout.write("Router key (input hidden; get one at https://app.weaveos.com/start): ");
-    const hide = process.platform !== "win32" && spawnSync("stty", ["-echo"], { stdio: [fd, "ignore", "ignore"] }).status === 0;
-    const buffer = Buffer.alloc(1024);
+async function promptKey() {
+  if (!process.stdin.isTTY || typeof process.stdin.setRawMode !== "function") return "";
+  process.stdout.write("Router key (input hidden; get one at https://app.weaveos.com/start): ");
+  emitKeypressEvents(process.stdin);
+  process.stdin.setRawMode(true);
+  process.stdin.resume();
+  return new Promise((resolve, reject) => {
     let key = "";
-    while (!key.includes("\n")) {
-      const read = fs.readSync(fd, buffer, 0, buffer.length, null);
-      if (read <= 0) break;
-      key += buffer.toString("utf8", 0, read);
-    }
-    if (hide) spawnSync("stty", ["echo"], { stdio: [fd, "ignore", "ignore"] });
-    process.stdout.write("\n");
-    return key.trim();
-  } finally {
-    fs.closeSync(fd);
-  }
+    const finish = (settle) => {
+      process.stdin.removeListener("keypress", onKeypress);
+      process.stdin.setRawMode(false);
+      process.stdin.pause();
+      process.stdout.write("\n");
+      settle();
+    };
+    const onKeypress = (character, event = {}) => {
+      if (event.ctrl && event.name === "c") finish(() => reject(new Error("Cancelled.")));
+      else if (event.name === "return" || event.name === "enter") finish(() => resolve(key.trim()));
+      else if (event.name === "backspace") key = key.slice(0, -1);
+      else if (character && !event.ctrl && !event.meta) key += character;
+    };
+    process.stdin.on("keypress", onKeypress);
+  });
+}
+
+if (require.main === module) {
+  setupCopilotApp(process.argv.slice(2)).catch((error) => {
+    console.error("Weave Router:", error.message);
+    process.exit(1);
+  });
 }
 
 module.exports = { setupCopilotApp };

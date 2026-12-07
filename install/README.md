@@ -377,8 +377,10 @@ provider (Anthropic Messages, model `auto`) to the app's `$COPILOT_HOME/data.db`
 open. Open the app once and sign in first so the database exists. Requires
 Node.js 22.13 or newer, or the `sqlite3` command.
 
-The Router key comes from `WEAVE_ROUTER_KEY`, then from a Copilot CLI install
-(`--copilot`), then a prompt. It is sent in the `X-Weave-Router-Key` header with
+The Router key comes from `WEAVE_ROUTER_KEY`, then from the key already saved
+for the same Router in the app or a Copilot CLI install (`--copilot`), then a
+prompt. Without `--base-url`, `--local` or `WEAVE_ROUTER_URL`, the command keeps
+the Router the app already uses, else the CLI's, else the hosted Router. It is sent in the `X-Weave-Router-Key` header with
 the provider's auth set to none, so the app never stores it in the OS keychain
 and never forwards it as an Anthropic credential. The header, including the key,
 is stored in plain text in `data.db`. Use
