@@ -383,8 +383,8 @@ prompt. Without `--base-url`, `--local` or `WEAVE_ROUTER_URL`, the command keeps
 the Router the app already uses, else the CLI's, else the hosted Router. It is sent in the `X-Weave-Router-Key` header with
 the provider's auth set to none, so the app never stores it in the OS keychain
 and never forwards it as an Anthropic credential. The header, including the key,
-is stored in plain text in `data.db`, which the command makes readable only by
-you. Use
+is stored in plain text in `data.db`. On macOS and Linux the command makes it
+readable only by you; on Windows it keeps the file's existing ACLs. Use
 `--base-url` or `WEAVE_ROUTER_URL` for a custom Router and `--local` for
 `http://localhost:8080`.
 
