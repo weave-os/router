@@ -339,6 +339,14 @@ out="$(pty_install "$home" 'n\nrk_pasted_opencode\n' FAKE_REVOKED_KEY=rk_signed_
 check "a later client does not reuse the revoked machine key" has "$(cat "$home/.config/opencode/opencode.json" 2>/dev/null)" "rk_pasted_opencode"
 check "a later client is not asked to replace the revoked key" lacks "$out" "was rejected"
 
+home="$work/rejected-elsewhere"
+mkdir -p "$home/.weave" "$home/state"
+(umask 077 && printf 'https://other-app.test rk_signed_in_device\n' >"$home/.weave/router-keys")
+pty_install "$home" '\n' -- --claude >/dev/null
+out="$(pty_install "$home" 'rk_pasted_after_revoke\n' FAKE_REVOKED_KEY=rk_signed_in_device -- --codex)"
+check "a key one deployment rejects stays saved for another deployment" has "$(cat "$home/.weave/router-keys")" "https://other-app.test rk_signed_in_device"
+check "a key one deployment rejects leaves that deployment's cache lines" lacks "$(grep -v other-app "$home/.weave/router-keys")" "rk_signed_in_device"
+
 home="$work/rotate"
 pty_install "$home" '\n' -- --claude >/dev/null
 rm -f "$home/state/polls"

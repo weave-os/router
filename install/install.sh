@@ -5652,8 +5652,8 @@ read_signed_in_key() {
 }
 
 # rewrite_signed_in_keys <new key> <dropped key> replaces this router's cache
-# lines with ones holding <new key>. With no new key it removes every line
-# holding <dropped key>. Other lines are kept.
+# lines with ones holding <new key>. With no new key it removes only this
+# router's lines holding <dropped key>. Other lines are kept.
 rewrite_signed_in_keys() {
   local new_key="$1" dropped_key="$2" app_url others="" saved_url="" key="" line="" tmp
   app_url="$(weave_app_url)"
@@ -5662,7 +5662,7 @@ rewrite_signed_in_keys() {
     while IFS=' ' read -r saved_url key; do
       [ -n "$saved_url" ] || continue
       if [ -n "$new_key" ] && signed_in_key_entry_matches "$saved_url"; then continue; fi
-      if [ -z "$new_key" ] && [ "$key" = "$dropped_key" ]; then continue; fi
+      if [ -z "$new_key" ] && [ "$key" = "$dropped_key" ] && signed_in_key_entry_matches "$saved_url"; then continue; fi
       others="$others$saved_url $key
 "
     done <"$signed_in_key_file"
@@ -5688,8 +5688,8 @@ save_signed_in_key() {
   rewrite_signed_in_keys "$1" "" || warn "Could not save the signed-in key for other clients on this machine."
 }
 
-# forget_signed_in_key <key> drops <key> from the cache, so later installs stop
-# reusing a key the router no longer recognizes.
+# forget_signed_in_key <key> drops this router's cached <key>, so later installs
+# stop reusing a key it no longer recognizes. Another deployment may still serve it.
 forget_signed_in_key() {
   [ -f "$signed_in_key_file" ] && [ ! -L "$signed_in_key_file" ] || return 0
   rewrite_signed_in_keys "" "$1" || warn "Could not remove the rejected key from this machine's saved sign-in."
