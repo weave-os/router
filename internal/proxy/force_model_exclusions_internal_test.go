@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -737,4 +738,41 @@ func TestForceModelBinding_FallsBackToAReachableGatewayAlias(t *testing.T) {
 
 	require.True(t, ok)
 	assert.Equal(t, providers.ProviderOpenAIGateway, binding)
+}
+
+// sessionRolePinStore serves its pin only under the ordinary session role, so
+// the turn loop finds a user-forced session pin without a force-model pin.
+type sessionRolePinStore struct{ overwritingPinStore }
+
+func (s *sessionRolePinStore) Get(ctx context.Context, key [sessionpin.SessionKeyLen]byte, role string) (sessionpin.Pin, bool, error) {
+	if strings.HasPrefix(role, routingpolicy.ForceModelSessionRole) {
+		return sessionpin.Pin{}, false, nil
+	}
+	return s.overwritingPinStore.Get(ctx, key, role)
+}
+
+// TestTurnLoop_UserForcedSessionPinUsesTheReachableBinding: a user-forced
+// session pin on a binding this request can't reach is served on the model's
+// reachable binding, not dropped for the turn.
+func TestTurnLoop_UserForcedSessionPinUsesTheReachableBinding(t *testing.T) {
+	fr := &tierProbeRouter{available: map[string]struct{}{"claude-haiku-4-5": {}}}
+	store := &sessionRolePinStore{overwritingPinStore{pin: sessionpin.Pin{
+		Provider:    providers.ProviderBedrock,
+		Model:       multiBindingModel,
+		Reason:      translate.ReasonUserForceModel,
+		PinnedUntil: routingpolicy.PinNeverExpires,
+	}, found: true}}
+	svc := withHMMPorts(NewService(fr, dispatch.NewClients(nil), nil, store, false,
+		providers.ProviderAnthropic, "claude-haiku-4-5", nil)).
+		WithDeploymentKeyedProviders(keyed(providers.ProviderBedrock, providers.ProviderOpenRouter))
+
+	env := forceCommandEnv(t)
+	feats := env.RoutingFeatures()
+	res, err := svc.runTurnLoop(context.Background(), env, feats,
+		testTurnRequest(context.Background(), "key-1", uuid.New()), "", nil,
+		router.Request{RequestedModel: feats.Model, EnabledProviders: keyed(providers.ProviderOpenRouter)})
+
+	require.NoError(t, err)
+	assert.Equal(t, multiBindingModel, res.Decision.Model)
+	assert.Equal(t, providers.ProviderOpenRouter, res.Decision.Provider)
 }
