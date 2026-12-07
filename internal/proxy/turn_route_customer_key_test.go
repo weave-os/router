@@ -11,6 +11,7 @@ import (
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/routingpolicy"
 
 	"github.com/stretchr/testify/assert"
@@ -77,4 +78,17 @@ func TestPreferCustomerKeyProviderSkipsTargetsTheSurfaceRefuses(t *testing.T) {
 	}
 	preferCustomerKeyProvider(customerKeyRouteContext(), slog.Default(), http.Header{}, &routeRes, refuse)
 	assert.Equal(t, providers.ProviderAnthropic, routeRes.Decision.Provider)
+}
+
+func TestBindingsTheSurfaceAcceptsDropsRefusedFallbacks(t *testing.T) {
+	bindings := []catalog.ProviderBinding{{Provider: providers.ProviderGoogle}, {Provider: providers.ProviderConcentrate}, {Provider: providers.ProviderGoogle}}
+	onlyGoogle := func(provider string) error {
+		if provider == providers.ProviderGoogle {
+			return nil
+		}
+		return errors.New("surface refuses provider")
+	}
+	got := bindingsTheSurfaceAccepts(bindings, onlyGoogle)
+	assert.Equal(t, []catalog.ProviderBinding{{Provider: providers.ProviderGoogle}, {Provider: providers.ProviderGoogle}}, got)
+	assert.Equal(t, bindings, bindingsTheSurfaceAccepts(bindings, nil))
 }

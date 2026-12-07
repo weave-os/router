@@ -5,9 +5,11 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"slices"
 	"time"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/router/candidates"
+	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/routingpolicy"
 
 	"weave-os/router/internal/auth"
@@ -98,4 +100,12 @@ func geminiTargetCheck(s *Service, req router.Request) func(provider string) err
 		return nil
 	}
 	return s.ingress.Gemini.CheckTarget
+}
+
+func bindingsTheSurfaceAccepts(bindings []catalog.ProviderBinding, checkTarget func(provider string) error) []catalog.ProviderBinding {
+	if checkTarget == nil || len(bindings) < 2 {
+		return bindings
+	}
+	alternatives := slices.DeleteFunc(slices.Clone(bindings[1:]), func(b catalog.ProviderBinding) bool { return checkTarget(b.Provider) != nil })
+	return append([]catalog.ProviderBinding{bindings[0]}, alternatives...)
 }

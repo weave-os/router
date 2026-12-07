@@ -189,7 +189,7 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 	preludeBuf := newPreludeBuffer(contentSink)
 	marker := suppressMarkerIfRequested(ctx, r.Header, modelSelectionMarkerForRequest(s.strategyPorts, ctx, routeRes, routingMarkerFor(routeRes), decision.Model, ""))
 	muteSlowStartFor(ctx, routeRes)
-	bindings := s.resolveBindingsForDispatch(ctx, decision)
+	bindings := bindingsTheSurfaceAccepts(s.resolveBindingsForDispatch(ctx, decision), geminiTargetCheck(s, routeRequest))
 	primaryDecision := decision
 	notices := &requestNoticeStream{now: s.clock.Now}
 	attempt := func(actx context.Context, d router.Decision, p dispatch.Upstream) error {
