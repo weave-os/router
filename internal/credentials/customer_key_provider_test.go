@@ -10,6 +10,7 @@ import (
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/router/catalog"
 )
 
 const customerKeyModel = "claude-haiku-4-5"
@@ -65,4 +66,14 @@ func TestResolveAndInjectCredentialsDropsBYOKKeyOfAnotherProvider(t *testing.T) 
 	ctx = ResolveAndInjectCredentials(ctx, providers.ProviderAnthropic, customerKeyModel, http.Header{})
 
 	assert.Nil(t, CredentialsFromContext(ctx))
+}
+
+func TestCustomerKeyProviderSkipsBindingThatCannotFitTheTurn(t *testing.T) {
+	ctx := withExternalKeys(&auth.ExternalAPIKey{Provider: providers.ProviderConcentrateAnthropic, Plaintext: []byte("byok")})
+	enabled := providerSet(providers.ProviderAnthropic, providers.ProviderConcentrateAnthropic)
+	oversized := catalog.ContextWindowForBinding(customerKeyModel, providers.ProviderConcentrateAnthropic) + 1
+
+	_, ok := CustomerKeyProvider(ctx, http.Header{}, customerKeyModel, providers.ProviderAnthropic, enabled, oversized)
+
+	assert.False(t, ok)
 }

@@ -19,7 +19,7 @@ func CustomerKeyProvider(ctx context.Context, headers http.Header, model, routed
 	}
 	imageCount := requestcontext.RequestImageCountFromContext(ctx)
 	for _, binding := range catalog.RoutableBindings(m) {
-		if _, on := enabled[binding.Provider]; !on || !binding.AcceptsImageCount(imageCount) || binding.ContextWindow > 0 && contextTokens > binding.ContextWindow {
+		if _, on := enabled[binding.Provider]; !on || !binding.AcceptsImageCount(imageCount) || contextTokens > catalog.ContextWindowForBinding(model, binding.Provider) {
 			continue
 		}
 		if UsableBYOK(ctx, binding.Provider) != nil {
