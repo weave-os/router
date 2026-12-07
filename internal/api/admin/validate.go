@@ -3,6 +3,7 @@ package admin
 import (
 	"net/http"
 
+	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/server/middleware"
 
 	"github.com/gin-gonic/gin"
@@ -34,6 +35,11 @@ func ValidateHandler(c *gin.Context) {
 		},
 		Shared: key == nil || key.CredentialSubjectID == "",
 	})
+}
+
+func CodexRequiresOpenAIAuthHandler(c *gin.Context) {
+	ctx := c.Request.Context()
+	c.JSON(http.StatusOK, !credentials.SubscriptionRoutingDisabledForRequest(ctx) && !credentials.SubscriptionFundingOutOfPlayForRequest(ctx))
 }
 
 func FundingDryRunPassedHandler(c *gin.Context) {

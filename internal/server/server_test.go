@@ -55,6 +55,7 @@ func TestRegister_DeploymentMode(t *testing.T) {
 		"GET /readyz",
 		"GET /startupz",
 		"GET /validate",
+		"GET /validate/codex/requires-openai-auth",
 		"GET /validate/funding/messages",
 		"GET /validate/funding/responses",
 		"POST /v1/client-events",
