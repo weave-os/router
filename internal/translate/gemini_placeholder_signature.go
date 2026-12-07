@@ -94,10 +94,7 @@ func (s unsignedToolCallSpec) edits(body []byte) []unsignedCallEdit {
 }
 
 func placeholderSignedBody(body []byte, edits []unsignedCallEdit) ([]byte, error) {
-	value, err := json.Marshal(GeminiPlaceholderThoughtSignature)
-	if err != nil {
-		return nil, err
-	}
+	value, _ := json.Marshal(GeminiPlaceholderThoughtSignature)
 	out := make([]byte, 0, len(body))
 	last := 0
 	for _, edit := range edits {
@@ -118,10 +115,7 @@ func (e unsignedCallEdit) span(value []byte) (start, end int, insert []byte, err
 	if existing := e.call.Get(e.key); existing.Exists() {
 		return existing.Index, existing.Index + len(existing.Raw), value, nil
 	}
-	key, err := json.Marshal(e.key)
-	if err != nil {
-		return 0, 0, nil, err
-	}
+	key, _ := json.Marshal(e.key)
 	field := append(append(key, ':'), value...)
 	if len(e.call.Map()) > 0 {
 		field = append(field, ',')
