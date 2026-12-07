@@ -2,6 +2,7 @@ package admin_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -84,4 +85,38 @@ func TestExcludedProvidersHandlers_RosterUnavailableIs503(t *testing.T) {
 	rec = httptest.NewRecorder()
 	engine.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+}
+
+type excludedProvidersInstallationRepo struct {
+	fastModeInstallationRepo
+	stored []string
+}
+
+func (r *excludedProvidersInstallationRepo) UpdateExcludedProviders(_ context.Context, _, _ string, providerNames []string) error {
+	r.stored = append([]string{}, providerNames...)
+	return nil
+}
+
+func TestUpdateExcludedProvidersHandler_SavesFallbackOnlyProvider(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	repo := &excludedProvidersInstallationRepo{}
+	svc := auth.NewService(repo, nil, nil, nil, auth.NoOpAPIKeyCache{}, nil, func() time.Time { return time.Unix(0, 0) })
+	engine := gin.New()
+	engine.PUT("/admin/v1/excluded-providers", func(c *gin.Context) {
+		c.Set("router_installation", &auth.Installation{ID: "inst-1"})
+	}, admin.UpdateExcludedProvidersHandler(svc, hmmProviderRoster(), nil))
+
+	payload, _ := json.Marshal(map[string]any{"excluded": []string{providers.ProviderConcentrate, providers.ProviderConcentrateAnthropic}})
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/admin/v1/excluded-providers", bytes.NewReader(payload))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	engine.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, []string{providers.ProviderConcentrate, providers.ProviderConcentrateAnthropic}, repo.stored)
+	var body struct {
+		Excluded []string `json:"excluded"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	assert.Equal(t, []string{providers.ProviderConcentrate, providers.ProviderConcentrateAnthropic}, body.Excluded)
 }
