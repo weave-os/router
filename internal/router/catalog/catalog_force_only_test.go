@@ -15,6 +15,7 @@ func TestForceOnlyModels_ServeOnlyWhenNamed(t *testing.T) {
 		require.Equal(t, TierUnknown, got.Tier, m.ID)
 		require.False(t, got.HMMTarget, m.ID)
 		require.NotEmpty(t, got.Providers, m.ID)
+		require.Positive(t, got.MaxOutputTokens, m.ID)
 		require.NotEqual(t, SourceUnknown, got.Source, m.ID)
 	}
 }
