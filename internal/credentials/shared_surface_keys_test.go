@@ -12,7 +12,7 @@ import (
 )
 
 func TestWithSharedSurfaceKeysAddsMessagesSurface(t *testing.T) {
-	stored := &auth.ExternalAPIKey{ID: "ext-1", Provider: providers.ProviderConcentrate, Plaintext: []byte("sk-byok"), FundingPriority: auth.FundingPriorityKeyFirst}
+	stored := &auth.ExternalAPIKey{ID: "ext-1", Provider: providers.ProviderConcentrate, Plaintext: []byte("sk-byok"), FundingPriority: auth.FundingPriorityKeyFirst, ModelAliases: map[string]string{"kimi-k3": "moonshot/kimi-k3"}}
 	keys := []*auth.ExternalAPIKey{stored}
 
 	got := credentials.WithSharedSurfaceKeys(keys)
@@ -23,7 +23,9 @@ func TestWithSharedSurfaceKeysAddsMessagesSurface(t *testing.T) {
 	assert.Equal(t, stored.ID, got[1].ID)
 	assert.Equal(t, stored.Plaintext, got[1].Plaintext)
 	assert.Equal(t, stored.FundingPriority, got[1].FundingPriority)
+	assert.Nil(t, got[1].ModelAliases)
 	assert.Equal(t, providers.ProviderConcentrate, stored.Provider)
+	assert.Len(t, stored.ModelAliases, 1)
 	assert.Len(t, keys, 1)
 }
 

@@ -25,6 +25,7 @@ func WithSharedSurfaceKeys(keys []*auth.ExternalAPIKey) []*auth.ExternalAPIKey {
 		}
 		surfaceKey := *key
 		surfaceKey.Provider = surface
+		surfaceKey.ModelAliases = nil
 		out = append(out, &surfaceKey)
 	}
 	return out
