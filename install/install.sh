@@ -5608,18 +5608,27 @@ weave_machine_id() {
   printf '%s' "$id"
 }
 
-# The keys browser sign-in issued this machine, one "<router url> <key>" line
-# per router. Weave keeps one installer key per machine and revokes the
-# previous key on each sign-in, so every client installed here for the same
-# router reuses its key instead of signing in again.
+# The keys browser sign-in issued this machine, one "<weave app url> <key>"
+# line per Weave app. Weave keeps one installer key per machine and revokes the
+# previous key on each sign-in, whichever router URL asked for it, so every
+# client installed here for any router that app serves reuses its key instead
+# of signing in again. Older installers keyed a line by its router URL.
 signed_in_key_file="$HOME/.weave/router-keys"
+
+# signed_in_key_entry_matches <saved url> is true when a cache line belongs to
+# this router: saved for its Weave app, or for its URL by an older installer.
+signed_in_key_entry_matches() {
+  local app_url
+  app_url="$(weave_app_url)"
+  { [ -n "$app_url" ] && [ "$1" = "$app_url" ]; } || [ "$1" = "$base_url" ]
+}
 
 # read_signed_in_key prints the key sign-in saved for this router, if any.
 read_signed_in_key() {
   local saved_url="" key=""
   [ -f "$signed_in_key_file" ] && [ ! -L "$signed_in_key_file" ] || return 0
   while IFS=' ' read -r saved_url key; do
-    [ "$saved_url" = "$base_url" ] || continue
+    signed_in_key_entry_matches "$saved_url" || continue
     case "$key" in
       rk_*[!A-Za-z0-9_-]* | rk_) ;;
       rk_*) printf '%s' "$key" ;;
@@ -5628,28 +5637,45 @@ read_signed_in_key() {
   done <"$signed_in_key_file"
 }
 
-# save_signed_in_key <key> records the key for this router, keeping the keys
-# saved for other routers.
-save_signed_in_key() {
-  local others="" saved_url="" key=""
+# rewrite_signed_in_keys <new key> <dropped key> replaces this router's cache
+# lines with one holding <new key>. With no new key it removes only this
+# router's lines holding <dropped key>. Lines for other Weave apps are kept.
+rewrite_signed_in_keys() {
+  local new_key="$1" dropped_key="$2" others="" saved_url="" key="" line="" tmp
   mkdir -p "$HOME/.weave"
   if [ -f "$signed_in_key_file" ] && [ ! -L "$signed_in_key_file" ]; then
     while IFS=' ' read -r saved_url key; do
-      if [ -z "$saved_url" ] || [ "$saved_url" = "$base_url" ]; then continue; fi
+      [ -n "$saved_url" ] || continue
+      if signed_in_key_entry_matches "$saved_url" && { [ -n "$new_key" ] || [ "$key" = "$dropped_key" ]; }; then
+        continue
+      fi
       others="$others$saved_url $key
 "
     done <"$signed_in_key_file"
   fi
+  [ -z "$new_key" ] || line="$(weave_app_url) $new_key
+"
   # Write a private temp file, then rename it over the cache, so a failed or
   # interrupted write never drops the keys saved for other routers.
-  local tmp
   if tmp=$(umask 077 && mktemp "$signed_in_key_file.XXXXXX") &&
-    printf '%s%s %s\n' "$others" "$base_url" "$1" >"$tmp" &&
+    printf '%s%s' "$others" "$line" >"$tmp" &&
     mv -f "$tmp" "$signed_in_key_file"; then
     return 0
   fi
   [ -z "${tmp:-}" ] || rm -f "$tmp"
-  warn "Could not save the signed-in key for other clients on this machine."
+  return 1
+}
+
+# save_signed_in_key <key> records the key sign-in issued for this router.
+save_signed_in_key() {
+  rewrite_signed_in_keys "$1" "" || warn "Could not save the signed-in key for other clients on this machine."
+}
+
+# forget_signed_in_key <key> drops this router's cached key when it is <key>,
+# so later installs stop reusing a key the router rejected.
+forget_signed_in_key() {
+  [ -f "$signed_in_key_file" ] && [ ! -L "$signed_in_key_file" ] || return 0
+  rewrite_signed_in_keys "" "$1" || warn "Could not remove the rejected key from this machine's saved sign-in."
 }
 
 # device_login_seconds <value> <min> <max> <default> prints value as a decimal
@@ -5667,6 +5693,12 @@ device_login_seconds() {
   fi
 }
 
+# device_login_field <filter> prints one field of the JSON on stdin. Git Bash's
+# jq.exe ends its output with CRLF, so the CR is dropped too.
+device_login_field() {
+  jq -r "$1" 2>/dev/null | tr -d '\r'
+}
+
 # device_login_post <url> posts the JSON on stdin and prints the response body
 # followed by a line holding the HTTP status. Codes travel in the body, never
 # in argv, so they do not show in `ps`.
@@ -5682,10 +5714,14 @@ device_login_post() {
 # unavailable, denied or expired so the caller can fall back to pasting a key.
 sign_in_with_weave() {
   local app_url="$1" device_hostname device_os response status body device_code user_code verify_url interval expires_in
-  # The poll's answer carries the router key, so it never travels over plain
-  # HTTP except to a Weave app on this machine.
+  # The poll's answer carries the router key, and validating it sends the key
+  # to the router, so neither travels over plain HTTP off this machine.
   if ! router_url_safe "$app_url"; then
     warn "Skipping browser sign-in: the Weave app URL is not https."
+    return 1
+  fi
+  if ! router_url_safe "$base_url"; then
+    warn "Skipping browser sign-in: the router URL is not https."
     return 1
   fi
   # ensure_jq exits when it cannot install jq; the paste fallback needs no jq.
@@ -5702,11 +5738,11 @@ sign_in_with_weave() {
   status="${response##*$'\n'}"
   body="${response%$'\n'*}"
   [ "$status" = "200" ] || return 1
-  device_code="$(printf '%s' "$body" | jq -r '.device_code // empty' 2>/dev/null)" || true
-  user_code="$(printf '%s' "$body" | jq -r '.user_code // empty' 2>/dev/null)" || true
-  verify_url="$(printf '%s' "$body" | jq -r '.verification_uri // empty' 2>/dev/null)" || true
-  interval="$(printf '%s' "$body" | jq -r '.interval // 5' 2>/dev/null)" || true
-  expires_in="$(printf '%s' "$body" | jq -r '.expires_in // 600' 2>/dev/null)" || true
+  device_code="$(printf '%s' "$body" | device_login_field '.device_code // empty')" || true
+  user_code="$(printf '%s' "$body" | device_login_field '.user_code // empty')" || true
+  verify_url="$(printf '%s' "$body" | device_login_field '.verification_uri // empty')" || true
+  interval="$(printf '%s' "$body" | device_login_field '.interval // 5')" || true
+  expires_in="$(printf '%s' "$body" | device_login_field '.expires_in // 600')" || true
   case "$device_code" in ""|*[!A-Za-z0-9_-]*) return 1 ;; esac
   case "$user_code" in [A-Z][A-Z][A-Z][A-Z]-[A-Z][A-Z][A-Z][A-Z]) ;; *) return 1 ;; esac
   router_url_safe "$verify_url" || return 1
@@ -5750,13 +5786,13 @@ poll_device_login() {
     status="${response##*$'\n'}"
     body="${response%$'\n'*}"
     if [ "$status" = "200" ]; then
-      api_key="$(printf '%s' "$body" | jq -r '.router_key // empty' 2>/dev/null)" || true
+      api_key="$(printf '%s' "$body" | device_login_field '.router_key // empty')" || true
       case "$api_key" in rk_*[!A-Za-z0-9_-]*|rk_) ;; rk_*) return 0 ;; esac
       api_key=""
       warn "Weave approved the sign-in but returned no usable key."
       return 1
     fi
-    grant_error="$(printf '%s' "$body" | jq -r '.error // empty' 2>/dev/null)" || true
+    grant_error="$(printf '%s' "$body" | device_login_field '.error // empty')" || true
     case "$grant_error" in
       authorization_pending) ;;
       slow_down|rate_limited) [ "$interval" -ge 60 ] || interval=$((interval + 5)) ;;
@@ -5792,8 +5828,9 @@ installed_key=""
 [ -n "$installed_key" ] || [ "$rotate_key" = "true" ] || installed_key="$desktop_cli_key"
 # The machine's signed-in key only fills the user's own config on an install
 # that could have prompted for it, never a checkout or --dir another party controls.
+# --rotate-key still reads it: signing in again would revoke it for every other client.
 machine_signed_in_key=""
-[ "$rotate_key" = "true" ] || [ "$mode" = "update" ] || machine_signed_in_key="$(read_signed_in_key)"
+[ "$mode" = "update" ] || machine_signed_in_key="$(read_signed_in_key)"
 # `[ -r /dev/tty ]` is true with no controlling terminal, so only an open proves one.
 # A moved XDG_CONFIG_HOME/COPILOT_HOME can point into a checkout, so only the default home counts.
 user_config_dir_default="true"
@@ -5806,7 +5843,7 @@ if [ "$scope" = "user" ] && [ -z "$install_dir" ] && [ "$user_config_dir_default
   own_user_config="true"
 fi
 signed_in_key=""
-if [ "$non_interactive" != "true" ] && [ "$own_user_config" = "true" ] && { : </dev/tty; } 2>/dev/null; then
+if [ "$rotate_key" != "true" ] && [ "$non_interactive" != "true" ] && [ "$own_user_config" = "true" ] && { : </dev/tty; } 2>/dev/null; then
   signed_in_key="$machine_signed_in_key"
 fi
 
@@ -6397,6 +6434,7 @@ verify_install() {
     return 0
   fi
   record_key_verdict
+  [ "$key_verdict" != "rejected" ] || forget_signed_in_key "$api_key"
 
   # A key we read back off disk can have been revoked or rotated since it was
   # installed, and reusing it silently would leave a broken install behind
