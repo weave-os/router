@@ -220,3 +220,15 @@ func TestOpenAIChatToGeminiWriterKeepsNonStopFinishWithoutOutput(t *testing.T) {
 	require.NoError(t, w.Finalize())
 	assert.Contains(t, rec.Body.String(), `"finishReason":"SAFETY"`)
 }
+
+func TestGeminiToOpenAIChatBodyNumbersInt64SchemaLimits(t *testing.T) {
+	body, err := geminiToOpenAIChatBody([]byte(`{"contents":[{"role":"user","parts":[{"text":"plan"}]}],"tools":[{"functionDeclarations":[
+ {"name":"update_steps","parameters":{"type":"OBJECT","properties":{"steps":{"type":"ARRAY","maxItems":"12","minItems":"1","items":{"type":"STRING","minLength":"2","maxLength":"80"}},"meta":{"type":"OBJECT","minProperties":"0","maxProperties":"4","properties":{"maxItems":{"type":"STRING","default":"12"}}}}}}]}]}`))
+	require.NoError(t, err)
+	params := gjson.GetBytes(body, "tools.0.function.parameters")
+
+	assert.JSONEq(t, `{"type":"array","maxItems":12,"minItems":1,"items":{"type":"string","minLength":2,"maxLength":80}}`, params.Get("properties.steps").Raw)
+	assert.Equal(t, gjson.Number, params.Get("properties.meta.minProperties").Type)
+	assert.Equal(t, gjson.Number, params.Get("properties.meta.maxProperties").Type)
+	assert.Equal(t, gjson.String, params.Get("properties.meta.properties.maxItems.default").Type)
+}

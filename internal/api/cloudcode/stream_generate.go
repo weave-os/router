@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 
+	"weave-os/router/internal/auth"
 	"weave-os/router/internal/requestcontext"
 
 	"github.com/gin-gonic/gin"
@@ -30,6 +31,9 @@ func StreamGenerateHandler(generateContent gin.HandlerFunc) gin.HandlerFunc {
 			return
 		}
 
+		if isRouterModel(model) {
+			c.Request = c.Request.WithContext(auth.WithClientModelPassthrough(c.Request.Context()))
+		}
 		c.Request.Header.Set(requestcontext.CloudCodeAuthorizationHeader, c.Request.Header.Get("Authorization"))
 		c.Request.Header.Set(requestcontext.CloudCodeProjectHeader, gjson.GetBytes(envelope, "project").String())
 		c.Request.Header.Del("Authorization")
