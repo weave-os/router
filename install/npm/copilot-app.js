@@ -178,6 +178,7 @@ function quote(value) {
 // transaction, so an idle app is detected by its open handle.
 function runSql(database, statements) {
   if (databaseOpenElsewhere(database)) throw new Error(quitApp);
+  restrictToOwner(database);
   const script = ["PRAGMA foreign_keys = ON;", "PRAGMA locking_mode = EXCLUSIVE;", "BEGIN EXCLUSIVE;", ...statements, "COMMIT;"].join("\n");
   let error;
   const sqlite = loadSqlite();
@@ -195,16 +196,13 @@ function runSql(database, statements) {
     if (sqlite3Run.error?.code === "ENOENT") throw new Error("Use Node.js 22.13 or newer, or install the sqlite3 command, and retry.");
     if (sqlite3Run.status !== 0) error = (sqlite3Run.stderr || sqlite3Run.error?.message || "sqlite3 failed").trim();
   }
-  if (!error) {
-    restrictToOwner(database);
-    return;
-  }
+  if (!error) return;
   if (/locked|busy/i.test(error)) throw new Error(quitApp);
   if (/no such (table|column)/i.test(error)) throw new Error("This GitHub Copilot app version stores providers differently. Update the app and retry.");
   throw new Error(`Couldn't update ${database}: ${error}`);
 }
 
-// The provider row holds the Router key, so only the owner may read the database.
+// The provider row holds the Router key, so only the owner may read the database. SQLite gives new -wal and -shm files the database's mode.
 function restrictToOwner(database) {
   if (process.platform === "win32") return;
   for (const file of [database, `${database}-wal`, `${database}-shm`]) {
