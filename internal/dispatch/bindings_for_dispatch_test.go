@@ -115,3 +115,13 @@ func TestOrderedBindingsExcludedPrimaryWithNoBindingsHasNoWalk(t *testing.T) {
 	})
 	assert.Nil(t, got)
 }
+
+func TestOrderedBindingsCustomerKeyedPrimaryFailsOverToDeploymentKey(t *testing.T) {
+	req := dispatch.BindingRequest{
+		Decision:                 router.Decision{Model: multiBindingModel, Provider: providers.ProviderFireworks},
+		DeploymentKeyedProviders: keyed(providers.ProviderOpenRouter),
+		CustomerKeyedProviders:   keyed(providers.ProviderFireworks),
+	}
+	assert.Equal(t, []string{providers.ProviderFireworks, providers.ProviderOpenRouter}, providersOf(dispatch.OrderedBindings(req)))
+	assert.Equal(t, keyed(providers.ProviderOpenRouter), req.DeploymentKeyedProviders, "the keyed set must not be mutated")
+}

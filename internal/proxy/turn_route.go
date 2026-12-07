@@ -3,7 +3,9 @@ package proxy
 import (
 	"context"
 	"log/slog"
+	"net/http"
 	"time"
+	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/routingpolicy"
 
 	"weave-os/router/internal/auth"
@@ -14,6 +16,7 @@ import (
 
 type routeTurnRequest struct {
 	Request        router.Request
+	Header         http.Header
 	Started        time.Time
 	Failure        routeFailureRequest
 	FailureMessage string
@@ -32,8 +35,10 @@ func routeTurn(ctx context.Context, s *Service, clock auth.Clock, log *slog.Logg
 		}
 		log.Log(ctx, level, turn.FailureMessage, "err", err, "route_ms", routeMs, "requested_model", turn.Request.RequestedModel, "total_input_tokens", turn.Request.EstimatedInputTokens)
 		s.recordPolicyPinRouteFailure(ctx, turn.Failure, routeRes.TurnType, turn.IsUserPrompt, err)
+		return routeRes, routeMs, err
 	}
-	return routeRes, routeMs, err
+	preferCustomerKeyProvider(ctx, log, turn.Header, &routeRes.Decision, turn.Request.EnabledProviders)
+	return routeRes, routeMs, nil
 }
 
 func withRouteSessionState(ctx context.Context, routeRes routingpolicy.TurnRoute) context.Context {
@@ -56,4 +61,13 @@ func withRouteSessionState(ctx context.Context, routeRes routingpolicy.TurnRoute
 		ctx = context.WithValue(ctx, SessionCooldownProbeDeniedModelsContextKey{}, routeRes.CooldownProbeDeniedModels)
 	}
 	return ctx
+}
+
+func preferCustomerKeyProvider(ctx context.Context, log *slog.Logger, headers http.Header, decision *router.Decision, enabled map[string]struct{}) {
+	provider, ok := credentials.CustomerKeyProvider(ctx, headers, decision.Model, decision.Provider, enabled)
+	if !ok {
+		return
+	}
+	log.Info("Routing model to customer BYOK provider", "model", decision.Model, "routed_provider", decision.Provider, "provider", provider)
+	decision.Provider = provider
 }

@@ -10,6 +10,7 @@ import (
 type BindingRequest struct {
 	Decision                 router.Decision
 	DeploymentKeyedProviders map[string]struct{}
+	CustomerKeyedProviders   map[string]struct{}
 	SubscriptionServes       bool
 	Excluded                 map[string]struct{}
 	ImageCount               int
@@ -65,8 +66,11 @@ func OrderedBindings(req BindingRequest) []catalog.ProviderBinding {
 
 func eligibleProviders(req BindingRequest) map[string]struct{} {
 	available := req.DeploymentKeyedProviders
-	if req.SubscriptionServes {
+	if req.SubscriptionServes || len(req.CustomerKeyedProviders) > 0 {
 		available = maps.Clone(available)
+		maps.Copy(available, req.CustomerKeyedProviders)
+	}
+	if req.SubscriptionServes {
 		available[req.Decision.Provider] = struct{}{}
 	}
 	if len(req.Excluded) == 0 {
