@@ -22,6 +22,7 @@ const (
 	ctxKeyAPIKey            = "router_api_key"
 	ctxKeyAdminPrincipal    = "router_admin_principal"
 	ctxKeySubscriptionOwner = "router_subscription_owner"
+	ctxKeyCallerSubscriber  = "router_caller_subscriber"
 )
 
 const RouterKeyHeader = auth.RouterKeyHeader
@@ -117,6 +118,16 @@ func withAPIKey(svc *auth.Service, byokRequiresOptIn bool, serving ...*ServingAd
 			ctx = credentials.WithManagedSubscriptionUsage(ctx)
 			owner := subscriptionOwnerForRequest(c, apiKey)
 			c.Set(ctxKeySubscriptionOwner, owner)
+			if testPlan == nil {
+				callerSubscriber, resolveErr := svc.AllowanceSubscriberForRequest(ctx, apiKey, requestcontext.ClientIdentityFromHeaders(c.Request.Header).Email)
+				if resolveErr != nil {
+					observability.FromContext(ctx).Error("Failed to resolve the caller's subscriber; refusing request", "api_key_id", apiKey.ID, "err", resolveErr)
+					finishAuthSpan(authSpan, resolveErr)
+					abortBillingUnavailable(c)
+					return
+				}
+				c.Set(ctxKeyCallerSubscriber, callerSubscriber)
+			}
 			ctx = credentials.WithSubscriptionOwner(ctx, owner)
 			if testPlan == nil && svc.SubscriptionAccountsEnabled() {
 				accounts, listErr := svc.ListSubscriptionCandidates(ctx, owner)
@@ -311,6 +322,15 @@ func SubscriptionOwnerFrom(c *gin.Context) auth.SubscriptionOwner {
 		}
 	}
 	return auth.SubscriptionOwnerForKey(APIKeyFrom(c))
+}
+
+func CallerSubscriberFrom(c *gin.Context) string {
+	if owner := SubscriptionOwnerFrom(c); owner.SubscriberID != "" {
+		return owner.SubscriberID
+	}
+	subscriberID, _ := c.Get(ctxKeyCallerSubscriber)
+	resolved, _ := subscriberID.(string)
+	return resolved
 }
 
 func SubscriptionOwnerLive(c *gin.Context, svc *auth.Service) (auth.SubscriptionOwner, error) {
