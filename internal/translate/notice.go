@@ -309,11 +309,13 @@ func (d *NoticeDelivery) emit(notice RouterNotice) error {
 	if err := d.sink.EmitNotice(notice); err != nil {
 		return err
 	}
+	if d.capabilities.Eager {
+		if err := d.sink.CommitNotice(); err != nil {
+			return err
+		}
+	}
 	if notice.Kind == NoticeModelSelection {
 		d.shownModelSelection = notice.Text
-	}
-	if d.capabilities.Eager {
-		return d.sink.CommitNotice()
 	}
 	return nil
 }
