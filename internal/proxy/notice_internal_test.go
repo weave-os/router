@@ -285,13 +285,18 @@ func TestRoutingFundingSourceWaitsOnlyForKnownEnterpriseSeat(t *testing.T) {
 		State: auth.SubscriptionAccountStateExhausted, CooldownUntil: &spentSeatReset,
 	}})
 	notice := translate.NewRouterNotice(translate.NoticeModelSelection, "✦ **Weave Router** → claude-opus-5 · best pick for this turn\n\n", "claude-opus-5", "")
-	label := func(plan providers.SubscriptionPlan) string {
-		plans := subscriptions.NewPlanResolver(nil, func() time.Time { return now })
-		plans.RememberSeat("synthetic-spent-claude", plan)
-		return addRoutingFundingSource(ctx, seatAdmission{now: now, claudePlans: plans}, providers.ProviderAnthropic, "claude-opus-5", notice).Text
+	label := func(plan providers.SubscriptionPlan, seatModels *credentials.SubscriptionModelAccess) string {
+		plans := subscriptions.NewPlanResolver(subscriptionPlanReaderFunc(func(context.Context, []byte) (providers.SubscriptionPlan, error) {
+			return plan, nil
+		}), func() time.Time { return now })
+		plans.ResolveSeat(ctx, "synthetic-spent-claude", []byte("synthetic-token"))
+		return addRoutingFundingSource(ctx, seatAdmission{now: now, claudePlans: plans, seatModels: seatModels}, providers.ProviderAnthropic, "claude-opus-5", notice).Text
 	}
+	deniedModel := &credentials.SubscriptionModelAccess{}
+	deniedModel.DenyManaged("account:synthetic-spent-claude", "synthetic-spent-claude", providers.ProviderAnthropic, "claude-opus-5", now.Add(time.Minute))
 
-	assert.NotContains(t, label(providers.SubscriptionPlanEnterprise), "funded by", "a spent Enterprise seat may still serve overage, so the label waits for the lease")
-	assert.Contains(t, label(providers.SubscriptionPlanMax), "funded by Weave credits")
-	assert.Contains(t, label(providers.SubscriptionPlanUnknown), "funded by Weave credits")
+	assert.NotContains(t, label(providers.SubscriptionPlanEnterprise, nil), "funded by", "a spent Enterprise seat may still serve overage, so the label waits for the lease")
+	assert.Contains(t, label(providers.SubscriptionPlanEnterprise, deniedModel), "funded by Weave credits", "an Enterprise seat denied this model cannot serve it")
+	assert.Contains(t, label(providers.SubscriptionPlanMax, nil), "funded by Weave credits")
+	assert.Contains(t, label(providers.SubscriptionPlanUnknown, nil), "funded by Weave credits")
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -77,6 +78,7 @@ func TestKnownEnterpriseSeatIsNotPreLabelledAsPaid(t *testing.T) {
 		deltas := goldenNoticeDeltas(string(raw))
 		require.NotEmpty(t, deltas)
 		if turn == 0 {
+			require.Contains(t, strings.Join(deltas, ""), "funded by Weave credits", "no lease has reported the seat's plan before the first turn")
 			continue
 		}
 		for _, marker := range deltas {

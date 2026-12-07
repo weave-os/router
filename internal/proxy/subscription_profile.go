@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 )
 
@@ -26,13 +27,17 @@ func (s *Service) withClaudeSubscriptionProfile(ctx context.Context, headers htt
 	if len(token) == 0 {
 		return ctx
 	}
-	plan := s.credentials.ClaudePlans.Resolve(ctx, token)
+	var plan providers.SubscriptionPlan
+	if creds != nil {
+		plan = s.credentials.ClaudePlans.ResolveSeat(ctx, creds.SubscriptionAccountID, token)
+	} else {
+		plan = s.credentials.ClaudePlans.Resolve(ctx, token)
+	}
 	if s.credentials.UsageObserver != nil {
 		plan = credentials.ClaudePlanFromUsage(plan, s.credentials.UsageObserver, token)
 	}
 	ctx = context.WithValue(ctx, credentials.ClaudeSubscriptionPlanKey{}, plan)
 	if creds != nil {
-		s.credentials.ClaudePlans.RememberSeat(creds.SubscriptionAccountID, plan)
 		verified := *creds
 		verified.SubscriptionPlan = plan
 		ctx = context.WithValue(ctx, requestcontext.CredentialsContextKey{}, &verified)
