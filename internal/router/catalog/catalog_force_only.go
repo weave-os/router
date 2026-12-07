@@ -21,7 +21,7 @@ var forceOnlyModels = []Model{
 		{Provider: providers.ProviderDeepInfra, UpstreamID: "Qwen/Qwen3.8-27B",
 			Price: Pricing{InputUSDPer1M: 0.200, OutputUSDPer1M: 2.500, CacheReadMultiplier: 0.25}},
 	}},
-	{ID: "minimax/minimax-m4", Source: SourceOpenSource, ForceModelOnly: true, ContextWindow: 1_000_000, MaxOutputTokens: 131_072, Providers: []ProviderBinding{
+	{ID: "minimax/minimax-m4", Source: SourceClosedSource, ForceModelOnly: true, ContextWindow: 1_000_000, MaxOutputTokens: 131_072, Providers: []ProviderBinding{
 		{Provider: providers.ProviderMiniMax, UpstreamID: "MiniMax-M4",
 			Price: Pricing{InputUSDPer1M: 0.800, OutputUSDPer1M: 3.100, CacheReadMultiplier: 0.05 / 0.800}},
 	}},
