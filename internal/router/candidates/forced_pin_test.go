@@ -95,3 +95,13 @@ func TestJudgeForceModelPinDropsUnsignedToolHistoryOffTheGeminiWire(t *testing.T
 	assert.False(t, verdict.Serve)
 	assert.Equal(t, "excluded", verdict.DropReason)
 }
+
+func TestForcedPinEligibleServesPastUnsignedToolHistoryOnlyOnTheGeminiWire(t *testing.T) {
+	var req router.Request
+	req.Candidates.ExcludedModels = map[string]struct{}{router.ModelGemini4Neon: {}}
+	req.Candidates.UnsignedHistoryExcludedModels = map[string]struct{}{router.ModelGemini4Neon: {}}
+
+	assert.True(t, candidates.ForcedPinEligible(sessionpin.Pin{Provider: "google", Model: router.ModelGemini4Neon}, req))
+	assert.False(t, candidates.ForcedPinEligible(sessionpin.Pin{Provider: "anthropic_gateway", Model: router.ModelGemini4Neon}, req))
+	assert.Contains(t, req.Candidates.ExcludedModels, router.ModelGemini4Neon, "readmission must not mutate the caller's exclusions")
+}
