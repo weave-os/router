@@ -1,5 +1,5 @@
 {
-  "pricing_version": "catalog-sha256:fc20929971019b54",
+  "pricing_version": "catalog-sha256:37ce18dea413835e",
   "models": [
     {
       "id": "claude-fable-5",
@@ -2689,6 +2689,14 @@
         "cache_read_pico_usd_per_token": 300000,
         "cache_write_pico_usd_per_token": 2500000,
         "cache_write_1h_pico_usd_per_token": 2500000
+      },
+      "long_context": {
+        "threshold_tokens": 200000,
+        "input_pico_usd_per_token": 4000000,
+        "output_pico_usd_per_token": 12000000,
+        "cache_read_pico_usd_per_token": 600000,
+        "cache_write_pico_usd_per_token": 5000000,
+        "cache_write_1h_pico_usd_per_token": 5000000
       }
     },
     {
@@ -2704,6 +2712,14 @@
         "cache_read_pico_usd_per_token": 500000,
         "cache_write_pico_usd_per_token": 2500000,
         "cache_write_1h_pico_usd_per_token": 2500000
+      },
+      "long_context": {
+        "threshold_tokens": 200000,
+        "input_pico_usd_per_token": 4000000,
+        "output_pico_usd_per_token": 12000000,
+        "cache_read_pico_usd_per_token": 1000000,
+        "cache_write_pico_usd_per_token": 5000000,
+        "cache_write_1h_pico_usd_per_token": 5000000
       }
     },
     {
@@ -2719,6 +2735,14 @@
         "cache_read_pico_usd_per_token": 500000,
         "cache_write_pico_usd_per_token": 2500000,
         "cache_write_1h_pico_usd_per_token": 2500000
+      },
+      "long_context": {
+        "threshold_tokens": 200000,
+        "input_pico_usd_per_token": 4000000,
+        "output_pico_usd_per_token": 12000000,
+        "cache_read_pico_usd_per_token": 1000000,
+        "cache_write_pico_usd_per_token": 5000000,
+        "cache_write_1h_pico_usd_per_token": 5000000
       }
     },
     {
