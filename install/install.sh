@@ -5632,7 +5632,7 @@ signed_in_key_entry_matches() {
 # The line saved for the Weave app wins: it holds the app's latest key, while
 # a line saved by router URL may predate a sign-in through another alias.
 read_signed_in_key() {
-  local app_url saved_url="" key="" found="" fallback=""
+  local app_url saved_url="" key="" found="" first_match=""
   router_url_safe "$base_url" || return 0
   [ -f "$signed_in_key_file" ] && [ ! -L "$signed_in_key_file" ] || return 0
   app_url="$(weave_app_url)"
@@ -5645,9 +5645,9 @@ read_signed_in_key() {
       found="true"
       break
     fi
-    [ -n "$fallback" ] || fallback="matched $key"
+    [ -n "$first_match" ] || first_match="$key"
   done <"$signed_in_key_file"
-  [ "$found" = "true" ] || key="${fallback#matched }"
+  [ "$found" = "true" ] || key="$first_match"
   case "$key" in rk_*) printf '%s' "$key" ;; esac
 }
 
