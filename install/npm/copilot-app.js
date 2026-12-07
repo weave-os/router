@@ -169,9 +169,9 @@ function runSql(database, statements) {
       db.close();
     }
   } else {
-    const result = spawnSync("sqlite3", ["-bail", database], { input: script, encoding: "utf8" });
-    if (result.error?.code === "ENOENT") throw new Error("Use Node.js 22.13 or newer, or install the sqlite3 command, and retry.");
-    if (result.status !== 0) error = (result.stderr || result.error?.message || "sqlite3 failed").trim();
+    const sqlite3Run = spawnSync("sqlite3", ["-bail", database], { input: script, encoding: "utf8" });
+    if (sqlite3Run.error?.code === "ENOENT") throw new Error("Use Node.js 22.13 or newer, or install the sqlite3 command, and retry.");
+    if (sqlite3Run.status !== 0) error = (sqlite3Run.stderr || sqlite3Run.error?.message || "sqlite3 failed").trim();
   }
   if (!error) return;
   if (/locked|busy/i.test(error)) throw new Error(quitApp);
