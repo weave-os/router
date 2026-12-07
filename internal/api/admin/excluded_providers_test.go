@@ -52,11 +52,9 @@ func TestGetExcludedProvidersHandler_AvailableComesFromHMMRoster(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 	assert.Equal(t, []string{
 		providers.ProviderAnthropic,
-		providers.ProviderAnthropicGateway,
 		providers.ProviderConcentrate,
 		providers.ProviderConcentrateAnthropic,
 		providers.ProviderOpenAI,
-		providers.ProviderOpenAIGateway,
 		providers.ProviderOpenRouter,
 	}, body.Available, "every provider bound to a deployed model is listed, including fallback-only bindings")
 	assert.Equal(t, []string{providers.ProviderOpenAI}, body.Excluded)
@@ -70,6 +68,16 @@ func TestUpdateExcludedProvidersHandler_RejectsProviderOutsideHMMRoster(t *testi
 	excludedProvidersEngine(hmmProviderRoster()).ServeHTTP(rec, req)
 
 	assert.Equal(t, http.StatusBadRequest, rec.Code, "a provider the serving roster never routes to is not a valid exclusion")
+}
+
+func TestUpdateExcludedProvidersHandler_RejectsGatewayProvider(t *testing.T) {
+	payload, _ := json.Marshal(map[string]any{"excluded": []string{providers.ProviderOpenAIGateway}})
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/admin/v1/excluded-providers", bytes.NewReader(payload))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	excludedProvidersEngine(hmmProviderRoster()).ServeHTTP(rec, req)
+
+	assert.Equal(t, http.StatusBadRequest, rec.Code, "routing never subtracts a gateway, so storing its exclusion would be ignored")
 }
 
 func TestExcludedProvidersHandlers_RosterUnavailableIs503(t *testing.T) {
