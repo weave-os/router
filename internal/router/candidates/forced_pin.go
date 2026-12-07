@@ -83,7 +83,7 @@ func pinProviderEnabled(pin sessionpin.Pin, req router.Request) bool {
 	return req.EnabledProviders == nil || enabled
 }
 
-func readmitPlaceholderSignedHistory(req router.Request, pin sessionpin.Pin) router.Request {
+func readmitPinModelForPlaceholderUnsignedHistory(req router.Request, pin sessionpin.Pin) router.Request {
 	if !placeholderSignsUnsignedHistory(pin, req) {
 		return req
 	}
