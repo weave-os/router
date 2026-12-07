@@ -10,7 +10,6 @@ import (
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
-	"weave-os/router/internal/router/catalog"
 )
 
 const customerKeyModel = "claude-haiku-4-5"
@@ -31,7 +30,7 @@ func TestCustomerKeyProviderMovesToLaterBYOKBinding(t *testing.T) {
 	ctx := withExternalKeys(&auth.ExternalAPIKey{Provider: providers.ProviderConcentrateAnthropic, Plaintext: []byte("byok")})
 	enabled := providerSet(providers.ProviderAnthropic, providers.ProviderConcentrateAnthropic)
 
-	got, ok := CustomerKeyProvider(ctx, http.Header{}, customerKeyModel, providers.ProviderAnthropic, enabled, 0)
+	got, ok := CustomerKeyProvider(ctx, http.Header{}, customerKeyModel, providers.ProviderAnthropic, enabled)
 
 	assert.True(t, ok)
 	assert.Equal(t, providers.ProviderConcentrateAnthropic, got)
@@ -52,7 +51,7 @@ func TestCustomerKeyProviderKeepsRoutedProvider(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, ok := CustomerKeyProvider(tc.ctx, http.Header{}, customerKeyModel, providers.ProviderAnthropic, tc.enabled, 0)
+			_, ok := CustomerKeyProvider(tc.ctx, http.Header{}, customerKeyModel, providers.ProviderAnthropic, tc.enabled)
 			assert.False(t, ok)
 		})
 	}
@@ -66,14 +65,4 @@ func TestResolveAndInjectCredentialsDropsBYOKKeyOfAnotherProvider(t *testing.T) 
 	ctx = ResolveAndInjectCredentials(ctx, providers.ProviderAnthropic, customerKeyModel, http.Header{})
 
 	assert.Nil(t, CredentialsFromContext(ctx))
-}
-
-func TestCustomerKeyProviderSkipsBindingThatCannotFitTheTurn(t *testing.T) {
-	ctx := withExternalKeys(&auth.ExternalAPIKey{Provider: providers.ProviderConcentrateAnthropic, Plaintext: []byte("byok")})
-	enabled := providerSet(providers.ProviderAnthropic, providers.ProviderConcentrateAnthropic)
-	oversized := catalog.ContextWindowForBinding(customerKeyModel, providers.ProviderConcentrateAnthropic) + 1
-
-	_, ok := CustomerKeyProvider(ctx, http.Header{}, customerKeyModel, providers.ProviderAnthropic, enabled, oversized)
-
-	assert.False(t, ok)
 }

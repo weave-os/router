@@ -8,7 +8,7 @@ import (
 	"weave-os/router/internal/router/catalog"
 )
 
-func CustomerKeyProvider(ctx context.Context, headers http.Header, model, routed string, enabled map[string]struct{}, contextTokens int) (string, bool) {
+func CustomerKeyProvider(ctx context.Context, headers http.Header, model, routed string, enabled map[string]struct{}) (string, bool) {
 	keys := ExternalKeysFromContext(ctx)
 	if len(keys) == 0 || len(GatewayProviders(keys)) > 0 || customerFundsProvider(ctx, headers, routed, model) {
 		return "", false
@@ -19,7 +19,7 @@ func CustomerKeyProvider(ctx context.Context, headers http.Header, model, routed
 	}
 	imageCount := requestcontext.RequestImageCountFromContext(ctx)
 	for _, binding := range catalog.RoutableBindings(m) {
-		if _, on := enabled[binding.Provider]; !on || !binding.AcceptsImageCount(imageCount) || contextTokens > catalog.ContextWindowForBinding(model, binding.Provider) {
+		if _, on := enabled[binding.Provider]; !on || !binding.AcceptsImageCount(imageCount) {
 			continue
 		}
 		if UsableBYOK(ctx, binding.Provider) != nil {

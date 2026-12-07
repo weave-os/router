@@ -79,8 +79,7 @@ func preferCustomerKeyProvider(ctx context.Context, log *slog.Logger, headers ht
 	if checkTarget != nil {
 		maps.DeleteFunc(enabled, func(provider string, _ struct{}) bool { return checkTarget(provider) != nil })
 	}
-	contextTokens := routeRes.ContextEstimate + contextWindowOutputReserve
-	provider, ok := credentials.CustomerKeyProvider(ctx, headers, decision.Model, decision.Provider, enabled, contextTokens)
+	provider, ok := credentials.CustomerKeyProvider(ctx, headers, decision.Model, decision.Provider, enabled)
 	if !ok {
 		return
 	}
