@@ -201,13 +201,13 @@ function databaseOpenElsewhere(database) {
     }
   }
   if (process.platform === "linux") {
-    const target = fs.realpathSync(database);
+    const databasePath = fs.realpathSync(database);
     return fs.readdirSync("/proc").some((pid) => {
       if (!/^\d+$/.test(pid) || Number(pid) === process.pid) return false;
       try {
         return fs.readdirSync(`/proc/${pid}/fd`).some((fd) => {
           try {
-            return fs.readlinkSync(`/proc/${pid}/fd/${fd}`) === target;
+            return fs.readlinkSync(`/proc/${pid}/fd/${fd}`) === databasePath;
           } catch {
             return false;
           }
