@@ -91,4 +91,5 @@ func TestBindingsTheSurfaceAcceptsDropsRefusedFallbacks(t *testing.T) {
 	got := bindingsTheSurfaceAccepts(bindings, onlyGoogle)
 	assert.Equal(t, []catalog.ProviderBinding{{Provider: providers.ProviderGoogle}, {Provider: providers.ProviderGoogle}}, got)
 	assert.Equal(t, bindings, bindingsTheSurfaceAccepts(bindings, nil))
+	assert.Empty(t, bindingsTheSurfaceAccepts([]catalog.ProviderBinding{{Provider: providers.ProviderConcentrate}}, onlyGoogle))
 }

@@ -102,9 +102,8 @@ func geminiTargetCheck(s *Service, req router.Request) func(provider string) err
 }
 
 func bindingsTheSurfaceAccepts(bindings []catalog.ProviderBinding, checkTarget func(provider string) error) []catalog.ProviderBinding {
-	if checkTarget == nil || len(bindings) < 2 {
+	if checkTarget == nil {
 		return bindings
 	}
-	alternatives := slices.DeleteFunc(slices.Clone(bindings[1:]), func(b catalog.ProviderBinding) bool { return checkTarget(b.Provider) != nil })
-	return append([]catalog.ProviderBinding{bindings[0]}, alternatives...)
+	return slices.DeleteFunc(slices.Clone(bindings), func(b catalog.ProviderBinding) bool { return checkTarget(b.Provider) != nil })
 }
