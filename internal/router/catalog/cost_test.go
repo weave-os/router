@@ -156,6 +156,21 @@ func TestPricingForInputTokens_ThresholdIsExclusive(t *testing.T) {
 	assert.InDelta(t, 0.40, price.ForInputTokens(272_001).InputUSDPer1M, 1e-9)
 }
 
+func TestPricingForInputTokens_SelectsHighestExceededStep(t *testing.T) {
+	price := catalog.Pricing{
+		InputUSDPer1M: 2.50, OutputUSDPer1M: 7.50,
+		LongContext: &catalog.LongContextPricing{
+			ThresholdTokens: 32_000, InputUSDPer1M: 5.00, OutputUSDPer1M: 15.00,
+			Above: &catalog.LongContextPricing{ThresholdTokens: 128_000, InputUSDPer1M: 6.25, OutputUSDPer1M: 18.50},
+		},
+	}
+
+	assert.InDelta(t, 2.50, price.ForInputTokens(32_000).InputUSDPer1M, 1e-9)
+	assert.InDelta(t, 5.00, price.ForInputTokens(128_000).InputUSDPer1M, 1e-9)
+	assert.InDelta(t, 6.25, price.ForInputTokens(128_001).InputUSDPer1M, 1e-9)
+	assert.InDelta(t, 0.0185, catalog.EffectiveOutputCost(200_000, 1_000, price, catalog.UsageModifiers{}), 1e-12)
+}
+
 func TestSignedUSDToMicrosPreservesNegatives(t *testing.T) {
 	if got := catalog.SignedUSDToMicros(-0.012345); got != -12345 {
 		t.Fatalf("got %d", got)

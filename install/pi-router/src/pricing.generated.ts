@@ -7,7 +7,7 @@ export interface ModelPricing {
 	cacheReadMultiplier: number;
 }
 
-export const PRICING_VERSION = "catalog-sha256:e70fd19e62ecd7fa";
+export const PRICING_VERSION = "catalog-sha256:4b2a35781b7b3499";
 
 export const MODEL_PRICING: Readonly<Record<string, ModelPricing>> = Object.freeze({
 	"claude-fable-5": { inputUsdPerMillion: 10, outputUsdPerMillion: 50, cacheReadMultiplier: 0.1 },
@@ -44,7 +44,7 @@ export const MODEL_PRICING: Readonly<Record<string, ModelPricing>> = Object.free
 	"gemini-3-pro-preview": { inputUsdPerMillion: 2, outputUsdPerMillion: 8, cacheReadMultiplier: 0.1 },
 	"gemini-3.1-flash-lite": { inputUsdPerMillion: 0.25, outputUsdPerMillion: 1.5, cacheReadMultiplier: 0.1 },
 	"gemini-3.1-flash-lite-preview": { inputUsdPerMillion: 0.1, outputUsdPerMillion: 0.4, cacheReadMultiplier: 0.1 },
-	"gemini-3.1-pro-preview": { inputUsdPerMillion: 2, outputUsdPerMillion: 8, cacheReadMultiplier: 0.1 },
+	"gemini-3.1-pro-preview": { inputUsdPerMillion: 2, outputUsdPerMillion: 12, cacheReadMultiplier: 0.1 },
 	"gemini-3.5-flash": { inputUsdPerMillion: 1.5, outputUsdPerMillion: 9, cacheReadMultiplier: 0.1 },
 	"gemini-3.5-flash-lite": { inputUsdPerMillion: 0.3, outputUsdPerMillion: 2.5, cacheReadMultiplier: 0.1 },
 	"gemini-3.6-flash": { inputUsdPerMillion: 1.5, outputUsdPerMillion: 7.5, cacheReadMultiplier: 0.1 },
@@ -86,7 +86,7 @@ export const MODEL_PRICING: Readonly<Record<string, ModelPricing>> = Object.free
 	"gpt-6.2-astra": { inputUsdPerMillion: 8, outputUsdPerMillion: 40, cacheReadMultiplier: 0.05 },
 	"gpt-6.2-sol": { inputUsdPerMillion: 2, outputUsdPerMillion: 10, cacheReadMultiplier: 0.05 },
 	"grok-4.20": { inputUsdPerMillion: 1.25, outputUsdPerMillion: 2.5, cacheReadMultiplier: 0.16 },
-	"grok-4.5": { inputUsdPerMillion: 2, outputUsdPerMillion: 6, cacheReadMultiplier: 0.25 },
+	"grok-4.5": { inputUsdPerMillion: 2, outputUsdPerMillion: 6, cacheReadMultiplier: 0.15 },
 	"grok-4.6": { inputUsdPerMillion: 2, outputUsdPerMillion: 6, cacheReadMultiplier: 0.25 },
 	"grok-4.7": { inputUsdPerMillion: 2, outputUsdPerMillion: 6, cacheReadMultiplier: 0.25 },
 	"inclusionai/ling-3.0-flash": { inputUsdPerMillion: 0.06, outputUsdPerMillion: 0.18, cacheReadMultiplier: 0.2 },

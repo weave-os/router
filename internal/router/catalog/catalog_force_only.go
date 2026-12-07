@@ -10,7 +10,8 @@ var forceOnlyModels = []Model{
 	{ID: "qwen/qwen3.7-max", Source: SourceClosedSource, ForceModelOnly: true, ContextWindow: 256_000, MaxOutputTokens: 131_072, ImageInput: ImageInputUnsupported, Providers: []ProviderBinding{
 		{Provider: providers.ProviderDeepInfra, UpstreamID: "Qwen/Qwen3.7-Max", Price: Pricing{
 			InputUSDPer1M: 2.500, OutputUSDPer1M: 7.500, CacheReadMultiplier: 0.20,
-			LongContext: &LongContextPricing{ThresholdTokens: 32_000, InputUSDPer1M: 5.000, OutputUSDPer1M: 15.000, CacheReadMultiplier: 0.20},
+			LongContext: &LongContextPricing{ThresholdTokens: 32_000, InputUSDPer1M: 5.000, OutputUSDPer1M: 15.000, CacheReadMultiplier: 0.20,
+				Above: &LongContextPricing{ThresholdTokens: 128_000, InputUSDPer1M: 6.250, OutputUSDPer1M: 18.500, CacheReadMultiplier: 0.20}},
 		}},
 	}},
 	{ID: "qwen/qwen3.8-flash", Source: SourceClosedSource, ForceModelOnly: true, ContextWindow: 1_000_000, MaxOutputTokens: 131_072, ImageInput: ImageInputUnsupported, Providers: []ProviderBinding{

@@ -33,7 +33,7 @@ The single source of truth for per-model data: tier, per-provider upstream IDs a
 - `UpstreamID` empty means "same as `Model.ID`"; non-empty is rewritten at proxy time.
 - `Pricing` is USD per 1M tokens. `CacheReadMultiplier` and `CacheWriteMultiplier` are relative to the base input price; zero means `DefaultCacheReadMultiplier` (0.5: high enough not to treat unknown providers as free caching, low enough not to block switches) and `DefaultCacheWriteMultiplier` (the legacy production rate, kept until per-provider data is verified).
 - `USInferenceGeoMultiplier` scales every token category when the provider reports US-only inference; zero means no geography premium. Only first-party Anthropic charges it, so synthesized and borrowed prices go through `WithoutInferenceGeoPremium`.
-- `LongContext` applies alternate rates above a prompt-size threshold (`ForInputTokens`; the threshold is exclusive).
+- `LongContext` applies alternate rates above a prompt-size threshold (`ForInputTokens`; the threshold is exclusive). `Above` chains further steps for providers with more than one long-context rate; the highest exceeded threshold wins.
 - `FastPrice` is the published rate on the provider's fast tier (OpenAI `service_tier=priority`, Anthropic `speed=fast`); zero means no fast tier. Unset `CacheReadMultiplier` and `USInferenceGeoMultiplier` inherit `Price`'s values; `CacheWriteMultiplier` does not. Routing always scores on `Price`; only post-dispatch billing sees the fast rate. `SupportsFastMode` drives the dashboard's fast-mode toggle.
 - `MaxImagesPerRequest` caps image parts per request; zero means unknown (no limit).
 - `SubscriptionOverflowOnly` hides a binding from routing and failover; only an installation's exhausted-subscription OpenRouter lane dispatches it. `BindingFor` still returns it.
@@ -71,7 +71,7 @@ Why individual rows look the way they do. Re-confirm a served context window bef
 | `gpt-5.5` | Retired to priced passthrough (untiered, see above). |
 | `gpt-5.6-*` | Sol/Terra/Luna family, GA 2026-07-09. `-pro` rows are Pi roster aliases that dispatch to the native OpenAI IDs. |
 | `gpt-6-sol`/`gpt-6-luna` | Same >272K schedule (2x input, 1.5x output) and 2x fast schedule as Astra. |
-| `grok-*` | xAI native, plus Concentrate for `grok-4.5`–`4.7`. Standard (<200K) rate; only `grok-4.20` models the 200K+ long-context rate. |
+| `grok-*` | xAI native, plus Concentrate for `grok-4.5`–`4.7`. xAI bindings carry the 200K+ long-context rate (2x); Concentrate bindings carry only the standard rate. |
 | Muse Spark / Ember / Wonder | Meta's hosted Model API at the standard (non-contributor) rate. `SourceUnknown`: no confirmed weight release, so open-source-only products must not dispatch them until the license is verified. Ember $0.10/$0.50 (reads $0.004), Wonder $4/$20 (reads $0.20). |
 | `meta/muse-spark-open` | Open-weight 816B-A42B release; every host lists $1.25/$4.25, Together is the one supported. |
 | `gemini-3.7-flash`/`3.8-flash` | Priced at the post-promo $1.50/$7.50, not the $0.75/$3.75 introductory rate that ends 2026-12-31, so the compiled price doesn't go stale. |

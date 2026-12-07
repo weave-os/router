@@ -70,11 +70,13 @@ func TestCatalog_BindingsHavePositivePrice(t *testing.T) {
 		for i, b := range m.Providers {
 			assert.Greaterf(t, b.Price.InputUSDPer1M, 0.0, "%s binding %d (%s) has non-positive InputUSDPer1M", m.ID, i, b.Provider)
 			assert.Greaterf(t, b.Price.OutputUSDPer1M, 0.0, "%s binding %d (%s) has non-positive OutputUSDPer1M", m.ID, i, b.Provider)
-			if b.Price.LongContext != nil {
-				assert.Positivef(t, b.Price.LongContext.ThresholdTokens, "%s binding %d (%s) has non-positive long-context threshold", m.ID, i, b.Provider)
-				assert.Greaterf(t, b.Price.LongContext.InputUSDPer1M, 0.0, "%s binding %d (%s) has non-positive long-context input price", m.ID, i, b.Provider)
-				assert.Greaterf(t, b.Price.LongContext.OutputUSDPer1M, 0.0, "%s binding %d (%s) has non-positive long-context output price", m.ID, i, b.Provider)
-				assert.Lessf(t, b.Price.LongContext.ThresholdTokens, ContextWindowFor(m.ID), "%s binding %d (%s) long-context threshold must be below its context window", m.ID, i, b.Provider)
+			previousThreshold := 0
+			for step := b.Price.LongContext; step != nil; step = step.Above {
+				assert.Greaterf(t, step.ThresholdTokens, previousThreshold, "%s binding %d (%s) long-context thresholds must be positive and ascending", m.ID, i, b.Provider)
+				assert.Greaterf(t, step.InputUSDPer1M, 0.0, "%s binding %d (%s) has non-positive long-context input price", m.ID, i, b.Provider)
+				assert.Greaterf(t, step.OutputUSDPer1M, 0.0, "%s binding %d (%s) has non-positive long-context output price", m.ID, i, b.Provider)
+				assert.Lessf(t, step.ThresholdTokens, ContextWindowFor(m.ID), "%s binding %d (%s) long-context threshold must be below its context window", m.ID, i, b.Provider)
+				previousThreshold = step.ThresholdTokens
 			}
 		}
 	}
@@ -164,7 +166,7 @@ func TestSpendReportingModels_ArePricedButNeverRoutable(t *testing.T) {
 	}
 	assert.Equal(t, map[string]Pricing{
 		"claude-sonnet-4":        {InputUSDPer1M: 3.00, OutputUSDPer1M: 15.00, CacheReadMultiplier: 0.10},
-		"x-ai/grok-4.5-fast":     {InputUSDPer1M: 2.00, OutputUSDPer1M: 6.00, CacheReadMultiplier: 0.25},
+		"x-ai/grok-4.5-fast":     {InputUSDPer1M: 2.00, OutputUSDPer1M: 6.00, CacheReadMultiplier: 0.15},
 		"x-ai/grok-4.6-fast":     {InputUSDPer1M: 2.00, OutputUSDPer1M: 6.00, CacheReadMultiplier: 0.25},
 		"x-ai/grok-4.7-fast":     {InputUSDPer1M: 2.00, OutputUSDPer1M: 6.00, CacheReadMultiplier: 0.25},
 		"gpt-5.6":                {InputUSDPer1M: 5.00, OutputUSDPer1M: 30.00, CacheReadMultiplier: 0.10},
