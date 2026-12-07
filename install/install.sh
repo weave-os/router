@@ -6468,7 +6468,7 @@ verify_install() {
   # may still work everywhere else.
   # Only this router's own saved key is forgotten; any other key it rejects
   # says nothing about the machine's sign-in.
-  if [ "$(validate_status)" = "401" ] && [ "$api_key" = "$machine_signed_in_key" ]; then
+  if [ "$(validate_status)" = "401" ] && [ "$api_key" = "$(read_signed_in_key)" ]; then
     forget_signed_in_key "$api_key"
   fi
 

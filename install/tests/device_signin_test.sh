@@ -339,6 +339,10 @@ out="$(pty_install "$home" 'n\nrk_pasted_opencode\n' FAKE_REVOKED_KEY=rk_signed_
 check "a later client does not reuse the revoked machine key" has "$(cat "$home/.config/opencode/opencode.json" 2>/dev/null)" "rk_pasted_opencode"
 check "a later client is not asked to replace the revoked key" lacks "$out" "was rejected"
 
+home="$work/rejected-at-sign-in"
+out="$(pty_install "$home" '\nrk_pasted_after_sign_in\n' FAKE_REVOKED_KEY=rk_signed_in_device -- --claude)"
+check "a freshly signed-in key the router rejects is not left in the machine cache" lacks "$(cat "$home/.weave/router-keys" 2>/dev/null)" "rk_signed_in_device"
+
 home="$work/rejected-elsewhere"
 mkdir -p "$home/.weave" "$home/state"
 (umask 077 && printf 'https://other-app.test rk_signed_in_device\n' >"$home/.weave/router-keys")
