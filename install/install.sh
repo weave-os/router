@@ -5626,7 +5626,7 @@ signed_in_key_entry_matches() {
   app_url="$(weave_app_url)"
   [ -n "$app_url" ] || return 1
   [ "$1" = "$app_url" ] && return 0
-  [ "$app_url" = "$HOSTED_APP_URL" ] && [ "$(key_setup_url "$1")" = "$HOSTED_KEY_SETUP_URL" ]
+  [ "$(key_setup_url "$base_url")" = "$HOSTED_KEY_SETUP_URL" ] && [ "$(key_setup_url "$1")" = "$HOSTED_KEY_SETUP_URL" ]
 }
 
 # read_signed_in_key prints the key sign-in saved for this router, if any.
@@ -5637,7 +5637,7 @@ read_signed_in_key() {
   router_url_safe "$base_url" || return 0
   [ -f "$signed_in_key_file" ] && [ ! -L "$signed_in_key_file" ] || return 0
   app_url="$(weave_app_url)"
-  [ "$app_url" != "$HOSTED_APP_URL" ] || router_known="true"
+  [ "$(key_setup_url "$base_url")" != "$HOSTED_KEY_SETUP_URL" ] || router_known="true"
   while IFS=' ' read -r saved_url key; do
     signed_in_key_entry_matches "$saved_url" || continue
     case "$key" in

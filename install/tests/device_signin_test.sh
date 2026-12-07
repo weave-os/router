@@ -370,6 +370,12 @@ check "another router URL for the same Weave app does not sign in again" eq "$(c
 check "another self-hosted router URL never gets the machine key" lacks "$(cat "$home/.codex/config.toml" 2>/dev/null)" "rk_signed_in_device"
 check "another self-hosted router URL takes a pasted key" has "$(cat "$home/.codex/config.toml" 2>/dev/null)" "rk_pasted_alias"
 
+home="$work/hosted-app-override"
+mkdir -p "$home/.weave" "$home/state"
+(umask 077 && printf 'https://app.weaveos.com rk_hosted_machine\n' >"$home/.weave/router-keys")
+out="$(pty_install "$home" 'rk_pasted_override\n' WEAVE_APP_URL=https://app.weaveos.com -- --codex)"
+check "naming the hosted app does not send its key to a self-hosted router" lacks "$(cat "$home/.codex/config.toml" 2>/dev/null)" "rk_hosted_machine"
+
 home="$work/unknown-router-rejects"
 pty_install "$home" '\n' -- --claude >/dev/null
 pty_install "$home" '' -- --codex >/dev/null
