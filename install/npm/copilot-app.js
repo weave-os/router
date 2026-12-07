@@ -97,7 +97,7 @@ async function setupCopilotApp(args) {
          updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now');`,
   ]);
   console.log(`Weave Router is configured for the GitHub Copilot app at ${root}.`);
-  console.log(`The Router key is stored in ${database}. Rerun this command to rotate it.`);
+  console.log(`The Router key is stored in ${database}. To rotate it, rerun this command with WEAVE_ROUTER_KEY set to the new key.`);
   console.log("Open the app and pick Weave Router under Other providers in the model picker.");
 }
 

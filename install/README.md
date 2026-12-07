@@ -388,7 +388,7 @@ is stored in plain text in `data.db`. Use
 `http://localhost:8080`.
 
 ```bash
-npx @weave-os/router --copilot --app              # install, or rerun to rotate the key or URL
+npx @weave-os/router --copilot --app              # install; rerun with WEAVE_ROUTER_KEY or --base-url to change the key or URL
 npx @weave-os/router --copilot --app --uninstall  # remove only the Weave Router provider and model
 ```
 
