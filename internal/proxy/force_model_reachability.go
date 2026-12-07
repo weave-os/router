@@ -2,9 +2,11 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
+	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/routingpolicy"
 )
 
@@ -15,7 +17,7 @@ func (r forceModelResolver) reachableForcedBinding(ctx context.Context, model, p
 	}
 	enabled, err := providersReachableIgnoringSessionStrikeOuts(ctx, r.s, r.surface, r.headers)
 	if err != nil {
-		return "", forcedModelExcluded(model, err.Error())
+		return "", &ForcedModelExcludedError{Model: model, Reason: err.Error(), CreditsDisabled: errors.Is(err, credentials.ErrWeaveCreditsDisabled)}
 	}
 	if reachable, ok := r.reachableBinding(ctx, model, binding, enabled); ok {
 		return reachable, nil
