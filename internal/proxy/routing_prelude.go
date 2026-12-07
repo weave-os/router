@@ -107,10 +107,15 @@ func addRoutingFundingSource(ctx context.Context, seats seatAdmission, provider,
 	if notice.Kind != translate.NoticeModelSelection || notice.Text == "" {
 		return notice
 	}
-	if seats.mayAdmit(ctx, provider, model) {
+	if fundingPending(ctx, seats, provider, model) {
 		return setFundingSource(notice, "")
 	}
 	return addServedFundingSource(ctx, notice)
+}
+
+func fundingPending(ctx context.Context, seats seatAdmission, provider, model string) bool {
+	seats.verifiedPlanOnly = true
+	return seats.mayAdmit(ctx, provider, model)
 }
 
 func addServedFundingSource(ctx context.Context, notice translate.RouterNotice) translate.RouterNotice {

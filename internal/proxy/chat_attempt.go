@@ -55,7 +55,7 @@ func prepareResponsesTargetNotice(ctx context.Context, deps chatAttemptDeps, tar
 	if !deps.isResponses || targetMarker == "" || deps.responseSwitch.passthrough() && !requestcontext.SupportsResponsesTerminalSurfaces(deps.facts.Client.ClientApp) {
 		return nil
 	}
-	if seatAdmissionOf(deps.svc).mayAdmit(fundingCtx, target.Provider, target.Model) {
+	if fundingPending(fundingCtx, seatAdmissionOf(deps.svc), target.Provider, target.Model) {
 		targetNotice = deps.responsesNotices.withheldSelection(targetNotice, deps.responsesPreludeBuf)
 	}
 	if _, err := deps.responsesNotices.prepare(ctx, deps.responsesPreludeBuf, deps.responsesPreludeBuf, translate.FormatOpenAIResponses, deps.env.Stream(), targetNotice); err != nil {

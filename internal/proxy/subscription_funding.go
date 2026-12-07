@@ -95,6 +95,7 @@ type seatAdmission struct {
 	now               time.Time
 	observer          *usage.Observer
 	codexExtraCredits bool
+	verifiedPlanOnly  bool
 }
 
 func seatAdmissionOf(s *Service) seatAdmission {
@@ -106,7 +107,7 @@ func (a seatAdmission) mayAdmit(ctx context.Context, provider, model string) boo
 		return false
 	}
 	pool, _ := credentials.ManagedSubscriptionProviderFromUpstream(provider, model)
-	enterpriseOverage := pool == subscriptions.ProviderClaude && credentials.ClaudeEnterpriseEnabled(ctx)
+	enterpriseOverage := pool == subscriptions.ProviderClaude && (credentials.ClaudeEnterpriseOnly(ctx) || !a.verifiedPlanOnly && credentials.ClaudeEnterpriseEnabled(ctx))
 	return credentials.ManagedSeatCanCover(ctx, pool, a.now, func(candidate credentials.ManagedSubscriptionCandidate) bool {
 		switch {
 		case enterpriseOverage:
