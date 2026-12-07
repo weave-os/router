@@ -3,6 +3,7 @@ package proxy
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"net/http"
 	"time"
 	"weave-os/router/internal/credentials"
@@ -18,6 +19,7 @@ import (
 type routeTurnRequest struct {
 	Request        router.Request
 	Header         http.Header
+	CheckTarget    func(provider string) error
 	Started        time.Time
 	Failure        routeFailureRequest
 	FailureMessage string
@@ -27,6 +29,9 @@ type routeTurnRequest struct {
 func routeTurn(ctx context.Context, s *Service, clock auth.Clock, log *slog.Logger, turn routeTurnRequest, route func(routeCtx context.Context) (routingpolicy.TurnRoute, error)) (routingpolicy.TurnRoute, int64, error) {
 	routeCtx, routeSpan := spans.StartRoutingSpan(ctx, turn.Failure.Strategy, turn.Request)
 	routeRes, err := route(routeCtx)
+	if err == nil {
+		preferCustomerKeyProvider(ctx, log, turn.Header, &routeRes, turn.CheckTarget)
+	}
 	spans.FinishRoutingSpan(routeSpan, routeRes.Decision, err)
 	routeMs := clock.Now().Sub(turn.Started).Milliseconds()
 	if err != nil {
@@ -38,7 +43,6 @@ func routeTurn(ctx context.Context, s *Service, clock auth.Clock, log *slog.Logg
 		s.recordPolicyPinRouteFailure(ctx, turn.Failure, routeRes.TurnType, turn.IsUserPrompt, err)
 		return routeRes, routeMs, err
 	}
-	preferCustomerKeyProvider(ctx, log, turn.Header, &routeRes)
 	return routeRes, routeMs, nil
 }
 
@@ -64,12 +68,15 @@ func withRouteSessionState(ctx context.Context, routeRes routingpolicy.TurnRoute
 	return ctx
 }
 
-func preferCustomerKeyProvider(ctx context.Context, log *slog.Logger, headers http.Header, routeRes *routingpolicy.TurnRoute) {
+func preferCustomerKeyProvider(ctx context.Context, log *slog.Logger, headers http.Header, routeRes *routingpolicy.TurnRoute, checkTarget func(provider string) error) {
 	decision := &routeRes.Decision
 	if !customerKeyPreferenceAllowed(*routeRes) {
 		return
 	}
 	enabled := candidates.WithoutProviders(routeRes.TranslationEnabledProviders, routeRes.SessionDisabledProviders)
+	if checkTarget != nil {
+		maps.DeleteFunc(enabled, func(provider string, _ struct{}) bool { return checkTarget(provider) != nil })
+	}
 	contextTokens := routeRes.ContextEstimate + contextWindowOutputReserve
 	provider, ok := credentials.CustomerKeyProvider(ctx, headers, decision.Model, decision.Provider, enabled, contextTokens)
 	if !ok {
@@ -84,4 +91,11 @@ func customerKeyPreferenceAllowed(routeRes routingpolicy.TurnRoute) bool {
 	policyPinned := decision.Metadata != nil && decision.Metadata.PolicyPinHonoured
 	return routeRes.TranslationEnabledProviders != nil && !routeRes.HardPinned && !routeRes.UserForced && routeRes.OverloadProbe == nil &&
 		!policyPinned && !routingpolicy.IsUserForcedReason(decision.Reason)
+}
+
+func geminiTargetCheck(s *Service, req router.Request) func(provider string) error {
+	if req.TranslationRequirements.CrossFormatEmit {
+		return nil
+	}
+	return s.ingress.Gemini.CheckTarget
 }

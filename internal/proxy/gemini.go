@@ -114,7 +114,7 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 
 	routeRequest := geminiRouteRequest(ctx, s, r.Header, geminiRouteInput{env: env, feats: feats, forceCluster: forceCluster, promptText: promptText, eligibility: eligibility, prefiltered: prefiltered})
 	routeRes, routeMs, err := routeTurn(ctx, s, s.clock, log, routeTurnRequest{
-		Request: routeRequest, Header: r.Header,
+		Request: routeRequest, Header: r.Header, CheckTarget: geminiTargetCheck(s, routeRequest),
 		Started:        s.clock.Now(),
 		Failure:        routeFailureRequest{RequestID: facts.RequestID, RequestStart: requestStart, RequestedModel: feats.Model, Strategy: strategy},
 		FailureMessage: "Routing failed for Gemini request",

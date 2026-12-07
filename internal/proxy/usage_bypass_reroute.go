@@ -34,6 +34,6 @@ func rerouteAfterUsageBypass(ctx context.Context, s *Service, log *slog.Logger, 
 	}
 	routeRes.Decision, routeRes.UserForced = decision, false
 	routeRes.Fresh = decision
-	preferCustomerKeyProvider(ctx, log, header, routeRes)
+	preferCustomerKeyProvider(ctx, log, header, routeRes, nil)
 	return nil
 }
