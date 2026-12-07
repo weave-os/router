@@ -381,7 +381,8 @@ check "naming the hosted app does not send its key to a self-hosted router" lack
 home="$work/hosted-app-override-legacy"
 mkdir -p "$home/.weave" "$home/state"
 (umask 077 && printf 'https://router.weaveos.com rk_legacy_hosted\n' >"$home/.weave/router-keys")
-out="$(pty_install "$home" '\nrk_pasted_legacy\n' WEAVE_APP_URL=https://app.weaveos.com -- --codex)"
+out="$(pty_install "$home" 'rk_pasted_legacy\n' WEAVE_APP_URL=https://app.weaveos.com -- --codex)"
+check "a self-hosted router with a hosted key saved by router alias takes a pasted key" has "$(cat "$home/.codex/config.toml" 2>/dev/null)" "rk_pasted_legacy"
 check "a hosted key saved by router alias is not revoked by another sign-in" eq "$(cat "$home/state/polls" 2>/dev/null || echo none)" "none"
 check "a hosted key saved by router alias is not sent to a self-hosted router" lacks "$(cat "$home/.codex/config.toml" 2>/dev/null)" "rk_legacy_hosted"
 
