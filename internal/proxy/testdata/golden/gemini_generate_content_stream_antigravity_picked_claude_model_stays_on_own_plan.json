@@ -7,7 +7,7 @@
       "dispatch_attempts": [
         {
           "provider": "anthropic",
-          "wire_model": "claude-haiku-4-5",
+          "wire_model": "claude-opus-5-5",
           "credential_source": "subscription",
           "credential": {
             "label": "subscription_context",
@@ -43,7 +43,7 @@
                 "role": "user"
               }
             ],
-            "model": "claude-haiku-4-5",
+            "model": "claude-opus-5-5",
             "stream": true,
             "system": [
               {
@@ -85,9 +85,9 @@
             "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
           },
           "Target": {
-            "CatalogID": "claude-haiku-4-5",
+            "CatalogID": "claude-opus-5-5",
             "Provider": "anthropic",
-            "UpstreamID": "claude-haiku-4-5"
+            "UpstreamID": "claude-opus-5-5"
           }
         }
       ],
@@ -99,9 +99,9 @@
           "X-Router-Context-Estimate-Tokens": "110",
           "X-Router-Context-Output-Reserve-Tokens": "8000",
           "X-Router-Context-Version": "1",
-          "X-Router-Context-Window": "200000",
+          "X-Router-Context-Window": "1000000",
           "X-Router-Decision": "cluster_argmax",
-          "X-Router-Model": "claude-haiku-4-5",
+          "X-Router-Model": "claude-opus-5-5",
           "X-Router-Provider": "anthropic"
         },
         "events": [
@@ -120,7 +120,7 @@
                   "index": 0
                 }
               ],
-              "modelVersion": "claude-haiku-4-5"
+              "modelVersion": "claude-opus-5-5"
             }
           },
           {
@@ -139,7 +139,7 @@
                   "index": 0
                 }
               ],
-              "modelVersion": "claude-haiku-4-5",
+              "modelVersion": "claude-opus-5-5",
               "usageMetadata": {
                 "candidatesTokenCount": 7,
                 "promptTokenCount": 12,
@@ -154,46 +154,46 @@
           "APIKeyID": "golden-key",
           "EntryType": "inference",
           "FeeEntryType": "byok_fee",
-          "NotionalCostMicros": 47,
+          "NotionalCostMicros": 188,
           "OrganizationID": "golden-org",
-          "RouterModel": "claude-haiku-4-5"
+          "RouterModel": "claude-opus-5-5"
         }
       ],
       "telemetry": [
         {
           "APIKeyID": "golden-key",
-          "ActualInputCostUSD": 0.000012,
-          "ActualOutputCostUSD": 0.000035,
+          "ActualInputCostUSD": 0.000048,
+          "ActualOutputCostUSD": 0.00014,
           "CaptureMode": "off",
           "ClientApp": "antigravity",
           "ContextSnapshot": {
-            "context_window": 200000,
+            "context_window": 1000000,
             "estimate_kind": "approximate",
             "estimate_tokens": 110,
             "output_reserve_tokens": 8000,
             "request_id": "\u003cuuid\u003e",
-            "requested_model": "claude-haiku-4-5",
-            "served_model": "claude-haiku-4-5",
+            "requested_model": "claude-opus-5-5",
+            "served_model": "claude-opus-5-5",
             "version": 1
           },
           "CredentialKeyPrefix": "sk-ant-o",
           "CredentialKeySuffix": "tion",
           "CredentialSource": "subscription",
-          "DecisionModel": "claude-haiku-4-5",
+          "DecisionModel": "claude-opus-5-5",
           "DecisionProvider": "anthropic",
           "DecisionReason": "cluster_argmax",
           "EmbedInput": "only_user_message",
           "EstimatedInputTokens": 10,
-          "FinalModelFamily": "claude-haiku",
+          "FinalModelFamily": "claude-opus",
           "InputTokens": 12,
           "InstallationID": "00000000-0000-4000-8000-000000000001",
-          "IntendedModelFamily": "claude-haiku",
+          "IntendedModelFamily": "claude-opus",
           "OutputTokens": 7,
           "PinTier": "miss",
-          "RequestedInputCostUSD": 0.000012,
-          "RequestedModel": "claude-haiku-4-5",
-          "RequestedOutputCostUSD": 0.000035,
-          "Role": "default_low",
+          "RequestedInputCostUSD": 0.000048,
+          "RequestedModel": "claude-opus-5-5",
+          "RequestedOutputCostUSD": 0.00014,
+          "Role": "default_high",
           "SelectionTrace": {
             "served_group": ""
           },
