@@ -138,3 +138,17 @@ func TestProfileReaderPanicReturnsUnknownWithoutLeakingPanicValue(t *testing.T) 
 	require.Contains(t, logs.String(), "Claude subscription profile lookup panicked")
 	require.NotContains(t, logs.String(), "synthetic-sensitive-panic")
 }
+
+func TestSeatPlanExpiresAndIgnoresUnknown(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	resolver := subscriptions.NewPlanResolver(nil, func() time.Time { return now })
+	resolver.RememberSeat("seat", providers.SubscriptionPlanEnterprise)
+	resolver.RememberSeat("seat", providers.SubscriptionPlanUnknown)
+	require.Equal(t, providers.SubscriptionPlanEnterprise, resolver.SeatPlan("seat"))
+	require.Equal(t, providers.SubscriptionPlanUnknown, resolver.SeatPlan("other-seat"))
+	now = now.Add(time.Hour)
+	require.Equal(t, providers.SubscriptionPlanUnknown, resolver.SeatPlan("seat"))
+	var unset *subscriptions.PlanResolver
+	unset.RememberSeat("seat", providers.SubscriptionPlanEnterprise)
+	require.Equal(t, providers.SubscriptionPlanUnknown, unset.SeatPlan("seat"))
+}

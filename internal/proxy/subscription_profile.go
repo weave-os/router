@@ -32,6 +32,7 @@ func (s *Service) withClaudeSubscriptionProfile(ctx context.Context, headers htt
 	}
 	ctx = context.WithValue(ctx, credentials.ClaudeSubscriptionPlanKey{}, plan)
 	if creds != nil {
+		s.credentials.ClaudePlans.RememberSeat(creds.SubscriptionAccountID, plan)
 		verified := *creds
 		verified.SubscriptionPlan = plan
 		ctx = context.WithValue(ctx, requestcontext.CredentialsContextKey{}, &verified)

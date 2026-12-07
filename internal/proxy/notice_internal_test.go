@@ -15,6 +15,7 @@ import (
 	"weave-os/router/internal/credentials/usage"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/subscriptions"
 	"weave-os/router/internal/translate"
 
 	"github.com/stretchr/testify/assert"
@@ -274,4 +275,23 @@ func TestShownRoutingMarkerWaitsForBufferedPrelude(t *testing.T) {
 
 	require.NoError(t, prelude.CommitPrelude())
 	assert.Equal(t, notice.Text, shownRoutingMarker("planned", stream))
+}
+
+func TestRoutingFundingSourceWaitsOnlyForKnownEnterpriseSeat(t *testing.T) {
+	now := time.Now()
+	spentSeatReset := now.Add(time.Hour)
+	ctx := credentials.WithManagedSubscriptionCandidates(billing.WithOrganizationPrepaid(credentials.WithManagedSubscriptionUsage(context.Background())), []*auth.SubscriptionAccount{{
+		ID: "synthetic-spent-claude", Provider: auth.SubscriptionProviderClaude, Enabled: true,
+		State: auth.SubscriptionAccountStateExhausted, CooldownUntil: &spentSeatReset,
+	}})
+	notice := translate.NewRouterNotice(translate.NoticeModelSelection, "✦ **Weave Router** → claude-opus-5 · best pick for this turn\n\n", "claude-opus-5", "")
+	label := func(plan providers.SubscriptionPlan) string {
+		plans := subscriptions.NewPlanResolver(nil, func() time.Time { return now })
+		plans.RememberSeat("synthetic-spent-claude", plan)
+		return addRoutingFundingSource(ctx, seatAdmission{now: now, claudePlans: plans}, providers.ProviderAnthropic, "claude-opus-5", notice).Text
+	}
+
+	assert.NotContains(t, label(providers.SubscriptionPlanEnterprise), "funded by", "a spent Enterprise seat may still serve overage, so the label waits for the lease")
+	assert.Contains(t, label(providers.SubscriptionPlanMax), "funded by Weave credits")
+	assert.Contains(t, label(providers.SubscriptionPlanUnknown), "funded by Weave credits")
 }

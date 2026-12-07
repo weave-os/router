@@ -24,15 +24,36 @@ type PlanResolver struct {
 	now     func() time.Time
 	salt    []byte
 	entries *lru.Cache[usage.CredentialKey, subscriptionPlanReading]
+	seats   *lru.Cache[string, subscriptionPlanReading]
 	lookups singleflight.Group
 }
+
+const seatPlanTTL = time.Hour
 
 func NewPlanResolver(reader providers.SubscriptionPlanReader, now func() time.Time) *PlanResolver {
 	if now == nil {
 		now = time.Now
 	}
 	entries, _ := lru.New[usage.CredentialKey, subscriptionPlanReading](4096)
-	return &PlanResolver{reader: reader, now: now, salt: []byte(uuid.NewString()), entries: entries}
+	seats, _ := lru.New[string, subscriptionPlanReading](4096)
+	return &PlanResolver{reader: reader, now: now, salt: []byte(uuid.NewString()), entries: entries, seats: seats}
+}
+
+func (r *PlanResolver) RememberSeat(accountID string, plan providers.SubscriptionPlan) {
+	if r == nil || accountID == "" || plan == providers.SubscriptionPlanUnknown {
+		return
+	}
+	r.seats.Add(accountID, subscriptionPlanReading{plan: plan, expiresAt: r.now().Add(seatPlanTTL)})
+}
+
+func (r *PlanResolver) SeatPlan(accountID string) providers.SubscriptionPlan {
+	if r == nil {
+		return providers.SubscriptionPlanUnknown
+	}
+	if reading, seen := r.seats.Get(accountID); seen && reading.expiresAt.After(r.now()) {
+		return reading.plan
+	}
+	return providers.SubscriptionPlanUnknown
 }
 
 func (r *PlanResolver) Resolve(ctx context.Context, token []byte) providers.SubscriptionPlan {
