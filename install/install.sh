@@ -407,6 +407,7 @@ Set up
   $npx --antigravity      install a router launcher for the Antigravity CLI (agy)
   $npx --copilot                add Weave Router to Copilot CLI's /model picker
   $npx --copilot --vscode       add Weave Router to VS Code Copilot Chat
+  $npx --copilot --app          add Weave Router to the GitHub Copilot app
   $npx --claude-desktop         route Claude Desktop's Code tab and Cowork (local proxy)
 
 Every day
