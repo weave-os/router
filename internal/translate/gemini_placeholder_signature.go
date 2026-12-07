@@ -1,11 +1,10 @@
 package translate
 
 import (
+	"encoding/json"
 	"fmt"
-	"strconv"
 
 	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 const GeminiPlaceholderThoughtSignature = "skip_thought_signature_validator"
@@ -64,26 +63,25 @@ type unsignedToolCallSpec struct {
 }
 
 type unsignedCallEdit struct {
-	path string
 	call gjson.Result
 	key  string
 }
 
 func (s unsignedToolCallSpec) edits(body []byte) []unsignedCallEdit {
 	var edits []unsignedCallEdit
-	gjson.GetBytes(body, s.list).ForEach(func(turnIndex, turn gjson.Result) bool {
+	gjson.GetBytes(body, s.list).ForEach(func(_, turn gjson.Result) bool {
 		if turn.Get("role").String() != s.role || (s.turnSigned != nil && s.turnSigned(turn)) {
 			return true
 		}
 		var calls []unsignedCallEdit
 		signed := false
-		turn.Get(s.calls).ForEach(func(callIndex, call gjson.Result) bool {
+		turn.Get(s.calls).ForEach(func(_, call gjson.Result) bool {
 			if s.signed(call) {
 				signed = true
 				return false
 			}
 			if s.isCall(call) {
-				calls = append(calls, unsignedCallEdit{path: fmt.Sprintf("%s.%d.%s.%d.%s", s.list, turnIndex.Int(), s.calls, callIndex.Int(), s.signature), call: call, key: s.signature})
+				calls = append(calls, unsignedCallEdit{call: call, key: s.signature})
 			}
 			return true
 		})
@@ -96,13 +94,16 @@ func (s unsignedToolCallSpec) edits(body []byte) []unsignedCallEdit {
 }
 
 func placeholderSignedBody(body []byte, edits []unsignedCallEdit) ([]byte, error) {
-	out := make([]byte, 0, len(body)+len(edits)*(len(GeminiPlaceholderThoughtSignature)+32))
-	quoted := strconv.Quote(GeminiPlaceholderThoughtSignature)
+	value, err := json.Marshal(GeminiPlaceholderThoughtSignature)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]byte, 0, len(body)+len(edits)*(len(value)+32))
 	last := 0
 	for _, edit := range edits {
-		start, end, insert, ok := edit.span(body, quoted)
-		if !ok || start < last {
-			return sjsonPlaceholderSignedBody(body, edits)
+		start, end, insert, err := edit.span(value)
+		if err != nil {
+			return nil, err
 		}
 		out = append(append(out, body[last:start]...), insert...)
 		last = end
@@ -110,33 +111,21 @@ func placeholderSignedBody(body []byte, edits []unsignedCallEdit) ([]byte, error
 	return append(out, body[last:]...), nil
 }
 
-func (e unsignedCallEdit) span(body []byte, quoted string) (start, end int, insert string, ok bool) {
-	call := e.call
-	if call.Index <= 0 || call.Index+len(call.Raw) > len(body) || string(body[call.Index:call.Index+len(call.Raw)]) != call.Raw || !call.IsObject() {
-		return 0, 0, "", false
+func (e unsignedCallEdit) span(value []byte) (start, end int, insert []byte, err error) {
+	if e.call.Index <= 0 || !e.call.IsObject() {
+		return 0, 0, nil, fmt.Errorf("set placeholder thought signature: tool call %d is not a located JSON object", e.call.Index)
 	}
-	if existing := call.Get(e.key); existing.Exists() {
-		at := existing.Index
-		if at <= call.Index || at+len(existing.Raw) > len(body) || string(body[at:at+len(existing.Raw)]) != existing.Raw {
-			return 0, 0, "", false
-		}
-		return at, at + len(existing.Raw), quoted, true
+	if existing := e.call.Get(e.key); existing.Exists() {
+		return existing.Index, existing.Index + len(existing.Raw), value, nil
 	}
-	open := call.Index + 1
-	field := strconv.Quote(e.key) + ":" + quoted
-	if len(call.Map()) > 0 {
-		field += ","
+	key, err := json.Marshal(e.key)
+	if err != nil {
+		return 0, 0, nil, err
 	}
-	return open, open, field, true
-}
-
-func sjsonPlaceholderSignedBody(body []byte, edits []unsignedCallEdit) ([]byte, error) {
-	for _, edit := range edits {
-		var err error
-		body, err = sjson.SetBytes(body, edit.path, GeminiPlaceholderThoughtSignature)
-		if err != nil {
-			return nil, fmt.Errorf("set placeholder thought signature: %w", err)
-		}
+	field := append(append(key, ':'), value...)
+	if len(e.call.Map()) > 0 {
+		field = append(field, ',')
 	}
-	return body, nil
+	open := e.call.Index + 1
+	return open, open, field, nil
 }
