@@ -32,8 +32,8 @@ func rerouteAfterUsageBypass(ctx context.Context, s *Service, log *slog.Logger, 
 		log.Error("Reroute after usage-bypass failure failed", "err", err)
 		return err
 	}
-	preferCustomerKeyProvider(ctx, log, header, &decision, req.EnabledProviders)
 	routeRes.Decision, routeRes.UserForced = decision, false
 	routeRes.Fresh = decision
+	preferCustomerKeyProvider(ctx, log, header, routeRes)
 	return nil
 }

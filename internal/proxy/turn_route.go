@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/router/candidates"
 	"weave-os/router/internal/routingpolicy"
 
 	"weave-os/router/internal/auth"
@@ -37,7 +38,7 @@ func routeTurn(ctx context.Context, s *Service, clock auth.Clock, log *slog.Logg
 		s.recordPolicyPinRouteFailure(ctx, turn.Failure, routeRes.TurnType, turn.IsUserPrompt, err)
 		return routeRes, routeMs, err
 	}
-	preferCustomerKeyProvider(ctx, log, turn.Header, &routeRes.Decision, turn.Request.EnabledProviders)
+	preferCustomerKeyProvider(ctx, log, turn.Header, &routeRes)
 	return routeRes, routeMs, nil
 }
 
@@ -63,11 +64,24 @@ func withRouteSessionState(ctx context.Context, routeRes routingpolicy.TurnRoute
 	return ctx
 }
 
-func preferCustomerKeyProvider(ctx context.Context, log *slog.Logger, headers http.Header, decision *router.Decision, enabled map[string]struct{}) {
-	provider, ok := credentials.CustomerKeyProvider(ctx, headers, decision.Model, decision.Provider, enabled)
+func preferCustomerKeyProvider(ctx context.Context, log *slog.Logger, headers http.Header, routeRes *routingpolicy.TurnRoute) {
+	decision := &routeRes.Decision
+	if !customerKeyPreferenceAllowed(*routeRes) {
+		return
+	}
+	enabled := candidates.WithoutProviders(routeRes.TranslationEnabledProviders, routeRes.SessionDisabledProviders)
+	contextTokens := routeRes.ContextEstimate + contextWindowOutputReserve
+	provider, ok := credentials.CustomerKeyProvider(ctx, headers, decision.Model, decision.Provider, enabled, contextTokens)
 	if !ok {
 		return
 	}
 	log.Info("Routing model to customer BYOK provider", "model", decision.Model, "routed_provider", decision.Provider, "provider", provider)
 	decision.Provider = provider
+}
+
+func customerKeyPreferenceAllowed(routeRes routingpolicy.TurnRoute) bool {
+	decision := routeRes.Decision
+	policyPinned := decision.Metadata != nil && decision.Metadata.PolicyPinHonoured
+	return routeRes.TranslationEnabledProviders != nil && !routeRes.HardPinned && !routeRes.UserForced && routeRes.OverloadProbe == nil &&
+		!policyPinned && !routingpolicy.IsUserForcedReason(decision.Reason)
 }

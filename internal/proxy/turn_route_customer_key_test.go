@@ -1,0 +1,67 @@
+package proxy
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"testing"
+
+	"weave-os/router/internal/auth"
+	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/providers"
+	"weave-os/router/internal/router"
+	"weave-os/router/internal/routingpolicy"
+
+	"github.com/stretchr/testify/assert"
+)
+
+const customerKeyRouteModel = "claude-haiku-4-5"
+
+func customerKeyRouteContext() context.Context {
+	key := &auth.ExternalAPIKey{Provider: providers.ProviderConcentrateAnthropic, Plaintext: []byte("byok")}
+	return context.WithValue(context.Background(), credentials.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{key})
+}
+
+func customerKeyRoute(mutate func(*routingpolicy.TurnRoute)) routingpolicy.TurnRoute {
+	routeRes := routingpolicy.TurnRoute{
+		Decision: router.Decision{Model: customerKeyRouteModel, Provider: providers.ProviderAnthropic},
+		TranslationEnabledProviders: map[string]struct{}{
+			providers.ProviderAnthropic:            {},
+			providers.ProviderConcentrateAnthropic: {},
+		},
+	}
+	if mutate != nil {
+		mutate(&routeRes)
+	}
+	return routeRes
+}
+
+func TestPreferCustomerKeyProviderMovesToBYOKProvider(t *testing.T) {
+	routeRes := customerKeyRoute(nil)
+	preferCustomerKeyProvider(customerKeyRouteContext(), slog.Default(), http.Header{}, &routeRes)
+	assert.Equal(t, providers.ProviderConcentrateAnthropic, routeRes.Decision.Provider)
+}
+
+func TestPreferCustomerKeyProviderRespectsRouteLimits(t *testing.T) {
+	cases := map[string]func(*routingpolicy.TurnRoute){
+		"translation_excluded": func(r *routingpolicy.TurnRoute) {
+			delete(r.TranslationEnabledProviders, providers.ProviderConcentrateAnthropic)
+		},
+		"no_checked_provider_set": func(r *routingpolicy.TurnRoute) { r.TranslationEnabledProviders = nil },
+		"session_disabled": func(r *routingpolicy.TurnRoute) {
+			r.SessionDisabledProviders = []string{providers.ProviderConcentrateAnthropic}
+		},
+		"hard_pinned": func(r *routingpolicy.TurnRoute) { r.HardPinned = true },
+		"user_forced": func(r *routingpolicy.TurnRoute) { r.UserForced = true },
+		"policy_pin_honoured": func(r *routingpolicy.TurnRoute) {
+			r.Decision.Metadata = &router.RoutingMetadata{PolicyPinHonoured: true}
+		},
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			routeRes := customerKeyRoute(mutate)
+			preferCustomerKeyProvider(customerKeyRouteContext(), slog.Default(), http.Header{}, &routeRes)
+			assert.Equal(t, providers.ProviderAnthropic, routeRes.Decision.Provider)
+		})
+	}
+}
