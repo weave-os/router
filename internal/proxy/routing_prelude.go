@@ -129,7 +129,7 @@ func addServedFundingSource(ctx context.Context, notice translate.RouterNotice) 
 
 func attemptNotice(ctx context.Context, headers http.Header, notice translate.RouterNotice) translate.RouterNotice {
 	labeled := addServedFundingSource(ctx, notice)
-	if labeled.Text != notice.Text {
+	if labeled.Kind == translate.NoticeModelSelection {
 		labeled.ID = uuid.NewString()
 	}
 	return reconnectNoticeForAttempt(ctx, headers, labeled)

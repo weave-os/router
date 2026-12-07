@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -229,14 +230,15 @@ const syntheticOpenAIContentChunk = "data: {\"id\":\"chatcmpl-synthetic\",\"obje
 func TestWithheldSelectionClearsFailedAlternativeNotice(t *testing.T) {
 	rec := httptest.NewRecorder()
 	stream := &requestNoticeStream{now: time.Now}
-	shown := translate.NewRouterNotice(translate.NoticeModelSelection, "✦ **Weave Router** → gpt-6-luna · best pick for this turn\n\n", "gpt-6-luna", "")
+	planned := translate.NewRouterNotice(translate.NoticeModelSelection, "✦ **Weave Router** → gpt-6-luna · best pick for this turn\n\n", "gpt-6-luna", "")
+	shown := setFundingSource(planned, "Codex subscription")
 	alternative := translate.NewRouterNotice(translate.NoticeModelSelection, "✦ **Weave Router** → gpt-6-terra · switched after gpt-6-luna failed\n\n", "gpt-6-terra", "")
 	_, err := stream.prepare(context.Background(), rec, nil, translate.FormatOpenAI, true, shown)
 	require.NoError(t, err)
 	_, err = stream.prepare(context.Background(), rec, nil, translate.FormatOpenAI, true, alternative)
 	require.NoError(t, err)
 
-	original := translate.NewRouterNotice(translate.NoticeModelSelection, shown.Text, "gpt-6-luna", "")
+	original := translate.NewRouterNotice(translate.NoticeModelSelection, planned.Text, "gpt-6-luna", "")
 	sink, err := stream.prepare(context.Background(), rec, nil, translate.FormatOpenAI, true, stream.withheldSelection(original, nil))
 	require.NoError(t, err)
 	_, err = sink.Write([]byte(syntheticOpenAIContentChunk))
@@ -244,6 +246,7 @@ func TestWithheldSelectionClearsFailedAlternativeNotice(t *testing.T) {
 
 	assert.Contains(t, rec.Body.String(), "synthetic answer")
 	assert.NotContains(t, rec.Body.String(), "gpt-6-terra", "the failed alternative is not announced over the original model's answer")
+	assert.Equal(t, 1, strings.Count(rec.Body.String(), "gpt-6-luna · best pick"), "the pending selection does not repeat the one already shown")
 }
 
 func TestAddRoutingFundingSourceSkipsSpentManagedPool(t *testing.T) {
