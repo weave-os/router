@@ -77,7 +77,7 @@ func runCallerAllowance(t *testing.T, identities auth.RequestIdentityRepository,
 	allowance := entitlement.NewService(entitlements, &stubAllowances{}).WithClock(func() time.Time { return allowanceNow })
 
 	engine := gin.New()
-	engine.Use(middleware.WithAuth(svc, false), middleware.WithSubscriberAllowance(allowance, credentials.RequestPresentsCoveringSubscription))
+	engine.Use(middleware.WithAuth(svc, false), middleware.WithCallerSubscriber(svc), middleware.WithSubscriberAllowance(allowance, credentials.RequestPresentsCoveringSubscription))
 	engine.POST("/v1/messages", func(c *gin.Context) { c.Status(http.StatusOK) })
 
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)

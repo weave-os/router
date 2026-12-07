@@ -118,16 +118,6 @@ func withAPIKey(svc *auth.Service, byokRequiresOptIn bool, serving ...*ServingAd
 			ctx = credentials.WithManagedSubscriptionUsage(ctx)
 			owner := subscriptionOwnerForRequest(c, apiKey)
 			c.Set(ctxKeySubscriptionOwner, owner)
-			if testPlan == nil {
-				callerSubscriber, resolveErr := svc.AllowanceSubscriberForRequest(ctx, apiKey, requestcontext.ClientIdentityFromHeaders(c.Request.Header).Email)
-				if resolveErr != nil {
-					observability.FromContext(ctx).Error("Failed to resolve the caller's subscriber; refusing request", "api_key_id", apiKey.ID, "err", resolveErr)
-					finishAuthSpan(authSpan, resolveErr)
-					abortBillingUnavailable(c)
-					return
-				}
-				c.Set(ctxKeyCallerSubscriber, callerSubscriber)
-			}
 			ctx = credentials.WithSubscriptionOwner(ctx, owner)
 			if testPlan == nil && svc.SubscriptionAccountsEnabled() {
 				accounts, listErr := svc.ListSubscriptionCandidates(ctx, owner)
