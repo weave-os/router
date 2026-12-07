@@ -2,6 +2,7 @@ package translate
 
 import (
 	"fmt"
+	"strconv"
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
@@ -28,19 +29,14 @@ func (e *RequestEnvelope) withSignedToolHistoryFor(opts EmitOptions) (*RequestEn
 	if !opts.PlaceholderUnsignedToolSignatures {
 		return nil, fmt.Errorf("%w: %s requires a thoughtSignature on every historical function call", ErrGeminiUnsignedToolHistory, opts.TargetModel)
 	}
-	paths := whollyUnsignedTurnSignaturePaths(e)
-	body := e.body
-	for _, path := range paths {
-		var err error
-		body, err = sjson.SetBytes(body, path, GeminiPlaceholderThoughtSignature)
-		if err != nil {
-			return nil, fmt.Errorf("set placeholder thought signature: %w", err)
-		}
+	body, err := placeholderSignedBody(e.body, whollyUnsignedTurnSignatureEdits(e))
+	if err != nil {
+		return nil, err
 	}
 	return &RequestEnvelope{body: body, format: e.format}, nil
 }
 
-func whollyUnsignedTurnSignaturePaths(e *RequestEnvelope) []string {
+func whollyUnsignedTurnSignatureEdits(e *RequestEnvelope) []unsignedCallEdit {
 	spec := unsignedToolCallSpec{list: "messages", role: "assistant", calls: "content", signature: "thought_signature"}
 	switch e.format {
 	case FormatAnthropic:
@@ -58,7 +54,7 @@ func whollyUnsignedTurnSignaturePaths(e *RequestEnvelope) []string {
 	default:
 		return nil
 	}
-	return spec.paths(e.body)
+	return spec.edits(e.body)
 }
 
 type unsignedToolCallSpec struct {
@@ -67,13 +63,19 @@ type unsignedToolCallSpec struct {
 	isCall, signed               func(call gjson.Result) bool
 }
 
-func (s unsignedToolCallSpec) paths(body []byte) []string {
-	var paths []string
+type unsignedCallEdit struct {
+	path string
+	call gjson.Result
+	key  string
+}
+
+func (s unsignedToolCallSpec) edits(body []byte) []unsignedCallEdit {
+	var edits []unsignedCallEdit
 	gjson.GetBytes(body, s.list).ForEach(func(turnIndex, turn gjson.Result) bool {
 		if turn.Get("role").String() != s.role || (s.turnSigned != nil && s.turnSigned(turn)) {
 			return true
 		}
-		var calls []string
+		var calls []unsignedCallEdit
 		signed := false
 		turn.Get(s.calls).ForEach(func(callIndex, call gjson.Result) bool {
 			if s.signed(call) {
@@ -81,14 +83,60 @@ func (s unsignedToolCallSpec) paths(body []byte) []string {
 				return false
 			}
 			if s.isCall(call) {
-				calls = append(calls, fmt.Sprintf("%s.%d.%s.%d.%s", s.list, turnIndex.Int(), s.calls, callIndex.Int(), s.signature))
+				calls = append(calls, unsignedCallEdit{path: fmt.Sprintf("%s.%d.%s.%d.%s", s.list, turnIndex.Int(), s.calls, callIndex.Int(), s.signature), call: call, key: s.signature})
 			}
 			return true
 		})
 		if !signed {
-			paths = append(paths, calls...)
+			edits = append(edits, calls...)
 		}
 		return true
 	})
-	return paths
+	return edits
+}
+
+func placeholderSignedBody(body []byte, edits []unsignedCallEdit) ([]byte, error) {
+	out := make([]byte, 0, len(body)+len(edits)*(len(GeminiPlaceholderThoughtSignature)+32))
+	quoted := strconv.Quote(GeminiPlaceholderThoughtSignature)
+	last := 0
+	for _, edit := range edits {
+		start, end, insert, ok := edit.span(body, quoted)
+		if !ok || start < last {
+			return sjsonPlaceholderSignedBody(body, edits)
+		}
+		out = append(append(out, body[last:start]...), insert...)
+		last = end
+	}
+	return append(out, body[last:]...), nil
+}
+
+func (e unsignedCallEdit) span(body []byte, quoted string) (start, end int, insert string, ok bool) {
+	call := e.call
+	if call.Index <= 0 || call.Index+len(call.Raw) > len(body) || string(body[call.Index:call.Index+len(call.Raw)]) != call.Raw || !call.IsObject() {
+		return 0, 0, "", false
+	}
+	if existing := call.Get(e.key); existing.Exists() {
+		at := existing.Index
+		if at <= call.Index || at+len(existing.Raw) > len(body) || string(body[at:at+len(existing.Raw)]) != existing.Raw {
+			return 0, 0, "", false
+		}
+		return at, at + len(existing.Raw), quoted, true
+	}
+	open := call.Index + 1
+	field := strconv.Quote(e.key) + ":" + quoted
+	if len(call.Map()) > 0 {
+		field += ","
+	}
+	return open, open, field, true
+}
+
+func sjsonPlaceholderSignedBody(body []byte, edits []unsignedCallEdit) ([]byte, error) {
+	for _, edit := range edits {
+		var err error
+		body, err = sjson.SetBytes(body, edit.path, GeminiPlaceholderThoughtSignature)
+		if err != nil {
+			return nil, fmt.Errorf("set placeholder thought signature: %w", err)
+		}
+	}
+	return body, nil
 }

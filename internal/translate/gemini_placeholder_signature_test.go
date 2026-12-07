@@ -1,8 +1,11 @@
 package translate_test
 
 import (
+	"fmt"
 	"net/http"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
@@ -74,5 +77,51 @@ func TestPrepareGeminiPlaceholderSignsUnsignedToolHistory(t *testing.T) {
 			require.Equal(t, tc.want, geminiFunctionCallSignatures(t, prepared.Body))
 			require.True(t, env.HasUnsignedToolCallHistory(), "the caller's envelope is left unchanged")
 		})
+	}
+}
+
+func TestPrepareGeminiPlaceholderReplacesAnEmptySignatureField(t *testing.T) {
+	body := `{"model":"gpt-5","messages":[{"role":"user","content":"go"},` +
+		`{"role":"assistant","content":null,"tool_calls":[{"id":"call_a","type":"function","thought_signature":"","function":{"name":"Bash","arguments":"{}"}}]},` +
+		`{"role":"tool","tool_call_id":"call_a","content":"a"},{"role":"user","content":"next"}]}`
+	env, err := translate.ParseOpenAI([]byte(body))
+	require.NoError(t, err)
+
+	prepared, err := env.PrepareGemini(http.Header{}, translate.EmitOptions{TargetModel: router.ModelGemini4Neon, PlaceholderUnsignedToolSignatures: true})
+
+	require.NoError(t, err)
+	require.Equal(t, []string{translate.GeminiPlaceholderThoughtSignature}, geminiFunctionCallSignatures(t, prepared.Body))
+}
+
+func TestPrepareGeminiPlaceholderSignsManyToolCallsInLinearTime(t *testing.T) {
+	const calls = 20000
+	var b strings.Builder
+	b.WriteString(`{"model":"claude-opus-4-7","max_tokens":1024,"messages":[{"role":"user","content":"go"},{"role":"assistant","content":[`)
+	for i := range calls {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		fmt.Fprintf(&b, `{"type":"tool_use","id":"toolu_%d","name":"Bash","input":{"command":"ls"}}`, i)
+	}
+	b.WriteString(`]},{"role":"user","content":[`)
+	for i := range calls {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		fmt.Fprintf(&b, `{"type":"tool_result","tool_use_id":"toolu_%d","content":"ok"}`, i)
+	}
+	b.WriteString(`]}]}`)
+	env, err := translate.ParseAnthropic([]byte(b.String()))
+	require.NoError(t, err)
+
+	started := time.Now()
+	prepared, err := env.PrepareGemini(http.Header{}, translate.EmitOptions{TargetModel: router.ModelGemini4Neon, PlaceholderUnsignedToolSignatures: true})
+
+	require.NoError(t, err)
+	require.Less(t, time.Since(started), 5*time.Second)
+	sigs := geminiFunctionCallSignatures(t, prepared.Body)
+	require.Len(t, sigs, calls)
+	for _, sig := range sigs {
+		require.Equal(t, translate.GeminiPlaceholderThoughtSignature, sig)
 	}
 }
