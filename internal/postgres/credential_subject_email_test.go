@@ -43,7 +43,7 @@ func TestGetSubscriberForEmailRequiresCompleteProjection(t *testing.T) {
 	repo := postgres.NewCredentialSubjectRepo(pool)
 
 	_, err = repo.GetSubscriberForEmail(ctx, installationID.String(), email)
-	assert.ErrorIs(t, err, sql.ErrNoRows, "an incomplete projection must not fund a turn")
+	require.ErrorIs(t, err, sql.ErrNoRows, "an incomplete projection must not fund a turn")
 
 	_, err = pool.Exec(ctx, "UPDATE router.credential_subjects SET projection_complete = TRUE WHERE id = $1", subjectID)
 	require.NoError(t, err)
