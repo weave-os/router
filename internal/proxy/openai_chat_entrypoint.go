@@ -114,7 +114,7 @@ func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w 
 	}
 
 	forceModel := agentForceModel
-	ctx, headerForceModel, forceErr := s.applyForceModelHeader(ctx, r, facts.InstallationID, forceModelSessionKey)
+	ctx, headerForceModel, forceErr := s.applyForceModelHeader(ctx, providers.ProviderOpenAI, r, facts.InstallationID, forceModelSessionKey)
 	if forceErr != nil {
 		return forceErr
 	}

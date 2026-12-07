@@ -169,7 +169,7 @@ func TestForceModelHeader_RejectsExcludedModel(t *testing.T) {
 	req.Header.Set(requestcontext.ForceModelHeader, "opus")
 
 	_, model, forceErr := svc.applyForceModelHeader(
-		excludedProvidersCtx(providers.ProviderAnthropic), req,
+		excludedProvidersCtx(providers.ProviderAnthropic), "", req,
 		uuid.New(), DeriveSessionKey(env, "key-1"))
 
 	require.Error(t, forceErr)
@@ -191,7 +191,7 @@ func TestForceModelHeader_UnfencedInstallationUnaffected(t *testing.T) {
 	req.Header.Set(requestcontext.ForceModelHeader, "opus")
 
 	_, model, forceErr := svc.applyForceModelHeader(
-		context.Background(), req, uuid.New(), DeriveSessionKey(env, "key-1"))
+		context.Background(), "", req, uuid.New(), DeriveSessionKey(env, "key-1"))
 
 	require.NoError(t, forceErr)
 	assert.Equal(t, "claude-opus-5-5", model)
@@ -212,7 +212,7 @@ func TestForceModelHeader_EffortSuffixLandsOnReturnedContext(t *testing.T) {
 	req.Header.Set(requestcontext.ForceModelHeader, "opus:xhigh")
 
 	ctx, model, forceErr := svc.applyForceModelHeader(
-		context.Background(), req, uuid.New(), DeriveSessionKey(env, "key-1"))
+		context.Background(), "", req, uuid.New(), DeriveSessionKey(env, "key-1"))
 
 	require.NoError(t, forceErr)
 	assert.Equal(t, "claude-opus-5-5:xhigh", model)
@@ -591,7 +591,7 @@ func TestForceModelHeader_RefusesModelOutsideRequestSubset(t *testing.T) {
 	req.Header.Set(requestcontext.ForceModelHeader, "opus")
 
 	_, model, forceErr := svc.applyForceModelHeader(
-		ctxWithRequestSubset(context.Background(), "claude-sonnet-5-5"), req,
+		ctxWithRequestSubset(context.Background(), "claude-sonnet-5-5"), "", req,
 		uuid.New(), DeriveSessionKey(env, "key-1"))
 
 	require.ErrorIs(t, forceErr, ErrForcedModelExcluded)
@@ -655,4 +655,23 @@ func TestForceModelBinding_FallsBackToAReachableBinding(t *testing.T) {
 
 	_, ok = resolver.reachableBinding(context.Background(), multiBindingModel, providers.ProviderBedrock, keyed(providers.ProviderOpenAI))
 	assert.False(t, ok, "no binding of the model is reachable")
+}
+
+func TestForceModelHeader_RejectsModelWhoseProviderThisRequestCannotReach(t *testing.T) {
+	store := &recordingPinStore{}
+	svc := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, store, false,
+		providers.ProviderOpenAI, "gpt-5.4", nil)).
+		WithDeploymentKeyedProviders(keyed(providers.ProviderOpenAI))
+
+	env := forceCommandEnv(t)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", nil)
+	require.NoError(t, err)
+	req.Header.Set(requestcontext.ForceModelHeader, "opus")
+
+	_, model, forceErr := svc.applyForceModelHeader(context.Background(), providers.ProviderOpenAI, req,
+		uuid.New(), DeriveSessionKey(env, "key-1"))
+
+	require.ErrorIs(t, forceErr, ErrForcedModelExcluded)
+	assert.Empty(t, model)
+	assert.Empty(t, store.upserts, "an unreachable header force must not write a pin")
 }

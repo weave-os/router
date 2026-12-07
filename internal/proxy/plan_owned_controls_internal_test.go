@@ -127,7 +127,7 @@ func TestBoostServingAllowsForceModelHeader(t *testing.T) {
 	require.NoError(t, err)
 	request.Header.Set(requestcontext.ForceModelHeader, "claude-opus-5")
 
-	ctx, forced, err := (&Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts()}).applyForceModelHeader(request.Context(), request, uuid.Nil, [sessionpin.SessionKeyLen]byte{})
+	ctx, forced, err := (&Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts()}).applyForceModelHeader(request.Context(), "", request, uuid.Nil, [sessionpin.SessionKeyLen]byte{})
 	require.NoError(t, err)
 	assert.Equal(t, "claude-opus-5", forced)
 	assert.False(t, planHasDedicatedServingPolicy(ctx))
@@ -141,7 +141,7 @@ func TestBoostServingHeaderForceModelCarriesEffortSameTurn(t *testing.T) {
 	request.Header.Set(requestcontext.ForceModelHeader, "sol:medium")
 
 	svc := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts()}
-	ctx, forced, err := svc.applyForceModelHeader(request.Context(), request, uuid.Nil, [sessionpin.SessionKeyLen]byte{})
+	ctx, forced, err := svc.applyForceModelHeader(request.Context(), "", request, uuid.Nil, [sessionpin.SessionKeyLen]byte{})
 	require.NoError(t, err)
 	assert.Equal(t, "gpt-6.2-sol:medium", forced)
 

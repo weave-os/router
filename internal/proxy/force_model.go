@@ -326,11 +326,12 @@ func (s *Service) clearLegacyForceModelPins(
 
 func (s *Service) applyForceModelHeader(
 	ctx context.Context,
+	surface string,
 	r *http.Request,
 	installationID uuid.UUID,
 	forceModelSessionKey [sessionpin.SessionKeyLen]byte,
 ) (context.Context, string, error) {
-	ctx, forcedModel, knobs, err := (forceModelCommands{s: s}).applyHeader(ctx, r.Header.Get(requestcontext.ForceModelHeader), router.RoutingKnobsFromContext(r.Context()), installationID, forceModelSessionKey)
+	ctx, forcedModel, knobs, err := (forceModelCommands{s: s, surface: surface, headers: r.Header}).applyHeader(ctx, r.Header.Get(requestcontext.ForceModelHeader), router.RoutingKnobsFromContext(r.Context()), installationID, forceModelSessionKey)
 	if knobs != nil {
 		*r = *r.WithContext(router.WithRoutingKnobs(r.Context(), knobs))
 	}
@@ -370,7 +371,7 @@ func (f forceModelCommands) applyHeader(
 		)
 		return ctx, "", merged, &ForcedModelUnknownError{Model: raw}
 	}
-	binding, refusal := f.s.forcedModelBinding(ctx, canonicalModel, provider)
+	binding, refusal := forceModelResolver{s: f.s, surface: f.surface, headers: f.headers}.reachableForcedBinding(ctx, canonicalModel, provider)
 	if refusal != nil {
 		log.Warn("x-weave-force-model: rejected excluded model",
 			"input_model", raw,
@@ -468,22 +469,27 @@ func (forceModelResolver) Resolve(model string) (string, string, bool, string) {
 func (forceModelResolver) Suggest(input string) string { return suggestForceModel(input) }
 
 func (r forceModelResolver) Binding(ctx context.Context, model, provider string) (string, string, bool) {
-	binding, refusal := r.s.forcedModelBinding(ctx, model, provider)
+	binding, refusal := r.reachableForcedBinding(ctx, model, provider)
 	if refusal != nil {
 		return "", refusal.Reason, true
 	}
-	if r.surface == "" {
-		return binding, "", false
+	return binding, "", false
+}
+
+func (r forceModelResolver) reachableForcedBinding(ctx context.Context, model, provider string) (string, *ForcedModelExcludedError) {
+	binding, refusal := r.s.forcedModelBinding(ctx, model, provider)
+	if refusal != nil || r.surface == "" {
+		return binding, refusal
 	}
 	enabled, err := providersReachableIgnoringSessionStrikeOuts(ctx, r.s, r.surface, r.headers)
 	if err != nil {
-		return "", err.Error(), true
+		return "", forcedModelExcluded(model, err.Error())
 	}
 	if reachable, ok := r.reachableBinding(ctx, model, binding, enabled); ok {
-		return reachable, "", false
+		return reachable, nil
 	}
-	return "", fmt.Sprintf("%s is served by %s, which this key can't reach here (available: %s)",
-		model, binding, strings.Join(routingpolicy.SortedEnabledKeys(enabled), ", ")), true
+	return "", forcedModelExcluded(model, fmt.Sprintf("%s is served by %s, which this key can't reach here (available: %s)",
+		model, binding, strings.Join(routingpolicy.SortedEnabledKeys(enabled), ", ")))
 }
 
 func (r forceModelResolver) reachableBinding(ctx context.Context, model, binding string, enabled map[string]struct{}) (string, bool) {

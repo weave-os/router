@@ -182,7 +182,7 @@ func TestHeaderPersistenceFailureRetainsSameActionForce(t *testing.T) {
 		WithDeploymentKeyedProviders(keyed(providers.ProviderAnthropic))
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)
 	request.Header.Set(requestcontext.ForceModelHeader, "opus:high")
-	_, model, err := svc.applyForceModelHeader(context.Background(), request, uuid.New(), [sessionpin.SessionKeyLen]byte{1})
+	_, model, err := svc.applyForceModelHeader(context.Background(), "", request, uuid.New(), [sessionpin.SessionKeyLen]byte{1})
 	require.NoError(t, err)
 	assert.Equal(t, "claude-opus-5-5:high", model)
 	assert.Empty(t, store.pins)

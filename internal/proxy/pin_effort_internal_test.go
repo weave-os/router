@@ -71,7 +71,7 @@ func TestForceModelHeader_PersistsEffortOnPin(t *testing.T) {
 	req.Header.Set(requestcontext.ForceModelHeader, "opus:high")
 
 	_, _, forceErr := svc.applyForceModelHeader(
-		context.Background(), req, uuid.New(), DeriveSessionKey(env, "key-1"))
+		context.Background(), "", req, uuid.New(), DeriveSessionKey(env, "key-1"))
 	require.NoError(t, forceErr)
 
 	require.Len(t, store.upserts, 1)

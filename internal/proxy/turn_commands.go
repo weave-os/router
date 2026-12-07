@@ -36,15 +36,15 @@ func (c turnCommands) RecordRouterFeedback(ctx context.Context, cmd translate.Ro
 }
 
 func (c turnCommands) RouterSession(ctx context.Context) error {
-	return (routerInfoCommands{c.s}).session(ctx, c.w, c.env, c.inputTokens)
+	return (routerInfoCommands{s: c.s}).session(ctx, c.w, c.env, c.inputTokens)
 }
 
 func (c turnCommands) RouterModels(ctx context.Context) error {
-	return (routerInfoCommands{c.s}).models(ctx, c.w, c.env, c.inputTokens)
+	return (routerInfoCommands{s: c.s}).models(ctx, c.w, c.env, c.inputTokens)
 }
 
 func (c turnCommands) ListModels(ctx context.Context) error {
-	return (routerInfoCommands{c.s}).listModels(ctx, c.w, c.env, c.inputTokens)
+	return (routerInfoCommands{s: c.s, surface: c.surface, headers: c.headers}).listModels(ctx, c.w, c.env, c.inputTokens)
 }
 
 func (c turnCommands) GrantContinuation(ctx context.Context) {

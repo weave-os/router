@@ -11,7 +11,9 @@ import (
 )
 
 type routerInfoCommands struct {
-	s *Service
+	s       *Service
+	surface string
+	headers http.Header
 }
 
 func (c routerInfoCommands) session(
@@ -61,7 +63,7 @@ func (c routerInfoCommands) listModels(
 	env *translate.RequestEnvelope,
 	inputTokens int,
 ) error {
-	models := conversation.ListForceableModels(ctx, forceModelNames(), forceModelResolver{s: c.s})
+	models := conversation.ListForceableModels(ctx, forceModelNames(), forceModelResolver{s: c.s, surface: c.surface, headers: c.headers})
 	ack := newCommandAcknowledgment(translate.CommandListModels)
 	ack.forceable = models
 	ack.clientApp = requestcontext.ClientIdentityFrom(ctx).ClientApp
