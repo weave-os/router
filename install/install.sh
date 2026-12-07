@@ -5608,53 +5608,71 @@ weave_machine_id() {
   printf '%s' "$id"
 }
 
-# The keys browser sign-in issued this machine, one "<weave app url> <key>"
-# line per Weave app. Weave keeps one installer key per machine and revokes the
-# previous key on each sign-in, whichever router URL asked for it, so every
-# client installed here for any router that app serves reuses its key instead
-# of signing in again. Older installers keyed a line by its router URL.
+# The keys browser sign-in issued this machine, as "<url> <key>" lines. Weave
+# keeps one installer key per machine and revokes the previous key on each
+# sign-in, whichever router URL asked for it, so a sign-in saves its key under
+# the issuing Weave app and under the router URL. Every client installed here
+# for any router that app serves then reuses the key instead of signing in
+# again, as does a later run for the same router that cannot name its app.
 signed_in_key_file="$HOME/.weave/router-keys"
 
 # signed_in_key_entry_matches <saved url> is true when a cache line belongs to
-# this router: saved for its Weave app, or for its URL by an older installer.
+# this router: saved for its Weave app, or for its URL or, on the hosted app,
+# any hosted router alias by an older installer.
 signed_in_key_entry_matches() {
   local app_url
+  [ "$1" = "$base_url" ] && return 0
   app_url="$(weave_app_url)"
-  { [ -n "$app_url" ] && [ "$1" = "$app_url" ]; } || [ "$1" = "$base_url" ]
+  [ -n "$app_url" ] || return 1
+  [ "$1" = "$app_url" ] && return 0
+  [ "$app_url" = "$HOSTED_APP_URL" ] && [ "$(key_setup_url "$1")" = "$HOSTED_KEY_SETUP_URL" ]
 }
 
 # read_signed_in_key prints the key sign-in saved for this router, if any.
+# The line saved for the Weave app wins: it holds the app's latest key, while
+# a line saved by router URL may predate a sign-in through another alias.
 read_signed_in_key() {
-  local saved_url="" key=""
+  local app_url saved_url="" key="" found="" fallback=""
+  router_url_safe "$base_url" || return 0
   [ -f "$signed_in_key_file" ] && [ ! -L "$signed_in_key_file" ] || return 0
+  app_url="$(weave_app_url)"
   while IFS=' ' read -r saved_url key; do
     signed_in_key_entry_matches "$saved_url" || continue
     case "$key" in
-      rk_*[!A-Za-z0-9_-]* | rk_) ;;
-      rk_*) printf '%s' "$key" ;;
+      rk_*[!A-Za-z0-9_-]* | rk_) key="" ;;
     esac
-    return 0
+    if [ -n "$app_url" ] && [ "$saved_url" = "$app_url" ]; then
+      found="true"
+      break
+    fi
+    [ -n "$fallback" ] || fallback="matched $key"
   done <"$signed_in_key_file"
+  [ "$found" = "true" ] || key="${fallback#matched }"
+  case "$key" in rk_*) printf '%s' "$key" ;; esac
 }
 
 # rewrite_signed_in_keys <new key> <dropped key> replaces this router's cache
-# lines with one holding <new key>. With no new key it removes only this
-# router's lines holding <dropped key>. Lines for other Weave apps are kept.
+# lines with ones holding <new key>. With no new key it removes every line
+# holding <dropped key>. Other lines are kept.
 rewrite_signed_in_keys() {
-  local new_key="$1" dropped_key="$2" others="" saved_url="" key="" line="" tmp
+  local new_key="$1" dropped_key="$2" app_url others="" saved_url="" key="" line="" tmp
+  app_url="$(weave_app_url)"
   mkdir -p "$HOME/.weave"
   if [ -f "$signed_in_key_file" ] && [ ! -L "$signed_in_key_file" ]; then
     while IFS=' ' read -r saved_url key; do
       [ -n "$saved_url" ] || continue
-      if signed_in_key_entry_matches "$saved_url" && { [ -n "$new_key" ] || [ "$key" = "$dropped_key" ]; }; then
-        continue
-      fi
+      if [ -n "$new_key" ] && signed_in_key_entry_matches "$saved_url"; then continue; fi
+      if [ -z "$new_key" ] && [ "$key" = "$dropped_key" ]; then continue; fi
       others="$others$saved_url $key
 "
     done <"$signed_in_key_file"
   fi
-  [ -z "$new_key" ] || line="$(weave_app_url) $new_key
+  if [ -n "$new_key" ]; then
+    [ -z "$app_url" ] || line="$app_url $new_key
 "
+    [ "$base_url" = "$app_url" ] || line="$line$base_url $new_key
+"
+  fi
   # Write a private temp file, then rename it over the cache, so a failed or
   # interrupted write never drops the keys saved for other routers.
   if tmp=$(umask 077 && mktemp "$signed_in_key_file.XXXXXX") &&
@@ -5670,8 +5688,8 @@ save_signed_in_key() {
   rewrite_signed_in_keys "$1" "" || warn "Could not save the signed-in key for other clients on this machine."
 }
 
-# forget_signed_in_key <key> drops this router's cached key when it is <key>,
-# so later installs stop reusing a key the router rejected.
+# forget_signed_in_key <key> drops <key> from the cache, so later installs stop
+# reusing a key the router no longer recognizes.
 forget_signed_in_key() {
   [ -f "$signed_in_key_file" ] && [ ! -L "$signed_in_key_file" ] || return 0
   rewrite_signed_in_keys "" "$1" || warn "Could not remove the rejected key from this machine's saved sign-in."
@@ -6433,7 +6451,9 @@ verify_install() {
     return 0
   fi
   record_key_verdict
-  [ "$key_verdict" != "rejected" ] || forget_signed_in_key "$api_key"
+  # A 403 only says this router does not serve the key, e.g. beta admission; it
+  # may still work everywhere else.
+  [ "$(validate_status)" != "401" ] || forget_signed_in_key "$api_key"
 
   # A key we read back off disk can have been revoked or rotated since it was
   # installed, and reusing it silently would leave a broken install behind

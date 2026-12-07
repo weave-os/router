@@ -46,6 +46,10 @@ if [ -n "${FAKE_REVOKED_KEY:-}" ] && [[ "$url" == */validate ]] && [[ "$body" ==
   printf '401'
   exit 22
 fi
+if [ -n "${FAKE_FORBIDDEN_KEY:-}" ] && [[ "$url" == */validate ]] && [[ "$body" == *"$FAKE_FORBIDDEN_KEY"* ]]; then
+  printf '403'
+  exit 22
+fi
 case "$url" in
   */api/install/device-logins)
     printf '%s\n' "$body" >"$state/start_body"
@@ -277,6 +281,7 @@ printf 'http://127.0.0.1:8 rk_other_router\n' >"$home/.weave/router-keys"
 pty_install "$home" '\n' -- --claude >/dev/null
 check "signing in for one router keeps the key saved for another" has "$(cat "$home/.weave/router-keys")" "http://127.0.0.1:8 rk_other_router"
 check "signing in saves the key for the Weave app that issued it" has "$(cat "$home/.weave/router-keys")" "https://app.test rk_signed_in_device"
+check "signing in saves the key for this router too" has "$(cat "$home/.weave/router-keys")" "http://127.0.0.1:9 rk_signed_in_device"
 
 home="$work/self-hosted"
 mkdir -p "$home/state"
@@ -358,6 +363,44 @@ mkdir -p "$home/.weave" "$home/state"
 out="$(pty_install "$home" '' -- --codex)"
 check "a key an older installer saved by router URL is still reused" has "$(cat "$home/.codex/config.toml" 2>/dev/null)" "rk_legacy_entry"
 check "a key saved by router URL does not trigger sign-in" eq "$(cat "$home/state/polls" 2>/dev/null || echo none)" "none"
+
+home="$work/stale-alias-line"
+mkdir -p "$home/.weave" "$home/state"
+(umask 077 && printf 'http://127.0.0.2:9 rk_stale_alias\n' >"$home/.weave/router-keys")
+pty_install "$home" '\n' -- --claude >/dev/null
+rm -f "$home/state/polls"
+pty_base_url="http://127.0.0.2:9"
+out="$(pty_install "$home" '' -- --codex)"
+pty_base_url="http://127.0.0.1:9"
+check "a key an older installer saved for another alias does not shadow the app's key" has "$(cat "$home/.codex/config.toml" 2>/dev/null)" "rk_signed_in_device"
+
+home="$work/legacy-hosted-alias"
+mkdir -p "$home/.weave" "$home/state"
+(umask 077 && printf 'https://router.workweave.ai rk_legacy_hosted\n' >"$home/.weave/router-keys")
+pty_base_url="https://router.weaveos.com"
+out="$(pty_install "$home" '' -- --codex)"
+pty_base_url="http://127.0.0.1:9"
+check "a key an older installer saved for another hosted router alias is reused" has "$(cat "$home/.codex/config.toml" 2>/dev/null)" "rk_legacy_hosted"
+check "a key saved for another hosted alias does not trigger sign-in" eq "$(cat "$home/state/polls" 2>/dev/null || echo none)" "none"
+
+home="$work/http-alias"
+pty_install "$home" '\n' -- --claude >/dev/null
+pty_base_url="http://router.test"
+out="$(pty_install "$home" 'n\nrk_pasted_http_alias\n' -- --codex)"
+pty_base_url="http://127.0.0.1:9"
+check "a plain-http router never gets the machine key" lacks "$(cat "$home/.codex/config.toml" 2>/dev/null)" "rk_signed_in_device"
+check "a plain-http router takes a pasted key" has "$(cat "$home/.codex/config.toml" 2>/dev/null)" "rk_pasted_http_alias"
+
+home="$work/forbidden"
+pty_install "$home" '\n' -- --claude >/dev/null
+out="$(pty_install "$home" 'rk_pasted_after_forbidden\n' FAKE_FORBIDDEN_KEY=rk_signed_in_device -- --codex)"
+check "a key one router does not serve stays in the machine cache" has "$(cat "$home/.weave/router-keys")" "rk_signed_in_device"
+
+home="$work/self-hosted-no-app"
+pty_install "$home" '\n' -- --claude >/dev/null
+rm -f "$home/state/polls"
+out="$(pty_install "$home" '' WEAVE_APP_URL= -- --codex)"
+check "a later run without WEAVE_APP_URL reuses the router's machine key" has "$(cat "$home/.codex/config.toml" 2>/dev/null)" "rk_signed_in_device"
 
 echo
 echo "device sign-in: $pass passed, $fail failed"
