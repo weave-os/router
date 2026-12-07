@@ -13,6 +13,7 @@ import (
 	"weave-os/router/internal/billing"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/credentials/usage"
+	"weave-os/router/internal/flags"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/translate"
@@ -274,4 +275,21 @@ func TestShownRoutingMarkerWaitsForBufferedPrelude(t *testing.T) {
 
 	require.NoError(t, prelude.CommitPrelude())
 	assert.Equal(t, notice.Text, shownRoutingMarker("planned", stream))
+}
+
+func TestRoutingFundingSourceWaitsWhenEnterpriseOverageMayFund(t *testing.T) {
+	now := time.Now()
+	spentSeatReset := now.Add(time.Hour)
+	ctx := credentials.WithManagedSubscriptionCandidates(billing.WithOrganizationPrepaid(credentials.WithManagedSubscriptionUsage(context.Background())), []*auth.SubscriptionAccount{{
+		ID: "synthetic-spent-claude", Provider: auth.SubscriptionProviderClaude, Enabled: true,
+		State: auth.SubscriptionAccountStateExhausted, CooldownUntil: &spentSeatReset,
+	}})
+	notice := translate.NewRouterNotice(translate.NoticeModelSelection, "✦ **Weave Router** → claude-opus-5 · best pick for this turn\n\n", "claude-opus-5", "")
+	overageOff := flags.WithOverrides(ctx, flags.Overrides{Bools: map[flags.Key]bool{flags.KeyClaudeEnterpriseOnly: false}})
+
+	overage := addRoutingFundingSource(ctx, seatAdmission{now: now}, providers.ProviderAnthropic, "claude-opus-5", notice)
+	paid := addRoutingFundingSource(overageOff, seatAdmission{now: now}, providers.ProviderAnthropic, "claude-opus-5", notice)
+
+	assert.NotContains(t, overage.Text, "funded by", "an Enterprise seat may still serve overage, so the label waits for the lease")
+	assert.Contains(t, paid.Text, "funded by Weave credits")
 }
