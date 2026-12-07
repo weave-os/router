@@ -5666,7 +5666,6 @@ rewrite_signed_in_keys() {
   return 1
 }
 
-# save_signed_in_key <key> records the key sign-in issued for this router.
 save_signed_in_key() {
   rewrite_signed_in_keys "$1" "" || warn "Could not save the signed-in key for other clients on this machine."
 }
