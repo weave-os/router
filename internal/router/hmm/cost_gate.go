@@ -159,6 +159,9 @@ func (g CostGate) NormalizeStayPin(req router.Request, p sessionpin.Pin, now tim
 			return sessionpin.Pin{}, false
 		}
 	}
+	if req.TranslationRequirements.CustomTools && !catalog.AcceptsCustomTools(model) {
+		return sessionpin.Pin{}, false
+	}
 	if req.HasImages && (!catalog.AcceptsImages(model) ||
 		req.ImageCount > 0 && !catalog.AcceptsImageCount(model, req.ImageCount, req.EnabledProviders)) {
 		return sessionpin.Pin{}, false
@@ -174,14 +177,31 @@ func (g CostGate) NormalizeStayPin(req router.Request, p sessionpin.Pin, now tim
 	if p.Provider != "" {
 		if _, enabled := providerSet[p.Provider]; enabled {
 			pinned := map[string]struct{}{p.Provider: {}}
-			if _, valid := catalog.ResolveBindingWithCustom(model, pinned, req.CustomBindings); valid {
-				return p, true
+			if !req.HasImages || req.ImageCount <= 0 || catalog.AcceptsImageCount(model, req.ImageCount, pinned) {
+				if _, valid := catalog.ResolveBindingWithCustom(model, pinned, req.CustomBindings); valid {
+					return p, true
+				}
 			}
 		}
 	}
-	binding, ok := catalog.ResolveBindingWithCustom(model, providerSet, req.CustomBindings)
+	filteredProviders := providerSet
+	if req.HasImages && req.ImageCount > 0 {
+		filteredProviders = make(map[string]struct{}, len(providerSet))
+		for prov := range providerSet {
+			if catalog.AcceptsImageCount(model, req.ImageCount, map[string]struct{}{prov: {}}) {
+				filteredProviders[prov] = struct{}{}
+			}
+		}
+	}
+	binding, ok := catalog.ResolveBindingWithCustom(model, filteredProviders, req.CustomBindings)
 	if !ok {
 		return sessionpin.Pin{}, false
+	}
+	if p.Provider != "" && binding.Provider != p.Provider {
+		p.LastCachedReadTokens = 0
+		p.LastCachedWriteTokens = 0
+		p.LastInputTokens = 0
+		p.CacheCold = true
 	}
 	p.Provider = binding.Provider
 	return p, true

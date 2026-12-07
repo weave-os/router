@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -70,6 +71,34 @@ func TestSafeGoContextRetainsSnapshotValuesAfterCancellation(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("outcome did not complete")
 	}
+}
+
+func TestDrainSafeGoWaitsForInFlightWork(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var finished atomic.Bool
+	var nestedFinished atomic.Bool
+
+	SafeGo(slog.Default(), 2*time.Second, "drain-test", func(ctx context.Context) {
+		close(started)
+		<-release
+		SafeGo(slog.Default(), 2*time.Second, "drain-test-nested", func(ctx context.Context) {
+			nestedFinished.Store(true)
+		})
+		finished.Store(true)
+	})
+	<-started
+
+	shortCtx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	assert.ErrorIs(t, DrainSafeGo(shortCtx), context.DeadlineExceeded)
+
+	close(release)
+	drainCtx, drainCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer drainCancel()
+	require.NoError(t, DrainSafeGo(drainCtx))
+	assert.True(t, finished.Load())
+	assert.True(t, nestedFinished.Load())
 }
 
 // waitForLog polls buf until it contains substr or fails the test after a
