@@ -146,7 +146,7 @@ func TestForceModelCommand_SessionStrikeOutDoesNotReject(t *testing.T) {
 		SessionDisabledProvidersContextKey{}, []string{providers.ProviderAnthropic})
 	env := forceCommandEnv(t)
 	rec := httptest.NewRecorder()
-	require.NoError(t, (forceModelCommands{s: svc}).handle(ctx, rec, env,
+	require.NoError(t, (forceModelCommands{s: svc, surface: providers.ProviderAnthropic, headers: http.Header{}}).handle(ctx, rec, env,
 		translate.ForceModelResult{Model: "opus"}, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(ctx), InstallationID: uuid.New(), SessionKey: DeriveSessionKey(env, "key-1")},
 
 		DeriveSessionKey(env, "key-1"), 10))

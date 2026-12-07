@@ -483,7 +483,10 @@ func (r forceModelResolver) refuseUnreachableProvider(ctx context.Context, model
 		return "", false
 	}
 	enabled, err := providersReachableIgnoringSessionStrikeOuts(ctx, r.s, r.surface, r.headers)
-	if err != nil || enabled == nil {
+	if err != nil {
+		return err.Error(), true
+	}
+	if enabled == nil {
 		return "", false
 	}
 	if _, ok := enabled[binding]; ok {
