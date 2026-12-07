@@ -26,6 +26,10 @@ func TestForceOnlyModels_NeverStandInForOlderSiblings(t *testing.T) {
 	require.Equal(t, "qwen/qwen3.8-max", LatestInFamily("qwen/qwen3.8-max", all))
 }
 
+func TestForceOnlyModels_NeverSupersedeLiveSiblings(t *testing.T) {
+	require.Empty(t, FamilyDuplicates([]string{"qwen/qwen3.8-max", "qwen/qwen4-max", "grok-4.7", "grok-4.20"}))
+}
+
 func TestQwen4MaxServesOnDeepInfra(t *testing.T) {
 	m, ok := ByID("qwen/qwen4-max")
 	require.True(t, ok)
