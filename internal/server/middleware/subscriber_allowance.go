@@ -20,7 +20,9 @@ func WithSubscriberAllowance(svc *entitlement.Service, coverage credentials.Subs
 		log := observability.FromGin(c)
 		subscriberID := allowanceSubscriber(c)
 		if subscriberID == "" {
-			c.Next()
+			if withInstallationPlanScope(c, svc) {
+				c.Next()
+			}
 			return
 		}
 
@@ -35,7 +37,9 @@ func WithSubscriberAllowance(svc *entitlement.Service, coverage credentials.Subs
 			c.Request = c.Request.WithContext(entitlement.WithProductScope(c.Request.Context(), admission.Plan))
 		}
 		if admission.Outcome == entitlement.AdmissionNotSubscribed {
-			c.Next()
+			if withInstallationPlanScope(c, svc) {
+				c.Next()
+			}
 			return
 		}
 		if admission.Outcome == entitlement.AdmissionExhausted {
