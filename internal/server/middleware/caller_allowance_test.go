@@ -59,8 +59,9 @@ func teamEmails() projectedEmails {
 }
 
 type callerAllowanceResult struct {
-	status  int
-	metered []entitlement.SubscriberID
+	status     int
+	metered    []entitlement.SubscriberID
+	usageReads int
 }
 
 func runCallerAllowance(t *testing.T, identities auth.CredentialSubjectLookup, credentialSubjectID, email string) callerAllowanceResult {
@@ -78,7 +79,8 @@ func runCallerAllowance(t *testing.T, identities auth.CredentialSubjectLookup, c
 	entitlements := &stubEntitlements{current: activeSubscriberEntitlement(), found: true, observe: func(id entitlement.SubscriberID) {
 		result.metered = append(result.metered, id)
 	}}
-	allowance := entitlement.NewService(entitlements, &stubAllowances{}).WithClock(func() time.Time { return allowanceNow })
+	allowances := &stubAllowances{}
+	allowance := entitlement.NewService(entitlements, allowances).WithClock(func() time.Time { return allowanceNow })
 
 	engine := gin.New()
 	engine.Use(middleware.WithAuth(svc, false), middleware.WithCallerSubscriber(svc), middleware.WithSubscriberAllowance(allowance, credentials.RequestPresentsCoveringSubscription))
@@ -92,6 +94,7 @@ func runCallerAllowance(t *testing.T, identities auth.CredentialSubjectLookup, c
 	recorder := httptest.NewRecorder()
 	engine.ServeHTTP(recorder, request)
 	result.status = recorder.Code
+	result.usageReads = allowances.usageReads
 	return result
 }
 
@@ -109,7 +112,7 @@ func TestSharedKeySpendsTheCallersOwnAllowance(t *testing.T) {
 
 // Without a projected caller there is no person to charge, so the turn has no
 // included allowance and falls through to credits; the installation pool is
-// never spent.
+// read only for its plan and never spent.
 func TestSharedKeyWithoutAProjectedCallerSpendsNoAllowance(t *testing.T) {
 	for name, email := range map[string]string{
 		"no email":                        "",
@@ -119,7 +122,8 @@ func TestSharedKeyWithoutAProjectedCallerSpendsNoAllowance(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			result := runCallerAllowance(t, teamEmails(), "", email)
 			require.Equal(t, http.StatusOK, result.status)
-			assert.Empty(t, result.metered)
+			assert.Equal(t, []entitlement.SubscriberID{callerPoolSubjectID}, result.metered)
+			assert.Zero(t, result.usageReads)
 		})
 	}
 }
