@@ -98,7 +98,7 @@ func placeholderSignedBody(body []byte, edits []unsignedCallEdit) ([]byte, error
 	if err != nil {
 		return nil, err
 	}
-	out := make([]byte, 0, len(body)+len(edits)*(len(value)+32))
+	out := make([]byte, 0, len(body))
 	last := 0
 	for _, edit := range edits {
 		start, end, insert, err := edit.span(value)
