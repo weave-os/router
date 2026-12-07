@@ -8,6 +8,7 @@ import (
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/router/catalog"
 )
 
 func WithExternalKeys(ctx context.Context, keys []*auth.ExternalAPIKey, headers http.Header) context.Context {
@@ -25,8 +26,22 @@ func WithSharedSurfaceKeys(keys []*auth.ExternalAPIKey) []*auth.ExternalAPIKey {
 		}
 		surfaceKey := *key
 		surfaceKey.Provider = surface
-		surfaceKey.ModelAliases = nil
+		surfaceKey.ModelAliases = aliasesBoundTo(key.ModelAliases, surface)
 		out = append(out, &surfaceKey)
+	}
+	return out
+}
+
+func aliasesBoundTo(aliases map[string]string, provider string) map[string]string {
+	var out map[string]string
+	for model, upstream := range aliases {
+		if _, ok := catalog.BindingFor(model, provider); !ok {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]string, len(aliases))
+		}
+		out[model] = upstream
 	}
 	return out
 }
