@@ -30,7 +30,7 @@ func TestCustomerKeyProviderMovesToLaterBYOKBinding(t *testing.T) {
 	ctx := withExternalKeys(&auth.ExternalAPIKey{Provider: providers.ProviderConcentrateAnthropic, Plaintext: []byte("byok")})
 	enabled := providerSet(providers.ProviderAnthropic, providers.ProviderConcentrateAnthropic)
 
-	got, ok := CustomerKeyProvider(ctx, http.Header{}, customerKeyModel, providers.ProviderAnthropic, enabled)
+	got, ok := CustomerKeyProvider(ctx, http.Header{}, customerKeyModel, providers.ProviderAnthropic, enabled, 0)
 
 	assert.True(t, ok)
 	assert.Equal(t, providers.ProviderConcentrateAnthropic, got)
@@ -51,7 +51,7 @@ func TestCustomerKeyProviderKeepsRoutedProvider(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, ok := CustomerKeyProvider(tc.ctx, http.Header{}, customerKeyModel, providers.ProviderAnthropic, tc.enabled)
+			_, ok := CustomerKeyProvider(tc.ctx, http.Header{}, customerKeyModel, providers.ProviderAnthropic, tc.enabled, 0)
 			assert.False(t, ok)
 		})
 	}

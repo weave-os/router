@@ -8,9 +8,9 @@ import (
 	"weave-os/router/internal/router/catalog"
 )
 
-func CustomerKeyProvider(ctx context.Context, headers http.Header, model, routed string, enabled map[string]struct{}) (string, bool) {
+func CustomerKeyProvider(ctx context.Context, headers http.Header, model, routed string, enabled map[string]struct{}, contextTokens int) (string, bool) {
 	keys := ExternalKeysFromContext(ctx)
-	if len(keys) == 0 || len(GatewayProviders(keys)) > 0 || customerFundsProvider(ctx, headers, routed) {
+	if len(keys) == 0 || len(GatewayProviders(keys)) > 0 || customerFundsProvider(ctx, headers, routed, model) {
 		return "", false
 	}
 	m, ok := catalog.ByID(model)
@@ -19,7 +19,7 @@ func CustomerKeyProvider(ctx context.Context, headers http.Header, model, routed
 	}
 	imageCount := requestcontext.RequestImageCountFromContext(ctx)
 	for _, binding := range catalog.RoutableBindings(m) {
-		if _, on := enabled[binding.Provider]; !on || !binding.AcceptsImageCount(imageCount) {
+		if _, on := enabled[binding.Provider]; !on || !binding.AcceptsImageCount(imageCount) || binding.ContextWindow > 0 && contextTokens > binding.ContextWindow {
 			continue
 		}
 		if UsableBYOK(ctx, binding.Provider) != nil {
@@ -29,15 +29,12 @@ func CustomerKeyProvider(ctx context.Context, headers http.Header, model, routed
 	return "", false
 }
 
-func customerFundsProvider(ctx context.Context, headers http.Header, provider string) bool {
-	if UsableBYOK(ctx, provider) != nil {
+func customerFundsProvider(ctx context.Context, headers http.Header, provider, model string) bool {
+	if UsableBYOK(ctx, provider) != nil || ManagedSubscriptionCanServe(ctx, provider, model) {
 		return true
 	}
-	if _, subscribed := SubscriptionServableProviders(ctx, headers)[provider]; subscribed {
-		return true
-	}
-	inbound := inboundClientCredentials(provider, headers)
-	return inbound != nil && (inbound.OAuth || !RequestFactsFrom(ctx, headers).RouterKeyed())
+	resolution := Resolve(RequestFactsFrom(ctx, headers), provider, modelSuppression(ctx, model))
+	return resolution.Credentials != nil && resolution.Credentials.Source != requestcontext.SourceBYOK
 }
 
 func UsableBYOKProviders(ctx context.Context) map[string]struct{} {
