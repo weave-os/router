@@ -687,6 +687,13 @@ func TestForceModelServedBinding_UsesTheReachableBindingThisTurn(t *testing.T) {
 
 	require.Nil(t, refusal)
 	assert.Equal(t, providers.ProviderOpenRouter, binding)
+
+	// With no reachable binding the pinned one is returned so the turn loop's
+	// pin judge drops the pin for this turn instead of refusing the request.
+	binding, refusal = forceModelResolver{s: svc}.servedBinding(context.Background(), multiBindingModel, providers.ProviderBedrock, keyed(providers.ProviderOpenAI))
+
+	require.Nil(t, refusal)
+	assert.Equal(t, providers.ProviderBedrock, binding)
 }
 
 // TestRouteCommands_UnreachableHeaderWritesNoCommandPin: a route request that
