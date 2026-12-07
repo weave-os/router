@@ -1193,7 +1193,11 @@ for when an installation may only talk to, say, its own enterprise gateway.
 
 Without either env var the lists come from the installation, editable in the
 dashboard or through `PUT /admin/v1/excluded-providers` and
-`PUT /admin/v1/excluded-models`.
+`PUT /admin/v1/excluded-models`. Any provider bound to a deployed model can be
+excluded, including one that only serves it as a fallback, so an installation
+can confine routing to the providers it funds itself. Gateway providers
+(`anthropic_gateway`, `openai_gateway`) are not excludable: a BYOK gateway key
+displaces every other provider instead.
 
 From a terminal, `npx @weave-os/router models` lists every deployed
 model with its on/off state and `models enable` / `models disable` edit it,
