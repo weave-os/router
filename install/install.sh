@@ -5611,9 +5611,10 @@ weave_machine_id() {
 # The keys browser sign-in issued this machine, as "<url> <key>" lines. Weave
 # keeps one installer key per machine and revokes the previous key on each
 # sign-in, whichever router URL asked for it, so a sign-in saves its key under
-# the issuing Weave app and under the router URL. Every client installed here
-# for any router that app serves then reuses the key instead of signing in
-# again, as does a later run for the same router that cannot name its app.
+# the issuing Weave app and under the router URL. A client installed here for a
+# router the key was signed in through, or any hosted router, reuses the app's
+# latest key instead of signing in again. Another self-hosted router URL only
+# gets a pasted key: naming the app does not prove the app serves that URL.
 signed_in_key_file="$HOME/.weave/router-keys"
 
 # signed_in_key_entry_matches <saved url> is true when a cache line belongs to
@@ -5632,23 +5633,35 @@ signed_in_key_entry_matches() {
 # The line saved for the Weave app wins: it holds the app's latest key, while
 # a line saved by router URL may predate a sign-in through another alias.
 read_signed_in_key() {
-  local app_url saved_url="" key="" found="" first_match=""
+  local app_url saved_url="" key="" app_key="" first_match="" router_known=""
   router_url_safe "$base_url" || return 0
   [ -f "$signed_in_key_file" ] && [ ! -L "$signed_in_key_file" ] || return 0
   app_url="$(weave_app_url)"
+  [ "$app_url" != "$HOSTED_APP_URL" ] || router_known="true"
   while IFS=' ' read -r saved_url key; do
     signed_in_key_entry_matches "$saved_url" || continue
     case "$key" in
       rk_*[!A-Za-z0-9_-]* | rk_) key="" ;;
     esac
+    [ "$saved_url" != "$base_url" ] || router_known="true"
     if [ -n "$app_url" ] && [ "$saved_url" = "$app_url" ]; then
-      found="true"
-      break
+      app_key="${app_key:-$key}"
+    else
+      first_match="${first_match:-$key}"
     fi
-    [ -n "$first_match" ] || first_match="$key"
   done <"$signed_in_key_file"
-  [ "$found" = "true" ] || key="$first_match"
+  [ "$router_known" = "true" ] || return 0
+  key="${app_key:-$first_match}"
   case "$key" in rk_*) printf '%s' "$key" ;; esac
+}
+
+# app_signed_in is true when this machine holds a key signed in for this
+# router's Weave app, so signing in again would revoke it.
+app_signed_in() {
+  local app_url
+  app_url="$(weave_app_url)"
+  [ -n "$app_url" ] && [ -f "$signed_in_key_file" ] && [ ! -L "$signed_in_key_file" ] &&
+    awk -v app="$app_url" '$1 == app { found = 1 } END { exit !found }' "$signed_in_key_file"
 }
 
 # rewrite_signed_in_keys <new key> <dropped key> replaces this router's cache
@@ -5901,7 +5914,7 @@ else
     exit 1
   fi
   sign_in_app_url="$(weave_app_url)"
-  if [ -n "$machine_signed_in_key" ]; then
+  if [ -n "$machine_signed_in_key" ] || app_signed_in; then
     # Signing in again would revoke the machine's key that other clients use.
     info "This machine is already signed in to Weave. Paste a key for this install."
     prompt_for_key
@@ -6453,7 +6466,11 @@ verify_install() {
   record_key_verdict
   # A 403 only says this router does not serve the key, e.g. beta admission; it
   # may still work everywhere else.
-  [ "$(validate_status)" != "401" ] || forget_signed_in_key "$api_key"
+  # Only this router's own saved key is forgotten; any other key it rejects
+  # says nothing about the machine's sign-in.
+  if [ "$(validate_status)" = "401" ] && [ "$api_key" = "$machine_signed_in_key" ]; then
+    forget_signed_in_key "$api_key"
+  fi
 
   # A key we read back off disk can have been revoked or rotated since it was
   # installed, and reusing it silently would leave a broken install behind
