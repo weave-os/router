@@ -77,7 +77,7 @@ func (r *ServingAdmissionRepo) Admit(ctx context.Context, installationID, apiKey
 		if err != nil {
 			return err
 		}
-		subject, err := admitServingCredential(ctx, queries, installationUUID, keyUUID, apiKeyID, installationID)
+		subject, identity, err := admitServingCredential(ctx, queries, installationUUID, keyUUID, apiKeyID, installationID)
 		if err != nil {
 			return err
 		}
@@ -86,10 +86,6 @@ func (r *ServingAdmissionRepo) Admit(ctx context.Context, installationID, apiKey
 			return err
 		}
 		projection.RoutingControlsDigest = policyregistry.RoutingControlsDigest(installation.AllowedModels, installation.ExcludedModels, installation.ExcludedProviders, installation.RoutingStrategy)
-		identity := apiKeyID
-		if subject != nil {
-			identity = subject.ID
-		}
 		timing.target = projection.Target
 		digest, persistent := policyregistry.ServingConversationDigest(identity, clientSessionID)
 		scope = policyregistry.AdmissionScope{InstallationID: installationID, CredentialIdentity: identity, ConversationDigest: digest, Persistent: persistent}

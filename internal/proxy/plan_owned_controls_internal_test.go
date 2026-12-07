@@ -189,7 +189,7 @@ func TestBoostServingAppliesForceModelCommand(t *testing.T) {
 	threadKey := [sessionpin.SessionKeyLen]byte{2}
 	forceKey := [sessionpin.SessionKeyLen]byte{3}
 
-	forcedModel, message, err := (forceModelCommands{svc}).apply(
+	forcedModel, message, err := (forceModelCommands{s: svc}).apply(
 		boostDefaultRoutingContext(), router.StrategyFromContext(boostDefaultRoutingContext()), translate.ForceModelResult{Model: "sol"}, uuid.New(), threadKey, forceKey,
 	)
 	require.NoError(t, err)
@@ -224,7 +224,7 @@ func TestMaxServingStillRejectsClosedSourceForceModel(t *testing.T) {
 	store := newForceModelMapStore()
 	svc := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), pinStore: store}
 	env := forceCommandEnv(t)
-	_, message, err := (forceModelCommands{svc}).apply(
+	_, message, err := (forceModelCommands{s: svc}).apply(
 		planOwnedContext(), router.StrategyFromContext(planOwnedContext()), translate.ForceModelResult{Model: "opus"}, uuid.New(),
 		[sessionpin.SessionKeyLen]byte{4}, [sessionpin.SessionKeyLen]byte{5},
 	)

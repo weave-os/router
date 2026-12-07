@@ -18,24 +18,35 @@ import (
 	"weave-os/router/internal/sqlc"
 )
 
-func admitServingCredential(ctx context.Context, queries *sqlc.Queries, installationUUID, keyUUID uuid.UUID, apiKeyID, installationID string) (*auth.CredentialSubject, error) {
+func admitServingCredential(ctx context.Context, queries *sqlc.Queries, installationUUID, keyUUID uuid.UUID, apiKeyID, installationID string) (*auth.CredentialSubject, string, error) {
 	credential, err := queries.GetServingCredentialForAdmission(ctx, sqlc.GetServingCredentialForAdmissionParams{APIKeyID: keyUUID, InstallationID: installationUUID})
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	key := auth.APIKey{ID: apiKeyID, InstallationID: installationID, Scope: auth.APIKeyScope(credential.Scope), CredentialSubjectID: uuidString(credential.CredentialSubjectID)}
 	var subject *auth.CredentialSubject
 	if credential.CredentialSubjectID.Valid {
 		projection, err := queries.GetServingSubjectForAdmission(ctx, sqlc.GetServingSubjectForAdmissionParams{SubjectID: uuid.UUID(credential.CredentialSubjectID.Bytes), InstallationID: installationUUID})
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		subject = &auth.CredentialSubject{ID: projection.RouterCredentialSubject.ID.String(), ProjectionComplete: projection.RouterCredentialSubject.ProjectionComplete, InternalEnrolled: projection.RouterCredentialSubject.InternalEnrolled, EnrollmentGeneration: projection.RouterCredentialSubject.EnrollmentGeneration, AccessEnabled: projection.AccessEnabled, RevokedAt: timestamptzPtr(projection.RouterCredentialSubject.RevokedAt)}
 	}
 	if err := auth.ValidateServingCredential(key, subject); err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return subject, nil
+	return subject, servingStateIdentity(apiKeyID, subject, credential.RetiredCredentialSubjectID), nil
+}
+
+func servingStateIdentity(apiKeyID string, subject *auth.CredentialSubject, retiredSubjectID pgtype.UUID) string {
+	switch {
+	case subject != nil:
+		return subject.ID
+	case retiredSubjectID.Valid:
+		return uuidString(retiredSubjectID)
+	default:
+		return apiKeyID
+	}
 }
 
 func (r *ServingAdmissionRepo) projectServingTarget(ctx context.Context, queries *sqlc.Queries, installationUUID uuid.UUID, subject *auth.CredentialSubject) (policyregistry.AdmissionProjection, error) {

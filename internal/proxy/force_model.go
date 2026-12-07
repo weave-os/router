@@ -330,7 +330,7 @@ func (s *Service) applyForceModelHeader(
 	installationID uuid.UUID,
 	forceModelSessionKey [sessionpin.SessionKeyLen]byte,
 ) (context.Context, string, error) {
-	ctx, forcedModel, knobs, err := (forceModelCommands{s}).applyHeader(ctx, r.Header.Get(requestcontext.ForceModelHeader), router.RoutingKnobsFromContext(r.Context()), installationID, forceModelSessionKey)
+	ctx, forcedModel, knobs, err := (forceModelCommands{s: s}).applyHeader(ctx, r.Header.Get(requestcontext.ForceModelHeader), router.RoutingKnobsFromContext(r.Context()), installationID, forceModelSessionKey)
 	if knobs != nil {
 		*r = *r.WithContext(router.WithRoutingKnobs(r.Context(), knobs))
 	}
@@ -401,7 +401,9 @@ func (f forceModelCommands) applyHeader(
 }
 
 type forceModelCommands struct {
-	s *Service
+	s       *Service
+	surface string
+	headers http.Header
 }
 
 func (f forceModelCommands) handle(
@@ -454,7 +456,9 @@ func (f forceModelCommands) apply(
 }
 
 type forceModelResolver struct {
-	s *Service
+	s       *Service
+	surface string
+	headers http.Header
 }
 
 func (forceModelResolver) Resolve(model string) (string, string, bool, string) {
@@ -468,7 +472,25 @@ func (r forceModelResolver) Binding(ctx context.Context, model, provider string)
 	if refusal != nil {
 		return "", refusal.Reason, true
 	}
+	if reason, unreachable := r.refuseUnreachableProvider(ctx, model, binding); unreachable {
+		return "", reason, true
+	}
 	return binding, "", false
+}
+
+func (r forceModelResolver) refuseUnreachableProvider(ctx context.Context, model, binding string) (string, bool) {
+	if r.surface == "" {
+		return "", false
+	}
+	enabled, err := providersReachableIgnoringSessionStrikeOuts(ctx, r.s, r.surface, r.headers)
+	if err != nil || enabled == nil {
+		return "", false
+	}
+	if _, ok := enabled[binding]; ok {
+		return "", false
+	}
+	return fmt.Sprintf("%s is served by %s, which this key can't reach here (available: %s)",
+		model, binding, strings.Join(routingpolicy.SortedEnabledKeys(enabled), ", ")), true
 }
 
 type forceModelControls struct {

@@ -29,7 +29,7 @@ func TestForceModelCommand_PersistsEffortOnPin(t *testing.T) {
 
 	env := forceCommandEnv(t)
 	rec := httptest.NewRecorder()
-	require.NoError(t, (forceModelCommands{svc}).handle(context.Background(), rec, env,
+	require.NoError(t, (forceModelCommands{s: svc}).handle(context.Background(), rec, env,
 		translate.ForceModelResult{Model: "opus:xhigh"}, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: uuid.New(), SessionKey: DeriveSessionKey(env, "key-1")},
 
 		DeriveSessionKey(env, "key-1"), 10))
@@ -48,7 +48,7 @@ func TestApplyForceModelCommand_ReturnsEffortQualifiedSpec(t *testing.T) {
 		providers.ProviderAnthropic, "claude-haiku-4-5", nil))
 
 	env := forceCommandEnv(t)
-	spec, _, err := (forceModelCommands{svc}).apply(context.Background(), router.StrategyFromContext(context.Background()),
+	spec, _, err := (forceModelCommands{s: svc}).apply(context.Background(), router.StrategyFromContext(context.Background()),
 		translate.ForceModelResult{Model: "opus:xhigh", FromToolResult: true},
 		uuid.New(), DeriveSessionKey(env, "key-1"), DeriveSessionKey(env, "key-1"))
 	require.NoError(t, err)

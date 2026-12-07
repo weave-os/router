@@ -23,7 +23,7 @@ func forceableByID(models []conversation.ForceableModel) map[string]conversation
 }
 
 func forceableModels(ctx context.Context, svc *Service) []conversation.ForceableModel {
-	return conversation.ListForceableModels(ctx, forceModelNames(), forceModelResolver{svc})
+	return conversation.ListForceableModels(ctx, forceModelNames(), forceModelResolver{s: svc})
 }
 
 // The listing is judged by the same check /force-model applies, so a model the

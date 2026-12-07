@@ -18,15 +18,17 @@ type turnCommands struct {
 	forceModelSessionKey [sessionpin.SessionKeyLen]byte
 	inputTokens          int
 	requestedModel       string
+	surface              string
+	headers              http.Header
 }
 
 func (c turnCommands) ApplyForceModel(ctx context.Context, cmd translate.ForceModelResult) (string, error) {
-	agentForceModel, _, err := (forceModelCommands{c.s}).apply(ctx, c.target.Strategy, cmd, c.target.InstallationID, c.target.SessionKey, c.forceModelSessionKey)
+	agentForceModel, _, err := (forceModelCommands{s: c.s, surface: c.surface, headers: c.headers}).apply(ctx, c.target.Strategy, cmd, c.target.InstallationID, c.target.SessionKey, c.forceModelSessionKey)
 	return agentForceModel, err
 }
 
 func (c turnCommands) AcknowledgeForceModel(ctx context.Context, cmd translate.ForceModelResult) error {
-	return (forceModelCommands{c.s}).handle(ctx, c.w, c.env, cmd, c.target, c.forceModelSessionKey, c.inputTokens)
+	return (forceModelCommands{s: c.s, surface: c.surface, headers: c.headers}).handle(ctx, c.w, c.env, cmd, c.target, c.forceModelSessionKey, c.inputTokens)
 }
 
 func (c turnCommands) RecordRouterFeedback(ctx context.Context, cmd translate.RouterFeedbackResult, synthetic bool) error {

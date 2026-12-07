@@ -60,7 +60,7 @@ func TestForceModelCommand_RejectsSoleProviderExcluded(t *testing.T) {
 
 	env := forceCommandEnv(t)
 	rec := httptest.NewRecorder()
-	require.NoError(t, (forceModelCommands{svc}).handle(
+	require.NoError(t, (forceModelCommands{s: svc}).handle(
 		excludedProvidersCtx(providers.ProviderAnthropic), rec, env,
 		translate.ForceModelResult{Model: "opus"}, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(excludedProvidersCtx(providers.ProviderAnthropic)), InstallationID: uuid.New(), SessionKey: DeriveSessionKey(env, "key-1")},
 
@@ -84,7 +84,7 @@ func TestForceModelCommand_RejectsExcludedModel(t *testing.T) {
 		requestcontext.InstallationExcludedModelsContextKey{}, []string{"claude-opus-5-5"})
 	env := forceCommandEnv(t)
 	rec := httptest.NewRecorder()
-	require.NoError(t, (forceModelCommands{svc}).handle(ctx, rec, env,
+	require.NoError(t, (forceModelCommands{s: svc}).handle(ctx, rec, env,
 		translate.ForceModelResult{Model: "opus"}, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(ctx), InstallationID: uuid.New(), SessionKey: DeriveSessionKey(env, "key-1")},
 
 		DeriveSessionKey(env, "key-1"), 10))
@@ -103,7 +103,7 @@ func TestForceModelCommand_AllowsWhenOneBindingSurvives(t *testing.T) {
 
 	env := forceCommandEnv(t)
 	rec := httptest.NewRecorder()
-	require.NoError(t, (forceModelCommands{svc}).handle(
+	require.NoError(t, (forceModelCommands{s: svc}).handle(
 		excludedProvidersCtx(providers.ProviderOpenRouter), rec, env,
 		translate.ForceModelResult{Model: multiBindingModel}, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(excludedProvidersCtx(providers.ProviderOpenRouter)), InstallationID: uuid.New(), SessionKey: DeriveSessionKey(env, "key-1")},
 
@@ -124,7 +124,7 @@ func TestForceModelCommand_RejectsWhenEveryBindingExcluded(t *testing.T) {
 
 	env := forceCommandEnv(t)
 	rec := httptest.NewRecorder()
-	require.NoError(t, (forceModelCommands{svc}).handle(
+	require.NoError(t, (forceModelCommands{s: svc}).handle(
 		excludedProvidersCtx(providers.ProviderBedrock, providers.ProviderOpenRouter),
 		rec, env, translate.ForceModelResult{Model: multiBindingModel}, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(excludedProvidersCtx(providers.ProviderBedrock, providers.ProviderOpenRouter)), InstallationID: uuid.New(), SessionKey: DeriveSessionKey(env, "key-1")},
 
@@ -146,7 +146,7 @@ func TestForceModelCommand_SessionStrikeOutDoesNotReject(t *testing.T) {
 		SessionDisabledProvidersContextKey{}, []string{providers.ProviderAnthropic})
 	env := forceCommandEnv(t)
 	rec := httptest.NewRecorder()
-	require.NoError(t, (forceModelCommands{svc}).handle(ctx, rec, env,
+	require.NoError(t, (forceModelCommands{s: svc}).handle(ctx, rec, env,
 		translate.ForceModelResult{Model: "opus"}, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(ctx), InstallationID: uuid.New(), SessionKey: DeriveSessionKey(env, "key-1")},
 
 		DeriveSessionKey(env, "key-1"), 10))
@@ -289,7 +289,7 @@ func TestForceModelCommand_AllowsWhenAnotherKeyedBindingServes(t *testing.T) {
 
 	env := forceCommandEnv(t)
 	rec := httptest.NewRecorder()
-	require.NoError(t, (forceModelCommands{svc}).handle(
+	require.NoError(t, (forceModelCommands{s: svc}).handle(
 		excludedProvidersCtx(providers.ProviderAnthropic), rec, env,
 		translate.ForceModelResult{Model: "opus"}, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(excludedProvidersCtx(providers.ProviderAnthropic)), InstallationID: uuid.New(), SessionKey: DeriveSessionKey(env, "key-1")},
 
@@ -314,7 +314,7 @@ func TestForceModelCommand_RejectsDeploymentExcludedModel(t *testing.T) {
 
 	env := forceCommandEnv(t)
 	rec := httptest.NewRecorder()
-	require.NoError(t, (forceModelCommands{svc}).handle(context.Background(), rec, env,
+	require.NoError(t, (forceModelCommands{s: svc}).handle(context.Background(), rec, env,
 		translate.ForceModelResult{Model: "opus"}, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: uuid.New(), SessionKey: DeriveSessionKey(env, "key-1")},
 
 		DeriveSessionKey(env, "key-1"), 10))
@@ -571,7 +571,7 @@ func TestForceModelCommand_RejectsModelOutsideRequestSubset(t *testing.T) {
 	ctx := ctxWithRequestSubset(context.Background(), "claude-sonnet-5-5")
 	env := forceCommandEnv(t)
 	rec := httptest.NewRecorder()
-	require.NoError(t, (forceModelCommands{svc}).handle(ctx, rec, env,
+	require.NoError(t, (forceModelCommands{s: svc}).handle(ctx, rec, env,
 		translate.ForceModelResult{Model: "opus"}, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(ctx), InstallationID: uuid.New(), SessionKey: DeriveSessionKey(env, "key-1")},
 		DeriveSessionKey(env, "key-1"), 10))
 
@@ -597,4 +597,45 @@ func TestForceModelHeader_RefusesModelOutsideRequestSubset(t *testing.T) {
 	require.ErrorIs(t, forceErr, ErrForcedModelExcluded)
 	assert.Empty(t, model)
 	assert.Empty(t, store.upserts, "a refused header force must not write a pin")
+}
+
+// TestForceModelCommand_RejectsModelWhoseProviderThisRequestCannotReach: a key
+// whose requests reach only one provider must not accept a force of a model on
+// another; the pin would be dropped on every following turn.
+func TestForceModelCommand_RejectsModelWhoseProviderThisRequestCannotReach(t *testing.T) {
+	store := &recordingPinStore{}
+	svc := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, store, false,
+		providers.ProviderOpenAI, "gpt-5.4", nil)).
+		WithDeploymentKeyedProviders(keyed(providers.ProviderOpenAI))
+
+	env := forceCommandEnv(t)
+	rec := httptest.NewRecorder()
+	commands := forceModelCommands{s: svc, surface: providers.ProviderOpenAI, headers: http.Header{}}
+	require.NoError(t, commands.handle(context.Background(), rec, env,
+		translate.ForceModelResult{Model: "opus"}, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: uuid.New(), SessionKey: DeriveSessionKey(env, "key-1")},
+		DeriveSessionKey(env, "key-1"), 10))
+
+	assert.Empty(t, store.upserts, "an unreachable force must not write a pin")
+	assert.Contains(t, rec.Body.String(), "force-model rejected")
+	assert.Contains(t, rec.Body.String(), providers.ProviderAnthropic,
+		"the caller must be told which provider is unreachable")
+}
+
+// TestForceModelCommand_ReachableProviderStillForces pins the boundary: the
+// same force succeeds once the request can reach the model's provider.
+func TestForceModelCommand_ReachableProviderStillForces(t *testing.T) {
+	store := &recordingPinStore{}
+	svc := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, store, false,
+		providers.ProviderOpenAI, "gpt-5.4", nil)).
+		WithDeploymentKeyedProviders(keyed(providers.ProviderOpenAI, providers.ProviderAnthropic))
+
+	env := forceCommandEnv(t)
+	rec := httptest.NewRecorder()
+	commands := forceModelCommands{s: svc, surface: providers.ProviderOpenAI, headers: http.Header{}}
+	require.NoError(t, commands.handle(context.Background(), rec, env,
+		translate.ForceModelResult{Model: "opus"}, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: uuid.New(), SessionKey: DeriveSessionKey(env, "key-1")},
+		DeriveSessionKey(env, "key-1"), 10))
+
+	require.Len(t, store.upserts, 1)
+	assert.Equal(t, providers.ProviderAnthropic, store.upserts[0].Provider)
 }
