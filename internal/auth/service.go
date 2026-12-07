@@ -71,7 +71,6 @@ type Service struct {
 	blindExperimentFetches     singleflight.Group
 	subscriptionAccounts       SubscriptionAccountRepository
 	requestIdentities          RequestIdentityRepository
-	requestIdentityCache       *expirable.LRU[string, string]
 	codexEnrollmentVerifier    CodexEnrollmentVerifier
 	notifier                   InstallationChangeNotifier
 	now                        Clock
