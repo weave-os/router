@@ -371,7 +371,7 @@ func (f forceModelCommands) applyHeader(
 		)
 		return ctx, "", merged, &ForcedModelUnknownError{Model: raw}
 	}
-	binding, refusal := forceModelResolver{s: f.s, surface: f.surface, headers: f.headers}.reachableForcedBinding(ctx, canonicalModel, provider)
+	binding, refusal := forceModelResolver(f).reachableForcedBinding(ctx, canonicalModel, provider)
 	if refusal != nil {
 		log.Warn("x-weave-force-model: rejected excluded model",
 			"input_model", raw,

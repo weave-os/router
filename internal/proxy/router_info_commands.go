@@ -63,7 +63,7 @@ func (c routerInfoCommands) listModels(
 	env *translate.RequestEnvelope,
 	inputTokens int,
 ) error {
-	models := conversation.ListForceableModels(ctx, forceModelNames(), forceModelResolver{s: c.s, surface: c.surface, headers: c.headers})
+	models := conversation.ListForceableModels(ctx, forceModelNames(), forceModelResolver(c))
 	ack := newCommandAcknowledgment(translate.CommandListModels)
 	ack.forceable = models
 	ack.clientApp = requestcontext.ClientIdentityFrom(ctx).ClientApp
