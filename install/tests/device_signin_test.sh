@@ -341,6 +341,7 @@ check "a later client is not asked to replace the revoked key" lacks "$out" "was
 
 home="$work/rejected-at-sign-in"
 out="$(pty_install "$home" '\nrk_pasted_after_sign_in\n' FAKE_REVOKED_KEY=rk_signed_in_device -- --claude)"
+check "a freshly signed-in key the router rejects was the key sign-in installed" eq "$(installed_key "$home/.claude/settings.json")" "rk_signed_in_device"
 check "a freshly signed-in key the router rejects is not left in the machine cache" lacks "$(cat "$home/.weave/router-keys" 2>/dev/null)" "rk_signed_in_device"
 
 home="$work/rejected-elsewhere"
@@ -374,7 +375,15 @@ home="$work/hosted-app-override"
 mkdir -p "$home/.weave" "$home/state"
 (umask 077 && printf 'https://app.weaveos.com rk_hosted_machine\n' >"$home/.weave/router-keys")
 out="$(pty_install "$home" 'rk_pasted_override\n' WEAVE_APP_URL=https://app.weaveos.com -- --codex)"
+check "a self-hosted router naming the hosted app takes a pasted key" has "$(cat "$home/.codex/config.toml" 2>/dev/null)" "rk_pasted_override"
 check "naming the hosted app does not send its key to a self-hosted router" lacks "$(cat "$home/.codex/config.toml" 2>/dev/null)" "rk_hosted_machine"
+
+home="$work/hosted-app-override-legacy"
+mkdir -p "$home/.weave" "$home/state"
+(umask 077 && printf 'https://router.weaveos.com rk_legacy_hosted\n' >"$home/.weave/router-keys")
+out="$(pty_install "$home" '\nrk_pasted_legacy\n' WEAVE_APP_URL=https://app.weaveos.com -- --codex)"
+check "a hosted key saved by router alias is not revoked by another sign-in" eq "$(cat "$home/state/polls" 2>/dev/null || echo none)" "none"
+check "a hosted key saved by router alias is not sent to a self-hosted router" lacks "$(cat "$home/.codex/config.toml" 2>/dev/null)" "rk_legacy_hosted"
 
 home="$work/unknown-router-rejects"
 pty_install "$home" '\n' -- --claude >/dev/null

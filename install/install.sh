@@ -5656,12 +5656,17 @@ read_signed_in_key() {
 }
 
 # app_signed_in is true when this machine holds a key signed in for this
-# router's Weave app, so signing in again would revoke it.
+# router's Weave app, so signing in again would revoke it. An older installer
+# saved hosted sign-ins only under the hosted router alias.
 app_signed_in() {
-  local app_url
+  local app_url saved_url=""
   app_url="$(weave_app_url)"
-  [ -n "$app_url" ] && [ -f "$signed_in_key_file" ] && [ ! -L "$signed_in_key_file" ] &&
-    awk -v app="$app_url" '$1 == app { found = 1 } END { exit !found }' "$signed_in_key_file"
+  [ -n "$app_url" ] && [ -f "$signed_in_key_file" ] && [ ! -L "$signed_in_key_file" ] || return 1
+  while IFS=' ' read -r saved_url _; do
+    [ "$saved_url" != "$app_url" ] || return 0
+    [ "$app_url" != "$HOSTED_APP_URL" ] || [ "$(key_setup_url "$saved_url")" != "$HOSTED_KEY_SETUP_URL" ] || return 0
+  done <"$signed_in_key_file"
+  return 1
 }
 
 # rewrite_signed_in_keys <new key> <dropped key> replaces this router's cache
