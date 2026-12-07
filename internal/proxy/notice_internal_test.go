@@ -260,3 +260,18 @@ func TestAddRoutingFundingSourceSkipsSpentManagedPool(t *testing.T) {
 	got := addRoutingFundingSource(ctx, seatAdmission{now: now}, providers.ProviderAnthropic, "claude-opus-5", notice)
 	assert.NotContains(t, got.Text, "funded by Claude subscription")
 }
+
+func TestShownRoutingMarkerWaitsForBufferedPrelude(t *testing.T) {
+	rec := httptest.NewRecorder()
+	prelude := newPreludeBuffer(rec)
+	stream := &requestNoticeStream{now: time.Now}
+	notice := setFundingSource(translate.NewRouterNotice(translate.NoticeModelSelection, "✦ **Weave Router** → claude-opus · best pick for this turn\n\n", "claude-opus", ""), "Claude subscription")
+	sink, err := stream.prepare(context.Background(), prelude, prelude, translate.FormatAnthropic, true, notice)
+	require.NoError(t, err)
+	_, err = sink.Write([]byte("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"synthetic answer\"}}\n\n"))
+	require.NoError(t, err)
+	assert.Equal(t, "planned", shownRoutingMarker("planned", stream), "a marker still in an uncommitted prelude was not shown")
+
+	require.NoError(t, prelude.CommitPrelude())
+	assert.Equal(t, notice.Text, shownRoutingMarker("planned", stream))
+}

@@ -19,6 +19,7 @@ type requestNoticeStream struct {
 	delivery   *translate.NoticeDelivery
 	lastNotice translate.RouterNotice
 	modelShown bool
+	prelude    *preludeBuffer
 }
 
 func (s *requestNoticeStream) prepare(ctx context.Context, sink http.ResponseWriter, prelude *preludeBuffer, format translate.Format, streaming bool, notice translate.RouterNotice) (http.ResponseWriter, error) {
@@ -32,6 +33,7 @@ func (s *requestNoticeStream) prepare(ctx context.Context, sink http.ResponseWri
 		})
 	}
 	retainNotices := prelude == nil || prelude.PreludeSent()
+	s.prelude = prelude
 	s.delivery.ResetAttempt(retainNotices)
 	if !retainNotices {
 		s.lastNotice = translate.RouterNotice{}
@@ -56,7 +58,7 @@ func (s *requestNoticeStream) selectModel(model string) {
 }
 
 func (s *requestNoticeStream) shownMarker() string {
-	if s == nil || s.delivery == nil {
+	if s == nil || s.delivery == nil || s.prelude != nil && !s.prelude.PreludeSent() && !s.prelude.Committed() {
 		return ""
 	}
 	return s.delivery.ShownModelSelection()
