@@ -61,5 +61,13 @@ func TestExhaustedSeatWithoutAResetTimeIsNotASpentPlan(t *testing.T) {
 		{ID: "claude-seat", Provider: auth.SubscriptionProviderClaude, Enabled: true, State: auth.SubscriptionAccountStateExhausted},
 	})
 	require.False(t, credentials.LinkedPlanSpent(ctx, subscriptions.ProviderClaude, now, func(credentials.ManagedSubscriptionCandidate) bool { return false }),
-		"admission still serves an exhausted seat with no recorded reset")
+		"an exhausted seat with no reset is not counted as spent for the session ledger")
+}
+
+func TestUnknownEnrollmentDefersLeavingACallerLoginPlan(t *testing.T) {
+	now := time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)
+	ctx := context.WithValue(credentials.WithManagedSubscriptionUsage(context.Background()), credentials.ManagedSubscriptionEnrollmentUnavailableContextKey{}, true)
+	callerLogin := http.Header{"Authorization": {"Bearer sk-ant-oat01-caller"}}
+	require.False(t, credentials.SessionPlanSpent(ctx, callerLogin, subscriptions.ProviderClaude, now, true, func(credentials.ManagedSubscriptionCandidate) bool { return false }),
+		"a linked seat may still serve when enrollment could not be read")
 }

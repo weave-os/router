@@ -106,6 +106,9 @@ func LinkedPlanSpent(ctx context.Context, pool subscriptions.Provider, now time.
 }
 
 func linkedSeatsConnected(ctx context.Context, pool subscriptions.Provider) bool {
+	if ManagedSubscriptionEnrollmentUnavailable(ctx) {
+		return true
+	}
 	candidates, _ := ctx.Value(ManagedSubscriptionCandidatesContextKey{}).([]ManagedSubscriptionCandidate)
 	return slices.ContainsFunc(candidates, func(candidate ManagedSubscriptionCandidate) bool {
 		return candidate.Provider == auth.SubscriptionProvider(pool) && candidate.Enabled &&
