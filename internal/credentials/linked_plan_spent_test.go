@@ -71,3 +71,14 @@ func TestUnknownEnrollmentDefersLeavingACallerLoginPlan(t *testing.T) {
 	require.False(t, credentials.SessionPlanSpent(ctx, callerLogin, subscriptions.ProviderClaude, now, true, func(credentials.ManagedSubscriptionCandidate) bool { return false }),
 		"a linked seat may still serve when enrollment could not be read")
 }
+
+func TestLinkedSeatQuotaFailureDoesNotSpendAnUntriedCallerLogin(t *testing.T) {
+	now := time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)
+	ctx := credentials.WithManagedSubscriptionCandidates(credentials.WithManagedSubscriptionUsage(context.Background()), []*auth.SubscriptionAccount{
+		{ID: "claude-seat", Provider: auth.SubscriptionProviderClaude, Enabled: true, State: auth.SubscriptionAccountStateActive},
+	})
+	credentials.RecordManagedQuotaProof(ctx, "claude-seat", now.Add(time.Hour))
+	callerLogin := http.Header{"Authorization": {"Bearer sk-ant-oat01-caller"}}
+	require.False(t, credentials.SessionPlanSpent(ctx, callerLogin, subscriptions.ProviderClaude, now, true, func(credentials.ManagedSubscriptionCandidate) bool { return false }),
+		"the 429 came from the linked seat, so the caller's own login may still serve")
+}
