@@ -25,8 +25,6 @@ type APIKeyAttribution struct {
 	Label string
 }
 
-// APIKeyAttributionRepository is the management write port. The previous value
-// must come from the same locked row as the update, for an accurate audit log.
 type APIKeyAttributionRepository interface {
 	UpdateAttribution(ctx context.Context, installationID, id string, value APIKeyAttribution) (*APIKey, APIKeyAttribution, error)
 }
