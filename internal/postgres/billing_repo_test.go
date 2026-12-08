@@ -90,6 +90,30 @@ func TestDebitDoesNotMoveAnotherOrgsKeySpend(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.Zero(t, spent, "org B's key spend must not move on org A's debit")
+
+	keyA := uuid.New()
+	_, err = tx.Exec(ctx, `
+		INSERT INTO router.model_router_api_keys
+			(id, installation_id, external_id, key_prefix, key_hash, key_suffix, scope)
+		VALUES ($1, $2, 'ext-a', 'rk_tenant_a', 'hash-tenant-scope-a', '0001', 'routing')`, keyA, instA)
+	require.NoError(t, err)
+	_, err = repo.DebitInference(ctx, billing.DebitParams{
+		OrganizationID: orgA,
+		APIKeyID:       keyA.String(),
+		DeltaUsdMicros: -200_000,
+		EntryType:      billing.EntryTypeInference,
+	})
+	require.NoError(t, err)
+
+	spent, _, found, err = repo.GetAPIKeySpend(ctx, keyA.String())
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, int64(200_000), spent, "org A's own key spend still moves")
+
+	spent, _, found, err = repo.GetAPIKeySpend(ctx, keyB.String())
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Zero(t, spent, "org B's key spend must not move on org A's debit")
 }
 
 func TestMissingSpendGrantsFailsUserGateClosedWithoutDisablingBilling(t *testing.T) {

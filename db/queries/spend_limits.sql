@@ -12,6 +12,8 @@ WHERE organization_id = @organization_id::varchar;
 -- default; has_override distinguishes the two NULL meanings. spent is 0 when
 -- the user has no spend row this month. granted is 0 when no grant rows exist
 -- for the current UTC month; grants from other months never count.
+-- No row means the router user does not belong to the organization. Callers
+-- must fail closed: reporting zero spend would silently disable the cap.
 -- name: GetUserMonthlySpendAndLimit :one
 WITH scoped_user AS (
     SELECT u.id AS router_user_id
@@ -23,26 +25,27 @@ WITH scoped_user AS (
 SELECT
     (EXISTS (
         SELECT 1 FROM router.model_router_user_spend_limits ovr
-        JOIN scoped_user su ON su.router_user_id = ovr.router_user_id
+        WHERE ovr.router_user_id = su.router_user_id
     ))::boolean AS has_override,
     (SELECT ovr.monthly_limit_usd_micros
      FROM router.model_router_user_spend_limits ovr
-     JOIN scoped_user su ON su.router_user_id = ovr.router_user_id) AS override_limit_usd_micros,
+     WHERE ovr.router_user_id = su.router_user_id) AS override_limit_usd_micros,
     (SELECT lim.user_monthly_limit_usd_micros
      FROM router.organization_spend_limits lim
      WHERE lim.organization_id = @organization_id::varchar) AS org_default_limit_usd_micros,
     COALESCE((
         SELECT sp.spent_usd_micros
         FROM router.model_router_user_monthly_spend sp
-        JOIN scoped_user su ON su.router_user_id = sp.router_user_id
-        WHERE sp.month = DATE_TRUNC('month', NOW() AT TIME ZONE 'utc')::date
+        WHERE sp.router_user_id = su.router_user_id
+          AND sp.month = DATE_TRUNC('month', NOW() AT TIME ZONE 'utc')::date
     ), 0)::bigint AS spent_usd_micros,
     COALESCE((
         SELECT SUM(g.amount_usd_micros)
         FROM router.model_router_user_spend_grants g
-        JOIN scoped_user su ON su.router_user_id = g.router_user_id
-        WHERE g.month = DATE_TRUNC('month', NOW() AT TIME ZONE 'utc')::date
-    ), 0)::bigint AS granted_usd_micros;
+        WHERE g.router_user_id = su.router_user_id
+          AND g.month = DATE_TRUNC('month', NOW() AT TIME ZONE 'utc')::date
+    ), 0)::bigint AS granted_usd_micros
+FROM scoped_user su;
 
 -- Reads the org's month-to-date spend alongside its monthly cap for the
 -- org-wide gate. Zero-spend months have no row; COALESCE keeps the read
