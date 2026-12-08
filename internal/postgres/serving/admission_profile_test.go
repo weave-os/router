@@ -211,9 +211,8 @@ func TestProjectServingProfileHonoursPlansAndRoutingModelAssignments(t *testing.
 			t.Parallel()
 
 			projection := policyregistry.AdmissionProjection{Target: policyregistry.TargetStable}
-			planSubscriber, err := servingPlanSubscriber(context.Background(), uuid.NewString(), tc.subject, pgtype.UUID{})
-			require.NoError(t, err)
-			err = projectServingProfile(context.Background(), sqlc.New(tc.db), uuid.New(), planSubscriber, tc.routingModel, &projection)
+			installation := sqlc.GetServingInstallationForAdmissionRow{ID: uuid.New()}
+			err := projectAdmissionServingProfile(t.Context(), sqlc.New(tc.db), installation, tc.subject, tc.routingModel, &projection)
 			assert.Equal(t, tc.wantIssued, tc.db.issued)
 			if tc.wantErr != nil {
 				require.ErrorIs(t, err, tc.wantErr)
@@ -264,23 +263,32 @@ func projectServingProfileForKey(ctx context.Context, installationID string, db 
 	}
 	projection := policyregistry.AdmissionProjection{Target: policyregistry.TargetStable}
 	installation := sqlc.GetServingInstallationForAdmissionRow{ID: uuid.MustParse(installationID), PoolSubjectID: pool}
-	err := projectAdmissionServingProfile(ctx, sqlc.New(db), installationID, installation, subject, router.ModelAutomatic, &projection)
+	err := projectAdmissionServingProfile(ctx, sqlc.New(db), installation, subject, router.ModelAutomatic, &projection)
 	return projection, err
 }
 
-func TestServingProfilePrefersResolvedCallerToPool(t *testing.T) {
+func TestServingProfileUsesPoolOverResolvedCaller(t *testing.T) {
 	t.Parallel()
 
 	installationID, caller, pool := uuid.NewString(), uuid.New(), uuid.New()
 	ctx := requestcontext.WithAllowanceSubscriber(t.Context(), installationID, caller.String())
-	db := &subscriberPlanDB{
-		plans: map[uuid.UUID]*sqlc.GetActiveServingSubscriberPlanRow{caller: activeMaxPlan()},
+	for _, tc := range []struct {
+		name       string
+		callerPlan *sqlc.GetActiveServingSubscriberPlanRow
+	}{
+		{name: "caller has a plan", callerPlan: activeMaxPlan()},
+		{name: "caller has no plan"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := &subscriberPlanDB{plans: map[uuid.UUID]*sqlc.GetActiveServingSubscriberPlanRow{pool: activeMaxPlan(), caller: tc.callerPlan}}
+			projection, err := projectServingProfileForKey(ctx, installationID, db, servingProfileKey{poolSubject: &pool})
+			require.NoError(t, err)
+			assert.Equal(t, "75018458-5306-5d29-9911-ec06c5376a9f", projection.ProfileKey)
+			assert.Equal(t, "max-default", projection.ProfileName)
+			assert.Equal(t, entitlement.PlanMax, projection.Plan)
+			assert.Equal(t, []uuid.UUID{pool}, db.planLookups)
+		})
 	}
-	projection, err := projectServingProfileForKey(ctx, installationID, db, servingProfileKey{poolSubject: &pool})
-	require.NoError(t, err)
-	assert.Equal(t, "75018458-5306-5d29-9911-ec06c5376a9f", projection.ProfileKey)
-	assert.Equal(t, "max-default", projection.ProfileName)
-	assert.Equal(t, []uuid.UUID{caller}, db.planLookups)
 }
 
 func TestServingProfileResolvesConvertedKeyPlanFromPool(t *testing.T) {
@@ -348,35 +356,23 @@ func TestServingProfileResolvesConvertedKeyPlanFromPool(t *testing.T) {
 func TestServingPlanSubscriberOrder(t *testing.T) {
 	t.Parallel()
 
-	installation := uuid.NewString()
-	caller := uuid.MustParse("ca110000-0000-4000-8000-000000000004")
 	seat := uuid.MustParse("5ea70000-0000-4000-8000-000000000001")
 	pool := uuid.MustParse("90010000-0000-4000-8000-000000000002")
 	poolUUID := pgtype.UUID{Bytes: pool, Valid: true}
-	callerCtx := requestcontext.WithAllowanceSubscriber(context.Background(), installation, caller.String())
 
 	for _, tc := range []struct {
 		name    string
-		ctx     context.Context
 		subject *auth.CredentialSubject
 		want    *uuid.UUID
 	}{
-		{name: "credential subject", ctx: callerCtx, subject: &auth.CredentialSubject{ID: seat.String()}, want: &seat},
-		{name: "caller subscriber", ctx: callerCtx, want: &caller},
-		{name: "other installation caller ignored", ctx: requestcontext.WithAllowanceSubscriber(context.Background(), uuid.NewString(), caller.String()), want: &pool},
-		{name: "pool subject", ctx: context.Background(), want: &pool},
+		{name: "credential subject", subject: &auth.CredentialSubject{ID: seat.String()}, want: &seat},
+		{name: "pool subject", want: &pool},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := servingPlanSubscriber(tc.ctx, installation, tc.subject, poolUUID)
-			require.NoError(t, err)
+			got := servingPlanSubscriber(tc.subject, poolUUID)
 			assert.Equal(t, tc.want, got)
 		})
 	}
-	none, err := servingPlanSubscriber(context.Background(), installation, nil, pgtype.UUID{})
-	require.NoError(t, err)
-	assert.Nil(t, none)
-
-	_, err = servingPlanSubscriber(requestcontext.WithAllowanceSubscriber(context.Background(), installation, "not-a-uuid"), installation, nil, poolUUID)
-	require.Error(t, err)
+	assert.Nil(t, servingPlanSubscriber(nil, pgtype.UUID{}))
 }

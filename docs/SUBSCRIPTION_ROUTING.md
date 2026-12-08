@@ -96,6 +96,10 @@ same 402. When the request also carries a spent included-allowance window, that
 402 keeps the `WeaveCreditsDisabled` refusal contract and reports the allowance
 window and reset time. Self-hosted deployments never apply it.
 
+For automatic routing, serving admission uses the authenticated credential
+subject, or the installation pool for an ownerless key. Email-resolved callers
+are used for allowance checks, not to select the serving plan or profile.
+
 Native OpenAI Codex and Anthropic adapters accept subscription OAuth credentials.
 Anthropic-compatible bearer gateways do not advertise native Claude subscription
 support.
