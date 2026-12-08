@@ -213,9 +213,8 @@ SELECT
 -- DebitOrgCredits writes the counters in the same statement as the debit,
 -- and the subscriber autopay config because prepaid settlement reads it for
 -- the recharge-signal crossing check. The idempotency column and index are
--- deliberately not part of this gate: a pod that boots before 0176 applies
--- must still run the debit path, which then fails closed per turn and records
--- accounting_outcome=unbilled, instead of silently switching billing off.
+-- checked separately by CheckBillingIdempotencySchema; the boot path refuses
+-- to start rather than serving billed turns it cannot debit.
 -- name: CheckBillingTablesExist :one
 SELECT (
     SELECT COUNT(*) FROM information_schema.tables
@@ -232,6 +231,18 @@ SELECT (
         'delegated_token_spend'
       )
 ) = 9 AS billing_tables_exist;
+
+-- Returns true when the idempotency column and its partial unique index are
+-- both present. A managed deployment refuses to boot without them: the debit
+-- statement cannot run, so serving turns would give inference away instead of
+-- failing visibly.
+-- name: CheckBillingIdempotencySchema :one
+SELECT (COUNT(*) = 1)::boolean AS schema_ready
+FROM information_schema.columns
+WHERE table_schema = 'router'
+  AND table_name = 'organization_credit_ledger'
+  AND column_name = 'idempotency_key'
+  AND to_regclass('router.organization_credit_ledger_idempotency_idx') IS NOT NULL;
 
 -- Fresh per-request read of a delegated session's and task's spend-to-date
 -- for the delegated spend-cap gate. A missing row is zero spend.

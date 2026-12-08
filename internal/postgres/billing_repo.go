@@ -170,6 +170,11 @@ func (r *BillingRepo) BillingTablesExist(ctx context.Context) (bool, error) {
 	return q.CheckBillingTablesExist(ctx)
 }
 
+func (r *BillingRepo) BillingIdempotencySchemaExists(ctx context.Context) (bool, error) {
+	q := dbbudget.Queries(r.tx)
+	return q.CheckBillingIdempotencySchema(ctx)
+}
+
 func parseOptionalUUID(value string) (uuid.UUID, bool) {
 	parsed, err := uuid.Parse(value)
 	return parsed, err == nil

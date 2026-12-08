@@ -207,6 +207,18 @@ func main() {
 		case !tablesExist:
 			logger.Warn("Billing tables missing from router schema; staying in BYOK-only mode. Apply db migration 0006_credit_billing to enable billing.")
 		default:
+			schemaCtx, schemaCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			idempotencyReady, schemaErr := billingRepo.BillingIdempotencySchemaExists(schemaCtx)
+			schemaCancel()
+			if schemaErr != nil {
+				logger.Error("Billing idempotency schema check failed; refusing to boot", "err", schemaErr)
+				panic(schemaErr)
+			}
+			if !idempotencyReady {
+				schemaErr = fmt.Errorf("billing schema is missing migration 0176_billing-debit-idempotency; apply it before serving managed turns")
+				logger.Error("Refusing to boot with an incomplete billing schema", "err", schemaErr)
+				panic(schemaErr)
+			}
 			billingSvc = billing.NewService(billingRepo).WithByokFeeRate(byokFeeRate)
 			logger.Info("Router billing enabled", "min_balance_usd_micros", billing.MinBalanceMicros, "byok_fee_rate", byokFeeRate)
 		}
