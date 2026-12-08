@@ -50,14 +50,19 @@ func (h *BindingHealth) Struck(provider, upstreamID string) bool {
 	if !ok {
 		return false
 	}
-	if h.now().Before(value.(time.Time)) {
+	expiry, ok := value.(time.Time)
+	if !ok {
+		h.struck.CompareAndDelete(key, value)
+		return false
+	}
+	if h.now().Before(expiry) {
 		return true
 	}
 	h.struck.CompareAndDelete(key, value)
 	return false
 }
 
-func (h *BindingHealth) usable(log *slog.Logger, catalogID string, bindings []catalog.ProviderBinding, callerFunded map[string]struct{}) []catalog.ProviderBinding {
+func (h *BindingHealth) usable(_ *slog.Logger, catalogID string, bindings []catalog.ProviderBinding, callerFunded map[string]struct{}) []catalog.ProviderBinding {
 	if !h.enabled() || len(bindings) < 2 {
 		return bindings
 	}
@@ -73,11 +78,6 @@ func (h *BindingHealth) usable(log *slog.Logger, catalogID string, bindings []ca
 	}
 	if len(skipped) == 0 || len(kept) == 0 {
 		return bindings
-	}
-	if log != nil {
-		for _, binding := range skipped {
-			log.Info("Skipping binding in model_not_found cooldown", "provider", binding.Provider, "model", catalogID)
-		}
 	}
 	return kept
 }

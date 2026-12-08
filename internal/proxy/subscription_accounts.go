@@ -41,7 +41,8 @@ type subscriptionAccounts struct {
 func (a *subscriptionAccounts) Bound() bool { return a.managedBinding }
 
 func (a *subscriptionAccounts) AttemptDeploymentKeyed() bool {
-	return a.attemptCreds == nil
+	creds := a.attemptCreds
+	return creds == nil || (creds.Source == "" && len(creds.APIKey) == 0 && creds.BaseURL == "" && !creds.OAuth)
 }
 
 type accountLoop struct {
