@@ -103,7 +103,8 @@ func TestResetPlanReturnsWhenTheRequestExcludesEveryOtherPlan(t *testing.T) {
 	claudeSeat := &auth.SubscriptionAccount{ID: "claude-seat", Provider: auth.SubscriptionProviderClaude, Enabled: true, State: auth.SubscriptionAccountStateExhausted, CooldownUntil: &reset}
 	codexSeat := &auth.SubscriptionAccount{ID: "codex-seat", Provider: auth.SubscriptionProviderCodex, Enabled: true, State: auth.SubscriptionAccountStateActive}
 	both := []string{stateClaudeModel, stateCodexModel}
-	_, _ = sessionAttemptModels(turn(claudeSeat, codexSeat), svc, http.Header{}, both, false, admitsAll)
+	attempt, _ := sessionAttemptModels(turn(claudeSeat, codexSeat), svc, http.Header{}, both, false, admitsAll)
+	require.Equal(t, []string{stateCodexModel}, attempt, "the spent Claude plan is excluded before its reset")
 
 	now = reset.Add(time.Minute)
 	claudeOnly := func(model string) bool { return model == stateClaudeModel }
