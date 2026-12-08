@@ -664,3 +664,10 @@ func TestAllPrimaryPricingKeepsRetiredModelsForEarlierTurns(t *testing.T) {
 		assert.True(t, priced, "%s turns already in a transcript still need a price", retired)
 	}
 }
+
+func TestCurrentModelIDRedirectsEverySpellingOfARetiredModel(t *testing.T) {
+	for _, spelling := range []string{"claude-fable-5-1", "claude-fable-5.1", "Claude-Fable-5-1", "anthropic/claude-fable-5.1", "claude-fable-5-1-20260101"} {
+		assert.Equal(t, "claude-fable-5-2", CurrentModelID(spelling), spelling)
+	}
+	assert.Equal(t, "claude-sonnet-5", CurrentModelID("claude-sonnet-5"))
+}

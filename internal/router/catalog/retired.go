@@ -5,8 +5,10 @@ var RetiredModels = map[string]string{
 }
 
 func CurrentModelID(id string) string {
-	if successor, retired := RetiredModels[id]; retired {
-		return successor
+	for _, candidate := range append([]string{id}, ModelIDCandidates(id)...) {
+		if successor, retired := RetiredModels[candidate]; retired {
+			return successor
+		}
 	}
 	return id
 }
