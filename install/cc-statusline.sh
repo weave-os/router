@@ -706,9 +706,11 @@ if [ "${1:-}" = "--record-turn" ]; then
   else
     reverse=(tail -r)
   fi
-  model="$("${reverse[@]}" "$transcript" 2>/dev/null \
-    | jq -R -r 'fromjson? | select(.type=="assistant") | .message.model // empty' 2>/dev/null \
+  model_json="$("${reverse[@]}" "$transcript" 2>/dev/null \
+    | jq -R -c 'fromjson? | select(.type=="assistant") | (.message.model // empty)' 2>/dev/null \
     | head -n 1 || true)"
+  [ -n "$model_json" ] || exit 0
+  model="$(jq -r . <<<"$model_json" 2>/dev/null)" || exit 0
   model="$(printf '%s' "$model" | sed -E 's/\[[^]]*\]$//; s/-[0-9]{8}$//' | LC_ALL=C tr -cd 'A-Za-z0-9._:/-' | cut -c1-64)"
   [ -n "$model" ] && [ "$model" != "synthetic" ] && [ "$model" != "weave-router" ] || exit 0
   model="${model#claude-}"

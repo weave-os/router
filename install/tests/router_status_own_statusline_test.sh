@@ -133,9 +133,9 @@ printf '{"session_id":"sess-newline","transcript_path":"%s"}' "$transcript" \
       bash "$helper" --record-turn
 newline_turn="$home/.cache/weave-router/claude-status/sess-newline.turn"
 check "a newline in the model id cannot split the cache" \
-  test "$(wc -l <"$newline_turn")" = 1
-check "the newline case still starts with the served model" \
-  bash -c 'case "$(cat "$1")" in "served opus-4-8"*) exit 0 ;; *) exit 1 ;; esac' _ "$newline_turn"
+  test "$(wc -l <"$newline_turn" | tr -d ' ')" = 1
+check "the whole model survives on one line" \
+  test "$(cat "$newline_turn")" = "served opus-4-8servedevil"
 
 hook_out="$(printf '{"session_id":"sess-2787","prompt":"/router-status"}' \
   | run_env "$home" ANTHROPIC_BASE_URL=http://127.0.0.1:9 \
