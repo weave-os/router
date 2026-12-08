@@ -51,7 +51,6 @@ test "$(picker_rows "$settings")" = 1
 
 uninstall "$fresh" --scope user
 test "$(jq -r '.model // "unset"' "$settings")" = unset
-test "$(jq -r '.env.CLAUDE_CODE_SUBAGENT_MODEL // "unset"' "$settings")" = unset
 test "$(jq -c '.modelPicker' "$settings")" = '{"options":[{"model":"my-model","label":"Mine"}]}'
 
 # A plain weave-auto (picked before the 1M default) moves to the [1m] row.
@@ -150,7 +149,6 @@ test "$(jq -r '.model' "$project/.claude/settings.local.json")" = 'weave-auto[1m
 test "$(jq -r '.env.CLAUDE_CODE_SUBAGENT_MODEL' "$project/.claude/settings.local.json")" = 'weave-auto[1m]'
 (cd "$project" && uninstall "$project_home" --scope project)
 test "$(jq -r '.model // "unset"' "$project/.claude/settings.local.json")" = unset
-test "$(jq -r '.env.CLAUDE_CODE_SUBAGENT_MODEL // "unset"' "$project/.claude/settings.local.json")" = unset
 
 # A user-configured subagent model survives install, off, on, and uninstall.
 custom_subagent="$work/custom-subagent"

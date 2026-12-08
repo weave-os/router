@@ -355,7 +355,7 @@ func TestSubagentBehavesAs_UnservableOpusFallsBackToRouting(t *testing.T) {
 }
 
 func TestSubagentBehavesAs_PolicyAndExperimentPassthroughUnchanged(t *testing.T) {
-	blind := func(ctx context.Context) context.Context {
+	withBlindExperimentPassthrough := func(ctx context.Context) context.Context {
 		return context.WithValue(ctx, auth.BlindExperimentContextKey{}, auth.BlindExperimentState{
 			Active: true, Arm: auth.BlindExperimentArmPassthrough,
 			AssignmentSource: auth.BlindExperimentAssignmentAutomatic, CanonicalSubjectKey: "synthetic-subject",
@@ -377,9 +377,9 @@ func TestSubagentBehavesAs_PolicyAndExperimentPassthroughUnchanged(t *testing.T)
 		{"policy_assigned_with_client_header", func(ctx context.Context) context.Context {
 			return auth.WithClientModelPassthrough(auth.WithRoutingPolicy(ctx, auth.RoutingPolicy{Mode: auth.RoutingPolicyAssigned, Revision: 1}))
 		}},
-		{"blind_experiment_passthrough", blind},
+		{"blind_experiment_passthrough", withBlindExperimentPassthrough},
 		{"blind_experiment_passthrough_with_client_header", func(ctx context.Context) context.Context {
-			return auth.WithClientModelPassthrough(blind(ctx))
+			return auth.WithClientModelPassthrough(withBlindExperimentPassthrough(ctx))
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
