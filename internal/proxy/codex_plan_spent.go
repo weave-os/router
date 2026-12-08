@@ -57,7 +57,7 @@ func codexSeatsCoverOrThrottled(ctx context.Context, covered bool, now time.Time
 }
 
 func codexLoginReset(ctx context.Context, headers http.Header, observer *usage.Observer, err error, now time.Time) time.Time {
-	if reset, spent := credentials.CodexQuotaResetAsOf(err, now); spent || observer == nil {
+	if reset, _ := credentials.CodexQuotaResetAsOf(err, now); !reset.IsZero() || observer == nil {
 		return reset
 	}
 	token, _ := credentials.PresentSubscriptionTokens(ctx, headers)

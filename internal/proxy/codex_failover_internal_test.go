@@ -405,6 +405,18 @@ func TestCodexLoginResetFallsBackToTheObservedReset(t *testing.T) {
 		"a pool error without resets_at keeps the reset the observer already saw for the caller's login")
 }
 
+func TestCodexLoginResetFallsBackToTheObservedResetForAQuotaErrorWithoutOne(t *testing.T) {
+	now := time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)
+	observer := usage.NewObserver([]byte("test-salt"), time.Hour, func() time.Time { return now })
+	ctx := codexSubscriptionTestCtx()
+	token, _ := credentials.PresentSubscriptionTokens(ctx, http.Header{})
+	reset := now.Add(time.Hour)
+	observer.Record(observer.Key([]byte(token)), usage.Snapshot{Primary: usage.Window{UsedPercent: 1, WindowMinutes: 300, ResetAt: reset}, ObservedAt: now})
+	spent := &providers.UpstreamErrorResponse{Status: http.StatusTooManyRequests, Body: []byte(`{"error":{"type":"insufficient_quota"}}`)}
+
+	assert.Equal(t, reset, codexLoginReset(ctx, http.Header{}, observer, spent, now))
+}
+
 func TestCodexLoginResetIgnoresAnOverflowingResetsInSeconds(t *testing.T) {
 	now := time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)
 	spent := &providers.UpstreamErrorResponse{Status: http.StatusTooManyRequests, Body: []byte(`{"error":{"type":"usage_limit_reached","resets_in_seconds":9223372036854775807}}`)}
