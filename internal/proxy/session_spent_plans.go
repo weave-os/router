@@ -111,8 +111,8 @@ func (l sessionPlanLedger) leave(ctx context.Context, pool subscriptions.Provide
 	if resetAt.IsZero() {
 		resetAt = callerLoginReset
 	}
-	learnsReset := !resetAt.IsZero() && l.spent.ResetUnknown(l.owner, pool)
-	if l.spent.Spent(l.owner, pool, l.now) && !l.spent.ResetPassed(l.owner, pool, l.now) && !learnsReset {
+	learnsLaterReset := l.spent.ResetBefore(l.owner, pool, resetAt)
+	if l.spent.Spent(l.owner, pool, l.now) && !l.spent.ResetPassed(l.owner, pool, l.now) && !learnsLaterReset {
 		return
 	}
 	l.spent.Mark(l.owner, pool, l.now.Add(sessionSpentPlanHold), resetAt)

@@ -173,3 +173,16 @@ func TestSpentPlanKeepsAResetReportedAfterItWasRecordedWithoutOne(t *testing.T) 
 	attempt, _ = sessionAttemptModels(ctx, svc, http.Header{}, []string{stateCodexModel}, false, admitsAll)
 	require.Equal(t, []string{stateCodexModel}, attempt, "the login returns once that reset passes")
 }
+
+func TestSpentPlanKeepsTheLaterOfTwoReportedResets(t *testing.T) {
+	now := time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)
+	svc := wireCredentialPorts(&Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), clock: func() time.Time { return now }})
+	ctx := context.WithValue(codexSubscriptionTestCtx(), ClientIdentityContextKey{}, ClientIdentity{SessionID: "longer-reset-codex-login-session"})
+	codex := router.Decision{Provider: providers.ProviderOpenAI, Model: stateCodexModel}
+	leaveFailedSubscriptionTarget(ctx, svc, http.Header{}, codex, &providers.UpstreamErrorResponse{Status: http.StatusTooManyRequests, Body: []byte(`{"error":{"type":"usage_limit_reached","resets_in_seconds":3600}}`)})
+	leaveFailedSubscriptionTarget(ctx, svc, http.Header{}, codex, &providers.UpstreamErrorResponse{Status: http.StatusTooManyRequests, Body: []byte(`{"error":{"type":"usage_limit_reached","resets_in_seconds":7200}}`)})
+
+	now = now.Add(90 * time.Minute)
+	attempt, _ := sessionAttemptModels(ctx, svc, http.Header{}, []string{stateCodexModel}, false, admitsAll)
+	require.Empty(t, attempt, "the login stays left until the later reported reset")
+}
