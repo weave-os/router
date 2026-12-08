@@ -162,13 +162,10 @@ func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispat
 	var throttleWaited time.Duration
 	var spentCodexModels map[string]struct{}
 	for len(includedModels) > 0 && rotationBudget.Remaining > 0 {
-		attemptModels := includedModels
-		if !hasFixedTarget {
-			attemptModels = s.withoutHeldSubscriptionModels(ctx, includedModels)
-		}
+		attemptModels, lastResort := sessionAttemptModels(ctx, s, includedModels, hasFixedTarget)
 		attemptCtx, attemptReq := s.subscriptionStateRequest(ctx, request, attemptModels)
-		if len(attemptReq.Candidates.AllowedModels) == 0 && len(attemptModels) < len(includedModels) {
-			attemptCtx, attemptReq = s.subscriptionStateRequest(ctx, request, includedModels)
+		if len(attemptReq.Candidates.AllowedModels) == 0 && len(attemptModels) < len(lastResort) {
+			attemptCtx, attemptReq = s.subscriptionStateRequest(ctx, request, lastResort)
 		}
 		attemptCtx = withSubscriptionAttempt(attemptCtx)
 		attemptReq.Candidates.ExcludedModels = candidates.MergeExcludedModels(attemptReq.Candidates.ExcludedModels, spentCodexModels)
@@ -223,7 +220,7 @@ func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispat
 		observability.FromContext(ctx).Info("Subscription model unavailable; selecting another included target", "model", target.Model, "provider", target.Provider)
 		credentials.StrikeModelUnlessFundingFailure(ctx, target.Model, err)
 		if !hasFixedTarget {
-			s.holdSessionOffSubscriptionPool(ctx, target.Provider, target.Model)
+			leaveFailedSubscriptionTarget(ctx, s, in.SubscriptionStateHeaders, target, err)
 		}
 		includedModels, spentCodexModels = dropFailedIncludedModels(includedModels, target.Model, spentCodexModels, codexPlanSpentForTurn(ctx, in.SubscriptionStateHeaders, s.credentials.UsageObserver, target.Provider, err, s.codexSubscriptionExhausted(ctx, in.SubscriptionStateHeaders)))
 		if hasFixedTarget {

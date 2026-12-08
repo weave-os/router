@@ -130,6 +130,7 @@ type goldenHarness struct {
 	pins             *goldenPinStore
 	svc              *proxy.Service
 	lastResponseBody []byte
+	sessionPools     goldenProviderPools
 }
 
 // newGoldenHarness wires a real Service the way cmd/router/main.go does, with

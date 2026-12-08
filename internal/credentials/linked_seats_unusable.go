@@ -85,3 +85,19 @@ func LinkedPoolExhausted(ctx context.Context, pool subscriptions.Provider, now t
 	}
 	return SubscriptionPoolExhausted(ctx)
 }
+
+func LinkedPlanSpent(ctx context.Context, pool subscriptions.Provider, now time.Time, overageSeat func(ManagedSubscriptionCandidate) bool) bool {
+	candidates, _ := ctx.Value(ManagedSubscriptionCandidatesContextKey{}).([]ManagedSubscriptionCandidate)
+	spent := false
+	for _, candidate := range candidates {
+		switch {
+		case candidate.Provider != auth.SubscriptionProvider(pool):
+		case !candidate.Enabled || candidate.State == auth.SubscriptionAccountStateDisabled || candidate.State == auth.SubscriptionAccountStateReconnectRequired:
+		case candidate.State == auth.SubscriptionAccountStateExhausted && (candidate.ResetAt.IsZero() || candidate.ResetAt.After(now)) && !overageSeat(candidate):
+			spent = true
+		default:
+			return false
+		}
+	}
+	return spent
+}
