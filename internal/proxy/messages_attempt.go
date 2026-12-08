@@ -110,7 +110,7 @@ func buildMessagesAttempt(ctx context.Context, deps messagesAttemptDeps, target 
 				usage = *deps.extractor
 			}
 			var translator translate.ResponseTranslator
-			attemptSink, usage, finishReview, noticeErr := deps.prepareAttemptSink(actx, target.Provider, targetNotice, usage)
+			attemptSink, usage, finishReview, noticeErr := deps.prepareAttemptSink(actx, d.Provider, targetNotice, usage)
 			if noticeErr != nil {
 				return func(err error) error { return err }, noticeErr
 			}
@@ -215,7 +215,7 @@ func buildMessagesAttempt(ctx context.Context, deps messagesAttemptDeps, target 
 				*deps.extractor = telemetry.NewUsageExtractor(d.Provider)
 				usage = *deps.extractor
 			}
-			attemptSink, usageWatch, finishReview, noticeErr := deps.prepareAttemptSink(actx, target.Provider, targetNotice, nil)
+			attemptSink, usageWatch, finishReview, noticeErr := deps.prepareAttemptSink(actx, d.Provider, targetNotice, nil)
 			if noticeErr != nil {
 				return func(err error) error { return err }, noticeErr
 			}
