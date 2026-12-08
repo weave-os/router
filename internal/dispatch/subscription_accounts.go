@@ -5,7 +5,6 @@ import (
 
 	"weave-os/router/internal/inference"
 	"weave-os/router/internal/providers"
-	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 )
 
@@ -16,7 +15,7 @@ type SubscriptionAccountPool interface {
 type SubscriptionAccounts interface {
 	Serve(ctx, attemptCtx context.Context, attempt AccountAttempt) error
 	Bound() bool
-	AttemptCredentials() *requestcontext.Credentials
+	AttemptDeploymentKeyed() bool
 }
 
 type AccountAttempt struct {

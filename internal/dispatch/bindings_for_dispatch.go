@@ -13,6 +13,7 @@ type BindingRequest struct {
 	Decision                 router.Decision
 	DeploymentKeyedProviders map[string]struct{}
 	CustomerKeyedProviders   map[string]struct{}
+	CallerFundedProviders    map[string]struct{}
 	SubscriptionServes       bool
 	Excluded                 map[string]struct{}
 	ImageCount               int
@@ -31,19 +32,7 @@ func OrderedBindings(req BindingRequest) []catalog.ProviderBinding {
 		}
 		return []catalog.ProviderBinding{{Provider: decision.Provider}}
 	}
-	return req.Health.usable(req.Log, decision.Model, orderedKeyedBindings(req), callerFundedProviders(req))
-}
-
-func callerFundedProviders(req BindingRequest) map[string]struct{} {
-	if !req.SubscriptionServes {
-		return req.CustomerKeyedProviders
-	}
-	funded := maps.Clone(req.CustomerKeyedProviders)
-	if funded == nil {
-		funded = map[string]struct{}{}
-	}
-	funded[req.Decision.Provider] = struct{}{}
-	return funded
+	return req.Health.usable(req.Log, decision.Model, orderedKeyedBindings(req), req.CallerFundedProviders)
 }
 
 func orderedKeyedBindings(req BindingRequest) []catalog.ProviderBinding {

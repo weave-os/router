@@ -40,7 +40,9 @@ type subscriptionAccounts struct {
 
 func (a *subscriptionAccounts) Bound() bool { return a.managedBinding }
 
-func (a *subscriptionAccounts) AttemptCredentials() *requestcontext.Credentials { return a.attemptCreds }
+func (a *subscriptionAccounts) AttemptDeploymentKeyed() bool {
+	return a.attemptCreds == nil
+}
 
 type accountLoop struct {
 	*subscriptionAccounts

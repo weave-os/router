@@ -3,14 +3,12 @@ package dispatch
 import (
 	"context"
 	"log/slog"
-	"net/http"
 	"sync"
 	"time"
 
 	"weave-os/router/internal/inference"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
-	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router/catalog"
 )
 
@@ -33,7 +31,7 @@ func NewBindingHealth(ttl time.Duration, now func() time.Time) *BindingHealth {
 }
 
 func (h *BindingHealth) enabled() bool {
-	return h != nil && h.ttl > 0 && h.now != nil
+	return h != nil && h.ttl > 0
 }
 
 func (h *BindingHealth) Strike(provider, upstreamID string) {
@@ -84,19 +82,12 @@ func (h *BindingHealth) usable(log *slog.Logger, catalogID string, bindings []ca
 	return kept
 }
 
-func (h *BindingHealth) strikeModelNotFound(ctx context.Context, target inference.Target, creds *requestcontext.Credentials, err error) {
-	if !h.enabled() || upstreamStatus(err) != http.StatusNotFound || !providers.IsUpstreamModelNotFound(err) || !deploymentKeyed(creds) {
+func (h *BindingHealth) strikeModelNotFound(ctx context.Context, target inference.Target, deploymentKeyed bool, err error) {
+	if !h.enabled() || !providers.IsUpstreamModelNotFound(err) || !deploymentKeyed {
 		return
 	}
 	h.Strike(target.Provider, catalog.UpstreamIDFor(target.CatalogID, target.UpstreamID))
 	observability.FromContext(ctx).Info("Binding struck after model_not_found", "provider", target.Provider, "model", target.CatalogID, "cooldown_seconds", int(h.ttl/time.Second))
-}
-
-func deploymentKeyed(creds *requestcontext.Credentials) bool {
-	if creds == nil {
-		return true
-	}
-	return creds.Source == "" && len(creds.APIKey) == 0 && creds.BaseURL == "" && !creds.OAuth
 }
 
 func boundUpstreamID(catalogID string, binding catalog.ProviderBinding) string {

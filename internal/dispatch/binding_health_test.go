@@ -129,8 +129,13 @@ func (h *cooldownHarness) turn(t *testing.T, prepare func(context.Context, dispa
 		inference.InvocationRequest{RequestID: "synthetic-turn"},
 		fakePlan{selected: targets[0], alternatives: targets[1:]},
 		dispatch.Transport{
-			Prepare:     prepare,
-			Credentials: h.attemptCreds,
+			Prepare: prepare,
+			DeploymentKeyed: func(ctx context.Context) bool {
+				if h.attemptCreds != nil {
+					return h.attemptCreds(ctx) == nil
+				}
+				return requestcontext.CredentialsFromContext(ctx) == nil
+			},
 			Attempt: func(ctx context.Context, attempt dispatch.Attempt, client providers.Client) error {
 				turn.attempted = append(turn.attempted, attempt.Target.Provider)
 				err := client.Proxy(ctx, router.Decision{Model: attempt.Target.UpstreamID, Provider: attempt.Target.Provider}, providers.PreparedRequest{}, nil, nil)
@@ -404,6 +409,7 @@ func TestOrderedBindings_SkipsStruckBindings(t *testing.T) {
 			Decision:                 router.Decision{Model: model, Provider: first.Provider},
 			DeploymentKeyedProviders: available,
 			CustomerKeyedProviders:   keyed(first.Provider),
+			CallerFundedProviders:    keyed(first.Provider),
 			Health:                   health,
 		})
 		assert.Equal(t, []string{first.Provider, second.Provider}, providersOf(got))
@@ -416,6 +422,7 @@ func TestOrderedBindings_SkipsStruckBindings(t *testing.T) {
 			Decision:                 router.Decision{Model: model, Provider: first.Provider},
 			DeploymentKeyedProviders: available,
 			SubscriptionServes:       true,
+			CallerFundedProviders:    keyed(first.Provider),
 			Health:                   health,
 		})
 		assert.Equal(t, []string{first.Provider, second.Provider}, providersOf(got))
