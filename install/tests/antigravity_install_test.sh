@@ -61,7 +61,9 @@ run() {
 }
 
 path_marker='# Weave Router: run agy through the router (npx @weave-os/router --uninstall --antigravity removes it)'
+# shellcheck disable=SC2016
 path_export='export PATH="$HOME/.weave/bin:$PATH"'
+# shellcheck disable=SC2016
 agy_cli_path_line='export PATH="$HOME/.local/bin:$PATH"'
 printf '%s\n' 'alias ll="ls -l"' '# Added by Antigravity CLI installer' "$agy_cli_path_line" >"$home/.zshrc"
 
@@ -151,8 +153,9 @@ for rc in "$home/.bashrc" "$home/.profile"; do
   [ "$(tail -n 1 "$rc")" = "$path_export" ] || fail "macOS bash install did not put ~/.weave/bin on PATH in $rc"
 done
 [ ! -e "$home/.bash_profile" ] || fail "macOS bash install created .bash_profile, hiding .profile"
-output="$(env -i HOME="$home" PATH="$test_path" bash --norc --noprofile -c '. "$HOME/.bashrc"; type -P agy')"
-[ "$output" = "$launcher" ] || fail "a new bash shell does not resolve agy to the launcher: $output"
+# shellcheck disable=SC2016
+resolved_agy="$(env -i HOME="$home" PATH="$test_path" bash --norc --noprofile -c '. "$HOME/.bashrc"; type -P agy')"
+[ "$resolved_agy" = "$launcher" ] || fail "a new bash shell does not resolve agy to the launcher: $resolved_agy"
 env -u WEAVE_ROUTER_KEY HOME="$home" PATH="$mac_bin:$test_path" NO_COLOR=1 \
   bash "$uninstaller" --antigravity >/dev/null 2>&1 || fail "macOS bash uninstall failed"
 [ "$(cat "$home/.profile")" = '[ -f ~/.bashrc ] && . ~/.bashrc' ] || fail "uninstall left .profile changed: $(cat "$home/.profile")"

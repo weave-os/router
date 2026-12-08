@@ -2942,6 +2942,7 @@ LAUNCHER_EOF
 # own bin directory, which its installer prepends in the shell rc, so the PATH
 # line goes last in the rc files a new terminal of the user's shell reads.
 antigravity_path_marker='# Weave Router: run agy through the router (npx @weave-os/router --uninstall --antigravity removes it)'
+# shellcheck disable=SC2016
 antigravity_path_export='export PATH="$HOME/.weave/bin:$PATH"'
 
 antigravity_shell_rc_files() {
@@ -2966,10 +2967,14 @@ antigravity_shell_rc_files() {
 put_antigravity_launcher_first_on_path() {
   local rc rcs="" kept
   while IFS= read -r rc; do
-    kept="$(awk -v marker="$antigravity_path_marker" -v line="$antigravity_path_export" '
+    kept=""
+    if [ -f "$rc" ] && ! kept="$(awk -v marker="$antigravity_path_marker" -v line="$antigravity_path_export" '
       $0 == marker { skip = 1; next }
       skip && $0 == line { skip = 0; next }
-      { skip = 0; print }' "$rc" 2>/dev/null || true)"
+      { skip = 0; print }' "$rc")"; then
+      warn "Could not read $rc; add $antigravity_path_export to the end of it so agy runs through the router."
+      continue
+    fi
     # Rewritten in place so a symlinked dotfile stays a symlink.
     if ! { [ -z "$kept" ] || printf '%s\n' "$kept"; printf '%s\n%s\n' "$antigravity_path_marker" "$antigravity_path_export"; } 2>/dev/null >"$rc"; then
       warn "Could not write $rc; add $antigravity_path_export to the end of it so agy runs through the router."
