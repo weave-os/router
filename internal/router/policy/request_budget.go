@@ -7,9 +7,8 @@ import (
 
 func estimatedCostUSD(req router.Request, pricing catalog.Pricing) float64 {
 	pricing = pricing.ForInputTokens(req.EstimatedInputTokens)
-	outputTokens := expectedOutputTokens(req)
 	return (float64(req.EstimatedInputTokens)*pricing.InputUSDPer1M +
-		float64(outputTokens)*pricing.OutputUSDPer1M) / 1_000_000
+		float64(expectedOutputTokens(req))*pricing.OutputUSDPer1M) / 1_000_000
 }
 
 func requiredContextTokens(req router.Request) int {
