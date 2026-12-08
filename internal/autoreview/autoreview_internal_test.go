@@ -48,6 +48,16 @@ func TestClassifierContextKeepsOnlyReviewFields(t *testing.T) {
 	assert.JSONEq(t, `{"permission_mode":"auto","live_cwd":"/w","git_state":{"branch":"main"}}`, turn.classifierContext)
 }
 
+func TestClassifierContextClipsOversizedFields(t *testing.T) {
+	rules := strings.Repeat("r", 10*classifierContextFieldLimit)
+	safeguards := `[{"type":"dangerous_tool_use","classifier_context":{"rules":"` + rules + `","git_state":{"branch":"` + rules + `"}}}]`
+	turn := NewTurn(&stubReviewer{}, []byte(safeguards), nil, "req-1", nil)
+	require.NotNil(t, turn)
+	assert.True(t, gjson.Valid(turn.classifierContext), turn.classifierContext)
+	assert.Less(t, len(turn.classifierContext), 3*classifierContextFieldLimit)
+	assert.True(t, strings.HasSuffix(gjson.Get(turn.classifierContext, "rules").Str, truncationMarker))
+}
+
 func TestResultsMapVerdictsAndFailures(t *testing.T) {
 	pending := []PendingToolUse{
 		{ToolUse: ToolUse{ID: "a", Name: "Bash", Input: []byte(`{"command":"ls"}`)}},

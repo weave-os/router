@@ -6,7 +6,10 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-const dangerousToolUse = "dangerous_tool_use"
+const (
+	dangerousToolUse            = "dangerous_tool_use"
+	classifierContextFieldLimit = 4_000
+)
 
 var (
 	classifierContextKeys = []string{"permission_mode", "platform", "live_cwd", "home_dir", "trusted_directories", "rules", "auto_mode"}
@@ -41,7 +44,7 @@ func selectedFields(object gjson.Result, keys []string) []string {
 	var fields []string
 	for _, key := range keys {
 		if value := object.Get(gjson.Escape(key)); value.Exists() {
-			fields = append(fields, promptJSON(key)+":"+compactJSON(value.Raw))
+			fields = append(fields, promptJSON(key)+":"+boundedJSON(value.Raw))
 		}
 	}
 	return fields
@@ -49,4 +52,12 @@ func selectedFields(object gjson.Result, keys []string) []string {
 
 func joinObject(fields []string) string {
 	return "{" + strings.Join(fields, ",") + "}"
+}
+
+func boundedJSON(raw string) string {
+	compact := compactJSON(raw)
+	if len(compact) <= classifierContextFieldLimit {
+		return compact
+	}
+	return promptJSON(clipped(compact, classifierContextFieldLimit))
 }
