@@ -80,6 +80,10 @@ func TestNoticeDeliveryLatchesIncompleteTail(t *testing.T) {
 
 	_, err = delivery.Write([]byte("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"))
 	require.ErrorIs(t, err, translate.ErrStreamIncomplete, "writes after a rejected tail must be refused")
+
+	delivery.ResetAttempt(false)
+	_, err = delivery.Write([]byte("event: message_start\ndata: {\"type\":\"message_start\"}\n\n"))
+	require.NoError(t, err, "a rescue attempt must start with a clean delivery")
 }
 
 func TestNoticeDeliveryAcceptsMultiLineSSEData(t *testing.T) {

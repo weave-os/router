@@ -253,6 +253,7 @@ func (d *NoticeDelivery) ResetAttempt(retainNotices bool) {
 	d.pending = nil
 	d.deferred = RouterNotice{}
 	d.scanner.Reset()
+	d.failure = nil
 	for _, notice := range d.queued {
 		delete(d.seen, notice.ID)
 	}
