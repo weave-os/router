@@ -184,6 +184,23 @@ func TestCallerModelPassthroughResolvesDatedAlias(t *testing.T) {
 	assert.Equal(t, "claude-haiku-4-5-20251001", decision.Model)
 }
 
+func TestCallerModelPassthroughServesARetiredModelOnItsSuccessor(t *testing.T) {
+	service := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, nil, false,
+		providers.ProviderAnthropic, "claude-haiku-4-5", nil))
+
+	decision, _, err := service.blindExperimentPassthroughDecision(
+		blindExperimentContext(auth.BlindExperimentArmPassthrough),
+		router.Request{
+			RequestedModel:   "claude-fable-5-1",
+			EnabledProviders: map[string]struct{}{providers.ProviderAnthropic: {}},
+		},
+	)
+
+	require.NoError(t, err)
+	assert.Equal(t, providers.ProviderAnthropic, decision.Provider)
+	assert.Equal(t, "claude-fable-5-2", decision.Model)
+}
+
 func TestCallerModelPassthroughServesWeaveAutoOnTheClientDefault(t *testing.T) {
 	service := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, nil, false,
 		providers.ProviderAnthropic, "claude-haiku-4-5", nil))

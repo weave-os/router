@@ -121,7 +121,7 @@ var (
 	anthropicExtended                  = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high"}, SupportsBudget: true}, CapExtendedThinking, CapAssistantPrefill)
 
 	anthropicFable5  = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max", "xhigh"}, AlwaysOn: true, ThinkingOff: ThinkingOffAdaptiveLowEffort}, CapAdaptiveThinking, CapExtendedContext, CapXhighEffort, CapServerSideFallback)
-	anthropicFable51 = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max", "xhigh"}, AlwaysOn: true, ThinkingOff: ThinkingOffAdaptiveLowEffort}, CapAdaptiveThinking, CapExtendedContext, CapXhighEffort, CapServerSideFallback, CapAutoToolChoiceOnly, CapSamplingParamsUnsupported)
+	anthropicFable52 = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max", "xhigh"}, AlwaysOn: true, ThinkingOff: ThinkingOffAdaptiveLowEffort}, CapAdaptiveThinking, CapExtendedContext, CapXhighEffort, CapServerSideFallback, CapAutoToolChoiceOnly, CapSamplingParamsUnsupported)
 )
 
 var (
@@ -147,9 +147,8 @@ var openAICompatBase = NewSpec()
 
 var registry = map[string]ModelSpec{
 	"claude-fable-5":    anthropicFable5,
-	"claude-fable-5-1":  anthropicFable51,
-	"claude-fable-5-2":  anthropicFable51,
-	"claude-mythos-5-2": anthropicFable51,
+	"claude-fable-5-2":  anthropicFable52,
+	"claude-mythos-5-2": anthropicFable52,
 	"claude-opus-5-5": NewSpecWithReasoning(
 		ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max", "xhigh"}, AlwaysOn: true, ThinkingOff: ThinkingOffAdaptiveLowEffort},
 		CapAdaptiveThinking, CapExtendedContext, CapXhighEffort, CapServerSideFallback,

@@ -63,10 +63,6 @@ var concentrateBindings = map[string][]ProviderBinding{
 		{Provider: providers.ProviderConcentrateAnthropic, UpstreamID: "claude-fable-5", Price: Pricing{InputUSDPer1M: 10.00, OutputUSDPer1M: 50.00, CacheReadMultiplier: 0.10}},
 		{Provider: providers.ProviderConcentrate, UpstreamID: "claude-fable-5", Price: Pricing{InputUSDPer1M: 10.00, OutputUSDPer1M: 50.00, CacheReadMultiplier: 0.10}},
 	},
-	"claude-fable-5-1": {
-		{Provider: providers.ProviderConcentrateAnthropic, UpstreamID: "claude-fable-5-1", Price: Pricing{InputUSDPer1M: 10.00, OutputUSDPer1M: 50.00, CacheReadMultiplier: 0.25 / 10.00}},
-		{Provider: providers.ProviderConcentrate, UpstreamID: "claude-fable-5-1", Price: Pricing{InputUSDPer1M: 10.00, OutputUSDPer1M: 50.00, CacheReadMultiplier: 0.25 / 10.00}},
-	},
 	"claude-fable-5-2": {
 		{Provider: providers.ProviderConcentrateAnthropic, UpstreamID: "claude-fable-5-2", Price: Pricing{InputUSDPer1M: 8.00, OutputUSDPer1M: 40.00, CacheReadMultiplier: 0.20 / 8.00}},
 		{Provider: providers.ProviderConcentrate, UpstreamID: "claude-fable-5-2", Price: Pricing{InputUSDPer1M: 8.00, OutputUSDPer1M: 40.00, CacheReadMultiplier: 0.20 / 8.00}},

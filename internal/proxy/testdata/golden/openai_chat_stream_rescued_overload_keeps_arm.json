@@ -117,7 +117,7 @@
             "PolicyID": "main-openai-chat-completions",
             "PolicyRevision": "3",
             "Purpose": "openai_chat_completions",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "CatalogID": "claude-opus-4-7",
@@ -139,7 +139,7 @@
             "PolicyID": "main-openai-chat-completions",
             "PolicyRevision": "3",
             "Purpose": "openai_chat_completions",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "CatalogID": "claude-opus-4-7",
@@ -161,7 +161,7 @@
             "PolicyID": "main-openai-chat-completions",
             "PolicyRevision": "3",
             "Purpose": "openai_chat_completions",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "CatalogID": "claude-opus-4-7",
@@ -179,7 +179,7 @@
             "PolicyID": "main-openai-chat-completions",
             "PolicyRevision": "3",
             "Purpose": "openai_chat_completions",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "BindingIndex": 1,
@@ -521,7 +521,7 @@
             "PolicyID": "main-openai-chat-completions",
             "PolicyRevision": "3",
             "Purpose": "openai_chat_completions",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "CatalogID": "claude-opus-4-7",
@@ -543,7 +543,7 @@
             "PolicyID": "main-openai-chat-completions",
             "PolicyRevision": "3",
             "Purpose": "openai_chat_completions",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "CatalogID": "claude-opus-4-7",
@@ -565,7 +565,7 @@
             "PolicyID": "main-openai-chat-completions",
             "PolicyRevision": "3",
             "Purpose": "openai_chat_completions",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "CatalogID": "claude-opus-4-7",
