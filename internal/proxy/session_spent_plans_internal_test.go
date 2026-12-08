@@ -156,3 +156,20 @@ func TestSpentCodexLoginWithUnknownResetReturnsWhenItIsTheOnlySubscriptionLeft(t
 	attempt, _ = sessionAttemptModels(ctx, svc, http.Header{}, []string{stateCodexModel}, false, admitsAll)
 	require.Equal(t, []string{stateCodexModel}, attempt, "a spent login with no known reset is retried rather than refusing the turn")
 }
+
+func TestSpentPlanKeepsAResetReportedAfterItWasRecordedWithoutOne(t *testing.T) {
+	now := time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)
+	svc := wireCredentialPorts(&Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), clock: func() time.Time { return now }})
+	ctx := context.WithValue(codexSubscriptionTestCtx(), ClientIdentityContextKey{}, ClientIdentity{SessionID: "late-reset-codex-login-session"})
+	codex := router.Decision{Provider: providers.ProviderOpenAI, Model: stateCodexModel}
+	leaveFailedSubscriptionTarget(ctx, svc, http.Header{}, codex, &providers.UpstreamErrorResponse{Status: http.StatusTooManyRequests, Body: []byte(`{"error":{"type":"insufficient_quota"}}`)})
+	leaveFailedSubscriptionTarget(ctx, svc, http.Header{}, codex, &providers.UpstreamErrorResponse{Status: http.StatusTooManyRequests, Body: []byte(`{"error":{"type":"usage_limit_reached","resets_in_seconds":3600}}`)})
+
+	now = now.Add(time.Minute)
+	attempt, _ := sessionAttemptModels(ctx, svc, http.Header{}, []string{stateCodexModel}, false, admitsAll)
+	require.Empty(t, attempt, "the login stays left until the reset its later failure reported")
+
+	now = now.Add(time.Hour)
+	attempt, _ = sessionAttemptModels(ctx, svc, http.Header{}, []string{stateCodexModel}, false, admitsAll)
+	require.Equal(t, []string{stateCodexModel}, attempt, "the login returns once that reset passes")
+}
