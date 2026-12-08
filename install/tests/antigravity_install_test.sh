@@ -170,10 +170,10 @@ env -u WEAVE_ROUTER_KEY HOME="$home" PATH="$test_path" NO_COLOR=1 \
 rm -f "$home/.profile" "$home/.bashrc"
 env -u WEAVE_ROUTER_KEY -u XDG_DATA_HOME HOME="$home" PATH="$test_path" SHELL=/bin/bash NO_COLOR=1 \
   WEAVE_ROUTER_KEY=rk_antigravity_linux_bash bash "$installer" --antigravity --quiet --non-interactive \
-  --base-url http://127.0.0.1:9 --email dev@example.com >/dev/null 2>&1 || fail "Linux bash install without a profile failed"
-[ ! -e "$home/.bash_profile" ] || fail "Linux bash install created .bash_profile, hiding the system login profile"
+  --base-url http://127.0.0.1:9 --email dev@example.com >/dev/null 2>&1 || fail "bash install without a profile failed"
+[ ! -e "$home/.bash_profile" ] || fail "bash install created .bash_profile, which would skip .bashrc in login shells"
 env -u WEAVE_ROUTER_KEY HOME="$home" PATH="$test_path" NO_COLOR=1 \
-  bash "$uninstaller" --antigravity >/dev/null 2>&1 || fail "Linux bash uninstall without a profile failed"
+  bash "$uninstaller" --antigravity >/dev/null 2>&1 || fail "bash uninstall without a profile failed"
 
 # root reads a mode-200 file anyway.
 if [ "$(id -u)" -ne 0 ]; then

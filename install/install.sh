@@ -2958,9 +2958,6 @@ antigravity_shell_rc_files() {
         printf '%s\n' "$profile"
         return 0
       done
-      # Every macOS Terminal window is a login shell.
-      [ "$(uname -s)" = "Darwin" ] || return 0
-      printf '%s\n' "$HOME/.bash_profile"
       ;;
   esac
 }
