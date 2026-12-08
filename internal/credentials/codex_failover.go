@@ -89,8 +89,8 @@ func parseCodexQuotaError(err error) (codexQuotaError, bool) {
 	if jsonErr := json.Unmarshal(buffered.Body, &env); jsonErr != nil {
 		return codexQuotaError{}, false
 	}
-	_, quota := CodexQuotaErrorTypes[env.Error.Type]
-	return env.Error, quota
+	_, knownQuotaType := CodexQuotaErrorTypes[env.Error.Type]
+	return env.Error, knownQuotaType
 }
 
 func CodexQuotaExhaustion(err error) (time.Time, bool) {

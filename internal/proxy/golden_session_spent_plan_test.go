@@ -155,11 +155,11 @@ func goldenSessionSpentPlanScenarios() []goldenScenario {
 }
 
 type sessionTurn struct {
-	routed       []string
-	funding      string
-	subTried     []string
-	claudeLeases int
-	codexLeases  int
+	routed            []string
+	funding           string
+	subscriptionTried []string
+	claudeLeases      int
+	codexLeases       int
 }
 
 func serveSessionTurns(t *testing.T, sc goldenScenario) []sessionTurn {
@@ -185,7 +185,7 @@ func serveSessionTurns(t *testing.T, sc goldenScenario) []sessionTurn {
 			case attempt.Outcome == "ok":
 				turn.funding = attempt.Credential
 			default:
-				turn.subTried = append(turn.subTried, attempt.Model)
+				turn.subscriptionTried = append(turn.subscriptionTried, attempt.Model)
 			}
 		}
 		out = append(out, turn)
@@ -225,12 +225,12 @@ func TestSpentClaudePlanIsLeftForTheRestOfTheSession(t *testing.T) {
 func TestBothPlansSpentPayOncePerTurn(t *testing.T) {
 	t.Parallel()
 	turns := serveSessionTurns(t, goldenSessionSpentPlanScenarios()[2])
-	require.Equal(t, []string{goldenCodexModel}, turns[0].subTried, "turn 1 tries the Codex plan once")
+	require.Equal(t, []string{goldenCodexModel}, turns[0].subscriptionTried, "turn 1 tries the Codex plan once")
 	require.NotContains(t, turns[0].routed, goldenSecondClaudeModel, "turn 1 tries one model on the spent Claude plan")
 	for i, turn := range turns {
 		require.Empty(t, turn.funding, "turn %d is paid", i+1)
 		if i > 0 {
-			require.Empty(t, turn.subTried, "turn %d", i+1)
+			require.Empty(t, turn.subscriptionTried, "turn %d", i+1)
 			require.Zero(t, turn.claudeLeases+turn.codexLeases, "turn %d asked a spent plan for a seat", i+1)
 		}
 	}

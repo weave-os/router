@@ -66,17 +66,7 @@ func (p *SessionSpentPlans) Spent(owner string, pool subscriptions.Provider, now
 	return ok && now.Before(plan.until)
 }
 
-func (p *SessionSpentPlans) ResetPassed(owner string, pool subscriptions.Provider, now time.Time) bool {
+func (p *SessionSpentPlans) RecordedReset(owner string, pool subscriptions.Provider) (time.Time, bool) {
 	plan, ok := p.cache().Get(sessionHoldKey(owner, pool))
-	return ok && !plan.resetAt.IsZero() && !now.Before(plan.resetAt)
-}
-
-func (p *SessionSpentPlans) MayHaveReset(owner string, pool subscriptions.Provider, now time.Time) bool {
-	plan, ok := p.cache().Get(sessionHoldKey(owner, pool))
-	return ok && !now.Before(plan.resetAt)
-}
-
-func (p *SessionSpentPlans) ResetBefore(owner string, pool subscriptions.Provider, reset time.Time) bool {
-	plan, ok := p.cache().Get(sessionHoldKey(owner, pool))
-	return ok && plan.resetAt.Before(reset)
+	return plan.resetAt, ok
 }

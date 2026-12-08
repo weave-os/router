@@ -16,6 +16,7 @@ func TestSpentPlanKeepsTheLaterResetWhenAnEarlierOneIsWrittenLast(t *testing.T) 
 	plans.Mark("session", subscriptions.ProviderCodex, now.Add(24*time.Hour), now.Add(2*time.Hour))
 	plans.Mark("session", subscriptions.ProviderCodex, now.Add(24*time.Hour), now.Add(time.Hour))
 
-	require.False(t, plans.ResetPassed("session", subscriptions.ProviderCodex, now.Add(90*time.Minute)))
-	require.True(t, plans.ResetPassed("session", subscriptions.ProviderCodex, now.Add(2*time.Hour)))
+	resetAt, recorded := plans.RecordedReset("session", subscriptions.ProviderCodex)
+	require.True(t, recorded)
+	require.Equal(t, now.Add(2*time.Hour), resetAt)
 }

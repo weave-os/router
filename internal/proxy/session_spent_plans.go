@@ -76,8 +76,9 @@ func (l sessionPlanLedger) withoutSpentPlans(ctx context.Context, models []strin
 		return kept
 	}
 	return modelsOffPools(models, func(pool subscriptions.Provider) bool {
+		resetAt, _ := l.spent.RecordedReset(l.owner, pool)
 		return l.spent.Spent(l.owner, pool, l.now) &&
-			!(l.spent.MayHaveReset(l.owner, pool, l.now) && credentials.SessionPlanRecovered(ctx, l.headers, pool, l.now))
+			!(!l.now.Before(resetAt) && credentials.SessionPlanRecovered(ctx, l.headers, pool, l.now))
 	})
 }
 
@@ -111,8 +112,10 @@ func (l sessionPlanLedger) leave(ctx context.Context, pool subscriptions.Provide
 	if resetAt.IsZero() {
 		resetAt = callerLoginReset
 	}
-	learnsLaterReset := l.spent.ResetBefore(l.owner, pool, resetAt)
-	if l.spent.Spent(l.owner, pool, l.now) && !l.spent.ResetPassed(l.owner, pool, l.now) && !learnsLaterReset {
+	recordedReset, recorded := l.spent.RecordedReset(l.owner, pool)
+	learnsLaterReset := recorded && recordedReset.Before(resetAt)
+	recordedResetPassed := recorded && !recordedReset.IsZero() && !l.now.Before(recordedReset)
+	if l.spent.Spent(l.owner, pool, l.now) && !recordedResetPassed && !learnsLaterReset {
 		return
 	}
 	l.spent.Mark(l.owner, pool, l.now.Add(sessionSpentPlanHold), resetAt)
