@@ -8,6 +8,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
@@ -48,14 +49,14 @@ func withSubagentBehavesAsRouting(ctx context.Context, requestedModel string, tu
 	}
 	observability.FromContext(ctx).Info("Subagent requested the Weave Auto behavesAs model; routing instead",
 		"subagent_behaves_as_routed", true, "model", requestedModel)
-	return context.WithValue(auth.WithoutClientModelPassthrough(ctx), subagentBehavesAsRoutedContextKey{}, true)
+	return auth.WithoutClientModelPassthrough(ctx)
 }
 
-type subagentBehavesAsRoutedContextKey struct{}
-
-func isSubagentBehavesAsRoutedTurn(ctx context.Context) bool {
-	routed, _ := ctx.Value(subagentBehavesAsRoutedContextKey{}).(bool)
-	return routed
+func withSubagentBehavesAsFunding(ctx, admitted context.Context, requestedModel string, route routingpolicy.TurnRoute) context.Context {
+	if route.CallerModelPassthrough || !subagentBehavesAsReroute(admitted, requestedModel, route.TurnType) {
+		return ctx
+	}
+	return credentials.FundOnOwnPlan(ctx, route.Decision.Provider)
 }
 
 func newSubagentAwareTurnRoute(ctx context.Context, env *translate.RequestEnvelope, feats translate.RoutingFeatures, req router.Request, installationID uuid.UUID, strategy router.Strategy, subAgentHint string) (context.Context, routingpolicy.TurnRoute) {

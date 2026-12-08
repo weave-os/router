@@ -26,6 +26,7 @@ import (
 	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/router/rosterdata"
 	"weave-os/router/internal/router/sessionpin"
+	"weave-os/router/internal/router/turntype"
 	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/translate"
 )
@@ -204,7 +205,7 @@ func subagentBehavesAsClassifier(t *testing.T, _ sessionpin.Store) subagentBehav
 	capabilities := policy.Capabilities{SchemaVersion: policy.SchemaVersionV4, AuthoritativePerTurnSelection: true}
 	routing := policy.NewSidecarRouter(policy.SidecarRouterConfig{Strategy: router.StrategyLLMClassifier, Unavailable: router.ErrClassifierUnavailable, ClassifierArtifactID: "llm-classifier-v1.0.0", ClassifierArtifactSHA256: strings.Repeat("a", 64), SelectionPolicyReleaseID: "llm-classifier-v1.0.0", SelectionPolicySHA256: roster.SHA256}, policy.AtomicClassifierFacts{Release: "llm-classifier-v1.0.0", ReleaseSHA256: strings.Repeat("a", 64)}, resolver).WithCapabilities(capabilities).WithArmSelector(selection.Selector(roster))
 	svc.WithPolicyStrategy(policy.StrategySpec{Strategy: router.StrategyLLMClassifier, Router: routing, Capabilities: capabilities, Unavailable: router.ErrClassifierUnavailable})
-	ctx := classifierAdmit(t, svc, principal)
+	ctx := classifierAdmit(t, svc, requestcontext.WithClientIdentity(principal, requestcontext.ClientIdentity{ClientApp: requestcontext.ClientAppClaudeCode}))
 	require.True(t, router.ClassifiesThreads(router.StrategyFromContext(ctx)))
 	return subagentBehavesAsHarness{upstream: upstream, svc: svc, ctx: ctx, routedModel: subagentBehavesAsRouted, router: captureRouter, classifierCalls: &classifierCalls}
 }
@@ -425,7 +426,12 @@ func TestSubagentBehavesAs_UnidentifiedClientPassesThrough(t *testing.T) {
 }
 
 func TestSubagentBehavesAs_RoutedTurnKeepsOwnPlanFunding(t *testing.T) {
-	ctx := context.WithValue(context.Background(), credentials.AnthropicSubscriptionContextKey{}, "synthetic-subscription")
-	ctx = context.WithValue(ctx, subagentBehavesAsRoutedContextKey{}, true)
-	require.True(t, credentials.PickedModelOnOwnPlan(withPickedModelFunding(ctx, false, providers.ProviderAnthropic)))
+	admitted := auth.WithClientModelPassthrough(subagentBehavesAsBaseContext(uuid.NewString()))
+	ctx := context.WithValue(auth.WithoutClientModelPassthrough(admitted), credentials.AnthropicSubscriptionContextKey{}, "synthetic-subscription")
+	routed := routingpolicy.TurnRoute{TurnType: turntype.SubAgentDispatch, Decision: router.Decision{Provider: providers.ProviderAnthropic, Model: subagentBehavesAsRouted}}
+	ctx = withPickedModelFunding(ctx, false, providers.ProviderAnthropic)
+	require.True(t, credentials.PickedModelOnOwnPlan(withSubagentBehavesAsFunding(ctx, admitted, subagentBehavesAsOpus, routed)))
+	mainLoop := routed
+	mainLoop.TurnType = turntype.MainLoop
+	require.False(t, credentials.PickedModelOnOwnPlan(withSubagentBehavesAsFunding(ctx, admitted, subagentBehavesAsOpus, mainLoop)))
 }

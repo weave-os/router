@@ -1753,6 +1753,7 @@ strip_claude_weave_subagent_model_before_uninstall() {
   elif [ "$uninstall_scope" = "project" ]; then
     settings_root="$(git rev-parse --show-toplevel 2>/dev/null)/.claude" || return 0
   else
+    [ -n "${HOME:-}" ] || return 0
     settings_root="$HOME/.claude"
   fi
   [ ! -L "$settings_root" ] || return 0
@@ -1767,7 +1768,6 @@ strip_claude_weave_subagent_model_before_uninstall() {
 
 for arg in "$@"; do
   if [ "$arg" = "--uninstall" ]; then
-    strip_claude_weave_subagent_model_before_uninstall "$@"
     cleaned_args=()
     for a in "$@"; do
       [ "$a" = "--uninstall" ] || cleaned_args+=("$a")
@@ -1777,7 +1777,9 @@ for arg in "$@"; do
     if [ -f "$script_path" ]; then
       sibling_dir="$(cd "$(dirname "$script_path")" 2>/dev/null && pwd)"
       if [ -n "$sibling_dir" ] && [ -f "$sibling_dir/uninstall.sh" ]; then
-        exec bash "$sibling_dir/uninstall.sh" "${cleaned_args[@]+"${cleaned_args[@]}"}"
+        bash "$sibling_dir/uninstall.sh" "${cleaned_args[@]+"${cleaned_args[@]}"}" || exit $?
+        strip_claude_weave_subagent_model_before_uninstall "$@" || true
+        exit 0
       fi
     fi
 
@@ -1796,7 +1798,9 @@ for arg in "$@"; do
       err "Fetched content from $url doesn't look like a bash script."
       exit 1
     fi
-    exec bash -c "$uninstall_body" weave-uninstall "${cleaned_args[@]+"${cleaned_args[@]}"}"
+    bash -c "$uninstall_body" weave-uninstall "${cleaned_args[@]+"${cleaned_args[@]}"}" || exit $?
+    strip_claude_weave_subagent_model_before_uninstall "$@" || true
+    exit 0
   fi
 done
 
