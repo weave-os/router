@@ -27,6 +27,11 @@ func TestGPT62RosterIdentity(t *testing.T) {
 	}
 }
 
+func TestRetiredLing30ArmServesLing32(t *testing.T) {
+	assert.Equal(t, "inclusionai/ling-3.2-flash", CatalogIDForRoster("inclusionai/ling-3.0-flash"))
+	assert.Empty(t, ValidateRosterIDs([]string{"inclusionai/ling-3.0-flash", "inclusionai/ling-3.2-flash"}))
+}
+
 func TestRetiredFable51ArmServesFable52(t *testing.T) {
 	assert.Equal(t, "claude-fable-5-2", CatalogIDForRoster("anthropic/claude-fable-5.1"))
 	assert.Equal(t, "claude-fable-5-2", CatalogIDForRoster("anthropic/claude-fable-5.1:high"))
