@@ -258,7 +258,10 @@ function installClaude(paths, baseUrl, key, email, attribution) {
     restoreField(settings.env, "CLAUDE_CODE_AUTO_MODE_SERVER", state.env.CLAUDE_CODE_AUTO_MODE_SERVER, "0");
     delete state.env.CLAUDE_CODE_AUTO_MODE_SERVER;
   }
-  for (const layer of [settings, localSettings]) dropLegacyAutoModeOptOut(layer);
+  // Older installs that wrote the opt-out without tracking it left it beside the router key.
+  for (const layer of [settings, localSettings]) {
+    if (layer?.env?.CLAUDE_CODE_AUTO_MODE_SERVER === "0" && /^X-Weave-Router-Key:/m.test(layer.env.ANTHROPIC_CUSTOM_HEADERS || "")) delete layer.env.CLAUDE_CODE_AUTO_MODE_SERVER;
+  }
   for (const field of ["ANTHROPIC_BASE_URL", "ENABLE_TOOL_SEARCH"]) state.env[field] ||= { exists: Object.hasOwn(settings.env || {}, field), value: settings.env?.[field] };
   state.attribution ||= Object.fromEntries(Object.keys(claudeAttribution).map((field) => [field, { exists: Object.hasOwn(settings.attribution || {}, field), value: settings.attribution?.[field] }]));
   state.originalAppHeaders ||= {
@@ -492,11 +495,6 @@ function uninstall(paths, target) {
     }
     fs.rmSync(paths.state, { force: true });
   }
-}
-
-// Older installs that wrote the opt-out without tracking it left it beside the router key.
-function dropLegacyAutoModeOptOut(layer) {
-  if (layer?.env?.CLAUDE_CODE_AUTO_MODE_SERVER === "0" && /^X-Weave-Router-Key:/m.test(layer.env.ANTHROPIC_CUSTOM_HEADERS || "")) delete layer.env.CLAUDE_CODE_AUTO_MODE_SERVER;
 }
 
 function restoreField(record, field, savedValue, installedValue) {
