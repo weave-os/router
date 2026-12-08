@@ -94,7 +94,7 @@ Plain `pi` then connects to the installed endpoint, normally
 | `WEAVE_ROUTER_URL` | installed `models.json` endpoint, normally hosted | Override router base URL (children inherit it); an unconfigured extension falls back to `http://localhost:8080` |
 | `WEAVE_ROUTER_KEY` | — | Router key (else read from `.weave_router_key`) |
 | `WEAVE_ROUTER_KEY_FILE` | `<agentDir>/.weave_router_key` | Override key file path |
-| `WEAVE_USER_EMAIL` / `WEAVE_USER_NAME` | email: unset; name: git `user.name` | Identity headers for attribution. The email is sent only when `WEAVE_USER_EMAIL` is set; a git `user.email` is never used |
+| `WEAVE_USER_EMAIL` / `WEAVE_USER_NAME` | email: the installer's consented email file; name: unset | Identity headers for attribution. The email comes from `WEAVE_USER_EMAIL`, else the owner-only, untracked `.weave_user_email` the installer wrote with consent; the name only from `WEAVE_USER_NAME`. Git `user.email` and `user.name` are never used |
 | `WEAVE_PI_DISPATCH_CONCURRENCY` | `4` | Max concurrent subagents |
 | `WEAVE_PI_SUBAGENT_TIMEOUT_MS` | `600000` | Per-subagent timeout |
 | `WEAVE_PI_ALLOW_SUBAGENT_TOOLS` | unset | `1` lets `dispatch` grant subagents write/exec tools (bash, write, edit); default strips them |

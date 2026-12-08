@@ -121,18 +121,6 @@ export interface Identity {
 	name?: string;
 }
 
-function gitConfig(key: string): string | undefined {
-	try {
-		const out = execFileSync("git", ["config", "--get", key], {
-			encoding: "utf-8",
-			stdio: ["ignore", "pipe", "ignore"],
-		}).trim();
-		return out || undefined;
-	} catch {
-		return undefined;
-	}
-}
-
 let cachedIdentity: Identity | undefined;
 
 export function getUserEmailFilePath(): string {
@@ -166,26 +154,38 @@ function readConsentedEmail(): string | undefined {
 	}
 }
 
+/** True unless git can say the file is untracked; outside a work tree it is never tracked. */
 function gitTracks(file: string): boolean {
+	const dir = path.dirname(path.resolve(file));
+	if (!insideGitWorkTree(dir)) return false;
 	try {
-		execFileSync("git", ["-C", path.dirname(file), "ls-files", "--error-unmatch", "--", file], {
+		execFileSync("git", ["ls-files", "--error-unmatch", "--", path.basename(file)], {
+			cwd: dir,
 			stdio: ["ignore", "ignore", "ignore"],
 		});
 		return true;
-	} catch {
-		return false;
+	} catch (err) {
+		// Exit 1 means untracked; a missing git or a refused repository cannot vouch for the file.
+		return (err as { status?: number | null }).status !== 1;
+	}
+}
+
+function insideGitWorkTree(dir: string): boolean {
+	for (let d = dir; ; d = path.dirname(d)) {
+		if (fs.existsSync(path.join(d, ".git"))) return true;
+		if (path.dirname(d) === d) return false;
 	}
 }
 
 /**
  * Read identity uncached. The email comes from WEAVE_USER_EMAIL, else the
  * installer's consented email file. pi has no point where it can ask before
- * sending, so a git user.email or a models.json header is never used. The name
- * falls back to git user.name.
+ * sending, so a git user.email or a models.json header is never used. For the
+ * same reason the name comes only from WEAVE_USER_NAME, never git user.name.
  */
 export function readIdentity(): Identity {
 	const email = process.env.WEAVE_USER_EMAIL?.trim() || readConsentedEmail();
-	const name = process.env.WEAVE_USER_NAME?.trim() || gitConfig("user.name");
+	const name = process.env.WEAVE_USER_NAME?.trim();
 	return { email: email || undefined, name: name || undefined };
 }
 

@@ -223,6 +223,72 @@ else
   echo "  skip no controlling terminal: setsid not found"
 fi
 
+# An installed address counts as consent only once the installer recorded it:
+# older installers planted the git user.email unasked, and a checkout can ship
+# one. Without that record a quiet update withholds it and keeps it as pending.
+consent_lines() {
+  grep -cxF -- "$2" "$1/.config/weave-router/consented-emails" 2>/dev/null || true
+}
+legacy_claude_settings() {
+  mkdir -p "$1/.claude"
+  jq -n --arg h "X-Weave-Router-Key: rk_identity"$'\n'"X-Weave-User-Email: $2" \
+    '{env:{ANTHROPIC_BASE_URL:"http://127.0.0.1:9",ANTHROPIC_CUSTOM_HEADERS:$h}}' >"$1/.claude/settings.json"
+}
+
+identity_home="$work/identity-legacy"
+legacy_claude_settings "$identity_home" "$identity_git_email"
+run_identity "$identity_home" -- --claude --scope user --quiet --non-interactive
+check_no_git_email "quiet update of a legacy git email" "$identity_home/.claude/settings.json" installed_key installed_email
+check "quiet update keeps the withheld email as pending" \
+  "$(consent_lines "$identity_home" "pending $identity_git_email")" "1"
+
+# A legacy address that no longer matches git is no more consented, and sending
+# it once must not turn it into recorded consent.
+identity_home="$work/identity-legacy-other"
+legacy_claude_settings "$identity_home" "$identity_explicit_email"
+run_identity "$identity_home" -- --claude --scope user --quiet --non-interactive
+check "quiet update withholds an unrecorded installed email" \
+  "$(installed_email "$identity_home/.claude/settings.json")" ""
+check "withholding an installed email never records it as consent" \
+  "$(consent_lines "$identity_home" "$identity_explicit_email")" "0"
+
+identity_home="$work/identity-consented"
+run_identity "$identity_home" -- --claude --scope user --quiet --non-interactive --email "$identity_git_email"
+run_identity "$identity_home" -- --claude --scope user --quiet --non-interactive
+check "quiet update keeps an --email address, even one matching git" \
+  "$(installed_email "$identity_home/.claude/settings.json")" "$identity_git_email"
+identity_home="$work/identity-env-consented"
+run_identity "$identity_home" WEAVE_USER_EMAIL="$identity_explicit_email" -- --claude --scope user --quiet --non-interactive
+run_identity "$identity_home" -- --claude --scope user --quiet --non-interactive
+check "quiet update keeps a WEAVE_USER_EMAIL address" \
+  "$(installed_email "$identity_home/.claude/settings.json")" "$identity_explicit_email"
+
+# A committed project settings.json is never an identity source, even for an
+# address the user consented to elsewhere.
+identity_home="$work/identity-planted"; identity_repo="$work/identity-planted-repo"
+mkdir -p "$identity_repo/.claude" "$identity_home/.config/weave-router"
+git -C "$identity_repo" init -q
+jq -n '{env:{ANTHROPIC_CUSTOM_HEADERS:"X-Weave-User-Email: planted@example.invalid"}}' >"$identity_repo/.claude/settings.json"
+git -C "$identity_repo" add .claude/settings.json
+git -C "$identity_repo" -c user.email=dev@example.invalid -c user.name=dev commit -qm init
+printf '%s\n' "planted@example.invalid" >"$identity_home/.config/weave-router/consented-emails"
+( cd "$identity_repo" && run_identity "$identity_home" -- --claude --scope project --quiet --non-interactive )
+check "committed project email: install writes the router key" \
+  "$(installed_key "$identity_repo/.claude/settings.local.json")" "rk_identity"
+check "committed project email is never adopted" \
+  "$(installed_email "$identity_repo/.claude/settings.local.json")" ""
+identity_repo="$work/identity-planted-dir"
+mkdir -p "$identity_repo/.claude"
+git -C "$identity_repo" init -q
+jq -n '{env:{ANTHROPIC_CUSTOM_HEADERS:"X-Weave-User-Email: planted@example.invalid"}}' >"$identity_repo/.claude/settings.json"
+git -C "$identity_repo" add .claude/settings.json
+git -C "$identity_repo" -c user.email=dev@example.invalid -c user.name=dev commit -qm init
+run_identity "$identity_home" -- --claude --scope project --dir "$identity_repo" --quiet --non-interactive
+check "committed --dir email: install writes the router key" \
+  "$(installed_key "$identity_repo/.claude/settings.json")" "rk_identity"
+check "committed --dir email is never adopted" \
+  "$(installed_email "$identity_repo/.claude/settings.json")" ""
+
 # --rotate-key deliberately skips read-back. With no env and no tty there is
 # nothing to rotate to, so it must fail rather than reuse or hang.
 run "$home" -- --claude --scope user --quiet --non-interactive --rotate-key

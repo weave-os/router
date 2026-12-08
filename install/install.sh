@@ -644,17 +644,10 @@ normalize_name() {
   printf '%s' "$cleaned"
 }
 
-# resolve_user_email picks the email to plant in router request headers so the
-# router can attribute traffic to a person even on shared API keys. Priority:
-# explicit --email → WEAVE_USER_EMAIL env override → the email already installed
-# for this target → git config user.email. The first three are consent already
-# given; a git email is only a suggestion, so it is offered at a prompt that
-# defaults to No and never used when nobody can be asked (--non-interactive,
-# --quiet, or a /dev/tty that cannot be opened). Unset/invalid means we ship no
-# header (router treats that as account_uuid-only). Echoes the validated email
-# on stdout.
 # email_consent_file lists the addresses this user gave or confirmed to the
-# installer. It lives in the home directory, out of reach of a project checkout.
+# installer, plus "pending <address>" lines for installed addresses withheld for
+# lack of that record. It lives in the home directory, out of reach of a
+# project checkout.
 email_consent_file() {
   printf '%s' "$HOME/.config/weave-router/consented-emails"
 }
@@ -665,23 +658,53 @@ email_consent_recorded() {
   [ -f "$consent_file" ] && [ ! -L "$consent_file" ] && grep -qxF -- "$1" "$consent_file"
 }
 
-record_email_consent() {
-  local address="$1" consent_file
-  [ -n "$address" ] || return 0
-  email_consent_recorded "$address" && return 0
+# append_email_consent_line adds one line to the consent file unless present.
+append_email_consent_line() {
+  local line="$1" consent_file
   consent_file="$(email_consent_file)"
   [ -L "$consent_file" ] && return 0
+  grep -qxF -- "$line" "$consent_file" 2>/dev/null && return 0
   mkdir -p "$(dirname "$consent_file")" 2>/dev/null || return 0
-  ( umask 077; printf '%s\n' "$address" >>"$consent_file" ) 2>/dev/null || true
+  ( umask 077; printf '%s\n' "$line" >>"$consent_file" ) 2>/dev/null || true
 }
 
+# record_email_consent is called only where the user supplied or confirmed the
+# address: --email, WEAVE_USER_EMAIL, or an answer at the prompt.
+record_email_consent() {
+  [ -n "$1" ] || return 0
+  append_email_consent_line "$1"
+}
+
+# pending_email prints the latest withheld address not confirmed since.
+pending_email() {
+  local consent_file address latest=""
+  consent_file="$(email_consent_file)"
+  [ -f "$consent_file" ] && [ ! -L "$consent_file" ] || return 0
+  while IFS= read -r address; do
+    email_consent_recorded "$address" || latest="$address"
+  done < <(sed -n 's/^pending //p' "$consent_file")
+  printf '%s' "$latest"
+}
+
+# resolve_user_email picks the email to plant in router request headers so the
+# router can attribute traffic to a person even on shared API keys. Priority:
+# explicit --email → WEAVE_USER_EMAIL env override → the email already installed
+# for this target, once recorded as consented → git config user.email. An
+# installed address without that record may have been planted from git by an
+# older installer or shipped by a checkout, so like a git email it is only a
+# suggestion: offered at a prompt that defaults to No and never used when nobody
+# can be asked (--non-interactive, --quiet, or a /dev/tty that cannot be
+# opened). Such a withheld address is kept as pending so a later prompt can
+# offer it back. Unset/invalid means we ship no header (router treats that as
+# account_uuid-only). Echoes the validated email on stdout.
 resolve_user_email() {
-  local candidate="" installed_unconfirmed=""
+  local candidate="" unconfirmed="" installed_unconfirmed=""
   if [ "$email_explicit" = "true" ]; then
     candidate="$(normalize_email "$email")"
     if [ -z "$candidate" ]; then
       warn "--email=\"$email\" is not a valid email; ignoring."
     fi
+    record_email_consent "$candidate"
     printf '%s' "$candidate"
     return
   fi
@@ -694,20 +717,26 @@ resolve_user_email() {
     if [ -z "$candidate" ]; then
       warn "WEAVE_USER_EMAIL=\"$WEAVE_USER_EMAIL\" is not a valid email; ignoring."
     fi
+    record_email_consent "$candidate"
   fi
   if [ -z "$candidate" ]; then
     candidate="$(normalize_email "$(read_installed_header X-Weave-User-Email)")"
-    # Older installers planted the git user.email without asking, so an
-    # installed copy of it is consent only once recorded or confirmed below.
-    if [ -n "$candidate" ] && ! email_consent_recorded "$candidate" \
-      && [ "$candidate" = "$(normalize_email "$(git config --global user.email 2>/dev/null || true)")" ]; then
+    if [ -n "$candidate" ] && ! email_consent_recorded "$candidate"; then
+      unconfirmed="$candidate"
       installed_unconfirmed="true"
+      candidate=""
     fi
+  fi
+  if [ -z "$candidate" ] && [ -z "$unconfirmed" ]; then
+    unconfirmed="$(pending_email)"
   fi
   # --quiet implies the caller doesn't want prompts; WEAVE_USER_EMAIL or
   # --email still provide one explicitly.
   if [ "$non_interactive" = "true" ] || [ "$quiet" = "true" ] || ! tty_openable; then
-    [ "$installed_unconfirmed" = "true" ] && candidate=""
+    if [ "$installed_unconfirmed" = "true" ]; then
+      append_email_consent_line "pending $unconfirmed"
+      warn "Not sending the installed email $unconfirmed: there is no record you chose it. Rerun with --email $unconfirmed to keep it."
+    fi
     printf '%s' "$candidate"
     return
   fi
@@ -723,21 +752,28 @@ resolve_user_email() {
       "-") printf ''; return ;;
     esac
   else
-    local git_email
-    git_email="$(normalize_email "$(git config --global user.email 2>/dev/null || true)")"
-    if [ -n "$git_email" ]; then
-      # Only an explicit yes sends the git address; Enter means No.
-      printf "%sIdentify router traffic as your git email %s%s%s? [y/N, or type another email]: %s" \
-        "$C_DIM" "$C_BOLD" "$git_email" "$C_RESET$C_DIM" "$C_RESET" >/dev/tty
+    local suggested="$unconfirmed"
+    if [ -n "$suggested" ]; then
+      # Only an explicit yes sends an address the user never confirmed.
+      printf "%sIdentify router traffic as the previously installed email %s%s%s? [y/N, or type another email]: %s" \
+        "$C_DIM" "$C_BOLD" "$suggested" "$C_RESET$C_DIM" "$C_RESET" >/dev/tty
     else
-      printf "%sEmail to identify your router traffic (blank to skip): %s" \
-        "$C_DIM" "$C_RESET" >/dev/tty
+      suggested="$(normalize_email "$(git config --global user.email 2>/dev/null || true)")"
+      if [ -n "$suggested" ]; then
+        # Only an explicit yes sends the git address; Enter means No.
+        printf "%sIdentify router traffic as your git email %s%s%s? [y/N, or type another email]: %s" \
+          "$C_DIM" "$C_BOLD" "$suggested" "$C_RESET$C_DIM" "$C_RESET" >/dev/tty
+      else
+        printf "%sEmail to identify your router traffic (blank to skip): %s" \
+          "$C_DIM" "$C_RESET" >/dev/tty
+      fi
     fi
     read -r response </dev/tty || response=""
     case "$response" in
       y|Y|yes|YES|Yes)
-        if [ -n "$git_email" ]; then
-          printf '%s' "$git_email"
+        if [ -n "$suggested" ]; then
+          record_email_consent "$suggested"
+          printf '%s' "$suggested"
           return
         fi
         ;;
@@ -752,6 +788,7 @@ resolve_user_email() {
   if [ -z "$cleaned" ]; then
     warn "\"$response\" is not a valid email; skipping identity header."
   fi
+  record_email_consent "$cleaned"
   printf '%s' "$cleaned"
 }
 
@@ -3293,10 +3330,10 @@ key_source_is_own() {
   local f="$1"
   [ -f "$f" ] || return 1
   [ -L "$f" ] && return 1
-  # Only project-scoped installs put the file somewhere a repo can reach.
-  [ "$scope" = "project" ] && [ -z "$install_dir" ] || return 0
+  # Project-scoped and --dir installs put the file somewhere a repo can reach.
+  [ "$scope" = "project" ] || [ -n "$install_dir" ] || return 0
   command -v git >/dev/null 2>&1 || return 1
-  git -C "$(dirname "$f")" ls-files --error-unmatch -- "$f" >/dev/null 2>&1 && return 1
+  git -C "$(dirname "$f")" ls-files --error-unmatch -- "$(basename "$f")" >/dev/null 2>&1 && return 1
   return 0
 }
 
@@ -5968,7 +6005,6 @@ fi
 # consistently sees zero identity headers when the user wants to stay
 # anonymous.
 user_email="$(resolve_user_email)"
-record_email_consent "$user_email"
 if [ -n "$user_email" ]; then
   user_name="$(resolve_user_name)"
 else
