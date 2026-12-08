@@ -2,7 +2,7 @@ package policy
 
 import "weave-os/router/internal/providers"
 
-const AutoModeReviewModel = "z-ai/glm-5.3-flash"
+const AutoModeReviewModel = "deepseek/deepseek-v4.1-flash"
 
 func escalationJudgePolicy(fixedConstraints []Constraint) PolicySpec {
 	return PolicySpec{

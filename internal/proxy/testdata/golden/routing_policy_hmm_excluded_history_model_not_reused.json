@@ -47,7 +47,7 @@
             "PolicyID": "main-anthropic-messages",
             "PolicyRevision": "3",
             "Purpose": "anthropic_messages",
-            "RegistryRevision": "sha256:e79d252f1d64426509430ce59b38c37b2b8775a2dfa7d60c6523e2c9964ebe14"
+            "RegistryRevision": "sha256:015873b814d0f516666d67067edfcbe5c2ff24e00177d4b6ac2a0bfe9c4a5e6c"
           },
           "Target": {
             "CatalogID": "claude-haiku-4-5",
@@ -253,7 +253,7 @@
             "PolicyID": "main-anthropic-messages",
             "PolicyRevision": "3",
             "Purpose": "anthropic_messages",
-            "RegistryRevision": "sha256:e79d252f1d64426509430ce59b38c37b2b8775a2dfa7d60c6523e2c9964ebe14"
+            "RegistryRevision": "sha256:015873b814d0f516666d67067edfcbe5c2ff24e00177d4b6ac2a0bfe9c4a5e6c"
           },
           "Target": {
             "CatalogID": "claude-opus-4-7",
