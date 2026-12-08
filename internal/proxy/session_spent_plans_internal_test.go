@@ -12,6 +12,8 @@ import (
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/flags"
+	"weave-os/router/internal/providers"
+	"weave-os/router/internal/router"
 )
 
 func TestCallerLoginKeepsItsPlanWhenLinkedSeatsAreSpent(t *testing.T) {
@@ -45,4 +47,20 @@ func TestCodexExtraCreditsDoNotKeepARecordedSpentPlan(t *testing.T) {
 
 	attempt, _ := sessionAttemptModels(ctx, svc, http.Header{}, []string{stateClaudeModel, stateCodexModel}, false)
 	require.Equal(t, []string{stateClaudeModel}, attempt, "admission refuses a seat with recorded quota exhaustion even with extra credits, so the plan is left")
+}
+
+func TestSpentCallerClaudeLoginIsLeftForTheSession(t *testing.T) {
+	svc := wireCredentialPorts(&Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), clock: time.Now})
+	ctx := flags.WithOverrides(credentials.WithManagedSubscriptionUsage(context.Background()), flags.Overrides{Bools: map[flags.Key]bool{flags.KeyClaudeEnterpriseOnly: false}})
+	ctx = context.WithValue(ctx, ClientIdentityContextKey{}, ClientIdentity{SessionID: "spent-caller-login-session"})
+	callerLogin := http.Header{"Authorization": {"Bearer sk-ant-oat01-caller"}}
+	spent := &providers.UpstreamErrorResponse{Status: http.StatusTooManyRequests, Headers: http.Header{
+		"Anthropic-Ratelimit-Unified-5h-Utilization": {"1.0"},
+		"Anthropic-Ratelimit-Unified-5h-Reset":       {svc.clock.Now().Add(time.Hour).UTC().Format(time.RFC3339)},
+	}}
+
+	leaveFailedSubscriptionTarget(ctx, svc, callerLogin, router.Decision{Provider: providers.ProviderAnthropic, Model: stateClaudeModel}, spent)
+
+	attempt, _ := sessionAttemptModels(ctx, svc, callerLogin, []string{stateClaudeModel, stateCodexModel}, false)
+	require.Equal(t, []string{stateCodexModel}, attempt, "a caller Claude login that reported its quota spent is not retried")
 }

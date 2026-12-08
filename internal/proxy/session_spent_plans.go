@@ -2,10 +2,12 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
 	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/credentials/usage"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
@@ -40,8 +42,19 @@ func sessionAttemptModels(ctx context.Context, s *Service, headers http.Header, 
 
 func leaveFailedSubscriptionTarget(ctx context.Context, s *Service, headers http.Header, target router.Decision, err error) {
 	s.holdSessionOffSubscriptionPool(ctx, target.Provider, target.Model)
-	codexPlanSpent := codexPlanSpentForTurn(ctx, headers, s.credentials.UsageObserver, target.Provider, err, s.codexSubscriptionExhausted(ctx, headers))
-	sessionPlanLedgerOf(ctx, s, headers).leaveFailed(ctx, target.Provider, target.Model, codexPlanSpent)
+	callerLoginSpent := codexPlanSpentForTurn(ctx, headers, s.credentials.UsageObserver, target.Provider, err, s.codexSubscriptionExhausted(ctx, headers)) ||
+		claudeLoginSpentForTurn(target.Provider, err, s.clock.Now())
+	sessionPlanLedgerOf(ctx, s, headers).leaveFailed(ctx, target.Provider, target.Model, callerLoginSpent)
+}
+
+func claudeLoginSpentForTurn(provider string, err error, now time.Time) bool {
+	var upstream *providers.UpstreamErrorResponse
+	if provider != providers.ProviderAnthropic || !errors.As(err, &upstream) || upstream.Status != http.StatusTooManyRequests {
+		return false
+	}
+	snapshot, observed := usage.ParseAnthropicUnifiedHeaders(upstream.Headers)
+	snapshot.ObservedAt = now
+	return observed && snapshot.ExhaustedAsOf(now)
 }
 
 func (l sessionPlanLedger) withoutSpentPlans(ctx context.Context, models []string) []string {
@@ -62,9 +75,9 @@ func (l sessionPlanLedger) leaveRecorded(ctx context.Context) {
 	}
 }
 
-func (l sessionPlanLedger) leaveFailed(ctx context.Context, provider, model string, codexPlanSpent bool) {
+func (l sessionPlanLedger) leaveFailed(ctx context.Context, provider, model string, callerLoginSpent bool) {
 	pool, compatible := credentials.ManagedSubscriptionProviderFromUpstream(provider, model)
-	if compatible && credentials.SessionPlanSpent(ctx, l.headers, pool, l.now, pool == subscriptions.ProviderCodex && codexPlanSpent, l.servesPastQuota(ctx, pool, credentials.ClaudeSeatCarriesOverage)) {
+	if compatible && credentials.SessionPlanSpent(ctx, l.headers, pool, l.now, callerLoginSpent, l.servesPastQuota(ctx, pool, credentials.ClaudeSeatCarriesOverage)) {
 		l.leave(ctx, pool)
 	}
 }
