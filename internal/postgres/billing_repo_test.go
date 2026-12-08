@@ -138,6 +138,27 @@ func TestBillingTablesExistDetectsMissingAutopayConfig(t *testing.T) {
 	assert.False(t, ok, "missing subscriber_autopay_config must fail billing readiness")
 }
 
+func TestBillingTablesExistDetectsMissingIdempotencyColumn(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	tx, err := pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	ok, err := postgres.NewBillingRepo(tx).BillingTablesExist(ctx)
+	require.NoError(t, err)
+	require.True(t, ok, "the migrated schema carries the idempotency column and index")
+
+	_, err = tx.Exec(ctx, "DROP INDEX router.organization_credit_ledger_idempotency_idx")
+	require.NoError(t, err)
+	_, err = tx.Exec(ctx, "ALTER TABLE router.organization_credit_ledger DROP COLUMN idempotency_key")
+	require.NoError(t, err)
+
+	ok, err = postgres.NewBillingRepo(tx).BillingTablesExist(ctx)
+	require.NoError(t, err)
+	assert.False(t, ok, "a missing idempotency schema must disable billing before the first debit")
+}
+
 func TestMalformedSpendIDsEnforceNoCapWithoutError(t *testing.T) {
 	repo := postgres.NewBillingRepo(nil)
 	ctx := context.Background()

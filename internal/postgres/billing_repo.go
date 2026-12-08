@@ -167,7 +167,11 @@ func (r *BillingRepo) GetAutopayConfig(ctx context.Context, owner billing.Owner)
 
 func (r *BillingRepo) BillingTablesExist(ctx context.Context) (bool, error) {
 	q := dbbudget.Queries(r.tx)
-	return q.CheckBillingTablesExist(ctx)
+	exists, err := q.CheckBillingTablesExist(ctx)
+	if err != nil {
+		return false, err
+	}
+	return exists != nil && *exists, nil
 }
 
 func parseOptionalUUID(value string) (uuid.UUID, bool) {

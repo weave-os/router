@@ -8,7 +8,7 @@ BEGIN;
 -- the policy-selected target; decision_model/decision_provider remain the
 -- served target. fallback_reason is set only when the served target differs
 -- from the plan. accounting_outcome states how usage was accounted:
--- 'billed', 'unbilled', 'allowance_settled', 'usage_unknown', or 'failed'. usage_known is FALSE when
+-- 'billed', 'unbilled', 'usage_unknown', or 'failed'. usage_known is FALSE when
 -- the upstream reported no usage, in which case the token/cost columns are
 -- unmeasured, not zero. All NULL on rows written before the columns existed
 -- and on paths not yet migrated to the executor.

@@ -207,28 +207,34 @@ SELECT
     COALESCE((SELECT balance_usd_micros FROM updated), 0)::bigint AS updated_balance;
 
 -- Returns true if every table the billing debit path touches exists in the
--- router schema. Used by the router boot-time health check so a
--- missing-migration state disables billing rather than 500ing on every
--- request. Includes the monthly-spend counter and limit tables because
--- DebitOrgCredits writes the counters in the same statement as the debit,
--- and the subscriber autopay config because prepaid settlement reads it for
--- the recharge-signal crossing check.
+-- router schema, plus the idempotency column and partial unique index the
+-- debit statement depends on. Used by the router boot-time health check so a
+-- missing-migration state disables billing rather than failing every debit.
 -- name: CheckBillingTablesExist :one
 SELECT (
-    SELECT COUNT(*) FROM information_schema.tables
-    WHERE table_schema = 'router'
-      AND table_name IN (
-        'organization_credit_balance',
-        'organization_credit_ledger',
-        'organization_billing_overrides',
-        'model_router_user_monthly_spend',
-        'organization_monthly_spend',
-        'organization_spend_limits',
-        'model_router_user_spend_limits',
-        'subscriber_autopay_config',
-        'delegated_token_spend'
-      )
-) = 9 AS billing_tables_exist;
+    (
+      SELECT COUNT(*) FROM information_schema.tables
+      WHERE table_schema = 'router'
+        AND table_name IN (
+          'organization_credit_balance',
+          'organization_credit_ledger',
+          'organization_billing_overrides',
+          'model_router_user_monthly_spend',
+          'organization_monthly_spend',
+          'organization_spend_limits',
+          'model_router_user_spend_limits',
+          'subscriber_autopay_config',
+          'delegated_token_spend'
+        )
+    ) = 9
+    AND EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'router'
+        AND table_name = 'organization_credit_ledger'
+        AND column_name = 'idempotency_key'
+    )
+    AND to_regclass('router.organization_credit_ledger_idempotency_idx') IS NOT NULL
+) AS billing_tables_exist;
 
 -- Fresh per-request read of a delegated session's and task's spend-to-date
 -- for the delegated spend-cap gate. A missing row is zero spend.
