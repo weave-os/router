@@ -134,7 +134,22 @@ keep whatever model the user picked, and select Weave Auto only when none is set
 `X-Weave-Model-Passthrough: 1` in `ANTHROPIC_CUSTOM_HEADERS` serves any other
 model Claude Code sends (a picker choice, `--model`, a subagent's model) as-is,
 without routing. A model the organization cannot serve as-is (outside its
-allowed models, excluded, or without a gateway alias) is routed instead. `off` removes the row and the default; `on` restores them.
+allowed models, excluded, or without a gateway alias) is routed instead. One
+exception: Claude Code subagents send the row's `behavesAs` model
+(`claude-opus-5-5`) literally, so a subagent turn that requests that model
+(after canonicalization, e.g. `claude-opus-5-5[1m]`) is routed like a Weave Auto
+turn. Main-loop picks, including Opus, still pass through. A user who picks Opus
+with `/model` and has no stored force pin (`/force-model`) therefore still sees
+that session's Opus subagent turns routed; this is accepted. Which model ID
+each subagent type sends has not been confirmed in a live Claude Code repro.
+
+The installer also writes `env.CLAUDE_CODE_SUBAGENT_MODEL=weave-auto[1m]` (in
+project scope, to `settings.local.json`). Claude Code applies it only to
+subagents that nothing else assigns a model to, such as general-purpose
+subagents; the built-in Explore and Plan subagents rely on the router rule
+above. `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` is intentionally not set, and a
+different value you set yourself is kept. `off` removes the row, the default
+and the subagent model; `on` restores them.
 
 The router key lives in `ANTHROPIC_CUSTOM_HEADERS` so Claude Code can keep
 using its normal Anthropic auth (`Authorization` / `x-api-key`) for the

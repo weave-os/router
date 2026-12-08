@@ -1,10 +1,11 @@
 Created: 2026-11-15
-Last edited: 2026-11-19
+Last edited: 2026-12-08
 
 # Proxy turn loop, session keys, force-model and handover
 
 Contributor reference for `internal/proxy/turnloop.go`, `turnloop_overrides.go`,
-`session_key.go`, `force_model*.go`, `force_cluster.go` and `handover.go`.
+`session_key.go`, `force_model*.go`, `force_cluster.go`, `subagent_behaves_as.go`
+and `handover.go`.
 Operator-facing behavior of the same features is in [CONFIGURATION.md](CONFIGURATION.md#forcing-a-model-or-a-routing-cluster).
 
 `runTurnLoop` orders the turn; the rules it applies live in their own packages:
@@ -76,6 +77,46 @@ Operator-facing behavior of the same features is in [CONFIGURATION.md](CONFIGURA
    stickiness and planner-disabled pin reuse (`continuity`). Otherwise the
    scorer runs; the escalation floor may raise its decision, and the planner
    (`continuity.Plan`) and HMM cost gate decide between it and the pin.
+
+## Client-model passthrough and subagent turns
+
+`X-Weave-Model-Passthrough: 1` (client-model passthrough) serves the model the
+client sent as-is instead of routing it. A model the installation cannot serve
+as-is is routed instead.
+
+The installer's Claude Code **Weave Auto** picker row declares
+`behavesAs: claude-opus-5-5`, and Claude Code subagents send that model
+literally. `subagent_behaves_as.go` therefore drops client-model passthrough
+from the context, before classifier input is built, when all of these hold:
+
+- client-model passthrough is the only reason the turn would pass through (no
+  routing-policy passthrough or assigned mode, no blind-experiment arm);
+- the turn is a subagent turn (`turntype.SubAgentDispatch`, or
+  `turntype.IsSubAgent` at admission, before the turn type is known);
+- the requested model, lowercased and trimmed, then canonicalized
+  (`translate.CanonicalModel`), effort-stripped and spelling-folded, equals the
+  behavesAs model. `claude-opus-5-5[1m]` and dated or alias spellings match.
+
+Such a turn gets normal routing, session pins and force pins, logs
+`subagent_behaves_as_routed=true` once, and emits no picked-model notice.
+Main-loop picks, subagents that ask for any other model (haiku, sonnet), force
+pins, routing-policy passthrough/assigned modes and the blind-experiment arm
+are unchanged. `TestSubagentBehavesAs*` pins this, and a drift test fails when
+the installer's behavesAs value stops matching the router's.
+
+The installer also sets `CLAUDE_CODE_SUBAGENT_MODEL=weave-auto[1m]`. Claude
+Code applies it only to subagents that nothing else assigns a model to, such as
+general-purpose subagents; the built-in Explore and Plan subagents are not
+moved by it and rely on the router rule above. The installer intentionally does
+not set `CLAUDE_CODE_SUBAGENT_MODEL_FORCE`.
+
+Accepted deviation: the router cannot tell a subagent of a session whose user
+picked Opus in `/model` from a Weave Auto session's subagent. A user who picks
+Opus with `/model` and has no stored force pin still sees that session's Opus
+subagent turns routed; the main-loop Opus turns pass through.
+
+Which model ID each subagent type (Explore, Plan, general-purpose) actually
+sends has not been confirmed in a live Claude Code repro.
 
 ## Session strikes and exclusions
 
