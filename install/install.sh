@@ -649,10 +649,10 @@ normalize_name() {
 # for this target. An installed email is only a suggestion at an interactive
 # prompt; Enter keeps it. A git config user.email is only offered when nothing is
 # installed, and only an explicit yes sends it. Without an openable terminal, or
-# in --non-interactive/--quiet mode, neither is sent. Echoes the validated email
-# on stdout.
+# in --non-interactive/--quiet mode, git-derived email is never sent. Echoes the
+# validated email on stdout.
 resolve_user_email() {
-  local candidate="" installed_candidate=""
+  local candidate=""
   if [ "$email_explicit" = "true" ]; then
     candidate="$(normalize_email "$email")"
     if [ -z "$candidate" ]; then
@@ -673,10 +673,8 @@ resolve_user_email() {
   fi
   if [ -z "$candidate" ]; then
     candidate="$(normalize_email "$(read_installed_header X-Weave-User-Email)")"
-    installed_candidate="$candidate"
   fi
   if [ "$non_interactive" = "true" ] || [ "$quiet" = "true" ] || ! tty_openable; then
-    [ -z "$installed_candidate" ] || candidate=""
     printf '%s' "$candidate"
     return
   fi
@@ -3372,7 +3370,9 @@ read_installed_header() {
     claude)
       while IFS= read -r candidate; do
         [ -n "$candidate" ] || continue
-        key_source_is_own "$candidate" || continue
+        if [ "$scope" = "project" ] && [ -z "$install_dir" ]; then
+          key_source_is_own "$candidate" || continue
+        fi
         value="$(json_get "$candidate" '.env.ANTHROPIC_CUSTOM_HEADERS' \
           | sed -n "s/^[[:space:]]*${header}:[[:space:]]*//p" | head -n 1)"
         [ -n "$value" ] && break
