@@ -393,8 +393,29 @@ test("a Claude install and uninstall keep the user's own auto-mode opt-out", asy
   fs.writeFileSync(settingsPath, JSON.stringify({ env: { CLAUDE_CODE_AUTO_MODE_SERVER: "0" } }));
   await runInstallerAt(home, ["--claude", "--non-interactive", "--base-url", baseUrl]);
   assert.equal(JSON.parse(fs.readFileSync(settingsPath, "utf8")).env.CLAUDE_CODE_AUTO_MODE_SERVER, "0");
+  await runInstallerAt(home, ["--claude", "--non-interactive", "--base-url", baseUrl]);
+  assert.equal(JSON.parse(fs.readFileSync(settingsPath, "utf8")).env.CLAUDE_CODE_AUTO_MODE_SERVER, "0");
   await runInstallerAt(home, ["--claude", "--uninstall"]);
   assert.equal(JSON.parse(fs.readFileSync(settingsPath, "utf8")).env.CLAUDE_CODE_AUTO_MODE_SERVER, "0");
+});
+
+test("a Claude upgrade keeps a user's original opt-out restored from install state", async () => {
+  const home = path.join(temporaryHome, "claude-auto-mode-tracked-own");
+  const settingsPath = path.join(home, ".claude", "settings.json");
+  fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
+  fs.writeFileSync(settingsPath, JSON.stringify({ env: { ANTHROPIC_BASE_URL: baseUrl, ANTHROPIC_CUSTOM_HEADERS: "X-Weave-Router-Key: old-key", CLAUDE_CODE_AUTO_MODE_SERVER: "0" } }));
+  fs.writeFileSync(path.join(home, ".claude", ".weave-router-state.json"), JSON.stringify({ installedBaseUrl: baseUrl, env: { ANTHROPIC_BASE_URL: { exists: false }, ENABLE_TOOL_SEARCH: { exists: false }, CLAUDE_CODE_AUTO_MODE_SERVER: { exists: true, value: "0" } } }));
+  await runInstallerAt(home, ["--claude", "--non-interactive", "--base-url", baseUrl]);
+  assert.equal(JSON.parse(fs.readFileSync(settingsPath, "utf8")).env.CLAUDE_CODE_AUTO_MODE_SERVER, "0");
+});
+
+test("a Claude uninstall of a shell install drops its untracked opt-out", async () => {
+  const home = path.join(temporaryHome, "claude-auto-mode-shell-uninstall");
+  const settingsPath = path.join(home, ".claude", "settings.json");
+  fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
+  fs.writeFileSync(settingsPath, JSON.stringify({ env: { ANTHROPIC_BASE_URL: baseUrl, ANTHROPIC_CUSTOM_HEADERS: "X-Weave-Router-Key: old-key", CLAUDE_CODE_AUTO_MODE_SERVER: "0" } }));
+  await runInstallerAt(home, ["--claude", "--uninstall"]);
+  assert.equal(JSON.parse(fs.readFileSync(settingsPath, "utf8")).env?.CLAUDE_CODE_AUTO_MODE_SERVER, undefined);
 });
 
 test("a Claude install keeps the user's own auto-mode server setting", async () => {
