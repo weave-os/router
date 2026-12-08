@@ -38,6 +38,7 @@ func sessionHoldKey(owner string, pool subscriptions.Provider) string {
 
 type SessionSpentPlans struct {
 	once    sync.Once
+	marking sync.Mutex
 	entries *lru.Cache[string, spentPlan]
 }
 
@@ -51,7 +52,13 @@ func (p *SessionSpentPlans) cache() *lru.Cache[string, spentPlan] {
 }
 
 func (p *SessionSpentPlans) Mark(owner string, pool subscriptions.Provider, until, resetAt time.Time) {
-	p.cache().Add(sessionHoldKey(owner, pool), spentPlan{until: until, resetAt: resetAt})
+	p.marking.Lock()
+	defer p.marking.Unlock()
+	key := sessionHoldKey(owner, pool)
+	if plan, ok := p.cache().Peek(key); ok && plan.resetAt.After(resetAt) {
+		resetAt = plan.resetAt
+	}
+	p.cache().Add(key, spentPlan{until: until, resetAt: resetAt})
 }
 
 func (p *SessionSpentPlans) Spent(owner string, pool subscriptions.Provider, now time.Time) bool {
