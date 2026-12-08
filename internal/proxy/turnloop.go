@@ -275,8 +275,7 @@ func (s *Service) runTurnLoop(
 	if installationID != uuid.Nil {
 		req.InstallationID = installationID.String()
 	}
-	res = newTurnRoute(ctx, env, feats, req.EnabledProviders, installationID, strategy, subAgentHint)
-	ctx = withSubagentBehavesAsRouting(ctx, req.RequestedModel, res.TurnType)
+	ctx, res = newSubagentAwareTurnRoute(ctx, env, feats, req, installationID, strategy, subAgentHint)
 	res.AuthoritativePerTurn = authoritativePolicyTurn(res.TurnType) &&
 		s.authoritativePerTurnSelection(ctx, strategy)
 	if !isolatedSearch {

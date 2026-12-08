@@ -235,7 +235,6 @@ async function ensureProjectFilesPrivate(root, target) {
 // model as-is (X-Weave-Model-Passthrough).
 const claudeWeaveAutoModel = "weave-auto[1m]";
 const isClaudeWeaveAuto = (model) => model === "weave-auto" || model === claudeWeaveAutoModel;
-const claudeWeaveSubagentModel = claudeWeaveAutoModel;
 const claudeWeaveAutoOption = { model: claudeWeaveAutoModel, label: "Weave Auto", description: "Weave picks the best model for each turn", behavesAs: "claude-opus-5-5" };
 
 function stripClaudeWeaveAuto(layer) {
@@ -292,7 +291,7 @@ function installClaude(paths, baseUrl, key, email, attribution) {
   settings.env.ENABLE_TOOL_SEARCH = "true";
   const subagentSettings = localSettings || settings;
   subagentSettings.env ||= {};
-  if (!subagentSettings.env.CLAUDE_CODE_SUBAGENT_MODEL || isClaudeWeaveAuto(subagentSettings.env.CLAUDE_CODE_SUBAGENT_MODEL)) subagentSettings.env.CLAUDE_CODE_SUBAGENT_MODEL = claudeWeaveSubagentModel;
+  if (!subagentSettings.env.CLAUDE_CODE_SUBAGENT_MODEL || isClaudeWeaveAuto(subagentSettings.env.CLAUDE_CODE_SUBAGENT_MODEL)) subagentSettings.env.CLAUDE_CODE_SUBAGENT_MODEL = claudeWeaveAutoModel;
   const modelSettings = localSettings || settings;
   const modelUnset = !process.env.ANTHROPIC_MODEL && [settings, localSettings, readJson(path.join(process.env.USERPROFILE || process.env.HOME, ".claude", "settings.json"))].every((layer) => !layer || (!Object.hasOwn(layer, "model") && !layer.env?.ANTHROPIC_MODEL));
   modelSettings.modelPicker = { ...(modelSettings.modelPicker || {}) };

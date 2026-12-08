@@ -49,10 +49,10 @@ func TestWeaveAutoBehavesAsModelMatchesInstallerCopies(t *testing.T) {
 	shCopies := installShBehavesAs(t, readRepoFile(t, "install/install.sh"))
 	require.NotEmpty(t, shCopies, "install/install.sh must define CLAUDE_WEAVE_AUTO_OPTION with behavesAs")
 	for _, got := range shCopies {
-		require.Equal(t, weaveAutoBehavesAsModel, got, "install/install.sh behavesAs drifted")
+		require.Equal(t, weaveAutoBehavesAsModel(), got, "install/install.sh behavesAs drifted")
 	}
 	for _, got := range jsBehavesAs(readRepoFile(t, "install/npm/windows.js")) {
-		require.Equal(t, weaveAutoBehavesAsModel, got, "install/npm/windows.js behavesAs drifted")
+		require.Equal(t, weaveAutoBehavesAsModel(), got, "install/npm/windows.js behavesAs drifted")
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
 
 	"weave-os/router/internal/auth"
@@ -15,9 +16,9 @@ import (
 	"weave-os/router/internal/translate"
 )
 
-// weaveAutoBehavesAsModel mirrors the installer's Claude Code Weave Auto
-// picker behavesAs value; subagent_behaves_as_drift_test.go keeps them equal.
-const weaveAutoBehavesAsModel = "claude-opus-5-5"
+func weaveAutoBehavesAsModel() string {
+	return routingpolicy.ForceModelAliases["opus"]
+}
 
 func canonicalBehavesAsCandidate(model string) string {
 	model, _ = translate.CanonicalModel(strings.ToLower(strings.TrimSpace(model)))
@@ -35,7 +36,7 @@ func subagentBehavesAsReroute(ctx context.Context, requestedModel string, turnTy
 	if mode := auth.RoutingPolicyFrom(ctx).Mode; mode == auth.RoutingPolicyPassthrough || mode == auth.RoutingPolicyAssigned {
 		return false
 	}
-	return canonicalBehavesAsCandidate(requestedModel) == weaveAutoBehavesAsModel
+	return canonicalBehavesAsCandidate(requestedModel) == weaveAutoBehavesAsModel()
 }
 
 func withSubagentBehavesAsRouting(ctx context.Context, requestedModel string, turnType turntype.TurnType) context.Context {
@@ -47,9 +48,14 @@ func withSubagentBehavesAsRouting(ctx context.Context, requestedModel string, tu
 	return auth.WithoutClientModelPassthrough(ctx)
 }
 
+func newSubagentAwareTurnRoute(ctx context.Context, env *translate.RequestEnvelope, feats translate.RoutingFeatures, req router.Request, installationID uuid.UUID, strategy router.Strategy, subAgentHint string) (context.Context, routingpolicy.TurnRoute) {
+	route := newTurnRoute(ctx, env, feats, req.EnabledProviders, installationID, strategy, subAgentHint)
+	return withSubagentBehavesAsRouting(ctx, req.RequestedModel, route.TurnType), route
+}
+
 func withAdmittedSubagentBehavesAsRouting(ctx context.Context, body []byte, endpoint router.TranslationEndpoint) context.Context {
 	requestedModel := gjson.GetBytes(body, "model").String()
-	if !auth.ClientModelPassthroughFrom(ctx) || canonicalBehavesAsCandidate(requestedModel) != weaveAutoBehavesAsModel {
+	if !auth.ClientModelPassthroughFrom(ctx) || canonicalBehavesAsCandidate(requestedModel) != weaveAutoBehavesAsModel() {
 		return ctx
 	}
 	var env *translate.RequestEnvelope

@@ -249,9 +249,6 @@ func TestSubagentBehavesAs_CanonicalVariantsRoute(t *testing.T) {
 		"claude-opus-5.5",
 		"claude-opus-5-5:high",
 	}
-	for _, variant := range variants {
-		require.Equal(t, subagentBehavesAsOpus, subagentBehavesAsCanonical(variant), "fixture variant %q must canonicalize to the behavesAs model", variant)
-	}
 	for _, strategy := range subagentBehavesAsStrategies {
 		for _, variant := range variants {
 			t.Run(strategy.name+"/"+variant, func(t *testing.T) {
@@ -263,10 +260,17 @@ func TestSubagentBehavesAs_CanonicalVariantsRoute(t *testing.T) {
 	}
 }
 
-func subagentBehavesAsCanonical(model string) string {
-	model, _ = translate.CanonicalModel(strings.ToLower(strings.TrimSpace(model)))
-	_, model = routingpolicy.StripEffortSuffix(model)
-	return routingpolicy.FoldModelSpelling(model)
+func TestSubagentBehavesAs_CanonicalBehavesAsCandidate(t *testing.T) {
+	for model, want := range map[string]string{
+		"claude-opus-5-5:high": "claude-opus-5-5",
+		"claude-opus-5.5":      "claude-opus-5-5",
+		"Claude-Opus-5-5":      "claude-opus-5-5",
+		"claude-opus-5-5[1m]":  "claude-opus-5-5",
+		" claude-opus-5-5 ":    "claude-opus-5-5",
+	} {
+		require.Equal(t, want, canonicalBehavesAsCandidate(model), model)
+	}
+	require.NotEqual(t, "claude-opus-5-5", canonicalBehavesAsCandidate("claude-sonnet-4-5"))
 }
 
 func TestSubagentBehavesAs_MainLoopPickPassesThrough(t *testing.T) {
@@ -290,8 +294,8 @@ func TestSubagentBehavesAs_SameSessionOnlySubagentRouted(t *testing.T) {
 			main := h.send(t, ctx, subagentBehavesAsBody(subagentBehavesAsMainLoop, subagentBehavesAsOpus))
 			require.True(t, main.passedThrough(subagentBehavesAsOpus), "main loop: %+v", main)
 			h.requireRouted(t, h.send(t, ctx, subagentBehavesAsBody(subagentBehavesAsBillingMarker, subagentBehavesAsOpus)))
-			again := h.send(t, ctx, subagentBehavesAsBody(subagentBehavesAsMainLoop, subagentBehavesAsOpus))
-			require.True(t, again.passedThrough(subagentBehavesAsOpus), "main loop after subagent: %+v", again)
+			mainAfterSubagent := h.send(t, ctx, subagentBehavesAsBody(subagentBehavesAsMainLoop, subagentBehavesAsOpus))
+			require.True(t, mainAfterSubagent.passedThrough(subagentBehavesAsOpus), "main loop after subagent: %+v", mainAfterSubagent)
 		})
 	}
 }
