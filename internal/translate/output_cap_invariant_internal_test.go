@@ -36,17 +36,14 @@ var uncappedOutputModels = map[string]struct{}{
 	"claude-fable-5-1":  {},
 	"claude-fable-5-2":  {},
 
-	"gemini-3.5-flash":                 {},
 	"google/gemma-4-26b-a4b-it":        {},
 	"moonshotai/kimi-k2.5":             {},
 	"moonshotai/kimi-k2.6":             {},
 	"moonshotai/kimi-k2.7":             {},
 	"qwen/qwen3.6-35b-a3b":             {},
 	"z-ai/glm-5.2":                     {},
-	"mistralai/mistral-small-2603":     {},
 	"qwen/qwen3-30b-a3b-instruct-2507": {},
 	"qwen/qwen3-coder":                 {},
-	"qwen/qwen3.5-flash-02-23":         {},
 	"qwen/qwen3.7-plus":                {},
 }
 
