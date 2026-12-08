@@ -41,6 +41,9 @@ func (e *Engine) SetExecutor(executor *Executor) {
 	if executor != nil && executor.Clients() != nil {
 		e.clients = executor.Clients()
 	}
+	if executor != nil && e.bindingHealth != nil {
+		executor.bindingHealth = e.bindingHealth
+	}
 }
 
 func (e *Engine) Executor() *Executor {
@@ -53,7 +56,7 @@ func (e *Engine) ResolveExecutor(clock Clock) (*Executor, error) {
 	}
 	var err error
 	e.defaultExecutorOnce.Do(func() {
-		opts := []Option{WithClock(clock.Now)}
+		opts := []Option{WithClock(clock.Now), WithBindingHealth(e.bindingHealth)}
 		if e.retrySleep != nil {
 			opts = append(opts, WithSleep(e.retrySleep))
 		}
@@ -108,6 +111,9 @@ func (e *Engine) GatewayCaps() *GatewayCapabilities {
 
 func (e *Engine) SetBindingHealth(health *BindingHealth) {
 	e.bindingHealth = health
+	if e.executor != nil {
+		e.executor.bindingHealth = health
+	}
 }
 
 func (e *Engine) BindingHealth() *BindingHealth {

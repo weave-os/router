@@ -234,7 +234,7 @@ func (e *Executor) Run(ctx context.Context, req inference.InvocationRequest, pla
 				return result, nil
 			}
 			lastErr = attemptErr
-			reason := failureReason(attemptErr)
+			reason := e.failedAttemptReason(attemptCtx, target, attemptErr)
 			if transport.committed() {
 				record(attempt, inference.AttemptOutcomeFailed, reason, attemptErr, started)
 				return fail(attemptErr, FailureReasonCommitted)
