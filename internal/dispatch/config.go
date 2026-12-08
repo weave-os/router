@@ -22,4 +22,5 @@ type Config struct {
 	Deployment                   policy.DeploymentPolicyConfig
 	TranslationCompatibilityMode TranslationCompatibilityMode
 	TranslationMetrics           telemetry.TranslationMetrics
+	BindingHealth                *BindingHealth
 }

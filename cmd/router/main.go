@@ -993,7 +993,7 @@ func main() {
 			ArmDemotion: dispatch.ArmDemotionPolicy{CommittedStream: committedStreamArmDemotion, RescuedFailure: rescuedFailureArmDemotion},
 			Throttling: dispatch.Throttling{Overload: dispatch.NewOverloadBreaker(providerOverloaded, breaker.New(breaker.Defaults(), nil)),
 				RateLimit: dispatch.NewRateLimitPolicy(transientRateLimit, rateLimitCooldownSeconds)},
-			Executor: inferenceExecutor, Plans: inferencePlans, Deployment: inferenceDeployment,
+			Executor: inferenceExecutor, Plans: inferencePlans, Deployment: inferenceDeployment, BindingHealth: bindingHealthFromEnv(),
 			TranslationCompatibilityMode: dispatch.TranslationCompatibilityMode(translationCompatibilityMode), TranslationMetrics: otel.NewTranslationMetrics()},
 	})
 	for _, spec := range configuredPolicySpecs {

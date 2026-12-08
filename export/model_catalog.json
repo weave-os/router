@@ -1,5 +1,5 @@
 {
-  "pricing_version": "catalog-sha256:37ce18dea413835e",
+  "pricing_version": "catalog-sha256:a3427d25ebbb786e",
   "models": [
     {
       "id": "claude-fable-5",
@@ -575,30 +575,30 @@
       "id": "deepseek/deepseek-v4-pro",
       "routable": true,
       "tier": "unknown",
-      "provider": "fireworks",
+      "provider": "openrouter",
       "vendor": "deepseek",
       "roster_id": "deepseek/deepseek-v4-pro",
       "price": {
-        "input_pico_usd_per_token": 1740000,
-        "output_pico_usd_per_token": 3480000,
-        "cache_read_pico_usd_per_token": 149988,
-        "cache_write_pico_usd_per_token": 2175000,
-        "cache_write_1h_pico_usd_per_token": 2175000
+        "input_pico_usd_per_token": 435000,
+        "output_pico_usd_per_token": 870000,
+        "cache_read_pico_usd_per_token": 43500,
+        "cache_write_pico_usd_per_token": 543750,
+        "cache_write_1h_pico_usd_per_token": 543750
       }
     },
     {
       "id": "deepseek/deepseek-v4-pro-0813",
       "routable": true,
       "tier": "mid",
-      "provider": "fireworks",
+      "provider": "openrouter",
       "vendor": "deepseek",
       "roster_id": "deepseek/deepseek-v4-pro-0813",
       "price": {
-        "input_pico_usd_per_token": 1740000,
-        "output_pico_usd_per_token": 3480000,
-        "cache_read_pico_usd_per_token": 149988,
-        "cache_write_pico_usd_per_token": 2175000,
-        "cache_write_1h_pico_usd_per_token": 2175000
+        "input_pico_usd_per_token": 660000,
+        "output_pico_usd_per_token": 1980000,
+        "cache_read_pico_usd_per_token": 22000,
+        "cache_write_pico_usd_per_token": 825000,
+        "cache_write_1h_pico_usd_per_token": 825000
       }
     },
     {

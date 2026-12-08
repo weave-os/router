@@ -1,6 +1,7 @@
 package dispatch
 
 import (
+	"log/slog"
 	"maps"
 	"slices"
 
@@ -17,18 +18,37 @@ type BindingRequest struct {
 	ImageCount               int
 	UserForced               bool
 	ForceModel               bool
+	Health                   *BindingHealth
+	Log                      *slog.Logger
 }
 
 func OrderedBindings(req BindingRequest) []catalog.ProviderBinding {
 	decision := req.Decision
-	primary := catalog.ProviderBinding{Provider: decision.Provider}
 	if req.DeploymentKeyedProviders == nil {
 		if binding, ok := catalog.BindingFor(decision.Model, decision.Provider); ok &&
 			!binding.AcceptsImageCount(req.ImageCount) && !req.UserForced {
 			return nil
 		}
-		return []catalog.ProviderBinding{primary}
+		return []catalog.ProviderBinding{{Provider: decision.Provider}}
 	}
+	return req.Health.usable(req.Log, decision.Model, orderedKeyedBindings(req), callerFundedProviders(req))
+}
+
+func callerFundedProviders(req BindingRequest) map[string]struct{} {
+	if !req.SubscriptionServes {
+		return req.CustomerKeyedProviders
+	}
+	funded := maps.Clone(req.CustomerKeyedProviders)
+	if funded == nil {
+		funded = map[string]struct{}{}
+	}
+	funded[req.Decision.Provider] = struct{}{}
+	return funded
+}
+
+func orderedKeyedBindings(req BindingRequest) []catalog.ProviderBinding {
+	decision := req.Decision
+	primary := catalog.ProviderBinding{Provider: decision.Provider}
 	_, primaryExcluded := req.Excluded[decision.Provider]
 	indexedBindings, imagePrimaryExcluded, ok := imageCapableBindings(catalog.EnumerateBindings(decision.Model, eligibleProviders(req)), req)
 	if !ok {

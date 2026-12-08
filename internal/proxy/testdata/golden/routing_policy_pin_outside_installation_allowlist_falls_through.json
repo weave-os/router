@@ -204,7 +204,7 @@
           "requested_model": "claude-sonnet-4-5",
           "excluded": [
             "claude-haiku-4-5",
-            "deepseek/deepseek-v4-pro",
+            "deepseek/deepseek-v4.1-flash",
             "z-ai/glm-5.1"
           ],
           "model": "claude-sonnet-4-5",
