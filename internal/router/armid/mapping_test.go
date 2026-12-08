@@ -32,4 +32,5 @@ func TestRetiredFable51ArmServesFable52(t *testing.T) {
 	assert.Equal(t, "claude-fable-5-2", CatalogIDForRoster("anthropic/claude-fable-5.1:high"))
 	assert.Equal(t, "claude-fable-5-2", CatalogIDForRoster("anthropic/claude-fable-5.2"))
 	assert.Empty(t, ValidateRosterIDs([]string{"anthropic/claude-fable-5.1", "anthropic/claude-fable-5.2"}))
+	assert.Equal(t, "anthropic/claude-fable-5.1", ForModel(catalog.Model{ID: "claude-fable-5-1"}), "historical spend keeps the arm id its usage was recorded under")
 }
