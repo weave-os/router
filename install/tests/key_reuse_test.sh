@@ -152,73 +152,73 @@ run_identity() {
 }
 
 # Per-target email readers, independent of install.sh's own parsers.
-codex_email() { # codex_email <config.toml>
+codex_email() {
   sed -n 's/.*"X-Weave-User-Email"[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$1" 2>/dev/null | head -n 1
 }
-opencode_email() { # opencode_email <opencode.json>
+opencode_email() {
   jq -r '.provider.weave.options.headers["X-Weave-User-Email"] // ""' "$1" 2>/dev/null
 }
-pi_email() { # pi_email <models.json>
+pi_email() {
   jq -r '.providers.weave.headers["X-Weave-User-Email"] // ""' "$1" 2>/dev/null
 }
-copilot_email() { # copilot_email <providers.json>
+copilot_email() {
   jq -r '.providers[] | select(.name == "weave") | .headers["X-Weave-User-Email"] // ""' "$1" 2>/dev/null
 }
-copilot_key() { # copilot_key <providers.json>
+copilot_key() {
   jq -r '.providers[] | select(.name == "weave") | .headers["X-Weave-Router-Key"] // ""' "$1" 2>/dev/null
 }
 
 # The headers must be written (the run reached the writer) before an empty
 # email proves anything; a run that bailed early would pass vacuously.
-check_no_git_email() { # check_no_git_email <label> <file> <key reader> <email reader>
+check_no_git_email() {
   check "$1: install writes the router key" "$("$3" "$2")" "rk_identity"
   check "$1: no git-derived email is sent" "$("$4" "$2")" ""
 }
 
-id_home="$work/identity-claude"
-run_identity "$id_home" -- --claude --scope user --quiet --non-interactive
-check_no_git_email "non-interactive claude" "$id_home/.claude/settings.json" installed_key installed_email
-if jq -r '.env.ANTHROPIC_CUSTOM_HEADERS // ""' "$id_home/.claude/settings.json" 2>/dev/null \
+identity_home="$work/identity-claude"
+run_identity "$identity_home" -- --claude --scope user --quiet --non-interactive
+check_no_git_email "non-interactive claude" "$identity_home/.claude/settings.json" installed_key installed_email
+if jq -r '.env.ANTHROPIC_CUSTOM_HEADERS // ""' "$identity_home/.claude/settings.json" 2>/dev/null \
   | grep -q '^X-Weave-User-Email:'; then
   no "non-interactive claude: ANTHROPIC_CUSTOM_HEADERS has no email line" "no X-Weave-User-Email line" "line present"
 else
   ok "non-interactive claude: ANTHROPIC_CUSTOM_HEADERS has no email line"
 fi
 
-for id_target in codex opencode pi copilot; do
-  id_home="$work/identity-$id_target-home"; id_dir="$work/identity-$id_target-dir"
-  mkdir -p "$id_dir"
-  run_identity "$id_home" -- "--$id_target" --dir "$id_dir" --quiet --non-interactive
-  case "$id_target" in
-    codex)    check_no_git_email "non-interactive codex" "$id_dir/.codex/config.toml" codex_key codex_email ;;
-    opencode) check_no_git_email "non-interactive opencode" "$id_dir/opencode.json" opencode_key opencode_email ;;
-    pi)       check_no_git_email "non-interactive pi" "$id_dir/.pi/models.json" pi_key pi_email ;;
-    copilot)  check_no_git_email "non-interactive copilot" "$id_dir/.copilot/providers.json" copilot_key copilot_email ;;
+for identity_target in codex opencode pi copilot; do
+  identity_home="$work/identity-$identity_target-home"; identity_dir="$work/identity-$identity_target-dir"
+  mkdir -p "$identity_dir"
+  run_identity "$identity_home" -- "--$identity_target" --dir "$identity_dir" --quiet --non-interactive
+  case "$identity_target" in
+    codex)    check_no_git_email "non-interactive codex" "$identity_dir/.codex/config.toml" codex_key codex_email ;;
+    opencode) check_no_git_email "non-interactive opencode" "$identity_dir/opencode.json" opencode_key opencode_email ;;
+    pi)       check_no_git_email "non-interactive pi" "$identity_dir/.pi/models.json" pi_key pi_email ;;
+    copilot)  check_no_git_email "non-interactive copilot" "$identity_dir/.copilot/providers.json" copilot_key copilot_email ;;
   esac
 done
 
 # An explicit address is consent, so --non-interactive must still honour it
 # over the git email, whether it comes from the flag or the environment.
-id_home="$work/identity-flag"
-run_identity "$id_home" -- --claude --scope user --quiet --non-interactive --email "$identity_explicit_email"
+identity_home="$work/identity-flag"
+run_identity "$identity_home" -- --claude --scope user --quiet --non-interactive --email "$identity_explicit_email"
 check "non-interactive --email is still written over git config" \
-  "$(installed_email "$id_home/.claude/settings.json")" "$identity_explicit_email"
-id_home="$work/identity-env"
-run_identity "$id_home" WEAVE_USER_EMAIL="$identity_explicit_email" -- --claude --scope user --quiet --non-interactive
+  "$(installed_email "$identity_home/.claude/settings.json")" "$identity_explicit_email"
+identity_home="$work/identity-env"
+run_identity "$identity_home" WEAVE_USER_EMAIL="$identity_explicit_email" -- --claude --scope user --quiet --non-interactive
 check "non-interactive WEAVE_USER_EMAIL is still written over git config" \
-  "$(installed_email "$id_home/.claude/settings.json")" "$identity_explicit_email"
+  "$(installed_email "$identity_home/.claude/settings.json")" "$identity_explicit_email"
 
 # Without --non-interactive but with no controlling terminal, `[ -r /dev/tty ]`
 # still succeeds while opening it fails. Nobody can be asked, so no git email.
 if command -v setsid >/dev/null 2>&1; then
-  id_home="$work/identity-setsid"
-  mkdir -p "$id_home"
-  git config --file "$id_home/.gitconfig" user.email "$identity_git_email"
+  identity_home="$work/identity-setsid"
+  mkdir -p "$identity_home"
+  git config --file "$identity_home/.gitconfig" user.email "$identity_git_email"
   env -u GIT_CONFIG_GLOBAL -u WEAVE_USER_EMAIL -u WEAVE_USER_NAME \
-    HOME="$id_home" XDG_CACHE_HOME="$id_home/.cache" PATH="$test_path" NO_COLOR=1 \
+    HOME="$identity_home" XDG_CACHE_HOME="$identity_home/.cache" PATH="$test_path" NO_COLOR=1 \
     WEAVE_ROUTER_KEY="rk_identity" \
     setsid -w bash "$installer" --claude --scope user --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1
-  check_no_git_email "no controlling terminal" "$id_home/.claude/settings.json" installed_key installed_email
+  check_no_git_email "no controlling terminal" "$identity_home/.claude/settings.json" installed_key installed_email
 else
   echo "  skip no controlling terminal: setsid not found"
 fi
