@@ -428,6 +428,7 @@ type AnthropicSSETranslator struct {
 
 	started           bool
 	closed            bool
+	failure           error
 	blockIdx          int
 	textOpen          bool
 	thinkingOpen      bool
@@ -674,8 +675,8 @@ func (t *AnthropicSSETranslator) Finalize() error {
 		"buffered_bytes", t.buf.Len(),
 	)
 	if t.streaming {
-		if t.closed {
-			return nil
+		if done, err := t.failedOrClosed(); done {
+			return err
 		}
 		if err := t.processFinalOpenAISSETail(); err != nil {
 			return err
@@ -730,30 +731,6 @@ func (t *AnthropicSSETranslator) Finalize() error {
 	t.inner.WriteHeader(t.statusCode)
 	_, err = t.inner.Write(translated)
 	return err
-}
-
-func (t *AnthropicSSETranslator) processOpenAISSEBuffer() error {
-	for {
-		event, n := t.scanner.Next(t.buf.Bytes())
-		if n == 0 {
-			return nil
-		}
-		err := t.translateOpenAIEvent(event)
-		t.buf.Next(n)
-		if err != nil {
-			return err
-		}
-	}
-}
-
-func (t *AnthropicSSETranslator) processFinalOpenAISSETail() error {
-	if t.buf.Len() == 0 {
-		return nil
-	}
-	event := append([]byte(nil), t.buf.Bytes()...)
-	t.buf.Reset()
-	t.scanner.Reset()
-	return t.translateOpenAIEvent(event)
 }
 
 func (t *AnthropicSSETranslator) translateOpenAIEvent(raw []byte) error {
@@ -1018,9 +995,7 @@ func (t *AnthropicSSETranslator) finishStream() error {
 }
 
 func (t *AnthropicSSETranslator) emitIncompleteErrorEvent() error {
-	if err := t.lifecycle.Fail(); err != nil {
-		return err
-	}
+	t.lifecycle.Abort()
 	t.bw.WriteString("event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"upstream stream ended before a terminal event\"}}\n\n")
 	t.closed = true
 	return t.flushEvent()
