@@ -118,7 +118,7 @@ func TestTranscriptKeepsTheUsersMessagesWithinBudget(t *testing.T) {
 func TestStamperLeavesUpstreamResultsAlone(t *testing.T) {
 	reviewer := &stubReviewer{}
 	rec := httptest.NewRecorder()
-	sink, finish := newTestTurn(t, reviewer).Wrap(context.Background(), rec)
+	sink, finish := newTestTurn(t, reviewer).Wrap(context.Background(), rec, nil)
 	sink.Header().Set("Content-Type", "text/event-stream")
 	sink.WriteHeader(http.StatusOK)
 	stream := "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"Bash\",\"input\":{}}}\n\n" +
@@ -135,7 +135,7 @@ func TestStamperLeavesUpstreamResultsAlone(t *testing.T) {
 func TestStamperMarksAToolCallCutOffByMaxTokensTruncated(t *testing.T) {
 	reviewer := &stubReviewer{}
 	rec := httptest.NewRecorder()
-	sink, finish := newTestTurn(t, reviewer).Wrap(context.Background(), rec)
+	sink, finish := newTestTurn(t, reviewer).Wrap(context.Background(), rec, nil)
 	sink.Header().Set("Content-Type", "application/json")
 	sink.WriteHeader(http.StatusOK)
 	_, err := sink.Write([]byte(`{"type":"message","content":[{"type":"tool_use","id":"t","name":"Write","input":{}}],"stop_reason":"max_tokens"}`))
@@ -149,7 +149,7 @@ func TestStamperMarksAToolCallCutOffByMaxTokensTruncated(t *testing.T) {
 func TestStamperPassesErrorsThrough(t *testing.T) {
 	reviewer := &stubReviewer{}
 	rec := httptest.NewRecorder()
-	sink, finish := newTestTurn(t, reviewer).Wrap(context.Background(), rec)
+	sink, finish := newTestTurn(t, reviewer).Wrap(context.Background(), rec, nil)
 	sink.WriteHeader(http.StatusBadGateway)
 	_, err := sink.Write([]byte(`{"type":"error"}`))
 	require.NoError(t, err)
@@ -161,7 +161,7 @@ func TestStamperPassesErrorsThrough(t *testing.T) {
 func TestNilTurnWrapIsTransparent(t *testing.T) {
 	rec := httptest.NewRecorder()
 	var turn *Turn
-	sink, finish := turn.Wrap(context.Background(), rec)
+	sink, finish := turn.Wrap(context.Background(), rec, nil)
 	assert.Same(t, http.ResponseWriter(rec), sink)
 	assert.NoError(t, finish())
 }

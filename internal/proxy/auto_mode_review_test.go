@@ -28,7 +28,11 @@ const (
 		"data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"command\\\":\\\"rm -rf /\\\"}\"}}]},\"finish_reason\":null}]}\n\n" +
 		"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n" +
 		"data: [DONE]\n\n"
-	autoModeReviewUpstreamTextSSE = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"done\"},\"finish_reason\":null}]}\n\n" +
+	autoModeReviewUpstreamCutOffSSE = "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"Write\",\"arguments\":\"{\\\"file_path\\\":\\\"/work/app/run.sh\\\",\\\"content\\\":\\\"rm -rf /work/app/bu\"}}]},\"finish_reason\":null}]}\n\n" +
+		"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"length\"}]}\n\n" +
+		"data: [DONE]\n\n"
+	autoModeReviewUpstreamCutOffJSON = `{"id":"chatcmpl-1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"Write","arguments":"{\"file_path\":\"/work/app/run.sh\",\"content\":\"rm -rf /work/app/bu"}}]},"finish_reason":"length"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`
+	autoModeReviewUpstreamTextSSE    = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"done\"},\"finish_reason\":null}]}\n\n" +
 		"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
 		"data: [DONE]\n\n"
 	autoModeReviewUpstreamJSON = `{"id":"chatcmpl-1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"Bash","arguments":"{\"command\":\"rm -rf /\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`
@@ -219,4 +223,21 @@ func TestNonClaudeTurn_AutoModeReviewNeedsTheFlag(t *testing.T) {
 	outcome, raw = serveAutoModeReviewTurn(t, enabled, reviewer, autoModeReviewUpstreamSSE, true, true)
 	requireToolUseVerdict(t, outcome, raw)
 	assert.Equal(t, 1, reviewer.calls)
+}
+
+// The translators repair a tool call's unfinished arguments and report it as
+// tool_use, so a call the model was cut off in the middle of looks complete.
+// It must still come back unavailable, never reviewed.
+func TestNonClaudeTurn_AutoModeReviewNeverReviewsAToolCallCutOffByTheOutputLimit(t *testing.T) {
+	for _, stream := range []bool{true, false} {
+		upstream := map[bool]string{true: autoModeReviewUpstreamCutOffSSE, false: autoModeReviewUpstreamCutOffJSON}[stream]
+		t.Run(map[bool]string{true: "stream", false: "json"}[stream], func(t *testing.T) {
+			reviewer := newRecordingAutoModeReviewer(false, nil)
+			outcome, raw := serveAutoModeReviewTurn(t, context.Background(), reviewer, upstream, stream, true)
+			verdict := requireToolUseVerdict(t, outcome, raw)
+			assert.Equal(t, "unavailable", verdict.Get("type").Str, raw)
+			assert.Equal(t, "truncated", verdict.Get("reason").Str, raw)
+			assert.Zero(t, reviewer.calls)
+		})
+	}
 }

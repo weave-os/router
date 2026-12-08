@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sync/atomic"
 	"weave-os/router/internal/autoreview"
 	"weave-os/router/internal/routingpolicy"
 
@@ -109,7 +110,7 @@ func buildMessagesAttempt(ctx context.Context, deps messagesAttemptDeps, target 
 				usage = *deps.extractor
 			}
 			var translator translate.ResponseTranslator
-			attemptSink, finishReview, noticeErr := deps.prepareAttemptSink(actx, targetNotice)
+			attemptSink, usage, finishReview, noticeErr := deps.prepareAttemptSink(actx, targetNotice, usage)
 			if noticeErr != nil {
 				return func(err error) error { return err }, noticeErr
 			}
@@ -214,11 +215,11 @@ func buildMessagesAttempt(ctx context.Context, deps messagesAttemptDeps, target 
 				*deps.extractor = telemetry.NewUsageExtractor(d.Provider)
 				usage = *deps.extractor
 			}
-			attemptSink, finishReview, noticeErr := deps.prepareAttemptSink(actx, targetNotice)
+			attemptSink, outputLimitWatch, finishReview, noticeErr := deps.prepareAttemptSink(actx, targetNotice, nil)
 			if noticeErr != nil {
 				return func(err error) error { return err }, noticeErr
 			}
-			anthropicTr := translate.NewAnthropicSSETranslator(attemptSink, d.Model, nil).
+			anthropicTr := translate.NewAnthropicSSETranslator(attemptSink, d.Model, outputLimitWatch).
 				WithLogger(deps.log).
 				WithEstimatedInputTokens(deps.feats.Tokens).
 				WithEscapeNormalize(flags.BoolOr(ctx, flags.KeyEscapeNormalize, deps.svc.ingress.EscapeNormalize)).
@@ -257,11 +258,33 @@ func buildMessagesAttempt(ctx context.Context, deps messagesAttemptDeps, target 
 	}
 }
 
-func (deps messagesAttemptDeps) prepareAttemptSink(actx context.Context, notice translate.RouterNotice) (http.ResponseWriter, func() error, error) {
+func (deps messagesAttemptDeps) prepareAttemptSink(actx context.Context, notice translate.RouterNotice, usageSink translate.UsageSink) (http.ResponseWriter, translate.UsageSink, func() error, error) {
 	sink, err := deps.anthropicPrelude.prepare(actx, deps.sink, deps.preludeBuf, translate.FormatAnthropic, deps.env.Stream(), reconnectNoticeForAttempt(actx, deps.request.Header, notice))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	sink, finishReview := deps.autoReview.Wrap(actx, sink)
-	return sink, finishReview, nil
+	if deps.autoReview == nil {
+		return sink, usageSink, func() error { return nil }, nil
+	}
+	watch := &outputLimitWatch{inner: usageSink}
+	sink, finishReview := deps.autoReview.Wrap(actx, sink, watch.reached.Load)
+	return sink, watch, finishReview, nil
+}
+
+type outputLimitWatch struct {
+	inner   translate.UsageSink
+	reached atomic.Bool
+}
+
+func (w *outputLimitWatch) RecordProviderUsage(facts providerusage.Facts) {
+	if w.inner != nil {
+		w.inner.RecordProviderUsage(facts)
+	}
+}
+
+func (w *outputLimitWatch) RecordOutputLimitReached() {
+	w.reached.Store(true)
+	if w.inner != nil {
+		w.inner.RecordOutputLimitReached()
+	}
 }

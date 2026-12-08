@@ -40,25 +40,26 @@ func (u *streamedToolUse) pending(cutOff bool) PendingToolUse {
 }
 
 type stamper struct {
-	inner     http.ResponseWriter
-	ctx       context.Context
-	turn      *Turn
-	status    int
-	streaming bool
-	buffering bool
-	pending   []byte
-	body      bytes.Buffer
-	toolUses  map[int64]*streamedToolUse
-	order     []int64
-	lastIndex int64
-	settled   bool
+	inner              http.ResponseWriter
+	ctx                context.Context
+	turn               *Turn
+	outputLimitReached func() bool
+	status             int
+	streaming          bool
+	buffering          bool
+	pending            []byte
+	body               bytes.Buffer
+	toolUses           map[int64]*streamedToolUse
+	order              []int64
+	lastIndex          int64
+	settled            bool
 }
 
-func (t *Turn) Wrap(ctx context.Context, w http.ResponseWriter) (http.ResponseWriter, func() error) {
+func (t *Turn) Wrap(ctx context.Context, w http.ResponseWriter, outputLimitReached func() bool) (http.ResponseWriter, func() error) {
 	if t == nil {
 		return w, func() error { return nil }
 	}
-	s := &stamper{inner: w, ctx: ctx, turn: t, toolUses: map[int64]*streamedToolUse{}, lastIndex: -1}
+	s := &stamper{inner: w, ctx: ctx, turn: t, outputLimitReached: outputLimitReached, toolUses: map[int64]*streamedToolUse{}, lastIndex: -1}
 	return s, s.finish
 }
 
@@ -189,7 +190,7 @@ func (s *stamper) stampDelta(eventType, data []byte, payload gjson.Result) ([]by
 	s.settled = true
 	pending := make([]PendingToolUse, 0, len(s.order))
 	for _, index := range s.order {
-		pending = append(pending, s.toolUses[index].pending(stopReason.Str == stopReasonMaxTokens && index == s.lastIndex))
+		pending = append(pending, s.toolUses[index].pending(s.cutOff(stopReason.Str) && index == s.lastIndex))
 	}
 	stamped, err := sjson.SetRawBytes(append([]byte(nil), data...), "delta.safeguard_results", s.turn.Results(s.ctx, pending))
 	if err != nil {
@@ -217,7 +218,7 @@ func (s *stamper) stampedBody(body []byte) []byte {
 	}
 	blocks := response.Get("content").Array()
 	cutOff := -1
-	if response.Get("stop_reason").Str == stopReasonMaxTokens {
+	if s.cutOff(response.Get("stop_reason").Str) {
 		cutOff = len(blocks) - 1
 	}
 	var pending []PendingToolUse
@@ -236,4 +237,8 @@ func (s *stamper) stampedBody(body []byte) []byte {
 		return body
 	}
 	return stamped
+}
+
+func (s *stamper) cutOff(stopReason string) bool {
+	return stopReason == stopReasonMaxTokens || (s.outputLimitReached != nil && s.outputLimitReached())
 }
