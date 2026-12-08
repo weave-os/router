@@ -9172,7 +9172,7 @@ if [ "${1:-}" = "--record-turn" ]; then
     | jq -R -r 'fromjson? | select(.type=="assistant") | .message.model // empty' 2>/dev/null \
     | head -n 1 || true)"
   [ -n "$model" ] && [ "$model" != "<synthetic>" ] && [ "$model" != "weave-router" ] || exit 0
-  model="$(printf '%s' "$model" | sed -E 's/\[[^]]*\]$//; s/-[0-9]{8}$//')"
+  model="$(printf '%s' "$model" | sed -E 's/\[[^]]*\]$//; s/-[0-9]{8}$//; s/[^A-Za-z0-9._:/-]//g' | cut -c1-64)"
   model="${model#claude-}"
   [ -n "$model" ] || exit 0
   root="${XDG_CACHE_HOME:-$HOME/.cache}/weave-router/claude-status"

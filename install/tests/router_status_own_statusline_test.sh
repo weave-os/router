@@ -106,6 +106,21 @@ printf '{"session_id":"sess-malformed","transcript_path":"%s"}' "$transcript" \
 check "a malformed final transcript line does not hide the served model" \
   test "$(cat "$home/.cache/weave-router/claude-status/sess-malformed.turn" 2>/dev/null)" = "served opus-4-8"
 
+# A model id is upstream-controlled data. A terminal control sequence in it
+# must not reach the cache that status and /router-status print.
+transcript="$work/session-escape.jsonl"
+printf '%s\n' \
+  '{"type":"assistant","message":{"model":"claude-opus-4-8\u001b]0;title\u0007"}}' \
+  >"$transcript"
+printf '{"session_id":"sess-escape","transcript_path":"%s"}' "$transcript" \
+  | run_env "$home" ANTHROPIC_BASE_URL=http://127.0.0.1:9 \
+      bash "$helper" --record-turn
+escape_turn="$home/.cache/weave-router/claude-status/sess-escape.turn"
+check "control characters are stripped from the recorded model" \
+  bash -c '! LC_ALL=C grep -q "[[:cntrl:]]" "$1"' _ "$escape_turn"
+check "the terminal title sequence is not stored" \
+  bash -c '! grep -qF "]0;" "$1"' _ "$escape_turn"
+
 hook_out="$(printf '{"session_id":"sess-2787","prompt":"/router-status"}' \
   | run_env "$home" ANTHROPIC_BASE_URL=http://127.0.0.1:9 \
       ANTHROPIC_CUSTOM_HEADERS='X-Weave-Router-Key: rk_test' \
