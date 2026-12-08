@@ -709,7 +709,7 @@ if [ "${1:-}" = "--record-turn" ]; then
   model="$("${reverse[@]}" "$transcript" 2>/dev/null \
     | jq -R -r 'fromjson? | select(.type=="assistant") | .message.model // empty' 2>/dev/null \
     | head -n 1 || true)"
-  model="$(printf '%s' "$model" | sed -E 's/\[[^]]*\]$//; s/-[0-9]{8}$//; s/[^A-Za-z0-9._:/-]//g' | cut -c1-64)"
+  model="$(printf '%s' "$model" | sed -E 's/\[[^]]*\]$//; s/-[0-9]{8}$//' | LC_ALL=C tr -cd 'A-Za-z0-9._:/-' | cut -c1-64)"
   [ -n "$model" ] && [ "$model" != "synthetic" ] && [ "$model" != "weave-router" ] || exit 0
   model="${model#claude-}"
   [ -n "$model" ] || exit 0
@@ -1362,7 +1362,7 @@ if [ -n "$weave_render_state" ]; then
     transcript_model="failure"
   else
     transcript_model="$(normalize_model "$transcript_model")"
-    transcript_model="$(printf '%s' "$transcript_model" | sed -E 's/[^A-Za-z0-9._:/-]//g' | cut -c1-64)"
+    transcript_model="$(printf '%s' "$transcript_model" | LC_ALL=C tr -cd 'A-Za-z0-9._:/-' | cut -c1-64)"
   fi
   if [[ "$force_state" == APPLIED\ * ]]; then
     has_pin_record="true"

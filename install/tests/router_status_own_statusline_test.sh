@@ -123,6 +123,20 @@ check "the terminal title sequence is not stored" \
 check "sanitization keeps the model usable" \
   bash -c 'case "$(cat "$1")" in "served opus-4-8"*) exit 0 ;; *) exit 1 ;; esac' _ "$escape_turn"
 
+# A newline in the model id must not split the one-line cache.
+transcript="$work/session-newline.jsonl"
+printf '%s\n' \
+  '{"type":"assistant","message":{"model":"claude-opus-4-8\nserved evil"}}' \
+  >"$transcript"
+printf '{"session_id":"sess-newline","transcript_path":"%s"}' "$transcript" \
+  | run_env "$home" ANTHROPIC_BASE_URL=http://127.0.0.1:9 \
+      bash "$helper" --record-turn
+newline_turn="$home/.cache/weave-router/claude-status/sess-newline.turn"
+check "a newline in the model id cannot split the cache" \
+  test "$(wc -l <"$newline_turn")" = 1
+check "the newline case still starts with the served model" \
+  bash -c 'case "$(cat "$1")" in "served opus-4-8"*) exit 0 ;; *) exit 1 ;; esac' _ "$newline_turn"
+
 hook_out="$(printf '{"session_id":"sess-2787","prompt":"/router-status"}' \
   | run_env "$home" ANTHROPIC_BASE_URL=http://127.0.0.1:9 \
       ANTHROPIC_CUSTOM_HEADERS='X-Weave-Router-Key: rk_test' \
