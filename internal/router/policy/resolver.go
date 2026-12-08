@@ -385,35 +385,7 @@ func (r *Resolver) Resolve(req router.Request) ResolvedCandidates {
 			ambiguousRosterIDs[candidate.RosterID] = struct{}{}
 		}
 	}
-	r.offerSuccessorsUnderRetiredArms(&resolved)
-	return resolved
-}
-
-func (r *Resolver) offerSuccessorsUnderRetiredArms(resolved *ResolvedCandidates) {
-	for retired, successor := range catalog.RetiredModels {
-		retiredModel, known := catalog.PricedModel(retired)
-		successorModel, serving := catalog.ByID(successor)
-		if !known || !serving {
-			continue
-		}
-		successorRosterID, retiredRosterID := r.mapper(successorModel), r.mapper(retiredModel)
-		if retiredRosterID == "" || successorRosterID == "" {
-			continue
-		}
-		if resolved.retiredArmSuccessor == nil {
-			resolved.retiredArmSuccessor = make(map[string]string, len(catalog.RetiredModels))
-		}
-		resolved.retiredArmSuccessor[retiredRosterID] = successorRosterID
-		binding, offered := resolved.ByRosterID[successorRosterID]
-		if !offered {
-			continue
-		}
-		if _, taken := resolved.ByRosterID[retiredRosterID]; taken {
-			continue
-		}
-		resolved.ByRosterID[retiredRosterID] = binding
-		resolved.retiredRosterIDs = append(resolved.retiredRosterIDs, retiredRosterID)
-	}
+	return r.withSuccessorsUnderRetiredArms(resolved)
 }
 
 func imageEligibleBindings(bindings []catalog.IndexedBinding, imageCount int) []catalog.IndexedBinding {
@@ -456,31 +428,6 @@ func splitEffort(armID string) (string, string) {
 		}
 	}
 	return armID, ""
-}
-
-func estimatedCostUSD(req router.Request, pricing catalog.Pricing) float64 {
-	pricing = pricing.ForInputTokens(req.EstimatedInputTokens)
-	outputTokens := expectedOutputTokens(req)
-	return (float64(req.EstimatedInputTokens)*pricing.InputUSDPer1M +
-		float64(outputTokens)*pricing.OutputUSDPer1M) / 1_000_000
-}
-
-func requiredContextTokens(req router.Request) int {
-	return max(req.EstimatedInputTokens, 0) + expectedOutputTokens(req)
-}
-
-func exceedsContextWindow(req router.Request, catalogID string, contextWindow int) bool {
-	if _, admitted := req.Candidates.OverflowAdmittedModels[catalogID]; admitted {
-		return false
-	}
-	return requiredContextTokens(req) > contextWindow
-}
-
-func expectedOutputTokens(req router.Request) int {
-	if req.RoutingKnobs == nil || req.RoutingKnobs.ExpectedOutputTokens == nil {
-		return 0
-	}
-	return max(*req.RoutingKnobs.ExpectedOutputTokens, 0)
 }
 
 type candidateContext struct {
