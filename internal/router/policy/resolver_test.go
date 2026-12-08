@@ -189,6 +189,43 @@ func TestResolverAdmitsExtendedContextModelPastTheOldWindow(t *testing.T) {
 	assert.Empty(t, resolved.Diagnostics)
 }
 
+func TestResolverDropsBindingsThatCannotCarryTheContextBeta(t *testing.T) {
+	resolver := policy.NewResolver(
+		set("claude-opus-4-7"),
+		set(providers.ProviderOpenAIGateway),
+		catalogRosterID,
+		policy.ProviderPolicy{},
+	)
+
+	resolved := resolver.Resolve(router.Request{EstimatedInputTokens: 200_001})
+
+	assert.Empty(t, resolved.Candidates, "an OpenAI-spec route cannot carry a 200K+ prompt to Claude")
+	assert.Contains(t, resolved.Diagnostics, policy.Diagnostic{
+		CatalogID: "claude-opus-4-7",
+		RosterID:  "claude-opus-4-7",
+		Reason:    policy.ExclusionContextWindow,
+	})
+}
+
+func TestResolverKeepsTheWiderBindingWhenBothRoutesAreEnabled(t *testing.T) {
+	resolver := policy.NewResolver(
+		set("claude-opus-4-7"),
+		set(providers.ProviderAnthropic, providers.ProviderOpenAIGateway),
+		catalogRosterID,
+		policy.ProviderPolicy{},
+	)
+
+	resolved := resolver.Resolve(router.Request{EstimatedInputTokens: 200_001})
+
+	require.Equal(t, []string{"claude-opus-4-7"}, resolved.CandidateModels())
+	require.NotEmpty(t, resolved.Candidates)
+	assert.Equal(t, providers.ProviderAnthropic, resolved.Candidates[0].Provider)
+	for _, candidate := range resolved.Candidates {
+		assert.NotEqual(t, providers.ProviderOpenAIGateway, candidate.Provider,
+			"the 200K binding must be dropped, not chosen")
+	}
+}
+
 func TestResolverIncludesExpectedOutputInContextBudget(t *testing.T) {
 	resolver := policy.NewResolver(
 		set("claude-opus-4-8"),

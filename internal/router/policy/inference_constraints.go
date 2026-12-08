@@ -81,7 +81,7 @@ func constraintViolation(constraint Constraint, request router.Request, budget B
 			return fmt.Sprintf("provider %q has no catalog or custom binding for the model", binding.Provider)
 		}
 	case ConstraintContextWindow:
-		if exceedsContextWindow(request, binding.CatalogID, catalog.ContextWindowFor(binding.CatalogID)) {
+		if exceedsContextWindow(request, binding.CatalogID, catalog.ContextWindowForBinding(binding.CatalogID, binding.Provider)) {
 			return "request does not fit the model context window"
 		}
 	case ConstraintModelExclusions:
