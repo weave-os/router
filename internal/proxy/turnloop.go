@@ -292,6 +292,7 @@ func (s *Service) runTurnLoop(
 			res.CallerModelPassthrough = true
 			return res, err
 		}
+		recordClientModelReplacement(ctx, &res)
 		return s.routeWithoutPin(ctx, strategy, req, res, reqHeaders, false, sessionpin.Pin{})
 	}
 	forceModelSessionKey := deriveForceModelSessionKeyForRequest(ctx, env, apiKeyID, threadSessionKey)
@@ -347,6 +348,7 @@ func (s *Service) runTurnLoop(
 			res.CallerModelPassthrough = true
 			return res, nil
 		}
+		recordClientModelReplacement(ctx, &res)
 	}
 	if router.ClassifiesThreads(res.Strategy) {
 		return s.runClassifierTurn(ctx, strategy, req, res, threadSessionKey)

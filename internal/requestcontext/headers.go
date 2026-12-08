@@ -11,6 +11,8 @@ const (
 	HeaderRouterContextVersion      = "x-router-context-version"
 	HeaderRouterFallbackFrom        = "x-router-fallback-from"
 	HeaderRouterFallbackAttempt     = "x-router-fallback-attempt"
+	HeaderRouterFallbackFromModel   = "x-router-fallback-from-model"
+	HeaderRouterFallbackReason      = "x-router-fallback-reason"
 	HeaderRouterCostUSD             = "x-router-cost-usd"
 	HeaderRouterCostInputUSD        = "x-router-cost-input-usd"
 	HeaderRouterCostOutputUSD       = "x-router-cost-output-usd"

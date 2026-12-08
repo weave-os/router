@@ -178,7 +178,7 @@ func (b *nativeSearchBuffer) Write(p []byte) (int, error) {
 }
 
 func copyNativeSearchHeaders(w http.ResponseWriter, headers http.Header) {
-	for _, name := range []string{requestcontext.HeaderRouterDecision, requestcontext.HeaderRouterProvider, requestcontext.HeaderRouterModel, requestcontext.HeaderRouterContextWindow, requestcontext.HeaderRouterContextEstimate, requestcontext.HeaderRouterContextReserve, requestcontext.HeaderRouterContextEstimateKind, requestcontext.HeaderRouterContextVersion, requestcontext.HeaderRouterFallbackFrom, requestcontext.HeaderRouterFallbackAttempt, requestcontext.HeaderRouterCostUSD, requestcontext.HeaderRouterCostInputUSD, requestcontext.HeaderRouterCostOutputUSD, requestcontext.HeaderRouterCacheReadTokens, requestcontext.HeaderRouterCacheCreationTokens, "X-Request-Id", "Retry-After"} {
+	for _, name := range []string{requestcontext.HeaderRouterDecision, requestcontext.HeaderRouterProvider, requestcontext.HeaderRouterModel, requestcontext.HeaderRouterContextWindow, requestcontext.HeaderRouterContextEstimate, requestcontext.HeaderRouterContextReserve, requestcontext.HeaderRouterContextEstimateKind, requestcontext.HeaderRouterContextVersion, requestcontext.HeaderRouterFallbackFrom, requestcontext.HeaderRouterFallbackAttempt, requestcontext.HeaderRouterFallbackFromModel, requestcontext.HeaderRouterFallbackReason, requestcontext.HeaderRouterCostUSD, requestcontext.HeaderRouterCostInputUSD, requestcontext.HeaderRouterCostOutputUSD, requestcontext.HeaderRouterCacheReadTokens, requestcontext.HeaderRouterCacheCreationTokens, "X-Request-Id", "Retry-After"} {
 		if values := headers.Values(name); len(values) > 0 {
 			w.Header()[http.CanonicalHeaderKey(name)] = append([]string(nil), values...)
 		}

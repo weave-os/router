@@ -215,6 +215,7 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 	credentialCtx := credentials.ResolveAndInjectCredentials(ctx, decision.Provider, decision.Model, r.Header)
 
 	setDecisionHeaders(w.Header(), decision)
+	setClientModelReplacementHeaders(w.Header(), routeRes)
 	setContextEstimateHeaders(w.Header(), overflowEstimate, outputReserve)
 	if !agentShadowMode {
 		s.setFeedbackLinkHeader(ctx, w, facts.InstallationID, facts.ExternalID, facts.RequestID, auth.UserIDFrom(ctx))
