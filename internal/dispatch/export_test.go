@@ -17,5 +17,5 @@ const (
 // UsableForTest applies the cooldown filter to an explicit binding list, so
 // tests can use synthetic models that are not in the catalog.
 func (h *BindingHealth) UsableForTest(catalogID string, bindings []catalog.ProviderBinding) []catalog.ProviderBinding {
-	return h.usable(nil, catalogID, bindings, nil)
+	return h.usable(catalogID, bindings, nil)
 }

@@ -1,7 +1,6 @@
 package dispatch
 
 import (
-	"log/slog"
 	"maps"
 	"slices"
 
@@ -20,7 +19,6 @@ type BindingRequest struct {
 	UserForced               bool
 	ForceModel               bool
 	Health                   *BindingHealth
-	Log                      *slog.Logger
 }
 
 func OrderedBindings(req BindingRequest) []catalog.ProviderBinding {
@@ -32,7 +30,7 @@ func OrderedBindings(req BindingRequest) []catalog.ProviderBinding {
 		}
 		return []catalog.ProviderBinding{{Provider: decision.Provider}}
 	}
-	return req.Health.usable(req.Log, decision.Model, orderedKeyedBindings(req), req.CallerFundedProviders)
+	return req.Health.usable(decision.Model, orderedKeyedBindings(req), req.CallerFundedProviders)
 }
 
 func orderedKeyedBindings(req BindingRequest) []catalog.ProviderBinding {

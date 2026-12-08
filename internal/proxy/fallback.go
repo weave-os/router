@@ -15,7 +15,6 @@ import (
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/ingress"
-	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
@@ -61,7 +60,6 @@ func (s *Service) resolveBindingsForDispatch(ctx context.Context, decision route
 		UserForced: routingpolicy.IsUserForcedReason(decision.Reason),
 		ForceModel: decision.UserForcedModel(),
 		Health:     s.engine.BindingHealth(),
-		Log:        observability.FromContext(ctx),
 	}
 	if s.shouldFailover(ctx) && s.credentials.KeyedProviders != nil {
 		req.DeploymentKeyedProviders = s.credentials.KeyedProviders

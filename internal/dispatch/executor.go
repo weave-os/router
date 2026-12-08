@@ -8,7 +8,6 @@ import (
 
 	"weave-os/router/internal/inference"
 	"weave-os/router/internal/providers"
-	"weave-os/router/internal/requestcontext"
 )
 
 type AttemptFunc func(ctx context.Context, attempt Attempt, client providers.Client) error
@@ -236,13 +235,7 @@ func (e *Executor) Run(ctx context.Context, req inference.InvocationRequest, pla
 				return result, nil
 			}
 			lastErr = attemptErr
-			creds := requestcontext.CredentialsFromContext(attemptCtx)
-			deploymentKeyed := creds == nil || (creds.Source == "" && len(creds.APIKey) == 0 && creds.BaseURL == "" && !creds.OAuth)
-			if transport.DeploymentKeyed != nil {
-				deploymentKeyed = transport.DeploymentKeyed(attemptCtx)
-			}
-			e.bindingHealth.strikeModelNotFound(attemptCtx, target, deploymentKeyed, attemptErr)
-			reason := failureReason(attemptErr)
+			reason := e.attemptFailureReason(attemptCtx, target, transport, attemptErr)
 			if transport.committed() {
 				record(attempt, inference.AttemptOutcomeFailed, reason, attemptErr, started)
 				return fail(attemptErr, FailureReasonCommitted)
@@ -306,6 +299,12 @@ func (e *Executor) Run(ctx context.Context, req inference.InvocationRequest, pla
 
 func (t Transport) committed() bool {
 	return t.Committed != nil && t.Committed()
+}
+
+func (e *Executor) attemptFailureReason(attemptCtx context.Context, target inference.Target, transport Transport, err error) string {
+	deploymentKeyed := transport.DeploymentKeyed == nil || transport.DeploymentKeyed(attemptCtx)
+	e.bindingHealth.strikeModelNotFound(attemptCtx, target, deploymentKeyed, err)
+	return failureReason(err)
 }
 
 func (t Transport) reset() {

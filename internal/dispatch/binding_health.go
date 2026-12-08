@@ -2,7 +2,6 @@ package dispatch
 
 import (
 	"context"
-	"log/slog"
 	"sync"
 	"time"
 
@@ -50,11 +49,7 @@ func (h *BindingHealth) Struck(provider, upstreamID string) bool {
 	if !ok {
 		return false
 	}
-	expiry, ok := value.(time.Time)
-	if !ok {
-		h.struck.CompareAndDelete(key, value)
-		return false
-	}
+	expiry, _ := value.(time.Time)
 	if h.now().Before(expiry) {
 		return true
 	}
@@ -62,7 +57,7 @@ func (h *BindingHealth) Struck(provider, upstreamID string) bool {
 	return false
 }
 
-func (h *BindingHealth) usable(_ *slog.Logger, catalogID string, bindings []catalog.ProviderBinding, callerFunded map[string]struct{}) []catalog.ProviderBinding {
+func (h *BindingHealth) usable(catalogID string, bindings []catalog.ProviderBinding, callerFunded map[string]struct{}) []catalog.ProviderBinding {
 	if !h.enabled() || len(bindings) < 2 {
 		return bindings
 	}
