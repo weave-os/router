@@ -1,6 +1,6 @@
 {
   "schema_version": "inference_policy_registry_v2",
-  "registry_revision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843",
+  "registry_revision": "sha256:e79d252f1d64426509430ce59b38c37b2b8775a2dfa7d60c6523e2c9964ebe14",
   "policies": [
     {
       "purpose": "agent_shadow_evaluation",
@@ -69,6 +69,40 @@
       },
       "fallback": {
         "kind": "binding"
+      },
+      "migration_status": "executor"
+    },
+    {
+      "optional": true,
+      "fixed_provider": "fireworks",
+      "purpose": "auto_mode_review",
+      "dispatch_class": "auxiliary_inference",
+      "policy_id": "aux-auto-mode-review",
+      "policy_revision": "1",
+      "owner": "@steventohme",
+      "rationale": "Answer Claude Code's server-side auto-mode review on turns a non-Claude model served, through Fireworks; a failure marks the turn's tool uses unavailable so the client denies them, and inference is funded by Weave.",
+      "selection_strategy": "fixed_catalog",
+      "candidate_source": "fixed_catalog",
+      "fixed_catalog_models": [
+        "z-ai/glm-5.3-flash"
+      ],
+      "hard_constraints": [
+        "catalog_binding",
+        "context_window",
+        "model_exclusions",
+        "provider_exclusions"
+      ],
+      "override_precedence": [
+        "policy_default"
+      ],
+      "budget": {
+        "source": "policy",
+        "max_attempts": 1,
+        "timeout_millis": 10000,
+        "max_output_tokens": 2048
+      },
+      "fallback": {
+        "kind": "none"
       },
       "migration_status": "executor"
     },

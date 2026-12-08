@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"time"
+	"weave-os/router/internal/autoreview"
 
 	"weave-os/router/internal/translate"
 	"weave-os/router/internal/websearch"
@@ -39,6 +40,8 @@ type Formats struct {
 	ScopedSearchRequirement     bool
 	SearchRequirementDecayTurns int
 	WebSearch                   websearch.Executor
+	AutoModeReview              bool
+	AutoModeReviewer            autoreview.Reviewer
 }
 
 const DefaultSearchRequirementDecayTurns = 3

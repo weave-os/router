@@ -165,6 +165,7 @@ const (
 	KeyPlanUserClusterLists                 Key = "plan_user_cluster_lists"
 	KeyRouteDecisionFormat                  Key = "route_decision_format"
 	KeyRouteDecisionModels                  Key = "route_decision_models"
+	KeyAutoModeReview                       Key = "auto_mode_review"
 )
 
 type Definition struct {

@@ -10,6 +10,7 @@ const (
 	PurposeOpenAIResponses          Purpose = "openai_responses"
 	PurposeGeminiGenerateContent    Purpose = "gemini_generate_content"
 	PurposeEscalationJudge          Purpose = "escalation_judge"
+	PurposeAutoModeReview           Purpose = "auto_mode_review"
 	PurposeHandoverSummary          Purpose = "handover_summary"
 	PurposePrecompactionSummary     Purpose = "precompaction_summary"
 	PurposeTitleGeneration          Purpose = "title_generation"

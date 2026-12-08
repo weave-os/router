@@ -10,6 +10,7 @@ const (
 	PurposeOpenAIResponses          = inference.PurposeOpenAIResponses
 	PurposeGeminiGenerateContent    = inference.PurposeGeminiGenerateContent
 	PurposeEscalationJudge          = inference.PurposeEscalationJudge
+	PurposeAutoModeReview           = inference.PurposeAutoModeReview
 	PurposeHandoverSummary          = inference.PurposeHandoverSummary
 	PurposePrecompactionSummary     = inference.PurposePrecompactionSummary
 	PurposeTitleGeneration          = inference.PurposeTitleGeneration
@@ -36,6 +37,7 @@ var knownPurposes = []Purpose{
 	PurposeOpenAIResponses,
 	PurposeGeminiGenerateContent,
 	PurposeEscalationJudge,
+	PurposeAutoModeReview,
 	PurposeHandoverSummary,
 	PurposePrecompactionSummary,
 	PurposeTitleGeneration,

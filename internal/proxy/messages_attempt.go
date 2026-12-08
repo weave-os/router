@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"weave-os/router/internal/autoreview"
 	"weave-os/router/internal/routingpolicy"
 
 	"weave-os/router/internal/dispatch"
@@ -41,6 +42,7 @@ type messagesAttemptDeps struct {
 	streamCost              *streamCostWriter
 	extractor               **telemetry.UsageExtractor
 	toolValidator           *toolcheck.Validator
+	autoReview              *autoreview.Turn
 }
 
 func buildMessagesAttempt(ctx context.Context, deps messagesAttemptDeps, target router.Decision, targetOpts translate.EmitOptions, targetMarker string, fundingCtx context.Context) (dispatch.UpstreamAttempt, error) {
@@ -107,7 +109,7 @@ func buildMessagesAttempt(ctx context.Context, deps messagesAttemptDeps, target 
 				usage = *deps.extractor
 			}
 			var translator translate.ResponseTranslator
-			attemptSink, noticeErr := deps.anthropicPrelude.prepare(actx, deps.sink, deps.preludeBuf, translate.FormatAnthropic, deps.env.Stream(), reconnectNoticeForAttempt(actx, deps.request.Header, targetNotice))
+			attemptSink, finishReview, noticeErr := deps.prepareAttemptSink(actx, targetNotice)
 			if noticeErr != nil {
 				return func(err error) error { return err }, noticeErr
 			}
@@ -152,7 +154,7 @@ func buildMessagesAttempt(ctx context.Context, deps messagesAttemptDeps, target 
 					deps.streamCut.NoteCut(err)
 					err = emitAnthropicSSEErrorEvent(deps.sink, attributeStreamError(actx, d.Provider, err))
 				}
-				finErr := finalizeAfterProxy(finalizeAfterProxy(err, toolNames.Finalize), translator.Finalize)
+				finErr := finalizeAfterProxy(finalizeAfterProxy(finalizeAfterProxy(err, toolNames.Finalize), translator.Finalize), finishReview)
 				*deps.respSummary = translator.Summary()
 				return finErr
 			}
@@ -212,7 +214,7 @@ func buildMessagesAttempt(ctx context.Context, deps messagesAttemptDeps, target 
 				*deps.extractor = telemetry.NewUsageExtractor(d.Provider)
 				usage = *deps.extractor
 			}
-			attemptSink, noticeErr := deps.anthropicPrelude.prepare(actx, deps.sink, deps.preludeBuf, translate.FormatAnthropic, deps.env.Stream(), reconnectNoticeForAttempt(actx, deps.request.Header, targetNotice))
+			attemptSink, finishReview, noticeErr := deps.prepareAttemptSink(actx, targetNotice)
 			if noticeErr != nil {
 				return func(err error) error { return err }, noticeErr
 			}
@@ -236,7 +238,7 @@ func buildMessagesAttempt(ctx context.Context, deps messagesAttemptDeps, target 
 					err = emitAnthropicSSEErrorEvent(deps.sink, attributeStreamError(actx, d.Provider, err))
 				}
 				err = finalizeAfterProxy(err, geminiTr.Finalize)
-				finErr := finalizeAfterProxy(err, anthropicTr.Finalize)
+				finErr := finalizeAfterProxy(finalizeAfterProxy(err, anthropicTr.Finalize), finishReview)
 				*deps.respSummary = anthropicTr.Summary()
 				return finErr
 			}
@@ -253,4 +255,13 @@ func buildMessagesAttempt(ctx context.Context, deps messagesAttemptDeps, target 
 	default:
 		return nil, fmt.Errorf("%w: %s (no translation path defined for inbound Anthropic Messages)", ErrProviderNotConfigured, target.Provider)
 	}
+}
+
+func (deps messagesAttemptDeps) prepareAttemptSink(actx context.Context, notice translate.RouterNotice) (http.ResponseWriter, func() error, error) {
+	sink, err := deps.anthropicPrelude.prepare(actx, deps.sink, deps.preludeBuf, translate.FormatAnthropic, deps.env.Stream(), reconnectNoticeForAttempt(actx, deps.request.Header, notice))
+	if err != nil {
+		return nil, nil, err
+	}
+	sink, finishReview := deps.autoReview.Wrap(actx, sink)
+	return sink, finishReview, nil
 }
