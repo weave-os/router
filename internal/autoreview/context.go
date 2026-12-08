@@ -26,12 +26,12 @@ func requestedReview(safeguards gjson.Result) (gjson.Result, bool) {
 	return gjson.Result{}, false
 }
 
-func renderClassifierContext(context gjson.Result) string {
-	if !context.IsObject() {
+func renderClassifierContext(classifierContext gjson.Result) string {
+	if !classifierContext.IsObject() {
 		return "{}"
 	}
-	fields := selectedFields(context, classifierContextKeys)
-	if gitState := context.Get("git_state"); gitState.IsObject() {
+	fields := selectedFields(classifierContext, classifierContextKeys)
+	if gitState := classifierContext.Get("git_state"); gitState.IsObject() {
 		fields = append(fields, promptJSON("git_state")+":"+joinObject(selectedFields(gitState, gitStateKeys)))
 	}
 	return joinObject(fields)

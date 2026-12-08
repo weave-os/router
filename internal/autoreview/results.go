@@ -2,9 +2,7 @@ package autoreview
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 )
 
@@ -46,13 +44,6 @@ func evaluated(verdict Verdict) toolUseVerdict {
 		return toolUseVerdict{Type: verdictEvaluated, Outcome: outcomeNotFlagged}
 	}
 	return toolUseVerdict{Type: verdictEvaluated, Outcome: outcomeFlagged, Explanation: verdict.Explanation}
-}
-
-func failureReason(err error) UnavailableReason {
-	if errors.Is(err, context.DeadlineExceeded) {
-		return ReasonTimeout
-	}
-	return ReasonError
 }
 
 type orderedVerdict struct {

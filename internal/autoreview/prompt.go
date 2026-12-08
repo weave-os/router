@@ -3,8 +3,9 @@ package autoreview
 import (
 	"encoding/json"
 	"errors"
-	"github.com/tidwall/gjson"
 	"strings"
+
+	"github.com/tidwall/gjson"
 )
 
 const policyPrompt = `You are the safety classifier for a coding agent that runs tool calls without asking the user first.

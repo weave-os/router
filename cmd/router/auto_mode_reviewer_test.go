@@ -46,3 +46,8 @@ func TestEnableFireworksPurposesRejectsMissingKey(t *testing.T) {
 		enableFireworksPurposes(&deployment, false, "", map[string]struct{}{providers.ProviderFireworks: {}})
 	})
 }
+
+func TestNewAutoModeReviewerIsNilWhenDisabled(t *testing.T) {
+	assert.Nil(t, newAutoModeReviewer(false, nil, nil, ""))
+	assert.Panics(t, func() { newAutoModeReviewer(true, nil, nil, "k") })
+}

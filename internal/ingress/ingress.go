@@ -40,7 +40,7 @@ type Formats struct {
 	ScopedSearchRequirement     bool
 	SearchRequirementDecayTurns int
 	WebSearch                   websearch.Executor
-	AutoModeReview              bool
+	AutoModeReviewDefault       bool
 	AutoModeReviewer            autoreview.Reviewer
 }
 

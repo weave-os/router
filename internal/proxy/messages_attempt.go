@@ -215,11 +215,11 @@ func buildMessagesAttempt(ctx context.Context, deps messagesAttemptDeps, target 
 				*deps.extractor = telemetry.NewUsageExtractor(d.Provider)
 				usage = *deps.extractor
 			}
-			attemptSink, outputLimitWatch, finishReview, noticeErr := deps.prepareAttemptSink(actx, targetNotice, nil)
+			attemptSink, usageWatch, finishReview, noticeErr := deps.prepareAttemptSink(actx, targetNotice, nil)
 			if noticeErr != nil {
 				return func(err error) error { return err }, noticeErr
 			}
-			anthropicTr := translate.NewAnthropicSSETranslator(attemptSink, d.Model, outputLimitWatch).
+			anthropicTr := translate.NewAnthropicSSETranslator(attemptSink, d.Model, usageWatch).
 				WithLogger(deps.log).
 				WithEstimatedInputTokens(deps.feats.Tokens).
 				WithEscapeNormalize(flags.BoolOr(ctx, flags.KeyEscapeNormalize, deps.svc.ingress.EscapeNormalize)).

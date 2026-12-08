@@ -194,6 +194,7 @@ func (s *stamper) stampDelta(eventType, data []byte, payload gjson.Result) ([]by
 	}
 	stamped, err := sjson.SetRawBytes(append([]byte(nil), data...), "delta.safeguard_results", s.turn.Results(s.ctx, pending))
 	if err != nil {
+		s.turn.log.Error("Failed to add auto-mode verdicts to the final message_delta; sending it without safeguard_results", "err", err, "tool_uses", len(pending))
 		return nil, false
 	}
 	var out bytes.Buffer
@@ -234,6 +235,7 @@ func (s *stamper) stampedBody(body []byte) []byte {
 	}
 	stamped, err := sjson.SetRawBytes(body, "safeguard_results", s.turn.Results(s.ctx, pending))
 	if err != nil {
+		s.turn.log.Error("Failed to add auto-mode verdicts to the response body; sending it without safeguard_results", "err", err, "tool_uses", len(pending))
 		return body
 	}
 	return stamped

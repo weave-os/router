@@ -10,7 +10,7 @@ import (
 )
 
 func (f Formats) AutoModeReviewTurn(ctx context.Context, env *translate.RequestEnvelope, requestID string, log *slog.Logger) *autoreview.Turn {
-	if f.AutoModeReviewer == nil || !flags.BoolOr(ctx, flags.KeyAutoModeReview, f.AutoModeReview) {
+	if f.AutoModeReviewer == nil || !flags.BoolOr(ctx, flags.KeyAutoModeReview, f.AutoModeReviewDefault) {
 		return nil
 	}
 	return autoreview.NewTurn(f.AutoModeReviewer, env.AnthropicField("safeguards"), env.AnthropicField("messages"), requestID, log)

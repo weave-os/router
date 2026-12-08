@@ -3,6 +3,7 @@ package autoreview
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -77,7 +78,7 @@ func (t *Turn) review(ctx context.Context, toolUses []ToolUse) (Review, Unavaila
 		}
 	}
 	started := time.Now()
-	reviewCtx, cancel := context.WithTimeout(ctx, Timeout)
+	reviewCtx, cancel := context.WithTimeout(ctx, ReviewTimeout)
 	defer cancel()
 	review, err := t.reviewer.Review(reviewCtx, Request{
 		RequestID:         t.requestID,
@@ -87,7 +88,10 @@ func (t *Turn) review(ctx context.Context, toolUses []ToolUse) (Review, Unavaila
 	})
 	duration := time.Since(started).Milliseconds()
 	if err != nil {
-		reason := failureReason(err)
+		reason := ReasonError
+		if errors.Is(err, context.DeadlineExceeded) {
+			reason = ReasonTimeout
+		}
 		t.log.Warn("Auto-mode review failed; marking tool uses unavailable", "err", err, "reason", reason, "tool_uses", len(toolUses), "duration_ms", duration)
 		return Review{}, reason
 	}

@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-const Timeout = 10 * time.Second
+const ReviewTimeout = 10 * time.Second
 
 type ToolUse struct {
 	ID    string          `json:"id"`
