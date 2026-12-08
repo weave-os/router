@@ -54,9 +54,6 @@ func (d *NoticeDelivery) SetRoutedModel(model string) {
 	}
 }
 
-// SetPreludeBuffer gives the sink the response's prelude buffer, which may sit
-// below the observer chain wrapped around the client. A final JSON body can
-// discard an uncommitted SSE prelude there instead of concatenating formats.
 func (s *protocolNoticeSink) SetPreludeBuffer(w http.ResponseWriter) {
 	s.prelude = w
 }
@@ -235,9 +232,6 @@ func (s *protocolNoticeSink) WriteJSONFinal(payload []byte) error {
 		if prelude.Committed() || prelude.PreludeSent() {
 			return ErrJSONFinalAfterCommit
 		}
-		// The notice prelude is still buffered, not delivered. A JSON body is
-		// a non-stream response, so discard the SSE bytes and commit JSON
-		// instead of concatenating the two formats.
 		prelude.Discard()
 		prelude.Seal()
 	} else if committed, ok := s.client.(interface{ Committed() bool }); ok && committed.Committed() {

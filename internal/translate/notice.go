@@ -87,10 +87,6 @@ type NoticeSink interface {
 
 var ErrInvalidNotice = errors.New("router notice requires identity, provenance, kind and text")
 
-// ErrJSONFinalAfterCommit means a stream request's upstream returned a JSON
-// body after a notice prelude had already committed the response as SSE. The
-// body cannot be delivered as JSON at that point; callers should surface the
-// failed turn rather than concatenate the two wire formats.
 var ErrJSONFinalAfterCommit = errors.New("translate: cannot deliver a JSON response after SSE was committed")
 
 type NoticeDelivery struct {
