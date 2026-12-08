@@ -135,13 +135,28 @@ function gitConfig(key: string): string | undefined {
 
 let cachedIdentity: Identity | undefined;
 
+export function getUserEmailFilePath(): string {
+	return path.join(getAgentDir(), ".weave_user_email");
+}
+
+/** The address the installer wrote after consent, or undefined. */
+function readConsentedEmail(): string | undefined {
+	try {
+		const line = fs.readFileSync(getUserEmailFilePath(), "utf-8").split("\n")[0]?.trim();
+		return line && line.includes("@") && line.length <= 128 ? line : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 /**
- * Read identity uncached. The email comes only from WEAVE_USER_EMAIL: pi has no
- * point where it can ask before sending, so a git user.email is never used.
- * The name falls back to git user.name.
+ * Read identity uncached. The email comes from WEAVE_USER_EMAIL, else the
+ * installer's consented email file. pi has no point where it can ask before
+ * sending, so a git user.email or a models.json header is never used. The name
+ * falls back to git user.name.
  */
 export function readIdentity(): Identity {
-	const email = process.env.WEAVE_USER_EMAIL?.trim();
+	const email = process.env.WEAVE_USER_EMAIL?.trim() || readConsentedEmail();
 	const name = process.env.WEAVE_USER_NAME?.trim() || gitConfig("user.name");
 	return { email: email || undefined, name: name || undefined };
 }

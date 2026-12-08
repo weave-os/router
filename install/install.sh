@@ -1405,6 +1405,20 @@ write_opencode_config() {
 # (authHeader:false keeps Authorization free for BYOK). Re-running rewrites
 # `.providers.weave` in place; uninstall strips it. chmod 600 — holds the key.
 #
+# write_pi_user_email records the address resolve_user_email settled on. That
+# address always carries consent, so the pi runtime reads this file rather than
+# a models.json header an older installer may have filled from git config. An
+# empty address removes the file.
+write_pi_user_email() {
+  local email_file="$1" address="$2"
+  if [ -z "$address" ]; then
+    rm -f "$email_file"
+    return 0
+  fi
+  ( umask 077; printf '%s\n' "$address" >"$email_file" )
+  chmod 600 "$email_file"
+}
+
 # Usage: write_pi_models_config <models_file> <base_url> <api_key> [user_email] [user_name]
 write_pi_models_config() {
   local config_file="$1"
@@ -1989,8 +2003,11 @@ if [ "$mode" = "setup" ]; then
   fi
   if [ -n "$setup_handoff" ]; then
     if [ -s "$setup_handoff" ]; then
-      identity_resolved="1"
-      { IFS= read -r shared_key || true; IFS= read -r shared_email || true; } <"$setup_handoff"
+      email_decided=""
+      { IFS= read -r shared_key || true; IFS= read -r shared_email || true; IFS= read -r email_decided || true; } <"$setup_handoff"
+      # Only a real decision (an address, or an opt-out at a prompt) binds the
+      # Codex run; otherwise it falls back to its own installed address.
+      [ "$email_decided" = "1" ] && identity_resolved="1"
     fi
     rm -f "$setup_handoff"
   fi
@@ -2634,12 +2651,14 @@ elif [ "$target" = "pi" ]; then
   pi_models_file="$pi_dir/models.json"
   pi_settings_file="$pi_dir/settings.json"
   pi_key_file="$pi_dir/.weave_router_key"
+  pi_email_file="$pi_dir/.weave_user_email"
 
   if [ "$scope" = "project" ] || [ -n "$install_dir" ]; then
     refuse_if_symlink "$pi_dir"
     refuse_if_symlink "$pi_models_file"
     refuse_if_symlink "$pi_settings_file"
     refuse_if_symlink "$pi_key_file"
+    refuse_if_symlink "$pi_email_file"
   fi
 
   mkdir -p "$pi_dir"
@@ -6380,6 +6399,7 @@ rewrite_installed_key() {
     opencode) write_opencode_config "$opencode_config_file" "$base_url" "$key" "$user_email" "$user_name" ;;
     pi)
       write_pi_models_config "$pi_models_file" "$base_url" "$key" "$user_email" "$user_name"
+      write_pi_user_email "$pi_email_file" "$user_email"
       printf '%s\n' "$key" >"$pi_key_file"
       chmod 600 "$pi_key_file"
       ;;
@@ -6490,12 +6510,17 @@ announce_done() {
 
 # write_setup_handoff passes this run's key and identity choice to the next
 # client a multi-client `setup` installs, so each is asked for only once. A key
-# the router did not accept is not passed on.
+# the router did not accept is not passed on. The third line marks whether the
+# email is a decision: an address, or an empty answer from a run that could
+# prompt (an opt-out). An empty email nobody was asked about is not one.
 write_setup_handoff() {
   [ -n "${WEAVE_SETUP_HANDOFF_FILE:-}" ] && [ -f "$WEAVE_SETUP_HANDOFF_FILE" ] || return 0
-  local shared_key=""
+  local shared_key="" email_decided=""
   [ "$key_verdict" = "valid" ] && shared_key="$api_key"
-  printf '%s\n%s\n' "$shared_key" "$user_email" >"$WEAVE_SETUP_HANDOFF_FILE"
+  if [ -n "$user_email" ] || { [ "$non_interactive" != "true" ] && [ "$quiet" != "true" ] && tty_openable; }; then
+    email_decided="1"
+  fi
+  printf '%s\n%s\n%s\n' "$shared_key" "$user_email" "$email_decided" >"$WEAVE_SETUP_HANDOFF_FILE"
 }
 
 
@@ -8221,6 +8246,7 @@ fi
 
 if [ "$target" = "pi" ]; then
   write_pi_models_config "$pi_models_file" "$base_url" "$api_key" "$user_email" "$user_name"
+  write_pi_user_email "$pi_email_file" "$user_email"
   ok "pi models config written to $pi_models_file"
   write_pi_settings_config "$pi_settings_file"
   ok "pi settings written to $pi_settings_file (provider weave + $npm_package_name)"
@@ -8245,7 +8271,8 @@ if [ "$target" = "pi" ]; then
     for entry in \
       ".pi/models.json" \
       ".pi/settings.json" \
-      ".pi/.weave_router_key"
+      ".pi/.weave_router_key" \
+      ".pi/.weave_user_email"
     do
       if [ ! -f "$gitignore" ] || ! grep -qxF "$entry" "$gitignore"; then
         append_gitignore_entry "$gitignore" "$entry"

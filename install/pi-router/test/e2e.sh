@@ -141,6 +141,12 @@ else
   bad "identity header missing in models.json"
 fi
 
+if [ "$(cat "$PI_DIR/.weave_user_email" 2>/dev/null)" = "e2e@workweave.ai" ]; then
+  ok "consented identity email file written"
+else
+  bad "consented identity email file missing or wrong"
+fi
+
 PERM="$(stat -f '%Lp' "$PI_DIR/.weave_router_key" 2>/dev/null || stat -c '%a' "$PI_DIR/.weave_router_key" 2>/dev/null || echo '?')"
 if [ "$PERM" = "600" ]; then
   ok "key file mode 600"
@@ -181,18 +187,24 @@ fi
 STRIPPED="$(jq 'del(.packages)' "$PI_DIR/settings.json")"
 printf '%s\n' "$STRIPPED" >"$PI_DIR/settings.json"
 
+# The unit suite asserts identity with no consented email on disk, so it runs
+# against a copy of the agent dir without the installer's email file.
+UNIT_PI_DIR="$WORK/.pi-unit"
+cp -R "$PI_DIR" "$UNIT_PI_DIR"
+rm -f "$UNIT_PI_DIR/.weave_user_email"
+
 # -------------------------------------------------------------------------
 phase "Phase 2 — generated pricing + savings contract"
 # Loading the focused node:test suite through pi exercises the same TypeScript
 # loader and module resolution that the published extension uses. The wrapper
 # deliberately is not named *.test.ts because Pi 0.74 excludes those paths.
-if with_timeout 30 env PI_CODING_AGENT_DIR="$PI_DIR" \
+if with_timeout 30 env PI_CODING_AGENT_DIR="$UNIT_PI_DIR" \
   pi -e "$UNIT_SUITE" --no-session --offline --model weave/auto \
   -p "Run the unit suite." >"$WORK/unit.out" 2>&1 </dev/null; then
   if [ "$(grep -Ec '^(✔ |ok [0-9]+ - )' "$WORK/unit.out" || true)" = "136" ]; then
     ok "pricing, force-model, UI, compaction, served-window, and LSP unit suite passed"
   else
-    bad "unit suite did not report all 134 passes (see $WORK/unit.out)"
+    bad "unit suite did not report all 136 passes (see $WORK/unit.out)"
   fi
 else
   bad "unit suite failed to load through pi (see $WORK/unit.out)"
@@ -312,6 +324,39 @@ if [ "$(jqcount '.app=="pi" and .key_present==true and .key_suffix=="abcd"')" -g
   ok "resolved key from key file + baseUrl from models.json (no env)"
 else
   bad "on-disk resolution failed (see $WORK/resolve.out)"
+fi
+
+# The email must come from the extension's registered headers, so drop it from
+# the models.json headers pi applies on its own. A git user.email is present to
+# prove it never stands in for the installer's email file.
+cp "$PI_DIR/models.json" "$WORK/models.json.saved"
+jq 'del(.providers.weave.headers["X-Weave-User-Email"])' "$WORK/models.json.saved" >"$PI_DIR/models.json"
+printf '[user]\n\temail = dev@example.invalid\n' >"$WORK/gitconfig"
+DISK_EMAIL_BEFORE="$(jqcount '.path=="/v1/messages" and .email=="e2e@workweave.ai"')"
+with_timeout 90 env -u WEAVE_ROUTER_KEY -u WEAVE_ROUTER_URL -u WEAVE_USER_EMAIL -u WEAVE_USER_NAME \
+  PI_CODING_AGENT_DIR="$PI_DIR" GIT_CONFIG_GLOBAL="$WORK/gitconfig" \
+  pi -e "$EXT" --no-session --offline --model weave/auto \
+  -p "Resolve credentials from disk." >"$WORK/resolve-email.out" 2>&1 </dev/null || true
+if [ "$(jqcount '.path=="/v1/messages" and .email=="e2e@workweave.ai"')" -gt "$DISK_EMAIL_BEFORE" ]; then
+  ok "installer-confirmed email registered with no WEAVE_USER_EMAIL"
+else
+  bad "installer-confirmed email not sent from disk (see $WORK/resolve-email.out)"
+fi
+
+[ -f "$PI_DIR/.weave_user_email" ] && mv "$PI_DIR/.weave_user_email" "$WORK/weave_user_email.saved"
+NO_EMAIL_BEFORE="$(jqcount '.path=="/v1/messages" and .email==null')"
+EMAIL_BEFORE="$(jqcount '.path=="/v1/messages" and .email!=null')"
+with_timeout 90 env -u WEAVE_ROUTER_KEY -u WEAVE_ROUTER_URL -u WEAVE_USER_EMAIL -u WEAVE_USER_NAME \
+  PI_CODING_AGENT_DIR="$PI_DIR" GIT_CONFIG_GLOBAL="$WORK/gitconfig" \
+  pi -e "$EXT" --no-session --offline --model weave/auto \
+  -p "Resolve credentials from disk." >"$WORK/resolve-no-email.out" 2>&1 </dev/null || true
+[ -f "$WORK/weave_user_email.saved" ] && mv "$WORK/weave_user_email.saved" "$PI_DIR/.weave_user_email"
+mv "$WORK/models.json.saved" "$PI_DIR/models.json"
+if [ "$(jqcount '.path=="/v1/messages" and .email==null')" -gt "$NO_EMAIL_BEFORE" ] && \
+   [ "$(jqcount '.path=="/v1/messages" and .email!=null')" = "$EMAIL_BEFORE" ]; then
+  ok "no email registered without the installer's email file, even with a git user.email"
+else
+  bad "email sent without the installer's email file (see $WORK/resolve-no-email.out)"
 fi
 
 # -------------------------------------------------------------------------
