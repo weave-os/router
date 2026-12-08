@@ -57,8 +57,13 @@ fail() {
 }
 
 run() {
-  env -u WEAVE_ROUTER_KEY -u XDG_DATA_HOME HOME="$home" PATH="$test_path" NO_COLOR=1 "$@"
+  env -u WEAVE_ROUTER_KEY -u XDG_DATA_HOME -u ZDOTDIR HOME="$home" PATH="$test_path" SHELL=/bin/zsh NO_COLOR=1 "$@"
 }
+
+path_marker='# Weave Router: run agy through the router (npx @weave-os/router --uninstall --antigravity removes it)'
+path_export='export PATH="$HOME/.weave/bin:$PATH"'
+agy_cli_path_line='export PATH="$HOME/.local/bin:$PATH"'
+printf '%s\n' 'alias ll="ls -l"' '# Added by Antigravity CLI installer' "$agy_cli_path_line" >"$home/.zshrc"
 
 install_with_key() {
   run env WEAVE_ROUTER_KEY="$1" bash "$installer" --antigravity --quiet --non-interactive \
@@ -68,6 +73,12 @@ install_with_key() {
 install_with_key rk_antigravity_one || fail "install failed"
 
 [ -x "$launcher" ] || fail "launcher is not executable"
+[ "$(tail -n 2 "$home/.zshrc")" = "$(printf '%s\n%s' "$path_marker" "$path_export")" ] \
+  || fail "install did not put ~/.weave/bin last in .zshrc: $(cat "$home/.zshrc")"
+[ "$(head -n 3 "$home/.zshrc")" = "$(printf '%s\n' 'alias ll="ls -l"' '# Added by Antigravity CLI installer' "$agy_cli_path_line")" ] \
+  || fail "install changed the existing .zshrc lines: $(cat "$home/.zshrc")"
+[ ! -e "$home/.bashrc" ] || fail "a zsh install wrote .bashrc"
+printf '%s\n' "$agy_cli_path_line" >>"$home/.zshrc"
 [ "$(stat -c %a "$key_file" 2>/dev/null || stat -f %Lp "$key_file")" = "600" ] || fail "key file is not 0600"
 [ "$(cat "$settings")" = '{"theme":"dark"}' ] || fail "settings.json was modified"
 grep -Fq rk_antigravity_one "$launcher" && fail "launcher embeds the router key"
@@ -110,6 +121,9 @@ rm "$app_entry"
 mv "$work/app-entry.owned" "$app_entry"
 
 install_with_key rk_antigravity_two || fail "reinstall failed"
+[ "$(grep -Fxc "$path_marker" "$home/.zshrc")" = 1 ] || fail "reinstall duplicated the PATH line: $(cat "$home/.zshrc")"
+[ "$(tail -n 2 "$home/.zshrc")" = "$(printf '%s\n%s' "$path_marker" "$path_export")" ] \
+  || fail "reinstall did not move the PATH line after a later Antigravity CLI line: $(cat "$home/.zshrc")"
 output="$(HOME="$home" PATH="$home/.weave/bin:$test_path" agy)"
 [ "$(head -n 1 <<<"$output")" = "key=rk_antigravity_two" ] || fail "reinstall did not rotate the key: $output"
 
@@ -125,6 +139,25 @@ run bash "$uninstaller" --antigravity >/dev/null 2>&1 || fail "uninstall failed"
 [ ! -e "$key_file" ] || fail "uninstall left the key file"
 [ ! -e "$app_launcher" ] || fail "uninstall left the App launcher"
 [ ! -e "$app_entry" ] || fail "uninstall left the desktop entry"
+grep -Fq "$path_marker" "$home/.zshrc" && fail "uninstall left the PATH line in .zshrc"
+[ "$(cat "$home/.zshrc")" = "$(printf '%s\n' 'alias ll="ls -l"' '# Added by Antigravity CLI installer' "$agy_cli_path_line" "$agy_cli_path_line")" ] \
+  || fail "uninstall changed other .zshrc lines: $(cat "$home/.zshrc")"
+
+printf '%s\n' '[ -f ~/.bashrc ] && . ~/.bashrc' >"$home/.profile"
+env -u WEAVE_ROUTER_KEY -u XDG_DATA_HOME HOME="$home" PATH="$mac_bin:$test_path" SHELL=/bin/bash NO_COLOR=1 \
+  WEAVE_ROUTER_KEY=rk_antigravity_bash bash "$installer" --antigravity --quiet --non-interactive \
+  --base-url http://127.0.0.1:9 --email dev@example.com >/dev/null 2>&1 || fail "macOS bash install failed"
+for rc in "$home/.bashrc" "$home/.profile"; do
+  [ "$(tail -n 1 "$rc")" = "$path_export" ] || fail "macOS bash install did not put ~/.weave/bin on PATH in $rc"
+done
+[ ! -e "$home/.bash_profile" ] || fail "macOS bash install created .bash_profile, hiding .profile"
+output="$(env -i HOME="$home" PATH="$test_path" bash --norc --noprofile -c '. "$HOME/.bashrc"; type -P agy')"
+[ "$output" = "$launcher" ] || fail "a new bash shell does not resolve agy to the launcher: $output"
+env -u WEAVE_ROUTER_KEY HOME="$home" PATH="$mac_bin:$test_path" NO_COLOR=1 \
+  bash "$uninstaller" --antigravity >/dev/null 2>&1 || fail "macOS bash uninstall failed"
+[ "$(cat "$home/.profile")" = '[ -f ~/.bashrc ] && . ~/.bashrc' ] || fail "uninstall left .profile changed: $(cat "$home/.profile")"
+[ -s "$home/.bashrc" ] && fail "uninstall left lines in a .bashrc it created: $(cat "$home/.bashrc")"
+cp "$home/.zshrc" "$work/zshrc.before-sandbox"
 
 sandbox="$work/sandbox"
 mkdir -p "$sandbox"
@@ -134,6 +167,7 @@ run env WEAVE_ROUTER_KEY=rk_antigravity_sandbox bash "$installer" --antigravity 
 [ ! -e "$app_entry" ] || fail "sandbox install replaced the user App entry"
 run bash "$uninstaller" --antigravity --dir "$sandbox" >/dev/null 2>&1 || fail "sandbox uninstall failed"
 [ ! -e "$sandbox/.weave/bin/antigravity-app" ] || fail "sandbox uninstall left the App launcher"
+cmp -s "$home/.zshrc" "$work/zshrc.before-sandbox" || fail "sandbox install changed the user .zshrc"
 
 printf '%s\n' '#!/usr/bin/env bash' 'echo mine' >"$launcher"
 chmod +x "$launcher"

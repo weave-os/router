@@ -2938,6 +2938,52 @@ LAUNCHER_EOF
   mv -f "$tmp" "$launcher"
 }
 
+# The launcher only routes agy once ~/.weave/bin precedes the Antigravity CLI's
+# own bin directory, which its installer prepends in the shell rc, so the PATH
+# line goes last in the rc files a new terminal of the user's shell reads.
+antigravity_path_marker='# Weave Router: run agy through the router (npx @weave-os/router --uninstall --antigravity removes it)'
+antigravity_path_export='export PATH="$HOME/.weave/bin:$PATH"'
+
+antigravity_shell_rc_files() {
+  local profile
+  case "$(basename "${SHELL:-}")" in
+    zsh) printf '%s\n' "${ZDOTDIR:-$HOME}/.zshrc" ;;
+    bash)
+      printf '%s\n' "$HOME/.bashrc"
+      # Terminal windows on macOS start login shells, which read only the first
+      # of these that exists.
+      [ "$(uname -s)" = "Darwin" ] || return 0
+      for profile in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+        [ -f "$profile" ] || continue
+        printf '%s\n' "$profile"
+        return 0
+      done
+      printf '%s\n' "$HOME/.bash_profile"
+      ;;
+  esac
+}
+
+put_antigravity_launcher_first_on_path() {
+  local rc rcs="" kept
+  while IFS= read -r rc; do
+    kept="$(awk -v marker="$antigravity_path_marker" -v line="$antigravity_path_export" '
+      $0 == marker { skip = 1; next }
+      skip && $0 == line { skip = 0; next }
+      { skip = 0; print }' "$rc" 2>/dev/null || true)"
+    # Rewritten in place so a symlinked dotfile stays a symlink.
+    if ! { [ -z "$kept" ] || printf '%s\n' "$kept"; printf '%s\n%s\n' "$antigravity_path_marker" "$antigravity_path_export"; } 2>/dev/null >"$rc"; then
+      warn "Could not write $rc; add $antigravity_path_export to the end of it so agy runs through the router."
+      continue
+    fi
+    rcs="${rcs:+$rcs, }$rc"
+  done < <(antigravity_shell_rc_files)
+  if [ -z "$rcs" ]; then
+    info "Put $HOME/.weave/bin first on your PATH, ahead of the Antigravity CLI, so agy runs through the router."
+    return 0
+  fi
+  ok "Put $HOME/.weave/bin first on PATH in $rcs; open a new terminal so agy runs through the router."
+}
+
 antigravity_app_entry_path() {
   case "$(uname -s)" in
     Darwin) printf '%s\n' "$HOME/Library/LaunchAgents/$antigravity_app_launchd_label.plist" ;;
@@ -8104,7 +8150,11 @@ if [ "$target" = "antigravity" ]; then
   fi
   verify_install
   announce_done "Antigravity CLI"
-  info "Put $(dirname "$antigravity_launcher") first on your PATH, ahead of the Antigravity CLI, so agy runs through the router."
+  if [ -n "$install_dir" ]; then
+    info "Put $(dirname "$antigravity_launcher") first on your PATH, ahead of the Antigravity CLI, so agy runs through the router."
+  else
+    put_antigravity_launcher_first_on_path
+  fi
   write_antigravity_app_launcher "$antigravity_app_launcher" "$antigravity_key_file" "${base_url%/}/antigravity"
   [ -n "$install_dir" ] || install_antigravity_app_entry "$antigravity_app_launcher"
   [ "$mode" = "update" ] || print_uninstall_hint
