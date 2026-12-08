@@ -72,7 +72,11 @@ export interface MetricsDetails {
 // read-only export credentials that cannot route or spend.
 export type APIKeyScope = "routing" | "analytics_read";
 
+export type APIKeyAttributionKind = "person" | "pipeline" | "project";
+
 export interface APIKey {
+  attribution_kind?: APIKeyAttributionKind;
+  attribution_label?: string;
   id: string;
   name: string | null;
   key_prefix: string;

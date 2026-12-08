@@ -40,3 +40,34 @@ Routed non-stream responses include `x-router-cost-usd`,
 responses cannot carry the final cost in HTTP headers because headers flush
 before usage is known; stream clients should read the `weave_cost` object on
 the final Anthropic `message_delta` usage event.
+
+## Routing-key attribution
+
+`PUT /admin/v1/keys/:id/attribution` is admin-only and updates an active routing
+key in the admin's installation. Send `{"kind":"pipeline","label":"Build"}`,
+`{"kind":"project","label":"Games"}`, or `{"kind":"person"}` to clear the label.
+Labels are trimmed; pipeline and project labels must contain 1–64 characters.
+
+- `200`: returns the key with `attribution_kind` and, when set,
+  `attribution_label`. Repeating the same values also returns `200`.
+- `400`: invalid JSON, kind, or label.
+- `404`: missing, revoked, non-routing, or cross-installation key.
+
+`POST /admin/v1/keys` also accepts optional `attribution_kind` and
+`attribution_label`; new keys default to `person`. Rotation copies attribution.
+
+`GET /internal/v1/analytics/usage` accepts `group_by=attribution` in addition to
+`user,api_key,served_model,requested_model`, which remain the default groups.
+
+| Groups | Output |
+| --- | --- |
+| `user` | Person or unkeyed traffic keeps its resolved user; pipeline and project traffic has null user fields and is grouped by kind and label. |
+| `attribution` | User fields are null. Person and unkeyed traffic share a bucket; pipeline and project traffic is grouped by kind and label. |
+| `user,attribution` | Same as `user`. |
+| Any of the above with `api_key` | Also groups by API key ID and name. |
+
+Person and unkeyed rows omit `attribution_kind` and `attribution_label`.
+The `emails` filter excludes pipeline and project traffic. The `api_key_ids`
+filter returns attribution for selected pipeline and project keys even when
+neither `user` nor `attribution` is grouped. Retagging between pages can change
+bucket membership even with a fixed ingestion cutoff.

@@ -271,24 +271,26 @@ type TelemetryDashboardFact struct {
 
 type TelemetryDrillDownRow struct {
 	TelemetryDashboardFact
-	PersonID       string
-	Linked         bool
-	DisplayName    string
-	Email          string
-	SessionID      string
-	ClientApp      string
-	RequestedModel string
-	Providers      []string
-	StartedAt      time.Time
-	FinishedAt     time.Time
+	PersonID         string
+	Linked           bool
+	DisplayName      string
+	Email            string
+	AttributionLabel string
+	SessionID        string
+	ClientApp        string
+	RequestedModel   string
+	Providers        []string
+	StartedAt        time.Time
+	FinishedAt       time.Time
 }
 
 type TelemetryIndividualFact struct {
 	TelemetryDashboardFact
-	PersonID    string
-	Linked      bool
-	DisplayName string
-	Email       string
+	PersonID         string
+	Linked           bool
+	DisplayName      string
+	Email            string
+	AttributionLabel string
 }
 
 type TelemetryActiveUsers struct {
