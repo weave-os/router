@@ -15,6 +15,6 @@ func autoModeReviewLane(ctx context.Context, headers http.Header, enabled, exclu
 	if !open || provider == providers.ProviderFireworks {
 		return autoreview.Lane{Provider: provider}, open
 	}
-	own := credentials.CustomerCredential(ctx, headers, provider)
+	own := credentials.CustomerCredential(ctx, headers, provider, policy.AutoModeReviewClaudeModel)
 	return autoreview.Lane{Provider: provider, Credentials: own}, own != nil
 }
