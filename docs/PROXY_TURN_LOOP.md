@@ -133,6 +133,24 @@ the synthetic summarizer call and are ignored for it.
 The guard is pinned by
 `TestTurnLoop_HandoverSkippedWhenStoredBYOKKeyIsForAnotherProvider`.
 
+## Client-model passthrough
+
+`X-Weave-Model-Passthrough: 1` serves a concrete main-loop model as-is. Before
+classifier input and the turn-loop passthrough check, a Claude Code subagent turn
+whose requested model canonicalizes to Weave Auto's `behavesAs` model
+(`claude-opus-5-5`) drops only client-model passthrough and continues through
+normal routing and session pins. Canonicalization lowercases and trims the ID,
+removes `[1m]` and effort suffixes, then folds separator spelling. Main-loop
+picks, other subagent models, force pins, routing-policy passthrough/assigned
+modes and the blind-experiment passthrough arm are unchanged.
+
+The installer's `CLAUDE_CODE_SUBAGENT_MODEL=weave-auto[1m]` covers only
+subagents that nothing else assigns a model to; Explore and Plan rely on the
+router check, and `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` is intentionally not set.
+Accepted deviation: an Opus `/model` pick with no stored force pin still sees that
+session's Opus subagents routed. The model ID each subagent type sends was not
+confirmed in a live Claude Code repro.
+
 ## Force-model name resolution
 
 - Matching is exact up to separator spelling: no prefix, substring or nearest
