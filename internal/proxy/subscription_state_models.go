@@ -162,7 +162,7 @@ func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispat
 	var throttleWaited time.Duration
 	var spentCodexModels map[string]struct{}
 	for len(includedModels) > 0 && rotationBudget.Remaining > 0 {
-		attemptModels, lastResort := sessionAttemptModels(ctx, s, includedModels, hasFixedTarget)
+		attemptModels, lastResort := sessionAttemptModels(ctx, s, in.SubscriptionStateHeaders, includedModels, hasFixedTarget)
 		attemptCtx, attemptReq := s.subscriptionStateRequest(ctx, request, attemptModels)
 		if len(attemptReq.Candidates.AllowedModels) == 0 && len(attemptModels) < len(lastResort) {
 			attemptCtx, attemptReq = s.subscriptionStateRequest(ctx, request, lastResort)

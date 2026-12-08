@@ -14,28 +14,33 @@ import (
 const sessionSpentPlanHold = 24 * time.Hour
 
 type sessionPlanLedger struct {
-	owner     string
-	now       time.Time
-	spent     *credentials.SessionSpentPlans
-	admission seatAdmission
+	owner       string
+	now         time.Time
+	spent       *credentials.SessionSpentPlans
+	admission   seatAdmission
+	callerPlans map[subscriptions.Provider]bool
 }
 
-func sessionPlanLedgerOf(ctx context.Context, s *Service) sessionPlanLedger {
-	return sessionPlanLedger{owner: sessionHoldOwner(ctx), now: s.clock.Now(), spent: &s.credentials.SessionSpentPlans, admission: seatAdmissionOf(s)}
+func sessionPlanLedgerOf(ctx context.Context, s *Service, headers http.Header) sessionPlanLedger {
+	codex, claude := credentials.PresentSubscriptionTokens(ctx, headers)
+	return sessionPlanLedger{
+		owner: sessionHoldOwner(ctx), now: s.clock.Now(), spent: &s.credentials.SessionSpentPlans, admission: seatAdmissionOf(s),
+		callerPlans: map[subscriptions.Provider]bool{subscriptions.ProviderCodex: codex != "", subscriptions.ProviderClaude: claude != ""},
+	}
 }
 
-func sessionAttemptModels(ctx context.Context, s *Service, included []string, fixedTarget bool) (attempt, lastResort []string) {
+func sessionAttemptModels(ctx context.Context, s *Service, headers http.Header, included []string, fixedTarget bool) (attempt, lastResort []string) {
 	if fixedTarget {
 		return included, included
 	}
-	lastResort = sessionPlanLedgerOf(ctx, s).withoutSpentPlans(ctx, included)
+	lastResort = sessionPlanLedgerOf(ctx, s, headers).withoutSpentPlans(ctx, included)
 	return s.withoutHeldSubscriptionModels(ctx, lastResort), lastResort
 }
 
 func leaveFailedSubscriptionTarget(ctx context.Context, s *Service, headers http.Header, target router.Decision, err error) {
 	s.holdSessionOffSubscriptionPool(ctx, target.Provider, target.Model)
 	codexPlanSpent := codexPlanSpentForTurn(ctx, headers, s.credentials.UsageObserver, target.Provider, err, s.codexSubscriptionExhausted(ctx, headers))
-	sessionPlanLedgerOf(ctx, s).leaveFailed(ctx, target.Provider, target.Model, codexPlanSpent)
+	sessionPlanLedgerOf(ctx, s, headers).leaveFailed(ctx, target.Provider, target.Model, codexPlanSpent)
 }
 
 func (l sessionPlanLedger) withoutSpentPlans(ctx context.Context, models []string) []string {
@@ -50,7 +55,7 @@ func (l sessionPlanLedger) withoutSpentPlans(ctx context.Context, models []strin
 
 func (l sessionPlanLedger) leaveRecorded(ctx context.Context) {
 	for _, pool := range []subscriptions.Provider{subscriptions.ProviderClaude, subscriptions.ProviderCodex} {
-		if credentials.LinkedPlanSpent(ctx, pool, l.now, func(candidate credentials.ManagedSubscriptionCandidate) bool {
+		if !l.callerPlans[pool] && credentials.LinkedPlanSpent(ctx, pool, l.now, func(candidate credentials.ManagedSubscriptionCandidate) bool {
 			return pool == subscriptions.ProviderClaude && credentials.ClaudeSeatMayCarryOverage(ctx, l.admission.claudePlans.SeatPlan(candidate.AccountID))
 		}) {
 			l.leave(ctx, pool)
@@ -64,7 +69,7 @@ func (l sessionPlanLedger) leaveFailed(ctx context.Context, provider, model stri
 	case !compatible:
 	case pool == subscriptions.ProviderCodex && codexPlanSpent:
 		l.leave(ctx, pool)
-	case pool == subscriptions.ProviderClaude && credentials.LinkedPlanSpent(ctx, pool, l.now, func(candidate credentials.ManagedSubscriptionCandidate) bool {
+	case pool == subscriptions.ProviderClaude && !l.callerPlans[pool] && credentials.LinkedPlanSpent(ctx, pool, l.now, func(candidate credentials.ManagedSubscriptionCandidate) bool {
 		return l.admission.enterpriseSeat(ctx, candidate, provider, model)
 	}):
 		l.leave(ctx, pool)
