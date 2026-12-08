@@ -1735,8 +1735,37 @@ EOF
 #   1. Sibling file next to install.sh on disk (npm tarball / git checkout).
 #   2. WEAVE_UNINSTALL_URL override (self-hosters who fork).
 #   3. Default: raw.githubusercontent.com canonical copy (curl|sh path).
+strip_claude_weave_subagent_model_before_uninstall() {
+  command -v jq >/dev/null 2>&1 || return 0
+  local uninstall_scope="user" uninstall_dir="" claude_target="true" settings_root file cleaned
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --scope) uninstall_scope="${2:-}"; shift 2 ;;
+      --dir) uninstall_dir="${2:-}"; shift 2 ;;
+      --claude) claude_target="true"; shift ;;
+      --codex|--opencode|--pi|--antigravity|--copilot|--claude-desktop) claude_target="false"; shift ;;
+      *) shift ;;
+    esac
+  done
+  [ "$claude_target" = "true" ] || return 0
+  if [ -n "$uninstall_dir" ]; then
+    settings_root="$uninstall_dir/.claude"
+  elif [ "$uninstall_scope" = "project" ]; then
+    settings_root="$(git rev-parse --show-toplevel 2>/dev/null)/.claude" || return 0
+  else
+    settings_root="$HOME/.claude"
+  fi
+  [ ! -L "$settings_root" ] || return 0
+  for file in "$settings_root/settings.json" "$settings_root/settings.local.json"; do
+    [ -f "$file" ] && [ ! -L "$file" ] || continue
+    cleaned="$(jq 'if (.env.CLAUDE_CODE_SUBAGENT_MODEL == "weave-auto" or .env.CLAUDE_CODE_SUBAGENT_MODEL == "weave-auto[1m]") then .env |= del(.CLAUDE_CODE_SUBAGENT_MODEL) | (if (.env | length) == 0 then del(.env) else . end) else . end' "$file" 2>/dev/null)" || continue
+    printf '%s\n' "$cleaned" >"$file"
+  done
+}
+
 for arg in "$@"; do
   if [ "$arg" = "--uninstall" ]; then
+    strip_claude_weave_subagent_model_before_uninstall "$@"
     cleaned_args=()
     for a in "$@"; do
       [ "$a" = "--uninstall" ] || cleaned_args+=("$a")
@@ -9793,8 +9822,10 @@ write_claude_settings() {
   fi
 
   if [ "$scope" = "project" ] && [ -z "$install_dir" ]; then
-    jq -n --arg header "$custom_headers" --arg router_url "$base_url" --arg subagent_model "$CLAUDE_WEAVE_SUBAGENT_MODEL" '{
-      env: { ANTHROPIC_CUSTOM_HEADERS: $header, WEAVE_ROUTER_BASE_URL: $router_url, CLAUDE_CODE_SUBAGENT_MODEL: $subagent_model }
+    local inherited_subagent_model=""
+    inherited_subagent_model="$(jq -r 'select(.env.CLAUDE_CODE_SUBAGENT_MODEL != null and .env.CLAUDE_CODE_SUBAGENT_MODEL != "" and .env.CLAUDE_CODE_SUBAGENT_MODEL != "weave-auto" and .env.CLAUDE_CODE_SUBAGENT_MODEL != "weave-auto[1m]") | .env.CLAUDE_CODE_SUBAGENT_MODEL' "$settings_file" "$HOME/.claude/settings.json" 2>/dev/null | head -n1 || true)"
+    jq -n --arg header "$custom_headers" --arg router_url "$base_url" --arg subagent_model "$CLAUDE_WEAVE_SUBAGENT_MODEL" --arg inherited_subagent_model "$inherited_subagent_model" '{
+      env: ({ ANTHROPIC_CUSTOM_HEADERS: $header, WEAVE_ROUTER_BASE_URL: $router_url } + (if $inherited_subagent_model == "" then {CLAUDE_CODE_SUBAGENT_MODEL: $subagent_model} else {} end))
     }' >"$tmp_patch"
     if [ -f "$local_settings_file" ]; then
       # Also strip ANTHROPIC_BASE_URL: `off` in project scope points this file
@@ -9804,7 +9835,7 @@ write_claude_settings() {
       # a fresh key and reports success.
       merged="$(jq -s '.[0] as $a | .[1] as $b
         | $a
-        | .env = (($a.env // {} | del(.ANTHROPIC_AUTH_TOKEN, .ANTHROPIC_CUSTOM_HEADERS, .ANTHROPIC_BASE_URL) | (if .CLAUDE_CODE_AUTO_MODE_SERVER == "0" and ($a.env.ANTHROPIC_CUSTOM_HEADERS // "" | tostring | test("(^|\n)X-Weave-Router-Key:")) then del(.CLAUDE_CODE_AUTO_MODE_SERVER) else . end)) + ($b.env // {}))
+        | .env = (($a.env // {} | del(.ANTHROPIC_AUTH_TOKEN, .ANTHROPIC_CUSTOM_HEADERS, .ANTHROPIC_BASE_URL) | (if (.CLAUDE_CODE_SUBAGENT_MODEL == "weave-auto" or .CLAUDE_CODE_SUBAGENT_MODEL == "weave-auto[1m]") then del(.CLAUDE_CODE_SUBAGENT_MODEL) else . end) | (if .CLAUDE_CODE_AUTO_MODE_SERVER == "0" and ($a.env.ANTHROPIC_CUSTOM_HEADERS // "" | tostring | test("(^|\n)X-Weave-Router-Key:")) then del(.CLAUDE_CODE_AUTO_MODE_SERVER) else . end)) + ($b.env // {}))
         | (($a.env.CLAUDE_CODE_SUBAGENT_MODEL // "") as $user_subagent | if $user_subagent != "" and $user_subagent != "weave-auto" and $user_subagent != "weave-auto[1m]" then .env.CLAUDE_CODE_SUBAGENT_MODEL = $user_subagent else . end)
         | (if (.env | length) == 0 then del(.env) else . end)
         | del(.apiKeyHelper)

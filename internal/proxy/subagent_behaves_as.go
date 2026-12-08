@@ -30,6 +30,9 @@ func subagentBehavesAsReroute(ctx context.Context, requestedModel string, turnTy
 	if turnType != turntype.SubAgentDispatch || !auth.ClientModelPassthroughFrom(ctx) {
 		return false
 	}
+	if app := requestcontext.ClientIdentityFrom(ctx).ClientApp; app != "" && app != requestcontext.ClientAppClaudeCode {
+		return false
+	}
 	if _, source := callerRoutingState(ctx); source != callerRoutingSourceClientModel {
 		return false
 	}
