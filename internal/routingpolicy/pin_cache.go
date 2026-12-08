@@ -43,7 +43,14 @@ func CacheWarm(pin sessionpin.Pin, now time.Time) bool {
 	if pin.LastTurnEndedAt.IsZero() {
 		return false
 	}
-	return now.Sub(pin.LastTurnEndedAt) < providers.CacheTTLFor(pin.Provider)
+	return now.Sub(pin.LastTurnEndedAt) < recordedOrProviderCacheTTL(pin)
+}
+
+func recordedOrProviderCacheTTL(pin sessionpin.Pin) time.Duration {
+	if state, ok := pin.ModelCaches[sessionpin.BaseModelOf(pin.Model)]; ok && state.WriteTTLSeconds > 0 {
+		return time.Duration(state.WriteTTLSeconds) * time.Second
+	}
+	return providers.CacheTTLFor(pin.Provider)
 }
 
 func PinCacheCold(pin sessionpin.Pin, prefixBroken bool, now time.Time) bool {
