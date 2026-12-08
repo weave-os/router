@@ -235,9 +235,7 @@ func (e *Executor) Run(ctx context.Context, req inference.InvocationRequest, pla
 				return result, nil
 			}
 			lastErr = attemptErr
-			deploymentKeyed := transport.DeploymentKeyed != nil && transport.DeploymentKeyed(attemptCtx)
-			e.bindingHealth.strikeModelNotFound(attemptCtx, target, deploymentKeyed, attemptErr)
-			reason := failureReason(attemptErr)
+			reason := e.bindingHealth.classifyAttemptFailure(attemptCtx, target, transport, attemptErr)
 			if transport.committed() {
 				record(attempt, inference.AttemptOutcomeFailed, reason, attemptErr, started)
 				return fail(attemptErr, FailureReasonCommitted)

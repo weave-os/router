@@ -77,12 +77,14 @@ func (h *BindingHealth) usable(catalogID string, bindings []catalog.ProviderBind
 	return kept
 }
 
-func (h *BindingHealth) strikeModelNotFound(ctx context.Context, target inference.Target, deploymentKeyed bool, err error) {
+func (h *BindingHealth) classifyAttemptFailure(ctx context.Context, target inference.Target, transport Transport, err error) string {
+	deploymentKeyed := transport.DeploymentKeyed != nil && transport.DeploymentKeyed(ctx)
 	if !h.enabled() || !providers.IsUpstreamModelNotFoundBody(err) || !deploymentKeyed {
-		return
+		return failureReason(err)
 	}
 	h.Strike(target.Provider, catalog.UpstreamIDFor(target.CatalogID, target.UpstreamID))
 	observability.FromContext(ctx).Info("Binding struck after model_not_found", "provider", target.Provider, "model", target.CatalogID, "cooldown_seconds", int(h.ttl/time.Second))
+	return failureReason(err)
 }
 
 func boundUpstreamID(catalogID string, binding catalog.ProviderBinding) string {
