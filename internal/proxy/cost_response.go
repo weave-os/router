@@ -158,7 +158,7 @@ func (w *streamCostWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.finalized {
-		return len(p), nil
+		return 0, io.ErrClosedPipe
 	}
 	if w.pending.Len() == 0 {
 		trimmed := bytes.TrimSpace(p)

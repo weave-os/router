@@ -338,7 +338,8 @@ func (d *NoticeDelivery) Finalize() error {
 	if !ok {
 		d.pending = nil
 		d.scanner.Reset()
-		return ErrStreamIncomplete
+		d.failure = ErrStreamIncomplete
+		return d.failure
 	}
 	providerContent, err := d.beforeEvent(event)
 	if err != nil {

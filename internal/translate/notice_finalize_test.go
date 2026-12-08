@@ -69,6 +69,19 @@ func TestNoticeDeliveryRejectsTruncatedJSONData(t *testing.T) {
 	assert.Empty(t, rec.Body.String(), "half a JSON payload must not be terminated and delivered as a complete event")
 }
 
+func TestNoticeDeliveryLatchesIncompleteTail(t *testing.T) {
+	rec := httptest.NewRecorder()
+	delivery := newStreamingAnthropicDelivery(rec)
+	delivery.WriteHeader(http.StatusOK)
+	_, err := delivery.Write([]byte("event: message_stop\ndata: {\"type\":\"message_stop\""))
+	require.NoError(t, err)
+	require.ErrorIs(t, delivery.Finalize(), translate.ErrStreamIncomplete)
+	require.ErrorIs(t, delivery.Finalize(), translate.ErrStreamIncomplete, "a second finalize must not report success")
+
+	_, err = delivery.Write([]byte("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"))
+	require.ErrorIs(t, err, translate.ErrStreamIncomplete, "writes after a rejected tail must be refused")
+}
+
 func TestNoticeDeliveryAcceptsMultiLineSSEData(t *testing.T) {
 	rec := httptest.NewRecorder()
 	delivery := newStreamingAnthropicDelivery(rec)

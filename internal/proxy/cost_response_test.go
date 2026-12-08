@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -284,6 +285,10 @@ func TestStreamCostWriterFinalizeWritesPendingTail(t *testing.T) {
 	require.NotContains(t, rec.Body.String(), "message_stop")
 
 	require.NoError(t, writer.Finalize())
+	assert.Equal(t, "event: message_start\ndata: {}\n\nevent: message_stop\ndata: {}\n\n", rec.Body.String())
+
+	_, err = writer.Write([]byte("event: ping\ndata: {}\n\n"))
+	require.ErrorIs(t, err, io.ErrClosedPipe, "a write after finalize must not be acknowledged")
 	assert.Equal(t, "event: message_start\ndata: {}\n\nevent: message_stop\ndata: {}\n\n", rec.Body.String())
 }
 
