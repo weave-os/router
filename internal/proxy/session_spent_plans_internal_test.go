@@ -29,10 +29,10 @@ func TestCallerLoginKeepsItsPlanWhenLinkedSeatsAreSpent(t *testing.T) {
 	models := []string{stateClaudeModel, stateCodexModel}
 
 	callerLogin := http.Header{"Authorization": {"Bearer sk-ant-oat01-caller"}}
-	attempt, _ := sessionAttemptModels(turn(), svc, callerLogin, models, false)
+	attempt, _ := sessionAttemptModels(turn(), svc, callerLogin, models, false, admitsAll)
 	require.Equal(t, models, attempt, "the caller's own Claude login can still serve")
 
-	attempt, _ = sessionAttemptModels(turn(), svc, http.Header{}, models, false)
+	attempt, _ = sessionAttemptModels(turn(), svc, http.Header{}, models, false, admitsAll)
 	require.Equal(t, []string{stateCodexModel}, attempt, "without a caller login the spent linked plan is left")
 }
 
@@ -45,7 +45,7 @@ func TestCodexExtraCreditsDoNotKeepARecordedSpentPlan(t *testing.T) {
 	})
 	ctx = context.WithValue(ctx, ClientIdentityContextKey{}, ClientIdentity{SessionID: "codex-extra-credits-session"})
 
-	attempt, _ := sessionAttemptModels(ctx, svc, http.Header{}, []string{stateClaudeModel, stateCodexModel}, false)
+	attempt, _ := sessionAttemptModels(ctx, svc, http.Header{}, []string{stateClaudeModel, stateCodexModel}, false, admitsAll)
 	require.Equal(t, []string{stateClaudeModel}, attempt, "admission refuses a seat with recorded quota exhaustion even with extra credits, so the plan is left")
 }
 
@@ -61,7 +61,7 @@ func TestSpentCallerClaudeLoginIsLeftForTheSession(t *testing.T) {
 
 	leaveFailedSubscriptionTarget(ctx, svc, callerLogin, router.Decision{Provider: providers.ProviderAnthropic, Model: stateClaudeModel}, spent)
 
-	attempt, _ := sessionAttemptModels(ctx, svc, callerLogin, []string{stateClaudeModel, stateCodexModel}, false)
+	attempt, _ := sessionAttemptModels(ctx, svc, callerLogin, []string{stateClaudeModel, stateCodexModel}, false, admitsAll)
 	require.Equal(t, []string{stateCodexModel}, attempt, "a caller Claude login that reported its quota spent is not retried")
 }
 
@@ -78,13 +78,35 @@ func TestOnlyRemainingPlanReturnsOnceItsSeatsReset(t *testing.T) {
 	codexSeat := &auth.SubscriptionAccount{ID: "codex-seat", Provider: auth.SubscriptionProviderCodex, Enabled: true, State: auth.SubscriptionAccountStateActive}
 	both := []string{stateClaudeModel, stateCodexModel}
 
-	attempt, _ := sessionAttemptModels(turn(claudeSeat, codexSeat), svc, http.Header{}, both, false)
+	attempt, _ := sessionAttemptModels(turn(claudeSeat, codexSeat), svc, http.Header{}, both, false, admitsAll)
 	require.Equal(t, []string{stateCodexModel}, attempt, "the spent Claude plan is left")
 
 	now = reset.Add(time.Minute)
-	attempt, _ = sessionAttemptModels(turn(claudeSeat, codexSeat), svc, http.Header{}, both, false)
+	attempt, _ = sessionAttemptModels(turn(claudeSeat, codexSeat), svc, http.Header{}, both, false, admitsAll)
 	require.Equal(t, []string{stateCodexModel}, attempt, "a reset plan stays left while another plan can serve")
 
-	attempt, _ = sessionAttemptModels(turn(claudeSeat), svc, http.Header{}, []string{stateClaudeModel}, false)
+	attempt, _ = sessionAttemptModels(turn(claudeSeat), svc, http.Header{}, []string{stateClaudeModel}, false, admitsAll)
 	require.Equal(t, []string{stateClaudeModel}, attempt, "a reset plan returns when it is the only subscription left")
+}
+
+func admitsAll(string) bool { return true }
+
+func TestResetPlanReturnsWhenTheRequestExcludesEveryOtherPlan(t *testing.T) {
+	now := time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)
+	svc := wireCredentialPorts(&Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), clock: func() time.Time { return now }})
+	reset := now.Add(time.Hour)
+	turn := func(seats ...*auth.SubscriptionAccount) context.Context {
+		ctx := flags.WithOverrides(credentials.WithManagedSubscriptionUsage(context.Background()), flags.Overrides{Bools: map[flags.Key]bool{flags.KeyClaudeEnterpriseOnly: false}})
+		ctx = credentials.WithManagedSubscriptionCandidates(ctx, seats)
+		return context.WithValue(ctx, ClientIdentityContextKey{}, ClientIdentity{SessionID: "excluded-alternative-session"})
+	}
+	claudeSeat := &auth.SubscriptionAccount{ID: "claude-seat", Provider: auth.SubscriptionProviderClaude, Enabled: true, State: auth.SubscriptionAccountStateExhausted, CooldownUntil: &reset}
+	codexSeat := &auth.SubscriptionAccount{ID: "codex-seat", Provider: auth.SubscriptionProviderCodex, Enabled: true, State: auth.SubscriptionAccountStateActive}
+	both := []string{stateClaudeModel, stateCodexModel}
+	_, _ = sessionAttemptModels(turn(claudeSeat, codexSeat), svc, http.Header{}, both, false, admitsAll)
+
+	now = reset.Add(time.Minute)
+	claudeOnly := func(model string) bool { return model == stateClaudeModel }
+	_, lastResort := sessionAttemptModels(turn(claudeSeat, codexSeat), svc, http.Header{}, both, false, claudeOnly)
+	require.Contains(t, lastResort, stateClaudeModel, "a reset plan returns when the request rules out every other plan's models")
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"weave-os/router/internal/credentials"
@@ -32,11 +33,11 @@ func sessionPlanLedgerOf(ctx context.Context, s *Service, headers http.Header) s
 	}
 }
 
-func sessionAttemptModels(ctx context.Context, s *Service, headers http.Header, included []string, fixedTarget bool) (attempt, lastResort []string) {
+func sessionAttemptModels(ctx context.Context, s *Service, headers http.Header, included []string, fixedTarget bool, admits func(string) bool) (attempt, lastResort []string) {
 	if fixedTarget {
 		return included, included
 	}
-	lastResort = sessionPlanLedgerOf(ctx, s, headers).withoutSpentPlans(ctx, included)
+	lastResort = sessionPlanLedgerOf(ctx, s, headers).withoutSpentPlans(ctx, included, admits)
 	return s.withoutHeldSubscriptionModels(ctx, lastResort), lastResort
 }
 
@@ -57,7 +58,7 @@ func claudeLoginSpentForTurn(provider string, err error, now time.Time) bool {
 	return observed && snapshot.ExhaustedAsOf(now)
 }
 
-func (l sessionPlanLedger) withoutSpentPlans(ctx context.Context, models []string) []string {
+func (l sessionPlanLedger) withoutSpentPlans(ctx context.Context, models []string, admits func(string) bool) []string {
 	if l.owner == "" {
 		return models
 	}
@@ -65,7 +66,7 @@ func (l sessionPlanLedger) withoutSpentPlans(ctx context.Context, models []strin
 	kept := modelsOffPools(models, func(pool subscriptions.Provider) bool {
 		return l.spent.Spent(l.owner, pool, l.now)
 	})
-	if len(kept) > 0 {
+	if slices.ContainsFunc(kept, admits) {
 		return kept
 	}
 	return modelsOffPools(models, func(pool subscriptions.Provider) bool {
