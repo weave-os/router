@@ -103,11 +103,7 @@ func (r *ServingAdmissionRepo) Admit(ctx context.Context, installationID, apiKey
 		}
 		profileStart := time.Now()
 		routingModel, inherited := policyregistry.AdmissionRoutingModel(ctx, previous)
-		planSubscriber, err := servingPlanSubscriber(ctx, installationID, subject, installation.PoolSubjectID)
-		if err != nil {
-			return err
-		}
-		if err := projectServingProfile(ctx, queries, installationUUID, planSubscriber, routingModel, &projection); err != nil {
+		if err := projectAdmissionServingProfile(ctx, queries, installationID, installation, subject, routingModel, &projection); err != nil {
 			return err
 		}
 		timing.projection += time.Since(profileStart)
@@ -190,6 +186,14 @@ func servingPlanSubscriber(ctx context.Context, installationID string, subject *
 		return &pool, nil
 	}
 	return nil, nil
+}
+
+func projectAdmissionServingProfile(ctx context.Context, queries *sqlc.Queries, installationID string, installation sqlc.GetServingInstallationForAdmissionRow, subject *auth.CredentialSubject, routingModel router.RoutingModel, projection *policyregistry.AdmissionProjection) error {
+	planSubscriber, err := servingPlanSubscriber(ctx, installationID, subject, installation.PoolSubjectID)
+	if err != nil {
+		return err
+	}
+	return projectServingProfile(ctx, queries, installation.ID, planSubscriber, routingModel, projection)
 }
 
 func projectServingProfile(ctx context.Context, queries *sqlc.Queries, installationUUID uuid.UUID, planSubscriber *uuid.UUID, routingModel router.RoutingModel, projection *policyregistry.AdmissionProjection) error {
