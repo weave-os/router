@@ -101,7 +101,7 @@ func (r *ServingAdmissionRepo) Admit(ctx context.Context, installationID, apiKey
 		}
 		profileStart := time.Now()
 		routingModel, inherited := policyregistry.AdmissionRoutingModel(ctx, previous)
-		if err := projectAdmissionServingProfile(ctx, queries, installationID, installation, subject, routingModel, &projection); err != nil {
+		if err := projectAdmissionServingProfile(ctx, queries, installation, subject, routingModel, &projection); err != nil {
 			return err
 		}
 		timing.projection += time.Since(profileStart)
@@ -167,27 +167,20 @@ func enrollmentProjection(lane sqlc.GetServingInstallationLaneEnrollmentRow, sub
 	return projection
 }
 
-func servingPlanSubscriber(_ context.Context, _ string, subject *auth.CredentialSubject, poolSubjectID pgtype.UUID) (*uuid.UUID, error) {
+func servingPlanSubscriber(subject *auth.CredentialSubject, poolSubjectID pgtype.UUID) *uuid.UUID {
 	if subject != nil {
 		subscriber := uuid.MustParse(subject.ID)
-		return &subscriber, nil
+		return &subscriber
 	}
 	if poolSubjectID.Valid {
 		pool := uuid.UUID(poolSubjectID.Bytes)
-		return &pool, nil
+		return &pool
 	}
-	return nil, nil
+	return nil
 }
 
-func projectAdmissionServingProfile(ctx context.Context, queries *sqlc.Queries, installationID string, installation sqlc.GetServingInstallationForAdmissionRow, subject *auth.CredentialSubject, routingModel router.RoutingModel, projection *policyregistry.AdmissionProjection) error {
-	var planSubscriber *uuid.UUID
-	if routingModel == router.ModelAutomatic {
-		var err error
-		planSubscriber, err = servingPlanSubscriber(ctx, installationID, subject, installation.PoolSubjectID)
-		if err != nil {
-			return err
-		}
-	}
+func projectAdmissionServingProfile(ctx context.Context, queries *sqlc.Queries, installation sqlc.GetServingInstallationForAdmissionRow, subject *auth.CredentialSubject, routingModel router.RoutingModel, projection *policyregistry.AdmissionProjection) error {
+	planSubscriber := servingPlanSubscriber(subject, installation.PoolSubjectID)
 	return projectServingProfile(ctx, queries, installation.ID, planSubscriber, routingModel, projection)
 }
 
