@@ -146,8 +146,10 @@ func goldenSessionSpentPlanScenarios() []goldenScenario {
 				providers.ProviderOpenAI:    {goldenResponsesOK("codex unused")},
 				providers.ProviderAnthropic: {anthropicOK(true, "overage turn 1"), anthropicOK(true, "overage turn 2")},
 			},
-			requests:  goldenSessionTurns(enterpriseOverageCtx, 0, 10*time.Second),
-			configure: withSessionPools([]string{"codex-seat"}, []string{"claude-seat"}, false),
+			requests: goldenSessionTurns(enterpriseOverageCtx, 0, 10*time.Second),
+			configure: func(svc *proxy.Service, h *goldenHarness) *proxy.Service {
+				return withSessionPools([]string{"codex-seat"}, []string{"claude-seat"}, true)(svc, h).WithClaudeSubscriptionPlanReader(goldenClaudePlan(providers.SubscriptionPlanEnterprise))
+			},
 		},
 	}
 }

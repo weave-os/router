@@ -91,7 +91,7 @@ func LinkedPlanSpent(ctx context.Context, pool subscriptions.Provider, now time.
 	turn, _ := ctx.Value(ManagedSubscriptionUsageContextKey{}).(*ManagedSubscriptionUsage)
 	spent := false
 	for _, candidate := range candidates {
-		exhausted := candidate.State == auth.SubscriptionAccountStateExhausted && (candidate.ResetAt.IsZero() || candidate.ResetAt.After(now)) ||
+		exhausted := candidate.State == auth.SubscriptionAccountStateExhausted && (candidate.ResetAt.IsZero() || candidate.ResetAt.After(now)) && !(pool == subscriptions.ProviderClaude && requestcontext.SubscriptionExtraUsageFrom(ctx)) ||
 			turn != nil && turn.QuotaExhaustedAccounts[candidate.AccountID].After(now)
 		switch {
 		case candidate.Provider != auth.SubscriptionProvider(pool):

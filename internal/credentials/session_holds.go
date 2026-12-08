@@ -42,7 +42,7 @@ type SessionSpentPlans struct {
 }
 
 func (p *SessionSpentPlans) cache() *lru.Cache[string, time.Time] {
-	p.once.Do(func() { p.entries, _ = lru.New[string, time.Time](8192) })
+	p.once.Do(func() { p.entries, _ = lru.New[string, time.Time](65536) })
 	return p.entries
 }
 
