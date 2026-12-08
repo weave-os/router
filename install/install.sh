@@ -9171,8 +9171,8 @@ if [ "${1:-}" = "--record-turn" ]; then
   model="$("${reverse[@]}" "$transcript" 2>/dev/null \
     | jq -R -r 'fromjson? | select(.type=="assistant") | .message.model // empty' 2>/dev/null \
     | head -n 1 || true)"
-  [ -n "$model" ] && [ "$model" != "<synthetic>" ] && [ "$model" != "weave-router" ] || exit 0
   model="$(printf '%s' "$model" | sed -E 's/\[[^]]*\]$//; s/-[0-9]{8}$//; s/[^A-Za-z0-9._:/-]//g' | cut -c1-64)"
+  [ -n "$model" ] && [ "$model" != "synthetic" ] && [ "$model" != "weave-router" ] || exit 0
   model="${model#claude-}"
   [ -n "$model" ] || exit 0
   root="${XDG_CACHE_HOME:-$HOME/.cache}/weave-router/claude-status"
@@ -9824,6 +9824,7 @@ if [ -n "$weave_render_state" ]; then
     transcript_model="failure"
   else
     transcript_model="$(normalize_model "$transcript_model")"
+    transcript_model="$(printf '%s' "$transcript_model" | sed -E 's/[^A-Za-z0-9._:/-]//g' | cut -c1-64)"
   fi
   if [[ "$force_state" == APPLIED\ * ]]; then
     has_pin_record="true"
@@ -10170,9 +10171,12 @@ write_claude_settings() {
   # otherwise switching auth mode (key→dev-mode) would leave stale credentials
   # behind. ANTHROPIC_AUTH_TOKEN/apiKeyHelper are also removed to migrate older
   # installs that used them for router auth.
-  local merged
+  local merged strip_hooks="false"
+  if [ "$hook_install" != "true" ]; then
+    strip_hooks="true"
+  fi
   if [ -f "$settings_file" ]; then
-    merged="$(jq -s --arg helper "$statusline_helper_command" --arg legacy "$statusline_path_for_settings" '
+    merged="$(jq -s --arg helper "$statusline_helper_command" --arg legacy "$statusline_path_for_settings" --arg strip_hooks "$strip_hooks" '
       def router_hook:
         (.command // "" | tostring) as $c
         | (($c | endswith("# weave-router-status-hook"))
@@ -10186,7 +10190,7 @@ write_claude_settings() {
       | (if (.env | length) == 0 then del(.env) else . end)
       | del(.apiKeyHelper)
       | (if $b.statusLine then .statusLine = $b.statusLine else . end)
-      | (if $b.hooks then .hooks = ((.hooks // {})
+      | (if ($b.hooks or $strip_hooks == "true") then .hooks = ((.hooks // {})
           | with_entries(
               if (.value | type) == "array" then
                 .value |= (map(if (.hooks | type) == "array"
@@ -10195,7 +10199,7 @@ write_claude_settings() {
                   | map(select((.hooks | type) != "array" or (.hooks | length) > 0)))
               else . end)
           | with_entries(select((.value | type) != "array" or (.value | length) > 0))
-          | reduce ($b.hooks | to_entries[]) as $entry (.;
+          | reduce (($b.hooks // {}) | to_entries[]) as $entry (.;
               .[$entry.key] = (((.[$entry.key] // []) + $entry.value))))
          else . end)
       | (($a.attribution.commit // "") | startswith("Co-Authored-By: Weave Router")) as $ours

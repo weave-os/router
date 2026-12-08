@@ -41,9 +41,9 @@ install() {
     --scope user --non-interactive --base-url http://127.0.0.1:9 </dev/null 2>&1
 }
 hook_count() {
-  local home="$1" suffix="$2"
-  jq --arg suffix "$suffix" \
-    '[.hooks[]?[]?.hooks[]?.command | select(endswith("# weave-router-status-hook") and contains($suffix))] | length' \
+  local home="$1" event="$2" suffix="$3"
+  jq --arg event "$event" --arg suffix "$suffix" \
+    '[.hooks[$event][]?.hooks[]?.command | select(endswith("# weave-router-status-hook") and contains($suffix))] | length' \
     "$home/.claude/settings.json"
 }
 
@@ -69,9 +69,9 @@ check "it does not write the conventional helper path" \
   lacks "$(cat "$home/.weave/cc-statusline.sh")" "Claude Code statusline for the Weave Router"
 
 check "the /router-status prompt hook is installed" \
-  test "$(hook_count "$home" "--prompt-hook")" = 1
+  test "$(hook_count "$home" UserPromptSubmit "--prompt-hook")" = 1
 check "the Stop turn recorder is installed" \
-  test "$(hook_count "$home" "--record-turn")" = 1
+  test "$(hook_count "$home" Stop "--record-turn")" = 1
 check "the hook command quotes the helper path" \
   contains "$(jq -r '[.hooks.UserPromptSubmit[0].hooks[0].command] | .[0]' "$home/.claude/settings.json")" \
   "'$helper' --prompt-hook"
@@ -120,6 +120,8 @@ check "control characters are stripped from the recorded model" \
   bash -c '! LC_ALL=C grep -q "[[:cntrl:]]" "$1"' _ "$escape_turn"
 check "the terminal title sequence is not stored" \
   bash -c '! grep -qF "]0;" "$1"' _ "$escape_turn"
+check "sanitization keeps the model usable" \
+  bash -c 'case "$(cat "$1")" in "served opus-4-8"*) exit 0 ;; *) exit 1 ;; esac' _ "$escape_turn"
 
 hook_out="$(printf '{"session_id":"sess-2787","prompt":"/router-status"}' \
   | run_env "$home" ANTHROPIC_BASE_URL=http://127.0.0.1:9 \
@@ -133,7 +135,7 @@ check "/router-status no longer claims no turn happened" lacks "$reason" "No rou
 
 # A newer Stop record beats an older statusline render.
 printf '%s\n' 'served old-model' >"$home/.cache/weave-router/claude-status/sess-2787.line"
-touch -t 202601010000 "$home/.cache/weave-router/claude-status/sess-2787.line"
+touch -t 197001010000 "$home/.cache/weave-router/claude-status/sess-2787.line"
 hook_out="$(printf '{"session_id":"sess-2787","prompt":"/router-status"}' \
   | run_env "$home" ANTHROPIC_BASE_URL=http://127.0.0.1:9 \
       ANTHROPIC_CUSTOM_HEADERS='X-Weave-Router-Key: rk_test' \
@@ -167,17 +169,35 @@ if install "$home" --claude >/dev/null; then
 else
   check "a reinstall exits successfully" false
 fi
-check "a reinstall keeps one prompt hook" test "$(hook_count "$home" "--prompt-hook")" = 1
-check "a reinstall keeps one Stop recorder" test "$(hook_count "$home" "--record-turn")" = 1
+check "a reinstall keeps one prompt hook" test "$(hook_count "$home" UserPromptSubmit "--prompt-hook")" = 1
+check "a reinstall keeps one Stop recorder" test "$(hook_count "$home" Stop "--record-turn")" = 1
 
 run_env "$home" bash "$(dirname "$installer")/uninstall.sh" --claude </dev/null >/dev/null 2>&1
-check "uninstall removes the Stop recorder" test "$(hook_count "$home" "--record-turn")" = 0
-check "uninstall removes the prompt hook" test "$(hook_count "$home" "--prompt-hook")" = 0
+check "uninstall removes the Stop recorder" test "$(hook_count "$home" Stop "--record-turn")" = 0
+check "uninstall removes the prompt hook" test "$(hook_count "$home" UserPromptSubmit "--prompt-hook")" = 0
 check "uninstall keeps the user's own statusline" \
   test "$(jq -r '.statusLine.command' "$home/.claude/settings.json")" = "echo my-own-statusline"
 check "uninstall keeps the user's own helper-path script" \
   contains "$(cat "$home/.weave/cc-statusline.sh")" "echo my-own-statusline"
 check "uninstall removes the router helper" test ! -e "$helper"
+
+# If the helper path becomes user-owned, a reinstall must remove the hooks it
+# previously wrote instead of leaving them to invoke the user's script.
+home2="$work/home2"
+mkdir -p "$home2/.claude"
+printf '%s\n' '{"statusLine":{"type":"command","command":"echo my-own-statusline"}}' \
+  >"$home2/.claude/settings.json"
+install "$home2" --claude >/dev/null
+helper2="$home2/.weave/weave-router-status.sh"
+printf '%s\n' '#!/usr/bin/env bash' 'echo mine now' >"$helper2"
+if install "$home2" --claude >/dev/null; then
+  check "a reinstall over a user-owned helper exits successfully" true
+else
+  check "a reinstall over a user-owned helper exits successfully" false
+fi
+check "it removes the old prompt hook" test "$(hook_count "$home2" UserPromptSubmit "--prompt-hook")" = 0
+check "it removes the old Stop recorder" test "$(hook_count "$home2" Stop "--record-turn")" = 0
+check "it leaves the user's helper script alone" contains "$(cat "$helper2")" "echo mine now"
 
 echo
 if [ "$fail" -eq 0 ]; then

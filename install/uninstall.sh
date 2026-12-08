@@ -1509,6 +1509,8 @@ if [ -n "$install_dir" ]; then
   refuse_if_symlink "$settings_file"
   refuse_if_symlink "$statusline_file"
   refuse_if_symlink "$statusline_ownership_file"
+  refuse_if_symlink "$statusline_helper_file"
+  refuse_if_symlink "$statusline_helper_ownership_file"
 elif [ "$scope" = "user" ]; then
   settings_file="$HOME/.claude/settings.json"
   local_settings_file=""
@@ -1566,6 +1568,8 @@ else
   refuse_if_symlink "$local_settings_file"
   refuse_if_symlink "$statusline_file"
   refuse_if_symlink "$statusline_ownership_file"
+  refuse_if_symlink "$statusline_helper_file"
+  refuse_if_symlink "$statusline_helper_ownership_file"
 fi
 
 skip_if_not_installed "$settings_file" 'ANTHROPIC_BASE_URL|Weave Router|cc-statusline' \
@@ -1738,10 +1742,10 @@ fi
 if [ -f "$statusline_helper_file" ] && grep -Fq "$CLAUDE_STATUSLINE_MARKER" "$statusline_helper_file"; then
   rm -f "$statusline_helper_file"
   ok "Removed $statusline_helper_file"
-  if [ -f "$statusline_helper_ownership_file" ]; then
-    rm -f "$statusline_helper_ownership_file"
-    ok "Removed $statusline_helper_ownership_file"
-  fi
+fi
+if [ -f "$statusline_helper_ownership_file" ] && grep -Fq "$CLAUDE_STATUSLINE_MARKER" "$statusline_helper_ownership_file"; then
+  rm -f "$statusline_helper_ownership_file"
+  ok "Removed $statusline_helper_ownership_file"
 fi
 
 # Remove only the slash command files this installer owns; leave any other
