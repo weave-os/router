@@ -55,7 +55,7 @@ func TestNoticeDeliveryRejectsTruncatedFinalRecord(t *testing.T) {
 	delivery.WriteHeader(http.StatusOK)
 	_, err := delivery.Write([]byte("event: message_stop\ndata: {\"type\":\"message_stop\"}\ndata: {\"type\":\"message_stop\""))
 	require.NoError(t, err)
-	require.NoError(t, delivery.Finalize())
+	require.ErrorIs(t, delivery.Finalize(), translate.ErrStreamIncomplete)
 	assert.Empty(t, rec.Body.String(), "a record with a truncated second data line must not be terminated and forwarded")
 }
 
@@ -65,7 +65,7 @@ func TestNoticeDeliveryRejectsTruncatedJSONData(t *testing.T) {
 	delivery.WriteHeader(http.StatusOK)
 	_, err := delivery.Write([]byte("event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"outp"))
 	require.NoError(t, err)
-	require.NoError(t, delivery.Finalize())
+	require.ErrorIs(t, delivery.Finalize(), translate.ErrStreamIncomplete)
 	assert.Empty(t, rec.Body.String(), "half a JSON payload must not be terminated and delivered as a complete event")
 }
 
@@ -86,7 +86,7 @@ func TestNoticeDeliveryRejectsLoneTrailingCR(t *testing.T) {
 	delivery.WriteHeader(http.StatusOK)
 	_, err := delivery.Write([]byte("event: message_stop\ndata: {\"type\":\"message_stop\"}\r"))
 	require.NoError(t, err)
-	require.NoError(t, delivery.Finalize())
+	require.ErrorIs(t, delivery.Finalize(), translate.ErrStreamIncomplete)
 	assert.Empty(t, rec.Body.String(), "an incomplete CRLF line ending must not be repaired into a complete record")
 }
 
@@ -114,8 +114,31 @@ func TestProtocolNoticeSinkJSONFinalDiscardsBufferedPrelude(t *testing.T) {
 	require.NoError(t, sink.WriteJSONFinal(body))
 	assert.True(t, prelude.discarded)
 	assert.True(t, prelude.sealed)
-	assert.Equal(t, body, prelude.Body.Bytes())
-	assert.Equal(t, "application/json", prelude.Header().Get("Content-Type"))
+	assert.Equal(t, body, rec.Body.Bytes(), "the body goes through the sink chain, not around it into the prelude")
+	assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
+}
+
+type countingResponseWriter struct {
+	http.ResponseWriter
+	writes int
+}
+
+func (w *countingResponseWriter) Write(p []byte) (int, error) {
+	w.writes++
+	return w.ResponseWriter.Write(p)
+}
+
+func TestProtocolNoticeSinkJSONFinalWritesThroughTheSinkChain(t *testing.T) {
+	rec := httptest.NewRecorder()
+	observer := &countingResponseWriter{ResponseWriter: rec}
+	caps := translate.NoticeCapabilities{Format: translate.FormatAnthropic, Streaming: true, Presentation: translate.NoticeText}
+	sink := translate.NewProtocolNoticeSink(observer, caps)
+	sink.SetPreludeBuffer(&finalJSONPrelude{ResponseRecorder: httptest.NewRecorder()})
+
+	body := []byte(`{"type":"message","content":[]}`)
+	require.NoError(t, sink.WriteJSONFinal(body))
+	assert.Equal(t, 1, observer.writes, "the final body must pass the observers instead of bypassing them")
+	assert.Equal(t, body, rec.Body.Bytes())
 }
 
 func TestProtocolNoticeSinkJSONFinalRejectsCommittedSSE(t *testing.T) {

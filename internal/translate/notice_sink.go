@@ -221,16 +221,17 @@ func noticeProviderContent(format Format, event []byte) bool {
 }
 
 func (s *protocolNoticeSink) WriteJSONFinal(payload []byte) error {
-	target := s.client
-	if s.prelude != nil {
-		target = s.prelude
-	}
-	if prelude, ok := target.(interface {
+	type preludeWriter interface {
 		PreludeSent() bool
 		Committed() bool
 		Discard()
 		Seal()
-	}); ok {
+	}
+	prelude, ok := s.prelude.(preludeWriter)
+	if !ok {
+		prelude, ok = s.client.(preludeWriter)
+	}
+	if ok {
 		if prelude.Committed() || prelude.PreludeSent() {
 			return ErrJSONFinalAfterCommit
 		}
@@ -239,12 +240,12 @@ func (s *protocolNoticeSink) WriteJSONFinal(payload []byte) error {
 		// instead of concatenating the two formats.
 		prelude.Discard()
 		prelude.Seal()
-	} else if committed, ok := target.(interface{ Committed() bool }); ok && committed.Committed() {
+	} else if committed, ok := s.client.(interface{ Committed() bool }); ok && committed.Committed() {
 		return ErrJSONFinalAfterCommit
 	}
-	target.Header().Set("Content-Type", "application/json")
-	target.Header().Del("Content-Length")
-	n, err := target.Write(payload)
+	s.client.Header().Set("Content-Type", "application/json")
+	s.client.Header().Del("Content-Length")
+	n, err := s.client.Write(payload)
 	if err == nil && n != len(payload) {
 		return io.ErrShortWrite
 	}
