@@ -55,6 +55,7 @@ const (
 	ProviderWafer                = "wafer"
 	ProviderWaferAnthropic       = "wafer_anthropic"
 	ProviderConcentrate          = "concentrate"
+	ProviderInferenceNet         = "inferencenet"
 	ProviderConcentrateAnthropic = "concentrate_anthropic"
 	ProviderAnthropicGateway     = "anthropic_gateway"
 	ProviderOpenAIGateway        = "openai_gateway"
@@ -86,6 +87,7 @@ var ProviderFamilies = map[string]TranslationFamily{
 
 	ProviderWaferAnthropic:       FamilyAnthropic,
 	ProviderConcentrate:          FamilyOpenAICompat,
+	ProviderInferenceNet:         FamilyOpenAICompat,
 	ProviderConcentrateAnthropic: FamilyAnthropic,
 	ProviderAnthropicGateway:     FamilyAnthropic,
 	ProviderOpenAIGateway:        FamilyOpenAICompat,
@@ -151,6 +153,7 @@ var APIKeyEnvVars = map[string]string{
 	ProviderWafer:                "WAFER_API_KEY",
 	ProviderWaferAnthropic:       "WAFER_API_KEY",
 	ProviderConcentrate:          "CONCENTRATE_API_KEY",
+	ProviderInferenceNet:         "INFERENCE_API_KEY",
 	ProviderConcentrateAnthropic: "CONCENTRATE_API_KEY",
 	ProviderAnthropicGateway:     "ANTHROPIC_GATEWAY_TOKEN",
 	ProviderOpenAIGateway:        "OPENAI_GATEWAY_TOKEN",
