@@ -205,7 +205,7 @@ func (s *Service) passthroughDecision(ctx context.Context, req router.Request) (
 }
 
 func passthroughServedModel(ctx context.Context, req router.Request) string {
-	requested := clientRequestedModel(ctx, req.RequestedModel)
+	requested := catalog.CurrentModelID(clientRequestedModel(ctx, req.RequestedModel))
 	experimentArm := blindExperimentPassthroughActive(ctx) && !auth.RoutingPassthroughFrom(ctx) && !auth.ClientModelPassthroughFrom(ctx)
 	if !experimentArm {
 		return requested
