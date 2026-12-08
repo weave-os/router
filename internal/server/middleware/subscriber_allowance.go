@@ -37,7 +37,7 @@ func WithSubscriberAllowance(svc *entitlement.Service, coverage credentials.Subs
 			c.Request = c.Request.WithContext(entitlement.WithProductScope(c.Request.Context(), admission.Plan))
 		}
 		if admission.Outcome == entitlement.AdmissionNotSubscribed {
-			if withInstallationPlanScope(c, svc) {
+			if withOwnerlessPoolAllowance(c, svc) && withInstallationPlanScope(c, svc) {
 				c.Next()
 			}
 			return
@@ -89,7 +89,7 @@ func withOwnerlessPoolAllowance(c *gin.Context, svc *entitlement.Service) bool {
 		return false
 	}
 	ctx := c.Request.Context()
-	if admission.Plan != "" {
+	if _, scoped := entitlement.ProductScopeFromContext(ctx); !scoped && admission.Plan != "" {
 		ctx = entitlement.WithProductScope(ctx, admission.Plan)
 	}
 	if admission.Outcome == entitlement.AdmissionExhausted {

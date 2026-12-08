@@ -193,6 +193,17 @@ func projectAdmissionServingProfile(ctx context.Context, queries *sqlc.Queries, 
 	if err != nil {
 		return err
 	}
+	if subject == nil && planSubscriber != nil && installation.PoolSubjectID.Valid && routingModel == router.ModelAutomatic {
+		pool := uuid.UUID(installation.PoolSubjectID.Bytes)
+		if *planSubscriber != pool {
+			_, err := queries.GetActiveServingSubscriberPlan(ctx, *planSubscriber)
+			if errors.Is(err, sql.ErrNoRows) {
+				planSubscriber = &pool
+			} else if err != nil {
+				return err
+			}
+		}
+	}
 	return projectServingProfile(ctx, queries, installation.ID, planSubscriber, routingModel, projection)
 }
 
