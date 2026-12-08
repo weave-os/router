@@ -6,7 +6,7 @@
       "routing_decisions": [
         {
           "requested_model": "claude-sonnet-4-5",
-          "model": "deepseek/deepseek-v4-pro",
+          "model": "deepseek/deepseek-v4.1-flash",
           "provider": "fireworks",
           "reason": "golden_route"
         }
@@ -14,7 +14,7 @@
       "dispatch_attempts": [
         {
           "provider": "fireworks",
-          "wire_model": "deepseek/deepseek-v4-pro",
+          "wire_model": "deepseek/deepseek-v4.1-flash",
           "outbound_body": {
             "max_tokens": 4096,
             "messages": [
@@ -23,7 +23,7 @@
                 "role": "user"
               }
             ],
-            "model": "deepseek/deepseek-v4-pro",
+            "model": "deepseek/deepseek-v4.1-flash",
             "stream": false
           },
           "outcome": "client_canceled"
@@ -45,9 +45,10 @@
             "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
           },
           "Target": {
-            "CatalogID": "deepseek/deepseek-v4-pro",
+            "BindingIndex": 1,
+            "CatalogID": "deepseek/deepseek-v4.1-flash",
             "Provider": "fireworks",
-            "UpstreamID": "accounts/fireworks/models/deepseek-v4-pro"
+            "UpstreamID": "accounts/fireworks/models/deepseek-v4p1-flash"
           }
         }
       ],
@@ -59,7 +60,7 @@
           "X-Router-Context-Version": "1",
           "X-Router-Context-Window": "1048576",
           "X-Router-Decision": "golden_route",
-          "X-Router-Model": "deepseek/deepseek-v4-pro",
+          "X-Router-Model": "deepseek/deepseek-v4.1-flash",
           "X-Router-Provider": "fireworks"
         }
       },
@@ -89,7 +90,7 @@
               null,
               1
             ],
-            "Model": "deepseek/deepseek-v4-pro",
+            "Model": "deepseek/deepseek-v4.1-flash",
             "Provider": "fireworks",
             "Reason": "golden_route",
             "Role": "default_mid",
@@ -103,17 +104,17 @@
           "APIKeyID": "golden-key",
           "CaptureMode": "off",
           "CrossFormat": true,
-          "DecisionModel": "deepseek/deepseek-v4-pro",
+          "DecisionModel": "deepseek/deepseek-v4.1-flash",
           "DecisionProvider": "fireworks",
           "DecisionReason": "golden_route",
           "EmbedInput": "only_user_message",
           "ErrorClass": "client_canceled",
           "EstimatedInputTokens": 1,
           "FailureOwner": "client",
-          "FinalModelFamily": "deepseek/deepseek-v-pro",
-          "FreshDecisionModel": "deepseek/deepseek-v4-pro",
+          "FinalModelFamily": "deepseek/deepseek-v-flash",
+          "FreshDecisionModel": "deepseek/deepseek-v4.1-flash",
           "InstallationID": "00000000-0000-4000-8000-000000000001",
-          "IntendedModelFamily": "deepseek/deepseek-v-pro",
+          "IntendedModelFamily": "deepseek/deepseek-v-flash",
           "LatestToolCallCounts": {},
           "PinTier": "miss",
           "PlannerOutcome": "switch",
