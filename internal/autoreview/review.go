@@ -4,9 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"time"
+
+	"weave-os/router/internal/requestcontext"
 )
 
-const ReviewTimeout = 10 * time.Second
+const (
+	ReviewTimeout       = 10 * time.Second
+	toolInputCharLimit  = 64_000
+	toolInputsCharLimit = 128_000
+)
 
 type ToolUse struct {
 	ID    string          `json:"id"`
@@ -14,7 +20,13 @@ type ToolUse struct {
 	Input json.RawMessage `json:"input"`
 }
 
+type Lane struct {
+	Provider    string
+	Credentials *requestcontext.Credentials
+}
+
 type Request struct {
+	Lane              Lane
 	RequestID         string
 	ClassifierContext string
 	Transcript        string

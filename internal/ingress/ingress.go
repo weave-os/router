@@ -42,6 +42,7 @@ type Formats struct {
 	WebSearch                   websearch.Executor
 	AutoModeReviewDefault       bool
 	AutoModeReviewer            autoreview.Reviewer
+	AutoModeReviewFireworks     bool
 }
 
 const DefaultSearchRequirementDecayTurns = 3

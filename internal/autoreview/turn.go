@@ -18,13 +18,14 @@ type PendingToolUse struct {
 
 type Turn struct {
 	reviewer          Reviewer
+	lane              Lane
 	requestID         string
 	classifierContext string
 	messages          gjson.Result
 	log               *slog.Logger
 }
 
-func NewTurn(reviewer Reviewer, safeguards, messages []byte, requestID string, log *slog.Logger) *Turn {
+func NewTurn(reviewer Reviewer, lane Lane, safeguards, messages []byte, requestID string, log *slog.Logger) *Turn {
 	if reviewer == nil || len(safeguards) == 0 {
 		return nil
 	}
@@ -37,6 +38,7 @@ func NewTurn(reviewer Reviewer, safeguards, messages []byte, requestID string, l
 	}
 	return &Turn{
 		reviewer:          reviewer,
+		lane:              lane,
 		requestID:         requestID,
 		classifierContext: renderClassifierContext(request.Get("classifier_context")),
 		messages:          gjson.ParseBytes(messages),
@@ -46,8 +48,15 @@ func NewTurn(reviewer Reviewer, safeguards, messages []byte, requestID string, l
 
 func (t *Turn) Results(ctx context.Context, pending []PendingToolUse) []byte {
 	var complete []ToolUse
+	unreviewable := make(map[string]struct{})
+	inputBudget := toolInputsCharLimit
 	for _, use := range pending {
-		if !use.Truncated {
+		switch {
+		case use.Truncated:
+		case len(use.Input) == 0 || len(use.Input) > toolInputCharLimit || len(use.Input) > inputBudget || !json.Valid(use.Input):
+			unreviewable[use.ID] = struct{}{}
+		default:
+			inputBudget -= len(use.Input)
 			complete = append(complete, use.ToolUse)
 		}
 	}
@@ -55,9 +64,12 @@ func (t *Turn) Results(ctx context.Context, pending []PendingToolUse) []byte {
 	verdicts := make([]orderedVerdict, 0, len(pending))
 	for _, use := range pending {
 		verdict, found := review.Verdicts[use.ID]
+		_, cannotReview := unreviewable[use.ID]
 		switch {
 		case use.Truncated:
 			verdicts = append(verdicts, orderedVerdict{id: use.ID, verdict: unavailable(ReasonTruncated)})
+		case cannotReview:
+			verdicts = append(verdicts, orderedVerdict{id: use.ID, verdict: unavailable(ReasonError)})
 		case reason != "":
 			verdicts = append(verdicts, orderedVerdict{id: use.ID, verdict: unavailable(reason)})
 		case !found:
@@ -76,14 +88,12 @@ func (t *Turn) review(ctx context.Context, toolUses []ToolUse) (Review, Unavaila
 	aliases := make([]ToolUse, len(toolUses))
 	for index, use := range toolUses {
 		aliases[index] = ToolUse{ID: "call_" + strconv.Itoa(index+1), Name: use.Name, Input: use.Input}
-		if len(use.Input) == 0 || !json.Valid(use.Input) {
-			aliases[index].Input = json.RawMessage(`{}`)
-		}
 	}
 	started := time.Now()
 	reviewCtx, cancel := context.WithTimeout(ctx, ReviewTimeout)
 	defer cancel()
 	review, err := t.reviewer.Review(reviewCtx, Request{
+		Lane:              t.lane,
 		RequestID:         t.requestID,
 		ClassifierContext: t.classifierContext,
 		Transcript:        renderTranscript(t.messages),

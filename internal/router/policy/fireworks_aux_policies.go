@@ -2,7 +2,10 @@ package policy
 
 import "weave-os/router/internal/providers"
 
-const AutoModeReviewModel = "deepseek/deepseek-v4.1-flash"
+const (
+	AutoModeReviewModel       = "deepseek/deepseek-v4.1-flash"
+	AutoModeReviewClaudeModel = "claude-haiku-5-5"
+)
 
 func escalationJudgePolicy(fixedConstraints []Constraint) PolicySpec {
 	return PolicySpec{
@@ -29,15 +32,14 @@ func autoModeReviewPolicy(fixedConstraints []Constraint) PolicySpec {
 	return PolicySpec{
 		Purpose:            PurposeAutoModeReview,
 		Optional:           true,
-		FixedProvider:      providers.ProviderFireworks,
 		DispatchClass:      DispatchClassAuxiliaryInference,
 		PolicyID:           "aux-auto-mode-review",
 		PolicyRevision:     "1",
 		Owner:              inferencePolicyOwner,
-		Rationale:          "Answer Claude Code's server-side auto-mode review on turns a non-Claude model served, through Fireworks; a failure marks the turn's tool uses unavailable so the client denies them, and inference is funded by Weave.",
+		Rationale:          "Answer Claude Code's server-side auto-mode review on turns a non-Claude model served: through Weave-funded Fireworks when the installation allows Fireworks, else with Claude on the customer's own Anthropic credential; a failure marks the turn's tool uses unavailable so the client denies them.",
 		SelectionStrategy:  SelectionStrategyFixedCatalog,
 		CandidateSource:    CandidateSourceFixedCatalog,
-		FixedCatalogModels: []string{AutoModeReviewModel},
+		FixedCatalogModels: []string{AutoModeReviewModel, AutoModeReviewClaudeModel},
 		HardConstraints:    append([]Constraint(nil), fixedConstraints...),
 		OverridePrecedence: []OverrideSource{OverrideSourcePolicyDefault},
 		Budget:             BudgetSpec{Source: BudgetSourcePolicy, MaxAttempts: 1, TimeoutMillis: 10_000, MaxOutputTokens: 2048},

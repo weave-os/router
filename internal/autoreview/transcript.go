@@ -7,6 +7,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/tidwall/gjson"
+
+	"weave-os/router/internal/conversation"
+	"weave-os/router/internal/translate"
 )
 
 const (
@@ -15,7 +18,6 @@ const (
 	transcriptToolResultLimit = 500
 	truncationMarker          = " [truncated]"
 	middleTruncationMarker    = " [middle truncated] "
-	claudeCodeReminderPrefix  = "<system-reminder>"
 	omissionMarker            = `{"meta":"earlier turns omitted"}`
 )
 
@@ -151,7 +153,7 @@ func messageLines(message gjson.Result, limits transcriptLimits) []transcriptLin
 }
 
 func textLine(role, text string, limits transcriptLimits) transcriptLine {
-	if role == "user" && strings.HasPrefix(strings.TrimLeft(text, " \t\r\n"), claudeCodeReminderPrefix) {
+	if role == "user" && clientInjected(text) {
 		return transcriptLine{text: promptJSON(map[string]any{"client_reminder": clipped(text, limits.lineCharLimit)})}
 	}
 	if role != "user" {
@@ -240,4 +242,8 @@ func promptJSON(value any) string {
 		return "null"
 	}
 	return strings.TrimSuffix(encoded.String(), "\n")
+}
+
+func clientInjected(text string) bool {
+	return translate.IsClaudeCodeInjectedBlock(text) || strings.HasPrefix(strings.TrimLeft(text, " \t\r\n"), conversation.ClientCompactContinuationPrefix)
 }

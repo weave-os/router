@@ -411,7 +411,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:015873b814d0f516666d67067edfcbe5c2ff24e00177d4b6ac2a0bfe9c4a5e6c"
+            "RegistryRevision": "sha256:123f337684067ec608f3aefa753170d5fbbff0c881d840435c92d19d821bb532"
           },
           "Target": {
             "CatalogID": "gpt-5.6-sol",
@@ -431,7 +431,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:015873b814d0f516666d67067edfcbe5c2ff24e00177d4b6ac2a0bfe9c4a5e6c"
+            "RegistryRevision": "sha256:123f337684067ec608f3aefa753170d5fbbff0c881d840435c92d19d821bb532"
           },
           "Target": {
             "CatalogID": "claude-haiku-4-5",
@@ -450,7 +450,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:015873b814d0f516666d67067edfcbe5c2ff24e00177d4b6ac2a0bfe9c4a5e6c"
+            "RegistryRevision": "sha256:123f337684067ec608f3aefa753170d5fbbff0c881d840435c92d19d821bb532"
           },
           "Target": {
             "CatalogID": "gpt-6-sol",
@@ -468,7 +468,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:015873b814d0f516666d67067edfcbe5c2ff24e00177d4b6ac2a0bfe9c4a5e6c"
+            "RegistryRevision": "sha256:123f337684067ec608f3aefa753170d5fbbff0c881d840435c92d19d821bb532"
           },
           "Target": {
             "CatalogID": "gpt-5.6-sol",
@@ -1218,7 +1218,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:015873b814d0f516666d67067edfcbe5c2ff24e00177d4b6ac2a0bfe9c4a5e6c"
+            "RegistryRevision": "sha256:123f337684067ec608f3aefa753170d5fbbff0c881d840435c92d19d821bb532"
           },
           "Target": {
             "CatalogID": "claude-haiku-4-5",
@@ -1235,7 +1235,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:015873b814d0f516666d67067edfcbe5c2ff24e00177d4b6ac2a0bfe9c4a5e6c"
+            "RegistryRevision": "sha256:123f337684067ec608f3aefa753170d5fbbff0c881d840435c92d19d821bb532"
           },
           "Target": {
             "CatalogID": "gpt-5.6-sol",

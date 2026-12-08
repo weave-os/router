@@ -9,9 +9,17 @@ import (
 	"weave-os/router/internal/translate"
 )
 
-func (f Formats) AutoModeReviewTurn(ctx context.Context, env *translate.RequestEnvelope, requestID string, log *slog.Logger) *autoreview.Turn {
+func (f Formats) AutoModeReviewTurn(ctx context.Context, env *translate.RequestEnvelope, lane func() (autoreview.Lane, bool), requestID string, log *slog.Logger) *autoreview.Turn {
 	if f.AutoModeReviewer == nil || !flags.BoolOr(ctx, flags.KeyAutoModeReview, f.AutoModeReviewDefault) {
 		return nil
 	}
-	return autoreview.NewTurn(f.AutoModeReviewer, env.AnthropicField("safeguards"), env.AnthropicField("messages"), requestID, log)
+	safeguards := env.AnthropicField("safeguards")
+	if len(safeguards) == 0 {
+		return nil
+	}
+	selected, ok := lane()
+	if !ok {
+		return nil
+	}
+	return autoreview.NewTurn(f.AutoModeReviewer, selected, safeguards, env.AnthropicField("messages"), requestID, log)
 }

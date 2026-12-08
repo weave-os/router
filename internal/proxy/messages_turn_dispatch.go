@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
+	"weave-os/router/internal/autoreview"
 	"weave-os/router/internal/billing"
 	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/credentials"
@@ -243,7 +244,9 @@ func (t *messagesTurnDispatch) prepareAttempt(ctx, credentialCtx context.Context
 		streamCost:              t.streamCost,
 		extractor:               &t.extractor,
 		toolValidator:           t.toolValidator,
-		autoReview:              t.s.ingress.AutoModeReviewTurn(ctx, t.env, observability.RequestIDFromContext(ctx), t.log),
+		autoReview: t.s.ingress.AutoModeReviewTurn(ctx, t.env, func() (autoreview.Lane, bool) {
+			return autoModeReviewLane(ctx, t.r.Header, t.routeRes.TranslationEnabledProviders, t.s.excludedModelsForRequest(ctx), t.s.ingress.AutoModeReviewFireworks)
+		}, observability.RequestIDFromContext(ctx), t.log),
 	}
 	return fundingCtx
 }

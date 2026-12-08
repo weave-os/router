@@ -9,6 +9,7 @@ import (
 const (
 	dangerousToolUse            = "dangerous_tool_use"
 	classifierContextFieldLimit = 4_000
+	classifierContextLimit      = 12_000
 )
 
 var (
@@ -37,7 +38,11 @@ func renderClassifierContext(classifierContext gjson.Result) string {
 	if gitState := classifierContext.Get("git_state"); gitState.IsObject() {
 		fields = append(fields, promptJSON("git_state")+":"+joinObject(selectedFields(gitState, gitStateKeys)))
 	}
-	return joinObject(fields)
+	rendered := joinObject(fields)
+	if len(rendered) <= classifierContextLimit {
+		return rendered
+	}
+	return promptJSON(clipped(rendered, classifierContextLimit))
 }
 
 func selectedFields(object gjson.Result, keys []string) []string {

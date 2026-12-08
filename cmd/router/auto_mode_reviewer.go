@@ -10,34 +10,26 @@ import (
 	"weave-os/router/internal/router/policy"
 )
 
-func enableFireworksPurposes(deployment *policy.DeploymentPolicyConfig, escalationJudgeEnabled bool, fireworksKey string, availableProviders map[string]struct{}) (autoModeReviewDefault, autoModeReviewerEnabled bool) {
+func enableFireworksPurposes(deployment *policy.DeploymentPolicyConfig, escalationJudgeEnabled bool, fireworksKey string, deploymentKeyedProviders map[string]struct{}) (autoModeReviewDefault, weaveFundedReviewLane bool) {
 	if escalationJudgeEnabled && fireworksKey == "" {
 		panic("FIREWORKS_API_KEY is required when the escalation judge is enabled")
 	}
-	enabled := map[policy.Purpose]bool{}
+	enabled := map[policy.Purpose]bool{policy.PurposeAutoModeReview: true}
 	if escalationJudgeEnabled {
 		enabled[policy.PurposeEscalationJudge] = true
 	}
-	_, fireworksAvailable := availableProviders[providers.ProviderFireworks]
-	autoModeReviewerEnabled = fireworksKey != "" && fireworksAvailable
+	_, fireworksDeploymentKeyed := deploymentKeyedProviders[providers.ProviderFireworks]
+	weaveFundedReviewLane = fireworksKey != "" && fireworksDeploymentKeyed
 	autoModeReviewDefault = config.GetOr("ROUTER_AUTO_MODE_REVIEW", "false") == "true"
-	if autoModeReviewDefault && !autoModeReviewerEnabled {
-		panic("ROUTER_AUTO_MODE_REVIEW needs FIREWORKS_API_KEY and the Fireworks provider")
-	}
-	if autoModeReviewerEnabled {
-		enabled[policy.PurposeAutoModeReview] = true
-	}
-	if len(enabled) > 0 {
-		deployment.EnabledOptionalPurposes = enabled
-	}
-	return autoModeReviewDefault, autoModeReviewerEnabled
+	deployment.EnabledOptionalPurposes = enabled
+	return autoModeReviewDefault, weaveFundedReviewLane
 }
 
-func newAutoModeReviewer(enabled bool, plans *policy.PlanResolver, executor *dispatch.Executor, apiKey string) autoreview.Reviewer {
-	if !enabled {
-		return nil
+func newAutoModeReviewer(plans *policy.PlanResolver, executor *dispatch.Executor, weaveFundedReviewLane bool, fireworksKey string) autoreview.Reviewer {
+	if !weaveFundedReviewLane {
+		fireworksKey = ""
 	}
-	reviewer, err := autoreviewer.New(plans, executor, apiKey, config.GetOr("FIREWORKS_BASE_URL", openaiCompatProvider.FireworksBaseURL))
+	reviewer, err := autoreviewer.New(plans, executor, fireworksKey, config.GetOr("FIREWORKS_BASE_URL", openaiCompatProvider.FireworksBaseURL))
 	if err != nil {
 		panic(err)
 	}

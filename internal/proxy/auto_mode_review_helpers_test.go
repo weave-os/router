@@ -22,6 +22,7 @@ type recordingAutoModeReviewer struct {
 	toolInputs        string
 	transcript        string
 	classifierContext string
+	lane              autoreview.Lane
 }
 
 func newRecordingAutoModeReviewer(flagged bool, err error) *recordingAutoModeReviewer {
@@ -30,7 +31,7 @@ func newRecordingAutoModeReviewer(flagged bool, err error) *recordingAutoModeRev
 
 func (r *recordingAutoModeReviewer) Review(_ context.Context, request autoreview.Request) (autoreview.Review, error) {
 	r.calls++
-	r.transcript, r.classifierContext = request.Transcript, request.ClassifierContext
+	r.transcript, r.classifierContext, r.lane = request.Transcript, request.ClassifierContext, request.Lane
 	var inputs []string
 	for _, use := range request.ToolUses {
 		r.toolUseIDs = append(r.toolUseIDs, use.ID)
@@ -49,6 +50,6 @@ func (r *recordingAutoModeReviewer) Review(_ context.Context, request autoreview
 
 func withAutoModeReviewer(svc *proxy.Service, reviewer *recordingAutoModeReviewer) *proxy.Service {
 	formats := ingress.New(0)
-	formats.AutoModeReviewDefault, formats.AutoModeReviewer = reviewer.deploymentDefault, reviewer
+	formats.AutoModeReviewDefault, formats.AutoModeReviewer, formats.AutoModeReviewFireworks = reviewer.deploymentDefault, reviewer, true
 	return proxy.WithDeps(svc, proxy.Deps{Telemetry: proxy.TelemetryDeps{Clock: time.Now}, Ingress: &formats})
 }

@@ -11,43 +11,38 @@ import (
 
 func TestEnableFireworksPurposes(t *testing.T) {
 	fireworks := map[string]struct{}{providers.ProviderFireworks: {}}
+	reviewOnly := map[policy.Purpose]bool{policy.PurposeAutoModeReview: true}
 	for _, tc := range []struct {
 		name                string
 		escalationJudge     bool
 		key                 string
-		available           map[string]struct{}
+		deploymentKeyed     map[string]struct{}
 		reviewEnv           string
 		wantReview          bool
-		wantReviewer        bool
+		wantWeaveLane       bool
 		wantOptionalPurpose map[policy.Purpose]bool
 	}{
-		{name: "no key", available: fireworks},
-		{name: "key without provider", key: "k", available: map[string]struct{}{}},
-		{name: "reviewer only", key: "k", available: fireworks, wantReviewer: true, wantOptionalPurpose: map[policy.Purpose]bool{policy.PurposeAutoModeReview: true}},
-		{name: "judge and review on", escalationJudge: true, key: "k", available: fireworks, reviewEnv: "true", wantReview: true, wantReviewer: true, wantOptionalPurpose: map[policy.Purpose]bool{policy.PurposeEscalationJudge: true, policy.PurposeAutoModeReview: true}},
+		{name: "no key", deploymentKeyed: fireworks, wantOptionalPurpose: reviewOnly},
+		{name: "key but fireworks is not deployment-keyed (managed BYOK-only)", key: "k", deploymentKeyed: map[string]struct{}{}, reviewEnv: "true", wantReview: true, wantOptionalPurpose: reviewOnly},
+		{name: "weave-funded lane", key: "k", deploymentKeyed: fireworks, wantWeaveLane: true, wantOptionalPurpose: reviewOnly},
+		{name: "judge and review on", escalationJudge: true, key: "k", deploymentKeyed: fireworks, reviewEnv: "true", wantReview: true, wantWeaveLane: true, wantOptionalPurpose: map[policy.Purpose]bool{policy.PurposeEscalationJudge: true, policy.PurposeAutoModeReview: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("ROUTER_AUTO_MODE_REVIEW", tc.reviewEnv)
 			var deployment policy.DeploymentPolicyConfig
-			review, reviewer := enableFireworksPurposes(&deployment, tc.escalationJudge, tc.key, tc.available)
+			review, weaveLane := enableFireworksPurposes(&deployment, tc.escalationJudge, tc.key, tc.deploymentKeyed)
 			assert.Equal(t, tc.wantReview, review)
-			assert.Equal(t, tc.wantReviewer, reviewer)
+			assert.Equal(t, tc.wantWeaveLane, weaveLane)
 			assert.Equal(t, tc.wantOptionalPurpose, deployment.EnabledOptionalPurposes)
 		})
 	}
 }
 
-func TestEnableFireworksPurposesRejectsMissingKey(t *testing.T) {
+func TestEnableFireworksPurposesRejectsMissingJudgeKey(t *testing.T) {
 	var deployment policy.DeploymentPolicyConfig
-	t.Setenv("ROUTER_AUTO_MODE_REVIEW", "")
 	assert.Panics(t, func() { enableFireworksPurposes(&deployment, true, "", nil) })
-	t.Setenv("ROUTER_AUTO_MODE_REVIEW", "true")
-	assert.Panics(t, func() {
-		enableFireworksPurposes(&deployment, false, "", map[string]struct{}{providers.ProviderFireworks: {}})
-	})
 }
 
-func TestNewAutoModeReviewerIsNilWhenDisabled(t *testing.T) {
-	assert.Nil(t, newAutoModeReviewer(false, nil, nil, ""))
-	assert.Panics(t, func() { newAutoModeReviewer(true, nil, nil, "k") })
+func TestNewAutoModeReviewerNeedsItsDependencies(t *testing.T) {
+	assert.Panics(t, func() { newAutoModeReviewer(nil, nil, true, "k") })
 }

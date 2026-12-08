@@ -29,7 +29,7 @@ func WithoutLeadingClientInjectedText(text string) string {
 	stripped := false
 	for {
 		trimmed := strings.TrimLeft(remainder, " \t\r\n")
-		if !isClaudeCodeInjectedBlock(trimmed) {
+		if !IsClaudeCodeInjectedBlock(trimmed) {
 			if stripped {
 				return strings.TrimSpace(remainder)
 			}

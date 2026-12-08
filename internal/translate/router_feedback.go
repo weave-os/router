@@ -161,7 +161,7 @@ func commandOnlyContent[T any](content gjson.Result, parse func(string) (T, bool
 				seenCommand = true
 				return true
 			}
-			if strings.TrimSpace(text) == "" || isClaudeCodeInjectedBlock(text) || isOnlyInjectedCommandText(text) {
+			if strings.TrimSpace(text) == "" || IsClaudeCodeInjectedBlock(text) || isOnlyInjectedCommandText(text) {
 				return true
 			}
 			allSynthetic = false

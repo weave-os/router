@@ -688,7 +688,7 @@ func main() {
 	if escalationJudgeActiveEnabled && !escalationJudgeEnabled {
 		panic("ROUTER_ESCALATION_JUDGE_ACTIVE_ENABLED requires ROUTER_ESCALATION_JUDGE_ENABLED")
 	}
-	autoModeReviewDefault, autoModeReviewerEnabled := enableFireworksPurposes(&inferenceDeployment, escalationJudgeEnabled, escalationJudgeKey, availableProviders)
+	autoModeReviewDefault, weaveFundedReviewLane := enableFireworksPurposes(&inferenceDeployment, escalationJudgeEnabled, escalationJudgeKey, envKeyedProviders)
 	if err := policy.DefaultRegistry().ValidateDeployment(inferenceDeployment); err != nil {
 		logger.Error("Invalid inference policy deployment; refusing to boot", "err", err)
 		panic(err)
@@ -952,7 +952,8 @@ func main() {
 	ingressFormats.OpenAIResponsesBroad, ingressFormats.EscapeNormalize = openAIResponsesBroad, escapeNormalize
 	ingressFormats.CCOrchToolsCrossVendor, ingressFormats.CCTaskToolsCrossVendor = ccOrchToolsCrossVendor, ccTaskToolsCrossVendor
 	ingressFormats.CCAutonomySystemAppend, ingressFormats.CCWorkspaceSystemAppend = ccAutonomySystemAppend, ccWorkspaceSystemAppend
-	ingressFormats.AutoModeReviewDefault, ingressFormats.AutoModeReviewer = autoModeReviewDefault, newAutoModeReviewer(autoModeReviewerEnabled, inferencePlans, inferenceExecutor, escalationJudgeKey)
+	ingressFormats.AutoModeReviewDefault, ingressFormats.AutoModeReviewFireworks = autoModeReviewDefault, weaveFundedReviewLane
+	ingressFormats.AutoModeReviewer = newAutoModeReviewer(inferencePlans, inferenceExecutor, weaveFundedReviewLane, escalationJudgeKey)
 	seatUsage := postgres.NewSeatUsageRepo(pool)
 	usageObserver := newUsageObserver(logger, seatUsage)
 	if subscriptionRuntime != nil {

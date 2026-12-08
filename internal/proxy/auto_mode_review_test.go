@@ -13,6 +13,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
+	"weave-os/router/internal/auth"
+	"weave-os/router/internal/autoreview"
+	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/providers"
@@ -99,6 +102,19 @@ func jsonAutoModeReview(t *testing.T, raw string) autoModeReviewOutcome {
 
 func serveAutoModeReviewTurn(t *testing.T, ctx context.Context, reviewer *recordingAutoModeReviewer, upstream string, stream, withSafeguards bool) (autoModeReviewOutcome, string) {
 	t.Helper()
+	return serveAutoModeReviewTurnOn(t, ctx, reviewer, autoModeReviewTurnSpec{upstream: upstream, stream: stream, withSafeguards: withSafeguards, serving: providers.ProviderFireworks})
+}
+
+type autoModeReviewTurnSpec struct {
+	upstream               string
+	stream, withSafeguards bool
+	serving                string
+	alsoRegistered         []string
+}
+
+func serveAutoModeReviewTurnOn(t *testing.T, ctx context.Context, reviewer *recordingAutoModeReviewer, spec autoModeReviewTurnSpec) (autoModeReviewOutcome, string) {
+	t.Helper()
+	upstream, stream, withSafeguards, serving := spec.upstream, spec.stream, spec.withSafeguards, spec.serving
 	provider := &fakeProvider{proxyResponse: func(w http.ResponseWriter) {
 		if stream {
 			w.Header().Set("Content-Type", "text/event-stream")
@@ -108,9 +124,13 @@ func serveAutoModeReviewTurn(t *testing.T, ctx context.Context, reviewer *record
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.WriteString(w, upstream)
 	}}
+	clients := map[string]providers.Client{serving: provider}
+	for _, name := range spec.alsoRegistered {
+		clients[name] = &fakeProvider{}
+	}
 	svc := proxy.WithStrategyPorts(proxy.NewService(
-		&fakeRouter{decision: router.Decision{Provider: providers.ProviderFireworks, Model: "z-ai/glm-5.3", Reason: "test"}},
-		dispatch.NewClients(map[string]providers.Client{providers.ProviderFireworks: provider}),
+		&fakeRouter{decision: router.Decision{Provider: serving, Model: "z-ai/glm-5.3", Reason: "test"}},
+		dispatch.NewClients(clients),
 		nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil), hmm.ServingPorts())
 	svc = withAutoModeReviewer(svc, reviewer)
 	body := autoModeReviewTurnBody(stream, withSafeguards)
@@ -240,4 +260,30 @@ func TestNonClaudeTurn_AutoModeReviewNeverReviewsAToolCallCutOffByTheOutputLimit
 			assert.Zero(t, reviewer.calls)
 		})
 	}
+}
+
+func TestNonClaudeTurn_AutoModeReviewUsesWeaveFireworksWhenTheInstallationAllowsIt(t *testing.T) {
+	reviewer := newRecordingAutoModeReviewer(false, nil)
+	outcome, raw := serveAutoModeReviewTurnOn(t, context.Background(), reviewer, autoModeReviewTurnSpec{upstream: autoModeReviewUpstreamSSE, stream: true, withSafeguards: true, serving: providers.ProviderFireworks, alsoRegistered: []string{providers.ProviderAnthropic}})
+	requireToolUseVerdict(t, outcome, raw)
+	assert.Equal(t, autoreview.Lane{Provider: providers.ProviderFireworks}, reviewer.lane)
+}
+
+func TestNonClaudeTurn_AutoModeReviewFallsBackToTheCustomersOwnAnthropicKey(t *testing.T) {
+	reviewer := newRecordingAutoModeReviewer(false, nil)
+	ctx := context.WithValue(context.Background(), credentials.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{
+		{Provider: providers.ProviderAnthropic, Plaintext: []byte("synthetic-anthropic-key")},
+	})
+	outcome, raw := serveAutoModeReviewTurnOn(t, ctx, reviewer, autoModeReviewTurnSpec{upstream: autoModeReviewUpstreamSSE, stream: true, withSafeguards: true, serving: providers.ProviderMakora, alsoRegistered: []string{providers.ProviderAnthropic}})
+	requireToolUseVerdict(t, outcome, raw)
+	assert.Equal(t, providers.ProviderAnthropic, reviewer.lane.Provider)
+	require.NotNil(t, reviewer.lane.Credentials)
+	assert.Equal(t, "synthetic-anthropic-key", string(reviewer.lane.Credentials.APIKey))
+}
+
+func TestNonClaudeTurn_AutoModeReviewSkipsWhenNoAllowedReviewerIsConnected(t *testing.T) {
+	reviewer := newRecordingAutoModeReviewer(false, nil)
+	outcome, raw := serveAutoModeReviewTurnOn(t, context.Background(), reviewer, autoModeReviewTurnSpec{upstream: autoModeReviewUpstreamSSE, stream: true, withSafeguards: true, serving: providers.ProviderMakora, alsoRegistered: []string{providers.ProviderAnthropic}})
+	assert.False(t, outcome.present, "Weave's own Anthropic key never reviews a turn: %s", raw)
+	assert.Zero(t, reviewer.calls)
 }
