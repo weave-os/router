@@ -159,7 +159,7 @@
             "event": "response.output_text.delta",
             "data": {
               "content_index": 0,
-              "delta": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+              "delta": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
               "item_id": "msg_\u003cid\u003e",
               "output_index": 0,
               "sequence_number": 3,
@@ -173,7 +173,7 @@
               "item_id": "msg_\u003cid\u003e",
               "output_index": 0,
               "sequence_number": 4,
-              "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+              "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
               "type": "response.output_text.done"
             }
           },
@@ -185,7 +185,7 @@
               "output_index": 0,
               "part": {
                 "annotations": [],
-                "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+                "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
                 "type": "output_text"
               },
               "sequence_number": 5,
@@ -199,7 +199,7 @@
                 "content": [
                   {
                     "annotations": [],
-                    "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+                    "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
                     "type": "output_text"
                   }
                 ],
@@ -811,7 +811,7 @@
             "event": "response.output_text.delta",
             "data": {
               "content_index": 0,
-              "delta": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+              "delta": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
               "item_id": "msg_\u003cid\u003e",
               "output_index": 0,
               "sequence_number": 3,
@@ -825,7 +825,7 @@
               "item_id": "msg_\u003cid\u003e",
               "output_index": 0,
               "sequence_number": 4,
-              "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+              "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
               "type": "response.output_text.done"
             }
           },
@@ -837,7 +837,7 @@
               "output_index": 0,
               "part": {
                 "annotations": [],
-                "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+                "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
                 "type": "output_text"
               },
               "sequence_number": 5,
@@ -851,7 +851,7 @@
                 "content": [
                   {
                     "annotations": [],
-                    "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+                    "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
                     "type": "output_text"
                   }
                 ],
@@ -899,7 +899,7 @@
             "event": "response.output_text.delta",
             "data": {
               "content_index": 0,
-              "delta": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
+              "delta": "served after overload",
               "item_id": "msg_\u003cid\u003e",
               "output_index": 1,
               "sequence_number": 9,
@@ -913,94 +913,6 @@
               "item_id": "msg_\u003cid\u003e",
               "output_index": 1,
               "sequence_number": 10,
-              "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
-              "type": "response.output_text.done"
-            }
-          },
-          {
-            "event": "response.content_part.done",
-            "data": {
-              "content_index": 0,
-              "item_id": "msg_\u003cid\u003e",
-              "output_index": 1,
-              "part": {
-                "annotations": [],
-                "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
-                "type": "output_text"
-              },
-              "sequence_number": 11,
-              "type": "response.content_part.done"
-            }
-          },
-          {
-            "event": "response.output_item.done",
-            "data": {
-              "item": {
-                "content": [
-                  {
-                    "annotations": [],
-                    "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
-                    "type": "output_text"
-                  }
-                ],
-                "id": "\u003cid\u003e",
-                "role": "assistant",
-                "status": "completed",
-                "type": "message"
-              },
-              "output_index": 1,
-              "sequence_number": 12,
-              "type": "response.output_item.done"
-            }
-          },
-          {
-            "event": "response.output_item.added",
-            "data": {
-              "item": {
-                "content": [],
-                "id": "\u003cid\u003e",
-                "role": "assistant",
-                "status": "in_progress",
-                "type": "message"
-              },
-              "output_index": 2,
-              "sequence_number": 13,
-              "type": "response.output_item.added"
-            }
-          },
-          {
-            "event": "response.content_part.added",
-            "data": {
-              "content_index": 0,
-              "item_id": "msg_\u003cid\u003e",
-              "output_index": 2,
-              "part": {
-                "annotations": [],
-                "text": "",
-                "type": "output_text"
-              },
-              "sequence_number": 14,
-              "type": "response.content_part.added"
-            }
-          },
-          {
-            "event": "response.output_text.delta",
-            "data": {
-              "content_index": 0,
-              "delta": "served after overload",
-              "item_id": "msg_\u003cid\u003e",
-              "output_index": 2,
-              "sequence_number": 15,
-              "type": "response.output_text.delta"
-            }
-          },
-          {
-            "event": "response.output_text.done",
-            "data": {
-              "content_index": 0,
-              "item_id": "msg_\u003cid\u003e",
-              "output_index": 2,
-              "sequence_number": 16,
               "text": "served after overload",
               "type": "response.output_text.done"
             }
@@ -1010,13 +922,13 @@
             "data": {
               "content_index": 0,
               "item_id": "msg_\u003cid\u003e",
-              "output_index": 2,
+              "output_index": 1,
               "part": {
                 "annotations": [],
                 "text": "served after overload",
                 "type": "output_text"
               },
-              "sequence_number": 17,
+              "sequence_number": 11,
               "type": "response.content_part.done"
             }
           },
@@ -1036,8 +948,8 @@
                 "status": "completed",
                 "type": "message"
               },
-              "output_index": 2,
-              "sequence_number": 18,
+              "output_index": 1,
+              "sequence_number": 12,
               "type": "response.output_item.done"
             }
           },
@@ -1049,19 +961,6 @@
                 "model": "gpt-5.6-sol",
                 "object": "response",
                 "output": [
-                  {
-                    "content": [
-                      {
-                        "annotations": [],
-                        "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
-                        "type": "output_text"
-                      }
-                    ],
-                    "id": "\u003cid\u003e",
-                    "role": "assistant",
-                    "status": "completed",
-                    "type": "message"
-                  },
                   {
                     "content": [
                       {
@@ -1096,7 +995,7 @@
                   "total_tokens": 19
                 }
               },
-              "sequence_number": 19,
+              "sequence_number": 13,
               "type": "response.completed"
             }
           }
@@ -1380,7 +1279,7 @@
             "event": "response.output_text.delta",
             "data": {
               "content_index": 0,
-              "delta": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+              "delta": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
               "item_id": "msg_\u003cid\u003e",
               "output_index": 0,
               "sequence_number": 3,
@@ -1394,7 +1293,7 @@
               "item_id": "msg_\u003cid\u003e",
               "output_index": 0,
               "sequence_number": 4,
-              "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+              "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
               "type": "response.output_text.done"
             }
           },
@@ -1406,7 +1305,7 @@
               "output_index": 0,
               "part": {
                 "annotations": [],
-                "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+                "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
                 "type": "output_text"
               },
               "sequence_number": 5,
@@ -1420,7 +1319,7 @@
                 "content": [
                   {
                     "annotations": [],
-                    "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+                    "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
                     "type": "output_text"
                   }
                 ],
@@ -1733,7 +1632,7 @@
             "event": "response.output_text.delta",
             "data": {
               "content_index": 0,
-              "delta": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+              "delta": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
               "item_id": "msg_\u003cid\u003e",
               "output_index": 0,
               "sequence_number": 3,
@@ -1747,7 +1646,7 @@
               "item_id": "msg_\u003cid\u003e",
               "output_index": 0,
               "sequence_number": 4,
-              "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+              "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
               "type": "response.output_text.done"
             }
           },
@@ -1759,7 +1658,7 @@
               "output_index": 0,
               "part": {
                 "annotations": [],
-                "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+                "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
                 "type": "output_text"
               },
               "sequence_number": 5,
@@ -1773,7 +1672,7 @@
                 "content": [
                   {
                     "annotations": [],
-                    "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+                    "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
                     "type": "output_text"
                   }
                 ],
