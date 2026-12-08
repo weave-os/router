@@ -35,6 +35,13 @@ type goldenSubscriptionPool struct {
 	accounts []string
 	cooling  map[string]time.Time
 	disabled map[string]bool
+	leases   int
+}
+
+func (p *goldenSubscriptionPool) leaseCount() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.leases
 }
 
 func newGoldenSubscriptionPool(now func() time.Time, accounts ...string) *goldenSubscriptionPool {
@@ -44,6 +51,7 @@ func newGoldenSubscriptionPool(now func() time.Time, accounts ...string) *golden
 func (p *goldenSubscriptionPool) Lease(_ context.Context, owner auth.SubscriptionOwner, _ subscriptions.Provider, _ string) (subscriptions.Lease, bool, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.leases++
 	for _, id := range p.accounts {
 		if p.disabled[id] || p.cooling[id].After(p.now()) || slices.Contains(owner.ExcludedAccountIDs, id) {
 			continue

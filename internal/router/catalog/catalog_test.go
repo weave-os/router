@@ -477,7 +477,7 @@ func TestGLM53FlashProviderPricing(t *testing.T) {
 
 func TestMaxCandidateProviders(t *testing.T) {
 	for _, model := range []string{
-		"inclusionai/ling-3.0-flash",
+		"inclusionai/ling-3.2-flash",
 		"xiaomi/mimo-v2.6-flash",
 		"xiaomi/mimo-v2.6-pro",
 	} {

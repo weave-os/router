@@ -300,7 +300,7 @@ so no key paste is needed).
 
 ### Antigravity CLI (`--antigravity`)
 
-The Antigravity CLI (`agy`) reads its Gemini API key and base URL only from the environment, so the installer writes a launcher instead of editing `~/.gemini/antigravity-cli/settings.json`. Put `~/.weave/bin` first on your `PATH`; running the vendor `agy` by its full path goes direct to Google. User scope only.
+The Antigravity CLI (`agy`) reads its Gemini API key and base URL only from the environment, so the installer writes a launcher instead of editing `~/.gemini/antigravity-cli/settings.json`. A user install appends `export PATH="$HOME/.weave/bin:$PATH"` to the end of the shell rc files a new terminal reads (`${ZDOTDIR:-$HOME}/.zshrc` for zsh; for bash, `~/.bashrc` and the first existing of `~/.bash_profile`, `~/.bash_login` and `~/.profile`), so the launcher precedes the vendor `agy` that the Antigravity CLI installer put on `PATH`. A reinstall moves the line back to the end, and the uninstaller removes it. Other shells print a hint instead. Running the vendor `agy` by its full path goes direct to Google. User scope only.
 
 | Path | What it does |
 | --- | --- |
