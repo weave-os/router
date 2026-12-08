@@ -110,7 +110,7 @@ func buildMessagesAttempt(ctx context.Context, deps messagesAttemptDeps, target 
 				usage = *deps.extractor
 			}
 			var translator translate.ResponseTranslator
-			attemptSink, usage, finishReview, noticeErr := deps.prepareAttemptSink(actx, targetNotice, usage)
+			attemptSink, usage, finishReview, noticeErr := deps.prepareAttemptSink(actx, target.Provider, targetNotice, usage)
 			if noticeErr != nil {
 				return func(err error) error { return err }, noticeErr
 			}
@@ -215,7 +215,7 @@ func buildMessagesAttempt(ctx context.Context, deps messagesAttemptDeps, target 
 				*deps.extractor = telemetry.NewUsageExtractor(d.Provider)
 				usage = *deps.extractor
 			}
-			attemptSink, usageWatch, finishReview, noticeErr := deps.prepareAttemptSink(actx, targetNotice, nil)
+			attemptSink, usageWatch, finishReview, noticeErr := deps.prepareAttemptSink(actx, target.Provider, targetNotice, nil)
 			if noticeErr != nil {
 				return func(err error) error { return err }, noticeErr
 			}
@@ -258,12 +258,12 @@ func buildMessagesAttempt(ctx context.Context, deps messagesAttemptDeps, target 
 	}
 }
 
-func (deps messagesAttemptDeps) prepareAttemptSink(actx context.Context, notice translate.RouterNotice, usageSink translate.UsageSink) (http.ResponseWriter, translate.UsageSink, func() error, error) {
+func (deps messagesAttemptDeps) prepareAttemptSink(actx context.Context, provider string, notice translate.RouterNotice, usageSink translate.UsageSink) (http.ResponseWriter, translate.UsageSink, func() error, error) {
 	sink, err := deps.anthropicPrelude.prepare(actx, deps.sink, deps.preludeBuf, translate.FormatAnthropic, deps.env.Stream(), attemptNotice(actx, deps.request.Header, notice))
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if deps.autoReview == nil {
+	if deps.autoReview == nil || providers.IsGateway(provider) {
 		return sink, usageSink, func() error { return nil }, nil
 	}
 	watch := &outputLimitWatch{inner: usageSink}
