@@ -1108,6 +1108,21 @@ if [ "$target" = "antigravity" ]; then
     rmdir "$(dirname "$antigravity_key_file")" 2>/dev/null || true
     ok "Removed $antigravity_key_file"
   fi
+  antigravity_path_marker='# Weave Router: run agy through the router (npx @weave-os/router --uninstall --antigravity removes it)'
+  if [ -z "$install_dir" ]; then
+    for antigravity_rc in "${ZDOTDIR:-$HOME}/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+      grep -Fxq "$antigravity_path_marker" "$antigravity_rc" 2>/dev/null || continue
+      antigravity_rc_kept="$(awk -v marker="$antigravity_path_marker" -v line='export PATH="$HOME/.weave/bin:$PATH"' '
+        $0 == marker { skip = 1; next }
+        skip && $0 == line { skip = 0; next }
+        { skip = 0; print }' "$antigravity_rc")"
+      if ! { [ -z "$antigravity_rc_kept" ] || printf '%s\n' "$antigravity_rc_kept"; } 2>/dev/null >"$antigravity_rc"; then
+        warn "Could not write $antigravity_rc; remove the Weave Router PATH line from it by hand."
+        continue
+      fi
+      ok "Removed the Antigravity PATH line from $antigravity_rc"
+    done
+  fi
   exit 0
 fi
 

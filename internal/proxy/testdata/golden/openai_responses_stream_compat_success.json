@@ -42,7 +42,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:5f527331c22a114f3b2f424f13e7bf69246a2e37ef23a3ace601a5227f07f8d9"
+            "RegistryRevision": "sha256:8cf8a6e92faf325730aee2cff0acc676bf0ae219c1fadd3ae5111ebee5019e50"
           },
           "Target": {
             "CatalogID": "deepseek/deepseek-v4-pro",

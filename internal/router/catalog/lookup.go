@@ -406,6 +406,11 @@ func AllPrimaryPricing() map[string]Pricing {
 		}
 		out[m.ID] = m.Providers[0].Price
 	}
+	for retired := range RetiredModels {
+		if m, ok := spendReportingByID[retired]; ok && len(m.Providers) > 0 {
+			out[retired] = m.Providers[0].Price
+		}
+	}
 	return out
 }
 

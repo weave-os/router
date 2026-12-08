@@ -15,7 +15,7 @@ import (
 
 // forceModelAck mirrors the control reply the router appends after a pin, as
 // Codex replays it on the next turn (reference line included).
-const forceModelAck = "Weave Router: force-model applied: claude-fable-5-1 (anthropic). Use $unforce-model to clear.\n\n[weave-router-command-v1]: <weave-router:eyJ2ZXJzaW9uIjoxLCJpZCI6ImE5MjMzMzU0LTZkNzQtNDFkZC04ZGEzLWQ4NTFiM2U3NjA5YSIsImNvbW1hbmQiOiJmb3JjZV9tb2RlbCIsImRpc3Bvc2l0aW9uIjoiYWNjZXB0ZWQiLCJwaW4iOnsidHJhbnNpdGlvbiI6ImFwcGxpZWQiLCJtb2RlbCI6ImNsYXVkZS1mYWJsZS01LTEiLCJwcm92aWRlciI6ImFudGhyb3BpYyJ9fQ>"
+const forceModelAck = "Weave Router: force-model applied: claude-fable-5-2 (anthropic). Use $unforce-model to clear.\n\n[weave-router-command-v1]: <weave-router:eyJ2ZXJzaW9uIjoxLCJpZCI6ImE5MjMzMzU0LTZkNzQtNDFkZC04ZGEzLWQ4NTFiM2U3NjA5YSIsImNvbW1hbmQiOiJmb3JjZV9tb2RlbCIsImRpc3Bvc2l0aW9uIjoiYWNjZXB0ZWQiLCJwaW4iOnsidHJhbnNpdGlvbiI6ImFwcGxpZWQiLCJtb2RlbCI6ImNsYXVkZS1mYWJsZS01LTEiLCJwcm92aWRlciI6ImFudGhyb3BpYyJ9fQ>"
 
 func responsesBody(t *testing.T, items ...any) []byte {
 	t.Helper()

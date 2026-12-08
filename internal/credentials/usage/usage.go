@@ -85,6 +85,29 @@ func (s Snapshot) ExhaustedAsOf(now time.Time) bool {
 	return windowExhausted(s.Primary, s.ObservedAt, now) || windowExhausted(s.Secondary, s.ObservedAt, now)
 }
 
+func (s Snapshot) ExhaustedUntil(now time.Time) time.Time {
+	var until time.Time
+	for _, window := range []Window{s.Primary, s.Secondary} {
+		if !s.hasData() || !windowExhausted(window, s.ObservedAt, now) {
+			continue
+		}
+		if reset := window.resetAsOf(s.ObservedAt); reset.After(until) {
+			until = reset
+		}
+	}
+	return until
+}
+
+func (w Window) resetAsOf(observedAt time.Time) time.Time {
+	if !w.ResetAt.IsZero() {
+		return w.ResetAt
+	}
+	if !w.ObservedAt.IsZero() {
+		observedAt = w.ObservedAt
+	}
+	return observedAt.Add(time.Duration(w.WindowMinutes) * time.Minute)
+}
+
 func windowExhausted(window Window, observedAt, now time.Time) bool {
 	return window.UsedPercent >= exhaustedFraction && window.currentAsOf(observedAt, now)
 }

@@ -33,7 +33,6 @@ var uncappedOutputModels = map[string]struct{}{
 	"claude-opus-5":     {},
 	"claude-opus-5-5":   {},
 	"claude-fable-5":    {},
-	"claude-fable-5-1":  {},
 	"claude-fable-5-2":  {},
 
 	"google/gemma-4-26b-a4b-it":        {},

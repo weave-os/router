@@ -98,7 +98,6 @@ func TestLookup_ThinkingOffSwitch(t *testing.T) {
 		"claude-sonnet-5-5": router.ThinkingOffBetweenTools,
 		"claude-opus-5-5":   router.ThinkingOffAdaptiveLowEffort,
 		"claude-fable-5":    router.ThinkingOffAdaptiveLowEffort,
-		"claude-fable-5-1":  router.ThinkingOffAdaptiveLowEffort,
 		"claude-fable-5-2":  router.ThinkingOffAdaptiveLowEffort,
 		"claude-mythos-5-2": router.ThinkingOffAdaptiveLowEffort,
 		"claude-opus-5":     router.ThinkingOffDisabled,

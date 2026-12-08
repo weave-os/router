@@ -10,6 +10,7 @@ import (
 
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/continuity"
 	"weave-os/router/internal/router/hmm/pinstate"
 	"weave-os/router/internal/router/sessionpin"
@@ -85,6 +86,7 @@ func (sp SessionPins) LoadWithStoreState(ctx context.Context, sessionKey [sessio
 	if !found {
 		return sessionpin.Pin{}, false, true
 	}
+	pin.Model = catalog.CurrentModelID(pin.Model)
 	if !PinMatchesEffectiveStrategy(sp.strategy, pin) {
 		return sessionpin.Pin{}, false, false
 	}

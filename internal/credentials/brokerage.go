@@ -20,6 +20,7 @@ type Brokerage struct {
 	CodexExtraCredits         bool
 	ManagedSubscriptions      subscriptions.Leaser
 	SessionHolds              SubscriptionSessionHolds
+	SessionSpentPlans         SessionSpentPlans
 	ClaudePlans               *subscriptions.PlanResolver
 	ExternalKeyUsage          ExternalKeyUsageRecorder
 	UsageObserver             *usage.Observer
