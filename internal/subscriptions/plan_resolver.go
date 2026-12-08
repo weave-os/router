@@ -17,6 +17,7 @@ import (
 type subscriptionPlanReading struct {
 	plan      providers.SubscriptionPlan
 	expiresAt time.Time
+	reported  bool
 }
 
 type PlanResolver struct {
@@ -24,24 +25,50 @@ type PlanResolver struct {
 	now     func() time.Time
 	salt    []byte
 	entries *lru.Cache[usage.CredentialKey, subscriptionPlanReading]
+	seats   *lru.Cache[string, subscriptionPlanReading]
 	lookups singleflight.Group
 }
+
+const seatPlanMemo = time.Hour
 
 func NewPlanResolver(reader providers.SubscriptionPlanReader, now func() time.Time) *PlanResolver {
 	if now == nil {
 		now = time.Now
 	}
 	entries, _ := lru.New[usage.CredentialKey, subscriptionPlanReading](4096)
-	return &PlanResolver{reader: reader, now: now, salt: []byte(uuid.NewString()), entries: entries}
+	seats, _ := lru.New[string, subscriptionPlanReading](4096)
+	return &PlanResolver{reader: reader, now: now, salt: []byte(uuid.NewString()), entries: entries, seats: seats}
+}
+
+func (r *PlanResolver) ResolveSeat(ctx context.Context, accountID string, token []byte) providers.SubscriptionPlan {
+	reading := r.resolve(ctx, token)
+	if accountID != "" && reading.reported {
+		r.seats.Add(accountID, subscriptionPlanReading{plan: reading.plan, expiresAt: r.now().Add(seatPlanMemo), reported: true})
+	}
+	return reading.plan
+}
+
+func (r *PlanResolver) SeatPlan(accountID string) providers.SubscriptionPlan {
+	if r == nil {
+		return providers.SubscriptionPlanUnknown
+	}
+	if reading, seen := r.seats.Get(accountID); seen && reading.expiresAt.After(r.now()) {
+		return reading.plan
+	}
+	return providers.SubscriptionPlanUnknown
 }
 
 func (r *PlanResolver) Resolve(ctx context.Context, token []byte) providers.SubscriptionPlan {
+	return r.resolve(ctx, token).plan
+}
+
+func (r *PlanResolver) resolve(ctx context.Context, token []byte) subscriptionPlanReading {
 	if err := ctx.Err(); err != nil {
-		return providers.SubscriptionPlanUnknown
+		return subscriptionPlanReading{plan: providers.SubscriptionPlanUnknown}
 	}
 	key := usage.KeyFor(r.salt, token)
 	if reading, cached := r.entries.Get(key); cached && reading.expiresAt.After(r.now()) {
-		return reading.plan
+		return reading
 	}
 	result := r.lookups.DoChan(string(key), func() (lookupReading any, lookupErr error) {
 		defer func() {
@@ -61,27 +88,28 @@ func (r *PlanResolver) Resolve(ctx context.Context, token []byte) providers.Subs
 		if err != nil {
 			observability.FromContext(ctx).Warn("Claude subscription profile unavailable", "err", err)
 		}
-		ttl := 5 * time.Minute
+		ttl, reported := 5*time.Minute, true
 		if err != nil || plan == providers.SubscriptionPlanUnknown {
+			reported = false
 			plan = providers.SubscriptionPlanUnknown
 			ttl = 15 * time.Second
 			if previous, seen := r.entries.Peek(key); err != nil && seen {
 				plan = previous.plan
 			}
 		}
-		reading := subscriptionPlanReading{plan: plan, expiresAt: r.now().Add(ttl)}
+		reading := subscriptionPlanReading{plan: plan, expiresAt: r.now().Add(ttl), reported: reported}
 		r.entries.Add(key, reading)
 		return reading, nil
 	})
 	select {
 	case <-ctx.Done():
-		return providers.SubscriptionPlanUnknown
+		return subscriptionPlanReading{plan: providers.SubscriptionPlanUnknown}
 	case outcome := <-result:
 		reading, ok := outcome.Val.(subscriptionPlanReading)
 		if !ok {
 			observability.FromContext(ctx).Error("Claude subscription plan lookup returned an unexpected value", "value_type", fmt.Sprintf("%T", outcome.Val))
-			return providers.SubscriptionPlanUnknown
+			return subscriptionPlanReading{plan: providers.SubscriptionPlanUnknown}
 		}
-		return reading.plan
+		return reading
 	}
 }

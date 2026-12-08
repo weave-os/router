@@ -96,10 +96,12 @@ type seatAdmission struct {
 	observer          *usage.Observer
 	codexExtraCredits bool
 	verifiedPlanOnly  bool
+	claudePlans       *subscriptions.PlanResolver
+	seatModels        *credentials.SubscriptionModelAccess
 }
 
 func seatAdmissionOf(s *Service) seatAdmission {
-	return seatAdmission{now: s.clock.Now(), observer: s.credentials.UsageObserver, codexExtraCredits: s.codexExtraCreditsAllowed()}
+	return seatAdmission{now: s.clock.Now(), observer: s.credentials.UsageObserver, codexExtraCredits: s.codexExtraCreditsAllowed(), claudePlans: s.credentials.ClaudePlans, seatModels: &s.credentials.SubscriptionModels}
 }
 
 func (a seatAdmission) mayAdmit(ctx context.Context, provider, model string) bool {
@@ -110,7 +112,7 @@ func (a seatAdmission) mayAdmit(ctx context.Context, provider, model string) boo
 	enterpriseOverage := pool == subscriptions.ProviderClaude && (credentials.ClaudeEnterpriseOnly(ctx) || !a.verifiedPlanOnly && credentials.ClaudeEnterpriseEnabled(ctx))
 	return credentials.ManagedSeatCanCover(ctx, pool, a.now, func(candidate credentials.ManagedSubscriptionCandidate) bool {
 		switch {
-		case enterpriseOverage:
+		case enterpriseOverage, pool == subscriptions.ProviderClaude && a.enterpriseSeat(ctx, candidate, provider, model):
 			return false
 		case credentials.RecordedQuotaExhausted(ctx, candidate, a.now):
 			return true
@@ -120,6 +122,19 @@ func (a seatAdmission) mayAdmit(ctx context.Context, provider, model string) boo
 			return credentials.IncludedQuotaObservedSpent(a.observer, candidate, a.now)
 		}
 	})
+}
+
+func (a seatAdmission) enterpriseSeat(ctx context.Context, candidate credentials.ManagedSubscriptionCandidate, provider, model string) bool {
+	return credentials.ClaudeEnterpriseEnabled(ctx) && a.claudePlans.SeatPlan(candidate.AccountID) == providers.SubscriptionPlanEnterprise && !a.seatDenied(ctx, candidate.AccountID, provider, model)
+}
+
+func (a seatAdmission) seatDenied(ctx context.Context, account, provider, model string) bool {
+	if a.seatModels == nil {
+		return false
+	}
+	return a.seatModels.ManagedClientAppDenied(account, provider, requestcontext.ClientIdentityFrom(ctx).ClientApp, a.now) ||
+		a.seatModels.ManagedDenied(managedOverloadOwner(account), account, provider, model, a.now) ||
+		a.seatModels.ManagedDenied("account:"+account, account, provider, model, a.now)
 }
 
 func credentialRejectionStands(subscriptionErr, retryErr error, credentialRejected func(error) bool) bool {
