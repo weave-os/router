@@ -39,12 +39,8 @@ func clientPickedBehavesAsModel(ctx context.Context, requestedModel string) bool
 	return canonicalBehavesAsCandidate(requestedModel) == weaveAutoBehavesAsModel()
 }
 
-func subagentBehavesAsReroute(ctx context.Context, requestedModel string, turnType turntype.TurnType) bool {
-	return turnType == turntype.SubAgentDispatch && clientPickedBehavesAsModel(ctx, requestedModel)
-}
-
 func withSubagentBehavesAsRouting(ctx context.Context, requestedModel string, turnType turntype.TurnType) context.Context {
-	if !subagentBehavesAsReroute(ctx, requestedModel, turnType) {
+	if turnType != turntype.SubAgentDispatch || !clientPickedBehavesAsModel(ctx, requestedModel) {
 		return ctx
 	}
 	observability.FromContext(ctx).Info("Subagent requested the Weave Auto behavesAs model; routing instead",

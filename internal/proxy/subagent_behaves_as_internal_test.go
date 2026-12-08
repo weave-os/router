@@ -100,12 +100,12 @@ func (p *subagentBehavesAsProvider) Proxy(_ context.Context, decision router.Dec
 }
 
 type subagentBehavesAsHarness struct {
-	upstream    *subagentBehavesAsProvider
-	svc         *Service
-	ctx         context.Context
-	routedModel string
-	router      *captureTestRouter
-	classified  *int
+	upstream        *subagentBehavesAsProvider
+	svc             *Service
+	ctx             context.Context
+	routedModel     string
+	router          *captureTestRouter
+	classifierCalls *int
 }
 
 type subagentBehavesAsOutcome struct {
@@ -120,9 +120,9 @@ func (o subagentBehavesAsOutcome) passedThrough(model string) bool {
 
 func (h subagentBehavesAsHarness) send(t *testing.T, ctx context.Context, body string) subagentBehavesAsOutcome {
 	t.Helper()
-	routerCalls, classified, served := h.router.calls, 0, len(h.upstream.served)
-	if h.classified != nil {
-		classified = *h.classified
+	routerCalls, classifierCallsBefore, servedBefore := h.router.calls, 0, len(h.upstream.served)
+	if h.classifierCalls != nil {
+		classifierCallsBefore = *h.classifierCalls
 	}
 	recorder := httptest.NewRecorder()
 	httpReq := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages", nil)
@@ -133,10 +133,10 @@ func (h subagentBehavesAsHarness) send(t *testing.T, ctx context.Context, body s
 		body:        recorder.Body.String(),
 		routerCalls: h.router.calls - routerCalls,
 	}
-	require.Len(t, h.upstream.served, served+1, "turn must reach the dispatch boundary once")
-	out.model = h.upstream.served[served].Model
-	if h.classified != nil {
-		out.classifierCalls = *h.classified - classified
+	require.Len(t, h.upstream.served, servedBefore+1, "turn must reach the dispatch boundary once")
+	out.model = h.upstream.served[servedBefore].Model
+	if h.classifierCalls != nil {
+		out.classifierCalls = *h.classifierCalls - classifierCallsBefore
 	}
 	return out
 }
@@ -162,33 +162,33 @@ func subagentBehavesAsClients() (*dispatch.Clients, *subagentBehavesAsProvider) 
 
 func subagentBehavesAsHMM(t *testing.T, store sessionpin.Store) subagentBehavesAsHarness {
 	t.Helper()
-	rtr := subagentBehavesAsRouter()
+	captureRouter := subagentBehavesAsRouter()
 	clients, upstream := subagentBehavesAsClients()
-	svc := withHMMPorts(NewService(rtr, clients, nil, store, false, providers.ProviderAnthropic, subagentBehavesAsHardPin, nil)).WithHMMRouter(rtr)
-	return subagentBehavesAsHarness{upstream: upstream, svc: svc, ctx: router.WithStrategy(subagentBehavesAsBaseContext(uuid.NewString()), router.StrategyHMM), routedModel: subagentBehavesAsRouted, router: rtr}
+	svc := withHMMPorts(NewService(captureRouter, clients, nil, store, false, providers.ProviderAnthropic, subagentBehavesAsHardPin, nil)).WithHMMRouter(captureRouter)
+	return subagentBehavesAsHarness{upstream: upstream, svc: svc, ctx: router.WithStrategy(subagentBehavesAsBaseContext(uuid.NewString()), router.StrategyHMM), routedModel: subagentBehavesAsRouted, router: captureRouter}
 }
 
 func subagentBehavesAsExploreHardPin(t *testing.T, store sessionpin.Store) subagentBehavesAsHarness {
 	t.Helper()
-	rtr := subagentBehavesAsRouter()
+	captureRouter := subagentBehavesAsRouter()
 	clients, upstream := subagentBehavesAsClients()
-	svc := withHMMPorts(NewService(rtr, clients, nil, store, true, providers.ProviderAnthropic, subagentBehavesAsHardPin, nil))
+	svc := withHMMPorts(NewService(captureRouter, clients, nil, store, true, providers.ProviderAnthropic, subagentBehavesAsHardPin, nil))
 	require.True(t, svc.routing.HardPins().Explore)
-	svc.WithPolicyStrategy(policy.StrategySpec{Strategy: subagentBehavesAsNonHMMStrategy, Router: rtr})
+	svc.WithPolicyStrategy(policy.StrategySpec{Strategy: subagentBehavesAsNonHMMStrategy, Router: captureRouter})
 	require.False(t, svc.strategyPorts.Ownership.Owns(subagentBehavesAsNonHMMStrategy))
-	return subagentBehavesAsHarness{upstream: upstream, svc: svc, ctx: router.WithStrategy(subagentBehavesAsBaseContext(uuid.NewString()), subagentBehavesAsNonHMMStrategy), routedModel: subagentBehavesAsHardPin, router: rtr}
+	return subagentBehavesAsHarness{upstream: upstream, svc: svc, ctx: router.WithStrategy(subagentBehavesAsBaseContext(uuid.NewString()), subagentBehavesAsNonHMMStrategy), routedModel: subagentBehavesAsHardPin, router: captureRouter}
 }
 
 func subagentBehavesAsClassifier(t *testing.T, _ sessionpin.Store) subagentBehavesAsHarness {
 	t.Helper()
-	classified := 0
+	classifierCalls := 0
 	fixture, principal, classifierStore := classifierSessionFixture(t, func(ctx context.Context, input router.AtomicClassificationRequest) (router.ClassifierPrediction, error) {
-		classified++
+		classifierCalls++
 		return classifierMedium(ctx, input)
 	})
-	rtr := &captureTestRouter{}
+	captureRouter := &captureTestRouter{}
 	clients, upstream := subagentBehavesAsClients()
-	svc := withHMMPorts(NewService(rtr, clients, nil, nil, false, providers.ProviderAnthropic, subagentBehavesAsRouted, nil))
+	svc := withHMMPorts(NewService(captureRouter, clients, nil, nil, false, providers.ProviderAnthropic, subagentBehavesAsRouted, nil))
 	require.NoError(t, svc.WithClassifierSessions(fixture.classifierSessions.config, classifierStore, fixture.classifierSessions.classifier))
 	classes := []string{string(escalation.Low), string(escalation.Medium), string(escalation.High), string(escalation.Maximum)}
 	roster := &rosterdata.Roster{SchemaVersion: rosterdata.SchemaVersionPolicyV1, SHA256: strings.Repeat("b", 64), ClassOrder: classes, Clusters: map[string]rosterdata.Cluster{}}
@@ -204,7 +204,7 @@ func subagentBehavesAsClassifier(t *testing.T, _ sessionpin.Store) subagentBehav
 	svc.WithPolicyStrategy(policy.StrategySpec{Strategy: router.StrategyLLMClassifier, Router: routing, Capabilities: capabilities, Unavailable: router.ErrClassifierUnavailable})
 	ctx := classifierAdmit(t, svc, principal)
 	require.True(t, router.ClassifiesThreads(router.StrategyFromContext(ctx)))
-	return subagentBehavesAsHarness{upstream: upstream, svc: svc, ctx: ctx, routedModel: subagentBehavesAsRouted, router: rtr, classified: &classified}
+	return subagentBehavesAsHarness{upstream: upstream, svc: svc, ctx: ctx, routedModel: subagentBehavesAsRouted, router: captureRouter, classifierCalls: &classifierCalls}
 }
 
 var subagentBehavesAsStrategies = []struct {
@@ -220,7 +220,7 @@ func (h subagentBehavesAsHarness) requireRouted(t *testing.T, out subagentBehave
 	t.Helper()
 	require.NotEqual(t, blindExperimentPublicDecisionReason, out.reason, "subagent behavesAs turn must not be a caller-model passthrough")
 	require.Equal(t, h.routedModel, out.model, "subagent behavesAs turn must be served by automatic routing")
-	if h.classified != nil {
+	if h.classifierCalls != nil {
 		require.Positive(t, out.classifierCalls, "classifier input must be built for the subagent turn")
 	}
 	require.NotContains(t, out.body, pickedModelNoticeAdvice, "a routed subagent must not claim the model was picked")
