@@ -671,3 +671,11 @@ func TestCurrentModelIDRedirectsEverySpellingOfARetiredModel(t *testing.T) {
 	}
 	assert.Equal(t, "claude-sonnet-5", CurrentModelID("claude-sonnet-5"))
 }
+
+func TestMiMoProModelsDeclareOutputCap(t *testing.T) {
+	for _, id := range []string{ModelMiMoV26Pro, "xiaomi/mimo-v2.5-pro"} {
+		m, ok := ByID(id)
+		require.True(t, ok, id)
+		assert.Equal(t, 131_072, m.MaxOutputTokens, id)
+	}
+}
