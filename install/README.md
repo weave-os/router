@@ -17,6 +17,7 @@ npx @weave-os/router --codex                      # Codex, user scope
 npx @weave-os/router --opencode                   # opencode, user scope
 npx @weave-os/router --copilot                    # GitHub Copilot CLI: adds weave/auto to /model
 npx @weave-os/router --copilot --vscode           # VS Code Copilot Chat: adds Weave Router to the picker
+npx @weave-os/router --copilot --app              # GitHub Copilot app: adds Weave Router to the model picker
 npx @weave-os/router --claude-desktop             # Claude Desktop (Code tab and Cowork), through a local proxy
 npx @weave-os/router --claude --return-url https://app.example.com/onboarding # continue after a verified install
 
@@ -110,7 +111,7 @@ explicitly to its managed Codex config.
 
 | Path                                  | Purpose                                                       |
 | ------------------------------------- | ------------------------------------------------------------- |
-| `~/.claude/settings.json`             | Sets `env.ANTHROPIC_BASE_URL`, `env.ANTHROPIC_CUSTOM_HEADERS` with `X-Weave-Router-Key`, `env.ENABLE_TOOL_SEARCH=true` (a custom base URL otherwise inlines tool schemas into every request), `env.CLAUDE_CODE_AUTO_MODE_SERVER=0` (auto mode's server-side classifier has no verdict on non-Anthropic turns; project scope writes it to `settings.local.json`), `statusLine`, and Claude Code `attribution` so commits/PRs credit Weave Router. Other keys preserved. |
+| `~/.claude/settings.json`             | Sets `env.ANTHROPIC_BASE_URL`, `env.ANTHROPIC_CUSTOM_HEADERS` with `X-Weave-Router-Key`, `env.ENABLE_TOOL_SEARCH=true` (a custom base URL otherwise inlines tool schemas into every request), removes a `CLAUDE_CODE_AUTO_MODE_SERVER=0` left by earlier installs (the router forwards auto mode's server-side review on Claude-served turns; non-Claude routed turns may still fall back to client-side review; on Unix a manually set `0` cannot be told apart from a legacy one and may be removed too), `statusLine`, and Claude Code `attribution` so commits/PRs credit Weave Router. Other keys preserved. |
 | `~/.weave/cc-statusline.sh`           | Shows the model you picked, the model served, and an estimated session cost comparison. Also answers `/router-status` locally through a prompt hook. It is not a routing health check. |
 
 **Project scope (`--scope project`):**
@@ -366,6 +367,34 @@ that profile's `chatLanguageModels.json` and `settings.json`. Open
 If Copilot reports a serving fleet admission error, confirm the endpoint for your
 key and update the model URL there. Keep the `/v1/messages` path and the key
 reference managed by VS Code.
+
+### GitHub Copilot app using npm
+
+Quit the GitHub Copilot app, including from the system tray or menu bar, then run
+`npx @weave-os/router --copilot --app`. The command adds a **Weave Router**
+provider (Anthropic Messages, model `auto`) to the app's `$COPILOT_HOME/data.db`
+(default `~/.copilot/data.db`) and refuses to run while the app has that file
+open. Open the app once and sign in first so the database exists. Requires
+Node.js 22.13 or newer, or the `sqlite3` command.
+
+The Router key comes from `WEAVE_ROUTER_KEY`, then from the key already saved
+for the same Router in the app or a Copilot CLI install (`--copilot`), then a
+prompt. Without `--base-url`, `--local` or `WEAVE_ROUTER_URL`, the command keeps
+the Router the app already uses, else the CLI's, else the hosted Router. It is sent in the `X-Weave-Router-Key` header with
+the provider's auth set to none, so the app never stores it in the OS keychain
+and never forwards it as an Anthropic credential. The header, including the key,
+is stored in plain text in `data.db`. On macOS and Linux the command makes it
+readable only by you; on Windows it keeps the file's existing ACLs. Use
+`--base-url` or `WEAVE_ROUTER_URL` for a custom Router and `--local` for
+`http://localhost:8080`.
+
+```bash
+npx @weave-os/router --copilot --app              # install; rerun with WEAVE_ROUTER_KEY or --base-url to change the key or URL
+npx @weave-os/router --copilot --app --uninstall  # remove only the Weave Router provider and model
+```
+
+Pick **Weave Router** under **Other providers** in the app's model picker. The
+app's BYOK support is in public preview; other providers are left unchanged.
 
 ### GitHub Copilot SDK (custom provider)
 

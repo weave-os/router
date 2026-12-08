@@ -554,6 +554,7 @@ func TestGolden(t *testing.T) {
 	scenarios := append(goldenInferenceScenarios(), goldenInferenceExecutionScenarios()...)
 	scenarios = append(scenarios, goldenCredentialScenarios()...)
 	scenarios = append(scenarios, goldenUpstreamGatewayCredentialScenarios()...)
+	scenarios = append(scenarios, goldenBYOKProviderCredentialScenarios()...)
 	scenarios = append(scenarios, goldenRouterAtomScenarios()...)
 	scenarios = append(scenarios, goldenRoutingPolicyScenarios()...)
 	scenarios = append(scenarios, goldenSlidingThresholdUpgradeScenarios()...)
@@ -576,6 +577,7 @@ func TestGolden(t *testing.T) {
 	scenarios = append(scenarios, goldenEnterpriseOverageScenarios()...)
 	scenarios = append(scenarios, goldenServingChannelScenarios()...)
 	scenarios = append(scenarios, goldenDefaultOutputTokenScenarios()...)
+	scenarios = append(scenarios, goldenAntigravityScenarios()...)
 	for _, sc := range append(scenarios, goldenIngressScenarios()...) {
 		require.False(t, names[sc.name], "duplicate golden scenario %s", sc.name)
 		names[sc.name] = true

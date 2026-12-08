@@ -248,7 +248,7 @@ func (t *messagesTurnDispatch) prepareAttempt(ctx, credentialCtx context.Context
 
 func (t *messagesTurnDispatch) dispatchAttempts(ctx, fundingCtx context.Context) (context.Context, error) {
 	buildAttempt := func(target router.Decision, targetOpts translate.EmitOptions, targetMarker string, fundingCtx context.Context) (dispatch.UpstreamAttempt, error) {
-		return buildMessagesAttempt(ctx, t.attemptDeps, target, targetOpts, targetMarker, fundingCtx)
+		return buildMessagesAttempt(ctx, t.attemptDeps, target, routingpolicy.WithForcedTurnPlaceholderSignatures(targetOpts, t.routeRes), targetMarker, fundingCtx)
 	}
 	attempt, attemptBuildErr := buildAttempt(t.decision, t.opts, t.marker, fundingCtx)
 	if attemptBuildErr != nil && !translate.IsIntrinsicallyIncompatible(attemptBuildErr) {

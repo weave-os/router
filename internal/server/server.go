@@ -146,12 +146,12 @@ func (f Features) defaultStrategy() router.Strategy {
 	return f.DefaultStrategy
 }
 
-func registerValidate(adminAuthed *gin.RouterGroup, billingSvc *billing.Service, features Features) {
+func registerValidate(adminAuthed *gin.RouterGroup, authSvc *auth.Service, billingSvc *billing.Service, features Features) {
 	adminAuthed.GET("/validate", admin.ValidateHandler)
 	for surface, routePath := range map[string]string{"messages": requestcontext.RoutePathMessages, "responses": requestcontext.RoutePathResponses} {
 		var fundingCheck []gin.HandlerFunc
 		if features.SubscriberAllowance != nil {
-			fundingCheck = append(fundingCheck, middleware.WithSubscriberAllowance(features.SubscriberAllowance, middleware.CoverageForRoute(routePath, features.SubscriptionCoverage)))
+			fundingCheck = append(fundingCheck, middleware.WithCallerSubscriber(authSvc), middleware.WithSubscriberAllowance(features.SubscriberAllowance, middleware.CoverageForRoute(routePath, features.SubscriptionCoverage)))
 		}
 		if billingSvc != nil {
 			funding := middleware.FundingForRoute(routePath, features.CustomerFunding)
@@ -190,8 +190,8 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 	var subscriberAllowanceMiddleware []gin.HandlerFunc
 	var subscriberProductScopeMiddleware []gin.HandlerFunc
 	if features.SubscriberAllowance != nil {
-		subscriberAllowanceMiddleware = []gin.HandlerFunc{middleware.WithSubscriberAllowance(features.SubscriberAllowance, features.SubscriptionCoverage)}
-		subscriberProductScopeMiddleware = []gin.HandlerFunc{middleware.WithSubscriberProductScope(features.SubscriberAllowance)}
+		subscriberAllowanceMiddleware = []gin.HandlerFunc{middleware.WithCallerSubscriber(authSvc), middleware.WithSubscriberAllowance(features.SubscriberAllowance, features.SubscriptionCoverage)}
+		subscriberProductScopeMiddleware = []gin.HandlerFunc{middleware.WithCallerSubscriber(authSvc), middleware.WithSubscriberProductScope(features.SubscriberAllowance)}
 	}
 	var servingAdmissionMiddleware []gin.HandlerFunc
 	if features.ServingAdmission != nil {
@@ -260,7 +260,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 	threadHandlers = append(threadHandlers, classifierapi.StartThreadHandler(services.ClassifierThreads))
 	engine.POST("/v1/router/threads", threadHandlers...)
 	adminAuthed.Use(servingAdmissionMiddleware...)
-	registerValidate(adminAuthed, billingSvc, features)
+	registerValidate(adminAuthed, authSvc, billingSvc, features)
 	adminAuthed.POST("/v1/client-events", admin.ClientEventHandler(authSvc))
 	if authSvc.SubscriptionAccountsEnabled() {
 		subscriptionGroup := engine.Group("/v1", middleware.WithTimeout(subscriptionAccountTimeout), middleware.WithAuth(authSvc, byokRequiresOptIn, features.ServingAdmission))

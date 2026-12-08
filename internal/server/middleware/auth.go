@@ -22,6 +22,7 @@ const (
 	ctxKeyAPIKey            = "router_api_key"
 	ctxKeyAdminPrincipal    = "router_admin_principal"
 	ctxKeySubscriptionOwner = "router_subscription_owner"
+	ctxKeyCallerSubscriber  = "router_caller_subscriber"
 )
 
 const RouterKeyHeader = auth.RouterKeyHeader
@@ -200,8 +201,7 @@ func withAPIKey(svc *auth.Service, byokRequiresOptIn bool, serving ...*ServingAd
 		}
 		byokAllowed := testPlan == nil && (!byokRequiresOptIn || (installation != nil && installation.ByokEnabled))
 		if externalKeys != nil && byokAllowed {
-			ctx = context.WithValue(ctx, credentials.ExternalAPIKeysContextKey{}, externalKeys)
-			ctx = requestcontext.WithForwardedHeaderSnapshot(ctx, externalKeys, c.Request.Header)
+			ctx = credentials.WithExternalKeys(ctx, externalKeys, c.Request.Header)
 		}
 		ctx = withClusterModelListOverrides(ctx, clusterModelLists)
 		if installation != nil && installation.ID != "" {
@@ -311,6 +311,15 @@ func SubscriptionOwnerFrom(c *gin.Context) auth.SubscriptionOwner {
 		}
 	}
 	return auth.SubscriptionOwnerForKey(APIKeyFrom(c))
+}
+
+func CallerSubscriberFrom(c *gin.Context) string {
+	if owner := SubscriptionOwnerFrom(c); owner.SubscriberID != "" {
+		return owner.SubscriberID
+	}
+	subscriberID, _ := c.Get(ctxKeyCallerSubscriber)
+	resolved, _ := subscriberID.(string)
+	return resolved
 }
 
 func SubscriptionOwnerLive(c *gin.Context, svc *auth.Service) (auth.SubscriptionOwner, error) {

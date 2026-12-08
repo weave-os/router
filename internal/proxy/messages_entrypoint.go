@@ -138,7 +138,7 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 	inboundSpiralSignals, inboundSpiralReasons, inboundSpiralComputed := preRoute.inboundSpiralSignals, preRoute.inboundSpiralReasons, preRoute.inboundSpiralComputed
 	inboundLastUser, inboundUserPrompt, inboundLatestToolCalls := preRoute.inboundLastUser, preRoute.inboundUserPrompt, preRoute.inboundLatestToolCalls
 	routeRes, _, routeErr := routeTurn(ctx, s, s.clock, log, routeTurnRequest{
-		Request:        req,
+		Request: req, Header: r.Header,
 		Started:        routeStart,
 		Failure:        routeFailureRequest{RequestID: facts.RequestID, RequestStart: requestStart, RequestedModel: feats.Model, Strategy: strategy},
 		FailureMessage: "Routing failed",
@@ -188,7 +188,7 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 		reloadUsageBypassSession(ctx, s, strategy, env, facts.APIKeyID, feats.Model, &routeRes)
 		routeRes.UsageBypass = false
 		if !linkedSubscriptionRetry {
-			if err := rerouteAfterUsageBypass(ctx, s, log, strategy, req, &routeRes); err != nil {
+			if err := rerouteAfterUsageBypass(ctx, s, log, strategy, req, r.Header, &routeRes); err != nil {
 				return err
 			}
 		}

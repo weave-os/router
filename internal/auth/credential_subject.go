@@ -20,6 +20,7 @@ type CredentialSubject struct {
 
 type CredentialSubjectLookup interface {
 	GetCredentialSubject(context.Context, string, string) (*CredentialSubject, error)
+	GetSubscriberForEmail(ctx context.Context, installationID, email string) (string, error)
 }
 
 func ValidateCredentialSubject(key APIKey, subject *CredentialSubject) error {

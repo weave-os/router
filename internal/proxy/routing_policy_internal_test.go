@@ -22,6 +22,7 @@ import (
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/candidates"
 	"weave-os/router/internal/router/catalog"
+	"weave-os/router/internal/router/eligibility"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/subscriptions"
 	"weave-os/router/internal/translate"
@@ -284,6 +285,17 @@ func TestClientSelectedUnknownModelIsNotAttributedToPolicy(t *testing.T) {
 	var unknown *PassthroughModelUnknownError
 	require.ErrorAs(t, err, &unknown)
 	assert.False(t, unknown.RoutingPolicyPassthrough, "the client chose the model; no admin setting would fix it")
+}
+
+func TestClientSelectedModelRespectsThePlanModelBoundary(t *testing.T) {
+	service := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, nil, false, providers.ProviderAnthropic, catalog.ModelIDClaudeHaiku45.String(), nil))
+
+	_, err := service.callerModelPassthroughDecision(auth.WithClientModelPassthrough(context.Background()), router.Request{
+		RequestedModel:     "claude-opus-5-5",
+		ProductEligibility: eligibility.MaxOpenSourceOnly,
+	})
+
+	require.ErrorIs(t, err, router.ErrAllowlistEmptiesPool)
 }
 
 func TestPickedModelFundsOnCallersOwnPlan(t *testing.T) {

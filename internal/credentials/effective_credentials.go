@@ -37,12 +37,10 @@ func ClearCredentials(ctx context.Context) context.Context {
 }
 
 func ResolveAndInjectCredentials(ctx context.Context, provider, model string, headers http.Header) context.Context {
-	subDisabled := SubscriptionRoutingDisabledForRequest(ctx) || SubscriptionFundingOutOfPlayForRequest(ctx)
-	resolution := Resolve(RequestFactsFrom(ctx, headers), provider, Suppression{
-		Claude: ClaudeSubscriptionSuppressed(ctx) || subDisabled || claudeModelSuppressed(ctx, model),
-		Codex:  CodexSubscriptionSuppressed(ctx) || codexModelSuppressed(ctx, model) || CodexChatEndpoint(ctx) || subDisabled || !requestcontext.CodexSubscriptionCanAttemptModel(model),
-		Google: subDisabled,
-	})
+	if carried := CredentialsFromContext(ctx); carried != nil && carried.Source == requestcontext.SourceBYOK {
+		ctx = ClearCredentials(ctx)
+	}
+	resolution := Resolve(RequestFactsFrom(ctx, headers), provider, modelSuppression(ctx, model))
 	if resolution.Credentials == nil {
 		if resolution.Clear {
 			return ClearCredentials(ctx)
@@ -58,6 +56,15 @@ func ResolveAndInjectCredentials(ctx context.Context, provider, model string, he
 		}
 	}
 	return context.WithValue(ctx, requestcontext.CredentialsContextKey{}, resolution.Credentials)
+}
+
+func modelSuppression(ctx context.Context, model string) Suppression {
+	subDisabled := SubscriptionRoutingDisabledForRequest(ctx) || SubscriptionFundingOutOfPlayForRequest(ctx)
+	return Suppression{
+		Claude: ClaudeSubscriptionSuppressed(ctx) || subDisabled || claudeModelSuppressed(ctx, model),
+		Codex:  CodexSubscriptionSuppressed(ctx) || codexModelSuppressed(ctx, model) || CodexChatEndpoint(ctx) || subDisabled || !requestcontext.CodexSubscriptionCanAttemptModel(model),
+		Google: subDisabled,
+	}
 }
 
 func ManagedSubscriptionServed(ctx context.Context) bool {

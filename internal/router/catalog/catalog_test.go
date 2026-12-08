@@ -70,11 +70,13 @@ func TestCatalog_BindingsHavePositivePrice(t *testing.T) {
 		for i, b := range m.Providers {
 			assert.Greaterf(t, b.Price.InputUSDPer1M, 0.0, "%s binding %d (%s) has non-positive InputUSDPer1M", m.ID, i, b.Provider)
 			assert.Greaterf(t, b.Price.OutputUSDPer1M, 0.0, "%s binding %d (%s) has non-positive OutputUSDPer1M", m.ID, i, b.Provider)
-			if b.Price.LongContext != nil {
-				assert.Positivef(t, b.Price.LongContext.ThresholdTokens, "%s binding %d (%s) has non-positive long-context threshold", m.ID, i, b.Provider)
-				assert.Greaterf(t, b.Price.LongContext.InputUSDPer1M, 0.0, "%s binding %d (%s) has non-positive long-context input price", m.ID, i, b.Provider)
-				assert.Greaterf(t, b.Price.LongContext.OutputUSDPer1M, 0.0, "%s binding %d (%s) has non-positive long-context output price", m.ID, i, b.Provider)
-				assert.Lessf(t, b.Price.LongContext.ThresholdTokens, ContextWindowFor(m.ID), "%s binding %d (%s) long-context threshold must be below its context window", m.ID, i, b.Provider)
+			previousThreshold := 0
+			for step := b.Price.LongContext; step != nil; step = step.Above {
+				assert.Greaterf(t, step.ThresholdTokens, previousThreshold, "%s binding %d (%s) long-context thresholds must be positive and ascending", m.ID, i, b.Provider)
+				assert.Greaterf(t, step.InputUSDPer1M, 0.0, "%s binding %d (%s) has non-positive long-context input price", m.ID, i, b.Provider)
+				assert.Greaterf(t, step.OutputUSDPer1M, 0.0, "%s binding %d (%s) has non-positive long-context output price", m.ID, i, b.Provider)
+				assert.Lessf(t, step.ThresholdTokens, ContextWindowFor(m.ID), "%s binding %d (%s) long-context threshold must be below its context window", m.ID, i, b.Provider)
+				previousThreshold = step.ThresholdTokens
 			}
 		}
 	}
@@ -164,9 +166,9 @@ func TestSpendReportingModels_ArePricedButNeverRoutable(t *testing.T) {
 	}
 	assert.Equal(t, map[string]Pricing{
 		"claude-sonnet-4":        {InputUSDPer1M: 3.00, OutputUSDPer1M: 15.00, CacheReadMultiplier: 0.10},
-		"x-ai/grok-4.5-fast":     {InputUSDPer1M: 2.00, OutputUSDPer1M: 6.00, CacheReadMultiplier: 0.25},
-		"x-ai/grok-4.6-fast":     {InputUSDPer1M: 2.00, OutputUSDPer1M: 6.00, CacheReadMultiplier: 0.25},
-		"x-ai/grok-4.7-fast":     {InputUSDPer1M: 2.00, OutputUSDPer1M: 6.00, CacheReadMultiplier: 0.25},
+		"x-ai/grok-4.5-fast":     {InputUSDPer1M: 2.00, OutputUSDPer1M: 6.00, CacheReadMultiplier: 0.15, LongContext: &LongContextPricing{ThresholdTokens: 200_000, InputUSDPer1M: 4.00, OutputUSDPer1M: 12.00, CacheReadMultiplier: 0.15}},
+		"x-ai/grok-4.6-fast":     {InputUSDPer1M: 2.00, OutputUSDPer1M: 6.00, CacheReadMultiplier: 0.25, LongContext: &LongContextPricing{ThresholdTokens: 200_000, InputUSDPer1M: 4.00, OutputUSDPer1M: 12.00, CacheReadMultiplier: 0.25}},
+		"x-ai/grok-4.7-fast":     {InputUSDPer1M: 2.00, OutputUSDPer1M: 6.00, CacheReadMultiplier: 0.25, LongContext: &LongContextPricing{ThresholdTokens: 200_000, InputUSDPer1M: 4.00, OutputUSDPer1M: 12.00, CacheReadMultiplier: 0.25}},
 		"gpt-5.6":                {InputUSDPer1M: 5.00, OutputUSDPer1M: 30.00, CacheReadMultiplier: 0.10},
 		"gpt-image-2":            {InputUSDPer1M: 5.00, OutputUSDPer1M: 10.00, CacheReadMultiplier: 0.25},
 		"o1":                     {InputUSDPer1M: 15.00, OutputUSDPer1M: 60.00, CacheReadMultiplier: 0.50},
@@ -651,5 +653,13 @@ func TestClassifierRescueOrder_StrongestFirstAndSkipsForceOnly(t *testing.T) {
 	got := ClassifierRescueOrder([]string{"claude-haiku-5-5", "claude-fable-5-2", "claude-opus-5-5", "not-a-model", "claude-sonnet-5-5"})
 	if want := []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"}; !slices.Equal(got, want) {
 		t.Fatalf("ClassifierRescueOrder = %v, want %v", got, want)
+	}
+}
+
+func TestMiMoProModelsDeclareOutputCap(t *testing.T) {
+	for _, id := range []string{ModelMiMoV26Pro, "xiaomi/mimo-v2.5-pro"} {
+		m, ok := ByID(id)
+		require.True(t, ok, id)
+		assert.Equal(t, 131_072, m.MaxOutputTokens, id)
 	}
 }
