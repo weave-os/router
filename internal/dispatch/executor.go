@@ -73,6 +73,8 @@ type Executor struct {
 	sink    AttemptSink
 	now     func() time.Time
 	sleep   func(context.Context, time.Duration) error
+
+	bindingHealth *BindingHealth
 }
 
 type Option func(*Executor)

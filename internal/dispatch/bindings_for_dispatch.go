@@ -17,6 +17,7 @@ type BindingRequest struct {
 	ImageCount               int
 	UserForced               bool
 	ForceModel               bool
+	Health                   *BindingHealth
 }
 
 func OrderedBindings(req BindingRequest) []catalog.ProviderBinding {

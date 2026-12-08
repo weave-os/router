@@ -23,6 +23,7 @@ type Engine struct {
 	defaultPlansOnce      sync.Once
 	deployment            policy.DeploymentPolicyConfig
 	gatewayCaps           GatewayCapabilities
+	bindingHealth         *BindingHealth
 	unservedGatewayModels sync.Map
 	retrySleep            func(context.Context, time.Duration) error
 }
@@ -103,6 +104,14 @@ func (e *Engine) Deployment() policy.DeploymentPolicyConfig {
 
 func (e *Engine) GatewayCaps() *GatewayCapabilities {
 	return &e.gatewayCaps
+}
+
+func (e *Engine) SetBindingHealth(health *BindingHealth) {
+	e.bindingHealth = health
+}
+
+func (e *Engine) BindingHealth() *BindingHealth {
+	return e.bindingHealth
 }
 
 func (e *Engine) GatewayLacksModel(key string) bool {
