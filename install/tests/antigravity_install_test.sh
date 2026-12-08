@@ -160,6 +160,29 @@ env -u WEAVE_ROUTER_KEY HOME="$home" PATH="$mac_bin:$test_path" NO_COLOR=1 \
   bash "$uninstaller" --antigravity >/dev/null 2>&1 || fail "macOS bash uninstall failed"
 [ "$(cat "$home/.profile")" = '[ -f ~/.bashrc ] && . ~/.bashrc' ] || fail "uninstall left .profile changed: $(cat "$home/.profile")"
 [ -s "$home/.bashrc" ] && fail "uninstall left lines in a .bashrc it created: $(cat "$home/.bashrc")"
+printf '%s\n' '[ -f ~/.bashrc ] && . ~/.bashrc' "$agy_cli_path_line" >"$home/.profile"
+env -u WEAVE_ROUTER_KEY -u XDG_DATA_HOME HOME="$home" PATH="$test_path" SHELL=/bin/bash NO_COLOR=1 \
+  WEAVE_ROUTER_KEY=rk_antigravity_linux_bash bash "$installer" --antigravity --quiet --non-interactive \
+  --base-url http://127.0.0.1:9 --email dev@example.com >/dev/null 2>&1 || fail "Linux bash install failed"
+[ "$(tail -n 1 "$home/.profile")" = "$path_export" ] || fail "Linux bash install left ~/.local/bin ahead in .profile"
+env -u WEAVE_ROUTER_KEY HOME="$home" PATH="$test_path" NO_COLOR=1 \
+  bash "$uninstaller" --antigravity >/dev/null 2>&1 || fail "Linux bash uninstall failed"
+rm -f "$home/.profile" "$home/.bashrc"
+env -u WEAVE_ROUTER_KEY -u XDG_DATA_HOME HOME="$home" PATH="$test_path" SHELL=/bin/bash NO_COLOR=1 \
+  WEAVE_ROUTER_KEY=rk_antigravity_linux_bash bash "$installer" --antigravity --quiet --non-interactive \
+  --base-url http://127.0.0.1:9 --email dev@example.com >/dev/null 2>&1 || fail "Linux bash install without a profile failed"
+[ ! -e "$home/.bash_profile" ] || fail "Linux bash install created .bash_profile, hiding the system login profile"
+env -u WEAVE_ROUTER_KEY HOME="$home" PATH="$test_path" NO_COLOR=1 \
+  bash "$uninstaller" --antigravity >/dev/null 2>&1 || fail "Linux bash uninstall without a profile failed"
+
+cp "$home/.zshrc" "$work/zshrc.unreadable-before"
+chmod 200 "$home/.zshrc"
+run env WEAVE_ROUTER_KEY=rk_antigravity_unreadable bash "$installer" --antigravity --quiet --non-interactive --base-url http://127.0.0.1:9 --email dev@example.com \
+  >"$work/unreadable.log" 2>&1 || fail "install with an unreadable .zshrc failed: $(tail -5 "$work/unreadable.log")"
+chmod 600 "$home/.zshrc"
+cmp -s "$home/.zshrc" "$work/zshrc.unreadable-before" || fail "install rewrote an unreadable .zshrc: $(cat "$home/.zshrc")"
+run bash "$uninstaller" --antigravity >/dev/null 2>&1 || fail "uninstall after the unreadable .zshrc install failed"
+
 cp "$home/.zshrc" "$work/zshrc.before-sandbox"
 
 sandbox="$work/sandbox"

@@ -1116,7 +1116,10 @@ if [ "$target" = "antigravity" ]; then
         $0 == marker { skip = 1; next }
         skip && $0 == line { skip = 0; next }
         { skip = 0; print }' "$antigravity_rc")"
-      { [ -z "$antigravity_rc_kept" ] || printf '%s\n' "$antigravity_rc_kept"; } >"$antigravity_rc"
+      if ! { [ -z "$antigravity_rc_kept" ] || printf '%s\n' "$antigravity_rc_kept"; } 2>/dev/null >"$antigravity_rc"; then
+        warn "Could not write $antigravity_rc; remove the Weave Router PATH line from it by hand."
+        continue
+      fi
       ok "Removed the Antigravity PATH line from $antigravity_rc"
     done
   fi

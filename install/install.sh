@@ -2951,14 +2951,15 @@ antigravity_shell_rc_files() {
     zsh) printf '%s\n' "${ZDOTDIR:-$HOME}/.zshrc" ;;
     bash)
       printf '%s\n' "$HOME/.bashrc"
-      # Terminal windows on macOS start login shells, which read only the first
-      # of these that exists.
-      [ "$(uname -s)" = "Darwin" ] || return 0
+      # Login shells read only the first of these that exists, and a stock
+      # ~/.profile prepends ~/.local/bin again after sourcing ~/.bashrc.
       for profile in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
         [ -f "$profile" ] || continue
         printf '%s\n' "$profile"
         return 0
       done
+      # Every macOS Terminal window is a login shell.
+      [ "$(uname -s)" = "Darwin" ] || return 0
       printf '%s\n' "$HOME/.bash_profile"
       ;;
   esac
