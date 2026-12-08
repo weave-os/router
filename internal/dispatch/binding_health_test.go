@@ -90,7 +90,7 @@ func newCooldownHarness(t *testing.T, aErr error, bindings ...catalog.ProviderBi
 
 type cooldownTurn struct {
 	attempted []string
-	usage     []string
+	served    []string
 	result    dispatch.Result
 	err       error
 }
@@ -100,7 +100,7 @@ type cooldownTurn struct {
 // credentials the way the proxy transport does.
 func (h *cooldownHarness) turn(t *testing.T, prepare func(context.Context, dispatch.Attempt) (context.Context, error)) cooldownTurn {
 	t.Helper()
-	usable := h.engine.BindingHealth().Usable(cooldownModel, h.bindings)
+	usable := h.engine.BindingHealth().UsableForTest(cooldownModel, h.bindings)
 	require.NotEmpty(t, usable, "a binding pool must never be emptied by the cooldown")
 	targets := make([]inference.Target, 0, len(usable))
 	for _, binding := range usable {
@@ -131,7 +131,7 @@ func (h *cooldownHarness) turn(t *testing.T, prepare func(context.Context, dispa
 				turn.attempted = append(turn.attempted, attempt.Target.Provider)
 				err := client.Proxy(ctx, router.Decision{Model: attempt.Target.UpstreamID, Provider: attempt.Target.Provider}, providers.PreparedRequest{}, nil, nil)
 				if err == nil {
-					turn.usage = append(turn.usage, attempt.Target.Provider)
+					turn.served = append(turn.served, attempt.Target.Provider)
 				}
 				return err
 			},
@@ -146,7 +146,7 @@ func TestBindingCooldown_DeploymentKeyedModelNotFoundSkipsBindingUntilTTL(t *tes
 	turn1 := h.turn(t, nil)
 	require.NoError(t, turn1.err)
 	assert.Equal(t, []string{cooldownProviderA, cooldownProviderB}, turn1.attempted, "turn 1 tries A once, then fails over to B")
-	assert.Equal(t, []string{cooldownProviderB}, turn1.usage, "exactly one usage record, on B")
+	assert.Equal(t, []string{cooldownProviderB}, turn1.served, "exactly one usage record, on B")
 	assert.Equal(t, cooldownProviderB, turn1.result.Outcome.ServedTarget.Provider)
 	assert.Equal(t, 2, turn1.result.Outcome.AttemptCount)
 	assert.True(t, h.health.Struck(cooldownProviderA, cooldownUpstreamA), "a deployment-keyed 404 model_not_found strikes A")
@@ -156,7 +156,7 @@ func TestBindingCooldown_DeploymentKeyedModelNotFoundSkipsBindingUntilTTL(t *tes
 	turn2 := h.turn(t, nil)
 	require.NoError(t, turn2.err)
 	assert.Equal(t, []string{cooldownProviderB}, turn2.attempted, "A must not be attempted during the cooldown")
-	assert.Equal(t, []string{cooldownProviderB}, turn2.usage, "exactly one usage record, on B")
+	assert.Equal(t, []string{cooldownProviderB}, turn2.served, "exactly one usage record, on B")
 	assert.Equal(t, 1, turn2.result.Outcome.AttemptCount)
 	assert.Equal(t, 1, h.a.calls)
 
@@ -165,7 +165,7 @@ func TestBindingCooldown_DeploymentKeyedModelNotFoundSkipsBindingUntilTTL(t *tes
 	turn3 := h.turn(t, nil)
 	require.NoError(t, turn3.err)
 	assert.Equal(t, []string{cooldownProviderA, cooldownProviderB}, turn3.attempted, "A is probed once after the TTL")
-	assert.Equal(t, []string{cooldownProviderB}, turn3.usage, "exactly one usage record, on B")
+	assert.Equal(t, []string{cooldownProviderB}, turn3.served, "exactly one usage record, on B")
 	assert.Equal(t, 2, h.a.calls)
 
 	h.clock.Advance(cooldownTTL - time.Second)
@@ -173,7 +173,7 @@ func TestBindingCooldown_DeploymentKeyedModelNotFoundSkipsBindingUntilTTL(t *tes
 	turn4 := h.turn(t, nil)
 	require.NoError(t, turn4.err)
 	assert.Equal(t, []string{cooldownProviderB}, turn4.attempted)
-	assert.Equal(t, []string{cooldownProviderB}, turn4.usage)
+	assert.Equal(t, []string{cooldownProviderB}, turn4.served)
 	assert.Equal(t, 2, h.a.calls)
 	assert.Equal(t, 4, h.b.calls, "B serves every turn exactly once")
 }
@@ -212,7 +212,7 @@ func TestBindingCooldown_CustomerCredentialModelNotFoundDoesNotStrike(t *testing
 				}
 				turn1 := h.turn(t, prepare)
 				require.NoError(t, turn1.err)
-				assert.Equal(t, []string{cooldownProviderB}, turn1.usage)
+				assert.Equal(t, []string{cooldownProviderB}, turn1.served)
 				assert.False(t, h.health.Struck(cooldownProviderA, cooldownUpstreamA), "a 404 on a customer-funded attempt must not strike the binding")
 
 				turn2 := h.turn(t, prepare)
@@ -261,12 +261,12 @@ func TestBindingHealth_UsableKeepsPoolNonEmpty(t *testing.T) {
 
 	health.Strike(cooldownProviderA, cooldownUpstreamA)
 	assert.Equal(t, []catalog.ProviderBinding{cooldownBindingA},
-		health.Usable(cooldownModel, []catalog.ProviderBinding{cooldownBindingA}), "single struck binding is kept")
+		health.UsableForTest(cooldownModel, []catalog.ProviderBinding{cooldownBindingA}), "single struck binding is kept")
 
 	health.Strike(cooldownProviderB, cooldownUpstreamB)
 	all := []catalog.ProviderBinding{cooldownBindingA, cooldownBindingB}
-	assert.Equal(t, all, health.Usable(cooldownModel, all), "all struck keeps the original order")
-	assert.Empty(t, health.Usable(cooldownModel, nil))
+	assert.Equal(t, all, health.UsableForTest(cooldownModel, all), "all struck keeps the original order")
+	assert.Empty(t, health.UsableForTest(cooldownModel, nil))
 }
 
 func TestBindingHealth_StruckSelectedArmUsesNextBinding(t *testing.T) {
@@ -275,7 +275,7 @@ func TestBindingHealth_StruckSelectedArmUsesNextBinding(t *testing.T) {
 	health.Strike(cooldownProviderB, cooldownUpstreamB)
 
 	selectedFirst := []catalog.ProviderBinding{cooldownBindingB, cooldownBindingA}
-	assert.Equal(t, []catalog.ProviderBinding{cooldownBindingA}, health.Usable(cooldownModel, selectedFirst))
+	assert.Equal(t, []catalog.ProviderBinding{cooldownBindingA}, health.UsableForTest(cooldownModel, selectedFirst))
 }
 
 func TestBindingHealth_UpstreamIDsOnSameProviderAreIndependent(t *testing.T) {
@@ -288,7 +288,7 @@ func TestBindingHealth_UpstreamIDsOnSameProviderAreIndependent(t *testing.T) {
 	assert.True(t, health.Struck(first.Provider, first.UpstreamID))
 	assert.False(t, health.Struck(second.Provider, second.UpstreamID), "a strike is keyed by (provider, upstream ID)")
 	assert.Equal(t, []catalog.ProviderBinding{second, cooldownBindingB},
-		health.Usable(cooldownModel, []catalog.ProviderBinding{first, second, cooldownBindingB}))
+		health.UsableForTest(cooldownModel, []catalog.ProviderBinding{first, second, cooldownBindingB}))
 }
 
 func TestBindingHealth_StrikesCatalogIDWhenUpstreamIDEmpty(t *testing.T) {
@@ -298,7 +298,7 @@ func TestBindingHealth_StrikesCatalogIDWhenUpstreamIDEmpty(t *testing.T) {
 
 	health.Strike(cooldownProviderA, cooldownModel)
 	assert.Equal(t, []catalog.ProviderBinding{cooldownBindingB},
-		health.Usable(cooldownModel, []catalog.ProviderBinding{implicit, cooldownBindingB}), "an empty binding UpstreamID resolves to the catalog ID")
+		health.UsableForTest(cooldownModel, []catalog.ProviderBinding{implicit, cooldownBindingB}), "an empty binding UpstreamID resolves to the catalog ID")
 }
 
 func TestBindingHealth_NilOrZeroIsNoop(t *testing.T) {
@@ -312,7 +312,7 @@ func TestBindingHealth_NilOrZeroIsNoop(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			assert.NotPanics(t, func() { health.Strike(cooldownProviderA, cooldownUpstreamA) })
 			assert.False(t, health.Struck(cooldownProviderA, cooldownUpstreamA))
-			assert.Equal(t, all, health.Usable(cooldownModel, all))
+			assert.Equal(t, all, health.UsableForTest(cooldownModel, all))
 		})
 	}
 

@@ -62,10 +62,6 @@ func (h *BindingHealth) Struck(provider, upstreamID string) bool {
 	return false
 }
 
-func (h *BindingHealth) Usable(catalogID string, bindings []catalog.ProviderBinding) []catalog.ProviderBinding {
-	return h.usable(nil, catalogID, bindings, nil)
-}
-
 func (h *BindingHealth) usable(log *slog.Logger, catalogID string, bindings []catalog.ProviderBinding, callerFunded map[string]struct{}) []catalog.ProviderBinding {
 	if !h.enabled() || len(bindings) < 2 {
 		return bindings
@@ -100,14 +96,6 @@ func (h *BindingHealth) recordAttemptFailure(ctx context.Context, target inferen
 	upstreamID := catalog.UpstreamIDFor(target.CatalogID, target.UpstreamID)
 	h.Strike(target.Provider, upstreamID)
 	observability.FromContext(ctx).Info("Binding struck after model_not_found", "provider", target.Provider, "model", target.CatalogID, "cooldown_seconds", int(h.ttl/time.Second))
-}
-
-func (e *Executor) failedAttemptReason(ctx context.Context, target inference.Target, err error) string {
-	reason := failureReason(err)
-	if reason == FailureReasonUpstreamModelNotFound {
-		e.bindingHealth.recordAttemptFailure(ctx, target)
-	}
-	return reason
 }
 
 func deploymentKeyedAttempt(ctx context.Context) bool {
