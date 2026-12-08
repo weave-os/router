@@ -20,7 +20,7 @@ run() {
 uninstall() {
   local home="$1"
   shift
-  HOME="$home" PATH="$work/bin:$PATH" NO_COLOR=1 bash "$uninstaller" --claude "$@" </dev/null >"$work/output" 2>&1
+  HOME="$home" PATH="$work/bin:$PATH" NO_COLOR=1 bash "$installer" --uninstall --claude "$@" </dev/null >"$work/output" 2>&1
 }
 picker_rows() { jq -c '[.modelPicker.options[]? | select(.model == "weave-auto[1m]")] | length' "$1"; }
 
