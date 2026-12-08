@@ -1560,8 +1560,8 @@ install_lsp_servers() {
 }
 
 # resolve_user_name mirrors resolve_user_email but for display name. Priority:
-# WEAVE_USER_NAME env override → installed name → git config user.name →
-# empty. We don't prompt for name independently: if email prompting yielded
+# WEAVE_USER_NAME env override → installed name → empty. git config user.name
+# is never used without consent. We don't prompt for name independently: if email prompting yielded
 # nothing, name almost certainly will too, and a second prompt is noise. Echoes
 # the validated name on stdout.
 resolve_user_name() {
@@ -1574,11 +1574,6 @@ resolve_user_name() {
   fi
   if [ -z "$candidate" ]; then
     candidate="$(normalize_name "$(read_installed_header X-Weave-User-Name)")"
-  fi
-  if [ -z "$candidate" ]; then
-    local git_name
-    git_name="$(git config --global user.name 2>/dev/null || true)"
-    candidate="$(normalize_name "$git_name")"
   fi
   printf '%s' "$candidate"
 }
