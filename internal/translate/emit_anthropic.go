@@ -232,7 +232,7 @@ func (e *RequestEnvelope) buildAnthropicFromOpenAI(opts EmitOptions) []byte {
 	kind, _ := openAIToolChoice(e.body)
 	suppressTools := kind == toolChoiceNone
 	if !suppressTools {
-		writeAnthropicTools(jw, e.body)
+		writeAnthropicTools(jw, e.body, opts.Capabilities.Supports(router.CapStrictTools))
 		writeAnthropicToolChoice(jw, e.body, opts.Capabilities.Supports(router.CapAutoToolChoiceOnly))
 	}
 	jw.EndObj()
@@ -619,7 +619,7 @@ func writeAnthropicStopSequences(jw *jsonWriter, body []byte) {
 	}
 }
 
-func writeAnthropicTools(jw *jsonWriter, body []byte) {
+func writeAnthropicTools(jw *jsonWriter, body []byte, strictToolsOK bool) {
 	tools := gjson.GetBytes(body, "tools")
 	if !tools.Exists() || !tools.IsArray() || tools.Get("#").Int() == 0 {
 		return
@@ -638,14 +638,396 @@ func writeAnthropicTools(jw *jsonWriter, body []byte) {
 			jw.Key("description")
 			jw.Raw(desc.Raw)
 		}
+		var inputSchema any
+		strictField := fn.Get("strict")
+		wantStrict := isJSONBool(strictField) && strictField.Bool()
+		strictSchemaOK := true
 		if params := fn.Get("parameters"); params.Exists() {
-			jw.Key("input_schema")
-			jw.Raw(anthropicToolSchemaRaw(params))
+			rawParams := params.Value()
+			// Analyze only when strict would actually be emitted: boolean true
+			// plus CapStrictTools. Do not pattern-sanitize solely for the check.
+			if anthropicStrictShouldAnalyze(wantStrict, strictToolsOK) {
+				// Compatibility runs on the pattern-sanitized original so
+				// top-level composition lifted for emit cannot hide issues.
+				strictSchemaOK = anthropicStrictSchemaCompatible(sanitizeAnthropicSchema(rawParams))
+			}
+			inputSchema = sanitizeAnthropicInputSchema(rawParams)
+			if raw, err := json.Marshal(inputSchema); err == nil {
+				jw.Key("input_schema")
+				jw.Raw(string(raw))
+			} else {
+				jw.Key("input_schema")
+				jw.Raw(params.Raw)
+				inputSchema = nil
+			}
+		}
+		if wantStrict && strictToolsOK && strictSchemaOK {
+			jw.Key("strict")
+			jw.Bool(true)
 		}
 		jw.EndObj()
 		return true
 	})
 	jw.EndArr()
+}
+
+// anthropicStrictShouldAnalyze reports whether the expensive compatibility walk
+// should run. Emit of strict requires the same predicates.
+func anthropicStrictShouldAnalyze(wantStrict, strictToolsOK bool) bool {
+	return wantStrict && strictToolsOK
+}
+
+// Traversal budgets for one tool-schema compatibility walk. Exceeding either
+// fails closed (omit strict). Sized for legitimate nested tools while bounding
+// adversarial diamond $ref graphs.
+const (
+	anthropicStrictMaxVisits = 4096
+	anthropicStrictMaxDepth  = 64
+)
+
+// anthropicStrictForbiddenKeys are JSON Schema keywords that are unsupported or
+// not confidently supported under Anthropic strict tool use. Presence on a
+// schema node means we omit strict rather than rewriting the schema. Property /
+// definition / patternProperties / dependentSchemas names are not checked
+// against this set (see anthropicStrictWalkState.node).
+var anthropicStrictForbiddenKeys = map[string]struct{}{
+	"minimum":               {},
+	"maximum":               {},
+	"multipleOf":            {},
+	"exclusiveMinimum":      {},
+	"exclusiveMaximum":      {},
+	"minLength":             {},
+	"maxLength":             {},
+	"maxItems":              {},
+	"uniqueItems":           {},
+	"oneOf":                 {},
+	"anyOf":                 {},
+	"allOf":                 {},
+	"not":                   {},
+	"prefixItems":           {},
+	"contains":              {},
+	"minContains":           {},
+	"maxContains":           {},
+	"if":                    {},
+	"then":                  {},
+	"else":                  {},
+	"propertyNames":         {},
+	"patternProperties":     {},
+	"dependentSchemas":      {},
+	"unevaluatedProperties": {},
+	"unevaluatedItems":      {},
+	"contentSchema":         {},
+	"$recursiveRef":         {},
+	"$recursiveAnchor":      {},
+	"$dynamicRef":           {},
+	"$dynamicAnchor":        {},
+}
+
+// anthropicStrictNameBagKeys map names → schemas. Keys are never treated as
+// keywords; only values are walked.
+var anthropicStrictNameBagKeys = []string{
+	"properties",
+	"$defs",
+	"definitions",
+	"patternProperties",
+	"dependentSchemas",
+}
+
+// anthropicStrictSchemaChildKeys hold a nested schema or schema array. Boolean
+// additionalProperties / unevaluated* / additionalItems values are not walked
+// as schemas.
+var anthropicStrictSchemaChildKeys = []string{
+	"items",
+	"prefixItems",
+	"contains",
+	"if",
+	"then",
+	"else",
+	"propertyNames",
+	"additionalProperties",
+	"additionalItems",
+	"unevaluatedProperties",
+	"unevaluatedItems",
+	"contentSchema",
+}
+
+// anthropicStrictRefMemo records a completed $ref walk: whether the target is
+// compatible and how many nesting levels the target subtree spans below its
+// entry node (maxReached-entryDepth). Reuse checks currentDepth+1+relDepth
+// against the walk max depth so a shallow success cannot bypass the limit.
+type anthropicStrictRefMemo struct {
+	ok       bool
+	relDepth int
+}
+
+type anthropicStrictWalkState struct {
+	root     map[string]any
+	visits   int
+	maxVisit int
+	maxDepth int
+	// memo stores completed $ref outcomes for the whole walk (not just the
+	// active stack). visiting tracks the in-progress ref stack for cycles.
+	memo     map[string]anthropicStrictRefMemo
+	visiting map[string]struct{}
+}
+
+func anthropicStrictSchemaCompatible(v any) bool {
+	ok, _ := anthropicStrictSchemaCompatibleCounted(v, anthropicStrictMaxVisits, anthropicStrictMaxDepth)
+	return ok
+}
+
+// anthropicStrictSchemaCompatibleCounted runs the schema-aware walk with the
+// given budgets and returns whether the schema is strict-compatible plus the
+// number of nodes visited. Used by production (fixed budgets) and unit tests.
+func anthropicStrictSchemaCompatibleCounted(v any, maxVisits, maxDepth int) (ok bool, visits int) {
+	root, _ := v.(map[string]any)
+	st := &anthropicStrictWalkState{
+		root:     root,
+		maxVisit: maxVisits,
+		maxDepth: maxDepth,
+		memo:     map[string]anthropicStrictRefMemo{},
+		visiting: map[string]struct{}{},
+	}
+	ok, _ = st.node(v, 0)
+	return ok, st.visits
+}
+
+// node walks one schema value. depth is nesting from the walk root; every
+// entered node consumes one visit against the shared budget. maxReached is the
+// deepest absolute depth visited in this subtree (including this node).
+func (st *anthropicStrictWalkState) node(v any, depth int) (ok bool, maxReached int) {
+	if v == nil {
+		// JSON null is not a valid schema node; fail closed so it cannot be
+		// treated as compatible or inflate memoized relative depth.
+		return false, depth
+	}
+	st.visits++
+	if st.visits > st.maxVisit || depth > st.maxDepth {
+		return false, depth
+	}
+	maxReached = depth
+	switch node := v.(type) {
+	case map[string]any:
+		if ref, ok := node["$ref"].(string); ok {
+			if cached, done := st.memo[ref]; done {
+				if !cached.ok {
+					return false, maxReached
+				}
+				// Target would enter at depth+1; ensure its cached span fits.
+				if depth+1+cached.relDepth > st.maxDepth {
+					return false, maxReached
+				}
+				if reach := depth + 1 + cached.relDepth; reach > maxReached {
+					maxReached = reach
+				}
+			} else {
+				if _, cycle := st.visiting[ref]; cycle {
+					return false, maxReached
+				}
+				target, resolved := anthropicStrictResolveLocalRef(st.root, ref)
+				if !resolved {
+					st.memo[ref] = anthropicStrictRefMemo{}
+					return false, maxReached
+				}
+				entryDepth := depth + 1
+				st.visiting[ref] = struct{}{}
+				refOK, targetMax := st.node(target, entryDepth)
+				delete(st.visiting, ref)
+				rel := 0
+				if refOK && targetMax > entryDepth {
+					rel = targetMax - entryDepth
+				}
+				st.memo[ref] = anthropicStrictRefMemo{ok: refOK, relDepth: rel}
+				if !refOK {
+					return false, max(maxReached, targetMax)
+				}
+				if targetMax > maxReached {
+					maxReached = targetMax
+				}
+			}
+		}
+		// Draft-07 schema dependencies are side channels the forbid list's
+		// dependentSchemas entry does not cover; property dependencies (string
+		// arrays) are left alone.
+		if deps, ok := node["dependencies"].(map[string]any); ok {
+			for _, dep := range deps {
+				if _, isSchema := dep.(map[string]any); isSchema {
+					return false, maxReached
+				}
+			}
+		}
+		// additionalItems as a schema is unsupported under Anthropic strict;
+		// boolean forms are handled below without a blind forbid.
+		if ai, ok := node["additionalItems"]; ok {
+			if _, isSchema := ai.(map[string]any); isSchema {
+				return false, maxReached
+			}
+		}
+		// Anthropic strict objects require an explicit additionalProperties:false;
+		// absence is treated as incompatible (do not rewrite the schema).
+		if anthropicSchemaDescribesObject(node) {
+			ap, ok := node["additionalProperties"]
+			if !ok || ap != false {
+				return false, maxReached
+			}
+		}
+		for k, child := range node {
+			if k == "$ref" {
+				continue
+			}
+			if _, forbidden := anthropicStrictForbiddenKeys[k]; forbidden {
+				return false, maxReached
+			}
+			if k == "minItems" && !anthropicStrictMinItemsOK(child) {
+				return false, maxReached
+			}
+		}
+		for _, bagKey := range anthropicStrictNameBagKeys {
+			bag, ok := node[bagKey].(map[string]any)
+			if !ok {
+				continue
+			}
+			for _, child := range bag {
+				childOK, childMax := st.node(child, depth+1)
+				if childMax > maxReached {
+					maxReached = childMax
+				}
+				if !childOK {
+					return false, maxReached
+				}
+			}
+		}
+		for _, childKey := range anthropicStrictSchemaChildKeys {
+			child, present := node[childKey]
+			if !present {
+				continue
+			}
+			switch childKey {
+			case "additionalProperties", "additionalItems", "unevaluatedProperties", "unevaluatedItems":
+				if _, isBool := child.(bool); isBool {
+					continue
+				}
+			}
+			childOK, childMax := st.node(child, depth+1)
+			if childMax > maxReached {
+				maxReached = childMax
+			}
+			if !childOK {
+				return false, maxReached
+			}
+		}
+		return true, maxReached
+	case []any:
+		for _, child := range node {
+			childOK, childMax := st.node(child, depth+1)
+			if childMax > maxReached {
+				maxReached = childMax
+			}
+			if !childOK {
+				return false, maxReached
+			}
+		}
+		return true, maxReached
+	default:
+		return true, maxReached
+	}
+}
+
+// anthropicStrictResolveLocalRef resolves only one-segment local JSON Pointers
+// into the root's $defs or definitions, decoding ~0/~1 escapes. Extra segments,
+// malformed escapes, and missing targets fail closed.
+func anthropicStrictResolveLocalRef(root map[string]any, ref string) (any, bool) {
+	if root == nil || ref == "" {
+		return nil, false
+	}
+	for _, defsKey := range []string{"$defs", "definitions"} {
+		seg, ok := strings.CutPrefix(ref, "#/"+defsKey+"/")
+		if !ok || seg == "" {
+			continue
+		}
+		// Undecoded segments must not contain '/'; that would be another path
+		// step. Decoded keys may contain '/' via ~1.
+		if strings.Contains(seg, "/") {
+			return nil, false
+		}
+		name, ok := anthropicStrictDecodePointerSegment(seg)
+		if !ok {
+			return nil, false
+		}
+		defs, _ := root[defsKey].(map[string]any)
+		target, exists := defs[name]
+		if !exists {
+			return nil, false
+		}
+		return target, true
+	}
+	return nil, false
+}
+
+// anthropicStrictDecodePointerSegment applies JSON Pointer unescaping:
+// ~1 → "/", then ~0 → "~". Any other ~ escape is malformed.
+func anthropicStrictDecodePointerSegment(seg string) (string, bool) {
+	var b strings.Builder
+	b.Grow(len(seg))
+	for i := 0; i < len(seg); i++ {
+		if seg[i] != '~' {
+			b.WriteByte(seg[i])
+			continue
+		}
+		if i+1 >= len(seg) {
+			return "", false
+		}
+		switch seg[i+1] {
+		case '1':
+			b.WriteByte('/')
+		case '0':
+			b.WriteByte('~')
+		default:
+			return "", false
+		}
+		i++
+	}
+	return b.String(), true
+}
+
+func anthropicStrictMinItemsOK(v any) bool {
+	switch n := v.(type) {
+	case float64:
+		return n == 0 || n == 1
+	case int:
+		return n == 0 || n == 1
+	case json.Number:
+		f, err := n.Float64()
+		return err == nil && (f == 0 || f == 1)
+	default:
+		return false
+	}
+}
+
+// anthropicSchemaDescribesObject reports whether a schema node is an object:
+// explicit type "object" (or a type union containing it), or an implicit object
+// indicated by properties / required. Callers must only pass schema nodes — not
+// property-name or definition-name maps.
+func anthropicSchemaDescribesObject(node map[string]any) bool {
+	switch t := node["type"].(type) {
+	case string:
+		if t == "object" {
+			return true
+		}
+	case []any:
+		for _, v := range t {
+			if s, ok := v.(string); ok && s == "object" {
+				return true
+			}
+		}
+	}
+	if _, ok := node["properties"]; ok {
+		return true
+	}
+	if _, ok := node["required"]; ok {
+		return true
+	}
+	return false
 }
 
 func hasAnthropicFunctionTools(body []byte) bool {

@@ -61,12 +61,15 @@ func TestModelCapabilityQuirks(t *testing.T) {
 		"claude-fable-5-1":  {router.CapAutoToolChoiceOnly, router.CapSamplingParamsUnsupported},
 		"claude-sonnet-5-5": {router.CapXhighEffort, router.CapAutoToolChoiceOnly},
 		"claude-haiku-4-5":  {router.CapExtendedThinking, router.CapAssistantPrefill},
+		"claude-sonnet-4-6": {router.CapStrictTools},
 		"gpt-5.6-sol":       {router.CapXhighEffort},
 		"grok-4.6":          {router.CapXhighEffort},
 	}
 	lacks := map[string][]router.ModelCapability{
 		"claude-sonnet-4-6": {router.CapXhighEffort, router.CapAssistantPrefill},
-		"claude-sonnet-5":   {router.CapXhighEffort},
+		"claude-sonnet-5":   {router.CapXhighEffort, router.CapStrictTools},
+		"claude-opus-4-1":   {router.CapStrictTools},
+		"claude-opus-4-6":   {router.CapStrictTools},
 		"claude-opus-5":     {router.CapAutoToolChoiceOnly},
 		"claude-haiku-4-5":  {router.CapAdaptiveThinking},
 		"grok-4.5":          {router.CapXhighEffort},

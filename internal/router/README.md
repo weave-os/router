@@ -143,6 +143,7 @@ cheapest first for deterministic clamping. `model_test.go` pins the quirks:
 | `CapAutoToolChoiceOnly` | Forced `tool_choice` 400s (Fable 5.1+, Opus/Sonnet 5.5); emit downgrades to auto. |
 | `CapSamplingParamsUnsupported` | `temperature`/`top_p`/`top_k` rejected (Fable 5.1+). |
 | `CapAssistantPrefill` | A trailing assistant turn is accepted; everyone else, unknown models included, has it dropped. |
+| `CapStrictTools` | Anthropic `tools[].strict=true` (grammar-constrained tool inputs). Only models with verified support (currently Sonnet 4.6); others omit the flag on emit. |
 
 `AlwaysOn` reasoning maps a disable request to the floor level (Muse, MiniMax
 M3.1 Flash, GPT-6 Astra); GPT-6 Sol/Luna accept `none`. GPT-5.6 keeps `max` off
