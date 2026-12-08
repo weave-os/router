@@ -78,7 +78,7 @@ func (h *BindingHealth) usable(catalogID string, bindings []catalog.ProviderBind
 }
 
 func (h *BindingHealth) strikeModelNotFound(ctx context.Context, target inference.Target, deploymentKeyed bool, err error) {
-	if !h.enabled() || !providers.IsUpstreamModelNotFound(err) || !deploymentKeyed {
+	if !h.enabled() || !providers.IsUpstreamModelNotFoundBody(err) || !deploymentKeyed {
 		return
 	}
 	h.Strike(target.Provider, catalog.UpstreamIDFor(target.CatalogID, target.UpstreamID))

@@ -48,8 +48,8 @@ func TestBindingCooldown_ProxyTurnsSkipStruckBinding(t *testing.T) {
 	const ttl = 15 * time.Minute
 	model, first, second := cooldownCatalogModel(t)
 	dead := &fakeClient{name: first.Provider, outcomes: []fakeOutcome{
-		{err: &providers.UpstreamErrorResponse{Status: http.StatusNotFound}},
-		{err: &providers.UpstreamErrorResponse{Status: http.StatusNotFound}},
+		{err: &providers.UpstreamErrorResponse{Status: http.StatusNotFound, Body: []byte(`{"error":{"code":"model_not_found"}}`)}},
+		{err: &providers.UpstreamErrorResponse{Status: http.StatusNotFound, Body: []byte(`{"error":{"code":"model_not_found"}}`)}},
 	}}
 	live := &fakeClient{name: second.Provider, outcomes: []fakeOutcome{
 		{writeBytes: []byte("served-1")},

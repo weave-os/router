@@ -107,6 +107,23 @@ func TestBindingFatalStatusesGateCrossBindingFailoverOnly(t *testing.T) {
 	assert.False(t, providers.IsUpstreamProviderBillingBlocked(notFound))
 }
 
+func TestIsUpstreamModelNotFoundBodyRequiresModelEvidence(t *testing.T) {
+	for name, body := range map[string]string{
+		"openai code":    `{"error":{"code":"model_not_found"}}`,
+		"anthropic type": `{"type":"error","error":{"type":"not_found_error","message":"model: synthetic"}}`,
+	} {
+		assert.True(t, providers.IsUpstreamModelNotFoundBody(&providers.UpstreamErrorResponse{Status: http.StatusNotFound, Body: []byte(body)}), name)
+	}
+	for name, err := range map[string]error{
+		"bodyless":        &providers.UpstreamErrorResponse{Status: http.StatusNotFound},
+		"resource":        &providers.UpstreamErrorResponse{Status: http.StatusNotFound, Body: []byte(`{"error":{"type":"not_found_error","message":"resource missing"}}`)},
+		"wrong status":    &providers.UpstreamErrorResponse{Status: http.StatusBadRequest, Body: []byte(`{"error":{"code":"model_not_found"}}`)},
+		"unbuffered 404": &providers.UpstreamStatusError{Status: http.StatusNotFound},
+	} {
+		assert.False(t, providers.IsUpstreamModelNotFoundBody(err), name)
+	}
+}
+
 func TestKnownProviderErrorTypeAcceptsOnlyTheAllowlist(t *testing.T) {
 	for _, known := range []string{"invalid_request_error", "authentication_error", "permission_error", "not_found_error", "rate_limit_error", "api_error", "overloaded_error", "service_unavailable"} {
 		got, ok := providers.KnownProviderErrorType(known)

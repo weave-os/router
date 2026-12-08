@@ -54,9 +54,17 @@ func (s *scriptedBinding) Passthrough(context.Context, providers.PreparedRequest
 	return nil
 }
 
-// bodylessNotFound is the buffered 404 a dead binding answers with.
+// bodylessNotFound is a buffered 404 without model evidence.
 func bodylessNotFound() error {
 	return &providers.UpstreamErrorResponse{Status: http.StatusNotFound}
+}
+
+// deadModelNotFound is the buffered 404 a dead binding answers with.
+func deadModelNotFound() error {
+	return &providers.UpstreamErrorResponse{
+		Status: http.StatusNotFound,
+		Body:   []byte(`{"error":{"code":"model_not_found","message":"model not found"}}`),
+	}
 }
 
 type cooldownHarness struct {
@@ -149,8 +157,8 @@ func (h *cooldownHarness) turn(t *testing.T, prepare func(context.Context, dispa
 }
 
 func TestBindingCooldown_DeploymentKeyedModelNotFoundSkipsBindingUntilTTL(t *testing.T) {
-	h := newCooldownHarness(t, bodylessNotFound())
-	require.True(t, providers.IsUpstreamModelNotFound(h.a.err), "fixture must be classified as model_not_found")
+	h := newCooldownHarness(t, deadModelNotFound())
+	require.True(t, providers.IsUpstreamModelNotFoundBody(h.a.err), "fixture must identify the model as not found")
 
 	turn1 := h.turn(t, nil)
 	require.NoError(t, turn1.err)
@@ -251,11 +259,16 @@ func TestBindingCooldown_OtherFailuresDoNotStrike(t *testing.T) {
 		"buffered 429":                &providers.UpstreamErrorResponse{Status: http.StatusTooManyRequests},
 		"buffered 400":                &providers.UpstreamErrorResponse{Status: http.StatusBadRequest},
 		"unbuffered 404 status error": &providers.UpstreamStatusError{Status: http.StatusNotFound},
+		"bodyless buffered 404":       bodylessNotFound(),
+		"non-model buffered 404": &providers.UpstreamErrorResponse{
+			Status: http.StatusNotFound,
+			Body:   []byte(`{"error":{"type":"not_found_error","message":"resource missing"}}`),
+		},
 		"transport error":             errors.New("synthetic connection reset"),
 	}
 	for name, fixture := range cases {
 		t.Run(name, func(t *testing.T) {
-			require.False(t, providers.IsUpstreamModelNotFound(fixture))
+			require.False(t, providers.IsUpstreamModelNotFoundBody(fixture))
 			h := newCooldownHarness(t, fixture)
 			h.turn(t, nil)
 			assert.False(t, h.health.Struck(cooldownProviderA, cooldownUpstreamA))
@@ -268,7 +281,7 @@ func TestBindingCooldown_OtherFailuresDoNotStrike(t *testing.T) {
 }
 
 func TestBindingCooldown_SingleBindingModelKeepsItsBinding(t *testing.T) {
-	h := newCooldownHarness(t, bodylessNotFound(), cooldownBindingA)
+	h := newCooldownHarness(t, deadModelNotFound(), cooldownBindingA)
 	turn1 := h.turn(t, nil)
 	require.Error(t, turn1.err)
 
@@ -339,7 +352,7 @@ func TestBindingHealth_NilOrZeroIsNoop(t *testing.T) {
 	}
 
 	t.Run("engine without binding health", func(t *testing.T) {
-		h := newCooldownHarness(t, bodylessNotFound())
+		h := newCooldownHarness(t, deadModelNotFound())
 		h.engine.SetBindingHealth(nil)
 		h.turn(t, nil)
 		turn2 := h.turn(t, nil)
@@ -449,4 +462,17 @@ func TestOrderedBindings_SkipsStruckBindings(t *testing.T) {
 		})
 		assert.Equal(t, []string{first.Provider}, providersOf(got))
 	})
+}
+
+func TestBindingCooldown_TransportWithoutDeploymentKeyedHookDoesNotStrike(t *testing.T) {
+	h := newCooldownHarness(t, deadModelNotFound())
+	exec, err := h.engine.ResolveExecutor(h.clock)
+	require.NoError(t, err)
+	_, err = exec.Run(context.Background(), inference.InvocationRequest{RequestID: "synthetic-buffered"},
+		fakePlan{selected: inference.Target{CatalogID: cooldownModel, Provider: cooldownProviderA, UpstreamID: cooldownUpstreamA}},
+		dispatch.Buffered{Prepare: func(context.Context, dispatch.Attempt) (providers.PreparedRequest, *http.Request, error) {
+			return providers.PreparedRequest{}, nil, nil
+		}}.Transport())
+	require.Error(t, err)
+	assert.False(t, h.health.Struck(cooldownProviderA, cooldownUpstreamA))
 }
