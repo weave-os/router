@@ -72,6 +72,6 @@ func (r *Runtime) keepSeatWarm(ctx context.Context, seat *auth.SubscriptionAccou
 	if current.TokenRefreshedAt != nil && !current.TokenRefreshedAt.Before(refreshedBefore) {
 		return false, nil
 	}
-	_, err = r.refreshOwnedAccount(refreshCtx, owner, accountFromSubscription(seat))
+	_, err = r.refreshOwnedAccount(refreshCtx, refreshOperation{owner: owner, account: accountFromSubscription(seat), strikeRejections: true})
 	return err == nil, err
 }
