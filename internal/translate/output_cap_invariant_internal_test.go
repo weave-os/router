@@ -42,6 +42,7 @@ var uncappedOutputModels = map[string]struct{}{
 	"moonshotai/kimi-k2.7":             {},
 	"qwen/qwen3.6-35b-a3b":             {},
 	"z-ai/glm-5.2":                     {},
+	"mistralai/mistral-small-2603":     {},
 	"qwen/qwen3-30b-a3b-instruct-2507": {},
 	"qwen/qwen3-coder":                 {},
 	"qwen/qwen3.7-plus":                {},
