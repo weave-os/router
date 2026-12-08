@@ -952,7 +952,7 @@ func main() {
 	ingressFormats.OpenAIResponsesBroad, ingressFormats.EscapeNormalize = openAIResponsesBroad, escapeNormalize
 	ingressFormats.CCOrchToolsCrossVendor, ingressFormats.CCTaskToolsCrossVendor = ccOrchToolsCrossVendor, ccTaskToolsCrossVendor
 	ingressFormats.CCAutonomySystemAppend, ingressFormats.CCWorkspaceSystemAppend = ccAutonomySystemAppend, ccWorkspaceSystemAppend
-	ingressFormats.AutoModeReviewDefault, ingressFormats.AutoModeReviewFireworks = autoModeReviewDefault, weaveFundedReviewLane
+	ingressFormats.AutoModeReviewDefault, ingressFormats.WeaveFundedReviewLane = autoModeReviewDefault, weaveFundedReviewLane
 	ingressFormats.AutoModeReviewer = newAutoModeReviewer(inferencePlans, inferenceExecutor, weaveFundedReviewLane, escalationJudgeKey)
 	seatUsage := postgres.NewSeatUsageRepo(pool)
 	usageObserver := newUsageObserver(logger, seatUsage)

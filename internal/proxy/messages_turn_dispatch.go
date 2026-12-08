@@ -245,7 +245,7 @@ func (t *messagesTurnDispatch) prepareAttempt(ctx, credentialCtx context.Context
 		extractor:               &t.extractor,
 		toolValidator:           t.toolValidator,
 		autoReview: t.s.ingress.AutoModeReviewTurn(ctx, t.env, func() (autoreview.Lane, bool) {
-			return autoModeReviewLane(ctx, t.r.Header, t.routeRes.TranslationEnabledProviders, t.s.excludedModelsForRequest(ctx), t.s.ingress.AutoModeReviewFireworks)
+			return autoModeReviewLane(ctx, t.r.Header, t.routeRes.TranslationEnabledProviders, t.s.excludedModelsForRequest(ctx), t.s.ingress.WeaveFundedReviewLane)
 		}, observability.RequestIDFromContext(ctx), t.log),
 	}
 	return fundingCtx

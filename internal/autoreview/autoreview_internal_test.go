@@ -86,13 +86,13 @@ func TestResultsMapVerdictsAndFailures(t *testing.T) {
 
 func TestResultsNeverReviewOversizedOrMalformedInput(t *testing.T) {
 	huge := []byte(`{"content":"` + strings.Repeat("x", toolInputCharLimit) + `"}`)
-	half := []byte(`{"content":"` + strings.Repeat("y", toolInputCharLimit-20) + `"}`)
+	nearLimit := []byte(`{"content":"` + strings.Repeat("y", toolInputCharLimit-20) + `"}`)
 	pending := []PendingToolUse{
 		{ToolUse: ToolUse{ID: "big", Name: "Write", Input: huge}},
 		{ToolUse: ToolUse{ID: "bad", Name: "Bash", Input: []byte(`{"command":`)}},
-		{ToolUse: ToolUse{ID: "ok1", Name: "Write", Input: half}},
-		{ToolUse: ToolUse{ID: "ok2", Name: "Write", Input: half}},
-		{ToolUse: ToolUse{ID: "over", Name: "Write", Input: half}},
+		{ToolUse: ToolUse{ID: "ok1", Name: "Write", Input: nearLimit}},
+		{ToolUse: ToolUse{ID: "ok2", Name: "Write", Input: nearLimit}},
+		{ToolUse: ToolUse{ID: "over", Name: "Write", Input: nearLimit}},
 	}
 	reviewer := &stubReviewer{review: Review{Verdicts: map[string]Verdict{"call_1": {}, "call_2": {}}}}
 	uses := gjson.ParseBytes(newTestTurn(t, reviewer).Results(context.Background(), pending)).Get("0.status.tool_uses")

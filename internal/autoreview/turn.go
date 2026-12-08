@@ -49,7 +49,7 @@ func NewTurn(reviewer Reviewer, lane Lane, safeguards, messages []byte, requestI
 func (t *Turn) Results(ctx context.Context, pending []PendingToolUse) []byte {
 	var complete []ToolUse
 	unreviewable := make(map[string]struct{})
-	inputBudget := toolInputsCharLimit
+	inputBudget := toolInputAggregateCharLimit
 	for _, use := range pending {
 		switch {
 		case use.Truncated:

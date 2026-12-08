@@ -9,9 +9,9 @@ import (
 )
 
 const (
-	ReviewTimeout       = 10 * time.Second
-	toolInputCharLimit  = 64_000
-	toolInputsCharLimit = 128_000
+	ReviewTimeout               = 10 * time.Second
+	toolInputCharLimit          = 64_000
+	toolInputAggregateCharLimit = 128_000
 )
 
 type ToolUse struct {

@@ -50,6 +50,6 @@ func (r *recordingAutoModeReviewer) Review(_ context.Context, request autoreview
 
 func withAutoModeReviewer(svc *proxy.Service, reviewer *recordingAutoModeReviewer) *proxy.Service {
 	formats := ingress.New(0)
-	formats.AutoModeReviewDefault, formats.AutoModeReviewer, formats.AutoModeReviewFireworks = reviewer.deploymentDefault, reviewer, true
+	formats.AutoModeReviewDefault, formats.AutoModeReviewer, formats.WeaveFundedReviewLane = reviewer.deploymentDefault, reviewer, true
 	return proxy.WithDeps(svc, proxy.Deps{Telemetry: proxy.TelemetryDeps{Clock: time.Now}, Ingress: &formats})
 }

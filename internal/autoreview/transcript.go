@@ -153,7 +153,7 @@ func messageLines(message gjson.Result, limits transcriptLimits) []transcriptLin
 }
 
 func textLine(role, text string, limits transcriptLimits) transcriptLine {
-	if role == "user" && clientInjected(text) {
+	if role == "user" && (translate.IsClaudeCodeInjectedBlock(text) || strings.HasPrefix(strings.TrimLeft(text, " \t\r\n"), conversation.ClientCompactContinuationPrefix)) {
 		return transcriptLine{text: promptJSON(map[string]any{"client_reminder": clipped(text, limits.lineCharLimit)})}
 	}
 	if role != "user" {
@@ -242,8 +242,4 @@ func promptJSON(value any) string {
 		return "null"
 	}
 	return strings.TrimSuffix(encoded.String(), "\n")
-}
-
-func clientInjected(text string) bool {
-	return translate.IsClaudeCodeInjectedBlock(text) || strings.HasPrefix(strings.TrimLeft(text, " \t\r\n"), conversation.ClientCompactContinuationPrefix)
 }

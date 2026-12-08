@@ -10,22 +10,11 @@ import (
 	"weave-os/router/internal/router/policy"
 )
 
-func autoModeReviewLane(ctx context.Context, headers http.Header, enabled, excluded map[string]struct{}, weaveFundedFireworks bool) (autoreview.Lane, bool) {
-	if weaveFundedFireworks && reviewLaneOpen(enabled, excluded, providers.ProviderFireworks, policy.AutoModeReviewModel) {
-		return autoreview.Lane{Provider: providers.ProviderFireworks}, true
+func autoModeReviewLane(ctx context.Context, headers http.Header, enabled, excludedModels map[string]struct{}, weaveFundedFireworks bool) (autoreview.Lane, bool) {
+	provider, open := policy.AutoModeReviewLane(enabled, excludedModels, weaveFundedFireworks)
+	if !open || provider == providers.ProviderFireworks {
+		return autoreview.Lane{Provider: provider}, open
 	}
-	if !reviewLaneOpen(enabled, excluded, providers.ProviderAnthropic, policy.AutoModeReviewClaudeModel) {
-		return autoreview.Lane{}, false
-	}
-	own := credentials.Resolve(credentials.RequestFactsFrom(ctx, headers), providers.ProviderAnthropic, credentials.Suppression{}).Credentials
-	if own == nil || own.CredentialError != nil || len(own.APIKey) == 0 {
-		return autoreview.Lane{}, false
-	}
-	return autoreview.Lane{Provider: providers.ProviderAnthropic, Credentials: own}, true
-}
-
-func reviewLaneOpen(enabled, excluded map[string]struct{}, provider, model string) bool {
-	_, allowed := enabled[provider]
-	_, excludedModel := excluded[model]
-	return allowed && !excludedModel
+	own := credentials.CustomerCredential(ctx, headers, provider)
+	return autoreview.Lane{Provider: provider, Credentials: own}, own != nil
 }
