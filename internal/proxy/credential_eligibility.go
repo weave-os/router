@@ -10,7 +10,7 @@ import (
 
 func requestEligibility(ctx context.Context, s *Service, surface string, headers http.Header) (credentials.Eligibility, error) {
 	enabled := s.enabledProvidersForRequest(ctx, surface, headers)
-	if surface != providers.ProviderGoogle && credentials.PaidCapacityUnfunded(ctx) {
+	if (surface != providers.ProviderGoogle || geminiCrossFormatAllowed(ctx)) && credentials.PaidCapacityUnfunded(ctx) {
 		enabled = restrictToCustomerFundedProviders(ctx, headers, enabled)
 	}
 	enabled, err := credentials.ApplyWeaveCreditsPolicy(ctx, enabled)
@@ -22,4 +22,9 @@ func requestEligibility(ctx context.Context, s *Service, surface string, headers
 		CustomBindings:   s.customBindingsForRequest(ctx),
 		GatewayProviders: s.gatewayProvidersForRequest(ctx),
 	}, nil
+}
+
+func providersReachableIgnoringSessionStrikeOuts(ctx context.Context, s *Service, surface string, headers http.Header) (map[string]struct{}, error) {
+	eligibility, err := requestEligibility(context.WithValue(ctx, SessionDisabledProvidersContextKey{}, []string(nil)), s, surface, headers)
+	return eligibility.EnabledProviders, err
 }

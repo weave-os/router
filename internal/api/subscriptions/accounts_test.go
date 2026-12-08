@@ -245,6 +245,10 @@ func (verifiedSubject) GetCredentialSubject(_ context.Context, subjectID, instal
 	return &auth.CredentialSubject{ID: subjectID, ProjectionComplete: true, AccessEnabled: true}, nil
 }
 
+func (verifiedSubject) GetSubscriberForEmail(context.Context, string, string) (string, error) {
+	return "", nil
+}
+
 type enrollmentVerifier struct{}
 
 func (enrollmentVerifier) VerifyCodexEnrollment(_ context.Context, _ string, refreshToken []byte) (auth.VerifiedCodexEnrollment, error) {

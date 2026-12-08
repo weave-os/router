@@ -81,6 +81,8 @@ type Service struct {
 
 	entraTokens EntraTokenSource
 
+	upstreamGateway upstreamGatewayVerifier
+
 	flagOverridesDisabled bool
 
 	delegatedSpendCapsEnabled bool
@@ -154,11 +156,6 @@ func (s *Service) WithEncryptor(e Encryptor) *Service {
 
 func (s *Service) WithWIFTokenSource(src WIFTokenSource) *Service {
 	s.wifTokens = src
-	return s
-}
-
-func (s *Service) WithEntraTokenSource(src EntraTokenSource) *Service {
-	s.entraTokens = src
 	return s
 }
 
@@ -757,7 +754,7 @@ func (s *Service) verifyAPIKey(ctx context.Context, rawToken string, includeUpst
 
 	if cached, ok := s.cache.Get(keyHash); ok {
 		if cached.Negative {
-			return nil, nil, nil, nil, ErrInvalidToken
+			return nil, nil, nil, nil, rejectToken(RejectionUnknownAPIKey)
 		}
 		if cached.APIKey != nil {
 			if cached.APIKey.Scope.Normalized() != ScopeRouting {
@@ -776,7 +773,7 @@ func (s *Service) verifyAPIKey(ctx context.Context, rawToken string, includeUpst
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			s.cache.Set(keyHash, CachedKey{Negative: true})
-			return nil, nil, nil, nil, ErrInvalidToken
+			return nil, nil, nil, nil, rejectToken(RejectionUnknownAPIKey)
 		}
 		return nil, nil, nil, nil, err
 	}

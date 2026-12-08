@@ -454,9 +454,11 @@ cp "$script_dir/../commands"/*.md "$commands_upstream/"
 # unrendered canonical bodies.
 make_command_install() { # make_command_install <root> <cache_home> [scope_args]
   local root="$1" cache="$2" scope_args="${3:-}" name body
-  mkdir -p "$root/.weave" "$root/.claude/commands"
-  cp "$upstream" "$root/.weave/cc-statusline.sh"
-  chmod +x "$root/.weave/cc-statusline.sh"
+  local statusline_dir="$root/.weave"
+  [ "$scope_args" != " --scope project" ] || statusline_dir="$root/.claude"
+  mkdir -p "$statusline_dir" "$root/.claude/commands"
+  cp "$upstream" "$statusline_dir/cc-statusline.sh"
+  chmod +x "$statusline_dir/cc-statusline.sh"
   local baseline
   baseline="$cache/weave-router/commands$(printf '%s' "$(cd "$root/.claude/commands" && pwd -P)" | tr -c 'A-Za-z0-9._-' '_')"
   mkdir -p "$baseline"
@@ -474,9 +476,11 @@ make_command_install() { # make_command_install <root> <cache_home> [scope_args]
 # so these cases can't use it to isolate the wrapper refresh. Point the script's
 # own refresh at the same offline fixture instead — it lands as a content no-op.
 sync_commands() { # sync_commands <root> <cache_home> <commands_url_base>
+  local statusline="$1/.weave/cc-statusline.sh"
+  [ ! -f "$1/.claude/cc-statusline.sh" ] || statusline="$1/.claude/cc-statusline.sh"
   echo "{\"model\":{\"id\":\"$STALE_MODEL\"},\"transcript_path\":\"$transcript\"}" \
     | XDG_CACHE_HOME="$2" WEAVE_STATUSLINE_URL="file://$upstream" WEAVE_COMMANDS_URL_BASE="$3" \
-      bash "$1/.weave/cc-statusline.sh" >/dev/null 2>&1
+      bash "$statusline" >/dev/null 2>&1
 }
 
 # An upstream wrapper change reaches an untouched install.
@@ -520,18 +524,57 @@ check "a git-tracked wrapper is never overwritten" \
 # The router-* wrappers bake this install's scope into their npx line. A
 # refresh that dropped it would point a project install's toggle at the
 # user-scope config — silently flipping the wrong install.
-c="$work/cmd3"; mkdir -p "$c/cache"
-make_command_install "$c/root" "$c/cache" " --scope project"
-printf '%s\n' '---' 'description: refreshed off.' 'allowed-tools: Bash(npx:*)' '---' '' \
-  'Turn it off:' '' "\`npx @workweave/router off --claude{{SCOPE}}\`" \
+weave_expected_command() {
+  local template
+  template="$(cat "$1")"
+  printf '%s' "${template//\{\{SCOPE\}\}/$2}"
+}
+sed 's/^description:.*/description: refreshed off./' "$script_dir/../commands/router-off.md" \
   >"$commands_upstream/router-off.md"
+for previous_format in legacy hardened explicit-dir; do
+  c="$work/cmd3-$previous_format"
+  command_root="$c/root"
+  scope_args=" --scope project"
+  if [ "$previous_format" = explicit-dir ]; then
+    command_root="$c/root with spaces"
+    scope_args=" --dir $(printf '%q' "$command_root")"
+  fi
+  make_command_install "$command_root" "$c/cache" "$scope_args"
+  installed_off="$command_root/.claude/commands/router-off.md"
+  if [ "$previous_format" = legacy ]; then
+    baseline="$c/cache/weave-router/commands$(printf '%s' "$(cd "$(dirname "$installed_off")" && pwd -P)" | tr -c 'A-Za-z0-9._-' '_')"
+    # shellcheck disable=SC2016 # Preserve the literal command template for scope rendering.
+    printf '%s\n' '---' 'description: legacy off.' '---' '' '`npx @workweave/router off --claude{{SCOPE}}`' \
+      >"$baseline/router-off.md"
+    sed "s/{{SCOPE}}/$scope_args/" "$baseline/router-off.md" >"$installed_off"
+  fi
+  sync_commands "$command_root" "$c/cache" "file://$commands_upstream"
+  if wait_for 20 grep -q 'refreshed off.' "$installed_off"; then
+    check "refreshed $previous_format router-off keeps this install's scope" \
+      "$(cat "$installed_off")" "$(weave_expected_command "$commands_upstream/router-off.md" "$scope_args")"
+  else
+    no "refreshed $previous_format router-off keeps this install's scope" "refreshed body" "not refreshed"
+  fi
+done
+
+# A tracked custom wrapper must not affect the refresh of other commands.
+c="$work/cmd3-tracked-off"
+make_command_install "$c/root" "$c/cache" " --scope project"
+printf '%s\n' 'Custom router-off command' >"$c/root/.claude/commands/router-off.md"
+git -C "$c/root" init -q
+git -C "$c/root" add .claude/commands/router-off.md
+sed 's/^description:.*/description: refreshed on./' "$script_dir/../commands/router-on.md" \
+  >"$commands_upstream/router-on.md"
 sync_commands "$c/root" "$c/cache" "file://$commands_upstream"
-if wait_for 20 grep -q 'refreshed off.' "$c/root/.claude/commands/router-off.md"; then
-  check_contains "refreshed router-off keeps this install's scope" \
-    "$(cat "$c/root/.claude/commands/router-off.md")" 'off --claude --scope project'
+installed_on="$c/root/.claude/commands/router-on.md"
+if wait_for 20 grep -q 'refreshed on.' "$installed_on"; then
+  check "a tracked router-off does not block router-on refresh" \
+    "$(cat "$installed_on")" "$(weave_expected_command "$commands_upstream/router-on.md" " --scope project")"
 else
-  no "refreshed router-off keeps this install's scope" "refreshed body" "not refreshed"
+  no "a tracked router-off does not block router-on refresh" "refreshed body" "not refreshed"
 fi
+check "the tracked router-off command stays intact" "Custom router-off command" \
+  "$(cat "$c/root/.claude/commands/router-off.md")"
 
 # A 404 (or any HTML error page) must never land as a slash command.
 c="$work/cmd4"; mkdir -p "$c/cache"; make_command_install "$c/root" "$c/cache"
@@ -974,6 +1017,86 @@ headers="$(cat "$c/headers" 2>/dev/null)"
 check_contains "display-settings refresh forwards the user email" "$headers" 'header = "X-Weave-User-Email: subject@example.com"'
 check_not_contains "display-settings refresh drops unsafe identity values" "$headers" "bad"
 check_not_contains "display-settings refresh drops unrelated headers" "$headers" "X-Other"
+
+# A blind experiment subject's picker drops Weave Auto and resets a Weave Auto
+# pick to the default; both come back when the experiment ends. A named model
+# the user picks in between stays.
+run_weave_auto_refresh() { # run_weave_auto_refresh <case_dir>
+  rm -f "$(gate_cache "$1/cache" "$1/proj/.claude/cc-statusline.sh")"
+  echo "{\"model\":{\"id\":\"$STALE_MODEL\"},\"transcript_path\":\"$transcript\"}" \
+    | XDG_CACHE_HOME="$1/cache" WEAVE_STATUSLINE_UPDATE=0 WEAVE_COMMANDS_UPDATE=0 HOME="$1/home" \
+      WEAVE_ROUTER_BASE_URL='' ANTHROPIC_BASE_URL='' WEAVE_ROUTER_KEY='' ANTHROPIC_CUSTOM_HEADERS='' \
+      bash "$1/proj/.claude/cc-statusline.sh" >/dev/null 2>&1
+  wait_for 5 test -f "$(gate_cache "$1/cache" "$1/proj/.claude/cc-statusline.sh")"
+  wait_for 5 test ! -d "$(gate_cache "$1/cache" "$1/proj/.claude/cc-statusline.sh").lock"
+}
+weave_auto_option='{"model":"weave-auto[1m]","label":"Weave Auto","description":"Weave picks the best model for each turn","behavesAs":"claude-opus-5-5"}'
+c="$work/gauto"; mkdir -p "$c/proj/.claude" "$c/cache"
+write_install "$c/proj" project "rk_proj_auto" "file://$c/ds.json"
+jq --argjson option "$weave_auto_option" '.model = "weave-auto[1m]" | .modelPicker.options = [$option, {"model":"my-model","label":"Mine"}]' \
+  "$c/proj/.claude/settings.json" >"$c/settings.tmp" && mv "$c/settings.tmp" "$c/proj/.claude/settings.json"
+printf '{"hide_terminal_surfaces": true, "hide_weave_auto": true}' > "$c/ds.json"
+run_weave_auto_refresh "$c"
+check "experiment subject's picker drops Weave Auto" \
+  "$(jq -c '[.modelPicker.options[].model]' "$c/proj/.claude/settings.json")" '["my-model"]'
+check "experiment subject on Weave Auto falls back to the default model" \
+  "$(jq -r '.model // "unset"' "$c/proj/.claude/settings.json")" "unset"
+check "hiding Weave Auto keeps the router settings" \
+  "$(jq -r '.env.ANTHROPIC_BASE_URL' "$c/proj/.claude/settings.json")" "file://$c/ds.json"
+run_weave_auto_refresh "$c"
+check "a repeated hidden refresh leaves the picker alone" \
+  "$(jq -c '[.modelPicker.options[].model]' "$c/proj/.claude/settings.json")" '["my-model"]'
+printf '{"hide_terminal_surfaces": false, "hide_weave_auto": false}' > "$c/ds.json"
+run_weave_auto_refresh "$c"
+check "ended experiment restores the Weave Auto row" \
+  "$(jq -c '.modelPicker.options[0]' "$c/proj/.claude/settings.json")" "$(jq -c . <<<"$weave_auto_option")"
+check "ended experiment restores the Weave Auto pick" \
+  "$(jq -r '.model // "unset"' "$c/proj/.claude/settings.json")" "weave-auto[1m]"
+printf '{"hide_terminal_surfaces": true, "hide_weave_auto": true}' > "$c/ds.json"
+run_weave_auto_refresh "$c"
+jq '.model = "claude-sonnet-5-5"' "$c/proj/.claude/settings.json" >"$c/settings.tmp" && mv "$c/settings.tmp" "$c/proj/.claude/settings.json"
+printf '{"hide_terminal_surfaces": false, "hide_weave_auto": false}' > "$c/ds.json"
+run_weave_auto_refresh "$c"
+check "a model picked during the experiment survives its end" \
+  "$(jq -r '.model' "$c/proj/.claude/settings.json")" "claude-sonnet-5-5"
+check "the Weave Auto row still comes back" \
+  "$(jq -c '[.modelPicker.options[].model]' "$c/proj/.claude/settings.json")" '["weave-auto[1m]","my-model"]'
+# Claude Code saves a /model pick to the user settings, so a project-scope
+# subject who picks a model during the experiment keeps it after the end.
+c2="$work/gauto-user-pick"; mkdir -p "$c2/proj/.claude" "$c2/cache" "$c2/home/.claude"
+write_install "$c2/proj" project "rk_proj_auto" "file://$c2/ds.json"
+jq --argjson option "$weave_auto_option" '.model = "weave-auto[1m]" | .modelPicker.options = [$option]' \
+  "$c2/proj/.claude/settings.json" >"$c2/settings.tmp" && mv "$c2/settings.tmp" "$c2/proj/.claude/settings.json"
+printf '{"hide_weave_auto": true}' > "$c2/ds.json"
+run_weave_auto_refresh "$c2"
+printf '{"model":"haiku"}\n' >"$c2/home/.claude/settings.json"
+printf '{"hide_weave_auto": false}' > "$c2/ds.json"
+run_weave_auto_refresh "$c2"
+check "a user-scope pick during the experiment keeps the project pick unset" \
+  "$(jq -r '.model // "unset"' "$c2/proj/.claude/settings.json")" "unset"
+check "a user-scope pick still brings the Weave Auto row back" \
+  "$(jq -c '[.modelPicker.options[].model]' "$c2/proj/.claude/settings.json")" '["weave-auto[1m]"]'
+
+# A user-scope Weave Auto pick that is itself hidden when the project restores
+# is not a new choice, so the project pick comes back.
+c3="$work/gauto-user-auto"; mkdir -p "$c3/proj/.claude" "$c3/cache" "$c3/home/.claude"
+write_install "$c3/proj" project "rk_proj_auto" "file://$c3/ds.json"
+jq --argjson option "$weave_auto_option" '.model = "weave-auto[1m]" | .modelPicker.options = [$option]' \
+  "$c3/proj/.claude/settings.json" >"$c3/settings.tmp" && mv "$c3/settings.tmp" "$c3/proj/.claude/settings.json"
+printf '{"model":"weave-auto[1m]"}\n' >"$c3/home/.claude/settings.json"
+printf '{"hide_weave_auto": true}' > "$c3/ds.json"
+run_weave_auto_refresh "$c3"
+printf '{}\n' >"$c3/home/.claude/settings.json"
+printf '{"hide_weave_auto": false}' > "$c3/ds.json"
+run_weave_auto_refresh "$c3"
+check "a hidden user-scope Weave Auto pick does not block the project restore" \
+  "$(jq -r '.model // "unset"' "$c3/proj/.claude/settings.json")" "weave-auto[1m]"
+
+# A router without the field never touches the picker.
+printf '{"hide_terminal_surfaces": true}' > "$c/ds.json"
+run_weave_auto_refresh "$c"
+check "a response without hide_weave_auto keeps Weave Auto" \
+  "$(jq -c '[.modelPicker.options[].model]' "$c/proj/.claude/settings.json")" '["weave-auto[1m]","my-model"]'
 
 echo
 echo "$pass passed, $fail failed"

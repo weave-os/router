@@ -2,7 +2,9 @@ package middleware
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -89,6 +91,11 @@ func (admittedModelRouter) Route(context.Context, router.Request) (router.Decisi
 
 func admissionMiddlewareFixture(t *testing.T) (*ServingAdmissionConfig, policyregistry.ServingAssertion, *admissionManifestStore, *int) {
 	t.Helper()
+	return admissionMiddlewareFixtureForTarget(t, policyregistry.TargetStable)
+}
+
+func admissionMiddlewareFixtureForTarget(t *testing.T, target policyregistry.ServingTarget) (*ServingAdmissionConfig, policyregistry.ServingAssertion, *admissionManifestStore, *int) {
+	t.Helper()
 	policy := &rosterdata.Roster{
 		SchemaVersion: rosterdata.SchemaVersionPolicyV1, ClassOrder: []string{admissionTestClass},
 		Ranking:  rosterdata.Ranking{Alpha: map[string]float64{admissionTestClass: .4}, AlphaMin: map[string]float64{admissionTestClass: .1}, AlphaMax: map[string]float64{admissionTestClass: .8}, QualityBiasNeutral: .7, WIIScoreVersion: "wii-v1", WIINormalizationSHA256: "wii", WPIScoreVersion: "wpi-v1", WPINormalizationSHA256: "wpi"},
@@ -116,7 +123,7 @@ func admissionMiddlewareFixture(t *testing.T) (*ServingAdmissionConfig, policyre
 	}
 	releaseRef := store.put(t, policyregistry.ServingReleases, release)
 	binding := &policyregistry.DeploymentBinding{
-		SchemaVersion: policyregistry.ServingBindingV1, Target: policyregistry.TargetStable, Project: "fixture-project", Region: "fixture-region", Release: releaseRef,
+		SchemaVersion: policyregistry.ServingBindingV1, Target: target, Project: "fixture-project", Region: "fixture-region", Release: releaseRef,
 		Router:                 policyregistry.RevisionBinding{Name: "worker-0001", URL: "https://worker-0001.example", Audience: "https://worker.example", ImageDigest: release.RouterImageDigest, Configuration: artifact("worker-config")},
 		Classifier:             policyregistry.RevisionBinding{Name: "classifier-0001", URL: "https://classifier-0001.example", Audience: "https://classifier.example", ImageDigest: bundle.Identity.ImageDigest, Configuration: bundle.Configuration},
 		ClassifierBundleSHA256: bundleRef.SHA256, Attestation: artifact("binding-attestation"),
@@ -148,12 +155,41 @@ func TestDirectConversationIDUsesAnthropicHandoffEnvelope(t *testing.T) {
 	assert.Equal(t, "anthropic-session", directConversationID(request, body))
 }
 
+func TestDirectConversationIDReadsTheCloudCodeInnerRequest(t *testing.T) {
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1internal/rpc/streamGenerateContent", nil)
+	firstTurn := []byte(`{"model":"m","requestId":"r1","request":{"contents":[{"role":"user","parts":[{"text":"fix the build"}]}]}}`)
+	laterTurn := []byte(`{"model":"m","requestId":"r2","request":{"contents":[{"role":"user","parts":[{"text":"fix the build"}]},{"role":"model","parts":[{"text":"done"}]}]}}`)
+
+	first := directConversationID(request, firstTurn)
+	require.NotEmpty(t, first)
+	assert.Equal(t, first, directConversationID(request, laterTurn))
+}
+
+func TestDirectConversationIDSeparatesCloudCodeSessionsWithTheSameOpener(t *testing.T) {
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1internal/rpc/streamGenerateContent", nil)
+	opener := `"contents":[{"role":"user","parts":[{"text":"fix the build"}]}]`
+
+	first := directConversationID(request, []byte(`{"model":"m","request":{"sessionId":"-101",`+opener+`}}`))
+	assert.Equal(t, "cloud_code_session:-101", first)
+	assert.NotEqual(t, first, directConversationID(request, []byte(`{"model":"m","request":{"sessionId":"-202",`+opener+`}}`)))
+}
+
 func runAdmissionMiddleware(t *testing.T, cfg *ServingAdmissionConfig, assertion policyregistry.ServingAssertion, handler gin.HandlerFunc) *httptest.ResponseRecorder {
 	t.Helper()
 	return runAdmissionMiddlewareWithBody(t, cfg, assertion, admissionTestBody, handler)
 }
 
 func runAdmissionMiddlewareWithBody(t *testing.T, cfg *ServingAdmissionConfig, assertion policyregistry.ServingAssertion, body string, handler gin.HandlerFunc) *httptest.ResponseRecorder {
+	t.Helper()
+	return runAdmission(t, cfg, assertion, body, func(*gin.Context) {}, handler)
+}
+
+func runAdmissionMiddlewareWithPrelude(t *testing.T, cfg *ServingAdmissionConfig, assertion policyregistry.ServingAssertion, prelude, handler gin.HandlerFunc) *httptest.ResponseRecorder {
+	t.Helper()
+	return runAdmission(t, cfg, assertion, admissionTestBody, prelude, handler)
+}
+
+func runAdmission(t *testing.T, cfg *ServingAdmissionConfig, assertion policyregistry.ServingAssertion, body string, prelude, handler gin.HandlerFunc) *httptest.ResponseRecorder {
 	t.Helper()
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages?original=1", strings.NewReader(body))
 	request.Header.Set(auth.RouterKeyHeader, admissionTestCredential)
@@ -166,6 +202,7 @@ func runAdmissionMiddlewareWithBody(t *testing.T, cfg *ServingAdmissionConfig, a
 	engine.Use(func(c *gin.Context) {
 		c.Set(ctxKeyInstallation, &auth.Installation{ID: assertion.Scope.InstallationID})
 		c.Set(ctxKeyAPIKey, &auth.APIKey{ID: assertion.APIKeyID})
+		prelude(c)
 		c.Next()
 	})
 	engine.POST("/v1/messages", WithServingAdmission(cfg), handler)
@@ -324,6 +361,64 @@ func TestDirectAdmissionMapsCredentialFailuresAndInfrastructureFailures(t *testi
 		})
 	}
 }
+func TestDirectAdmissionRefusesAnAssignedProfileTheTargetDoesNotServe(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		err        error
+		wantStatus int
+		wantCode   string
+	}{
+		{name: "non-default routing model", err: fmt.Errorf("%w: %w", policyregistry.ErrRoutingModelNotAssigned, policyregistry.ErrAssignedProfileUnserved), wantStatus: http.StatusForbidden, wantCode: "routing_model_not_permitted"},
+		{name: "default lane", err: policyregistry.ErrAssignedProfileUnserved, wantStatus: http.StatusForbidden, wantCode: "serving_admission_rejected"},
+		{name: "database failure stays unavailable", err: errors.New("conn reset by peer"), wantStatus: http.StatusServiceUnavailable, wantCode: "serving_admission_unavailable"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cfg, admitted, _, _ := admissionMiddlewareFixture(t)
+			store := &directAdmissionStore{assertion: admitted, err: test.err}
+			var err error
+			cfg.Decisions, err = policyregistry.NewAdmissionDecisionCache(store, 10, time.Minute, time.Now)
+			require.NoError(t, err)
+			response := runAdmissionMiddleware(t, cfg, policyregistry.ServingAssertion{}, func(*gin.Context) { t.Fatal("refused admission dispatched") })
+			require.Equal(t, test.wantStatus, response.Code, response.Body.String())
+			var body struct {
+				Error json.RawMessage `json:"error"`
+			}
+			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &body))
+			var code string
+			if json.Unmarshal(body.Error, &code) != nil {
+				var envelope struct {
+					Code    string `json:"code"`
+					Message string `json:"message"`
+				}
+				require.NoError(t, json.Unmarshal(body.Error, &envelope))
+				code = envelope.Code
+				if test.wantCode == "serving_admission_rejected" {
+					assert.Equal(t, assignedProfileUnservedMessage, envelope.Message)
+				}
+			}
+			assert.Equal(t, test.wantCode, code)
+		})
+	}
+}
+
+func TestDirectAdmissionServesAnAssignedProfileTheTargetServes(t *testing.T) {
+	cfg, admitted, _, _ := admissionMiddlewareFixture(t)
+	admitted.Admission.RoutingModel = router.ModelAutoEfficient
+	store := &directAdmissionStore{assertion: admitted}
+	var err error
+	cfg.Decisions, err = policyregistry.NewAdmissionDecisionCache(store, 10, time.Minute, time.Now)
+	require.NoError(t, err)
+	cfg.Attribution = admissionAttributionFunc(func(context.Context, string, policyregistry.ServingAssertion) error { return nil })
+	dispatched := false
+	body := `{"model":"` + string(router.ModelAutoEfficient) + `","messages":[{"role":"user","content":"hello"}]}`
+	response := runAdmissionMiddlewareWithBody(t, cfg, admitted, body, func(c *gin.Context) {
+		dispatched = true
+		c.Status(http.StatusOK)
+	})
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	require.True(t, dispatched)
+}
+
 func TestDirectAdmissionRetainsPolicyAcrossWorkerCodeRelease(t *testing.T) {
 	cfg, admitted, _, _ := admissionMiddlewareFixture(t)
 	primary := &directAdmissionStore{assertion: admitted}
@@ -390,4 +485,19 @@ func TestDirectConversationIDFallsBackToConversationFingerprint(t *testing.T) {
 	explicit := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)
 	explicit.Header.Set("Session-Id", "client-session")
 	assert.Equal(t, "client-session", directConversationID(explicit, firstTurn))
+}
+
+func TestDirectConversationIDUsesUpstreamGatewaySession(t *testing.T) {
+	body := []byte(`{"model":"weave-auto","messages":[{"role":"user","content":"same opener"}]}`)
+	conversation := func(session string) string {
+		headers := http.Header{"X-Gateway-Session": {session}}
+		ctx := requestcontext.WithUpstreamGateway(t.Context(), requestcontext.UpstreamGatewaySession{Headers: []string{"X-Gateway-Session"}}, headers)
+		request := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages", nil)
+		request.Header = headers
+		return directConversationID(request, body)
+	}
+
+	assert.NotEqual(t, conversation("gateway-a"), conversation("gateway-b"), "separate gateway sessions must not share an admission binding")
+	first := conversation("gateway-a")
+	assert.Equal(t, first, conversation("gateway-a"), "the same gateway session keeps one admission binding")
 }

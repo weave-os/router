@@ -41,6 +41,7 @@ func prepareDirectTest(c *gin.Context, svc *auth.Service, cfg *ServingAdmissionC
 	credential := extractToken(c)
 	c.Request.Header.Del("Authorization")
 	c.Request.Header.Del("x-api-key")
+	c.Request.Header.Del("x-goog-api-key")
 	c.Request.Header.Del("X-Weave-User-Email")
 	c.Request.Header.Del("X-Weave-User-Name")
 	c.Request.Header.Set(auth.RouterKeyHeader, credential)
@@ -96,6 +97,8 @@ func directRoutingModel(r *http.Request, body []byte) (router.RoutingModel, bool
 	return "", false
 }
 
+const cloudCodeStreamGeneratePath = "/v1internal/rpc/streamGenerateContent"
+
 func directConversationID(r *http.Request, body []byte) string {
 	surface := requestcontext.ConversationChat
 	switch r.URL.Path {
@@ -103,10 +106,21 @@ func directConversationID(r *http.Request, body []byte) string {
 		surface = requestcontext.ConversationAnthropic
 	case "/v1/responses":
 		surface = requestcontext.ConversationResponses
+	case cloudCodeStreamGeneratePath:
+		if session := requestcontext.NormalizeClientIdentifier(gjson.GetBytes(body, "request.sessionId").String()); session != "" {
+			return "cloud_code_session:" + session
+		}
+		surface, body = requestcontext.ConversationGemini, []byte(gjson.GetBytes(body, "request").Raw)
 	default:
 		if strings.HasPrefix(r.URL.Path, "/v1beta/models/") {
 			surface = requestcontext.ConversationGemini
 		}
+	}
+	if upstreamGateway, ok := requestcontext.UpstreamGatewayFrom(r.Context()); ok {
+		if upstreamGateway.SessionID != "" {
+			return upstreamGateway.SessionID
+		}
+		return requestcontext.ConversationFingerprint(body, surface)
 	}
 	if id := requestcontext.CanonicalConversationID(r.Header, body, surface); id != "" {
 		return id

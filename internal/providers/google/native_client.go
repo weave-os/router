@@ -19,12 +19,25 @@ import (
 
 const NativeBaseURL = "https://generativelanguage.googleapis.com"
 
+const DefaultResponseHeaderTimeout = 120 * time.Second
+
+var responseHeaderTimeout = DefaultResponseHeaderTimeout
+
+type Config struct {
+	ResponseHeaderTimeout time.Duration
+}
+
+func Configure(cfg Config) {
+	responseHeaderTimeout = cfg.ResponseHeaderTimeout
+}
+
 type NativeClient struct {
-	apiKey         string
-	baseURL        string
-	http           *http.Client
-	sseIdleTimeout time.Duration
-	outputStall    time.Duration
+	apiKey           string
+	baseURL          string
+	cloudCodeBaseURL string
+	http             *http.Client
+	sseIdleTimeout   time.Duration
+	outputStall      time.Duration
 }
 
 func NewNativeClient(apiKey, baseURL string) *NativeClient {
@@ -32,10 +45,24 @@ func NewNativeClient(apiKey, baseURL string) *NativeClient {
 		baseURL = NativeBaseURL
 	}
 	return &NativeClient{
-		apiKey:  apiKey,
-		baseURL: baseURL,
-		http:    httputil.NewClient(httputil.NewTransport(5*time.Second, 5*time.Second)),
+		apiKey:           apiKey,
+		baseURL:          baseURL,
+		cloudCodeBaseURL: CloudCodeBaseURL,
+		http:             httputil.NewClient(httputil.NewTransportWithResponseHeaderTimeout(5*time.Second, 5*time.Second, responseHeaderTimeout)),
 	}
+}
+
+func NewNativeClientWithResponseHeaderTimeout(apiKey, baseURL string, timeout time.Duration) *NativeClient {
+	c := NewNativeClient(apiKey, baseURL)
+	c.http = httputil.NewClient(httputil.NewTransportWithResponseHeaderTimeout(5*time.Second, 5*time.Second, timeout))
+	return c
+}
+
+func (c *NativeClient) SupportsSubscriptions() bool { return true }
+
+func (c *NativeClient) WithCloudCodeBaseURL(baseURL string) *NativeClient {
+	c.cloudCodeBaseURL = strings.TrimRight(baseURL, "/")
+	return c
 }
 
 func NewNativeClientWithStallTimeouts(apiKey, baseURL string, sseIdleTimeout, outputStall time.Duration) *NativeClient {
@@ -64,7 +91,12 @@ func (c *NativeClient) Proxy(ctx context.Context, decision router.Decision, prep
 	defer cancel(nil)
 
 	stream := prep.Headers.Get(translate.GeminiStreamHintHeader) == "true"
+	prep.Headers = prep.Headers.Clone()
 	prep.Headers.Del(translate.GeminiStreamHintHeader)
+
+	if creds := requestcontext.CredentialsFromContext(ctx); creds != nil && creds.OAuth {
+		return c.proxyCloudCode(ctx, cancel, decision, prep, stream, w, r)
+	}
 
 	method := ":generateContent"
 	query := ""

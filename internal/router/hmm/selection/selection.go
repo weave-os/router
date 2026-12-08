@@ -64,7 +64,10 @@ func SelectGroupsWithDomainPreferences(
 	return selectGroups(roster, groups, harness, "", candidates, qualityBias, preferredModels, evidence, profile)
 }
 
-const NoSubscriptionLadder = "none"
+const (
+	NoSubscriptionLadder    = "none"
+	BothSubscriptionsLadder = "both"
+)
 
 func SelectGroupsWithSubscriptions(
 	roster *rosterdata.Roster,
@@ -83,7 +86,38 @@ func SelectGroupsWithSubscriptions(
 	if len(subscriptionProviders) == 0 {
 		return selectGroups(roster, groups, harness, NoSubscriptionLadder, candidates, qualityBias, preferredModels, evidence, profile)
 	}
-	return selectGroups(roster, groups, harness, SubscriptionLadderProvider(harness, subscriptionProviders), candidates, qualityBias, preferredModels, evidence, profile)
+	ladderProvider := subscriptionLadder(roster, harness, selectableSubscriptionProviders(subscriptionProviders, candidates))
+	if ladderProvider == "" {
+		ladderProvider = subscriptionLadder(roster, harness, subscriptionProviders)
+	}
+	return selectGroups(roster, groups, harness, ladderProvider, candidates, qualityBias, preferredModels, evidence, profile)
+}
+
+func selectableSubscriptionProviders(subscriptionProviders []string, candidates map[string]struct{}) []string {
+	selectable := make([]string, 0, len(subscriptionProviders))
+	for _, provider := range subscriptionProviders {
+		if hasCandidateFrom(provider, candidates) {
+			selectable = append(selectable, provider)
+		}
+	}
+	return selectable
+}
+
+func hasCandidateFrom(provider string, candidates map[string]struct{}) bool {
+	for candidate := range candidates {
+		if candidateProvider, _, ok := strings.Cut(candidate, "/"); ok && candidateProvider == provider {
+			return true
+		}
+	}
+	return false
+}
+
+func subscriptionLadder(roster *rosterdata.Roster, harness string, subscriptionProviders []string) string {
+	_, hasBothLadder := roster.SubscriptionLadders[BothSubscriptionsLadder]
+	if hasBothLadder && slices.Contains(subscriptionProviders, providers.ProviderAnthropic) && slices.Contains(subscriptionProviders, providers.ProviderOpenAI) {
+		return BothSubscriptionsLadder
+	}
+	return SubscriptionLadderProvider(harness, subscriptionProviders)
 }
 
 func SubscriptionLadderProvider(harness string, subscriptionProviders []string) string {

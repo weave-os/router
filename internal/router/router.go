@@ -42,13 +42,14 @@ type TranslationRequirements struct {
 	PromptCacheControl bool
 	UsageDetail        bool
 
-	NativeOnly bool
+	NativeOnly      bool
+	CrossFormatEmit bool
 }
 
 func (r TranslationRequirements) IsZero() bool {
 	return r.SourceFormat == "" && r.Endpoint == "" && !r.FunctionTools && !r.CustomTools &&
 		!r.ReasoningReplay && !r.ReasoningSignature && !r.Images && !r.Audio && !r.Files &&
-		!r.CitationsOrSearch && !r.StructuredOutput && !r.PromptCacheControl && !r.UsageDetail && !r.NativeOnly
+		!r.CitationsOrSearch && !r.StructuredOutput && !r.PromptCacheControl && !r.UsageDetail && !r.NativeOnly && !r.CrossFormatEmit
 }
 
 type Overrides struct {
@@ -74,6 +75,7 @@ type Request struct {
 	ForceModel                   string
 	ForceCluster                 string
 	SkipSessionPin               bool
+	DecisionOnly                 bool
 	EstimatedInputTokens         int
 	OrganizationID               string
 	InstallationID               string

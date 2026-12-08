@@ -204,7 +204,7 @@ func (t *chatTurnDispatch) dispatchAttempts(ctx, fundingCtx context.Context) (co
 		crossFormat:          &t.crossFormat,
 	}
 	buildProviderAttempt := func(target router.Decision, targetOpts translate.EmitOptions, targetMarker string, fundingCtx context.Context) (dispatch.UpstreamAttempt, error) {
-		return buildChatAttempt(ctx, attemptDeps, target, targetOpts, targetMarker, fundingCtx)
+		return buildChatAttempt(ctx, attemptDeps, target, routingpolicy.WithForcedTurnPlaceholderSignatures(targetOpts, t.routeRes), targetMarker, fundingCtx)
 	}
 
 	t.buildAttempt = t.responseSwitch.wrapBuilder(buildProviderAttempt)

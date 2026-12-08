@@ -19,6 +19,7 @@ npx @weave-os/router --opencode            # install for opencode
 npx @weave-os/router --pi                  # install for pi + Loom UI
 npx @weave-os/router --copilot            # install for GitHub Copilot CLI
 npx @weave-os/router --copilot --vscode   # add Weave Router to VS Code Copilot Chat
+npx @weave-os/router --copilot --app      # add Weave Router to the GitHub Copilot app (quit the app first)
 npx @weave-os/router --scope project       # per-repo install; key-bearing config stays out of git
 npx @weave-os/router --local               # self-hosted via docker-compose (localhost:8080)
 npx @weave-os/router --base-url https://router.acme.internal

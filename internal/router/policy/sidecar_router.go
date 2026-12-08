@@ -393,7 +393,7 @@ func (r *SidecarRouter) Route(ctx context.Context, req router.Request) (router.D
 	}
 	resolved := r.resolver.Resolve(req)
 	if len(resolved.Candidates) == 0 {
-		observability.FromContext(ctx).Error("Policy router resolved no eligible candidate",
+		observability.FromContext(ctx).Warn("Policy router resolved no eligible candidate",
 			append([]any{"strategy", strategy}, candidateLogFields(resolved)...)...)
 		return router.Decision{}, fmt.Errorf("%s: no eligible candidate: %w", strategy, emptyCandidateError(resolved.Diagnostics))
 	}
@@ -647,7 +647,7 @@ func (r *SidecarRouter) Route(ctx context.Context, req router.Request) (router.D
 		"provider", binding.Provider,
 		"arm_id", binding.ArmID,
 		"roster_model", overrideRosterID,
-		"score", res.Score,
+		"score", res.Score, "requested_model", req.RequestedModel, "installation_id", req.InstallationID,
 	)
 	rescueGroups := EscalatingRescueGroups(res.PolicyGroup, req.ForceCluster, res.RankedFallback)
 	rescueOverrides := req.ClusterArmOverrides

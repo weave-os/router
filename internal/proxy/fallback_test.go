@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/billing"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/inference"
@@ -879,14 +880,23 @@ func TestShouldFailover(t *testing.T) {
 			&requestcontext.Credentials{APIKey: []byte("sk-ant-oat01-token"), Source: "subscription", OAuth: true})
 		assert.False(t, s.shouldFailover(ctx))
 	})
-	t.Run("BYOK keys on context disable failover", func(t *testing.T) {
-		// resolveAndInject re-resolves credentials and would prefer a BYOK key for
-		// the fallback binding, spending the customer's account without intent.
-		s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts()}
+	byokCtx := func() context.Context {
+		return context.WithValue(context.Background(), credentials.ExternalAPIKeysContextKey{},
+			[]*auth.ExternalAPIKey{{Provider: providers.ProviderMakora, Plaintext: []byte("mk-byok")}})
+	}
+	t.Run("BYOK keys allow failover Weave credits can fund", func(t *testing.T) {
+		assert.True(t, s.shouldFailover(byokCtx()))
+	})
+	t.Run("BYOK credential allows failover Weave credits can fund", func(t *testing.T) {
+		ctx := context.WithValue(byokCtx(), requestcontext.CredentialsContextKey{}, &requestcontext.Credentials{APIKey: []byte("mk-byok"), Source: requestcontext.SourceBYOK})
+		assert.True(t, s.shouldFailover(ctx))
+	})
+	t.Run("BYOK keys with Weave credits denied skip failover", func(t *testing.T) {
+		assert.False(t, s.shouldFailover(billing.WithWeaveCreditsDenied(byokCtx())))
+	})
+	t.Run("BYOK gateway keys skip failover", func(t *testing.T) {
 		ctx := context.WithValue(context.Background(), credentials.ExternalAPIKeysContextKey{},
-			[]*auth.ExternalAPIKey{
-				{Provider: providers.ProviderMakora, Plaintext: []byte("mk-byok")},
-			})
+			[]*auth.ExternalAPIKey{{Provider: providers.ProviderAnthropicGateway, Plaintext: []byte("gw-byok")}})
 		assert.False(t, s.shouldFailover(ctx))
 	})
 }

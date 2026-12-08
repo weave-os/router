@@ -60,3 +60,37 @@ func TestNewModelListingLeavesUnpricedModelsWithoutPrices(t *testing.T) {
 	assert.Zero(t, row.FastInputUSDPer1M)
 	assert.Zero(t, row.FastOutputUSDPer1M)
 }
+
+func TestNewModelListingListsEveryNonGatewayServingProvider(t *testing.T) {
+	t.Parallel()
+	for _, m := range Models {
+		row := NewModelListing(m.ID, m.PrimaryProvider())
+		require.NotEmpty(t, row.Providers, m.ID)
+		assert.Equal(t, m.PrimaryProvider(), row.Providers[0], m.ID)
+		want := map[string]struct{}{}
+		for _, binding := range m.Providers {
+			if !providers.IsGateway(binding.Provider) {
+				want[binding.Provider] = struct{}{}
+			}
+		}
+		got := map[string]struct{}{}
+		for _, provider := range row.Providers {
+			assert.False(t, providers.IsGateway(provider), "%s lists gateway %s", m.ID, provider)
+			got[provider] = struct{}{}
+		}
+		assert.Len(t, row.Providers, len(got), "%s lists a provider twice", m.ID)
+		assert.Equal(t, want, got, m.ID)
+	}
+}
+
+func TestNewModelListingListsFallbackOnlyProviders(t *testing.T) {
+	t.Parallel()
+	row := NewModelListing("claude-haiku-4-5", providers.ProviderAnthropic)
+	assert.Contains(t, row.Providers, providers.ProviderConcentrate)
+}
+
+func TestNewModelListingKeepsTheListedProviderForUnknownModels(t *testing.T) {
+	t.Parallel()
+	row := NewModelListing("not-a-catalog-model", providers.ProviderAnthropic)
+	assert.Equal(t, []string{providers.ProviderAnthropic}, row.Providers)
+}

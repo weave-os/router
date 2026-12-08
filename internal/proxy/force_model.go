@@ -42,6 +42,11 @@ func resolveForceModel(model string) (canonicalID, provider string, known bool) 
 	return canon, prov, kn
 }
 
+func ResolveModelName(name string) (catalogID string, known bool) {
+	canonicalID, _, known := resolveForceModel(name)
+	return canonicalID, known
+}
+
 func resolveForceModelWithEffort(model string) (canonicalID, provider string, known bool, effort string) {
 	effortLevel, stripped := routingpolicy.StripEffortSuffix(model)
 	model = stripped
@@ -321,19 +326,35 @@ func (s *Service) clearLegacyForceModelPins(
 
 func (s *Service) applyForceModelHeader(
 	ctx context.Context,
+	surface string,
 	r *http.Request,
 	installationID uuid.UUID,
 	forceModelSessionKey [sessionpin.SessionKeyLen]byte,
 ) (context.Context, string, error) {
-	raw := strings.TrimSpace(r.Header.Get(requestcontext.ForceModelHeader))
+	ctx, forcedModel, knobs, err := (forceModelCommands{s: s, surface: surface, headers: r.Header}).applyHeader(ctx, r.Header.Get(requestcontext.ForceModelHeader), router.RoutingKnobsFromContext(r.Context()), installationID, forceModelSessionKey)
+	if knobs != nil {
+		*r = *r.WithContext(router.WithRoutingKnobs(r.Context(), knobs))
+	}
+	return ctx, forcedModel, err
+}
+
+func (f forceModelCommands) applyHeader(
+	ctx context.Context,
+	headerValue string,
+	existing *router.Overrides,
+	installationID uuid.UUID,
+	forceModelSessionKey [sessionpin.SessionKeyLen]byte,
+) (context.Context, string, *router.Overrides, error) {
+	raw := strings.TrimSpace(headerValue)
 	if raw == "" {
-		return ctx, "", nil
+		return ctx, "", nil, nil
 	}
 	log := observability.FromContext(ctx)
 	canonicalModel, provider, known, effortLevel := resolveForceModelWithEffort(raw)
+	var merged *router.Overrides
 	if effortLevel != "" {
-		merged := router.Overrides{ForceEffort: effortLevel}
-		if existing := router.RoutingKnobsFromContext(r.Context()); existing != nil {
+		merged = &router.Overrides{ForceEffort: effortLevel}
+		if existing != nil {
 			merged.Alpha = existing.Alpha
 			merged.QualityBias = existing.QualityBias
 			merged.SpeedWeight = existing.SpeedWeight
@@ -341,17 +362,16 @@ func (s *Service) applyForceModelHeader(
 			merged.ExpectedOutputTokens = existing.ExpectedOutputTokens
 			merged.PerModelVerbosity = existing.PerModelVerbosity
 		}
-		ctx = router.WithRoutingKnobs(ctx, &merged)
-		*r = *r.WithContext(router.WithRoutingKnobs(r.Context(), &merged))
+		ctx = router.WithRoutingKnobs(ctx, merged)
 	}
 	if !known {
 		log.Warn("x-weave-force-model: rejected unrecognized model",
 			"input_model", raw,
 			"force_model_session_key_hex", fmt.Sprintf("%x", forceModelSessionKey),
 		)
-		return ctx, "", &ForcedModelUnknownError{Model: raw}
+		return ctx, "", merged, &ForcedModelUnknownError{Model: raw}
 	}
-	binding, refusal := s.forcedModelBinding(ctx, canonicalModel, provider)
+	binding, refusal := forceModelResolver(f).reachableForcedBinding(ctx, canonicalModel, provider)
 	if refusal != nil {
 		log.Warn("x-weave-force-model: rejected excluded model",
 			"input_model", raw,
@@ -359,16 +379,16 @@ func (s *Service) applyForceModelHeader(
 			"provider", provider,
 			"reason", refusal.Reason,
 		)
-		return ctx, "", refusal
+		return ctx, "", merged, refusal
 	}
 	provider = binding
 	forcedModel := canonicalModel
 	if effortLevel != "" {
 		forcedModel += ":" + effortLevel
 	}
-	if err := routingpolicy.NewForceModelPins(s.pinStore, s.clock.Now).Set(ctx, forceModelSessionKey, installationID, canonicalModel, provider, effortLevel, ""); err != nil {
+	if err := routingpolicy.NewForceModelPins(f.s.pinStore, f.s.clock.Now).Set(ctx, forceModelSessionKey, installationID, canonicalModel, provider, effortLevel, ""); err != nil {
 		log.Error("x-weave-force-model: session pin upsert failed", "err", err)
-		return ctx, forcedModel, nil
+		return ctx, forcedModel, merged, nil
 	}
 	log.Info("x-weave-force-model applied",
 		"input_model", raw,
@@ -378,11 +398,13 @@ func (s *Service) applyForceModelHeader(
 		"force_model_session_key_hex", fmt.Sprintf("%x", forceModelSessionKey),
 		"role", forceModelSessionRole,
 	)
-	return ctx, forcedModel, nil
+	return ctx, forcedModel, merged, nil
 }
 
 type forceModelCommands struct {
-	s *Service
+	s       *Service
+	surface string
+	headers http.Header
 }
 
 func (f forceModelCommands) handle(
@@ -435,7 +457,9 @@ func (f forceModelCommands) apply(
 }
 
 type forceModelResolver struct {
-	s *Service
+	s       *Service
+	surface string
+	headers http.Header
 }
 
 func (forceModelResolver) Resolve(model string) (string, string, bool, string) {
@@ -445,7 +469,7 @@ func (forceModelResolver) Resolve(model string) (string, string, bool, string) {
 func (forceModelResolver) Suggest(input string) string { return suggestForceModel(input) }
 
 func (r forceModelResolver) Binding(ctx context.Context, model, provider string) (string, string, bool) {
-	binding, refusal := r.s.forcedModelBinding(ctx, model, provider)
+	binding, refusal := r.reachableForcedBinding(ctx, model, provider)
 	if refusal != nil {
 		return "", refusal.Reason, true
 	}

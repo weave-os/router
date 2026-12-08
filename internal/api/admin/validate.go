@@ -35,3 +35,7 @@ func ValidateHandler(c *gin.Context) {
 		Shared: key == nil || key.CredentialSubjectID == "",
 	})
 }
+
+func FundingDryRunPassedHandler(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"servable": true})
+}

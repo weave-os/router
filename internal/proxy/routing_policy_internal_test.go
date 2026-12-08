@@ -3,6 +3,7 @@ package proxy
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"testing"
 	"time"
@@ -19,7 +20,9 @@ import (
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/candidates"
 	"weave-os/router/internal/router/catalog"
+	"weave-os/router/internal/router/eligibility"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/subscriptions"
 	"weave-os/router/internal/translate"
@@ -284,6 +287,17 @@ func TestClientSelectedUnknownModelIsNotAttributedToPolicy(t *testing.T) {
 	assert.False(t, unknown.RoutingPolicyPassthrough, "the client chose the model; no admin setting would fix it")
 }
 
+func TestClientSelectedModelRespectsThePlanModelBoundary(t *testing.T) {
+	service := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, nil, false, providers.ProviderAnthropic, catalog.ModelIDClaudeHaiku45.String(), nil))
+
+	_, err := service.callerModelPassthroughDecision(auth.WithClientModelPassthrough(context.Background()), router.Request{
+		RequestedModel:     "claude-opus-5-5",
+		ProductEligibility: eligibility.MaxOpenSourceOnly,
+	})
+
+	require.ErrorIs(t, err, router.ErrAllowlistEmptiesPool)
+}
+
 func TestPickedModelFundsOnCallersOwnPlan(t *testing.T) {
 	picked := func() context.Context {
 		return auth.WithClientModelPassthrough(context.WithValue(context.Background(), credentials.AnthropicSubscriptionContextKey{}, exhaustedSubToken))
@@ -416,4 +430,24 @@ func TestClientSelectedModelKeepsPolicyPassthroughStrict(t *testing.T) {
 
 	require.ErrorIs(t, err, router.ErrNoEligibleProvider)
 	assert.Equal(t, 0, routerSpy.routeCalls)
+}
+
+func TestClientSelectedSignedHistoryModelOutsideRosterRoutesUnsignedToolHistory(t *testing.T) {
+	routed := router.Decision{Model: catalog.ModelIDClaudeHaiku45.String(), Provider: providers.ProviderAnthropic}
+	routerSpy := &blindExperimentRouterSpy{decision: routed}
+	service := withHMMPorts(NewService(routerSpy, dispatch.NewClients(nil), nil, newStubPinStore(), false, providers.ProviderAnthropic, catalog.ModelIDClaudeHaiku45.String(), nil))
+	ctx := auth.WithClientModelPassthrough(context.Background())
+	envelope, err := translate.ParseAnthropic([]byte(`{"model":"gemini-4-carbon","messages":[{"role":"user","content":"look it up"},{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"lookup","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}]}]}`))
+	require.NoError(t, err)
+	features := envelope.RoutingFeatures()
+	eligible := credentials.Eligibility{EnabledProviders: map[string]struct{}{providers.ProviderAnthropic: {}, providers.ProviderGoogle: {}}}
+	_, prefiltered := prefilterTurn(ctx, service, turnPrefilterInput{env: envelope, feats: features, eligibility: eligible, header: http.Header{}, log: slog.New(slog.DiscardHandler)})
+	request := router.Request{RequestedModel: router.ModelGemini4Carbon, EnabledProviders: eligible.EnabledProviders, Candidates: candidates.PrefilteredCandidates(prefiltered.Excluded, nil, prefiltered)}
+
+	turn, err := service.runTurnLoop(ctx, envelope, features, testTurnRequest(ctx, "api-key", uuid.New()), "", http.Header{}, request)
+
+	require.NoError(t, err)
+	assert.False(t, turn.CallerModelPassthrough, "a model that cannot replay unsigned tool history must not be served by client passthrough")
+	assert.Equal(t, routed.Model, turn.Decision.Model)
+	assert.Equal(t, 1, routerSpy.routeCalls)
 }

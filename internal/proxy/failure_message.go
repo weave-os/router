@@ -27,22 +27,24 @@ const (
 )
 
 var providerDisplayNames = map[string]string{
-	providers.ProviderAnthropic:        "Anthropic",
-	providers.ProviderAnthropicGateway: "your gateway",
-	providers.ProviderOpenAI:           "OpenAI",
-	providers.ProviderOpenAIGateway:    "your gateway",
-	providers.ProviderGoogle:           "Gemini",
-	providers.ProviderOpenRouter:       "OpenRouter",
-	providers.ProviderFireworks:        "Fireworks",
-	providers.ProviderDeepInfra:        "DeepInfra",
-	providers.ProviderBedrock:          "Bedrock",
-	providers.ProviderMakora:           "Makora",
-	providers.ProviderMiniMax:          "MiniMax",
-	providers.ProviderTogether:         "Together",
-	providers.ProviderXAI:              "xAI",
-	providers.ProviderMeta:             "Meta",
-	providers.ProviderWafer:            "Wafer",
-	providers.ProviderWaferAnthropic:   "Wafer",
+	providers.ProviderAnthropic:            "Anthropic",
+	providers.ProviderAnthropicGateway:     "your gateway",
+	providers.ProviderOpenAI:               "OpenAI",
+	providers.ProviderOpenAIGateway:        "your gateway",
+	providers.ProviderGoogle:               "Gemini",
+	providers.ProviderOpenRouter:           "OpenRouter",
+	providers.ProviderFireworks:            "Fireworks",
+	providers.ProviderDeepInfra:            "DeepInfra",
+	providers.ProviderBedrock:              "Bedrock",
+	providers.ProviderMakora:               "Makora",
+	providers.ProviderMiniMax:              "MiniMax",
+	providers.ProviderTogether:             "Together",
+	providers.ProviderXAI:                  "xAI",
+	providers.ProviderMeta:                 "Meta",
+	providers.ProviderWafer:                "Wafer",
+	providers.ProviderWaferAnthropic:       "Wafer",
+	providers.ProviderConcentrate:          "Concentrate",
+	providers.ProviderConcentrateAnthropic: "Concentrate",
 }
 
 func providerDisplayNameFor(provider, baseURL string) string {
@@ -91,6 +93,9 @@ func failureWordingFor(a dispatch.TracedAttempt) failureWording {
 	}
 	if limit, ok := codexUsageLimitOf(a); ok {
 		return limit.wording()
+	}
+	if quotaUnverified(a.Err) {
+		return failureWording{"could not verify its subscription quota", "subscription quota unverified"}
 	}
 	if errors.Is(a.Err, credentials.ErrSubscriptionPoolExhausted) && (status == http.StatusUnauthorized || status == http.StatusForbidden) {
 		return failureWording{"rejected the subscription login", "subscription login rejected"}

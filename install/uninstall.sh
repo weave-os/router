@@ -336,6 +336,9 @@ while [ $# -gt 0 ]; do
     --pi)
       target="pi"; target_explicit="true"; shift
       ;;
+    --antigravity)
+      target="antigravity"; target_explicit="true"; shift
+      ;;
     --copilot)
       target="copilot"; target_explicit="true"; shift
       ;;
@@ -378,6 +381,7 @@ client_label() {
     claude) printf 'Claude Code' ;;
     codex)  printf 'Codex' ;;
     copilot) printf 'Copilot CLI' ;;
+    antigravity) printf 'Antigravity CLI' ;;
     claude-desktop) printf 'Claude Desktop' ;;
     *)      printf '%s' "$1" ;;
   esac
@@ -398,7 +402,7 @@ if [ "$target_explicit" = "false" ] && [ -z "${WEAVE_UNINSTALL_ALL_CHILD:-}" ] \
   fi
   removed=""
   failed=""
-  for client in claude codex opencode pi copilot claude-desktop; do
+  for client in claude codex opencode pi copilot antigravity claude-desktop; do
     child_status=0
     WEAVE_UNINSTALL_ALL_CHILD=1 bash "$uninstall_self" "${uninstall_args[@]+"${uninstall_args[@]}"}" "--$client" || child_status=$?
     case "$child_status" in
@@ -445,6 +449,14 @@ ROUTER_KEY_HEADER="X-Weave-Router-Key"
 uninstall_json_get() {
   [ -f "$1" ] || return 0
   jq -r "${2} // empty" "$1" 2>/dev/null || true
+}
+
+# uninstall_router_url_safe mirrors install.sh's router_url_safe: only an https
+# or loopback http URL may be written back into settings.json.
+UNINSTALL_SAFE_HTTPS_URL='^https://(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?)(:[0-9]{1,5})?(/[A-Za-z0-9._~%+!$&()*,;=:@/-]*)?$'
+UNINSTALL_SAFE_LOOPBACK_URL='^http://(127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|localhost|\[::1\])(:[0-9]{1,5})?(/[A-Za-z0-9._~%+!$&()*,;=:@/-]*)?$'
+uninstall_router_url_safe() {
+  [[ "$1" =~ $UNINSTALL_SAFE_HTTPS_URL ]] || [[ "$1" =~ $UNINSTALL_SAFE_LOOPBACK_URL ]]
 }
 
 # uninstall_file_is_own mirrors key_source_is_own: only a project-scoped file
@@ -827,7 +839,8 @@ strip_codex_block() {
     skip        { next }
     /^[[:space:]]*\[/ {
       in_section = 1
-      if ($0 ~ /^[[:space:]]*\[[[:space:]]*model_providers[[:space:]]*\.[[:space:]]*weave[[:space:]]*(\.[^]]*)?\][[:space:]]*(#.*)?$/) {
+      if ($0 ~ /^[[:space:]]*\[[[:space:]]*model_providers[[:space:]]*\.[[:space:]]*weave[[:space:]]*(\.[^]]*)?\][[:space:]]*(#.*)?$/ \
+          || $0 ~ /^[[:space:]]*\[[[:space:]]*(model_providers|profiles)[[:space:]]*\.[[:space:]]*"?weave-beta"?[[:space:]]*(\.[^]]*)?\][[:space:]]*(#.*)?$/) {
         in_weave_provider = 1
         next
       }
@@ -1021,6 +1034,79 @@ EOF
     ok "Weave Router uninstalled from $install_dir (opencode)."
   else
     ok "Weave Router uninstalled (opencode, scope=$scope)."
+  fi
+  exit 0
+fi
+
+# ---------- antigravity uninstall path ----------
+
+if [ "$target" = "antigravity" ]; then
+  if [ "$scope" = "project" ]; then
+    [ -n "${WEAVE_UNINSTALL_ALL_CHILD:-}" ] && exit 3
+    err "--antigravity installs in user scope only. Drop --scope project."
+    exit 2
+  fi
+  antigravity_base="$HOME"
+  if [ -n "$install_dir" ]; then
+    antigravity_base="$(cd "$install_dir" 2>/dev/null && pwd || echo "$install_dir")"
+  fi
+  antigravity_user_install=false
+  if [ -z "$install_dir" ] || [ "$(cd "$antigravity_base" 2>/dev/null && pwd -P)" = "$(cd "$HOME" && pwd -P)" ]; then
+    antigravity_user_install=true
+  fi
+  antigravity_key_file="$antigravity_base/.weave/antigravity/router_key"
+  antigravity_launcher="$antigravity_base/.weave/bin/agy"
+  [ -n "${WEAVE_UNINSTALL_ALL_CHILD:-}" ] && [ ! -e "$antigravity_key_file" ] \
+    && ! grep -Fq "# Weave Router Antigravity launcher." "$antigravity_launcher" 2>/dev/null && exit 3
+  for antigravity_path in "$antigravity_base/.weave" "$(dirname "$antigravity_key_file")" \
+      "$(dirname "$antigravity_launcher")" "$antigravity_launcher" "$antigravity_key_file"; do
+    refuse_if_symlink "$antigravity_path"
+  done
+  if [ -f "$antigravity_launcher" ] && grep -Fq "# Weave Router Antigravity launcher." "$antigravity_launcher"; then
+    rm -f "$antigravity_launcher"
+    ok "Removed $antigravity_launcher"
+  elif [ -e "$antigravity_launcher" ]; then
+    warn "Leaving user-owned $antigravity_launcher untouched."
+  fi
+  antigravity_app_launcher="$antigravity_base/.weave/bin/antigravity-app"
+  antigravity_app_entry="${XDG_DATA_HOME:-$antigravity_base/.local/share}/applications/weave-antigravity.desktop"
+  if [ "$(uname -s)" = "Darwin" ]; then
+    antigravity_app_entry="$antigravity_base/Library/LaunchAgents/ai.workweave.router-antigravity-app.plist"
+  fi
+  antigravity_app_paths=("$antigravity_app_launcher")
+  [ "$antigravity_user_install" = false ] || antigravity_app_paths+=("$antigravity_app_entry")
+  antigravity_app_cloud_code_url() {
+    local launcher="$1/.weave/bin/antigravity-app" key_file="$1/.weave/antigravity/router_key"
+    grep -Fq "Weave Router Antigravity App launcher." "$launcher" 2>/dev/null && [ -f "$key_file" ] || return 0
+    printf '%s\n' "$(sed -n "s/^endpoint='\(.*\)'$/\1/p" "$launcher")/k/$(head -n 1 "$key_file")"
+  }
+  antigravity_cloud_code_url="$(antigravity_app_cloud_code_url "$antigravity_base")"
+  antigravity_user_cloud_code_url=""
+  [ "$antigravity_user_install" = true ] || antigravity_user_cloud_code_url="$(antigravity_app_cloud_code_url "$HOME")"
+  for antigravity_path in "${antigravity_app_paths[@]}"; do
+    refuse_if_symlink "$antigravity_path"
+    grep -Fq "Weave Router Antigravity App launcher." "$antigravity_path" 2>/dev/null || continue
+    case "$antigravity_path" in
+      *.plist)
+        launchctl bootout "gui/$(id -u)/ai.workweave.router-antigravity-app" >/dev/null 2>&1 || true
+        ;;
+    esac
+    rm -f "$antigravity_path"
+    ok "Removed $antigravity_path"
+  done
+  if [ "$(uname -s)" = "Darwin" ] && [ -n "$antigravity_cloud_code_url" ] \
+      && [ "$antigravity_cloud_code_url" != "$antigravity_user_cloud_code_url" ] \
+      && [ "$(launchctl getenv CLOUD_CODE_URL 2>/dev/null)" = "$antigravity_cloud_code_url" ]; then
+    if [ -n "$antigravity_user_cloud_code_url" ]; then
+      launchctl setenv CLOUD_CODE_URL "$antigravity_user_cloud_code_url" >/dev/null 2>&1 || true
+    else
+      launchctl unsetenv CLOUD_CODE_URL >/dev/null 2>&1 || true
+    fi
+  fi
+  if [ -f "$antigravity_key_file" ]; then
+    rm -f "$antigravity_key_file"
+    rmdir "$(dirname "$antigravity_key_file")" 2>/dev/null || true
+    ok "Removed $antigravity_key_file"
   fi
   exit 0
 fi
@@ -1458,6 +1544,7 @@ else
 fi
 
 skip_if_not_installed "$settings_file" 'ANTHROPIC_BASE_URL|Weave Router|cc-statusline' \
+  "$(dirname "$settings_file")/weave-beta.json" \
   "$(dirname "$settings_file")/.weave-parked.json" "$(dirname "$settings_file")/.weave-context-window.json" "$statusline_file"
 statusline_file_owned="false"
 statusline_setting_owned="false"
@@ -1490,13 +1577,31 @@ report_claude_uninstall_event || true
 
 
 if [ -f "$settings_file" ]; then
+  # `beta on` for a self-hosted beta host also names it in WEAVE_ROUTER_BETA_URL
+  # so the status line shows BETA; the switch sidecar records the value it
+  # replaced. Put that back while the setting still holds the beta host.
+  beta_switch_file="$(dirname "$settings_file")/.weave-beta-switch.json"
+  beta_override_set="" beta_override_host="" beta_override_before=""
+  if [ -f "$beta_switch_file" ] && [ ! -L "$beta_switch_file" ]; then
+    beta_override_set="$(uninstall_json_get "$beta_switch_file" '.statusline_beta_url_set')"
+    beta_override_host="$(uninstall_json_get "$beta_switch_file" '.beta_base_url')"
+    beta_override_before="$(uninstall_json_get "$beta_switch_file" '.statusline_beta_url_before')"
+    # The value is written back into settings.json, so it must be a URL the
+    # installer itself would have recorded.
+    uninstall_router_url_safe "$beta_override_before" || beta_override_before=""
+  fi
   # Only remove keys we actually installed: scrub our env vars, and only
   # delete `statusLine` / `apiKeyHelper` when they point at scripts this
   # installer used in older versions. Otherwise an unrelated user-configured
   # statusLine or apiKeyHelper would be silently clobbered.
-  cleaned="$(jq --arg statusline_setting_owned "$statusline_setting_owned" "$CLAUDE_WEAVE_AUTO_STRIP_JQ"' | 
+  cleaned="$(jq --arg statusline_setting_owned "$statusline_setting_owned" \
+    --arg beta_override_set "$beta_override_set" --arg beta_override_host "$beta_override_host" \
+    --arg beta_override_before "$beta_override_before" "$CLAUDE_WEAVE_AUTO_STRIP_JQ"' | 
     if .env then
-      .env |= (del(.ANTHROPIC_BASE_URL, .ANTHROPIC_AUTH_TOKEN, .ANTHROPIC_CUSTOM_HEADERS, .ENABLE_TOOL_SEARCH, .CLAUDE_CODE_AUTO_MODE_SERVER))
+      .env |= ((.ANTHROPIC_CUSTOM_HEADERS // "" | tostring | test("(^|\n)X-Weave-Router-Key:")) as $routed | del(.ANTHROPIC_BASE_URL, .ANTHROPIC_AUTH_TOKEN, .ANTHROPIC_CUSTOM_HEADERS, .ENABLE_TOOL_SEARCH) | (if $routed and .CLAUDE_CODE_AUTO_MODE_SERVER == "0" then del(.CLAUDE_CODE_AUTO_MODE_SERVER) else . end))
+      | (if $beta_override_set == "true" and $beta_override_host != "" and .env.WEAVE_ROUTER_BETA_URL == $beta_override_host then
+           (if $beta_override_before == "" then .env |= del(.WEAVE_ROUTER_BETA_URL) else .env.WEAVE_ROUTER_BETA_URL = $beta_override_before end)
+         else . end)
       | (if (.env | length) == 0 then del(.env) else . end)
     else . end
     | (if $statusline_setting_owned == "true" then del(.statusLine) else . end)
@@ -1527,13 +1632,38 @@ if [ -n "$local_settings_file" ] && [ -f "$local_settings_file" ]; then
   # router key; scrub both so uninstall fully reverts the local config.
   cleaned="$(jq "$CLAUDE_WEAVE_AUTO_STRIP_JQ"' |
     if .env then
-      .env |= (del(.ANTHROPIC_BASE_URL, .ANTHROPIC_AUTH_TOKEN, .ANTHROPIC_CUSTOM_HEADERS, .ENABLE_TOOL_SEARCH, .CLAUDE_CODE_AUTO_MODE_SERVER, .WEAVE_ROUTER_BASE_URL))
+      .env |= ((.ANTHROPIC_CUSTOM_HEADERS // "" | tostring | test("(^|\n)X-Weave-Router-Key:")) as $routed | del(.ANTHROPIC_BASE_URL, .ANTHROPIC_AUTH_TOKEN, .ANTHROPIC_CUSTOM_HEADERS, .ENABLE_TOOL_SEARCH, .WEAVE_ROUTER_BASE_URL) | (if $routed and .CLAUDE_CODE_AUTO_MODE_SERVER == "0" then del(.CLAUDE_CODE_AUTO_MODE_SERVER) else . end))
       | (if (.env | length) == 0 then del(.env) else . end)
     else . end
     | del(.apiKeyHelper)
   ' "$local_settings_file")"
   printf '%s\n' "$cleaned" >"$local_settings_file"
   ok "Cleaned $local_settings_file"
+fi
+
+# Beta channel assets: weave-beta.json (carries the router key), the
+# `beta on` sidecar, and the claude-beta launcher when it is ours.
+for beta_asset in "$(dirname "$settings_file")/weave-beta.json" "$(dirname "$settings_file")/.weave-beta-switch.json"; do
+  # rm -f removes a symlink itself, never its target, so a linked file cannot
+  # stop the cleanup of the key-bearing files that follow.
+  if [ "${beta_asset##*/}" = "weave-beta.json" ] && [ -f "$beta_asset" ] && [ ! -L "$beta_asset" ] \
+      && ! jq -e '(keys == ["env"]) and (.env | keys - ["ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS",
+            "ENABLE_TOOL_SEARCH", "CLAUDE_CODE_AUTO_MODE_SERVER", "WEAVE_ROUTER_BETA_URL"] | length == 0)' "$beta_asset" >/dev/null 2>&1; then
+    warn "Leaving user-owned $beta_asset untouched."
+  elif [ -f "$beta_asset" ] || [ -L "$beta_asset" ]; then
+    rm -f "$beta_asset"
+    ok "Removed $beta_asset"
+  fi
+done
+beta_launcher="$(dirname "$(dirname "$settings_file")")/.weave/bin/claude-beta"
+if [ -f "$beta_launcher" ]; then
+  refuse_if_symlink "$beta_launcher"
+  if grep -Fq "# Weave Router beta launcher." "$beta_launcher"; then
+    rm -f "$beta_launcher"
+    ok "Removed $beta_launcher"
+  else
+    warn "Leaving user-owned $beta_launcher untouched."
+  fi
 fi
 
 # Drop the toggle parked sidecar (carries the router key header when off).

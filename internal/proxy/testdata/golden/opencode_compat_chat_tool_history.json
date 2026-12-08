@@ -16,7 +16,7 @@
           "provider": "fireworks",
           "wire_model": "deepseek/deepseek-v4-pro",
           "outbound_body": {
-            "max_tokens": 8192,
+            "max_tokens": 131072,
             "messages": [
               {
                 "content": "Help with the example.",

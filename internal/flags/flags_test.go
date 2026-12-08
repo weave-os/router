@@ -275,15 +275,15 @@ func TestAuthoritativeDowngradeControlsAreOrgOverridable(t *testing.T) {
 }
 
 func TestRegistryVersionTracksRegistryMembership(t *testing.T) {
-	const membershipAtVersion39 = "ea9e022b9fc9b536464b2381883fa5e94c8bf2c5c9fe02f31a36daa2192ab771"
+	const membershipAtVersion41 = "5cdb8d943e106523aeeb51e0362e6eef371872ed3ad6c9b46fc439611d427648"
 	keys := make([]string, 0, len(flags.Registry))
 	for _, def := range flags.Registry {
 		keys = append(keys, string(def.Key))
 	}
 	sort.Strings(keys)
 	digest := sha256.Sum256([]byte(strings.Join(keys, "\n")))
-	require.Equal(t, 39, flags.RegistryVersion, "re-pin the membership digest for the new RegistryVersion")
-	assert.Equal(t, membershipAtVersion39, hex.EncodeToString(digest[:]),
+	require.Equal(t, 41, flags.RegistryVersion, "re-pin the membership digest for the new RegistryVersion")
+	assert.Equal(t, membershipAtVersion41, hex.EncodeToString(digest[:]),
 		"Registry membership changed: bump flags.RegistryVersion (currently %d) and re-pin this digest", flags.RegistryVersion)
 }
 
@@ -302,4 +302,77 @@ func TestOverridesOverlayReplacesOnlyLayeredKeys(t *testing.T) {
 	assert.Equal(t, map[flags.Key]string{flags.KeyEscalationActiveClassifier: "none"}, layered.Strings)
 	assert.Nil(t, layered.Floats)
 	assert.True(t, stored.Bools[flags.KeyPlannerEnabled], "overlay must not mutate the stored overrides")
+}
+
+func TestOverridesDigestIsContentAddressed(t *testing.T) {
+	first, err := flags.ParseOverrides([]byte(`{"turn_signal_capture_enabled":false,"task_arm_experiment_treatment_pct":25}`))
+	require.NoError(t, err)
+	reordered, err := flags.ParseOverrides([]byte(`{"task_arm_experiment_treatment_pct":25,"turn_signal_capture_enabled":false}`))
+	require.NoError(t, err)
+	changed, err := flags.ParseOverrides([]byte(`{"turn_signal_capture_enabled":false,"task_arm_experiment_treatment_pct":30}`))
+	require.NoError(t, err)
+
+	digest := func(o flags.Overrides) string {
+		t.Helper()
+		value, err := o.Digest()
+		require.NoError(t, err)
+		return value
+	}
+	assert.Len(t, digest(first), 64)
+	assert.Equal(t, digest(first), digest(reordered))
+	assert.NotEqual(t, digest(first), digest(changed))
+	assert.Empty(t, digest(flags.Overrides{}))
+}
+
+func TestStoredOverridesIgnoreTheRequestOverlay(t *testing.T) {
+	stored, err := flags.ParseOverrides([]byte(`{"turn_signal_capture_enabled":false}`))
+	require.NoError(t, err)
+	requested, err := flags.ParseOverrides([]byte(`{"task_arm_experiment_treatment_pct":25}`))
+	require.NoError(t, err)
+
+	overlaid := flags.WithRequestOverlay(context.Background(), stored, stored.Overlay(requested))
+
+	effective, found := flags.OverridesFromContext(overlaid)
+	require.True(t, found)
+	assert.Equal(t, 25, effective.Ints[flags.KeyTaskArmExperimentTreatmentPct], "serving reads the overlaid overrides")
+	storedOverrides, found := flags.StoredOverridesFromContext(overlaid)
+	require.True(t, found)
+	assert.Equal(t, stored, storedOverrides, "telemetry reads only the installation's stored overrides")
+
+	_, found = flags.StoredOverridesFromContext(flags.WithRequestOverlay(context.Background(), flags.Overrides{}, requested))
+	assert.False(t, found, "an installation without stored overrides records none, whatever the caller overlays")
+
+	storedOverrides, found = flags.StoredOverridesFromContext(flags.WithOverrides(context.Background(), stored))
+	require.True(t, found)
+	assert.Equal(t, stored, storedOverrides)
+}
+
+func TestRouteDecisionModelsOverride(t *testing.T) {
+	assert.Nil(t, flags.RouteDecisionModelsFrom(context.Background()))
+	configured := flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionModels: " claude-opus-5-5, gpt-5 ,claude-opus-5-5"}}
+	require.NoError(t, flags.ValidateOverrides(configured))
+	assert.Equal(t, []string{"claude-opus-5-5", "gpt-5"}, flags.RouteDecisionModelsFrom(flags.WithOverrides(context.Background(), configured)))
+	empty := flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionModels: " , "}}
+	assert.ErrorIs(t, flags.ValidateOverrides(empty), flags.ErrInvalidValue)
+}
+
+func TestRouteDecisionModelsIgnoreTheRequestOverlay(t *testing.T) {
+	stored := flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionModels: "claude-opus-5-5"}}
+	requested := flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionModels: "gpt-5"}}
+	ctx := flags.WithRequestOverlay(context.Background(), stored, stored.Overlay(requested))
+	assert.Equal(t, []string{"claude-opus-5-5"}, flags.RouteDecisionModelsFrom(ctx))
+	unset := flags.WithRequestOverlay(context.Background(), flags.Overrides{}, requested)
+	assert.Nil(t, flags.RouteDecisionModelsFrom(unset))
+}
+
+func TestRouteDecisionFormatOverride(t *testing.T) {
+	compact := flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionFormat: string(flags.RouteDecisionFormatCompact)}}
+	require.NoError(t, flags.ValidateOverrides(compact))
+	assert.Equal(t, flags.RouteDecisionFormatCompact, flags.RouteDecisionFormatFrom(flags.WithOverrides(context.Background(), compact)))
+	assert.Equal(t, flags.RouteDecisionFormatFull, flags.RouteDecisionFormatFrom(context.Background()))
+	full := flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionFormat: string(flags.RouteDecisionFormatFull)}}
+	assert.Equal(t, flags.RouteDecisionFormatFull, flags.RouteDecisionFormatFrom(flags.WithOverrides(context.Background(), full)))
+
+	invalid := flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionFormat: "tiny"}}
+	require.ErrorIs(t, flags.ValidateOverrides(invalid), flags.ErrInvalidValue)
 }

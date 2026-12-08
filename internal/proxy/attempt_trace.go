@@ -46,7 +46,7 @@ func customerOwnedCredential(ctx context.Context) bool {
 		return false
 	}
 	switch creds.Source {
-	case requestcontext.SourceBYOK, requestcontext.SourceClient, requestcontext.SourceSubscription, requestcontext.SourceCodexSubscription:
+	case requestcontext.SourceBYOK, requestcontext.SourceClient, requestcontext.SourceSubscription, requestcontext.SourceCodexSubscription, requestcontext.SourceGoogleSubscription:
 		return true
 	}
 	return false

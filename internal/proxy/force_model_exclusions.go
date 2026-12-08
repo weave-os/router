@@ -33,6 +33,9 @@ func forcedModelExcluded(model, reason string) *ForcedModelExcludedError {
 }
 
 func (s *Service) forcedModelBinding(ctx context.Context, model, provider string) (string, *ForcedModelExcludedError) {
+	if !callerAllowsModel(ctx, model) {
+		return "", forcedModelExcluded(model, fmt.Sprintf("%s is not in this request's x-weave-allowed-models list", model))
+	}
 	gateways := s.gatewayProvidersForRequest(ctx)
 	if len(gateways) == 0 && !modelPermittedByAllowlist(ctx, model) {
 		return "", forcedModelExcluded(model, fmt.Sprintf("%s is not on this organization's allowed-model list", model))

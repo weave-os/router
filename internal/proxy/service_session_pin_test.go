@@ -53,6 +53,7 @@ type fakePinStore struct {
 	commandContinuations   map[string]sessionpin.Pin
 	persistUpserts         bool
 	demotions              []fakeDemotion
+	routeDecisions         fakeRouteDecisions
 }
 
 // fakeDemotion is one recorded ExpireAndDemoteModel call.

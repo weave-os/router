@@ -70,7 +70,7 @@ func (q *Queries) GetServingConversationLock(ctx context.Context, admissionLockK
 }
 
 const getServingCredentialForAdmission = `-- name: GetServingCredentialForAdmission :one
-SELECT id, credential_subject_id, scope
+SELECT id, credential_subject_id, retired_credential_subject_id, scope
 FROM router.model_router_api_keys
 WHERE id = $1::uuid AND installation_id = $2::uuid AND deleted_at IS NULL
 FOR SHARE
@@ -82,21 +82,27 @@ type GetServingCredentialForAdmissionParams struct {
 }
 
 type GetServingCredentialForAdmissionRow struct {
-	ID                  uuid.UUID
-	CredentialSubjectID pgtype.UUID
-	Scope               string
+	ID                         uuid.UUID
+	CredentialSubjectID        pgtype.UUID
+	RetiredCredentialSubjectID pgtype.UUID
+	Scope                      string
 }
 
 // Read the credential again after authentication so cache staleness cannot bypass revocation.
 //
-//	SELECT id, credential_subject_id, scope
+//	SELECT id, credential_subject_id, retired_credential_subject_id, scope
 //	FROM router.model_router_api_keys
 //	WHERE id = $1::uuid AND installation_id = $2::uuid AND deleted_at IS NULL
 //	FOR SHARE
 func (q *Queries) GetServingCredentialForAdmission(ctx context.Context, arg GetServingCredentialForAdmissionParams) (GetServingCredentialForAdmissionRow, error) {
 	row := q.db.QueryRow(ctx, getServingCredentialForAdmission, arg.APIKeyID, arg.InstallationID)
 	var i GetServingCredentialForAdmissionRow
-	err := row.Scan(&i.ID, &i.CredentialSubjectID, &i.Scope)
+	err := row.Scan(
+		&i.ID,
+		&i.CredentialSubjectID,
+		&i.RetiredCredentialSubjectID,
+		&i.Scope,
+	)
 	return i, err
 }
 
@@ -178,6 +184,36 @@ func (q *Queries) GetServingProfileAssignment(ctx context.Context, installationI
 	return i, err
 }
 
+const getServingRoutingModelProfileAssignment = `-- name: GetServingRoutingModelProfileAssignment :one
+SELECT profile_key, assignment_generation
+FROM router.installation_routing_model_profile_assignments
+WHERE installation_id = $1::uuid
+  AND routing_model = $2::varchar
+`
+
+type GetServingRoutingModelProfileAssignmentParams struct {
+	InstallationID uuid.UUID
+	RoutingModel   string
+}
+
+type GetServingRoutingModelProfileAssignmentRow struct {
+	ProfileKey           uuid.UUID
+	AssignmentGeneration int64
+}
+
+// A missing row refuses the routing model; it never falls back to the weave-auto profile.
+//
+//	SELECT profile_key, assignment_generation
+//	FROM router.installation_routing_model_profile_assignments
+//	WHERE installation_id = $1::uuid
+//	  AND routing_model = $2::varchar
+func (q *Queries) GetServingRoutingModelProfileAssignment(ctx context.Context, arg GetServingRoutingModelProfileAssignmentParams) (GetServingRoutingModelProfileAssignmentRow, error) {
+	row := q.db.QueryRow(ctx, getServingRoutingModelProfileAssignment, arg.InstallationID, arg.RoutingModel)
+	var i GetServingRoutingModelProfileAssignmentRow
+	err := row.Scan(&i.ProfileKey, &i.AssignmentGeneration)
+	return i, err
+}
+
 const getServingSubjectForAdmission = `-- name: GetServingSubjectForAdmission :one
 SELECT subject.id, subject.projection_complete, subject.internal_enrolled, subject.enrollment_generation, subject.created_at, subject.revoked_at, access.access_enabled
 FROM router.credential_subjects subject
@@ -244,6 +280,44 @@ func (q *Queries) GetSessionReleaseBinding(ctx context.Context, arg GetSessionRe
 	var binding []byte
 	err := row.Scan(&binding)
 	return binding, err
+}
+
+const listServingInstallationChannelPermissions = `-- name: ListServingInstallationChannelPermissions :many
+SELECT channel, generation
+FROM router.installation_channel_permissions
+WHERE installation_id = $1::uuid
+ORDER BY channel
+`
+
+type ListServingInstallationChannelPermissionsRow struct {
+	Channel    string
+	Generation int64
+}
+
+// No rows means the enrollment-decided channel; the installation lock protects absence too.
+//
+//	SELECT channel, generation
+//	FROM router.installation_channel_permissions
+//	WHERE installation_id = $1::uuid
+//	ORDER BY channel
+func (q *Queries) ListServingInstallationChannelPermissions(ctx context.Context, installationID uuid.UUID) ([]ListServingInstallationChannelPermissionsRow, error) {
+	rows, err := q.db.Query(ctx, listServingInstallationChannelPermissions, installationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListServingInstallationChannelPermissionsRow
+	for rows.Next() {
+		var i ListServingInstallationChannelPermissionsRow
+		if err := rows.Scan(&i.Channel, &i.Generation); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const upsertSessionReleaseBinding = `-- name: UpsertSessionReleaseBinding :execrows

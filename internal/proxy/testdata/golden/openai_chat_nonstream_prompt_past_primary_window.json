@@ -19,8 +19,8 @@
           "provider": "fireworks",
           "wire_model": "deepseek/deepseek-v4-pro",
           "outbound_body": {
-            "bytes": 1080111,
-            "sha256": "4b886021e308baa59dd2ed56de1aa3ce47a899a8379abaa015b491589aa85d79"
+            "bytes": 1080113,
+            "sha256": "c4c1cce55dfb08c84b9f703b5061248a8765fd33c6a5811819572d413e3d975a"
           },
           "outcome": "ok"
         }

@@ -98,6 +98,9 @@ func (b *Brokerage) enabledProviders(req EligibilityRequest, excluded map[string
 		out[p] = struct{}{}
 	}
 	enrollClientCredential(out, req)
+	if requestcontext.CloudCodeSubscriptionCreds(req.Headers) != nil {
+		out[providers.ProviderGoogle] = struct{}{}
+	}
 	for p := range excluded {
 		delete(out, p)
 	}

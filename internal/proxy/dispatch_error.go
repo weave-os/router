@@ -54,7 +54,7 @@ func ClassifyDispatchError(err error) (ingress.DispatchErrorClass, bool) {
 		return subscriptionLaneRefusalClass(err), true
 	case errors.Is(err, credentials.ErrWeaveCreditsDisabled):
 		return refusalClass(ingress.DispatchErrorWeaveCreditsDisabled, refusal.WeaveCreditsDisabled,
-			"Weave credits are turned off for your organization, and none of your plans or provider API keys can serve this request. Connect a provider key or plan for this model, or allow Weave credits in settings.",
+			"Weave credits are turned off for your organization, and none of your plans or provider API keys can serve this request. Connect a provider key or plan for this model, or allow Weave credits in settings. Provider keys: "+refusal.ProvidersURL,
 			"warn", "Request refused: Weave credits disabled and no customer funding source"), true
 	case errors.Is(err, credentials.ErrClaudeEnterpriseSubscriptionUnavailable):
 		return refusalClass(ingress.DispatchErrorClaudeEnterpriseOnly, refusal.ClaudeEnterpriseOnly,

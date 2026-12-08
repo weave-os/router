@@ -5,6 +5,6 @@ allowed-tools: Bash(npx:*)
 
 Turn the Weave Router **on** for Claude Code by running:
 
-`npx @weave-os/router on --claude{{SCOPE}}`
+`(cd "${HOME:?}" && WEAVE_SESSION_DIR="$OLDPWD" npx --prefix "$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router on --claude{{SCOPE}})`
 
 Then tell me to fully quit and reopen Claude Code so the change takes effect — it only reads the router setting at startup.

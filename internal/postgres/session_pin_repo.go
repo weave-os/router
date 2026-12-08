@@ -31,6 +31,7 @@ var _ sessionpin.CooldownStore = (*SessionPinRepo)(nil)
 var _ sessionpin.RecoveryProbeStore = (*SessionPinRepo)(nil)
 var _ sessionpin.TurnStrikeStore = (*SessionPinRepo)(nil)
 var _ sessionpin.TokenizerCalibrationStore = (*SessionPinRepo)(nil)
+var _ sessionpin.RouteDecisionStore = (*SessionPinRepo)(nil)
 
 func (r *SessionPinRepo) Get(ctx context.Context, sessionKey [sessionpin.SessionKeyLen]byte, role string) (sessionpin.Pin, bool, error) {
 	q := dbbudget.Queries(r.tx)
@@ -96,7 +97,7 @@ func (r *SessionPinRepo) UpdateUsage(ctx context.Context, sessionKey [sessionpin
 		return err
 	}
 	q := dbbudget.Queries(r.tx)
-	return q.UpdateSessionPinUsage(ctx, sqlc.UpdateSessionPinUsageParams{
+	updated, err := q.UpdateSessionPinUsage(ctx, sqlc.UpdateSessionPinUsageParams{
 		SessionKey:              sessionKey[:],
 		Role:                    role,
 		LastInputTokens:         int32(usage.InputTokens),
@@ -112,7 +113,13 @@ func (r *SessionPinRepo) UpdateUsage(ctx context.Context, sessionKey [sessionpin
 		ExpectedRoutingStrategy: string(usage.Strategy),
 		ModelCacheModel:         cacheModel,
 		ModelCache:              cache,
+		ExpectedTurnEndedAt:     pgtype.Timestamptz{Time: usage.ReplacesTurnEndedAt.UTC(), Valid: !usage.ReplacesTurnEndedAt.IsZero()},
+		ExpectedServedModel:     usage.ReplacesServedModel,
 	})
+	if err == nil && updated == 0 && !usage.ReplacesTurnEndedAt.IsZero() {
+		return sessionpin.ErrUsageSuperseded
+	}
+	return err
 }
 
 func usageModelCache(usage sessionpin.Usage, endedAt time.Time) (string, []byte, error) {
@@ -289,6 +296,9 @@ func (r *SessionPinRepo) SweepExpired(ctx context.Context) error {
 		return err
 	}
 	if err := q.SweepExpiredSessionPinRecoveryProbeLeases(ctx); err != nil {
+		return err
+	}
+	if err := q.SweepExpiredRouteDecisions(ctx); err != nil {
 		return err
 	}
 	return q.SweepAgreementShadowStates(ctx)

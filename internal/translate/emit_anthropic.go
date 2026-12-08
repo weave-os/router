@@ -13,29 +13,19 @@ import (
 
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
-	"weave-os/router/internal/router/catalog"
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
 
-type anthropicSystemOnlyContentBlock string
-
-const (
-	anthropicSystemOnlyContentToolAddition anthropicSystemOnlyContentBlock = "tool_addition"
-	anthropicSystemOnlyContentToolRemoval  anthropicSystemOnlyContentBlock = "tool_removal"
-)
-
-func isAnthropicSystemOnlyContentBlock(blockType string) bool {
-	switch anthropicSystemOnlyContentBlock(blockType) {
-	case anthropicSystemOnlyContentToolAddition, anthropicSystemOnlyContentToolRemoval:
-		return true
-	default:
-		return false
-	}
-}
-
 func (e *RequestEnvelope) PrepareAnthropic(in http.Header, opts EmitOptions) (providers.PreparedRequest, error) {
+	if e.format == FormatGemini {
+		chat, err := e.openAIChatEnvelopeFromGemini()
+		if err != nil {
+			return providers.PreparedRequest{}, err
+		}
+		return chat.PrepareAnthropic(in, opts)
+	}
 	var body []byte
 	var err error
 	switch e.format {
@@ -87,12 +77,7 @@ func (e *RequestEnvelope) PrepareAnthropic(in http.Header, opts EmitOptions) (pr
 	if err != nil {
 		return providers.PreparedRequest{}, err
 	}
-	modelID := router.StripDateSuffix(opts.TargetModel)
-	maxOutputTokens := modelMaxOutputTokens[modelID]
-	if model, ok := catalog.ByID(modelID); ok && model.MaxOutputTokens > 0 {
-		maxOutputTokens = model.MaxOutputTokens
-	}
-	if maxOutputTokens > 0 {
+	if maxOutputTokens := modelOutputTokenCap(opts.TargetModel); maxOutputTokens > 0 {
 		body = clampFieldBytes(body, "max_tokens", int64(maxOutputTokens))
 	}
 	return providers.PreparedRequest{Body: body, Headers: deriveAnthropicHeaders(in, opts, body), ResponseToolNames: toolAliases}, nil
@@ -602,12 +587,12 @@ func buildAnthropicImageBlock(urlStr string) string {
 }
 
 func writeAnthropicMaxTokens(jw *jsonWriter, body []byte, targetModel string, capabilities router.ModelSpec) {
-	if r := gjson.GetBytes(body, "max_tokens"); r.Exists() {
+	if r := gjson.GetBytes(body, "max_tokens"); r.Type == gjson.Number {
 		jw.Key("max_tokens")
 		jw.Raw(r.Raw)
 		return
 	}
-	if r := gjson.GetBytes(body, "max_completion_tokens"); r.Exists() {
+	if r := gjson.GetBytes(body, "max_completion_tokens"); r.Type == gjson.Number {
 		jw.Key("max_tokens")
 		jw.Raw(r.Raw)
 		return

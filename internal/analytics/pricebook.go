@@ -21,17 +21,19 @@ type ProviderPrice struct {
 }
 
 type LongContextPrice struct {
-	ThresholdTokens        int     `json:"threshold_tokens"`
-	InputUSDPer1M          float64 `json:"input_usd_per_1m"`
-	OutputUSDPer1M         float64 `json:"output_usd_per_1m"`
-	CacheWriteMultiplier   float64 `json:"cache_write_multiplier"`
-	CacheWrite1hMultiplier float64 `json:"cache_write_1h_multiplier"`
-	CacheReadMultiplier    float64 `json:"cache_read_multiplier"`
+	ThresholdTokens        int               `json:"threshold_tokens"`
+	InputUSDPer1M          float64           `json:"input_usd_per_1m"`
+	OutputUSDPer1M         float64           `json:"output_usd_per_1m"`
+	CacheWriteMultiplier   float64           `json:"cache_write_multiplier"`
+	CacheWrite1hMultiplier float64           `json:"cache_write_1h_multiplier"`
+	CacheReadMultiplier    float64           `json:"cache_read_multiplier"`
+	Above                  *LongContextPrice `json:"above,omitempty"`
 }
 
 func PriceBook() []ModelPrice {
-	out := make([]ModelPrice, 0, len(catalog.Models))
-	for _, m := range catalog.Models {
+	pricedModels := catalog.PricedModels()
+	out := make([]ModelPrice, 0, len(pricedModels))
+	for _, m := range pricedModels {
 		bindings := make([]ProviderPrice, 0, len(m.Providers))
 		for _, b := range m.Providers {
 			price := ProviderPrice{
@@ -43,25 +45,31 @@ func PriceBook() []ModelPrice {
 				CacheReadMultiplier:      b.Price.EffectiveCacheReadMultiplier(),
 				USInferenceGeoMultiplier: b.Price.EffectiveUSInferenceGeoMultiplier(),
 			}
-			if b.Price.LongContext != nil {
-				long := b.Price.ForInputTokens(b.Price.LongContext.ThresholdTokens + 1)
-				price.LongContext = &LongContextPrice{
-					ThresholdTokens:        b.Price.LongContext.ThresholdTokens,
-					InputUSDPer1M:          long.InputUSDPer1M,
-					OutputUSDPer1M:         long.OutputUSDPer1M,
-					CacheWriteMultiplier:   long.EffectiveCacheWriteMultiplier(),
-					CacheWrite1hMultiplier: long.EffectiveCacheWrite1hMultiplier(b.Provider),
-					CacheReadMultiplier:    long.EffectiveCacheReadMultiplier(),
-				}
-			}
+			price.LongContext = longContextPrice(b.Price, b.Price.LongContext, b.Provider)
 			bindings = append(bindings, price)
 		}
 		out = append(out, ModelPrice{
 			ID:            m.ID,
 			Tier:          m.Tier.String(),
-			ContextWindow: catalog.ContextWindowFor(m.ID),
+			ContextWindow: m.ContextWindowOrDefault(),
 			Providers:     bindings,
 		})
 	}
 	return out
+}
+
+func longContextPrice(price catalog.Pricing, step *catalog.LongContextPricing, provider string) *LongContextPrice {
+	if step == nil {
+		return nil
+	}
+	long := price.ForInputTokens(step.ThresholdTokens + 1)
+	return &LongContextPrice{
+		ThresholdTokens:        step.ThresholdTokens,
+		InputUSDPer1M:          long.InputUSDPer1M,
+		OutputUSDPer1M:         long.OutputUSDPer1M,
+		CacheWriteMultiplier:   long.EffectiveCacheWriteMultiplier(),
+		CacheWrite1hMultiplier: long.EffectiveCacheWrite1hMultiplier(provider),
+		CacheReadMultiplier:    long.EffectiveCacheReadMultiplier(),
+		Above:                  longContextPrice(price, step.Above, provider),
+	}
 }

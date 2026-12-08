@@ -288,3 +288,7 @@ func (lookup enrollmentSubjectLookup) GetCredentialSubject(ctx context.Context, 
 	}
 	return &auth.CredentialSubject{ID: projection.RouterCredentialSubject.ID.String(), ProjectionComplete: projection.RouterCredentialSubject.ProjectionComplete, AccessEnabled: projection.AccessEnabled, EnrollmentGeneration: projection.RouterCredentialSubject.EnrollmentGeneration}, nil
 }
+
+func (enrollmentSubjectLookup) GetSubscriberForEmail(context.Context, string, string) (string, error) {
+	return "", nil
+}

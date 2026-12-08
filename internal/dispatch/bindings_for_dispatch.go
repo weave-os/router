@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"maps"
+	"slices"
 
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
@@ -10,6 +11,7 @@ import (
 type BindingRequest struct {
 	Decision                 router.Decision
 	DeploymentKeyedProviders map[string]struct{}
+	CustomerKeyedProviders   map[string]struct{}
 	SubscriptionServes       bool
 	Excluded                 map[string]struct{}
 	ImageCount               int
@@ -57,16 +59,39 @@ func OrderedBindings(req BindingRequest) []catalog.ProviderBinding {
 			decision.Metadata.BindingIndex,
 		)
 		if found {
-			return bindings
+			return customerKeyedFirst(bindings, req.CustomerKeyedProviders)
 		}
 	}
-	return withPrimaryFirst(bindings, primary, primaryExcluded)
+	return customerKeyedFirst(withPrimaryFirst(bindings, primary, primaryExcluded), req.CustomerKeyedProviders)
+}
+
+func customerKeyedFirst(bindings []catalog.ProviderBinding, customerKeyed map[string]struct{}) []catalog.ProviderBinding {
+	if len(customerKeyed) == 0 || len(bindings) < 3 {
+		return bindings
+	}
+	alternatives := slices.Clone(bindings[1:])
+	slices.SortStableFunc(alternatives, func(a, b catalog.ProviderBinding) int {
+		_, aKeyed := customerKeyed[a.Provider]
+		_, bKeyed := customerKeyed[b.Provider]
+		switch {
+		case aKeyed == bKeyed:
+			return 0
+		case aKeyed:
+			return -1
+		default:
+			return 1
+		}
+	})
+	return append([]catalog.ProviderBinding{bindings[0]}, alternatives...)
 }
 
 func eligibleProviders(req BindingRequest) map[string]struct{} {
 	available := req.DeploymentKeyedProviders
-	if req.SubscriptionServes {
+	if req.SubscriptionServes || len(req.CustomerKeyedProviders) > 0 {
 		available = maps.Clone(available)
+		maps.Copy(available, req.CustomerKeyedProviders)
+	}
+	if req.SubscriptionServes {
 		available[req.Decision.Provider] = struct{}{}
 	}
 	if len(req.Excluded) == 0 {

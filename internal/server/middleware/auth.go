@@ -22,6 +22,7 @@ const (
 	ctxKeyAPIKey            = "router_api_key"
 	ctxKeyAdminPrincipal    = "router_admin_principal"
 	ctxKeySubscriptionOwner = "router_subscription_owner"
+	ctxKeyCallerSubscriber  = "router_caller_subscriber"
 )
 
 const RouterKeyHeader = auth.RouterKeyHeader
@@ -83,10 +84,13 @@ func withAPIKey(svc *auth.Service, byokRequiresOptIn bool, serving ...*ServingAd
 			clientSessionID = testPlan.SessionID
 		}
 		authCtx, authSpan := startAuthSpan(parentCtx, clientSessionID)
-		installation, apiKey, externalKeys, clusterModelLists, delegatedSession, err := verifyCredential(authCtx, svc, extractToken(c), testPlan, allowedOrganizations)
+		installation, apiKey, externalKeys, clusterModelLists, credential, err := verifyCredential(authCtx, svc, extractToken(c), testPlan, allowedOrganizations)
 		if err != nil {
 			finishAuthSpan(authSpan, err)
 			handleAuthError(c, err)
+			return
+		}
+		if refuseUpstreamGateway(c, credential.upstreamGateway, authSpan) {
 			return
 		}
 		if testPlan != nil && (apiKey.CredentialSubjectID != testPlan.SubjectID || apiKey.InstallationID != installation.ID) {
@@ -105,7 +109,7 @@ func withAPIKey(svc *auth.Service, byokRequiresOptIn bool, serving ...*ServingAd
 				return
 			}
 		}
-		ctx = auth.WithDelegatedSession(ctx, delegatedSession)
+		ctx = auth.WithDelegatedSession(ctx, credential.delegatedSession)
 		if apiKey != nil {
 			ctx = context.WithValue(ctx, requestcontext.APIKeyIDContextKey{}, apiKey.ID)
 			if apiKey.PaidFallbackOnSubscriptionRefusal {
@@ -132,12 +136,7 @@ func withAPIKey(svc *auth.Service, byokRequiresOptIn bool, serving ...*ServingAd
 			if installation.ID != "" {
 				ctx = context.WithValue(ctx, requestcontext.InstallationIDContextKey{}, installation.ID)
 			}
-			if len(installation.ExcludedModels) > 0 {
-				ctx = context.WithValue(ctx, requestcontext.InstallationExcludedModelsContextKey{}, installation.ExcludedModels)
-			}
-			if len(installation.AllowedModels) > 0 {
-				ctx = context.WithValue(ctx, requestcontext.InstallationAllowedModelsContextKey{}, installation.AllowedModels)
-			}
+			ctx = withInstallationModelLists(ctx, installation)
 			if installation.SubscriptionStateModelsEnabled {
 				ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionStateModelsEnabledContextKey{}, true)
 			}
@@ -173,12 +172,7 @@ func withAPIKey(svc *auth.Service, byokRequiresOptIn bool, serving ...*ServingAd
 			if installation.PickedModelCreditFallbackEnabled {
 				ctx = context.WithValue(ctx, requestcontext.InstallationPickedModelCreditFallbackContextKey{}, true)
 			}
-			if installation.HideTerminalSurfaces {
-				ctx = context.WithValue(ctx, requestcontext.InstallationHideTerminalSurfacesContextKey{}, true)
-			}
-			if installation.ShowModelSelectionReasoning {
-				ctx = context.WithValue(ctx, requestcontext.InstallationShowModelSelectionReasoningContextKey{}, true)
-			}
+			ctx = withInstallationDisplaySettings(ctx, installation)
 			if installation.TrialCaptureEnabled {
 				ctx = context.WithValue(ctx, requestcontext.InstallationTrialCaptureContextKey{}, true)
 			}
@@ -207,29 +201,44 @@ func withAPIKey(svc *auth.Service, byokRequiresOptIn bool, serving ...*ServingAd
 		}
 		byokAllowed := testPlan == nil && (!byokRequiresOptIn || (installation != nil && installation.ByokEnabled))
 		if externalKeys != nil && byokAllowed {
-			ctx = context.WithValue(ctx, credentials.ExternalAPIKeysContextKey{}, externalKeys)
-			ctx = requestcontext.WithForwardedHeaderSnapshot(ctx, externalKeys, c.Request.Header)
+			ctx = credentials.WithExternalKeys(ctx, externalKeys, c.Request.Header)
 		}
-		if len(clusterModelLists) > 0 {
-			overrides := make(map[string][]string, len(clusterModelLists))
-			for _, list := range clusterModelLists {
-				if len(list.Models) == 0 {
-					continue
-				}
-				overrides[list.ClusterLabel] = list.Models
-			}
-			if len(overrides) > 0 {
-				ctx = context.WithValue(ctx, requestcontext.ClusterModelListsContextKey{}, overrides)
-			}
-		}
+		ctx = withClusterModelListOverrides(ctx, clusterModelLists)
 		if installation != nil && installation.ID != "" {
 			ctx = context.WithValue(ctx, requestcontext.InstallationIDContextKey{}, installation.ID)
 		}
+		ctx = withUpstreamGatewayMode(ctx, credential.upstreamGateway, c.Request.Header)
 		finishAuthSpan(authSpan, nil)
 		ctx = restoreRequestParent(ctx, parentCtx)
 		c.Request = c.Request.WithContext(ctx)
 		c.Next()
 	}
+}
+
+func withInstallationModelLists(ctx context.Context, installation *auth.Installation) context.Context {
+	if len(installation.ExcludedModels) > 0 {
+		ctx = context.WithValue(ctx, requestcontext.InstallationExcludedModelsContextKey{}, installation.ExcludedModels)
+	}
+	if len(installation.AllowedModels) > 0 {
+		ctx = context.WithValue(ctx, requestcontext.InstallationAllowedModelsContextKey{}, installation.AllowedModels)
+	}
+	if len(installation.RouteDecisionModelAliases) > 0 {
+		ctx = requestcontext.WithRouteDecisionModelAliases(ctx, installation.RouteDecisionModelAliases)
+	}
+	return ctx
+}
+
+func withClusterModelListOverrides(ctx context.Context, lists []auth.ClusterModelList) context.Context {
+	overrides := make(map[string][]string, len(lists))
+	for _, list := range lists {
+		if len(list.Models) > 0 {
+			overrides[list.ClusterLabel] = list.Models
+		}
+	}
+	if len(overrides) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, requestcontext.ClusterModelListsContextKey{}, overrides)
 }
 
 func isAuthFailure(err error) bool {
@@ -259,14 +268,8 @@ func extractToken(c *gin.Context) string {
 func handleAuthError(c *gin.Context, err error) {
 	logger := observability.FromGin(c)
 	switch {
-	case errors.Is(err, auth.ErrInvalidPrefix):
-		logger.Debug("Auth rejected: invalid bearer prefix (expected rk_...)")
-	case errors.Is(err, auth.ErrInvalidToken):
-		logger.Debug("Auth rejected: bearer token did not match an active key")
-	case errors.Is(err, auth.ErrWrongKeyScope):
-		logger.Debug("Auth rejected: bearer key scope does not cover this surface")
-	case errors.Is(err, auth.ErrPersonalCredentialRequired):
-		logger.Debug("Auth rejected: personal credential subject is disabled or revoked")
+	case isAuthFailure(err):
+		logger.Info("Auth rejected", "reason", auth.RejectionReasonOf(err))
 	case errors.Is(err, errOrganizationNotAllowed):
 		logger.Info("Auth rejected: organization is not on the inference allowlist")
 		abortRefusal(c, refusal.OrganizationNotAllowed, nil)
@@ -308,6 +311,15 @@ func SubscriptionOwnerFrom(c *gin.Context) auth.SubscriptionOwner {
 		}
 	}
 	return auth.SubscriptionOwnerForKey(APIKeyFrom(c))
+}
+
+func CallerSubscriberFrom(c *gin.Context) string {
+	if owner := SubscriptionOwnerFrom(c); owner.SubscriberID != "" {
+		return owner.SubscriberID
+	}
+	subscriberID, _ := c.Get(ctxKeyCallerSubscriber)
+	resolved, _ := subscriberID.(string)
+	return resolved
 }
 
 func SubscriptionOwnerLive(c *gin.Context, svc *auth.Service) (auth.SubscriptionOwner, error) {

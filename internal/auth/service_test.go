@@ -233,6 +233,14 @@ func (f *fakeInstallationRepository) UpdateExcludedModels(ctx context.Context, e
 	f.excludedModelsExternalByID[id] = externalID
 	return nil
 }
+func (f *fakeInstallationRepository) UpdateRouteRequestsPerMinute(context.Context, string, *int) error {
+	return nil
+}
+
+func (f *fakeInstallationRepository) UpdateRouteDecisionModelAliases(context.Context, string, string, map[string]string) error {
+	return f.updateErr
+}
+
 func (f *fakeInstallationRepository) UpdateFastModeModels(ctx context.Context, externalID, id string, models []string) error {
 	if f.updateErr != nil {
 		return f.updateErr
@@ -510,6 +518,20 @@ func TestService_VerifyAPIKey_RejectsUnknownToken(t *testing.T) {
 
 	require.ErrorIs(t, err, auth.ErrInvalidToken,
 		"a rk_ token whose hash isn't in the repo must return ErrInvalidToken")
+}
+
+func TestService_VerifyAPIKey_RejectionReasons(t *testing.T) {
+	cache := newRecordingAPIKeyCache()
+	svc, repo := makeServiceWithCacheAndCounter(t, cache)
+
+	_, _, _, _, err := svc.VerifyAPIKey(context.Background(), "rk_unknown")
+	assert.Equal(t, auth.RejectionUnknownAPIKey, auth.RejectionReasonOf(err))
+	_, _, _, _, err = svc.VerifyAPIKey(context.Background(), "rk_unknown")
+	assert.Equal(t, auth.RejectionUnknownAPIKey, auth.RejectionReasonOf(err), "a negative cache hit keeps the reason")
+	assert.Equal(t, 1, repo.getCalls, "the second lookup is served from the negative cache")
+	assert.Equal(t, 1, cache.hits)
+	_, _, _, _, err = svc.VerifyAPIKey(context.Background(), "not-a-router-key")
+	assert.Equal(t, auth.RejectionInvalidPrefix, auth.RejectionReasonOf(err))
 }
 
 func TestService_VerifyAPIKey_PropagatesNonNotFoundRepoError(t *testing.T) {

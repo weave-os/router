@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/translate"
 
 	"github.com/tidwall/gjson"
@@ -31,7 +32,9 @@ type blindExperimentWriter struct {
 }
 
 func WithBlindExperimentWriter(ctx context.Context, w http.ResponseWriter, body []byte) (http.ResponseWriter, func()) {
-	if _, active := auth.BlindExperimentFrom(ctx); !active {
+	_, blind := auth.BlindExperimentFrom(ctx)
+	_, gateway := requestcontext.UpstreamGatewayFrom(ctx)
+	if !blind && !gateway {
 		return w, func() {}
 	}
 	switch w.(type) {
@@ -39,7 +42,7 @@ func WithBlindExperimentWriter(ctx context.Context, w http.ResponseWriter, body 
 		return w, func() {}
 	}
 	bw := &blindExperimentWriter{ResponseWriter: w}
-	if requested := gjson.GetBytes(body, "model").String(); clientModelIDPattern.MatchString(requested) {
+	if requested := gjson.GetBytes(body, "model").String(); blind && clientModelIDPattern.MatchString(requested) {
 		bw.model = requested
 	}
 	return bw, bw.finish
@@ -117,6 +120,8 @@ func (b *blindExperimentWriter) release() {
 
 func stripRouterResponseHeaders(h http.Header) {
 	h.Del("Access-Control-Expose-Headers")
+	h.Del(requestcontext.HeaderServingReleaseSHA)
+	h.Del(requestcontext.HeaderServingPolicySHA)
 	for name := range h {
 		if strings.HasPrefix(http.CanonicalHeaderKey(name), routerResponseHeaderPrefix) {
 			delete(h, name)

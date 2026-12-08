@@ -86,6 +86,7 @@ test-install: ## Run offline installer regression tests (after make setup-instal
 	@bash install/tests/build_skill_install_test.sh
 	@bash install/tests/opencode_install_test.sh
 	@bash install/tests/copilot_install_test.sh
+	@bash install/tests/antigravity_install_test.sh
 	@bash install/tests/claude_desktop_install_test.sh
 	@node --test install/tests/desktop_shim_test.js
 	@python3 -m unittest discover -s install/pi-router/test -p 'test_*.py'
@@ -104,6 +105,8 @@ test-install: ## Run offline installer regression tests (after make setup-instal
 	@bash install/tests/context_window_test.sh
 	@bash install/tests/claude_weave_auto_test.sh
 	@bash install/tests/client_events_test.sh
+	@bash install/tests/beta_channel_test.sh
+	@bash install/tests/device_signin_test.sh
 
 embed-registry: ## Re-embed install/directives.tsv + registry.sh into install.sh
 	@bash install/scripts/embed-registry.sh

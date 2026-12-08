@@ -12,9 +12,11 @@ func serverServices(proxySvc *proxy.Service, ingressFormats ingress.Formats) ser
 		Passthrough:               proxySvc,
 		Router:                    proxySvc,
 		RoutePreviewer:            proxySvc,
+		RouteUsage:                proxy.NewRouteUsageRecorder(proxySvc),
 		ChatCompletions:           proxySvc,
 		Responses:                 proxySvc,
 		GenerateContent:           proxySvc,
+		CloudCode:                 antigravityCloudCodeUpstream(),
 		CodexImages:               proxy.NewCodexImages(proxySvc).ForwardWithCallerCredential,
 		CodexModelCatalog:         proxySvc.CodexModelCatalog,
 		CodexSelectionCatalog:     proxySvc.CodexSelectionCatalog,
@@ -22,12 +24,14 @@ func serverServices(proxySvc *proxy.Service, ingressFormats ingress.Formats) ser
 		ClassifierThreads:         proxySvc,
 		ClassifierThreadAdmission: proxySvc,
 		AllowedModelsHeader:       ingressFormats,
-		ParseAllowedModelsHeader: func(raw string, installationAllowed []string) (any, error) {
-			return proxy.ParseAllowedModelsHeader(raw, installationAllowed)
+		CompactRouteModelName:     proxy.CompactRouteModelName,
+		ParseAllowedModelsHeader: func(raw string, installationAllowed []string, routeDecisionAliases map[string]string, gatewayModelAliases map[string]map[string]string) (any, error) {
+			return proxy.ParseAllowedModelsHeader(raw, installationAllowed, routeDecisionAliases, gatewayModelAliases)
 		},
-		RoutingCatalog: proxy.NewRoutingCatalog(proxySvc),
-		UpstreamModels: proxy.DispatchEngine(proxySvc),
-		InferencePlans: proxy.DispatchEngine(proxySvc),
-		ErrorVocab:     ingress.ErrorVocabulary{Classify: proxy.ClassifyDispatchError, TerminalMessage: proxy.TerminalErrorMessage},
+		ResolveModelName: proxy.ResolveModelName,
+		RoutingCatalog:   proxy.NewRoutingCatalog(proxySvc),
+		UpstreamModels:   proxy.DispatchEngine(proxySvc),
+		InferencePlans:   proxy.DispatchEngine(proxySvc),
+		ErrorVocab:       ingress.ErrorVocabulary{Classify: proxy.ClassifyDispatchError, TerminalMessage: proxy.TerminalErrorMessage},
 	}
 }

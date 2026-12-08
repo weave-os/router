@@ -168,7 +168,8 @@ func recordMessagesUpstream(ctx context.Context, s *Service, t *messagesFinished
 	})
 	respBody, respTrunc := capturedResponse(t.contentCap)
 	if !t.agentShadowMode {
-		s.recordCallLog(ctx, upstreamBuilder.Build(), t.routeMs, t.proxyErr, t.body, respBody, respTrunc)
+		callLogBase := append(upstreamBuilder.Build(), workMetadataAttrs(ctx, t.facts.Headers)...)
+		s.recordCallLog(ctx, callLogBase, t.routeMs, t.proxyErr, t.body, respBody, respTrunc)
 	}
 	telemetry.Flush(ctx)
 

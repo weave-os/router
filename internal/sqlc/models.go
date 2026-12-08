@@ -50,6 +50,8 @@ type RouterBlindRouterExperimentConfiguration struct {
 	CohortTimezone     *string
 	CohortRevision     *int32
 	SessionMode        bool
+	// Model every experiment-passthrough turn serves. NULL keeps the client-detected baseline, which exists only for Claude Code and Codex.
+	ControlModel *string
 }
 
 type RouterBlindRouterExperimentEmergencyOverride struct {
@@ -245,6 +247,14 @@ type RouterGlobalAutomaticRoutingExclusion struct {
 	CreatedBy *string
 }
 
+// Opt-in serving channels an installation may be admitted to; stable and internal stay enrollment-decided
+type RouterInstallationChannelPermission struct {
+	InstallationID uuid.UUID
+	Channel        string
+	Generation     int64
+	UpdatedAt      pgtype.Timestamptz
+}
+
 type RouterInstallationLaneEnrollment struct {
 	InstallationID       uuid.UUID
 	InternalEnrolled     bool
@@ -260,10 +270,25 @@ type RouterInstallationProfileAssignment struct {
 	UpdatedAt            pgtype.Timestamptz
 }
 
+type RouterInstallationRequestWindow struct {
+	InstallationID uuid.UUID
+	WindowStart    pgtype.Timestamptz
+	RequestCount   int64
+}
+
 type RouterInstallationRoutingAssignment struct {
 	InstallationID uuid.UUID
 	RouterUserID   uuid.UUID
 	Revision       int64
+}
+
+// Serving profile key per installation for automatic routing models other than weave-auto; exact active revisions are owned by GCS selection sets
+type RouterInstallationRoutingModelProfileAssignment struct {
+	InstallationID       uuid.UUID
+	RoutingModel         string
+	ProfileKey           uuid.UUID
+	AssignmentGeneration int64
+	UpdatedAt            pgtype.Timestamptz
 }
 
 type RouterInstallationRoutingPolicy struct {
@@ -378,7 +403,8 @@ type RouterModelRouterAPIKey struct {
 	SharedSubscriptionAccess          bool
 	PaidFallbackOnSubscriptionRefusal bool
 	// Ed25519 public key (RFC 8037 OKP JWK: kty, crv, x) of a session_issuer row; NULL for every other scope
-	PublicJwk []byte
+	PublicJwk                  []byte
+	RetiredCredentialSubjectID pgtype.UUID
 }
 
 // Customer-owned provider API keys for BYOK routing
@@ -518,6 +544,11 @@ type RouterModelRouterInstallation struct {
 	PickedModelCreditFallbackEnabled       bool
 	WeaveCreditInferenceEnabled            bool
 	PoolSubjectID                          pgtype.UUID
+	ServingReleaseHeadersEnabled           bool
+	// Catalog model id -> model name compact /v1/route returns; keys are the route-decision model list; NULL means the route_decision_models flag list with catalog ids
+	RouteDecisionModelAliases []byte
+	// POST /v1/route requests per minute across every router replica and serving channel; NULL uses the router default (ROUTER_ROUTE_DEFAULT_REQUESTS_PER_MINUTE)
+	RouteRequestsPerMinute *int32
 }
 
 type RouterModelRouterRequestTelemetry struct {
@@ -759,6 +790,14 @@ type RouterModelRouterRequestTelemetry struct {
 	BlindExperimentModelChanged     *bool
 	BlindExperimentMode             *string
 	BlindExperimentSessionKey       *string
+	WorkerRevision                  *string
+	WorkerImageDigest               *string
+	WorkerConfigurationSha256       *string
+	ServingPolicySha256             *string
+	EffectiveStrategy               *string
+	ClassifierReleaseID             *string
+	ClassifierEnabledVariants       *string
+	FlagOverridesSha256             *string
 }
 
 type RouterModelRouterSubscriptionAccount struct {
@@ -843,6 +882,18 @@ type RouterModelRouterUserSeatUsage struct {
 	SecondaryResetsAt      pgtype.Timestamptz
 	OverageInUse           bool
 	ObservedAt             pgtype.Timestamptz
+}
+
+type RouterModelRouterUserSpendGrant struct {
+	ID              uuid.UUID
+	RouterUserID    uuid.UUID
+	Month           pgtype.Date
+	AmountUsdMicros int64
+	Reason          *string
+	ApprovedBy      *string
+	CreatedBy       string
+	IdempotencyKey  *string
+	CreatedAt       pgtype.Timestamptz
 }
 
 type RouterModelRouterUserSpendLimit struct {
@@ -944,6 +995,17 @@ type RouterPolicyShadowDecision struct {
 	ShadowLatencyMs             int64
 	ShadowError                 *string
 	ModelsAgree                 bool
+	ShadowRoutingModel          *string
+	ServingProfileKey           *string
+	ShadowProfileKey            *string
+	ClassifierPredictedLabel    *string
+	ServingPolicyGroup          *string
+	ShadowPolicyGroup           *string
+	ServingRosterArmID          *string
+	ShadowRosterArmID           *string
+	ServingTarget               *string
+	RequestedModel              *string
+	ServingReleaseID            *string
 }
 
 type RouterProductionRequestTelemetry struct {
@@ -1017,6 +1079,26 @@ type RouterRequestFeedback struct {
 	Comment        *string
 	Source         string
 	RouterUserID   pgtype.UUID
+}
+
+type RouterRouteDecision struct {
+	RouteID             uuid.UUID
+	InstallationID      uuid.UUID
+	SessionKey          []byte
+	PinRole             string
+	HistoryTarget       string
+	RoutingStrategy     string
+	DecidedModel        string
+	DecidedProvider     string
+	DecidedAt           pgtype.Timestamptz
+	PriorServedModel    string
+	SessionEverSwitched bool
+	MessageCount        int32
+	CacheWriteTtlMs     int64
+	Telemetry           []byte
+	ConsumedAt          pgtype.Timestamptz
+	CompletedAt         pgtype.Timestamptz
+	ExpiresAt           pgtype.Timestamptz
 }
 
 // User-submitted /router-feedback about routing decisions or model performance
@@ -1134,6 +1216,19 @@ type RouterSessionTurnClock struct {
 	LastResponseEndedAt pgtype.Timestamptz
 	LastServedModel     string
 	UpdatedAt           pgtype.Timestamptz
+}
+
+type RouterSpendLimitChange struct {
+	ID             uuid.UUID
+	OrganizationID string
+	RouterUserID   pgtype.UUID
+	Kind           string
+	OldValue       []byte
+	NewValue       []byte
+	Reason         *string
+	ApprovedBy     *string
+	Actor          string
+	CreatedAt      pgtype.Timestamptz
 }
 
 // ARCHIVED: retired shadow spiral detections, kept read-only for posterity. Nothing writes here.
@@ -1341,4 +1436,33 @@ type RouterTaskDomainProfile struct {
 	Outcome         []byte
 	ExpiresAt       pgtype.Timestamptz
 	RetryAfter      pgtype.Timestamptz
+}
+
+type RouterUpstreamGatewayIssuer struct {
+	Issuer                   string
+	Audience                 string
+	Subjects                 []string
+	Algorithms               []string
+	MaxLifetimeSeconds       int32
+	LeewaySeconds            int32
+	SessionIssuerKid         string
+	RetiredSessionIssuerKids []string
+	SessionHeaders           []string
+	Surfaces                 []string
+	DisabledAt               pgtype.Timestamptz
+	CreatedAt                pgtype.Timestamptz
+	UpdatedAt                pgtype.Timestamptz
+}
+
+type RouterUpstreamGatewayPublicKey struct {
+	Issuer       string
+	Kid          string
+	PublicKeyPem string
+	CreatedAt    pgtype.Timestamptz
+	RevokedAt    pgtype.Timestamptz
+}
+
+type RouterUpstreamGatewayRetiredSessionIssuer struct {
+	SessionIssuerKid string
+	RetiredAt        pgtype.Timestamptz
 }

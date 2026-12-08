@@ -1,11 +1,15 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
+	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
 	"weave-os/router/internal/observability/otel"
+	"weave-os/router/internal/router/catalog"
 )
 
 // TestFmtPriceRoundsAwayFloat64Artifacts pins fmtPrice to a clean decimal form
@@ -105,5 +109,214 @@ func TestCheckedInBenchPricingIsCurrent(t *testing.T) {
 	}
 	if string(got) != string(want) {
 		t.Fatal("bench/weave_bench/prices.generated.json is stale; run go run ./cmd/genprices")
+	}
+}
+
+func TestCheckedInCatalogExportIsCurrent(t *testing.T) {
+	want, err := buildCatalogExport()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile("../../" + catalogExportPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(want) {
+		t.Fatalf("%s is stale; run make generate-statusline", catalogExportPath)
+	}
+}
+
+func TestCatalogExportModelIDRulesCompile(t *testing.T) {
+	for _, stage := range catalog.ModelIDCandidateStages {
+		for _, rewrite := range stage {
+			if _, err := regexp.Compile(rewrite.Pattern); err != nil {
+				t.Fatalf("pattern %q: %v", rewrite.Pattern, err)
+			}
+		}
+	}
+}
+
+func TestCatalogExportMarksOnlyCatalogModelsRoutable(t *testing.T) {
+	encoded, err := buildCatalogExport()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var export catalogExport
+	if err := json.Unmarshal(encoded, &export); err != nil {
+		t.Fatal(err)
+	}
+	routable := map[string]bool{}
+	for _, model := range export.Models {
+		routable[model.ID] = model.Routable
+	}
+	for _, model := range catalog.Models {
+		if !routable[model.ID] {
+			t.Fatalf("catalog model %s is not exported as routable", model.ID)
+		}
+	}
+	for _, model := range catalog.SpendReportingModels {
+		if isRoutable, exported := routable[model.ID]; !exported || isRoutable {
+			t.Fatalf("spend-reporting model %s must be exported as unroutable", model.ID)
+		}
+	}
+}
+
+func TestCatalogExportLongContextUsesEffectiveCacheMultipliers(t *testing.T) {
+	model := catalog.Model{ID: "long-context-default-cache", Providers: []catalog.ProviderBinding{{
+		Provider: "anthropic",
+		Price: catalog.Pricing{InputUSDPer1M: 1, OutputUSDPer1M: 2, LongContext: &catalog.LongContextPricing{
+			ThresholdTokens: 200_000, InputUSDPer1M: 2, OutputUSDPer1M: 4,
+		}},
+	}}}
+	exported, err := exportModel(model, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rates := exported.LongContext.exportedRates; rates.CacheReadPicoUSDPerToken != 1_000_000 || rates.CacheWritePicoUSDPerToken != 2_500_000 || rates.CacheWrite1hPicoUSDPerToken != 4_000_000 {
+		t.Fatalf("long-context cache rates = %+v, want router default multipliers on $2/1M", rates)
+	}
+}
+
+func TestCatalogExportChainsLongContextSteps(t *testing.T) {
+	model := catalog.Model{ID: "multi-step-long-context", Providers: []catalog.ProviderBinding{{
+		Provider: "deepinfra",
+		Price: catalog.Pricing{InputUSDPer1M: 2.5, OutputUSDPer1M: 7.5, LongContext: &catalog.LongContextPricing{
+			ThresholdTokens: 32_000, InputUSDPer1M: 5, OutputUSDPer1M: 15,
+			Above: &catalog.LongContextPricing{ThresholdTokens: 128_000, InputUSDPer1M: 6.25, OutputUSDPer1M: 18.5},
+		}},
+	}}}
+	exported, err := exportModel(model, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := exported.LongContext
+	if first == nil || first.ThresholdTokens != 32_000 || first.InputPicoUSDPerToken != 5_000_000 || first.OutputPicoUSDPerToken != 15_000_000 {
+		t.Fatalf("first long-context step = %+v, want >32K at $5/$15", first)
+	}
+	second := first.Above
+	if second == nil || second.ThresholdTokens != 128_000 || second.InputPicoUSDPerToken != 6_250_000 || second.OutputPicoUSDPerToken != 18_500_000 || second.Above != nil {
+		t.Fatalf("second long-context step = %+v, want >128K at $6.25/$18.50 and no further step", second)
+	}
+}
+
+func TestModelIDCandidatesNormalizeDottedClaudeVersions(t *testing.T) {
+	candidates := catalog.ModelIDCandidates(" Claude-Sonnet-4.6 ")
+	if got := candidates[len(candidates)-1]; got != "claude-sonnet-4-6" {
+		t.Fatalf("last candidate = %q, want claude-sonnet-4-6", got)
+	}
+}
+
+func TestCatalogExportLabelsAreUnpricedAndUnroutable(t *testing.T) {
+	encoded, err := buildCatalogExport()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var export catalogExport
+	if err := json.Unmarshal(encoded, &export); err != nil {
+		t.Fatal(err)
+	}
+	exported := map[string]exportedModel{}
+	for _, model := range export.Models {
+		exported[model.ID] = model
+	}
+	for _, label := range catalog.SpendReportingLabels {
+		model, ok := exported[label.ID]
+		if !ok || model.Routable || model.Price != nil || model.Vendor != label.Vendor {
+			t.Fatalf("label %s exported as %+v, want unroutable, unpriced, vendor %s", label.ID, model, label.Vendor)
+		}
+	}
+	rosterIDs := map[string]bool{}
+	for _, model := range export.Models {
+		if model.Price != nil {
+			rosterIDs[model.RosterID] = true
+		}
+	}
+	for _, label := range catalog.SpendReportingLabels {
+		if rosterIDs[label.ID] {
+			t.Fatalf("label %s is the roster ID of a priced model", label.ID)
+		}
+	}
+	for alias, target := range catalog.SpendReportingLabelAliases {
+		if _, ok := exported[target]; !ok || export.Aliases[alias] != target {
+			t.Fatalf("label alias %s -> %s is not exported", alias, target)
+		}
+	}
+}
+
+func TestCatalogExportFastPriceKeepsLongContextTier(t *testing.T) {
+	model := catalog.Model{ID: "fast-long-context", Providers: []catalog.ProviderBinding{{
+		Provider:  "openai",
+		Price:     catalog.Pricing{InputUSDPer1M: 2, OutputUSDPer1M: 8, LongContext: &catalog.LongContextPricing{ThresholdTokens: 1000, InputUSDPer1M: 4, OutputUSDPer1M: 16}},
+		FastPrice: catalog.Pricing{InputUSDPer1M: 6, OutputUSDPer1M: 24, LongContext: &catalog.LongContextPricing{ThresholdTokens: 1000, InputUSDPer1M: 12, OutputUSDPer1M: 48}},
+	}}}
+	exported, err := exportModel(model, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fastPrice := exported.FastPrice
+	if fastPrice == nil || fastPrice.LongContext == nil || fastPrice.LongContext.InputPicoUSDPerToken != 12_000_000 || fastPrice.LongContext.OutputPicoUSDPerToken != 48_000_000 {
+		t.Fatalf("fast price %+v does not carry its long-context tier", fastPrice)
+	}
+}
+
+func TestCatalogExportRejectsPricesBelowOnePicoUSDPerToken(t *testing.T) {
+	model := catalog.Model{ID: "sub-pico-price", Providers: []catalog.ProviderBinding{{
+		Provider: "openai",
+		Price:    catalog.Pricing{InputUSDPer1M: 0.0000005, OutputUSDPer1M: 1},
+	}}}
+	if _, err := exportModel(model, true); err == nil {
+		t.Fatal("a price with more than 6 decimal places per 1M tokens exported without error")
+	}
+}
+
+func TestCatalogExportGeoRatesApplyTheGeoMultiplier(t *testing.T) {
+	model := catalog.Model{ID: "geo-priced", Providers: []catalog.ProviderBinding{{
+		Provider: "anthropic",
+		Price:    catalog.Pricing{InputUSDPer1M: 5, OutputUSDPer1M: 25, CacheReadMultiplier: 0.1, USInferenceGeoMultiplier: catalog.USInferenceGeoMultiplier},
+	}}}
+	exported, err := exportModel(model, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := exportedRates{InputPicoUSDPerToken: 5_500_000, OutputPicoUSDPerToken: 27_500_000, CacheReadPicoUSDPerToken: 550_000, CacheWritePicoUSDPerToken: 6_875_000, CacheWrite1hPicoUSDPerToken: 11_000_000}
+	if exported.Price.USInferenceGeo == nil || *exported.Price.USInferenceGeo != want {
+		t.Fatalf("US geo rates = %+v, want %+v", exported.Price.USInferenceGeo, want)
+	}
+}
+
+func TestCatalogExportKeepsMainReportingPrices(t *testing.T) {
+	encoded, err := buildCatalogExport()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var export catalogExport
+	if err := json.Unmarshal(encoded, &export); err != nil {
+		t.Fatal(err)
+	}
+	exported := map[string]exportedModel{}
+	for _, model := range export.Models {
+		exported[model.ID] = model
+	}
+	for reportingID, pricedLikeID := range map[string]string{
+		"claude-sonnet-4":    "claude-sonnet-4-5",
+		"x-ai/grok-4.5-fast": "grok-4.5",
+		"x-ai/grok-4.6-fast": "grok-4.6",
+		"x-ai/grok-4.7-fast": "grok-4.7",
+	} {
+		reportingModel, pricedLike := exported[reportingID], exported[pricedLikeID]
+		if reportingModel.Price == nil || !reflect.DeepEqual(reportingModel.Price, pricedLike.Price) || reportingModel.Tier != pricedLike.Tier {
+			t.Fatalf("%s exported as %+v, want the price and tier of %s %+v", reportingID, reportingModel, pricedLikeID, pricedLike)
+		}
+	}
+	for member, group := range export.DisplayGroups {
+		if _, ok := exported[member]; !ok {
+			t.Fatalf("display group member %s is not an exported model", member)
+		}
+		if _, ok := exported[group]; !ok {
+			t.Fatalf("display group %s is not an exported model", group)
+		}
+		if _, nested := export.DisplayGroups[group]; nested {
+			t.Fatalf("display group %s is itself grouped", group)
+		}
 	}
 }

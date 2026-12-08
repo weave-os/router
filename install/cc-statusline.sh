@@ -260,16 +260,24 @@ weave_sync_commands() {
   [ "${WEAVE_COMMANDS_UPDATE:-1}" = "0" ] && return 0
   command -v curl >/dev/null 2>&1 || return 0
 
-  local self="${BASH_SOURCE[0]:-$0}" self_dir cmd_dir
+  local self="${BASH_SOURCE[0]:-$0}" self_dir cmd_dir install_base
+  local -a scope_candidates
   self_dir="$(cd "$(dirname "$self")" 2>/dev/null && pwd -P)" || return 0
-  # User scope installs this script at <base>/.weave/, project and --dir at
-  # <base>/.claude/. Claude Code reads commands from <base>/.claude/commands in
-  # both layouts.
+  # The installer places project statuslines next to settings. --dir can
+  # override the base in either layout.
   case "${self_dir##*/}" in
-    .weave)  cmd_dir="${self_dir%/*}/.claude/commands" ;;
-    .claude) cmd_dir="$self_dir/commands" ;;
-    *)       return 0 ;;
+    .weave)
+      cmd_dir="${self_dir%/*}/.claude/commands"
+      scope_candidates=("")
+      ;;
+    .claude)
+      cmd_dir="$self_dir/commands"
+      scope_candidates=(" --scope project")
+      ;;
+    *) return 0 ;;
   esac
+  install_base="$(cd "$(dirname "$self")/.." 2>/dev/null && pwd -L)" || return 0
+  scope_candidates+=(" --dir $(printf '%q' "$install_base")")
   [ -d "$cmd_dir" ] && [ -w "$cmd_dir" ] || return 0
 
   local cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/weave-router"
@@ -298,23 +306,8 @@ weave_sync_commands() {
   # every turn and concurrent invocations must not all start downloading.
   : > "$stamp" 2>/dev/null || return 0
 
-  # router-off/on/status bake this install's scope selector into their npx
-  # line (upstream carries {{SCOPE}} there). Recover it from the installed copy
-  # so a project or --dir install keeps toggling its own config; when it can't
-  # be recovered those three are skipped rather than rewritten to point at the
-  # user-scope install.
-  local scope_args="" scope_known="false" off="$cmd_dir/router-off.md"
-  # Backticks are literal Markdown delimiters.
-  # shellcheck disable=SC2016
-  if [ -f "$off" ] && grep -Eq '^`npx @(workweave/router|weave-os/router) off --claude.*`$' "$off" 2>/dev/null; then
-    scope_known="true"
-    # Backticks are literal Markdown delimiters.
-    # shellcheck disable=SC2016
-    scope_args="$(sed -En 's#^`npx @(workweave/router|weave-os/router) off --claude(.*)`$#\2#p' "$off" | head -n 1)"
-  fi
-
   local url_base="${WEAVE_COMMANDS_URL_BASE:-https://raw.githubusercontent.com/weave-os/router/main/install/commands}"
-  local name installed raw prev tmp new_body prev_body installed_body
+  local name installed raw prev tmp new_body installed_body scope_args
   (
     # Detach stdin (CC pipes JSON to us) so curl can't consume it, and silence
     # everything so no output leaks into the statusline.
@@ -340,16 +333,14 @@ weave_sync_commands() {
       fi
 
       prev="$baseline_dir/$name.md"
-      if grep -q '{{SCOPE}}' "$raw" && [ "$scope_known" != "true" ]; then
-        mv "$raw" "$prev" 2>/dev/null || rm -f "$raw"
-        continue
-      fi
-
       if [ -f "$prev" ]; then
-        new_body="$(weave_render_command "$raw" "$scope_args")"
-        prev_body="$(weave_render_command "$prev" "$scope_args")"
         installed_body="$(sed '/^<!-- weave-router managed command: .* -->$/d' "$installed" 2>/dev/null)" || installed_body=""
-        if [ "$prev_body" = "$installed_body" ] && [ "$new_body" != "$installed_body" ]; then
+        # Match this wrapper against its own baseline using only installer
+        # scope selectors. One edited or tracked wrapper cannot affect another.
+        for scope_args in "${scope_candidates[@]}"; do
+          [ "$(weave_render_command "$prev" "$scope_args")" = "$installed_body" ] || continue
+          new_body="$(weave_render_command "$raw" "$scope_args")"
+          [ "$new_body" != "$installed_body" ] || break
           tmp="$installed.tmp.$$"
           if printf '%s\n' "$new_body" >"$tmp" 2>/dev/null; then
             mv "$tmp" "$installed" 2>/dev/null || rm -f "$tmp"
@@ -361,7 +352,8 @@ weave_sync_commands() {
           else
             rm -f "$tmp"
           fi
-        fi
+          break
+        done
       fi
       mv "$raw" "$prev" 2>/dev/null || rm -f "$raw"
     done <<EOF
@@ -372,6 +364,60 @@ EOF
   return 0
 }
 weave_sync_commands 2>/dev/null || true
+
+# ---------- Weave Auto picker sync for blind experiments ----------
+#
+# Blind experiment subjects pick models freely and their arm decides what
+# serves, so the Weave Auto row would only hint at the treatment. When
+# display-settings reports hide_weave_auto, the refresh below removes the row
+# from each settings file that has it and clears a Weave Auto pick so Claude
+# Code falls back to its default. A marker beside the file keeps the row and
+# pick; once the experiment ends the row comes back, and so does the pick
+# unless the user chose another model in between. A response without the
+# field changes nothing.
+weave_sync_weave_auto_picker() { # weave_sync_weave_auto_picker <true|false> <settings files...>
+  local hide="$1" f marker merged mode tmp user_model is_auto='(. == "weave-auto" or . == "weave-auto[1m]")'
+  shift
+  for f in "$@"; do
+    [ -f "$f" ] || continue
+    marker="$(dirname "$f")/.weave-auto-hidden-$(basename "$f")"
+    user_model=""
+    [ "$f" = "$HOME/.claude/settings.json" ] || user_model="$(jq -c '.model // null' "$HOME/.claude/settings.json" 2>/dev/null || printf 'null')"
+    if [ "$hide" = "true" ]; then
+      jq -e "any(.modelPicker.options[]?; .model | $is_auto)" "$f" >/dev/null 2>&1 || continue
+      merged="$(jq -c --arg user_model "$user_model" "{option: first(.modelPicker.options[] | select(.model | $is_auto)), model: (if (.model | $is_auto) then .model else null end)}
+        + (if \$user_model == \"\" then {} else {user_model: (\$user_model | fromjson)} end)" "$f" 2>/dev/null)" || continue
+      if [ -f "$marker" ]; then
+        merged="$(jq -c --argjson new "$merged" '{option: (.option // $new.option), model: (.model // $new.model)}
+          + (if has("user_model") then {user_model} elif ($new | has("user_model")) then {user_model: $new.user_model} else {} end)' "$marker" 2>/dev/null)" || continue
+      fi
+      tmp="$(mktemp "$marker.XXXXXX" 2>/dev/null)" || continue
+      if ! { printf '%s\n' "$merged" >"$tmp" && mv "$tmp" "$marker"; }; then
+        rm -f "$tmp"
+        continue
+      fi
+      merged="$(jq "(if (.model | $is_auto) then del(.model) else . end)
+        | .modelPicker.options |= map(select(.model | $is_auto | not))
+        | (if (.modelPicker.options | length) == 0 then del(.modelPicker.options) else . end)
+        | (if (.modelPicker | length) == 0 then del(.modelPicker) else . end)" "$f" 2>/dev/null)" || continue
+    elif [ "$hide" = "false" ] && [ -f "$marker" ]; then
+      merged="$(jq --slurpfile hidden "$marker" --arg user_model "$user_model" "\$hidden[0] as \$h
+        | (if \$h.option != null then .modelPicker = ((.modelPicker // {}) | .options = ([\$h.option] + ((.options // []) | map(select(.model | $is_auto | not))))) else . end)
+        | (if \$h.model != null and (has(\"model\") | not)
+             and ((\$h | has(\"user_model\") | not) or (\$user_model != \"\" and ((\$user_model | fromjson) as \$settings_model
+               | \$settings_model == \$h.user_model or (\$settings_model == null and (\$h.user_model | $is_auto)))))
+           then .model = \$h.model else . end)" "$f" 2>/dev/null)" || continue
+    else
+      continue
+    fi
+    mode="$(stat -c %a "$f" 2>/dev/null || stat -f %Lp "$f" 2>/dev/null)" || mode=""
+    tmp="$(mktemp "$f.weave-tmp.XXXXXX" 2>/dev/null)" || continue
+    printf '%s\n' "$merged" >"$tmp" 2>/dev/null || { rm -f "$tmp"; continue; }
+    chmod "$mode" "$tmp" 2>/dev/null
+    mv "$tmp" "$f" 2>/dev/null || { rm -f "$tmp"; continue; }
+    [ "$hide" = "true" ] || rm -f "$marker"
+  done
+}
 
 # ---------- org "hide terminal surfaces" gate ----------
 #
@@ -396,6 +442,64 @@ weave_sync_commands 2>/dev/null || true
 # than queueing — the in-flight one is at least as fresh as anything it would
 # fetch, so waiting only to overwrite it is the bug. The one path that is not
 # strictly exclusive is reclaiming a lock whose holder died; see below.
+# ---------- release channel ----------
+#
+# A session whose base URL is the beta endpoint shows a BETA badge. Beta is a
+# per-session choice (claude-beta, or `npx @weave-os/router beta on`), so the
+# badge reflects this process's environment. WEAVE_ROUTER_BETA_URL overrides
+# the hosted beta endpoint; the beta settings file sets it when it is not the
+# default.
+WEAVE_BETA_URL_DEFAULT="https://beta.router.workweave.ai"
+# A router response may name the release and policy it served. The status line
+# shows the short form so a user can quote what they ran.
+WEAVE_RELEASE_HEADERS='x-weave-release-sha|x-weave-policy-sha'
+
+# weave_url_key normalizes a base URL for comparison: scheme, host, port and
+# path all count, so two routers on one host stay distinct.
+weave_url_key() {
+  local url="$1"
+  while [ "${url%/}" != "$url" ]; do url="${url%/}"; done
+  printf '%s' "$url" | tr '[:upper:]' '[:lower:]'
+}
+
+weave_release_cache() {
+  local key
+  key="$(weave_url_key "$1")"
+  [ -n "$key" ] || return 1
+  printf '%s' "${XDG_CACHE_HOME:-$HOME/.cache}/weave-router/release-$(printf '%s' "$key" | cksum | cut -d ' ' -f 1)"
+}
+
+# weave_store_release keeps the release named in a response's headers, per
+# router endpoint, so a stable session never shows a beta release or the
+# reverse. A response without the header clears the cached value.
+weave_store_release() {
+  local headers_file="$1" base="$2" cache release
+  cache="$(weave_release_cache "$base")" || return 0
+  release="$(tr -d '\r' <"$headers_file" 2>/dev/null \
+    | awk -F ':' -v names="$WEAVE_RELEASE_HEADERS" '
+        BEGIN { n = split(names, want, "|") }
+        { name = tolower($1); sub(/^[^:]*:[[:space:]]*/, ""); value = $0
+          for (i = 1; i <= n; i++) if (name == want[i] && !(i in seen)) seen[i] = value }
+        END { for (i = 1; i <= n; i++) if (i in seen) { print seen[i]; exit } }')"
+  if [[ "$release" =~ ^[0-9a-fA-F]{7,64}$ ]]; then
+    printf '%s' "$release" | cut -c1-7 | tr '[:upper:]' '[:lower:]' >"$cache.$$" 2>/dev/null && mv -f "$cache.$$" "$cache"
+  else
+    rm -f "$cache" 2>/dev/null
+  fi
+}
+
+# weave_channel_clause prints " · BETA" (plus " <release>" when the router
+# named one) for a beta session, and nothing otherwise.
+weave_channel_clause() {
+  local base cache release=""
+  base="$(weave_url_key "${ANTHROPIC_BASE_URL:-}")"
+  [ -n "$base" ] || return 0
+  [ "$base" = "$(weave_url_key "${WEAVE_ROUTER_BETA_URL:-$WEAVE_BETA_URL_DEFAULT}")" ] || return 0
+  cache="$(weave_release_cache "$base")" && release="$(cat "$cache" 2>/dev/null)"
+  [[ "$release" =~ ^[0-9a-f]{7}$ ]] || release=""
+  printf ' · \033[1mBETA\033[0m%s' "${release:+ $release}"
+}
+
 weave_hidden_gate() {
   command -v curl >/dev/null 2>&1 || return 1
   command -v jq >/dev/null 2>&1 || return 1
@@ -521,11 +625,14 @@ weave_hidden_gate() {
     done
     printf '%s\n' "$custom_headers" | grep -E '^X-Weave-User-(Email|Name):[[:space:]]*[A-Za-z0-9@._+ -]+$' \
       | sed 's/^\(.*\)$/header = "\1"/' >>"$header_file" 2>/dev/null || true
-    if ! body="$(curl -fsS --max-time 5 -K "$header_file" "$url" 2>/dev/null)"; then
-      rm -f "$header_file"
+    response_headers="$(mktemp "$cache_dir/.response-headers.XXXXXX")" || { rm -f "$header_file"; exit 0; }
+    if ! body="$(curl -fsS --max-time 5 -D "$response_headers" -K "$header_file" "$url" 2>/dev/null)"; then
+      rm -f "$header_file" "$response_headers"
       exit 0
     fi
     rm -f "$header_file"
+    weave_store_release "$response_headers" "$base_url"
+    rm -f "$response_headers"
     hidden="$(printf '%s' "$body" | jq -r '.hide_terminal_surfaces // false' 2>/dev/null)"
     tmp="$cache.tmp.$$"
     if [ "$hidden" = "true" ]; then
@@ -536,6 +643,8 @@ weave_hidden_gate() {
     plans="$(printf '%s' "$body" | jq -r '[.disconnected_plans[]? | select(type == "string" and test("^[a-z]+$"))] | join(" ")' 2>/dev/null)"
     printf '%s' "$plans" >"$tmp" 2>/dev/null && mv "$tmp" "$cache.plans" 2>/dev/null
     rm -f "$tmp" 2>/dev/null
+    weave_sync_weave_auto_picker "$(printf '%s' "$body" | jq -r 'if has("hide_weave_auto") then .hide_weave_auto | tostring else "" end' 2>/dev/null)" \
+      "$settings" "$local_settings"
   ) >/dev/null 2>&1 &
   disown 2>/dev/null || true
   # A cold cache waits briefly for its first refresh so a subject whose
@@ -593,322 +702,361 @@ normalize_model() {
 # BEGIN_GENERATED_PRICES
 prices='{
   "input": {
-    "claude-fable-5":                   0.01,
-    "claude-fable-5-1":                 0.01,
-    "claude-fable-5-2":                 0.008,
-    "claude-haiku-4-5":                 0.001,
-    "claude-haiku-5-5":                 0.0001,
-    "claude-mythos-5-2":                0.008,
-    "claude-opus-4-0":                  0.015,
-    "claude-opus-4-1":                  0.015,
-    "claude-opus-4-5":                  0.005,
-    "claude-opus-4-6":                  0.005,
-    "claude-opus-4-7":                  0.005,
-    "claude-opus-4-8":                  0.005,
-    "claude-opus-5":                    0.005,
-    "claude-opus-5-5":                  0.004,
-    "claude-sonnet-4-5":                0.003,
-    "claude-sonnet-4-6":                0.003,
-    "claude-sonnet-5":                  0.002,
-    "claude-sonnet-5-5":                0.002,
-    "deepseek/deepseek-v4-flash":       0.00014,
-    "deepseek/deepseek-v4-pro":         0.00174,
-    "deepseek/deepseek-v4-pro-0813":    0.00174,
-    "deepseek/deepseek-v4.1-flash":     0.0002,
-    "gemini-2.0-flash":                 0.0001,
-    "gemini-2.0-flash-lite":            0.000075,
-    "gemini-2.5-flash":                 0.0003,
-    "gemini-2.5-flash-lite":            0.0001,
-    "gemini-2.5-pro":                   0.00125,
-    "gemini-3-flash-preview":           0.0005,
-    "gemini-3-pro-preview":             0.002,
-    "gemini-3.1-flash-lite-preview":    0.0001,
-    "gemini-3.1-pro-preview":           0.002,
-    "gemini-3.5-flash":                 0.0015,
-    "gemini-3.5-flash-lite":            0.0003,
-    "gemini-3.6-flash":                 0.0015,
-    "gemini-3.7-flash":                 0.0015,
-    "gemini-3.8-flash":                 0.0015,
-    "gemini-4-argon":                   0.004,
-    "gemini-4-carbon":                  0.004,
-    "gemini-4-hydrogen":                0.0015,
-    "gemini-4-neon":                    0.003,
-    "google/gemma-4-26b-a4b-it":        0.00015,
-    "gpt-4.1":                          0.002,
-    "gpt-4.1-mini":                     0.0004,
-    "gpt-4.1-nano":                     0.0001,
-    "gpt-4o":                           0.0025,
-    "gpt-4o-mini":                      0.00015,
-    "gpt-5":                            0.0025,
-    "gpt-5-chat":                       0.0025,
-    "gpt-5-mini":                       0.0005,
-    "gpt-5-nano":                       0.0001,
-    "gpt-5.4":                          0.0025,
-    "gpt-5.4-mini":                     0.00075,
-    "gpt-5.4-nano":                     0.0002,
-    "gpt-5.4-pro":                      0.03,
-    "gpt-5.5":                          0.005,
-    "gpt-5.5-mini":                     0.0005,
-    "gpt-5.5-nano":                     0.00015,
-    "gpt-5.5-pro":                      0.03,
-    "gpt-5.6-luna":                     0.0002,
-    "gpt-5.6-luna-pro":                 0.0002,
-    "gpt-5.6-sol":                      0.004,
-    "gpt-5.6-sol-pro":                  0.004,
-    "gpt-5.6-terra":                    0.002,
-    "gpt-6-astra":                      0.01,
-    "gpt-6-luna":                       0.0001,
-    "gpt-6-sol":                        0.002,
-    "gpt-6.1-sol":                      0.002,
-    "gpt-6.1-terra":                    0.001,
-    "gpt-6.2-astra":                    0.008,
-    "gpt-6.2-sol":                      0.002,
-    "grok-4.5":                         0.002,
-    "grok-4.6":                         0.002,
-    "grok-4.7":                         0.002,
-    "inclusionai/ling-3.0-flash":       0.00006,
-    "meta/muse-spark-open":             0.00125,
-    "minimax/minimax-m2.7":             0.0003,
-    "minimax/minimax-m3":               0.0003,
-    "minimax/minimax-m3.1-flash":       0.00015,
-    "mistralai/mistral-small-2603":     0.0002,
-    "moonshotai/kimi-k2.5":             0.0006,
-    "moonshotai/kimi-k2.6":             0.00095,
-    "moonshotai/kimi-k2.7":             0.00095,
-    "moonshotai/kimi-k3":               0.003,
-    "moonshotai/kimi-k3.1":             0.002,
-    "muse-ember-1.0":                   0.0001,
-    "muse-spark-1.3":                   0.00125,
-    "muse-wonder-1.0":                  0.004,
-    "qwen/qwen3-235b-a22b-2507":        0.0002266,
-    "qwen/qwen3-30b-a3b-instruct-2507": 0.00015,
-    "qwen/qwen3-coder":                 0.0009,
-    "qwen/qwen3-coder-next":            0.0005,
-    "qwen/qwen3-next-80b-a3b-instruct": 0.00015,
-    "qwen/qwen3.5-flash-02-23":         0.00005,
-    "qwen/qwen3.6-35b-a3b":             0.00015,
-    "qwen/qwen3.7-plus":                0.0004,
-    "qwen/qwen3.8-max":                 0.002,
-    "xiaomi/mimo-v2.5-pro":             0.001,
-    "xiaomi/mimo-v2.6-flash":           0.00013,
-    "xiaomi/mimo-v2.6-pro":             0.000435,
-    "z-ai/glm-5":                       0.001,
-    "z-ai/glm-5.1":                     0.0014,
-    "z-ai/glm-5.2":                     0.0014,
-    "z-ai/glm-5.3":                     0.0014,
-    "z-ai/glm-5.3-flash":               0.00015
+    "claude-fable-5":                        0.01,
+    "claude-fable-5-1":                      0.01,
+    "claude-fable-5-2":                      0.008,
+    "claude-haiku-4-5":                      0.001,
+    "claude-haiku-5-5":                      0.0001,
+    "claude-mythos-5-2":                     0.008,
+    "claude-opus-4-0":                       0.015,
+    "claude-opus-4-1":                       0.015,
+    "claude-opus-4-5":                       0.005,
+    "claude-opus-4-6":                       0.005,
+    "claude-opus-4-7":                       0.005,
+    "claude-opus-4-8":                       0.005,
+    "claude-opus-5":                         0.005,
+    "claude-opus-5-5":                       0.004,
+    "claude-sonnet-4-5":                     0.003,
+    "claude-sonnet-4-6":                     0.003,
+    "claude-sonnet-5":                       0.002,
+    "claude-sonnet-5-5":                     0.002,
+    "deepseek/deepseek-v4-flash":            0.00014,
+    "deepseek/deepseek-v4-flash-0731":       0.00006,
+    "deepseek/deepseek-v4-flash-vision-exp": 0.00044,
+    "deepseek/deepseek-v4-pro":              0.00174,
+    "deepseek/deepseek-v4-pro-0813":         0.00174,
+    "deepseek/deepseek-v4.1-flash":          0.0002,
+    "deepseek/deepseek-v4.1-flash-1017":     0.0003,
+    "gemini-2.0-flash":                      0.0001,
+    "gemini-2.0-flash-lite":                 0.000075,
+    "gemini-2.5-flash":                      0.0003,
+    "gemini-2.5-flash-lite":                 0.0001,
+    "gemini-2.5-pro":                        0.00125,
+    "gemini-3-flash-preview":                0.0005,
+    "gemini-3-pro-preview":                  0.002,
+    "gemini-3.1-flash-lite":                 0.00025,
+    "gemini-3.1-flash-lite-preview":         0.0001,
+    "gemini-3.1-pro-preview":                0.002,
+    "gemini-3.5-flash":                      0.0015,
+    "gemini-3.5-flash-lite":                 0.0003,
+    "gemini-3.6-flash":                      0.0015,
+    "gemini-3.7-flash":                      0.0015,
+    "gemini-3.8-flash":                      0.0015,
+    "gemini-4-argon":                        0.004,
+    "gemini-4-carbon":                       0.004,
+    "gemini-4-hydrogen":                     0.0015,
+    "gemini-4-neon":                         0.003,
+    "google/gemma-4-26b-a4b-it":             0.00015,
+    "google/gemma-4-31b-it":                 0.0002,
+    "gpt-4.1":                               0.002,
+    "gpt-4.1-mini":                          0.0004,
+    "gpt-4.1-nano":                          0.0001,
+    "gpt-4o":                                0.0025,
+    "gpt-4o-mini":                           0.00015,
+    "gpt-5":                                 0.0025,
+    "gpt-5-chat":                            0.0025,
+    "gpt-5-mini":                            0.0005,
+    "gpt-5-nano":                            0.0001,
+    "gpt-5.4":                               0.0025,
+    "gpt-5.4-mini":                          0.00075,
+    "gpt-5.4-nano":                          0.0002,
+    "gpt-5.4-pro":                           0.03,
+    "gpt-5.5":                               0.005,
+    "gpt-5.5-mini":                          0.0005,
+    "gpt-5.5-nano":                          0.00015,
+    "gpt-5.5-pro":                           0.03,
+    "gpt-5.6-luna":                          0.0002,
+    "gpt-5.6-luna-pro":                      0.0002,
+    "gpt-5.6-sol":                           0.004,
+    "gpt-5.6-sol-pro":                       0.004,
+    "gpt-5.6-terra":                         0.002,
+    "gpt-6-astra":                           0.01,
+    "gpt-6-luna":                            0.0001,
+    "gpt-6-sol":                             0.002,
+    "gpt-6.1-sol":                           0.002,
+    "gpt-6.1-terra":                         0.001,
+    "gpt-6.2-astra":                         0.008,
+    "gpt-6.2-sol":                           0.002,
+    "grok-4.20":                             0.00125,
+    "grok-4.5":                              0.002,
+    "grok-4.6":                              0.002,
+    "grok-4.7":                              0.002,
+    "inclusionai/ling-3.0-flash":            0.00006,
+    "inclusionai/ling-3.2-flash":            0.0003,
+    "meta/muse-glimmer-30b":                 0.0003,
+    "meta/muse-spark-open":                  0.00125,
+    "minimax/minimax-m2.7":                  0.0003,
+    "minimax/minimax-m3":                    0.0003,
+    "minimax/minimax-m3.1-flash":            0.00015,
+    "minimax/minimax-m4":                    0.0008,
+    "mistralai/mistral-small-2603":          0.0002,
+    "moonshotai/kimi-k2.5":                  0.0006,
+    "moonshotai/kimi-k2.6":                  0.00095,
+    "moonshotai/kimi-k2.7":                  0.00095,
+    "moonshotai/kimi-k3":                    0.003,
+    "moonshotai/kimi-k3.1":                  0.002,
+    "muse-ember-1.0":                        0.0001,
+    "muse-spark-1.3":                        0.00125,
+    "muse-wonder-1.0":                       0.004,
+    "qwen/qwen3-235b-a22b-2507":             0.0002266,
+    "qwen/qwen3-30b-a3b-instruct-2507":      0.00015,
+    "qwen/qwen3-coder":                      0.0009,
+    "qwen/qwen3-coder-next":                 0.0005,
+    "qwen/qwen3-next-80b-a3b-instruct":      0.00015,
+    "qwen/qwen3.5-flash-02-23":              0.00005,
+    "qwen/qwen3.6-35b-a3b":                  0.00015,
+    "qwen/qwen3.7-max":                      0.0025,
+    "qwen/qwen3.7-plus":                     0.0004,
+    "qwen/qwen3.8-27b":                      0.0002,
+    "qwen/qwen3.8-flash":                    0.000113,
+    "qwen/qwen3.8-max":                      0.002,
+    "qwen/qwen4-max":                        0.001413,
+    "xiaomi/mimo-v2.5-pro":                  0.001,
+    "xiaomi/mimo-v2.6-flash":                0.00013,
+    "xiaomi/mimo-v2.6-pro":                  0.000435,
+    "z-ai/glm-5":                            0.001,
+    "z-ai/glm-5.1":                          0.0014,
+    "z-ai/glm-5.2":                          0.0014,
+    "z-ai/glm-5.3":                          0.0014,
+    "z-ai/glm-5.3-flash":                    0.00015
   },
   "output": {
-    "claude-fable-5":                   0.05,
-    "claude-fable-5-1":                 0.05,
-    "claude-fable-5-2":                 0.04,
-    "claude-haiku-4-5":                 0.005,
-    "claude-haiku-5-5":                 0.0005,
-    "claude-mythos-5-2":                0.04,
-    "claude-opus-4-0":                  0.075,
-    "claude-opus-4-1":                  0.075,
-    "claude-opus-4-5":                  0.025,
-    "claude-opus-4-6":                  0.025,
-    "claude-opus-4-7":                  0.025,
-    "claude-opus-4-8":                  0.025,
-    "claude-opus-5":                    0.025,
-    "claude-opus-5-5":                  0.02,
-    "claude-sonnet-4-5":                0.015,
-    "claude-sonnet-4-6":                0.015,
-    "claude-sonnet-5":                  0.01,
-    "claude-sonnet-5-5":                0.01,
-    "deepseek/deepseek-v4-flash":       0.00028,
-    "deepseek/deepseek-v4-pro":         0.00348,
-    "deepseek/deepseek-v4-pro-0813":    0.00348,
-    "deepseek/deepseek-v4.1-flash":     0.00099,
-    "gemini-2.0-flash":                 0.0004,
-    "gemini-2.0-flash-lite":            0.0003,
-    "gemini-2.5-flash":                 0.0012,
-    "gemini-2.5-flash-lite":            0.0004,
-    "gemini-2.5-pro":                   0.005,
-    "gemini-3-flash-preview":           0.002,
-    "gemini-3-pro-preview":             0.008,
-    "gemini-3.1-flash-lite-preview":    0.0004,
-    "gemini-3.1-pro-preview":           0.008,
-    "gemini-3.5-flash":                 0.009,
-    "gemini-3.5-flash-lite":            0.0025,
-    "gemini-3.6-flash":                 0.0075,
-    "gemini-3.7-flash":                 0.0075,
-    "gemini-3.8-flash":                 0.0075,
-    "gemini-4-argon":                   0.02,
-    "gemini-4-carbon":                  0.02,
-    "gemini-4-hydrogen":                0.0075,
-    "gemini-4-neon":                    0.015,
-    "google/gemma-4-26b-a4b-it":        0.0006,
-    "gpt-4.1":                          0.008,
-    "gpt-4.1-mini":                     0.0016,
-    "gpt-4.1-nano":                     0.0004,
-    "gpt-4o":                           0.01,
-    "gpt-4o-mini":                      0.0006,
-    "gpt-5":                            0.01,
-    "gpt-5-chat":                       0.01,
-    "gpt-5-mini":                       0.002,
-    "gpt-5-nano":                       0.0004,
-    "gpt-5.4":                          0.015,
-    "gpt-5.4-mini":                     0.0045,
-    "gpt-5.4-nano":                     0.00125,
-    "gpt-5.4-pro":                      0.18,
-    "gpt-5.5":                          0.03,
-    "gpt-5.5-mini":                     0.0025,
-    "gpt-5.5-nano":                     0.0006,
-    "gpt-5.5-pro":                      0.18,
-    "gpt-5.6-luna":                     0.0012,
-    "gpt-5.6-luna-pro":                 0.0012,
-    "gpt-5.6-sol":                      0.02,
-    "gpt-5.6-sol-pro":                  0.02,
-    "gpt-5.6-terra":                    0.012,
-    "gpt-6-astra":                      0.05,
-    "gpt-6-luna":                       0.0005,
-    "gpt-6-sol":                        0.01,
-    "gpt-6.1-sol":                      0.01,
-    "gpt-6.1-terra":                    0.005,
-    "gpt-6.2-astra":                    0.04,
-    "gpt-6.2-sol":                      0.01,
-    "grok-4.5":                         0.006,
-    "grok-4.6":                         0.006,
-    "grok-4.7":                         0.006,
-    "inclusionai/ling-3.0-flash":       0.00018,
-    "meta/muse-spark-open":             0.00425,
-    "minimax/minimax-m2.7":             0.0012,
-    "minimax/minimax-m3":               0.0012,
-    "minimax/minimax-m3.1-flash":       0.0006,
-    "mistralai/mistral-small-2603":     0.0006,
-    "moonshotai/kimi-k2.5":             0.003,
-    "moonshotai/kimi-k2.6":             0.004,
-    "moonshotai/kimi-k2.7":             0.004,
-    "moonshotai/kimi-k3":               0.015,
-    "moonshotai/kimi-k3.1":             0.01,
-    "muse-ember-1.0":                   0.0005,
-    "muse-spark-1.3":                   0.00425,
-    "muse-wonder-1.0":                  0.02,
-    "qwen/qwen3-235b-a22b-2507":        0.0009064,
-    "qwen/qwen3-30b-a3b-instruct-2507": 0.0006,
-    "qwen/qwen3-coder":                 0.0027,
-    "qwen/qwen3-coder-next":            0.0012,
-    "qwen/qwen3-next-80b-a3b-instruct": 0.0012,
-    "qwen/qwen3.5-flash-02-23":         0.00015,
-    "qwen/qwen3.6-35b-a3b":             0.001,
-    "qwen/qwen3.7-plus":                0.0016,
-    "qwen/qwen3.8-max":                 0.006,
-    "xiaomi/mimo-v2.5-pro":             0.003,
-    "xiaomi/mimo-v2.6-flash":           0.00028,
-    "xiaomi/mimo-v2.6-pro":             0.00087,
-    "z-ai/glm-5":                       0.0032,
-    "z-ai/glm-5.1":                     0.0044,
-    "z-ai/glm-5.2":                     0.0044,
-    "z-ai/glm-5.3":                     0.0044,
-    "z-ai/glm-5.3-flash":               0.0005
+    "claude-fable-5":                        0.05,
+    "claude-fable-5-1":                      0.05,
+    "claude-fable-5-2":                      0.04,
+    "claude-haiku-4-5":                      0.005,
+    "claude-haiku-5-5":                      0.0005,
+    "claude-mythos-5-2":                     0.04,
+    "claude-opus-4-0":                       0.075,
+    "claude-opus-4-1":                       0.075,
+    "claude-opus-4-5":                       0.025,
+    "claude-opus-4-6":                       0.025,
+    "claude-opus-4-7":                       0.025,
+    "claude-opus-4-8":                       0.025,
+    "claude-opus-5":                         0.025,
+    "claude-opus-5-5":                       0.02,
+    "claude-sonnet-4-5":                     0.015,
+    "claude-sonnet-4-6":                     0.015,
+    "claude-sonnet-5":                       0.01,
+    "claude-sonnet-5-5":                     0.01,
+    "deepseek/deepseek-v4-flash":            0.00028,
+    "deepseek/deepseek-v4-flash-0731":       0.00018,
+    "deepseek/deepseek-v4-flash-vision-exp": 0.00132,
+    "deepseek/deepseek-v4-pro":              0.00348,
+    "deepseek/deepseek-v4-pro-0813":         0.00348,
+    "deepseek/deepseek-v4.1-flash":          0.00099,
+    "deepseek/deepseek-v4.1-flash-1017":     0.0012,
+    "gemini-2.0-flash":                      0.0004,
+    "gemini-2.0-flash-lite":                 0.0003,
+    "gemini-2.5-flash":                      0.0012,
+    "gemini-2.5-flash-lite":                 0.0004,
+    "gemini-2.5-pro":                        0.005,
+    "gemini-3-flash-preview":                0.002,
+    "gemini-3-pro-preview":                  0.008,
+    "gemini-3.1-flash-lite":                 0.0015,
+    "gemini-3.1-flash-lite-preview":         0.0004,
+    "gemini-3.1-pro-preview":                0.012,
+    "gemini-3.5-flash":                      0.009,
+    "gemini-3.5-flash-lite":                 0.0025,
+    "gemini-3.6-flash":                      0.0075,
+    "gemini-3.7-flash":                      0.0075,
+    "gemini-3.8-flash":                      0.0075,
+    "gemini-4-argon":                        0.02,
+    "gemini-4-carbon":                       0.02,
+    "gemini-4-hydrogen":                     0.0075,
+    "gemini-4-neon":                         0.015,
+    "google/gemma-4-26b-a4b-it":             0.0006,
+    "google/gemma-4-31b-it":                 0.0004,
+    "gpt-4.1":                               0.008,
+    "gpt-4.1-mini":                          0.0016,
+    "gpt-4.1-nano":                          0.0004,
+    "gpt-4o":                                0.01,
+    "gpt-4o-mini":                           0.0006,
+    "gpt-5":                                 0.01,
+    "gpt-5-chat":                            0.01,
+    "gpt-5-mini":                            0.002,
+    "gpt-5-nano":                            0.0004,
+    "gpt-5.4":                               0.015,
+    "gpt-5.4-mini":                          0.0045,
+    "gpt-5.4-nano":                          0.00125,
+    "gpt-5.4-pro":                           0.18,
+    "gpt-5.5":                               0.03,
+    "gpt-5.5-mini":                          0.0025,
+    "gpt-5.5-nano":                          0.0006,
+    "gpt-5.5-pro":                           0.18,
+    "gpt-5.6-luna":                          0.0012,
+    "gpt-5.6-luna-pro":                      0.0012,
+    "gpt-5.6-sol":                           0.02,
+    "gpt-5.6-sol-pro":                       0.02,
+    "gpt-5.6-terra":                         0.012,
+    "gpt-6-astra":                           0.05,
+    "gpt-6-luna":                            0.0005,
+    "gpt-6-sol":                             0.01,
+    "gpt-6.1-sol":                           0.01,
+    "gpt-6.1-terra":                         0.005,
+    "gpt-6.2-astra":                         0.04,
+    "gpt-6.2-sol":                           0.01,
+    "grok-4.20":                             0.0025,
+    "grok-4.5":                              0.006,
+    "grok-4.6":                              0.006,
+    "grok-4.7":                              0.006,
+    "inclusionai/ling-3.0-flash":            0.00018,
+    "inclusionai/ling-3.2-flash":            0.0009,
+    "meta/muse-glimmer-30b":                 0.0012,
+    "meta/muse-spark-open":                  0.00425,
+    "minimax/minimax-m2.7":                  0.0012,
+    "minimax/minimax-m3":                    0.0012,
+    "minimax/minimax-m3.1-flash":            0.0006,
+    "minimax/minimax-m4":                    0.0031,
+    "mistralai/mistral-small-2603":          0.0006,
+    "moonshotai/kimi-k2.5":                  0.003,
+    "moonshotai/kimi-k2.6":                  0.004,
+    "moonshotai/kimi-k2.7":                  0.004,
+    "moonshotai/kimi-k3":                    0.015,
+    "moonshotai/kimi-k3.1":                  0.01,
+    "muse-ember-1.0":                        0.0005,
+    "muse-spark-1.3":                        0.00425,
+    "muse-wonder-1.0":                       0.02,
+    "qwen/qwen3-235b-a22b-2507":             0.0009064,
+    "qwen/qwen3-30b-a3b-instruct-2507":      0.0006,
+    "qwen/qwen3-coder":                      0.0027,
+    "qwen/qwen3-coder-next":                 0.0012,
+    "qwen/qwen3-next-80b-a3b-instruct":      0.0012,
+    "qwen/qwen3.5-flash-02-23":              0.00015,
+    "qwen/qwen3.6-35b-a3b":                  0.001,
+    "qwen/qwen3.7-max":                      0.0075,
+    "qwen/qwen3.7-plus":                     0.0016,
+    "qwen/qwen3.8-27b":                      0.0025,
+    "qwen/qwen3.8-flash":                    0.000382,
+    "qwen/qwen3.8-max":                      0.006,
+    "qwen/qwen4-max":                        0.00424,
+    "xiaomi/mimo-v2.5-pro":                  0.003,
+    "xiaomi/mimo-v2.6-flash":                0.00028,
+    "xiaomi/mimo-v2.6-pro":                  0.00087,
+    "z-ai/glm-5":                            0.0032,
+    "z-ai/glm-5.1":                          0.0044,
+    "z-ai/glm-5.2":                          0.0044,
+    "z-ai/glm-5.3":                          0.0044,
+    "z-ai/glm-5.3-flash":                    0.0005
   },
   "cache_read": {
-    "claude-fable-5":                   0.1,
-    "claude-fable-5-1":                 0.025,
-    "claude-fable-5-2":                 0.025,
-    "claude-haiku-4-5":                 0.1,
-    "claude-haiku-5-5":                 0.1,
-    "claude-mythos-5-2":                0.025,
-    "claude-opus-4-0":                  0.1,
-    "claude-opus-4-1":                  0.1,
-    "claude-opus-4-5":                  0.1,
-    "claude-opus-4-6":                  0.1,
-    "claude-opus-4-7":                  0.1,
-    "claude-opus-4-8":                  0.1,
-    "claude-opus-5":                    0.1,
-    "claude-opus-5-5":                  0.05,
-    "claude-sonnet-4-5":                0.1,
-    "claude-sonnet-4-6":                0.1,
-    "claude-sonnet-5":                  0.1,
-    "claude-sonnet-5-5":                0.05,
-    "deepseek/deepseek-v4-flash":       0.1,
-    "deepseek/deepseek-v4-pro":         0.0862,
-    "deepseek/deepseek-v4-pro-0813":    0.0862,
-    "deepseek/deepseek-v4.1-flash":     0.03,
-    "gemini-2.0-flash":                 0.25,
-    "gemini-2.0-flash-lite":            0.25,
-    "gemini-2.5-flash":                 0.1,
-    "gemini-2.5-flash-lite":            0.1,
-    "gemini-2.5-pro":                   0.1,
-    "gemini-3-flash-preview":           0.1,
-    "gemini-3-pro-preview":             0.1,
-    "gemini-3.1-flash-lite-preview":    0.1,
-    "gemini-3.1-pro-preview":           0.1,
-    "gemini-3.5-flash":                 0.1,
-    "gemini-3.5-flash-lite":            0.1,
-    "gemini-3.6-flash":                 0.1,
-    "gemini-3.7-flash":                 0.1,
-    "gemini-3.8-flash":                 0.1,
-    "gemini-4-argon":                   0.1,
-    "gemini-4-carbon":                  0.05,
-    "gemini-4-hydrogen":                0.05,
-    "gemini-4-neon":                    0.05,
-    "google/gemma-4-26b-a4b-it":        0.1,
-    "gpt-4.1":                          0.25,
-    "gpt-4.1-mini":                     0.25,
-    "gpt-4.1-nano":                     0.25,
-    "gpt-4o":                           0.5,
-    "gpt-4o-mini":                      0.5,
-    "gpt-5":                            0.1,
-    "gpt-5-chat":                       0.1,
-    "gpt-5-mini":                       0.1,
-    "gpt-5-nano":                       0.1,
-    "gpt-5.4":                          0.1,
-    "gpt-5.4-mini":                     0.1,
-    "gpt-5.4-nano":                     0.1,
-    "gpt-5.4-pro":                      1,
-    "gpt-5.5":                          0.1,
-    "gpt-5.5-mini":                     0.1,
-    "gpt-5.5-nano":                     0.1,
-    "gpt-5.5-pro":                      1,
-    "gpt-5.6-luna":                     0.1,
-    "gpt-5.6-luna-pro":                 0.1,
-    "gpt-5.6-sol":                      0.1,
-    "gpt-5.6-sol-pro":                  0.1,
-    "gpt-5.6-terra":                    0.1,
-    "gpt-6-astra":                      0.1,
-    "gpt-6-luna":                       0.1,
-    "gpt-6-sol":                        0.1,
-    "gpt-6.1-sol":                      0.05,
-    "gpt-6.1-terra":                    0.05,
-    "gpt-6.2-astra":                    0.05,
-    "gpt-6.2-sol":                      0.05,
-    "grok-4.5":                         0.25,
-    "grok-4.6":                         0.25,
-    "grok-4.7":                         0.25,
-    "inclusionai/ling-3.0-flash":       0.2,
-    "meta/muse-spark-open":             0.12,
-    "minimax/minimax-m2.7":             0.2,
-    "minimax/minimax-m3":               0.2,
-    "minimax/minimax-m3.1-flash":       0.1,
-    "mistralai/mistral-small-2603":     0.1,
-    "moonshotai/kimi-k2.5":             0.5,
-    "moonshotai/kimi-k2.6":             0.1684,
-    "moonshotai/kimi-k2.7":             0.2,
-    "moonshotai/kimi-k3":               0.1,
-    "moonshotai/kimi-k3.1":             0.1,
-    "muse-ember-1.0":                   0.04,
-    "muse-spark-1.3":                   0.12,
-    "muse-wonder-1.0":                  0.05,
-    "qwen/qwen3-235b-a22b-2507":        0.5,
-    "qwen/qwen3-30b-a3b-instruct-2507": 0.1684,
-    "qwen/qwen3-coder":                 0.1684,
-    "qwen/qwen3-coder-next":            0.5,
-    "qwen/qwen3-next-80b-a3b-instruct": 0.5,
-    "qwen/qwen3.5-flash-02-23":         0.1,
-    "qwen/qwen3.6-35b-a3b":             0.1,
-    "qwen/qwen3.7-plus":                0.2,
-    "qwen/qwen3.8-max":                 0.125,
-    "xiaomi/mimo-v2.5-pro":             0.1,
-    "xiaomi/mimo-v2.6-flash":           0.015384615384615385,
-    "xiaomi/mimo-v2.6-pro":             0.00827586,
-    "z-ai/glm-5":                       0.2,
-    "z-ai/glm-5.1":                     0.18571428571428572,
-    "z-ai/glm-5.2":                     0.18571428571428572,
-    "z-ai/glm-5.3":                     0.18571428571428572,
-    "z-ai/glm-5.3-flash":               0.2
+    "claude-fable-5":                        0.1,
+    "claude-fable-5-1":                      0.025,
+    "claude-fable-5-2":                      0.025,
+    "claude-haiku-4-5":                      0.1,
+    "claude-haiku-5-5":                      0.1,
+    "claude-mythos-5-2":                     0.025,
+    "claude-opus-4-0":                       0.1,
+    "claude-opus-4-1":                       0.1,
+    "claude-opus-4-5":                       0.1,
+    "claude-opus-4-6":                       0.1,
+    "claude-opus-4-7":                       0.1,
+    "claude-opus-4-8":                       0.1,
+    "claude-opus-5":                         0.1,
+    "claude-opus-5-5":                       0.05,
+    "claude-sonnet-4-5":                     0.1,
+    "claude-sonnet-4-6":                     0.1,
+    "claude-sonnet-5":                       0.1,
+    "claude-sonnet-5-5":                     0.05,
+    "deepseek/deepseek-v4-flash":            0.1,
+    "deepseek/deepseek-v4-flash-0731":       0.25,
+    "deepseek/deepseek-v4-flash-vision-exp": 0.031818181818181815,
+    "deepseek/deepseek-v4-pro":              0.0862,
+    "deepseek/deepseek-v4-pro-0813":         0.0862,
+    "deepseek/deepseek-v4.1-flash":          0.03,
+    "deepseek/deepseek-v4.1-flash-1017":     0.02,
+    "gemini-2.0-flash":                      0.25,
+    "gemini-2.0-flash-lite":                 0.25,
+    "gemini-2.5-flash":                      0.1,
+    "gemini-2.5-flash-lite":                 0.1,
+    "gemini-2.5-pro":                        0.1,
+    "gemini-3-flash-preview":                0.1,
+    "gemini-3-pro-preview":                  0.1,
+    "gemini-3.1-flash-lite":                 0.1,
+    "gemini-3.1-flash-lite-preview":         0.1,
+    "gemini-3.1-pro-preview":                0.1,
+    "gemini-3.5-flash":                      0.1,
+    "gemini-3.5-flash-lite":                 0.1,
+    "gemini-3.6-flash":                      0.1,
+    "gemini-3.7-flash":                      0.1,
+    "gemini-3.8-flash":                      0.1,
+    "gemini-4-argon":                        0.1,
+    "gemini-4-carbon":                       0.05,
+    "gemini-4-hydrogen":                     0.05,
+    "gemini-4-neon":                         0.05,
+    "google/gemma-4-26b-a4b-it":             0.1,
+    "google/gemma-4-31b-it":                 0.5,
+    "gpt-4.1":                               0.25,
+    "gpt-4.1-mini":                          0.25,
+    "gpt-4.1-nano":                          0.25,
+    "gpt-4o":                                0.5,
+    "gpt-4o-mini":                           0.5,
+    "gpt-5":                                 0.1,
+    "gpt-5-chat":                            0.1,
+    "gpt-5-mini":                            0.1,
+    "gpt-5-nano":                            0.1,
+    "gpt-5.4":                               0.1,
+    "gpt-5.4-mini":                          0.1,
+    "gpt-5.4-nano":                          0.1,
+    "gpt-5.4-pro":                           1,
+    "gpt-5.5":                               0.1,
+    "gpt-5.5-mini":                          0.1,
+    "gpt-5.5-nano":                          0.1,
+    "gpt-5.5-pro":                           1,
+    "gpt-5.6-luna":                          0.1,
+    "gpt-5.6-luna-pro":                      0.1,
+    "gpt-5.6-sol":                           0.1,
+    "gpt-5.6-sol-pro":                       0.1,
+    "gpt-5.6-terra":                         0.1,
+    "gpt-6-astra":                           0.1,
+    "gpt-6-luna":                            0.1,
+    "gpt-6-sol":                             0.1,
+    "gpt-6.1-sol":                           0.05,
+    "gpt-6.1-terra":                         0.05,
+    "gpt-6.2-astra":                         0.05,
+    "gpt-6.2-sol":                           0.05,
+    "grok-4.20":                             0.16,
+    "grok-4.5":                              0.15,
+    "grok-4.6":                              0.25,
+    "grok-4.7":                              0.25,
+    "inclusionai/ling-3.0-flash":            0.2,
+    "inclusionai/ling-3.2-flash":            0.2,
+    "meta/muse-glimmer-30b":                 0.13333333333333333,
+    "meta/muse-spark-open":                  0.12,
+    "minimax/minimax-m2.7":                  0.2,
+    "minimax/minimax-m3":                    0.2,
+    "minimax/minimax-m3.1-flash":            0.1,
+    "minimax/minimax-m4":                    0.0625,
+    "mistralai/mistral-small-2603":          0.1,
+    "moonshotai/kimi-k2.5":                  0.5,
+    "moonshotai/kimi-k2.6":                  0.1684,
+    "moonshotai/kimi-k2.7":                  0.2,
+    "moonshotai/kimi-k3":                    0.1,
+    "moonshotai/kimi-k3.1":                  0.1,
+    "muse-ember-1.0":                        0.04,
+    "muse-spark-1.3":                        0.12,
+    "muse-wonder-1.0":                       0.05,
+    "qwen/qwen3-235b-a22b-2507":             0.5,
+    "qwen/qwen3-30b-a3b-instruct-2507":      0.1684,
+    "qwen/qwen3-coder":                      0.1684,
+    "qwen/qwen3-coder-next":                 0.5,
+    "qwen/qwen3-next-80b-a3b-instruct":      0.5,
+    "qwen/qwen3.5-flash-02-23":              0.1,
+    "qwen/qwen3.6-35b-a3b":                  0.1,
+    "qwen/qwen3.7-max":                      0.2,
+    "qwen/qwen3.7-plus":                     0.2,
+    "qwen/qwen3.8-27b":                      0.25,
+    "qwen/qwen3.8-flash":                    0.12477876106194691,
+    "qwen/qwen3.8-max":                      0.125,
+    "qwen/qwen4-max":                        0.05024769992922859,
+    "xiaomi/mimo-v2.5-pro":                  0.1,
+    "xiaomi/mimo-v2.6-flash":                0.015384615384615385,
+    "xiaomi/mimo-v2.6-pro":                  0.008275862068965517,
+    "z-ai/glm-5":                            0.2,
+    "z-ai/glm-5.1":                          0.18571428571428572,
+    "z-ai/glm-5.2":                          0.18571428571428572,
+    "z-ai/glm-5.3":                          0.18571428571428572,
+    "z-ai/glm-5.3-flash":                    0.2
   }
 }'
 # END_GENERATED_PRICES
@@ -1253,5 +1401,5 @@ weave_cache_status_line() {
 }
 weave_cache_status_line 2>/dev/null || true
 
-printf '%s%s' "$brand" "$status_text"
+printf '%s%s%s' "$brand" "$(weave_channel_clause 2>/dev/null)" "$status_text"
 printf '%s' "$context_clause"

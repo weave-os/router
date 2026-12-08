@@ -20,7 +20,9 @@ func WithSubscriberAllowance(svc *entitlement.Service, coverage credentials.Subs
 		log := observability.FromGin(c)
 		subscriberID := allowanceSubscriber(c)
 		if subscriberID == "" {
-			c.Next()
+			if withInstallationPlanScope(c, svc) {
+				c.Next()
+			}
 			return
 		}
 
@@ -35,7 +37,9 @@ func WithSubscriberAllowance(svc *entitlement.Service, coverage credentials.Subs
 			c.Request = c.Request.WithContext(entitlement.WithProductScope(c.Request.Context(), admission.Plan))
 		}
 		if admission.Outcome == entitlement.AdmissionNotSubscribed {
-			c.Next()
+			if withInstallationPlanScope(c, svc) {
+				c.Next()
+			}
 			return
 		}
 		if admission.Outcome == entitlement.AdmissionExhausted {
@@ -75,16 +79,8 @@ func subscriberAllowanceCovers(c *gin.Context) bool {
 }
 
 func allowanceSubscriber(c *gin.Context) entitlement.SubscriberID {
-	if owner := SubscriptionOwnerFrom(c); owner.SubscriberID != "" {
-		return entitlement.SubscriberID(owner.SubscriberID)
-	}
-	ctx := c.Request.Context()
-	if _, internalTest := requestcontext.InternalTestIdentityFrom(ctx); internalTest {
+	if _, internalTest := requestcontext.InternalTestIdentityFrom(c.Request.Context()); internalTest {
 		return ""
 	}
-	installation := InstallationFrom(c)
-	if installation == nil {
-		return ""
-	}
-	return entitlement.SubscriberID(installation.PoolSubjectID)
+	return entitlement.SubscriberID(CallerSubscriberFrom(c))
 }

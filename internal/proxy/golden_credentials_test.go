@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/proxy"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 )
 
@@ -23,6 +25,7 @@ const (
 	goldenBYOKAnthropic   = "sk-ant-api03-golden-byok-anthropic-secret"
 	goldenBYOKOpenAI      = "sk-proj-golden-byok-openai-secret"
 	goldenBYOKFireworks   = "fw-golden-byok-fireworks-secret"
+	goldenBYOKAggregator  = "golden-byok-aggregator-secret"
 	goldenClientAnthropic = "sk-ant-api03-golden-client-supplied-secret"
 	goldenClientOAuth     = "sk-ant-oat01-golden-client-oauth-secret"
 	goldenClientOpenAI    = "sk-proj-golden-client-openai-secret"
@@ -39,6 +42,7 @@ var goldenCredentialLabels = map[string]string{
 	goldenBYOKAnthropic:   "byok_anthropic",
 	goldenBYOKOpenAI:      "byok_openai",
 	goldenBYOKFireworks:   "byok_fireworks",
+	goldenBYOKAggregator:  "byok_aggregator",
 	goldenClientAnthropic: "client_anthropic_api_key",
 	goldenClientOAuth:     "client_anthropic_oauth",
 	goldenClientOpenAI:    "client_openai_api_key",
@@ -202,6 +206,10 @@ func goldenCodexCredentialCtx(ctx context.Context) context.Context {
 	return context.WithValue(ctx, proxy.OpenAIAccountIDContextKey{}, goldenCodexAccount)
 }
 
+func goldenUpstreamGatewayCtx(ctx context.Context) context.Context {
+	return requestcontext.WithUpstreamGateway(ctx, requestcontext.UpstreamGatewaySession{}, http.Header{})
+}
+
 func goldenUnkeyedCtx(ctx context.Context) context.Context {
 	ctx = context.WithValue(ctx, proxy.APIKeyIDContextKey{}, "")
 	return context.WithValue(ctx, proxy.InstallationIDContextKey{}, "")
@@ -279,6 +287,14 @@ func (c credentialCase) scenario() goldenScenario {
 		decisions: c.decisions, upstreams: c.upstreams, requests: requests,
 		configure: c.configure, credentials: allowed,
 	}
+}
+
+func aggregatorAndAnthropicUp(aggregator, anthropic []goldenStep) map[string][]goldenStep {
+	return map[string][]goldenStep{providers.ProviderConcentrateAnthropic: aggregator, providers.ProviderAnthropic: anthropic}
+}
+
+func withAggregatorBYOK(ctx context.Context) context.Context {
+	return withBYOK(byokKey(providers.ProviderConcentrateAnthropic, goldenBYOKAggregator, auth.FundingPriorityPlanFirst))(ctx)
 }
 
 func anthropicUp(steps ...goldenStep) map[string][]goldenStep {
@@ -401,6 +417,51 @@ func goldenCredentialScenarios() []goldenScenario {
 	return out
 }
 
+func goldenBYOKProviderCredentialScenarios() []goldenScenario {
+	ok := anthropicOK(false, "ok")
+	cases := []credentialCase{
+		{name: "byok_provider_preferred_over_deployment", supplies: []string{goldenBYOKAggregator}, decisions: []router.Decision{goldenAnthropicDecision},
+			upstreams: aggregatorAndAnthropicUp([]goldenStep{ok}, []goldenStep{ok}),
+			ctx:       withAggregatorBYOK, configure: withoutDeploymentKey(providers.ProviderConcentrateAnthropic)},
+		{name: "byok_provider_failure_falls_back_to_deployment", supplies: []string{goldenBYOKAggregator}, decisions: []router.Decision{goldenAnthropicDecision},
+			upstreams: aggregatorAndAnthropicUp([]goldenStep{goldenUpstreamError(500, goldenServerErrorBody)}, []goldenStep{ok}),
+			ctx:       withAggregatorBYOK, configure: withoutDeploymentKey(providers.ProviderConcentrateAnthropic)},
+		{name: "credits_denied_byok_provider_failure_not_rescued", supplies: []string{goldenBYOKAggregator},
+			decisions: []router.Decision{decision(providers.ProviderConcentrateAnthropic, goldenAnthropicModel)},
+			upstreams: aggregatorAndAnthropicUp([]goldenStep{goldenUpstreamError(500, goldenServerErrorBody)}, []goldenStep{ok}),
+			ctx:       chainCtx(goldenCreditsDeniedCtx, withAggregatorBYOK), configure: withoutDeploymentKey(providers.ProviderConcentrateAnthropic)},
+	}
+	out := make([]goldenScenario, 0, len(cases))
+	for _, c := range cases {
+		out = append(out, c.scenario())
+	}
+	return out
+}
+
 func goldenSubscriptionOnlyCtx(ctx context.Context) context.Context {
 	return billing.WithSubscriptionOnly(ctx, billing.SubscriptionOnlyCreditsDepleted)
+}
+
+func goldenUpstreamGatewayCredentialScenarios() []goldenScenario {
+	okResponse := anthropicOK(false, "ok")
+	cases := []credentialCase{
+		{name: "upstream_gateway_mode_serves_on_gateway_key", supplies: []string{goldenBYOKAnthropic}, decisions: []router.Decision{goldenAnthropicDecision}, upstreams: anthropicUp(okResponse),
+			ctx: chainCtx(goldenUpstreamGatewayCtx, withBYOK(&auth.ExternalAPIKey{ID: "golden-ext-gateway", Provider: providers.ProviderAnthropic,
+				Plaintext: []byte(goldenBYOKAnthropic), BaseURL: "https://gateway.example.test", ForwardedClientHeaders: []string{"traceparent"}, BaggageHeader: "baggage"})),
+			headers: map[string]string{"traceparent": "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01", "baggage": "on-behalf-of=user@example.test"}},
+		{name: "upstream_gateway_mode_streams_without_router_surfaces", stream: true, supplies: []string{goldenBYOKAnthropic}, decisions: []router.Decision{goldenAnthropicDecision},
+			upstreams: anthropicUp(anthropicOK(true, "ok")),
+			ctx: chainCtx(goldenUpstreamGatewayCtx, withBYOK(&auth.ExternalAPIKey{ID: "golden-ext-gateway", Provider: providers.ProviderAnthropic,
+				Plaintext: []byte(goldenBYOKAnthropic), BaseURL: "https://gateway.example.test", ForwardedClientHeaders: []string{"traceparent"}, BaggageHeader: "baggage"})),
+			headers: map[string]string{"traceparent": "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01", "X-Weave-User-Email": "user@example.test"}},
+		{name: "upstream_gateway_routing_model_never_dispatched", supplies: []string{goldenBYOKAnthropic},
+			decisions: []router.Decision{decision(providers.ProviderAnthropic, string(router.ModelAutomatic))}, upstreams: anthropicUp(okResponse),
+			ctx: chainCtx(goldenUpstreamGatewayCtx, withBYOK(&auth.ExternalAPIKey{ID: "golden-ext-gateway", Provider: providers.ProviderAnthropic,
+				Plaintext: []byte(goldenBYOKAnthropic), BaseURL: "https://gateway.example.test"}))},
+	}
+	out := make([]goldenScenario, 0, len(cases))
+	for _, c := range cases {
+		out = append(out, c.scenario())
+	}
+	return out
 }

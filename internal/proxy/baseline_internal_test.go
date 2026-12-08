@@ -21,6 +21,13 @@ func TestBaselineFor(t *testing.T) {
 		assert.Equal(t, "claude-sonnet-4-5", s.baselineFor(context.Background(), "weave-router"))
 	})
 
+	t.Run("priced but unroutable models return baseline", func(t *testing.T) {
+		s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), routing: routingpolicy.New(nil).WithDefaultBaselineModel("claude-sonnet-4-5")}
+		for _, requested := range []string{"claude-haiku-4-6", "gpt-image-2"} {
+			assert.Equal(t, "claude-sonnet-4-5", s.baselineFor(context.Background(), requested), requested)
+		}
+	})
+
 	t.Run("empty model returns baseline", func(t *testing.T) {
 		s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), routing: routingpolicy.New(nil).WithDefaultBaselineModel("claude-sonnet-4-5")}
 		assert.Equal(t, "claude-sonnet-4-5", s.baselineFor(context.Background(), ""))
@@ -35,6 +42,13 @@ func TestBaselineFor(t *testing.T) {
 		assert.Equal(t, "gpt-6.1-sol", s.baselineFor(codex, "weave-auto"))
 		assert.Equal(t, "claude-sonnet-4-5", s.baselineFor(cursor, "weave-auto"))
 		assert.Equal(t, "claude-sonnet-5", s.baselineFor(claudeCode, "claude-sonnet-5"))
+	})
+
+	t.Run("weave-auto-efficient compares against its own default for every client", func(t *testing.T) {
+		s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), routing: routingpolicy.New(nil).WithDefaultBaselineModel("claude-sonnet-4-5")}
+		claudeCode := context.WithValue(context.Background(), ClientIdentityContextKey{}, ClientIdentity{ClientApp: requestcontext.ClientAppClaudeCode})
+		assert.Equal(t, "claude-sonnet-5-5", s.baselineFor(claudeCode, "weave-auto-efficient"))
+		assert.Equal(t, "claude-sonnet-5-5", s.baselineFor(context.Background(), "weave-auto-efficient"))
 	})
 
 	t.Run("unknown model with no baseline returns empty", func(t *testing.T) {

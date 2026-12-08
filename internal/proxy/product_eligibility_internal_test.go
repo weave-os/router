@@ -180,6 +180,20 @@ func TestAgentShadowEvaluationRefusesAnIneligibleModel(t *testing.T) {
 	require.ErrorIs(t, err, eligibility.ErrModelIneligible)
 }
 
+func TestAgentShadowEvaluationRefusesASignedHistoryModelOnUnsignedToolHistory(t *testing.T) {
+	svc := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts()}
+	env, err := translate.ParseAnthropic([]byte(`{"model":"claude-sonnet-5-5","messages":[{"role":"user","content":"look it up"},{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"lookup","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}]}]}`))
+	require.NoError(t, err)
+
+	_, err = svc.runAgentShadowEvaluationRoute(
+		context.Background(), env, translate.RoutingFeatures{Model: "claude-sonnet-5-5"}, uuid.Nil,
+		router.Request{},
+		requestcontext.AgentShadowEvaluation{Model: "gemini-4-carbon", RolloutID: "rollout-1", StateID: "state-1"},
+	)
+
+	require.ErrorIs(t, err, router.ErrNoEligibleProvider)
+}
+
 // A refusal is the caller's problem to fix (pick a covered model), not an
 // upstream failure: it must not fall through to the generic 502.
 func TestIneligibleModelIsAClassifiedClientError(t *testing.T) {

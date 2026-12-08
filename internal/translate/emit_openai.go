@@ -16,59 +16,19 @@ import (
 	"github.com/tidwall/sjson"
 )
 
-const maxToolCallIDLen = 64
-
-func resolveReasoningEffortFor(opts EmitOptions) string {
-	if opts.ForceEffort != "" {
-		return ResolveForceEffort(opts.Capabilities, opts.ForceEffort)
-	}
-	return opts.ForceReasoningEffort
-}
-
-func reasoningEffortAcceptedOnChatCompletions(opts EmitOptions, hasTools bool) bool {
-	if strings.HasPrefix(opts.TargetModel, "gpt-5") {
-		return false
-	}
-	if hasTools && providers.IsGateway(opts.TargetProvider) {
-		return false
-	}
-	return true
-}
-
-func toolTurnNeedsExplicitEffortNone(opts EmitOptions, hasTools bool) bool {
-	return hasTools && opts.TargetProvider == providers.ProviderOpenAI &&
-		strings.HasPrefix(opts.TargetModel, "gpt-5.6")
-}
-
-func samplersAccepted(opts EmitOptions) bool {
-	return !opts.Capabilities.Supports(router.CapReasoning) ||
-		!isOpenAIReasoningTarget(opts)
-}
-
-func isOpenAIReasoningTarget(opts EmitOptions) bool {
-	return opts.TargetProvider == providers.ProviderOpenAI ||
-		strings.HasPrefix(opts.TargetModel, "gpt-") || strings.HasPrefix(opts.TargetModel, "o")
-}
-
-func clampOpenAIToolCallID(id string) string {
-	if id == "" {
-		return id
-	}
-	cleanID, _ := extractSignatureFromID(id)
-	cleanID = sanitizeToolUseID(cleanID)
-	if len(cleanID) <= maxToolCallIDLen {
-		return cleanID
-	}
-	sum := sha256.Sum256([]byte(cleanID))
-	return "tc_" + hex.EncodeToString(sum[:20])
-}
-
 func hasNonEmptyTools(body []byte) bool {
 	tools := gjson.GetBytes(body, "tools")
 	return tools.Exists() && tools.IsArray() && tools.Get("#").Int() > 0
 }
 
 func (e *RequestEnvelope) PrepareOpenAI(in http.Header, opts EmitOptions) (providers.PreparedRequest, error) {
+	if e.format == FormatGemini {
+		chat, err := e.openAIChatEnvelopeFromGemini()
+		if err != nil {
+			return providers.PreparedRequest{}, err
+		}
+		return chat.PrepareOpenAI(in, opts)
+	}
 	e, err := e.withRouterSystemAppends(opts)
 	if err != nil {
 		return providers.PreparedRequest{}, err
@@ -187,7 +147,7 @@ func stablePromptCacheKey(body []byte) string {
 
 func (e *RequestEnvelope) buildOpenAIFromOpenAI(opts EmitOptions) ([]byte, error) {
 	ov := resolveOpenAIOverrides(e.body, opts)
-	body, err := e.emitSameFormat(ov)
+	body, err := e.emitChatWithClampedToolCallIDs(ov)
 	if err != nil {
 		return nil, err
 	}
@@ -739,17 +699,12 @@ func writeOpenAIToolsFromAnthropic(jw *jsonWriter, body []byte) {
 }
 
 func writeOpenAIMaxTokensFromAnthropic(jw *jsonWriter, body []byte, opts EmitOptions) {
-	r := gjson.GetBytes(body, "max_tokens")
-	val := defaultOutputTokens(opts.TargetModel)
-	if r.Exists() {
-		val = r.Int()
-	}
 	reasoning := opts.Capabilities.Supports(router.CapReasoning)
 	effort := resolveReasoningEffortFor(opts)
 	if toolTurnNeedsExplicitEffortNone(opts, hasNonEmptyTools(body)) {
 		effort = "none"
 	}
-	val = reasoningOutputFloor(val, reasoning && effort != "none")
+	val := anthropicOutputBudget(opts, body, reasoning && effort != "none")
 	val = clampToModelOutputCap(val, opts.TargetModel)
 	if reasoning {
 		jw.Key("max_completion_tokens")
