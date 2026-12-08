@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 )
 
@@ -327,6 +328,8 @@ func ThinkTagReasoningFor(id string) bool {
 
 const DefaultContextWindow = 128_000
 
+const ExtendedContextWithoutBetaWindow = 200_000
+
 func ContextWindowFor(id string) int {
 	m, ok := ByID(id)
 	if !ok {
@@ -355,6 +358,10 @@ func ContextWindowForBinding(modelID, provider string) int {
 		if b.Provider == provider && b.ContextWindow > 0 {
 			return b.ContextWindow
 		}
+	}
+	if cw > ExtendedContextWithoutBetaWindow && router.Lookup(modelID).Supports(router.CapExtendedContext) &&
+		providers.FamilyFor(provider) != providers.FamilyAnthropic {
+		return ExtendedContextWithoutBetaWindow
 	}
 	return cw
 }

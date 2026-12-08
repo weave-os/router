@@ -753,3 +753,14 @@ func TestExtendedContextBindingsWithoutTheBetaStayAt200K(t *testing.T) {
 		}
 	}
 }
+
+// TestExtendedContextFallbackCapsUnannotatedRoutes pins the fallback for routes
+// the catalog does not list (custom model_aliases gateways) and the OpenAI-spec
+// concentrate binding: only Anthropic-family providers inherit the 1M window.
+func TestExtendedContextFallbackCapsUnannotatedRoutes(t *testing.T) {
+	assert.Equal(t, 200_000, ContextWindowForBinding("claude-sonnet-5", providers.ProviderConcentrate))
+	assert.Equal(t, 1_000_000, ContextWindowForBinding("claude-sonnet-5", providers.ProviderConcentrateAnthropic))
+	assert.Equal(t, 200_000, ContextWindowForBinding("claude-sonnet-5", "my-custom-gateway"))
+	assert.Equal(t, 1_000_000, ContextWindowForBinding("claude-opus-4-8", providers.ProviderAnthropic))
+	assert.Equal(t, 1_000_000, ContextWindowForBinding("claude-opus-4-8", providers.ProviderAnthropicGateway))
+}
