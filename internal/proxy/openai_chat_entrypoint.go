@@ -181,8 +181,7 @@ func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w 
 		return err
 	}
 	ctx = requestcontext.WithCallerModelPassthrough(ctx, routeRes.CallerModelPassthrough)
-	ctx = withPickedModelFunding(ctx, routeRes.CallerModelPassthrough, routeRes.Decision.Provider)
-	ctx = withSubagentBehavesAsFunding(ctx, r.Context(), feats.Model, routeRes)
+	ctx = withSubagentBehavesAsFunding(withPickedModelFunding(ctx, routeRes.CallerModelPassthrough, routeRes.Decision.Provider), r.Context(), feats.Model, routeRes)
 	ctx = withCodexPickFunding(ctx, routeRes.Decision.Model, routeRes.Decision.Provider)
 	ctx = withTurnOverloadProbe(ctx, s.throttling.Overload, routeRes)
 	ctx = withRouteSessionState(ctx, routeRes)

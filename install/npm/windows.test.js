@@ -282,9 +282,9 @@ test("the Windows wrapper probes Git Bash without profile or BASH_ENV banners", 
     "node:path": path.win32,
   };
   assert.throws(() => vm.runInNewContext(fs.readFileSync(path.join(packageDirectory, "bin.js"), "utf8"), { require: (module) => modules[module], __dirname: "C:\\package", process: processStub, console }), (error) => error === exitSignal);
-  const installerCall = spawnCalls.find((call) => call.args.includes("C:\\package\\uninstall.sh"));
+  const installerCall = spawnCalls.find((call) => call.args.includes("C:\\package\\install.sh"));
   assert.equal(installerCall.executable, gitBash);
-  assert.deepEqual(Array.from(installerCall.args), ["C:\\package\\uninstall.sh", "--claude"]);
+  assert.deepEqual(Array.from(installerCall.args), ["C:\\package\\install.sh", "--uninstall", "--claude"]);
 });
 
 function readClaudeSettings(home) {
