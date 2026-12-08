@@ -280,6 +280,10 @@ function installClaude(paths, baseUrl, key, email, attribution) {
   } else {
     settings.env.ANTHROPIC_CUSTOM_HEADERS = [...previousHeaders, ...routerHeaders].filter(Boolean).join("\n");
   }
+  const subagentEnv = paths.localConfig ? localSettings.env : settings.env;
+  if (!subagentEnv.CLAUDE_CODE_SUBAGENT_MODEL || isClaudeWeaveAuto(subagentEnv.CLAUDE_CODE_SUBAGENT_MODEL)) {
+    subagentEnv.CLAUDE_CODE_SUBAGENT_MODEL = claudeWeaveAutoModel;
+  }
   settings.env.ENABLE_TOOL_SEARCH = "true";
   settings.env.CLAUDE_CODE_AUTO_MODE_SERVER = "0";
   const modelSettings = localSettings || settings;
@@ -409,7 +413,14 @@ function uninstall(paths, target) {
     restoreField(settings.env, "ANTHROPIC_BASE_URL", state.env?.ANTHROPIC_BASE_URL, state.installedBaseUrl || settings.env?.ANTHROPIC_BASE_URL);
     restoreField(settings.env, "ENABLE_TOOL_SEARCH", state.env?.ENABLE_TOOL_SEARCH, "true");
     restoreField(settings.env, "CLAUDE_CODE_AUTO_MODE_SERVER", state.env?.CLAUDE_CODE_AUTO_MODE_SERVER, "0");
-    for (const layer of [settings, localSettings]) if (layer) stripClaudeWeaveAuto(layer);
+    for (const layer of [settings, localSettings]) {
+      if (!layer) continue;
+      stripClaudeWeaveAuto(layer);
+      if (layer.env && isClaudeWeaveAuto(layer.env.CLAUDE_CODE_SUBAGENT_MODEL)) {
+        delete layer.env.CLAUDE_CODE_SUBAGENT_MODEL;
+        if (!Object.keys(layer.env).length) delete layer.env;
+      }
+    }
     const customHeaders = (headerBlock, originalAppHeaders) => {
       const preservedHeaders = (headerBlock || "").split("\n").filter((header) => !/^X-Weave-(?:Router-Key|User-Email|User-Name|Model-Passthrough):/i.test(header) && !/^X-App:\s*claude-code\s*$/i.test(header));
       if (!preservedHeaders.some((header) => /^X-App:/i.test(header))) preservedHeaders.push(...(originalAppHeaders || []));
