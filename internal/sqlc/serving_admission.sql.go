@@ -107,7 +107,7 @@ func (q *Queries) GetServingCredentialForAdmission(ctx context.Context, arg GetS
 }
 
 const getServingInstallationForAdmission = `-- name: GetServingInstallationForAdmission :one
-SELECT id, allowed_models, excluded_models, excluded_providers, routing_strategy FROM router.model_router_installations
+SELECT id, allowed_models, excluded_models, excluded_providers, routing_strategy, pool_subject_id FROM router.model_router_installations
 WHERE id = $1::uuid AND deleted_at IS NULL
 FOR SHARE
 `
@@ -118,11 +118,12 @@ type GetServingInstallationForAdmissionRow struct {
 	ExcludedModels    []string
 	ExcludedProviders []string
 	RoutingStrategy   *string
+	PoolSubjectID     pgtype.UUID
 }
 
 // Admission shares the installation lock; assignment changes take its exclusive lock first.
 //
-//	SELECT id, allowed_models, excluded_models, excluded_providers, routing_strategy FROM router.model_router_installations
+//	SELECT id, allowed_models, excluded_models, excluded_providers, routing_strategy, pool_subject_id FROM router.model_router_installations
 //	WHERE id = $1::uuid AND deleted_at IS NULL
 //	FOR SHARE
 func (q *Queries) GetServingInstallationForAdmission(ctx context.Context, installationID uuid.UUID) (GetServingInstallationForAdmissionRow, error) {
@@ -134,6 +135,7 @@ func (q *Queries) GetServingInstallationForAdmission(ctx context.Context, instal
 		&i.ExcludedModels,
 		&i.ExcludedProviders,
 		&i.RoutingStrategy,
+		&i.PoolSubjectID,
 	)
 	return i, err
 }

@@ -30,6 +30,7 @@ func ClassifyDispatchError(err error) (ingress.DispatchErrorClass, bool) {
 	var forcedClusterUnservable *policy.ForcedClusterUnservableError
 	var resolution *policy.ResolutionError
 	var compactionUnservable *CompactionUnservableError
+	var allowanceSpent *credentials.IncludedAllowanceSpentError
 	switch {
 	case errors.Is(err, auth.ErrAnthropicFederationUnavailable):
 		return ingress.DispatchErrorClass{Kind: ingress.DispatchErrorAnthropicFederationUnavailable, Status: http.StatusServiceUnavailable, Message: "Anthropic workload federation is unavailable.", RetryAfter: true}, true
@@ -52,6 +53,10 @@ func ClassifyDispatchError(err error) (ingress.DispatchErrorClass, bool) {
 			"warn", "Rejected forced Claude turn: subscriptions refused third-party client"), true
 	case credentials.SubscriptionLaneRefused(err):
 		return subscriptionLaneRefusalClass(err), true
+	case weaveCreditsAllowanceSpent(err, &allowanceSpent):
+		return refusalClass(ingress.DispatchErrorWeaveCreditsDisabled, refusal.WeaveCreditsDisabled,
+			includedAllowanceSpentMessage(allowanceSpent),
+			"warn", "Request refused: included allowance spent and Weave credits disabled"), true
 	case errors.Is(err, credentials.ErrWeaveCreditsDisabled):
 		return refusalClass(ingress.DispatchErrorWeaveCreditsDisabled, refusal.WeaveCreditsDisabled,
 			"Weave credits are turned off for your organization, and none of your plans or provider API keys can serve this request. Connect a provider key or plan for this model, or allow Weave credits in settings. Provider keys: "+refusal.ProvidersURL,
@@ -297,6 +302,10 @@ func includedAllowanceSpentMessage(e *credentials.IncludedAllowanceSpentError) s
 		return message
 	}
 	return message + " To keep routing until then, add credits: " + topUpURL
+}
+
+func weaveCreditsAllowanceSpent(err error, allowanceSpent **credentials.IncludedAllowanceSpentError) bool {
+	return errors.As(err, allowanceSpent) && errors.Is((*allowanceSpent).OrgGate, credentials.ErrWeaveCreditsDisabled)
 }
 
 func noEligibleProviderClass() ingress.DispatchErrorClass {

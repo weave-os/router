@@ -8,6 +8,7 @@ import (
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/subscriptions"
+	"weave-os/router/internal/subscriptions/entitlement"
 )
 
 func SubscriptionServableProviders(ctx context.Context, headers http.Header) map[string]struct{} {
@@ -72,9 +73,16 @@ func ApplyWeaveCreditsPolicy(ctx context.Context, enabled map[string]struct{}) (
 		}
 	}
 	if len(out) == 0 {
-		return nil, ErrWeaveCreditsDisabled
+		return nil, weaveCreditsDisabledError(ctx)
 	}
 	return out, nil
+}
+
+func weaveCreditsDisabledError(ctx context.Context) error {
+	if window, spent := entitlement.SpentWindowFromContext(ctx); spent {
+		return &IncludedAllowanceSpentError{Window: window, OrgGate: ErrWeaveCreditsDisabled}
+	}
+	return ErrWeaveCreditsDisabled
 }
 
 func UsableBYOK(ctx context.Context, provider string) *requestcontext.Credentials {

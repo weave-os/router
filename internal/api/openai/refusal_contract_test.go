@@ -8,6 +8,7 @@ import (
 	"weave-os/router/internal/proxy"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/eligibility"
+	"weave-os/router/internal/subscriptions/entitlement"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -25,6 +26,7 @@ func TestRefusalContract_OpenAIType(t *testing.T) {
 		{err: credentials.ErrSpendCapSubscriptionUnavailable, want: "api_error"},
 		{err: credentials.ErrCreditsExhaustedSubscriptionUnavailable, want: "api_error"},
 		{err: credentials.ErrWeaveCreditsDisabled, want: "api_error"},
+		{err: &credentials.IncludedAllowanceSpentError{Window: entitlement.SpentWindow{Plan: entitlement.PlanMax, Kind: entitlement.PeriodKindSixHour}, OrgGate: credentials.ErrWeaveCreditsDisabled}, want: "api_error"},
 		{err: credentials.ErrClaudeEnterpriseSubscriptionUnavailable, want: "api_error"},
 		{err: credentials.ErrSubscriptionPoolExhausted, want: "api_error"},
 		{err: credentials.ErrSubscriptionPoolThrottled, want: "api_error"},
