@@ -253,7 +253,12 @@ function installClaude(paths, baseUrl, key, email, attribution) {
   const localSettings = paths.localConfig ? readJson(paths.localConfig) : null;
   const state = readJson(paths.state);
   state.env ||= {};
-  for (const field of ["ANTHROPIC_BASE_URL", "ENABLE_TOOL_SEARCH", "CLAUDE_CODE_AUTO_MODE_SERVER"]) state.env[field] ||= { exists: Object.hasOwn(settings.env || {}, field), value: settings.env?.[field] };
+  // Earlier installs opted out of auto mode's server-side review; the router forwards it now.
+  if (state.env.CLAUDE_CODE_AUTO_MODE_SERVER) {
+    restoreField(settings.env, "CLAUDE_CODE_AUTO_MODE_SERVER", state.env.CLAUDE_CODE_AUTO_MODE_SERVER, "0");
+    delete state.env.CLAUDE_CODE_AUTO_MODE_SERVER;
+  }
+  for (const field of ["ANTHROPIC_BASE_URL", "ENABLE_TOOL_SEARCH"]) state.env[field] ||= { exists: Object.hasOwn(settings.env || {}, field), value: settings.env?.[field] };
   state.attribution ||= Object.fromEntries(Object.keys(claudeAttribution).map((field) => [field, { exists: Object.hasOwn(settings.attribution || {}, field), value: settings.attribution?.[field] }]));
   state.originalAppHeaders ||= {
     config: (settings.env?.ANTHROPIC_CUSTOM_HEADERS || "").split("\n").filter((header) => /^X-App:/i.test(header)),
@@ -281,7 +286,6 @@ function installClaude(paths, baseUrl, key, email, attribution) {
     settings.env.ANTHROPIC_CUSTOM_HEADERS = [...previousHeaders, ...routerHeaders].filter(Boolean).join("\n");
   }
   settings.env.ENABLE_TOOL_SEARCH = "true";
-  settings.env.CLAUDE_CODE_AUTO_MODE_SERVER = "0";
   const modelSettings = localSettings || settings;
   const modelUnset = !process.env.ANTHROPIC_MODEL && [settings, localSettings, readJson(path.join(process.env.USERPROFILE || process.env.HOME, ".claude", "settings.json"))].every((layer) => !layer || (!Object.hasOwn(layer, "model") && !layer.env?.ANTHROPIC_MODEL));
   modelSettings.modelPicker = { ...(modelSettings.modelPicker || {}) };
