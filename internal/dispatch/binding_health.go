@@ -3,13 +3,11 @@ package dispatch
 import (
 	"context"
 	"log/slog"
-	"net/http"
 	"sync"
 	"time"
 
 	"weave-os/router/internal/inference"
 	"weave-os/router/internal/observability"
-	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router/catalog"
 )
@@ -22,25 +20,28 @@ type bindingKey struct {
 type BindingHealth struct {
 	ttl    time.Duration
 	now    func() time.Time
-	struck sync.Map
+	mu     sync.Mutex
+	struck map[bindingKey]time.Time
 }
 
 func NewBindingHealth(ttl time.Duration, now func() time.Time) *BindingHealth {
 	if now == nil {
 		now = time.Now
 	}
-	return &BindingHealth{ttl: ttl, now: now}
+	return &BindingHealth{ttl: ttl, now: now, struck: map[bindingKey]time.Time{}}
 }
 
 func (h *BindingHealth) enabled() bool {
-	return h != nil && h.ttl > 0 && h.now != nil
+	return h != nil && h.ttl > 0
 }
 
 func (h *BindingHealth) Strike(provider, upstreamID string) {
 	if !h.enabled() || provider == "" || upstreamID == "" {
 		return
 	}
-	h.struck.Store(bindingKey{provider: provider, upstreamID: upstreamID}, h.now().Add(h.ttl))
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.struck[bindingKey{provider: provider, upstreamID: upstreamID}] = h.now().Add(h.ttl)
 }
 
 func (h *BindingHealth) Struck(provider, upstreamID string) bool {
@@ -48,30 +49,32 @@ func (h *BindingHealth) Struck(provider, upstreamID string) bool {
 		return false
 	}
 	key := bindingKey{provider: provider, upstreamID: upstreamID}
-	value, ok := h.struck.Load(key)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	expiry, ok := h.struck[key]
 	if !ok {
 		return false
 	}
-	expiry, _ := value.(time.Time)
 	if h.now().Before(expiry) {
 		return true
 	}
-	h.struck.CompareAndDelete(key, value)
+	delete(h.struck, key)
 	return false
 }
 
 func (h *BindingHealth) Usable(catalogID string, bindings []catalog.ProviderBinding) []catalog.ProviderBinding {
-	return h.usable(nil, catalogID, bindings)
+	return h.usable(nil, catalogID, bindings, nil)
 }
 
-func (h *BindingHealth) usable(log *slog.Logger, catalogID string, bindings []catalog.ProviderBinding) []catalog.ProviderBinding {
+func (h *BindingHealth) usable(log *slog.Logger, catalogID string, bindings []catalog.ProviderBinding, callerFunded map[string]struct{}) []catalog.ProviderBinding {
 	if !h.enabled() || len(bindings) < 2 {
 		return bindings
 	}
 	kept := make([]catalog.ProviderBinding, 0, len(bindings))
 	var skipped []catalog.ProviderBinding
 	for _, binding := range bindings {
-		if h.Struck(binding.Provider, boundUpstreamID(catalogID, binding)) {
+		_, funded := callerFunded[binding.Provider]
+		if !funded && h.Struck(binding.Provider, boundUpstreamID(catalogID, binding)) {
 			skipped = append(skipped, binding)
 			continue
 		}
@@ -83,17 +86,15 @@ func (h *BindingHealth) usable(log *slog.Logger, catalogID string, bindings []ca
 	if log == nil {
 		return kept
 	}
+	model, _ := catalog.ByID(catalogID)
 	for _, binding := range skipped {
-		log.Info("Skipping binding in model_not_found cooldown", "provider", binding.Provider, "model", catalogID)
+		log.Info("Skipping binding in model_not_found cooldown", "provider", binding.Provider, "model", model.ID)
 	}
 	return kept
 }
 
-func (h *BindingHealth) recordAttemptFailure(ctx context.Context, target inference.Target, err error) {
-	if !h.enabled() || upstreamStatus(err) != http.StatusNotFound || !providers.IsUpstreamModelNotFound(err) {
-		return
-	}
-	if !deploymentKeyedAttempt(ctx) {
+func (h *BindingHealth) recordAttemptFailure(ctx context.Context, target inference.Target) {
+	if !h.enabled() || !deploymentKeyedAttempt(ctx) {
 		return
 	}
 	upstreamID := catalog.UpstreamIDFor(target.CatalogID, target.UpstreamID)
@@ -104,7 +105,7 @@ func (h *BindingHealth) recordAttemptFailure(ctx context.Context, target inferen
 func (e *Executor) failedAttemptReason(ctx context.Context, target inference.Target, err error) string {
 	reason := failureReason(err)
 	if reason == FailureReasonUpstreamModelNotFound {
-		e.bindingHealth.recordAttemptFailure(ctx, target, err)
+		e.bindingHealth.recordAttemptFailure(ctx, target)
 	}
 	return reason
 }

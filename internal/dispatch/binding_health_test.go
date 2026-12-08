@@ -380,6 +380,30 @@ func TestOrderedBindings_SkipsStruckBindings(t *testing.T) {
 		assert.Equal(t, []string{first.Provider}, providersOf(got))
 	})
 
+	t.Run("struck binding stays for a customer-keyed provider", func(t *testing.T) {
+		health := dispatch.NewBindingHealth(cooldownTTL, clock.Now)
+		health.Strike(first.Provider, catalog.UpstreamIDFor(model, first.UpstreamID))
+		got := dispatch.OrderedBindings(dispatch.BindingRequest{
+			Decision:                 router.Decision{Model: model, Provider: first.Provider},
+			DeploymentKeyedProviders: available,
+			CustomerKeyedProviders:   keyed(first.Provider),
+			Health:                   health,
+		})
+		assert.Equal(t, []string{first.Provider, second.Provider}, providersOf(got))
+	})
+
+	t.Run("struck binding stays when a subscription serves the routed provider", func(t *testing.T) {
+		health := dispatch.NewBindingHealth(cooldownTTL, clock.Now)
+		health.Strike(first.Provider, catalog.UpstreamIDFor(model, first.UpstreamID))
+		got := dispatch.OrderedBindings(dispatch.BindingRequest{
+			Decision:                 router.Decision{Model: model, Provider: first.Provider},
+			DeploymentKeyedProviders: available,
+			SubscriptionServes:       true,
+			Health:                   health,
+		})
+		assert.Equal(t, []string{first.Provider, second.Provider}, providersOf(got))
+	})
+
 	t.Run("all struck keeps order", func(t *testing.T) {
 		health := dispatch.NewBindingHealth(cooldownTTL, clock.Now)
 		health.Strike(first.Provider, catalog.UpstreamIDFor(model, first.UpstreamID))
