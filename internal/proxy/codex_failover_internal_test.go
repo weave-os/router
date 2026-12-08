@@ -405,6 +405,13 @@ func TestCodexLoginResetFallsBackToTheObservedReset(t *testing.T) {
 		"a pool error without resets_at keeps the reset the observer already saw for the caller's login")
 }
 
+func TestCodexLoginResetIgnoresAnOverflowingResetsInSeconds(t *testing.T) {
+	now := time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)
+	spent := &providers.UpstreamErrorResponse{Status: http.StatusTooManyRequests, Body: []byte(`{"error":{"type":"usage_limit_reached","resets_in_seconds":9223372036854775807}}`)}
+
+	assert.True(t, codexLoginReset(codexSubscriptionTestCtx(), http.Header{}, nil, spent, now).IsZero())
+}
+
 func TestCodexLoginResetReadsResetsInSeconds(t *testing.T) {
 	now := time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)
 	spent := &providers.UpstreamErrorResponse{Status: http.StatusTooManyRequests, Body: []byte(`{"error":{"type":"usage_limit_reached","resets_in_seconds":3600}}`)}

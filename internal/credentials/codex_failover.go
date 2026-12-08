@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"time"
 
@@ -107,7 +108,7 @@ func CodexQuotaResetAsOf(err error, now time.Time) (time.Time, bool) {
 		return time.Time{}, false
 	case quota.ResetsAt > 0:
 		return time.Unix(quota.ResetsAt, 0).UTC(), true
-	case quota.ResetsInSeconds > 0:
+	case quota.ResetsInSeconds > 0 && quota.ResetsInSeconds <= int64(math.MaxInt64/time.Second):
 		return now.Add(time.Duration(quota.ResetsInSeconds) * time.Second), true
 	default:
 		return time.Time{}, true
