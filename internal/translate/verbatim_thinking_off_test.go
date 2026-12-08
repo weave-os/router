@@ -46,7 +46,7 @@ func TestPrepareAnthropicVerbatim_DisabledThinkingUsesTheModelsOffSwitch(t *test
 		{model: "claude-sonnet-5-5", sets: map[string]string{"thinking": `{"type":"between_tools"}`}},
 		{model: "claude-opus-5-5", sets: map[string]string{"thinking": `{"type":"adaptive"}`, "output_config": `{"effort":"low"}`}},
 		{model: "claude-fable-5", sets: map[string]string{"thinking": `{"type":"adaptive"}`, "output_config": `{"effort":"low"}`}},
-		{model: "claude-fable-5-1", sets: map[string]string{"thinking": `{"type":"adaptive"}`, "output_config": `{"effort":"low"}`}},
+		{model: "claude-fable-5-2", sets: map[string]string{"thinking": `{"type":"adaptive"}`, "output_config": `{"effort":"low"}`}},
 		{model: "claude-fable-5-2", sets: map[string]string{"thinking": `{"type":"adaptive"}`, "output_config": `{"effort":"low"}`}},
 		{model: "claude-mythos-5-2", sets: map[string]string{"thinking": `{"type":"adaptive"}`, "output_config": `{"effort":"low"}`}},
 		{model: "claude-opus-5"},
