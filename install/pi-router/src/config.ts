@@ -135,10 +135,10 @@ function gitConfig(key: string): string | undefined {
 
 let cachedIdentity: Identity | undefined;
 
-/** Resolve user identity the same way the installer does: env overrides, then git config. */
+/** Resolve identity: email only from WEAVE_USER_EMAIL, name from env or git config. */
 export function resolveIdentity(): Identity {
 	if (cachedIdentity) return cachedIdentity;
-	const email = process.env.WEAVE_USER_EMAIL?.trim() || gitConfig("user.email");
+	const email = process.env.WEAVE_USER_EMAIL?.trim();
 	const name = process.env.WEAVE_USER_NAME?.trim() || gitConfig("user.name");
 	cachedIdentity = { email: email || undefined, name: name || undefined };
 	return cachedIdentity;
