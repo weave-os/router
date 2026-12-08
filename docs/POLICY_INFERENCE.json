@@ -1,6 +1,6 @@
 {
   "schema_version": "inference_policy_registry_v2",
-  "registry_revision": "sha256:123f337684067ec608f3aefa753170d5fbbff0c881d840435c92d19d821bb532",
+  "registry_revision": "sha256:5f527331c22a114f3b2f424f13e7bf69246a2e37ef23a3ace601a5227f07f8d9",
   "policies": [
     {
       "purpose": "agent_shadow_evaluation",
@@ -79,7 +79,7 @@
       "policy_id": "aux-auto-mode-review",
       "policy_revision": "1",
       "owner": "@steventohme",
-      "rationale": "Answer Claude Code's server-side auto-mode review on turns a non-Claude model served: through Weave-funded Fireworks when the installation allows Fireworks, else with Claude on the customer's own Anthropic credential; a failure marks the turn's tool uses unavailable so the client denies them.",
+      "rationale": "Answer Claude Code's server-side auto-mode review on turns served by a non-Claude model: through Weave-funded Fireworks when the installation allows Fireworks, else with Claude on the customer's own Anthropic credential; a failure marks the turn's tool uses unavailable so the client denies them.",
       "selection_strategy": "fixed_catalog",
       "candidate_source": "fixed_catalog",
       "fixed_catalog_models": [

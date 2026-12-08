@@ -36,7 +36,7 @@ func autoModeReviewPolicy(fixedConstraints []Constraint) PolicySpec {
 		PolicyID:           "aux-auto-mode-review",
 		PolicyRevision:     "1",
 		Owner:              inferencePolicyOwner,
-		Rationale:          "Answer Claude Code's server-side auto-mode review on turns a non-Claude model served: through Weave-funded Fireworks when the installation allows Fireworks, else with Claude on the customer's own Anthropic credential; a failure marks the turn's tool uses unavailable so the client denies them.",
+		Rationale:          "Answer Claude Code's server-side auto-mode review on turns served by a non-Claude model: through Weave-funded Fireworks when the installation allows Fireworks, else with Claude on the customer's own Anthropic credential; a failure marks the turn's tool uses unavailable so the client denies them.",
 		SelectionStrategy:  SelectionStrategyFixedCatalog,
 		CandidateSource:    CandidateSourceFixedCatalog,
 		FixedCatalogModels: []string{AutoModeReviewModel, AutoModeReviewClaudeModel},
