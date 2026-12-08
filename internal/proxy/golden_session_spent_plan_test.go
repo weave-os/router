@@ -199,10 +199,16 @@ func serveSessionTurns(t *testing.T, sc goldenScenario) []sessionTurn {
 // plan for a seat again, even after the spent seat's reset time.
 func TestSpentClaudePlanIsLeftForTheRestOfTheSession(t *testing.T) {
 	t.Parallel()
-	for _, sc := range goldenSessionSpentPlanScenarios()[:2] {
+	for i, sc := range goldenSessionSpentPlanScenarios()[:2] {
+		enterpriseOnly := i == 0
 		t.Run(sc.name, func(t *testing.T) {
 			t.Parallel()
-			for i, turn := range serveSessionTurns(t, sc) {
+			turns := serveSessionTurns(t, sc)
+			require.Contains(t, turns[0].routed, goldenAnthropicModel, "turn 1 tries the routed Claude model first")
+			if enterpriseOnly {
+				require.Positive(t, turns[0].claudeLeases, "turn 1 asks the Claude plan for a seat before leaving it")
+			}
+			for i, turn := range turns {
 				require.NotContains(t, turn.routed, goldenSecondClaudeModel, "turn %d walked a second model on the spent Claude plan", i+1)
 				require.Equal(t, "codex_subscription", turn.funding, "turn %d", i+1)
 				if i > 0 {

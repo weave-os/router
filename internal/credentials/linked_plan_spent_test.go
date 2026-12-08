@@ -2,6 +2,7 @@ package credentials_test
 
 import (
 	"context"
+	"net/http"
 	"testing"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/providers"
 	"weave-os/router/internal/subscriptions"
 )
 
@@ -23,4 +25,41 @@ func TestLinkedPlanSpentCountsThisTurnsQuotaProof(t *testing.T) {
 	credentials.RecordManagedQuotaProof(ctx, "claude-seat", now.Add(time.Hour))
 	require.True(t, credentials.LinkedPlanSpent(ctx, subscriptions.ProviderClaude, now, noOverage), "a seat that ran out during this turn spends the plan")
 	require.False(t, credentials.LinkedPlanSpent(ctx, subscriptions.ProviderClaude, now, func(credentials.ManagedSubscriptionCandidate) bool { return true }), "an overage seat keeps the plan")
+}
+
+func TestCallerLoginRunningOutLeavesRecoveringLinkedSeats(t *testing.T) {
+	now := time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)
+	cooling := now.Add(10 * time.Minute)
+	seats := func(accounts ...*auth.SubscriptionAccount) context.Context {
+		return credentials.WithManagedSubscriptionCandidates(credentials.WithManagedSubscriptionUsage(context.Background()), accounts)
+	}
+	coolingSeat := &auth.SubscriptionAccount{ID: "claude-seat", Provider: auth.SubscriptionProviderClaude, Enabled: true, State: auth.SubscriptionAccountStateCooldown, CooldownUntil: &cooling}
+	callerLogin := http.Header{"Authorization": {"Bearer sk-ant-oat01-caller"}}
+	noOverage := func(credentials.ManagedSubscriptionCandidate) bool { return false }
+
+	require.False(t, credentials.SessionPlanSpent(seats(coolingSeat), callerLogin, subscriptions.ProviderClaude, now, true, noOverage),
+		"the caller's own login running out leaves linked seats that are only cooling down")
+	require.True(t, credentials.SessionPlanSpent(seats(), callerLogin, subscriptions.ProviderClaude, now, true, noOverage),
+		"with no linked seat, the caller's spent login is the whole plan")
+	require.False(t, credentials.SessionPlanSpent(seats(coolingSeat), http.Header{}, subscriptions.ProviderClaude, now, true, noOverage),
+		"one linked seat failing leaves no plan while a sibling seat is only cooling down")
+	spentSeat := &auth.SubscriptionAccount{ID: "claude-seat", Provider: auth.SubscriptionProviderClaude, Enabled: true, State: auth.SubscriptionAccountStateExhausted, CooldownUntil: &cooling}
+	require.True(t, credentials.SessionPlanSpent(seats(spentSeat), http.Header{}, subscriptions.ProviderClaude, now, false, noOverage),
+		"a spent linked plan is left when the caller brings no login")
+}
+
+func TestOnlyAKnownEnterpriseSeatCarriesOverageAfterAFailure(t *testing.T) {
+	ctx := context.Background()
+	require.True(t, credentials.ClaudeSeatCarriesOverage(ctx, providers.SubscriptionPlanEnterprise))
+	require.False(t, credentials.ClaudeSeatCarriesOverage(ctx, providers.SubscriptionPlanUnknown))
+	require.False(t, credentials.ClaudeSeatCarriesOverage(ctx, providers.SubscriptionPlanMax))
+}
+
+func TestExhaustedSeatWithoutAResetTimeIsNotASpentPlan(t *testing.T) {
+	now := time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)
+	ctx := credentials.WithManagedSubscriptionCandidates(credentials.WithManagedSubscriptionUsage(context.Background()), []*auth.SubscriptionAccount{
+		{ID: "claude-seat", Provider: auth.SubscriptionProviderClaude, Enabled: true, State: auth.SubscriptionAccountStateExhausted},
+	})
+	require.False(t, credentials.LinkedPlanSpent(ctx, subscriptions.ProviderClaude, now, func(credentials.ManagedSubscriptionCandidate) bool { return false }),
+		"admission still serves an exhausted seat with no recorded reset")
 }

@@ -86,21 +86,29 @@ func LinkedPoolExhausted(ctx context.Context, pool subscriptions.Provider, now t
 	return SubscriptionPoolExhausted(ctx)
 }
 
-func LinkedPlanSpent(ctx context.Context, pool subscriptions.Provider, now time.Time, overageSeat func(ManagedSubscriptionCandidate) bool) bool {
+func LinkedPlanSpent(ctx context.Context, pool subscriptions.Provider, now time.Time, servesPastQuota func(ManagedSubscriptionCandidate) bool) bool {
 	candidates, _ := ctx.Value(ManagedSubscriptionCandidatesContextKey{}).([]ManagedSubscriptionCandidate)
 	turn, _ := ctx.Value(ManagedSubscriptionUsageContextKey{}).(*ManagedSubscriptionUsage)
 	spent := false
 	for _, candidate := range candidates {
-		exhausted := candidate.State == auth.SubscriptionAccountStateExhausted && (candidate.ResetAt.IsZero() || candidate.ResetAt.After(now)) && !(pool == subscriptions.ProviderClaude && requestcontext.SubscriptionExtraUsageFrom(ctx)) ||
+		exhausted := candidate.State == auth.SubscriptionAccountStateExhausted && candidate.ResetAt.After(now) ||
 			turn != nil && turn.QuotaExhaustedAccounts[candidate.AccountID].After(now)
 		switch {
 		case candidate.Provider != auth.SubscriptionProvider(pool):
 		case !candidate.Enabled || candidate.State == auth.SubscriptionAccountStateDisabled || candidate.State == auth.SubscriptionAccountStateReconnectRequired:
-		case exhausted && !overageSeat(candidate):
+		case exhausted && !servesPastQuota(candidate):
 			spent = true
 		default:
 			return false
 		}
 	}
 	return spent
+}
+
+func linkedSeatsConnected(ctx context.Context, pool subscriptions.Provider) bool {
+	candidates, _ := ctx.Value(ManagedSubscriptionCandidatesContextKey{}).([]ManagedSubscriptionCandidate)
+	return slices.ContainsFunc(candidates, func(candidate ManagedSubscriptionCandidate) bool {
+		return candidate.Provider == auth.SubscriptionProvider(pool) && candidate.Enabled &&
+			candidate.State != auth.SubscriptionAccountStateDisabled && candidate.State != auth.SubscriptionAccountStateReconnectRequired
+	})
 }

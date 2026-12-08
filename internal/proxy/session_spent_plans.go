@@ -7,6 +7,8 @@ import (
 
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/subscriptions"
 )
@@ -14,18 +16,17 @@ import (
 const sessionSpentPlanHold = 24 * time.Hour
 
 type sessionPlanLedger struct {
-	owner       string
-	now         time.Time
-	spent       *credentials.SessionSpentPlans
-	admission   seatAdmission
-	callerPlans map[subscriptions.Provider]bool
+	owner     string
+	now       time.Time
+	headers   http.Header
+	spent     *credentials.SessionSpentPlans
+	admission seatAdmission
 }
 
 func sessionPlanLedgerOf(ctx context.Context, s *Service, headers http.Header) sessionPlanLedger {
-	codex, claude := credentials.PresentSubscriptionTokens(ctx, headers)
 	return sessionPlanLedger{
-		owner: sessionHoldOwner(ctx), now: s.clock.Now(), spent: &s.credentials.SessionSpentPlans, admission: seatAdmissionOf(s),
-		callerPlans: map[subscriptions.Provider]bool{subscriptions.ProviderCodex: codex != "", subscriptions.ProviderClaude: claude != ""},
+		owner: sessionHoldOwner(ctx), now: s.clock.Now(), headers: headers,
+		spent: &s.credentials.SessionSpentPlans, admission: seatAdmissionOf(s),
 	}
 }
 
@@ -55,9 +56,7 @@ func (l sessionPlanLedger) withoutSpentPlans(ctx context.Context, models []strin
 
 func (l sessionPlanLedger) leaveRecorded(ctx context.Context) {
 	for _, pool := range []subscriptions.Provider{subscriptions.ProviderClaude, subscriptions.ProviderCodex} {
-		if !l.callerPlans[pool] && credentials.LinkedPlanSpent(ctx, pool, l.now, func(candidate credentials.ManagedSubscriptionCandidate) bool {
-			return pool == subscriptions.ProviderClaude && credentials.ClaudeSeatMayCarryOverage(ctx, l.admission.claudePlans.SeatPlan(candidate.AccountID))
-		}) {
+		if credentials.SessionPlanSpent(ctx, l.headers, pool, l.now, false, l.servesPastQuota(ctx, pool, credentials.ClaudeSeatMayCarryOverage)) {
 			l.leave(ctx, pool)
 		}
 	}
@@ -65,14 +64,19 @@ func (l sessionPlanLedger) leaveRecorded(ctx context.Context) {
 
 func (l sessionPlanLedger) leaveFailed(ctx context.Context, provider, model string, codexPlanSpent bool) {
 	pool, compatible := credentials.ManagedSubscriptionProviderFromUpstream(provider, model)
-	switch {
-	case !compatible:
-	case pool == subscriptions.ProviderCodex && codexPlanSpent:
+	if compatible && credentials.SessionPlanSpent(ctx, l.headers, pool, l.now, pool == subscriptions.ProviderCodex && codexPlanSpent, l.servesPastQuota(ctx, pool, credentials.ClaudeSeatCarriesOverage)) {
 		l.leave(ctx, pool)
-	case pool == subscriptions.ProviderClaude && !l.callerPlans[pool] && credentials.LinkedPlanSpent(ctx, pool, l.now, func(candidate credentials.ManagedSubscriptionCandidate) bool {
-		return l.admission.enterpriseSeat(ctx, candidate, provider, model)
-	}):
-		l.leave(ctx, pool)
+	}
+}
+func (l sessionPlanLedger) servesPastQuota(ctx context.Context, pool subscriptions.Provider, claudeOverage func(context.Context, providers.SubscriptionPlan) bool) func(credentials.ManagedSubscriptionCandidate) bool {
+	return func(candidate credentials.ManagedSubscriptionCandidate) bool {
+		switch pool {
+		case subscriptions.ProviderCodex:
+			return l.admission.codexExtraCredits
+		case subscriptions.ProviderClaude:
+			return requestcontext.SubscriptionExtraUsageFrom(ctx) || claudeOverage(ctx, l.admission.claudePlans.SeatPlan(candidate.AccountID))
+		}
+		return false
 	}
 }
 
