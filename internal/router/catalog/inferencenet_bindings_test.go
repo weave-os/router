@@ -22,17 +22,29 @@ func TestInferenceNetBindingsResolve(t *testing.T) {
 }
 
 func TestInferenceNetBindingMetadata(t *testing.T) {
-	for _, tc := range []struct {
+	cases := []struct {
 		id, upstreamID string
 		window         int
 		input, output  float64
 		cacheRead      float64
 	}{
+		{"deepseek/deepseek-v4-flash", "deepseek-v4-flash", 1_000_000, 0.23, 0.62, 0.0028},
+		{"deepseek/deepseek-v4-flash-0731", "deepseek-v4-flash-0731", 1_048_575, 0.53, 1.58, 0.017},
+		{"deepseek/deepseek-v4-pro", "deepseek-v4-pro", 1_048_576, 2.10, 4.20, 0.003625},
+		{"deepseek/deepseek-v4-pro-0813", "deepseek-v4-pro-0813", 1_048_576, 1.32, 3.96, 0.044},
+		{"deepseek/deepseek-v4.1-flash", "deepseek-v4.1-flash", 1_040_000, 0.103, 0.60, 0.007},
 		{"deepseek/deepseek-v4.1-flash-1017", "deepseek-v4.1-flash-1017", 1_040_000, 0.08, 0.635, 0.007},
+		{"minimax/minimax-m3.1-flash", "minimax-m3.1-flash", 1_000_000, 0.10, 0.50, 0.005},
+		{"moonshotai/kimi-k2.6", "kimi-k2.6", 262_144, 1.25, 5.30, 0.21},
+		{"moonshotai/kimi-k3", "moonshotai/kimi-k3", 1_048_576, 1.07, 15.00, 0.107},
 		{"moonshotai/kimi-k3.1", "moonshotai/kimi-k3.1-pro", 1_048_576, 1.80, 9.00, 0.198},
+		{"qwen/qwen3.7-plus", "qwen3.7-plus", 262_144, 0.40, 1.60, 0.08},
+		{"z-ai/glm-5.2", "glm-5.2", 1_048_576, 1.30, 4.40, 0.20},
 		{"z-ai/glm-5.3", "glm-5.3", 1_048_576, 0.32, 3.00, 0.064},
 		{"z-ai/glm-5.3-flash", "glm-5.3-flash", 1_048_576, 0.10, 0.35, 0.029},
-	} {
+	}
+	require.Len(t, cases, len(inferenceNetBindings))
+	for _, tc := range cases {
 		t.Run(tc.id, func(t *testing.T) {
 			got, ok := BindingFor(tc.id, providers.ProviderInferenceNet)
 			require.True(t, ok)

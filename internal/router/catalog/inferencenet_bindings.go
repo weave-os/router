@@ -15,7 +15,7 @@ var inferenceNetBindings = map[string][]ProviderBinding{
 	},
 	"deepseek/deepseek-v4-pro": {
 		{Provider: providers.ProviderInferenceNet, UpstreamID: "deepseek-v4-pro",
-			Price: Pricing{InputUSDPer1M: 2.10, OutputUSDPer1M: 4.20, CacheReadMultiplier: 0.0036 / 2.10}},
+			Price: Pricing{InputUSDPer1M: 2.10, OutputUSDPer1M: 4.20, CacheReadMultiplier: 0.003625 / 2.10}},
 	},
 	"deepseek/deepseek-v4-pro-0813": {
 		{Provider: providers.ProviderInferenceNet, UpstreamID: "deepseek-v4-pro-0813",
@@ -35,10 +35,6 @@ var inferenceNetBindings = map[string][]ProviderBinding{
 		{Provider: providers.ProviderInferenceNet, UpstreamID: "minimax-m3.1-flash",
 			Price: Pricing{InputUSDPer1M: 0.10, OutputUSDPer1M: 0.50, CacheReadMultiplier: 0.05}},
 	},
-	"moonshotai/kimi-k2.5": {
-		{Provider: providers.ProviderInferenceNet, UpstreamID: "kimi-k2.5",
-			Price: Pricing{InputUSDPer1M: 0.80, OutputUSDPer1M: 3.95, CacheReadMultiplier: 0.13 / 0.80}},
-	},
 	"moonshotai/kimi-k2.6": {
 		{Provider: providers.ProviderInferenceNet, UpstreamID: "kimi-k2.6",
 			Price: Pricing{InputUSDPer1M: 1.25, OutputUSDPer1M: 5.30, CacheReadMultiplier: 0.21 / 1.25}},
@@ -54,10 +50,6 @@ var inferenceNetBindings = map[string][]ProviderBinding{
 	"qwen/qwen3.7-plus": {
 		{Provider: providers.ProviderInferenceNet, UpstreamID: "qwen3.7-plus",
 			Price: Pricing{InputUSDPer1M: 0.40, OutputUSDPer1M: 1.60, CacheReadMultiplier: 0.20}},
-	},
-	"z-ai/glm-5": {
-		{Provider: providers.ProviderInferenceNet, UpstreamID: "glm-5",
-			Price: Pricing{InputUSDPer1M: 0.95, OutputUSDPer1M: 2.55, CacheReadMultiplier: 0.20 / 0.95}},
 	},
 	"z-ai/glm-5.2": {
 		{Provider: providers.ProviderInferenceNet, UpstreamID: "glm-5.2",
