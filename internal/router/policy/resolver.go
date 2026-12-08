@@ -99,6 +99,7 @@ type ResolvedCandidates struct {
 	Diagnostics         []Diagnostic
 	bindingsByCatalogID map[string][]resolvedBinding
 	retiredRosterIDs    []string
+	retiredArmSuccessor map[string]string
 }
 
 func (r ResolvedCandidates) BindingsForCatalog(catalogID string) []Binding {
@@ -395,9 +396,16 @@ func (r *Resolver) offerSuccessorsUnderRetiredArms(resolved *ResolvedCandidates)
 		if !known || !serving {
 			continue
 		}
-		binding, offered := resolved.ByRosterID[r.mapper(successorModel)]
-		retiredRosterID := r.mapper(retiredModel)
-		if !offered || retiredRosterID == "" {
+		successorRosterID, retiredRosterID := r.mapper(successorModel), r.mapper(retiredModel)
+		if retiredRosterID == "" || successorRosterID == "" {
+			continue
+		}
+		if resolved.retiredArmSuccessor == nil {
+			resolved.retiredArmSuccessor = make(map[string]string, len(catalog.RetiredModels))
+		}
+		resolved.retiredArmSuccessor[retiredRosterID] = successorRosterID
+		binding, offered := resolved.ByRosterID[successorRosterID]
+		if !offered {
 			continue
 		}
 		if _, taken := resolved.ByRosterID[retiredRosterID]; taken {
@@ -419,6 +427,13 @@ func imageEligibleBindings(bindings []catalog.IndexedBinding, imageCount int) []
 		}
 	}
 	return filtered
+}
+
+func (r ResolvedCandidates) currentRosterID(rosterID string) string {
+	if successor, retired := r.retiredArmSuccessor[rosterID]; retired {
+		return successor
+	}
+	return rosterID
 }
 
 func (r ResolvedCandidates) BindingForSelection(armID, rosterID string) (Binding, bool) {

@@ -80,7 +80,7 @@ func RescueCoolingPool(overrides map[string][]string, groups []PreviewGroup, res
 		}
 		for _, arm := range group.RosterArms {
 			rosterID, _ := splitEffort(arm)
-			model, eligible := softExcluded[rosterID]
+			model, eligible := softExcluded[resolved.currentRosterID(rosterID)]
 			if !eligible {
 				continue
 			}

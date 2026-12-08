@@ -46,3 +46,18 @@ func TestPolicyArmOfRetiredModelServesItsSuccessor(t *testing.T) {
 	assert.Equal(t, "claude-fable-5-2", decision.Model)
 	assert.Equal(t, providers.ProviderAnthropic, decision.Provider)
 }
+
+func TestCoolingRescueOffersTheSuccessorUnderARetiredArm(t *testing.T) {
+	resolver := policy.NewResolver(
+		set("claude-fable-5-2", "claude-sonnet-5"),
+		set(providers.ProviderAnthropic),
+		armid.ForModel,
+		policy.ManagedProviderPolicy(),
+	)
+	resolved := resolver.Resolve(router.Request{Candidates: router.Candidates{
+		AutomaticExcludedModels: map[string]struct{}{"claude-fable-5-2": {}},
+	}})
+	groups := []policy.PreviewGroup{{Group: "maximum", RosterArms: []string{"anthropic/claude-fable-5.1"}}}
+
+	assert.Equal(t, []string{"claude-fable-5-2"}, policy.RescueCoolingPool(nil, groups, resolved))
+}
