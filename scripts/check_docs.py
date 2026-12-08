@@ -26,7 +26,6 @@ MODULE_ROOT = Path(__file__).resolve().parent.parent
 # Keeping the exceptions exact prevents them from masking any other broken link.
 KNOWN_MISSING_LINKS = {
     (Path("CONTRIBUTING.md"), "CODE_OF_CONDUCT.md"),
-    (Path("CONTRIBUTING.md"), "SECURITY.md"),
 }
 
 

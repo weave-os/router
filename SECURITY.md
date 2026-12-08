@@ -1,3 +1,6 @@
+Created: 2026-12-04
+Last edited: 2026-12-08
+
 # Security policy
 
 ## Reporting a vulnerability
