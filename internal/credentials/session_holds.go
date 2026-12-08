@@ -63,3 +63,8 @@ func (p *SessionSpentPlans) ResetPassed(owner string, pool subscriptions.Provide
 	plan, ok := p.cache().Get(sessionHoldKey(owner, pool))
 	return ok && !plan.resetAt.IsZero() && !now.Before(plan.resetAt)
 }
+
+func (p *SessionSpentPlans) MayHaveReset(owner string, pool subscriptions.Provider, now time.Time) bool {
+	plan, ok := p.cache().Get(sessionHoldKey(owner, pool))
+	return ok && !now.Before(plan.resetAt)
+}

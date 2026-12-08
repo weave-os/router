@@ -143,3 +143,16 @@ func TestResetPlanReturnsWhenTheRequestExcludesEveryOtherPlan(t *testing.T) {
 	_, lastResort := sessionAttemptModels(turn(claudeSeat, codexSeat), svc, http.Header{}, both, false, claudeOnly)
 	require.Contains(t, lastResort, stateClaudeModel, "a reset plan returns when the request rules out every other plan's models")
 }
+
+func TestSpentCodexLoginWithUnknownResetReturnsWhenItIsTheOnlySubscriptionLeft(t *testing.T) {
+	svc := wireCredentialPorts(&Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), clock: time.Now})
+	ctx := context.WithValue(codexSubscriptionTestCtx(), ClientIdentityContextKey{}, ClientIdentity{SessionID: "unknown-reset-codex-login-session"})
+	spent := &providers.UpstreamErrorResponse{Status: http.StatusTooManyRequests, Body: []byte(`{"error":{"type":"insufficient_quota"}}`)}
+	leaveFailedSubscriptionTarget(ctx, svc, http.Header{}, router.Decision{Provider: providers.ProviderOpenAI, Model: stateCodexModel}, spent)
+
+	attempt, _ := sessionAttemptModels(ctx, svc, http.Header{}, []string{stateClaudeModel, stateCodexModel}, false, admitsAll)
+	require.Equal(t, []string{stateClaudeModel}, attempt, "a spent login with no known reset is left while another plan can serve")
+
+	attempt, _ = sessionAttemptModels(ctx, svc, http.Header{}, []string{stateCodexModel}, false, admitsAll)
+	require.Equal(t, []string{stateCodexModel}, attempt, "a spent login with no known reset is retried rather than refusing the turn")
+}
