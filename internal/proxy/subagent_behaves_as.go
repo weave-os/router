@@ -17,7 +17,7 @@ import (
 )
 
 func weaveAutoBehavesAsModel() string {
-	return "claude-opus-5-5"
+	return routingpolicy.ForceModelAliases["opus"]
 }
 
 func canonicalBehavesAsCandidate(model string) string {
