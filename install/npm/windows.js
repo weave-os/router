@@ -258,6 +258,7 @@ function installClaude(paths, baseUrl, key, email, attribution) {
     restoreField(settings.env, "CLAUDE_CODE_AUTO_MODE_SERVER", state.env.CLAUDE_CODE_AUTO_MODE_SERVER, "0");
     delete state.env.CLAUDE_CODE_AUTO_MODE_SERVER;
   }
+  for (const layer of [settings, localSettings]) dropLegacyAutoModeOptOut(layer);
   for (const field of ["ANTHROPIC_BASE_URL", "ENABLE_TOOL_SEARCH"]) state.env[field] ||= { exists: Object.hasOwn(settings.env || {}, field), value: settings.env?.[field] };
   state.attribution ||= Object.fromEntries(Object.keys(claudeAttribution).map((field) => [field, { exists: Object.hasOwn(settings.attribution || {}, field), value: settings.attribution?.[field] }]));
   state.originalAppHeaders ||= {
@@ -412,7 +413,7 @@ function uninstall(paths, target) {
     if (!fs.existsSync(paths.state) && ![settings.env?.ANTHROPIC_CUSTOM_HEADERS, localSettings?.env?.ANTHROPIC_CUSTOM_HEADERS].some((headers) => /^X-Weave-Router-Key:/m.test(headers || ""))) return;
     restoreField(settings.env, "ANTHROPIC_BASE_URL", state.env?.ANTHROPIC_BASE_URL, state.installedBaseUrl || settings.env?.ANTHROPIC_BASE_URL);
     restoreField(settings.env, "ENABLE_TOOL_SEARCH", state.env?.ENABLE_TOOL_SEARCH, "true");
-    restoreField(settings.env, "CLAUDE_CODE_AUTO_MODE_SERVER", state.env?.CLAUDE_CODE_AUTO_MODE_SERVER, "0");
+    if (state.env?.CLAUDE_CODE_AUTO_MODE_SERVER) restoreField(settings.env, "CLAUDE_CODE_AUTO_MODE_SERVER", state.env.CLAUDE_CODE_AUTO_MODE_SERVER, "0");
     for (const layer of [settings, localSettings]) if (layer) stripClaudeWeaveAuto(layer);
     const customHeaders = (headerBlock, originalAppHeaders) => {
       const preservedHeaders = (headerBlock || "").split("\n").filter((header) => !/^X-Weave-(?:Router-Key|User-Email|User-Name|Model-Passthrough):/i.test(header) && !/^X-App:\s*claude-code\s*$/i.test(header));
@@ -491,6 +492,11 @@ function uninstall(paths, target) {
     }
     fs.rmSync(paths.state, { force: true });
   }
+}
+
+// Older installs that wrote the opt-out without tracking it left it beside the router key.
+function dropLegacyAutoModeOptOut(layer) {
+  if (layer?.env?.CLAUDE_CODE_AUTO_MODE_SERVER === "0" && /^X-Weave-Router-Key:/m.test(layer.env.ANTHROPIC_CUSTOM_HEADERS || "")) delete layer.env.CLAUDE_CODE_AUTO_MODE_SERVER;
 }
 
 function restoreField(record, field, savedValue, installedValue) {

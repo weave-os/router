@@ -56,7 +56,12 @@ toggle_project off
 test "$(auto_mode_server "$project/.claude/settings.local.json")" = "null"
 toggle_project on
 test "$(auto_mode_server "$project/.claude/settings.local.json")" = "null"
-claude_key_header="$(jq -r '.env.ANTHROPIC_CUSTOM_HEADERS' "$project/.claude/settings.local.json")"
-test -n "$claude_key_header" && test "$claude_key_header" != "null"
+jq -e '.env.ANTHROPIC_CUSTOM_HEADERS | test("X-Weave-Router-Key:")' "$project/.claude/settings.local.json" >/dev/null
+
+own_home="$work/own-opt-out"
+mkdir -p "$own_home/.claude"
+printf '{"env":{"CLAUDE_CODE_AUTO_MODE_SERVER":"0"}}\n' >"$own_home/.claude/settings.json"
+run_install "$own_home" --scope user
+test "$(auto_mode_server "$own_home/.claude/settings.json")" = "0"
 
 echo "Claude tool-search and auto-mode installer regression tests passed"

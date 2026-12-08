@@ -377,6 +377,26 @@ test("a Claude upgrade drops the legacy auto-mode server opt-out", async () => {
   assert.equal(JSON.parse(fs.readFileSync(settingsPath, "utf8")).env.CLAUDE_CODE_AUTO_MODE_SERVER, undefined);
 });
 
+test("a Claude upgrade drops an untracked opt-out beside the router key", async () => {
+  const home = path.join(temporaryHome, "claude-auto-mode-untracked");
+  const settingsPath = path.join(home, ".claude", "settings.json");
+  fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
+  fs.writeFileSync(settingsPath, JSON.stringify({ env: { ANTHROPIC_CUSTOM_HEADERS: "X-Weave-Router-Key: old-key", CLAUDE_CODE_AUTO_MODE_SERVER: "0" } }));
+  await runInstallerAt(home, ["--claude", "--non-interactive", "--base-url", baseUrl]);
+  assert.equal(JSON.parse(fs.readFileSync(settingsPath, "utf8")).env.CLAUDE_CODE_AUTO_MODE_SERVER, undefined);
+});
+
+test("a Claude install and uninstall keep the user's own auto-mode opt-out", async () => {
+  const home = path.join(temporaryHome, "claude-auto-mode-own-opt-out");
+  const settingsPath = path.join(home, ".claude", "settings.json");
+  fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
+  fs.writeFileSync(settingsPath, JSON.stringify({ env: { CLAUDE_CODE_AUTO_MODE_SERVER: "0" } }));
+  await runInstallerAt(home, ["--claude", "--non-interactive", "--base-url", baseUrl]);
+  assert.equal(JSON.parse(fs.readFileSync(settingsPath, "utf8")).env.CLAUDE_CODE_AUTO_MODE_SERVER, "0");
+  await runInstallerAt(home, ["--claude", "--uninstall"]);
+  assert.equal(JSON.parse(fs.readFileSync(settingsPath, "utf8")).env.CLAUDE_CODE_AUTO_MODE_SERVER, "0");
+});
+
 test("a Claude install keeps the user's own auto-mode server setting", async () => {
   const home = path.join(temporaryHome, "claude-auto-mode-user");
   const settingsPath = path.join(home, ".claude", "settings.json");

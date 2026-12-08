@@ -9722,7 +9722,9 @@ write_claude_settings() {
   # Force tool-search deferral to match first-party Claude Code; "auto" can inline
   # every tool schema when the custom endpoint advertises a 200K context window.
   # The router forwards auto mode's server-side review, so drop the
-  # CLAUDE_CODE_AUTO_MODE_SERVER=0 opt-out that earlier installs wrote.
+  # CLAUDE_CODE_AUTO_MODE_SERVER=0 opt-out that earlier installs wrote. Only a
+  # file that already carries a router key had one; a "0" anywhere else is the
+  # user's own.
   local prompt_hook_scope=""
   if [ -n "$install_dir" ]; then
     prompt_hook_scope=" --dir $(printf '%q' "$install_dir")"
@@ -9758,7 +9760,7 @@ write_claude_settings() {
   if [ -f "$settings_file" ]; then
     merged="$(jq -s '.[0] as $a | .[1] as $b
       | $a
-      | .env = (($a.env // {} | del(.ANTHROPIC_AUTH_TOKEN, .ANTHROPIC_CUSTOM_HEADERS) | (if .CLAUDE_CODE_AUTO_MODE_SERVER == "0" then del(.CLAUDE_CODE_AUTO_MODE_SERVER) else . end)) + ($b.env // {}))
+      | .env = (($a.env // {} | del(.ANTHROPIC_AUTH_TOKEN, .ANTHROPIC_CUSTOM_HEADERS) | (if .CLAUDE_CODE_AUTO_MODE_SERVER == "0" and ($a.env.ANTHROPIC_CUSTOM_HEADERS // "" | test("X-Weave-Router-Key")) then del(.CLAUDE_CODE_AUTO_MODE_SERVER) else . end)) + ($b.env // {}))
       | (if (.env | length) == 0 then del(.env) else . end)
       | del(.apiKeyHelper)
       | (if $b.statusLine then .statusLine = $b.statusLine else . end)
@@ -9798,7 +9800,7 @@ write_claude_settings() {
       # a fresh key and reports success.
       merged="$(jq -s '.[0] as $a | .[1] as $b
         | $a
-        | .env = (($a.env // {} | del(.ANTHROPIC_AUTH_TOKEN, .ANTHROPIC_CUSTOM_HEADERS, .ANTHROPIC_BASE_URL) | (if .CLAUDE_CODE_AUTO_MODE_SERVER == "0" then del(.CLAUDE_CODE_AUTO_MODE_SERVER) else . end)) + ($b.env // {}))
+        | .env = (($a.env // {} | del(.ANTHROPIC_AUTH_TOKEN, .ANTHROPIC_CUSTOM_HEADERS, .ANTHROPIC_BASE_URL) | (if .CLAUDE_CODE_AUTO_MODE_SERVER == "0" and ($a.env.ANTHROPIC_CUSTOM_HEADERS // "" | test("X-Weave-Router-Key")) then del(.CLAUDE_CODE_AUTO_MODE_SERVER) else . end)) + ($b.env // {}))
         | (if (.env | length) == 0 then del(.env) else . end)
         | del(.apiKeyHelper)
       ' "$local_settings_file" "$tmp_patch")"
