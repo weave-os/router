@@ -33,3 +33,16 @@ func TestCallerLoginKeepsItsPlanWhenLinkedSeatsAreSpent(t *testing.T) {
 	attempt, _ = sessionAttemptModels(turn(), svc, http.Header{}, models, false)
 	require.Equal(t, []string{stateCodexModel}, attempt, "without a caller login the spent linked plan is left")
 }
+
+func TestCodexExtraCreditsDoNotKeepARecordedSpentPlan(t *testing.T) {
+	svc := wireCredentialPorts(&Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), clock: time.Now})
+	svc.credentials.CodexExtraCredits = true
+	reset := svc.clock.Now().Add(time.Hour)
+	ctx := credentials.WithManagedSubscriptionCandidates(credentials.WithManagedSubscriptionUsage(context.Background()), []*auth.SubscriptionAccount{
+		{ID: "codex-seat", Provider: auth.SubscriptionProviderCodex, Enabled: true, State: auth.SubscriptionAccountStateExhausted, CooldownUntil: &reset},
+	})
+	ctx = context.WithValue(ctx, ClientIdentityContextKey{}, ClientIdentity{SessionID: "codex-extra-credits-session"})
+
+	attempt, _ := sessionAttemptModels(ctx, svc, http.Header{}, []string{stateClaudeModel, stateCodexModel}, false)
+	require.Equal(t, []string{stateClaudeModel}, attempt, "admission refuses a seat with recorded quota exhaustion even with extra credits, so the plan is left")
+}

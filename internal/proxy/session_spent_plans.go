@@ -68,15 +68,11 @@ func (l sessionPlanLedger) leaveFailed(ctx context.Context, provider, model stri
 		l.leave(ctx, pool)
 	}
 }
+
 func (l sessionPlanLedger) servesPastQuota(ctx context.Context, pool subscriptions.Provider, claudeOverage func(context.Context, providers.SubscriptionPlan) bool) func(credentials.ManagedSubscriptionCandidate) bool {
 	return func(candidate credentials.ManagedSubscriptionCandidate) bool {
-		switch pool {
-		case subscriptions.ProviderCodex:
-			return l.admission.codexExtraCredits
-		case subscriptions.ProviderClaude:
-			return requestcontext.SubscriptionExtraUsageFrom(ctx) || claudeOverage(ctx, l.admission.claudePlans.SeatPlan(candidate.AccountID))
-		}
-		return false
+		return pool == subscriptions.ProviderClaude &&
+			(requestcontext.SubscriptionExtraUsageFrom(ctx) || claudeOverage(ctx, l.admission.claudePlans.SeatPlan(candidate.AccountID)))
 	}
 }
 
