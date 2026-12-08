@@ -39,13 +39,13 @@ func TestAnthropicToOpenAIChat_CatalogOutputCapNotDefaultClamped(t *testing.T) {
 			var out map[string]any
 			require.NoError(t, json.Unmarshal(prep.Body, &out))
 			reasoning := opts.Capabilities.Supports(router.CapReasoning)
-			key, other := "max_tokens", "max_completion_tokens"
+			key, absentKey := "max_tokens", "max_completion_tokens"
 			if reasoning {
-				key, other = other, key
+				key, absentKey = absentKey, key
 			}
 			want := reasoningOutputFloor(requested, reasoning)
 			assert.InDelta(t, float64(want), out[key], 1e-9, key)
-			assert.NotContains(t, out, other)
+			assert.NotContains(t, out, absentKey)
 		})
 	}
 }
