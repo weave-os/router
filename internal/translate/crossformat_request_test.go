@@ -1028,6 +1028,58 @@ func TestCrossFormat_AnthropicToOpenAI_ToolResultImageHoisted(t *testing.T) {
 	assert.Equal(t, "data:image/png;base64,iVBORw0KGgo=", url)
 }
 
+const isErrorToolResultBody = `{
+	"model": "claude-opus-4-8",
+	"messages": [
+		{"role": "user", "content": [{"type": "text", "text": "Call lookup for the key alpha"}]},
+		{"role": "assistant", "content": [
+			{"type": "tool_use", "id": "toolu_1", "name": "lookup", "input": {"key": "alpha"}}
+		]},
+		{"role": "user", "content": [
+			{"type": "tool_result", "tool_use_id": "toolu_1", "content": "lookup finished", "is_error": true}
+		]}
+	],
+	"max_tokens": 512
+}`
+
+func TestCrossFormat_AnthropicToOpenAI_ToolResultIsError(t *testing.T) {
+	env, err := translate.ParseAnthropic([]byte(isErrorToolResultBody))
+	require.NoError(t, err)
+	prep, err := env.PrepareOpenAI(http.Header{}, translate.EmitOptions{
+		TargetModel:    "gpt-4",
+		TargetProvider: "openai",
+	})
+	require.NoError(t, err)
+
+	doc := unmarshalBody(t, prep.Body)
+	msgs := getArray(t, doc, "messages")
+	require.Len(t, msgs, 3)
+
+	toolMsg := msgAt(t, msgs, 2)
+	assert.Equal(t, "tool", toolMsg["role"])
+	assert.Equal(t, "Error: lookup finished", toolMsg["content"])
+}
+
+func TestCrossFormat_AnthropicToOpenAIResponses_ToolResultIsError(t *testing.T) {
+	env, err := translate.ParseAnthropic([]byte(isErrorToolResultBody))
+	require.NoError(t, err)
+	prep, err := env.PrepareOpenAIResponses(http.Header{}, translate.EmitOptions{
+		TargetModel:    "gpt-5",
+		TargetProvider: "openai",
+	})
+	require.NoError(t, err)
+
+	doc := unmarshalBody(t, prep.Body)
+	var outputs []string
+	for _, item := range getArray(t, doc, "input") {
+		m := mustAs[map[string]any](t, item)
+		if m["type"] == "function_call_output" {
+			outputs = append(outputs, mustAs[string](t, m["output"]))
+		}
+	}
+	assert.Equal(t, []string{"Error: lookup finished"}, outputs)
+}
+
 // A tool_result carrying both text and an image keeps its text on the tool
 // message; only the image is hoisted.
 func TestCrossFormat_AnthropicToOpenAI_ToolResultTextAndImageSplit(t *testing.T) {

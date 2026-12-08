@@ -608,9 +608,16 @@ func buildOpenAIToolResultMessage(block gjson.Result) string {
 	inner.Key("tool_call_id")
 	inner.Str(clampOpenAIToolCallID(block.Get("tool_use_id").String()))
 	inner.Key("content")
-	inner.Str(toolResultContentGJSON(block.Get("content")))
+	inner.Str(openAIToolResultOutput(block, toolResultContentGJSON(block.Get("content"))))
 	inner.EndObj()
 	return string(inner.Bytes())
+}
+
+func openAIToolResultOutput(block gjson.Result, content string) string {
+	if block.Get("is_error").Bool() {
+		return "Error: " + content
+	}
+	return content
 }
 
 func buildOpenAIImagePart(block gjson.Result) string {
