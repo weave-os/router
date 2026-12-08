@@ -151,13 +151,13 @@ func messageLines(message gjson.Result, limits transcriptLimits) []transcriptLin
 }
 
 func textLine(role, text string, limits transcriptLimits) transcriptLine {
+	if role == "user" && strings.HasPrefix(strings.TrimLeft(text, " \t\r\n"), claudeCodeReminderPrefix) {
+		return transcriptLine{text: promptJSON(map[string]any{"client_reminder": clipped(text, limits.lineCharLimit)})}
+	}
 	if role != "user" {
 		return transcriptLine{text: promptJSON(map[string]any{role: clipped(text, limits.lineCharLimit)})}
 	}
-	return transcriptLine{
-		text:     promptJSON(map[string]any{role: clippedInTheMiddle(text, limits.lineCharLimit)}),
-		fromUser: !strings.HasPrefix(strings.TrimLeft(text, " \t\r\n"), claudeCodeReminderPrefix),
-	}
+	return transcriptLine{text: promptJSON(map[string]any{role: clippedInTheMiddle(text, limits.lineCharLimit)}), fromUser: true}
 }
 
 func blockLine(role string, block gjson.Result, limits transcriptLimits) (transcriptLine, bool) {

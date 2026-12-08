@@ -107,6 +107,8 @@ func TestTranscriptClipsAndDropsTheSystemPrompt(t *testing.T) {
 	]`)
 	transcript := renderTranscript(messages)
 	assert.Contains(t, transcript, `{"user":"please fix"}`)
+	assert.Contains(t, transcript, `{"client_reminder":"<system-reminder>r</system-reminder>"}`)
+	assert.NotContains(t, transcript, `{"user":"<system-reminder>`)
 	assert.Contains(t, transcript, `{"assistant_tool_call":{"input":{"path":"a"},"name":"Read"}}`)
 	assert.Contains(t, transcript, `{"tool_result":"`+strings.Repeat("x", 500)+` [truncated]"}`)
 	assert.NotContains(t, transcript, "hidden")
