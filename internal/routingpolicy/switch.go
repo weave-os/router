@@ -34,6 +34,7 @@ type SwitchInput struct {
 	PriorPicks           []string
 	EstimatedInputTokens int
 	PromptTokens         int
+	CachedPromptTokens   int
 	CacheCold            bool
 	PrefixBroken         bool
 	SideRequest          bool
@@ -54,11 +55,12 @@ type SwitchVerdict struct {
 }
 
 type SwitchEconomics struct {
-	Priced       bool
-	EvictionUSD  float64
-	MoveValueUSD float64
-	HorizonTurns int
-	Downgrade    bool
+	Priced         bool
+	EvictionUSD    float64
+	MoveValueUSD   float64
+	HorizonTurns   int
+	Downgrade      bool
+	WarmCacheShare float64
 }
 
 func DecideSwitch(input SwitchInput) SwitchVerdict {
@@ -80,11 +82,12 @@ func DecideSwitch(input SwitchInput) SwitchVerdict {
 	input = withoutSiblingThreadCaches(input)
 	tokens := switchPricingTokens(input)
 	output := switchDefaultOutputTokens
-	currentWarm, currentPriced := switchWarmTurnUSD(input.Current, tokens, output)
+	share := switchWarmCacheShare(input)
+	currentWarm, currentPriced := switchWarmTurnUSD(input.Current, tokens, output, share, input.CacheWriteTTL)
 	if !currentPriced {
 		return move(SwitchReasonCurrentUnavailable)
 	}
-	freshWarm, freshPriced := switchWarmTurnUSD(input.Fresh, tokens, output)
+	freshWarm, freshPriced := switchWarmTurnUSD(input.Fresh, tokens, output, share, input.CacheWriteTTL)
 	if !freshPriced {
 		return stay(SwitchReasonPricingMissing)
 	}
@@ -101,11 +104,12 @@ func DecideSwitch(input SwitchInput) SwitchVerdict {
 		horizon = switchDowngradeHorizonTurns
 	}
 	economics := SwitchEconomics{
-		Priced:       true,
-		EvictionUSD:  eviction,
-		MoveValueUSD: float64(horizon) * math.Abs(currentWarm-freshWarm),
-		HorizonTurns: horizon,
-		Downgrade:    downgrade,
+		Priced:         true,
+		EvictionUSD:    eviction,
+		MoveValueUSD:   float64(horizon) * math.Abs(currentWarm-freshWarm),
+		HorizonTurns:   horizon,
+		Downgrade:      downgrade,
+		WarmCacheShare: share,
 	}
 	verdict := stay(SwitchReasonUpgradePending)
 	pays := economics.MoveValueUSD > eviction || input.CacheCold || (input.PrefixBroken && trimLosesCache(input.Current))
@@ -177,6 +181,14 @@ func switchCurrentCache(input SwitchInput) sessionpin.ModelCacheState {
 	return sessionpin.ModelCacheState{ServedAt: input.Now, PromptTokens: prior}
 }
 
-func switchWarmTurnUSD(model string, tokens, outputTokens int) (float64, bool) {
-	return expectedTurnUSD(model, CacheOutlook{ReadTokens: float64(tokens)}, tokens, outputTokens, 0)
+func switchWarmCacheShare(input SwitchInput) float64 {
+	if input.PromptTokens <= 0 || input.CachedPromptTokens <= 0 {
+		return 1
+	}
+	return min(1, float64(input.CachedPromptTokens)/float64(input.PromptTokens))
+}
+
+func switchWarmTurnUSD(model string, tokens, outputTokens int, share float64, writeTTL time.Duration) (float64, bool) {
+	read := share * float64(tokens)
+	return expectedTurnUSD(model, CacheOutlook{ReadTokens: read, WriteTokens: float64(tokens) - read}, tokens, outputTokens, writeTTL)
 }

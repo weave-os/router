@@ -142,3 +142,58 @@ func TestDecideSwitchPricesATrimmedTurnAtItsPriorPromptSize(t *testing.T) {
 
 	assert.Equal(t, routingpolicy.DecideSwitch(atPriorSize).Economics, routingpolicy.DecideSwitch(trimmed).Economics)
 }
+
+// The first model lists input at under a third of the second's price but bills
+// a cache read at half of input, against under a tenth for the second. Priced
+// with every prompt token read from cache it is the dearer model; at a share a
+// real session reads, the cheaper one.
+const (
+	switchTestCheapInputDearCacheRead = "qwen/qwen3-coder-next"
+	switchTestDearInputCheapCacheRead = "deepseek/deepseek-v4-pro-0813"
+)
+
+func TestDecideSwitchPricesTheWarmTurnAtTheSessionsCacheShare(t *testing.T) {
+	observed := routingpolicy.SwitchInput{
+		Current: switchTestDearInputCheapCacheRead, Fresh: switchTestCheapInputDearCacheRead,
+		EstimatedInputTokens: 100_000, PromptTokens: 100_000, CachedPromptTokens: 85_000,
+		Now: switchTestNow, UpgradeConfidence: 0.3, UpgradeConfidenceLow: true,
+	}
+	unobserved := observed
+	unobserved.CachedPromptTokens = 0
+
+	fullyRead := routingpolicy.DecideSwitch(unobserved)
+	assert.InDelta(t, 1, fullyRead.Economics.WarmCacheShare, 0)
+	assert.False(t, fullyRead.Economics.Downgrade)
+	assert.Equal(t, routingpolicy.SwitchReasonUpgradeConfidenceLow, fullyRead.Reason)
+	assert.Equal(t, switchTestDearInputCheapCacheRead, fullyRead.Serve)
+
+	atShare := routingpolicy.DecideSwitch(observed)
+	assert.InDelta(t, 0.85, atShare.Economics.WarmCacheShare, 1e-9)
+	assert.True(t, atShare.Economics.Downgrade)
+	assert.Equal(t, routingpolicy.SwitchReasonDowngrade, atShare.Reason)
+	assert.Equal(t, switchTestCheapInputDearCacheRead, atShare.Serve)
+}
+
+func TestDecideSwitchPricesAnUnusableCacheShareAsAFullyReadPrompt(t *testing.T) {
+	fullyRead := routingpolicy.SwitchInput{
+		Current: switchTestHigh, Fresh: switchTestMid, EstimatedInputTokens: 80_000, PromptTokens: 80_000,
+		CachedPromptTokens: 80_000, Now: switchTestNow,
+	}
+	cases := []struct {
+		name   string
+		cached int
+		prompt int
+	}{
+		{"no cached tokens recorded", 0, 80_000},
+		{"cached tokens without a prior prompt", 60_000, 0},
+		{"more cached tokens than the prior prompt", 120_000, 80_000},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			input := fullyRead
+			input.CachedPromptTokens = tc.cached
+			input.PromptTokens = tc.prompt
+			assert.Equal(t, routingpolicy.DecideSwitch(fullyRead).Economics, routingpolicy.DecideSwitch(input).Economics)
+		})
+	}
+}

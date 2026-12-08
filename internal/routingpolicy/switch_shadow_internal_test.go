@@ -218,3 +218,22 @@ func TestLogSwitchShadowKeepsThisThreadsCacheStateAcrossAHistoryTrim(t *testing.
 	assert.Equal(t, false, line["cache_cold"])
 	assert.Less(t, line["eviction_usd"], 0.5)
 }
+
+func TestLogSwitchShadowPricesTheWarmTurnAtTheStayPinsCacheShare(t *testing.T) {
+	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	var logs bytes.Buffer
+	ctx := observability.WithLogger(context.Background(), slog.New(slog.NewJSONHandler(&logs, nil)))
+	stayPin := sessionpin.Pin{
+		Model: "claude-opus-4-8", Provider: providers.ProviderAnthropic, LastServedModel: "claude-opus-4-8", LastTurnEndedAt: now.Add(-20 * time.Second),
+		LastInputTokens: 10_000, LastCachedReadTokens: 150_000, LastCachedWriteTokens: 40_000,
+	}
+	gate := continuity.CostGateInput{Fresh: router.Decision{Model: "claude-sonnet-4-6"}, EstimatedInputTokens: 210_000}
+	res := TurnRoute{Decision: router.Decision{Model: "claude-opus-4-8"}}
+
+	logSwitchShadow(ctx, switchShadowTurn{StayPin: stayPin, Gate: gate, Now: now}, res)
+
+	var line map[string]any
+	require.NoError(t, json.Unmarshal(logs.Bytes(), &line))
+	assert.InDelta(t, 200_000, line["prompt_tokens"], 0)
+	assert.InDelta(t, 0.95, line["warm_cache_share"], 1e-9)
+}
