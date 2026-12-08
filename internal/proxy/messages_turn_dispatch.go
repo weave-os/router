@@ -338,7 +338,7 @@ func (t *messagesTurnDispatch) finishTurn(ctx context.Context) error {
 		decision: t.decision, tt: t.tt, stickyHit: t.stickyHit, pinAgeSec: t.pinAgeSec, routeMs: t.routeMs,
 		reqPricing: t.reqPricing, actPricing: t.actPricing, opts: t.opts, effortServed: t.effortServed, contentCap: t.contentCap, policyOutcomeCap: t.policyOutcomeCap,
 		preludeBuf: t.preludeBuf, refusalObs: t.refusalObs, toolUseObs: t.toolUseObs, streamCut: t.streamCut, proxyStart: t.proxyStart, proxyErr: t.proxyErr,
-		crossFormat: t.crossFormat, extractor: t.extractor, respSummary: t.respSummary, reqStats: t.reqStats, marker: t.marker, fastServed: t.fastServed,
+		crossFormat: t.crossFormat, extractor: t.extractor, respSummary: t.respSummary, reqStats: t.reqStats, marker: shownRoutingMarker(t.marker, t.anthropicPrelude), fastServed: t.fastServed,
 		rescue: t.rescue, winnerIdx: t.winnerIdx, finalProvider: t.finalProvider, proxyMs: t.proxyMs,
 	})
 }

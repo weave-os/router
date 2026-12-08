@@ -1,5 +1,5 @@
 {
-  "pricing_version": "catalog-sha256:a3427d25ebbb786e",
+  "pricing_version": "catalog-sha256:66d8e1ce35a2a47b",
   "models": [
     {
       "id": "claude-fable-5",
@@ -888,11 +888,11 @@
       "vendor": "google",
       "roster_id": "google/gemini-4-argon",
       "price": {
-        "input_pico_usd_per_token": 2000000,
-        "output_pico_usd_per_token": 10000000,
-        "cache_read_pico_usd_per_token": 200000,
-        "cache_write_pico_usd_per_token": 2500000,
-        "cache_write_1h_pico_usd_per_token": 2500000
+        "input_pico_usd_per_token": 4000000,
+        "output_pico_usd_per_token": 20000000,
+        "cache_read_pico_usd_per_token": 400000,
+        "cache_write_pico_usd_per_token": 5000000,
+        "cache_write_1h_pico_usd_per_token": 5000000
       }
     },
     {
@@ -903,11 +903,11 @@
       "vendor": "google",
       "roster_id": "google/gemini-4-carbon",
       "price": {
-        "input_pico_usd_per_token": 2000000,
-        "output_pico_usd_per_token": 10000000,
-        "cache_read_pico_usd_per_token": 100000,
-        "cache_write_pico_usd_per_token": 2500000,
-        "cache_write_1h_pico_usd_per_token": 2500000
+        "input_pico_usd_per_token": 4000000,
+        "output_pico_usd_per_token": 20000000,
+        "cache_read_pico_usd_per_token": 200000,
+        "cache_write_pico_usd_per_token": 5000000,
+        "cache_write_1h_pico_usd_per_token": 5000000
       }
     },
     {
