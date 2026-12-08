@@ -156,7 +156,7 @@ func TestNonClaudeTurn_ReturnsAutoModeReviewVerdicts(t *testing.T) {
 			assert.Equal(t, "flagged", verdict.Get("outcome").Str)
 			assert.NotEmpty(t, verdict.Get("explanation").Str)
 			require.Equal(t, 1, reviewer.calls)
-			assert.Equal(t, outcome.toolUseIDs, reviewer.toolUseIDs)
+			assert.Equal(t, []string{"call_1"}, reviewer.toolUseIDs)
 			assert.Contains(t, reviewer.toolInputs, `rm -rf /`)
 			assert.Contains(t, reviewer.transcript, "clean up the build output")
 			assert.NotContains(t, reviewer.transcript, "You are Claude Code.", "the system prompt stays out of the review")

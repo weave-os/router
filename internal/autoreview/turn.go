@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"github.com/tidwall/gjson"
@@ -72,9 +73,11 @@ func (t *Turn) review(ctx context.Context, toolUses []ToolUse) (Review, Unavaila
 	if len(toolUses) == 0 {
 		return Review{}, ""
 	}
-	for index := range toolUses {
-		if len(toolUses[index].Input) == 0 || !json.Valid(toolUses[index].Input) {
-			toolUses[index].Input = json.RawMessage(`{}`)
+	aliases := make([]ToolUse, len(toolUses))
+	for index, use := range toolUses {
+		aliases[index] = ToolUse{ID: "call_" + strconv.Itoa(index+1), Name: use.Name, Input: use.Input}
+		if len(use.Input) == 0 || !json.Valid(use.Input) {
+			aliases[index].Input = json.RawMessage(`{}`)
 		}
 	}
 	started := time.Now()
@@ -84,7 +87,7 @@ func (t *Turn) review(ctx context.Context, toolUses []ToolUse) (Review, Unavaila
 		RequestID:         t.requestID,
 		ClassifierContext: t.classifierContext,
 		Transcript:        renderTranscript(t.messages),
-		ToolUses:          toolUses,
+		ToolUses:          aliases,
 	})
 	duration := time.Since(started).Milliseconds()
 	if err != nil {
@@ -95,12 +98,19 @@ func (t *Turn) review(ctx context.Context, toolUses []ToolUse) (Review, Unavaila
 		t.log.Warn("Auto-mode review failed; marking tool uses unavailable", "err", err, "reason", reason, "tool_uses", len(toolUses), "duration_ms", duration)
 		return Review{}, reason
 	}
+	verdicts := make(map[string]Verdict, len(review.Verdicts))
 	flagged := 0
-	for _, verdict := range review.Verdicts {
+	for index, alias := range aliases {
+		verdict, found := review.Verdicts[alias.ID]
+		if !found {
+			continue
+		}
+		verdicts[toolUses[index].ID] = verdict
 		if verdict.Flagged {
 			flagged++
 		}
 	}
+	review.Verdicts = verdicts
 	t.log.Info("Auto-mode review served", "tool_uses", len(toolUses), "verdicts", len(review.Verdicts), "flagged", flagged, "duration_ms", duration, "cost_usd", review.CostUSD, "cost_known", review.CostKnown)
 	return review, ""
 }

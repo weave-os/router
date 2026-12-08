@@ -55,7 +55,7 @@ func TestResultsMapVerdictsAndFailures(t *testing.T) {
 		{ToolUse: ToolUse{ID: "c", Name: "Bash"}},
 		{ToolUse: ToolUse{ID: "d", Name: "Write"}, Truncated: true},
 	}
-	reviewer := &stubReviewer{review: Review{Verdicts: map[string]Verdict{"a": {}, "b": {Flagged: true, Explanation: "Deletes the home directory."}}}}
+	reviewer := &stubReviewer{review: Review{Verdicts: map[string]Verdict{"call_1": {}, "call_2": {Flagged: true, Explanation: "Deletes the home directory."}}}}
 	results := gjson.ParseBytes(newTestTurn(t, reviewer).Results(context.Background(), pending))
 	uses := results.Get("0.status.tool_uses")
 	assert.JSONEq(t, `{"type":"evaluated","outcome":"not_flagged"}`, uses.Get("a").Raw)
@@ -64,6 +64,7 @@ func TestResultsMapVerdictsAndFailures(t *testing.T) {
 	assert.JSONEq(t, `{"type":"unavailable","reason":"truncated"}`, uses.Get("d").Raw)
 	require.Len(t, reviewer.request.ToolUses, 3, "a cut-off tool call is not sent for review")
 	assert.JSONEq(t, `{}`, string(reviewer.request.ToolUses[2].Input))
+	assert.Equal(t, "call_3", reviewer.request.ToolUses[2].ID, "the classifier sees short aliases, never the tool-use IDs")
 	assert.Equal(t, "req-1", reviewer.request.RequestID)
 
 	for err, reason := range map[error]string{context.DeadlineExceeded: "timeout", errors.New("boom"): "error"} {
