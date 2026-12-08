@@ -134,6 +134,17 @@ check "a signed-out Claude Code user is told to /login" has "$out" "Next: Claude
 out="$(install "$work/claude-ready" 200 WEAVE_ROUTER_KEY=rk_ok FAKE_CLIENT_LOGGED_IN=1 -- --claude)"
 check "a signed-in Claude Code user is told to just run claude" has "$out" "Next: run claude; your next prompt goes through Weave Router."
 
+# shellcheck disable=SC1111 # the curly quotes are what chat apps paste.
+for pasted in " ‘rk_pasted’ " "“rk_pasted”" "'rk_pasted'" '"rk_pasted"'; do
+  home="$work/pasted-key-$((pass + fail))"
+  install "$home" 200 WEAVE_ROUTER_KEY="$pasted" -- --claude >/dev/null
+  check "the key is saved without the quotes pasted around it: $pasted" \
+    grep -Fq 'X-Weave-Router-Key: rk_pasted\n' "$home/.claude/settings.json"
+done
+install "$work/quotes-only-key" 200 WEAVE_ROUTER_KEY="'' " -- --claude --non-interactive >/dev/null
+check "a key that is only quotes and spaces fails the install" test $? -ne 0
+check "a key that is only quotes and spaces is not saved" test ! -e "$work/quotes-only-key/.claude/settings.json"
+
 out="$(install "$work/codex-new" 200 WEAVE_ROUTER_KEY=rk_ok -- --codex)"
 check "a signed-out Codex user is told to codex login" has "$out" "Next: Codex isn't signed in yet. Run codex login first"
 check "Codex users are warned about the hook review" has "$out" "Choose Trust all"
