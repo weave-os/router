@@ -110,7 +110,7 @@ func TestDecideSwitchHoldsAnUpgradeTheHMMGateIsNotConfidentIn(t *testing.T) {
 func TestDecideSwitchIgnoresCacheStateRecordedByALongerSiblingThread(t *testing.T) {
 	sibling := routingpolicy.SwitchInput{
 		Current: "gpt-6-luna", Fresh: switchTestPrefixCached, EstimatedInputTokens: 40_000, PromptTokens: 800_000,
-		Now: switchTestNow, MessageCount: 40,
+		CachedPromptTokens: 600_000, Now: switchTestNow, MessageCount: 40,
 		ModelCaches: sessionpin.ModelCaches{
 			"gpt-6-luna":           {ServedAt: switchTestNow.Add(-10 * time.Second), PromptTokens: 800_000, MessageCount: 600},
 			switchTestPrefixCached: {ServedAt: switchTestNow.Add(-time.Minute), PromptTokens: 790_000, MessageCount: 590},
@@ -172,6 +172,22 @@ func TestDecideSwitchPricesTheWarmTurnAtTheSessionsCacheShare(t *testing.T) {
 	assert.True(t, atShare.Economics.Downgrade)
 	assert.Equal(t, routingpolicy.SwitchReasonDowngrade, atShare.Reason)
 	assert.Equal(t, switchTestCheapInputDearCacheRead, atShare.Serve)
+	assert.InDelta(t, 0.1352, atShare.Economics.MoveValueUSD, 1e-4)
+	assert.InDelta(t, fullyRead.Economics.EvictionUSD, atShare.Economics.EvictionUSD, 1e-12)
+}
+
+func TestDecideSwitchKeepsTheObservedShareOnColdAndBrokenPrefixTurns(t *testing.T) {
+	observed := routingpolicy.SwitchInput{
+		Current: switchTestDearInputCheapCacheRead, Fresh: switchTestCheapInputDearCacheRead,
+		EstimatedInputTokens: 100_000, PromptTokens: 100_000, CachedPromptTokens: 85_000, Now: switchTestNow,
+	}
+	cold := observed
+	cold.CacheCold = true
+	broken := observed
+	broken.PrefixBroken = true
+
+	assert.InDelta(t, 0.85, routingpolicy.DecideSwitch(cold).Economics.WarmCacheShare, 1e-9)
+	assert.InDelta(t, 0.85, routingpolicy.DecideSwitch(broken).Economics.WarmCacheShare, 1e-9)
 }
 
 func TestDecideSwitchPricesAnUnusableCacheShareAsAFullyReadPrompt(t *testing.T) {

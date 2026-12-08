@@ -83,11 +83,11 @@ func DecideSwitch(input SwitchInput) SwitchVerdict {
 	tokens := switchPricingTokens(input)
 	output := switchDefaultOutputTokens
 	share := switchWarmCacheShare(input)
-	currentWarm, currentPriced := switchWarmTurnUSD(input.Current, tokens, output, share, input.CacheWriteTTL)
+	currentWarm, currentPriced := switchWarmTurnUSD(input.Current, tokens, share, input.CacheWriteTTL)
 	if !currentPriced {
 		return move(SwitchReasonCurrentUnavailable)
 	}
-	freshWarm, freshPriced := switchWarmTurnUSD(input.Fresh, tokens, output, share, input.CacheWriteTTL)
+	freshWarm, freshPriced := switchWarmTurnUSD(input.Fresh, tokens, share, input.CacheWriteTTL)
 	if !freshPriced {
 		return stay(SwitchReasonPricingMissing)
 	}
@@ -97,7 +97,9 @@ func DecideSwitch(input SwitchInput) SwitchVerdict {
 	currentTurn, _ := expectedTurnUSD(input.Current, predictCacheOutlook(input.Current, switchCurrentCache(input), true, switchTurn(input, tokens, 1)), tokens, output, input.CacheWriteTTL)
 	freshState, freshKnown := input.ModelCaches[input.Fresh]
 	freshTurn, _ := expectedTurnUSD(input.Fresh, predictCacheOutlook(input.Fresh, freshState, freshKnown, switchTurn(input, tokens, 0)), tokens, output, input.CacheWriteTTL)
-	eviction := (freshTurn - freshWarm) - (currentTurn - currentWarm)
+	currentFullyRead, _ := switchWarmTurnUSD(input.Current, tokens, 1, input.CacheWriteTTL)
+	freshFullyRead, _ := switchWarmTurnUSD(input.Fresh, tokens, 1, input.CacheWriteTTL)
+	eviction := (freshTurn - freshFullyRead) - (currentTurn - currentFullyRead)
 	downgrade := freshWarm < currentWarm
 	horizon := switchUpgradeHorizonTurns
 	if downgrade {
@@ -188,7 +190,7 @@ func switchWarmCacheShare(input SwitchInput) float64 {
 	return min(1, float64(input.CachedPromptTokens)/float64(input.PromptTokens))
 }
 
-func switchWarmTurnUSD(model string, tokens, outputTokens int, share float64, writeTTL time.Duration) (float64, bool) {
+func switchWarmTurnUSD(model string, tokens int, share float64, writeTTL time.Duration) (float64, bool) {
 	read := share * float64(tokens)
-	return expectedTurnUSD(model, CacheOutlook{ReadTokens: read, WriteTokens: float64(tokens) - read}, tokens, outputTokens, writeTTL)
+	return expectedTurnUSD(model, CacheOutlook{ReadTokens: read, WriteTokens: float64(tokens) - read}, tokens, switchDefaultOutputTokens, writeTTL)
 }
