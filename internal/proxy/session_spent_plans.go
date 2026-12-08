@@ -62,8 +62,15 @@ func (l sessionPlanLedger) withoutSpentPlans(ctx context.Context, models []strin
 		return models
 	}
 	l.leaveRecorded(ctx)
-	return modelsOffPools(models, func(pool subscriptions.Provider) bool {
+	kept := modelsOffPools(models, func(pool subscriptions.Provider) bool {
 		return l.spent.Spent(l.owner, pool, l.now)
+	})
+	if len(kept) > 0 {
+		return kept
+	}
+	return modelsOffPools(models, func(pool subscriptions.Provider) bool {
+		return l.spent.Spent(l.owner, pool, l.now) &&
+			!(l.spent.ResetPassed(l.owner, pool, l.now) && credentials.SessionPlanRecovered(ctx, pool, l.now))
 	})
 }
 
@@ -93,6 +100,6 @@ func (l sessionPlanLedger) leave(ctx context.Context, pool subscriptions.Provide
 	if l.owner == "" || l.spent.Spent(l.owner, pool, l.now) {
 		return
 	}
-	l.spent.Mark(l.owner, pool, l.now.Add(sessionSpentPlanHold))
+	l.spent.Mark(l.owner, pool, l.now.Add(sessionSpentPlanHold), credentials.EarliestSpentSeatReset(ctx, pool, l.now))
 	observability.FromContext(ctx).Info("Session left a spent subscription plan", "pool", pool)
 }

@@ -17,3 +17,7 @@ func SessionPlanSpent(ctx context.Context, headers http.Header, pool subscriptio
 	}
 	return linkedSpent
 }
+
+func SessionPlanRecovered(ctx context.Context, pool subscriptions.Provider, now time.Time) bool {
+	return linkedSeatsConnected(ctx, pool) && !LinkedPlanSpent(ctx, pool, now, func(ManagedSubscriptionCandidate) bool { return false })
+}

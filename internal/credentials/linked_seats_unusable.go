@@ -105,6 +105,25 @@ func LinkedPlanSpent(ctx context.Context, pool subscriptions.Provider, now time.
 	return spent
 }
 
+func EarliestSpentSeatReset(ctx context.Context, pool subscriptions.Provider, now time.Time) time.Time {
+	candidates, _ := ctx.Value(ManagedSubscriptionCandidatesContextKey{}).([]ManagedSubscriptionCandidate)
+	turn, _ := ctx.Value(ManagedSubscriptionUsageContextKey{}).(*ManagedSubscriptionUsage)
+	var earliest time.Time
+	for _, candidate := range candidates {
+		if candidate.Provider != auth.SubscriptionProvider(pool) {
+			continue
+		}
+		reset := candidate.ResetAt
+		if turn != nil && turn.QuotaExhaustedAccounts[candidate.AccountID].After(reset) {
+			reset = turn.QuotaExhaustedAccounts[candidate.AccountID]
+		}
+		if reset.After(now) && (earliest.IsZero() || reset.Before(earliest)) {
+			earliest = reset
+		}
+	}
+	return earliest
+}
+
 func linkedSeatsConnected(ctx context.Context, pool subscriptions.Provider) bool {
 	if ManagedSubscriptionEnrollmentUnavailable(ctx) {
 		return true

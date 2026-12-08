@@ -38,19 +38,28 @@ func sessionHoldKey(owner string, pool subscriptions.Provider) string {
 
 type SessionSpentPlans struct {
 	once    sync.Once
-	entries *lru.Cache[string, time.Time]
+	entries *lru.Cache[string, spentPlan]
 }
 
-func (p *SessionSpentPlans) cache() *lru.Cache[string, time.Time] {
-	p.once.Do(func() { p.entries, _ = lru.New[string, time.Time](65536) })
+type spentPlan struct {
+	until, resetAt time.Time
+}
+
+func (p *SessionSpentPlans) cache() *lru.Cache[string, spentPlan] {
+	p.once.Do(func() { p.entries, _ = lru.New[string, spentPlan](65536) })
 	return p.entries
 }
 
-func (p *SessionSpentPlans) Mark(owner string, pool subscriptions.Provider, until time.Time) {
-	p.cache().Add(sessionHoldKey(owner, pool), until)
+func (p *SessionSpentPlans) Mark(owner string, pool subscriptions.Provider, until, resetAt time.Time) {
+	p.cache().Add(sessionHoldKey(owner, pool), spentPlan{until: until, resetAt: resetAt})
 }
 
 func (p *SessionSpentPlans) Spent(owner string, pool subscriptions.Provider, now time.Time) bool {
-	until, ok := p.cache().Get(sessionHoldKey(owner, pool))
-	return ok && now.Before(until)
+	plan, ok := p.cache().Get(sessionHoldKey(owner, pool))
+	return ok && now.Before(plan.until)
+}
+
+func (p *SessionSpentPlans) ResetPassed(owner string, pool subscriptions.Provider, now time.Time) bool {
+	plan, ok := p.cache().Get(sessionHoldKey(owner, pool))
+	return ok && !plan.resetAt.IsZero() && !now.Before(plan.resetAt)
 }

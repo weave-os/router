@@ -64,3 +64,27 @@ func TestSpentCallerClaudeLoginIsLeftForTheSession(t *testing.T) {
 	attempt, _ := sessionAttemptModels(ctx, svc, callerLogin, []string{stateClaudeModel, stateCodexModel}, false)
 	require.Equal(t, []string{stateCodexModel}, attempt, "a caller Claude login that reported its quota spent is not retried")
 }
+
+func TestOnlyRemainingPlanReturnsOnceItsSeatsReset(t *testing.T) {
+	now := time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)
+	svc := wireCredentialPorts(&Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), clock: func() time.Time { return now }})
+	reset := now.Add(time.Hour)
+	turn := func(seats ...*auth.SubscriptionAccount) context.Context {
+		ctx := flags.WithOverrides(credentials.WithManagedSubscriptionUsage(context.Background()), flags.Overrides{Bools: map[flags.Key]bool{flags.KeyClaudeEnterpriseOnly: false}})
+		ctx = credentials.WithManagedSubscriptionCandidates(ctx, seats)
+		return context.WithValue(ctx, ClientIdentityContextKey{}, ClientIdentity{SessionID: "reset-plan-session"})
+	}
+	claudeSeat := &auth.SubscriptionAccount{ID: "claude-seat", Provider: auth.SubscriptionProviderClaude, Enabled: true, State: auth.SubscriptionAccountStateExhausted, CooldownUntil: &reset}
+	codexSeat := &auth.SubscriptionAccount{ID: "codex-seat", Provider: auth.SubscriptionProviderCodex, Enabled: true, State: auth.SubscriptionAccountStateActive}
+	both := []string{stateClaudeModel, stateCodexModel}
+
+	attempt, _ := sessionAttemptModels(turn(claudeSeat, codexSeat), svc, http.Header{}, both, false)
+	require.Equal(t, []string{stateCodexModel}, attempt, "the spent Claude plan is left")
+
+	now = reset.Add(time.Minute)
+	attempt, _ = sessionAttemptModels(turn(claudeSeat, codexSeat), svc, http.Header{}, both, false)
+	require.Equal(t, []string{stateCodexModel}, attempt, "a reset plan stays left while another plan can serve")
+
+	attempt, _ = sessionAttemptModels(turn(claudeSeat), svc, http.Header{}, []string{stateClaudeModel}, false)
+	require.Equal(t, []string{stateClaudeModel}, attempt, "a reset plan returns when it is the only subscription left")
+}
