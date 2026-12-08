@@ -98,9 +98,9 @@ func spentClaudePlanScenario(enterpriseOnly bool, name string) goldenScenario {
 // when that plan is out too, pay for the routed model; never go back to a plan
 // that ran out for the rest of the session.
 func goldenSessionSpentPlanScenarios() []goldenScenario {
-	bothSpent := goldenSessionPlanCtx(true, goldenSessionSeat("codex-seat", auth.SubscriptionProviderCodex, false), goldenSessionSeat("claude-seat", auth.SubscriptionProviderClaude, true))
-	siblingSeat := goldenSessionPlanCtx(false, goldenSessionSeat("claude-seat-a", auth.SubscriptionProviderClaude, true), goldenSessionSeat("claude-seat-b", auth.SubscriptionProviderClaude, false))
-	enterpriseOverage := goldenSessionPlanCtx(true, goldenSessionSeat("codex-seat", auth.SubscriptionProviderCodex, false), goldenSessionSeat("claude-seat", auth.SubscriptionProviderClaude, true))
+	bothPlansSpentCtx := goldenSessionPlanCtx(true, goldenSessionSeat("codex-seat", auth.SubscriptionProviderCodex, false), goldenSessionSeat("claude-seat", auth.SubscriptionProviderClaude, true))
+	siblingSeatCtx := goldenSessionPlanCtx(false, goldenSessionSeat("claude-seat-a", auth.SubscriptionProviderClaude, true), goldenSessionSeat("claude-seat-b", auth.SubscriptionProviderClaude, false))
+	enterpriseOverageCtx := goldenSessionPlanCtx(true, goldenSessionSeat("codex-seat", auth.SubscriptionProviderCodex, false), goldenSessionSeat("claude-seat", auth.SubscriptionProviderClaude, true))
 	return []goldenScenario{
 		spentClaudePlanScenario(true, "enterprise_only_spent_claude_plan_left_for_codex_for_rest_of_session"),
 		spentClaudePlanScenario(false, "spent_claude_plan_left_for_codex_for_rest_of_session"),
@@ -114,7 +114,7 @@ func goldenSessionSpentPlanScenarios() []goldenScenario {
 				},
 				providers.ProviderAnthropic: goldenUnusedClaudeSteps,
 			},
-			requests:  goldenSessionTurns(bothSpent, 0, 10*time.Second, 10*time.Second),
+			requests:  goldenSessionTurns(bothPlansSpentCtx, 0, 10*time.Second, 10*time.Second),
 			configure: withSessionPools([]string{"codex-seat"}, []string{"claude-seat"}, true),
 		},
 		{
@@ -127,7 +127,7 @@ func goldenSessionSpentPlanScenarios() []goldenScenario {
 				},
 				providers.ProviderAnthropic: goldenUnusedClaudeSteps,
 			},
-			requests:  goldenSessionTurns(bothSpent, 0, 40*time.Second, 6*time.Minute),
+			requests:  goldenSessionTurns(bothPlansSpentCtx, 0, 40*time.Second, 6*time.Minute),
 			configure: withSessionPools([]string{"codex-seat"}, []string{"claude-seat"}, true),
 		},
 		{
@@ -136,7 +136,7 @@ func goldenSessionSpentPlanScenarios() []goldenScenario {
 			upstreams: map[string][]goldenStep{
 				providers.ProviderAnthropic: {anthropicOK(true, "sibling seat turn 1"), anthropicOK(true, "sibling seat turn 2")},
 			},
-			requests:  goldenSessionTurns(siblingSeat, 0, 10*time.Second),
+			requests:  goldenSessionTurns(siblingSeatCtx, 0, 10*time.Second),
 			configure: withSessionPools(nil, []string{"claude-seat-a", "claude-seat-b"}, false, "claude-seat-a"),
 		},
 		{
@@ -146,7 +146,7 @@ func goldenSessionSpentPlanScenarios() []goldenScenario {
 				providers.ProviderOpenAI:    {goldenResponsesOK("codex unused")},
 				providers.ProviderAnthropic: {anthropicOK(true, "overage turn 1"), anthropicOK(true, "overage turn 2")},
 			},
-			requests:  goldenSessionTurns(enterpriseOverage, 0, 10*time.Second),
+			requests:  goldenSessionTurns(enterpriseOverageCtx, 0, 10*time.Second),
 			configure: withSessionPools([]string{"codex-seat"}, []string{"claude-seat"}, false),
 		},
 	}
