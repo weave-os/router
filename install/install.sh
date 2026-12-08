@@ -5382,7 +5382,7 @@ if [ "$mode" = "models" ] || [ "$mode" = "accounts" ] || [ "$mode" = "login" ] |
   fi
   # WEAVE_ROUTER_KEY is the user's own choice, so it pairs with any endpoint.
   if [ -n "${WEAVE_ROUTER_KEY:-}" ]; then
-    api_key="$WEAVE_ROUTER_KEY"
+    api_key="$(trim_router_key "$WEAVE_ROUTER_KEY")"
     models_key_source="env:WEAVE_ROUTER_KEY"
   else
     api_key="$(read_installed_key)"
@@ -5395,7 +5395,6 @@ if [ "$mode" = "models" ] || [ "$mode" = "accounts" ] || [ "$mode" = "login" ] |
       models_key_source="$(models_config_file_for_target)"
     fi
   fi
-  api_key="$(trim_router_key "$api_key")"
   # Managed enrollment is client-independent. If an OpenCode-only install is
   # the first router config on the machine, login claude|codex still needs to
   # find its endpoint and key even though the provider operand initially makes
