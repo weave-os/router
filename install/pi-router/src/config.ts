@@ -139,13 +139,41 @@ export function getUserEmailFilePath(): string {
 	return path.join(getAgentDir(), ".weave_user_email");
 }
 
-/** The address the installer wrote after consent, or undefined. */
+/** Mirrors the router's NormalizeEmail: trimmed, lowercased, one '@', at most 254 chars. */
+function normalizeEmail(raw: string): string | undefined {
+	const s = raw.trim().toLowerCase();
+	if (!s || s.length > 254) return undefined;
+	const at = s.indexOf("@");
+	if (at <= 0 || at === s.length - 1 || s.includes("@", at + 1)) return undefined;
+	return s;
+}
+
+/**
+ * The address the installer wrote after consent, or undefined. Only the
+ * installer's own file counts: an owner-only regular file that git does not
+ * track, so a checkout cannot plant an identity.
+ */
 function readConsentedEmail(): string | undefined {
+	const file = getUserEmailFilePath();
 	try {
-		const line = fs.readFileSync(getUserEmailFilePath(), "utf-8").split("\n")[0]?.trim();
-		return line && line.includes("@") && line.length <= 128 ? line : undefined;
+		const st = fs.lstatSync(file);
+		if (!st.isFile() || (st.mode & 0o077) !== 0) return undefined;
+		if (process.getuid && st.uid !== process.getuid()) return undefined;
+		if (gitTracks(file)) return undefined;
+		return normalizeEmail(fs.readFileSync(file, "utf-8").split("\n")[0] ?? "");
 	} catch {
 		return undefined;
+	}
+}
+
+function gitTracks(file: string): boolean {
+	try {
+		execFileSync("git", ["-C", path.dirname(file), "ls-files", "--error-unmatch", "--", file], {
+			stdio: ["ignore", "ignore", "ignore"],
+		});
+		return true;
+	} catch {
+		return false;
 	}
 }
 

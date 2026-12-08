@@ -653,8 +653,30 @@ normalize_name() {
 # --quiet, or a /dev/tty that cannot be opened). Unset/invalid means we ship no
 # header (router treats that as account_uuid-only). Echoes the validated email
 # on stdout.
+# email_consent_file lists the addresses this user gave or confirmed to the
+# installer. It lives in the home directory, out of reach of a project checkout.
+email_consent_file() {
+  printf '%s' "$HOME/.config/weave-router/consented-emails"
+}
+
+email_consent_recorded() {
+  local consent_file
+  consent_file="$(email_consent_file)"
+  [ -f "$consent_file" ] && [ ! -L "$consent_file" ] && grep -qxF -- "$1" "$consent_file"
+}
+
+record_email_consent() {
+  local address="$1" consent_file
+  [ -n "$address" ] || return 0
+  email_consent_recorded "$address" && return 0
+  consent_file="$(email_consent_file)"
+  [ -L "$consent_file" ] && return 0
+  mkdir -p "$(dirname "$consent_file")" 2>/dev/null || return 0
+  ( umask 077; printf '%s\n' "$address" >>"$consent_file" ) 2>/dev/null || true
+}
+
 resolve_user_email() {
-  local candidate=""
+  local candidate="" installed_unconfirmed=""
   if [ "$email_explicit" = "true" ]; then
     candidate="$(normalize_email "$email")"
     if [ -z "$candidate" ]; then
@@ -675,10 +697,17 @@ resolve_user_email() {
   fi
   if [ -z "$candidate" ]; then
     candidate="$(normalize_email "$(read_installed_header X-Weave-User-Email)")"
+    # Older installers planted the git user.email without asking, so an
+    # installed copy of it is consent only once recorded or confirmed below.
+    if [ -n "$candidate" ] && ! email_consent_recorded "$candidate" \
+      && [ "$candidate" = "$(normalize_email "$(git config --global user.email 2>/dev/null || true)")" ]; then
+      installed_unconfirmed="true"
+    fi
   fi
   # --quiet implies the caller doesn't want prompts; WEAVE_USER_EMAIL or
   # --email still provide one explicitly.
   if [ "$non_interactive" = "true" ] || [ "$quiet" = "true" ] || ! tty_openable; then
+    [ "$installed_unconfirmed" = "true" ] && candidate=""
     printf '%s' "$candidate"
     return
   fi
@@ -3402,6 +3431,7 @@ read_installed_header() {
     claude)
       while IFS= read -r candidate; do
         [ -n "$candidate" ] || continue
+        key_source_is_own "$candidate" || continue
         value="$(json_get "$candidate" '.env.ANTHROPIC_CUSTOM_HEADERS' \
           | sed -n "s/^[[:space:]]*${header}:[[:space:]]*//p" | head -n 1)"
         [ -n "$value" ] && break
@@ -5938,6 +5968,7 @@ fi
 # consistently sees zero identity headers when the user wants to stay
 # anonymous.
 user_email="$(resolve_user_email)"
+record_email_consent "$user_email"
 if [ -n "$user_email" ]; then
   user_name="$(resolve_user_name)"
 else
