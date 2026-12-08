@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	goldenLongOutputModel = "inclusionai/ling-3.0-flash"
+	goldenLongOutputModel = "inclusionai/ling-3.2-flash"
 	goldenLongOutputLimit = 32_768
 )
 
