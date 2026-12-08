@@ -57,6 +57,23 @@ func TestInferenceNetBindingMetadata(t *testing.T) {
 	}
 }
 
+func TestInferenceNetTextOnlyModelsRejectImages(t *testing.T) {
+	onlyInferenceNet := map[string]struct{}{providers.ProviderInferenceNet: {}}
+	for _, id := range []string{
+		"deepseek/deepseek-v4-flash",
+		"deepseek/deepseek-v4-flash-0731",
+		"deepseek/deepseek-v4-pro",
+		"deepseek/deepseek-v4-pro-0813",
+		"z-ai/glm-5.2",
+		"z-ai/glm-5.3",
+	} {
+		t.Run(id, func(t *testing.T) {
+			require.False(t, AcceptsImages(id))
+			require.False(t, AcceptsImageCount(id, 1, onlyInferenceNet))
+		})
+	}
+}
+
 func TestInferenceNetBindingFollowsPrimaryAndPrecedesOverflow(t *testing.T) {
 	primary := ProviderBinding{Provider: providers.ProviderBedrock}
 	overflow := ProviderBinding{Provider: providers.ProviderOpenRouter, SubscriptionOverflowOnly: true}
