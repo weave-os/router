@@ -97,8 +97,7 @@ func (h *BindingHealth) recordAttemptFailure(ctx context.Context, target inferen
 	if !h.enabled() || !deploymentKeyedAttempt(ctx) {
 		return
 	}
-	upstreamID := catalog.UpstreamIDFor(target.CatalogID, target.UpstreamID)
-	h.Strike(target.Provider, upstreamID)
+	h.Strike(target.Provider, catalog.UpstreamIDFor(target.CatalogID, target.UpstreamID))
 	observability.FromContext(ctx).Info("Binding struck after model_not_found", "provider", target.Provider, "model", target.CatalogID, "cooldown_seconds", int(h.ttl/time.Second))
 }
 
