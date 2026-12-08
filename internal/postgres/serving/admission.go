@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -15,7 +14,6 @@ import (
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/policyregistry"
 	"weave-os/router/internal/postgres/dbbudget"
-	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/sqlc"
 	"weave-os/router/internal/subscriptions/entitlement"
@@ -169,17 +167,10 @@ func enrollmentProjection(lane sqlc.GetServingInstallationLaneEnrollmentRow, sub
 	return projection
 }
 
-func servingPlanSubscriber(ctx context.Context, installationID string, subject *auth.CredentialSubject, poolSubjectID pgtype.UUID) (*uuid.UUID, error) {
+func servingPlanSubscriber(_ context.Context, _ string, subject *auth.CredentialSubject, poolSubjectID pgtype.UUID) (*uuid.UUID, error) {
 	if subject != nil {
 		subscriber := uuid.MustParse(subject.ID)
 		return &subscriber, nil
-	}
-	if callerID := requestcontext.AllowanceSubscriberFrom(ctx, installationID); callerID != "" {
-		caller, err := uuid.Parse(callerID)
-		if err != nil {
-			return nil, fmt.Errorf("parse caller subscriber: %w", err)
-		}
-		return &caller, nil
 	}
 	if poolSubjectID.Valid {
 		pool := uuid.UUID(poolSubjectID.Bytes)
