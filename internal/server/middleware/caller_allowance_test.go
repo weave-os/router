@@ -62,6 +62,7 @@ type callerAllowanceResult struct {
 	status     int
 	metered    []entitlement.SubscriberID
 	usageReads int
+	writes     int
 }
 
 func runCallerAllowance(t *testing.T, identities auth.CredentialSubjectLookup, credentialSubjectID, email string) callerAllowanceResult {
@@ -95,6 +96,7 @@ func runCallerAllowance(t *testing.T, identities auth.CredentialSubjectLookup, c
 	engine.ServeHTTP(recorder, request)
 	result.status = recorder.Code
 	result.usageReads = allowances.usageReads
+	result.writes = allowances.writes
 	return result
 }
 
@@ -112,7 +114,7 @@ func TestSharedKeySpendsTheCallersOwnAllowance(t *testing.T) {
 
 // Without a projected caller there is no person to charge, so the turn has no
 // included allowance and falls through to credits; the installation pool is
-// read only for its plan and never spent.
+// read only for its plan and spent window, and never spent.
 func TestSharedKeyWithoutAProjectedCallerSpendsNoAllowance(t *testing.T) {
 	for name, email := range map[string]string{
 		"no email":                        "",
@@ -123,7 +125,8 @@ func TestSharedKeyWithoutAProjectedCallerSpendsNoAllowance(t *testing.T) {
 			result := runCallerAllowance(t, teamEmails(), "", email)
 			require.Equal(t, http.StatusOK, result.status)
 			assert.Equal(t, []entitlement.SubscriberID{callerPoolSubjectID}, result.metered)
-			assert.Zero(t, result.usageReads)
+			assert.LessOrEqual(t, result.usageReads, 1)
+			assert.Zero(t, result.writes)
 		})
 	}
 }

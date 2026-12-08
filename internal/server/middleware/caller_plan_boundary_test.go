@@ -47,6 +47,7 @@ type callerScopeResult struct {
 	scoped     bool
 	boundary   eligibility.Boundary
 	usageReads int
+	writes     int
 }
 
 func runCallerScope(t *testing.T, gate func(*entitlement.Service) gin.HandlerFunc, plans plansBySubject, credentialSubjectID, email string) callerScopeResult {
@@ -80,6 +81,7 @@ func runCallerScope(t *testing.T, gate func(*entitlement.Service) gin.HandlerFun
 	engine.ServeHTTP(recorder, request)
 	result.status = recorder.Code
 	result.usageReads = allowances.usageReads
+	result.writes = allowances.writes
 	return result
 }
 
@@ -109,7 +111,8 @@ func TestSharedKeyCallerWithoutOwnPlanKeepsTheInstallationPlanBoundary(t *testin
 				require.True(t, result.scoped)
 				assert.Equal(t, entitlement.PlanMax, result.plan)
 				assert.False(t, result.boundary.PermitsSource(eligibility.SourceClosedSource))
-				assert.Zero(t, result.usageReads)
+				assert.LessOrEqual(t, result.usageReads, 1)
+				assert.Zero(t, result.writes)
 			})
 		}
 	}
