@@ -82,3 +82,14 @@ func TestLinkedSeatQuotaFailureDoesNotSpendAnUntriedCallerLogin(t *testing.T) {
 	require.False(t, credentials.SessionPlanSpent(ctx, callerLogin, subscriptions.ProviderClaude, now, true, func(credentials.ManagedSubscriptionCandidate) bool { return false }),
 		"the 429 came from the linked seat, so the caller's own login may still serve")
 }
+
+func TestEarliestSpentSeatResetSkipsDisconnectedSeats(t *testing.T) {
+	now := time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)
+	soon, later := now.Add(time.Hour), now.Add(5*time.Hour)
+	ctx := credentials.WithManagedSubscriptionCandidates(credentials.WithManagedSubscriptionUsage(context.Background()), []*auth.SubscriptionAccount{
+		{ID: "reconnect-seat", Provider: auth.SubscriptionProviderClaude, Enabled: true, State: auth.SubscriptionAccountStateReconnectRequired, CooldownUntil: &soon},
+		{ID: "disabled-seat", Provider: auth.SubscriptionProviderClaude, Enabled: false, State: auth.SubscriptionAccountStateExhausted, CooldownUntil: &soon},
+		{ID: "spent-seat", Provider: auth.SubscriptionProviderClaude, Enabled: true, State: auth.SubscriptionAccountStateExhausted, CooldownUntil: &later},
+	})
+	require.Equal(t, later, credentials.EarliestSpentSeatReset(ctx, subscriptions.ProviderClaude, now))
+}

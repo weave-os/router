@@ -430,3 +430,12 @@ func TestCodexLoginResetReadsResetsInSeconds(t *testing.T) {
 
 	assert.Equal(t, now.Add(time.Hour), codexLoginReset(codexSubscriptionTestCtx(), http.Header{}, nil, spent, now))
 }
+
+func TestCodexQuotaErrorWithAMalformedResetHintStillSpendsThePlan(t *testing.T) {
+	now := time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)
+	spent := &providers.UpstreamErrorResponse{Status: http.StatusTooManyRequests, Body: []byte(`{"error":{"type":"usage_limit_reached","resets_in_seconds":"soon"}}`)}
+
+	reset, quotaSpent := credentials.CodexQuotaResetAsOf(spent, now)
+	assert.True(t, quotaSpent)
+	assert.True(t, reset.IsZero())
+}

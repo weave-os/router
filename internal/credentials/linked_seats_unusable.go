@@ -110,7 +110,8 @@ func EarliestSpentSeatReset(ctx context.Context, pool subscriptions.Provider, no
 	turn, _ := ctx.Value(ManagedSubscriptionUsageContextKey{}).(*ManagedSubscriptionUsage)
 	var earliest time.Time
 	for _, candidate := range candidates {
-		if candidate.Provider != auth.SubscriptionProvider(pool) {
+		if candidate.Provider != auth.SubscriptionProvider(pool) || !candidate.Enabled ||
+			candidate.State == auth.SubscriptionAccountStateDisabled || candidate.State == auth.SubscriptionAccountStateReconnectRequired {
 			continue
 		}
 		reset := candidate.ResetAt

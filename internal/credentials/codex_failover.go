@@ -86,7 +86,8 @@ func parseCodexQuotaError(err error) (codexQuotaError, bool) {
 	var env struct {
 		Error codexQuotaError `json:"error"`
 	}
-	if jsonErr := json.Unmarshal(buffered.Body, &env); jsonErr != nil {
+	var malformedField *json.UnmarshalTypeError
+	if jsonErr := json.Unmarshal(buffered.Body, &env); jsonErr != nil && !errors.As(jsonErr, &malformedField) {
 		return codexQuotaError{}, false
 	}
 	_, knownQuotaType := CodexQuotaErrorTypes[env.Error.Type]

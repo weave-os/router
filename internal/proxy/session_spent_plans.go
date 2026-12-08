@@ -78,7 +78,7 @@ func (l sessionPlanLedger) withoutSpentPlans(ctx context.Context, models []strin
 	return modelsOffPools(models, func(pool subscriptions.Provider) bool {
 		resetAt, _ := l.spent.RecordedReset(l.owner, pool)
 		return l.spent.Spent(l.owner, pool, l.now) &&
-			!(!l.now.Before(resetAt) && credentials.SessionPlanRecovered(ctx, l.headers, pool, l.now))
+			(l.now.Before(resetAt) || !credentials.SessionPlanRecovered(ctx, l.headers, pool, l.now))
 	})
 }
 
