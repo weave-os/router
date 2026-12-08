@@ -234,10 +234,7 @@ func (e *Executor) Run(ctx context.Context, req inference.InvocationRequest, pla
 				return result, nil
 			}
 			lastErr = attemptErr
-			reason := failureReason(attemptErr)
-			if reason == FailureReasonUpstreamModelNotFound {
-				e.bindingHealth.recordAttemptFailure(attemptCtx, target)
-			}
+			reason := e.bindingHealth.attemptFailureReason(attemptCtx, target, attemptErr)
 			if transport.committed() {
 				record(attempt, inference.AttemptOutcomeFailed, reason, attemptErr, started)
 				return fail(attemptErr, FailureReasonCommitted)

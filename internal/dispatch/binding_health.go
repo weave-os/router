@@ -89,13 +89,15 @@ func (h *BindingHealth) usable(log *slog.Logger, catalogID string, bindings []ca
 	return kept
 }
 
-func (h *BindingHealth) recordAttemptFailure(ctx context.Context, target inference.Target) {
-	if !h.enabled() || !deploymentKeyedAttempt(ctx) {
-		return
+func (h *BindingHealth) attemptFailureReason(ctx context.Context, target inference.Target, err error) string {
+	reason := failureReason(err)
+	if reason != FailureReasonUpstreamModelNotFound || !h.enabled() || !deploymentKeyedAttempt(ctx) {
+		return reason
 	}
 	upstreamID := catalog.UpstreamIDFor(target.CatalogID, target.UpstreamID)
 	h.Strike(target.Provider, upstreamID)
 	observability.FromContext(ctx).Info("Binding struck after model_not_found", "provider", target.Provider, "model", target.CatalogID, "cooldown_seconds", int(h.ttl/time.Second))
+	return reason
 }
 
 func deploymentKeyedAttempt(ctx context.Context) bool {
