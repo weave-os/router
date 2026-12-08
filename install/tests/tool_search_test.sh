@@ -64,4 +64,12 @@ printf '{"env":{"CLAUDE_CODE_AUTO_MODE_SERVER":"0"}}\n' >"$own_home/.claude/sett
 run_install "$own_home" --scope user
 test "$(auto_mode_server "$own_home/.claude/settings.json")" = "0"
 
+uninstaller="$script_dir/../uninstall.sh"
+seed_auto_mode_server "$project/.claude/settings.json" 0
+seed_auto_mode_server "$project/.claude/settings.local.json" 0
+(cd "$project" && HOME="$project_home" XDG_CACHE_HOME="$project_home/.cache" PATH="$fake_bin:$PATH" NO_COLOR=1 \
+  bash "$uninstaller" --claude --scope project </dev/null >/dev/null 2>&1)
+test "$(auto_mode_server "$project/.claude/settings.json")" = "0"
+test "$(jq -r '.env.CLAUDE_CODE_AUTO_MODE_SERVER // "null"' "$project/.claude/settings.local.json" 2>/dev/null || echo null)" = "null"
+
 echo "Claude tool-search and auto-mode installer regression tests passed"
