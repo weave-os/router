@@ -45,7 +45,7 @@ func leaveFailedSubscriptionTarget(ctx context.Context, s *Service, headers http
 	s.holdSessionOffSubscriptionPool(ctx, target.Provider, target.Model)
 	callerLoginReset, callerLoginSpent := claudeLoginSpentForTurn(target.Provider, err, s.clock.Now())
 	if codexPlanSpentForTurn(ctx, headers, s.credentials.UsageObserver, target.Provider, err, s.codexSubscriptionExhausted(ctx, headers)) {
-		callerLoginReset, _ = credentials.CodexQuotaExhaustion(err)
+		callerLoginReset = codexLoginReset(ctx, headers, s.credentials.UsageObserver, err, s.clock.Now())
 		callerLoginSpent = true
 	}
 	sessionPlanLedgerOf(ctx, s, headers).leaveFailed(ctx, target.Provider, target.Model, callerLoginSpent, callerLoginReset)
