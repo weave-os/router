@@ -1,5 +1,5 @@
 {
-  "pricing_version": "catalog-sha256:816c726a288a03ef",
+  "pricing_version": "catalog-sha256:0f014d4fdd383722",
   "models": [
     {
       "id": "claude-fable-5",
@@ -2029,24 +2029,9 @@
       }
     },
     {
-      "id": "inclusionai/ling-3.0-flash",
-      "routable": true,
-      "tier": "low",
-      "provider": "deepinfra",
-      "vendor": "inclusionai",
-      "roster_id": "inclusionai/ling-3.0-flash",
-      "price": {
-        "input_pico_usd_per_token": 60000,
-        "output_pico_usd_per_token": 180000,
-        "cache_read_pico_usd_per_token": 12000,
-        "cache_write_pico_usd_per_token": 75000,
-        "cache_write_1h_pico_usd_per_token": 75000
-      }
-    },
-    {
       "id": "inclusionai/ling-3.2-flash",
       "routable": true,
-      "tier": "unknown",
+      "tier": "low",
       "provider": "deepinfra",
       "vendor": "inclusionai",
       "roster_id": "inclusionai/ling-3.2-flash",
