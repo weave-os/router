@@ -260,11 +260,11 @@ func TestBindingCooldown_OtherFailuresDoNotStrike(t *testing.T) {
 		"buffered 400":                &providers.UpstreamErrorResponse{Status: http.StatusBadRequest},
 		"unbuffered 404 status error": &providers.UpstreamStatusError{Status: http.StatusNotFound},
 		"bodyless buffered 404":       bodylessNotFound(),
-		"non-model buffered 404":      &providers.UpstreamErrorResponse{
+		"non-model buffered 404": &providers.UpstreamErrorResponse{
 			Status: http.StatusNotFound,
 			Body:   []byte(`{"error":{"type":"not_found_error","message":"resource missing"}}`),
 		},
-		"transport error":             errors.New("synthetic connection reset"),
+		"transport error": errors.New("synthetic connection reset"),
 	}
 	for name, fixture := range cases {
 		t.Run(name, func(t *testing.T) {
