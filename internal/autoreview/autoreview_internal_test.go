@@ -2,6 +2,7 @@ package autoreview
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -224,4 +225,12 @@ func TestNilTurnWrapIsTransparent(t *testing.T) {
 	sink, finish := turn.Wrap(context.Background(), rec, nil)
 	assert.Same(t, http.ResponseWriter(rec), sink)
 	assert.NoError(t, finish())
+}
+
+func TestResultsNeverUseAVerdictThatArrivesAfterTheReviewEnded(t *testing.T) {
+	reviewer := &stubReviewer{review: Review{Verdicts: map[string]Verdict{"call_1": {}}}}
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	uses := gjson.ParseBytes(newTestTurn(t, reviewer).Results(ended, []PendingToolUse{{ToolUse: ToolUse{ID: "a", Name: "Bash", Input: json.RawMessage(`{"command":"ls"}`)}}})).Get("0.status.tool_uses")
+	assert.JSONEq(t, `{"type":"unavailable","reason":"error"}`, uses.Get("a").Raw)
 }

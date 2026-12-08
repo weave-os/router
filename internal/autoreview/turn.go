@@ -99,6 +99,9 @@ func (t *Turn) review(ctx context.Context, toolUses []ToolUse) (Review, Unavaila
 		Transcript:        renderTranscript(t.messages),
 		ToolUses:          aliases,
 	})
+	if err == nil {
+		err = reviewCtx.Err()
+	}
 	duration := time.Since(started).Milliseconds()
 	if err != nil {
 		reason := ReasonError
