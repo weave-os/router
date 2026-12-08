@@ -1,17 +1,22 @@
 package catalog
 
-import "sort"
+import (
+	"sort"
+
+	"weave-os/router/internal/providers"
+)
 
 const ScopeCatalog = "catalog"
 
 type ModelListing struct {
-	Model              string  `json:"model"`
-	Provider           string  `json:"provider"`
-	FastMode           bool    `json:"fast_mode"`
-	InputUSDPer1M      float64 `json:"input_usd_per_1m,omitempty"`
-	OutputUSDPer1M     float64 `json:"output_usd_per_1m,omitempty"`
-	FastInputUSDPer1M  float64 `json:"fast_input_usd_per_1m,omitempty"`
-	FastOutputUSDPer1M float64 `json:"fast_output_usd_per_1m,omitempty"`
+	Model              string   `json:"model"`
+	Provider           string   `json:"provider"`
+	FastMode           bool     `json:"fast_mode"`
+	InputUSDPer1M      float64  `json:"input_usd_per_1m,omitempty"`
+	OutputUSDPer1M     float64  `json:"output_usd_per_1m,omitempty"`
+	FastInputUSDPer1M  float64  `json:"fast_input_usd_per_1m,omitempty"`
+	FastOutputUSDPer1M float64  `json:"fast_output_usd_per_1m,omitempty"`
+	Providers          []string `json:"providers,omitempty"`
 }
 
 func NewModelListing(model, provider string) ModelListing {
@@ -25,7 +30,20 @@ func NewModelListing(model, provider string) ModelListing {
 		OutputUSDPer1M:     price.OutputUSDPer1M,
 		FastInputUSDPer1M:  fastPrice.InputUSDPer1M,
 		FastOutputUSDPer1M: fastPrice.OutputUSDPer1M,
+		Providers:          ServingProviders(model, provider),
 	}
+}
+
+func ServingProviders(model, provider string) []string {
+	out := []string{provider}
+	m, _ := ByID(model)
+	for _, binding := range m.Providers {
+		if binding.Provider == provider || providers.IsGateway(binding.Provider) {
+			continue
+		}
+		out = append(out, binding.Provider)
+	}
+	return out
 }
 
 type ModelListingResponse struct {
