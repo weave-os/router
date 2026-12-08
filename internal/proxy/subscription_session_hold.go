@@ -35,7 +35,7 @@ func (s *Service) holdSessionOffSubscriptionPool(ctx context.Context, provider, 
 func withUnservedHoldsReleased(ctx context.Context, holds *credentials.SubscriptionSessionHolds, enabledProviders map[string]struct{}) context.Context {
 	owner := sessionHoldOwner(ctx)
 	state, _ := ctx.Value(credentials.ManagedSubscriptionUsageContextKey{}).(*credentials.ManagedSubscriptionUsage)
-	if owner == "" || state == nil {
+	if owner == "" || state == nil || includedLaneVerdict(ctx) == nil {
 		return ctx
 	}
 	for pool := range state.UnavailableProviders {
@@ -56,9 +56,12 @@ func (s *Service) withoutHeldSubscriptionModels(ctx context.Context, models []st
 		return models
 	}
 	now := s.clock.Now()
-	held := func(pool subscriptions.Provider) bool {
+	return modelsOffPools(models, func(pool subscriptions.Provider) bool {
 		return s.credentials.SessionHolds.Held(owner, pool, now)
-	}
+	})
+}
+
+func modelsOffPools(models []string, held func(subscriptions.Provider) bool) []string {
 	kept := make([]string, 0, len(models))
 	for _, model := range models {
 		if !modelOnHeldPool(model, held) {
