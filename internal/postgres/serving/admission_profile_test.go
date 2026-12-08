@@ -263,12 +263,24 @@ func projectServingProfileForKey(ctx context.Context, installationID string, db 
 		pool = pgtype.UUID{Bytes: *key.poolSubject, Valid: true}
 	}
 	projection := policyregistry.AdmissionProjection{Target: policyregistry.TargetStable}
-	planSubscriber, err := servingPlanSubscriber(ctx, installationID, subject, pool)
-	if err != nil {
-		return projection, err
-	}
-	err = projectServingProfile(ctx, sqlc.New(db), uuid.MustParse(installationID), planSubscriber, router.ModelAutomatic, &projection)
+	installation := sqlc.GetServingInstallationForAdmissionRow{ID: uuid.MustParse(installationID), PoolSubjectID: pool}
+	err := projectAdmissionServingProfile(ctx, sqlc.New(db), installationID, installation, subject, router.ModelAutomatic, &projection)
 	return projection, err
+}
+
+func TestServingProfilePrefersResolvedCallerToPool(t *testing.T) {
+	t.Parallel()
+
+	installationID, caller, pool := uuid.NewString(), uuid.New(), uuid.New()
+	ctx := requestcontext.WithAllowanceSubscriber(t.Context(), installationID, caller.String())
+	db := &subscriberPlanDB{
+		plans: map[uuid.UUID]*sqlc.GetActiveServingSubscriberPlanRow{caller: activeMaxPlan()},
+	}
+	projection, err := projectServingProfileForKey(ctx, installationID, db, servingProfileKey{poolSubject: &pool})
+	require.NoError(t, err)
+	assert.Equal(t, "75018458-5306-5d29-9911-ec06c5376a9f", projection.ProfileKey)
+	assert.Equal(t, "max-default", projection.ProfileName)
+	assert.Equal(t, []uuid.UUID{caller}, db.planLookups)
 }
 
 func TestServingProfileResolvesConvertedKeyPlanFromPool(t *testing.T) {
