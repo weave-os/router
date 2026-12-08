@@ -30,7 +30,7 @@ func subagentBehavesAsReroute(ctx context.Context, requestedModel string, turnTy
 	if turnType != turntype.SubAgentDispatch || !auth.ClientModelPassthroughFrom(ctx) {
 		return false
 	}
-	if app := requestcontext.ClientIdentityFrom(ctx).ClientApp; app != "" && app != requestcontext.ClientAppClaudeCode {
+	if requestcontext.ClientIdentityFrom(ctx).ClientApp != requestcontext.ClientAppClaudeCode {
 		return false
 	}
 	if _, source := callerRoutingState(ctx); source != callerRoutingSourceClientModel {
@@ -48,7 +48,14 @@ func withSubagentBehavesAsRouting(ctx context.Context, requestedModel string, tu
 	}
 	observability.FromContext(ctx).Info("Subagent requested the Weave Auto behavesAs model; routing instead",
 		"subagent_behaves_as_routed", true, "model", requestedModel)
-	return auth.WithoutClientModelPassthrough(ctx)
+	return context.WithValue(auth.WithoutClientModelPassthrough(ctx), subagentBehavesAsRoutedContextKey{}, true)
+}
+
+type subagentBehavesAsRoutedContextKey struct{}
+
+func isSubagentBehavesAsRoutedTurn(ctx context.Context) bool {
+	routed, _ := ctx.Value(subagentBehavesAsRoutedContextKey{}).(bool)
+	return routed
 }
 
 func newSubagentAwareTurnRoute(ctx context.Context, env *translate.RequestEnvelope, feats translate.RoutingFeatures, req router.Request, installationID uuid.UUID, strategy router.Strategy, subAgentHint string) (context.Context, routingpolicy.TurnRoute) {

@@ -1757,7 +1757,9 @@ strip_claude_weave_subagent_model_before_uninstall() {
   fi
   [ ! -L "$settings_root" ] || return 0
   for file in "$settings_root/settings.json" "$settings_root/settings.local.json"; do
-    [ -f "$file" ] && [ ! -L "$file" ] || continue
+    if [ ! -f "$file" ] || [ -L "$file" ]; then
+      continue
+    fi
     cleaned="$(jq 'if (.env.CLAUDE_CODE_SUBAGENT_MODEL == "weave-auto" or .env.CLAUDE_CODE_SUBAGENT_MODEL == "weave-auto[1m]") then .env |= del(.CLAUDE_CODE_SUBAGENT_MODEL) | (if (.env | length) == 0 then del(.env) else . end) else . end' "$file" 2>/dev/null)" || continue
     printf '%s\n' "$cleaned" >"$file"
   done
@@ -9823,7 +9825,12 @@ write_claude_settings() {
 
   if [ "$scope" = "project" ] && [ -z "$install_dir" ]; then
     local inherited_subagent_model=""
-    inherited_subagent_model="$(jq -r 'select(.env.CLAUDE_CODE_SUBAGENT_MODEL != null and .env.CLAUDE_CODE_SUBAGENT_MODEL != "" and .env.CLAUDE_CODE_SUBAGENT_MODEL != "weave-auto" and .env.CLAUDE_CODE_SUBAGENT_MODEL != "weave-auto[1m]") | .env.CLAUDE_CODE_SUBAGENT_MODEL' "$settings_file" "$HOME/.claude/settings.json" 2>/dev/null | head -n1 || true)"
+    local subagent_source
+    for subagent_source in "$settings_file" "$HOME/.claude/settings.json"; do
+      [ -f "$subagent_source" ] || continue
+      inherited_subagent_model="$(jq -r 'select(.env.CLAUDE_CODE_SUBAGENT_MODEL != null and .env.CLAUDE_CODE_SUBAGENT_MODEL != "" and .env.CLAUDE_CODE_SUBAGENT_MODEL != "weave-auto" and .env.CLAUDE_CODE_SUBAGENT_MODEL != "weave-auto[1m]") | .env.CLAUDE_CODE_SUBAGENT_MODEL' "$subagent_source" 2>/dev/null || true)"
+      [ -z "$inherited_subagent_model" ] || break
+    done
     jq -n --arg header "$custom_headers" --arg router_url "$base_url" --arg subagent_model "$CLAUDE_WEAVE_SUBAGENT_MODEL" --arg inherited_subagent_model "$inherited_subagent_model" '{
       env: ({ ANTHROPIC_CUSTOM_HEADERS: $header, WEAVE_ROUTER_BASE_URL: $router_url } + (if $inherited_subagent_model == "" then {CLAUDE_CODE_SUBAGENT_MODEL: $subagent_model} else {} end))
     }' >"$tmp_patch"

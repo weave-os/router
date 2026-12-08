@@ -16,6 +16,9 @@ func withCallerModelFunding(ctx context.Context, route routingpolicy.TurnRoute) 
 }
 
 func withPickedModelFunding(ctx context.Context, servedAsIs bool, provider string) context.Context {
+	if isSubagentBehavesAsRoutedTurn(ctx) {
+		return credentials.FundOnOwnPlan(ctx, provider)
+	}
 	if !auth.ClientModelPassthroughFrom(ctx) {
 		return ctx
 	}

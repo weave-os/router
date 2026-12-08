@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
@@ -143,6 +144,7 @@ func (h subagentBehavesAsHarness) send(t *testing.T, ctx context.Context, body s
 
 func subagentBehavesAsBaseContext(installationID string) context.Context {
 	ctx := context.WithValue(context.Background(), requestcontext.APIKeyIDContextKey{}, "synthetic-key")
+	ctx = requestcontext.WithClientIdentity(ctx, requestcontext.ClientIdentity{ClientApp: requestcontext.ClientAppClaudeCode})
 	return context.WithValue(ctx, requestcontext.InstallationIDContextKey{}, installationID)
 }
 
@@ -413,4 +415,17 @@ func TestSubagentBehavesAs_RoutedSubagentHasNoPickedModelNotice(t *testing.T) {
 			require.NotEqual(t, blindExperimentPublicDecisionReason, out.reason, "notice suppression must come from routing the turn: %+v", out)
 		})
 	}
+}
+
+func TestSubagentBehavesAs_UnidentifiedClientPassesThrough(t *testing.T) {
+	h := subagentBehavesAsHMM(t, newStubPinStore())
+	ctx := requestcontext.WithClientIdentity(auth.WithClientModelPassthrough(h.ctx), requestcontext.ClientIdentity{})
+	out := h.send(t, ctx, subagentBehavesAsBody(subagentBehavesAsBillingMarker, subagentBehavesAsOpus))
+	require.True(t, out.passedThrough(subagentBehavesAsOpus), "%+v", out)
+}
+
+func TestSubagentBehavesAs_RoutedTurnKeepsOwnPlanFunding(t *testing.T) {
+	ctx := context.WithValue(context.Background(), credentials.AnthropicSubscriptionContextKey{}, "synthetic-subscription")
+	ctx = context.WithValue(ctx, subagentBehavesAsRoutedContextKey{}, true)
+	require.True(t, credentials.PickedModelOnOwnPlan(withPickedModelFunding(ctx, false, providers.ProviderAnthropic)))
 }
