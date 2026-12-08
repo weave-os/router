@@ -1,5 +1,5 @@
 {
-  "pricing_version": "catalog-sha256:4b2a35781b7b3499",
+  "pricing_version": "catalog-sha256:d1eb977fd45c4d98",
   "models": {
     "claude-fable-5": {
       "input_usd_per_million": 10,
@@ -242,14 +242,14 @@
       "cache_write_multiplier": 1.25
     },
     "gemini-4-argon": {
-      "input_usd_per_million": 2,
-      "output_usd_per_million": 10,
+      "input_usd_per_million": 4,
+      "output_usd_per_million": 20,
       "cache_read_multiplier": 0.1,
       "cache_write_multiplier": 1.25
     },
     "gemini-4-carbon": {
-      "input_usd_per_million": 2,
-      "output_usd_per_million": 10,
+      "input_usd_per_million": 4,
+      "output_usd_per_million": 20,
       "cache_read_multiplier": 0.05,
       "cache_write_multiplier": 1.25
     },

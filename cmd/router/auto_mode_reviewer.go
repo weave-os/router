@@ -10,7 +10,7 @@ import (
 	"weave-os/router/internal/router/policy"
 )
 
-func enableFireworksPurposes(deployment *policy.DeploymentPolicyConfig, escalationJudgeEnabled bool, fireworksKey string, availableProviders map[string]struct{}) bool {
+func enableFireworksPurposes(deployment *policy.DeploymentPolicyConfig, escalationJudgeEnabled bool, fireworksKey string, availableProviders map[string]struct{}) (autoModeReview, autoModeReviewerEnabled bool) {
 	if escalationJudgeEnabled && fireworksKey == "" {
 		panic("FIREWORKS_API_KEY is required when the escalation judge is enabled")
 	}
@@ -19,14 +19,18 @@ func enableFireworksPurposes(deployment *policy.DeploymentPolicyConfig, escalati
 		enabled[policy.PurposeEscalationJudge] = true
 	}
 	_, fireworksAvailable := availableProviders[providers.ProviderFireworks]
-	autoModeReviewerEnabled := fireworksKey != "" && fireworksAvailable
+	autoModeReviewerEnabled = fireworksKey != "" && fireworksAvailable
+	autoModeReview = config.GetOr("ROUTER_AUTO_MODE_REVIEW", "false") == "true"
+	if autoModeReview && !autoModeReviewerEnabled {
+		panic("ROUTER_AUTO_MODE_REVIEW needs FIREWORKS_API_KEY and the Fireworks provider")
+	}
 	if autoModeReviewerEnabled {
 		enabled[policy.PurposeAutoModeReview] = true
 	}
 	if len(enabled) > 0 {
 		deployment.EnabledOptionalPurposes = enabled
 	}
-	return autoModeReviewerEnabled
+	return autoModeReview, autoModeReviewerEnabled
 }
 
 func newAutoModeReviewer(enabled bool, plans *policy.PlanResolver, executor *dispatch.Executor, apiKey string) autoreview.Reviewer {

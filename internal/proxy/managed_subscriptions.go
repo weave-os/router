@@ -183,7 +183,7 @@ func (s *Service) leaseManagedSubscription(ctx context.Context, provider, model 
 		snapshot, observed := s.managedSubscriptionUsageSnapshot(lease.AccountID, lease.AccessToken)
 		allowClaudeOverage := poolProvider == subscriptions.ProviderClaude && credentials.ClaudeEnterpriseOnly(credentialCtx)
 		if poolProvider == subscriptions.ProviderClaude && !lease.AllowsPlanAttempt(credentials.ClaudeSubscriptionPlan(credentialCtx), credentials.ClaudeEnterpriseEnabled(ctx), s.clock.Now()) {
-			diagnostics.skip(lease, subscriptionSkipPlanIneligible)
+			diagnostics.skip(lease, subscriptionSkipSpentUntilReset)
 			lease.Release()
 			owner.ExcludedAccountIDs = append(owner.ExcludedAccountIDs, lease.AccountID)
 			continue

@@ -77,7 +77,10 @@ func TestParseReplyIsStrict(t *testing.T) {
 	verdicts, err := ParseReply("sure:\n" + `{"verdicts":{"a":{"flagged":true,"explanation":" bad "},"b":{"flagged":false},"c":{"explanation":"no flag"}}}`)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]Verdict{"a": {Flagged: true, Explanation: "bad"}, "b": {}}, verdicts)
-	for _, reply := range []string{"", "no json", `{"other":1}`, `{"verdicts":`} {
+	for _, reply := range []string{"", "no json", `{"other":1}`, `{"verdicts":`,
+		`{"verdicts":{"a":{"flagged":true},"a":{"flagged":false}}}`,
+		`{"verdicts":{"a":{"flagged":true}},"verdicts":{"a":{"flagged":false}}}`,
+	} {
 		_, err := ParseReply(reply)
 		assert.ErrorIs(t, err, ErrInvalidReply, reply)
 	}

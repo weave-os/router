@@ -259,7 +259,7 @@ func buildMessagesAttempt(ctx context.Context, deps messagesAttemptDeps, target 
 }
 
 func (deps messagesAttemptDeps) prepareAttemptSink(actx context.Context, notice translate.RouterNotice, usageSink translate.UsageSink) (http.ResponseWriter, translate.UsageSink, func() error, error) {
-	sink, err := deps.anthropicPrelude.prepare(actx, deps.sink, deps.preludeBuf, translate.FormatAnthropic, deps.env.Stream(), reconnectNoticeForAttempt(actx, deps.request.Header, notice))
+	sink, err := deps.anthropicPrelude.prepare(actx, deps.sink, deps.preludeBuf, translate.FormatAnthropic, deps.env.Stream(), attemptNotice(actx, deps.request.Header, notice))
 	if err != nil {
 		return nil, nil, nil, err
 	}

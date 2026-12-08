@@ -3,6 +3,7 @@ package autoreview
 import (
 	"encoding/json"
 	"errors"
+	"github.com/tidwall/gjson"
 	"strings"
 )
 
@@ -53,10 +54,11 @@ func ParseReply(content string) (map[string]Verdict, error) {
 	if start < 0 || end <= start {
 		return nil, ErrInvalidReply
 	}
+	object := []byte(content[start : end+1])
 	var reply struct {
 		Verdicts map[string]json.RawMessage `json:"verdicts"`
 	}
-	if err := json.Unmarshal([]byte(content[start:end+1]), &reply); err != nil || reply.Verdicts == nil {
+	if err := json.Unmarshal(object, &reply); err != nil || reply.Verdicts == nil || hasDuplicateKeys(gjson.ParseBytes(object)) || hasDuplicateKeys(gjson.GetBytes(object, "verdicts")) {
 		return nil, ErrInvalidReply
 	}
 	verdicts := make(map[string]Verdict, len(reply.Verdicts))
@@ -71,4 +73,18 @@ func ParseReply(content string) (map[string]Verdict, error) {
 		verdicts[id] = Verdict{Flagged: *verdict.Flagged, Explanation: strings.TrimSpace(verdict.Explanation)}
 	}
 	return verdicts, nil
+}
+
+func hasDuplicateKeys(object gjson.Result) bool {
+	seen := map[string]struct{}{}
+	duplicate := false
+	object.ForEach(func(key, _ gjson.Result) bool {
+		if _, found := seen[key.Str]; found {
+			duplicate = true
+			return false
+		}
+		seen[key.Str] = struct{}{}
+		return true
+	})
+	return duplicate
 }

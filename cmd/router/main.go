@@ -688,7 +688,7 @@ func main() {
 	if escalationJudgeActiveEnabled && !escalationJudgeEnabled {
 		panic("ROUTER_ESCALATION_JUDGE_ACTIVE_ENABLED requires ROUTER_ESCALATION_JUDGE_ENABLED")
 	}
-	autoModeReviewerEnabled := enableFireworksPurposes(&inferenceDeployment, escalationJudgeEnabled, escalationJudgeKey, availableProviders)
+	autoModeReview, autoModeReviewerEnabled := enableFireworksPurposes(&inferenceDeployment, escalationJudgeEnabled, escalationJudgeKey, availableProviders)
 	if err := policy.DefaultRegistry().ValidateDeployment(inferenceDeployment); err != nil {
 		logger.Error("Invalid inference policy deployment; refusing to boot", "err", err)
 		panic(err)
@@ -902,6 +902,7 @@ func main() {
 		flags.KeyAllowedModelsHeader:                  boolDefault(allowedModelsHeader),
 		flags.KeyCCTaskToolsCrossVendor:               boolDefault(ccTaskToolsCrossVendor),
 		flags.KeyCCAutonomySystemAppend:               boolDefault(ccAutonomySystemAppend),
+		flags.KeyAutoModeReview:                       boolDefault(autoModeReview),
 		flags.KeyEarlyStopRedo:                        string(earlyStopRedo),
 		flags.KeyCCWorkspaceSystemAppend:              boolDefault(ccWorkspaceSystemAppend),
 		flags.KeyCommittedStreamArmDemotion:           boolDefault(committedStreamArmDemotion),
@@ -951,7 +952,7 @@ func main() {
 	ingressFormats.OpenAIResponsesBroad, ingressFormats.EscapeNormalize = openAIResponsesBroad, escapeNormalize
 	ingressFormats.CCOrchToolsCrossVendor, ingressFormats.CCTaskToolsCrossVendor = ccOrchToolsCrossVendor, ccTaskToolsCrossVendor
 	ingressFormats.CCAutonomySystemAppend, ingressFormats.CCWorkspaceSystemAppend = ccAutonomySystemAppend, ccWorkspaceSystemAppend
-	ingressFormats.AutoModeReview, ingressFormats.AutoModeReviewer = config.GetOr("ROUTER_AUTO_MODE_REVIEW", "false") == "true", newAutoModeReviewer(autoModeReviewerEnabled, inferencePlans, inferenceExecutor, escalationJudgeKey)
+	ingressFormats.AutoModeReview, ingressFormats.AutoModeReviewer = autoModeReview, newAutoModeReviewer(autoModeReviewerEnabled, inferencePlans, inferenceExecutor, escalationJudgeKey)
 	seatUsage := postgres.NewSeatUsageRepo(pool)
 	usageObserver := newUsageObserver(logger, seatUsage)
 	if subscriptionRuntime != nil {
