@@ -104,7 +104,7 @@ func (l sessionPlanLedger) servesPastQuota(ctx context.Context, pool subscriptio
 }
 
 func (l sessionPlanLedger) leave(ctx context.Context, pool subscriptions.Provider, callerLoginReset time.Time) {
-	if l.owner == "" || l.spent.Spent(l.owner, pool, l.now) {
+	if l.owner == "" || l.spent.Spent(l.owner, pool, l.now) && !l.spent.ResetPassed(l.owner, pool, l.now) {
 		return
 	}
 	resetAt := credentials.EarliestSpentSeatReset(ctx, pool, l.now)

@@ -87,6 +87,14 @@ func TestSpentCallerClaudeLoginReturnsAfterItsOwnReset(t *testing.T) {
 
 	attempt, _ = sessionAttemptModels(ctx, svc, callerLogin, []string{stateClaudeModel}, false, admitsAll)
 	require.Equal(t, []string{stateClaudeModel}, attempt, "a reset login returns when it is the only subscription left")
+
+	spentAgain := &providers.UpstreamErrorResponse{Status: http.StatusTooManyRequests, Headers: http.Header{
+		"Anthropic-Ratelimit-Unified-5h-Utilization": {"1.0"},
+		"Anthropic-Ratelimit-Unified-5h-Reset":       {now.Add(5 * time.Hour).UTC().Format(time.RFC3339)},
+	}}
+	leaveFailedSubscriptionTarget(ctx, svc, callerLogin, router.Decision{Provider: providers.ProviderAnthropic, Model: stateClaudeModel}, spentAgain)
+	attempt, _ = sessionAttemptModels(ctx, svc, callerLogin, []string{stateClaudeModel}, false, admitsAll)
+	require.Empty(t, attempt, "a returned login that spends its quota again is left until its new reset")
 }
 
 func TestOnlyRemainingPlanReturnsOnceItsSeatsReset(t *testing.T) {
