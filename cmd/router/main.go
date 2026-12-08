@@ -202,8 +202,8 @@ func main() {
 		bootCancel()
 		switch {
 		case billingCheckErr != nil:
-			logger.Warn("Boot billing health check errored; defaulting to billing-enabled in managed mode", "err", billingCheckErr)
-			billingSvc = billing.NewService(billingRepo).WithByokFeeRate(byokFeeRate)
+			logger.Error("Boot billing health check failed; refusing to boot in managed mode", "err", billingCheckErr)
+			panic(fmt.Errorf("billing schema check failed: %w", billingCheckErr))
 		case !tablesExist:
 			logger.Warn("Billing tables missing from router schema; staying in BYOK-only mode. Apply db migration 0006_credit_billing to enable billing.")
 		default:
@@ -212,7 +212,7 @@ func main() {
 			schemaCancel()
 			if schemaErr != nil {
 				logger.Error("Billing idempotency schema check failed; refusing to boot", "err", schemaErr)
-				panic(schemaErr)
+				panic(fmt.Errorf("billing idempotency schema check failed: %w", schemaErr))
 			}
 			if !idempotencyReady {
 				schemaErr = fmt.Errorf("billing schema is missing migration 0176_billing-debit-idempotency; apply it before serving managed turns")
