@@ -159,6 +159,25 @@ func TestBillingTablesExistDetectsMissingIdempotencyColumn(t *testing.T) {
 	assert.False(t, ok, "a missing idempotency schema must disable billing before the first debit")
 }
 
+func TestBillingTablesExistDetectsMissingIdempotencyIndex(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	tx, err := pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	ok, err := postgres.NewBillingRepo(tx).BillingTablesExist(ctx)
+	require.NoError(t, err)
+	require.True(t, ok, "the migrated schema carries the partial unique index")
+
+	_, err = tx.Exec(ctx, "DROP INDEX router.organization_credit_ledger_idempotency_idx")
+	require.NoError(t, err)
+
+	ok, err = postgres.NewBillingRepo(tx).BillingTablesExist(ctx)
+	require.NoError(t, err)
+	assert.False(t, ok, "the column alone is not enough: the unique index is what makes a retry a no-op")
+}
+
 func TestMalformedSpendIDsEnforceNoCapWithoutError(t *testing.T) {
 	repo := postgres.NewBillingRepo(nil)
 	ctx := context.Background()
