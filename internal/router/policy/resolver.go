@@ -429,13 +429,6 @@ func imageEligibleBindings(bindings []catalog.IndexedBinding, imageCount int) []
 	return filtered
 }
 
-func (r ResolvedCandidates) currentRosterID(rosterID string) string {
-	if successor, retired := r.retiredArmSuccessor[rosterID]; retired {
-		return successor
-	}
-	return rosterID
-}
-
 func (r ResolvedCandidates) BindingForSelection(armID, rosterID string) (Binding, bool) {
 	if armID != "" {
 		lookup, effort := splitEffort(armID)
