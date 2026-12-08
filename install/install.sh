@@ -207,6 +207,24 @@ validate_status_file=""
 
 # ---------- helpers ----------
 
+# trim_router_key prints $1 without the whitespace and quotes pasted around it.
+# Chat apps and notes turn 'rk_...' into curly quotes, which a shell keeps as
+# part of the value.
+trim_router_key() {
+  local key="$1" before="" quote
+  while [ "$key" != "$before" ]; do
+    before="$key"
+    key="${key#"${key%%[![:space:]]*}"}"
+    key="${key%"${key##*[![:space:]]}"}"
+    # shellcheck disable=SC1112 # the curly quotes are the characters to strip.
+    for quote in "'" '"' '`' '‘' '’' '“' '”'; do
+      key="${key#"$quote"}"
+      key="${key%"$quote"}"
+    done
+  done
+  printf '%s' "$key"
+}
+
 # Detect whether stdout is a real terminal that grokks ANSI escapes. Pipes,
 # CI logs, and `curl ... | sh` redirects all fail this check, so we degrade
 # to plain ASCII output instead of leaking raw escape bytes.
@@ -2938,6 +2956,55 @@ LAUNCHER_EOF
   mv -f "$tmp" "$launcher"
 }
 
+# The launcher only routes agy once ~/.weave/bin precedes the Antigravity CLI's
+# own bin directory, which its installer prepends in the shell rc, so the PATH
+# line goes last in the rc files a new terminal of the user's shell reads.
+antigravity_path_marker='# Weave Router: run agy through the router (npx @weave-os/router --uninstall --antigravity removes it)'
+# shellcheck disable=SC2016
+antigravity_path_export='export PATH="$HOME/.weave/bin:$PATH"'
+
+antigravity_shell_rc_files() {
+  local profile
+  case "$(basename "${SHELL:-}")" in
+    zsh) printf '%s\n' "${ZDOTDIR:-$HOME}/.zshrc" ;;
+    bash)
+      printf '%s\n' "$HOME/.bashrc"
+      # Login shells read only the first of these that exists, and a stock
+      # ~/.profile prepends ~/.local/bin again after sourcing ~/.bashrc.
+      for profile in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+        [ -f "$profile" ] || continue
+        printf '%s\n' "$profile"
+        return 0
+      done
+      ;;
+  esac
+}
+
+put_antigravity_launcher_first_on_path() {
+  local rc rcs="" kept
+  while IFS= read -r rc; do
+    kept=""
+    if [ -f "$rc" ] && ! kept="$(awk -v marker="$antigravity_path_marker" -v line="$antigravity_path_export" '
+      $0 == marker { skip = 1; next }
+      skip && $0 == line { skip = 0; next }
+      { skip = 0; print }' "$rc")"; then
+      warn "Could not read $rc; add $antigravity_path_export to the end of it so agy runs through the router."
+      continue
+    fi
+    # Rewritten in place so a symlinked dotfile stays a symlink.
+    if ! { [ -z "$kept" ] || printf '%s\n' "$kept"; printf '%s\n%s\n' "$antigravity_path_marker" "$antigravity_path_export"; } 2>/dev/null >"$rc"; then
+      warn "Could not write $rc; add $antigravity_path_export to the end of it so agy runs through the router."
+      continue
+    fi
+    rcs="${rcs:+$rcs, }$rc"
+  done < <(antigravity_shell_rc_files)
+  if [ -z "$rcs" ]; then
+    info "Put $HOME/.weave/bin first on your PATH, ahead of the Antigravity CLI, so agy runs through the router."
+    return 0
+  fi
+  ok "Put $HOME/.weave/bin first on PATH in $rcs; open a new terminal so agy runs through the router."
+}
+
 antigravity_app_entry_path() {
   case "$(uname -s)" in
     Darwin) printf '%s\n' "$HOME/Library/LaunchAgents/$antigravity_app_launchd_label.plist" ;;
@@ -5364,7 +5431,7 @@ if [ "$mode" = "models" ] || [ "$mode" = "accounts" ] || [ "$mode" = "login" ] |
   fi
   # WEAVE_ROUTER_KEY is the user's own choice, so it pairs with any endpoint.
   if [ -n "${WEAVE_ROUTER_KEY:-}" ]; then
-    api_key="$WEAVE_ROUTER_KEY"
+    api_key="$(trim_router_key "$WEAVE_ROUTER_KEY")"
     models_key_source="env:WEAVE_ROUTER_KEY"
   else
     api_key="$(read_installed_key)"
@@ -5579,6 +5646,7 @@ prompt_for_key() {
   read -r api_key </dev/tty
   stty echo </dev/tty 2>/dev/null || true
   printf "\n"
+  api_key="$(trim_router_key "$api_key")"
   api_key_source="prompt"
   [ -n "$api_key" ] || { err "No key provided."; exit 1; }
 }
@@ -5860,6 +5928,8 @@ else
     prompt_for_key
   fi
 fi
+api_key="$(trim_router_key "$api_key")"
+[ -n "$api_key" ] || { err "The router key is empty once surrounding quotes and spaces are removed."; exit 1; }
 
 # A project-scoped Claude install intentionally reads its endpoint from the
 # tracked settings.json and its key from the ignored settings.local.json. An
@@ -8104,7 +8174,11 @@ if [ "$target" = "antigravity" ]; then
   fi
   verify_install
   announce_done "Antigravity CLI"
-  info "Put $(dirname "$antigravity_launcher") first on your PATH, ahead of the Antigravity CLI, so agy runs through the router."
+  if [ -n "$install_dir" ]; then
+    info "Put $(dirname "$antigravity_launcher") first on your PATH, ahead of the Antigravity CLI, so agy runs through the router."
+  else
+    put_antigravity_launcher_first_on_path
+  fi
   write_antigravity_app_launcher "$antigravity_app_launcher" "$antigravity_key_file" "${base_url%/}/antigravity"
   [ -n "$install_dir" ] || install_antigravity_app_entry "$antigravity_app_launcher"
   [ "$mode" = "update" ] || print_uninstall_hint
@@ -9042,7 +9116,6 @@ prices='{
     "grok-4.5":                              0.002,
     "grok-4.6":                              0.002,
     "grok-4.7":                              0.002,
-    "inclusionai/ling-3.0-flash":            0.00006,
     "inclusionai/ling-3.2-flash":            0.0003,
     "meta/muse-glimmer-30b":                 0.0003,
     "meta/muse-spark-open":                  0.00125,
@@ -9161,7 +9234,6 @@ prices='{
     "grok-4.5":                              0.006,
     "grok-4.6":                              0.006,
     "grok-4.7":                              0.006,
-    "inclusionai/ling-3.0-flash":            0.00018,
     "inclusionai/ling-3.2-flash":            0.0009,
     "meta/muse-glimmer-30b":                 0.0012,
     "meta/muse-spark-open":                  0.00425,
@@ -9280,7 +9352,6 @@ prices='{
     "grok-4.5":                              0.15,
     "grok-4.6":                              0.25,
     "grok-4.7":                              0.25,
-    "inclusionai/ling-3.0-flash":            0.2,
     "inclusionai/ling-3.2-flash":            0.2,
     "meta/muse-glimmer-30b":                 0.13333333333333333,
     "meta/muse-spark-open":                  0.12,

@@ -394,7 +394,7 @@ export const ROUTER_MODEL_DISPLAY_NAMES = {
   "google/gemini-4-neon": "Gemini 4 Neon",
   "google/gemini-4-carbon": "Gemini 4 Carbon",
   "google/gemini-4-hydrogen": "Gemini 4 Hydrogen",
-  "inclusionai/ling-3.0-flash": "Ling 3.0 Flash",
+  "inclusionai/ling-3.2-flash": "Ling 3.2 Flash",
   "minimax/minimax-m2.7": "MiniMax M2.7",
   "minimax/minimax-m3": "MiniMax M3",
   "minimax/minimax-m3.1-flash": "MiniMax M3.1 Flash",
