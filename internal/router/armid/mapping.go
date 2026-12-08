@@ -15,7 +15,6 @@ var rosterAliases = map[string]string{
 	"claude-sonnet-5":      "anthropic/claude-sonnet-5",
 	"claude-opus-4-8":      "anthropic/claude-opus-4.8",
 	"claude-fable-5":       "anthropic/claude-fable-5",
-	"claude-fable-5-1":     "anthropic/claude-fable-5.1",
 	"claude-fable-5-2":     "anthropic/claude-fable-5.2",
 	"claude-opus-5-5":      "anthropic/claude-opus-5.5",
 	"claude-sonnet-5-5":    "anthropic/claude-sonnet-5.5",
@@ -67,8 +66,15 @@ func EffortArm(baseID, effort string) string {
 	return baseID + ":" + effort
 }
 
+var retiredArms = map[string]string{
+	"anthropic/claude-fable-5.1": "claude-fable-5-2",
+}
+
 func CatalogIDForRoster(rosterID string) string {
 	baseID, _ := SplitEffort(rosterID)
+	if successor, retired := retiredArms[baseID]; retired {
+		return successor
+	}
 	for _, m := range catalog.Models {
 		if ForModel(m) == baseID {
 			return m.ID

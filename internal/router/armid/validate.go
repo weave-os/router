@@ -20,6 +20,13 @@ func ValidateWithCatalog(rosterIDs []string, models []catalog.Model, providerPol
 		}
 		inverse[rosterID] = append(inverse[rosterID], m)
 	}
+	for arm, successor := range retiredArms {
+		for _, m := range models {
+			if m.ID == successor {
+				inverse[arm] = append(inverse[arm], m)
+			}
+		}
+	}
 
 	var diagnostics []Diagnostic
 	for _, rosterID := range rosterIDs {

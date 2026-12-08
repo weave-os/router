@@ -293,7 +293,7 @@ func TestService_NativeWebSearchSubTurnPassesThroughRequestedModel(t *testing.T)
 			store := newFakePinStore()
 			fr := &fakeRouter{decision: router.Decision{
 				Provider: providers.ProviderAnthropic,
-				Model:    "claude-fable-5-1",
+				Model:    "claude-fable-5-2",
 				Reason:   "hmm_policy",
 			}}
 			svc := newPinSvc(fr, store)
@@ -331,7 +331,7 @@ func TestService_InContextNativeWebSearchKeepsAnthropicPin(t *testing.T) {
 	}
 	fr := &fakeRouter{decision: router.Decision{
 		Provider: providers.ProviderAnthropic,
-		Model:    "claude-fable-5-1",
+		Model:    "claude-fable-5-2",
 		Reason:   "cluster:v0.2",
 	}}
 	svc := newPinSvc(fr, store).WithIngress(scopedSearchFormats())

@@ -268,18 +268,18 @@ func TestCounterfactualInputCost_ReusesObservedTTLSplit(t *testing.T) {
 func TestSynthesizedBindingsDoNotInheritUSInferenceGeoPremium(t *testing.T) {
 	const custom = "custom_anthropic_endpoint"
 	available := map[string]struct{}{custom: {}}
-	customs := map[string][]string{"claude-fable-5-1": {custom}}
+	customs := map[string][]string{"claude-fable-5-2": {custom}}
 
-	binding, ok := catalog.ResolveBindingWithCustom("claude-fable-5-1", available, customs)
+	binding, ok := catalog.ResolveBindingWithCustom("claude-fable-5-2", available, customs)
 	require.True(t, ok)
 	require.Equal(t, custom, binding.Provider)
 	assert.InDelta(t, 1.0, binding.Price.EffectiveUSInferenceGeoMultiplier(), 1e-9)
 
-	bindings := catalog.EnumerateBindingsWithCustom("claude-fable-5-1", available, customs)
+	bindings := catalog.EnumerateBindingsWithCustom("claude-fable-5-2", available, customs)
 	require.Len(t, bindings, 1)
 	assert.InDelta(t, 1.0, bindings[0].Price.EffectiveUSInferenceGeoMultiplier(), 1e-9)
 
-	primary, ok := catalog.PrimaryPriceFor("claude-fable-5-1")
+	primary, ok := catalog.PrimaryPriceFor("claude-fable-5-2")
 	require.True(t, ok)
 	assert.InDelta(t, catalog.USInferenceGeoMultiplier, primary.EffectiveUSInferenceGeoMultiplier(), 1e-9, "first-party binding keeps the premium")
 }

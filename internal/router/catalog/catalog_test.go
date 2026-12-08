@@ -165,6 +165,7 @@ func TestSpendReportingModels_ArePricedButNeverRoutable(t *testing.T) {
 		assert.Equal(t, TierUnknown, TierFor(m.ID), "%s must stay out of routing tiers", m.ID)
 	}
 	assert.Equal(t, map[string]Pricing{
+		"claude-fable-5-1":       {InputUSDPer1M: 10.00, OutputUSDPer1M: 50.00, CacheReadMultiplier: 0.025},
 		"claude-sonnet-4":        {InputUSDPer1M: 3.00, OutputUSDPer1M: 15.00, CacheReadMultiplier: 0.10},
 		"x-ai/grok-4.5-fast":     {InputUSDPer1M: 2.00, OutputUSDPer1M: 6.00, CacheReadMultiplier: 0.15, LongContext: &LongContextPricing{ThresholdTokens: 200_000, InputUSDPer1M: 4.00, OutputUSDPer1M: 12.00, CacheReadMultiplier: 0.15}},
 		"x-ai/grok-4.6-fast":     {InputUSDPer1M: 2.00, OutputUSDPer1M: 6.00, CacheReadMultiplier: 0.25, LongContext: &LongContextPricing{ThresholdTokens: 200_000, InputUSDPer1M: 4.00, OutputUSDPer1M: 12.00, CacheReadMultiplier: 0.25}},
@@ -650,7 +651,7 @@ func TestPricing_ZeroCacheMultipliersFallBackToDefaults(t *testing.T) {
 }
 
 func TestClassifierRescueOrder_StrongestFirstAndSkipsForceOnly(t *testing.T) {
-	got := ClassifierRescueOrder([]string{"claude-haiku-5-5", "claude-fable-5-2", "claude-opus-5-5", "not-a-model", "claude-sonnet-5-5"})
+	got := ClassifierRescueOrder([]string{"claude-haiku-5-5", "claude-mythos-5-2", "claude-opus-5-5", "not-a-model", "claude-sonnet-5-5"})
 	if want := []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"}; !slices.Equal(got, want) {
 		t.Fatalf("ClassifierRescueOrder = %v, want %v", got, want)
 	}

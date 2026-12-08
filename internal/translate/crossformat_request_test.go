@@ -1321,7 +1321,7 @@ func TestCrossFormat_OpenAIToAnthropic_FableOmitsSamplingParams(t *testing.T) {
 	require.NoError(t, err)
 
 	prep, err := env.PrepareAnthropic(http.Header{}, translate.EmitOptions{
-		TargetModel: "claude-fable-5-1", Capabilities: router.Lookup("claude-fable-5-1"), TargetProvider: "anthropic",
+		TargetModel: "claude-fable-5-2", Capabilities: router.Lookup("claude-fable-5-2"), TargetProvider: "anthropic",
 	})
 	require.NoError(t, err)
 
@@ -1333,7 +1333,7 @@ func TestCrossFormat_OpenAIToAnthropic_FableOmitsSamplingParams(t *testing.T) {
 
 func TestCrossFormat_AnthropicToAnthropic_FableOmitsSamplingParams(t *testing.T) {
 	body := []byte(`{
-		"model":"claude-fable-5-1",
+		"model":"claude-fable-5-2",
 		"messages":[{"role":"user","content":"hi"}],
 		"temperature":0.4,
 		"top_p":0.8,
@@ -1343,7 +1343,7 @@ func TestCrossFormat_AnthropicToAnthropic_FableOmitsSamplingParams(t *testing.T)
 	require.NoError(t, err)
 
 	prep, err := env.PrepareAnthropic(http.Header{}, translate.EmitOptions{
-		TargetModel: "claude-fable-5-1", Capabilities: router.Lookup("claude-fable-5-1"),
+		TargetModel: "claude-fable-5-2", Capabilities: router.Lookup("claude-fable-5-2"),
 	})
 	require.NoError(t, err)
 

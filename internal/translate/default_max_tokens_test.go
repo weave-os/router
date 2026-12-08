@@ -84,7 +84,7 @@ func TestPrepareAnthropic_ClampsCrossFormatOutputToHaikuLimit(t *testing.T) {
 func TestAnthropicSameFormat_AdaptiveDefaultsHaveReasoningHeadroom(t *testing.T) {
 	body := []byte(`{"model":"claude-sonnet-4-20250514","messages":[{"role":"user","content":"hi"}]}`)
 	for _, model := range []string{
-		"claude-fable-5", "claude-fable-5-1", "claude-opus-5", "claude-opus-4-6",
+		"claude-fable-5", "claude-fable-5-2", "claude-opus-5", "claude-opus-4-6",
 		"claude-opus-4-7", "claude-opus-4-8", "claude-sonnet-5", "claude-sonnet-4-6",
 	} {
 		t.Run(model, func(t *testing.T) {

@@ -1,5 +1,5 @@
 {
-  "pricing_version": "catalog-sha256:37ce18dea413835e",
+  "pricing_version": "catalog-sha256:84df4b1f92ff4664",
   "models": [
     {
       "id": "claude-fable-5",
@@ -25,24 +25,17 @@
     },
     {
       "id": "claude-fable-5-1",
-      "routable": true,
-      "tier": "high",
+      "routable": false,
+      "tier": "unknown",
       "provider": "anthropic",
       "vendor": "anthropic",
-      "roster_id": "anthropic/claude-fable-5.1",
+      "roster_id": "anthropic/claude-fable-5-1",
       "price": {
         "input_pico_usd_per_token": 10000000,
         "output_pico_usd_per_token": 50000000,
         "cache_read_pico_usd_per_token": 250000,
         "cache_write_pico_usd_per_token": 12500000,
-        "cache_write_1h_pico_usd_per_token": 20000000,
-        "us_inference_geo": {
-          "input_pico_usd_per_token": 11000000,
-          "output_pico_usd_per_token": 55000000,
-          "cache_read_pico_usd_per_token": 275000,
-          "cache_write_pico_usd_per_token": 13750000,
-          "cache_write_1h_pico_usd_per_token": 22000000
-        }
+        "cache_write_1h_pico_usd_per_token": 20000000
       }
     },
     {

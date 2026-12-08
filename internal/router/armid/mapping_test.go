@@ -26,3 +26,10 @@ func TestGPT62RosterIdentity(t *testing.T) {
 		assert.Empty(t, ValidateRosterIDs([]string{"openai/" + id}))
 	}
 }
+
+func TestRetiredFable51ArmServesFable52(t *testing.T) {
+	assert.Equal(t, "claude-fable-5-2", CatalogIDForRoster("anthropic/claude-fable-5.1"))
+	assert.Equal(t, "claude-fable-5-2", CatalogIDForRoster("anthropic/claude-fable-5.1:high"))
+	assert.Equal(t, "claude-fable-5-2", CatalogIDForRoster("anthropic/claude-fable-5.2"))
+	assert.Empty(t, ValidateRosterIDs([]string{"anthropic/claude-fable-5.1", "anthropic/claude-fable-5.2"}))
+}
