@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -102,7 +103,11 @@ func (r *ServingAdmissionRepo) Admit(ctx context.Context, installationID, apiKey
 		}
 		profileStart := time.Now()
 		routingModel, inherited := policyregistry.AdmissionRoutingModel(ctx, previous)
-		if err := projectServingProfile(ctx, queries, installationUUID, servingPlanSubscriber(ctx, installationID, subject, installation.PoolSubjectID), routingModel, &projection); err != nil {
+		planSubscriber, err := servingPlanSubscriber(ctx, installationID, subject, installation.PoolSubjectID)
+		if err != nil {
+			return err
+		}
+		if err := projectServingProfile(ctx, queries, installationUUID, planSubscriber, routingModel, &projection); err != nil {
 			return err
 		}
 		timing.projection += time.Since(profileStart)
@@ -168,19 +173,23 @@ func enrollmentProjection(lane sqlc.GetServingInstallationLaneEnrollmentRow, sub
 	return projection
 }
 
-func servingPlanSubscriber(ctx context.Context, installationID string, subject *auth.CredentialSubject, poolSubjectID pgtype.UUID) *uuid.UUID {
+func servingPlanSubscriber(ctx context.Context, installationID string, subject *auth.CredentialSubject, poolSubjectID pgtype.UUID) (*uuid.UUID, error) {
 	if subject != nil {
 		subscriber := uuid.MustParse(subject.ID)
-		return &subscriber
+		return &subscriber, nil
 	}
-	if caller, err := uuid.Parse(requestcontext.AllowanceSubscriberFrom(ctx, installationID)); err == nil {
-		return &caller
+	if callerID := requestcontext.AllowanceSubscriberFrom(ctx, installationID); callerID != "" {
+		caller, err := uuid.Parse(callerID)
+		if err != nil {
+			return nil, fmt.Errorf("parse caller subscriber: %w", err)
+		}
+		return &caller, nil
 	}
 	if poolSubjectID.Valid {
 		pool := uuid.UUID(poolSubjectID.Bytes)
-		return &pool
+		return &pool, nil
 	}
-	return nil
+	return nil, nil
 }
 
 func projectServingProfile(ctx context.Context, queries *sqlc.Queries, installationUUID uuid.UUID, planSubscriber *uuid.UUID, routingModel router.RoutingModel, projection *policyregistry.AdmissionProjection) error {
