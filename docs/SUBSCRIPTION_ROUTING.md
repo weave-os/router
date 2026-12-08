@@ -92,7 +92,9 @@ connected provider key or the caller's presented or linked Claude/ChatGPT plan
 can pay for, and the dispatch check refuses any remaining deployment-key
 attempt with a 402 (`ErrWeaveCreditsDisabled`) before provider I/O, so nothing
 is debited. A forced or picked model no customer credential can serve gets the
-same 402. Self-hosted deployments never apply it.
+same 402. When the request also carries a spent included-allowance window, that
+402 keeps the `WeaveCreditsDisabled` refusal contract and reports the allowance
+window and reset time. Self-hosted deployments never apply it.
 
 Native OpenAI Codex and Anthropic adapters accept subscription OAuth credentials.
 Anthropic-compatible bearer gateways do not advertise native Claude subscription

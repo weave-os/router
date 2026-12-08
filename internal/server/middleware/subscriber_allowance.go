@@ -20,7 +20,7 @@ func WithSubscriberAllowance(svc *entitlement.Service, coverage credentials.Subs
 		log := observability.FromGin(c)
 		subscriberID := allowanceSubscriber(c)
 		if subscriberID == "" {
-			if withInstallationPlanScope(c, svc) {
+			if withOwnerlessPoolAllowance(c, svc) && withInstallationPlanScope(c, svc) {
 				c.Next()
 			}
 			return
@@ -69,6 +69,38 @@ func WithSubscriberAllowance(svc *entitlement.Service, coverage credentials.Subs
 
 		c.Next()
 	}
+}
+
+func withOwnerlessPoolAllowance(c *gin.Context, svc *entitlement.Service) bool {
+	if _, internalTest := requestcontext.InternalTestIdentityFrom(c.Request.Context()); internalTest {
+		return true
+	}
+	if SubscriptionOwnerFrom(c).SubscriberID != "" {
+		return true
+	}
+	installation := InstallationFrom(c)
+	if installation == nil || installation.PoolSubjectID == "" {
+		return true
+	}
+	admission, err := svc.Admit(c.Request.Context(), entitlement.SubscriberID(installation.PoolSubjectID))
+	if err != nil {
+		observability.FromGin(c).Error("Installation pool allowance check failed; refusing request", "err", err, "installation_id", installation.ID)
+		abortBillingUnavailable(c)
+		return false
+	}
+	ctx := c.Request.Context()
+	if admission.Plan != "" {
+		ctx = entitlement.WithProductScope(ctx, admission.Plan)
+	}
+	if admission.Outcome == entitlement.AdmissionExhausted {
+		ctx = entitlement.WithSpentWindow(ctx, entitlement.SpentWindow{
+			Plan:     admission.Plan,
+			Kind:     admission.ExhaustedPeriod,
+			ResetsAt: admission.ResetsAt,
+		})
+	}
+	c.Request = c.Request.WithContext(ctx)
+	return true
 }
 
 func subscriberAllowanceCovers(c *gin.Context) bool {
