@@ -1,10 +1,16 @@
 {
-  "pricing_version": "catalog-sha256:56aca705e7ae3def",
+  "pricing_version": "catalog-sha256:4b2a35781b7b3499",
   "models": {
     "claude-fable-5": {
       "input_usd_per_million": 10,
       "output_usd_per_million": 50,
       "cache_read_multiplier": 0.1,
+      "cache_write_multiplier": 1.25
+    },
+    "claude-fable-5-1": {
+      "input_usd_per_million": 10,
+      "output_usd_per_million": 50,
+      "cache_read_multiplier": 0.025,
       "cache_write_multiplier": 1.25
     },
     "claude-fable-5-2": {

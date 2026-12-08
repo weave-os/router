@@ -656,3 +656,11 @@ func TestClassifierRescueOrder_StrongestFirstAndSkipsForceOnly(t *testing.T) {
 		t.Fatalf("ClassifierRescueOrder = %v, want %v", got, want)
 	}
 }
+
+func TestAllPrimaryPricingKeepsRetiredModelsForEarlierTurns(t *testing.T) {
+	prices := AllPrimaryPricing()
+	for retired := range RetiredModels {
+		_, priced := prices[retired]
+		assert.True(t, priced, "%s turns already in a transcript still need a price", retired)
+	}
+}
