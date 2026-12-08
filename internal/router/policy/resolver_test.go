@@ -171,6 +171,24 @@ func TestResolverAllowsExactContextFit(t *testing.T) {
 	assert.Empty(t, resolved.Diagnostics)
 }
 
+// TestResolverAdmitsExtendedContextModelPastTheOldWindow is the regression for
+// the resolver excluding a Claude request above 200K before the proxy can add
+// the context-1m beta. A native Anthropic candidate at 200_001 input tokens
+// must stay eligible.
+func TestResolverAdmitsExtendedContextModelPastTheOldWindow(t *testing.T) {
+	resolver := policy.NewResolver(
+		set("claude-sonnet-5"),
+		set(providers.ProviderAnthropic),
+		catalogRosterID,
+		policy.ManagedProviderPolicy(),
+	)
+
+	resolved := resolver.Resolve(router.Request{EstimatedInputTokens: 200_001})
+
+	assert.Equal(t, []string{"claude-sonnet-5"}, resolved.CandidateModels())
+	assert.Empty(t, resolved.Diagnostics)
+}
+
 func TestResolverIncludesExpectedOutputInContextBudget(t *testing.T) {
 	resolver := policy.NewResolver(
 		set("claude-opus-4-8"),
