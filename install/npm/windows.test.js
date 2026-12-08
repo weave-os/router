@@ -399,6 +399,16 @@ test("a Claude install and uninstall keep the user's own auto-mode opt-out", asy
   assert.equal(JSON.parse(fs.readFileSync(settingsPath, "utf8")).env.CLAUDE_CODE_AUTO_MODE_SERVER, "0");
 });
 
+test("a Claude project upgrade drops a shell install's opt-out from settings.local.json", async () => {
+  const project = path.join(temporaryHome, "claude-auto-mode-project");
+  const localConfig = path.join(project, ".claude", "settings.local.json");
+  fs.mkdirSync(path.dirname(localConfig), { recursive: true });
+  await runFile("git", ["init", "-q", project]);
+  fs.writeFileSync(localConfig, JSON.stringify({ env: { ANTHROPIC_CUSTOM_HEADERS: "X-Weave-Router-Key: old-key", CLAUDE_CODE_AUTO_MODE_SERVER: "0" } }));
+  await runInstallerAt(project, ["--claude", "--scope", "project", "--non-interactive", "--base-url", baseUrl], { cwd: project, envOverrides: { PATH: "" } });
+  assert.equal(JSON.parse(fs.readFileSync(localConfig, "utf8")).env.CLAUDE_CODE_AUTO_MODE_SERVER, undefined);
+});
+
 test("a Claude upgrade keeps a user's original opt-out restored from install state", async () => {
   const home = path.join(temporaryHome, "claude-auto-mode-tracked-own");
   const settingsPath = path.join(home, ".claude", "settings.json");
