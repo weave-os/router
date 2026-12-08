@@ -7,7 +7,6 @@ import (
 
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/observability"
-	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/subscriptions"
 )
@@ -52,7 +51,7 @@ func (l sessionPlanLedger) withoutSpentPlans(ctx context.Context, models []strin
 func (l sessionPlanLedger) leaveRecorded(ctx context.Context) {
 	for _, pool := range []subscriptions.Provider{subscriptions.ProviderClaude, subscriptions.ProviderCodex} {
 		if credentials.LinkedPlanSpent(ctx, pool, l.now, func(candidate credentials.ManagedSubscriptionCandidate) bool {
-			return pool == subscriptions.ProviderClaude && l.mayBeEnterpriseSeat(ctx, candidate.AccountID)
+			return pool == subscriptions.ProviderClaude && credentials.ClaudeSeatMayCarryOverage(ctx, l.admission.claudePlans.SeatPlan(candidate.AccountID))
 		}) {
 			l.leave(ctx, pool)
 		}
@@ -70,11 +69,6 @@ func (l sessionPlanLedger) leaveFailed(ctx context.Context, provider, model stri
 	}):
 		l.leave(ctx, pool)
 	}
-}
-
-func (l sessionPlanLedger) mayBeEnterpriseSeat(ctx context.Context, accountID string) bool {
-	plan := l.admission.claudePlans.SeatPlan(accountID)
-	return credentials.ClaudeEnterpriseEnabled(ctx) && (plan == providers.SubscriptionPlanUnknown || plan == providers.SubscriptionPlanEnterprise)
 }
 
 func (l sessionPlanLedger) leave(ctx context.Context, pool subscriptions.Provider) {

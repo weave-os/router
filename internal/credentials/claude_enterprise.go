@@ -90,3 +90,7 @@ func ClaudeSubscriptionPlan(ctx context.Context) providers.SubscriptionPlan {
 	plan, _ := ctx.Value(ClaudeSubscriptionPlanKey{}).(providers.SubscriptionPlan)
 	return plan
 }
+
+func ClaudeSeatMayCarryOverage(ctx context.Context, plan providers.SubscriptionPlan) bool {
+	return ClaudeEnterpriseEnabled(ctx) && (plan == providers.SubscriptionPlanUnknown || plan == providers.SubscriptionPlanEnterprise)
+}
