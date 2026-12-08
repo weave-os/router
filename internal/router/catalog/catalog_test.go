@@ -655,3 +655,11 @@ func TestClassifierRescueOrder_StrongestFirstAndSkipsForceOnly(t *testing.T) {
 		t.Fatalf("ClassifierRescueOrder = %v, want %v", got, want)
 	}
 }
+
+func TestMiMoProModelsDeclareOutputCap(t *testing.T) {
+	for _, id := range []string{ModelMiMoV26Pro, "xiaomi/mimo-v2.5-pro"} {
+		m, ok := ByID(id)
+		require.True(t, ok, id)
+		assert.Equal(t, 131_072, m.MaxOutputTokens, id)
+	}
+}
