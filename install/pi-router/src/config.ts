@@ -135,12 +135,19 @@ function gitConfig(key: string): string | undefined {
 
 let cachedIdentity: Identity | undefined;
 
-/** Resolve user identity the same way the installer does: env overrides, then git config. */
-export function resolveIdentity(): Identity {
-	if (cachedIdentity) return cachedIdentity;
-	const email = process.env.WEAVE_USER_EMAIL?.trim() || gitConfig("user.email");
+/**
+ * Read identity uncached. The email comes only from WEAVE_USER_EMAIL: pi has no
+ * point where it can ask before sending, so a git user.email is never used.
+ * The name falls back to git user.name.
+ */
+export function readIdentity(): Identity {
+	const email = process.env.WEAVE_USER_EMAIL?.trim();
 	const name = process.env.WEAVE_USER_NAME?.trim() || gitConfig("user.name");
-	cachedIdentity = { email: email || undefined, name: name || undefined };
+	return { email: email || undefined, name: name || undefined };
+}
+
+export function resolveIdentity(): Identity {
+	cachedIdentity ??= readIdentity();
 	return cachedIdentity;
 }
 
