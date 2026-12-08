@@ -21,6 +21,7 @@ type Turn struct {
 	lane              Lane
 	requestID         string
 	classifierContext string
+	contextFits       bool
 	messages          gjson.Result
 	log               *slog.Logger
 }
@@ -36,11 +37,13 @@ func NewTurn(reviewer Reviewer, lane Lane, safeguards, messages []byte, requestI
 	if log == nil {
 		log = slog.Default()
 	}
+	classifierContext, contextFits := renderClassifierContext(request.Get("classifier_context"))
 	return &Turn{
 		reviewer:          reviewer,
 		lane:              lane,
 		requestID:         requestID,
-		classifierContext: renderClassifierContext(request.Get("classifier_context")),
+		classifierContext: classifierContext,
+		contextFits:       contextFits,
 		messages:          gjson.ParseBytes(messages),
 		log:               log,
 	}
@@ -84,6 +87,10 @@ func (t *Turn) Results(ctx context.Context, pending []PendingToolUse) []byte {
 func (t *Turn) review(ctx context.Context, toolUses []ToolUse) (Review, UnavailableReason) {
 	if len(toolUses) == 0 {
 		return Review{}, ""
+	}
+	if !t.contextFits {
+		t.log.Warn("Auto-mode classifier context exceeds its limit; marking tool uses unavailable", "tool_uses", len(toolUses))
+		return Review{}, ReasonError
 	}
 	aliases := make([]ToolUse, len(toolUses))
 	for index, use := range toolUses {

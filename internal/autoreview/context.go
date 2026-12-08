@@ -8,8 +8,8 @@ import (
 
 const (
 	dangerousToolUse            = "dangerous_tool_use"
-	classifierContextFieldLimit = 4_000
-	classifierContextLimit      = 12_000
+	classifierContextFieldLimit = 16_000
+	classifierContextLimit      = 48_000
 )
 
 var (
@@ -30,39 +30,36 @@ func requestedReview(safeguards gjson.Result) (gjson.Result, bool) {
 	return gjson.Result{}, false
 }
 
-func renderClassifierContext(classifierContext gjson.Result) string {
+func renderClassifierContext(classifierContext gjson.Result) (string, bool) {
 	if !classifierContext.IsObject() {
-		return "{}"
+		return "{}", true
 	}
-	fields := selectedFields(classifierContext, classifierContextKeys)
+	fields, fits := selectedFields(classifierContext, classifierContextKeys)
 	if gitState := classifierContext.Get("git_state"); gitState.IsObject() {
-		fields = append(fields, promptJSON("git_state")+":"+joinObject(selectedFields(gitState, gitStateKeys)))
+		gitFields, gitFits := selectedFields(gitState, gitStateKeys)
+		fields = append(fields, promptJSON("git_state")+":"+joinObject(gitFields))
+		fits = fits && gitFits
 	}
 	rendered := joinObject(fields)
-	if len(rendered) <= classifierContextLimit {
-		return rendered
+	if !fits || len(rendered) > classifierContextLimit {
+		return "", false
 	}
-	return promptJSON(clipped(rendered, classifierContextLimit))
+	return rendered, true
 }
 
-func selectedFields(object gjson.Result, keys []string) []string {
+func selectedFields(object gjson.Result, keys []string) ([]string, bool) {
 	var fields []string
+	fits := true
 	for _, key := range keys {
 		if value := object.Get(gjson.Escape(key)); value.Exists() {
-			fields = append(fields, promptJSON(key)+":"+boundedJSON(value.Raw))
+			compact := compactJSON(value.Raw)
+			fits = fits && len(compact) <= classifierContextFieldLimit
+			fields = append(fields, promptJSON(key)+":"+compact)
 		}
 	}
-	return fields
+	return fields, fits
 }
 
 func joinObject(fields []string) string {
 	return "{" + strings.Join(fields, ",") + "}"
-}
-
-func boundedJSON(raw string) string {
-	compact := compactJSON(raw)
-	if len(compact) <= classifierContextFieldLimit {
-		return compact
-	}
-	return promptJSON(clipped(compact, classifierContextFieldLimit))
 }

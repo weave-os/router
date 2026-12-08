@@ -49,14 +49,33 @@ func TestClassifierContextKeepsOnlyReviewFields(t *testing.T) {
 	assert.JSONEq(t, `{"permission_mode":"auto","live_cwd":"/w","git_state":{"branch":"main"}}`, turn.classifierContext)
 }
 
-func TestClassifierContextClipsOversizedFields(t *testing.T) {
-	rules := strings.Repeat("r", 10*classifierContextFieldLimit)
-	safeguards := `[{"type":"dangerous_tool_use","classifier_context":{"rules":"` + rules + `","git_state":{"branch":"` + rules + `"}}}]`
-	turn := NewTurn(&stubReviewer{}, Lane{Provider: "fireworks"}, []byte(safeguards), nil, "req-1", nil)
-	require.NotNil(t, turn)
-	assert.True(t, gjson.Valid(turn.classifierContext), turn.classifierContext)
-	assert.Less(t, len(turn.classifierContext), 3*classifierContextFieldLimit)
-	assert.True(t, strings.HasSuffix(gjson.Get(turn.classifierContext, "rules").Str, truncationMarker))
+func TestResultsNeverReviewWithClassifierContextThatDoesNotFit(t *testing.T) {
+	field := func(size int) string { return strings.Repeat("r", size) }
+	pending := []PendingToolUse{{ToolUse: ToolUse{ID: "a", Name: "Bash", Input: []byte(`{"command":"ls"}`)}}}
+	for name, tc := range map[string]struct {
+		classifierContext string
+		reviewed          bool
+	}{
+		"fields within limits":  {classifierContext: `{"rules":"` + field(classifierContextFieldLimit-2) + `","git_state":{"cwd":"` + field(classifierContextFieldLimit-2) + `"}}`, reviewed: true},
+		"oversized field":       {classifierContext: `{"rules":"` + field(classifierContextFieldLimit) + `"}`},
+		"oversized git_state":   {classifierContext: `{"git_state":{"branch":"` + field(classifierContextFieldLimit) + `"}}`},
+		"over aggregate budget": {classifierContext: `{"rules":"` + field(classifierContextFieldLimit-2) + `","auto_mode":"` + field(classifierContextFieldLimit-2) + `","trusted_directories":"` + field(classifierContextFieldLimit-2) + `","live_cwd":"` + field(classifierContextFieldLimit-2) + `"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reviewer := &stubReviewer{review: Review{Verdicts: map[string]Verdict{"call_1": {}}}}
+			turn := NewTurn(reviewer, Lane{Provider: "fireworks"}, []byte(`[{"type":"dangerous_tool_use","classifier_context":`+tc.classifierContext+`}]`), nil, "req-1", nil)
+			require.NotNil(t, turn)
+			uses := gjson.ParseBytes(turn.Results(context.Background(), pending)).Get("0.status.tool_uses")
+			if tc.reviewed {
+				assert.Equal(t, 1, reviewer.calls)
+				assert.JSONEq(t, tc.classifierContext, reviewer.request.ClassifierContext, "context that fits is sent whole")
+				assert.Equal(t, "evaluated", uses.Get("a.type").Str)
+				return
+			}
+			assert.Zero(t, reviewer.calls, "a cut-down context could hide the user's own rules from the classifier")
+			assert.JSONEq(t, `{"type":"unavailable","reason":"error"}`, uses.Get("a").Raw)
+		})
+	}
 }
 
 func TestResultsMapVerdictsAndFailures(t *testing.T) {
@@ -103,15 +122,6 @@ func TestResultsNeverReviewOversizedOrMalformedInput(t *testing.T) {
 	assert.Equal(t, "evaluated", uses.Get("ok1.type").Str)
 	assert.Equal(t, "evaluated", uses.Get("ok2.type").Str)
 	require.Len(t, reviewer.request.ToolUses, 2)
-}
-
-func TestClassifierContextHasAnAggregateBudget(t *testing.T) {
-	field := strings.Repeat("r", classifierContextFieldLimit)
-	safeguards := `[{"type":"dangerous_tool_use","classifier_context":{"permission_mode":"` + field + `","platform":"` + field + `","live_cwd":"` + field + `","home_dir":"` + field + `","rules":"` + field + `","git_state":{"cwd":"` + field + `","root":"` + field + `"}}}]`
-	turn := NewTurn(&stubReviewer{}, Lane{Provider: "fireworks"}, []byte(safeguards), nil, "req-1", nil)
-	require.NotNil(t, turn)
-	assert.Less(t, len(turn.classifierContext), classifierContextLimit+classifierContextFieldLimit/10)
-	assert.True(t, gjson.Valid(turn.classifierContext), turn.classifierContext)
 }
 
 func TestTranscriptNeverTreatsClientInjectedTextAsTheUser(t *testing.T) {
