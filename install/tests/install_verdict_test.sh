@@ -141,6 +141,9 @@ for pasted in " ‘rk_pasted’ " "“rk_pasted”" "'rk_pasted'" '"rk_pasted"';
   check "the key is saved without the quotes pasted around it: $pasted" \
     grep -Fq 'X-Weave-Router-Key: rk_pasted\n' "$home/.claude/settings.json"
 done
+install "$work/quotes-only-key" 200 WEAVE_ROUTER_KEY="'' " -- --claude --non-interactive >/dev/null
+check "a key that is only quotes and spaces fails the install" test $? -ne 0
+check "a key that is only quotes and spaces is not saved" test ! -e "$work/quotes-only-key/.claude/settings.json"
 
 out="$(install "$work/codex-new" 200 WEAVE_ROUTER_KEY=rk_ok -- --codex)"
 check "a signed-out Codex user is told to codex login" has "$out" "Next: Codex isn't signed in yet. Run codex login first"

@@ -207,6 +207,24 @@ validate_status_file=""
 
 # ---------- helpers ----------
 
+# trim_router_key prints $1 without the whitespace and quotes pasted around it.
+# Chat apps and notes turn 'rk_...' into curly quotes, which a shell keeps as
+# part of the value.
+trim_router_key() {
+  local key="$1" before="" quote
+  while [ "$key" != "$before" ]; do
+    before="$key"
+    key="${key#"${key%%[![:space:]]*}"}"
+    key="${key%"${key##*[![:space:]]}"}"
+    # shellcheck disable=SC1112 # the curly quotes are the characters to strip.
+    for quote in "'" '"' '`' '‘' '’' '“' '”'; do
+      key="${key#"$quote"}"
+      key="${key%"$quote"}"
+    done
+  done
+  printf '%s' "$key"
+}
+
 # Detect whether stdout is a real terminal that grokks ANSI escapes. Pipes,
 # CI logs, and `curl ... | sh` redirects all fail this check, so we degrade
 # to plain ASCII output instead of leaking raw escape bytes.
@@ -5364,7 +5382,7 @@ if [ "$mode" = "models" ] || [ "$mode" = "accounts" ] || [ "$mode" = "login" ] |
   fi
   # WEAVE_ROUTER_KEY is the user's own choice, so it pairs with any endpoint.
   if [ -n "${WEAVE_ROUTER_KEY:-}" ]; then
-    api_key="$(trim_router_key "$WEAVE_ROUTER_KEY")"
+    api_key="$WEAVE_ROUTER_KEY"
     models_key_source="env:WEAVE_ROUTER_KEY"
   else
     api_key="$(read_installed_key)"
@@ -5377,6 +5395,7 @@ if [ "$mode" = "models" ] || [ "$mode" = "accounts" ] || [ "$mode" = "login" ] |
       models_key_source="$(models_config_file_for_target)"
     fi
   fi
+  api_key="$(trim_router_key "$api_key")"
   # Managed enrollment is client-independent. If an OpenCode-only install is
   # the first router config on the machine, login claude|codex still needs to
   # find its endpoint and key even though the provider operand initially makes
@@ -5560,24 +5579,6 @@ key_setup_url() {
   esac
 }
 
-# trim_router_key prints $1 without the whitespace and quotes pasted around it.
-# Chat apps and notes turn 'rk_...' into curly quotes, which a shell keeps as
-# part of the value.
-trim_router_key() {
-  local key="$1" before="" quote
-  while [ "$key" != "$before" ]; do
-    before="$key"
-    key="${key#"${key%%[![:space:]]*}"}"
-    key="${key%"${key##*[![:space:]]}"}"
-    # shellcheck disable=SC1112 # the curly quotes are the characters to strip.
-    for quote in "'" '"' '`' '‘' '’' '“' '”'; do
-      key="${key#"$quote"}"
-      key="${key%"$quote"}"
-    done
-  done
-  printf '%s' "$key"
-}
-
 # prompt_for_key reads a key from the controlling terminal into $api_key. Only
 # ever called on an interactive install; callers check first.
 prompt_for_key() {
@@ -5597,6 +5598,7 @@ prompt_for_key() {
   read -r api_key </dev/tty
   stty echo </dev/tty 2>/dev/null || true
   printf "\n"
+  api_key="$(trim_router_key "$api_key")"
   api_key_source="prompt"
   [ -n "$api_key" ] || { err "No key provided."; exit 1; }
 }
@@ -5879,6 +5881,7 @@ else
   fi
 fi
 api_key="$(trim_router_key "$api_key")"
+[ -n "$api_key" ] || { err "The router key is empty once surrounding quotes and spaces are removed."; exit 1; }
 
 # A project-scoped Claude install intentionally reads its endpoint from the
 # tracked settings.json and its key from the ignored settings.local.json. An
