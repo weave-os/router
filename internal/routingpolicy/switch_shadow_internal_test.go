@@ -220,20 +220,39 @@ func TestLogSwitchShadowKeepsThisThreadsCacheStateAcrossAHistoryTrim(t *testing.
 }
 
 func TestLogSwitchShadowPricesTheWarmTurnAtTheStayPinsCacheShare(t *testing.T) {
+	const (
+		stayModel  = "claude-opus-4-8"
+		freshModel = "claude-sonnet-4-6"
+	)
 	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
-	var logs bytes.Buffer
-	ctx := observability.WithLogger(context.Background(), slog.New(slog.NewJSONHandler(&logs, nil)))
-	stayPin := sessionpin.Pin{
-		Model: "claude-opus-4-8", Provider: providers.ProviderAnthropic, LastServedModel: "claude-opus-4-8", LastTurnEndedAt: now.Add(-20 * time.Second),
-		LastInputTokens: 10_000, LastCachedReadTokens: 150_000, LastCachedWriteTokens: 40_000,
+	for _, tc := range []struct {
+		name          string
+		writeTTL      time.Duration
+		wantMoveValue float64
+	}{
+		{name: "one-hour writes", writeTTL: time.Hour, wantMoveValue: 0.93},
+		{name: "five-minute writes", writeTTL: 5 * time.Minute, wantMoveValue: 0.78},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			ctx := observability.WithLogger(context.Background(), slog.New(slog.NewJSONHandler(&logs, nil)))
+			stayPin := sessionpin.Pin{
+				Model: stayModel, Provider: providers.ProviderAnthropic, LastServedModel: stayModel, LastTurnEndedAt: now.Add(-20 * time.Second),
+				LastInputTokens: 10_000, LastCachedReadTokens: 150_000, LastCachedWriteTokens: 40_000,
+			}
+			gate := continuity.CostGateInput{Fresh: router.Decision{Model: freshModel}, EstimatedInputTokens: 200_000}
+			res := TurnRoute{
+				Decision:   router.Decision{Model: stayModel},
+				cacheShape: TurnCacheShape{CacheWriteTTL: tc.writeTTL},
+			}
+
+			logSwitchShadow(ctx, switchShadowTurn{StayPin: stayPin, Gate: gate, Now: now}, res)
+
+			var line map[string]any
+			require.NoError(t, json.Unmarshal(logs.Bytes(), &line))
+			assert.InDelta(t, 200_000, line["prompt_tokens"], 0)
+			assert.InDelta(t, 0.95, line["warm_cache_share"], 1e-9)
+			assert.InDelta(t, tc.wantMoveValue, line["move_value_usd"], 1e-9)
+		})
 	}
-	gate := continuity.CostGateInput{Fresh: router.Decision{Model: "claude-sonnet-4-6"}, EstimatedInputTokens: 210_000}
-	res := TurnRoute{Decision: router.Decision{Model: "claude-opus-4-8"}}
-
-	logSwitchShadow(ctx, switchShadowTurn{StayPin: stayPin, Gate: gate, Now: now}, res)
-
-	var line map[string]any
-	require.NoError(t, json.Unmarshal(logs.Bytes(), &line))
-	assert.InDelta(t, 200_000, line["prompt_tokens"], 0)
-	assert.InDelta(t, 0.95, line["warm_cache_share"], 1e-9)
 }
