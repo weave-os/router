@@ -595,17 +595,17 @@ func activePoolMaxEntitlement() entitlement.Entitlement {
 }
 
 type convertedKeyAllowance struct {
-	reached     bool
-	metered     []entitlement.SubscriberID
-	coverage    entitlement.Coverage
-	covered     bool
-	window      entitlement.SpentWindow
-	spent       bool
-	scope       entitlement.Plan
-	scoped      bool
-	lane        subscriptionlane.State
-	statusCode  int
-	accountings int
+	reached         bool
+	metered         []entitlement.SubscriberID
+	coverage        entitlement.Coverage
+	covered         bool
+	window          entitlement.SpentWindow
+	spent           bool
+	scope           entitlement.Plan
+	scoped          bool
+	lane            subscriptionlane.State
+	statusCode      int
+	allowanceWrites int
 }
 
 // runConvertedKeyAllowance drives WithSubscriberAllowance for a key converted
@@ -643,7 +643,7 @@ func runConvertedKeyAllowance(t *testing.T, allowances *stubAllowances) converte
 	req.Header.Set("Authorization", "Bearer sk-ant-oat-abc123")
 	engine.ServeHTTP(recorder, req)
 	result.statusCode = recorder.Code
-	result.accountings = allowances.writes
+	result.allowanceWrites = allowances.writes
 	return result
 }
 
@@ -664,7 +664,7 @@ func TestWithSubscriberAllowance_ConvertedOwnerlessKeyStampsPoolSpentWindow(t *t
 	assert.False(t, result.covered, "the read-only pool admission never funds an ownerless turn")
 	assert.Empty(t, result.coverage.SubscriberID)
 	assert.Equal(t, subscriptionlane.Funded, result.lane, "an ownerless key never takes the linked-plan lane")
-	assert.Zero(t, result.accountings)
+	assert.Zero(t, result.allowanceWrites)
 }
 
 func TestWithSubscriberAllowance_ConvertedOwnerlessKeyWithPoolHeadroomStaysUnfunded(t *testing.T) {
@@ -678,5 +678,5 @@ func TestWithSubscriberAllowance_ConvertedOwnerlessKeyWithPoolHeadroomStaysUnfun
 	assert.False(t, result.covered, "the read-only pool admission never funds an ownerless turn")
 	assert.Empty(t, result.coverage.SubscriberID)
 	assert.Equal(t, subscriptionlane.Funded, result.lane, "an ownerless key never takes the linked-plan lane")
-	assert.Zero(t, result.accountings)
+	assert.Zero(t, result.allowanceWrites)
 }

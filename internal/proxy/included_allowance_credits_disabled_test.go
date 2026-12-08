@@ -56,7 +56,7 @@ func TestIncludedAllowanceSpentRefusalWhenWeaveCreditsDisabled(t *testing.T) {
 
 			class, ok := ClassifyDispatchError(err)
 			require.True(t, ok)
-			assert.Equal(t, includedAllowanceSpentMessage(&credentials.IncludedAllowanceSpentError{Window: spentMaxSixHourWindow, OrgGate: credentials.ErrWeaveCreditsDisabled}), class.Message)
+			assert.Equal(t, "Your Weave router Max plan's six-hour allowance is used up and your subscription can't serve this turn (rate-limited, or the requested model isn't subscription-covered). Included usage resumes at 00:00 UTC on Mar 15. To keep routing until then, add credits: https://app.weaveos.com/organization/settings/weave-router/credits", class.Message)
 			assert.Contains(t, class.Message, "Max plan's six-hour allowance is used up")
 			assert.Contains(t, class.Message, "Included usage resumes at 00:00 UTC on Mar 15.")
 			assert.Equal(t, ingress.DispatchErrorWeaveCreditsDisabled, class.Kind)
