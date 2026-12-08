@@ -1598,7 +1598,7 @@ if [ -f "$settings_file" ]; then
     --arg beta_override_set "$beta_override_set" --arg beta_override_host "$beta_override_host" \
     --arg beta_override_before "$beta_override_before" "$CLAUDE_WEAVE_AUTO_STRIP_JQ"' | 
     if .env then
-      .env |= (del(.ANTHROPIC_BASE_URL, .ANTHROPIC_AUTH_TOKEN, .ANTHROPIC_CUSTOM_HEADERS, .ENABLE_TOOL_SEARCH, .CLAUDE_CODE_AUTO_MODE_SERVER))
+      .env |= ((.ANTHROPIC_CUSTOM_HEADERS // "" | tostring | test("(^|\n)X-Weave-Router-Key:")) as $routed | del(.ANTHROPIC_BASE_URL, .ANTHROPIC_AUTH_TOKEN, .ANTHROPIC_CUSTOM_HEADERS, .ENABLE_TOOL_SEARCH) | (if $routed and .CLAUDE_CODE_AUTO_MODE_SERVER == "0" then del(.CLAUDE_CODE_AUTO_MODE_SERVER) else . end))
       | (if $beta_override_set == "true" and $beta_override_host != "" and .env.WEAVE_ROUTER_BETA_URL == $beta_override_host then
            (if $beta_override_before == "" then .env |= del(.WEAVE_ROUTER_BETA_URL) else .env.WEAVE_ROUTER_BETA_URL = $beta_override_before end)
          else . end)
@@ -1632,7 +1632,7 @@ if [ -n "$local_settings_file" ] && [ -f "$local_settings_file" ]; then
   # router key; scrub both so uninstall fully reverts the local config.
   cleaned="$(jq "$CLAUDE_WEAVE_AUTO_STRIP_JQ"' |
     if .env then
-      .env |= (del(.ANTHROPIC_BASE_URL, .ANTHROPIC_AUTH_TOKEN, .ANTHROPIC_CUSTOM_HEADERS, .ENABLE_TOOL_SEARCH, .CLAUDE_CODE_AUTO_MODE_SERVER, .WEAVE_ROUTER_BASE_URL))
+      .env |= ((.ANTHROPIC_CUSTOM_HEADERS // "" | tostring | test("(^|\n)X-Weave-Router-Key:")) as $routed | del(.ANTHROPIC_BASE_URL, .ANTHROPIC_AUTH_TOKEN, .ANTHROPIC_CUSTOM_HEADERS, .ENABLE_TOOL_SEARCH, .WEAVE_ROUTER_BASE_URL) | (if $routed and .CLAUDE_CODE_AUTO_MODE_SERVER == "0" then del(.CLAUDE_CODE_AUTO_MODE_SERVER) else . end))
       | (if (.env | length) == 0 then del(.env) else . end)
     else . end
     | del(.apiKeyHelper)
