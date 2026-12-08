@@ -273,7 +273,7 @@ JSONL
 out="$(WEAVE_STATUSLINE_UPDATE=0 WEAVE_ROUTER_KEY=rk_synthetic \
   WEAVE_ROUTER_BASE_URL="file://$c/display-settings.json" \
   render "$c/cc.sh" "$c/cache" "file://$upstream" deepseek/deepseek-v4-pro "$c/duplicate.jsonl")"
-check_contains "more expensive transcript preserves a signed comparison" "$out" "cost ~\$0.08 more than deepseek/deepseek-v4-pro this session"
+check_contains "more expensive transcript preserves a signed comparison" "$out" "cost ~\$0.09 more than deepseek/deepseek-v4-pro this session"
 check_not_contains "content-block copies do not display token totals" "$out" " in / "
 
 jq -c '.message.usage = {input_tokens:100,output_tokens:20}' "$c/duplicate.jsonl" > "$c/tiny-difference.jsonl"
@@ -285,7 +285,7 @@ check_contains "sub-cent negative comparison keeps its sign" "$out" "cost <\$0.0
 # Pin the hypothetical price comparison independently of routing verification.
 c="$work/c1"; mkdir -p "$c/cache"; make_installed "$c/cc.sh"
 out="$(render "$c/cc.sh" "$c/cache" "file://$upstream" "$STALE_MODEL")"
-check_contains "priced selection reports the estimated difference" "$out" "saved ~\$0.08 this session"
+check_contains "priced selection reports the estimated difference" "$out" "saved ~\$0.09 this session"
 check_contains "priced selection still names the routed model" "$out" "deepseek/deepseek-v4-pro"
 check "priced selection writes no miss stamp" "$(count_stamps "$c/cache" .miss.)" 0
 
@@ -293,7 +293,7 @@ for sentinel_model in '<synthetic>' weave-router; do
   jq -cn --arg model "$sentinel_model" '{type:"assistant",message:{id:"msg_control",model:$model,usage:{input_tokens:5000,output_tokens:3000}}}' > "$c/sentinel.jsonl"
   cat "$transcript" >> "$c/sentinel.jsonl"
   out="$(WEAVE_STATUSLINE_UPDATE=0 render "$c/cc.sh" "$c/cache" "file://$upstream" "$STALE_MODEL" "$c/sentinel.jsonl")"
-  check_contains "$sentinel_model does not poison later inference estimates" "$out" "saved ~\$0.08 this session"
+  check_contains "$sentinel_model does not poison later inference estimates" "$out" "saved ~\$0.09 this session"
   check_not_contains "$sentinel_model followed by inference does not display token totals" "$out" " in / "
   check_not_contains "$sentinel_model followed by inference does not show a routing warning" "$out" "routing unverified"
 
@@ -330,7 +330,7 @@ check_not_contains "unpriced selection does not invent a price comparison" "$out
 if wait_for 20 grep -q "\"$STALE_MODEL\":" "$c/cc.sh"; then
   ok "unpriced selection refreshes the on-disk copy"
   out="$(render "$c/cc.sh" "$c/cache" "file://$upstream" "$STALE_MODEL")"
-  check_contains "next turn reports the estimated difference" "$out" "saved ~\$0.08 this session"
+  check_contains "next turn reports the estimated difference" "$out" "saved ~\$0.09 this session"
 else
   no "unpriced selection refreshes the on-disk copy" "price entries restored" "still missing after 20s"
 fi

@@ -6,7 +6,7 @@
       "routing_decisions": [
         {
           "requested_model": "claude-sonnet-4-5",
-          "model": "deepseek/deepseek-v4-pro",
+          "model": "deepseek/deepseek-v4.1-flash",
           "provider": "fireworks",
           "reason": "golden_route"
         }
@@ -14,7 +14,7 @@
       "dispatch_attempts": [
         {
           "provider": "fireworks",
-          "wire_model": "deepseek/deepseek-v4-pro",
+          "wire_model": "deepseek/deepseek-v4.1-flash",
           "outbound_body": {
             "max_tokens": 4096,
             "messages": [
@@ -23,14 +23,14 @@
                 "role": "user"
               }
             ],
-            "model": "deepseek/deepseek-v4-pro",
+            "model": "deepseek/deepseek-v4.1-flash",
             "stream": false
           },
           "outcome": "error: read tcp: i/o timeout"
         },
         {
           "provider": "openrouter",
-          "wire_model": "deepseek/deepseek-v4-pro",
+          "wire_model": "deepseek/deepseek-v4.1-flash",
           "outbound_body": {
             "max_tokens": 4096,
             "messages": [
@@ -39,7 +39,7 @@
                 "role": "user"
               }
             ],
-            "model": "deepseek/deepseek-v4-pro",
+            "model": "deepseek/deepseek-v4.1-flash",
             "provider": {
               "allow_fallbacks": true,
               "order": [
@@ -70,9 +70,10 @@
             "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
           },
           "Target": {
-            "CatalogID": "deepseek/deepseek-v4-pro",
+            "BindingIndex": 1,
+            "CatalogID": "deepseek/deepseek-v4.1-flash",
             "Provider": "fireworks",
-            "UpstreamID": "accounts/fireworks/models/deepseek-v4-pro"
+            "UpstreamID": "accounts/fireworks/models/deepseek-v4p1-flash"
           }
         },
         {
@@ -88,10 +89,10 @@
             "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
           },
           "Target": {
-            "BindingIndex": 1,
-            "CatalogID": "deepseek/deepseek-v4-pro",
+            "BindingIndex": 2,
+            "CatalogID": "deepseek/deepseek-v4.1-flash",
             "Provider": "openrouter",
-            "UpstreamID": "deepseek/deepseek-v4-pro"
+            "UpstreamID": "deepseek/deepseek-v4.1-flash"
           }
         }
       ],
@@ -106,13 +107,13 @@
           "X-Router-Context-Output-Reserve-Tokens": "8000",
           "X-Router-Context-Version": "1",
           "X-Router-Context-Window": "1048576",
-          "X-Router-Cost-Input-Usd": "0.00000522",
-          "X-Router-Cost-Output-Usd": "0.00000609",
-          "X-Router-Cost-Usd": "0.00001131",
+          "X-Router-Cost-Input-Usd": "0.0000012",
+          "X-Router-Cost-Output-Usd": "0.0000035",
+          "X-Router-Cost-Usd": "0.0000047",
           "X-Router-Decision": "golden_route",
           "X-Router-Fallback-Attempt": "1",
           "X-Router-Fallback-From": "fireworks",
-          "X-Router-Model": "deepseek/deepseek-v4-pro",
+          "X-Router-Model": "deepseek/deepseek-v4.1-flash",
           "X-Router-Provider": "openrouter"
         },
         "body": {
@@ -123,7 +124,7 @@
             }
           ],
           "id": "\u003cid\u003e",
-          "model": "deepseek/deepseek-v4-pro",
+          "model": "deepseek/deepseek-v4.1-flash",
           "role": "assistant",
           "stop_reason": "end_turn",
           "stop_sequence": null,
@@ -157,7 +158,7 @@
               null,
               1
             ],
-            "Model": "deepseek/deepseek-v4-pro",
+            "Model": "deepseek/deepseek-v4.1-flash",
             "Provider": "fireworks",
             "Reason": "golden_route",
             "Role": "default_mid",
@@ -173,7 +174,7 @@
             "MessageCount": 1,
             "OutputTokens": 7,
             "PromptTokens": 12,
-            "ServedModel": "deepseek/deepseek-v4-pro",
+            "ServedModel": "deepseek/deepseek-v4.1-flash",
             "ServedProvider": "openrouter",
             "Strategy": "hmm_embedding"
           }
@@ -182,19 +183,19 @@
       "billing": [
         {
           "APIKeyID": "golden-key",
-          "DeltaUsdMicros": -11,
+          "DeltaUsdMicros": -5,
           "EntryType": "inference",
           "FeeEntryType": "byok_fee",
-          "NotionalCostMicros": 11,
+          "NotionalCostMicros": 5,
           "OrganizationID": "golden-org",
-          "RouterModel": "deepseek/deepseek-v4-pro"
+          "RouterModel": "deepseek/deepseek-v4.1-flash"
         }
       ],
       "telemetry": [
         {
           "APIKeyID": "golden-key",
-          "ActualInputCostUSD": 0.00000522,
-          "ActualOutputCostUSD": 0.00000609,
+          "ActualInputCostUSD": 0.0000012000000000000002,
+          "ActualOutputCostUSD": 0.0000035,
           "CaptureMode": "off",
           "ContextSnapshot": {
             "context_window": 1048576,
@@ -203,22 +204,22 @@
             "output_reserve_tokens": 8000,
             "request_id": "\u003cuuid\u003e",
             "requested_model": "claude-sonnet-4-5",
-            "served_model": "deepseek/deepseek-v4-pro",
+            "served_model": "deepseek/deepseek-v4.1-flash",
             "version": 1
           },
           "CrossFormat": true,
-          "DecisionModel": "deepseek/deepseek-v4-pro",
+          "DecisionModel": "deepseek/deepseek-v4.1-flash",
           "DecisionProvider": "openrouter",
           "DecisionReason": "golden_route",
           "EmbedInput": "only_user_message",
           "EstimatedInputTokens": 1,
           "FailoverAttempted": true,
           "FailoverUsed": true,
-          "FinalModelFamily": "deepseek/deepseek-v-pro",
-          "FreshDecisionModel": "deepseek/deepseek-v4-pro",
+          "FinalModelFamily": "deepseek/deepseek-v-flash",
+          "FreshDecisionModel": "deepseek/deepseek-v4.1-flash",
           "InputTokens": 12,
           "InstallationID": "00000000-0000-4000-8000-000000000001",
-          "IntendedModelFamily": "deepseek/deepseek-v-pro",
+          "IntendedModelFamily": "deepseek/deepseek-v-flash",
           "LatestToolCallCounts": {},
           "OutputTokens": 7,
           "PinTier": "miss",

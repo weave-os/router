@@ -10,6 +10,7 @@ import (
 	"weave-os/router/internal/inference"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/policy"
@@ -220,8 +221,9 @@ func (f Fallback) dispatchPlanned(ctx context.Context, in FailoverInputs, plan i
 			var abort Abort
 			return errors.As(err, &abort)
 		},
-		Bound:      func(Attempt, error) bool { return accounts.Bound() },
-		RetryDelay: ThrottleLedgerFromContext(ctx).RetryDelay(f.Now),
+		Bound:       func(Attempt, error) bool { return accounts.Bound() },
+		Credentials: func(context.Context) *requestcontext.Credentials { return accounts.AttemptCredentials() },
+		RetryDelay:  ThrottleLedgerFromContext(ctx).RetryDelay(f.Now),
 	}
 	transport.Attempt = func(attemptCtx context.Context, attempt Attempt, client providers.Client) error {
 		return accounts.Serve(ctx, attemptCtx, AccountAttempt{Inputs: in, Plan: plan, Attempt: attempt, Client: client})

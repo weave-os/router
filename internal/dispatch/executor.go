@@ -8,6 +8,7 @@ import (
 
 	"weave-os/router/internal/inference"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 )
 
 type AttemptFunc func(ctx context.Context, attempt Attempt, client providers.Client) error
@@ -28,6 +29,7 @@ type Transport struct {
 	RetryDelay  func(attempt Attempt, err error, backoff time.Duration) (delay time.Duration, retry bool)
 	OperationID string
 	Describe    func(attempt Attempt, err error) inference.AttemptDiagnosis
+	Credentials func(attemptCtx context.Context) *requestcontext.Credentials
 }
 
 type AttemptSink interface {
@@ -73,6 +75,8 @@ type Executor struct {
 	sink    AttemptSink
 	now     func() time.Time
 	sleep   func(context.Context, time.Duration) error
+
+	bindingHealth *BindingHealth
 }
 
 type Option func(*Executor)
@@ -232,6 +236,7 @@ func (e *Executor) Run(ctx context.Context, req inference.InvocationRequest, pla
 				return result, nil
 			}
 			lastErr = attemptErr
+			e.bindingHealth.strikeModelNotFound(attemptCtx, target, transport.credentials(attemptCtx), attemptErr)
 			reason := failureReason(attemptErr)
 			if transport.committed() {
 				record(attempt, inference.AttemptOutcomeFailed, reason, attemptErr, started)
@@ -296,6 +301,13 @@ func (e *Executor) Run(ctx context.Context, req inference.InvocationRequest, pla
 
 func (t Transport) committed() bool {
 	return t.Committed != nil && t.Committed()
+}
+
+func (t Transport) credentials(attemptCtx context.Context) *requestcontext.Credentials {
+	if t.Credentials != nil {
+		return t.Credentials(attemptCtx)
+	}
+	return requestcontext.CredentialsFromContext(attemptCtx)
 }
 
 func (t Transport) reset() {

@@ -21,7 +21,7 @@ func routedResolver(t *testing.T) *policy.PlanResolver {
 }
 
 func TestResolveRouted_AuthorizesBindingWalkInOrder(t *testing.T) {
-	const model = "deepseek/deepseek-v4-pro"
+	const model = "z-ai/glm-5.1"
 	entry, ok := catalog.ByID(model)
 	require.True(t, ok)
 	require.GreaterOrEqual(t, len(entry.Providers), 2)

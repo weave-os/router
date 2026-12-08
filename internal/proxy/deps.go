@@ -137,6 +137,7 @@ func applyDispatchConfig(s *Service, cfg dispatch.Config) {
 	s.engine.SetExecutor(cfg.Executor)
 	s.engine.SetPlans(cfg.Plans)
 	s.engine.SetDeployment(cfg.Deployment)
+	s.engine.SetBindingHealth(cfg.BindingHealth)
 	s.translationMetrics = cfg.TranslationMetrics
 }
 
