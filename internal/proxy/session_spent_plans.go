@@ -43,19 +43,25 @@ func sessionAttemptModels(ctx context.Context, s *Service, headers http.Header, 
 
 func leaveFailedSubscriptionTarget(ctx context.Context, s *Service, headers http.Header, target router.Decision, err error) {
 	s.holdSessionOffSubscriptionPool(ctx, target.Provider, target.Model)
-	callerLoginSpent := codexPlanSpentForTurn(ctx, headers, s.credentials.UsageObserver, target.Provider, err, s.codexSubscriptionExhausted(ctx, headers)) ||
-		claudeLoginSpentForTurn(target.Provider, err, s.clock.Now())
-	sessionPlanLedgerOf(ctx, s, headers).leaveFailed(ctx, target.Provider, target.Model, callerLoginSpent)
+	callerLoginReset, callerLoginSpent := claudeLoginSpentForTurn(target.Provider, err, s.clock.Now())
+	if codexPlanSpentForTurn(ctx, headers, s.credentials.UsageObserver, target.Provider, err, s.codexSubscriptionExhausted(ctx, headers)) {
+		callerLoginReset, _ = credentials.CodexQuotaExhaustion(err)
+		callerLoginSpent = true
+	}
+	sessionPlanLedgerOf(ctx, s, headers).leaveFailed(ctx, target.Provider, target.Model, callerLoginSpent, callerLoginReset)
 }
 
-func claudeLoginSpentForTurn(provider string, err error, now time.Time) bool {
+func claudeLoginSpentForTurn(provider string, err error, now time.Time) (time.Time, bool) {
 	var upstream *providers.UpstreamErrorResponse
 	if provider != providers.ProviderAnthropic || !errors.As(err, &upstream) || upstream.Status != http.StatusTooManyRequests {
-		return false
+		return time.Time{}, false
 	}
 	snapshot, observed := usage.ParseAnthropicUnifiedHeaders(upstream.Headers)
 	snapshot.ObservedAt = now
-	return observed && snapshot.ExhaustedAsOf(now)
+	if !observed || !snapshot.ExhaustedAsOf(now) {
+		return time.Time{}, false
+	}
+	return snapshot.ExhaustedUntil(now), true
 }
 
 func (l sessionPlanLedger) withoutSpentPlans(ctx context.Context, models []string, admits func(string) bool) []string {
@@ -71,22 +77,22 @@ func (l sessionPlanLedger) withoutSpentPlans(ctx context.Context, models []strin
 	}
 	return modelsOffPools(models, func(pool subscriptions.Provider) bool {
 		return l.spent.Spent(l.owner, pool, l.now) &&
-			!(l.spent.ResetPassed(l.owner, pool, l.now) && credentials.SessionPlanRecovered(ctx, pool, l.now))
+			!(l.spent.ResetPassed(l.owner, pool, l.now) && credentials.SessionPlanRecovered(ctx, l.headers, pool, l.now))
 	})
 }
 
 func (l sessionPlanLedger) leaveRecorded(ctx context.Context) {
 	for _, pool := range []subscriptions.Provider{subscriptions.ProviderClaude, subscriptions.ProviderCodex} {
 		if credentials.SessionPlanSpent(ctx, l.headers, pool, l.now, false, l.servesPastQuota(ctx, pool, credentials.ClaudeSeatMayCarryOverage)) {
-			l.leave(ctx, pool)
+			l.leave(ctx, pool, time.Time{})
 		}
 	}
 }
 
-func (l sessionPlanLedger) leaveFailed(ctx context.Context, provider, model string, callerLoginSpent bool) {
+func (l sessionPlanLedger) leaveFailed(ctx context.Context, provider, model string, callerLoginSpent bool, callerLoginReset time.Time) {
 	pool, compatible := credentials.ManagedSubscriptionProviderFromUpstream(provider, model)
 	if compatible && credentials.SessionPlanSpent(ctx, l.headers, pool, l.now, callerLoginSpent, l.servesPastQuota(ctx, pool, credentials.ClaudeSeatCarriesOverage)) {
-		l.leave(ctx, pool)
+		l.leave(ctx, pool, callerLoginReset)
 	}
 }
 
@@ -97,10 +103,14 @@ func (l sessionPlanLedger) servesPastQuota(ctx context.Context, pool subscriptio
 	}
 }
 
-func (l sessionPlanLedger) leave(ctx context.Context, pool subscriptions.Provider) {
+func (l sessionPlanLedger) leave(ctx context.Context, pool subscriptions.Provider, callerLoginReset time.Time) {
 	if l.owner == "" || l.spent.Spent(l.owner, pool, l.now) {
 		return
 	}
-	l.spent.Mark(l.owner, pool, l.now.Add(sessionSpentPlanHold), credentials.EarliestSpentSeatReset(ctx, pool, l.now))
+	resetAt := credentials.EarliestSpentSeatReset(ctx, pool, l.now)
+	if resetAt.IsZero() {
+		resetAt = callerLoginReset
+	}
+	l.spent.Mark(l.owner, pool, l.now.Add(sessionSpentPlanHold), resetAt)
 	observability.FromContext(ctx).Info("Session left a spent subscription plan", "pool", pool)
 }

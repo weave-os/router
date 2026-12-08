@@ -11,10 +11,8 @@ import (
 )
 
 func SessionPlanSpent(ctx context.Context, headers http.Header, pool subscriptions.Provider, now time.Time, callerLoginSpent bool, servesPastQuota func(ManagedSubscriptionCandidate) bool) bool {
-	codex, claude := PresentSubscriptionTokens(ctx, headers)
-	callerLogin := pool == subscriptions.ProviderCodex && codex != "" || pool == subscriptions.ProviderClaude && claude != ""
 	linkedSpent := LinkedPlanSpent(ctx, pool, now, servesPastQuota)
-	if callerLogin {
+	if callerLoginFor(ctx, headers, pool) {
 		return callerLoginSpent && !linkedSeatFailedThisTurn(ctx, pool) && (linkedSpent || !linkedSeatsConnected(ctx, pool))
 	}
 	return linkedSpent
@@ -29,6 +27,14 @@ func linkedSeatFailedThisTurn(ctx context.Context, pool subscriptions.Provider) 
 	})
 }
 
-func SessionPlanRecovered(ctx context.Context, pool subscriptions.Provider, now time.Time) bool {
-	return linkedSeatsConnected(ctx, pool) && !LinkedPlanSpent(ctx, pool, now, func(ManagedSubscriptionCandidate) bool { return false })
+func SessionPlanRecovered(ctx context.Context, headers http.Header, pool subscriptions.Provider, now time.Time) bool {
+	if !linkedSeatsConnected(ctx, pool) {
+		return callerLoginFor(ctx, headers, pool)
+	}
+	return !LinkedPlanSpent(ctx, pool, now, func(ManagedSubscriptionCandidate) bool { return false })
+}
+
+func callerLoginFor(ctx context.Context, headers http.Header, pool subscriptions.Provider) bool {
+	codex, claude := PresentSubscriptionTokens(ctx, headers)
+	return pool == subscriptions.ProviderCodex && codex != "" || pool == subscriptions.ProviderClaude && claude != ""
 }

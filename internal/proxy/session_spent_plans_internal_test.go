@@ -65,6 +65,30 @@ func TestSpentCallerClaudeLoginIsLeftForTheSession(t *testing.T) {
 	require.Equal(t, []string{stateCodexModel}, attempt, "a caller Claude login that reported its quota spent is not retried")
 }
 
+func TestSpentCallerClaudeLoginReturnsAfterItsOwnReset(t *testing.T) {
+	now := time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)
+	svc := wireCredentialPorts(&Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), clock: func() time.Time { return now }})
+	ctx := flags.WithOverrides(credentials.WithManagedSubscriptionUsage(context.Background()), flags.Overrides{Bools: map[flags.Key]bool{flags.KeyClaudeEnterpriseOnly: false}})
+	ctx = context.WithValue(ctx, ClientIdentityContextKey{}, ClientIdentity{SessionID: "caller-login-reset-session"})
+	callerLogin := http.Header{"Authorization": {"Bearer sk-ant-oat01-caller"}}
+	reset := now.Add(time.Hour)
+	spent := &providers.UpstreamErrorResponse{Status: http.StatusTooManyRequests, Headers: http.Header{
+		"Anthropic-Ratelimit-Unified-5h-Utilization": {"1.0"},
+		"Anthropic-Ratelimit-Unified-5h-Reset":       {reset.UTC().Format(time.RFC3339)},
+	}}
+	leaveFailedSubscriptionTarget(ctx, svc, callerLogin, router.Decision{Provider: providers.ProviderAnthropic, Model: stateClaudeModel}, spent)
+
+	attempt, _ := sessionAttemptModels(ctx, svc, callerLogin, []string{stateClaudeModel}, false, admitsAll)
+	require.Empty(t, attempt, "the spent login stays left before its reset")
+
+	now = reset.Add(time.Minute)
+	attempt, _ = sessionAttemptModels(ctx, svc, callerLogin, []string{stateClaudeModel, stateCodexModel}, false, admitsAll)
+	require.Equal(t, []string{stateCodexModel}, attempt, "a reset login stays left while another plan can serve")
+
+	attempt, _ = sessionAttemptModels(ctx, svc, callerLogin, []string{stateClaudeModel}, false, admitsAll)
+	require.Equal(t, []string{stateClaudeModel}, attempt, "a reset login returns when it is the only subscription left")
+}
+
 func TestOnlyRemainingPlanReturnsOnceItsSeatsReset(t *testing.T) {
 	now := time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)
 	svc := wireCredentialPorts(&Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), clock: func() time.Time { return now }})
