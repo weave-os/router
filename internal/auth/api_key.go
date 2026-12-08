@@ -47,6 +47,8 @@ type APIKey struct {
 	KeyHash                           string
 	KeySuffix                         string
 	Scope                             APIKeyScope
+	AttributionKind                   AttributionKind
+	AttributionLabel                  string
 	LastUsedAt                        *time.Time
 	CreatedAt                         time.Time
 	DeletedAt                         *time.Time
@@ -67,6 +69,7 @@ type CreateAPIKeyParams struct {
 	Scope          APIKeyScope
 	CreatedBy      *string
 	PublicJWK      []byte
+	Attribution    APIKeyAttribution
 }
 
 type APIKeyRepository interface {

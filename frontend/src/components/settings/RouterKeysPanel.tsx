@@ -12,6 +12,7 @@ import { Copy, RotateCw, Search, Trash2 } from "lucide-react";
 
 import { useEffect, useState } from "react";
 
+import { KeyAttributionEditor } from "./KeyAttributionEditor";
 import { EmptyHint, ErrorBanner, formatDate } from "./shared";
 
 // Show the search box only once the list is long enough that scanning it by eye
@@ -305,6 +306,18 @@ export function RouterKeysPanel() {
                           {k.last_used_at != null && ` · last used ${formatDate(k.last_used_at)}`}
                         </span>
                       </p>
+                      {k.scope === "routing" && (
+                        <KeyAttributionEditor
+                          key={JSON.stringify([k.attribution_kind, k.attribution_label])}
+                          apiKey={k}
+                          onSaved={updated =>
+                            setKeys(current =>
+                              current.map(key => (key.id === updated.id ? updated : key)),
+                            )
+                          }
+                          onError={setError}
+                        />
+                      )}
                     </div>
                     <div className="flex items-center gap-2">
                       <Button

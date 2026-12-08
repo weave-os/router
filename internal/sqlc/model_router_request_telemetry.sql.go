@@ -884,8 +884,9 @@ func (q *Queries) GetTelemetryDashboardActiveUsers(ctx context.Context, arg GetT
 
 const getTelemetryDashboardDrillDown = `-- name: GetTelemetryDashboardDrillDown :many
 SELECT
-    COALESCE(t.router_user_id::text, t.api_key_id::text, t.installation_id::text)::text AS person_id,
-    (t.router_user_id IS NOT NULL)::boolean AS linked,
+    (CASE WHEN k.attribution_kind IN ('pipeline', 'project') THEN t.api_key_id::text
+          ELSE COALESCE(t.router_user_id::text, t.api_key_id::text, t.installation_id::text) END)::text AS person_id,
+    (t.router_user_id IS NOT NULL AND COALESCE(k.attribution_kind, 'person') = 'person')::boolean AS linked,
     COALESCE(NULLIF(MAX(u.display_name), ''), MAX(u.email), MAX(k.name), '')::text AS display_name,
     COALESCE(MAX(u.email), '')::text AS email,
     COALESCE(t.session_id, '')::text AS session_id,
@@ -911,15 +912,17 @@ SELECT
     COALESCE(SUM(t.output_tokens), 0)::bigint AS output_tokens,
     COALESCE(SUM(t.cache_creation_tokens), 0)::bigint AS cache_creation_tokens,
     COALESCE(SUM(t.cache_read_tokens), 0)::bigint AS cache_read_tokens,
-    COALESCE(SUM(t.actual_input_cost_usd + t.actual_output_cost_usd), 0)::bigint AS actual_cost_usd
+    COALESCE(SUM(t.actual_input_cost_usd + t.actual_output_cost_usd), 0)::bigint AS actual_cost_usd,
+    COALESCE(k.attribution_label, '')::text AS attribution_label
 FROM router.model_router_request_telemetry t
-LEFT JOIN router.model_router_users u ON u.id = t.router_user_id
 LEFT JOIN router.model_router_api_keys k ON k.id = t.api_key_id
+LEFT JOIN router.model_router_users u ON u.id = t.router_user_id
+    AND COALESCE(k.attribution_kind, 'person') = 'person'
 WHERE t.span_type = 'router.upstream'
   AND t.timestamp >= $1::timestamptz
   AND t.timestamp < $2::timestamptz
   AND ($3::uuid IS NULL OR t.installation_id = $3::uuid)
-GROUP BY 1, 2, 5, 6, 7, 8, 10, 11, 12
+GROUP BY 1, 2, 5, 6, 7, 8, 10, 11, 12, 21
 ORDER BY started_at DESC
 `
 
@@ -950,14 +953,16 @@ type GetTelemetryDashboardDrillDownRow struct {
 	CacheCreationTokens    int64
 	CacheReadTokens        int64
 	ActualCostUsd          int64
+	AttributionLabel       string
 }
 
 // One row per person, session and requested/decision model pair, for the
 // dashboard drill-down. Unlinked traffic is keyed by its API key.
 //
 //	SELECT
-//	    COALESCE(t.router_user_id::text, t.api_key_id::text, t.installation_id::text)::text AS person_id,
-//	    (t.router_user_id IS NOT NULL)::boolean AS linked,
+//	    (CASE WHEN k.attribution_kind IN ('pipeline', 'project') THEN t.api_key_id::text
+//	          ELSE COALESCE(t.router_user_id::text, t.api_key_id::text, t.installation_id::text) END)::text AS person_id,
+//	    (t.router_user_id IS NOT NULL AND COALESCE(k.attribution_kind, 'person') = 'person')::boolean AS linked,
 //	    COALESCE(NULLIF(MAX(u.display_name), ''), MAX(u.email), MAX(k.name), '')::text AS display_name,
 //	    COALESCE(MAX(u.email), '')::text AS email,
 //	    COALESCE(t.session_id, '')::text AS session_id,
@@ -983,15 +988,17 @@ type GetTelemetryDashboardDrillDownRow struct {
 //	    COALESCE(SUM(t.output_tokens), 0)::bigint AS output_tokens,
 //	    COALESCE(SUM(t.cache_creation_tokens), 0)::bigint AS cache_creation_tokens,
 //	    COALESCE(SUM(t.cache_read_tokens), 0)::bigint AS cache_read_tokens,
-//	    COALESCE(SUM(t.actual_input_cost_usd + t.actual_output_cost_usd), 0)::bigint AS actual_cost_usd
+//	    COALESCE(SUM(t.actual_input_cost_usd + t.actual_output_cost_usd), 0)::bigint AS actual_cost_usd,
+//	    COALESCE(k.attribution_label, '')::text AS attribution_label
 //	FROM router.model_router_request_telemetry t
-//	LEFT JOIN router.model_router_users u ON u.id = t.router_user_id
 //	LEFT JOIN router.model_router_api_keys k ON k.id = t.api_key_id
+//	LEFT JOIN router.model_router_users u ON u.id = t.router_user_id
+//	    AND COALESCE(k.attribution_kind, 'person') = 'person'
 //	WHERE t.span_type = 'router.upstream'
 //	  AND t.timestamp >= $1::timestamptz
 //	  AND t.timestamp < $2::timestamptz
 //	  AND ($3::uuid IS NULL OR t.installation_id = $3::uuid)
-//	GROUP BY 1, 2, 5, 6, 7, 8, 10, 11, 12
+//	GROUP BY 1, 2, 5, 6, 7, 8, 10, 11, 12, 21
 //	ORDER BY started_at DESC
 func (q *Queries) GetTelemetryDashboardDrillDown(ctx context.Context, arg GetTelemetryDashboardDrillDownParams) ([]GetTelemetryDashboardDrillDownRow, error) {
 	rows, err := q.db.Query(ctx, getTelemetryDashboardDrillDown, arg.FromTime, arg.ToTime, arg.InstallationID)
@@ -1023,6 +1030,7 @@ func (q *Queries) GetTelemetryDashboardDrillDown(ctx context.Context, arg GetTel
 			&i.CacheCreationTokens,
 			&i.CacheReadTokens,
 			&i.ActualCostUsd,
+			&i.AttributionLabel,
 		); err != nil {
 			return nil, err
 		}
@@ -1155,8 +1163,9 @@ func (q *Queries) GetTelemetryDashboardFacts(ctx context.Context, arg GetTelemet
 
 const getTelemetryDashboardIndividualFacts = `-- name: GetTelemetryDashboardIndividualFacts :many
 SELECT
-    COALESCE(t.router_user_id::text, t.api_key_id::text, t.installation_id::text)::text AS person_id,
-    (t.router_user_id IS NOT NULL)::boolean AS linked,
+    (CASE WHEN k.attribution_kind IN ('pipeline', 'project') THEN t.api_key_id::text
+          ELSE COALESCE(t.router_user_id::text, t.api_key_id::text, t.installation_id::text) END)::text AS person_id,
+    (t.router_user_id IS NOT NULL AND COALESCE(k.attribution_kind, 'person') = 'person')::boolean AS linked,
     COALESCE(NULLIF(MAX(u.display_name), ''), MAX(u.email), MAX(k.name), '')::text AS display_name,
     COALESCE(MAX(u.email), '')::text AS email,
     date_trunc($1::text, t.timestamp)::timestamptz AS bucket,
@@ -1177,15 +1186,17 @@ SELECT
     COALESCE(SUM(t.output_tokens), 0)::bigint AS output_tokens,
     COALESCE(SUM(t.cache_creation_tokens), 0)::bigint AS cache_creation_tokens,
     COALESCE(SUM(t.cache_read_tokens), 0)::bigint AS cache_read_tokens,
-    COALESCE(SUM(t.actual_input_cost_usd + t.actual_output_cost_usd), 0)::bigint AS actual_cost_usd
+    COALESCE(SUM(t.actual_input_cost_usd + t.actual_output_cost_usd), 0)::bigint AS actual_cost_usd,
+    COALESCE(k.attribution_label, '')::text AS attribution_label
 FROM router.model_router_request_telemetry t
-LEFT JOIN router.model_router_users u ON u.id = t.router_user_id
 LEFT JOIN router.model_router_api_keys k ON k.id = t.api_key_id
+LEFT JOIN router.model_router_users u ON u.id = t.router_user_id
+    AND COALESCE(k.attribution_kind, 'person') = 'person'
 WHERE t.span_type = 'router.upstream'
   AND t.timestamp >= $2::timestamptz
   AND t.timestamp < $3::timestamptz
   AND ($4::uuid IS NULL OR t.installation_id = $4::uuid)
-GROUP BY 1, 2, 5, 6, 7, 8, 9
+GROUP BY 1, 2, 5, 6, 7, 8, 9, 16
 ORDER BY 5
 `
 
@@ -1212,14 +1223,16 @@ type GetTelemetryDashboardIndividualFactsRow struct {
 	CacheCreationTokens    int64
 	CacheReadTokens        int64
 	ActualCostUsd          int64
+	AttributionLabel       string
 }
 
 // Dashboard facts per person, bucket and dimension, for the Individuals page.
 // Unlinked traffic is keyed by its API key, like the drill-down.
 //
 //	SELECT
-//	    COALESCE(t.router_user_id::text, t.api_key_id::text, t.installation_id::text)::text AS person_id,
-//	    (t.router_user_id IS NOT NULL)::boolean AS linked,
+//	    (CASE WHEN k.attribution_kind IN ('pipeline', 'project') THEN t.api_key_id::text
+//	          ELSE COALESCE(t.router_user_id::text, t.api_key_id::text, t.installation_id::text) END)::text AS person_id,
+//	    (t.router_user_id IS NOT NULL AND COALESCE(k.attribution_kind, 'person') = 'person')::boolean AS linked,
 //	    COALESCE(NULLIF(MAX(u.display_name), ''), MAX(u.email), MAX(k.name), '')::text AS display_name,
 //	    COALESCE(MAX(u.email), '')::text AS email,
 //	    date_trunc($1::text, t.timestamp)::timestamptz AS bucket,
@@ -1240,15 +1253,17 @@ type GetTelemetryDashboardIndividualFactsRow struct {
 //	    COALESCE(SUM(t.output_tokens), 0)::bigint AS output_tokens,
 //	    COALESCE(SUM(t.cache_creation_tokens), 0)::bigint AS cache_creation_tokens,
 //	    COALESCE(SUM(t.cache_read_tokens), 0)::bigint AS cache_read_tokens,
-//	    COALESCE(SUM(t.actual_input_cost_usd + t.actual_output_cost_usd), 0)::bigint AS actual_cost_usd
+//	    COALESCE(SUM(t.actual_input_cost_usd + t.actual_output_cost_usd), 0)::bigint AS actual_cost_usd,
+//	    COALESCE(k.attribution_label, '')::text AS attribution_label
 //	FROM router.model_router_request_telemetry t
-//	LEFT JOIN router.model_router_users u ON u.id = t.router_user_id
 //	LEFT JOIN router.model_router_api_keys k ON k.id = t.api_key_id
+//	LEFT JOIN router.model_router_users u ON u.id = t.router_user_id
+//	    AND COALESCE(k.attribution_kind, 'person') = 'person'
 //	WHERE t.span_type = 'router.upstream'
 //	  AND t.timestamp >= $2::timestamptz
 //	  AND t.timestamp < $3::timestamptz
 //	  AND ($4::uuid IS NULL OR t.installation_id = $4::uuid)
-//	GROUP BY 1, 2, 5, 6, 7, 8, 9
+//	GROUP BY 1, 2, 5, 6, 7, 8, 9, 16
 //	ORDER BY 5
 func (q *Queries) GetTelemetryDashboardIndividualFacts(ctx context.Context, arg GetTelemetryDashboardIndividualFactsParams) ([]GetTelemetryDashboardIndividualFactsRow, error) {
 	rows, err := q.db.Query(ctx, getTelemetryDashboardIndividualFacts,
@@ -1280,6 +1295,7 @@ func (q *Queries) GetTelemetryDashboardIndividualFacts(ctx context.Context, arg 
 			&i.CacheCreationTokens,
 			&i.CacheReadTokens,
 			&i.ActualCostUsd,
+			&i.AttributionLabel,
 		); err != nil {
 			return nil, err
 		}

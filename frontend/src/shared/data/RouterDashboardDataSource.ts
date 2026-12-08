@@ -10,6 +10,7 @@ import type {
 import type { SubscriptionsDataSource } from "./subscriptionPool";
 import type {
   APIKey,
+  APIKeyAttributionKind,
   APIKeyScope,
   APIKeyUsage,
   DateRange,
@@ -87,6 +88,7 @@ export interface APIKeysDataSource {
   list(): Promise<APIKey[]>;
   issue(input: { name?: string; scope: APIKeyScope }): Promise<IssueAPIKeyResponse>;
   rotate(id: string): Promise<IssueAPIKeyResponse>;
+  setAttribution(id: string, kind: APIKeyAttributionKind, label: string): Promise<APIKey>;
   delete(id: string): Promise<void>;
 }
 
