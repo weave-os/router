@@ -221,3 +221,128 @@ func TestProjectServingProfileHonoursPlansAndRoutingModelAssignments(t *testing.
 		})
 	}
 }
+
+// subscriberPlanDB answers the plan lookup per subscriber, so a test can place
+// the Max entitlement on one subject and prove which subjects admission read.
+type subscriberPlanDB struct {
+	profileProjectionDB
+	plans       map[uuid.UUID]*sqlc.GetActiveServingSubscriberPlanRow
+	planLookups []uuid.UUID
+}
+
+func (db *subscriberPlanDB) QueryRow(ctx context.Context, query string, args ...any) pgx.Row {
+	if !strings.Contains(query, "name: "+activePlanQuery+" ") {
+		return db.profileProjectionDB.QueryRow(ctx, query, args...)
+	}
+	db.issued = append(db.issued, activePlanQuery)
+	subscriber, ok := args[0].(uuid.UUID)
+	if !ok {
+		return profileProjectionRow{err: fmt.Errorf("plan lookup argument %T is not a uuid", args[0])}
+	}
+	db.planLookups = append(db.planLookups, subscriber)
+	plan := db.plans[subscriber]
+	if plan == nil {
+		return profileProjectionRow{err: sql.ErrNoRows}
+	}
+	return profileProjectionRow{values: []any{plan.Version, plan.Plan}}
+}
+
+// convertedKeyFixture describes the key admission sees after a personal key is
+// converted to an ownerless team key: the credential subject is gone, the
+// installation's pool subject may hold the plan, and the retired subject is
+// kept only for serving-state identity.
+type convertedKeyFixture struct {
+	credentialSubject *uuid.UUID
+	poolSubject       *uuid.UUID
+	retiredSubject    *uuid.UUID
+}
+
+// projectConvertedKeyProfile is the one place these regressions call the
+// production projection, so a signature change touches only this helper.
+func projectConvertedKeyProfile(db *subscriberPlanDB, key convertedKeyFixture) (policyregistry.AdmissionProjection, error) {
+	var subject *auth.CredentialSubject
+	if key.credentialSubject != nil {
+		subject = &auth.CredentialSubject{ID: key.credentialSubject.String()}
+	}
+	projection := policyregistry.AdmissionProjection{Target: policyregistry.TargetStable}
+	err := projectServingProfile(context.Background(), sqlc.New(db), uuid.New(), subject, router.ModelAutomatic, &projection)
+	return projection, err
+}
+
+func TestServingProfileResolvesPlanFromTheAllowanceSubscriber(t *testing.T) {
+	t.Parallel()
+
+	maxProfile, ok := entitlement.ServingProfileFor(entitlement.PlanMax)
+	require.True(t, ok)
+	require.Equal(t, "75018458-5306-5d29-9911-ec06c5376a9f", maxProfile.Key)
+	require.Equal(t, "max-default", maxProfile.Name)
+	maxProjection := policyregistry.AdmissionProjection{
+		Target: policyregistry.TargetStable, ProfileKey: maxProfile.Key, ProfileName: maxProfile.Name,
+		Plan: entitlement.PlanMax, EntitlementVersion: planEntitlementVersion, AssignmentGeneration: planEntitlementVersion,
+	}
+	installationProjection := policyregistry.AdmissionProjection{Target: policyregistry.TargetStable, ProfileKey: installationProfileKey, AssignmentGeneration: installationAssignmentGen}
+
+	seat := uuid.MustParse("5ea70000-0000-4000-8000-000000000001")
+	pool := uuid.MustParse("90010000-0000-4000-8000-000000000002")
+	retired := uuid.MustParse("4e710000-0000-4000-8000-000000000003")
+
+	for _, tc := range []struct {
+		name        string
+		key         convertedKeyFixture
+		plans       map[uuid.UUID]*sqlc.GetActiveServingSubscriberPlanRow
+		want        policyregistry.AdmissionProjection
+		wantLookups []uuid.UUID
+		anyLookups  bool
+	}{
+		{
+			name:        "Max plan on the caller's seat subject serves max-default",
+			key:         convertedKeyFixture{credentialSubject: &seat, poolSubject: &pool},
+			plans:       map[uuid.UUID]*sqlc.GetActiveServingSubscriberPlanRow{seat: activeMaxPlan()},
+			want:        maxProjection,
+			wantLookups: []uuid.UUID{seat},
+		},
+		{
+			name:        "seat subject's plan wins over the pool subject's",
+			key:         convertedKeyFixture{credentialSubject: &seat, poolSubject: &pool},
+			plans:       map[uuid.UUID]*sqlc.GetActiveServingSubscriberPlanRow{seat: activeMaxPlan(), pool: activeMaxPlan()},
+			want:        maxProjection,
+			wantLookups: []uuid.UUID{seat},
+		},
+		{
+			name:        "converted ownerless key with Max only on the pool subject serves max-default",
+			key:         convertedKeyFixture{poolSubject: &pool, retiredSubject: &retired},
+			plans:       map[uuid.UUID]*sqlc.GetActiveServingSubscriberPlanRow{pool: activeMaxPlan()},
+			want:        maxProjection,
+			wantLookups: []uuid.UUID{pool},
+		},
+		{
+			name:       "Max plan on the retired subject alone grants no plan profile",
+			key:        convertedKeyFixture{poolSubject: &pool, retiredSubject: &retired},
+			plans:      map[uuid.UUID]*sqlc.GetActiveServingSubscriberPlanRow{retired: activeMaxPlan()},
+			want:       installationProjection,
+			anyLookups: true,
+		},
+		{
+			name:  "ownerless key on an installation without a pool subject keeps the installation assignment",
+			key:   convertedKeyFixture{retiredSubject: &retired},
+			plans: map[uuid.UUID]*sqlc.GetActiveServingSubscriberPlanRow{retired: activeMaxPlan()},
+			want:  installationProjection,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			db := &subscriberPlanDB{
+				profileProjectionDB: profileProjectionDB{installationAssignment: installationAssignment()},
+				plans:               tc.plans,
+			}
+			projection, err := projectConvertedKeyProfile(db, tc.key)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, projection)
+			assert.NotContains(t, db.planLookups, retired, "the retired subject keeps serving state only; it never selects a plan")
+			if !tc.anyLookups {
+				assert.Equal(t, tc.wantLookups, db.planLookups)
+			}
+		})
+	}
+}

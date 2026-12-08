@@ -14,6 +14,7 @@ import (
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/server/middleware"
+	"weave-os/router/internal/subscriptionlane"
 	"weave-os/router/internal/subscriptions/entitlement"
 
 	"github.com/gin-gonic/gin"
@@ -582,4 +583,100 @@ func TestWithSubscriberAllowance_InternalTestIgnoresInstallationPool(t *testing.
 	})
 	require.True(t, reached)
 	assert.Empty(t, coverage.SubscriberID)
+}
+
+const convertedPoolSubscriberID = "90010000-0000-4000-8000-000000000002"
+
+func activePoolMaxEntitlement() entitlement.Entitlement {
+	current := activeSubscriberEntitlement()
+	current.SubscriberID = entitlement.SubscriberID(convertedPoolSubscriberID)
+	current.Plan = entitlement.PlanMax
+	return current
+}
+
+type convertedKeyAllowance struct {
+	reached     bool
+	metered     []entitlement.SubscriberID
+	coverage    entitlement.Coverage
+	covered     bool
+	window      entitlement.SpentWindow
+	spent       bool
+	scope       entitlement.Plan
+	scoped      bool
+	lane        subscriptionlane.State
+	statusCode  int
+	accountings int
+}
+
+// runConvertedKeyAllowance drives WithSubscriberAllowance for a key converted
+// to an ownerless team key: no credential subject, no caller email, and an
+// installation whose pool subject holds the Max plan. The caller presents a
+// Claude subscription so a linked-plan lane step would be observable.
+func runConvertedKeyAllowance(t *testing.T, allowances *stubAllowances) convertedKeyAllowance {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	var result convertedKeyAllowance
+	entitlements := &stubEntitlements{
+		current: activePoolMaxEntitlement(),
+		found:   true,
+		observe: func(id entitlement.SubscriberID) { result.metered = append(result.metered, id) },
+	}
+	svc := entitlement.NewService(entitlements, allowances).WithClock(func() time.Time { return allowanceNow })
+	engine := gin.New()
+	engine.POST("/v1/messages", func(c *gin.Context) {
+		c.Set("router_api_key", &auth.APIKey{ID: "33333333-3333-3333-3333-333333333333"})
+		c.Set("router_installation", &auth.Installation{ID: "installation", PoolSubjectID: convertedPoolSubscriberID})
+		middleware.WithSubscriberAllowance(svc, credentials.RequestPresentsCoveringSubscription)(c)
+		if c.IsAborted() {
+			return
+		}
+		ctx := c.Request.Context()
+		result.reached = true
+		result.coverage, result.covered = entitlement.CoverageFromContext(ctx)
+		result.window, result.spent = entitlement.SpentWindowFromContext(ctx)
+		result.scope, result.scoped = entitlement.ProductScopeFromContext(ctx)
+		result.lane = billing.SubscriptionLaneFromContext(ctx)
+		c.Status(http.StatusOK)
+	})
+	recorder := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)
+	req.Header.Set("Authorization", "Bearer sk-ant-oat-abc123")
+	engine.ServeHTTP(recorder, req)
+	result.statusCode = recorder.Code
+	result.accountings = allowances.writes
+	return result
+}
+
+func TestWithSubscriberAllowance_ConvertedOwnerlessKeyStampsPoolSpentWindow(t *testing.T) {
+	result := runConvertedKeyAllowance(t, &stubAllowances{sixHourConsumed: sixHourAllowance})
+
+	require.True(t, result.reached)
+	assert.Equal(t, http.StatusOK, result.statusCode)
+	assert.Contains(t, result.metered, entitlement.SubscriberID(convertedPoolSubscriberID))
+	require.True(t, result.spent, "a spent pool window must reach the funding refusal")
+	assert.Equal(t, entitlement.SpentWindow{
+		Plan:     entitlement.PlanMax,
+		Kind:     entitlement.PeriodKindSixHour,
+		ResetsAt: time.Date(2026, 3, 14, 12, 0, 0, 0, time.UTC),
+	}, result.window)
+	assert.True(t, result.scoped)
+	assert.Equal(t, entitlement.PlanMax, result.scope)
+	assert.False(t, result.covered, "the read-only pool admission never funds an ownerless turn")
+	assert.Empty(t, result.coverage.SubscriberID)
+	assert.Equal(t, subscriptionlane.Funded, result.lane, "an ownerless key never takes the linked-plan lane")
+	assert.Zero(t, result.accountings)
+}
+
+func TestWithSubscriberAllowance_ConvertedOwnerlessKeyWithPoolHeadroomStaysUnfunded(t *testing.T) {
+	result := runConvertedKeyAllowance(t, &stubAllowances{})
+
+	require.True(t, result.reached)
+	assert.Equal(t, http.StatusOK, result.statusCode)
+	assert.False(t, result.spent)
+	assert.True(t, result.scoped)
+	assert.Equal(t, entitlement.PlanMax, result.scope)
+	assert.False(t, result.covered, "the read-only pool admission never funds an ownerless turn")
+	assert.Empty(t, result.coverage.SubscriberID)
+	assert.Equal(t, subscriptionlane.Funded, result.lane, "an ownerless key never takes the linked-plan lane")
+	assert.Zero(t, result.accountings)
 }
