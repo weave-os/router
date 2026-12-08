@@ -19,43 +19,6 @@
 set -euo pipefail
 export PATH="$PATH:$HOME/.weave/bin"
 
-# ---------- Stop hook: record the turn without a statusline render ----------
-#
-# Registered as a Stop hook with --record-turn. The statusline only runs when
-# Weave owns the statusLine slot; a user who keeps their own statusline still
-# gets this hook, so `status` and /router-status can name the last served model.
-# The transcript carries the response model, and the hook payload carries the
-# session id and transcript path. Nothing is sent to the router.
-if [ "${1:-}" = "--record-turn" ]; then
-  command -v jq >/dev/null 2>&1 || exit 0
-  case "${ANTHROPIC_BASE_URL:-}" in
-    ''|https://api.anthropic.com*) exit 0 ;;
-  esac
-  payload="$(cat)"
-  session="$(jq -r '.session_id // empty' <<<"$payload" 2>/dev/null)" || exit 0
-  case "$session" in ''|*[!A-Za-z0-9._-]*) exit 0 ;; esac
-  [ "${#session}" -le 128 ] || exit 0
-  transcript="$(jq -r '.transcript_path // empty' <<<"$payload" 2>/dev/null)" || exit 0
-  [ -n "$transcript" ] && [ -f "$transcript" ] || exit 0
-  if command -v tac >/dev/null 2>&1; then
-    reverse=(tac)
-  else
-    reverse=(tail -r)
-  fi
-  model="$("${reverse[@]}" "$transcript" 2>/dev/null \
-    | jq -r 'select(.type=="assistant") | .message.model // empty' 2>/dev/null \
-    | head -n 1 || true)"
-  [ -n "$model" ] && [ "$model" != "<synthetic>" ] && [ "$model" != "weave-router" ] || exit 0
-  model="$(printf '%s' "$model" | sed -E 's/\[[^]]*\]$//; s/-[0-9]{8}$//')"
-  model="${model#claude-}"
-  [ -n "$model" ] || exit 0
-  root="${XDG_CACHE_HOME:-$HOME/.cache}/weave-router/claude-status"
-  mkdir -p "$root" && chmod 700 "$root" || exit 0
-  printf 'served %s\n' "$model" >"$root/$session.turn.$$" \
-    && mv -f "$root/$session.turn.$$" "$root/$session.turn"
-  exit 0
-fi
-
 # ---------- /router-status prompt hook ----------
 #
 # Registered as a UserPromptSubmit hook with --prompt-hook. Every other prompt
@@ -109,7 +72,8 @@ weave_router_status_hook() {
   session="$(jq -r '.session_id // empty' <<<"$payload" 2>/dev/null)" || session=""
   root="${XDG_CACHE_HOME:-$HOME/.cache}/weave-router/claude-status"
   if [[ "$session" =~ ^[A-Za-z0-9._-]{1,128}$ ]]; then
-    if [ -f "$root/$session.line" ]; then
+    if [ -f "$root/$session.line" ] \
+       && { [ ! -f "$root/$session.turn" ] || [ "$root/$session.line" -nt "$root/$session.turn" ]; }; then
       line="$(head -c 512 "$root/$session.line" | head -n 1)"
     elif [ -f "$root/$session.turn" ]; then
       line="$(head -c 512 "$root/$session.turn" | head -n 1)"
@@ -716,6 +680,45 @@ weave_hidden_gate() {
   fi
   [ "$stale_hidden" = "true" ]
 }
+
+# ---------- Stop hook: record the turn without a statusline render ----------
+#
+# Registered as a Stop hook with --record-turn. The statusline only runs when
+# Weave owns the statusLine slot; a user who keeps their own statusline still
+# gets this hook, so `status` and /router-status can name the last served model.
+# The transcript carries the response model, and the hook payload carries the
+# session id and transcript path. Nothing is sent to the router. The hidden
+# gate runs first so a blind experiment is not revealed through this cache.
+if [ "${1:-}" = "--record-turn" ]; then
+  command -v jq >/dev/null 2>&1 || exit 0
+  case "${ANTHROPIC_BASE_URL:-}" in
+    ''|https://api.anthropic.com*) exit 0 ;;
+  esac
+  if weave_hidden_gate </dev/null; then exit 0; fi
+  payload="$(cat)"
+  session="$(jq -r '.session_id // empty' <<<"$payload" 2>/dev/null)" || exit 0
+  case "$session" in ''|*[!A-Za-z0-9._-]*) exit 0 ;; esac
+  [ "${#session}" -le 128 ] || exit 0
+  transcript="$(jq -r '.transcript_path // empty' <<<"$payload" 2>/dev/null)" || exit 0
+  [ -n "$transcript" ] && [ -f "$transcript" ] || exit 0
+  if command -v tac >/dev/null 2>&1; then
+    reverse=(tac)
+  else
+    reverse=(tail -r)
+  fi
+  model="$("${reverse[@]}" "$transcript" 2>/dev/null \
+    | jq -R -r 'fromjson? | select(.type=="assistant") | .message.model // empty' 2>/dev/null \
+    | head -n 1 || true)"
+  [ -n "$model" ] && [ "$model" != "<synthetic>" ] && [ "$model" != "weave-router" ] || exit 0
+  model="$(printf '%s' "$model" | sed -E 's/\[[^]]*\]$//; s/-[0-9]{8}$//')"
+  model="${model#claude-}"
+  [ -n "$model" ] || exit 0
+  root="${XDG_CACHE_HOME:-$HOME/.cache}/weave-router/claude-status"
+  mkdir -p "$root" && chmod 700 "$root" || exit 0
+  printf 'served %s\n' "$model" >"$root/$session.turn.$$" \
+    && mv -f "$root/$session.turn.$$" "$root/$session.turn"
+  exit 0
+fi
 
 if weave_hidden_gate </dev/null; then
   exit 0

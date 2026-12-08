@@ -1493,11 +1493,15 @@ if [ -n "$install_dir" ]; then
   if [ "$scope" = "project" ]; then
     statusline_file="$install_dir/.claude/cc-statusline.sh"
     statusline_command="$statusline_file"
+    statusline_helper_file="$install_dir/.claude/weave-router-status.sh"
   else
     statusline_file="$install_dir/.weave/cc-statusline.sh"
     statusline_command="$statusline_file"
+    statusline_helper_file="$install_dir/.weave/weave-router-status.sh"
   fi
+  statusline_helper_command="$statusline_helper_file"
   statusline_ownership_file="$statusline_file.weave-router"
+  statusline_helper_ownership_file="$statusline_helper_file.weave-router"
   # Symlink containment: --dir paths come from a user-supplied directory that may
   # be hostile. The later `>` redirect on settings_file and `rm -f` on the
   # statusline script would otherwise follow links out of the directory.
@@ -1510,7 +1514,10 @@ elif [ "$scope" = "user" ]; then
   local_settings_file=""
   statusline_file="$HOME/.weave/cc-statusline.sh"
   statusline_command="$statusline_file"
+  statusline_helper_file="$HOME/.weave/weave-router-status.sh"
+  statusline_helper_command="$statusline_helper_file"
   statusline_ownership_file="$statusline_file.weave-router"
+  statusline_helper_ownership_file="$statusline_helper_file.weave-router"
 else
   # Project scope without --dir: mirror install.sh — directory prompt only when
   # scope_explicit is false (interactive install path); explicit --scope project
@@ -1547,7 +1554,10 @@ else
   local_settings_file="$settings_base/.claude/settings.local.json"
   statusline_file="$settings_base/.claude/cc-statusline.sh"
   statusline_command="\${CLAUDE_PROJECT_DIR}/.claude/cc-statusline.sh"
+  statusline_helper_file="$settings_base/.claude/weave-router-status.sh"
+  statusline_helper_command="\${CLAUDE_PROJECT_DIR}/.claude/weave-router-status.sh"
   statusline_ownership_file="$statusline_file.weave-router"
+  statusline_helper_ownership_file="$statusline_helper_file.weave-router"
   # Symlink containment: paths come from a git repo or user-supplied directory
   # that may be hostile. The later `>` redirect on settings_file and `rm -f` on
   # the scripts would otherwise follow links out of the repo.
@@ -1610,6 +1620,8 @@ if [ -f "$settings_file" ]; then
   # installer used in older versions. Otherwise an unrelated user-configured
   # statusLine or apiKeyHelper would be silently clobbered.
   cleaned="$(jq --arg statusline_setting_owned "$statusline_setting_owned" \
+    --arg statusline_command "$statusline_command" \
+    --arg statusline_helper_command "$statusline_helper_command" \
     --arg beta_override_set "$beta_override_set" --arg beta_override_host "$beta_override_host" \
     --arg beta_override_before "$beta_override_before" "$CLAUDE_WEAVE_AUTO_STRIP_JQ"' | 
     if .env then
@@ -1624,7 +1636,13 @@ if [ -f "$settings_file" ]; then
         .hooks |= (with_entries(
           if (.value | type) == "array" then
             .value |= (map(if (.hooks | type) == "array"
-                then .hooks |= map(select((.command // "" | tostring | test("cc-statusline\\.sh\"? --(prompt-hook|record-turn)( |$)")) | not))
+                then .hooks |= map(select(((.command // "" | tostring) as $c
+                    | ($c | endswith("# weave-router-status-hook"))
+                      or ($c | contains("\"" + $statusline_command + "\" --prompt-hook"))
+                      or ($c | contains("\"" + $statusline_command + "\" --record-turn"))
+                      or ($c | contains("\"" + $statusline_helper_command + "\" --prompt-hook"))
+                      or ($c | contains("\"" + $statusline_helper_command + "\" --record-turn"))
+                  ) | not))
                 else . end)
               | map(select((.hooks | type) != "array" or (.hooks | length) > 0)))
           else . end)
@@ -1712,6 +1730,18 @@ if [ "$statusline_file_owned" = "true" ]; then
   fi
 elif [ -f "$statusline_file" ]; then
   warn "Leaving user-owned statusline at $statusline_file untouched."
+fi
+
+# The status helper is a separate file when the user kept their own statusline.
+# Remove it only when it carries our marker; a file the user authored at that
+# path stays.
+if [ -f "$statusline_helper_file" ] && grep -Fq "$CLAUDE_STATUSLINE_MARKER" "$statusline_helper_file"; then
+  rm -f "$statusline_helper_file"
+  ok "Removed $statusline_helper_file"
+  if [ -f "$statusline_helper_ownership_file" ]; then
+    rm -f "$statusline_helper_ownership_file"
+    ok "Removed $statusline_helper_ownership_file"
+  fi
 fi
 
 # Remove only the slash command files this installer owns; leave any other
