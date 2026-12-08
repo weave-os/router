@@ -17,6 +17,7 @@ import (
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/policyregistry"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/sqlc"
 	"weave-os/router/internal/subscriptions/entitlement"
@@ -210,7 +211,8 @@ func TestProjectServingProfileHonoursPlansAndRoutingModelAssignments(t *testing.
 			t.Parallel()
 
 			projection := policyregistry.AdmissionProjection{Target: policyregistry.TargetStable}
-			err := projectServingProfile(context.Background(), sqlc.New(tc.db), uuid.New(), tc.subject, tc.routingModel, &projection)
+			planSubscriber := servingPlanSubscriber(context.Background(), uuid.NewString(), tc.subject, pgtype.UUID{})
+			err := projectServingProfile(context.Background(), sqlc.New(tc.db), uuid.New(), planSubscriber, tc.routingModel, &projection)
 			assert.Equal(t, tc.wantIssued, tc.db.issued)
 			if tc.wantErr != nil {
 				require.ErrorIs(t, err, tc.wantErr)
@@ -264,8 +266,13 @@ func projectConvertedKeyProfile(db *subscriberPlanDB, key convertedKeyFixture) (
 	if key.credentialSubject != nil {
 		subject = &auth.CredentialSubject{ID: key.credentialSubject.String()}
 	}
+	var pool pgtype.UUID
+	if key.poolSubject != nil {
+		pool = pgtype.UUID{Bytes: *key.poolSubject, Valid: true}
+	}
 	projection := policyregistry.AdmissionProjection{Target: policyregistry.TargetStable}
-	err := projectServingProfile(context.Background(), sqlc.New(db), uuid.New(), subject, router.ModelAutomatic, &projection)
+	planSubscriber := servingPlanSubscriber(context.Background(), uuid.NewString(), subject, pool)
+	err := projectServingProfile(context.Background(), sqlc.New(db), uuid.New(), planSubscriber, router.ModelAutomatic, &projection)
 	return projection, err
 }
 
@@ -343,6 +350,37 @@ func TestServingProfileResolvesPlanFromTheAllowanceSubscriber(t *testing.T) {
 			if !tc.anyLookups {
 				assert.Equal(t, tc.wantLookups, db.planLookups)
 			}
+		})
+	}
+}
+
+func TestServingPlanSubscriberPrefersTheCallerSubscriberOnTheSameInstallation(t *testing.T) {
+	t.Parallel()
+
+	installation := uuid.NewString()
+	caller := uuid.MustParse("ca110000-0000-4000-8000-000000000004")
+	seat := uuid.MustParse("5ea70000-0000-4000-8000-000000000001")
+	pool := uuid.MustParse("90010000-0000-4000-8000-000000000002")
+	poolUUID := pgtype.UUID{Bytes: pool, Valid: true}
+	callerCtx := requestcontext.WithAllowanceSubscriber(context.Background(), installation, caller.String())
+
+	for _, tc := range []struct {
+		name    string
+		ctx     context.Context
+		subject *auth.CredentialSubject
+		pool    pgtype.UUID
+		want    *uuid.UUID
+	}{
+		{name: "credential subject wins over the caller subscriber", ctx: callerCtx, subject: &auth.CredentialSubject{ID: seat.String()}, pool: poolUUID, want: &seat},
+		{name: "caller subscriber wins over the pool subject", ctx: callerCtx, pool: poolUUID, want: &caller},
+		{name: "caller subscriber from another installation is ignored", ctx: requestcontext.WithAllowanceSubscriber(context.Background(), uuid.NewString(), caller.String()), pool: poolUUID, want: &pool},
+		{name: "no caller subscriber falls back to the pool subject", ctx: context.Background(), pool: poolUUID, want: &pool},
+		{name: "no subscriber at all", ctx: context.Background()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tc.want, servingPlanSubscriber(tc.ctx, installation, tc.subject, tc.pool))
 		})
 	}
 }

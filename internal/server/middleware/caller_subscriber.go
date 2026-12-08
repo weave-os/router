@@ -3,6 +3,7 @@ package middleware
 import (
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/policyregistry"
 	"weave-os/router/internal/requestcontext"
 
 	"github.com/gin-gonic/gin"
@@ -15,7 +16,7 @@ func WithCallerSubscriber(svc *auth.Service) gin.HandlerFunc {
 			c.Next()
 			return
 		}
-		if _, internalTest := requestcontext.InternalTestIdentityFrom(c.Request.Context()); internalTest {
+		if internalTestRequest(c) {
 			c.Next()
 			return
 		}
@@ -26,6 +27,17 @@ func WithCallerSubscriber(svc *auth.Service) gin.HandlerFunc {
 			return
 		}
 		c.Set(ctxKeyCallerSubscriber, subscriberID)
+		if apiKey.CredentialSubjectID == "" {
+			c.Request = c.Request.WithContext(requestcontext.WithAllowanceSubscriber(c.Request.Context(), apiKey.InstallationID, subscriberID))
+		}
 		c.Next()
 	}
+}
+
+func internalTestRequest(c *gin.Context) bool {
+	if _, internalTest := requestcontext.InternalTestIdentityFrom(c.Request.Context()); internalTest {
+		return true
+	}
+	assertion := policyregistry.ServingAssertionFromContext(c.Request.Context())
+	return assertion != nil && assertion.TestPlan != nil
 }

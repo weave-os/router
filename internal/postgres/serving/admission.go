@@ -8,11 +8,13 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/policyregistry"
 	"weave-os/router/internal/postgres/dbbudget"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/sqlc"
 	"weave-os/router/internal/subscriptions/entitlement"
@@ -100,7 +102,7 @@ func (r *ServingAdmissionRepo) Admit(ctx context.Context, installationID, apiKey
 		}
 		profileStart := time.Now()
 		routingModel, inherited := policyregistry.AdmissionRoutingModel(ctx, previous)
-		if err := projectServingProfile(ctx, queries, installationUUID, subject, routingModel, &projection); err != nil {
+		if err := projectServingProfile(ctx, queries, installationUUID, servingPlanSubscriber(ctx, installationID, subject, installation.PoolSubjectID), routingModel, &projection); err != nil {
 			return err
 		}
 		timing.projection += time.Since(profileStart)
@@ -166,9 +168,24 @@ func enrollmentProjection(lane sqlc.GetServingInstallationLaneEnrollmentRow, sub
 	return projection
 }
 
-func projectServingProfile(ctx context.Context, queries *sqlc.Queries, installationUUID uuid.UUID, subject *auth.CredentialSubject, routingModel router.RoutingModel, projection *policyregistry.AdmissionProjection) error {
-	if subject != nil && routingModel == router.ModelAutomatic {
-		activePlan, err := queries.GetActiveServingSubscriberPlan(ctx, uuid.MustParse(subject.ID))
+func servingPlanSubscriber(ctx context.Context, installationID string, subject *auth.CredentialSubject, poolSubjectID pgtype.UUID) *uuid.UUID {
+	if subject != nil {
+		id := uuid.MustParse(subject.ID)
+		return &id
+	}
+	if caller, err := uuid.Parse(requestcontext.AllowanceSubscriberFrom(ctx, installationID)); err == nil {
+		return &caller
+	}
+	if poolSubjectID.Valid {
+		id := uuid.UUID(poolSubjectID.Bytes)
+		return &id
+	}
+	return nil
+}
+
+func projectServingProfile(ctx context.Context, queries *sqlc.Queries, installationUUID uuid.UUID, planSubscriber *uuid.UUID, routingModel router.RoutingModel, projection *policyregistry.AdmissionProjection) error {
+	if planSubscriber != nil && routingModel == router.ModelAutomatic {
+		activePlan, err := queries.GetActiveServingSubscriberPlan(ctx, *planSubscriber)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
