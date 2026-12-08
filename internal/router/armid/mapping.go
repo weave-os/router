@@ -67,13 +67,18 @@ func EffortArm(baseID, effort string) string {
 	return baseID + ":" + effort
 }
 
-var retiredArms = map[string]string{
-	"anthropic/claude-fable-5.1": "claude-fable-5-2",
+func retiredArmSuccessor(baseID string) (string, bool) {
+	for retired, successor := range catalog.RetiredModels {
+		if model, ok := catalog.PricedModel(retired); ok && ForModel(model) == baseID {
+			return successor, true
+		}
+	}
+	return "", false
 }
 
 func CatalogIDForRoster(rosterID string) string {
 	baseID, _ := SplitEffort(rosterID)
-	if successor, retired := retiredArms[baseID]; retired {
+	if successor, retired := retiredArmSuccessor(baseID); retired {
 		return successor
 	}
 	for _, m := range catalog.Models {

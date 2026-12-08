@@ -98,6 +98,7 @@ type ResolvedCandidates struct {
 	ByRosterID          map[string]Binding
 	Diagnostics         []Diagnostic
 	bindingsByCatalogID map[string][]resolvedBinding
+	retiredRosterIDs    []string
 }
 
 func (r ResolvedCandidates) BindingsForCatalog(catalogID string) []Binding {
@@ -383,7 +384,28 @@ func (r *Resolver) Resolve(req router.Request) ResolvedCandidates {
 			ambiguousRosterIDs[candidate.RosterID] = struct{}{}
 		}
 	}
+	r.offerSuccessorsUnderRetiredArms(&resolved)
 	return resolved
+}
+
+func (r *Resolver) offerSuccessorsUnderRetiredArms(resolved *ResolvedCandidates) {
+	for retired, successor := range catalog.RetiredModels {
+		retiredModel, known := catalog.PricedModel(retired)
+		successorModel, serving := catalog.ByID(successor)
+		if !known || !serving {
+			continue
+		}
+		binding, offered := resolved.ByRosterID[r.mapper(successorModel)]
+		retiredRosterID := r.mapper(retiredModel)
+		if !offered || retiredRosterID == "" {
+			continue
+		}
+		if _, taken := resolved.ByRosterID[retiredRosterID]; taken {
+			continue
+		}
+		resolved.ByRosterID[retiredRosterID] = binding
+		resolved.retiredRosterIDs = append(resolved.retiredRosterIDs, retiredRosterID)
+	}
 }
 
 func imageEligibleBindings(bindings []catalog.IndexedBinding, imageCount int) []catalog.IndexedBinding {
