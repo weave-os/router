@@ -128,7 +128,7 @@ ORDER BY
     served_model,
     served_provider,
     requested_model,
-    attribution_kind,
-    attribution_label
+    a.attribution_kind,
+    a.attribution_label
 LIMIT @row_limit::int
 OFFSET @row_offset::int;

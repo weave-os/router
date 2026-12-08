@@ -1,3 +1,5 @@
+BEGIN;
+
 ALTER TABLE router.model_router_api_keys
     ADD COLUMN attribution_kind text NOT NULL DEFAULT 'person'
         CHECK (attribution_kind IN ('person', 'pipeline', 'project')),
@@ -12,3 +14,5 @@ COMMENT ON COLUMN router.model_router_api_keys.attribution_kind IS
     'Reporting attribution for a routing key; does not change billing or request identity.';
 COMMENT ON COLUMN router.model_router_api_keys.attribution_label IS
     'Report bucket label for a pipeline or project. Current values apply to historical spend.';
+
+COMMIT;
