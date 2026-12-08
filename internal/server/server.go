@@ -161,15 +161,6 @@ func registerValidate(adminAuthed *gin.RouterGroup, authSvc *auth.Service, billi
 	}
 }
 
-func subscriberMiddleware(authSvc *auth.Service, features Features) (caller, allowance, productScope []gin.HandlerFunc) {
-	if features.SubscriberAllowance == nil {
-		return nil, nil, nil
-	}
-	return []gin.HandlerFunc{middleware.WithCallerSubscriber(authSvc)},
-		[]gin.HandlerFunc{middleware.WithSubscriberAllowance(features.SubscriberAllowance, features.SubscriptionCoverage)},
-		[]gin.HandlerFunc{middleware.WithSubscriberProductScope(features.SubscriberAllowance)}
-}
-
 func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Services, hmmModels admin.HMMRosterSource, mode DeploymentMode, billingSvc *billing.Service, readinessChecker admin.HealthChecker, hmmRosterSources map[router.Strategy]policy.RosterSource, analyticsSvc *analytics.Service, features Features) {
 	engine.Use(func(c *gin.Context) {
 		c.Header("Access-Control-Expose-Headers", strings.Join([]string{
@@ -196,13 +187,17 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 	if features.PolicyPinEnabled {
 		policyPinMiddleware = []gin.HandlerFunc{middleware.WithPolicyPinOverride()}
 	}
-	callerSubscriberMiddleware, subscriberAllowanceMiddleware, subscriberProductScopeMiddleware := subscriberMiddleware(authSvc, features)
+	var callerSubscriberMiddleware, subscriberAllowanceMiddleware, subscriberProductScopeMiddleware []gin.HandlerFunc
+	if features.SubscriberAllowance != nil {
+		callerSubscriberMiddleware = []gin.HandlerFunc{middleware.WithCallerSubscriber(authSvc)}
+		subscriberAllowanceMiddleware = []gin.HandlerFunc{middleware.WithSubscriberAllowance(features.SubscriberAllowance, features.SubscriptionCoverage)}
+		subscriberProductScopeMiddleware = []gin.HandlerFunc{middleware.WithSubscriberProductScope(features.SubscriberAllowance)}
+	}
 	var servingAdmissionMiddleware []gin.HandlerFunc
 	if features.ServingAdmission != nil {
 		servingAdmissionMiddleware = []gin.HandlerFunc{middleware.WithServingAdmission(features.ServingAdmission)}
 		engine.POST(policyregistry.WorkerValidationPath, middleware.WithTimeout(30*time.Second), middleware.WithInternalServiceAuth(features.InternalServiceToken), middleware.ServingValidationHandler(features.ServingAdmission))
 	}
-	inferenceAdmissionMiddleware := append(append([]gin.HandlerFunc(nil), callerSubscriberMiddleware...), servingAdmissionMiddleware...)
 	var discoveryMiddleware []gin.HandlerFunc
 	if features.ServingAdmission != nil {
 		discoveryMiddleware = append(discoveryMiddleware, middleware.WithAuth(authSvc, byokRequiresOptIn, features.ServingAdmission))
@@ -328,7 +323,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 		middleware.WithTimeout(messagesTimeout),
 		middleware.WithAuth(authSvc, byokRequiresOptIn, features.ServingAdmission),
 	}
-	messagesMiddleware = append(messagesMiddleware, inferenceAdmissionMiddleware...)
+	messagesMiddleware = append(append(messagesMiddleware, callerSubscriberMiddleware...), servingAdmissionMiddleware...)
 	messagesMiddleware = append(messagesMiddleware, middleware.WithAgentShadowEvaluation())
 	messagesMiddleware = append(messagesMiddleware, subscriberAllowanceMiddleware...)
 	if billingSvc != nil {
@@ -359,7 +354,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 		middleware.WithTimeout(chatCompletionTimeout),
 		middleware.WithAuth(authSvc, byokRequiresOptIn, features.ServingAdmission),
 	}
-	chatCompletionMiddleware = append(chatCompletionMiddleware, inferenceAdmissionMiddleware...)
+	chatCompletionMiddleware = append(append(chatCompletionMiddleware, callerSubscriberMiddleware...), servingAdmissionMiddleware...)
 	chatCompletionMiddleware = append(chatCompletionMiddleware, subscriberAllowanceMiddleware...)
 	if billingSvc != nil {
 		chatCompletionMiddleware = append(chatCompletionMiddleware,
@@ -400,7 +395,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 		middleware.WithRouteErrorEnvelope(), middleware.WithTimeout(routeTimeout),
 		middleware.WithAuth(authSvc, byokRequiresOptIn, features.ServingAdmission),
 	}
-	routeMiddleware = append(append(routeMiddleware, middleware.WithInstallationRouteRateLimit(features.RouteRateLimiter, features.RouteDefaultRequestsPerMinute)), inferenceAdmissionMiddleware...)
+	routeMiddleware = append(append(append(routeMiddleware, middleware.WithInstallationRouteRateLimit(features.RouteRateLimiter, features.RouteDefaultRequestsPerMinute)), callerSubscriberMiddleware...), servingAdmissionMiddleware...)
 	routeMiddleware = append(routeMiddleware, subscriberProductScopeMiddleware...)
 	if billingSvc != nil {
 		routeMiddleware = append(routeMiddleware,
@@ -430,7 +425,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 		middleware.WithAuth(authSvc, byokRequiresOptIn, features.ServingAdmission),
 		middleware.WithInstallationRouteRateLimit(features.RouteRateLimiter, features.RouteDefaultRequestsPerMinute),
 	}
-	previewMiddleware = append(previewMiddleware, inferenceAdmissionMiddleware...)
+	previewMiddleware = append(append(previewMiddleware, callerSubscriberMiddleware...), servingAdmissionMiddleware...)
 	previewMiddleware = append(previewMiddleware, subscriberProductScopeMiddleware...)
 	previewMiddleware = append(previewMiddleware,
 		middleware.WithRouterStrategyDefault(defaultStrategy, strategyAvailability, registeredStrategies...),
