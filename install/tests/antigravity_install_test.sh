@@ -175,13 +175,17 @@ env -u WEAVE_ROUTER_KEY -u XDG_DATA_HOME HOME="$home" PATH="$test_path" SHELL=/b
 env -u WEAVE_ROUTER_KEY HOME="$home" PATH="$test_path" NO_COLOR=1 \
   bash "$uninstaller" --antigravity >/dev/null 2>&1 || fail "Linux bash uninstall without a profile failed"
 
-cp "$home/.zshrc" "$work/zshrc.unreadable-before"
-chmod 200 "$home/.zshrc"
-run env WEAVE_ROUTER_KEY=rk_antigravity_unreadable bash "$installer" --antigravity --quiet --non-interactive --base-url http://127.0.0.1:9 --email dev@example.com \
-  >"$work/unreadable.log" 2>&1 || fail "install with an unreadable .zshrc failed: $(tail -5 "$work/unreadable.log")"
-chmod 600 "$home/.zshrc"
-cmp -s "$home/.zshrc" "$work/zshrc.unreadable-before" || fail "install rewrote an unreadable .zshrc: $(cat "$home/.zshrc")"
-run bash "$uninstaller" --antigravity >/dev/null 2>&1 || fail "uninstall after the unreadable .zshrc install failed"
+# root reads a mode-200 file anyway.
+if [ "$(id -u)" -ne 0 ]; then
+  cp "$home/.zshrc" "$work/zshrc.unreadable-before"
+  chmod 200 "$home/.zshrc"
+  run env WEAVE_ROUTER_KEY=rk_antigravity_unreadable bash "$installer" --antigravity --quiet --non-interactive --base-url http://127.0.0.1:9 --email dev@example.com \
+    >"$work/unreadable.log" 2>&1 || fail "install with an unreadable .zshrc failed: $(tail -5 "$work/unreadable.log")"
+  grep -Fq "Could not read $home/.zshrc" "$work/unreadable.log" || fail "install did not warn about the unreadable .zshrc: $(cat "$work/unreadable.log")"
+  chmod 600 "$home/.zshrc"
+  cmp -s "$home/.zshrc" "$work/zshrc.unreadable-before" || fail "install rewrote an unreadable .zshrc: $(cat "$home/.zshrc")"
+  run bash "$uninstaller" --antigravity >/dev/null 2>&1 || fail "uninstall after the unreadable .zshrc install failed"
+fi
 
 cp "$home/.zshrc" "$work/zshrc.before-sandbox"
 
