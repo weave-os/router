@@ -1,6 +1,6 @@
 BEGIN;
 
--- The provider CHECK is an allowlist, so a IO Intelligence BYOK key is rejected
+-- The provider CHECK is an allowlist, so an IO Intelligence BYOK key is rejected
 -- at INSERT without this.
 ALTER TABLE router.model_router_external_api_keys
   DROP CONSTRAINT model_router_external_api_keys_provider_check;

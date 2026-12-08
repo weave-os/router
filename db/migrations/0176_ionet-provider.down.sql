@@ -1,6 +1,6 @@
 BEGIN;
 
--- Narrowing the CHECK fails while Concentrate rows exist. Destructive by
+-- Narrowing the CHECK fails while IO Intelligence rows exist. Destructive by
 -- necessity: the rolled-back schema has no legal representation for them.
 DELETE FROM router.model_router_external_api_keys
 WHERE provider = 'ionet';
