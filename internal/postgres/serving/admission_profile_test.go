@@ -211,8 +211,9 @@ func TestProjectServingProfileHonoursPlansAndRoutingModelAssignments(t *testing.
 			t.Parallel()
 
 			projection := policyregistry.AdmissionProjection{Target: policyregistry.TargetStable}
-			planSubscriber := servingPlanSubscriber(context.Background(), uuid.NewString(), tc.subject, pgtype.UUID{})
-			err := projectServingProfile(context.Background(), sqlc.New(tc.db), uuid.New(), planSubscriber, tc.routingModel, &projection)
+			planSubscriber, err := servingPlanSubscriber(context.Background(), uuid.NewString(), tc.subject, pgtype.UUID{})
+			require.NoError(t, err)
+			err = projectServingProfile(context.Background(), sqlc.New(tc.db), uuid.New(), planSubscriber, tc.routingModel, &projection)
 			assert.Equal(t, tc.wantIssued, tc.db.issued)
 			if tc.wantErr != nil {
 				require.ErrorIs(t, err, tc.wantErr)
@@ -262,8 +263,11 @@ func projectServingProfileForKey(ctx context.Context, installationID string, db 
 		pool = pgtype.UUID{Bytes: *key.poolSubject, Valid: true}
 	}
 	projection := policyregistry.AdmissionProjection{Target: policyregistry.TargetStable}
-	planSubscriber := servingPlanSubscriber(ctx, installationID, subject, pool)
-	err := projectServingProfile(ctx, sqlc.New(db), uuid.MustParse(installationID), planSubscriber, router.ModelAutomatic, &projection)
+	planSubscriber, err := servingPlanSubscriber(ctx, installationID, subject, pool)
+	if err != nil {
+		return projection, err
+	}
+	err = projectServingProfile(ctx, sqlc.New(db), uuid.MustParse(installationID), planSubscriber, router.ModelAutomatic, &projection)
 	return projection, err
 }
 
@@ -352,8 +356,15 @@ func TestServingPlanSubscriberOrder(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tc.want, servingPlanSubscriber(tc.ctx, installation, tc.subject, poolUUID))
+			got, err := servingPlanSubscriber(tc.ctx, installation, tc.subject, poolUUID)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
 		})
 	}
-	assert.Nil(t, servingPlanSubscriber(context.Background(), installation, nil, pgtype.UUID{}))
+	none, err := servingPlanSubscriber(context.Background(), installation, nil, pgtype.UUID{})
+	require.NoError(t, err)
+	assert.Nil(t, none)
+
+	_, err = servingPlanSubscriber(requestcontext.WithAllowanceSubscriber(context.Background(), installation, "not-a-uuid"), installation, nil, poolUUID)
+	require.Error(t, err)
 }

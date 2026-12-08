@@ -161,6 +161,15 @@ func registerValidate(adminAuthed *gin.RouterGroup, authSvc *auth.Service, billi
 	}
 }
 
+func subscriberMiddleware(authSvc *auth.Service, features Features) (caller, allowance, productScope []gin.HandlerFunc) {
+	if features.SubscriberAllowance == nil {
+		return nil, nil, nil
+	}
+	return []gin.HandlerFunc{middleware.WithCallerSubscriber(authSvc)},
+		[]gin.HandlerFunc{middleware.WithSubscriberAllowance(features.SubscriberAllowance, features.SubscriptionCoverage)},
+		[]gin.HandlerFunc{middleware.WithSubscriberProductScope(features.SubscriberAllowance)}
+}
+
 func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Services, hmmModels admin.HMMRosterSource, mode DeploymentMode, billingSvc *billing.Service, readinessChecker admin.HealthChecker, hmmRosterSources map[router.Strategy]policy.RosterSource, analyticsSvc *analytics.Service, features Features) {
 	engine.Use(func(c *gin.Context) {
 		c.Header("Access-Control-Expose-Headers", strings.Join([]string{
@@ -187,14 +196,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 	if features.PolicyPinEnabled {
 		policyPinMiddleware = []gin.HandlerFunc{middleware.WithPolicyPinOverride()}
 	}
-	var callerSubscriberMiddleware []gin.HandlerFunc
-	var subscriberAllowanceMiddleware []gin.HandlerFunc
-	var subscriberProductScopeMiddleware []gin.HandlerFunc
-	if features.SubscriberAllowance != nil {
-		callerSubscriberMiddleware = []gin.HandlerFunc{middleware.WithCallerSubscriber(authSvc)}
-		subscriberAllowanceMiddleware = []gin.HandlerFunc{middleware.WithSubscriberAllowance(features.SubscriberAllowance, features.SubscriptionCoverage)}
-		subscriberProductScopeMiddleware = []gin.HandlerFunc{middleware.WithSubscriberProductScope(features.SubscriberAllowance)}
-	}
+	callerSubscriberMiddleware, subscriberAllowanceMiddleware, subscriberProductScopeMiddleware := subscriberMiddleware(authSvc, features)
 	var servingAdmissionMiddleware []gin.HandlerFunc
 	if features.ServingAdmission != nil {
 		servingAdmissionMiddleware = []gin.HandlerFunc{middleware.WithServingAdmission(features.ServingAdmission)}
