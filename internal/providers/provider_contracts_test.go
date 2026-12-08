@@ -118,7 +118,7 @@ func TestIsUpstreamModelNotFoundBodyRequiresModelEvidence(t *testing.T) {
 		"bodyless":        &providers.UpstreamErrorResponse{Status: http.StatusNotFound},
 		"resource":        &providers.UpstreamErrorResponse{Status: http.StatusNotFound, Body: []byte(`{"error":{"type":"not_found_error","message":"resource missing"}}`)},
 		"wrong status":    &providers.UpstreamErrorResponse{Status: http.StatusBadRequest, Body: []byte(`{"error":{"code":"model_not_found"}}`)},
-		"unbuffered 404": &providers.UpstreamStatusError{Status: http.StatusNotFound},
+		"unbuffered 404":  &providers.UpstreamStatusError{Status: http.StatusNotFound},
 	} {
 		assert.False(t, providers.IsUpstreamModelNotFoundBody(err), name)
 	}
