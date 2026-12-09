@@ -70,3 +70,17 @@ func TestIncludedAllowanceRefusalControlWithoutSpentWindow(t *testing.T) {
 		})
 	}
 }
+
+func TestIncludedAllowanceRefusalWithUndisclosedPoolWindow(t *testing.T) {
+	ctx := entitlement.WithSpentWindow(billing.WithWeaveCreditsDenied(t.Context()), entitlement.SpentWindow{})
+	for name, err := range creditsDisabledRefusals(ctx) {
+		t.Run(name, func(t *testing.T) {
+			class, ok := ClassifyDispatchError(err)
+			require.True(t, ok)
+			assert.Equal(t, ingress.DispatchErrorWeaveCreditsDisabled, class.Kind)
+			assert.Equal(t, "Your organization's included Weave router allowance is used up and your subscription can't serve this turn (rate-limited, or the requested model isn't subscription-covered). To keep routing until then, add credits: "+topUpURL, class.Message)
+			assert.NotContains(t, class.Message, "Max")
+			assert.NotContains(t, class.Message, "resumes at")
+		})
+	}
+}

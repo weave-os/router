@@ -20,7 +20,7 @@ func WithSubscriberAllowance(svc *entitlement.Service, coverage credentials.Subs
 		log := observability.FromGin(c)
 		subscriberID := allowanceSubscriber(c)
 		if subscriberID == "" {
-			if withOwnerlessPoolAllowance(c, svc) && withInstallationPlanScope(c, svc) {
+			if withOwnerlessPoolAllowance(c, svc, true) && withInstallationPlanScope(c, svc) {
 				c.Next()
 			}
 			return
@@ -37,7 +37,7 @@ func WithSubscriberAllowance(svc *entitlement.Service, coverage credentials.Subs
 			c.Request = c.Request.WithContext(entitlement.WithProductScope(c.Request.Context(), admission.Plan))
 		}
 		if admission.Outcome == entitlement.AdmissionNotSubscribed {
-			if withOwnerlessPoolAllowance(c, svc) && withInstallationPlanScope(c, svc) {
+			if withOwnerlessPoolAllowance(c, svc, false) && withInstallationPlanScope(c, svc) {
 				c.Next()
 			}
 			return
@@ -71,7 +71,7 @@ func WithSubscriberAllowance(svc *entitlement.Service, coverage credentials.Subs
 	}
 }
 
-func withOwnerlessPoolAllowance(c *gin.Context, svc *entitlement.Service) bool {
+func withOwnerlessPoolAllowance(c *gin.Context, svc *entitlement.Service, discloseWindow bool) bool {
 	if _, internalTest := requestcontext.InternalTestIdentityFrom(c.Request.Context()); internalTest {
 		return true
 	}
@@ -93,11 +93,11 @@ func withOwnerlessPoolAllowance(c *gin.Context, svc *entitlement.Service) bool {
 		ctx = entitlement.WithProductScope(ctx, admission.Plan)
 	}
 	if admission.Outcome == entitlement.AdmissionExhausted {
-		ctx = entitlement.WithSpentWindow(ctx, entitlement.SpentWindow{
-			Plan:     admission.Plan,
-			Kind:     admission.ExhaustedPeriod,
-			ResetsAt: admission.ResetsAt,
-		})
+		window := entitlement.SpentWindow{}
+		if discloseWindow {
+			window = entitlement.SpentWindow{Plan: admission.Plan, Kind: admission.ExhaustedPeriod, ResetsAt: admission.ResetsAt}
+		}
+		ctx = entitlement.WithSpentWindow(ctx, window)
 	}
 	c.Request = c.Request.WithContext(ctx)
 	return true
