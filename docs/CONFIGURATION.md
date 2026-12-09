@@ -1122,9 +1122,11 @@ that set is empty). Direct Anthropic/OpenAI API keys never serve the paid turn;
 if OpenRouter is excluded, unkeyed, or fails, the turn errors. Claude/GPT rows
 carry these OpenRouter bindings as `SubscriptionOverflowOnly`, so no other
 routing or failover path uses them — unless the installation sets OpenRouter
-as its preferred provider (Admin → Preferred provider), which admits that
-installation's overflow-only OpenRouter bindings into ordinary routing,
-failover and resolution and orders them first. Managed deployments need
+as its preferred provider (`PUT /admin/v1/preferred-provider`), which admits
+that installation's overflow-only OpenRouter bindings into ordinary routing,
+failover and resolution and orders them first. Installations on plans with a
+dedicated serving profile ignore the preference, like every other installation
+routing control. Managed deployments need
 `ROUTER_OPENROUTER_PLATFORM_ENABLED=true` (or an installation BYOK OpenRouter
 key) for the lane to have a key.
 
