@@ -8,13 +8,10 @@ import (
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/turntype"
-	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/translate"
 )
 
-func weaveAutoStandInModel() string {
-	return routingpolicy.ForceModelAliases["opus"]
-}
+const weaveAutoStandInModel = "claude-opus-5-5"
 
 func parseMessagesAndClearStandIn(ctx context.Context, s *Service, strategy router.Strategy, body []byte) (context.Context, ingress.MessagesRequest, error) {
 	parsed, err := s.ingress.Anthropic.ParseMessages(ctx, body)
@@ -42,7 +39,7 @@ func clearStandInSubagentPassthrough(ctx context.Context, env *translate.Request
 	if _, active := auth.BlindExperimentFrom(ctx); active {
 		return ctx
 	}
-	if env.Model() != weaveAutoStandInModel() || !turntype.IsClaudeCodeSubAgentMarker(env.MetadataUserID(), env.AnthropicBillingHeader()) {
+	if env.Model() != weaveAutoStandInModel || !turntype.IsClaudeCodeSubAgentMarker(env.MetadataUserID(), env.AnthropicBillingHeader()) {
 		return ctx
 	}
 	observability.FromContext(ctx).Debug("Routing Claude Code subagent stand-in model", "model", env.Model())

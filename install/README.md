@@ -134,8 +134,10 @@ keep whatever model the user picked, and select Weave Auto only when none is set
 `X-Weave-Model-Passthrough: 1` in `ANTHROPIC_CUSTOM_HEADERS` serves any other
 model Claude Code sends (a picker choice, `--model`, a subagent's model) as-is,
 without routing, except that a Claude Code subagent requesting the Weave Auto
-stand-in model (`claude-opus-5-5`) is routed. A model the organization cannot serve as-is (outside its
-allowed models, excluded, or without a gateway alias) is routed instead. `off` removes the row and the default; `on` restores them.
+stand-in model (`claude-opus-5-5`) is routed. Main-loop Opus picks and routing
+policy or experiment passthrough are unchanged. A model the organization cannot
+serve as-is (outside its allowed models, excluded, or without a gateway alias)
+is routed instead. `off` removes the row and the default; `on` restores them.
 
 The router key lives in `ANTHROPIC_CUSTOM_HEADERS` so Claude Code can keep
 using its normal Anthropic auth (`Authorization` / `x-api-key`) for the

@@ -119,7 +119,7 @@ func IsSubAgent(env *translate.RequestEnvelope, subAgentHint string, openCode Op
 }
 
 func IsClaudeCodeSubAgentMarker(metadataUserID, billingHeader string) bool {
-	return isSubAgentDispatch(metadataUserID, billingHeader, "", "")
+	return strings.HasPrefix(metadataUserID, "subagent:") || strings.Contains(billingHeader, subAgentSystemMarker)
 }
 
 func isProbe(feats translate.RoutingFeatures) bool {
@@ -236,13 +236,7 @@ func trailingMessageOpensWith(lastUserText, phrase string) bool {
 }
 
 func isSubAgentDispatch(metadataUserID, billingHeader, firstUserText, subAgentHint string) bool {
-	if subAgentHint != "" {
-		return true
-	}
-	if strings.HasPrefix(metadataUserID, "subagent:") {
-		return true
-	}
-	if strings.Contains(billingHeader, subAgentSystemMarker) {
+	if subAgentHint != "" || IsClaudeCodeSubAgentMarker(metadataUserID, billingHeader) {
 		return true
 	}
 	const sniffLen = 64
