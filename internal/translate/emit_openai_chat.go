@@ -80,6 +80,9 @@ func thinkingTemplateKwargRequested(env *RequestEnvelope, opts EmitOptions) bool
 	if resolveReasoningEffortFor(opts) != "" {
 		return true
 	}
+	if env.format == FormatAnthropic && !gjson.GetBytes(env.body, "thinking").Exists() {
+		return false
+	}
 	intent := env.ReasoningIntent()
 	if intent.Kind != "" {
 		return intent.Kind != ReasoningDisabled
