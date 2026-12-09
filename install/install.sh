@@ -655,8 +655,11 @@ check_credential_file() {
     fi
     probe="$file_dir"
     while :; do
-      if { [ -e "$probe/.git" ] || [ -L "$probe/.git" ]; } &&
-         command -v git >/dev/null 2>&1 && git -C "$probe" rev-parse --show-toplevel >/dev/null 2>&1; then
+      if [ -e "$probe/.git" ] || [ -L "$probe/.git" ]; then
+        if command -v git >/dev/null 2>&1 && ! git -C "$probe" rev-parse --show-toplevel >/dev/null 2>&1; then
+          err "Cannot safely inspect the Git index for $relative; refusing to write."
+          exit 1
+        fi
         refuse_tracked_credential_files "$probe" "$file_relative"
       fi
       [ "$probe" = / ] && break
