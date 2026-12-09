@@ -23,15 +23,21 @@ export function CopyBlock({ value, title }: CopyBlockProps) {
   // harness or scope swaps `value` under us, and a stale "Copied" would claim
   // the clipboard holds a command it doesn't.
   const [copiedValue, setCopiedValue] = useState<string | null>(null);
+  const [failedValue, setFailedValue] = useState<string | null>(null);
   const copied = copiedValue === value;
 
-  function handleCopy() {
-    navigator.clipboard.writeText(value).then(() => {
+  async function handleCopy() {
+    try {
+      await navigator.clipboard.writeText(value);
+      setFailedValue(null);
       setCopiedValue(value);
       setTimeout(() => {
         setCopiedValue(current => (current === value ? null : current));
       }, 2000);
-    });
+    } catch {
+      setCopiedValue(null);
+      setFailedValue(value);
+    }
   }
 
   return (
@@ -50,6 +56,11 @@ export function CopyBlock({ value, title }: CopyBlockProps) {
         {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
         {copied ? "Copied" : "Copy"}
       </Button>
+      {failedValue === value && (
+        <p role="status" className="mt-1 text-xs text-muted-foreground">
+          Couldn’t copy. Select the text and copy it manually.
+        </p>
+      )}
     </div>
   );
 }
