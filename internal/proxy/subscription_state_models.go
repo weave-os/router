@@ -183,19 +183,23 @@ func beginSubscriptionStateLane(ctx context.Context, initial router.Decision) co
 	return credentials.WithClientAppRefusalPaidFallback(ctx, initial)
 }
 
+func sessionUnavailableModelSet(ctx context.Context, now time.Time) map[string]struct{} {
+	models := candidates.ModelSet(sessionDemotedModelsFromContext(ctx))
+	if models == nil {
+		models = make(map[string]struct{})
+	}
+	for model, cooldownUntil := range sessionCooldownModelsFromContext(ctx) {
+		if cooldownUntil.After(now) {
+			models[model] = struct{}{}
+		}
+	}
+	return models
+}
+
 func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispatch.FailoverInputs) (int, error) {
 	request := *in.SubscriptionStateRequest
 	ctx = beginSubscriptionStateLane(ctx, in.InitialDecision)
-	sessionUnavailableModels := candidates.ModelSet(sessionDemotedModelsFromContext(ctx))
-	if sessionUnavailableModels == nil {
-		sessionUnavailableModels = make(map[string]struct{})
-	}
-	for model, cooldownUntil := range sessionCooldownModelsFromContext(ctx) {
-		if cooldownUntil.After(s.clock.Now()) {
-			sessionUnavailableModels[model] = struct{}{}
-		}
-	}
-	request.Candidates.AutomaticExcludedModels = candidates.MergeExcludedModels(request.Candidates.AutomaticExcludedModels, sessionUnavailableModels)
+	request.Candidates.AutomaticExcludedModels = candidates.MergeExcludedModels(request.Candidates.AutomaticExcludedModels, sessionUnavailableModelSet(ctx, s.clock.Now()))
 	if in.InitialDecision.UserForcedModel() {
 		request.ForceModel = in.InitialDecision.Model
 	}
