@@ -41,7 +41,7 @@
 #   npx @weave-os/router --codex                          # install for Codex
 #   npx @weave-os/router setup --claude --codex            # configure both native clients
 #   npx @weave-os/router login claude                      # enroll Claude Pro/Max
-#   npx @weave-os/router login codex                       # enroll ChatGPT Pro/Plus
+#   npx @weave-os/router login codex [token|sign-in]       # enroll ChatGPT (Codex)
 #   npx @weave-os/router accounts list                     # inspect enrolled accounts
 #   npx @weave-os/router status                            # router + native client status
 #   npx @weave-os/router --opencode                       # install for opencode
@@ -441,6 +441,7 @@ Every day
 
 Accounts
   $npx login claude | codex     use your Claude or ChatGPT subscription
+  $npx login codex token        connect Codex with a workspace access token
   $npx accounts list            show enrolled subscriptions
 
 Options
@@ -4901,12 +4902,13 @@ oauth_post_form() {
 }
 
 run_login_claude() {
-  local verifier challenge expected_state authorize_endpoint authorize_url pasted_code auth_code returned_state token_response refresh_token account_uuid organization_uuid account_email organization_name display_name external_account_id body
+  local verifier challenge expected_state authorize_endpoint authorize_url pasted_code auth_code returned_state token_response access_token expires_in expires_at account_uuid organization_uuid account_email organization_name display_name external_account_id body
   verifier="$(openssl rand 32 | oauth_base64url)"
   challenge="$(printf '%s' "$verifier" | openssl dgst -sha256 -binary | oauth_base64url)"
   expected_state="$(openssl rand 32 | oauth_base64url)"
   authorize_endpoint="${WEAVE_ANTHROPIC_OAUTH_AUTHORIZE:-https://claude.ai/oauth/authorize}"
-  authorize_url="$authorize_endpoint?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&response_type=code&redirect_uri=$(jq -nr '"https://console.anthropic.com/oauth/code/callback"|@uri')&scope=$(jq -nr '"org:create_api_key user:profile user:inference"|@uri')&code_challenge=$challenge&code_challenge_method=S256&state=$expected_state"
+  authorize_url="$authorize_endpoint?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&response_type=code&redirect_uri=$(jq -nr '"https://console.anthropic.com/oauth/code/callback"|@uri')&scope=$(jq -nr '"user:inference user:profile"|@uri')&code_challenge=$challenge&code_challenge_method=S256&state=$expected_state"
+  print_claude_login_tradeoffs
   open_oauth_url "$authorize_url"
   if [ "$non_interactive" = "true" ] || ! tty_openable; then
     err "Claude login requires an interactive terminal to paste the authorization code."
@@ -4919,10 +4921,12 @@ run_login_claude() {
   [ "$auth_code" != "$pasted_code" ] || { err "Expected Claude's code#state value."; exit 1; }
   [ "$returned_state" = "$expected_state" ] || { err "Claude authorization state did not match this login attempt."; exit 1; }
   token_response="$(oauth_post_json "${WEAVE_ANTHROPIC_OAUTH_TOKEN:-https://console.anthropic.com/v1/oauth/token}" \
-    "$(jq -nc --arg code "$auth_code" --arg state "$returned_state" --arg verifier "$verifier" '{grant_type:"authorization_code",code:$code,state:$state,client_id:"9d1c250a-e61b-44d9-88ed-5944d1962f5e",redirect_uri:"https://console.anthropic.com/oauth/code/callback",code_verifier:$verifier}')")" \
+    "$(jq -nc --arg code "$auth_code" --arg state "$returned_state" --arg verifier "$verifier" '{grant_type:"authorization_code",code:$code,state:$state,client_id:"9d1c250a-e61b-44d9-88ed-5944d1962f5e",redirect_uri:"https://console.anthropic.com/oauth/code/callback",code_verifier:$verifier,expires_in:31536000}')")" \
     || { err "Claude token exchange failed."; exit 1; }
-  refresh_token="$(printf '%s' "$token_response" | jq -r '.refresh_token // empty')"
-  [ -n "$refresh_token" ] || { err "Claude token exchange returned no refresh token."; exit 1; }
+  access_token="$(printf '%s' "$token_response" | jq -r '.access_token // empty')"
+  expires_in="$(printf '%s' "$token_response" | jq -r '.expires_in | select(type == "number" and . > 0 and . <= 31536000) | floor' 2>/dev/null || true)"
+  [ -n "$access_token" ] && [ -n "$expires_in" ] || { err "Claude token exchange returned no one-year login; subscription was not enrolled."; exit 1; }
+  expires_at="$(jq -nr --argjson seconds "$expires_in" '(now + $seconds) | floor | todate')"
   account_uuid="$(printf '%s' "$token_response" | jq -er '.account.uuid | select(type == "string" and test("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")) | ascii_downcase' 2>/dev/null)" \
     || { err "Claude token exchange returned no valid account UUID; subscription was not enrolled. Update the installer and try again."; exit 1; }
   organization_uuid="$(printf '%s' "$token_response" | jq -er '.organization.uuid | select(type == "string" and test("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")) | ascii_downcase' 2>/dev/null)" \
@@ -4937,10 +4941,10 @@ run_login_claude() {
     else $organization end
   ')"
   external_account_id="${account_uuid}:${organization_uuid}"
-  body="$(jq -nc --arg provider claude --arg account "$external_account_id" --arg token "$refresh_token" --arg display_name "$display_name" '{provider:$provider,external_account_id:$account,refresh_token:$token} | if $display_name != "" then .display_name = $display_name else . end')"
+  body="$(jq -nc --arg provider claude --arg account "$external_account_id" --arg token "$access_token" --arg expires_at "$expires_at" --arg display_name "$display_name" '{provider:$provider,external_account_id:$account,access_token:$token,expires_at:$expires_at} | if $display_name != "" then .display_name = $display_name else . end')"
   models_api POST "/v1/subscriptions/accounts" "$body" || models_fail "enrolling Claude subscription"
   forget_plan_warning claude
-  ok "Claude subscription enrolled."
+  ok "Claude subscription enrolled. Its sign-in expires ${expires_at%%T*}."
 }
 
 # A new login supersedes the statusline's cached "needs login" warning for
@@ -4972,6 +4976,68 @@ forget_plan_warning() {
     [ "$owned" = false ] || rmdir "$lock" 2>/dev/null
   done
   return 0
+}
+
+print_claude_login_tradeoffs() {
+  printf '%s\n' \
+    "Router connects Claude with a one-year login: you approve it once a year, and" \
+    "'status' and the Weave page warn before it expires. It never rotates, so if it" \
+    "leaks it keeps working until you revoke it in claude.ai settings."
+}
+
+print_codex_login_tradeoffs() {
+  printf '%s\n' \
+    "How should Router connect your ChatGPT seat?" \
+    "  1) Codex access token (Business and Enterprise workspaces)" \
+    "     No refresh step, so OpenAI can't sign the seat out between uses." \
+    "     It lasts until the expiry you pick (capped by your workspace); create and" \
+    "     paste a new one before then. A workspace owner must allow access tokens." \
+    "  2) ChatGPT sign-in" \
+    "     Nothing to paste or renew by hand, but OpenAI can sign the seat out at any" \
+    "     token refresh, and then you have to reconnect it."
+}
+
+choose_codex_login_method() {
+  local choice
+  if [ "$non_interactive" = "true" ] || ! tty_openable; then
+    printf '%s' sign-in
+    return 0
+  fi
+  print_codex_login_tradeoffs >/dev/tty
+  printf 'Choose 1 or 2 [1]: ' >/dev/tty
+  read -r choice </dev/tty
+  case "$choice" in
+    ""|1) printf '%s' token ;;
+    2) printf '%s' sign-in ;;
+    *) err "Choose 1 or 2."; exit 2 ;;
+  esac
+}
+
+run_login_codex_token() {
+  local access_token expires_on expires_at body
+  if [ "$non_interactive" = "true" ] || ! tty_openable; then
+    err "Codex access-token login requires an interactive terminal to paste the token."
+    exit 1
+  fi
+  printf '%s\n' "Create a token in ChatGPT under Settings > Access tokens, then paste it here."
+  printf 'Paste the Codex access token (hidden): ' >/dev/tty
+  read -rs access_token </dev/tty
+  printf '\n' >/dev/tty
+  access_token="$(printf '%s' "$access_token" | tr -d '[:space:]')"
+  [ -n "$access_token" ] || { err "No access token was pasted."; exit 1; }
+  printf 'Token expiry date shown in ChatGPT (YYYY-MM-DD): ' >/dev/tty
+  read -r expires_on </dev/tty
+  case "$expires_on" in
+    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ;;
+    *) err "Enter the expiry date as YYYY-MM-DD."; exit 1 ;;
+  esac
+  expires_at="${expires_on}T00:00:00Z"
+  jq -ne --arg at "$expires_at" '($at | fromdateiso8601) > now' >/dev/null 2>&1 \
+    || { err "That expiry date has already passed or isn't a real date."; exit 1; }
+  body="$(jq -nc --arg token "$access_token" --arg expires_at "$expires_at" '{provider:"codex",access_token:$token,expires_at:$expires_at}')"
+  models_api POST "/v1/subscriptions/accounts" "$body" || models_fail "enrolling Codex access token"
+  forget_plan_warning codex
+  ok "Codex subscription enrolled from an access token. Router stops using it on $expires_on (UTC); paste a new token before then."
 }
 
 run_login_codex() {
@@ -5022,17 +5088,27 @@ run_login_codex() {
 }
 
 run_login() {
-  local provider extra
+  local provider method extra
   provider="$(printf '%s' "$models_args" | head -n 1)"
-  extra="$(printf '%s\n' "$models_args" | tail -n +2)"
+  method="$(printf '%s\n' "$models_args" | sed -n 2p)"
+  extra="$(printf '%s\n' "$models_args" | tail -n +3)"
   [ -n "$provider" ] || { err "Use 'login claude' or 'login codex'."; exit 2; }
-  [ -z "$extra" ] || { err "Login accepts exactly one provider."; exit 2; }
+  [ -z "$extra" ] || { err "Login accepts one provider and, for Codex, one method."; exit 2; }
+  case "$provider:$method" in
+    claude:|codex:|codex:token|codex:sign-in) ;;
+    claude:*) err "Claude connects only with its one-year login; run 'login claude'."; exit 2 ;;
+    codex:*) err "Unknown Codex login method: $method. Use 'login codex token' or 'login codex sign-in'."; exit 2 ;;
+  esac
   ensure_jq
   case "$provider" in
     claude|codex) models_api GET "/validate" || models_fail "checking Router setup" ;;
     *) err "Unknown subscription provider: $provider."; exit 2 ;;
   esac
   if hosted_router; then
+    case "$provider" in
+      claude) print_claude_login_tradeoffs ;;
+      codex) print_codex_login_tradeoffs ;;
+    esac
     run_login_in_browser "$provider"
     return 0
   fi
@@ -5043,7 +5119,13 @@ run_login() {
   require_cmd openssl "Install OpenSSL to enroll a subscription account."
   case "$provider" in
     claude) run_login_claude ;;
-    codex) run_login_codex ;;
+    codex)
+      [ -n "$method" ] || method="$(choose_codex_login_method)" || exit $?
+      case "$method" in
+        token) run_login_codex_token ;;
+        *) run_login_codex ;;
+      esac
+      ;;
   esac
 }
 

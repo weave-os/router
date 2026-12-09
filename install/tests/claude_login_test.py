@@ -38,6 +38,8 @@ def interactive_login(installer, base_url, env):
             if not sent_code and b"Paste the Claude authorization code:" in output:
                 state = re.search(rb"[?&]state=([A-Za-z0-9_-]+)", output)
                 assert state, "authorization URL omitted state"
+                scope = re.search(rb"[?&]scope=([^&\s]+)", output)
+                assert scope and scope.group(1) == b"user%3Ainference%20user%3Aprofile", "Claude login must request only the one-year login scopes"
                 os.write(fd, b"authorization-code#" + state.group(1) + b"\n")
                 sent_code = True
         _, status = os.waitpid(pid, 0)
@@ -57,8 +59,7 @@ def login(response, succeeds):
         sys.argv[1], "https://router.example.test",
         dict(os.environ, FAKE_CLAUDE_RESPONSE=json.dumps(response)))
 
-    for field in ("refresh_token", "access_token"):
-        assert response[field].encode() not in output, "credential leaked into terminal output"
+    assert response["access_token"].encode() not in output, "credential leaked into terminal output"
     assert b"Install scope:" not in output, "login asked for install scope"
     current = enrollments.read_text().splitlines()
     if not succeeds:
@@ -68,7 +69,8 @@ def login(response, succeeds):
         assert current == previous, "invalid identity must not enroll an account"
         return None
     assert status == 0, "Claude login failed"
-    assert b"Claude subscription enrolled." in output, "Claude login did not finish"
+    assert b"Claude subscription enrolled. Its sign-in expires " in output, "Claude login did not finish"
+    assert b"one-year login" in output, "Claude login did not explain the one-year login"
     assert len(current) == len(previous) + 1, "login must enroll exactly once"
     return json.loads(current[-1])
 
@@ -84,20 +86,23 @@ account_b = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 organization_a = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 organization_b = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 response = {
-    "access_token": "access-secret",
-    "refresh_token": "refresh-first",
+    "access_token": "access-first",
+    "expires_in": 31536000,
     "account": {"uuid": account_a.upper(), "email_address": "first@example.test"},
     "organization": {"uuid": organization_a, "name": "First Org"},
 }
 first = login(response, True)
-response["refresh_token"] = "refresh-second"
+response["access_token"] = "access-second"
 response["account"] = {"uuid": account_a, "email_address": "changed@example.test"}
 second = login(response, True)
 assert first["external_account_id"] == second["external_account_id"] == account_a + ":" + organization_a
 assert first["provider"] == second["provider"] == "claude"
 assert first["display_name"] == "First Org: first@example.test"
 assert second["display_name"] == "First Org: changed@example.test"
-assert second["refresh_token"] == "refresh-second", "reconnect must send the latest credential"
+assert second["access_token"] == "access-second", "reconnect must send the latest credential"
+assert "refresh_token" not in second, "one-year login has no refresh token"
+expires_at = time.mktime(time.strptime(second["expires_at"], "%Y-%m-%dT%H:%M:%SZ")) - time.timezone
+assert abs(expires_at - (time.time() + 31536000)) < 120, "expiry must come from Claude's expires_in"
 response["organization"]["uuid"] = organization_b
 response["organization"]["name"] = "Second Org"
 third = login(response, True)
