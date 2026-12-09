@@ -17,8 +17,7 @@ func WithCallerSubscriber() gin.HandlerFunc {
 			c.Next()
 			return
 		}
-		subscriberID := apiKey.CredentialSubjectID
-		c.Set(ctxKeyCallerSubscriber, subscriberID)
+		c.Set(ctxKeyCallerSubscriber, apiKey.CredentialSubjectID)
 		c.Next()
 	}
 }

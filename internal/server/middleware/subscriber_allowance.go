@@ -93,11 +93,7 @@ func withOwnerlessPoolAllowance(c *gin.Context, svc *entitlement.Service) bool {
 		ctx = entitlement.WithProductScope(ctx, admission.Plan)
 	}
 	if admission.Outcome == entitlement.AdmissionExhausted {
-		ctx = entitlement.WithSpentWindow(ctx, entitlement.SpentWindow{
-			Plan:     admission.Plan,
-			Kind:     admission.ExhaustedPeriod,
-			ResetsAt: admission.ResetsAt,
-		})
+		ctx = entitlement.WithSpentWindow(ctx, entitlement.SpentWindow{})
 	}
 	c.Request = c.Request.WithContext(ctx)
 	return true

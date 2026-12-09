@@ -285,7 +285,7 @@ func TestServingProfileSubscriberPrecedence(t *testing.T) {
 		{name: "pool wins without a resolved caller", wantSubscriber: pool},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			db := &subscriberPlanDB{plans: map[uuid.UUID]*sqlc.GetActiveServingSubscriberPlanRow{pool: activeMaxPlan(), caller: activeMaxPlan(), owner: activeMaxPlan()}}
+			db := &subscriberPlanDB{plans: map[uuid.UUID]*sqlc.GetActiveServingSubscriberPlanRow{pool: activeMaxPlan(), owner: activeMaxPlan()}}
 			ctx := requestcontext.WithClientIdentity(t.Context(), requestcontext.ClientIdentity{Email: tc.email})
 			projection, err := projectServingProfileForKey(ctx, installationID, db, servingProfileKey{credentialSubject: tc.credentialSubject, poolSubject: &pool})
 			require.NoError(t, err)
