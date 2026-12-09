@@ -264,7 +264,7 @@ def summarize_arm(
                 incomplete_recovery = True
                 continue
             trusted_owners = trusted_router_owners.get(stream_id, set())
-            if arm.name in trusted_owners:
+            if arm.name in trusted_owners and rows_by_session.get(stream_id):
                 # Same-arm trusted trial already billed these rows.
                 continue
             if trusted_owners:
