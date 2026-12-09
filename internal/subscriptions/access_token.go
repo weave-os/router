@@ -22,6 +22,8 @@ const (
 
 	accessTokenReverifyEvery = time.Hour
 	accessTokenExpiryWarning = 7 * 24 * time.Hour
+
+	poolLeaseAccessTokenMargin = time.Minute
 )
 
 type accessTokenExpiredError struct{}
@@ -103,7 +105,7 @@ func (r *Runtime) WithAccessTokenVerifier(verifier auth.SubscriptionAccessTokenV
 func (r *Runtime) reverifyAccessToken(ctx context.Context, account Account, credentials auth.SubscriptionCredentials) (RefreshedToken, error) {
 	now := r.clock()
 	expiresAt := credentials.CredentialExpiresAt
-	if expiresAt != nil && !expiresAt.After(now) {
+	if !accessTokenLeasable(expiresAt, now) {
 		return RefreshedToken{}, accessTokenExpiredError{}
 	}
 	if r.accessTokenVerifier == nil {
@@ -112,6 +114,10 @@ func (r *Runtime) reverifyAccessToken(ctx context.Context, account Account, cred
 	identity, err := r.accessTokenVerifier.VerifySubscriptionAccessToken(ctx, auth.SubscriptionProvider(account.Provider), credentials.RefreshToken)
 	if err != nil {
 		return RefreshedToken{}, err
+	}
+	now = r.clock()
+	if !accessTokenLeasable(expiresAt, now) {
+		return RefreshedToken{}, accessTokenExpiredError{}
 	}
 	token := string(credentials.RefreshToken)
 	refreshed := RefreshedToken{AccessToken: token, RefreshToken: token, ExpiresAt: now.Add(accessTokenReverifyEvery)}
@@ -127,4 +133,8 @@ func (r *Runtime) reverifyAccessToken(ctx context.Context, account Account, cred
 			"days_remaining", int(expiresAt.Sub(now).Hours()/24))
 	}
 	return refreshed, nil
+}
+
+func accessTokenLeasable(expiresAt *time.Time, now time.Time) bool {
+	return expiresAt == nil || expiresAt.After(now.Add(poolLeaseAccessTokenMargin))
 }

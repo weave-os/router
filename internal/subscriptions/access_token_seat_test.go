@@ -122,3 +122,49 @@ func TestRuntimeAccessTokenSeatRejectsDifferentCodexUser(t *testing.T) {
 	require.ErrorIs(t, err, subscriptions.ErrNoAvailableAccount)
 	require.Empty(t, store.accessTokens["account-1"])
 }
+
+func TestRuntimeAccessTokenSeatInItsFinalMinuteRequiresReconnect(t *testing.T) {
+	now := time.Now()
+	store := newAccessTokenSeatStore(now.Add(30 * time.Second))
+	runtime := subscriptions.NewRuntime(store, refusingRefresher(t), func() time.Time { return now }).
+		WithAccessTokenVerifier(accessTokenVerifierFunc(func(context.Context, auth.SubscriptionProvider, []byte) (auth.SubscriptionAccessTokenIdentity, error) {
+			t.Error("a token too close to expiry to lease must not be re-verified")
+			return auth.SubscriptionAccessTokenIdentity{}, nil
+		}))
+
+	_, _, err := runtime.Lease(context.Background(), testOwner, subscriptions.ProviderCodex, "")
+	require.ErrorIs(t, err, subscriptions.ErrNoAvailableAccount)
+	require.Equal(t, auth.SubscriptionAccountStateReconnectRequired, store.healthStates["account-1"])
+}
+
+func TestRuntimeAccessTokenExpiringDuringVerificationIsNotLeased(t *testing.T) {
+	start := time.Now()
+	expiresAt := start.Add(90 * time.Second)
+	var now atomic.Int64
+	now.Store(start.UnixNano())
+	store := newAccessTokenSeatStore(expiresAt)
+	runtime := subscriptions.NewRuntime(store, refusingRefresher(t), func() time.Time { return time.Unix(0, now.Load()) }).
+		WithAccessTokenVerifier(accessTokenVerifierFunc(func(context.Context, auth.SubscriptionProvider, []byte) (auth.SubscriptionAccessTokenIdentity, error) {
+			now.Store(expiresAt.Add(time.Second).UnixNano())
+			return auth.SubscriptionAccessTokenIdentity{ExternalAccountID: "workspace-1", ProviderUserID: "user-1"}, nil
+		}))
+
+	_, _, err := runtime.Lease(context.Background(), testOwner, subscriptions.ProviderCodex, "")
+	require.ErrorIs(t, err, subscriptions.ErrNoAvailableAccount)
+	require.Equal(t, auth.SubscriptionAccountStateReconnectRequired, store.healthStates["account-1"])
+}
+
+func TestManualRefreshOfExpiredAccessTokenSeatRequiresReconnect(t *testing.T) {
+	now := time.Now()
+	store := newAccessTokenSeatStore(now.Add(-time.Minute))
+	runtime := subscriptions.NewRuntime(store, refusingRefresher(t), func() time.Time { return now }).
+		WithAccessTokenVerifier(accessTokenVerifierFunc(func(context.Context, auth.SubscriptionProvider, []byte) (auth.SubscriptionAccessTokenIdentity, error) {
+			t.Error("an expired access token must not be sent to the provider")
+			return auth.SubscriptionAccessTokenIdentity{}, nil
+		}))
+
+	_, err := runtime.RefreshAccount(context.Background(), testOwner, "account-1")
+	require.Error(t, err)
+	require.False(t, store.accounts[0].Enabled)
+	require.Equal(t, auth.SubscriptionAccountStateReconnectRequired, store.healthStates["account-1"])
+}
