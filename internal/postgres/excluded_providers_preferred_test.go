@@ -8,6 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"weave-os/router/internal/auth"
+	"weave-os/router/internal/postgres"
 	"weave-os/router/internal/sqlc"
 )
 
@@ -44,9 +46,7 @@ func TestUpdateExcludedProvidersClearsExcludedPreferredProvider(t *testing.T) {
 	assert.Empty(t, preferredAfterExcluding([]string{}))
 
 	preferredAfterExcluding([]string{"openrouter"})
-	affectedRows, err := q.UpdateModelRouterInstallationPreferredProvider(ctx, sqlc.UpdateModelRouterInstallationPreferredProviderParams{
-		ID: installationID, ExternalID: externalID, PreferredProvider: "openrouter",
-	})
-	require.NoError(t, err)
-	assert.Zero(t, affectedRows)
+	installations := postgres.NewRepository(pool, nil).Installations
+	require.ErrorIs(t, installations.UpdatePreferredProvider(ctx, externalID, installationID.String(), "openrouter"), auth.ErrPreferredProviderExcluded)
+	require.ErrorIs(t, installations.UpdatePreferredProvider(ctx, externalID, uuid.NewString(), "openrouter"), auth.ErrInstallationNotFound)
 }

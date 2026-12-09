@@ -72,9 +72,13 @@ func UpdatePreferredProviderHandler(authSvc *auth.Service, models HMMRosterSourc
 				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 				return
 			}
+			if errors.Is(err, auth.ErrPreferredProviderExcluded) {
+				log.Warn("Preferred provider rejected: installation excluded the provider during save", "installation_id", installation.ID, "provider", req.Preferred)
+				c.AbortWithStatusJSON(http.StatusConflict, gin.H{"error": "Preferred provider is excluded for this installation."})
+				return
+			}
 			if errors.Is(err, auth.ErrInstallationNotFound) {
-				log.Warn("Preferred provider rejected: installation excluded the provider or was removed during save", "installation_id", installation.ID, "provider", req.Preferred)
-				c.AbortWithStatusJSON(http.StatusConflict, gin.H{"error": "Installation changed during save; reload and retry."})
+				c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": "Installation not found."})
 				return
 			}
 			log.Error("Failed to update preferred provider", "err", err, "installation_id", installation.ID)
