@@ -239,7 +239,7 @@ func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispat
 		}
 	}
 	if err := includedLaneVerdict(withUnservedHoldsReleased(ctx, &s.credentials.SessionHolds, request.EnabledProviders)); err != nil {
-		return -1, flushIncludedLaneVerdict(in, cmp.Or(includedOverflow, err))
+		return -1, flushIncludedLaneVerdict(in, overflowOver(includedOverflow, includedFailure, err))
 	}
 	if ctx.Err() != nil {
 		return -1, ctx.Err()
@@ -262,14 +262,14 @@ func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispat
 			paidCtx, paidReq = s.subscriptionStateRequest(paidCtx, request, paidModels)
 		}
 		if len(paidReq.Candidates.AllowedModels) == 0 {
-			return -1, cmp.Or(includedOverflow, emptyPaidPoolErr(ctx, includedFailure, s.clock.Now()))
+			return -1, overflowOver(includedOverflow, includedFailure, emptyPaidPoolErr(ctx, includedFailure, s.clock.Now()))
 		}
 		var err error
 		target, err = s.Route(paidCtx, paidReq)
 		if err != nil {
 			fallback, ok := s.openRouterOverflowFallbackTarget(paidCtx, paidReq, paidModels, in.InitialDecision)
 			if !ok {
-				return -1, cmp.Or(includedOverflow, includedFailureOr(includedFailure, err))
+				return -1, overflowOver(includedOverflow, includedFailure, includedFailureOr(includedFailure, err))
 			}
 			target = fallback
 		}
@@ -287,6 +287,16 @@ func includedFailureOr(includedFailure, paidErr error) error {
 
 func includedLaneEmpty(err error) bool {
 	return paidLaneEmpty(err) || errors.Is(err, policy.ErrContextWindowExceeded)
+}
+
+func overflowOver(overflow, includedFailure, err error) error {
+	if overflow == nil || includedFailure != nil {
+		return err
+	}
+	if paidLaneEmpty(err) || errors.Is(err, policy.ErrContextWindowExceeded) || credentials.IsSubscriptionPoolError(err) {
+		return overflow
+	}
+	return err
 }
 
 func contextOverflowOnly(err error) error {

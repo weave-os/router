@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -1018,4 +1019,15 @@ func TestSubscriptionStateContextLimitedIncludedLaneWithoutPaidSetReportsOverflo
 
 	require.ErrorIs(t, err, policy.ErrContextWindowExceeded, "with no paid lane the client still gets the overflow signal it compacts on")
 	require.Empty(t, served)
+}
+
+func TestOverflowOverKeepsSpecificFailures(t *testing.T) {
+	overflow := fmt.Errorf("hmm_embedding: %w", policy.ErrContextWindowExceeded)
+	sidecarDown := errors.New("hmm sidecar unavailable")
+	seatRejected := errors.New("codex seat rejected")
+
+	require.ErrorIs(t, overflowOver(overflow, nil, router.ErrAllowlistEmptiesPool), policy.ErrContextWindowExceeded, "an empty paid lane after an included overflow still reports the overflow")
+	require.Equal(t, sidecarDown, overflowOver(overflow, nil, sidecarDown), "an unrelated paid routing failure is not hidden behind the overflow")
+	require.Equal(t, router.ErrAllowlistEmptiesPool, overflowOver(overflow, seatRejected, router.ErrAllowlistEmptiesPool), "a recorded subscription failure keeps its own error")
+	require.Equal(t, sidecarDown, overflowOver(nil, nil, sidecarDown))
 }
