@@ -53,7 +53,9 @@ func ValidateResponsesRequest(body []byte) error {
 	if root.Get("messages").Exists() && !input.Exists() {
 		return nil
 	}
-	if err := validateResponsesInput(input, root.Get("previous_response_id").Exists()); err != nil {
+	previousResponseID := root.Get("previous_response_id")
+	continuation := previousResponseID.Type == gjson.String && previousResponseID.Str != ""
+	if err := validateResponsesInput(input, continuation); err != nil {
 		return err
 	}
 	return validateTokenFields(root, "max_output_tokens")

@@ -66,11 +66,11 @@ func writeDispatchError(c *gin.Context, log *slog.Logger, vocab ingress.ErrorVoc
 		return
 	}
 	if c.Writer.Written() {
-		log.Error("Proxy failed mid-stream")
+		log.Error("Proxy failed mid-stream", "err", err)
 		return
 	}
 	if ok {
-		ingress.LogDispatchErrorClass(log, cls, nil)
+		ingress.LogDispatchErrorClass(log, cls, err)
 		if cls.RetryAfter {
 			c.Header("Retry-After", "1")
 		}
@@ -80,7 +80,7 @@ func writeDispatchError(c *gin.Context, log *slog.Logger, vocab ingress.ErrorVoc
 		writeOpenAIErrorWithCode(c, cls.Status, openAIErrorType(cls), cls.Message, ingress.OpenAIErrorCode(cls.Kind))
 		return
 	}
-	log.Error("Proxy failed")
+	log.Error("Proxy failed", "err", err)
 	writeOpenAIError(c, http.StatusBadGateway, "api_error", vocab.TerminalMessage(err))
 }
 
