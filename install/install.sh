@@ -59,7 +59,7 @@
 #   npx @weave-os/router --non-interactive                # require WEAVE_ROUTER_KEY env var (defaults target to claude)
 #   npx @weave-os/router --quiet                          # suppress banner, ping check, and trailing tips (return-url still verifies)
 #   npx @weave-os/router --claude --no-attribution        # don't credit Weave Router in Claude Code commits/PRs (kept on reinstall)
-#   npx @weave-os/router --rotate-key                     # ignore the installed key and prompt for a new one
+#   npx @weave-os/router --rotate-key                     # validate a new key first; rejection keeps config and exits 3
 #   npx @weave-os/router --uninstall                      # remove a previous install (delegates to uninstall.sh)
 #
 # Re-running the installer reuses the key already on disk, so you only paste it
@@ -195,15 +195,19 @@ sign_in_app_url=""
 sign_in_interrupted="false"
 # Set by verify_install; a return URL is opened only after both probes pass.
 install_verification_succeeded="false"
-# Exit status of a non-interactive install whose key the router refused. It is
-# its own status so `setup` can tell it from a failed write and still install
-# the next client, which may hold a different key.
+# Exit status when the router refuses a key in a non-interactive install, or a
+# replacement key in any --rotate-key install. Ordinary setup can tell it from
+# a failed write and still try the next client; rotation stops instead.
 EXIT_KEY_REJECTED=3
 # Set by verify_install: valid | rejected | unverified (router unreachable),
 # or empty when there was no key to check.
 key_verdict=""
 # Holds the HTTP status of the last /validate probe ("000" when unreachable).
 validate_status_file=""
+rotation_prevalidated="false"
+rotate_snapshot_dir=""
+rotate_snapshot_paths=()
+rotate_snapshot_absent=()
 
 # ---------- helpers ----------
 
@@ -352,6 +356,9 @@ _spin_cleanup() {
   if [ -n "${validate_status_file:-}" ]; then
     rm -f "$validate_status_file" 2>/dev/null || true
   fi
+  if [ -n "${rotate_snapshot_dir:-}" ]; then
+    rm -rf "$rotate_snapshot_dir" 2>/dev/null || true
+  fi
   # Also restore stty echo in case we died mid-keypaste prompt. macOS
   # `[ -r /dev/tty ]` returns true even when the underlying device errors
   # on open (ENXIO "Device not configured") under `curl | sh` and CI, so
@@ -446,7 +453,7 @@ Accounts
 Options
   --scope project | --dir <path>   install for a repo or a throwaway dir
   --base-url <url> | --local       self-hosted or local router
-  --rotate-key                     replace the saved key
+  --rotate-key                     validate a new key first; rejection exits 3
   --no-attribution                 don't credit Weave Router in commits
   --uninstall                      remove the router from every tool
 
@@ -1946,6 +1953,152 @@ if [ -n "$context_window" ]; then
   target_explicit="true"
 fi
 
+# probe_validate_status asks the router whether $api_key is live. The key goes over stdin
+# (`@-`) rather than a -H argument so it never appears in the process arg list,
+# where `ps` / /proc would expose it to other local users on a shared machine.
+# Wrapped in a function so the spinner's exec form sees a single command argv.
+probe_validate_status() {
+  printf '%s: %s\n' "$router_key_header" "$api_key" \
+    | curl -fsS --max-time 5 --header @- -o /dev/null -w '%{http_code}' \
+      "$base_url/validate" >"$validate_status_file" 2>/dev/null
+}
+
+validate_key() {
+  probe_validate_status
+}
+
+prevalidate_rotated_key() {
+  [ "$rotate_key" = "true" ] || return 0
+  [ -n "$validate_status_file" ] || validate_status_file="$(mktemp -t weave-validate.XXXXXX)"
+  if probe_validate_status; then
+    return 0
+  fi
+  record_key_verdict
+  case "$(validate_status)" in
+    401|403)
+      err "The replacement router key was rejected: $(key_problem). The existing key was left unchanged."
+      printf "  Fix: %s\n" "$(key_fix_hint "--$target")" >&2
+      exit "$EXIT_KEY_REJECTED"
+      ;;
+    *)
+      warn "Could not validate the replacement key: $(key_problem). Continuing; the installer will check it again after writing."
+      return 0
+      ;;
+  esac
+}
+
+validate_status() {
+  cat "$validate_status_file" 2>/dev/null || true
+}
+
+# key_problem explains, in plain words, why the last validate_key call failed.
+key_problem() {
+  case "$(validate_status)" in
+    401) printf 'the router did not recognize this key' ;;
+    403) printf '%s does not serve this key; it likely belongs to a different Weave Router deployment' "$base_url" ;;
+    ""|000) printf 'could not reach %s' "$base_url" ;;
+    *) printf '%s answered HTTP %s' "$base_url" "$(validate_status)" ;;
+  esac
+}
+
+# key_fix_hint prints the command that resolves key_problem for the target
+# flag in $1 (e.g. --codex).
+key_fix_hint() {
+  case "$(validate_status)" in
+    401) printf 'copy the full key from the dashboard and run: npx @weave-os/router %s --rotate-key' "$1" ;;
+    403) printf 're-run with the router URL shown next to your key: npx @weave-os/router %s --base-url <url>' "$1" ;;
+    ""|000) printf 'check your network (or --base-url), then run: npx @weave-os/router update %s' "$1" ;;
+    *) printf 'once the router is healthy, run: npx @weave-os/router update %s' "$1" ;;
+  esac
+}
+
+# record_key_verdict sets key_verdict from the last validate_key call. Only an
+# auth answer (401/403) is evidence that the key is wrong; an unreachable or
+# failing router leaves the key unverified.
+record_key_verdict() {
+  case "$(validate_status)" in
+    401|403) key_verdict="rejected" ;;
+    *) key_verdict="unverified" ;;
+  esac
+}
+
+# prevalidate_env_rotation runs before jq bootstrap and target setup when the
+# replacement key is already known. Claude Desktop without an explicit endpoint
+# resolves its endpoint from existing config later, so it uses the later check.
+prevalidate_env_rotation() {
+  [ "${WEAVE_SETUP_ROTATION_PREVALIDATED:-}" = "1" ] && return 0
+  { [ "$mode" = "install" ] || [ "$mode" = "setup" ]; } && [ "$rotate_key" = "true" ] && [ -n "${WEAVE_ROUTER_KEY:-}" ] || return 0
+  if [ "$target" = "claude-desktop" ] && [ "$base_url_explicit" != "true" ] && [ -z "${WEAVE_ROUTER_URL:-}" ]; then
+    return 0
+  fi
+  local saved_api_key="${api_key:-}"
+  api_key="$(trim_router_key "$WEAVE_ROUTER_KEY")"
+  [ -n "$api_key" ] && prevalidate_rotated_key
+  rotation_prevalidated="true"
+  api_key="$saved_api_key"
+}
+
+create_target_dirs() {
+  case "$target" in
+    claude)
+      if [ "$statusline_install" = "true" ] \
+         && [ -f "$statusline_candidate_file" ] \
+         && [ ! -w "$statusline_candidate_file" ]; then
+        chmod u+rw "$statusline_candidate_file"
+      fi
+      mkdir -p "$settings_dir"
+      [ "$statusline_install" != "true" ] || mkdir -p "$statusline_dir"
+      ;;
+    claude-desktop)
+      mkdir -p "$desktop_shim_dir"
+      chmod 700 "$desktop_shim_dir"
+      ;;
+    codex) mkdir -p "$codex_dir" ;;
+    pi) mkdir -p "$pi_dir" ;;
+    antigravity) mkdir -p "$antigravity_dir" "$(dirname "$antigravity_launcher")" ;;
+    copilot) mkdir -p "$copilot_dir" ;;
+    opencode) mkdir -p "$opencode_dir" ;;
+  esac
+}
+
+snapshot_rotated_config() {
+  [ "$rotate_key" = "true" ] || return 0
+  rotate_snapshot_dir="$(mktemp -d -t weave-rotate.XXXXXX)"
+  local path index=0
+  case "$target" in
+    claude) rotate_snapshot_paths=("$settings_file" "$local_settings_file" "$settings_dir/.weave-parked.json" "$settings_dir/$WEAVE_BETA_SWITCH_NAME" "$settings_dir/$WEAVE_BETA_SETTINGS_NAME") ;;
+    codex) rotate_snapshot_paths=("$codex_config_file") ;;
+    opencode) rotate_snapshot_paths=("$opencode_config_file" "$(dirname "$opencode_config_file")/.weave-parked.json") ;;
+    pi) rotate_snapshot_paths=("$pi_models_file" "$pi_settings_file" "$pi_key_file") ;;
+    copilot) rotate_snapshot_paths=("$copilot_providers_file" "$copilot_settings_file" "$copilot_parked_file") ;;
+    antigravity) rotate_snapshot_paths=("$antigravity_key_file") ;;
+    claude-desktop) rotate_snapshot_paths=("$desktop_shim_config") ;;
+  esac
+  for path in "${rotate_snapshot_paths[@]}"; do
+    [ -n "$path" ] || continue
+    if [ -e "$path" ]; then
+      cp -p "$path" "$rotate_snapshot_dir/$index" || return 1
+    else
+      rotate_snapshot_absent[$index]=1
+    fi
+    index=$((index + 1))
+  done
+}
+
+restore_rotated_config() {
+  [ -n "${rotate_snapshot_dir:-}" ] || return 0
+  local path index=0
+  for path in "${rotate_snapshot_paths[@]}"; do
+    [ -n "$path" ] || continue
+    if [ "${rotate_snapshot_absent[$index]:-}" = 1 ]; then
+      rm -f "$path"
+    elif [ -f "$rotate_snapshot_dir/$index" ]; then
+      cp -p "$rotate_snapshot_dir/$index" "$path"
+    fi
+    index=$((index + 1))
+  done
+}
+
 if [ "$mode" = "setup" ]; then
   if [ "$setup_claude" != "true" ] && [ "$setup_codex" != "true" ]; then
     setup_claude="true"
@@ -1954,6 +2107,14 @@ if [ "$mode" = "setup" ]; then
   # Keep the array non-empty for Bash 3.2 under set -u. Passing the default
   # scope explicitly is behaviorally equivalent and lets first-time setup
   # remain interactive unless the caller requested otherwise.
+  if [ "$rotate_key" = "true" ] && [ -n "${WEAVE_ROUTER_KEY:-}" ]; then
+    [ -n "$base_url" ] || base_url="$DEFAULT_BASE_URL"
+    base_url="${base_url%/}"
+    target="claude"
+    [ "$setup_claude" = "true" ] || target="codex"
+    prevalidate_env_rotation
+    export WEAVE_SETUP_ROTATION_PREVALIDATED=1
+  fi
   setup_args=(--scope "$scope")
   [ "$non_interactive" = "true" ] && setup_args+=(--non-interactive)
   [ "$base_url_explicit" = "true" ] && setup_args+=(--base-url "$base_url")
@@ -1982,7 +2143,7 @@ if [ "$mode" = "setup" ]; then
   if [ "$setup_claude" = "true" ]; then
     WEAVE_SETUP_HANDOFF_FILE="$setup_handoff" bash "$0" "${setup_args[@]}" --claude \
       || setup_status=$?
-    if [ "$setup_status" -ne 0 ] && [ "$setup_status" -ne "$EXIT_KEY_REJECTED" ]; then
+    if [ "$setup_status" -ne 0 ] && { [ "$setup_status" -ne "$EXIT_KEY_REJECTED" ] || [ "$rotate_key" = "true" ]; }; then
       [ -z "$setup_handoff" ] || rm -f "$setup_handoff"
       exit "$setup_status"
     fi
@@ -2301,6 +2462,8 @@ fi
 # payloads with jq regardless of which client's config supplied the endpoint,
 # so require it there too rather than dying mid-render on `jq: command not
 # found`. Installing Codex itself still needs no jq.
+prevalidate_env_rotation
+
 if [ "$target" = "claude" ] || [ "$target" = "opencode" ] || [ "$target" = "pi" ] || [ "$target" = "copilot" ] || [ "$target" = "claude-desktop" ] \
    || { [ "$mode" = "models" ] && [ "$target" = "codex" ]; }; then
   ensure_jq
@@ -2565,11 +2728,6 @@ if [ "$target" = "claude" ]; then
     statusline_install="false"
     skip "Existing Claude Code statusline detected; leaving it unchanged."
   fi
-  if [ "$statusline_install" = "true" ] \
-     && [ -f "$statusline_candidate_file" ] \
-     && [ ! -w "$statusline_candidate_file" ]; then
-    chmod u+rw "$statusline_candidate_file"
-  fi
 
   # Symlink containment: refuse if any target path is a symlink. User-scope
   # paths under $HOME are trusted; project-scope and --dir paths come from a
@@ -2584,15 +2742,9 @@ if [ "$target" = "claude" ]; then
     fi
   fi
 
-  mkdir -p "$settings_dir"
-  if [ "$statusline_install" = "true" ]; then
-    mkdir -p "$statusline_dir"
-  fi
 elif [ "$target" = "claude-desktop" ]; then
   desktop_shim_dir="$settings_base/.weave-router/desktop-shim"
   desktop_shim_config="$desktop_shim_dir/config.json"
-  mkdir -p "$desktop_shim_dir"
-  chmod 700 "$desktop_shim_dir"
 elif [ "$target" = "codex" ]; then
   # Codex CLI reads config from ~/.codex/config.toml by default. For project
   # scope we write to <repo>/.codex/config.toml; the user invokes Codex with
@@ -2617,7 +2769,6 @@ elif [ "$target" = "codex" ]; then
     refuse_if_symlink "$codex_status_disabled_marker"
   fi
 
-  mkdir -p "$codex_dir"
 elif [ "$target" = "pi" ]; then
   # pi reads ~/.pi/agent/ by default, so a plain `pi` picks up a user-scope
   # install with no env var. models.json is global-only in pi (there is no
@@ -2642,7 +2793,6 @@ elif [ "$target" = "pi" ]; then
     refuse_if_symlink "$pi_key_file"
   fi
 
-  mkdir -p "$pi_dir"
 elif [ "$target" = "antigravity" ]; then
   # agy reads its Gemini API key and base URL only from the environment, so a
   # launcher named agy sets them per session and passes modelProvider through
@@ -2657,7 +2807,6 @@ elif [ "$target" = "antigravity" ]; then
   refuse_if_symlink "$antigravity_key_file"
   refuse_if_symlink "$(dirname "$antigravity_launcher")"
   refuse_if_symlink "$antigravity_launcher"
-  mkdir -p "$antigravity_dir" "$(dirname "$antigravity_launcher")"
 elif [ "$target" = "copilot" ]; then
   # Copilot CLI reads $COPILOT_HOME (default ~/.copilot). --dir is a throwaway
   # COPILOT_HOME, launched with COPILOT_HOME=<dir>/.copilot.
@@ -2674,7 +2823,6 @@ elif [ "$target" = "copilot" ]; then
   refuse_if_symlink "$copilot_providers_file"
   refuse_if_symlink "$copilot_settings_file"
   refuse_if_symlink "$copilot_parked_file"
-  mkdir -p "$copilot_dir"
 else
   # opencode discovers config in this order: $XDG_CONFIG_HOME/opencode/opencode.json
   # (or ~/.config/opencode/opencode.json) for user scope, and opencode.json /
@@ -2702,7 +2850,6 @@ else
     refuse_if_symlink "$opencode_config_file"
   fi
 
-  mkdir -p "$opencode_dir"
 fi
 
 # ---------- beta channel (direct clients) ----------
@@ -5933,6 +6080,10 @@ fi
 api_key="$(trim_router_key "$api_key")"
 [ -n "$api_key" ] || { err "The router key is empty once surrounding quotes and spaces are removed."; exit 1; }
 
+[ "$rotation_prevalidated" = "true" ] || prevalidate_rotated_key
+snapshot_rotated_config
+create_target_dirs
+
 # A project-scoped Claude install intentionally reads its endpoint from the
 # tracked settings.json and its key from the ignored settings.local.json. An
 # update must not carry a newly changed tracked endpoint into the validation or
@@ -6379,51 +6530,6 @@ EOS
 # it was just handed actually authenticates — so a working install produces the
 # same green checks regardless of which one was installed.
 
-# validate_key asks the router whether $api_key is live. The key goes over stdin
-# (`@-`) rather than a -H argument so it never appears in the process arg list,
-# where `ps` / /proc would expose it to other local users on a shared machine.
-# Wrapped in a function so the spinner's exec form sees a single command argv.
-validate_key() {
-  printf '%s: %s\n' "$router_key_header" "$api_key" \
-    | curl -fsS --max-time 5 --header @- -o /dev/null -w '%{http_code}' \
-      "$base_url/validate" >"$validate_status_file" 2>/dev/null
-}
-
-validate_status() {
-  cat "$validate_status_file" 2>/dev/null || true
-}
-
-# key_problem explains, in plain words, why the last validate_key call failed.
-key_problem() {
-  case "$(validate_status)" in
-    401) printf 'the router did not recognize this key' ;;
-    403) printf '%s does not serve this key; it likely belongs to a different Weave Router deployment' "$base_url" ;;
-    ""|000) printf 'could not reach %s' "$base_url" ;;
-    *) printf '%s answered HTTP %s' "$base_url" "$(validate_status)" ;;
-  esac
-}
-
-# key_fix_hint prints the command that resolves key_problem for the target
-# flag in $1 (e.g. --codex).
-key_fix_hint() {
-  case "$(validate_status)" in
-    401) printf 'copy the full key from the dashboard and run: npx @weave-os/router %s --rotate-key' "$1" ;;
-    403) printf 're-run with the router URL shown next to your key: npx @weave-os/router %s --base-url <url>' "$1" ;;
-    ""|000) printf 'check your network (or --base-url), then run: npx @weave-os/router update %s' "$1" ;;
-    *) printf 'once the router is healthy, run: npx @weave-os/router update %s' "$1" ;;
-  esac
-}
-
-# record_key_verdict sets key_verdict from the last validate_key call. Only an
-# auth answer (401/403) is evidence that the key is wrong; an unreachable or
-# failing router leaves the key unverified.
-record_key_verdict() {
-  case "$(validate_status)" in
-    401|403) key_verdict="rejected" ;;
-    *) key_verdict="unverified" ;;
-  esac
-}
-
 # rewrite_installed_key rewrites this target's managed config with the key in $1.
 # Used by the rejected-key fallback below to swap in a replacement without
 # re-running the whole install.
@@ -6527,6 +6633,11 @@ announce_done() {
       # A script that asked for no prompts reads the exit status, not the
       # output, so a key the router refused is a failed install. An unreachable
       # router proves nothing about the key and stays a success.
+      if [ "$key_verdict" = "rejected" ] && [ "$rotate_key" = "true" ]; then
+        restore_rotated_config
+        printf "  The existing configuration was restored; the replacement key was rejected.\n" >&2
+        exit "$EXIT_KEY_REJECTED"
+      fi
       if [ "$key_verdict" = "rejected" ] && [ "$non_interactive" = "true" ]; then
         print_uninstall_hint
         exit "$EXIT_KEY_REJECTED"
