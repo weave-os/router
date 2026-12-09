@@ -50,10 +50,15 @@ func CacheWarm(pin sessionpin.Pin, now time.Time) bool {
 func recordedOrProviderCacheTTL(pin sessionpin.Pin) time.Duration {
 	providerTTL := providers.CacheTTLFor(pin.Provider)
 	model := cmp.Or(pin.LastServedModel, pin.Model)
-	if state, ok := pin.ModelCaches[sessionpin.BaseModelOf(model)]; ok && state.WriteTTLSeconds > 0 {
-		return min(time.Duration(state.WriteTTLSeconds)*time.Second, providerTTL)
+	state, ok := pin.ModelCaches[sessionpin.BaseModelOf(model)]
+	if !ok || state.WriteTTLSeconds <= 0 {
+		return providerTTL
 	}
-	return providerTTL
+	recorded := time.Duration(state.WriteTTLSeconds) * time.Second
+	if providers.FamilyFor(pin.Provider) == providers.FamilyAnthropic {
+		return recorded
+	}
+	return min(recorded, providerTTL)
 }
 
 func PinCacheCold(pin sessionpin.Pin, prefixBroken bool, now time.Time) bool {

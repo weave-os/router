@@ -62,7 +62,7 @@ func TestPinCacheColdPrefersRecordedWriteTTLOverProviderDefault(t *testing.T) {
 		assert.True(t, routingpolicy.PinCacheCold(pin, false, now))
 	})
 
-	t.Run("recorded_ttl_is_capped_at_the_providers_window", func(t *testing.T) {
+	t.Run("recorded_ttl_is_capped_at_the_providers_window_outside_anthropic_family", func(t *testing.T) {
 		gpt := string(catalog.ModelIDGPT55)
 		pin := sessionpin.Pin{
 			Provider:        providers.ProviderOpenAI,
@@ -74,6 +74,19 @@ func TestPinCacheColdPrefersRecordedWriteTTLOverProviderDefault(t *testing.T) {
 			},
 		}
 		assert.True(t, routingpolicy.PinCacheCold(pin, false, now))
+	})
+
+	t.Run("anthropic_family_gateway_keeps_recorded_ttl_uncapped_despite_short_provider_window", func(t *testing.T) {
+		pin := sessionpin.Pin{
+			Provider:        providers.ProviderConcentrateAnthropic,
+			Model:           model,
+			LastServedModel: model,
+			LastTurnEndedAt: now.Add(-20 * time.Minute),
+			ModelCaches: sessionpin.ModelCaches{
+				sessionpin.BaseModelOf(model): {ServedAt: now.Add(-20 * time.Minute), WriteTTLSeconds: 3600},
+			},
+		}
+		assert.False(t, routingpolicy.PinCacheCold(pin, false, now))
 	})
 
 	t.Run("zero_recorded_ttl_falls_back_to_provider_default", func(t *testing.T) {
