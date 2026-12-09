@@ -49,3 +49,26 @@ func TestAnthropicToOpenAIChat_CatalogOutputCapNotDefaultClamped(t *testing.T) {
 		})
 	}
 }
+
+func TestMiniMaxM4TranslatedOutputBudget(t *testing.T) {
+	const model = "minimax/minimax-m4"
+	for _, requested := range []int{200000, 262144, 262145} {
+		body, err := json.Marshal(map[string]any{
+			"model": model, "max_tokens": requested,
+			"messages": []map[string]string{{"role": "user", "content": "hi"}},
+		})
+		require.NoError(t, err)
+		env, err := ParseAnthropic(body)
+		require.NoError(t, err)
+		opts := EmitOptions{TargetModel: model, TargetProvider: providers.ProviderMiniMax, Capabilities: router.Lookup(model)}
+		prep, err := env.PrepareOpenAI(http.Header{}, opts)
+		require.NoError(t, err)
+		var out map[string]any
+		require.NoError(t, json.Unmarshal(prep.Body, &out))
+		key := "max_tokens"
+		if opts.Capabilities.Supports(router.CapReasoning) {
+			key = "max_completion_tokens"
+		}
+		require.EqualValues(t, min(requested, 262144), out[key], "requested %d", requested)
+	}
+}
