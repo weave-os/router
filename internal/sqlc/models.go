@@ -825,6 +825,8 @@ type RouterModelRouterSubscriptionAccount struct {
 	CredentialLastRejectionReason *string
 	TokenRefreshedAt              pgtype.Timestamptz
 	QuotaReactivatedAt            pgtype.Timestamptz
+	CredentialKind                string
+	CredentialExpiresAt           pgtype.Timestamp
 }
 
 type RouterModelRouterSubscriptionAccountInstallation struct {
