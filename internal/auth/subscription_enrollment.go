@@ -6,11 +6,17 @@ import (
 )
 
 type subscriptionEnrollmentVerifiers struct {
-	codex CodexEnrollmentVerifier
+	codex       CodexEnrollmentVerifier
+	accessToken SubscriptionAccessTokenVerifier
 }
 
 func (s *Service) WithCodexEnrollmentVerifier(verifier CodexEnrollmentVerifier) *Service {
 	s.enrollmentVerifiers.codex = verifier
+	return s
+}
+
+func (s *Service) WithSubscriptionAccessTokenVerifier(verifier SubscriptionAccessTokenVerifier) *Service {
+	s.enrollmentVerifiers.accessToken = verifier
 	return s
 }
 
@@ -30,13 +36,31 @@ func (s *Service) verifySubscriptionEnrollment(ctx context.Context, params Creat
 	}
 	params.ProviderUserID = ""
 	switch {
-	case params.Provider == SubscriptionProviderCodex && params.CredentialKind == SubscriptionCredentialAccessToken:
-		return params, errors.New("codex access-token seats are not supported")
+	case params.CredentialKind == SubscriptionCredentialAccessToken:
+		return s.verifyAccessToken(ctx, params)
 	case params.Provider == SubscriptionProviderCodex:
 		return s.verifyCodexRefreshToken(ctx, params)
 	default:
 		return params, nil
 	}
+}
+
+func (s *Service) verifyAccessToken(ctx context.Context, params CreateSubscriptionAccountParams) (CreateSubscriptionAccountParams, error) {
+	if s.enrollmentVerifiers.accessToken == nil {
+		return params, errors.New("subscription access token verification is unavailable")
+	}
+	identity, err := s.enrollmentVerifiers.accessToken.VerifySubscriptionAccessToken(ctx, params.Provider, params.RefreshToken)
+	if err != nil {
+		return params, err
+	}
+	if identity.ExternalAccountID == "" || (params.Provider == SubscriptionProviderCodex && identity.ProviderUserID == "") {
+		return params, errors.New("subscription access token omitted verified account identity")
+	}
+	params.ExternalAccountID, params.ProviderUserID = identity.ExternalAccountID, identity.ProviderUserID
+	if params.DisplayName == "" {
+		params.DisplayName = identity.DisplayName
+	}
+	return params, nil
 }
 
 func (s *Service) verifyCodexRefreshToken(ctx context.Context, params CreateSubscriptionAccountParams) (CreateSubscriptionAccountParams, error) {

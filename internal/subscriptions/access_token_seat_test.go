@@ -2,6 +2,7 @@ package subscriptions_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"sync/atomic"
 	"testing"
@@ -219,4 +220,55 @@ func TestRuntimeAccessTokenSeatWithoutAnExpiryRequiresReconnect(t *testing.T) {
 	_, _, err := runtime.Lease(context.Background(), testOwner, subscriptions.ProviderClaude, "")
 	require.ErrorIs(t, err, subscriptions.ErrNoAvailableAccount)
 	require.Equal(t, auth.SubscriptionAccountStateReconnectRequired, store.healthStates["account-1"])
+}
+
+func newCodexAccessTokenSeatStore() *runtimeStore {
+	store := newRuntimeStore(&auth.SubscriptionAccount{
+		ID: "account-1", SubscriberID: "subscriber-1", EnrolledByAPIKeyID: "key-1", Provider: auth.SubscriptionProviderCodex,
+		ExternalAccountID: "workspace-1", ProviderUserID: "user-1", Enabled: true,
+	})
+	store.refreshTokens["account-1"] = []byte("access-token-secret")
+	store.credentialKinds = map[string]auth.SubscriptionCredentialKind{"account-1": auth.SubscriptionCredentialAccessToken}
+	store.credentialExpiry = map[string]time.Time{"account-1": time.Now().Add(30 * 24 * time.Hour)}
+	return store
+}
+
+func codexIdentityVerifier(identity auth.SubscriptionAccessTokenIdentity) accessTokenVerifierFunc {
+	return func(_ context.Context, provider auth.SubscriptionProvider, _ []byte) (auth.SubscriptionAccessTokenIdentity, error) {
+		if provider != auth.SubscriptionProviderCodex {
+			return auth.SubscriptionAccessTokenIdentity{}, errors.New("unexpected provider")
+		}
+		return identity, nil
+	}
+}
+
+func TestRuntimeCodexAccessTokenSeatLeasesItsWorkspace(t *testing.T) {
+	store := newCodexAccessTokenSeatStore()
+	runtime := subscriptions.NewRuntime(store, refusingRefresher(t), time.Now).
+		WithAccessTokenVerifier(codexIdentityVerifier(auth.SubscriptionAccessTokenIdentity{ExternalAccountID: "workspace-1", ProviderUserID: "user-1"}))
+
+	lease, present, err := runtime.Lease(context.Background(), testOwner, subscriptions.ProviderCodex, "")
+	require.NoError(t, err)
+	require.True(t, present)
+	require.Equal(t, "access-token-secret", lease.AccessToken)
+	require.Equal(t, "workspace-1", lease.ProviderAccount)
+	lease.Release()
+}
+
+func TestRuntimeCodexAccessTokenSeatRejectsADifferentIdentity(t *testing.T) {
+	for name, identity := range map[string]auth.SubscriptionAccessTokenIdentity{
+		"user":      {ExternalAccountID: "workspace-1", ProviderUserID: "user-2"},
+		"workspace": {ExternalAccountID: "workspace-2", ProviderUserID: "user-1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := newCodexAccessTokenSeatStore()
+			runtime := subscriptions.NewRuntime(store, refusingRefresher(t), time.Now).
+				WithAccessTokenVerifier(codexIdentityVerifier(identity))
+
+			_, _, err := runtime.Lease(context.Background(), testOwner, subscriptions.ProviderCodex, "")
+			require.ErrorIs(t, err, subscriptions.ErrNoAvailableAccount)
+			require.False(t, store.accounts[0].Enabled)
+			require.Equal(t, auth.SubscriptionAccountStateReconnectRequired, store.healthStates["account-1"])
+		})
+	}
 }

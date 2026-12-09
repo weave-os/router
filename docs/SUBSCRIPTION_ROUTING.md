@@ -181,6 +181,21 @@ both.
   key returns `personal_identity_required`. Any active installation member may
   enroll without a personal key; the newest personal key, when one exists, is
   kept only as enrollment attribution.
+- **Login methods.** `login claude` enrolls a one-year Claude login: one browser
+  approval a year and no refresh token, but a leaked token stays valid until it
+  is revoked in claude.ai. `login codex` offers a Codex access token (the
+  default in an interactive terminal; `login codex token`) or ChatGPT sign-in
+  (`login codex sign-in`, used without a terminal). On the hosted router both
+  open the Weave subscriptions page, preselecting a method given on the
+  command line. An
+  access token has no refresh step, so OpenAI cannot sign it out at refresh,
+  but it expires at the date its creator chose and must be replaced before
+  then. ChatGPT sign-in needs no manual renewal but OpenAI can revoke it at any
+  refresh. The access token's expiry is entered as a date and stored as the
+  start of that day in UTC. `POST /v1/subscriptions/accounts` takes either
+  `refresh_token` with `external_account_id`, or `access_token` with
+  `expires_at`; a Codex access token's workspace comes from OpenAI's whoami
+  check, not the request.
 
 ## Subscription pass-through lanes
 
