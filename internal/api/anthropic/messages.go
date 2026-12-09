@@ -93,11 +93,11 @@ func writeMessagesDispatchError(c *gin.Context, log *slog.Logger, vocab ingress.
 		return
 	}
 	if c.Writer.Written() {
-		log.Error("Proxy failed mid-stream", "err", err)
+		log.Error("Proxy failed mid-stream")
 		return
 	}
 	if ok {
-		ingress.LogDispatchErrorClass(log, cls, err)
+		ingress.LogDispatchErrorClass(log, cls, nil)
 		if cls.RetryAfter {
 			c.Header("Retry-After", "1")
 		}
@@ -107,7 +107,7 @@ func writeMessagesDispatchError(c *gin.Context, log *slog.Logger, vocab ingress.
 		writeAnthropicError(c, cls.Status, anthropicErrorType(cls), cls.Message)
 		return
 	}
-	log.Error("Proxy failed", "err", err)
+	log.Error("Proxy failed")
 	writeAnthropicError(c, http.StatusBadGateway, "api_error", vocab.TerminalMessage(err))
 }
 

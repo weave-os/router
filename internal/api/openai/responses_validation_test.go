@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"weave-os/router/internal/api/openai"
-	"weave-os/router/internal/translate"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/tidwall/gjson"
@@ -31,6 +30,6 @@ func TestResponsesHandlerValidation(t *testing.T) {
 	rec := serveOpenAIValidation(t, path, handler, messagesBody)
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Equal(t, "invalid_request_error", gjson.GetBytes(rec.Body.Bytes(), "error.type").String())
-	assert.Equal(t, translate.ErrResponsesChatCompletionsBody.Error(), gjson.GetBytes(rec.Body.Bytes(), "error.message").String())
+	assert.Equal(t, "Unsupported parameter: 'messages'. In the Responses API, this parameter has moved to 'input'. Try again with the new parameter, or POST this body to /v1/chat/completions.", gjson.GetBytes(rec.Body.Bytes(), "error.message").String())
 	assert.Equal(t, []string{messagesBody}, svc.bodies)
 }

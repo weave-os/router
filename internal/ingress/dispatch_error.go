@@ -91,6 +91,15 @@ func LogDispatchErrorClass(log *slog.Logger, cls DispatchErrorClass, err error) 
 		log.Warn("Rejected invalid request", "field", invalid.Field, "reason", invalid.Reason)
 		return
 	}
+	if err == nil {
+		switch cls.LogLevel {
+		case "warn":
+			log.Warn("Dispatch rejected", "kind", cls.Kind, "status", cls.Status)
+		case "error":
+			log.Error("Dispatch failed", "kind", cls.Kind, "status", cls.Status)
+		}
+		return
+	}
 	switch cls.LogLevel {
 	case "warn":
 		log.Warn(cls.LogMessage, "err", err)

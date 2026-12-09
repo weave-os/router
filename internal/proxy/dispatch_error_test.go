@@ -35,7 +35,7 @@ func TestClassifyDispatchError_InvalidClientRequest(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, ingress.DispatchErrorInvalidRequest, cls.Kind)
 	assert.Equal(t, http.StatusBadRequest, cls.Status)
-	assert.Equal(t, invalid.Error(), cls.Message)
+	assert.Equal(t, "max_tokens: must be a positive integer", cls.Message)
 	assert.True(t, cls.Kind.IsClientError())
 	assert.Equal(t, "invalid_request_error", ingress.OpenAIErrorCode(cls.Kind))
 }

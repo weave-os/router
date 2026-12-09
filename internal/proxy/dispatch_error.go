@@ -148,7 +148,7 @@ func ClassifyDispatchError(err error) (ingress.DispatchErrorClass, bool) {
 			Status:  http.StatusBadGateway,
 			Message: "Provider not configured.",
 		}, true
-	case isInvalidRequestError(err):
+	case errors.Is(err, ingress.ErrRequestNotJSONObject), errors.Is(err, ingress.ErrInvalidClientRequest):
 		return classifyInvalidRequestError(err), true
 	case errors.Is(err, translate.ErrResponsesChatCompletionsBody):
 		return ingress.DispatchErrorClass{
@@ -254,10 +254,6 @@ func ClassifyDispatchError(err error) (ingress.DispatchErrorClass, bool) {
 	default:
 		return classifyPolicyDispatchError(err)
 	}
-}
-
-func isInvalidRequestError(err error) bool {
-	return errors.Is(err, ingress.ErrRequestNotJSONObject) || errors.Is(err, ingress.ErrInvalidClientRequest)
 }
 
 func classifyInvalidRequestError(err error) ingress.DispatchErrorClass {

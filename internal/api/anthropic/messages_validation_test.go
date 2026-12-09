@@ -39,9 +39,9 @@ func TestMessagesHandlerValidation(t *testing.T) {
 	}
 	for _, body := range invalid {
 		t.Run(fmt.Sprintf("reject %q", body), func(t *testing.T) {
-			const preFixStatusWithFake = http.StatusOK
+			const fakeAcceptStatus = http.StatusOK
 			rec, svc := serveMessagesValidation(t, "/v1/messages", body, nil)
-			assert.Equal(t, http.StatusBadRequest, rec.Code, "pre-fix status with fake: %d", preFixStatusWithFake)
+			assert.Equal(t, http.StatusBadRequest, rec.Code, "fake service would accept with %d", fakeAcceptStatus)
 			assert.Equal(t, "invalid_request_error", gjson.GetBytes(rec.Body.Bytes(), "error.type").String())
 			assert.Empty(t, svc.bodies)
 		})

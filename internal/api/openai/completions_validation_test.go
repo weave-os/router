@@ -74,10 +74,10 @@ func assertOpenAIValidationRejections(t *testing.T, path string, handler gin.Han
 	t.Helper()
 	for _, body := range append([]string{`[]`, `"x"`, `{bad`, ``, `null`}, invalid...) {
 		t.Run(fmt.Sprintf("reject %q", body), func(t *testing.T) {
-			const preFixStatusWithFake = http.StatusOK
+			const fakeAcceptStatus = http.StatusOK
 			svc.bodies = nil
 			rec := serveOpenAIValidation(t, path, handler, body)
-			assert.Equal(t, http.StatusBadRequest, rec.Code, "pre-fix status with fake: %d", preFixStatusWithFake)
+			assert.Equal(t, http.StatusBadRequest, rec.Code, "fake service would accept with %d", fakeAcceptStatus)
 			assert.Equal(t, "invalid_request_error", gjson.GetBytes(rec.Body.Bytes(), "error.type").String())
 			assert.Empty(t, svc.bodies)
 		})

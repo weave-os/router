@@ -2,8 +2,8 @@ package ingress
 
 import (
 	"errors"
+	"math/big"
 	"strconv"
-	"strings"
 
 	"github.com/tidwall/gjson"
 )
@@ -99,25 +99,13 @@ func validateTokenFields(root gjson.Result, fields ...string) error {
 }
 
 func positiveInt64(number string) bool {
-	mantissa, exponent, hasExponent := strings.Cut(strings.ToLower(number), "e")
-	whole, fraction, _ := strings.Cut(mantissa, ".")
-	digits := strings.TrimLeft(whole+fraction, "0")
-	if digits == "" || strings.HasPrefix(digits, "-") {
+	if integer, err := strconv.ParseInt(number, 10, 64); err == nil {
+		return integer > 0
+	}
+	approx, err := strconv.ParseFloat(number, 64)
+	if err != nil || approx < 1 || approx > 1<<63 {
 		return false
 	}
-	scale := -int64(len(fraction))
-	if hasExponent {
-		power, err := strconv.ParseInt(exponent, 10, 64)
-		if err != nil || power < -int64(len(number)) || power > int64(len(number))+19 {
-			return false
-		}
-		scale += power
-	}
-	significant := strings.TrimRight(digits, "0")
-	scale += int64(len(digits) - len(significant))
-	if scale < 0 || int64(len(significant))+scale > 19 {
-		return false
-	}
-	value, err := strconv.ParseInt(significant+strings.Repeat("0", int(scale)), 10, 64)
-	return err == nil && value > 0
+	value, ok := new(big.Rat).SetString(number)
+	return ok && value.Sign() > 0 && value.IsInt() && value.Num().IsInt64()
 }
