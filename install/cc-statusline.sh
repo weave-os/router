@@ -1215,7 +1215,7 @@ weave_transcript_state_file() { # weave_transcript_state_file <transcript>
 }
 
 weave_scan_transcript() { # weave_scan_transcript <transcript> <state_base>
-  local transcript="$1" state="$2.scan" offset=0 last_len=0 saved="" head="$2.head" result
+  local transcript="$1" state="$2.scan" offset=0 last_len=0 saved="" head_file="$2.head" result
   if [ -f "$state" ]; then
     { read -r _; read -r _; read -r _; read -r offset; read -r last_len; } <"$state" 2>/dev/null || offset=0
     saved="$state"
@@ -1223,15 +1223,15 @@ weave_scan_transcript() { # weave_scan_transcript <transcript> <state_base>
   case "$offset:$last_len" in *[!0-9:]*|:*|*:) offset=0 last_len=0 ;; esac
   [ "$offset" -gt "$last_len" ] || offset=0
   # The prefix goes through a file: as an argument it would be visible to other local users.
-  head -c 512 "$transcript" >"$head" 2>/dev/null || : >"$head"
+  head -c 512 "$transcript" >"$head_file" 2>/dev/null || : >"$head_file"
   result="$state.next"
   tail -c +"$(( offset > 0 ? offset - last_len : 1 ))" "$transcript" 2>/dev/null \
-    | jq -Rrs --rawfile saved "${saved:-/dev/null}" --rawfile head "$head" --argjson offset "$offset" \
+    | jq -Rrs --rawfile saved "${saved:-/dev/null}" --rawfile head "$head_file" --argjson offset "$offset" \
         --arg prices "$prices" --arg requested "$requested_norm" "$weave_transcript_fold" 2>/dev/null \
     | tr -d '\r' >"$result"
   if [ "$offset" -gt 0 ] && [ "$(head -c 6 "$result" 2>/dev/null)" = "RESCAN" ]; then
     tail -c +1 "$transcript" 2>/dev/null \
-      | jq -Rrs --rawfile saved /dev/null --rawfile head "$head" --argjson offset 0 \
+      | jq -Rrs --rawfile saved /dev/null --rawfile head "$head_file" --argjson offset 0 \
           --arg prices "$prices" --arg requested "$requested_norm" "$weave_transcript_fold" 2>/dev/null \
       | tr -d '\r' >"$result"
   fi
@@ -1284,6 +1284,7 @@ fi
 weave_scratch=""
 if [[ -n "$transcript_path" && -f "$transcript_path" ]] && { [ -z "$weave_render_state" ] || [ "$weave_render_lock_status" -ne 0 ]; }; then
   weave_scratch="$(mktemp -d 2>/dev/null)" || weave_scratch=""
+  [ -z "$weave_scratch" ] || trap 'rm -rf "$weave_scratch" 2>/dev/null' EXIT
   weave_render_state="${weave_scratch:+$weave_scratch/transcript}"
 fi
 

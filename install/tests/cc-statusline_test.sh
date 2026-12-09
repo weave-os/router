@@ -1163,16 +1163,20 @@ check "a truncated transcript renders the same as a cold scan" \
 big="$c/big.jsonl"
 for i in $(seq 1 400); do scan_turn "msg_big_$i" claude-sonnet-4-5 "$i" 4000; done > "$c/chunk.jsonl"
 for _ in $(seq 1 25); do cat "$c/chunk.jsonl"; done > "$big"
-if [ -n "${EPOCHREALTIME:-}" ]; then
-  start="$EPOCHREALTIME"; scan_render "$c/big-warm" "$big" >/dev/null; first="$(awk -v a="$start" -v b="$EPOCHREALTIME" 'BEGIN{print b-a}')"
-  scan_turn msg_big_tail claude-haiku-4-5 7 >> "$big"
-  start="$EPOCHREALTIME"; warm="$(scan_render "$c/big-warm" "$big")"; second="$(awk -v a="$start" -v b="$EPOCHREALTIME" 'BEGIN{print b-a}')"
-  check "a render after an append reads only the new bytes (${first}s then ${second}s)" \
-    "$(awk -v a="$first" -v b="$second" 'BEGIN{print (b * 4 < a) ? "fast" : "slow"}')" "fast"
-  check "a large appended transcript renders the same as a cold scan" "$warm" "$(scan_render "$c/big-cold" "$big")"
-else
-  ok "large transcript timing skipped: this bash has no EPOCHREALTIME"
-fi
+mkdir -p "$c/tail-log"
+cat > "$c/tail-log/tail" <<SHIM
+#!/usr/bin/env bash
+[ "\$1" != -c ] || printf '%s\n' "\$2" >> "$c/tail-args"
+exec "$(command -v tail)" "\$@"
+SHIM
+chmod +x "$c/tail-log/tail"
+PATH="$c/tail-log:$PATH" scan_render "$c/big-warm" "$big" >/dev/null
+scan_turn msg_big_tail claude-haiku-4-5 7 >> "$big"
+: > "$c/tail-args"
+warm="$(PATH="$c/tail-log:$PATH" scan_render "$c/big-warm" "$big")"
+check "a render after an append reads only the new bytes" \
+  "$(awk -v size="$(wc -c < "$big")" '{ start = substr($0, 2) + 0 } END { print (start > 1 && size - start < 20000) ? "tail" : "full" }' "$c/tail-args")" "tail"
+check "a large appended transcript renders the same as a cold scan" "$warm" "$(scan_render "$c/big-cold" "$big")"
 
 # One render per transcript at a time: an overlapping render reuses the last
 # line instead of starting a second scan that would be cancelled anyway.
@@ -1185,22 +1189,22 @@ check "an overlapping render repeats the last line" "$(scan_render "$c/warm" "$t
 kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
 check_contains "a dead render's lock is reclaimed" "$(scan_render "$c/warm" "$t")" "served sonnet-4-5"
 check "a finished render releases its lock" "$(test -d "$lock" && echo held || echo free)" "free"
+scan_turn msg_j claude-haiku-4-5 100 >> "$t"
 mkdir -p "$lock"
-check "a young lock without an owner is still being taken" "$(scan_render "$c/warm" "$t")" \
-  "$(sed 's/\x1b\[[0-9;]*m//g' "${lock%.lock}.line")"
+check_contains "a young lock without an owner is still being taken" "$(scan_render "$c/warm" "$t")" "served sonnet-4-5"
 check "a young lock without an owner is not reclaimed" "$(test -d "$lock" && echo held || echo free)" "held"
 rmdir "$lock"
 
 # Without a writable cache the transcript is still scanned, just not saved.
 : > "$c/not-a-dir"
 check_contains "a cache that cannot be created still scans the transcript" \
-  "$(scan_render "$c/not-a-dir" "$t")" "served sonnet-4-5"
+  "$(scan_render "$c/not-a-dir" "$t")" "served haiku-4-5"
 if [ "$(id -u)" != 0 ]; then
-  ro="$c/read-only"; scan_render "$ro" "$t" >/dev/null
-  chmod 500 "$ro/weave-router/transcripts"
+  read_only="$c/read-only"; scan_render "$read_only" "$t" >/dev/null
+  chmod 500 "$read_only/weave-router/transcripts"
   check_contains "a cache that cannot be written still scans the transcript" \
-    "$(scan_render "$ro" "$t")" "served sonnet-4-5"
-  chmod 700 "$ro/weave-router/transcripts"
+    "$(scan_render "$read_only" "$t")" "served haiku-4-5"
+  chmod 700 "$read_only/weave-router/transcripts"
 fi
 
 # A jq.exe that ends lines with CRLF must not break resuming the transcript fold.
