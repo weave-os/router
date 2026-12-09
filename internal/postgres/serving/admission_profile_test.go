@@ -276,19 +276,18 @@ func TestServingProfileSubscriberPrecedence(t *testing.T) {
 	owner := uuid.MustParse("10000000-0000-4000-8000-000000000005")
 	for _, tc := range []struct {
 		name              string
-		callerInstallation string
+		email             string
 		credentialSubject *uuid.UUID
 		wantSubscriber    uuid.UUID
 	}{
-		{name: "credential subject wins", callerInstallation: installationID, credentialSubject: &owner, wantSubscriber: owner},
-		{name: "resolved caller wins over pool", callerInstallation: installationID, wantSubscriber: caller},
-		{name: "other installation caller is ignored", callerInstallation: uuid.NewString(), wantSubscriber: pool},
+		{name: "credential subject wins", credentialSubject: &owner, wantSubscriber: owner},
+		{name: "member email cannot override pool", email: "member@example.test", wantSubscriber: pool},
+		{name: "seatless email uses pool", email: "seatless@example.test", wantSubscriber: pool},
 		{name: "pool wins without a resolved caller", wantSubscriber: pool},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := requestcontext.WithClientIdentity(t.Context(), requestcontext.ClientIdentity{Email: "caller@example.test"})
-			ctx = requestcontext.WithAllowanceSubscriber(ctx, tc.callerInstallation, caller.String())
 			db := &subscriberPlanDB{plans: map[uuid.UUID]*sqlc.GetActiveServingSubscriberPlanRow{pool: activeMaxPlan(), caller: activeMaxPlan(), owner: activeMaxPlan()}}
+			ctx := requestcontext.WithClientIdentity(t.Context(), requestcontext.ClientIdentity{Email: tc.email})
 			projection, err := projectServingProfileForKey(ctx, installationID, db, servingProfileKey{credentialSubject: tc.credentialSubject, poolSubject: &pool})
 			require.NoError(t, err)
 			assert.Equal(t, []uuid.UUID{tc.wantSubscriber}, db.planLookups)
@@ -378,12 +377,10 @@ func TestServingPlanSubscriberOrder(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := servingPlanSubscriber(context.Background(), sqlc.GetServingInstallationForAdmissionRow{ID: uuid.New(), PoolSubjectID: poolUUID}, tc.subject)
-			require.NoError(t, err)
+			got := servingPlanSubscriber(sqlc.GetServingInstallationForAdmissionRow{ID: uuid.New(), PoolSubjectID: poolUUID}, tc.subject)
 			assert.Equal(t, tc.want, got)
 		})
 	}
-	got, err := servingPlanSubscriber(context.Background(), sqlc.GetServingInstallationForAdmissionRow{ID: uuid.New()}, nil)
-	require.NoError(t, err)
+	got := servingPlanSubscriber(sqlc.GetServingInstallationForAdmissionRow{ID: uuid.New()}, nil)
 	assert.Nil(t, got)
 }
