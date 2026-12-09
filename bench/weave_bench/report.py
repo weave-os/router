@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -73,7 +73,7 @@ class ArmSummary:
     router_served_models: dict[str, int]
     sessions_without_router_rows: list[str]
     trials_with_untrusted_session: list[str]
-    # Spend recovered via sandbox stream ids for unreadable-trajectory trials;
+    # Spend recovered via sandbox stream ids for untrusted-session trials;
     # included in router_billed_usd / tap_cost_usd so totals are not understated.
     unattributed_router_billed_usd: float | None
     unattributed_tap_cost_usd: float | None
@@ -182,6 +182,22 @@ def _optional_sum(values: Iterable[float | None]) -> float | None:
     return sum(present) if present else None
 
 
+def _untrusted_stream_owners(
+    trials_by_arm: dict[ArmSpec, list[TrialRecord]],
+    *,
+    include: Callable[[ArmSpec], bool],
+) -> dict[str, tuple[str, str]]:
+    """Deterministic owner of each recovered stream id: lowest ``(arm.name, trial_name)``."""
+    candidates: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    for arm, trials in trials_by_arm.items():
+        if not include(arm):
+            continue
+        for trial in trials:
+            if trial.untrusted_session and trial.stream_session_id:
+                candidates[trial.stream_session_id].append((arm.name, trial.trial_name))
+    return {stream_id: sorted(items)[0] for stream_id, items in candidates.items()}
+
+
 def summarize_arm(
     arm: ArmSpec,
     trials: Sequence[TrialRecord],
@@ -189,11 +205,11 @@ def summarize_arm(
     k: int,
     analytics_rows: Sequence[DecisionRow] | None,
     tap_rows: Sequence[TapRow],
-    claimed_router_sessions: set[str],
-    claimed_tap_sessions: set[str],
+    trusted_router_sessions: set[str],
+    trusted_tap_sessions: set[str],
+    router_stream_owners: dict[str, tuple[str, str]],
+    tap_stream_owners: dict[str, tuple[str, str]],
 ) -> ArmSummary:
-    """``claimed_*_sessions`` are shared across every arm in the report so a
-    sandbox-recovered stream id cannot bill the same analytics/tap rows twice."""
     per_task = per_task_pass_rate(trials)
     attempts = _attempts_by_task(trials)
     n_passed = sum(t.passed for t in trials)
@@ -206,6 +222,7 @@ def summarize_arm(
     unattributed_router_rows: list[DecisionRow] = []
     served_models: Counter[str] = Counter()
     sessions_without_rows: list[str] = []
+    lost_router_recovery = False
     if analytics_rows is not None and arm.via_router:
         rows_by_session = by_session(analytics_rows)
         for trial in trials:
@@ -222,35 +239,49 @@ def summarize_arm(
             if not trial.untrusted_session:
                 continue
             stream_id = trial.stream_session_id
-            if stream_id in claimed_router_sessions:
-                continue
             if not stream_id:
                 sessions_without_rows.append(trial.trial_name)
+                lost_router_recovery = True
+                continue
+            # Trusted trajectory already owns this session — skip without calling it "missing".
+            if stream_id in trusted_router_sessions:
+                continue
+            # Only the winning (arm, trial) recovers; others are marked missing.
+            if router_stream_owners.get(stream_id) != (arm.name, trial.trial_name):
+                sessions_without_rows.append(trial.trial_name)
+                lost_router_recovery = True
                 continue
             session_rows = rows_by_session.get(stream_id, [])
             if not session_rows:
                 sessions_without_rows.append(trial.trial_name)
+                lost_router_recovery = True
                 continue
             unattributed_router_rows.extend(session_rows)
-            claimed_router_sessions.add(stream_id)
         router_rows.extend(unattributed_router_rows)
         served_models.update(str(r.get(AnalyticsColumn.DECISION_MODEL, "")) for r in router_rows)
 
-    # Tap billing only applies to OpenRouter arms; a shared claim set keeps one
-    # tap session from being recovered into more than one such arm.
     arm_tap_rows: list[TapRow] = []
     unattributed_tap_rows: list[TapRow] = []
+    lost_tap_recovery = False
     if arm.upstream is Upstream.OPENROUTER:
         arm_tap_rows = [r for r in tap_rows if str(r.get("session_id", "")) in trusted_session_ids]
         for trial in trials:
-            if not trial.untrusted_session or not trial.stream_session_id:
+            if not trial.untrusted_session:
                 continue
-            if trial.stream_session_id in claimed_tap_sessions:
+            stream_id = trial.stream_session_id
+            if not stream_id:
+                lost_tap_recovery = True
                 continue
-            recovered = [r for r in tap_rows if str(r.get("session_id", "")) == trial.stream_session_id]
+            if stream_id in trusted_tap_sessions:
+                continue
+            if tap_stream_owners.get(stream_id) != (arm.name, trial.trial_name):
+                lost_tap_recovery = True
+                continue
+            recovered = [r for r in tap_rows if str(r.get("session_id", "")) == stream_id]
             if recovered:
                 unattributed_tap_rows.extend(recovered)
-                claimed_tap_sessions.add(trial.stream_session_id)
+            else:
+                lost_tap_recovery = True
         arm_tap_rows = [*arm_tap_rows, *unattributed_tap_rows]
     tap_served: Counter[str] = Counter(str(r.get("served_model") or "") for r in arm_tap_rows)
 
@@ -267,6 +298,17 @@ def summarize_arm(
     unattributed_tap = _optional_sum(
         float(r["cost_usd"]) if isinstance(r.get("cost_usd"), (int, float)) else None for r in unattributed_tap_rows
     )
+    tap_cost_usd = _optional_sum(
+        float(r["cost_usd"]) if isinstance(r.get("cost_usd"), (int, float)) else None for r in arm_tap_rows
+    )
+    router_billed_usd = sum(row_cost_usd(r) for r in router_rows) if router_rows else None
+    # Losing a recovered session must not silently reprice the arm to Codex list.
+    if arm.upstream is Upstream.OPENROUTER and tap_cost_usd is None and lost_tap_recovery:
+        tap_cost_usd = 0.0
+        unattributed_tap = 0.0
+    if arm.via_router and router_billed_usd is None and lost_router_recovery:
+        router_billed_usd = 0.0
+        unattributed_router_billed = 0.0
 
     return ArmSummary(
         arm=arm.name,
@@ -293,7 +335,7 @@ def summarize_arm(
         ),
         codex_client_tokens=_codex_client_tokens(trials),
         agent_cost_usd=agent_cost_usd,
-        router_billed_usd=sum(row_cost_usd(r) for r in router_rows) if router_rows else None,
+        router_billed_usd=router_billed_usd,
         router_list_price_usd=_router_list_price_usd(router_rows, prices) if router_rows else None,
         router_tokens=_router_tokens(router_rows) if router_rows else None,
         router_served_models=dict(served_models.most_common()),
@@ -302,9 +344,7 @@ def summarize_arm(
         unattributed_router_billed_usd=unattributed_router_billed,
         unattributed_tap_cost_usd=unattributed_tap,
         n_beta_acknowledged=sum(bool(t.beta_acknowledged) for t in trials) if arm.beta_preflight else None,
-        tap_cost_usd=_optional_sum(
-            float(r["cost_usd"]) if isinstance(r.get("cost_usd"), (int, float)) else None for r in arm_tap_rows
-        ),
+        tap_cost_usd=tap_cost_usd,
         tap_served_models=dict(tap_served.most_common()),
         tap_requests=len(arm_tap_rows),
     )
@@ -357,21 +397,25 @@ def build_report(
     analytics_rows: Sequence[DecisionRow] | None,
     tap_rows: Sequence[TapRow],
 ) -> BenchReport:
-    # Seed with every trusted trajectory session so untrusted stream recovery
-    # in one arm cannot re-bill rows another arm already owns.
-    claimed_router_sessions = {
+    # Only via_router arms own analytics rows; only OpenRouter arms own tap rows.
+    trusted_router_sessions = {
         t.session_id
-        for trials in trials_by_arm.values()
+        for arm, trials in trials_by_arm.items()
+        if arm.via_router
         for t in trials
         if t.session_id and not t.untrusted_session
     }
-    claimed_tap_sessions = {
+    trusted_tap_sessions = {
         t.session_id
         for arm, trials in trials_by_arm.items()
         if arm.upstream is Upstream.OPENROUTER
         for t in trials
         if t.session_id and not t.untrusted_session
     }
+    router_stream_owners = _untrusted_stream_owners(trials_by_arm, include=lambda arm: arm.via_router)
+    tap_stream_owners = _untrusted_stream_owners(
+        trials_by_arm, include=lambda arm: arm.upstream is Upstream.OPENROUTER
+    )
     summaries = {
         arm: summarize_arm(
             arm,
@@ -379,8 +423,10 @@ def build_report(
             k=k,
             analytics_rows=analytics_rows,
             tap_rows=tap_rows,
-            claimed_router_sessions=claimed_router_sessions,
-            claimed_tap_sessions=claimed_tap_sessions,
+            trusted_router_sessions=trusted_router_sessions,
+            trusted_tap_sessions=trusted_tap_sessions,
+            router_stream_owners=router_stream_owners,
+            tap_stream_owners=tap_stream_owners,
         )
         for arm, trials in trials_by_arm.items()
     }
