@@ -112,8 +112,10 @@ mode.
   the organization's `route_decision_format` flag override: `full` (the
   default) returns `model`, `effort`, `provider` and `reason`; `compact` is the
   gateway contract below. Set `compact` on the gateway's organization. In
-  `full`, the OpenAI paths answer errors in the OpenAI error envelope and
-  reject a body without `messages` or `input` with `400`.
+  `full`, route-handler errors on the OpenAI paths use the OpenAI error
+  envelope, and a body with no readable `messages` or `input` gets `400`.
+  Middleware rejections such as rate limits keep their `error.code` and
+  `error.message` shape.
 - **Compact decision.** The response is only `model`, an optional `effort` and
   an optional `thinking` object. `model` is one of the organization's
   `route_decision_models` flag override (comma-separated catalog model IDs;
