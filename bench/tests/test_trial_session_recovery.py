@@ -392,6 +392,48 @@ def test_conflicting_openrouter_tap_recovery_is_deterministic(
         assert arm_spend_usd(by_arm["openrouter-beta"]) is None
 
 
+def test_same_arm_trusted_tap_collision_without_rows_marks_incomplete(
+    tmp_path: Path, write_trial: TrialWriter
+) -> None:
+    job = tmp_path / "run--openrouter-beta"
+    write_trial(
+        job,
+        task="t0",
+        trial_name="t0__billed",
+        reward=1.0,
+        session_id="billed-sess",
+    )
+    write_trial(
+        job,
+        task="t1",
+        trial_name="t1__owner",
+        reward=1.0,
+        session_id="shared-sess",
+    )
+    corrupt = write_trial(
+        job,
+        task="t2",
+        trial_name="t2__thief",
+        reward=1.0,
+        codex_events=({"type": "thread.started", "thread_id": "shared-sess"},),
+    )
+    (corrupt / "agent" / "trajectory.json").write_text("{}")
+    report = build_report(
+        benchmark="terminal-bench-4",
+        run_id="run",
+        trials_by_arm={ARMS["openrouter-beta"]: load_job(ARMS["openrouter-beta"], job)},
+        k=1,
+        analytics_rows=None,
+        tap_rows=[{"session_id": "billed-sess", "served_model": "openai/gpt-5.6", "cost_usd": 5.0}],
+    )
+    (summary,) = report.arms
+    # Trusted billed rows remain, but Cost must not look complete after the drop.
+    assert summary.tap_cost_usd == pytest.approx(5.0)
+    assert summary.suppress_list_price_fallback is True
+    assert arm_spend_usd(summary) is None
+    assert "incomplete" in render_markdown(report)
+
+
 def test_same_arm_duplicate_untrusted_stream_ids_mark_incomplete(
     tmp_path: Path, write_trial: TrialWriter
 ) -> None:

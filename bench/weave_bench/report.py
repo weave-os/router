@@ -308,10 +308,11 @@ def summarize_arm(
             if not stream_id:
                 incomplete_recovery = True
                 continue
-            trusted_owners = trusted_tap_owners.get(stream_id, set())
-            if arm.name in trusted_owners:
-                continue
             tap_matches = [r for r in tap_rows if str(r.get("session_id", "")) == stream_id]
+            trusted_owners = trusted_tap_owners.get(stream_id, set())
+            if arm.name in trusted_owners and tap_matches:
+                # Same-arm trusted trial already billed these rows.
+                continue
             if trusted_owners:
                 _record_unrecovered_or_elsewhere(
                     trial_name=trial.trial_name,
