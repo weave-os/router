@@ -46,11 +46,14 @@ type callerScopeResult struct {
 	plan       entitlement.Plan
 	scoped     bool
 	boundary   eligibility.Boundary
+	window     entitlement.SpentWindow
+	spent      bool
+	covered    bool
 	usageReads int
 	writes     int
 }
 
-func runCallerScope(t *testing.T, gate func(*entitlement.Service) gin.HandlerFunc, plans plansBySubject, credentialSubjectID, email string) callerScopeResult {
+func runCallerScope(t *testing.T, gate func(*entitlement.Service) gin.HandlerFunc, plans plansBySubject, credentialSubjectID, email string, allowances *stubAllowances) callerScopeResult {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	const routerToken = "rk_caller_plan_boundary"
@@ -60,7 +63,6 @@ func runCallerScope(t *testing.T, gate func(*entitlement.Service) gin.HandlerFun
 	repo := &fakeAPIKeyRepository{byHash: map[string]fakeKeyRow{hash: {apiKey: apiKey, installation: installation}}}
 	svc := auth.NewService(fakeInstallationRepository{}, repo, nil, nil, auth.NoOpAPIKeyCache{}, nil, time.Now).
 		WithCredentialSubjectLookup(teamEmails())
-	allowances := &stubAllowances{}
 	allowance := entitlement.NewService(plans, allowances).WithClock(func() time.Time { return allowanceNow })
 
 	var result callerScopeResult
@@ -69,6 +71,8 @@ func runCallerScope(t *testing.T, gate func(*entitlement.Service) gin.HandlerFun
 	engine.POST("/v1/messages", func(c *gin.Context) {
 		result.plan, result.scoped = entitlement.ProductScopeFromContext(c.Request.Context())
 		result.boundary = entitlement.ModelBoundaryFromContext(c.Request.Context())
+		result.window, result.spent = entitlement.SpentWindowFromContext(c.Request.Context())
+		_, result.covered = entitlement.CoverageFromContext(c.Request.Context())
 		c.Status(http.StatusOK)
 	})
 
@@ -106,15 +110,24 @@ func TestSharedKeyCallerWithoutOwnPlanKeepsTheInstallationPlanBoundary(t *testin
 			"member without a seat":           "alice@example.test",
 		} {
 			t.Run(gateName+"/"+name, func(t *testing.T) {
-				result := runCallerScope(t, gate, plans, "", email)
+				result := runCallerScope(t, gate, plans, "", email, &stubAllowances{sixHourConsumed: sixHourAllowance})
 				require.Equal(t, http.StatusOK, result.status)
 				require.True(t, result.scoped)
 				assert.Equal(t, entitlement.PlanMax, result.plan)
 				assert.False(t, result.boundary.PermitsSource(eligibility.SourceClosedSource))
 				wantUsageReads := 0
-				if gateName == "allowance" && name != "member without a seat" {
+				if gateName == "allowance" {
 					wantUsageReads = 1
+					require.True(t, result.spent)
+					assert.Equal(t, entitlement.SpentWindow{
+						Plan:     entitlement.PlanMax,
+						Kind:     entitlement.PeriodKindSixHour,
+						ResetsAt: time.Date(2026, 3, 14, 12, 0, 0, 0, time.UTC),
+					}, result.window)
+				} else {
+					assert.False(t, result.spent)
 				}
+				assert.False(t, result.covered)
 				assert.Equal(t, wantUsageReads, result.usageReads)
 				assert.Zero(t, result.writes)
 			})
@@ -126,7 +139,7 @@ func TestSharedKeyCallerWithOwnPlanUsesTheirPlan(t *testing.T) {
 	plans := plansBySubject{plans: map[string]entitlement.Plan{callerPoolSubjectID: entitlement.PlanMax, aliceSubjectID: entitlement.PlanBoost}}
 	for gateName, gate := range callerScopeGates() {
 		t.Run(gateName, func(t *testing.T) {
-			result := runCallerScope(t, gate, plans, "", "alice@example.test")
+			result := runCallerScope(t, gate, plans, "", "alice@example.test", &stubAllowances{})
 			require.Equal(t, http.StatusOK, result.status)
 			assert.Equal(t, entitlement.PlanBoost, result.plan)
 		})
@@ -137,7 +150,7 @@ func TestPersonalKeyWithoutPlanIgnoresTheInstallationPlan(t *testing.T) {
 	plans := plansBySubject{plans: map[string]entitlement.Plan{callerPoolSubjectID: entitlement.PlanMax}}
 	for gateName, gate := range callerScopeGates() {
 		t.Run(gateName, func(t *testing.T) {
-			result := runCallerScope(t, gate, plans, keyOwnerSubjectID, "")
+			result := runCallerScope(t, gate, plans, keyOwnerSubjectID, "", &stubAllowances{})
 			require.Equal(t, http.StatusOK, result.status)
 			assert.False(t, result.scoped)
 		})
@@ -148,7 +161,7 @@ func TestSharedKeyRefusesWhenTheInstallationPlanIsUnreadable(t *testing.T) {
 	plans := plansBySubject{err: errors.New("entitlements unavailable")}
 	for gateName, gate := range callerScopeGates() {
 		t.Run(gateName, func(t *testing.T) {
-			result := runCallerScope(t, gate, plans, "", "")
+			result := runCallerScope(t, gate, plans, "", "", &stubAllowances{})
 			assert.Equal(t, http.StatusServiceUnavailable, result.status)
 		})
 	}

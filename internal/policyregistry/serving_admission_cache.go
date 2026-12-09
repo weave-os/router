@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 
 	lru "github.com/hashicorp/golang-lru/v2"
@@ -15,8 +14,8 @@ import (
 )
 
 type admissionCacheKey struct {
-	Installation, APIKey, Session, AllowanceSubscriber string
-	RoutingModel                                       router.RoutingModel
+	Installation, APIKey, Session string
+	RoutingModel                  router.RoutingModel
 }
 type admissionCacheEntry struct {
 	Scope   AdmissionScope
@@ -63,7 +62,7 @@ func (c *AdmissionDecisionCache) admit(ctx context.Context, installationID, apiK
 	if sessionID == "" {
 		return c.store.Admit(ctx, installationID, apiKeyID, sessionID, decide)
 	}
-	key := admissionCacheKey{Installation: installationID, APIKey: apiKeyID, Session: Digest([]byte(sessionID)), AllowanceSubscriber: requestcontext.AllowanceSubscriberFrom(ctx, installationID), RoutingModel: model}
+	key := admissionCacheKey{Installation: installationID, APIKey: apiKeyID, Session: Digest([]byte(sessionID)), RoutingModel: model}
 	c.mu.Lock()
 	if entry, ok := c.lookup(key); ok {
 		c.mu.Unlock()
