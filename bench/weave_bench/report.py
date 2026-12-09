@@ -87,6 +87,7 @@ class ArmSummary:
     tap_cost_usd: float | None
     tap_served_models: dict[str, int]
     tap_requests: int
+    spend_incomplete: bool = False
 
 
 @dataclass(frozen=True)
@@ -298,10 +299,13 @@ def summarize_arm(
         router_rows.extend(unattributed_router_rows)
         served_models.update(str(r.get(AnalyticsColumn.DECISION_MODEL, "")) for r in router_rows)
 
+    missing_tap_rows = False
     arm_tap_rows: list[TapRow] = []
     unattributed_tap_rows: list[TapRow] = []
     if arm.upstream is Upstream.OPENROUTER:
         arm_tap_rows = [r for r in tap_rows if str(r.get("session_id", "")) in trusted_session_ids]
+        matched_ids = {r["session_id"] for r in arm_tap_rows}
+        missing_tap_rows = any(t.session_id not in matched_ids for t in trials if not t.untrusted_session)
         for trial in trials:
             if not trial.untrusted_session:
                 continue
@@ -397,6 +401,7 @@ def summarize_arm(
         tap_cost_usd=tap_cost_usd,
         tap_served_models=dict(tap_served.most_common()),
         tap_requests=len(arm_tap_rows),
+        spend_incomplete=incomplete_recovery or bool(sessions_without_rows) or missing_tap_rows,
     )
 
 
@@ -441,7 +446,7 @@ def compare(
         pass_at_k_router=router.pass_at_k,
         pass_at_k_control=control.pass_at_k,
         cost_ratio=(router_spend / control_spend) if router_spend and control_spend else None,
-        cost_ratio_incomplete=bool(router.suppress_list_price_fallback or control.suppress_list_price_fallback),
+        cost_ratio_incomplete=router.spend_incomplete or control.spend_incomplete,
     )
 
 

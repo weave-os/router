@@ -28,9 +28,9 @@ def _minutes(seconds: float) -> str:
 
 def _spend_cell(summary: ArmSummary) -> str:
     spend = arm_spend_usd(summary)
-    if spend is None and summary.suppress_list_price_fallback:
+    if spend is None and summary.spend_incomplete:
         return "— incomplete"
-    suffix = " (incomplete)" if summary.suppress_list_price_fallback else ""
+    suffix = " (incomplete)" if summary.spend_incomplete else ""
     if summary.router_billed_usd is not None:
         list_price = (
             f" ({_usd(summary.router_list_price_usd)} list)" if summary.router_list_price_usd is not None else ""
@@ -59,7 +59,7 @@ def _arm_row(summary: ArmSummary) -> str:
     spend = arm_spend_usd(summary)
     rubric = f"{summary.mean_rubric_score:.3f}" if summary.mean_rubric_score is not None else "—"
     if spend is not None and summary.n_trials:
-        per_trial = f"{_usd(spend / summary.n_trials)}{' (incomplete)' if summary.suppress_list_price_fallback else ''}"
+        per_trial = f"{_usd(spend / summary.n_trials)}{' (incomplete)' if summary.spend_incomplete else ''}"
     else:
         per_trial = "—"
     cells = (
