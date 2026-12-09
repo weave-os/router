@@ -134,3 +134,44 @@ func TestOrderedBindingsCustomerKeyedAlternativesPrecedeDeploymentKeys(t *testin
 	}
 	assert.Equal(t, []string{providers.ProviderOpenRouter, providers.ProviderWafer, providers.ProviderFireworks}, providersOf(dispatch.OrderedBindings(req)))
 }
+
+func TestOrderedBindingsForcedTurnReachesForceModelOnlyBinding(t *testing.T) {
+	req := dispatch.BindingRequest{
+		Decision:                 router.Decision{Model: router.ModelGemini4Neon, Provider: providers.ProviderOpenRouter},
+		DeploymentKeyedProviders: keyed(providers.ProviderOpenRouter),
+		UserForced:               true,
+	}
+	got := dispatch.OrderedBindings(req)
+	require.NotEmpty(t, got)
+	assert.Equal(t, providers.ProviderOpenRouter, got[0].Provider)
+	assert.Equal(t, "google/gemini-4-neon", got[0].UpstreamID)
+
+	req.UserForced = false
+	req.ForceModel = true
+	got = dispatch.OrderedBindings(req)
+	require.Len(t, got, 1)
+	assert.Equal(t, providers.ProviderOpenRouter, got[0].Provider)
+	assert.Equal(t, "google/gemini-4-neon", got[0].UpstreamID)
+}
+
+func TestOrderedBindingsUnforcedTurnSkipsForceModelOnlyFallbacks(t *testing.T) {
+	got := dispatch.OrderedBindings(dispatch.BindingRequest{
+		Decision:                 router.Decision{Model: router.ModelGemini4Neon, Provider: providers.ProviderGoogle},
+		DeploymentKeyedProviders: keyed(providers.ProviderOpenRouter),
+	})
+	assert.Equal(t, []string{providers.ProviderGoogle}, providersOf(got), "unforced failover must not reach the force-only OpenRouter binding")
+}
+
+func TestOrderedBindingsWithoutKeyedSetHydratesCatalogBinding(t *testing.T) {
+	got := dispatch.OrderedBindings(dispatch.BindingRequest{
+		Decision:   router.Decision{Model: router.ModelGemini4Neon, Provider: providers.ProviderOpenRouter},
+		ForceModel: true,
+	})
+	require.Len(t, got, 1)
+	assert.Equal(t, "google/gemini-4-neon", got[0].UpstreamID)
+
+	unforced := dispatch.OrderedBindings(dispatch.BindingRequest{
+		Decision: router.Decision{Model: router.ModelGemini4Neon, Provider: providers.ProviderOpenRouter},
+	})
+	assert.Empty(t, unforced, "an unforced decision must never reach the force-only binding")
+}

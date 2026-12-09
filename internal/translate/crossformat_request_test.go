@@ -1404,6 +1404,61 @@ func TestCrossFormat_AnthropicToOpenAI_ReasoningModelOmitsStop(t *testing.T) {
 	assert.False(t, hasStop, "gpt-5.x rejects stop on chat/completions")
 }
 
+func TestCrossFormat_AnthropicToOpenAI_NeonOverOpenRouterKeepsStop(t *testing.T) {
+	body := []byte(`{
+		"model": "claude-sonnet-5",
+		"stream": true,
+		"messages": [{"role": "user", "content": [{"type": "text", "text": "hi"}]}],
+		"stop_sequences": ["STOP"]
+	}`)
+	env, err := translate.ParseAnthropic(body)
+	require.NoError(t, err)
+
+	prep, err := env.PrepareOpenAI(http.Header{}, translate.EmitOptions{
+		TargetModel:    router.ModelGemini4Neon,
+		TargetProvider: "openrouter",
+		Capabilities:   router.Lookup(router.ModelGemini4Neon),
+	})
+	require.NoError(t, err)
+
+	doc := unmarshalBody(t, prep.Body)
+	stop, hasStop := doc["stop"]
+	require.True(t, hasStop, "gemini-family reasoning models accept stop sequences on the chat/completions wire")
+	assert.Equal(t, []interface{}{"STOP"}, stop)
+}
+
+func TestCrossFormat_OpenAIToOpenAI_NeonOverOpenRouterKeepsStop(t *testing.T) {
+	body := []byte(`{
+		"model": "gemini-4-neon",
+		"stream": true,
+		"messages": [{"role": "user", "content": "hi"}],
+		"stop": ["STOP"]
+	}`)
+	env, err := translate.ParseOpenAI(body)
+	require.NoError(t, err)
+
+	prep, err := env.PrepareOpenAI(http.Header{}, translate.EmitOptions{
+		TargetModel:    router.ModelGemini4Neon,
+		TargetProvider: "openrouter",
+		Capabilities:   router.Lookup(router.ModelGemini4Neon),
+	})
+	require.NoError(t, err)
+
+	doc := unmarshalBody(t, prep.Body)
+	stop, hasStop := doc["stop"]
+	require.True(t, hasStop)
+	assert.Equal(t, []interface{}{"STOP"}, stop)
+
+	prepGPT, err := env.PrepareOpenAI(http.Header{}, translate.EmitOptions{
+		TargetModel:    "gpt-5.4-mini",
+		TargetProvider: "openai",
+		Capabilities:   router.Lookup("gpt-5.4-mini"),
+	})
+	require.NoError(t, err)
+	_, gptHasStop := unmarshalBody(t, prepGPT.Body)["stop"]
+	assert.False(t, gptHasStop, "gpt-family reasoning models still reject stop")
+}
+
 func TestCrossFormat_OpenAIToGemini_ScalarFieldsCarriedThrough(t *testing.T) {
 	body := []byte(`{
 		"model": "gpt-4",
