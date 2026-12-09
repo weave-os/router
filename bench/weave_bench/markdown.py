@@ -173,7 +173,7 @@ def render_markdown(report: BenchReport) -> str:
         (s.arm, s.trials_with_spend_claimed_elsewhere) for s in report.arms if s.trials_with_spend_claimed_elsewhere
     ]
     if claimed_elsewhere:
-        lines += ["", "## Trials whose spend was recovered by another arm", ""]
+        lines += ["", "## Trials whose spend was recovered by another arm or trial", ""]
         for arm, trial_names in claimed_elsewhere:
             lines.append(
                 f"- `{arm}`: {len(trial_names)} trials — {', '.join(trial_names[:10])}{' …' if len(trial_names) > 10 else ''}"
