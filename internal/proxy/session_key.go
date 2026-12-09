@@ -72,15 +72,15 @@ func sessionCredentialIdentity(ctx context.Context, apiKeyID string) string {
 }
 
 func deriveSessionKeyForRequest(ctx context.Context, env *translate.RequestEnvelope, apiKeyID string) [sessionpin.SessionKeyLen]byte {
-	if key, ok := sessionpin.ResumedSessionKey(ctx); ok {
-		return key
-	}
 	if thread, ok := ctx.Value(classifierThreadContextKey{}).(router.ClassifierThread); ok {
 		digest := sha256.Sum256([]byte("classifier-thread:" + thread.InstallationID.String() + ":" + thread.ThreadID.String()))
 		return [sessionpin.SessionKeyLen]byte(digest[:sessionpin.SessionKeyLen])
 	}
 	if claims := conversation.PiSessionFromContext(ctx); claims != nil && claims.APIKeyID == apiKeyID && piSessionMatches(ctx, claims, env) {
 		return claims.SessionKey
+	}
+	if key, ok := sessionpin.ResumedSessionKey(ctx); ok {
+		return key
 	}
 	key := deriveSessionKey(env, sessionCredentialIdentity(ctx, apiKeyID), clientSessionIDForRequest(ctx, env))
 	if path := codexSubagentPath(ctx); path != "" {

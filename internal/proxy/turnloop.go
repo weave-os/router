@@ -441,8 +441,8 @@ func (s *Service) runTurnLoop(
 
 	sessionKey := threadSessionKey
 
-	res.PrefixTrimmed = s.lifecycle.Compaction().CheckAndRecord(
-		sessionKey, installationID, res.PinRole,
+	res.PrefixTrimmed = checkHistoryTrim(
+		ctx, s.lifecycle.Compaction(), sessionKey, installationID, res.PinRole,
 		feats.MessageCount, len(env.AssistantToolCallSignatures()),
 	)
 	prefixBroken := s.routing.ResolvePrefixTrimFreeSwitch(ctx) && res.PrefixTrimmed
