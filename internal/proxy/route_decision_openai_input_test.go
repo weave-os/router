@@ -86,6 +86,17 @@ func TestRouteOpenAIRequest_RejectsInputItCannotRoute(t *testing.T) {
 
 	_, err = decider.RouteOpenAIRequest(ctx, router.EndpointAnthropicMessages, []byte(pinTestBody), headers)
 	require.ErrorIs(t, err, router.ErrRouteInputInvalid)
+
+	for _, tc := range []struct {
+		endpoint router.TranslationEndpoint
+		body     string
+	}{
+		{router.EndpointOpenAIResponses, `{"model":"weave-auto","input":[{"type":"mcp_list_tools","server_label":"s","tools":[]}]}`},
+		{router.EndpointOpenAIChat, `{"model":"weave-auto","messages":[null]}`},
+	} {
+		_, err = decider.RouteOpenAIRequest(ctx, tc.endpoint, []byte(tc.body), headers)
+		require.ErrorIs(t, err, router.ErrRouteInputInvalid, tc.body)
+	}
 }
 
 func TestRouteOpenAIRequest_UsageCallbackFeedsTheSessionAndPin(t *testing.T) {
