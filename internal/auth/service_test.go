@@ -1414,6 +1414,6 @@ func TestService_SetInstallationPreferredProvider(t *testing.T) {
 	t.Run("empty provider clears the preference", func(t *testing.T) {
 		err := svc.SetInstallationPreferredProvider(context.Background(), "ext-1", "inst-1", "", allowed)
 		require.NoError(t, err)
-		assert.Equal(t, "", installRepo.preferredProviderByID["inst-1"])
+		assert.Empty(t, installRepo.preferredProviderByID["inst-1"])
 	})
 }

@@ -41,7 +41,8 @@ func (r *preferredProviderInstallationRepo) UpdatePreferredProvider(_ context.Co
 	return nil
 }
 
-func putPreferred(engine *gin.Engine, t *testing.T, preferred string) *httptest.ResponseRecorder {
+func putPreferred(t *testing.T, engine *gin.Engine, preferred string) *httptest.ResponseRecorder {
+	t.Helper()
 	payload, _ := json.Marshal(map[string]any{"preferred": preferred})
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/admin/v1/preferred-provider", bytes.NewReader(payload))
 	req.Header.Set("Content-Type", "application/json")
@@ -52,13 +53,13 @@ func putPreferred(engine *gin.Engine, t *testing.T, preferred string) *httptest.
 
 func TestUpdatePreferredProviderHandler_RejectsUnknownProvider(t *testing.T) {
 	engine := preferredProviderEngine(hmmProviderRoster(), &auth.Installation{ID: "inst-1"}, &preferredProviderInstallationRepo{})
-	assert.Equal(t, http.StatusBadRequest, putPreferred(engine, t, providers.ProviderFireworks).Code)
+	assert.Equal(t, http.StatusBadRequest, putPreferred(t, engine, providers.ProviderFireworks).Code)
 }
 
 func TestUpdatePreferredProviderHandler_RejectsExcludedProvider(t *testing.T) {
 	installation := &auth.Installation{ID: "inst-1", ExcludedProviders: []string{providers.ProviderOpenRouter}}
 	engine := preferredProviderEngine(hmmProviderRoster(), installation, &preferredProviderInstallationRepo{})
-	assert.Equal(t, http.StatusBadRequest, putPreferred(engine, t, providers.ProviderOpenRouter).Code, "an excluded provider can never serve, so preferring it would be a silent no-op")
+	assert.Equal(t, http.StatusBadRequest, putPreferred(t, engine, providers.ProviderOpenRouter).Code, "an excluded provider can never serve, so preferring it would be a silent no-op")
 }
 
 func TestPreferredProviderHandlers_RosterUnavailableIs503(t *testing.T) {
@@ -67,20 +68,20 @@ func TestPreferredProviderHandlers_RosterUnavailableIs503(t *testing.T) {
 	rec := httptest.NewRecorder()
 	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/admin/v1/preferred-provider", nil))
 	assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
-	assert.Equal(t, http.StatusServiceUnavailable, putPreferred(engine, t, providers.ProviderOpenRouter).Code)
+	assert.Equal(t, http.StatusServiceUnavailable, putPreferred(t, engine, providers.ProviderOpenRouter).Code)
 }
 
 func TestUpdatePreferredProviderHandler_SavesAndClearsPreference(t *testing.T) {
 	repo := &preferredProviderInstallationRepo{}
 	engine := preferredProviderEngine(hmmProviderRoster(), &auth.Installation{ID: "inst-1"}, repo)
 
-	rec := putPreferred(engine, t, providers.ProviderOpenRouter)
+	rec := putPreferred(t, engine, providers.ProviderOpenRouter)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Equal(t, providers.ProviderOpenRouter, repo.stored)
 
-	rec = putPreferred(engine, t, "")
+	rec = putPreferred(t, engine, "")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	assert.Equal(t, "", repo.stored, "an empty value clears the preference")
+	assert.Empty(t, repo.stored, "an empty value clears the preference")
 }
 
 func TestGetPreferredProviderHandler_ReturnsStoredValue(t *testing.T) {
