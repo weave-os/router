@@ -182,3 +182,27 @@ func TestRecordDecisionHistoryDropsPriorUsageOnAModelSwitch(t *testing.T) {
 	assert.Equal(t, []int{0, 0, 0, 0, 0}, []int{got.InputTokens, got.CachedReadTokens, got.CachedWriteTokens, got.OutputTokens, got.PromptTokens})
 	assert.False(t, got.OutputLimitReached)
 }
+
+func TestRecordTurnHistoryCountsConsecutiveDebouncedTurns(t *testing.T) {
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	store := newHistoryPinStore()
+	key := [sessionpin.SessionKeyLen]byte{10}
+	role := hmm.HistoryRole(sessionpin.DefaultRole)
+	record := func(plannerReason string) int {
+		hmm.RecordTurnHistory(context.Background(), historyRows(store, now), continuity.TurnHistoryRecord{
+			SessionKey: key, InstallationID: uuid.New(), PinRole: sessionpin.DefaultRole, PlannerReason: plannerReason,
+			Usage: sessionpin.Usage{OutputTokens: 1, ServedModel: "model-a", ServedProvider: "anthropic"},
+		})
+		return hmm.PendingSwitchVotes(store.pins[historyRowKey{key, role}])
+	}
+
+	assert.Equal(t, 1, record(hmm.ReasonSwitchDebounce), "first debounced turn")
+	assert.Equal(t, 2, record(hmm.AppendEffortHysteresisReason(hmm.ReasonSwitchDebounce)), "second consecutive debounced turn")
+	assert.Equal(t, 0, record(hmm.ReasonSwitchConfirmed), "a turn the gate did not debounce resets the count")
+}
+
+func TestIsSwitchDebounceReasonKeepsAppendedReasons(t *testing.T) {
+	assert.True(t, hmm.IsSwitchDebounceReason(hmm.ReasonSwitchDebounce))
+	assert.True(t, hmm.IsSwitchDebounceReason(hmm.AppendEffortHysteresisReason(hmm.ReasonSwitchDebounce)))
+	assert.False(t, hmm.IsSwitchDebounceReason(hmm.ReasonPhaseChange))
+}

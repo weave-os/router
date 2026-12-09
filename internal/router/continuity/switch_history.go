@@ -23,6 +23,7 @@ type TurnHistoryRecord struct {
 	Fresh          router.Decision
 	Decision       router.Decision
 	Usage          sessionpin.Usage
+	PlannerReason  string
 }
 
 type RouteUsageRecord struct {

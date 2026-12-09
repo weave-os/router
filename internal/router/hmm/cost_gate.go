@@ -28,6 +28,8 @@ const (
 	ReasonConfidentUpgrade     = "hmm_confident_upgrade"
 	ReasonUpgradeConfidenceLow = "hmm_upgrade_confidence_low"
 	ReasonPhaseChange          = "hmm_phase_change"
+	ReasonSwitchDebounce       = "hmm_switch_debounce"
+	ReasonSwitchConfirmed      = "hmm_switch_confirmed"
 )
 
 func (g CostGate) Decide(input CostGateInput) (sessionpin.Pin, planner.Decision, bool) {
@@ -69,8 +71,26 @@ func (g CostGate) Decide(input CostGateInput) (sessionpin.Pin, planner.Decision,
 	if phaseChanged && plan.Outcome == planner.OutcomeSwitch && plan.Reason == planner.ReasonEVPositive {
 		plan.Reason = ReasonPhaseChange
 	}
+	plan = g.debounceSwitch(plan, stayPin, input)
 
 	return stayPin, plan, plan.Outcome == planner.OutcomeStay && stayPin.Model != input.Fresh.Model
+}
+
+func IsSwitchDebounceReason(reason string) bool {
+	return reason == ReasonSwitchDebounce || strings.HasPrefix(reason, ReasonSwitchDebounce+"+")
+}
+
+func (g CostGate) debounceSwitch(plan planner.Decision, stayPin sessionpin.Pin, input CostGateInput) planner.Decision {
+	pending := PendingSwitchVotes(input.HMMHistory)
+	if g.SwitchDebounceTurns < 2 || stayPin.Model == input.Fresh.Model || pending == 0 && plan.Outcome != planner.OutcomeSwitch {
+		return plan
+	}
+	if pending+1 < g.SwitchDebounceTurns {
+		plan.Outcome, plan.Reason = planner.OutcomeStay, ReasonSwitchDebounce
+	} else {
+		plan.Outcome, plan.Reason = planner.OutcomeSwitch, ReasonSwitchConfirmed
+	}
+	return plan
 }
 
 func (g CostGate) Serve(input CostGateInput, priorServedModel string) continuity.CostGateServe {

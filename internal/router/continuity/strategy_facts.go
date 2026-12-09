@@ -105,6 +105,7 @@ type CostGateConfig struct {
 	AvailableModels            map[string]struct{}
 	RegisteredProviders        func() map[string]struct{}
 	UpgradeConfidenceThreshold float64
+	SwitchDebounceTurns        int
 }
 
 type CostGateInput struct {
@@ -132,6 +133,7 @@ type AuthoritativeConfig struct {
 	DowngradeGate                  bool
 	DowngradeHysteresisTurns       int
 	DowngradeHysteresisShadowTurns int
+	CostGateSwitchDebounceTurns    int
 	AuthorityCacheShadow           bool
 }
 

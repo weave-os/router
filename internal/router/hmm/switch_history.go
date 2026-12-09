@@ -41,13 +41,20 @@ func LoadHistory(ctx context.Context, rows continuity.HistoryRows, sessionKey [s
 func RecordTurnHistory(ctx context.Context, rows continuity.HistoryRows, rec continuity.TurnHistoryRecord) (role string, usageRecorded bool) {
 	usage := rec.Usage
 	hasUsage := usage.InputTokens != 0 || usage.OutputTokens != 0 || usage.CachedWriteTokens != 0 || usage.CachedReadTokens != 0
-	historyProvider := usage.ServedProvider
-	if !hasUsage {
-		if prior := LoadHistory(ctx, rows, rec.SessionKey, rec.PinRole); prior.Provider != "" {
-			historyProvider = prior.Provider
-		}
+	debounced := IsSwitchDebounceReason(rec.PlannerReason)
+	var prior sessionpin.Pin
+	if !hasUsage || debounced {
+		prior = LoadHistory(ctx, rows, rec.SessionKey, rec.PinRole)
 	}
-	role = upsertHistory(ctx, rows, rec, historyProvider)
+	historyProvider := usage.ServedProvider
+	if !hasUsage && prior.Provider != "" {
+		historyProvider = prior.Provider
+	}
+	pendingSwitchVotes := 0
+	if debounced {
+		pendingSwitchVotes = PendingSwitchVotes(prior) + 1
+	}
+	role = upsertHistory(ctx, rows, rec, historyProvider, pendingSwitchVotes)
 	if !hasUsage {
 		return role, false
 	}
@@ -69,7 +76,7 @@ func RecordDecisionHistory(ctx context.Context, rows continuity.HistoryRows, rec
 		usage.PromptTokens = routingpolicy.PriorPromptTokens(prior)
 		usage.OutputLimitReached = candidates.MaxedOutServedModel(prior) != ""
 	}
-	role := upsertHistory(ctx, rows, rec, rec.Usage.ServedProvider)
+	role := upsertHistory(ctx, rows, rec, rec.Usage.ServedProvider, PendingSwitchVotes(prior))
 	return writeHistoryUsage(ctx, rows, rec.SessionKey, role, usage, rec.Usage.EndedAt)
 }
 
@@ -94,19 +101,24 @@ func RecordRouteUsage(ctx context.Context, rows continuity.HistoryRows, rec cont
 	return err == nil, err
 }
 
-func upsertHistory(ctx context.Context, rows continuity.HistoryRows, rec continuity.TurnHistoryRecord, provider string) string {
+func upsertHistory(ctx context.Context, rows continuity.HistoryRows, rec continuity.TurnHistoryRecord, provider string, pendingSwitchVotes int) string {
 	role := HistoryRole(rec.PinRole)
 	routingpolicy.NewSessionPins(rows.Store, rows.Now, rows.Strategy).Upsert(ctx, sessionpin.Pin{
-		SessionKey:     rec.SessionKey,
-		Role:           role,
-		InstallationID: rec.InstallationID,
-		Provider:       provider,
-		Reason:         historyStoredReason(rec.Fresh, rec.Decision),
-		Strategy:       rows.Strategy,
-		TurnCount:      1,
-		PinnedUntil:    routingpolicy.PinExpiry(HistoryReason, rows.Now()),
+		SessionKey:              rec.SessionKey,
+		Role:                    role,
+		InstallationID:          rec.InstallationID,
+		Provider:                provider,
+		Reason:                  historyStoredReason(rec.Fresh, rec.Decision),
+		Strategy:                rows.Strategy,
+		TurnCount:               1,
+		PinnedUntil:             routingpolicy.PinExpiry(HistoryReason, rows.Now()),
+		ConsecutiveUpgradeVotes: pendingSwitchVotes,
 	})
 	return role
+}
+
+func PendingSwitchVotes(history sessionpin.Pin) int {
+	return history.ConsecutiveUpgradeVotes
 }
 
 func writeHistoryUsage(ctx context.Context, rows continuity.HistoryRows, sessionKey [sessionpin.SessionKeyLen]byte, role string, usage sessionpin.Usage, endedAt time.Time) bool {

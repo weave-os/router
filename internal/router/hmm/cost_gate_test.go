@@ -128,3 +128,63 @@ func TestHMMCostGateDecideSwitchesOnPricierPhaseChange(t *testing.T) {
 	assert.Equal(t, planner.OutcomeSwitch, plan.Outcome)
 	assert.Equal(t, hmm.ReasonPhaseChange, plan.Reason)
 }
+
+func TestHMMCostGateSwitchDebounceHoldsUntilConsecutiveVotes(t *testing.T) {
+	gate := hmmGate()
+	gate.SwitchDebounceTurns = 2
+	cases := []struct {
+		name        string
+		gate        hmm.CostGate
+		priorVotes  int
+		wantOutcome planner.Outcome
+		wantReason  string
+		wantSticky  bool
+	}{
+		{"first request for another model is held", gate, 0, planner.OutcomeStay, hmm.ReasonSwitchDebounce, true},
+		{"second consecutive request switches", gate, 1, planner.OutcomeSwitch, hmm.ReasonSwitchConfirmed, false},
+		{"off by default", hmmGate(), 0, planner.OutcomeSwitch, hmm.ReasonPhaseChange, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			history := hmmPin("hmm_policy", time.Hour)
+			history.ConsecutiveUpgradeVotes = tc.priorVotes
+			stay, plan, sticky := tc.gate.Decide(hmm.CostGateInput{
+				ActivePin:            hmmPin("hmm_policy", time.Minute),
+				HMMHistory:           history,
+				Fresh:                router.Decision{Provider: providers.ProviderAnthropic, Model: otherModel, Reason: "hmm_policy:tool_execution"},
+				EstimatedInputTokens: 1000,
+				Now:                  gateNow,
+			})
+			assert.Equal(t, stayModel, stay.Model)
+			assert.Equal(t, tc.wantOutcome, plan.Outcome)
+			assert.Equal(t, tc.wantReason, plan.Reason)
+			assert.Equal(t, tc.wantSticky, sticky)
+		})
+	}
+}
+
+func TestHMMCostGateSwitchDebounceKeepsCountingWhenTheGateWouldStay(t *testing.T) {
+	gate := hmmGate()
+	gate.SwitchDebounceTurns = 3
+	fresh := router.Decision{Provider: providers.ProviderAnthropic, Model: otherModel, Reason: "hmm_policy"}
+	decide := func(votes int, fresh router.Decision) planner.Decision {
+		history := hmmPin("hmm_policy", time.Hour)
+		history.ConsecutiveUpgradeVotes = votes
+		_, plan, _ := gate.Decide(hmm.CostGateInput{
+			ActivePin: hmmPin("hmm_policy", time.Minute), HMMHistory: history, Fresh: fresh,
+			EstimatedInputTokens: 1000, Now: gateNow,
+		})
+		return plan
+	}
+
+	assert.Equal(t, hmm.ReasonUpgradeConfidenceLow, decide(0, fresh).Reason, "no debounce in progress leaves the gate's stay")
+	assert.Equal(t, planner.Decision{Outcome: planner.OutcomeStay, Reason: hmm.ReasonSwitchDebounce}, pick(decide(1, fresh)))
+	assert.Equal(t, planner.Decision{Outcome: planner.OutcomeSwitch, Reason: hmm.ReasonSwitchConfirmed}, pick(decide(2, fresh)))
+	stay := fresh
+	stay.Model = stayModel
+	assert.NotEqual(t, hmm.ReasonSwitchDebounce, decide(1, stay).Reason, "the classifier returning to the served model ends the debounce")
+}
+
+func pick(plan planner.Decision) planner.Decision {
+	return planner.Decision{Outcome: plan.Outcome, Reason: plan.Reason}
+}

@@ -23,6 +23,7 @@ const (
 	envHMMDowngradeHysteresisTurns       = "ROUTER_HMM_DOWNGRADE_HYSTERESIS_TURNS"
 	envHMMDowngradeHysteresisShadowTurns = "ROUTER_HMM_DOWNGRADE_HYSTERESIS_SHADOW_TURNS"
 	envHMMAuthorityCacheShadow           = "ROUTER_HMM_AUTHORITY_CACHE_SHADOW"
+	envHMMCostGateSwitchDebounceTurns    = "ROUTER_HMM_COST_GATE_SWITCH_DEBOUNCE_TURNS"
 
 	defaultHMMDowngradeHysteresisShadowTurns = 2
 )
@@ -44,6 +45,7 @@ func hmmConfigFromEnv() (hmm.Config, error) {
 	cfg.DowngradeGate = config.GetOr(envHMMDowngradeGate, boolDefault(cfg.DowngradeGate)) == "true"
 	cfg.DowngradeHysteresisTurns = parseEnvNonNegativeInt(envHMMDowngradeHysteresisTurns, cfg.DowngradeHysteresisTurns)
 	cfg.DowngradeHysteresisShadowTurns = parseEnvNonNegativeInt(envHMMDowngradeHysteresisShadowTurns, defaultHMMDowngradeHysteresisShadowTurns)
+	cfg.CostGateSwitchDebounceTurns = parseEnvNonNegativeInt(envHMMCostGateSwitchDebounceTurns, cfg.CostGateSwitchDebounceTurns)
 	cfg.AuthorityCacheShadow = config.GetOr(envHMMAuthorityCacheShadow, boolDefault(cfg.AuthorityCacheShadow)) == "true"
 	if cfg.UpgradeShadow, err = upgradeShadowConfigFromEnv(); err != nil {
 		return cfg, err
