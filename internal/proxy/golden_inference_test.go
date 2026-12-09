@@ -24,8 +24,8 @@ import (
 const (
 	goldenAnthropicModel = "claude-haiku-4-5"
 	goldenSiblingModel   = "claude-opus-4-7"
-	goldenCompatModel    = "deepseek/deepseek-v4.1-flash"
-	goldenCompatWire     = "accounts/fireworks/models/deepseek-v4p1-flash"
+	goldenCompatModel    = "deepseek/deepseek-v4-pro"
+	goldenCompatWire     = "accounts/fireworks/models/deepseek-v4-pro"
 	goldenSubscription   = "sk-ant-oat01-golden-subscription"
 )
 

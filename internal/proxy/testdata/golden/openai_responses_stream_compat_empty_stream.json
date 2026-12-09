@@ -6,7 +6,7 @@
       "routing_decisions": [
         {
           "requested_model": "gpt-5",
-          "model": "deepseek/deepseek-v4.1-flash",
+          "model": "deepseek/deepseek-v4-pro",
           "provider": "fireworks",
           "reason": "golden_route"
         }
@@ -14,7 +14,7 @@
       "dispatch_attempts": [
         {
           "provider": "fireworks",
-          "wire_model": "deepseek/deepseek-v4.1-flash",
+          "wire_model": "deepseek/deepseek-v4-pro",
           "outbound_body": {
             "max_tokens": 131072,
             "messages": [
@@ -23,7 +23,7 @@
                 "role": "user"
               }
             ],
-            "model": "deepseek/deepseek-v4.1-flash",
+            "model": "deepseek/deepseek-v4-pro",
             "stream": true,
             "stream_options": {
               "include_usage": true
@@ -45,10 +45,9 @@
             "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
-            "BindingIndex": 1,
-            "CatalogID": "deepseek/deepseek-v4.1-flash",
+            "CatalogID": "deepseek/deepseek-v4-pro",
             "Provider": "fireworks",
-            "UpstreamID": "accounts/fireworks/models/deepseek-v4p1-flash"
+            "UpstreamID": "accounts/fireworks/models/deepseek-v4-pro"
           }
         }
       ],
@@ -62,7 +61,7 @@
           "X-Router-Context-Version": "1",
           "X-Router-Context-Window": "1048576",
           "X-Router-Decision": "golden_route",
-          "X-Router-Model": "deepseek/deepseek-v4.1-flash",
+          "X-Router-Model": "deepseek/deepseek-v4-pro",
           "X-Router-Provider": "fireworks"
         },
         "events": [
@@ -71,7 +70,7 @@
             "data": {
               "response": {
                 "id": "resp_\u003cid\u003e",
-                "model": "deepseek/deepseek-v4.1-flash",
+                "model": "deepseek/deepseek-v4-pro",
                 "object": "response",
                 "status": "in_progress"
               },
@@ -113,7 +112,7 @@
             "event": "response.output_text.delta",
             "data": {
               "content_index": 0,
-              "delta": "⁣⁠⁣⁠✦ **Weave Router** → deepseek/deepseek-v4.1-flash · best pick for this turn\n\n",
+              "delta": "⁣⁠⁣⁠✦ **Weave Router** → deepseek/deepseek-v4-pro · best pick for this turn\n\n",
               "item_id": "msg_\u003cid\u003e",
               "output_index": 0,
               "sequence_number": 3,
@@ -127,7 +126,7 @@
               "item_id": "msg_\u003cid\u003e",
               "output_index": 0,
               "sequence_number": 4,
-              "text": "⁣⁠⁣⁠✦ **Weave Router** → deepseek/deepseek-v4.1-flash · best pick for this turn\n\n",
+              "text": "⁣⁠⁣⁠✦ **Weave Router** → deepseek/deepseek-v4-pro · best pick for this turn\n\n",
               "type": "response.output_text.done"
             }
           },
@@ -139,7 +138,7 @@
               "output_index": 0,
               "part": {
                 "annotations": [],
-                "text": "⁣⁠⁣⁠✦ **Weave Router** → deepseek/deepseek-v4.1-flash · best pick for this turn\n\n",
+                "text": "⁣⁠⁣⁠✦ **Weave Router** → deepseek/deepseek-v4-pro · best pick for this turn\n\n",
                 "type": "output_text"
               },
               "sequence_number": 5,
@@ -153,7 +152,7 @@
                 "content": [
                   {
                     "annotations": [],
-                    "text": "⁣⁠⁣⁠✦ **Weave Router** → deepseek/deepseek-v4.1-flash · best pick for this turn\n\n",
+                    "text": "⁣⁠⁣⁠✦ **Weave Router** → deepseek/deepseek-v4-pro · best pick for this turn\n\n",
                     "type": "output_text"
                   }
                 ],
@@ -176,14 +175,14 @@
                   "message": "Upstream call failed."
                 },
                 "id": "resp_\u003cid\u003e",
-                "model": "deepseek/deepseek-v4.1-flash",
+                "model": "deepseek/deepseek-v4-pro",
                 "object": "response",
                 "output": [
                   {
                     "content": [
                       {
                         "annotations": [],
-                        "text": "⁣⁠⁣⁠✦ **Weave Router** → deepseek/deepseek-v4.1-flash · best pick for this turn\n\n",
+                        "text": "⁣⁠⁣⁠✦ **Weave Router** → deepseek/deepseek-v4-pro · best pick for this turn\n\n",
                         "type": "output_text"
                       }
                     ],
@@ -224,7 +223,7 @@
               null,
               1
             ],
-            "Model": "deepseek/deepseek-v4.1-flash",
+            "Model": "deepseek/deepseek-v4-pro",
             "Provider": "fireworks",
             "Reason": "golden_route",
             "Role": "default_high",
@@ -239,7 +238,7 @@
           "EntryType": "inference",
           "FeeEntryType": "byok_fee",
           "OrganizationID": "golden-org",
-          "RouterModel": "deepseek/deepseek-v4.1-flash"
+          "RouterModel": "deepseek/deepseek-v4-pro"
         }
       ],
       "telemetry": [
@@ -253,18 +252,18 @@
             "output_reserve_tokens": 8000,
             "request_id": "\u003cuuid\u003e",
             "requested_model": "gpt-5",
-            "served_model": "deepseek/deepseek-v4.1-flash",
+            "served_model": "deepseek/deepseek-v4-pro",
             "version": 1
           },
-          "DecisionModel": "deepseek/deepseek-v4.1-flash",
+          "DecisionModel": "deepseek/deepseek-v4-pro",
           "DecisionProvider": "fireworks",
           "DecisionReason": "golden_route",
           "EmbedInput": "only_user_message",
           "EstimatedInputTokens": 1,
-          "FinalModelFamily": "deepseek/deepseek-v-flash",
-          "FreshDecisionModel": "deepseek/deepseek-v4.1-flash",
+          "FinalModelFamily": "deepseek/deepseek-v-pro",
+          "FreshDecisionModel": "deepseek/deepseek-v4-pro",
           "InstallationID": "00000000-0000-4000-8000-000000000001",
-          "IntendedModelFamily": "deepseek/deepseek-v-flash",
+          "IntendedModelFamily": "deepseek/deepseek-v-pro",
           "PinTier": "miss",
           "PlannerOutcome": "switch",
           "PlannerReason": "no_pin",

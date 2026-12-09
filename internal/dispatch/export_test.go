@@ -9,7 +9,3 @@ const (
 	EarlyStopHoldCap = earlyStopHoldCap
 	EarlyStopHoldMax = earlyStopHoldMax
 )
-
-func ShouldStrikeBindingForTest(err error, consecutive int) bool {
-	return shouldStrikeBinding(err, consecutive)
-}

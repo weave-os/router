@@ -37,7 +37,7 @@ const anthropicMessageSSE = "event: message_start\ndata: {\"type\":\"message_sta
 	"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
 
 // TestProxyMessages_OSSOutageFailsOverToBaselineAnthropic: when a cost-routed
-// OSS model (deepseek/deepseek-v4.1-flash) fails on every binding, the turn
+// OSS model (deepseek/deepseek-v4-pro) fails on every binding, the turn
 // re-dispatches the requested model (claude-opus-4-8) on Anthropic instead of
 // surfacing "model may not exist" (the Redwood demo double outage).
 func TestProxyMessages_OSSOutageFailsOverToBaselineAnthropic(t *testing.T) {
@@ -85,7 +85,7 @@ func TestProxyMessages_OSSOutageFailsOverToBaselineAnthropic(t *testing.T) {
 	tel := newCaptureTelemetry()
 	svc := proxy.WithStrategyPorts(proxy.NewService(
 
-		&fakeRouter{decision: router.Decision{Provider: "fireworks", Model: "deepseek/deepseek-v4.1-flash"}},
+		&fakeRouter{decision: router.Decision{Provider: "fireworks", Model: "deepseek/deepseek-v4-pro"}},
 		dispatch.NewClients(map[string]providers.Client{
 			"fireworks":  openaicompat.NewClient("test-fw-key", fireworks.URL),
 			"openrouter": openaicompat.NewClient("test-or-key", openrouter.URL),
@@ -127,7 +127,7 @@ func TestProxyMessages_OSSOutageFailsOverToBaselineAnthropic(t *testing.T) {
 	var contextSnapshot turnrecord.ContextSnapshot
 	require.NoError(t, json.Unmarshal(telemetryRow.ContextSnapshot, &contextSnapshot))
 	assert.Equal(t, "claude-opus-4-8", contextSnapshot.ServedModel)
-	initialMarker := strings.Index(respBody, "deepseek/deepseek-v4.1-flash")
+	initialMarker := strings.Index(respBody, "deepseek/deepseek-v4-pro")
 	fallbackMarker := strings.Index(respBody, "claude-opus-4-8")
 	require.Equal(t, -1, initialMarker, "failed initial decision marker stays hidden")
 	require.NotEqual(t, -1, fallbackMarker, "fallback correction names the serving model")
@@ -172,7 +172,7 @@ func TestProxyMessages_AuthoritativePolicyNeverChangesModelOnFailover(t *testing
 	strategy := router.Strategy("authoritative-failover-test")
 	policyRouter := &fakeRouter{decision: router.Decision{
 		Provider: providers.ProviderFireworks,
-		Model:    "deepseek/deepseek-v4.1-flash",
+		Model:    "deepseek/deepseek-v4-pro",
 		Reason:   "authoritative-test_policy",
 		Metadata: &router.RoutingMetadata{
 			RouteID:                       "route-authoritative",
@@ -281,7 +281,7 @@ func TestProxyMessages_OSSOutageNoBaselineWhenRequestedModelIsOSS(t *testing.T) 
 	defer openrouter.Close()
 
 	svc := proxy.WithStrategyPorts(proxy.NewService(
-		&fakeRouter{decision: router.Decision{Provider: "fireworks", Model: "deepseek/deepseek-v4.1-flash"}},
+		&fakeRouter{decision: router.Decision{Provider: "fireworks", Model: "deepseek/deepseek-v4-pro"}},
 		dispatch.NewClients(map[string]providers.Client{
 			"fireworks":  openaicompat.NewClient("k", fireworks.URL),
 			"openrouter": openaicompat.NewClient("k", openrouter.URL),
@@ -295,7 +295,7 @@ func TestProxyMessages_OSSOutageNoBaselineWhenRequestedModelIsOSS(t *testing.T) 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	// Caller requested the OSS model directly: baseline == routed model.
-	body := []byte(`{"model":"deepseek/deepseek-v4.1-flash","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+	body := []byte(`{"model":"deepseek/deepseek-v4-pro","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
 
 	_ = svc.ProxyMessages(context.Background(), body, rec, req)
 	assert.Equal(t, 0, anthropicCount, "baseline failover must not fire when the caller requested the OSS model")
@@ -323,7 +323,7 @@ func TestProxyMessages_OSSOutageNoBaselineWhenAnthropicExcluded(t *testing.T) {
 	defer openrouter.Close()
 
 	svc := proxy.WithStrategyPorts(proxy.NewService(
-		&fakeRouter{decision: router.Decision{Provider: "fireworks", Model: "deepseek/deepseek-v4.1-flash"}},
+		&fakeRouter{decision: router.Decision{Provider: "fireworks", Model: "deepseek/deepseek-v4-pro"}},
 		dispatch.NewClients(map[string]providers.Client{
 			"fireworks":  openaicompat.NewClient("k", fireworks.URL),
 			"openrouter": openaicompat.NewClient("k", openrouter.URL),
@@ -362,7 +362,7 @@ func TestProxyMessages_FailedBaselineReportsAnthropicProvider(t *testing.T) {
 
 	tel := newCaptureTelemetry()
 	svc := proxy.WithStrategyPorts(proxy.NewService(
-		&fakeRouter{decision: router.Decision{Provider: "fireworks", Model: "deepseek/deepseek-v4.1-flash"}},
+		&fakeRouter{decision: router.Decision{Provider: "fireworks", Model: "deepseek/deepseek-v4-pro"}},
 		dispatch.NewClients(map[string]providers.Client{
 			"fireworks":  openaicompat.NewClient("k", fireworks.URL),
 			"openrouter": openaicompat.NewClient("k", openrouter.URL),
@@ -428,7 +428,7 @@ func TestProxyMessages_AuthoritativePolicyFailsOverOnCapabilityRejection(t *test
 	strategy := router.Strategy("authoritative-capability-test")
 	policyRouter := &fakeRouter{decision: router.Decision{
 		Provider: providers.ProviderFireworks,
-		Model:    "deepseek/deepseek-v4.1-flash",
+		Model:    "deepseek/deepseek-v4-pro",
 		Reason:   "authoritative-capability_policy",
 		Metadata: &router.RoutingMetadata{
 			RouteID:                       "route-capability",

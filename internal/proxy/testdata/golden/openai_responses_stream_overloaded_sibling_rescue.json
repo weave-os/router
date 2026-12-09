@@ -86,7 +86,7 @@
         },
         {
           "provider": "fireworks",
-          "wire_model": "deepseek/deepseek-v4.1-flash",
+          "wire_model": "deepseek/deepseek-v4-pro",
           "outbound_body": {
             "max_tokens": 131072,
             "messages": [
@@ -95,7 +95,7 @@
                 "role": "user"
               }
             ],
-            "model": "deepseek/deepseek-v4.1-flash",
+            "model": "deepseek/deepseek-v4-pro",
             "stream": true,
             "stream_options": {
               "include_usage": true
@@ -182,10 +182,9 @@
             "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
-            "BindingIndex": 1,
-            "CatalogID": "deepseek/deepseek-v4.1-flash",
+            "CatalogID": "deepseek/deepseek-v4-pro",
             "Provider": "fireworks",
-            "UpstreamID": "accounts/fireworks/models/deepseek-v4p1-flash"
+            "UpstreamID": "accounts/fireworks/models/deepseek-v4-pro"
           }
         }
       ],
@@ -338,7 +337,7 @@
             "event": "response.output_text.delta",
             "data": {
               "content_index": 0,
-              "delta": "⁣⁠⁣⁠✦ **Weave Router** → deepseek/deepseek-v4.1-flash · switched after claude-opus-4-7 returned a 529\n\n↳ switched: Anthropic returned a 529 (provider issue)\n\n",
+              "delta": "⁣⁠⁣⁠✦ **Weave Router** → deepseek/deepseek-v4-pro · switched after claude-opus-4-7 returned a 529\n\n↳ switched: Anthropic returned a 529 (provider issue)\n\n",
               "item_id": "msg_\u003cid\u003e",
               "output_index": 1,
               "sequence_number": 9,
@@ -352,7 +351,7 @@
               "item_id": "msg_\u003cid\u003e",
               "output_index": 1,
               "sequence_number": 10,
-              "text": "⁣⁠⁣⁠✦ **Weave Router** → deepseek/deepseek-v4.1-flash · switched after claude-opus-4-7 returned a 529\n\n↳ switched: Anthropic returned a 529 (provider issue)\n\n",
+              "text": "⁣⁠⁣⁠✦ **Weave Router** → deepseek/deepseek-v4-pro · switched after claude-opus-4-7 returned a 529\n\n↳ switched: Anthropic returned a 529 (provider issue)\n\n",
               "type": "response.output_text.done"
             }
           },
@@ -364,7 +363,7 @@
               "output_index": 1,
               "part": {
                 "annotations": [],
-                "text": "⁣⁠⁣⁠✦ **Weave Router** → deepseek/deepseek-v4.1-flash · switched after claude-opus-4-7 returned a 529\n\n↳ switched: Anthropic returned a 529 (provider issue)\n\n",
+                "text": "⁣⁠⁣⁠✦ **Weave Router** → deepseek/deepseek-v4-pro · switched after claude-opus-4-7 returned a 529\n\n↳ switched: Anthropic returned a 529 (provider issue)\n\n",
                 "type": "output_text"
               },
               "sequence_number": 11,
@@ -378,7 +377,7 @@
                 "content": [
                   {
                     "annotations": [],
-                    "text": "⁣⁠⁣⁠✦ **Weave Router** → deepseek/deepseek-v4.1-flash · switched after claude-opus-4-7 returned a 529\n\n↳ switched: Anthropic returned a 529 (provider issue)\n\n",
+                    "text": "⁣⁠⁣⁠✦ **Weave Router** → deepseek/deepseek-v4-pro · switched after claude-opus-4-7 returned a 529\n\n↳ switched: Anthropic returned a 529 (provider issue)\n\n",
                     "type": "output_text"
                   }
                 ],
@@ -485,7 +484,7 @@
             "data": {
               "response": {
                 "id": "resp_\u003cid\u003e",
-                "model": "deepseek/deepseek-v4.1-flash",
+                "model": "deepseek/deepseek-v4-pro",
                 "object": "response",
                 "output": [
                   {
@@ -505,7 +504,7 @@
                     "content": [
                       {
                         "annotations": [],
-                        "text": "⁣⁠⁣⁠✦ **Weave Router** → deepseek/deepseek-v4.1-flash · switched after claude-opus-4-7 returned a 529\n\n↳ switched: Anthropic returned a 529 (provider issue)\n\n",
+                        "text": "⁣⁠⁣⁠✦ **Weave Router** → deepseek/deepseek-v4-pro · switched after claude-opus-4-7 returned a 529\n\n↳ switched: Anthropic returned a 529 (provider issue)\n\n",
                         "type": "output_text"
                       }
                     ],
@@ -581,7 +580,7 @@
             "MessageCount": 1,
             "OutputTokens": 7,
             "PromptTokens": 12,
-            "ServedModel": "deepseek/deepseek-v4.1-flash",
+            "ServedModel": "deepseek/deepseek-v4-pro",
             "ServedProvider": "fireworks",
             "Strategy": "hmm_embedding"
           }
@@ -600,22 +599,22 @@
       "billing": [
         {
           "APIKeyID": "golden-key",
-          "DeltaUsdMicros": -7,
+          "DeltaUsdMicros": -45,
           "EntryType": "inference",
           "FeeEntryType": "byok_fee",
-          "NotionalCostMicros": 7,
+          "NotionalCostMicros": 45,
           "OrganizationID": "golden-org",
-          "RouterModel": "deepseek/deepseek-v4.1-flash"
+          "RouterModel": "deepseek/deepseek-v4-pro"
         }
       ],
       "telemetry": [
         {
           "APIKeyID": "golden-key",
-          "ActualInputCostUSD": 0.00000264,
-          "ActualOutputCostUSD": 0.00000462,
+          "ActualInputCostUSD": 0.00002088,
+          "ActualOutputCostUSD": 0.00002436,
           "CandidateModels": [
             "claude-opus-4-7",
-            "deepseek/deepseek-v4.1-flash"
+            "deepseek/deepseek-v4-pro"
           ],
           "CaptureMode": "off",
           "ContextSnapshot": {
@@ -625,18 +624,18 @@
             "output_reserve_tokens": 8000,
             "request_id": "\u003cuuid\u003e",
             "requested_model": "gpt-5",
-            "served_model": "deepseek/deepseek-v4.1-flash",
+            "served_model": "deepseek/deepseek-v4-pro",
             "version": 1
           },
           "CrossFormat": true,
-          "DecisionModel": "deepseek/deepseek-v4.1-flash",
+          "DecisionModel": "deepseek/deepseek-v4-pro",
           "DecisionProvider": "fireworks",
           "DecisionReason": "sibling_failover",
           "EmbedInput": "only_user_message",
           "EstimatedInputTokens": 1,
           "FailoverAttempted": true,
           "FailoverUsed": true,
-          "FinalModelFamily": "deepseek/deepseek-v-flash",
+          "FinalModelFamily": "deepseek/deepseek-v-pro",
           "FreshDecisionModel": "claude-opus-4-7",
           "InputTokens": 12,
           "InstallationID": "00000000-0000-4000-8000-000000000001",

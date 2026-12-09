@@ -27,15 +27,20 @@ func TestBindingCooldownClassifier(t *testing.T) {
 	}{
 		{name: "model_not_found code", err: bindingNotFound(`{"code":"model_not_found"}`), consecutive: 1, want: true},
 		{name: "model not found", err: bindingNotFound(`{"message":"model not found"}`), consecutive: 1, want: true},
-		{name: "model does not exist", err: bindingNotFound(`{"message":"model does not exist"}`), consecutive: 1, want: true},
+		{name: "model does not exist", err: bindingNotFound(`{"error":{"message":"The model does not exist"}}`), consecutive: 1, want: true},
 		{name: "generic 404 first strike", err: bindingNotFound(`{"message":"route not found"}`), consecutive: 1},
 		{name: "generic 404 second consecutive strike", err: bindingNotFound(`{"message":"route not found"}`), consecutive: 2, want: true},
-		{name: "non 404", err: &providers.UpstreamErrorResponse{Status: http.StatusBadGateway}, consecutive: 2},
+		{name: "non 404", err: &providers.UpstreamErrorResponse{Status: http.StatusBadGateway, Body: []byte(`{"code":"model_not_found"}`)}, consecutive: 2},
 		{name: "unbuffered 404", err: &providers.UpstreamStatusError{Status: http.StatusNotFound}, consecutive: 2},
 	}
+	now := time.Date(2026, 12, 3, 16, 0, 0, 0, time.UTC)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, dispatch.ShouldStrikeBindingForTest(tc.err, tc.consecutive))
+			engine := dispatch.NewEngine(nil)
+			for attempt := 0; attempt < tc.consecutive; attempt++ {
+				engine.ObserveBindingFailure(multiBindingModel, providers.ProviderFireworks, tc.err, now)
+			}
+			assert.Equal(t, tc.want, engine.CooledProviders(multiBindingModel, now)[providers.ProviderFireworks])
 		})
 	}
 }
@@ -46,6 +51,9 @@ func TestBindingCooldownTracksKnownNonGatewayBindings(t *testing.T) {
 	engine.ObserveBindingFailure(multiBindingModel, providers.ProviderFireworks, bindingNotFound(`{"code":"model_not_found"}`), now)
 	assert.True(t, engine.CooledProviders(multiBindingModel, now)[providers.ProviderFireworks])
 	assert.Empty(t, engine.CooledProviders("unknown-model", now))
+
+	engine.ObserveBindingFailure(multiBindingModel, providers.ProviderAnthropicGateway, bindingNotFound(`{"code":"model_not_found"}`), now)
+	assert.Empty(t, engine.CooledProviders(multiBindingModel, now)[providers.ProviderAnthropicGateway])
 
 	engine.ClearBinding(multiBindingModel, providers.ProviderFireworks)
 	assert.Empty(t, engine.CooledProviders(multiBindingModel, now))

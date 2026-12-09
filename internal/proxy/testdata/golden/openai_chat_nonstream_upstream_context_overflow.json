@@ -116,7 +116,7 @@
           "APIKeyID": "golden-key",
           "CandidateModels": [
             "claude-opus-4-7",
-            "deepseek/deepseek-v4.1-flash"
+            "deepseek/deepseek-v4-pro"
           ],
           "CaptureMode": "off",
           "CrossFormat": true,

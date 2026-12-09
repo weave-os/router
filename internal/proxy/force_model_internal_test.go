@@ -202,7 +202,7 @@ func TestResolveForceModel(t *testing.T) {
 			name:         "alias deepseek pro current release",
 			input:        "deepseek-pro",
 			wantID:       "deepseek/deepseek-v4-pro-0813",
-			wantProvider: providers.ProviderOpenRouter,
+			wantProvider: providers.ProviderFireworks,
 			wantKnown:    true,
 		},
 		{

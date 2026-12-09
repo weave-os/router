@@ -86,7 +86,7 @@
         },
         {
           "provider": "fireworks",
-          "wire_model": "deepseek/deepseek-v4.1-flash",
+          "wire_model": "deepseek/deepseek-v4-pro",
           "outbound_body": {
             "max_tokens": 131072,
             "messages": [
@@ -95,7 +95,7 @@
                 "role": "user"
               }
             ],
-            "model": "deepseek/deepseek-v4.1-flash",
+            "model": "deepseek/deepseek-v4-pro",
             "stream": true,
             "stream_options": {
               "include_usage": true
@@ -182,10 +182,9 @@
             "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
-            "BindingIndex": 1,
-            "CatalogID": "deepseek/deepseek-v4.1-flash",
+            "CatalogID": "deepseek/deepseek-v4-pro",
             "Provider": "fireworks",
-            "UpstreamID": "accounts/fireworks/models/deepseek-v4p1-flash"
+            "UpstreamID": "accounts/fireworks/models/deepseek-v4-pro"
           }
         }
       ],
@@ -233,7 +232,7 @@
                 }
               ],
               "id": "chatcmpl-up",
-              "model": "accounts/fireworks/models/deepseek-v4p1-flash",
+              "model": "accounts/fireworks/models/deepseek-v4-pro",
               "object": "chat.completion.chunk"
             }
           },
@@ -242,7 +241,7 @@
               "choices": [
                 {
                   "delta": {
-                    "content": "✦ **Weave Router** → deepseek/deepseek-v4.1-flash · switched after claude-opus-4-7 was rate-limited\n\n↳ switched: Anthropic was rate-limited (provider issue)\n\n",
+                    "content": "✦ **Weave Router** → deepseek/deepseek-v4-pro · switched after claude-opus-4-7 was rate-limited\n\n↳ switched: Anthropic was rate-limited (provider issue)\n\n",
                     "role": "assistant"
                   },
                   "finish_reason": null,
@@ -250,7 +249,7 @@
                 }
               ],
               "id": "chatcmpl-\u003cid\u003e",
-              "model": "deepseek/deepseek-v4.1-flash",
+              "model": "deepseek/deepseek-v4-pro",
               "object": "chat.completion.chunk"
             }
           },
@@ -266,7 +265,7 @@
                 }
               ],
               "id": "chatcmpl-up",
-              "model": "accounts/fireworks/models/deepseek-v4p1-flash",
+              "model": "accounts/fireworks/models/deepseek-v4-pro",
               "object": "chat.completion.chunk"
             }
           },
@@ -280,7 +279,7 @@
                 }
               ],
               "id": "chatcmpl-up",
-              "model": "accounts/fireworks/models/deepseek-v4p1-flash",
+              "model": "accounts/fireworks/models/deepseek-v4-pro",
               "object": "chat.completion.chunk"
             }
           },
@@ -288,7 +287,7 @@
             "data": {
               "choices": [],
               "id": "chatcmpl-up",
-              "model": "accounts/fireworks/models/deepseek-v4p1-flash",
+              "model": "accounts/fireworks/models/deepseek-v4-pro",
               "object": "chat.completion.chunk",
               "usage": {
                 "completion_tokens": 7,
@@ -342,7 +341,7 @@
             "MessageCount": 1,
             "OutputTokens": 7,
             "PromptTokens": 12,
-            "ServedModel": "deepseek/deepseek-v4.1-flash",
+            "ServedModel": "deepseek/deepseek-v4-pro",
             "ServedProvider": "fireworks",
             "Strategy": "hmm_embedding"
           }
@@ -377,22 +376,22 @@
       "billing": [
         {
           "APIKeyID": "golden-key",
-          "DeltaUsdMicros": -7,
+          "DeltaUsdMicros": -45,
           "EntryType": "inference",
           "FeeEntryType": "byok_fee",
-          "NotionalCostMicros": 7,
+          "NotionalCostMicros": 45,
           "OrganizationID": "golden-org",
-          "RouterModel": "deepseek/deepseek-v4.1-flash"
+          "RouterModel": "deepseek/deepseek-v4-pro"
         }
       ],
       "telemetry": [
         {
           "APIKeyID": "golden-key",
-          "ActualInputCostUSD": 0.00000264,
-          "ActualOutputCostUSD": 0.00000462,
+          "ActualInputCostUSD": 0.00002088,
+          "ActualOutputCostUSD": 0.00002436,
           "CandidateModels": [
             "claude-opus-4-7",
-            "deepseek/deepseek-v4.1-flash"
+            "deepseek/deepseek-v4-pro"
           ],
           "CaptureMode": "off",
           "ContextSnapshot": {
@@ -402,18 +401,18 @@
             "output_reserve_tokens": 8000,
             "request_id": "\u003cuuid\u003e",
             "requested_model": "gpt-5",
-            "served_model": "deepseek/deepseek-v4.1-flash",
+            "served_model": "deepseek/deepseek-v4-pro",
             "version": 1
           },
           "CrossFormat": true,
-          "DecisionModel": "deepseek/deepseek-v4.1-flash",
+          "DecisionModel": "deepseek/deepseek-v4-pro",
           "DecisionProvider": "fireworks",
           "DecisionReason": "sibling_failover",
           "EmbedInput": "only_user_message",
           "EstimatedInputTokens": 1,
           "FailoverAttempted": true,
           "FailoverUsed": true,
-          "FinalModelFamily": "deepseek/deepseek-v-flash",
+          "FinalModelFamily": "deepseek/deepseek-v-pro",
           "FreshDecisionModel": "claude-opus-4-7",
           "InputTokens": 12,
           "InstallationID": "00000000-0000-4000-8000-000000000001",
@@ -448,7 +447,7 @@
           "automatic_excluded": [
             "claude-opus-4-7"
           ],
-          "model": "deepseek/deepseek-v4.1-flash",
+          "model": "deepseek/deepseek-v4-pro",
           "provider": "fireworks",
           "reason": "golden_route"
         }
@@ -456,7 +455,7 @@
       "dispatch_attempts": [
         {
           "provider": "fireworks",
-          "wire_model": "deepseek/deepseek-v4.1-flash",
+          "wire_model": "deepseek/deepseek-v4-pro",
           "outbound_body": {
             "max_tokens": 131072,
             "messages": [
@@ -465,7 +464,7 @@
                 "role": "user"
               }
             ],
-            "model": "deepseek/deepseek-v4.1-flash",
+            "model": "deepseek/deepseek-v4-pro",
             "stream": true,
             "stream_options": {
               "include_usage": true
@@ -487,10 +486,9 @@
             "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
-            "BindingIndex": 1,
-            "CatalogID": "deepseek/deepseek-v4.1-flash",
+            "CatalogID": "deepseek/deepseek-v4-pro",
             "Provider": "fireworks",
-            "UpstreamID": "accounts/fireworks/models/deepseek-v4p1-flash"
+            "UpstreamID": "accounts/fireworks/models/deepseek-v4-pro"
           }
         }
       ],
@@ -504,7 +502,7 @@
           "X-Router-Context-Version": "1",
           "X-Router-Context-Window": "1048576",
           "X-Router-Decision": "golden_route",
-          "X-Router-Model": "deepseek/deepseek-v4.1-flash",
+          "X-Router-Model": "deepseek/deepseek-v4-pro",
           "X-Router-Provider": "fireworks"
         },
         "events": [
@@ -521,7 +519,7 @@
                 }
               ],
               "id": "chatcmpl-up",
-              "model": "accounts/fireworks/models/deepseek-v4p1-flash",
+              "model": "accounts/fireworks/models/deepseek-v4-pro",
               "object": "chat.completion.chunk"
             }
           },
@@ -537,7 +535,7 @@
                 }
               ],
               "id": "chatcmpl-up",
-              "model": "accounts/fireworks/models/deepseek-v4p1-flash",
+              "model": "accounts/fireworks/models/deepseek-v4-pro",
               "object": "chat.completion.chunk"
             }
           },
@@ -551,7 +549,7 @@
                 }
               ],
               "id": "chatcmpl-up",
-              "model": "accounts/fireworks/models/deepseek-v4p1-flash",
+              "model": "accounts/fireworks/models/deepseek-v4-pro",
               "object": "chat.completion.chunk"
             }
           },
@@ -559,7 +557,7 @@
             "data": {
               "choices": [],
               "id": "chatcmpl-up",
-              "model": "accounts/fireworks/models/deepseek-v4p1-flash",
+              "model": "accounts/fireworks/models/deepseek-v4-pro",
               "object": "chat.completion.chunk",
               "usage": {
                 "completion_tokens": 7,
@@ -609,10 +607,10 @@
             ],
             "LastInputTokens": 12,
             "LastOutputTokens": 7,
-            "LastServedModel": "deepseek/deepseek-v4.1-flash",
-            "Model": "deepseek/deepseek-v4.1-flash",
+            "LastServedModel": "deepseek/deepseek-v4-pro",
+            "Model": "deepseek/deepseek-v4-pro",
             "ModelCaches": {
-              "deepseek/deepseek-v4.1-flash": {
+              "deepseek/deepseek-v4-pro": {
                 "MessageCount": 1,
                 "PromptTokens": 12
               }
@@ -631,9 +629,9 @@
             "InputTokens": 12,
             "MessageCount": 1,
             "OutputTokens": 7,
-            "PriorServedModel": "deepseek/deepseek-v4.1-flash",
+            "PriorServedModel": "deepseek/deepseek-v4-pro",
             "PromptTokens": 12,
-            "ServedModel": "deepseek/deepseek-v4.1-flash",
+            "ServedModel": "deepseek/deepseek-v4-pro",
             "ServedProvider": "fireworks",
             "Strategy": "hmm_embedding"
           }
@@ -642,19 +640,19 @@
       "billing": [
         {
           "APIKeyID": "golden-key",
-          "DeltaUsdMicros": -7,
+          "DeltaUsdMicros": -45,
           "EntryType": "inference",
           "FeeEntryType": "byok_fee",
-          "NotionalCostMicros": 7,
+          "NotionalCostMicros": 45,
           "OrganizationID": "golden-org",
-          "RouterModel": "deepseek/deepseek-v4.1-flash"
+          "RouterModel": "deepseek/deepseek-v4-pro"
         }
       ],
       "telemetry": [
         {
           "APIKeyID": "golden-key",
-          "ActualInputCostUSD": 0.00000264,
-          "ActualOutputCostUSD": 0.00000462,
+          "ActualInputCostUSD": 0.00002088,
+          "ActualOutputCostUSD": 0.00002436,
           "CaptureMode": "off",
           "ContextSnapshot": {
             "context_window": 1048576,
@@ -663,19 +661,19 @@
             "output_reserve_tokens": 8000,
             "request_id": "\u003cuuid\u003e",
             "requested_model": "gpt-5",
-            "served_model": "deepseek/deepseek-v4.1-flash",
+            "served_model": "deepseek/deepseek-v4-pro",
             "version": 1
           },
-          "DecisionModel": "deepseek/deepseek-v4.1-flash",
+          "DecisionModel": "deepseek/deepseek-v4-pro",
           "DecisionProvider": "fireworks",
           "DecisionReason": "golden_route",
           "EmbedInput": "only_user_message",
           "EstimatedInputTokens": 1,
-          "FinalModelFamily": "deepseek/deepseek-v-flash",
-          "FreshDecisionModel": "deepseek/deepseek-v4.1-flash",
+          "FinalModelFamily": "deepseek/deepseek-v-pro",
+          "FreshDecisionModel": "deepseek/deepseek-v4-pro",
           "InputTokens": 12,
           "InstallationID": "00000000-0000-4000-8000-000000000001",
-          "IntendedModelFamily": "deepseek/deepseek-v-flash",
+          "IntendedModelFamily": "deepseek/deepseek-v-pro",
           "OutputTokens": 7,
           "PinTier": "miss",
           "PlannerOutcome": "switch",

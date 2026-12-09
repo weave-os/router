@@ -232,7 +232,7 @@ func (f Fallback) dispatchPlanned(ctx context.Context, in FailoverInputs, plan i
 	}
 	transport.Attempt = func(attemptCtx context.Context, attempt Attempt, client providers.Client) error {
 		attemptErr := accounts.Serve(ctx, attemptCtx, AccountAttempt{Inputs: in, Plan: plan, Attempt: attempt, Client: client})
-		if f.BindingHealth != nil && !providers.IsGateway(attempt.Target.Provider) && !accounts.Bound() && requestcontext.CredentialsFromContext(attemptCtx) == nil {
+		if f.BindingHealth != nil && catalog.IsSharedBinding(attempt.Target.Provider) && !accounts.Bound() && requestcontext.CredentialsFromContext(attemptCtx) == nil {
 			if attemptErr == nil {
 				f.BindingHealth.ClearBinding(in.InitialDecision.Model, attempt.Target.Provider)
 			} else {
