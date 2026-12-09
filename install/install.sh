@@ -5034,7 +5034,7 @@ run_login_codex_token() {
   expires_at="${expires_on}T00:00:00Z"
   jq -ne --arg expires_at "$expires_at" '($expires_at | fromdateiso8601) > now' >/dev/null 2>&1 \
     || { err "That expiry date has already passed or isn't a real date."; exit 1; }
-  jq -ne --arg expires_at "$expires_at" '($expires_at | fromdateiso8601) <= (now + 365 * 86400)' >/dev/null 2>&1 \
+  jq -ne --arg expires_at "$expires_at" '($expires_at | fromdateiso8601) <= (now | floor | gmtime | .[0] += 1 | mktime)' >/dev/null 2>&1 \
     || { err "Router accepts access tokens that expire within a year. Create one with a shorter expiry."; exit 1; }
   body="$(SUBSCRIPTION_CREDENTIAL="$access_token" jq -nc --arg expires_at "$expires_at" '{provider:"codex",access_token:env.SUBSCRIPTION_CREDENTIAL,expires_at:$expires_at}')"
   models_api POST "/v1/subscriptions/accounts" "$body" || models_fail "enrolling Codex access token"
