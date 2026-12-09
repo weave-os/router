@@ -472,6 +472,8 @@ func TestDirectConversationIDFallsBackToConversationFingerprint(t *testing.T) {
 	responsesTurn := []byte(`{"model":"auto","input":[{"role":"developer","content":"sys"},{"role":"user","content":[{"type":"input_text","text":"fix the build"}]}]}`)
 	require.NotEmpty(t, directConversationID(responses, responsesTurn))
 	assert.Equal(t, "prompt_cache_key:cache-1", directConversationID(responses, []byte(`{"model":"auto","prompt_cache_key":"cache-1","input":"fix the build"}`)))
+	routeResponses := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/route/responses", nil)
+	assert.Equal(t, directConversationID(responses, responsesTurn), directConversationID(routeResponses, responsesTurn), "decision-only Responses routing keys conversations like /v1/responses")
 
 	omittedRoleConversationID := directConversationID(responses, []byte(`{"model":"auto","input":[{"type":"message","content":"hello"}]}`))
 	assert.Equal(t, omittedRoleConversationID, directConversationID(responses, []byte(`{"model":"auto","input":[{"type":"message","role":"user","content":"hello"}]}`)), "Responses message items default to the user role")
