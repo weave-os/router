@@ -144,14 +144,17 @@ func TestRuntimeAccessTokenExpiringDuringVerificationIsNotLeased(t *testing.T) {
 	expiresAt := start.Add(90 * time.Second)
 	var now atomic.Int64
 	now.Store(start.UnixNano())
+	verified := false
 	store := newAccessTokenSeatStore(expiresAt)
 	runtime := subscriptions.NewRuntime(store, refusingRefresher(t), func() time.Time { return time.Unix(0, now.Load()) }).
 		WithAccessTokenVerifier(accessTokenVerifierFunc(func(context.Context, auth.SubscriptionProvider, []byte) (auth.SubscriptionAccessTokenIdentity, error) {
+			verified = true
 			now.Store(expiresAt.Add(time.Second).UnixNano())
 			return auth.SubscriptionAccessTokenIdentity{ExternalAccountID: "workspace-1", ProviderUserID: "user-1"}, nil
 		}))
 
 	_, _, err := runtime.Lease(context.Background(), testOwner, subscriptions.ProviderCodex, "")
+	require.True(t, verified)
 	require.ErrorIs(t, err, subscriptions.ErrNoAvailableAccount)
 	require.Equal(t, auth.SubscriptionAccountStateReconnectRequired, store.healthStates["account-1"])
 }

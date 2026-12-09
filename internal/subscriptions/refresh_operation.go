@@ -176,11 +176,11 @@ func (r *Runtime) operationRefreshError(ctx context.Context, op refreshOperation
 		}
 		return account, r.releaseRefreshLease(ctx, op.owner, account.ID, holder.leaseID, nil)
 	}
-	_, err := r.handleRefreshError(ctx, op.owner, op.account, credentials, holder, refreshErr)
+	adopted, err := r.handleRefreshError(ctx, op.owner, op.account, credentials, holder, refreshErr)
 	if err != nil {
 		return Account{}, err
 	}
-	if op.afterVersion != nil {
+	if op.afterVersion != nil && adopted.ID == "" {
 		return Account{}, refreshErr
 	}
 	account, err := r.observeRefresh(ctx, op)

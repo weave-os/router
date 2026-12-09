@@ -386,7 +386,7 @@ func subscriptionAccessTokenUsable(credentials auth.SubscriptionCredentials, now
 	if len(credentials.AccessToken) == 0 {
 		return false
 	}
-	return credentials.AccessTokenExpiresAt == nil || credentials.AccessTokenExpiresAt.IsZero() || credentials.AccessTokenExpiresAt.After(now.Add(time.Minute))
+	return credentials.AccessTokenExpiresAt == nil || credentials.AccessTokenExpiresAt.IsZero() || credentials.AccessTokenExpiresAt.After(now.Add(poolLeaseAccessTokenMargin))
 }
 
 func subscriptionCredentialAvailable(ctx context.Context, provider Provider, credentials auth.SubscriptionCredentials, now time.Time) bool {
