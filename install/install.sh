@@ -8958,7 +8958,10 @@ weave_hidden_gate() {
     if [ -z "$base_url" ] && [ -f "$settings" ]; then
       base_url="$(jq -r '.env.ANTHROPIC_BASE_URL // empty' "$settings" 2>/dev/null)"
     fi
-    [ -n "$base_url" ] && [ -n "$key" ] || { : >"$cache.failed" 2>/dev/null; exit 0; }
+    if [ -z "$base_url" ] || [ -z "$key" ]; then
+      : >"$cache.failed" 2>/dev/null
+      exit 0
+    fi
     url="${base_url%/}"
     case "$url" in
       file://*) ;;
@@ -9448,6 +9451,7 @@ requested_norm="$(normalize_model "$selected_display")"
 #     genuine retry/duplicate we want to drop.
 # Missing prices, or a record the comparison cannot read, leave the
 # comparison unknown without hiding the model.
+# shellcheck disable=SC2016 # jq program; $vars are jq's, not bash's.
 weave_transcript_fold='
   def model: type == "string" and test("^[A-Za-z0-9._:/-]{1,128}$");
   def valid_command_outcome:
