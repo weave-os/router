@@ -97,10 +97,10 @@ same 402. When the request also carries a spent included-allowance window, that
 window and reset time. Self-hosted deployments never apply it.
 
 For automatic routing, serving admission uses the authenticated credential
-subject, then an email-resolved caller subject from the same installation, or,
-for an ownerless key, the installation pool. The pool can report its spent
-window when an ownerless caller has no active allowance, but it cannot fund
-that request.
+subject or, for an ownerless key, the installation pool. An email supplied by
+the client cannot select a subscriber's serving profile or allowance. The pool
+can report its spent window for an ownerless key, but it cannot fund that
+request.
 
 Native OpenAI Codex and Anthropic adapters accept subscription OAuth credentials.
 Anthropic-compatible bearer gateways do not advertise native Claude subscription
