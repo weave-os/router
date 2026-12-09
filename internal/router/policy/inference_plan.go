@@ -408,7 +408,7 @@ func resolutionModels(spec PolicySpec, override *TargetOverride) ([]string, erro
 func restrictModels(request router.Request, models []string) (router.Request, bool) {
 	allowed := make(map[string]struct{}, len(models))
 	for _, catalogID := range models {
-		if len(request.Candidates.AllowedModels) > 0 {
+		if request.Candidates.AllowedModels != nil {
 			if _, requestAllows := request.Candidates.AllowedModels[catalogID]; !requestAllows {
 				continue
 			}

@@ -118,10 +118,6 @@ func IsSubAgent(env *translate.RequestEnvelope, subAgentHint string, openCode Op
 	return env != nil && isSubAgentDispatch(env.MetadataUserID(), env.AnthropicBillingHeader(), env.FirstUserMessageText(), subAgentHint)
 }
 
-func IsClaudeCodeSubAgentMarker(metadataUserID, billingHeader string) bool {
-	return strings.HasPrefix(metadataUserID, "subagent:") || strings.Contains(billingHeader, subAgentSystemMarker)
-}
-
 func isProbe(feats translate.RoutingFeatures) bool {
 	return feats.MaxTokens > 0 && feats.MaxTokens <= probeMaxTokensThreshold
 }
@@ -235,8 +231,12 @@ func trailingMessageOpensWith(lastUserText, phrase string) bool {
 	return strings.HasPrefix(strings.ToLower(text), phrase)
 }
 
+func HasSubAgentMarker(metadataUserID, billingHeader string) bool {
+	return strings.HasPrefix(metadataUserID, "subagent:") || strings.Contains(billingHeader, subAgentSystemMarker)
+}
+
 func isSubAgentDispatch(metadataUserID, billingHeader, firstUserText, subAgentHint string) bool {
-	if subAgentHint != "" || IsClaudeCodeSubAgentMarker(metadataUserID, billingHeader) {
+	if subAgentHint != "" || HasSubAgentMarker(metadataUserID, billingHeader) {
 		return true
 	}
 	const sniffLen = 64

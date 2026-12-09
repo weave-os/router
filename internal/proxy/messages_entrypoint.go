@@ -63,8 +63,7 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 	}
 	ctx, parsed, parseErr := parseMessagesAndClearStandIn(ctx, s, strategy, body)
 	if parseErr != nil {
-		log.Error("Failed to parse Anthropic request", "err", parseErr)
-		return fmt.Errorf("parse request: %w", parseErr)
+		return parseErr
 	}
 	env, body, modelVariant1M := parsed.Envelope, parsed.Body, parsed.ModelVariant1M
 	if claims := conversation.PiSessionFromContext(ctx); claims != nil && !piSessionMatches(ctx, claims, env) {
@@ -271,4 +270,27 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 		escalationCapture: &escalationCapture,
 	})
 	return err
+}
+
+func parseMessagesAndClearStandIn(ctx context.Context, s *Service, strategy router.Strategy, body []byte) (context.Context, ingress.MessagesRequest, error) {
+	parsed, err := s.ingress.Anthropic.ParseMessages(ctx, body)
+	if err != nil {
+		observability.FromContext(ctx).Error("Failed to parse Anthropic request", "err", err)
+		return ctx, parsed, fmt.Errorf("parse request: %w", err)
+	}
+	mode := auth.RoutingPolicyFrom(ctx).Mode
+	_, blindActive := auth.BlindExperimentFrom(ctx)
+	if !routingpolicy.ShouldClearClientModelPassthrough(routingpolicy.StandInPassthroughInput{
+		ClientModelPassthrough:      auth.ClientModelPassthroughFrom(ctx),
+		PolicyPassthroughOrAssigned: mode == auth.RoutingPolicyPassthrough || mode == auth.RoutingPolicyAssigned,
+		BlindExperimentActive:       blindActive,
+		ModelID:                     parsed.Envelope.Model(),
+		ClaudeCodeSubAgent:          turntype.HasSubAgentMarker(parsed.Envelope.MetadataUserID(), parsed.Envelope.AnthropicBillingHeader()),
+	}) {
+		return ctx, parsed, nil
+	}
+	observability.FromContext(ctx).Debug("Routing Claude Code subagent stand-in model", "model", parsed.Envelope.Model())
+	ctx = auth.WithoutClientModelPassthrough(ctx)
+	ctx, err = s.withClassifierInput(ctx, strategy, parsed.Body, router.EndpointAnthropicMessages)
+	return ctx, parsed, err
 }

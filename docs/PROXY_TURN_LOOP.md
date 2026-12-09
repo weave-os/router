@@ -136,19 +136,21 @@ The guard is pinned by
 ## Client-selected model passthrough
 
 When `X-Weave-Model-Passthrough: 1` marks a request, the router serves the
-client-selected model as-is. One exception keeps Weave Auto subagents routed:
-on `/v1/messages`, a Claude Code subagent identified by its metadata or billing
-marker that requests the Weave Auto stand-in model (`claude-opus-5-5`) is routed
-like Weave Auto. Main-loop picks, other explicit models, non-Claude Code subagent
-signals, routing-policy passthrough or assignment, and blind-experiment
-passthrough are unchanged. A subagent that deliberately requests the stand-in
-model is indistinguishable from one that inherited it and is routed too.
+client-selected model as-is. One compatibility exception keeps Weave Auto
+subagents routed: on `/v1/messages`, a Claude Code subagent identified by its
+metadata or billing marker requesting `catalog.WeaveAutoSubagentStandInModel`
+is routed instead of passed through. Main-loop
+picks, non-stand-in models, org routing-policy passthrough/assigned modes, and
+blind-experiment arms are unchanged. A subagent that deliberately requests the
+stand-in is indistinguishable from one that inherited it and is routed too.
+Owner: `internal/routingpolicy`
+(`ShouldClearClientModelPassthrough`). Removal condition: remove once the
+Claude Code installer no longer advertises a concrete `behavesAs` model for
+Weave Auto or Claude Code sends `weave-auto` for subagents.
 
-The proxy entrypoint owns this compatibility rule. The drift test checks
-`weaveAutoStandInModel` against `behavesAs` in `CLAUDE_WEAVE_AUTO_OPTION` in
-`install/install.sh` and the Weave Auto option in `install/npm/windows.js`.
-Remove the rule once the installer no longer advertises a concrete `behavesAs`
-model for Weave Auto or Claude Code sends subagents `weave-auto`.
+The drift test checks the catalog constant against `behavesAs` in
+`CLAUDE_WEAVE_AUTO_OPTION` in `install/install.sh` and the Weave Auto option in
+`install/npm/windows.js`.
 
 ## Force-model name resolution
 

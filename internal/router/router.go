@@ -99,6 +99,7 @@ type Request struct {
 	ClientSessionID       string
 	EnabledProviders      map[string]struct{}
 	CustomBindings        map[string][]string
+	PreferredProvider     string
 	GatewayProviders      map[string]struct{}
 	SubscriptionProviders map[string]struct{}
 	ProductEligibility    eligibility.Boundary

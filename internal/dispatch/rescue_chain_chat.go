@@ -119,7 +119,7 @@ func (o *ChatRescue) CodexRetry(ctx context.Context) {
 	routeRes := o.RouteRes
 	preludeBuf := o.PreludeBuf
 	if o.CodexRetryViable && !o.Funding.PaidFallbackForbiddenOnProvider(ctx, o.Decision.Provider, o.Decision.Model) && o.ProxyErr != nil && !preludeBuf.Committed() &&
-		(providers.IsRetryable(o.ProxyErr) || o.Credentials.CodexOAuthRejected(o.ProxyErr) || o.Credentials.CodexSubscriptionModelRejected(o.ProxyErr)) {
+		(isRetryableDispatchFailure(o.ProxyErr) || o.Credentials.CodexOAuthRejected(o.ProxyErr) || o.Credentials.CodexSubscriptionModelRejected(o.ProxyErr)) {
 		o.Credentials.RecordCodexQuotaExhaustion(ctx, r.Header, o.ProxyErr)
 		subCtx := o.Funding.PaidRescueContext(o.Credentials.SuppressCodexSubscription(ctx), o.Decision.Model)
 		subCtx = o.Credentials.ResolveAndInjectCredentials(subCtx, providers.ProviderOpenAI, o.Decision.Model, r.Header)
@@ -174,7 +174,7 @@ func (o *ChatRescue) ClaudeRetry(ctx context.Context) {
 	log := o.Log
 	routeRes := o.RouteRes
 	preludeBuf := o.PreludeBuf
-	if o.ClaudeRetryViable && !o.Funding.PaidFallbackForbiddenOnProvider(ctx, o.Decision.Provider, o.Decision.Model) && o.ProxyErr != nil && !preludeBuf.Committed() && (o.Credentials.AnthropicSubscriptionModelRejected(o.ProxyErr) || o.Credentials.AnthropicThirdPartyRefused(o.ProxyErr) || o.Funding.PaidCapacityUnfunded(ctx) && (providers.IsRetryable(o.ProxyErr) || o.Credentials.AnthropicOAuthRejected(o.ProxyErr))) {
+	if o.ClaudeRetryViable && !o.Funding.PaidFallbackForbiddenOnProvider(ctx, o.Decision.Provider, o.Decision.Model) && o.ProxyErr != nil && !preludeBuf.Committed() && (o.Credentials.AnthropicSubscriptionModelRejected(o.ProxyErr) || o.Credentials.AnthropicThirdPartyRefused(o.ProxyErr) || o.Funding.PaidCapacityUnfunded(ctx) && (isRetryableDispatchFailure(o.ProxyErr) || o.Credentials.AnthropicOAuthRejected(o.ProxyErr))) {
 		subCtx := o.Funding.PaidRescueContext(credentials.WithSuppressedClaudeSubscription(ctx), o.Decision.Model)
 		subCtx = o.Credentials.ResolveAndInjectCredentials(subCtx, providers.ProviderAnthropic, o.Decision.Model, o.HTTPRequest.Header)
 		subOpts := o.Opts

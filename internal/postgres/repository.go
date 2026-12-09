@@ -211,6 +211,26 @@ func (r *installationRepo) UpdateExcludedProviders(ctx context.Context, external
 	return nil
 }
 
+func (r *installationRepo) UpdatePreferredProvider(ctx context.Context, externalID, id string, provider string) error {
+	parsed, err := uuid.Parse(id)
+	if err != nil {
+		return err
+	}
+	q := dbbudget.Queries(r.tx)
+	rows, err := q.UpdateModelRouterInstallationPreferredProvider(ctx, sqlc.UpdateModelRouterInstallationPreferredProviderParams{
+		ID:                parsed,
+		ExternalID:        externalID,
+		PreferredProvider: provider,
+	})
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return auth.ErrInstallationNotFound
+	}
+	return nil
+}
+
 func (r *installationRepo) UpdateRoutingPreference(ctx context.Context, externalID, id string, qualityWeight *float64) error {
 	parsed, err := uuid.Parse(id)
 	if err != nil {

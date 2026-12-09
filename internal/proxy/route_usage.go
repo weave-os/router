@@ -196,7 +196,7 @@ func routeUsageServedBinding(ctx context.Context, roster, enabled map[string]str
 		return model, provider
 	}
 	base, _ := armid.SplitEffort(model)
-	if _, ok := catalog.ResolveBindingWithCustom(base, map[string]struct{}{report.ServedBy: {}}, custom); !ok {
+	if _, ok := catalog.ResolveBindingWithCustomPreferring(base, map[string]struct{}{report.ServedBy: {}}, custom, preferredProviderForRequest(ctx)); !ok {
 		return model, provider
 	}
 	return model, report.ServedBy
@@ -213,7 +213,7 @@ func routeUsageReportedBinding(ctx context.Context, roster, enabled map[string]s
 	if !slices.Contains(fallbacks, model) {
 		return routeDecision.DecidedModel, routeDecision.DecidedProvider, false
 	}
-	binding, ok := catalog.ResolveBindingPreferring(model, routeDecision.DecidedProvider, enabled, custom)
+	binding, ok := catalog.ResolveBindingPreferringInstallation(model, routeDecision.DecidedProvider, enabled, custom, preferredProviderForRequest(ctx))
 	if !ok {
 		return routeDecision.DecidedModel, routeDecision.DecidedProvider, false
 	}

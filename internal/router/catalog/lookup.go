@@ -84,17 +84,7 @@ func ResolveBinding(id string, available map[string]struct{}) (ProviderBinding, 
 }
 
 func ResolveBindingPreferring(id, preferred string, available map[string]struct{}, custom map[string][]string) (ProviderBinding, bool) {
-	b, ok := ResolveBindingWithCustom(id, available, custom)
-	if !ok {
-		return ProviderBinding{}, false
-	}
-	if _, enabled := available[preferred]; !enabled {
-		return b, true
-	}
-	if p, ok := ResolveBindingWithCustom(id, map[string]struct{}{preferred: {}}, custom); ok {
-		return p, true
-	}
-	return b, true
+	return ResolveBindingPreferringInstallation(id, preferred, available, custom, "")
 }
 
 func RoutableBindings(m Model) []ProviderBinding {
@@ -161,22 +151,7 @@ func BindingFor(id, provider string) (ProviderBinding, bool) {
 }
 
 func ResolveBindingWithCustom(id string, available map[string]struct{}, custom map[string][]string) (ProviderBinding, bool) {
-	if b, ok := ResolveBinding(id, available); ok {
-		return b, true
-	}
-	m, ok := ByID(id)
-	if !ok {
-		return ProviderBinding{}, false
-	}
-	provider := CustomProviderFor(id, available, custom)
-	if provider == "" {
-		return ProviderBinding{}, false
-	}
-	binding := ProviderBinding{Provider: provider}
-	if len(m.Providers) > 0 {
-		binding.Price = m.Providers[0].Price.WithoutInferenceGeoPremium()
-	}
-	return binding, true
+	return ResolveBindingWithCustomPreferring(id, available, custom, "")
 }
 
 func CustomProviderFor(id string, available map[string]struct{}, custom map[string][]string) string {
@@ -212,22 +187,7 @@ func customProvidersFor(id string, available map[string]struct{}, custom map[str
 }
 
 func EnumerateBindingsWithCustom(id string, available map[string]struct{}, custom map[string][]string) []IndexedBinding {
-	out := EnumerateBindings(id, available)
-	customProviders := customProvidersFor(id, available, custom)
-	if len(customProviders) == 0 {
-		return out
-	}
-	m, _ := ByID(id)
-	next := len(m.Providers)
-	for _, provider := range customProviders {
-		binding := ProviderBinding{Provider: provider}
-		if len(m.Providers) > 0 {
-			binding.Price = m.Providers[0].Price.WithoutInferenceGeoPremium()
-		}
-		out = append(out, IndexedBinding{Index: next, ProviderBinding: binding})
-		next++
-	}
-	return out
+	return EnumerateBindingsWithCustomPreferring(id, available, custom, "")
 }
 
 func AvailableBindings(id string, available map[string]struct{}) []ProviderBinding {
@@ -248,24 +208,36 @@ func EnumerateBindings(id string, available map[string]struct{}) []IndexedBindin
 	return enumerateBindings(id, available, false)
 }
 
-func EnumerateBindingsForTurn(id string, available map[string]struct{}, forced bool) []IndexedBinding {
-	return enumerateBindings(id, available, forced)
+func EnumerateBindingsForTurn(id string, available map[string]struct{}, forced bool, preferredProvider ...string) []IndexedBinding {
+	return enumerateBindings(id, available, forced, preferredProvider...)
 }
 
-func enumerateBindings(id string, available map[string]struct{}, includeForceModelOnly bool) []IndexedBinding {
+func enumerateBindings(id string, available map[string]struct{}, includeForceModelOnly bool, preferred ...string) []IndexedBinding {
 	m, ok := ByID(id)
 	if !ok {
 		return nil
 	}
+	preferredProvider := ""
+	if len(preferred) > 0 {
+		preferredProvider = preferred[0]
+	}
 	out := make([]IndexedBinding, 0, len(m.Providers))
 	for index, b := range m.Providers {
-		if _, ok := available[b.Provider]; !ok || b.SubscriptionOverflowOnly {
+		if _, ok := available[b.Provider]; !ok {
+			continue
+		}
+		if b.SubscriptionOverflowOnly && b.Provider != preferredProvider {
 			continue
 		}
 		if b.ForceModelOnly && !includeForceModelOnly {
 			continue
 		}
 		out = append(out, IndexedBinding{Index: index, ProviderBinding: b})
+	}
+	if preferredProvider != "" {
+		sort.SliceStable(out, func(i, j int) bool {
+			return out[i].Provider == preferredProvider && out[j].Provider != preferredProvider
+		})
 	}
 	return out
 }

@@ -760,14 +760,14 @@ func TestIsClaudeCodeSubAgentMarker(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, turntype.IsClaudeCodeSubAgentMarker(tt.metadataUserID, tt.billingHeader))
+			assert.Equal(t, tt.want, turntype.HasSubAgentMarker(tt.metadataUserID, tt.billingHeader))
 		})
 	}
 
 	env, err := translate.ParseAnthropic([]byte(`{"model":"claude-opus-5-5","messages":[{"role":"user","content":"<transcript>\nUser: inspect\n</transcript>"}]}`))
 	require.NoError(t, err)
 	assert.True(t, turntype.IsSubAgent(env, "", turntype.OpenCodeCaller{}))
-	assert.False(t, turntype.IsClaudeCodeSubAgentMarker(env.MetadataUserID(), env.AnthropicBillingHeader()))
+	assert.False(t, turntype.HasSubAgentMarker(env.MetadataUserID(), env.AnthropicBillingHeader()))
 	assert.True(t, turntype.IsSubAgent(nil, "Explore", turntype.OpenCodeCaller{}))
 	assert.True(t, turntype.IsSubAgent(nil, "", turntype.OpenCodeCaller{IsClient: true, IsSubagent: true}))
 }
