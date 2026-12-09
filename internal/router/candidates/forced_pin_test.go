@@ -84,6 +84,18 @@ func TestJudgeUserForcedPinServesPastUnsignedToolHistory(t *testing.T) {
 	assert.True(t, verdict.PastUnsignedHistory)
 }
 
+func TestJudgeForceModelPinServesUnsignedToolHistoryOnTheOpenAICompatWire(t *testing.T) {
+	pin := sessionpin.Pin{Provider: "openrouter", Model: router.ModelGemini4Neon}
+	var req router.Request
+	req.Candidates.ExcludedModels = map[string]struct{}{pin.Model: {}}
+	req.Candidates.UnsignedHistoryExcludedModels = map[string]struct{}{pin.Model: {}}
+
+	verdict := candidates.JudgeForceModelPin(pin, req)
+
+	assert.True(t, verdict.Serve)
+	assert.True(t, verdict.PastUnsignedHistory)
+}
+
 func TestJudgeForceModelPinDropsUnsignedToolHistoryOffTheGeminiWire(t *testing.T) {
 	pin := sessionpin.Pin{Provider: "anthropic_gateway", Model: router.ModelGemini4Neon}
 	var req router.Request
@@ -102,6 +114,7 @@ func TestForcedPinEligibleServesPastUnsignedToolHistoryOnlyOnTheGeminiWire(t *te
 	req.Candidates.UnsignedHistoryExcludedModels = map[string]struct{}{router.ModelGemini4Neon: {}}
 
 	assert.True(t, candidates.ForcedPinEligible(sessionpin.Pin{Provider: "google", Model: router.ModelGemini4Neon}, req))
+	assert.True(t, candidates.ForcedPinEligible(sessionpin.Pin{Provider: "openrouter", Model: router.ModelGemini4Neon}, req))
 	assert.False(t, candidates.ForcedPinEligible(sessionpin.Pin{Provider: "anthropic_gateway", Model: router.ModelGemini4Neon}, req))
 	assert.Contains(t, req.Candidates.ExcludedModels, router.ModelGemini4Neon, "readmission must not mutate the caller's exclusions")
 }

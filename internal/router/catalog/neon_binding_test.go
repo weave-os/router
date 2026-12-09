@@ -36,5 +36,6 @@ func TestGemini4NeonProviderPricing(t *testing.T) {
 		require.True(t, ok)
 		require.InDelta(t, 3.00, price.InputUSDPer1M, 1e-9)
 		require.InDelta(t, 15.00, price.OutputUSDPer1M, 1e-9)
+		require.InDelta(t, 0.05, price.CacheReadMultiplier, 1e-9)
 	}
 }

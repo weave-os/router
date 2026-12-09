@@ -29,7 +29,7 @@ func JudgeForceModelPin(pin sessionpin.Pin, req router.Request) ForcedPinVerdict
 		verdict.PastImageCap = true
 		excluded = false
 	}
-	if excluded && placeholderSignsUnsignedHistory(pin, req) {
+	if excluded && servesUnsignedToolHistory(pin, req) {
 		verdict.PastUnsignedHistory = true
 		excluded = false
 	}
@@ -46,7 +46,7 @@ func JudgeUserForcedPin(pin sessionpin.Pin, req router.Request) ForcedPinVerdict
 	providerEnabled := pinProviderEnabled(pin, req)
 	imageCapable := PinServesImages(pin, req)
 	verdict := ForcedPinVerdict{TierFloor: catalog.TierUnknown}
-	if excluded && placeholderSignsUnsignedHistory(pin, req) {
+	if excluded && servesUnsignedToolHistory(pin, req) {
 		verdict.PastUnsignedHistory = true
 		excluded = false
 	}
@@ -73,9 +73,16 @@ func (v ForcedPinVerdict) withDropEffects(pin sessionpin.Pin, excluded, imageCap
 	return v
 }
 
-func placeholderSignsUnsignedHistory(pin sessionpin.Pin, req router.Request) bool {
+func servesUnsignedToolHistory(pin sessionpin.Pin, req router.Request) bool {
 	_, unsigned := req.Candidates.UnsignedHistoryExcludedModels[pin.Model]
-	return unsigned && providers.FamilyFor(pin.Provider) == providers.FamilyGemini
+	if !unsigned {
+		return false
+	}
+	// Signed tool history is a Gemini-native upstream contract: Gemini serving
+	// injects the placeholder signature, and OpenAI-compat wire formats carry
+	// no thought signatures at all.
+	family := providers.FamilyFor(pin.Provider)
+	return family == providers.FamilyGemini || family == providers.FamilyOpenAICompat
 }
 
 func pinProviderEnabled(pin sessionpin.Pin, req router.Request) bool {
@@ -84,7 +91,7 @@ func pinProviderEnabled(pin sessionpin.Pin, req router.Request) bool {
 }
 
 func readmitPinModelForPlaceholderUnsignedHistory(req router.Request, pin sessionpin.Pin) router.Request {
-	if !placeholderSignsUnsignedHistory(pin, req) {
+	if !servesUnsignedToolHistory(pin, req) {
 		return req
 	}
 	req.Candidates.ExcludedModels = WithoutModels(req.Candidates.ExcludedModels, []string{pin.Model})
