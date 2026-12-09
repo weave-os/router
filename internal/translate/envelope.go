@@ -1009,7 +1009,7 @@ func resolveOpenAIOverrides(body []byte, opts EmitOptions) EmitOverrides {
 	}
 
 	supportsReasoning := opts.Capabilities.Supports(router.CapReasoning)
-	ov.DeleteKeys = append(ov.DeleteKeys, reasoningRejectedKeys(body, opts)...)
+	ov.DeleteKeys = append(ov.DeleteKeys, openAICompatRejectedKeys(body, opts)...)
 
 	if !samplersAccepted(opts) {
 		for _, key := range []string{"temperature", "top_p"} {
