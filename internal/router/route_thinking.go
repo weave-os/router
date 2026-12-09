@@ -9,6 +9,9 @@ const (
 )
 
 func RouteThinkingOff(caps ModelSpec, thinkingOffRequested bool, effort string) (RouteThinkingType, string) {
+	if len(caps.Reasoning().Levels) == 0 {
+		effort = ""
+	}
 	if !thinkingOffRequested || !caps.Supports(CapAdaptiveThinking) {
 		return RouteThinkingDefault, effort
 	}

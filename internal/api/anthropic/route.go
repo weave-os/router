@@ -140,9 +140,6 @@ func writeCompactRouteDecision(c *gin.Context, body []byte, result router.RouteR
 	caps := router.Lookup(model)
 	thinkingOff := gjson.GetBytes(body, "thinking.type").String() == string(router.RouteThinkingDisabled)
 	thinking, effort := router.RouteThinkingOff(caps, thinkingOff, cmp.Or(result.Effort, armEffort))
-	if len(caps.Reasoning().Levels) == 0 {
-		effort = ""
-	}
 	compactDecision := gin.H{"model": compactModelName(aliases, credentials.GatewayModelAliasMaps(credentials.ExternalKeysFromContext(c.Request.Context())), result.Provider, model)}
 	if router.IsValidEffort(effort) {
 		compactDecision["effort"] = router.CanonicalizeEffort(effort)

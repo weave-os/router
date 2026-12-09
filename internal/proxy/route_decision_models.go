@@ -3,6 +3,8 @@ package proxy
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/requestcontext"
@@ -13,8 +15,8 @@ var errNoRouteDecisionModel = errors.New("no route decision model is allowed for
 
 func routeDecisionModels(ctx context.Context, roster map[string]struct{}) []string {
 	configured := flags.RouteDecisionModelsFrom(ctx)
-	if flags.RouteDecisionModelsSelectAllRosterArms(configured) {
-		configured = router.RouteDecisionRosterModels(roster)
+	if len(configured) == 1 && configured[0] == flags.RouteDecisionModelsAllRosterArms {
+		configured = slices.Sorted(maps.Keys(roster))
 	}
 	return router.RouteDecisionModelsFor(requestcontext.RouteDecisionModelAliasesFromContext(ctx), configured)
 }

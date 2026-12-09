@@ -25,6 +25,8 @@ func TestRouteThinkingOff(t *testing.T) {
 		{"adaptive-only model falls back to low effort", "claude-opus-5-5", true, "", router.RouteThinkingDefault, "low"},
 		{"adaptive-only model keeps routed effort", "claude-opus-5-5", true, "xhigh", router.RouteThinkingDefault, "xhigh"},
 		{"budget-thinking model is left alone", "claude-haiku-4-5", true, "", router.RouteThinkingDefault, ""},
+		{"model without reasoning levels drops effort", "z-ai/glm-5.3-flash", false, "high", router.RouteThinkingDefault, ""},
+		{"model without reasoning levels drops effort when thinking is off", "z-ai/glm-5.3-flash", true, "max", router.RouteThinkingDefault, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

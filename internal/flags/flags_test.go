@@ -360,9 +360,7 @@ func TestRouteDecisionModelsAllRosterArmsMustBeListedAlone(t *testing.T) {
 	alone := flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionModels: " * "}}
 	require.NoError(t, flags.ValidateOverrides(alone))
 	models := flags.RouteDecisionModelsFrom(flags.WithOverrides(context.Background(), alone))
-	assert.True(t, flags.RouteDecisionModelsSelectAllRosterArms(models))
-	assert.False(t, flags.RouteDecisionModelsSelectAllRosterArms([]string{"claude-opus-5-5"}))
-	assert.False(t, flags.RouteDecisionModelsSelectAllRosterArms(nil))
+	assert.Equal(t, []string{flags.RouteDecisionModelsAllRosterArms}, models)
 	mixed := flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionModels: "*,claude-opus-5-5"}}
 	assert.ErrorIs(t, flags.ValidateOverrides(mixed), flags.ErrInvalidValue)
 }

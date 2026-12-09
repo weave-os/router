@@ -34,10 +34,6 @@ func ParseRouteDecisionFormat(raw string) (RouteDecisionFormat, error) {
 
 const RouteDecisionModelsAllRosterArms = "*"
 
-func RouteDecisionModelsSelectAllRosterArms(models []string) bool {
-	return len(models) == 1 && models[0] == RouteDecisionModelsAllRosterArms
-}
-
 func ParseRouteDecisionModels(raw string) ([]string, error) {
 	var models []string
 	seen := map[string]struct{}{}

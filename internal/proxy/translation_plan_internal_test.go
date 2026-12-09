@@ -2,6 +2,8 @@ package proxy
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"testing"
 
 	"weave-os/router/internal/dispatch"
@@ -231,15 +233,7 @@ func TestTranslationPlan_DecisionOnlyKeepsEveryEnabledProvider(t *testing.T) {
 
 	assert.Equal(t, enabled, plan.EnabledProviders)
 	assert.False(t, plan.Unavailable)
-	assert.Subset(t, keysOf(plan.ExcludedModels), keysOf(catalog.CustomToolUnsupportedSet()))
-}
-
-func keysOf(set map[string]struct{}) []string {
-	keys := make([]string, 0, len(set))
-	for key := range set {
-		keys = append(keys, key)
-	}
-	return keys
+	assert.Subset(t, slices.Collect(maps.Keys(plan.ExcludedModels)), slices.Collect(maps.Keys(catalog.CustomToolUnsupportedSet())))
 }
 
 func TestApplyTranslationPlan_CompatibleButUnavailable(t *testing.T) {

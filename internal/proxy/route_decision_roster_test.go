@@ -22,7 +22,7 @@ import (
 
 const (
 	openModelFlash = "z-ai/glm-5.3-flash"
-	openModelHigh  = "moonshotai/kimi-k3.1"
+	openModelKimi  = "moonshotai/kimi-k3.1"
 )
 
 const routeDecisionWebSearchBody = `{
@@ -65,7 +65,7 @@ func TestRouteAnthropicRequest_CompactAllRosterArmsRoutesAnOpenModel(t *testing.
 
 	require.NoError(t, err)
 	assert.Equal(t, openModelFlash, decision.Model)
-	assert.Subset(t, decision.DecisionModels, []string{"claude-opus-5-5", openModelHigh, openModelFlash})
+	assert.Subset(t, decision.DecisionModels, []string{"claude-opus-5-5", openModelKimi, openModelFlash})
 	assert.IsNonDecreasing(t, decision.DecisionModels)
 	require.NotNil(t, fr.capturedReq)
 	assert.Contains(t, fr.capturedReq.Candidates.AllowedModels, openModelFlash)
@@ -101,14 +101,14 @@ func TestRouteAnthropicRequest_CompactWithoutAnOverrideKeepsTheClaudeModels(t *t
 func TestRouteAnthropicRequest_CompactExplicitOpenModelListStaysAHardLimit(t *testing.T) {
 	fr := &fakeRouter{decision: openModelRouteDecision(openModelFlash, 0.9)}
 	svc := newOpenModelRouteDecisionSvc(fr, newFakePinStore())
-	ctx, headers := routeDecisionRosterCtx(openModelFlash + "," + openModelHigh)
+	ctx, headers := routeDecisionRosterCtx(openModelFlash + "," + openModelKimi)
 
 	decision, err := svc.RouteAnthropicRequest(ctx, []byte(pinTestBody), headers)
 
 	require.NoError(t, err)
-	assert.Equal(t, []string{openModelFlash, openModelHigh}, decision.DecisionModels)
+	assert.Equal(t, []string{openModelFlash, openModelKimi}, decision.DecisionModels)
 	require.NotNil(t, fr.capturedReq)
-	assert.Equal(t, map[string]struct{}{openModelFlash: {}, openModelHigh: {}}, fr.capturedReq.Candidates.AllowedModels)
+	assert.Equal(t, map[string]struct{}{openModelFlash: {}, openModelKimi: {}}, fr.capturedReq.Candidates.AllowedModels)
 }
 
 func TestRouteAnthropicRequest_CompactDecisionOnlyKeepsOpenModelProvidersForNativeServerTools(t *testing.T) {
@@ -145,7 +145,7 @@ func TestRecordRouteUsage_OpenModelCallbackFeedsTheCacheAwareCostGate(t *testing
 	assert.Equal(t, openModelFlash, row.LastServedModel)
 	assert.Equal(t, []int{9420, 9000, 300, 450}, []int{row.LastInputTokens, row.LastCachedReadTokens, row.LastCachedWriteTokens, row.LastOutputTokens})
 
-	fr.decision = openModelRouteDecision(openModelHigh, 0.2)
+	fr.decision = openModelRouteDecision(openModelKimi, 0.2)
 	second, err := svc.RouteAnthropicRequest(ctx, []byte(pinTestBody), headers)
 
 	require.NoError(t, err)
