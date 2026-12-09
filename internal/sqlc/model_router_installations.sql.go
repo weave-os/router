@@ -403,6 +403,10 @@ func (q *Queries) UpdateModelRouterInstallationExcludedModels(ctx context.Contex
 const updateModelRouterInstallationExcludedProviders = `-- name: UpdateModelRouterInstallationExcludedProviders :execrows
 UPDATE router.model_router_installations
 SET excluded_providers = $1::text[],
+    preferred_provider = CASE
+        WHEN preferred_provider = ANY($1::text[]) THEN ''
+        ELSE preferred_provider
+    END,
     updated_at = NOW()
 WHERE id = $2::uuid
   AND external_id = $3::varchar
@@ -417,10 +421,15 @@ type UpdateModelRouterInstallationExcludedProvidersParams struct {
 
 // Replaces the per-installation provider exclusion list, scoped to an
 // external_id to prevent cross-tenant updates. Empty array means "no
-// exclusion". Bumps updated_at so dashboards see the change.
+// exclusion". Clears a preferred provider the new list excludes. Bumps
+// updated_at so dashboards see the change.
 //
 //	UPDATE router.model_router_installations
 //	SET excluded_providers = $1::text[],
+//	    preferred_provider = CASE
+//	        WHEN preferred_provider = ANY($1::text[]) THEN ''
+//	        ELSE preferred_provider
+//	    END,
 //	    updated_at = NOW()
 //	WHERE id = $2::uuid
 //	  AND external_id = $3::varchar
