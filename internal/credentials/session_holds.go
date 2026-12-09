@@ -124,6 +124,9 @@ func (h *SubscriptionSessionHolds) get(ctx context.Context, owner string, pool s
 			h.mu.Lock()
 			defer h.mu.Unlock()
 			if ok {
+				if local, hasLocal := h.cache().Get(key); hasLocal && local.unsaved && local.HeldUntil.After(hold.HeldUntil) {
+					return local, true
+				}
 				h.cache().Add(key, hold)
 				return hold, true
 			}

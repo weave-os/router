@@ -50,7 +50,32 @@ func canSkipHeldPoolToPaid(ctx context.Context, s *Service, request router.Reque
 		return false
 	}
 	_, paidReq := s.subscriptionStateRequest(ctx, request, paidModels)
-	return len(paidReq.Candidates.AllowedModels) > 0
+	excluded := s.excludedProvidersForRequest(ctx)
+	for model := range paidReq.Candidates.AllowedModels {
+		if hasEnabledPaidBinding(model, paidReq.EnabledProviders, excluded) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasEnabledPaidBinding(model string, enabled, excluded map[string]struct{}) bool {
+	entry, ok := catalog.ByID(model)
+	if !ok {
+		return false
+	}
+	for _, binding := range entry.Providers {
+		if _, isExcluded := excluded[binding.Provider]; isExcluded {
+			continue
+		}
+		if len(enabled) == 0 {
+			return true
+		}
+		if _, ok := enabled[binding.Provider]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 func includedAttemptRequest(ctx context.Context, s *Service, headers http.Header, request router.Request, includedModels []string, hasFixedTarget bool) (context.Context, router.Request, bool) {

@@ -86,20 +86,23 @@ func TestSubscriptionSessionHoldsSharedStoreAndReset(t *testing.T) {
 	instB := SubscriptionSessionHolds{Store: store}
 	instC := SubscriptionSessionHolds{Store: store}
 
-	// Instance A records strike 1; instance B immediately observes the hold.
+	// Instance A records strike 1; instance B observes it and escalates to strike 2 (3m).
 	d, strikes := instA.HoldAdaptive(ctx, "inst\x00sess", subscriptions.ProviderCodex, now)
 	require.Equal(t, time.Minute, d)
 	require.Equal(t, 1, strikes)
 	assert.True(t, instB.Held(ctx, "inst\x00sess", subscriptions.ProviderCodex, now.Add(30*time.Second)))
+	d, strikes = instB.HoldAdaptive(ctx, "inst\x00sess", subscriptions.ProviderCodex, now.Add(65*time.Second))
+	require.Equal(t, 3*time.Minute, d)
+	require.Equal(t, 2, strikes)
 
 	// A cold replica (instC, no prior local cache entry) serving a forced turn
 	// and calling Reset must still clear the shared hold in Postgres.
 	instC.Reset(ctx, "inst\x00sess", subscriptions.ProviderCodex)
 	assert.Equal(t, 1, store.deletes)
-	assert.False(t, instA.Held(ctx, "inst\x00sess", subscriptions.ProviderCodex, now.Add(35*time.Second)))
+	assert.False(t, instA.Held(ctx, "inst\x00sess", subscriptions.ProviderCodex, now.Add(90*time.Second)))
 
 	// Next failure on instance A starts back at strike 1 (1m).
-	d, strikes = instA.HoldAdaptive(ctx, "inst\x00sess", subscriptions.ProviderCodex, now.Add(2*time.Minute))
+	d, strikes = instA.HoldAdaptive(ctx, "inst\x00sess", subscriptions.ProviderCodex, now.Add(5*time.Minute))
 	assert.Equal(t, time.Minute, d)
 	assert.Equal(t, 1, strikes)
 }
@@ -107,19 +110,24 @@ func TestSubscriptionSessionHoldsSharedStoreAndReset(t *testing.T) {
 func TestSubscriptionSessionHoldsFallsBackToLocalCacheOnStoreError(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
-	store := &memSessionHoldStore{err: errors.New("db down")}
+	store := &memSessionHoldStore{}
 	holds := SubscriptionSessionHolds{Store: store}
 
+	// Strike 1 persists to the store.
 	d, strikes := holds.HoldAdaptive(ctx, "inst\x00sess", subscriptions.ProviderCodex, now)
-	assert.Equal(t, time.Minute, d)
-	assert.Equal(t, 1, strikes)
-	assert.True(t, holds.Held(ctx, "inst\x00sess", subscriptions.ProviderCodex, now.Add(30*time.Second)))
+	require.Equal(t, time.Minute, d)
+	require.Equal(t, 1, strikes)
 
-	// When the store recovers with no row, the unsaved local hold is preserved
-	// until expiry or explicit release.
+	// Store fails during strike 2 (3m); local unsaved hold must survive recovery
+	// even though the store still holds the older strike-1 row.
+	store.err = errors.New("db down")
+	d, strikes = holds.HoldAdaptive(ctx, "inst\x00sess", subscriptions.ProviderCodex, now.Add(65*time.Second))
+	assert.Equal(t, 3*time.Minute, d)
+	assert.Equal(t, 2, strikes)
+
 	store.err = nil
-	assert.True(t, holds.Held(ctx, "inst\x00sess", subscriptions.ProviderCodex, now.Add(45*time.Second)))
+	assert.True(t, holds.Held(ctx, "inst\x00sess", subscriptions.ProviderCodex, now.Add(2*time.Minute)))
 
 	assert.True(t, holds.Release(ctx, "inst\x00sess", subscriptions.ProviderCodex))
-	assert.False(t, holds.Held(ctx, "inst\x00sess", subscriptions.ProviderCodex, now.Add(45*time.Second)))
+	assert.False(t, holds.Held(ctx, "inst\x00sess", subscriptions.ProviderCodex, now.Add(2*time.Minute)))
 }
