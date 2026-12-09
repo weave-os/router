@@ -292,11 +292,15 @@ function installClaude(paths, baseUrl, key, email, attribution) {
     localConfig: (localSettings?.env?.ANTHROPIC_CUSTOM_HEADERS ?? settings.env?.ANTHROPIC_CUSTOM_HEADERS ?? "").split("\n").filter((header) => /^X-App:/i.test(header)),
   };
   state.installedBaseUrl = baseUrl;
-  const customHeaders = localSettings?.env?.ANTHROPIC_CUSTOM_HEADERS ?? settings.env?.ANTHROPIC_CUSTOM_HEADERS ?? "";
+  const parkedHeaders = paths.parked && fs.existsSync(paths.parked) ? (readJson(paths.parked).env?.ANTHROPIC_CUSTOM_HEADERS || "") : "";
+  const customHeaders = [
+    localSettings?.env?.ANTHROPIC_CUSTOM_HEADERS ?? settings.env?.ANTHROPIC_CUSTOM_HEADERS ?? "",
+    parkedHeaders,
+  ].filter(Boolean).join("\n");
   // Before passthrough every model was routed, so a saved model was never a pin:
   // move those installs (and new ones) to Weave Auto once, then keep the user's picks.
   const weaveAutoRollout = ![settings, localSettings].some((layer) => /^X-Weave-Model-Passthrough:/im.test(layer?.env?.ANTHROPIC_CUSTOM_HEADERS || ""));
-  const previousHeaders = customHeaders.split("\n").filter((header) => !/^X-(?:Weave-Router-Key|Weave-User-Email|Weave-User-Name|Weave-Model-Passthrough|App):/i.test(header));
+  const previousHeaders = [...new Set(customHeaders.split("\n").filter((header) => header && !/^X-(?:Weave-Router-Key|Weave-User-Email|Weave-User-Name|Weave-Model-Passthrough|App):/i.test(header)))];
   const routerHeaders = [
     `X-Weave-Router-Key: ${key}`,
     ...(email ? [`X-Weave-User-Email: ${email}`] : []),

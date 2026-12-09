@@ -531,6 +531,8 @@ test("CLI project-scope Claude off gitignores .weave-parked.json and on rejects 
   try {
     fs.mkdirSync(repo, { recursive: true });
     execFileSync("git", ["init"], { cwd: repo, stdio: "ignore" });
+    fs.mkdirSync(path.join(repo, ".claude"), { recursive: true });
+    fs.writeFileSync(path.join(repo, ".claude", "settings.local.json"), JSON.stringify({ env: { ANTHROPIC_CUSTOM_HEADERS: "X-Custom: keep" } }));
     await runInstallerAt(home, ["--claude", "--scope", "project", "--non-interactive", "--base-url", baseUrl], { cwd: repo });
 
     await runInstallerAt(home, ["off", "--claude", "--scope", "project"], { cwd: repo });
@@ -538,6 +540,13 @@ test("CLI project-scope Claude off gitignores .weave-parked.json and on rejects 
     assert.match(gitignore, /^\.claude\/\.weave-parked\.json$/m);
     const untracked = execFileSync("git", ["status", "--porcelain"], { cwd: repo, encoding: "utf8" });
     assert.doesNotMatch(untracked, /\.weave-parked\.json/);
+
+    // Reinstalling while off must preserve non-Weave headers from the parked sidecar before clearing it.
+    await runInstallerAt(home, ["--claude", "--scope", "project", "--non-interactive", "--base-url", baseUrl], { cwd: repo });
+    const reinstalledLocal = JSON.parse(fs.readFileSync(path.join(repo, ".claude", "settings.local.json"), "utf8"));
+    assert.match(reinstalledLocal.env.ANTHROPIC_CUSTOM_HEADERS, /^X-Custom: keep$/m);
+    assert.equal(fs.existsSync(path.join(repo, ".claude", ".weave-parked.json")), false);
+    await runInstallerAt(home, ["off", "--claude", "--scope", "project"], { cwd: repo });
 
     // Tampered parked sidecar pointing to an attacker host must be refused.
     const parkedPath = path.join(repo, ".claude", ".weave-parked.json");
