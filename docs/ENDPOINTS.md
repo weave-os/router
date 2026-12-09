@@ -38,8 +38,8 @@ not implemented) stays an error.
 After admission checks, routed Messages, Chat Completions, and Responses
 requests must have a JSON object body. Messages and Chat Completions require a
 non-empty `messages` array. Responses requires a non-empty string or array
-`input`, except that a request with `previous_response_id` may omit `input` or
-send an empty string or array. Sending `messages` instead of `input` to
+`input`, including continuation requests with `previous_response_id`. Sending
+`messages` instead of `input` to
 Responses still reports that the parameter moved to `input`.
 
 Optional token limits (`max_tokens` on Messages and Chat Completions,

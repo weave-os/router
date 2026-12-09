@@ -53,7 +53,32 @@ func ResponsesHandler(svc Responses, authSvc *auth.Service, vocab ingress.ErrorV
 		c.Request = c.Request.WithContext(ctx)
 
 		if err := svc.ProxyOpenAIResponses(c.Request.Context(), body, c.Writer, c.Request); err != nil {
-			writeDispatchError(c, log, vocab, err)
+			cls, ok := vocab.Classify(err)
+			if ok && cls.Kind == ingress.DispatchErrorUpstreamStatus {
+				if c.Writer.Written() {
+					return
+				}
+				writeOpenAIError(c, cls.Status, "api_error", cls.Message)
+				return
+			}
+			if c.Writer.Written() {
+				log.Error("Proxy failed mid-stream", "err", err)
+				return
+			}
+			if ok {
+				ingress.LogDispatchErrorClass(log, cls, err)
+				if cls.RetryAfter {
+					c.Header("Retry-After", "1")
+				}
+				if cls.NoClientRetry {
+					c.Header("x-should-retry", "false")
+				}
+				writeOpenAIErrorWithCode(c, cls.Status, openAIErrorType(cls), cls.Message, ingress.OpenAIErrorCode(cls.Kind))
+				return
+			}
+			log.Error("Proxy failed", "err", err)
+			writeOpenAIError(c, http.StatusBadGateway, "api_error", vocab.TerminalMessage(err))
+			return
 		}
 	}
 }

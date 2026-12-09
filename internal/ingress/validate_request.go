@@ -53,25 +53,10 @@ func ValidateResponsesRequest(body []byte) error {
 	if root.Get("messages").Exists() && !input.Exists() {
 		return nil
 	}
-	previousResponseID := root.Get("previous_response_id")
-	continuation := previousResponseID.Type == gjson.String && previousResponseID.Str != ""
-	if err := validateResponsesInput(input, continuation); err != nil {
-		return err
+	if (input.Type != gjson.String || input.Str == "") && !nonEmptyArray(input) {
+		return &InvalidRequestError{Field: "input", Reason: "must be a non-empty string or array"}
 	}
 	return validateTokenFields(root, "max_output_tokens")
-}
-
-func validateResponsesInput(input gjson.Result, continuation bool) error {
-	if continuation {
-		if !input.Exists() || input.IsArray() || input.Type == gjson.String {
-			return nil
-		}
-		return &InvalidRequestError{Field: "input", Reason: "must be a string or array"}
-	}
-	if (input.Type == gjson.String && input.Str != "") || nonEmptyArray(input) {
-		return nil
-	}
-	return &InvalidRequestError{Field: "input", Reason: "must be a non-empty string or array"}
 }
 
 func nonEmptyArray(value gjson.Result) bool {
