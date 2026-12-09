@@ -64,6 +64,8 @@ func detectAPIFormat(path string) apiFormat {
 	switch {
 	case strings.HasPrefix(path, "/v1beta/"):
 		return apiFormatGemini
+	case strings.HasPrefix(path, "/v1/route/chat/completions"), strings.HasPrefix(path, "/v1/route/responses"):
+		return apiFormatOpenAI
 	case strings.HasPrefix(path, "/v1/messages"), strings.HasPrefix(path, "/v1/route"):
 		return apiFormatAnthropic
 	default:

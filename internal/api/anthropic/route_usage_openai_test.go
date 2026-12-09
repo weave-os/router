@@ -76,9 +76,11 @@ func TestRouteUsageHandler_RejectsInvalidOpenAIUsage(t *testing.T) {
 			want: `{"error":{"code":"invalid_request","message":"usage.input_tokens_details.cached_tokens must be a non-negative integer."}}`,
 		},
 	} {
-		rec := postRouteUsage(t, &fakeRouteUsageRecorder{}, "signed-token", tc.body)
+		recorder := &fakeRouteUsageRecorder{}
+		rec := postRouteUsage(t, recorder, "signed-token", tc.body)
 
 		assert.Equal(t, http.StatusBadRequest, rec.Code, name)
 		assert.JSONEq(t, tc.want, rec.Body.String(), name)
+		assert.Empty(t, recorder.token, name)
 	}
 }

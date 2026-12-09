@@ -146,7 +146,8 @@ mode.
   Keys must already be in the router's catalog and deployed roster; the map
   renames and selects models but cannot add a model the router does not
   serve. `effort` is the router's own effort when it chose one,
-  otherwise the request's `output_config.effort` (even with thinking off)
+  otherwise the request's effort field for its route (`output_config.effort`,
+  `reasoning_effort` or `reasoning.effort`; even with thinking off)
   clamped to the model and mapped to `low`, `medium`, `high`, `xhigh` or
   `max`, and is omitted when neither exists or the level has no contract
   equivalent (the gateway then uses `medium`). A model without reasoning
@@ -207,7 +208,8 @@ mode.
   last `finish_reason`) or a Response (`object: "response"`,
   `usage.input_tokens`, `output_tokens`, `input_tokens_details.cached_tokens`;
   `incomplete_details.reason: "max_output_tokens"` marks the output limit; for
-  a stream, `response.completed`'s `response`). Cached tokens are recorded as
+  a stream, the terminal event's `response`, including `response.incomplete`).
+  Cached tokens are recorded as
   cache reads and the rest of the prompt as uncached input; cached tokens
   above the prompt total are `400 invalid_request`. `model` is the model that
   actually served. A name that resolves, through the installation's
