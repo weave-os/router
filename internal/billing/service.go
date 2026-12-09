@@ -123,6 +123,20 @@ func (s *Service) CheckAPIKeySpendCap(ctx context.Context, apiKeyID string) (API
 	return APIKeySpendCapResult{Found: found, SpentMicros: spent, CapMicros: cap}, nil
 }
 
+type APIKeyByokSpendCapResult struct {
+	Found       bool
+	SpentMicros int64
+	CapMicros   *int64
+}
+
+func (s *Service) CheckAPIKeyByokSpendCap(ctx context.Context, apiKeyID string) (APIKeyByokSpendCapResult, error) {
+	spent, cap, found, err := s.repo.GetAPIKeyByokSpend(ctx, apiKeyID)
+	if err != nil {
+		return APIKeyByokSpendCapResult{}, err
+	}
+	return APIKeyByokSpendCapResult{Found: found, SpentMicros: spent, CapMicros: cap}, nil
+}
+
 func (s *Service) CheckBalance(ctx context.Context, orgID string) (CheckResult, error) {
 	override, err := s.repo.HasActiveOverride(ctx, orgID)
 	if err != nil {
@@ -228,19 +242,24 @@ func (s *Service) DebitForInference(ctx context.Context, p DebitInferenceParams)
 		}
 		delta = 0
 	}
+	var byokNotional int64
+	if p.ByokServed {
+		byokNotional = notional
+	}
 	balanceAfter, err := s.DebitPrepaid(ctx, PrepaidDebit{
-		Owner:              OrganizationOwner(p.OrganizationID),
-		DeltaUsdMicros:     delta,
-		NotionalCostMicros: notional,
-		EntryType:          EntryTypeInference,
-		FeeUsdMicros:       fee,
-		FeeEntryType:       EntryTypeByokFee,
-		RouterRequestID:    p.RouterRequestID,
-		RouterModel:        p.Model,
-		APIKeyID:           p.APIKeyID,
-		RouterUserID:       p.RouterUserID,
-		DelegatedSessionID: p.DelegatedSessionID,
-		DelegatedTaskID:    p.DelegatedTaskID,
+		Owner:                 OrganizationOwner(p.OrganizationID),
+		DeltaUsdMicros:        delta,
+		NotionalCostMicros:    notional,
+		ByokNotionalUsdMicros: byokNotional,
+		EntryType:             EntryTypeInference,
+		FeeUsdMicros:          fee,
+		FeeEntryType:          EntryTypeByokFee,
+		RouterRequestID:       p.RouterRequestID,
+		RouterModel:           p.Model,
+		APIKeyID:              p.APIKeyID,
+		RouterUserID:          p.RouterUserID,
+		DelegatedSessionID:    p.DelegatedSessionID,
+		DelegatedTaskID:       p.DelegatedTaskID,
 	})
 	if err != nil {
 		return balanceAfter, err

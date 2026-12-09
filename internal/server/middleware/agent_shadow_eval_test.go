@@ -72,7 +72,7 @@ func TestAgentShadowEvaluation_SkipsCustomerBillingGates(t *testing.T) {
 	// Nil services deliberately prove each billing gate exits on the shadow
 	// context before attempting a customer balance/cap read.
 	engine.Use(middleware.WithBalanceCheck(nil, 0, credentials.RequestHasCustomerFunding))
-	engine.Use(middleware.WithAPIKeySpendCap(nil, credentials.RequestHasCustomerFunding))
+	engine.Use(middleware.WithAPIKeySpendCap(nil, credentials.RequestHasCustomerFunding, credentials.RequestPresentsCoveringSubscription))
 	engine.Use(middleware.WithOrgMonthlySpendCap(nil, credentials.RequestHasCustomerFunding))
 	engine.POST("/v1/messages", func(c *gin.Context) { c.Status(http.StatusOK) })
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)

@@ -115,7 +115,14 @@ key_spend AS (
     -- the key's lifetime spend, or a capped key could trip its cap with no
     -- matching ledger debit.
     UPDATE router.model_router_api_keys
-    SET spent_usd_micros = spent_usd_micros - @charged_usd_micros::bigint
+    -- Both lifetime counters move in this one UPDATE of the api-key row: the
+    -- credit spend (charged magnitude) and the BYOK notional spend. They must
+    -- share a single UPDATE — two data-modifying CTEs touching the same row let
+    -- Postgres apply only one. byok_notional_usd_micros is the turn's notional
+    -- on a BYOK turn and 0 otherwise (pre-resolved in Go), so non-BYOK turns add
+    -- nothing to the BYOK counter.
+    SET spent_usd_micros = spent_usd_micros - @charged_usd_micros::bigint,
+        byok_spent_usd_micros = byok_spent_usd_micros + @byok_notional_usd_micros::bigint
     WHERE id = sqlc.narg('api_key_id')::uuid
       AND EXISTS (SELECT 1 FROM updated)
 ),

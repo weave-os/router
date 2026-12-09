@@ -11,6 +11,8 @@ type Repo interface {
 
 	GetAPIKeySpend(ctx context.Context, apiKeyID string) (spentMicros int64, capMicros *int64, found bool, err error)
 
+	GetAPIKeyByokSpend(ctx context.Context, apiKeyID string) (byokSpentMicros int64, byokCapMicros *int64, found bool, err error)
+
 	GetUserMonthlySpendAndLimit(ctx context.Context, organizationID, routerUserID string) (spentMicros int64, limitMicros *int64, grantedMicros int64, err error)
 
 	GetOrgMonthlySpendAndLimit(ctx context.Context, organizationID string) (spentMicros int64, limitMicros *int64, err error)
@@ -21,18 +23,19 @@ type Repo interface {
 }
 
 type DebitParams struct {
-	OrganizationID     string
-	DeltaUsdMicros     int64
-	NotionalCostMicros int64
-	EntryType          string
-	FeeUsdMicros       int64
-	FeeEntryType       string
-	RouterRequestID    string
-	RouterModel        string
-	APIKeyID           string
-	DelegatedSessionID string
-	DelegatedTaskID    string
-	RouterUserID       string
+	OrganizationID        string
+	DeltaUsdMicros        int64
+	NotionalCostMicros    int64
+	ByokNotionalUsdMicros int64
+	EntryType             string
+	FeeUsdMicros          int64
+	FeeEntryType          string
+	RouterRequestID       string
+	RouterModel           string
+	APIKeyID              string
+	DelegatedSessionID    string
+	DelegatedTaskID       string
+	RouterUserID          string
 }
 
 type DelegatedSpendReader interface {

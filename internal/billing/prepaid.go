@@ -45,18 +45,19 @@ var ErrInvalidOwner = errors.New("billing: invalid prepaid owner")
 var ErrOwnerKindUnsupported = errors.New("billing: prepaid owner kind unsupported")
 
 type PrepaidDebit struct {
-	Owner              Owner
-	DeltaUsdMicros     int64
-	NotionalCostMicros int64
-	EntryType          string
-	FeeUsdMicros       int64
-	FeeEntryType       string
-	RouterRequestID    string
-	RouterModel        string
-	APIKeyID           string
-	RouterUserID       string
-	DelegatedSessionID string
-	DelegatedTaskID    string
+	Owner                 Owner
+	DeltaUsdMicros        int64
+	NotionalCostMicros    int64
+	ByokNotionalUsdMicros int64
+	EntryType             string
+	FeeUsdMicros          int64
+	FeeEntryType          string
+	RouterRequestID       string
+	RouterModel           string
+	APIKeyID              string
+	RouterUserID          string
+	DelegatedSessionID    string
+	DelegatedTaskID       string
 }
 
 type PrepaidBook interface {
@@ -129,17 +130,18 @@ func (b organizationBook) Debit(ctx context.Context, debit PrepaidDebit) (int64,
 		return 0, fmt.Errorf("%w: organization book cannot debit %q funds", ErrOwnerKindUnsupported, debit.Owner.Kind)
 	}
 	return b.repo.DebitInference(ctx, DebitParams{
-		OrganizationID:     debit.Owner.OrganizationID,
-		DeltaUsdMicros:     debit.DeltaUsdMicros,
-		NotionalCostMicros: debit.NotionalCostMicros,
-		EntryType:          debit.EntryType,
-		FeeUsdMicros:       debit.FeeUsdMicros,
-		FeeEntryType:       debit.FeeEntryType,
-		RouterRequestID:    debit.RouterRequestID,
-		RouterModel:        debit.RouterModel,
-		APIKeyID:           debit.APIKeyID,
-		RouterUserID:       debit.RouterUserID,
-		DelegatedSessionID: debit.DelegatedSessionID,
-		DelegatedTaskID:    debit.DelegatedTaskID,
+		OrganizationID:        debit.Owner.OrganizationID,
+		DeltaUsdMicros:        debit.DeltaUsdMicros,
+		NotionalCostMicros:    debit.NotionalCostMicros,
+		ByokNotionalUsdMicros: debit.ByokNotionalUsdMicros,
+		EntryType:             debit.EntryType,
+		FeeUsdMicros:          debit.FeeUsdMicros,
+		FeeEntryType:          debit.FeeEntryType,
+		RouterRequestID:       debit.RouterRequestID,
+		RouterModel:           debit.RouterModel,
+		APIKeyID:              debit.APIKeyID,
+		RouterUserID:          debit.RouterUserID,
+		DelegatedSessionID:    debit.DelegatedSessionID,
+		DelegatedTaskID:       debit.DelegatedTaskID,
 	})
 }

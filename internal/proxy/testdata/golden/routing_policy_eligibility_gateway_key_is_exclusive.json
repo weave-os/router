@@ -161,6 +161,7 @@
       "billing": [
         {
           "APIKeyID": "golden-key",
+          "ByokNotionalUsdMicros": 47,
           "EntryType": "inference",
           "FeeEntryType": "byok_fee",
           "NotionalCostMicros": 47,

@@ -50,6 +50,10 @@ func (r *capturingBillingRepo) DebitInference(_ context.Context, p billing.Debit
 func (r *capturingBillingRepo) GetAPIKeySpend(context.Context, string) (int64, *int64, bool, error) {
 	return 0, nil, false, nil
 }
+
+func (r *capturingBillingRepo) GetAPIKeyByokSpend(context.Context, string) (int64, *int64, bool, error) {
+	return 0, nil, false, nil
+}
 func (r *capturingBillingRepo) GetUserMonthlySpendAndLimit(context.Context, string, string) (int64, *int64, int64, error) {
 	return r.userSpent, r.userLimit, r.userGranted, nil
 }

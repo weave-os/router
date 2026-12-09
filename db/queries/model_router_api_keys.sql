@@ -76,6 +76,19 @@ FROM router.model_router_api_keys
 WHERE id = @id::uuid
   AND deleted_at IS NULL;
 
+-- Fresh per-request read of a key's lifetime BYOK notional spend cap and
+-- BYOK-notional spend-to-date for the BYOK spend-cap gate. Separate from
+-- GetModelRouterAPIKeySpend (which reads the credit-denominated cap) because a
+-- BYOK turn debits zero credit; this gate meters the customer's own upstream
+-- dollar burn. Read straight from Postgres (not the auth cache) for the same
+-- reason as the credit cap. Returns sql.ErrNoRows when the key is
+-- missing/soft-deleted.
+-- name: GetModelRouterAPIKeyByokSpend :one
+SELECT byok_spend_cap_usd_micros, byok_spent_usd_micros
+FROM router.model_router_api_keys
+WHERE id = @id::uuid
+  AND deleted_at IS NULL;
+
 -- Soft-deletes a router API key. Cross-tenant safe via installation_id
 -- predicate. :execrows lets callers tell a 0-row no-op from a real transition.
 -- name: SoftDeleteModelRouterAPIKey :execrows
