@@ -54,7 +54,9 @@ class SessionIdentity:
     """
 
     session_id: str | None
-    trajectory_unreadable: bool
+    # True when trajectory.json exists but cannot supply a trusted session_id
+    # (corrupt, non-object, or blank/non-string session_id).
+    untrusted_session: bool
     stream_session_id: str | None
 
 
@@ -69,7 +71,7 @@ class TrialRecord:
     errored: bool
     error_category: ErrorCategory
     session_id: str | None
-    trajectory_unreadable: bool
+    untrusted_session: bool
     stream_session_id: str | None
     beta_acknowledged: bool | None
     started_at: datetime
@@ -117,19 +119,19 @@ def _session_identity(trial_dir: Path, events: list[dict[str, object]]) -> Sessi
     stream_session_id = _stream_session_id(events)
     trajectory = trial_dir / "agent" / "trajectory.json"
     if not trajectory.exists():
-        return SessionIdentity(stream_session_id, trajectory_unreadable=False, stream_session_id=stream_session_id)
+        return SessionIdentity(stream_session_id, untrusted_session=False, stream_session_id=stream_session_id)
     try:
         metadata = json.loads(trajectory.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return SessionIdentity(None, trajectory_unreadable=True, stream_session_id=stream_session_id)
+        return SessionIdentity(None, untrusted_session=True, stream_session_id=stream_session_id)
     if not isinstance(metadata, dict):
-        return SessionIdentity(None, trajectory_unreadable=True, stream_session_id=stream_session_id)
+        return SessionIdentity(None, untrusted_session=True, stream_session_id=stream_session_id)
     session_id = metadata.get("session_id")
     if isinstance(session_id, str) and session_id:
-        return SessionIdentity(session_id, trajectory_unreadable=False, stream_session_id=stream_session_id)
-    # File exists but has no usable session_id — same as unreadable: do not
+        return SessionIdentity(session_id, untrusted_session=False, stream_session_id=stream_session_id)
+    # File exists but has no usable session_id — same as corrupt: do not
     # prefer a sandbox-written stream id as the trusted attribution key.
-    return SessionIdentity(None, trajectory_unreadable=True, stream_session_id=stream_session_id)
+    return SessionIdentity(None, untrusted_session=True, stream_session_id=stream_session_id)
 
 
 def _codex_turns(events: list[dict[str, object]]) -> tuple[CodexUsage, ...]:
@@ -208,7 +210,7 @@ def load_trial(arm: ArmSpec, trial_dir: Path, attempt: int) -> TrialRecord:
         errored=exception_info is not None,
         error_category=_error_category(exception_info, trial_dir),
         session_id=identity.session_id,
-        trajectory_unreadable=identity.trajectory_unreadable,
+        untrusted_session=identity.untrusted_session,
         stream_session_id=identity.stream_session_id,
         beta_acknowledged=_beta_acknowledged(arm, trial_dir),
         started_at=datetime.fromisoformat(trial["started_at"]),

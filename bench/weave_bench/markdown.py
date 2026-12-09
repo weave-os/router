@@ -153,12 +153,10 @@ def render_markdown(report: BenchReport) -> str:
             lines.append(
                 f"- `{arm}`: {len(trial_names)} trials — {', '.join(trial_names[:10])}{' …' if len(trial_names) > 10 else ''}"
             )
-    unreadable = [
-        (s.arm, s.trials_with_unreadable_trajectory) for s in report.arms if s.trials_with_unreadable_trajectory
-    ]
-    if unreadable:
-        lines += ["", "## Trials with unreadable trajectory.json", ""]
-        for arm, trial_names in unreadable:
+    untrusted = [(s.arm, s.trials_with_untrusted_session) for s in report.arms if s.trials_with_untrusted_session]
+    if untrusted:
+        lines += ["", "## Trials without a trusted trajectory session_id", ""]
+        for arm, trial_names in untrusted:
             lines.append(
                 f"- `{arm}`: {len(trial_names)} trials — {', '.join(trial_names[:10])}{' …' if len(trial_names) > 10 else ''}"
             )
