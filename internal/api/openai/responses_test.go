@@ -34,8 +34,8 @@ func TestResponsesHandlerRecordsCodexInstallationIDAsDeviceID(t *testing.T) {
 		header string
 		body   string
 	}{
-		"header":          {header: installationID, body: `{"model":"gpt-5"}`},
-		"client metadata": {body: `{"model":"gpt-5","client_metadata":{"x-codex-installation-id":"` + installationID + `"}}`},
+		"header":          {header: installationID, body: `{"model":"gpt-5","input":"hi"}`},
+		"client metadata": {body: `{"model":"gpt-5","input":"hi","client_metadata":{"x-codex-installation-id":"` + installationID + `"}}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			svc := &identityCapturingResponses{}

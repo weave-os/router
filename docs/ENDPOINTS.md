@@ -4,6 +4,7 @@
 | ------------------------------ | ---------------------------------------- |
 | `POST /v1/messages`            | Anthropic Messages, routed               |
 | `POST /v1/chat/completions`    | OpenAI Chat Completions, routed          |
+| `POST /v1/responses`           | OpenAI Responses, routed                 |
 | `POST /v1beta/models/:action`  | Gemini `generateContent`, routed         |
 | `POST /v1/route`               | Returns the decision (model, effort, provider, reason), no upstream call; `route_decision_format=compact` returns the upstream gateway contract (model, effort, thinking) ([docs](UPSTREAM_GATEWAY_SERVICE.md)) |
 | `POST /v1/route/usage`         | Reports a compact route turn's served model and Anthropic `usage` with the `x-weave-route-token` header from `/v1/route`; updates session switch history only, `202 {"applied": bool}` ([docs](UPSTREAM_GATEWAY_SERVICE.md#request-handling)) |
@@ -33,6 +34,20 @@ A transport error, that deadline, or a 408, 429 or 5xx (including 529) is
 answered with the local estimate; client-fault statuses such as 400, 401 or
 404 are replayed verbatim, and a deployment fault (provider not configured or
 not implemented) stays an error.
+
+After admission checks, routed Messages, Chat Completions, and Responses
+requests must have a JSON object body. Messages and Chat Completions require a
+non-empty `messages` array. Responses requires a non-empty string or array
+`input`, except that a request with `previous_response_id` may omit `input` or
+send an empty string or array. Sending `messages` instead of `input` to
+Responses still reports that the parameter moved to `input`.
+
+Optional token limits (`max_tokens` on Messages and Chat Completions,
+`max_completion_tokens` on Chat Completions, and `max_output_tokens` on
+Responses) may be omitted or `null`. Otherwise they must be positive integral
+JSON numbers that fit in `int64`. Valid large values still use the existing
+target-model clamping during cross-model routing. Invalid requests return HTTP
+400 with `invalid_request_error` before routing or upstream dispatch.
 
 Routed non-stream responses include `x-router-cost-usd`,
 `x-router-cost-input-usd`, `x-router-cost-output-usd`,

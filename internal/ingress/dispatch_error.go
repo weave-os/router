@@ -1,7 +1,9 @@
 package ingress
 
 import (
+	"errors"
 	"log/slog"
+
 	"weave-os/router/internal/refusal"
 )
 
@@ -58,6 +60,7 @@ const (
 	DispatchErrorWeaveCreditsDisabled
 	DispatchErrorSubscriptionUnavailableForTurn
 	DispatchErrorNoEligibleArm
+	DispatchErrorInvalidRequest
 )
 
 type DispatchErrorClass struct {
@@ -73,7 +76,7 @@ type DispatchErrorClass struct {
 
 func (k DispatchErrorKind) IsClientError() bool {
 	switch k {
-	case DispatchErrorClassifierHistory, DispatchErrorClassifierInputTooLong:
+	case DispatchErrorClassifierHistory, DispatchErrorClassifierInputTooLong, DispatchErrorInvalidRequest:
 		return true
 	case DispatchErrorRequestNotJSONObject, DispatchErrorResponsesChatCompletionsBody, DispatchErrorNoEligibleProvider, DispatchErrorAllowlistEmptiesPool, DispatchErrorContextWindowExceeded, DispatchErrorImageLimitExceeded, DispatchErrorInvalidRoutingKnobs, DispatchErrorTranslationIntrinsicallyIncompatible, DispatchErrorAnthropicCacheControlInvalid, DispatchErrorForcedModelExcluded, DispatchErrorForcedModelUnknown, DispatchErrorPassthroughModelUnknown, DispatchErrorForcedClusterUnsupportedStrategy, DispatchErrorForcedClusterUnservable, DispatchErrorGatewayServesNoModel, DispatchErrorNoRoutableModels, DispatchErrorPlanOverrideRejected, DispatchErrorProductIneligible, DispatchErrorSubscriptionClientAppRefused, DispatchErrorNoEligibleArm:
 		return true
@@ -83,6 +86,11 @@ func (k DispatchErrorKind) IsClientError() bool {
 }
 
 func LogDispatchErrorClass(log *slog.Logger, cls DispatchErrorClass, err error) {
+	var invalid *InvalidRequestError
+	if errors.As(err, &invalid) {
+		log.Warn("Rejected invalid request", "field", invalid.Field, "reason", invalid.Reason)
+		return
+	}
 	switch cls.LogLevel {
 	case "warn":
 		log.Warn(cls.LogMessage, "err", err)
@@ -99,8 +107,12 @@ type ErrorVocabulary struct {
 const OpenAIContextOverflowCode = "context_length_exceeded"
 
 func OpenAIErrorCode(kind DispatchErrorKind) string {
-	if kind == DispatchErrorContextWindowExceeded {
+	switch kind {
+	case DispatchErrorContextWindowExceeded:
 		return OpenAIContextOverflowCode
+	case DispatchErrorInvalidRequest:
+		return "invalid_request_error"
+	default:
+		return ""
 	}
-	return ""
 }
