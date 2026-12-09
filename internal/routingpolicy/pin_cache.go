@@ -1,6 +1,7 @@
 package routingpolicy
 
 import (
+	"cmp"
 	"strings"
 	"time"
 
@@ -47,10 +48,12 @@ func CacheWarm(pin sessionpin.Pin, now time.Time) bool {
 }
 
 func recordedOrProviderCacheTTL(pin sessionpin.Pin) time.Duration {
-	if state, ok := pin.ModelCaches[sessionpin.BaseModelOf(pin.Model)]; ok && state.WriteTTLSeconds > 0 {
-		return time.Duration(state.WriteTTLSeconds) * time.Second
+	providerTTL := providers.CacheTTLFor(pin.Provider)
+	model := cmp.Or(pin.LastServedModel, pin.Model)
+	if state, ok := pin.ModelCaches[sessionpin.BaseModelOf(model)]; ok && state.WriteTTLSeconds > 0 {
+		return min(time.Duration(state.WriteTTLSeconds)*time.Second, providerTTL)
 	}
-	return providers.CacheTTLFor(pin.Provider)
+	return providerTTL
 }
 
 func PinCacheCold(pin sessionpin.Pin, prefixBroken bool, now time.Time) bool {

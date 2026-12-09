@@ -7,10 +7,10 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"weave-os/router/internal/providers"
-	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/router/candidates"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/sessionpin"
+	"weave-os/router/internal/routingpolicy"
 )
 
 func TestBaseModelOfStripsEffort(t *testing.T) {
@@ -21,12 +21,13 @@ func TestBaseModelOfStripsEffort(t *testing.T) {
 
 func TestPinCacheColdPrefersRecordedWriteTTLOverProviderDefault(t *testing.T) {
 	now := time.Now()
-	const model = "claude-opus-4-5"
+	model := string(catalog.ModelIDClaudeOpus48)
 
 	anthropicPinIdle20m := func(writeTTLSeconds int, servedModel string) sessionpin.Pin {
 		return sessionpin.Pin{
 			Provider:        providers.ProviderAnthropic,
 			Model:           servedModel,
+			LastServedModel: servedModel,
 			LastTurnEndedAt: now.Add(-20 * time.Minute),
 			ModelCaches: sessionpin.ModelCaches{
 				sessionpin.BaseModelOf(servedModel): {
@@ -49,10 +50,41 @@ func TestPinCacheColdPrefersRecordedWriteTTLOverProviderDefault(t *testing.T) {
 		assert.True(t, routingpolicy.PinCacheCold(anthropicPinIdle20m(300, model+":high"), false, now))
 	})
 
-	t.Run("no_recorded_ttl_falls_back_to_1h_anthropic_provider_default", func(t *testing.T) {
+	t.Run("history_style_pin_with_empty_model_keys_off_last_served_model", func(t *testing.T) {
+		pin := sessionpin.Pin{
+			Provider:        providers.ProviderAnthropic,
+			LastServedModel: model,
+			LastTurnEndedAt: now.Add(-20 * time.Minute),
+			ModelCaches: sessionpin.ModelCaches{
+				sessionpin.BaseModelOf(model): {ServedAt: now.Add(-20 * time.Minute), WriteTTLSeconds: 300},
+			},
+		}
+		assert.True(t, routingpolicy.PinCacheCold(pin, false, now))
+	})
+
+	t.Run("recorded_ttl_is_capped_at_the_providers_window", func(t *testing.T) {
+		gpt := string(catalog.ModelIDGPT55)
+		pin := sessionpin.Pin{
+			Provider:        providers.ProviderOpenAI,
+			Model:           gpt,
+			LastServedModel: gpt,
+			LastTurnEndedAt: now.Add(-20 * time.Minute),
+			ModelCaches: sessionpin.ModelCaches{
+				sessionpin.BaseModelOf(gpt): {ServedAt: now.Add(-20 * time.Minute), WriteTTLSeconds: 3600},
+			},
+		}
+		assert.True(t, routingpolicy.PinCacheCold(pin, false, now))
+	})
+
+	t.Run("zero_recorded_ttl_falls_back_to_provider_default", func(t *testing.T) {
+		assert.False(t, routingpolicy.PinCacheCold(anthropicPinIdle20m(0, model), false, now))
+	})
+
+	t.Run("no_cache_entry_falls_back_to_1h_anthropic_provider_default", func(t *testing.T) {
 		assert.False(t, routingpolicy.PinCacheCold(sessionpin.Pin{
 			Provider:        providers.ProviderAnthropic,
 			Model:           model,
+			LastServedModel: model,
 			LastTurnEndedAt: now.Add(-20 * time.Minute),
 		}, false, now))
 	})
