@@ -84,12 +84,15 @@ func ResolveBinding(id string, available map[string]struct{}) (ProviderBinding, 
 	return ProviderBinding{}, false
 }
 
-func ResolveBindingPreferring(id, preferred string, available map[string]struct{}) (ProviderBinding, bool) {
-	b, ok := ResolveBinding(id, available)
+func ResolveBindingPreferring(id, preferred string, available map[string]struct{}, custom map[string][]string) (ProviderBinding, bool) {
+	b, ok := ResolveBindingWithCustom(id, available, custom)
 	if !ok {
 		return ProviderBinding{}, false
 	}
-	if p, ok := ResolveBinding(id, map[string]struct{}{preferred: {}}); ok && providers.FamilyFor(p.Provider) == providers.FamilyFor(b.Provider) {
+	if _, enabled := available[preferred]; !enabled {
+		return b, true
+	}
+	if p, ok := ResolveBindingWithCustom(id, map[string]struct{}{preferred: {}}, custom); ok && providers.FamilyFor(p.Provider) == providers.FamilyFor(b.Provider) {
 		return p, true
 	}
 	return b, true

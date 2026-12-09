@@ -194,7 +194,7 @@ func routeUsageServedBinding(ctx context.Context, roster, enabled map[string]str
 	if model == decided || !slices.Contains(fallbacks, model) {
 		return routeDecision.DecidedModel, routeDecision.DecidedProvider
 	}
-	binding, ok := catalog.ResolveBindingPreferring(model, routeDecision.DecidedProvider, enabled)
+	binding, ok := catalog.ResolveBindingPreferring(model, routeDecision.DecidedProvider, enabled, credentials.CustomBindings(credentials.ExternalKeysFromContext(ctx)))
 	if !ok {
 		return routeDecision.DecidedModel, routeDecision.DecidedProvider
 	}
