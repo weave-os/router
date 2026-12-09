@@ -256,6 +256,10 @@ info() { printf "%s==>%s %s\n" "$C_CYAN" "$C_RESET" "$*"; }
 ok()   { printf "%s✓%s %s\n" "$C_GREEN" "$C_RESET" "$*"; }
 skip() { printf "%s⊙%s %s%s%s\n" "$C_DIM" "$C_RESET" "$C_DIM" "$*" "$C_RESET"; }
 
+# tty_openable succeeds only when /dev/tty can actually be opened. A readable
+# device node is not enough without a controlling terminal.
+tty_openable() { { : </dev/tty; } 2>/dev/null; }
+
 # uninstall_cmd echoes the npx one-liner that reverses the current install,
 # matching the target (--codex/--opencode), scope, and --dir so the hint we
 # print after a successful install is copy-paste-correct. Kept in sync with
@@ -660,9 +664,11 @@ normalize_name() {
 # resolve_user_email picks the email to plant in router request headers so the
 # router can attribute traffic to a person even on shared API keys. Priority:
 # explicit --email → WEAVE_USER_EMAIL env override → the email already installed
-# for this target → git config user.email → interactive prompt (pre-filled with whatever we found). In --non-interactive
-# mode we never prompt, so unset/invalid means we ship no header (router treats
-# that as account_uuid-only, same as today). Echoes the validated email on stdout.
+# for this target. An installed email is only a suggestion at an interactive
+# prompt; Enter keeps it. A git config user.email is only offered when nothing is
+# installed, and only an explicit yes sends it. Without an openable terminal, or
+# in --non-interactive/--quiet mode, git-derived email is never sent. Echoes the
+# validated email on stdout.
 resolve_user_email() {
   local candidate=""
   if [ "$email_explicit" = "true" ]; then
@@ -686,45 +692,43 @@ resolve_user_email() {
   if [ -z "$candidate" ]; then
     candidate="$(normalize_email "$(read_installed_header X-Weave-User-Email)")"
   fi
-  if [ -z "$candidate" ]; then
-    local git_email
-    git_email="$(git config --global user.email 2>/dev/null || true)"
-    candidate="$(normalize_email "$git_email")"
-  fi
-  if [ "$non_interactive" = "true" ] || [ ! -r /dev/tty ]; then
+  if [ "$non_interactive" = "true" ] || [ "$quiet" = "true" ] || ! tty_openable; then
     printf '%s' "$candidate"
     return
   fi
-  # Interactive: confirm/edit. Empty input keeps the suggested default; a
-  # literal `-` lets the user opt out (ship no header). This stays out of
-  # --quiet runs because --quiet implies the caller doesn't want prompts;
-  # they can still use WEAVE_USER_EMAIL to provide one explicitly.
-  if [ "$quiet" = "true" ]; then
-    printf '%s' "$candidate"
-    return
-  fi
-  local prompt_default="$candidate"
   local response=""
-  if [ -n "$prompt_default" ]; then
+  if [ -n "$candidate" ]; then
     printf "%sIdentify router traffic as %s[%s]%s (Enter to accept, '-' to skip): " \
-      "$C_DIM" "$C_BOLD" "$prompt_default" "$C_RESET" >/dev/tty
+      "$C_DIM" "$C_BOLD" "$candidate" "$C_RESET" >/dev/tty
+    read -r response </dev/tty || response=""
+    case "$response" in
+      "")  printf '%s' "$candidate"; return ;;
+      "-") printf ''; return ;;
+    esac
   else
+    local git_email
+    git_email="$(normalize_email "$(git config --global user.email 2>/dev/null || true)")"
+    if [ -n "$git_email" ]; then
+      printf "%sIdentify router traffic as your git email %s%s%s? [y/N]: %s" \
+        "$C_DIM" "$C_BOLD" "$git_email" "$C_RESET$C_DIM" "$C_RESET" >/dev/tty
+      read -r response </dev/tty || response=""
+      case "$response" in
+        y|Y|yes|YES|Yes) printf '%s' "$git_email" ;;
+        *)               printf '' ;;
+      esac
+      return
+    fi
     printf "%sEmail to identify your router traffic (blank to skip): %s" \
       "$C_DIM" "$C_RESET" >/dev/tty
+    read -r response </dev/tty || response=""
+    [ -n "$response" ] || { printf ''; return; }
   fi
-  read -r response </dev/tty || response=""
-  case "$response" in
-    "")   printf '%s' "$prompt_default" ;;
-    "-")  printf '' ;;
-    *)
-      local cleaned
-      cleaned="$(normalize_email "$response")"
-      if [ -z "$cleaned" ]; then
-        warn "\"$response\" is not a valid email; skipping identity header."
-      fi
-      printf '%s' "$cleaned"
-      ;;
-  esac
+  local cleaned
+  cleaned="$(normalize_email "$response")"
+  if [ -z "$cleaned" ]; then
+    warn "\"$response\" is not a valid email; skipping identity header."
+  fi
+  printf '%s' "$cleaned"
 }
 
 # strip_weave_codex_hooks rewrites config.toml without any hook registration
@@ -1574,8 +1578,8 @@ install_lsp_servers() {
 }
 
 # resolve_user_name mirrors resolve_user_email but for display name. Priority:
-# WEAVE_USER_NAME env override → installed name → git config user.name →
-# empty. We don't prompt for name independently: if email prompting yielded
+# WEAVE_USER_NAME env override → installed name → empty. git config user.name
+# is never used without consent. We don't prompt for name independently: if email prompting yielded
 # nothing, name almost certainly will too, and a second prompt is noise. Echoes
 # the validated name on stdout.
 resolve_user_name() {
@@ -1588,11 +1592,6 @@ resolve_user_name() {
   fi
   if [ -z "$candidate" ]; then
     candidate="$(normalize_name "$(read_installed_header X-Weave-User-Name)")"
-  fi
-  if [ -z "$candidate" ]; then
-    local git_name
-    git_name="$(git config --global user.name 2>/dev/null || true)"
-    candidate="$(normalize_name "$git_name")"
   fi
   printf '%s' "$candidate"
 }
@@ -3433,6 +3432,9 @@ read_installed_header() {
     claude)
       while IFS= read -r candidate; do
         [ -n "$candidate" ] || continue
+        if [ "$scope" = "project" ] && [ -z "$install_dir" ]; then
+          key_source_is_own "$candidate" || continue
+        fi
         value="$(json_get "$candidate" '.env.ANTHROPIC_CUSTOM_HEADERS' \
           | sed -n "s/^[[:space:]]*${header}:[[:space:]]*//p" | head -n 1)"
         [ -n "$value" ] && break
@@ -4906,7 +4908,7 @@ run_login_claude() {
   authorize_endpoint="${WEAVE_ANTHROPIC_OAUTH_AUTHORIZE:-https://claude.ai/oauth/authorize}"
   authorize_url="$authorize_endpoint?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&response_type=code&redirect_uri=$(jq -nr '"https://console.anthropic.com/oauth/code/callback"|@uri')&scope=$(jq -nr '"org:create_api_key user:profile user:inference"|@uri')&code_challenge=$challenge&code_challenge_method=S256&state=$expected_state"
   open_oauth_url "$authorize_url"
-  if [ "$non_interactive" = "true" ] || [ ! -r /dev/tty ]; then
+  if [ "$non_interactive" = "true" ] || ! tty_openable; then
     err "Claude login requires an interactive terminal to paste the authorization code."
     exit 1
   fi
@@ -5875,7 +5877,7 @@ if [ "$scope" = "user" ] && [ -z "$install_dir" ] && [ "$user_config_dir_default
   own_user_config="true"
 fi
 signed_in_key=""
-if [ "$non_interactive" != "true" ] && [ "$own_user_config" = "true" ] && { : </dev/tty; } 2>/dev/null; then
+if [ "$non_interactive" != "true" ] && [ "$own_user_config" = "true" ] && tty_openable; then
   signed_in_key="$machine_signed_in_key"
 fi
 
@@ -5911,7 +5913,7 @@ elif [ "$non_interactive" = "true" ]; then
 else
   # If /dev/tty isn't available (e.g. CI without a controlling terminal) the
   # user must use --non-interactive.
-  if ! { : </dev/tty; } 2>/dev/null; then
+  if ! tty_openable; then
     err "No controlling terminal — set WEAVE_ROUTER_KEY and re-run with --non-interactive."
     exit 1
   fi
