@@ -90,8 +90,12 @@ def _codex_events(trial_dir: Path) -> Iterator[dict[str, object]]:
 
 def _session_id(trial_dir: Path, events: list[dict[str, object]]) -> str | None:
     trajectory = trial_dir / "agent" / "trajectory.json"
-    if trajectory.exists():
-        session_id = json.loads(trajectory.read_text()).get("session_id")
+    try:
+        metadata = json.loads(trajectory.read_text())
+    except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError):
+        metadata = None
+    if isinstance(metadata, dict):
+        session_id = metadata.get("session_id")
         if isinstance(session_id, str) and session_id:
             return session_id
     for event in events:
