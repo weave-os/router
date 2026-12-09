@@ -23,6 +23,8 @@ import (
 const (
 	openModelFlash = "z-ai/glm-5.3-flash"
 	openModelKimi  = "moonshotai/kimi-k3.1"
+
+	claudeRouteDecisionModels = "claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5"
 )
 
 const routeDecisionWebSearchBody = `{
@@ -56,10 +58,10 @@ func newOpenModelRouteDecisionSvc(fr *fakeRouter, store sessionpin.Store) *proxy
 	return proxy.WithStrategyPorts(proxy.NewService(fr, dispatch.NewClients(clients), nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil), hmm.ServingPorts())
 }
 
-func TestRouteAnthropicRequest_CompactAllRosterArmsRoutesAnOpenModel(t *testing.T) {
+func TestRouteAnthropicRequest_CompactWithoutAnOverrideRoutesAnOpenModel(t *testing.T) {
 	fr := &fakeRouter{decision: openModelRouteDecision(openModelFlash, 0.9)}
 	svc := newOpenModelRouteDecisionSvc(fr, newFakePinStore())
-	ctx, headers := routeDecisionRosterCtx(flags.RouteDecisionModelsAllRosterArms)
+	ctx, headers := routeDecisionRosterCtx("")
 
 	decision, err := svc.RouteAnthropicRequest(ctx, []byte(pinTestBody), headers)
 
@@ -72,10 +74,10 @@ func TestRouteAnthropicRequest_CompactAllRosterArmsRoutesAnOpenModel(t *testing.
 	assert.Contains(t, fr.capturedReq.Candidates.AllowedModels, "claude-opus-5-5")
 }
 
-func TestRouteAnthropicRequest_CompactAllRosterArmsKeepsTheInstallationAllowlist(t *testing.T) {
+func TestRouteAnthropicRequest_CompactWithoutAnOverrideKeepsTheInstallationAllowlist(t *testing.T) {
 	fr := &fakeRouter{decision: openModelRouteDecision(openModelFlash, 0.9)}
 	svc := newOpenModelRouteDecisionSvc(fr, newFakePinStore())
-	ctx, headers := routeDecisionRosterCtx(flags.RouteDecisionModelsAllRosterArms)
+	ctx, headers := routeDecisionRosterCtx("")
 	ctx = context.WithValue(ctx, requestcontext.InstallationAllowedModelsContextKey{}, []string{openModelFlash, "claude-sonnet-5-5"})
 
 	decision, err := svc.RouteAnthropicRequest(ctx, []byte(pinTestBody), headers)
@@ -86,10 +88,10 @@ func TestRouteAnthropicRequest_CompactAllRosterArmsKeepsTheInstallationAllowlist
 	assert.Equal(t, map[string]struct{}{openModelFlash: {}, "claude-sonnet-5-5": {}}, fr.capturedReq.Candidates.AllowedModels)
 }
 
-func TestRouteAnthropicRequest_CompactWithoutAnOverrideKeepsTheClaudeModels(t *testing.T) {
+func TestRouteAnthropicRequest_CompactExplicitClaudeListKeepsOnlyTheClaudeModels(t *testing.T) {
 	fr := &fakeRouter{decision: hmmRouteDecision("claude-sonnet-5-5", 0.9)}
 	svc := newOpenModelRouteDecisionSvc(fr, newFakePinStore())
-	ctx, headers := routeDecisionRosterCtx("")
+	ctx, headers := routeDecisionRosterCtx(claudeRouteDecisionModels)
 
 	_, err := svc.RouteAnthropicRequest(ctx, []byte(pinTestBody), headers)
 
@@ -129,7 +131,7 @@ func TestRecordRouteUsage_OpenModelCallbackFeedsTheCacheAwareCostGate(t *testing
 	store := newHistoryRowPinStore()
 	fr := &fakeRouter{decision: openModelRouteDecision(openModelFlash, 0.9)}
 	svc := newOpenModelRouteDecisionSvc(fr, store).WithPiHandoffSecret(routeUsageTestSecret)
-	ctx, headers := routeDecisionRosterCtx(flags.RouteDecisionModelsAllRosterArms)
+	ctx, headers := routeDecisionRosterCtx("")
 
 	first, err := svc.RouteAnthropicRequest(ctx, []byte(pinTestBody), headers)
 	require.NoError(t, err)

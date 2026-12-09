@@ -39,15 +39,15 @@ func serveCompactRouteResult(t *testing.T, result router.RouteResult) (int, map[
 	return rec.Code, got
 }
 
-func TestRouteHandler_CompactAllRosterArmsReturnsAnOpenModelWithoutAnthropicFields(t *testing.T) {
-	status, got := serveCompactRouteForModels(t, &fakeRouter{decision: openModelDecision("z-ai/glm-5.3-flash", "high")}, flags.RouteDecisionModelsAllRosterArms, thinkingOffMaxEffortBody)
+func TestRouteHandler_CompactWithoutAnOverrideReturnsAnOpenModelWithoutAnthropicFields(t *testing.T) {
+	status, got := serveCompactRouteForModels(t, &fakeRouter{decision: openModelDecision("z-ai/glm-5.3-flash", "high")}, "", thinkingOffMaxEffortBody)
 
 	require.Equal(t, http.StatusOK, status)
 	assert.Equal(t, map[string]any{"model": "z-ai/glm-5.3-flash"}, got)
 }
 
 func TestRouteHandler_CompactOpenModelWithReasoningLevelsKeepsItsEffortWithoutThinking(t *testing.T) {
-	status, got := serveCompactRouteForModels(t, &fakeRouter{decision: openModelDecision("minimax/minimax-m3.1-flash", "xhigh")}, flags.RouteDecisionModelsAllRosterArms, thinkingOffMaxEffortBody)
+	status, got := serveCompactRouteForModels(t, &fakeRouter{decision: openModelDecision("minimax/minimax-m3.1-flash", "xhigh")}, "", thinkingOffMaxEffortBody)
 
 	require.Equal(t, http.StatusOK, status)
 	assert.Equal(t, map[string]any{"model": "minimax/minimax-m3.1-flash", "effort": "xhigh"}, got)
@@ -76,8 +76,8 @@ func TestRouteHandler_CompactExplicitOpenModelListRefusesOtherOpenModels(t *test
 	assert.Equal(t, "no_decision", errObj["code"])
 }
 
-func TestRouteHandler_CompactWithoutAnOverrideRefusesOpenModels(t *testing.T) {
-	status, got := serveCompactRouteForModels(t, &fakeRouter{decision: openModelDecision("z-ai/glm-5.3-flash", "")}, "", compactRouteBody)
+func TestRouteHandler_CompactExplicitClaudeListRefusesOpenModels(t *testing.T) {
+	status, got := serveCompactRouteForModels(t, &fakeRouter{decision: openModelDecision("z-ai/glm-5.3-flash", "")}, "claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5", compactRouteBody)
 
 	require.Equal(t, http.StatusServiceUnavailable, status)
 	errObj, ok := got["error"].(map[string]any)

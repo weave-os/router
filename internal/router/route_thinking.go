@@ -1,5 +1,7 @@
 package router
 
+import "slices"
+
 type RouteThinkingType string
 
 const (
@@ -9,7 +11,7 @@ const (
 )
 
 func RouteThinkingOff(caps ModelSpec, thinkingOffRequested bool, effort string) (RouteThinkingType, string) {
-	if len(caps.Reasoning().Levels) == 0 {
+	if !slices.Contains(caps.Reasoning().Levels, effort) {
 		effort = ""
 	}
 	if !thinkingOffRequested || !caps.Supports(CapAdaptiveThinking) {

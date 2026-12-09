@@ -105,17 +105,16 @@ mode.
 - **Compact decision.** The response is only `model`, an optional `effort` and
   an optional `thinking` object. `model` is one of the organization's
   `route_decision_models` flag override (comma-separated catalog model IDs;
-  default `claude-opus-5-5`, `claude-sonnet-5-5` and `claude-haiku-5-5`;
+  default every model this deployment serves, Claude and open models alike;
   read from the stored organization overrides only, so an
   `x-weave-flag-overrides` header cannot change it):
   routing and pin reuse are limited to that list (intersected with the
   installation's `AllowedModels`), and an installation that allows none of
   them gets `503 no_decision`. Widen the list only when the gateway can serve
-  the added models. Set the override to `*` alone, for a gateway that serves
-  open models as well as Claude, to return any model this deployment serves
-  that the installation's `AllowedModels` permits; `*` cannot be combined with
-  model IDs. Without an override the list stays the Claude default, so an
-  existing gateway that relies on it keeps getting only Claude models. Because
+  the added models. A gateway that serves only Claude must set an explicit
+  Claude list, such as
+  `claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5`; without one it can get
+  any model the installation's `AllowedModels` permits. Because
   the gateway serves the turn, a decision-only request is not narrowed to the
   providers the router could translate the Anthropic request for (for example
   a request with a native web search tool), but model capability limits such
@@ -142,7 +141,8 @@ mode.
   clamped to the model and mapped to `low`, `medium`, `high`, `xhigh` or
   `max`, and is omitted when neither exists or the level has no contract
   equivalent (the gateway then uses `medium`). A model without reasoning
-  levels (most open models) never gets an `effort`, and an effort-suffixed
+  levels (most open models) never gets an `effort`, an effort the model does
+  not support is omitted, and an effort-suffixed
   roster arm such as `<model>:low` is returned as its base model with that
   effort. A model without adaptive
   thinking never gets a `thinking` object.
