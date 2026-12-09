@@ -151,7 +151,7 @@ func registerValidate(adminAuthed *gin.RouterGroup, authSvc *auth.Service, billi
 	for surface, routePath := range map[string]string{"messages": requestcontext.RoutePathMessages, "responses": requestcontext.RoutePathResponses} {
 		var fundingCheck []gin.HandlerFunc
 		if features.SubscriberAllowance != nil {
-			fundingCheck = append(fundingCheck, middleware.WithCallerSubscriber(authSvc), middleware.WithSubscriberAllowance(features.SubscriberAllowance, middleware.CoverageForRoute(routePath, features.SubscriptionCoverage)))
+			fundingCheck = append(fundingCheck, middleware.WithCallerSubscriber(), middleware.WithSubscriberAllowance(features.SubscriberAllowance, middleware.CoverageForRoute(routePath, features.SubscriptionCoverage)))
 		}
 		if billingSvc != nil {
 			funding := middleware.FundingForRoute(routePath, features.CustomerFunding)
@@ -191,7 +191,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 	var subscriberAllowanceMiddleware []gin.HandlerFunc
 	var subscriberProductScopeMiddleware []gin.HandlerFunc
 	if features.SubscriberAllowance != nil || features.ServingAdmission != nil {
-		callerSubscriberMiddleware = []gin.HandlerFunc{middleware.WithCallerSubscriber(authSvc)}
+		callerSubscriberMiddleware = []gin.HandlerFunc{middleware.WithCallerSubscriber()}
 	}
 	if features.SubscriberAllowance != nil {
 		subscriberAllowanceMiddleware = []gin.HandlerFunc{middleware.WithSubscriberAllowance(features.SubscriberAllowance, features.SubscriptionCoverage)}
