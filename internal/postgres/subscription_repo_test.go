@@ -791,6 +791,7 @@ func TestSubscriptionAccessTokenSeatRoundTripsItsKindAndExpiry(t *testing.T) {
 	record, err := repo.GetSubscriptionCredentialRecord(ctx, account.ID, owner)
 	require.NoError(t, err)
 	assert.Equal(t, auth.SubscriptionCredentialAccessToken, record.CredentialKind)
+	assert.Equal(t, []byte("access-token-ciphertext"), record.RefreshTokenCiphertext)
 	require.NotNil(t, record.CredentialExpiresAt)
 	assert.True(t, expiresAt.Equal(*record.CredentialExpiresAt))
 
@@ -798,6 +799,8 @@ func TestSubscriptionAccessTokenSeatRoundTripsItsKindAndExpiry(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, accounts, 1)
 	assert.Equal(t, auth.SubscriptionCredentialAccessToken, accounts[0].CredentialKind)
+	require.NotNil(t, accounts[0].CredentialExpiresAt)
+	assert.True(t, expiresAt.Equal(*accounts[0].CredentialExpiresAt))
 
 	reconnected, _, err := repo.UpsertSubscriptionAccount(ctx, auth.CreateSubscriptionAccountParams{
 		Owner: owner, Provider: auth.SubscriptionProviderCodex, ExternalAccountID: "workspace-one", ProviderUserID: "synthetic-provider-user",

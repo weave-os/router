@@ -15,13 +15,13 @@ func registerInternalSubscriptions(engine *gin.Engine, group *gin.RouterGroup, a
 	group.GET("/subscription-accounts/:subscriberID", admin.InternalListSubscriptionAccountsHandler(authSvc))
 	group.PATCH("/subscription-accounts/:subscriberID/:accountID", admin.InternalUpdateSubscriptionAccountHandler(authSvc))
 	group.DELETE("/subscription-accounts/:subscriberID/:accountID", admin.InternalDeleteSubscriptionAccountHandler(authSvc))
+	providerBoundGroup := engine.Group("/internal/v1", middleware.WithTimeout(time.Minute), middleware.WithInternalServiceAuth(internalToken))
 	if features.SubscriptionRefresh != nil {
-		refreshGroup := engine.Group("/internal/v1", middleware.WithTimeout(time.Minute), middleware.WithInternalServiceAuth(internalToken))
-		refreshGroup.POST("/subscription-accounts/:subscriberID/:accountID/refresh", admin.InternalRefreshSubscriptionAccountHandler(features.SubscriptionRefresh))
+		providerBoundGroup.POST("/subscription-accounts/:subscriberID/:accountID/refresh", admin.InternalRefreshSubscriptionAccountHandler(features.SubscriptionRefresh))
 	}
 	if features.SubscriptionLogins != nil {
 		group.POST("/subscription-logins/:subscriberID", admin.InternalStartSubscriptionLoginHandler(authSvc, features.SubscriptionLogins))
 		group.POST("/subscription-logins/:subscriberID/complete", admin.InternalCompleteSubscriptionLoginHandler(authSvc, features.SubscriptionLogins))
-		group.POST("/subscription-access-tokens/:subscriberID", admin.InternalAddSubscriptionAccessTokenHandler(authSvc))
+		providerBoundGroup.POST("/subscription-access-tokens/:subscriberID", admin.InternalAddSubscriptionAccessTokenHandler(authSvc))
 	}
 }

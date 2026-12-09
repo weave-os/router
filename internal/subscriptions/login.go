@@ -227,7 +227,7 @@ func (c *OAuthClient) completeClaudeLogin(ctx context.Context, pending PendingLo
 	}
 	completed := CompletedLogin{Provider: ProviderClaude, ExternalAccountID: externalID, DisplayName: displayName}
 	if pending.LongLived {
-		if token.AccessToken == "" || externalID == "" || token.ExpiresIn <= 0 {
+		if token.AccessToken == "" || externalID == "" || token.ExpiresIn <= 0 || token.ExpiresIn > int64(2*claudeLongLivedLifetime/time.Second) {
 			return CompletedLogin{}, errors.New("claude token exchange omitted account identity or long-lived credentials")
 		}
 		completed.AccessToken, completed.AccessTokenExpiresAt = token.AccessToken, c.now().Add(time.Duration(token.ExpiresIn)*time.Second)

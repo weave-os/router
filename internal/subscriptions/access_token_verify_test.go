@@ -86,3 +86,16 @@ func TestClaudeLongLivedLoginRequestsInferenceOnlyYearToken(t *testing.T) {
 		AccessTokenExpiresAt: now.Add(365 * 24 * time.Hour),
 	}, completed)
 }
+
+func TestClaudeLongLivedLoginRejectsAnImplausibleExpiry(t *testing.T) {
+	tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"access_token":"long-lived","expires_in":9223372036854775807,"account":{"uuid":"11111111-1111-4111-8111-111111111111"},"organization":{"uuid":"22222222-2222-4222-8222-222222222222"}}`))
+	}))
+	defer tokenServer.Close()
+	client := NewOAuthClient(tokenServer.Client(), "", tokenServer.URL, time.Now)
+
+	started, err := client.StartLogin(context.Background(), ProviderClaude, LoginOptions{LongLived: true})
+	require.NoError(t, err)
+	_, err = client.CompleteLogin(context.Background(), started.Pending, "code#"+started.Pending.State)
+	require.Error(t, err)
+}

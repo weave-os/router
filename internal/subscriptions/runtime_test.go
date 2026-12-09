@@ -650,6 +650,7 @@ func (s *runtimeStore) DisableSubscriptionAccountIfRefreshHolder(_ context.Conte
 	for _, account := range s.accounts {
 		if account.ID == accountID {
 			account.Enabled = false
+			account.State = auth.SubscriptionAccountStateReconnectRequired
 			account.CooldownUntil = nil
 		}
 	}
