@@ -60,7 +60,7 @@ FreeHand's OpenAI Responses provider. No separate FreeHand login is required.
 
 ```bash
 freehand --provider openai-responses \
-  --api-base https://router.workweave.ai/v1 \
+  --api-base https://router.weaveos.com/v1 \
   --api-key-env WEAVE_ROUTER_API_KEY \
   --model weave-auto
 ```
@@ -155,8 +155,9 @@ Compose runs an emulator locally.
 ## API
 
 The router accepts Anthropic Messages (`/v1/messages`), OpenAI Chat Completions
-(`/v1/chat/completions`), and Gemini requests (`/v1beta/models/:action`). To
-inspect a routing decision without sending a request to a model, use
+(`/v1/chat/completions`), OpenAI Responses (`/v1/responses`), and Gemini requests
+(`/v1beta/models/:action`). To inspect a routing decision without sending a
+request to a model, use
 `POST /v1/route`. The [endpoint reference](docs/ENDPOINTS.md) covers health
 checks, response costs, and the other endpoints.
 

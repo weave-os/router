@@ -57,7 +57,7 @@ func TestFreeHandConversationIdentity(t *testing.T) {
 		{"eval keeps the FreeHand session", "", requestcontext.EvalClientAppPrefix + requestcontext.ClientAppFreeHand, sessionID, "", sessionID, "eval"},
 		{"standard header wins", "freehand/0.1.5", "", sessionID, "canonical", "canonical", requestcontext.ClientAppFreeHand},
 		{"oversized FreeHand header is ignored", "freehand/0.1.5", "", strings.Repeat("a", 129), "", "", requestcontext.ClientAppFreeHand},
-		{"other clients cannot use the alias", "other/1.0", "", sessionID, "", "", ""},
+		{"unrecognized client ignores the alias", "other/1.0", "", sessionID, "", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			headers := make(http.Header)
