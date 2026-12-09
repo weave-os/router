@@ -1175,7 +1175,7 @@ func resolveAnthropicOverrides(body []byte, opts EmitOptions) EmitOverrides {
 		ov.StripThinkingBlocks = true
 	}
 
-	if opts.ModelSwitched {
+	if stripsThinkingHistory(opts) {
 		ov.StripThinkingBlocks = true
 	}
 

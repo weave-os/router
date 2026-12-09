@@ -9,7 +9,6 @@ import (
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/credentials"
-	"weave-os/router/internal/flags"
 	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
@@ -171,7 +170,7 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 	ctx = withRouteSessionState(ctx, routeRes)
 
 	if routeRes.UsageBypass && routeRes.Decision.Provider == providers.ProviderAnthropic {
-		err := s.bypassToAnthropic(ctx, env, feats, routeRes.ModelSwitched(), requestStart, facts.RequestID, facts.ExternalID, routeRes.TurnType, routeRes.Decision.Reason, r, w)
+		err := s.bypassToAnthropic(ctx, env, feats, routeRes.StripsAllThinkingHistory(), requestStart, facts.RequestID, facts.ExternalID, routeRes.TurnType, routeRes.Decision.Reason, r, w)
 		if !errors.Is(err, errBypassRetryable) {
 			if !agentShadowMode {
 				s.firePolicyShadowForServingDecision(ctx, strategy, routeRes.Decision, req)
@@ -232,20 +231,7 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 		reqPricing: reqPricing, actPricing: actPricing, start: requestStart,
 	})
 
-	opts := translate.EmitOptions{
-		TargetModel:                       decision.Model,
-		TargetProvider:                    decision.Provider,
-		Capabilities:                      router.Lookup(decision.Model),
-		IncludeStreamUsage:                s.usageRequired(),
-		SessionAffinity:                   sessionAffinityHint(routeRes.SessionKey),
-		ModelSwitched:                     routeRes.ModelSwitched(),
-		EnableExtendedContext:             shouldEnableExtendedContext(env.FullTokenEstimate(), outputReserve),
-		EnableServerSideFallback:          s.rescueConfig.AnthropicServerSideFallbackEnabled(ctx),
-		KeepCrossVendorOrchestrationTools: flags.BoolOr(ctx, flags.KeyCCOrchToolsCrossVendor, s.ingress.CCOrchToolsCrossVendor),
-		KeepCrossVendorTaskTools:          s.ingress.TaskToolsCrossVendor(ctx),
-		AppendAutonomySystem:              s.autonomySystemAppendApplies(ctx, body, env, routeRes.TurnType),
-		AppendWorkspaceSystem:             s.workspaceSystemAppendApplies(ctx, body, env, routeRes.TurnType),
-	}
+	opts := messagesEmitOptions(ctx, s, body, env, routeRes, outputReserve)
 	effortServed := s.resolveEffort(ctx, decision, opts.Capabilities, routeRes.EscalateEffort)
 	effortServed.Apply(&opts)
 
