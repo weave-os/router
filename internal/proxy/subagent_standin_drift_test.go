@@ -20,7 +20,7 @@ func TestStandInDriftInstallShell(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(match[1], &option))
 	require.NotNil(t, option.BehavesAs, "CLAUDE_WEAVE_AUTO_OPTION behavesAs missing")
-	require.Equal(t, weaveAutoStandInModel, *option.BehavesAs)
+	require.Equal(t, weaveAutoStandInModel(), *option.BehavesAs)
 }
 
 func TestStandInDriftWindowsInstaller(t *testing.T) {
@@ -30,5 +30,5 @@ func TestStandInDriftWindowsInstaller(t *testing.T) {
 	require.NotNil(t, option, "Weave Auto option not found")
 	match := regexp.MustCompile(`behavesAs\s*:\s*["']([^"']+)["']`).FindSubmatch(option)
 	require.Len(t, match, 2, "Weave Auto behavesAs missing")
-	require.Equal(t, weaveAutoStandInModel, string(match[1]))
+	require.Equal(t, weaveAutoStandInModel(), string(match[1]))
 }
