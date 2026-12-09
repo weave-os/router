@@ -52,15 +52,15 @@ func TestSessionLeftPlanReadsThisSessionsLedger(t *testing.T) {
 	now := time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
 	svc := &Service{clock: func() time.Time { return now }}
 	session := requestcontext.WithClientIdentity(context.Background(), requestcontext.ClientIdentity{SessionID: "session-a"})
-	left := sessionLeftPlanOf(svc)
+	sessionLeftPlan := sessionLeftPlanOf(svc)
 
-	assert.False(t, left(session, subscriptions.ProviderClaude), "nothing recorded yet")
+	assert.False(t, sessionLeftPlan(session, subscriptions.ProviderClaude), "nothing recorded yet")
 	svc.credentials.SessionSpentPlans.Mark(sessionHoldOwner(session), subscriptions.ProviderClaude, now.Add(time.Hour), time.Time{})
-	assert.True(t, left(session, subscriptions.ProviderClaude))
-	assert.False(t, left(session, subscriptions.ProviderCodex), "only the spent pool is left")
-	assert.False(t, left(context.Background(), subscriptions.ProviderClaude), "a request without a session has no ledger")
+	assert.True(t, sessionLeftPlan(session, subscriptions.ProviderClaude))
+	assert.False(t, sessionLeftPlan(session, subscriptions.ProviderCodex), "only the spent pool is left")
+	assert.False(t, sessionLeftPlan(context.Background(), subscriptions.ProviderClaude), "a request without a session has no ledger")
 	other := requestcontext.WithClientIdentity(context.Background(), requestcontext.ClientIdentity{SessionID: "session-b"})
-	assert.False(t, left(other, subscriptions.ProviderClaude), "another session's ledger is not read")
+	assert.False(t, sessionLeftPlan(other, subscriptions.ProviderClaude), "another session's ledger is not read")
 	now = now.Add(2 * time.Hour)
-	assert.False(t, left(session, subscriptions.ProviderClaude), "the record expires with its hold")
+	assert.False(t, sessionLeftPlan(session, subscriptions.ProviderClaude), "the record expires with its hold")
 }
