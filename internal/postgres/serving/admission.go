@@ -187,7 +187,7 @@ func projectAdmissionServingProfile(ctx context.Context, queries *sqlc.Queries, 
 }
 
 func projectServingProfile(ctx context.Context, queries *sqlc.Queries, installationUUID uuid.UUID, planSubscriber *uuid.UUID, routingModel router.RoutingModel, projection *policyregistry.AdmissionProjection) error {
-	if planSubscriber != nil && routingModel == router.ModelAutomatic {
+	if planSubscriber != nil {
 		activePlan, err := queries.GetActiveServingSubscriberPlan(ctx, *planSubscriber)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
