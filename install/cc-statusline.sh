@@ -1129,7 +1129,9 @@ weave_transcript_fold='
         and ((.pin.effort // "") | type == "string" and test("^[A-Za-z0-9_-]{0,32}$")) else true end)) catch false;
   def canonical: if type == "object" then to_entries | sort_by(.key) | map([.key, (.value | canonical)])
     elif type == "array" then map(canonical) else . end;
-  def fresh: {version: 1, head: null, last: "", model: "", pin_seen: {}, pin: null,
+  # Saved state keeps only a length and checksum of the transcript text it anchors on.
+  def digest: [utf8bytelength, (explode | reduce .[] as $c (0; (. * 31 + $c) % 4294967291))];
+  def fresh: {version: 2, head: null, last: null, last_len: 0, model: "", pin_seen: {}, pin: null,
     usage_seen: {}, turns: 0, unreadable: false, tokens: {}};
   def fold_model($entry):
     (try (if $entry.type == "assistant" then ($entry.message.model // "") else "" end) catch "") as $m |
@@ -1190,28 +1192,34 @@ weave_transcript_fold='
   ($saved | split("\n")) as $saved_lines |
   (try ($saved_lines[5] | fromjson) catch null) as $state |
   split("\n") as $lines |
-  if $offset > 0 and (($state | type) != "object" or $state.version != 1 or $state.head != $head
-      or ($lines | length) < 2 or $lines[0] != $state.last) then "RESCAN"
+  if $offset > 0 and (($state | type) != "object" or $state.version != 2 or $state.head != ($head | digest)
+      or ($lines | length) < 2 or ($lines[0] | digest) != $state.last) then "RESCAN"
   else
     (if $offset > 0 then $lines[1:-1] else $lines[:-1] end) as $complete |
     (reduce $complete[] as $line (if $offset > 0 then $state else fresh end; fold_line($line))) as $folded |
     ($offset + ($complete | map(utf8bytelength + 1) | add // 0)) as $consumed |
-    ($folded | .last = ($complete[-1] // $state.last // "")
-      | .head = (if $consumed >= 512 then $head else null end)) as $folded |
+    ($folded | if ($complete | length) > 0
+        then .last = ($complete[-1] | digest) | .last_len = ($complete[-1] | utf8bytelength) else . end
+      | .head = (if $consumed >= 512 then ($head | digest) else null end)) as $folded |
     ($folded | fold_line($lines[-1] | if (try fromjson catch null) == null then "" else . end)) as $current |
     ($current.model,
      (if $current.pin then "APPLIED " + $current.pin else "CLEARED" end),
      ($current | comparison),
      $consumed,
-     ($folded.last | utf8bytelength),
+     ($folded.last_len // 0),
      ($folded | tojson))
   end
 '
 
 weave_transcript_state_file() { # weave_transcript_state_file <transcript>
-  local dir="${XDG_CACHE_HOME:-$HOME/.cache}/weave-router/transcripts" slug="${1//[!A-Za-z0-9._-]/_}"
+  local dir="${XDG_CACHE_HOME:-$HOME/.cache}/weave-router/transcripts" slug="${1//[!A-Za-z0-9._-]/_}" sum=0 i code
   [ -d "$dir" ] || { mkdir -p "$dir" && chmod 700 "$dir"; } || return 1
-  printf '%s/%s' "$dir" "${slug:$(( ${#slug} > 200 ? ${#slug} - 200 : 0 ))}"
+  # The slug is lossy, so a checksum of the full path keeps distinct transcripts apart.
+  for (( i = 0; i < ${#1}; i++ )); do
+    printf -v code '%d' "'${1:i:1}"
+    sum=$(( (sum * 31 + code) % 4294967291 ))
+  done
+  printf '%s/%s-%s' "$dir" "${slug:$(( ${#slug} > 150 ? ${#slug} - 150 : 0 ))}" "$sum"
 }
 
 weave_scan_transcript() { # weave_scan_transcript <transcript> <state_base>

@@ -1113,9 +1113,13 @@ scan_turn() { # scan_turn <id> <model> <input_tokens> [filler_bytes]
   jq -cn --arg id "$1" --arg model "$2" --argjson in "$3" --arg pad "$(head -c "${4:-600}" /dev/zero | tr '\0' x)" \
     '{type:"assistant",message:{id:$id,model:$model,content:[{type:"text",text:$pad}],usage:{input_tokens:$in,output_tokens:500,cache_creation_input_tokens:100,cache_read_input_tokens:20000}}}'
 }
-transcript_slug() { # mirrors the state-file slug in cc-statusline.sh
-  local slug="${1//[!A-Za-z0-9._-]/_}"
-  printf '%s' "${slug:$(( ${#slug} > 200 ? ${#slug} - 200 : 0 ))}"
+transcript_slug() { # mirrors the state-file name in cc-statusline.sh
+  local slug="${1//[!A-Za-z0-9._-]/_}" sum=0 i code
+  for (( i = 0; i < ${#1}; i++ )); do
+    printf -v code '%d' "'${1:i:1}"
+    sum=$(( (sum * 31 + code) % 4294967291 ))
+  done
+  printf '%s-%s' "${slug:$(( ${#slug} > 150 ? ${#slug} - 150 : 0 ))}" "$sum"
 }
 
 c="$work/scan"; mkdir -p "$c"
@@ -1233,6 +1237,20 @@ check "a CRLF jq saves a resumable offset" \
   "$(sed -n 4p "$c/crlf-cache/weave-router/transcripts/$(transcript_slug "$crlf_t").scan")" "$(wc -c < "$crlf_t" | tr -d ' ')"
 check "the transcript prefix is not passed as an argument" \
   "$(grep -c private-prompt-marker "$c/jq-args")" "0"
+check "saved scan state holds no transcript text" \
+  "$(grep -c private-prompt-marker "$c/crlf-cache/weave-router/transcripts/$(transcript_slug "$crlf_t").scan")" "0"
+
+# Paths that differ only in characters the slug replaces keep separate state.
+mkdir -p "$c/a/b" "$c/a_b"
+scan_turn msg_j claude-opus-4-7 10 > "$c/a/b/s.jsonl"
+scan_turn msg_k claude-haiku-4-5 10 > "$c/a_b/s.jsonl"
+scan_render "$c/slug-cache" "$c/a/b/s.jsonl" >/dev/null
+slug_lock="$c/slug-cache/weave-router/transcripts/$(transcript_slug "$c/a/b/s.jsonl").lock"
+sleep 30 & holder=$!
+mkdir -p "$slug_lock"; echo "$holder" > "$slug_lock/owner"
+check_contains "a transcript whose slug matches another's renders its own model" \
+  "$(scan_render "$c/slug-cache" "$c/a_b/s.jsonl")" "served haiku-4-5"
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
 
 # An unreachable display-settings endpoint is retried after a pause, not on
 # every render.
