@@ -132,16 +132,16 @@ func buildCatalogExport() ([]byte, error) {
 	return append(encoded, '\n'), nil
 }
 
-func reportingTier(model catalog.Model) catalog.Tier {
+func reportingTier(model catalog.Model) (catalog.Tier, error) {
 	successorID, retired := catalog.RetiredModels[model.ID]
 	if model.Tier != catalog.TierUnknown || !retired {
-		return model.Tier
+		return model.Tier, nil
 	}
 	successor, ok := catalog.ByID(successorID)
 	if !ok {
-		return model.Tier
+		return catalog.TierUnknown, fmt.Errorf("retired model %s names successor %s, which is not in the catalog", model.ID, successorID)
 	}
-	return successor.Tier
+	return successor.Tier, nil
 }
 
 func exportModel(model catalog.Model, routable bool) (exportedModel, error) {
@@ -150,11 +150,15 @@ func exportModel(model catalog.Model, routable bool) (exportedModel, error) {
 	if err != nil {
 		return exportedModel{}, fmt.Errorf("model %s: %w", model.ID, err)
 	}
+	tier, err := reportingTier(model)
+	if err != nil {
+		return exportedModel{}, err
+	}
 	rosterID := armid.ForModel(model)
 	exported := exportedModel{
 		ID:       model.ID,
 		Routable: routable,
-		Tier:     reportingTier(model).String(),
+		Tier:     tier.String(),
 		Provider: primary.Provider,
 		Vendor:   modelVendor(model.ID, rosterID, primary.Provider),
 		RosterID: rosterID,
