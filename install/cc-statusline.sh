@@ -1092,9 +1092,10 @@ requested_norm="$(normalize_model "$selected_display")"
 # acknowledged pin and per-model token totals. The fold state is saved per
 # transcript, so a render reads only bytes appended since the previous one:
 # rescanning a long session on every render costs seconds per render on
-# Windows. The saved state names the first bytes of the file and the last
-# record it consumed; any mismatch (a rewritten or truncated transcript)
-# rescans from the start.
+# Windows. The saved state keeps checksums of the first bytes of the file and
+# of the last record it consumed; a mismatch (a truncated or replaced
+# transcript) rescans from the start. Claude Code only appends, so an in-place
+# edit that keeps every length and both ends of the last record is not caught.
 #
 # Pin folding: acknowledged transitions apply in transcript order.
 # Content-block copies and replayed outcome IDs are the same event, not a
