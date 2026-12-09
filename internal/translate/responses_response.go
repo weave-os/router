@@ -10,11 +10,18 @@ import (
 )
 
 func ResponsesToAnthropicResponse(body []byte, requestModel, reasoningScope string) ([]byte, error) {
-	out, _, err := responsesToAnthropicResponse(body, requestModel, reasoningScope, nil, usage.ParseOpenAI(gjson.GetBytes(body, "usage")), 1)
+	return ResponsesToAnthropicResponseWithMaxTokens(body, requestModel, reasoningScope, 0)
+}
+
+// ResponsesToAnthropicResponseWithMaxTokens translates a buffered Responses
+// response. When clientMaxTokens is positive, visible text is cut back to that
+// limit and stop_reason is set to max_tokens.
+func ResponsesToAnthropicResponseWithMaxTokens(body []byte, requestModel, reasoningScope string, clientMaxTokens int) ([]byte, error) {
+	out, _, err := responsesToAnthropicResponse(body, requestModel, reasoningScope, nil, usage.ParseOpenAI(gjson.GetBytes(body, "usage")), 1, clientMaxTokens)
 	return out, err
 }
 
-func responsesToAnthropicResponse(body []byte, requestModel, reasoningScope string, toolValidator *toolcheck.Validator, facts usage.Facts, clientInputScale float64) ([]byte, []toolcheck.Issue, error) {
+func responsesToAnthropicResponse(body []byte, requestModel, reasoningScope string, toolValidator *toolcheck.Validator, facts usage.Facts, clientInputScale float64, clientMaxTokens int) ([]byte, []toolcheck.Issue, error) {
 	if !gjson.ValidBytes(body) {
 		return nil, nil, fmt.Errorf("unmarshal responses response: invalid JSON")
 	}
@@ -46,10 +53,14 @@ func responsesToAnthropicResponse(body []byte, requestModel, reasoningScope stri
 	}
 
 	stopReason := "end_turn"
+	budget := -1
 	if hasToolCall {
 		stopReason = "tool_use"
-	} else if root.Get("incomplete_details.reason").String() == "max_output_tokens" {
-		stopReason = "max_tokens"
+	} else {
+		budget = visibleTextBudget(facts, outputTextBytes(root.Get("output")), clientMaxTokens)
+		if budget >= 0 || root.Get("incomplete_details.reason").String() == "max_output_tokens" {
+			stopReason = "max_tokens"
+		}
 	}
 
 	jw := newJSONWriter()
@@ -90,7 +101,12 @@ func responsesToAnthropicResponse(body []byte, requestModel, reasoningScope stri
 		case "message":
 			item.Get("content").ForEach(func(_, part gjson.Result) bool {
 				if part.Get("type").String() == "output_text" {
-					if t := part.Get("text").String(); t != "" {
+					t := part.Get("text").String()
+					if budget >= 0 {
+						t = truncateUTF8(t, budget)
+						budget -= len(t)
+					}
+					if t != "" {
 						jw.Obj()
 						jw.Key("type")
 						jw.Str("text")

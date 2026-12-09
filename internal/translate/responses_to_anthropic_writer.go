@@ -30,6 +30,7 @@ type ResponsesToAnthropicWriter struct {
 	estimatedInputTokens int
 	requestHadTools      bool
 	reasoningScope       string
+	clientMaxTokens      int
 
 	buf            bytes.Buffer
 	scanner        sse.Scanner
@@ -99,6 +100,13 @@ func (t *ResponsesToAnthropicWriter) WithEstimatedInputTokens(n int) *ResponsesT
 
 func (t *ResponsesToAnthropicWriter) WithRequestHadTools(hadTools bool) *ResponsesToAnthropicWriter {
 	t.requestHadTools = hadTools
+	return t
+}
+
+func (t *ResponsesToAnthropicWriter) WithClientMaxTokens(n int) *ResponsesToAnthropicWriter {
+	if n > 0 {
+		t.clientMaxTokens = n
+	}
 	return t
 }
 
@@ -592,7 +600,7 @@ func (t *ResponsesToAnthropicWriter) finalizeBuffered() error {
 		return t.finalizeError()
 	}
 	t.recordOpenAIUsage(resp.Get("usage"))
-	anthropic, issues, err := responsesToAnthropicResponse(finalResp, t.requestModel, t.reasoningScope, t.toolValidator, t.UsageFacts(), t.clientInputTokenScale())
+	anthropic, issues, err := responsesToAnthropicResponse(finalResp, t.requestModel, t.reasoningScope, t.toolValidator, t.UsageFacts(), t.clientInputTokenScale(), t.clientMaxTokens)
 	t.toolCallIssues = append(t.toolCallIssues, issues...)
 	if err != nil {
 		t.log().Error("ResponsesToAnthropic: translate failed", "err", err)

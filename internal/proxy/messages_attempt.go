@@ -116,6 +116,7 @@ func buildMessagesAttempt(ctx context.Context, deps messagesAttemptDeps, target 
 					WithReasoningScope(attemptOpts.ReasoningReplayScope).
 					WithEstimatedInputTokens(deps.feats.Tokens).
 					WithRequestHadTools(deps.feats.HasTools).
+					WithClientMaxTokens(deps.feats.MaxTokens).
 					WithToolValidator(deps.toolValidator)
 				if providers.OutputExcludesReasoning(d.Provider) {
 					responsesTranslator.SetUsageOutputBasis(providerusage.OutputExcludesReasoning)
