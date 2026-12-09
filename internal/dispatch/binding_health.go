@@ -1,0 +1,101 @@
+package dispatch
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"weave-os/router/internal/inference"
+	"weave-os/router/internal/observability"
+	"weave-os/router/internal/providers"
+	"weave-os/router/internal/router/catalog"
+)
+
+type bindingKey struct {
+	provider   string
+	upstreamID string
+}
+
+type BindingHealth struct {
+	ttl    time.Duration
+	now    func() time.Time
+	struck sync.Map
+}
+
+func NewBindingHealth(ttl time.Duration, now func() time.Time) *BindingHealth {
+	if now == nil {
+		now = time.Now
+	}
+	return &BindingHealth{ttl: ttl, now: now}
+}
+
+func (h *BindingHealth) enabled() bool {
+	return h != nil && h.ttl > 0
+}
+
+func (h *BindingHealth) Strike(provider, upstreamID string) {
+	if !h.enabled() || provider == "" || upstreamID == "" {
+		return
+	}
+	h.struck.Store(bindingKey{provider: provider, upstreamID: upstreamID}, h.now().Add(h.ttl))
+}
+
+func (h *BindingHealth) Struck(provider, upstreamID string) bool {
+	if !h.enabled() {
+		return false
+	}
+	key := bindingKey{provider: provider, upstreamID: upstreamID}
+	value, ok := h.struck.Load(key)
+	if !ok {
+		return false
+	}
+	expiry, _ := value.(time.Time)
+	if h.now().Before(expiry) {
+		return true
+	}
+	h.struck.CompareAndDelete(key, value)
+	return false
+}
+
+func (h *BindingHealth) usable(catalogID string, bindings []catalog.ProviderBinding, callerFunded map[string]struct{}) []catalog.ProviderBinding {
+	if !h.enabled() || len(bindings) < 2 {
+		return bindings
+	}
+	kept := make([]catalog.ProviderBinding, 0, len(bindings))
+	var skipped []catalog.ProviderBinding
+	for _, binding := range bindings {
+		_, funded := callerFunded[binding.Provider]
+		if !funded && h.Struck(binding.Provider, boundUpstreamID(catalogID, binding)) {
+			skipped = append(skipped, binding)
+			continue
+		}
+		kept = append(kept, binding)
+	}
+	if len(skipped) == 0 || len(kept) == 0 {
+		return bindings
+	}
+	return kept
+}
+
+func (h *BindingHealth) classifyAttemptFailure(ctx context.Context, target inference.Target, transport Transport, err error) string {
+	deploymentKeyed := transport.DeploymentKeyed != nil && transport.DeploymentKeyed(ctx)
+	if !h.enabled() || !providers.IsUpstreamModelNotFoundBody(err) || !deploymentKeyed {
+		return failureReason(err)
+	}
+	h.Strike(target.Provider, catalog.UpstreamIDFor(target.CatalogID, target.UpstreamID))
+	observability.FromContext(ctx).Info("Binding struck after model_not_found", "provider", target.Provider, "model", target.CatalogID, "cooldown_seconds", int(h.ttl/time.Second))
+	return failureReason(err)
+}
+
+func boundUpstreamID(catalogID string, binding catalog.ProviderBinding) string {
+	if binding.UpstreamID == "" {
+		if declared, ok := catalog.BindingFor(catalogID, binding.Provider); ok {
+			return catalog.UpstreamIDFor(catalogID, declared.UpstreamID)
+		}
+	}
+	return catalog.UpstreamIDFor(catalogID, binding.UpstreamID)
+}
+
+func WithBindingHealth(health *BindingHealth) Option {
+	return func(e *Executor) { e.bindingHealth = health }
+}

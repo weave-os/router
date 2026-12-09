@@ -19,15 +19,16 @@ type Attempt struct {
 }
 
 type Transport struct {
-	Attempt     AttemptFunc
-	Committed   func() bool
-	Reset       func()
-	Prepare     func(ctx context.Context, attempt Attempt) (context.Context, error)
-	Terminal    func(attempt Attempt, err error) bool
-	Bound       func(attempt Attempt, err error) bool
-	RetryDelay  func(attempt Attempt, err error, backoff time.Duration) (delay time.Duration, retry bool)
-	OperationID string
-	Describe    func(attempt Attempt, err error) inference.AttemptDiagnosis
+	Attempt         AttemptFunc
+	Committed       func() bool
+	Reset           func()
+	Prepare         func(ctx context.Context, attempt Attempt) (context.Context, error)
+	Terminal        func(attempt Attempt, err error) bool
+	Bound           func(attempt Attempt, err error) bool
+	RetryDelay      func(attempt Attempt, err error, backoff time.Duration) (delay time.Duration, retry bool)
+	OperationID     string
+	Describe        func(attempt Attempt, err error) inference.AttemptDiagnosis
+	DeploymentKeyed func(context.Context) bool
 }
 
 type AttemptSink interface {
@@ -73,6 +74,8 @@ type Executor struct {
 	sink    AttemptSink
 	now     func() time.Time
 	sleep   func(context.Context, time.Duration) error
+
+	bindingHealth *BindingHealth
 }
 
 type Option func(*Executor)
@@ -232,7 +235,7 @@ func (e *Executor) Run(ctx context.Context, req inference.InvocationRequest, pla
 				return result, nil
 			}
 			lastErr = attemptErr
-			reason := failureReason(attemptErr)
+			reason := e.bindingHealth.classifyAttemptFailure(attemptCtx, target, transport, attemptErr)
 			if transport.committed() {
 				record(attempt, inference.AttemptOutcomeFailed, reason, attemptErr, started)
 				return fail(attemptErr, FailureReasonCommitted)

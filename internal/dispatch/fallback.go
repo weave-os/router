@@ -220,8 +220,9 @@ func (f Fallback) dispatchPlanned(ctx context.Context, in FailoverInputs, plan i
 			var abort Abort
 			return errors.As(err, &abort)
 		},
-		Bound:      func(Attempt, error) bool { return accounts.Bound() },
-		RetryDelay: ThrottleLedgerFromContext(ctx).RetryDelay(f.Now),
+		Bound:           func(Attempt, error) bool { return accounts.Bound() },
+		DeploymentKeyed: func(context.Context) bool { return accounts.AttemptDeploymentKeyed() },
+		RetryDelay:      ThrottleLedgerFromContext(ctx).RetryDelay(f.Now),
 	}
 	transport.Attempt = func(attemptCtx context.Context, attempt Attempt, client providers.Client) error {
 		return accounts.Serve(ctx, attemptCtx, AccountAttempt{Inputs: in, Plan: plan, Attempt: attempt, Client: client})

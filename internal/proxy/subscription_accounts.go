@@ -35,9 +35,15 @@ type subscriptionAccounts struct {
 	s              *Service
 	rotationBudget *credentials.SubscriptionAdmissionBudget
 	managedBinding bool
+	attemptCreds   *requestcontext.Credentials
 }
 
 func (a *subscriptionAccounts) Bound() bool { return a.managedBinding }
+
+func (a *subscriptionAccounts) AttemptDeploymentKeyed() bool {
+	creds := a.attemptCreds
+	return creds == nil || (creds.Source == "" && len(creds.APIKey) == 0 && creds.BaseURL == "" && !creds.OAuth)
+}
 
 type accountLoop struct {
 	*subscriptionAccounts
@@ -65,6 +71,7 @@ func managedSubscriptionUsageOf(ctx context.Context) *credentials.ManagedSubscri
 }
 
 func (a *subscriptionAccounts) Serve(ctx, attemptCtx context.Context, attempt dispatch.AccountAttempt) error {
+	a.attemptCreds = credentials.CredentialsFromContext(attemptCtx)
 	l := &accountLoop{subscriptionAccounts: a, in: attempt.Inputs, plan: attempt.Plan, attempt: attempt.Attempt, client: attempt.Client}
 	l.decision = attempt.Inputs.InitialDecision
 	l.decision.Provider = attempt.Attempt.Target.Provider
@@ -101,6 +108,7 @@ func (l *accountLoop) serveAccount(ctx, attemptCtx context.Context, account int)
 	if err := l.admitLeased(ctx, credentialCtx, leased); err != nil {
 		return nil, true, err
 	}
+	l.attemptCreds = credentials.CredentialsFromContext(credentialCtx)
 	attemptStarted, attemptErr := invokeLeasedProviderAttempt(l.s, credentialCtx, l.plan, leasedProviderAttempt{inputs: l.in, decision: l.decision, target: l.attempt.Target, lease: leased.lease, client: l.guarded, managed: leased.managed})
 
 	bookkeepingCtx := context.WithoutCancel(credentialCtx)

@@ -905,31 +905,31 @@ func TestResolveBindingsForDispatch(t *testing.T) {
 	t.Run("BYOK active returns single primary", func(t *testing.T) {
 		s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts()}
 		ctx := context.WithValue(context.Background(), requestcontext.CredentialsContextKey{}, &requestcontext.Credentials{APIKey: []byte("k"), Source: "client"})
-		bs := s.resolveBindingsForDispatch(ctx, router.Decision{Model: "deepseek/deepseek-v4-pro", Provider: "fireworks"})
+		bs := s.resolveBindingsForDispatch(ctx, router.Decision{Model: "deepseek/deepseek-v4.1-flash", Provider: "fireworks"})
 		require.Len(t, bs, 1)
 		assert.Equal(t, "fireworks", bs[0].Provider)
 	})
 	t.Run("nil deploymentKeyedProviders falls back to single attempt", func(t *testing.T) {
 		s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts()} // deploymentKeyedProviders == nil
-		bs := s.resolveBindingsForDispatch(context.Background(), router.Decision{Model: "deepseek/deepseek-v4-pro", Provider: "fireworks"})
+		bs := s.resolveBindingsForDispatch(context.Background(), router.Decision{Model: "deepseek/deepseek-v4.1-flash", Provider: "fireworks"})
 		require.Len(t, bs, 1, "legacy 'all registered' mode disables failover to avoid retrying on unwired providers")
 		assert.Equal(t, "fireworks", bs[0].Provider)
 	})
 	t.Run("multi-binding model with both keys returns ordered list", func(t *testing.T) {
 		s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), credentials: credentials.Brokerage{KeyedProviders: map[string]struct{}{"fireworks": {}, "openrouter": {}}}}
-		bs := s.resolveBindingsForDispatch(context.Background(), router.Decision{Model: "deepseek/deepseek-v4-pro", Provider: "fireworks"})
-		require.GreaterOrEqual(t, len(bs), 2, "deepseek/deepseek-v4-pro must have at least 2 bindings in catalog")
+		bs := s.resolveBindingsForDispatch(context.Background(), router.Decision{Model: "deepseek/deepseek-v4.1-flash", Provider: "fireworks"})
+		require.GreaterOrEqual(t, len(bs), 2, "deepseek/deepseek-v4.1-flash must have at least 2 bindings in catalog")
 		assert.Equal(t, "fireworks", bs[0].Provider, "catalog order: fireworks primary")
 		assert.Equal(t, "openrouter", bs[1].Provider, "catalog order: openrouter fallback")
 	})
 	t.Run("selected temporal arm is first dispatch attempt", func(t *testing.T) {
 		s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), credentials: credentials.Brokerage{KeyedProviders: map[string]struct{}{"fireworks": {}, "openrouter": {}}}}
 		bs := s.resolveBindingsForDispatch(context.Background(), router.Decision{
-			Model:    "deepseek/deepseek-v4-pro",
+			Model:    "deepseek/deepseek-v4.1-flash",
 			Provider: "openrouter",
 			Metadata: &router.RoutingMetadata{
 				SelectedArmID:      "tq_arm_selected",
-				SelectedUpstreamID: "deepseek/deepseek-v4-pro",
+				SelectedUpstreamID: "deepseek/deepseek-v4.1-flash",
 				BindingIndex:       3,
 			},
 		})
@@ -946,7 +946,7 @@ func TestResolveBindingsForDispatch(t *testing.T) {
 	t.Run("excluded provider cannot be resurrected as a fallback binding", func(t *testing.T) {
 		s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), credentials: credentials.Brokerage{KeyedProviders: map[string]struct{}{"fireworks": {}, "openrouter": {}}}}
 		ctx := context.WithValue(context.Background(), requestcontext.InstallationExcludedProvidersContextKey{}, []string{"openrouter"})
-		bs := s.resolveBindingsForDispatch(ctx, router.Decision{Model: "deepseek/deepseek-v4-pro", Provider: "fireworks"})
+		bs := s.resolveBindingsForDispatch(ctx, router.Decision{Model: "deepseek/deepseek-v4.1-flash", Provider: "fireworks"})
 		require.Len(t, bs, 1, "openrouter fallback binding must be filtered out by the provider exclusion")
 		assert.Equal(t, "fireworks", bs[0].Provider)
 	})
@@ -955,7 +955,7 @@ func TestResolveBindingsForDispatch(t *testing.T) {
 		// dispatch 502s instead of serving a forbidden provider.
 		s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), credentials: credentials.Brokerage{KeyedProviders: map[string]struct{}{"fireworks": {}, "openrouter": {}}}}
 		ctx := context.WithValue(context.Background(), requestcontext.InstallationExcludedProvidersContextKey{}, []string{"fireworks", "openrouter"})
-		bs := s.resolveBindingsForDispatch(ctx, router.Decision{Model: "deepseek/deepseek-v4-pro", Provider: "fireworks"})
+		bs := s.resolveBindingsForDispatch(ctx, router.Decision{Model: "deepseek/deepseek-v4.1-flash", Provider: "fireworks"})
 		assert.Empty(t, bs, "no eligible binding may remain when the primary itself is excluded")
 	})
 	t.Run("catalog-miss model keeps legacy single-attempt primary", func(t *testing.T) {
@@ -971,11 +971,42 @@ func TestResolveBindingsForDispatch(t *testing.T) {
 		// would be an upstream bug — dispatch must not re-prepend the excluded primary.
 		s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), credentials: credentials.Brokerage{KeyedProviders: map[string]struct{}{"fireworks": {}, "openrouter": {}}}}
 		ctx := context.WithValue(context.Background(), requestcontext.InstallationExcludedProvidersContextKey{}, []string{"fireworks"})
-		bs := s.resolveBindingsForDispatch(ctx, router.Decision{Model: "deepseek/deepseek-v4-pro", Provider: "fireworks"})
+		bs := s.resolveBindingsForDispatch(ctx, router.Decision{Model: "deepseek/deepseek-v4.1-flash", Provider: "fireworks"})
 		require.NotEmpty(t, bs)
 		for _, b := range bs {
 			assert.NotEqual(t, "fireworks", b.Provider,
 				"an excluded provider must not appear anywhere in the dispatch walk")
+		}
+	})
+}
+
+// A SelectedArmID persisted before a catalog binding was removed carries a
+// stale BindingIndex/upstream; dispatch must ignore it rather than revive the
+// removed binding.
+func TestResolveBindingsForDispatchIgnoresStaleSelectedArm(t *testing.T) {
+	const model = "deepseek/deepseek-v4-pro"
+	s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), credentials: credentials.Brokerage{KeyedProviders: map[string]struct{}{"fireworks": {}, "openrouter": {}}}}
+	walk := func(provider, upstream string, index int) []string {
+		bs := s.resolveBindingsForDispatch(context.Background(), router.Decision{
+			Model:    model,
+			Provider: provider,
+			Metadata: &router.RoutingMetadata{SelectedArmID: "tq_arm_stale", SelectedUpstreamID: upstream, BindingIndex: index},
+		})
+		out := make([]string, 0, len(bs))
+		for _, b := range bs {
+			out = append(out, b.Provider+"|"+catalog.UpstreamIDFor(model, b.UpstreamID))
+		}
+		return out
+	}
+	t.Run("index now names a binding with a different upstream", func(t *testing.T) {
+		assert.Equal(t, []string{"openrouter|" + model}, walk("openrouter", "accounts/fireworks/models/deepseek-v4-pro", 0))
+	})
+	t.Run("index past the shortened binding list", func(t *testing.T) {
+		assert.Equal(t, []string{"openrouter|" + model}, walk("openrouter", model, 1))
+	})
+	t.Run("removed provider never reuses the persisted upstream", func(t *testing.T) {
+		for _, b := range walk("fireworks", "accounts/fireworks/models/deepseek-v4-pro", 0) {
+			assert.NotContains(t, b, "accounts/fireworks/models/deepseek-v4-pro")
 		}
 	})
 }

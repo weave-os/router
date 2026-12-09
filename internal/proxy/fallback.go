@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"strconv"
 
@@ -58,12 +59,20 @@ func (s *Service) resolveBindingsForDispatch(ctx context.Context, decision route
 		ImageCount: requestcontext.RequestImageCountFromContext(ctx),
 		UserForced: routingpolicy.IsUserForcedReason(decision.Reason),
 		ForceModel: decision.UserForcedModel(),
+		Health:     s.engine.BindingHealth(),
 	}
 	if s.shouldFailover(ctx) && s.credentials.KeyedProviders != nil {
 		req.DeploymentKeyedProviders = s.credentials.KeyedProviders
 		req.SubscriptionServes = credentials.ManagedSubscriptionCanServe(ctx, decision.Provider, decision.Model) && s.supportsSubscriptionTransport(decision.Provider)
 		req.Excluded = s.excludedProvidersForRequest(ctx)
 		req.CustomerKeyedProviders = credentials.UsableBYOKProviders(ctx)
+		req.CallerFundedProviders = maps.Clone(req.CustomerKeyedProviders)
+		if req.SubscriptionServes {
+			if req.CallerFundedProviders == nil {
+				req.CallerFundedProviders = make(map[string]struct{})
+			}
+			req.CallerFundedProviders[decision.Provider] = struct{}{}
+		}
 	}
 	return dispatch.OrderedBindings(req)
 }

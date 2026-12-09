@@ -12,23 +12,30 @@ type BindingRequest struct {
 	Decision                 router.Decision
 	DeploymentKeyedProviders map[string]struct{}
 	CustomerKeyedProviders   map[string]struct{}
+	CallerFundedProviders    map[string]struct{}
 	SubscriptionServes       bool
 	Excluded                 map[string]struct{}
 	ImageCount               int
 	UserForced               bool
 	ForceModel               bool
+	Health                   *BindingHealth
 }
 
 func OrderedBindings(req BindingRequest) []catalog.ProviderBinding {
 	decision := req.Decision
-	primary := catalog.ProviderBinding{Provider: decision.Provider}
 	if req.DeploymentKeyedProviders == nil {
 		if binding, ok := catalog.BindingFor(decision.Model, decision.Provider); ok &&
 			!binding.AcceptsImageCount(req.ImageCount) && !req.UserForced {
 			return nil
 		}
-		return []catalog.ProviderBinding{primary}
+		return []catalog.ProviderBinding{{Provider: decision.Provider}}
 	}
+	return req.Health.usable(decision.Model, orderedKeyedBindings(req), req.CallerFundedProviders)
+}
+
+func orderedKeyedBindings(req BindingRequest) []catalog.ProviderBinding {
+	decision := req.Decision
+	primary := catalog.ProviderBinding{Provider: decision.Provider}
 	_, primaryExcluded := req.Excluded[decision.Provider]
 	indexedBindings, imagePrimaryExcluded, ok := imageCapableBindings(catalog.EnumerateBindings(decision.Model, eligibleProviders(req)), req)
 	if !ok {

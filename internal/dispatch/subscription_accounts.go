@@ -15,6 +15,7 @@ type SubscriptionAccountPool interface {
 type SubscriptionAccounts interface {
 	Serve(ctx, attemptCtx context.Context, attempt AccountAttempt) error
 	Bound() bool
+	AttemptDeploymentKeyed() bool
 }
 
 type AccountAttempt struct {

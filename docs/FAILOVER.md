@@ -52,6 +52,14 @@ OpenAI's cybersecurity classifier declines the turn itself, so the retry must le
 - `demoteArmForSession` strikes every row the next turn merges (the sticky-state role, the base pin role and its HMM history row), expiring each in one strategy-guarded write so a late failure cannot reclaim a row another strategy already replaced. Writes use a context detached from cancellation so the strike lands after the client left.
 - Pin eviction: a deterministic 4xx dead arm is evicted at once; other failures take `pinEvictionStrikeThreshold` (two) consecutive strikes.
 
+### Binding cooldown (404 `model_not_found`)
+
+- A deployment-keyed attempt that gets a 404 classified by `providers.IsUpstreamModelNotFound` strikes its (provider, upstream ID) binding in `dispatch.BindingHealth` for `ROUTER_BINDING_NOT_FOUND_COOLDOWN_SECONDS` (default 900; `0` disables the strike, see [CONFIGURATION.md](CONFIGURATION.md)). This stops a binding the provider no longer serves from costing a failed first attempt on every turn. The setting is permanent supported configuration, owned by `internal/dispatch`, not a staged experiment.
+- Only deployment-keyed attempts strike. A 404 on a BYOK key, a customer gateway or a subscription credential says nothing about the shared binding, so those attempts still try the binding every turn. Other statuses and other 404 classes never strike.
+- `OrderedBindings` drops struck bindings once at the end, on every exit except the primary-only return when there is no deployment-keyed provider map; sibling rescue uses the same filtered list. A struck binding is dropped only while at least one other binding remains, so a single-binding model, or one whose bindings are all struck, keeps its full order and never gets an empty pool. A binding whose provider the caller funds (a customer BYOK key for that provider, or the subscription serving the routed provider) is never dropped, because that attempt does not use the deployment key the strike was recorded against. Each skipped binding is logged with provider and model only.
+- The key is the bound upstream ID, so two upstream IDs on the same provider never strike each other.
+- The store lives in memory on each replica and is not shared. An expired entry is removed when next read, and the binding is probed again; a failed probe strikes it again with a fresh TTL. Each replica therefore pays at most about one failed attempt per dead binding per TTL.
+
 ## Provider overload (529)
 
 - `maybeDisableProviderAfterOverload` expires both the active pin and the HMM history row, because `hmmStayPin` treats each as a stay candidate.
