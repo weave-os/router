@@ -4,16 +4,17 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/policyregistry"
 	"weave-os/router/internal/postgres/dbbudget"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/sqlc"
 	"weave-os/router/internal/subscriptions/entitlement"
@@ -167,20 +168,33 @@ func enrollmentProjection(lane sqlc.GetServingInstallationLaneEnrollmentRow, sub
 	return projection
 }
 
-func servingPlanSubscriber(subject *auth.CredentialSubject, poolSubjectID pgtype.UUID) *uuid.UUID {
+func servingPlanSubscriber(ctx context.Context, installation sqlc.GetServingInstallationForAdmissionRow, subject *auth.CredentialSubject) (*uuid.UUID, error) {
 	if subject != nil {
 		subscriber := uuid.MustParse(subject.ID)
-		return &subscriber
+		return &subscriber, nil
 	}
-	if poolSubjectID.Valid {
-		pool := uuid.UUID(poolSubjectID.Bytes)
-		return &pool
+	if callerID := requestcontext.AllowanceSubscriberFrom(ctx, installation.ID.String()); callerID != "" {
+		subscriber, err := uuid.Parse(callerID)
+		if err != nil {
+			return nil, fmt.Errorf("parse caller subscriber: %w", err)
+		}
+		return &subscriber, nil
 	}
-	return nil
+	if installation.PoolSubjectID.Valid {
+		pool := uuid.UUID(installation.PoolSubjectID.Bytes)
+		return &pool, nil
+	}
+	return nil, nil
 }
 
 func projectAdmissionServingProfile(ctx context.Context, queries *sqlc.Queries, installation sqlc.GetServingInstallationForAdmissionRow, subject *auth.CredentialSubject, routingModel router.RoutingModel, projection *policyregistry.AdmissionProjection) error {
-	planSubscriber := servingPlanSubscriber(subject, installation.PoolSubjectID)
+	if routingModel != router.ModelAutomatic {
+		return projectServingProfile(ctx, queries, installation.ID, nil, routingModel, projection)
+	}
+	planSubscriber, err := servingPlanSubscriber(ctx, installation, subject)
+	if err != nil {
+		return err
+	}
 	return projectServingProfile(ctx, queries, installation.ID, planSubscriber, routingModel, projection)
 }
 

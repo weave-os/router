@@ -111,7 +111,11 @@ func TestSharedKeyCallerWithoutOwnPlanKeepsTheInstallationPlanBoundary(t *testin
 				require.True(t, result.scoped)
 				assert.Equal(t, entitlement.PlanMax, result.plan)
 				assert.False(t, result.boundary.PermitsSource(eligibility.SourceClosedSource))
-				assert.LessOrEqual(t, result.usageReads, 1)
+				wantUsageReads := 0
+				if gateName == "allowance" && name != "member without a seat" {
+					wantUsageReads = 1
+				}
+				assert.Equal(t, wantUsageReads, result.usageReads)
 				assert.Zero(t, result.writes)
 			})
 		}
