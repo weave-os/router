@@ -557,8 +557,8 @@ refuse_if_symlink() {
 # Project credential files must remain private even when .gitignore already
 # contains them: ignoring a tracked file does not remove it from the index.
 refuse_tracked_credential_files() {
-  local dir="$1" rel="$2" probe top git_error tracked
-  while [ ! -d "$dir" ]; do dir="$(dirname "$dir")"; done
+  local dir="$1" rel="$2" probe top git_error tracked magic=literal
+  while [ ! -d "$dir" ]; do rel="$(basename "$dir")/$rel"; dir="$(dirname "$dir")"; done
   dir="$(cd -P "$dir" && pwd)"
   probe="$dir"
   if ! command -v git >/dev/null 2>&1; then
@@ -581,7 +581,8 @@ refuse_tracked_credential_files() {
   fi
   top="$git_error"
   case "$dir" in "$top") probe="$rel" ;; "$top"/*) probe="${dir#"$top"/}/$rel" ;; *) probe="$rel" ;; esac
-  if ! tracked="$(git -C "$top" ls-files -- ":(literal)$probe" 2>/dev/null)"; then
+  [ "$(git -C "$top" config --bool core.ignorecase 2>/dev/null)" != true ] || magic="literal,icase"
+  if ! tracked="$(git -C "$top" ls-files -- ":($magic)$probe" 2>/dev/null)"; then
     err "Cannot safely inspect the Git index for $rel; refusing to write."
     exit 1
   fi
@@ -642,6 +643,19 @@ check_credential_file() {
   refuse_repo_symlinked_credential_file "$base/$relative" "$relative"
   if [ "$scope" = project ] || [ -n "$install_dir" ]; then
     refuse_tracked_credential_files "$base" "$relative"
+  else
+    local probe="$base/$relative"
+    while :; do
+      if [ -e "$probe/.git" ] || [ -L "$probe/.git" ]; then
+        refuse_tracked_credential_files "$base" "$relative"
+        break
+      fi
+      [ "$probe" = / ] && break
+      probe="$(dirname "$probe")"
+    done
+    if [ "$probe" = / ] && command -v git >/dev/null 2>&1; then
+      refuse_tracked_credential_files "$base" "$relative"
+    fi
   fi
 }
 
@@ -655,7 +669,7 @@ check_target_credential_files() {
         check_credential_file "$base" .claude/settings.json
       fi
       check_credential_file "$base" .claude/.weave-parked.json
-      if [ "$scope" = user ] && [ -z "$install_dir" ]; then check_credential_file "$base" .claude/weave-beta.json; fi
+      if [ "$scope" = user ]; then check_credential_file "$base" .claude/weave-beta.json; fi
       ;;
     codex) check_credential_file "$base" .codex/config.toml ;;
     opencode)
@@ -683,7 +697,9 @@ check_target_credential_files() {
         check_credential_file "$base" .copilot/providers.json
       fi ;;
     antigravity) check_credential_file "$base" .weave/antigravity/router_key ;;
-    claude-desktop) check_credential_file "$base" .weave-router/desktop-shim/config.json ;;
+    claude-desktop)
+      check_credential_file "$base" .weave-router/desktop-shim/config.json
+      check_credential_file "$base" .weave-router/desktop-shim/leaf-key.pem ;;
   esac
 }
 
@@ -693,8 +709,8 @@ credential_safety_preflight() {
     base="$install_dir"
   elif [ "$scope" = project ]; then
     base="${project_dir:-$PWD}"
-    if command -v git >/dev/null 2>&1; then
-      base="$(git -C "$base" rev-parse --show-toplevel 2>/dev/null)" || base="${project_dir:-$PWD}"
+    if [ -z "${project_dir:-}" ] && command -v git >/dev/null 2>&1; then
+      base="$(git -C "$base" rev-parse --show-toplevel 2>/dev/null)" || base="$PWD"
     fi
   else
     base="$HOME"
