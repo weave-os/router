@@ -84,7 +84,7 @@ func runCallerAllowance(t *testing.T, identities auth.CredentialSubjectLookup, c
 	allowance := entitlement.NewService(entitlements, allowances).WithClock(func() time.Time { return allowanceNow })
 
 	engine := gin.New()
-	engine.Use(middleware.WithAuth(svc, false), middleware.WithSubscriberAllowance(allowance, credentials.RequestPresentsCoveringSubscription))
+	engine.Use(middleware.WithAuth(svc, false), middleware.WithCallerSubscriber(svc), middleware.WithSubscriberAllowance(allowance, credentials.RequestPresentsCoveringSubscription))
 	engine.POST("/v1/messages", func(c *gin.Context) { c.Status(http.StatusOK) })
 
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)
@@ -100,16 +100,16 @@ func runCallerAllowance(t *testing.T, identities auth.CredentialSubjectLookup, c
 	return result
 }
 
-func TestSharedKeyIgnoresCallerEmailForAllowance(t *testing.T) {
+// One organization key serves many people: the caller's email picks whose
+// included allowance the turn spends.
+func TestSharedKeySpendsTheCallersOwnAllowance(t *testing.T) {
 	alice := runCallerAllowance(t, teamEmails(), "", "Alice@Example.test")
 	bob := runCallerAllowance(t, teamEmails(), "", "bob@example.test")
 
 	require.Equal(t, http.StatusOK, alice.status)
 	require.Equal(t, http.StatusOK, bob.status)
-	assert.Equal(t, []entitlement.SubscriberID{callerPoolSubjectID}, alice.metered)
-	assert.Equal(t, []entitlement.SubscriberID{callerPoolSubjectID}, bob.metered)
-	assert.Zero(t, alice.writes)
-	assert.Zero(t, bob.writes)
+	assert.Equal(t, []entitlement.SubscriberID{aliceSubjectID}, alice.metered)
+	assert.Equal(t, []entitlement.SubscriberID{bobSubjectID}, bob.metered)
 }
 
 // Without a projected caller there is no person to charge, so the turn has no
@@ -139,8 +139,10 @@ func TestPersonalKeyKeepsItsOwnersAllowance(t *testing.T) {
 	assert.Equal(t, []entitlement.SubscriberID{keyOwnerSubjectID}, result.metered)
 }
 
-func TestSharedKeyDoesNotResolveUntrustedCaller(t *testing.T) {
+// An unreadable projection must not silently bill credits for a person who has
+// allowance left.
+func TestSharedKeyRefusesWhenTheCallerCannotBeResolved(t *testing.T) {
 	result := runCallerAllowance(t, unavailableEmails{}, "", "alice@example.test")
-	assert.Equal(t, http.StatusOK, result.status)
-	assert.Equal(t, []entitlement.SubscriberID{callerPoolSubjectID}, result.metered)
+	assert.Equal(t, http.StatusServiceUnavailable, result.status)
+	assert.Empty(t, result.metered)
 }
