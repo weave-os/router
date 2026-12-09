@@ -164,8 +164,14 @@ func TestOrderedBindingsUnforcedTurnSkipsForceModelOnlyFallbacks(t *testing.T) {
 
 func TestOrderedBindingsWithoutKeyedSetHydratesCatalogBinding(t *testing.T) {
 	got := dispatch.OrderedBindings(dispatch.BindingRequest{
-		Decision: router.Decision{Model: router.ModelGemini4Neon, Provider: providers.ProviderOpenRouter},
+		Decision:   router.Decision{Model: router.ModelGemini4Neon, Provider: providers.ProviderOpenRouter},
+		ForceModel: true,
 	})
 	require.Len(t, got, 1)
 	assert.Equal(t, "google/gemini-4-neon", got[0].UpstreamID)
+
+	unforced := dispatch.OrderedBindings(dispatch.BindingRequest{
+		Decision: router.Decision{Model: router.ModelGemini4Neon, Provider: providers.ProviderOpenRouter},
+	})
+	assert.Empty(t, unforced, "an unforced decision must never reach the force-only binding")
 }

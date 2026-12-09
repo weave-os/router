@@ -15,16 +15,16 @@ func IsIntrinsicallyIncompatible(err error) bool {
 }
 
 func reasoningRejectedKeys(body []byte, opts EmitOptions) []string {
-	var out []string
+	var rejectedKeys []string
 	if opts.Capabilities.Supports(router.CapReasoning) {
 		for _, key := range []string{"presence_penalty", "frequency_penalty"} {
 			if gjson.GetBytes(body, key).Exists() {
-				out = append(out, key)
+				rejectedKeys = append(rejectedKeys, key)
 			}
 		}
 	}
 	if opts.Capabilities.Supports(router.CapRejectsStopSequences) && gjson.GetBytes(body, "stop").Exists() {
-		out = append(out, "stop")
+		rejectedKeys = append(rejectedKeys, "stop")
 	}
-	return out
+	return rejectedKeys
 }

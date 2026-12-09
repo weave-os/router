@@ -70,7 +70,7 @@ func (s *Service) openRouterOverflowBindings(ctx context.Context, target router.
 		return nil
 	}
 	binding, ok := catalog.BindingFor(target.Model, providers.ProviderOpenRouter)
-	if !ok || binding.ForceModelOnly {
+	if !ok || (binding.ForceModelOnly && !target.UserForcedModel()) {
 		return nil
 	}
 	if !binding.AcceptsImageCount(requestcontext.RequestImageCountFromContext(ctx)) {

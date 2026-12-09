@@ -22,6 +22,9 @@ type BindingRequest struct {
 func OrderedBindings(req BindingRequest) []catalog.ProviderBinding {
 	decision := req.Decision
 	primary := catalog.ProviderBinding{Provider: decision.Provider}
+	if binding, known := catalog.BindingFor(decision.Model, decision.Provider); known && binding.ForceModelOnly && !req.UserForced && !req.ForceModel {
+		return nil
+	}
 	if req.DeploymentKeyedProviders == nil {
 		if binding, ok := catalog.BindingFor(decision.Model, decision.Provider); ok {
 			if !binding.AcceptsImageCount(req.ImageCount) && !req.UserForced {
