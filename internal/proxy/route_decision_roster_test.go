@@ -172,6 +172,7 @@ func TestRecordRouteUsage_CrossProviderFallbackRecordsTheServingProvider(t *test
 	row := store.historyRow()
 	assert.Equal(t, "claude-sonnet-5-5", row.LastServedModel)
 	assert.Equal(t, 120, row.LastInputTokens, "an Anthropic-served fallback keeps Anthropic's cache-exclusive input count")
+	assert.Equal(t, providers.ProviderAnthropic, lastRecordedUsage(store).ServedProvider)
 }
 
 func TestRecordRouteUsage_ReportOutsideTheDecisionModelsKeepsTheRoutedBinding(t *testing.T) {
@@ -192,4 +193,14 @@ func TestRecordRouteUsage_ReportOutsideTheDecisionModelsKeepsTheRoutedBinding(t 
 	row := store.historyRow()
 	assert.Equal(t, openModelFlash, row.LastServedModel)
 	assert.Equal(t, 9420, row.LastInputTokens)
+	assert.Equal(t, providers.ProviderDeepInfra, lastRecordedUsage(store).ServedProvider)
+}
+
+func lastRecordedUsage(store *historyRowPinStore) sessionpin.Usage {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if len(store.usages) == 0 {
+		return sessionpin.Usage{}
+	}
+	return store.usages[len(store.usages)-1]
 }
