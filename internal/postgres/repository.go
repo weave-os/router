@@ -364,15 +364,17 @@ func (r *apiKeyRepo) Create(ctx context.Context, params auth.CreateAPIKeyParams)
 	}
 	q := dbbudget.Queries(r.tx)
 	row, err := q.CreateModelRouterAPIKey(ctx, sqlc.CreateModelRouterAPIKeyParams{
-		InstallationID: installationID,
-		ExternalID:     params.ExternalID,
-		Name:           params.Name,
-		KeyPrefix:      params.KeyPrefix,
-		KeyHash:        params.KeyHash,
-		KeySuffix:      params.KeySuffix,
-		CreatedBy:      params.CreatedBy,
-		Scope:          string(params.Scope),
-		PublicJwk:      params.PublicJWK,
+		InstallationID:   installationID,
+		ExternalID:       params.ExternalID,
+		Name:             params.Name,
+		KeyPrefix:        params.KeyPrefix,
+		KeyHash:          params.KeyHash,
+		KeySuffix:        params.KeySuffix,
+		CreatedBy:        params.CreatedBy,
+		Scope:            string(params.Scope),
+		PublicJwk:        params.PublicJWK,
+		AttributionKind:  stringPtrOrNil(string(params.Attribution.Kind)),
+		AttributionLabel: stringPtrOrNil(params.Attribution.Label),
 	})
 	if err != nil {
 		return nil, err

@@ -290,10 +290,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 		metrics.GET("/subscription-pool", admin.SubscriptionPoolHandler(features.TelemetryQueries, features.SubscriptionPoolsEnabled, time.Now))
 
 		mgmt := engine.Group("/admin/v1", middleware.WithTimeout(adminTimeout), middleware.WithAdminOnly(authSvc))
-		mgmt.GET("/keys", admin.ListAPIKeysHandler(authSvc))
-		mgmt.POST("/keys", admin.IssueAPIKeyHandler(authSvc))
-		mgmt.POST("/keys/:id/rotate", admin.RotateAPIKeyHandler(authSvc))
-		mgmt.DELETE("/keys/:id", admin.DeleteAPIKeyHandler(authSvc))
+		registerRouterKeys(mgmt, authSvc)
 		mgmt.GET("/provider-keys", admin.ListExternalKeysHandler(authSvc))
 		mgmt.POST("/provider-keys", admin.UpsertExternalKeyHandler(authSvc, hmmModels, features.Admin))
 		mgmt.PUT("/provider-keys/:id/model-aliases", admin.UpdateExternalKeyAliasesHandler(authSvc, hmmModels))

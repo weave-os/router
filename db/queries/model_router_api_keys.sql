@@ -12,7 +12,9 @@ INSERT INTO router.model_router_api_keys (
     created_by,
     scope,
     harness,
-    public_jwk
+    public_jwk,
+    attribution_kind,
+    attribution_label
 )
 VALUES (
     @installation_id::uuid,
@@ -24,7 +26,9 @@ VALUES (
     @created_by,
     @scope::varchar,
     @harness,
-    sqlc.narg(public_jwk)::jsonb
+    sqlc.narg(public_jwk)::jsonb,
+    COALESCE(sqlc.narg(attribution_kind)::text, 'person'),
+    sqlc.narg(attribution_label)::text
 )
 RETURNING *;
 
@@ -84,3 +88,17 @@ SET deleted_at = NOW()
 WHERE id = @id::uuid
   AND installation_id = @installation_id::uuid
   AND deleted_at IS NULL;
+
+-- name: UpdateModelRouterAPIKeyAttribution :one
+WITH previous AS (
+    SELECT id, attribution_kind AS old_kind, attribution_label AS old_label
+    FROM router.model_router_api_keys
+    WHERE id = @id::uuid AND installation_id = @installation_id::uuid
+      AND deleted_at IS NULL AND scope = 'routing'
+    FOR UPDATE
+)
+UPDATE router.model_router_api_keys k
+SET attribution_kind = @attribution_kind::text, attribution_label = sqlc.narg(attribution_label)::text
+FROM previous
+WHERE k.id = previous.id
+RETURNING k.id, k.installation_id, k.external_id, k.name, k.key_prefix, k.key_hash, k.key_suffix, k.last_used_at, k.created_at, k.deleted_at, k.created_by, k.spend_cap_usd_micros, k.spent_usd_micros, k.scope, k.credential_subject_id, k.harness, k.shared_subscription_access, k.paid_fallback_on_subscription_refusal, k.public_jwk, k.retired_credential_subject_id, k.attribution_kind, k.attribution_label, previous.old_kind, previous.old_label;

@@ -405,6 +405,10 @@ type RouterModelRouterAPIKey struct {
 	// Ed25519 public key (RFC 8037 OKP JWK: kty, crv, x) of a session_issuer row; NULL for every other scope
 	PublicJwk                  []byte
 	RetiredCredentialSubjectID pgtype.UUID
+	// Reporting attribution for a routing key; does not change billing or request identity.
+	AttributionKind string
+	// Report bucket label for a pipeline or project. Current values apply to historical spend.
+	AttributionLabel *string
 }
 
 // Customer-owned provider API keys for BYOK routing

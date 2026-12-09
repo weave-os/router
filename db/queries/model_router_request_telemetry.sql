@@ -1107,8 +1107,9 @@ ORDER BY account.provider, account.created_at, account.id;
 -- dashboard drill-down. Unlinked traffic is keyed by its API key.
 -- name: GetTelemetryDashboardDrillDown :many
 SELECT
-    COALESCE(t.router_user_id::text, t.api_key_id::text, t.installation_id::text)::text AS person_id,
-    (t.router_user_id IS NOT NULL)::boolean AS linked,
+    (CASE WHEN k.attribution_kind IN ('pipeline', 'project') THEN t.api_key_id::text
+          ELSE COALESCE(t.router_user_id::text, t.api_key_id::text, t.installation_id::text) END)::text AS person_id,
+    (t.router_user_id IS NOT NULL AND COALESCE(k.attribution_kind, 'person') = 'person')::boolean AS linked,
     COALESCE(NULLIF(MAX(u.display_name), ''), MAX(u.email), MAX(k.name), '')::text AS display_name,
     COALESCE(MAX(u.email), '')::text AS email,
     COALESCE(t.session_id, '')::text AS session_id,
@@ -1134,23 +1135,26 @@ SELECT
     COALESCE(SUM(t.output_tokens), 0)::bigint AS output_tokens,
     COALESCE(SUM(t.cache_creation_tokens), 0)::bigint AS cache_creation_tokens,
     COALESCE(SUM(t.cache_read_tokens), 0)::bigint AS cache_read_tokens,
-    COALESCE(SUM(t.actual_input_cost_usd + t.actual_output_cost_usd), 0)::bigint AS actual_cost_usd
+    COALESCE(SUM(t.actual_input_cost_usd + t.actual_output_cost_usd), 0)::bigint AS actual_cost_usd,
+    COALESCE(k.attribution_label, '')::text AS attribution_label
 FROM router.model_router_request_telemetry t
-LEFT JOIN router.model_router_users u ON u.id = t.router_user_id
 LEFT JOIN router.model_router_api_keys k ON k.id = t.api_key_id
+LEFT JOIN router.model_router_users u ON u.id = t.router_user_id
+    AND COALESCE(k.attribution_kind, 'person') = 'person'
 WHERE t.span_type = 'router.upstream'
   AND t.timestamp >= @from_time::timestamptz
   AND t.timestamp < @to_time::timestamptz
   AND (sqlc.narg(installation_id)::uuid IS NULL OR t.installation_id = sqlc.narg(installation_id)::uuid)
-GROUP BY 1, 2, 5, 6, 7, 8, 10, 11, 12
+GROUP BY 1, 2, 5, 6, 7, 8, 10, 11, 12, 21
 ORDER BY started_at DESC;
 
 -- Dashboard facts per person, bucket and dimension, for the Individuals page.
 -- Unlinked traffic is keyed by its API key, like the drill-down.
 -- name: GetTelemetryDashboardIndividualFacts :many
 SELECT
-    COALESCE(t.router_user_id::text, t.api_key_id::text, t.installation_id::text)::text AS person_id,
-    (t.router_user_id IS NOT NULL)::boolean AS linked,
+    (CASE WHEN k.attribution_kind IN ('pipeline', 'project') THEN t.api_key_id::text
+          ELSE COALESCE(t.router_user_id::text, t.api_key_id::text, t.installation_id::text) END)::text AS person_id,
+    (t.router_user_id IS NOT NULL AND COALESCE(k.attribution_kind, 'person') = 'person')::boolean AS linked,
     COALESCE(NULLIF(MAX(u.display_name), ''), MAX(u.email), MAX(k.name), '')::text AS display_name,
     COALESCE(MAX(u.email), '')::text AS email,
     date_trunc(@granularity::text, t.timestamp)::timestamptz AS bucket,
@@ -1171,13 +1175,15 @@ SELECT
     COALESCE(SUM(t.output_tokens), 0)::bigint AS output_tokens,
     COALESCE(SUM(t.cache_creation_tokens), 0)::bigint AS cache_creation_tokens,
     COALESCE(SUM(t.cache_read_tokens), 0)::bigint AS cache_read_tokens,
-    COALESCE(SUM(t.actual_input_cost_usd + t.actual_output_cost_usd), 0)::bigint AS actual_cost_usd
+    COALESCE(SUM(t.actual_input_cost_usd + t.actual_output_cost_usd), 0)::bigint AS actual_cost_usd,
+    COALESCE(k.attribution_label, '')::text AS attribution_label
 FROM router.model_router_request_telemetry t
-LEFT JOIN router.model_router_users u ON u.id = t.router_user_id
 LEFT JOIN router.model_router_api_keys k ON k.id = t.api_key_id
+LEFT JOIN router.model_router_users u ON u.id = t.router_user_id
+    AND COALESCE(k.attribution_kind, 'person') = 'person'
 WHERE t.span_type = 'router.upstream'
   AND t.timestamp >= @from_time::timestamptz
   AND t.timestamp < @to_time::timestamptz
   AND (sqlc.narg(installation_id)::uuid IS NULL OR t.installation_id = sqlc.narg(installation_id)::uuid)
-GROUP BY 1, 2, 5, 6, 7, 8, 9
+GROUP BY 1, 2, 5, 6, 7, 8, 9, 16
 ORDER BY 5;

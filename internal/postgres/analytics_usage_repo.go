@@ -26,6 +26,7 @@ var _ analytics.UsageRepository = (*UsageRepo)(nil)
 
 func (r *UsageRepo) GetUsageRows(ctx context.Context, q analytics.UsageQuery) ([]analytics.UsageRow, error) {
 	params := sqlc.GetAnalyticsUsageRowsParams{
+		GroupAttribution:    hasGroup(q, analytics.UsageGroupAttribution),
 		GroupUser:           hasGroup(q, analytics.UsageGroupUser),
 		GroupAPIKey:         hasGroup(q, analytics.UsageGroupAPIKey),
 		GroupServedModel:    hasGroup(q, analytics.UsageGroupServedModel),
@@ -63,6 +64,8 @@ func hasGroup(q analytics.UsageQuery, g analytics.UsageGroup) bool {
 
 func usageRowFromSQL(row sqlc.GetAnalyticsUsageRowsRow) analytics.UsageRow {
 	return analytics.UsageRow{
+		AttributionKind:      derefString(row.AttributionKind),
+		AttributionLabel:     derefString(row.AttributionLabel),
 		Date:                 row.UsageDate.Time.Format(time.DateOnly),
 		RouterUserID:         stringPtrOrNil(row.RouterUserID),
 		Email:                stringPtrOrNil(row.Email),

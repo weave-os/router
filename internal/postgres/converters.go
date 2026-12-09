@@ -118,6 +118,8 @@ func toAuthAPIKey(row sqlc.RouterModelRouterAPIKey) *auth.APIKey {
 		KeyHash:                           row.KeyHash,
 		KeySuffix:                         row.KeySuffix,
 		Scope:                             auth.APIKeyScope(row.Scope),
+		AttributionKind:                   auth.AttributionKind(row.AttributionKind),
+		AttributionLabel:                  derefString(row.AttributionLabel),
 		CredentialSubjectID:               uuidString(row.CredentialSubjectID),
 		Harness:                           derefString(row.Harness),
 		LastUsedAt:                        timestampPtr(row.LastUsedAt),

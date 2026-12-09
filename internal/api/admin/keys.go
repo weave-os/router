@@ -13,18 +13,22 @@ import (
 )
 
 type apiKeyResponse struct {
-	ID         string     `json:"id"`
-	Name       *string    `json:"name"`
-	KeyPrefix  string     `json:"key_prefix"`
-	KeySuffix  string     `json:"key_suffix"`
-	Scope      string     `json:"scope"`
-	LastUsedAt *time.Time `json:"last_used_at"`
-	CreatedAt  time.Time  `json:"created_at"`
+	ID               string     `json:"id"`
+	Name             *string    `json:"name"`
+	KeyPrefix        string     `json:"key_prefix"`
+	KeySuffix        string     `json:"key_suffix"`
+	Scope            string     `json:"scope"`
+	LastUsedAt       *time.Time `json:"last_used_at"`
+	CreatedAt        time.Time  `json:"created_at"`
+	AttributionKind  string     `json:"attribution_kind"`
+	AttributionLabel string     `json:"attribution_label,omitempty"`
 }
 
 type issueAPIKeyRequest struct {
-	Name  string `json:"name"`
-	Scope string `json:"scope"`
+	Name             string               `json:"name"`
+	Scope            string               `json:"scope"`
+	AttributionKind  auth.AttributionKind `json:"attribution_kind"`
+	AttributionLabel string               `json:"attribution_label"`
 }
 
 type issueAPIKeyResponse struct {
@@ -34,13 +38,48 @@ type issueAPIKeyResponse struct {
 
 func toAPIKeyResponse(k *auth.APIKey) apiKeyResponse {
 	return apiKeyResponse{
-		ID:         k.ID,
-		Name:       k.Name,
-		KeyPrefix:  k.KeyPrefix,
-		KeySuffix:  k.KeySuffix,
-		Scope:      string(k.Scope),
-		LastUsedAt: k.LastUsedAt,
-		CreatedAt:  k.CreatedAt,
+		ID:               k.ID,
+		Name:             k.Name,
+		KeyPrefix:        k.KeyPrefix,
+		KeySuffix:        k.KeySuffix,
+		Scope:            string(k.Scope),
+		LastUsedAt:       k.LastUsedAt,
+		CreatedAt:        k.CreatedAt,
+		AttributionKind:  string(k.AttributionKind),
+		AttributionLabel: k.AttributionLabel,
+	}
+}
+
+type setAPIKeyAttributionRequest struct {
+	Kind  string `json:"kind"`
+	Label string `json:"label"`
+}
+
+func SetAPIKeyAttributionHandler(authSvc *auth.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		installation, ok := resolveInstallation(c, authSvc)
+		if !ok {
+			return
+		}
+		var req setAPIKeyAttributionRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "Invalid request body."})
+			return
+		}
+		key, err := authSvc.SetAPIKeyAttribution(c.Request.Context(), installation.ID, c.Param("id"), auth.APIKeyAttribution{Kind: auth.AttributionKind(req.Kind), Label: req.Label})
+		if errors.Is(err, auth.ErrInvalidAttribution) {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		if errors.Is(err, auth.ErrAPIKeyNotFound) {
+			c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": "API key not found."})
+			return
+		}
+		if err != nil {
+			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Failed to update attribution."})
+			return
+		}
+		c.JSON(http.StatusOK, toAPIKeyResponse(key))
 	}
 }
 
@@ -79,8 +118,13 @@ func IssueAPIKeyHandler(authSvc *auth.Service) gin.HandlerFunc {
 		if req.Scope != "" {
 			scope = auth.APIKeyScope(req.Scope)
 		}
-		key, rawToken, err := authSvc.IssueScopedAPIKey(c.Request.Context(), installation.ID, scope, name, nil)
+		key, rawToken, err := authSvc.IssueScopedAPIKeyWithAttribution(c.Request.Context(), installation.ID, scope, name, nil,
+			auth.APIKeyAttribution{Kind: req.AttributionKind, Label: req.AttributionLabel})
 		if err != nil {
+			if errors.Is(err, auth.ErrInvalidAttribution) {
+				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+				return
+			}
 			if errors.Is(err, auth.ErrInvalidKeyScope) {
 				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "Unknown key scope."})
 				return
