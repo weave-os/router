@@ -301,9 +301,6 @@ func (r *SessionPinRepo) SweepExpired(ctx context.Context) error {
 	if err := q.SweepExpiredRouteDecisions(ctx); err != nil {
 		return err
 	}
-	if err := q.SweepExpiredSessionSubscriptionHolds(ctx); err != nil {
-		return err
-	}
 	return q.SweepAgreementShadowStates(ctx)
 }
 
