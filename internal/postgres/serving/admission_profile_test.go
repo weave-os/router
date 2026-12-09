@@ -276,17 +276,19 @@ func TestServingProfileSubscriberPrecedence(t *testing.T) {
 	owner := uuid.MustParse("10000000-0000-4000-8000-000000000005")
 	for _, tc := range []struct {
 		name              string
-		callerPlan        *sqlc.GetActiveServingSubscriberPlanRow
+		callerInstallation string
 		credentialSubject *uuid.UUID
 		wantSubscriber    uuid.UUID
 	}{
-		{name: "credential subject wins", callerPlan: activeMaxPlan(), credentialSubject: &owner, wantSubscriber: owner},
-		{name: "pool wins over a caller with a plan", callerPlan: activeMaxPlan(), wantSubscriber: pool},
-		{name: "pool wins over a seatless caller", wantSubscriber: pool},
+		{name: "credential subject wins", callerInstallation: installationID, credentialSubject: &owner, wantSubscriber: owner},
+		{name: "resolved caller wins over pool", callerInstallation: installationID, wantSubscriber: caller},
+		{name: "other installation caller is ignored", callerInstallation: uuid.NewString(), wantSubscriber: pool},
+		{name: "pool wins without a resolved caller", wantSubscriber: pool},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := requestcontext.WithClientIdentity(t.Context(), requestcontext.ClientIdentity{Email: "caller@example.test"})
-			db := &subscriberPlanDB{plans: map[uuid.UUID]*sqlc.GetActiveServingSubscriberPlanRow{pool: activeMaxPlan(), caller: tc.callerPlan, owner: activeMaxPlan()}}
+			ctx = requestcontext.WithAllowanceSubscriber(ctx, tc.callerInstallation, caller.String())
+			db := &subscriberPlanDB{plans: map[uuid.UUID]*sqlc.GetActiveServingSubscriberPlanRow{pool: activeMaxPlan(), caller: activeMaxPlan(), owner: activeMaxPlan()}}
 			projection, err := projectServingProfileForKey(ctx, installationID, db, servingProfileKey{credentialSubject: tc.credentialSubject, poolSubject: &pool})
 			require.NoError(t, err)
 			assert.Equal(t, []uuid.UUID{tc.wantSubscriber}, db.planLookups)
@@ -376,9 +378,12 @@ func TestServingPlanSubscriberOrder(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := servingPlanSubscriber(tc.subject, poolUUID)
+			got, err := servingPlanSubscriber(context.Background(), sqlc.GetServingInstallationForAdmissionRow{ID: uuid.New(), PoolSubjectID: poolUUID}, tc.subject)
+			require.NoError(t, err)
 			assert.Equal(t, tc.want, got)
 		})
 	}
-	assert.Nil(t, servingPlanSubscriber(nil, pgtype.UUID{}))
+	got, err := servingPlanSubscriber(context.Background(), sqlc.GetServingInstallationForAdmissionRow{ID: uuid.New()}, nil)
+	require.NoError(t, err)
+	assert.Nil(t, got)
 }
