@@ -58,11 +58,31 @@ func includedAttemptRequest(ctx context.Context, s *Service, headers http.Header
 	attemptCtx, attemptReq := s.subscriptionStateRequest(ctx, request, attemptModels)
 	if len(attemptReq.Candidates.AllowedModels) == 0 && len(attemptModels) < len(lastResort) {
 		if canSkipHeldPoolToPaid(ctx, s, request) {
+			markHeldPoolsUnavailable(ctx, s, lastResort)
 			return attemptCtx, attemptReq, true
 		}
 		attemptCtx, attemptReq = s.subscriptionStateRequest(ctx, request, lastResort)
 	}
 	return attemptCtx, attemptReq, false
+}
+
+func markHeldPoolsUnavailable(ctx context.Context, s *Service, models []string) {
+	owner := sessionHoldOwner(ctx)
+	if owner == "" {
+		return
+	}
+	now := s.clock.Now()
+	checked := make(map[subscriptions.Provider]struct{}, 2)
+	modelsOffPools(models, func(pool subscriptions.Provider) bool {
+		if _, seen := checked[pool]; seen {
+			return false
+		}
+		checked[pool] = struct{}{}
+		if s.credentials.SessionHolds.Held(ctx, owner, pool, now) {
+			markSubscriptionPoolUnavailable(ctx, pool, now)
+		}
+		return false
+	})
 }
 
 func withUnservedHoldsReleased(ctx context.Context, holds *credentials.SubscriptionSessionHolds, enabledProviders map[string]struct{}) context.Context {
@@ -96,9 +116,6 @@ func (s *Service) withoutHeldSubscriptionModels(ctx context.Context, models []st
 		}
 		held := s.credentials.SessionHolds.Held(ctx, owner, pool, now)
 		checked[pool] = held
-		if held {
-			markSubscriptionPoolUnavailable(ctx, pool, now)
-		}
 		return held
 	})
 }
