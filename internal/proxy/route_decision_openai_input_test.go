@@ -65,7 +65,8 @@ func TestRouteOpenAIRequest_ResponsesKeepsEveryInputImage(t *testing.T) {
 	ctx, headers := routeDecisionRosterCtx("")
 	image := `{"type":"input_image","image_url":"data:image/png;base64,QQ=="}`
 	body := `{"model":"weave-auto","input":[{"role":"user","content":[{"type":"input_text","text":"compare"},` + image + `,` + image + `]},` +
-		`{"type":"function_call","call_id":"c1","name":"shot","arguments":"{}"},{"type":"function_call_output","call_id":"c1","output":[` + image + `]}]}`
+		`{"type":"function_call","call_id":"c1","name":"shot","arguments":"{}"},{"type":"function_call_output","call_id":"c1","output":[` + image + `]},` +
+		`{"type":"mcp_list_tools","server_label":"s","tools":[{"name":"t","input_schema":{"examples":[` + image + `]}}]}]}`
 
 	_, err := proxy.NewOpenAIRouteDecider(svc).RouteOpenAIRequest(ctx, router.EndpointOpenAIResponses, []byte(body), headers)
 
