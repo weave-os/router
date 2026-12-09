@@ -39,7 +39,7 @@ adopted AS (
   SET subscriber_id = @subscriber_id::uuid,
       provider_user_id = NULLIF(@provider_user_id::text, ''),
       refresh_token_ciphertext = @refresh_token_ciphertext::bytea,
-      credential_kind = @credential_kind::varchar,
+      credential_kind = COALESCE(NULLIF(@credential_kind::varchar, ''), 'oauth'),
       credential_expires_at = sqlc.narg('credential_expires_at')::timestamp,
       display_name = COALESCE(sqlc.narg('display_name')::text, display_name),
       enabled = TRUE,
@@ -66,7 +66,7 @@ inserted AS (
   )
   SELECT @subscriber_id::uuid, sqlc.narg('api_key_id')::uuid, @provider::varchar,
          @external_account_id::varchar, NULLIF(@provider_user_id::text, ''), @refresh_token_ciphertext::bytea,
-         sqlc.narg('display_name')::text, @credential_kind::varchar, sqlc.narg('credential_expires_at')::timestamp
+         sqlc.narg('display_name')::text, COALESCE(NULLIF(@credential_kind::varchar, ''), 'oauth'), sqlc.narg('credential_expires_at')::timestamp
   WHERE (@provider::varchar <> 'codex' OR NULLIF(@provider_user_id::text, '') IS NOT NULL)
     AND NOT EXISTS (SELECT 1 FROM owned)
     AND NOT EXISTS (SELECT 1 FROM router.model_router_subscription_accounts AS physical

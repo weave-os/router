@@ -28,8 +28,8 @@ func reconnectWarranted(rejection auth.SubscriptionCredentialRejection, reason s
 	if reason == accessTokenExpiredReason {
 		return true
 	}
-	explicit := reason == oauthErrorInvalidGrant || reason == accessTokenRejectedReason
-	if rejection.Count >= 2 && explicit && rejection.PreviousReason == reason {
+	isCredentialRejection := reason == oauthErrorInvalidGrant || reason == accessTokenRejectedReason
+	if rejection.Count >= 2 && isCredentialRejection && rejection.PreviousReason == reason {
 		return true
 	}
 	return rejection.Count >= credentialRejectionStrikeLimit && now.Sub(rejection.FirstRejectedAt) >= credentialRejectionMinSpan

@@ -121,8 +121,7 @@ func InternalCompleteSubscriptionLoginHandler(authSvc *auth.Service, flow Subscr
 			VerifiedSignIn:    true,
 		}
 		if completed.AccessToken != "" {
-			expiresAt := completed.AccessTokenExpiresAt
-			params.RefreshToken, params.CredentialKind, params.CredentialExpiresAt = []byte(completed.AccessToken), auth.SubscriptionCredentialAccessToken, &expiresAt
+			params.RefreshToken, params.CredentialKind, params.CredentialExpiresAt = []byte(completed.AccessToken), auth.SubscriptionCredentialAccessToken, &completed.AccessTokenExpiresAt
 		}
 		account, err := authSvc.AddSubscriptionAccount(c.Request.Context(), params)
 		if err != nil {

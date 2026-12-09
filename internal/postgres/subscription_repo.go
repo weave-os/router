@@ -61,7 +61,7 @@ func (r *subscriptionAccountRepo) UpsertSubscriptionAccount(ctx context.Context,
 			InstallationID: installationID, SubscriberID: subscriberID, APIKeyID: apiKeyID, Provider: string(params.Provider),
 			ExternalAccountID: params.ExternalAccountID, ProviderUserID: params.ProviderUserID, DisplayName: optionalSubscriptionAccountDisplayName(params.DisplayName), RefreshTokenCiphertext: params.RefreshToken,
 			AllowReassignment: params.VerifiedSignIn,
-			CredentialKind:    string(subscriptionCredentialKindOrOAuth(params.CredentialKind)), CredentialExpiresAt: optionalTimestamp(params.CredentialExpiresAt),
+			CredentialKind:    string(params.CredentialKind), CredentialExpiresAt: optionalTimestamp(params.CredentialExpiresAt),
 		})
 		if err == nil {
 			account := toAuthSubscriptionAccountFields(row.ID, row.SubscriberID, row.APIKeyID, row.Provider, row.ExternalAccountID, row.ProviderUserID,
@@ -446,11 +446,4 @@ func (r *subscriptionAccountRepo) ListSubscriptionAccountsDueForKeepWarm(ctx con
 		accounts = append(accounts, toAuthSubscriptionAccountListRow(sqlc.ListModelRouterSubscriptionAccountsRow(row)))
 	}
 	return accounts, nil
-}
-
-func subscriptionCredentialKindOrOAuth(kind auth.SubscriptionCredentialKind) auth.SubscriptionCredentialKind {
-	if kind == "" {
-		return auth.SubscriptionCredentialOAuth
-	}
-	return kind
 }

@@ -1513,7 +1513,7 @@ adopted AS (
   SET subscriber_id = $3::uuid,
       provider_user_id = NULLIF($6::text, ''),
       refresh_token_ciphertext = $7::bytea,
-      credential_kind = $8::varchar,
+      credential_kind = COALESCE(NULLIF($8::varchar, ''), 'oauth'),
       credential_expires_at = $9::timestamp,
       display_name = COALESCE($10::text, display_name),
       enabled = TRUE,
@@ -1540,7 +1540,7 @@ inserted AS (
   )
   SELECT $3::uuid, $11::uuid, $1::varchar,
          $2::varchar, NULLIF($6::text, ''), $7::bytea,
-         $10::text, $8::varchar, $9::timestamp
+         $10::text, COALESCE(NULLIF($8::varchar, ''), 'oauth'), $9::timestamp
   WHERE ($1::varchar <> 'codex' OR NULLIF($6::text, '') IS NOT NULL)
     AND NOT EXISTS (SELECT 1 FROM owned)
     AND NOT EXISTS (SELECT 1 FROM router.model_router_subscription_accounts AS physical
@@ -1651,7 +1651,7 @@ type UpsertModelRouterSubscriptionAccountForSubscriberRow struct {
 //	  SET subscriber_id = $3::uuid,
 //	      provider_user_id = NULLIF($6::text, ''),
 //	      refresh_token_ciphertext = $7::bytea,
-//	      credential_kind = $8::varchar,
+//	      credential_kind = COALESCE(NULLIF($8::varchar, ''), 'oauth'),
 //	      credential_expires_at = $9::timestamp,
 //	      display_name = COALESCE($10::text, display_name),
 //	      enabled = TRUE,
@@ -1678,7 +1678,7 @@ type UpsertModelRouterSubscriptionAccountForSubscriberRow struct {
 //	  )
 //	  SELECT $3::uuid, $11::uuid, $1::varchar,
 //	         $2::varchar, NULLIF($6::text, ''), $7::bytea,
-//	         $10::text, $8::varchar, $9::timestamp
+//	         $10::text, COALESCE(NULLIF($8::varchar, ''), 'oauth'), $9::timestamp
 //	  WHERE ($1::varchar <> 'codex' OR NULLIF($6::text, '') IS NOT NULL)
 //	    AND NOT EXISTS (SELECT 1 FROM owned)
 //	    AND NOT EXISTS (SELECT 1 FROM router.model_router_subscription_accounts AS physical
