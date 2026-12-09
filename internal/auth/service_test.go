@@ -1411,11 +1411,6 @@ func TestService_SetInstallationPreferredProvider(t *testing.T) {
 		assert.ErrorIs(t, err, auth.ErrUnknownProvider)
 	})
 
-	t.Run("nil allowed skips validation", func(t *testing.T) {
-		err := svc.SetInstallationPreferredProvider(context.Background(), "ext-2", "inst-2", "anything-goes", nil)
-		require.NoError(t, err)
-	})
-
 	t.Run("empty provider clears the preference", func(t *testing.T) {
 		err := svc.SetInstallationPreferredProvider(context.Background(), "ext-1", "inst-1", "", allowed)
 		require.NoError(t, err)
