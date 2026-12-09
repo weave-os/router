@@ -36,7 +36,7 @@ func OrderedBindings(req BindingRequest) []catalog.ProviderBinding {
 		return []catalog.ProviderBinding{primary}
 	}
 	_, primaryExcluded := req.Excluded[decision.Provider]
-	indexedBindings, imagePrimaryExcluded, ok := imageCapableBindings(catalog.EnumerateBindingsForTurnPreferring(decision.Model, eligibleProviders(req), req.UserForced || req.ForceModel, req.PreferredProvider), req)
+	indexedBindings, imagePrimaryExcluded, ok := imageCapableBindings(catalog.EnumerateBindingsForTurn(decision.Model, eligibleProviders(req), req.UserForced || req.ForceModel, req.PreferredProvider), req)
 	if !ok {
 		return nil
 	}

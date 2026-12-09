@@ -315,7 +315,7 @@ func (r *Resolver) Resolve(req router.Request) ResolvedCandidates {
 
 		allowedBindings := catalog.EnumerateBindingsWithCustomPreferring(
 			id,
-			r.allowedProvidersForRequest(providerSet, req.PreferredProvider),
+			r.allowedProviders(providerSet, req.PreferredProvider),
 			req.CustomBindings,
 			req.PreferredProvider,
 		)
@@ -514,11 +514,7 @@ func gatewayBindings(id string, gateways map[string]struct{}, custom map[string]
 	return catalog.EnumerateBindingsWithCustom(id, aliased, custom)
 }
 
-func (r *Resolver) allowedProviders(in map[string]struct{}) map[string]struct{} {
-	return r.allowedProvidersForRequest(in, "")
-}
-
-func (r *Resolver) allowedProvidersForRequest(in map[string]struct{}, preferredProvider string) map[string]struct{} {
+func (r *Resolver) allowedProviders(in map[string]struct{}, preferredProvider string) map[string]struct{} {
 	allowed := make(map[string]struct{}, len(in))
 	for provider := range in {
 		if r.providerPolicy.Allows(provider) || provider == preferredProvider {

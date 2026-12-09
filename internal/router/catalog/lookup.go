@@ -304,12 +304,8 @@ func EnumerateBindingsPreferring(id string, available map[string]struct{}, prefe
 	return enumerateBindings(id, available, false, preferredProvider)
 }
 
-func EnumerateBindingsForTurn(id string, available map[string]struct{}, forced bool) []IndexedBinding {
-	return enumerateBindings(id, available, forced)
-}
-
-func EnumerateBindingsForTurnPreferring(id string, available map[string]struct{}, forced bool, preferredProvider string) []IndexedBinding {
-	return enumerateBindings(id, available, forced, preferredProvider)
+func EnumerateBindingsForTurn(id string, available map[string]struct{}, forced bool, preferredProvider ...string) []IndexedBinding {
+	return enumerateBindings(id, available, forced, preferredProvider...)
 }
 
 func enumerateBindings(id string, available map[string]struct{}, includeForceModelOnly bool, preferred ...string) []IndexedBinding {
@@ -349,31 +345,6 @@ func RoutingTargetSet(availableProviders map[string]struct{}) map[string]struct{
 			continue
 		}
 		if len(EnumerateBindings(model.ID, availableProviders)) == 0 {
-			continue
-		}
-		out[model.ID] = struct{}{}
-	}
-	return out
-}
-
-func RoutingTargetSetPreferring(availableProviders map[string]struct{}, preferredProvider string) map[string]struct{} {
-	out := make(map[string]struct{}, len(Models))
-	for _, model := range Models {
-		if model.Tier == TierUnknown {
-			continue
-		}
-		if len(EnumerateBindingsPreferring(model.ID, availableProviders, preferredProvider)) == 0 {
-			continue
-		}
-		out[model.ID] = struct{}{}
-	}
-	return out
-}
-
-func HMMRoutingTargetSetPreferring(availableProviders map[string]struct{}, preferredProvider string) map[string]struct{} {
-	out := RoutingTargetSetPreferring(availableProviders, preferredProvider)
-	for _, model := range Models {
-		if !model.HMMTarget || len(EnumerateBindingsPreferring(model.ID, availableProviders, preferredProvider)) == 0 {
 			continue
 		}
 		out[model.ID] = struct{}{}
