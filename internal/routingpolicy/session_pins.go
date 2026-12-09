@@ -145,6 +145,9 @@ func (sp SessionPins) RefreshVotes(ctx context.Context, installationID uuid.UUID
 }
 
 func (sp SessionPins) WriteNew(ctx context.Context, installationID uuid.UUID, sessionKey [sessionpin.SessionKeyLen]byte, role string, chosen router.Decision) {
+	if sp.store == nil {
+		return
+	}
 	log := observability.FromContext(ctx)
 	var pairedProvider, pairedModel string
 	if chosen.Metadata != nil {
@@ -188,6 +191,9 @@ func (sp SessionPins) WriteRepin(ctx context.Context, installationID uuid.UUID, 
 }
 
 func (sp SessionPins) Upsert(ctx context.Context, p sessionpin.Pin) {
+	if sp.store == nil {
+		return
+	}
 	log := observability.FromContext(ctx)
 	if p.Strategy == "" {
 		p.Strategy = sp.strategy

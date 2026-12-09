@@ -15,4 +15,6 @@ var ErrRoutingUnavailable = errors.New("router: routing unavailable")
 
 var ErrHMMUnavailable = errors.New("hmm: policy router unavailable")
 
+var ErrPolicyTransportUnavailable = errors.New("router: policy sidecar transport unavailable")
+
 var ErrDecisionModelUnavailable = errors.New("decision model classifier unavailable")

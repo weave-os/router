@@ -106,7 +106,9 @@ func isPolicyDeadlineErr(err error) bool {
 	if !errors.Is(err, router.ErrHMMUnavailable) {
 		return false
 	}
-	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
+	return errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, context.Canceled) ||
+		errors.Is(err, router.ErrPolicyTransportUnavailable)
 }
 
 var utilityPurposes = map[turntype.TurnType]inference.Purpose{
@@ -158,6 +160,10 @@ func (s *Service) routeWithoutPin(
 	}
 	decision, err := s.routeFor(ctx, strategy, req)
 	if err != nil {
+		if s.routing.Deadline().Fallback && isPolicyDeadlineErr(err) &&
+			servePolicyDeadlineFallback(ctx, s, &res, err, req, routingpolicy.SessionPins{}, nil) {
+			return res, nil
+		}
 		return res, err
 	}
 	res.Decision = decision

@@ -113,6 +113,9 @@ func (t SessionTurn) score(ctx context.Context, res *TurnRoute) (fresh router.De
 				)
 				return dec, false, nil
 			} else if res.AuthoritativePerTurn {
+				if t.Serving.TryServeScorerFallback(ctx, res, derr, tierReq) {
+					return router.Decision{}, true, nil
+				}
 				return router.Decision{}, false, derr
 			} else {
 				log.Info("tier-constrained reroute found no candidate; using unconstrained scorer",

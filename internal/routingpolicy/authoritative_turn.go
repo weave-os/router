@@ -129,6 +129,9 @@ func (t SessionTurn) serveExcluded(ctx context.Context, res *TurnRoute) (TurnRou
 
 	rerouted, rerouteErr := t.Scorer.Route(ctx, t.Request)
 	if rerouteErr != nil {
+		if t.Serving.TryServeScorerFallback(ctx, res, rerouteErr, t.Request) {
+			return *res, nil
+		}
 		return *res, rerouteErr
 	}
 	if !ExcludedRerouteServable(rerouted, t.Request, t.Settings.AvailableModels) {
