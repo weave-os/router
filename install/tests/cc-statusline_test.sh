@@ -1098,6 +1098,124 @@ run_weave_auto_refresh "$c"
 check "a response without hide_weave_auto keeps Weave Auto" \
   "$(jq -c '[.modelPicker.options[].model]' "$c/proj/.claude/settings.json")" '["weave-auto[1m]","my-model"]'
 
+# ---------- incremental transcript scan ----------
+#
+# Each render keeps a per-transcript scan state and reads only the bytes
+# appended since the previous render. Results must match a cold full scan.
+scan_render() { # scan_render <cache_home> <transcript> [model_id]
+  echo "{\"model\":{\"id\":\"${3:-claude-opus-4-7}\"},\"transcript_path\":\"$2\"}" \
+    | XDG_CACHE_HOME="$1" HOME="$1/home" WEAVE_STATUSLINE_UPDATE=0 WEAVE_COMMANDS_UPDATE=0 \
+      WEAVE_STATUSLINE_CONTEXT=0 WEAVE_ROUTER_BASE_URL='' ANTHROPIC_BASE_URL='' \
+      WEAVE_ROUTER_KEY='' ANTHROPIC_CUSTOM_HEADERS='' bash "$upstream" 2>&1 \
+    | sed 's/\x1b\[[0-9;]*m//g'
+}
+scan_turn() { # scan_turn <id> <model> <input_tokens> [filler_bytes]
+  jq -cn --arg id "$1" --arg model "$2" --argjson in "$3" --arg pad "$(head -c "${4:-600}" /dev/zero | tr '\0' x)" \
+    '{type:"assistant",message:{id:$id,model:$model,content:[{type:"text",text:$pad}],usage:{input_tokens:$in,output_tokens:500,cache_creation_input_tokens:100,cache_read_input_tokens:20000}}}'
+}
+transcript_slug() { # mirrors the state-file slug in cc-statusline.sh
+  local slug="${1//[!A-Za-z0-9._-]/_}"
+  printf '%s' "${slug: -200}"
+}
+
+c="$work/scan"; mkdir -p "$c"
+t="$c/session.jsonl"
+{
+  head -n 1 "$c/../routing-evidence/pin.jsonl"
+  scan_turn msg_a claude-sonnet-4-5 1000
+  scan_turn msg_a claude-sonnet-4-5 1000
+  scan_turn msg_b claude-haiku-4-5 4000
+} > "$t"
+scan_render "$c/warm" "$t" >/dev/null
+check "a render stores the transcript scan state" \
+  "$(test -f "$c/warm/weave-router/transcripts/$(transcript_slug "$t").scan" && echo yes)" "yes"
+{
+  scan_turn msg_b claude-haiku-4-5 4000
+  jq -cn '{type:"assistant",message:{model:"weave-router",router_command:{version:1,id:"11111111-2222-4333-8444-555555555555",command:"force_model",disposition:"accepted",pin:{transition:"applied",model:"synthetic-model",provider:"synthetic"}},content:[]}}'
+  scan_turn msg_c claude-sonnet-4-5 9000
+  printf 'not-json\n'
+} >> "$t"
+warm="$(scan_render "$c/warm" "$t")"
+cold="$(scan_render "$c/cold-1" "$t")"
+check "an appended transcript renders the same as a cold scan" "$warm" "$cold"
+check_contains "an appended pin acknowledgment is folded in" "$warm" "last pin: synthetic-model"
+check_contains "an appended response model is the latest" "$warm" "served sonnet-4-5"
+
+sed -i.bak 's/not-json/{"type":"assistant","message":{"id":"msg_d","model":"gpt-5.4","usage":{"input_tokens":7}}}/' "$t"
+warm="$(scan_render "$c/warm" "$t")"
+cold="$(scan_render "$c/cold-2" "$t")"
+check "a rewritten transcript renders the same as a cold scan" "$warm" "$cold"
+check_contains "a rewritten transcript drops the replaced line" "$warm" "served gpt-5.4"
+
+printf '%s' "$(scan_turn msg_e claude-haiku-4-5 10)" >> "$t"
+warm="$(scan_render "$c/warm" "$t")"
+check_contains "an unterminated final record still counts" "$warm" "served haiku-4-5"
+printf '\n' >> "$t"
+check "a completed final record renders the same as a cold scan" \
+  "$(scan_render "$c/warm" "$t")" "$(scan_render "$c/cold-3" "$t")"
+
+: > "$t"
+scan_turn msg_f claude-opus-4-7 100 >> "$t"
+check "a truncated transcript renders the same as a cold scan" \
+  "$(scan_render "$c/warm" "$t")" "$(scan_render "$c/cold-4" "$t")"
+
+# A large session costs a full scan once; later renders read only the tail.
+big="$c/big.jsonl"
+for i in $(seq 1 400); do scan_turn "msg_big_$i" claude-sonnet-4-5 "$i" 4000; done > "$c/chunk.jsonl"
+for _ in $(seq 1 25); do cat "$c/chunk.jsonl"; done > "$big"
+if [ -n "${EPOCHREALTIME:-}" ]; then
+  start="$EPOCHREALTIME"; scan_render "$c/big-warm" "$big" >/dev/null; first="$(awk -v a="$start" -v b="$EPOCHREALTIME" 'BEGIN{print b-a}')"
+  scan_turn msg_big_tail claude-haiku-4-5 7 >> "$big"
+  start="$EPOCHREALTIME"; warm="$(scan_render "$c/big-warm" "$big")"; second="$(awk -v a="$start" -v b="$EPOCHREALTIME" 'BEGIN{print b-a}')"
+  check "a render after an append reads only the new bytes (${first}s then ${second}s)" \
+    "$(awk -v a="$first" -v b="$second" 'BEGIN{print (b * 4 < a) ? "fast" : "slow"}')" "fast"
+  check "a large appended transcript renders the same as a cold scan" "$warm" "$(scan_render "$c/big-cold" "$big")"
+else
+  ok "large transcript timing skipped: this bash has no EPOCHREALTIME"
+fi
+
+# One render per transcript at a time: an overlapping render reuses the last
+# line instead of starting a second scan that would be cancelled anyway.
+lock="$c/warm/weave-router/transcripts/$(transcript_slug "$t").lock"
+last="$(scan_render "$c/warm" "$t")"
+scan_turn msg_g claude-sonnet-4-5 100 >> "$t"
+sleep 30 & holder=$!
+mkdir -p "$lock"; echo "$holder" > "$lock/owner"
+check "an overlapping render repeats the last line" "$(scan_render "$c/warm" "$t")" "$last"
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+check_contains "a dead render's lock is reclaimed" "$(scan_render "$c/warm" "$t")" "served sonnet-4-5"
+check "a finished render releases its lock" "$(test -d "$lock" && echo held || echo free)" "free"
+
+# An unreachable display-settings endpoint is retried after a pause, not on
+# every render.
+c="$work/ds-fail"; mkdir -p "$c/proj/.claude" "$c/cache" "$c/bin"
+write_install "$c/proj" project "rk_key" "file://$c/missing.json"
+cache_file="$(gate_cache "$c/cache" "$c/proj/.claude/cc-statusline.sh")"
+cat > "$c/bin/curl" <<'SHIM'
+#!/usr/bin/env bash
+echo fetch >> "$WEAVE_TEST_CALLS"
+exit 7
+SHIM
+chmod +x "$c/bin/curl"
+: > "$c/calls"
+failing_gate_render() {
+  echo "{\"model\":{\"id\":\"$STALE_MODEL\"},\"transcript_path\":\"$transcript\"}" \
+    | PATH="$c/bin:$PATH" XDG_CACHE_HOME="$c/cache" WEAVE_STATUSLINE_UPDATE=0 \
+      WEAVE_COMMANDS_UPDATE=0 HOME="$c/home" WEAVE_ROUTER_BASE_URL='' ANTHROPIC_BASE_URL='' \
+      WEAVE_ROUTER_KEY='' ANTHROPIC_CUSTOM_HEADERS='' WEAVE_DISPLAY_SETTINGS_COLD_WAIT_TENTHS=0 \
+      WEAVE_TEST_CALLS="$c/calls" bash "$c/proj/.claude/cc-statusline.sh" >/dev/null 2>&1
+}
+failing_gate_render
+wait_for 5 test -f "$cache_file.failed"
+check "a failed display-settings refresh is recorded" "$(test -f "$cache_file.failed" && echo yes)" "yes"
+failing_gate_render; failing_gate_render
+sleep 1
+check "a recent failure suppresses further refreshes" "$(wc -l < "$c/calls" | tr -d ' ')" "1"
+touch -d '@1' "$cache_file.failed" 2>/dev/null || touch -t 197001010000 "$cache_file.failed"
+failing_gate_render
+wait_for 5 line_count_at_least "$c/calls" 2
+check "an old failure is retried" "$(wc -l < "$c/calls" | tr -d ' ')" "2"
+
 echo
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
