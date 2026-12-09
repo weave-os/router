@@ -6,17 +6,11 @@ import (
 )
 
 type subscriptionEnrollmentVerifiers struct {
-	codex       CodexEnrollmentVerifier
-	accessToken SubscriptionAccessTokenVerifier
+	codex CodexEnrollmentVerifier
 }
 
 func (s *Service) WithCodexEnrollmentVerifier(verifier CodexEnrollmentVerifier) *Service {
 	s.enrollmentVerifiers.codex = verifier
-	return s
-}
-
-func (s *Service) WithSubscriptionAccessTokenVerifier(verifier SubscriptionAccessTokenVerifier) *Service {
-	s.enrollmentVerifiers.accessToken = verifier
 	return s
 }
 
@@ -37,30 +31,12 @@ func (s *Service) verifySubscriptionEnrollment(ctx context.Context, params Creat
 	params.ProviderUserID = ""
 	switch {
 	case params.Provider == SubscriptionProviderCodex && params.CredentialKind == SubscriptionCredentialAccessToken:
-		return s.verifyCodexAccessToken(ctx, params)
+		return params, errors.New("codex access-token seats are not supported")
 	case params.Provider == SubscriptionProviderCodex:
 		return s.verifyCodexRefreshToken(ctx, params)
 	default:
 		return params, nil
 	}
-}
-
-func (s *Service) verifyCodexAccessToken(ctx context.Context, params CreateSubscriptionAccountParams) (CreateSubscriptionAccountParams, error) {
-	if s.enrollmentVerifiers.accessToken == nil {
-		return params, errors.New("codex access token verification is unavailable")
-	}
-	identity, err := s.enrollmentVerifiers.accessToken.VerifySubscriptionAccessToken(ctx, params.Provider, params.RefreshToken)
-	if err != nil {
-		return params, err
-	}
-	if identity.ExternalAccountID == "" || identity.ProviderUserID == "" {
-		return params, errors.New("codex access token omitted verified workspace user identity")
-	}
-	params.ExternalAccountID, params.ProviderUserID = identity.ExternalAccountID, identity.ProviderUserID
-	if params.DisplayName == "" {
-		params.DisplayName = identity.DisplayName
-	}
-	return params, nil
 }
 
 func (s *Service) verifyCodexRefreshToken(ctx context.Context, params CreateSubscriptionAccountParams) (CreateSubscriptionAccountParams, error) {

@@ -127,7 +127,7 @@ func buildSubscriptionRuntime(enabled bool, authSvc *auth.Service, accounts auth
 	}
 	oauth := subscriptions.NewOAuthClient(&http.Client{Timeout: subscriptions.RefreshHTTPTimeout}, codexTokenURL,
 		config.GetOr("WEAVE_ANTHROPIC_OAUTH_TOKEN", ""), time.Now)
-	authSvc.WithCodexEnrollmentVerifier(oauth).WithSubscriptionAccessTokenVerifier(oauth)
+	authSvc.WithCodexEnrollmentVerifier(oauth)
 	policy, err := subscriptionRefreshPolicy(os.Getenv("ROUTER_SUBSCRIPTION_EARLY_REFRESH_ACCOUNT_IDS"), os.Getenv("ROUTER_SUBSCRIPTION_EARLY_REFRESH_MAX_AGE"))
 	if err != nil {
 		panic(err)

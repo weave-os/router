@@ -14,22 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestVerifyCodexAccessTokenResolvesWorkspaceUser(t *testing.T) {
-	var bearer string
-	issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "/api/accounts/v1/user-auth-credential/whoami", r.URL.Path)
-		bearer = r.Header.Get("Authorization")
-		_, _ = w.Write([]byte(`{"email":"dev@example.com","chatgpt_user_id":"user-1","chatgpt_account_id":"workspace-1","chatgpt_plan_type":"team","chatgpt_account_is_fedramp":false}`))
-	}))
-	defer issuer.Close()
-	client := NewOAuthClient(issuer.Client(), issuer.URL+"/oauth/token", "", time.Now)
-
-	identity, err := client.VerifySubscriptionAccessToken(context.Background(), auth.SubscriptionProviderCodex, []byte("codex-access-token"))
-	require.NoError(t, err)
-	require.Equal(t, "Bearer codex-access-token", bearer)
-	require.Equal(t, auth.SubscriptionAccessTokenIdentity{ExternalAccountID: "workspace-1", ProviderUserID: "user-1", DisplayName: "dev@example.com"}, identity)
-}
-
 func TestVerifyClaudeAccessTokenResolvesAccount(t *testing.T) {
 	profile := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "Bearer claude-access-token", r.Header.Get("Authorization"))
@@ -45,19 +29,20 @@ func TestVerifyClaudeAccessTokenResolvesAccount(t *testing.T) {
 }
 
 func TestVerifyAccessTokenRejectionIsTerminalAndNamesTheToken(t *testing.T) {
-	issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	profile := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
-		_, _ = w.Write([]byte(`{"error":{"message":"bad token codex-access-token"}}`))
+		_, _ = w.Write([]byte(`{"error":{"message":"bad token claude-access-token"}}`))
 	}))
-	defer issuer.Close()
-	client := NewOAuthClient(issuer.Client(), issuer.URL+"/oauth/token", "", time.Now)
+	defer profile.Close()
+	client := NewOAuthClient(profile.Client(), "", "", time.Now)
+	client.claudeProfileURL = profile.URL
 
-	_, err := client.VerifySubscriptionAccessToken(context.Background(), auth.SubscriptionProviderCodex, []byte("codex-access-token"))
+	_, err := client.VerifySubscriptionAccessToken(context.Background(), auth.SubscriptionProviderClaude, []byte("claude-access-token"))
 	var rejection *OAuthRefreshError
 	require.ErrorAs(t, err, &rejection)
 	require.True(t, rejection.Terminal())
 	require.Equal(t, accessTokenRejectedReason, rejection.Code)
-	require.NotContains(t, err.Error(), "codex-access-token")
+	require.NotContains(t, err.Error(), "claude-access-token")
 }
 
 func TestClaudeLongLivedLoginRequestsInferenceOnlyYearToken(t *testing.T) {

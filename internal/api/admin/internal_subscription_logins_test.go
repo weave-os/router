@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -76,21 +75,7 @@ func (f *fakeLoginFlow) CompleteLogin(_ context.Context, pending subscriptions.P
 
 var testLongLivedExpiry = time.Date(2027, 12, 1, 0, 0, 0, 0, time.UTC)
 
-type fakeAccessTokenVerifier struct{ verified []string }
-
-func (f *fakeAccessTokenVerifier) VerifySubscriptionAccessToken(_ context.Context, provider auth.SubscriptionProvider, token []byte) (auth.SubscriptionAccessTokenIdentity, error) {
-	f.verified = append(f.verified, string(provider)+":"+string(token))
-	if string(token) == "rejected-token" {
-		return auth.SubscriptionAccessTokenIdentity{}, errors.New("provider rejected the access token")
-	}
-	return auth.SubscriptionAccessTokenIdentity{ExternalAccountID: "workspace-1", ProviderUserID: "user-1", DisplayName: "dev@example.com"}, nil
-}
-
 func loginTestEngine(t *testing.T, repo *loginAccountRepo, flow *fakeLoginFlow) *gin.Engine {
-	return loginTestEngineWithVerifier(t, repo, flow, &fakeAccessTokenVerifier{})
-}
-
-func loginTestEngineWithVerifier(t *testing.T, repo *loginAccountRepo, flow *fakeLoginFlow, verifier *fakeAccessTokenVerifier) *gin.Engine {
 	t.Helper()
 	handle, err := keyset.NewHandle(aead.AES256GCMKeyTemplate())
 	require.NoError(t, err)
@@ -100,12 +85,11 @@ func loginTestEngineWithVerifier(t *testing.T, repo *loginAccountRepo, flow *fak
 	require.NoError(t, err)
 	gin.SetMode(gin.TestMode)
 	authSvc := auth.NewService(nil, nil, nil, nil, auth.NoOpAPIKeyCache{}, nil, time.Now).
-		WithSubscriptionAccounts(repo).WithEncryptor(encryptor).WithSubscriptionAccessTokenVerifier(verifier)
+		WithSubscriptionAccounts(repo).WithEncryptor(encryptor)
 	engine := gin.New()
 	group := engine.Group("/internal/v1", middleware.WithInternalServiceAuth(internalAccountsToken))
 	group.POST("/subscription-logins/:subscriberID", admin.InternalStartSubscriptionLoginHandler(authSvc, flow))
 	group.POST("/subscription-logins/:subscriberID/complete", admin.InternalCompleteSubscriptionLoginHandler(authSvc, flow))
-	group.POST("/subscription-access-tokens/:subscriberID", admin.InternalAddSubscriptionAccessTokenHandler(authSvc))
 	return engine
 }
 
@@ -215,65 +199,6 @@ func TestLongLivedBrowserLoginEnrollsAnExpiringAccessTokenSeat(t *testing.T) {
 	require.Equal(t, testLongLivedExpiry, *repo.enrolled.CredentialExpiresAt)
 	require.NotContains(t, string(repo.enrolled.RefreshToken), "at-code", "the token is encrypted at rest")
 	require.Contains(t, recorder.Body.String(), `"credential_expires_at":"2027-12-01T00:00:00Z"`)
-}
-
-func TestCodexAccessTokenEnrollsTheVerifiedWorkspaceUser(t *testing.T) {
-	repo := &loginAccountRepo{}
-	verifier := &fakeAccessTokenVerifier{}
-	engine := loginTestEngineWithVerifier(t, repo, &fakeLoginFlow{}, verifier)
-
-	recorder := postLogin(t, engine, "/internal/v1/subscription-access-tokens/"+testSubscriberID, map[string]string{
-		"provider": "codex", "access_token": " codex-access-token ", "expires_at": "2027-03-01T00:00:00Z",
-	})
-	require.Equal(t, http.StatusCreated, recorder.Code, recorder.Body.String())
-	require.Equal(t, []string{"codex:codex-access-token"}, verifier.verified)
-	require.Equal(t, auth.SubscriptionOwner{SubscriberID: testSubscriberID, APIKeyID: testEnrollmentAPIKeyID, InstallationID: testEnrollmentInstallationID}, repo.enrolled.Owner)
-	require.Equal(t, "workspace-1", repo.enrolled.ExternalAccountID)
-	require.Equal(t, "user-1", repo.enrolled.ProviderUserID)
-	require.Equal(t, auth.SubscriptionCredentialAccessToken, repo.enrolled.CredentialKind)
-	require.Equal(t, time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC), *repo.enrolled.CredentialExpiresAt)
-	require.False(t, repo.enrolled.VerifiedSignIn, "a pasted token never moves another member's seat")
-	require.NotContains(t, string(repo.enrolled.RefreshToken), "codex-access-token")
-	require.NotContains(t, recorder.Body.String(), "codex-access-token")
-}
-
-func TestCodexAccessTokenRejectedByProviderIsNotEnrolled(t *testing.T) {
-	repo := &loginAccountRepo{}
-	engine := loginTestEngine(t, repo, &fakeLoginFlow{})
-
-	recorder := postLogin(t, engine, "/internal/v1/subscription-access-tokens/"+testSubscriberID, map[string]string{"provider": "codex", "access_token": "rejected-token", "expires_at": "2027-03-01T00:00:00Z"})
-	require.Equal(t, http.StatusBadRequest, recorder.Code, recorder.Body.String())
-	require.Contains(t, recorder.Body.String(), "subscription_account_rejected")
-	require.Nil(t, repo.enrolled)
-}
-
-func TestAccessTokenEnrollmentRejectsAnExpiredToken(t *testing.T) {
-	repo := &loginAccountRepo{}
-	verifier := &fakeAccessTokenVerifier{}
-	engine := loginTestEngineWithVerifier(t, repo, &fakeLoginFlow{}, verifier)
-
-	recorder := postLogin(t, engine, "/internal/v1/subscription-access-tokens/"+testSubscriberID, map[string]string{"provider": "codex", "access_token": "codex-access-token", "expires_at": "2020-01-01T00:00:00Z"})
-	require.Equal(t, http.StatusBadRequest, recorder.Code, recorder.Body.String())
-	require.Empty(t, verifier.verified)
-	require.Nil(t, repo.enrolled)
-}
-
-func TestAccessTokenEnrollmentRequiresABoundedExpiry(t *testing.T) {
-	for name, request := range map[string]map[string]string{
-		"missing expiry":    {"provider": "codex", "access_token": "codex-access-token"},
-		"far-future expiry": {"provider": "codex", "access_token": "codex-access-token", "expires_at": "9999-01-01T00:00:00Z"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			repo := &loginAccountRepo{}
-			verifier := &fakeAccessTokenVerifier{}
-			engine := loginTestEngineWithVerifier(t, repo, &fakeLoginFlow{}, verifier)
-
-			recorder := postLogin(t, engine, "/internal/v1/subscription-access-tokens/"+testSubscriberID, request)
-			require.Equal(t, http.StatusBadRequest, recorder.Code, recorder.Body.String())
-			require.Empty(t, verifier.verified)
-			require.Nil(t, repo.enrolled)
-		})
-	}
 }
 
 func TestLongLivedBrowserLoginIsRejectedForCodex(t *testing.T) {

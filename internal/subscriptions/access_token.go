@@ -15,7 +15,6 @@ import (
 
 const (
 	DefaultClaudeProfileURL = "https://api.anthropic.com/api/oauth/profile"
-	codexWhoamiPath         = "/api/accounts/v1/user-auth-credential/whoami"
 
 	accessTokenRejectedReason = "access_token_rejected"
 	accessTokenExpiredReason  = "access_token_expired"
@@ -38,19 +37,6 @@ func (c *OAuthClient) VerifySubscriptionAccessToken(ctx context.Context, provide
 		defer cancel()
 	}
 	switch provider {
-	case auth.SubscriptionProviderCodex:
-		var whoami struct {
-			Email            string `json:"email"`
-			ChatGPTUserID    string `json:"chatgpt_user_id"`
-			ChatGPTAccountID string `json:"chatgpt_account_id"`
-		}
-		if err := c.getAccessTokenIdentity(ctx, ProviderCodex, c.codexIssuer()+codexWhoamiPath, token, &whoami); err != nil {
-			return auth.SubscriptionAccessTokenIdentity{}, err
-		}
-		if whoami.ChatGPTAccountID == "" || whoami.ChatGPTUserID == "" {
-			return auth.SubscriptionAccessTokenIdentity{}, errors.New("codex access token identity omitted the workspace user")
-		}
-		return auth.SubscriptionAccessTokenIdentity{ExternalAccountID: whoami.ChatGPTAccountID, ProviderUserID: whoami.ChatGPTUserID, DisplayName: whoami.Email}, nil
 	case auth.SubscriptionProviderClaude:
 		var profile struct {
 			Account struct {
@@ -111,8 +97,7 @@ func (r *Runtime) reverifyAccessToken(ctx context.Context, account Account, cred
 	if r.accessTokenVerifier == nil {
 		return RefreshedToken{}, errors.New("subscription access token verification is not configured")
 	}
-	identity, err := r.accessTokenVerifier.VerifySubscriptionAccessToken(ctx, auth.SubscriptionProvider(account.Provider), credentials.RefreshToken)
-	if err != nil {
+	if _, err := r.accessTokenVerifier.VerifySubscriptionAccessToken(ctx, auth.SubscriptionProvider(account.Provider), credentials.RefreshToken); err != nil {
 		return RefreshedToken{}, err
 	}
 	now = r.clock()
@@ -121,9 +106,6 @@ func (r *Runtime) reverifyAccessToken(ctx context.Context, account Account, cred
 	}
 	token := string(credentials.RefreshToken)
 	refreshed := RefreshedToken{AccessToken: token, RefreshToken: token, ExpiresAt: now.Add(accessTokenReverifyEvery)}
-	if account.Provider == ProviderCodex {
-		refreshed.AccountID, refreshed.UserID = identity.ExternalAccountID, identity.ProviderUserID
-	}
 	if expiresAt != nil && expiresAt.Before(refreshed.ExpiresAt) {
 		refreshed.ExpiresAt = *expiresAt
 	}
