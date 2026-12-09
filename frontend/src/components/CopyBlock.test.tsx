@@ -25,8 +25,9 @@ test("shows manual-copy instructions when the clipboard API is unavailable", asy
 });
 
 test("updates the same status region on failure and successful retry", async () => {
+  const retry = Promise.withResolvers<void>();
   const writeText = vi.fn().mockRejectedValueOnce(new Error("Clipboard permission denied"));
-  writeText.mockResolvedValueOnce(undefined);
+  writeText.mockReturnValueOnce(retry.promise);
   vi.stubGlobal("navigator", Object.create(navigator, { clipboard: { value: { writeText } } }));
   render(<CopyBlock value={value} />);
   const status = screen.getByRole("status");
@@ -37,6 +38,10 @@ test("updates the same status region on failure and successful retry", async () 
   expect(screen.getByRole("status")).toBe(status);
 
   fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+  expect(status).toBeEmptyDOMElement();
+  expect(screen.queryByRole("button", { name: "Copied" })).not.toBeInTheDocument();
+
+  retry.resolve();
   expect(await screen.findByRole("button", { name: "Copied" })).toBeVisible();
   expect(writeText).toHaveBeenLastCalledWith(value);
   expect(screen.getByRole("status")).toBe(status);

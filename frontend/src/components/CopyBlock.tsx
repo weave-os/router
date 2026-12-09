@@ -31,6 +31,7 @@ export function CopyBlock({ value, title }: CopyBlockProps) {
   async function handleCopy() {
     const attempt = ++latestAttempt.current;
     setCopiedValue(null);
+    setFailedValue(null);
     const succeeded = await copyToClipboard(value);
     if (attempt !== latestAttempt.current) return;
 
@@ -39,7 +40,6 @@ export function CopyBlock({ value, title }: CopyBlockProps) {
       return;
     }
 
-    setFailedValue(null);
     setCopiedValue(value);
     setTimeout(() => {
       if (attempt === latestAttempt.current) setCopiedValue(null);
