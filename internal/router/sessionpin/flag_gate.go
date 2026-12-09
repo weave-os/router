@@ -176,9 +176,15 @@ func (g flagGatedStore) ReleaseRouteDecision(ctx context.Context, routeID, insta
 }
 
 func (g flagGatedStore) LinkResponseSession(ctx context.Context, installationID uuid.UUID, responseDigest [ResponseDigestLen]byte, sessionKey [SessionKeyLen]byte, ttl time.Duration) error {
+	if !Enabled(ctx) {
+		return nil
+	}
 	return g.base.LinkResponseSession(ctx, installationID, responseDigest, sessionKey, ttl)
 }
 
 func (g flagGatedStore) ResponseSession(ctx context.Context, installationID uuid.UUID, responseDigest [ResponseDigestLen]byte) ([SessionKeyLen]byte, bool, error) {
+	if !Enabled(ctx) {
+		return [SessionKeyLen]byte{}, false, nil
+	}
 	return g.base.ResponseSession(ctx, installationID, responseDigest)
 }
