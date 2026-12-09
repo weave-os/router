@@ -59,6 +59,10 @@ type fakeRepo struct {
 	orgMonthSpent    int64
 	orgMonthLimit    *int64
 	orgMonthErr      error
+	byokSpent        int64
+	byokCap          *int64
+	byokFound        bool
+	byokErr          error
 }
 
 func (r *fakeRepo) GetBalance(_ context.Context, _ string) (int64, error) {
@@ -99,6 +103,13 @@ func (r *fakeRepo) BillingTablesExist(_ context.Context) (bool, error) { return 
 
 func (r *fakeRepo) GetAPIKeySpend(_ context.Context, _ string) (int64, *int64, bool, error) {
 	return 0, nil, false, nil
+}
+
+func (r *fakeRepo) GetAPIKeyByokSpend(_ context.Context, _ string) (int64, *int64, bool, error) {
+	if r.byokErr != nil {
+		return 0, nil, false, r.byokErr
+	}
+	return r.byokSpent, r.byokCap, r.byokFound, nil
 }
 
 func (r *fakeRepo) GetUserMonthlySpendAndLimit(_ context.Context, _, _ string) (int64, *int64, int64, error) {
@@ -282,6 +293,66 @@ func TestDebitForInference_ByokDefaultRateChargesNoFee(t *testing.T) {
 	assert.Equal(t, int64(0), row.FeeUsdMicros, "zero rate must charge no fee")
 	assert.Equal(t, int64(3_000_000), row.NotionalCostMicros)
 	assert.Equal(t, int64(10_000_000), balance, "balance unchanged")
+}
+
+func TestDebitForInference_AccruesByokNotionalOnlyOnByokTurns(t *testing.T) {
+	// The BYOK spend cap meters notional upstream cost, not charged credit. A
+	// BYOK turn must carry its full notional into ByokNotionalUsdMicros even
+	// though it debits zero credit; a credit-funded turn must carry zero, so the
+	// counter reflects only the customer's own provider burn.
+	p := catalog.Pricing{InputUSDPer1M: 3.00}
+
+	byokRepo := &fakeRepo{balanceRowExists: true, balanceMicros: 10_000_000}
+	_, err := billing.NewService(byokRepo).DebitForInference(context.Background(), billing.DebitInferenceParams{
+		OrganizationID: "org_byok", RouterRequestID: "req_byok", Model: "m",
+		Provider: providers.ProviderAnthropic, InputTokens: 1_000_000, Pricing: p, ByokServed: true,
+	})
+	require.NoError(t, err)
+	require.Len(t, byokRepo.ledgerCalls, 1)
+	assert.Equal(t, int64(3_000_000), byokRepo.ledgerCalls[0].ByokNotionalUsdMicros,
+		"a BYOK turn accrues its full notional upstream cost toward the BYOK cap")
+	assert.Equal(t, int64(0), byokRepo.ledgerCalls[0].DeltaUsdMicros,
+		"a BYOK turn still debits zero credit")
+
+	creditRepo := &fakeRepo{balanceRowExists: true, balanceMicros: 10_000_000}
+	_, err = billing.NewService(creditRepo).DebitForInference(context.Background(), billing.DebitInferenceParams{
+		OrganizationID: "org_credit", RouterRequestID: "req_credit", Model: "m",
+		Provider: providers.ProviderAnthropic, InputTokens: 1_000_000, Pricing: p,
+	})
+	require.NoError(t, err)
+	require.Len(t, creditRepo.ledgerCalls, 1)
+	assert.Equal(t, int64(0), creditRepo.ledgerCalls[0].ByokNotionalUsdMicros,
+		"a credit-funded turn accrues nothing toward the BYOK cap")
+}
+
+func TestCheckAPIKeyByokSpendCap(t *testing.T) {
+	cap := int64(1_000_000)
+	t.Run("not found returns not found", func(t *testing.T) {
+		svc := billing.NewService(&fakeRepo{byokFound: false})
+		got, err := svc.CheckAPIKeyByokSpendCap(context.Background(), "k")
+		require.NoError(t, err)
+		assert.False(t, got.Found)
+	})
+	t.Run("found uncapped reports nil cap", func(t *testing.T) {
+		svc := billing.NewService(&fakeRepo{byokFound: true, byokCap: nil, byokSpent: 9_999})
+		got, err := svc.CheckAPIKeyByokSpendCap(context.Background(), "k")
+		require.NoError(t, err)
+		assert.True(t, got.Found)
+		assert.Nil(t, got.CapMicros)
+	})
+	t.Run("found capped reports spend and cap", func(t *testing.T) {
+		svc := billing.NewService(&fakeRepo{byokFound: true, byokCap: &cap, byokSpent: 750_000})
+		got, err := svc.CheckAPIKeyByokSpendCap(context.Background(), "k")
+		require.NoError(t, err)
+		require.NotNil(t, got.CapMicros)
+		assert.Equal(t, int64(750_000), got.SpentMicros)
+		assert.Equal(t, cap, *got.CapMicros)
+	})
+	t.Run("read error propagates", func(t *testing.T) {
+		svc := billing.NewService(&fakeRepo{byokErr: errors.New("conn refused")})
+		_, err := svc.CheckAPIKeyByokSpendCap(context.Background(), "k")
+		assert.Error(t, err)
+	})
 }
 
 func TestDebitForInference_OverrideOutranksByok(t *testing.T) {

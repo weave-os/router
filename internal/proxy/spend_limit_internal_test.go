@@ -36,6 +36,10 @@ func (r *spendLimitRepo) DebitInference(context.Context, billing.DebitParams) (i
 func (r *spendLimitRepo) GetAPIKeySpend(context.Context, string) (int64, *int64, bool, error) {
 	return 0, nil, false, nil
 }
+
+func (r *spendLimitRepo) GetAPIKeyByokSpend(context.Context, string) (int64, *int64, bool, error) {
+	return 0, nil, false, nil
+}
 func (r *spendLimitRepo) GetUserMonthlySpendAndLimit(context.Context, string, string) (int64, *int64, int64, error) {
 	return r.spent, r.limit, r.granted, r.err
 }

@@ -131,6 +131,10 @@ func (r *auxBillingRepo) GetAPIKeySpend(context.Context, string) (int64, *int64,
 	return 0, nil, false, nil
 }
 
+func (r *auxBillingRepo) GetAPIKeyByokSpend(context.Context, string) (int64, *int64, bool, error) {
+	return 0, nil, false, nil
+}
+
 func (r *auxBillingRepo) GetUserMonthlySpendAndLimit(context.Context, string, string) (int64, *int64, int64, error) {
 	return 0, nil, 0, nil
 }

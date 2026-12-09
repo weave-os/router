@@ -50,19 +50,20 @@ func (r *BillingRepo) DebitInference(ctx context.Context, p billing.DebitParams)
 		feeEntryType = p.EntryType
 	}
 	balanceAfter, err := q.DebitOrgCredits(ctx, sqlc.DebitOrgCreditsParams{
-		OrganizationID:     p.OrganizationID,
-		ChargedUsdMicros:   p.DeltaUsdMicros + p.FeeUsdMicros,
-		DeltaUsdMicros:     p.DeltaUsdMicros,
-		NotionalCostMicros: p.NotionalCostMicros,
-		EntryType:          p.EntryType,
-		FeeUsdMicros:       p.FeeUsdMicros,
-		FeeEntryType:       feeEntryType,
-		RouterRequestID:    stringPtrOrNil(p.RouterRequestID),
-		RouterModel:        stringPtrOrNil(p.RouterModel),
-		APIKeyID:           uuidOrNil(p.APIKeyID),
-		DelegatedSessionID: stringPtrOrNil(p.DelegatedSessionID),
-		DelegatedTaskID:    stringPtrOrNil(p.DelegatedTaskID),
-		RouterUserID:       uuidOrNil(p.RouterUserID),
+		OrganizationID:        p.OrganizationID,
+		ChargedUsdMicros:      p.DeltaUsdMicros + p.FeeUsdMicros,
+		DeltaUsdMicros:        p.DeltaUsdMicros,
+		NotionalCostMicros:    p.NotionalCostMicros,
+		ByokNotionalUsdMicros: p.ByokNotionalUsdMicros,
+		EntryType:             p.EntryType,
+		FeeUsdMicros:          p.FeeUsdMicros,
+		FeeEntryType:          feeEntryType,
+		RouterRequestID:       stringPtrOrNil(p.RouterRequestID),
+		RouterModel:           stringPtrOrNil(p.RouterModel),
+		APIKeyID:              uuidOrNil(p.APIKeyID),
+		DelegatedSessionID:    stringPtrOrNil(p.DelegatedSessionID),
+		DelegatedTaskID:       stringPtrOrNil(p.DelegatedTaskID),
+		RouterUserID:          uuidOrNil(p.RouterUserID),
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -99,6 +100,22 @@ func (r *BillingRepo) GetAPIKeySpend(ctx context.Context, apiKeyID string) (int6
 		return 0, nil, false, err
 	}
 	return row.SpentUsdMicros, row.SpendCapUsdMicros, true, nil
+}
+
+func (r *BillingRepo) GetAPIKeyByokSpend(ctx context.Context, apiKeyID string) (int64, *int64, bool, error) {
+	parsed, ok := parseOptionalUUID(apiKeyID)
+	if !ok {
+		return 0, nil, false, nil
+	}
+	q := dbbudget.Queries(r.tx)
+	row, err := q.GetModelRouterAPIKeyByokSpend(ctx, parsed)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, nil, false, nil
+		}
+		return 0, nil, false, err
+	}
+	return row.ByokSpentUsdMicros, row.ByokSpendCapUsdMicros, true, nil
 }
 
 func (r *BillingRepo) GetUserMonthlySpendAndLimit(ctx context.Context, organizationID, routerUserID string) (int64, *int64, int64, error) {

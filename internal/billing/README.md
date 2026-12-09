@@ -31,6 +31,16 @@ the test book in. `prepaid_test.go` and
   flight when a cap is nearly reached can together exceed it. A read failure fails closed
   with 503 (`ErrSpendLimitCheckUnavailable`); a key deleted mid-request has no cap
   to enforce.
+- The API-key lifetime cap above is credit-denominated: on a BYOK turn it sees
+  only the BYOK fee (zero at the default rate), never the notional upstream cost
+  the customer pays their own provider. The separate per-key BYOK notional cap
+  (`byok_spend_cap_usd_micros`, NULL means uncapped) bounds that upstream spend.
+  It meters `byok_spent_usd_micros`, a lifetime counter of notional upstream cost
+  bumped in the same `UPDATE` as the credit counter on the org debit statement.
+  `CheckAPIKeyByokSpendCap` reads the counter and cap; `WithAPIKeySpendCap`
+  compares them and enforces the cap alongside the credit cap. Its exemption is
+  subscription coverage only — a usable BYOK key cannot exempt its own over-cap
+  request — and it fails closed (503) on a read error.
 - `CheckUserMonthlySpendLimit` decides the engineer UTC-month cap. The effective
   cap is the base limit (per-user override, else org default) plus this UTC
   month's approved grants in `model_router_user_spend_grants`; an uncapped user

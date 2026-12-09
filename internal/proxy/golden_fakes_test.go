@@ -524,6 +524,10 @@ func (b *goldenBilling) GetAPIKeySpend(context.Context, string) (int64, *int64, 
 	return 0, nil, false, nil
 }
 
+func (b *goldenBilling) GetAPIKeyByokSpend(context.Context, string) (int64, *int64, bool, error) {
+	return 0, nil, false, nil
+}
+
 func (b *goldenBilling) GetUserMonthlySpendAndLimit(context.Context, string, string) (int64, *int64, int64, error) {
 	return 0, nil, 0, nil
 }

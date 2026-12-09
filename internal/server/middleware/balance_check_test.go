@@ -33,6 +33,11 @@ type stubBillingRepo struct {
 	capMicros   *int64
 	spendFound  bool
 	spendErr    error
+	// Per-key BYOK notional spend-cap fields, exercised by WithAPIKeyByokSpendCap.
+	byokSpendMicros int64
+	byokCapMicros   *int64
+	byokSpendFound  bool
+	byokSpendErr    error
 	// Org monthly spend-cap fields, exercised by WithOrgMonthlySpendCap.
 	orgMonthSpent  int64
 	orgMonthLimit  *int64
@@ -53,6 +58,9 @@ func (r *stubBillingRepo) DebitInference(_ context.Context, _ billing.DebitParam
 }
 func (r *stubBillingRepo) GetAPIKeySpend(_ context.Context, _ string) (int64, *int64, bool, error) {
 	return r.spendMicros, r.capMicros, r.spendFound, r.spendErr
+}
+func (r *stubBillingRepo) GetAPIKeyByokSpend(_ context.Context, _ string) (int64, *int64, bool, error) {
+	return r.byokSpendMicros, r.byokCapMicros, r.byokSpendFound, r.byokSpendErr
 }
 func (r *stubBillingRepo) GetUserMonthlySpendAndLimit(_ context.Context, _, _ string) (int64, *int64, int64, error) {
 	return 0, nil, 0, nil
