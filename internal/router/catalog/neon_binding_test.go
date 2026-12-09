@@ -56,7 +56,7 @@ func TestGemini4NeonOpenRouterBindingIsForceModelOnly(t *testing.T) {
 
 	require.Empty(t, EnumerateBindings(router.ModelGemini4Neon, map[string]struct{}{providers.ProviderOpenRouter: {}}))
 
-	forced := EnumerateBindingsForForcedTurn(router.ModelGemini4Neon, map[string]struct{}{providers.ProviderOpenRouter: {}})
+	forced := EnumerateBindingsForTurn(router.ModelGemini4Neon, map[string]struct{}{providers.ProviderOpenRouter: {}}, true)
 	require.Len(t, forced, 1)
 	require.Equal(t, providers.ProviderOpenRouter, forced[0].Provider)
 	require.Equal(t, "google/gemini-4-neon", forced[0].UpstreamID)

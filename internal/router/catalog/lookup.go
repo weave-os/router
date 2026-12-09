@@ -234,10 +234,6 @@ func EnumerateBindings(id string, available map[string]struct{}) []IndexedBindin
 	return enumerateBindings(id, available, false)
 }
 
-func EnumerateBindingsForForcedTurn(id string, available map[string]struct{}) []IndexedBinding {
-	return enumerateBindings(id, available, true)
-}
-
 func EnumerateBindingsForTurn(id string, available map[string]struct{}, forced bool) []IndexedBinding {
 	return enumerateBindings(id, available, forced)
 }
