@@ -1,7 +1,10 @@
 package dispatch
 
 import (
+	"errors"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"weave-os/router/internal/providers"
@@ -41,4 +44,35 @@ func TestRepairAnthropicRejection(t *testing.T) {
 
 	_, _, ok = repairAnthropicRejection(&providers.UpstreamErrorResponse{Status: http.StatusBadRequest, Body: []byte(`{"message":"max_tokens too large"}`)}, opts)
 	assert.False(t, ok)
+}
+
+func TestAnthropicRejectionRepair_RetryResendsOnceWithoutThinking(t *testing.T) {
+	env, err := translate.ParseAnthropic([]byte(`{"model":"claude-opus-4-7","max_tokens":1024,"thinking":{"type":"adaptive"},"messages":[{"role":"user","content":"hi"},{"role":"assistant","content":[{"type":"thinking","thinking":"thought","signature":"sig-from-other-claude-model"},{"type":"text","text":"reply"}]},{"role":"user","content":"next"}]}`))
+	require.NoError(t, err)
+	signatureRejection := &providers.UpstreamErrorResponse{Status: http.StatusBadRequest, Body: []byte("Invalid `signature` in `thinking` block")}
+	opts := translate.EmitOptions{TargetModel: "claude-opus-4-7", TargetProvider: providers.ProviderAnthropic, ModelSwitched: true}
+	newRepair := func(buffer *PreludeBuffer) AnthropicRejectionRepair {
+		return AnthropicRejectionRepair{Log: slog.New(slog.DiscardHandler), Buffer: buffer, Env: env, Headers: http.Header{}}
+	}
+
+	var sent [][]byte
+	send := func(prep providers.PreparedRequest) error {
+		sent = append(sent, prep.Body)
+		return nil
+	}
+	require.NoError(t, newRepair(NewPreludeBuffer(httptest.NewRecorder())).Retry(signatureRejection, opts, send))
+	require.Len(t, sent, 1)
+	assert.NotContains(t, string(sent[0]), "sig-from-other-claude-model")
+	assert.Contains(t, string(sent[0]), "reply")
+
+	sent = nil
+	committed := NewPreludeBuffer(httptest.NewRecorder())
+	committed.Seal()
+	_, err = committed.Write([]byte(`{}`))
+	require.NoError(t, err)
+	require.True(t, committed.Committed())
+	assert.ErrorIs(t, newRepair(committed).Retry(signatureRejection, opts, send), signatureRejection)
+	unrelated := errors.New("connection reset")
+	assert.ErrorIs(t, newRepair(nil).Retry(unrelated, opts, send), unrelated)
+	assert.Empty(t, sent, "a committed stream or an unrelated error must not re-send")
 }

@@ -35,12 +35,12 @@ type anthropicTierAttempt struct {
 
 func (a *anthropicTierAttempt) forBinding(actx context.Context, d router.Decision) (translate.EmitOptions, dispatch.UpstreamAttempt, bool, error) {
 	fast := fastModeForAttempt(actx, d.Model, d.Provider)
-	if fast == a.opts.FastMode && d.Provider == a.opts.TargetProvider {
-		return a.opts, a.native, fast, nil
-	}
 	attemptOpts := a.opts
 	attemptOpts.TargetProvider = d.Provider
 	attemptOpts.FastMode = fast
+	if fast == a.opts.FastMode && translate.StripsThinkingHistory(attemptOpts) == translate.StripsThinkingHistory(a.opts) {
+		return a.opts, a.native, fast, nil
+	}
 	prep, err := a.env.PrepareAnthropic(a.r.Header, attemptOpts)
 	if err != nil {
 		a.log.Error("Failed to re-emit Anthropic body for binding change", "err", err)
@@ -73,12 +73,8 @@ func (a *anthropicTierAttempt) dispatch(actx context.Context, d router.Decision,
 	if retried {
 		attemptOpts.FastMode = false
 	}
-	return attemptOpts, a.repairRejection(actx, d, p, attemptOpts, err)
-}
-
-func (a *anthropicTierAttempt) repairRejection(actx context.Context, d router.Decision, p dispatch.Upstream, opts translate.EmitOptions, err error) error {
 	repair := dispatch.AnthropicRejectionRepair{Log: a.log, Buffer: a.preludeBuf, Env: a.env, Headers: a.r.Header}
-	return repair.Retry(err, opts, func(prep providers.PreparedRequest) error {
+	return attemptOpts, repair.Retry(err, attemptOpts, func(prep providers.PreparedRequest) error {
 		a.logBody(d, prep.Body)
 		return a.s.anthropicNativeAttempt(a.env, a.r, prep, a.sink, a.preludeBuf, a.preludeState, a.streamCut, a.notice, a.setExtractor, a.setStreamCost)(actx, d, p)
 	})

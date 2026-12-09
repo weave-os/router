@@ -6,6 +6,9 @@ func StripsThinkingHistory(opts EmitOptions) bool {
 	if opts.StripThinkingHistory {
 		return true
 	}
-	binding, _ := catalog.BindingFor(opts.TargetModel, opts.TargetProvider)
-	return opts.ModelSwitched && !binding.AcceptsCrossModelThinkingSignatures
+	if !opts.ModelSwitched {
+		return false
+	}
+	binding, bound := catalog.BindingFor(opts.TargetModel, opts.TargetProvider)
+	return !bound || !binding.AcceptsCrossModelThinkingSignatures
 }
