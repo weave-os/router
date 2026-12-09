@@ -6,7 +6,6 @@ import (
 	"sort"
 	"strings"
 
-	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 )
 
@@ -92,7 +91,7 @@ func ResolveBindingPreferring(id, preferred string, available map[string]struct{
 	if _, enabled := available[preferred]; !enabled {
 		return b, true
 	}
-	if p, ok := ResolveBindingWithCustom(id, map[string]struct{}{preferred: {}}, custom); ok && providers.FamilyFor(p.Provider) == providers.FamilyFor(b.Provider) {
+	if p, ok := ResolveBindingWithCustom(id, map[string]struct{}{preferred: {}}, custom); ok {
 		return p, true
 	}
 	return b, true

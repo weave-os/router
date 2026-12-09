@@ -227,7 +227,7 @@ func TestRecordRouteUsage_GatewayFallbackBetweenClaudeModelsKeepsTheGatewayProvi
 	assert.Equal(t, providers.ProviderAnthropicGateway, lastRecordedUsage(store).ServedProvider, "a fallback the routed gateway also serves stays on that gateway")
 }
 
-func TestRecordRouteUsage_OpenAIGatewayFallbackToClaudeRecordsTheAnthropicGateway(t *testing.T) {
+func TestRecordRouteUsage_OpenAIGatewayFallbackToClaudeStaysOnTheRoutedGateway(t *testing.T) {
 	store := newHistoryRowPinStore()
 	decision := hmmRouteDecision("gpt-6-luna", 0.9)
 	decision.Provider = providers.ProviderOpenAIGateway
@@ -254,8 +254,8 @@ func TestRecordRouteUsage_OpenAIGatewayFallbackToClaudeRecordsTheAnthropicGatewa
 	require.NoError(t, err)
 	require.True(t, applied)
 	assert.Equal(t, "claude-opus-5-5", store.historyRow().LastServedModel)
-	assert.Equal(t, 120, store.historyRow().LastInputTokens)
-	assert.Equal(t, providers.ProviderAnthropicGateway, lastRecordedUsage(store).ServedProvider, "a BYOK gateway installation never records direct Anthropic")
+	assert.Equal(t, 9420, store.historyRow().LastInputTokens)
+	assert.Equal(t, providers.ProviderOpenAIGateway, lastRecordedUsage(store).ServedProvider, "the routed gateway serves the fallback it reports")
 }
 
 func lastRecordedUsage(store *historyRowPinStore) sessionpin.Usage {

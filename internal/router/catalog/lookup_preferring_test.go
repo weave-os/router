@@ -21,9 +21,9 @@ func TestResolveBindingPreferring(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, providers.ProviderAnthropic, b.Provider, "otherwise the first available binding is used")
 
-	b, ok = catalog.ResolveBindingPreferring("claude-opus-5-5", providers.ProviderOpenAIGateway, map[string]struct{}{providers.ProviderAnthropic: {}, providers.ProviderOpenAIGateway: {}}, nil)
+	b, ok = catalog.ResolveBindingPreferring("claude-sonnet-5-5", providers.ProviderAnthropicGateway, map[string]struct{}{providers.ProviderAnthropic: {}}, nil)
 	require.True(t, ok)
-	assert.Equal(t, providers.ProviderAnthropic, b.Provider, "a preferred provider from another wire family does not take the binding")
+	assert.Equal(t, providers.ProviderAnthropic, b.Provider, "a preferred provider outside the available set is never used")
 
 	_, ok = catalog.ResolveBindingPreferring("claude-sonnet-5-5", providers.ProviderDeepInfra, map[string]struct{}{}, nil)
 	assert.False(t, ok)
@@ -32,4 +32,9 @@ func TestResolveBindingPreferring(t *testing.T) {
 	b, ok = catalog.ResolveBindingPreferring("z-ai/glm-5.3-flash", providers.ProviderAnthropicGateway, gateway, map[string][]string{"z-ai/glm-5.3-flash": {providers.ProviderOpenAIGateway}})
 	require.True(t, ok)
 	assert.Equal(t, providers.ProviderOpenAIGateway, b.Provider, "a gateway alias binds a model with no static gateway binding")
+
+	both := map[string][]string{"z-ai/glm-5.3-flash": {providers.ProviderAnthropicGateway, providers.ProviderOpenAIGateway}}
+	b, ok = catalog.ResolveBindingPreferring("z-ai/glm-5.3-flash", providers.ProviderOpenAIGateway, gateway, both)
+	require.True(t, ok)
+	assert.Equal(t, providers.ProviderOpenAIGateway, b.Provider, "the routed gateway keeps a model every gateway aliases")
 }
