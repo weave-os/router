@@ -20,4 +20,5 @@ type RouteUsageReport struct {
 	OutputTokens               int
 	OutputLimitReached         bool
 	InferenceGeo               string
+	ServedBy                   string
 }
