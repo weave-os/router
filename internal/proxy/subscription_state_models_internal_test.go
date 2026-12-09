@@ -972,7 +972,8 @@ func (contextLimitedIncludedLaneRouter) Route(ctx context.Context, req router.Re
 	return stateModelRouter{}.Route(ctx, req)
 }
 
-func TestSubscriptionStateContextLimitedIncludedLaneKeepsPaidPin(t *testing.T) {
+func dispatchContextLimitedIncludedLane(t *testing.T, paidModels []string) (servedModels []string, codexCalls int, failed []string, err error) {
+	t.Helper()
 	codex := &fakeClient{name: providers.ProviderOpenAI, outcomes: []fakeOutcome{{writeBytes: []byte("must not be called")}}}
 	paid := &fakeClient{name: providers.ProviderOpenRouter, outcomes: []fakeOutcome{{writeBytes: []byte("paid pin answer")}}}
 	svc := withHMMPorts(NewService(contextLimitedIncludedLaneRouter{}, dispatch.NewClients(map[string]providers.Client{providers.ProviderOpenAI: codex, providers.ProviderOpenRouter: paid}), nil, nil, false, "", "", nil)).
@@ -980,7 +981,7 @@ func TestSubscriptionStateContextLimitedIncludedLaneKeepsPaidPin(t *testing.T) {
 	svc.credentials.KeyedProviders = map[string]struct{}{providers.ProviderOpenRouter: {}}
 	ctx := context.WithValue(managedSubscriptionTestContext(), credentials.ManagedSubscriptionProvidersContextKey{}, map[auth.SubscriptionProvider]struct{}{auth.SubscriptionProviderCodex: {}})
 	ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenActiveContextKey{}, []string{stateCodexModel})
-	ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenInactiveContextKey{}, []string{stateCodexModel, statePaidModel})
+	ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenInactiveContextKey{}, paidModels)
 	ctx = requestcontext.WithTurnFailures(ctx)
 	req := router.Request{
 		Candidates:       router.Candidates{AllowedModels: allowedModelsForRequest(ctx)},
@@ -988,8 +989,7 @@ func TestSubscriptionStateContextLimitedIncludedLaneKeepsPaidPin(t *testing.T) {
 	}
 	rec := httptest.NewRecorder()
 	buffer := newPreludeBuffer(rec)
-	var servedModels []string
-	_, err := fallbackFor(svc).Dispatch(ctx, dispatch.FailoverInputs{
+	_, err = fallbackFor(svc).Dispatch(ctx, dispatch.FailoverInputs{
 		Writer: rec, Prelude: buffer, SubscriptionStateRequest: &req,
 		SubscriptionStateWinnerProvider: new(string),
 		InitialDecision:                 router.Decision{Model: statePaidModel, Provider: providers.ProviderOpenRouter},
@@ -1001,9 +1001,21 @@ func TestSubscriptionStateContextLimitedIncludedLaneKeepsPaidPin(t *testing.T) {
 			}, nil
 		},
 	})
+	return servedModels, codex.calls, requestcontext.TurnFailedModels(ctx), err
+}
+
+func TestSubscriptionStateContextLimitedIncludedLaneKeepsPaidPin(t *testing.T) {
+	served, codexCalls, failed, err := dispatchContextLimitedIncludedLane(t, []string{stateCodexModel, statePaidModel})
 
 	require.NoError(t, err, "a subscription lane too small for the context falls through to the paid pin")
-	require.Equal(t, []string{statePaidModel}, servedModels)
-	require.Equal(t, 0, codex.calls)
-	require.NotContains(t, requestcontext.TurnFailedModels(ctx), statePaidModel, "the paid pin never failed, so it must not be struck for the turn")
+	require.Equal(t, []string{statePaidModel}, served)
+	require.Equal(t, 0, codexCalls)
+	require.NotContains(t, failed, statePaidModel, "the paid pin never failed, so it must not be struck for the turn")
+}
+
+func TestSubscriptionStateContextLimitedIncludedLaneWithoutPaidSetReportsOverflow(t *testing.T) {
+	served, _, _, err := dispatchContextLimitedIncludedLane(t, nil)
+
+	require.ErrorIs(t, err, policy.ErrContextWindowExceeded, "with no paid lane the client still gets the overflow signal it compacts on")
+	require.Empty(t, served)
 }
