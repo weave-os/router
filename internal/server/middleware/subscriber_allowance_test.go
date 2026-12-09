@@ -667,3 +667,14 @@ func TestWithSubscriberAllowance_OwnerlessKeyNeverUsesCoveredPool(t *testing.T) 
 	assert.Equal(t, subscriptionlane.Funded, result.lane)
 	assert.Zero(t, result.writes)
 }
+
+func TestWithSubscriberAllowance_OwnerlessKeyRefusesWhenPoolUsageIsUnreadable(t *testing.T) {
+	allowances := &stubAllowances{usageErr: errors.New("pool usage unavailable")}
+	result := runOwnerlessPoolAllowance(t, allowances)
+
+	assert.False(t, result.reached)
+	assert.Equal(t, http.StatusServiceUnavailable, result.status)
+	assert.Equal(t, []entitlement.SubscriberID{ownerlessPoolSubscriberID}, result.metered)
+	assert.Equal(t, 1, allowances.usageReads)
+	assert.Zero(t, result.writes)
+}
