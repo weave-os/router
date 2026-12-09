@@ -124,11 +124,10 @@ WEAVE_TRUST_UNSIGNED_WARNING='WEAVE_STATUSLINE_TRUST_UNSIGNED=1: skipping signat
 # and <url>'s host is set and is not the default publisher.
 weave_trust_unsigned() {
   [ "${WEAVE_STATUSLINE_TRUST_UNSIGNED:-}" = "1" ] || return 1
-  local url="${1:-}"
-  local host_pattern='^[A-Za-z][A-Za-z0-9+.-]*://([A-Za-z0-9.-]+)(:[0-9]+)?([/?#].*)?$'
-  [[ "$url" =~ $host_pattern ]] || return 1
+  local host_pattern='^[A-Za-z][A-Za-z0-9+.-]*://([^/?#@]*@)?(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(:[0-9]*)?([/?#].*)?$'
+  [[ "${1:-}" =~ $host_pattern ]] || return 1
   local host
-  host="$(printf '%s' "${BASH_REMATCH[1]}" | tr '[:upper:]' '[:lower:]')"
+  host="$(printf '%s' "${BASH_REMATCH[2]}" | tr '[:upper:]' '[:lower:]')"
   host="${host%.}"
   [ "$host" != "raw.githubusercontent.com" ]
 }
