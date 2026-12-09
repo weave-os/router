@@ -241,7 +241,7 @@ func TestCodexAccessTokenRejectedByProviderIsNotEnrolled(t *testing.T) {
 	repo := &loginAccountRepo{}
 	engine := loginTestEngine(t, repo, &fakeLoginFlow{})
 
-	recorder := postLogin(t, engine, "/internal/v1/subscription-access-tokens/"+testSubscriberID, map[string]string{"provider": "codex", "access_token": "rejected-token"})
+	recorder := postLogin(t, engine, "/internal/v1/subscription-access-tokens/"+testSubscriberID, map[string]string{"provider": "codex", "access_token": "rejected-token", "expires_at": "2027-03-01T00:00:00Z"})
 	require.Equal(t, http.StatusBadRequest, recorder.Code, recorder.Body.String())
 	require.Contains(t, recorder.Body.String(), "subscription_account_rejected")
 	require.Nil(t, repo.enrolled)
@@ -256,6 +256,24 @@ func TestAccessTokenEnrollmentRejectsAnExpiredToken(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, recorder.Code, recorder.Body.String())
 	require.Empty(t, verifier.verified)
 	require.Nil(t, repo.enrolled)
+}
+
+func TestAccessTokenEnrollmentRequiresABoundedExpiry(t *testing.T) {
+	for name, request := range map[string]map[string]string{
+		"missing expiry":    {"provider": "codex", "access_token": "codex-access-token"},
+		"far-future expiry": {"provider": "codex", "access_token": "codex-access-token", "expires_at": "9999-01-01T00:00:00Z"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := &loginAccountRepo{}
+			verifier := &fakeAccessTokenVerifier{}
+			engine := loginTestEngineWithVerifier(t, repo, &fakeLoginFlow{}, verifier)
+
+			recorder := postLogin(t, engine, "/internal/v1/subscription-access-tokens/"+testSubscriberID, request)
+			require.Equal(t, http.StatusBadRequest, recorder.Code, recorder.Body.String())
+			require.Empty(t, verifier.verified)
+			require.Nil(t, repo.enrolled)
+		})
+	}
 }
 
 func TestLongLivedBrowserLoginIsRejectedForCodex(t *testing.T) {

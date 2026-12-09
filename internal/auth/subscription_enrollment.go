@@ -3,7 +3,10 @@ package auth
 import (
 	"context"
 	"errors"
+	"time"
 )
+
+const maxSubscriptionAccessTokenLifetime = 366 * 24 * time.Hour
 
 type subscriptionEnrollmentVerifiers struct {
 	codex       CodexEnrollmentVerifier
@@ -29,6 +32,10 @@ func (s *Service) verifySubscriptionEnrollment(ctx context.Context, params Creat
 	}
 	if params.CredentialExpiresAt != nil && !params.CredentialExpiresAt.After(s.now()) {
 		return params, ErrSubscriptionCredentialExpired
+	}
+	if params.CredentialKind == SubscriptionCredentialAccessToken &&
+		(params.CredentialExpiresAt == nil || params.CredentialExpiresAt.After(s.now().Add(maxSubscriptionAccessTokenLifetime))) {
+		return params, errors.New("subscription access token requires an expiry within one year")
 	}
 	params.ProviderUserID = ""
 	switch {
