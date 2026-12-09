@@ -317,10 +317,14 @@ func (r paramsRecordingRepo) UpsertSubscriptionAccount(_ context.Context, params
 type accessTokenVerifier struct{}
 
 func (accessTokenVerifier) VerifySubscriptionAccessToken(_ context.Context, provider auth.SubscriptionProvider, token []byte) (auth.SubscriptionAccessTokenIdentity, error) {
-	if provider != auth.SubscriptionProviderCodex || string(token) != "access-codex" {
+	switch {
+	case provider == auth.SubscriptionProviderCodex && string(token) == "access-codex":
+		return auth.SubscriptionAccessTokenIdentity{ExternalAccountID: "workspace", ProviderUserID: "workspace-user", DisplayName: "codex@example.test"}, nil
+	case provider == auth.SubscriptionProviderClaude && string(token) == "access-claude":
+		return auth.SubscriptionAccessTokenIdentity{ExternalAccountID: "account:organization", DisplayName: "claude@example.test"}, nil
+	default:
 		return auth.SubscriptionAccessTokenIdentity{}, errors.New("rejected")
 	}
-	return auth.SubscriptionAccessTokenIdentity{ExternalAccountID: "workspace", ProviderUserID: "workspace-user", DisplayName: "codex@example.test"}, nil
 }
 
 func postAccount(t *testing.T, accounts auth.SubscriptionAccountRepository, now time.Time, body gin.H) *httptest.ResponseRecorder {
@@ -368,7 +372,7 @@ func TestCreateAccountEnrollsClaudeOneYearAccessToken(t *testing.T) {
 	expiresAt := now.AddDate(1, 0, 0)
 	var params auth.CreateSubscriptionAccountParams
 	response := postAccount(t, paramsRecordingRepo{params: &params}, now, gin.H{
-		"provider": auth.SubscriptionProviderClaude, "external_account_id": "account:organization", "access_token": "access-claude", "expires_at": expiresAt,
+		"provider": auth.SubscriptionProviderClaude, "external_account_id": "another-account:organization", "access_token": "access-claude", "expires_at": expiresAt,
 	})
 
 	require.Equal(t, http.StatusCreated, response.Code, response.Body.String())

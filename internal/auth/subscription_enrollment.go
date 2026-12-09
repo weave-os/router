@@ -36,8 +36,8 @@ func (s *Service) verifySubscriptionEnrollment(ctx context.Context, params Creat
 	}
 	params.ProviderUserID = ""
 	switch {
-	case params.Provider == SubscriptionProviderCodex && params.CredentialKind == SubscriptionCredentialAccessToken:
-		return s.verifyCodexAccessToken(ctx, params)
+	case params.CredentialKind == SubscriptionCredentialAccessToken:
+		return s.verifyAccessToken(ctx, params)
 	case params.Provider == SubscriptionProviderCodex:
 		return s.verifyCodexRefreshToken(ctx, params)
 	default:
@@ -45,16 +45,16 @@ func (s *Service) verifySubscriptionEnrollment(ctx context.Context, params Creat
 	}
 }
 
-func (s *Service) verifyCodexAccessToken(ctx context.Context, params CreateSubscriptionAccountParams) (CreateSubscriptionAccountParams, error) {
+func (s *Service) verifyAccessToken(ctx context.Context, params CreateSubscriptionAccountParams) (CreateSubscriptionAccountParams, error) {
 	if s.enrollmentVerifiers.accessToken == nil {
-		return params, errors.New("codex access token verification is unavailable")
+		return params, errors.New("subscription access token verification is unavailable")
 	}
 	identity, err := s.enrollmentVerifiers.accessToken.VerifySubscriptionAccessToken(ctx, params.Provider, params.RefreshToken)
 	if err != nil {
 		return params, err
 	}
-	if identity.ExternalAccountID == "" || identity.ProviderUserID == "" {
-		return params, errors.New("codex access token omitted verified workspace user identity")
+	if identity.ExternalAccountID == "" || (params.Provider == SubscriptionProviderCodex && identity.ProviderUserID == "") {
+		return params, errors.New("subscription access token omitted verified account identity")
 	}
 	params.ExternalAccountID, params.ProviderUserID = identity.ExternalAccountID, identity.ProviderUserID
 	if params.DisplayName == "" {
