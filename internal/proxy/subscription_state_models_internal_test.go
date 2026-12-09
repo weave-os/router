@@ -960,3 +960,50 @@ func TestSubscriptionStateModelAvailableFollowsLeaseAdmission(t *testing.T) {
 func servedOnStateCredits(model string, claudeOnCredits bool) bool {
 	return model == statePaidModel || claudeOnCredits
 }
+
+// contextLimitedIncludedLaneRouter answers like the HMM sidecar when the only
+// subscription model left in a long session cannot hold its context.
+type contextLimitedIncludedLaneRouter struct{}
+
+func (contextLimitedIncludedLaneRouter) Route(ctx context.Context, req router.Request) (router.Decision, error) {
+	if _, paidLane := req.Candidates.AllowedModels[statePaidModel]; !paidLane {
+		return router.Decision{}, fmt.Errorf("hmm_embedding: no eligible candidate: %w", policy.ErrContextWindowExceeded)
+	}
+	return stateModelRouter{}.Route(ctx, req)
+}
+
+func TestSubscriptionStateContextLimitedIncludedLaneKeepsPaidPin(t *testing.T) {
+	codex := &fakeClient{name: providers.ProviderOpenAI, outcomes: []fakeOutcome{{writeBytes: []byte("must not be called")}}}
+	paid := &fakeClient{name: providers.ProviderOpenRouter, outcomes: []fakeOutcome{{writeBytes: []byte("paid pin answer")}}}
+	svc := withHMMPorts(NewService(contextLimitedIncludedLaneRouter{}, dispatch.NewClients(map[string]providers.Client{providers.ProviderOpenAI: codex, providers.ProviderOpenRouter: paid}), nil, nil, false, "", "", nil)).
+		WithManagedSubscriptions(&stateModelLeaser{activeProviders: map[subscriptions.Provider]bool{subscriptions.ProviderCodex: true}})
+	svc.credentials.KeyedProviders = map[string]struct{}{providers.ProviderOpenRouter: {}}
+	ctx := context.WithValue(managedSubscriptionTestContext(), credentials.ManagedSubscriptionProvidersContextKey{}, map[auth.SubscriptionProvider]struct{}{auth.SubscriptionProviderCodex: {}})
+	ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenActiveContextKey{}, []string{stateCodexModel})
+	ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenInactiveContextKey{}, []string{stateCodexModel, statePaidModel})
+	ctx = requestcontext.WithTurnFailures(ctx)
+	req := router.Request{
+		Candidates:       router.Candidates{AllowedModels: allowedModelsForRequest(ctx)},
+		EnabledProviders: candidates.ModelSet([]string{providers.ProviderOpenAI, providers.ProviderOpenRouter}),
+	}
+	rec := httptest.NewRecorder()
+	buffer := newPreludeBuffer(rec)
+	var servedModels []string
+	_, err := fallbackFor(svc).Dispatch(ctx, dispatch.FailoverInputs{
+		Writer: rec, Prelude: buffer, SubscriptionStateRequest: &req,
+		SubscriptionStateWinnerProvider: new(string),
+		InitialDecision:                 router.Decision{Model: statePaidModel, Provider: providers.ProviderOpenRouter},
+		Purpose:                         inference.PurposeOpenAIChatCompletions,
+		BuildAlternative: func(router.Decision) (dispatch.UpstreamAttempt, error) {
+			return func(attemptCtx context.Context, decision router.Decision, client dispatch.Upstream) error {
+				servedModels = append(servedModels, decision.Model)
+				return client.Proxy(attemptCtx, decision, providers.PreparedRequest{}, buffer, httptest.NewRequestWithContext(attemptCtx, http.MethodPost, "/v1/chat/completions", nil))
+			}, nil
+		},
+	})
+
+	require.NoError(t, err, "a subscription lane too small for the context falls through to the paid pin")
+	require.Equal(t, []string{statePaidModel}, servedModels)
+	require.Equal(t, 0, codex.calls)
+	require.NotContains(t, requestcontext.TurnFailedModels(ctx), statePaidModel, "the paid pin never failed, so it must not be struck for the turn")
+}
