@@ -114,3 +114,18 @@ func TestRouteOpenAIRequest_UsageCallbackFeedsTheSessionAndPin(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, openModelFlash, second.Model, "a warm session keeps its cached model across OpenAI input formats")
 }
+
+func TestRouteOpenAIRequest_ResponsesTitleTurnWritesNoSessionPin(t *testing.T) {
+	store := newFakePinStore()
+	svc := newPinSvc(&fakeRouter{decision: router.Decision{Provider: "anthropic", Model: "claude-sonnet-5-5", Reason: "cluster:v0.2"}}, store)
+	ctx, headers := routeDecisionCtx(flags.RouteDecisionFormatCompact)
+	body := `{"model":"weave-auto","input":"name this thread","text":{"format":{"type":"json_schema","name":"title","schema":{"type":"object","properties":{"title":{"type":"string"}},"required":["title"],"additionalProperties":false}}}}`
+
+	_, err := proxy.NewOpenAIRouteDecider(svc).RouteOpenAIRequest(ctx, router.EndpointOpenAIResponses, []byte(body), headers)
+
+	require.NoError(t, err)
+	time.Sleep(100 * time.Millisecond)
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	assert.Empty(t, store.upserts)
+}

@@ -68,6 +68,9 @@ func (s *Service) anthropicRoutingRequest(
 	strategy := router.StrategyFromContext(ctx)
 	features := input.routingFeatures(env)
 	ctx = requestcontext.WithRequestImageCount(ctx, features.ImageCount)
+	if input.titleGeneration {
+		ctx = context.WithValue(ctx, codexTitleGenerationContextKey{}, true)
+	}
 	promptText := features.PromptText
 	if features.OnlyUserMessageText != "" {
 		promptText = features.OnlyUserMessageText
@@ -212,6 +215,7 @@ func routeTurnDecision(ctx context.Context, s *Service, endpoint router.Translat
 		return router.RouteResult{}, err
 	}
 	feats := env.RoutingFeatures()
+	feats.TitleGenHint, _ = ctx.Value(codexTitleGenerationContextKey{}).(bool)
 	_, embedInput := conversation.TurnPromptText(feats)
 	req.DecisionOnly = true
 	req.Candidates.AllowedModels = candidates.IntersectAllowed(req.Candidates.AllowedModels, candidates.ModelSet(routeModels))

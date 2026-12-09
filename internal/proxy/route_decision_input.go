@@ -23,11 +23,12 @@ func (d OpenAIRouteDecider) RouteOpenAIRequest(ctx context.Context, endpoint rou
 }
 
 type routeInput struct {
-	endpoint     router.TranslationEndpoint
-	body         []byte
-	requirements router.TranslationRequirements
-	converted    bool
-	imageCount   int
+	endpoint        router.TranslationEndpoint
+	body            []byte
+	requirements    router.TranslationRequirements
+	converted       bool
+	imageCount      int
+	titleGeneration bool
 }
 
 func newRouteInput(endpoint router.TranslationEndpoint, body []byte) (routeInput, error) {
@@ -41,7 +42,7 @@ func newRouteInput(endpoint router.TranslationEndpoint, body []byte) (routeInput
 	if err != nil {
 		return routeInput{}, fmt.Errorf("%w: %w", router.ErrRouteInputInvalid, err)
 	}
-	return routeInput{endpoint: endpoint, body: conversion.Body, requirements: conversion.Requirements, converted: true, imageCount: translate.ResponsesInputImageCount(body)}, nil
+	return routeInput{endpoint: endpoint, body: conversion.Body, requirements: conversion.Requirements, converted: true, imageCount: translate.ResponsesInputImageCount(body), titleGeneration: conversion.TitleGeneration}, nil
 }
 
 func (in routeInput) routingFeatures(env *translate.RequestEnvelope) translate.RoutingFeatures {
