@@ -214,35 +214,11 @@ func ResolveBindingWithCustom(id string, available map[string]struct{}, custom m
 }
 
 func ResolveBindingWithCustomPreferring(id string, available map[string]struct{}, custom map[string][]string, preferredProvider string) (ProviderBinding, bool) {
-	m, ok := ByID(id)
-	if !ok {
+	bindings := EnumerateBindingsWithCustomPreferring(id, available, custom, preferredProvider)
+	if len(bindings) == 0 {
 		return ProviderBinding{}, false
 	}
-	routable := RoutableBindingsPreferring(m, preferredProvider)
-	for _, b := range routable {
-		if b.SubscriptionOverflowOnly {
-			continue
-		}
-		if _, ok := available[b.Provider]; ok {
-			return b, true
-		}
-	}
-	if provider := CustomProviderFor(id, available, custom); provider != "" {
-		binding := ProviderBinding{Provider: provider}
-		if len(m.Providers) > 0 {
-			binding.Price = m.Providers[0].Price.WithoutInferenceGeoPremium()
-		}
-		return binding, true
-	}
-	for _, b := range routable {
-		if !b.SubscriptionOverflowOnly {
-			continue
-		}
-		if _, ok := available[b.Provider]; ok {
-			return b, true
-		}
-	}
-	return ProviderBinding{}, false
+	return bindings[0].ProviderBinding, true
 }
 
 func CustomProviderFor(id string, available map[string]struct{}, custom map[string][]string) string {
