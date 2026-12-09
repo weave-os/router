@@ -116,6 +116,7 @@ func TestRouteOpenAIRequest_RoutesMediaOnlyInput(t *testing.T) {
 		{router.EndpointOpenAIChat, `{"model":"weave-auto","messages":[{"role":"user","content":[{"type":"input_audio","input_audio":{"data":"AAAA","format":"wav"}}]}]}`},
 		{router.EndpointOpenAIChat, `{"model":"weave-auto","messages":[{"role":"user","content":[{"type":"file","file":{"file_id":"file-1"}}]}]}`},
 		{router.EndpointOpenAIResponses, `{"model":"weave-auto","input":[{"role":"user","content":[{"type":"input_file","file_id":"file-1"}]}]}`},
+		{router.EndpointOpenAIResponses, `{"model":"weave-auto","input":[{"type":"custom_tool_call","call_id":"c1","name":"shot","input":"x"},{"type":"custom_tool_call_output","call_id":"c1","output":[{"type":"input_image","image_url":"https://example.com/a.png"}]}]}`},
 	} {
 		_, err := decider.RouteOpenAIRequest(ctx, tc.endpoint, []byte(tc.body), headers)
 		require.NoError(t, err, tc.body)

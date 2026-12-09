@@ -27,7 +27,7 @@ var conversationMediaPartTypes = map[string]bool{
 func ConversationCarriesMedia(body []byte, field string) bool {
 	found := false
 	gjson.GetBytes(body, field).ForEach(func(_, item gjson.Result) bool {
-		if item.Get("role").Str == "" && item.Get("type").Str != "function_call_output" {
+		if typ := item.Get("type").Str; item.Get("role").Str == "" && typ != "function_call_output" && typ != "custom_tool_call_output" {
 			return true
 		}
 		for _, parts := range []gjson.Result{item.Get("content"), item.Get("output")} {
