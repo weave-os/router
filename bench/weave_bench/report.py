@@ -304,7 +304,7 @@ def summarize_arm(
     unattributed_tap_rows: list[TapRow] = []
     if arm.upstream is Upstream.OPENROUTER:
         arm_tap_rows = [r for r in tap_rows if str(r.get("session_id", "")) in trusted_session_ids]
-        matched_ids = {r["session_id"] for r in arm_tap_rows}
+        matched_ids = {r["session_id"] for r in arm_tap_rows if isinstance(r.get("cost_usd"), (int, float))}
         missing_tap_rows = any(t.session_id not in matched_ids for t in trials if not t.untrusted_session)
         for trial in trials:
             if not trial.untrusted_session:
