@@ -65,17 +65,29 @@ func TestDeepSeekThinkingFlagsDoNotUseVerbatimWhenFlagNeeded(t *testing.T) {
 }
 
 func TestDeepSeekThinkingFlagsMergeTemplateKwargs(t *testing.T) {
-	for _, tc := range []struct{ input, want string }{
-		{`{"custom":"kept"}`, `{"custom":"kept","thinking":false}`},
-		{`{"custom":"kept","thinking":true}`, `{"custom":"kept","thinking":true}`},
+	for _, source := range []struct {
+		name  string
+		parse func([]byte) (*translate.RequestEnvelope, error)
+		body  string
+	}{
+		{"openai", translate.ParseOpenAI, `{"model":"source","messages":[]`},
+		{"anthropic", translate.ParseAnthropic, `{"model":"source","max_tokens":64,"messages":[{"role":"user","content":"Hi"}]`},
+		{"gemini", translate.ParseGemini, `{"model":"source","contents":[{"role":"user","parts":[{"text":"Hi"}]}]`},
 	} {
-		env, err := translate.ParseOpenAI([]byte(`{"model":"source","messages":[],"chat_template_kwargs":` + tc.input + `}`))
-		require.NoError(t, err)
-		prep, err := env.PrepareOpenAI(nil, translate.EmitOptions{
-			TargetModel: deepSeekFlash, TargetProvider: providers.ProviderMakora, Capabilities: router.Lookup(deepSeekFlash),
+		t.Run(source.name, func(t *testing.T) {
+			for _, tc := range []struct{ input, want string }{
+				{`{"custom":"kept"}`, `{"custom":"kept","thinking":false}`},
+				{`{"custom":"kept","thinking":true}`, `{"custom":"kept","thinking":true}`},
+			} {
+				env, err := source.parse([]byte(source.body + `,"chat_template_kwargs":` + tc.input + `}`))
+				require.NoError(t, err)
+				prep, err := env.PrepareOpenAI(nil, translate.EmitOptions{
+					TargetModel: deepSeekFlash, TargetProvider: providers.ProviderMakora, Capabilities: router.Lookup(deepSeekFlash),
+				})
+				require.NoError(t, err)
+				assert.JSONEq(t, tc.want, gjson.GetBytes(prep.Body, "chat_template_kwargs").Raw)
+			}
 		})
-		require.NoError(t, err)
-		assert.JSONEq(t, tc.want, gjson.GetBytes(prep.Body, "chat_template_kwargs").Raw)
 	}
 }
 

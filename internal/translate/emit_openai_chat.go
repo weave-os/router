@@ -12,6 +12,7 @@ import (
 )
 
 func (e *RequestEnvelope) PrepareOpenAI(_ http.Header, opts EmitOptions) (providers.PreparedRequest, error) {
+	source := e
 	requested := thinkingTemplateKwargRequested(e, opts)
 	if e.format == FormatGemini {
 		chat, err := e.openAIChatEnvelopeFromGemini()
@@ -62,7 +63,7 @@ func (e *RequestEnvelope) PrepareOpenAI(_ http.Header, opts EmitOptions) (provid
 	if err != nil {
 		return providers.PreparedRequest{}, err
 	}
-	body, err = applyThinkingTemplateKwargIfNeeded(body, opts, requested)
+	body, err = applyThinkingTemplateKwargIfNeeded(body, source, opts, requested)
 	if err != nil {
 		return providers.PreparedRequest{}, err
 	}
@@ -101,7 +102,19 @@ func needsThinkingTemplateKwarg(body []byte, opts EmitOptions, requested bool) b
 	return !requested && acceptsThinkingTemplateKwarg(opts) && !gjson.GetBytes(body, "chat_template_kwargs.thinking").Exists()
 }
 
-func applyThinkingTemplateKwargIfNeeded(body []byte, opts EmitOptions, requested bool) ([]byte, error) {
+func applyThinkingTemplateKwargIfNeeded(body []byte, source *RequestEnvelope, opts EmitOptions, requested bool) ([]byte, error) {
+	if !acceptsThinkingTemplateKwarg(opts) {
+		return body, nil
+	}
+	if source.format != FormatOpenAI {
+		if kwargs := gjson.GetBytes(source.body, "chat_template_kwargs"); kwargs.IsObject() {
+			out, err := sjson.SetRawBytes(body, "chat_template_kwargs", []byte(kwargs.Raw))
+			if err != nil {
+				return nil, fmt.Errorf("preserve deepseek chat_template_kwargs: %w", err)
+			}
+			body = out
+		}
+	}
 	if !needsThinkingTemplateKwarg(body, opts, requested) {
 		return body, nil
 	}
