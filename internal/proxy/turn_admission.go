@@ -36,6 +36,7 @@ func withTurnInput(ctx context.Context, s turnAdmissionServices, body []byte, he
 
 func withTurnClassifierInput(ctx context.Context, s turnAdmissionServices, body []byte, endpoint router.TranslationEndpoint) (context.Context, router.Strategy, error) {
 	strategy := router.StrategyFromContext(ctx)
+	ctx = withAdmittedSubagentBehavesAsRouting(ctx, body, endpoint)
 	ctx, err := s.withClassifierInput(ctx, strategy, body, endpoint)
 	return ctx, strategy, err
 }

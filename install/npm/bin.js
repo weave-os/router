@@ -50,6 +50,7 @@ if (isUninstall) args.splice(uninstallIdx, 1);
 
 const scriptName = isUninstall ? "uninstall.sh" : "install.sh";
 const script = path.join(__dirname, scriptName);
+const bashArgs = isUninstall ? [path.join(__dirname, "install.sh"), "--uninstall", ...args] : [script, ...args];
 
 if (!existsSync(script)) {
   console.error(
@@ -61,7 +62,7 @@ if (!existsSync(script)) {
 if (process.platform === "win32") {
   const bash = pickBash();
   if (bash) {
-    const bashResult = spawnSync(bash, [script, ...args], {
+    const bashResult = spawnSync(bash, bashArgs, {
       stdio: "inherit",
       env: { ...process.env, WEAVE_ROUTER_NPM_PACKAGE: packageName },
     });
@@ -97,7 +98,7 @@ if (!bash) {
   process.exit(1);
 }
 
-const unixBashResult = spawnSync(bash, [script, ...args], {
+const unixBashResult = spawnSync(bash, bashArgs, {
   stdio: "inherit",
   env: {
     ...process.env,

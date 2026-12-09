@@ -77,6 +77,8 @@ test("the native installer writes each client's config and keeps existing settin
   assert.match(claude.env.ANTHROPIC_CUSTOM_HEADERS, /^X-Weave-Model-Passthrough: 1$/m);
   assert.equal(claude.model, "weave-auto[1m]");
   assert.equal(claude.modelPicker.options[0].model, "weave-auto[1m]");
+  assert.equal(claude.env.CLAUDE_CODE_SUBAGENT_MODEL, "weave-auto[1m]");
+  assert.equal(claude.env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE, undefined);
   assert.deepEqual(claude.attribution, { commit: "original commit", custom: "keep" });
   const codexConfig = fs.readFileSync(path.join(temporaryHome, ".codex", "config.toml"), "utf8");
   assert.match(codexConfig, /model = "gpt-4.1"/);
@@ -106,6 +108,8 @@ test("native uninstall removes the managed Claude routing variables", async () =
   assert.equal(claude.env.ANTHROPIC_CUSTOM_HEADERS, "X-Custom: keep\nX-App: custom-client");
   assert.equal(claude.env.ENABLE_TOOL_SEARCH, "false");
   assert.equal(claude.env.CLAUDE_CODE_AUTO_MODE_SERVER, undefined);
+  assert.equal(claude.env.CLAUDE_CODE_SUBAGENT_MODEL, undefined);
+  assert.equal(claude.env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE, undefined);
   assert.equal(claude.attribution.commit, "original commit");
   assert.equal(claude.attribution.custom, "keep");
   assert.equal(claude.custom, true);
@@ -278,9 +282,9 @@ test("the Windows wrapper probes Git Bash without profile or BASH_ENV banners", 
     "node:path": path.win32,
   };
   assert.throws(() => vm.runInNewContext(fs.readFileSync(path.join(packageDirectory, "bin.js"), "utf8"), { require: (module) => modules[module], __dirname: "C:\\package", process: processStub, console }), (error) => error === exitSignal);
-  const installerCall = spawnCalls.find((call) => call.args.includes("C:\\package\\uninstall.sh"));
+  const installerCall = spawnCalls.find((call) => call.args.includes("C:\\package\\install.sh"));
   assert.equal(installerCall.executable, gitBash);
-  assert.deepEqual(Array.from(installerCall.args), ["C:\\package\\uninstall.sh", "--claude"]);
+  assert.deepEqual(Array.from(installerCall.args), ["C:\\package\\install.sh", "--uninstall", "--claude"]);
 });
 
 function readClaudeSettings(home) {
@@ -483,4 +487,36 @@ test("native installer rejects a non-http return URL and a return URL on uninsta
   await assert.rejects(runInstaller("--claude", "--non-interactive", "--base-url", baseUrl, "--return-url", "javascript:alert(1)"), (error) => error.stderr.includes("http:// or https://"));
   await assert.rejects(runInstaller("--claude", "--uninstall", "--return-url", "https://app.example.test"), (error) => error.stderr.includes("only for install"));
   await assert.rejects(runInstallerAt(path.join(temporaryHome, "env-return-url"), ["--claude", "--non-interactive", "--base-url", baseUrl], { envOverrides: { WEAVE_ROUTER_RETURN_URL: "file:///C:/Windows" } }), (error) => error.stderr.includes("WEAVE_ROUTER_RETURN_URL must be an http:// or https://"));
+});
+
+test("Claude writes CLAUDE_CODE_SUBAGENT_MODEL to project local settings without FORCE and keeps a user value", async () => {
+  const project = path.join(temporaryHome, "subagent-project");
+  fs.mkdirSync(project, { recursive: true });
+  await runFile("git", ["init", "-q", project]);
+  await runInstallerAt(project, ["--claude", "--scope", "project", "--non-interactive", "--base-url", baseUrl], { cwd: project });
+  const projectSettings = JSON.parse(fs.readFileSync(path.join(project, ".claude", "settings.json"), "utf8"));
+  const projectLocal = JSON.parse(fs.readFileSync(path.join(project, ".claude", "settings.local.json"), "utf8"));
+  assert.equal(projectSettings.env.CLAUDE_CODE_SUBAGENT_MODEL, undefined);
+  assert.equal(projectLocal.env.CLAUDE_CODE_SUBAGENT_MODEL, "weave-auto[1m]");
+  assert.equal(projectLocal.env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE, undefined);
+  await runInstallerAt(project, ["--claude", "--scope", "project", "--uninstall"], { cwd: project });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(project, ".claude", "settings.local.json"), "utf8")).env?.CLAUDE_CODE_SUBAGENT_MODEL, undefined);
+
+  const customHome = path.join(temporaryHome, "subagent-custom-user");
+  const customSettingsPath = path.join(customHome, ".claude", "settings.json");
+  fs.mkdirSync(path.dirname(customSettingsPath), { recursive: true });
+  fs.writeFileSync(customSettingsPath, JSON.stringify({ env: { CLAUDE_CODE_SUBAGENT_MODEL: "claude-sonnet-4-6" } }));
+  await runInstallerAt(customHome, ["--claude", "--non-interactive", "--base-url", baseUrl]);
+  assert.equal(JSON.parse(fs.readFileSync(customSettingsPath, "utf8")).env.CLAUDE_CODE_SUBAGENT_MODEL, "claude-sonnet-4-6");
+  await runInstallerAt(customHome, ["--claude", "--uninstall"]);
+  assert.equal(JSON.parse(fs.readFileSync(customSettingsPath, "utf8")).env.CLAUDE_CODE_SUBAGENT_MODEL, "claude-sonnet-4-6");
+
+  const layeredProject = path.join(temporaryHome, "subagent-layered-project");
+  fs.mkdirSync(path.join(layeredProject, ".claude"), { recursive: true });
+  await runFile("git", ["init", "-q", layeredProject]);
+  fs.writeFileSync(path.join(layeredProject, ".claude", "settings.json"), JSON.stringify({ env: { CLAUDE_CODE_SUBAGENT_MODEL: "claude-sonnet-4-6" } }));
+  fs.writeFileSync(path.join(layeredProject, ".claude", "settings.local.json"), JSON.stringify({ env: { CLAUDE_CODE_SUBAGENT_MODEL: "weave-auto[1m]" } }));
+  await runInstallerAt(layeredProject, ["--claude", "--scope", "project", "--non-interactive", "--base-url", baseUrl], { cwd: layeredProject });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(layeredProject, ".claude", "settings.local.json"), "utf8")).env.CLAUDE_CODE_SUBAGENT_MODEL, undefined);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(layeredProject, ".claude", "settings.json"), "utf8")).env.CLAUDE_CODE_SUBAGENT_MODEL, "claude-sonnet-4-6");
 });

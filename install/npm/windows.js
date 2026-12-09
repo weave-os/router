@@ -289,6 +289,13 @@ function installClaude(paths, baseUrl, key, email, attribution) {
     settings.env.ANTHROPIC_CUSTOM_HEADERS = [...previousHeaders, ...routerHeaders].filter(Boolean).join("\n");
   }
   settings.env.ENABLE_TOOL_SEARCH = "true";
+  const subagentSettings = localSettings || settings;
+  subagentSettings.env ||= {};
+  const customSubagentModel = (layer) => Boolean(layer?.env?.CLAUDE_CODE_SUBAGENT_MODEL) && !isClaudeWeaveAuto(layer.env.CLAUDE_CODE_SUBAGENT_MODEL);
+  const inheritedSubagentModel = Boolean(localSettings) && [settings, readJson(path.join(process.env.USERPROFILE || process.env.HOME, ".claude", "settings.json"))].some(customSubagentModel);
+  if (inheritedSubagentModel) {
+    if (isClaudeWeaveAuto(subagentSettings.env.CLAUDE_CODE_SUBAGENT_MODEL)) delete subagentSettings.env.CLAUDE_CODE_SUBAGENT_MODEL;
+  } else if (!customSubagentModel(subagentSettings)) subagentSettings.env.CLAUDE_CODE_SUBAGENT_MODEL = claudeWeaveAutoModel;
   const modelSettings = localSettings || settings;
   const modelUnset = !process.env.ANTHROPIC_MODEL && [settings, localSettings, readJson(path.join(process.env.USERPROFILE || process.env.HOME, ".claude", "settings.json"))].every((layer) => !layer || (!Object.hasOwn(layer, "model") && !layer.env?.ANTHROPIC_MODEL));
   modelSettings.modelPicker = { ...(modelSettings.modelPicker || {}) };
@@ -417,7 +424,11 @@ function uninstall(paths, target) {
     restoreField(settings.env, "ENABLE_TOOL_SEARCH", state.env?.ENABLE_TOOL_SEARCH, "true");
     if (state.env?.CLAUDE_CODE_AUTO_MODE_SERVER) restoreField(settings.env, "CLAUDE_CODE_AUTO_MODE_SERVER", state.env.CLAUDE_CODE_AUTO_MODE_SERVER, "0");
     if (!state.env?.ANTHROPIC_BASE_URL) dropUntrackedAutoModeOptOut([settings, localSettings]);
-    for (const layer of [settings, localSettings]) if (layer) stripClaudeWeaveAuto(layer);
+    for (const layer of [settings, localSettings]) {
+      if (!layer) continue;
+      stripClaudeWeaveAuto(layer);
+      if (isClaudeWeaveAuto(layer.env?.CLAUDE_CODE_SUBAGENT_MODEL)) delete layer.env.CLAUDE_CODE_SUBAGENT_MODEL;
+    }
     const customHeaders = (headerBlock, originalAppHeaders) => {
       const preservedHeaders = (headerBlock || "").split("\n").filter((header) => !/^X-Weave-(?:Router-Key|User-Email|User-Name|Model-Passthrough):/i.test(header) && !/^X-App:\s*claude-code\s*$/i.test(header));
       if (!preservedHeaders.some((header) => /^X-App:/i.test(header))) preservedHeaders.push(...(originalAppHeaders || []));

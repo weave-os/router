@@ -132,9 +132,21 @@ selects Weave Auto even over a saved `model` (and drops `env.ANTHROPIC_MODEL` fr
 that file), since before passthrough every model was routed anyway. Later updates
 keep whatever model the user picked, and select Weave Auto only when none is set. The row is `weave-auto[1m]`, so Claude Code budgets a 1M window: it sends `weave-auto` with the 1M-context beta, and the router routes it.
 `X-Weave-Model-Passthrough: 1` in `ANTHROPIC_CUSTOM_HEADERS` serves any other
-model Claude Code sends (a picker choice, `--model`, a subagent's model) as-is,
-without routing. A model the organization cannot serve as-is (outside its
-allowed models, excluded, or without a gateway alias) is routed instead. `off` removes the row and the default; `on` restores them.
+main-loop model Claude Code sends (a picker choice or `--model`) as-is, without
+routing. A subagent turn that requests Weave Auto's `behavesAs` model
+(`claude-opus-5-5`, after case, `[1m]`, effort-suffix and separator
+canonicalization) is routed normally; other subagent models still pass through.
+The installer also writes `CLAUDE_CODE_SUBAGENT_MODEL=weave-auto[1m]` beside the
+router key (in project scope, `settings.local.json`). That setting only covers
+subagents that nothing else assigns a model to, so built-in Explore and Plan
+subagents rely on the router behavior. `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` is
+intentionally not set, and a different user-owned subagent model is kept.
+An Opus pick through `/model` with no stored force pin still sees that session's
+Opus-requesting subagents routed; use `/force-model` to pin them. The exact
+model ID each Claude Code subagent type sends has not been confirmed in a live
+repro. A model the organization cannot serve as-is (outside its allowed models,
+excluded, or without a gateway alias) is routed instead. `off` removes the row,
+the default and Weave's subagent setting; `on` restores them.
 
 The router key lives in `ANTHROPIC_CUSTOM_HEADERS` so Claude Code can keep
 using its normal Anthropic auth (`Authorization` / `x-api-key`) for the

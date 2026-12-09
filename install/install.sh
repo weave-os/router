@@ -1753,6 +1753,37 @@ EOF
 #   1. Sibling file next to install.sh on disk (npm tarball / git checkout).
 #   2. WEAVE_UNINSTALL_URL override (self-hosters who fork).
 #   3. Default: raw.githubusercontent.com canonical copy (curl|sh path).
+strip_claude_weave_subagent_model_before_uninstall() {
+  command -v jq >/dev/null 2>&1 || return 0
+  local uninstall_scope="user" uninstall_dir="" claude_target="true" settings_root file cleaned
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --scope) uninstall_scope="${2:-}"; shift 2 ;;
+      --dir) uninstall_dir="${2:-}"; shift 2 ;;
+      --claude) claude_target="true"; shift ;;
+      --codex|--opencode|--pi|--antigravity|--copilot|--claude-desktop) claude_target="false"; shift ;;
+      *) shift ;;
+    esac
+  done
+  [ "$claude_target" = "true" ] || return 0
+  if [ -n "$uninstall_dir" ]; then
+    settings_root="$uninstall_dir/.claude"
+  elif [ "$uninstall_scope" = "project" ]; then
+    settings_root="$(git rev-parse --show-toplevel 2>/dev/null)/.claude" || return 0
+  else
+    [ -n "${HOME:-}" ] || return 0
+    settings_root="$HOME/.claude"
+  fi
+  [ ! -L "$settings_root" ] || return 0
+  for file in "$settings_root/settings.json" "$settings_root/settings.local.json"; do
+    if [ ! -f "$file" ] || [ -L "$file" ]; then
+      continue
+    fi
+    cleaned="$(jq 'if (.env.CLAUDE_CODE_SUBAGENT_MODEL == "weave-auto" or .env.CLAUDE_CODE_SUBAGENT_MODEL == "weave-auto[1m]") then .env |= del(.CLAUDE_CODE_SUBAGENT_MODEL) | (if (.env | length) == 0 then del(.env) else . end) else . end' "$file" 2>/dev/null)" || continue
+    printf '%s\n' "$cleaned" >"$file"
+  done
+}
+
 for arg in "$@"; do
   if [ "$arg" = "--uninstall" ]; then
     cleaned_args=()
@@ -1764,7 +1795,9 @@ for arg in "$@"; do
     if [ -f "$script_path" ]; then
       sibling_dir="$(cd "$(dirname "$script_path")" 2>/dev/null && pwd)"
       if [ -n "$sibling_dir" ] && [ -f "$sibling_dir/uninstall.sh" ]; then
-        exec bash "$sibling_dir/uninstall.sh" "${cleaned_args[@]+"${cleaned_args[@]}"}"
+        bash "$sibling_dir/uninstall.sh" "${cleaned_args[@]+"${cleaned_args[@]}"}" || exit $?
+        strip_claude_weave_subagent_model_before_uninstall "$@" || true
+        exit 0
       fi
     fi
 
@@ -1783,7 +1816,9 @@ for arg in "$@"; do
       err "Fetched content from $url doesn't look like a bash script."
       exit 1
     fi
-    exec bash -c "$uninstall_body" weave-uninstall "${cleaned_args[@]+"${cleaned_args[@]}"}"
+    bash -c "$uninstall_body" weave-uninstall "${cleaned_args[@]+"${cleaned_args[@]}"}" || exit $?
+    strip_claude_weave_subagent_model_before_uninstall "$@" || true
+    exit 0
   fi
 done
 
@@ -3744,6 +3779,9 @@ CLAUDE_WEAVE_AUTO_OPTION='{"model":"weave-auto[1m]","label":"Weave Auto","descri
 CLAUDE_WEAVE_AUTO_ADD_JQ='.modelPicker = ((.modelPicker // {}) | .options = ([$option] + ((.options // []) | map(select(.model != "weave-auto" and .model != "weave-auto[1m]")))))
   | (if $set_model == "force" then .model = $option.model | (if (.env | type) == "object" then .env |= del(.ANTHROPIC_MODEL) else . end)
      elif ($set_model == "true" and (has("model") | not)) or .model == "weave-auto" then .model = $option.model else . end)'
+# Subagents nothing else assigns a model to use Weave Auto. The FORCE variant
+# is intentionally not set, so explicit Claude Code subagent models still win.
+CLAUDE_WEAVE_SUBAGENT_MODEL="weave-auto[1m]"
 CLAUDE_WEAVE_AUTO_STRIP_JQ='(if (.model == "weave-auto" or .model == "weave-auto[1m]") then del(.model) else . end)
   | (if (.modelPicker | type) == "object" then
       .modelPicker.options = ((.modelPicker.options // []) | map(select(.model != "weave-auto" and .model != "weave-auto[1m]")))
@@ -4023,8 +4061,8 @@ toggle_claude() {
         # base URL to Anthropic in the local file only — committed settings.json
         # is never touched, so this stays out of `git diff`.
         if [ -f "$local_settings_file" ]; then
-          jq '{env: (.env // {}), weave_auto_selected: (.model == "weave-auto" or .model == "weave-auto[1m]")}' "$local_settings_file" >"$parked"
-          merged="$(jq '.env = ((.env // {} | del(.ANTHROPIC_CUSTOM_HEADERS, .CLAUDE_CODE_AUTO_MODE_SERVER)) + {ANTHROPIC_BASE_URL: "https://api.anthropic.com"}) | '"$CLAUDE_WEAVE_AUTO_STRIP_JQ" "$local_settings_file")"
+          jq '{env: ((.env // {}) | if (.CLAUDE_CODE_SUBAGENT_MODEL != null and .CLAUDE_CODE_SUBAGENT_MODEL != "weave-auto" and .CLAUDE_CODE_SUBAGENT_MODEL != "weave-auto[1m]") then del(.CLAUDE_CODE_SUBAGENT_MODEL) else . end), weave_auto_selected: (.model == "weave-auto" or .model == "weave-auto[1m]")}' "$local_settings_file" >"$parked"
+          merged="$(jq '.env = ((.env // {} | del(.ANTHROPIC_CUSTOM_HEADERS, .CLAUDE_CODE_AUTO_MODE_SERVER) | if (.CLAUDE_CODE_SUBAGENT_MODEL == "weave-auto" or .CLAUDE_CODE_SUBAGENT_MODEL == "weave-auto[1m]") then del(.CLAUDE_CODE_SUBAGENT_MODEL) else . end) + {ANTHROPIC_BASE_URL: "https://api.anthropic.com"}) | '"$CLAUDE_WEAVE_AUTO_STRIP_JQ" "$local_settings_file")"
         else
           printf '{"env":{}}\n' >"$parked"
           merged='{"env":{"ANTHROPIC_BASE_URL":"https://api.anthropic.com"}}'
@@ -4046,9 +4084,9 @@ toggle_claude() {
       else
         # Park just the router-owned env keys, then strip them so Claude Code
         # falls back to its own Anthropic login.
-        jq '{env: ((.env // {}) | {ANTHROPIC_BASE_URL, ANTHROPIC_CUSTOM_HEADERS, ENABLE_TOOL_SEARCH, CLAUDE_CODE_AUTO_MODE_SERVER} | with_entries(select(.value != null))), weave_auto_selected: (.model == "weave-auto" or .model == "weave-auto[1m]")}' "$settings_file" >"$parked"
+        jq '{env: ((.env // {}) | {ANTHROPIC_BASE_URL, ANTHROPIC_CUSTOM_HEADERS, ENABLE_TOOL_SEARCH, CLAUDE_CODE_AUTO_MODE_SERVER} + (if (.CLAUDE_CODE_SUBAGENT_MODEL == "weave-auto" or .CLAUDE_CODE_SUBAGENT_MODEL == "weave-auto[1m]") then {CLAUDE_CODE_SUBAGENT_MODEL} else {} end) | with_entries(select(.value != null))), weave_auto_selected: (.model == "weave-auto" or .model == "weave-auto[1m]")}' "$settings_file" >"$parked"
         chmod 600 "$parked"
-        merged="$(jq '(.env // {}) |= del(.ANTHROPIC_BASE_URL, .ANTHROPIC_CUSTOM_HEADERS, .ENABLE_TOOL_SEARCH, .CLAUDE_CODE_AUTO_MODE_SERVER)
+        merged="$(jq '(.env // {}) |= (del(.ANTHROPIC_BASE_URL, .ANTHROPIC_CUSTOM_HEADERS, .ENABLE_TOOL_SEARCH, .CLAUDE_CODE_AUTO_MODE_SERVER) | if (.CLAUDE_CODE_SUBAGENT_MODEL == "weave-auto" or .CLAUDE_CODE_SUBAGENT_MODEL == "weave-auto[1m]") then del(.CLAUDE_CODE_SUBAGENT_MODEL) else . end)
                       | (if (.env // {} | length) == 0 then del(.env) else . end) | '"$CLAUDE_WEAVE_AUTO_STRIP_JQ" "$settings_file")"
         printf '%s\n' "$merged" >"$settings_file"
       fi
@@ -4113,7 +4151,7 @@ toggle_claude() {
         warn "Can't re-enable: the parked config has no router key (it was created without one). Re-run the installer to set up your router key — leaving the current direct-to-Anthropic setup in place."
         return 0
       fi
-      merged="$(jq --argjson p "$parked_env" '.env = (((.env // {}) | del(.ANTHROPIC_BASE_URL)) + $p) | .env |= (if .CLAUDE_CODE_AUTO_MODE_SERVER == "0" then del(.CLAUDE_CODE_AUTO_MODE_SERVER) else . end)' "$active")"
+      merged="$(jq --argjson p "$parked_env" '((.env.CLAUDE_CODE_SUBAGENT_MODEL // "") as $current | if $current != "" and $current != "weave-auto" and $current != "weave-auto[1m]" then ($p | del(.CLAUDE_CODE_SUBAGENT_MODEL)) else $p end) as $restore | .env = (((.env // {}) | del(.ANTHROPIC_BASE_URL)) + $restore) | .env |= (if .CLAUDE_CODE_AUTO_MODE_SERVER == "0" then del(.CLAUDE_CODE_AUTO_MODE_SERVER) else . end)' "$active")"
       printf '%s\n' "$merged" >"$active"
       [ "$proj" = "true" ] && chmod 600 "$active"
       local off_pin
@@ -10048,8 +10086,8 @@ write_claude_settings() {
       }} else {} end) + (if $statusline_install == "true" then {statusLine: { type: "command", command: $sl },
         hooks: {UserPromptSubmit: [{hooks: [{type: "command", command: ("[ ! -x \"" + $sl + "\" ] || \"" + $sl + "\" --prompt-hook" + $prompt_hook_scope)}]}]}} else {} end)' >"$tmp_patch"
   else
-    jq -n --arg attribution "$attribution" --arg url "$base_url" --arg header "$custom_headers" --arg sl "$statusline_path_for_settings" --arg prompt_hook_scope "$prompt_hook_scope" --arg statusline_install "$statusline_install" '{
-      env: { ANTHROPIC_BASE_URL: $url, ANTHROPIC_CUSTOM_HEADERS: $header, ENABLE_TOOL_SEARCH: "true" }
+    jq -n --arg attribution "$attribution" --arg url "$base_url" --arg header "$custom_headers" --arg subagent_model "$CLAUDE_WEAVE_SUBAGENT_MODEL" --arg sl "$statusline_path_for_settings" --arg prompt_hook_scope "$prompt_hook_scope" --arg statusline_install "$statusline_install" '{
+      env: { ANTHROPIC_BASE_URL: $url, ANTHROPIC_CUSTOM_HEADERS: $header, ENABLE_TOOL_SEARCH: "true", CLAUDE_CODE_SUBAGENT_MODEL: $subagent_model }
     } + (if $attribution == "true" then {attribution: {
         commit: "Co-Authored-By: Weave Router <router@weaveos.com>",
         pr: "🤖 Generated with [Weave Router](https://router.weaveos.com)"
@@ -10069,6 +10107,7 @@ write_claude_settings() {
     merged="$(jq -s '.[0] as $a | .[1] as $b
       | $a
       | .env = (($a.env // {} | del(.ANTHROPIC_AUTH_TOKEN, .ANTHROPIC_CUSTOM_HEADERS) | (if .CLAUDE_CODE_AUTO_MODE_SERVER == "0" and ($a.env.ANTHROPIC_CUSTOM_HEADERS // "" | tostring | test("(^|\n)X-Weave-Router-Key:")) then del(.CLAUDE_CODE_AUTO_MODE_SERVER) else . end)) + ($b.env // {}))
+      | (($a.env.CLAUDE_CODE_SUBAGENT_MODEL // "") as $user_subagent | if $user_subagent != "" and $user_subagent != "weave-auto" and $user_subagent != "weave-auto[1m]" then .env.CLAUDE_CODE_SUBAGENT_MODEL = $user_subagent else . end)
       | (if (.env | length) == 0 then del(.env) else . end)
       | del(.apiKeyHelper)
       | (if $b.statusLine then .statusLine = $b.statusLine else . end)
@@ -10097,8 +10136,15 @@ write_claude_settings() {
   fi
 
   if [ "$scope" = "project" ] && [ -z "$install_dir" ]; then
-    jq -n --arg header "$custom_headers" --arg router_url "$base_url" '{
-      env: { ANTHROPIC_CUSTOM_HEADERS: $header, WEAVE_ROUTER_BASE_URL: $router_url }
+    local inherited_subagent_model=""
+    local subagent_source
+    for subagent_source in "$settings_file" "$HOME/.claude/settings.json"; do
+      [ -f "$subagent_source" ] || continue
+      inherited_subagent_model="$(jq -r 'select(.env.CLAUDE_CODE_SUBAGENT_MODEL != null and .env.CLAUDE_CODE_SUBAGENT_MODEL != "" and .env.CLAUDE_CODE_SUBAGENT_MODEL != "weave-auto" and .env.CLAUDE_CODE_SUBAGENT_MODEL != "weave-auto[1m]") | .env.CLAUDE_CODE_SUBAGENT_MODEL' "$subagent_source" 2>/dev/null || true)"
+      [ -z "$inherited_subagent_model" ] || break
+    done
+    jq -n --arg header "$custom_headers" --arg router_url "$base_url" --arg subagent_model "$CLAUDE_WEAVE_SUBAGENT_MODEL" --arg inherited_subagent_model "$inherited_subagent_model" '{
+      env: ({ ANTHROPIC_CUSTOM_HEADERS: $header, WEAVE_ROUTER_BASE_URL: $router_url } + (if $inherited_subagent_model == "" then {CLAUDE_CODE_SUBAGENT_MODEL: $subagent_model} else {} end))
     }' >"$tmp_patch"
     if [ -f "$local_settings_file" ]; then
       # Also strip ANTHROPIC_BASE_URL: `off` in project scope points this file
@@ -10108,7 +10154,8 @@ write_claude_settings() {
       # a fresh key and reports success.
       merged="$(jq -s '.[0] as $a | .[1] as $b
         | $a
-        | .env = (($a.env // {} | del(.ANTHROPIC_AUTH_TOKEN, .ANTHROPIC_CUSTOM_HEADERS, .ANTHROPIC_BASE_URL) | (if .CLAUDE_CODE_AUTO_MODE_SERVER == "0" and ($a.env.ANTHROPIC_CUSTOM_HEADERS // "" | tostring | test("(^|\n)X-Weave-Router-Key:")) then del(.CLAUDE_CODE_AUTO_MODE_SERVER) else . end)) + ($b.env // {}))
+        | .env = (($a.env // {} | del(.ANTHROPIC_AUTH_TOKEN, .ANTHROPIC_CUSTOM_HEADERS, .ANTHROPIC_BASE_URL) | (if (.CLAUDE_CODE_SUBAGENT_MODEL == "weave-auto" or .CLAUDE_CODE_SUBAGENT_MODEL == "weave-auto[1m]") then del(.CLAUDE_CODE_SUBAGENT_MODEL) else . end) | (if .CLAUDE_CODE_AUTO_MODE_SERVER == "0" and ($a.env.ANTHROPIC_CUSTOM_HEADERS // "" | tostring | test("(^|\n)X-Weave-Router-Key:")) then del(.CLAUDE_CODE_AUTO_MODE_SERVER) else . end)) + ($b.env // {}))
+        | (($a.env.CLAUDE_CODE_SUBAGENT_MODEL // "") as $user_subagent | if $user_subagent != "" and $user_subagent != "weave-auto" and $user_subagent != "weave-auto[1m]" then .env.CLAUDE_CODE_SUBAGENT_MODEL = $user_subagent else . end)
         | (if (.env | length) == 0 then del(.env) else . end)
         | del(.apiKeyHelper)
       ' "$local_settings_file" "$tmp_patch")"

@@ -3,7 +3,6 @@ set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 installer="${INSTALLER:-$script_dir/../install.sh}"
-uninstaller="${UNINSTALLER:-$script_dir/../uninstall.sh}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/bin"
@@ -20,7 +19,7 @@ run() {
 uninstall() {
   local home="$1"
   shift
-  HOME="$home" PATH="$work/bin:$PATH" NO_COLOR=1 bash "$uninstaller" --claude "$@" </dev/null >"$work/output" 2>&1
+  HOME="$home" PATH="$work/bin:$PATH" NO_COLOR=1 bash "$installer" --uninstall --claude "$@" </dev/null >"$work/output" 2>&1
 }
 picker_rows() { jq -c '[.modelPicker.options[]? | select(.model == "weave-auto[1m]")] | length' "$1"; }
 
@@ -32,6 +31,8 @@ run "$fresh" --scope user
 test "$(jq -r '.model' "$settings")" = 'weave-auto[1m]'
 test "$(jq -r '.modelPicker.options[0].label' "$settings")" = "Weave Auto"
 test "$(jq -r '.modelPicker.options[1].model' "$settings")" = my-model
+test "$(jq -r '.env.CLAUDE_CODE_SUBAGENT_MODEL' "$settings")" = 'weave-auto[1m]'
+test "$(jq -r '.env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE // "unset"' "$settings")" = unset
 jq -r '.env.ANTHROPIC_CUSTOM_HEADERS' "$settings" | grep -qx 'X-Weave-Model-Passthrough: 1'
 run "$fresh" --scope user
 test "$(picker_rows "$settings")" = 1
@@ -39,13 +40,17 @@ test "$(picker_rows "$settings")" = 1
 # Off removes the picker row and default so Claude Code never sends weave-auto to Anthropic.
 run "$fresh" off --scope user
 test "$(jq -r '.model // "unset"' "$settings")" = unset
+test "$(jq -r '.env.CLAUDE_CODE_SUBAGENT_MODEL // "unset"' "$settings")" = unset
 test "$(picker_rows "$settings")" = 0
 run "$fresh" on --scope user
 test "$(jq -r '.model' "$settings")" = 'weave-auto[1m]'
+test "$(jq -r '.env.CLAUDE_CODE_SUBAGENT_MODEL' "$settings")" = 'weave-auto[1m]'
+test "$(jq -r '.env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE // "unset"' "$settings")" = unset
 test "$(picker_rows "$settings")" = 1
 
 uninstall "$fresh" --scope user
 test "$(jq -r '.model // "unset"' "$settings")" = unset
+test "$(jq -r '.env.CLAUDE_CODE_SUBAGENT_MODEL // "unset"' "$settings")" = unset
 test "$(jq -c '.modelPicker' "$settings")" = '{"options":[{"model":"my-model","label":"Mine"}]}'
 
 # A plain weave-auto (picked before the 1M default) moves to the [1m] row.
@@ -131,14 +136,34 @@ mkdir -p "$project_home" "$project"
 git -C "$project" init -q
 (cd "$project" && run "$project_home" --scope project)
 test "$(jq -r '.model // "unset"' "$project/.claude/settings.json")" = unset
+test "$(jq -r '.env.CLAUDE_CODE_SUBAGENT_MODEL // "unset"' "$project/.claude/settings.json")" = unset
 test "$(jq -r '.model' "$project/.claude/settings.local.json")" = 'weave-auto[1m]'
+test "$(jq -r '.env.CLAUDE_CODE_SUBAGENT_MODEL' "$project/.claude/settings.local.json")" = 'weave-auto[1m]'
+test "$(jq -r '.env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE // "unset"' "$project/.claude/settings.local.json")" = unset
 test "$(picker_rows "$project/.claude/settings.local.json")" = 1
 (cd "$project" && run "$project_home" off --scope project)
 test "$(jq -r '.model // "unset"' "$project/.claude/settings.local.json")" = unset
+test "$(jq -r '.env.CLAUDE_CODE_SUBAGENT_MODEL // "unset"' "$project/.claude/settings.local.json")" = unset
 (cd "$project" && run "$project_home" on --scope project)
 test "$(jq -r '.model' "$project/.claude/settings.local.json")" = 'weave-auto[1m]'
+test "$(jq -r '.env.CLAUDE_CODE_SUBAGENT_MODEL' "$project/.claude/settings.local.json")" = 'weave-auto[1m]'
 (cd "$project" && uninstall "$project_home" --scope project)
 test "$(jq -r '.model // "unset"' "$project/.claude/settings.local.json")" = unset
+test "$(jq -r '.env.CLAUDE_CODE_SUBAGENT_MODEL // "unset"' "$project/.claude/settings.local.json")" = unset
+
+# A user-configured subagent model survives install, off, on, and uninstall.
+custom_subagent="$work/custom-subagent"
+mkdir -p "$custom_subagent/.claude"
+printf '%s\n' '{"env":{"CLAUDE_CODE_SUBAGENT_MODEL":"claude-sonnet-4-6"}}' >"$custom_subagent/.claude/settings.json"
+run "$custom_subagent" --scope user
+test "$(jq -r '.env.CLAUDE_CODE_SUBAGENT_MODEL' "$custom_subagent/.claude/settings.json")" = claude-sonnet-4-6
+test "$(jq -r '.env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE // "unset"' "$custom_subagent/.claude/settings.json")" = unset
+run "$custom_subagent" off --scope user
+test "$(jq -r '.env.CLAUDE_CODE_SUBAGENT_MODEL' "$custom_subagent/.claude/settings.json")" = claude-sonnet-4-6
+run "$custom_subagent" on --scope user
+test "$(jq -r '.env.CLAUDE_CODE_SUBAGENT_MODEL' "$custom_subagent/.claude/settings.json")" = claude-sonnet-4-6
+uninstall "$custom_subagent" --scope user
+test "$(jq -r '.env.CLAUDE_CODE_SUBAGENT_MODEL' "$custom_subagent/.claude/settings.json")" = claude-sonnet-4-6
 
 # Project off must not expose a user-scope Weave Auto default to Anthropic.
 user_and_project_home="$work/user-and-project-home"

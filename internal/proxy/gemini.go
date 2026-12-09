@@ -130,7 +130,7 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 	if err != nil {
 		return err
 	}
-	ctx = withCallerModelFunding(ctx, routeRes)
+	ctx = withSubagentBehavesAsFunding(withCallerModelFunding(ctx, routeRes), ctx, r.Context(), routeRes)
 	ctx = withRouteSessionState(ctx, routeRes)
 	routeRes.SuggestionMode = r.Header.Get("x-weave-suggestion-mode") == "true"
 	decision := routeRes.Decision
