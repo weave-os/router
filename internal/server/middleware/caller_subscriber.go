@@ -26,9 +26,6 @@ func WithCallerSubscriber(svc *auth.Service) gin.HandlerFunc {
 			return
 		}
 		c.Set(ctxKeyCallerSubscriber, subscriberID)
-		if apiKey.CredentialSubjectID == "" {
-			c.Request = c.Request.WithContext(requestcontext.WithAllowanceSubscriber(c.Request.Context(), apiKey.InstallationID, subscriberID))
-		}
 		c.Next()
 	}
 }

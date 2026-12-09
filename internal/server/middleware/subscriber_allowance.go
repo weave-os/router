@@ -37,7 +37,7 @@ func WithSubscriberAllowance(svc *entitlement.Service, coverage credentials.Subs
 			c.Request = c.Request.WithContext(entitlement.WithProductScope(c.Request.Context(), admission.Plan))
 		}
 		if admission.Outcome == entitlement.AdmissionNotSubscribed {
-			if withInstallationPlanScope(c, svc) {
+			if withOwnerlessPoolAllowance(c, svc) && withInstallationPlanScope(c, svc) {
 				c.Next()
 			}
 			return
