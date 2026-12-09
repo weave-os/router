@@ -142,6 +142,7 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 	logPlannerOutcome(ctx, s.strategyPorts, routeRes)
 
 	setDecisionHeaders(w.Header(), decision)
+	setClientModelReplacementHeaders(w.Header(), routeRes)
 	setContextEstimateHeaders(w.Header(), overflowEstimate, outputReserve)
 	s.setFeedbackLinkHeader(ctx, w, facts.InstallationID, facts.ExternalID, facts.RequestID, "")
 

@@ -287,12 +287,15 @@ func TestModelPassthroughHeaderServesClientSelectedModels(t *testing.T) {
 		model  string
 		header string
 		want   bool
+		strict bool
 	}{
 		{name: "selected upstream model", model: "claude-opus-5-5", header: "1", want: true},
 		{name: "automatic routing model still routes", model: string(router.ModelAutomatic), header: "1"},
 		{name: "missing model still routes", header: "1"},
 		{name: "without opt in", model: "claude-opus-5-5"},
 		{name: "other header value", model: "claude-opus-5-5", header: "true"},
+		{name: "strict selected model", model: "claude-opus-5-5", header: middleware.ModelPassthroughStrict, want: true, strict: true},
+		{name: "strict automatic routing model still routes", model: string(router.ModelAutomatic), header: middleware.ModelPassthroughStrict},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			gin.SetMode(gin.TestMode)
@@ -300,6 +303,7 @@ func TestModelPassthroughHeaderServesClientSelectedModels(t *testing.T) {
 			engine.POST("/v1/messages", middleware.WithClassifierThread(&proxy.Service{}, nil), func(c *gin.Context) {
 				require.Equal(t, tc.want, auth.ClientModelPassthroughFrom(c.Request.Context()))
 				require.Equal(t, tc.want, auth.RoutingPassthroughFrom(c.Request.Context()))
+				require.Equal(t, tc.strict, auth.StrictClientModelPassthroughFrom(c.Request.Context()))
 				c.Status(http.StatusOK)
 			})
 			body := `{"messages":[{"role":"user","content":"hello"}]}`

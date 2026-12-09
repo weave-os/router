@@ -16,6 +16,7 @@ import (
 )
 
 const ModelPassthroughHeader = "X-Weave-Model-Passthrough"
+const ModelPassthroughStrict = "strict"
 
 func applyRoutingModel(c *gin.Context, body []byte, available StrategyAvailability) bool {
 	requested := requestedModel(c, body)
@@ -32,8 +33,11 @@ func applyRoutingModel(c *gin.Context, body []byte, available StrategyAvailabili
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "unknown_routing_model"})
 			return false
 		}
-		if model != "" && c.GetHeader(ModelPassthroughHeader) == "1" {
+		if passthrough := c.GetHeader(ModelPassthroughHeader); model != "" && (passthrough == "1" || passthrough == ModelPassthroughStrict) {
 			ctx := auth.WithClientModelPassthrough(c.Request.Context())
+			if passthrough == ModelPassthroughStrict {
+				ctx = auth.WithStrictClientModelPassthrough(ctx)
+			}
 			c.Request = c.Request.WithContext(ctx)
 			observability.FromGin(c).Debug("Client-selected model served without routing", "model", model)
 		}

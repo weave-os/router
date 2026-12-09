@@ -33,6 +33,50 @@ func (e *PassthroughModelUnknownError) Error() string {
 
 func (e *PassthroughModelUnknownError) Unwrap() error { return ErrPassthroughModelUnknown }
 
+var (
+	errClientModelExcluded          = errors.New("client-selected model is excluded")
+	errClientModelImagesUnsupported = errors.New("client-selected model cannot accept images")
+)
+
+const (
+	ClientModelReplacedUnknown           = "unknown_model"
+	ClientModelReplacedNotAllowed        = "model_not_allowed"
+	ClientModelReplacedExcluded          = "model_excluded"
+	ClientModelReplacedImagesUnsupported = "images_unsupported"
+	ClientModelReplacedNoGatewayAlias    = "no_gateway_alias"
+	ClientModelReplacedNoProvider        = "no_provider"
+)
+
+type clientModelReplacementContextKey struct{}
+
+func withClientModelReplacement(ctx context.Context, replaced routingpolicy.ReplacedClientModel) context.Context {
+	return context.WithValue(ctx, clientModelReplacementContextKey{}, replaced)
+}
+
+func clientModelReplacementReason(err error) string {
+	var unknown *PassthroughModelUnknownError
+	switch {
+	case errors.As(err, &unknown):
+		return ClientModelReplacedUnknown
+	case errors.Is(err, router.ErrAllowlistEmptiesPool):
+		return ClientModelReplacedNotAllowed
+	case errors.Is(err, errClientModelExcluded):
+		return ClientModelReplacedExcluded
+	case errors.Is(err, errClientModelImagesUnsupported):
+		return ClientModelReplacedImagesUnsupported
+	case errors.Is(err, policy.ErrGatewayServesNoDeployedModel):
+		return ClientModelReplacedNoGatewayAlias
+	default:
+		return ClientModelReplacedNoProvider
+	}
+}
+
+func recordClientModelReplacement(ctx context.Context, res *routingpolicy.TurnRoute) {
+	if replaced, ok := ctx.Value(clientModelReplacementContextKey{}).(routingpolicy.ReplacedClientModel); ok {
+		res.SetReplacedClientModel(replaced)
+	}
+}
+
 func blindExperimentPassthroughActive(ctx context.Context) bool {
 	state, active := auth.BlindExperimentFrom(ctx)
 	return active && state.Arm == auth.BlindExperimentArmPassthrough
@@ -192,11 +236,12 @@ func (s *Service) passthroughDecision(ctx context.Context, req router.Request) (
 		return ctx, router.Decision{}, false, nil
 	}
 	decision, err := s.callerModelPassthroughDecision(ctx, req)
-	if err == nil || !auth.ClientModelPassthroughFrom(ctx) {
+	if err == nil || !auth.ClientModelPassthroughFrom(ctx) || auth.StrictClientModelPassthroughFrom(ctx) {
 		return ctx, decision, true, err
 	}
-	observability.FromContext(ctx).Info("Client-selected model cannot be served as-is; routing instead", "model", req.RequestedModel, "err", err)
-	ctx = auth.WithoutClientModelPassthrough(ctx)
+	reason := clientModelReplacementReason(err)
+	observability.FromContext(ctx).Info("Client-selected model cannot be served as-is; routing instead", "model", req.RequestedModel, "reason", reason, "err", err)
+	ctx = withClientModelReplacement(auth.WithoutClientModelPassthrough(ctx), routingpolicy.ReplacedClientModel{Model: req.RequestedModel, Reason: reason})
 	if !auth.RoutingPassthroughFrom(ctx) {
 		return ctx, router.Decision{}, false, nil
 	}
@@ -233,14 +278,14 @@ func (s *Service) callerModelPassthroughDecision(ctx context.Context, req router
 		return router.Decision{}, fmt.Errorf("requested model %q is not allowed: %w", req.RequestedModel, router.ErrAllowlistEmptiesPool)
 	}
 	if _, excluded := req.Candidates.ExcludedModels[req.RequestedModel]; excluded {
-		return router.Decision{}, fmt.Errorf("requested model %q cannot serve this request: %w", req.RequestedModel, router.ErrNoEligibleProvider)
+		return router.Decision{}, fmt.Errorf("requested model %q cannot serve this request: %w: %w", req.RequestedModel, errClientModelExcluded, router.ErrNoEligibleProvider)
 	}
 	if _, excluded := req.Candidates.SafetyExcludedModels[req.RequestedModel]; excluded {
-		return router.Decision{}, fmt.Errorf("requested model %q cannot serve this request: %w", req.RequestedModel, router.ErrNoEligibleProvider)
+		return router.Decision{}, fmt.Errorf("requested model %q cannot serve this request: %w: %w", req.RequestedModel, errClientModelExcluded, router.ErrNoEligibleProvider)
 	}
 	if req.HasImages && (!catalog.AcceptsImages(req.RequestedModel) ||
 		req.ImageCount > 0 && !catalog.AcceptsImageCount(req.RequestedModel, req.ImageCount, req.EnabledProviders)) {
-		return router.Decision{}, fmt.Errorf("requested model %q cannot accept images: %w", req.RequestedModel, router.ErrNoEligibleProvider)
+		return router.Decision{}, fmt.Errorf("requested model %q cannot accept images: %w: %w", req.RequestedModel, errClientModelImagesUnsupported, router.ErrNoEligibleProvider)
 	}
 	if len(req.GatewayProviders) > 0 {
 		provider, found := gatewayProviderFor(req.RequestedModel, req.CustomBindings, req.GatewayProviders)

@@ -379,26 +379,7 @@ func TestClientSelectedModelRoutesWhenNotServableAsIs(t *testing.T) {
 	routed := router.Decision{Provider: providers.ProviderAnthropic, Model: catalog.ModelIDClaudeHaiku45.String(), Reason: "cluster_argmax"}
 	envelope, err := translate.ParseAnthropic([]byte(`{"model":"claude-sonnet-4-6","messages":[{"role":"user","content":"hello"}]}`))
 	require.NoError(t, err)
-	for _, tc := range []struct {
-		name    string
-		request router.Request
-	}{
-		{name: "excluded", request: router.Request{
-			RequestedModel:   catalog.ModelIDClaudeSonnet46.String(),
-			EnabledProviders: map[string]struct{}{providers.ProviderAnthropic: {}},
-			Candidates: router.Candidates{
-				ExcludedModels: map[string]struct{}{catalog.ModelIDClaudeSonnet46.String(): {}},
-			},
-		}},
-		{name: "no gateway alias", request: router.Request{
-			RequestedModel:   catalog.ModelIDClaudeSonnet46.String(),
-			GatewayProviders: map[string]struct{}{providers.ProviderAnthropicGateway: {}},
-		}},
-		{name: "unknown model", request: router.Request{
-			RequestedModel:   "claude-not-a-model",
-			EnabledProviders: map[string]struct{}{providers.ProviderAnthropic: {}},
-		}},
-	} {
+	for _, tc := range clientSelectedUnservableCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			routerSpy := &blindExperimentRouterSpy{decision: routed}
 			service := withHMMPorts(NewService(routerSpy, dispatch.NewClients(nil), nil, newStubPinStore(), false, providers.ProviderAnthropic, catalog.ModelIDClaudeHaiku45.String(), nil))
@@ -409,8 +390,93 @@ func TestClientSelectedModelRoutesWhenNotServableAsIs(t *testing.T) {
 			assert.False(t, turn.CallerModelPassthrough)
 			assert.Equal(t, routed.Model, turn.Decision.Model)
 			assert.Equal(t, 1, routerSpy.routeCalls)
+			replaced, ok := turn.ReplacedClientModel()
+			require.True(t, ok)
+			assert.Equal(t, routingpolicy.ReplacedClientModel{Model: tc.request.RequestedModel, Reason: tc.reason}, replaced)
 		})
 	}
+}
+
+func clientSelectedUnservableCases() []struct {
+	name    string
+	reason  string
+	request router.Request
+} {
+	return []struct {
+		name    string
+		reason  string
+		request router.Request
+	}{
+		{name: "excluded", reason: ClientModelReplacedExcluded, request: router.Request{
+			RequestedModel:   catalog.ModelIDClaudeSonnet46.String(),
+			EnabledProviders: map[string]struct{}{providers.ProviderAnthropic: {}},
+			Candidates: router.Candidates{
+				ExcludedModels: map[string]struct{}{catalog.ModelIDClaudeSonnet46.String(): {}},
+			},
+		}},
+		{name: "no gateway alias", reason: ClientModelReplacedNoGatewayAlias, request: router.Request{
+			RequestedModel:   catalog.ModelIDClaudeSonnet46.String(),
+			GatewayProviders: map[string]struct{}{providers.ProviderAnthropicGateway: {}},
+		}},
+		{name: "unknown model", reason: ClientModelReplacedUnknown, request: router.Request{
+			RequestedModel:   "claude-not-a-model",
+			EnabledProviders: map[string]struct{}{providers.ProviderAnthropic: {}},
+		}},
+		{name: "typo of a known model", reason: ClientModelReplacedUnknown, request: router.Request{
+			RequestedModel:   "claude-sonet-4-6",
+			EnabledProviders: map[string]struct{}{providers.ProviderAnthropic: {}},
+		}},
+	}
+}
+
+func TestStrictClientSelectedModelFailsWhenNotServableAsIs(t *testing.T) {
+	envelope, err := translate.ParseAnthropic([]byte(`{"model":"claude-sonnet-4-6","messages":[{"role":"user","content":"hello"}]}`))
+	require.NoError(t, err)
+	for _, tc := range clientSelectedUnservableCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			routerSpy := &blindExperimentRouterSpy{err: errors.New("scorer must not run")}
+			service := withHMMPorts(NewService(routerSpy, dispatch.NewClients(nil), nil, newStubPinStore(), false, providers.ProviderAnthropic, catalog.ModelIDClaudeHaiku45.String(), nil))
+			ctx := auth.WithStrictClientModelPassthrough(context.Background())
+
+			turn, err := service.runTurnLoop(ctx, envelope, envelope.RoutingFeatures(), testTurnRequest(ctx, "api-key", uuid.New()), "", http.Header{}, tc.request)
+
+			require.Error(t, err)
+			assert.Equal(t, tc.reason, clientModelReplacementReason(err))
+			_, replaced := turn.ReplacedClientModel()
+			assert.False(t, replaced)
+			assert.Equal(t, 0, routerSpy.routeCalls)
+		})
+	}
+}
+
+func TestStrictUnknownClientSelectedModelIsBadRequest(t *testing.T) {
+	envelope, err := translate.ParseAnthropic([]byte(`{"model":"claude-sonet-4-6","messages":[{"role":"user","content":"hello"}]}`))
+	require.NoError(t, err)
+	service := withHMMPorts(NewService(&blindExperimentRouterSpy{err: errors.New("scorer must not run")}, dispatch.NewClients(nil), nil, newStubPinStore(), false, providers.ProviderAnthropic, catalog.ModelIDClaudeHaiku45.String(), nil))
+	ctx := auth.WithStrictClientModelPassthrough(context.Background())
+
+	_, err = service.runTurnLoop(ctx, envelope, envelope.RoutingFeatures(), testTurnRequest(ctx, "api-key", uuid.New()), "", http.Header{}, router.Request{
+		RequestedModel:   "claude-sonet-4-6",
+		EnabledProviders: map[string]struct{}{providers.ProviderAnthropic: {}},
+	})
+
+	class, ok := ClassifyDispatchError(err)
+	require.True(t, ok)
+	assert.Equal(t, http.StatusBadRequest, class.Status)
+	assert.Contains(t, class.Message, `"claude-sonet-4-6" is not a known model`)
+}
+
+func TestClientModelReplacementHeaders(t *testing.T) {
+	h := http.Header{}
+	setClientModelReplacementHeaders(h, routingpolicy.TurnRoute{})
+	assert.Empty(t, h.Get(requestcontext.HeaderRouterFallbackFromModel))
+	assert.Empty(t, h.Get(requestcontext.HeaderRouterFallbackReason))
+
+	var route routingpolicy.TurnRoute
+	route.SetReplacedClientModel(routingpolicy.ReplacedClientModel{Model: "claude-sonet-5-5", Reason: ClientModelReplacedUnknown})
+	setClientModelReplacementHeaders(h, route)
+	assert.Equal(t, "claude-sonet-5-5", h.Get(requestcontext.HeaderRouterFallbackFromModel))
+	assert.Equal(t, "unknown_model", h.Get(requestcontext.HeaderRouterFallbackReason))
 }
 
 func TestClientSelectedModelKeepsPolicyPassthroughStrict(t *testing.T) {

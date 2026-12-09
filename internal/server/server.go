@@ -170,6 +170,8 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 			requestcontext.HeaderRouterContextWindow,
 			requestcontext.HeaderRouterFallbackFrom,
 			requestcontext.HeaderRouterFallbackAttempt,
+			requestcontext.HeaderRouterFallbackFromModel,
+			requestcontext.HeaderRouterFallbackReason,
 			requestcontext.HeaderRouterCostUSD,
 			requestcontext.HeaderRouterCostInputUSD,
 			requestcontext.HeaderRouterCostOutputUSD,

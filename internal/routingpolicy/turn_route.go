@@ -26,6 +26,7 @@ type TurnRoute struct {
 	EscalationOrdinal      int64
 	escalation             *floor.Turn
 	cacheShape             TurnCacheShape
+	replacedClientModel    ReplacedClientModel
 
 	Decision                    router.Decision
 	SessionKey                  [sessionpin.SessionKeyLen]byte
@@ -164,4 +165,17 @@ func (r *TurnRoute) SetCacheShape(shape TurnCacheShape) { r.cacheShape = shape }
 
 func (r TurnRoute) IsAuthoritativeHMMDecision(ports continuity.StrategyPorts) bool {
 	return r.AuthoritativePerTurn && ports.Ownership.IsDecision(r.Fresh) && !r.HardPinned && !r.ForcedPinDropped && !r.PolicyFallback && !r.CallerModelPassthrough && !r.UsageBypass && !floor.RoutingApplied(r.Fresh)
+}
+
+type ReplacedClientModel struct {
+	Model  string
+	Reason string
+}
+
+func (r *TurnRoute) SetReplacedClientModel(replaced ReplacedClientModel) {
+	r.replacedClientModel = replaced
+}
+
+func (r TurnRoute) ReplacedClientModel() (ReplacedClientModel, bool) {
+	return r.replacedClientModel, r.replacedClientModel.Model != ""
 }

@@ -53,6 +53,17 @@ func WithoutClientModelPassthrough(ctx context.Context) context.Context {
 	return context.WithValue(ctx, clientModelPassthroughContextKey{}, false)
 }
 
+type strictClientModelPassthroughContextKey struct{}
+
+func WithStrictClientModelPassthrough(ctx context.Context) context.Context {
+	return context.WithValue(WithClientModelPassthrough(ctx), strictClientModelPassthroughContextKey{}, true)
+}
+
+func StrictClientModelPassthroughFrom(ctx context.Context) bool {
+	strict, _ := ctx.Value(strictClientModelPassthroughContextKey{}).(bool)
+	return strict && ClientModelPassthroughFrom(ctx)
+}
+
 func ClientModelPassthroughFrom(ctx context.Context) bool {
 	selected, _ := ctx.Value(clientModelPassthroughContextKey{}).(bool)
 	if !selected {
