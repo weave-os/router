@@ -81,7 +81,10 @@ def _arm_row(summary: ArmSummary) -> str:
 def _pair_row(pair: PairSummary) -> str:
     wtl = pair.wins_ties_losses
     suffix = " (incomplete)" if pair.cost_ratio_incomplete else ""
-    ratio = f"{pair.cost_ratio:.2f}×{suffix}" if pair.cost_ratio is not None else "—"
+    if pair.cost_ratio is not None:
+        ratio = f"{pair.cost_ratio:.2f}×{suffix}"
+    else:
+        ratio = "— incomplete" if pair.cost_ratio_incomplete else "—"
     return (
         f"| `{pair.router_arm}` vs `{pair.control_arm}` | **{_pp(pair.delta_task_mean)}** "
         f"| {wtl.wins} / {wtl.ties} / {wtl.losses} | {pair.sign_test_p:.2f} "
