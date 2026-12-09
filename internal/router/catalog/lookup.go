@@ -83,6 +83,13 @@ func ResolveBinding(id string, available map[string]struct{}) (ProviderBinding, 
 	return ProviderBinding{}, false
 }
 
+func ResolveBindingPreferring(id, preferred string, available map[string]struct{}) (ProviderBinding, bool) {
+	if b, ok := ResolveBinding(id, map[string]struct{}{preferred: {}}); ok {
+		return b, true
+	}
+	return ResolveBinding(id, available)
+}
+
 func RoutableBindings(m Model) []ProviderBinding {
 	out := make([]ProviderBinding, 0, len(m.Providers))
 	for _, b := range m.Providers {
