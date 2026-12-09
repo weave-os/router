@@ -105,13 +105,22 @@ mode.
 - **Compact decision.** The response is only `model`, an optional `effort` and
   an optional `thinking` object. `model` is one of the organization's
   `route_decision_models` flag override (comma-separated catalog model IDs;
-  default `claude-opus-5-5`, `claude-sonnet-5-5` and `claude-haiku-5-5`;
+  default every model this deployment serves, Claude and open models alike;
   read from the stored organization overrides only, so an
   `x-weave-flag-overrides` header cannot change it):
   routing and pin reuse are limited to that list (intersected with the
   installation's `AllowedModels`), and an installation that allows none of
   them gets `503 no_decision`. Widen the list only when the gateway can serve
-  the added models. An installation's route-decision model map
+  the added models. A gateway that serves only Claude must set an explicit
+  Claude list, such as
+  `claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5`; without one it can get
+  any model the installation's `AllowedModels` permits. Because
+  the gateway serves the turn, a decision-only request is not narrowed to the
+  providers the router could translate the Anthropic request for (for example
+  a request with a native web search tool), but model capability limits such
+  as image input and custom tools still apply, and provider eligibility still
+  follows the installation's own credentials. `/v1/route` accepts Anthropic
+  Messages bodies only. An installation's route-decision model map
   (`GET`/`PUT /admin/v1/route-decision-models`, body
   `{"model_aliases":{"<catalog model id>":"<returned name>"}}`) replaces the
   flag list without a deploy: its keys are the model list and `model` is
@@ -131,7 +140,11 @@ mode.
   otherwise the request's `output_config.effort` (even with thinking off)
   clamped to the model and mapped to `low`, `medium`, `high`, `xhigh` or
   `max`, and is omitted when neither exists or the level has no contract
-  equivalent (the gateway then uses `medium`). A model without adaptive
+  equivalent (the gateway then uses `medium`). A model without reasoning
+  levels (most open models) never gets an `effort`, an effort the model does
+  not support is omitted, and an effort-suffixed
+  roster arm such as `<model>:low` is returned as its base model with that
+  effort. A model without adaptive
   thinking never gets a `thinking` object.
   `thinking` is present only when the request turned thinking off: it is the
   model's off mode (`between_tools` for Sonnet or `disabled` for Haiku, with
@@ -180,7 +193,8 @@ mode.
   `message_delta`'s `usage` and `stop_reason`. `model` is the model that
   actually served. A name that resolves, through the installation's
   route-decision aliases and gateway alias map, to a different route-decision
-  model the request may use is recorded as a fallback; any other name,
+  model the request may use is recorded as a fallback under that model's
+  own provider, so its cache counts keep that provider's convention; any other name,
   including a provider-native ID, is recorded as the decided model. The
   router writes the counts, the served model and the turn end onto the
   switch-history row (the force-model history row for a forced turn), and `stop_reason: "max_tokens"` marks the output limit.

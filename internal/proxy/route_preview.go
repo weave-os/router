@@ -169,7 +169,7 @@ func (s *Service) RouteAnthropicRequest(ctx context.Context, body []byte, header
 	compact := flags.RouteDecisionFormatFrom(ctx) == flags.RouteDecisionFormatCompact
 	var routeModels []string
 	if compact {
-		if ctx, routeModels, err = withRouteDecisionModels(ctx); err != nil {
+		if ctx, routeModels, err = withRouteDecisionModels(ctx, s.routableUniverse()); err != nil {
 			return router.RouteResult{Decision: decision}, err
 		}
 	}
@@ -226,14 +226,14 @@ func (s *Service) RouteAnthropicRequest(ctx context.Context, body []byte, header
 	tokens := s.lifecycle.RouteUsageTokens(s.clock.Now)
 	usageDecision, issuesToken := routeUsageDecision(routeCtx, s.pinStore, s.clock.Now, res, decision, rec, recorded)
 	if !issuesToken || !tokens.Enabled() {
-		return router.RouteResult{Decision: decision}, nil
+		return router.RouteResult{Decision: decision, DecisionModels: routeModels}, nil
 	}
 	telemetryPayload, marshalErr := turnrecord.MarshalRouteUsageTelemetry(routeUsageTelemetryFor(routeCtx, facts, feats, baselineModel, res, effortResolved, routeMs))
 	if marshalErr != nil {
 		observability.FromContext(routeCtx).Warn("Failed to marshal route usage telemetry", "err", marshalErr)
 	}
 	usageDecision.Telemetry = telemetryPayload
-	return router.RouteResult{Decision: decision, UsageToken: issueRouteUsageToken(routeCtx, tokens, s.pinStore, usageDecision)}, nil
+	return router.RouteResult{Decision: decision, UsageToken: issueRouteUsageToken(routeCtx, tokens, s.pinStore, usageDecision), DecisionModels: routeModels}, nil
 }
 
 func routeUsageTelemetryFor(

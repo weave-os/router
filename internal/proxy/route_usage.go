@@ -13,12 +13,12 @@ import (
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/credentials"
-	"weave-os/router/internal/flags"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/armid"
+	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/continuity"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/routingpolicy"
@@ -134,9 +134,10 @@ func (r RouteUsageRecorder) applyRouteUsage(ctx context.Context, routeDecision s
 	if gateway, ok := requestcontext.UpstreamGatewayFrom(ctx); ok && gateway.SessionID == "" {
 		ctx = requestcontext.WithUpstreamGateway(ctx, requestcontext.UpstreamGatewaySession{Asserted: sessionKeyHex(routeDecision.SessionKey)}, nil)
 	}
+	servedModel, servedProvider := routeUsageServedBinding(ctx, s.routableUniverse(), s.enabledProvidersForRequest(ctx, providers.ProviderAnthropic, nil), routeDecision, report.Model)
 	usage := sessionpin.Usage{
-		ServedModel: routeUsageServedModel(ctx, routeDecision.DecidedModel, report.Model), ServedProvider: routeDecision.DecidedProvider,
-		InputTokens: routeUsageInputTokens(routeDecision.DecidedProvider, report), CachedReadTokens: report.CacheReadInputTokens, CachedWriteTokens: report.CacheCreationInputTokens, OutputTokens: report.OutputTokens,
+		ServedModel: servedModel, ServedProvider: servedProvider,
+		InputTokens: routeUsageInputTokens(servedProvider, report), CachedReadTokens: report.CacheReadInputTokens, CachedWriteTokens: report.CacheCreationInputTokens, OutputTokens: report.OutputTokens,
 		OutputLimitReached: report.OutputLimitReached,
 		PriorServedModel:   routeDecision.PriorServedModel, SessionEverSwitched: routeDecision.SessionEverSwitched,
 		MessageCount: routeDecision.MessageCount, CacheWriteTTL: routeDecision.CacheWriteTTL,
@@ -160,7 +161,7 @@ func (r RouteUsageRecorder) applyRouteUsage(ctx context.Context, routeDecision s
 		SessionKey:       routeDecision.SessionKey[:],
 		PinRole:          routeDecision.PinRole,
 		Strategy:         string(routeDecision.Strategy),
-		ServedProvider:   routeDecision.DecidedProvider,
+		ServedProvider:   usage.ServedProvider,
 		PriorServedModel: routeDecision.PriorServedModel,
 		DecidedAt:        routeDecision.DecidedAt,
 		Now:              s.clock.Now(),
@@ -185,15 +186,19 @@ func recordForcedRouteUsage(ctx context.Context, store sessionpin.Store, now tim
 	return err == nil, err
 }
 
-func routeUsageServedModel(ctx context.Context, decidedModel, reported string) string {
-	decided, _ := armid.SplitEffort(decidedModel)
+func routeUsageServedBinding(ctx context.Context, roster, enabled map[string]struct{}, routeDecision sessionpin.RouteDecision, reported string) (string, string) {
+	decided, _ := armid.SplitEffort(routeDecision.DecidedModel)
 	aliases := requestcontext.RouteDecisionModelAliasesFromContext(ctx)
 	model := router.StripDateSuffix(returnedModelNameResolver(aliases, credentials.GatewayModelAliasMaps(credentials.ExternalKeysFromContext(ctx)))(strings.TrimSpace(reported)))
-	fallbacks := router.RouteDecisionModelsAllowedBy(router.RouteDecisionModelsFor(aliases, flags.RouteDecisionModelsFrom(ctx)), allowedModelsForRequest(ctx))
+	fallbacks := router.RouteDecisionModelsAllowedBy(routeDecisionModels(ctx, roster), allowedModelsForRequest(ctx))
 	if model == decided || !slices.Contains(fallbacks, model) {
-		return decidedModel
+		return routeDecision.DecidedModel, routeDecision.DecidedProvider
 	}
-	return model
+	binding, ok := catalog.ResolveBindingPreferring(model, routeDecision.DecidedProvider, enabled, credentials.CustomBindings(credentials.ExternalKeysFromContext(ctx)))
+	if !ok {
+		return routeDecision.DecidedModel, routeDecision.DecidedProvider
+	}
+	return model, binding.Provider
 }
 
 func routeUsageInputTokens(provider string, report router.RouteUsageReport) int {
