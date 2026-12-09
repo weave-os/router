@@ -303,10 +303,11 @@ func TestRouteOpenAIRequest_ResponsesContinuationIsNotAHistoryTrim(t *testing.T)
 		}
 		items = append(items, `{"role":"`+role+`","content":[{"type":"`+part+`","text":"turn `+strconv.Itoa(i)+`"}]}`)
 	}
-	first, _ := h.route(ctx, `{"model":"weave-auto","input":[`+strings.Join(items, ",")+`]}`)
+	first, firstRow := h.route(ctx, `{"model":"weave-auto","input":[`+strings.Join(items, ",")+`]}`)
 	h.reportUsage(ctx, first.UsageToken, "resp_first")
 
 	_, continuation := h.route(ctx, responsesContinuationBody("resp_first"))
 
+	require.Equal(t, firstRow.SessionKey, continuation.SessionKey)
 	assert.NotContains(t, string(continuation.Telemetry), `"ptrim":true`, "history held upstream is not a client trim")
 }
