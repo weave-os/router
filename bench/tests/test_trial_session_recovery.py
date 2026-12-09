@@ -288,8 +288,14 @@ def test_conflicting_openrouter_tap_recovery_is_deterministic(
         (corrupt / "agent" / "trajectory.json").write_text("{}")
     tap_rows = [{"session_id": "thread-from-stream", "served_model": "openai/gpt-5.6", "cost_usd": 6.0}]
     for order in (
-        {ARMS["openrouter"]: load_job(ARMS["openrouter"], auto_job), ARMS["openrouter-beta"]: load_job(ARMS["openrouter-beta"], beta_job)},
-        {ARMS["openrouter-beta"]: load_job(ARMS["openrouter-beta"], beta_job), ARMS["openrouter"]: load_job(ARMS["openrouter"], auto_job)},
+        {
+            ARMS["openrouter"]: load_job(ARMS["openrouter"], auto_job),
+            ARMS["openrouter-beta"]: load_job(ARMS["openrouter-beta"], beta_job),
+        },
+        {
+            ARMS["openrouter-beta"]: load_job(ARMS["openrouter-beta"], beta_job),
+            ARMS["openrouter"]: load_job(ARMS["openrouter"], auto_job),
+        },
     ):
         report = build_report(
             benchmark="terminal-bench-4",
