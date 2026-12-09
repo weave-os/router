@@ -1,15 +1,19 @@
 package proxy_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/proxy"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/sessionpin"
 )
 
 const (
@@ -177,4 +181,41 @@ func TestRouteOpenAIRequest_OnlyCodexResponsesTitleTurnsSkipTheSessionPin(t *tes
 		assert.Empty(t, store.upserts, tc.userAgent)
 		store.mu.Unlock()
 	}
+}
+
+func TestRouteOpenAIRequest_ResponsesContinuationKeepsThePreviousResponseSession(t *testing.T) {
+	store := newHistoryRowPinStore()
+	fr := &fakeRouter{decision: openModelRouteDecision(openModelFlash, 0.9)}
+	svc := newOpenModelRouteDecisionSvc(fr, store).WithPiHandoffSecret(routeUsageTestSecret)
+	ctx, headers := routeDecisionRosterCtx("")
+	decider := proxy.NewOpenAIRouteDecider(svc)
+	tokens := conversation.RouteUsageTokens{Secret: []byte(routeUsageTestSecret), Now: time.Now}
+	sessionKeyOf := func(ctx context.Context, body string) [sessionpin.SessionKeyLen]byte {
+		t.Helper()
+		got, err := decider.RouteOpenAIRequest(ctx, router.EndpointOpenAIResponses, []byte(body), headers)
+		require.NoError(t, err)
+		routeID, err := tokens.ParseRouteID(got.UsageToken)
+		require.NoError(t, err)
+		store.routeDecisions.mu.Lock()
+		defer store.routeDecisions.mu.Unlock()
+		return store.routeDecisions.rows[routeID].decision.SessionKey
+	}
+	continuation := func(previousResponseID string) string {
+		return `{"model":"weave-auto","previous_response_id":"` + previousResponseID + `","input":[{"role":"user","content":[{"type":"input_text","text":"now add tests"}]}]}`
+	}
+
+	first, err := decider.RouteOpenAIRequest(ctx, router.EndpointOpenAIResponses, []byte(routeDecisionResponsesBody), headers)
+	require.NoError(t, err)
+	firstRouteID, err := tokens.ParseRouteID(first.UsageToken)
+	require.NoError(t, err)
+	firstKey := store.routeDecisions.rows[firstRouteID].decision.SessionKey
+	report := router.RouteUsageReport{Model: openModelFlash, InputTokens: 120, CacheReadInputTokens: 9000, OutputTokens: 450, ResponseID: "resp_first"}
+	applied, err := proxy.NewRouteUsageRecorder(svc).RecordRouteUsage(ctx, first.UsageToken, report)
+	require.NoError(t, err)
+	require.True(t, applied)
+
+	assert.NotEqual(t, firstKey, sessionKeyOf(ctx, continuation("resp_unknown")), "an unlinked response ID starts its own session")
+	otherKey := context.WithValue(ctx, requestcontext.APIKeyIDContextKey{}, "key-2")
+	assert.NotEqual(t, firstKey, sessionKeyOf(otherKey, continuation("resp_first")), "another credential cannot resume the session")
+	assert.Equal(t, firstKey, sessionKeyOf(ctx, continuation("resp_first")), "a continuation without history keeps the previous response's session")
 }

@@ -1103,6 +1103,13 @@ type RouterRouteDecision struct {
 	ExpiresAt           pgtype.Timestamptz
 }
 
+type RouterRouteResponseSession struct {
+	InstallationID uuid.UUID
+	ResponseDigest []byte
+	SessionKey     []byte
+	ExpiresAt      pgtype.Timestamptz
+}
+
 // User-submitted /router-feedback about routing decisions or model performance
 type RouterRouterFeedback struct {
 	ID             uuid.UUID

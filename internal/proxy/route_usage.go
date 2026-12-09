@@ -104,6 +104,8 @@ func (r RouteUsageRecorder) RecordRouteUsage(ctx context.Context, token string, 
 	settle := decisions.CompleteRouteDecision
 	if err != nil {
 		settle = decisions.ReleaseRouteDecision
+	} else {
+		linkRouteResponseSession(ctx, s.pinStore, routeDecision, report.ResponseID)
 	}
 	if settleErr := settle(context.WithoutCancel(ctx), routeID, installationID); settleErr != nil {
 		observability.FromContext(ctx).Warn("Failed to settle route decision claim; it is retried after the claim lease", "err", settleErr)
