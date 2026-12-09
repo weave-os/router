@@ -99,6 +99,23 @@ func TestRouteOpenAIRequest_RejectsInputItCannotRoute(t *testing.T) {
 	}
 }
 
+func TestRouteOpenAIRequest_RoutesImageOnlyInput(t *testing.T) {
+	svc := newOpenModelRouteDecisionSvc(&fakeRouter{decision: openModelRouteDecision(openModelFlash, 0.9)}, newFakePinStore())
+	ctx, headers := routeDecisionRosterCtx("")
+	decider := proxy.NewOpenAIRouteDecider(svc)
+
+	for _, tc := range []struct {
+		endpoint router.TranslationEndpoint
+		body     string
+	}{
+		{router.EndpointOpenAIChat, `{"model":"weave-auto","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"https://example.com/a.png"}}]}]}`},
+		{router.EndpointOpenAIResponses, `{"model":"weave-auto","input":[{"role":"user","content":[{"type":"input_image","image_url":"https://example.com/a.png"}]}]}`},
+	} {
+		_, err := decider.RouteOpenAIRequest(ctx, tc.endpoint, []byte(tc.body), headers)
+		require.NoError(t, err, tc.body)
+	}
+}
+
 func TestRouteOpenAIRequest_UsageCallbackFeedsTheSessionAndPin(t *testing.T) {
 	store := newHistoryRowPinStore()
 	fr := &fakeRouter{decision: openModelRouteDecision(openModelFlash, 0.9)}

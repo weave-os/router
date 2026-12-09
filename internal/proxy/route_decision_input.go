@@ -63,7 +63,7 @@ func (in routeInput) parse(body []byte) (*translate.RequestEnvelope, router.Tran
 	if err != nil {
 		return nil, router.TranslationRequirements{}, err
 	}
-	if in.endpoint != router.EndpointAnthropicMessages && len(env.ConversationMessages()) == 0 {
+	if in.endpoint != router.EndpointAnthropicMessages && len(env.ConversationMessages()) == 0 && env.ImageCount()+in.imageCount == 0 {
 		return nil, router.TranslationRequirements{}, fmt.Errorf("%w: no readable conversation", router.ErrRouteInputInvalid)
 	}
 	if in.converted {
