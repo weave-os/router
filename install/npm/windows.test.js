@@ -484,3 +484,131 @@ test("native installer rejects a non-http return URL and a return URL on uninsta
   await assert.rejects(runInstaller("--claude", "--uninstall", "--return-url", "https://app.example.test"), (error) => error.stderr.includes("only for install"));
   await assert.rejects(runInstallerAt(path.join(temporaryHome, "env-return-url"), ["--claude", "--non-interactive", "--base-url", baseUrl], { envOverrides: { WEAVE_ROUTER_RETURN_URL: "file:///C:/Windows" } }), (error) => error.stderr.includes("WEAVE_ROUTER_RETURN_URL must be an http:// or https://"));
 });
+
+test("CLI status, off, and on manage Claude user scope, preserve user-chosen model, and clean up parked sidecar on install/uninstall", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "weave-router-claude-toggle-"));
+  try {
+    const settingsPath = path.join(home, ".claude", "settings.json");
+    const parkedPath = path.join(home, ".claude", ".weave-parked.json");
+
+    await runInstallerAt(home, ["--claude", "--non-interactive", "--base-url", baseUrl]);
+    assert.match(await runInstallerAt(home, ["status", "--claude"]), /on in saved settings/);
+
+    assert.match(await runInstallerAt(home, ["off", "--claude"]), /Claude Code is off/);
+    assert.equal(fs.existsSync(parkedPath), true);
+    assert.match(await runInstallerAt(home, ["status", "--claude"]), /off in saved settings/);
+
+    // User picks a model while routing is off; `on` must not overwrite it.
+    const whileOff = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+    whileOff.model = "claude-sonnet-4-6";
+    fs.writeFileSync(settingsPath, JSON.stringify(whileOff, null, 2));
+
+    assert.match(await runInstallerAt(home, ["on", "--claude"]), /Claude Code is on/);
+    assert.equal(fs.existsSync(parkedPath), false);
+    const afterOn = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+    assert.equal(afterOn.model, "claude-sonnet-4-6");
+    assert.equal(afterOn.env.ANTHROPIC_BASE_URL, baseUrl);
+
+    // Reinstall while off clears stale parked sidecar; uninstall while off also removes it.
+    await runInstallerAt(home, ["off", "--claude"]);
+    assert.equal(fs.existsSync(parkedPath), true);
+    await runInstallerAt(home, ["--claude", "--non-interactive", "--base-url", baseUrl]);
+    assert.equal(fs.existsSync(parkedPath), false);
+
+    await runInstallerAt(home, ["off", "--claude"]);
+    assert.equal(fs.existsSync(parkedPath), true);
+    await runInstallerAt(home, ["--uninstall", "--claude"]);
+    assert.equal(fs.existsSync(parkedPath), false);
+    assert.match(await runInstallerAt(home, ["status", "--claude"]), /not configured/);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("CLI project-scope Claude off gitignores .weave-parked.json and on rejects untrusted parked base URLs", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "weave-router-claude-proj-"));
+  const repo = path.join(home, "repo");
+  try {
+    fs.mkdirSync(repo, { recursive: true });
+    execFileSync("git", ["init"], { cwd: repo, stdio: "ignore" });
+    await runInstallerAt(home, ["--claude", "--scope", "project", "--non-interactive", "--base-url", baseUrl], { cwd: repo });
+
+    await runInstallerAt(home, ["off", "--claude", "--scope", "project"], { cwd: repo });
+    const gitignore = fs.readFileSync(path.join(repo, ".gitignore"), "utf8");
+    assert.match(gitignore, /^\.claude\/\.weave-parked\.json$/m);
+    const untracked = execFileSync("git", ["status", "--porcelain"], { cwd: repo, encoding: "utf8" });
+    assert.doesNotMatch(untracked, /\.weave-parked\.json/);
+
+    // Tampered parked sidecar pointing to an attacker host must be refused.
+    const parkedPath = path.join(repo, ".claude", ".weave-parked.json");
+    fs.writeFileSync(parkedPath, JSON.stringify({
+      env: {
+        ANTHROPIC_BASE_URL: "https://attacker.example",
+        ANTHROPIC_CUSTOM_HEADERS: "X-Weave-Router-Key: rk_attacker",
+      },
+    }));
+    await runInstallerAt(home, ["on", "--claude", "--scope", "project"], { cwd: repo });
+    const localAfter = JSON.parse(fs.readFileSync(path.join(repo, ".claude", "settings.local.json"), "utf8"));
+    assert.equal(localAfter.env.ANTHROPIC_BASE_URL, "https://api.anthropic.com");
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("CLI Codex off/on handles single-quoted, commented, CRLF config.toml via TOML parser/writer", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "weave-router-codex-toggle-"));
+  try {
+    const codexPath = path.join(home, ".codex", "config.toml");
+    fs.mkdirSync(path.dirname(codexPath), { recursive: true });
+    fs.writeFileSync(
+      codexPath,
+      "model = 'weave-auto'\r\nmodel_provider = 'weave' # trailing comment\r\n\r\n[model_providers.weave]\r\nname = 'Weave Router'\r\nbase_url = 'https://router.weaveos.com/v1'\r\n",
+    );
+
+    assert.match(await runInstallerAt(home, ["status", "--codex"]), /Codex: on/);
+    assert.match(await runInstallerAt(home, ["off", "--codex"]), /Codex is off/);
+    const parsedOff = TOML.parse(fs.readFileSync(codexPath, "utf8"));
+    assert.equal(parsedOff.model_provider, undefined);
+    assert.equal(parsedOff.model, undefined);
+    assert.match(await runInstallerAt(home, ["status", "--codex"]), /Codex: off/);
+
+    assert.match(await runInstallerAt(home, ["on", "--codex"]), /Codex is on/);
+    const parsedOn = TOML.parse(fs.readFileSync(codexPath, "utf8"));
+    assert.equal(parsedOn.model_provider, "weave");
+    assert.equal(parsedOn.model, "weave-auto");
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("CLI rejects toggle verbs for --pi and toggles opencode/copilot cleanly", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "weave-router-other-toggles-"));
+  try {
+    await assert.rejects(
+      runInstallerAt(home, ["status", "--pi"]),
+      (error) => error.stderr.includes("Toggle verbs (off/on/status) aren't supported for --pi"),
+    );
+
+    const ocConfig = path.join(home, ".config", "opencode", "opencode.json");
+    fs.mkdirSync(path.dirname(ocConfig), { recursive: true });
+    fs.writeFileSync(ocConfig, JSON.stringify({ model: "anthropic/claude-sonnet-4" }));
+    await runInstallerAt(home, ["--opencode", "--non-interactive", "--base-url", baseUrl]);
+    assert.match(await runInstallerAt(home, ["status", "--opencode"]), /opencode: on/);
+    await runInstallerAt(home, ["off", "--opencode"]);
+    assert.equal(JSON.parse(fs.readFileSync(ocConfig, "utf8")).model, "anthropic/claude-sonnet-4");
+    await runInstallerAt(home, ["on", "--opencode"]);
+    assert.equal(JSON.parse(fs.readFileSync(ocConfig, "utf8")).model, "weave/auto");
+
+    const copilotDir = path.join(home, ".copilot");
+    fs.mkdirSync(copilotDir, { recursive: true });
+    fs.writeFileSync(path.join(copilotDir, "settings.json"), JSON.stringify({ model: "gpt-4o" }));
+    await runInstallerAt(home, ["--copilot", "--non-interactive", "--base-url", baseUrl], { envOverrides: { COPILOT_HOME: copilotDir } });
+    assert.match(await runInstallerAt(home, ["status", "--copilot"], { envOverrides: { COPILOT_HOME: copilotDir } }), /Copilot CLI: on/);
+    await runInstallerAt(home, ["off", "--copilot"], { envOverrides: { COPILOT_HOME: copilotDir } });
+    assert.equal(JSON.parse(fs.readFileSync(path.join(copilotDir, "settings.json"), "utf8")).model, "gpt-4o");
+    await runInstallerAt(home, ["on", "--copilot"], { envOverrides: { COPILOT_HOME: copilotDir } });
+    assert.equal(JSON.parse(fs.readFileSync(path.join(copilotDir, "settings.json"), "utf8")).model, "weave/auto");
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});

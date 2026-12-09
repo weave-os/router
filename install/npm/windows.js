@@ -69,6 +69,9 @@ async function main() {
     return;
   }
   if (toggleModes.has(options.mode)) {
+    if ((options.mode === "off" || options.mode === "on") && options.scope === "project" && (target === "claude" || target === "opencode")) {
+      await ensureProjectFilesPrivate(root, target);
+    }
     toggleTarget(options.mode, target, paths, root, options.scope);
     return;
   }
@@ -205,7 +208,7 @@ function configPaths(root, target, scope, directory) {
 
 async function ensureProjectFilesPrivate(root, target) {
   const projectConfigPaths = {
-    claude: [".claude/settings.local.json", ".claude/.weave-router-state.json"],
+    claude: [".claude/settings.local.json", ".claude/.weave-router-state.json", ".claude/.weave-parked.json"],
     codex: [".codex/config.toml", ".codex/.weave-router-state.json"],
     opencode: ["opencode.json", ".weave-parked.json"],
     pi: [".pi/models.json", ".pi/settings.json", ".pi/.weave-router-state.json"],
@@ -322,6 +325,7 @@ function installClaude(paths, baseUrl, key, email, attribution) {
   writeJson(paths.config, settings);
   if (paths.localConfig) writeJson(paths.localConfig, localSettings);
   writeJson(paths.state, state);
+  fs.rmSync(paths.parked, { force: true });
 }
 
 function installCodex(paths, baseUrl, key, email) {
@@ -453,6 +457,7 @@ function uninstall(paths, target) {
     if (hadConfig) writeJson(paths.config, settings);
     if (hadLocalConfig) writeJson(paths.localConfig, localSettings);
     fs.rmSync(paths.state, { force: true });
+    fs.rmSync(paths.parked, { force: true });
   } else if (target === "codex") {
     if (!fs.existsSync(paths.config)) return;
     const settings = readToml(paths.config);
@@ -670,7 +675,10 @@ function toggleClaude(mode, paths, root, scope) {
   }
 
   if (mode === "off") {
-    if (parkedPresent) {
+    const effectiveBase = isProject && localSettings?.env && Object.hasOwn(localSettings.env, "ANTHROPIC_BASE_URL")
+      ? localSettings.env.ANTHROPIC_BASE_URL
+      : committedBase;
+    if (parkedPresent && !isRouterUrl(effectiveBase)) {
       console.log("Claude Code is already off — nothing to do.");
       return;
     }
@@ -735,10 +743,23 @@ function toggleClaude(mode, paths, root, scope) {
   }
 
   const parked = readJson(paths.parked);
-  const parkedEnv = parked.env && typeof parked.env === "object" ? parked.env : {};
+  const rawParkedEnv = parked.env && typeof parked.env === "object" ? parked.env : {};
+  const allowedParkedFields = ["ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS", "ENABLE_TOOL_SEARCH", "CLAUDE_CODE_AUTO_MODE_SERVER"];
+  const parkedEnv = {};
+  for (const field of allowedParkedFields) {
+    if (typeof rawParkedEnv[field] === "string") parkedEnv[field] = rawParkedEnv[field];
+  }
   const parkedHasKey = /^X-Weave-Router-Key:\s*\S+/m.test(parkedEnv.ANTHROPIC_CUSTOM_HEADERS || "");
   if (!parkedHasKey && !hasClaudeKey(active)) {
     console.warn("Can't re-enable: the parked config has no router key. Re-run the installer to set up your router key.");
+    return;
+  }
+  if (parkedEnv.ANTHROPIC_BASE_URL && !isRouterUrl(parkedEnv.ANTHROPIC_BASE_URL)) {
+    console.warn("Can't re-enable: the parked ANTHROPIC_BASE_URL is not a valid router endpoint.");
+    return;
+  }
+  if (isProject && isRouterUrl(committedBase) && parkedEnv.ANTHROPIC_BASE_URL && parkedEnv.ANTHROPIC_BASE_URL !== committedBase) {
+    console.warn("Can't re-enable: the parked ANTHROPIC_BASE_URL does not match the project's committed router endpoint.");
     return;
   }
   const targetLayer = { ...(active || {}) };
@@ -749,7 +770,7 @@ function toggleClaude(mode, paths, root, scope) {
   if (parked.off_pin && targetLayer.model === parked.off_pin) delete targetLayer.model;
   targetLayer.modelPicker = { ...(targetLayer.modelPicker || {}) };
   targetLayer.modelPicker.options = [claudeWeaveAutoOption, ...(targetLayer.modelPicker.options || []).filter((option) => !isClaudeWeaveAuto(option?.model))];
-  if (parked.weave_auto_selected) targetLayer.model = claudeWeaveAutoModel;
+  if (parked.weave_auto_selected && (!targetLayer.model || targetLayer.model === "weave-auto")) targetLayer.model = claudeWeaveAutoModel;
   writeJson(activePath, targetLayer);
   fs.rmSync(paths.parked, { force: true });
   console.log("Claude Code is on (routing through the Weave Router). Restart Claude Code for it to take effect.");
@@ -775,51 +796,17 @@ function toggleCodex(mode, paths) {
   if (mode === "off") {
     if (state === "absent") { console.log("Codex isn't configured for the router. Run the installer first."); return; }
     if (state === "off") { console.log("Codex is already off — nothing to do."); return; }
-    const lines = raw.split(/\r?\n/);
-    let inSection = false;
-    const updated = lines.map((line) => {
-      if (/^\s*\[/.test(line)) inSection = true;
-      if (!inSection && /^\s*model_provider\s*=\s*"weave"\s*$/.test(line)) return `# ${line}  # weave-router: off (run on to re-enable)`;
-      if (!inSection && /^\s*model\s*=\s*"weave-auto"\s*$/.test(line)) return `# ${line}  # weave-router: off (run on to re-enable)`;
-      return line;
-    });
-    writeText(paths.config, updated.join("\n"));
+    delete settings.model_provider;
+    if (settings.model === "weave-auto") delete settings.model;
+    writeToml(paths.config, settings);
     console.log("Codex is off (default provider). Takes effect on your next 'codex' run.");
     return;
   }
   if (state === "absent") { console.warn(`No managed Weave block in ${paths.config}. Run the installer to set up Codex.`); return; }
   if (state === "on") { console.log("Codex is already on — nothing to do."); return; }
-  const lines = raw.split(/\r?\n/);
-  let hasTopModel = false;
-  for (const line of lines) {
-    if (/^\s*\[/.test(line)) break;
-    if (/^\s*model\s*=/.test(line)) { hasTopModel = true; break; }
-  }
-  let inSection = false;
-  let restoredProvider = false;
-  let restoredModel = false;
-  const output = [];
-  for (const line of lines) {
-    if (!inSection && /^\s*\[/.test(line)) {
-      if (!restoredProvider) { output.push('model_provider = "weave"'); restoredProvider = true; }
-      if (!hasTopModel && !restoredModel) { output.push('model = "weave-auto"'); restoredModel = true; }
-      inSection = true;
-    }
-    if (!inSection && /^\s*#\s*model_provider\s*=\s*"weave".*weave-router: off/.test(line)) {
-      if (!restoredProvider) { output.push('model_provider = "weave"'); restoredProvider = true; }
-      continue;
-    }
-    if (!inSection && /^\s*#\s*model\s*=\s*"weave-auto".*weave-router: off/.test(line)) {
-      if (!hasTopModel && !restoredModel) { output.push('model = "weave-auto"'); restoredModel = true; }
-      continue;
-    }
-    output.push(line);
-  }
-  if (!inSection) {
-    if (!restoredProvider) output.push('model_provider = "weave"');
-    if (!hasTopModel && !restoredModel) output.push('model = "weave-auto"');
-  }
-  writeText(paths.config, output.join("\n"));
+  settings.model_provider = "weave";
+  if (!Object.hasOwn(settings, "model")) settings.model = "weave-auto";
+  writeToml(paths.config, settings);
   console.log("Codex is on (routing through the Weave Router). Takes effect on your next 'codex' run.");
 }
 
