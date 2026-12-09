@@ -38,7 +38,7 @@ func openRouterOverflowTarget(ctx context.Context, target router.Decision) route
 		return target
 	}
 	binding, ok := catalog.BindingFor(target.Model, providers.ProviderOpenRouter)
-	if !ok || binding.ForceModelOnly {
+	if !ok || (binding.ForceModelOnly && !target.UserForcedModel()) {
 		return target
 	}
 	target.Provider = providers.ProviderOpenRouter
@@ -79,11 +79,13 @@ func (s *Service) openRouterOverflowBindings(ctx context.Context, target router.
 	if _, excluded := s.excludedProvidersForRequest(ctx)[providers.ProviderOpenRouter]; excluded {
 		return nil
 	}
+	installationKeyed := false
 	if s.credentials.KeyedProviders != nil {
-		_, keyed := s.credentials.KeyedProviders[providers.ProviderOpenRouter]
-		if !keyed && credentials.BuildCredentialsMap(credentials.ExternalKeysFromContext(ctx))[providers.ProviderOpenRouter] == nil {
-			return nil
-		}
+		_, installationKeyed = s.credentials.KeyedProviders[providers.ProviderOpenRouter]
+	}
+	externalKeyed := credentials.BuildCredentialsMap(credentials.ExternalKeysFromContext(ctx))[providers.ProviderOpenRouter] != nil
+	if !installationKeyed && !externalKeyed && (s.credentials.KeyedProviders != nil || binding.ForceModelOnly) {
+		return nil
 	}
 	return []catalog.ProviderBinding{binding}
 }

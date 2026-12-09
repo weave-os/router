@@ -169,3 +169,24 @@ func TestOpenRouterOverflowSkipsForceModelOnlyBindings(t *testing.T) {
 	other := openRouterOverflowTarget(ctx, router.Decision{Model: entry.ID, Provider: providers.ProviderOpenAI})
 	require.Equal(t, providers.ProviderOpenRouter, other.Provider)
 }
+
+func TestOpenRouterOverflowForcedPinRewritesButRequiresOwnKey(t *testing.T) {
+	ctx := flags.WithOverrides(context.Background(), flags.Overrides{Bools: map[flags.Key]bool{flags.KeySubscriptionExhaustedOpenRouterOnly: true}})
+	forced := router.Decision{Model: router.ModelGemini4Neon, Provider: providers.ProviderGoogle, Reason: router.ReasonUserForceModel}
+
+	rewritten := openRouterOverflowTarget(ctx, forced)
+	require.Equal(t, providers.ProviderOpenRouter, rewritten.Provider)
+
+	d := newOverflowDispatch(map[subscriptions.Provider]bool{})
+	d.svc.credentials.KeyedProviders = nil
+	require.Empty(t, d.svc.openRouterOverflowBindings(ctx, rewritten), "a force-only binding must never be funded by the deployment key")
+
+	d.svc.credentials.KeyedProviders = map[string]struct{}{providers.ProviderOpenRouter: {}}
+	require.Len(t, d.svc.openRouterOverflowBindings(ctx, rewritten), 1)
+
+	d.svc.credentials.KeyedProviders = map[string]struct{}{}
+	require.Empty(t, d.svc.openRouterOverflowBindings(ctx, rewritten), "an installation key set without OpenRouter must not serve the force-only binding")
+
+	unforced := openRouterOverflowTarget(ctx, router.Decision{Model: router.ModelGemini4Neon, Provider: providers.ProviderGoogle})
+	require.Equal(t, providers.ProviderGoogle, unforced.Provider)
+}
