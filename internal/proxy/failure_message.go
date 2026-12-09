@@ -100,6 +100,9 @@ func failureWordingFor(a dispatch.TracedAttempt) failureWording {
 	if errors.Is(a.Err, credentials.ErrSubscriptionPoolExhausted) && (status == http.StatusUnauthorized || status == http.StatusForbidden) {
 		return failureWording{"rejected the subscription login", "subscription login rejected"}
 	}
+	if errors.Is(a.Err, credentials.ErrSubscriptionPoolExhausted) && upstreamServerFailure(a.Err) {
+		return failureWording{"was overloaded", withStatus("subscription seats overloaded")}
+	}
 	if errors.Is(a.Err, credentials.ErrSubscriptionPoolExhausted) {
 		return failureWording{"had no subscription capacity", "subscription capacity exhausted"}
 	}

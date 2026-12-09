@@ -33,6 +33,13 @@ func sessionPlanLedgerOf(ctx context.Context, s *Service, headers http.Header) s
 	}
 }
 
+func sessionLeftPlanOf(s *Service) func(context.Context, subscriptions.Provider) bool {
+	return func(ctx context.Context, pool subscriptions.Provider) bool {
+		owner := sessionHoldOwner(ctx)
+		return owner != "" && s.credentials.SessionSpentPlans.Spent(owner, pool, s.clock.Now())
+	}
+}
+
 func sessionAttemptModels(ctx context.Context, s *Service, headers http.Header, included []string, fixedTarget bool, admits func(string) bool) (attempt, lastResort []string) {
 	if fixedTarget {
 		return included, included
