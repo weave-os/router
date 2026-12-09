@@ -38,7 +38,7 @@ func (a *anthropicTierAttempt) forBinding(actx context.Context, d router.Decisio
 	attemptOpts := a.opts
 	attemptOpts.TargetProvider = d.Provider
 	attemptOpts.FastMode = fast
-	if fast == a.opts.FastMode && translate.StripsThinkingHistory(attemptOpts) == translate.StripsThinkingHistory(a.opts) {
+	if fast == a.opts.FastMode && d.Provider == a.opts.TargetProvider {
 		return a.opts, a.native, fast, nil
 	}
 	prep, err := a.env.PrepareAnthropic(a.r.Header, attemptOpts)
