@@ -4,6 +4,7 @@
 | ------------------------------ | ---------------------------------------- |
 | `POST /v1/messages`            | Anthropic Messages, routed               |
 | `POST /v1/chat/completions`    | OpenAI Chat Completions, routed          |
+| `POST /v1/responses` | OpenAI Responses, routed ([translation details](RESPONSES_TRANSLATION.md)) |
 | `POST /v1beta/models/:action`  | Gemini `generateContent`, routed         |
 | `POST /v1/route`               | Returns the decision (model, effort, provider, reason), no upstream call; `route_decision_format=compact` returns the upstream gateway contract (model, effort, thinking) ([docs](UPSTREAM_GATEWAY_SERVICE.md)) |
 | `POST /v1/route/usage`         | Reports a compact route turn's served model and Anthropic `usage` with the `x-weave-route-token` header from `/v1/route`; updates session switch history only, `202 {"applied": bool}` ([docs](UPSTREAM_GATEWAY_SERVICE.md#request-handling)) |

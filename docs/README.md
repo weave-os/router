@@ -5,6 +5,7 @@ Start with the task you need to complete:
 | Task | Documentation |
 |---|---|
 | Connect a coding tool to the hosted router | [Hosted setup](../README.md#get-started) and [installer flags](../install/npm/README.md) |
+| Connect Freehand to the router | [Freehand setup](FREEHAND.md) |
 | Run the router and database yourself | [Self-hosted setup](../README.md#run-it-yourself) |
 | Run the managed router and classifier on your own host | [Self-hosted production router](SELF_HOSTED.md) |
 | Configure a client, choose models, or switch routing off | [Installation guide](../install/README.md) |
