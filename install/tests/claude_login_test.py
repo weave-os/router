@@ -1,5 +1,6 @@
 """Exercise Claude's interactive login against subscription_cli_test.sh's fixtures."""
 
+import calendar
 import json
 import os
 import pty
@@ -59,7 +60,8 @@ def login(response, succeeds):
         sys.argv[1], "https://router.example.test",
         dict(os.environ, FAKE_CLAUDE_RESPONSE=json.dumps(response)))
 
-    assert response["access_token"].encode() not in output, "credential leaked into terminal output"
+    for field in ("refresh_token", "access_token"):
+        assert response[field].encode() not in output, "credential leaked into terminal output"
     assert b"Install scope:" not in output, "login asked for install scope"
     current = enrollments.read_text().splitlines()
     if not succeeds:
@@ -87,6 +89,7 @@ organization_a = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 organization_b = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 response = {
     "access_token": "access-first",
+    "refresh_token": "refresh-unexpected",
     "expires_in": 31536000,
     "account": {"uuid": account_a.upper(), "email_address": "first@example.test"},
     "organization": {"uuid": organization_a, "name": "First Org"},
@@ -101,7 +104,8 @@ assert first["display_name"] == "First Org: first@example.test"
 assert second["display_name"] == "First Org: changed@example.test"
 assert second["access_token"] == "access-second", "reconnect must send the latest credential"
 assert "refresh_token" not in second, "one-year login has no refresh token"
-expires_at = time.mktime(time.strptime(second["expires_at"], "%Y-%m-%dT%H:%M:%SZ")) - time.timezone
+assert all("refresh-unexpected" not in line for line in Path(os.environ["FAKE_ENROLLMENTS"]).read_text().splitlines()), "one-year login must not enroll a refresh token"
+expires_at = calendar.timegm(time.strptime(second["expires_at"], "%Y-%m-%dT%H:%M:%SZ"))
 assert abs(expires_at - (time.time() + 31536000)) < 120, "expiry must come from Claude's expires_in"
 response["organization"]["uuid"] = organization_b
 response["organization"]["name"] = "Second Org"

@@ -184,7 +184,10 @@ both.
 - **Login methods.** `login claude` enrolls a one-year Claude login: one browser
   approval a year and no refresh token, but a leaked token stays valid until it
   is revoked in claude.ai. `login codex` offers a Codex access token (the
-  default; `login codex token`) or ChatGPT sign-in (`login codex sign-in`). An
+  default in an interactive terminal; `login codex token`) or ChatGPT sign-in
+  (`login codex sign-in`, used without a terminal). On the hosted router both
+  open the Weave subscriptions page, preselecting a method given on the
+  command line. An
   access token has no refresh step, so OpenAI cannot sign it out at refresh,
   but it expires at the date its creator chose and must be replaced before
   then. ChatGPT sign-in needs no manual renewal but OpenAI can revoke it at any

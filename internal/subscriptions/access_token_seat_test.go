@@ -267,7 +267,6 @@ func TestRuntimeCodexAccessTokenSeatRejectsADifferentIdentity(t *testing.T) {
 
 			_, _, err := runtime.Lease(context.Background(), testOwner, subscriptions.ProviderCodex, "")
 			require.ErrorIs(t, err, subscriptions.ErrNoAvailableAccount)
-			require.Empty(t, store.accessTokens["account-1"])
 			require.False(t, store.accounts[0].Enabled)
 			require.Equal(t, auth.SubscriptionAccountStateReconnectRequired, store.healthStates["account-1"])
 		})

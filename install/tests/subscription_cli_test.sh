@@ -178,6 +178,10 @@ for provider in claude codex; do
     exit 1
   }
   grep -Fq "https://app.weaveos.com/home/router/settings/subscriptions?reconnect=$provider" <<<"$hosted_output"
+  case "$provider" in
+    claude) grep -Fq 'one-year login' <<<"$hosted_output" ;;
+    codex) grep -Fq 'Codex access token' <<<"$hosted_output" ;;
+  esac
   grep -Fxq "https://app.weaveos.com/home/router/settings/subscriptions?reconnect=$provider" "$FAKE_BROWSER_LOG"
   if grep -Eq 'oauth|deviceauth|subscriptions/accounts' "$FAKE_CURL_LOG"; then
     echo "hosted $provider login enrolled through the router key" >&2
@@ -281,6 +285,11 @@ if not os.WIFEXITED(status) or os.WEXITSTATUS(status) != 0:
     raise SystemExit("interactive login failed")
 PY
 
+: >"$FAKE_BROWSER_LOG"
+env "${common_env[@]}" bash "$installer" login codex token --base-url https://router.weaveos.com --non-interactive --quiet >/dev/null
+grep -Fxq "https://app.weaveos.com/home/router/settings/subscriptions?reconnect=codex&method=token" "$FAKE_BROWSER_LOG" \
+  || { echo 'hosted login dropped the chosen Codex method' >&2; exit 1; }
+
 for rejected_method in "claude standard" "codex bogus" "codex token extra"; do
   # shellcheck disable=SC2086
   if method_output="$(env "${common_env[@]}" bash "$installer" login $rejected_method --base-url https://router.example.test --non-interactive --quiet 2>&1)"; then
@@ -302,7 +311,15 @@ import os
 import pty
 import select
 import sys
+import termios
 import time
+
+def wait_for_hidden_input(fd):
+    deadline = time.monotonic() + 10
+    while termios.tcgetattr(fd)[3] & termios.ECHO:
+        if time.monotonic() > deadline:
+            raise SystemExit("token prompt did not turn off terminal echo")
+        time.sleep(0.01)
 
 def run(args, answers):
     pid, fd = pty.fork()
@@ -327,7 +344,10 @@ def run(args, answers):
             break
         output.extend(chunk)
         while pending and pending[0][0] in output:
-            os.write(fd, pending.pop(0)[1])
+            prompt, answer = pending.pop(0)
+            if prompt == b"(hidden):":
+                wait_for_hidden_input(fd)
+            os.write(fd, answer)
     _, status = os.waitpid(pid, 0)
     return os.waitstatus_to_exitcode(status), bytes(output)
 
@@ -348,6 +368,10 @@ assert len(enrollments) == 2, enrollments
 for enrollment in enrollments:
     assert enrollment == {"provider": "codex", "access_token": "access-codex-fixture", "expires_at": future + "T00:00:00Z"}, enrollment
 
+far = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 400 * 86400))
+status, output = run(["codex", "token"], [token_answers[0], (b"(YYYY-MM-DD):", far.encode() + b"\n")])
+if status == 0 or b"expire within a year" not in output:
+    raise SystemExit("access token expiring after a year was not refused")
 past = time.strftime("%Y-%m-%d", time.gmtime(time.time() - 86400))
 status, output = run(["codex", "token"], [token_answers[0], (b"(YYYY-MM-DD):", past.encode() + b"\n")])
 if status == 0 or b"already passed" not in output:

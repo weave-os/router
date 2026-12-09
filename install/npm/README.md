@@ -14,7 +14,7 @@ npx @weave-os/router setup --claude --codex # configure both native clients
 npx @weave-os/router accounts list --claude # list enrolled subscription accounts
 npx @weave-os/router login claude           # enroll Claude with a one-year login (PKCE)
 npx @weave-os/router login codex            # choose a Codex access token or ChatGPT sign-in
-npx @weave-os/router login codex token      # enroll a Business/Enterprise Codex access token
+npx @weave-os/router login codex token      # use a Business/Enterprise Codex access token (hosted: opens Weave)
 npx @weave-os/router status                 # connectivity, native configs, account health
 npx @weave-os/router --opencode            # install for opencode
 npx @weave-os/router --pi                  # install for pi + Loom UI

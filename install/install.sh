@@ -4464,8 +4464,8 @@ hosted_router() {
 # which connects the seat to whoever is signed in. Router keys are org keys,
 # so the terminal never decides whose seat it is.
 run_login_in_browser() {
-  local provider="$1" url
-  url="$SUBSCRIPTIONS_DASHBOARD_URL?reconnect=$provider"
+  local provider="$1" method="${2:-}" url
+  url="$SUBSCRIPTIONS_DASHBOARD_URL?reconnect=$provider${method:+&method=$method}"
   info "Connect your subscription in the browser while signed in to Weave."
   printf '  If the browser does not open, visit:\n  %s\n' "$url"
   open_url_in_browser "$url" || true
@@ -4941,7 +4941,7 @@ run_login_claude() {
     else $organization end
   ')"
   external_account_id="${account_uuid}:${organization_uuid}"
-  body="$(jq -nc --arg provider claude --arg account "$external_account_id" --arg token "$access_token" --arg expires_at "$expires_at" --arg display_name "$display_name" '{provider:$provider,external_account_id:$account,access_token:$token,expires_at:$expires_at} | if $display_name != "" then .display_name = $display_name else . end')"
+  body="$(SUBSCRIPTION_CREDENTIAL="$access_token" jq -nc --arg provider claude --arg account "$external_account_id" --arg expires_at "$expires_at" --arg display_name "$display_name" '{provider:$provider,external_account_id:$account,access_token:env.SUBSCRIPTION_CREDENTIAL,expires_at:$expires_at} | if $display_name != "" then .display_name = $display_name else . end')"
   models_api POST "/v1/subscriptions/accounts" "$body" || models_fail "enrolling Claude subscription"
   forget_plan_warning claude
   ok "Claude subscription enrolled. Its sign-in expires ${expires_at%%T*}."
@@ -5034,7 +5034,9 @@ run_login_codex_token() {
   expires_at="${expires_on}T00:00:00Z"
   jq -ne --arg at "$expires_at" '($at | fromdateiso8601) > now' >/dev/null 2>&1 \
     || { err "That expiry date has already passed or isn't a real date."; exit 1; }
-  body="$(jq -nc --arg token "$access_token" --arg expires_at "$expires_at" '{provider:"codex",access_token:$token,expires_at:$expires_at}')"
+  jq -ne --arg at "$expires_at" '($at | fromdateiso8601) <= (now + 365 * 86400)' >/dev/null 2>&1 \
+    || { err "Router accepts access tokens that expire within a year. Create one with a shorter expiry."; exit 1; }
+  body="$(SUBSCRIPTION_CREDENTIAL="$access_token" jq -nc --arg expires_at "$expires_at" '{provider:"codex",access_token:env.SUBSCRIPTION_CREDENTIAL,expires_at:$expires_at}')"
   models_api POST "/v1/subscriptions/accounts" "$body" || models_fail "enrolling Codex access token"
   forget_plan_warning codex
   ok "Codex subscription enrolled from an access token. Router stops using it on $expires_on (UTC); paste a new token before then."
@@ -5081,7 +5083,7 @@ run_login_codex() {
     err "Codex token exchange omitted account identity or refresh credentials."
     exit 1
   fi
-  body="$(jq -nc --arg provider codex --arg account "$account_id" --arg token "$refresh_token" --arg display_name "$display_name" '{provider:$provider,external_account_id:$account,refresh_token:$token} | if $display_name != "" then .display_name = $display_name else . end')"
+  body="$(SUBSCRIPTION_CREDENTIAL="$refresh_token" jq -nc --arg provider codex --arg account "$account_id" --arg display_name "$display_name" '{provider:$provider,external_account_id:$account,refresh_token:env.SUBSCRIPTION_CREDENTIAL} | if $display_name != "" then .display_name = $display_name else . end')"
   models_api POST "/v1/subscriptions/accounts" "$body" || models_fail "enrolling Codex subscription"
   forget_plan_warning codex
   ok "Codex subscription enrolled."
@@ -5109,23 +5111,19 @@ run_login() {
       claude) print_claude_login_tradeoffs ;;
       codex) print_codex_login_tradeoffs ;;
     esac
-    run_login_in_browser "$provider"
+    run_login_in_browser "$provider" "$method"
     return 0
   fi
   if [ "$(printf '%s' "$models_http_body" | jq -r '.shared // false' 2>/dev/null)" = "true" ]; then
     shared_key_login_hint
     exit 1
   fi
-  require_cmd openssl "Install OpenSSL to enroll a subscription account."
-  case "$provider" in
-    claude) run_login_claude ;;
-    codex)
-      [ -n "$method" ] || method="$(choose_codex_login_method)" || exit $?
-      case "$method" in
-        token) run_login_codex_token ;;
-        *) run_login_codex ;;
-      esac
-      ;;
+  [ "$provider" = claude ] || [ -n "$method" ] || method="$(choose_codex_login_method)" || exit $?
+  [ "$method" = token ] || require_cmd openssl "Install OpenSSL to enroll a subscription account."
+  case "$provider:$method" in
+    claude:*) run_login_claude ;;
+    codex:token) run_login_codex_token ;;
+    codex:*) run_login_codex ;;
   esac
 }
 

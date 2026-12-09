@@ -346,7 +346,7 @@ func TestCreateAccountEnrollsCodexAccessTokenWithVerifiedWorkspace(t *testing.T)
 	expiresAt := now.AddDate(0, 0, 90)
 	var params auth.CreateSubscriptionAccountParams
 	response := postAccount(t, paramsRecordingRepo{params: &params}, now, gin.H{
-		"provider": auth.SubscriptionProviderCodex, "access_token": "access-codex", "expires_at": expiresAt,
+		"provider": auth.SubscriptionProviderCodex, "external_account_id": "another-workspace", "access_token": "access-codex", "expires_at": expiresAt,
 	})
 
 	require.Equal(t, http.StatusCreated, response.Code, response.Body.String())
