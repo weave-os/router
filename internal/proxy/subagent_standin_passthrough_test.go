@@ -64,6 +64,12 @@ func standInSubAgentCases(routedModel string) []standInSubAgentCase {
 			wantModel:      "claude-opus-5-5",
 		},
 		{
+			name:           "main-loop transcript prompt with explicit opus pick still passes through",
+			body:           `{"model":"claude-opus-5-5","max_tokens":1024,"tools":[{"name":"grep","input_schema":{"type":"object"}}],"messages":[{"role":"user","content":"<transcript>summarize this session</transcript>"}]}`,
+			wantRouteCalls: 0,
+			wantModel:      "claude-opus-5-5",
+		},
+		{
 			name:           "subagent requesting non-stand-in model still passes through",
 			body:           `{"model":"claude-sonnet-5-5","max_tokens":1024,"system":[{"type":"text","text":"x-anthropic-billing-header: cc_version=2.1.141; cc_entrypoint=cli; cc_is_subagent=true; cch=00000;\nYou are a synthetic search agent."}],"tools":[{"name":"grep","input_schema":{"type":"object"}}],"messages":[{"role":"user","content":"find routing helpers"}]}`,
 			wantRouteCalls: 0,

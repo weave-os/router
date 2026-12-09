@@ -285,7 +285,7 @@ func parseMessagesAndClearStandIn(ctx context.Context, s *Service, strategy rout
 		PolicyPassthroughOrAssigned: mode == auth.RoutingPolicyPassthrough || mode == auth.RoutingPolicyAssigned,
 		BlindExperimentActive:       blindActive,
 		ModelID:                     parsed.Envelope.Model(),
-		ClaudeCodeSubAgent:          turntype.IsSubAgent(parsed.Envelope, "", turntype.OpenCodeCaller{}),
+		ClaudeCodeSubAgent:          turntype.HasSubAgentMarker(parsed.Envelope.MetadataUserID(), parsed.Envelope.AnthropicBillingHeader()),
 	}) {
 		return ctx, parsed, nil
 	}
