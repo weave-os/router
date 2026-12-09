@@ -127,6 +127,9 @@ func resolve(req router.Request, model string, lineup Lineup) (router.Decision, 
 			}
 		}
 	}
+	if req.Candidates.AllowedModels != nil && len(req.Candidates.AllowedModels) == 0 {
+		return router.Decision{}, router.ErrAllowlistEmptiesPool
+	}
 	return router.Decision{}, fmt.Errorf("%w: no lineup model is dispatchable", ErrUnavailable)
 }
 
@@ -136,7 +139,7 @@ func dispatchProvider(req router.Request, model string) (string, bool) {
 			return "", false
 		}
 	}
-	if _, allowed := req.Candidates.AllowedModels[model]; len(req.Candidates.AllowedModels) > 0 && !allowed {
+	if _, allowed := req.Candidates.AllowedModels[model]; req.Candidates.AllowedModels != nil && !allowed {
 		return "", false
 	}
 	if _, textOnly := catalog.ImageUnsupportedSet()[model]; req.HasImages && textOnly {

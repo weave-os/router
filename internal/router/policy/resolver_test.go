@@ -368,6 +368,29 @@ func TestResolverKeepsRequestedExclusionWhenNoAllowlist(t *testing.T) {
 	})
 }
 
+func TestResolverEmptyAllowlistExcludesAllAsNotAllowlisted(t *testing.T) {
+	resolver := policy.NewResolver(
+		set("claude-opus-4-8", "claude-haiku-4-5"),
+		set(providers.ProviderAnthropic),
+		catalogRosterID,
+		policy.ManagedProviderPolicy(),
+	)
+
+	resolved := resolver.Resolve(router.Request{
+		Candidates: router.Candidates{
+			AllowedModels:               map[string]struct{}{},
+			ExcludedModels:              set("claude-opus-4-8", "claude-haiku-4-5"),
+			ContextWindowExcludedModels: set("claude-haiku-4-5"),
+		},
+	})
+
+	assert.Empty(t, resolved.Candidates)
+	assert.ElementsMatch(t, []policy.Diagnostic{
+		{CatalogID: "claude-opus-4-8", Reason: policy.ExclusionNotAllowlisted},
+		{CatalogID: "claude-haiku-4-5", Reason: policy.ExclusionNotAllowlisted},
+	}, resolved.Diagnostics)
+}
+
 func TestResolverDropsAutomaticallyDisabledModels(t *testing.T) {
 	resolver := policy.NewResolver(
 		set("claude-opus-4-8", "claude-haiku-4-5"),

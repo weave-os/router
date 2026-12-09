@@ -245,7 +245,7 @@ func (r *Resolver) Resolve(req router.Request) ResolvedCandidates {
 	sort.Strings(deployedIDs)
 
 	for _, id := range deployedIDs {
-		if len(req.Candidates.AllowedModels) > 0 {
+		if req.Candidates.AllowedModels != nil {
 			if _, allowed := req.Candidates.AllowedModels[id]; !allowed {
 				diagnostics = append(diagnostics, Diagnostic{CatalogID: id, Reason: ExclusionNotAllowlisted})
 				continue
