@@ -32,7 +32,7 @@ func OrderedBindings(req BindingRequest) []catalog.ProviderBinding {
 		return []catalog.ProviderBinding{primary}
 	}
 	_, primaryExcluded := req.Excluded[decision.Provider]
-	indexedBindings, imagePrimaryExcluded, ok := imageCapableBindings(enumerateForTurn(decision.Model, eligibleProviders(req), req), req)
+	indexedBindings, imagePrimaryExcluded, ok := imageCapableBindings(catalog.EnumerateBindingsForTurn(decision.Model, eligibleProviders(req), req.UserForced || req.ForceModel), req)
 	if !ok {
 		return nil
 	}
@@ -85,13 +85,6 @@ func customerKeyedFirst(bindings []catalog.ProviderBinding, customerKeyed map[st
 		}
 	})
 	return append([]catalog.ProviderBinding{bindings[0]}, alternatives...)
-}
-
-func enumerateForTurn(model string, available map[string]struct{}, req BindingRequest) []catalog.IndexedBinding {
-	if req.UserForced || req.ForceModel {
-		return catalog.EnumerateBindingsForForcedTurn(model, available)
-	}
-	return catalog.EnumerateBindings(model, available)
 }
 
 func eligibleProviders(req BindingRequest) map[string]struct{} {
