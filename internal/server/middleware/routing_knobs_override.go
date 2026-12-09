@@ -23,7 +23,8 @@ const (
 )
 
 func abortInvalidKnob(c *gin.Context, message string) {
-	switch detectAPIFormat(c.Request.URL.Path) {
+	format, _ := inferenceAPIFormat(c.Request.URL.Path)
+	switch format {
 	case apiFormatAnthropic:
 		c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{
 			"type": "error",
@@ -59,19 +60,6 @@ const (
 	apiFormatAnthropic
 	apiFormatGemini
 )
-
-func detectAPIFormat(path string) apiFormat {
-	switch {
-	case strings.HasPrefix(path, "/v1beta/"):
-		return apiFormatGemini
-	case strings.HasPrefix(path, "/v1/route/chat/completions"), strings.HasPrefix(path, "/v1/route/responses"):
-		return apiFormatOpenAI
-	case strings.HasPrefix(path, "/v1/messages"), strings.HasPrefix(path, "/v1/route"):
-		return apiFormatAnthropic
-	default:
-		return apiFormatOpenAI
-	}
-}
 
 func WithRoutingKnobsOverride() gin.HandlerFunc {
 	return func(c *gin.Context) {
