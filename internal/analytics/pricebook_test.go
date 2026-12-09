@@ -10,9 +10,7 @@ import (
 
 func TestPriceBook_IncludesSpendReportingModels(t *testing.T) {
 	byID := map[string]ModelPrice{}
-	models, err := PriceBook()
-	require.NoError(t, err)
-	for _, m := range models {
+	for _, m := range PriceBook() {
 		byID[m.ID] = m
 	}
 	image, ok := byID["gpt-image-2"]
@@ -25,10 +23,8 @@ func TestPriceBook_IncludesSpendReportingModels(t *testing.T) {
 }
 
 func TestPriceBook_GivesRetiredModelsTheirSuccessorTier(t *testing.T) {
-	models, err := PriceBook()
-	require.NoError(t, err)
 	tiers := map[string]string{}
-	for _, m := range models {
+	for _, m := range PriceBook() {
 		tiers[m.ID] = m.Tier
 	}
 	assert.Equal(t, "high", tiers["claude-fable-5-1"])
@@ -37,9 +33,7 @@ func TestPriceBook_GivesRetiredModelsTheirSuccessorTier(t *testing.T) {
 
 func TestPriceBook_SerializesEveryLongContextStep(t *testing.T) {
 	var qwen ModelPrice
-	models, err := PriceBook()
-	require.NoError(t, err)
-	for _, m := range models {
+	for _, m := range PriceBook() {
 		if m.ID == "qwen/qwen3.7-max" {
 			qwen = m
 		}

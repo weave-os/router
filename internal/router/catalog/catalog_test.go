@@ -686,16 +686,22 @@ func TestReportingTierKeepsOwnTierAndOtherwiseBorrowsTheSuccessors(t *testing.T)
 	for retired, successorID := range RetiredModels {
 		successor, ok := ByID(successorID)
 		require.True(t, ok, "successor %s of %s", successorID, retired)
-
-		tier, err := ReportingTier(Model{ID: retired})
-		require.NoError(t, err)
-		assert.Equal(t, successor.Tier, tier, "untiered retired model %s", retired)
-
-		tier, err = ReportingTier(Model{ID: retired, Tier: TierMid})
-		require.NoError(t, err)
-		assert.Equal(t, TierMid, tier, "retired model %s with its own tier", retired)
+		assert.Equal(t, successor.Tier, ReportingTier(Model{ID: retired}), "untiered retired model %s", retired)
+		assert.Equal(t, TierMid, ReportingTier(Model{ID: retired, Tier: TierMid}), "retired model %s with its own tier", retired)
 	}
-	tier, err := ReportingTier(Model{ID: "not-a-retired-model"})
+	assert.Equal(t, TierUnknown, ReportingTier(Model{ID: "not-a-retired-model"}))
+}
+
+func TestSuccessorTiersRejectAMissingOrUntieredSuccessor(t *testing.T) {
+	models := []Model{{ID: "tiered", Tier: TierHigh}, {ID: "untiered"}}
+
+	tiers, err := successorTiersFor(map[string]string{"old": "tiered"}, models)
 	require.NoError(t, err)
-	assert.Equal(t, TierUnknown, tier)
+	assert.Equal(t, map[string]Tier{"old": TierHigh}, tiers)
+
+	_, err = successorTiersFor(map[string]string{"old": "absent"}, models)
+	require.ErrorContains(t, err, "not in the catalog")
+
+	_, err = successorTiersFor(map[string]string{"old": "untiered"}, models)
+	require.ErrorContains(t, err, "has no tier")
 }

@@ -138,15 +138,11 @@ func exportModel(model catalog.Model, routable bool) (exportedModel, error) {
 	if err != nil {
 		return exportedModel{}, fmt.Errorf("model %s: %w", model.ID, err)
 	}
-	tier, err := catalog.ReportingTier(model)
-	if err != nil {
-		return exportedModel{}, err
-	}
 	rosterID := armid.ForModel(model)
 	exported := exportedModel{
 		ID:       model.ID,
 		Routable: routable,
-		Tier:     tier.String(),
+		Tier:     catalog.ReportingTier(model).String(),
 		Provider: primary.Provider,
 		Vendor:   modelVendor(model.ID, rosterID, primary.Provider),
 		RosterID: rosterID,

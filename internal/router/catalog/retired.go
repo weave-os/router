@@ -16,17 +16,38 @@ func CurrentModelID(id string) string {
 	return id
 }
 
-func ReportingTier(model Model) (Tier, error) {
-	successorID, retired := RetiredModels[model.ID]
-	if model.Tier != TierUnknown || !retired {
-		return model.Tier, nil
+var successorTiers = mustSuccessorTiers(RetiredModels, Models)
+
+func ReportingTier(model Model) Tier {
+	if tier, retired := successorTiers[model.ID]; retired && model.Tier == TierUnknown {
+		return tier
 	}
-	successor, ok := ByID(successorID)
-	if !ok {
-		return TierUnknown, fmt.Errorf("retired model %s names successor %s, which is not in the catalog", model.ID, successorID)
+	return model.Tier
+}
+
+func mustSuccessorTiers(retired map[string]string, models []Model) map[string]Tier {
+	tiers, err := successorTiersFor(retired, models)
+	if err != nil {
+		panic(err)
 	}
-	if successor.Tier == TierUnknown {
-		return TierUnknown, fmt.Errorf("retired model %s names successor %s, which has no tier", model.ID, successorID)
+	return tiers
+}
+
+func successorTiersFor(retired map[string]string, models []Model) (map[string]Tier, error) {
+	modelTiers := make(map[string]Tier, len(models))
+	for _, m := range models {
+		modelTiers[m.ID] = m.Tier
 	}
-	return successor.Tier, nil
+	tiers := make(map[string]Tier, len(retired))
+	for retiredID, successorID := range retired {
+		tier, ok := modelTiers[successorID]
+		if !ok {
+			return nil, fmt.Errorf("retired model %s names successor %s, which is not in the catalog", retiredID, successorID)
+		}
+		if tier == TierUnknown {
+			return nil, fmt.Errorf("retired model %s names successor %s, which has no tier", retiredID, successorID)
+		}
+		tiers[retiredID] = tier
+	}
+	return tiers, nil
 }

@@ -30,7 +30,7 @@ type LongContextPrice struct {
 	Above                  *LongContextPrice `json:"above,omitempty"`
 }
 
-func PriceBook() ([]ModelPrice, error) {
+func PriceBook() []ModelPrice {
 	pricedModels := catalog.PricedModels()
 	out := make([]ModelPrice, 0, len(pricedModels))
 	for _, m := range pricedModels {
@@ -48,18 +48,14 @@ func PriceBook() ([]ModelPrice, error) {
 			price.LongContext = longContextPrice(b.Price, b.Price.LongContext, b.Provider)
 			bindings = append(bindings, price)
 		}
-		tier, err := catalog.ReportingTier(m)
-		if err != nil {
-			return nil, err
-		}
 		out = append(out, ModelPrice{
 			ID:            m.ID,
-			Tier:          tier.String(),
+			Tier:          catalog.ReportingTier(m).String(),
 			ContextWindow: m.ContextWindowOrDefault(),
 			Providers:     bindings,
 		})
 	}
-	return out, nil
+	return out
 }
 
 func longContextPrice(price catalog.Pricing, step *catalog.LongContextPricing, provider string) *LongContextPrice {
