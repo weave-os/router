@@ -5,6 +5,7 @@ UPDATE router.model_router_subscription_accounts
    SET enabled = FALSE, health_state = 'reconnect_required'
  WHERE credential_kind = 'access_token';
 ALTER TABLE router.model_router_subscription_accounts
+ DROP CONSTRAINT model_router_subscription_accounts_access_token_expiry,
  DROP COLUMN credential_expires_at,
  DROP COLUMN credential_kind;
 COMMIT;

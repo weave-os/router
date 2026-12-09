@@ -97,8 +97,12 @@ func (r *Runtime) reverifyAccessToken(ctx context.Context, account Account, cred
 	if r.accessTokenVerifier == nil {
 		return RefreshedToken{}, errors.New("subscription access token verification is not configured")
 	}
-	if _, err := r.accessTokenVerifier.VerifySubscriptionAccessToken(ctx, auth.SubscriptionProvider(account.Provider), credentials.RefreshToken); err != nil {
+	identity, err := r.accessTokenVerifier.VerifySubscriptionAccessToken(ctx, auth.SubscriptionProvider(account.Provider), credentials.RefreshToken)
+	if err != nil {
 		return RefreshedToken{}, err
+	}
+	if identity.ExternalAccountID != credentials.ExternalAccountID {
+		return RefreshedToken{}, &providerAccountMismatchError{}
 	}
 	now = r.clock()
 	if !accessTokenLeasable(expiresAt, now) {
@@ -106,10 +110,10 @@ func (r *Runtime) reverifyAccessToken(ctx context.Context, account Account, cred
 	}
 	token := string(credentials.RefreshToken)
 	refreshed := RefreshedToken{AccessToken: token, RefreshToken: token, ExpiresAt: now.Add(accessTokenReverifyEvery)}
-	if expiresAt != nil && expiresAt.Before(refreshed.ExpiresAt) {
+	if expiresAt.Before(refreshed.ExpiresAt) {
 		refreshed.ExpiresAt = *expiresAt
 	}
-	if expiresAt != nil && expiresAt.Sub(now) <= accessTokenExpiryWarning {
+	if expiresAt.Sub(now) <= accessTokenExpiryWarning {
 		observability.FromContext(ctx).Warn("Subscription access token expires soon; the seat owner must replace it",
 			"account_id", account.ID, "provider", account.Provider, "credential_expires_at", *expiresAt,
 			"days_remaining", int(expiresAt.Sub(now).Hours()/24))
@@ -123,5 +127,5 @@ func accessTokenSeatRetired(err error) bool {
 }
 
 func accessTokenLeasable(expiresAt *time.Time, now time.Time) bool {
-	return expiresAt == nil || expiresAt.After(now.Add(poolLeaseAccessTokenMargin))
+	return expiresAt != nil && expiresAt.After(now.Add(poolLeaseAccessTokenMargin))
 }

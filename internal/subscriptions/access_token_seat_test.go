@@ -92,7 +92,7 @@ func TestRuntimeExpiredAccessTokenSeatRequiresReconnect(t *testing.T) {
 }
 
 func TestRuntimeRepeatedAccessTokenRejectionRequiresReconnect(t *testing.T) {
-	store := newAccessTokenSeatStore(time.Time{})
+	store := newAccessTokenSeatStore(time.Now().Add(30 * 24 * time.Hour))
 	clock := &steppedClock{now: time.Now()}
 	runtime := subscriptions.NewRuntime(store, refusingRefresher(t), clock.Now).
 		WithAccessTokenVerifier(accessTokenVerifierFunc(func(context.Context, auth.SubscriptionProvider, []byte) (auth.SubscriptionAccessTokenIdentity, error) {
@@ -160,7 +160,7 @@ func TestManualRefreshOfExpiredAccessTokenSeatRequiresReconnect(t *testing.T) {
 }
 
 func TestManualRefreshOfRepeatedlyRejectedAccessTokenSeatRequiresReconnect(t *testing.T) {
-	store := newAccessTokenSeatStore(time.Time{})
+	store := newAccessTokenSeatStore(time.Now().Add(30 * 24 * time.Hour))
 	clock := &steppedClock{now: time.Now()}
 	var verified atomic.Int32
 	runtime := subscriptions.NewRuntime(store, refusingRefresher(t), clock.Now).
@@ -179,5 +179,31 @@ func TestManualRefreshOfRepeatedlyRejectedAccessTokenSeatRequiresReconnect(t *te
 	require.Error(t, err)
 	require.EqualValues(t, 2, verified.Load())
 	require.False(t, store.accounts[0].Enabled)
+	require.Equal(t, auth.SubscriptionAccountStateReconnectRequired, store.healthStates["account-1"])
+}
+
+func TestRuntimeAccessTokenSeatRejectsADifferentAccount(t *testing.T) {
+	store := newAccessTokenSeatStore(time.Now().Add(30 * 24 * time.Hour))
+	runtime := subscriptions.NewRuntime(store, refusingRefresher(t), time.Now).
+		WithAccessTokenVerifier(accessTokenVerifierFunc(func(context.Context, auth.SubscriptionProvider, []byte) (auth.SubscriptionAccessTokenIdentity, error) {
+			return auth.SubscriptionAccessTokenIdentity{ExternalAccountID: "acct-2:org-1"}, nil
+		}))
+
+	_, _, err := runtime.Lease(context.Background(), testOwner, subscriptions.ProviderClaude, "")
+	require.ErrorIs(t, err, subscriptions.ErrNoAvailableAccount)
+	require.False(t, store.accounts[0].Enabled)
+	require.Equal(t, auth.SubscriptionAccountStateReconnectRequired, store.healthStates["account-1"])
+}
+
+func TestRuntimeAccessTokenSeatWithoutAnExpiryRequiresReconnect(t *testing.T) {
+	store := newAccessTokenSeatStore(time.Time{})
+	runtime := subscriptions.NewRuntime(store, refusingRefresher(t), time.Now).
+		WithAccessTokenVerifier(accessTokenVerifierFunc(func(context.Context, auth.SubscriptionProvider, []byte) (auth.SubscriptionAccessTokenIdentity, error) {
+			t.Error("an access token without an expiry must not be sent to the provider")
+			return auth.SubscriptionAccessTokenIdentity{}, nil
+		}))
+
+	_, _, err := runtime.Lease(context.Background(), testOwner, subscriptions.ProviderClaude, "")
+	require.ErrorIs(t, err, subscriptions.ErrNoAvailableAccount)
 	require.Equal(t, auth.SubscriptionAccountStateReconnectRequired, store.healthStates["account-1"])
 }
