@@ -2,7 +2,6 @@ package proxy
 
 import (
 	"context"
-	"net/http"
 
 	"weave-os/router/internal/billing"
 	"weave-os/router/internal/credentials"
@@ -76,19 +75,6 @@ func hasEnabledPaidBinding(model string, enabled, excluded map[string]struct{}) 
 		}
 	}
 	return false
-}
-
-func includedAttemptRequest(ctx context.Context, s *Service, headers http.Header, request router.Request, includedModels []string, hasFixedTarget bool) (context.Context, router.Request, bool) {
-	attemptModels, lastResort := sessionAttemptModels(ctx, s, headers, includedModels, hasFixedTarget, admittedBy(request))
-	attemptCtx, attemptReq := s.subscriptionStateRequest(ctx, request, attemptModels)
-	if len(attemptReq.Candidates.AllowedModels) == 0 && len(attemptModels) < len(lastResort) {
-		if canSkipHeldPoolToPaid(ctx, s, request) {
-			markHeldPoolsUnavailable(ctx, s, lastResort)
-			return attemptCtx, attemptReq, true
-		}
-		attemptCtx, attemptReq = s.subscriptionStateRequest(ctx, request, lastResort)
-	}
-	return attemptCtx, attemptReq, false
 }
 
 func markHeldPoolsUnavailable(ctx context.Context, s *Service, models []string) {

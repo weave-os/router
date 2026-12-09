@@ -37,6 +37,10 @@ func SessionIDFromHeaders(headers http.Header) string {
 			return id
 		}
 	}
+	xApp, _ := splitEvalClientApp(headers.Get("X-App"))
+	if NormalizeClientApp(xApp, headers.Get("User-Agent")) == ClientAppFreeHand {
+		return NormalizeClientIdentifier(headers.Get("session_id"))
+	}
 	return ""
 }
 

@@ -133,6 +133,19 @@ the synthetic summarizer call and are ignored for it.
 The guard is pinned by
 `TestTurnLoop_HandoverSkippedWhenStoredBYOKKeyIsForAnotherProvider`.
 
+## Client-selected model passthrough
+
+When `X-Weave-Model-Passthrough: 1` marks a request, the router serves the
+client-selected model as-is. One compatibility exception keeps Weave Auto
+subagents routed: on `/v1/messages`, a Claude Code subagent identified by its
+metadata or billing marker requesting `catalog.WeaveAutoSubagentStandInModel`
+is routed instead of passed through. Main-loop
+picks, non-stand-in models, org routing-policy passthrough/assigned modes, and
+blind-experiment arms are unchanged. Owner: `internal/routingpolicy`
+(`ShouldClearClientModelPassthrough`). Removal condition: remove once the
+Claude Code installer no longer advertises a concrete `behavesAs` model for
+Weave Auto or Claude Code sends `weave-auto` for subagents.
+
 ## Force-model name resolution
 
 - Matching is exact up to separator spelling: no prefix, substring or nearest

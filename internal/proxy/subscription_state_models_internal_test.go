@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -959,4 +960,163 @@ func TestSubscriptionStateModelAvailableFollowsLeaseAdmission(t *testing.T) {
 
 func servedOnStateCredits(model string, claudeOnCredits bool) bool {
 	return model == statePaidModel || claudeOnCredits
+}
+
+// contextLimitedIncludedLaneRouter answers like the HMM sidecar when the only
+// subscription model left in a long session cannot hold its context.
+type contextLimitedIncludedLaneRouter struct{}
+
+func (contextLimitedIncludedLaneRouter) Route(ctx context.Context, req router.Request) (router.Decision, error) {
+	if _, paidLane := req.Candidates.AllowedModels[statePaidModel]; !paidLane {
+		return router.Decision{}, fmt.Errorf("hmm_embedding: no eligible candidate: %w", policy.ErrContextWindowExceeded)
+	}
+	return stateModelRouter{}.Route(ctx, req)
+}
+
+func dispatchContextLimitedIncludedLane(t *testing.T, paidModels []string) (servedModels []string, codexCalls int, failed []string, err error) {
+	t.Helper()
+	codex := &fakeClient{name: providers.ProviderOpenAI, outcomes: []fakeOutcome{{writeBytes: []byte("must not be called")}}}
+	paid := &fakeClient{name: providers.ProviderOpenRouter, outcomes: []fakeOutcome{{writeBytes: []byte("paid pin answer")}}}
+	svc := withHMMPorts(NewService(contextLimitedIncludedLaneRouter{}, dispatch.NewClients(map[string]providers.Client{providers.ProviderOpenAI: codex, providers.ProviderOpenRouter: paid}), nil, nil, false, "", "", nil)).
+		WithManagedSubscriptions(&stateModelLeaser{activeProviders: map[subscriptions.Provider]bool{subscriptions.ProviderCodex: true}})
+	svc.credentials.KeyedProviders = map[string]struct{}{providers.ProviderOpenRouter: {}}
+	ctx := context.WithValue(managedSubscriptionTestContext(), credentials.ManagedSubscriptionProvidersContextKey{}, map[auth.SubscriptionProvider]struct{}{auth.SubscriptionProviderCodex: {}})
+	ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenActiveContextKey{}, []string{stateCodexModel})
+	ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenInactiveContextKey{}, paidModels)
+	ctx = requestcontext.WithTurnFailures(ctx)
+	req := router.Request{
+		Candidates:       router.Candidates{AllowedModels: allowedModelsForRequest(ctx)},
+		EnabledProviders: candidates.ModelSet([]string{providers.ProviderOpenAI, providers.ProviderOpenRouter}),
+	}
+	rec := httptest.NewRecorder()
+	buffer := newPreludeBuffer(rec)
+	_, err = fallbackFor(svc).Dispatch(ctx, dispatch.FailoverInputs{
+		Writer: rec, Prelude: buffer, SubscriptionStateRequest: &req,
+		SubscriptionStateWinnerProvider: new(string),
+		InitialDecision:                 router.Decision{Model: statePaidModel, Provider: providers.ProviderOpenRouter},
+		Purpose:                         inference.PurposeOpenAIChatCompletions,
+		BuildAlternative: func(router.Decision) (dispatch.UpstreamAttempt, error) {
+			return func(attemptCtx context.Context, decision router.Decision, client dispatch.Upstream) error {
+				servedModels = append(servedModels, decision.Model)
+				return client.Proxy(attemptCtx, decision, providers.PreparedRequest{}, buffer, httptest.NewRequestWithContext(attemptCtx, http.MethodPost, "/v1/chat/completions", nil))
+			}, nil
+		},
+	})
+	return servedModels, codex.calls, requestcontext.TurnFailedModels(ctx), err
+}
+
+func TestSubscriptionStateContextLimitedIncludedLaneKeepsPaidPin(t *testing.T) {
+	served, codexCalls, failed, err := dispatchContextLimitedIncludedLane(t, []string{stateCodexModel, statePaidModel})
+
+	require.NoError(t, err, "a subscription lane too small for the context falls through to the paid pin")
+	require.Equal(t, []string{statePaidModel}, served)
+	require.Equal(t, 0, codexCalls)
+	require.NotContains(t, failed, statePaidModel, "the paid pin never failed, so it must not be struck for the turn")
+}
+
+func TestSubscriptionStateContextLimitedIncludedLaneWithoutPaidSetReportsOverflow(t *testing.T) {
+	served, _, _, err := dispatchContextLimitedIncludedLane(t, nil)
+
+	require.ErrorIs(t, err, policy.ErrContextWindowExceeded, "with no paid lane the client still gets the overflow signal it compacts on")
+	require.Empty(t, served)
+}
+
+func TestOverflowOverKeepsSpecificFailures(t *testing.T) {
+	overflow := fmt.Errorf("hmm_embedding: %w", policy.ErrContextWindowExceeded)
+	sidecarDown := errors.New("hmm sidecar unavailable")
+	seatRejected := errors.New("codex seat rejected")
+
+	require.ErrorIs(t, overflowOver(overflow, nil, router.ErrAllowlistEmptiesPool), policy.ErrContextWindowExceeded, "an empty paid lane after an included overflow still reports the overflow")
+	require.Equal(t, sidecarDown, overflowOver(overflow, nil, sidecarDown), "an unrelated paid routing failure is not hidden behind the overflow")
+	require.Equal(t, router.ErrAllowlistEmptiesPool, overflowOver(overflow, seatRejected, router.ErrAllowlistEmptiesPool), "a recorded subscription failure keeps its own error")
+	require.Equal(t, sidecarDown, overflowOver(nil, nil, sidecarDown))
+}
+
+func TestSubscriptionStatePreFilteredContextOverflowPreservesOverflowSignal(t *testing.T) {
+	codex := &fakeClient{name: providers.ProviderOpenAI, outcomes: []fakeOutcome{{writeBytes: []byte("must not be called")}}}
+	svc := withHMMPorts(NewService(stateModelRouter{}, dispatch.NewClients(map[string]providers.Client{providers.ProviderOpenAI: codex}), nil, nil, false, "", "", nil)).
+		WithManagedSubscriptions(&stateModelLeaser{activeProviders: map[subscriptions.Provider]bool{subscriptions.ProviderCodex: true}})
+	ctx := context.WithValue(managedSubscriptionTestContext(), credentials.ManagedSubscriptionProvidersContextKey{}, map[auth.SubscriptionProvider]struct{}{auth.SubscriptionProviderCodex: {}})
+	ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenActiveContextKey{}, []string{stateCodexModel})
+	ctx = requestcontext.WithTurnFailures(ctx)
+
+	// When the only included subscription model was pre-filtered out by context
+	// window, subscriptionStateRequest builds an empty AllowedModels set, so
+	// Route returns ErrNoRoutableModels / ErrAllowlistEmptiesPool. With no paid
+	// lane, dispatchSubscriptionStateModels must still report ErrContextWindowExceeded.
+	req := router.Request{
+		Candidates: router.Candidates{
+			AllowedModels:               candidates.ModelSet([]string{stateCodexModel}),
+			ExcludedModels:              candidates.ModelSet([]string{stateCodexModel}),
+			SafetyExcludedModels:        candidates.ModelSet([]string{stateCodexModel}),
+			ContextWindowExcludedModels: candidates.ModelSet([]string{stateCodexModel}),
+		},
+		EnabledProviders: candidates.ModelSet([]string{providers.ProviderOpenAI}),
+	}
+	proxyAttempt := func(router.Decision) (dispatch.UpstreamAttempt, error) {
+		return func(attemptCtx context.Context, decision router.Decision, client dispatch.Upstream) error {
+			return client.Proxy(attemptCtx, decision, providers.PreparedRequest{}, httptest.NewRecorder(), httptest.NewRequestWithContext(attemptCtx, http.MethodPost, "/v1/chat/completions", nil))
+		}, nil
+	}
+	rec := httptest.NewRecorder()
+	buffer := newPreludeBuffer(rec)
+	_, err := fallbackFor(svc).Dispatch(ctx, dispatch.FailoverInputs{
+		Writer: rec, Prelude: buffer, SubscriptionStateRequest: &req,
+		SubscriptionStateWinnerProvider: new(string),
+		InitialDecision:                 router.Decision{Model: statePaidModel, Provider: providers.ProviderOpenRouter},
+		Purpose:                         inference.PurposeOpenAIChatCompletions,
+		BuildAlternative:                proxyAttempt,
+	})
+	require.ErrorIs(t, err, policy.ErrContextWindowExceeded)
+	require.Zero(t, codex.calls)
+
+	// Conversely, when an unrelated model outside the included lane was
+	// pre-filtered for context window, an empty included lane must NOT report
+	// ErrContextWindowExceeded.
+	unrelatedReq := router.Request{
+		Candidates: router.Candidates{
+			AllowedModels:               candidates.ModelSet([]string{stateCodexModel}),
+			ExcludedModels:              candidates.ModelSet([]string{stateCodexModel, "z-ai/glm-5"}),
+			ContextWindowExcludedModels: candidates.ModelSet([]string{"z-ai/glm-5"}),
+		},
+		EnabledProviders: candidates.ModelSet([]string{providers.ProviderOpenAI}),
+	}
+	rec2 := httptest.NewRecorder()
+	buffer2 := newPreludeBuffer(rec2)
+	_, err = fallbackFor(svc).Dispatch(ctx, dispatch.FailoverInputs{
+		Writer: rec2, Prelude: buffer2, SubscriptionStateRequest: &unrelatedReq,
+		SubscriptionStateWinnerProvider: new(string),
+		InitialDecision:                 router.Decision{Model: statePaidModel, Provider: providers.ProviderOpenRouter},
+		Purpose:                         inference.PurposeOpenAIChatCompletions,
+		BuildAlternative:                proxyAttempt,
+	})
+	require.ErrorIs(t, err, router.ErrAllowlistEmptiesPool)
+	require.NotErrorIs(t, err, policy.ErrContextWindowExceeded)
+}
+
+func TestSubscriptionAttemptRequestFallsBackToLastResort(t *testing.T) {
+	svc := withHMMPorts(NewService(stateModelRouter{}, dispatch.NewClients(nil), nil, nil, false, "", "", nil))
+	ctx := requestcontext.WithClientIdentity(managedSubscriptionTestContext(), requestcontext.ClientIdentity{SessionID: "sess-last-resort"})
+	markSubscriptionPoolUnavailable(ctx, subscriptions.ProviderCodex, svc.clock.Now())
+	svc.holdSessionOffSubscriptionPool(ctx, providers.ProviderOpenAI, stateCodexModel)
+	require.Equal(t, []string{stateClaudeModel}, svc.withoutHeldSubscriptionModels(ctx, []string{stateClaudeModel, stateCodexModel}))
+
+	// When the only unheld model is excluded, subscriptionAttemptRequest falls
+	// back to the held last-resort model rather than leaving AllowedModels empty.
+	req := router.Request{
+		Candidates: router.Candidates{
+			ExcludedModels: candidates.ModelSet([]string{stateClaudeModel}),
+		},
+	}
+	_, attemptReq, lastResort, skipToPaid := subscriptionAttemptRequest(ctx, svc, req, nil, []string{stateClaudeModel, stateCodexModel}, false)
+	require.False(t, skipToPaid)
+	require.Equal(t, []string{stateClaudeModel, stateCodexModel}, lastResort)
+	require.Contains(t, attemptReq.Candidates.AllowedModels, stateCodexModel)
+	require.NotContains(t, attemptReq.Candidates.AllowedModels, stateClaudeModel)
+
+	// When the codex plan itself is spent, lastResort drops it so an overflow
+	// check on the emptied lane does not misreport plan exhaustion as overflow.
+	svc.credentials.SessionSpentPlans.Mark(sessionHoldOwner(ctx), subscriptions.ProviderCodex, svc.clock.Now().Add(time.Minute), svc.clock.Now().Add(time.Minute))
+	_, _, spentLastResort, _ := subscriptionAttemptRequest(ctx, svc, req, nil, []string{stateCodexModel}, false)
+	require.Empty(t, spentLastResort)
 }
