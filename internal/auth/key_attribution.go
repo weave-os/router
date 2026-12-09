@@ -26,7 +26,7 @@ type APIKeyAttribution struct {
 }
 
 type APIKeyAttributionRepository interface {
-	UpdateAttribution(ctx context.Context, installationID, id string, value APIKeyAttribution) (*APIKey, APIKeyAttribution, error)
+	UpdateAttribution(ctx context.Context, installationID, id string, attribution APIKeyAttribution) (*APIKey, APIKeyAttribution, error)
 }
 
 func (a APIKeyAttribution) validate(scope APIKeyScope) (APIKeyAttribution, error) {
@@ -44,8 +44,8 @@ func (a APIKeyAttribution) validate(scope APIKeyScope) (APIKeyAttribution, error
 	return APIKeyAttribution{}, ErrInvalidAttribution
 }
 
-func (s *Service) SetAPIKeyAttribution(ctx context.Context, installationID, id string, value APIKeyAttribution) (*APIKey, error) {
-	value, err := value.validate(ScopeRouting)
+func (s *Service) SetAPIKeyAttribution(ctx context.Context, installationID, id string, attribution APIKeyAttribution) (*APIKey, error) {
+	attribution, err := attribution.validate(ScopeRouting)
 	if err != nil {
 		return nil, err
 	}
@@ -53,12 +53,12 @@ func (s *Service) SetAPIKeyAttribution(ctx context.Context, installationID, id s
 	if !ok {
 		return nil, errors.New("API key attribution repository unavailable")
 	}
-	key, previous, err := repo.UpdateAttribution(ctx, installationID, id, value)
+	key, previous, err := repo.UpdateAttribution(ctx, installationID, id, attribution)
 	if err != nil {
 		return nil, err
 	}
 	observability.FromContext(ctx).Info("API key attribution updated", "installation_id", installationID, "key_id", key.ID,
-		"old_kind", previous.Kind, "old_label", previous.Label, "new_kind", value.Kind, "new_label", value.Label, "noop", previous == value)
+		"old_kind", previous.Kind, "old_label", previous.Label, "new_kind", attribution.Kind, "new_label", attribution.Label, "noop", previous == attribution)
 	return key, nil
 }
 
