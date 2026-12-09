@@ -9548,26 +9548,29 @@ weave_transcript_fold='
 weave_transcript_state_file() { # weave_transcript_state_file <transcript>
   local dir="${XDG_CACHE_HOME:-$HOME/.cache}/weave-router/transcripts" slug="${1//[!A-Za-z0-9._-]/_}"
   [ -d "$dir" ] || { mkdir -p "$dir" && chmod 700 "$dir"; } || return 1
-  printf '%s/%s' "$dir" "${slug: -200}"
+  printf '%s/%s' "$dir" "${slug:$(( ${#slug} > 200 ? ${#slug} - 200 : 0 ))}"
 }
 
 weave_scan_transcript() { # weave_scan_transcript <transcript> <state_base>
-  local transcript="$1" state="$2.scan" offset=0 last_len=0 saved="" head result
+  local transcript="$1" state="$2.scan" offset=0 last_len=0 saved="" head="$2.head" result
   if [ -f "$state" ]; then
     { read -r _; read -r _; read -r _; read -r offset; read -r last_len; } <"$state" 2>/dev/null || offset=0
     saved="$state"
   fi
   case "$offset:$last_len" in *[!0-9:]*|:*|*:) offset=0 last_len=0 ;; esac
   [ "$offset" -gt "$last_len" ] || offset=0
-  head="$(head -c 512 "$transcript" 2>/dev/null)"
+  # The prefix goes through a file: as an argument it would be visible to other local users.
+  head -c 512 "$transcript" >"$head" 2>/dev/null || : >"$head"
   result="$state.next"
   tail -c +"$(( offset > 0 ? offset - last_len : 1 ))" "$transcript" 2>/dev/null \
-    | jq -Rrs --rawfile saved "${saved:-/dev/null}" --arg head "$head" --argjson offset "$offset" \
-        --arg prices "$prices" --arg requested "$requested_norm" "$weave_transcript_fold" >"$result" 2>/dev/null
+    | jq -Rrs --rawfile saved "${saved:-/dev/null}" --rawfile head "$head" --argjson offset "$offset" \
+        --arg prices "$prices" --arg requested "$requested_norm" "$weave_transcript_fold" 2>/dev/null \
+    | tr -d '\r' >"$result"
   if [ "$offset" -gt 0 ] && [ "$(head -c 6 "$result" 2>/dev/null)" = "RESCAN" ]; then
     tail -c +1 "$transcript" 2>/dev/null \
-      | jq -Rrs --rawfile saved /dev/null --arg head "$head" --argjson offset 0 \
-          --arg prices "$prices" --arg requested "$requested_norm" "$weave_transcript_fold" >"$result" 2>/dev/null
+      | jq -Rrs --rawfile saved /dev/null --rawfile head "$head" --argjson offset 0 \
+          --arg prices "$prices" --arg requested "$requested_norm" "$weave_transcript_fold" 2>/dev/null \
+      | tr -d '\r' >"$result"
   fi
   { read -r transcript_model; read -r force_state; read -r session_cost_difference; } <"$result" 2>/dev/null
   if [ -n "${session_cost_difference:-}" ] && [ "$session_cost_difference" != "unknown" ]; then
@@ -9581,35 +9584,49 @@ weave_scan_transcript() { # weave_scan_transcript <transcript> <state_base>
 # orphan the render's child processes, so an overlapping render repeats the
 # last line instead of starting a second scan. A lock whose holder is gone, or
 # that has been held for 30s, is reclaimed.
+# Returns 1 while another render holds the lock and 2 when it cannot be taken.
 weave_render_lock() { # weave_render_lock <state_base>
-  local lock="$1.lock" holder mtime now
+  local lock="$1.lock" holder mtime now age
   if ! mkdir "$lock" 2>/dev/null; then
-    read -r holder <"$lock/owner" 2>/dev/null || holder=""
+    [ -d "$lock" ] || return 2
+    { read -r holder <"$lock/owner"; } 2>/dev/null || holder=""
     mtime="$(stat -c %Y "$lock" 2>/dev/null || stat -f %m "$lock" 2>/dev/null)" || mtime=0
     now="$(date +%s 2>/dev/null)" || now=0
-    if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null && [ $(( now - ${mtime:-0} )) -le 30 ]; then
-      return 1
-    fi
+    age=$(( now - ${mtime:-0} ))
+    # A young lock without an owner is still being taken.
+    if [ -z "$holder" ] && [ "$age" -le 5 ]; then return 1; fi
+    if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null && [ "$age" -le 30 ]; then return 1; fi
     mv "$lock" "$lock.dead.$$" 2>/dev/null && rm -rf "$lock.dead.$$" 2>/dev/null
     mkdir "$lock" 2>/dev/null || return 1
   fi
-  printf '%s\n' "$$" >"$lock/owner" 2>/dev/null
+  printf '%s\n' "$$" >"$lock/owner" 2>/dev/null || { rmdir "$lock" 2>/dev/null; return 2; }
   weave_render_lock_dir="$lock"
-  trap 'rm -rf "$weave_render_lock_dir" 2>/dev/null' EXIT
+  trap '{ read -r weave_lock_owner <"$weave_render_lock_dir/owner"; } 2>/dev/null
+    [ "${weave_lock_owner:-}" = "$$" ] && rm -rf "$weave_render_lock_dir" 2>/dev/null' EXIT
 }
 
 weave_render_state=""
 weave_render_lock_dir=""
+weave_lock_owner=""
 if [[ -n "$transcript_path" && -f "$transcript_path" ]]; then
   weave_render_state="$(weave_transcript_state_file "$transcript_path" 2>/dev/null)" || weave_render_state=""
 fi
-if [ -n "$weave_render_state" ] && ! weave_render_lock "$weave_render_state"; then
+weave_render_lock_status=0
+[ -z "$weave_render_state" ] || weave_render_lock "$weave_render_state" || weave_render_lock_status=$?
+if [ "$weave_render_lock_status" -eq 1 ]; then
   cat "$weave_render_state.line" 2>/dev/null
   exit 0
+fi
+# Without a writable cache, scan the whole transcript in a scratch directory.
+weave_scratch=""
+if [[ -n "$transcript_path" && -f "$transcript_path" ]] && { [ -z "$weave_render_state" ] || [ "$weave_render_lock_status" -ne 0 ]; }; then
+  weave_scratch="$(mktemp -d 2>/dev/null)" || weave_scratch=""
+  weave_render_state="${weave_scratch:+$weave_scratch/transcript}"
 fi
 
 if [ -n "$weave_render_state" ]; then
   weave_scan_transcript "$transcript_path" "$weave_render_state"
+  [ -z "$weave_scratch" ] || { rm -rf "$weave_scratch"; weave_render_state=""; }
   if [[ "$transcript_model" == "<synthetic>" ]]; then
     # CC stamps message.model = "<synthetic>" on assistant turns it generated
     # locally (errored requests, cancellations, tool-only stubs) instead of a

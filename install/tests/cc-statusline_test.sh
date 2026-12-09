@@ -1115,7 +1115,7 @@ scan_turn() { # scan_turn <id> <model> <input_tokens> [filler_bytes]
 }
 transcript_slug() { # mirrors the state-file slug in cc-statusline.sh
   local slug="${1//[!A-Za-z0-9._-]/_}"
-  printf '%s' "${slug: -200}"
+  printf '%s' "${slug:$(( ${#slug} > 200 ? ${#slug} - 200 : 0 ))}"
 }
 
 c="$work/scan"; mkdir -p "$c"
@@ -1185,6 +1185,46 @@ check "an overlapping render repeats the last line" "$(scan_render "$c/warm" "$t
 kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
 check_contains "a dead render's lock is reclaimed" "$(scan_render "$c/warm" "$t")" "served sonnet-4-5"
 check "a finished render releases its lock" "$(test -d "$lock" && echo held || echo free)" "free"
+mkdir -p "$lock"
+check "a young lock without an owner is still being taken" "$(scan_render "$c/warm" "$t")" \
+  "$(sed 's/\x1b\[[0-9;]*m//g' "${lock%.lock}.line")"
+check "a young lock without an owner is not reclaimed" "$(test -d "$lock" && echo held || echo free)" "held"
+rmdir "$lock"
+
+# Without a writable cache the transcript is still scanned, just not saved.
+: > "$c/not-a-dir"
+check_contains "a cache that cannot be created still scans the transcript" \
+  "$(scan_render "$c/not-a-dir" "$t")" "served sonnet-4-5"
+if [ "$(id -u)" != 0 ]; then
+  ro="$c/read-only"; scan_render "$ro" "$t" >/dev/null
+  chmod 500 "$ro/weave-router/transcripts"
+  check_contains "a cache that cannot be written still scans the transcript" \
+    "$(scan_render "$ro" "$t")" "served sonnet-4-5"
+  chmod 700 "$ro/weave-router/transcripts"
+fi
+
+# A jq.exe that ends lines with CRLF must not break resuming the transcript fold.
+# The transcript prefix must not reach any process's arguments.
+mkdir -p "$c/crlf"
+cat > "$c/crlf/jq" <<SHIM
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$c/jq-args"
+case "\$*" in
+  *"--rawfile saved"*) "$(command -v jq)" "\$@" | sed 's/\$/\r/' ;;
+  *) exec "$(command -v jq)" "\$@" ;;
+esac
+SHIM
+chmod +x "$c/crlf/jq"
+crlf_t="$c/crlf.jsonl"
+{ printf '{"type":"user","message":{"content":"private-prompt-marker"}}\n'; scan_turn msg_h claude-sonnet-4-5 10; } > "$crlf_t"
+PATH="$c/crlf:$PATH" scan_render "$c/crlf-cache" "$crlf_t" >/dev/null
+scan_turn msg_i claude-haiku-4-5 10 >> "$crlf_t"
+out="$(PATH="$c/crlf:$PATH" scan_render "$c/crlf-cache" "$crlf_t")"
+check_contains "a CRLF jq still renders the latest model" "$out" "served haiku-4-5"
+check "a CRLF jq saves a resumable offset" \
+  "$(sed -n 4p "$c/crlf-cache/weave-router/transcripts/$(transcript_slug "$crlf_t").scan")" "$(wc -c < "$crlf_t" | tr -d ' ')"
+check "the transcript prefix is not passed as an argument" \
+  "$(grep -c private-prompt-marker "$c/jq-args")" "0"
 
 # An unreachable display-settings endpoint is retried after a pause, not on
 # every render.
