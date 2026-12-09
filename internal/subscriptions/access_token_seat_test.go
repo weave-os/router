@@ -196,6 +196,19 @@ func TestRuntimeAccessTokenSeatRejectsADifferentAccount(t *testing.T) {
 	require.Equal(t, auth.SubscriptionAccountStateReconnectRequired, store.healthStates["account-1"])
 }
 
+func TestManualRefreshOfAccessTokenSeatForADifferentAccountRequiresReconnect(t *testing.T) {
+	store := newAccessTokenSeatStore(time.Now().Add(30 * 24 * time.Hour))
+	runtime := subscriptions.NewRuntime(store, refusingRefresher(t), time.Now).
+		WithAccessTokenVerifier(accessTokenVerifierFunc(func(context.Context, auth.SubscriptionProvider, []byte) (auth.SubscriptionAccessTokenIdentity, error) {
+			return auth.SubscriptionAccessTokenIdentity{ExternalAccountID: "acct-2:org-1"}, nil
+		}))
+
+	_, err := runtime.RefreshAccount(context.Background(), testOwner, "account-1")
+	require.Error(t, err)
+	require.False(t, store.accounts[0].Enabled)
+	require.Equal(t, auth.SubscriptionAccountStateReconnectRequired, store.healthStates["account-1"])
+}
+
 func TestRuntimeAccessTokenSeatWithoutAnExpiryRequiresReconnect(t *testing.T) {
 	store := newAccessTokenSeatStore(time.Time{})
 	runtime := subscriptions.NewRuntime(store, refusingRefresher(t), time.Now).
