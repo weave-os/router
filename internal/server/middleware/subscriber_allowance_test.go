@@ -298,7 +298,7 @@ func runSubscriberOrganizationBillingChain(
 	})
 	engine.Use(middleware.WithSubscriberAllowance(allowanceService, credentials.RequestPresentsCoveringSubscription))
 	engine.Use(middleware.WithBalanceCheck(billingService, billing.MinBalanceMicros, credentials.RequestHasCustomerFunding))
-	engine.Use(middleware.WithAPIKeySpendCap(billingService, credentials.RequestHasCustomerFunding))
+	engine.Use(middleware.WithAPIKeySpendCap(billingService, credentials.RequestHasCustomerFunding, credentials.RequestPresentsCoveringSubscription))
 	engine.Use(middleware.WithOrgMonthlySpendCap(billingService, credentials.RequestHasCustomerFunding))
 	reached := false
 	engine.POST("/v1/messages", func(c *gin.Context) {
