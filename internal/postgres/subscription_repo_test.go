@@ -780,7 +780,7 @@ func TestSubscriptionAccessTokenSeatRoundTripsItsKindAndExpiry(t *testing.T) {
 	expiresAt := time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC)
 
 	account, _, err := repo.UpsertSubscriptionAccount(ctx, auth.CreateSubscriptionAccountParams{
-		Owner: owner, Provider: auth.SubscriptionProviderCodex, ExternalAccountID: "workspace-one", ProviderUserID: "synthetic-provider-user",
+		Owner: owner, Provider: auth.SubscriptionProviderClaude, ExternalAccountID: "account-one:org-one",
 		RefreshToken: []byte("access-token-ciphertext"), CredentialKind: auth.SubscriptionCredentialAccessToken, CredentialExpiresAt: &expiresAt,
 	})
 	require.NoError(t, err)
@@ -803,7 +803,7 @@ func TestSubscriptionAccessTokenSeatRoundTripsItsKindAndExpiry(t *testing.T) {
 	assert.True(t, expiresAt.Equal(*accounts[0].CredentialExpiresAt))
 
 	reconnected, _, err := repo.UpsertSubscriptionAccount(ctx, auth.CreateSubscriptionAccountParams{
-		Owner: owner, Provider: auth.SubscriptionProviderCodex, ExternalAccountID: "workspace-one", ProviderUserID: "synthetic-provider-user",
+		Owner: owner, Provider: auth.SubscriptionProviderClaude, ExternalAccountID: "account-one:org-one",
 		RefreshToken: []byte("refresh-token-ciphertext"),
 	})
 	require.NoError(t, err)
