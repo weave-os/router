@@ -392,7 +392,7 @@ def test_conflicting_openrouter_tap_recovery_is_deterministic(
         assert arm_spend_usd(by_arm["openrouter-beta"]) is None
 
 
-def test_same_arm_duplicate_untrusted_stream_ids_bill_once(
+def test_same_arm_duplicate_untrusted_stream_ids_mark_incomplete(
     tmp_path: Path, write_trial: TrialWriter
 ) -> None:
     job = tmp_path / "run--router"
@@ -415,11 +415,13 @@ def test_same_arm_duplicate_untrusted_stream_ids_bill_once(
         tap_rows=[],
     )
     (summary,) = report.arms
+    # Winner still recovers the rows once, but the loser is flagged so Cost is incomplete.
     assert summary.router_billed_usd == pytest.approx(3.0)
     assert summary.unattributed_router_billed_usd == pytest.approx(3.0)
-    assert summary.trials_with_spend_claimed_elsewhere == []
-    assert summary.suppress_list_price_fallback is False
-    assert arm_spend_usd(summary) == pytest.approx(3.0)
+    assert "z__late" in summary.trials_with_spend_claimed_elsewhere
+    assert summary.suppress_list_price_fallback is True
+    assert arm_spend_usd(summary) is None
+    assert "incomplete" in render_markdown(report)
 
 
 def test_claimed_stream_id_is_not_listed_as_missing_router_rows(

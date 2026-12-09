@@ -278,9 +278,8 @@ def summarize_arm(
                 continue
             stream_owner = router_stream_owners.get(stream_id)
             if stream_owner != (arm.name, trial.trial_name):
-                if stream_owner and stream_owner[0] == arm.name:
-                    # Same-arm untrusted winner recovers once; arm total stays complete.
-                    continue
+                # Including same-arm duplicates: one trial recovers, the other is
+                # flagged so the arm cost is marked incomplete, not silently partial.
                 _record_unrecovered_or_elsewhere(
                     trial_name=trial.trial_name,
                     has_rows=bool(rows_by_session.get(stream_id)),
@@ -324,8 +323,6 @@ def summarize_arm(
                 continue
             stream_owner = tap_stream_owners.get(stream_id)
             if stream_owner != (arm.name, trial.trial_name):
-                if stream_owner and stream_owner[0] == arm.name:
-                    continue
                 _record_unrecovered_or_elsewhere(
                     trial_name=trial.trial_name,
                     has_rows=bool(tap_matches),
