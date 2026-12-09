@@ -1,13 +1,13 @@
 package policy
 
 func preferenceRanks(models []string) map[string]*int {
-	result := make(map[string]*int, len(models))
+	ranks := make(map[string]*int, len(models))
 	for rank, model := range models {
-		if _, exists := result[model]; exists {
+		if _, exists := ranks[model]; exists {
 			continue
 		}
 		rankCopy := rank
-		result[model] = &rankCopy
+		ranks[model] = &rankCopy
 	}
-	return result
+	return ranks
 }
