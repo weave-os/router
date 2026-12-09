@@ -108,7 +108,7 @@ func TestJudgeForceModelPinDropsUnsignedToolHistoryOffTheGeminiWire(t *testing.T
 	assert.Equal(t, "excluded", verdict.DropReason)
 }
 
-func TestForcedPinEligibleServesPastUnsignedToolHistoryOnlyOnTheGeminiWire(t *testing.T) {
+func TestForcedPinEligibleServesPastUnsignedToolHistoryOnGeminiAndOpenAICompatWires(t *testing.T) {
 	var req router.Request
 	req.Candidates.ExcludedModels = map[string]struct{}{router.ModelGemini4Neon: {}}
 	req.Candidates.UnsignedHistoryExcludedModels = map[string]struct{}{router.ModelGemini4Neon: {}}

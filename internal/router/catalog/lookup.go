@@ -86,6 +86,16 @@ func ResolveBinding(id string, available map[string]struct{}) (ProviderBinding, 
 func RoutableBindings(m Model) []ProviderBinding {
 	out := make([]ProviderBinding, 0, len(m.Providers))
 	for _, b := range m.Providers {
+		if !b.SubscriptionOverflowOnly && !b.ForceModelOnly {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+func ForceServableBindings(m Model) []ProviderBinding {
+	out := make([]ProviderBinding, 0, len(m.Providers))
+	for _, b := range m.Providers {
 		if !b.SubscriptionOverflowOnly {
 			out = append(out, b)
 		}
@@ -221,15 +231,27 @@ type IndexedBinding struct {
 }
 
 func EnumerateBindings(id string, available map[string]struct{}) []IndexedBinding {
+	return enumerateBindings(id, available, false)
+}
+
+func EnumerateBindingsForForcedTurn(id string, available map[string]struct{}) []IndexedBinding {
+	return enumerateBindings(id, available, true)
+}
+
+func enumerateBindings(id string, available map[string]struct{}, includeForceModelOnly bool) []IndexedBinding {
 	m, ok := ByID(id)
 	if !ok {
 		return nil
 	}
 	out := make([]IndexedBinding, 0, len(m.Providers))
 	for index, b := range m.Providers {
-		if _, ok := available[b.Provider]; ok && !b.SubscriptionOverflowOnly {
-			out = append(out, IndexedBinding{Index: index, ProviderBinding: b})
+		if _, ok := available[b.Provider]; !ok || b.SubscriptionOverflowOnly {
+			continue
 		}
+		if b.ForceModelOnly && !includeForceModelOnly {
+			continue
+		}
+		out = append(out, IndexedBinding{Index: index, ProviderBinding: b})
 	}
 	return out
 }

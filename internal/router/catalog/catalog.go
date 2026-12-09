@@ -44,6 +44,7 @@ type ProviderBinding struct {
 	MaxImagesPerRequest      int
 	ContextWindow            int
 	SubscriptionOverflowOnly bool
+	ForceModelOnly           bool
 }
 
 type ToolUseQuality int

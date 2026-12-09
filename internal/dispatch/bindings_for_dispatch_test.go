@@ -134,3 +134,37 @@ func TestOrderedBindingsCustomerKeyedAlternativesPrecedeDeploymentKeys(t *testin
 	}
 	assert.Equal(t, []string{providers.ProviderOpenRouter, providers.ProviderWafer, providers.ProviderFireworks}, providersOf(dispatch.OrderedBindings(req)))
 }
+
+func TestOrderedBindingsForcedTurnReachesForceModelOnlyBinding(t *testing.T) {
+	req := dispatch.BindingRequest{
+		Decision:                 router.Decision{Model: router.ModelGemini4Neon, Provider: providers.ProviderOpenRouter},
+		DeploymentKeyedProviders: keyed(providers.ProviderOpenRouter),
+		UserForced:               true,
+	}
+	got := dispatch.OrderedBindings(req)
+	require.NotEmpty(t, got)
+	assert.Equal(t, providers.ProviderOpenRouter, got[0].Provider)
+	assert.Equal(t, "google/gemini-4-neon", got[0].UpstreamID)
+
+	req.UserForced = false
+	req.ForceModel = true
+	assert.NotEmpty(t, dispatch.OrderedBindings(req))
+}
+
+func TestOrderedBindingsUnforcedTurnSkipsForceModelOnlyFallbacks(t *testing.T) {
+	got := dispatch.OrderedBindings(dispatch.BindingRequest{
+		Decision:                 router.Decision{Model: router.ModelGemini4Neon, Provider: providers.ProviderGoogle},
+		DeploymentKeyedProviders: keyed(providers.ProviderOpenRouter),
+	})
+	for _, b := range got {
+		assert.NotEqual(t, providers.ProviderOpenRouter, b.Provider, "unforced failover must not reach the force-only OpenRouter binding")
+	}
+}
+
+func TestOrderedBindingsWithoutKeyedSetHydratesCatalogBinding(t *testing.T) {
+	got := dispatch.OrderedBindings(dispatch.BindingRequest{
+		Decision: router.Decision{Model: router.ModelGemini4Neon, Provider: providers.ProviderOpenRouter},
+	})
+	require.Len(t, got, 1)
+	assert.Equal(t, "google/gemini-4-neon", got[0].UpstreamID)
+}

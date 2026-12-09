@@ -1011,11 +1011,14 @@ func resolveOpenAIOverrides(body []byte, opts EmitOptions) EmitOverrides {
 	supportsReasoning := opts.Capabilities.Supports(router.CapReasoning)
 
 	if supportsReasoning {
-		for _, key := range []string{"stop", "presence_penalty", "frequency_penalty"} {
+		for _, key := range []string{"presence_penalty", "frequency_penalty"} {
 			if gjson.GetBytes(body, key).Exists() {
 				ov.DeleteKeys = append(ov.DeleteKeys, key)
 			}
 		}
+	}
+	if opts.Capabilities.Supports(router.CapRejectsStopSequences) && gjson.GetBytes(body, "stop").Exists() {
+		ov.DeleteKeys = append(ov.DeleteKeys, "stop")
 	}
 
 	if !samplersAccepted(opts) {
