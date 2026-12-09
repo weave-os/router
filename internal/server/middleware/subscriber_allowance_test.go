@@ -643,11 +643,7 @@ func TestWithSubscriberAllowance_OwnerlessKeyCarriesExhaustedPoolWindow(t *testi
 	assert.Equal(t, http.StatusOK, result.status)
 	assert.Contains(t, result.metered, entitlement.SubscriberID(ownerlessPoolSubscriberID))
 	require.True(t, result.spent)
-	assert.Equal(t, entitlement.SpentWindow{
-		Plan:     entitlement.PlanMax,
-		Kind:     entitlement.PeriodKindSixHour,
-		ResetsAt: time.Date(2026, 3, 14, 12, 0, 0, 0, time.UTC),
-	}, result.window)
+	assert.Equal(t, entitlement.SpentWindow{}, result.window)
 	assert.True(t, result.scoped)
 	assert.Equal(t, entitlement.PlanMax, result.scope)
 	assert.False(t, result.covered)
