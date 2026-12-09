@@ -132,25 +132,13 @@ func buildCatalogExport() ([]byte, error) {
 	return append(encoded, '\n'), nil
 }
 
-func reportingTier(model catalog.Model) (catalog.Tier, error) {
-	successorID, retired := catalog.RetiredModels[model.ID]
-	if model.Tier != catalog.TierUnknown || !retired {
-		return model.Tier, nil
-	}
-	successor, ok := catalog.ByID(successorID)
-	if !ok {
-		return catalog.TierUnknown, fmt.Errorf("retired model %s names successor %s, which is not in the catalog", model.ID, successorID)
-	}
-	return successor.Tier, nil
-}
-
 func exportModel(model catalog.Model, routable bool) (exportedModel, error) {
 	primary := model.Providers[0]
 	price, err := exportPrice(primary.Price, primary.Provider)
 	if err != nil {
 		return exportedModel{}, fmt.Errorf("model %s: %w", model.ID, err)
 	}
-	tier, err := reportingTier(model)
+	tier, err := catalog.ReportingTier(model)
 	if err != nil {
 		return exportedModel{}, err
 	}

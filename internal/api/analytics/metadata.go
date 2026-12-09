@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"weave-os/router/internal/analytics"
+	"weave-os/router/internal/observability"
 
 	"github.com/gin-gonic/gin"
 )
@@ -48,6 +49,12 @@ type modelsResponse struct {
 
 func ModelsHandler() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		c.JSON(http.StatusOK, modelsResponse{Models: analytics.PriceBook()})
+		models, err := analytics.PriceBook()
+		if err != nil {
+			observability.FromGin(c).Error("Price book build failed", "err", err)
+			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "price_book_failed"})
+			return
+		}
+		c.JSON(http.StatusOK, modelsResponse{Models: models})
 	}
 }
