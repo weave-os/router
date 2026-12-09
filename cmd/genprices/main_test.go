@@ -195,6 +195,33 @@ func TestCatalogExportGivesRetiredModelsTheirSuccessorTier(t *testing.T) {
 	}
 }
 
+func TestCatalogExportNamesEachRetiredModelsRoutableSuccessor(t *testing.T) {
+	encoded, err := buildCatalogExport()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var export catalogExport
+	if err := json.Unmarshal(encoded, &export); err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]exportedModel{}
+	for _, model := range export.Models {
+		byID[model.ID] = model
+	}
+	for _, model := range export.Models {
+		want := catalog.RetiredModels[model.ID]
+		if model.Successor != want {
+			t.Fatalf("model %s exports successor %q, want %q", model.ID, model.Successor, want)
+		}
+		if want == "" {
+			continue
+		}
+		if successor := byID[want]; !successor.Routable || successor.RosterID == "" {
+			t.Fatalf("retired model %s names successor %s, which is not exported as a routable model with a roster ID", model.ID, want)
+		}
+	}
+}
+
 func TestCatalogExportLongContextUsesEffectiveCacheMultipliers(t *testing.T) {
 	model := catalog.Model{ID: "long-context-default-cache", Providers: []catalog.ProviderBinding{{
 		Provider: "anthropic",

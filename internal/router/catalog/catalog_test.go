@@ -692,10 +692,12 @@ func TestReportingTierKeepsOwnTierAndOtherwiseBorrowsTheSuccessors(t *testing.T)
 	assert.Equal(t, TierUnknown, ReportingTier(Model{ID: "not-a-retired-model"}))
 }
 
-func TestRetiredModelsNameTieredSuccessors(t *testing.T) {
+func TestRetiredModelsNameRoutableTieredSuccessors(t *testing.T) {
 	for retired, successorID := range RetiredModels {
 		successor, ok := ByID(successorID)
-		require.True(t, ok, "retired model %s names successor %s, which is not in the catalog", retired, successorID)
+		require.True(t, ok, "retired model %s names successor %s, which is not a routable catalog model", retired, successorID)
+		assert.NotEmpty(t, RoutableBindings(successor), "retired model %s names successor %s, which has no routable provider binding", retired, successorID)
+		assert.NotContains(t, RetiredModels, successorID, "retired model %s names successor %s, which is itself retired", retired, successorID)
 		assert.NotEqual(t, TierUnknown, successor.Tier, "retired model %s names successor %s, which has no tier", retired, successorID)
 	}
 }
