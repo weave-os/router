@@ -211,9 +211,11 @@ def test_conflicting_untrusted_stream_ids_are_owned_deterministically(
         # Winning arm is lexicographically first: router before router-sol.
         assert by_arm["router"].router_billed_usd == pytest.approx(7.0)
         assert by_arm["router"].unattributed_router_billed_usd == pytest.approx(7.0)
-        assert by_arm["router-sol"].router_billed_usd == pytest.approx(0.0)
-        assert by_arm["router-sol"].unattributed_router_billed_usd == pytest.approx(0.0)
-        assert "a__early" in by_arm["router-sol"].sessions_without_router_rows
+        assert by_arm["router-sol"].router_billed_usd is None
+        assert by_arm["router-sol"].unattributed_router_billed_usd is None
+        assert "a__early" not in by_arm["router-sol"].sessions_without_router_rows
+        assert "a__early" in by_arm["router-sol"].trials_with_spend_claimed_elsewhere
+        assert arm_spend_usd(by_arm["router-sol"]) is None
         assert sum((s.router_billed_usd or 0.0) for s in by_arm.values()) == pytest.approx(7.0)
 
 
@@ -309,9 +311,10 @@ def test_conflicting_openrouter_tap_recovery_is_deterministic(
         # "openrouter" < "openrouter-beta"
         assert by_arm["openrouter"].tap_cost_usd == pytest.approx(6.0)
         assert by_arm["openrouter"].unattributed_tap_cost_usd == pytest.approx(6.0)
-        assert by_arm["openrouter-beta"].tap_cost_usd == pytest.approx(0.0)
-        assert by_arm["openrouter-beta"].unattributed_tap_cost_usd == pytest.approx(0.0)
-        assert arm_spend_usd(by_arm["openrouter-beta"]) == pytest.approx(0.0)
+        assert by_arm["openrouter-beta"].tap_cost_usd is None
+        assert by_arm["openrouter-beta"].unattributed_tap_cost_usd is None
+        assert "a__early" in by_arm["openrouter-beta"].trials_with_spend_claimed_elsewhere
+        assert arm_spend_usd(by_arm["openrouter-beta"]) is None
 
 
 def test_same_arm_duplicate_untrusted_stream_ids_bill_once(
@@ -339,8 +342,10 @@ def test_same_arm_duplicate_untrusted_stream_ids_bill_once(
     (summary,) = report.arms
     assert summary.router_billed_usd == pytest.approx(3.0)
     assert summary.unattributed_router_billed_usd == pytest.approx(3.0)
-    assert "z__late" in summary.sessions_without_router_rows
+    assert "z__late" in summary.trials_with_spend_claimed_elsewhere
+    assert "z__late" not in summary.sessions_without_router_rows
     assert "a__early" not in summary.sessions_without_router_rows
+    assert "a__early" not in summary.trials_with_spend_claimed_elsewhere
 
 
 def test_claimed_stream_id_is_not_listed_as_missing_router_rows(
