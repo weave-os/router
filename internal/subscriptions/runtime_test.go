@@ -182,11 +182,11 @@ func (s *runtimeStore) LoadSubscriptionCredentials(_ context.Context, _ auth.Sub
 	defer s.mu.Unlock()
 	enabled := true
 	var cooldownUntil *time.Time
-	var providerUserID string
+	var providerUserID, externalAccountID string
 	var state auth.SubscriptionAccountState
 	for _, account := range s.accounts {
 		if account.ID == accountID {
-			providerUserID = account.ProviderUserID
+			providerUserID, externalAccountID = account.ProviderUserID, account.ExternalAccountID
 			state = account.State
 			enabled = account.Enabled
 			cooldownUntil = account.CooldownUntil
@@ -194,6 +194,7 @@ func (s *runtimeStore) LoadSubscriptionCredentials(_ context.Context, _ auth.Sub
 		}
 	}
 	credentials := auth.SubscriptionCredentials{
+		ExternalAccountID:   externalAccountID,
 		ProviderUserID:      providerUserID,
 		RefreshToken:        append([]byte(nil), s.refreshTokens[accountID]...),
 		AccessToken:         append([]byte(nil), s.accessTokens[accountID]...),

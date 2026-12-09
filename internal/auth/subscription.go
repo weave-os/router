@@ -367,6 +367,7 @@ func (s *Service) LoadSubscriptionCredentials(ctx context.Context, owner Subscri
 		return SubscriptionCredentials{}, err
 	}
 	credentials := SubscriptionCredentials{
+		ExternalAccountID:   credentialRecord.ExternalAccountID,
 		ProviderUserID:      credentialRecord.ProviderUserID,
 		RefreshToken:        refreshToken,
 		TokenRefreshVersion: credentialRecord.TokenRefreshVersion,

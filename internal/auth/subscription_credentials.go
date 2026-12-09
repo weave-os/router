@@ -24,6 +24,7 @@ type SubscriptionCredentialRecord struct {
 }
 
 type SubscriptionCredentials struct {
+	ExternalAccountID    string
 	ProviderUserID       string
 	RefreshToken         []byte
 	AccessToken          []byte
