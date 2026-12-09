@@ -17,6 +17,7 @@ type BindingRequest struct {
 	ImageCount               int
 	UserForced               bool
 	ForceModel               bool
+	Cooled                   map[string]bool
 }
 
 func OrderedBindings(req BindingRequest) []catalog.ProviderBinding {
@@ -64,10 +65,29 @@ func OrderedBindings(req BindingRequest) []catalog.ProviderBinding {
 			decision.Metadata.BindingIndex,
 		)
 		if found {
-			return customerKeyedFirst(bindings, req.CustomerKeyedProviders)
+			return cooledLast(customerKeyedFirst(bindings, req.CustomerKeyedProviders), req.Cooled)
 		}
 	}
-	return customerKeyedFirst(withPrimaryFirst(bindings, primary, primaryExcluded), req.CustomerKeyedProviders)
+	return cooledLast(customerKeyedFirst(withPrimaryFirst(bindings, primary, primaryExcluded), req.CustomerKeyedProviders), req.Cooled)
+}
+
+func cooledLast(bindings []catalog.ProviderBinding, cooled map[string]bool) []catalog.ProviderBinding {
+	if len(bindings) < 2 || len(cooled) == 0 {
+		return bindings
+	}
+	ordered := make([]catalog.ProviderBinding, 0, len(bindings))
+	deferred := make([]catalog.ProviderBinding, 0, len(bindings))
+	for _, binding := range bindings {
+		if cooled[binding.Provider] {
+			deferred = append(deferred, binding)
+		} else {
+			ordered = append(ordered, binding)
+		}
+	}
+	if len(ordered) == 0 {
+		return bindings
+	}
+	return append(ordered, deferred...)
 }
 
 func customerKeyedFirst(bindings []catalog.ProviderBinding, customerKeyed map[string]struct{}) []catalog.ProviderBinding {

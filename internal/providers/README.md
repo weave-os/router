@@ -29,7 +29,7 @@ Other classifiers gate narrower decisions and are deliberately not `IsRetryable`
 
 | Signal | Meaning | Licenses |
 | --- | --- | --- |
-| `IsUpstreamModelNotFound` (404), `IsUpstreamProviderBillingBlocked` (402) | fatal for the binding, not the model | cross-binding failover |
+| `IsUpstreamModelNotFound` (404), `IsUpstreamProviderBillingBlocked` (402) | fatal for the binding, not the model | cross-binding failover; a buffered model-not-found 404 cools that shared deployment-key binding for five minutes per replica |
 | `IsUpstreamSchemaRejection`, `IsUpstreamThoughtSignatureRejection` | a provider's grammar compiler, or Gemini's opaque thought signature, rejects what another binding accepts | cross-binding rescue |
 | `IsUpstreamCapabilityRejection` | the model cannot serve a modality the request carries; every binding rejects it identically | nothing |
 | `IsUpstreamOutputConfigFormatRejection`, `IsUpstreamPromptCacheKeyRejection` | the upstream's schema has no such field | one stripped retry |
@@ -38,6 +38,8 @@ Other classifiers gate narrower decisions and are deliberately not `IsRetryable`
 | `IsUpstreamCyberPolicyRefusal` | OpenAI's cybersecurity classifier declined; matched by code or message because streamed error events carry only the message | rescue elsewhere |
 
 Prose classifiers substring-match upstream bodies; keep their phrases narrow, because a loose match either rescues a malformed request onto another provider (masking the bug) or fires on ordinary validation errors. `ContainsCyberPolicyRefusal` does not match the broader `invalid_prompt`/content-filter codes, since a different model would decline those too.
+
+Binding cooldowns apply only to shared deployment-key attempts, never BYOK, client, gateway or subscription credentials. A success clears the cooldown; after expiry the binding is tried again. The cooldown moves it behind healthy siblings without removing it.
 
 `IsHTTP2ConnectionLoss` matches stream resets, GOAWAY, connection errors and unanswered keepalive pings. net/http's bundled HTTP/2 client returns unexported copies of the x/net error types, so all but `StreamError` are matched by message text.
 

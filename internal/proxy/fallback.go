@@ -58,6 +58,7 @@ func (s *Service) resolveBindingsForDispatch(ctx context.Context, decision route
 		ImageCount: requestcontext.RequestImageCountFromContext(ctx),
 		UserForced: routingpolicy.IsUserForcedReason(decision.Reason),
 		ForceModel: decision.UserForcedModel(),
+		Cooled:     s.engine.CooledProviders(decision.Model, s.clock.Now()),
 	}
 	if s.shouldFailover(ctx) && s.credentials.KeyedProviders != nil {
 		req.DeploymentKeyedProviders = s.credentials.KeyedProviders

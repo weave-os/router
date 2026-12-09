@@ -63,6 +63,11 @@ The same Go scorer produces `/v1/router/routing-distribution` and the per-arm
 scores used by effort hysteresis. WPI is a normalized evaluation-workload axis,
 not a billing rate; preview dollars always come from catalog serving prices.
 
+Dispatch preserves the selected arm's binding as first choice unless that
+provider binding is in the local model-not-found cooldown. In that case, a
+healthy sibling binding takes the first attempt; the cooled binding remains as
+the trailing fallback and is retried after its cooldown expires.
+
 Selection is **fail-closed**. A classifier response that is not classifier facts
 (for example a `policy_router_v1` decision), or a ranked fallback holding
 no eligible arm, is rejected as a classifier outage and the turn returns HTTP
