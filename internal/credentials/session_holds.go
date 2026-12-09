@@ -26,6 +26,7 @@ var sessionHoldBackoff = []time.Duration{
 type SessionHold struct {
 	HeldUntil time.Time
 	Strikes   int
+	unsaved   bool
 }
 
 type SessionHoldStore interface {
@@ -60,16 +61,18 @@ func (h *SubscriptionSessionHolds) HoldAdaptive(ctx context.Context, owner strin
 	}
 	duration := sessionHoldDuration(strikes)
 	until := now.Add(duration)
-	h.mu.Lock()
-	h.cache().Add(sessionHoldKey(owner, pool), SessionHold{HeldUntil: until, Strikes: strikes})
-	h.mu.Unlock()
+	entry := SessionHold{HeldUntil: until, Strikes: strikes}
 	if h.Store != nil {
 		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sessionHoldStoreTimeout)
 		defer cancel()
 		if err := h.Store.UpsertSessionHold(writeCtx, owner, pool, until, strikes); err != nil {
+			entry.unsaved = true
 			observability.FromContext(ctx).Warn("Failed to persist session subscription hold", "pool", pool, "err", err)
 		}
 	}
+	h.mu.Lock()
+	h.cache().Add(sessionHoldKey(owner, pool), entry)
+	h.mu.Unlock()
 	return duration, strikes
 }
 
@@ -99,9 +102,9 @@ func (h *SubscriptionSessionHolds) Release(ctx context.Context, owner string, po
 func (h *SubscriptionSessionHolds) Reset(ctx context.Context, owner string, pool subscriptions.Provider) {
 	key := sessionHoldKey(owner, pool)
 	h.mu.Lock()
-	hadLocal := h.cache().Remove(key)
+	h.cache().Remove(key)
 	h.mu.Unlock()
-	if !hadLocal || h.Store == nil {
+	if h.Store == nil {
 		return
 	}
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sessionHoldStoreTimeout)
@@ -119,13 +122,16 @@ func (h *SubscriptionSessionHolds) get(ctx context.Context, owner string, pool s
 		hold, ok, err := h.Store.GetSessionHold(readCtx, owner, pool)
 		if err == nil {
 			h.mu.Lock()
+			defer h.mu.Unlock()
 			if ok {
 				h.cache().Add(key, hold)
-			} else {
-				h.cache().Remove(key)
+				return hold, true
 			}
-			h.mu.Unlock()
-			return hold, ok
+			if local, hasLocal := h.cache().Get(key); hasLocal && local.unsaved {
+				return local, true
+			}
+			h.cache().Remove(key)
+			return SessionHold{}, false
 		}
 		observability.FromContext(ctx).Warn("Failed to read persisted session subscription hold; using local cache", "pool", pool, "err", err)
 	}

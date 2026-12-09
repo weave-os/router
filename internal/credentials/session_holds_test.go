@@ -84,10 +84,7 @@ func TestSubscriptionSessionHoldsSharedStoreAndReset(t *testing.T) {
 	store := &memSessionHoldStore{}
 	instA := SubscriptionSessionHolds{Store: store}
 	instB := SubscriptionSessionHolds{Store: store}
-
-	// Healthy session Reset does not write to the store.
-	instB.Reset(ctx, "inst\x00sess", subscriptions.ProviderCodex)
-	assert.Equal(t, 0, store.deletes)
+	instC := SubscriptionSessionHolds{Store: store}
 
 	// Instance A records strike 1; instance B immediately observes the hold.
 	d, strikes := instA.HoldAdaptive(ctx, "inst\x00sess", subscriptions.ProviderCodex, now)
@@ -95,10 +92,11 @@ func TestSubscriptionSessionHoldsSharedStoreAndReset(t *testing.T) {
 	require.Equal(t, 1, strikes)
 	assert.True(t, instB.Held(ctx, "inst\x00sess", subscriptions.ProviderCodex, now.Add(30*time.Second)))
 
-	// After hold expires, instance B sees it is not held, serves successfully, and resets it.
-	assert.False(t, instB.Held(ctx, "inst\x00sess", subscriptions.ProviderCodex, now.Add(time.Minute+time.Second)))
-	instB.Reset(ctx, "inst\x00sess", subscriptions.ProviderCodex)
+	// A cold replica (instC, no prior local cache entry) serving a forced turn
+	// and calling Reset must still clear the shared hold in Postgres.
+	instC.Reset(ctx, "inst\x00sess", subscriptions.ProviderCodex)
 	assert.Equal(t, 1, store.deletes)
+	assert.False(t, instA.Held(ctx, "inst\x00sess", subscriptions.ProviderCodex, now.Add(35*time.Second)))
 
 	// Next failure on instance A starts back at strike 1 (1m).
 	d, strikes = instA.HoldAdaptive(ctx, "inst\x00sess", subscriptions.ProviderCodex, now.Add(2*time.Minute))
@@ -116,6 +114,12 @@ func TestSubscriptionSessionHoldsFallsBackToLocalCacheOnStoreError(t *testing.T)
 	assert.Equal(t, time.Minute, d)
 	assert.Equal(t, 1, strikes)
 	assert.True(t, holds.Held(ctx, "inst\x00sess", subscriptions.ProviderCodex, now.Add(30*time.Second)))
+
+	// When the store recovers with no row, the unsaved local hold is preserved
+	// until expiry or explicit release.
+	store.err = nil
+	assert.True(t, holds.Held(ctx, "inst\x00sess", subscriptions.ProviderCodex, now.Add(45*time.Second)))
+
 	assert.True(t, holds.Release(ctx, "inst\x00sess", subscriptions.ProviderCodex))
-	assert.False(t, holds.Held(ctx, "inst\x00sess", subscriptions.ProviderCodex, now.Add(30*time.Second)))
+	assert.False(t, holds.Held(ctx, "inst\x00sess", subscriptions.ProviderCodex, now.Add(45*time.Second)))
 }
