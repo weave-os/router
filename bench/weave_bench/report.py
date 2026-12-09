@@ -72,6 +72,7 @@ class ArmSummary:
     router_tokens: TokenTotals | None
     router_served_models: dict[str, int]
     sessions_without_router_rows: list[str]
+    trials_with_unreadable_trajectory: list[str]
     n_beta_acknowledged: int | None
     tap_cost_usd: float | None
     tap_served_models: dict[str, int]
@@ -190,6 +191,7 @@ def summarize_arm(
     n_passed = sum(t.passed for t in trials)
     rubric_scores = [t.rubric_score for t in trials if t.rubric_score is not None]
     agent_seconds = [t.agent_seconds for t in trials if t.agent_seconds > 0]
+    unreadable_trials = [t.trial_name for t in trials if t.trajectory_unreadable]
     session_ids = {t.session_id for t in trials if t.session_id}
 
     router_rows: list[DecisionRow] = []
@@ -244,6 +246,7 @@ def summarize_arm(
         router_tokens=_router_tokens(router_rows) if router_rows else None,
         router_served_models=dict(served_models.most_common()),
         sessions_without_router_rows=sessions_without_rows,
+        trials_with_unreadable_trajectory=unreadable_trials,
         n_beta_acknowledged=sum(bool(t.beta_acknowledged) for t in trials) if arm.beta_preflight else None,
         tap_cost_usd=_optional_sum(
             float(r["cost_usd"]) if isinstance(r.get("cost_usd"), (int, float)) else None for r in arm_tap_rows
