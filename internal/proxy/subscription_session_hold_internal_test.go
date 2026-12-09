@@ -221,6 +221,33 @@ func TestHeldSolePoolSkipsToPaidWhenCreditsAllowed(t *testing.T) {
 	require.Equal(t, statePaidModel, winner.Model)
 	require.Equal(t, 0, codex.calls, "held sole pool must skip Codex and go straight to paid fallback")
 	require.Equal(t, 1, paid.calls)
+
+	// When the request allowlist excludes all paid fallback models, the held
+	// sole pool must still be tried as last resort rather than failing.
+	narrowCtx := turnCtx()
+	narrowReq := router.Request{
+		Candidates:       router.Candidates{AllowedModels: candidates.ModelSet([]string{stateCodexModel})},
+		EnabledProviders: candidates.ModelSet([]string{providers.ProviderOpenAI, providers.ProviderOpenRouter}),
+	}
+	narrowRec := httptest.NewRecorder()
+	narrowBuf := newPreludeBuffer(narrowRec)
+	var narrowWinner router.Decision
+	_, err = fallbackFor(svc).Dispatch(narrowCtx, dispatch.FailoverInputs{
+		Writer: narrowRec, Prelude: narrowBuf, SubscriptionStateRequest: &narrowReq,
+		SubscriptionStateWinnerProvider: new(string),
+		InitialDecision:                 router.Decision{Model: stateCodexModel, Provider: providers.ProviderOpenAI},
+		Purpose:                         inference.PurposeAnthropicMessages,
+		BuildAlternative: func(router.Decision) (dispatch.UpstreamAttempt, error) {
+			return func(attemptCtx context.Context, decision router.Decision, client dispatch.Upstream) error {
+				narrowBuf.Seal()
+				return client.Proxy(attemptCtx, decision, providers.PreparedRequest{}, narrowBuf, httptest.NewRequestWithContext(attemptCtx, http.MethodPost, "/v1/messages", nil))
+			}, nil
+		},
+		OnAlternative: func(decision router.Decision) { narrowWinner = decision },
+	})
+	require.NoError(t, err)
+	require.Equal(t, stateCodexModel, narrowWinner.Model)
+	require.Equal(t, 1, codex.calls, "held sole pool must be tried when request allowlist excludes paid fallback")
 }
 
 func TestSessionHoldCoversSiblingModelsOnThePool(t *testing.T) {

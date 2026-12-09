@@ -41,17 +41,23 @@ func resetSessionSubscriptionHold(ctx context.Context, holds *credentials.Subscr
 	holds.Reset(ctx, owner, pool)
 }
 
-func canSkipHeldPoolToPaid(ctx context.Context) bool {
-	return !billing.WeaveCreditsDeniedFromContext(ctx) &&
-		!billing.SubscriptionOnlyFromContext(ctx) &&
-		len(installationSubscriptionModelsWhenInactiveFromContext(ctx)) > 0
+func canSkipHeldPoolToPaid(ctx context.Context, s *Service, request router.Request) bool {
+	if billing.WeaveCreditsDeniedFromContext(ctx) || billing.SubscriptionOnlyFromContext(ctx) {
+		return false
+	}
+	paidModels := installationSubscriptionModelsWhenInactiveFromContext(ctx)
+	if len(paidModels) == 0 {
+		return false
+	}
+	_, paidReq := s.subscriptionStateRequest(ctx, request, paidModels)
+	return len(paidReq.Candidates.AllowedModels) > 0
 }
 
 func includedAttemptRequest(ctx context.Context, s *Service, headers http.Header, request router.Request, includedModels []string, hasFixedTarget bool) (context.Context, router.Request, bool) {
 	attemptModels, lastResort := sessionAttemptModels(ctx, s, headers, includedModels, hasFixedTarget, admittedBy(request))
 	attemptCtx, attemptReq := s.subscriptionStateRequest(ctx, request, attemptModels)
 	if len(attemptReq.Candidates.AllowedModels) == 0 && len(attemptModels) < len(lastResort) {
-		if canSkipHeldPoolToPaid(ctx) {
+		if canSkipHeldPoolToPaid(ctx, s, request) {
 			return attemptCtx, attemptReq, true
 		}
 		attemptCtx, attemptReq = s.subscriptionStateRequest(ctx, request, lastResort)
