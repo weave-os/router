@@ -96,13 +96,11 @@ same 402. When the request also carries a spent included-allowance window, that
 402 keeps the `WeaveCreditsDisabled` refusal contract and reports the allowance
 window and reset time. Self-hosted deployments never apply it.
 
-For automatic routing, serving admission takes the plan from the authenticated
-credential subject, then the email-resolved caller subject from the same
-installation, then the installation pool. A converted ownerless team key
-therefore keeps the pool's plan profile; its retired subject grants nothing.
-When an ownerless key's caller has no active allowance, the pool is admitted
-read-only so a spent pool window reaches the refusal, but the pool never funds
-or covers that request.
+For automatic routing, serving admission uses the authenticated credential
+subject or, for an ownerless key, the installation pool. An email supplied by
+the client cannot select a subscriber's serving profile or allowance. The pool
+can mark an ownerless key's spent window, plan and reset time for the refusal,
+but it cannot fund or cover that request.
 
 Native OpenAI Codex and Anthropic adapters accept subscription OAuth credentials.
 Anthropic-compatible bearer gateways do not advertise native Claude subscription

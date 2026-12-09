@@ -67,7 +67,7 @@ func runCallerScope(t *testing.T, gate func(*entitlement.Service) gin.HandlerFun
 
 	var result callerScopeResult
 	engine := gin.New()
-	engine.Use(middleware.WithAuth(svc, false), middleware.WithCallerSubscriber(svc), gate(allowance))
+	engine.Use(middleware.WithAuth(svc, false), gate(allowance))
 	engine.POST("/v1/messages", func(c *gin.Context) {
 		result.plan, result.scoped = entitlement.ProductScopeFromContext(c.Request.Context())
 		result.boundary = entitlement.ModelBoundaryFromContext(c.Request.Context())
@@ -135,13 +135,15 @@ func TestSharedKeyCallerWithoutOwnPlanKeepsTheInstallationPlanBoundary(t *testin
 	}
 }
 
-func TestSharedKeyCallerWithOwnPlanUsesTheirPlan(t *testing.T) {
+func TestSharedKeyCallerWithOwnPlanUsesPoolPlan(t *testing.T) {
 	plans := plansBySubject{plans: map[string]entitlement.Plan{callerPoolSubjectID: entitlement.PlanMax, aliceSubjectID: entitlement.PlanBoost}}
 	for gateName, gate := range callerScopeGates() {
 		t.Run(gateName, func(t *testing.T) {
 			result := runCallerScope(t, gate, plans, "", "alice@example.test", &stubAllowances{})
 			require.Equal(t, http.StatusOK, result.status)
-			assert.Equal(t, entitlement.PlanBoost, result.plan)
+			assert.Equal(t, entitlement.PlanMax, result.plan)
+			assert.False(t, result.boundary.PermitsSource(eligibility.SourceClosedSource))
+			assert.False(t, result.covered)
 		})
 	}
 }

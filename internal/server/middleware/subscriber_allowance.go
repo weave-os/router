@@ -114,5 +114,5 @@ func allowanceSubscriber(c *gin.Context) entitlement.SubscriberID {
 	if _, internalTest := requestcontext.InternalTestIdentityFrom(c.Request.Context()); internalTest {
 		return ""
 	}
-	return entitlement.SubscriberID(CallerSubscriberFrom(c))
+	return entitlement.SubscriberID(SubscriptionOwnerFrom(c).SubscriberID)
 }
