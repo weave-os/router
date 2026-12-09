@@ -190,8 +190,10 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 	var callerSubscriberMiddleware []gin.HandlerFunc
 	var subscriberAllowanceMiddleware []gin.HandlerFunc
 	var subscriberProductScopeMiddleware []gin.HandlerFunc
-	if features.SubscriberAllowance != nil {
+	if features.SubscriberAllowance != nil || features.ServingAdmission != nil {
 		callerSubscriberMiddleware = []gin.HandlerFunc{middleware.WithCallerSubscriber(authSvc)}
+	}
+	if features.SubscriberAllowance != nil {
 		subscriberAllowanceMiddleware = []gin.HandlerFunc{middleware.WithSubscriberAllowance(features.SubscriberAllowance, features.SubscriptionCoverage)}
 		subscriberProductScopeMiddleware = []gin.HandlerFunc{middleware.WithSubscriberProductScope(features.SubscriberAllowance)}
 	}
