@@ -27,6 +27,7 @@ type routeInput struct {
 	body         []byte
 	requirements router.TranslationRequirements
 	converted    bool
+	imageCount   int
 }
 
 func newRouteInput(endpoint router.TranslationEndpoint, body []byte) (routeInput, error) {
@@ -40,7 +41,16 @@ func newRouteInput(endpoint router.TranslationEndpoint, body []byte) (routeInput
 	if err != nil {
 		return routeInput{}, fmt.Errorf("%w: %w", router.ErrRouteInputInvalid, err)
 	}
-	return routeInput{endpoint: endpoint, body: conversion.Body, requirements: conversion.Requirements, converted: true}, nil
+	return routeInput{endpoint: endpoint, body: conversion.Body, requirements: conversion.Requirements, converted: true, imageCount: translate.ResponsesInputImageCount(body)}, nil
+}
+
+func (in routeInput) routingFeatures(env *translate.RequestEnvelope) translate.RoutingFeatures {
+	features := env.RoutingFeatures()
+	if in.converted {
+		features.ImageCount = in.imageCount
+		features.HasImages = in.imageCount > 0
+	}
+	return features
 }
 
 func (in routeInput) parse(body []byte) (*translate.RequestEnvelope, router.TranslationRequirements, error) {

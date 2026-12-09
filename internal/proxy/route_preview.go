@@ -66,7 +66,7 @@ func (s *Service) anthropicRoutingRequest(
 		log.Info("Stripped retired beta notices from route preview", "removed_messages", removed)
 	}
 	strategy := router.StrategyFromContext(ctx)
-	features := env.RoutingFeatures()
+	features := input.routingFeatures(env)
 	ctx = requestcontext.WithRequestImageCount(ctx, features.ImageCount)
 	promptText := features.PromptText
 	if features.OnlyUserMessageText != "" {

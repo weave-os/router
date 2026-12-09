@@ -59,6 +59,22 @@ func TestRouteOpenAIRequest_CompactReturnsTheRequestedReasoningEffort(t *testing
 	}
 }
 
+func TestRouteOpenAIRequest_ResponsesKeepsEveryInputImage(t *testing.T) {
+	fr := &fakeRouter{decision: openModelRouteDecision(openModelFlash, 0.9)}
+	svc := newOpenModelRouteDecisionSvc(fr, newFakePinStore())
+	ctx, headers := routeDecisionRosterCtx("")
+	image := `{"type":"input_image","image_url":"data:image/png;base64,QQ=="}`
+	body := `{"model":"weave-auto","input":[{"role":"user","content":[{"type":"input_text","text":"compare"},` + image + `,` + image + `]},` +
+		`{"type":"function_call","call_id":"c1","name":"shot","arguments":"{}"},{"type":"function_call_output","call_id":"c1","output":[` + image + `]}]}`
+
+	_, err := proxy.NewOpenAIRouteDecider(svc).RouteOpenAIRequest(ctx, router.EndpointOpenAIResponses, []byte(body), headers)
+
+	require.NoError(t, err)
+	require.NotNil(t, fr.capturedReq)
+	assert.True(t, fr.capturedReq.HasImages)
+	assert.Equal(t, 3, fr.capturedReq.ImageCount)
+}
+
 func TestRouteOpenAIRequest_RejectsInputItCannotRoute(t *testing.T) {
 	svc := newOpenModelRouteDecisionSvc(&fakeRouter{decision: openModelRouteDecision(openModelFlash, 0.9)}, newFakePinStore())
 	ctx, headers := routeDecisionRosterCtx("")
