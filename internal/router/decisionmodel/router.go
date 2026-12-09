@@ -127,6 +127,9 @@ func resolve(req router.Request, model string, lineup Lineup) (router.Decision, 
 			}
 		}
 	}
+	if req.Candidates.AllowedModels != nil && len(req.Candidates.AllowedModels) == 0 {
+		return router.Decision{}, router.ErrAllowlistEmptiesPool
+	}
 	return router.Decision{}, fmt.Errorf("%w: no lineup model is dispatchable", ErrUnavailable)
 }
 
