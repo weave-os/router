@@ -118,8 +118,6 @@ func (s *Service) servableBindings(ctx context.Context, model, provider string) 
 	out := make([]string, 0, len(m.Providers))
 	for _, b := range catalog.RoutableBindings(m) {
 		if s.credentials.KeyedProviders != nil {
-			// A deployment without its own key for the provider can still
-			// serve it on the customer's BYOK credential.
 			if _, keyed := s.credentials.KeyedProviders[b.Provider]; !keyed && credentials.UsableBYOK(ctx, b.Provider) == nil {
 				continue
 			}

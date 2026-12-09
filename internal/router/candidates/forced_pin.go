@@ -78,9 +78,6 @@ func servesUnsignedToolHistory(pin sessionpin.Pin, req router.Request) bool {
 	if !unsigned {
 		return false
 	}
-	// Signed tool history is a Gemini-native upstream contract: Gemini serving
-	// injects the placeholder signature, and OpenAI-compat wire formats carry
-	// no thought signatures at all.
 	family := providers.FamilyFor(pin.Provider)
 	return family == providers.FamilyGemini || family == providers.FamilyOpenAICompat
 }
