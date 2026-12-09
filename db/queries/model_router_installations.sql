@@ -201,11 +201,13 @@ WHERE id = @id::uuid
 
 -- Replaces the per-installation preferred routing provider, scoped to an
 -- external_id to prevent cross-tenant updates. Empty string means "no
--- preference". Bumps updated_at so dashboards see the change.
+-- preference". Matches no row when the installation excludes the provider.
+-- Bumps updated_at so dashboards see the change.
 -- name: UpdateModelRouterInstallationPreferredProvider :execrows
 UPDATE router.model_router_installations
 SET preferred_provider = @preferred_provider::text,
     updated_at = NOW()
 WHERE id = @id::uuid
   AND external_id = @external_id::varchar
-  AND deleted_at IS NULL;
+  AND deleted_at IS NULL
+  AND NOT (@preferred_provider::text = ANY(excluded_providers));
