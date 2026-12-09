@@ -267,26 +267,40 @@ func projectServingProfileForKey(ctx context.Context, installationID string, db 
 	return projection, err
 }
 
-func TestServingProfileUsesPoolOverResolvedCaller(t *testing.T) {
+func TestServingProfileSubscriberPrecedence(t *testing.T) {
 	t.Parallel()
 
-	installationID, caller, pool := uuid.NewString(), uuid.New(), uuid.New()
-	ctx := requestcontext.WithAllowanceSubscriber(t.Context(), installationID, caller.String())
+	installationID := "10000000-0000-4000-8000-000000000001"
+	otherInstallationID := "10000000-0000-4000-8000-000000000002"
+	caller := uuid.MustParse("10000000-0000-4000-8000-000000000003")
+	pool := uuid.MustParse("10000000-0000-4000-8000-000000000004")
+	owner := uuid.MustParse("10000000-0000-4000-8000-000000000005")
 	for _, tc := range []struct {
-		name       string
-		callerPlan *sqlc.GetActiveServingSubscriberPlanRow
+		name               string
+		callerInstallation string
+		callerPlan         *sqlc.GetActiveServingSubscriberPlanRow
+		credentialSubject  *uuid.UUID
+		wantSubscriber     uuid.UUID
+		wantProfile        bool
 	}{
-		{name: "caller has a plan", callerPlan: activeMaxPlan()},
-		{name: "caller has no plan"},
+		{name: "credential subject wins", callerInstallation: installationID, callerPlan: activeMaxPlan(), credentialSubject: &owner, wantSubscriber: owner, wantProfile: true},
+		{name: "resolved caller wins over pool", callerInstallation: installationID, callerPlan: activeMaxPlan(), wantSubscriber: caller, wantProfile: true},
+		{name: "caller without a plan does not inherit pool profile", callerInstallation: installationID, wantSubscriber: caller},
+		{name: "caller must match installation", callerInstallation: otherInstallationID, callerPlan: activeMaxPlan(), wantSubscriber: pool, wantProfile: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			db := &subscriberPlanDB{plans: map[uuid.UUID]*sqlc.GetActiveServingSubscriberPlanRow{pool: activeMaxPlan(), caller: tc.callerPlan}}
-			projection, err := projectServingProfileForKey(ctx, installationID, db, servingProfileKey{poolSubject: &pool})
+			ctx := requestcontext.WithAllowanceSubscriber(t.Context(), tc.callerInstallation, caller.String())
+			db := &subscriberPlanDB{plans: map[uuid.UUID]*sqlc.GetActiveServingSubscriberPlanRow{pool: activeMaxPlan(), caller: tc.callerPlan, owner: activeMaxPlan()}}
+			projection, err := projectServingProfileForKey(ctx, installationID, db, servingProfileKey{credentialSubject: tc.credentialSubject, poolSubject: &pool})
 			require.NoError(t, err)
+			assert.Equal(t, []uuid.UUID{tc.wantSubscriber}, db.planLookups)
+			if !tc.wantProfile {
+				assert.Empty(t, projection.ProfileKey)
+				return
+			}
 			assert.Equal(t, "75018458-5306-5d29-9911-ec06c5376a9f", projection.ProfileKey)
 			assert.Equal(t, "max-default", projection.ProfileName)
 			assert.Equal(t, entitlement.PlanMax, projection.Plan)
-			assert.Equal(t, []uuid.UUID{pool}, db.planLookups)
 		})
 	}
 }
