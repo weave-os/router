@@ -61,7 +61,7 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 	if err != nil {
 		return err
 	}
-	ctx, parsed, parseErr := parseMessagesAndClearStandIn(ctx, s, body)
+	ctx, parsed, parseErr := parseMessagesAndClearStandIn(ctx, s, strategy, body)
 	if parseErr != nil {
 		log.Error("Failed to parse Anthropic request", "err", parseErr)
 		return fmt.Errorf("parse request: %w", parseErr)

@@ -16,7 +16,7 @@ func weaveAutoStandInModel() string {
 	return routingpolicy.ForceModelAliases["opus"]
 }
 
-func parseMessagesAndClearStandIn(ctx context.Context, s *Service, body []byte) (context.Context, ingress.MessagesRequest, error) {
+func parseMessagesAndClearStandIn(ctx context.Context, s *Service, strategy router.Strategy, body []byte) (context.Context, ingress.MessagesRequest, error) {
 	parsed, err := s.ingress.Anthropic.ParseMessages(ctx, body)
 	if err != nil {
 		return ctx, parsed, err
@@ -28,12 +28,12 @@ func parseMessagesAndClearStandIn(ctx context.Context, s *Service, body []byte) 
 	if auth.ClientModelPassthroughFrom(ctx) {
 		return ctx, parsed, nil
 	}
-	ctx, err = s.withClassifierInput(ctx, router.StrategyFromContext(ctx), parsed.Body, router.EndpointAnthropicMessages)
+	ctx, err = s.withClassifierInput(ctx, strategy, parsed.Body, router.EndpointAnthropicMessages)
 	return ctx, parsed, err
 }
 
 func clearStandInSubagentPassthrough(ctx context.Context, env *translate.RequestEnvelope) context.Context {
-	if env == nil || !auth.ClientModelPassthroughFrom(ctx) {
+	if !auth.ClientModelPassthroughFrom(ctx) {
 		return ctx
 	}
 	if mode := auth.RoutingPolicyFrom(ctx).Mode; mode == auth.RoutingPolicyPassthrough || mode == auth.RoutingPolicyAssigned {

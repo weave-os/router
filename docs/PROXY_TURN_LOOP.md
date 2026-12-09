@@ -141,7 +141,9 @@ on `/v1/messages`, a Claude Code subagent identified by its metadata or billing
 marker that requests the Weave Auto stand-in model (`claude-opus-5-5`) is routed
 like Weave Auto. Main-loop picks, other explicit models, non-Claude Code subagent
 signals, routing-policy passthrough or assignment, and blind-experiment
-passthrough are unchanged.
+passthrough are unchanged. The proxy entrypoint owns this compatibility rule;
+remove it once the Claude Code installer no longer advertises a concrete
+`behavesAs` model for Weave Auto or Claude Code sends subagents `weave-auto`.
 
 ## Force-model name resolution
 
