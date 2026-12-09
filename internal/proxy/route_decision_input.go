@@ -30,21 +30,17 @@ type routeInput struct {
 }
 
 func newRouteInput(endpoint router.TranslationEndpoint, body []byte) (routeInput, error) {
-	switch endpoint {
-	case router.EndpointAnthropicMessages, router.EndpointOpenAIChat:
+	if endpoint != router.EndpointOpenAIResponses {
 		return routeInput{endpoint: endpoint, body: body}, nil
-	case router.EndpointOpenAIResponses:
-		conversion, err := translate.ConvertResponsesToChatCompletions(body)
-		if errors.Is(err, translate.ErrNotJSONObject) {
-			return routeInput{}, fmt.Errorf("parse request: %w", err)
-		}
-		if err != nil {
-			return routeInput{}, fmt.Errorf("%w: %w", router.ErrRouteInputInvalid, err)
-		}
-		return routeInput{endpoint: endpoint, body: conversion.Body, requirements: conversion.Requirements, converted: true}, nil
-	case router.EndpointGeminiGenerate:
 	}
-	return routeInput{}, fmt.Errorf("%w: unsupported endpoint %q", router.ErrRouteInputInvalid, endpoint)
+	conversion, err := translate.ConvertResponsesToChatCompletions(body)
+	if errors.Is(err, translate.ErrNotJSONObject) {
+		return routeInput{}, fmt.Errorf("parse request: %w", err)
+	}
+	if err != nil {
+		return routeInput{}, fmt.Errorf("%w: %w", router.ErrRouteInputInvalid, err)
+	}
+	return routeInput{endpoint: endpoint, body: conversion.Body, requirements: conversion.Requirements, converted: true}, nil
 }
 
 func (in routeInput) parse(body []byte) (*translate.RequestEnvelope, router.TranslationRequirements, error) {
@@ -62,8 +58,6 @@ func (in routeInput) parse(body []byte) (*translate.RequestEnvelope, router.Tran
 	return env, env.TranslationRequirements(in.endpoint), nil
 }
 
-func (in routeInput) surfaceProvider() string { return routeSurfaceProvider(in.endpoint) }
-
 func routeSurfaceProvider(endpoint router.TranslationEndpoint) string {
 	if endpoint == router.EndpointAnthropicMessages {
 		return providers.ProviderAnthropic
@@ -71,13 +65,8 @@ func routeSurfaceProvider(endpoint router.TranslationEndpoint) string {
 	return providers.ProviderOpenAI
 }
 
-func routeIngressName(endpoint router.TranslationEndpoint) string {
-	switch endpoint {
-	case router.EndpointOpenAIChat:
-		return "openai_chat_route"
-	case router.EndpointOpenAIResponses:
-		return "openai_responses_route"
-	case router.EndpointAnthropicMessages, router.EndpointGeminiGenerate:
-	}
-	return "anthropic_route"
+var routeIngressNames = map[router.TranslationEndpoint]string{
+	router.EndpointAnthropicMessages: "anthropic_route",
+	router.EndpointOpenAIChat:        "openai_chat_route",
+	router.EndpointOpenAIResponses:   "openai_responses_route",
 }

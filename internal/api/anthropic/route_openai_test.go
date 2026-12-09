@@ -97,17 +97,17 @@ func TestOpenAIRouteHandler_ReasoningNoneTurnsAdaptiveThinkingOff(t *testing.T) 
 	for _, tc := range []struct {
 		endpoint router.TranslationEndpoint
 		path     string
-		body     string
+		on, off  string
 	}{
-		{router.EndpointOpenAIChat, "/v1/route/chat/completions", `{"model":"weave-auto","reasoning_effort":"none","messages":[{"role":"user","content":"hi"}]}`},
-		{router.EndpointOpenAIResponses, "/v1/route/responses", `{"model":"weave-auto","reasoning":{"effort":"none"},"input":"hi"}`},
+		{router.EndpointOpenAIChat, "/v1/route/chat/completions", `{"model":"weave-auto","messages":[{"role":"user","content":"hi"}]}`, `{"model":"weave-auto","reasoning_effort":"none","messages":[{"role":"user","content":"hi"}]}`},
+		{router.EndpointOpenAIResponses, "/v1/route/responses", `{"model":"weave-auto","input":"hi"}`, `{"model":"weave-auto","reasoning":{"effort":"none"},"input":"hi"}`},
 	} {
-		withOff, offDecision := serveOpenAIRoute(t, &capturingOpenAIRouter{result: result}, tc.endpoint, tc.path, tc.body)
-		anthropicBody := `{"model":"weave-auto","max_tokens":16,"thinking":{"type":"disabled"},"messages":[{"role":"user","content":"hi"}]}`
-		_, anthropicDecision := serveCompactRoute(t, &fakeRouter{decision: result.Decision}, anthropicBody)
+		withOff, offDecision := serveOpenAIRoute(t, &capturingOpenAIRouter{result: result}, tc.endpoint, tc.path, tc.off)
+		_, onDecision := serveOpenAIRoute(t, &capturingOpenAIRouter{result: result}, tc.endpoint, tc.path, tc.on)
 
 		require.Equal(t, http.StatusOK, withOff.Code, tc.path)
-		assert.Equal(t, anthropicDecision, offDecision, tc.path)
+		assert.Equal(t, map[string]any{"model": "claude-sonnet-5-5", "effort": "high", "thinking": map[string]any{"type": "between_tools"}}, offDecision, tc.path)
+		assert.Equal(t, map[string]any{"model": "claude-sonnet-5-5", "effort": "high"}, onDecision, tc.path)
 	}
 }
 

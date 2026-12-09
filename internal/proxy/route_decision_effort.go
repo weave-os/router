@@ -17,11 +17,7 @@ func routeDecisionEffort(endpoint router.TranslationEndpoint, body []byte, caps 
 	if resolved != "" {
 		return resolved
 	}
-	path, ok := requestedEffortPaths[endpoint]
-	if !ok {
-		return ""
-	}
-	requested := router.CanonicalizeEffort(gjson.GetBytes(body, path).String())
+	requested := router.CanonicalizeEffort(gjson.GetBytes(body, requestedEffortPaths[endpoint]).String())
 	if !router.IsValidEffort(requested) {
 		return ""
 	}

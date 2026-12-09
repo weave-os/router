@@ -73,7 +73,7 @@ func (s *Service) anthropicRoutingRequest(
 		promptText = features.OnlyUserMessageText
 	}
 
-	enabledProviders := s.enabledProvidersForRequest(ctx, input.surfaceProvider(), headers)
+	enabledProviders := s.enabledProvidersForRequest(ctx, routeSurfaceProvider(input.endpoint), headers)
 	if paidFallbackForbidden(ctx) {
 		enabledProviders = restrictToFundedProviders(ctx, headers, enabledProviders)
 	}
@@ -192,7 +192,7 @@ func routeTurnDecision(ctx context.Context, s *Service, endpoint router.Translat
 		ctx = observability.WithRequestID(ctx, uuid.NewString())
 	}
 	requestStart := s.clock.Now()
-	ctx, strategy, env, req, err := s.anthropicRoutingRequest(ctx, endpoint, body, headers, routeIngressName(endpoint))
+	ctx, strategy, env, req, err := s.anthropicRoutingRequest(ctx, endpoint, body, headers, routeIngressNames[endpoint])
 	if err != nil {
 		return router.RouteResult{Decision: decision}, err
 	}

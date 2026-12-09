@@ -71,10 +71,7 @@ func RouteHandler(svc AnthropicRouter, authSvc *auth.Service, compactModelName C
 }
 
 func OpenAIRouteHandler(svc OpenAIRouter, endpoint router.TranslationEndpoint, authSvc *auth.Service, compactModelName CompactModelNamer) gin.HandlerFunc {
-	shape, ok := openAIRouteInputs[endpoint]
-	if !ok {
-		shape = openAIRouteInputs[router.EndpointOpenAIChat]
-	}
+	shape := openAIRouteInputs[endpoint]
 	route := func(ctx context.Context, body []byte, headers http.Header) (router.RouteResult, error) {
 		return svc.RouteOpenAIRequest(ctx, endpoint, body, headers)
 	}
