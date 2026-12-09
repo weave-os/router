@@ -2,6 +2,7 @@
 
 import { Button } from "@/shared/components/molecules/Button";
 import { Appearance } from "@/shared/components/types";
+import { copyToClipboard } from "@/shared/tools/clipboard";
 
 import { Check, Copy } from "lucide-react";
 
@@ -27,17 +28,17 @@ export function CopyBlock({ value, title }: CopyBlockProps) {
   const copied = copiedValue === value;
 
   async function handleCopy() {
-    try {
-      await navigator.clipboard.writeText(value);
-      setFailedValue(null);
-      setCopiedValue(value);
-      setTimeout(() => {
-        setCopiedValue(current => (current === value ? null : current));
-      }, 2000);
-    } catch {
+    if (!(await copyToClipboard(value))) {
       setCopiedValue(null);
       setFailedValue(value);
+      return;
     }
+
+    setFailedValue(null);
+    setCopiedValue(value);
+    setTimeout(() => {
+      setCopiedValue(current => (current === value ? null : current));
+    }, 2000);
   }
 
   return (
