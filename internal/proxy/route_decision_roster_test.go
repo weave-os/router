@@ -227,7 +227,7 @@ func TestRecordRouteUsage_GatewayFallbackBetweenClaudeModelsKeepsTheGatewayProvi
 	assert.Equal(t, providers.ProviderAnthropicGateway, lastRecordedUsage(store).ServedProvider, "a fallback the routed gateway also serves stays on that gateway")
 }
 
-func recordTwoGatewayFallbackUsage(t *testing.T, report router.RouteUsageReport) *historyRowPinStore {
+func recordTwoGatewayFallbackUsage(t *testing.T, report router.RouteUsageReport, anthropicGatewayAliases map[string]string) *historyRowPinStore {
 	t.Helper()
 	store := newHistoryRowPinStore()
 	decision := hmmRouteDecision("gpt-6-luna", 0.9)
@@ -241,7 +241,7 @@ func recordTwoGatewayFallbackUsage(t *testing.T, report router.RouteUsageReport)
 	svc := proxy.WithStrategyPorts(proxy.NewService(fr, dispatch.NewClients(clients), nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil), hmm.ServingPorts()).WithPiHandoffSecret(routeUsageTestSecret)
 	ctx, headers := routeDecisionRosterCtx("gpt-6-luna,claude-opus-5-5")
 	ctx = context.WithValue(ctx, credentials.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{
-		{Provider: providers.ProviderAnthropicGateway, Plaintext: []byte("gateway-key"), BaseURL: "https://gateway.example.com"},
+		{Provider: providers.ProviderAnthropicGateway, Plaintext: []byte("gateway-key"), BaseURL: "https://gateway.example.com", ModelAliases: anthropicGatewayAliases},
 		{Provider: providers.ProviderOpenAIGateway, Plaintext: []byte("gateway-key"), BaseURL: "https://gateway.example.com/v1"},
 	})
 
@@ -260,7 +260,7 @@ func claudeFallbackReport(servedBy string) router.RouteUsageReport {
 }
 
 func TestRecordRouteUsage_OpenAIGatewayFallbackToClaudeStaysOnTheRoutedGateway(t *testing.T) {
-	store := recordTwoGatewayFallbackUsage(t, claudeFallbackReport(""))
+	store := recordTwoGatewayFallbackUsage(t, claudeFallbackReport(""), nil)
 
 	assert.Equal(t, "claude-opus-5-5", store.historyRow().LastServedModel)
 	assert.Equal(t, 9420, store.historyRow().LastInputTokens)
@@ -268,17 +268,27 @@ func TestRecordRouteUsage_OpenAIGatewayFallbackToClaudeStaysOnTheRoutedGateway(t
 }
 
 func TestRecordRouteUsage_ServedByRecordsTheReportedGateway(t *testing.T) {
-	store := recordTwoGatewayFallbackUsage(t, claudeFallbackReport(providers.ProviderAnthropicGateway))
+	store := recordTwoGatewayFallbackUsage(t, claudeFallbackReport(providers.ProviderAnthropicGateway), nil)
 
 	assert.Equal(t, "claude-opus-5-5", store.historyRow().LastServedModel)
 	assert.Equal(t, 120, store.historyRow().LastInputTokens, "the Anthropic gateway reports cache-exclusive input tokens")
 	assert.Equal(t, providers.ProviderAnthropicGateway, lastRecordedUsage(store).ServedProvider)
 }
 
+func TestRecordRouteUsage_ServedByIsIgnoredWhenTheReportedModelIsNot(t *testing.T) {
+	report := claudeFallbackReport(providers.ProviderAnthropicGateway)
+	report.Model = "claude-opus-5-5-provider-native"
+	store := recordTwoGatewayFallbackUsage(t, report, map[string]string{"gpt-6-luna": "gpt-6-luna"})
+
+	assert.Equal(t, "gpt-6-luna", store.historyRow().LastServedModel)
+	assert.Equal(t, 9420, store.historyRow().LastInputTokens)
+	assert.Equal(t, providers.ProviderOpenAIGateway, lastRecordedUsage(store).ServedProvider)
+}
+
 func TestRecordRouteUsage_ServedByOutsideTheRequestProvidersIsIgnored(t *testing.T) {
 	for _, servedBy := range []string{providers.ProviderAnthropic, "not-a-provider"} {
 		t.Run(servedBy, func(t *testing.T) {
-			store := recordTwoGatewayFallbackUsage(t, claudeFallbackReport(servedBy))
+			store := recordTwoGatewayFallbackUsage(t, claudeFallbackReport(servedBy), nil)
 
 			assert.Equal(t, 9420, store.historyRow().LastInputTokens)
 			assert.Equal(t, providers.ProviderOpenAIGateway, lastRecordedUsage(store).ServedProvider)

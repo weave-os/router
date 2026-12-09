@@ -200,8 +200,8 @@ mode.
   the routed provider keeps the turn. The optional top-level `served_by`
   names the router provider ID of the endpoint that actually served it (for
   a gateway, `anthropic_gateway` or `openai_gateway`); it is honoured only
-  when the request may use that provider and it serves the recorded model, and
-  is ignored otherwise, so a wrong value never drops the usage. The
+  when the router kept the reported `model`, the request may use that provider
+  and it serves that model, and is ignored otherwise, so a wrong value never drops the usage. The
   router writes the counts, the served model and the turn end onto the
   switch-history row (the force-model history row for a forced turn), and `stop_reason: "max_tokens"` marks the output limit.
   It writes one telemetry row per decision and no usage or billing row. The

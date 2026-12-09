@@ -188,8 +188,8 @@ func recordForcedRouteUsage(ctx context.Context, store sessionpin.Store, now tim
 
 func routeUsageServedBinding(ctx context.Context, roster, enabled map[string]struct{}, routeDecision sessionpin.RouteDecision, report router.RouteUsageReport) (string, string) {
 	custom := credentials.CustomBindings(credentials.ExternalKeysFromContext(ctx))
-	model, provider := routeUsageReportedBinding(ctx, roster, enabled, custom, routeDecision, report.Model)
-	if report.ServedBy == "" || report.ServedBy == provider {
+	model, provider, reportedModelKept := routeUsageReportedBinding(ctx, roster, enabled, custom, routeDecision, report.Model)
+	if !reportedModelKept || report.ServedBy == "" || report.ServedBy == provider {
 		return model, provider
 	}
 	if _, ok := enabled[report.ServedBy]; !ok {
@@ -202,19 +202,22 @@ func routeUsageServedBinding(ctx context.Context, roster, enabled map[string]str
 	return model, report.ServedBy
 }
 
-func routeUsageReportedBinding(ctx context.Context, roster, enabled map[string]struct{}, custom map[string][]string, routeDecision sessionpin.RouteDecision, reported string) (string, string) {
+func routeUsageReportedBinding(ctx context.Context, roster, enabled map[string]struct{}, custom map[string][]string, routeDecision sessionpin.RouteDecision, reported string) (string, string, bool) {
 	decided, _ := armid.SplitEffort(routeDecision.DecidedModel)
 	aliases := requestcontext.RouteDecisionModelAliasesFromContext(ctx)
 	model := router.StripDateSuffix(returnedModelNameResolver(aliases, credentials.GatewayModelAliasMaps(credentials.ExternalKeysFromContext(ctx)))(strings.TrimSpace(reported)))
 	fallbacks := router.RouteDecisionModelsAllowedBy(routeDecisionModels(ctx, roster), allowedModelsForRequest(ctx))
-	if model == decided || !slices.Contains(fallbacks, model) {
-		return routeDecision.DecidedModel, routeDecision.DecidedProvider
+	if model == decided {
+		return routeDecision.DecidedModel, routeDecision.DecidedProvider, true
+	}
+	if !slices.Contains(fallbacks, model) {
+		return routeDecision.DecidedModel, routeDecision.DecidedProvider, false
 	}
 	binding, ok := catalog.ResolveBindingPreferring(model, routeDecision.DecidedProvider, enabled, custom)
 	if !ok {
-		return routeDecision.DecidedModel, routeDecision.DecidedProvider
+		return routeDecision.DecidedModel, routeDecision.DecidedProvider, false
 	}
-	return model, binding.Provider
+	return model, binding.Provider, true
 }
 
 func routeUsageInputTokens(provider string, report router.RouteUsageReport) int {
