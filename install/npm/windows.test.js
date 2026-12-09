@@ -581,9 +581,28 @@ test("CLI Codex off/on handles single-quoted, commented, CRLF config.toml via TO
   }
 });
 
-test("CLI rejects toggle verbs for --pi and toggles opencode/copilot cleanly", async () => {
+test("CLI rejects toggle verbs for --pi, requires explicit client, and reports client-events on real transitions", async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "weave-router-other-toggles-"));
+  const events = [];
+  const eventServer = http.createServer((request, response) => {
+    let body = "";
+    request.on("data", (chunk) => { body += chunk; });
+    request.on("end", () => {
+      if (request.url === "/v1/client-events") {
+        events.push({ headers: request.headers, body: JSON.parse(body) });
+      }
+      response.writeHead(200);
+      response.end("{}");
+    });
+  });
+  eventServer.listen(0, "127.0.0.1");
+  await new Promise((resolve) => eventServer.once("listening", resolve));
+  const eventBaseUrl = `http://127.0.0.1:${eventServer.address().port}`;
   try {
+    await assert.rejects(
+      runInstallerAt(home, ["status"]),
+      (error) => error.stderr.includes("Choose a client for 'status'"),
+    );
     await assert.rejects(
       runInstallerAt(home, ["status", "--pi"]),
       (error) => error.stderr.includes("Toggle verbs (off/on/status) aren't supported for --pi"),
@@ -592,12 +611,20 @@ test("CLI rejects toggle verbs for --pi and toggles opencode/copilot cleanly", a
     const ocConfig = path.join(home, ".config", "opencode", "opencode.json");
     fs.mkdirSync(path.dirname(ocConfig), { recursive: true });
     fs.writeFileSync(ocConfig, JSON.stringify({ model: "anthropic/claude-sonnet-4" }));
-    await runInstallerAt(home, ["--opencode", "--non-interactive", "--base-url", baseUrl]);
+    await runInstallerAt(home, ["--opencode", "--non-interactive", "--base-url", eventBaseUrl]);
     assert.match(await runInstallerAt(home, ["status", "--opencode"]), /opencode: on/);
+    assert.equal(events.length, 0);
+
     await runInstallerAt(home, ["off", "--opencode"]);
     assert.equal(JSON.parse(fs.readFileSync(ocConfig, "utf8")).model, "anthropic/claude-sonnet-4");
+    await runInstallerAt(home, ["off", "--opencode"]); // no-op should not emit event
     await runInstallerAt(home, ["on", "--opencode"]);
     assert.equal(JSON.parse(fs.readFileSync(ocConfig, "utf8")).model, "weave/auto");
+    assert.deepEqual(
+      events.map((entry) => entry.body),
+      [{ action: "off", harness: "opencode" }, { action: "on", harness: "opencode" }],
+    );
+    assert.equal(events[0].headers["x-weave-router-key"], "rk_test_native_windows");
 
     const copilotDir = path.join(home, ".copilot");
     fs.mkdirSync(copilotDir, { recursive: true });
@@ -609,6 +636,8 @@ test("CLI rejects toggle verbs for --pi and toggles opencode/copilot cleanly", a
     await runInstallerAt(home, ["on", "--copilot"], { envOverrides: { COPILOT_HOME: copilotDir } });
     assert.equal(JSON.parse(fs.readFileSync(path.join(copilotDir, "settings.json"), "utf8")).model, "weave/auto");
   } finally {
+    eventServer.closeAllConnections();
+    eventServer.close();
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
