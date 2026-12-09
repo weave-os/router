@@ -236,13 +236,13 @@ func TestRouteOpenAIRequest_ResponsesContinuationKeepsThePreviousResponseSession
 	first, firstRow := h.route(ctx, routeDecisionResponsesBody)
 	h.reportUsage(ctx, first.UsageToken, "resp_first")
 
-	_, unknown := h.route(ctx, responsesContinuationBody("resp_unknown"))
-	assert.NotEqual(t, firstRow.SessionKey, unknown.SessionKey, "an unlinked response ID starts its own session")
+	_, unlinkedRow := h.route(ctx, responsesContinuationBody("resp_unknown"))
+	assert.NotEqual(t, firstRow.SessionKey, unlinkedRow.SessionKey, "an unlinked response ID starts its own session")
 	otherCredentialCtx := context.WithValue(ctx, requestcontext.APIKeyIDContextKey{}, "key-2")
 	_, otherCredential := h.route(otherCredentialCtx, responsesContinuationBody("resp_first"))
 	assert.NotEqual(t, firstRow.SessionKey, otherCredential.SessionKey, "another credential cannot resume the session")
-	_, resumed := h.route(ctx, responsesContinuationBody("resp_first"))
-	assert.Equal(t, firstRow.SessionKey, resumed.SessionKey, "a continuation without history keeps the previous response's session")
+	_, continuedRow := h.route(ctx, responsesContinuationBody("resp_first"))
+	assert.Equal(t, firstRow.SessionKey, continuedRow.SessionKey, "a continuation without history keeps the previous response's session")
 }
 
 func TestRouteOpenAIRequest_ResponsesContinuationScopesTheLinkToTheCaller(t *testing.T) {
