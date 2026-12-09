@@ -125,7 +125,7 @@ func TestSharedKeyWithoutAProjectedCallerSpendsNoAllowance(t *testing.T) {
 			result := runCallerAllowance(t, teamEmails(), "", email)
 			require.Equal(t, http.StatusOK, result.status)
 			assert.Equal(t, []entitlement.SubscriberID{callerPoolSubjectID}, result.metered)
-			assert.LessOrEqual(t, result.usageReads, 1)
+			assert.Equal(t, 1, result.usageReads)
 			assert.Zero(t, result.writes)
 		})
 	}
