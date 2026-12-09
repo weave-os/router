@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -43,10 +44,15 @@ func openModelRouteResult(model, effort string) router.RouteResult {
 
 func serveOpenAIRoute(t *testing.T, svc *capturingOpenAIRouter, endpoint router.TranslationEndpoint, path, body string) (*httptest.ResponseRecorder, map[string]any) {
 	t.Helper()
+	return serveOpenAIRouteInFormat(t, flags.RouteDecisionFormatCompact, svc, endpoint, path, body)
+}
+
+func serveOpenAIRouteInFormat(t *testing.T, format flags.RouteDecisionFormat, svc *capturingOpenAIRouter, endpoint router.TranslationEndpoint, path, body string) (*httptest.ResponseRecorder, map[string]any) {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
 	engine.Use(func(c *gin.Context) {
-		overrides := flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionFormat: string(flags.RouteDecisionFormatCompact)}}
+		overrides := flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionFormat: string(format)}}
 		c.Request = c.Request.WithContext(flags.WithOverrides(c.Request.Context(), overrides))
 		c.Next()
 	})
@@ -142,4 +148,30 @@ func TestOpenAIRouteHandler_InvalidRouteInputIsAnInvalidRequest(t *testing.T) {
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Equal(t, "invalid_request", routeErrorCode(t, got))
+}
+
+func TestOpenAIRouteHandler_FullFormatUsesTheOpenAIErrorEnvelope(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		endpoint router.TranslationEndpoint
+		path     string
+		body     string
+		err      error
+		status   int
+		want     string
+	}{
+		{"responses without input", router.EndpointOpenAIResponses, "/v1/route/responses", `{"model":"weave-auto"}`, nil, http.StatusBadRequest,
+			`{"error":{"message":"Request body must include at least one input item.","type":"invalid_request_error","param":null,"code":null}}`},
+		{"chat without messages", router.EndpointOpenAIChat, "/v1/route/chat/completions", `{"model":"weave-auto"}`, nil, http.StatusBadRequest,
+			`{"error":{"message":"Request body must include at least one message.","type":"invalid_request_error","param":null,"code":null}}`},
+		{"routing failure", router.EndpointOpenAIChat, "/v1/route/chat/completions", `{"model":"weave-auto","messages":[{"role":"user","content":"hi"}]}`, errors.New("no candidates"), http.StatusBadGateway,
+			`{"error":{"message":"Routing failed.","type":"api_error","param":null,"code":null}}`},
+	} {
+		svc := &capturingOpenAIRouter{err: tc.err}
+
+		rec, _ := serveOpenAIRouteInFormat(t, flags.RouteDecisionFormatFull, svc, tc.endpoint, tc.path, tc.body)
+
+		require.Equal(t, tc.status, rec.Code, tc.name)
+		assert.JSONEq(t, tc.want, rec.Body.String(), tc.name)
+	}
 }

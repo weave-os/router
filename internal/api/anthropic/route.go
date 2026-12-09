@@ -34,17 +34,19 @@ type OpenAIRouter interface {
 type routeFunc func(ctx context.Context, body []byte, headers http.Header) (router.RouteResult, error)
 
 type routeInputShape struct {
-	conversationPath string
-	conversationName string
-	reasoningOffPath string
-	reasoningOff     string
+	conversationPath               string
+	conversationName               string
+	reasoningOffPath               string
+	reasoningOff                   string
+	writeError                     func(c *gin.Context, status int, errType, message string)
+	fullFormatRequiresConversation bool
 }
 
 var (
-	anthropicRouteInput = routeInputShape{conversationPath: "messages", conversationName: "message", reasoningOffPath: "thinking.type", reasoningOff: string(router.RouteThinkingDisabled)}
+	anthropicRouteInput = routeInputShape{conversationPath: "messages", conversationName: "message", reasoningOffPath: "thinking.type", reasoningOff: string(router.RouteThinkingDisabled), writeError: writeAnthropicError}
 	openAIRouteInputs   = map[router.TranslationEndpoint]routeInputShape{
-		router.EndpointOpenAIChat:      {conversationPath: "messages", conversationName: "message", reasoningOffPath: "reasoning_effort", reasoningOff: "none"},
-		router.EndpointOpenAIResponses: {conversationPath: "input", conversationName: "input item", reasoningOffPath: "reasoning.effort", reasoningOff: "none"},
+		router.EndpointOpenAIChat:      {conversationPath: "messages", conversationName: "message", reasoningOffPath: "reasoning_effort", reasoningOff: "none", writeError: writeOpenAIRouteError, fullFormatRequiresConversation: true},
+		router.EndpointOpenAIResponses: {conversationPath: "input", conversationName: "input item", reasoningOffPath: "reasoning.effort", reasoningOff: "none", writeError: writeOpenAIRouteError, fullFormatRequiresConversation: true},
 	}
 )
 
@@ -85,11 +87,15 @@ func routeHandler(route routeFunc, shape routeInputShape, authSvc *auth.Service,
 				middleware.AbortRouteError(c, status, code, message)
 				return
 			}
-			writeAnthropicError(c, status, errType, message)
+			shape.writeError(c, status, errType, message)
 		}
 
 		body, ok := readRouteBody(c, fail)
 		if !ok || compact && !compactRouteInputValid(c, shape, body) {
+			return
+		}
+		if !compact && shape.fullFormatRequiresConversation && !shape.hasConversation(body) {
+			fail(http.StatusBadRequest, "invalid_request_error", middleware.RouteErrorInvalidRequest, "Request body must include at least one "+shape.conversationName+".")
 			return
 		}
 
@@ -103,7 +109,7 @@ func routeHandler(route routeFunc, shape routeInputShape, authSvc *auth.Service,
 		c.Request = c.Request.WithContext(ctx)
 		decision, routeErr := route(ctx, body, c.Request.Header)
 		if routeErr != nil {
-			writeRouteFailure(c, compact, fail, routeErr)
+			writeRouteFailure(c, compact, shape, fail, routeErr)
 			return
 		}
 
@@ -120,7 +126,7 @@ func routeHandler(route routeFunc, shape routeInputShape, authSvc *auth.Service,
 	}
 }
 
-func writeRouteFailure(c *gin.Context, compact bool, fail func(status int, errType string, code middleware.RouteErrorCode, message string), routeErr error) {
+func writeRouteFailure(c *gin.Context, compact bool, shape routeInputShape, fail func(status int, errType string, code middleware.RouteErrorCode, message string), routeErr error) {
 	log := observability.FromGin(c)
 	switch {
 	case errors.Is(routeErr, ingress.ErrRequestNotJSONObject):
@@ -139,8 +145,19 @@ func writeRouteFailure(c *gin.Context, compact bool, fail func(status int, errTy
 		middleware.AbortRouteError(c, http.StatusServiceUnavailable, middleware.RouteErrorNoDecision, "Routing failed.")
 	default:
 		log.Error("Routing failed", "err", routeErr)
-		writeAnthropicError(c, http.StatusBadGateway, "api_error", "Routing failed.")
+		shape.writeError(c, http.StatusBadGateway, "api_error", "Routing failed.")
 	}
+}
+
+func writeOpenAIRouteError(c *gin.Context, status int, errType, message string) {
+	c.AbortWithStatusJSON(status, gin.H{
+		"error": gin.H{
+			"message": message,
+			"type":    errType,
+			"param":   nil,
+			"code":    nil,
+		},
+	})
 }
 
 func readRouteBody(c *gin.Context, fail func(status int, errType string, code middleware.RouteErrorCode, message string)) ([]byte, bool) {
