@@ -1130,7 +1130,8 @@ weave_transcript_fold='
   def canonical: if type == "object" then to_entries | sort_by(.key) | map([.key, (.value | canonical)])
     elif type == "array" then map(canonical) else . end;
   # Saved state keeps only a length and checksum of the transcript text it anchors on.
-  def digest: [utf8bytelength, (explode | reduce .[] as $c (0; (. * 31 + $c) % 4294967291))];
+  # Only the ends are summed so a multi-megabyte record stays cheap to check.
+  def digest: [utf8bytelength, ((.[:256] + .[-256:]) | explode | reduce .[] as $c (0; (. * 31 + $c) % 4294967291))];
   def fresh: {version: 2, head: null, last: null, last_len: 0, model: "", pin_seen: {}, pin: null,
     usage_seen: {}, turns: 0, unreadable: false, tokens: {}};
   def fold_model($entry):
