@@ -44,9 +44,9 @@ func TestUpdateExcludedProvidersClearsExcludedPreferredProvider(t *testing.T) {
 	assert.Empty(t, preferredAfterExcluding([]string{}))
 
 	preferredAfterExcluding([]string{"openrouter"})
-	rows, err := q.UpdateModelRouterInstallationPreferredProvider(ctx, sqlc.UpdateModelRouterInstallationPreferredProviderParams{
+	affectedRows, err := q.UpdateModelRouterInstallationPreferredProvider(ctx, sqlc.UpdateModelRouterInstallationPreferredProviderParams{
 		ID: installationID, ExternalID: externalID, PreferredProvider: "openrouter",
 	})
 	require.NoError(t, err)
-	assert.Zero(t, rows)
+	assert.Zero(t, affectedRows)
 }
