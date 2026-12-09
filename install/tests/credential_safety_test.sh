@@ -23,6 +23,11 @@ while [ "$#" -gt 0 ]; do
 done
 CURL
 chmod +x "$fake_bin/curl"
+cat >"$fake_bin/opencode" <<'OPENCODE'
+#!/usr/bin/env bash
+[ "${1:-}" != --version ] || printf '2.0.0\n'
+OPENCODE
+chmod +x "$fake_bin/opencode"
 test_path="$fake_bin:$PATH"
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 
@@ -44,7 +49,7 @@ new_case() {
 
 run_install() {
   (cd "$project" && HOME="$home" PATH="$test_path" NO_COLOR=1 \
-    XDG_CONFIG_HOME= COPILOT_HOME= WEAVE_ROUTER_KEY=rk_test_key \
+    XDG_CONFIG_HOME='' COPILOT_HOME='' WEAVE_ROUTER_KEY=rk_test_key \
     "$bash_bin" "$installer" --quiet --non-interactive --email - \
       --base-url http://127.0.0.1:9 "$@") >"$work/stdout" 2>"$work/stderr"
 }
