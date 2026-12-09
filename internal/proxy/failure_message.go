@@ -100,7 +100,10 @@ func failureWordingFor(a dispatch.TracedAttempt) failureWording {
 	if errors.Is(a.Err, credentials.ErrSubscriptionPoolExhausted) && (status == http.StatusUnauthorized || status == http.StatusForbidden) {
 		return failureWording{"rejected the subscription login", "subscription login rejected"}
 	}
-	if errors.Is(a.Err, credentials.ErrSubscriptionPoolExhausted) && upstreamServerFailure(a.Err) && !credentials.CodexModelQuotaExhausted(a.Err) {
+	if errors.Is(a.Err, credentials.ErrSubscriptionPoolExhausted) && credentials.CodexModelQuotaExhausted(a.Err) {
+		return failureWording{"had no included quota left for that model", "included quota for that model exhausted"}
+	}
+	if errors.Is(a.Err, credentials.ErrSubscriptionPoolExhausted) && upstreamServerFailure(a.Err) {
 		return failureWording{"was overloaded", withStatus("subscription seats overloaded")}
 	}
 	if errors.Is(a.Err, credentials.ErrSubscriptionPoolExhausted) {

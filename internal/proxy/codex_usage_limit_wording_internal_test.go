@@ -116,5 +116,5 @@ func TestSpentModelQuotaIsNotCalledOverloaded(t *testing.T) {
 		Diagnosis:    inference.AttemptDiagnosis{FailureOwner: string(turnrecord.FailureOwnerProvider)},
 		Subscription: true,
 	}
-	assert.Equal(t, "had no subscription capacity", failureWordingFor(a).badge)
+	assert.Equal(t, failureWording{"had no included quota left for that model", "included quota for that model exhausted"}, failureWordingFor(a))
 }
