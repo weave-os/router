@@ -38,7 +38,7 @@ func openRouterOverflowTarget(ctx context.Context, target router.Decision) route
 		return target
 	}
 	binding, ok := catalog.BindingFor(target.Model, providers.ProviderOpenRouter)
-	if !ok || binding.ForceModelOnly {
+	if !ok || (binding.ForceModelOnly && !target.UserForcedModel()) {
 		return target
 	}
 	target.Provider = providers.ProviderOpenRouter
