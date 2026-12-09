@@ -47,7 +47,7 @@ func (r *loginAccountRepo) SubscriberEnrollmentOwner(_ context.Context, subscrib
 
 func (r *loginAccountRepo) UpsertSubscriptionAccount(_ context.Context, params auth.CreateSubscriptionAccountParams) (*auth.SubscriptionAccount, auth.SubscriptionUpsertKind, error) {
 	r.enrolled = &params
-	return &auth.SubscriptionAccount{ID: testAccountID, Provider: params.Provider, ExternalAccountID: params.ExternalAccountID, Enabled: true, State: "unknown"}, auth.SubscriptionUpsertKind(""), nil
+	return &auth.SubscriptionAccount{ID: testAccountID, Provider: params.Provider, ExternalAccountID: params.ExternalAccountID, Enabled: true, State: "unknown", CredentialKind: params.CredentialKind, CredentialExpiresAt: params.CredentialExpiresAt}, auth.SubscriptionUpsertKind(""), nil
 }
 
 type fakeLoginFlow struct {
@@ -55,9 +55,9 @@ type fakeLoginFlow struct {
 	completionAttempts []subscriptions.PendingLogin
 }
 
-func (f *fakeLoginFlow) StartLogin(_ context.Context, provider subscriptions.Provider) (subscriptions.StartedLogin, error) {
+func (f *fakeLoginFlow) StartLogin(_ context.Context, provider subscriptions.Provider, options subscriptions.LoginOptions) (subscriptions.StartedLogin, error) {
 	return subscriptions.StartedLogin{
-		Pending:         subscriptions.PendingLogin{Provider: provider, Verifier: "secret-verifier", State: "state-1", ExpiresAt: time.Now().Add(time.Minute)},
+		Pending:         subscriptions.PendingLogin{Provider: provider, Verifier: "secret-verifier", State: "state-1", ExpiresAt: time.Now().Add(time.Minute), LongLived: options.LongLived},
 		VerificationURL: "https://provider.example/authorize",
 	}, nil
 }
@@ -67,8 +67,13 @@ func (f *fakeLoginFlow) CompleteLogin(_ context.Context, pending subscriptions.P
 	if f.returnPending {
 		return subscriptions.CompletedLogin{}, subscriptions.ErrLoginPending
 	}
+	if pending.LongLived {
+		return subscriptions.CompletedLogin{Provider: pending.Provider, ExternalAccountID: "acct:org", DisplayName: "dev@example.com", AccessToken: "at-" + code, AccessTokenExpiresAt: testLongLivedExpiry}, nil
+	}
 	return subscriptions.CompletedLogin{Provider: pending.Provider, ExternalAccountID: "acct:org", DisplayName: "dev@example.com", RefreshToken: "rt-" + code}, nil
 }
+
+var testLongLivedExpiry = time.Now().UTC().AddDate(0, 6, 0).Truncate(time.Second)
 
 func loginTestEngine(t *testing.T, repo *loginAccountRepo, flow *fakeLoginFlow) *gin.Engine {
 	t.Helper()
@@ -176,4 +181,28 @@ func TestBrowserLoginEnrollsAMemberWithoutARoutingKey(t *testing.T) {
 	require.Equal(t, http.StatusCreated, recorder.Code, recorder.Body.String())
 	require.NotNil(t, repo.enrolled)
 	require.Equal(t, auth.SubscriptionOwner{SubscriberID: testSubscriberID, InstallationID: testEnrollmentInstallationID}, repo.enrolled.Owner)
+}
+
+func TestLongLivedBrowserLoginEnrollsAnExpiringAccessTokenSeat(t *testing.T) {
+	repo := &loginAccountRepo{}
+	engine := loginTestEngine(t, repo, &fakeLoginFlow{})
+	recorder := postLogin(t, engine, "/internal/v1/subscription-logins/"+testSubscriberID, map[string]any{"provider": "claude", "long_lived": true})
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	var started struct {
+		LoginToken string `json:"login_token"`
+	}
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &started))
+
+	recorder = postLogin(t, engine, "/internal/v1/subscription-logins/"+testSubscriberID+"/complete", map[string]string{"login_token": started.LoginToken, "code": "code#state-1"})
+	require.Equal(t, http.StatusCreated, recorder.Code, recorder.Body.String())
+	require.Equal(t, auth.SubscriptionCredentialAccessToken, repo.enrolled.CredentialKind)
+	require.Equal(t, testLongLivedExpiry, *repo.enrolled.CredentialExpiresAt)
+	require.NotContains(t, string(repo.enrolled.RefreshToken), "at-code", "the token is encrypted at rest")
+	require.Contains(t, recorder.Body.String(), `"credential_expires_at":"`+testLongLivedExpiry.Format(time.RFC3339)+`"`)
+}
+
+func TestLongLivedBrowserLoginIsRejectedForCodex(t *testing.T) {
+	engine := loginTestEngine(t, &loginAccountRepo{}, &fakeLoginFlow{})
+	recorder := postLogin(t, engine, "/internal/v1/subscription-logins/"+testSubscriberID, map[string]any{"provider": "codex", "long_lived": true})
+	require.Equal(t, http.StatusBadRequest, recorder.Code, recorder.Body.String())
 }

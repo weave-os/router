@@ -155,6 +155,13 @@ func timestampPtr(t pgtype.Timestamp) *time.Time {
 	return &out
 }
 
+func optionalTimestamp(t *time.Time) pgtype.Timestamp {
+	if t == nil {
+		return pgtype.Timestamp{}
+	}
+	return pgtype.Timestamp{Time: t.UTC(), Valid: true}
+}
+
 func timestamptzPtr(t pgtype.Timestamptz) *time.Time {
 	if !t.Valid {
 		return nil

@@ -132,7 +132,7 @@ func buildSubscriptionRuntime(enabled bool, authSvc *auth.Service, accounts auth
 	if err != nil {
 		panic(err)
 	}
-	runtime := subscriptions.NewRuntime(authSvc, oauth, time.Now).WithEarlyRefreshPolicy(policy).WithQuotaProber(prober)
+	runtime := subscriptions.NewRuntime(authSvc, oauth, time.Now).WithEarlyRefreshPolicy(policy).WithQuotaProber(prober).WithAccessTokenVerifier(oauth)
 	logger.Info("Server-side subscription account pools enabled")
 	return runtime, oauth
 }

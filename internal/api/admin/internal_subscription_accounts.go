@@ -13,15 +13,33 @@ import (
 )
 
 type internalSubscriptionAccountResponse struct {
-	ID                string                        `json:"id"`
-	Provider          auth.SubscriptionProvider     `json:"provider"`
-	ExternalAccountID string                        `json:"external_account_id"`
-	DisplayName       string                        `json:"display_name,omitempty"`
-	Enabled           bool                          `json:"enabled"`
-	State             auth.SubscriptionAccountState `json:"state"`
-	CooldownUntil     *time.Time                    `json:"cooldown_until,omitempty"`
-	CreatedAt         time.Time                     `json:"created_at"`
-	RejectionStrikes  int                           `json:"rejection_strikes"`
+	ID                  string                          `json:"id"`
+	Provider            auth.SubscriptionProvider       `json:"provider"`
+	ExternalAccountID   string                          `json:"external_account_id"`
+	DisplayName         string                          `json:"display_name,omitempty"`
+	Enabled             bool                            `json:"enabled"`
+	State               auth.SubscriptionAccountState   `json:"state"`
+	CooldownUntil       *time.Time                      `json:"cooldown_until,omitempty"`
+	CreatedAt           time.Time                       `json:"created_at"`
+	RejectionStrikes    int                             `json:"rejection_strikes"`
+	CredentialKind      auth.SubscriptionCredentialKind `json:"credential_kind,omitempty"`
+	CredentialExpiresAt *time.Time                      `json:"credential_expires_at,omitempty"`
+}
+
+func toInternalSubscriptionAccountResponse(account auth.SubscriptionAccount) internalSubscriptionAccountResponse {
+	return internalSubscriptionAccountResponse{
+		ID:                  account.ID,
+		Provider:            account.Provider,
+		ExternalAccountID:   account.ExternalAccountID,
+		DisplayName:         account.DisplayName,
+		Enabled:             account.Enabled,
+		State:               account.State,
+		CooldownUntil:       account.CooldownUntil,
+		CreatedAt:           account.CreatedAt,
+		RejectionStrikes:    account.CredentialRejections,
+		CredentialKind:      account.CredentialKind,
+		CredentialExpiresAt: account.CredentialExpiresAt,
+	}
 }
 
 type internalUpdateSubscriptionAccountRequest struct {
@@ -42,17 +60,7 @@ func InternalListSubscriptionAccountsHandler(authSvc *auth.Service) gin.HandlerF
 		}
 		response := make([]internalSubscriptionAccountResponse, 0, len(accounts))
 		for _, account := range accounts {
-			response = append(response, internalSubscriptionAccountResponse{
-				ID:                account.ID,
-				Provider:          account.Provider,
-				ExternalAccountID: account.ExternalAccountID,
-				DisplayName:       account.DisplayName,
-				Enabled:           account.Enabled,
-				State:             account.State,
-				CooldownUntil:     account.CooldownUntil,
-				CreatedAt:         account.CreatedAt,
-				RejectionStrikes:  account.CredentialRejections,
-			})
+			response = append(response, toInternalSubscriptionAccountResponse(*account))
 		}
 		c.JSON(http.StatusOK, response)
 	}

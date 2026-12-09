@@ -75,20 +75,21 @@ type Leaser interface {
 }
 
 type Runtime struct {
-	affinity           *expirable.LRU[string, string]
-	store              AccountStore
-	refresher          TokenRefresher
-	manager            *Manager
-	clock              func() time.Time
-	leaseTTL           time.Duration
-	heartbeat          time.Duration
-	candidateSignal    func(string, Provider, time.Time) CandidateSignal
-	selectionMu        sync.Mutex
-	candidateLoads     map[string]*candidateLoad
-	explorationBudgets *expirable.LRU[string, *explorationBudget]
-	selectionSequence  uint64
-	earlyRefresh       EarlyRefreshPolicy
-	quotaProber        QuotaProber
+	affinity            *expirable.LRU[string, string]
+	store               AccountStore
+	refresher           TokenRefresher
+	manager             *Manager
+	clock               func() time.Time
+	leaseTTL            time.Duration
+	heartbeat           time.Duration
+	candidateSignal     func(string, Provider, time.Time) CandidateSignal
+	selectionMu         sync.Mutex
+	candidateLoads      map[string]*candidateLoad
+	explorationBudgets  *expirable.LRU[string, *explorationBudget]
+	selectionSequence   uint64
+	earlyRefresh        EarlyRefreshPolicy
+	quotaProber         QuotaProber
+	accessTokenVerifier auth.SubscriptionAccessTokenVerifier
 }
 
 type CandidateSignal struct {
@@ -385,7 +386,7 @@ func subscriptionAccessTokenUsable(credentials auth.SubscriptionCredentials, now
 	if len(credentials.AccessToken) == 0 {
 		return false
 	}
-	return credentials.AccessTokenExpiresAt == nil || credentials.AccessTokenExpiresAt.IsZero() || credentials.AccessTokenExpiresAt.After(now.Add(time.Minute))
+	return credentials.AccessTokenExpiresAt == nil || credentials.AccessTokenExpiresAt.IsZero() || credentials.AccessTokenExpiresAt.After(now.Add(poolLeaseAccessTokenMargin))
 }
 
 func subscriptionCredentialAvailable(ctx context.Context, provider Provider, credentials auth.SubscriptionCredentials, now time.Time) bool {
