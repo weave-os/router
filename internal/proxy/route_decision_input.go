@@ -28,12 +28,13 @@ type routeInput struct {
 	requirements    router.TranslationRequirements
 	converted       bool
 	imageCount      int
+	carriesMedia    bool
 	titleGeneration bool
 }
 
 func newRouteInput(endpoint router.TranslationEndpoint, body []byte) (routeInput, error) {
 	if endpoint != router.EndpointOpenAIResponses {
-		return routeInput{endpoint: endpoint, body: body}, nil
+		return routeInput{endpoint: endpoint, body: body, carriesMedia: translate.ConversationCarriesMedia(body, "messages")}, nil
 	}
 	conversion, err := translate.ConvertResponsesToChatCompletions(body)
 	if errors.Is(err, translate.ErrNotJSONObject) {
@@ -42,7 +43,7 @@ func newRouteInput(endpoint router.TranslationEndpoint, body []byte) (routeInput
 	if err != nil {
 		return routeInput{}, fmt.Errorf("%w: %w", router.ErrRouteInputInvalid, err)
 	}
-	return routeInput{endpoint: endpoint, body: conversion.Body, requirements: conversion.Requirements, converted: true, imageCount: translate.ResponsesInputImageCount(body), titleGeneration: conversion.TitleGeneration}, nil
+	return routeInput{endpoint: endpoint, body: conversion.Body, requirements: conversion.Requirements, converted: true, imageCount: translate.ResponsesInputImageCount(body), carriesMedia: translate.ConversationCarriesMedia(body, "input"), titleGeneration: conversion.TitleGeneration}, nil
 }
 
 func (in routeInput) routingFeatures(env *translate.RequestEnvelope) translate.RoutingFeatures {
@@ -63,15 +64,13 @@ func (in routeInput) parse(body []byte) (*translate.RequestEnvelope, router.Tran
 	if err != nil {
 		return nil, router.TranslationRequirements{}, err
 	}
-	requirements := in.requirements
-	if !in.converted {
-		requirements = env.TranslationRequirements(in.endpoint)
-	}
-	carriesMedia := in.imageCount > 0 || requirements.Images || requirements.Audio || requirements.Files
-	if in.endpoint != router.EndpointAnthropicMessages && len(env.ConversationMessages()) == 0 && !carriesMedia {
+	if in.endpoint != router.EndpointAnthropicMessages && len(env.ConversationMessages()) == 0 && !in.carriesMedia {
 		return nil, router.TranslationRequirements{}, fmt.Errorf("%w: no readable conversation", router.ErrRouteInputInvalid)
 	}
-	return env, requirements, nil
+	if in.converted {
+		return env, in.requirements, nil
+	}
+	return env, env.TranslationRequirements(in.endpoint), nil
 }
 
 func routeSurfaceProvider(endpoint router.TranslationEndpoint) string {

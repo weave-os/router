@@ -93,6 +93,9 @@ func TestRouteOpenAIRequest_RejectsInputItCannotRoute(t *testing.T) {
 	}{
 		{router.EndpointOpenAIResponses, `{"model":"weave-auto","input":[{"type":"mcp_list_tools","server_label":"s","tools":[]}]}`},
 		{router.EndpointOpenAIChat, `{"model":"weave-auto","messages":[null]}`},
+		{router.EndpointOpenAIChat, `{"model":"weave-auto","messages":[],"metadata":{"type":"file"}}`},
+		{router.EndpointOpenAIChat, `{"model":"weave-auto","messages":[{"role":"","content":"hi"}],"tools":[{"type":"function","function":{"name":"f","parameters":{"properties":{"p":{"type":"file"}}}}}]}`},
+		{router.EndpointOpenAIResponses, `{"model":"weave-auto","input":[],"metadata":{"note":"image_url"}}`},
 	} {
 		_, err = decider.RouteOpenAIRequest(ctx, tc.endpoint, []byte(tc.body), headers)
 		require.ErrorIs(t, err, router.ErrRouteInputInvalid, tc.body)
