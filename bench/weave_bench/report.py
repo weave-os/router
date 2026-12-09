@@ -103,6 +103,7 @@ class PairSummary:
     pass_at_k_router: float
     pass_at_k_control: float
     cost_ratio: float | None
+    cost_ratio_incomplete: bool = False
 
 
 @dataclass(frozen=True)
@@ -440,6 +441,7 @@ def compare(
         pass_at_k_router=router.pass_at_k,
         pass_at_k_control=control.pass_at_k,
         cost_ratio=(router_spend / control_spend) if router_spend and control_spend else None,
+        cost_ratio_incomplete=bool(router.suppress_list_price_fallback or control.suppress_list_price_fallback),
     )
 
 

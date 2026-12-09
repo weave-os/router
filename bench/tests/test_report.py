@@ -147,6 +147,7 @@ def test_analytics_rows_join_on_codex_session(two_arm_job: dict[str, Path]) -> N
     assert sol.router_billed_usd is None
     (pair,) = report.pairs
     assert pair.cost_ratio == pytest.approx(0.51 / (3 * SOL_TURN_LIST_USD))
+    assert pair.cost_ratio_incomplete is False
 
 
 def test_anthropic_rows_report_fresh_input_tokens_as_is(two_arm_job: dict[str, Path]) -> None:
@@ -226,9 +227,13 @@ def test_markdown_renders_incomplete_spend_and_claimed_elsewhere(two_arm_job: di
         suppress_list_price_fallback=True,
         trials_with_spend_claimed_elsewhere=["t2__r1"],
     )
-    patched_report = replace(report, arms=[router, report.arms[1]])
+    pair = replace(report.pairs[0], cost_ratio_incomplete=True)
+    patched_report = replace(report, arms=[router, report.arms[1]], pairs=[pair])
     markdown = render_markdown(patched_report)
     assert "$0.30 router-billed" in markdown
     assert "(incomplete)" in markdown
+    assert f"${0.30 / router.n_trials:,.2f} (incomplete)" in markdown
     assert "## Trials whose spend was recovered by another arm or trial" in markdown
     assert "- `router`: 1 trials — t2__r1" in markdown
+    parsed = json.loads(patched_report.to_json())
+    assert parsed["pairs"][0]["cost_ratio_incomplete"] is True

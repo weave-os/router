@@ -58,7 +58,10 @@ def _tokens_row(label: str, totals: TokenTotals) -> str:
 def _arm_row(summary: ArmSummary) -> str:
     spend = arm_spend_usd(summary)
     rubric = f"{summary.mean_rubric_score:.3f}" if summary.mean_rubric_score is not None else "—"
-    per_trial = _usd(spend / summary.n_trials) if spend is not None and summary.n_trials else "—"
+    if spend is not None and summary.n_trials:
+        per_trial = f"{_usd(spend / summary.n_trials)}{' (incomplete)' if summary.suppress_list_price_fallback else ''}"
+    else:
+        per_trial = "—"
     cells = (
         f"`{summary.arm}`",
         f"**{_interval(summary.trial_pass_rate)}**",
@@ -75,18 +78,10 @@ def _arm_row(summary: ArmSummary) -> str:
     return "| " + " | ".join(cells) + " |"
 
 
-def _pair_row(pair: PairSummary, summaries_by_arm: dict[str, ArmSummary]) -> str:
+def _pair_row(pair: PairSummary) -> str:
     wtl = pair.wins_ties_losses
-    router_s = summaries_by_arm.get(pair.router_arm)
-    control_s = summaries_by_arm.get(pair.control_arm)
-    incomplete = bool(
-        (router_s and router_s.suppress_list_price_fallback)
-        or (control_s and control_s.suppress_list_price_fallback)
-    )
-    if pair.cost_ratio is not None:
-        ratio = f"{pair.cost_ratio:.2f}×" + (" (incomplete)" if incomplete else "")
-    else:
-        ratio = "— incomplete" if incomplete else "—"
+    suffix = " (incomplete)" if pair.cost_ratio_incomplete else ""
+    ratio = f"{pair.cost_ratio:.2f}×{suffix}" if pair.cost_ratio is not None else "—"
     return (
         f"| `{pair.router_arm}` vs `{pair.control_arm}` | **{_pp(pair.delta_task_mean)}** "
         f"| {wtl.wins} / {wtl.ties} / {wtl.losses} | {pair.sign_test_p:.2f} "
@@ -109,7 +104,6 @@ def render_markdown(report: BenchReport) -> str:
         *(_arm_row(summary) for summary in report.arms),
     ]
     if report.pairs:
-        summaries_by_arm = {summary.arm: summary for summary in report.arms}
         lines += [
             "",
             "## Paired comparison",
@@ -117,7 +111,7 @@ def render_markdown(report: BenchReport) -> str:
             f"| Pair | Δ task-mean pass (95% CI) | Router wins / ties / losses | Sign test p | McNemar χ² (cc) "
             f"| Trial pairs router-only / control-only | pass@{k} router vs control | Cost ratio router/control |",
             "|---|---|---|---|---|---|---|---|",
-            *(_pair_row(pair, summaries_by_arm) for pair in report.pairs),
+            *(_pair_row(pair) for pair in report.pairs),
         ]
     lines += [
         "",
