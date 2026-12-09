@@ -72,8 +72,7 @@ func responseLinkScope(ctx context.Context, apiKeyID string) []byte {
 }
 
 func checkHistoryTrim(ctx context.Context, tracker *conversation.CompactionTracker, sessionKey [sessionpin.SessionKeyLen]byte, installationID uuid.UUID, role string, messageCount, toolCallCount int) bool {
-	if _, resumed := sessionpin.ResumedSessionKey(ctx); resumed {
-		return false
-	}
-	return tracker.CheckAndRecord(sessionKey, installationID, role, messageCount, toolCallCount)
+	trimmed := tracker.CheckAndRecord(sessionKey, installationID, role, messageCount, toolCallCount)
+	_, resumed := sessionpin.ResumedSessionKey(ctx)
+	return trimmed && !resumed
 }
