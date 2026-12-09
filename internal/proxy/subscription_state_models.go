@@ -169,7 +169,7 @@ func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispat
 	hasFixedTarget := request.ForceModel != "" || callerModelPassthroughActive(ctx) ||
 		in.Origin == policy.OverrideSourceDeployment || in.Origin == policy.OverrideSourceRequest
 	readmitted := false
-	var includedFailure error
+	var includedFailure, includedOverflow error
 	var throttleWaited time.Duration
 	var spentCodexModels map[string]struct{}
 	for len(includedModels) > 0 && rotationBudget.Remaining > 0 {
@@ -203,7 +203,7 @@ func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispat
 			var err error
 			target, err = s.Route(attemptCtx, attemptReq)
 			if err != nil {
-				if paidLaneEmpty(err) {
+				if includedOverflow = cmp.Or(contextOverflowOnly(err), includedOverflow); includedLaneEmpty(err) {
 					if !readmitted && readmitSessionStrikes(ctx, &request) {
 						readmitted = true
 						continue
@@ -239,7 +239,7 @@ func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispat
 		}
 	}
 	if err := includedLaneVerdict(withUnservedHoldsReleased(ctx, &s.credentials.SessionHolds, request.EnabledProviders)); err != nil {
-		return -1, flushIncludedLaneVerdict(in, err)
+		return -1, flushIncludedLaneVerdict(in, overflowOver(includedOverflow, includedFailure, err))
 	}
 	if ctx.Err() != nil {
 		return -1, ctx.Err()
@@ -262,14 +262,14 @@ func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispat
 			paidCtx, paidReq = s.subscriptionStateRequest(paidCtx, request, paidModels)
 		}
 		if len(paidReq.Candidates.AllowedModels) == 0 {
-			return -1, emptyPaidPoolErr(ctx, includedFailure, s.clock.Now())
+			return -1, overflowOver(includedOverflow, includedFailure, emptyPaidPoolErr(ctx, includedFailure, s.clock.Now()))
 		}
 		var err error
 		target, err = s.Route(paidCtx, paidReq)
 		if err != nil {
 			fallback, ok := s.openRouterOverflowFallbackTarget(paidCtx, paidReq, paidModels, in.InitialDecision)
 			if !ok {
-				return -1, includedFailureOr(includedFailure, err)
+				return -1, overflowOver(includedOverflow, includedFailure, includedFailureOr(includedFailure, err))
 			}
 			target = fallback
 		}
@@ -283,6 +283,27 @@ func includedFailureOr(includedFailure, paidErr error) error {
 		return paidErr
 	}
 	return attributeCodexLoginRejection(includedFailure)
+}
+
+func includedLaneEmpty(err error) bool {
+	return paidLaneEmpty(err) || errors.Is(err, policy.ErrContextWindowExceeded)
+}
+
+func overflowOver(overflow, includedFailure, err error) error {
+	if overflow == nil || includedFailure != nil {
+		return err
+	}
+	if paidLaneEmpty(err) || errors.Is(err, policy.ErrContextWindowExceeded) || credentials.IsSubscriptionPoolError(err) {
+		return overflow
+	}
+	return err
+}
+
+func contextOverflowOnly(err error) error {
+	if errors.Is(err, policy.ErrContextWindowExceeded) {
+		return err
+	}
+	return nil
 }
 
 func paidLaneEmpty(err error) bool {
