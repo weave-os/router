@@ -104,7 +104,7 @@ func (r RouteUsageRecorder) RecordRouteUsage(ctx context.Context, token string, 
 	settle := decisions.CompleteRouteDecision
 	if err != nil {
 		settle = decisions.ReleaseRouteDecision
-	} else {
+	} else if applied {
 		linkRouteResponseSession(ctx, s.pinStore, routeDecision, report.ResponseID)
 	}
 	if settleErr := settle(context.WithoutCancel(ctx), routeID, installationID); settleErr != nil {

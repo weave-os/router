@@ -23,7 +23,7 @@ type fakeRouteDecisions struct {
 	mu               sync.Mutex
 	rows             map[uuid.UUID]fakeRouteDecision
 	writeErr         error
-	responseSessions map[fakeResponseSessionID][sessionpin.SessionKeyLen]byte
+	responseSessions map[fakeResponseSessionID]fakeResponseSession
 }
 
 func (f *fakePinStore) InsertRouteDecision(_ context.Context, d sessionpin.RouteDecision, ttl time.Duration) error {
@@ -76,24 +76,32 @@ func (f *fakePinStore) ReleaseRouteDecision(_ context.Context, routeID, installa
 	return nil
 }
 
+type fakeResponseSession struct {
+	sessionKey [sessionpin.SessionKeyLen]byte
+	expiresAt  time.Time
+}
+
 type fakeResponseSessionID struct {
 	installationID uuid.UUID
 	digest         [sessionpin.ResponseDigestLen]byte
 }
 
-func (f *fakePinStore) LinkResponseSession(_ context.Context, installationID uuid.UUID, digest [sessionpin.ResponseDigestLen]byte, sessionKey [sessionpin.SessionKeyLen]byte, _ time.Duration) error {
+func (f *fakePinStore) LinkResponseSession(_ context.Context, installationID uuid.UUID, digest [sessionpin.ResponseDigestLen]byte, sessionKey [sessionpin.SessionKeyLen]byte, ttl time.Duration) error {
 	f.routeDecisions.mu.Lock()
 	defer f.routeDecisions.mu.Unlock()
 	if f.routeDecisions.responseSessions == nil {
-		f.routeDecisions.responseSessions = map[fakeResponseSessionID][sessionpin.SessionKeyLen]byte{}
+		f.routeDecisions.responseSessions = map[fakeResponseSessionID]fakeResponseSession{}
 	}
-	f.routeDecisions.responseSessions[fakeResponseSessionID{installationID, digest}] = sessionKey
+	f.routeDecisions.responseSessions[fakeResponseSessionID{installationID, digest}] = fakeResponseSession{sessionKey, time.Now().Add(ttl)}
 	return nil
 }
 
 func (f *fakePinStore) ResponseSession(_ context.Context, installationID uuid.UUID, digest [sessionpin.ResponseDigestLen]byte) ([sessionpin.SessionKeyLen]byte, bool, error) {
 	f.routeDecisions.mu.Lock()
 	defer f.routeDecisions.mu.Unlock()
-	key, ok := f.routeDecisions.responseSessions[fakeResponseSessionID{installationID, digest}]
-	return key, ok, nil
+	link, ok := f.routeDecisions.responseSessions[fakeResponseSessionID{installationID, digest}]
+	if !ok || !time.Now().Before(link.expiresAt) {
+		return [sessionpin.SessionKeyLen]byte{}, false, nil
+	}
+	return link.sessionKey, true, nil
 }
