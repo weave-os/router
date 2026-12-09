@@ -125,6 +125,7 @@ func (s *Service) anthropicRoutingRequest(
 		ClientSessionID:              clientSessionIDForRequest(ctx, env),
 		EnabledProviders:             enabledProviders,
 		CustomBindings:               s.customBindingsForRequest(ctx),
+		PreferredProvider:            preferredProviderForRequest(ctx),
 		GatewayProviders:             s.gatewayProvidersForRequest(ctx),
 		Candidates:                   router.Candidates{ExcludedModels: excluded, AllowedModels: allowedModelsForRequest(ctx)},
 		PreferredModels:              preferredModelsForRequest(ctx),
