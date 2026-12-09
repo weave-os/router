@@ -31,12 +31,12 @@ func trailingWrites(t *testing.T, stream string, check func(*testing.T, [][]byte
 	t.Run("random", func(t *testing.T) {
 		var chunks [][]byte
 		fragmentSizes := []int{3, 17, 5, 29, 11, 7}
-		fragment := 0
+		fragmentIndex := 0
 		for start := 0; start < len(body); {
-			end := min(len(body), start+fragmentSizes[fragment%len(fragmentSizes)])
+			end := min(len(body), start+fragmentSizes[fragmentIndex%len(fragmentSizes)])
 			chunks = append(chunks, body[start:end])
 			start = end
-			fragment++
+			fragmentIndex++
 		}
 		check(t, chunks)
 	})
