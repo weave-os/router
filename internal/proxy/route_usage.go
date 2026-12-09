@@ -104,6 +104,8 @@ func (r RouteUsageRecorder) RecordRouteUsage(ctx context.Context, token string, 
 	settle := decisions.CompleteRouteDecision
 	if err != nil {
 		settle = decisions.ReleaseRouteDecision
+	} else if applied {
+		linkRouteResponseSession(withRouteDecisionGatewaySession(ctx, routeDecision), s.pinStore, routeDecision, report.ResponseID)
 	}
 	if settleErr := settle(context.WithoutCancel(ctx), routeID, installationID); settleErr != nil {
 		observability.FromContext(ctx).Warn("Failed to settle route decision claim; it is retried after the claim lease", "err", settleErr)
@@ -124,6 +126,13 @@ func (r RouteUsageRecorder) recordLegacyRouteUsage(ctx context.Context, tokens c
 	}, report, routeUsageCaller{apiKeyID: requestcontext.APIKeyIDFromContext(ctx), userID: auth.UserIDFrom(ctx)})
 }
 
+func withRouteDecisionGatewaySession(ctx context.Context, routeDecision sessionpin.RouteDecision) context.Context {
+	if gateway, ok := requestcontext.UpstreamGatewayFrom(ctx); ok && gateway.SessionID == "" {
+		return requestcontext.WithUpstreamGateway(ctx, requestcontext.UpstreamGatewaySession{Asserted: sessionKeyHex(routeDecision.SessionKey)}, nil)
+	}
+	return ctx
+}
+
 type routeUsageCaller struct{ apiKeyID, userID string }
 
 func (r RouteUsageRecorder) applyRouteUsage(ctx context.Context, routeDecision sessionpin.RouteDecision, report router.RouteUsageReport, caller routeUsageCaller) (bool, error) {
@@ -131,9 +140,7 @@ func (r RouteUsageRecorder) applyRouteUsage(ctx context.Context, routeDecision s
 	if s.pinStore == nil || (routeDecision.Target == sessionpin.RouteDecisionSwitchHistory && s.strategyPorts.History == nil) {
 		return false, nil
 	}
-	if gateway, ok := requestcontext.UpstreamGatewayFrom(ctx); ok && gateway.SessionID == "" {
-		ctx = requestcontext.WithUpstreamGateway(ctx, requestcontext.UpstreamGatewaySession{Asserted: sessionKeyHex(routeDecision.SessionKey)}, nil)
-	}
+	ctx = withRouteDecisionGatewaySession(ctx, routeDecision)
 	servedModel, servedProvider := routeUsageServedBinding(ctx, s.routableUniverse(), s.enabledProvidersForRequest(ctx, providers.ProviderAnthropic, nil), routeDecision, report)
 	usage := sessionpin.Usage{
 		ServedModel: servedModel, ServedProvider: servedProvider,

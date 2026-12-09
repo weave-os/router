@@ -109,6 +109,7 @@ func parseRouteUsageReport(body []byte) (router.RouteUsageReport, string) {
 		OutputTokens:               counts[usageOutputTokens],
 		InferenceGeo:               inferenceGeo,
 		ServedBy:                   servedBy,
+		ResponseID:                 responsesResponseID(body, usage),
 	}, ""
 }
 

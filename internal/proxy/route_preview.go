@@ -55,6 +55,7 @@ func (s *Service) anthropicRoutingRequest(
 	ctx = requestcontext.WithClientBudget(ctx, resolveClientBudget(clientIdentity, headers, env.Model(), modelVariant1M))
 
 	apiKeyID, _ := ctx.Value(requestcontext.APIKeyIDContextKey{}).(string)
+	ctx = withResponsesContinuation(ctx, s.pinStore, apiKeyID, input.previousResponseID)
 	ctx, log, _ = bindRequestLogger(ctx, env, apiKeyID, "", ingress)
 	if removed := env.StripRouterFeedbackArtifacts(); removed > 0 {
 		log.Info("Stripped router-feedback artifacts from route preview", "removed_messages", removed)
@@ -253,6 +254,7 @@ func routeTurnDecision(ctx context.Context, s *Service, endpoint router.Translat
 		observability.FromContext(routeCtx).Warn("Failed to marshal route usage telemetry", "err", marshalErr)
 	}
 	usageDecision.Telemetry = telemetryPayload
+	usageDecision.ResponseScope = responseLinkScope(routeCtx, facts.APIKeyID)
 	return router.RouteResult{Decision: decision, UsageToken: issueRouteUsageToken(routeCtx, tokens, s.pinStore, usageDecision), DecisionModels: routeModels}, nil
 }
 
