@@ -1052,7 +1052,7 @@ func TestSubscriptionStatePreFilteredContextOverflowPreservesOverflowSignal(t *t
 		},
 		EnabledProviders: candidates.ModelSet([]string{providers.ProviderOpenAI}),
 	}
-	noopAttempt := func(router.Decision) (dispatch.UpstreamAttempt, error) {
+	proxyAttempt := func(router.Decision) (dispatch.UpstreamAttempt, error) {
 		return func(attemptCtx context.Context, decision router.Decision, client dispatch.Upstream) error {
 			return client.Proxy(attemptCtx, decision, providers.PreparedRequest{}, httptest.NewRecorder(), httptest.NewRequestWithContext(attemptCtx, http.MethodPost, "/v1/chat/completions", nil))
 		}, nil
@@ -1064,7 +1064,7 @@ func TestSubscriptionStatePreFilteredContextOverflowPreservesOverflowSignal(t *t
 		SubscriptionStateWinnerProvider: new(string),
 		InitialDecision:                 router.Decision{Model: statePaidModel, Provider: providers.ProviderOpenRouter},
 		Purpose:                         inference.PurposeOpenAIChatCompletions,
-		BuildAlternative:                noopAttempt,
+		BuildAlternative:                proxyAttempt,
 	})
 	require.ErrorIs(t, err, policy.ErrContextWindowExceeded)
 	require.Zero(t, codex.calls)
@@ -1087,8 +1087,25 @@ func TestSubscriptionStatePreFilteredContextOverflowPreservesOverflowSignal(t *t
 		SubscriptionStateWinnerProvider: new(string),
 		InitialDecision:                 router.Decision{Model: statePaidModel, Provider: providers.ProviderOpenRouter},
 		Purpose:                         inference.PurposeOpenAIChatCompletions,
-		BuildAlternative:                noopAttempt,
+		BuildAlternative:                proxyAttempt,
 	})
 	require.ErrorIs(t, err, router.ErrAllowlistEmptiesPool)
 	require.NotErrorIs(t, err, policy.ErrContextWindowExceeded)
+}
+
+func TestSubscriptionAttemptRequestFallsBackToLastResort(t *testing.T) {
+	svc := withHMMPorts(NewService(stateModelRouter{}, dispatch.NewClients(nil), nil, nil, false, "", "", nil))
+	ctx := requestcontext.WithClientIdentity(managedSubscriptionTestContext(), requestcontext.ClientIdentity{SessionID: "sess-last-resort"})
+	svc.holdSessionOffSubscriptionPool(ctx, providers.ProviderOpenAI, stateCodexModel)
+
+	// When the only unheld model is excluded, subscriptionAttemptRequest falls
+	// back to the held last-resort model rather than leaving AllowedModels empty.
+	req := router.Request{
+		Candidates: router.Candidates{
+			ExcludedModels: candidates.ModelSet([]string{stateClaudeModel}),
+		},
+	}
+	_, attemptReq := subscriptionAttemptRequest(ctx, svc, req, nil, []string{stateClaudeModel, stateCodexModel}, false)
+	require.Contains(t, attemptReq.Candidates.AllowedModels, stateCodexModel)
+	require.NotContains(t, attemptReq.Candidates.AllowedModels, stateClaudeModel)
 }
