@@ -123,7 +123,9 @@ func (r *Runtime) reverifyAccessToken(ctx context.Context, account Account, cred
 
 func accessTokenSeatRetired(err error) bool {
 	var rejection *OAuthRefreshError
-	return errors.As(err, &accessTokenExpiredError{}) || errors.As(err, &rejection) && rejection.Code == accessTokenRejectedReason
+	var mismatch *providerAccountMismatchError
+	return errors.As(err, &accessTokenExpiredError{}) || errors.As(err, &mismatch) ||
+		errors.As(err, &rejection) && rejection.Code == accessTokenRejectedReason
 }
 
 func accessTokenLeasable(expiresAt *time.Time, now time.Time) bool {
