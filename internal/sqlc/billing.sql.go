@@ -128,8 +128,15 @@ key_spend AS (
     -- the key's lifetime spend, or a capped key could trip its cap with no
     -- matching ledger debit.
     UPDATE router.model_router_api_keys
-    SET spent_usd_micros = spent_usd_micros - $1::bigint
-    WHERE id = $10::uuid
+    -- Both lifetime counters move in this one UPDATE of the api-key row: the
+    -- credit spend (charged magnitude) and the BYOK notional spend. They must
+    -- share a single UPDATE — two data-modifying CTEs touching the same row let
+    -- Postgres apply only one. byok_notional_usd_micros is the turn's notional
+    -- on a BYOK turn and 0 otherwise (pre-resolved in Go), so non-BYOK turns add
+    -- nothing to the BYOK counter.
+    SET spent_usd_micros = spent_usd_micros - $1::bigint,
+        byok_spent_usd_micros = byok_spent_usd_micros + $10::bigint
+    WHERE id = $11::uuid
       AND EXISTS (SELECT 1 FROM updated)
 ),
 delegated_spend AS (
@@ -139,18 +146,18 @@ delegated_spend AS (
     -- when the issuer key was deleted mid-request, so its FK cannot roll back
     -- a debit for inference already served.
     INSERT INTO router.delegated_token_spend (issuer_key_id, scope_kind, scope_id, spent_usd_micros, updated_at)
-    SELECT $10::uuid, delegated.scope_kind, delegated.scope_id, -($1::bigint), NOW()
+    SELECT $11::uuid, delegated.scope_kind, delegated.scope_id, -($1::bigint), NOW()
     FROM (
         VALUES
-            ('session', $11::varchar),
-            ('task', $12::varchar)
+            ('session', $12::varchar),
+            ('task', $13::varchar)
     ) AS delegated (scope_kind, scope_id)
     WHERE delegated.scope_id IS NOT NULL
-      AND $10::uuid IS NOT NULL
+      AND $11::uuid IS NOT NULL
       AND EXISTS (SELECT 1 FROM updated)
       AND EXISTS (
           SELECT 1 FROM router.model_router_api_keys
-          WHERE id = $10::uuid
+          WHERE id = $11::uuid
       )
     ON CONFLICT (issuer_key_id, scope_kind, scope_id) DO UPDATE
     SET spent_usd_micros = router.delegated_token_spend.spent_usd_micros + EXCLUDED.spent_usd_micros,
@@ -165,15 +172,15 @@ user_month_spend AS (
     -- after inference was already served.
     INSERT INTO router.model_router_user_monthly_spend (router_user_id, month, spent_usd_micros, updated_at)
     SELECT
-        $13::uuid,
+        $14::uuid,
         DATE_TRUNC('month', NOW() AT TIME ZONE 'utc')::date,
         -($1::bigint),
         NOW()
-    WHERE $13::uuid IS NOT NULL
+    WHERE $14::uuid IS NOT NULL
       AND EXISTS (SELECT 1 FROM updated)
       AND EXISTS (
           SELECT 1 FROM router.model_router_users
-          WHERE id = $13::uuid
+          WHERE id = $14::uuid
       )
     ON CONFLICT (router_user_id, month) DO UPDATE
     SET spent_usd_micros = router.model_router_user_monthly_spend.spent_usd_micros + EXCLUDED.spent_usd_micros,
@@ -197,19 +204,20 @@ FROM ledger
 `
 
 type DebitOrgCreditsParams struct {
-	ChargedUsdMicros   int64
-	OrganizationID     string
-	DeltaUsdMicros     int64
-	NotionalCostMicros int64
-	FeeUsdMicros       int64
-	EntryType          string
-	RouterRequestID    *string
-	RouterModel        *string
-	FeeEntryType       string
-	APIKeyID           pgtype.UUID
-	DelegatedSessionID *string
-	DelegatedTaskID    *string
-	RouterUserID       pgtype.UUID
+	ChargedUsdMicros      int64
+	OrganizationID        string
+	DeltaUsdMicros        int64
+	NotionalCostMicros    int64
+	FeeUsdMicros          int64
+	EntryType             string
+	RouterRequestID       *string
+	RouterModel           *string
+	FeeEntryType          string
+	ByokNotionalUsdMicros int64
+	APIKeyID              pgtype.UUID
+	DelegatedSessionID    *string
+	DelegatedTaskID       *string
+	RouterUserID          pgtype.UUID
 }
 
 // Atomic debit: decrement the balance and append a matching ledger row in a
@@ -313,8 +321,15 @@ type DebitOrgCreditsParams struct {
 //	    -- the key's lifetime spend, or a capped key could trip its cap with no
 //	    -- matching ledger debit.
 //	    UPDATE router.model_router_api_keys
-//	    SET spent_usd_micros = spent_usd_micros - $1::bigint
-//	    WHERE id = $10::uuid
+//	    -- Both lifetime counters move in this one UPDATE of the api-key row: the
+//	    -- credit spend (charged magnitude) and the BYOK notional spend. They must
+//	    -- share a single UPDATE — two data-modifying CTEs touching the same row let
+//	    -- Postgres apply only one. byok_notional_usd_micros is the turn's notional
+//	    -- on a BYOK turn and 0 otherwise (pre-resolved in Go), so non-BYOK turns add
+//	    -- nothing to the BYOK counter.
+//	    SET spent_usd_micros = spent_usd_micros - $1::bigint,
+//	        byok_spent_usd_micros = byok_spent_usd_micros + $10::bigint
+//	    WHERE id = $11::uuid
 //	      AND EXISTS (SELECT 1 FROM updated)
 //	),
 //	delegated_spend AS (
@@ -324,18 +339,18 @@ type DebitOrgCreditsParams struct {
 //	    -- when the issuer key was deleted mid-request, so its FK cannot roll back
 //	    -- a debit for inference already served.
 //	    INSERT INTO router.delegated_token_spend (issuer_key_id, scope_kind, scope_id, spent_usd_micros, updated_at)
-//	    SELECT $10::uuid, delegated.scope_kind, delegated.scope_id, -($1::bigint), NOW()
+//	    SELECT $11::uuid, delegated.scope_kind, delegated.scope_id, -($1::bigint), NOW()
 //	    FROM (
 //	        VALUES
-//	            ('session', $11::varchar),
-//	            ('task', $12::varchar)
+//	            ('session', $12::varchar),
+//	            ('task', $13::varchar)
 //	    ) AS delegated (scope_kind, scope_id)
 //	    WHERE delegated.scope_id IS NOT NULL
-//	      AND $10::uuid IS NOT NULL
+//	      AND $11::uuid IS NOT NULL
 //	      AND EXISTS (SELECT 1 FROM updated)
 //	      AND EXISTS (
 //	          SELECT 1 FROM router.model_router_api_keys
-//	          WHERE id = $10::uuid
+//	          WHERE id = $11::uuid
 //	      )
 //	    ON CONFLICT (issuer_key_id, scope_kind, scope_id) DO UPDATE
 //	    SET spent_usd_micros = router.delegated_token_spend.spent_usd_micros + EXCLUDED.spent_usd_micros,
@@ -350,15 +365,15 @@ type DebitOrgCreditsParams struct {
 //	    -- after inference was already served.
 //	    INSERT INTO router.model_router_user_monthly_spend (router_user_id, month, spent_usd_micros, updated_at)
 //	    SELECT
-//	        $13::uuid,
+//	        $14::uuid,
 //	        DATE_TRUNC('month', NOW() AT TIME ZONE 'utc')::date,
 //	        -($1::bigint),
 //	        NOW()
-//	    WHERE $13::uuid IS NOT NULL
+//	    WHERE $14::uuid IS NOT NULL
 //	      AND EXISTS (SELECT 1 FROM updated)
 //	      AND EXISTS (
 //	          SELECT 1 FROM router.model_router_users
-//	          WHERE id = $13::uuid
+//	          WHERE id = $14::uuid
 //	      )
 //	    ON CONFLICT (router_user_id, month) DO UPDATE
 //	    SET spent_usd_micros = router.model_router_user_monthly_spend.spent_usd_micros + EXCLUDED.spent_usd_micros,
@@ -390,6 +405,7 @@ func (q *Queries) DebitOrgCredits(ctx context.Context, arg DebitOrgCreditsParams
 		arg.RouterRequestID,
 		arg.RouterModel,
 		arg.FeeEntryType,
+		arg.ByokNotionalUsdMicros,
 		arg.APIKeyID,
 		arg.DelegatedSessionID,
 		arg.DelegatedTaskID,
