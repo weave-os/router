@@ -1,7 +1,6 @@
 package translate_test
 
 import (
-	"math/rand/v2"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -30,12 +29,14 @@ func trailingWrites(t *testing.T, stream string, check func(*testing.T, [][]byte
 	t.Run("whole", func(t *testing.T) { check(t, [][]byte{body}) })
 	t.Run("byte", func(t *testing.T) { check(t, chunkEvery(body, 1)) })
 	t.Run("random", func(t *testing.T) {
-		random := rand.New(rand.NewPCG(1, 2))
 		var chunks [][]byte
+		fragmentSizes := []int{3, 17, 5, 29, 11, 7}
+		fragment := 0
 		for start := 0; start < len(body); {
-			end := min(len(body), start+1+random.IntN(31))
+			end := min(len(body), start+fragmentSizes[fragment%len(fragmentSizes)])
 			chunks = append(chunks, body[start:end])
 			start = end
+			fragment++
 		}
 		check(t, chunks)
 	})

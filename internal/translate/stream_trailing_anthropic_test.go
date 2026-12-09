@@ -33,6 +33,7 @@ func TestTrailingAnthropicEvents(t *testing.T) {
 		for ending, tail := range map[string]string{"framed": tc.event, "eof": strings.TrimRight(tc.event, "\n")} {
 			t.Run(tc.name+"/"+ending, func(t *testing.T) {
 				trailingWrites(t, anthropicTerminalPrefix()+tail, func(t *testing.T, chunks [][]byte) {
+					t.Helper()
 					rec := httptest.NewRecorder()
 					sink := &trailingUsageSink{}
 					writer := translate.NewSSETranslator(rec, "model", sink)
