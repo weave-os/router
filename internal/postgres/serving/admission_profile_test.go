@@ -271,7 +271,6 @@ func TestServingProfileSubscriberPrecedence(t *testing.T) {
 	t.Parallel()
 
 	installationID := "10000000-0000-4000-8000-000000000001"
-	caller := uuid.MustParse("10000000-0000-4000-8000-000000000003")
 	pool := uuid.MustParse("10000000-0000-4000-8000-000000000004")
 	owner := uuid.MustParse("10000000-0000-4000-8000-000000000005")
 	for _, tc := range []struct {
