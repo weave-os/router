@@ -11,10 +11,10 @@ import (
 
 func TestGemini4NeonProviderOrder(t *testing.T) {
 	cases := []struct {
-		name       string
-		available  map[string]struct{}
-		provider   string
-		upstreamID string
+		name               string
+		availableProviders map[string]struct{}
+		provider           string
+		upstreamID         string
 	}{
 		{"all providers", map[string]struct{}{providers.ProviderGoogle: {}, providers.ProviderOpenRouter: {}}, providers.ProviderGoogle, ""},
 		{"Google only", map[string]struct{}{providers.ProviderGoogle: {}}, providers.ProviderGoogle, ""},
@@ -22,7 +22,7 @@ func TestGemini4NeonProviderOrder(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			binding, ok := ResolveBinding(router.ModelGemini4Neon, tc.available)
+			binding, ok := ResolveBinding(router.ModelGemini4Neon, tc.availableProviders)
 			require.True(t, ok)
 			require.Equal(t, tc.provider, binding.Provider)
 			require.Equal(t, tc.upstreamID, binding.UpstreamID)
