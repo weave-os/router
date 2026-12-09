@@ -79,12 +79,7 @@ func (s *Service) openRouterOverflowBindings(ctx context.Context, target router.
 	if _, excluded := s.excludedProvidersForRequest(ctx)[providers.ProviderOpenRouter]; excluded {
 		return nil
 	}
-	installationKeyed := false
-	if s.credentials.KeyedProviders != nil {
-		_, installationKeyed = s.credentials.KeyedProviders[providers.ProviderOpenRouter]
-	}
-	externalKeyed := credentials.BuildCredentialsMap(credentials.ExternalKeysFromContext(ctx))[providers.ProviderOpenRouter] != nil
-	if !installationKeyed && !externalKeyed && (s.credentials.KeyedProviders != nil || binding.ForceModelOnly) {
+	if !s.credentials.OwnedProviderCredentialAvailable(ctx, providers.ProviderOpenRouter, !binding.ForceModelOnly) {
 		return nil
 	}
 	return []catalog.ProviderBinding{binding}
