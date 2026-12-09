@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 
@@ -9,8 +10,20 @@ import (
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
+	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/translate"
 )
+
+func isPolicyRejection(err error) bool {
+	return policy.IsRequestLimitRejection(err) ||
+		errors.Is(err, policy.ErrNoRoutableModels) ||
+		errors.Is(err, policy.ErrNoEligibleArm) ||
+		errors.Is(err, router.ErrAllowlistEmptiesPool)
+}
+
+func isRetryableDispatchFailure(err error) bool {
+	return !isPolicyRejection(err) && providers.IsRetryable(err)
+}
 
 type RescueChain struct {
 	RescuePorts
@@ -165,7 +178,7 @@ func (c *RescueChain) SiblingRescue(ctx context.Context) {
 		(!c.ExplicitRequestedModel || !c.Credentials.IsSubscriptionPoolError(c.ProxyErr)) &&
 		(!c.SubscriptionOnlySibling || c.Credentials.SubscriptionPoolUnavailable(ctx, c.Decision.Provider, c.Decision.Model))
 	if c.SiblingRescueOwed && c.ProxyErr != nil && !preludeBuf.Committed() &&
-		(providers.IsRetryable(c.ProxyErr) ||
+		(isRetryableDispatchFailure(c.ProxyErr) ||
 			providers.IsUpstreamModelNotFound(c.ProxyErr) ||
 			providers.IsUpstreamProviderBillingBlocked(c.ProxyErr) ||
 			c.Credentials.IsSubscriptionPoolError(c.ProxyErr) ||

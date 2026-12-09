@@ -249,7 +249,7 @@ func (e *Executor) Run(ctx context.Context, req inference.InvocationRequest, pla
 			if transport.Terminal != nil && transport.Terminal(attempt, attemptErr) {
 				break
 			}
-			if !providers.IsRetryable(attemptErr) ||
+			if !isRetryableDispatchFailure(attemptErr) ||
 				errors.Is(attemptErr, providers.ErrUpstreamIdleTimeout) ||
 				errors.Is(attemptErr, providers.ErrUpstreamOutputStall) ||
 				errors.Is(attemptErr, providers.ErrUpstreamSlowThroughput) ||
@@ -277,7 +277,7 @@ func (e *Executor) Run(ctx context.Context, req inference.InvocationRequest, pla
 			}
 		}
 
-		canFailover := providers.IsRetryable(attemptErr) ||
+		canFailover := isRetryableDispatchFailure(attemptErr) ||
 			providers.IsUpstreamModelNotFound(attemptErr) ||
 			providers.IsUpstreamProviderBillingBlocked(attemptErr)
 		if transport.Terminal != nil && transport.Terminal(attempt, attemptErr) {

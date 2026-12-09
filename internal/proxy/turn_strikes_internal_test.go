@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/hmm"
+	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/translate"
 )
@@ -209,4 +211,63 @@ func TestSiblingRescueRecordsEveryFailedModel(t *testing.T) {
 	require.Contains(t, anthropicClient.failed, "claude-opus-5")
 	require.Contains(t, openAIClient.failed, "gpt-5.6-luna", "the first sibling fails before the second serves")
 	assert.ElementsMatch(t, []string{"claude-opus-5", "gpt-5.6-luna"}, requestcontext.TurnFailedModels(ctx))
+}
+
+type policyRejectionClient struct {
+	err   error
+	calls int
+}
+
+func (c *policyRejectionClient) Proxy(context.Context, router.Decision, providers.PreparedRequest, http.ResponseWriter, *http.Request) error {
+	c.calls++
+	return c.err
+}
+
+func (c *policyRejectionClient) Passthrough(context.Context, providers.PreparedRequest, http.ResponseWriter, *http.Request) error {
+	return providers.ErrNotImplemented
+}
+
+// Policy rejections (context overflow, image limit, empty allowlist, no
+// routable models, no eligible arm) are router-side 400s, not retryable
+// upstream failures: sibling/baseline rescue must not bypass them or strike an
+// unattempted primary model for the rest of the turn.
+func TestSiblingRescueDoesNotRetryOrStrikePolicyRejections(t *testing.T) {
+	for name, rejection := range map[string]error{
+		"context window exceeded": fmt.Errorf("hmm_embedding: no eligible candidate: %w", policy.ErrContextWindowExceeded),
+		"image limit exceeded":    fmt.Errorf("hmm_embedding: no eligible candidate: %w", policy.ErrImageLimitExceeded),
+		"no routable models":      fmt.Errorf("hmm_embedding: no eligible candidate: %w", policy.ErrNoRoutableModels),
+		"no eligible arm":         fmt.Errorf("hmm_embedding: arm selection: %w", policy.ErrNoEligibleArm),
+		"allowlist empties pool":  router.ErrAllowlistEmptiesPool,
+	} {
+		t.Run(name, func(t *testing.T) {
+			primary := &policyRejectionClient{err: rejection}
+			sibling := &siblingChainClient{}
+			decision := router.Decision{
+				Provider: providers.ProviderOpenAI,
+				Model:    "gpt-5.6-luna",
+				Reason:   "test",
+				Metadata: &router.RoutingMetadata{
+					CandidateModels:    []string{"gpt-5.6-luna", "claude-sonnet-5-5"},
+					CandidateProviders: map[string]string{"gpt-5.6-luna": providers.ProviderOpenAI, "claude-sonnet-5-5": providers.ProviderAnthropic},
+				},
+			}
+			svc := withHMMPorts(NewService(staticRouter{decision: decision}, dispatch.NewClients(map[string]providers.Client{
+				providers.ProviderOpenAI:    primary,
+				providers.ProviderAnthropic: sibling,
+			}), nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil)).
+				WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderOpenAI: {}, providers.ProviderAnthropic: {}})
+			svc.engine.SetRetrySleep(noopSleep)
+			ctx := requestcontext.WithTurnFailures(context.Background())
+
+			body := `{"model":"gpt-5.6-luna","max_tokens":1024,"stream":true,"messages":[{"role":"user","content":"read main.go"}]}`
+			rec := httptest.NewRecorder()
+			err := svc.ProxyMessages(ctx, []byte(body), rec,
+				httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(body)))
+
+			require.ErrorIs(t, err, rejection)
+			assert.Equal(t, 1, primary.calls, "policy rejections must not retry the same binding")
+			assert.NotContains(t, rec.Body.String(), "rescued", "policy rejections must not rescue to a sibling or baseline")
+			assert.Empty(t, requestcontext.TurnFailedModels(ctx), "unattempted primary model must not be struck for the turn")
+		})
+	}
 }
