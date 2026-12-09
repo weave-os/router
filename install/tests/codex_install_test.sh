@@ -1113,4 +1113,41 @@ lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
 assert lines.index("# --- END OTHER TOOL ---") < lines.index("# >>> weave-router managed (do not edit between markers) >>>")
 PY
 
-echo "Codex installer routing regression tests passed"
+source "$script_dir/secret_permissions.bash"
+
+for scope in user project dir; do
+  secret_fixture "codex-$scope" "$scope"
+  config="$config_base/.codex/config.toml"
+  secret_install --codex || fail "fresh Codex install ($scope)"
+  assert_secret_mode "$config"
+  grep -Fq "$secret_key" "$config" || fail "missing Codex key ($scope)"
+  assert_no_secret_temps "${config%/*}" "$config"
+
+  printf '%s\n' '[features]' >"$config"
+  chmod 644 "$config"
+  assert_chmod_failure "$config" --codex
+  assert_no_secret_temps "${config%/*}"
+  secret_install update --codex || fail "Codex update ($scope)"
+  assert_secret_mode "$config"
+  grep -Fq "$secret_key" "$config" || fail "missing Codex update key ($scope)"
+  assert_no_secret_temps "${config%/*}" "$config"
+
+  for toggle in off on; do
+    chmod 644 "$config"
+    assert_chmod_failure "$config" "$toggle" --codex
+    assert_no_secret_temps "${config%/*}" "$config"
+    secret_install "$toggle" --codex || fail "Codex $toggle ($scope)"
+    assert_secret_mode "$config"
+    assert_no_secret_temps "${config%/*}" "$config"
+  done
+done
+
+secret_fixture codex-setup user
+config="$config_base/.codex/config.toml"
+mkdir -p "${config%/*}"
+printf '%s\n' '[features]' >"$config"
+chmod 644 "$config"
+assert_chmod_failure "$config" setup --claude --codex
+assert_no_secret_temps "${config%/*}"
+
+echo "Codex installer routing and secret permission tests passed"
