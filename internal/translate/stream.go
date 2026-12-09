@@ -337,7 +337,6 @@ func (t *SSETranslator) handleContentBlockStop() error {
 
 func (t *SSETranslator) handleMessageDelta(data []byte) error {
 	if streamTerminal(t.lifecycle) {
-		t.observeUsage(gjson.GetBytes(data, "usage"), usage.ParseAnthropic, t.usageSink)
 		return nil
 	}
 	delta := gjson.GetBytes(data, "delta")
@@ -753,7 +752,13 @@ func (t *AnthropicSSETranslator) processFinalOpenAISSETail() error {
 
 func (t *AnthropicSSETranslator) translateOpenAIEvent(raw []byte) error {
 	_, data := sse.ParseEvent(raw)
-	if len(data) == 0 || t.closed {
+	if len(data) == 0 {
+		return nil
+	}
+	if t.closed {
+		if openAIChoiceHasOutput(gjson.GetBytes(data, "choices.0")) {
+			return ErrStreamOrder
+		}
 		return nil
 	}
 	if bytes.Equal(bytes.TrimSpace(data), []byte("[DONE]")) {
