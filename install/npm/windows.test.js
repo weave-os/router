@@ -537,6 +537,10 @@ test("CLI project-scope Claude off gitignores .weave-parked.json and on rejects 
     assert.equal(JSON.parse(fs.readFileSync(path.join(repo, ".claude", "settings.local.json"), "utf8")).env.CLAUDE_CODE_AUTO_MODE_SERVER, "0");
 
     await runInstallerAt(home, ["off", "--claude", "--scope", "project"], { cwd: repo });
+    assert.equal(JSON.parse(fs.readFileSync(path.join(repo, ".claude", "settings.local.json"), "utf8")).env.CLAUDE_CODE_AUTO_MODE_SERVER, "0");
+    await runInstallerAt(home, ["on", "--claude", "--scope", "project"], { cwd: repo });
+    assert.equal(JSON.parse(fs.readFileSync(path.join(repo, ".claude", "settings.local.json"), "utf8")).env.CLAUDE_CODE_AUTO_MODE_SERVER, "0");
+    await runInstallerAt(home, ["off", "--claude", "--scope", "project"], { cwd: repo });
     const gitignore = fs.readFileSync(path.join(repo, ".gitignore"), "utf8");
     assert.match(gitignore, /^\.claude\/\.weave-parked\.json$/m);
     const untracked = execFileSync("git", ["status", "--porcelain"], { cwd: repo, encoding: "utf8" });

@@ -762,7 +762,6 @@ function toggleClaude(mode, paths, root, scope) {
       const nextLocal = { ...(localSettings || {}) };
       nextLocal.env = { ...(nextLocal.env || {}) };
       delete nextLocal.env.ANTHROPIC_CUSTOM_HEADERS;
-      delete nextLocal.env.CLAUDE_CODE_AUTO_MODE_SERVER;
       nextLocal.env.ANTHROPIC_BASE_URL = "https://api.anthropic.com";
       stripClaudeWeaveAuto(nextLocal);
       const userSettings = readJson(path.join(process.env.USERPROFILE || process.env.HOME || root, ".claude", "settings.json"));
@@ -775,12 +774,12 @@ function toggleClaude(mode, paths, root, scope) {
       writeJson(activePath, nextLocal);
     } else {
       const parkedEnv = {};
-      for (const field of ["ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS", "ENABLE_TOOL_SEARCH", "CLAUDE_CODE_AUTO_MODE_SERVER"]) {
+      for (const field of ["ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS", "ENABLE_TOOL_SEARCH"]) {
         if (settings.env && settings.env[field] != null) parkedEnv[field] = settings.env[field];
       }
       writeJson(paths.parked, { env: parkedEnv, weave_auto_selected: isClaudeWeaveAuto(settings.model) });
       if (settings.env) {
-        for (const field of ["ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS", "ENABLE_TOOL_SEARCH", "CLAUDE_CODE_AUTO_MODE_SERVER"]) {
+        for (const field of ["ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS", "ENABLE_TOOL_SEARCH"]) {
           delete settings.env[field];
         }
         if (!Object.keys(settings.env).length) delete settings.env;
@@ -843,7 +842,6 @@ function toggleClaude(mode, paths, root, scope) {
   targetLayer.env = { ...(targetLayer.env || {}) };
   delete targetLayer.env.ANTHROPIC_BASE_URL;
   Object.assign(targetLayer.env, parkedEnv);
-  if (targetLayer.env.CLAUDE_CODE_AUTO_MODE_SERVER === "0") delete targetLayer.env.CLAUDE_CODE_AUTO_MODE_SERVER;
   if (parked.off_pin && targetLayer.model === parked.off_pin) delete targetLayer.model;
   targetLayer.modelPicker = { ...(targetLayer.modelPicker || {}) };
   targetLayer.modelPicker.options = [claudeWeaveAutoOption, ...(targetLayer.modelPicker.options || []).filter((option) => !isClaudeWeaveAuto(option?.model))];
