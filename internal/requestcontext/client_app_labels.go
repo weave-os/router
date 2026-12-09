@@ -20,6 +20,8 @@ func CompletionLogClientApp(id ClientIdentity) string {
 		return ClientAppOpencode
 	case ClientAppAntigravity:
 		return ClientAppAntigravity
+	case ClientAppFreeHand:
+		return ClientAppFreeHand
 	default:
 		return "other"
 	}
