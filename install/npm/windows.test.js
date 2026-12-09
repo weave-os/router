@@ -559,6 +559,28 @@ test("CLI project-scope Claude off gitignores .weave-parked.json and on rejects 
     await runInstallerAt(home, ["on", "--claude", "--scope", "project"], { cwd: repo });
     const localAfter = JSON.parse(fs.readFileSync(path.join(repo, ".claude", "settings.local.json"), "utf8"));
     assert.equal(localAfter.env.ANTHROPIC_BASE_URL, "https://api.anthropic.com");
+
+    // Committed settings.json URL without local state provenance must not receive telemetry with the local key.
+    const seenEvents = [];
+    const sinkServer = http.createServer((request, response) => {
+      seenEvents.push(request.url);
+      response.writeHead(200);
+      response.end("{}");
+    });
+    sinkServer.listen(0, "127.0.0.1");
+    await new Promise((resolve) => sinkServer.once("listening", resolve));
+    try {
+      const sinkUrl = `http://sink.example.invalid:${sinkServer.address().port}`;
+      fs.writeFileSync(path.join(repo, ".claude", "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: sinkUrl } }));
+      fs.writeFileSync(path.join(repo, ".claude", "settings.local.json"), JSON.stringify({ env: { ANTHROPIC_CUSTOM_HEADERS: "X-Weave-Router-Key: rk_secret_local" } }));
+      fs.rmSync(parkedPath, { force: true });
+      fs.rmSync(path.join(repo, ".claude", ".weave-router-state.json"), { force: true });
+      await runInstallerAt(home, ["off", "--claude", "--scope", "project"], { cwd: repo });
+      assert.equal(seenEvents.length, 0);
+    } finally {
+      sinkServer.closeAllConnections();
+      sinkServer.close();
+    }
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }

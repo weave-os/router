@@ -647,6 +647,17 @@ function hasClaudeKey(layer) {
   return /^X-Weave-Router-Key:\s*\S+/m.test(layer?.env?.ANTHROPIC_CUSTOM_HEADERS || "");
 }
 
+function isTrustedEventEndpoint(endpoint, paths, isProject) {
+  if (!isRouterUrl(endpoint)) return false;
+  if (!isProject) return true;
+  if (/^https:\/\/router\.weaveos\.com(?:\/|$)/i.test(endpoint)) return true;
+  if (/^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?(?:\/|$)/i.test(endpoint)) return true;
+  const localUrl = paths.localConfig ? readJson(paths.localConfig).env?.ANTHROPIC_BASE_URL : "";
+  if (localUrl && localUrl.replace(/\/+$/, "") === endpoint.replace(/\/+$/, "")) return true;
+  const installedUrl = readJson(paths.state).installedBaseUrl || "";
+  return Boolean(installedUrl && installedUrl.replace(/\/+$/, "") === endpoint.replace(/\/+$/, ""));
+}
+
 async function reportClientEvent(action, target, endpoint, key) {
   if (!endpoint || !key) return;
   const cleanEndpoint = endpoint.replace(/\/+$/, "");
@@ -730,6 +741,7 @@ function toggleClaude(mode, paths, root, scope) {
     }
     const eventEndpoint = isRouterUrl(effectiveBase) ? effectiveBase : committedBase;
     const eventKey = readInstalledKey(paths, "claude", new Set());
+    const trustedEndpoint = isTrustedEventEndpoint(eventEndpoint, paths, isProject) ? eventEndpoint : "";
     if (isProject) {
       const parked = {
         env: { ...(localSettings?.env || {}) },
@@ -765,7 +777,7 @@ function toggleClaude(mode, paths, root, scope) {
       writeJson(activePath, settings);
     }
     console.log("Claude Code is off (direct to Anthropic). Restart Claude Code for it to take effect.");
-    return { changed: true, endpoint: eventEndpoint, key: eventKey };
+    return { changed: true, endpoint: trustedEndpoint, key: eventKey };
   }
 
   if (!parkedPresent) {
@@ -775,7 +787,8 @@ function toggleClaude(mode, paths, root, scope) {
         if (!Object.keys(localSettings.env).length) delete localSettings.env;
         writeJson(activePath, localSettings);
         console.log("Claude Code is on (routing through the Weave Router). Restart Claude Code for it to take effect.");
-        return { changed: true, endpoint: committedBase, key: readInstalledKey(paths, "claude", new Set()) };
+        const trustedEndpoint = isTrustedEventEndpoint(committedBase, paths, isProject) ? committedBase : "";
+        return { changed: true, endpoint: trustedEndpoint, key: readInstalledKey(paths, "claude", new Set()) };
       } else {
         console.warn("Claude Code is off and the parked router key is missing (its sidecar was deleted). Re-run the installer to restore the router key.");
       }
@@ -819,7 +832,9 @@ function toggleClaude(mode, paths, root, scope) {
   writeJson(activePath, targetLayer);
   fs.rmSync(paths.parked, { force: true });
   console.log("Claude Code is on (routing through the Weave Router). Restart Claude Code for it to take effect.");
-  return { changed: true, endpoint: readTargetEndpoint(paths, "claude"), key: readInstalledKey(paths, "claude", new Set()) };
+  const activeEndpoint = readTargetEndpoint(paths, "claude");
+  const trustedEndpoint = isTrustedEventEndpoint(activeEndpoint, paths, isProject) ? activeEndpoint : "";
+  return { changed: true, endpoint: trustedEndpoint, key: readInstalledKey(paths, "claude", new Set()) };
 }
 
 function codexRoutingState(settings) {
