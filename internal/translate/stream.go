@@ -337,6 +337,8 @@ func (t *SSETranslator) handleContentBlockStop() error {
 
 func (t *SSETranslator) handleMessageDelta(data []byte) error {
 	if streamTerminal(t.lifecycle) {
+		t.observeUsage(gjson.GetBytes(data, "usage"), usage.ParseAnthropic, t.usageSink)
+		recordOutputLimit(t.usageSink, gjson.GetBytes(data, "delta.stop_reason").Str == "max_tokens")
 		return nil
 	}
 	delta := gjson.GetBytes(data, "delta")
@@ -756,6 +758,9 @@ func (t *AnthropicSSETranslator) translateOpenAIEvent(raw []byte) error {
 		return nil
 	}
 	if t.closed {
+		if openAIChoiceHasOutput(gjson.GetBytes(data, "choices.0")) {
+			return ErrStreamOrder
+		}
 		return nil
 	}
 	if bytes.Equal(bytes.TrimSpace(data), []byte("[DONE]")) {
