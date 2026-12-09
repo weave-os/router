@@ -175,3 +175,24 @@ func TestOrderedBindingsWithoutKeyedSetHydratesCatalogBinding(t *testing.T) {
 	})
 	assert.Empty(t, unforced, "an unforced decision must never reach the force-only binding")
 }
+
+func TestOrderedBindingsPreferredProviderAdmitsOverflowBinding(t *testing.T) {
+	keyed := map[string]struct{}{providers.ProviderAnthropic: {}, providers.ProviderOpenRouter: {}}
+
+	unpreferred := dispatch.OrderedBindings(dispatch.BindingRequest{
+		Decision:                 router.Decision{Model: "claude-haiku-4-5", Provider: providers.ProviderAnthropic},
+		DeploymentKeyedProviders: keyed,
+	})
+	for _, binding := range unpreferred {
+		assert.NotEqual(t, providers.ProviderOpenRouter, binding.Provider, "overflow-only bindings stay out of failover without a preference")
+	}
+
+	preferred := dispatch.OrderedBindings(dispatch.BindingRequest{
+		Decision:                 router.Decision{Model: "claude-haiku-4-5", Provider: providers.ProviderOpenRouter},
+		DeploymentKeyedProviders: keyed,
+		PreferredProvider:        providers.ProviderOpenRouter,
+	})
+	require.NotEmpty(t, preferred)
+	assert.Equal(t, providers.ProviderOpenRouter, preferred[0].Provider)
+	assert.Equal(t, "anthropic/claude-haiku-4.5", preferred[0].UpstreamID)
+}

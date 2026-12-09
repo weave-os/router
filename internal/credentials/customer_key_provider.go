@@ -18,7 +18,8 @@ func CustomerKeyProvider(ctx context.Context, headers http.Header, model, routed
 		return "", false
 	}
 	imageCount := requestcontext.RequestImageCountFromContext(ctx)
-	for _, binding := range catalog.RoutableBindings(m) {
+	preferred, _ := ctx.Value(requestcontext.InstallationPreferredProviderContextKey{}).(string)
+	for _, binding := range catalog.RoutableBindingsPreferring(m, preferred) {
 		if _, on := enabled[binding.Provider]; !on || !binding.AcceptsImageCount(imageCount) {
 			continue
 		}

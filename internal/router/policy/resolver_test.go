@@ -598,3 +598,23 @@ func TestResolverKeepsVendorRoutingWhenNoGatewayConfigured(t *testing.T) {
 	require.Len(t, resolved.Candidates, 1)
 	assert.Equal(t, providers.ProviderAnthropic, resolved.Candidates[0].Provider)
 }
+
+func TestManagedResolverPreferredProviderAdmitsOpenRouterOverflowBindings(t *testing.T) {
+	resolver := policy.NewResolver(
+		set("claude-haiku-4-5"),
+		set(providers.ProviderAnthropic, providers.ProviderOpenRouter),
+		catalogRosterID,
+		policy.ManagedProviderPolicy(),
+	)
+
+	unpreferred := resolver.Resolve(router.Request{EnabledProviders: set(providers.ProviderOpenRouter)})
+	require.Empty(t, unpreferred.Candidates, "openrouter stays out of managed routing without an installation preference")
+
+	resolved := resolver.Resolve(router.Request{
+		EnabledProviders:  set(providers.ProviderOpenRouter),
+		PreferredProvider: providers.ProviderOpenRouter,
+	})
+	require.Len(t, resolved.Candidates, 1)
+	assert.Equal(t, providers.ProviderOpenRouter, resolved.Candidates[0].Provider)
+	assert.Equal(t, "anthropic/claude-haiku-4.5", resolved.Candidates[0].UpstreamID)
+}

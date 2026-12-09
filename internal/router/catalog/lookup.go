@@ -83,15 +83,32 @@ func ResolveBinding(id string, available map[string]struct{}) (ProviderBinding, 
 	return ProviderBinding{}, false
 }
 
+func ResolveBindingForInstallation(id string, available map[string]struct{}, preferredProvider string) (ProviderBinding, bool) {
+	m, ok := ByID(id)
+	if !ok {
+		return ProviderBinding{}, false
+	}
+	for _, b := range RoutableBindingsPreferring(m, preferredProvider) {
+		if _, ok := available[b.Provider]; ok {
+			return b, true
+		}
+	}
+	return ProviderBinding{}, false
+}
+
 func ResolveBindingPreferring(id, preferred string, available map[string]struct{}, custom map[string][]string) (ProviderBinding, bool) {
-	b, ok := ResolveBindingWithCustom(id, available, custom)
+	return ResolveBindingPreferringInstallation(id, preferred, available, custom, "")
+}
+
+func ResolveBindingPreferringInstallation(id, preferred string, available map[string]struct{}, custom map[string][]string, installationPreferred string) (ProviderBinding, bool) {
+	b, ok := ResolveBindingWithCustomPreferring(id, available, custom, installationPreferred)
 	if !ok {
 		return ProviderBinding{}, false
 	}
 	if _, enabled := available[preferred]; !enabled {
 		return b, true
 	}
-	if p, ok := ResolveBindingWithCustom(id, map[string]struct{}{preferred: {}}, custom); ok {
+	if p, ok := ResolveBindingWithCustomPreferring(id, map[string]struct{}{preferred: {}}, custom, installationPreferred); ok {
 		return p, true
 	}
 	return b, true
@@ -107,12 +124,39 @@ func RoutableBindings(m Model) []ProviderBinding {
 	return out
 }
 
+func RoutableBindingsPreferring(m Model, preferredProvider string) []ProviderBinding {
+	out := make([]ProviderBinding, 0, len(m.Providers))
+	for _, b := range m.Providers {
+		if b.ForceModelOnly || (b.SubscriptionOverflowOnly && b.Provider != preferredProvider) {
+			continue
+		}
+		out = append(out, b)
+	}
+	if preferredProvider != "" {
+		sort.SliceStable(out, func(i, j int) bool {
+			return out[i].Provider == preferredProvider && out[j].Provider != preferredProvider
+		})
+	}
+	return out
+}
+
 func ForceServableBindings(m Model) []ProviderBinding {
 	out := make([]ProviderBinding, 0, len(m.Providers))
 	for _, b := range m.Providers {
 		if !b.SubscriptionOverflowOnly {
 			out = append(out, b)
 		}
+	}
+	return out
+}
+
+func ForceServableBindingsPreferring(m Model, preferredProvider string) []ProviderBinding {
+	out := make([]ProviderBinding, 0, len(m.Providers))
+	for _, b := range m.Providers {
+		if b.SubscriptionOverflowOnly && b.Provider != preferredProvider {
+			continue
+		}
+		out = append(out, b)
 	}
 	return out
 }
@@ -161,7 +205,11 @@ func BindingFor(id, provider string) (ProviderBinding, bool) {
 }
 
 func ResolveBindingWithCustom(id string, available map[string]struct{}, custom map[string][]string) (ProviderBinding, bool) {
-	if b, ok := ResolveBinding(id, available); ok {
+	return ResolveBindingWithCustomPreferring(id, available, custom, "")
+}
+
+func ResolveBindingWithCustomPreferring(id string, available map[string]struct{}, custom map[string][]string, preferredProvider string) (ProviderBinding, bool) {
+	if b, ok := ResolveBindingForInstallation(id, available, preferredProvider); ok {
 		return b, true
 	}
 	m, ok := ByID(id)
@@ -212,7 +260,11 @@ func customProvidersFor(id string, available map[string]struct{}, custom map[str
 }
 
 func EnumerateBindingsWithCustom(id string, available map[string]struct{}, custom map[string][]string) []IndexedBinding {
-	out := EnumerateBindings(id, available)
+	return EnumerateBindingsWithCustomPreferring(id, available, custom, "")
+}
+
+func EnumerateBindingsWithCustomPreferring(id string, available map[string]struct{}, custom map[string][]string, preferredProvider string) []IndexedBinding {
+	out := EnumerateBindingsPreferring(id, available, preferredProvider)
 	customProviders := customProvidersFor(id, available, custom)
 	if len(customProviders) == 0 {
 		return out
@@ -248,24 +300,44 @@ func EnumerateBindings(id string, available map[string]struct{}) []IndexedBindin
 	return enumerateBindings(id, available, false)
 }
 
+func EnumerateBindingsPreferring(id string, available map[string]struct{}, preferredProvider string) []IndexedBinding {
+	return enumerateBindings(id, available, false, preferredProvider)
+}
+
 func EnumerateBindingsForTurn(id string, available map[string]struct{}, forced bool) []IndexedBinding {
 	return enumerateBindings(id, available, forced)
 }
 
-func enumerateBindings(id string, available map[string]struct{}, includeForceModelOnly bool) []IndexedBinding {
+func EnumerateBindingsForTurnPreferring(id string, available map[string]struct{}, forced bool, preferredProvider string) []IndexedBinding {
+	return enumerateBindings(id, available, forced, preferredProvider)
+}
+
+func enumerateBindings(id string, available map[string]struct{}, includeForceModelOnly bool, preferred ...string) []IndexedBinding {
 	m, ok := ByID(id)
 	if !ok {
 		return nil
 	}
+	preferredProvider := ""
+	if len(preferred) > 0 {
+		preferredProvider = preferred[0]
+	}
 	out := make([]IndexedBinding, 0, len(m.Providers))
 	for index, b := range m.Providers {
-		if _, ok := available[b.Provider]; !ok || b.SubscriptionOverflowOnly {
+		if _, ok := available[b.Provider]; !ok {
+			continue
+		}
+		if b.SubscriptionOverflowOnly && b.Provider != preferredProvider {
 			continue
 		}
 		if b.ForceModelOnly && !includeForceModelOnly {
 			continue
 		}
 		out = append(out, IndexedBinding{Index: index, ProviderBinding: b})
+	}
+	if preferredProvider != "" {
+		sort.SliceStable(out, func(i, j int) bool {
+			return out[i].Provider == preferredProvider && out[j].Provider != preferredProvider
+		})
 	}
 	return out
 }
@@ -277,6 +349,31 @@ func RoutingTargetSet(availableProviders map[string]struct{}) map[string]struct{
 			continue
 		}
 		if len(EnumerateBindings(model.ID, availableProviders)) == 0 {
+			continue
+		}
+		out[model.ID] = struct{}{}
+	}
+	return out
+}
+
+func RoutingTargetSetPreferring(availableProviders map[string]struct{}, preferredProvider string) map[string]struct{} {
+	out := make(map[string]struct{}, len(Models))
+	for _, model := range Models {
+		if model.Tier == TierUnknown {
+			continue
+		}
+		if len(EnumerateBindingsPreferring(model.ID, availableProviders, preferredProvider)) == 0 {
+			continue
+		}
+		out[model.ID] = struct{}{}
+	}
+	return out
+}
+
+func HMMRoutingTargetSetPreferring(availableProviders map[string]struct{}, preferredProvider string) map[string]struct{} {
+	out := RoutingTargetSetPreferring(availableProviders, preferredProvider)
+	for _, model := range Models {
+		if !model.HMMTarget || len(EnumerateBindingsPreferring(model.ID, availableProviders, preferredProvider)) == 0 {
 			continue
 		}
 		out[model.ID] = struct{}{}

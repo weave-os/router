@@ -142,7 +142,7 @@ func dispatchProvider(req router.Request, model string) (string, bool) {
 	if _, textOnly := catalog.ImageUnsupportedSet()[model]; req.HasImages && textOnly {
 		return "", false
 	}
-	bindings := catalog.EnumerateBindingsWithCustom(model, availableProviders(req, model), req.CustomBindings)
+	bindings := catalog.EnumerateBindingsWithCustomPreferring(model, availableProviders(req, model), req.CustomBindings, req.PreferredProvider)
 	if len(bindings) == 0 {
 		return "", false
 	}

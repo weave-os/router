@@ -279,6 +279,9 @@ func (f *fakeInstallationRepository) UpdateExcludedProviders(ctx context.Context
 	f.excludedProvidersExternalByID[id] = externalID
 	return nil
 }
+func (f *fakeInstallationRepository) UpdatePreferredProvider(ctx context.Context, externalID, id string, provider string) error {
+	return nil
+}
 func (f *fakeInstallationRepository) UpdateRoutingPreference(ctx context.Context, externalID, id string, qualityWeight *float64) error {
 	if f.updateErr != nil {
 		return f.updateErr

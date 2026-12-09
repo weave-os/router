@@ -20,7 +20,7 @@ func ContextWindow(modelID string, provider ...string) int {
 	return catalog.ContextWindowFor(modelID)
 }
 
-func MinContextWindow(model string, enabledProviders map[string]struct{}) int {
+func MinContextWindow(model string, enabledProviders map[string]struct{}, preferredProvider ...string) int {
 	cw := ContextWindow(model)
 	if len(enabledProviders) == 0 {
 		return cw
@@ -29,7 +29,11 @@ func MinContextWindow(model string, enabledProviders map[string]struct{}) int {
 	if !ok || len(m.Providers) == 0 {
 		return cw
 	}
-	for _, b := range catalog.RoutableBindings(m) {
+	preferred := ""
+	if len(preferredProvider) > 0 {
+		preferred = preferredProvider[0]
+	}
+	for _, b := range catalog.RoutableBindingsPreferring(m, preferred) {
 		if _, enabled := enabledProviders[b.Provider]; !enabled {
 			continue
 		}

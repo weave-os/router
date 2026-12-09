@@ -149,6 +149,9 @@ func withAPIKey(svc *auth.Service, byokRequiresOptIn bool, serving ...*ServingAd
 			if len(installation.ExcludedProviders) > 0 {
 				ctx = context.WithValue(ctx, requestcontext.InstallationExcludedProvidersContextKey{}, installation.ExcludedProviders)
 			}
+			if installation.PreferredProvider != "" {
+				ctx = context.WithValue(ctx, requestcontext.InstallationPreferredProviderContextKey{}, installation.PreferredProvider)
+			}
 			if len(installation.PreferredModels) > 0 {
 				ctx = context.WithValue(ctx, requestcontext.InstallationPreferredModelsContextKey{}, installation.PreferredModels)
 			}

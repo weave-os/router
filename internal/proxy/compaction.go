@@ -140,7 +140,7 @@ func (c compactionSession) decision(ctx context.Context, sessionKey [sessionpin.
 	if providerSet == nil {
 		providerSet = c.providers
 	}
-	binding, bound := servedBinding(model, served.Provider, providerSet, req.CustomBindings)
+	binding, bound := servedBindingPreferring(model, served.Provider, providerSet, req.CustomBindings, req.PreferredProvider)
 	if !bound {
 		return router.Decision{}, strikes, false
 	}
@@ -208,11 +208,15 @@ func latestServedPin(pins ...sessionpin.Pin) sessionpin.Pin {
 }
 
 func servedBinding(model, servedProvider string, providerSet map[string]struct{}, custom map[string][]string) (catalog.ProviderBinding, bool) {
+	return servedBindingPreferring(model, servedProvider, providerSet, custom, "")
+}
+
+func servedBindingPreferring(model, servedProvider string, providerSet map[string]struct{}, custom map[string][]string, preferredProvider string) (catalog.ProviderBinding, bool) {
 	if _, enabled := providerSet[servedProvider]; enabled {
 		pinned := map[string]struct{}{servedProvider: {}}
-		if binding, valid := catalog.ResolveBindingWithCustom(model, pinned, custom); valid {
+		if binding, valid := catalog.ResolveBindingWithCustomPreferring(model, pinned, custom, preferredProvider); valid {
 			return binding, true
 		}
 	}
-	return catalog.ResolveBindingWithCustom(model, providerSet, custom)
+	return catalog.ResolveBindingWithCustomPreferring(model, providerSet, custom, preferredProvider)
 }

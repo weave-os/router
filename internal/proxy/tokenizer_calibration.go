@@ -101,7 +101,7 @@ func (s *Service) excludeObservedOverflowModels(ctx context.Context, req router.
 		}
 		provider, bound := gatewayProviderFor(model, req.CustomBindings, req.GatewayProviders)
 		if !bound {
-			binding, ok := catalog.ResolveBinding(model, req.EnabledProviders)
+			binding, ok := catalog.ResolveBindingForInstallation(model, req.EnabledProviders, req.PreferredProvider)
 			if !ok {
 				continue
 			}

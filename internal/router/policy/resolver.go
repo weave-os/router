@@ -313,14 +313,15 @@ func (r *Resolver) Resolve(req router.Request) ResolvedCandidates {
 			continue
 		}
 
-		allowedBindings := catalog.EnumerateBindingsWithCustom(
+		allowedBindings := catalog.EnumerateBindingsWithCustomPreferring(
 			id,
-			r.allowedProviders(providerSet),
+			r.allowedProvidersForRequest(providerSet, req.PreferredProvider),
 			req.CustomBindings,
+			req.PreferredProvider,
 		)
 		if len(allowedBindings) == 0 {
 			reason := ExclusionNoProvider
-			if unrestrictedBindings := catalog.EnumerateBindingsWithCustom(id, providerSet, req.CustomBindings); len(unrestrictedBindings) > 0 {
+			if unrestrictedBindings := catalog.EnumerateBindingsWithCustomPreferring(id, providerSet, req.CustomBindings, req.PreferredProvider); len(unrestrictedBindings) > 0 {
 				reason = ExclusionProviderPolicy
 			}
 			diagnostics = append(diagnostics, Diagnostic{CatalogID: id, RosterID: rosterID, Reason: reason})
@@ -514,9 +515,13 @@ func gatewayBindings(id string, gateways map[string]struct{}, custom map[string]
 }
 
 func (r *Resolver) allowedProviders(in map[string]struct{}) map[string]struct{} {
+	return r.allowedProvidersForRequest(in, "")
+}
+
+func (r *Resolver) allowedProvidersForRequest(in map[string]struct{}, preferredProvider string) map[string]struct{} {
 	allowed := make(map[string]struct{}, len(in))
 	for provider := range in {
-		if r.providerPolicy.Allows(provider) {
+		if r.providerPolicy.Allows(provider) || provider == preferredProvider {
 			allowed[provider] = struct{}{}
 		}
 	}

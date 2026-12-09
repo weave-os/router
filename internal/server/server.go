@@ -315,6 +315,8 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 			mgmt.PUT("/allowed-models", admin.UpdateAllowedModelsHandler(authSvc, routingCatalog))
 			mgmt.GET("/excluded-providers", admin.GetExcludedProvidersHandler(authSvc, hmmModels, routingCatalog))
 			mgmt.PUT("/excluded-providers", admin.UpdateExcludedProvidersHandler(authSvc, hmmModels, routingCatalog))
+			mgmt.GET("/preferred-provider", admin.GetPreferredProviderHandler(authSvc, hmmModels))
+			mgmt.PUT("/preferred-provider", admin.UpdatePreferredProviderHandler(authSvc, hmmModels))
 		}
 	}
 
