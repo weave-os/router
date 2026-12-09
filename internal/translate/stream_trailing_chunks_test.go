@@ -104,8 +104,15 @@ func TestTrailingOpenAIOutputBeforeDone(t *testing.T) {
 }
 
 func TestTrailingOpenAIAfterDone(t *testing.T) {
-	for _, fields := range []string{`"choices":[{"delta":{"content":"late"}}]`, `"usage":{"completion_tokens":9}`, `"choices":[{"finish_reason":"length"}]`} {
-		t.Run(fields, func(t *testing.T) {
+	for _, tc := range []struct {
+		fields  string
+		wantErr error
+	}{
+		{`"choices":[{"delta":{"content":"late"}}]`, translate.ErrStreamOrder},
+		{`"usage":{"completion_tokens":9}`, nil},
+		{`"choices":[{"finish_reason":"length"}]`, nil},
+	} {
+		t.Run(tc.fields, func(t *testing.T) {
 			rec := httptest.NewRecorder()
 			sink := &trailingUsageSink{}
 			writer := translate.NewAnthropicSSETranslator(rec, "model", sink)
@@ -113,8 +120,8 @@ func TestTrailingOpenAIAfterDone(t *testing.T) {
 			_, err := writer.Write([]byte(openAITerminalPrefix() + "data: [DONE]\n\n"))
 			require.NoError(t, err)
 			before := rec.Body.String()
-			_, err = writer.Write([]byte(openAIChunk(fields)))
-			require.NoError(t, err)
+			_, err = writer.Write([]byte(openAIChunk(tc.fields)))
+			require.ErrorIs(t, err, tc.wantErr)
 			require.NoError(t, writer.Finalize())
 			assert.Equal(t, before, rec.Body.String())
 			assert.Equal(t, 1, sink.calls)

@@ -24,12 +24,13 @@ func TestTrailingAnthropicEvents(t *testing.T) {
 	for _, tc := range []struct {
 		name, event string
 		lateUsage   bool
-		lateLimit   bool
+		wantOutput  int
 	}{
-		{"duplicate stop", buildAnthropicSSE("message_stop", `{"type":"message_stop"}`), false, false},
-		{"usage", buildAnthropicSSE("message_delta", `{"delta":{},"usage":{"output_tokens":9}}`), true, false},
-		{"usage without delta", buildAnthropicSSE("message_delta", `{"usage":{"output_tokens":9}}`), true, false},
-		{"usage and limit", buildAnthropicSSE("message_delta", `{"delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":9}}`), true, true},
+		{"duplicate stop", buildAnthropicSSE("message_stop", `{"type":"message_stop"}`), false, 2},
+		{"usage", buildAnthropicSSE("message_delta", `{"delta":{},"usage":{"output_tokens":9}}`), true, 9},
+		{"usage without delta", buildAnthropicSSE("message_delta", `{"usage":{"output_tokens":9}}`), true, 9},
+		{"usage and limit", buildAnthropicSSE("message_delta", `{"delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":9}}`), true, 9},
+		{"lower usage", buildAnthropicSSE("message_delta", `{"usage":{"output_tokens":0}}`), true, 2},
 	} {
 		for ending, tail := range map[string]string{"framed": tc.event, "eof": strings.TrimRight(tc.event, "\n")} {
 			t.Run(tc.name+"/"+ending, func(t *testing.T) {
@@ -47,10 +48,11 @@ func TestTrailingAnthropicEvents(t *testing.T) {
 					assert.Empty(t, after)
 					assert.Equal(t, 1, strings.Count(before, `"finish_reason":"stop"`))
 					assert.Equal(t, "stop", writer.Summary().StopReason)
-					assert.Equal(t, tc.lateLimit, sink.outputLimitReached)
+					assert.False(t, sink.outputLimitReached)
+					assert.Equal(t, tc.wantOutput, sink.output)
+					assert.Equal(t, tc.wantOutput, writer.Summary().OutputTokens)
 					if tc.lateUsage {
 						assert.Equal(t, 2, sink.calls)
-						assert.Equal(t, 9, sink.output)
 					} else {
 						assert.Equal(t, 1, sink.calls)
 					}

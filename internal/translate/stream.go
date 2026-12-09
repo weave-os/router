@@ -337,8 +337,7 @@ func (t *SSETranslator) handleContentBlockStop() error {
 
 func (t *SSETranslator) handleMessageDelta(data []byte) error {
 	if streamTerminal(t.lifecycle) {
-		t.observeUsage(gjson.GetBytes(data, "usage"), usage.ParseAnthropic, t.usageSink)
-		recordOutputLimit(t.usageSink, gjson.GetBytes(data, "delta.stop_reason").Str == "max_tokens")
+		t.observeLateAnthropicUsage(gjson.GetBytes(data, "usage"))
 		return nil
 	}
 	delta := gjson.GetBytes(data, "delta")
