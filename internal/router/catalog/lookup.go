@@ -158,6 +158,11 @@ func ForceServableBindingsPreferring(m Model, preferredProvider string) []Provid
 		}
 		out = append(out, b)
 	}
+	if preferredProvider != "" {
+		sort.SliceStable(out, func(i, j int) bool {
+			return out[i].Provider == preferredProvider && out[j].Provider != preferredProvider
+		})
+	}
 	return out
 }
 
@@ -271,7 +276,14 @@ func EnumerateBindingsWithCustomPreferring(id string, available map[string]struc
 	}
 	m, _ := ByID(id)
 	next := len(m.Providers)
+	enumerated := make(map[string]struct{}, len(out))
+	for _, binding := range out {
+		enumerated[binding.Provider] = struct{}{}
+	}
 	for _, provider := range customProviders {
+		if _, dup := enumerated[provider]; dup {
+			continue
+		}
 		binding := ProviderBinding{Provider: provider}
 		if len(m.Providers) > 0 {
 			binding.Price = m.Providers[0].Price.WithoutInferenceGeoPremium()

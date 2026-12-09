@@ -10,6 +10,9 @@ import (
 )
 
 func preferredProviderForRequest(ctx context.Context) string {
+	if planHasDedicatedServingPolicy(ctx) {
+		return ""
+	}
 	out, _ := ctx.Value(requestcontext.InstallationPreferredProviderContextKey{}).(string)
 	return out
 }

@@ -183,6 +183,7 @@ func TestOrderedBindingsPreferredProviderAdmitsOverflowBinding(t *testing.T) {
 		Decision:                 router.Decision{Model: "claude-haiku-4-5", Provider: providers.ProviderAnthropic},
 		DeploymentKeyedProviders: keyed,
 	})
+	require.NotEmpty(t, unpreferred)
 	for _, binding := range unpreferred {
 		assert.NotEqual(t, providers.ProviderOpenRouter, binding.Provider, "overflow-only bindings stay out of failover without a preference")
 	}
@@ -195,4 +196,20 @@ func TestOrderedBindingsPreferredProviderAdmitsOverflowBinding(t *testing.T) {
 	require.NotEmpty(t, preferred)
 	assert.Equal(t, providers.ProviderOpenRouter, preferred[0].Provider)
 	assert.Equal(t, "anthropic/claude-haiku-4.5", preferred[0].UpstreamID)
+}
+
+func TestOrderedBindingsPreferredOverflowJoinsFailoverForAnthropicDecision(t *testing.T) {
+	keyed := map[string]struct{}{providers.ProviderAnthropic: {}, providers.ProviderOpenRouter: {}}
+
+	bindings := dispatch.OrderedBindings(dispatch.BindingRequest{
+		Decision:                 router.Decision{Model: "claude-haiku-4-5", Provider: providers.ProviderAnthropic},
+		DeploymentKeyedProviders: keyed,
+		PreferredProvider:        providers.ProviderOpenRouter,
+	})
+	require.NotEmpty(t, bindings)
+	providers := make([]string, 0, len(bindings))
+	for _, binding := range bindings {
+		providers = append(providers, binding.Provider)
+	}
+	assert.Contains(t, providers, "openrouter", "the preferred overflow binding joins the failover walk for a direct-provider decision")
 }

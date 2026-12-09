@@ -3,6 +3,7 @@ package admin
 import (
 	"errors"
 	"net/http"
+	"slices"
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/observability"
@@ -59,6 +60,11 @@ func UpdatePreferredProviderHandler(authSvc *auth.Service, models HMMRosterSourc
 		allowed := make(map[string]struct{}, len(available))
 		for _, p := range available {
 			allowed[p] = struct{}{}
+		}
+
+		if req.Preferred != "" && slices.Contains(installation.ExcludedProviders, req.Preferred) {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "Preferred provider is excluded for this installation."})
+			return
 		}
 
 		if err := authSvc.SetInstallationPreferredProvider(c.Request.Context(), installation.ExternalID, installation.ID, req.Preferred, allowed); err != nil {

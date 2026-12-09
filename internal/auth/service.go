@@ -661,7 +661,7 @@ func (s *Service) SetInstallationExcludedProviders(ctx context.Context, external
 }
 
 func (s *Service) SetInstallationPreferredProvider(ctx context.Context, externalID, installationID, provider string, allowed map[string]struct{}) error {
-	if provider != "" {
+	if provider != "" && allowed != nil {
 		if _, ok := allowed[provider]; !ok {
 			return fmt.Errorf("%w: %q", ErrUnknownProvider, provider)
 		}
