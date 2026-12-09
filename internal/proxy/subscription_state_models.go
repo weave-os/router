@@ -203,7 +203,7 @@ func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispat
 			var err error
 			target, err = s.Route(attemptCtx, attemptReq)
 			if err != nil {
-				if paidLaneEmpty(err) {
+				if includedLaneEmpty(err) {
 					if !readmitted && readmitSessionStrikes(ctx, &request) {
 						readmitted = true
 						continue
@@ -283,6 +283,10 @@ func includedFailureOr(includedFailure, paidErr error) error {
 		return paidErr
 	}
 	return attributeCodexLoginRejection(includedFailure)
+}
+
+func includedLaneEmpty(err error) bool {
+	return paidLaneEmpty(err) || errors.Is(err, policy.ErrContextWindowExceeded)
 }
 
 func paidLaneEmpty(err error) bool {
