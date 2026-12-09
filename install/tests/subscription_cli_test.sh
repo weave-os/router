@@ -368,8 +368,8 @@ assert len(enrollments) == 2, enrollments
 for enrollment in enrollments:
     assert enrollment == {"provider": "codex", "access_token": "access-codex-fixture", "expires_at": future + "T00:00:00Z"}, enrollment
 
-far = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 400 * 86400))
-status, output = run(["codex", "token"], [token_answers[0], (b"(YYYY-MM-DD):", far.encode() + b"\n")])
+beyond_one_year = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 400 * 86400))
+status, output = run(["codex", "token"], [token_answers[0], (b"(YYYY-MM-DD):", beyond_one_year.encode() + b"\n")])
 if status == 0 or b"expire within a year" not in output:
     raise SystemExit("access token expiring after a year was not refused")
 past = time.strftime("%Y-%m-%d", time.gmtime(time.time() - 86400))
