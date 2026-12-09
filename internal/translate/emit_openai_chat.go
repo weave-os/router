@@ -81,8 +81,14 @@ func thinkingTemplateKwargRequested(env *RequestEnvelope, opts EmitOptions) bool
 		return true
 	}
 	if env.format == FormatAnthropic {
-		thinkingType := gjson.GetBytes(env.body, "thinking.type").String()
-		return thinkingType == "enabled" || thinkingType == "adaptive"
+		switch gjson.GetBytes(env.body, "thinking.type").String() {
+		case "enabled":
+			return true
+		case "adaptive":
+			return env.ReasoningIntent().Kind != ReasoningDisabled
+		default:
+			return false
+		}
 	}
 	intent := env.ReasoningIntent()
 	if intent.Kind != "" {
