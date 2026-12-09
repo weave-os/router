@@ -1,7 +1,6 @@
 package proxy
 
 import (
-	"cmp"
 	"context"
 	"net/http"
 
@@ -29,7 +28,7 @@ var _ dispatch.RescueMarkers = rescueMarkers{}
 
 func (m rescueMarkers) SubscriptionTarget(ctx context.Context, picked, target router.Decision, pickedMarker string) string {
 	if m.sessionAlreadyOffPickedPlan(ctx, picked, target) {
-		return switchMarkerFor(m.strategyPorts, ctx, m.header, m.routeRes, cmp.Or(routingReasonShort(m.routeRes), markerReasonBestPick), target.Model)
+		return switchMarkerFor(m.strategyPorts, ctx, m.header, m.routeRes, markerReasonBestPick, target.Model)
 	}
 	return subscriptionTargetMarker(m.strategyPorts, ctx, m.header, m.routeRes, picked, target, pickedMarker)
 }

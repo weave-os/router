@@ -94,6 +94,13 @@ func parseCodexQuotaError(err error) (codexQuotaError, bool) {
 	return env.Error, knownQuotaType
 }
 
+const codexModelQuotaErrorType = "model_usage_limit_reached"
+
+func CodexModelQuotaExhausted(err error) bool {
+	quota, _ := parseCodexQuotaError(err)
+	return quota.Type == codexModelQuotaErrorType
+}
+
 func CodexQuotaExhaustion(err error) (time.Time, bool) {
 	quota, spent := parseCodexQuotaError(err)
 	if !spent || quota.ResetsAt <= 0 {
