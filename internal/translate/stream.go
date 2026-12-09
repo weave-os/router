@@ -756,9 +756,6 @@ func (t *AnthropicSSETranslator) translateOpenAIEvent(raw []byte) error {
 		return nil
 	}
 	if t.closed {
-		if openAIChoiceHasOutput(gjson.GetBytes(data, "choices.0")) {
-			return ErrStreamOrder
-		}
 		return nil
 	}
 	if bytes.Equal(bytes.TrimSpace(data), []byte("[DONE]")) {

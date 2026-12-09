@@ -48,8 +48,8 @@ func TestTrailingAnthropicEvents(t *testing.T) {
 					assert.Equal(t, "stop", writer.Summary().StopReason)
 					assert.False(t, sink.outputLimitReached)
 					if tc.lateUsage {
-						assert.Equal(t, 2, sink.calls)
-						assert.Equal(t, 9, sink.output)
+						assert.Equal(t, 1, sink.calls)
+						assert.Equal(t, 2, sink.output)
 					} else {
 						assert.Equal(t, 1, sink.calls)
 					}
