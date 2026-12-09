@@ -106,6 +106,12 @@ track() {
   git -C "$root" add -f -- "$relative"
 }
 
+new_case nested-config-repo
+git init -q "$project"
+git init -q "$project/.codex"
+track "$project/.codex" config.toml
+refuses .codex/config.toml 'git rm --cached' --codex --scope project
+
 for pair in 'codex:.codex/config.toml' 'claude:.claude/settings.local.json' \
   'opencode:opencode.json' 'pi:.pi/models.json' 'pi:.pi/.weave_router_key'; do
   target="${pair%%:*}"

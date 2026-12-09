@@ -557,9 +557,7 @@ refuse_if_symlink() {
 # Project credential files must remain private even when .gitignore already
 # contains them: ignoring a tracked file does not remove it from the index.
 refuse_tracked_credential_files() {
-  local dir="$1" rel="$2" probe top git_error tracked magic=literal
-  while [ ! -d "$dir" ]; do rel="$(basename "$dir")/$rel"; dir="$(dirname "$dir")"; done
-  dir="$(cd -P "$dir" && pwd)"
+  local dir="$1" rel="$2" label="$3" probe top git_error tracked magic=literal
   probe="$dir"
   if ! command -v git >/dev/null 2>&1; then
     while :; do
@@ -568,7 +566,7 @@ refuse_tracked_credential_files() {
         probe="$(dirname "$probe")"
         continue
       }
-      err "Cannot safely inspect the Git index for $rel: Git is unavailable. Refusing to write."
+      err "Cannot safely inspect the Git index for $label: Git is unavailable. Refusing to write."
       exit 1
     done
   fi
@@ -576,18 +574,18 @@ refuse_tracked_credential_files() {
     case "$git_error" in
       *'not a git repository'*) return 0 ;;
     esac
-    err "Cannot safely inspect the Git index for $rel; refusing to write."
+    err "Cannot safely inspect the Git index for $label; refusing to write."
     exit 1
   fi
   top="$git_error"
   case "$dir" in "$top") probe="$rel" ;; "$top"/*) probe="${dir#"$top"/}/$rel" ;; *) probe="$rel" ;; esac
   [ "$(git -C "$top" config --bool core.ignorecase 2>/dev/null)" != true ] || magic="literal,icase"
   if ! tracked="$(git -C "$top" ls-files -- ":($magic)$probe" 2>/dev/null)"; then
-    err "Cannot safely inspect the Git index for $rel; refusing to write."
+    err "Cannot safely inspect the Git index for $label; refusing to write."
     exit 1
   fi
   if [ -n "$tracked" ]; then
-    err "Credential file $rel is already tracked by Git; refusing to write. Run git rm --cached on the file first (adding it to .gitignore alone does not untrack it)."
+    err "Credential file $label is already tracked by Git; refusing to write. Run git rm --cached on the file first (adding it to .gitignore alone does not untrack it)."
     exit 1
   fi
 }
@@ -637,36 +635,30 @@ refuse_repo_symlinked_credential_file() {
 }
 
 check_credential_file() {
-  local base="$1" relative="$2"
+  local base="$1" relative="$2" probe file_dir file_relative
   # This complements the existing hostile-project symlink checks, which also
   # protect non-credential files; uninstall retains its own containment rules.
   refuse_repo_symlinked_credential_file "$base/$relative" "$relative"
-  if [ "$scope" = project ] || [ -n "$install_dir" ]; then
-    refuse_tracked_credential_files "$base" "$relative"
-  else
-    local probe="$base/$relative" file_dir file_relative
-    case "$probe" in /*) ;; *) probe="$PWD/$probe" ;; esac
-    file_dir="$(dirname "$probe")"
-    file_relative="$(basename "$probe")"
-    while [ ! -d "$file_dir" ]; do file_relative="$(basename "$file_dir")/$file_relative"; file_dir="$(dirname "$file_dir")"; done
-    if ! file_dir="$(cd -P "$file_dir" 2>/dev/null && pwd)" || [ -z "$file_dir" ]; then
-      err "Cannot safely inspect the Git index for $relative; refusing to write."
-      exit 1
-    fi
-    probe="$file_dir"
-    while :; do
-      if [ -e "$probe/.git" ] || [ -L "$probe/.git" ]; then
-        if command -v git >/dev/null 2>&1 && ! git -C "$probe" rev-parse --show-toplevel >/dev/null 2>&1; then
-          err "Cannot safely inspect the Git index for $relative; refusing to write."
-          exit 1
-        fi
-        refuse_tracked_credential_files "$probe" "$file_relative"
-      fi
-      [ "$probe" = / ] && break
-      file_relative="$(basename "$probe")/$file_relative"
-      probe="$(dirname "$probe")"
-    done
+  probe="$base/$relative"
+  case "$probe" in /*) ;; *) probe="$PWD/$probe" ;; esac
+  file_dir="$(dirname "$probe")"
+  file_relative="${probe##*/}"
+  while [ ! -d "$file_dir" ]; do file_relative="${file_dir##*/}/$file_relative"; file_dir="$(dirname "$file_dir")"; done
+  if ! probe="$(cd -P "$file_dir" 2>/dev/null && pwd)" || [ -z "$probe" ]; then
+    err "Cannot safely inspect the Git index for $relative; refusing to write."
+    exit 1
   fi
+  if [ "$scope" = project ] || [ -n "$install_dir" ]; then
+    refuse_tracked_credential_files "$probe" "$file_relative" "$relative"
+  fi
+  while :; do
+    if [ -e "$probe/.git" ] || [ -L "$probe/.git" ]; then
+      refuse_tracked_credential_files "$probe" "$file_relative" "$relative"
+    fi
+    [ "$probe" = / ] && break
+    file_relative="${probe##*/}/$file_relative"
+    probe="$(dirname "$probe")"
+  done
 }
 
 check_target_credential_files() {
@@ -2472,19 +2464,6 @@ if [ "$mode" != "install" ] && [ "$mode" != "update" ] && [ "$mode" != "models" 
   [ "$quiet" = "true" ] || info "mode=${C_BOLD}${mode}${C_RESET}  scope=${C_BOLD}${scope}${C_RESET}  target=${C_BOLD}${target}${C_RESET}"
 fi
 
-# Codex install only writes a TOML file (managed via awk) so jq isn't needed.
-# Claude Code's settings.json and opencode's opencode.json patching both use
-# jq to deep-merge / structurally rewrite JSON. Toggling those clients reads
-# and rewrites the same JSON, so jq is required there too.
-#
-# `models` is the exception for Codex: it renders and edits the router's JSON
-# payloads with jq regardless of which client's config supplied the endpoint,
-# so require it there too rather than dying mid-render on `jq: command not
-# found`. Installing Codex itself still needs no jq.
-if [ "$target" = "claude" ] || [ "$target" = "opencode" ] || [ "$target" = "pi" ] || [ "$target" = "copilot" ] || [ "$target" = "claude-desktop" ] \
-   || { [ "$mode" = "models" ] && [ "$target" = "codex" ]; }; then
-  ensure_jq
-fi
 # curl is used by the install/update paths' health/validate probes and by every
 # `models` call. The on/off toggles only ping the router best-effort after a
 # real state change (see report_client_event) and skip it when curl is absent.
@@ -2691,6 +2670,12 @@ else
 fi
 
 credential_safety_preflight "$target"
+
+# Bootstrap jq only after checking credentials: downloading it can write to HOME.
+if [ "$target" = "claude" ] || [ "$target" = "opencode" ] || [ "$target" = "pi" ] || [ "$target" = "copilot" ] || [ "$target" = "claude-desktop" ] \
+   || { [ "$mode" = "models" ] && [ "$target" = "codex" ]; }; then
+  ensure_jq
+fi
 
 if [ "$target" = "claude" ]; then
   statusline_install="true"
