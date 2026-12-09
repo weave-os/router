@@ -692,16 +692,10 @@ func TestReportingTierKeepsOwnTierAndOtherwiseBorrowsTheSuccessors(t *testing.T)
 	assert.Equal(t, TierUnknown, ReportingTier(Model{ID: "not-a-retired-model"}))
 }
 
-func TestSuccessorTiersRejectAMissingOrUntieredSuccessor(t *testing.T) {
-	models := []Model{{ID: "tiered", Tier: TierHigh}, {ID: "untiered"}}
-
-	tiers, err := successorTiersFor(map[string]string{"old": "tiered"}, models)
-	require.NoError(t, err)
-	assert.Equal(t, map[string]Tier{"old": TierHigh}, tiers)
-
-	_, err = successorTiersFor(map[string]string{"old": "absent"}, models)
-	require.ErrorContains(t, err, "not in the catalog")
-
-	_, err = successorTiersFor(map[string]string{"old": "untiered"}, models)
-	require.ErrorContains(t, err, "has no tier")
+func TestRetiredModelsNameTieredSuccessors(t *testing.T) {
+	for retired, successorID := range RetiredModels {
+		successor, ok := ByID(successorID)
+		require.True(t, ok, "retired model %s names successor %s, which is not in the catalog", retired, successorID)
+		assert.NotEqual(t, TierUnknown, successor.Tier, "retired model %s names successor %s, which has no tier", retired, successorID)
+	}
 }
