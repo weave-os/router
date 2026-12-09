@@ -25,11 +25,11 @@ WHERE route_id = @route_id::uuid
 INSERT INTO router.route_decisions (
   route_id, installation_id, session_key, pin_role, history_target, routing_strategy,
   decided_model, decided_provider, decided_at,
-  prior_served_model, session_ever_switched, message_count, cache_write_ttl_ms, telemetry, expires_at
+  prior_served_model, session_ever_switched, message_count, cache_write_ttl_ms, telemetry, response_scope, expires_at
 ) VALUES (
   @route_id::uuid, @installation_id::uuid, @session_key::bytea, @pin_role::varchar, @history_target::varchar, @routing_strategy::varchar,
   @decided_model::varchar, @decided_provider::varchar, @decided_at::timestamptz,
-  @prior_served_model::varchar, @session_ever_switched::boolean, @message_count::int, @cache_write_ttl_ms::bigint, sqlc.narg(telemetry)::jsonb,
+  @prior_served_model::varchar, @session_ever_switched::boolean, @message_count::int, @cache_write_ttl_ms::bigint, sqlc.narg(telemetry)::jsonb, sqlc.narg(response_scope)::bytea,
   CURRENT_TIMESTAMP + make_interval(secs => @ttl_seconds::double precision)
 );
 

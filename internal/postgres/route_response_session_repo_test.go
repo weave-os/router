@@ -21,7 +21,7 @@ func TestSessionPinRepo_ResponseSessionResolvesOnlyForItsInstallationAndCredenti
 	installationID := uuid.New()
 	var key [sessionpin.SessionKeyLen]byte
 	copy(key[:], uuid.New().String())
-	digest := sessionpin.ResponseDigest("key-1", "resp_1")
+	digest := sessionpin.ResponseDigest([]byte("key-1"), "resp_1")
 	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), "DELETE FROM router.route_response_sessions WHERE installation_id = $1", installationID)
 	})
@@ -35,7 +35,7 @@ func TestSessionPinRepo_ResponseSessionResolvesOnlyForItsInstallationAndCredenti
 	_, found, err = repo.ResponseSession(ctx, uuid.New(), digest)
 	require.NoError(t, err)
 	assert.False(t, found, "another installation cannot resolve the response")
-	_, found, err = repo.ResponseSession(ctx, installationID, sessionpin.ResponseDigest("key-2", "resp_1"))
+	_, found, err = repo.ResponseSession(ctx, installationID, sessionpin.ResponseDigest([]byte("key-2"), "resp_1"))
 	require.NoError(t, err)
 	assert.False(t, found, "another credential cannot resolve the response")
 

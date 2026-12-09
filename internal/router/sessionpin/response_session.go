@@ -15,8 +15,8 @@ type ResponseSessionStore interface {
 	ResponseSession(ctx context.Context, installationID uuid.UUID, responseDigest [ResponseDigestLen]byte) (sessionKey [SessionKeyLen]byte, found bool, err error)
 }
 
-func ResponseDigest(credentialIdentity, responseID string) [ResponseDigestLen]byte {
-	return sha256.Sum256([]byte("responses:" + credentialIdentity + "\x00" + responseID))
+func ResponseDigest(scope []byte, responseID string) [ResponseDigestLen]byte {
+	return sha256.Sum256([]byte("responses:" + string(scope) + "\x00" + responseID))
 }
 
 type resumedSessionKeyContextKey struct{}

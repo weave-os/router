@@ -1101,6 +1101,7 @@ type RouterRouteDecision struct {
 	ConsumedAt          pgtype.Timestamptz
 	CompletedAt         pgtype.Timestamptz
 	ExpiresAt           pgtype.Timestamptz
+	ResponseScope       []byte
 }
 
 type RouterRouteResponseSession struct {

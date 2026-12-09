@@ -213,12 +213,16 @@ mode.
   `usage.input_tokens`, `output_tokens`, `input_tokens_details.cached_tokens`;
   `incomplete_details.reason: "max_output_tokens"` marks the output limit; for
   a stream, the terminal event's `response`, including `response.incomplete`).
-  A Response's top-level `id` links that response to the decision's session
-  for 1 hour, scoped to the installation and the calling credential. A later
-  `/v1/route/responses` turn whose `previous_response_id` names it keeps that
-  session (and its pin) even when it sends only the new input instead of the
-  full history; an unknown or expired ID derives the session from the turn
-  as usual.
+  When the usage is applied, a Response's top-level `id` links that response
+  to the decision's session for 1 hour. The link is scoped to what made the
+  decision: the installation, the credential, its session (an `rs_` token's
+  signed session or the gateway's session header) and its serving release. A
+  later `/v1/route/responses` turn from the same scope whose
+  `previous_response_id` names it keeps that session (and its pin) even when
+  it sends only the new input instead of the full history; it is not counted
+  as a client trimming its history. An unknown or expired ID, a turn from
+  another scope, or a turn with session pinning off derives the session from
+  the turn as usual.
   Cached tokens are recorded as
   cache reads and the rest of the prompt as uncached input; cached tokens
   above the prompt total are `400 invalid_request`. `model` is the model that
