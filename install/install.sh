@@ -644,18 +644,21 @@ check_credential_file() {
   if [ "$scope" = project ] || [ -n "$install_dir" ]; then
     refuse_tracked_credential_files "$base" "$relative"
   else
-    local probe="$base/$relative"
+    local probe="$base/$relative" file_dir file_rel
+    case "$probe" in /*) ;; *) probe="$PWD/$probe" ;; esac
+    file_dir="$(dirname "$probe")"
+    file_rel="$(basename "$probe")"
+    while [ ! -d "$file_dir" ]; do file_rel="$(basename "$file_dir")/$file_rel"; file_dir="$(dirname "$file_dir")"; done
+    file_dir="$(cd -P "$file_dir" && pwd)"
+    probe="$file_dir"
     while :; do
       if [ -e "$probe/.git" ] || [ -L "$probe/.git" ]; then
-        refuse_tracked_credential_files "$base" "$relative"
+        refuse_tracked_credential_files "$file_dir" "$file_rel"
         break
       fi
       [ "$probe" = / ] && break
       probe="$(dirname "$probe")"
     done
-    if [ "$probe" = / ] && command -v git >/dev/null 2>&1; then
-      refuse_tracked_credential_files "$base" "$relative"
-    fi
   fi
 }
 
