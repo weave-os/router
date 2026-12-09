@@ -303,4 +303,7 @@ export interface ReportSummaryResponse {
   savings_usd: number;
   total_cost_usd: number;
   total_tokens: number;
+  /** Absent from servers older than the cache-token breakdown. */
+  cache_read_tokens?: number;
+  cache_creation_tokens?: number;
 }

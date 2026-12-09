@@ -108,6 +108,8 @@ export const selfHostedDataSource: RouterDashboardDataSource = {
         savingsUSD: summary.savings_usd,
         totalCostUSD: summary.total_cost_usd,
         totalTokens: summary.total_tokens,
+        cacheReadTokens: summary.cache_read_tokens,
+        cacheCreationTokens: summary.cache_creation_tokens,
       };
     },
     series: request => api.metrics.series(request),

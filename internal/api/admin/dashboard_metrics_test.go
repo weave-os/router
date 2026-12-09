@@ -124,3 +124,19 @@ func TestReportSummaryNamesTheComparisonModelItUsed(t *testing.T) {
 		t.Fatalf("mixed report totals = comparison %v savings %v, want 6 and 4", mixed.ComparisonCostUSD, mixed.SavingsUSD)
 	}
 }
+
+func TestReportSummaryReportsCacheTokensSeparately(t *testing.T) {
+	facts := []turnrecord.TelemetryDashboardFact{
+		{RequestCount: 1, InputTokens: 10, OutputTokens: 5, CacheReadTokens: 100, CacheCreationTokens: 20},
+		{RequestCount: 1, InputTokens: 1, OutputTokens: 2, CacheReadTokens: 300, CacheCreationTokens: 4},
+	}
+
+	got := reportSummary(facts)
+
+	if got.TotalTokens != 18 {
+		t.Fatalf("TotalTokens = %d, want 18 (input + output only)", got.TotalTokens)
+	}
+	if got.CacheReadTokens != 400 || got.CacheCreationTokens != 24 {
+		t.Fatalf("cache tokens = read %d, write %d; want read 400, write 24", got.CacheReadTokens, got.CacheCreationTokens)
+	}
+}
