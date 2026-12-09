@@ -1445,8 +1445,9 @@ func TestCrossFormat_OpenAIToOpenAI_NeonOverOpenRouterKeepsStop(t *testing.T) {
 	require.NoError(t, err)
 
 	doc := unmarshalBody(t, prep.Body)
-	_, hasStop := doc["stop"]
-	assert.True(t, hasStop)
+	stop, hasStop := doc["stop"]
+	require.True(t, hasStop)
+	assert.Equal(t, []interface{}{"STOP"}, stop)
 
 	prepGPT, err := env.PrepareOpenAI(http.Header{}, translate.EmitOptions{
 		TargetModel:    "gpt-5.4-mini",

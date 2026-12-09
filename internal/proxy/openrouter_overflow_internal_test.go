@@ -165,8 +165,7 @@ func TestOpenRouterOverflowSkipsForceModelOnlyBindings(t *testing.T) {
 			normal = true
 		}
 	}
-	if normal {
-		other := openRouterOverflowTarget(ctx, router.Decision{Model: entry.ID, Provider: providers.ProviderOpenAI})
-		require.Equal(t, providers.ProviderOpenRouter, other.Provider)
-	}
+	require.True(t, normal, "catalog fixture must include a normal OpenRouter binding")
+	other := openRouterOverflowTarget(ctx, router.Decision{Model: entry.ID, Provider: providers.ProviderOpenAI})
+	require.Equal(t, providers.ProviderOpenRouter, other.Provider)
 }
