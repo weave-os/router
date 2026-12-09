@@ -195,8 +195,14 @@ def test_conflicting_untrusted_stream_ids_are_owned_deterministically(
         (corrupt / "agent" / "trajectory.json").write_text("{}")
 
     for order in (
-        {ARMS["router"]: load_job(ARMS["router"], router_job), ARMS["router-sol"]: load_job(ARMS["router-sol"], force_job)},
-        {ARMS["router-sol"]: load_job(ARMS["router-sol"], force_job), ARMS["router"]: load_job(ARMS["router"], router_job)},
+        {
+            ARMS["router"]: load_job(ARMS["router"], router_job),
+            ARMS["router-sol"]: load_job(ARMS["router-sol"], force_job),
+        },
+        {
+            ARMS["router-sol"]: load_job(ARMS["router-sol"], force_job),
+            ARMS["router"]: load_job(ARMS["router"], router_job),
+        },
     ):
         report = build_report(
             benchmark="terminal-bench-4",
