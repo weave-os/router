@@ -119,11 +119,7 @@ func TestSharedKeyCallerWithoutOwnPlanKeepsTheInstallationPlanBoundary(t *testin
 				if gateName == "allowance" {
 					wantUsageReads = 1
 					require.True(t, result.spent)
-					assert.Equal(t, entitlement.SpentWindow{
-						Plan:     entitlement.PlanMax,
-						Kind:     entitlement.PeriodKindSixHour,
-						ResetsAt: time.Date(2026, 3, 14, 12, 0, 0, 0, time.UTC),
-					}, result.window)
+					assert.Equal(t, entitlement.SpentWindow{}, result.window)
 				} else {
 					assert.False(t, result.spent)
 				}

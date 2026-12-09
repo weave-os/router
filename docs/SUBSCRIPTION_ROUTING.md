@@ -99,8 +99,8 @@ window and reset time. Self-hosted deployments never apply it.
 For automatic routing, serving admission uses the authenticated credential
 subject or, for an ownerless key, the installation pool. An email supplied by
 the client cannot select a subscriber's serving profile or allowance. The pool
-can report its spent window for an ownerless key, but it cannot fund that
-request.
+can mark an ownerless key's spent window, but it cannot fund that request, and the
+refusal names only the organization's allowance, not the pool's plan or reset time.
 
 Native OpenAI Codex and Anthropic adapters accept subscription OAuth credentials.
 Anthropic-compatible bearer gateways do not advertise native Claude subscription
