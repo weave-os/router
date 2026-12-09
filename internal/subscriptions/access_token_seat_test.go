@@ -1,0 +1,124 @@
+package subscriptions_test
+
+import (
+	"context"
+	"net/http"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"weave-os/router/internal/auth"
+	"weave-os/router/internal/subscriptions"
+
+	"github.com/stretchr/testify/require"
+)
+
+type accessTokenVerifierFunc func(context.Context, auth.SubscriptionProvider, []byte) (auth.SubscriptionAccessTokenIdentity, error)
+
+func (f accessTokenVerifierFunc) VerifySubscriptionAccessToken(ctx context.Context, provider auth.SubscriptionProvider, token []byte) (auth.SubscriptionAccessTokenIdentity, error) {
+	return f(ctx, provider, token)
+}
+
+func newAccessTokenSeatStore(expiresAt time.Time) *runtimeStore {
+	store := newRuntimeStore(&auth.SubscriptionAccount{
+		ID: "account-1", SubscriberID: "subscriber-1", EnrolledByAPIKeyID: "key-1", Provider: auth.SubscriptionProviderCodex,
+		ExternalAccountID: "workspace-1", ProviderUserID: "user-1", Enabled: true,
+	})
+	store.refreshTokens["account-1"] = []byte("access-token-secret")
+	store.credentialKinds = map[string]auth.SubscriptionCredentialKind{"account-1": auth.SubscriptionCredentialAccessToken}
+	store.credentialExpiry = map[string]time.Time{"account-1": expiresAt}
+	return store
+}
+
+func refusingRefresher(t *testing.T) runtimeRefreshFunc {
+	t.Helper()
+	return func(context.Context, subscriptions.Provider, string) (subscriptions.RefreshedToken, error) {
+		t.Error("an access-token seat must never be sent to the OAuth refresh endpoint")
+		return subscriptions.RefreshedToken{}, &subscriptions.OAuthRefreshError{Provider: subscriptions.ProviderCodex, Status: http.StatusBadRequest, Code: "invalid_grant"}
+	}
+}
+
+func TestRuntimeAccessTokenSeatRevalidatesWithoutOAuthRefresh(t *testing.T) {
+	now := time.Now()
+	store := newAccessTokenSeatStore(now.Add(30 * 24 * time.Hour))
+	var verified atomic.Int32
+	runtime := subscriptions.NewRuntime(store, refusingRefresher(t), func() time.Time { return now }).
+		WithAccessTokenVerifier(accessTokenVerifierFunc(func(_ context.Context, provider auth.SubscriptionProvider, token []byte) (auth.SubscriptionAccessTokenIdentity, error) {
+			verified.Add(1)
+			require.Equal(t, auth.SubscriptionProviderCodex, provider)
+			require.Equal(t, "access-token-secret", string(token))
+			return auth.SubscriptionAccessTokenIdentity{ExternalAccountID: "workspace-1", ProviderUserID: "user-1"}, nil
+		}))
+
+	lease, present, err := runtime.Lease(context.Background(), testOwner, subscriptions.ProviderCodex, "")
+	require.NoError(t, err)
+	require.True(t, present)
+	require.Equal(t, "access-token-secret", lease.AccessToken)
+	require.Equal(t, "workspace-1", lease.ProviderAccount)
+	lease.Release()
+	require.EqualValues(t, 1, verified.Load())
+	require.Equal(t, "access-token-secret", string(store.refreshTokens["account-1"]), "the stored access token is kept as-is")
+	require.WithinDuration(t, now.Add(time.Hour), store.accessExpiry["account-1"], time.Second, "the token is re-verified hourly")
+}
+
+func TestRuntimeAccessTokenSeatNeverOutlivesItsExpiry(t *testing.T) {
+	now := time.Now()
+	expiresAt := now.Add(20 * time.Minute)
+	store := newAccessTokenSeatStore(expiresAt)
+	runtime := subscriptions.NewRuntime(store, refusingRefresher(t), func() time.Time { return now }).
+		WithAccessTokenVerifier(accessTokenVerifierFunc(func(context.Context, auth.SubscriptionProvider, []byte) (auth.SubscriptionAccessTokenIdentity, error) {
+			return auth.SubscriptionAccessTokenIdentity{ExternalAccountID: "workspace-1", ProviderUserID: "user-1"}, nil
+		}))
+
+	lease, _, err := runtime.Lease(context.Background(), testOwner, subscriptions.ProviderCodex, "")
+	require.NoError(t, err)
+	lease.Release()
+	require.Equal(t, expiresAt.UTC(), store.accessExpiry["account-1"].UTC())
+}
+
+func TestRuntimeExpiredAccessTokenSeatRequiresReconnect(t *testing.T) {
+	now := time.Now()
+	store := newAccessTokenSeatStore(now.Add(-time.Minute))
+	runtime := subscriptions.NewRuntime(store, refusingRefresher(t), func() time.Time { return now }).
+		WithAccessTokenVerifier(accessTokenVerifierFunc(func(context.Context, auth.SubscriptionProvider, []byte) (auth.SubscriptionAccessTokenIdentity, error) {
+			t.Error("an expired access token must not be sent to the provider")
+			return auth.SubscriptionAccessTokenIdentity{}, nil
+		}))
+
+	_, present, err := runtime.Lease(context.Background(), testOwner, subscriptions.ProviderCodex, "")
+	require.ErrorIs(t, err, subscriptions.ErrNoAvailableAccount)
+	require.True(t, present)
+	require.False(t, store.accounts[0].Enabled)
+	require.Equal(t, auth.SubscriptionAccountStateReconnectRequired, store.healthStates["account-1"])
+}
+
+func TestRuntimeRepeatedAccessTokenRejectionRequiresReconnect(t *testing.T) {
+	store := newAccessTokenSeatStore(time.Time{})
+	clock := &steppedClock{now: time.Now()}
+	runtime := subscriptions.NewRuntime(store, refusingRefresher(t), clock.Now).
+		WithAccessTokenVerifier(accessTokenVerifierFunc(func(context.Context, auth.SubscriptionProvider, []byte) (auth.SubscriptionAccessTokenIdentity, error) {
+			return auth.SubscriptionAccessTokenIdentity{}, &subscriptions.OAuthRefreshError{Provider: subscriptions.ProviderCodex, Status: http.StatusUnauthorized, Code: "access_token_rejected"}
+		}))
+
+	_, _, err := runtime.Lease(context.Background(), testOwner, subscriptions.ProviderCodex, "")
+	require.ErrorIs(t, err, subscriptions.ErrNoAvailableAccount)
+	require.True(t, store.accounts[0].Enabled, "one rejection only cools the seat down")
+
+	clock.Advance(2 * time.Minute)
+	expireStoreCooldown(store)
+	_, _, err = runtime.Lease(context.Background(), testOwner, subscriptions.ProviderCodex, "")
+	require.ErrorIs(t, err, subscriptions.ErrNoAvailableAccount)
+	require.False(t, store.accounts[0].Enabled)
+}
+
+func TestRuntimeAccessTokenSeatRejectsDifferentCodexUser(t *testing.T) {
+	store := newAccessTokenSeatStore(time.Time{})
+	runtime := subscriptions.NewRuntime(store, refusingRefresher(t), time.Now).
+		WithAccessTokenVerifier(accessTokenVerifierFunc(func(context.Context, auth.SubscriptionProvider, []byte) (auth.SubscriptionAccessTokenIdentity, error) {
+			return auth.SubscriptionAccessTokenIdentity{ExternalAccountID: "workspace-1", ProviderUserID: "user-2"}, nil
+		}))
+
+	_, _, err := runtime.Lease(context.Background(), testOwner, subscriptions.ProviderCodex, "")
+	require.ErrorIs(t, err, subscriptions.ErrNoAvailableAccount)
+	require.Empty(t, store.accessTokens["account-1"])
+}

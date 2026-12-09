@@ -70,7 +70,7 @@ type Service struct {
 	blindExperimentSessionArms *lru.Cache[string, BlindExperimentArm]
 	blindExperimentFetches     singleflight.Group
 	subscriptionAccounts       SubscriptionAccountRepository
-	codexEnrollmentVerifier    CodexEnrollmentVerifier
+	enrollmentVerifiers        subscriptionEnrollmentVerifiers
 	notifier                   InstallationChangeNotifier
 	now                        Clock
 	externalKeyMarks           externalKeyMarks
@@ -98,11 +98,6 @@ type Service struct {
 
 func (s *Service) WithSubscriptionAccounts(repo SubscriptionAccountRepository) *Service {
 	s.subscriptionAccounts = repo
-	return s
-}
-
-func (s *Service) WithCodexEnrollmentVerifier(verifier CodexEnrollmentVerifier) *Service {
-	s.codexEnrollmentVerifier = verifier
 	return s
 }
 

@@ -85,6 +85,25 @@ type SubscriptionAccount struct {
 	TokenRefreshVersion    int64
 	CredentialRejections   int
 	QuotaReactivatedAt     time.Time
+	CredentialKind         SubscriptionCredentialKind
+	CredentialExpiresAt    *time.Time
+}
+
+type SubscriptionCredentialKind string
+
+const (
+	SubscriptionCredentialOAuth       SubscriptionCredentialKind = "oauth"
+	SubscriptionCredentialAccessToken SubscriptionCredentialKind = "access_token"
+)
+
+type SubscriptionAccessTokenIdentity struct {
+	ExternalAccountID string
+	ProviderUserID    string
+	DisplayName       string
+}
+
+type SubscriptionAccessTokenVerifier interface {
+	VerifySubscriptionAccessToken(context.Context, SubscriptionProvider, []byte) (SubscriptionAccessTokenIdentity, error)
 }
 
 type CreateSubscriptionAccountParams struct {
@@ -96,6 +115,8 @@ type CreateSubscriptionAccountParams struct {
 	RefreshToken           []byte
 	InstallationExternalID string
 	VerifiedSignIn         bool
+	CredentialKind         SubscriptionCredentialKind
+	CredentialExpiresAt    *time.Time
 }
 
 type VerifiedCodexEnrollment struct {
@@ -148,6 +169,8 @@ var ErrSubscriptionAccountNotFound = errors.New("subscription account not found"
 
 var ErrSubscriptionRefreshConflict = errors.New("subscription refresh lost race")
 
+var ErrSubscriptionCredentialExpired = errors.New("subscription credential has expired")
+
 const subscriptionAccessPurposeSuffix = ":access"
 
 func (s *Service) SubscriptionAccountsEnabled() bool {
@@ -158,26 +181,16 @@ func (s *Service) AddSubscriptionAccount(ctx context.Context, params CreateSubsc
 	if s.subscriptionAccounts == nil {
 		return nil, errors.New("subscription accounts are not configured")
 	}
-	if params.Owner.SubscriberID == "" || params.ExternalAccountID == "" || len(params.RefreshToken) == 0 {
-		return nil, errors.New("subscription account owner, identity, and refresh token are required")
+	if params.Owner.SubscriberID == "" || len(params.RefreshToken) == 0 ||
+		(params.ExternalAccountID == "" && (params.Provider != SubscriptionProviderCodex || params.CredentialKind != SubscriptionCredentialAccessToken)) {
+		return nil, errors.New("subscription account owner, identity, and credential are required")
 	}
 	if params.Provider != SubscriptionProviderClaude && params.Provider != SubscriptionProviderCodex {
 		return nil, errors.New("unsupported subscription provider")
 	}
-	params.ProviderUserID = ""
-	if params.Provider == SubscriptionProviderCodex {
-		if s.codexEnrollmentVerifier == nil {
-			return nil, errors.New("codex enrollment identity verification is unavailable")
-		}
-		verified, err := s.codexEnrollmentVerifier.VerifyCodexEnrollment(ctx, params.ExternalAccountID, params.RefreshToken)
-		if err != nil {
-			return nil, err
-		}
-		if verified.ProviderUserID == "" || len(verified.RefreshToken) == 0 {
-			return nil, errors.New("codex enrollment omitted verified provider user identity")
-		}
-		params.ProviderUserID = verified.ProviderUserID
-		params.RefreshToken = verified.RefreshToken
+	params, err := s.verifySubscriptionEnrollment(ctx, params)
+	if err != nil {
+		return nil, err
 	}
 	ciphertext, err := s.encryptor.Encrypt(params.RefreshToken, params.ExternalAccountID, string(params.Provider))
 	if err != nil {
@@ -185,11 +198,13 @@ func (s *Service) AddSubscriptionAccount(ctx context.Context, params CreateSubsc
 	}
 	account, kind, err := s.subscriptionAccounts.UpsertSubscriptionAccount(ctx, CreateSubscriptionAccountParams{
 		Owner: params.Owner, Provider: params.Provider,
-		ExternalAccountID: params.ExternalAccountID,
-		ProviderUserID:    params.ProviderUserID,
-		DisplayName:       normalizeSubscriptionAccountDisplayName(params.DisplayName),
-		RefreshToken:      ciphertext,
-		VerifiedSignIn:    params.VerifiedSignIn,
+		ExternalAccountID:   params.ExternalAccountID,
+		ProviderUserID:      params.ProviderUserID,
+		DisplayName:         normalizeSubscriptionAccountDisplayName(params.DisplayName),
+		RefreshToken:        ciphertext,
+		VerifiedSignIn:      params.VerifiedSignIn,
+		CredentialKind:      params.CredentialKind,
+		CredentialExpiresAt: params.CredentialExpiresAt,
 	})
 	if err != nil {
 		return nil, err
@@ -360,6 +375,8 @@ func (s *Service) LoadSubscriptionCredentials(ctx context.Context, owner Subscri
 		Enabled:             credentialRecord.Enabled,
 		State:               credentialRecord.State,
 		CooldownUntil:       credentialRecord.CooldownUntil,
+		CredentialKind:      credentialRecord.CredentialKind,
+		CredentialExpiresAt: credentialRecord.CredentialExpiresAt,
 	}
 	if len(credentialRecord.AccessTokenCiphertext) > 0 {
 		accessToken, decryptErr := s.encryptor.Decrypt(credentialRecord.AccessTokenCiphertext, credentialRecord.ExternalAccountID, subscriptionAccessPurpose(credentialRecord.Provider))

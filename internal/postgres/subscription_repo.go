@@ -61,10 +61,13 @@ func (r *subscriptionAccountRepo) UpsertSubscriptionAccount(ctx context.Context,
 			InstallationID: installationID, SubscriberID: subscriberID, APIKeyID: apiKeyID, Provider: string(params.Provider),
 			ExternalAccountID: params.ExternalAccountID, ProviderUserID: params.ProviderUserID, DisplayName: optionalSubscriptionAccountDisplayName(params.DisplayName), RefreshTokenCiphertext: params.RefreshToken,
 			AllowReassignment: params.VerifiedSignIn,
+			CredentialKind:    string(subscriptionCredentialKindOrOAuth(params.CredentialKind)), CredentialExpiresAt: optionalTimestamp(params.CredentialExpiresAt),
 		})
 		if err == nil {
-			return toAuthSubscriptionAccountFields(row.ID, row.SubscriberID, row.APIKeyID, row.Provider, row.ExternalAccountID, row.ProviderUserID,
-				row.DisplayName, row.RefreshTokenCiphertext, row.Enabled, row.HealthState, row.CooldownUntil, row.CreatedAt), subscriptionUpsertKind(row.Inserted, row.Adopted, row.PreviousSubscriberID != uuid.Nil && row.PreviousSubscriberID != subscriberID), nil
+			account := toAuthSubscriptionAccountFields(row.ID, row.SubscriberID, row.APIKeyID, row.Provider, row.ExternalAccountID, row.ProviderUserID,
+				row.DisplayName, row.RefreshTokenCiphertext, row.Enabled, row.HealthState, row.CooldownUntil, row.CreatedAt)
+			account.CredentialKind, account.CredentialExpiresAt = auth.SubscriptionCredentialKind(row.CredentialKind), timestampPtr(row.CredentialExpiresAt)
+			return account, subscriptionUpsertKind(row.Inserted, row.Adopted, row.PreviousSubscriberID != uuid.Nil && row.PreviousSubscriberID != subscriberID), nil
 		}
 		if attempt == subscriberEnrollmentMaxAttempts-1 || !isSubscriberAccountConflict(err) {
 			return nil, auth.SubscriptionUpsertUpdated, err
@@ -276,6 +279,7 @@ func (r *subscriptionAccountRepo) ReleaseSubscriptionRefreshLease(ctx context.Co
 func toAuthSubscriptionAccountListRow(row sqlc.ListModelRouterSubscriptionAccountsRow) *auth.SubscriptionAccount {
 	account := toAuthSubscriptionAccountFields(row.ID, row.SubscriberID, row.APIKeyID, row.Provider, row.ExternalAccountID, row.ProviderUserID, row.DisplayName, row.RefreshTokenCiphertext, row.Enabled, row.HealthState, row.CooldownUntil, row.CreatedAt)
 	account.CredentialRejections = int(row.CredentialRejectionCount)
+	account.CredentialKind, account.CredentialExpiresAt = auth.SubscriptionCredentialKind(row.CredentialKind), timestampPtr(row.CredentialExpiresAt)
 	return account
 }
 
@@ -442,4 +446,11 @@ func (r *subscriptionAccountRepo) ListSubscriptionAccountsDueForKeepWarm(ctx con
 		accounts = append(accounts, toAuthSubscriptionAccountListRow(sqlc.ListModelRouterSubscriptionAccountsRow(row)))
 	}
 	return accounts, nil
+}
+
+func subscriptionCredentialKindOrOAuth(kind auth.SubscriptionCredentialKind) auth.SubscriptionCredentialKind {
+	if kind == "" {
+		return auth.SubscriptionCredentialOAuth
+	}
+	return kind
 }

@@ -22,5 +22,6 @@ func registerInternalSubscriptions(engine *gin.Engine, group *gin.RouterGroup, a
 	if features.SubscriptionLogins != nil {
 		group.POST("/subscription-logins/:subscriberID", admin.InternalStartSubscriptionLoginHandler(authSvc, features.SubscriptionLogins))
 		group.POST("/subscription-logins/:subscriberID/complete", admin.InternalCompleteSubscriptionLoginHandler(authSvc, features.SubscriptionLogins))
+		group.POST("/subscription-access-tokens/:subscriberID", admin.InternalAddSubscriptionAccessTokenHandler(authSvc))
 	}
 }

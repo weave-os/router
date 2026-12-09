@@ -114,7 +114,13 @@ func refreshIdentityChanged(account Account, credentials auth.SubscriptionCreden
 }
 
 func (r *Runtime) exchangeAndPersist(ctx context.Context, op refreshOperation, holder refreshHolder, credentials auth.SubscriptionCredentials) (Account, error) {
-	refreshed, err := r.refreshWithHeartbeat(ctx, op.owner, op.account, holder.leaseID, string(credentials.RefreshToken))
+	var refreshed RefreshedToken
+	var err error
+	if credentials.CredentialKind == auth.SubscriptionCredentialAccessToken {
+		refreshed, err = r.reverifyAccessToken(ctx, op.account, credentials)
+	} else {
+		refreshed, err = r.refreshWithHeartbeat(ctx, op.owner, op.account, holder.leaseID, string(credentials.RefreshToken))
+	}
 	if err != nil {
 		return r.operationRefreshError(ctx, op, holder, credentials, err)
 	}

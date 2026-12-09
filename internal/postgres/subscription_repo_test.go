@@ -771,3 +771,40 @@ func TestSubscriptionQuotaResetIsFencedAndStampsCandidates(t *testing.T) {
 	assert.True(t, reset)
 	assert.WithinDuration(t, before, quotaReactivatedAt(), time.Minute)
 }
+
+func TestSubscriptionAccessTokenSeatRoundTripsItsKindAndExpiry(t *testing.T) {
+	fixture := newSubscriptionFixture(t)
+	repo := postgres.NewSubscriptionAccountRepo(fixture.pool)
+	ctx := context.Background()
+	owner := auth.SubscriptionOwner{InstallationID: fixture.installationID.String(), SubscriberID: fixture.subscriberA.String(), APIKeyID: fixture.keyA1.String()}
+	expiresAt := time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC)
+
+	account, _, err := repo.UpsertSubscriptionAccount(ctx, auth.CreateSubscriptionAccountParams{
+		Owner: owner, Provider: auth.SubscriptionProviderCodex, ExternalAccountID: "workspace-one", ProviderUserID: "synthetic-provider-user",
+		RefreshToken: []byte("access-token-ciphertext"), CredentialKind: auth.SubscriptionCredentialAccessToken, CredentialExpiresAt: &expiresAt,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, auth.SubscriptionCredentialAccessToken, account.CredentialKind)
+	require.NotNil(t, account.CredentialExpiresAt)
+	assert.True(t, expiresAt.Equal(*account.CredentialExpiresAt))
+
+	record, err := repo.GetSubscriptionCredentialRecord(ctx, account.ID, owner)
+	require.NoError(t, err)
+	assert.Equal(t, auth.SubscriptionCredentialAccessToken, record.CredentialKind)
+	require.NotNil(t, record.CredentialExpiresAt)
+	assert.True(t, expiresAt.Equal(*record.CredentialExpiresAt))
+
+	accounts, err := repo.ListSubscriptionAccounts(ctx, owner)
+	require.NoError(t, err)
+	require.Len(t, accounts, 1)
+	assert.Equal(t, auth.SubscriptionCredentialAccessToken, accounts[0].CredentialKind)
+
+	reconnected, _, err := repo.UpsertSubscriptionAccount(ctx, auth.CreateSubscriptionAccountParams{
+		Owner: owner, Provider: auth.SubscriptionProviderCodex, ExternalAccountID: "workspace-one", ProviderUserID: "synthetic-provider-user",
+		RefreshToken: []byte("refresh-token-ciphertext"),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, account.ID, reconnected.ID)
+	assert.Equal(t, auth.SubscriptionCredentialOAuth, reconnected.CredentialKind, "an OAuth reconnect replaces the access token")
+	assert.Nil(t, reconnected.CredentialExpiresAt)
+}

@@ -25,7 +25,11 @@ type credentialRejectionStore interface {
 }
 
 func reconnectWarranted(rejection auth.SubscriptionCredentialRejection, reason string, now time.Time) bool {
-	if rejection.Count >= 2 && reason == oauthErrorInvalidGrant && rejection.PreviousReason == oauthErrorInvalidGrant {
+	if reason == accessTokenExpiredReason {
+		return true
+	}
+	explicit := reason == oauthErrorInvalidGrant || reason == accessTokenRejectedReason
+	if rejection.Count >= 2 && explicit && rejection.PreviousReason == reason {
 		return true
 	}
 	return rejection.Count >= credentialRejectionStrikeLimit && now.Sub(rejection.FirstRejectedAt) >= credentialRejectionMinSpan
@@ -37,6 +41,9 @@ func credentialRejectionCooldown(strikes int) time.Duration {
 }
 
 func refreshRejectionReason(err error) string {
+	if errors.As(err, &accessTokenExpiredError{}) {
+		return accessTokenExpiredReason
+	}
 	var oauthErr *OAuthRefreshError
 	if errors.As(err, &oauthErr) {
 		if oauthErr.Code != "" {

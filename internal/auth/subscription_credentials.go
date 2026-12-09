@@ -19,6 +19,8 @@ type SubscriptionCredentialRecord struct {
 	Enabled                bool
 	State                  SubscriptionAccountState
 	CooldownUntil          *time.Time
+	CredentialKind         SubscriptionCredentialKind
+	CredentialExpiresAt    *time.Time
 }
 
 type SubscriptionCredentials struct {
@@ -32,6 +34,8 @@ type SubscriptionCredentials struct {
 	Enabled              bool
 	State                SubscriptionAccountState
 	CooldownUntil        *time.Time
+	CredentialKind       SubscriptionCredentialKind
+	CredentialExpiresAt  *time.Time
 }
 
 type RefreshLeaseAcquisition struct {

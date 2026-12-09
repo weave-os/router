@@ -55,6 +55,8 @@ type runtimeStore struct {
 	extendCount          atomic.Int32
 	rejections           map[string]auth.SubscriptionCredentialRejection
 	rejectionReasons     map[string]string
+	credentialKinds      map[string]auth.SubscriptionCredentialKind
+	credentialExpiry     map[string]time.Time
 }
 
 // ListSubscriptionCandidates mirrors the candidate SQL: every subscriber-assigned
@@ -207,6 +209,10 @@ func (s *runtimeStore) LoadSubscriptionCredentials(_ context.Context, _ auth.Sub
 	if expiry := s.accessExpiry[accountID]; !expiry.IsZero() {
 		value := expiry
 		credentials.AccessTokenExpiresAt = &value
+	}
+	credentials.CredentialKind = s.credentialKinds[accountID]
+	if expiry := s.credentialExpiry[accountID]; !expiry.IsZero() {
+		credentials.CredentialExpiresAt = &expiry
 	}
 	return credentials, nil
 }
@@ -640,6 +646,7 @@ func (s *runtimeStore) DisableSubscriptionAccountIfRefreshHolder(_ context.Conte
 	if s.stateErr != nil {
 		return s.stateErr
 	}
+	s.healthStates[accountID] = auth.SubscriptionAccountStateReconnectRequired
 	for _, account := range s.accounts {
 		if account.ID == accountID {
 			account.Enabled = false
