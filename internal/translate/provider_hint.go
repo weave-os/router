@@ -1,14 +1,10 @@
 package translate
 
-import (
-	"strings"
-
-	"weave-os/router/internal/providers"
-)
+import "strings"
 
 func openRouterProviderHint(model string) map[string]any {
 	switch {
-	case isDeepSeek(model):
+	case strings.HasPrefix(model, "deepseek/"):
 		return map[string]any{
 			"order":           []string{"deepseek"},
 			"allow_fallbacks": true,
@@ -26,7 +22,7 @@ func openRouterProviderHint(model string) map[string]any {
 
 func openRouterReasoningHint(model string) map[string]any {
 	switch {
-	case isDeepSeek(model),
+	case strings.HasPrefix(model, "deepseek/"),
 		strings.HasPrefix(model, "moonshotai/"),
 		strings.HasPrefix(model, "xiaomi/"),
 		model == "z-ai/glm-5.1":
@@ -36,15 +32,7 @@ func openRouterReasoningHint(model string) map[string]any {
 }
 
 func openRouterForcesToolTemperatureZero(model string) bool {
-	return isDeepSeek(model)
-}
-
-func isDeepSeek(model string) bool {
 	return strings.HasPrefix(model, "deepseek/")
-}
-
-func deepSeekDisableThinkingTarget(opts EmitOptions) bool {
-	return opts.TargetProvider == providers.ProviderMakora && isDeepSeek(opts.TargetModel)
 }
 
 func isGLM51(model string) bool {

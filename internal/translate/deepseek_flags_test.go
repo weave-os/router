@@ -18,11 +18,11 @@ func TestDeepSeekThinkingFlags(t *testing.T) {
 	const chat = `{"model":"source","max_tokens":64,"messages":[{"role":"user","content":"Hi"}]`
 	const gemini = `{"model":"source","contents":[{"role":"user","parts":[{"text":"Hi"}]}]`
 	cases := []struct {
-		name   string
-		parse  func([]byte) (*translate.RequestEnvelope, error)
-		body   string
-		force  string
-		want   string
+		name  string
+		parse func([]byte) (*translate.RequestEnvelope, error)
+		body  string
+		force string
+		want  string
 	}{
 		{"openai absent", translate.ParseOpenAI, chat + `}`, "", "false"},
 		{"openai none", translate.ParseOpenAI, chat + `,"reasoning_effort":"none"}`, "", "false"},
@@ -44,8 +44,10 @@ func TestDeepSeekThinkingFlags(t *testing.T) {
 			env, err := tc.parse([]byte(tc.body))
 			require.NoError(t, err)
 			prep, err := env.PrepareOpenAI(nil, translate.EmitOptions{
-				TargetModel: deepSeekFlash, TargetProvider: providers.ProviderMakora,
-				Capabilities: router.Lookup(deepSeekFlash), ForceEffort: tc.force,
+				TargetModel:    deepSeekFlash,
+				TargetProvider: providers.ProviderMakora,
+				Capabilities:   router.Lookup(deepSeekFlash),
+				ForceEffort:    tc.force,
 			})
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, gjson.GetBytes(prep.Body, "chat_template_kwargs.thinking").Raw)

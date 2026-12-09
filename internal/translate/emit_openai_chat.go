@@ -5,13 +5,14 @@ import (
 	"net/http"
 
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/router/catalog"
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
 
 func (e *RequestEnvelope) PrepareOpenAI(_ http.Header, opts EmitOptions) (providers.PreparedRequest, error) {
-	requested := deepSeekThinkingRequested(e, opts)
+	requested := thinkingTemplateKwargRequested(e, opts)
 	if e.format == FormatGemini {
 		chat, err := e.openAIChatEnvelopeFromGemini()
 		if err != nil {
@@ -61,15 +62,19 @@ func (e *RequestEnvelope) PrepareOpenAI(_ http.Header, opts EmitOptions) (provid
 	if err != nil {
 		return providers.PreparedRequest{}, err
 	}
-	body, err = applyDeepSeekThinkingFlagsIfNeeded(body, opts, requested)
+	body, err = applyThinkingTemplateKwargIfNeeded(body, opts, requested)
 	if err != nil {
 		return providers.PreparedRequest{}, err
 	}
 	return providers.PreparedRequest{Body: body, Headers: headers, Stats: stats, ResponseToolNames: toolNames}, nil
 }
 
-func deepSeekThinkingRequested(env *RequestEnvelope, opts EmitOptions) bool {
-	if !deepSeekDisableThinkingTarget(opts) {
+func acceptsThinkingTemplateKwarg(opts EmitOptions) bool {
+	return catalog.AcceptsThinkingTemplateKwarg(opts.TargetModel, opts.TargetProvider)
+}
+
+func thinkingTemplateKwargRequested(env *RequestEnvelope, opts EmitOptions) bool {
+	if !acceptsThinkingTemplateKwarg(opts) {
 		return false
 	}
 	if resolveReasoningEffortFor(opts) != "" {
@@ -82,12 +87,12 @@ func deepSeekThinkingRequested(env *RequestEnvelope, opts EmitOptions) bool {
 	return env.format == FormatOpenAI && gjson.GetBytes(env.body, "reasoning.enabled").Type == gjson.True
 }
 
-func needsDeepSeekThinkingFlag(body []byte, opts EmitOptions, requested bool) bool {
-	return !requested && deepSeekDisableThinkingTarget(opts) && !gjson.GetBytes(body, "chat_template_kwargs.thinking").Exists()
+func needsThinkingTemplateKwarg(body []byte, opts EmitOptions, requested bool) bool {
+	return !requested && acceptsThinkingTemplateKwarg(opts) && !gjson.GetBytes(body, "chat_template_kwargs.thinking").Exists()
 }
 
-func applyDeepSeekThinkingFlagsIfNeeded(body []byte, opts EmitOptions, requested bool) ([]byte, error) {
-	if !needsDeepSeekThinkingFlag(body, opts, requested) {
+func applyThinkingTemplateKwargIfNeeded(body []byte, opts EmitOptions, requested bool) ([]byte, error) {
+	if !needsThinkingTemplateKwarg(body, opts, requested) {
 		return body, nil
 	}
 	out, err := sjson.SetBytes(body, "chat_template_kwargs.thinking", false)
