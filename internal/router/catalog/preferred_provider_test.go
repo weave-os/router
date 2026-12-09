@@ -65,6 +65,14 @@ func TestCustomBindingOutranksPreferenceButNotOntoForceOnlyProvider(t *testing.T
 	require.True(t, ok)
 	require.Equal(t, "groq", binding.Provider, "an explicit custom binding outranks the preferred provider")
 
+	enumerated := EnumerateBindingsWithCustomPreferring("claude-haiku-4-5", available, custom, providers.ProviderOpenRouter)
+	require.NotEmpty(t, enumerated)
+	require.Equal(t, "groq", enumerated[0].Provider, "serving enumeration leads with the same custom binding resolution returns")
+
+	legacy := EnumerateBindingsWithCustomPreferring("claude-haiku-4-5", available, custom, "")
+	require.NotEmpty(t, legacy)
+	require.Equal(t, "groq", legacy[len(legacy)-1].Provider, "without a preference custom bindings keep the legacy trailing position")
+
 	neon := map[string][]string{router.ModelGemini4Neon: {providers.ProviderOpenRouter}}
 	_, ok = ResolveBindingWithCustomPreferring(router.ModelGemini4Neon, openRouterOnly(), neon, providers.ProviderOpenRouter)
 	require.False(t, ok, "a custom alias onto a force-only provider does not resolve for unforced turns")

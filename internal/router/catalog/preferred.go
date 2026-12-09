@@ -52,6 +52,7 @@ func EnumerateBindingsWithCustomPreferring(id string, available map[string]struc
 	for _, binding := range out {
 		enumerated[binding.Provider] = struct{}{}
 	}
+	customBindings := make([]IndexedBinding, 0, len(customProviders))
 	for _, provider := range customProviders {
 		if _, dup := enumerated[provider]; dup {
 			continue
@@ -63,10 +64,13 @@ func EnumerateBindingsWithCustomPreferring(id string, available map[string]struc
 		if len(m.Providers) > 0 {
 			binding.Price = m.Providers[0].Price.WithoutInferenceGeoPremium()
 		}
-		out = append(out, IndexedBinding{Index: next, ProviderBinding: binding})
+		customBindings = append(customBindings, IndexedBinding{Index: next, ProviderBinding: binding})
 		next++
 	}
-	return out
+	if preferredProvider != "" {
+		return append(customBindings, out...)
+	}
+	return append(out, customBindings...)
 }
 
 func ResolveBindingForInstallation(id string, available map[string]struct{}, preferredProvider string) (ProviderBinding, bool) {
@@ -83,35 +87,11 @@ func ResolveBindingForInstallation(id string, available map[string]struct{}, pre
 }
 
 func ResolveBindingWithCustomPreferring(id string, available map[string]struct{}, custom map[string][]string, preferredProvider string) (ProviderBinding, bool) {
-	if preferredProvider != "" {
-		if binding, ok := customBinding(id, available, custom); ok {
-			return binding, true
-		}
-	}
 	bindings := EnumerateBindingsWithCustomPreferring(id, available, custom, preferredProvider)
 	if len(bindings) == 0 {
 		return ProviderBinding{}, false
 	}
 	return bindings[0].ProviderBinding, true
-}
-
-func customBinding(id string, available map[string]struct{}, custom map[string][]string) (ProviderBinding, bool) {
-	m, ok := ByID(id)
-	if !ok {
-		return ProviderBinding{}, false
-	}
-	provider := CustomProviderFor(id, available, custom)
-	if provider == "" {
-		return ProviderBinding{}, false
-	}
-	if customProviderForceOnly(m, provider) {
-		return ProviderBinding{}, false
-	}
-	binding := ProviderBinding{Provider: provider}
-	if len(m.Providers) > 0 {
-		binding.Price = m.Providers[0].Price.WithoutInferenceGeoPremium()
-	}
-	return binding, true
 }
 
 func ResolveBindingPreferringInstallation(id, preferred string, available map[string]struct{}, custom map[string][]string, installationPreferred string) (ProviderBinding, bool) {
