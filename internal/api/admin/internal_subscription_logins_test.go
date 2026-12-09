@@ -73,7 +73,7 @@ func (f *fakeLoginFlow) CompleteLogin(_ context.Context, pending subscriptions.P
 	return subscriptions.CompletedLogin{Provider: pending.Provider, ExternalAccountID: "acct:org", DisplayName: "dev@example.com", RefreshToken: "rt-" + code}, nil
 }
 
-var testLongLivedExpiry = time.Date(2027, 12, 1, 0, 0, 0, 0, time.UTC)
+var testLongLivedExpiry = time.Now().UTC().AddDate(0, 6, 0).Truncate(time.Second)
 
 func loginTestEngine(t *testing.T, repo *loginAccountRepo, flow *fakeLoginFlow) *gin.Engine {
 	t.Helper()
@@ -198,7 +198,7 @@ func TestLongLivedBrowserLoginEnrollsAnExpiringAccessTokenSeat(t *testing.T) {
 	require.Equal(t, auth.SubscriptionCredentialAccessToken, repo.enrolled.CredentialKind)
 	require.Equal(t, testLongLivedExpiry, *repo.enrolled.CredentialExpiresAt)
 	require.NotContains(t, string(repo.enrolled.RefreshToken), "at-code", "the token is encrypted at rest")
-	require.Contains(t, recorder.Body.String(), `"credential_expires_at":"2027-12-01T00:00:00Z"`)
+	require.Contains(t, recorder.Body.String(), `"credential_expires_at":"`+testLongLivedExpiry.Format(time.RFC3339)+`"`)
 }
 
 func TestLongLivedBrowserLoginIsRejectedForCodex(t *testing.T) {

@@ -158,3 +158,26 @@ func TestManualRefreshOfExpiredAccessTokenSeatRequiresReconnect(t *testing.T) {
 	require.False(t, store.accounts[0].Enabled)
 	require.Equal(t, auth.SubscriptionAccountStateReconnectRequired, store.healthStates["account-1"])
 }
+
+func TestManualRefreshOfRepeatedlyRejectedAccessTokenSeatRequiresReconnect(t *testing.T) {
+	store := newAccessTokenSeatStore(time.Time{})
+	clock := &steppedClock{now: time.Now()}
+	var verified atomic.Int32
+	runtime := subscriptions.NewRuntime(store, refusingRefresher(t), clock.Now).
+		WithAccessTokenVerifier(accessTokenVerifierFunc(func(context.Context, auth.SubscriptionProvider, []byte) (auth.SubscriptionAccessTokenIdentity, error) {
+			verified.Add(1)
+			return auth.SubscriptionAccessTokenIdentity{}, &subscriptions.OAuthRefreshError{Provider: subscriptions.ProviderClaude, Status: http.StatusUnauthorized, Code: "access_token_rejected"}
+		}))
+
+	_, err := runtime.RefreshAccount(context.Background(), testOwner, "account-1")
+	require.Error(t, err)
+	require.True(t, store.accounts[0].Enabled, "one rejection only cools the seat down")
+
+	clock.Advance(2 * time.Minute)
+	expireStoreCooldown(store)
+	_, err = runtime.RefreshAccount(context.Background(), testOwner, "account-1")
+	require.Error(t, err)
+	require.EqualValues(t, 2, verified.Load())
+	require.False(t, store.accounts[0].Enabled)
+	require.Equal(t, auth.SubscriptionAccountStateReconnectRequired, store.healthStates["account-1"])
+}

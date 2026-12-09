@@ -161,7 +161,7 @@ func (r *Runtime) operationRefreshError(ctx context.Context, op refreshOperation
 	if errors.Is(refreshErr, errRefreshLeaseLost) {
 		return Account{}, r.releaseRefreshLease(ctx, op.owner, op.account.ID, holder.leaseID, errRefreshLeaseLost)
 	}
-	if op.afterVersion != nil && !errors.As(refreshErr, &accessTokenExpiredError{}) {
+	if op.afterVersion != nil && !accessTokenSeatRetired(refreshErr) {
 		return r.manualRefreshError(ctx, op, holder, refreshErr)
 	}
 	var terminal terminalRefreshError

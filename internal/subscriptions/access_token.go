@@ -117,6 +117,11 @@ func (r *Runtime) reverifyAccessToken(ctx context.Context, account Account, cred
 	return refreshed, nil
 }
 
+func accessTokenSeatRetired(err error) bool {
+	var rejection *OAuthRefreshError
+	return errors.As(err, &accessTokenExpiredError{}) || errors.As(err, &rejection) && rejection.Code == accessTokenRejectedReason
+}
+
 func accessTokenLeasable(expiresAt *time.Time, now time.Time) bool {
 	return expiresAt == nil || expiresAt.After(now.Add(poolLeaseAccessTokenMargin))
 }
