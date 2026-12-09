@@ -174,11 +174,21 @@ func TestCatalogExportGivesRetiredModelsTheirSuccessorTier(t *testing.T) {
 	for _, model := range export.Models {
 		tiers[model.ID] = model.Tier
 	}
+	ownTiers := map[string]catalog.Tier{}
+	for _, model := range catalog.SpendReportingModels {
+		ownTiers[model.ID] = model.Tier
+	}
 	unknown := catalog.TierUnknown.String()
 	for retired, successor := range catalog.RetiredModels {
 		retiredTier, exported := tiers[retired]
 		if !exported {
 			t.Fatalf("retired model %s is not exported", retired)
+		}
+		if ownTier := ownTiers[retired]; ownTier != catalog.TierUnknown {
+			if retiredTier != ownTier.String() {
+				t.Fatalf("retired model %s exports tier %q, want its own tier %q", retired, retiredTier, ownTier)
+			}
+			continue
 		}
 		if successorTier := tiers[successor]; successorTier != unknown && retiredTier != successorTier {
 			t.Fatalf("retired model %s exports tier %q, want successor %s's tier %q", retired, retiredTier, successor, successorTier)
