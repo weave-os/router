@@ -510,4 +510,13 @@ test("Claude writes CLAUDE_CODE_SUBAGENT_MODEL to project local settings without
   assert.equal(JSON.parse(fs.readFileSync(customSettingsPath, "utf8")).env.CLAUDE_CODE_SUBAGENT_MODEL, "claude-sonnet-4-6");
   await runInstallerAt(customHome, ["--claude", "--uninstall"]);
   assert.equal(JSON.parse(fs.readFileSync(customSettingsPath, "utf8")).env.CLAUDE_CODE_SUBAGENT_MODEL, "claude-sonnet-4-6");
+
+  const layeredProject = path.join(temporaryHome, "subagent-layered-project");
+  fs.mkdirSync(path.join(layeredProject, ".claude"), { recursive: true });
+  await runFile("git", ["init", "-q", layeredProject]);
+  fs.writeFileSync(path.join(layeredProject, ".claude", "settings.json"), JSON.stringify({ env: { CLAUDE_CODE_SUBAGENT_MODEL: "claude-sonnet-4-6" } }));
+  fs.writeFileSync(path.join(layeredProject, ".claude", "settings.local.json"), JSON.stringify({ env: { CLAUDE_CODE_SUBAGENT_MODEL: "weave-auto[1m]" } }));
+  await runInstallerAt(layeredProject, ["--claude", "--scope", "project", "--non-interactive", "--base-url", baseUrl], { cwd: layeredProject });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(layeredProject, ".claude", "settings.local.json"), "utf8")).env.CLAUDE_CODE_SUBAGENT_MODEL, undefined);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(layeredProject, ".claude", "settings.json"), "utf8")).env.CLAUDE_CODE_SUBAGENT_MODEL, "claude-sonnet-4-6");
 });

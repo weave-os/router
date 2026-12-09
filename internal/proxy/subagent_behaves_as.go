@@ -52,11 +52,11 @@ func withSubagentBehavesAsRouting(ctx context.Context, requestedModel string, tu
 	return auth.WithoutClientModelPassthrough(ctx)
 }
 
-func withSubagentBehavesAsFunding(ctx, admitted context.Context, requestedModel string, route routingpolicy.TurnRoute) context.Context {
-	if route.CallerModelPassthrough || !subagentBehavesAsReroute(admitted, requestedModel, route.TurnType) {
-		return ctx
+func withSubagentBehavesAsFunding(funded, admitted, received context.Context, route routingpolicy.TurnRoute) context.Context {
+	if !auth.ClientModelPassthroughFrom(received) || auth.ClientModelPassthroughFrom(admitted) {
+		return funded
 	}
-	return credentials.FundOnOwnPlan(ctx, route.Decision.Provider)
+	return credentials.FundOnOwnPlan(funded, route.Decision.Provider)
 }
 
 func newSubagentAwareTurnRoute(ctx context.Context, env *translate.RequestEnvelope, feats translate.RoutingFeatures, req router.Request, installationID uuid.UUID, strategy router.Strategy, subAgentHint string) (context.Context, routingpolicy.TurnRoute) {

@@ -426,12 +426,19 @@ func TestSubagentBehavesAs_UnidentifiedClientPassesThrough(t *testing.T) {
 }
 
 func TestSubagentBehavesAs_RoutedTurnKeepsOwnPlanFunding(t *testing.T) {
-	admitted := auth.WithClientModelPassthrough(subagentBehavesAsBaseContext(uuid.NewString()))
-	ctx := context.WithValue(auth.WithoutClientModelPassthrough(admitted), credentials.AnthropicSubscriptionContextKey{}, "synthetic-subscription")
+	received := auth.WithClientModelPassthrough(subagentBehavesAsBaseContext(uuid.NewString()))
+	rerouted := context.WithValue(auth.WithoutClientModelPassthrough(received), credentials.AnthropicSubscriptionContextKey{}, "synthetic-subscription")
 	routed := routingpolicy.TurnRoute{TurnType: turntype.SubAgentDispatch, Decision: router.Decision{Provider: providers.ProviderAnthropic, Model: subagentBehavesAsRouted}}
-	ctx = withPickedModelFunding(ctx, false, providers.ProviderAnthropic)
-	require.True(t, credentials.PickedModelOnOwnPlan(withSubagentBehavesAsFunding(ctx, admitted, subagentBehavesAsOpus, routed)))
-	mainLoop := routed
-	mainLoop.TurnType = turntype.MainLoop
-	require.False(t, credentials.PickedModelOnOwnPlan(withSubagentBehavesAsFunding(ctx, admitted, subagentBehavesAsOpus, mainLoop)))
+	funded := withPickedModelFunding(rerouted, false, providers.ProviderAnthropic)
+	require.True(t, credentials.PickedModelOnOwnPlan(withSubagentBehavesAsFunding(funded, rerouted, received, routed)))
+
+	notRerouted := context.WithValue(received, credentials.AnthropicSubscriptionContextKey{}, "synthetic-subscription")
+	pinServed := routed
+	pinServed.CallerModelPassthrough = false
+	funded = withPickedModelFunding(notRerouted, false, providers.ProviderAnthropic)
+	require.False(t, credentials.PickedModelOnOwnPlan(withSubagentBehavesAsFunding(funded, notRerouted, received, pinServed)),
+		"a turn whose passthrough admission did not drop must not be funded as a reroute")
+
+	unflagged := subagentBehavesAsBaseContext(uuid.NewString())
+	require.False(t, credentials.PickedModelOnOwnPlan(withSubagentBehavesAsFunding(unflagged, unflagged, unflagged, routed)))
 }

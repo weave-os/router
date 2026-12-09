@@ -291,7 +291,11 @@ function installClaude(paths, baseUrl, key, email, attribution) {
   settings.env.ENABLE_TOOL_SEARCH = "true";
   const subagentSettings = localSettings || settings;
   subagentSettings.env ||= {};
-  if (!subagentSettings.env.CLAUDE_CODE_SUBAGENT_MODEL || isClaudeWeaveAuto(subagentSettings.env.CLAUDE_CODE_SUBAGENT_MODEL)) subagentSettings.env.CLAUDE_CODE_SUBAGENT_MODEL = claudeWeaveAutoModel;
+  const customSubagentModel = (layer) => Boolean(layer?.env?.CLAUDE_CODE_SUBAGENT_MODEL) && !isClaudeWeaveAuto(layer.env.CLAUDE_CODE_SUBAGENT_MODEL);
+  const inheritedSubagentModel = Boolean(localSettings) && [settings, readJson(path.join(process.env.USERPROFILE || process.env.HOME, ".claude", "settings.json"))].some(customSubagentModel);
+  if (inheritedSubagentModel) {
+    if (isClaudeWeaveAuto(subagentSettings.env.CLAUDE_CODE_SUBAGENT_MODEL)) delete subagentSettings.env.CLAUDE_CODE_SUBAGENT_MODEL;
+  } else if (!customSubagentModel(subagentSettings)) subagentSettings.env.CLAUDE_CODE_SUBAGENT_MODEL = claudeWeaveAutoModel;
   const modelSettings = localSettings || settings;
   const modelUnset = !process.env.ANTHROPIC_MODEL && [settings, localSettings, readJson(path.join(process.env.USERPROFILE || process.env.HOME, ".claude", "settings.json"))].every((layer) => !layer || (!Object.hasOwn(layer, "model") && !layer.env?.ANTHROPIC_MODEL));
   modelSettings.modelPicker = { ...(modelSettings.modelPicker || {}) };
