@@ -57,3 +57,15 @@ func TestPreferredProviderAdmitsOverflowIntoForceServableWalk(t *testing.T) {
 	}
 	require.True(t, found, "forced pins on a preferred provider must reach its overflow-only bindings")
 }
+
+func TestCustomBindingOutranksPreferenceButNotOntoForceOnlyProvider(t *testing.T) {
+	available := map[string]struct{}{providers.ProviderAnthropic: {}, providers.ProviderOpenRouter: {}, "groq": {}}
+	custom := map[string][]string{"claude-haiku-4-5": {"groq"}}
+	binding, ok := ResolveBindingWithCustomPreferring("claude-haiku-4-5", available, custom, providers.ProviderOpenRouter)
+	require.True(t, ok)
+	require.Equal(t, "groq", binding.Provider, "an explicit custom binding outranks the preferred provider")
+
+	neon := map[string][]string{router.ModelGemini4Neon: {providers.ProviderOpenRouter}}
+	_, ok = ResolveBindingWithCustomPreferring(router.ModelGemini4Neon, openRouterOnly(), neon, providers.ProviderOpenRouter)
+	require.False(t, ok, "a custom alias onto a force-only provider does not resolve for unforced turns")
+}

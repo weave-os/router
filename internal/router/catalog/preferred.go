@@ -56,6 +56,9 @@ func EnumerateBindingsWithCustomPreferring(id string, available map[string]struc
 		if _, dup := enumerated[provider]; dup {
 			continue
 		}
+		if customProviderForceOnly(m, provider) {
+			continue
+		}
 		binding := ProviderBinding{Provider: provider}
 		if len(m.Providers) > 0 {
 			binding.Price = m.Providers[0].Price.WithoutInferenceGeoPremium()
@@ -101,6 +104,9 @@ func customBinding(id string, available map[string]struct{}, custom map[string][
 	if provider == "" {
 		return ProviderBinding{}, false
 	}
+	if customProviderForceOnly(m, provider) {
+		return ProviderBinding{}, false
+	}
 	binding := ProviderBinding{Provider: provider}
 	if len(m.Providers) > 0 {
 		binding.Price = m.Providers[0].Price.WithoutInferenceGeoPremium()
@@ -120,4 +126,18 @@ func ResolveBindingPreferringInstallation(id, preferred string, available map[st
 		return p, true
 	}
 	return b, true
+}
+
+func customProviderForceOnly(m Model, provider string) bool {
+	catalogHasProvider := false
+	for _, b := range m.Providers {
+		if b.Provider != provider {
+			continue
+		}
+		catalogHasProvider = true
+		if !b.ForceModelOnly {
+			return false
+		}
+	}
+	return catalogHasProvider
 }
