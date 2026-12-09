@@ -67,7 +67,7 @@ func runCallerScope(t *testing.T, gate func(*entitlement.Service) gin.HandlerFun
 
 	var result callerScopeResult
 	engine := gin.New()
-	engine.Use(middleware.WithAuth(svc, false), middleware.WithCallerSubscriber(), gate(allowance))
+	engine.Use(middleware.WithAuth(svc, false), gate(allowance))
 	engine.POST("/v1/messages", func(c *gin.Context) {
 		result.plan, result.scoped = entitlement.ProductScopeFromContext(c.Request.Context())
 		result.boundary = entitlement.ModelBoundaryFromContext(c.Request.Context())
