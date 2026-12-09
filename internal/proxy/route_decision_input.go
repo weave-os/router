@@ -37,7 +37,7 @@ func newRouteInput(endpoint router.TranslationEndpoint, body []byte) (routeInput
 		return routeInput{endpoint: endpoint, body: body}, nil
 	}
 	if endpoint == router.EndpointOpenAIChat {
-		return routeInput{endpoint: endpoint, body: body, carriesMedia: translate.ChatMessagesCarryMedia(body)}, nil
+		return routeInput{endpoint: endpoint, body: body, carriesMedia: translate.ConversationCarriesMedia(body, endpoint)}, nil
 	}
 	conversion, err := translate.ConvertResponsesToChatCompletions(body)
 	if errors.Is(err, translate.ErrNotJSONObject) {
@@ -46,7 +46,7 @@ func newRouteInput(endpoint router.TranslationEndpoint, body []byte) (routeInput
 	if err != nil {
 		return routeInput{}, fmt.Errorf("%w: %w", router.ErrRouteInputInvalid, err)
 	}
-	return routeInput{endpoint: endpoint, body: conversion.Body, requirements: conversion.Requirements, converted: true, imageCount: translate.ResponsesInputImageCount(body), carriesMedia: translate.ResponsesInputCarriesMedia(body), titleGeneration: conversion.TitleGeneration}, nil
+	return routeInput{endpoint: endpoint, body: conversion.Body, requirements: conversion.Requirements, converted: true, imageCount: translate.ResponsesInputImageCount(body), carriesMedia: translate.ConversationCarriesMedia(body, endpoint), titleGeneration: conversion.TitleGeneration}, nil
 }
 
 func (in routeInput) routingFeatures(env *translate.RequestEnvelope) translate.RoutingFeatures {

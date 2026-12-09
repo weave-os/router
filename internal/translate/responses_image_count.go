@@ -1,6 +1,10 @@
 package translate
 
-import "github.com/tidwall/gjson"
+import (
+	"github.com/tidwall/gjson"
+
+	"weave-os/router/internal/router"
+)
 
 func ResponsesInputImageCount(body []byte) int {
 	count := 0
@@ -29,12 +33,11 @@ var (
 	}
 )
 
-func ChatMessagesCarryMedia(body []byte) bool {
+func ConversationCarriesMedia(body []byte, endpoint router.TranslationEndpoint) bool {
+	if endpoint == router.EndpointOpenAIResponses {
+		return conversationCarriesMedia(gjson.GetBytes(body, "input"), responsesMediaPartTypes, "content", "output")
+	}
 	return conversationCarriesMedia(gjson.GetBytes(body, "messages"), chatMediaPartTypes, "content")
-}
-
-func ResponsesInputCarriesMedia(body []byte) bool {
-	return conversationCarriesMedia(gjson.GetBytes(body, "input"), responsesMediaPartTypes, "content", "output")
 }
 
 func conversationCarriesMedia(items gjson.Result, partTypes map[string]bool, partFields ...string) bool {
