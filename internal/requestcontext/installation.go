@@ -31,3 +31,7 @@ func RouteDecisionModelAliasesFromContext(ctx context.Context) map[string]string
 func WithRouteDecisionModelAliases(ctx context.Context, aliases map[string]string) context.Context {
 	return context.WithValue(ctx, InstallationRouteDecisionModelAliasesContextKey{}, aliases)
 }
+
+func WithInstallationPreferredProvider(ctx context.Context, provider string) context.Context {
+	return context.WithValue(ctx, InstallationPreferredProviderContextKey{}, provider)
+}

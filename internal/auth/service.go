@@ -660,19 +660,6 @@ func (s *Service) SetInstallationExcludedProviders(ctx context.Context, external
 	return out, nil
 }
 
-func (s *Service) SetInstallationPreferredProvider(ctx context.Context, externalID, installationID, provider string, allowed map[string]struct{}) error {
-	if provider != "" {
-		if _, ok := allowed[provider]; !ok {
-			return fmt.Errorf("%w: %q", ErrUnknownProvider, provider)
-		}
-	}
-	if err := s.installations.UpdatePreferredProvider(ctx, externalID, installationID, provider); err != nil {
-		return err
-	}
-	s.invalidateInstallation(installationID)
-	return nil
-}
-
 func (s *Service) SetInstallationRoutingPreference(ctx context.Context, externalID, installationID string, qualityWeight *float64) error {
 	if err := s.installations.UpdateRoutingPreference(ctx, externalID, installationID, qualityWeight); err != nil {
 		return err

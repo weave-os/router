@@ -42,7 +42,7 @@ func planOwnedContextFor(plan entitlement.Plan) context.Context {
 	ctx = context.WithValue(ctx, requestcontext.InstallationExcludedProvidersContextKey{}, []string{"customer-provider"})
 	ctx = context.WithValue(ctx, requestcontext.InstallationPreferredModelsContextKey{}, []string{"customer-preferred"})
 	ctx = context.WithValue(ctx, requestcontext.InstallationFastModeModelsContextKey{}, []string{"customer-fast"})
-	ctx = context.WithValue(ctx, requestcontext.InstallationPreferredProviderContextKey{}, "customer-provider")
+	ctx = requestcontext.WithInstallationPreferredProvider(ctx, "customer-provider")
 	ctx = context.WithValue(ctx, requestcontext.ClusterModelListsContextKey{}, map[string][]string{"cluster": {"customer-arm"}})
 	return router.WithRoutingKnobs(ctx, &router.Overrides{Alpha: &alpha})
 }
@@ -64,7 +64,7 @@ func TestPlanOwnedServingIgnoresCustomerRoutingControls(t *testing.T) {
 func TestPreferredProviderForRequestHonoredOutsidePlanOwnedServing(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.WithValue(context.Background(), requestcontext.InstallationPreferredProviderContextKey{}, "customer-provider")
+	ctx := requestcontext.WithInstallationPreferredProvider(context.Background(), "customer-provider")
 	assert.Equal(t, "customer-provider", preferredProviderForRequest(ctx))
 }
 
@@ -114,6 +114,7 @@ func TestBoostServingUsesDefaultRoutingControls(t *testing.T) {
 	assert.Equal(t, []string{"customer-preferred"}, preferredModelsForRequest(ctx))
 	assert.Equal(t, map[string][]string{"cluster": {"customer-arm"}}, clusterArmOverridesForRequest(ctx))
 	assert.False(t, planHasDedicatedServingPolicy(ctx))
+	assert.Equal(t, "customer-provider", preferredProviderForRequest(ctx))
 }
 
 func TestPlanOwnedServingHonorsCustomerExcludedModels(t *testing.T) {

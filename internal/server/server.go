@@ -313,10 +313,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 			mgmt.PUT("/excluded-models", admin.UpdateExcludedModelsHandler(authSvc, routingCatalog))
 			mgmt.GET("/allowed-models", admin.GetAllowedModelsHandler(authSvc))
 			mgmt.PUT("/allowed-models", admin.UpdateAllowedModelsHandler(authSvc, routingCatalog))
-			mgmt.GET("/excluded-providers", admin.GetExcludedProvidersHandler(authSvc, hmmModels, routingCatalog))
-			mgmt.PUT("/excluded-providers", admin.UpdateExcludedProvidersHandler(authSvc, hmmModels, routingCatalog))
-			mgmt.GET("/preferred-provider", admin.GetPreferredProviderHandler(authSvc, hmmModels))
-			mgmt.PUT("/preferred-provider", admin.UpdatePreferredProviderHandler(authSvc, hmmModels))
+			registerInstallationProviderRoutes(mgmt, authSvc, hmmModels, routingCatalog)
 		}
 	}
 
@@ -511,6 +508,13 @@ func registerStrategyDiscovery(discovery gin.IRoutes, hmmRosterSources map[route
 	if len(hmmRosterSources) > 0 && features.RosterCatalogID != nil {
 		discovery.GET("/v1/router/hmm-roster", middleware.WithTimeout(readinessTimeout), admin.HMMRosterHandler(hmmRosterSources, features.RosterCatalogID))
 	}
+}
+
+func registerInstallationProviderRoutes(mgmt *gin.RouterGroup, authSvc *auth.Service, hmmModels admin.HMMRosterSource, routingCatalog admin.RoutingCatalog) {
+	mgmt.GET("/excluded-providers", admin.GetExcludedProvidersHandler(authSvc, hmmModels, routingCatalog))
+	mgmt.PUT("/excluded-providers", admin.UpdateExcludedProvidersHandler(authSvc, hmmModels, routingCatalog))
+	mgmt.GET("/preferred-provider", admin.GetPreferredProviderHandler(authSvc, hmmModels))
+	mgmt.PUT("/preferred-provider", admin.UpdatePreferredProviderHandler(authSvc, hmmModels))
 }
 
 func registerInstallationModelRoutes(mgmt *gin.RouterGroup, authSvc *auth.Service, hmmModels admin.HMMRosterSource, resolveModel auth.ModelNameResolver) {

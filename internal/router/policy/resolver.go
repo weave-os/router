@@ -290,6 +290,18 @@ func (r *Resolver) Resolve(req router.Request) ResolvedCandidates {
 			continue
 		}
 
+		appendModel := func(eligible []catalog.IndexedBinding) {
+			base = r.appendCandidates(base, candidateContext{
+				req:             req,
+				catalogID:       id,
+				rosterID:        rosterID,
+				model:           model,
+				contextWindow:   contextWindow,
+				armContext:      armContext,
+				preferenceRanks: preferenceRanks,
+			}, eligible)
+		}
+
 		if len(gateways) > 0 {
 			allowedBindings := gatewayBindings(id, gateways, req.CustomBindings)
 			if len(allowedBindings) == 0 {
@@ -301,15 +313,7 @@ func (r *Resolver) Resolve(req router.Request) ResolvedCandidates {
 				diagnostics = append(diagnostics, Diagnostic{CatalogID: id, RosterID: rosterID, Reason: ExclusionImageLimit})
 				continue
 			}
-			base = r.appendCandidates(base, candidateContext{
-				req:             req,
-				catalogID:       id,
-				rosterID:        rosterID,
-				model:           model,
-				contextWindow:   contextWindow,
-				armContext:      armContext,
-				preferenceRanks: preferenceRanks,
-			}, allowedBindings)
+			appendModel(allowedBindings)
 			continue
 		}
 
@@ -333,15 +337,7 @@ func (r *Resolver) Resolve(req router.Request) ResolvedCandidates {
 			continue
 		}
 
-		base = r.appendCandidates(base, candidateContext{
-			req:             req,
-			catalogID:       id,
-			rosterID:        rosterID,
-			model:           model,
-			contextWindow:   contextWindow,
-			armContext:      armContext,
-			preferenceRanks: preferenceRanks,
-		}, allowedBindings)
+		appendModel(allowedBindings)
 	}
 
 	base, diagnostics = softFilter(base, req.HasImages, r.imageLow, ExclusionImageCapability, diagnostics)
@@ -522,18 +518,6 @@ func (r *Resolver) allowedProviders(in map[string]struct{}, preferredProvider st
 		}
 	}
 	return allowed
-}
-
-func preferenceRanks(models []string) map[string]*int {
-	result := make(map[string]*int, len(models))
-	for rank, model := range models {
-		if _, exists := result[model]; exists {
-			continue
-		}
-		rankCopy := rank
-		result[model] = &rankCopy
-	}
-	return result
 }
 
 func softFilter(in []eligibleCandidate, active bool, drop map[string]struct{}, reason ExclusionReason, diagnostics []Diagnostic) ([]eligibleCandidate, []Diagnostic) {
