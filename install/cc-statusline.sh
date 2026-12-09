@@ -1212,14 +1212,14 @@ weave_transcript_fold='
 '
 
 weave_transcript_state_file() { # weave_transcript_state_file <transcript>
-  local dir="${XDG_CACHE_HOME:-$HOME/.cache}/weave-router/transcripts" slug="${1//[!A-Za-z0-9._-]/_}" sum=0 i code
+  local dir="${XDG_CACHE_HOME:-$HOME/.cache}/weave-router/transcripts" slug="${1//[!A-Za-z0-9._-]/_}" checksum=0 i code
   [ -d "$dir" ] || { mkdir -p "$dir" && chmod 700 "$dir"; } || return 1
   # The slug is lossy, so a checksum of the full path keeps distinct transcripts apart.
   for (( i = 0; i < ${#1}; i++ )); do
     printf -v code '%d' "'${1:i:1}"
-    sum=$(( (sum * 31 + code) % 4294967291 ))
+    checksum=$(( (checksum * 31 + code) % 4294967291 ))
   done
-  printf '%s/%s-%s' "$dir" "${slug:$(( ${#slug} > 150 ? ${#slug} - 150 : 0 ))}" "$sum"
+  printf '%s/%s-%s' "$dir" "${slug:$(( ${#slug} > 150 ? ${#slug} - 150 : 0 ))}" "$checksum"
 }
 
 weave_scan_transcript() { # weave_scan_transcript <transcript> <state_base>

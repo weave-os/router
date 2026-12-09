@@ -1114,12 +1114,12 @@ scan_turn() { # scan_turn <id> <model> <input_tokens> [filler_bytes]
     '{type:"assistant",message:{id:$id,model:$model,content:[{type:"text",text:$pad}],usage:{input_tokens:$in,output_tokens:500,cache_creation_input_tokens:100,cache_read_input_tokens:20000}}}'
 }
 transcript_slug() { # mirrors the state-file name in cc-statusline.sh
-  local slug="${1//[!A-Za-z0-9._-]/_}" sum=0 i code
+  local slug="${1//[!A-Za-z0-9._-]/_}" checksum=0 i code
   for (( i = 0; i < ${#1}; i++ )); do
     printf -v code '%d' "'${1:i:1}"
-    sum=$(( (sum * 31 + code) % 4294967291 ))
+    checksum=$(( (checksum * 31 + code) % 4294967291 ))
   done
-  printf '%s-%s' "${slug:$(( ${#slug} > 150 ? ${#slug} - 150 : 0 ))}" "$sum"
+  printf '%s-%s' "${slug:$(( ${#slug} > 150 ? ${#slug} - 150 : 0 ))}" "$checksum"
 }
 
 c="$work/scan"; mkdir -p "$c"
