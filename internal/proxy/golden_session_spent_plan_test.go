@@ -238,15 +238,17 @@ func TestBothPlansSpentPayOncePerTurn(t *testing.T) {
 
 // TestCodexOverloadHoldOutlivesPaidTurn: an overloaded Codex seat is a
 // temporary outage, not a spent plan. With the Claude plan spent, the held
-// Codex plan stays the last resort before paying, so once its seat recovers
-// the session is served on Codex again. The spent Claude plan is never asked
-// for a seat after the first turn.
+// Codex plan skips straight to paid while the capacity hold is active (40s
+// < 1m) and returns to the recovered Codex plan once the hold expires (6m).
+// The spent Claude plan is never asked for a seat after the first turn.
 func TestCodexOverloadHoldOutlivesPaidTurn(t *testing.T) {
 	t.Parallel()
 	turns := serveSessionTurns(t, goldenSessionSpentPlanScenarios()[3])
 	require.Empty(t, turns[0].funding, "turn 1 is paid after the overload")
+	require.Empty(t, turns[1].funding, "turn 2 stays on paid while the 1m capacity hold is active")
+	require.Zero(t, turns[1].codexLeases, "turn 2 skips Codex during active capacity hold")
+	require.Equal(t, "codex_subscription", turns[2].funding, "turn 3 returns to the recovered Codex plan after hold expires")
 	for i, turn := range turns[1:] {
-		require.Equal(t, "codex_subscription", turn.funding, "turn %d returns to the recovered Codex plan", i+2)
 		require.Zero(t, turn.claudeLeases, "turn %d went back to the spent Claude plan", i+2)
 	}
 }

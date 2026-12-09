@@ -1212,6 +1212,14 @@ type RouterSessionStrategyPreference struct {
 	Enabled        bool
 }
 
+type RouterSessionSubscriptionHold struct {
+	Owner     []byte
+	Pool      string
+	HeldUntil pgtype.Timestamptz
+	Strikes   int32
+	UpdatedAt pgtype.Timestamptz
+}
+
 type RouterSessionTurnClock struct {
 	InstallationID      uuid.UUID
 	SessionKey          []byte

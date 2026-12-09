@@ -986,7 +986,7 @@ func main() {
 			Escalation: &proxy.RoutingEscalation{Store: escalationStore, Observer: escalationObserver, LLMStore: llmEscalationStore, LLMJudge: escalationJudge, QwenJudge: qwenEscalationJudge, ShadowDefault: escalationShadowDefault}},
 		Ingress: &ingressFormats, Escalation: proxy.EscalationDeps{SwitchyardActive: escalationJudgeActiveEnabled}, BYOKOnly: byokOnly, DeploymentKeyedProviders: deploymentEligible,
 		Credentials: &credentials.Brokerage{ExternalKeyUsage: authSvc, UsageObserver: usageObserver, ClaudePlans: subscriptions.NewPlanResolver(anthropicClient, time.Now), CodexExtraCredits: allowCodexCredits,
-			ManagedSubscriptions: managedSubscriptionLeaser(subscriptionRuntime), PassthroughEligible: passthroughEligible, ExcludedProvidersOverride: excludedProvidersFromEnv(logger)},
+			ManagedSubscriptions: managedSubscriptionLeaser(subscriptionRuntime), SessionHolds: credentials.SubscriptionSessionHolds{Store: postgres.NewSessionHoldRepo(pool)}, PassthroughEligible: passthroughEligible, ExcludedProvidersOverride: excludedProvidersFromEnv(logger)},
 		Dispatch: &dispatch.Config{
 			Rescue: dispatch.RescueConfig{SiblingFailover: siblingFailover, EarlyStopRedo: earlyStopRedo, CyberRefusalRepin: cyberRefusalRepin, CyberRefusalRetry: cyberRefusalRetry,
 				CyberRefusalFallbackModel: cyberRefusalFallbackModel, AnthropicServerSideFallback: anthropicServerSideFallback},

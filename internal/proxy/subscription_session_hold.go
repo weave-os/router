@@ -2,16 +2,16 @@ package proxy
 
 import (
 	"context"
-	"time"
+	"net/http"
 
+	"weave-os/router/internal/billing"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/subscriptions"
 )
-
-const subscriptionSessionHold = 5 * time.Minute
 
 func sessionHoldOwner(ctx context.Context) string {
 	session := requestcontext.ClientIdentityFrom(ctx).SessionID
@@ -28,8 +28,35 @@ func (s *Service) holdSessionOffSubscriptionPool(ctx context.Context, provider, 
 	if owner == "" || !compatible || !s.credentials.SubscriptionPoolUnavailable(ctx, provider, model) {
 		return
 	}
-	s.credentials.SessionHolds.Hold(owner, pool, s.clock.Now().Add(subscriptionSessionHold))
-	observability.FromContext(ctx).Info("Session held off subscription pool after capacity failure", "pool", pool, "hold", subscriptionSessionHold)
+	hold, strikes := s.credentials.SessionHolds.HoldAdaptive(ctx, owner, pool, s.clock.Now())
+	observability.FromContext(ctx).Info("Session held off subscription pool after capacity failure", "pool", pool, "hold", hold, "strikes", strikes)
+}
+
+func resetSessionSubscriptionHold(ctx context.Context, holds *credentials.SubscriptionSessionHolds, provider, model string) {
+	owner := sessionHoldOwner(ctx)
+	pool, compatible := credentials.ManagedSubscriptionProviderFromUpstream(provider, model)
+	if owner == "" || !compatible {
+		return
+	}
+	holds.Reset(ctx, owner, pool)
+}
+
+func canSkipHeldPoolToPaid(ctx context.Context) bool {
+	return !billing.WeaveCreditsDeniedFromContext(ctx) &&
+		!billing.SubscriptionOnlyFromContext(ctx) &&
+		len(installationSubscriptionModelsWhenInactiveFromContext(ctx)) > 0
+}
+
+func includedAttemptRequest(ctx context.Context, s *Service, headers http.Header, request router.Request, includedModels []string, hasFixedTarget bool) (context.Context, router.Request, bool) {
+	attemptModels, lastResort := sessionAttemptModels(ctx, s, headers, includedModels, hasFixedTarget, admittedBy(request))
+	attemptCtx, attemptReq := s.subscriptionStateRequest(ctx, request, attemptModels)
+	if len(attemptReq.Candidates.AllowedModels) == 0 && len(attemptModels) < len(lastResort) {
+		if canSkipHeldPoolToPaid(ctx) {
+			return attemptCtx, attemptReq, true
+		}
+		attemptCtx, attemptReq = s.subscriptionStateRequest(ctx, request, lastResort)
+	}
+	return attemptCtx, attemptReq, false
 }
 
 func withUnservedHoldsReleased(ctx context.Context, holds *credentials.SubscriptionSessionHolds, enabledProviders map[string]struct{}) context.Context {
@@ -43,7 +70,7 @@ func withUnservedHoldsReleased(ctx context.Context, holds *credentials.Subscript
 			observability.FromContext(ctx).Info("Session hold kept; the turn could not use another included subscription pool", "pool", pool)
 			continue
 		}
-		if holds.Release(owner, pool) {
+		if holds.Release(ctx, owner, pool) {
 			observability.FromContext(ctx).Info("Session hold released; no included subscription pool served the turn", "pool", pool)
 		}
 	}
@@ -56,8 +83,17 @@ func (s *Service) withoutHeldSubscriptionModels(ctx context.Context, models []st
 		return models
 	}
 	now := s.clock.Now()
+	checked := make(map[subscriptions.Provider]bool, 2)
 	return modelsOffPools(models, func(pool subscriptions.Provider) bool {
-		return s.credentials.SessionHolds.Held(owner, pool, now)
+		if held, seen := checked[pool]; seen {
+			return held
+		}
+		held := s.credentials.SessionHolds.Held(ctx, owner, pool, now)
+		checked[pool] = held
+		if held {
+			markSubscriptionPoolUnavailable(ctx, pool, now)
+		}
+		return held
 	})
 }
 
