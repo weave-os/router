@@ -285,9 +285,6 @@ var allowancePlanNames = map[entitlement.Plan]string{
 func includedAllowanceSpentMessage(e *credentials.IncludedAllowanceSpentError) string {
 	message := fmt.Sprintf("Your Weave router %s plan's %s allowance is used up and your subscription can't serve this turn (rate-limited, or the requested model isn't subscription-covered).",
 		allowancePlanNames[e.Window.Plan], allowanceWindowNames[e.Window.Kind])
-	if e.Window == (entitlement.SpentWindow{}) {
-		message = "Your organization's included Weave router allowance is used up and your subscription can't serve this turn (rate-limited, or the requested model isn't subscription-covered)."
-	}
 	if !e.Window.ResetsAt.IsZero() {
 		message += " Included usage resumes at " + e.Window.ResetsAt.UTC().Format("15:04 MST on Jan 2") + "."
 	}

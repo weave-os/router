@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -13,6 +14,7 @@ import (
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/policyregistry"
 	"weave-os/router/internal/postgres/dbbudget"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/sqlc"
 	"weave-os/router/internal/subscriptions/entitlement"
@@ -166,29 +168,38 @@ func enrollmentProjection(lane sqlc.GetServingInstallationLaneEnrollmentRow, sub
 	return projection
 }
 
-func servingPlanSubscriber(installation sqlc.GetServingInstallationForAdmissionRow, subject *auth.CredentialSubject) *uuid.UUID {
+func servingPlanSubscribers(ctx context.Context, installation sqlc.GetServingInstallationForAdmissionRow, subject *auth.CredentialSubject) ([]uuid.UUID, error) {
 	if subject != nil {
-		subscriber := uuid.MustParse(subject.ID)
-		return &subscriber
+		return []uuid.UUID{uuid.MustParse(subject.ID)}, nil
+	}
+	var subscribers []uuid.UUID
+	if callerID := requestcontext.AllowanceSubscriberFrom(ctx, installation.ID.String()); callerID != "" {
+		caller, err := uuid.Parse(callerID)
+		if err != nil {
+			return nil, fmt.Errorf("parse caller subscriber: %w", err)
+		}
+		subscribers = append(subscribers, caller)
 	}
 	if installation.PoolSubjectID.Valid {
-		pool := uuid.UUID(installation.PoolSubjectID.Bytes)
-		return &pool
+		subscribers = append(subscribers, uuid.UUID(installation.PoolSubjectID.Bytes))
 	}
-	return nil
+	return subscribers, nil
 }
 
 func projectAdmissionServingProfile(ctx context.Context, queries *sqlc.Queries, installation sqlc.GetServingInstallationForAdmissionRow, subject *auth.CredentialSubject, routingModel router.RoutingModel, projection *policyregistry.AdmissionProjection) error {
 	if routingModel != router.ModelAutomatic {
 		return projectServingProfile(ctx, queries, installation.ID, nil, routingModel, projection)
 	}
-	planSubscriber := servingPlanSubscriber(installation, subject)
-	return projectServingProfile(ctx, queries, installation.ID, planSubscriber, routingModel, projection)
+	subscribers, err := servingPlanSubscribers(ctx, installation, subject)
+	if err != nil {
+		return err
+	}
+	return projectServingProfile(ctx, queries, installation.ID, subscribers, routingModel, projection)
 }
 
-func projectServingProfile(ctx context.Context, queries *sqlc.Queries, installationUUID uuid.UUID, planSubscriber *uuid.UUID, routingModel router.RoutingModel, projection *policyregistry.AdmissionProjection) error {
-	if planSubscriber != nil && routingModel == router.ModelAutomatic {
-		activePlan, err := queries.GetActiveServingSubscriberPlan(ctx, *planSubscriber)
+func projectServingProfile(ctx context.Context, queries *sqlc.Queries, installationUUID uuid.UUID, planSubscribers []uuid.UUID, routingModel router.RoutingModel, projection *policyregistry.AdmissionProjection) error {
+	for _, planSubscriber := range planSubscribers {
+		activePlan, err := queries.GetActiveServingSubscriberPlan(ctx, planSubscriber)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
