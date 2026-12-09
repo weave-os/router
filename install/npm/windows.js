@@ -293,14 +293,19 @@ function installClaude(paths, baseUrl, key, email, attribution) {
   };
   state.installedBaseUrl = baseUrl;
   const parkedHeaders = paths.parked && fs.existsSync(paths.parked) ? (readJson(paths.parked).env?.ANTHROPIC_CUSTOM_HEADERS || "") : "";
-  const customHeaders = [
-    localSettings?.env?.ANTHROPIC_CUSTOM_HEADERS ?? settings.env?.ANTHROPIC_CUSTOM_HEADERS ?? "",
-    parkedHeaders,
-  ].filter(Boolean).join("\n");
+  const activeHeaders = localSettings?.env?.ANTHROPIC_CUSTOM_HEADERS ?? settings.env?.ANTHROPIC_CUSTOM_HEADERS ?? "";
   // Before passthrough every model was routed, so a saved model was never a pin:
   // move those installs (and new ones) to Weave Auto once, then keep the user's picks.
   const weaveAutoRollout = ![settings, localSettings].some((layer) => /^X-Weave-Model-Passthrough:/im.test(layer?.env?.ANTHROPIC_CUSTOM_HEADERS || ""));
-  const previousHeaders = [...new Set(customHeaders.split("\n").filter((header) => header && !/^X-(?:Weave-Router-Key|Weave-User-Email|Weave-User-Name|Weave-Model-Passthrough|App):/i.test(header)))];
+  const dedupedHeaders = new Map();
+  for (const rawLine of [...parkedHeaders.split("\n"), ...activeHeaders.split("\n")]) {
+    const line = rawLine.trim();
+    if (!line || /^X-(?:Weave-Router-Key|Weave-User-Email|Weave-User-Name|Weave-Model-Passthrough|App):/i.test(line)) continue;
+    const colonIdx = line.indexOf(":");
+    const keyName = colonIdx === -1 ? line.toLowerCase() : line.slice(0, colonIdx).trim().toLowerCase();
+    dedupedHeaders.set(keyName, line);
+  }
+  const previousHeaders = [...dedupedHeaders.values()];
   const routerHeaders = [
     `X-Weave-Router-Key: ${key}`,
     ...(email ? [`X-Weave-User-Email: ${email}`] : []),
@@ -312,6 +317,8 @@ function installClaude(paths, baseUrl, key, email, attribution) {
   if (paths.localConfig) {
     if (settings.env.ANTHROPIC_CUSTOM_HEADERS) settings.env.ANTHROPIC_CUSTOM_HEADERS = settings.env.ANTHROPIC_CUSTOM_HEADERS.split("\n").filter((header) => !/^X-(?:Weave-Router-Key|Weave-User-Email|Weave-User-Name):/i.test(header)).join("\n");
     localSettings.env ||= {};
+    delete localSettings.env.ANTHROPIC_BASE_URL;
+    if (localSettings.env.CLAUDE_CODE_AUTO_MODE_SERVER === "0") delete localSettings.env.CLAUDE_CODE_AUTO_MODE_SERVER;
     localSettings.env.ANTHROPIC_CUSTOM_HEADERS = [...previousHeaders, ...routerHeaders].filter(Boolean).join("\n");
   } else {
     settings.env.ANTHROPIC_CUSTOM_HEADERS = [...previousHeaders, ...routerHeaders].filter(Boolean).join("\n");
@@ -651,11 +658,17 @@ function isTrustedEventEndpoint(endpoint, paths, isProject) {
   if (!isRouterUrl(endpoint)) return false;
   if (!isProject) return true;
   if (/^https:\/\/router\.weaveos\.com(?:\/|$)/i.test(endpoint)) return true;
-  if (/^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?(?:\/|$)/i.test(endpoint)) return true;
-  const localUrl = paths.localConfig ? readJson(paths.localConfig).env?.ANTHROPIC_BASE_URL : "";
-  if (localUrl && localUrl.replace(/\/+$/, "") === endpoint.replace(/\/+$/, "")) return true;
-  const installedUrl = readJson(paths.state).installedBaseUrl || "";
-  return Boolean(installedUrl && installedUrl.replace(/\/+$/, "") === endpoint.replace(/\/+$/, ""));
+  const normalizedEndpoint = endpoint.replace(/\/+$/, "");
+  try {
+    const localUrl = paths.localConfig ? readJson(paths.localConfig).env?.ANTHROPIC_BASE_URL : "";
+    if (localUrl && localUrl.replace(/\/+$/, "") === normalizedEndpoint) return true;
+  } catch {}
+  try {
+    const installedUrl = readJson(paths.state).installedBaseUrl || "";
+    return Boolean(installedUrl && installedUrl.replace(/\/+$/, "") === normalizedEndpoint);
+  } catch {
+    return false;
+  }
 }
 
 async function reportClientEvent(action, target, endpoint, key) {
@@ -819,6 +832,13 @@ function toggleClaude(mode, paths, root, scope) {
   if (isProject && isRouterUrl(committedBase) && parkedEnv.ANTHROPIC_BASE_URL && parkedEnv.ANTHROPIC_BASE_URL !== committedBase) {
     console.warn("Can't re-enable: the parked ANTHROPIC_BASE_URL does not match the project's committed router endpoint.");
     return { changed: false };
+  }
+  if (isProject) {
+    const effectiveRestoreUrl = parkedEnv.ANTHROPIC_BASE_URL || committedBase;
+    if (!isTrustedEventEndpoint(effectiveRestoreUrl, paths, true)) {
+      console.warn("Can't re-enable: the project's router endpoint does not match the URL recorded by the installer.");
+      return { changed: false };
+    }
   }
   const targetLayer = { ...(active || {}) };
   targetLayer.env = { ...(targetLayer.env || {}) };

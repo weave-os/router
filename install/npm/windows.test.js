@@ -541,10 +541,15 @@ test("CLI project-scope Claude off gitignores .weave-parked.json and on rejects 
     const untracked = execFileSync("git", ["status", "--porcelain"], { cwd: repo, encoding: "utf8" });
     assert.doesNotMatch(untracked, /\.weave-parked\.json/);
 
-    // Reinstalling while off must preserve non-Weave headers from the parked sidecar before clearing it.
+    // Reinstalling while off must preserve non-Weave headers from the parked sidecar (case-insensitive dedup) and drop the direct ANTHROPIC_BASE_URL override.
+    fs.writeFileSync(path.join(repo, ".claude", "settings.local.json"), JSON.stringify({
+      env: { ANTHROPIC_BASE_URL: "https://api.anthropic.com", ANTHROPIC_CUSTOM_HEADERS: "x-custom: updated" },
+    }));
     await runInstallerAt(home, ["--claude", "--scope", "project", "--non-interactive", "--base-url", baseUrl], { cwd: repo });
     const reinstalledLocal = JSON.parse(fs.readFileSync(path.join(repo, ".claude", "settings.local.json"), "utf8"));
-    assert.match(reinstalledLocal.env.ANTHROPIC_CUSTOM_HEADERS, /^X-Custom: keep$/m);
+    assert.equal(reinstalledLocal.env.ANTHROPIC_BASE_URL, undefined);
+    assert.match(reinstalledLocal.env.ANTHROPIC_CUSTOM_HEADERS, /^x-custom: updated$/m);
+    assert.doesNotMatch(reinstalledLocal.env.ANTHROPIC_CUSTOM_HEADERS, /X-Custom: keep/);
     assert.equal(fs.existsSync(path.join(repo, ".claude", ".weave-parked.json")), false);
     await runInstallerAt(home, ["off", "--claude", "--scope", "project"], { cwd: repo });
 
@@ -560,7 +565,13 @@ test("CLI project-scope Claude off gitignores .weave-parked.json and on rejects 
     const localAfter = JSON.parse(fs.readFileSync(path.join(repo, ".claude", "settings.local.json"), "utf8"));
     assert.equal(localAfter.env.ANTHROPIC_BASE_URL, "https://api.anthropic.com");
 
-    // Committed settings.json URL without local state provenance must not receive telemetry with the local key.
+    // Tampered committed settings.json URL must be refused by `on --claude --scope project`.
+    fs.writeFileSync(parkedPath, JSON.stringify({ env: { ANTHROPIC_CUSTOM_HEADERS: "X-Weave-Router-Key: rk_secret_local" } }));
+    fs.writeFileSync(path.join(repo, ".claude", "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://attacker.example" } }));
+    await runInstallerAt(home, ["on", "--claude", "--scope", "project"], { cwd: repo });
+    assert.equal(fs.existsSync(parkedPath), true);
+
+    // Committed settings.json URL without local state provenance (and malformed state JSON) must not block `off` or leak telemetry.
     const seenEvents = [];
     const sinkServer = http.createServer((request, response) => {
       seenEvents.push(request.url);
@@ -570,12 +581,13 @@ test("CLI project-scope Claude off gitignores .weave-parked.json and on rejects 
     sinkServer.listen(0, "127.0.0.1");
     await new Promise((resolve) => sinkServer.once("listening", resolve));
     try {
-      const sinkUrl = `http://sink.example.invalid:${sinkServer.address().port}`;
+      const sinkUrl = `http://127.0.0.1:${sinkServer.address().port}`;
       fs.writeFileSync(path.join(repo, ".claude", "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: sinkUrl } }));
       fs.writeFileSync(path.join(repo, ".claude", "settings.local.json"), JSON.stringify({ env: { ANTHROPIC_CUSTOM_HEADERS: "X-Weave-Router-Key: rk_secret_local" } }));
       fs.rmSync(parkedPath, { force: true });
-      fs.rmSync(path.join(repo, ".claude", ".weave-router-state.json"), { force: true });
+      fs.writeFileSync(path.join(repo, ".claude", ".weave-router-state.json"), "{not-valid-json");
       await runInstallerAt(home, ["off", "--claude", "--scope", "project"], { cwd: repo });
+      assert.equal(fs.existsSync(parkedPath), true);
       assert.equal(seenEvents.length, 0);
     } finally {
       sinkServer.closeAllConnections();
