@@ -118,10 +118,6 @@ func IsSubAgent(env *translate.RequestEnvelope, subAgentHint string, openCode Op
 	return env != nil && isSubAgentDispatch(env.MetadataUserID(), env.AnthropicBillingHeader(), env.FirstUserMessageText(), subAgentHint)
 }
 
-func IsClaudeCodeSubAgentMarker(metadataUserID, billingHeader string) bool {
-	return isSubAgentDispatch(metadataUserID, billingHeader, "", "")
-}
-
 func isProbe(feats translate.RoutingFeatures) bool {
 	return feats.MaxTokens > 0 && feats.MaxTokens <= probeMaxTokensThreshold
 }

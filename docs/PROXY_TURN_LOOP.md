@@ -138,8 +138,8 @@ The guard is pinned by
 When `X-Weave-Model-Passthrough: 1` marks a request, the router serves the
 client-selected model as-is. One compatibility exception keeps Weave Auto
 subagents routed: on `/v1/messages`, a Claude Code subagent identified by its
-metadata or billing marker requesting a catalog model marked
-`WeaveAutoSubagentStandIn` is routed instead of passed through. Main-loop
+metadata or billing marker requesting `catalog.WeaveAutoSubagentStandInModel`
+is routed instead of passed through. Main-loop
 picks, non-stand-in models, org routing-policy passthrough/assigned modes, and
 blind-experiment arms are unchanged. Owner: `internal/routingpolicy`
 (`ShouldClearClientModelPassthrough`). Removal condition: remove once the

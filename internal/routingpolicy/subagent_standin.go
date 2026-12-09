@@ -17,5 +17,5 @@ func ShouldClearClientModelPassthrough(in StandInPassthroughInput) bool {
 	if in.PolicyPassthroughOrAssigned || in.BlindExperimentActive {
 		return false
 	}
-	return catalog.IsWeaveAutoSubagentStandIn(in.ModelID)
+	return in.ModelID == catalog.WeaveAutoSubagentStandInModel
 }
