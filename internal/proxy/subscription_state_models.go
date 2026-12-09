@@ -184,16 +184,16 @@ func beginSubscriptionStateLane(ctx context.Context, initial router.Decision) co
 }
 
 func sessionUnavailableModelSet(ctx context.Context, now time.Time) map[string]struct{} {
-	models := candidates.ModelSet(sessionDemotedModelsFromContext(ctx))
-	if models == nil {
-		models = make(map[string]struct{})
+	sessionUnavailableModels := candidates.ModelSet(sessionDemotedModelsFromContext(ctx))
+	if sessionUnavailableModels == nil {
+		sessionUnavailableModels = make(map[string]struct{})
 	}
 	for model, cooldownUntil := range sessionCooldownModelsFromContext(ctx) {
 		if cooldownUntil.After(now) {
-			models[model] = struct{}{}
+			sessionUnavailableModels[model] = struct{}{}
 		}
 	}
-	return models
+	return sessionUnavailableModels
 }
 
 func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispatch.FailoverInputs) (int, error) {
