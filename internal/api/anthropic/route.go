@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"slices"
-	"strings"
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/credentials"
@@ -58,7 +57,7 @@ func (shape routeInputShape) hasConversation(body []byte) bool {
 }
 
 func (shape routeInputShape) reasoningDisabled(body []byte) bool {
-	return strings.EqualFold(gjson.GetBytes(body, shape.reasoningOffPath).String(), shape.reasoningOff)
+	return gjson.GetBytes(body, shape.reasoningOffPath).String() == shape.reasoningOff
 }
 
 type CompactModelNamer func(routeDecisionAliases map[string]string, gatewayModelAliases map[string]map[string]string, provider, model string) string

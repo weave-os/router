@@ -8,7 +8,7 @@ func ResponsesInputImageCount(body []byte) int {
 
 func countInputImages(node gjson.Result) int {
 	count := 0
-	if node.IsObject() && node.Get("type").Str == "input_image" {
+	if node.Get("type").Str == "input_image" {
 		count++
 	}
 	if node.IsObject() || node.IsArray() {

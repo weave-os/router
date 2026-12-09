@@ -71,6 +71,16 @@ func TestRouteHandler_CompactOmitsEmptyEffort(t *testing.T) {
 	assert.Equal(t, map[string]any{"model": "claude-sonnet-5-5"}, got)
 }
 
+func TestRouteHandler_CompactMatchesDisabledThinkingExactly(t *testing.T) {
+	decision := router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-5-5", Effort: "high"}
+	body := `{"model":"weave-auto","max_tokens":16,"thinking":{"type":"Disabled"},"messages":[{"role":"user","content":"hi"}]}`
+
+	status, got := serveCompactRoute(t, &fakeRouter{decision: decision}, body)
+
+	require.Equal(t, http.StatusOK, status)
+	assert.Equal(t, map[string]any{"model": "claude-sonnet-5-5", "effort": "high"}, got)
+}
+
 func TestRouteHandler_CompactMapsThinkingOffToTheModelsMode(t *testing.T) {
 	decision := router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-5-5", Effort: "max"}
 	body := `{"model":"weave-auto","max_tokens":16,"thinking":{"type":"disabled"},"messages":[{"role":"user","content":"hi"}]}`

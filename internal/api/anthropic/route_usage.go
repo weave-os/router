@@ -80,12 +80,9 @@ func parseRouteUsageReport(body []byte) (router.RouteUsageReport, string) {
 	if validationMessage != "" {
 		return router.RouteUsageReport{}, validationMessage
 	}
-	cacheCreation1h := 0
-	if ephemeral1h := usage.Get("cache_creation.ephemeral_1h_input_tokens"); ephemeral1h.Exists() && ephemeral1h.Type != gjson.Null {
-		if ephemeral1h.Type != gjson.Number || ephemeral1h.Num < 0 || ephemeral1h.Num != math.Trunc(ephemeral1h.Num) || ephemeral1h.Num > math.MaxInt32 {
-			return router.RouteUsageReport{}, "usage.cache_creation.ephemeral_1h_input_tokens must be a non-negative integer."
-		}
-		cacheCreation1h = int(ephemeral1h.Int())
+	cacheCreation1h, validationMessage := usageCountAt(usage, "cache_creation.ephemeral_1h_input_tokens")
+	if validationMessage != "" {
+		return router.RouteUsageReport{}, validationMessage
 	}
 	inferenceGeo := ""
 	if geo := usage.Get("inference_geo"); geo.Exists() && geo.Type != gjson.Null {
