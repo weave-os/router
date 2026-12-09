@@ -681,3 +681,21 @@ func TestMiMoProModelsDeclareOutputCap(t *testing.T) {
 		assert.Equal(t, 131_072, m.MaxOutputTokens, id)
 	}
 }
+
+func TestReportingTierKeepsOwnTierAndOtherwiseBorrowsTheSuccessors(t *testing.T) {
+	for retired, successorID := range RetiredModels {
+		successor, ok := ByID(successorID)
+		require.True(t, ok, "successor %s of %s", successorID, retired)
+
+		tier, err := ReportingTier(Model{ID: retired})
+		require.NoError(t, err)
+		assert.Equal(t, successor.Tier, tier, "untiered retired model %s", retired)
+
+		tier, err = ReportingTier(Model{ID: retired, Tier: TierMid})
+		require.NoError(t, err)
+		assert.Equal(t, TierMid, tier, "retired model %s with its own tier", retired)
+	}
+	tier, err := ReportingTier(Model{ID: "not-a-retired-model"})
+	require.NoError(t, err)
+	assert.Equal(t, TierUnknown, tier)
+}

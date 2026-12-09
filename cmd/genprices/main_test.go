@@ -178,7 +178,6 @@ func TestCatalogExportGivesRetiredModelsTheirSuccessorTier(t *testing.T) {
 	for _, model := range catalog.SpendReportingModels {
 		ownTiers[model.ID] = model.Tier
 	}
-	unknown := catalog.TierUnknown.String()
 	for retired, successor := range catalog.RetiredModels {
 		retiredTier, exported := tiers[retired]
 		if !exported {
@@ -190,7 +189,7 @@ func TestCatalogExportGivesRetiredModelsTheirSuccessorTier(t *testing.T) {
 			}
 			continue
 		}
-		if successorTier := tiers[successor]; successorTier != unknown && retiredTier != successorTier {
+		if successorTier := tiers[successor]; retiredTier != successorTier {
 			t.Fatalf("retired model %s exports tier %q, want successor %s's tier %q", retired, retiredTier, successor, successorTier)
 		}
 	}

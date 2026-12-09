@@ -25,5 +25,8 @@ func ReportingTier(model Model) (Tier, error) {
 	if !ok {
 		return TierUnknown, fmt.Errorf("retired model %s names successor %s, which is not in the catalog", model.ID, successorID)
 	}
+	if successor.Tier == TierUnknown {
+		return TierUnknown, fmt.Errorf("retired model %s names successor %s, which has no tier", model.ID, successorID)
+	}
 	return successor.Tier, nil
 }
