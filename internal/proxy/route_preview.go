@@ -68,7 +68,7 @@ func (s *Service) anthropicRoutingRequest(
 	strategy := router.StrategyFromContext(ctx)
 	features := input.routingFeatures(env)
 	ctx = requestcontext.WithRequestImageCount(ctx, features.ImageCount)
-	if input.titleGeneration {
+	if input.titleGeneration && clientIdentity.ClientApp == requestcontext.ClientAppCodex {
 		ctx = context.WithValue(ctx, codexTitleGenerationContextKey{}, true)
 	}
 	promptText := features.PromptText
