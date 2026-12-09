@@ -25,11 +25,12 @@ func TestValidateRequestShape(t *testing.T) {
 		{"responses string input", ingress.ValidateResponsesRequest, `{"input":"hi"}`, ""},
 		{"responses array input", ingress.ValidateResponsesRequest, `{"input":[{}]}`, ""},
 		{"responses messages defer to translation", ingress.ValidateResponsesRequest, `{"messages":[{}]}`, ""},
-		{"responses continuation missing input", ingress.ValidateResponsesRequest, `{"previous_response_id":"resp_test"}`, "input"},
-		{"responses continuation empty string", ingress.ValidateResponsesRequest, `{"previous_response_id":"resp_test","input":""}`, "input"},
-		{"responses continuation empty array", ingress.ValidateResponsesRequest, `{"previous_response_id":"resp_test","input":[]}`, "input"},
+		{"responses continuation missing input", ingress.ValidateResponsesRequest, `{"previous_response_id":"resp_test"}`, ""},
+		{"responses continuation empty string", ingress.ValidateResponsesRequest, `{"previous_response_id":"resp_test","input":""}`, ""},
+		{"responses continuation empty array", ingress.ValidateResponsesRequest, `{"previous_response_id":"resp_test","input":[]}`, ""},
 		{"responses continuation with input", ingress.ValidateResponsesRequest, `{"previous_response_id":"resp_test","input":"hi"}`, ""},
 		{"responses continuation null input", ingress.ValidateResponsesRequest, `{"previous_response_id":"resp_test","input":null}`, "input"},
+		{"responses continuation invalid limit without input", ingress.ValidateResponsesRequest, `{"previous_response_id":"resp_test","max_output_tokens":0}`, "max_output_tokens"},
 		{"responses continuation invalid limit", ingress.ValidateResponsesRequest, `{"previous_response_id":"resp_test","input":"hi","max_output_tokens":-1}`, "max_output_tokens"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
