@@ -1286,6 +1286,9 @@ if [ "$weave_render_lock_status" -eq 1 ]; then
   cat "$weave_render_state.line" 2>/dev/null
   exit 0
 fi
+# Clear files left by cancelled renders; only the lock holder writes them.
+[ "$weave_render_lock_status" -ne 0 ] || [ -z "$weave_render_state" ] \
+  || rm -f "$weave_render_state".head.* "$weave_render_state".scan.next.* "$weave_render_state".line.[0-9]* 2>/dev/null
 # Without a writable cache, scan the whole transcript in a scratch directory.
 weave_scratch=""
 if [[ -n "$transcript_path" && -f "$transcript_path" ]] && { [ -z "$weave_render_state" ] || [ "$weave_render_lock_status" -ne 0 ]; }; then

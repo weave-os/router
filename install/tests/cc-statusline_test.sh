@@ -1189,7 +1189,9 @@ check_contains "an overlapping render repeats the last line" "$(scan_render "$c/
 kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
 check_contains "a dead render's lock is reclaimed" "$(scan_render "$c/warm" "$t")" "served sonnet-4-5"
 check "a finished render releases its lock" "$(test -d "$lock" && echo held || echo free)" "free"
-check "a render leaves no per-render files behind" \
+touch "${lock%.lock}.head.99999" "${lock%.lock}.scan.next.99999" "${lock%.lock}.line.99999"
+scan_render "$c/warm" "$t" >/dev/null
+check "a render clears per-render files that cancelled renders left behind" \
   "$(find "${lock%/*}" -name "$(transcript_slug "$t").*.[0-9]*" | wc -l | tr -d ' ')" "0"
 scan_turn msg_j claude-haiku-4-5 100 >> "$t"
 mkdir -p "$lock"
