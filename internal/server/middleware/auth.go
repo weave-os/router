@@ -22,7 +22,6 @@ const (
 	ctxKeyAPIKey            = "router_api_key"
 	ctxKeyAdminPrincipal    = "router_admin_principal"
 	ctxKeySubscriptionOwner = "router_subscription_owner"
-	ctxKeyCallerSubscriber  = "router_caller_subscriber"
 )
 
 const RouterKeyHeader = auth.RouterKeyHeader
@@ -311,15 +310,6 @@ func SubscriptionOwnerFrom(c *gin.Context) auth.SubscriptionOwner {
 		}
 	}
 	return auth.SubscriptionOwnerForKey(APIKeyFrom(c))
-}
-
-func CallerSubscriberFrom(c *gin.Context) string {
-	if owner := SubscriptionOwnerFrom(c); owner.SubscriberID != "" {
-		return owner.SubscriberID
-	}
-	subscriberID, _ := c.Get(ctxKeyCallerSubscriber)
-	resolved, _ := subscriberID.(string)
-	return resolved
 }
 
 func SubscriptionOwnerLive(c *gin.Context, svc *auth.Service) (auth.SubscriptionOwner, error) {

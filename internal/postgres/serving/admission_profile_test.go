@@ -271,33 +271,25 @@ func TestServingProfileSubscriberPrecedence(t *testing.T) {
 	t.Parallel()
 
 	installationID := "10000000-0000-4000-8000-000000000001"
-	caller := uuid.MustParse("10000000-0000-4000-8000-000000000003")
 	pool := uuid.MustParse("10000000-0000-4000-8000-000000000004")
 	owner := uuid.MustParse("10000000-0000-4000-8000-000000000005")
 	for _, tc := range []struct {
-		name               string
-		callerInstallation string
-		credentialSubject  *uuid.UUID
-		callerHasPlan      bool
-		wantLookups        []uuid.UUID
+		name              string
+		email             string
+		credentialSubject *uuid.UUID
+		wantSubscriber    uuid.UUID
 	}{
-		{name: "credential subject wins", callerInstallation: installationID, credentialSubject: &owner, callerHasPlan: true, wantLookups: []uuid.UUID{owner}},
-		{name: "resolved caller wins over pool", callerInstallation: installationID, callerHasPlan: true, wantLookups: []uuid.UUID{caller}},
-		{name: "seatless caller falls back to pool", callerInstallation: installationID, wantLookups: []uuid.UUID{caller, pool}},
-		{name: "other installation caller is ignored", callerInstallation: uuid.NewString(), callerHasPlan: true, wantLookups: []uuid.UUID{pool}},
-		{name: "pool wins without a resolved caller", wantLookups: []uuid.UUID{pool}},
+		{name: "credential subject wins", credentialSubject: &owner, wantSubscriber: owner},
+		{name: "member email cannot override pool", email: "member@example.test", wantSubscriber: pool},
+		{name: "seatless email uses pool", email: "seatless@example.test", wantSubscriber: pool},
+		{name: "pool wins without a resolved caller", wantSubscriber: pool},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := requestcontext.WithClientIdentity(t.Context(), requestcontext.ClientIdentity{Email: "caller@example.test"})
-			ctx = requestcontext.WithAllowanceSubscriber(ctx, tc.callerInstallation, caller.String())
-			plans := map[uuid.UUID]*sqlc.GetActiveServingSubscriberPlanRow{pool: activeMaxPlan(), owner: activeMaxPlan()}
-			if tc.callerHasPlan {
-				plans[caller] = activeMaxPlan()
-			}
-			db := &subscriberPlanDB{plans: plans}
+			db := &subscriberPlanDB{plans: map[uuid.UUID]*sqlc.GetActiveServingSubscriberPlanRow{pool: activeMaxPlan(), owner: activeMaxPlan()}}
+			ctx := requestcontext.WithClientIdentity(t.Context(), requestcontext.ClientIdentity{Email: tc.email})
 			projection, err := projectServingProfileForKey(ctx, installationID, db, servingProfileKey{credentialSubject: tc.credentialSubject, poolSubject: &pool})
 			require.NoError(t, err)
-			assert.Equal(t, tc.wantLookups, db.planLookups)
+			assert.Equal(t, []uuid.UUID{tc.wantSubscriber}, db.planLookups)
 			assert.Equal(t, "75018458-5306-5d29-9911-ec06c5376a9f", projection.ProfileKey)
 			assert.Equal(t, "max-default", projection.ProfileName)
 			assert.Equal(t, entitlement.PlanMax, projection.Plan)
@@ -377,19 +369,17 @@ func TestServingPlanSubscriberOrder(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		subject *auth.CredentialSubject
-		want    []uuid.UUID
+		want    *uuid.UUID
 	}{
-		{name: "credential subject", subject: &auth.CredentialSubject{ID: seat.String()}, want: []uuid.UUID{seat}},
-		{name: "pool subject", want: []uuid.UUID{pool}},
+		{name: "credential subject", subject: &auth.CredentialSubject{ID: seat.String()}, want: &seat},
+		{name: "pool subject", want: &pool},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := servingPlanSubscribers(context.Background(), sqlc.GetServingInstallationForAdmissionRow{ID: uuid.New(), PoolSubjectID: poolUUID}, tc.subject)
-			require.NoError(t, err)
+			got := servingPlanSubscriber(sqlc.GetServingInstallationForAdmissionRow{ID: uuid.New(), PoolSubjectID: poolUUID}, tc.subject)
 			assert.Equal(t, tc.want, got)
 		})
 	}
-	got, err := servingPlanSubscribers(context.Background(), sqlc.GetServingInstallationForAdmissionRow{ID: uuid.New()}, nil)
-	require.NoError(t, err)
-	assert.Empty(t, got)
+	got := servingPlanSubscriber(sqlc.GetServingInstallationForAdmissionRow{ID: uuid.New()}, nil)
+	assert.Nil(t, got)
 }
