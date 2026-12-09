@@ -134,7 +134,7 @@ func (r RouteUsageRecorder) applyRouteUsage(ctx context.Context, routeDecision s
 	if gateway, ok := requestcontext.UpstreamGatewayFrom(ctx); ok && gateway.SessionID == "" {
 		ctx = requestcontext.WithUpstreamGateway(ctx, requestcontext.UpstreamGatewaySession{Asserted: sessionKeyHex(routeDecision.SessionKey)}, nil)
 	}
-	servedModel, servedProvider := routeUsageServedBinding(ctx, s.routableUniverse(), s.enabledProvidersForRequest(ctx, providers.ProviderAnthropic, nil), routeDecision, report.Model)
+	servedModel, servedProvider := routeUsageServedBinding(ctx, s.routableUniverse(), s.enabledProvidersForRequest(ctx, providers.ProviderAnthropic, nil), routeDecision, report)
 	usage := sessionpin.Usage{
 		ServedModel: servedModel, ServedProvider: servedProvider,
 		InputTokens: routeUsageInputTokens(servedProvider, report), CachedReadTokens: report.CacheReadInputTokens, CachedWriteTokens: report.CacheCreationInputTokens, OutputTokens: report.OutputTokens,
@@ -186,7 +186,23 @@ func recordForcedRouteUsage(ctx context.Context, store sessionpin.Store, now tim
 	return err == nil, err
 }
 
-func routeUsageServedBinding(ctx context.Context, roster, enabled map[string]struct{}, routeDecision sessionpin.RouteDecision, reported string) (string, string) {
+func routeUsageServedBinding(ctx context.Context, roster, enabled map[string]struct{}, routeDecision sessionpin.RouteDecision, report router.RouteUsageReport) (string, string) {
+	custom := credentials.CustomBindings(credentials.ExternalKeysFromContext(ctx))
+	model, provider := routeUsageReportedBinding(ctx, roster, enabled, custom, routeDecision, report.Model)
+	if report.ServedBy == "" || report.ServedBy == provider {
+		return model, provider
+	}
+	if _, ok := enabled[report.ServedBy]; !ok {
+		return model, provider
+	}
+	base, _ := armid.SplitEffort(model)
+	if _, ok := catalog.ResolveBindingWithCustom(base, map[string]struct{}{report.ServedBy: {}}, custom); !ok {
+		return model, provider
+	}
+	return model, report.ServedBy
+}
+
+func routeUsageReportedBinding(ctx context.Context, roster, enabled map[string]struct{}, custom map[string][]string, routeDecision sessionpin.RouteDecision, reported string) (string, string) {
 	decided, _ := armid.SplitEffort(routeDecision.DecidedModel)
 	aliases := requestcontext.RouteDecisionModelAliasesFromContext(ctx)
 	model := router.StripDateSuffix(returnedModelNameResolver(aliases, credentials.GatewayModelAliasMaps(credentials.ExternalKeysFromContext(ctx)))(strings.TrimSpace(reported)))
@@ -194,7 +210,7 @@ func routeUsageServedBinding(ctx context.Context, roster, enabled map[string]str
 	if model == decided || !slices.Contains(fallbacks, model) {
 		return routeDecision.DecidedModel, routeDecision.DecidedProvider
 	}
-	binding, ok := catalog.ResolveBindingPreferring(model, routeDecision.DecidedProvider, enabled, credentials.CustomBindings(credentials.ExternalKeysFromContext(ctx)))
+	binding, ok := catalog.ResolveBindingPreferring(model, routeDecision.DecidedProvider, enabled, custom)
 	if !ok {
 		return routeDecision.DecidedModel, routeDecision.DecidedProvider
 	}

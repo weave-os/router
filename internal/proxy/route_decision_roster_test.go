@@ -227,7 +227,8 @@ func TestRecordRouteUsage_GatewayFallbackBetweenClaudeModelsKeepsTheGatewayProvi
 	assert.Equal(t, providers.ProviderAnthropicGateway, lastRecordedUsage(store).ServedProvider, "a fallback the routed gateway also serves stays on that gateway")
 }
 
-func TestRecordRouteUsage_OpenAIGatewayFallbackToClaudeStaysOnTheRoutedGateway(t *testing.T) {
+func recordTwoGatewayFallbackUsage(t *testing.T, report router.RouteUsageReport) *historyRowPinStore {
+	t.Helper()
 	store := newHistoryRowPinStore()
 	decision := hmmRouteDecision("gpt-6-luna", 0.9)
 	decision.Provider = providers.ProviderOpenAIGateway
@@ -248,14 +249,41 @@ func TestRecordRouteUsage_OpenAIGatewayFallbackToClaudeStaysOnTheRoutedGateway(t
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return store.historyRow().LastServedModel != "" }, 2*time.Second, 10*time.Millisecond)
 
-	report := router.RouteUsageReport{Model: "claude-opus-5-5", InputTokens: 120, CacheReadInputTokens: 9000, CacheCreationInputTokens: 300, OutputTokens: 450}
 	applied, err := proxy.NewRouteUsageRecorder(svc).RecordRouteUsage(ctx, routed.UsageToken, report)
-
 	require.NoError(t, err)
 	require.True(t, applied)
+	return store
+}
+
+func claudeFallbackReport(servedBy string) router.RouteUsageReport {
+	return router.RouteUsageReport{Model: "claude-opus-5-5", InputTokens: 120, CacheReadInputTokens: 9000, CacheCreationInputTokens: 300, OutputTokens: 450, ServedBy: servedBy}
+}
+
+func TestRecordRouteUsage_OpenAIGatewayFallbackToClaudeStaysOnTheRoutedGateway(t *testing.T) {
+	store := recordTwoGatewayFallbackUsage(t, claudeFallbackReport(""))
+
 	assert.Equal(t, "claude-opus-5-5", store.historyRow().LastServedModel)
 	assert.Equal(t, 9420, store.historyRow().LastInputTokens)
 	assert.Equal(t, providers.ProviderOpenAIGateway, lastRecordedUsage(store).ServedProvider, "the routed gateway serves the fallback it reports")
+}
+
+func TestRecordRouteUsage_ServedByRecordsTheReportedGateway(t *testing.T) {
+	store := recordTwoGatewayFallbackUsage(t, claudeFallbackReport(providers.ProviderAnthropicGateway))
+
+	assert.Equal(t, "claude-opus-5-5", store.historyRow().LastServedModel)
+	assert.Equal(t, 120, store.historyRow().LastInputTokens, "the Anthropic gateway reports cache-exclusive input tokens")
+	assert.Equal(t, providers.ProviderAnthropicGateway, lastRecordedUsage(store).ServedProvider)
+}
+
+func TestRecordRouteUsage_ServedByOutsideTheRequestProvidersIsIgnored(t *testing.T) {
+	for _, servedBy := range []string{providers.ProviderAnthropic, "not-a-provider"} {
+		t.Run(servedBy, func(t *testing.T) {
+			store := recordTwoGatewayFallbackUsage(t, claudeFallbackReport(servedBy))
+
+			assert.Equal(t, 9420, store.historyRow().LastInputTokens)
+			assert.Equal(t, providers.ProviderOpenAIGateway, lastRecordedUsage(store).ServedProvider)
+		})
+	}
 }
 
 func lastRecordedUsage(store *historyRowPinStore) sessionpin.Usage {
