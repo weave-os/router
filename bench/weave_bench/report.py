@@ -73,6 +73,10 @@ class ArmSummary:
     router_served_models: dict[str, int]
     sessions_without_router_rows: list[str]
     trials_with_unreadable_trajectory: list[str]
+    # Spend recovered via sandbox stream ids for unreadable-trajectory trials;
+    # included in router_billed_usd / tap_cost_usd so totals are not understated.
+    unattributed_router_billed_usd: float | None
+    unattributed_tap_cost_usd: float | None
     n_beta_acknowledged: int | None
     tap_cost_usd: float | None
     tap_served_models: dict[str, int]
@@ -192,21 +196,56 @@ def summarize_arm(
     rubric_scores = [t.rubric_score for t in trials if t.rubric_score is not None]
     agent_seconds = [t.agent_seconds for t in trials if t.agent_seconds > 0]
     unreadable_trials = [t.trial_name for t in trials if t.trajectory_unreadable]
-    session_ids = {t.session_id for t in trials if t.session_id}
+    # Trusted join keys only — never a sandbox stream id from an unreadable trajectory.
+    trusted_session_ids = {t.session_id for t in trials if t.session_id and not t.trajectory_unreadable}
 
     router_rows: list[DecisionRow] = []
+    unattributed_router_rows: list[DecisionRow] = []
     served_models: Counter[str] = Counter()
     sessions_without_rows: list[str] = []
     if analytics_rows is not None and arm.via_router:
         rows_by_session = by_session(analytics_rows)
+        claimed_sessions: set[str] = set()
         for trial in trials:
-            session_rows = rows_by_session.get(trial.session_id or "", [])
+            if trial.trajectory_unreadable:
+                continue
+            if not trial.session_id:
+                sessions_without_rows.append(trial.trial_name)
+                continue
+            session_rows = rows_by_session.get(trial.session_id, [])
             if not session_rows:
                 sessions_without_rows.append(trial.trial_name)
             router_rows.extend(session_rows)
+            claimed_sessions.add(trial.session_id)
+        for trial in trials:
+            if not trial.trajectory_unreadable:
+                continue
+            stream_id = trial.stream_session_id
+            if not stream_id or stream_id in claimed_sessions:
+                sessions_without_rows.append(trial.trial_name)
+                continue
+            session_rows = rows_by_session.get(stream_id, [])
+            if not session_rows:
+                sessions_without_rows.append(trial.trial_name)
+                continue
+            unattributed_router_rows.extend(session_rows)
+            claimed_sessions.add(stream_id)
+        router_rows.extend(unattributed_router_rows)
         served_models.update(str(r.get(AnalyticsColumn.DECISION_MODEL, "")) for r in router_rows)
 
-    arm_tap_rows = [r for r in tap_rows if str(r.get("session_id", "")) in session_ids]
+    arm_tap_rows = [r for r in tap_rows if str(r.get("session_id", "")) in trusted_session_ids]
+    unattributed_tap_rows: list[TapRow] = []
+    claimed_tap_sessions = set(trusted_session_ids)
+    for trial in trials:
+        if not trial.trajectory_unreadable or not trial.stream_session_id:
+            continue
+        if trial.stream_session_id in claimed_tap_sessions:
+            continue
+        recovered = [r for r in tap_rows if str(r.get("session_id", "")) == trial.stream_session_id]
+        if recovered:
+            unattributed_tap_rows.extend(recovered)
+            claimed_tap_sessions.add(trial.stream_session_id)
+    arm_tap_rows = [*arm_tap_rows, *unattributed_tap_rows]
     tap_served: Counter[str] = Counter(str(r.get("served_model") or "") for r in arm_tap_rows)
 
     prices = load_price_table()
@@ -215,6 +254,13 @@ def summarize_arm(
         list_price_usd = _direct_list_price_usd(arm, trials, prices)
         if list_price_usd is not None:
             agent_cost_usd = list_price_usd
+
+    unattributed_router_billed = (
+        sum(row_cost_usd(r) for r in unattributed_router_rows) if unattributed_router_rows else None
+    )
+    unattributed_tap = _optional_sum(
+        float(r["cost_usd"]) if isinstance(r.get("cost_usd"), (int, float)) else None for r in unattributed_tap_rows
+    )
 
     return ArmSummary(
         arm=arm.name,
@@ -247,6 +293,8 @@ def summarize_arm(
         router_served_models=dict(served_models.most_common()),
         sessions_without_router_rows=sessions_without_rows,
         trials_with_unreadable_trajectory=unreadable_trials,
+        unattributed_router_billed_usd=unattributed_router_billed,
+        unattributed_tap_cost_usd=unattributed_tap,
         n_beta_acknowledged=sum(bool(t.beta_acknowledged) for t in trials) if arm.beta_preflight else None,
         tap_cost_usd=_optional_sum(
             float(r["cost_usd"]) if isinstance(r.get("cost_usd"), (int, float)) else None for r in arm_tap_rows

@@ -162,6 +162,15 @@ def render_markdown(report: BenchReport) -> str:
             lines.append(
                 f"- `{arm}`: {len(trial_names)} trials — {', '.join(trial_names[:10])}{' …' if len(trial_names) > 10 else ''}"
             )
+        for summary in report.arms:
+            if summary.unattributed_router_billed_usd is not None:
+                lines.append(
+                    f"- `{summary.arm}` unattributed router-billed spend: {_usd(summary.unattributed_router_billed_usd)}"
+                )
+            if summary.unattributed_tap_cost_usd is not None:
+                lines.append(
+                    f"- `{summary.arm}` unattributed OpenRouter-billed spend: {_usd(summary.unattributed_tap_cost_usd)}"
+                )
     lines += [
         "",
         "Cache-write tokens are only visible in router analytics (`cache_creation_tokens`); "
