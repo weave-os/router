@@ -532,8 +532,9 @@ test("CLI project-scope Claude off gitignores .weave-parked.json and on rejects 
     fs.mkdirSync(repo, { recursive: true });
     execFileSync("git", ["init"], { cwd: repo, stdio: "ignore" });
     fs.mkdirSync(path.join(repo, ".claude"), { recursive: true });
-    fs.writeFileSync(path.join(repo, ".claude", "settings.local.json"), JSON.stringify({ env: { ANTHROPIC_CUSTOM_HEADERS: "X-Custom: keep" } }));
+    fs.writeFileSync(path.join(repo, ".claude", "settings.local.json"), JSON.stringify({ env: { ANTHROPIC_CUSTOM_HEADERS: "X-Custom: keep", CLAUDE_CODE_AUTO_MODE_SERVER: "0" } }));
     await runInstallerAt(home, ["--claude", "--scope", "project", "--non-interactive", "--base-url", baseUrl], { cwd: repo });
+    assert.equal(JSON.parse(fs.readFileSync(path.join(repo, ".claude", "settings.local.json"), "utf8")).env.CLAUDE_CODE_AUTO_MODE_SERVER, "0");
 
     await runInstallerAt(home, ["off", "--claude", "--scope", "project"], { cwd: repo });
     const gitignore = fs.readFileSync(path.join(repo, ".gitignore"), "utf8");

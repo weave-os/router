@@ -318,7 +318,6 @@ function installClaude(paths, baseUrl, key, email, attribution) {
     if (settings.env.ANTHROPIC_CUSTOM_HEADERS) settings.env.ANTHROPIC_CUSTOM_HEADERS = settings.env.ANTHROPIC_CUSTOM_HEADERS.split("\n").filter((header) => !/^X-(?:Weave-Router-Key|Weave-User-Email|Weave-User-Name):/i.test(header)).join("\n");
     localSettings.env ||= {};
     delete localSettings.env.ANTHROPIC_BASE_URL;
-    if (localSettings.env.CLAUDE_CODE_AUTO_MODE_SERVER === "0") delete localSettings.env.CLAUDE_CODE_AUTO_MODE_SERVER;
     localSettings.env.ANTHROPIC_CUSTOM_HEADERS = [...previousHeaders, ...routerHeaders].filter(Boolean).join("\n");
   } else {
     settings.env.ANTHROPIC_CUSTOM_HEADERS = [...previousHeaders, ...routerHeaders].filter(Boolean).join("\n");
