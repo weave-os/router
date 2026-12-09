@@ -194,6 +194,9 @@ func routeUsageServedBinding(ctx context.Context, roster, registered map[string]
 	if model == decided || !slices.Contains(fallbacks, model) {
 		return routeDecision.DecidedModel, routeDecision.DecidedProvider
 	}
+	if binding, ok := catalog.ResolveBinding(model, map[string]struct{}{routeDecision.DecidedProvider: {}}); ok {
+		return model, binding.Provider
+	}
 	binding, ok := catalog.ResolveBinding(model, registered)
 	if !ok {
 		return routeDecision.DecidedModel, routeDecision.DecidedProvider

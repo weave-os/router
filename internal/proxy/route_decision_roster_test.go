@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"weave-os/router/internal/auth"
+	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/providers"
@@ -194,6 +196,35 @@ func TestRecordRouteUsage_ReportOutsideTheDecisionModelsKeepsTheRoutedBinding(t 
 	assert.Equal(t, openModelFlash, row.LastServedModel)
 	assert.Equal(t, 9420, row.LastInputTokens)
 	assert.Equal(t, providers.ProviderDeepInfra, lastRecordedUsage(store).ServedProvider)
+}
+
+func TestRecordRouteUsage_GatewayFallbackBetweenClaudeModelsKeepsTheGatewayProvider(t *testing.T) {
+	store := newHistoryRowPinStore()
+	decision := hmmRouteDecision("claude-opus-5-5", 0.9)
+	decision.Provider = providers.ProviderAnthropicGateway
+	fr := &fakeRouter{decision: decision}
+	clients := map[string]providers.Client{
+		providers.ProviderAnthropic:        &fakeProvider{},
+		providers.ProviderAnthropicGateway: &fakeProvider{},
+	}
+	svc := proxy.WithStrategyPorts(proxy.NewService(fr, dispatch.NewClients(clients), nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil), hmm.ServingPorts()).WithPiHandoffSecret(routeUsageTestSecret)
+	ctx, headers := routeDecisionRosterCtx(claudeRouteDecisionModels)
+	ctx = context.WithValue(ctx, credentials.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{
+		{Provider: providers.ProviderAnthropicGateway, Plaintext: []byte("gateway-key"), BaseURL: "https://gateway.example.com"},
+	})
+
+	routed, err := svc.RouteAnthropicRequest(ctx, []byte(pinTestBody), headers)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return store.historyRow().LastServedModel != "" }, 2*time.Second, 10*time.Millisecond)
+
+	report := router.RouteUsageReport{Model: "claude-sonnet-5-5", InputTokens: 120, CacheReadInputTokens: 9000, CacheCreationInputTokens: 300, OutputTokens: 450}
+	applied, err := proxy.NewRouteUsageRecorder(svc).RecordRouteUsage(ctx, routed.UsageToken, report)
+
+	require.NoError(t, err)
+	require.True(t, applied)
+	assert.Equal(t, "claude-sonnet-5-5", store.historyRow().LastServedModel)
+	assert.Equal(t, 120, store.historyRow().LastInputTokens)
+	assert.Equal(t, providers.ProviderAnthropicGateway, lastRecordedUsage(store).ServedProvider, "a fallback the routed gateway also serves stays on that gateway")
 }
 
 func lastRecordedUsage(store *historyRowPinStore) sessionpin.Usage {
