@@ -197,8 +197,14 @@ def test_conflicting_untrusted_stream_ids_are_owned_deterministically(
         return {s.arm: s for s in report.arms}
 
     orders = (
-        {ARMS["router"]: load_job(ARMS["router"], router_job), ARMS["router-sol"]: load_job(ARMS["router-sol"], force_job)},
-        {ARMS["router-sol"]: load_job(ARMS["router-sol"], force_job), ARMS["router"]: load_job(ARMS["router"], router_job)},
+        {
+            ARMS["router"]: load_job(ARMS["router"], router_job),
+            ARMS["router-sol"]: load_job(ARMS["router-sol"], force_job),
+        },
+        {
+            ARMS["router-sol"]: load_job(ARMS["router-sol"], force_job),
+            ARMS["router"]: load_job(ARMS["router"], router_job),
+        },
     )
     for order in orders:
         by_arm = _report(order)
