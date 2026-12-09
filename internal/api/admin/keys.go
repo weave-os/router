@@ -37,10 +37,6 @@ type issueAPIKeyResponse struct {
 }
 
 func toAPIKeyResponse(k *auth.APIKey) apiKeyResponse {
-	kind := k.AttributionKind
-	if kind == "" {
-		kind = auth.AttributionPerson
-	}
 	return apiKeyResponse{
 		ID:               k.ID,
 		Name:             k.Name,
@@ -49,7 +45,7 @@ func toAPIKeyResponse(k *auth.APIKey) apiKeyResponse {
 		Scope:            string(k.Scope),
 		LastUsedAt:       k.LastUsedAt,
 		CreatedAt:        k.CreatedAt,
-		AttributionKind:  string(kind),
+		AttributionKind:  string(k.AttributionKind),
 		AttributionLabel: k.AttributionLabel,
 	}
 }

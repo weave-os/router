@@ -14,7 +14,7 @@ import (
 
 var _ auth.APIKeyAttributionRepository = (*apiKeyRepo)(nil)
 
-func (r *apiKeyRepo) UpdateAttribution(ctx context.Context, installationID, id string, value auth.APIKeyAttribution) (*auth.APIKey, auth.APIKeyAttribution, error) {
+func (r *apiKeyRepo) UpdateAttribution(ctx context.Context, installationID, id string, attribution auth.APIKeyAttribution) (*auth.APIKey, auth.APIKeyAttribution, error) {
 	installation, err := uuid.Parse(installationID)
 	if err != nil {
 		return nil, auth.APIKeyAttribution{}, err
@@ -24,7 +24,7 @@ func (r *apiKeyRepo) UpdateAttribution(ctx context.Context, installationID, id s
 		return nil, auth.APIKeyAttribution{}, auth.ErrAPIKeyNotFound
 	}
 	row, err := dbbudget.Queries(r.tx).UpdateModelRouterAPIKeyAttribution(ctx, sqlc.UpdateModelRouterAPIKeyAttributionParams{
-		ID: keyID, InstallationID: installation, AttributionKind: string(value.Kind), AttributionLabel: stringPtrOrNil(value.Label),
+		ID: keyID, InstallationID: installation, AttributionKind: string(attribution.Kind), AttributionLabel: stringPtrOrNil(attribution.Label),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, auth.APIKeyAttribution{}, auth.ErrAPIKeyNotFound
