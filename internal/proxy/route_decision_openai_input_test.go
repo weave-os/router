@@ -262,6 +262,11 @@ func TestRouteOpenAIRequest_ResponsesContinuationScopesTheLinkToTheCaller(t *tes
 			return requestcontext.WithUpstreamGateway(ctx, requestcontext.UpstreamGatewaySession{Asserted: sessionID}, http.Header{})
 		}
 	}
+	client := func(sessionID string) func(context.Context) context.Context {
+		return func(ctx context.Context) context.Context {
+			return requestcontext.WithClientIdentity(ctx, requestcontext.ClientIdentity{SessionID: sessionID})
+		}
+	}
 	for name, tc := range map[string]struct {
 		decisionCtx, usageCtx, continuationCtx func(context.Context) context.Context
 		resumed                                bool
@@ -271,6 +276,8 @@ func TestRouteOpenAIRequest_ResponsesContinuationScopesTheLinkToTheCaller(t *tes
 		"the same gateway session":                              {decisionCtx: gateway("session-1"), usageCtx: unchanged, continuationCtx: gateway("session-1"), resumed: true},
 		"a gateway usage callback without its session header":   {decisionCtx: gateway("session-1"), usageCtx: gateway(""), continuationCtx: gateway("session-1"), resumed: true},
 		"another gateway session of the same credential":        {decisionCtx: gateway("session-1"), usageCtx: unchanged, continuationCtx: gateway("session-2"), resumed: false},
+		"the same client session":                               {decisionCtx: client("session-1"), usageCtx: unchanged, continuationCtx: client("session-1"), resumed: true},
+		"another client session of the same credential":         {decisionCtx: client("session-1"), usageCtx: unchanged, continuationCtx: client("session-2"), resumed: false},
 		"the same delegated session":                            {decisionCtx: delegated("session-1"), usageCtx: delegated("session-1"), continuationCtx: delegated("session-1"), resumed: true},
 		"another delegated session of the same issuer":          {decisionCtx: delegated("session-1"), usageCtx: delegated("session-1"), continuationCtx: delegated("session-2"), resumed: false},
 	} {

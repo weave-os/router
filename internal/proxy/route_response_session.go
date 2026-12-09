@@ -50,12 +50,13 @@ func withResponsesContinuation(ctx context.Context, store sessionpin.Store, apiK
 func responseLinkScope(ctx context.Context, apiKeyID string) []byte {
 	scope := struct {
 		Credential       string
+		ClientSession    string
 		DelegatedIssuer  string
 		DelegatedSession string
 		GatewaySession   string
 		ServingNamespace string
 		Managed          bool
-	}{Credential: sessionCredentialIdentity(ctx, apiKeyID)}
+	}{Credential: sessionCredentialIdentity(ctx, apiKeyID), ClientSession: requestcontext.ClientIdentityFrom(ctx).SessionID}
 	if session := auth.DelegatedSessionFrom(ctx); session != nil {
 		scope.DelegatedIssuer, scope.DelegatedSession = session.IssuerKeyID, session.SessionID
 	}
