@@ -193,3 +193,14 @@ SET route_requests_per_minute = sqlc.narg('route_requests_per_minute')::integer,
     updated_at = NOW()
 WHERE id = @id::uuid
   AND deleted_at IS NULL;
+
+-- Replaces the per-installation preferred routing provider, scoped to an
+-- external_id to prevent cross-tenant updates. Empty string means "no
+-- preference". Bumps updated_at so dashboards see the change.
+-- name: UpdateModelRouterInstallationPreferredProvider :execrows
+UPDATE router.model_router_installations
+SET preferred_provider = @preferred_provider::text,
+    updated_at = NOW()
+WHERE id = @id::uuid
+  AND external_id = @external_id::varchar
+  AND deleted_at IS NULL;

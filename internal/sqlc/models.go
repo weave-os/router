@@ -549,6 +549,7 @@ type RouterModelRouterInstallation struct {
 	RouteDecisionModelAliases []byte
 	// POST /v1/route requests per minute across every router replica and serving channel; NULL uses the router default (ROUTER_ROUTE_DEFAULT_REQUESTS_PER_MINUTE)
 	RouteRequestsPerMinute *int32
+	PreferredProvider      string
 }
 
 type RouterModelRouterRequestTelemetry struct {

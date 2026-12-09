@@ -22,7 +22,7 @@ VALUES (
     $2::varchar,
     $3
 )
-RETURNING id, external_id, name, created_at, updated_at, deleted_at, created_by, excluded_models, excluded_providers, routing_quality_weight, usage_bypass_enabled, usage_bypass_threshold, preferred_models, subscription_routing_disabled, routing_strategy, routing_rollout_id, policy_shadow_strategy, policy_debug_enabled, policy_header_overrides_enabled, policy_routing_intent, ai_training_allowed, byok_enabled, content_capture_mode, hide_terminal_surfaces, allowed_models, first_request_served_at, flag_overrides, models_when_subscription_active, models_when_subscription_inactive, fast_mode_models, trial_capture_enabled, trial_enrollment_id, trial_shadow_sample_rate, trial_shadow_daily_ceiling_usd_micros, show_model_selection_reasoning, subscription_sharing_enabled, subscription_state_models_enabled, models_excluded_when_subscription_active, models_excluded_when_subscription_inactive, picked_model_credit_fallback_enabled, weave_credit_inference_enabled, pool_subject_id, serving_release_headers_enabled, route_decision_model_aliases, route_requests_per_minute
+RETURNING id, external_id, name, created_at, updated_at, deleted_at, created_by, excluded_models, excluded_providers, routing_quality_weight, usage_bypass_enabled, usage_bypass_threshold, preferred_models, subscription_routing_disabled, routing_strategy, routing_rollout_id, policy_shadow_strategy, policy_debug_enabled, policy_header_overrides_enabled, policy_routing_intent, ai_training_allowed, byok_enabled, content_capture_mode, hide_terminal_surfaces, allowed_models, first_request_served_at, flag_overrides, models_when_subscription_active, models_when_subscription_inactive, fast_mode_models, trial_capture_enabled, trial_enrollment_id, trial_shadow_sample_rate, trial_shadow_daily_ceiling_usd_micros, show_model_selection_reasoning, subscription_sharing_enabled, subscription_state_models_enabled, models_excluded_when_subscription_active, models_excluded_when_subscription_inactive, picked_model_credit_fallback_enabled, weave_credit_inference_enabled, pool_subject_id, serving_release_headers_enabled, route_decision_model_aliases, route_requests_per_minute, preferred_provider
 `
 
 type CreateModelRouterInstallationParams struct {
@@ -43,7 +43,7 @@ type CreateModelRouterInstallationParams struct {
 //	    $2::varchar,
 //	    $3
 //	)
-//	RETURNING id, external_id, name, created_at, updated_at, deleted_at, created_by, excluded_models, excluded_providers, routing_quality_weight, usage_bypass_enabled, usage_bypass_threshold, preferred_models, subscription_routing_disabled, routing_strategy, routing_rollout_id, policy_shadow_strategy, policy_debug_enabled, policy_header_overrides_enabled, policy_routing_intent, ai_training_allowed, byok_enabled, content_capture_mode, hide_terminal_surfaces, allowed_models, first_request_served_at, flag_overrides, models_when_subscription_active, models_when_subscription_inactive, fast_mode_models, trial_capture_enabled, trial_enrollment_id, trial_shadow_sample_rate, trial_shadow_daily_ceiling_usd_micros, show_model_selection_reasoning, subscription_sharing_enabled, subscription_state_models_enabled, models_excluded_when_subscription_active, models_excluded_when_subscription_inactive, picked_model_credit_fallback_enabled, weave_credit_inference_enabled, pool_subject_id, serving_release_headers_enabled, route_decision_model_aliases, route_requests_per_minute
+//	RETURNING id, external_id, name, created_at, updated_at, deleted_at, created_by, excluded_models, excluded_providers, routing_quality_weight, usage_bypass_enabled, usage_bypass_threshold, preferred_models, subscription_routing_disabled, routing_strategy, routing_rollout_id, policy_shadow_strategy, policy_debug_enabled, policy_header_overrides_enabled, policy_routing_intent, ai_training_allowed, byok_enabled, content_capture_mode, hide_terminal_surfaces, allowed_models, first_request_served_at, flag_overrides, models_when_subscription_active, models_when_subscription_inactive, fast_mode_models, trial_capture_enabled, trial_enrollment_id, trial_shadow_sample_rate, trial_shadow_daily_ceiling_usd_micros, show_model_selection_reasoning, subscription_sharing_enabled, subscription_state_models_enabled, models_excluded_when_subscription_active, models_excluded_when_subscription_inactive, picked_model_credit_fallback_enabled, weave_credit_inference_enabled, pool_subject_id, serving_release_headers_enabled, route_decision_model_aliases, route_requests_per_minute, preferred_provider
 func (q *Queries) CreateModelRouterInstallation(ctx context.Context, arg CreateModelRouterInstallationParams) (RouterModelRouterInstallation, error) {
 	row := q.db.QueryRow(ctx, createModelRouterInstallation, arg.ExternalID, arg.Name, arg.CreatedBy)
 	var i RouterModelRouterInstallation
@@ -93,12 +93,13 @@ func (q *Queries) CreateModelRouterInstallation(ctx context.Context, arg CreateM
 		&i.ServingReleaseHeadersEnabled,
 		&i.RouteDecisionModelAliases,
 		&i.RouteRequestsPerMinute,
+		&i.PreferredProvider,
 	)
 	return i, err
 }
 
 const getModelRouterInstallation = `-- name: GetModelRouterInstallation :one
-SELECT id, external_id, name, created_at, updated_at, deleted_at, created_by, excluded_models, excluded_providers, routing_quality_weight, usage_bypass_enabled, usage_bypass_threshold, preferred_models, subscription_routing_disabled, routing_strategy, routing_rollout_id, policy_shadow_strategy, policy_debug_enabled, policy_header_overrides_enabled, policy_routing_intent, ai_training_allowed, byok_enabled, content_capture_mode, hide_terminal_surfaces, allowed_models, first_request_served_at, flag_overrides, models_when_subscription_active, models_when_subscription_inactive, fast_mode_models, trial_capture_enabled, trial_enrollment_id, trial_shadow_sample_rate, trial_shadow_daily_ceiling_usd_micros, show_model_selection_reasoning, subscription_sharing_enabled, subscription_state_models_enabled, models_excluded_when_subscription_active, models_excluded_when_subscription_inactive, picked_model_credit_fallback_enabled, weave_credit_inference_enabled, pool_subject_id, serving_release_headers_enabled, route_decision_model_aliases, route_requests_per_minute
+SELECT id, external_id, name, created_at, updated_at, deleted_at, created_by, excluded_models, excluded_providers, routing_quality_weight, usage_bypass_enabled, usage_bypass_threshold, preferred_models, subscription_routing_disabled, routing_strategy, routing_rollout_id, policy_shadow_strategy, policy_debug_enabled, policy_header_overrides_enabled, policy_routing_intent, ai_training_allowed, byok_enabled, content_capture_mode, hide_terminal_surfaces, allowed_models, first_request_served_at, flag_overrides, models_when_subscription_active, models_when_subscription_inactive, fast_mode_models, trial_capture_enabled, trial_enrollment_id, trial_shadow_sample_rate, trial_shadow_daily_ceiling_usd_micros, show_model_selection_reasoning, subscription_sharing_enabled, subscription_state_models_enabled, models_excluded_when_subscription_active, models_excluded_when_subscription_inactive, picked_model_credit_fallback_enabled, weave_credit_inference_enabled, pool_subject_id, serving_release_headers_enabled, route_decision_model_aliases, route_requests_per_minute, preferred_provider
 FROM router.model_router_installations
 WHERE id = $1::uuid
   AND external_id = $2::varchar
@@ -112,7 +113,7 @@ type GetModelRouterInstallationParams struct {
 
 // Gets an installation by id, scoped to an external_id to prevent cross-tenant access.
 //
-//	SELECT id, external_id, name, created_at, updated_at, deleted_at, created_by, excluded_models, excluded_providers, routing_quality_weight, usage_bypass_enabled, usage_bypass_threshold, preferred_models, subscription_routing_disabled, routing_strategy, routing_rollout_id, policy_shadow_strategy, policy_debug_enabled, policy_header_overrides_enabled, policy_routing_intent, ai_training_allowed, byok_enabled, content_capture_mode, hide_terminal_surfaces, allowed_models, first_request_served_at, flag_overrides, models_when_subscription_active, models_when_subscription_inactive, fast_mode_models, trial_capture_enabled, trial_enrollment_id, trial_shadow_sample_rate, trial_shadow_daily_ceiling_usd_micros, show_model_selection_reasoning, subscription_sharing_enabled, subscription_state_models_enabled, models_excluded_when_subscription_active, models_excluded_when_subscription_inactive, picked_model_credit_fallback_enabled, weave_credit_inference_enabled, pool_subject_id, serving_release_headers_enabled, route_decision_model_aliases, route_requests_per_minute
+//	SELECT id, external_id, name, created_at, updated_at, deleted_at, created_by, excluded_models, excluded_providers, routing_quality_weight, usage_bypass_enabled, usage_bypass_threshold, preferred_models, subscription_routing_disabled, routing_strategy, routing_rollout_id, policy_shadow_strategy, policy_debug_enabled, policy_header_overrides_enabled, policy_routing_intent, ai_training_allowed, byok_enabled, content_capture_mode, hide_terminal_surfaces, allowed_models, first_request_served_at, flag_overrides, models_when_subscription_active, models_when_subscription_inactive, fast_mode_models, trial_capture_enabled, trial_enrollment_id, trial_shadow_sample_rate, trial_shadow_daily_ceiling_usd_micros, show_model_selection_reasoning, subscription_sharing_enabled, subscription_state_models_enabled, models_excluded_when_subscription_active, models_excluded_when_subscription_inactive, picked_model_credit_fallback_enabled, weave_credit_inference_enabled, pool_subject_id, serving_release_headers_enabled, route_decision_model_aliases, route_requests_per_minute, preferred_provider
 //	FROM router.model_router_installations
 //	WHERE id = $1::uuid
 //	  AND external_id = $2::varchar
@@ -166,12 +167,13 @@ func (q *Queries) GetModelRouterInstallation(ctx context.Context, arg GetModelRo
 		&i.ServingReleaseHeadersEnabled,
 		&i.RouteDecisionModelAliases,
 		&i.RouteRequestsPerMinute,
+		&i.PreferredProvider,
 	)
 	return i, err
 }
 
 const listModelRouterInstallationsForExternalID = `-- name: ListModelRouterInstallationsForExternalID :many
-SELECT id, external_id, name, created_at, updated_at, deleted_at, created_by, excluded_models, excluded_providers, routing_quality_weight, usage_bypass_enabled, usage_bypass_threshold, preferred_models, subscription_routing_disabled, routing_strategy, routing_rollout_id, policy_shadow_strategy, policy_debug_enabled, policy_header_overrides_enabled, policy_routing_intent, ai_training_allowed, byok_enabled, content_capture_mode, hide_terminal_surfaces, allowed_models, first_request_served_at, flag_overrides, models_when_subscription_active, models_when_subscription_inactive, fast_mode_models, trial_capture_enabled, trial_enrollment_id, trial_shadow_sample_rate, trial_shadow_daily_ceiling_usd_micros, show_model_selection_reasoning, subscription_sharing_enabled, subscription_state_models_enabled, models_excluded_when_subscription_active, models_excluded_when_subscription_inactive, picked_model_credit_fallback_enabled, weave_credit_inference_enabled, pool_subject_id, serving_release_headers_enabled, route_decision_model_aliases, route_requests_per_minute
+SELECT id, external_id, name, created_at, updated_at, deleted_at, created_by, excluded_models, excluded_providers, routing_quality_weight, usage_bypass_enabled, usage_bypass_threshold, preferred_models, subscription_routing_disabled, routing_strategy, routing_rollout_id, policy_shadow_strategy, policy_debug_enabled, policy_header_overrides_enabled, policy_routing_intent, ai_training_allowed, byok_enabled, content_capture_mode, hide_terminal_surfaces, allowed_models, first_request_served_at, flag_overrides, models_when_subscription_active, models_when_subscription_inactive, fast_mode_models, trial_capture_enabled, trial_enrollment_id, trial_shadow_sample_rate, trial_shadow_daily_ceiling_usd_micros, show_model_selection_reasoning, subscription_sharing_enabled, subscription_state_models_enabled, models_excluded_when_subscription_active, models_excluded_when_subscription_inactive, picked_model_credit_fallback_enabled, weave_credit_inference_enabled, pool_subject_id, serving_release_headers_enabled, route_decision_model_aliases, route_requests_per_minute, preferred_provider
 FROM router.model_router_installations
 WHERE external_id = $1::varchar
   AND deleted_at IS NULL
@@ -180,7 +182,7 @@ ORDER BY created_at DESC
 
 // ListModelRouterInstallationsForExternalID
 //
-//	SELECT id, external_id, name, created_at, updated_at, deleted_at, created_by, excluded_models, excluded_providers, routing_quality_weight, usage_bypass_enabled, usage_bypass_threshold, preferred_models, subscription_routing_disabled, routing_strategy, routing_rollout_id, policy_shadow_strategy, policy_debug_enabled, policy_header_overrides_enabled, policy_routing_intent, ai_training_allowed, byok_enabled, content_capture_mode, hide_terminal_surfaces, allowed_models, first_request_served_at, flag_overrides, models_when_subscription_active, models_when_subscription_inactive, fast_mode_models, trial_capture_enabled, trial_enrollment_id, trial_shadow_sample_rate, trial_shadow_daily_ceiling_usd_micros, show_model_selection_reasoning, subscription_sharing_enabled, subscription_state_models_enabled, models_excluded_when_subscription_active, models_excluded_when_subscription_inactive, picked_model_credit_fallback_enabled, weave_credit_inference_enabled, pool_subject_id, serving_release_headers_enabled, route_decision_model_aliases, route_requests_per_minute
+//	SELECT id, external_id, name, created_at, updated_at, deleted_at, created_by, excluded_models, excluded_providers, routing_quality_weight, usage_bypass_enabled, usage_bypass_threshold, preferred_models, subscription_routing_disabled, routing_strategy, routing_rollout_id, policy_shadow_strategy, policy_debug_enabled, policy_header_overrides_enabled, policy_routing_intent, ai_training_allowed, byok_enabled, content_capture_mode, hide_terminal_surfaces, allowed_models, first_request_served_at, flag_overrides, models_when_subscription_active, models_when_subscription_inactive, fast_mode_models, trial_capture_enabled, trial_enrollment_id, trial_shadow_sample_rate, trial_shadow_daily_ceiling_usd_micros, show_model_selection_reasoning, subscription_sharing_enabled, subscription_state_models_enabled, models_excluded_when_subscription_active, models_excluded_when_subscription_inactive, picked_model_credit_fallback_enabled, weave_credit_inference_enabled, pool_subject_id, serving_release_headers_enabled, route_decision_model_aliases, route_requests_per_minute, preferred_provider
 //	FROM router.model_router_installations
 //	WHERE external_id = $1::varchar
 //	  AND deleted_at IS NULL
@@ -240,6 +242,7 @@ func (q *Queries) ListModelRouterInstallationsForExternalID(ctx context.Context,
 			&i.ServingReleaseHeadersEnabled,
 			&i.RouteDecisionModelAliases,
 			&i.RouteRequestsPerMinute,
+			&i.PreferredProvider,
 		); err != nil {
 			return nil, err
 		}
@@ -527,6 +530,39 @@ type UpdateModelRouterInstallationHideTerminalSurfacesParams struct {
 //	  AND deleted_at IS NULL
 func (q *Queries) UpdateModelRouterInstallationHideTerminalSurfaces(ctx context.Context, arg UpdateModelRouterInstallationHideTerminalSurfacesParams) (int64, error) {
 	result, err := q.db.Exec(ctx, updateModelRouterInstallationHideTerminalSurfaces, arg.HideTerminalSurfaces, arg.ID, arg.ExternalID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const updateModelRouterInstallationPreferredProvider = `-- name: UpdateModelRouterInstallationPreferredProvider :execrows
+UPDATE router.model_router_installations
+SET preferred_provider = $1::text,
+    updated_at = NOW()
+WHERE id = $2::uuid
+  AND external_id = $3::varchar
+  AND deleted_at IS NULL
+`
+
+type UpdateModelRouterInstallationPreferredProviderParams struct {
+	PreferredProvider string
+	ID                uuid.UUID
+	ExternalID        string
+}
+
+// Replaces the per-installation preferred routing provider, scoped to an
+// external_id to prevent cross-tenant updates. Empty string means "no
+// preference". Bumps updated_at so dashboards see the change.
+//
+//	UPDATE router.model_router_installations
+//	SET preferred_provider = $1::text,
+//	    updated_at = NOW()
+//	WHERE id = $2::uuid
+//	  AND external_id = $3::varchar
+//	  AND deleted_at IS NULL
+func (q *Queries) UpdateModelRouterInstallationPreferredProvider(ctx context.Context, arg UpdateModelRouterInstallationPreferredProviderParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateModelRouterInstallationPreferredProvider, arg.PreferredProvider, arg.ID, arg.ExternalID)
 	if err != nil {
 		return 0, err
 	}

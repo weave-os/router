@@ -23,8 +23,9 @@ func NativeWebSearchPassthrough(req router.Request, model string) (router.Decisi
 	_, safetyExcluded := req.Candidates.SafetyExcludedModels[model]
 	_, allowlisted := req.Candidates.AllowedModels[model]
 	allowed := req.Candidates.AllowedModels == nil || allowlisted
-	binding, bindingFound := catalog.ResolveBindingWithCustom(model, req.EnabledProviders, req.CustomBindings)
-	if excluded || safetyExcluded || !allowed || !bindingFound || binding.Provider != providers.ProviderAnthropic {
+	_, anthropicEnabled := req.EnabledProviders[providers.ProviderAnthropic]
+	binding, bindingFound := catalog.ResolveBindingWithCustom(model, map[string]struct{}{providers.ProviderAnthropic: {}}, req.CustomBindings)
+	if excluded || safetyExcluded || !allowed || !anthropicEnabled || !bindingFound || binding.Provider != providers.ProviderAnthropic {
 		return router.Decision{}, false
 	}
 	return router.Decision{Provider: binding.Provider, Model: model, Reason: NativeWebSearchPassthroughReason}, true

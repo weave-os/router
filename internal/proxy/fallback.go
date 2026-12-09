@@ -54,10 +54,11 @@ func weaveCreditsCanFundFailover(ctx context.Context) bool {
 
 func (s *Service) resolveBindingsForDispatch(ctx context.Context, decision router.Decision) []catalog.ProviderBinding {
 	req := dispatch.BindingRequest{
-		Decision:   decision,
-		ImageCount: requestcontext.RequestImageCountFromContext(ctx),
-		UserForced: routingpolicy.IsUserForcedReason(decision.Reason),
-		ForceModel: decision.UserForcedModel(),
+		Decision:          decision,
+		ImageCount:        requestcontext.RequestImageCountFromContext(ctx),
+		UserForced:        routingpolicy.IsUserForcedReason(decision.Reason),
+		ForceModel:        decision.UserForcedModel(),
+		PreferredProvider: preferredProviderForRequest(ctx),
 	}
 	if s.shouldFailover(ctx) && s.credentials.KeyedProviders != nil {
 		req.DeploymentKeyedProviders = s.credentials.KeyedProviders

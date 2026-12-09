@@ -72,6 +72,7 @@ func preRouteRequest(ctx context.Context, s *Service, in preRouteRequestInput) r
 		ClientSessionID:              clientSessionIDForRequest(ctx, in.env),
 		EnabledProviders:             in.eligibility.EnabledProviders,
 		CustomBindings:               in.eligibility.CustomBindings,
+		PreferredProvider:            in.eligibility.PreferredProvider,
 		GatewayProviders:             in.gatewayProviders,
 		SubscriptionProviders:        s.selectableSubscriptionProviders(ctx, in.header),
 		Candidates:                   candidates.PrefilteredCandidates(in.prefiltered.Excluded, allowedModelsForRequest(ctx), in.prefiltered),
