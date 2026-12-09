@@ -416,7 +416,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 	)
 	routeMiddleware = append(routeMiddleware, policyPinMiddleware...)
 	routeMiddleware = append(routeMiddleware, middleware.WithClassifierThread(services.ClassifierThreadAdmission, strategyAvailability))
-	engine.Group("", routeMiddleware...).POST("/v1/route", anthropicapi.RouteHandler(services.Router, authSvc, services.CompactRouteModelName))
+	registerRouteDecisions(engine.Group("", routeMiddleware...), authSvc, services)
 	registerRouteUsage(engine, authSvc, byokRequiresOptIn, services, features)
 
 	previewMiddleware := []gin.HandlerFunc{

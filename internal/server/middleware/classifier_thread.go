@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/requestcontext"
@@ -19,6 +20,8 @@ const classifierThreadField = "weave_classifier_thread"
 type ClassifierThreadAdmission interface {
 	AdmitClassifierThread(ctx context.Context, threadToken string) (context.Context, error)
 }
+
+var classifierThreadDecisionOnlyPaths = []string{"/v1/route", "/v1/route/chat/completions", "/v1/route/responses", "/v1/route/preview", "/v1/route/handoff"}
 
 func WithClassifierThread(service ClassifierThreadAdmission, availability StrategyAvailability) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -64,7 +67,7 @@ func WithClassifierThread(service ClassifierThreadAdmission, availability Strate
 		}
 		c.Request.Body = io.NopCloser(bytes.NewReader(body))
 		c.Request.ContentLength = int64(len(body))
-		if threadToken != "" && (c.FullPath() == "/v1/route/handoff" || c.FullPath() == "/v1/route" || c.FullPath() == "/v1/route/preview") {
+		if threadToken != "" && slices.Contains(classifierThreadDecisionOnlyPaths, c.FullPath()) {
 			observability.FromGin(c).Debug("Classifier thread requires an inference endpoint", "path", c.FullPath())
 			c.AbortWithStatusJSON(http.StatusConflict, gin.H{"error": "classifier_requires_inference_endpoint"})
 			return

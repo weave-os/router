@@ -7,11 +7,21 @@ import (
 	"weave-os/router/internal/translate"
 )
 
-func routeDecisionEffort(body []byte, caps router.ModelSpec, resolved string) string {
+var requestedEffortPaths = map[router.TranslationEndpoint]string{
+	router.EndpointAnthropicMessages: "output_config.effort",
+	router.EndpointOpenAIChat:        "reasoning_effort",
+	router.EndpointOpenAIResponses:   "reasoning.effort",
+}
+
+func routeDecisionEffort(endpoint router.TranslationEndpoint, body []byte, caps router.ModelSpec, resolved string) string {
 	if resolved != "" {
 		return resolved
 	}
-	requested := router.CanonicalizeEffort(gjson.GetBytes(body, "output_config.effort").String())
+	path, ok := requestedEffortPaths[endpoint]
+	if !ok {
+		return ""
+	}
+	requested := router.CanonicalizeEffort(gjson.GetBytes(body, path).String())
 	if !router.IsValidEffort(requested) {
 		return ""
 	}

@@ -1,0 +1,99 @@
+package proxy_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"weave-os/router/internal/flags"
+	"weave-os/router/internal/proxy"
+	"weave-os/router/internal/router"
+)
+
+const (
+	routeDecisionChatBody      = `{"model":"weave-auto","reasoning_effort":"high","messages":[{"role":"system","content":"be brief"},{"role":"user","content":"refactor the parser"}]}`
+	routeDecisionResponsesBody = `{"model":"weave-auto","reasoning":{"effort":"high"},"instructions":"be brief","input":[{"role":"user","content":[{"type":"input_text","text":"refactor the parser"}]}]}`
+)
+
+func TestRouteOpenAIRequest_CompactRoutesEachInputAmongTheRoster(t *testing.T) {
+	for _, tc := range []struct {
+		endpoint router.TranslationEndpoint
+		body     string
+	}{
+		{router.EndpointOpenAIChat, routeDecisionChatBody},
+		{router.EndpointOpenAIResponses, routeDecisionResponsesBody},
+		{router.EndpointOpenAIResponses, `{"model":"weave-auto","input":"refactor the parser"}`},
+	} {
+		endpoint, body := tc.endpoint, tc.body
+		fr := &fakeRouter{decision: openModelRouteDecision(openModelFlash, 0.9)}
+		svc := newOpenModelRouteDecisionSvc(fr, newFakePinStore())
+		ctx, headers := routeDecisionRosterCtx(openModelFlash + "," + openModelKimi)
+
+		decision, err := proxy.NewOpenAIRouteDecider(svc).RouteOpenAIRequest(ctx, endpoint, []byte(body), headers)
+
+		require.NoError(t, err, body)
+		assert.Equal(t, openModelFlash, decision.Model, body)
+		assert.Equal(t, []string{openModelFlash, openModelKimi}, decision.DecisionModels, body)
+		require.NotNil(t, fr.capturedReq, body)
+		assert.True(t, fr.capturedReq.DecisionOnly, body)
+		assert.Equal(t, "weave-auto", fr.capturedReq.RequestedModel, body)
+		assert.Contains(t, fr.capturedReq.PromptText, "refactor the parser", body)
+		assert.Equal(t, map[string]struct{}{openModelFlash: {}, openModelKimi: {}}, fr.capturedReq.Candidates.AllowedModels, body)
+	}
+}
+
+func TestRouteOpenAIRequest_CompactReturnsTheRequestedReasoningEffort(t *testing.T) {
+	for endpoint, body := range map[router.TranslationEndpoint]string{
+		router.EndpointOpenAIChat:      routeDecisionChatBody,
+		router.EndpointOpenAIResponses: routeDecisionResponsesBody,
+	} {
+		svc := newPinSvc(&fakeRouter{decision: router.Decision{Provider: "anthropic", Model: "claude-opus-5-5", Reason: "cluster:v0.2"}}, newFakePinStore())
+		ctx, headers := routeDecisionCtx(flags.RouteDecisionFormatCompact)
+
+		decision, err := proxy.NewOpenAIRouteDecider(svc).RouteOpenAIRequest(ctx, endpoint, []byte(body), headers)
+
+		require.NoError(t, err, endpoint)
+		assert.Equal(t, "high", decision.Effort, endpoint)
+	}
+}
+
+func TestRouteOpenAIRequest_RejectsInputItCannotRoute(t *testing.T) {
+	svc := newOpenModelRouteDecisionSvc(&fakeRouter{decision: openModelRouteDecision(openModelFlash, 0.9)}, newFakePinStore())
+	ctx, headers := routeDecisionRosterCtx("")
+	decider := proxy.NewOpenAIRouteDecider(svc)
+
+	_, err := decider.RouteOpenAIRequest(ctx, router.EndpointOpenAIResponses, []byte(routeDecisionChatBody), headers)
+	require.ErrorIs(t, err, router.ErrRouteInputInvalid)
+
+	_, err = decider.RouteOpenAIRequest(ctx, router.EndpointAnthropicMessages, []byte(pinTestBody), headers)
+	require.ErrorIs(t, err, router.ErrRouteInputInvalid)
+}
+
+func TestRouteOpenAIRequest_UsageCallbackFeedsTheSessionAndPin(t *testing.T) {
+	store := newHistoryRowPinStore()
+	fr := &fakeRouter{decision: openModelRouteDecision(openModelFlash, 0.9)}
+	svc := newOpenModelRouteDecisionSvc(fr, store).WithPiHandoffSecret(routeUsageTestSecret)
+	ctx, headers := routeDecisionRosterCtx("")
+	decider := proxy.NewOpenAIRouteDecider(svc)
+
+	first, err := decider.RouteOpenAIRequest(ctx, router.EndpointOpenAIChat, []byte(routeDecisionChatBody), headers)
+	require.NoError(t, err)
+	require.Equal(t, openModelFlash, first.Model)
+	require.NotEmpty(t, first.UsageToken)
+	require.Eventually(t, func() bool { return store.historyRow().LastServedModel != "" }, 2*time.Second, 10*time.Millisecond)
+
+	report := router.RouteUsageReport{Model: openModelFlash, InputTokens: 120, CacheReadInputTokens: 9000, OutputTokens: 450}
+	applied, err := proxy.NewRouteUsageRecorder(svc).RecordRouteUsage(ctx, first.UsageToken, report)
+	require.NoError(t, err)
+	require.True(t, applied)
+	row := store.historyRow()
+	assert.Equal(t, []int{9120, 9000, 450}, []int{row.LastInputTokens, row.LastCachedReadTokens, row.LastOutputTokens})
+
+	fr.decision = openModelRouteDecision(openModelKimi, 0.2)
+	second, err := decider.RouteOpenAIRequest(ctx, router.EndpointOpenAIResponses, []byte(routeDecisionResponsesBody), headers)
+
+	require.NoError(t, err)
+	assert.Equal(t, openModelFlash, second.Model, "a warm session keeps its cached model across OpenAI input formats")
+}
