@@ -743,3 +743,31 @@ func TestIsSideRequest(t *testing.T) {
 		})
 	}
 }
+
+func TestIsClaudeCodeSubAgentMarker(t *testing.T) {
+	tests := []struct {
+		name           string
+		metadataUserID string
+		billingHeader  string
+		want           bool
+	}{
+		{name: "metadata marker", metadataUserID: "subagent:Explore", want: true},
+		{name: "billing marker", billingHeader: "x-anthropic-billing-header: cc_version=2.1.141.bb8; cc_is_subagent=true; cch=00000;", want: true},
+		{name: "hint is excluded"},
+		{name: "opencode subagent is excluded"},
+		{name: "transcript prefix is excluded", metadataUserID: "synthetic-user", billingHeader: "x-anthropic-billing-header: cc_version=2.1.141.bb8;"},
+		{name: "ordinary billing header", billingHeader: "x-anthropic-billing-header: cc_is_subagent=false;"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, turntype.IsClaudeCodeSubAgentMarker(tt.metadataUserID, tt.billingHeader))
+		})
+	}
+
+	env, err := translate.ParseAnthropic([]byte(`{"model":"claude-opus-5-5","messages":[{"role":"user","content":"<transcript>\nUser: inspect\n</transcript>"}]}`))
+	require.NoError(t, err)
+	assert.True(t, turntype.IsSubAgent(env, "", turntype.OpenCodeCaller{}))
+	assert.False(t, turntype.IsClaudeCodeSubAgentMarker(env.MetadataUserID(), env.AnthropicBillingHeader()))
+	assert.True(t, turntype.IsSubAgent(nil, "Explore", turntype.OpenCodeCaller{}))
+	assert.True(t, turntype.IsSubAgent(nil, "", turntype.OpenCodeCaller{IsClient: true, IsSubagent: true}))
+}

@@ -67,6 +67,7 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 		return fmt.Errorf("parse request: %w", parseErr)
 	}
 	env, body, modelVariant1M := parsed.Envelope, parsed.Body, parsed.ModelVariant1M
+	ctx = clearStandInSubagentPassthrough(ctx, env)
 	if claims := conversation.PiSessionFromContext(ctx); claims != nil && !piSessionMatches(ctx, claims, env) {
 		return conversation.ErrHandoffInvalid
 	}
