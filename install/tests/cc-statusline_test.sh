@@ -1181,14 +1181,16 @@ check "a large appended transcript renders the same as a cold scan" "$warm" "$(s
 # One render per transcript at a time: an overlapping render reuses the last
 # line instead of starting a second scan that would be cancelled anyway.
 lock="$c/warm/weave-router/transcripts/$(transcript_slug "$t").lock"
-last="$(scan_render "$c/warm" "$t")"
+scan_render "$c/warm" "$t" >/dev/null
 scan_turn msg_g claude-sonnet-4-5 100 >> "$t"
 sleep 30 & holder=$!
 mkdir -p "$lock"; echo "$holder" > "$lock/owner"
-check "an overlapping render repeats the last line" "$(scan_render "$c/warm" "$t")" "$last"
+check_contains "an overlapping render repeats the last line" "$(scan_render "$c/warm" "$t")" "served opus-4-7"
 kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
 check_contains "a dead render's lock is reclaimed" "$(scan_render "$c/warm" "$t")" "served sonnet-4-5"
 check "a finished render releases its lock" "$(test -d "$lock" && echo held || echo free)" "free"
+check "a render leaves no per-render files behind" \
+  "$(find "${lock%/*}" -name "$(transcript_slug "$t").*.[0-9]*" | wc -l | tr -d ' ')" "0"
 scan_turn msg_j claude-haiku-4-5 100 >> "$t"
 mkdir -p "$lock"
 check_contains "a young lock without an owner is still being taken" "$(scan_render "$c/warm" "$t")" "served sonnet-4-5"

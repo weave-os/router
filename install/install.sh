@@ -9552,7 +9552,7 @@ weave_transcript_state_file() { # weave_transcript_state_file <transcript>
 }
 
 weave_scan_transcript() { # weave_scan_transcript <transcript> <state_base>
-  local transcript="$1" state="$2.scan" offset=0 last_len=0 saved="" head_file="$2.head" result
+  local transcript="$1" state="$2.scan" offset=0 last_len=0 saved="" head_file="$2.head.$$" result
   if [ -f "$state" ]; then
     { read -r _; read -r _; read -r _; read -r offset; read -r last_len; } <"$state" 2>/dev/null || offset=0
     saved="$state"
@@ -9561,7 +9561,7 @@ weave_scan_transcript() { # weave_scan_transcript <transcript> <state_base>
   [ "$offset" -gt "$last_len" ] || offset=0
   # The prefix goes through a file: as an argument it would be visible to other local users.
   head -c 512 "$transcript" >"$head_file" 2>/dev/null || : >"$head_file"
-  result="$state.next"
+  result="$state.next.$$"
   tail -c +"$(( offset > 0 ? offset - last_len : 1 ))" "$transcript" 2>/dev/null \
     | jq -Rrs --rawfile saved "${saved:-/dev/null}" --rawfile head "$head_file" --argjson offset "$offset" \
         --arg prices "$prices" --arg requested "$requested_norm" "$weave_transcript_fold" 2>/dev/null \
@@ -9577,6 +9577,7 @@ weave_scan_transcript() { # weave_scan_transcript <transcript> <state_base>
     session_cost_difference="$(LC_ALL=C printf '%.4f' "$session_cost_difference" 2>/dev/null)" || session_cost_difference="unknown"
   fi
   mv -f "$result" "$state" 2>/dev/null || rm -f "$result"
+  rm -f "$head_file"
 }
 
 # One render per transcript at a time. Claude Code cancels a render that is
@@ -9599,7 +9600,12 @@ weave_render_lock() { # weave_render_lock <state_base>
     mv "$lock" "$lock.dead.$$" 2>/dev/null && rm -rf "$lock.dead.$$" 2>/dev/null
     mkdir "$lock" 2>/dev/null || return 1
   fi
-  printf '%s\n' "$$" >"$lock/owner" 2>/dev/null || { rmdir "$lock" 2>/dev/null; return 2; }
+  # Shell noclobber supplies the exclusive claim independently of mkdir.
+  if ! (set -C; printf '%s\n' "$$" >"$lock/owner") 2>/dev/null; then
+    [ -e "$lock/owner" ] && return 1
+    rmdir "$lock" 2>/dev/null
+    return 2
+  fi
   weave_render_lock_dir="$lock"
   trap '{ read -r weave_lock_owner <"$weave_render_lock_dir/owner"; } 2>/dev/null
     [ "${weave_lock_owner:-}" = "$$" ] && rm -rf "$weave_render_lock_dir" 2>/dev/null' EXIT
@@ -9867,8 +9873,8 @@ weave_cache_status_line 2>/dev/null || true
 rendered_line="$brand$(weave_channel_clause 2>/dev/null)$status_text$context_clause"
 printf '%s' "$rendered_line"
 if [ -n "$weave_render_state" ]; then
-  printf '%s' "$rendered_line" >"$weave_render_state.line.next" 2>/dev/null \
-    && mv -f "$weave_render_state.line.next" "$weave_render_state.line" 2>/dev/null
+  printf '%s' "$rendered_line" >"$weave_render_state.line.$$" 2>/dev/null \
+    && mv -f "$weave_render_state.line.$$" "$weave_render_state.line" 2>/dev/null
 fi
 STATUSLINE_EOF
 chmod +x "$statusline_file"
