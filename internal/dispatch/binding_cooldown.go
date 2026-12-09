@@ -1,9 +1,6 @@
 package dispatch
 
 import (
-	"bytes"
-	"errors"
-	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -25,7 +22,7 @@ type bindingCooldowns struct {
 }
 
 func bindingCooldownKey(model, provider string) (string, bool) {
-	if model == "" || provider == "" || providers.IsGateway(provider) {
+	if model == "" || !catalog.IsSharedBinding(provider) {
 		return "", false
 	}
 	if _, ok := catalog.BindingFor(model, provider); !ok {
@@ -80,7 +77,7 @@ func (c *bindingCooldowns) cooled(model string, now time.Time) map[string]bool {
 	var out map[string]bool
 	prefix := model + "|"
 	for key, entry := range c.entries {
-		if entry.until.IsZero() || len(key) <= len(prefix) || !strings.HasPrefix(key, prefix) {
+		if entry.until.IsZero() || !strings.HasPrefix(key, prefix) {
 			continue
 		}
 		if !now.Before(entry.until) {
@@ -96,20 +93,19 @@ func (c *bindingCooldowns) cooled(model string, now time.Time) map[string]bool {
 }
 
 func shouldStrikeBinding(err error, consecutive int) bool {
-	var resp *providers.UpstreamErrorResponse
-	if !errors.As(err, &resp) || resp.Status != http.StatusNotFound {
+	if !providers.IsUpstreamModelNotFound(err) {
 		return false
 	}
-	return namesUnknownModel(resp.Body) || consecutive >= 2
+	return namesUnknownModel(providers.UpstreamErrorBodyMessage(err)) || consecutive >= 2
 }
 
-func namesUnknownModel(body []byte) bool {
-	lower := bytes.ToLower(body)
-	if bytes.Contains(lower, []byte("model_not_found")) {
+func namesUnknownModel(message string) bool {
+	lower := strings.ToLower(message)
+	if strings.Contains(lower, "model_not_found") {
 		return true
 	}
-	return bytes.Contains(lower, []byte("model")) &&
-		(bytes.Contains(lower, []byte("not found")) || bytes.Contains(lower, []byte("does not exist")))
+	return strings.Contains(lower, "model") &&
+		(strings.Contains(lower, "not found") || strings.Contains(lower, "does not exist"))
 }
 
 func (e *Engine) ObserveBindingFailure(model, provider string, err error, now time.Time) {
