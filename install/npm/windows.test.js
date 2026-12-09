@@ -540,6 +540,18 @@ test("CLI project-scope Claude off gitignores .weave-parked.json and on rejects 
     assert.equal(JSON.parse(fs.readFileSync(path.join(repo, ".claude", "settings.local.json"), "utf8")).env.CLAUDE_CODE_AUTO_MODE_SERVER, "0");
     await runInstallerAt(home, ["on", "--claude", "--scope", "project"], { cwd: repo });
     assert.equal(JSON.parse(fs.readFileSync(path.join(repo, ".claude", "settings.local.json"), "utf8")).env.CLAUDE_CODE_AUTO_MODE_SERVER, "0");
+
+    // A legacy sidecar carrying an installer-parked CLAUDE_CODE_AUTO_MODE_SERVER=0 must not restore it when active settings don't have it.
+    await runInstallerAt(home, ["off", "--claude", "--scope", "project"], { cwd: repo });
+    const legacyLocal = JSON.parse(fs.readFileSync(path.join(repo, ".claude", "settings.local.json"), "utf8"));
+    delete legacyLocal.env.CLAUDE_CODE_AUTO_MODE_SERVER;
+    fs.writeFileSync(path.join(repo, ".claude", "settings.local.json"), JSON.stringify(legacyLocal));
+    const legacyParked = JSON.parse(fs.readFileSync(path.join(repo, ".claude", ".weave-parked.json"), "utf8"));
+    legacyParked.env.CLAUDE_CODE_AUTO_MODE_SERVER = "0";
+    fs.writeFileSync(path.join(repo, ".claude", ".weave-parked.json"), JSON.stringify(legacyParked));
+    await runInstallerAt(home, ["on", "--claude", "--scope", "project"], { cwd: repo });
+    assert.equal(JSON.parse(fs.readFileSync(path.join(repo, ".claude", "settings.local.json"), "utf8")).env.CLAUDE_CODE_AUTO_MODE_SERVER, undefined);
+
     await runInstallerAt(home, ["off", "--claude", "--scope", "project"], { cwd: repo });
     const gitignore = fs.readFileSync(path.join(repo, ".gitignore"), "utf8");
     assert.match(gitignore, /^\.claude\/\.weave-parked\.json$/m);

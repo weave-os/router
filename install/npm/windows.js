@@ -755,8 +755,10 @@ function toggleClaude(mode, paths, root, scope) {
     const eventKey = readInstalledKey(paths, "claude", new Set());
     const trustedEndpoint = isTrustedEventEndpoint(eventEndpoint, paths, isProject) ? eventEndpoint : "";
     if (isProject) {
+      const parkedEnv = { ...(localSettings?.env || {}) };
+      delete parkedEnv.CLAUDE_CODE_AUTO_MODE_SERVER;
       const parked = {
-        env: { ...(localSettings?.env || {}) },
+        env: parkedEnv,
         weave_auto_selected: isClaudeWeaveAuto(localSettings?.model),
       };
       const nextLocal = { ...(localSettings || {}) };
@@ -818,6 +820,7 @@ function toggleClaude(mode, paths, root, scope) {
   for (const field of allowedParkedFields) {
     if (typeof rawParkedEnv[field] === "string") parkedEnv[field] = rawParkedEnv[field];
   }
+  if (parkedEnv.CLAUDE_CODE_AUTO_MODE_SERVER === "0") delete parkedEnv.CLAUDE_CODE_AUTO_MODE_SERVER;
   const parkedHasKey = /^X-Weave-Router-Key:\s*\S+/m.test(parkedEnv.ANTHROPIC_CUSTOM_HEADERS || "");
   if (!parkedHasKey && !hasClaudeKey(active)) {
     console.warn("Can't re-enable: the parked config has no router key. Re-run the installer to set up your router key.");
