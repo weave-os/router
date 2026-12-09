@@ -12,15 +12,16 @@ import (
 
 func fallbackFor(s *Service) dispatch.Fallback {
 	return dispatch.Fallback{
-		Coverage:    subscriptionCoverage{s},
-		Lanes:       subscriptionLanes{s},
-		Accounts:    subscriptionAccountPool{s: s},
-		Credentials: rescueCredentialPort{s},
-		Bindings:    rescueRoutingPort{s},
-		Diagnostics: fallbackDiagnostics{s},
-		Plans:       s.engine.ResolvePlans,
-		Executor:    func() (*dispatch.Executor, error) { return s.engine.ResolveExecutor(s.clock) },
-		Now:         s.clock.Now,
+		Coverage:      subscriptionCoverage{s},
+		Lanes:         subscriptionLanes{s},
+		Accounts:      subscriptionAccountPool{s: s},
+		Credentials:   rescueCredentialPort{s},
+		Bindings:      rescueRoutingPort{s},
+		Diagnostics:   fallbackDiagnostics{s},
+		BindingHealth: s.engine,
+		Plans:         s.engine.ResolvePlans,
+		Executor:      func() (*dispatch.Executor, error) { return s.engine.ResolveExecutor(s.clock) },
+		Now:           s.clock.Now,
 	}
 }
 

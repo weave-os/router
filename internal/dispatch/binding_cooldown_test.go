@@ -1,0 +1,108 @@
+package dispatch_test
+
+import (
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"weave-os/router/internal/dispatch"
+	"weave-os/router/internal/providers"
+	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/catalog"
+)
+
+func bindingNotFound(body string) error {
+	return &providers.UpstreamErrorResponse{Status: http.StatusNotFound, Body: []byte(body)}
+}
+
+func TestBindingCooldownClassifier(t *testing.T) {
+	cases := []struct {
+		name        string
+		err         error
+		consecutive int
+		want        bool
+	}{
+		{name: "model_not_found code", err: bindingNotFound(`{"code":"model_not_found"}`), consecutive: 1, want: true},
+		{name: "model not found", err: bindingNotFound(`{"message":"model not found"}`), consecutive: 1, want: true},
+		{name: "model does not exist", err: bindingNotFound(`{"message":"model does not exist"}`), consecutive: 1, want: true},
+		{name: "generic 404 first strike", err: bindingNotFound(`{"message":"route not found"}`), consecutive: 1},
+		{name: "generic 404 second consecutive strike", err: bindingNotFound(`{"message":"route not found"}`), consecutive: 2, want: true},
+		{name: "non 404", err: &providers.UpstreamErrorResponse{Status: http.StatusBadGateway}, consecutive: 2},
+		{name: "unbuffered 404", err: &providers.UpstreamStatusError{Status: http.StatusNotFound}, consecutive: 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, dispatch.ShouldStrikeBindingForTest(tc.err, tc.consecutive))
+		})
+	}
+}
+
+func TestBindingCooldownTracksKnownNonGatewayBindings(t *testing.T) {
+	engine := dispatch.NewEngine(nil)
+	now := time.Date(2026, 12, 3, 16, 0, 0, 0, time.UTC)
+	engine.ObserveBindingFailure(multiBindingModel, providers.ProviderFireworks, bindingNotFound(`{"code":"model_not_found"}`), now)
+	assert.True(t, engine.CooledProviders(multiBindingModel, now)[providers.ProviderFireworks])
+	assert.Empty(t, engine.CooledProviders("unknown-model", now))
+
+	engine.ClearBinding(multiBindingModel, providers.ProviderFireworks)
+	assert.Empty(t, engine.CooledProviders(multiBindingModel, now))
+
+	engine.ObserveBindingFailure(multiBindingModel, providers.ProviderFireworks, bindingNotFound(`{"message":"route not found"}`), now)
+	assert.Empty(t, engine.CooledProviders(multiBindingModel, now))
+	engine.ObserveBindingFailure(multiBindingModel, providers.ProviderFireworks, bindingNotFound(`{"message":"route not found"}`), now.Add(time.Second))
+	assert.True(t, engine.CooledProviders(multiBindingModel, now.Add(time.Second))[providers.ProviderFireworks])
+	assert.Empty(t, engine.CooledProviders(multiBindingModel, now.Add(5*time.Minute+time.Second)))
+}
+
+func TestOrderedBindingsCoolsOnlyOrderingAndPreservesSingleBindingPaths(t *testing.T) {
+	decision := router.Decision{Model: multiBindingModel, Provider: providers.ProviderFireworks}
+	cooled := map[string]bool{providers.ProviderFireworks: true}
+	keyedProviders := keyed(providers.ProviderFireworks, providers.ProviderOpenRouter)
+
+	t.Run("healthy sibling precedes cooled primary", func(t *testing.T) {
+		got := dispatch.OrderedBindings(dispatch.BindingRequest{Decision: decision, DeploymentKeyedProviders: keyedProviders, Cooled: cooled})
+		assert.Equal(t, []string{providers.ProviderOpenRouter, providers.ProviderFireworks}, providersOf(got))
+	})
+	t.Run("all cooled preserves order", func(t *testing.T) {
+		got := dispatch.OrderedBindings(dispatch.BindingRequest{Decision: decision, DeploymentKeyedProviders: keyedProviders, Cooled: map[string]bool{providers.ProviderFireworks: true, providers.ProviderOpenRouter: true}})
+		assert.Equal(t, []string{providers.ProviderFireworks, providers.ProviderOpenRouter}, providersOf(got))
+	})
+	t.Run("nil deployment set keeps soft primary", func(t *testing.T) {
+		got := dispatch.OrderedBindings(dispatch.BindingRequest{Decision: decision, Cooled: cooled})
+		assert.Equal(t, []string{providers.ProviderFireworks}, providersOf(got))
+	})
+	t.Run("excluded binding stays excluded", func(t *testing.T) {
+		got := dispatch.OrderedBindings(dispatch.BindingRequest{Decision: decision, DeploymentKeyedProviders: keyedProviders, Excluded: keyed(providers.ProviderFireworks), Cooled: cooled})
+		assert.Equal(t, []string{providers.ProviderOpenRouter}, providersOf(got))
+	})
+	t.Run("customer keyed binding remains first", func(t *testing.T) {
+		got := dispatch.OrderedBindings(dispatch.BindingRequest{Decision: decision, DeploymentKeyedProviders: keyedProviders, CustomerKeyedProviders: keyed(providers.ProviderOpenRouter), Cooled: cooled})
+		require.Len(t, got, 2)
+		assert.Equal(t, providers.ProviderOpenRouter, got[0].Provider)
+	})
+	t.Run("selected cooled arm yields to a healthy sibling", func(t *testing.T) {
+		binding, ok := catalog.BindingFor(multiBindingModel, providers.ProviderFireworks)
+		require.True(t, ok)
+		selected := decision
+		selected.Metadata = &router.RoutingMetadata{SelectedArmID: "synthetic-arm", SelectedUpstreamID: catalog.UpstreamIDFor(multiBindingModel, binding.UpstreamID), BindingIndex: 0}
+		got := dispatch.OrderedBindings(dispatch.BindingRequest{Decision: selected, DeploymentKeyedProviders: keyedProviders, Cooled: cooled})
+		assert.Equal(t, []string{providers.ProviderOpenRouter, providers.ProviderFireworks}, providersOf(got))
+	})
+	t.Run("image filtering never restores the cooled primary", func(t *testing.T) {
+		got := dispatch.OrderedBindings(dispatch.BindingRequest{Decision: router.Decision{Model: imageCappedModel, Provider: providers.ProviderDeepInfra}, DeploymentKeyedProviders: keyed(providers.ProviderDeepInfra, providers.ProviderOpenRouter), Cooled: map[string]bool{providers.ProviderDeepInfra: true}, ImageCount: 17})
+		assert.Equal(t, []string{providers.ProviderOpenRouter}, providersOf(got))
+	})
+	t.Run("known single binding and forced paths stay available", func(t *testing.T) {
+		for _, forced := range []bool{false, true} {
+			got := dispatch.OrderedBindings(dispatch.BindingRequest{Decision: decision, DeploymentKeyedProviders: keyed(providers.ProviderFireworks), Cooled: cooled, UserForced: forced, ForceModel: forced})
+			assert.Equal(t, []string{providers.ProviderFireworks}, providersOf(got))
+		}
+	})
+	t.Run("unknown binding keeps primary fallback", func(t *testing.T) {
+		got := dispatch.OrderedBindings(dispatch.BindingRequest{Decision: router.Decision{Model: "synthetic-unknown", Provider: providers.ProviderFireworks}, DeploymentKeyedProviders: keyed(providers.ProviderOpenRouter), Cooled: cooled})
+		assert.Equal(t, []string{providers.ProviderFireworks}, providersOf(got))
+	})
+}

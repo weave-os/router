@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	multiBindingModel = "deepseek/deepseek-v4-pro"
+	multiBindingModel = "moonshotai/kimi-k2.6"
 	imageCappedModel  = "xiaomi/mimo-v2.6-pro"
 )
 

@@ -24,6 +24,7 @@ type Engine struct {
 	deployment            policy.DeploymentPolicyConfig
 	gatewayCaps           GatewayCapabilities
 	unservedGatewayModels sync.Map
+	bindingCooldowns      bindingCooldowns
 	retrySleep            func(context.Context, time.Duration) error
 }
 
