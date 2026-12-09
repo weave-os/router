@@ -54,6 +54,43 @@ func (i *issuedClaudeTokens) VerifySubscriptionAccessToken(_ context.Context, pr
 	return identity, nil
 }
 
+const (
+	accountA      = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	accountB      = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+	organizationA = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	organizationB = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+)
+
+func claudeTokenExchange(issued *issuedClaudeTokens) gin.HandlerFunc {
+	var exchanges atomic.Int32
+	return func(c *gin.Context) {
+		attempt := exchanges.Add(1)
+		accountID := accountA
+		organizationID := organizationA
+		email := "account@example.test"
+		if attempt == 2 {
+			email = "changed@example.test"
+		}
+		if attempt == 3 {
+			organizationID = organizationB
+		}
+		if attempt == 4 {
+			accountID = accountB
+			organizationID = organizationB
+		}
+		accessToken := fmt.Sprintf("access-fixture-%d", attempt)
+		issued.issue(accessToken, auth.SubscriptionAccessTokenIdentity{
+			ExternalAccountID: subscriptions.ClaudeExternalAccountID(accountID, organizationID), DisplayName: email,
+		})
+		c.JSON(http.StatusOK, gin.H{
+			"access_token": accessToken, "refresh_token": fmt.Sprintf("refresh-fixture-%d", attempt), "expires_in": 31536000,
+			"account":      gin.H{"uuid": accountID, "email_address": email},
+			"organization": gin.H{"uuid": organizationID, "name": "Test Org"},
+		})
+
+	}
+}
+
 func TestClaudeLoginReconnectsThroughAPIAndPostgres(t *testing.T) {
 	dsn := os.Getenv("ROUTER_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -104,11 +141,6 @@ func TestClaudeLoginReconnectsThroughAPIAndPostgres(t *testing.T) {
 	svc := auth.NewService(nil, nil, nil, nil, auth.NoOpAPIKeyCache{}, nil, time.Now).
 		WithEncryptor(encryptor).WithSubscriptionAccounts(repo).WithCredentialSubjectLookup(enrollmentSubjectLookup{queries})
 
-	const accountA = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
-	const accountB = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
-	const organizationA = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
-	const organizationB = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
-	var exchanges atomic.Int32
 	issued := &issuedClaudeTokens{identities: map[string]auth.SubscriptionAccessTokenIdentity{}}
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
@@ -116,31 +148,7 @@ func TestClaudeLoginReconnectsThroughAPIAndPostgres(t *testing.T) {
 		payload := base64.RawURLEncoding.EncodeToString([]byte(`{"https://api.openai.com/auth":{"chatgpt_account_id":"chatgpt-fixture","chatgpt_user_id":"codex-user-fixture"}}`))
 		c.JSON(http.StatusOK, gin.H{"access_token": "eyJhbGciOiJSUzI1NiJ9." + payload + ".sig", "refresh_token": c.PostForm("refresh_token")})
 	})
-	router.POST("/oauth/token", func(c *gin.Context) {
-		attempt := exchanges.Add(1)
-		accountID := accountA
-		organizationID := organizationA
-		email := "account@example.test"
-		if attempt == 2 {
-			email = "changed@example.test"
-		}
-		if attempt == 3 {
-			organizationID = organizationB
-		}
-		if attempt == 4 {
-			accountID = accountB
-			organizationID = organizationB
-		}
-		accessToken := fmt.Sprintf("access-fixture-%d", attempt)
-		issued.issue(accessToken, auth.SubscriptionAccessTokenIdentity{
-			ExternalAccountID: subscriptions.ClaudeExternalAccountID(accountID, organizationID), DisplayName: email,
-		})
-		c.JSON(http.StatusOK, gin.H{
-			"access_token": accessToken, "refresh_token": fmt.Sprintf("refresh-fixture-%d", attempt), "expires_in": 31536000,
-			"account":      gin.H{"uuid": accountID, "email_address": email},
-			"organization": gin.H{"uuid": organizationID, "name": "Test Org"},
-		})
-	})
+	router.POST("/oauth/token", claudeTokenExchange(issued))
 	group := router.Group("", func(c *gin.Context) {
 		key := keys[c.GetHeader(auth.RouterKeyHeader)]
 		if key == nil {
