@@ -644,20 +644,32 @@ check_credential_file() {
   if [ "$scope" = project ] || [ -n "$install_dir" ]; then
     refuse_tracked_credential_files "$base" "$relative"
   else
-    local probe="$base/$relative" file_dir file_rel
+    local probe="$base/$relative" file_dir file_relative parent
     case "$probe" in /*) ;; *) probe="$PWD/$probe" ;; esac
     file_dir="$(dirname "$probe")"
-    file_rel="$(basename "$probe")"
-    while [ ! -d "$file_dir" ]; do file_rel="$(basename "$file_dir")/$file_rel"; file_dir="$(dirname "$file_dir")"; done
-    file_dir="$(cd -P "$file_dir" && pwd)"
+    file_relative="$(basename "$probe")"
+    while [ ! -d "$file_dir" ]; do file_relative="$(basename "$file_dir")/$file_relative"; file_dir="$(dirname "$file_dir")"; done
+    if ! file_dir="$(cd -P "$file_dir" 2>/dev/null && pwd)" || [ -z "$file_dir" ]; then
+      err "Cannot safely inspect the Git index for $relative; refusing to write."
+      exit 1
+    fi
     probe="$file_dir"
     while :; do
       if [ -e "$probe/.git" ] || [ -L "$probe/.git" ]; then
-        refuse_tracked_credential_files "$file_dir" "$file_rel"
-        break
+        if command -v git >/dev/null 2>&1 && ! git -C "$probe" rev-parse --show-toplevel >/dev/null 2>&1; then
+          err "Cannot safely inspect the Git index for $relative; refusing to write."
+          exit 1
+        fi
+        refuse_tracked_credential_files "$probe" "$file_relative"
       fi
       [ "$probe" = / ] && break
-      probe="$(dirname "$probe")"
+      file_relative="$(basename "$probe")/$file_relative"
+      parent="$(dirname "$probe")"
+      if [ "$parent" = "$probe" ]; then
+        err "Cannot safely inspect the Git index for $relative; refusing to write."
+        exit 1
+      fi
+      probe="$parent"
     done
   fi
 }
