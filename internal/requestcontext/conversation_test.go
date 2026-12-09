@@ -51,16 +51,18 @@ func TestCanonicalConversationIdentityGolden(t *testing.T) {
 func TestFreeHandConversationIdentity(t *testing.T) {
 	const sessionID = "12345678-1234-1234-1234-123456789abc"
 	for _, tc := range []struct {
-		name, userAgent, clientSession, standardSession, want, wantApp string
+		name, userAgent, appHeader, clientSession, standardSession, want, wantApp string
 	}{
-		{"FreeHand tool follow-up", "freehand/0.1.5", sessionID, "", sessionID, requestcontext.ClientAppFreeHand},
-		{"standard header wins", "freehand/0.1.5", sessionID, "canonical", "canonical", requestcontext.ClientAppFreeHand},
-		{"oversized FreeHand header is ignored", "freehand/0.1.5", strings.Repeat("a", 129), "", "", requestcontext.ClientAppFreeHand},
-		{"other clients cannot use the alias", "other/1.0", sessionID, "", "", ""},
+		{"FreeHand tool follow-up", "freehand/0.1.5", "", sessionID, "", sessionID, requestcontext.ClientAppFreeHand},
+		{"eval keeps the FreeHand session", "", requestcontext.EvalClientAppPrefix + requestcontext.ClientAppFreeHand, sessionID, "", sessionID, "eval"},
+		{"standard header wins", "freehand/0.1.5", "", sessionID, "canonical", "canonical", requestcontext.ClientAppFreeHand},
+		{"oversized FreeHand header is ignored", "freehand/0.1.5", "", strings.Repeat("a", 129), "", "", requestcontext.ClientAppFreeHand},
+		{"other clients cannot use the alias", "other/1.0", "", sessionID, "", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			headers := make(http.Header)
 			headers.Set("User-Agent", tc.userAgent)
+			headers.Set("X-App", tc.appHeader)
 			headers.Set("session_id", tc.clientSession)
 			headers.Set("Session-Id", tc.standardSession)
 			assert.Equal(t, tc.want, requestcontext.CanonicalConversationID(headers, []byte(`{"input":"compacted follow-up"}`), requestcontext.ConversationResponses))

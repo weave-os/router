@@ -37,8 +37,8 @@ func SessionIDFromHeaders(headers http.Header) string {
 			return id
 		}
 	}
-	// FreeHand sends an underscore; keep canonical headers ahead of its alias.
-	if NormalizeClientApp(headers.Get("X-App"), headers.Get("User-Agent")) == ClientAppFreeHand {
+	xApp, _ := splitEvalClientApp(headers.Get("X-App"))
+	if NormalizeClientApp(xApp, headers.Get("User-Agent")) == ClientAppFreeHand {
 		return NormalizeClientIdentifier(headers.Get("session_id"))
 	}
 	return ""
