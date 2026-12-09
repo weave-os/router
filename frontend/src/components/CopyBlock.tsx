@@ -6,7 +6,7 @@ import { copyToClipboard } from "@/shared/tools/clipboard";
 
 import { Check, Copy } from "lucide-react";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 interface CopyBlockProps {
   value: string;
@@ -25,11 +25,16 @@ export function CopyBlock({ value, title }: CopyBlockProps) {
   // the clipboard holds a command it doesn't.
   const [copiedValue, setCopiedValue] = useState<string | null>(null);
   const [failedValue, setFailedValue] = useState<string | null>(null);
+  const latestAttempt = useRef(0);
   const copied = copiedValue === value;
 
   async function handleCopy() {
-    if (!(await copyToClipboard(value))) {
-      setCopiedValue(null);
+    const attempt = ++latestAttempt.current;
+    setCopiedValue(null);
+    const succeeded = await copyToClipboard(value);
+    if (attempt !== latestAttempt.current) return;
+
+    if (!succeeded) {
       setFailedValue(value);
       return;
     }
@@ -37,7 +42,7 @@ export function CopyBlock({ value, title }: CopyBlockProps) {
     setFailedValue(null);
     setCopiedValue(value);
     setTimeout(() => {
-      setCopiedValue(current => (current === value ? null : current));
+      if (attempt === latestAttempt.current) setCopiedValue(null);
     }, 2000);
   }
 
@@ -57,11 +62,9 @@ export function CopyBlock({ value, title }: CopyBlockProps) {
         {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
         {copied ? "Copied" : "Copy"}
       </Button>
-      {failedValue === value && (
-        <p role="status" className="mt-1 text-xs text-muted-foreground">
-          Couldn’t copy. Select the text and copy it manually.
-        </p>
-      )}
+      <p role="status" className="mt-1 text-xs text-muted-foreground empty:mt-0">
+        {failedValue === value ? "Couldn’t copy. Select the text and copy it manually." : ""}
+      </p>
     </div>
   );
 }
