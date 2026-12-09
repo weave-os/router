@@ -1,13 +1,12 @@
 package middleware
 
 import (
-	"weave-os/router/internal/auth"
 	"weave-os/router/internal/requestcontext"
 
 	"github.com/gin-gonic/gin"
 )
 
-func WithCallerSubscriber(svc *auth.Service) gin.HandlerFunc {
+func WithCallerSubscriber() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		apiKey := APIKeyFrom(c)
 		if apiKey == nil {
