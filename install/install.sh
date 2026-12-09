@@ -4925,7 +4925,10 @@ run_login_claude() {
     || { err "Claude token exchange failed."; exit 1; }
   access_token="$(printf '%s' "$token_response" | jq -r '.access_token // empty')"
   expires_in="$(printf '%s' "$token_response" | jq -r '.expires_in | select(type == "number" and . > 0 and . <= 31536000) | floor' 2>/dev/null || true)"
-  [ -n "$access_token" ] && [ -n "$expires_in" ] || { err "Claude token exchange returned no one-year login; subscription was not enrolled."; exit 1; }
+  if [ -z "$access_token" ] || [ -z "$expires_in" ]; then
+    err "Claude token exchange returned no one-year login; subscription was not enrolled."
+    exit 1
+  fi
   expires_at="$(jq -nr --argjson seconds "$expires_in" '(now + $seconds) | floor | todate')"
   account_uuid="$(printf '%s' "$token_response" | jq -er '.account.uuid | select(type == "string" and test("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")) | ascii_downcase' 2>/dev/null)" \
     || { err "Claude token exchange returned no valid account UUID; subscription was not enrolled. Update the installer and try again."; exit 1; }
