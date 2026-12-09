@@ -21,6 +21,10 @@ func TestResolveBindingPreferring(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, providers.ProviderAnthropic, b.Provider, "otherwise the first available binding is used")
 
+	b, ok = catalog.ResolveBindingPreferring("claude-opus-5-5", providers.ProviderOpenAIGateway, map[string]struct{}{providers.ProviderAnthropic: {}, providers.ProviderOpenAIGateway: {}})
+	require.True(t, ok)
+	assert.Equal(t, providers.ProviderAnthropic, b.Provider, "a preferred provider from another wire family does not take the binding")
+
 	_, ok = catalog.ResolveBindingPreferring("claude-sonnet-5-5", providers.ProviderDeepInfra, map[string]struct{}{})
 	assert.False(t, ok)
 }
