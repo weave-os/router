@@ -2079,7 +2079,7 @@ snapshot_rotated_config() {
     if [ -e "$path" ]; then
       cp -p "$path" "$rotate_snapshot_dir/$index" || return 1
     else
-      rotate_snapshot_absent[$index]=1
+      rotate_snapshot_absent[index]=1
     fi
     index=$((index + 1))
   done
