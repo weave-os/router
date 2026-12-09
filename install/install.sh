@@ -554,6 +554,157 @@ refuse_if_symlink() {
   fi
 }
 
+# Project credential files must remain private even when .gitignore already
+# contains them: ignoring a tracked file does not remove it from the index.
+refuse_tracked_credential_files() {
+  local dir="$1" rel="$2" probe top git_error tracked
+  while [ ! -d "$dir" ]; do dir="$(dirname "$dir")"; done
+  dir="$(cd -P "$dir" && pwd)"
+  probe="$dir"
+  if ! command -v git >/dev/null 2>&1; then
+    while :; do
+      [ -e "$probe/.git" ] || [ -L "$probe/.git" ] || {
+        [ "$probe" = "/" ] && return 0
+        probe="$(dirname "$probe")"
+        continue
+      }
+      err "Cannot safely inspect the Git index for $rel: Git is unavailable. Refusing to write."
+      exit 1
+    done
+  fi
+  if ! git_error="$(LC_ALL=C git -C "$dir" rev-parse --show-toplevel 2>&1)"; then
+    case "$git_error" in
+      *'not a git repository'*) return 0 ;;
+    esac
+    err "Cannot safely inspect the Git index for $rel; refusing to write."
+    exit 1
+  fi
+  top="$git_error"
+  case "$dir" in "$top") probe="$rel" ;; "$top"/*) probe="${dir#"$top"/}/$rel" ;; *) probe="$rel" ;; esac
+  if ! tracked="$(git -C "$top" ls-files -- ":(literal)$probe" 2>/dev/null)"; then
+    err "Cannot safely inspect the Git index for $rel; refusing to write."
+    exit 1
+  fi
+  if [ -n "$tracked" ]; then
+    err "Credential file $rel is already tracked by Git; refusing to write. Run git rm --cached on the file first (adding it to .gitignore alone does not untrack it)."
+    exit 1
+  fi
+}
+
+# User config may be deliberately linked into a dotfiles checkout. Resolve the
+# destination rather than treating a link as unsafe merely because it exists.
+refuse_repo_symlinked_credential_file() {
+  local path="$1" label="$2" rest component link physical=/ found=false hops=0 probe output
+  case "$path" in /*) rest="${path#/}" ;; *) rest="${PWD#/}/$path" ;; esac
+  while [ -n "$rest" ]; do
+    component="${rest%%/*}"
+    if [ "$component" = "$rest" ]; then rest=""; else rest="${rest#*/}"; fi
+    case "$component" in ''|.) continue ;; ..) physical="$(dirname "$physical")"; continue ;; esac
+    probe="${physical%/}/$component"
+    if [ -L "$probe" ]; then
+      found=true
+      hops=$((hops + 1))
+      if [ "$hops" -gt 40 ] || ! link="$(readlink "$probe")"; then
+        err "Cannot safely resolve symlink for $label; refusing to write."
+        exit 1
+      fi
+      case "$link" in /*) physical=/; link="${link#/}" ;; esac
+      rest="$link${rest:+/$rest}"
+    else
+      physical="$probe"
+    fi
+  done
+  [ "$found" = true ] || return 0
+  while [ ! -d "$physical" ]; do physical="$(dirname "$physical")"; done
+  if command -v git >/dev/null 2>&1; then
+    if output="$(LC_ALL=C git -C "$physical" rev-parse --show-toplevel 2>&1)"; then
+      err "Credential file $label resolves through a symlink into a Git repository; refusing to write. Move it outside the repository or remove the symlink."
+      exit 1
+    fi
+    case "$output" in *'not a git repository'*) return 0 ;; esac
+    err "Cannot safely inspect the Git index for symlinked credential file $label; refusing to write."
+    exit 1
+  fi
+  while :; do
+    if [ -e "$physical/.git" ] || [ -L "$physical/.git" ]; then
+      err "Cannot safely inspect the Git index for symlinked credential file $label: Git is unavailable. Refusing to write."
+      exit 1
+    fi
+    [ "$physical" = / ] && return 0
+    physical="$(dirname "$physical")"
+  done
+}
+
+check_credential_file() {
+  local base="$1" relative="$2"
+  # This complements the existing hostile-project symlink checks, which also
+  # protect non-credential files; uninstall retains its own containment rules.
+  refuse_repo_symlinked_credential_file "$base/$relative" "$relative"
+  if [ "$scope" = project ] || [ -n "$install_dir" ]; then
+    refuse_tracked_credential_files "$base" "$relative"
+  fi
+}
+
+check_target_credential_files() {
+  local selected="$1" base="$2"
+  case "$selected" in
+    claude)
+      if [ "$scope" = project ] && [ -z "$install_dir" ]; then
+        check_credential_file "$base" .claude/settings.local.json
+      else
+        check_credential_file "$base" .claude/settings.json
+      fi
+      check_credential_file "$base" .claude/.weave-parked.json
+      if [ "$scope" = user ] && [ -z "$install_dir" ]; then check_credential_file "$base" .claude/weave-beta.json; fi
+      ;;
+    codex) check_credential_file "$base" .codex/config.toml ;;
+    opencode)
+      if [ "$scope" = user ] && [ -z "$install_dir" ]; then
+        if [ -n "${XDG_CONFIG_HOME:-}" ]; then
+          check_credential_file "$XDG_CONFIG_HOME" opencode/opencode.json
+        else
+          check_credential_file "$base" .config/opencode/opencode.json
+        fi
+      else
+        check_credential_file "$base" opencode.json
+      fi ;;
+    pi)
+      if [ "$scope" = user ] && [ -z "$install_dir" ]; then
+        check_credential_file "$base" .pi/agent/models.json
+        check_credential_file "$base" .pi/agent/.weave_router_key
+      else
+        check_credential_file "$base" .pi/models.json
+        check_credential_file "$base" .pi/.weave_router_key
+      fi ;;
+    copilot)
+      if [ -z "$install_dir" ] && [ -n "${COPILOT_HOME:-}" ]; then
+        check_credential_file "$COPILOT_HOME" providers.json
+      else
+        check_credential_file "$base" .copilot/providers.json
+      fi ;;
+    antigravity) check_credential_file "$base" .weave/antigravity/router_key ;;
+    claude-desktop) check_credential_file "$base" .weave-router/desktop-shim/config.json ;;
+  esac
+}
+
+credential_safety_preflight() {
+  local selected="$1" base
+  if [ -n "$install_dir" ]; then
+    base="$install_dir"
+  elif [ "$scope" = project ]; then
+    base="${project_dir:-$PWD}"
+    if command -v git >/dev/null 2>&1; then
+      base="$(git -C "$base" rev-parse --show-toplevel 2>/dev/null)" || base="${project_dir:-$PWD}"
+    fi
+  else
+    base="$HOME"
+  fi
+  check_target_credential_files "$selected" "$base"
+  if [ "$scope" = user ] && [ -z "$install_dir" ] && { [ "$mode" = install ] || [ "$mode" = setup ]; }; then
+    refuse_repo_symlinked_credential_file "$HOME/.weave/router-keys" .weave/router-keys
+  fi
+}
+
 # The marker is part of the installed script, so a user-owned script at the
 # same conventional path can be distinguished from one managed by the router.
 CLAUDE_STATUSLINE_MARKER="# Claude Code statusline for the Weave Router."
@@ -1968,6 +2119,8 @@ if [ "$mode" = "setup" ]; then
   [ "$quiet" = "true" ] && setup_args+=(--quiet)
   [ "$attribution" = "false" ] && setup_args+=(--no-attribution)
   [ "$rotate_key" = "true" ] && setup_args+=(--rotate-key)
+  [ "$setup_claude" != "true" ] || credential_safety_preflight claude
+  [ "$setup_codex" != "true" ] || credential_safety_preflight codex
   # With both clients, the Claude run leaves its key and identity in a private
   # handoff file so the Codex run doesn't ask again. The key travels by file
   # and environment, never argv.
@@ -2510,6 +2663,8 @@ else
       ;;
   esac
 fi
+
+credential_safety_preflight "$target"
 
 if [ "$target" = "claude" ]; then
   statusline_install="true"

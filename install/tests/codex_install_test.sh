@@ -1114,3 +1114,4 @@ assert lines.index("# --- END OTHER TOOL ---") < lines.index("# >>> weave-router
 PY
 
 echo "Codex installer routing regression tests passed"
+bash "$script_dir/credential_safety_test.sh"

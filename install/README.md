@@ -1057,3 +1057,18 @@ Snapshots refresh asynchronously from the existing authenticated session-cost re
 Set `WEAVE_STATUSLINE_CONTEXT=0` (Claude) or `WEAVE_CODEX_STATUS_CONTEXT=0` (Codex) to hide context. Codex's savings opt-out remains independent. Older Router versions omit the optional snapshot and keep existing indicators. The scripts and installer heredocs are tested for parity.
 
 Payload contracts checked against [Claude's official status-line fields](https://code.claude.com/docs/en/statusline) and [Codex's hook types](https://github.com/openai/codex/blob/main/codex-rs/hooks/src/types.rs). These are schema/source checks with synthetic fixtures, not an interactive pilot of every client release. Run `make test-statusline` and `make test-install` for offline checks. Live Claude status-line and Codex terminal refresh/compaction checks remain part of release verification.
+
+### Credential safety in Git repositories
+
+The Unix installer refuses to write a router key into a project config file
+that is already tracked by Git. Adding a tracked file to `.gitignore` does not
+remove it from the index; run `git rm --cached <file>` first, then retry the
+installer. Project installs also refuse config paths that resolve through a
+symlink into a Git repository.
+
+User-scope installs refuse to write through a credential-bearing config file,
+parent directory, or `$HOME` symlink that resolves into a Git repository (for
+example, a dotfiles checkout). A symlink outside a repository is allowed. If
+Git is unavailable while a `.git` directory or worktree pointer is present up
+the path, the installer refuses rather than guessing whether the file is
+tracked; install outside that repository or make Git available.
