@@ -25,6 +25,12 @@ func IsRequestLimitRejection(err error) bool {
 	return errors.Is(err, ErrContextWindowExceeded) || errors.Is(err, ErrImageLimitExceeded)
 }
 
+func IsPolicyRejection(err error) bool {
+	return IsRequestLimitRejection(err) ||
+		errors.Is(err, ErrNoRoutableModels) ||
+		errors.Is(err, ErrNoEligibleArm)
+}
+
 func emptyCandidateError(diagnostics []Diagnostic) error {
 	if slices.ContainsFunc(diagnostics, func(d Diagnostic) bool { return d.Reason == ExclusionContextWindow }) {
 		return ErrContextWindowExceeded

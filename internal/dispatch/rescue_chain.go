@@ -14,15 +14,15 @@ import (
 	"weave-os/router/internal/translate"
 )
 
-func isPolicyRejection(err error) bool {
-	return policy.IsRequestLimitRejection(err) ||
-		errors.Is(err, policy.ErrNoRoutableModels) ||
-		errors.Is(err, policy.ErrNoEligibleArm) ||
-		errors.Is(err, router.ErrAllowlistEmptiesPool)
+func isNonRetryableRouterRejection(err error) bool {
+	return policy.IsPolicyRejection(err) ||
+		router.IsRoutingRejection(err) ||
+		errors.Is(err, ErrTargetMismatch) ||
+		errors.Is(err, ErrAuthorizationDenied)
 }
 
 func isRetryableDispatchFailure(err error) bool {
-	return !isPolicyRejection(err) && providers.IsRetryable(err)
+	return !isNonRetryableRouterRejection(err) && providers.IsRetryable(err)
 }
 
 type RescueChain struct {

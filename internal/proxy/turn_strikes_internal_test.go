@@ -238,6 +238,11 @@ func TestSiblingRescueDoesNotRetryOrStrikePolicyRejections(t *testing.T) {
 		"no routable models":      fmt.Errorf("hmm_embedding: no eligible candidate: %w", policy.ErrNoRoutableModels),
 		"no eligible arm":         fmt.Errorf("hmm_embedding: arm selection: %w", policy.ErrNoEligibleArm),
 		"allowlist empties pool":  router.ErrAllowlistEmptiesPool,
+		"no eligible provider":    router.ErrNoEligibleProvider,
+		"policy pin unavailable":  router.ErrPolicyPinUnavailable,
+		"invalid routing knobs":   router.ErrInvalidRoutingKnobs,
+		"target mismatch":         dispatch.ErrTargetMismatch,
+		"authorization denied":    dispatch.ErrAuthorizationDenied,
 	} {
 		t.Run(name, func(t *testing.T) {
 			primary := &policyRejectionClient{err: rejection}
