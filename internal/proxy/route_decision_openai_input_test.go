@@ -99,7 +99,7 @@ func TestRouteOpenAIRequest_RejectsInputItCannotRoute(t *testing.T) {
 	}
 }
 
-func TestRouteOpenAIRequest_RoutesImageOnlyInput(t *testing.T) {
+func TestRouteOpenAIRequest_RoutesMediaOnlyInput(t *testing.T) {
 	svc := newOpenModelRouteDecisionSvc(&fakeRouter{decision: openModelRouteDecision(openModelFlash, 0.9)}, newFakePinStore())
 	ctx, headers := routeDecisionRosterCtx("")
 	decider := proxy.NewOpenAIRouteDecider(svc)
@@ -110,6 +110,9 @@ func TestRouteOpenAIRequest_RoutesImageOnlyInput(t *testing.T) {
 	}{
 		{router.EndpointOpenAIChat, `{"model":"weave-auto","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"https://example.com/a.png"}}]}]}`},
 		{router.EndpointOpenAIResponses, `{"model":"weave-auto","input":[{"role":"user","content":[{"type":"input_image","image_url":"https://example.com/a.png"}]}]}`},
+		{router.EndpointOpenAIChat, `{"model":"weave-auto","messages":[{"role":"user","content":[{"type":"input_audio","input_audio":{"data":"AAAA","format":"wav"}}]}]}`},
+		{router.EndpointOpenAIChat, `{"model":"weave-auto","messages":[{"role":"user","content":[{"type":"file","file":{"file_id":"file-1"}}]}]}`},
+		{router.EndpointOpenAIResponses, `{"model":"weave-auto","input":[{"role":"user","content":[{"type":"input_file","file_id":"file-1"}]}]}`},
 	} {
 		_, err := decider.RouteOpenAIRequest(ctx, tc.endpoint, []byte(tc.body), headers)
 		require.NoError(t, err, tc.body)

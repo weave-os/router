@@ -63,13 +63,15 @@ func (in routeInput) parse(body []byte) (*translate.RequestEnvelope, router.Tran
 	if err != nil {
 		return nil, router.TranslationRequirements{}, err
 	}
-	if in.endpoint != router.EndpointAnthropicMessages && len(env.ConversationMessages()) == 0 && env.ImageCount()+in.imageCount == 0 {
+	requirements := in.requirements
+	if !in.converted {
+		requirements = env.TranslationRequirements(in.endpoint)
+	}
+	carriesMedia := in.imageCount > 0 || requirements.Images || requirements.Audio || requirements.Files
+	if in.endpoint != router.EndpointAnthropicMessages && len(env.ConversationMessages()) == 0 && !carriesMedia {
 		return nil, router.TranslationRequirements{}, fmt.Errorf("%w: no readable conversation", router.ErrRouteInputInvalid)
 	}
-	if in.converted {
-		return env, in.requirements, nil
-	}
-	return env, env.TranslationRequirements(in.endpoint), nil
+	return env, requirements, nil
 }
 
 func routeSurfaceProvider(endpoint router.TranslationEndpoint) string {
