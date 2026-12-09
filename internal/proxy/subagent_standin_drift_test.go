@@ -26,7 +26,7 @@ func TestStandInDriftInstallShell(t *testing.T) {
 func TestStandInDriftWindowsInstaller(t *testing.T) {
 	script, err := os.ReadFile(filepath.Join("..", "..", "install", "npm", "windows.js"))
 	require.NoError(t, err)
-	option := regexp.MustCompile(`(?s)\{[^{}]*model\s*:\s*["']weave-auto\[1m\]["'][^{}]*label\s*:\s*["']Weave Auto["'][^{}]*\}`).Find(script)
+	option := regexp.MustCompile(`(?m)^const claudeWeaveAutoOption\s*=\s*\{[^\n]*label\s*:\s*["']Weave Auto["'][^\n]*\};`).Find(script)
 	require.NotNil(t, option, "Weave Auto option not found")
 	match := regexp.MustCompile(`behavesAs\s*:\s*["']([^"']+)["']`).FindSubmatch(option)
 	require.Len(t, match, 2, "Weave Auto behavesAs missing")
