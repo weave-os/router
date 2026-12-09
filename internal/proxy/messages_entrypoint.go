@@ -63,8 +63,7 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 	}
 	ctx, parsed, parseErr := parseMessagesAndClearStandIn(ctx, s, strategy, body)
 	if parseErr != nil {
-		log.Error("Failed to parse Anthropic request", "err", parseErr)
-		return fmt.Errorf("parse request: %w", parseErr)
+		return parseErr
 	}
 	env, body, modelVariant1M := parsed.Envelope, parsed.Body, parsed.ModelVariant1M
 	if claims := conversation.PiSessionFromContext(ctx); claims != nil && !piSessionMatches(ctx, claims, env) {
@@ -276,7 +275,8 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 func parseMessagesAndClearStandIn(ctx context.Context, s *Service, strategy router.Strategy, body []byte) (context.Context, ingress.MessagesRequest, error) {
 	parsed, err := s.ingress.Anthropic.ParseMessages(ctx, body)
 	if err != nil {
-		return ctx, parsed, err
+		observability.FromContext(ctx).Error("Failed to parse Anthropic request", "err", err)
+		return ctx, parsed, fmt.Errorf("parse request: %w", err)
 	}
 	mode := auth.RoutingPolicyFrom(ctx).Mode
 	_, blindActive := auth.BlindExperimentFrom(ctx)
