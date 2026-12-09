@@ -80,8 +80,8 @@ class ArmSummary:
     # included in router_billed_usd / tap_cost_usd so totals are not understated.
     unattributed_router_billed_usd: float | None
     unattributed_tap_cost_usd: float | None
-    # True when any untrusted trial could not be fully attributed; Cost/ $/trial
-    # must stay blank rather than publishing a partial or list-price figure.
+    # True when any untrusted trial could not be fully attributed; blocks list-price
+    # fallback and marks published billed totals as incomplete.
     suppress_list_price_fallback: bool
     n_beta_acknowledged: int | None
     tap_cost_usd: float | None
@@ -403,15 +403,15 @@ def arm_spend_usd(summary: ArmSummary) -> float | None:
     """What the arm actually cost: router-billed for routed arms, the tap's
     OpenRouter ``usage.cost`` for tap arms, Codex's own list-price total otherwise.
 
-    Incomplete untrusted recovery blanks the published spend entirely so a
-    partial total is never treated as the arm's whole cost.
+    Incomplete untrusted recovery blocks unverified list-price fallback while
+    still returning recovered billed totals (rendered with an incomplete marker).
     """
-    if summary.suppress_list_price_fallback:
-        return None
     if summary.router_billed_usd is not None:
         return summary.router_billed_usd
     if summary.tap_cost_usd is not None:
         return summary.tap_cost_usd
+    if summary.suppress_list_price_fallback:
+        return None
     return summary.agent_cost_usd
 
 

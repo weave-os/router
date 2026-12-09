@@ -222,7 +222,7 @@ def test_conflicting_untrusted_stream_ids_are_owned_deterministically(
         assert "spend was recovered by another arm" in render_markdown(report)
 
 
-def test_partial_recovery_blanks_published_arm_spend(
+def test_partial_recovery_publishes_billed_spend_as_incomplete(
     tmp_path: Path, write_trial: TrialWriter
 ) -> None:
     job = tmp_path / "run--router"
@@ -254,8 +254,10 @@ def test_partial_recovery_blanks_published_arm_spend(
     (summary,) = report.arms
     assert summary.router_billed_usd == pytest.approx(5.0)
     assert summary.suppress_list_price_fallback is True
-    assert arm_spend_usd(summary) is None
-    assert "incomplete" in render_markdown(report)
+    assert arm_spend_usd(summary) == pytest.approx(5.0)
+    markdown = render_markdown(report)
+    assert "$5.00 router-billed" in markdown
+    assert "(incomplete)" in markdown
 
 
 def test_claimed_elsewhere_requires_matching_rows(
@@ -427,11 +429,13 @@ def test_same_arm_trusted_tap_collision_without_rows_marks_incomplete(
         tap_rows=[{"session_id": "billed-sess", "served_model": "openai/gpt-5.6", "cost_usd": 5.0}],
     )
     (summary,) = report.arms
-    # Trusted billed rows remain, but Cost must not look complete after the drop.
+    # Trusted billed rows remain and stay visible, marked incomplete after the drop.
     assert summary.tap_cost_usd == pytest.approx(5.0)
     assert summary.suppress_list_price_fallback is True
-    assert arm_spend_usd(summary) is None
-    assert "incomplete" in render_markdown(report)
+    assert arm_spend_usd(summary) == pytest.approx(5.0)
+    markdown = render_markdown(report)
+    assert "$5.00 OpenRouter-billed" in markdown
+    assert "(incomplete)" in markdown
 
 
 def test_same_arm_duplicate_untrusted_stream_ids_mark_incomplete(
@@ -457,13 +461,15 @@ def test_same_arm_duplicate_untrusted_stream_ids_mark_incomplete(
         tap_rows=[],
     )
     (summary,) = report.arms
-    # Winner still recovers the rows once, but the loser is flagged so Cost is incomplete.
+    # Winner still recovers the rows once; loser flags Cost as incomplete, not blank.
     assert summary.router_billed_usd == pytest.approx(3.0)
     assert summary.unattributed_router_billed_usd == pytest.approx(3.0)
     assert "z__late" in summary.trials_with_spend_claimed_elsewhere
     assert summary.suppress_list_price_fallback is True
-    assert arm_spend_usd(summary) is None
-    assert "incomplete" in render_markdown(report)
+    assert arm_spend_usd(summary) == pytest.approx(3.0)
+    markdown = render_markdown(report)
+    assert "$3.00 router-billed" in markdown
+    assert "(incomplete)" in markdown
 
 
 def test_claimed_stream_id_is_not_listed_as_missing_router_rows(

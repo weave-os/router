@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 
@@ -215,3 +216,19 @@ def test_markdown_and_json_render_every_arm_and_pair(two_arm_job: dict[str, Path
     parsed = json.loads(report.to_json())
     assert [arm["arm"] for arm in parsed["arms"]] == ["router", "sol"]
     assert parsed["pairs"][0]["wins_ties_losses"] == {"wins": 2, "ties": 1, "losses": 1}
+
+
+def test_markdown_renders_incomplete_spend_and_claimed_elsewhere(two_arm_job: dict[str, Path]) -> None:
+    rows = [_analytics_row("router-t1", "gpt-5.6-sol", 0.30)]
+    report = _report(two_arm_job, analytics_rows=rows)
+    router = replace(
+        report.arms[0],
+        suppress_list_price_fallback=True,
+        trials_with_spend_claimed_elsewhere=["t2__r1"],
+    )
+    patched_report = replace(report, arms=[router, report.arms[1]])
+    markdown = render_markdown(patched_report)
+    assert "$0.30 router-billed" in markdown
+    assert "(incomplete)" in markdown
+    assert "## Trials whose spend was recovered by another arm or trial" in markdown
+    assert "- `router`: 1 trials — t2__r1" in markdown
