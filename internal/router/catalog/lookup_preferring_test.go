@@ -33,8 +33,8 @@ func TestResolveBindingPreferring(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, providers.ProviderOpenAIGateway, b.Provider, "a gateway alias binds a model with no static gateway binding")
 
-	both := map[string][]string{"z-ai/glm-5.3-flash": {providers.ProviderAnthropicGateway, providers.ProviderOpenAIGateway}}
-	b, ok = catalog.ResolveBindingPreferring("z-ai/glm-5.3-flash", providers.ProviderOpenAIGateway, gateway, both)
+	gatewayAliases := map[string][]string{"z-ai/glm-5.3-flash": {providers.ProviderAnthropicGateway, providers.ProviderOpenAIGateway}}
+	b, ok = catalog.ResolveBindingPreferring("z-ai/glm-5.3-flash", providers.ProviderOpenAIGateway, gateway, gatewayAliases)
 	require.True(t, ok)
 	assert.Equal(t, providers.ProviderOpenAIGateway, b.Provider, "the routed gateway keeps a model every gateway aliases")
 }
