@@ -144,5 +144,8 @@ func (e *RequestEnvelope) PrepareOpenAIVerbatim(opts EmitOptions) (providers.Pre
 	if e.Stream() && opts.IncludeStreamUsage && !gjson.GetBytes(e.body, "stream_options.include_usage").Bool() {
 		return providers.PreparedRequest{}, false
 	}
+	if needsDeepSeekThinkingFlag(e.body, opts, deepSeekThinkingRequested(e, opts)) {
+		return providers.PreparedRequest{}, false
+	}
 	return providers.PreparedRequest{Body: e.body, Headers: make(http.Header)}, true
 }
