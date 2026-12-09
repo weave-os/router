@@ -1,0 +1,153 @@
+package proxy_test
+
+import (
+	"context"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"weave-os/router/internal/dispatch"
+	"weave-os/router/internal/flags"
+	"weave-os/router/internal/providers"
+	"weave-os/router/internal/proxy"
+	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/hmm"
+	"weave-os/router/internal/router/sessionpin"
+)
+
+const (
+	openModelFlash = "z-ai/glm-5.3-flash"
+	openModelHigh  = "moonshotai/kimi-k3.1"
+)
+
+const routeDecisionWebSearchBody = `{
+	"model":"weave-auto",
+	"tools":[{"type":"web_search_20250305","name":"web_search"}],
+	"messages":[{"role":"user","content":"summarize the latest release notes"}]
+}`
+
+func routeDecisionRosterCtx(routeModels string) (context.Context, http.Header) {
+	headers := http.Header{}
+	headers.Set(requestcontext.ClaudeCodeSessionHeader, "route-decision-roster-session")
+	overrides := flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionFormat: string(flags.RouteDecisionFormatCompact)}}
+	if routeModels != "" {
+		overrides.Strings[flags.KeyRouteDecisionModels] = routeModels
+	}
+	return flags.WithOverrides(authedCtx(uuid.New().String()), overrides), headers
+}
+
+func openModelRouteDecision(model string, confidence float32) router.Decision {
+	decision := hmmRouteDecision(model, confidence)
+	decision.Provider = providers.ProviderDeepInfra
+	return decision
+}
+
+func newOpenModelRouteDecisionSvc(fr *fakeRouter, store sessionpin.Store) *proxy.Service {
+	clients := map[string]providers.Client{
+		providers.ProviderAnthropic: &fakeProvider{},
+		providers.ProviderDeepInfra: &fakeProvider{},
+		providers.ProviderFireworks: &fakeProvider{},
+	}
+	return proxy.WithStrategyPorts(proxy.NewService(fr, dispatch.NewClients(clients), nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil), hmm.ServingPorts())
+}
+
+func TestRouteAnthropicRequest_CompactAllRosterArmsRoutesAnOpenModel(t *testing.T) {
+	fr := &fakeRouter{decision: openModelRouteDecision(openModelFlash, 0.9)}
+	svc := newOpenModelRouteDecisionSvc(fr, newFakePinStore())
+	ctx, headers := routeDecisionRosterCtx(flags.RouteDecisionModelsAllRosterArms)
+
+	decision, err := svc.RouteAnthropicRequest(ctx, []byte(pinTestBody), headers)
+
+	require.NoError(t, err)
+	assert.Equal(t, openModelFlash, decision.Model)
+	assert.Subset(t, decision.DecisionModels, []string{"claude-opus-5-5", openModelHigh, openModelFlash})
+	assert.IsNonDecreasing(t, decision.DecisionModels)
+	require.NotNil(t, fr.capturedReq)
+	assert.Contains(t, fr.capturedReq.Candidates.AllowedModels, openModelFlash)
+	assert.Contains(t, fr.capturedReq.Candidates.AllowedModels, "claude-opus-5-5")
+}
+
+func TestRouteAnthropicRequest_CompactAllRosterArmsKeepsTheInstallationAllowlist(t *testing.T) {
+	fr := &fakeRouter{decision: openModelRouteDecision(openModelFlash, 0.9)}
+	svc := newOpenModelRouteDecisionSvc(fr, newFakePinStore())
+	ctx, headers := routeDecisionRosterCtx(flags.RouteDecisionModelsAllRosterArms)
+	ctx = context.WithValue(ctx, requestcontext.InstallationAllowedModelsContextKey{}, []string{openModelFlash, "claude-sonnet-5-5"})
+
+	decision, err := svc.RouteAnthropicRequest(ctx, []byte(pinTestBody), headers)
+
+	require.NoError(t, err)
+	assert.Equal(t, openModelFlash, decision.Model)
+	require.NotNil(t, fr.capturedReq)
+	assert.Equal(t, map[string]struct{}{openModelFlash: {}, "claude-sonnet-5-5": {}}, fr.capturedReq.Candidates.AllowedModels)
+}
+
+func TestRouteAnthropicRequest_CompactWithoutAnOverrideKeepsTheClaudeModels(t *testing.T) {
+	fr := &fakeRouter{decision: hmmRouteDecision("claude-sonnet-5-5", 0.9)}
+	svc := newOpenModelRouteDecisionSvc(fr, newFakePinStore())
+	ctx, headers := routeDecisionRosterCtx("")
+
+	_, err := svc.RouteAnthropicRequest(ctx, []byte(pinTestBody), headers)
+
+	require.NoError(t, err)
+	require.NotNil(t, fr.capturedReq)
+	assert.Equal(t, map[string]struct{}{"claude-opus-5-5": {}, "claude-sonnet-5-5": {}, "claude-haiku-5-5": {}}, fr.capturedReq.Candidates.AllowedModels)
+}
+
+func TestRouteAnthropicRequest_CompactExplicitOpenModelListStaysAHardLimit(t *testing.T) {
+	fr := &fakeRouter{decision: openModelRouteDecision(openModelFlash, 0.9)}
+	svc := newOpenModelRouteDecisionSvc(fr, newFakePinStore())
+	ctx, headers := routeDecisionRosterCtx(openModelFlash + "," + openModelHigh)
+
+	decision, err := svc.RouteAnthropicRequest(ctx, []byte(pinTestBody), headers)
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{openModelFlash, openModelHigh}, decision.DecisionModels)
+	require.NotNil(t, fr.capturedReq)
+	assert.Equal(t, map[string]struct{}{openModelFlash: {}, openModelHigh: {}}, fr.capturedReq.Candidates.AllowedModels)
+}
+
+func TestRouteAnthropicRequest_CompactDecisionOnlyKeepsOpenModelProvidersForNativeServerTools(t *testing.T) {
+	fr := &fakeRouter{decision: openModelRouteDecision(openModelFlash, 0.9)}
+	svc := newOpenModelRouteDecisionSvc(fr, newFakePinStore())
+	ctx, headers := routeDecisionRosterCtx(openModelFlash + ",claude-sonnet-5-5")
+
+	_, err := svc.RouteAnthropicRequest(ctx, []byte(routeDecisionWebSearchBody), headers)
+
+	require.NoError(t, err)
+	require.NotNil(t, fr.capturedReq)
+	assert.Contains(t, fr.capturedReq.EnabledProviders, providers.ProviderDeepInfra)
+	assert.Contains(t, fr.capturedReq.EnabledProviders, providers.ProviderFireworks)
+	assert.Contains(t, fr.capturedReq.EnabledProviders, providers.ProviderAnthropic)
+}
+
+func TestRecordRouteUsage_OpenModelCallbackFeedsTheCacheAwareCostGate(t *testing.T) {
+	store := newHistoryRowPinStore()
+	fr := &fakeRouter{decision: openModelRouteDecision(openModelFlash, 0.9)}
+	svc := newOpenModelRouteDecisionSvc(fr, store).WithPiHandoffSecret(routeUsageTestSecret)
+	ctx, headers := routeDecisionRosterCtx(flags.RouteDecisionModelsAllRosterArms)
+
+	first, err := svc.RouteAnthropicRequest(ctx, []byte(pinTestBody), headers)
+	require.NoError(t, err)
+	require.Equal(t, openModelFlash, first.Model)
+	require.NotEmpty(t, first.UsageToken)
+	require.Eventually(t, func() bool { return store.historyRow().LastServedModel != "" }, 2*time.Second, 10*time.Millisecond)
+
+	report := router.RouteUsageReport{Model: openModelFlash, InputTokens: 120, CacheReadInputTokens: 9000, CacheCreationInputTokens: 300, OutputTokens: 450}
+	applied, err := proxy.NewRouteUsageRecorder(svc).RecordRouteUsage(ctx, first.UsageToken, report)
+	require.NoError(t, err)
+	require.True(t, applied)
+	row := store.historyRow()
+	assert.Equal(t, openModelFlash, row.LastServedModel)
+	assert.Equal(t, []int{9420, 9000, 300, 450}, []int{row.LastInputTokens, row.LastCachedReadTokens, row.LastCachedWriteTokens, row.LastOutputTokens})
+
+	fr.decision = openModelRouteDecision(openModelHigh, 0.2)
+	second, err := svc.RouteAnthropicRequest(ctx, []byte(pinTestBody), headers)
+
+	require.NoError(t, err)
+	assert.Equal(t, openModelFlash, second.Model, "the warm open-model session must stay on its cached model")
+}

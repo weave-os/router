@@ -13,7 +13,6 @@ import (
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/credentials"
-	"weave-os/router/internal/flags"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
@@ -135,7 +134,7 @@ func (r RouteUsageRecorder) applyRouteUsage(ctx context.Context, routeDecision s
 		ctx = requestcontext.WithUpstreamGateway(ctx, requestcontext.UpstreamGatewaySession{Asserted: sessionKeyHex(routeDecision.SessionKey)}, nil)
 	}
 	usage := sessionpin.Usage{
-		ServedModel: routeUsageServedModel(ctx, routeDecision.DecidedModel, report.Model), ServedProvider: routeDecision.DecidedProvider,
+		ServedModel: routeUsageServedModel(ctx, s.routableUniverse(), routeDecision.DecidedModel, report.Model), ServedProvider: routeDecision.DecidedProvider,
 		InputTokens: routeUsageInputTokens(routeDecision.DecidedProvider, report), CachedReadTokens: report.CacheReadInputTokens, CachedWriteTokens: report.CacheCreationInputTokens, OutputTokens: report.OutputTokens,
 		OutputLimitReached: report.OutputLimitReached,
 		PriorServedModel:   routeDecision.PriorServedModel, SessionEverSwitched: routeDecision.SessionEverSwitched,
@@ -185,11 +184,11 @@ func recordForcedRouteUsage(ctx context.Context, store sessionpin.Store, now tim
 	return err == nil, err
 }
 
-func routeUsageServedModel(ctx context.Context, decidedModel, reported string) string {
+func routeUsageServedModel(ctx context.Context, roster map[string]struct{}, decidedModel, reported string) string {
 	decided, _ := armid.SplitEffort(decidedModel)
 	aliases := requestcontext.RouteDecisionModelAliasesFromContext(ctx)
 	model := router.StripDateSuffix(returnedModelNameResolver(aliases, credentials.GatewayModelAliasMaps(credentials.ExternalKeysFromContext(ctx)))(strings.TrimSpace(reported)))
-	fallbacks := router.RouteDecisionModelsAllowedBy(router.RouteDecisionModelsFor(aliases, flags.RouteDecisionModelsFrom(ctx)), allowedModelsForRequest(ctx))
+	fallbacks := router.RouteDecisionModelsAllowedBy(routeDecisionModels(ctx, roster), allowedModelsForRequest(ctx))
 	if model == decided || !slices.Contains(fallbacks, model) {
 		return decidedModel
 	}

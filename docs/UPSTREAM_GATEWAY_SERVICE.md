@@ -111,7 +111,17 @@ mode.
   routing and pin reuse are limited to that list (intersected with the
   installation's `AllowedModels`), and an installation that allows none of
   them gets `503 no_decision`. Widen the list only when the gateway can serve
-  the added models. An installation's route-decision model map
+  the added models. Set the override to `*` alone, for a gateway that serves
+  open models as well as Claude, to return any model this deployment serves
+  that the installation's `AllowedModels` permits; `*` cannot be combined with
+  model IDs. Without an override the list stays the Claude default, so an
+  existing gateway that relies on it keeps getting only Claude models. Because
+  the gateway serves the turn, a decision-only request is not narrowed to the
+  providers the router could translate the Anthropic request for (for example
+  a request with a native web search tool), but model capability limits such
+  as image input and custom tools still apply, and provider eligibility still
+  follows the installation's own credentials. `/v1/route` accepts Anthropic
+  Messages bodies only. An installation's route-decision model map
   (`GET`/`PUT /admin/v1/route-decision-models`, body
   `{"model_aliases":{"<catalog model id>":"<returned name>"}}`) replaces the
   flag list without a deploy: its keys are the model list and `model` is
@@ -131,7 +141,10 @@ mode.
   otherwise the request's `output_config.effort` (even with thinking off)
   clamped to the model and mapped to `low`, `medium`, `high`, `xhigh` or
   `max`, and is omitted when neither exists or the level has no contract
-  equivalent (the gateway then uses `medium`). A model without adaptive
+  equivalent (the gateway then uses `medium`). A model without reasoning
+  levels (most open models) never gets an `effort`, and an effort-suffixed
+  roster arm such as `<model>:low` is returned as its base model with that
+  effort. A model without adaptive
   thinking never gets a `thinking` object.
   `thinking` is present only when the request turned thinking off: it is the
   model's off mode (`between_tools` for Sonnet or `disabled` for Haiku, with

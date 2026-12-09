@@ -224,7 +224,7 @@ func (c *capturingAnthropicRouter) RouteAnthropicRequest(ctx context.Context, _ 
 func TestRouteHandler_ResolvesRouterUserForTelemetry(t *testing.T) {
 	users := &countingUserRepository{}
 	authSvc := auth.NewService(nil, nil, nil, users, nil, nil, nil)
-	capture := &capturingAnthropicRouter{result: router.RouteResult{Decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-5-5"}}}
+	capture := &capturingAnthropicRouter{result: router.RouteResult{Decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-5-5"}, DecisionModels: []string{"claude-sonnet-5-5"}}}
 
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
@@ -249,7 +249,7 @@ func TestRouteHandler_ResolvesRouterUserForTelemetry(t *testing.T) {
 func TestRouteHandler_UpstreamGatewayStripsEndUserMetadata(t *testing.T) {
 	users := &countingUserRepository{}
 	authSvc := auth.NewService(nil, nil, nil, users, nil, nil, nil)
-	capture := &capturingAnthropicRouter{result: router.RouteResult{Decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-5-5"}}}
+	capture := &capturingAnthropicRouter{result: router.RouteResult{Decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-5-5"}, DecisionModels: []string{"claude-sonnet-5-5"}}}
 
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()

@@ -214,6 +214,34 @@ func TestTranslationPlan_NativeSearchAlwaysFiltersToSourceProvider(t *testing.T)
 	}
 }
 
+func TestTranslationPlan_DecisionOnlyKeepsEveryEnabledProvider(t *testing.T) {
+	enabled := map[string]struct{}{providers.ProviderAnthropic: {}, providers.ProviderOpenAI: {}}
+	req := router.Request{
+		EnabledProviders: enabled,
+		TranslationRequirements: router.TranslationRequirements{
+			SourceFormat:      router.WireFormatAnthropic,
+			Endpoint:          router.EndpointAnthropicMessages,
+			CitationsOrSearch: true,
+			CustomTools:       true,
+		},
+	}
+	req.DecisionOnly = true
+
+	plan := compatibilityService(TranslationCompatibilityEnforce).planTranslation(req)
+
+	assert.Equal(t, enabled, plan.EnabledProviders)
+	assert.False(t, plan.Unavailable)
+	assert.Subset(t, keysOf(plan.ExcludedModels), keysOf(catalog.CustomToolUnsupportedSet()))
+}
+
+func keysOf(set map[string]struct{}) []string {
+	keys := make([]string, 0, len(set))
+	for key := range set {
+		keys = append(keys, key)
+	}
+	return keys
+}
+
 func TestApplyTranslationPlan_CompatibleButUnavailable(t *testing.T) {
 	svc := &Service{strategyServing: hmmPorts(),
 		engine:                       dispatch.NewEngine(dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: nil})),

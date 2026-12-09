@@ -356,6 +356,17 @@ func TestRouteDecisionModelsOverride(t *testing.T) {
 	assert.ErrorIs(t, flags.ValidateOverrides(empty), flags.ErrInvalidValue)
 }
 
+func TestRouteDecisionModelsAllRosterArmsMustBeListedAlone(t *testing.T) {
+	alone := flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionModels: " * "}}
+	require.NoError(t, flags.ValidateOverrides(alone))
+	models := flags.RouteDecisionModelsFrom(flags.WithOverrides(context.Background(), alone))
+	assert.True(t, flags.RouteDecisionModelsSelectAllRosterArms(models))
+	assert.False(t, flags.RouteDecisionModelsSelectAllRosterArms([]string{"claude-opus-5-5"}))
+	assert.False(t, flags.RouteDecisionModelsSelectAllRosterArms(nil))
+	mixed := flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionModels: "*,claude-opus-5-5"}}
+	assert.ErrorIs(t, flags.ValidateOverrides(mixed), flags.ErrInvalidValue)
+}
+
 func TestRouteDecisionModelsIgnoreTheRequestOverlay(t *testing.T) {
 	stored := flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionModels: "claude-opus-5-5"}}
 	requested := flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionModels: "gpt-5"}}

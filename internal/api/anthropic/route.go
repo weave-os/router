@@ -1,6 +1,7 @@
 package anthropic
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/armid"
 	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/server/middleware"
 
@@ -78,7 +80,7 @@ func RouteHandler(svc AnthropicRouter, authSvc *auth.Service, compactModelName C
 		}
 
 		if compact {
-			writeCompactRouteDecision(c, body, decision.Decision, decision.UsageToken, compactModelName)
+			writeCompactRouteDecision(c, body, decision, compactModelName)
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{
@@ -124,20 +126,24 @@ func compactRouteInputValid(c *gin.Context, body []byte) bool {
 	return false
 }
 
-func writeCompactRouteDecision(c *gin.Context, body []byte, decision router.Decision, usageToken string, compactModelName CompactModelNamer) {
+func writeCompactRouteDecision(c *gin.Context, body []byte, result router.RouteResult, compactModelName CompactModelNamer) {
 	aliases := requestcontext.RouteDecisionModelAliasesFromContext(c.Request.Context())
-	if !slices.Contains(router.RouteDecisionModelsFor(aliases, flags.RouteDecisionModelsFrom(c.Request.Context())), decision.Model) {
-		observability.FromGin(c).Warn("Routed model is outside the route decision models", "model", decision.Model)
+	model, armEffort := armid.SplitEffort(result.Model)
+	if !slices.Contains(result.DecisionModels, model) {
+		observability.FromGin(c).Warn("Routed model is outside the route decision models", "model", result.Model)
 		middleware.AbortRouteError(c, http.StatusServiceUnavailable, middleware.RouteErrorNoDecision, "No route decision model is available for this request.")
 		return
 	}
-	if usageToken != "" {
-		c.Header(HeaderRouteToken, usageToken)
+	if result.UsageToken != "" {
+		c.Header(HeaderRouteToken, result.UsageToken)
 	}
-	caps := router.Lookup(decision.Model)
+	caps := router.Lookup(model)
 	thinkingOff := gjson.GetBytes(body, "thinking.type").String() == string(router.RouteThinkingDisabled)
-	thinking, effort := router.RouteThinkingOff(caps, thinkingOff, decision.Effort)
-	compactDecision := gin.H{"model": compactModelName(aliases, credentials.GatewayModelAliasMaps(credentials.ExternalKeysFromContext(c.Request.Context())), decision.Provider, decision.Model)}
+	thinking, effort := router.RouteThinkingOff(caps, thinkingOff, cmp.Or(result.Effort, armEffort))
+	if len(caps.Reasoning().Levels) == 0 {
+		effort = ""
+	}
+	compactDecision := gin.H{"model": compactModelName(aliases, credentials.GatewayModelAliasMaps(credentials.ExternalKeysFromContext(c.Request.Context())), result.Provider, model)}
 	if router.IsValidEffort(effort) {
 		compactDecision["effort"] = router.CanonicalizeEffort(effort)
 	}

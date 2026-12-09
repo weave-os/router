@@ -6,7 +6,8 @@ var ErrRouteUsageTokenInvalid = errors.New("route usage token expired, invalid, 
 
 type RouteResult struct {
 	Decision
-	UsageToken string
+	UsageToken     string
+	DecisionModels []string
 }
 
 type RouteUsageReport struct {

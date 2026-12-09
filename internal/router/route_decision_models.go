@@ -11,6 +11,15 @@ func RouteDecisionModels(configured []string) []string {
 	return append([]string(nil), configured...)
 }
 
+func RouteDecisionRosterModels(roster map[string]struct{}) []string {
+	models := make([]string, 0, len(roster))
+	for model := range roster {
+		models = append(models, model)
+	}
+	slices.Sort(models)
+	return models
+}
+
 func RouteDecisionModelsAllowedBy(models []string, allowed map[string]struct{}) []string {
 	var effective []string
 	for _, model := range models {

@@ -32,6 +32,12 @@ func ParseRouteDecisionFormat(raw string) (RouteDecisionFormat, error) {
 	}
 }
 
+const RouteDecisionModelsAllRosterArms = "*"
+
+func RouteDecisionModelsSelectAllRosterArms(models []string) bool {
+	return len(models) == 1 && models[0] == RouteDecisionModelsAllRosterArms
+}
+
 func ParseRouteDecisionModels(raw string) ([]string, error) {
 	var models []string
 	seen := map[string]struct{}{}
@@ -45,6 +51,9 @@ func ParseRouteDecisionModels(raw string) ([]string, error) {
 	}
 	if len(models) == 0 {
 		return nil, fmt.Errorf("route decision models must list at least one model, got %q", raw)
+	}
+	if len(models) > 1 && slices.Contains(models, RouteDecisionModelsAllRosterArms) {
+		return nil, fmt.Errorf("route decision models %q must be listed alone, got %q", RouteDecisionModelsAllRosterArms, raw)
 	}
 	return models, nil
 }
