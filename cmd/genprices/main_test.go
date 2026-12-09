@@ -161,6 +161,31 @@ func TestCatalogExportMarksOnlyCatalogModelsRoutable(t *testing.T) {
 	}
 }
 
+func TestCatalogExportGivesRetiredModelsTheirSuccessorTier(t *testing.T) {
+	encoded, err := buildCatalogExport()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var export catalogExport
+	if err := json.Unmarshal(encoded, &export); err != nil {
+		t.Fatal(err)
+	}
+	tiers := map[string]string{}
+	for _, model := range export.Models {
+		tiers[model.ID] = model.Tier
+	}
+	unknown := catalog.TierUnknown.String()
+	for retired, successor := range catalog.RetiredModels {
+		retiredTier, exported := tiers[retired]
+		if !exported {
+			t.Fatalf("retired model %s is not exported", retired)
+		}
+		if successorTier := tiers[successor]; successorTier != unknown && retiredTier != successorTier {
+			t.Fatalf("retired model %s exports tier %q, want successor %s's tier %q", retired, retiredTier, successor, successorTier)
+		}
+	}
+}
+
 func TestCatalogExportLongContextUsesEffectiveCacheMultipliers(t *testing.T) {
 	model := catalog.Model{ID: "long-context-default-cache", Providers: []catalog.ProviderBinding{{
 		Provider: "anthropic",

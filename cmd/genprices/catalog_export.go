@@ -132,6 +132,18 @@ func buildCatalogExport() ([]byte, error) {
 	return append(encoded, '\n'), nil
 }
 
+func reportingTier(model catalog.Model) catalog.Tier {
+	successorID, retired := catalog.RetiredModels[model.ID]
+	if model.Tier != catalog.TierUnknown || !retired {
+		return model.Tier
+	}
+	successor, ok := catalog.ByID(successorID)
+	if !ok {
+		return model.Tier
+	}
+	return successor.Tier
+}
+
 func exportModel(model catalog.Model, routable bool) (exportedModel, error) {
 	primary := model.Providers[0]
 	price, err := exportPrice(primary.Price, primary.Provider)
@@ -142,7 +154,7 @@ func exportModel(model catalog.Model, routable bool) (exportedModel, error) {
 	exported := exportedModel{
 		ID:       model.ID,
 		Routable: routable,
-		Tier:     model.Tier.String(),
+		Tier:     reportingTier(model).String(),
 		Provider: primary.Provider,
 		Vendor:   modelVendor(model.ID, rosterID, primary.Provider),
 		RosterID: rosterID,
