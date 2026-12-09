@@ -134,7 +134,7 @@ func (r RouteUsageRecorder) applyRouteUsage(ctx context.Context, routeDecision s
 	if gateway, ok := requestcontext.UpstreamGatewayFrom(ctx); ok && gateway.SessionID == "" {
 		ctx = requestcontext.WithUpstreamGateway(ctx, requestcontext.UpstreamGatewaySession{Asserted: sessionKeyHex(routeDecision.SessionKey)}, nil)
 	}
-	servedModel, servedProvider := routeUsageServedBinding(ctx, s.routableUniverse(), s.engine.Clients().NameSet(), routeDecision, report.Model)
+	servedModel, servedProvider := routeUsageServedBinding(ctx, s.routableUniverse(), s.enabledProvidersForRequest(ctx, providers.ProviderAnthropic, nil), routeDecision, report.Model)
 	usage := sessionpin.Usage{
 		ServedModel: servedModel, ServedProvider: servedProvider,
 		InputTokens: routeUsageInputTokens(servedProvider, report), CachedReadTokens: report.CacheReadInputTokens, CachedWriteTokens: report.CacheCreationInputTokens, OutputTokens: report.OutputTokens,
@@ -186,7 +186,7 @@ func recordForcedRouteUsage(ctx context.Context, store sessionpin.Store, now tim
 	return err == nil, err
 }
 
-func routeUsageServedBinding(ctx context.Context, roster, registered map[string]struct{}, routeDecision sessionpin.RouteDecision, reported string) (string, string) {
+func routeUsageServedBinding(ctx context.Context, roster, enabled map[string]struct{}, routeDecision sessionpin.RouteDecision, reported string) (string, string) {
 	decided, _ := armid.SplitEffort(routeDecision.DecidedModel)
 	aliases := requestcontext.RouteDecisionModelAliasesFromContext(ctx)
 	model := router.StripDateSuffix(returnedModelNameResolver(aliases, credentials.GatewayModelAliasMaps(credentials.ExternalKeysFromContext(ctx)))(strings.TrimSpace(reported)))
@@ -194,7 +194,7 @@ func routeUsageServedBinding(ctx context.Context, roster, registered map[string]
 	if model == decided || !slices.Contains(fallbacks, model) {
 		return routeDecision.DecidedModel, routeDecision.DecidedProvider
 	}
-	binding, ok := catalog.ResolveBindingPreferring(model, routeDecision.DecidedProvider, registered)
+	binding, ok := catalog.ResolveBindingPreferring(model, routeDecision.DecidedProvider, enabled)
 	if !ok {
 		return routeDecision.DecidedModel, routeDecision.DecidedProvider
 	}

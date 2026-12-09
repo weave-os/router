@@ -227,6 +227,37 @@ func TestRecordRouteUsage_GatewayFallbackBetweenClaudeModelsKeepsTheGatewayProvi
 	assert.Equal(t, providers.ProviderAnthropicGateway, lastRecordedUsage(store).ServedProvider, "a fallback the routed gateway also serves stays on that gateway")
 }
 
+func TestRecordRouteUsage_OpenAIGatewayFallbackToClaudeRecordsTheAnthropicGateway(t *testing.T) {
+	store := newHistoryRowPinStore()
+	decision := hmmRouteDecision("gpt-6-luna", 0.9)
+	decision.Provider = providers.ProviderOpenAIGateway
+	fr := &fakeRouter{decision: decision}
+	clients := map[string]providers.Client{
+		providers.ProviderAnthropic:        &fakeProvider{},
+		providers.ProviderAnthropicGateway: &fakeProvider{},
+		providers.ProviderOpenAIGateway:    &fakeProvider{},
+	}
+	svc := proxy.WithStrategyPorts(proxy.NewService(fr, dispatch.NewClients(clients), nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil), hmm.ServingPorts()).WithPiHandoffSecret(routeUsageTestSecret)
+	ctx, headers := routeDecisionRosterCtx("gpt-6-luna,claude-opus-5-5")
+	ctx = context.WithValue(ctx, credentials.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{
+		{Provider: providers.ProviderAnthropicGateway, Plaintext: []byte("gateway-key"), BaseURL: "https://gateway.example.com"},
+		{Provider: providers.ProviderOpenAIGateway, Plaintext: []byte("gateway-key"), BaseURL: "https://gateway.example.com/v1"},
+	})
+
+	routed, err := svc.RouteAnthropicRequest(ctx, []byte(pinTestBody), headers)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return store.historyRow().LastServedModel != "" }, 2*time.Second, 10*time.Millisecond)
+
+	report := router.RouteUsageReport{Model: "claude-opus-5-5", InputTokens: 120, CacheReadInputTokens: 9000, CacheCreationInputTokens: 300, OutputTokens: 450}
+	applied, err := proxy.NewRouteUsageRecorder(svc).RecordRouteUsage(ctx, routed.UsageToken, report)
+
+	require.NoError(t, err)
+	require.True(t, applied)
+	assert.Equal(t, "claude-opus-5-5", store.historyRow().LastServedModel)
+	assert.Equal(t, 120, store.historyRow().LastInputTokens)
+	assert.Equal(t, providers.ProviderAnthropicGateway, lastRecordedUsage(store).ServedProvider, "a BYOK gateway installation never records direct Anthropic")
+}
+
 func lastRecordedUsage(store *historyRowPinStore) sessionpin.Usage {
 	store.mu.Lock()
 	defer store.mu.Unlock()
