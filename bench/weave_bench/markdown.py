@@ -27,6 +27,8 @@ def _minutes(seconds: float) -> str:
 
 
 def _spend_cell(summary: ArmSummary) -> str:
+    if summary.suppress_list_price_fallback:
+        return "— incomplete"
     spend = arm_spend_usd(summary)
     if summary.router_billed_usd is not None:
         list_price = (

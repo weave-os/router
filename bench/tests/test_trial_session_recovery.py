@@ -89,12 +89,14 @@ def test_untrusted_session_spend_stays_in_arm_totals_as_unattributed(
     assert summary.router_billed_usd == pytest.approx(4.0)
     assert summary.unattributed_router_billed_usd == pytest.approx(4.0)
     assert summary.tap_cost_usd is None
+    assert summary.suppress_list_price_fallback is False
+    assert arm_spend_usd(summary) == pytest.approx(4.0)
     markdown = render_markdown(report)
     assert "trusted trajectory session_id" in markdown
     assert "unattributed router-billed spend" in markdown
 
 
-def test_untrusted_stream_id_is_not_double_counted_across_arms(
+def test_untrusted_collision_with_other_arm_trusted_session_is_flagged(
     tmp_path: Path, write_trial: TrialWriter
 ) -> None:
     router_job = tmp_path / "run--router"
@@ -123,15 +125,21 @@ def test_untrusted_stream_id_is_not_double_counted_across_arms(
             ARMS["router-sol"]: load_job(ARMS["router-sol"], force_job),
         },
         k=1,
-        analytics_rows=[_analytics("shared-sess", 5.0)],
+        analytics_rows=[_analytics("shared-sess", 7.0)],
         tap_rows=[],
     )
     by_arm = {s.arm: s for s in report.arms}
-    assert by_arm["router"].router_billed_usd == pytest.approx(5.0)
+    markdown = render_markdown(report)
+    assert by_arm["router"].router_billed_usd == pytest.approx(7.0)
+    assert arm_spend_usd(by_arm["router"]) == pytest.approx(7.0)
     assert by_arm["router-sol"].router_billed_usd is None
-    assert by_arm["router-sol"].unattributed_router_billed_usd is None
+    assert "t1__thief" in by_arm["router-sol"].trials_with_spend_claimed_elsewhere
     assert "t1__thief" not in by_arm["router-sol"].sessions_without_router_rows
-    assert sum((s.router_billed_usd or 0.0) for s in report.arms) == pytest.approx(5.0)
+    assert by_arm["router-sol"].suppress_list_price_fallback is True
+    assert arm_spend_usd(by_arm["router-sol"]) is None
+    assert "incomplete" in markdown
+    assert "spend was recovered by another arm" in markdown
+    assert "t1__thief" in markdown
 
 
 def test_direct_arm_session_id_does_not_block_router_recovery(
@@ -164,6 +172,7 @@ def test_direct_arm_session_id_does_not_block_router_recovery(
         by_arm = {s.arm: s for s in report.arms}
         assert by_arm["router"].router_billed_usd == pytest.approx(9.0)
         assert by_arm["router"].unattributed_router_billed_usd == pytest.approx(9.0)
+        assert arm_spend_usd(by_arm["router"]) == pytest.approx(9.0)
 
 
 def test_conflicting_untrusted_stream_ids_are_owned_deterministically(
@@ -185,7 +194,10 @@ def test_conflicting_untrusted_stream_ids_are_owned_deterministically(
         )
         (corrupt / "agent" / "trajectory.json").write_text("{}")
 
-    def _report(order: dict) -> dict[str, object]:
+    for order in (
+        {ARMS["router"]: load_job(ARMS["router"], router_job), ARMS["router-sol"]: load_job(ARMS["router-sol"], force_job)},
+        {ARMS["router-sol"]: load_job(ARMS["router-sol"], force_job), ARMS["router"]: load_job(ARMS["router"], router_job)},
+    ):
         report = build_report(
             benchmark="terminal-bench-4",
             run_id="run",
@@ -194,29 +206,87 @@ def test_conflicting_untrusted_stream_ids_are_owned_deterministically(
             analytics_rows=[_analytics("shared-stream", 7.0)],
             tap_rows=[],
         )
-        return {s.arm: s for s in report.arms}
-
-    orders = (
-        {
-            ARMS["router"]: load_job(ARMS["router"], router_job),
-            ARMS["router-sol"]: load_job(ARMS["router-sol"], force_job),
-        },
-        {
-            ARMS["router-sol"]: load_job(ARMS["router-sol"], force_job),
-            ARMS["router"]: load_job(ARMS["router"], router_job),
-        },
-    )
-    for order in orders:
-        by_arm = _report(order)
-        # Winning arm is lexicographically first: router before router-sol.
+        by_arm = {s.arm: s for s in report.arms}
         assert by_arm["router"].router_billed_usd == pytest.approx(7.0)
-        assert by_arm["router"].unattributed_router_billed_usd == pytest.approx(7.0)
+        assert arm_spend_usd(by_arm["router"]) == pytest.approx(7.0)
         assert by_arm["router-sol"].router_billed_usd is None
-        assert by_arm["router-sol"].unattributed_router_billed_usd is None
-        assert "a__early" not in by_arm["router-sol"].sessions_without_router_rows
         assert "a__early" in by_arm["router-sol"].trials_with_spend_claimed_elsewhere
+        assert "a__early" not in by_arm["router-sol"].sessions_without_router_rows
         assert arm_spend_usd(by_arm["router-sol"]) is None
-        assert sum((s.router_billed_usd or 0.0) for s in by_arm.values()) == pytest.approx(7.0)
+        assert "spend was recovered by another arm" in render_markdown(report)
+
+
+def test_partial_recovery_blanks_published_arm_spend(
+    tmp_path: Path, write_trial: TrialWriter
+) -> None:
+    job = tmp_path / "run--router"
+    write_trial(
+        job,
+        task="t1",
+        trial_name="t1__ok",
+        reward=1.0,
+        session_id="sess-ok",
+        beta_output=BETA_ACK,
+    )
+    corrupt = write_trial(
+        job,
+        task="t2",
+        trial_name="t2__corrupt",
+        reward=1.0,
+        beta_output=BETA_ACK,
+        codex_events=(),
+    )
+    (corrupt / "agent" / "trajectory.json").write_text("{}")
+    report = build_report(
+        benchmark="terminal-bench-4",
+        run_id="run",
+        trials_by_arm={ARMS["router"]: load_job(ARMS["router"], job)},
+        k=1,
+        analytics_rows=[_analytics("sess-ok", 5.0)],
+        tap_rows=[],
+    )
+    (summary,) = report.arms
+    assert summary.router_billed_usd == pytest.approx(5.0)
+    assert summary.suppress_list_price_fallback is True
+    assert arm_spend_usd(summary) is None
+    assert "incomplete" in render_markdown(report)
+
+
+def test_claimed_elsewhere_requires_matching_rows(
+    tmp_path: Path, write_trial: TrialWriter
+) -> None:
+    router_job = tmp_path / "run--router"
+    force_job = tmp_path / "run--router-sol"
+    write_trial(
+        router_job,
+        task="t1",
+        trial_name="t1__owner",
+        reward=1.0,
+        session_id="shared-sess",
+        beta_output=BETA_ACK,
+    )
+    corrupt = write_trial(
+        force_job,
+        task="t1",
+        trial_name="t1__thief",
+        reward=1.0,
+        codex_events=({"type": "thread.started", "thread_id": "shared-sess"},),
+    )
+    (corrupt / "agent" / "trajectory.json").write_text("{}")
+    report = build_report(
+        benchmark="terminal-bench-4",
+        run_id="run",
+        trials_by_arm={
+            ARMS["router"]: load_job(ARMS["router"], router_job),
+            ARMS["router-sol"]: load_job(ARMS["router-sol"], force_job),
+        },
+        k=1,
+        analytics_rows=[],
+        tap_rows=[],
+    )
+    by_arm = {s.arm: s for s in report.arms}
+    assert by_arm["router-sol"].trials_with_spend_claimed_elsewhere == []
+    assert "t1__thief" in by_arm["router-sol"].sessions_without_router_rows
 
 
 def test_direct_arm_does_not_take_openrouter_tap_spend(
@@ -278,6 +348,7 @@ def test_openrouter_untrusted_tap_spend_is_recovered_once(
     (summary,) = report.arms
     assert summary.tap_cost_usd == pytest.approx(2.5)
     assert summary.unattributed_tap_cost_usd == pytest.approx(2.5)
+    assert arm_spend_usd(summary) == pytest.approx(2.5)
 
 
 def test_conflicting_openrouter_tap_recovery_is_deterministic(
@@ -308,11 +379,9 @@ def test_conflicting_openrouter_tap_recovery_is_deterministic(
             tap_rows=tap_rows,
         )
         by_arm = {s.arm: s for s in report.arms}
-        # "openrouter" < "openrouter-beta"
         assert by_arm["openrouter"].tap_cost_usd == pytest.approx(6.0)
-        assert by_arm["openrouter"].unattributed_tap_cost_usd == pytest.approx(6.0)
+        assert arm_spend_usd(by_arm["openrouter"]) == pytest.approx(6.0)
         assert by_arm["openrouter-beta"].tap_cost_usd is None
-        assert by_arm["openrouter-beta"].unattributed_tap_cost_usd is None
         assert "a__early" in by_arm["openrouter-beta"].trials_with_spend_claimed_elsewhere
         assert arm_spend_usd(by_arm["openrouter-beta"]) is None
 
@@ -342,10 +411,9 @@ def test_same_arm_duplicate_untrusted_stream_ids_bill_once(
     (summary,) = report.arms
     assert summary.router_billed_usd == pytest.approx(3.0)
     assert summary.unattributed_router_billed_usd == pytest.approx(3.0)
-    assert "z__late" in summary.trials_with_spend_claimed_elsewhere
-    assert "z__late" not in summary.sessions_without_router_rows
-    assert "a__early" not in summary.sessions_without_router_rows
-    assert "a__early" not in summary.trials_with_spend_claimed_elsewhere
+    assert summary.trials_with_spend_claimed_elsewhere == []
+    assert summary.suppress_list_price_fallback is False
+    assert arm_spend_usd(summary) == pytest.approx(3.0)
 
 
 def test_claimed_stream_id_is_not_listed_as_missing_router_rows(
@@ -380,5 +448,7 @@ def test_claimed_stream_id_is_not_listed_as_missing_router_rows(
     (summary,) = report.arms
     assert summary.trials_with_untrusted_session == ["t2__corrupt"]
     assert "t2__corrupt" not in summary.sessions_without_router_rows
+    assert summary.trials_with_spend_claimed_elsewhere == []
     assert summary.router_billed_usd == pytest.approx(1.0)
-    assert summary.unattributed_router_billed_usd is None
+    assert summary.suppress_list_price_fallback is False
+    assert arm_spend_usd(summary) == pytest.approx(1.0)

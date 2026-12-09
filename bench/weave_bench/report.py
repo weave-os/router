@@ -73,14 +73,15 @@ class ArmSummary:
     router_served_models: dict[str, int]
     sessions_without_router_rows: list[str]
     trials_with_untrusted_session: list[str]
-    # Untrusted trials whose stream id was billed to another arm/trial.
+    # Untrusted trials whose stream id has matching spend rows already owned by
+    # another arm/trial (trusted or untrusted winner).
     trials_with_spend_claimed_elsewhere: list[str]
     # Spend recovered via sandbox stream ids for untrusted-session trials;
     # included in router_billed_usd / tap_cost_usd so totals are not understated.
     unattributed_router_billed_usd: float | None
     unattributed_tap_cost_usd: float | None
-    # When untrusted recovery failed/lost and billed totals stayed blank, do not
-    # silently fall back to Codex list price in arm_spend_usd.
+    # True when any untrusted trial could not be fully attributed; Cost/ $/trial
+    # must stay blank rather than publishing a partial or list-price figure.
     suppress_list_price_fallback: bool
     n_beta_acknowledged: int | None
     tap_cost_usd: float | None
@@ -203,6 +204,19 @@ def _untrusted_stream_owners(
     return {stream_id: sorted(items)[0] for stream_id, items in candidates.items()}
 
 
+def _record_unrecovered_or_elsewhere(
+    *,
+    trial_name: str,
+    has_rows: bool,
+    spend_claimed_elsewhere: list[str],
+    sessions_without_rows: list[str] | None,
+) -> None:
+    if has_rows:
+        spend_claimed_elsewhere.append(trial_name)
+    elif sessions_without_rows is not None:
+        sessions_without_rows.append(trial_name)
+
+
 def summarize_arm(
     arm: ArmSpec,
     trials: Sequence[TrialRecord],
@@ -210,8 +224,8 @@ def summarize_arm(
     k: int,
     analytics_rows: Sequence[DecisionRow] | None,
     tap_rows: Sequence[TapRow],
-    trusted_router_sessions: set[str],
-    trusted_tap_sessions: set[str],
+    trusted_router_owners: dict[str, set[str]],
+    trusted_tap_owners: dict[str, set[str]],
     router_stream_owners: dict[str, tuple[str, str]],
     tap_stream_owners: dict[str, tuple[str, str]],
 ) -> ArmSummary:
@@ -249,12 +263,30 @@ def summarize_arm(
                 sessions_without_rows.append(trial.trial_name)
                 incomplete_recovery = True
                 continue
-            # Trusted trajectory already owns this session — skip without calling it "missing".
-            if stream_id in trusted_router_sessions:
+            trusted_owners = trusted_router_owners.get(stream_id, set())
+            if arm.name in trusted_owners:
+                # Same-arm trusted trial already billed these rows.
                 continue
-            # Rows exist but another arm/trial owns the recovery.
-            if router_stream_owners.get(stream_id) != (arm.name, trial.trial_name):
-                spend_claimed_elsewhere.append(trial.trial_name)
+            if trusted_owners:
+                _record_unrecovered_or_elsewhere(
+                    trial_name=trial.trial_name,
+                    has_rows=bool(rows_by_session.get(stream_id)),
+                    spend_claimed_elsewhere=spend_claimed_elsewhere,
+                    sessions_without_rows=sessions_without_rows,
+                )
+                incomplete_recovery = True
+                continue
+            stream_owner = router_stream_owners.get(stream_id)
+            if stream_owner != (arm.name, trial.trial_name):
+                if stream_owner and stream_owner[0] == arm.name:
+                    # Same-arm untrusted winner recovers once; arm total stays complete.
+                    continue
+                _record_unrecovered_or_elsewhere(
+                    trial_name=trial.trial_name,
+                    has_rows=bool(rows_by_session.get(stream_id)),
+                    spend_claimed_elsewhere=spend_claimed_elsewhere,
+                    sessions_without_rows=sessions_without_rows,
+                )
                 incomplete_recovery = True
                 continue
             session_rows = rows_by_session.get(stream_id, [])
@@ -277,15 +309,33 @@ def summarize_arm(
             if not stream_id:
                 incomplete_recovery = True
                 continue
-            if stream_id in trusted_tap_sessions:
+            trusted_owners = trusted_tap_owners.get(stream_id, set())
+            if arm.name in trusted_owners:
                 continue
-            if tap_stream_owners.get(stream_id) != (arm.name, trial.trial_name):
-                spend_claimed_elsewhere.append(trial.trial_name)
+            tap_matches = [r for r in tap_rows if str(r.get("session_id", "")) == stream_id]
+            if trusted_owners:
+                _record_unrecovered_or_elsewhere(
+                    trial_name=trial.trial_name,
+                    has_rows=bool(tap_matches),
+                    spend_claimed_elsewhere=spend_claimed_elsewhere,
+                    sessions_without_rows=None,
+                )
                 incomplete_recovery = True
                 continue
-            recovered = [r for r in tap_rows if str(r.get("session_id", "")) == stream_id]
-            if recovered:
-                unattributed_tap_rows.extend(recovered)
+            stream_owner = tap_stream_owners.get(stream_id)
+            if stream_owner != (arm.name, trial.trial_name):
+                if stream_owner and stream_owner[0] == arm.name:
+                    continue
+                _record_unrecovered_or_elsewhere(
+                    trial_name=trial.trial_name,
+                    has_rows=bool(tap_matches),
+                    spend_claimed_elsewhere=spend_claimed_elsewhere,
+                    sessions_without_rows=None,
+                )
+                incomplete_recovery = True
+                continue
+            if tap_matches:
+                unattributed_tap_rows.extend(tap_matches)
             else:
                 incomplete_recovery = True
         arm_tap_rows = [*arm_tap_rows, *unattributed_tap_rows]
@@ -353,13 +403,17 @@ def summarize_arm(
 
 def arm_spend_usd(summary: ArmSummary) -> float | None:
     """What the arm actually cost: router-billed for routed arms, the tap's
-    OpenRouter ``usage.cost`` for tap arms, Codex's own list-price total otherwise."""
+    OpenRouter ``usage.cost`` for tap arms, Codex's own list-price total otherwise.
+
+    Incomplete untrusted recovery blanks the published spend entirely so a
+    partial total is never treated as the arm's whole cost.
+    """
+    if summary.suppress_list_price_fallback:
+        return None
     if summary.router_billed_usd is not None:
         return summary.router_billed_usd
     if summary.tap_cost_usd is not None:
         return summary.tap_cost_usd
-    if summary.suppress_list_price_fallback:
-        return None
     return summary.agent_cost_usd
 
 
@@ -400,21 +454,17 @@ def build_report(
     analytics_rows: Sequence[DecisionRow] | None,
     tap_rows: Sequence[TapRow],
 ) -> BenchReport:
-    # Only via_router arms own analytics rows; only OpenRouter arms own tap rows.
-    trusted_router_sessions = {
-        t.session_id
-        for arm, trials in trials_by_arm.items()
-        if arm.via_router
-        for t in trials
-        if t.session_id and not t.untrusted_session
-    }
-    trusted_tap_sessions = {
-        t.session_id
-        for arm, trials in trials_by_arm.items()
-        if arm.upstream is Upstream.OPENROUTER
-        for t in trials
-        if t.session_id and not t.untrusted_session
-    }
+    # session_id -> arms that trust it (via_router / OpenRouter only).
+    trusted_router_owners: dict[str, set[str]] = defaultdict(set)
+    trusted_tap_owners: dict[str, set[str]] = defaultdict(set)
+    for arm, trials in trials_by_arm.items():
+        for trial in trials:
+            if not trial.session_id or trial.untrusted_session:
+                continue
+            if arm.via_router:
+                trusted_router_owners[trial.session_id].add(arm.name)
+            if arm.upstream is Upstream.OPENROUTER:
+                trusted_tap_owners[trial.session_id].add(arm.name)
     router_stream_owners = _untrusted_stream_owners(trials_by_arm, include=lambda arm: arm.via_router)
     tap_stream_owners = _untrusted_stream_owners(
         trials_by_arm, include=lambda arm: arm.upstream is Upstream.OPENROUTER
@@ -426,8 +476,8 @@ def build_report(
             k=k,
             analytics_rows=analytics_rows,
             tap_rows=tap_rows,
-            trusted_router_sessions=trusted_router_sessions,
-            trusted_tap_sessions=trusted_tap_sessions,
+            trusted_router_owners=trusted_router_owners,
+            trusted_tap_owners=trusted_tap_owners,
             router_stream_owners=router_stream_owners,
             tap_stream_owners=tap_stream_owners,
         )
