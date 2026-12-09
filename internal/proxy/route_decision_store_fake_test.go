@@ -86,7 +86,10 @@ type fakeResponseSessionID struct {
 	digest         [sessionpin.ResponseDigestLen]byte
 }
 
-func (f *fakePinStore) LinkResponseSession(_ context.Context, installationID uuid.UUID, digest [sessionpin.ResponseDigestLen]byte, sessionKey [sessionpin.SessionKeyLen]byte, ttl time.Duration) error {
+func (f *fakePinStore) LinkResponseSession(ctx context.Context, installationID uuid.UUID, digest [sessionpin.ResponseDigestLen]byte, sessionKey [sessionpin.SessionKeyLen]byte, ttl time.Duration) error {
+	if !sessionpin.Enabled(ctx) {
+		return nil
+	}
 	f.routeDecisions.mu.Lock()
 	defer f.routeDecisions.mu.Unlock()
 	if f.routeDecisions.responseSessions == nil {
@@ -96,7 +99,10 @@ func (f *fakePinStore) LinkResponseSession(_ context.Context, installationID uui
 	return nil
 }
 
-func (f *fakePinStore) ResponseSession(_ context.Context, installationID uuid.UUID, digest [sessionpin.ResponseDigestLen]byte) ([sessionpin.SessionKeyLen]byte, bool, error) {
+func (f *fakePinStore) ResponseSession(ctx context.Context, installationID uuid.UUID, digest [sessionpin.ResponseDigestLen]byte) ([sessionpin.SessionKeyLen]byte, bool, error) {
+	if !sessionpin.Enabled(ctx) {
+		return [sessionpin.SessionKeyLen]byte{}, false, nil
+	}
 	f.routeDecisions.mu.Lock()
 	defer f.routeDecisions.mu.Unlock()
 	link, ok := f.routeDecisions.responseSessions[fakeResponseSessionID{installationID, digest}]

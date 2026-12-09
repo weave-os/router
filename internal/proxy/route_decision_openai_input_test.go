@@ -269,6 +269,7 @@ func TestRouteOpenAIRequest_ResponsesContinuationScopesTheLinkToTheCaller(t *tes
 		"a managed key reports usage without serving admission": {decisionCtx: serving("release-1"), usageCtx: unchanged, continuationCtx: serving("release-1"), resumed: true},
 		"a managed key admitted under another serving release":  {decisionCtx: serving("release-1"), usageCtx: unchanged, continuationCtx: serving("release-2"), resumed: false},
 		"the same gateway session":                              {decisionCtx: gateway("session-1"), usageCtx: unchanged, continuationCtx: gateway("session-1"), resumed: true},
+		"a gateway usage callback without its session header":   {decisionCtx: gateway("session-1"), usageCtx: gateway(""), continuationCtx: gateway("session-1"), resumed: true},
 		"another gateway session of the same credential":        {decisionCtx: gateway("session-1"), usageCtx: unchanged, continuationCtx: gateway("session-2"), resumed: false},
 		"the same delegated session":                            {decisionCtx: delegated("session-1"), usageCtx: delegated("session-1"), continuationCtx: delegated("session-1"), resumed: true},
 		"another delegated session of the same issuer":          {decisionCtx: delegated("session-1"), usageCtx: delegated("session-1"), continuationCtx: delegated("session-2"), resumed: false},
