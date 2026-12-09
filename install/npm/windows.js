@@ -23,16 +23,21 @@ const legacyAttributionPR = "🤖 Generated with [Weave Router](https://router.w
 
 let patchToml;
 
+async function initTomlPatch() {
+  if (!patchToml) ({ patch: patchToml } = await import("@decimalturn/toml-patch"));
+}
+
 async function main() {
-  ({ patch: patchToml } = await import("@decimalturn/toml-patch"));
+  await initTomlPatch();
   const options = parseArgs(process.argv.slice(2));
   if (options.help) {
-    console.log("Usage: npx @weave-os/router [--claude|--codex|--opencode|--pi|--copilot] [--wire anthropic|openai] [--scope user|project] [--dir PATH] [--base-url URL] [--email EMAIL] [--return-url URL] [--non-interactive] [--no-attribution] [--uninstall]");
-    console.log("On Windows, install and uninstall run natively in Node.js; no Git Bash or jq is needed.");
+    console.log("Usage: npx @weave-os/router [install|status|on|off|--uninstall] [--claude|--codex|--opencode|--pi|--copilot] [--wire anthropic|openai] [--scope user|project] [--dir PATH] [--base-url URL] [--email EMAIL] [--return-url URL] [--non-interactive] [--no-attribution]");
+    console.log("On Windows, install, status, on, off, and --uninstall run natively in Node.js; no Git Bash or jq is needed.");
     return;
   }
-  if (options.mode !== "install" && options.mode !== "uninstall") {
-    throw new Error("This Windows release supports install and --uninstall. Other router commands are not yet available natively.");
+  const toggleModes = new Set(["status", "on", "off"]);
+  if (options.mode !== "install" && options.mode !== "uninstall" && !toggleModes.has(options.mode)) {
+    throw new Error("This Windows release supports install, status, on, off, and --uninstall. Other router commands are not yet available natively.");
   }
   if (options.returnUrl && options.mode !== "install") throw new Error("--return-url is supported only for install.");
   // npx.cmd re-parses arguments through cmd.exe, which splits a URL at '&'; the PowerShell command passes it by env instead.
@@ -47,7 +52,10 @@ async function main() {
   }
 
   const root = path.resolve(options.directory || process.env.USERPROFILE || process.env.HOME);
-  const target = options.target || (options.nonInteractive ? "claude" : await selectTarget());
+  const target = options.target || (options.nonInteractive || toggleModes.has(options.mode) ? "claude" : await selectTarget());
+  if (toggleModes.has(options.mode) && target === "pi") {
+    throw new Error(`Toggle verbs (off/on/status) aren't supported for --pi. Use 'npx ${packageName} --uninstall --pi' to remove, or re-run the installer to refresh.`);
+  }
   if (target === "copilot" && options.scope === "project") throw new Error("--copilot installs in user scope only (Copilot CLI has no project-level providers.json).");
   const paths = configPaths(root, target, options.scope, options.explicitDirectory);
   for (const filePath of Object.values(paths).filter(Boolean)) {
@@ -58,6 +66,10 @@ async function main() {
   if (options.mode === "uninstall") {
     uninstall(paths, target);
     console.log(`Weave Router removed from ${target} settings.`);
+    return;
+  }
+  if (toggleModes.has(options.mode)) {
+    toggleTarget(options.mode, target, paths, root, options.scope);
     return;
   }
   const trackedProjectPaths = options.scope === "project" ? await ensureProjectFilesPrivate(root, target) : new Set();
@@ -160,7 +172,9 @@ function parseArgs(args) {
       else options.email = value;
     } else if (arg === "install" || arg === "setup") {
       if (arg === "setup") throw new Error("'setup' is not yet available in the native Windows installer; choose one client with --claude or --codex.");
-    } else if (["off", "--off", "on", "--on", "status", "--status", "update", "--update", "models", "accounts", "login", "disable-routing"].includes(arg)) {
+    } else if (["off", "--off", "on", "--on", "status", "--status"].includes(arg)) {
+      options.mode = arg.replace(/^--/, "");
+    } else if (["update", "--update", "models", "accounts", "login", "disable-routing"].includes(arg)) {
       options.mode = "unsupported";
     } else throw new Error(`Unsupported Windows installer option: ${arg}`);
   }
@@ -172,6 +186,7 @@ function configPaths(root, target, scope, directory) {
     config: path.join(root, ".claude", "settings.json"),
     localConfig: scope === "project" ? path.join(root, ".claude", "settings.local.json") : null,
     state: path.join(root, ".claude", ".weave-router-state.json"),
+    parked: path.join(root, ".claude", ".weave-parked.json"),
   };
   if (target === "codex") return { config: path.join(root, ".codex", "config.toml"), state: path.join(root, ".codex", ".weave-router-state.json") };
   if (target === "opencode") {
@@ -602,7 +617,306 @@ function findGitRoot(directory) {
     current = parent;
   }
 }
-main().catch((error) => {
-  console.error(`Weave Router: ${error.message}`);
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(`Weave Router: ${error.message}`);
+    process.exitCode = 1;
+  });
+}
+
+function isRouterUrl(url) {
+  return typeof url === "string" && /^https?:\/\//i.test(url) && !/^https?:\/\/api\.anthropic\.com(?:\/|$)/i.test(url);
+}
+
+function hasClaudeKey(layer) {
+  return /^X-Weave-Router-Key:\s*\S+/m.test(layer?.env?.ANTHROPIC_CUSTOM_HEADERS || "");
+}
+
+function toggleTarget(mode, target, paths, root, scope) {
+  if (target === "claude") return toggleClaude(mode, paths, root, scope);
+  if (target === "codex") return toggleCodex(mode, paths);
+  if (target === "opencode") return toggleOpenCode(mode, paths);
+  if (target === "copilot") return toggleCopilot(mode, paths);
+  throw new Error(`Toggle verbs (off/on/status) aren't supported for --${target}.`);
+}
+
+function toggleClaude(mode, paths, root, scope) {
+  const isProject = scope === "project";
+  const activePath = isProject ? paths.localConfig : paths.config;
+  const settings = readJson(paths.config);
+  const localSettings = paths.localConfig ? readJson(paths.localConfig) : null;
+  const active = isProject ? localSettings : settings;
+  const parkedPresent = fs.existsSync(paths.parked);
+  const committedBase = settings.env?.ANTHROPIC_BASE_URL || "";
+
+  if (mode === "status") {
+    const label = isProject ? "Claude Code (project)" : "Claude Code";
+    const onHint = isProject ? "on --claude --scope project" : "on --claude";
+    const effectiveBase = isProject && localSettings?.env && Object.hasOwn(localSettings.env, "ANTHROPIC_BASE_URL")
+      ? localSettings.env.ANTHROPIC_BASE_URL
+      : committedBase;
+    const keyLayer = isProject && localSettings?.env && Object.hasOwn(localSettings.env, "ANTHROPIC_CUSTOM_HEADERS")
+      ? localSettings
+      : settings;
+    if (isRouterUrl(effectiveBase)) {
+      if (hasClaudeKey(keyLayer)) console.log(`${label}: on in saved settings — endpoint ${effectiveBase}.`);
+      else console.warn(`${label}: router key header is missing from active settings — Weave-key authentication is not configured.`);
+    } else if (parkedPresent || effectiveBase) {
+      console.log(`${label}: off in saved settings — direct to Anthropic. Run '${onHint}' to re-enable.`);
+    } else {
+      console.log(`${label}: not configured for the router in this scope.`);
+    }
+    return;
+  }
+
+  if (mode === "off") {
+    if (parkedPresent) {
+      console.log("Claude Code is already off — nothing to do.");
+      return;
+    }
+    if (!isRouterUrl(committedBase)) {
+      console.log("Claude Code isn't configured for the router. Run the installer first.");
+      return;
+    }
+    if (isProject) {
+      const parked = {
+        env: { ...(localSettings?.env || {}) },
+        weave_auto_selected: isClaudeWeaveAuto(localSettings?.model),
+      };
+      const nextLocal = { ...(localSettings || {}) };
+      nextLocal.env = { ...(nextLocal.env || {}) };
+      delete nextLocal.env.ANTHROPIC_CUSTOM_HEADERS;
+      delete nextLocal.env.CLAUDE_CODE_AUTO_MODE_SERVER;
+      nextLocal.env.ANTHROPIC_BASE_URL = "https://api.anthropic.com";
+      stripClaudeWeaveAuto(nextLocal);
+      const userSettings = readJson(path.join(process.env.USERPROFILE || process.env.HOME || root, ".claude", "settings.json"));
+      const inheritedModel = settings.model || userSettings.model || "";
+      if (!nextLocal.model && isClaudeWeaveAuto(inheritedModel)) {
+        nextLocal.model = "opus";
+        parked.off_pin = "opus";
+      }
+      writeJson(paths.parked, parked);
+      writeJson(activePath, nextLocal);
+    } else {
+      const parkedEnv = {};
+      for (const field of ["ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS", "ENABLE_TOOL_SEARCH", "CLAUDE_CODE_AUTO_MODE_SERVER"]) {
+        if (settings.env && settings.env[field] != null) parkedEnv[field] = settings.env[field];
+      }
+      writeJson(paths.parked, { env: parkedEnv, weave_auto_selected: isClaudeWeaveAuto(settings.model) });
+      if (settings.env) {
+        for (const field of ["ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS", "ENABLE_TOOL_SEARCH", "CLAUDE_CODE_AUTO_MODE_SERVER"]) {
+          delete settings.env[field];
+        }
+        if (!Object.keys(settings.env).length) delete settings.env;
+      }
+      stripClaudeWeaveAuto(settings);
+      writeJson(activePath, settings);
+    }
+    console.log("Claude Code is off (direct to Anthropic). Restart Claude Code for it to take effect.");
+    return;
+  }
+
+  if (!parkedPresent) {
+    if (isProject && localSettings?.env?.ANTHROPIC_BASE_URL && !isRouterUrl(localSettings.env.ANTHROPIC_BASE_URL)) {
+      if (hasClaudeKey(localSettings)) {
+        delete localSettings.env.ANTHROPIC_BASE_URL;
+        if (!Object.keys(localSettings.env).length) delete localSettings.env;
+        writeJson(activePath, localSettings);
+        console.log("Claude Code is on (routing through the Weave Router). Restart Claude Code for it to take effect.");
+      } else {
+        console.warn("Claude Code is off and the parked router key is missing (its sidecar was deleted). Re-run the installer to restore the router key.");
+      }
+      return;
+    }
+    if (!isRouterUrl(committedBase)) console.warn("No parked router config found. Run the installer to set up Claude Code.");
+    else if (hasClaudeKey(active)) console.log("Claude Code is already on — nothing to do.");
+    else console.warn(`Router URL is set but the router key is missing — run the installer to add your key (written to ${path.basename(activePath)}).`);
+    return;
+  }
+
+  const parked = readJson(paths.parked);
+  const parkedEnv = parked.env && typeof parked.env === "object" ? parked.env : {};
+  const parkedHasKey = /^X-Weave-Router-Key:\s*\S+/m.test(parkedEnv.ANTHROPIC_CUSTOM_HEADERS || "");
+  if (!parkedHasKey && !hasClaudeKey(active)) {
+    console.warn("Can't re-enable: the parked config has no router key. Re-run the installer to set up your router key.");
+    return;
+  }
+  const targetLayer = { ...(active || {}) };
+  targetLayer.env = { ...(targetLayer.env || {}) };
+  delete targetLayer.env.ANTHROPIC_BASE_URL;
+  Object.assign(targetLayer.env, parkedEnv);
+  if (targetLayer.env.CLAUDE_CODE_AUTO_MODE_SERVER === "0") delete targetLayer.env.CLAUDE_CODE_AUTO_MODE_SERVER;
+  if (parked.off_pin && targetLayer.model === parked.off_pin) delete targetLayer.model;
+  targetLayer.modelPicker = { ...(targetLayer.modelPicker || {}) };
+  targetLayer.modelPicker.options = [claudeWeaveAutoOption, ...(targetLayer.modelPicker.options || []).filter((option) => !isClaudeWeaveAuto(option?.model))];
+  if (parked.weave_auto_selected) targetLayer.model = claudeWeaveAutoModel;
+  writeJson(activePath, targetLayer);
+  fs.rmSync(paths.parked, { force: true });
+  console.log("Claude Code is on (routing through the Weave Router). Restart Claude Code for it to take effect.");
+}
+
+function codexRoutingState(settings) {
+  if (!settings.model_providers?.weave) return "absent";
+  if (settings.model_provider === "weave") return "on";
+  return settings.model_provider ? "absent" : "off";
+}
+
+function toggleCodex(mode, paths) {
+  const raw = readText(paths.config);
+  const settings = raw ? TOML.parse(raw, { integersAsBigInt: true }) : {};
+  const state = codexRoutingState(settings);
+
+  if (mode === "status") {
+    if (state === "on") console.log("Codex: on — routing through the Weave Router.");
+    else if (state === "off") console.log("Codex: off — using Codex's default provider. Run 'on --codex' to re-enable.");
+    else console.log("Codex: not configured for the router. Run the installer first.");
+    return;
+  }
+  if (mode === "off") {
+    if (state === "absent") { console.log("Codex isn't configured for the router. Run the installer first."); return; }
+    if (state === "off") { console.log("Codex is already off — nothing to do."); return; }
+    const lines = raw.split(/\r?\n/);
+    let inSection = false;
+    const updated = lines.map((line) => {
+      if (/^\s*\[/.test(line)) inSection = true;
+      if (!inSection && /^\s*model_provider\s*=\s*"weave"\s*$/.test(line)) return `# ${line}  # weave-router: off (run on to re-enable)`;
+      if (!inSection && /^\s*model\s*=\s*"weave-auto"\s*$/.test(line)) return `# ${line}  # weave-router: off (run on to re-enable)`;
+      return line;
+    });
+    writeText(paths.config, updated.join("\n"));
+    console.log("Codex is off (default provider). Takes effect on your next 'codex' run.");
+    return;
+  }
+  if (state === "absent") { console.warn(`No managed Weave block in ${paths.config}. Run the installer to set up Codex.`); return; }
+  if (state === "on") { console.log("Codex is already on — nothing to do."); return; }
+  const lines = raw.split(/\r?\n/);
+  let hasTopModel = false;
+  for (const line of lines) {
+    if (/^\s*\[/.test(line)) break;
+    if (/^\s*model\s*=/.test(line)) { hasTopModel = true; break; }
+  }
+  let inSection = false;
+  let restoredProvider = false;
+  let restoredModel = false;
+  const output = [];
+  for (const line of lines) {
+    if (!inSection && /^\s*\[/.test(line)) {
+      if (!restoredProvider) { output.push('model_provider = "weave"'); restoredProvider = true; }
+      if (!hasTopModel && !restoredModel) { output.push('model = "weave-auto"'); restoredModel = true; }
+      inSection = true;
+    }
+    if (!inSection && /^\s*#\s*model_provider\s*=\s*"weave".*weave-router: off/.test(line)) {
+      if (!restoredProvider) { output.push('model_provider = "weave"'); restoredProvider = true; }
+      continue;
+    }
+    if (!inSection && /^\s*#\s*model\s*=\s*"weave-auto".*weave-router: off/.test(line)) {
+      if (!hasTopModel && !restoredModel) { output.push('model = "weave-auto"'); restoredModel = true; }
+      continue;
+    }
+    output.push(line);
+  }
+  if (!inSection) {
+    if (!restoredProvider) output.push('model_provider = "weave"');
+    if (!hasTopModel && !restoredModel) output.push('model = "weave-auto"');
+  }
+  writeText(paths.config, output.join("\n"));
+  console.log("Codex is on (routing through the Weave Router). Takes effect on your next 'codex' run.");
+}
+
+function toggleOpenCode(mode, paths) {
+  const settings = readJson(paths.config);
+  const parkedPresent = fs.existsSync(paths.parked);
+  const parked = parkedPresent ? readJson(paths.parked) : {};
+  const model = typeof settings.model === "string" ? settings.model : "";
+  const hasWeave = Boolean(settings.provider?.weave);
+  const isOn = /^(?:weave|weave-codex)\//.test(model);
+
+  if (mode === "status") {
+    if (isOn) console.log(`opencode: on — default model is ${model} (via the Weave Router).`);
+    else if (hasWeave || parkedPresent) console.log("opencode: off — not using the Weave Router model. Run 'on --opencode' to re-enable.");
+    else console.log("opencode: not configured for the router. Run the installer first.");
+    return;
+  }
+  if (mode === "off") {
+    if (!isOn) {
+      console.log(hasWeave ? "opencode is already off — nothing to do." : "opencode isn't configured for the router. Run the installer first.");
+      return;
+    }
+    const directModel = typeof parked.direct_model === "string" ? parked.direct_model : "";
+    writeJson(paths.parked, { direct_model: directModel, router_model: model });
+    if (directModel) settings.model = directModel;
+    else delete settings.model;
+    writeJson(paths.config, settings);
+    console.log(directModel ? `opencode is off — restored ${directModel}. Takes effect on your next opencode run.` : "opencode is off — choose a direct model with /models. Takes effect on your next opencode run.");
+    return;
+  }
+  if (isOn) { console.log("opencode is already on — nothing to do."); return; }
+  if (!hasWeave) { console.warn("opencode isn't configured for the router. Run the installer first."); return; }
+  const directModel = model && !/^(?:weave|weave-codex)\//.test(model) ? model : (parked.direct_model || "");
+  let routerModel = typeof parked.router_model === "string" ? parked.router_model : "weave/auto";
+  if (routerModel.startsWith("weave/")) {
+    const modelId = routerModel.slice("weave/".length);
+    if (!settings.provider?.weave?.models?.[modelId]) routerModel = "weave/auto";
+  } else {
+    routerModel = "weave/auto";
+  }
+  settings.model = routerModel;
+  writeJson(paths.config, settings);
+  writeJson(paths.parked, { direct_model: directModel, router_model: routerModel });
+  console.log(`opencode is on (default model ${routerModel} via the Weave Router). Takes effect on your next opencode run.`);
+}
+
+function toggleCopilot(mode, paths) {
+  const providers = readJson(paths.config);
+  const settings = readJson(paths.settings);
+  const parkedPresent = fs.existsSync(paths.parked);
+  const parked = parkedPresent ? readJson(paths.parked) : {};
+  const model = typeof settings.model === "string" ? settings.model : "";
+  const hasWeave = (providers.providers || []).some((entry) => entry.name === "weave");
+  const isOn = model.startsWith("weave/");
+
+  if (mode === "status") {
+    if (isOn) console.log(`Copilot CLI: on — default model is ${model} (via the Weave Router).`);
+    else if (hasWeave || parkedPresent) console.log("Copilot CLI: off — not using the Weave Router model. Run 'on --copilot' to re-enable.");
+    else console.log("Copilot CLI: not configured for the router. Run the installer first.");
+    return;
+  }
+  if (mode === "off") {
+    if (!isOn) {
+      console.log(hasWeave ? "Copilot CLI is already off — nothing to do." : "Copilot CLI isn't configured for the router. Run the installer first.");
+      return;
+    }
+    const directModel = typeof parked.direct_model === "string" ? parked.direct_model : "";
+    writeJson(paths.parked, { direct_model: directModel, router_model: model });
+    if (directModel) settings.model = directModel;
+    else delete settings.model;
+    writeJson(paths.settings, settings);
+    console.log(directModel ? `Copilot CLI is off — restored ${directModel}.` : "Copilot CLI is off — using Copilot's default model.");
+    return;
+  }
+  if (isOn) { console.log("Copilot CLI is already on — nothing to do."); return; }
+  if (!hasWeave) { console.warn("Copilot CLI isn't configured for the router. Run the installer first."); return; }
+  const directModel = model && !model.startsWith("weave/") ? model : (parked.direct_model || "");
+  const routerModel = typeof parked.router_model === "string" && parked.router_model.startsWith("weave/") ? parked.router_model : "weave/auto";
+  settings.model = routerModel;
+  writeJson(paths.settings, settings);
+  writeJson(paths.parked, { direct_model: directModel, router_model: routerModel });
+  console.log(`Copilot CLI is on (default model ${routerModel} via the Weave Router).`);
+}
+
+module.exports = {
+  initTomlPatch,
+  parseArgs,
+  configPaths,
+  toggleTarget,
+  toggleClaude,
+  toggleCodex,
+  toggleOpenCode,
+  toggleCopilot,
+  codexRoutingState,
+  installClaude,
+  installCodex,
+  installOpenCode,
+  installCopilot,
+  uninstall,
+};
