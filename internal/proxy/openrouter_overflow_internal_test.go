@@ -150,3 +150,23 @@ func TestOpenRouterOverflowServesConfiguredModelRoutingCannotSee(t *testing.T) {
 	require.Equal(t, 0, d.anthropic.calls)
 	require.Equal(t, []router.Decision{{Model: "gpt-5.4", Provider: providers.ProviderOpenRouter}}, servedTargets(d.served))
 }
+
+func TestOpenRouterOverflowSkipsForceModelOnlyBindings(t *testing.T) {
+	ctx := flags.WithOverrides(context.Background(), flags.Overrides{Bools: map[flags.Key]bool{flags.KeySubscriptionExhaustedOpenRouterOnly: true}})
+
+	neon := openRouterOverflowTarget(ctx, router.Decision{Model: router.ModelGemini4Neon, Provider: providers.ProviderGoogle})
+	require.Equal(t, providers.ProviderGoogle, neon.Provider, "force-only bindings must stay out of the subscription overflow lane")
+
+	entry, ok := catalog.ByID("deepseek/deepseek-v4-pro")
+	require.True(t, ok)
+	normal := false
+	for _, b := range entry.Providers {
+		if b.Provider == providers.ProviderOpenRouter && !b.ForceModelOnly {
+			normal = true
+		}
+	}
+	if normal {
+		other := openRouterOverflowTarget(ctx, router.Decision{Model: entry.ID, Provider: providers.ProviderOpenAI})
+		require.Equal(t, providers.ProviderOpenRouter, other.Provider)
+	}
+}

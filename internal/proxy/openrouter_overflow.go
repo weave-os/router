@@ -37,7 +37,8 @@ func openRouterOverflowTarget(ctx context.Context, target router.Decision) route
 	if !openRouterOverflowEnabled(ctx) || target.Provider == providers.ProviderOpenRouter {
 		return target
 	}
-	if _, ok := catalog.BindingFor(target.Model, providers.ProviderOpenRouter); !ok {
+	binding, ok := catalog.BindingFor(target.Model, providers.ProviderOpenRouter)
+	if !ok || binding.ForceModelOnly {
 		return target
 	}
 	target.Provider = providers.ProviderOpenRouter
@@ -69,7 +70,7 @@ func (s *Service) openRouterOverflowBindings(ctx context.Context, target router.
 		return nil
 	}
 	binding, ok := catalog.BindingFor(target.Model, providers.ProviderOpenRouter)
-	if !ok {
+	if !ok || binding.ForceModelOnly {
 		return nil
 	}
 	if !binding.AcceptsImageCount(requestcontext.RequestImageCountFromContext(ctx)) {
