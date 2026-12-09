@@ -28,7 +28,7 @@ func (b *Brokerage) OwnedProviderCredentialAvailable(ctx context.Context, provid
 	}
 	if b.KeyedProviders != nil {
 		_, keyed := b.KeyedProviders[provider]
-		return keyed
+		return keyed && deploymentAllowed
 	}
 	return deploymentAllowed
 }

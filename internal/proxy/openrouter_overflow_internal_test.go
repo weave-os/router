@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"weave-os/router/internal/auth"
+	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/inference"
@@ -182,10 +184,10 @@ func TestOpenRouterOverflowForcedPinRewritesButRequiresOwnKey(t *testing.T) {
 	require.Empty(t, d.svc.openRouterOverflowBindings(ctx, rewritten), "a force-only binding must never be funded by the deployment key")
 
 	d.svc.credentials.KeyedProviders = map[string]struct{}{providers.ProviderOpenRouter: {}}
-	require.Len(t, d.svc.openRouterOverflowBindings(ctx, rewritten), 1)
+	require.Empty(t, d.svc.openRouterOverflowBindings(ctx, rewritten), "the deployment OpenRouter key must not fund a force-only binding")
 
-	d.svc.credentials.KeyedProviders = map[string]struct{}{}
-	require.Empty(t, d.svc.openRouterOverflowBindings(ctx, rewritten), "an installation key set without OpenRouter must not serve the force-only binding")
+	byokCtx := context.WithValue(ctx, credentials.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{{Provider: providers.ProviderOpenRouter, Plaintext: []byte("synthetic-byok")}})
+	require.Len(t, d.svc.openRouterOverflowBindings(byokCtx, rewritten), 1, "a caller-owned OpenRouter key funds the force-only binding")
 
 	unforced := openRouterOverflowTarget(ctx, router.Decision{Model: router.ModelGemini4Neon, Provider: providers.ProviderGoogle})
 	require.Equal(t, providers.ProviderGoogle, unforced.Provider)
