@@ -1048,6 +1048,7 @@ func TestSubscriptionStatePreFilteredContextOverflowPreservesOverflowSignal(t *t
 		Candidates: router.Candidates{
 			AllowedModels:               candidates.ModelSet([]string{stateCodexModel}),
 			ExcludedModels:              candidates.ModelSet([]string{stateCodexModel}),
+			SafetyExcludedModels:        candidates.ModelSet([]string{stateCodexModel}),
 			ContextWindowExcludedModels: candidates.ModelSet([]string{stateCodexModel}),
 		},
 		EnabledProviders: candidates.ModelSet([]string{providers.ProviderOpenAI}),
@@ -1096,7 +1097,9 @@ func TestSubscriptionStatePreFilteredContextOverflowPreservesOverflowSignal(t *t
 func TestSubscriptionAttemptRequestFallsBackToLastResort(t *testing.T) {
 	svc := withHMMPorts(NewService(stateModelRouter{}, dispatch.NewClients(nil), nil, nil, false, "", "", nil))
 	ctx := requestcontext.WithClientIdentity(managedSubscriptionTestContext(), requestcontext.ClientIdentity{SessionID: "sess-last-resort"})
+	markSubscriptionPoolUnavailable(ctx, subscriptions.ProviderCodex, svc.clock.Now())
 	svc.holdSessionOffSubscriptionPool(ctx, providers.ProviderOpenAI, stateCodexModel)
+	require.Equal(t, []string{stateClaudeModel}, svc.withoutHeldSubscriptionModels(ctx, []string{stateClaudeModel, stateCodexModel}))
 
 	// When the only unheld model is excluded, subscriptionAttemptRequest falls
 	// back to the held last-resort model rather than leaving AllowedModels empty.
@@ -1105,7 +1108,14 @@ func TestSubscriptionAttemptRequestFallsBackToLastResort(t *testing.T) {
 			ExcludedModels: candidates.ModelSet([]string{stateClaudeModel}),
 		},
 	}
-	_, attemptReq := subscriptionAttemptRequest(ctx, svc, req, nil, []string{stateClaudeModel, stateCodexModel}, false)
+	_, attemptReq, lastResort := subscriptionAttemptRequest(ctx, svc, req, nil, []string{stateClaudeModel, stateCodexModel}, false)
+	require.Equal(t, []string{stateClaudeModel, stateCodexModel}, lastResort)
 	require.Contains(t, attemptReq.Candidates.AllowedModels, stateCodexModel)
 	require.NotContains(t, attemptReq.Candidates.AllowedModels, stateClaudeModel)
+
+	// When the codex plan itself is spent, lastResort drops it so an overflow
+	// check on the emptied lane does not misreport plan exhaustion as overflow.
+	svc.credentials.SessionSpentPlans.Mark(sessionHoldOwner(ctx), subscriptions.ProviderCodex, svc.clock.Now().Add(time.Minute), svc.clock.Now().Add(time.Minute))
+	_, _, spentLastResort := subscriptionAttemptRequest(ctx, svc, req, nil, []string{stateCodexModel}, false)
+	require.Empty(t, spentLastResort)
 }

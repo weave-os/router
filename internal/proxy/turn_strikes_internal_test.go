@@ -227,11 +227,10 @@ func (c *policyRejectionClient) Passthrough(context.Context, providers.PreparedR
 	return providers.ErrNotImplemented
 }
 
-// Policy rejections (context overflow, image limit, empty allowlist, no
-// routable models, no eligible arm) are router-side 400s, not retryable
-// upstream failures: sibling/baseline rescue must not bypass them or strike an
-// unattempted primary model for the rest of the turn.
-func TestSiblingRescueDoesNotRetryOrStrikePolicyRejections(t *testing.T) {
+// Policy, routing, and dispatch-guard rejections are router-side refusals, not
+// retryable upstream failures: sibling/baseline rescue must not bypass them or
+// strike an unattempted primary model for the rest of the turn.
+func TestSiblingRescueDoesNotRetryOrStrikeRouterRejections(t *testing.T) {
 	for name, rejection := range map[string]error{
 		"context window exceeded": fmt.Errorf("hmm_embedding: no eligible candidate: %w", policy.ErrContextWindowExceeded),
 		"image limit exceeded":    fmt.Errorf("hmm_embedding: no eligible candidate: %w", policy.ErrImageLimitExceeded),

@@ -16,7 +16,6 @@ import (
 
 func isNonRetryableRouterRejection(err error) bool {
 	return policy.IsPolicyRejection(err) ||
-		router.IsRoutingRejection(err) ||
 		errors.Is(err, ErrTargetMismatch) ||
 		errors.Is(err, ErrAuthorizationDenied)
 }

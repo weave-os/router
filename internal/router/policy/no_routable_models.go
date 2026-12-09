@@ -6,6 +6,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"weave-os/router/internal/router"
 )
 
 var ErrNoRoutableModels = errors.New("policy: configuration leaves no routable model")
@@ -28,7 +30,8 @@ func IsRequestLimitRejection(err error) bool {
 func IsPolicyRejection(err error) bool {
 	return IsRequestLimitRejection(err) ||
 		errors.Is(err, ErrNoRoutableModels) ||
-		errors.Is(err, ErrNoEligibleArm)
+		errors.Is(err, ErrNoEligibleArm) ||
+		router.IsRoutingRejection(err)
 }
 
 func emptyCandidateError(diagnostics []Diagnostic) error {

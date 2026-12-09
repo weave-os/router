@@ -75,9 +75,16 @@ func subscriptionLaneContextOverflowed(req router.Request, models []string) bool
 		return false
 	}
 	req = candidates.ReadmitForcedContextEstimate(req, req.ForceModel)
-	req.Candidates.ExcludedModels = nil
+	contextModels := make([]string, 0, len(models))
 	for _, model := range models {
-		if _, overflowed := req.Candidates.ContextWindowExcludedModels[model]; overflowed && subscriptionRequestAdmits(req, model) {
+		if _, overflowed := req.Candidates.ContextWindowExcludedModels[model]; overflowed {
+			contextModels = append(contextModels, model)
+		}
+	}
+	req.Candidates.ExcludedModels = candidates.WithoutModels(req.Candidates.ExcludedModels, contextModels)
+	req.Candidates.SafetyExcludedModels = candidates.WithoutModels(req.Candidates.SafetyExcludedModels, contextModels)
+	for _, model := range contextModels {
+		if subscriptionRequestAdmits(req, model) {
 			return true
 		}
 	}
@@ -91,13 +98,13 @@ func subscriptionLaneOverflow(req router.Request, allowed map[string]struct{}, m
 	return policy.ErrContextWindowExceeded
 }
 
-func subscriptionAttemptRequest(ctx context.Context, s *Service, request router.Request, headers http.Header, includedModels []string, hasFixedTarget bool) (context.Context, router.Request) {
+func subscriptionAttemptRequest(ctx context.Context, s *Service, request router.Request, headers http.Header, includedModels []string, hasFixedTarget bool) (context.Context, router.Request, []string) {
 	attemptModels, lastResort := sessionAttemptModels(ctx, s, headers, includedModels, hasFixedTarget, admittedBy(request))
 	attemptCtx, attemptReq := s.subscriptionStateRequest(ctx, request, attemptModels)
 	if len(attemptReq.Candidates.AllowedModels) == 0 && len(attemptModels) < len(lastResort) {
 		attemptCtx, attemptReq = s.subscriptionStateRequest(ctx, request, lastResort)
 	}
-	return attemptCtx, attemptReq
+	return attemptCtx, attemptReq, lastResort
 }
 
 func (s *Service) memberPickPaidContext(ctx context.Context, req router.Request, headers http.Header, pick router.Decision, includedModels []string) (context.Context, bool) {
@@ -203,8 +210,8 @@ func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispat
 	var throttleWaited time.Duration
 	var spentCodexModels map[string]struct{}
 	for len(includedModels) > 0 && rotationBudget.Remaining > 0 {
-		attemptCtx, attemptReq := subscriptionAttemptRequest(ctx, s, request, in.SubscriptionStateHeaders, includedModels, hasFixedTarget)
-		includedOverflow = subscriptionLaneOverflow(request, attemptReq.Candidates.AllowedModels, includedModels, includedOverflow)
+		attemptCtx, attemptReq, eligibleModels := subscriptionAttemptRequest(ctx, s, request, in.SubscriptionStateHeaders, includedModels, hasFixedTarget)
+		includedOverflow = subscriptionLaneOverflow(request, attemptReq.Candidates.AllowedModels, eligibleModels, includedOverflow)
 		attemptCtx = withSubscriptionAttempt(attemptCtx)
 		attemptReq.Candidates.ExcludedModels = candidates.MergeExcludedModels(attemptReq.Candidates.ExcludedModels, spentCodexModels)
 		attemptReq.EnabledProviders = make(map[string]struct{})
