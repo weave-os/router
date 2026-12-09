@@ -193,7 +193,8 @@ mode.
   `message_delta`'s `usage` and `stop_reason`. `model` is the model that
   actually served. A name that resolves, through the installation's
   route-decision aliases and gateway alias map, to a different route-decision
-  model the request may use is recorded as a fallback; any other name,
+  model the request may use is recorded as a fallback under that model's
+  own provider, so its cache counts keep that provider's convention; any other name,
   including a provider-native ID, is recorded as the decided model. The
   router writes the counts, the served model and the turn end onto the
   switch-history row (the force-model history row for a forced turn), and `stop_reason: "max_tokens"` marks the output limit.

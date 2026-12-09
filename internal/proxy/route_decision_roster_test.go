@@ -153,3 +153,43 @@ func TestRecordRouteUsage_OpenModelCallbackFeedsTheCacheAwareCostGate(t *testing
 	require.NoError(t, err)
 	assert.Equal(t, openModelFlash, second.Model, "the warm open-model session must stay on its cached model")
 }
+
+func TestRecordRouteUsage_CrossProviderFallbackRecordsTheServingProvider(t *testing.T) {
+	store := newHistoryRowPinStore()
+	fr := &fakeRouter{decision: openModelRouteDecision(openModelFlash, 0.9)}
+	svc := newOpenModelRouteDecisionSvc(fr, store).WithPiHandoffSecret(routeUsageTestSecret)
+	ctx, headers := routeDecisionRosterCtx("")
+
+	routed, err := svc.RouteAnthropicRequest(ctx, []byte(pinTestBody), headers)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return store.historyRow().LastServedModel != "" }, 2*time.Second, 10*time.Millisecond)
+
+	report := router.RouteUsageReport{Model: "claude-sonnet-5-5", InputTokens: 120, CacheReadInputTokens: 9000, CacheCreationInputTokens: 300, OutputTokens: 450}
+	applied, err := proxy.NewRouteUsageRecorder(svc).RecordRouteUsage(ctx, routed.UsageToken, report)
+
+	require.NoError(t, err)
+	require.True(t, applied)
+	row := store.historyRow()
+	assert.Equal(t, "claude-sonnet-5-5", row.LastServedModel)
+	assert.Equal(t, 120, row.LastInputTokens, "an Anthropic-served fallback keeps Anthropic's cache-exclusive input count")
+}
+
+func TestRecordRouteUsage_ReportOutsideTheDecisionModelsKeepsTheRoutedBinding(t *testing.T) {
+	store := newHistoryRowPinStore()
+	fr := &fakeRouter{decision: openModelRouteDecision(openModelFlash, 0.9)}
+	svc := newOpenModelRouteDecisionSvc(fr, store).WithPiHandoffSecret(routeUsageTestSecret)
+	ctx, headers := routeDecisionRosterCtx(openModelFlash + "," + openModelKimi)
+
+	routed, err := svc.RouteAnthropicRequest(ctx, []byte(pinTestBody), headers)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return store.historyRow().LastServedModel != "" }, 2*time.Second, 10*time.Millisecond)
+
+	report := router.RouteUsageReport{Model: "claude-sonnet-5-5", InputTokens: 120, CacheReadInputTokens: 9000, CacheCreationInputTokens: 300, OutputTokens: 450}
+	applied, err := proxy.NewRouteUsageRecorder(svc).RecordRouteUsage(ctx, routed.UsageToken, report)
+
+	require.NoError(t, err)
+	require.True(t, applied)
+	row := store.historyRow()
+	assert.Equal(t, openModelFlash, row.LastServedModel)
+	assert.Equal(t, 9420, row.LastInputTokens)
+}
