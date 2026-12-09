@@ -288,7 +288,6 @@ func (m *MessagesRescue) DispatchBaseline(ctx context.Context) context.Context {
 	baselineOpts, baselineEffort := m.Attempts.SwitchedOptions(ctx, opts, baselineDecision, routeRes.EscalateEffort)
 	baselineOpts.ModelSwitched = m.Routing.BaseModelOf(routeRes.PriorServedModel) != m.BaselineModel ||
 		routeRes.SessionEverSwitched
-	baselineOpts.StripThinkingHistory = baselineOpts.StripThinkingHistory || baselineOpts.ModelSwitched
 	baselineCtx := m.Funding.PaidRescueContext(ctx, m.BaselineModel)
 	baselineSubExhausted := m.Credentials.ClaudeSubscriptionExhausted(ctx, r.Header)
 	if baselineSubExhausted {

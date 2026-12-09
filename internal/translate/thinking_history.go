@@ -1,10 +1,11 @@
 package translate
 
-import "weave-os/router/internal/providers"
+import "weave-os/router/internal/router/catalog"
 
-func stripsThinkingHistory(opts EmitOptions) bool {
+func StripsThinkingHistory(opts EmitOptions) bool {
 	if opts.StripThinkingHistory {
 		return true
 	}
-	return opts.ModelSwitched && !providers.AcceptsCrossModelThinkingSignatures(opts.TargetProvider)
+	binding, _ := catalog.BindingFor(opts.TargetModel, opts.TargetProvider)
+	return opts.ModelSwitched && !binding.AcceptsCrossModelThinkingSignatures
 }

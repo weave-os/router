@@ -56,10 +56,7 @@ func buildMessagesAttempt(ctx context.Context, deps messagesAttemptDeps, target 
 		*deps.crossFormat = false
 		logUpstreamBody(deps.log, deps.routeRes.SessionKey, target, deps.feats, prep.Body)
 		tiered := deps.anthropicTierAttemptFor(targetOpts, prep, targetNotice)
-		return func(actx context.Context, d router.Decision, p dispatch.Upstream) error {
-			attemptOpts, err := tiered.dispatch(actx, d, p, deps.recordFastServed)
-			return deps.retryRejectedAnthropic(actx, d, p, target, targetNotice, attemptOpts, err)
-		}, nil
+		return tiered.attempt(deps.recordFastServed), nil
 	case providers.FamilyOpenAICompat:
 		*deps.crossFormat = true
 		dispatchOpenAICompat := func(actx context.Context, d router.Decision, p dispatch.Upstream, useResponses, stripPromptCacheKey bool) (func(error) error, error) {

@@ -6,10 +6,6 @@ import (
 	"strings"
 )
 
-func AcceptsCrossModelThinkingSignatures(provider string) bool {
-	return provider == ProviderAnthropic
-}
-
 var thinkingBlockSignatureRejectionPhrases = []string{
 	"invalid `signature` in `thinking` block",
 	"invalid signature in thinking block",
