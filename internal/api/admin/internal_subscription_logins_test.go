@@ -257,3 +257,9 @@ func TestAccessTokenEnrollmentRejectsAnExpiredToken(t *testing.T) {
 	require.Empty(t, verifier.verified)
 	require.Nil(t, repo.enrolled)
 }
+
+func TestLongLivedBrowserLoginIsRejectedForCodex(t *testing.T) {
+	engine := loginTestEngine(t, &loginAccountRepo{}, &fakeLoginFlow{})
+	recorder := postLogin(t, engine, "/internal/v1/subscription-logins/"+testSubscriberID, map[string]any{"provider": "codex", "long_lived": true})
+	require.Equal(t, http.StatusBadRequest, recorder.Code, recorder.Body.String())
+}

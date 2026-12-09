@@ -49,6 +49,10 @@ func InternalStartSubscriptionLoginHandler(authSvc *auth.Service, flow Subscript
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid_subscription_login"})
 			return
 		}
+		if request.LongLived && request.Provider != auth.SubscriptionProviderClaude {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "long_lived_login_unsupported"})
+			return
+		}
 		log := observability.FromGin(c).With("provider", request.Provider, "subscriber_id", owner.SubscriberID)
 		started, err := flow.StartLogin(c.Request.Context(), subscriptions.Provider(request.Provider), subscriptions.LoginOptions{LongLived: request.LongLived})
 		if err != nil {
