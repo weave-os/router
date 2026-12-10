@@ -382,6 +382,7 @@
             "deepseek/deepseek-v4-pro"
           ],
           "CaptureMode": "off",
+          "ClientApp": "claude-code",
           "ContextSnapshot": {
             "context_window": 1048576,
             "estimate_kind": "approximate",

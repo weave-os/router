@@ -133,7 +133,7 @@ func TestSubscriptionOnly_SpendCapNoticeNamesTheKeyNotThePlan(t *testing.T) {
 	trace := serveCustomerFunded(t, credentialCase{
 		name: "spend_cap_notice", stream: true, supplies: []string{goldenSubscription, goldenBYOKAnthropic},
 		decisions: []router.Decision{goldenAnthropicDecision}, upstreams: anthropicUp(anthropicOK(true, "ok")),
-		ctx: chainCtx(goldenSpendCapCtx, goldenSubscriptionCtx, withBYOK(byokKey(providers.ProviderAnthropic, goldenBYOKAnthropic, auth.FundingPriorityKeyFirst))),
+		ctx: chainCtx(goldenClaudeCodeCtx, goldenSpendCapCtx, goldenSubscriptionCtx, withBYOK(byokKey(providers.ProviderAnthropic, goldenBYOKAnthropic, auth.FundingPriorityKeyFirst))),
 	})
 	require.Nil(t, trace.DispatchError)
 	body, err := json.Marshal(trace.Response)
