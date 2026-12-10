@@ -155,7 +155,18 @@ func nativeResponsesIsEmptyTerminal(resp gjson.Result) bool {
 	if !nativeResponsesStatusIsAnswerTerminal(resp.Get("status").String()) {
 		return false
 	}
+	// A reply cut off by max_output_tokens is the cap the caller asked for, not
+	// an empty completion: a retry at the same cap cannot do better. Pass it
+	// through as OpenAI does (200, status "incomplete") so the caller can see why.
+	if nativeResponsesStoppedAtOutputCap(resp) {
+		return false
+	}
 	return !nativeResponsesResponseHasUsableOutput(resp)
+}
+
+func nativeResponsesStoppedAtOutputCap(resp gjson.Result) bool {
+	return resp.Get("status").String() == string(nativeResponsesStatusIncomplete) &&
+		resp.Get("incomplete_details.reason").String() == "max_output_tokens"
 }
 
 func nativeResponsesResponseHasUsableOutput(resp gjson.Result) bool {
