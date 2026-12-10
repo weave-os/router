@@ -374,3 +374,21 @@ func TestHMMCostGateDecideKeepsSameModelWhenPolicyGroupRises(t *testing.T) {
 	assert.Equal(t, planner.OutcomeStay, plan.Outcome)
 	assert.Equal(t, planner.ReasonSameModel, plan.Reason)
 }
+
+func TestHMMCostGateServeAfterPromptGrowth(t *testing.T) {
+	pin := hmmPin("hmm_policy", time.Minute)
+	pin.Model = otherModel
+	pin.LastCachedReadTokens = 10_000
+
+	served := hmmGate().Serve(hmm.CostGateInput{
+		ActivePin:            pin,
+		Fresh:                router.Decision{Provider: providers.ProviderAnthropic, Model: stayModel},
+		EstimatedInputTokens: 100_000,
+		Planner:              planner.EVConfig{CorrectedEconomics: true, ExpectedRemainingTurns: 1},
+		Now:                  gateNow,
+	}, pin.Model)
+
+	assert.Equal(t, stayModel, served.Decision.Model)
+	assert.InDelta(t, 0.0115, served.Planner.EvictionCostUSD, 1e-9,
+		"only the prior 10k-token prompt could have been cached before this turn")
+}
