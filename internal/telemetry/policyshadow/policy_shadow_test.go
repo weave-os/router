@@ -3,7 +3,6 @@ package policyshadow_test
 import (
 	"context"
 	"errors"
-
 	"strings"
 	"testing"
 	"time"
