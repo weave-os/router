@@ -225,8 +225,7 @@ func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w 
 	effortServed := s.resolveEffort(ctx, decision, opts.Capabilities, routeRes.EscalateEffort)
 	effortServed.Apply(&opts)
 
-	ctx = suppressExhaustedClaudePlan(ctx, s, r.Header, decision)
-	ctx = suppressExhaustedCodexPlan(ctx, s, r.Header, decision)
+	ctx = suppressExhaustedChatPlans(ctx, s, r.Header, decision)
 	resolvedCtx := s.resolveCredentials(ctx, decision.Provider, decision.Model, r.Header)
 	responsesEndpointKey := requestcontext.EffectiveBaseURL(resolvedCtx, decision.Provider)
 	openAIResponsesEndpoint := len(responsesBody) > 0

@@ -106,3 +106,28 @@ func TestChatCompletion_SpentOwnClaudePlanNudgesToConnectASeat(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, serve(string(echoed)), "your own Claude plan is out of usage", "shown once per session")
 }
+
+// A spent Claude plan is irrelevant to a turn served elsewhere, so Chat must not
+// show the Claude reconnect nudge on it.
+func TestChatCompletion_SpentOwnClaudePlanNoNudgeOnNonAnthropicTurn(t *testing.T) {
+	p := &fakeProvider{proxyResponse: func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("data: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":\"answer\"}\n\n"))
+		_, _ = w.Write([]byte("data: {\"type\":\"response.completed\",\"response\":{\"id\":\"synthetic\",\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":11,\"output_tokens\":7}}}\n\n"))
+	}}
+	fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderOpenAI, Model: "gpt-5.6-sol", Reason: "test"}}
+	svc := proxy.WithStrategyPorts(proxy.NewService(fr, dispatch.NewClients(map[string]providers.Client{providers.ProviderOpenAI: p}), nil, newFakePinStore(), false, providers.ProviderOpenAI, "gpt-5.6-sol", nil), hmm.ServingPorts()).
+		WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderOpenAI: {}}).WithRetrySleep(noRetrySleep).WithUsageObserver(exhaustedObserver())
+
+	rec := httptest.NewRecorder()
+	ctx := context.WithValue(authedCtx("11111111-1111-1111-1111-111111111111"), credentials.AnthropicSubscriptionContextKey{}, bypassSubToken)
+	ctx = requestcontext.WithClientIdentity(claudeCreditFallbackContext(ctx), requestcontext.ClientIdentity{ClientApp: requestcontext.ClientAppOpencode})
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
+	body := []byte(`{"model":"gpt-5.6-sol","stream":true,"messages":[{"role":"user","content":"hello"}]}`)
+	require.NoError(t, svc.ProxyOpenAIChatCompletion(ctx, body, rec, req))
+
+	require.Len(t, p.proxyBodies, 1)
+	require.Contains(t, rec.Body.String(), "answer")
+	require.NotContains(t, rec.Body.String(), "your own Claude plan is out of usage")
+}

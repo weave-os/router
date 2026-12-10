@@ -31,6 +31,17 @@ func suppressExhaustedCodexPlan(ctx context.Context, s *Service, headers http.He
 	return withExhaustedPlanReconnectNudge(ctx, codexSubscriptionReconnectNudge(ctx, headers, s.credentials.UsageObserver), &s.credentials, decision.Provider, decision.Model)
 }
 
+func suppressExhaustedChatPlans(ctx context.Context, s *Service, headers http.Header, decision router.Decision) context.Context {
+	ctx = suppressExhaustedCodexPlan(ctx, s, headers, decision)
+	if decision.Provider == providers.ProviderAnthropic {
+		return suppressExhaustedClaudePlan(ctx, s, headers, decision)
+	}
+	if s.claudeSubscriptionExhausted(ctx, headers) {
+		return credentials.WithSuppressedClaudeSubscription(ctx)
+	}
+	return ctx
+}
+
 func (s *Service) anthropicSubscriptionObservedExhausted(ctx context.Context, headers http.Header) bool {
 	if s.credentials.UsageObserver == nil {
 		return false
