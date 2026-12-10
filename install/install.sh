@@ -6403,9 +6403,11 @@ install_build_skill() {
   local skills_dir="$1" agents_dir="${2:-}" src dst rel name agent_src agent_dst link
   src="$(build_skill_source_dir)" || return 0
   dst="$skills_dir/build"
-  # The build skill is optional, so a symlinked path skips it in every scope
-  # (see warn_if_symlink): refusing would abort the run before the gitignore
-  # update and verification. Nothing is written through the link either way.
+  # The build skill is optional, so this function skips a symlinked path in
+  # every scope (see warn_if_symlink) rather than refusing: refusing would abort
+  # the run before the gitignore update and verification. Nothing is written
+  # through the link either way. A symlinked .codex/skills is still refused
+  # earlier by the prompt-skill loop in install_codex_prompt_skills.
   for link in "$skills_dir" "$dst"; do
     if [ -L "$link" ]; then
       warn "$link is a symlink (-> $(readlink "$link")); skipped the build skill."

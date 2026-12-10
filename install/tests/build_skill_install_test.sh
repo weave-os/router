@@ -137,8 +137,8 @@ grep -Fq "$project/.claude/agents is a symlink" "$work/out.log" || fail "project
 grep -Fxq ".claude/settings.local.json" "$project/.gitignore" || fail "project install skipped the .gitignore update"
 
 # A symlinked directory INSIDE the skill tree is never written through, and the
-# skill still installs around it. The per-file guard walks every component (not
-# just the parent), so mkdir -p cannot create the rest of the path out here.
+# skill still installs around it. Nothing is written through the link, and
+# mkdir -p cannot create the rest of the path out here.
 outside="$work/skill-outside"
 mkdir -p "$outside"
 rm -rf "$project/.claude/skills/build/references"
@@ -148,6 +148,28 @@ ln -s "$outside" "$project/.claude/skills/build/references"
 grep -Fq "behind a symlink" "$work/out.log" || fail "install did not warn about a symlinked directory inside the skill"
 grep -Fq "$managed" "$project/.claude/skills/build/SKILL.md" || fail "install aborted instead of skipping a symlinked skill dir"
 rm "$project/.claude/skills/build/references"
+
+# A symlink below a REAL intermediate directory is never written through either.
+# The shipped tree has no source entry nested that deep, so this uses a copy of
+# the installer carrying one: references/managed/deep/entry.md, with the link at
+# references/managed. The direct parent (references/managed/deep) is real, which
+# is all a dirname-only check looks at, so it would cp through the link; only
+# the per-component walk refuses.
+deep_installer="$work/install-deep"
+cp -R "$script_dir/.." "$deep_installer"
+mkdir -p "$deep_installer/skills/build/references/managed/deep"
+printf 'managed\n' >"$deep_installer/skills/build/references/managed/deep/entry.md"
+outside="$work/skill-outside-deep"
+mkdir -p "$outside"
+rm -rf "$project/.claude/skills/build/references"
+mkdir -p "$project/.claude/skills/build/references"
+ln -s "$outside" "$project/.claude/skills/build/references/managed"
+(cd "$project" && run "$home" "$deep_installer/install.sh" --claude --scope project --quiet --non-interactive --base-url http://127.0.0.1:9)
+[ -z "$(ls -A "$outside")" ] || fail "install wrote through a symlink below a real directory"
+grep -Fq "behind a symlink" "$work/out.log" || fail "install did not warn about a symlink below a real directory"
+[ -f "$project/.claude/skills/build/references/pr-loop.md" ] || fail "install skipped a real directory beside a nested symlink"
+grep -Fq "$managed" "$project/.claude/skills/build/SKILL.md" || fail "install did not complete around a nested symlink"
+rm -rf "$project/.claude/skills/build/references" "$deep_installer"
 
 # Codex: skill tree only; Codex subagents are spawned inline.
 home="$work/codex"
