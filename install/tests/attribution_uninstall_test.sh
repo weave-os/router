@@ -116,16 +116,43 @@ check "bare uninstall finds a Claude Code install that is turned off" has "$out"
 out="$(uninstall "$work/empty")"
 check "nothing installed says so" has "$out" "nothing to remove"
 
-# A base URL alone is not Weave evidence: Claude Code pointed at the user's own
-# gateway must come through a bare uninstall byte for byte, auth token included.
-home="$work/foreign-gateway"
-mkdir -p "$home/.claude"
-printf '%s\n' '{"env":{"ANTHROPIC_BASE_URL":"https://llm-gateway.example.com","ANTHROPIC_AUTH_TOKEN":"gateway-token","ANTHROPIC_CUSTOM_HEADERS":"X-Team: infra","ENABLE_TOOL_SEARCH":"false"}}' >"$home/.claude/settings.json"
-cp "$home/.claude/settings.json" "$work/foreign-gateway.json"
-install "$home" --codex >/dev/null
-out="$(uninstall "$home")"
-check "bare uninstall leaves a Claude Code gateway it never configured" test "$(jq -S -c . "$home/.claude/settings.json")" = "$(jq -S -c . "$work/foreign-gateway.json")"
-check "bare uninstall does not report a foreign Claude Code gateway" has "$out" "Removed Weave Router from: Codex."
+# Only what the installer writes is Weave evidence. Claude Code pointed at the
+# user's own gateway must come through a bare uninstall byte for byte, auth
+# token included, even when that token happens to start with rk_ or another
+# setting mentions Weave Router.
+foreign_gateway() {
+  local token="$1" extra="$2"
+  printf '{"env":{"ANTHROPIC_BASE_URL":"https://llm-gateway.example.com","ANTHROPIC_AUTH_TOKEN":"%s","ANTHROPIC_CUSTOM_HEADERS":"X-Team: infra","ENABLE_TOOL_SEARCH":"false"}%s}\n' "$token" "$extra"
+}
+for fixture in plain rk-token; do
+  home="$work/foreign-gateway-$fixture"
+  mkdir -p "$home/.claude"
+  case "$fixture" in
+    plain)    foreign_gateway gateway-token "" ;;
+    rk-token) foreign_gateway rk_live_gateway ',"companyAnnouncements":["Weave Router is not used here"]' ;;
+  esac >"$home/.claude/settings.json"
+  cp "$home/.claude/settings.json" "$work/foreign-gateway-$fixture.json"
+  install "$home" --codex >/dev/null
+  out="$(uninstall "$home")"
+  check "bare uninstall leaves a Claude Code gateway it never configured ($fixture)" cmp -s "$home/.claude/settings.json" "$work/foreign-gateway-$fixture.json"
+  check "bare uninstall does not report a foreign Claude Code gateway ($fixture)" has "$out" "Removed Weave Router from: Codex."
+done
+
+# A project's own .claude/cc-statusline.sh, without the installer's marker, is
+# not Weave evidence either.
+home="$work/foreign-gateway-statusline"
+project="$work/foreign-gateway-statusline-repo"
+mkdir -p "$project/.claude"
+git -C "$project" init -q
+# The project's statusline command is literal JSON text, not a shell expansion.
+# shellcheck disable=SC2016
+foreign_gateway gateway-token ',"statusLine":{"type":"command","command":"${CLAUDE_PROJECT_DIR}/.claude/cc-statusline.sh"}' >"$project/.claude/settings.json"
+printf '%s\n' '#!/bin/sh' 'echo mine' >"$project/.claude/cc-statusline.sh"
+cp "$project/.claude/settings.json" "$work/foreign-gateway-statusline.json"
+out="$(cd "$project" && run_env "$home" bash "$uninstaller" --scope project)"
+check "bare uninstall leaves a project gateway with its own cc-statusline.sh" cmp -s "$project/.claude/settings.json" "$work/foreign-gateway-statusline.json"
+check "bare uninstall keeps the project's own cc-statusline.sh" test -f "$project/.claude/cc-statusline.sh"
+check "bare uninstall finds nothing in that project" has "$out" "nothing to remove"
 
 # Without attribution or our statusline, the router key still marks the install:
 # in settings.json at user scope, and only in settings.local.json at project scope.
