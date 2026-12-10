@@ -105,6 +105,13 @@ func responsesMessageContentToChatContent(content gjson.Result, role, contentPat
 		return s, nil, nil, false
 	}
 	if !content.IsArray() {
+		if content.Exists() && content.Type != gjson.Null {
+			return "", nil, []ResponseTransform{{
+				Code:   "responses_message_content_native_only",
+				Action: "preserved",
+				Path:   contentPath,
+			}}, content.Get("type").Str == "input_file"
+		}
 		return "", nil, nil, false
 	}
 	acc := responsesChatContentAccumulator{role: role}
