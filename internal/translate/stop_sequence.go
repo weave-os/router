@@ -58,14 +58,19 @@ func stopSequenceKeyForFormat(format Format) string {
 	}
 }
 
+const (
+	maxStopSequenceCount = 64
+	maxStopSequenceBytes = 1024
+)
+
 func normalizeStopSequences(stops []string) []string {
 	if len(stops) == 0 {
 		return nil
 	}
-	out := make([]string, 0, len(stops))
-	seen := make(map[string]struct{}, len(stops))
+	out := make([]string, 0, min(len(stops), maxStopSequenceCount))
+	seen := make(map[string]struct{}, min(len(stops), maxStopSequenceCount))
 	for _, s := range stops {
-		if s == "" {
+		if s == "" || len(s) > maxStopSequenceBytes {
 			continue
 		}
 		if _, dup := seen[s]; dup {
@@ -73,6 +78,9 @@ func normalizeStopSequences(stops []string) []string {
 		}
 		seen[s] = struct{}{}
 		out = append(out, s)
+		if len(out) >= maxStopSequenceCount {
+			break
+		}
 	}
 	if len(out) == 0 {
 		return nil

@@ -27,6 +27,16 @@ func TestRequestEnvelope_StopSequences(t *testing.T) {
 	oaiArr, err := ParseOpenAI([]byte(`{"model":"gpt-4.1","stop":["A","","B"],"messages":[{"role":"user","content":"hi"}]}`))
 	require.NoError(t, err)
 	assert.Equal(t, []string{"A", "B"}, oaiArr.StopSequences())
+
+	oversized := strings.Repeat("x", maxStopSequenceBytes+1)
+	many := make([]string, 0, maxStopSequenceCount+10)
+	many = append(many, oversized)
+	for i := 0; i < maxStopSequenceCount+5; i++ {
+		many = append(many, fmt.Sprintf("STOP_%02d", i))
+	}
+	got := normalizeStopSequences(many)
+	assert.Len(t, got, maxStopSequenceCount)
+	assert.NotContains(t, got, oversized)
 }
 
 func TestStopSequenceMatcher_AllChunkSplitsMatchNonStreaming(t *testing.T) {
