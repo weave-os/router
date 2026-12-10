@@ -145,6 +145,7 @@ func writeRouteFailure(c *gin.Context, compact bool, shape routeInputShape, fail
 	case errors.Is(routeErr, credentials.ErrWeaveCreditsDisabled):
 		log.Warn("Route refused: Weave credits disabled and no customer funding source", "err", routeErr)
 		contract := refusal.WeaveCreditsDisabled.Contract()
+		middleware.SetRefusalHeaders(c, contract)
 		fail(contract.Status, shape.refusalErrorType(contract), middleware.RouteErrorCode(contract.Code), contract.Message)
 	case compact:
 		log.Error("Routing failed", "err", routeErr)
@@ -265,6 +266,7 @@ func PreviewRouteHandler(svc RoutePreviewer) gin.HandlerFunc {
 			if errors.Is(previewErr, credentials.ErrWeaveCreditsDisabled) {
 				log.Warn("Route preview refused: Weave credits disabled and no customer funding source", "err", previewErr)
 				contract := refusal.WeaveCreditsDisabled.Contract()
+				middleware.SetRefusalHeaders(c, contract)
 				writeAnthropicError(c, contract.Status, contract.AnthropicType(), contract.Message)
 				return
 			}

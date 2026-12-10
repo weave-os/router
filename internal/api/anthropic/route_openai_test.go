@@ -184,6 +184,7 @@ func TestOpenAIRouteHandler_FullFormatWeaveCreditsDisabledUsesAnOpenAIErrorType(
 	rec, got := serveOpenAIRouteInFormat(t, flags.RouteDecisionFormatFull, svc, router.EndpointOpenAIChat, "/v1/route/chat/completions", body)
 
 	require.Equal(t, http.StatusPaymentRequired, rec.Code)
+	assert.Equal(t, "false", rec.Header().Get("x-should-retry"))
 	errObj, ok := got["error"].(map[string]any)
 	require.True(t, ok, got)
 	assert.Equal(t, "api_error", errObj["type"])

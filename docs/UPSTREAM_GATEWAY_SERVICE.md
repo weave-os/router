@@ -266,7 +266,8 @@ mode.
   so the caller falls back to its default model. When Weave credits are off
   and none of the organization's own keys or plans can serve the request, the
   decision is `402 weave_credits_disabled`, the same refusal normal serving
-  returns. In `full` mode, and for
+  returns, with `x-should-retry: false`. The caller should surface it rather
+  than fall back, because no retry can fund the turn. In `full` mode, and for
   refusals written before the organization's flag overrides load (an invalid
   key, a gateway surface or hop refusal), errors keep their existing body and
   a nested `error` object gains `error.code` (its `type`, or `no_decision` /
