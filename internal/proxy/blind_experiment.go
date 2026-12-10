@@ -280,7 +280,7 @@ func (s *Service) callerModelPassthroughDecision(ctx context.Context, req router
 		}, nil
 	}
 
-	binding, found := catalog.ResolveBindingWithCustom(req.RequestedModel, availableProviders, req.CustomBindings)
+	binding, found := catalog.ResolveBindingWithCustomPreferring(req.RequestedModel, availableProviders, req.CustomBindings, req.PreferredProvider)
 	if !found {
 		return router.Decision{}, fmt.Errorf("requested model %q has no available provider: %w", req.RequestedModel, router.ErrNoEligibleProvider)
 	}

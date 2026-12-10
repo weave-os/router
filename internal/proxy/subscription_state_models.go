@@ -70,6 +70,43 @@ func admittedBy(req router.Request) func(string) bool {
 	return func(model string) bool { return subscriptionRequestAdmits(req, model) }
 }
 
+func subscriptionLaneContextOverflowed(req router.Request, models []string) bool {
+	if len(req.Candidates.ContextWindowExcludedModels) == 0 {
+		return false
+	}
+	req = candidates.ReadmitForcedContextEstimate(req, req.ForceModel)
+	contextModels := make([]string, 0, len(models))
+	for _, model := range models {
+		if _, overflowed := req.Candidates.ContextWindowExcludedModels[model]; overflowed {
+			contextModels = append(contextModels, model)
+		}
+	}
+	req.Candidates.ExcludedModels = candidates.WithoutModels(req.Candidates.ExcludedModels, contextModels)
+	req.Candidates.SafetyExcludedModels = candidates.WithoutModels(req.Candidates.SafetyExcludedModels, contextModels)
+	for _, model := range contextModels {
+		if subscriptionRequestAdmits(req, model) {
+			return true
+		}
+	}
+	return false
+}
+
+func subscriptionLaneOverflow(req router.Request, allowed map[string]struct{}, models []string, existing error) error {
+	if existing != nil || len(allowed) > 0 || !subscriptionLaneContextOverflowed(req, models) {
+		return existing
+	}
+	return policy.ErrContextWindowExceeded
+}
+
+func subscriptionAttemptRequest(ctx context.Context, s *Service, request router.Request, headers http.Header, includedModels []string, hasFixedTarget bool) (context.Context, router.Request, []string) {
+	attemptModels, lastResort := sessionAttemptModels(ctx, s, headers, includedModels, hasFixedTarget, admittedBy(request))
+	attemptCtx, attemptReq := s.subscriptionStateRequest(ctx, request, attemptModels)
+	if len(attemptReq.Candidates.AllowedModels) == 0 && len(attemptModels) < len(lastResort) {
+		attemptCtx, attemptReq = s.subscriptionStateRequest(ctx, request, lastResort)
+	}
+	return attemptCtx, attemptReq, lastResort
+}
+
 func (s *Service) memberPickPaidContext(ctx context.Context, req router.Request, headers http.Header, pick router.Decision, includedModels []string) (context.Context, bool) {
 	if slices.Contains(includedModels, pick.Model) || !memberSelectedModel(ctx, pick.Model) {
 		return ctx, false
@@ -169,15 +206,12 @@ func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispat
 	hasFixedTarget := request.ForceModel != "" || callerModelPassthroughActive(ctx) ||
 		in.Origin == policy.OverrideSourceDeployment || in.Origin == policy.OverrideSourceRequest
 	readmitted := false
-	var includedFailure error
+	var includedFailure, includedOverflow error
 	var throttleWaited time.Duration
 	var spentCodexModels map[string]struct{}
 	for len(includedModels) > 0 && rotationBudget.Remaining > 0 {
-		attemptModels, lastResort := sessionAttemptModels(ctx, s, in.SubscriptionStateHeaders, includedModels, hasFixedTarget, admittedBy(request))
-		attemptCtx, attemptReq := s.subscriptionStateRequest(ctx, request, attemptModels)
-		if len(attemptReq.Candidates.AllowedModels) == 0 && len(attemptModels) < len(lastResort) {
-			attemptCtx, attemptReq = s.subscriptionStateRequest(ctx, request, lastResort)
-		}
+		attemptCtx, attemptReq, eligibleModels := subscriptionAttemptRequest(ctx, s, request, in.SubscriptionStateHeaders, includedModels, hasFixedTarget)
+		includedOverflow = subscriptionLaneOverflow(request, attemptReq.Candidates.AllowedModels, eligibleModels, includedOverflow)
 		attemptCtx = withSubscriptionAttempt(attemptCtx)
 		attemptReq.Candidates.ExcludedModels = candidates.MergeExcludedModels(attemptReq.Candidates.ExcludedModels, spentCodexModels)
 		attemptReq.EnabledProviders = make(map[string]struct{})
@@ -203,7 +237,7 @@ func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispat
 			var err error
 			target, err = s.Route(attemptCtx, attemptReq)
 			if err != nil {
-				if paidLaneEmpty(err) {
+				if includedOverflow = cmp.Or(contextOverflowOnly(err), includedOverflow); includedLaneEmpty(err) {
 					if !readmitted && readmitSessionStrikes(ctx, &request) {
 						readmitted = true
 						continue
@@ -239,7 +273,7 @@ func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispat
 		}
 	}
 	if err := includedLaneVerdict(withUnservedHoldsReleased(ctx, &s.credentials.SessionHolds, request.EnabledProviders)); err != nil {
-		return -1, flushIncludedLaneVerdict(in, err)
+		return -1, flushIncludedLaneVerdict(in, overflowOver(includedOverflow, includedFailure, err))
 	}
 	if ctx.Err() != nil {
 		return -1, ctx.Err()
@@ -262,14 +296,14 @@ func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispat
 			paidCtx, paidReq = s.subscriptionStateRequest(paidCtx, request, paidModels)
 		}
 		if len(paidReq.Candidates.AllowedModels) == 0 {
-			return -1, emptyPaidPoolErr(ctx, includedFailure, s.clock.Now())
+			return -1, overflowOver(subscriptionLaneOverflow(request, paidReq.Candidates.AllowedModels, paidModels, includedOverflow), includedFailure, emptyPaidPoolErr(ctx, includedFailure, s.clock.Now()))
 		}
 		var err error
 		target, err = s.Route(paidCtx, paidReq)
 		if err != nil {
 			fallback, ok := s.openRouterOverflowFallbackTarget(paidCtx, paidReq, paidModels, in.InitialDecision)
 			if !ok {
-				return -1, includedFailureOr(includedFailure, err)
+				return -1, overflowOver(includedOverflow, includedFailure, includedFailureOr(includedFailure, err))
 			}
 			target = fallback
 		}
@@ -283,6 +317,27 @@ func includedFailureOr(includedFailure, paidErr error) error {
 		return paidErr
 	}
 	return attributeCodexLoginRejection(includedFailure)
+}
+
+func includedLaneEmpty(err error) bool {
+	return paidLaneEmpty(err) || errors.Is(err, policy.ErrContextWindowExceeded)
+}
+
+func overflowOver(overflow, includedFailure, err error) error {
+	if overflow == nil || includedFailure != nil {
+		return err
+	}
+	if paidLaneEmpty(err) || errors.Is(err, policy.ErrContextWindowExceeded) || credentials.IsSubscriptionPoolError(err) {
+		return overflow
+	}
+	return err
+}
+
+func contextOverflowOnly(err error) error {
+	if errors.Is(err, policy.ErrContextWindowExceeded) {
+		return err
+	}
+	return nil
 }
 
 func paidLaneEmpty(err error) bool {

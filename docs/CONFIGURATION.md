@@ -573,7 +573,7 @@ model IDs, default every model the deployment serves that the installation
 allows, read
 from the stored organization overrides and never from `x-weave-flag-overrides`; any
 other pick is `503 no_decision`), writes the decision as the session pin, and returns route
-errors as `{"error":{"code","message"}}`. It applies to `/v1/route` for any
+errors as `{"error":{"code","message"}}`. It applies to `/v1/route`, `/v1/route/chat/completions` and `/v1/route/responses` for any
 credential, including a router key. An installation can replace that list
 without a deploy by setting its route-decision model map
 (`PUT /admin/v1/route-decision-models` with
@@ -631,7 +631,7 @@ kinds can be configured together:
 | `leeway` | `30s` | Clock skew allowed on `exp`, `iat` and `nbf`. At most `5m`. |
 | `session_issuer_kid` | *(required)* | A registered session issuer. It binds the gateway to one installation, and that installation's routing policy, allowed models, provider keys and billing apply. Revoking the issuer disables the gateway. `rs_` session tokens signed by this issuer also run in gateway mode and are limited to its `surfaces`, so register a dedicated issuer for the gateway rather than one the installation's clients already use. |
 | `session_headers` | *(none)* | For gateway JWTs, inbound headers to read the session ID from, in order. Falls back to `X-Claude-Code-Session-Id`. A request without one is served unpinned. An `rs_` token's `sub` is always the session. |
-| `surfaces` | `route` | Where the credential is accepted: `route` is the decision-only `POST /v1/route`; `messages` is `/v1/messages` and `/v1/messages/count_tokens`, served by the router. An empty list fails boot. |
+| `surfaces` | `route` | Where the credential is accepted: `route` is the decision-only `POST /v1/route`, `/v1/route/chat/completions` and `/v1/route/responses`, plus `/v1/route/usage` for usage reporting; `messages` is `/v1/messages` and `/v1/messages/count_tokens`, served by the router. An empty list fails boot. |
 
 Unknown fields are rejected, so a stale `user_email_headers` entry aborts boot.
 
@@ -684,7 +684,7 @@ In this mode the router:
 
 ### Per-installation `/v1/route` request limit
 
-`POST /v1/route` is limited per authenticated installation rather than per caller IP, so an upstream gateway keeps one limit whether it sends a router API key or a rotating JWT, and from any egress IP. The limit is stored on the installation (`route_requests_per_minute`); an installation without one gets `ROUTER_ROUTE_DEFAULT_REQUESTS_PER_MINUTE` (default `2000` in `managed` mode and `0`, no limit, in `selfhosted` mode; `0` disables the default). The limit covers `POST /v1/route` and `POST /v1/route/preview` and applies to every replica and serving channel that shares the database, as one sliding one-minute window. Replicas add their counts to Postgres about once a second, so the limit can be exceeded by about a second of traffic; if Postgres is unreachable each replica keeps limiting on its local counts. Over the limit the router returns `429` with `Retry-After` (seconds) and `error.code` `rate_limited`.
+`POST /v1/route` is limited per authenticated installation rather than per caller IP, so an upstream gateway keeps one limit whether it sends a router API key or a rotating JWT, and from any egress IP. The limit is stored on the installation (`route_requests_per_minute`); an installation without one gets `ROUTER_ROUTE_DEFAULT_REQUESTS_PER_MINUTE` (default `2000` in `managed` mode and `0`, no limit, in `selfhosted` mode; `0` disables the default). The limit covers `POST /v1/route`, `POST /v1/route/chat/completions`, `POST /v1/route/responses` and `POST /v1/route/preview` and applies to every replica and serving channel that shares the database, as one sliding one-minute window. `POST /v1/route/usage` uses a separate bucket at the same per-installation limit. Replicas add their counts to Postgres about once a second, so the limit can be exceeded by about a second of traffic; if Postgres is unreachable each replica keeps limiting on its local counts. Over the limit the router returns `429` with `Retry-After` (seconds) and `error.code` `rate_limited`.
 
 Set or clear it with the internal service token (no deploy needed; cached installations are invalidated):
 
@@ -1121,7 +1121,12 @@ turns go only to the OpenRouter binding of the exhausted-state models
 that set is empty). Direct Anthropic/OpenAI API keys never serve the paid turn;
 if OpenRouter is excluded, unkeyed, or fails, the turn errors. Claude/GPT rows
 carry these OpenRouter bindings as `SubscriptionOverflowOnly`, so no other
-routing or failover path uses them. Managed deployments need
+routing or failover path uses them — unless the installation sets OpenRouter
+as its preferred provider (`PUT /admin/v1/preferred-provider`), which admits
+that installation's overflow-only OpenRouter bindings into ordinary routing,
+failover and resolution and orders them first. Installations on plans with a
+dedicated serving profile ignore the preference, like every other installation
+routing control. Managed deployments need
 `ROUTER_OPENROUTER_PLATFORM_ENABLED=true` (or an installation BYOK OpenRouter
 key) for the lane to have a key.
 
@@ -1365,7 +1370,7 @@ Go-owned deterministic selection are documented in
 | `ROUTER_HMM_SIDECAR_TIMEOUT_MS`    | `3000`  | Total HMM decision timeout. |
 | `ROUTER_HMM_SIDECAR_ATTEMPT_TIMEOUT_MS` | 60% of the decision timeout | Bounds a single HMM attempt so one stalled sidecar instance cannot spend the whole decision budget before the retries run. Set it equal to `ROUTER_HMM_SIDECAR_TIMEOUT_MS`, or to `0`, to let one attempt use the full budget. |
 | `ROUTER_HMM_SIDECAR_AUTH`          | `none`  | Authentication for the HMM sidecar. Use `google-id-token` for managed Cloud Run; the exact sidecar origin is used as the token audience. |
-| `ROUTER_POLICY_PIN_ENABLED`        | `false` | Registers the `x-weave-policy-pin: <policy_artifact_sha256>@<roster_sha256>` header on `/v1/messages`, `/v1/chat/completions`, `/v1/route` and `/v1/route/preview`. Off (default) the middleware is not registered, so the header has no effect and the telemetry columns `policy_pin_requested` / `policy_pin_honoured` stay NULL. On, the header value is only parsed for installations with `policy_header_overrides_enabled`: for every other installation the value (valid or not) is never inspected, the response is identical to a request without the header, and telemetry records `requested=true, honoured=false`. For an authorized installation a malformed value is HTTP 400 (`policy_pin_malformed`); a well-formed pin is honoured on policy-scored turns, which are scored fresh by the HMM sidecar with exactly that artifact (`HMM_PACKAGE_REGISTRY`) and select the arm from exactly that roster — session-sticky pins, `/force-model`, usage-bypass, blind-experiment passthrough and planner stays are not consulted. Auto/empty/`weave-*` routing-model probes are independently scored without conversation state, including under an authorized policy pin. Non-scored utility exceptions retain their own path: probes with concrete models preserve the requested target unless explicitly overridden, compaction keeps its safeguard, and explicitly deployment-pinned titles keep their override. These exceptions may succeed with `policy_pin_honoured=false`. On policy-scored turns, if the artifact or roster is not loaded, or any path would serve a model the pinned policy did not pick, the turn fails HTTP 503 with typed reason `policy_pin_unavailable` and the telemetry row is written with `policy_pin_honoured=false` — an authorized pin never yields a 2xx with `policy_pin_honoured=false` on these turns, and the router never falls through to the current artifact or roster. |
+| `ROUTER_POLICY_PIN_ENABLED`        | `false` | Registers the `x-weave-policy-pin: <policy_artifact_sha256>@<roster_sha256>` header on `/v1/messages`, `/v1/chat/completions`, `/v1/route`, `/v1/route/chat/completions`, `/v1/route/responses` and `/v1/route/preview`. Off (default) the middleware is not registered, so the header has no effect and the telemetry columns `policy_pin_requested` / `policy_pin_honoured` stay NULL. On, the header value is only parsed for installations with `policy_header_overrides_enabled`: for every other installation the value (valid or not) is never inspected, the response is identical to a request without the header, and telemetry records `requested=true, honoured=false`. For an authorized installation a malformed value is HTTP 400 (`policy_pin_malformed`); a well-formed pin is honoured on policy-scored turns, which are scored fresh by the HMM sidecar with exactly that artifact (`HMM_PACKAGE_REGISTRY`) and select the arm from exactly that roster — session-sticky pins, `/force-model`, usage-bypass, blind-experiment passthrough and planner stays are not consulted. Auto/empty/`weave-*` routing-model probes are independently scored without conversation state, including under an authorized policy pin. Non-scored utility exceptions retain their own path: probes with concrete models preserve the requested target unless explicitly overridden, compaction keeps its safeguard, and explicitly deployment-pinned titles keep their override. These exceptions may succeed with `policy_pin_honoured=false`. On policy-scored turns, if the artifact or roster is not loaded, or any path would serve a model the pinned policy did not pick, the turn fails HTTP 503 with typed reason `policy_pin_unavailable` and the telemetry row is written with `policy_pin_honoured=false` — an authorized pin never yields a 2xx with `policy_pin_honoured=false` on these turns, and the router never falls through to the current artifact or roster. |
 
 `GET /capabilities` is queried at router startup. A failed probe does not
 silently remove the strategy: serving stays registered and fails closed if

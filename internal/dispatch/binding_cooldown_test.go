@@ -26,6 +26,7 @@ func TestBindingCooldownClassifier(t *testing.T) {
 		want        bool
 	}{
 		{name: "model_not_found code", err: bindingNotFound(`{"code":"model_not_found"}`), consecutive: 1, want: true},
+		{name: "model_not_found code with generic message", err: bindingNotFound(`{"error":{"code":"model_not_found","message":"Not available"}}`), consecutive: 1, want: true},
 		{name: "model not found", err: bindingNotFound(`{"message":"model not found"}`), consecutive: 1, want: true},
 		{name: "model does not exist", err: bindingNotFound(`{"error":{"message":"The model does not exist"}}`), consecutive: 1, want: true},
 		{name: "generic 404 first strike", err: bindingNotFound(`{"message":"route not found"}`), consecutive: 1},
@@ -54,6 +55,8 @@ func TestBindingCooldownTracksKnownNonGatewayBindings(t *testing.T) {
 
 	engine.ObserveBindingFailure(multiBindingModel, providers.ProviderAnthropicGateway, bindingNotFound(`{"code":"model_not_found"}`), now)
 	assert.Empty(t, engine.CooledProviders(multiBindingModel, now)[providers.ProviderAnthropicGateway])
+	engine.ObserveBindingFailure(multiBindingModel, providers.ProviderAnthropic, bindingNotFound(`{"code":"model_not_found"}`), now)
+	assert.Empty(t, engine.CooledProviders(multiBindingModel, now)[providers.ProviderAnthropic])
 
 	engine.ClearBinding(multiBindingModel, providers.ProviderFireworks)
 	assert.Empty(t, engine.CooledProviders(multiBindingModel, now))
@@ -63,6 +66,31 @@ func TestBindingCooldownTracksKnownNonGatewayBindings(t *testing.T) {
 	engine.ObserveBindingFailure(multiBindingModel, providers.ProviderFireworks, bindingNotFound(`{"message":"route not found"}`), now.Add(time.Second))
 	assert.True(t, engine.CooledProviders(multiBindingModel, now.Add(time.Second))[providers.ProviderFireworks])
 	assert.Empty(t, engine.CooledProviders(multiBindingModel, now.Add(5*time.Minute+time.Second)))
+}
+
+func TestBindingCooldownDatedAliasSharesCatalogState(t *testing.T) {
+	engine := dispatch.NewEngine(nil)
+	now := time.Date(2026, 12, 3, 16, 0, 0, 0, time.UTC)
+	alias := multiBindingModel + "-20261203"
+	engine.ObserveBindingFailure(alias, providers.ProviderFireworks, bindingNotFound(`{"code":"model_not_found"}`), now)
+	assert.True(t, engine.CooledProviders(multiBindingModel, now)[providers.ProviderFireworks])
+	engine.ClearBinding(multiBindingModel, providers.ProviderFireworks)
+	assert.Empty(t, engine.CooledProviders(alias, now))
+}
+
+func TestBindingCooldownGeneric404StreakResets(t *testing.T) {
+	engine := dispatch.NewEngine(nil)
+	now := time.Date(2026, 12, 3, 16, 0, 0, 0, time.UTC)
+	missingRoute := bindingNotFound(`{"message":"route not found"}`)
+	engine.ObserveBindingFailure(multiBindingModel, providers.ProviderFireworks, missingRoute, now)
+	engine.ObserveBindingFailure(multiBindingModel, providers.ProviderFireworks, &providers.UpstreamStatusError{Status: http.StatusBadGateway}, now)
+	engine.ObserveBindingFailure(multiBindingModel, providers.ProviderFireworks, missingRoute, now)
+	assert.Empty(t, engine.CooledProviders(multiBindingModel, now))
+	engine.ObserveBindingFailure(multiBindingModel, providers.ProviderFireworks, missingRoute, now)
+	assert.True(t, engine.CooledProviders(multiBindingModel, now)[providers.ProviderFireworks])
+	now = now.Add(5 * time.Minute)
+	engine.ObserveBindingFailure(multiBindingModel, providers.ProviderFireworks, missingRoute, now)
+	assert.Empty(t, engine.CooledProviders(multiBindingModel, now))
 }
 
 func TestOrderedBindingsCoolsOnlyOrderingAndPreservesSingleBindingPaths(t *testing.T) {
@@ -86,10 +114,14 @@ func TestOrderedBindingsCoolsOnlyOrderingAndPreservesSingleBindingPaths(t *testi
 		got := dispatch.OrderedBindings(dispatch.BindingRequest{Decision: decision, DeploymentKeyedProviders: keyedProviders, Excluded: keyed(providers.ProviderFireworks), Cooled: cooled})
 		assert.Equal(t, []string{providers.ProviderOpenRouter}, providersOf(got))
 	})
-	t.Run("customer keyed binding remains first", func(t *testing.T) {
-		got := dispatch.OrderedBindings(dispatch.BindingRequest{Decision: decision, DeploymentKeyedProviders: keyedProviders, CustomerKeyedProviders: keyed(providers.ProviderOpenRouter), Cooled: cooled})
-		require.Len(t, got, 2)
-		assert.Equal(t, providers.ProviderOpenRouter, got[0].Provider)
+	t.Run("customer keyed sibling retains priority", func(t *testing.T) {
+		got := dispatch.OrderedBindings(dispatch.BindingRequest{
+			Decision:                 decision,
+			DeploymentKeyedProviders: keyedProviders,
+			CustomerKeyedProviders:   keyed(providers.ProviderConcentrate),
+			Cooled:                   cooled,
+		})
+		assert.Equal(t, []string{providers.ProviderConcentrate, providers.ProviderOpenRouter, providers.ProviderFireworks}, providersOf(got))
 	})
 	t.Run("selected cooled arm yields to a healthy sibling", func(t *testing.T) {
 		binding, ok := catalog.BindingFor(multiBindingModel, providers.ProviderFireworks)
@@ -98,6 +130,8 @@ func TestOrderedBindingsCoolsOnlyOrderingAndPreservesSingleBindingPaths(t *testi
 		selected.Metadata = &router.RoutingMetadata{SelectedArmID: "synthetic-arm", SelectedUpstreamID: catalog.UpstreamIDFor(multiBindingModel, binding.UpstreamID), BindingIndex: 0}
 		got := dispatch.OrderedBindings(dispatch.BindingRequest{Decision: selected, DeploymentKeyedProviders: keyedProviders, Cooled: cooled})
 		assert.Equal(t, []string{providers.ProviderOpenRouter, providers.ProviderFireworks}, providersOf(got))
+		got = dispatch.OrderedBindings(dispatch.BindingRequest{Decision: selected, DeploymentKeyedProviders: keyed(providers.ProviderFireworks), Cooled: cooled})
+		assert.Equal(t, []string{providers.ProviderFireworks}, providersOf(got))
 	})
 	t.Run("image filtering never restores the cooled primary", func(t *testing.T) {
 		got := dispatch.OrderedBindings(dispatch.BindingRequest{Decision: router.Decision{Model: imageCappedModel, Provider: providers.ProviderDeepInfra}, DeploymentKeyedProviders: keyed(providers.ProviderDeepInfra, providers.ProviderOpenRouter), Cooled: map[string]bool{providers.ProviderDeepInfra: true}, ImageCount: 17})

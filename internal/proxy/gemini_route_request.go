@@ -40,6 +40,7 @@ func geminiRouteRequest(ctx context.Context, s *Service, headers http.Header, in
 		ClientSessionID:              clientSessionIDForRequest(ctx, input.env),
 		EnabledProviders:             input.eligibility.EnabledProviders,
 		CustomBindings:               input.eligibility.CustomBindings,
+		PreferredProvider:            input.eligibility.PreferredProvider,
 		GatewayProviders:             s.gatewayProvidersForRequest(ctx),
 		SubscriptionProviders:        s.selectableSubscriptionProviders(ctx, headers),
 		Candidates:                   candidates.PrefilteredCandidates(input.prefiltered.Excluded, allowedModelsForRequest(ctx), input.prefiltered),

@@ -627,7 +627,7 @@ func modelExcludedForRecoveryProbe(req router.Request, model string) bool {
 		if _, available := gatewayProviderFor(model, req.CustomBindings, req.GatewayProviders); !available {
 			return true
 		}
-	} else if req.EnabledProviders != nil && len(catalog.EnumerateBindingsWithCustom(model, req.EnabledProviders, req.CustomBindings)) == 0 {
+	} else if req.EnabledProviders != nil && len(catalog.EnumerateBindingsWithCustomPreferring(model, req.EnabledProviders, req.CustomBindings, req.PreferredProvider)) == 0 {
 		return true
 	}
 	return req.HasImages && (!catalog.AcceptsImages(model) ||

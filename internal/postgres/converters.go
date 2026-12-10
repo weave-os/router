@@ -79,6 +79,7 @@ func toAuthInstallation(row sqlc.RouterModelRouterInstallation) *auth.Installati
 		ModelsWhenSubscriptionInactive:   modelsWhenSubscriptionInactive,
 		SubscriptionStateModelsEnabled:   row.SubscriptionStateModelsEnabled,
 		ExcludedProviders:                excludedProviders,
+		PreferredProvider:                row.PreferredProvider,
 		PreferredModels:                  preferred,
 		FastModeModels:                   fastModeModels,
 		RouteDecisionModelAliases:        routeDecisionModelAliases(row.RouteDecisionModelAliases),

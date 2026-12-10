@@ -54,17 +54,18 @@ func weaveCreditsCanFundFailover(ctx context.Context) bool {
 
 func (s *Service) resolveBindingsForDispatch(ctx context.Context, decision router.Decision) []catalog.ProviderBinding {
 	req := dispatch.BindingRequest{
-		Decision:   decision,
-		ImageCount: requestcontext.RequestImageCountFromContext(ctx),
-		UserForced: routingpolicy.IsUserForcedReason(decision.Reason),
-		ForceModel: decision.UserForcedModel(),
-		Cooled:     s.engine.CooledProviders(decision.Model, s.clock.Now()),
+		Decision:          decision,
+		ImageCount:        requestcontext.RequestImageCountFromContext(ctx),
+		UserForced:        routingpolicy.IsUserForcedReason(decision.Reason),
+		ForceModel:        decision.UserForcedModel(),
+		PreferredProvider: preferredProviderForRequest(ctx),
 	}
 	if s.shouldFailover(ctx) && s.credentials.KeyedProviders != nil {
 		req.DeploymentKeyedProviders = s.credentials.KeyedProviders
 		req.SubscriptionServes = credentials.ManagedSubscriptionCanServe(ctx, decision.Provider, decision.Model) && s.supportsSubscriptionTransport(decision.Provider)
 		req.Excluded = s.excludedProvidersForRequest(ctx)
 		req.CustomerKeyedProviders = credentials.UsableBYOKProviders(ctx)
+		req.Cooled = s.engine.CooledProviders(decision.Model, s.clock.Now())
 	}
 	return dispatch.OrderedBindings(req)
 }

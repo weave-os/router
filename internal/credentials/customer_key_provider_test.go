@@ -30,7 +30,7 @@ func TestCustomerKeyProviderMovesToLaterBYOKBinding(t *testing.T) {
 	ctx := withExternalKeys(&auth.ExternalAPIKey{Provider: providers.ProviderConcentrateAnthropic, Plaintext: []byte("byok")})
 	enabled := providerSet(providers.ProviderAnthropic, providers.ProviderConcentrateAnthropic)
 
-	got, ok := CustomerKeyProvider(ctx, http.Header{}, customerKeyModel, providers.ProviderAnthropic, enabled)
+	got, ok := CustomerKeyProvider(ctx, http.Header{}, customerKeyModel, providers.ProviderAnthropic, enabled, "")
 
 	assert.True(t, ok)
 	assert.Equal(t, providers.ProviderConcentrateAnthropic, got)
@@ -51,7 +51,7 @@ func TestCustomerKeyProviderKeepsRoutedProvider(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, ok := CustomerKeyProvider(tc.ctx, http.Header{}, customerKeyModel, providers.ProviderAnthropic, tc.enabled)
+			_, ok := CustomerKeyProvider(tc.ctx, http.Header{}, customerKeyModel, providers.ProviderAnthropic, tc.enabled, "")
 			assert.False(t, ok)
 		})
 	}
@@ -65,4 +65,24 @@ func TestResolveAndInjectCredentialsDropsBYOKKeyOfAnotherProvider(t *testing.T) 
 	ctx = ResolveAndInjectCredentials(ctx, providers.ProviderAnthropic, customerKeyModel, http.Header{})
 
 	assert.Nil(t, CredentialsFromContext(ctx))
+}
+
+func TestCustomerKeyProviderPreferredAdmitsOverflowBinding(t *testing.T) {
+	ctx := withExternalKeys(&auth.ExternalAPIKey{Provider: providers.ProviderOpenRouter, Plaintext: []byte("byok")})
+	enabled := providerSet(providers.ProviderAnthropic, providers.ProviderOpenRouter)
+
+	got, ok := CustomerKeyProvider(ctx, http.Header{}, customerKeyModel, providers.ProviderAnthropic, enabled, providers.ProviderOpenRouter)
+	assert.True(t, ok, "the preferred provider's overflow-only binding is routable for the installation")
+	assert.Equal(t, providers.ProviderOpenRouter, got)
+
+	_, ok = CustomerKeyProvider(ctx, http.Header{}, customerKeyModel, providers.ProviderAnthropic, enabled, "")
+	assert.False(t, ok, "without the preference the overflow-only binding stays hidden")
+}
+
+func TestCustomerKeyProviderPreferredSkipsForceModelOnlyBinding(t *testing.T) {
+	ctx := withExternalKeys(&auth.ExternalAPIKey{Provider: providers.ProviderOpenRouter, Plaintext: []byte("byok")})
+	enabled := providerSet(providers.ProviderOpenRouter)
+
+	_, ok := CustomerKeyProvider(ctx, http.Header{}, "gemini-4-neon", providers.ProviderGoogle, enabled, providers.ProviderOpenRouter)
+	assert.False(t, ok, "force-only bindings stay force-only even under a preference")
 }

@@ -29,7 +29,8 @@ Other classifiers gate narrower decisions and are deliberately not `IsRetryable`
 
 | Signal | Meaning | Licenses |
 | --- | --- | --- |
-| `IsUpstreamModelNotFound` (404), `IsUpstreamProviderBillingBlocked` (402) | fatal for the binding, not the model | cross-binding failover; a buffered model-not-found 404 cools that shared deployment-key binding for five minutes per replica |
+| `IsUpstreamModelNotFound` (buffered 404) | the binding is missing the model or returned another 404 | cross-binding failover; a missing-model body or two consecutive buffered 404s cool the shared deployment-key binding for five minutes per replica |
+| `IsUpstreamProviderBillingBlocked` (402) | fatal for the binding, not the model | cross-binding failover |
 | `IsUpstreamSchemaRejection`, `IsUpstreamThoughtSignatureRejection` | a provider's grammar compiler, or Gemini's opaque thought signature, rejects what another binding accepts | cross-binding rescue |
 | `IsUpstreamCapabilityRejection` | the model cannot serve a modality the request carries; every binding rejects it identically | nothing |
 | `IsUpstreamOutputConfigFormatRejection`, `IsUpstreamPromptCacheKeyRejection` | the upstream's schema has no such field | one stripped retry |
