@@ -55,7 +55,14 @@ func TestVerifyAPIKeyReportsFirstUseOnceIncludingCacheHits(t *testing.T) {
 	}}
 	recorder := &onboardingRecorder{}
 	cache := newRecordingAPIKeyCache()
-	svc := auth.NewService(&fakeInstallationRepository{}, keys, nil, nil, cache, nil, frozenClock()).
+	var clockMu sync.Mutex
+	now := frozenClock()()
+	clock := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+	svc := auth.NewService(&fakeInstallationRepository{}, keys, nil, nil, cache, nil, clock).
 		WithOnboardingObserver(recorder)
 
 	_, _, _, _, err := svc.VerifyAPIKey(context.Background(), "rk_first")
@@ -71,7 +78,14 @@ func TestVerifyAPIKeyReportsFirstUseOnceIncludingCacheHits(t *testing.T) {
 		_, _, _, _, err = svc.VerifyAPIKey(context.Background(), "rk_first")
 		require.NoError(t, err)
 	}
-	require.Eventually(t, func() bool { return len(keys.markUsedSnapshot()) == 4 }, time.Second, time.Millisecond)
+	require.Never(t, func() bool { return len(keys.markUsedSnapshot()) != 1 }, 50*time.Millisecond, time.Millisecond)
+
+	clockMu.Lock()
+	now = now.Add(2 * time.Minute)
+	clockMu.Unlock()
+	_, _, _, _, err = svc.VerifyAPIKey(context.Background(), "rk_first")
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return len(keys.markUsedSnapshot()) == 2 }, time.Second, time.Millisecond)
 	require.Never(t, func() bool { return len(recorder.harnessEvents()) != 1 }, 50*time.Millisecond, time.Millisecond)
 	require.Equal(t, want, recorder.harnessEvents())
 }

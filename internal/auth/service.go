@@ -74,6 +74,7 @@ type Service struct {
 	notifier                   InstallationChangeNotifier
 	now                        Clock
 	externalKeyMarks           externalKeyMarks
+	usageTracker               apiKeyUsageTracker
 	encryptor                  Encryptor
 	keypairTokens              *KeypairTokenCache
 	anthropicFederationTokens  AnthropicFederationTokenSource
@@ -756,7 +757,7 @@ func (s *Service) verifyAPIKey(ctx context.Context, rawToken string, includeUpst
 				return nil, nil, nil, nil, ErrWrongKeyScope
 			}
 			s.fireMarkUsed(ctx, cached.APIKey, cached.Installation)
-			s.fireMarkFirstRequestServed(ctx, cached.APIKey.InstallationID)
+			s.fireMarkFirstRequestServed(ctx, cached.APIKey.InstallationID, cached.Installation)
 			if !includeUpstreamKeys {
 				return cached.Installation, cached.APIKey, nil, cached.ClusterModelLists, nil
 			}
@@ -801,7 +802,7 @@ func (s *Service) verifyAPIKey(ctx context.Context, rawToken string, includeUpst
 		s.cache.Set(keyHash, CachedKey{APIKey: apiKey, Installation: installation, ExternalKeys: externalKeys, ClusterModelLists: clusterModelLists})
 	}
 	s.fireMarkUsed(ctx, apiKey, installation)
-	s.fireMarkFirstRequestServed(ctx, apiKey.InstallationID)
+	s.fireMarkFirstRequestServed(ctx, apiKey.InstallationID, installation)
 	return installation, apiKey, s.resolveUpstreamSecrets(ctx, externalKeys), clusterModelLists, nil
 }
 
@@ -990,36 +991,4 @@ func userIdentityKey(email, claudeAccountUUID string) string {
 		return "email:" + email
 	}
 	return "account:" + claudeAccountUUID
-}
-
-func (s *Service) fireMarkUsed(ctx context.Context, apiKey *APIKey, installation *Installation) {
-	if apiKey == nil {
-		return
-	}
-	log := observability.Get().With("api_key_id", apiKey.ID)
-	observability.SafeGoContext(ctx, log, 2*time.Second, "fireMarkUsed", func(ctx context.Context) {
-		firstUse, err := s.apiKeys.MarkUsed(ctx, apiKey.ID)
-		if err != nil {
-			log.Warn("Failed to mark router api key used", "err", err)
-			return
-		}
-		if firstUse && s.onboarding != nil && installation != nil && apiKey.Scope.Normalized() == ScopeRouting {
-			s.onboarding.APIKeyFirstUsed(APIKeyFirstUsedEvent{
-				InstallationExternalID: installation.ExternalID,
-				CredentialSubjectID:    apiKey.CredentialSubjectID,
-				APIKeyID:               apiKey.ID,
-				Harness:                apiKey.Harness,
-				OccurredAt:             s.now(),
-			})
-		}
-	})
-}
-
-func (s *Service) fireMarkFirstRequestServed(ctx context.Context, installationID string) {
-	log := observability.Get().With("installation_id", installationID)
-	observability.SafeGoContext(ctx, log, 2*time.Second, "fireMarkFirstRequestServed", func(ctx context.Context) {
-		if err := s.installations.MarkFirstRequestServed(ctx, installationID); err != nil {
-			log.Warn("Failed to mark installation first request served", "err", err)
-		}
-	})
 }
