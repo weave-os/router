@@ -93,3 +93,19 @@ func TestEarliestSpentSeatResetSkipsDisconnectedSeats(t *testing.T) {
 	})
 	require.Equal(t, later, credentials.EarliestSpentSeatReset(ctx, subscriptions.ProviderClaude, now))
 }
+
+func TestLinkedPoolExhaustedMarksMixedInTurnQuotaAndThrottle(t *testing.T) {
+	now := time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)
+	ctx := credentials.WithManagedSubscriptionCandidates(credentials.WithManagedSubscriptionUsage(context.Background()), []*auth.SubscriptionAccount{
+		{ID: "claude-spent-now", Provider: auth.SubscriptionProviderClaude, Enabled: true, State: auth.SubscriptionAccountStateActive},
+		{ID: "claude-throttled-now", Provider: auth.SubscriptionProviderClaude, Enabled: true, State: auth.SubscriptionAccountStateActive},
+	})
+	credentials.RecordManagedQuotaProof(ctx, "claude-spent-now", now.Add(time.Hour))
+	require.NotErrorIs(t, credentials.LinkedPoolExhausted(ctx, subscriptions.ProviderClaude, now), credentials.ErrLinkedSeatsThrottled,
+		"an untouched active sibling still keeps the pool usable")
+	require.NotErrorIs(t, credentials.LinkedPoolExhausted(ctx, subscriptions.ProviderClaude, now), credentials.ErrLinkedSeatsUnusable)
+
+	credentials.RecordManagedThrottle(ctx, "claude-throttled-now", now.Add(time.Minute))
+	require.ErrorIs(t, credentials.LinkedPoolExhausted(ctx, subscriptions.ProviderClaude, now), credentials.ErrLinkedSeatsThrottled,
+		"a turn that exhausts one seat and throttles the remaining seat marks the pool throttled")
+}
