@@ -669,7 +669,7 @@ func writeOpenAIToolsFromAnthropic(jw *jsonWriter, body []byte) {
 		var params any
 		strict := false
 		explicitStrict := false
-		if s := tool.Get("strict"); s.Type == gjson.True || s.Type == gjson.False {
+		if s := tool.Get("strict"); isJSONBool(s) {
 			explicitStrict = true
 			strict = s.Bool()
 		}

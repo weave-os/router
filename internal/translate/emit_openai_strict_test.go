@@ -45,10 +45,9 @@ func TestAnthropicToOpenAI_PreservesToolStrict(t *testing.T) {
 	assert.False(t, tools.Get("2.function.strict").Exists(), "a tool without strict keeps today's bytes: no strict field")
 }
 
-// TestAnthropicToOpenAI_StrictToolKeepsSchemaNarrowOnlyForDeclaredTool guards
-// that flipping strict does not change the emitted parameters of a tool that
-// did not ask for strict.
-func TestAnthropicToOpenAI_StrictToolKeepsSchemaNarrowOnlyForDeclaredTool(t *testing.T) {
+// TestAnthropicToOpenAI_StrictToolClosesSchema guards that a strict:true tool's
+// object schema is closed and keeps its required fields on Chat targets.
+func TestAnthropicToOpenAI_StrictToolClosesSchema(t *testing.T) {
 	body := []byte(`{
 		"model":"claude-sonnet-4-20250514",
 		"max_tokens":1024,
