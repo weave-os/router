@@ -72,6 +72,6 @@ func (s *Service) runAgentShadowEvaluationRoute(
 		RequestedTier:       requestedTier,
 		Decision:            decision,
 		Fresh:               decision,
-		StripThinkingBlocks: feats.Model != model || env.SignatureTokenSavings() > 0,
+		StripThinkingBlocks: feats.Model != model || env.HasAnthropicThinkingSignatures(),
 	}, nil
 }

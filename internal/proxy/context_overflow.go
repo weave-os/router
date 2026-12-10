@@ -18,6 +18,7 @@ import (
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/router/turntype"
+	"weave-os/router/internal/routingpolicy"
 )
 
 const contextOverflowMessage = "prompt is too long: the conversation exceeds the model's context window. Compact the conversation or start a new session."
@@ -52,8 +53,11 @@ func isContextOverflow(err error) bool {
 }
 
 func pastRequestedWindow(requestedModel, servedModel string, estimate, outputReserve int) bool {
-	requested := router.StripDateSuffix(requestedModel)
-	if _, known := catalog.ByID(requested); !known || requested == servedModel || estimate <= 0 {
+	_, requested := routingpolicy.StripEffortSuffix(requestedModel)
+	requested = router.StripDateSuffix(requested)
+	_, served := routingpolicy.StripEffortSuffix(servedModel)
+	served = router.StripDateSuffix(served)
+	if _, known := catalog.ByID(requested); !known || requested == served || estimate <= 0 {
 		return false
 	}
 	return estimate+outputReserve > candidates.ContextWindow(requested)

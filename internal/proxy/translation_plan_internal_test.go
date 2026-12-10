@@ -304,6 +304,55 @@ func TestApplyTranslationPlan_IntrinsicallyIncompatible(t *testing.T) {
 	assert.ErrorIs(t, err, ErrTranslationIntrinsicallyIncompatible)
 }
 
+func TestTranslationPlan_AnthropicGatewayAllowlistedNativeConstraints(t *testing.T) {
+	enabled := map[string]struct{}{
+		providers.ProviderAnthropic:        {},
+		providers.ProviderAnthropicGateway: {},
+		providers.ProviderWaferAnthropic:   {},
+		providers.ProviderOpenAI:           {},
+	}
+
+	allowlisted := map[string]router.TranslationRequirements{
+		"native_wire_family_required":          {SourceFormat: router.WireFormatAnthropic, Endpoint: router.EndpointAnthropicMessages, NativeOnly: true},
+		"prompt_cache_control_native_required": {SourceFormat: router.WireFormatAnthropic, Endpoint: router.EndpointAnthropicMessages, PromptCacheControl: true},
+		"reasoning_replay_native_required":     {SourceFormat: router.WireFormatAnthropic, Endpoint: router.EndpointAnthropicMessages, ReasoningReplay: true},
+		"reasoning_signature_native_required":  {SourceFormat: router.WireFormatAnthropic, Endpoint: router.EndpointAnthropicMessages, ReasoningSignature: true},
+		"structured_output_native_required":    {SourceFormat: router.WireFormatAnthropic, Endpoint: router.EndpointAnthropicMessages, StructuredOutput: true},
+	}
+	for code, req := range allowlisted {
+		t.Run("allow_"+code, func(t *testing.T) {
+			plan := compatibilityService(TranslationCompatibilityEnforce).planTranslation(router.Request{
+				EnabledProviders:        enabled,
+				TranslationRequirements: req,
+			})
+			assert.Equal(t, map[string]struct{}{
+				providers.ProviderAnthropic:        {},
+				providers.ProviderAnthropicGateway: {},
+			}, plan.EnabledProviders)
+			requireExclusion(t, plan, code, providers.ProviderOpenAI, true)
+			requireExclusion(t, plan, code, providers.ProviderWaferAnthropic, true)
+		})
+	}
+
+	firstPartyOnly := map[string]router.TranslationRequirements{
+		"citations_or_search_native_required": {SourceFormat: router.WireFormatAnthropic, Endpoint: router.EndpointAnthropicMessages, CitationsOrSearch: true},
+		"file_input_native_required":          {SourceFormat: router.WireFormatAnthropic, Endpoint: router.EndpointAnthropicMessages, Files: true},
+		"audio_input_native_required":         {SourceFormat: router.WireFormatAnthropic, Endpoint: router.EndpointAnthropicMessages, Audio: true},
+	}
+	for code, req := range firstPartyOnly {
+		t.Run("deny_"+code, func(t *testing.T) {
+			plan := compatibilityService(TranslationCompatibilityEnforce).planTranslation(router.Request{
+				EnabledProviders:        enabled,
+				TranslationRequirements: req,
+			})
+			assert.Equal(t, map[string]struct{}{
+				providers.ProviderAnthropic: {},
+			}, plan.EnabledProviders)
+			requireExclusion(t, plan, code, providers.ProviderAnthropicGateway, true)
+		})
+	}
+}
+
 func requireExclusion(t *testing.T, plan TranslationPlan, code, provider string, enforced bool) {
 	t.Helper()
 	for _, exclusion := range plan.Exclusions {

@@ -178,3 +178,77 @@ func TestSignatureTokenSavings_NeverNegative(t *testing.T) {
 	e := &RequestEnvelope{body: body, format: FormatAnthropic}
 	assert.Zero(t, e.SignatureTokenSavings(), "a spaced body the byte scan misses must not shrink the window")
 }
+
+func TestSignatureTokenSavings_IncludesStrippedThinkingAndRedactedBodies(t *testing.T) {
+	thinking := strings.Repeat("t", 4000)
+	redacted := strings.Repeat("r", 2000)
+	anthropicSig := strings.Repeat("S", 800)
+	minted := encodeOpenAIReasoningSignature("rs_1", strings.Repeat("E", 1200), "scope")
+	mintedThinking := strings.Repeat("m", 800)
+	userDecoy := strings.Repeat("u", 1600)
+	body := []byte(`{"messages":[` +
+		`{"role":"user","content":[{"type":"thinking","thinking":"` + userDecoy + `"},{"type":"text","text":"hi"}]},` +
+		`{"role":"assistant","content":[` +
+		`{"type":"thinking","thinking":"` + mintedThinking + `","signature":"` + minted + `"},` +
+		`{"type":"thinking","thinking":"` + thinking + `","signature":"` + anthropicSig + `"},` +
+		`{"type":"redacted_thinking","data":"` + redacted + `"},` +
+		`{"type":"text","text":"done"}]}]}`)
+	e := &RequestEnvelope{body: body, format: FormatAnthropic}
+
+	wantSavings := (len(anthropicSig) + len(thinking) + len(redacted)) / contentBytesPerToken
+	assert.Equal(t, wantSavings, e.SignatureTokenSavings(), "assistant Anthropic thinking and redacted_thinking payloads are saved, while router-minted and user-role blocks are excluded")
+	assert.Greater(t, e.ContextOverflowTokenEstimate(), e.SignatureTokenSavings())
+
+	// Escape-heavy thinking traces and spaced JSON must measure raw wire bytes
+	// consistently with ContextOverflowTokenEstimate and never exceed it.
+	// Spaced `"signature": "` is intentionally skipped by base64SignatureBytes
+	// (see TestSignatureTokenSavings_NeverNegative), so only the raw thinking
+	// payload bytes are saved here.
+	escapedRaw := strings.Repeat(`\n\"\u003c`, 400) // 4000 raw wire bytes
+	spacedBody := []byte(`{"messages": [{"role": "assistant", "content": [{"type": "thinking", "thinking": "` + escapedRaw + `", "signature": "` + anthropicSig + `"}, {"type": "text", "text": "ok"}]}]}`)
+	spaced := &RequestEnvelope{body: spacedBody, format: FormatAnthropic}
+	assert.Equal(t, len(escapedRaw)/contentBytesPerToken, spaced.SignatureTokenSavings(), "raw wire bytes of escaped thinking trace match ContextOverflowTokenEstimate scale")
+	assert.Less(t, spaced.SignatureTokenSavings(), spaced.ContextOverflowTokenEstimate())
+
+	// Unicode-escaped block type must not be skipped by a raw-byte fast path.
+	unicodeEscapedBody := []byte(`{"messages":[{"role":"assistant","content":[{"type":"\u0074hinking","thinking":"` + thinking + `"},{"type":"redacted_\u0074hinking","data":"` + redacted + `"}]}]}`)
+	unicodeEscaped := &RequestEnvelope{body: unicodeEscapedBody, format: FormatAnthropic}
+	assert.Equal(t, (len(thinking)+len(redacted))/contentBytesPerToken, unicodeEscaped.SignatureTokenSavings(), "Unicode-escaped thinking and redacted_thinking block types are counted")
+}
+
+func TestHasAnthropicThinkingSignatures(t *testing.T) {
+	thinking := strings.Repeat("t", 400)
+	anthropicSig := strings.Repeat("S", 80)
+	minted := encodeOpenAIReasoningSignature("rs_1", strings.Repeat("E", 200), "scope")
+
+	thinkingOnly := &RequestEnvelope{
+		body:   []byte(`{"messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"` + thinking + `"},{"type":"redacted_thinking","data":"` + thinking + `"}]}]}`),
+		format: FormatAnthropic,
+	}
+	assert.False(t, thinkingOnly.HasAnthropicThinkingSignatures(), "thinking-only and redacted_thinking history without signatures must not report signatures")
+	assert.Greater(t, thinkingOnly.SignatureTokenSavings(), 0, "thinking-only history still reports stripped-thinking token savings")
+
+	routerMintedOnly := &RequestEnvelope{
+		body:   []byte(`{"messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"` + thinking + `","signature":"` + minted + `"}]}]}`),
+		format: FormatAnthropic,
+	}
+	assert.False(t, routerMintedOnly.HasAnthropicThinkingSignatures(), "router-minted signatures do not count as Anthropic thinking signatures")
+
+	userRoleDecoy := &RequestEnvelope{
+		body:   []byte(`{"messages":[{"role":"user","content":[{"type":"thinking","thinking":"` + thinking + `","signature":"` + anthropicSig + `"}]}]}`),
+		format: FormatAnthropic,
+	}
+	assert.False(t, userRoleDecoy.HasAnthropicThinkingSignatures(), "user-role thinking blocks with signatures must not count as assistant thinking signatures")
+
+	anthropicSigned := &RequestEnvelope{
+		body:   []byte(`{"messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"` + thinking + `","signature":"` + anthropicSig + `"}]}]}`),
+		format: FormatAnthropic,
+	}
+	assert.True(t, anthropicSigned.HasAnthropicThinkingSignatures(), "real Anthropic thinking signature must be detected")
+
+	nonAnthropic := &RequestEnvelope{
+		body:   anthropicSigned.body,
+		format: FormatOpenAI,
+	}
+	assert.False(t, nonAnthropic.HasAnthropicThinkingSignatures(), "non-Anthropic format never has Anthropic thinking signatures")
+}
