@@ -1,0 +1,79 @@
+package translate
+
+import (
+	"net/http"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
+
+	"weave-os/router/internal/providers"
+)
+
+func TestGeminiCandidateCount_PreservesNativeRequestAndGuardsTranslation(t *testing.T) {
+	for _, tc := range []struct {
+		name, config string
+		nativeOnly   bool
+	}{
+		{"default", `"generationConfig":{}`, false},
+		{"one", `"generationConfig":{"candidateCount":1}`, false},
+		{"one-in-exponent-form", `"generationConfig":{"candidateCount":1e0}`, false},
+		{"two", `"generationConfig":{"candidateCount":2}`, true},
+		{"snake", `"generation_config":{"candidate_count":2}`, true},
+		{"mixed", `"generationConfig":{"candidate_count":2}`, true},
+		{"alternate", `"generation_config":{"candidateCount":2}`, true},
+		{"both-configs", `"generationConfig":{"temperature":0.2},"generation_config":{"candidateCount":2}`, true},
+		{"conflicting-aliases", `"generationConfig":{"candidateCount":1,"candidate_count":2}`, true},
+		{"repeated-field", `"generationConfig":{"candidateCount":1,"candidateCount":2}`, true},
+		{"repeated-config", `"generationConfig":{"candidateCount":1},"generationConfig":{"candidateCount":2}`, true},
+		{"numeric-exponent", `"generationConfig":{"candidateCount":2e0}`, true},
+		{"zero", `"generationConfig":{"candidateCount":0}`, true},
+		{"null", `"generationConfig":{"candidateCount":null}`, true},
+		{"non-numeric", `"generationConfig":{"candidateCount":"2"}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(`{"contents":[{"role":"user","parts":[{"text":"synthetic"}]}],` + tc.config + `}`)
+			env, err := ParseGemini(body)
+			require.NoError(t, err)
+			native, err := env.PrepareGemini(http.Header{}, EmitOptions{TargetModel: "gemini-2.5-flash", TargetProvider: providers.ProviderGoogle})
+			require.NoError(t, err)
+			require.Equal(t, body, native.Body)
+			opts := EmitOptions{TargetModel: "gpt-5.5", TargetProvider: providers.ProviderOpenAI}
+			_, openAIErr := env.PrepareOpenAI(http.Header{}, opts)
+			opts.TargetModel, opts.TargetProvider = "claude-sonnet-4-6", providers.ProviderAnthropic
+			_, anthropicErr := env.PrepareAnthropic(http.Header{}, opts)
+			if tc.nativeOnly {
+				require.ErrorContains(t, openAIErr, "candidateCount")
+				require.ErrorContains(t, anthropicErr, "candidateCount")
+				return
+			}
+			require.NoError(t, openAIErr)
+			require.NoError(t, anthropicErr)
+		})
+	}
+}
+
+func TestGeminiCandidateCount_PreservesGenerationConfigWhenForcingEffort(t *testing.T) {
+	for _, tc := range []struct {
+		name, config, countPath string
+	}{
+		{"canonical", `"generationConfig":{"candidateCount":2,"temperature":0.3}`, "generationConfig.candidateCount"},
+		{"snake case", `"generation_config":{"candidate_count":2,"thinking_config":{"thinking_level":"high"},"temperature":0.3}`, "generationConfig.candidate_count"},
+		{"snake thinking field", `"generationConfig":{"candidateCount":2,"thinking_config":{"thinking_level":"high"},"temperature":0.3}`, "generationConfig.candidateCount"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(`{"contents":[],` + tc.config + `}`)
+			env, err := ParseGemini(body)
+			require.NoError(t, err)
+			prep, err := env.PrepareGemini(nil, EmitOptions{
+				TargetModel: "gemini-3.8-flash", TargetProvider: providers.ProviderGoogle, ForceReasoningEffort: "low",
+			})
+			require.NoError(t, err)
+			require.EqualValues(t, 2, gjson.GetBytes(prep.Body, tc.countPath).Int())
+			require.Equal(t, "0.3", gjson.GetBytes(prep.Body, "generationConfig.temperature").Raw)
+			require.Equal(t, "low", gjson.GetBytes(prep.Body, "generationConfig.thinkingConfig.thinkingLevel").String())
+			require.False(t, gjson.GetBytes(prep.Body, "generation_config").Exists())
+			require.False(t, gjson.GetBytes(prep.Body, "generationConfig.thinking_config").Exists())
+		})
+	}
+}

@@ -46,7 +46,7 @@ func (e *RequestEnvelope) PrepareGemini(_ http.Header, opts EmitOptions) (provid
 		}
 		if forced := resolveReasoningEffortFor(opts); forced != "" {
 			if raw := thinkingConfigRaw(forced, opts.TargetModel); raw != "" {
-				body, err = sjson.SetRawBytes(body, "generationConfig.thinkingConfig", []byte(raw))
+				body, err = setGeminiForcedThinking(body, raw)
 				if err != nil {
 					return providers.PreparedRequest{}, fmt.Errorf("set forced thinkingConfig: %w", err)
 				}

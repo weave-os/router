@@ -153,10 +153,6 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 		reqPricing: reqPricing, actPricing: actPricing, start: requestStart,
 	})
 
-	if err := s.ingress.Gemini.CheckTarget(decision.Provider); err != nil && !routeRequest.TranslationRequirements.CrossFormatEmit {
-		return err
-	}
-
 	opts := translate.EmitOptions{
 		TargetModel:        decision.Model,
 		TargetProvider:     decision.Provider,
@@ -166,6 +162,10 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 	effortServed := s.resolveEffort(ctx, decision, opts.Capabilities, routeRes.EscalateEffort)
 	effortServed.Apply(&opts)
 	ctx = credentials.ResolveAndInjectCredentials(ctx, decision.Provider, decision.Model, r.Header)
+	bindings, err := resolveGeminiDispatchBindings(ctx, s, routeRequest, decision)
+	if err != nil {
+		return err
+	}
 
 	prep, emitErr := env.PrepareGemini(r.Header, routingpolicy.WithForcedTurnPlaceholderSignatures(routingpolicy.GeminiOptionsForTurn(opts, routeRes.TurnType), routeRes))
 	if emitErr != nil {
@@ -189,7 +189,6 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 	preludeBuf := newPreludeBuffer(contentSink)
 	marker := suppressMarkerIfRequested(ctx, r.Header, modelSelectionMarkerForRequest(s.strategyPorts, ctx, routeRes, routingMarkerFor(routeRes), decision.Model, ""))
 	muteSlowStartFor(ctx, routeRes)
-	bindings := bindingsTheSurfaceAccepts(s.resolveBindingsForDispatch(ctx, decision), geminiTargetCheck(s, routeRequest))
 	primaryDecision := decision
 	notices := &requestNoticeStream{now: s.clock.Now}
 	attempt := func(actx context.Context, d router.Decision, p dispatch.Upstream) error {

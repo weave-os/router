@@ -109,7 +109,7 @@ func (s *Service) planTranslation(req router.Request) TranslationPlan {
 		return plan
 	}
 
-	plan.Enforced = requirements.CitationsOrSearch ||
+	plan.Enforced = requirements.CitationsOrSearch || requirements.GeminiCandidateCountRequiresNative ||
 		s.translationCompatibilityMode == TranslationCompatibilityEnforce ||
 		((requirements.NativeOnly || requirements.SourceFormat == router.WireFormatGemini) && s.translationCompatibilityMode != TranslationCompatibilityOff)
 	constraints, valid := translationConstraints(requirements)
@@ -168,12 +168,15 @@ func translationConstraints(req router.TranslationRequirements) ([]translationCo
 		return ok
 	}
 
-	if req.NativeOnly && !addSourceNative("native_wire_family_required") {
-		return nil, false
-	}
-	geminiCrossFormat := req.SourceFormat == router.WireFormatGemini && req.CrossFormatEmit
-	if req.SourceFormat == router.WireFormatGemini && !req.NativeOnly && !geminiCrossFormat && !addSourceNative("native_wire_family_required") {
-		return nil, false
+	geminiCrossFormat := req.SourceFormat == router.WireFormatGemini && req.CrossFormatEmit && !req.GeminiCandidateCountRequiresNative
+	if req.GeminiCandidateCountRequiresNative {
+		if !addSourceNative("candidate_count_native_required") {
+			return nil, false
+		}
+	} else if req.NativeOnly || (req.SourceFormat == router.WireFormatGemini && !geminiCrossFormat) {
+		if !addSourceNative("native_wire_family_required") {
+			return nil, false
+		}
 	}
 
 	for _, semantic := range []struct {
