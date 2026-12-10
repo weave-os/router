@@ -3,6 +3,8 @@ package proxy
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -250,4 +252,130 @@ func TestForceParentDoesNotRejectChildHandoff(t *testing.T) {
 	require.NoError(t, err, "parent-only force must preserve a child's prepared continuation")
 	_, err = svc.resumeHandoff(parsed, router.StrategyFromContext(parsed), env, req, false)
 	require.ErrorIs(t, err, conversation.ErrHandoffInvalid, "the force still invalidates a parent continuation")
+}
+
+type blockingHandoffRouter struct {
+	calls int
+}
+
+func (r *blockingHandoffRouter) Route(ctx context.Context, _ router.Request) (router.Decision, error) {
+	r.calls++
+	<-ctx.Done()
+	return router.Decision{}, ctx.Err()
+}
+
+func newHandoffPreparationService(classifier router.Router) (*Service, *captureTestProvider, context.Context) {
+	upstream := &captureTestProvider{}
+	svc := withHMMPorts(NewService(nil, dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: upstream}), nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil)).
+		WithPiHandoffSecret(strings.Repeat("test-secret-", 4)).
+		WithPolicyStrategy(policy.StrategySpec{Strategy: router.StrategyHMM, Router: classifier, Capabilities: policy.Capabilities{AuthoritativePerTurnSelection: true}})
+	ctx := context.WithValue(context.Background(), requestcontext.APIKeyIDContextKey{}, "handoff-test-key")
+	ctx = context.WithValue(ctx, requestcontext.InstallationIDContextKey{}, uuid.NewString())
+	return svc, upstream, router.WithStrategy(ctx, router.StrategyHMM)
+}
+
+func TestPiHandoffPreparationDeadlineReturnsBypass(t *testing.T) {
+	classifier := &blockingHandoffRouter{}
+	svc, upstream, ctx := newHandoffPreparationService(classifier)
+	ctx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	recorder := httptest.NewRecorder()
+	started := time.Now()
+	err := svc.ProxyMessages(conversation.WithHandoffPreparation(ctx), []byte(handoffTestBody), recorder, httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/route/handoff", nil))
+	elapsed := time.Since(started)
+
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	require.JSONEq(t, `{"bypass":true}`, recorder.Body.String())
+	require.Empty(t, upstream.body)
+	require.Equal(t, 1, classifier.calls)
+	require.Less(t, elapsed, time.Second)
+}
+
+func TestHandoffPreparationTimeoutFitsClientAbort(t *testing.T) {
+	const piClientHandoffAbort = 30 * time.Second
+	require.Equal(t, 5*time.Second, defaultHandoffPreparationTimeout)
+	require.Less(t, defaultHandoffPreparationTimeout, piClientHandoffAbort)
+}
+
+func TestPiHandoffPreparationServerDeadlineBypassesWithoutCallerDeadline(t *testing.T) {
+	previous := handoffPreparationTimeout
+	handoffPreparationTimeout = 40 * time.Millisecond
+	t.Cleanup(func() { handoffPreparationTimeout = previous })
+
+	classifier := &deadlineHandoffRouter{}
+	svc, upstream, ctx := newHandoffPreparationService(classifier)
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	recorder := httptest.NewRecorder()
+	started := time.Now()
+	err := svc.ProxyMessages(conversation.WithHandoffPreparation(ctx), []byte(handoffTestBody), recorder, httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/route/handoff", nil))
+	elapsed := time.Since(started)
+
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	require.JSONEq(t, `{"bypass":true}`, recorder.Body.String())
+	require.Empty(t, upstream.body)
+	require.Equal(t, 1, classifier.calls)
+	require.True(t, classifier.hasDeadline)
+	require.Less(t, classifier.remaining, 500*time.Millisecond)
+	require.Less(t, elapsed, time.Second)
+}
+
+func TestPiHandoffPreparationWithinDeadlineStillReserves(t *testing.T) {
+	previous := handoffPreparationTimeout
+	handoffPreparationTimeout = 2 * time.Second
+	t.Cleanup(func() { handoffPreparationTimeout = previous })
+
+	svc, classifier, upstream, ctx := handoffTestService()
+	prepared := prepareTestHandoff(t, svc, ctx)
+	require.False(t, prepared.Bypass)
+	require.NotEmpty(t, prepared.Token)
+	require.Equal(t, 1, classifier.calls)
+	require.Empty(t, upstream.body)
+}
+
+func TestPiHandoffPreparationErrorStaysFailClosed(t *testing.T) {
+	routeErr := errors.New("scorer unavailable")
+	svc, upstream, ctx := newHandoffPreparationService(errHandoffRouter{err: routeErr})
+	recorder := httptest.NewRecorder()
+	err := svc.ProxyMessages(conversation.WithHandoffPreparation(ctx), []byte(handoffTestBody), recorder, httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/route/handoff", nil))
+	require.ErrorIs(t, err, routeErr)
+	require.Empty(t, recorder.Body.String())
+	require.Empty(t, upstream.body)
+}
+
+func TestPiHandoffPreparationCancelDoesNotBypass(t *testing.T) {
+	svc, upstream, ctx := newHandoffPreparationService(&blockingHandoffRouter{})
+	ctx, cancel := context.WithCancel(ctx)
+	cancel()
+	recorder := httptest.NewRecorder()
+	err := svc.ProxyMessages(conversation.WithHandoffPreparation(ctx), []byte(handoffTestBody), recorder, httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/route/handoff", nil))
+	require.ErrorIs(t, err, context.Canceled)
+	require.Empty(t, recorder.Body.String())
+	require.Empty(t, upstream.body)
+}
+
+type deadlineHandoffRouter struct {
+	calls       int
+	hasDeadline bool
+	remaining   time.Duration
+}
+
+func (r *deadlineHandoffRouter) Route(ctx context.Context, _ router.Request) (router.Decision, error) {
+	r.calls++
+	if deadline, ok := ctx.Deadline(); ok {
+		r.hasDeadline = true
+		r.remaining = time.Until(deadline)
+	}
+	<-ctx.Done()
+	return router.Decision{}, ctx.Err()
+}
+
+type errHandoffRouter struct {
+	err error
+}
+
+func (r errHandoffRouter) Route(context.Context, router.Request) (router.Decision, error) {
+	return router.Decision{}, r.err
 }
