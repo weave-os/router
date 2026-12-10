@@ -83,6 +83,26 @@ func TestReadCappedIdle_FlowingBodyMatchesReadCapped(t *testing.T) {
 	}
 }
 
+type delayedReader struct {
+	delay time.Duration
+	r     io.Reader
+}
+
+func (d *delayedReader) Read(p []byte) (int, error) {
+	time.Sleep(d.delay)
+	return d.r.Read(p)
+}
+
+func TestReadCappedIdle_NilCancelReadsWithoutWatchdog(t *testing.T) {
+	// Like StartIdleWatchdog, a nil cancel means no watchdog: a body slower
+	// than the idle timeout is still read to the end.
+	r := &delayedReader{delay: 50 * time.Millisecond, r: strings.NewReader("slow body")}
+	prefix, total, err := ReadCappedIdle(context.Background(), nil, r, 1024, 10*time.Millisecond)
+	require.NoError(t, err)
+	assert.Equal(t, "slow body", string(prefix))
+	assert.EqualValues(t, 9, total)
+}
+
 func TestPreviewBytes_CapsAt1KB(t *testing.T) {
 	body := []byte(strings.Repeat("x", 2000))
 	preview := PreviewBytes(body)

@@ -28,6 +28,9 @@ func ReadCapped(r io.Reader, limit int) ([]byte, int64, error) {
 }
 
 func ReadCappedIdle(ctx context.Context, cancel context.CancelCauseFunc, r io.Reader, limit int, idleTimeout time.Duration) ([]byte, int64, error) {
+	if cancel == nil {
+		return ReadCapped(r, limit)
+	}
 	var fired atomic.Bool
 	mark, stop := StartIdleWatchdog(ctx, func(cause error) {
 		fired.Store(true)
