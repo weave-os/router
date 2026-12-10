@@ -911,7 +911,8 @@ SELECT
     COALESCE(SUM(t.output_tokens), 0)::bigint AS output_tokens,
     COALESCE(SUM(t.cache_creation_tokens), 0)::bigint AS cache_creation_tokens,
     COALESCE(SUM(t.cache_read_tokens), 0)::bigint AS cache_read_tokens,
-    COALESCE(SUM(t.actual_input_cost_usd + t.actual_output_cost_usd), 0)::bigint AS actual_cost_usd
+    COALESCE(SUM(t.actual_input_cost_usd + t.actual_output_cost_usd), 0)::bigint AS actual_cost_usd,
+    COALESCE(t.turn_type, '')::text AS turn_type
 FROM router.model_router_request_telemetry t
 LEFT JOIN router.model_router_users u ON u.id = t.router_user_id
 LEFT JOIN router.model_router_api_keys k ON k.id = t.api_key_id
@@ -919,7 +920,7 @@ WHERE t.span_type = 'router.upstream'
   AND t.timestamp >= $1::timestamptz
   AND t.timestamp < $2::timestamptz
   AND ($3::uuid IS NULL OR t.installation_id = $3::uuid)
-GROUP BY 1, 2, 5, 6, 7, 8, 10, 11, 12
+GROUP BY 1, 2, 5, 6, 7, 8, 10, 11, 12, 21
 ORDER BY started_at DESC
 `
 
@@ -950,6 +951,7 @@ type GetTelemetryDashboardDrillDownRow struct {
 	CacheCreationTokens    int64
 	CacheReadTokens        int64
 	ActualCostUsd          int64
+	TurnType               string
 }
 
 // One row per person, session and requested/decision model pair, for the
@@ -983,7 +985,8 @@ type GetTelemetryDashboardDrillDownRow struct {
 //	    COALESCE(SUM(t.output_tokens), 0)::bigint AS output_tokens,
 //	    COALESCE(SUM(t.cache_creation_tokens), 0)::bigint AS cache_creation_tokens,
 //	    COALESCE(SUM(t.cache_read_tokens), 0)::bigint AS cache_read_tokens,
-//	    COALESCE(SUM(t.actual_input_cost_usd + t.actual_output_cost_usd), 0)::bigint AS actual_cost_usd
+//	    COALESCE(SUM(t.actual_input_cost_usd + t.actual_output_cost_usd), 0)::bigint AS actual_cost_usd,
+//	    COALESCE(t.turn_type, '')::text AS turn_type
 //	FROM router.model_router_request_telemetry t
 //	LEFT JOIN router.model_router_users u ON u.id = t.router_user_id
 //	LEFT JOIN router.model_router_api_keys k ON k.id = t.api_key_id
@@ -991,7 +994,7 @@ type GetTelemetryDashboardDrillDownRow struct {
 //	  AND t.timestamp >= $1::timestamptz
 //	  AND t.timestamp < $2::timestamptz
 //	  AND ($3::uuid IS NULL OR t.installation_id = $3::uuid)
-//	GROUP BY 1, 2, 5, 6, 7, 8, 10, 11, 12
+//	GROUP BY 1, 2, 5, 6, 7, 8, 10, 11, 12, 21
 //	ORDER BY started_at DESC
 func (q *Queries) GetTelemetryDashboardDrillDown(ctx context.Context, arg GetTelemetryDashboardDrillDownParams) ([]GetTelemetryDashboardDrillDownRow, error) {
 	rows, err := q.db.Query(ctx, getTelemetryDashboardDrillDown, arg.FromTime, arg.ToTime, arg.InstallationID)
@@ -1023,6 +1026,7 @@ func (q *Queries) GetTelemetryDashboardDrillDown(ctx context.Context, arg GetTel
 			&i.CacheCreationTokens,
 			&i.CacheReadTokens,
 			&i.ActualCostUsd,
+			&i.TurnType,
 		); err != nil {
 			return nil, err
 		}
@@ -1054,13 +1058,14 @@ SELECT
     COALESCE(SUM(output_tokens), 0)::bigint AS output_tokens,
     COALESCE(SUM(cache_creation_tokens), 0)::bigint AS cache_creation_tokens,
     COALESCE(SUM(cache_read_tokens), 0)::bigint AS cache_read_tokens,
-    COALESCE(SUM(actual_input_cost_usd + actual_output_cost_usd), 0)::bigint AS actual_cost_usd
+    COALESCE(SUM(actual_input_cost_usd + actual_output_cost_usd), 0)::bigint AS actual_cost_usd,
+    COALESCE(turn_type, '')::text AS turn_type
 FROM router.model_router_request_telemetry
 WHERE span_type = 'router.upstream'
   AND timestamp >= $2::timestamptz
   AND timestamp < $3::timestamptz
   AND ($4::uuid IS NULL OR installation_id = $4::uuid)
-GROUP BY 1, 2, 3, 4, 5
+GROUP BY 1, 2, 3, 4, 5, 6
 ORDER BY 1
 `
 
@@ -1083,6 +1088,7 @@ type GetTelemetryDashboardFactsRow struct {
 	CacheCreationTokens    int64
 	CacheReadTokens        int64
 	ActualCostUsd          int64
+	TurnType               string
 }
 
 // Dashboard facts per bucket and dimension; the admin layer derives every
@@ -1108,13 +1114,14 @@ type GetTelemetryDashboardFactsRow struct {
 //	    COALESCE(SUM(output_tokens), 0)::bigint AS output_tokens,
 //	    COALESCE(SUM(cache_creation_tokens), 0)::bigint AS cache_creation_tokens,
 //	    COALESCE(SUM(cache_read_tokens), 0)::bigint AS cache_read_tokens,
-//	    COALESCE(SUM(actual_input_cost_usd + actual_output_cost_usd), 0)::bigint AS actual_cost_usd
+//	    COALESCE(SUM(actual_input_cost_usd + actual_output_cost_usd), 0)::bigint AS actual_cost_usd,
+//	    COALESCE(turn_type, '')::text AS turn_type
 //	FROM router.model_router_request_telemetry
 //	WHERE span_type = 'router.upstream'
 //	  AND timestamp >= $2::timestamptz
 //	  AND timestamp < $3::timestamptz
 //	  AND ($4::uuid IS NULL OR installation_id = $4::uuid)
-//	GROUP BY 1, 2, 3, 4, 5
+//	GROUP BY 1, 2, 3, 4, 5, 6
 //	ORDER BY 1
 func (q *Queries) GetTelemetryDashboardFacts(ctx context.Context, arg GetTelemetryDashboardFactsParams) ([]GetTelemetryDashboardFactsRow, error) {
 	rows, err := q.db.Query(ctx, getTelemetryDashboardFacts,
@@ -1142,6 +1149,7 @@ func (q *Queries) GetTelemetryDashboardFacts(ctx context.Context, arg GetTelemet
 			&i.CacheCreationTokens,
 			&i.CacheReadTokens,
 			&i.ActualCostUsd,
+			&i.TurnType,
 		); err != nil {
 			return nil, err
 		}

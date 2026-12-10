@@ -18,6 +18,7 @@ export enum RouterMetricGroup {
   /** Narrows a drill-down to one Individuals row; not a chart series group. */
   Person = "person",
   RoutingState = "routing_state",
+  TurnType = "turn_type",
   UserLink = "user_link",
 }
 
@@ -39,6 +40,14 @@ export enum RouterRoutingState {
 export enum RouterBilling {
   API = "api",
   Subscription = "subscription",
+}
+
+/** What a turn was for: the user's own loop, a sub-agent, or router background work. */
+export enum RouterTurnType {
+  Background = "background",
+  SubAgents = "sub_agents",
+  Unclassified = "unclassified",
+  Work = "work",
 }
 
 export enum RouterDecisionType {

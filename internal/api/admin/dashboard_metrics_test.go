@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/turntype"
 	"weave-os/router/internal/telemetry/turnrecord"
 )
 
@@ -91,6 +92,72 @@ func TestComparisonCostPricesAutoEfficientTurnsAtItsOwnModel(t *testing.T) {
 	}
 	if got := comparisonCost(efficient); got != 2 {
 		t.Fatalf("weave-auto-efficient comparison = %v, want Sonnet 5.5's $2 per million fresh input tokens", got)
+	}
+}
+
+func TestTurnTypeLabelsCoverEveryDetectedTurnType(t *testing.T) {
+	for _, turnType := range turntype.All() {
+		label, ok := turnTypeLabels[turnType]
+		if !ok {
+			t.Fatalf("turn type %q has no activity label; add it to turnTypeLabels", turnType)
+		}
+		if label != turnTypeWork && label != turnTypeSubAgents && label != turnTypeBackground {
+			t.Fatalf("turn type %q maps to %q, want one of the activity labels", turnType, label)
+		}
+	}
+	if got := turnTypeLabel(""); got != turnTypeUnclassified {
+		t.Fatalf("empty turn type = %q, want %q (rows predating the column)", got, turnTypeUnclassified)
+	}
+	if got := turnTypeLabel("something_new"); got != turnTypeUnclassified {
+		t.Fatalf("unknown turn type = %q, want %q", got, turnTypeUnclassified)
+	}
+}
+
+func TestFactPointsBucketSpendByTurnTypeActivity(t *testing.T) {
+	bucket := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	facts := []turnrecord.TelemetryDashboardFact{
+		{Bucket: bucket, TurnType: string(turntype.MainLoop), RequestCount: 1, ActualCostUSD: 3},
+		{Bucket: bucket, TurnType: string(turntype.ToolResult), RequestCount: 1, ActualCostUSD: 2},
+		{Bucket: bucket, TurnType: string(turntype.SubAgentDispatch), RequestCount: 1, ActualCostUSD: 4},
+		{Bucket: bucket, TurnType: string(turntype.Compaction), RequestCount: 1, ActualCostUSD: 1},
+		{Bucket: bucket, TurnType: "", RequestCount: 1, ActualCostUSD: 5},
+		{Bucket: bucket, TurnType: string(turntype.MainLoop), RequestCount: 1, SubscriptionServed: true, ActualCostUSD: 9},
+	}
+
+	points := factPoints(facts, dashboardMetricModelSpend, dashboardGroupTurnType, true)
+
+	got := map[string]float64{}
+	for _, point := range points {
+		got[*point.Group] = point.Value
+	}
+	// Subscription-served turns bill nothing, so the second main_loop fact adds no spend.
+	want := map[string]float64{
+		turnTypeWork:         5,
+		turnTypeSubAgents:    4,
+		turnTypeBackground:   1,
+		turnTypeUnclassified: 5,
+	}
+	if len(got) != len(want) {
+		t.Fatalf("groups = %+v, want %+v", got, want)
+	}
+	for label, value := range want {
+		if got[label] != value {
+			t.Fatalf("%s = %v, want %v (all: %+v)", label, got[label], value, got)
+		}
+	}
+}
+
+func TestValidDashboardSeriesRejectsTurnTypeGroupForCost(t *testing.T) {
+	for _, metric := range []dashboardMetricType{dashboardMetricModelSpend, dashboardMetricModelUsage, dashboardMetricAPIListPriceSpend} {
+		if !validDashboardSeries(metric, dashboardGroupTurnType) {
+			t.Errorf("group=turn_type rejected for metric %q", metric)
+		}
+	}
+	if validDashboardSeries(dashboardMetricCost, dashboardGroupTurnType) {
+		t.Error("group=turn_type accepted for metric cost, want rejected")
+	}
+	if validDashboardSeries(dashboardMetricActiveUsers, dashboardGroupTurnType) {
+		t.Error("group=turn_type accepted for metric active_users, want rejected")
 	}
 }
 
