@@ -375,3 +375,31 @@ func referenceStripOutputConfigFormat(body []byte) ([]byte, error) {
 	}
 	return out, nil
 }
+
+func TestApplyOverridesEditsOnlyTheFirstDuplicateKey(t *testing.T) {
+	body := []byte(`{"model":"old","model":"second","max_tokens":100}`)
+
+	got, err := applyOverrides(body, EmitOverrides{Model: "new"})
+	require.NoError(t, err)
+	require.True(t, gjson.ValidBytes(got), "output must stay valid JSON: %s", got)
+
+	require.Equal(t, 1, strings.Count(string(got), `"new"`),
+		"only the first occurrence may take the edit: %s", got)
+	require.Contains(t, string(got), `"second"`,
+		"later duplicates must be copied verbatim: %s", got)
+	require.Contains(t, string(got), `"max_tokens"`,
+		"untouched members must survive: %s", got)
+}
+
+func TestApplyOverridesDeletesOnlyTheFirstDuplicateKey(t *testing.T) {
+	body := []byte(`{"thinking":{"a":1},"thinking":{"b":2},"model":"m"}`)
+
+	got, err := applyOverrides(body, EmitOverrides{DeleteKeys: []string{"thinking"}})
+	require.NoError(t, err)
+	require.True(t, gjson.ValidBytes(got), "output must stay valid JSON: %s", got)
+
+	require.Equal(t, 1, strings.Count(string(got), `"thinking"`),
+		"only the first occurrence may be deleted: %s", got)
+	require.Contains(t, string(got), `{"b":2}`,
+		"the later duplicate must be copied verbatim: %s", got)
+}
