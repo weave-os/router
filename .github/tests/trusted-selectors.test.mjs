@@ -323,7 +323,11 @@ test("a gating job never runs the pull request copy of a selector before it deci
     smoke.indexOf("\n  smoke:"),
   );
   const smokeJob = smoke.slice(smoke.indexOf("\n  smoke:"));
-  const smokeUnittest = /python3 -m unittest discover -s scripts\/smoke/;
+  // Match any spelling of "run the smoke orchestration tests": `python3` or
+  // `python`, `-s scripts/smoke` or `-s ./scripts/smoke`, any spacing. Only the
+  // invocation's path matters, and the trusted run is the one reached through
+  // $TRUSTED_BASE.
+  const smokeUnittest = /unittest\s+discover\s.*scripts\/smoke/;
   for (const line of changesJob.split("\n")) {
     if (!smokeUnittest.test(line)) continue;
     assert.match(
