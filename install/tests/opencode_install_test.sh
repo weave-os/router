@@ -233,4 +233,19 @@ status_tracked="$(cd "$tracked_dir" && run_status --opencode --scope project)"
 printf '%s\n' "$status_tracked" | grep -Fq "OpenCode     not set up" || \
   fail "status --opencode trusted a git-tracked project opencode.json: $status_tracked"
 
+# status --opencode in a project with Claude Code configured must not emit a
+# false "Uses a different router" mismatch on the Claude row when base_url is empty.
+claude_only_dir="$work/claude-only-project"
+mkdir -p "$claude_only_dir/.claude"
+git -C "$claude_only_dir" init -q
+cat >"$claude_only_dir/.claude/settings.local.json" <<'JSON'
+{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:9","ANTHROPIC_CUSTOM_HEADERS":"X-Weave-Router-Key: rk_claude_only"}}
+JSON
+status_claude_only="$(cd "$claude_only_dir" && run_status --opencode --scope project)"
+printf '%s\n' "$status_claude_only" | grep -Fq "OpenCode     not set up" || \
+  fail "status --opencode did not report missing OpenCode install: $status_claude_only"
+if printf '%s\n' "$status_claude_only" | grep -Fq "Uses a different router"; then
+  fail "status --opencode reported a false router mismatch on Claude row: $status_claude_only"
+fi
+
 echo "OpenCode installer lifecycle passed"

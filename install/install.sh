@@ -5442,7 +5442,7 @@ run_router_status() {
   case "$claude_state" in
     on\ *)
       printf '  %sClaude Code%s  on %s(%s)%s\n' "$C_BOLD" "$C_RESET" "$C_DIM" "$settings_dir" "$C_RESET"
-      [ "${claude_endpoint%/}" = "${base_url%/}" ] \
+      [ -z "$base_url" ] || [ "${claude_endpoint%/}" = "${base_url%/}" ] \
         || status_problem "Uses a different router ($claude_endpoint) than the key check above." "$npx status --claude$scope_flags"
       if ! command -v claude >/dev/null 2>&1; then
         status_problem "The claude command isn't on PATH." "install Claude Code: https://docs.claude.com/en/docs/claude-code"
@@ -5476,7 +5476,7 @@ run_router_status() {
       printf '  %sCodex%s        on\n' "$C_BOLD" "$C_RESET"
       if [ -z "$codex_endpoint" ]; then
         status_problem "Couldn't read Codex's router endpoint from $codex_config_file." "$npx update --codex$scope_flags"
-      elif [ "${codex_endpoint%/}" != "${base_url%/}" ]; then
+      elif [ -n "$base_url" ] && [ "${codex_endpoint%/}" != "${base_url%/}" ]; then
         status_problem "Uses a different router ($codex_endpoint) than the key check above." "$npx status --codex$scope_flags"
       fi
       if ! command -v codex >/dev/null 2>&1; then
