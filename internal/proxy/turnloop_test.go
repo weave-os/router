@@ -701,10 +701,7 @@ func TestTurnLoop_HandoverPreservesFullHistoryWhenSummarizerNotWired(t *testing.
 	assert.Equal(t, 6, forwardedMessageCount(t, provider), "all 6 messages must be forwarded when no summarizer is wired — no trimming")
 }
 
-// When the request forwards creds for the summarizer's own provider, the
-// orchestrator summarizes using the caller's creds (not the deployment
-// account), still producing a clean envelope cross-provider models can accept.
-func TestTurnLoop_HandoverUsesClientCredsForSummarizerProvider(t *testing.T) {
+func TestTurnLoop_HandoverIgnoresInboundAPIKeyOnRouterKeyedRequest(t *testing.T) {
 	store := newFakePinStore()
 	store.hasPin = true
 	store.pin = sessionpin.Pin{
@@ -725,7 +722,8 @@ func TestTurnLoop_HandoverUsesClientCredsForSummarizerProvider(t *testing.T) {
 	httpReq.Header.Set("x-api-key", "sk-ant-customer-byok-key")
 	require.NoError(t, svc.ProxyMessages(ctx, largeBody(t), rec, httpReq))
 
-	assert.Equal(t, int32(1), sz.calls.Load(), "summarizer must run with the caller's own Anthropic key (no tenant boundary crossed)")
+	assert.Equal(t, int32(1), sz.calls.Load(), "a router-keyed turn is served on the deployment key, so its summary still runs")
+	assert.Nil(t, sz.creds.Load(), "the summary must not be dispatched on the caller's inbound Anthropic key")
 	assert.Equal(t, "claude-haiku-4-5", rec.Header().Get(requestcontext.HeaderRouterModel))
 }
 

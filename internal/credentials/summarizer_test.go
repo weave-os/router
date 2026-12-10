@@ -9,8 +9,10 @@ import (
 	"weave-os/router/internal/billing"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/subscriptionlane"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -40,4 +42,48 @@ func TestSummarizerCredentials_SkipsAKeyOwingAnUnpayableFee(t *testing.T) {
 	unfunded, _ := billing.NewService(nil).WithByokFeeRate(0.05).TripSubscriptionLane(ctx, subscriptionlane.CreditsDepletedCovered)
 	assert.Nil(t, (&credentials.Brokerage{}).SummarizerCredentials(unfunded, providers.ProviderAnthropic, http.Header{}),
 		"an organization that cannot pay the BYOK fee must not be charged one for a summary")
+}
+
+func routerKeyedContext() context.Context {
+	return context.WithValue(context.Background(), requestcontext.InstallationIDContextKey{}, uuid.NewString())
+}
+
+func TestSummarizerCredentials_RouterKeyedIgnoresInboundAPIKey(t *testing.T) {
+	b := &credentials.Brokerage{}
+	ctx := routerKeyedContext()
+	headers := apiKeyHeaders("sk-ant-api-client")
+	assert.Nil(t, b.SummarizerCredentials(ctx, providers.ProviderAnthropic, headers),
+		"a router-keyed request must not summarize on the caller's inbound provider key")
+	assert.False(t, b.RequestUsesNonDeploymentCreds(ctx, headers),
+		"an inbound key the router-keyed turn never uses must not keep the summary off the deployment key")
+}
+
+func TestSummarizerCredentials_UnkeyedUsesInboundAPIKey(t *testing.T) {
+	b := &credentials.Brokerage{}
+	headers := apiKeyHeaders("sk-ant-api-client")
+	creds := b.SummarizerCredentials(context.Background(), providers.ProviderAnthropic, headers)
+	require.NotNil(t, creds)
+	assert.Equal(t, []byte("sk-ant-api-client"), creds.APIKey)
+	assert.True(t, b.RequestUsesNonDeploymentCreds(context.Background(), headers))
+}
+
+func TestSummarizerCredentials_RouterKeyedUsesBYOKNotInboundAPIKey(t *testing.T) {
+	ctx := context.WithValue(routerKeyedContext(), credentials.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{
+		{Provider: providers.ProviderAnthropic, Plaintext: []byte("sk-ant-api-byok")},
+	})
+	b := &credentials.Brokerage{}
+	headers := apiKeyHeaders("sk-ant-api-client")
+	creds := b.SummarizerCredentials(ctx, providers.ProviderAnthropic, headers)
+	require.NotNil(t, creds)
+	assert.Equal(t, []byte("sk-ant-api-byok"), creds.APIKey)
+	assert.True(t, b.RequestUsesNonDeploymentCreds(ctx, headers))
+}
+
+func TestRequestUsesNonDeploymentCreds_RouterKeyedCountsInboundSubscription(t *testing.T) {
+	b := &credentials.Brokerage{}
+	ctx := routerKeyedContext()
+	assert.True(t, b.RequestUsesNonDeploymentCreds(ctx, bearerHeaders("sk-ant-oat01-subscription-token")),
+		"a router-keyed turn served on the caller's subscription must not summarize on the deployment key")
+	assert.True(t, (&credentials.Brokerage{BYOKOnly: true}).RequestUsesNonDeploymentCreds(ctx, http.Header{}))
+	assert.False(t, b.RequestUsesNonDeploymentCreds(ctx, http.Header{}))
 }

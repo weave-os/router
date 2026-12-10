@@ -128,7 +128,11 @@ the request itself uses deployment credentials. A BYOK or client-keyed request
 without matching summarizer credentials skips summarization and keeps the full
 (or client-compacted) history, so a tenant's history never reaches the
 summarizer on the deployment key. Claude subscription OAuth tokens cannot fund
-the synthetic summarizer call and are ignored for it.
+the synthetic summarizer call and are ignored for it. A request authenticated
+with a router key never summarizes on an inbound provider API key, as on the
+main dispatch path: the summarizer uses the installation's BYOK key for its
+provider or the deployment key, and the inbound key alone does not make the
+request client-keyed.
 
 The guard is pinned by
 `TestTurnLoop_HandoverSkippedWhenStoredBYOKKeyIsForAnotherProvider`.
