@@ -6,6 +6,8 @@ Shared HTTP transport, stream watchdogs, upstream error helpers and the egress p
 
 `httputil.NewTransport` is a pooled transport for sustained traffic to one upstream host. A 30s TCP keepalive keeps connections alive through AWS NAT gateway, NLB and VPC-endpoint idle reapers, which drop idle connections at 350s. `ResponseHeaderTimeout` only bounds time to first byte (some upstreams withhold headers until prefill completes, so large-prompt adapters pass a wider guard to `NewTransportWithResponseHeaderTimeout`); per-read inactivity is enforced separately by `httputil.StreamBody`.
 
+`httputil.NewPublicOnlyTransport` enforces the public-only dial policy in every deployment mode and ignores environment proxies. The gateway uses it for OIDC discovery and JWKS retrieval.
+
 HTTP/2 connections are pinged after `DefaultH2ReadIdleTimeout` so a half-open connection an upstream load balancer reaped is detected instead of failing silently at the header timeout. PING ACKs come from the framing layer, so a slow first token is never mistaken for a dead connection. Read-idle plus ping may use at most two thirds of the caller's header guard; an over-budget pair (including env overrides) is scaled down proportionally rather than silently accepted.
 
 `httputil.NewClient` records OpenTelemetry client spans, propagates trace context and fails the call on any redirect (`ErrRefusedRedirect`): a provider base URL is configuration, and a redirect names a host the deployment never configured. `WarmTransport` exercises DNS/TCP/TLS through the serving clients without sending a credential or inference.
