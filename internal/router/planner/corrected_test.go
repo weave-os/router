@@ -88,7 +88,8 @@ func TestCorrectedEVGoldenVectors(t *testing.T) {
 		{"opus_to_haiku_warm_k09", 5, 25, 0.10, 1, 5, 0.10, 200_000, 0.9, 1200, false, 0.1760000000, 0.2070000000},
 		{"opus_to_haiku_warm_k04", 5, 25, 0.10, 1, 5, 0.10, 200_000, 0.4, 1200, false, 0.5360000000, 0.0920000000},
 		{"sonnet_to_haiku_warm", 3, 15, 0.10, 1, 5, 0.10, 200_000, 0.9, 1200, false, 0.0880000000, 0.2070000000},
-		{"cold_pin_cheaper_fresh", 5, 25, 0.10, 1, 5, 0.10, 200_000, 0.9, 1200, true, 0.8240000000, 0.0},
+		// Cold pin: both sides rewarm once, so the gain includes both write premiums (1.035 - 0.207).
+		{"cold_pin_cheaper_fresh", 5, 25, 0.10, 1, 5, 0.10, 200_000, 0.9, 1200, true, 1.0040000000, 0.0},
 		{"same_input_dearer_out", 1, 1, 0.10, 1, 50, 0.10, 100_000, 0.9, 10_000, false, -0.4900000000, 0.1035000000},
 		{"gateway_default_mult", 3, 15, 0.50, 1, 5, 0.50, 50_000, 0.9, 500, false, 0.0600000000, 0.0337500000},
 	}
