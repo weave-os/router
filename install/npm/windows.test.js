@@ -13,7 +13,10 @@ const runFile = promisify(execFile);
 const temporaryHome = fs.mkdtempSync(path.join(os.tmpdir(), "weave-router-windows-"));
 const packageDirectory = __dirname;
 let baseUrl;
+// Every request the stub router saw, so a test can check which endpoint got the key.
+const seenRequests = [];
 const server = http.createServer((request, response) => {
+  seenRequests.push({ url: request.url, key: request.headers["x-weave-router-key"] });
   const keyIsAccepted = request.headers["x-weave-router-key"] !== "rk_rejected";
   const routerIsDown = request.url.startsWith("/down/");
   const route = request.url.replace(/^\/down/, "");
@@ -196,8 +199,11 @@ test("native Copilot install adds weave/auto beside existing providers and unins
 
 test("uninstalling an absent target does not create configuration files", async () => {
   const emptyHome = path.join(temporaryHome, "empty");
-  for (const target of ["claude", "codex", "opencode", "pi", "copilot"]) await runInstallerAt(emptyHome, ["--uninstall", `--${target}`]);
+  // A stand-in omp keeps a real omp on PATH out of the run; omp's only call is the global plugin check.
+  const omp = fakeOmp("absent-target");
+  for (const target of ["claude", "codex", "opencode", "pi", "omp", "copilot"]) await runInstallerAt(emptyHome, ["--uninstall", `--${target}`], { envOverrides: omp.envOverrides });
   assert.equal(fs.existsSync(emptyHome), false);
+  assert.deepEqual(omp.state().calls.map((call) => call.args.join(" ")), ["plugin list --json"]);
 });
 
 test("OpenCode uses its XDG home fallback even when APPDATA is set", async () => {
@@ -483,4 +489,228 @@ test("native installer rejects a non-http return URL and a return URL on uninsta
   await assert.rejects(runInstaller("--claude", "--non-interactive", "--base-url", baseUrl, "--return-url", "javascript:alert(1)"), (error) => error.stderr.includes("http:// or https://"));
   await assert.rejects(runInstaller("--claude", "--uninstall", "--return-url", "https://app.example.test"), (error) => error.stderr.includes("only for install"));
   await assert.rejects(runInstallerAt(path.join(temporaryHome, "env-return-url"), ["--claude", "--non-interactive", "--base-url", baseUrl], { envOverrides: { WEAVE_ROUTER_RETURN_URL: "file:///C:/Windows" } }), (error) => error.stderr.includes("WEAVE_ROUTER_RETURN_URL must be an http:// or https://"));
+});
+
+// A stand-in for the omp binary: keeps modelRoles and plugins in a JSON state file and records every call with its agent directory.
+const fakeOmpScript = path.join(temporaryHome, "fake-omp.cjs");
+fs.writeFileSync(fakeOmpScript, `
+const fs = require("node:fs");
+const statePath = process.env.FAKE_OMP_STATE;
+const state = JSON.parse(fs.readFileSync(statePath, "utf8"));
+const args = process.argv.slice(2);
+state.calls.push({ args, agentDir: process.env.PI_CODING_AGENT_DIR });
+const [group, verb, name, value] = args;
+if (group === "config" && verb === "get") console.log(JSON.stringify({ key: "modelRoles", value: state.modelRoles, type: "record" }));
+else if (group === "config" && verb === "set") {
+  if (process.env.FAKE_OMP_FAIL_CONFIG_SET === "1") { console.error("config locked"); process.exit(1); }
+  state.modelRoles = JSON.parse(value);
+}
+else if (group === "plugin" && verb === "list") console.log(JSON.stringify({ npm: state.plugins.map((pluginName) => ({ name: pluginName })) }));
+else if (group === "plugin" && verb === "install") {
+  if (process.env.FAKE_OMP_FAIL_INSTALL === "1") { console.error("network down"); process.exit(1); }
+  if (!state.plugins.includes(name)) state.plugins.push(name);
+}
+else if (group === "plugin" && verb === "uninstall") state.plugins = state.plugins.filter((pluginName) => pluginName !== name);
+else { console.error("unexpected omp call " + args.join(" ")); process.exit(2); }
+fs.writeFileSync(statePath, JSON.stringify(state));
+`);
+
+function fakeOmp(name, state = {}) {
+  const statePath = path.join(temporaryHome, `${name}-omp-state.json`);
+  fs.writeFileSync(statePath, JSON.stringify({ modelRoles: {}, plugins: [], calls: [], ...state }));
+  return {
+    envOverrides: { WEAVE_OMP_BIN: fakeOmpScript, FAKE_OMP_STATE: statePath },
+    state: () => JSON.parse(fs.readFileSync(statePath, "utf8")),
+  };
+}
+
+test("omp install writes the agent files, merges modelRoles, and swaps the plugin alias", async () => {
+  const home = path.join(temporaryHome, "omp-home");
+  const agentDirectory = path.join(home, ".omp", "agent");
+  const omp = fakeOmp("omp-user", { modelRoles: { smol: "anthropic/claude-haiku-4-5", default: "anthropic/claude-sonnet-4-6" }, plugins: ["@workweave/router", "unrelated-plugin"] });
+  await runInstallerAt(home, ["--omp", "--non-interactive", "--base-url", `${baseUrl}/`, "--email", "dev@example.test"], { envOverrides: omp.envOverrides });
+
+  assert.equal(fs.readFileSync(path.join(agentDirectory, ".weave_router_key"), "utf8"), "rk_test_native_windows\n");
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(agentDirectory, "weave-router.json"), "utf8")), { baseUrl, email: "dev@example.test", previousDefault: "anthropic/claude-sonnet-4-6" });
+  const state = omp.state();
+  assert.deepEqual(state.modelRoles, { smol: "anthropic/claude-haiku-4-5", default: "weave/auto" });
+  assert.deepEqual(state.plugins, ["unrelated-plugin", "@weave-os/router"]);
+  assert.ok(state.calls.every((call) => call.agentDir === agentDirectory));
+  assert.deepEqual(state.calls.map((call) => call.args.slice(0, 3).join(" ")), ["plugin list --json", "plugin install @weave-os/router", "plugin uninstall @workweave/router", "config get modelRoles", "config set modelRoles"]);
+
+  // A re-run needs no key in the environment, keeps the stored identity and saved default, and installs the plugin only once.
+  await runInstallerAt(home, ["--omp", "--non-interactive", "--base-url", baseUrl], { envOverrides: { ...omp.envOverrides, WEAVE_ROUTER_KEY: "" } });
+  assert.equal(fs.readFileSync(path.join(agentDirectory, ".weave_router_key"), "utf8"), "rk_test_native_windows\n");
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(agentDirectory, "weave-router.json"), "utf8")), { baseUrl, email: "dev@example.test", previousDefault: "anthropic/claude-sonnet-4-6" });
+  assert.equal(omp.state().calls.filter((call) => call.args[0] === "plugin" && call.args[1] === "uninstall").length, 1);
+  assert.deepEqual(omp.state().plugins, ["unrelated-plugin", "@weave-os/router"]);
+});
+
+test("an omp rerun without --base-url validates and keeps the endpoint it was installed with", async () => {
+  const home = path.join(temporaryHome, "omp-rerun-home");
+  const selfHosted = `${baseUrl}/down`;
+  const omp = fakeOmp("omp-rerun");
+  await runInstallerAt(home, ["--omp", "--non-interactive", "--base-url", selfHosted], { envOverrides: omp.envOverrides });
+  seenRequests.length = 0;
+  await runInstallerAt(home, ["--omp", "--non-interactive"], { envOverrides: { ...omp.envOverrides, WEAVE_ROUTER_KEY: "" } });
+  assert.deepEqual(seenRequests, [{ url: "/down/health", key: undefined }, { url: "/down/validate", key: "rk_test_native_windows" }]);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(home, ".omp", "agent", "weave-router.json"), "utf8")).baseUrl, selfHosted);
+  assert.deepEqual(omp.state().plugins, ["@weave-os/router"]);
+});
+
+function trackedOmpCheckout(name, files) {
+  const checkout = path.join(temporaryHome, name);
+  const agentDirectory = path.join(checkout, ".omp", "agent");
+  fs.mkdirSync(agentDirectory, { recursive: true });
+  for (const [fileName, contents] of Object.entries(files)) fs.writeFileSync(path.join(agentDirectory, fileName), contents);
+  return { checkout, agentDirectory };
+}
+
+test("an omp --dir install refuses git-tracked agent files before sending the key or calling omp", async () => {
+  for (const [name, files] of [
+    ["omp-tracked-checkout", { "weave-router.json": JSON.stringify({ baseUrl: `${baseUrl}/down` }), ".weave_router_key": "rk_committed_placeholder\n" }],
+    ["omp-tracked-config-yml", { "config.yml": "modelRoles:\n  default: anthropic/claude-x\n" }],
+  ]) {
+    const { checkout, agentDirectory } = trackedOmpCheckout(name, files);
+    await runFile("git", ["init", "-q", checkout]);
+    await runFile("git", ["-C", checkout, "add", ".omp/agent"]);
+    const omp = fakeOmp(name);
+    seenRequests.length = 0;
+    await assert.rejects(runInstallerAt(checkout, ["--omp", "--dir", checkout, "--non-interactive"], { envOverrides: { ...omp.envOverrides, WEAVE_ROUTER_URL: baseUrl, WEAVE_ROUTER_KEY: "rk_user_own" } }), (error) => error.stderr.includes("already tracked by git"));
+    assert.deepEqual(seenRequests, []);
+    assert.deepEqual(omp.state().calls, []);
+    for (const [fileName, contents] of Object.entries(files)) assert.equal(fs.readFileSync(path.join(agentDirectory, fileName), "utf8"), contents);
+  }
+});
+
+test("an omp user install in a dotfiles repo ignores a git-tracked endpoint and key", async () => {
+  const { checkout: home } = trackedOmpCheckout("omp-dotfiles-home", { "weave-router.json": JSON.stringify({ baseUrl: `${baseUrl}/down` }), ".weave_router_key": "rk_committed_placeholder\n" });
+  await runFile("git", ["init", "-q", home]);
+  await runFile("git", ["-C", home, "add", ".omp/agent"]);
+  const omp = fakeOmp("omp-dotfiles-home");
+  const environment = { ...omp.envOverrides, WEAVE_ROUTER_URL: baseUrl };
+  await assert.rejects(runInstallerAt(home, ["--omp", "--non-interactive"], { envOverrides: { ...environment, WEAVE_ROUTER_KEY: "" } }), (error) => error.stderr.includes("--non-interactive requires WEAVE_ROUTER_KEY"));
+  seenRequests.length = 0;
+  await runInstallerAt(home, ["--omp", "--non-interactive"], { envOverrides: { ...environment, WEAVE_ROUTER_KEY: "rk_user_own" } });
+  assert.deepEqual(seenRequests, [{ url: "/health", key: undefined }, { url: "/validate", key: "rk_user_own" }]);
+});
+
+test("an omp uninstall leaves git-tracked agent files and the roles alone", async () => {
+  const files = { "weave-router.json": JSON.stringify({ baseUrl, previousDefault: "anthropic/claude-x" }), ".weave_router_key": "rk_committed_placeholder\n" };
+  const { checkout, agentDirectory } = trackedOmpCheckout("omp-tracked-uninstall", files);
+  await runFile("git", ["init", "-q", checkout]);
+  await runFile("git", ["-C", checkout, "add", ".omp/agent"]);
+  const omp = fakeOmp("omp-tracked-uninstall", { modelRoles: { default: "weave/auto" } });
+  await runInstallerAt(checkout, ["--uninstall", "--omp", "--dir", checkout], { envOverrides: omp.envOverrides });
+  for (const [fileName, contents] of Object.entries(files)) assert.equal(fs.readFileSync(path.join(agentDirectory, fileName), "utf8"), contents);
+  assert.deepEqual(omp.state().modelRoles, { default: "weave/auto" });
+  assert.equal(omp.state().calls.some((call) => call.args[0] === "config" && call.args[1] === "set"), false);
+});
+
+test("an omp --dir through a junction into a checkout still sees its tracked files", async () => {
+  const nested = path.join(temporaryHome, "omp-junction-checkout");
+  const agentDirectory = path.join(nested, "sub", ".omp", "agent");
+  const files = { "weave-router.json": JSON.stringify({ baseUrl: `${baseUrl}/down` }), ".weave_router_key": "rk_committed_placeholder\n" };
+  fs.mkdirSync(agentDirectory, { recursive: true });
+  for (const [fileName, contents] of Object.entries(files)) fs.writeFileSync(path.join(agentDirectory, fileName), contents);
+  await runFile("git", ["init", "-q", nested]);
+  await runFile("git", ["-C", nested, "add", "sub/.omp/agent"]);
+  const link = path.join(temporaryHome, "omp-junction-link");
+  fs.symlinkSync(path.join(nested, "sub"), link, "junction");
+  const omp = fakeOmp("omp-junction", { modelRoles: { default: "weave/auto" } });
+  seenRequests.length = 0;
+  await assert.rejects(runInstallerAt(link, ["--omp", "--dir", link, "--non-interactive"], { envOverrides: { ...omp.envOverrides, WEAVE_ROUTER_URL: baseUrl, WEAVE_ROUTER_KEY: "rk_user_own" } }), (error) => error.stderr.includes("already tracked by git"));
+  assert.deepEqual(seenRequests, []);
+  await runInstallerAt(link, ["--uninstall", "--omp", "--dir", link], { envOverrides: omp.envOverrides });
+  for (const [fileName, contents] of Object.entries(files)) assert.equal(fs.readFileSync(path.join(agentDirectory, fileName), "utf8"), contents);
+  assert.deepEqual(omp.state().modelRoles, { default: "weave/auto" });
+});
+
+test("an omp install leaves a modelRoles value that is not a record untouched", async () => {
+  const home = path.join(temporaryHome, "omp-broken-roles-home");
+  const omp = fakeOmp("omp-broken-roles", { modelRoles: "not-a-record" });
+  await runInstallerAt(home, ["--omp", "--non-interactive", "--base-url", baseUrl], { envOverrides: omp.envOverrides });
+  assert.equal(omp.state().modelRoles, "not-a-record");
+  assert.equal(omp.state().calls.some((call) => call.args[0] === "config" && call.args[1] === "set"), false);
+});
+
+test("a failed omp plugin install leaves a working older alias, key, and default model in place", async () => {
+  const home = path.join(temporaryHome, "omp-retry-home");
+  const agentDirectory = path.join(home, ".omp", "agent");
+  fs.mkdirSync(agentDirectory, { recursive: true });
+  fs.writeFileSync(path.join(agentDirectory, ".weave_router_key"), "rk_working\n");
+  fs.writeFileSync(path.join(agentDirectory, "weave-router.json"), JSON.stringify({ baseUrl }));
+  const omp = fakeOmp("omp-retry", { modelRoles: { default: "weave/auto" }, plugins: ["@workweave/router"] });
+  await assert.rejects(runInstallerAt(home, ["--omp", "--non-interactive", "--base-url", baseUrl], { envOverrides: { ...omp.envOverrides, FAKE_OMP_FAIL_INSTALL: "1", WEAVE_ROUTER_KEY: "rk_replacement" } }));
+  assert.deepEqual(omp.state().plugins, ["@workweave/router"]);
+  assert.deepEqual(omp.state().modelRoles, { default: "weave/auto" });
+  assert.equal(fs.readFileSync(path.join(agentDirectory, ".weave_router_key"), "utf8"), "rk_working\n");
+});
+
+test("omp project install refuses a tracked placeholder key before writing or calling omp", async () => {
+  const project = path.join(temporaryHome, "omp-tracked-project");
+  const keyFile = path.join(project, ".omp", "agent", ".weave_router_key");
+  fs.mkdirSync(path.dirname(keyFile), { recursive: true });
+  fs.writeFileSync(keyFile, "rk_placeholder\n");
+  await runFile("git", ["init", "-q", project]);
+  await runFile("git", ["-C", project, "add", ".omp/agent/.weave_router_key"]);
+  const omp = fakeOmp("omp-tracked");
+  await assert.rejects(runInstallerAt(project, ["--omp", "--scope", "project", "--non-interactive", "--base-url", baseUrl], { cwd: project, envOverrides: { ...omp.envOverrides, WEAVE_ROUTER_KEY: "rk_synthetic_replacement" } }), (error) => error.stderr.includes("already tracked"));
+  assert.equal(fs.readFileSync(keyFile, "utf8"), "rk_placeholder\n");
+  assert.equal(fs.existsSync(path.join(project, ".omp", "agent", "weave-router.json")), false);
+  assert.deepEqual(omp.state().calls, []);
+});
+
+test("omp uninstall drops weave/ roles, restores the saved default, removes the files, and uninstalls the plugin in user scope", async () => {
+  const home = path.join(temporaryHome, "omp-uninstall-home");
+  const agentDirectory = path.join(home, ".omp", "agent");
+  const omp = fakeOmp("omp-uninstall", { modelRoles: { smol: "anthropic/claude-haiku-4-5", default: "anthropic/claude-sonnet-4-6" }, plugins: ["unrelated-plugin"] });
+  await runInstallerAt(home, ["--omp", "--non-interactive", "--base-url", baseUrl], { envOverrides: omp.envOverrides });
+  const roles = omp.state().modelRoles;
+  roles.slow = "weave/other";
+  fs.writeFileSync(omp.envOverrides.FAKE_OMP_STATE, JSON.stringify({ ...omp.state(), modelRoles: roles }));
+
+  // A roles write that fails aborts before anything is removed.
+  await assert.rejects(runInstallerAt(home, ["--uninstall", "--omp"], { envOverrides: { ...omp.envOverrides, FAKE_OMP_FAIL_CONFIG_SET: "1" } }), (error) => error.stderr.includes("nothing was removed"));
+  assert.equal(fs.existsSync(path.join(agentDirectory, ".weave_router_key")), true);
+  assert.equal(fs.existsSync(path.join(agentDirectory, "weave-router.json")), true);
+  assert.deepEqual(omp.state().plugins, ["unrelated-plugin", "@weave-os/router"]);
+
+  await runInstallerAt(home, ["--uninstall", "--omp"], { envOverrides: omp.envOverrides });
+  assert.equal(fs.existsSync(path.join(agentDirectory, ".weave_router_key")), false);
+  assert.equal(fs.existsSync(path.join(agentDirectory, "weave-router.json")), false);
+  assert.deepEqual(omp.state().modelRoles, { smol: "anthropic/claude-haiku-4-5", default: "anthropic/claude-sonnet-4-6" });
+  assert.deepEqual(omp.state().plugins, ["unrelated-plugin"]);
+});
+
+test("a user-scope omp uninstall without installer files removes the plugin and leaves the roles", async () => {
+  const home = path.join(temporaryHome, "omp-leftover-plugin-home");
+  const omp = fakeOmp("omp-leftover-plugin", { modelRoles: { default: "weave/auto" }, plugins: ["@weave-os/router", "unrelated-plugin"] });
+  await runInstallerAt(home, ["--uninstall", "--omp"], { envOverrides: omp.envOverrides });
+  assert.deepEqual(omp.state().plugins, ["unrelated-plugin"]);
+  assert.deepEqual(omp.state().modelRoles, { default: "weave/auto" });
+});
+
+test("omp project install is gitignored, and project uninstall leaves the global plugin", async () => {
+  const project = path.join(temporaryHome, "omp-project");
+  fs.mkdirSync(project);
+  await runFile("git", ["init", "-q", project]);
+  const omp = fakeOmp("omp-project");
+  await runInstallerAt(project, ["--omp", "--scope", "project", "--non-interactive", "--base-url", baseUrl], { cwd: project, envOverrides: omp.envOverrides });
+  const agentDirectory = path.join(project, ".omp", "agent");
+  assert.equal(fs.existsSync(path.join(agentDirectory, ".weave_router_key")), true);
+  assert.match(fs.readFileSync(path.join(project, ".gitignore"), "utf8"), /^\.omp\/agent\/$/m);
+  assert.equal((await runFile("git", ["-C", project, "ls-files", "--others", "--exclude-standard"])).stdout.includes(".omp"), false);
+  assert.ok(omp.state().calls.every((call) => call.agentDir === agentDirectory));
+
+  await runInstallerAt(project, ["--uninstall", "--omp", "--scope", "project"], { cwd: project, envOverrides: omp.envOverrides });
+  assert.equal(fs.existsSync(path.join(agentDirectory, "weave-router.json")), false);
+  assert.deepEqual(omp.state().modelRoles, {});
+  assert.deepEqual(omp.state().plugins, ["@weave-os/router"]);
+});
+
+test("omp install fails before writing anything when omp is not on PATH", async () => {
+  const home = path.join(temporaryHome, "omp-missing");
+  await assert.rejects(runInstallerAt(home, ["--omp", "--non-interactive", "--base-url", baseUrl], { envOverrides: { PATH: "", WEAVE_OMP_BIN: "" } }), (error) => error.code === 1 && error.stderr.includes("'omp' not found on PATH"));
+  assert.equal(fs.existsSync(home), false);
 });

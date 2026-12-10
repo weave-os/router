@@ -7,7 +7,7 @@
  * provider — overriding "anthropic" would hijack the Claude OAuth token.
  */
 
-import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
+import type { ExtensionAPI, ProviderModelConfig } from "@mariozechner/pi-coding-agent";
 import {
 	getRole,
 	getRouterBaseUrl,
@@ -15,17 +15,26 @@ import {
 	PROVIDER_NAME,
 	providerHeaders,
 	resolveRouterKey,
-	WEAVE_MODELS,
+	weaveModels,
 } from "./config.js";
+import { isOmp } from "./host.js";
+
+/**
+ * omp's keyless-provider marker: its anthropic transport sends no
+ * Authorization for this key, which keeps that header free for BYOK just as
+ * pi's authHeader:false does.
+ */
+const OMP_NO_AUTH_KEY = "N/A";
 
 export interface ContextWindowOverride {
 	modelId: string;
 	contextWindow: number;
 }
 
-function modelsForContextWindow(override?: ContextWindowOverride): typeof WEAVE_MODELS {
-	if (!override) return WEAVE_MODELS;
-	return WEAVE_MODELS.map((model) =>
+function modelsForContextWindow(override?: ContextWindowOverride): ProviderModelConfig[] {
+	const models = weaveModels();
+	if (!override) return models;
+	return models.map((model) =>
 		model.id === override.modelId ? { ...model, contextWindow: override.contextWindow } : model,
 	);
 }
@@ -55,7 +64,7 @@ export function registerWeave(pi: ExtensionAPI, contextWindowOverride?: ContextW
 		// Planted to satisfy pi's "is auth configured" check. The router ignores
 		// it (auth runs off X-Weave-Router-Key); authHeader:false keeps
 		// Authorization free for BYOK.
-		apiKey: key,
+		apiKey: isOmp() ? OMP_NO_AUTH_KEY : key,
 		api: "anthropic-messages",
 		authHeader: false,
 		headers: providerHeaders(role, key),

@@ -16,6 +16,7 @@ func TestHarnessForClientApp(t *testing.T) {
 		"openai-codex": HarnessCodex,
 		"pi":           HarnessPi,
 		"pi_subagent":  HarnessPi,
+		"omp":          HarnessPi,
 		"cursor":       HarnessCursor,
 		"gemini-cli":   HarnessAPI,
 		"antigravity":  HarnessAPI,
@@ -38,5 +39,6 @@ func TestSelectionHarnessForClientApp(t *testing.T) {
 	assert.Equal(t, HarnessOpenCode, SelectionHarnessForClientApp("opencode"))
 	assert.Equal(t, HarnessOpenCode, SelectionHarnessForClientApp("open-code"))
 	assert.Equal(t, "pi-subagent", SelectionHarnessForClientApp("pi-subagent"))
+	assert.Equal(t, "omp", SelectionHarnessForClientApp("omp"))
 	assert.Equal(t, HarnessAntigravity, SelectionHarnessForClientApp("antigravity"))
 }

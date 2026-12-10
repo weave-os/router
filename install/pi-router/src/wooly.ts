@@ -5,7 +5,19 @@
  * extension.
  */
 
-import type { Component, TUI } from "@mariozechner/pi-tui";
+/**
+ * The slices of pi-tui's TUI and Component this widget uses, declared locally:
+ * omp loads this extension without @mariozechner/pi-tui, so importing it fails.
+ */
+export interface WoolyHost {
+	requestRender(): void;
+	readonly terminal: { readonly rows: number };
+}
+
+interface WidgetComponent {
+	render(width: number): string[];
+	invalidate(): void;
+}
 
 type Rgb = readonly [red: number, green: number, blue: number];
 type Pixel = Rgb | null;
@@ -334,7 +346,7 @@ function buildSprite(spec: SpriteSpec, animation: WoolyAnimation | null, frame: 
 	return lines;
 }
 
-export class WoolyComponent implements Component {
+export class WoolyComponent implements WidgetComponent {
 	private interval: ReturnType<typeof setInterval> | undefined;
 	private frame = 0;
 	private idleElapsedMs = 0;
@@ -343,7 +355,7 @@ export class WoolyComponent implements Component {
 	private cachedKey = "";
 	private cachedLines: string[] = [];
 
-	constructor(private readonly ui: TUI) {
+	constructor(private readonly ui: WoolyHost) {
 		this.interval = setInterval(() => {
 			if (!this.advanceAnimation()) return;
 			this.cachedKey = "";

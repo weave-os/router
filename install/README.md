@@ -15,6 +15,7 @@ npx @weave-os/router
 npx @weave-os/router --claude                     # Claude Code, user scope
 npx @weave-os/router --codex                      # Codex, user scope
 npx @weave-os/router --opencode                   # opencode, user scope
+npx @weave-os/router --omp                        # omp (oh-my-pi): installs the omp plugin, defaults to weave/auto
 npx @weave-os/router --copilot                    # GitHub Copilot CLI: adds weave/auto to /model
 npx @weave-os/router --copilot --vscode           # VS Code Copilot Chat: adds Weave Router to the picker
 npx @weave-os/router --copilot --app              # GitHub Copilot app: adds Weave Router to the model picker
@@ -25,6 +26,7 @@ npx @weave-os/router --claude --return-url https://app.example.com/onboarding # 
 npx @weave-os/router --claude   --scope project   # Claude Code
 npx @weave-os/router --codex    --scope project   # Codex
 npx @weave-os/router --opencode --scope project   # opencode
+npx @weave-os/router --omp      --scope project   # omp: key + default model only; run with PI_CODING_AGENT_DIR=<repo>/.omp/agent
 ```
 
 On npm ≤ 6 the bundled `npx` mis-parses a leading `-y` (it consumes the next
@@ -42,11 +44,14 @@ Or from a clone of this repo:
 ./router/install/install.sh --claude           # skip picker, Claude Code
 ./router/install/install.sh --codex            # skip picker, Codex
 ./router/install/install.sh --opencode         # skip picker, opencode
+./router/install/install.sh --omp              # skip picker, omp (oh-my-pi)
 ./router/install/install.sh --scope project    # team install
 ```
 
-When run interactively without `--claude` / `--codex` / `--opencode`, the
-installer asks which tool to target (defaults to Claude Code on Enter).
+When run interactively without `--claude` / `--codex` / `--opencode` / `--pi` /
+`--omp` / `--copilot`, the installer asks which tool to target (defaults to
+Claude Code on Enter). The picker lists Claude Code, Codex, opencode, pi,
+Copilot CLI, and omp, in that order.
 Without `--scope`, it then asks user vs. project (defaults to user).
 `--non-interactive` skips both prompts (target defaults to Claude Code) —
 useful for CI and `curl | sh` pipelines.
@@ -285,6 +290,46 @@ the managed `provider.weave` block and migrates legacy `weave/*` choices to
 Re-install also removes stale v1 plugin registrations/files while preserving
 other plugins. OpenCode v2 supplies its own session headers; the router uses
 those for session continuity.
+
+### omp (`--omp`)
+
+Targets [omp (oh-my-pi)](https://github.com/can1357/oh-my-pi), which loads the
+`@weave-os/router` pi extension as an omp plugin. `omp` must be on `PATH`
+(the native Windows installer looks for `omp.exe`, as installed by omp's own
+installer; an npm `omp.cmd` shim is not detected). The installer runs
+`omp plugin install @weave-os/router`, stores the router key and endpoint in
+the omp agent directory, and sets `modelRoles.default` to `weave/auto` through
+`omp config`, keeping your other model roles and saving the default it
+replaces for the uninstaller to restore. If omp's `modelRoles` can't be read
+or isn't a record, the installer leaves it unchanged and warns; pick
+`weave/auto` with `/model` in omp in that case. There is no `models.json`: on
+omp the extension registers the `weave` provider itself from those files.
+
+| Path                                    | Purpose                                                       |
+| --------------------------------------- | ------------------------------------------------------------- |
+| `~/.omp/agent/.weave_router_key`        | Router key (mode 0600). Read by the extension at runtime.      |
+| `~/.omp/agent/weave-router.json`        | Endpoint (`baseUrl`), optional `email` / `name` identity, and the replaced default (`previousDefault`). |
+| `~/.omp/agent/config.yml`               | `modelRoles.default` set to `weave/auto`, written through omp (when `modelRoles` is readable). |
+
+**Project scope (`--scope project`) and `--dir`:** the same key, endpoint and
+default-model files go to `<repo>/.omp/agent/` (`<dir>/.omp/agent/` with
+`--dir`). omp plugins are global to the omp install, so the plugin itself is
+installed once for every scope and stays loaded in every omp session; it only
+routes where a `weave/` model is selected. Launch omp against the project
+files with `PI_CODING_AGENT_DIR=<repo>/.omp/agent omp` (PowerShell:
+`$env:PI_CODING_AGENT_DIR="<repo>\.omp\agent"; omp`). Both refuse to install
+when git tracks the key, `weave-router.json` or `config.yml` there, or when
+the directory is inside a checkout git can't read (git missing, or a repository
+git refuses, such as one another user owns).
+
+`off`, `on` and `status` are not supported for omp (`off --omp` exits 2).
+`npx @weave-os/router --uninstall --omp` drops `weave/` model roles, restores
+the saved default, and removes the key and endpoint files; only a user-scope
+uninstall also removes the omp plugin. Project and `--dir` uninstalls leave it
+installed and say so. If omp can't read or update its `modelRoles`, nothing is
+removed. Without `omp` on `PATH`, only the key and endpoint files are removed,
+with a warning that the roles (and the plugin) remain. Files git tracks, or
+can't vouch for inside a checkout, are never removed.
 
 **Onboarding flow for a new teammate (any target):**
 
@@ -560,6 +605,8 @@ The same three pieces map onto standard device-management payloads:
 | `--claude`                 | (target picker if interactive) | Skip the target picker; install for Claude Code.                       |
 | `--codex`                  | (target picker if interactive) | Skip the target picker; install for the OpenAI Codex CLI.              |
 | `--opencode`               | (target picker if interactive) | Skip the target picker; install for opencode.                          |
+| `--pi`                     | (target picker if interactive) | Skip the target picker; install for pi.                                |
+| `--omp`                    | (target picker if interactive) | Skip the target picker; install for omp (oh-my-pi). Needs `omp` on `PATH`. |
 | `--copilot`                | (target picker if interactive) | Skip the target picker; add `weave/auto` to GitHub Copilot CLI (user scope only). |
 | `--claude-desktop`         | (target picker if interactive) | Skip the target picker; route Claude Desktop's Code tab and Cowork through a local proxy (user scope only). |
 | `--wire anthropic\|openai` | `anthropic`                   | Copilot only: the API format Copilot uses to reach the router.          |
@@ -600,7 +647,7 @@ env or disk only, refreshes the managed config and assets in place, and errors
 ```bash
 npx @weave-os/router update --claude                    # user scope
 npx @weave-os/router update --claude --scope project    # in the repo
-npx @weave-os/router update --codex                     # Codex / opencode / pi too
+npx @weave-os/router update --codex                     # Codex / opencode / pi / omp too
 ```
 
 A rejected key is an error for `update` (exit 1), not a warning, so a scheduled
@@ -869,7 +916,8 @@ installer owns the config file.
   `disable-routing`, `router-session`, `list-models`, and `router-models` are not
   installed.
 - **pi** implements `/fm` and `/ufm` in the `@weave-os/router` extension rather
-  than through installed files; the registry asserts its names match.
+  than through installed files; the registry asserts its names match. **omp**
+  loads the same extension as an omp plugin and gets the same two commands.
 - **Cursor** exposes no command or skill file this installer owns, so its
   directives are manual: type the leading-space form ( `/force-model …`)
   yourself. The base-URL toggle lives in Cursor's own settings UI.
@@ -1034,6 +1082,7 @@ npx @weave-os/router --uninstall                       # every client it configu
 npx @weave-os/router --uninstall --claude              # Claude Code only
 npx @weave-os/router --uninstall --codex               # Codex, user scope
 npx @weave-os/router --uninstall --opencode            # opencode, user scope
+npx @weave-os/router --uninstall --omp                 # omp, user scope (also removes the omp plugin)
 npx @weave-os/router --uninstall --claude-desktop      # Claude Desktop proxy
 npx @weave-os/router --uninstall --scope project       # every client, in the repo
 npx @weave-os/router --uninstall --codex --scope project

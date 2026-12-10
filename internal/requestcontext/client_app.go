@@ -81,6 +81,10 @@ const (
 	ClientAppPi          = "pi"
 	ClientAppAntigravity = "antigravity"
 	ClientAppFreeHand    = "freehand"
+	// ClientAppOmp is oh-my-pi, a pi fork. Its Anthropic transport stamps the
+	// Claude Code x-app value on every request, so it is told apart by the
+	// User-Agent it always sends ("omp/<version>").
+	ClientAppOmp = "omp"
 )
 
 var clientAppAliases = map[string]string{
@@ -92,16 +96,22 @@ const MaxClientAppLen = 32
 
 func NormalizeClientApp(xApp, userAgent string) string {
 	xApp = strings.ToLower(strings.TrimSpace(xApp))
+	ua := strings.ToLower(userAgent)
+	isOmp := strings.HasPrefix(ua, ClientAppOmp+"/")
 	if xApp != "" && len(xApp) <= MaxClientAppLen {
 		if canonical, ok := clientAppAliases[xApp]; ok {
+			if isOmp && canonical == ClientAppClaudeCode {
+				return ClientAppOmp
+			}
 			return canonical
 		}
 		return xApp
 	}
-	ua := strings.ToLower(userAgent)
 	switch {
 	case ua == "":
 		return ""
+	case isOmp:
+		return ClientAppOmp
 	case strings.Contains(ua, "claude-cli"):
 		return ClientAppClaudeCode
 	case strings.Contains(ua, "codex_cli") || strings.Contains(ua, "codex-cli") || strings.HasPrefix(ua, "codex/"):

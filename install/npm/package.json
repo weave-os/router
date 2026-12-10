@@ -1,7 +1,7 @@
 {
   "name": "@weave-os/router",
   "version": "0.2.43",
-  "description": "One-command installer that points Claude Code, Codex, opencode, or pi at the Weave Router. For pi it also ships the routing extension, loaded via pi.extensions.",
+  "description": "One-command installer that points Claude Code, Codex, opencode, pi, or omp at the Weave Router. For pi and omp it also ships the routing extension, loaded via pi.extensions.",
   "bin": {
     "weave-router": "bin.js",
     "router": "bin.js"
@@ -27,9 +27,9 @@
     "codex-toggle.sh",
     "registry.sh",
     "directives.tsv",
-    "commands/",
+    "router-commands/",
     "codex-skills/",
-    "skills/",
+    "router-skills/",
     "pi-router/",
     "README.md",
     "LICENSE",
@@ -86,7 +86,8 @@
     "ai-gateway",
     "llm-proxy",
     "pi",
-    "pi-package"
+    "pi-package",
+    "omp"
   ],
   "dependencies": {
     "@decimalturn/toml-patch": "3.3.0",

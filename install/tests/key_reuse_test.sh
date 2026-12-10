@@ -24,6 +24,9 @@ chmod +x "$fake_bin/curl"
 # shellcheck disable=SC2016 # Preserve the stub's literal $1 for its execution.
 printf '%s\n' '#!/usr/bin/env bash' 'if [ "${1:-}" = "--version" ]; then echo "2.0.18"; fi' >"$fake_bin/opencode"
 chmod +x "$fake_bin/opencode"
+# shellcheck source=install/tests/fake_omp.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fake_omp.sh"
+write_fake_omp "$fake_bin" "$work/omp-state"
 test_path="$fake_bin:$PATH"
 
 pass=0
@@ -78,6 +81,10 @@ opencode_key() { # opencode_key <opencode.json>
 
 pi_key() { # pi_key <models.json>
   jq -r '.providers.weave.headers["X-Weave-Router-Key"] // ""' "$1" 2>/dev/null
+}
+
+omp_key() { # omp_key <.weave_router_key>
+  tr -d '[:space:]' <"$1" 2>/dev/null
 }
 
 codex_base() { # codex_base <config.toml>
@@ -491,6 +498,7 @@ check_target_reuse() { # <label> <flag> <relative key file> <reader fn>
 check_target_reuse codex    --codex    ".codex/config.toml" codex_key
 check_target_reuse opencode --opencode "opencode.json"      opencode_key
 check_target_reuse pi       --pi       ".pi/models.json"    pi_key
+check_target_reuse omp      --omp      ".omp/agent/.weave_router_key" omp_key
 
 # pi keeps a second copy in a dedicated key file, which is what its runtime
 # extension actually reads. Read-back has to keep both in step.

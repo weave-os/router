@@ -248,7 +248,7 @@ function ScopeStep({
     {
       value: "project",
       label: "Team install (this project)",
-      detail: selected.projectDetail,
+      detail: selected.projectDetail(defaultInstallShell()),
       icon: GitBranch,
     },
   ];

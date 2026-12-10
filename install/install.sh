@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 #
-# Weave Router installer for Claude Code, Codex, opencode, pi, and GitHub Copilot CLI.
+# Weave Router installer for Claude Code, Codex, opencode, pi, omp, and GitHub Copilot CLI.
 #
 # Configures Claude Code (default), the OpenAI Codex CLI (`--codex`),
-# opencode (`--opencode`), or pi (`--pi`) to permanently route through the
-# Weave Router. For Claude Code this writes the router base URL, router auth
+# opencode (`--opencode`), pi (`--pi`), or omp (`--omp`) to permanently route
+# through the Weave Router. For Claude Code this writes the router base URL, router auth
 # header, and a status line into Claude Code's settings.json unless Claude Code
 # already has an active statusline configured. For Codex it writes a
 # `model_providers.weave` entry plus `model_provider = "weave"` into
@@ -14,7 +14,9 @@
 # marker-delimited. For pi it merges a `weave` provider into
 # ~/.pi/agent/models.json, sets it as the default in settings.json, and adds
 # the @weave-os/router extension (which also adds a parallel subagent
-# `dispatch` tool) — all structural (jq) merges.
+# `dispatch` tool) — all structural (jq) merges. For omp it installs the same
+# extension as an omp plugin, writes the router key and endpoint next to omp's
+# config in ~/.omp/agent/, and makes weave/auto omp's default model role.
 #
 # Two scopes (apply to all targets):
 #   --context-window 1m  Opt Claude Code into its selected model's 1M variant.
@@ -24,16 +26,21 @@
 #                      ~/.codex/config.toml                       (with --codex)
 #                      ~/.config/opencode/opencode.json           (with --opencode)
 #                      ~/.pi/agent/{models,settings}.json         (with --pi)
+#                      ~/.omp/agent/                              (with --omp)
 #   - project:         <repo>/.claude/settings.json + <repo>/.claude/cc-statusline.sh
 #                      <repo>/.codex/config.toml                  (with --codex)
 #                      <repo>/opencode.json                       (with --opencode)
 #                      <repo>/.pi/ (run: PI_CODING_AGENT_DIR=<repo>/.pi pi)  (with --pi)
+#                      <repo>/.omp/agent/ (run: PI_CODING_AGENT_DIR=<repo>/.omp/agent omp)  (with --omp)
 #
 # Or pass --dir to install into any directory:
 #   - dir:              <dir>/.claude/settings.json + <dir>/.claude/cc-statusline.sh
 #                       <dir>/.codex/config.toml                  (with --codex)
 #                       <dir>/opencode.json                       (with --opencode)
 #                       <dir>/.pi/ (run: PI_CODING_AGENT_DIR=<dir>/.pi pi)   (with --pi)
+#                       <dir>/.omp/agent/ (run: PI_CODING_AGENT_DIR=<dir>/.omp/agent omp)  (with --omp)
+#   omp plugins are global to the omp install, so --omp installs the extension
+#   for every scope; the router key and default model stay in the scoped dir.
 #
 # Usage:
 #   npx @weave-os/router                                  # open the hosted setup page to get a key
@@ -46,6 +53,7 @@
 #   npx @weave-os/router status                            # router + native client status
 #   npx @weave-os/router --opencode                       # install for opencode
 #   npx @weave-os/router --pi                              # install for pi
+#   npx @weave-os/router --omp                             # install for omp (oh-my-pi)
 #   npx @weave-os/router --copilot                         # add Weave Router to GitHub Copilot CLI's /model picker
 #   npx @weave-os/router --copilot --wire openai           # same, over the OpenAI Responses API
 #   npx @weave-os/router --pi --lsp go,typescript          # also install language servers for pi's lsp tool
@@ -67,7 +75,7 @@
 # of that: it never prompts, refreshes the managed config + assets in place, and
 # errors (rather than asking) when no key can be found:
 #   npx @weave-os/router update --claude                  # refresh the Claude Code install in place
-#   npx @weave-os/router update --codex                   # same for Codex / opencode / pi
+#   npx @weave-os/router update --codex                   # same for Codex / opencode / pi / omp
 #
 # Toggle an existing install on/off without losing the router config (so
 # switching back is instant). These never prompt for a key and require an
@@ -84,8 +92,8 @@
 #
 # Which router integrations each client gets is declared once in
 # install/directives.tsv and installed from there: Claude Code and opencode get
-# Markdown slash commands, Codex gets native `$name` skills, pi registers /fm
-# and /ufm in its extension, and Cursor is manual. See install/README.md for
+# Markdown slash commands, Codex gets native `$name` skills, pi and omp register
+# /fm and /ufm in the extension, and Cursor is manual. See install/README.md for
 # the full matrix.
 #
 # Inspect and edit which models this installation lets the router pick from —
@@ -273,6 +281,7 @@ uninstall_cmd() {
     codex)    cmd="$cmd --codex" ;;
     opencode) cmd="$cmd --opencode" ;;
     pi)       cmd="$cmd --pi" ;;
+    omp)      cmd="$cmd --omp" ;;
     copilot)  cmd="$cmd --copilot" ;;
     antigravity) cmd="$cmd --antigravity" ;;
     claude-desktop) cmd="$cmd --claude-desktop" ;;
@@ -302,6 +311,7 @@ print_banner() {
     codex)    target_label="Codex installer" ;;
     opencode) target_label="opencode installer" ;;
     pi)       target_label="pi installer" ;;
+    omp)      target_label="omp installer" ;;
     copilot)  target_label="GitHub Copilot CLI installer" ;;
     antigravity) target_label="Antigravity CLI installer" ;;
     claude-desktop) target_label="Claude Desktop installer" ;;
@@ -425,7 +435,7 @@ Set up
   $npx                          open the setup page to get a key
   $npx --claude | --codex       install for Claude Code or Codex
   $npx setup --claude --codex   install for both (one key prompt)
-  $npx --opencode | --pi        install for opencode or pi
+  $npx --opencode | --pi | --omp  install for opencode, pi, or omp
   $npx --antigravity      install a router launcher for the Antigravity CLI (agy)
   $npx --copilot                add Weave Router to Copilot CLI's /model picker
   $npx --copilot --vscode       add Weave Router to VS Code Copilot Chat
@@ -1515,6 +1525,101 @@ write_pi_settings_config() {
   printf '%s\n' "$merged" >"$settings_file"
 }
 
+# omp_cmd runs omp against the agent dir this install targets, so config.yml
+# reads and writes land beside the key and sidecar for every scope.
+omp_cmd() {
+  PI_CODING_AGENT_DIR="$omp_dir" omp "$@"
+}
+
+# write_omp_router_config writes what the @weave-os/router extension reads on
+# omp, where it registers the `weave` provider itself and there is no
+# models.json to carry them: the router key in .weave_router_key (0600) and the
+# endpoint plus identity in weave-router.json. baseUrl is the router ROOT, as
+# for pi — the extension's Anthropic client appends /v1/messages. The sidecar
+# is installer-owned and rewritten whole, carrying over only previousDefault
+# (see set_omp_default_model); empty email/name are omitted. Both files go
+# through a private temp file and a rename, so an interrupted write never
+# truncates the old key or leaves half-written JSON.
+#
+# Usage: write_omp_router_config <omp_dir> <base_url> <api_key> [user_email] [user_name]
+write_omp_router_config() {
+  local dir="$1" url="$2" key="$3" email="${4:-}" name="${5:-}" previous=""
+  if [ -n "$key" ]; then
+    local key_tmp
+    key_tmp="$(umask 077 && mktemp "$dir/.weave_router_key.XXXXXX")" || return 1
+    if ! printf '%s\n' "$key" >"$key_tmp" || ! mv -f "$key_tmp" "$dir/.weave_router_key"; then
+      rm -f "$key_tmp"
+      return 1
+    fi
+  fi
+  if omp_file_is_own "$dir/weave-router.json"; then
+    previous="$(jq -r '.previousDefault | strings' "$dir/weave-router.json" 2>/dev/null | tr -d '\r' || true)"
+  fi
+  local sidecar_tmp
+  sidecar_tmp="$(umask 077 && mktemp "$dir/.weave-router.json.XXXXXX")" || return 1
+  if ! jq -n --arg url "${url%/}" --arg email "$email" --arg name "$name" --arg previous "$previous" '
+    { baseUrl: $url }
+    | (if $email != "" then . + { email: $email } else . end)
+    | (if $name  != "" then . + { name:  $name  } else . end)
+    | (if $previous != "" then . + { previousDefault: $previous } else . end)
+  ' >"$sidecar_tmp" || ! mv -f "$sidecar_tmp" "$dir/weave-router.json"; then
+    rm -f "$sidecar_tmp"
+    return 1
+  fi
+}
+
+# install_omp_plugin installs the extension package with omp's own plugin
+# manager. Plugins are global to the omp install whatever the scope, so the
+# key and default model are what scope the routing. Any other Weave package
+# alias is removed only after this one installed: a failed install (offline,
+# npm missing) then leaves the working alias in place, and a successful one
+# retires the other so omp never loads two copies of the extension.
+install_omp_plugin() {
+  local installed name
+  installed="$(omp_cmd plugin list --json 2>/dev/null | jq -r '.npm[]?.name' 2>/dev/null | tr -d '\r' || true)"
+  if ! spin "Installing the $npm_package_name omp plugin" omp_cmd plugin install "$npm_package_name"; then
+    err "omp could not install $npm_package_name. Run 'omp plugin install $npm_package_name' to see why, then re-run this installer."
+    exit 1
+  fi
+  for name in "@workweave/router" "@weave-os/router"; do
+    [ "$name" = "$npm_package_name" ] && continue
+    printf '%s\n' "$installed" | grep -qxF "$name" || continue
+    omp_cmd plugin uninstall "$name" >/dev/null 2>&1 || warn "Could not remove the older $name omp plugin; run 'omp plugin uninstall $name'."
+  done
+}
+
+# set_omp_default_model makes weave/auto omp's default model role, keeping
+# every other role. omp's config is YAML, so the merge goes through omp's own
+# config command rather than editing config.yml. A modelRoles value that cannot
+# be read is left alone instead of being replaced with only the default. The
+# default it replaces is saved as weave-router.json's previousDefault so the
+# uninstaller can put it back; a rerun, whose default is already weave/, keeps
+# the one saved first.
+set_omp_default_model() {
+  local roles previous sidecar="$omp_dir/weave-router.json" sidecar_tmp
+  roles="$(omp_cmd config get modelRoles --json 2>/dev/null | jq -c '.value // {} | if type == "object" then . else error("not a record") end' 2>/dev/null | tr -d '\r' || true)"
+  if [ -z "$roles" ]; then
+    warn "Could not read omp's modelRoles; pick weave/auto with /model in omp."
+    return 0
+  fi
+  previous="$(printf '%s' "$roles" | jq -r '.default | strings | select(startswith("weave/") | not)')"
+  if [ -n "$previous" ]; then
+    sidecar_tmp=""
+    if ! sidecar_tmp="$(umask 077 && mktemp "$omp_dir/.weave-router.json.XXXXXX")" \
+      || ! jq --arg previous "$previous" '.previousDefault = $previous' "$sidecar" >"$sidecar_tmp" \
+      || ! mv -f "$sidecar_tmp" "$sidecar"; then
+      [ -z "$sidecar_tmp" ] || rm -f "$sidecar_tmp"
+      warn "Could not save omp's current default model; uninstall will not restore $previous."
+    fi
+  fi
+  roles="$(printf '%s' "$roles" | jq -c '.default = "weave/auto"')"
+  if omp_cmd config set modelRoles "$roles" >/dev/null 2>&1; then
+    ok "omp default model set to weave/auto"
+  else
+    warn "Could not set omp's default model; pick weave/auto with /model in omp."
+  fi
+}
+
 # Language-server installs for the pi extension's `lsp` tool (--lsp go,ts,...).
 # The alias -> server -> toolchain matrix mirrors LSP_SERVERS in
 # install/pi-router/src/lsp-servers.ts — keep the two in lockstep. Every
@@ -1851,6 +1956,9 @@ while [ $# -gt 0 ]; do
     --pi)
       target="pi"; target_explicit="true"; shift
       ;;
+    --omp)
+      target="omp"; target_explicit="true"; shift
+      ;;
     --copilot)
       target="copilot"; target_explicit="true"; shift
       ;;
@@ -2118,13 +2226,13 @@ if [ "$mode" = "update" ]; then
   fi
 fi
 
-# Toggle verbs (off/on/status) aren't implemented for pi — its config is a
-# structural models.json/settings.json merge, reversed by the uninstaller
-# rather than a single env/key line we can park and restore. `update` is not a
-# toggle: it rewrites that same structural config in place, exactly as install
-# does, so it belongs with install here.
-if [ "$mode" != "install" ] && [ "$mode" != "update" ] && [ "$target" = "pi" ]; then
-  err "Toggle verbs (off/on/status) aren't supported for --pi. Use 'npx $npm_package_name --uninstall --pi' to remove, or re-run the installer to refresh."
+# Toggle verbs (off/on/status) aren't implemented for pi or omp — their config
+# is a structural merge plus an installed extension, reversed by the
+# uninstaller rather than a single env/key line we can park and restore.
+# `update` is not a toggle: it rewrites that same structural config in place,
+# exactly as install does, so it belongs with install here.
+if [ "$mode" != "install" ] && [ "$mode" != "update" ] && { [ "$target" = "pi" ] || [ "$target" = "omp" ]; }; then
+  err "Toggle verbs (off/on/status) aren't supported for --$target. Use 'npx $npm_package_name --uninstall --$target' to remove, or re-run the installer to refresh."
   exit 2
 fi
 # Antigravity is routed by a launcher that only exists on PATH, so there is no
@@ -2180,7 +2288,8 @@ if [ "$target_explicit" = "false" ] && [ "$non_interactive" = "false" ] && [ -r 
   printf "  %s3)%s opencode     %s— patches ~/.config/opencode/opencode.json (or <repo>/opencode.json)%s\n" "$C_BRAND" "$C_RESET" "$C_DIM" "$C_RESET"
   printf "  %s4)%s pi           %s— patches ~/.pi/agent/models.json + settings.json (or <repo>/.pi/)%s\n" "$C_BRAND" "$C_RESET" "$C_DIM" "$C_RESET"
   printf "  %s5)%s Copilot CLI  %s— adds weave/auto to ~/.copilot/providers.json (/model picker)%s\n" "$C_BRAND" "$C_RESET" "$C_DIM" "$C_RESET"
-  printf "Choose %s[1/2/3/4/5]%s (default %s1%s): " "$C_BOLD" "$C_RESET" "$C_BOLD" "$C_RESET"
+  printf "  %s6)%s omp          %s— installs the omp plugin + ~/.omp/agent/ router config (or <repo>/.omp/agent/)%s\n" "$C_BRAND" "$C_RESET" "$C_DIM" "$C_RESET"
+  printf "Choose %s[1/2/3/4/5/6]%s (default %s1%s): " "$C_BOLD" "$C_RESET" "$C_BOLD" "$C_RESET"
   read -r target_choice </dev/tty || target_choice=""
   case "${target_choice:-1}" in
     1|""|claude|c|C)  target="claude" ;;
@@ -2188,6 +2297,7 @@ if [ "$target_explicit" = "false" ] && [ "$non_interactive" = "false" ] && [ -r 
     3|opencode|o|O)   target="opencode" ;;
     4|pi|p|P)         target="pi" ;;
     5|copilot|g|G)    target="copilot" ;;
+    6|omp|m|M)        target="omp" ;;
     *) err "Invalid choice: $target_choice."; exit 2 ;;
   esac
 fi
@@ -2242,6 +2352,13 @@ if [ "$mode" = "install" ] && [ -z "$install_dir" ] && [ "$scope_explicit" = "fa
       scope_user_path="~/.pi/agent/"
       scope_project_path="<repo>/.pi/"
       scope_cli_label="pi"
+      ;;
+    omp)
+      # This path is display text, not an expansion target.
+      # shellcheck disable=SC2088
+      scope_user_path="~/.omp/agent/"
+      scope_project_path="<repo>/.omp/agent/"
+      scope_cli_label="omp"
       ;;
     *)
       # This path is display text, not an expansion target.
@@ -2302,7 +2419,7 @@ fi
 # payloads with jq regardless of which client's config supplied the endpoint,
 # so require it there too rather than dying mid-render on `jq: command not
 # found`. Installing Codex itself still needs no jq.
-if [ "$target" = "claude" ] || [ "$target" = "opencode" ] || [ "$target" = "pi" ] || [ "$target" = "copilot" ] || [ "$target" = "claude-desktop" ] \
+if [ "$target" = "claude" ] || [ "$target" = "opencode" ] || [ "$target" = "pi" ] || [ "$target" = "omp" ] || [ "$target" = "copilot" ] || [ "$target" = "claude-desktop" ] \
    || { [ "$mode" = "models" ] && [ "$target" = "codex" ]; }; then
   ensure_jq
 fi
@@ -2343,6 +2460,15 @@ case "$target" in
     if ! command -v pi >/dev/null 2>&1; then
       warn "'pi' not found on PATH. Install with 'npm install -g @mariozechner/pi-coding-agent', then re-run this script."
       warn "Continuing — models.json/settings.json will be written and take effect once pi is installed."
+    fi
+    ;;
+  omp)
+    # Unlike pi, nothing auto-installs the extension on omp's next start: the
+    # installer itself runs `omp plugin install` and `omp config set`, so omp
+    # has to be present before any file is written.
+    if ! command -v omp >/dev/null 2>&1; then
+      err "'omp' not found on PATH. Install omp (https://github.com/can1357/oh-my-pi: curl -fsSL https://omp.sh/install | sh), then re-run this installer."
+      exit 1
     fi
     ;;
   claude-desktop)
@@ -2644,6 +2770,26 @@ elif [ "$target" = "pi" ]; then
   fi
 
   mkdir -p "$pi_dir"
+elif [ "$target" = "omp" ]; then
+  # omp's agent dir is ~/.omp/agent; PI_CODING_AGENT_DIR moves it for
+  # project/--dir scope (the pi analog), and every omp call below runs with
+  # that variable so config.yml lands in the same dir. <repo>/.omp/agent, not
+  # <repo>/.omp: omp already reads <repo>/.omp as its project layer, and the
+  # agent dir also holds sessions and agent.db, which the agent/ subdir keeps
+  # apart from it.
+  omp_dir="$settings_base/.omp/agent"
+  [ -n "$install_dir" ] && omp_dir="$install_dir/.omp/agent"
+  omp_config_file="$omp_dir/weave-router.json"
+  omp_key_file="$omp_dir/.weave_router_key"
+
+  if [ "$scope" = "project" ] || [ -n "$install_dir" ]; then
+    refuse_if_symlink "$(dirname "$omp_dir")"
+    refuse_if_symlink "$omp_dir"
+    refuse_if_symlink "$omp_config_file"
+    refuse_if_symlink "$omp_key_file"
+  fi
+
+  mkdir -p "$omp_dir"
 elif [ "$target" = "antigravity" ]; then
   # agy reads its Gemini API key and base URL only from the environment, so a
   # launcher named agy sets them per session and passes modelProvider through
@@ -3302,6 +3448,48 @@ key_source_is_own() {
   return 0
 }
 
+# omp_git_tracking prints how git sees file $1: "none" when no checkout
+# encloses it, "tracked", "untracked", or "unknown" when a checkout encloses it
+# but its index can't be read (git is missing, or refuses the repository, e.g.
+# one another user owns). Only "none" and "untracked" prove a file is not a
+# repo's. The .git walk needs no git, so a plain directory is still "none".
+omp_git_tracking() {
+  local abs dir real probe rc=0
+  case "$1" in
+    /* | [A-Za-z]:[/\\]*) abs="$1" ;;
+    *) abs="$PWD/$1" ;;
+  esac
+  dir="$(dirname "$abs")"
+  while [ ! -d "$dir" ]; do dir="$(dirname "$dir")"; done
+  # Walk the physical path: a symlinked ancestor (a --dir given through a link
+  # into a checkout) must not hide the .git above the real directory.
+  real="$(cd -P "$dir" 2>/dev/null && pwd -P)" || { echo unknown; return 0; }
+  probe="$real"
+  until [ -e "$probe/.git" ]; do
+    case "$probe" in / | . | [A-Za-z]: | [A-Za-z]:[/\\]) echo none; return 0 ;; esac
+    probe="$(dirname "$probe")"
+  done
+  command -v git >/dev/null 2>&1 || { echo unknown; return 0; }
+  git -C "$real" ls-files --error-unmatch -- "${abs#"$dir"/}" >/dev/null 2>&1 || rc=$?
+  case "$rc" in
+    0) echo tracked ;;
+    1) echo untracked ;;
+    *) echo unknown ;;
+  esac
+}
+
+# omp_file_is_own trusts an omp key or sidecar only when git proves no repo
+# delivered it, in every scope: omp's sidecar names the endpoint the router key
+# is sent to, so a file git tracks, or one it cannot vouch for, is not the
+# user's own install.
+omp_file_is_own() {
+  [ -f "$1" ] && [ ! -L "$1" ] || return 1
+  case "$(omp_git_tracking "$1")" in
+    none | untracked) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 # read_codex_key prints the router key out of Codex's config.toml, or nothing.
 # Scoped to the managed block so a key-shaped string the user wrote elsewhere in
 # the file is never adopted. awk rather than jq on purpose: the Codex path is the
@@ -3355,6 +3543,13 @@ read_pi_key() {
   printf '%s' "$key"
 }
 
+# read_omp_key prints the router key this omp install already has: the key file
+# the @weave-os/router extension reads at runtime. omp keeps no second copy.
+read_omp_key() {
+  omp_file_is_own "$omp_key_file" || return 0
+  tr -d '[:space:]' <"$omp_key_file" 2>/dev/null || true
+}
+
 # read_copilot_key prints the router key from the managed `weave` provider in
 # Copilot CLI's providers.json, or nothing.
 read_copilot_key() {
@@ -3381,6 +3576,7 @@ models_config_file_for_target() {
     codex)    printf '%s' "$codex_config_file" ;;
     opencode) printf '%s' "$opencode_config_file" ;;
     pi)       printf '%s' "$pi_models_file" ;;
+    omp)      printf '%s' "$omp_config_file" ;;
     copilot)  printf '%s' "$copilot_providers_file" ;;
   esac
 }
@@ -3417,6 +3613,7 @@ read_installed_key() {
     codex)    read_codex_key "$codex_config_file" ;;
     opencode) read_opencode_key "$opencode_config_file" ;;
     pi)       read_pi_key ;;
+    omp)      read_omp_key ;;
     copilot)  read_copilot_key ;;
     antigravity) if [ -f "$antigravity_key_file" ]; then head -n 1 "$antigravity_key_file"; fi ;;
     claude-desktop) json_get "$desktop_shim_config" '.router_key' ;;
@@ -3471,6 +3668,15 @@ read_installed_header() {
     pi)
       key_source_is_own "$pi_models_file" || return 0
       value="$(json_get "$pi_models_file" ".providers.weave.headers[\"$header\"]")"
+      ;;
+    omp)
+      # The sidecar holds identity as plain fields; the extension turns them
+      # into these same headers.
+      omp_file_is_own "$omp_config_file" || return 0
+      case "$header" in
+        X-Weave-User-Email) value="$(json_get "$omp_config_file" '.email')" ;;
+        X-Weave-User-Name)  value="$(json_get "$omp_config_file" '.name')" ;;
+      esac
       ;;
     copilot)
       key_source_is_own "$copilot_providers_file" || return 0
@@ -3597,6 +3803,13 @@ resolve_installed_endpoint() {
         found="$(json_get "$pi_models_file" '.providers.weave.baseUrl')"
       fi
       ;;
+    omp)
+      if omp_file_is_own "$omp_config_file"; then
+        found="$(json_get "$omp_config_file" '.baseUrl')"
+      fi
+      found="${found%/}"
+      found="${found%/v1}"
+      ;;
     copilot)
       if key_source_is_own "$copilot_providers_file"; then
         found="$(jq -r '[(.providers // [])[] | select(.name == "weave") | .baseUrl // empty][0] // empty' "$copilot_providers_file" 2>/dev/null || true)"
@@ -3695,6 +3908,7 @@ report_client_event() {
     else
       base_src="$(models_config_file_for_target)"
       key_src="$base_src"
+      [ "$target" = "omp" ] && key_src="$omp_key_file"
     fi
     models_endpoint_is_trusted "$endpoint" "$base_src" "$key_src" || exit 0
     headers="$(mktemp)" || exit 0
@@ -6087,12 +6301,14 @@ fi
 # the router parses. Which client gets which directive comes from the embedded
 # registry, not from a list here.
 #
-# Files come from install/commands/ in the repo (or the colocated commands/
-# directory the npm package ships alongside install.sh).
+# Files come from install/commands/ in the repo (or the colocated
+# router-commands/ directory the npm package ships alongside install.sh; the
+# package avoids a root commands/ dir because omp loads one from any plugin).
 install_slash_commands() {
   dst_dir="$1"
   commands_src_dir=""
   for candidate in \
+    "$script_dir/router-commands" \
     "$script_dir/commands" \
     "$script_dir/../commands"
   do
@@ -6254,6 +6470,7 @@ remove_obsolete_codex_prompt_wrappers() {
 
   [ -d "$dst_dir" ] || return 0
   for candidate in \
+    "$script_dir/router-commands" \
     "$script_dir/commands" \
     "$script_dir/../commands"
   do
@@ -6361,7 +6578,7 @@ build_skill_manifest=".weave-router-files"
 
 build_skill_source_dir() {
   local candidate
-  for candidate in "$script_dir/skills/build" "$script_dir/../skills/build"; do
+  for candidate in "$script_dir/router-skills/build" "$script_dir/skills/build" "$script_dir/../skills/build"; do
     [ -f "$candidate/SKILL.md" ] || continue
     printf '%s' "$candidate"
     return 0
@@ -6516,6 +6733,9 @@ rewrite_installed_key() {
     claude)   write_claude_settings "$key" ;;
     codex)    write_codex_config "$codex_config_file" "$base_url" "$key" "$user_email" "$user_name" ;;
     opencode) write_opencode_config "$opencode_config_file" "$base_url" "$key" "$user_email" "$user_name" ;;
+    omp)
+      write_omp_router_config "$omp_dir" "$base_url" "$key" "$user_email" "$user_name"
+      ;;
     pi)
       write_pi_models_config "$pi_models_file" "$base_url" "$key" "$user_email" "$user_name"
       printf '%s\n' "$key" >"$pi_key_file"
@@ -8409,6 +8629,60 @@ if [ "$target" = "pi" ]; then
   info "pi bills per token on the Weave Router key, not your Claude subscription."
   if [ "$scope" = "project" ] || [ -n "$install_dir" ]; then
     info "Run pi with PI_CODING_AGENT_DIR=$pi_dir pi so it picks up this config."
+  fi
+  [ "$mode" = "update" ] || print_uninstall_hint
+  exit 0
+fi
+
+# ---------- omp install path (dispatch + exit before the Claude-only writes) ----------
+
+if [ "$target" = "omp" ]; then
+  # Project scope and --dir: the agent dir carries the router key (and omp's
+  # sessions), and omp config set rewrites its config.yml. A .gitignore entry
+  # cannot hide a file git already tracks, so refuse those, and any git cannot
+  # vouch for, before anything is written or the key is validated. Project
+  # scope then ignores the dir, anchored in the directory that contains .omp.
+  if [ "$scope" = "project" ] || [ -n "$install_dir" ]; then
+    for omp_tracked in "$omp_key_file" "$omp_config_file" "$omp_dir/config.yml"; do
+      case "$(omp_git_tracking "$omp_tracked")" in
+        tracked)
+          err "$omp_tracked is already tracked by git and may expose credentials. Untrack it (git rm --cached) before installing."
+          exit 1
+          ;;
+        unknown)
+          err "Cannot tell whether git tracks $omp_tracked (git is missing or refuses this repository), so it may expose credentials. Make 'git ls-files' work in this repository before installing."
+          exit 1
+          ;;
+      esac
+    done
+  fi
+  if [ "$scope" = "project" ] && [ -z "$install_dir" ] && [ -n "${git_root:-}" ]; then
+    gitignore="$(dirname "$(dirname "$omp_dir")")/.gitignore"
+    refuse_if_symlink "$gitignore"
+    if [ ! -f "$gitignore" ] || ! grep -qxF ".omp/agent/" "$gitignore"; then
+      append_gitignore_entry "$gitignore" ".omp/agent/"
+    fi
+    ok "Updated $gitignore (ignored repo-local .omp/agent router config)"
+  fi
+
+  # Plugin before config: it is the step most likely to fail (network, npm),
+  # and a default model naming a provider that never loads would break omp's start.
+  install_omp_plugin
+  if ! write_omp_router_config "$omp_dir" "$base_url" "$api_key" "$user_email" "$user_name"; then
+    err "Could not write the omp router config to $omp_dir."
+    exit 1
+  fi
+  ok "omp router config written to $omp_config_file"
+  [ -z "$api_key" ] || ok "Router key written to $omp_key_file"
+  set_omp_default_model
+
+  verify_install
+
+  announce_done "omp"
+  info "omp bills per token on the Weave Router key, not your Claude subscription."
+  if [ "$scope" = "project" ] || [ -n "$install_dir" ]; then
+    info "Run omp with PI_CODING_AGENT_DIR=$omp_dir omp so it picks up this config."
+    info "The $npm_package_name plugin is installed for every omp session; it routes only where weave/auto is selected."
   fi
   [ "$mode" = "update" ] || print_uninstall_hint
   exit 0

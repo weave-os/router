@@ -83,7 +83,7 @@ func TestClientEventHandlerReportsLifecycle(t *testing.T) {
 	}}, recorder.events)
 }
 
-func TestClientEventHandlerAcceptsCopilotAndClaudeDesktop(t *testing.T) {
+func TestClientEventHandlerAcceptsCopilotClaudeDesktopAndOmp(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	now := time.Date(2026, 9, 26, 12, 0, 0, 0, time.UTC)
 	for body, want := range map[string]auth.HarnessLifecycleEvent{
@@ -91,6 +91,7 @@ func TestClientEventHandlerAcceptsCopilotAndClaudeDesktop(t *testing.T) {
 		`{"action":"uninstall","harness":"copilot"}`:        {Harness: auth.LifecycleHarnessCopilot, Action: auth.HarnessLifecycleActionUninstall},
 		`{"action":"connected","harness":"claude_desktop"}`: {Harness: auth.LifecycleHarnessDesktop, Action: auth.HarnessLifecycleActionConnected},
 		`{"action":"uninstall","harness":"claude_desktop"}`: {Harness: auth.LifecycleHarnessDesktop, Action: auth.HarnessLifecycleActionUninstall},
+		`{"action":"uninstall","harness":"omp"}`:            {Harness: auth.LifecycleHarnessOmp, Action: auth.HarnessLifecycleActionUninstall},
 	} {
 		t.Run(body, func(t *testing.T) {
 			recorder := &lifecycleRecorder{}

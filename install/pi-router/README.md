@@ -21,6 +21,43 @@ from npm on next start and loads this extension via its `pi.extensions` field.
 Plain `pi` then connects to the installed endpoint, normally
 `https://router.weaveos.com`; it does not start a local Python proxy.
 
+## omp (oh-my-pi)
+
+The same extension runs on [omp](https://github.com/can1357/oh-my-pi), which
+loads pi extensions as omp plugins:
+
+```bash
+WEAVE_ROUTER_KEY=rk_… npx --package @weave-os/router -y -- weave-router --omp
+```
+
+The installer requires `omp` on `PATH`. On native Windows (the no-Bash path) it
+looks for `omp.exe`, as installed by omp's official installer; an npm
+`omp.cmd` shim is not detected. It runs `omp plugin install
+@weave-os/router`, stores the key in `~/.omp/agent/.weave_router_key` and the
+endpoint plus optional identity in `~/.omp/agent/weave-router.json` (`email`
+and `name`; the native Windows installer accepts `email` and keeps an existing
+`name`, but never sets a new one), and
+sets omp's `modelRoles.default` to `weave/auto`, keeping your other roles. On
+omp the extension registers the `weave` provider itself from those two files;
+`WEAVE_ROUTER_URL` and `WEAVE_ROUTER_KEY` still override them.
+
+Differences from pi:
+
+- omp plugins are global to the omp install. `--scope project` and `--dir`
+  scope only the key, endpoint and default model, under `<dir>/.omp/agent/`;
+  run `PI_CODING_AGENT_DIR=<dir>/.omp/agent omp` to use them. The plugin stays
+  loaded in every omp session but only routes where a `weave/` model is selected.
+- The `dispatch` and `lsp` tools, `lsp_enable`, the `--lsp` installer flag and
+  the bundled `lsp-guide`/`install-lsps` skills are pi-only; omp ships its own
+  `task` and `lsp` tools. omp `task` subagents that would run on `weave/auto`
+  run on `weave/auto-subagent` instead, which carries the subagent routing knobs.
+- In interactive omp, escalation compaction runs as on pi. In print mode
+  (`omp -p`) omp has no compaction hook, so an escalation changes model
+  without compacting first.
+- Toggle verbs (`off`/`on`/`status`) are not supported; uninstall with
+  `npx @weave-os/router --uninstall --omp`, which removes the key and endpoint
+  files, drops `weave/` model roles and, in user scope, uninstalls the plugin.
+
 ## What it does
 
 - **Loom experience on stock pi.** Replaces pi's startup header through the
