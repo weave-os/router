@@ -42,3 +42,13 @@ Routed non-stream responses include `x-router-cost-usd`,
 responses cannot carry the final cost in HTTP headers because headers flush
 before usage is known; stream clients should read the `weave_cost` object on
 the final Anthropic `message_delta` usage event.
+
+`x-router-tool-choice-downgraded` is set when the served attempt went to a
+model that rejects a forced `tool_choice` (`CapAutoToolChoiceOnly`), so the
+router sent `auto` instead. Its value is the client's choice type and the type
+sent upstream: `tool->auto` or `any->auto` for Messages, `function->auto` or
+`required->auto` for chat completions. The model may then answer in text
+instead of calling the forced tool. Each attempt sets or clears the header, so
+a failover to a model that keeps the forced choice leaves it unset. Like the
+other routing headers, it is only accurate for attempts that start before the
+response headers are flushed.
