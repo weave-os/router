@@ -123,6 +123,50 @@ run_with_email "$email_home" "new@example.com" update --claude --quiet
 check "--email on update replaces the installed email" \
   "$(installed_email "$email_settings")" "new@example.com"
 
+# Consent regression: a configured git email is only a suggestion. With no
+# explicit choice and nobody to ask, no identity header is written.
+git_only_home="$work/git-only"; mkdir -p "$git_only_home"
+HOME="$git_only_home" git config --global user.email "dev@example.invalid"
+run "$git_only_home" rk_git_only -- --claude --scope user --quiet --non-interactive
+check "non-interactive git-email install writes the key" \
+  "$(installed_key "$git_only_home/.claude/settings.json")" "rk_git_only"
+check "non-interactive install ignores git email" \
+  "$(installed_email "$git_only_home/.claude/settings.json")" ""
+check "non-interactive install writes no email header" \
+  "$(jq -r '.env.ANTHROPIC_CUSTOM_HEADERS // ""' "$git_only_home/.claude/settings.json" 2>/dev/null | grep -c '^X-Weave-User-Email:')" 0
+
+explicit_flag_home="$work/explicit-flag"; mkdir -p "$explicit_flag_home"
+HOME="$explicit_flag_home" git config --global user.email "git@example.invalid"
+HOME="$explicit_flag_home" XDG_CACHE_HOME="$explicit_flag_home/.cache" PATH="$test_path" NO_COLOR=1 \
+  WEAVE_ROUTER_KEY="rk_explicit_flag" \
+  bash "$installer" --claude --scope user --quiet --non-interactive --email flag@example.invalid \
+  --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1
+check "non-interactive install honours --email" \
+  "$(installed_email "$explicit_flag_home/.claude/settings.json")" "flag@example.invalid"
+
+explicit_env_home="$work/explicit-env"; mkdir -p "$explicit_env_home"
+HOME="$explicit_env_home" git config --global user.email "git@example.invalid"
+HOME="$explicit_env_home" XDG_CACHE_HOME="$explicit_env_home/.cache" PATH="$test_path" NO_COLOR=1 \
+  WEAVE_ROUTER_KEY="rk_explicit_env" WEAVE_USER_EMAIL="env@example.invalid" \
+  bash "$installer" --claude --scope user --quiet --non-interactive \
+  --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1
+check "non-interactive install honours WEAVE_USER_EMAIL" \
+  "$(installed_email "$explicit_env_home/.claude/settings.json")" "env@example.invalid"
+
+if command -v setsid >/dev/null 2>&1; then
+  no_tty_home="$work/no-tty"; mkdir -p "$no_tty_home"
+  HOME="$no_tty_home" git config --global user.email "dev@example.invalid"
+  HOME="$no_tty_home" XDG_CACHE_HOME="$no_tty_home/.cache" PATH="$test_path" NO_COLOR=1 \
+    WEAVE_ROUTER_KEY="rk_no_tty" \
+    setsid -w bash "$installer" --claude --scope user --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1
+  check "unopenable tty install writes the key" \
+    "$(installed_key "$no_tty_home/.claude/settings.json")" "rk_no_tty"
+  check "unopenable tty install ignores git email" \
+    "$(installed_email "$no_tty_home/.claude/settings.json")" ""
+else
+  echo "  skip unopenable tty email case (setsid unavailable)"
+fi
+
 # --rotate-key deliberately skips read-back. With no env and no tty there is
 # nothing to rotate to, so it must fail rather than reuse or hang.
 run "$home" -- --claude --scope user --quiet --non-interactive --rotate-key
@@ -532,6 +576,32 @@ fi
 # has to fail rather than quietly resurrect the old key.
 run_dir "$gone_home" "$gone_dir" -- --pi --quiet --non-interactive
 check "pi: re-run after uninstall finds no key to reuse" "$?" 1
+
+# The same no-consent rule covers every installer writer that carries identity.
+git_targets_home="$work/git-targets-home"; mkdir -p "$git_targets_home"
+HOME="$git_targets_home" git config --global user.email "dev@example.invalid"
+for git_target in codex opencode pi; do
+  git_target_dir="$work/git-$git_target-dir"; mkdir -p "$git_target_dir"
+  run_dir "$git_targets_home" "$git_target_dir" "rk_git_$git_target" -- "--$git_target" --quiet --non-interactive
+done
+check "codex: git-email install writes the key" "$(codex_key "$work/git-codex-dir/.codex/config.toml")" "rk_git_codex"
+check "opencode: git-email install writes the key" "$(opencode_key "$work/git-opencode-dir/opencode.json")" "rk_git_opencode"
+check "pi: git-email install writes the key" "$(pi_key "$work/git-pi-dir/.pi/models.json")" "rk_git_pi"
+check "codex: non-interactive install ignores git email" \
+  "$(sed -n 's/.*"X-Weave-User-Email"[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$work/git-codex-dir/.codex/config.toml" 2>/dev/null | head -n 1)" ""
+check "opencode: non-interactive install ignores git email" \
+  "$(jq -r '.provider.weave.options.headers["X-Weave-User-Email"] // ""' "$work/git-opencode-dir/opencode.json" 2>/dev/null)" ""
+check "pi: non-interactive install ignores git email" \
+  "$(jq -r '.providers.weave.headers["X-Weave-User-Email"] // ""' "$work/git-pi-dir/.pi/models.json" 2>/dev/null)" ""
+git_copilot_home="$work/git-copilot-home"; mkdir -p "$git_copilot_home/.copilot"
+HOME="$git_copilot_home" git config --global user.email "dev@example.invalid"
+HOME="$git_copilot_home" XDG_CACHE_HOME="$git_copilot_home/.cache" PATH="$test_path" NO_COLOR=1 \
+  COPILOT_HOME="" WEAVE_ROUTER_KEY="rk_git_copilot" \
+  bash "$installer" --copilot --quiet --non-interactive --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1
+check "copilot: git-email install writes the key" \
+  "$(jq -r '.providers[]? | select(.name == "weave") | .headers["X-Weave-Router-Key"] // ""' "$git_copilot_home/.copilot/providers.json" 2>/dev/null)" "rk_git_copilot"
+check "copilot: non-interactive install ignores git email" \
+  "$(jq -r '.providers[]? | select(.name == "weave") | .headers["X-Weave-User-Email"] // ""' "$git_copilot_home/.copilot/providers.json" 2>/dev/null)" ""
 
 echo
 echo "$pass passed, $fail failed"

@@ -47,7 +47,7 @@ func (s *Service) forcedModelBinding(ctx context.Context, model, provider string
 		return gatewayForcedBinding(model, gateways, s.customBindingsForRequest(ctx))
 	}
 	excluded := s.credentials.PolicyExcludedProviders(installationExcludedProvidersFromContext(ctx))
-	bindings := s.servableBindings(model, provider)
+	bindings := s.servableBindings(ctx, model, provider)
 	if funded, denied := credentials.WeaveCreditsFundedProviders(ctx); denied {
 		bindings = slices.DeleteFunc(slices.Clone(bindings), func(b string) bool {
 			_, ok := funded[b]
@@ -110,15 +110,15 @@ func gatewayForcedBinding(
 		"%s isn't aliased by any of this installation's gateway keys", model))
 }
 
-func (s *Service) servableBindings(model, provider string) []string {
+func (s *Service) servableBindings(ctx context.Context, model, provider string) []string {
 	m, ok := catalog.ByID(model)
 	if !ok || len(m.Providers) == 0 {
 		return []string{provider}
 	}
 	out := make([]string, 0, len(m.Providers))
-	for _, b := range catalog.RoutableBindings(m) {
+	for _, b := range catalog.ForceServableBindingsPreferring(m, preferredProviderForRequest(ctx)) {
 		if s.credentials.KeyedProviders != nil {
-			if _, keyed := s.credentials.KeyedProviders[b.Provider]; !keyed {
+			if _, keyed := s.credentials.KeyedProviders[b.Provider]; !keyed && credentials.UsableBYOK(ctx, b.Provider) == nil {
 				continue
 			}
 		}

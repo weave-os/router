@@ -22,6 +22,17 @@ func ByokServedForProvider(ctx context.Context, provider string) bool {
 	return false
 }
 
+func (b *Brokerage) OwnedProviderCredentialAvailable(ctx context.Context, provider string, deploymentAllowed bool) bool {
+	if BuildCredentialsMap(ExternalKeysFromContext(ctx))[provider] != nil {
+		return true
+	}
+	if b.KeyedProviders != nil {
+		_, keyed := b.KeyedProviders[provider]
+		return keyed && deploymentAllowed
+	}
+	return deploymentAllowed
+}
+
 func (b *Brokerage) AnthropicFallbackKeyAvailable(ctx context.Context) bool {
 	if byok := BuildCredentialsMap(ExternalKeysFromContext(ctx)); byok != nil {
 		if _, ok := byok[providers.ProviderAnthropic]; ok {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -30,6 +32,64 @@ import (
 	"weave-os/router/internal/sqlc"
 	"weave-os/router/internal/subscriptions"
 )
+
+type issuedClaudeTokens struct {
+	mu         sync.Mutex
+	identities map[string]auth.SubscriptionAccessTokenIdentity
+}
+
+func (i *issuedClaudeTokens) issue(token string, identity auth.SubscriptionAccessTokenIdentity) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.identities[token] = identity
+}
+
+func (i *issuedClaudeTokens) VerifySubscriptionAccessToken(_ context.Context, provider auth.SubscriptionProvider, token []byte) (auth.SubscriptionAccessTokenIdentity, error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	identity, ok := i.identities[string(token)]
+	if provider != auth.SubscriptionProviderClaude || !ok {
+		return auth.SubscriptionAccessTokenIdentity{}, errors.New("access token was not issued by the fixture")
+	}
+	return identity, nil
+}
+
+const (
+	accountA      = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	accountB      = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+	organizationA = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	organizationB = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+)
+
+func claudeTokenExchange(issued *issuedClaudeTokens) gin.HandlerFunc {
+	var exchanges atomic.Int32
+	return func(c *gin.Context) {
+		attempt := exchanges.Add(1)
+		accountID := accountA
+		organizationID := organizationA
+		email := "account@example.test"
+		if attempt == 2 {
+			email = "changed@example.test"
+		}
+		if attempt == 3 {
+			organizationID = organizationB
+		}
+		if attempt == 4 {
+			accountID = accountB
+			organizationID = organizationB
+		}
+		accessToken := fmt.Sprintf("access-fixture-%d", attempt)
+		issued.issue(accessToken, auth.SubscriptionAccessTokenIdentity{
+			ExternalAccountID: subscriptions.ClaudeExternalAccountID(accountID, organizationID), DisplayName: email,
+		})
+		c.JSON(http.StatusOK, gin.H{
+			"access_token": accessToken, "refresh_token": fmt.Sprintf("refresh-fixture-%d", attempt), "expires_in": 31536000,
+			"account":      gin.H{"uuid": accountID, "email_address": email},
+			"organization": gin.H{"uuid": organizationID, "name": "Test Org"},
+		})
+
+	}
+}
 
 func TestClaudeLoginReconnectsThroughAPIAndPostgres(t *testing.T) {
 	dsn := os.Getenv("ROUTER_TEST_DATABASE_URL")
@@ -81,38 +141,14 @@ func TestClaudeLoginReconnectsThroughAPIAndPostgres(t *testing.T) {
 	svc := auth.NewService(nil, nil, nil, nil, auth.NoOpAPIKeyCache{}, nil, time.Now).
 		WithEncryptor(encryptor).WithSubscriptionAccounts(repo).WithCredentialSubjectLookup(enrollmentSubjectLookup{queries})
 
-	const accountA = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
-	const accountB = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
-	const organizationA = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
-	const organizationB = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
-	var exchanges atomic.Int32
+	issued := &issuedClaudeTokens{identities: map[string]auth.SubscriptionAccessTokenIdentity{}}
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.POST("/oauth/codex", func(c *gin.Context) {
 		payload := base64.RawURLEncoding.EncodeToString([]byte(`{"https://api.openai.com/auth":{"chatgpt_account_id":"chatgpt-fixture","chatgpt_user_id":"codex-user-fixture"}}`))
 		c.JSON(http.StatusOK, gin.H{"access_token": "eyJhbGciOiJSUzI1NiJ9." + payload + ".sig", "refresh_token": c.PostForm("refresh_token")})
 	})
-	router.POST("/oauth/token", func(c *gin.Context) {
-		attempt := exchanges.Add(1)
-		accountID := accountA
-		organizationID := organizationA
-		email := "account@example.test"
-		if attempt == 2 {
-			email = "changed@example.test"
-		}
-		if attempt == 3 {
-			organizationID = organizationB
-		}
-		if attempt == 4 {
-			accountID = accountB
-			organizationID = organizationB
-		}
-		c.JSON(http.StatusOK, gin.H{
-			"access_token": fmt.Sprintf("access-fixture-%d", attempt), "refresh_token": fmt.Sprintf("refresh-fixture-%d", attempt),
-			"account":      gin.H{"uuid": accountID, "email_address": email},
-			"organization": gin.H{"uuid": organizationID, "name": "Test Org"},
-		})
-	})
+	router.POST("/oauth/token", claudeTokenExchange(issued))
 	group := router.Group("", func(c *gin.Context) {
 		key := keys[c.GetHeader(auth.RouterKeyHeader)]
 		if key == nil {
@@ -140,7 +176,8 @@ func TestClaudeLoginReconnectsThroughAPIAndPostgres(t *testing.T) {
 		router.ServeHTTP(w, r)
 	}))
 	defer server.Close()
-	svc.WithCodexEnrollmentVerifier(subscriptions.NewOAuthClient(server.Client(), server.URL+"/oauth/codex", "", nil))
+	svc.WithCodexEnrollmentVerifier(subscriptions.NewOAuthClient(server.Client(), server.URL+"/oauth/codex", "", nil)).
+		WithSubscriptionAccessTokenVerifier(issued)
 
 	root, err := filepath.Abs("../..")
 	require.NoError(t, err)
@@ -204,10 +241,10 @@ func TestClaudeLoginReconnectsThroughAPIAndPostgres(t *testing.T) {
 	require.Nil(t, accounts[0].CooldownUntil)
 	stored, err := repo.GetSubscriptionCredentialRecord(ctx, first.ID, owner)
 	require.NoError(t, err)
-	require.False(t, bytes.Equal(stored.RefreshTokenCiphertext, []byte("refresh-fixture-2")), "credential must be encrypted at rest")
+	require.False(t, bytes.Equal(stored.RefreshTokenCiphertext, []byte("access-fixture-2")), "credential must be encrypted at rest")
 	latest, err := svc.SubscriptionRefreshToken(ctx, owner, first.ID)
 	require.NoError(t, err)
-	require.True(t, bytes.Equal(latest, []byte("refresh-fixture-2")), "reconnect must retain the latest refresh token")
+	require.True(t, bytes.Equal(latest, []byte("access-fixture-2")), "reconnect must retain the latest one-year login")
 	require.Empty(t, stored.AccessTokenCiphertext)
 	require.Nil(t, stored.AccessTokenExpiresAt)
 	require.Empty(t, stored.TokenRefreshLeaseID)

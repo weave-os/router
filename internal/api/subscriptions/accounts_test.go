@@ -299,3 +299,106 @@ func TestListAccountsOnDisabledPersonalKeyIsNotReportedAsShared(t *testing.T) {
 	require.Equal(t, http.StatusServiceUnavailable, response.Code, response.Body.String())
 	require.JSONEq(t, `{"error":"subscription_owner_unavailable"}`, response.Body.String())
 }
+
+type paramsRecordingRepo struct {
+	auth.SubscriptionAccountRepository
+	params *auth.CreateSubscriptionAccountParams
+}
+
+func (paramsRecordingRepo) ListSubscriptionAccounts(context.Context, auth.SubscriptionOwner) ([]*auth.SubscriptionAccount, error) {
+	return nil, nil
+}
+
+func (r paramsRecordingRepo) UpsertSubscriptionAccount(_ context.Context, params auth.CreateSubscriptionAccountParams) (*auth.SubscriptionAccount, auth.SubscriptionUpsertKind, error) {
+	*r.params = params
+	return &auth.SubscriptionAccount{ID: "account", Provider: params.Provider, ExternalAccountID: params.ExternalAccountID, CredentialExpiresAt: params.CredentialExpiresAt}, auth.SubscriptionUpsertInserted, nil
+}
+
+type accessTokenVerifier struct{}
+
+func (accessTokenVerifier) VerifySubscriptionAccessToken(_ context.Context, provider auth.SubscriptionProvider, token []byte) (auth.SubscriptionAccessTokenIdentity, error) {
+	switch {
+	case provider == auth.SubscriptionProviderCodex && string(token) == "access-codex":
+		return auth.SubscriptionAccessTokenIdentity{ExternalAccountID: "workspace", ProviderUserID: "workspace-user", DisplayName: "codex@example.test"}, nil
+	case provider == auth.SubscriptionProviderClaude && string(token) == "access-claude":
+		return auth.SubscriptionAccessTokenIdentity{ExternalAccountID: "account:organization", DisplayName: "claude@example.test"}, nil
+	default:
+		return auth.SubscriptionAccessTokenIdentity{}, errors.New("rejected")
+	}
+}
+
+func postAccount(t *testing.T, accounts auth.SubscriptionAccountRepository, now time.Time, body gin.H) *httptest.ResponseRecorder {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	svc := auth.NewService(installationRepo{}, keyRepo{}, nil, nil, auth.NoOpAPIKeyCache{}, nil, func() time.Time { return now }).
+		WithSubscriptionAccounts(accounts).WithCodexEnrollmentVerifier(enrollmentVerifier{}).
+		WithSubscriptionAccessTokenVerifier(accessTokenVerifier{}).WithCredentialSubjectLookup(verifiedSubject{})
+	engine := gin.New()
+	subscriptionsapi.Register(engine.Group("/v1", middleware.WithAuth(svc, false)), svc)
+	encoded, err := json.Marshal(body)
+	require.NoError(t, err)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/subscriptions/accounts", bytes.NewReader(encoded))
+	request.Header.Set("Authorization", "Bearer rk_test")
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	engine.ServeHTTP(response, request)
+	return response
+}
+
+func TestCreateAccountEnrollsCodexAccessTokenWithVerifiedWorkspace(t *testing.T) {
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	expiresAt := now.AddDate(0, 0, 90)
+	var params auth.CreateSubscriptionAccountParams
+	response := postAccount(t, paramsRecordingRepo{params: &params}, now, gin.H{
+		"provider": auth.SubscriptionProviderCodex, "external_account_id": "another-workspace", "access_token": "access-codex", "expires_at": expiresAt,
+	})
+
+	require.Equal(t, http.StatusCreated, response.Code, response.Body.String())
+	require.Equal(t, auth.SubscriptionCredentialAccessToken, params.CredentialKind)
+	require.Equal(t, "access-codex", string(params.RefreshToken))
+	require.Equal(t, "workspace", params.ExternalAccountID)
+	require.Equal(t, "workspace-user", params.ProviderUserID)
+	require.True(t, expiresAt.Equal(*params.CredentialExpiresAt))
+	var created struct {
+		CredentialExpiresAt time.Time `json:"credential_expires_at"`
+	}
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &created))
+	require.True(t, expiresAt.Equal(created.CredentialExpiresAt))
+	require.NotContains(t, response.Body.String(), "access-codex")
+}
+
+func TestCreateAccountEnrollsClaudeOneYearAccessToken(t *testing.T) {
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	expiresAt := now.AddDate(1, 0, 0)
+	var params auth.CreateSubscriptionAccountParams
+	response := postAccount(t, paramsRecordingRepo{params: &params}, now, gin.H{
+		"provider": auth.SubscriptionProviderClaude, "external_account_id": "another-account:organization", "access_token": "access-claude", "expires_at": expiresAt,
+	})
+
+	require.Equal(t, http.StatusCreated, response.Code, response.Body.String())
+	require.Equal(t, auth.SubscriptionCredentialAccessToken, params.CredentialKind)
+	require.Equal(t, "account:organization", params.ExternalAccountID)
+	require.True(t, expiresAt.Equal(*params.CredentialExpiresAt))
+}
+
+func TestCreateAccountRejectsAmbiguousOrIncompleteCredentials(t *testing.T) {
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	expiresAt := now.AddDate(0, 0, 90)
+	for name, body := range map[string]gin.H{
+		"both credentials":              {"provider": auth.SubscriptionProviderCodex, "external_account_id": "workspace", "refresh_token": "refresh", "access_token": "access-codex", "expires_at": expiresAt},
+		"no credential":                 {"provider": auth.SubscriptionProviderCodex, "external_account_id": "workspace"},
+		"access token without expiry":   {"provider": auth.SubscriptionProviderCodex, "access_token": "access-codex"},
+		"refresh token with expiry":     {"provider": auth.SubscriptionProviderCodex, "external_account_id": "workspace", "refresh_token": "refresh", "expires_at": expiresAt},
+		"refresh token without account": {"provider": auth.SubscriptionProviderCodex, "refresh_token": "refresh"},
+		"expired access token":          {"provider": auth.SubscriptionProviderCodex, "access_token": "access-codex", "expires_at": now.Add(-time.Minute)},
+		"access token beyond a year":    {"provider": auth.SubscriptionProviderCodex, "access_token": "access-codex", "expires_at": now.AddDate(1, 0, 1)},
+		"rejected access token":         {"provider": auth.SubscriptionProviderCodex, "access_token": "access-other", "expires_at": expiresAt},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var params auth.CreateSubscriptionAccountParams
+			response := postAccount(t, paramsRecordingRepo{params: &params}, now, body)
+			require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
+			require.Empty(t, params.RefreshToken)
+		})
+	}
+}

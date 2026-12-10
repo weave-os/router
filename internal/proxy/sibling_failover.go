@@ -86,7 +86,7 @@ func (s *Service) rescueDecisions(ctx context.Context, failed router.Decision, c
 	automaticExcluded := s.rescueExcludedModels(ctx)
 	imageCount := requestcontext.RequestImageCountFromContext(ctx)
 	providerFor := func(id string) (string, bool) {
-		return siblingProvider(id, candidateProviders, available, imageCount)
+		return siblingProvider(id, candidateProviders, available, imageCount, preferredProviderForRequest(ctx))
 	}
 	return s.rescueWalkOrReadmitCooling(ctx, failed, candidates, reason, excludedModels, automaticExcluded, est, sigSavings, outputReserve, providerFor)
 }
@@ -375,7 +375,11 @@ func siblingCandidateOrder(md *router.RoutingMetadata) []string {
 	return order
 }
 
-func siblingProvider(model string, resolved map[string]string, available map[string]struct{}, imageCount int) (string, bool) {
+func siblingProvider(model string, resolved map[string]string, available map[string]struct{}, imageCount int, preferredProvider ...string) (string, bool) {
+	preferred := ""
+	if len(preferredProvider) > 0 {
+		preferred = preferredProvider[0]
+	}
 	if p, ok := resolved[model]; ok && p != "" {
 		if _, keyed := available[p]; keyed {
 			binding, known := catalog.BindingFor(model, p)
@@ -385,14 +389,14 @@ func siblingProvider(model string, resolved map[string]string, available map[str
 		}
 	}
 	if imageCount > 0 {
-		for _, binding := range catalog.EnumerateBindings(model, available) {
+		for _, binding := range catalog.EnumerateBindingsPreferring(model, available, preferred) {
 			if binding.AcceptsImageCount(imageCount) {
 				return binding.Provider, true
 			}
 		}
 		return "", false
 	}
-	binding, ok := catalog.ResolveBinding(model, available)
+	binding, ok := catalog.ResolveBindingForInstallation(model, available, preferred)
 	if !ok {
 		return "", false
 	}

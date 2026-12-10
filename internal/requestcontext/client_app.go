@@ -78,6 +78,7 @@ const (
 	ClientAppGeminiCLI   = "gemini-cli"
 	ClientAppOpencode    = "opencode"
 	ClientAppAntigravity = "antigravity"
+	ClientAppFreeHand    = "freehand"
 )
 
 var clientAppAliases = map[string]string{
@@ -107,6 +108,8 @@ func NormalizeClientApp(xApp, userAgent string) string {
 		return ClientAppCursor
 	case strings.Contains(ua, "gemini-cli") || strings.Contains(ua, "google-genai"):
 		return ClientAppGeminiCLI
+	case strings.HasPrefix(ua, ClientAppFreeHand+"/"):
+		return ClientAppFreeHand
 	case strings.Contains(ua, "opencode"):
 		return ClientAppOpencode
 	}

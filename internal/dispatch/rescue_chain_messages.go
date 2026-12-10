@@ -264,7 +264,7 @@ func (m *MessagesRescue) Finish(ctx context.Context) {
 func (m *MessagesRescue) BaselineRescue(ctx context.Context) context.Context {
 	preludeBuf := m.PreludeBuf
 	if m.ProxyErr != nil && !preludeBuf.Committed() &&
-		((m.BaselineEligible && (providers.IsRetryable(m.ProxyErr) || providers.IsUpstreamModelNotFound(m.ProxyErr))) ||
+		((m.BaselineEligible && (isRetryableDispatchFailure(m.ProxyErr) || providers.IsUpstreamModelNotFound(m.ProxyErr))) ||
 			(m.BaselineViable && (m.CapabilityRejected || translate.IsIntrinsicallyIncompatible(m.ProxyErr) || m.CrossBindingRejected))) {
 		ctx = m.DispatchBaseline(ctx)
 	} else if m.BaselineViable && !m.RescueArmed && m.ProxyErr != nil {
@@ -350,7 +350,7 @@ func (m *MessagesRescue) SubscriptionRetry(ctx context.Context) {
 	feats := m.Feats
 	if m.SubscriptionRetryEligible && !m.Funding.PaidFallbackForbiddenOnProvider(ctx, m.Decision.Provider, m.Decision.Model) && !m.BaselineAttempted && m.ProxyErr != nil &&
 		!preludeBuf.Committed() &&
-		(providers.IsRetryable(m.ProxyErr) || m.Credentials.AnthropicOAuthRejected(m.ProxyErr) || m.Credentials.AnthropicSubscriptionModelRejected(m.ProxyErr) || m.Credentials.AnthropicThirdPartyRefused(m.ProxyErr)) {
+		(isRetryableDispatchFailure(m.ProxyErr) || m.Credentials.AnthropicOAuthRejected(m.ProxyErr) || m.Credentials.AnthropicSubscriptionModelRejected(m.ProxyErr) || m.Credentials.AnthropicThirdPartyRefused(m.ProxyErr)) {
 		m.SubscriptionRetryRan = true
 		m.Credentials.RecordOwnClaudeLoginRejected(ctx, r.Header, m.ProxyErr)
 		subCtx := m.Funding.PaidRescueContext(credentials.WithSuppressedClaudeSubscription(ctx), m.Decision.Model)

@@ -20,9 +20,10 @@ type fakeRouteDecision struct {
 // fakeRouteDecisions is the in-memory route decision table the test pin
 // stores share, keyed by route ID like router.route_decisions.
 type fakeRouteDecisions struct {
-	mu       sync.Mutex
-	rows     map[uuid.UUID]fakeRouteDecision
-	writeErr error
+	mu               sync.Mutex
+	rows             map[uuid.UUID]fakeRouteDecision
+	writeErr         error
+	responseSessions map[fakeResponseSessionID]fakeResponseSession
 }
 
 func (f *fakePinStore) InsertRouteDecision(_ context.Context, d sessionpin.RouteDecision, ttl time.Duration) error {
@@ -73,4 +74,40 @@ func (f *fakePinStore) ReleaseRouteDecision(_ context.Context, routeID, installa
 		f.routeDecisions.rows[routeID] = row
 	}
 	return nil
+}
+
+type fakeResponseSession struct {
+	sessionKey [sessionpin.SessionKeyLen]byte
+	expiresAt  time.Time
+}
+
+type fakeResponseSessionID struct {
+	installationID uuid.UUID
+	digest         [sessionpin.ResponseDigestLen]byte
+}
+
+func (f *fakePinStore) LinkResponseSession(ctx context.Context, installationID uuid.UUID, digest [sessionpin.ResponseDigestLen]byte, sessionKey [sessionpin.SessionKeyLen]byte, ttl time.Duration) error {
+	if !sessionpin.Enabled(ctx) {
+		return nil
+	}
+	f.routeDecisions.mu.Lock()
+	defer f.routeDecisions.mu.Unlock()
+	if f.routeDecisions.responseSessions == nil {
+		f.routeDecisions.responseSessions = map[fakeResponseSessionID]fakeResponseSession{}
+	}
+	f.routeDecisions.responseSessions[fakeResponseSessionID{installationID, digest}] = fakeResponseSession{sessionKey, time.Now().Add(ttl)}
+	return nil
+}
+
+func (f *fakePinStore) ResponseSession(ctx context.Context, installationID uuid.UUID, digest [sessionpin.ResponseDigestLen]byte) ([sessionpin.SessionKeyLen]byte, bool, error) {
+	if !sessionpin.Enabled(ctx) {
+		return [sessionpin.SessionKeyLen]byte{}, false, nil
+	}
+	f.routeDecisions.mu.Lock()
+	defer f.routeDecisions.mu.Unlock()
+	link, ok := f.routeDecisions.responseSessions[fakeResponseSessionID{installationID, digest}]
+	if !ok || !time.Now().Before(link.expiresAt) {
+		return [sessionpin.SessionKeyLen]byte{}, false, nil
+	}
+	return link.sessionKey, true, nil
 }

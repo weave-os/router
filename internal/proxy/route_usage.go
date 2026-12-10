@@ -13,12 +13,12 @@ import (
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/credentials"
-	"weave-os/router/internal/flags"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/armid"
+	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/continuity"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/routingpolicy"
@@ -104,6 +104,8 @@ func (r RouteUsageRecorder) RecordRouteUsage(ctx context.Context, token string, 
 	settle := decisions.CompleteRouteDecision
 	if err != nil {
 		settle = decisions.ReleaseRouteDecision
+	} else if applied {
+		linkRouteResponseSession(withRouteDecisionGatewaySession(ctx, routeDecision), s.pinStore, routeDecision, report.ResponseID)
 	}
 	if settleErr := settle(context.WithoutCancel(ctx), routeID, installationID); settleErr != nil {
 		observability.FromContext(ctx).Warn("Failed to settle route decision claim; it is retried after the claim lease", "err", settleErr)
@@ -124,6 +126,13 @@ func (r RouteUsageRecorder) recordLegacyRouteUsage(ctx context.Context, tokens c
 	}, report, routeUsageCaller{apiKeyID: requestcontext.APIKeyIDFromContext(ctx), userID: auth.UserIDFrom(ctx)})
 }
 
+func withRouteDecisionGatewaySession(ctx context.Context, routeDecision sessionpin.RouteDecision) context.Context {
+	if gateway, ok := requestcontext.UpstreamGatewayFrom(ctx); ok && gateway.SessionID == "" {
+		return requestcontext.WithUpstreamGateway(ctx, requestcontext.UpstreamGatewaySession{Asserted: sessionKeyHex(routeDecision.SessionKey)}, nil)
+	}
+	return ctx
+}
+
 type routeUsageCaller struct{ apiKeyID, userID string }
 
 func (r RouteUsageRecorder) applyRouteUsage(ctx context.Context, routeDecision sessionpin.RouteDecision, report router.RouteUsageReport, caller routeUsageCaller) (bool, error) {
@@ -131,12 +140,11 @@ func (r RouteUsageRecorder) applyRouteUsage(ctx context.Context, routeDecision s
 	if s.pinStore == nil || (routeDecision.Target == sessionpin.RouteDecisionSwitchHistory && s.strategyPorts.History == nil) {
 		return false, nil
 	}
-	if gateway, ok := requestcontext.UpstreamGatewayFrom(ctx); ok && gateway.SessionID == "" {
-		ctx = requestcontext.WithUpstreamGateway(ctx, requestcontext.UpstreamGatewaySession{Asserted: sessionKeyHex(routeDecision.SessionKey)}, nil)
-	}
+	ctx = withRouteDecisionGatewaySession(ctx, routeDecision)
+	servedModel, servedProvider := routeUsageServedBinding(ctx, s.routableUniverse(), s.enabledProvidersForRequest(ctx, providers.ProviderAnthropic, nil), routeDecision, report)
 	usage := sessionpin.Usage{
-		ServedModel: routeUsageServedModel(ctx, routeDecision.DecidedModel, report.Model), ServedProvider: routeDecision.DecidedProvider,
-		InputTokens: routeUsageInputTokens(routeDecision.DecidedProvider, report), CachedReadTokens: report.CacheReadInputTokens, CachedWriteTokens: report.CacheCreationInputTokens, OutputTokens: report.OutputTokens,
+		ServedModel: servedModel, ServedProvider: servedProvider,
+		InputTokens: routeUsageInputTokens(servedProvider, report), CachedReadTokens: report.CacheReadInputTokens, CachedWriteTokens: report.CacheCreationInputTokens, OutputTokens: report.OutputTokens,
 		OutputLimitReached: report.OutputLimitReached,
 		PriorServedModel:   routeDecision.PriorServedModel, SessionEverSwitched: routeDecision.SessionEverSwitched,
 		MessageCount: routeDecision.MessageCount, CacheWriteTTL: routeDecision.CacheWriteTTL,
@@ -160,7 +168,7 @@ func (r RouteUsageRecorder) applyRouteUsage(ctx context.Context, routeDecision s
 		SessionKey:       routeDecision.SessionKey[:],
 		PinRole:          routeDecision.PinRole,
 		Strategy:         string(routeDecision.Strategy),
-		ServedProvider:   routeDecision.DecidedProvider,
+		ServedProvider:   usage.ServedProvider,
 		PriorServedModel: routeDecision.PriorServedModel,
 		DecidedAt:        routeDecision.DecidedAt,
 		Now:              s.clock.Now(),
@@ -185,15 +193,38 @@ func recordForcedRouteUsage(ctx context.Context, store sessionpin.Store, now tim
 	return err == nil, err
 }
 
-func routeUsageServedModel(ctx context.Context, decidedModel, reported string) string {
-	decided, _ := armid.SplitEffort(decidedModel)
+func routeUsageServedBinding(ctx context.Context, roster, enabled map[string]struct{}, routeDecision sessionpin.RouteDecision, report router.RouteUsageReport) (string, string) {
+	custom := credentials.CustomBindings(credentials.ExternalKeysFromContext(ctx))
+	model, provider, reportedModelKept := routeUsageReportedBinding(ctx, roster, enabled, custom, routeDecision, report.Model)
+	if !reportedModelKept || report.ServedBy == "" || report.ServedBy == provider {
+		return model, provider
+	}
+	if _, ok := enabled[report.ServedBy]; !ok {
+		return model, provider
+	}
+	base, _ := armid.SplitEffort(model)
+	if _, ok := catalog.ResolveBindingWithCustomPreferring(base, map[string]struct{}{report.ServedBy: {}}, custom, preferredProviderForRequest(ctx)); !ok {
+		return model, provider
+	}
+	return model, report.ServedBy
+}
+
+func routeUsageReportedBinding(ctx context.Context, roster, enabled map[string]struct{}, custom map[string][]string, routeDecision sessionpin.RouteDecision, reported string) (string, string, bool) {
+	decided, _ := armid.SplitEffort(routeDecision.DecidedModel)
 	aliases := requestcontext.RouteDecisionModelAliasesFromContext(ctx)
 	model := router.StripDateSuffix(returnedModelNameResolver(aliases, credentials.GatewayModelAliasMaps(credentials.ExternalKeysFromContext(ctx)))(strings.TrimSpace(reported)))
-	fallbacks := router.RouteDecisionModelsAllowedBy(router.RouteDecisionModelsFor(aliases, flags.RouteDecisionModelsFrom(ctx)), allowedModelsForRequest(ctx))
-	if model == decided || !slices.Contains(fallbacks, model) {
-		return decidedModel
+	fallbacks := router.RouteDecisionModelsAllowedBy(routeDecisionModels(ctx, roster), allowedModelsForRequest(ctx))
+	if model == decided {
+		return routeDecision.DecidedModel, routeDecision.DecidedProvider, true
 	}
-	return model
+	if !slices.Contains(fallbacks, model) {
+		return routeDecision.DecidedModel, routeDecision.DecidedProvider, false
+	}
+	binding, ok := catalog.ResolveBindingPreferringInstallation(model, routeDecision.DecidedProvider, enabled, custom, preferredProviderForRequest(ctx))
+	if !ok {
+		return routeDecision.DecidedModel, routeDecision.DecidedProvider, false
+	}
+	return model, binding.Provider, true
 }
 
 func routeUsageInputTokens(provider string, report router.RouteUsageReport) int {

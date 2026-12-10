@@ -98,11 +98,8 @@ func failureWordingFor(a dispatch.TracedAttempt) failureWording {
 	if quotaUnverified(a.Err) {
 		return failureWording{"could not verify its subscription quota", "subscription quota unverified"}
 	}
-	if errors.Is(a.Err, credentials.ErrSubscriptionPoolExhausted) && (status == http.StatusUnauthorized || status == http.StatusForbidden) {
-		return failureWording{"rejected the subscription login", "subscription login rejected"}
-	}
-	if errors.Is(a.Err, credentials.ErrSubscriptionPoolExhausted) {
-		return failureWording{"had no subscription capacity", "subscription capacity exhausted"}
+	if wording, exhausted := subscriptionPoolExhaustedWording(a.Err, status, withStatus); exhausted {
+		return wording
 	}
 	if errors.Is(a.Err, credentials.ErrSubscriptionPoolThrottled) {
 		return failureWording{"had every subscription seat rate-limited", "subscription seats rate-limited"}
@@ -149,6 +146,22 @@ func failureWordingFor(a dispatch.TracedAttempt) failureWording {
 		return failureWording{"rejected the request", withStatus("rejected the request")}
 	}
 	return failureWording{"failed", "error"}
+}
+
+func subscriptionPoolExhaustedWording(err error, status int, withStatus func(string) string) (failureWording, bool) {
+	if !errors.Is(err, credentials.ErrSubscriptionPoolExhausted) {
+		return failureWording{}, false
+	}
+	switch {
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		return failureWording{"rejected the subscription login", "subscription login rejected"}, true
+	case credentials.CodexModelQuotaExhausted(err):
+		return failureWording{"had no included quota left for that model", "included quota for that model exhausted"}, true
+	case upstreamServerFailure(err):
+		return failureWording{"was overloaded", withStatus("subscription seats overloaded")}, true
+	default:
+		return failureWording{"had no subscription capacity", "subscription capacity exhausted"}, true
+	}
 }
 
 func rescueDetailLine(a dispatch.TracedAttempt) string {

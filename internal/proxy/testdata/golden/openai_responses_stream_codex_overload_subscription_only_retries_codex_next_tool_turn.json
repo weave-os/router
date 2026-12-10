@@ -89,7 +89,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "CatalogID": "gpt-5.6-sol",
@@ -435,7 +435,6 @@
             "grok-4.5",
             "grok-4.6",
             "grok-4.7",
-            "inclusionai/ling-3.0-flash",
             "inclusionai/ling-3.2-flash",
             "meta/muse-glimmer-30b",
             "meta/muse-spark-open",
@@ -481,7 +480,23 @@
         {
           "requested_model": "auto",
           "excluded": [
+            "claude-fable-5",
+            "claude-fable-5-2",
             "claude-haiku-4-5",
+            "claude-haiku-5-5",
+            "claude-mythos-5-2",
+            "claude-opus-4-0",
+            "claude-opus-4-1",
+            "claude-opus-4-5",
+            "claude-opus-4-6",
+            "claude-opus-4-7",
+            "claude-opus-4-8",
+            "claude-opus-5",
+            "claude-opus-5-5",
+            "claude-sonnet-4-5",
+            "claude-sonnet-4-6",
+            "claude-sonnet-5",
+            "claude-sonnet-5-5",
             "deepseek/deepseek-v4-flash",
             "deepseek/deepseek-v4-flash-0731",
             "deepseek/deepseek-v4-flash-vision-exp",
@@ -527,23 +542,13 @@
             "gpt-5.5-mini",
             "gpt-5.5-nano",
             "gpt-5.5-pro",
-            "gpt-5.6-luna",
             "gpt-5.6-luna-pro",
             "gpt-5.6-sol",
             "gpt-5.6-sol-pro",
-            "gpt-5.6-terra",
-            "gpt-6-astra",
-            "gpt-6-luna",
-            "gpt-6-sol",
-            "gpt-6.1-sol",
-            "gpt-6.1-terra",
-            "gpt-6.2-astra",
-            "gpt-6.2-sol",
             "grok-4.20",
             "grok-4.5",
             "grok-4.6",
             "grok-4.7",
-            "inclusionai/ling-3.0-flash",
             "inclusionai/ling-3.2-flash",
             "meta/muse-glimmer-30b",
             "meta/muse-spark-open",
@@ -647,7 +652,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "CatalogID": "gpt-5.6-sol",
@@ -667,7 +672,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "CatalogID": "claude-haiku-4-5",
@@ -1030,7 +1035,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "CatalogID": "gpt-5.6-sol",

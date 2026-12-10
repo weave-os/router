@@ -133,7 +133,9 @@ that file), since before passthrough every model was routed anyway. Later update
 keep whatever model the user picked, and select Weave Auto only when none is set. The row is `weave-auto[1m]`, so Claude Code budgets a 1M window: it sends `weave-auto` with the 1M-context beta, and the router routes it.
 `X-Weave-Model-Passthrough: 1` in `ANTHROPIC_CUSTOM_HEADERS` serves any other
 model Claude Code sends (a picker choice, `--model`, a subagent's model) as-is,
-without routing. A model the organization cannot serve as-is (outside its
+without routing, except that a Claude Code subagent's Weave Auto stand-in model
+(`claude-opus-5-5`) is routed unless the organization uses `passthrough` or
+`assigned` routing or a blind experiment is active. A model the organization cannot serve as-is (outside its
 allowed models, excluded, or without a gateway alias) is routed instead. `off` removes the row and the default; `on` restores them.
 
 The router key lives in `ANTHROPIC_CUSTOM_HEADERS` so Claude Code can keep
@@ -300,7 +302,7 @@ so no key paste is needed).
 
 ### Antigravity CLI (`--antigravity`)
 
-The Antigravity CLI (`agy`) reads its Gemini API key and base URL only from the environment, so the installer writes a launcher instead of editing `~/.gemini/antigravity-cli/settings.json`. Put `~/.weave/bin` first on your `PATH`; running the vendor `agy` by its full path goes direct to Google. User scope only.
+The Antigravity CLI (`agy`) reads its Gemini API key and base URL only from the environment, so the installer writes a launcher instead of editing `~/.gemini/antigravity-cli/settings.json`. A user install appends `export PATH="$HOME/.weave/bin:$PATH"` to the end of the shell rc files a new terminal reads (`${ZDOTDIR:-$HOME}/.zshrc` for zsh; for bash, `~/.bashrc` and the first existing of `~/.bash_profile`, `~/.bash_login` and `~/.profile`), so the launcher precedes the vendor `agy` that the Antigravity CLI installer put on `PATH`. A reinstall moves the line back to the end, and the uninstaller removes it. Other shells print a hint instead. Running the vendor `agy` by its full path goes direct to Google. User scope only.
 
 | Path | What it does |
 | --- | --- |

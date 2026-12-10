@@ -233,7 +233,7 @@ func (e *RequestEnvelope) buildOpenAIFromAnthropic(opts EmitOptions) ([]byte, pr
 	writeOpenAISystemAndMessagesFromAnthropic(jw, body, opts)
 
 	if r := gjson.GetBytes(body, "stop_sequences"); r.Exists() &&
-		!opts.Capabilities.Supports(router.CapReasoning) {
+		!opts.Capabilities.Supports(router.CapRejectsStopSequences) {
 		jw.Key("stop")
 		jw.Raw(r.Raw)
 	}

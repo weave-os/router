@@ -41,7 +41,7 @@
 #   npx @weave-os/router --codex                          # install for Codex
 #   npx @weave-os/router setup --claude --codex            # configure both native clients
 #   npx @weave-os/router login claude                      # enroll Claude Pro/Max
-#   npx @weave-os/router login codex                       # enroll ChatGPT Pro/Plus
+#   npx @weave-os/router login codex [token|sign-in]       # enroll ChatGPT (Codex)
 #   npx @weave-os/router accounts list                     # inspect enrolled accounts
 #   npx @weave-os/router status                            # router + native client status
 #   npx @weave-os/router --opencode                       # install for opencode
@@ -207,6 +207,24 @@ validate_status_file=""
 
 # ---------- helpers ----------
 
+# trim_router_key prints $1 without the whitespace and quotes pasted around it.
+# Chat apps and notes turn 'rk_...' into curly quotes, which a shell keeps as
+# part of the value.
+trim_router_key() {
+  local key="$1" before="" quote
+  while [ "$key" != "$before" ]; do
+    before="$key"
+    key="${key#"${key%%[![:space:]]*}"}"
+    key="${key%"${key##*[![:space:]]}"}"
+    # shellcheck disable=SC1112 # the curly quotes are the characters to strip.
+    for quote in "'" '"' '`' '‘' '’' '“' '”'; do
+      key="${key#"$quote"}"
+      key="${key%"$quote"}"
+    done
+  done
+  printf '%s' "$key"
+}
+
 # Detect whether stdout is a real terminal that grokks ANSI escapes. Pipes,
 # CI logs, and `curl ... | sh` redirects all fail this check, so we degrade
 # to plain ASCII output instead of leaking raw escape bytes.
@@ -237,6 +255,10 @@ warn() { printf "%swarning:%s %s\n" "$C_YELLOW" "$C_RESET" "$*" >&2; }
 info() { printf "%s==>%s %s\n" "$C_CYAN" "$C_RESET" "$*"; }
 ok()   { printf "%s✓%s %s\n" "$C_GREEN" "$C_RESET" "$*"; }
 skip() { printf "%s⊙%s %s%s%s\n" "$C_DIM" "$C_RESET" "$C_DIM" "$*" "$C_RESET"; }
+
+# tty_openable succeeds only when /dev/tty can actually be opened. A readable
+# device node is not enough without a controlling terminal.
+tty_openable() { { : </dev/tty; } 2>/dev/null; }
 
 # uninstall_cmd echoes the npx one-liner that reverses the current install,
 # matching the target (--codex/--opencode), scope, and --dir so the hint we
@@ -419,6 +441,7 @@ Every day
 
 Accounts
   $npx login claude | codex     use your Claude or ChatGPT subscription
+  $npx login codex token        connect Codex with a workspace access token
   $npx accounts list            show enrolled subscriptions
 
 Options
@@ -642,9 +665,11 @@ normalize_name() {
 # resolve_user_email picks the email to plant in router request headers so the
 # router can attribute traffic to a person even on shared API keys. Priority:
 # explicit --email → WEAVE_USER_EMAIL env override → the email already installed
-# for this target → git config user.email → interactive prompt (pre-filled with whatever we found). In --non-interactive
-# mode we never prompt, so unset/invalid means we ship no header (router treats
-# that as account_uuid-only, same as today). Echoes the validated email on stdout.
+# for this target. An installed email is only a suggestion at an interactive
+# prompt; Enter keeps it. A git config user.email is only offered when nothing is
+# installed, and only an explicit yes sends it. Without an openable terminal, or
+# in --non-interactive/--quiet mode, git-derived email is never sent. Echoes the
+# validated email on stdout.
 resolve_user_email() {
   local candidate=""
   if [ "$email_explicit" = "true" ]; then
@@ -668,45 +693,43 @@ resolve_user_email() {
   if [ -z "$candidate" ]; then
     candidate="$(normalize_email "$(read_installed_header X-Weave-User-Email)")"
   fi
-  if [ -z "$candidate" ]; then
-    local git_email
-    git_email="$(git config --global user.email 2>/dev/null || true)"
-    candidate="$(normalize_email "$git_email")"
-  fi
-  if [ "$non_interactive" = "true" ] || [ ! -r /dev/tty ]; then
+  if [ "$non_interactive" = "true" ] || [ "$quiet" = "true" ] || ! tty_openable; then
     printf '%s' "$candidate"
     return
   fi
-  # Interactive: confirm/edit. Empty input keeps the suggested default; a
-  # literal `-` lets the user opt out (ship no header). This stays out of
-  # --quiet runs because --quiet implies the caller doesn't want prompts;
-  # they can still use WEAVE_USER_EMAIL to provide one explicitly.
-  if [ "$quiet" = "true" ]; then
-    printf '%s' "$candidate"
-    return
-  fi
-  local prompt_default="$candidate"
   local response=""
-  if [ -n "$prompt_default" ]; then
+  if [ -n "$candidate" ]; then
     printf "%sIdentify router traffic as %s[%s]%s (Enter to accept, '-' to skip): " \
-      "$C_DIM" "$C_BOLD" "$prompt_default" "$C_RESET" >/dev/tty
+      "$C_DIM" "$C_BOLD" "$candidate" "$C_RESET" >/dev/tty
+    read -r response </dev/tty || response=""
+    case "$response" in
+      "")  printf '%s' "$candidate"; return ;;
+      "-") printf ''; return ;;
+    esac
   else
+    local git_email
+    git_email="$(normalize_email "$(git config --global user.email 2>/dev/null || true)")"
+    if [ -n "$git_email" ]; then
+      printf "%sIdentify router traffic as your git email %s%s%s? [y/N]: %s" \
+        "$C_DIM" "$C_BOLD" "$git_email" "$C_RESET$C_DIM" "$C_RESET" >/dev/tty
+      read -r response </dev/tty || response=""
+      case "$response" in
+        y|Y|yes|YES|Yes) printf '%s' "$git_email" ;;
+        *)               printf '' ;;
+      esac
+      return
+    fi
     printf "%sEmail to identify your router traffic (blank to skip): %s" \
       "$C_DIM" "$C_RESET" >/dev/tty
+    read -r response </dev/tty || response=""
+    [ -n "$response" ] || { printf ''; return; }
   fi
-  read -r response </dev/tty || response=""
-  case "$response" in
-    "")   printf '%s' "$prompt_default" ;;
-    "-")  printf '' ;;
-    *)
-      local cleaned
-      cleaned="$(normalize_email "$response")"
-      if [ -z "$cleaned" ]; then
-        warn "\"$response\" is not a valid email; skipping identity header."
-      fi
-      printf '%s' "$cleaned"
-      ;;
-  esac
+  local cleaned
+  cleaned="$(normalize_email "$response")"
+  if [ -z "$cleaned" ]; then
+    warn "\"$response\" is not a valid email; skipping identity header."
+  fi
+  printf '%s' "$cleaned"
 }
 
 # strip_weave_codex_hooks rewrites config.toml without any hook registration
@@ -1556,8 +1579,8 @@ install_lsp_servers() {
 }
 
 # resolve_user_name mirrors resolve_user_email but for display name. Priority:
-# WEAVE_USER_NAME env override → installed name → git config user.name →
-# empty. We don't prompt for name independently: if email prompting yielded
+# WEAVE_USER_NAME env override → installed name → empty. git config user.name
+# is never used without consent. We don't prompt for name independently: if email prompting yielded
 # nothing, name almost certainly will too, and a second prompt is noise. Echoes
 # the validated name on stdout.
 resolve_user_name() {
@@ -1570,11 +1593,6 @@ resolve_user_name() {
   fi
   if [ -z "$candidate" ]; then
     candidate="$(normalize_name "$(read_installed_header X-Weave-User-Name)")"
-  fi
-  if [ -z "$candidate" ]; then
-    local git_name
-    git_name="$(git config --global user.name 2>/dev/null || true)"
-    candidate="$(normalize_name "$git_name")"
   fi
   printf '%s' "$candidate"
 }
@@ -2938,6 +2956,55 @@ LAUNCHER_EOF
   mv -f "$tmp" "$launcher"
 }
 
+# The launcher only routes agy once ~/.weave/bin precedes the Antigravity CLI's
+# own bin directory, which its installer prepends in the shell rc, so the PATH
+# line goes last in the rc files a new terminal of the user's shell reads.
+antigravity_path_marker='# Weave Router: run agy through the router (npx @weave-os/router --uninstall --antigravity removes it)'
+# shellcheck disable=SC2016
+antigravity_path_export='export PATH="$HOME/.weave/bin:$PATH"'
+
+antigravity_shell_rc_files() {
+  local profile
+  case "$(basename "${SHELL:-}")" in
+    zsh) printf '%s\n' "${ZDOTDIR:-$HOME}/.zshrc" ;;
+    bash)
+      printf '%s\n' "$HOME/.bashrc"
+      # Login shells read only the first of these that exists, and a stock
+      # ~/.profile prepends ~/.local/bin again after sourcing ~/.bashrc.
+      for profile in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+        [ -f "$profile" ] || continue
+        printf '%s\n' "$profile"
+        return 0
+      done
+      ;;
+  esac
+}
+
+put_antigravity_launcher_first_on_path() {
+  local rc rcs="" kept
+  while IFS= read -r rc; do
+    kept=""
+    if [ -f "$rc" ] && ! kept="$(awk -v marker="$antigravity_path_marker" -v line="$antigravity_path_export" '
+      $0 == marker { skip = 1; next }
+      skip && $0 == line { skip = 0; next }
+      { skip = 0; print }' "$rc")"; then
+      warn "Could not read $rc; add $antigravity_path_export to the end of it so agy runs through the router."
+      continue
+    fi
+    # Rewritten in place so a symlinked dotfile stays a symlink.
+    if ! { [ -z "$kept" ] || printf '%s\n' "$kept"; printf '%s\n%s\n' "$antigravity_path_marker" "$antigravity_path_export"; } 2>/dev/null >"$rc"; then
+      warn "Could not write $rc; add $antigravity_path_export to the end of it so agy runs through the router."
+      continue
+    fi
+    rcs="${rcs:+$rcs, }$rc"
+  done < <(antigravity_shell_rc_files)
+  if [ -z "$rcs" ]; then
+    info "Put $HOME/.weave/bin first on your PATH, ahead of the Antigravity CLI, so agy runs through the router."
+    return 0
+  fi
+  ok "Put $HOME/.weave/bin first on PATH in $rcs; open a new terminal so agy runs through the router."
+}
+
 antigravity_app_entry_path() {
   case "$(uname -s)" in
     Darwin) printf '%s\n' "$HOME/Library/LaunchAgents/$antigravity_app_launchd_label.plist" ;;
@@ -3366,6 +3433,9 @@ read_installed_header() {
     claude)
       while IFS= read -r candidate; do
         [ -n "$candidate" ] || continue
+        if [ "$scope" = "project" ] && [ -z "$install_dir" ]; then
+          key_source_is_own "$candidate" || continue
+        fi
         value="$(json_get "$candidate" '.env.ANTHROPIC_CUSTOM_HEADERS' \
           | sed -n "s/^[[:space:]]*${header}:[[:space:]]*//p" | head -n 1)"
         [ -n "$value" ] && break
@@ -4394,8 +4464,8 @@ hosted_router() {
 # which connects the seat to whoever is signed in. Router keys are org keys,
 # so the terminal never decides whose seat it is.
 run_login_in_browser() {
-  local provider="$1" url
-  url="$SUBSCRIPTIONS_DASHBOARD_URL?reconnect=$provider"
+  local provider="$1" method="${2:-}" url
+  url="$SUBSCRIPTIONS_DASHBOARD_URL?reconnect=$provider${method:+&method=$method}"
   info "Connect your subscription in the browser while signed in to Weave."
   printf '  If the browser does not open, visit:\n  %s\n' "$url"
   open_url_in_browser "$url" || true
@@ -4832,14 +4902,15 @@ oauth_post_form() {
 }
 
 run_login_claude() {
-  local verifier challenge expected_state authorize_endpoint authorize_url pasted_code auth_code returned_state token_response refresh_token account_uuid organization_uuid account_email organization_name display_name external_account_id body
+  local verifier challenge expected_state authorize_endpoint authorize_url pasted_code auth_code returned_state token_response access_token expires_in expires_at account_uuid organization_uuid account_email organization_name display_name external_account_id body
   verifier="$(openssl rand 32 | oauth_base64url)"
   challenge="$(printf '%s' "$verifier" | openssl dgst -sha256 -binary | oauth_base64url)"
   expected_state="$(openssl rand 32 | oauth_base64url)"
   authorize_endpoint="${WEAVE_ANTHROPIC_OAUTH_AUTHORIZE:-https://claude.ai/oauth/authorize}"
-  authorize_url="$authorize_endpoint?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&response_type=code&redirect_uri=$(jq -nr '"https://console.anthropic.com/oauth/code/callback"|@uri')&scope=$(jq -nr '"org:create_api_key user:profile user:inference"|@uri')&code_challenge=$challenge&code_challenge_method=S256&state=$expected_state"
+  authorize_url="$authorize_endpoint?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&response_type=code&redirect_uri=$(jq -nr '"https://console.anthropic.com/oauth/code/callback"|@uri')&scope=$(jq -nr '"user:inference user:profile"|@uri')&code_challenge=$challenge&code_challenge_method=S256&state=$expected_state"
+  print_claude_login_tradeoffs
   open_oauth_url "$authorize_url"
-  if [ "$non_interactive" = "true" ] || [ ! -r /dev/tty ]; then
+  if [ "$non_interactive" = "true" ] || ! tty_openable; then
     err "Claude login requires an interactive terminal to paste the authorization code."
     exit 1
   fi
@@ -4850,10 +4921,15 @@ run_login_claude() {
   [ "$auth_code" != "$pasted_code" ] || { err "Expected Claude's code#state value."; exit 1; }
   [ "$returned_state" = "$expected_state" ] || { err "Claude authorization state did not match this login attempt."; exit 1; }
   token_response="$(oauth_post_json "${WEAVE_ANTHROPIC_OAUTH_TOKEN:-https://console.anthropic.com/v1/oauth/token}" \
-    "$(jq -nc --arg code "$auth_code" --arg state "$returned_state" --arg verifier "$verifier" '{grant_type:"authorization_code",code:$code,state:$state,client_id:"9d1c250a-e61b-44d9-88ed-5944d1962f5e",redirect_uri:"https://console.anthropic.com/oauth/code/callback",code_verifier:$verifier}')")" \
+    "$(jq -nc --arg code "$auth_code" --arg state "$returned_state" --arg verifier "$verifier" '{grant_type:"authorization_code",code:$code,state:$state,client_id:"9d1c250a-e61b-44d9-88ed-5944d1962f5e",redirect_uri:"https://console.anthropic.com/oauth/code/callback",code_verifier:$verifier,expires_in:31536000}')")" \
     || { err "Claude token exchange failed."; exit 1; }
-  refresh_token="$(printf '%s' "$token_response" | jq -r '.refresh_token // empty')"
-  [ -n "$refresh_token" ] || { err "Claude token exchange returned no refresh token."; exit 1; }
+  access_token="$(printf '%s' "$token_response" | jq -r '.access_token // empty')"
+  expires_in="$(printf '%s' "$token_response" | jq -r '.expires_in | select(type == "number" and . > 0 and . <= 31536000) | floor' 2>/dev/null || true)"
+  if [ -z "$access_token" ] || [ -z "$expires_in" ]; then
+    err "Claude token exchange returned no one-year login; subscription was not enrolled."
+    exit 1
+  fi
+  expires_at="$(jq -nr --argjson seconds "$expires_in" '(now + $seconds) | floor | todate')"
   account_uuid="$(printf '%s' "$token_response" | jq -er '.account.uuid | select(type == "string" and test("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")) | ascii_downcase' 2>/dev/null)" \
     || { err "Claude token exchange returned no valid account UUID; subscription was not enrolled. Update the installer and try again."; exit 1; }
   organization_uuid="$(printf '%s' "$token_response" | jq -er '.organization.uuid | select(type == "string" and test("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")) | ascii_downcase' 2>/dev/null)" \
@@ -4868,10 +4944,10 @@ run_login_claude() {
     else $organization end
   ')"
   external_account_id="${account_uuid}:${organization_uuid}"
-  body="$(jq -nc --arg provider claude --arg account "$external_account_id" --arg token "$refresh_token" --arg display_name "$display_name" '{provider:$provider,external_account_id:$account,refresh_token:$token} | if $display_name != "" then .display_name = $display_name else . end')"
+  body="$(SUBSCRIPTION_CREDENTIAL="$access_token" jq -nc --arg provider claude --arg account "$external_account_id" --arg expires_at "$expires_at" --arg display_name "$display_name" '{provider:$provider,external_account_id:$account,access_token:env.SUBSCRIPTION_CREDENTIAL,expires_at:$expires_at} | if $display_name != "" then .display_name = $display_name else . end')"
   models_api POST "/v1/subscriptions/accounts" "$body" || models_fail "enrolling Claude subscription"
   forget_plan_warning claude
-  ok "Claude subscription enrolled."
+  ok "Claude subscription enrolled. Its sign-in expires ${expires_at%%T*}."
 }
 
 # A new login supersedes the statusline's cached "needs login" warning for
@@ -4903,6 +4979,70 @@ forget_plan_warning() {
     [ "$owned" = false ] || rmdir "$lock" 2>/dev/null
   done
   return 0
+}
+
+print_claude_login_tradeoffs() {
+  printf '%s\n' \
+    "Router connects Claude with a one-year login: you approve it once a year, and" \
+    "'status' and the Weave page warn before it expires. It never rotates, so if it" \
+    "leaks it keeps working until you revoke it in claude.ai settings."
+}
+
+print_codex_login_tradeoffs() {
+  printf '%s\n' \
+    "How should Router connect your ChatGPT seat?" \
+    "  1) Codex access token (Business and Enterprise workspaces)" \
+    "     No refresh step, so OpenAI can't sign the seat out between uses." \
+    "     It lasts until the expiry you pick (capped by your workspace); create and" \
+    "     paste a new one before then. A workspace owner must allow access tokens." \
+    "  2) ChatGPT sign-in" \
+    "     Nothing to paste or renew by hand, but OpenAI can sign the seat out at any" \
+    "     token refresh, and then you have to reconnect it."
+}
+
+choose_codex_login_method() {
+  local choice
+  if [ "$non_interactive" = "true" ] || ! tty_openable; then
+    printf '%s' sign-in
+    return 0
+  fi
+  print_codex_login_tradeoffs >/dev/tty
+  printf 'Choose 1 or 2 [1]: ' >/dev/tty
+  read -r choice </dev/tty
+  case "$choice" in
+    ""|1) printf '%s' token ;;
+    2) printf '%s' sign-in ;;
+    *) err "Choose 1 or 2."; exit 2 ;;
+  esac
+}
+
+run_login_codex_token() {
+  local access_token expires_on expires_at body
+  if [ "$non_interactive" = "true" ] || ! tty_openable; then
+    err "Codex access-token login requires an interactive terminal to paste the token."
+    exit 1
+  fi
+  printf '%s\n' "Create a token at https://chatgpt.com/admin/access-tokens, then paste it here."
+  printf 'Paste the Codex access token (hidden): ' >/dev/tty
+  read -rs access_token </dev/tty
+  printf '\n' >/dev/tty
+  access_token="$(printf '%s' "$access_token" | tr -d '[:space:]')"
+  [ -n "$access_token" ] || { err "No access token was pasted."; exit 1; }
+  printf 'Token expiry date shown in ChatGPT (YYYY-MM-DD): ' >/dev/tty
+  read -r expires_on </dev/tty
+  case "$expires_on" in
+    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ;;
+    *) err "Enter the expiry date as YYYY-MM-DD."; exit 1 ;;
+  esac
+  expires_at="${expires_on}T00:00:00Z"
+  jq -ne --arg expires_at "$expires_at" '($expires_at | fromdateiso8601) > now' >/dev/null 2>&1 \
+    || { err "That expiry date has already passed or isn't a real date."; exit 1; }
+  jq -ne --arg expires_at "$expires_at" '($expires_at | fromdateiso8601) <= (now | floor | gmtime | .[0] += 1 | mktime)' >/dev/null 2>&1 \
+    || { err "Router accepts access tokens that expire within a year. Create one with a shorter expiry."; exit 1; }
+  body="$(SUBSCRIPTION_CREDENTIAL="$access_token" jq -nc --arg expires_at "$expires_at" '{provider:"codex",access_token:env.SUBSCRIPTION_CREDENTIAL,expires_at:$expires_at}')"
+  models_api POST "/v1/subscriptions/accounts" "$body" || models_fail "enrolling Codex access token"
+  forget_plan_warning codex
+  ok "Codex subscription enrolled from an access token. Router stops using it on $expires_on (UTC); paste a new token before then."
 }
 
 run_login_codex() {
@@ -4946,35 +5086,47 @@ run_login_codex() {
     err "Codex token exchange omitted account identity or refresh credentials."
     exit 1
   fi
-  body="$(jq -nc --arg provider codex --arg account "$account_id" --arg token "$refresh_token" --arg display_name "$display_name" '{provider:$provider,external_account_id:$account,refresh_token:$token} | if $display_name != "" then .display_name = $display_name else . end')"
+  body="$(SUBSCRIPTION_CREDENTIAL="$refresh_token" jq -nc --arg provider codex --arg account "$account_id" --arg display_name "$display_name" '{provider:$provider,external_account_id:$account,refresh_token:env.SUBSCRIPTION_CREDENTIAL} | if $display_name != "" then .display_name = $display_name else . end')"
   models_api POST "/v1/subscriptions/accounts" "$body" || models_fail "enrolling Codex subscription"
   forget_plan_warning codex
   ok "Codex subscription enrolled."
 }
 
 run_login() {
-  local provider extra
+  local provider method extra
   provider="$(printf '%s' "$models_args" | head -n 1)"
-  extra="$(printf '%s\n' "$models_args" | tail -n +2)"
+  method="$(printf '%s\n' "$models_args" | sed -n 2p)"
+  extra="$(printf '%s\n' "$models_args" | tail -n +3)"
   [ -n "$provider" ] || { err "Use 'login claude' or 'login codex'."; exit 2; }
-  [ -z "$extra" ] || { err "Login accepts exactly one provider."; exit 2; }
+  [ -z "$extra" ] || { err "Login accepts one provider and, for Codex, one method."; exit 2; }
+  case "$provider:$method" in
+    claude:|codex:|codex:token|codex:sign-in) ;;
+    claude:*) err "Claude connects only with its one-year login; run 'login claude'."; exit 2 ;;
+    codex:*) err "Unknown Codex login method: $method. Use 'login codex token' or 'login codex sign-in'."; exit 2 ;;
+  esac
   ensure_jq
   case "$provider" in
     claude|codex) models_api GET "/validate" || models_fail "checking Router setup" ;;
     *) err "Unknown subscription provider: $provider."; exit 2 ;;
   esac
   if hosted_router; then
-    run_login_in_browser "$provider"
+    case "$provider" in
+      claude) print_claude_login_tradeoffs ;;
+      codex) print_codex_login_tradeoffs ;;
+    esac
+    run_login_in_browser "$provider" "$method"
     return 0
   fi
   if [ "$(printf '%s' "$models_http_body" | jq -r '.shared // false' 2>/dev/null)" = "true" ]; then
     shared_key_login_hint
     exit 1
   fi
-  require_cmd openssl "Install OpenSSL to enroll a subscription account."
-  case "$provider" in
-    claude) run_login_claude ;;
-    codex) run_login_codex ;;
+  [ "$provider" = claude ] || [ -n "$method" ] || method="$(choose_codex_login_method)" || exit $?
+  [ "$method" = token ] || require_cmd openssl "Install OpenSSL to enroll a subscription account."
+  case "$provider:$method" in
+    claude:*) run_login_claude ;;
+    codex:token) run_login_codex_token ;;
+    codex:*) run_login_codex ;;
   esac
 }
 
@@ -5364,7 +5516,7 @@ if [ "$mode" = "models" ] || [ "$mode" = "accounts" ] || [ "$mode" = "login" ] |
   fi
   # WEAVE_ROUTER_KEY is the user's own choice, so it pairs with any endpoint.
   if [ -n "${WEAVE_ROUTER_KEY:-}" ]; then
-    api_key="$WEAVE_ROUTER_KEY"
+    api_key="$(trim_router_key "$WEAVE_ROUTER_KEY")"
     models_key_source="env:WEAVE_ROUTER_KEY"
   else
     api_key="$(read_installed_key)"
@@ -5579,6 +5731,7 @@ prompt_for_key() {
   read -r api_key </dev/tty
   stty echo </dev/tty 2>/dev/null || true
   printf "\n"
+  api_key="$(trim_router_key "$api_key")"
   api_key_source="prompt"
   [ -n "$api_key" ] || { err "No key provided."; exit 1; }
 }
@@ -5807,7 +5960,7 @@ if [ "$scope" = "user" ] && [ -z "$install_dir" ] && [ "$user_config_dir_default
   own_user_config="true"
 fi
 signed_in_key=""
-if [ "$non_interactive" != "true" ] && [ "$own_user_config" = "true" ] && { : </dev/tty; } 2>/dev/null; then
+if [ "$non_interactive" != "true" ] && [ "$own_user_config" = "true" ] && tty_openable; then
   signed_in_key="$machine_signed_in_key"
 fi
 
@@ -5843,7 +5996,7 @@ elif [ "$non_interactive" = "true" ]; then
 else
   # If /dev/tty isn't available (e.g. CI without a controlling terminal) the
   # user must use --non-interactive.
-  if ! { : </dev/tty; } 2>/dev/null; then
+  if ! tty_openable; then
     err "No controlling terminal — set WEAVE_ROUTER_KEY and re-run with --non-interactive."
     exit 1
   fi
@@ -5860,6 +6013,8 @@ else
     prompt_for_key
   fi
 fi
+api_key="$(trim_router_key "$api_key")"
+[ -n "$api_key" ] || { err "The router key is empty once surrounding quotes and spaces are removed."; exit 1; }
 
 # A project-scoped Claude install intentionally reads its endpoint from the
 # tracked settings.json and its key from the ignored settings.local.json. An
@@ -8104,7 +8259,11 @@ if [ "$target" = "antigravity" ]; then
   fi
   verify_install
   announce_done "Antigravity CLI"
-  info "Put $(dirname "$antigravity_launcher") first on your PATH, ahead of the Antigravity CLI, so agy runs through the router."
+  if [ -n "$install_dir" ]; then
+    info "Put $(dirname "$antigravity_launcher") first on your PATH, ahead of the Antigravity CLI, so agy runs through the router."
+  else
+    put_antigravity_launcher_first_on_path
+  fi
   write_antigravity_app_launcher "$antigravity_app_launcher" "$antigravity_key_file" "${base_url%/}/antigravity"
   [ -n "$install_dir" ] || install_antigravity_app_entry "$antigravity_app_launcher"
   [ "$mode" = "update" ] || print_uninstall_hint
@@ -8805,6 +8964,17 @@ weave_hidden_gate() {
     return
   fi
 
+  # A refresh that failed recently is not retried on every render: each
+  # attempt starts a subshell, several jq processes and a curl.
+  local retry="${WEAVE_DISPLAY_SETTINGS_RETRY_SECONDS:-300}"
+  if [ -f "$cache.failed" ]; then
+    mtime="$(stat -c %Y "$cache.failed" 2>/dev/null || stat -f %m "$cache.failed" 2>/dev/null)" || mtime=0
+    if [ "${mtime:-0}" -gt 0 ] && [ $(( now - mtime )) -lt "$retry" ]; then
+      [ "$stale_hidden" = "true" ]
+      return
+    fi
+  fi
+
   # Background refresh for the next invocation. Resolve the router base URL
   # and key inside the subshell from the Claude Code settings the installer
   # wrote: project/--dir installs put both under <base>/.claude alongside
@@ -8871,7 +9041,10 @@ weave_hidden_gate() {
     if [ -z "$base_url" ] && [ -f "$settings" ]; then
       base_url="$(jq -r '.env.ANTHROPIC_BASE_URL // empty' "$settings" 2>/dev/null)"
     fi
-    [ -n "$base_url" ] && [ -n "$key" ] || exit 0
+    if [ -z "$base_url" ] || [ -z "$key" ]; then
+      : >"$cache.failed" 2>/dev/null
+      exit 0
+    fi
     url="${base_url%/}"
     case "$url" in
       file://*) ;;
@@ -8889,9 +9062,10 @@ weave_hidden_gate() {
     response_headers="$(mktemp "$cache_dir/.response-headers.XXXXXX")" || { rm -f "$header_file"; exit 0; }
     if ! body="$(curl -fsS --max-time 5 -D "$response_headers" -K "$header_file" "$url" 2>/dev/null)"; then
       rm -f "$header_file" "$response_headers"
+      : >"$cache.failed" 2>/dev/null
       exit 0
     fi
-    rm -f "$header_file"
+    rm -f "$header_file" "$cache.failed"
     weave_store_release "$response_headers" "$base_url"
     rm -f "$response_headers"
     hidden="$(printf '%s' "$body" | jq -r '.hide_terminal_surfaces // false' 2>/dev/null)"
@@ -9334,111 +9508,241 @@ session_cost_difference=""
 # Normalize the CC-side selection once for use in the jq math below.
 requested_norm="$(normalize_model "$selected_display")"
 
-if [[ -n "$transcript_path" && -f "$transcript_path" ]]; then
-  # macOS ships `tail -r`, GNU coreutils ships `tac`. Either works to walk the
-  # JSONL in reverse so we can grab the latest assistant turn.
-  if command -v tac >/dev/null 2>&1; then reverse=(tac); else reverse=(tail -r); fi
+# One jq pass folds transcript records into the latest response model, the
+# acknowledged pin and per-model token totals. The fold state is saved per
+# transcript, so a render reads only bytes appended since the previous one:
+# rescanning a long session on every render costs seconds per render on
+# Windows. The saved state keeps checksums of the first bytes of the file and
+# of the last record it consumed; a mismatch (a truncated or replaced
+# transcript) rescans from the start. Claude Code only appends, so an in-place
+# edit that keeps every length and both ends of the last record is not caught.
+#
+# Pin folding: acknowledged transitions apply in transcript order.
+# Content-block copies and replayed outcome IDs are the same event, not a
+# newer state change.
+#
+# Cost dedup: CC writes one JSONL entry per *content block* in an assistant
+# turn (text, text, tool_use → 3 entries), and every entry carries the same
+# `message.usage`. Summing per-entry triple-counts the turn. We dedupe on
+# (message.id, message.usage) before summing:
+#   * For native Anthropic upstreams message.id is unique per turn, so
+#     this collapses the content-block fan-out cleanly.
+#   * For non-Anthropic upstreams that round-trip through the router's
+#     translator, message.id can be a constant placeholder
+#     ("msg_translated"); usage still differs per turn (input_tokens
+#     grows), so the composite key keeps turns distinct. Two turns with
+#     byte-identical id AND usage would still collapse, but that's a
+#     genuine retry/duplicate we want to drop.
+# Missing prices, or a record the comparison cannot read, leave the
+# comparison unknown without hiding the model.
+# shellcheck disable=SC2016 # jq program; $vars are jq's, not bash's.
+weave_transcript_fold='
+  def model: type == "string" and test("^[A-Za-z0-9._:/-]{1,128}$");
+  def valid_command_outcome:
+    try (.version == 1 and (.id | type == "string" and test("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"))
+      and (.command | IN("force_model", "router_session", "router_models", "router_feedback", "loop_stop"))
+      and (.disposition | IN("accepted", "rejected"))
+      and (.pin.transition | IN("unchanged", "applied", "cleared"))
+      and (if .pin.transition == "unchanged" then true else
+        .command == "force_model" and .disposition == "accepted" end)
+      and (if .pin.transition == "applied" then (.pin.model | model)
+        and (.pin.provider | model)
+        and ((.pin.effort // "") | type == "string" and test("^[A-Za-z0-9_-]{0,32}$")) else true end)) catch false;
+  def canonical: if type == "object" then to_entries | sort_by(.key) | map([.key, (.value | canonical)])
+    elif type == "array" then map(canonical) else . end;
+  # Saved state keeps only a length and checksum of the transcript text it anchors on.
+  # Only the ends are summed so a multi-megabyte record stays cheap to check.
+  def digest: [utf8bytelength, ((.[:256] + .[-256:]) | explode | reduce .[] as $c (0; (. * 31 + $c) % 4294967291))];
+  def fresh: {version: 2, head: null, last: null, last_len: 0, model: "", pin_seen: {}, pin: null,
+    usage_seen: {}, turns: 0, unreadable: false, tokens: {}};
+  def fold_model($entry):
+    (try (if $entry.type == "assistant" then ($entry.message.model // "") else "" end) catch "") as $m |
+    if $m == "" or $m == null then . else .model = ($m | tostring | gsub("[\r\n]"; "")) end;
+  def fold_pin($entry): . as $state | try (
+    if ($entry | type) != "object" or $entry.type != "assistant" or (try $entry.message.model catch null) != "weave-router" then .
+    elif ($entry.message | has("router_command")) then
+      $entry.message.router_command as $o |
+      if ($o | valid_command_outcome) and (.pin_seen[$o.id] != true) then
+        .pin_seen[$o.id] = true |
+        if $o.pin.transition == "applied" then
+          .pin = ($o.pin.model + (if ($o.pin.effort // "") == "" then "" else ":" + $o.pin.effort end))
+        elif $o.pin.transition == "cleared" then .pin = null else . end
+      else . end
+    else
+      (try ([$entry.message.content[]? | select(.type? == "text") | .text] | join(" ")
+        | sub("^(?:✦ \\*\\*Weave Router\\*\\* →|Weave Router:)[[:space:]]*"; "")) catch "") as $t |
+      if ($t | test("^force-(model|parent) applied: [A-Za-z0-9._:/-]+")) then
+        .pin = ($t | capture("force-(?:model|parent) applied: (?<m>[A-Za-z0-9._:/-]+)").m)
+      elif ($t | test("^force-model cleared\\b")) then .pin = null else . end
+    end) catch $state;
+  def fold_usage($entry): . as $state | try (
+      if $entry == null or ($entry.type != "assistant" or $entry.message.model == "<synthetic>" or $entry.message.model == "weave-router") then .
+      else
+        ([$entry.message.id, ($entry.message.usage | canonical)] | tojson) as $key |
+        if .usage_seen[$key] then . else
+          .usage_seen[$key] = true | .turns += 1 |
+          $entry.message as $m |
+          ($m.model // "" | sub("\\[[^]]*\\]$"; "") | sub("-[0-9]{8}$"; "")) as $rm |
+          [($m.usage.input_tokens // 0), ($m.usage.output_tokens // 0),
+           ($m.usage.cache_creation_input_tokens // 0), ($m.usage.cache_read_input_tokens // 0)] as $t |
+          if ($t | add) == 0 then .
+          else .tokens[$rm] = ([.tokens[$rm] // [0, 0, 0, 0], $t] | transpose | map(add)) end
+        end
+      end) catch ($state | .unreadable = true);
+  def fold_line($line):
+    if ($line | test("^[[:space:]]*$")) then .
+    else (try ($line | fromjson) catch {"\u0000": true}) as $entry |
+      if ($entry | type) == "object" and ($entry | has("\u0000")) then .unreadable = true
+      else fold_model($entry) | fold_pin($entry) | fold_usage($entry) end
+    end;
+  def comparison:
+    (try ($prices | fromjson) catch null) as $p |
+    if $p == null then "unknown"
+    elif .unreadable or .turns == 0 then "unknown"
+    else
+      ($p.input[$requested] // null) as $sin | ($p.output[$requested] // null) as $sout |
+      ($p.cache_read[$requested] // null) as $scr |
+      [.tokens | to_entries[] | .key as $rm | .value as [$in, $out, $cwrt, $crd] |
+        ($p.input[$rm] // null) as $rin | ($p.output[$rm] // null) as $rout | ($p.cache_read[$rm] // null) as $rcr |
+        if ($rin == null or $rout == null or $rcr == null or $sin == null or $sout == null or $scr == null) then null
+        else
+          (($in + 1.25 * $cwrt + $scr * $crd) / 1000 * $sin + $out / 1000 * $sout)
+          - (($in + 1.25 * $cwrt + $rcr * $crd) / 1000 * $rin + $out / 1000 * $rout)
+        end] |
+      if any(. == null) then "unknown" else (add // 0 | tostring) end
+    end;
+  ($saved | split("\n")) as $saved_lines |
+  (try ($saved_lines[5] | fromjson) catch null) as $state |
+  split("\n") as $lines |
+  if $offset > 0 and (($state | type) != "object" or $state.version != 2 or $state.head != ($head | digest)
+      or ($lines | length) < 2 or ($lines[0] | digest) != $state.last) then "RESCAN"
+  else
+    (if $offset > 0 then $lines[1:-1] else $lines[:-1] end) as $complete |
+    (reduce $complete[] as $line (if $offset > 0 then $state else fresh end; fold_line($line))) as $folded |
+    ($offset + ($complete | map(utf8bytelength + 1) | add // 0)) as $consumed |
+    ($folded | if ($complete | length) > 0
+        then .last = ($complete[-1] | digest) | .last_len = ($complete[-1] | utf8bytelength) else . end
+      | .head = (if $consumed >= 512 then ($head | digest) else null end)) as $folded |
+    ($folded | fold_line($lines[-1] | if (try fromjson catch null) == null then "" else . end)) as $current |
+    ($current.model,
+     (if $current.pin then "APPLIED " + $current.pin else "CLEARED" end),
+     ($current | comparison),
+     $consumed,
+     ($folded.last_len // 0),
+     ($folded | tojson))
+  end
+'
 
-  # CC stamps message.model = "<synthetic>" on assistant turns it generated
-  # locally (errored requests, cancellations, tool-only stubs) instead of a
-  # real model id. Show that as "failure" rather than leaking the internal
-  # sentinel into the statusline.
-  transcript_model="$("${reverse[@]}" "$transcript_path" 2>/dev/null \
-    | jq -r 'select(.type=="assistant") | .message.model // empty' \
-    | head -n 1 || true)"
+weave_transcript_state_file() { # weave_transcript_state_file <transcript>
+  local dir="${XDG_CACHE_HOME:-$HOME/.cache}/weave-router/transcripts" slug="${1//[!A-Za-z0-9._-]/_}" checksum=0 i code
+  [ -d "$dir" ] || { mkdir -p "$dir" && chmod 700 "$dir"; } || return 1
+  # The slug is lossy, so a checksum of the full path keeps distinct transcripts apart.
+  for (( i = 0; i < ${#1}; i++ )); do
+    printf -v code '%d' "'${1:i:1}"
+    checksum=$(( (checksum * 31 + code) % 4294967291 ))
+  done
+  printf '%s/%s-%s' "$dir" "${slug:$(( ${#slug} > 150 ? ${#slug} - 150 : 0 ))}" "$checksum"
+}
+
+weave_scan_transcript() { # weave_scan_transcript <transcript> <state_base>
+  local transcript="$1" state="$2.scan" offset=0 last_len=0 saved="" head_file="$2.head.$$" result
+  if [ -f "$state" ]; then
+    { read -r _; read -r _; read -r _; read -r offset; read -r last_len; } <"$state" 2>/dev/null || offset=0
+    saved="$state"
+  fi
+  case "$offset:$last_len" in *[!0-9:]*|:*|*:) offset=0 last_len=0 ;; esac
+  [ "$offset" -gt "$last_len" ] || offset=0
+  # The prefix goes through a file: as an argument it would be visible to other local users.
+  head -c 512 "$transcript" >"$head_file" 2>/dev/null || : >"$head_file"
+  result="$state.next.$$"
+  tail -c +"$(( offset > 0 ? offset - last_len : 1 ))" "$transcript" 2>/dev/null \
+    | jq -Rrs --rawfile saved "${saved:-/dev/null}" --rawfile head "$head_file" --argjson offset "$offset" \
+        --arg prices "$prices" --arg requested "$requested_norm" "$weave_transcript_fold" 2>/dev/null \
+    | tr -d '\r' >"$result"
+  if [ "$offset" -gt 0 ] && [ "$(head -c 6 "$result" 2>/dev/null)" = "RESCAN" ]; then
+    tail -c +1 "$transcript" 2>/dev/null \
+      | jq -Rrs --rawfile saved /dev/null --rawfile head "$head_file" --argjson offset 0 \
+          --arg prices "$prices" --arg requested "$requested_norm" "$weave_transcript_fold" 2>/dev/null \
+      | tr -d '\r' >"$result"
+  fi
+  { read -r transcript_model; read -r force_state; read -r session_cost_difference; } <"$result" 2>/dev/null
+  if [ -n "${session_cost_difference:-}" ] && [ "$session_cost_difference" != "unknown" ]; then
+    session_cost_difference="$(LC_ALL=C printf '%.4f' "$session_cost_difference" 2>/dev/null)" || session_cost_difference="unknown"
+  fi
+  mv -f "$result" "$state" 2>/dev/null || rm -f "$result"
+  rm -f "$head_file"
+}
+
+# One render per transcript at a time. Claude Code cancels a render that is
+# still running when the next update arrives, and on Windows the kill can
+# orphan the render's child processes, so an overlapping render repeats the
+# last line instead of starting a second scan. A lock whose holder is gone, or
+# that has been held for 30s, is reclaimed.
+# Returns 1 while another render holds the lock and 2 when it cannot be taken.
+weave_render_lock() { # weave_render_lock <state_base>
+  local lock="$1.lock" holder mtime now age
+  if ! mkdir "$lock" 2>/dev/null; then
+    [ -d "$lock" ] || return 2
+    { read -r holder <"$lock/owner"; } 2>/dev/null || holder=""
+    mtime="$(stat -c %Y "$lock" 2>/dev/null || stat -f %m "$lock" 2>/dev/null)" || mtime=0
+    now="$(date +%s 2>/dev/null)" || now=0
+    age=$(( now - ${mtime:-0} ))
+    # A young lock without an owner is still being taken.
+    if [ -z "$holder" ] && [ "$age" -le 5 ]; then return 1; fi
+    if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null && [ "$age" -le 30 ]; then return 1; fi
+    mv "$lock" "$lock.dead.$$" 2>/dev/null && rm -rf "$lock.dead.$$" 2>/dev/null
+    mkdir "$lock" 2>/dev/null || return 1
+  fi
+  # Shell noclobber supplies the exclusive claim independently of mkdir.
+  if ! (set -C; printf '%s\n' "$$" >"$lock/owner") 2>/dev/null; then
+    [ -e "$lock/owner" ] && return 1
+    rmdir "$lock" 2>/dev/null
+    return 2
+  fi
+  weave_render_lock_dir="$lock"
+  trap '{ read -r weave_lock_owner <"$weave_render_lock_dir/owner"; } 2>/dev/null
+    [ "${weave_lock_owner:-}" = "$$" ] && rm -rf "$weave_render_lock_dir" 2>/dev/null' EXIT
+}
+
+weave_render_state=""
+weave_render_lock_dir=""
+weave_lock_owner=""
+if [[ -n "$transcript_path" && -f "$transcript_path" ]]; then
+  weave_render_state="$(weave_transcript_state_file "$transcript_path" 2>/dev/null)" || weave_render_state=""
+fi
+weave_render_lock_status=0
+[ -z "$weave_render_state" ] || weave_render_lock "$weave_render_state" || weave_render_lock_status=$?
+if [ "$weave_render_lock_status" -eq 1 ]; then
+  cat "$weave_render_state.line" 2>/dev/null
+  exit 0
+fi
+# Clear files left by cancelled renders; only the lock holder writes them.
+[ "$weave_render_lock_status" -ne 0 ] || [ -z "$weave_render_state" ] \
+  || rm -f "$weave_render_state".head.* "$weave_render_state".scan.next.* "$weave_render_state".line.[0-9]* 2>/dev/null
+# Without a writable cache, scan the whole transcript in a scratch directory.
+weave_scratch=""
+if [[ -n "$transcript_path" && -f "$transcript_path" ]] && { [ -z "$weave_render_state" ] || [ "$weave_render_lock_status" -ne 0 ]; }; then
+  weave_scratch="$(mktemp -d 2>/dev/null)" || weave_scratch=""
+  [ -z "$weave_scratch" ] || trap 'rm -rf "$weave_scratch" 2>/dev/null' EXIT
+  weave_render_state="${weave_scratch:+$weave_scratch/transcript}"
+fi
+
+if [ -n "$weave_render_state" ]; then
+  weave_scan_transcript "$transcript_path" "$weave_render_state"
+  [ -z "$weave_scratch" ] || { rm -rf "$weave_scratch"; weave_render_state=""; }
   if [[ "$transcript_model" == "<synthetic>" ]]; then
+    # CC stamps message.model = "<synthetic>" on assistant turns it generated
+    # locally (errored requests, cancellations, tool-only stubs) instead of a
+    # real model id. Show that as "failure" rather than leaking the internal
+    # sentinel into the statusline.
     transcript_model="failure"
   else
     transcript_model="$(normalize_model "$transcript_model")"
   fi
-
-  # Fold acknowledged transitions in transcript order. Content-block copies and
-  # replayed outcome IDs are the same event, not a newer state change.
-  force_state="$(jq -nRr '
-    def model: type == "string" and test("^[A-Za-z0-9._:/-]{1,128}$");
-    def valid_command_outcome:
-      try (.version == 1 and (.id | type == "string" and test("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"))
-        and (.command | IN("force_model", "router_session", "router_models", "router_feedback", "loop_stop"))
-        and (.disposition | IN("accepted", "rejected"))
-        and (.pin.transition | IN("unchanged", "applied", "cleared"))
-        and (if .pin.transition == "unchanged" then true else
-          .command == "force_model" and .disposition == "accepted" end)
-        and (if .pin.transition == "applied" then (.pin.model | model)
-          and (.pin.provider | model)
-          and ((.pin.effort // "") | type == "string" and test("^[A-Za-z0-9_-]{0,32}$")) else true end)) catch false;
-    reduce (inputs | fromjson? | objects) as $entry ({seen:{}, pin:null};
-      if $entry.type != "assistant" or $entry.message.model != "weave-router" then .
-      elif ($entry.message | has("router_command")) then
-        $entry.message.router_command as $o |
-        if ($o | valid_command_outcome) and (.seen[$o.id] != true) then
-          .seen[$o.id] = true |
-          if $o.pin.transition == "applied" then
-            .pin = ($o.pin.model + (if ($o.pin.effort // "") == "" then "" else ":" + $o.pin.effort end))
-          elif $o.pin.transition == "cleared" then .pin = null else . end
-        else . end
-      else
-        ([$entry.message.content[]? | select(.type? == "text") | .text] | join(" ") | sub("^(?:✦ \\*\\*Weave Router\\*\\* →|Weave Router:)[[:space:]]*"; "")) as $t |
-        if ($t | test("^force-(model|parent) applied: [A-Za-z0-9._:/-]+")) then
-          .pin = ($t | capture("force-(?:model|parent) applied: (?<m>[A-Za-z0-9._:/-]+)").m)
-        elif ($t | test("^force-model cleared\\b")) then .pin = null else . end
-      end) | if .pin then "APPLIED " + .pin else "CLEARED" end
-    ' "$transcript_path" 2>/dev/null || true)"
   if [[ "$force_state" == APPLIED\ * ]]; then
     has_pin_record="true"
     last_pin_model="${force_state#APPLIED }"
   fi
-
-  # Missing prices leave the comparison unknown without hiding the model.
-  #
-  # Dedup note: CC writes one JSONL entry per *content block* in an
-  # assistant turn (text, text, tool_use → 3 entries), and every entry
-  # carries the same `message.usage`. Summing per-entry triple-counts the
-  # turn. We dedupe on (message.id, message.usage) before summing:
-  #   * For native Anthropic upstreams message.id is unique per turn, so
-  #     this collapses the content-block fan-out cleanly.
-  #   * For non-Anthropic upstreams that round-trip through the router's
-  #     translator, message.id can be a constant placeholder
-  #     ("msg_translated"); usage still differs per turn (input_tokens
-  #     grows), so the composite key keeps turns distinct. Two turns with
-  #     byte-identical id AND usage would still collapse, but that's a
-  #     genuine retry/duplicate we want to drop.
-  session_cost_difference="$(
-    jq -rs --argjson p "$prices" --arg requested "$requested_norm" '
-      [.[] | select(.type=="assistant" and .message.model!="<synthetic>" and .message.model!="weave-router")] |
-      unique_by([.message.id, .message.usage]) |
-      .[] |
-      .message as $m |
-      ($m.model // "" | sub("\\[[^]]*\\]$"; "") | sub("-[0-9]{8}$"; "")) as $rm |
-      {
-        in:    ($m.usage.input_tokens // 0),
-        out:   ($m.usage.output_tokens // 0),
-        cwrt:  ($m.usage.cache_creation_input_tokens // 0),
-        crd:   ($m.usage.cache_read_input_tokens // 0)
-      } as $t |
-      (if ($t.in + $t.out + $t.cwrt + $t.crd) == 0 then 0
-       else
-         ($p.input[$rm] // null)             as $rin  | ($p.output[$rm] // null)             as $rout |
-         ($p.cache_read[$rm] // null)        as $rcr  |
-         ($p.input[$requested] // null)      as $sin  | ($p.output[$requested] // null)      as $sout |
-         ($p.cache_read[$requested] // null) as $scr  |
-         if ($rin == null or $rout == null or $rcr == null or $sin == null or $sout == null or $scr == null) then null
-         else
-           (($t.in + 1.25 * $t.cwrt + $rcr * $t.crd) / 1000) as $routed_input_units |
-           (($t.in + 1.25 * $t.cwrt + $scr * $t.crd) / 1000) as $requested_input_units |
-           ($t.out / 1000)                                    as $output_units |
-           ($routed_input_units * $rin + $output_units * $rout)       as $routed_cost |
-           ($requested_input_units * $sin + $output_units * $sout)    as $requested_cost |
-           ($requested_cost - $routed_cost)
-         end
-       end) as $savings |
-      if $savings == null then "unknown" else $savings end
-    ' "$transcript_path" 2>/dev/null \
-    | awk 'BEGIN{s=0}
-           {if ($1 == "unknown") comparison_unknown=1; else s+=$1}
-           END{
-             if (NR == 0 || comparison_unknown) printf "unknown"; else printf "%.4f", s;
-           }'
-  )" || true
 fi
 
 # ---------- refresh when a model isn't in the pricing table ----------
@@ -9662,8 +9966,12 @@ weave_cache_status_line() {
 }
 weave_cache_status_line 2>/dev/null || true
 
-printf '%s%s%s' "$brand" "$(weave_channel_clause 2>/dev/null)" "$status_text"
-printf '%s' "$context_clause"
+rendered_line="$brand$(weave_channel_clause 2>/dev/null)$status_text$context_clause"
+printf '%s' "$rendered_line"
+if [ -n "$weave_render_state" ]; then
+  printf '%s' "$rendered_line" >"$weave_render_state.line.$$" 2>/dev/null \
+    && mv -f "$weave_render_state.line.$$" "$weave_render_state.line" 2>/dev/null
+fi
 STATUSLINE_EOF
 chmod +x "$statusline_file"
 printf '%s\n' "$CLAUDE_STATUSLINE_MARKER" >"$statusline_ownership_file"

@@ -791,7 +791,7 @@ func TestAnthropicSameFormat_MidConversationSystemOutputConfigHoistedBeforeDemot
 }
 
 func TestAnthropicSameFormat_DemotedSystemClearAtRemoved(t *testing.T) {
-	body := []byte(`{"model":"claude-fable-5-1","messages":[{"role":"user","content":"hi"},{"role":"assistant","content":"hello"},{"role":"user","content":"go"},{"role":"system","content":"turn note","clear_at":"next_user_message"}],"max_tokens":1024}`)
+	body := []byte(`{"model":"claude-fable-5-2","messages":[{"role":"user","content":"hi"},{"role":"assistant","content":"hello"},{"role":"user","content":"go"},{"role":"system","content":"turn note","clear_at":"next_user_message"}],"max_tokens":1024}`)
 	opts := translate.EmitOptions{
 		TargetModel:  "claude-opus-4-7",
 		Capabilities: router.Lookup("claude-opus-4-7"),
@@ -1752,8 +1752,8 @@ func TestAnthropicSameFormat_ForcedToolChoiceDowngradedForAutoOnlyModel(t *testi
 	} {
 		body := []byte(`{"model":"claude-opus-5","messages":[{"role":"user","content":"Perform a web search for the query: x"}],"max_tokens":1024,"tools":[{"type":"web_search_20260209","name":"web_search"}],"tool_choice":` + tc + `}`)
 		opts := translate.EmitOptions{
-			TargetModel:  "claude-fable-5-1",
-			Capabilities: router.Lookup("claude-fable-5-1"),
+			TargetModel:  "claude-fable-5-2",
+			Capabilities: router.Lookup("claude-fable-5-2"),
 		}
 		out := parseAndEmit(t, body, "anthropic", opts)
 		choice, _ := out["tool_choice"].(map[string]any)
@@ -1777,7 +1777,7 @@ func TestMythos52UsesAdaptiveThinkingAndAutoToolChoice(t *testing.T) {
 }
 
 func TestAnthropicSameFormat_ForcedToolChoicePreservedForCapableModel(t *testing.T) {
-	body := []byte(`{"model":"claude-fable-5-1","messages":[{"role":"user","content":"hi"}],"max_tokens":1024,"tools":[{"type":"web_search_20260209","name":"web_search"}],"tool_choice":{"type":"tool","name":"web_search"}}`)
+	body := []byte(`{"model":"claude-fable-5-2","messages":[{"role":"user","content":"hi"}],"max_tokens":1024,"tools":[{"type":"web_search_20260209","name":"web_search"}],"tool_choice":{"type":"tool","name":"web_search"}}`)
 	opts := translate.EmitOptions{
 		TargetModel:  "claude-opus-5",
 		Capabilities: router.Lookup("claude-opus-5"),
@@ -1797,8 +1797,8 @@ func TestOpenAIToAnthropic_ForcedToolChoiceDowngradedForAutoOnlyModel(t *testing
 		env, err := translate.ParseOpenAI(body)
 		require.NoError(t, err)
 		p, err := env.PrepareAnthropic(http.Header{}, translate.EmitOptions{
-			TargetModel:  "claude-fable-5-1",
-			Capabilities: router.Lookup("claude-fable-5-1"),
+			TargetModel:  "claude-fable-5-2",
+			Capabilities: router.Lookup("claude-fable-5-2"),
 		})
 		require.NoError(t, err)
 		assert.Equal(t, "auto", gjson.GetBytes(p.Body, "tool_choice.type").String(), tc)

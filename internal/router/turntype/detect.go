@@ -38,7 +38,10 @@ const promptSuggestionMarkerPhrase = "[suggestion mode: suggest what the user mi
 
 const codexAutoReviewModel = "codex-auto-review"
 
-const openCodeTitlePromptPrefix = "you are a title generator. you output only a thread title."
+var openCodeTitlePromptPrefixes = []string{
+	"you are a title generator. you output only a thread title.",
+	"you name conversations so the user can find them later in a list of past sessions.",
+}
 
 const openCodeTitleMaxMessages = 3
 
@@ -174,7 +177,7 @@ func isOpenCodeTitleGen(env *translate.RequestEnvelope, feats translate.RoutingF
 	if role := msgs[0].Role; role != "system" && role != "developer" {
 		return false
 	}
-	if !strings.HasPrefix(strings.ToLower(msgs[0].Text), openCodeTitlePromptPrefix) {
+	if !hasOpenCodeTitlePromptPrefix(msgs[0].Text) {
 		return false
 	}
 	for _, msg := range msgs[1:] {
@@ -183,6 +186,16 @@ func isOpenCodeTitleGen(env *translate.RequestEnvelope, feats translate.RoutingF
 		}
 	}
 	return true
+}
+
+func hasOpenCodeTitlePromptPrefix(text string) bool {
+	lower := strings.ToLower(text)
+	for _, prefix := range openCodeTitlePromptPrefixes {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func isCompaction(systemText, lastUserText string) bool {
@@ -231,14 +244,12 @@ func trailingMessageOpensWith(lastUserText, phrase string) bool {
 	return strings.HasPrefix(strings.ToLower(text), phrase)
 }
 
+func HasSubAgentMarker(metadataUserID, billingHeader string) bool {
+	return strings.HasPrefix(metadataUserID, "subagent:") || strings.Contains(billingHeader, subAgentSystemMarker)
+}
+
 func isSubAgentDispatch(metadataUserID, billingHeader, firstUserText, subAgentHint string) bool {
-	if subAgentHint != "" {
-		return true
-	}
-	if strings.HasPrefix(metadataUserID, "subagent:") {
-		return true
-	}
-	if strings.Contains(billingHeader, subAgentSystemMarker) {
+	if subAgentHint != "" || HasSubAgentMarker(metadataUserID, billingHeader) {
 		return true
 	}
 	const sniffLen = 64

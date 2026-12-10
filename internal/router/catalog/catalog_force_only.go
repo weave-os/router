@@ -26,10 +26,6 @@ var forceOnlyModels = []Model{
 		{Provider: providers.ProviderMiniMax, UpstreamID: "MiniMax-M4",
 			Price: Pricing{InputUSDPer1M: 0.800, OutputUSDPer1M: 3.100, CacheReadMultiplier: 0.05 / 0.800}},
 	}},
-	{ID: "inclusionai/ling-3.2-flash", Source: SourceOpenSource, ForceModelOnly: true, ContextWindow: 262_144, MaxOutputTokens: 32_768, Providers: []ProviderBinding{
-		{Provider: providers.ProviderDeepInfra, UpstreamID: "inclusionAI/Ling-3.2-flash",
-			Price: Pricing{InputUSDPer1M: 0.300, OutputUSDPer1M: 0.900, CacheReadMultiplier: 0.20}},
-	}},
 	{ID: "deepseek/deepseek-v4.1-flash-1017", Source: SourceOpenSource, ForceModelOnly: true, ContextWindow: 1_048_576, MaxOutputTokens: 131_072, Providers: []ProviderBinding{
 		{Provider: providers.ProviderFireworks, UpstreamID: "accounts/fireworks/models/deepseek-v4p1-flash-1017",
 			Price: Pricing{InputUSDPer1M: 0.300, OutputUSDPer1M: 1.200, CacheReadMultiplier: 0.006 / 0.300}},

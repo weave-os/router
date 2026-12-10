@@ -117,7 +117,7 @@ func (s *Service) planTranslation(req router.Request) TranslationPlan {
 		plan.Intrinsic = plan.Enforced
 		return plan
 	}
-	if len(constraints) > 0 {
+	if len(constraints) > 0 && !req.DecisionOnly {
 		plan.TargetFamily = constraints[0].TargetFamily
 		candidates := candidateProviders(req.EnabledProviders, s.engine.Clients().NameSet())
 		for _, constraint := range constraints {

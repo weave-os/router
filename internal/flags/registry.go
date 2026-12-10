@@ -356,7 +356,7 @@ var Registry = []Definition{
 	{
 		Key:            KeyRouteDecisionModels,
 		Kind:           KindString,
-		Description:    "Comma-separated catalog model IDs a compact POST /v1/route decision may return; routing and pin reuse are limited to them. Setting; default claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5.",
+		Description:    "Comma-separated catalog model IDs a compact POST /v1/route decision may return; routing and pin reuse are limited to them. Setting; default every model the deployment serves, limited by the installation's allowed models.",
 		OrgOverridable: true,
 	},
 }

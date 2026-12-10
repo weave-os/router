@@ -205,7 +205,7 @@ func (s *Service) passthroughDecision(ctx context.Context, req router.Request) (
 }
 
 func passthroughServedModel(ctx context.Context, req router.Request) string {
-	requested := clientRequestedModel(ctx, req.RequestedModel)
+	requested := catalog.CurrentModelID(clientRequestedModel(ctx, req.RequestedModel))
 	experimentArm := blindExperimentPassthroughActive(ctx) && !auth.RoutingPassthroughFrom(ctx) && !auth.ClientModelPassthroughFrom(ctx)
 	if !experimentArm {
 		return requested
@@ -280,7 +280,7 @@ func (s *Service) callerModelPassthroughDecision(ctx context.Context, req router
 		}, nil
 	}
 
-	binding, found := catalog.ResolveBindingWithCustom(req.RequestedModel, availableProviders, req.CustomBindings)
+	binding, found := catalog.ResolveBindingWithCustomPreferring(req.RequestedModel, availableProviders, req.CustomBindings, req.PreferredProvider)
 	if !found {
 		return router.Decision{}, fmt.Errorf("requested model %q has no available provider: %w", req.RequestedModel, router.ErrNoEligibleProvider)
 	}

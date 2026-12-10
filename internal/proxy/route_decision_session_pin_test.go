@@ -107,7 +107,7 @@ func TestRouteAnthropicRequest_CompactRoutesOnlyAmongTheContractModels(t *testin
 	store.pin = sessionpin.Pin{Provider: "openai", Model: "gpt-5", Reason: "cluster:v0.2", PinnedUntil: time.Now().Add(30 * time.Minute), FirstPinnedAt: time.Now().Add(-time.Minute)}
 	fr := &fakeRouter{decision: router.Decision{Provider: "anthropic", Model: "claude-sonnet-5-5", Reason: "cluster:v0.2"}}
 	svc := newPinSvc(fr, store)
-	ctx, headers := routeDecisionCtx(flags.RouteDecisionFormatCompact)
+	ctx, headers := routeDecisionRosterCtx(claudeRouteDecisionModels)
 
 	decision, err := svc.RouteAnthropicRequest(ctx, []byte(pinTestBody), headers)
 
@@ -139,7 +139,7 @@ func TestRouteAnthropicRequest_CompactRoutesAmongTheOrganizationsConfiguredModel
 func TestRouteAnthropicRequest_CompactRefusesWhenNoContractModelIsAllowed(t *testing.T) {
 	fr := &fakeRouter{decision: router.Decision{Provider: "openai", Model: "gpt-5", Reason: "cluster:v0.2"}}
 	svc := newPinSvc(fr, newFakePinStore())
-	ctx, headers := routeDecisionCtx(flags.RouteDecisionFormatCompact)
+	ctx, headers := routeDecisionRosterCtx(claudeRouteDecisionModels)
 	ctx = context.WithValue(ctx, requestcontext.InstallationAllowedModelsContextKey{}, []string{"gpt-5"})
 
 	_, err := svc.RouteAnthropicRequest(ctx, []byte(pinTestBody), headers)
@@ -191,7 +191,7 @@ func TestRouteAnthropicRequest_CompactKeysOpenCodeSessionsOnTheirNativeHeader(t 
 func TestRouteAnthropicRequest_CompactLimitsTheScorerOnADedicatedServingPlan(t *testing.T) {
 	fr := &fakeRouter{decision: router.Decision{Provider: "anthropic", Model: "claude-sonnet-5-5", Reason: "cluster:v0.2"}}
 	svc := newPinSvc(fr, newFakePinStore())
-	ctx, headers := routeDecisionCtx(flags.RouteDecisionFormatCompact)
+	ctx, headers := routeDecisionRosterCtx(claudeRouteDecisionModels)
 	ctx = requestcontext.WithServingIdentity(ctx, requestcontext.ServingIdentity{Plan: string(entitlement.PlanMax), StateNamespace: "synthetic-binding", ReleaseID: "synthetic-release", BindingID: "synthetic-binding"})
 
 	_, err := svc.RouteAnthropicRequest(ctx, []byte(pinTestBody), headers)

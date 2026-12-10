@@ -593,6 +593,55 @@ func TestDetectFromEnvelope_CodexTitleHintOverridesToolRegistry(t *testing.T) {
 		"the trusted native Codex shape must hard-pin even when the converted body carries tools")
 }
 
+func TestDetect_OpenCodeNamingPromptWithoutHeader(t *testing.T) {
+	const namingPrompt = "You name conversations so the user can find them later in a list of past sessions.\n\nYou will receive the first message of a conversation, or for an ongoing conversation its original request and recent messages. Reply with a title for it and nothing else: one line, no quotes, no trailing period, no label such as \"Title:\"."
+	prompt, err := json.Marshal(namingPrompt)
+	require.NoError(t, err)
+	promptJSON := string(prompt)
+	const tools = `"tools":[{"type":"function","name":"bash","parameters":{"type":"object"}}],`
+	openCode := turntype.OpenCodeCaller{IsClient: true}
+	tests := []struct {
+		name   string
+		body   string
+		caller turntype.OpenCodeCaller
+		want   turntype.TurnType
+	}{
+		{
+			name: "developer prompt and the wrapped first message",
+			body: `{"model":"auto","stream":true,"input":[
+				{"type":"message","role":"developer","content":` + promptJSON + `},
+				{"type":"message","role":"user","content":[{"type":"input_text","text":"Here is the first message of the conversation:\n\n<message>\nhow is auth implemented in this codebase?\n</message>\n\nReply with only the title."}]}]}`,
+			caller: openCode,
+			want:   turntype.TitleGen,
+		},
+		{
+			name: "same prompt with a tool registry stays main_loop",
+			body: `{"model":"auto","stream":true,` + tools + `"input":[
+				{"role":"developer","content":` + promptJSON + `},
+				{"role":"user","content":"who are you?"}]}`,
+			caller: openCode,
+			want:   turntype.MainLoop,
+		},
+		{
+			name: "the same body from another client stays main_loop",
+			body: `{"model":"auto","stream":true,"input":[
+				{"role":"developer","content":` + promptJSON + `},
+				{"role":"user","content":"who are you?"}]}`,
+			caller: turntype.OpenCodeCaller{},
+			want:   turntype.MainLoop,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			chat, _, _, err := translate.ResponsesToChatCompletions([]byte(tc.body))
+			require.NoError(t, err)
+			env, err := translate.ParseOpenAI(chat)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, turntype.Detect(env, env.RoutingFeatures(), "", tc.caller))
+		})
+	}
+}
+
 // OpenCode v2 title requests are identified by their native request prompt.
 func TestDetect_OpenCodeTitlePromptWithoutHeader(t *testing.T) {
 	const titlePrompt = "You are a title generator. You output ONLY a thread title. Nothing else.\n\n<task>\nGenerate a brief title that would help the user find this conversation later."

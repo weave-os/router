@@ -63,6 +63,9 @@ func (*fastModeInstallationRepo) UpdateAllowedModels(context.Context, string, st
 func (*fastModeInstallationRepo) UpdateExcludedProviders(context.Context, string, string, []string) error {
 	return errFastModeRepoNotUsed
 }
+func (*fastModeInstallationRepo) UpdatePreferredProvider(ctx context.Context, externalID, id string, provider string) error {
+	return nil
+}
 func (*fastModeInstallationRepo) UpdateRoutingPreference(context.Context, string, string, *float64) error {
 	return errFastModeRepoNotUsed
 }

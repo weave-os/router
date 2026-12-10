@@ -47,7 +47,7 @@
             "PolicyID": "main-anthropic-messages",
             "PolicyRevision": "3",
             "Purpose": "anthropic_messages",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "CatalogID": "claude-opus-4-7",
@@ -146,6 +146,7 @@
               null,
               1
             ],
+            "PolicyGroup": "golden-group",
             "Provider": "anthropic",
             "Reason": "hmm_policy",
             "Role": "default_mid_hmm_history",
@@ -281,7 +282,7 @@
             "PolicyID": "main-anthropic-messages",
             "PolicyRevision": "3",
             "Purpose": "anthropic_messages",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "CatalogID": "claude-opus-4-7",
@@ -390,6 +391,7 @@
                 "PromptTokens": 12
               }
             },
+            "PolicyGroup": "golden-group",
             "Provider": "anthropic",
             "Reason": "hmm_policy",
             "Role": "default_mid_hmm_history",
@@ -533,7 +535,7 @@
             "PolicyID": "main-anthropic-messages",
             "PolicyRevision": "3",
             "Purpose": "anthropic_messages",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "CatalogID": "claude-haiku-4-5",
@@ -641,6 +643,7 @@
                 "PromptTokens": 12
               }
             },
+            "PolicyGroup": "golden-group",
             "Provider": "anthropic",
             "Reason": "hmm_policy",
             "Role": "default_mid_hmm_history",

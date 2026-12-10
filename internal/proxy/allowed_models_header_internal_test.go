@@ -192,16 +192,16 @@ func TestReadmitForcedModel_KeepsPolicyExclusion(t *testing.T) {
 }
 
 func TestReadmitForcedModel_KeepsAdvisorPairingExclusion(t *testing.T) {
-	s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), routing: routingpolicy.New(nil).WithAvailableModels(map[string]struct{}{testSol: {}, "claude-fable-5-1": {}})}
+	s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), routing: routingpolicy.New(nil).WithAvailableModels(map[string]struct{}{testSol: {}, "claude-fable-5-2": {}})}
 	ctx := ctxWithRequestSubset(context.Background(), testSol)
 	env, err := translate.ParseAnthropic([]byte(`{"model":"claude-opus-5","max_tokens":16,"messages":[{"role":"user","content":"hi"}],"tools":[{"type":"advisor_20260301","name":"advisor","model":"claude-opus-5"}]}`))
 	require.NoError(t, err)
 	req := router.Request{Candidates: router.Candidates{ExcludedModels: s.excludedModelsForRequest(ctx)}}
-	require.Contains(t, req.Candidates.ExcludedModels, "claude-fable-5-1")
+	require.Contains(t, req.Candidates.ExcludedModels, "claude-fable-5-2")
 
-	pin := sessionpin.Pin{Model: "claude-fable-5-1", Provider: providers.ProviderAnthropic}
+	pin := sessionpin.Pin{Model: "claude-fable-5-2", Provider: providers.ProviderAnthropic}
 	got := s.readmitForcedModel(ctx, req, env, translate.RoutingFeatures{MaxTokens: 16}, pin)
-	assert.Contains(t, got, "claude-fable-5-1", "an opus-5 advisor cannot advise fable-5.1")
+	assert.Contains(t, got, "claude-fable-5-2", "an opus-5 advisor cannot advise fable-5.2")
 }
 
 func TestReadmitForcedModel_NoSubsetIsNoOp(t *testing.T) {
@@ -341,13 +341,13 @@ func TestForcedModelBinding_RouteDecisionRosterKeepsGatewayBypass(t *testing.T) 
 	s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), routing: routingpolicy.New(nil).WithAvailableModels(map[string]struct{}{testOpus: {}, gemini: {}})}
 	ctx := flags.WithOverrides(context.WithValue(gatewayKeyCtx(gemini), requestcontext.InstallationAllowedModelsContextKey{}, []string{testOpus}),
 		flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionModels: testOpus + "," + gemini}})
-	routeCtx, _, err := withRouteDecisionModels(ctx)
+	routeCtx, _, err := withRouteDecisionModels(ctx, nil)
 	require.NoError(t, err)
 
 	_, refusal := s.forcedModelBinding(routeCtx, gemini, providers.ProviderAnthropicGateway)
 	assert.Nil(t, refusal, "without x-weave-allowed-models a gateway force still bypasses the installation allowlist")
 
-	callerCtx, _, err := withRouteDecisionModels(ctxWithRequestSubset(ctx, testOpus))
+	callerCtx, _, err := withRouteDecisionModels(ctxWithRequestSubset(ctx, testOpus), nil)
 	require.NoError(t, err)
 	_, refusal = s.forcedModelBinding(callerCtx, gemini, providers.ProviderAnthropicGateway)
 	assert.NotNil(t, refusal, "x-weave-allowed-models still binds a gateway force")

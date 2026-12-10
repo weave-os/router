@@ -17,20 +17,26 @@ type BindingRequest struct {
 	ImageCount               int
 	UserForced               bool
 	ForceModel               bool
+	PreferredProvider        string
 }
 
 func OrderedBindings(req BindingRequest) []catalog.ProviderBinding {
 	decision := req.Decision
 	primary := catalog.ProviderBinding{Provider: decision.Provider}
+	if binding, known := catalog.BindingFor(decision.Model, decision.Provider); known && binding.ForceModelOnly && !req.UserForced && !req.ForceModel {
+		return nil
+	}
 	if req.DeploymentKeyedProviders == nil {
-		if binding, ok := catalog.BindingFor(decision.Model, decision.Provider); ok &&
-			!binding.AcceptsImageCount(req.ImageCount) && !req.UserForced {
-			return nil
+		if binding, ok := catalog.BindingFor(decision.Model, decision.Provider); ok {
+			if !binding.AcceptsImageCount(req.ImageCount) && !req.UserForced {
+				return nil
+			}
+			return []catalog.ProviderBinding{binding}
 		}
 		return []catalog.ProviderBinding{primary}
 	}
 	_, primaryExcluded := req.Excluded[decision.Provider]
-	indexedBindings, imagePrimaryExcluded, ok := imageCapableBindings(catalog.EnumerateBindings(decision.Model, eligibleProviders(req)), req)
+	indexedBindings, imagePrimaryExcluded, ok := imageCapableBindings(catalog.EnumerateBindingsForTurn(decision.Model, eligibleProviders(req), req.UserForced || req.ForceModel, req.PreferredProvider), req)
 	if !ok {
 		return nil
 	}
@@ -132,7 +138,17 @@ func imageCapableBindings(indexedBindings []catalog.IndexedBinding, req BindingR
 }
 
 func withPrimaryFirst(bindings []catalog.ProviderBinding, primary catalog.ProviderBinding, primaryExcluded bool) []catalog.ProviderBinding {
+	hydrated := primary
+	for _, b := range bindings {
+		if b.Provider == primary.Provider {
+			hydrated = b
+			break
+		}
+	}
 	if len(bindings) == 1 && !primaryExcluded {
+		if bindings[0].Provider == primary.Provider {
+			return []catalog.ProviderBinding{hydrated}
+		}
 		return []catalog.ProviderBinding{primary}
 	}
 	if bindings[0].Provider == primary.Provider {
@@ -141,7 +157,7 @@ func withPrimaryFirst(bindings []catalog.ProviderBinding, primary catalog.Provid
 	if primaryExcluded {
 		return bindings
 	}
-	out := []catalog.ProviderBinding{primary}
+	out := []catalog.ProviderBinding{hydrated}
 	for _, b := range bindings {
 		if b.Provider != primary.Provider {
 			out = append(out, b)

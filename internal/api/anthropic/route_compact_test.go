@@ -71,6 +71,16 @@ func TestRouteHandler_CompactOmitsEmptyEffort(t *testing.T) {
 	assert.Equal(t, map[string]any{"model": "claude-sonnet-5-5"}, got)
 }
 
+func TestRouteHandler_CompactMatchesDisabledThinkingExactly(t *testing.T) {
+	decision := router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-5-5", Effort: "high"}
+	body := `{"model":"weave-auto","max_tokens":16,"thinking":{"type":"Disabled"},"messages":[{"role":"user","content":"hi"}]}`
+
+	status, got := serveCompactRoute(t, &fakeRouter{decision: decision}, body)
+
+	require.Equal(t, http.StatusOK, status)
+	assert.Equal(t, map[string]any{"model": "claude-sonnet-5-5", "effort": "high"}, got)
+}
+
 func TestRouteHandler_CompactMapsThinkingOffToTheModelsMode(t *testing.T) {
 	decision := router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-5-5", Effort: "max"}
 	body := `{"model":"weave-auto","max_tokens":16,"thinking":{"type":"disabled"},"messages":[{"role":"user","content":"hi"}]}`
@@ -86,7 +96,7 @@ func TestRouteHandler_CompactRefusesModelsOutsideTheContract(t *testing.T) {
 		{Provider: providers.ProviderOpenAI, Model: "gpt-5", Effort: "high"},
 		{Provider: providers.ProviderAnthropic, Model: "claude-opus-4-8", Effort: "high"},
 	} {
-		status, got := serveCompactRoute(t, &fakeRouter{decision: decision}, compactRouteBody)
+		status, got := serveCompactRouteForModels(t, &fakeRouter{decision: decision}, "claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5", compactRouteBody)
 
 		require.Equal(t, http.StatusServiceUnavailable, status, decision.Model)
 		errObj, ok := got["error"].(map[string]any)
@@ -224,7 +234,7 @@ func (c *capturingAnthropicRouter) RouteAnthropicRequest(ctx context.Context, _ 
 func TestRouteHandler_ResolvesRouterUserForTelemetry(t *testing.T) {
 	users := &countingUserRepository{}
 	authSvc := auth.NewService(nil, nil, nil, users, nil, nil, nil)
-	capture := &capturingAnthropicRouter{result: router.RouteResult{Decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-5-5"}}}
+	capture := &capturingAnthropicRouter{result: router.RouteResult{Decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-5-5"}, DecisionModels: []string{"claude-sonnet-5-5"}}}
 
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
@@ -249,7 +259,7 @@ func TestRouteHandler_ResolvesRouterUserForTelemetry(t *testing.T) {
 func TestRouteHandler_UpstreamGatewayStripsEndUserMetadata(t *testing.T) {
 	users := &countingUserRepository{}
 	authSvc := auth.NewService(nil, nil, nil, users, nil, nil, nil)
-	capture := &capturingAnthropicRouter{result: router.RouteResult{Decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-5-5"}}}
+	capture := &capturingAnthropicRouter{result: router.RouteResult{Decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-5-5"}, DecisionModels: []string{"claude-sonnet-5-5"}}}
 
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()

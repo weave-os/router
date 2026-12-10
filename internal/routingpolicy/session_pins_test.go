@@ -142,3 +142,15 @@ func TestSessionPinsWriteRepinStoresAFreshPinForTheTarget(t *testing.T) {
 		Strategy: "hmm", TurnCount: 1, PinnedUntil: routingpolicy.PinExpiry("cyber-refusal-repin", now),
 	}, pin)
 }
+
+func TestSessionPinsLoadServesARetiredPinOnItsSuccessor(t *testing.T) {
+	ctx := strategyCtx()
+	store := newMemPinStore()
+	pins := routingpolicy.NewSessionPins(store, time.Now, router.StrategyFromContext(ctx))
+	store.pins[pinKey{sessionKey, "main"}] = sessionpin.Pin{Model: "claude-fable-5-1", Provider: "anthropic", Strategy: "hmm", Reason: translate.ReasonUserForceModel, PinnedUntil: routingpolicy.PinNeverExpires}
+
+	pin, active := pins.Load(ctx, sessionKey, "main")
+
+	require.True(t, active)
+	assert.Equal(t, "claude-fable-5-2", pin.Model, "a never-expiring pin written before a retirement serves the successor")
+}

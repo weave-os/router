@@ -224,3 +224,21 @@ func TestCodexEnrollmentIgnoresCallerProviderUserID(t *testing.T) {
 	require.Equal(t, "provider-user-1", account.ProviderUserID)
 	require.Equal(t, "shared-workspace", account.ExternalAccountID)
 }
+
+func TestAccessTokenEnrollmentRequiresABoundedExpiry(t *testing.T) {
+	farFuture := time.Now().AddDate(2, 0, 0)
+	expired := time.Now().Add(-time.Minute)
+	for name, expiresAt := range map[string]*time.Time{"missing expiry": nil, "far-future expiry": &farFuture, "expired": &expired} {
+		t.Run(name, func(t *testing.T) {
+			repo := &subscriptionAccountRepoStub{}
+			svc := NewService(nil, nil, nil, nil, NoOpAPIKeyCache{}, nil, time.Now).WithSubscriptionAccounts(repo)
+			_, err := svc.AddSubscriptionAccount(context.Background(), CreateSubscriptionAccountParams{
+				Owner: SubscriptionOwner{SubscriberID: "subscriber-1", APIKeyID: "key-1"}, Provider: SubscriptionProviderClaude,
+				ExternalAccountID: "acct-1:org-1", RefreshToken: []byte("synthetic-access-token"),
+				CredentialKind: SubscriptionCredentialAccessToken, CredentialExpiresAt: expiresAt,
+			})
+			require.Error(t, err)
+			require.Nil(t, repo.account)
+		})
+	}
+}
