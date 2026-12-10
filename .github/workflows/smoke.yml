@@ -65,7 +65,12 @@ jobs:
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             echo "smoke=true" >> "$GITHUB_OUTPUT"
           else
-            SELECTED=$(python3 scripts/agent_checks.py selected smoke --base "$BASE_SHA" --head "$HEAD_SHA")
+            selector="scripts/agent_checks.py"
+            if [ -n "$BASE_SHA" ] && git cat-file -e "${BASE_SHA}:scripts/agent_checks.py" 2>/dev/null; then
+              selector="$RUNNER_TEMP/agent_checks.py"
+              git show "${BASE_SHA}:scripts/agent_checks.py" > "$selector"
+            fi
+            SELECTED=$(python3 "$selector" selected smoke --base "$BASE_SHA" --head "$HEAD_SHA")
             echo "smoke=$SELECTED" >> "$GITHUB_OUTPUT"
           fi
 

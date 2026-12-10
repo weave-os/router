@@ -70,13 +70,21 @@ jobs:
               - '.github/workflows/**'
 
       # Push and workflow_dispatch runs have no base SHA, so the classifier
-      # gates the Go checks ON for them.
+      # gates the Go checks ON for them. On pull requests, execute the
+      # classifier from the base tree so a PR cannot weaken its own gate.
       - name: Classify Go relevance
         id: go-relevance
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: scripts/go_ci_relevance.sh changed "$BASE_SHA" "$HEAD_SHA" >>"$GITHUB_OUTPUT"
+        run: |
+          script="scripts/go_ci_relevance.sh"
+          if [ -n "$BASE_SHA" ] && git cat-file -e "${BASE_SHA}:scripts/go_ci_relevance.sh" 2>/dev/null; then
+            script="$RUNNER_TEMP/go_ci_relevance.sh"
+            git show "${BASE_SHA}:scripts/go_ci_relevance.sh" > "$script"
+            chmod +x "$script"
+          fi
+          "$script" changed "$BASE_SHA" "$HEAD_SHA" >>"$GITHUB_OUTPUT"
 
       # A squash merge whose tree and parent tree match the merged pull
       # request's tested merge commit reuses that run's Go checks.

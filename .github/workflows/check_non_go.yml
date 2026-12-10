@@ -29,7 +29,13 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           files_dir="$RUNNER_TEMP/changed-non-go"
-          scripts/changed_non_go_files.sh "$BASE_SHA" "$HEAD_SHA" "$files_dir"
+          script="scripts/changed_non_go_files.sh"
+          if [ -n "$BASE_SHA" ] && git cat-file -e "${BASE_SHA}:scripts/changed_non_go_files.sh" 2>/dev/null; then
+            script="$RUNNER_TEMP/changed_non_go_files.sh"
+            git show "${BASE_SHA}:scripts/changed_non_go_files.sh" > "$script"
+            chmod +x "$script"
+          fi
+          "$script" "$BASE_SHA" "$HEAD_SHA" "$files_dir"
 
           test -f "$files_dir/typescript-frontend" && echo "typescript_frontend=true" >>"$GITHUB_OUTPUT" || true
           test -f "$files_dir/typescript-pi" && echo "typescript_pi=true" >>"$GITHUB_OUTPUT" || true
