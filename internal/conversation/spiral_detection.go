@@ -163,4 +163,5 @@ func SpiralReasons(s SpiralSignals) []SpiralReason {
 
 var editToolNames = map[string]struct{}{
 	"Edit": {}, "Write": {}, "MultiEdit": {}, "NotebookEdit": {},
+	"replace": {}, "write_file": {},
 }

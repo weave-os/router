@@ -59,11 +59,8 @@ func geminiFunctionResponseIsErrored(fr gjson.Result) bool {
 		return true
 	}
 	var builder strings.Builder
-	appendJSONStrings(&builder, resp, toolResultErrorScanLimit)
+	appendJSONStrings(&builder, resp, toolResultErrorScanLimit, 0)
 	text := builder.String()
-	if len(text) > toolResultErrorScanLimit {
-		text = text[:toolResultErrorScanLimit]
-	}
 	for _, marker := range toolResultErrorMarkers {
 		if strings.Contains(text, marker) {
 			return true
@@ -98,8 +95,10 @@ func isTruthyGeminiErrorField(field gjson.Result) bool {
 	}
 }
 
-func appendJSONStrings(builder *strings.Builder, value gjson.Result, limit int) {
-	if builder.Len() >= limit {
+const maxJSONScanDepth = 32
+
+func appendJSONStrings(builder *strings.Builder, value gjson.Result, limit, depth int) {
+	if builder.Len() >= limit || depth > maxJSONScanDepth {
 		return
 	}
 	switch {
@@ -107,13 +106,32 @@ func appendJSONStrings(builder *strings.Builder, value gjson.Result, limit int) 
 		if builder.Len() > 0 {
 			builder.WriteByte('\n')
 		}
-		builder.WriteString(value.String())
+		remaining := limit - builder.Len()
+		if remaining <= 0 {
+			return
+		}
+		text := value.String()
+		if len(text) > remaining {
+			text = text[:remaining]
+		}
+		builder.WriteString(text)
 	case value.IsObject() || value.IsArray():
 		value.ForEach(func(_, child gjson.Result) bool {
-			appendJSONStrings(builder, child, limit)
+			appendJSONStrings(builder, child, limit, depth+1)
 			return builder.Len() < limit
 		})
 	}
+}
+
+type geminiOutcomePendingCall struct {
+	index int
+	id    string
+}
+
+type geminiOutcomePendingCalls struct {
+	byID          map[string]int
+	unnamedByName map[string][]int
+	withIDByName  map[string][]geminiOutcomePendingCall
 }
 
 func geminiAssistantToolCallOutcomes(body []byte) []ToolCallOutcome {
@@ -122,8 +140,11 @@ func geminiAssistantToolCallOutcomes(body []byte) []ToolCallOutcome {
 		return nil
 	}
 	var out []ToolCallOutcome
-	pendingByID := make(map[string]int)
-	pendingByName := make(map[string][]int)
+	pending := &geminiOutcomePendingCalls{
+		byID:          make(map[string]int),
+		unnamedByName: make(map[string][]int),
+		withIDByName:  make(map[string][]geminiOutcomePendingCall),
+	}
 	contents.ForEach(func(_, content gjson.Result) bool {
 		parts := content.Get("parts")
 		if !parts.IsArray() {
@@ -131,18 +152,18 @@ func geminiAssistantToolCallOutcomes(body []byte) []ToolCallOutcome {
 		}
 		role := content.Get("role").String()
 		if role == "model" {
-			recordGeminiModelCalls(parts, &out, pendingByID, pendingByName)
+			recordGeminiModelCalls(parts, &out, pending)
 			return true
 		}
 		if isGeminiToolResponseRole(role) {
-			resolveGeminiFunctionResponses(parts, out, pendingByID, pendingByName)
+			resolveGeminiFunctionResponses(parts, out, pending)
 		}
 		return true
 	})
 	return out
 }
 
-func recordGeminiModelCalls(parts gjson.Result, out *[]ToolCallOutcome, pendingByID map[string]int, pendingByName map[string][]int) {
+func recordGeminiModelCalls(parts gjson.Result, out *[]ToolCallOutcome, pending *geminiOutcomePendingCalls) {
 	parts.ForEach(func(_, part gjson.Result) bool {
 		fc := extractGeminiFunctionCall(part)
 		if !fc.Exists() {
@@ -155,20 +176,22 @@ func recordGeminiModelCalls(parts gjson.Result, out *[]ToolCallOutcome, pendingB
 		idx := len(*out)
 		*out = append(*out, ToolCallOutcome{Name: name})
 		if id := fc.Get("id").String(); id != "" {
-			pendingByID[id] = idx
+			pending.byID[id] = idx
+			pending.withIDByName[name] = append(pending.withIDByName[name], geminiOutcomePendingCall{index: idx, id: id})
+			return true
 		}
-		pendingByName[name] = append(pendingByName[name], idx)
+		pending.unnamedByName[name] = append(pending.unnamedByName[name], idx)
 		return true
 	})
 }
 
-func resolveGeminiFunctionResponses(parts gjson.Result, out []ToolCallOutcome, pendingByID map[string]int, pendingByName map[string][]int) {
+func resolveGeminiFunctionResponses(parts gjson.Result, out []ToolCallOutcome, pending *geminiOutcomePendingCalls) {
 	parts.ForEach(func(_, part gjson.Result) bool {
 		fr := extractGeminiFunctionResponse(part)
 		if !fr.Exists() {
 			return true
 		}
-		idx, found := matchGeminiPendingCall(fr, out, pendingByID, pendingByName)
+		idx, found := matchGeminiPendingCall(fr, out, pending)
 		if !found {
 			return true
 		}
@@ -178,25 +201,36 @@ func resolveGeminiFunctionResponses(parts gjson.Result, out []ToolCallOutcome, p
 	})
 }
 
-func matchGeminiPendingCall(fr gjson.Result, out []ToolCallOutcome, pendingByID map[string]int, pendingByName map[string][]int) (int, bool) {
+func matchGeminiPendingCall(fr gjson.Result, out []ToolCallOutcome, pending *geminiOutcomePendingCalls) (int, bool) {
 	if id := fr.Get("id").String(); id != "" {
-		if idx, ok := pendingByID[id]; ok && !out[idx].Resolved {
-			delete(pendingByID, id)
+		if idx, ok := pending.byID[id]; ok && !out[idx].Resolved {
+			delete(pending.byID, id)
 			return idx, true
 		}
 		return 0, false
 	}
 	name := fr.Get("name").String()
-	queue := pendingByName[name]
-	for len(queue) > 0 {
-		idx := queue[0]
-		queue = queue[1:]
+	unnamed := pending.unnamedByName[name]
+	for len(unnamed) > 0 {
+		idx := unnamed[0]
+		unnamed = unnamed[1:]
 		if !out[idx].Resolved {
-			pendingByName[name] = queue
+			pending.unnamedByName[name] = unnamed
 			return idx, true
 		}
 	}
-	pendingByName[name] = queue
+	pending.unnamedByName[name] = unnamed
+	withID := pending.withIDByName[name]
+	for len(withID) > 0 {
+		candidate := withID[0]
+		withID = withID[1:]
+		if !out[candidate.index].Resolved {
+			delete(pending.byID, candidate.id)
+			pending.withIDByName[name] = withID
+			return candidate.index, true
+		}
+	}
+	pending.withIDByName[name] = withID
 	return 0, false
 }
 
@@ -223,9 +257,10 @@ func geminiAssistantToolCallFilePaths(body []byte) []ToolCallFilePath {
 			if name == "" {
 				return true
 			}
-			path := fc.Get("args.file_path").String()
+			args := geminiFunctionCallArgs(fc)
+			path := args.Get("file_path").String()
 			if path == "" {
-				path = fc.Get("args.notebook_path").String()
+				path = args.Get("notebook_path").String()
 			}
 			if path == "" {
 				return true

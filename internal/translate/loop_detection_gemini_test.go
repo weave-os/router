@@ -10,35 +10,31 @@ import (
 )
 
 func TestAssistantToolCallSignatures_Gemini(t *testing.T) {
-	body := mustMarshalJSON(t, map[string]any{
-		"model": "gemini-2.5-pro",
-		"contents": []any{
-			map[string]any{"role": "user", "parts": []any{map[string]any{"text": "do stuff"}}},
-			map[string]any{"role": "model", "parts": []any{
-				map[string]any{"functionCall": map[string]any{"name": "ls", "args": map[string]any{"path": "/tmp", "all": true}}},
-			}},
-			map[string]any{"role": "user", "parts": []any{
-				map[string]any{"functionResponse": map[string]any{"name": "ls", "response": map[string]any{"output": "a"}}},
-			}},
-			map[string]any{"role": "model", "parts": []any{
-				map[string]any{"function_call": map[string]any{"name": "ls", "args": map[string]any{"all": true, "path": "/tmp"}}},
-				map[string]any{"text": "ignore me"},
-				map[string]any{"functionCall": map[string]any{"name": "read", "args": map[string]any{"path": "/etc/hosts"}}},
-			}},
-		},
-	})
+	body := []byte(`{"model":"gemini-2.5-pro","contents":[` +
+		`{"role":"user","parts":[{"text":"do stuff"}]},` +
+		`{"role":"model","parts":[{"functionCall":{"name":"ls","args":{"path":"/tmp","all":true}}}]},` +
+		`{"role":"user","parts":[{"functionResponse":{"name":"ls","response":{"output":"a"}}}]},` +
+		`{"role":"model","parts":[` +
+		`{"function_call":{"name":"ls","args":{"all":true,"path":"/tmp"}}},` +
+		`{"function_call":{"name":"ls","arguments":"{\"all\":true,\"path\":\"/tmp\"}"}},` +
+		`{"text":"ignore me"},` +
+		`{"functionCall":{"name":"read","args":{"path":"/etc/hosts"}}}` +
+		`]}` +
+		`]}`)
 	env, err := translate.ParseGemini(body)
 	require.NoError(t, err)
 
 	sigs := env.AssistantToolCallSignatures()
-	require.Len(t, sigs, 3)
+	require.Len(t, sigs, 4)
 	assert.Equal(t, "ls", sigs[0].Name)
 	assert.Equal(t, "ls", sigs[1].Name)
-	assert.Equal(t, "read", sigs[2].Name)
-	assert.Equal(t, sigs[0].InputHash, sigs[1].InputHash, "identical args with different key order must produce identical hash")
-	assert.NotEqual(t, sigs[1].InputHash, sigs[2].InputHash, "different tool args must produce different hash")
+	assert.Equal(t, "ls", sigs[2].Name)
+	assert.Equal(t, "read", sigs[3].Name)
+	assert.Equal(t, sigs[0].InputHash, sigs[1].InputHash, "identical args with different wire key order must produce identical hash")
+	assert.Equal(t, sigs[0].InputHash, sigs[2].InputHash, "legacy function_call.arguments JSON string must hash identically")
+	assert.NotEqual(t, sigs[2].InputHash, sigs[3].InputHash, "different tool args must produce different hash")
 
-	preview := env.AssistantToolCallArgsPreview(1, 200)
+	preview := env.AssistantToolCallArgsPreview(2, 200)
 	require.Len(t, preview, 2)
 	assert.Contains(t, preview[0], "ls:")
 	assert.Contains(t, preview[1], "read:")
@@ -76,8 +72,7 @@ func TestAssistantToolCallSignatures_GeminiUserTextResetsAndInjectedDoesNot(t *t
 					map[string]any{"functionCall": map[string]any{"name": "ls", "args": map[string]any{"path": "/tmp"}}},
 				}},
 				map[string]any{"parts": []any{
-					map[string]any{"functionResponse": map[string]any{"name": "ls", "response": map[string]any{"ok": true}}},
-					map[string]any{"text": "now check hosts"},
+					map[string]any{"functionResponse": nil, "text": "now check hosts"},
 				}},
 				map[string]any{"role": "model", "parts": []any{
 					map[string]any{"functionCall": map[string]any{"name": "read", "args": map[string]any{"path": "/etc/hosts"}}},

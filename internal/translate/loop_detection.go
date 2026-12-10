@@ -179,7 +179,7 @@ func geminiAssistantToolCallEntries(body []byte) []assistantToolCallEntry {
 			if name == "" {
 				return true
 			}
-			args := fc.Get("args")
+			args := geminiFunctionCallArgs(fc)
 			if !isMeaningfulInput(args) {
 				return true
 			}
@@ -191,18 +191,50 @@ func geminiAssistantToolCallEntries(body []byte) []assistantToolCallEntry {
 	return entries
 }
 
+func geminiFunctionCallArgs(fc gjson.Result) gjson.Result {
+	if args := fc.Get("args"); args.Exists() {
+		return args
+	}
+	arguments := fc.Get("arguments")
+	if !arguments.Exists() {
+		return gjson.Result{}
+	}
+	if arguments.Type == gjson.String {
+		return gjson.Parse(arguments.String())
+	}
+	return arguments
+}
+
+func isNonEmptyJSONObject(value gjson.Result) bool {
+	if !value.Exists() || !value.IsObject() {
+		return false
+	}
+	nonEmpty := false
+	value.ForEach(func(_, _ gjson.Result) bool {
+		nonEmpty = true
+		return false
+	})
+	return nonEmpty
+}
+
 func extractGeminiFunctionCall(part gjson.Result) gjson.Result {
-	if fc := part.Get("functionCall"); fc.Exists() {
+	if fc := part.Get("functionCall"); isNonEmptyJSONObject(fc) {
 		return fc
 	}
-	return part.Get("function_call")
+	if fc := part.Get("function_call"); isNonEmptyJSONObject(fc) {
+		return fc
+	}
+	return gjson.Result{}
 }
 
 func extractGeminiFunctionResponse(part gjson.Result) gjson.Result {
-	if fr := part.Get("functionResponse"); fr.Exists() {
+	if fr := part.Get("functionResponse"); isNonEmptyJSONObject(fr) {
 		return fr
 	}
-	return part.Get("function_response")
+	if fr := part.Get("function_response"); isNonEmptyJSONObject(fr) {
+		return fr
+	}
+	return gjson.Result{}
 }
 
 func geminiUserPromptTextGJSON(parts gjson.Result) string {
