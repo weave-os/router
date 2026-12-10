@@ -22,7 +22,11 @@ preservation so its upstream validation is not bypassed by dropping the field.
 
 In `enforce` mode this requirement uses the existing Anthropic-native provider
 constraint. In `off` and `shadow` it records the
-`restricted_tool_callers_native_required` diagnostic without filtering providers.
+`restricted_tool_callers_native_required` diagnostic for incompatible providers
+and does not filter providers on its own. When another requirement already
+enforces the plan, for example a search turn that keeps `CitationsOrSearch`,
+providers are still filtered and this diagnostic is marked enforced with the
+rest of the plan.
 It remains set when search scoping releases the separate `CitationsOrSearch`
 requirement on an advertised-only turn. Native tool declarations and other
 requirements keep their existing rollout behavior.
