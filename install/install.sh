@@ -557,7 +557,7 @@ refuse_if_symlink() {
 # Project credential files must remain private even when .gitignore already
 # contains them: ignoring a tracked file does not remove it from the index.
 refuse_tracked_credential_files() {
-  local dir="$1" rel="$2" label="$3" probe top git_error tracked magic=literal
+  local dir="$1" relative="$2" label="$3" probe top git_output tracked magic=literal
   probe="$dir"
   if ! command -v git >/dev/null 2>&1; then
     while :; do
@@ -570,15 +570,15 @@ refuse_tracked_credential_files() {
       exit 1
     done
   fi
-  if ! git_error="$(LC_ALL=C git -C "$dir" rev-parse --show-toplevel 2>&1)"; then
-    case "$git_error" in
+  if ! git_output="$(LC_ALL=C git -C "$dir" rev-parse --show-toplevel 2>&1)"; then
+    case "$git_output" in
       *'not a git repository'*) return 0 ;;
     esac
     err "Cannot safely inspect the Git index for $label; refusing to write."
     exit 1
   fi
-  top="$git_error"
-  case "$dir" in "$top") probe="$rel" ;; "$top"/*) probe="${dir#"$top"/}/$rel" ;; *) probe="$rel" ;; esac
+  top="$git_output"
+  case "$dir" in "$top") probe="$relative" ;; "$top"/*) probe="${dir#"$top"/}/$relative" ;; *) probe="$relative" ;; esac
   [ "$(git -C "$top" config --bool core.ignorecase 2>/dev/null)" != true ] || magic="literal,icase"
   if ! tracked="$(git -C "$top" ls-files -- ":($magic)$probe" 2>/dev/null)"; then
     err "Cannot safely inspect the Git index for $label; refusing to write."
@@ -644,7 +644,7 @@ check_credential_file() {
   file_dir="$(dirname "$probe")"
   file_relative="${probe##*/}"
   while [ ! -d "$file_dir" ]; do file_relative="${file_dir##*/}/$file_relative"; file_dir="$(dirname "$file_dir")"; done
-  if ! probe="$(cd -P "$file_dir" 2>/dev/null && pwd)" || [ -z "$probe" ]; then
+  if ! probe="$(cd -P "$file_dir" 2>/dev/null && pwd)"; then
     err "Cannot safely inspect the Git index for $relative; refusing to write."
     exit 1
   fi
@@ -653,6 +653,10 @@ check_credential_file() {
   fi
   while :; do
     if [ -e "$probe/.git" ] || [ -L "$probe/.git" ]; then
+      if command -v git >/dev/null 2>&1 && ! git -C "$probe" rev-parse --show-toplevel >/dev/null 2>&1; then
+        err "Cannot safely inspect the Git index for $relative; refusing to write."
+        exit 1
+      fi
       refuse_tracked_credential_files "$probe" "$file_relative" "$relative"
     fi
     [ "$probe" = / ] && break
