@@ -33,6 +33,11 @@ func (s loggedSession) turns() []routingpolicy.SwitchReplayTurn {
 	return turns
 }
 
+type requestInSession struct {
+	session sessionID
+	request string
+}
+
 type recordPosition struct{ session, record int }
 
 type shadowLog struct {
@@ -48,7 +53,7 @@ func readShadowLog(input io.Reader) (shadowLog, error) {
 	hash := sha256.New()
 	reader := bufio.NewReader(io.TeeReader(input, hash))
 	position := make(map[sessionID]int)
-	requests := make(map[string]recordPosition)
+	requests := make(map[requestInSession]recordPosition)
 	for number := 1; ; number++ {
 		line, readErr := reader.ReadBytes('\n')
 		if readErr != nil && !errors.Is(readErr, io.EOF) {
@@ -72,7 +77,7 @@ func readShadowLog(input io.Reader) (shadowLog, error) {
 	return log, nil
 }
 
-func (l *shadowLog) add(number int, record routingpolicy.SwitchShadowRecord, isShadow bool, position map[sessionID]int, requests map[string]recordPosition) {
+func (l *shadowLog) add(number int, record routingpolicy.SwitchShadowRecord, isShadow bool, position map[sessionID]int, requests map[requestInSession]recordPosition) {
 	if !isShadow {
 		l.otherLines++
 		return
@@ -81,19 +86,20 @@ func (l *shadowLog) add(number int, record routingpolicy.SwitchShadowRecord, isS
 		l.sideRequests++
 		return
 	}
-	if earlier, seen := requests[record.RequestID]; seen && record.RequestID != "" {
+	id := sessionID{Installation: record.InstallationID, Session: record.SessionKey, Role: record.Role}
+	request := requestInSession{session: id, request: record.RequestID}
+	if earlier, seen := requests[request]; seen && record.RequestID != "" {
 		l.duplicates++
 		l.keepFinalSelection(earlier, record)
 		return
 	}
-	id := sessionID{Installation: record.InstallationID, Session: record.SessionKey, Role: record.Role}
 	at, known := position[id]
 	if !known {
 		at = len(l.sessions)
 		position[id] = at
 		l.sessions = append(l.sessions, loggedSession{id: id, firstLine: number})
 	}
-	requests[record.RequestID] = recordPosition{session: at, record: len(l.sessions[at].records)}
+	requests[request] = recordPosition{session: at, record: len(l.sessions[at].records)}
 	l.sessions[at].records = append(l.sessions[at].records, record)
 }
 

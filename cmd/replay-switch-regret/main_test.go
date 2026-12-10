@@ -133,6 +133,15 @@ func TestHelpIsNotAFailure(t *testing.T) {
 	assert.Contains(t, usage.String(), "-downgrade-horizons")
 }
 
+func TestARequestIDSharedByTwoSessionsKeepsBoth(t *testing.T) {
+	output := runReport(t, "-input", writeLog(t,
+		shadowLine("a", "r1", 1, 1, "claude-sonnet-5-5"),
+		shadowLine("b", "r1", 2, 1, "claude-opus-5-5"),
+	))
+	assert.Equal(t, 2, output.Sessions)
+	assert.Zero(t, output.Excluded.DuplicateRequests)
+}
+
 func TestUnratedModelsAreExcludedAndCounted(t *testing.T) {
 	output := runReport(t, "-input", writeLog(t,
 		shadowLine("priced", "r1", 1, 1, "claude-sonnet-5-5"),
