@@ -33,7 +33,7 @@ func (s *Service) holdSessionOffSubscriptionPool(ctx context.Context, provider, 
 	observability.FromContext(ctx).Info("Session held off subscription pool after capacity failure", "pool", pool, "hold", subscriptionSessionHold)
 }
 
-func (s *Service) holdSessionOffThrottledPool(ctx context.Context, provider, model string, err error) {
+func holdSessionOffThrottledPool(ctx context.Context, s *Service, provider, model string, err error) {
 	owner := sessionHoldOwner(ctx)
 	pool, compatible := credentials.ManagedSubscriptionProviderFromUpstream(provider, model)
 	if owner == "" || !compatible || !errors.Is(err, credentials.ErrLinkedSeatsThrottled) {
