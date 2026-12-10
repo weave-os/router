@@ -149,6 +149,74 @@ func TestModelDiscoveryAddressClassification(t *testing.T) {
 	}
 }
 
+// Transition and special-purpose blocks are not globally routable, so an
+// upstream must never be dialed at them. Several of these can carry an
+// embedded IPv4 or IPv6 target, which is how they slip a metadata or private
+// address past a plain prefix check.
+func TestModelDiscoveryRejectsTransitionAndSpecialPurposeRanges(t *testing.T) {
+	for _, address := range []string{
+		// Reject both NAT64 prefixes outright, regardless of the embedded IPv4 target.
+		"64:ff9b::a9fe:a9fe",
+		"64:ff9b::808:808",
+		"64:ff9b:1::1",
+		// Reject 6to4, which embeds the destination IPv4 in bits 16..47.
+		"2002:0a00:0001::1",
+		// Reject Teredo addresses in the transition prefix; the last 32 bits
+		// carry the bitwise-inverted client IPv4 (here 169.254.169.254).
+		"2001:0000:4136:e378:8000:63bf:5601:5601",
+		"2001::1",
+		// Reject the IPv4-compatible (::/96) and IPv4-translated (0:ffff::/96)
+		// forms: they embed an IPv4 destination a metadata address can occupy.
+		"::a9fe:a9fe",
+		"::169.254.169.254",
+		"0:ffff::a9fe:a9fe",
+		"0:ffff::169.254.169.254",
+		// IPv4 special-purpose ranges. 192.0.0.9 and 192.0.0.10 are the only
+		// globally reachable members of 192.0.0.0/24 and are covered by
+		// TestModelDiscoveryKeepsAdjacentPublicRanges instead.
+		"192.0.0.1",
+		"192.0.0.8",
+		"192.0.0.11",
+		"192.0.0.170",
+		"198.18.0.1",
+		"198.19.255.255",
+		"192.88.99.1",
+		// IPv6 special-purpose ranges.
+		"100::1",
+		"2001:2::1",
+		"2001:db8::1",
+		"3fff::1",
+		"5f00::1",
+		"fec0::1",
+		// Apply the IPv4 policy to IPv4-mapped IPv6 addresses.
+		"::ffff:192.0.0.170",
+		"::ffff:198.18.0.1",
+	} {
+		address := netip.MustParseAddr(address)
+		assert.False(t, isPublicAddr(address), address.String())
+	}
+}
+
+// Public unicast addresses that sit next to, or inside, a rejected range stay
+// dialable: the guard must not over-block. 192.0.0.9/10 are the two members of
+// 192.0.0.0/24 that IANA marks globally reachable (PCP and TURN anycast), so
+// the registry, not the enclosing prefix, is the authority for them.
+func TestModelDiscoveryKeepsAdjacentPublicRanges(t *testing.T) {
+	for _, address := range []string{
+		"192.0.0.9",            // Port Control Protocol anycast, inside 192.0.0.0/24
+		"192.0.0.10",           // TURN anycast, inside 192.0.0.0/24
+		"192.0.1.1",            // just past 192.0.0.0/24
+		"198.17.255.255",       // just below 198.18.0.0/15
+		"198.20.0.1",           // just above 198.18.0.0/15
+		"2001:4860:4860::8888", // Google DNS, not Teredo
+		"2003::1",              // just past 2002::/16 (6to4)
+		"2606:4700:4700::1111",
+	} {
+		address := netip.MustParseAddr(address)
+		assert.True(t, isPublicAddr(address), address.String())
+	}
+}
+
 func TestModelDiscoveryRejectsRestrictedAndMixedDNSAnswersBeforeDial(t *testing.T) {
 	var sinkRequests atomic.Int32
 	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

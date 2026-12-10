@@ -12,7 +12,11 @@ HTTP/2 connections are pinged after `DefaultH2ReadIdleTimeout` so a half-open co
 
 ## Egress policy
 
-When upstream egress is restricted (managed deployments by default), the dialer's `Control` hook refuses any address outside the public internet after DNS resolution, so a hostname is judged on what it resolves to at dial time. Environment proxies are ignored on restricted transports because a proxied dial connects to the proxy, which would make the policy look enforced when it is not. Model discovery always uses the same destination policy, validates every resolved address and dials a validated IP directly. Besides the stdlib loopback/private/link-local predicates, `0.0.0.0/8`, `100.64.0.0/10` (CGNAT) and `240.0.0.0/4` (reserved, including broadcast) are refused.
+When upstream egress is restricted (managed deployments by default), the dialer's `Control` hook refuses any address outside the public internet after DNS resolution, so a hostname is judged on what it resolves to at dial time. Environment proxies are ignored on restricted transports because a proxied dial connects to the proxy, which would make the policy look enforced when it is not. Model discovery always uses the same destination policy, validates every resolved address and dials a validated IP directly.
+
+Besides the stdlib loopback/private/link-local predicates, the following are refused because none of them is a valid upstream destination: `0.0.0.0/8`, `100.64.0.0/10` (CGNAT), `240.0.0.0/4` (reserved, including broadcast), `192.0.0.0/24` (IETF protocol assignments), `198.18.0.0/15` (benchmarking) and `192.88.99.0/24` (6to4 relay anycast); the IPv6 special-purpose blocks `100::/64`, `2001:2::/48`, `2001:db8::/32`, `3fff::/20`, `5f00::/16` and `fec0::/10`; and the transition blocks `64:ff9b::/96`, `64:ff9b:1::/48`, `2002::/16`, `2001::/32`, `::/96` (IPv4-compatible) and `0:ffff::/96` (IPv4-translated). The transition blocks can carry an embedded destination IPv4, so they would otherwise let a caller aim an upstream at loopback, private or metadata space.
+
+Two addresses inside `192.0.0.0/24` stay dialable because IANA marks them globally reachable: `192.0.0.9` and `192.0.0.10` (anycast for Port Control Protocol and TURN). The registry, not the enclosing prefix, is the authority for a special-purpose block's members, so those two are carved out explicitly; everything else in the block, including `192.0.0.1`, `192.0.0.8` and `192.0.0.170`, is refused.
 
 ## Stream watchdogs
 

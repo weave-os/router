@@ -116,6 +116,35 @@ func (p *modelDiscoveryPolicy) resolve(ctx context.Context, host string) ([]neti
 	return p.resolver.LookupNetIP(ctx, "ip", host)
 }
 
+var embeddedTargetTransitionPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("2001::/32"),
+	netip.MustParsePrefix("::/96"),
+	netip.MustParsePrefix("0:ffff::/96"),
+}
+
+var ipv4SpecialPurposePrefixes = []netip.Prefix{
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("192.88.99.0/24"),
+}
+
+var ipv6SpecialPurposePrefixes = []netip.Prefix{
+	netip.MustParsePrefix("100::/64"),
+	netip.MustParsePrefix("2001:2::/48"),
+	netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("3fff::/20"),
+	netip.MustParsePrefix("5f00::/16"),
+	netip.MustParsePrefix("fec0::/10"),
+}
+
+var globallyReachableSpecialPurposeOverrides = []netip.Prefix{
+	netip.MustParsePrefix("192.0.0.9/32"),
+	netip.MustParsePrefix("192.0.0.10/32"),
+}
+
 func isPublicAddr(address netip.Addr) bool {
 	address = address.Unmap()
 	if !address.IsValid() || address.IsLoopback() || address.IsPrivate() || address.IsLinkLocalUnicast() ||
@@ -127,8 +156,21 @@ func isPublicAddr(address netip.Addr) bool {
 		if bytes[0] == 0 || (bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127) || bytes[0] >= 240 {
 			return false
 		}
+		if inAnyPrefix(globallyReachableSpecialPurposeOverrides, address) {
+			return true
+		}
+		return !inAnyPrefix(ipv4SpecialPurposePrefixes, address)
 	}
-	return true
+	return !inAnyPrefix(embeddedTargetTransitionPrefixes, address) && !inAnyPrefix(ipv6SpecialPurposePrefixes, address)
+}
+
+func inAnyPrefix(prefixes []netip.Prefix, address netip.Addr) bool {
+	for _, prefix := range prefixes {
+		if prefix.Contains(address) {
+			return true
+		}
+	}
+	return false
 }
 
 func parseModelDiscoveryPrivateOrigins(raw string) (map[string]struct{}, error) {
