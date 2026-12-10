@@ -186,9 +186,11 @@ func TestCodexImageRequest_RejectsUnknownOperation(t *testing.T) {
 type linkedCodexSeat struct {
 	cooled      []string
 	cooledUntil time.Time
+	leases      int
 }
 
 func (l *linkedCodexSeat) Lease(context.Context, auth.SubscriptionOwner, subscriptions.Provider, string) (subscriptions.Lease, bool, error) {
+	l.leases++
 	return subscriptions.Lease{AccountID: "seat-1", OwnerID: "owner-1", AccessToken: "linked-token", ProviderAccount: "linked-account", State: auth.SubscriptionAccountStateActive}, true, nil
 }
 
@@ -312,17 +314,22 @@ func TestCodexImageRequest_RefusesWhenOpenAIIsExcluded(t *testing.T) {
 	for name, tc := range cases {
 		for _, operation := range []string{ingress.CodexImageGenerations, ingress.CodexImageEdits} {
 			t.Run(name+"/"+operation, func(t *testing.T) {
-				upstream := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					t.Errorf("an excluded provider must not receive image requests, got %s", r.URL.Path)
+					if r.URL.Path == "/wham/usage" {
+						_, _ = w.Write([]byte(allowedCodexQuota))
+					}
 				}))
 				defer upstream.Close()
 				client := openai.NewClient("deployment-key", upstream.URL)
 				client.SetCodexBaseURL(upstream.URL + "/codex")
-				svc := proxy.WithStrategyPorts(proxy.NewService(&fakeRouter{}, dispatch.NewClients(map[string]providers.Client{providers.ProviderOpenAI: client}), nil, nil, false, providers.ProviderOpenAI, "gpt-5.6-sol", nil), hmm.ServingPorts()).WithManagedSubscriptions(&linkedCodexSeat{}).WithExcludedProvidersOverride(tc.override)
+				seat := &linkedCodexSeat{}
+				svc := proxy.WithStrategyPorts(proxy.NewService(&fakeRouter{}, dispatch.NewClients(map[string]providers.Client{providers.ProviderOpenAI: client}), nil, nil, false, providers.ProviderOpenAI, "gpt-5.6-sol", nil), hmm.ServingPorts()).WithManagedSubscriptions(seat).WithExcludedProvidersOverride(tc.override)
 
 				err := proxy.NewCodexImages(svc).ForwardWithCallerCredential(tc.ctx, tc.headers, operation, []byte(`{"model":"gpt-image-2","prompt":"a red square"}`), httptest.NewRecorder())
 
 				require.ErrorIs(t, err, ingress.ErrCodexImagesProviderExcluded)
+				assert.Zero(t, seat.leases, "an excluded provider must not lease a linked seat")
 			})
 		}
 	}
