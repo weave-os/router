@@ -29,7 +29,7 @@ func CacheablePrefixTokens(pin sessionpin.Pin, total int, prefixBroken bool) (in
 		return 0, false
 	}
 	share := min(1.0, float64(cached)/float64(prior))
-	return int(share * float64(total)), true
+	return min(prior, int(share*float64(total))), true
 }
 
 func PriorPromptTokens(pin sessionpin.Pin) int {
