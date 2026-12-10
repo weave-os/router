@@ -67,7 +67,7 @@ func (r *Router) Route(ctx context.Context, req router.Request) (router.Decision
 	if !session.escalated {
 		questions = append(questions, QuestionCallComplexity)
 	}
-	if task == "" {
+	if task == "" && !session.escalated {
 		questions = append(questions, QuestionTaskComplexity)
 	}
 	if checkpoint && !session.escalated {
