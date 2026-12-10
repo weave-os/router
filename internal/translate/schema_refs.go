@@ -106,6 +106,9 @@ func resolveSchemaRefs(node any, defs map[string]any, visited map[string]struct{
 		}
 		out := make(map[string]any, len(v))
 		for k, child := range v {
+			if depth == 0 && (k == "$defs" || k == "definitions") {
+				continue
+			}
 			out[k] = resolveSchemaRefs(child, defs, visited, depth+1, budget)
 			if budget.exceeded {
 				return node
@@ -158,7 +161,7 @@ func resolveGeminiSingleRef(ref string, defs map[string]any, visiting map[string
 }
 
 func resolveGeminiSchemaRefs(v any, defs map[string]any, visiting map[string]struct{}, path string, depth int, budget *schemaRefBudget) (any, error) {
-	if !budget.visit(depth) {
+	if len(defs) > 0 && !budget.visit(depth) {
 		return nil, fmt.Errorf("%w at %s: schema reference expansion exceeds limit", ErrGeminiSchemaIncompatible, path)
 	}
 	switch node := v.(type) {

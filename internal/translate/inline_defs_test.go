@@ -286,3 +286,33 @@ func TestInlineSchemaDefs_UnresolvedRefDoesNotShareMap(t *testing.T) {
 		t.Fatalf("preserved unresolved refs share underlying map: %#v", b)
 	}
 }
+
+func TestInlineSchemaDefs_UnusedLargeDefsDoNotExhaustBudget(t *testing.T) {
+	in := billionLaughsSchema(20)
+	in["properties"] = map[string]any{
+		"ok": map[string]any{"$ref": "#/$defs/used"},
+	}
+	in["$defs"].(map[string]any)["used"] = map[string]any{"type": "string"}
+	out := mustAs[map[string]any](t, inlineSchemaDefs(in))
+	if _, hasDefs := out["$defs"]; hasDefs {
+		t.Fatalf("expected unused $defs to be stripped when used refs fit in budget")
+	}
+	got := mustAs[map[string]any](t, mustAs[map[string]any](t, out["properties"])["ok"])
+	if got["type"] != "string" {
+		t.Fatalf("expected used ref to be inlined, got %#v", got)
+	}
+}
+
+func TestInlineGeminiSchemaRefs_RefFreeLargeSchemaNotRejected(t *testing.T) {
+	// Nested object deeper than maxSchemaRefDepth (64) with no $defs/$ref should still pass.
+	cur := map[string]any{"type": "string"}
+	for i := 0; i < 70; i++ {
+		cur = map[string]any{
+			"type":       "object",
+			"properties": map[string]any{"n": cur},
+		}
+	}
+	if _, err := inlineGeminiSchemaRefs(cur); err != nil {
+		t.Fatalf("expected ref-free deep schema to succeed, got %v", err)
+	}
+}
