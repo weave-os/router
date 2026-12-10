@@ -63,6 +63,9 @@ type settlementRowFacts struct {
 	deviceID             string
 	clientSessionID      string
 	clientApp            string
+	credentialKeyPrefix  string
+	credentialKeySuffix  string
+	credentialSource     string
 }
 
 func settlementTelemetryRow(ctx context.Context, s *Service, f settlementRowFacts) turnrecord.InsertTelemetryParams {
@@ -135,6 +138,9 @@ func settlementTelemetryRow(ctx context.Context, s *Service, f settlementRowFact
 		ErrorClass:             f.errorClass,
 		FailureOwner:           f.failureOwner,
 		LatestToolCallCounts:   f.latestToolCallCounts,
+		CredentialKeyPrefix:    f.credentialKeyPrefix,
+		CredentialKeySuffix:    f.credentialKeySuffix,
+		CredentialSource:       f.credentialSource,
 	}
 	applySettlementSurfaceFields(ctx, &row, f)
 	return row

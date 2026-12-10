@@ -157,8 +157,8 @@ func fireChatTelemetry(ctx context.Context, s *Service, t *chatFinishedTurn, usa
 			errorClass:   classifyTurnError(t.proxyErr, t.respSummary.StopReason, t.respSummary.InvalidToolArgsBlocks),
 			failureOwner: turnFailureOwnerAfterFinish(ctx, t.proxyErr, classifyTurnError(t.proxyErr, t.respSummary.StopReason, t.respSummary.InvalidToolArgsBlocks), t.respSummary.UpstreamFinishReason),
 			deviceID:     t.facts.Client.DeviceID, clientSessionID: t.facts.Client.SessionID, clientApp: t.facts.Client.TelemetryClientApp(),
+			credentialKeyPrefix: credentialKeyPrefix, credentialKeySuffix: credentialKeySuffix, credentialSource: credSource,
 		})
-		telOAI.CredentialKeyPrefix, telOAI.CredentialKeySuffix, telOAI.CredentialSource = credentialKeyPrefix, credentialKeySuffix, credSource
 		applyServedTurnTelemetry(ctx, s.strategyPorts, &telOAI, t.routeRes, t.decision, t.effortServed)
 		settlementFire(ctx, s, &telOAI, billable, subscriberSettlement)
 	}

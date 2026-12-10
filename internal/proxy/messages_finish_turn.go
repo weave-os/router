@@ -191,9 +191,9 @@ func messagesSubscriberTelemetry(ctx context.Context, s *Service, t *messagesFin
 			failureOwner:         turnFailureOwnerAfterFinish(ctx, t.proxyErr, classifyTurnError(t.proxyErr, t.respSummary.StopReason, t.respSummary.InvalidToolArgsBlocks), usage.terminalFinishReason),
 			latestToolCallCounts: t.inboundLatestToolCalls,
 			deviceID:             t.facts.Client.DeviceID, clientSessionID: t.facts.Client.SessionID, clientApp: t.facts.Client.TelemetryClientApp(),
+			credentialKeyPrefix: credentialKeyPrefix, credentialKeySuffix: credentialKeySuffix, credentialSource: credSource,
 		})
 		tel.DegenerateShadow = boolPtrOrNil(degenerateShadow)
-		tel.CredentialKeyPrefix, tel.CredentialKeySuffix, tel.CredentialSource = credentialKeyPrefix, credentialKeySuffix, credSource
 		applyServedTurnTelemetry(ctx, s.strategyPorts, &tel, t.routeRes, t.decision, t.effortServed)
 		signalTurn := t.tt == turntype.MainLoop || t.tt == turntype.ToolResult
 		applyTurnSignalTelemetry(&tel, t.inboundSpiralSignals, t.inboundSpiralReasons,

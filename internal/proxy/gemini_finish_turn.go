@@ -109,10 +109,8 @@ func geminiSubscriberTelemetry(ctx context.Context, s *Service, t *geminiFinishe
 			toolResultBytes: toolResultBytesPtr(t.inboundLastUser, t.tt), userPrompt: &t.inboundUserPrompt,
 			errorClass: errorClass, failureOwner: turnFailureOwnerFor(ctx, t.proxyErr, errorClass),
 			deviceID: t.facts.Client.DeviceID, clientSessionID: t.facts.Client.SessionID, clientApp: t.facts.Client.TelemetryClientApp(),
+			credentialKeyPrefix: credentialKeyPrefix, credentialKeySuffix: credentialKeySuffix, credentialSource: credentialSource,
 		})
-		telemetryParams.CredentialKeyPrefix = credentialKeyPrefix
-		telemetryParams.CredentialKeySuffix = credentialKeySuffix
-		telemetryParams.CredentialSource = credentialSource
 		applyServedTurnTelemetry(ctx, s.strategyPorts, &telemetryParams, t.routeRes, t.decision, t.effortServed)
 		subscriberTelemetry = &telemetryParams
 	}

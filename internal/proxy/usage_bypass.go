@@ -365,10 +365,8 @@ func (s *Service) bypassToAnthropic(
 			failureOwner:         turnFailureOwnerFor(ctx, outcomeErr, classifyTurnError(outcomeErr, stopReason, 0)),
 			latestToolCallCounts: latestToolCallCountsJSON(env),
 			deviceID:             clientID.DeviceID, clientSessionID: clientID.SessionID, clientApp: clientID.TelemetryClientApp(),
+			credentialKeyPrefix: credentialKeyPrefix, credentialKeySuffix: credentialKeySuffix, credentialSource: credSource,
 		})
-		telemetryParams.CredentialKeyPrefix = credentialKeyPrefix
-		telemetryParams.CredentialKeySuffix = credentialKeySuffix
-		telemetryParams.CredentialSource = credSource
 		applyBlindExperimentTelemetry(ctx, &telemetryParams, &routingpolicy.TurnRoute{Decision: decision, UsageBypass: true})
 		applyPolicyPinTelemetry(ctx, &telemetryParams, nil)
 		applySubscriberTelemetry(ctx, &telemetryParams)
