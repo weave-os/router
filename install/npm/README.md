@@ -92,6 +92,8 @@ npx @weave-os/router --uninstall                       # Claude Code, user scope
 npx @weave-os/router --uninstall --codex               # Codex, user scope
 npx @weave-os/router --uninstall --opencode            # opencode, user scope
 npx @weave-os/router --uninstall --pi                  # pi, user scope
+npx @weave-os/router --uninstall --copilot             # GitHub Copilot CLI, user scope
+npx @weave-os/router --uninstall --antigravity         # Antigravity CLI, user scope
 npx @weave-os/router --uninstall --scope project       # Claude Code, inside the repo
 npx @weave-os/router --uninstall --codex --scope project
 ```

@@ -1115,16 +1115,24 @@ if [ "$target" = "antigravity" ]; then
     fi
   fi
   if [ -f "$antigravity_settings_file" ]; then
-    rm -f "$antigravity_settings_file"
-    ok "Removed $antigravity_settings_file"
+    if [ "$(tr -d ' \t\r\n' <"$antigravity_settings_file" 2>/dev/null)" = '{"modelProvider":"gemini"}' ]; then
+      rm -f "$antigravity_settings_file"
+      ok "Removed $antigravity_settings_file"
+    else
+      warn "Leaving user-owned $antigravity_settings_file untouched."
+    fi
   fi
   if [ -f "$antigravity_key_file" ]; then
     rm -f "$antigravity_key_file"
     ok "Removed $antigravity_key_file"
   fi
   rmdir "$(dirname "$antigravity_key_file")" 2>/dev/null || true
-  rmdir "$(dirname "$antigravity_launcher")" 2>/dev/null || true
-  rmdir "$antigravity_base/.weave" 2>/dev/null || true
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*)
+      rmdir "$(dirname "$antigravity_launcher")" 2>/dev/null || true
+      rmdir "$antigravity_base/.weave" 2>/dev/null || true
+      ;;
+  esac
   antigravity_path_marker='# Weave Router: run agy through the router (npx @weave-os/router --uninstall --antigravity removes it)'
   if [ -z "$install_dir" ]; then
     for antigravity_rc in "${ZDOTDIR:-$HOME}/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do

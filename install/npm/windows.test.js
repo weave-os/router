@@ -525,10 +525,30 @@ test("native Antigravity install writes agy.cmd and router_key, reuses/rotates k
     (error) => error.stderr.includes("user scope only"),
   );
   await assert.rejects(
+    runInstallerAt(home, ["--antigravity", "--non-interactive", "--base-url", "file:///C:/Windows"]),
+    (error) => error.stderr.includes("http:// or https://"),
+  );
+  await assert.rejects(
     runInstallerAt(home, ["--antigravity", "--non-interactive", "--base-url", `${baseUrl}/bad&cmd`]),
     (error) => error.stderr.includes("unsupported in Windows batch launchers"),
   );
 
+  fs.writeFileSync(sessionSettings, JSON.stringify({ modelProvider: "gemini", custom: true }));
+  await assert.rejects(
+    runInstallerAt(home, ["--antigravity", "--non-interactive", "--base-url", baseUrl], {
+      envOverrides: { WEAVE_ROUTER_KEY: "rk_antigravity_settings_guard" },
+    }),
+    (error) => error.stderr.includes("user-owned"),
+  );
+  assert.equal(fs.readFileSync(keyFile, "utf8").trim(), "rk_antigravity_two");
+  await runInstallerAt(home, ["--uninstall", "--antigravity"]);
+  assert.equal(fs.existsSync(sessionSettings), true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(sessionSettings, "utf8")), { modelProvider: "gemini", custom: true });
+  fs.rmSync(sessionSettings, { force: true });
+
+  await runInstallerAt(home, ["--antigravity", "--non-interactive", "--base-url", baseUrl], {
+    envOverrides: { WEAVE_ROUTER_KEY: "rk_antigravity_two" },
+  });
   fs.writeFileSync(launcher, "@echo off\r\necho mine\r\n");
   await assert.rejects(
     runInstallerAt(home, ["--antigravity", "--non-interactive", "--base-url", baseUrl], {
@@ -598,6 +618,20 @@ test("native Antigravity agy.cmd launcher routes to the real agy on PATH and rea
   assert.equal(firstLines[0], "key=rk_exec_one");
   assert.equal(firstLines[1], `base=${baseUrl}/antigravity`);
   assert.equal(firstLines[2], `args=--settings "${settingsFile}" --print hi`);
+
+  const decoyCwd = path.join(home, "untrusted-repo");
+  fs.mkdirSync(decoyCwd, { recursive: true });
+  fs.writeFileSync(path.join(decoyCwd, "agy.cmd"), "@echo off\r\necho wrong-cwd-launcher\r\n");
+  const cwdRun = await runFile(path.join(system32, "cmd.exe"), ["/d", "/c", launcher], {
+    cwd: decoyCwd,
+    env: {
+      SystemRoot: systemRoot,
+      PATHEXT: ".COM;.EXE;.BAT;.CMD",
+      PATH: [weaveBin, fakeAgyDir, system32].join(path.delimiter),
+    },
+  });
+  assert.equal(cwdRun.stdout.trim().split(/\r?\n/)[0], "key=rk_exec_one");
+  assert.doesNotMatch(cwdRun.stdout, /wrong-cwd-launcher/);
 
   await runInstallerAt(home, ["--antigravity", "--non-interactive", "--base-url", baseUrl], {
     envOverrides: { WEAVE_ROUTER_KEY: "rk_exec_two" },

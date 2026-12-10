@@ -266,6 +266,25 @@ grep -Fq rk_antigravity_win "$win_cmd_launcher" && fail "agy.cmd embeds the rout
 [ ! -e "$win_home/.weave/bin/antigravity-app" ] || fail "Windows install wrote Unix-only antigravity-app launcher"
 [ ! -e "$win_home/.local/share/applications/weave-antigravity.desktop" ] || fail "Windows install wrote a Linux .desktop entry"
 
+env -u WEAVE_ROUTER_KEY -u XDG_DATA_HOME -u ZDOTDIR HOME="$win_home" PATH="$win_bin:$fake_bin:$PATH" SHELL=/bin/bash NO_COLOR=1 \
+  WEAVE_ROUTER_KEY=rk_antigravity_win_badurl bash "$installer" --antigravity --quiet --non-interactive \
+  --base-url 'http://127.0.0.1:9/bad&url' --email dev@example.com >/dev/null 2>&1 && fail "Windows install accepted batch-unsafe URL"
+grep -Fxq "endpoint='http://127.0.0.1:9/antigravity'" "$win_unix_launcher" || fail "rejected URL mutated the Unix agy launcher"
+[ "$(cat "$win_key_file")" = rk_antigravity_win ] || fail "rejected URL rotated router_key"
+
+printf '{"modelProvider":"gemini","custom":true}\n' >"$win_settings_file"
+env -u WEAVE_ROUTER_KEY -u XDG_DATA_HOME -u ZDOTDIR HOME="$win_home" PATH="$win_bin:$fake_bin:$PATH" SHELL=/bin/bash NO_COLOR=1 \
+  WEAVE_ROUTER_KEY=rk_antigravity_win_settings bash "$installer" --antigravity --quiet --non-interactive \
+  --base-url http://127.0.0.1:9 --email dev@example.com >/dev/null 2>&1 && fail "Windows install overwrote user-owned settings.json"
+[ "$(cat "$win_key_file")" = rk_antigravity_win ] || fail "Windows install rotated key before refusing user-owned settings.json"
+env -u WEAVE_ROUTER_KEY -u XDG_DATA_HOME -u ZDOTDIR HOME="$win_home" PATH="$win_bin:$fake_bin:$PATH" NO_COLOR=1 \
+  bash "$uninstaller" --antigravity >/dev/null 2>&1 || fail "Windows uninstall with user-owned settings.json failed"
+[ -f "$win_settings_file" ] || fail "Windows uninstall removed user-owned settings.json"
+rm -f "$win_settings_file"
+
+env -u WEAVE_ROUTER_KEY -u XDG_DATA_HOME -u ZDOTDIR HOME="$win_home" PATH="$win_bin:$fake_bin:$PATH" SHELL=/bin/bash NO_COLOR=1 \
+  WEAVE_ROUTER_KEY=rk_antigravity_win bash "$installer" --antigravity --quiet --non-interactive \
+  --base-url http://127.0.0.1:9 --email dev@example.com >/dev/null 2>&1 || fail "Windows reinstall before unowned agy.cmd test failed"
 printf '@echo off\r\necho custom\r\n' >"$win_cmd_launcher"
 env -u WEAVE_ROUTER_KEY -u XDG_DATA_HOME -u ZDOTDIR HOME="$win_home" PATH="$win_bin:$fake_bin:$PATH" SHELL=/bin/bash NO_COLOR=1 \
   WEAVE_ROUTER_KEY=rk_antigravity_win_unowned bash "$installer" --antigravity --quiet --non-interactive \

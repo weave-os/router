@@ -2902,18 +2902,23 @@ is_windows_bash() {
   esac
 }
 
+is_managed_antigravity_settings() {
+  local content
+  [ -f "$1" ] || return 1
+  content="$(tr -d ' \t\r\n' <"$1" 2>/dev/null)" || return 1
+  [ "$content" = '{"modelProvider":"gemini"}' ]
+}
+
 # write_antigravity_cmd_launcher writes agy.cmd and a session settings file so
 # PowerShell and CMD users can run agy through the router on Windows.
 write_antigravity_cmd_launcher() {
   local launcher="$1" settings_file="$2" endpoint="$3" tmp settings_tmp
-  case "$endpoint" in
-    *"'"*|*'"'*|*'&'*|*'|'*|*'<'*|*'>'*|*'%'*|*'^'*|*'!'*|*$'\r'*|*$'\n'*)
-      err "Router URL contains characters unsupported in Windows batch launchers: $endpoint"
-      exit 2
-      ;;
-  esac
   if [ -e "$launcher" ] && ! grep -Fq "$WEAVE_ANTIGRAVITY_LAUNCHER_MARKER" "$launcher" 2>/dev/null; then
     err "Refusing to overwrite user-owned $launcher."
+    exit 1
+  fi
+  if [ -e "$settings_file" ] && ! is_managed_antigravity_settings "$settings_file"; then
+    err "Refusing to overwrite user-owned $settings_file."
     exit 1
   fi
   settings_tmp="$(mktemp "$(dirname "$settings_file")/.settings.json.XXXXXX")"
@@ -2942,7 +2947,7 @@ write_antigravity_cmd_launcher() {
     'if not exist "%WHERE_EXE%" set "WHERE_EXE=where"' \
     'set "FINDSTR_EXE=%SystemRoot%\System32\findstr.exe"' \
     'if not exist "%FINDSTR_EXE%" set "FINDSTR_EXE=findstr"' \
-    'for /f "usebackq delims=" %%I in (`"%WHERE_EXE%" agy 2^>nul`) do call :check_candidate "%%~fI" "%%~dpI" "%%~xI"' \
+    'for /f "usebackq delims=" %%I in (`"%WHERE_EXE%" $PATH:agy 2^>nul`) do call :check_candidate "%%~fI" "%%~dpI" "%%~xI"' \
     'if not defined REAL_AGY (' \
     '  echo agy: the Antigravity CLI is not on PATH 1>&2' \
     '  endlocal & exit /b 127' \
@@ -8369,8 +8374,25 @@ fi
 
 if [ "$target" = "antigravity" ]; then
   if is_windows_bash; then
+    case "$base_url" in
+      http://*|https://*) ;;
+      *)
+        err "Router URL must be an http:// or https:// URL: $base_url"
+        exit 2
+        ;;
+    esac
+    case "$base_url" in
+      *"'"*|*'"'*|*'&'*|*'|'*|*'<'*|*'>'*|*'%'*|*'^'*|*'!'*|*$'\r'*|*$'\n'*)
+        err "Router URL contains characters unsupported in Windows batch launchers: $base_url"
+        exit 2
+        ;;
+    esac
     if [ -e "$antigravity_cmd_launcher" ] && ! grep -Fq "$WEAVE_ANTIGRAVITY_LAUNCHER_MARKER" "$antigravity_cmd_launcher" 2>/dev/null; then
       err "Refusing to overwrite user-owned $antigravity_cmd_launcher."
+      exit 1
+    fi
+    if [ -e "$antigravity_settings_file" ] && ! is_managed_antigravity_settings "$antigravity_settings_file"; then
+      err "Refusing to overwrite user-owned $antigravity_settings_file."
       exit 1
     fi
   else

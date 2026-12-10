@@ -22,6 +22,17 @@ const claudeAttribution = {
 const legacyAttributionPR = "🤖 Generated with [Weave Router](https://router.workweave.ai)";
 const antigravityLauncherMarker = "# Weave Router Antigravity launcher.";
 const antigravityAppMarker = "Weave Router Antigravity App launcher.";
+const antigravityManagedSettings = { modelProvider: "gemini" };
+
+function isManagedAntigravitySettings(filePath) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    const keys = parsed && !Array.isArray(parsed) && typeof parsed === "object" ? Object.keys(parsed) : [];
+    return keys.length === 1 && keys[0] === "modelProvider" && parsed.modelProvider === "gemini";
+  } catch {
+    return false;
+  }
+}
 
 let patchToml;
 
@@ -408,11 +419,17 @@ function installCopilot(paths, baseUrl, key, email, requestedWire) {
 
 function installAntigravity(paths, baseUrl, key) {
   const endpoint = `${baseUrl}/antigravity`;
+  if (!/^https?:$/.test(safeUrlProtocol(endpoint))) {
+    throw new Error(`Router URL must be an http:// or https:// URL: ${baseUrl}`);
+  }
   if (/[\r\n'"&|<>%^!]/.test(endpoint)) {
     throw new Error(`Router URL contains characters unsupported in Windows batch launchers: ${endpoint}`);
   }
   if (fs.existsSync(paths.config) && !readText(paths.config).includes(antigravityLauncherMarker)) {
     throw new Error(`Refusing to overwrite user-owned ${paths.config}.`);
+  }
+  if (fs.existsSync(paths.settings) && !isManagedAntigravitySettings(paths.settings)) {
+    throw new Error(`Refusing to overwrite user-owned ${paths.settings}.`);
   }
   const launcherLines = [
     "@echo off",
@@ -434,7 +451,7 @@ function installAntigravity(paths, baseUrl, key) {
     'if not exist "%WHERE_EXE%" set "WHERE_EXE=where"',
     'set "FINDSTR_EXE=%SystemRoot%\\System32\\findstr.exe"',
     'if not exist "%FINDSTR_EXE%" set "FINDSTR_EXE=findstr"',
-    'for /f "usebackq delims=" %%I in (`"%WHERE_EXE%" agy 2^>nul`) do call :check_candidate "%%~fI" "%%~dpI" "%%~xI"',
+    'for /f "usebackq delims=" %%I in (`"%WHERE_EXE%" $PATH:agy 2^>nul`) do call :check_candidate "%%~fI" "%%~dpI" "%%~xI"',
     "if not defined REAL_AGY (",
     "  echo agy: the Antigravity CLI is not on PATH 1>&2",
     "  endlocal & exit /b 127",
@@ -467,7 +484,7 @@ function installAntigravity(paths, baseUrl, key) {
     "goto :eof",
     "",
   ];
-  writeJson(paths.settings, { modelProvider: "gemini" });
+  writeJson(paths.settings, antigravityManagedSettings);
   writeText(paths.config, launcherLines.join("\r\n"), 0o755);
   writeText(paths.keyFile, `${key}\n`, 0o600);
 }
@@ -583,7 +600,10 @@ function uninstall(paths, target) {
       else console.warn(`Leaving user-owned ${filePath} untouched.`);
     }
     fs.rmSync(paths.keyFile, { force: true });
-    fs.rmSync(paths.settings, { force: true });
+    if (fs.existsSync(paths.settings)) {
+      if (isManagedAntigravitySettings(paths.settings)) fs.rmSync(paths.settings, { force: true });
+      else console.warn(`Leaving user-owned ${paths.settings} untouched.`);
+    }
     for (const dir of [path.dirname(paths.keyFile), path.dirname(paths.config), path.dirname(path.dirname(paths.keyFile))]) {
       try { fs.rmdirSync(dir); } catch {}
     }
