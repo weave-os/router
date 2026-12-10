@@ -248,10 +248,7 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 	effortServed := s.resolveEffort(ctx, decision, opts.Capabilities, routeRes.EscalateEffort)
 	effortServed.Apply(&opts)
 
-	if s.claudeSubscriptionExhausted(ctx, r.Header) {
-		ctx = credentials.WithSuppressedClaudeSubscription(ctx)
-		ctx = withExhaustedPlanReconnectNudge(ctx, claudeSubscriptionReconnectNudge(ctx, r.Header, s.credentials.UsageObserver), &s.credentials, decision.Provider, decision.Model)
-	}
+	ctx = suppressExhaustedClaudePlan(ctx, s, r.Header, decision)
 	ctx = s.resolveCredentials(ctx, decision.Provider, decision.Model, r.Header)
 	opts.FastMode = fastModeForAttempt(ctx, decision.Model, decision.Provider)
 

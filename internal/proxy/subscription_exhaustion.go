@@ -8,10 +8,27 @@ import (
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/credentials/usage"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/router"
 )
 
 func (s *Service) claudeSubscriptionExhausted(ctx context.Context, headers http.Header) bool {
 	return ownClaudeLoginRejected(ctx, headers, s.credentials.UsageObserver) && !credentials.PickedModelOnOwnPlan(ctx) || s.anthropicSubscriptionObservedExhausted(ctx, headers)
+}
+
+func suppressExhaustedClaudePlan(ctx context.Context, s *Service, headers http.Header, decision router.Decision) context.Context {
+	if !s.claudeSubscriptionExhausted(ctx, headers) {
+		return ctx
+	}
+	ctx = credentials.WithSuppressedClaudeSubscription(ctx)
+	return withExhaustedPlanReconnectNudge(ctx, claudeSubscriptionReconnectNudge(ctx, headers, s.credentials.UsageObserver), &s.credentials, decision.Provider, decision.Model)
+}
+
+func suppressExhaustedCodexPlan(ctx context.Context, s *Service, headers http.Header, decision router.Decision) context.Context {
+	if !s.codexSubscriptionExhausted(ctx, headers) {
+		return ctx
+	}
+	ctx = credentials.WithSuppressedCodexSubscription(ctx)
+	return withExhaustedPlanReconnectNudge(ctx, codexSubscriptionReconnectNudge(ctx, headers, s.credentials.UsageObserver), &s.credentials, decision.Provider, decision.Model)
 }
 
 func (s *Service) anthropicSubscriptionObservedExhausted(ctx context.Context, headers http.Header) bool {
