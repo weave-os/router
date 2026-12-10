@@ -685,8 +685,10 @@ that column names the adapter its mutating path needs.
 
 `$list-models` lists every model `$force-model` accepts, with the shorthands that
 resolve to each one. A bare `$force-model` or `$fm` (no model name) gets the same
-answer instead of reaching the model as plain text. The router answers
-`$list-models` from the request, judging each model
+answer instead of reaching the model as plain text. Both need a router with
+session pinning (the store `$force-model` writes to); without it they reach the
+model as plain text. The router answers `$list-models` from the request, judging
+each model
 with the same installation allowlist, exclusion and provider policy a force is
 checked against, so a model marked `[x]` is one a force will pin. This differs
 from `$router-models`, which shows what automatic routing may choose: a model the
@@ -788,7 +790,7 @@ session id used for telemetry correlation and transcript lookup) — installed
 alongside `/force-model` (alias `/fm`), `/unforce-model` (alias `/ufm`),
 `/router-feedback` (alias `/rf`), `/router-models` (alias `/models`), and
 `/list-models`. A bare `/force-model` or `/fm` (no model name) answers like
-`/list-models`.
+`/list-models` when the router has session pinning, which `/force-model` needs.
 
 ### Beta channel
 
