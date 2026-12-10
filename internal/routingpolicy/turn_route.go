@@ -21,11 +21,12 @@ import (
 )
 
 type TurnRoute struct {
-	EscalationShadowMarked bool
-	EscalationScope        [32]byte
-	EscalationOrdinal      int64
-	escalation             *floor.Turn
-	cacheShape             TurnCacheShape
+	classifierSkippedForcePin bool
+	EscalationShadowMarked    bool
+	EscalationScope           [32]byte
+	EscalationOrdinal         int64
+	escalation                *floor.Turn
+	cacheShape                TurnCacheShape
 
 	Decision                    router.Decision
 	SessionKey                  [sessionpin.SessionKeyLen]byte
@@ -157,6 +158,10 @@ func (r *TurnRoute) ServeForceModelPin(forceModelPin sessionpin.Pin) {
 	r.StickyHit = true
 	r.PinTier = translate.ReasonUserForceModel
 }
+
+func (r *TurnRoute) MarkClassifierForcePinSkipped() { r.classifierSkippedForcePin = true }
+
+func (r TurnRoute) ClassifierSkippedForcePin() bool { return r.classifierSkippedForcePin }
 
 func (r TurnRoute) Escalation() *floor.Turn { return r.escalation }
 

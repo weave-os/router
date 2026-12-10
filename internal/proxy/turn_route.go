@@ -13,6 +13,7 @@ import (
 	"weave-os/router/internal/routingpolicy"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/telemetry/spans"
@@ -21,6 +22,7 @@ import (
 type routeTurnRequest struct {
 	Request        router.Request
 	Header         http.Header
+	ResponseHeader http.Header
 	CheckTarget    func(provider string) error
 	Started        time.Time
 	Failure        routeFailureRequest
@@ -44,6 +46,9 @@ func routeTurn(ctx context.Context, s *Service, clock auth.Clock, log *slog.Logg
 		log.Log(ctx, level, turn.FailureMessage, "err", err, "route_ms", routeMs, "requested_model", turn.Request.RequestedModel, "total_input_tokens", turn.Request.EstimatedInputTokens)
 		s.recordPolicyPinRouteFailure(ctx, turn.Failure, routeRes.TurnType, turn.IsUserPrompt, err)
 		return routeRes, routeMs, err
+	}
+	if routeRes.ClassifierSkippedForcePin() {
+		turn.ResponseHeader.Set(requestcontext.HeaderRouterForceModelSkipped, "classifier")
 	}
 	return routeRes, routeMs, nil
 }
