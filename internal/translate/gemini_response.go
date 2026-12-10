@@ -168,6 +168,93 @@ func GeminiToOpenAIError(body []byte) []byte {
 	return jw.Bytes()
 }
 
+func GeminiToAnthropicError(body []byte) []byte {
+	errorObject := extractUpstreamErrorObject(body)
+	if !errorObject.Exists() {
+		return body
+	}
+	if trimmedStringField(errorObject, "type") != "" {
+		return body
+	}
+	status := trimmedStringField(errorObject, "status")
+	message := trimmedStringField(errorObject, "message")
+	codeResult := errorObject.Get("code")
+	hasHTTPCode := codeResult.Type == gjson.Number && codeResult.Int() >= 400
+	if status == "" && !hasHTTPCode {
+		return body
+	}
+	if message == "" {
+		message = status
+	}
+	return writeAnthropicErrorJSON(geminiErrorToAnthropicType(status, codeResult), message)
+}
+
+func extractUpstreamErrorObject(body []byte) gjson.Result {
+	if errorObject := gjson.GetBytes(body, "error"); errorObject.IsObject() {
+		return errorObject
+	}
+	if errorObject := gjson.GetBytes(body, "0.error"); errorObject.IsObject() {
+		return errorObject
+	}
+	return gjson.Result{}
+}
+
+func trimmedStringField(object gjson.Result, field string) string {
+	value := object.Get(field)
+	if value.Type != gjson.String {
+		return ""
+	}
+	return strings.TrimSpace(value.String())
+}
+
+func geminiErrorToAnthropicType(status string, codeResult gjson.Result) string {
+	if status != "" {
+		return mapGeminiStatusToAnthropicErrorType(status)
+	}
+	if codeResult.Type == gjson.Number && codeResult.Int() >= 400 {
+		return anthropicErrorTypeForHTTPCode(int(codeResult.Int()))
+	}
+	return "api_error"
+}
+
+func mapGeminiStatusToAnthropicErrorType(status string) string {
+	switch strings.ToUpper(status) {
+	case "INVALID_ARGUMENT", "FAILED_PRECONDITION", "OUT_OF_RANGE":
+		return "invalid_request_error"
+	case "UNAUTHENTICATED":
+		return "authentication_error"
+	case "PERMISSION_DENIED":
+		return "permission_error"
+	case "NOT_FOUND":
+		return "not_found_error"
+	case "RESOURCE_EXHAUSTED":
+		return "rate_limit_error"
+	case "UNAVAILABLE":
+		return "overloaded_error"
+	default:
+		return "api_error"
+	}
+}
+
+func anthropicErrorTypeForHTTPCode(code int) string {
+	switch code {
+	case 400:
+		return "invalid_request_error"
+	case 401:
+		return "authentication_error"
+	case 403:
+		return "permission_error"
+	case 404:
+		return "not_found_error"
+	case 429:
+		return "rate_limit_error"
+	case 503, 529:
+		return "overloaded_error"
+	default:
+		return "api_error"
+	}
+}
+
 func mapGeminiFinishReason(reason string, hasToolCalls bool) string {
 	switch reason {
 	case "STOP":

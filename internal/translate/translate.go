@@ -372,24 +372,41 @@ func openAIFinishToAnthropicStopReason(s string) string {
 }
 
 func OpenAIToAnthropicError(body []byte) []byte {
-	errType := gjson.GetBytes(body, "error.type").String()
-	errMsg := gjson.GetBytes(body, "error.message").String()
-	if errType == "" && errMsg == "" {
+	errorObject := extractUpstreamErrorObject(body)
+	if !errorObject.Exists() {
 		return body
 	}
-	jw := newJSONWriter()
-	jw.Obj()
-	jw.Key("type")
-	jw.Str("error")
-	jw.Key("error")
-	jw.Obj()
-	jw.Key("type")
-	jw.Str(errType)
-	jw.Key("message")
-	jw.Str(errMsg)
-	jw.EndObj()
-	jw.EndObj()
-	return jw.Bytes()
+	errType := trimmedStringField(errorObject, "type")
+	errMsg := trimmedStringField(errorObject, "message")
+	if errType != "" {
+		return writeAnthropicErrorJSON(errType, errMsg)
+	}
+	status := trimmedStringField(errorObject, "status")
+	codeResult := errorObject.Get("code")
+	hasHTTPCode := codeResult.Type == gjson.Number && codeResult.Int() >= 400
+	if status == "" && errMsg == "" && !hasHTTPCode {
+		return body
+	}
+	if errMsg == "" {
+		errMsg = status
+	}
+	return writeAnthropicErrorJSON(geminiErrorToAnthropicType(status, codeResult), errMsg)
+}
+
+func writeAnthropicErrorJSON(errorType, message string) []byte {
+	writer := newJSONWriter()
+	writer.Obj()
+	writer.Key("type")
+	writer.Str("error")
+	writer.Key("error")
+	writer.Obj()
+	writer.Key("type")
+	writer.Str(errorType)
+	writer.Key("message")
+	writer.Str(message)
+	writer.EndObj()
+	writer.EndObj()
+	return writer.Bytes()
 }
 
 func AnthropicErrorAsOpenAI(body []byte) []byte {
