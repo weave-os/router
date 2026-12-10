@@ -345,7 +345,7 @@ func buildChatAttempt(ctx context.Context, deps chatAttemptDeps, target router.D
 				(*deps.extractor).SetRequestCacheTTL1h(func() bool { return translate.AnthropicRequestCacheTTL1h(attemptPrep.Body) })
 				usage = *deps.extractor
 			}
-			attemptSink, noticeErr := deps.makeMarkerSink(attemptNotice(actx, deps.request.Header, targetNotice))
+			attemptSink, noticeErr := anthropicAttemptMarkerSink(actx, deps, attemptPrep, targetNotice)
 			if noticeErr != nil {
 				return func(err error) error { return err }, noticeErr
 			}

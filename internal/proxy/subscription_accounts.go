@@ -68,7 +68,7 @@ func (a *subscriptionAccounts) Serve(ctx, attemptCtx context.Context, attempt di
 	l := &accountLoop{subscriptionAccounts: a, in: attempt.Inputs, plan: attempt.Plan, attempt: attempt.Attempt, client: attempt.Client}
 	l.decision = attempt.Inputs.InitialDecision
 	l.decision.Provider = attempt.Attempt.Target.Provider
-	l.guarded = dispatch.GuardTarget(attempt.Client, attempt.Attempt.Target)
+	l.guarded = dispatch.ReportToolChoiceDowngrade(dispatch.GuardTarget(attempt.Client, attempt.Attempt.Target), attempt.Inputs.Writer.Header())
 	l.trace = attemptTraceFromContext(ctx)
 	if l.trace != nil {
 		l.trace.BeginAttempt(attempt.Attempt.Target, gatewayDeploymentBaseURL(attempt.Attempt.Target.Provider, attempt.Client), a.s.clock.Now())
