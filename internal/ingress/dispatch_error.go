@@ -59,6 +59,7 @@ const (
 	DispatchErrorSubscriptionUnavailableForTurn
 	DispatchErrorNoEligibleArm
 	DispatchErrorToolSchemaTooLarge
+	DispatchErrorUnsupportedResponsesInput
 )
 
 type DispatchErrorClass struct {
@@ -76,7 +77,7 @@ func (k DispatchErrorKind) IsClientError() bool {
 	switch k {
 	case DispatchErrorClassifierHistory, DispatchErrorClassifierInputTooLong:
 		return true
-	case DispatchErrorRequestNotJSONObject, DispatchErrorResponsesChatCompletionsBody, DispatchErrorNoEligibleProvider, DispatchErrorAllowlistEmptiesPool, DispatchErrorContextWindowExceeded, DispatchErrorImageLimitExceeded, DispatchErrorInvalidRoutingKnobs, DispatchErrorTranslationIntrinsicallyIncompatible, DispatchErrorAnthropicCacheControlInvalid, DispatchErrorForcedModelExcluded, DispatchErrorForcedModelUnknown, DispatchErrorPassthroughModelUnknown, DispatchErrorForcedClusterUnsupportedStrategy, DispatchErrorForcedClusterUnservable, DispatchErrorGatewayServesNoModel, DispatchErrorNoRoutableModels, DispatchErrorPlanOverrideRejected, DispatchErrorProductIneligible, DispatchErrorSubscriptionClientAppRefused, DispatchErrorNoEligibleArm, DispatchErrorToolSchemaTooLarge:
+	case DispatchErrorRequestNotJSONObject, DispatchErrorResponsesChatCompletionsBody, DispatchErrorNoEligibleProvider, DispatchErrorAllowlistEmptiesPool, DispatchErrorContextWindowExceeded, DispatchErrorImageLimitExceeded, DispatchErrorInvalidRoutingKnobs, DispatchErrorTranslationIntrinsicallyIncompatible, DispatchErrorAnthropicCacheControlInvalid, DispatchErrorForcedModelExcluded, DispatchErrorForcedModelUnknown, DispatchErrorPassthroughModelUnknown, DispatchErrorForcedClusterUnsupportedStrategy, DispatchErrorForcedClusterUnservable, DispatchErrorGatewayServesNoModel, DispatchErrorNoRoutableModels, DispatchErrorPlanOverrideRejected, DispatchErrorProductIneligible, DispatchErrorSubscriptionClientAppRefused, DispatchErrorNoEligibleArm, DispatchErrorToolSchemaTooLarge, DispatchErrorUnsupportedResponsesInput:
 		return true
 	default:
 		return false
@@ -98,10 +99,15 @@ type ErrorVocabulary struct {
 }
 
 const OpenAIContextOverflowCode = "context_length_exceeded"
+const OpenAIUnsupportedInputItemCode = "unsupported_input_item"
 
 func OpenAIErrorCode(kind DispatchErrorKind) string {
-	if kind == DispatchErrorContextWindowExceeded {
+	switch kind {
+	case DispatchErrorContextWindowExceeded:
 		return OpenAIContextOverflowCode
+	case DispatchErrorUnsupportedResponsesInput:
+		return OpenAIUnsupportedInputItemCode
+	default:
+		return ""
 	}
-	return ""
 }
