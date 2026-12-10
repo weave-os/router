@@ -520,28 +520,6 @@ require_cmd() {
   fi
 }
 
-# check_opencode_major_version rejects OpenCode versions whose config schema or
-# provider contract is incompatible with this installer. A missing executable
-# is handled by the target-specific warning below so the installer can still
-# prepare a config before OpenCode is installed.
-check_opencode_major_version() {
-  local version version_line major
-  if ! version="$(opencode --version 2>/dev/null)"; then
-    err "Unable to determine the installed opencode version; 'opencode --version' failed. OpenCode major version 2 is required."
-    return 1
-  fi
-  version_line="$(printf '%s\n' "$version" | sed -n '1p' | tr -d '\r')"
-  major="$(printf '%s\n' "$version_line" | sed -nE 's/^[^0-9]*([0-9]+)(\..*)?$/\1/p')"
-  if [ -z "$major" ]; then
-    err "Unable to determine the installed opencode major version from '${version_line:-unknown}'. OpenCode major version 2 is required."
-    return 1
-  fi
-  if [ "$major" != "2" ]; then
-    err "OpenCode major version 2 is required; detected ${version_line:-unknown}."
-    return 1
-  fi
-}
-
 # Refuse to write through a symlink. Project scope reads the install path from
 # the user's git repo; a malicious checkout could ship `.claude/settings.json`
 # (or `.claude/` itself) as a symlink to e.g. `~/.ssh/authorized_keys`, and
@@ -2333,10 +2311,8 @@ case "$target" in
     ;;
   opencode)
     if ! command -v opencode >/dev/null 2>&1; then
-      warn "'opencode' not found on PATH. Install OpenCode v2 from https://opencode.ai (Homebrew: 'brew install anomalyco/tap/opencode-v2'), then re-run this script."
+      warn "'opencode' not found on PATH. Install from https://opencode.ai (or 'npm install -g opencode-ai'), then re-run this script."
       warn "Continuing — opencode.json will be written and will take effect once opencode is installed."
-    elif ! check_opencode_major_version; then
-      exit 1
     fi
     ;;
   pi)

@@ -88,17 +88,18 @@ cat >"$config" <<'JSON'
 }
 JSON
 
-bad_version_dir="$work/opencode-v1"
-if HOME="$home" XDG_CONFIG_HOME="$home/xdg" PATH="$test_path" NO_COLOR=1 \
-    WEAVE_ROUTER_KEY="rk_opencode_test" FAKE_OPENCODE_VERSION="1.9.0" \
-    bash "$installer" --opencode --dir "$bad_version_dir" --quiet --non-interactive \
+v1_dir="$work/opencode-v1"
+mkdir -p "$v1_dir"
+if ! HOME="$home" XDG_CONFIG_HOME="$home/xdg" PATH="$test_path" NO_COLOR=1 \
+    WEAVE_ROUTER_KEY="rk_opencode_test" FAKE_OPENCODE_VERSION="1.19.6" \
+    bash "$installer" --opencode --dir "$v1_dir" --quiet --non-interactive \
       --base-url http://127.0.0.1:9 >/dev/null 2>"$work/opencode-v1.err"; then
-  fail "install accepted an OpenCode major version other than 2"
+  fail "install rejected OpenCode v1: $(cat "$work/opencode-v1.err")"
 fi
-grep -Fq "OpenCode major version 2 is required" "$work/opencode-v1.err" || \
-  fail "incompatible OpenCode version error was not reported"
-[ ! -e "$bad_version_dir/opencode.json" ] || \
-  fail "incompatible OpenCode version wrote a config"
+[ -f "$v1_dir/opencode.json" ] || \
+  fail "OpenCode v1 install did not write opencode.json"
+[ "$(jq -r '.model' "$v1_dir/opencode.json")" = "weave/auto" ] || \
+  fail "OpenCode v1 install did not activate weave/auto"
 
 symlink_dir="$work/opencode-symlink"
 mkdir -p "$symlink_dir" "$work/symlink-target"
