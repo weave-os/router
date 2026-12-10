@@ -44,9 +44,21 @@ func (s *historyPinStore) Upsert(_ context.Context, p sessionpin.Pin) error {
 	return nil
 }
 
-func (s *historyPinStore) UpdateUsage(_ context.Context, _ [sessionpin.SessionKeyLen]byte, role string, usage sessionpin.Usage) error {
+func (s *historyPinStore) UpdateUsage(_ context.Context, key [sessionpin.SessionKeyLen]byte, role string, usage sessionpin.Usage) error {
 	s.roles = append(s.roles, role)
 	s.usage = append(s.usage, usage)
+	// Simplified UpdateSessionPinUsage (no turn-order checks): writes the usage
+	// columns and last_served_model, and clears the band on a history row when
+	// ClearPolicyGroup is set.
+	rowKey := historyRowKey{key, role}
+	if row, ok := s.pins[rowKey]; ok {
+		row.LastInputTokens, row.LastCachedReadTokens, row.LastCachedWriteTokens, row.LastOutputTokens = usage.InputTokens, usage.CachedReadTokens, usage.CachedWriteTokens, usage.OutputTokens
+		row.LastTurnEndedAt, row.LastServedModel = usage.EndedAt, usage.ServedModel
+		if usage.ClearPolicyGroup && row.Model == "" {
+			row.PolicyGroup = ""
+		}
+		s.pins[rowKey] = row
+	}
 	return nil
 }
 
@@ -274,4 +286,65 @@ func TestRecordTurnHistoryDoesNotInheritBandOnFallbackModel(t *testing.T) {
 	})
 	require.True(t, recorded)
 	assert.Empty(t, store.pins[historyRowKey{key, role}].PolicyGroup)
+}
+
+func TestRecordRouteUsageDoesNotInheritBandOnFallbackModel(t *testing.T) {
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	store := newHistoryPinStore()
+	key := [sessionpin.SessionKeyLen]byte{13}
+	decided := router.Decision{
+		Provider: providers.ProviderAnthropic,
+		Model:    "claude-haiku-5-5",
+		Reason:   "hmm_policy(group=low)",
+		Metadata: &router.RoutingMetadata{Strategy: string(router.StrategyHMM), PolicyGroup: "low", ChosenScore: 0.90},
+	}
+	require.True(t, hmm.RecordDecisionHistory(context.Background(), historyRows(store, now), continuity.TurnHistoryRecord{
+		SessionKey: key, InstallationID: uuid.New(), PinRole: sessionpin.DefaultRole,
+		Fresh: decided, Decision: decided,
+		Usage: sessionpin.Usage{ServedModel: "claude-haiku-5-5", ServedProvider: providers.ProviderAnthropic, EndedAt: now},
+	}))
+	role := hmm.HistoryRole(sessionpin.DefaultRole)
+	require.Equal(t, "low", store.pins[historyRowKey{key, role}].PolicyGroup)
+
+	applied, err := hmm.RecordRouteUsage(context.Background(), historyRows(store, now.Add(time.Minute)), continuity.RouteUsageRecord{
+		SessionKey: key, PinRole: sessionpin.DefaultRole,
+		DecidedModel: "claude-haiku-5-5", DecidedAt: now,
+		Usage: sessionpin.Usage{ServedModel: "claude-sonnet-5-5", ServedProvider: providers.ProviderAnthropic},
+	})
+	require.NoError(t, err)
+	require.True(t, applied)
+
+	row := store.pins[historyRowKey{key, role}]
+	assert.Equal(t, "claude-sonnet-5-5", row.LastServedModel)
+	assert.Empty(t, row.PolicyGroup, "the fallback model must not inherit the decided model's band")
+}
+
+func TestRecordRouteUsageKeepsBandForTheSameBaseModel(t *testing.T) {
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	store := newHistoryPinStore()
+	key := [sessionpin.SessionKeyLen]byte{14}
+	decided := router.Decision{
+		Provider: providers.ProviderAnthropic,
+		Model:    "claude-haiku-5-5",
+		Reason:   "hmm_policy(group=low)",
+		Metadata: &router.RoutingMetadata{Strategy: string(router.StrategyHMM), PolicyGroup: "low", ChosenScore: 0.90},
+	}
+	require.True(t, hmm.RecordDecisionHistory(context.Background(), historyRows(store, now), continuity.TurnHistoryRecord{
+		SessionKey: key, InstallationID: uuid.New(), PinRole: sessionpin.DefaultRole,
+		Fresh: decided, Decision: decided,
+		Usage: sessionpin.Usage{ServedModel: "claude-haiku-5-5", ServedProvider: providers.ProviderAnthropic, EndedAt: now},
+	}))
+	role := hmm.HistoryRole(sessionpin.DefaultRole)
+
+	applied, err := hmm.RecordRouteUsage(context.Background(), historyRows(store, now.Add(time.Minute)), continuity.RouteUsageRecord{
+		SessionKey: key, PinRole: sessionpin.DefaultRole,
+		DecidedModel: "claude-haiku-5-5", DecidedAt: now,
+		Usage: sessionpin.Usage{ServedModel: "claude-haiku-5-5:high", ServedProvider: providers.ProviderAnthropic},
+	})
+	require.NoError(t, err)
+	require.True(t, applied)
+
+	row := store.pins[historyRowKey{key, role}]
+	assert.Equal(t, "claude-haiku-5-5:high", row.LastServedModel)
+	assert.Equal(t, "low", row.PolicyGroup, "the same base model keeps the decided band")
 }

@@ -56,6 +56,9 @@ func (s *historyRowPinStore) UpdateUsage(ctx context.Context, key [sessionpin.Se
 	if row, ok := s.rows[role]; ok {
 		row.LastServedModel, row.LastTurnEndedAt = usage.ServedModel, usage.EndedAt
 		row.LastInputTokens, row.LastCachedReadTokens, row.LastCachedWriteTokens, row.LastOutputTokens = usage.InputTokens, usage.CachedReadTokens, usage.CachedWriteTokens, usage.OutputTokens
+		if usage.ClearPolicyGroup && row.Model == "" {
+			row.PolicyGroup = ""
+		}
 		s.rows[role] = row
 	}
 	s.rowsMu.Unlock()
