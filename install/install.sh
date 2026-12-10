@@ -4817,6 +4817,12 @@ open_url_in_browser() {
       rundll32.exe url.dll,FileProtocolHandler "$url" >/dev/null 2>&1
       ;;
     *)
+      # Honour $BROWSER first (as xdg-open itself does), so headless shells and
+      # tests can point the installer at a harmless opener.
+      if [ -n "${BROWSER:-}" ] && command -v "$BROWSER" >/dev/null 2>&1; then
+        "$BROWSER" "$url" >/dev/null 2>&1
+        return
+      fi
       command -v xdg-open >/dev/null 2>&1 || return 1
       xdg-open "$url" >/dev/null 2>&1
       ;;
@@ -4839,12 +4845,10 @@ open_return_url_if_verified() {
 
 open_oauth_url() {
   local url="$1"
-  if command -v open >/dev/null 2>&1; then
-    open "$url" >/dev/null 2>&1 || true
-  elif command -v xdg-open >/dev/null 2>&1; then
-    xdg-open "$url" >/dev/null 2>&1 || true
-  fi
   printf '%s\n' "Open this URL to continue:" "$url"
+  # Launch in the background, like sign_in_with_weave: browser launchers can stay
+  # in the foreground until the browser exits, which would block the installer.
+  open_url_in_browser "$url" </dev/null >/dev/null 2>&1 &
 }
 
 jwt_account_id() {

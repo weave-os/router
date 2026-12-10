@@ -2,6 +2,8 @@
 # Regression tests for the OpenCode install, toggle, and uninstall lifecycle.
 
 set -euo pipefail
+# The installer honours $BROWSER; keep these tests from launching a real browser.
+unset BROWSER
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 installer="$script_dir/../install.sh"
@@ -25,6 +27,8 @@ while [ $# -gt 0 ]; do
 done
 FAKE_CURL
 chmod +x "$fake_bin/curl"
+# Never launch a real browser from the login checks below.
+for opener in open xdg-open; do printf '#!/bin/sh\nexit 0\n' >"$fake_bin/$opener"; chmod +x "$fake_bin/$opener"; done
 cat >"$fake_bin/opencode" <<'FAKE_OPENCODE'
 #!/usr/bin/env bash
 if [ "${1:-}" = "--version" ]; then
