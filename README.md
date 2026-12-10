@@ -89,6 +89,15 @@ setup; use it to authenticate clients. Your provider key is separate and stays i
 `.env.local`. Without an admin password, inference still works but dashboard
 administration is disabled.
 
+> [!NOTE]
+> This is a local-development stack. It routes with a stub classifier that puts
+> every turn in one routing group, so requests reach your provider but model
+> selection doesn't change with the prompt. Use it to try the proxy, the
+> installers and the dashboard. To run the classifier and routing graph the
+> managed service serves, follow the
+> [self-hosted production guide](docs/SELF_HOSTED.md), or use the
+> [hosted router](#get-started).
+
 To connect another supported tool to the local router, add `--local` to its
 installer command, for example:
 
@@ -115,11 +124,14 @@ other provider options, see the [configuration reference](docs/CONFIGURATION.md)
 The optional self-hosted HMM is a barebones, frozen version of the policy. It
 doesn't include the managed service's training, online learning, or registry.
 For the best experience, use the [Weave-managed router](#get-started). The
-self-hosted stack defaults to it (`hmm_embedding`). The local compose stack
-boots on a local-dev-only stub classifier (`smoke/hmmstub`) that puts every
-turn in one routing group; `make up-hmm` (also local dev only) swaps in the
-real sidecar. See the
-[HMM guide](sidecars/hmm/README.md) for setup.
+router's default strategy is `hmm_embedding`, but the local compose stack
+(`make up` and `make full-setup`) serves it from a local-dev-only stub
+classifier (`smoke/hmmstub`) that puts every turn in one routing group.
+`make up-hmm` (also local dev only) swaps in the frozen sidecar; it reads its
+policy release from `ROUTER_POLICY_ENVIRONMENT`. See the
+[HMM guide](sidecars/hmm/README.md) for setup, and the
+[self-hosted production guide](docs/SELF_HOSTED.md) for production routing on
+your own host.
 
 ### Architecture
 

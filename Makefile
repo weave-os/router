@@ -170,6 +170,9 @@ full-setup: generate-statusline ## Bootstrap router: docker compose + seed + int
 		WEAVE_ROUTER_KEY="$$WEAVE_KEY" ./install/install.sh --claude --base-url http://localhost:8080; \
 		echo ""; \
 		echo "Done. Router on http://localhost:8080. Share with teammates: make full-setup KEY=$$WEAVE_KEY BASE_URL=<reachable-url>"; \
+		echo ""; \
+		echo "Note: this local-dev stack routes with a stub classifier (every turn lands in one routing group)."; \
+		echo "      For production routing on your own host, see docs/SELF_HOSTED.md."; \
 	fi
 
 db: ## Start the compose Postgres only (port 5433)
