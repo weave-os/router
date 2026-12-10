@@ -1065,7 +1065,7 @@ WHERE span_type = 'router.upstream'
   AND timestamp >= $2::timestamptz
   AND timestamp < $3::timestamptz
   AND ($4::uuid IS NULL OR installation_id = $4::uuid)
-GROUP BY 1, 2, 3, 4, 5, 6
+GROUP BY 1, 2, 3, 4, 5, COALESCE(turn_type, '')::text
 ORDER BY 1
 `
 
@@ -1121,7 +1121,7 @@ type GetTelemetryDashboardFactsRow struct {
 //	  AND timestamp >= $2::timestamptz
 //	  AND timestamp < $3::timestamptz
 //	  AND ($4::uuid IS NULL OR installation_id = $4::uuid)
-//	GROUP BY 1, 2, 3, 4, 5, 6
+//	GROUP BY 1, 2, 3, 4, 5, COALESCE(turn_type, '')::text
 //	ORDER BY 1
 func (q *Queries) GetTelemetryDashboardFacts(ctx context.Context, arg GetTelemetryDashboardFactsParams) ([]GetTelemetryDashboardFactsRow, error) {
 	rows, err := q.db.Query(ctx, getTelemetryDashboardFacts,

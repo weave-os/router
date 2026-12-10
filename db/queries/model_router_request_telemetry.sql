@@ -992,7 +992,7 @@ WHERE span_type = 'router.upstream'
   AND timestamp >= @from_time::timestamptz
   AND timestamp < @to_time::timestamptz
   AND (sqlc.narg(installation_id)::uuid IS NULL OR installation_id = sqlc.narg(installation_id)::uuid)
-GROUP BY 1, 2, 3, 4, 5, 6
+GROUP BY 1, 2, 3, 4, 5, COALESCE(turn_type, '')::text
 ORDER BY 1;
 
 -- Distinct people per bucket ('total' = one bucket for the window, so a person
