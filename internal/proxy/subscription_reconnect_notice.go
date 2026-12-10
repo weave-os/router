@@ -56,9 +56,10 @@ func withOwnClaudeRejectionNudge(ctx context.Context, headers http.Header, obser
 	return withSubscriptionReconnectNudge(ctx, ownClaudeCredentialRejectedNudge)
 }
 
-func withExhaustedPlanReconnectNudge(ctx context.Context, nudge string, primarySeatCovers, anySeatCoversOrThrottled bool) context.Context {
+func withExhaustedPlanReconnectNudge(ctx context.Context, nudge string, creds *credentials.Brokerage, provider, model string) context.Context {
+	primaryCovers, anyCovers := creds.ReconnectNudgeCoverage(ctx, provider, model)
 	loginRejected := nudge == ownClaudeCredentialRejectedNudge || nudge == ownCodexCredentialRejectedNudge
-	if loginRejected && !primarySeatCovers || !anySeatCoversOrThrottled {
+	if loginRejected && !primaryCovers || !anyCovers {
 		return withSubscriptionReconnectNudge(ctx, nudge)
 	}
 	return withDeferredReconnectNudge(ctx, nudge)

@@ -121,6 +121,13 @@ func (b *Brokerage) AnyLinkedSeatCanCover(ctx context.Context) bool {
 	return false
 }
 
+func (b *Brokerage) ReconnectNudgeCoverage(ctx context.Context, provider, model string) (primaryCovers, anyCovers bool) {
+	now := b.Clock.Now()
+	pool, compatible := ManagedSubscriptionProviderFromUpstream(provider, model)
+	throttled := compatible && SeatsThrottled(ctx, pool, now)
+	return b.LinkedSeatCanCover(ctx, provider, model) || throttled, b.AnyLinkedSeatCanCover(ctx) || throttled
+}
+
 func ManagedSeatCanCover(ctx context.Context, pool subscriptions.Provider, now time.Time, quotaExhausted func(ManagedSubscriptionCandidate) bool) bool {
 	if SubscriptionProviderUnavailable(ctx, pool, now) {
 		return false

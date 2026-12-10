@@ -227,7 +227,7 @@ func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w 
 
 	if s.codexSubscriptionExhausted(ctx, r.Header) {
 		ctx = credentials.WithSuppressedCodexSubscription(ctx)
-		ctx = withExhaustedPlanReconnectNudge(ctx, codexSubscriptionReconnectNudge(ctx, r.Header, s.credentials.UsageObserver), codexSeatsCoverOrThrottled(ctx, s.credentials.LinkedSeatCanCover(ctx, decision.Provider, decision.Model), s.clock.Now()), codexSeatsCoverOrThrottled(ctx, s.credentials.AnyLinkedSeatCanCover(ctx), s.clock.Now()))
+		ctx = withExhaustedPlanReconnectNudge(ctx, codexSubscriptionReconnectNudge(ctx, r.Header, s.credentials.UsageObserver), &s.credentials, decision.Provider, decision.Model)
 	}
 	resolvedCtx := s.resolveCredentials(ctx, decision.Provider, decision.Model, r.Header)
 	responsesEndpointKey := requestcontext.EffectiveBaseURL(resolvedCtx, decision.Provider)
