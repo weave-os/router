@@ -1167,18 +1167,5 @@ func (t *AnthropicSSETranslator) flushEvent() error {
 	return sse.FlushWriter(t.bw, t.flusher)
 }
 
-func openAIFinishToAnthropic(reason string) string {
-	switch reason {
-	case "length":
-		return "max_tokens"
-	case "tool_calls":
-		return "tool_use"
-	case "stop", "":
-		return "end_turn"
-	default:
-		return "end_turn"
-	}
-}
-
 var _ http.ResponseWriter = (*AnthropicSSETranslator)(nil)
 var _ http.Flusher = (*AnthropicSSETranslator)(nil)
