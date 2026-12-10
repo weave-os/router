@@ -23,7 +23,7 @@ func preferredProviderEngine(models admin.HMMRosterSource, installation *auth.In
 	return preferredProviderEngineWithOverride(models, installation, repo, nil)
 }
 
-func preferredProviderEngineWithOverride(models admin.HMMRosterSource, installation *auth.Installation, repo auth.InstallationRepository, override admin.ProviderExclusionOverrideSource) *gin.Engine {
+func preferredProviderEngineWithOverride(models admin.HMMRosterSource, installation *auth.Installation, repo auth.InstallationRepository, exclusionOverrides admin.ProviderExclusionOverrideSource) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	svc := auth.NewService(repo, nil, nil, nil, auth.NoOpAPIKeyCache{}, nil, func() time.Time { return time.Unix(0, 0) })
 	engine := gin.New()
@@ -31,7 +31,7 @@ func preferredProviderEngineWithOverride(models admin.HMMRosterSource, installat
 		c.Set("router_installation", installation)
 	}
 	engine.GET("/admin/v1/preferred-provider", withInstallation, admin.GetPreferredProviderHandler(svc, models))
-	engine.PUT("/admin/v1/preferred-provider", withInstallation, admin.UpdatePreferredProviderHandler(svc, models, override))
+	engine.PUT("/admin/v1/preferred-provider", withInstallation, admin.UpdatePreferredProviderHandler(svc, models, exclusionOverrides))
 	return engine
 }
 

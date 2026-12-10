@@ -38,7 +38,7 @@ func GetPreferredProviderHandler(authSvc *auth.Service, models HMMRosterSource) 
 	}
 }
 
-func UpdatePreferredProviderHandler(authSvc *auth.Service, models HMMRosterSource, override ProviderExclusionOverrideSource) gin.HandlerFunc {
+func UpdatePreferredProviderHandler(authSvc *auth.Service, models HMMRosterSource, exclusionOverrides ProviderExclusionOverrideSource) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		log := observability.FromGin(c)
 		installation, ok := resolveInstallation(c, authSvc)
@@ -62,7 +62,7 @@ func UpdatePreferredProviderHandler(authSvc *auth.Service, models HMMRosterSourc
 			allowed[p] = struct{}{}
 		}
 
-		pinnedOut := override != nil && override.HasExcludedProvidersOverride() && slices.Contains(override.ExcludedProvidersOverride(), req.Preferred)
+		pinnedOut := exclusionOverrides != nil && exclusionOverrides.HasExcludedProvidersOverride() && slices.Contains(exclusionOverrides.ExcludedProvidersOverride(), req.Preferred)
 		if req.Preferred != "" && (pinnedOut || slices.Contains(installation.ExcludedProviders, req.Preferred)) {
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "Preferred provider is excluded for this installation."})
 			return
