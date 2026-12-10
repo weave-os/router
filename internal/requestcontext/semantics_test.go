@@ -10,9 +10,10 @@ import (
 	"weave-os/router/internal/requestcontext"
 )
 
-func TestContentLoggingDefaultsToAllowed(t *testing.T) {
+func TestContentLoggingRequiresExplicitOptIn(t *testing.T) {
 	ctx := context.Background()
-	assert.True(t, requestcontext.ContentLoggingAllowed(ctx), "non-proxy callers keep diagnostics")
+	assert.False(t, requestcontext.ContentLoggingAllowed(ctx), "missing policy must not enable body previews")
+	assert.True(t, requestcontext.ContentLoggingAllowed(requestcontext.WithContentLogging(ctx, true)))
 	assert.False(t, requestcontext.ContentLoggingAllowed(requestcontext.WithContentLogging(ctx, false)))
 }
 

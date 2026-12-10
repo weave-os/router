@@ -11,7 +11,6 @@ import (
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/sessionpin"
-	"weave-os/router/internal/telemetry/capture"
 	"weave-os/router/internal/telemetry/iolog"
 	"weave-os/router/internal/translate"
 
@@ -100,9 +99,7 @@ func assembleMessagesPreRoute(ctx context.Context, s *Service, in messagesPreRou
 		inboundSpiralReasons = conversation.SpiralReasons(inboundSpiralSignals)
 	}
 
-	if s.effectiveCaptureMode(ctx) != capture.Off {
-		iolog.LogInboundRequestDiagnostics(log, env)
-	}
+	iolog.LogInboundRequestDiagnostics(ctx, log, env)
 
 	eligibility, eligibilityErr := requestEligibility(ctx, s, providers.ProviderAnthropic, r.Header)
 	if eligibilityErr != nil {

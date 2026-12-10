@@ -73,7 +73,7 @@ func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w 
 		feats.TitleGenHint = true
 	}
 	promptText, embedInput := conversation.TurnPromptText(feats)
-	conversation.LogTurnStart(log, "ProxyOpenAIChatCompletion start", env.Stream(), feats, s.zdrLogField(ctx, observability.Preview(promptText, 200)))
+	conversation.LogTurnStart(log, "ProxyOpenAIChatCompletion start", env.Stream(), feats, contentLogField(ctx, observability.Preview(promptText, 200)))
 
 	forceModelSessionKey := deriveForceModelSessionKeyForRequest(ctx, env, facts.APIKeyID, sessionKey)
 
@@ -129,9 +129,7 @@ func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w 
 		return forceErr
 	}
 
-	if s.effectiveCaptureMode(ctx) != capture.Off {
-		iolog.LogInboundRequestDiagnostics(log, env)
-	}
+	iolog.LogInboundRequestDiagnostics(ctx, log, env)
 
 	subAgentHint := r.Header.Get("x-weave-subagent-type")
 

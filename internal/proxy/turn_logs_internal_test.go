@@ -10,7 +10,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-	"unicode/utf8"
 	"weave-os/router/internal/routingpolicy"
 
 	"github.com/stretchr/testify/assert"
@@ -57,20 +56,10 @@ func TestParseCaptureMode(t *testing.T) {
 	assert.Equal(t, "full", capture.Full.String())
 }
 
-func TestZdrLogField_BlanksOnlyWhenEffectiveOff(t *testing.T) {
-	deploymentModes := []capture.Mode{capture.Off, capture.Hashed, capture.Full}
-	for _, deployment := range deploymentModes {
-		s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), captureMode: deployment}
-		if deployment == capture.Off {
-			assert.Empty(t, s.zdrLogField(context.Background(), "secret"))
-		} else {
-			assert.Equal(t, "secret", s.zdrLogField(context.Background(), "secret"))
-		}
-		// Installation off must blank the field even under a Full deployment.
-		ctx := context.WithValue(context.Background(), requestcontext.InstallationCaptureModeContextKey{}, capture.Off)
-		assert.Empty(t, s.zdrLogField(ctx, "secret"),
-			"deployment %v with installation off must blank content-bearing log fields", deployment)
-	}
+func TestContentLogField_RequiresOptIn(t *testing.T) {
+	assert.Empty(t, contentLogField(t.Context(), "synthetic-preview"))
+	ctx := requestcontext.WithContentLogging(t.Context(), true)
+	assert.Equal(t, "synthetic-preview", contentLogField(ctx, "synthetic-preview"))
 }
 
 func TestMaybeCaptureResponse_OffReturnsNil(t *testing.T) {
@@ -229,7 +218,8 @@ func newServiceWithEmitter(t *testing.T, mode capture.Mode, redactor capture.Red
 		FlushInterval: time.Second,
 	})
 	require.NoError(t, err)
-	return &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), turnTelemetry: turnTelemetry{emitter: em}, captureMode: mode, captureMaxBytes: 1 << 20, redactor: redactor}, em
+	s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), turnTelemetry: turnTelemetry{emitter: em}}
+	return WithDeps(s, Deps{Telemetry: TelemetryDeps{ContentCapture: mode, ContentCaptureMaxBytes: 1 << 20, Redactor: redactor}}), em
 }
 
 func TestRecordCallLog_OffEmitsNothing(t *testing.T) {
@@ -246,7 +236,7 @@ func TestRecordCallLog_OffEmitsNothing(t *testing.T) {
 	assert.Equal(t, 0, coll.count(t))
 }
 
-func TestRecordCallLog_InstallationOffEmitsPermanentErrorResponse(t *testing.T) {
+func TestRecordCallLog_InstallationOffEmitsOnlyPermanentErrorMetadata(t *testing.T) {
 	coll := newLogCollector(t)
 	s, em := newServiceWithEmitter(t, capture.Full, nil, coll.server.URL)
 	buf := otel.NewBuffer(em)
@@ -290,35 +280,33 @@ func TestRecordCallLog_InstallationOffEmitsPermanentErrorResponse(t *testing.T) 
 	assert.Equal(t, "router.permanent_error", record.GetBody().GetStringValue())
 	assert.Equal(t, "ERROR", record.SeverityText)
 	assert.Equal(t, map[string]*commonv1.AnyValue{
-		"request_id":                        {Value: &commonv1.AnyValue_StringValue{StringValue: "req-1"}},
-		"external_id":                       {Value: &commonv1.AnyValue_StringValue{StringValue: "org-1"}},
-		"client.session_id":                 {Value: &commonv1.AnyValue_StringValue{StringValue: "sess-1"}},
-		"router_user_id":                    {Value: &commonv1.AnyValue_StringValue{StringValue: "11111111-1111-1111-1111-111111111111"}},
-		"decision.model":                    {Value: &commonv1.AnyValue_StringValue{StringValue: "claude-opus-5-5"}},
-		"decision.provider":                 {Value: &commonv1.AnyValue_StringValue{StringValue: "snowflake"}},
-		"dispatch.primary_model":            {Value: &commonv1.AnyValue_StringValue{StringValue: "claude-opus-5-5"}},
-		"dispatch.primary_provider":         {Value: &commonv1.AnyValue_StringValue{StringValue: "anthropic_gateway"}},
-		"dispatch.final_provider":           {Value: &commonv1.AnyValue_StringValue{StringValue: "anthropic_gateway"}},
-		"request.message_count":             {Value: &commonv1.AnyValue_IntValue{IntValue: 37}},
-		"request.has_tools":                 {Value: &commonv1.AnyValue_BoolValue{BoolValue: true}},
-		"routing.cross_format":              {Value: &commonv1.AnyValue_BoolValue{BoolValue: false}},
-		"routing.turn_type":                 {Value: &commonv1.AnyValue_StringValue{StringValue: "tool"}},
-		"upstream.status_code":              {Value: &commonv1.AnyValue_IntValue{IntValue: 400}},
-		"upstream.error_class":              {Value: &commonv1.AnyValue_StringValue{StringValue: string(permanentErrorClassInvalidRequest)}},
-		"upstream.error_body_format":        {Value: &commonv1.AnyValue_StringValue{StringValue: string(errorBodyFormatJSON)}},
-		"upstream.error_body_bytes":         {Value: &commonv1.AnyValue_IntValue{IntValue: int64(len(upstreamErrorBody))}},
-		"upstream.error_body_capped":        {Value: &commonv1.AnyValue_BoolValue{BoolValue: false}},
-		"upstream.error_response":           {Value: &commonv1.AnyValue_StringValue{StringValue: string(upstreamErrorBody)}},
-		"upstream.error_response_truncated": {Value: &commonv1.AnyValue_BoolValue{BoolValue: false}},
-		"upstream.request_id":               {Value: &commonv1.AnyValue_StringValue{StringValue: "query-123"}},
-		"request.size_bucket":               {Value: &commonv1.AnyValue_StringValue{StringValue: string(requestSizeBucketUnder16KiB)}},
+		"request_id":                 {Value: &commonv1.AnyValue_StringValue{StringValue: "req-1"}},
+		"external_id":                {Value: &commonv1.AnyValue_StringValue{StringValue: "org-1"}},
+		"client.session_id":          {Value: &commonv1.AnyValue_StringValue{StringValue: "sess-1"}},
+		"router_user_id":             {Value: &commonv1.AnyValue_StringValue{StringValue: "11111111-1111-1111-1111-111111111111"}},
+		"decision.model":             {Value: &commonv1.AnyValue_StringValue{StringValue: "claude-opus-5-5"}},
+		"decision.provider":          {Value: &commonv1.AnyValue_StringValue{StringValue: "snowflake"}},
+		"dispatch.primary_model":     {Value: &commonv1.AnyValue_StringValue{StringValue: "claude-opus-5-5"}},
+		"dispatch.primary_provider":  {Value: &commonv1.AnyValue_StringValue{StringValue: "anthropic_gateway"}},
+		"dispatch.final_provider":    {Value: &commonv1.AnyValue_StringValue{StringValue: "anthropic_gateway"}},
+		"request.message_count":      {Value: &commonv1.AnyValue_IntValue{IntValue: 37}},
+		"request.has_tools":          {Value: &commonv1.AnyValue_BoolValue{BoolValue: true}},
+		"routing.cross_format":       {Value: &commonv1.AnyValue_BoolValue{BoolValue: false}},
+		"routing.turn_type":          {Value: &commonv1.AnyValue_StringValue{StringValue: "tool"}},
+		"upstream.status_code":       {Value: &commonv1.AnyValue_IntValue{IntValue: 400}},
+		"upstream.error_class":       {Value: &commonv1.AnyValue_StringValue{StringValue: string(permanentErrorClassInvalidRequest)}},
+		"upstream.error_body_format": {Value: &commonv1.AnyValue_StringValue{StringValue: string(errorBodyFormatJSON)}},
+		"upstream.error_body_bytes":  {Value: &commonv1.AnyValue_IntValue{IntValue: int64(len(upstreamErrorBody))}},
+		"upstream.error_body_capped": {Value: &commonv1.AnyValue_BoolValue{BoolValue: false}},
+		"upstream.request_id":        {Value: &commonv1.AnyValue_StringValue{StringValue: "query-123"}},
+		"request.size_bucket":        {Value: &commonv1.AnyValue_StringValue{StringValue: string(requestSizeBucketUnder16KiB)}},
 	}, attrsByKey(record.Attributes))
 	assert.NotContains(t, attrsByKey(record.Attributes), "upstream.error_message")
 	actualAttrs := attrsByKey(record.Attributes)
 	assert.NotContains(t, actualAttrs, "io.request_body")
 	assert.NotContains(t, actualAttrs, "io.response_body")
 	assert.NotContains(t, actualAttrs, "requested.model")
-	assert.Contains(t, actualAttrs["upstream.error_response"].GetStringValue(), "private-content-echo")
+	assert.NotContains(t, string(coll.bodies[0]), "private-content-echo")
 }
 
 func TestRecordCallLog_OffDoesNotAlertRetryableFailures(t *testing.T) {
@@ -335,7 +323,7 @@ func TestRecordCallLog_OffDoesNotAlertRetryableFailures(t *testing.T) {
 	assert.Zero(t, coll.count(t))
 }
 
-func TestPermanentErrorDiagnostics_LogsResponseWithoutTrustingUnknownProviderType(t *testing.T) {
+func TestPermanentErrorDiagnostics_OmitsResponseAndUnknownProviderType(t *testing.T) {
 	proxyErr := &providers.UpstreamErrorResponse{
 		Status: http.StatusBadRequest,
 		Headers: http.Header{
@@ -344,57 +332,28 @@ func TestPermanentErrorDiagnostics_LogsResponseWithoutTrustingUnknownProviderTyp
 		},
 		Body: []byte(`{"error":{"type":"private-type-value","message":"private-message-value"}}`),
 	}
-	attrs := attrsByTelemetryKey(permanentErrorDiagnosticAttrs(proxyErr, 23, nil))
+	attrs := attrsByTelemetryKey(permanentErrorDiagnosticAttrs(proxyErr, 23, false))
 
 	assert.Equal(t, string(permanentErrorClassUnclassified), attrs["upstream.error_class"].GetStringValue())
 	assert.Equal(t, string(errorBodyFormatJSON), attrs["upstream.error_body_format"].GetStringValue())
-	assert.Equal(t, string(proxyErr.Body), attrs["upstream.error_response"].GetStringValue())
+	assert.NotContains(t, attrs, "upstream.error_response")
 	assert.Equal(t, "request-123", attrs["upstream.request_id"].GetStringValue())
 	assert.NotContains(t, attrs, "upstream.error_type")
 	assert.NotContains(t, attrs["upstream.request_id"].GetStringValue(), "invalid query id")
-}
-
-func TestPermanentErrorDiagnostics_BoundsAndRedactsErrorResponse(t *testing.T) {
-	responseBody := []byte(strings.Repeat("x", maxLoggedErrorResponseBytes+10))
-	proxyErr := &providers.UpstreamErrorResponse{Status: http.StatusBadRequest, Body: responseBody}
-	redact := func(content string, kind capture.ContentKind) string {
-		assert.Equal(t, string(responseBody), content)
-		assert.Equal(t, capture.ContentKindResponse, kind)
-		return strings.Repeat("r", maxLoggedErrorResponseBytes+10)
-	}
-
-	attrs := attrsByTelemetryKey(permanentErrorDiagnosticAttrs(proxyErr, 1, redact))
-
-	assert.Equal(t, strings.Repeat("r", maxLoggedErrorResponseBytes), attrs["upstream.error_response"].GetStringValue())
-	assert.True(t, attrs["upstream.error_response_truncated"].GetBoolValue())
-}
-
-func TestPermanentErrorDiagnostics_TruncatesOnUTF8Boundary(t *testing.T) {
-	responseBody := append([]byte(strings.Repeat("a", maxLoggedErrorResponseBytes-1)), []byte("é")...)
-	proxyErr := &providers.UpstreamErrorResponse{
-		Status: http.StatusBadRequest,
-		Body:   responseBody,
-	}
-	attrs := attrsByTelemetryKey(permanentErrorDiagnosticAttrs(proxyErr, 1, nil))
-	response := attrs["upstream.error_response"].GetStringValue()
-	assert.LessOrEqual(t, len(response), maxLoggedErrorResponseBytes)
-	assert.True(t, utf8.ValidString(response))
-	assert.Equal(t, strings.Repeat("a", maxLoggedErrorResponseBytes-1), response)
-	assert.True(t, attrs["upstream.error_response_truncated"].GetBoolValue())
 }
 
 func TestPermanentErrorDiagnostics_ClassifiesCappedJSONAndGeminiStatus(t *testing.T) {
 	cappedJSON := append([]byte(`{"error":{"type":"invalid_request_error","message":"`), bytes.Repeat([]byte("x"), providers.MaxBufferedErrorBytes)...)
 	attrs := attrsByTelemetryKey(permanentErrorDiagnosticAttrs(&providers.UpstreamErrorResponse{
 		Status: http.StatusBadRequest, Body: cappedJSON, BodyBytes: int64(len(cappedJSON)), BodyCapped: true,
-	}, 1, nil))
+	}, 1, false))
 	assert.Equal(t, string(permanentErrorClassInvalidRequest), attrs["upstream.error_class"].GetStringValue())
 	assert.Equal(t, string(errorBodyFormatJSON), attrs["upstream.error_body_format"].GetStringValue())
 	assert.True(t, attrs["upstream.error_body_capped"].GetBoolValue())
 
 	geminiAttrs := attrsByTelemetryKey(permanentErrorDiagnosticAttrs(&providers.UpstreamErrorResponse{
 		Status: http.StatusBadRequest, Body: []byte(`{"error":{"status":"INVALID_ARGUMENT"}}`),
-	}, 1, nil))
+	}, 1, false))
 	assert.Equal(t, string(permanentErrorClassInvalidRequest), geminiAttrs["upstream.error_class"].GetStringValue())
 }
 

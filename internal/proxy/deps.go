@@ -39,6 +39,7 @@ type TelemetryDeps struct {
 	SessionTurnClock       telemetry.SessionTurnClock
 	ContentCapture         capture.Mode
 	ContentCaptureMaxBytes int
+	Redactor               capture.Redactor
 	Billing                *billing.Service
 	Flags                  *TelemetryFlags
 }
@@ -82,6 +83,7 @@ func WithDeps(s *Service, deps Deps) *Service {
 	s.clock = deps.Telemetry.Clock
 	s.turnTelemetry.turnClock = deps.Telemetry.SessionTurnClock
 	s.captureMode = deps.Telemetry.ContentCapture
+	s.redactor = deps.Telemetry.Redactor
 	if deps.Telemetry.ContentCaptureMaxBytes > 0 {
 		s.captureMaxBytes = deps.Telemetry.ContentCaptureMaxBytes
 	}

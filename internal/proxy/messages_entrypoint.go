@@ -99,7 +99,7 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 		return writePreparedHandoff(w, preparedHandoff{Bypass: true})
 	}
 	promptText, embedInput := conversation.TurnPromptText(feats)
-	conversation.LogTurnStart(log, "ProxyMessages start", env.Stream(), feats, s.zdrLogField(ctx, observability.Preview(promptText, 200)))
+	conversation.LogTurnStart(log, "ProxyMessages start", env.Stream(), feats, contentLogField(ctx, observability.Preview(promptText, 200)))
 
 	forceModelSessionKey := deriveForceModelSessionKeyForRequest(ctx, env, facts.APIKeyID, sessionKey)
 	if conversation.PreparingHandoff(ctx) && !s.authoritativePerTurnSelection(ctx, strategy) {
