@@ -60,7 +60,7 @@ func TestEveryRuleIsMeasuredAgainstItsOwnBenchmark(t *testing.T) {
 		assert.InDelta(t, rule.CostUSD-rule.BenchmarkUSD, rule.RegretUSD, 1e-9, rule.Rule)
 		assert.Zero(t, rule.LowerBoundOnlySessions, rule.Rule)
 	}
-	assert.Equal(t, []string{"gate_selection", "follow_pick", "horizon_1_30", "horizon_10_30", "horizon_200_30"}, names)
+	assert.Equal(t, []string{"cost_gate_selection", "follow_pick", "horizon_1_30", "horizon_10_30", "horizon_200_30"}, names)
 	assert.Zero(t, output.Rules[1].BelowPickTurns, "following every pick never serves below it")
 }
 
@@ -71,10 +71,15 @@ func TestLogOrderDoesNotChangeTheReport(t *testing.T) {
 	slices.Reverse(lines)
 
 	inOrder, reversed := runReport(t, "-input", syntheticLog), runReport(t, "-input", writeLog(t, lines...))
+	assert.Equal(t, inOrder.Excluded, reversed.Excluded)
+	assert.Equal(t, inOrder.Sessions, reversed.Sessions)
+	assert.Equal(t, inOrder.Turns, reversed.Turns)
 	require.Len(t, reversed.Rules, len(inOrder.Rules))
 	for i := range inOrder.Rules {
 		assert.InDelta(t, inOrder.Rules[i].CostUSD, reversed.Rules[i].CostUSD, 1e-9)
+		assert.InDelta(t, inOrder.Rules[i].BenchmarkUSD, reversed.Rules[i].BenchmarkUSD, 1e-9)
 		assert.Equal(t, inOrder.Rules[i].Switches, reversed.Rules[i].Switches)
+		assert.Equal(t, inOrder.Rules[i].BelowPickTurns, reversed.Rules[i].BelowPickTurns)
 	}
 }
 
@@ -103,6 +108,29 @@ func TestSessionsAreKeptApartByInstallationAndRole(t *testing.T) {
 	output := runReport(t, "-input", writeLog(t, first, second, third))
 	assert.Equal(t, 3, output.Sessions)
 	assert.Zero(t, output.Excluded.InterleavedSessions)
+}
+
+// Reports get pasted into issues, so a session is located by its line in the input
+// and the identifiers that line carries stay out of the output.
+func TestTheWorstSessionIsNamedByItsLineAndNotItsKey(t *testing.T) {
+	path := writeLog(t, "boot",
+		shadowLine("private-key", "private-request", 1, 1, "claude-opus-5-5"),
+		shadowLine("private-key", "r2", 2, 3, "claude-sonnet-5-5"),
+	)
+	var stdout bytes.Buffer
+	require.NoError(t, run([]string{"-input", path}, &stdout, io.Discard))
+	assert.NotContains(t, stdout.String(), "private-")
+
+	var output report
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &output))
+	require.NotNil(t, output.Rules[0].WorstSession)
+	assert.Equal(t, 2, output.Rules[0].WorstSession.FirstLine)
+}
+
+func TestHelpIsNotAFailure(t *testing.T) {
+	var usage bytes.Buffer
+	require.NoError(t, run([]string{"-h"}, io.Discard, &usage))
+	assert.Contains(t, usage.String(), "-downgrade-horizons")
 }
 
 func TestUnratedModelsAreExcludedAndCounted(t *testing.T) {

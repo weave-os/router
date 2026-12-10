@@ -88,10 +88,10 @@ func TestNoRuleBeatsItsBenchmark(t *testing.T) {
 		session, err := NewSwitchSession(randomSwitchSession(rng, 5+rng.IntN(40)))
 		require.NoError(t, err)
 		for name, replay := range map[string]SwitchReplay{
-			"gate_selection": session.ReplaySelected(),
-			"follow pick":    session.Replay(followPick),
-			"horizon 10/25":  session.Replay(DecideSwitch),
-			"horizon 100/25": session.Replay(SwitchHorizons{DowngradeTurns: 100, UpgradeTurns: 25}.Decide),
+			"cost_gate_selection": session.ReplaySelected(),
+			"follow pick":         session.Replay(followPick),
+			"horizon 10/25":       session.Replay(DecideSwitch),
+			"horizon 100/25":      session.Replay(SwitchHorizons{DowngradeTurns: 100, UpgradeTurns: 25}.Decide),
 		} {
 			assert.GreaterOrEqual(t, replay.RegretUSD(), 0.0, name)
 			assert.Positive(t, replay.Benchmark.CostUSD, name)
@@ -103,17 +103,24 @@ func TestNoRuleBeatsItsBenchmark(t *testing.T) {
 // price the served turn exactly as the live shadow's economics do.
 func TestReplayPricesTheMoveTheShadowPriced(t *testing.T) {
 	now := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
-	input := SwitchInput{
-		Current: "claude-opus-5-5", Fresh: "claude-sonnet-5-5", Now: now,
-		EstimatedInputTokens: 200_000, PromptTokens: 199_000, MessageCount: 80,
+	for name, cold := range map[string]bool{"warm incumbent": false, "cold incumbent": true} {
+		t.Run(name, func(t *testing.T) {
+			input := SwitchInput{
+				Current: "claude-opus-5-5", Fresh: "claude-sonnet-5-5", Now: now, CacheCold: cold, CacheWriteTTL: time.Hour,
+				EstimatedInputTokens: 200_000, PromptTokens: 199_000, MessageCount: 80,
+			}
+			session, err := NewSwitchSession([]SwitchReplayTurn{{Input: input, Selected: "claude-opus-5-5"}})
+			require.NoError(t, err)
+			stay := session.ReplaySelected().CostUSD
+			move := session.Replay(func(in SwitchInput) SwitchVerdict {
+				assert.Equal(t, cold, in.CacheCold)
+				return SwitchVerdict{Serve: in.Fresh}
+			}).CostUSD
+			economics := DecideSwitch(input).Economics
+			perTurn := economics.MoveValueUSD / float64(economics.HorizonTurns)
+			assert.InDelta(t, economics.EvictionUSD-perTurn, move-stay, 1e-6)
+		})
 	}
-	session, err := NewSwitchSession([]SwitchReplayTurn{{Input: input, Selected: "claude-opus-5-5"}})
-	require.NoError(t, err)
-	stay := session.ReplaySelected().CostUSD
-	move := session.Replay(func(in SwitchInput) SwitchVerdict { return SwitchVerdict{Serve: in.Fresh} }).CostUSD
-	economics := DecideSwitch(input).Economics
-	perTurn := economics.MoveValueUSD / float64(economics.HorizonTurns)
-	assert.InDelta(t, economics.EvictionUSD-perTurn, move-stay, 1e-6)
 }
 
 func TestBenchmarkPastItsStateBudgetIsStillALowerBound(t *testing.T) {

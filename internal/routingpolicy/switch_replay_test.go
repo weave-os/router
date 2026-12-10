@@ -74,6 +74,10 @@ func TestNewSwitchSessionRejectsSessionsItCannotPriceFairly(t *testing.T) {
 	trimmed[2].Input.MessageCount, trimmed[2].Input.PrefixBroken = 4, true
 	outOfOrder := repeatedPick(switchTestMid, 3, 50_000)
 	outOfOrder[2].Input.Now = switchTestNow.Add(-time.Minute)
+	sideRequest := repeatedPick(switchTestMid, 3, 50_000)
+	sideRequest[1].Input.SideRequest = true
+	incumbentFromAGap := repeatedPick(switchTestMid, 3, 50_000)
+	incumbentFromAGap[2].Input.Current = switchTestUnknown
 	cases := []struct {
 		name  string
 		turns []routingpolicy.SwitchReplayTurn
@@ -84,7 +88,9 @@ func TestNewSwitchSessionRejectsSessionsItCannotPriceFairly(t *testing.T) {
 		{"message count drops on a trim", trimmed, nil},
 		{"time runs backwards", outOfOrder, routingpolicy.ErrSwitchReplayInterleaved},
 		{"unpriced pick", repeatedPick(switchTestUnknown, 2, 50_000), routingpolicy.ErrSwitchReplayUnrated},
-		{"too many turns", repeatedPick(switchTestMid, 4_001, 50_000), routingpolicy.ErrSwitchReplayTooLong},
+		{"unpriced incumbent from a turn the log skipped", incumbentFromAGap, routingpolicy.ErrSwitchReplayUnrated},
+		{"side request", sideRequest, routingpolicy.ErrSwitchReplaySideRequest},
+		{"too many turns", repeatedPick(switchTestMid, 10_000, 50_000), routingpolicy.ErrSwitchReplayTooLong},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

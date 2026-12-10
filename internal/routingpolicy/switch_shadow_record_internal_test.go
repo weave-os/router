@@ -13,6 +13,7 @@ import (
 	"weave-os/router/internal/router/continuity"
 	"weave-os/router/internal/router/sessionpin"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -21,6 +22,7 @@ import (
 // before it silently empties a replay.
 func TestParseSwitchShadowReadsTheLineTheShadowWrites(t *testing.T) {
 	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	installation := uuid.MustParse("00000000-0000-4000-8000-000000000042")
 	var logs bytes.Buffer
 	log := slog.New(slog.NewJSONHandler(&logs, nil)).With("session_key", "synthetic", "request_id", "r1")
 	stayPin := sessionpin.Pin{
@@ -32,9 +34,10 @@ func TestParseSwitchShadowReadsTheLineTheShadowWrites(t *testing.T) {
 		Gate:   continuity.CostGateInput{Fresh: router.Decision{Model: "claude-sonnet-5-5"}, EstimatedInputTokens: 101_000, PrefixBroken: true},
 		Served: continuity.CostGateServe{UpgradeConfidence: 0.4, UpgradeConfidenceLow: true},
 	}, TurnRoute{
-		Decision:   router.Decision{Model: "claude-sonnet-5-5:high"},
-		PinRole:    "default",
-		cacheShape: TurnCacheShape{MessageCount: 42, UserPrompt: true, SideRequest: true, CacheWriteTTL: time.Hour},
+		InstallationID: installation,
+		Decision:       router.Decision{Model: "claude-sonnet-5-5:high"},
+		PinRole:        "default",
+		cacheShape:     TurnCacheShape{MessageCount: 42, UserPrompt: true, SideRequest: true, CacheWriteTTL: time.Hour},
 	})
 
 	record, isShadow, err := ParseSwitchShadow(logs.Bytes())
@@ -43,7 +46,7 @@ func TestParseSwitchShadowReadsTheLineTheShadowWrites(t *testing.T) {
 	assert.Equal(t, "synthetic", record.SessionKey)
 	assert.Equal(t, "r1", record.RequestID)
 	assert.Equal(t, "default", record.Role)
-	assert.NotEmpty(t, record.InstallationID)
+	assert.Equal(t, installation.String(), record.InstallationID)
 	turn := record.Turn()
 	assert.Equal(t, record.Time, turn.Input.Now)
 	turn.Input.Now = now
@@ -68,6 +71,8 @@ func TestParseSwitchShadowAcceptsLogExportsAndRejectsIncompleteLines(t *testing.
 		{"another event", `{"time":"2026-01-01T00:00:00Z","message":"router.call",` + fields + `}`, false, nil},
 		{"another event with a structured message", `{"message":{"text":"router.switch_shadow"}}`, false, nil},
 		{"json that is not an object", `["router.switch_shadow"]`, false, nil},
+		{"truncated shadow line", `{"time":"2026-01-01T00:00:00Z","message":"router.switch_shadow","session_k`, true, ErrSwitchShadowCorrupt},
+		{"truncated line from another event", `{"time":"2026-01-01T00:00:00Z","message":"router.ca`, false, nil},
 		{"plain text", `listening on :8080`, false, nil},
 		{"no time", `{"message":"router.switch_shadow",` + fields + `}`, true, ErrSwitchShadowIncomplete},
 		{"no session", `{"time":"2026-01-01T00:00:00Z","message":"router.switch_shadow","fresh_model":"a","served_model":"b"}`, true, ErrSwitchShadowIncomplete},

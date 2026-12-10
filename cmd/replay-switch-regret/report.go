@@ -19,11 +19,11 @@ func (r namedRule) replay(session *routingpolicy.SwitchSession) routingpolicy.Sw
 }
 
 type worstSession struct {
-	SessionKey string  `json:"session_key"`
-	Role       string  `json:"role"`
-	Turns      int     `json:"turns"`
-	CostUSD    float64 `json:"cost_usd"`
-	RegretUSD  float64 `json:"regret_usd"`
+	FirstLine int     `json:"first_line"`
+	Role      string  `json:"role"`
+	Turns     int     `json:"turns"`
+	CostUSD   float64 `json:"cost_usd"`
+	RegretUSD float64 `json:"regret_usd"`
 }
 
 type ruleReport struct {
@@ -52,7 +52,7 @@ func (r *ruleReport) add(logged loggedSession, replay routingpolicy.SwitchReplay
 	}
 	if replay.RegretUSD() > 0 && (r.WorstSession == nil || replay.RegretUSD() > r.WorstSession.RegretUSD) {
 		r.WorstSession = &worstSession{
-			SessionKey: logged.id.Session, Role: logged.id.Role, Turns: len(logged.records),
+			FirstLine: logged.firstLine, Role: logged.id.Role, Turns: len(logged.records),
 			CostUSD: replay.CostUSD, RegretUSD: replay.RegretUSD(),
 		}
 	}
@@ -99,9 +99,11 @@ func replay(log shadowLog, rules []namedRule) (report, error) {
 		Limitations: []string{
 			"Costs are the router's own predicted turn costs, not billed amounts; every rule and the benchmark use the same prices and cache model.",
 			"Classifier picks, prompt sizes and timing are held fixed; a different model would have produced different later turns.",
-			"gate_selection is the model the cost gate chose before dispatch; a later rescue can replace it and a failed request never serves, so it is not a record of what served.",
+			"cost_gate_selection is the model the cost gate chose before dispatch; a later rescue can replace it and a failed request never serves, so it is not a record of what served.",
 			"The log does not record which models were eligible on a turn. The benchmark may use any model the session has already seen, and a replayed horizon may hold one, on turns where it was not eligible; regret is a way to compare rules, not a saving that was available.",
 			"The benchmark stays at or above the lower of the pick's and the rule's catalog tier; tier is a coarse stand-in for answer quality.",
+			"A session that starts mid-conversation with a warm cache is priced as if its first model had just served, because the log does not record the cache's age.",
+			"Parallel threads that share a session key are only detected when the message count drops; threads whose counts keep rising are replayed as one session.",
 			"The benchmark is computed per rule, so compare cost_usd between rules only alongside below_pick_turns.",
 			"Turns that skip the cost gate are not logged and appear as gaps.",
 		},

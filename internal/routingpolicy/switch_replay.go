@@ -15,11 +15,12 @@ var (
 	ErrSwitchReplayTooLong     = errors.New("session has too many turns to price")
 	ErrSwitchReplayUnrated     = errors.New("session uses a model without a catalog price or tier")
 	ErrSwitchReplayInterleaved = errors.New("session interleaves threads")
+	ErrSwitchReplaySideRequest = errors.New("side requests do not belong to the session being replayed")
 )
 
 const (
-	neverServed          = -1
-	switchReplayMaxTurns = 4_000
+	neverServed           = -1
+	switchReplayMaxPrices = 32_000_000
 )
 
 type SwitchRule func(SwitchInput) SwitchVerdict
@@ -52,19 +53,22 @@ func NewSwitchSession(turns []SwitchReplayTurn) (*SwitchSession, error) {
 	if len(turns) == 0 {
 		return nil, ErrSwitchReplayEmpty
 	}
-	if len(turns) > switchReplayMaxTurns {
-		return nil, ErrSwitchReplayTooLong
-	}
 	session := &SwitchSession{turns: turns, maxHindsightStates: hindsightMaxStates}
 	prior := turns[0].Input
 	for turn, next := range turns {
 		if threadsInterleave(prior, next.Input) {
 			return nil, fmt.Errorf("turn %d: %w", turn+1, ErrSwitchReplayInterleaved)
 		}
+		if next.Input.SideRequest {
+			return nil, fmt.Errorf("turn %d: %w", turn+1, ErrSwitchReplaySideRequest)
+		}
 		prior = next.Input
 		if err := session.offerModels(turn); err != nil {
 			return nil, fmt.Errorf("turn %d: %w", turn+1, err)
 		}
+	}
+	if len(turns)*(len(turns)+1)/2*len(session.models) > switchReplayMaxPrices {
+		return nil, ErrSwitchReplayTooLong
 	}
 	session.priceEveryServe()
 	return session, nil
@@ -75,11 +79,8 @@ func threadsInterleave(prior, next SwitchInput) bool {
 }
 
 func (s *SwitchSession) offerModels(turn int) error {
-	offered := []string{s.turns[turn].Input.Fresh, s.turns[turn].Selected}
-	if turn == 0 {
-		offered = append(offered, s.startingModel())
-	}
-	for _, model := range offered {
+	logged := s.turns[turn]
+	for _, model := range []string{logged.Input.Fresh, logged.Selected, logged.Input.Current} {
 		if model == "" || slices.Contains(s.models, model) {
 			continue
 		}
@@ -126,11 +127,10 @@ func (s *SwitchSession) priceServe(turn, model, lastServed int) float64 {
 
 func (s *SwitchSession) cacheLeftBy(model, lastServed int) (sessionpin.ModelCacheState, bool) {
 	if lastServed == neverServed {
-		first := s.turns[0].Input
-		if s.models[model] != s.startingModel() || first.CacheCold {
+		if s.models[model] != s.startingModel() {
 			return sessionpin.ModelCacheState{}, false
 		}
-		return switchCurrentCache(first), true
+		return switchCurrentCache(s.turns[0].Input), true
 	}
 	served := s.turns[lastServed].Input
 	return sessionpin.ModelCacheState{

@@ -27,7 +27,7 @@ func parseHorizons(list string) ([]int, error) {
 
 func replayedRules(downgradeHorizons []int, upgradeHorizon int) []namedRule {
 	rules := []namedRule{
-		{name: "gate_selection"},
+		{name: "cost_gate_selection"},
 		{name: "follow_pick", rule: func(input routingpolicy.SwitchInput) routingpolicy.SwitchVerdict {
 			return routingpolicy.SwitchVerdict{Serve: input.Fresh}
 		}},
@@ -46,6 +46,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 	downgradeList := flags.String("downgrade-horizons", "3,10,25", "Comma-separated DecideSwitch downgrade horizons to compare, in turns")
 	upgradeHorizon := flags.Int("upgrade-horizon", routingpolicy.DefaultSwitchHorizons.UpgradeTurns, "DecideSwitch upgrade horizon, in turns")
 	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
 		return err
 	}
 	if *inputPath == "" || flags.NArg() != 0 {

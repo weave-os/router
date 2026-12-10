@@ -20,8 +20,9 @@ type sessionID struct {
 }
 
 type loggedSession struct {
-	id      sessionID
-	records []routingpolicy.SwitchShadowRecord
+	id        sessionID
+	firstLine int
+	records   []routingpolicy.SwitchShadowRecord
 }
 
 func (s loggedSession) turns() []routingpolicy.SwitchReplayTurn {
@@ -58,7 +59,7 @@ func readShadowLog(input io.Reader) (shadowLog, error) {
 			if err != nil {
 				return shadowLog{}, fmt.Errorf("line %d: %w", number, err)
 			}
-			log.add(record, isShadow, position, requests)
+			log.add(number, record, isShadow, position, requests)
 		}
 		if readErr != nil {
 			break
@@ -71,7 +72,7 @@ func readShadowLog(input io.Reader) (shadowLog, error) {
 	return log, nil
 }
 
-func (l *shadowLog) add(record routingpolicy.SwitchShadowRecord, isShadow bool, position map[sessionID]int, requests map[string]recordPosition) {
+func (l *shadowLog) add(number int, record routingpolicy.SwitchShadowRecord, isShadow bool, position map[sessionID]int, requests map[string]recordPosition) {
 	if !isShadow {
 		l.otherLines++
 		return
@@ -90,7 +91,7 @@ func (l *shadowLog) add(record routingpolicy.SwitchShadowRecord, isShadow bool, 
 	if !known {
 		at = len(l.sessions)
 		position[id] = at
-		l.sessions = append(l.sessions, loggedSession{id: id})
+		l.sessions = append(l.sessions, loggedSession{id: id, firstLine: number})
 	}
 	requests[record.RequestID] = recordPosition{session: at, record: len(l.sessions[at].records)}
 	l.sessions[at].records = append(l.sessions[at].records, record)

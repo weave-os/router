@@ -9,7 +9,10 @@ import (
 
 const switchShadowMessage = "router.switch_shadow"
 
-var ErrSwitchShadowIncomplete = errors.New("switch shadow line is missing its time, session, pick or served model")
+var (
+	ErrSwitchShadowIncomplete = errors.New("switch shadow line is missing its time, session, pick or served model")
+	ErrSwitchShadowCorrupt    = errors.New("switch shadow line is not valid JSON")
+)
 
 type SwitchShadowRecord struct {
 	Time                 time.Time `json:"time"`
@@ -34,6 +37,9 @@ type SwitchShadowRecord struct {
 
 func ParseSwitchShadow(line []byte) (record SwitchShadowRecord, isShadow bool, err error) {
 	if !isJSONObject(line) {
+		if corruptSwitchShadow(line) {
+			return SwitchShadowRecord{}, true, ErrSwitchShadowCorrupt
+		}
 		return SwitchShadowRecord{}, false, nil
 	}
 	var export struct {
@@ -55,6 +61,10 @@ func ParseSwitchShadow(line []byte) (record SwitchShadowRecord, isShadow bool, e
 
 func isJSONObject(line []byte) bool {
 	return bytes.HasPrefix(bytes.TrimSpace(line), []byte("{")) && json.Valid(line)
+}
+
+func corruptSwitchShadow(line []byte) bool {
+	return !json.Valid(line) && bytes.HasPrefix(bytes.TrimSpace(line), []byte("{")) && bytes.Contains(line, []byte(switchShadowMessage))
 }
 
 func decodeSwitchShadow(payload []byte) (record SwitchShadowRecord, isShadow bool, err error) {
