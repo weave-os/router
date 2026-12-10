@@ -118,13 +118,11 @@ func TestScreenPinContextWindow_DropsNonContextWindowExclusions(t *testing.T) {
 		ctx := context.WithValue(context.Background(), requestcontext.InstallationExcludedModelsContextKey{}, []string{"claude-sonnet-4-5"})
 		req := router.Request{
 			Candidates: router.Candidates{
-				ExcludedModels: map[string]struct{}{"claude-sonnet-4-5": {}},
+				ExcludedModels:              map[string]struct{}{"claude-sonnet-4-5": {}},
+				ContextWindowExcludedModels: map[string]struct{}{"claude-sonnet-4-5": {}},
 			},
 		}
-		tp := turnPin{
-			pin:   sessionpin.Pin{Model: "claude-sonnet-4-5", Provider: providers.ProviderAnthropic},
-			found: true,
-		}
+		tp := turnPin{pin: sessionpin.Pin{Model: "claude-sonnet-4-5", Provider: providers.ProviderAnthropic}, found: true}
 		var res routingpolicy.TurnRoute
 
 		screenPinContextWindow(ctx, svc, env, feats, &res, &req, &tp)
@@ -132,6 +130,7 @@ func TestScreenPinContextWindow_DropsNonContextWindowExclusions(t *testing.T) {
 		assert.False(t, tp.found, "customer-excluded pin must be dropped")
 		assert.Empty(t, tp.pin.Model)
 		assert.Contains(t, req.Candidates.ExcludedModels, "claude-sonnet-4-5")
+		assert.Contains(t, req.Candidates.ContextWindowExcludedModels, "claude-sonnet-4-5")
 	})
 
 	t.Run("unsigned-history safety exclusion is dropped and not readmitted", func(t *testing.T) {
@@ -143,10 +142,7 @@ func TestScreenPinContextWindow_DropsNonContextWindowExclusions(t *testing.T) {
 				UnsignedHistoryExcludedModels: map[string]struct{}{"gemini-3-pro-preview": {}},
 			},
 		}
-		tp := turnPin{
-			pin:   sessionpin.Pin{Model: "gemini-3-pro-preview", Provider: providers.ProviderGoogle},
-			found: true,
-		}
+		tp := turnPin{pin: sessionpin.Pin{Model: "gemini-3-pro-preview", Provider: providers.ProviderGoogle}, found: true}
 		var res routingpolicy.TurnRoute
 
 		screenPinContextWindow(context.Background(), svc, env, feats, &res, &req, &tp)
@@ -163,21 +159,22 @@ func TestScreenPinContextWindow_DropsNonContextWindowExclusions(t *testing.T) {
 			HasImages:  true,
 			ImageCount: 50,
 			Candidates: router.Candidates{
-				ExcludedModels:           map[string]struct{}{"claude-sonnet-4-5": {}},
-				SafetyExcludedModels:     origSafety,
-				ImageLimitExcludedModels: map[string]struct{}{"claude-sonnet-4-5": {}},
+				ExcludedModels:              map[string]struct{}{"claude-sonnet-4-5": {}},
+				SafetyExcludedModels:        origSafety,
+				ContextWindowExcludedModels: map[string]struct{}{"claude-sonnet-4-5": {}},
+				ImageLimitExcludedModels:    map[string]struct{}{"claude-sonnet-4-5": {}},
 			},
 		}
-		tp := turnPin{
-			pin:   sessionpin.Pin{Model: "claude-sonnet-4-5", Provider: providers.ProviderAnthropic},
-			found: true,
-		}
+		tp := turnPin{pin: sessionpin.Pin{Model: "claude-sonnet-4-5", Provider: providers.ProviderAnthropic}, found: true}
 		var res routingpolicy.TurnRoute
 
 		screenPinContextWindow(context.Background(), svc, env, feats, &res, &req, &tp)
 
 		assert.False(t, tp.found, "image-limit excluded pin must be dropped")
+		assert.Empty(t, tp.pin.Model)
 		assert.Contains(t, req.Candidates.ExcludedModels, "claude-sonnet-4-5", "image-limit model must stay excluded for scorer")
+		assert.Contains(t, req.Candidates.ContextWindowExcludedModels, "claude-sonnet-4-5")
+		assert.Contains(t, req.Candidates.SafetyExcludedModels, "claude-sonnet-4-5")
 		assert.Contains(t, origSafety, "claude-sonnet-4-5")
 	})
 
@@ -191,10 +188,7 @@ func TestScreenPinContextWindow_DropsNonContextWindowExclusions(t *testing.T) {
 				UnsignedHistoryExcludedModels: map[string]struct{}{"gemini-3-pro-preview": {}},
 			},
 		}
-		tp := turnPin{
-			pin:   sessionpin.Pin{Model: "gemini-3-pro-preview", Provider: providers.ProviderGoogle},
-			found: true,
-		}
+		tp := turnPin{pin: sessionpin.Pin{Model: "gemini-3-pro-preview", Provider: providers.ProviderGoogle}, found: true}
 		var res routingpolicy.TurnRoute
 
 		screenPinContextWindow(context.Background(), svc, env, feats, &res, &req, &tp)
@@ -204,6 +198,98 @@ func TestScreenPinContextWindow_DropsNonContextWindowExclusions(t *testing.T) {
 		assert.Contains(t, req.Candidates.SafetyExcludedModels, "gemini-3-pro-preview")
 		assert.Contains(t, origSafety, "gemini-3-pro-preview")
 	})
+}
+
+func TestScreenPinContextWindow_GuardsMarkerAndSecondaryExclusions(t *testing.T) {
+	env, err := translate.ParseAnthropic([]byte(`{"model":"claude-sonnet-4-5","max_tokens":1024,"messages":[{"role":"user","content":"hi"}]}`))
+	require.NoError(t, err)
+	feats := env.RoutingFeatures()
+	svc := NewService(nil, dispatch.NewClients(nil), nil, nil, false, "", "", nil)
+
+	tests := []struct {
+		name     string
+		ctx      context.Context
+		req      router.Request
+		pin      sessionpin.Pin
+		hasCWKey bool
+	}{
+		{
+			name: "missing context-window marker alone drops pin",
+			ctx:  context.Background(),
+			req: router.Request{
+				Candidates: router.Candidates{
+					ExcludedModels: map[string]struct{}{"claude-sonnet-4-5": {}},
+				},
+			},
+			pin: sessionpin.Pin{Model: "claude-sonnet-4-5", Provider: providers.ProviderAnthropic},
+		},
+		{
+			name: "customer exclusion without context-window marker drops pin",
+			ctx:  context.WithValue(context.Background(), requestcontext.InstallationExcludedModelsContextKey{}, []string{"claude-sonnet-4-5"}),
+			req: router.Request{
+				Candidates: router.Candidates{
+					ExcludedModels: map[string]struct{}{"claude-sonnet-4-5": {}},
+				},
+			},
+			pin: sessionpin.Pin{Model: "claude-sonnet-4-5", Provider: providers.ProviderAnthropic},
+		},
+		{
+			name: "image-limit exclusion without context-window marker drops pin",
+			ctx:  context.Background(),
+			req: router.Request{
+				HasImages:  true,
+				ImageCount: 50,
+				Candidates: router.Candidates{
+					ExcludedModels:           map[string]struct{}{"claude-sonnet-4-5": {}},
+					ImageLimitExcludedModels: map[string]struct{}{"claude-sonnet-4-5": {}},
+				},
+			},
+			pin: sessionpin.Pin{Model: "claude-sonnet-4-5", Provider: providers.ProviderAnthropic},
+		},
+		{
+			name: "allowlist exclusion blocks context-window readmission",
+			ctx:  context.Background(),
+			req: router.Request{
+				Candidates: router.Candidates{
+					AllowedModels:               map[string]struct{}{"claude-haiku-4-5": {}},
+					ExcludedModels:              map[string]struct{}{"claude-sonnet-4-5": {}},
+					ContextWindowExcludedModels: map[string]struct{}{"claude-sonnet-4-5": {}},
+				},
+			},
+			pin:      sessionpin.Pin{Model: "claude-sonnet-4-5", Provider: providers.ProviderAnthropic},
+			hasCWKey: true,
+		},
+		{
+			name: "compatibility exclusion blocks context-window readmission",
+			ctx:  context.Background(),
+			req: router.Request{
+				TranslationRequirements: router.TranslationRequirements{Images: true},
+				Candidates: router.Candidates{
+					ExcludedModels:              map[string]struct{}{"qwen/qwen3-coder": {}},
+					ContextWindowExcludedModels: map[string]struct{}{"qwen/qwen3-coder": {}},
+				},
+			},
+			pin:      sessionpin.Pin{Model: "qwen/qwen3-coder", Provider: providers.ProviderOpenRouter},
+			hasCWKey: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := tc.req
+			tp := turnPin{pin: tc.pin, found: true}
+			var res routingpolicy.TurnRoute
+
+			screenPinContextWindow(tc.ctx, svc, env, feats, &res, &req, &tp)
+
+			assert.False(t, tp.found)
+			assert.Empty(t, tp.pin.Model)
+			assert.Contains(t, req.Candidates.ExcludedModels, tc.pin.Model)
+			if tc.hasCWKey {
+				assert.Contains(t, req.Candidates.ContextWindowExcludedModels, tc.pin.Model)
+			}
+		})
+	}
 }
 
 func TestScreenPinContextWindow_ReadmitsContextWindowOnlyWhenProviderFits(t *testing.T) {
