@@ -169,6 +169,11 @@ ON CONFLICT (session_key, role) DO UPDATE SET
       THEN router.session_pins.last_turn_ended_at
     ELSE NULL
   END,
+  last_usage_decided_at = CASE
+    WHEN router.session_pins.routing_strategy = EXCLUDED.routing_strategy
+      THEN router.session_pins.last_usage_decided_at
+    ELSE NULL
+  END,
   last_output_limit_at = CASE
     WHEN router.session_pins.routing_strategy = EXCLUDED.routing_strategy
       THEN router.session_pins.last_output_limit_at
@@ -224,46 +229,55 @@ ON CONFLICT (session_key, role) DO UPDATE SET
 -- refreshing usage alone cannot attach a stale cap to another served model.
 -- A non-NULL expected_turn_ended_at applies the write only while the row still
 -- holds that exact decision (turn end and served model), atomically.
+-- A non-NULL usage_decided_at applies the write only if no report for a newer
+-- decision was applied.
 -- When that decision alone introduced a switch (prior_served_model differs from
 -- the decided model and session_ever_switched is false) and the report names the
 -- prior model, the switch never happened and the latch is cleared.
 -- name: UpdateSessionPinUsage :execrows
 UPDATE router.session_pins
 SET last_input_tokens        = CASE
-      WHEN last_turn_ended_at IS NULL OR @last_turn_ended_at::timestamptz >= last_turn_ended_at
+      WHEN sqlc.narg(usage_decided_at)::timestamptz IS NOT NULL OR last_turn_ended_at IS NULL OR @last_turn_ended_at::timestamptz >= last_turn_ended_at
         THEN @last_input_tokens::int
       ELSE last_input_tokens
     END,
     last_cached_read_tokens  = CASE
-      WHEN last_turn_ended_at IS NULL OR @last_turn_ended_at::timestamptz >= last_turn_ended_at
+      WHEN sqlc.narg(usage_decided_at)::timestamptz IS NOT NULL OR last_turn_ended_at IS NULL OR @last_turn_ended_at::timestamptz >= last_turn_ended_at
         THEN @last_cached_read_tokens::int
       ELSE last_cached_read_tokens
     END,
     last_cached_write_tokens = CASE
-      WHEN last_turn_ended_at IS NULL OR @last_turn_ended_at::timestamptz >= last_turn_ended_at
+      WHEN sqlc.narg(usage_decided_at)::timestamptz IS NOT NULL OR last_turn_ended_at IS NULL OR @last_turn_ended_at::timestamptz >= last_turn_ended_at
         THEN @last_cached_write_tokens::int
       ELSE last_cached_write_tokens
     END,
     last_output_tokens       = CASE
-      WHEN last_turn_ended_at IS NULL OR @last_turn_ended_at::timestamptz >= last_turn_ended_at
+      WHEN sqlc.narg(usage_decided_at)::timestamptz IS NOT NULL OR last_turn_ended_at IS NULL OR @last_turn_ended_at::timestamptz >= last_turn_ended_at
         THEN @last_output_tokens::int
       ELSE last_output_tokens
     END,
     last_turn_ended_at       = CASE
+      WHEN sqlc.narg(usage_decided_at)::timestamptz IS NOT NULL
+        THEN GREATEST(last_turn_ended_at, @last_turn_ended_at::timestamptz)
       WHEN last_turn_ended_at IS NULL OR @last_turn_ended_at::timestamptz >= last_turn_ended_at
         THEN @last_turn_ended_at::timestamptz
       ELSE last_turn_ended_at
     END,
     last_output_limit_at     = CASE
-      WHEN last_turn_ended_at IS NULL OR @last_turn_ended_at::timestamptz >= last_turn_ended_at
+      WHEN sqlc.narg(usage_decided_at)::timestamptz IS NOT NULL OR last_turn_ended_at IS NULL OR @last_turn_ended_at::timestamptz >= last_turn_ended_at
         THEN CASE
-          WHEN @output_limit_reached::boolean THEN @last_turn_ended_at::timestamptz
+          WHEN @output_limit_reached::boolean THEN
+            CASE
+              WHEN sqlc.narg(usage_decided_at)::timestamptz IS NOT NULL
+                THEN GREATEST(last_turn_ended_at, @last_turn_ended_at::timestamptz)
+              ELSE @last_turn_ended_at::timestamptz
+            END
           ELSE NULL
         END
       ELSE last_output_limit_at
     END,
     pinned_provider          = CASE
-      WHEN (last_turn_ended_at IS NULL OR @last_turn_ended_at::timestamptz >= last_turn_ended_at)
+      WHEN (sqlc.narg(usage_decided_at)::timestamptz IS NOT NULL OR last_turn_ended_at IS NULL OR @last_turn_ended_at::timestamptz >= last_turn_ended_at)
         AND (pinned_model = ''
           OR pinned_model = @last_served_model::varchar
           OR starts_with(@last_served_model::varchar, pinned_model || ':'))
@@ -288,10 +302,11 @@ SET last_input_tokens        = CASE
       ELSE model_caches || jsonb_build_object(@model_cache_model::varchar, sqlc.narg(model_cache)::jsonb)
     END,
     last_served_model        = CASE
-      WHEN last_turn_ended_at IS NULL OR @last_turn_ended_at::timestamptz >= last_turn_ended_at
+      WHEN sqlc.narg(usage_decided_at)::timestamptz IS NOT NULL OR last_turn_ended_at IS NULL OR @last_turn_ended_at::timestamptz >= last_turn_ended_at
         THEN @last_served_model::varchar
       ELSE last_served_model
-    END
+    END,
+    last_usage_decided_at    = COALESCE(sqlc.narg(usage_decided_at)::timestamptz, last_usage_decided_at)
 WHERE session_key = @session_key::bytea
   AND role        = @role::varchar
   AND (
@@ -301,6 +316,11 @@ WHERE session_key = @session_key::bytea
   AND (
     sqlc.narg(expected_turn_ended_at)::timestamptz IS NULL
     OR (last_turn_ended_at = sqlc.narg(expected_turn_ended_at)::timestamptz AND last_served_model = @expected_served_model::varchar)
+  )
+  AND (
+    sqlc.narg(usage_decided_at)::timestamptz IS NULL
+    OR last_usage_decided_at IS NULL
+    OR last_usage_decided_at <= sqlc.narg(usage_decided_at)::timestamptz
   );
 
 -- Replaces the thread's tokenizer calibration (observations and measured

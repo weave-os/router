@@ -1,6 +1,7 @@
 package proxy_test
 
 import (
+	"context"
 	"net/http"
 	"testing"
 	"time"
@@ -125,6 +126,58 @@ func TestRouteAnthropicRequest_IssuesNoUsageTokenForAGatewayTurnWithoutASession(
 
 	require.NoError(t, err)
 	assert.Empty(t, routed.UsageToken)
+}
+
+func forcedRouteDecisionPair(t *testing.T) (svc *proxy.Service, store *forceControlPinStore, ctx context.Context, first, second router.RouteResult) {
+	t.Helper()
+	store = &forceControlPinStore{fakePinStore: newFakePinStore(), control: map[string]sessionpin.Pin{}}
+	svc = newHMMRouteDecisionSvc(&fakeRouter{decision: hmmRouteDecision("claude-sonnet-5-5", 0.9)}, store).WithPiHandoffSecret(routeUsageTestSecret)
+	ctx = flags.WithOverrides(authedCtx(uuid.New().String()), flags.Overrides{Strings: map[flags.Key]string{
+		flags.KeyRouteDecisionFormat: string(flags.RouteDecisionFormatCompact),
+	}})
+	headers := routeForceHeaders()
+	headers.Set(requestcontext.ForceModelHeader, "claude-opus-5-5")
+	first, err := svc.RouteAnthropicRequest(ctx, []byte(routeForceFollowUp), headers)
+	require.NoError(t, err)
+	require.NotEmpty(t, first.UsageToken)
+	second, err = svc.RouteAnthropicRequest(ctx, []byte(routeForceFollowUp), routeForceHeaders())
+	require.NoError(t, err)
+	require.NotEmpty(t, second.UsageToken)
+	require.NotEqual(t, first.UsageToken, second.UsageToken)
+	return svc, store, ctx, first, second
+}
+
+func TestRecordRouteUsage_IgnoresALateForcedReportForAnOlderDecision(t *testing.T) {
+	svc, store, ctx, first, second := forcedRouteDecisionPair(t)
+	record := proxy.NewRouteUsageRecorder(svc)
+
+	applied, err := record.RecordRouteUsage(ctx, second.UsageToken, router.RouteUsageReport{Model: second.Model, InputTokens: 24, OutputTokens: 9})
+	require.NoError(t, err)
+	require.True(t, applied)
+
+	applied, err = record.RecordRouteUsage(ctx, first.UsageToken, router.RouteUsageReport{Model: first.Model, InputTokens: 11})
+	require.NoError(t, err)
+	assert.False(t, applied, "a callback for a superseded forced decision must not apply")
+	row, found := store.forceHistoryRow()
+	require.True(t, found)
+	assert.Equal(t, 24, row.LastInputTokens)
+	assert.Equal(t, 9, row.LastOutputTokens)
+}
+
+func TestRecordRouteUsage_AppliesForcedCallbacksInDecisionOrder(t *testing.T) {
+	svc, store, ctx, first, second := forcedRouteDecisionPair(t)
+	record := proxy.NewRouteUsageRecorder(svc)
+
+	applied, err := record.RecordRouteUsage(ctx, first.UsageToken, router.RouteUsageReport{Model: first.Model, InputTokens: 11})
+	require.NoError(t, err)
+	require.True(t, applied)
+	applied, err = record.RecordRouteUsage(ctx, second.UsageToken, router.RouteUsageReport{Model: second.Model, InputTokens: 24, OutputTokens: 9})
+	require.NoError(t, err)
+	assert.True(t, applied)
+	row, found := store.forceHistoryRow()
+	require.True(t, found)
+	assert.Equal(t, 24, row.LastInputTokens)
+	assert.Equal(t, 9, row.LastOutputTokens)
 }
 
 func TestRecordRouteUsage_ForcedTurnCallbackUpdatesTheForceHistoryRow(t *testing.T) {

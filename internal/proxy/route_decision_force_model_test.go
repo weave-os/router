@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/providers"
@@ -28,8 +29,9 @@ const (
 // turns can load what an earlier command or header stored.
 type forceControlPinStore struct {
 	*fakePinStore
-	controlMu sync.Mutex
-	control   map[string]sessionpin.Pin
+	controlMu      sync.Mutex
+	control        map[string]sessionpin.Pin
+	usageDecidedAt map[string]time.Time
 }
 
 func forceControlKey(key [sessionpin.SessionKeyLen]byte, role string) string {
@@ -74,9 +76,29 @@ func (s *forceControlPinStore) UpdateUsage(ctx context.Context, key [sessionpin.
 	if !usage.ReplacesTurnEndedAt.IsZero() && (!pin.LastTurnEndedAt.Equal(usage.ReplacesTurnEndedAt) || pin.LastServedModel != usage.ReplacesServedModel) {
 		return sessionpin.ErrUsageSuperseded
 	}
+	controlKey := forceControlKey(key, role)
+	if !usage.RouteDecidedAt.IsZero() {
+		if applied, ok := s.usageDecidedAt[controlKey]; ok && usage.RouteDecidedAt.Before(applied) {
+			return sessionpin.ErrUsageSuperseded
+		}
+		if s.usageDecidedAt == nil {
+			s.usageDecidedAt = map[string]time.Time{}
+		}
+		s.usageDecidedAt[controlKey] = usage.RouteDecidedAt
+	}
 	pin.LastInputTokens, pin.LastCachedReadTokens, pin.LastCachedWriteTokens, pin.LastOutputTokens = usage.InputTokens, usage.CachedReadTokens, usage.CachedWriteTokens, usage.OutputTokens
-	pin.LastServedModel, pin.LastTurnEndedAt = usage.ServedModel, usage.EndedAt
-	s.control[forceControlKey(key, role)] = pin
+	pin.LastServedModel = usage.ServedModel
+	if usage.RouteDecidedAt.IsZero() {
+		pin.LastTurnEndedAt = usage.EndedAt
+	} else if usage.EndedAt.After(pin.LastTurnEndedAt) {
+		pin.LastTurnEndedAt = usage.EndedAt
+	}
+	if usage.OutputLimitReached {
+		pin.LastOutputLimitAt = pin.LastTurnEndedAt
+	} else {
+		pin.LastOutputLimitAt = time.Time{}
+	}
+	s.control[controlKey] = pin
 	return nil
 }
 

@@ -115,8 +115,9 @@ func (r *SessionPinRepo) UpdateUsage(ctx context.Context, sessionKey [sessionpin
 		ModelCache:              cache,
 		ExpectedTurnEndedAt:     pgtype.Timestamptz{Time: usage.ReplacesTurnEndedAt.UTC(), Valid: !usage.ReplacesTurnEndedAt.IsZero()},
 		ExpectedServedModel:     usage.ReplacesServedModel,
+		UsageDecidedAt:          pgtype.Timestamptz{Time: usage.RouteDecidedAt.UTC(), Valid: !usage.RouteDecidedAt.IsZero()},
 	})
-	if err == nil && updated == 0 && !usage.ReplacesTurnEndedAt.IsZero() {
+	if err == nil && updated == 0 && (!usage.ReplacesTurnEndedAt.IsZero() || !usage.RouteDecidedAt.IsZero()) {
 		return sessionpin.ErrUsageSuperseded
 	}
 	return err

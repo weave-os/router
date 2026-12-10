@@ -21,7 +21,7 @@ WHERE session_key = $1::bytea
     OR (routing_strategy = '' AND $3::varchar NOT IN ('hmm_beta', 'hmm_qwen'))
   )
   AND pinned_until > CURRENT_TIMESTAMP
-RETURNING session_key, role, installation_id, pinned_provider, pinned_model, decision_reason, turn_count, pinned_until, first_pinned_at, last_seen_at, last_input_tokens, last_cached_read_tokens, last_cached_write_tokens, last_output_tokens, last_turn_ended_at, consecutive_upstream_errors, last_served_model, has_ever_switched, paired_provider, paired_model, consecutive_overload_errors, disabled_providers, policy_group, routing_strategy, pinned_effort, demoted_models, consecutive_downgrade_votes, last_output_limit_at, consecutive_upgrade_votes, demotion_cooldowns, turn_strikes, forced_thread_key, tokenizer_calibration, model_caches
+RETURNING session_key, role, installation_id, pinned_provider, pinned_model, decision_reason, turn_count, pinned_until, first_pinned_at, last_seen_at, last_input_tokens, last_cached_read_tokens, last_cached_write_tokens, last_output_tokens, last_turn_ended_at, consecutive_upstream_errors, last_served_model, has_ever_switched, paired_provider, paired_model, consecutive_overload_errors, disabled_providers, policy_group, routing_strategy, pinned_effort, demoted_models, consecutive_downgrade_votes, last_output_limit_at, consecutive_upgrade_votes, demotion_cooldowns, turn_strikes, forced_thread_key, tokenizer_calibration, model_caches, last_usage_decided_at
 `
 
 type DeleteSessionPinParams struct {
@@ -42,7 +42,7 @@ type DeleteSessionPinParams struct {
 //	    OR (routing_strategy = '' AND $3::varchar NOT IN ('hmm_beta', 'hmm_qwen'))
 //	  )
 //	  AND pinned_until > CURRENT_TIMESTAMP
-//	RETURNING session_key, role, installation_id, pinned_provider, pinned_model, decision_reason, turn_count, pinned_until, first_pinned_at, last_seen_at, last_input_tokens, last_cached_read_tokens, last_cached_write_tokens, last_output_tokens, last_turn_ended_at, consecutive_upstream_errors, last_served_model, has_ever_switched, paired_provider, paired_model, consecutive_overload_errors, disabled_providers, policy_group, routing_strategy, pinned_effort, demoted_models, consecutive_downgrade_votes, last_output_limit_at, consecutive_upgrade_votes, demotion_cooldowns, turn_strikes, forced_thread_key, tokenizer_calibration, model_caches
+//	RETURNING session_key, role, installation_id, pinned_provider, pinned_model, decision_reason, turn_count, pinned_until, first_pinned_at, last_seen_at, last_input_tokens, last_cached_read_tokens, last_cached_write_tokens, last_output_tokens, last_turn_ended_at, consecutive_upstream_errors, last_served_model, has_ever_switched, paired_provider, paired_model, consecutive_overload_errors, disabled_providers, policy_group, routing_strategy, pinned_effort, demoted_models, consecutive_downgrade_votes, last_output_limit_at, consecutive_upgrade_votes, demotion_cooldowns, turn_strikes, forced_thread_key, tokenizer_calibration, model_caches, last_usage_decided_at
 func (q *Queries) DeleteSessionPin(ctx context.Context, arg DeleteSessionPinParams) (RouterSessionPin, error) {
 	row := q.db.QueryRow(ctx, deleteSessionPin, arg.SessionKey, arg.Role, arg.ExpectedRoutingStrategy)
 	var i RouterSessionPin
@@ -81,6 +81,7 @@ func (q *Queries) DeleteSessionPin(ctx context.Context, arg DeleteSessionPinPara
 		&i.ForcedThreadKey,
 		&i.TokenizerCalibration,
 		&i.ModelCaches,
+		&i.LastUsageDecidedAt,
 	)
 	return i, err
 }
@@ -379,7 +380,7 @@ func (q *Queries) ExpireAndDemoteSessionPinModel(ctx context.Context, arg Expire
 }
 
 const getSessionPin = `-- name: GetSessionPin :one
-SELECT session_key, role, installation_id, pinned_provider, pinned_model, decision_reason, turn_count, pinned_until, first_pinned_at, last_seen_at, last_input_tokens, last_cached_read_tokens, last_cached_write_tokens, last_output_tokens, last_turn_ended_at, consecutive_upstream_errors, last_served_model, has_ever_switched, paired_provider, paired_model, consecutive_overload_errors, disabled_providers, policy_group, routing_strategy, pinned_effort, demoted_models, consecutive_downgrade_votes, last_output_limit_at, consecutive_upgrade_votes, demotion_cooldowns, turn_strikes, forced_thread_key, tokenizer_calibration, model_caches
+SELECT session_key, role, installation_id, pinned_provider, pinned_model, decision_reason, turn_count, pinned_until, first_pinned_at, last_seen_at, last_input_tokens, last_cached_read_tokens, last_cached_write_tokens, last_output_tokens, last_turn_ended_at, consecutive_upstream_errors, last_served_model, has_ever_switched, paired_provider, paired_model, consecutive_overload_errors, disabled_providers, policy_group, routing_strategy, pinned_effort, demoted_models, consecutive_downgrade_votes, last_output_limit_at, consecutive_upgrade_votes, demotion_cooldowns, turn_strikes, forced_thread_key, tokenizer_calibration, model_caches, last_usage_decided_at
 FROM router.session_pins
 WHERE session_key = $1::bytea
   AND role        = $2::varchar
@@ -397,7 +398,7 @@ type GetSessionPinParams struct {
 // last_turn_ended_at carry the previous turn's upstream usage; the
 // planner reads them to weigh switch EV against eviction cost.
 //
-//	SELECT session_key, role, installation_id, pinned_provider, pinned_model, decision_reason, turn_count, pinned_until, first_pinned_at, last_seen_at, last_input_tokens, last_cached_read_tokens, last_cached_write_tokens, last_output_tokens, last_turn_ended_at, consecutive_upstream_errors, last_served_model, has_ever_switched, paired_provider, paired_model, consecutive_overload_errors, disabled_providers, policy_group, routing_strategy, pinned_effort, demoted_models, consecutive_downgrade_votes, last_output_limit_at, consecutive_upgrade_votes, demotion_cooldowns, turn_strikes, forced_thread_key, tokenizer_calibration, model_caches
+//	SELECT session_key, role, installation_id, pinned_provider, pinned_model, decision_reason, turn_count, pinned_until, first_pinned_at, last_seen_at, last_input_tokens, last_cached_read_tokens, last_cached_write_tokens, last_output_tokens, last_turn_ended_at, consecutive_upstream_errors, last_served_model, has_ever_switched, paired_provider, paired_model, consecutive_overload_errors, disabled_providers, policy_group, routing_strategy, pinned_effort, demoted_models, consecutive_downgrade_votes, last_output_limit_at, consecutive_upgrade_votes, demotion_cooldowns, turn_strikes, forced_thread_key, tokenizer_calibration, model_caches, last_usage_decided_at
 //	FROM router.session_pins
 //	WHERE session_key = $1::bytea
 //	  AND role        = $2::varchar
@@ -439,6 +440,7 @@ func (q *Queries) GetSessionPin(ctx context.Context, arg GetSessionPinParams) (R
 		&i.ForcedThreadKey,
 		&i.TokenizerCalibration,
 		&i.ModelCaches,
+		&i.LastUsageDecidedAt,
 	)
 	return i, err
 }
@@ -690,81 +692,95 @@ func (q *Queries) UpdateSessionPinTurnStrike(ctx context.Context, arg UpdateSess
 const updateSessionPinUsage = `-- name: UpdateSessionPinUsage :execrows
 UPDATE router.session_pins
 SET last_input_tokens        = CASE
-      WHEN last_turn_ended_at IS NULL OR $1::timestamptz >= last_turn_ended_at
-        THEN $2::int
+      WHEN $1::timestamptz IS NOT NULL OR last_turn_ended_at IS NULL OR $2::timestamptz >= last_turn_ended_at
+        THEN $3::int
       ELSE last_input_tokens
     END,
     last_cached_read_tokens  = CASE
-      WHEN last_turn_ended_at IS NULL OR $1::timestamptz >= last_turn_ended_at
-        THEN $3::int
+      WHEN $1::timestamptz IS NOT NULL OR last_turn_ended_at IS NULL OR $2::timestamptz >= last_turn_ended_at
+        THEN $4::int
       ELSE last_cached_read_tokens
     END,
     last_cached_write_tokens = CASE
-      WHEN last_turn_ended_at IS NULL OR $1::timestamptz >= last_turn_ended_at
-        THEN $4::int
+      WHEN $1::timestamptz IS NOT NULL OR last_turn_ended_at IS NULL OR $2::timestamptz >= last_turn_ended_at
+        THEN $5::int
       ELSE last_cached_write_tokens
     END,
     last_output_tokens       = CASE
-      WHEN last_turn_ended_at IS NULL OR $1::timestamptz >= last_turn_ended_at
-        THEN $5::int
+      WHEN $1::timestamptz IS NOT NULL OR last_turn_ended_at IS NULL OR $2::timestamptz >= last_turn_ended_at
+        THEN $6::int
       ELSE last_output_tokens
     END,
     last_turn_ended_at       = CASE
-      WHEN last_turn_ended_at IS NULL OR $1::timestamptz >= last_turn_ended_at
-        THEN $1::timestamptz
+      WHEN $1::timestamptz IS NOT NULL
+        THEN GREATEST(last_turn_ended_at, $2::timestamptz)
+      WHEN last_turn_ended_at IS NULL OR $2::timestamptz >= last_turn_ended_at
+        THEN $2::timestamptz
       ELSE last_turn_ended_at
     END,
     last_output_limit_at     = CASE
-      WHEN last_turn_ended_at IS NULL OR $1::timestamptz >= last_turn_ended_at
+      WHEN $1::timestamptz IS NOT NULL OR last_turn_ended_at IS NULL OR $2::timestamptz >= last_turn_ended_at
         THEN CASE
-          WHEN $6::boolean THEN $1::timestamptz
+          WHEN $7::boolean THEN
+            CASE
+              WHEN $1::timestamptz IS NOT NULL
+                THEN GREATEST(last_turn_ended_at, $2::timestamptz)
+              ELSE $2::timestamptz
+            END
           ELSE NULL
         END
       ELSE last_output_limit_at
     END,
     pinned_provider          = CASE
-      WHEN (last_turn_ended_at IS NULL OR $1::timestamptz >= last_turn_ended_at)
+      WHEN ($1::timestamptz IS NOT NULL OR last_turn_ended_at IS NULL OR $2::timestamptz >= last_turn_ended_at)
         AND (pinned_model = ''
-          OR pinned_model = $7::varchar
-          OR starts_with($7::varchar, pinned_model || ':'))
-        THEN $8::varchar
+          OR pinned_model = $8::varchar
+          OR starts_with($8::varchar, pinned_model || ':'))
+        THEN $9::varchar
       ELSE pinned_provider
     END,
     has_ever_switched        = CASE
-      WHEN $9::timestamptz IS NOT NULL
-        AND NOT $10::boolean
-        AND $11::varchar <> ''
-        AND $11::varchar <> $12::varchar
-        AND $11::varchar = $7::varchar
+      WHEN $10::timestamptz IS NOT NULL
+        AND NOT $11::boolean
+        AND $12::varchar <> ''
+        AND $12::varchar <> $13::varchar
+        AND $12::varchar = $8::varchar
         THEN FALSE
       ELSE has_ever_switched
-        OR $10::boolean
-        OR (last_served_model <> '' AND last_served_model <> $7::varchar)
-        OR ($11::varchar <> '' AND $11::varchar <> $7::varchar)
+        OR $11::boolean
+        OR (last_served_model <> '' AND last_served_model <> $8::varchar)
+        OR ($12::varchar <> '' AND $12::varchar <> $8::varchar)
     END,
     model_caches             = CASE
-      WHEN $13::varchar = '' OR $14::jsonb IS NULL THEN model_caches
-      WHEN (model_caches -> $13::varchar ->> 'served_at')::timestamptz > ($14::jsonb ->> 'served_at')::timestamptz THEN model_caches
-      ELSE model_caches || jsonb_build_object($13::varchar, $14::jsonb)
+      WHEN $14::varchar = '' OR $15::jsonb IS NULL THEN model_caches
+      WHEN (model_caches -> $14::varchar ->> 'served_at')::timestamptz > ($15::jsonb ->> 'served_at')::timestamptz THEN model_caches
+      ELSE model_caches || jsonb_build_object($14::varchar, $15::jsonb)
     END,
     last_served_model        = CASE
-      WHEN last_turn_ended_at IS NULL OR $1::timestamptz >= last_turn_ended_at
-        THEN $7::varchar
+      WHEN $1::timestamptz IS NOT NULL OR last_turn_ended_at IS NULL OR $2::timestamptz >= last_turn_ended_at
+        THEN $8::varchar
       ELSE last_served_model
-    END
-WHERE session_key = $15::bytea
-  AND role        = $16::varchar
+    END,
+    last_usage_decided_at    = COALESCE($1::timestamptz, last_usage_decided_at)
+WHERE session_key = $16::bytea
+  AND role        = $17::varchar
   AND (
-    routing_strategy = $17::varchar
-    OR (routing_strategy = '' AND $17::varchar NOT IN ('hmm_beta', 'hmm_qwen'))
+    routing_strategy = $18::varchar
+    OR (routing_strategy = '' AND $18::varchar NOT IN ('hmm_beta', 'hmm_qwen'))
   )
   AND (
-    $9::timestamptz IS NULL
-    OR (last_turn_ended_at = $9::timestamptz AND last_served_model = $12::varchar)
+    $10::timestamptz IS NULL
+    OR (last_turn_ended_at = $10::timestamptz AND last_served_model = $13::varchar)
+  )
+  AND (
+    $1::timestamptz IS NULL
+    OR last_usage_decided_at IS NULL
+    OR last_usage_decided_at <= $1::timestamptz
   )
 `
 
 type UpdateSessionPinUsageParams struct {
+	UsageDecidedAt          pgtype.Timestamptz
 	LastTurnEndedAt         pgtype.Timestamptz
 	LastInputTokens         int32
 	LastCachedReadTokens    int32
@@ -808,86 +824,102 @@ type UpdateSessionPinUsageParams struct {
 // refreshing usage alone cannot attach a stale cap to another served model.
 // A non-NULL expected_turn_ended_at applies the write only while the row still
 // holds that exact decision (turn end and served model), atomically.
+// A non-NULL usage_decided_at applies the write only if no report for a newer
+// decision was applied.
 // When that decision alone introduced a switch (prior_served_model differs from
 // the decided model and session_ever_switched is false) and the report names the
 // prior model, the switch never happened and the latch is cleared.
 //
 //	UPDATE router.session_pins
 //	SET last_input_tokens        = CASE
-//	      WHEN last_turn_ended_at IS NULL OR $1::timestamptz >= last_turn_ended_at
-//	        THEN $2::int
+//	      WHEN $1::timestamptz IS NOT NULL OR last_turn_ended_at IS NULL OR $2::timestamptz >= last_turn_ended_at
+//	        THEN $3::int
 //	      ELSE last_input_tokens
 //	    END,
 //	    last_cached_read_tokens  = CASE
-//	      WHEN last_turn_ended_at IS NULL OR $1::timestamptz >= last_turn_ended_at
-//	        THEN $3::int
+//	      WHEN $1::timestamptz IS NOT NULL OR last_turn_ended_at IS NULL OR $2::timestamptz >= last_turn_ended_at
+//	        THEN $4::int
 //	      ELSE last_cached_read_tokens
 //	    END,
 //	    last_cached_write_tokens = CASE
-//	      WHEN last_turn_ended_at IS NULL OR $1::timestamptz >= last_turn_ended_at
-//	        THEN $4::int
+//	      WHEN $1::timestamptz IS NOT NULL OR last_turn_ended_at IS NULL OR $2::timestamptz >= last_turn_ended_at
+//	        THEN $5::int
 //	      ELSE last_cached_write_tokens
 //	    END,
 //	    last_output_tokens       = CASE
-//	      WHEN last_turn_ended_at IS NULL OR $1::timestamptz >= last_turn_ended_at
-//	        THEN $5::int
+//	      WHEN $1::timestamptz IS NOT NULL OR last_turn_ended_at IS NULL OR $2::timestamptz >= last_turn_ended_at
+//	        THEN $6::int
 //	      ELSE last_output_tokens
 //	    END,
 //	    last_turn_ended_at       = CASE
-//	      WHEN last_turn_ended_at IS NULL OR $1::timestamptz >= last_turn_ended_at
-//	        THEN $1::timestamptz
+//	      WHEN $1::timestamptz IS NOT NULL
+//	        THEN GREATEST(last_turn_ended_at, $2::timestamptz)
+//	      WHEN last_turn_ended_at IS NULL OR $2::timestamptz >= last_turn_ended_at
+//	        THEN $2::timestamptz
 //	      ELSE last_turn_ended_at
 //	    END,
 //	    last_output_limit_at     = CASE
-//	      WHEN last_turn_ended_at IS NULL OR $1::timestamptz >= last_turn_ended_at
+//	      WHEN $1::timestamptz IS NOT NULL OR last_turn_ended_at IS NULL OR $2::timestamptz >= last_turn_ended_at
 //	        THEN CASE
-//	          WHEN $6::boolean THEN $1::timestamptz
+//	          WHEN $7::boolean THEN
+//	            CASE
+//	              WHEN $1::timestamptz IS NOT NULL
+//	                THEN GREATEST(last_turn_ended_at, $2::timestamptz)
+//	              ELSE $2::timestamptz
+//	            END
 //	          ELSE NULL
 //	        END
 //	      ELSE last_output_limit_at
 //	    END,
 //	    pinned_provider          = CASE
-//	      WHEN (last_turn_ended_at IS NULL OR $1::timestamptz >= last_turn_ended_at)
+//	      WHEN ($1::timestamptz IS NOT NULL OR last_turn_ended_at IS NULL OR $2::timestamptz >= last_turn_ended_at)
 //	        AND (pinned_model = ''
-//	          OR pinned_model = $7::varchar
-//	          OR starts_with($7::varchar, pinned_model || ':'))
-//	        THEN $8::varchar
+//	          OR pinned_model = $8::varchar
+//	          OR starts_with($8::varchar, pinned_model || ':'))
+//	        THEN $9::varchar
 //	      ELSE pinned_provider
 //	    END,
 //	    has_ever_switched        = CASE
-//	      WHEN $9::timestamptz IS NOT NULL
-//	        AND NOT $10::boolean
-//	        AND $11::varchar <> ''
-//	        AND $11::varchar <> $12::varchar
-//	        AND $11::varchar = $7::varchar
+//	      WHEN $10::timestamptz IS NOT NULL
+//	        AND NOT $11::boolean
+//	        AND $12::varchar <> ''
+//	        AND $12::varchar <> $13::varchar
+//	        AND $12::varchar = $8::varchar
 //	        THEN FALSE
 //	      ELSE has_ever_switched
-//	        OR $10::boolean
-//	        OR (last_served_model <> '' AND last_served_model <> $7::varchar)
-//	        OR ($11::varchar <> '' AND $11::varchar <> $7::varchar)
+//	        OR $11::boolean
+//	        OR (last_served_model <> '' AND last_served_model <> $8::varchar)
+//	        OR ($12::varchar <> '' AND $12::varchar <> $8::varchar)
 //	    END,
 //	    model_caches             = CASE
-//	      WHEN $13::varchar = '' OR $14::jsonb IS NULL THEN model_caches
-//	      WHEN (model_caches -> $13::varchar ->> 'served_at')::timestamptz > ($14::jsonb ->> 'served_at')::timestamptz THEN model_caches
-//	      ELSE model_caches || jsonb_build_object($13::varchar, $14::jsonb)
+//	      WHEN $14::varchar = '' OR $15::jsonb IS NULL THEN model_caches
+//	      WHEN (model_caches -> $14::varchar ->> 'served_at')::timestamptz > ($15::jsonb ->> 'served_at')::timestamptz THEN model_caches
+//	      ELSE model_caches || jsonb_build_object($14::varchar, $15::jsonb)
 //	    END,
 //	    last_served_model        = CASE
-//	      WHEN last_turn_ended_at IS NULL OR $1::timestamptz >= last_turn_ended_at
-//	        THEN $7::varchar
+//	      WHEN $1::timestamptz IS NOT NULL OR last_turn_ended_at IS NULL OR $2::timestamptz >= last_turn_ended_at
+//	        THEN $8::varchar
 //	      ELSE last_served_model
-//	    END
-//	WHERE session_key = $15::bytea
-//	  AND role        = $16::varchar
+//	    END,
+//	    last_usage_decided_at    = COALESCE($1::timestamptz, last_usage_decided_at)
+//	WHERE session_key = $16::bytea
+//	  AND role        = $17::varchar
 //	  AND (
-//	    routing_strategy = $17::varchar
-//	    OR (routing_strategy = '' AND $17::varchar NOT IN ('hmm_beta', 'hmm_qwen'))
+//	    routing_strategy = $18::varchar
+//	    OR (routing_strategy = '' AND $18::varchar NOT IN ('hmm_beta', 'hmm_qwen'))
 //	  )
 //	  AND (
-//	    $9::timestamptz IS NULL
-//	    OR (last_turn_ended_at = $9::timestamptz AND last_served_model = $12::varchar)
+//	    $10::timestamptz IS NULL
+//	    OR (last_turn_ended_at = $10::timestamptz AND last_served_model = $13::varchar)
+//	  )
+//	  AND (
+//	    $1::timestamptz IS NULL
+//	    OR last_usage_decided_at IS NULL
+//	    OR last_usage_decided_at <= $1::timestamptz
 //	  )
 func (q *Queries) UpdateSessionPinUsage(ctx context.Context, arg UpdateSessionPinUsageParams) (int64, error) {
 	result, err := q.db.Exec(ctx, updateSessionPinUsage,
+		arg.UsageDecidedAt,
 		arg.LastTurnEndedAt,
 		arg.LastInputTokens,
 		arg.LastCachedReadTokens,
@@ -1019,6 +1051,11 @@ ON CONFLICT (session_key, role) DO UPDATE SET
   last_turn_ended_at = CASE
     WHEN router.session_pins.routing_strategy = EXCLUDED.routing_strategy
       THEN router.session_pins.last_turn_ended_at
+    ELSE NULL
+  END,
+  last_usage_decided_at = CASE
+    WHEN router.session_pins.routing_strategy = EXCLUDED.routing_strategy
+      THEN router.session_pins.last_usage_decided_at
     ELSE NULL
   END,
   last_output_limit_at = CASE
@@ -1215,6 +1252,11 @@ type UpsertSessionPinParams struct {
 //	  last_turn_ended_at = CASE
 //	    WHEN router.session_pins.routing_strategy = EXCLUDED.routing_strategy
 //	      THEN router.session_pins.last_turn_ended_at
+//	    ELSE NULL
+//	  END,
+//	  last_usage_decided_at = CASE
+//	    WHEN router.session_pins.routing_strategy = EXCLUDED.routing_strategy
+//	      THEN router.session_pins.last_usage_decided_at
 //	    ELSE NULL
 //	  END,
 //	  last_output_limit_at = CASE
