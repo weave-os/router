@@ -68,6 +68,9 @@ func wrapResponsesUnsupportedInputError(err error, nativeOnly bool, report []tra
 }
 
 func isResponsesNativeEligibilityError(err error) bool {
+	if policy.IsRequestLimitRejection(err) {
+		return false
+	}
 	return errors.Is(err, policy.ErrNoRoutableModels) ||
 		errors.Is(err, policy.ErrNoEligibleArm) ||
 		errors.Is(err, ErrTranslationCompatibleProviderUnavailable) ||
