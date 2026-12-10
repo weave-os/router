@@ -25,7 +25,11 @@ The gateway sends `Authorization: Bearer <jwt>`, a short-lived JWT it signs
 itself. Each issuer entry gets its verification keys one of two ways:
 
 - **OIDC discovery** (`issuer_url`). The gateway is its own OIDC issuer and
-  keys come from its discovery document (`jwks_uri`).
+  keys come from its discovery document (`jwks_uri`). Both endpoints must
+  use HTTPS and resolve to public addresses. The router connects directly
+  and refuses redirects. This applies in self-hosted deployments too, even
+  when provider traffic can reach private origins. For a private issuer,
+  use static public keys instead.
 - **Static public keys** (`issuer` plus `public_keys`). The gateway hands over
   one or more PEM public keys and the router never fetches anything. `iss`
   can be any fixed string, for example `example-gateway`.
