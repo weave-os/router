@@ -129,6 +129,16 @@ func TestResponsesWriter_NonStreamingStopStillAppendsFooter(t *testing.T) {
 	assert.Equal(t, "Complete answer"+footer, root.Get("output.0.content.0.text").String())
 }
 
+func TestResponsesWriter_NonStreamingMissingFinishReasonSkipsFooter(t *testing.T) {
+	const footer = "\n\n_Weave Router feedback:_ `$rf +` good"
+	body := `{"id":"c1","object":"chat.completion","model":"claude-sonnet-4-5","choices":[{"index":0,"message":{"role":"assistant","content":"Answer"},"finish_reason":null}],"usage":{"prompt_tokens":20,"completion_tokens":12,"total_tokens":32}}`
+
+	rec := driveTranslatedResponsesJSON(t, footer, body)
+	root := gjson.ParseBytes(rec.Body.Bytes())
+	assert.Equal(t, "completed", root.Get("status").String())
+	assert.Equal(t, "Answer", root.Get("output.0.content.0.text").String())
+}
+
 func TestResponsesWriter_SurvivingToolCallOnLengthStaysCompleted(t *testing.T) {
 	t.Run("streaming", func(t *testing.T) {
 		rec := driveTranslatedResponsesStream(t, "",
@@ -142,6 +152,12 @@ func TestResponsesWriter_SurvivingToolCallOnLengthStaysCompleted(t *testing.T) {
 		resp := mustAs[map[string]any](t, terminal["response"])
 		assert.Equal(t, "completed", resp["status"])
 		assert.Nil(t, resp["incomplete_details"])
+		output := mustAs[[]any](t, resp["output"])
+		require.Len(t, output, 1)
+		call := mustAs[map[string]any](t, output[0])
+		assert.Equal(t, "function_call", call["type"])
+		assert.Equal(t, "Edit", call["name"])
+		assert.Equal(t, `{"path":"a.go"}`, call["arguments"])
 	})
 
 	t.Run("non-streaming", func(t *testing.T) {
@@ -151,5 +167,7 @@ func TestResponsesWriter_SurvivingToolCallOnLengthStaysCompleted(t *testing.T) {
 		assert.Equal(t, "completed", root.Get("status").String())
 		assert.False(t, root.Get("incomplete_details").Exists())
 		assert.Equal(t, "function_call", root.Get("output.0.type").String())
+		assert.Equal(t, "Edit", root.Get("output.0.name").String())
+		assert.Equal(t, `{"path":"a.go"}`, root.Get("output.0.arguments").String())
 	})
 }

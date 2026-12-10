@@ -20,10 +20,7 @@ func applyResponsesCompletionStatus(env map[string]any, finishReason string, has
 }
 
 func shouldAppendResponsesChatFooter(footer, text, finishReason string, hasToolCalls bool) bool {
-	if footer == "" || hasToolCalls {
-		return false
-	}
-	if finishReason != "" && finishReason != "stop" {
+	if footer == "" || hasToolCalls || finishReason != "stop" {
 		return false
 	}
 	return !feedbackFooterPattern.MatchString(text)
