@@ -16,6 +16,7 @@ import (
 
 	anthropicapi "weave-os/router/internal/api/anthropic"
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
@@ -157,6 +158,15 @@ func TestRouteHandler_CompactRoutingFailureIsNoDecision(t *testing.T) {
 
 	require.Equal(t, http.StatusServiceUnavailable, status)
 	assert.Equal(t, map[string]any{"error": map[string]any{"code": "no_decision", "message": "Routing failed."}}, got)
+}
+
+func TestRouteHandler_CompactWeaveCreditsDisabledIsRefusal(t *testing.T) {
+	status, got := serveCompactRoute(t, &fakeRouter{err: credentials.ErrWeaveCreditsDisabled}, compactRouteBody)
+
+	require.Equal(t, http.StatusPaymentRequired, status)
+	errObj, ok := got["error"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "weave_credits_disabled", errObj["code"])
 }
 
 func TestRouteHandler_CompactInvalidKnobsIsInvalidRequest(t *testing.T) {

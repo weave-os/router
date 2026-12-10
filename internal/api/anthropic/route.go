@@ -13,6 +13,7 @@ import (
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/refusal"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/armid"
@@ -140,6 +141,10 @@ func writeRouteFailure(c *gin.Context, compact bool, shape routeInputShape, fail
 	case errors.Is(routeErr, router.ErrPolicyPinUnavailable):
 		log.Warn("Policy pin unavailable on route", "err", routeErr)
 		fail(http.StatusServiceUnavailable, "api_error", middleware.RouteErrorNoDecision, router.PolicyPinUnavailableReason)
+	case errors.Is(routeErr, credentials.ErrWeaveCreditsDisabled):
+		log.Warn("Route refused: Weave credits disabled and no customer funding source", "err", routeErr)
+		contract := refusal.WeaveCreditsDisabled.Contract()
+		fail(contract.Status, contract.AnthropicType(), middleware.RouteErrorCode(contract.Code), contract.Message)
 	case compact:
 		log.Error("Routing failed", "err", routeErr)
 		middleware.AbortRouteError(c, http.StatusServiceUnavailable, middleware.RouteErrorNoDecision, "Routing failed.")
@@ -254,6 +259,12 @@ func PreviewRouteHandler(svc RoutePreviewer) gin.HandlerFunc {
 			}
 			if errors.Is(previewErr, router.ErrInvalidRoutingKnobs) {
 				writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", "Invalid routing knobs supplied.")
+				return
+			}
+			if errors.Is(previewErr, credentials.ErrWeaveCreditsDisabled) {
+				log.Warn("Route preview refused: Weave credits disabled and no customer funding source", "err", previewErr)
+				contract := refusal.WeaveCreditsDisabled.Contract()
+				writeAnthropicError(c, contract.Status, contract.AnthropicType(), contract.Message)
 				return
 			}
 			if errors.Is(previewErr, router.ErrPolicyPinUnavailable) {

@@ -263,7 +263,10 @@ mode.
   routing model is `403 routing_model_not_permitted` rather than being
   silently re-routed.
   Routing failures are `503 no_decision`,
-  so the caller falls back to its default model. In `full` mode, and for
+  so the caller falls back to its default model. When Weave credits are off
+  and none of the organization's own keys or plans can serve the request, the
+  decision is `402 weave_credits_disabled`, the same refusal normal serving
+  returns. In `full` mode, and for
   refusals written before the organization's flag overrides load (an invalid
   key, a gateway surface or hop refusal), errors keep their existing body and
   a nested `error` object gains `error.code` (its `type`, or `no_decision` /
