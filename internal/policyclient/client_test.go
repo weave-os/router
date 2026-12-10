@@ -821,6 +821,7 @@ func TestExhaustedPolicyErrShapes(t *testing.T) {
 	onlySidecar := exhaustedPolicyErr(sidecarErr, nil, nil)
 	require.NotErrorIs(t, onlySidecar, context.DeadlineExceeded,
 		"with no deadline anywhere, none should be invented")
+	require.ErrorIs(t, onlySidecar, router.ErrPolicyTransportUnavailable)
 	assert.Contains(t, onlySidecar.Error(), "fail closed")
 
 	onlyDeadline := exhaustedPolicyErr(nil, nil, context.DeadlineExceeded)

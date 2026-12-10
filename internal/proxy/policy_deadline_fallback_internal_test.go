@@ -72,6 +72,12 @@ func TestIsPolicyDeadlineErr(t *testing.T) {
 			want: true,
 		},
 		{
+			name: "transport unavailable wrapping ErrHMMUnavailable",
+			err: fmt.Errorf("hmm_embedding: sidecar decide: %w: %w",
+				fmt.Errorf("policy sidecar retries exhausted: %w", router.ErrPolicyTransportUnavailable), hmm.ErrHMMUnavailable),
+			want: true,
+		},
+		{
 			name: "contract violation (unknown arm) must still fail closed",
 			err:  errPolicyContractViolationTest,
 			want: false,
@@ -348,4 +354,39 @@ func TestWithRoutingPolicyKeepsModelUniverseAndHardPins(t *testing.T) {
 	assert.Equal(t, "model-b", svc.routing.DefaultBaselineModel())
 	assert.Equal(t, "provider-c", svc.routing.HardPins().SubAgentProvider)
 	assert.Equal(t, "model-c", svc.routing.HardPins().SubAgentModel)
+}
+
+func TestTurnLoop_RouteWithoutPinTransportFallbackDoesNotPersistPin(t *testing.T) {
+	strategy := router.Strategy("policy-deadline-fallback-unpinned-test")
+	const defaultModel = "claude-haiku-4-5"
+
+	store := newStubPinStore()
+	transportErr := fmt.Errorf(
+		"hmm_embedding: sidecar decide: %w: %w",
+		fmt.Errorf("policy sidecar retries exhausted: %w", router.ErrPolicyTransportUnavailable),
+		hmm.ErrHMMUnavailable,
+	)
+	svc := buildPolicyDeadlineFallbackService(t, strategy, transportErr, store, true, defaultModel)
+
+	env, err := translate.ParseAnthropic(
+		[]byte(`{"model":"claude-opus-4-8","messages":[{"role":"user","content":"The user stepped away and is coming back. Recap in under 30 words."}]}`),
+	)
+	require.NoError(t, err)
+	features := env.RoutingFeatures()
+	ctx := router.WithStrategy(context.Background(), strategy)
+	req := router.Request{
+		RequestedModel:       features.Model,
+		EstimatedInputTokens: features.Tokens,
+		ConversationMessages: conversationMessagesForRouting(env),
+	}
+
+	result, err := svc.runTurnLoop(ctx, env, features, testTurnRequest(ctx, "api-key", uuid.New()), "", http.Header{}, req)
+	require.NoError(t, err)
+	assert.Equal(t, defaultModel, result.Decision.Model)
+	assert.True(t, result.PolicyFallback)
+
+	store.mu.Lock()
+	upserts := append([]sessionpin.Pin(nil), store.upserts...)
+	store.mu.Unlock()
+	assert.Empty(t, upserts, "unpinned fallback turns must not persist a session pin")
 }

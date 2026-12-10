@@ -1005,19 +1005,33 @@ func preferStatusErr(statusErr, lastErr error) error {
 	return lastErr
 }
 
+type transportUnavailableError struct {
+	err error
+}
+
+func (e *transportUnavailableError) Error() string {
+	return e.err.Error()
+}
+
+func (e *transportUnavailableError) Unwrap() []error {
+	return []error{e.err, router.ErrPolicyTransportUnavailable}
+}
+
 func exhaustedPolicyErr(statusErr, lastErr, ctxErr error) error {
 	primary := preferStatusErr(statusErr, lastErr)
 	deadline := cancellationSignal(ctxErr, lastErr, statusErr)
+	var err error
 	switch {
 	case primary == nil && deadline == nil:
-		return errors.New("policy sidecar retries exhausted")
+		err = errors.New("policy sidecar retries exhausted")
 	case primary == nil:
-		return fmt.Errorf("policy sidecar retries exhausted: %w", deadline)
+		err = fmt.Errorf("policy sidecar retries exhausted: %w", deadline)
 	case deadline == nil || errors.Is(primary, deadline):
-		return fmt.Errorf("policy sidecar retries exhausted: %w", primary)
+		err = fmt.Errorf("policy sidecar retries exhausted: %w", primary)
 	default:
-		return fmt.Errorf("policy sidecar retries exhausted: %w: %w", primary, deadline)
+		err = fmt.Errorf("policy sidecar retries exhausted: %w: %w", primary, deadline)
 	}
+	return &transportUnavailableError{err: err}
 }
 
 func cancellationSignal(candidates ...error) error {
