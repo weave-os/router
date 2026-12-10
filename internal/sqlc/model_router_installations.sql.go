@@ -403,6 +403,10 @@ func (q *Queries) UpdateModelRouterInstallationExcludedModels(ctx context.Contex
 const updateModelRouterInstallationExcludedProviders = `-- name: UpdateModelRouterInstallationExcludedProviders :execrows
 UPDATE router.model_router_installations
 SET excluded_providers = $1::text[],
+    preferred_provider = CASE
+        WHEN preferred_provider = ANY($1::text[]) THEN ''
+        ELSE preferred_provider
+    END,
     updated_at = NOW()
 WHERE id = $2::uuid
   AND external_id = $3::varchar
@@ -417,10 +421,15 @@ type UpdateModelRouterInstallationExcludedProvidersParams struct {
 
 // Replaces the per-installation provider exclusion list, scoped to an
 // external_id to prevent cross-tenant updates. Empty array means "no
-// exclusion". Bumps updated_at so dashboards see the change.
+// exclusion". Clears a preferred provider the new list excludes. Bumps
+// updated_at so dashboards see the change.
 //
 //	UPDATE router.model_router_installations
 //	SET excluded_providers = $1::text[],
+//	    preferred_provider = CASE
+//	        WHEN preferred_provider = ANY($1::text[]) THEN ''
+//	        ELSE preferred_provider
+//	    END,
 //	    updated_at = NOW()
 //	WHERE id = $2::uuid
 //	  AND external_id = $3::varchar
@@ -543,6 +552,7 @@ SET preferred_provider = $1::text,
 WHERE id = $2::uuid
   AND external_id = $3::varchar
   AND deleted_at IS NULL
+  AND NOT ($1::text = ANY(excluded_providers))
 `
 
 type UpdateModelRouterInstallationPreferredProviderParams struct {
@@ -553,7 +563,8 @@ type UpdateModelRouterInstallationPreferredProviderParams struct {
 
 // Replaces the per-installation preferred routing provider, scoped to an
 // external_id to prevent cross-tenant updates. Empty string means "no
-// preference". Bumps updated_at so dashboards see the change.
+// preference". Matches no row when the installation excludes the provider.
+// Bumps updated_at so dashboards see the change.
 //
 //	UPDATE router.model_router_installations
 //	SET preferred_provider = $1::text,
@@ -561,6 +572,7 @@ type UpdateModelRouterInstallationPreferredProviderParams struct {
 //	WHERE id = $2::uuid
 //	  AND external_id = $3::varchar
 //	  AND deleted_at IS NULL
+//	  AND NOT ($1::text = ANY(excluded_providers))
 func (q *Queries) UpdateModelRouterInstallationPreferredProvider(ctx context.Context, arg UpdateModelRouterInstallationPreferredProviderParams) (int64, error) {
 	result, err := q.db.Exec(ctx, updateModelRouterInstallationPreferredProvider, arg.PreferredProvider, arg.ID, arg.ExternalID)
 	if err != nil {
