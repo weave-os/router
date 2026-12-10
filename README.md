@@ -128,7 +128,8 @@ router's default strategy is `hmm_embedding`, but the local compose stack
 (`make up` and `make full-setup`) serves it from a local-dev-only stub
 classifier (`smoke/hmmstub`) that puts every turn in one routing group.
 `make up-hmm` (also local dev only) swaps in the frozen sidecar; it reads its
-policy release from `ROUTER_POLICY_ENVIRONMENT`. See the
+policy release from `ROUTER_POLICY_ENVIRONMENT`, which needs access to Weave's
+policy registry, so it isn't a standalone setup for external users. See the
 [HMM guide](sidecars/hmm/README.md) for setup, and the
 [self-hosted production guide](docs/SELF_HOSTED.md) for production routing on
 your own host.
