@@ -138,7 +138,7 @@ func strikeGeminiArms(ctx context.Context, s *Service, t *geminiFinishedTurn) []
 		primaryDecision: t.primaryDecision, rescuedPrimary: router.Decision{},
 		subscriptionArmFailureErr: t.primaryFailureErr,
 		baselineAttempted:         false, overloadFirst: true,
-		includeStrikeRescuedModels: false, includeExpireDeadArm: false, includeExpireSubscription: false,
+		includeStrikeRescuedModels: false, includeEvictPin: false, includeExpireDeadArm: false, includeExpireSubscription: false,
 		stallOverwriteDemotion: true, repinRefusalObs: nil,
 	})
 }

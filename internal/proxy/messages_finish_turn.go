@@ -226,7 +226,7 @@ func strikeMessagesArms(ctx context.Context, s *Service, t *messagesFinishedTurn
 		primaryDecision: t.rescue.PrimaryDecision, rescuedPrimary: t.rescue.RescuedPrimary,
 		subscriptionArmFailureErr: t.rescue.PrimarySubscriptionArmFailure, deadArmRejected: t.rescue.DeadArmRejected,
 		baselineAttempted: t.rescue.BaselineAttempted, overloadFirst: false,
-		includeStrikeRescuedModels: true, includeExpireDeadArm: true, includeExpireSubscription: true,
+		includeStrikeRescuedModels: true, includeEvictPin: true, includeExpireDeadArm: true, includeExpireSubscription: true,
 		stallOverwriteDemotion: false, repinRefusalObs: t.refusalObs,
 	})
 }

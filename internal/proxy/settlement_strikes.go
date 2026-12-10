@@ -34,6 +34,7 @@ type settlementStrikeFacts struct {
 	baselineAttempted          bool
 	overloadFirst              bool
 	includeStrikeRescuedModels bool
+	includeEvictPin            bool
 	includeExpireDeadArm       bool
 	includeExpireSubscription  bool
 	stallOverwriteDemotion     bool
@@ -58,7 +59,9 @@ func strikeSettlementArms(ctx context.Context, s *Service, f settlementStrikeFac
 	if f.overloadFirst {
 		disableOverload()
 	}
-	s.maybeEvictPinAfterUpstreamErr(ctx, f.stickyHit, f.proxyErr, f.decision.Reason, target, role)
+	if f.includeEvictPin {
+		s.maybeEvictPinAfterUpstreamErr(ctx, f.stickyHit, f.proxyErr, f.decision.Reason, target, role)
+	}
 	armDemoted = s.maybeDemoteArmAfterCommittedStreamFailure(ctx, f.committed, f.routeRes.HardPinned, f.proxyErr, f.decision.Model, f.decision.Reason, target, role, f.routeRes.PinRole)
 	if armDemoted != "" {
 		armDemotionReason = sessionpin.DemotionReasonCommittedStreamFailure

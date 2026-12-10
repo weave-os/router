@@ -132,7 +132,7 @@ func strikeChatArms(ctx context.Context, s *Service, t *chatFinishedTurn) []any 
 		primaryDecision: t.rescue.PrimaryDecision, rescuedPrimary: t.rescue.RescuedPrimary,
 		subscriptionArmFailureErr: t.rescue.PrimarySubscriptionArmFailure,
 		baselineAttempted:         false, overloadFirst: false,
-		includeStrikeRescuedModels: true, includeExpireDeadArm: false, includeExpireSubscription: true,
+		includeStrikeRescuedModels: true, includeEvictPin: true, includeExpireDeadArm: false, includeExpireSubscription: true,
 		stallOverwriteDemotion: false, repinRefusalObs: nil,
 	})
 }
