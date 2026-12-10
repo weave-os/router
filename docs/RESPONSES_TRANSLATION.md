@@ -57,7 +57,12 @@ bytes.
 - `phase` is dropped (Chat has no field; it only classifies visible text for
   Codex's presentation layer). A `null` optional content field is empty.
 - Function schemas are inlined (`$defs`/`definitions`); unresolvable `$ref`s
-  stay native. Keys inside `properties` are field names, not schema keywords.
+  stay native. Inlining copies a shared definition once per reference, so a
+  request can expand multiplicatively. One pass spends a single node budget
+  shared across nested copies and bounds recursion depth; when either cap is
+  reached the schema is left unresolved and the native path applies (Gemini
+  rejects the declaration instead). Keys inside `properties` are field names,
+  not schema keywords.
 - Tool names are aliased by hashing the original, and names already shaped
   like generated aliases are rewritten too, so aliases stay distinct and
   reversible.
