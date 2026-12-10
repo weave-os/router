@@ -116,6 +116,37 @@ check "bare uninstall finds a Claude Code install that is turned off" has "$out"
 out="$(uninstall "$work/empty")"
 check "nothing installed says so" has "$out" "nothing to remove"
 
+# A base URL alone is not Weave evidence: Claude Code pointed at the user's own
+# gateway must come through a bare uninstall byte for byte, auth token included.
+home="$work/foreign-gateway"
+mkdir -p "$home/.claude"
+printf '%s\n' '{"env":{"ANTHROPIC_BASE_URL":"https://llm-gateway.example.com","ANTHROPIC_AUTH_TOKEN":"gateway-token","ANTHROPIC_CUSTOM_HEADERS":"X-Team: infra","ENABLE_TOOL_SEARCH":"false"}}' >"$home/.claude/settings.json"
+cp "$home/.claude/settings.json" "$work/foreign-gateway.json"
+install "$home" --codex >/dev/null
+out="$(uninstall "$home")"
+check "bare uninstall leaves a Claude Code gateway it never configured" test "$(jq -S -c . "$home/.claude/settings.json")" = "$(jq -S -c . "$work/foreign-gateway.json")"
+check "bare uninstall does not report a foreign Claude Code gateway" has "$out" "Removed Weave Router from: Codex."
+
+# Without attribution or our statusline, the router key still marks the install:
+# in settings.json at user scope, and only in settings.local.json at project scope.
+home="$work/key-only"
+mkdir -p "$home/.claude"
+printf '%s\n' '{"statusLine":{"type":"command","command":"my-status.sh"}}' >"$home/.claude/settings.json"
+install "$home" --claude --no-attribution >/dev/null
+out="$(uninstall "$home")"
+check "bare uninstall finds a user install by its router key" has "$out" "Removed Weave Router from: Claude Code."
+check "bare uninstall removes that install's routing" test "$(jq -r '.env.ANTHROPIC_BASE_URL // "none"' "$home/.claude/settings.json")" = none
+
+home="$work/project-key-only"
+project="$work/project-key-only-repo"
+mkdir -p "$project/.claude"
+git -C "$project" init -q
+printf '%s\n' '{"statusLine":{"type":"command","command":"my-status.sh"}}' >"$project/.claude/settings.json"
+(cd "$project" && run_env "$home" WEAVE_ROUTER_KEY=rk_test bash "$installer" --claude --no-attribution --scope project --non-interactive --base-url http://127.0.0.1:9 >/dev/null)
+out="$(cd "$project" && run_env "$home" bash "$uninstaller" --scope project)"
+check "bare uninstall finds a project install keyed only in settings.local.json" has "$out" "Removed Weave Router from: Claude Code."
+check "bare uninstall removes the project's committed routing" test "$(jq -r '.env.ANTHROPIC_BASE_URL // "none"' "$project/.claude/settings.json")" = none
+
 home="$work/explicit"
 install "$home" --claude >/dev/null
 install "$home" --codex >/dev/null

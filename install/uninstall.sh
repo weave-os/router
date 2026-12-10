@@ -1558,7 +1558,18 @@ else
   refuse_if_symlink "$statusline_ownership_file"
 fi
 
-skip_if_not_installed "$settings_file" 'ANTHROPIC_BASE_URL|Weave Router|cc-statusline' \
+# A bare --uninstall must only clean a Claude Code config this installer wrote.
+# ANTHROPIC_BASE_URL alone is not evidence: people point Claude Code at their
+# own gateway, and that config (its auth token included) is not ours to strip.
+# A project install keeps the router key in settings.local.json, so a committed
+# settings.json with no attribution or statusline is recognized through it.
+claude_install_evidence='X-Weave-Router-Key|WEAVE_ROUTER_BASE_URL|"rk_|weave-key\.sh|Weave Router|cc-statusline'
+claude_evidence_file="$settings_file"
+if [ -n "$local_settings_file" ] && [ -f "$local_settings_file" ] \
+  && grep -Eq -- "$claude_install_evidence" "$local_settings_file"; then
+  claude_evidence_file="$local_settings_file"
+fi
+skip_if_not_installed "$claude_evidence_file" "$claude_install_evidence" \
   "$(dirname "$settings_file")/weave-beta.json" \
   "$(dirname "$settings_file")/.weave-parked.json" "$(dirname "$settings_file")/.weave-context-window.json" "$statusline_file"
 statusline_file_owned="false"
