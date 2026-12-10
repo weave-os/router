@@ -5399,7 +5399,16 @@ run_router_status() {
     "$C_BOLD" "$C_RESET" "$C_DIM" "$scope" "$C_RESET"
   if [ -z "$base_url" ]; then
     case "$requested_target" in
-      opencode) printf '  Router   not set up for OpenCode\n' ;;
+      opencode)
+        local oc_dir_hdr oc_cfg_hdr
+        oc_dir_hdr="$(opencode_config_dir)"
+        oc_cfg_hdr="$oc_dir_hdr/opencode.json"
+        if key_source_is_own "$oc_cfg_hdr" && [ "$(jq -r '((.provider // {}) | has("weave"))' "$oc_cfg_hdr" 2>/dev/null || true)" = "true" ]; then
+          printf '  Router   no router endpoint configured for OpenCode\n'
+        else
+          printf '  Router   not set up for OpenCode\n'
+        fi
+        ;;
       codex)    printf '  Router   not set up for Codex\n' ;;
       copilot)  printf '  Router   not set up for Copilot CLI\n' ;;
       *)        printf '  Router   not set up for Claude Code, Codex, or OpenCode\n' ;;
@@ -5573,7 +5582,7 @@ if [ "$mode" = "models" ] || [ "$mode" = "accounts" ] || [ "$mode" = "login" ] |
       printf "  Run 'npx %s --%s --scope %s' first, then retry this command. For an existing custom router, pass --base-url <url>.\n" "$npm_package_name" "$target" "$scope" >&2
       exit 1
     fi
-    base_url="$models_base"
+    base_url="$(printf '%s' "$models_base" | tr -d '[:cntrl:]')"
     # resolve_installed_endpoint ran in a command substitution, so recover the
     # source by walking the same precedence to find which file holds the
     # endpoint we just adopted. Only Claude Code spreads its endpoint across
@@ -5643,7 +5652,7 @@ if [ "$mode" = "models" ] || [ "$mode" = "accounts" ] || [ "$mode" = "login" ] |
       target="opencode"
       opencode_dir="$(opencode_config_dir)"
       opencode_config_file="$opencode_dir/opencode.json"
-      status_opencode_base="$(resolve_installed_endpoint)"
+      status_opencode_base="$(resolve_installed_endpoint | tr -d '[:cntrl:]')"
       status_opencode_key="$(read_installed_key)"
       if [ -n "$status_opencode_base" ] && [ -n "$status_opencode_key" ]; then
         base_url="$status_opencode_base"
