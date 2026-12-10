@@ -10,11 +10,11 @@ import (
 )
 
 func ResponsesToAnthropicResponse(body []byte, requestModel, reasoningScope string) ([]byte, error) {
-	out, _, err := responsesToAnthropicResponse(body, requestModel, reasoningScope, nil, usage.ParseOpenAI(gjson.GetBytes(body, "usage")), 1)
+	out, _, err := responsesToAnthropicResponse(body, requestModel, reasoningScope, nil, nil, usage.ParseOpenAI(gjson.GetBytes(body, "usage")), 1)
 	return out, err
 }
 
-func responsesToAnthropicResponse(body []byte, requestModel, reasoningScope string, toolValidator *toolcheck.Validator, facts usage.Facts, clientInputScale float64) ([]byte, []toolcheck.Issue, error) {
+func responsesToAnthropicResponse(body []byte, requestModel, reasoningScope string, toolValidator *toolcheck.Validator, stopSequences []string, facts usage.Facts, clientInputScale float64) ([]byte, []toolcheck.Issue, error) {
 	if !gjson.ValidBytes(body) {
 		return nil, nil, fmt.Errorf("unmarshal responses response: invalid JSON")
 	}
@@ -65,72 +65,18 @@ func responsesToAnthropicResponse(body []byte, requestModel, reasoningScope stri
 
 	jw.Key("content")
 	jw.Arr()
-	pendingReasoningSignature := ""
-	root.Get("output").ForEach(func(index, item gjson.Result) bool {
-		switch item.Get("type").String() {
-		case "reasoning":
-			text := joinReasoningSummary(item.Get("summary"))
-			sig := encodeOpenAIReasoningSignature(item.Get("id").String(), item.Get("encrypted_content").String(), reasoningScope)
-			if sig != "" {
-				pendingReasoningSignature = sig
-			}
-			if text == "" && sig == "" {
-				return true
-			}
-			jw.Obj()
-			jw.Key("type")
-			jw.Str("thinking")
-			jw.Key("thinking")
-			jw.Str(text)
-			if sig != "" {
-				jw.Key("signature")
-				jw.Str(sig)
-			}
-			jw.EndObj()
-		case "message":
-			item.Get("content").ForEach(func(_, part gjson.Result) bool {
-				if part.Get("type").String() == "output_text" {
-					if t := part.Get("text").String(); t != "" {
-						jw.Obj()
-						jw.Key("type")
-						jw.Str("text")
-						jw.Key("text")
-						jw.Str(t)
-						jw.EndObj()
-					}
-				}
-				return true
-			})
-		case "function_call":
-			call := accepted[int(index.Int())]
-			if call.Suppression != ToolCallNotSuppressed {
-				return true
-			}
-			jw.Obj()
-			jw.Key("type")
-			jw.Str("tool_use")
-			jw.Key("id")
-			id := ledger.ProjectID(int(index.Int()), sanitizeToolUseID)
-			if pendingReasoningSignature != "" {
-				id = embedOpenAIReasoningSignatureInID(id, pendingReasoningSignature)
-				pendingReasoningSignature = ""
-			}
-			jw.Str(id)
-			jw.Key("name")
-			name := call.Name
-			jw.Str(name)
-			jw.Key("input")
-			jw.Raw(call.Arguments)
-			jw.EndObj()
-		}
-		return true
-	})
+	summary := writeResponsesOutputItems(jw, root.Get("output"), accepted, ledger, reasoningScope, stopSequences)
 	jw.EndArr()
+
+	if summary.matchedStop != "" {
+		stopReason = "stop_sequence"
+	} else if !summary.emittedToolUse && stopReason == "tool_use" {
+		stopReason = "end_turn"
+	}
 
 	jw.Key("stop_reason")
 	jw.Str(stopReason)
-	jw.Key("stop_sequence")
-	jw.Null()
+	writeStopSequenceJSONField(jw, summary.matchedStop)
 
 	jw.Key("usage")
 	writeAnthropicUsageScaled(jw, facts, clientInputScale)

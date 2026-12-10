@@ -460,6 +460,10 @@ type AnthropicSSETranslator struct {
 
 	escapeNormalize bool
 
+	stopSequences       []string
+	stopMatcher         stopSequenceMatcher
+	matchedStopSequence string
+
 	stopReasonDemoted bool
 
 	upstreamErrorStatus int
@@ -572,7 +576,7 @@ func (t *AnthropicSSETranslator) Summary() ResponseSummary {
 	return ResponseSummary{
 		UpstreamFinishReason:   t.finishReason,
 		StopReason:             t.emittedStopReason,
-		StopReasonPromoted:     t.toolUseEmitted && openAIFinishToAnthropic(t.finishReason) != "tool_use",
+		StopReasonPromoted:     t.matchedStopSequence == "" && t.toolUseEmitted && openAIFinishToAnthropic(t.finishReason) != "tool_use",
 		ToolUseBlocks:          t.toolUseCount,
 		InvalidToolArgsBlocks:  countUnrepairableToolArgs(t.toolCallIssues),
 		StopReasonDemoted:      t.stopReasonDemoted,
@@ -718,7 +722,14 @@ func (t *AnthropicSSETranslator) Finalize() error {
 
 	recordOutputLimit(t.usageSink, gjson.GetBytes(body, "choices.0.finish_reason").Str == "length")
 
-	translated, issues, err := openAIToAnthropicResponse(body, t.requestModel, t.toolValidator, t.thinkTagReasoning, t.escapeNormalize, t.seedToolNames, t.UsageFacts(), t.clientInputTokenScale())
+	translated, issues, err := openAIToAnthropicResponse(body, t.requestModel, openAIAnthropicOptions{
+		toolValidator:     t.toolValidator,
+		thinkTagReasoning: t.thinkTagReasoning,
+		escapeNormalize:   t.escapeNormalize,
+		seedToolNames:     t.seedToolNames,
+		stopSequences:     t.stopSequences,
+		clientInputScale:  t.clientInputTokenScale(),
+	}, t.UsageFacts())
 	t.toolCallIssues = append(t.toolCallIssues, issues...)
 	if err != nil {
 		t.inner.Header().Set("Content-Type", "application/json")
@@ -805,11 +816,8 @@ func (t *AnthropicSSETranslator) translateOpenAIEvent(raw []byte) error {
 		t.started = true
 	}
 
-	delta := firstChoice.Get("delta")
-	if delta.Exists() {
-		if err := t.emitDelta(delta); err != nil {
-			return err
-		}
+	if err := t.emitDeltaIfOpen(firstChoice.Get("delta")); err != nil {
+		return err
 	}
 
 	if fr := firstChoice.Get("finish_reason").Str; fr != "" {
@@ -834,6 +842,12 @@ func (t *AnthropicSSETranslator) extractAndForwardUsage(data []byte) {
 }
 
 func (t *AnthropicSSETranslator) appendThinking(text string) error {
+	if err := t.flushPendingStopText(); err != nil {
+		return err
+	}
+	if t.matchedStopSequence != "" {
+		return nil
+	}
 	if t.textOpen {
 		if err := t.emitContentBlockStop(t.blockIdx - 1); err != nil {
 			return err
@@ -848,31 +862,6 @@ func (t *AnthropicSSETranslator) appendThinking(text string) error {
 		t.blockIdx++
 	}
 	return t.emitContentBlockDeltaThinking(t.blockIdx-1, text)
-}
-
-func (t *AnthropicSSETranslator) appendText(content string) error {
-	if !t.textOpen && strings.TrimSpace(content) == "" {
-		t.pendingText.WriteString(content)
-		return nil
-	}
-	if t.thinkingOpen {
-		if err := t.emitContentBlockStop(t.blockIdx - 1); err != nil {
-			return err
-		}
-		t.thinkingOpen = false
-	}
-	if !t.textOpen {
-		if err := t.emitContentBlockStartText(t.blockIdx); err != nil {
-			return err
-		}
-		t.textOpen = true
-		t.blockIdx++
-	}
-	if t.pendingText.Len() > 0 {
-		content = t.pendingText.String() + content
-		t.pendingText.Reset()
-	}
-	return t.emitContentBlockDeltaText(t.blockIdx-1, content)
 }
 
 func (t *AnthropicSSETranslator) emitDelta(delta gjson.Result) error {
@@ -995,7 +984,7 @@ func (t *AnthropicSSETranslator) finishStream() error {
 		}
 		t.thinkingOpen = false
 	}
-	if err := t.finishToolBlocks(); err != nil {
+	if err := t.finishToolBlocksIfUnstopped(); err != nil {
 		return err
 	}
 
@@ -1134,18 +1123,12 @@ func (t *AnthropicSSETranslator) emitContentBlockStop(index int) error {
 }
 
 func (t *AnthropicSSETranslator) emitMessageDelta() error {
-	stopReason := openAIFinishToAnthropic(t.finishReason)
-	if t.toolUseEmitted {
-		stopReason = "tool_use"
-	} else if stopReason == "tool_use" {
-		stopReason = "end_turn"
-		t.stopReasonDemoted = true
-	}
+	stopReason := t.resolvedStopReason()
 	t.emittedStopReason = stopReason
 	t.log().Debug("AnthropicSSE emit", "event", "message_delta", "stop_reason", stopReason)
 	t.bw.WriteString("event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":")
 	sse.WriteJSONString(t.bw, stopReason)
-	t.bw.WriteString(",\"stop_sequence\":null},\"usage\":")
+	writeSSEStopSequenceField(t.bw, t.matchedStopSequence)
 	if t.hasUsage {
 		jw := newJSONWriter()
 		writeAnthropicUsageScaled(jw, t.UsageFacts(), t.clientInputTokenScale())

@@ -1377,8 +1377,8 @@ func TestCrossFormat_AnthropicToOpenAI_ScalarFieldsCarriedThrough(t *testing.T) 
 	assert.Equal(t, true, doc["stream"])
 	assert.InDelta(t, float64(0.3), doc["temperature"], 1e-9)
 	assert.InDelta(t, float64(0.8), doc["top_p"], 1e-9)
-	stop := mustAs[[]any](t, doc["stop"])
-	assert.Equal(t, []any{"STOP"}, stop)
+	_, hasStop := doc["stop"]
+	assert.False(t, hasStop, "Anthropic stop_sequences are enforced on visible text in the response translator instead of forwarding OpenAI stop")
 }
 
 func TestCrossFormat_AnthropicToOpenAI_ReasoningModelOmitsStop(t *testing.T) {
@@ -1404,7 +1404,7 @@ func TestCrossFormat_AnthropicToOpenAI_ReasoningModelOmitsStop(t *testing.T) {
 	assert.False(t, hasStop, "gpt-5.x rejects stop on chat/completions")
 }
 
-func TestCrossFormat_AnthropicToOpenAI_NeonOverOpenRouterKeepsStop(t *testing.T) {
+func TestCrossFormat_AnthropicToOpenAI_NeonOverOpenRouterOmitsUpstreamStop(t *testing.T) {
 	body := []byte(`{
 		"model": "claude-sonnet-5",
 		"stream": true,
@@ -1422,9 +1422,8 @@ func TestCrossFormat_AnthropicToOpenAI_NeonOverOpenRouterKeepsStop(t *testing.T)
 	require.NoError(t, err)
 
 	doc := unmarshalBody(t, prep.Body)
-	stop, hasStop := doc["stop"]
-	require.True(t, hasStop, "gemini-family reasoning models accept stop sequences on the chat/completions wire")
-	assert.Equal(t, []interface{}{"STOP"}, stop)
+	_, hasStop := doc["stop"]
+	assert.False(t, hasStop, "Anthropic stop_sequences are enforced proxy-side so thinking tokens are never cut and stop_sequence can be reported")
 }
 
 func TestCrossFormat_OpenAIToOpenAI_NeonOverOpenRouterKeepsStop(t *testing.T) {
