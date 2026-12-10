@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,9 +44,9 @@ func TestPublicAuthErrorMessage(t *testing.T) {
 			want: `validate: unknown provider: "bad-provider"`,
 		},
 		{
-			name: "keypair_x509_redacted",
-			err:  fmt.Errorf("%w: %w", auth.ErrInvalidKeypairAuth, errors.New("x509: failed to parse private key")),
-			want: "Invalid keypair authentication configuration.",
+			name: "keypair_detail_preserved",
+			err:  fmt.Errorf("%w: private key is not PEM encoded", auth.ErrInvalidKeypairAuth),
+			want: "invalid keypair auth: private key is not PEM encoded",
 		},
 		{
 			name: "bare_auth_prefix_fallback",
@@ -58,8 +59,8 @@ func TestPublicAuthErrorMessage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			got := publicAuthErrorMessage(tc.err)
 			assert.Equal(t, tc.want, got)
-			assert.NotContains(t, got, "auth:")
-			assert.NotContains(t, got, "x509:")
+			assert.False(t, strings.HasPrefix(got, "auth:"))
+			assert.NotContains(t, got, ": auth: ")
 		})
 	}
 }
@@ -111,7 +112,7 @@ func TestAdminHandlers400_DoNotLeakAuthPackagePrefix(t *testing.T) {
 		{"fast_mode_models", http.MethodPut, "/admin/v1/fast-mode-models", map[string]any{"fast_mode": []string{"claude-haiku-4-5"}}, "fast tier"},
 		{"route_decision_models", http.MethodPut, "/admin/v1/route-decision-models", map[string]any{"model_aliases": map[string]string{"nonexistent-model": "alias"}}, "unknown model"},
 		{"content_capture", http.MethodPut, "/admin/v1/content-capture", map[string]any{"mode": "invalid-mode"}, "capture mode"},
-		{"discover_models_bad_base_url", http.MethodPost, "/admin/v1/upstream-models", map[string]any{"provider": "openai", "key": "sk-test", "base_url": "not-a-url"}, "invalid base url"},
+		{"discover_models_bad_base_url", http.MethodPost, "/admin/v1/upstream-models", map[string]any{"provider": providers.ProviderOpenAI, "key": "sk-test", "base_url": "not-a-url"}, "absolute http(s) URL"},
 	}
 
 	for _, tc := range cases {

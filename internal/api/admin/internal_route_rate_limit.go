@@ -32,7 +32,7 @@ func InternalSetRouteRateLimitHandler(authSvc *auth.Service) gin.HandlerFunc {
 		err := authSvc.SetInstallationRouteRequestsPerMinute(c.Request.Context(), installationID, perMinute)
 		switch {
 		case errors.Is(err, auth.ErrInvalidRouteRequestsPerMinute):
-			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": publicAuthErrorMessage(err)})
 		case errors.Is(err, auth.ErrInstallationNotFound):
 			c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": "Installation not found."})
 		case err != nil:

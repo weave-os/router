@@ -28,7 +28,7 @@ func DiscoverModelsHandler(lister dispatch.UpstreamModelLister) gin.HandlerFunc 
 		}
 		baseURL, err := auth.NormalizeBaseURL(req.BaseURL)
 		if err != nil {
-			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": publicAuthErrorMessage(err)})
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "Base URL must be an absolute http(s) URL."})
 			return
 		}
 		key := &auth.ExternalAPIKey{Provider: req.Provider, Plaintext: []byte(req.Key)}
