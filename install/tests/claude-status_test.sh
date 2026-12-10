@@ -227,6 +227,14 @@ while IFS= read -r path_dir; do
 done <<EOF
 $(printf '%s' "$PATH" | tr ':' '\n')
 EOF
+# Stripping a shared bin directory can also drop jq, which the installer
+# bootstraps before the warning; the curl stub cannot complete that
+# download, so the cases below would fail in bootstrap instead of checking
+# the warning. Keep jq reachable through the test bin dir, which survives
+# the strip because it provides no claude binary.
+if ! PATH="$no_claude_path" command -v jq >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+  ln -s "$(command -v jq)" "$work/bin/jq"
+fi
 status_output="$(PATH="$no_claude_path" run_status "$empty_root" user)"
 assert_not_contains 'status without claude does not claim config will be written' "$status_output" 'will be written'
 # accounts and login likewise only read the client config (to find the
