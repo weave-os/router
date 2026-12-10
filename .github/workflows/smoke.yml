@@ -52,16 +52,20 @@ jobs:
         with:
           fetch-depth: 0
 
-      # The smoke selector and its test must come from the base revision, not the
-      # pull request checkout: a diff that edits the selector could report "smoke
-      # not selected" and skip the check that would classify it (#2948). Run both
-      # from a base worktree; a missing trusted selector selects smoke (ON).
+      # The smoke selector must come from the base revision, not the pull request
+      # checkout: a diff that edits the selector could report "smoke not selected"
+      # and skip the check that would classify it (#2948). Run it from a base
+      # worktree; when the base cannot be staged the selection step below selects
+      # smoke (ON). This job never runs for `schedule`, and on `workflow_dispatch`
+      # the selection step short-circuits to smoke=true, so an empty base SHA here
+      # only ever means "run from the trusted default-branch checkout".
       - name: Stage selectors from the base revision
         id: trusted-base
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           if [ -z "$BASE_SHA" ]; then
+            # Not a pull request: the checkout is the default branch (trusted).
             echo "dir=$GITHUB_WORKSPACE" >>"$GITHUB_OUTPUT"
             exit 0
           fi
@@ -72,6 +76,12 @@ jobs:
           else
             echo "::warning::Could not stage base revision $BASE_SHA; selecting smoke"
           fi
+
+      - name: Test the proposed smoke orchestration without starting Docker
+        # The pull request's own orchestration tests, so an edit to scripts/smoke
+        # is exercised against itself; the trusted classifier forces this lane on
+        # for any scripts/** change.
+        run: python3 -m unittest discover -s scripts/smoke -p 'test_*.py' -v
 
       - name: Test the trusted smoke orchestration without starting Docker
         env:
