@@ -1,9 +1,12 @@
 package dispatch
 
 import (
+	"errors"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tidwall/gjson"
 
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router/catalog"
@@ -110,7 +113,20 @@ func shouldStrikeBinding(err error, consecutive int) bool {
 	if !providers.IsUpstreamModelNotFound(err) {
 		return false
 	}
-	return consecutive >= 2 || providers.UpstreamErrorHasCode(err, "model_not_found") || namesUnknownModel(providers.UpstreamErrorBodyMessage(err))
+	return consecutive >= 2 || upstreamErrorHasCode(err, "model_not_found") || namesUnknownModel(providers.UpstreamErrorBodyMessage(err))
+}
+
+func upstreamErrorHasCode(err error, code string) bool {
+	var buffered *providers.UpstreamErrorResponse
+	if !errors.As(err, &buffered) {
+		return false
+	}
+	for _, path := range []string{"error.code", "code", "error.type", "type"} {
+		if strings.EqualFold(gjson.GetBytes(buffered.Body, path).String(), code) {
+			return true
+		}
+	}
+	return false
 }
 
 func namesUnknownModel(message string) bool {
