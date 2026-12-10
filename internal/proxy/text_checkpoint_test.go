@@ -136,7 +136,6 @@ func observeCheckpoint(t *testing.T, surface string, fixture checkpointFixture) 
 	body := rec.Body.String()
 	actual, success, usage := readTranslatedText(body, surface)
 	failureFrames, reason, integrity := checkpointTermination(body, surface)
-	blocksOK := surface != "messages" || messagesBlocksInOrder(body)
 	assert.EqualValues(t, 1, attempts.Load())
 	wantTerminals := 1
 	if fixture.repeatTerminal {
@@ -160,7 +159,10 @@ func observeCheckpoint(t *testing.T, surface string, fixture checkpointFixture) 
 	assert.True(t, success)
 	assert.Equal(t, 0, failureFrames)
 	assert.EqualValues(t, 12, usage)
-	assert.True(t, blocksOK)
+	if surface == "messages" {
+		_, valid := messagesBlockSequence(body)
+		assert.True(t, valid)
+	}
 	if fixture.limited && surface == "chat" {
 		assert.Equal(t, "length", reason)
 	}

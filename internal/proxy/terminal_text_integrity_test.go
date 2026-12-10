@@ -99,13 +99,23 @@ func observeTerminalText(t *testing.T, surface, fixture string) {
 	if fixture == "mixed_reasoning" || fixture == "open_reasoning" || fixture == "open_tool" {
 		want = "Second item."
 	}
-	inOrder := surface != "messages" || messagesBlocksInOrder(rec.Body.String())
 	assert.EqualValues(t, 1, attempts.Load())
 	assert.EqualValues(t, 1, finalFrames.Load())
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.True(t, end)
 	assert.EqualValues(t, 12, usage)
-	assert.True(t, inOrder)
+	if surface == "messages" {
+		blocks, valid := messagesBlockSequence(rec.Body.String())
+		require.True(t, valid)
+		wantBlocks := []string{"text", "text"}
+		switch fixture {
+		case "mixed_reasoning", "open_reasoning":
+			wantBlocks[0] = "thinking"
+		case "open_tool":
+			wantBlocks[0] = "tool_use"
+		}
+		assert.Equal(t, wantBlocks, blocks)
+	}
 	assert.Equal(t, strings.Count(want, "First item."), strings.Count(got, "First item."))
 	assert.Equal(t, 1, strings.Count(got, "Second item."))
 	assert.True(t, strings.HasSuffix(got, want), "client text must end with the complete fixture answer")
@@ -117,8 +127,9 @@ func observeTerminalText(t *testing.T, surface, fixture string) {
 	}
 }
 
-func messagesBlocksInOrder(stream string) bool {
+func messagesBlockSequence(stream string) ([]string, bool) {
 	open := int64(-1)
+	var blocks []string
 	for _, line := range strings.Split(stream, "\n") {
 		data, ok := strings.CutPrefix(line, "data: ")
 		if !ok {
@@ -127,18 +138,23 @@ func messagesBlocksInOrder(stream string) bool {
 		index := gjson.Get(data, "index").Int()
 		switch gjson.Get(data, "type").String() {
 		case "content_block_start":
-			if open != -1 {
-				return false
+			if open != -1 || index != int64(len(blocks)) {
+				return nil, false
 			}
+			blocks = append(blocks, gjson.Get(data, "content_block.type").String())
 			open = index
+		case "content_block_delta":
+			if open != index {
+				return nil, false
+			}
 		case "content_block_stop":
 			if open != index {
-				return false
+				return nil, false
 			}
 			open = -1
 		}
 	}
-	return open == -1
+	return blocks, open == -1
 }
 
 func readTranslatedText(stream, surface string) (string, bool, int64) {
