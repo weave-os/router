@@ -16,7 +16,7 @@ func (e *RequestEnvelope) AppendClientCompactionInstruction(instruction string) 
 	if err != nil {
 		return fmt.Errorf("append client compaction instruction: %w", err)
 	}
-	e.body = updated
+	e.replaceBody(updated)
 	return nil
 }
 
@@ -43,7 +43,7 @@ func (e *RequestEnvelope) DisableParallelToolUse() (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("disable parallel tool use: %w", err)
 	}
-	e.body = updated
+	e.replaceBody(updated)
 	return true, nil
 }
 
