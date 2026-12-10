@@ -271,7 +271,7 @@ func TestAPIKeyUsageTracker_BoundsLocalState(t *testing.T) {
 	for _, id := range []string{"k1", "k2", "k3"} {
 		shouldRun, _, token := tracker.claimAPIKey(&APIKey{ID: id}, now)
 		require.True(t, shouldRun)
-		tracker.completeAPIKey(id, token, now, true, true)
+		tracker.completeAPIKey(id, token, now, true, true, false)
 	}
 	assert.Equal(t, 2, tracker.apiKeys.Len())
 
@@ -360,8 +360,8 @@ func TestVerifyAPIKey_ConcurrentInFlightWritesCoalesceToOne(t *testing.T) {
 
 	_, _, _, _, err := svc.VerifyAPIKey(context.Background(), rawToken)
 	require.NoError(t, err)
-	<-keyRepo.markStarted
-	<-installRepo.started
+	waitForSignal(t, keyRepo.markStarted, "MarkUsedWithStatus did not start")
+	waitForSignal(t, installRepo.started, "MarkFirstRequestServed did not start")
 
 	var wg sync.WaitGroup
 	for range 16 {
@@ -385,4 +385,54 @@ func TestVerifyAPIKey_ConcurrentInFlightWritesCoalesceToOne(t *testing.T) {
 		marks, refreshes := keyRepo.counts()
 		return marks > 1 || refreshes > 0 || installRepo.callCount() > 1
 	}, 100*time.Millisecond, 10*time.Millisecond)
+}
+
+func waitForSignal(t *testing.T, ch <-chan struct{}, msg string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(time.Second):
+		t.Fatal(msg)
+	}
+}
+
+func TestVerifyAPIKey_FirstUseNoOpSeedsLocalWindowForWarmHits(t *testing.T) {
+	rawToken := "rk_first_use_noop_usage_test_token"
+	var clockMu sync.Mutex
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	clock := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+	install := &Installation{ID: "inst-fn", ExternalID: "org-fn"}
+	key := &APIKey{ID: "key-fn", InstallationID: install.ID, KeyHash: HashAPIKeySHA256(rawToken), Scope: ScopeRouting}
+	svc, keyRepo, _, _ := newUsageTrackingTestFixture(key, install, clock)
+	keyRepo.markNoOp = true
+
+	_, _, _, _, err := svc.VerifyAPIKey(context.Background(), rawToken)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		marks, _ := keyRepo.counts()
+		return marks == 1
+	}, time.Second, 10*time.Millisecond)
+
+	for range 10 {
+		_, _, _, _, err = svc.VerifyAPIKey(context.Background(), rawToken)
+		require.NoError(t, err)
+	}
+	assert.Never(t, func() bool {
+		marks, refreshes := keyRepo.counts()
+		return marks > 1 || refreshes > 0
+	}, 100*time.Millisecond, 10*time.Millisecond)
+
+	clockMu.Lock()
+	now = now.Add(apiKeyMarkInterval + time.Second)
+	clockMu.Unlock()
+	_, _, _, _, err = svc.VerifyAPIKey(context.Background(), rawToken)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		_, refreshes := keyRepo.counts()
+		return refreshes == 1
+	}, time.Second, 10*time.Millisecond)
 }

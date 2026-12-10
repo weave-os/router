@@ -93,7 +93,7 @@ func (t *apiKeyUsageTracker) claimAPIKey(apiKey *APIKey, now time.Time) (bool, b
 	return true, confirmedFirstUse, token
 }
 
-func (t *apiKeyUsageTracker) completeAPIKey(id string, token uint64, completedAt time.Time, persisted, confirmFirstUse bool) {
+func (t *apiKeyUsageTracker) completeAPIKey(id string, token uint64, completedAt time.Time, persisted, confirmFirstUse, seedWindowIfUnset bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.ensureInitializedLocked()
@@ -102,7 +102,7 @@ func (t *apiKeyUsageTracker) completeAPIKey(id string, token uint64, completedAt
 	if !ok {
 		if persisted || confirmFirstUse {
 			next := apiKeyUsageState{confirmedFirstUse: persisted || confirmFirstUse}
-			if persisted {
+			if persisted || seedWindowIfUnset {
 				next.lastMarkedAt = completedAt
 			}
 			t.apiKeys.Add(id, next)
@@ -116,7 +116,7 @@ func (t *apiKeyUsageTracker) completeAPIKey(id string, token uint64, completedAt
 	if confirmFirstUse || persisted {
 		state.confirmedFirstUse = true
 	}
-	if persisted {
+	if persisted || (seedWindowIfUnset && state.lastMarkedAt.IsZero()) {
 		state.lastMarkedAt = completedAt
 	}
 	t.apiKeys.Add(id, state)
@@ -177,8 +177,9 @@ func (s *Service) fireMarkUsed(ctx context.Context, apiKey *APIKey, installation
 	observability.SafeGoContext(ctx, log, 2*time.Second, "fireMarkUsed", func(ctx context.Context) {
 		persisted := false
 		confirmFirstUse := false
+		seedWindowIfUnset := false
 		defer func() {
-			s.usageTracker.completeAPIKey(apiKey.ID, token, s.now(), persisted, confirmFirstUse)
+			s.usageTracker.completeAPIKey(apiKey.ID, token, s.now(), persisted, confirmFirstUse, seedWindowIfUnset)
 		}()
 		if refreshOnly {
 			if refresher, ok := s.apiKeys.(apiKeyLastUsedRefresher); ok {
@@ -199,6 +200,7 @@ func (s *Service) fireMarkUsed(ctx context.Context, apiKey *APIKey, installation
 		}
 		confirmFirstUse = true
 		persisted = updated
+		seedWindowIfUnset = !refreshOnly && !updated
 		if !refreshOnly && firstUse && s.onboarding != nil && installation != nil && apiKey.Scope.Normalized() == ScopeRouting {
 			s.onboarding.APIKeyFirstUsed(APIKeyFirstUsedEvent{
 				InstallationExternalID: installation.ExternalID,
