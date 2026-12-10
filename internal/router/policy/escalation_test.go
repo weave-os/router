@@ -2,12 +2,15 @@ package policy_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/escalation"
 	"weave-os/router/internal/router/hmm/selection"
 	"weave-os/router/internal/router/policy"
@@ -224,8 +227,217 @@ func TestRouteWithoutUserTextAppliesEscalationTargetOverrides(t *testing.T) {
 			require.NotNil(t, decision.Metadata.Escalation)
 			assert.True(t, decision.Metadata.Escalation.Constrained)
 			assert.Equal(t, escalationOpus, decision.Model)
-			require.NotEmpty(t, decision.Metadata.RescueModels)
-			assert.Subset(t, []string{escalationOpus}, decision.Metadata.RescueModels, "escalated rescue must use escalation target override")
+			assert.Equal(t, []string{escalationOpus}, decision.Metadata.RescueModels, "escalated rescue must use escalation target override")
 		})
 	}
+}
+
+func TestRouteWithoutUserTextAppliesEscalationTargetOverridesToRescueCoolingPool(t *testing.T) {
+	coolingModel := catalog.ModelIDClaudeOpus47.String()
+	coolingArm := providers.ProviderAnthropic + "/" + coolingModel
+	roster := &rosterdata.Roster{
+		SchemaVersion: rosterdata.SchemaVersionV6,
+		ClassOrder:    []string{"low", "medium", "high", "maximum"},
+		Clusters: map[string]rosterdata.Cluster{
+			string(escalation.Low):     {Arms: []string{escalationSonnetArm}},
+			string(escalation.Maximum): {Arms: []string{escalationSonnetArm, escalationOpusArm, coolingArm}},
+		},
+	}
+	overrides := map[string][]string{
+		string(escalation.Maximum):    {escalationSonnet},
+		escalation.TargetClusterLabel: {escalationOpus, coolingModel},
+	}
+	resolver := policy.NewResolver(
+		set(escalationOpus, escalationSonnet, coolingModel),
+		set(providers.ProviderAnthropic),
+		func(model catalog.Model) string { return providers.ProviderAnthropic + "/" + model.ID },
+		policy.ManagedProviderPolicy(),
+	)
+
+	for _, tc := range []struct {
+		name       string
+		constraint *escalation.Constraint
+	}{
+		{name: "promoted turn", constraint: &escalation.Constraint{Escalate: true}},
+		{name: "persisted floor turn", constraint: &escalation.Constraint{Floor: escalation.Maximum}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			adapter := policy.NewSidecarRouter(policy.SidecarRouterConfig{
+				Strategy:    router.StrategyHMM,
+				Unavailable: errors.New("selection unavailable"),
+			}, &recordingPolicy{result: policy.Result{}}, resolver).WithArmSelector(selection.Selector(roster))
+			decision, err := adapter.RouteWithoutUserText(context.Background(), router.Request{
+				Unscorable: true,
+				Candidates: router.Candidates{
+					AutomaticExcludedModels: set(escalationSonnet, coolingModel),
+				},
+				Session:             router.SessionView{PreviousPolicyGroup: escalation.Low},
+				Escalation:          tc.constraint,
+				ClusterArmOverrides: overrides,
+			})
+			require.NoError(t, err)
+			require.NotNil(t, decision.Metadata)
+			require.NotNil(t, decision.Metadata.Escalation)
+			assert.True(t, decision.Metadata.Escalation.Constrained)
+			assert.Equal(t, escalationOpus, decision.Model)
+			assert.Equal(t, []string{escalationOpus}, decision.Metadata.RescueModels)
+			assert.Equal(t, []string{coolingModel}, decision.Metadata.SidecarRescuePool, "escalated cooling pool must use escalation target override")
+		})
+	}
+}
+
+func TestRouteWithoutUserTextTreatsEmptyEscalationConstraintAsNoOp(t *testing.T) {
+	roster := &rosterdata.Roster{
+		SchemaVersion: rosterdata.SchemaVersionV6,
+		ClassOrder:    []string{"low", "medium", "high", "maximum"},
+		Clusters: map[string]rosterdata.Cluster{
+			string(escalation.Low):     {Arms: []string{escalationSonnetArm}},
+			string(escalation.Maximum): {Arms: []string{escalationOpusArm}},
+		},
+	}
+
+	for _, tc := range []struct {
+		name           string
+		previousGroup  escalation.Group
+		requestedModel string
+		constraint     *escalation.Constraint
+	}{
+		{name: "empty constraint with empty previous group", constraint: &escalation.Constraint{}},
+		{name: "empty constraint with high previous group does not clamp minimum group", previousGroup: escalation.Maximum, requestedModel: escalationSonnet, constraint: &escalation.Constraint{}},
+		{name: "invalid floor without escalate is ignored", previousGroup: escalation.High, constraint: &escalation.Constraint{Floor: escalation.Group("unknown")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			adapter := newSelectorAdapter(policy.Result{}).WithArmSelector(selection.Selector(roster))
+			decision, err := adapter.RouteWithoutUserText(context.Background(), router.Request{
+				Unscorable:     true,
+				RequestedModel: tc.requestedModel,
+				Session:        router.SessionView{PreviousPolicyGroup: tc.previousGroup},
+				Escalation:     tc.constraint,
+			})
+			require.NoError(t, err)
+			require.NotNil(t, decision.Metadata)
+			assert.Equal(t, escalationSonnet, decision.Model)
+			assert.Equal(t, string(escalation.Low), decision.Metadata.PolicyGroup)
+			assert.Nil(t, decision.Metadata.Escalation)
+		})
+	}
+}
+
+func TestRouteWithoutUserTextUnservableEscalationOverrideFallsBack(t *testing.T) {
+	roster := &rosterdata.Roster{
+		SchemaVersion: rosterdata.SchemaVersionV6,
+		ClassOrder:    []string{"low", "medium", "high", "maximum"},
+		Clusters: map[string]rosterdata.Cluster{
+			string(escalation.Low):     {Arms: []string{escalationSonnetArm}},
+			string(escalation.Medium):  {Arms: []string{escalationOpusArm}},
+			string(escalation.Maximum): {Arms: []string{escalationSonnetArm, escalationOpusArm}},
+		},
+	}
+
+	t.Run("ineligible escalation target override without ForceCluster falls back with OutcomeNoTarget", func(t *testing.T) {
+		adapter := newSelectorAdapter(policy.Result{}).WithArmSelector(selection.Selector(roster))
+		decision, err := adapter.RouteWithoutUserText(context.Background(), router.Request{
+			Unscorable: true,
+			Session:    router.SessionView{PreviousPolicyGroup: escalation.Low},
+			Escalation: &escalation.Constraint{Escalate: true},
+			ClusterArmOverrides: map[string][]string{
+				string(escalation.Maximum):    {escalationSonnet},
+				escalation.TargetClusterLabel: {"nonexistent-model"},
+			},
+		})
+		require.NoError(t, err)
+		require.NotNil(t, decision.Metadata)
+		require.NotNil(t, decision.Metadata.Escalation)
+		assert.Equal(t, escalationSonnet, decision.Model)
+		assert.Equal(t, string(escalation.Low), decision.Metadata.PolicyGroup)
+		assert.Equal(t, escalation.OutcomeNoTarget, decision.Metadata.Escalation.Outcome)
+		assert.False(t, decision.Metadata.Escalation.Constrained)
+		assert.Equal(t, escalation.Low, decision.Metadata.Escalation.Effective)
+	})
+
+	t.Run("empty maximum override without ForceCluster falls back to persisted medium floor", func(t *testing.T) {
+		adapter := newSelectorAdapter(policy.Result{}).WithArmSelector(selection.Selector(roster))
+		decision, err := adapter.RouteWithoutUserText(context.Background(), router.Request{
+			Unscorable: true,
+			Session:    router.SessionView{PreviousPolicyGroup: escalation.Low},
+			Escalation: &escalation.Constraint{Floor: escalation.Medium, Escalate: true},
+			ClusterArmOverrides: map[string][]string{
+				string(escalation.Maximum): {},
+			},
+		})
+		require.NoError(t, err)
+		require.NotNil(t, decision.Metadata)
+		require.NotNil(t, decision.Metadata.Escalation)
+		assert.Equal(t, escalationOpus, decision.Model)
+		assert.Equal(t, string(escalation.Medium), decision.Metadata.PolicyGroup)
+		assert.Equal(t, escalation.OutcomeNoTarget, decision.Metadata.Escalation.Outcome)
+		assert.True(t, decision.Metadata.Escalation.Constrained)
+		assert.Equal(t, escalation.Medium, decision.Metadata.Escalation.Effective)
+	})
+
+	t.Run("ineligible escalation target override with persisted floor keeps floor without ForceCluster error", func(t *testing.T) {
+		adapter := newSelectorAdapter(policy.Result{}).WithArmSelector(selection.Selector(roster))
+		decision, err := adapter.RouteWithoutUserText(context.Background(), router.Request{
+			Unscorable: true,
+			Session:    router.SessionView{PreviousPolicyGroup: escalation.Low},
+			Escalation: &escalation.Constraint{Floor: escalation.Medium, Escalate: true},
+			ClusterArmOverrides: map[string][]string{
+				escalation.TargetClusterLabel: {"nonexistent-model"},
+			},
+		})
+		require.NoError(t, err)
+		require.NotNil(t, decision.Metadata)
+		require.NotNil(t, decision.Metadata.Escalation)
+		assert.Equal(t, escalationOpus, decision.Model)
+		assert.Equal(t, string(escalation.Medium), decision.Metadata.PolicyGroup)
+		assert.Equal(t, escalation.OutcomeNoTarget, decision.Metadata.Escalation.Outcome)
+		assert.False(t, decision.Metadata.Escalation.Constrained)
+		assert.Equal(t, escalation.Medium, decision.Metadata.Escalation.Effective)
+	})
+}
+
+func TestRouteWithoutUserTextUnservableErrorsDistinguishForceCluster(t *testing.T) {
+	roster := &rosterdata.Roster{
+		SchemaVersion: rosterdata.SchemaVersionV6,
+		ClassOrder:    []string{"low", "medium", "high", "maximum"},
+		Clusters: map[string]rosterdata.Cluster{
+			string(escalation.Low):     {Arms: []string{escalationSonnetArm}},
+			string(escalation.Medium):  {Arms: []string{escalationOpusArm}},
+			string(escalation.Maximum): {Arms: []string{escalationSonnetArm, escalationOpusArm}},
+		},
+	}
+
+	t.Run("no eligible arm in roster without ForceCluster returns ErrNoEligibleArm", func(t *testing.T) {
+		maxOnlyRoster := &rosterdata.Roster{
+			SchemaVersion: rosterdata.SchemaVersionV6,
+			ClassOrder:    []string{"maximum"},
+			Clusters: map[string]rosterdata.Cluster{
+				string(escalation.Maximum): {Arms: []string{escalationOpusArm}},
+			},
+		}
+		adapter := newSelectorAdapter(policy.Result{}).WithArmSelector(selection.Selector(maxOnlyRoster))
+		_, err := adapter.RouteWithoutUserText(context.Background(), router.Request{
+			Unscorable: true,
+			Candidates: router.Candidates{ExcludedModels: set(escalationOpus)},
+			Escalation: &escalation.Constraint{Escalate: true},
+			ClusterArmOverrides: map[string][]string{
+				escalation.TargetClusterLabel: {"nonexistent-model"},
+			},
+		})
+		require.ErrorIs(t, err, policy.ErrNoEligibleArm)
+		require.NotErrorIs(t, err, policy.ErrForcedClusterUnservable)
+	})
+
+	t.Run("explicit ForceCluster with ineligible override still returns ErrForcedClusterUnservable", func(t *testing.T) {
+		adapter := newSelectorAdapter(policy.Result{}).WithArmSelector(selection.Selector(roster))
+		_, err := adapter.RouteWithoutUserText(context.Background(), router.Request{
+			Unscorable:   true,
+			ForceCluster: string(escalation.Maximum),
+			Escalation:   &escalation.Constraint{Escalate: true},
+			ClusterArmOverrides: map[string][]string{
+				string(escalation.Maximum): {"nonexistent-model"},
+			},
+		})
+		require.ErrorIs(t, err, policy.ErrForcedClusterUnservable)
+	})
 }

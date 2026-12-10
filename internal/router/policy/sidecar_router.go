@@ -722,23 +722,9 @@ func (r *SidecarRouter) RouteWithoutUserText(ctx context.Context, req router.Req
 	if len(resolved.Candidates) == 0 {
 		return router.Decision{}, fmt.Errorf("%s: no eligible candidate for unscorable turn: %w", r.config.Strategy, emptyCandidateError(resolved.Diagnostics))
 	}
-	input := selectionInputFor(r.config.Strategy, ExecutionModeServing, req, Result{}, resolved)
-	input.Unscorable = true
-	minimumGroup, escalationDecision, escErr := unscorableEscalation(req)
-	if escErr != nil {
-		return router.Decision{}, fmt.Errorf("%s: unscorable escalation has no valid floor: %w: %w", r.config.Strategy, escErr, r.config.Unavailable)
-	}
-	if escalationDecision != nil {
-		input.MinimumGroup = minimumGroup
-	} else {
-		for _, candidate := range resolved.Candidates {
-			if candidate.CatalogID == req.RequestedModel {
-				input.PreferredRosterID = candidate.RosterID
-				break
-			}
-		}
-	}
-	pick, err := r.armSelector(ctx, input)
+	baseInput := selectionInputFor(r.config.Strategy, ExecutionModeServing, req, Result{}, resolved)
+	baseInput.Unscorable = true
+	pick, input, escalationDecision, err := r.selectUnscorableArm(ctx, req, baseInput, resolved)
 	if err != nil {
 		if errors.Is(err, ErrNoEligibleArm) && req.ForceCluster != "" && input.ForcedGroup == req.ForceCluster {
 			return router.Decision{}, &ForcedClusterUnservableError{
