@@ -145,14 +145,19 @@ jobs:
 
       - name: Install golang-migrate
         run: |
-          curl -L https://github.com/golang-migrate/migrate/releases/download/v4.17.1/migrate.linux-amd64.tar.gz \
-            | tar xvz
-          sudo mv migrate /usr/local/bin/migrate
+          curl --fail --location --proto '=https' -o /tmp/migrate.tar.gz \
+            https://github.com/golang-migrate/migrate/releases/download/v4.17.1/migrate.linux-amd64.tar.gz
+          echo "ddb3fe2c5f7a3a87b0fbcd451f56b5630208dc0a897ea3c73b2084431f166112  /tmp/migrate.tar.gz" | sha256sum -c -
+          tar xzf /tmp/migrate.tar.gz -C /tmp
+          sudo mv /tmp/migrate /usr/local/bin/migrate
 
       - name: Install sqlc
         run: |
-          curl -L https://downloads.sqlc.dev/sqlc_1.30.0_linux_amd64.tar.gz | tar xvz
-          sudo mv sqlc /usr/local/bin/sqlc
+          curl --fail --location --proto '=https' -o /tmp/sqlc.tar.gz \
+            https://downloads.sqlc.dev/sqlc_1.30.0_linux_amd64.tar.gz
+          echo "468aecee071bfe55e97fcbcac52ea0208eeca444f67736f3b8f0f3d6a106132e  /tmp/sqlc.tar.gz" | sha256sum -c -
+          tar xzf /tmp/sqlc.tar.gz -C /tmp
+          sudo mv /tmp/sqlc /usr/local/bin/sqlc
 
       # The docker-compose stack pre-creates the router schema via an init
       # script mounted into postgres. CI's service container has no such
@@ -299,9 +304,11 @@ jobs:
 
       - name: Install golang-migrate
         run: |
-          curl -L https://github.com/golang-migrate/migrate/releases/download/v4.17.1/migrate.linux-amd64.tar.gz \
-            | tar xvz
-          sudo mv migrate /usr/local/bin/migrate
+          curl --fail --location --proto '=https' -o /tmp/migrate.tar.gz \
+            https://github.com/golang-migrate/migrate/releases/download/v4.17.1/migrate.linux-amd64.tar.gz
+          echo "ddb3fe2c5f7a3a87b0fbcd451f56b5630208dc0a897ea3c73b2084431f166112  /tmp/migrate.tar.gz" | sha256sum -c -
+          tar xzf /tmp/migrate.tar.gz -C /tmp
+          sudo mv /tmp/migrate /usr/local/bin/migrate
 
       - name: Pre-create router schema and apply migrations
         env:
@@ -452,7 +459,7 @@ jobs:
       - name: Run native Windows installer tests
         shell: pwsh
         run: |
-          npm install --prefix install/npm --ignore-scripts --package-lock=false --no-audit --no-fund
+          npm ci --prefix install/npm --ignore-scripts --no-audit --no-fund
           node --test install/npm/windows.test.js install/npm/vscode.test.js install/npm/copilot-app.test.js
 
       - name: Check the npm package ships the native installer
