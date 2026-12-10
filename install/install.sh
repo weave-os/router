@@ -5022,7 +5022,7 @@ run_login_codex_token() {
     err "Codex access-token login requires an interactive terminal to paste the token."
     exit 1
   fi
-  printf '%s\n' "Create a token in ChatGPT under Settings > Access tokens, then paste it here."
+  printf '%s\n' "Create a token at https://chatgpt.com/admin/access-tokens, then paste it here."
   printf 'Paste the Codex access token (hidden): ' >/dev/tty
   read -rs access_token </dev/tty
   printf '\n' >/dev/tty
