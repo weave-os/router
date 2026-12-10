@@ -696,6 +696,20 @@ func TestBlindPassthroughControlModelKeepsAnUnknownModelsExplicitError(t *testin
 	require.ErrorAs(t, err, &unknown, "a caller who names a model the catalog does not own gets the explicit error, never a silent swap to the control model")
 }
 
+func TestPassthroughDecisionUnknownModelIsNotSilentlyRouted(t *testing.T) {
+	service := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, nil, false, providers.ProviderAnthropic, catalog.ModelIDClaudeHaiku45.String(), nil))
+	ctx := auth.WithClientModelPassthrough(context.Background())
+
+	_, _, passthrough, err := service.passthroughDecision(ctx, router.Request{
+		RequestedModel:   "no-such-model-123",
+		EnabledProviders: map[string]struct{}{providers.ProviderAnthropic: {}},
+	})
+
+	var unknown *PassthroughModelUnknownError
+	require.ErrorAs(t, err, &unknown, "unknown model name must surface a 400, not silently route to another model")
+	assert.True(t, passthrough, "must stay on the passthrough path so the error reaches dispatch_error.go")
+}
+
 func TestBlindPassthroughControlModelKeepsTheEfficientAliasBaseline(t *testing.T) {
 	service := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil))
 	enabled := map[string]struct{}{providers.ProviderAnthropic: {}}
