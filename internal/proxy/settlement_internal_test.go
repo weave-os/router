@@ -39,6 +39,13 @@ func TestSettlementTelemetryRowSurfaceDivergences(t *testing.T) {
 	start := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
 	s := &Service{clock: func() time.Time { return start.Add(time.Minute) }}
 	extractor := telemetry.NewUsageExtractor(providers.ProviderAnthropic)
+	extractor.Consume([]byte("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"speed\":\"fast\",\"inference_geo\":\"us\"}}}\n\n"))
+	if extractor.Speed() != catalog.SpeedFast {
+		t.Fatalf("test fixture speed = %q, want %q", extractor.Speed(), catalog.SpeedFast)
+	}
+	if extractor.InferenceGeo() != catalog.InferenceGeoUS {
+		t.Fatalf("test fixture inference geo = %q, want %q", extractor.InferenceGeo(), catalog.InferenceGeoUS)
+	}
 
 	messagesFacts := settlementRowTestFacts(extractor, start)
 	messagesFacts.includeCache1h = true
@@ -60,8 +67,11 @@ func TestSettlementTelemetryRowSurfaceDivergences(t *testing.T) {
 	if messagesRow.ClassifierArtifactID != "cls-1" || messagesRow.SelectionHeadGeneration == nil || *messagesRow.SelectionHeadGeneration != 7 {
 		t.Fatalf("messages classifier/selection fields not copied: %+v", messagesRow)
 	}
-	if messagesRow.Speed != string(extractor.Speed()) {
-		t.Fatalf("messages Speed = %q, want extractor speed %q", messagesRow.Speed, extractor.Speed())
+	if messagesRow.Speed != string(catalog.SpeedFast) {
+		t.Fatalf("messages Speed = %q, want %q", messagesRow.Speed, catalog.SpeedFast)
+	}
+	if messagesRow.InferenceGeo != string(catalog.InferenceGeoUS) {
+		t.Fatalf("messages InferenceGeo = %q, want %q", messagesRow.InferenceGeo, catalog.InferenceGeoUS)
 	}
 	if messagesRow.TotalLatencyMs != 60000 {
 		t.Fatalf("messages TotalLatencyMs = %d, want 60000", messagesRow.TotalLatencyMs)
@@ -78,8 +88,8 @@ func TestSettlementTelemetryRowSurfaceDivergences(t *testing.T) {
 	if geminiRow.ClassifierArtifactID != "" || geminiRow.SelectionHeadGeneration != nil {
 		t.Fatalf("gemini classifier/selection fields leaked: %q %v", geminiRow.ClassifierArtifactID, geminiRow.SelectionHeadGeneration)
 	}
-	if geminiRow.Speed != "" || geminiRow.CacheCreation1hTokens != nil {
-		t.Fatalf("gemini speed/cache1h leaked: %q %v", geminiRow.Speed, geminiRow.CacheCreation1hTokens)
+	if geminiRow.Speed != "" || geminiRow.InferenceGeo != "" || geminiRow.CacheCreation1hTokens != nil {
+		t.Fatalf("gemini speed/geo/cache1h leaked: %q %q %v", geminiRow.Speed, geminiRow.InferenceGeo, geminiRow.CacheCreation1hTokens)
 	}
 	if geminiRow.FailoverUsed == nil || !*geminiRow.FailoverUsed {
 		t.Fatalf("gemini FailoverUsed = %v, want non-nil true", geminiRow.FailoverUsed)
