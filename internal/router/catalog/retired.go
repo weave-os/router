@@ -13,3 +13,12 @@ func CurrentModelID(id string) string {
 	}
 	return id
 }
+
+func ReportingTier(model Model) Tier {
+	successorID, retired := RetiredModels[model.ID]
+	if !retired || model.Tier != TierUnknown {
+		return model.Tier
+	}
+	successor, _ := ByID(successorID)
+	return successor.Tier
+}
