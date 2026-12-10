@@ -205,7 +205,7 @@ func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w 
 	s.setFeedbackLinkHeader(ctx, w, facts.InstallationID, facts.ExternalID, facts.RequestID, auth.UserIDFrom(ctx))
 
 	reqPricing, _ := catalog.PrimaryPriceFor(s.baselineFor(ctx, feats.Model))
-	actPricing, _ := catalog.PrimaryPriceFor(decision.Model)
+	actPricing, _ := servedPricing(decision.Provider, decision.Model, false)
 	recordDecisionSpan(ctx, s.clock, decisionSpan{
 		surface: decisionSpanWithTaskArmAndSubscriber, facts: facts, feats: feats, decision: decision, routeRes: &routeRes, taskArm: taskArm,
 		sessionKey: sessionKey, embedInput: embedInput, routeMs: routeMs,
@@ -219,7 +219,7 @@ func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w 
 		IncludeStreamUsage:       s.usageRequired(),
 		SessionAffinity:          sessionAffinityHint(routeRes.SessionKey),
 		EnableServerSideFallback: s.rescueConfig.AnthropicServerSideFallbackEnabled(ctx),
-		ModelSwitched:            routeRes.ModelSwitched(),
+		StripThinkingHistory:     routeRes.StripsAllThinkingHistory(),
 		EnableExtendedContext:    shouldEnableExtendedContext(env.FullTokenEstimate(), outputReserveOAI),
 	}
 	effortServed := s.resolveEffort(ctx, decision, opts.Capabilities, routeRes.EscalateEffort)

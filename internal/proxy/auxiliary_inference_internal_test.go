@@ -386,3 +386,25 @@ func TestBillAuxiliaryInferenceNeverDebitsWhenWeaveCreditsDenied(t *testing.T) {
 	require.Len(t, debits, 1)
 	assert.Zero(t, debits[0].DeltaUsdMicros, "an installation without Weave-credit inference is never debited for a summary")
 }
+
+func TestBillAuxiliaryInferenceUsesServedProviderPricing(t *testing.T) {
+	const model = "qwen/qwen3-coder-next"
+	primary, ok := catalog.PrimaryPriceFor(model)
+	require.True(t, ok)
+	openrouterPrice, ok := catalog.PriceFor(providers.ProviderOpenRouter, model)
+	require.True(t, ok)
+	require.NotEqual(t, primary.InputUSDPer1M, openrouterPrice.InputUSDPer1M)
+
+	s, billingRepo, _ := auxTestService(t)
+	s.billAuxiliaryInference(auxTestContext(uuid.New()), auxTestRequestID, auxSuffixHandoverSummary, auxTestOrgID, handover.Usage{
+		Model:        model,
+		Provider:     providers.ProviderOpenRouter,
+		InputTokens:  1_000_000,
+		OutputTokens: 1_000_000,
+	})
+
+	debits := billingRepo.snapshot()
+	require.Len(t, debits, 1)
+	wantMicros := int64((openrouterPrice.InputUSDPer1M+openrouterPrice.OutputUSDPer1M)*1_000_000 + 0.5)
+	assert.Equal(t, -wantMicros, debits[0].DeltaUsdMicros)
+}
