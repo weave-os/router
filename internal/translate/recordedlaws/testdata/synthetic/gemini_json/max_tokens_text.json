@@ -1,0 +1,1 @@
+{"candidates":[{"content":{"role":"model","parts":[{"text":"Partial answer cut at token cap"}]},"finishReason":"MAX_TOKENS","index":0}],"usageMetadata":{"promptTokenCount":120,"cachedContentTokenCount":0,"candidatesTokenCount":4096,"totalTokenCount":4216}}

@@ -2280,18 +2280,6 @@ func (t *ResponsesWriter) emitFunctionCallItemDone(item *responsesToolItem) erro
 	return t.writeEvent("response.output_item.done", map[string]any{"output_index": item.outputIndex, "item": call})
 }
 
-func (t *ResponsesWriter) emitCompleted() error {
-	env := t.responseEnvelope("completed")
-	env["output"] = t.assembleOutput()
-	jw := newJSONWriter()
-	writeResponsesUsage(jw, t.UsageFacts())
-	env["usage"] = json.RawMessage(jw.Bytes())
-
-	return t.writeEvent("response.completed", map[string]any{
-		"response": env,
-	})
-}
-
 func (t *ResponsesWriter) emitFailed() error {
 	env := t.responseEnvelope("failed")
 	env["output"] = t.assembleOutput()
@@ -2299,89 +2287,4 @@ func (t *ResponsesWriter) emitFailed() error {
 	return t.writeEvent("response.failed", map[string]any{
 		"response": env,
 	})
-}
-
-func chatCompletionToResponse(body []byte, responseID, model string, createdAt int64, mappings map[string]ResponsesToolMapping, badge, footer string, facts usage.Facts) ([]byte, error) {
-	if !gjson.ValidBytes(body) {
-		return nil, fmt.Errorf("invalid JSON")
-	}
-	root := gjson.ParseBytes(body)
-	if model == "" {
-		model = root.Get("model").Str
-	}
-
-	out := map[string]any{
-		"id":         responseID,
-		"object":     "response",
-		"created_at": createdAt,
-		"status":     "completed",
-		"model":      model,
-	}
-
-	choice := root.Get("choices.0.message")
-	output := []any{}
-	if reasoning := chatDeltaReasoning(choice); reasoning != "" {
-		output = append(output, reasoningOutputItem(newResponsesID(routerReasoningItemIDPrefix), reasoning))
-	}
-	text := badge
-	text += chatContentText(choice.Get("content"))
-	calls, _ := acceptedChatToolCallsWithMappings(choice.Get("tool_calls"), nil, false, mappings)
-	if footer != "" && len(calls) == 0 && !feedbackFooterPattern.MatchString(text) {
-		text += footer
-	}
-	if text != "" {
-		output = append(output, map[string]any{
-			"id":     newResponsesID("msg"),
-			"type":   "message",
-			"status": "completed",
-			"role":   "assistant",
-			"content": []any{map[string]any{
-				"type":        "output_text",
-				"text":        text,
-				"annotations": []any{},
-			}},
-		})
-	}
-	wireIDs := NewToolCallLedger()
-	for index, call := range calls {
-		wireIDs.Upsert(index, call.ID, call.Name)
-		alias := call.Name
-		mapping, mapped := mappings[alias]
-		if !mapped {
-			mapping = ResponsesToolMapping{Name: alias}
-		}
-		callID := wireIDs.ProjectID(index, clampOpenAIToolCallID)
-		if _, signature := extractSignatureFromID(call.ID); signature != "" {
-			output = append(output, geminiSignatureCarrierOutputItem(newResponsesID(geminiSignatureCarrierIDPrefix), geminiSignatureCarrierContent(callID, signature)))
-		}
-		item := map[string]any{
-			"id":      newResponsesID(toolCallItemIDPrefix(mapping.Custom)),
-			"status":  "completed",
-			"call_id": callID,
-			"name":    mapping.Name,
-		}
-		if mapping.Namespace != "" {
-			item["namespace"] = mapping.Namespace
-		}
-		if mapping.Custom {
-			input, err := truncationAwareCustomToolInput(call.Arguments, root.Get("choices.0.finish_reason").Str)
-			if err != nil {
-				return nil, err
-			}
-			item["type"] = "custom_tool_call"
-			item["input"] = input
-		} else {
-			item["type"] = "function_call"
-			item["arguments"] = call.Arguments
-			item["encrypted_function_args"] = []string{}
-		}
-		output = append(output, item)
-	}
-	out["output"] = output
-
-	jw := newJSONWriter()
-	writeResponsesUsage(jw, facts)
-	out["usage"] = json.RawMessage(jw.Bytes())
-
-	return json.Marshal(out)
 }
