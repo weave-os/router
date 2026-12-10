@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/providers"
 	"weave-os/router/internal/providers/httputil"
 
 	"github.com/go-jose/go-jose/v4"
@@ -473,7 +474,7 @@ func TestVerifySessionToken_ExternalKeyFetchErrorSkipsCache(t *testing.T) {
 	externalKey := &auth.ExternalAPIKey{
 		ID:             "ext-session-1",
 		InstallationID: f.inst.ID,
-		Provider:       "openai",
+		Provider:       providers.ProviderOpenAI,
 		Plaintext:      []byte("sk-openai-session-test"),
 	}
 	cache := newRecordingAPIKeyCache()
@@ -517,7 +518,7 @@ func TestVerifyUpstreamGatewayToken_ExternalKeyFetchErrorSkipsCache(t *testing.T
 	externalKey := &auth.ExternalAPIKey{
 		ID:             "ext-gateway-1",
 		InstallationID: f.issuer.inst.ID,
-		Provider:       "anthropic",
+		Provider:       providers.ProviderAnthropic,
 		Plaintext:      []byte("sk-ant-gateway-test"),
 	}
 	cache := newRecordingAPIKeyCache()
