@@ -79,7 +79,7 @@ func (c *NativeClient) proxyCloudCode(ctx context.Context, cancel context.Cancel
 	t.StampUpstreamHeaders()
 
 	if resp.StatusCode >= 400 {
-		errBody, totalRead, readErr := httputil.ReadCapped(resp.Body, providers.MaxBufferedErrorBytes)
+		errBody, totalRead, readErr := httputil.ReadCappedIdle(ctx, resp.Body, providers.MaxBufferedErrorBytes, c.idleTimeout())
 		if len(errBody) > 0 {
 			t.StampUpstreamFirstByte()
 		}

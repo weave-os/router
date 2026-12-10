@@ -132,7 +132,7 @@ func (c *NativeClient) Proxy(ctx context.Context, decision router.Decision, prep
 	providers.ObserveUpstreamHeaders(ctx, resp.Header)
 
 	if resp.StatusCode >= 400 {
-		body, totalRead, readErr := httputil.ReadCapped(resp.Body, providers.MaxBufferedErrorBytes)
+		body, totalRead, readErr := httputil.ReadCappedIdle(ctx, resp.Body, providers.MaxBufferedErrorBytes, c.idleTimeout())
 		if len(body) > 0 {
 			t.StampUpstreamFirstByte()
 		}

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
@@ -24,6 +25,33 @@ func TestReadCapped_TruncatesAndDrainsRest(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, strings.Repeat("a", 10), string(prefix))
 	assert.EqualValues(t, 20, total)
+}
+
+func TestReadCappedIdle_StalledBodyReturnsBytesSoFar(t *testing.T) {
+	// The body delivers a prefix and then goes silent; only Close unblocks it.
+	pr, pw := io.Pipe()
+	defer func() { _ = pw.Close() }()
+	go func() { _, _ = pw.Write([]byte("partial")) }()
+
+	start := time.Now()
+	prefix, total, err := ReadCappedIdle(context.Background(), pr, 1024, 50*time.Millisecond)
+	elapsed := time.Since(start)
+
+	require.ErrorIs(t, err, ErrUpstreamIdleTimeout)
+	assert.Equal(t, "partial", string(prefix))
+	assert.EqualValues(t, 7, total)
+	assert.Less(t, elapsed, time.Second)
+}
+
+func TestReadCappedIdle_FlowingBodyMatchesReadCapped(t *testing.T) {
+	body := strings.Repeat("a", 10) + strings.Repeat("b", 10)
+	wantPrefix, wantTotal, wantErr := ReadCapped(strings.NewReader(body), 10)
+	for _, idle := range []time.Duration{0, time.Second} {
+		prefix, total, err := ReadCappedIdle(context.Background(), io.NopCloser(strings.NewReader(body)), 10, idle)
+		assert.Equal(t, wantErr, err, "idle=%s", idle)
+		assert.Equal(t, wantPrefix, prefix, "idle=%s", idle)
+		assert.Equal(t, wantTotal, total, "idle=%s", idle)
+	}
 }
 
 func TestPreviewBytes_CapsAt1KB(t *testing.T) {

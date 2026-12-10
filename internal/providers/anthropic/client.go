@@ -333,7 +333,7 @@ func (c *Client) proxyTo(ctx context.Context, cancel context.CancelCauseFunc, ur
 	providers.ObserveUpstreamHeaders(ctx, resp.Header)
 
 	if resp.StatusCode >= 400 {
-		bufBody, totalRead, drainErr := httputil.ReadCapped(resp.Body, providers.MaxBufferedErrorBytes)
+		bufBody, totalRead, drainErr := httputil.ReadCappedIdle(ctx, resp.Body, providers.MaxBufferedErrorBytes, c.idleTimeout())
 		if len(bufBody) > 0 {
 			t.StampUpstreamFirstByte()
 		}
