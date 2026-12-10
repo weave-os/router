@@ -272,7 +272,9 @@ func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep provi
 }
 
 func (c *Client) proxyTo(ctx context.Context, cancel context.CancelCauseFunc, url, baseURL string, body []byte, decision router.Decision, prep providers.PreparedRequest, w http.ResponseWriter, r *http.Request) error {
-	upstream, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	attemptCtx, cancelAttempt := context.WithCancelCause(ctx)
+	defer cancelAttempt(nil)
+	upstream, err := http.NewRequestWithContext(attemptCtx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("build upstream request: %w", err)
 	}
@@ -300,7 +302,7 @@ func (c *Client) proxyTo(ctx context.Context, cancel context.CancelCauseFunc, ur
 	t.StampUpstreamHeaders()
 
 	if resp.StatusCode >= 400 {
-		bufBody, totalRead, drainErr := httputil.ReadCappedIdle(ctx, resp.Body, providers.MaxBufferedErrorBytes, c.idleTimeout())
+		bufBody, totalRead, drainErr := httputil.ReadCappedIdle(attemptCtx, cancelAttempt, resp.Body, providers.MaxBufferedErrorBytes, c.idleTimeout())
 		if len(bufBody) > 0 {
 			t.StampUpstreamFirstByte()
 		}

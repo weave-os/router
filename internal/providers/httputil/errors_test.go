@@ -27,30 +27,59 @@ func TestReadCapped_TruncatesAndDrainsRest(t *testing.T) {
 	assert.EqualValues(t, 20, total)
 }
 
+// stallAfterPrefixReader returns prefix on the first Read, then blocks until
+// ctx is done and returns afterErr, or ctx's error when afterErr is nil.
+type stallAfterPrefixReader struct {
+	ctx      context.Context
+	prefix   string
+	sent     bool
+	afterErr error
+}
+
+func (r *stallAfterPrefixReader) Read(p []byte) (int, error) {
+	if !r.sent {
+		r.sent = true
+		return copy(p, r.prefix), nil
+	}
+	<-r.ctx.Done()
+	if r.afterErr != nil {
+		return 0, r.afterErr
+	}
+	return 0, r.ctx.Err()
+}
+
 func TestReadCappedIdle_StalledBodyReturnsBytesSoFar(t *testing.T) {
-	// The body delivers a prefix and then goes silent; only Close unblocks it.
-	pr, pw := io.Pipe()
-	defer func() { _ = pw.Close() }()
-	go func() { _, _ = pw.Write([]byte("partial")) }()
+	// A cancelled read may surface as io.EOF; the stall must still be reported.
+	for name, afterErr := range map[string]error{"context error": nil, "io.EOF": io.EOF} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancelCause(context.Background())
+			defer cancel(nil)
+			r := &stallAfterPrefixReader{ctx: ctx, prefix: "partial", afterErr: afterErr}
 
-	start := time.Now()
-	prefix, total, err := ReadCappedIdle(context.Background(), pr, 1024, 50*time.Millisecond)
-	elapsed := time.Since(start)
+			start := time.Now()
+			prefix, total, err := ReadCappedIdle(ctx, cancel, r, 1024, 50*time.Millisecond)
+			elapsed := time.Since(start)
 
-	require.ErrorIs(t, err, ErrUpstreamIdleTimeout)
-	assert.Equal(t, "partial", string(prefix))
-	assert.EqualValues(t, 7, total)
-	assert.Less(t, elapsed, time.Second)
+			require.ErrorIs(t, err, ErrUpstreamIdleTimeout)
+			require.ErrorIs(t, context.Cause(ctx), ErrUpstreamIdleTimeout)
+			assert.Equal(t, "partial", string(prefix))
+			assert.EqualValues(t, 7, total)
+			assert.Less(t, elapsed, time.Second)
+		})
+	}
 }
 
 func TestReadCappedIdle_FlowingBodyMatchesReadCapped(t *testing.T) {
 	body := strings.Repeat("a", 10) + strings.Repeat("b", 10)
 	wantPrefix, wantTotal, wantErr := ReadCapped(strings.NewReader(body), 10)
 	for _, idle := range []time.Duration{0, time.Second} {
-		prefix, total, err := ReadCappedIdle(context.Background(), io.NopCloser(strings.NewReader(body)), 10, idle)
+		ctx, cancel := context.WithCancelCause(context.Background())
+		prefix, total, err := ReadCappedIdle(ctx, cancel, strings.NewReader(body), 10, idle)
 		assert.Equal(t, wantErr, err, "idle=%s", idle)
 		assert.Equal(t, wantPrefix, prefix, "idle=%s", idle)
 		assert.Equal(t, wantTotal, total, "idle=%s", idle)
+		require.NoError(t, context.Cause(ctx), "idle=%s", idle)
+		cancel(nil)
 	}
 }
 

@@ -17,6 +17,7 @@ import (
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/providers/anthropic"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/catalog"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -54,7 +55,7 @@ func TestProxy_StalledErrorBodyDoesNotHang(t *testing.T) {
 	defer cancel()
 
 	start := time.Now()
-	err := c.Proxy(ctx, router.Decision{Model: "claude-haiku-4-5"}, messagesPrep(), rec, clientReq)
+	err := c.Proxy(ctx, router.Decision{Model: catalog.ModelIDClaudeHaiku45.String()}, messagesPrep(), rec, clientReq)
 	elapsed := time.Since(start)
 
 	var upstreamErr *providers.UpstreamErrorResponse
@@ -74,6 +75,10 @@ func TestProxy_StalledNotFoundBodyStillTriesAlternateGatewayURL(t *testing.T) {
 		paths = append(paths, r.URL.Path)
 		mu.Unlock()
 		if r.URL.Path == "/v1/v1/messages" {
+			// gzip makes the transport read the gzip header under a lock
+			// that Body.Close also takes, so closing the body cannot
+			// unblock this read; only cancelling the attempt can.
+			w.Header().Set("Content-Encoding", "gzip")
 			writeStalledErrorBody(w, r, http.StatusNotFound, release)
 			return
 		}
@@ -90,7 +95,7 @@ func TestProxy_StalledNotFoundBodyStillTriesAlternateGatewayURL(t *testing.T) {
 	defer cancel()
 
 	start := time.Now()
-	err := c.Proxy(ctx, router.Decision{Model: "claude-haiku-4-5"}, messagesPrep(), rec, clientReq)
+	err := c.Proxy(ctx, router.Decision{Model: catalog.ModelIDClaudeHaiku45.String()}, messagesPrep(), rec, clientReq)
 	elapsed := time.Since(start)
 
 	require.NoError(t, err, "a stalled 404 body must not poison the context the alternate URL is tried with")

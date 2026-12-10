@@ -53,7 +53,7 @@ func assertStalledErrorBodyReturnsPromptly(t *testing.T, ctx context.Context, c 
 	prep := providers.PreparedRequest{Body: []byte(`{"contents":[]}`), Headers: make(http.Header)}
 
 	start := time.Now()
-	err := c.Proxy(ctx, router.Decision{Model: "gemini-3.8-flash"}, prep, rec, clientReq)
+	err := c.Proxy(ctx, router.Decision{Model: router.ModelGemini4Hydrogen}, prep, rec, clientReq)
 	elapsed := time.Since(start)
 
 	var upstreamErr *providers.UpstreamErrorResponse

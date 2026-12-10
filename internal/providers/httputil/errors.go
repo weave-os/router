@@ -27,18 +27,21 @@ func ReadCapped(r io.Reader, limit int) ([]byte, int64, error) {
 	return prefix, totalRead, drainErr
 }
 
-func ReadCappedIdle(ctx context.Context, body io.ReadCloser, limit int, idleTimeout time.Duration) ([]byte, int64, error) {
-	var stalled atomic.Bool
-	mark, stop := StartIdleWatchdog(ctx, func(error) {
-		stalled.Store(true)
-		_ = body.Close()
+func ReadCappedIdle(ctx context.Context, cancel context.CancelCauseFunc, r io.Reader, limit int, idleTimeout time.Duration) ([]byte, int64, error) {
+	var fired atomic.Bool
+	mark, stop := StartIdleWatchdog(ctx, func(cause error) {
+		fired.Store(true)
+		cancel(cause)
 	}, idleTimeout)
-	buf, totalRead, err := ReadCapped(&markingReader{r: body, mark: mark}, limit)
+	buf, totalRead, err := ReadCapped(&markingReader{r: r, mark: mark}, limit)
 	stop()
-	if err != nil && stalled.Load() {
-		err = fmt.Errorf("%w: %w", ErrUpstreamIdleTimeout, err)
+	if !fired.Load() {
+		return buf, totalRead, err
 	}
-	return buf, totalRead, err
+	if err == nil {
+		return buf, totalRead, ErrUpstreamIdleTimeout
+	}
+	return buf, totalRead, fmt.Errorf("%w: %w", ErrUpstreamIdleTimeout, err)
 }
 
 type markingReader struct {
