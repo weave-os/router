@@ -29,7 +29,7 @@ func routeServingParitySvc(fr *fakeRouter) *proxy.Service {
 	return proxy.WithStrategyPorts(proxy.NewService(fr, dispatch.NewClients(clients), nil, newFakePinStore(), false, providers.ProviderAnthropic, "claude-haiku-4-5", nil), hmm.ServingPorts())
 }
 
-func TestRouteAnthropicRequest_BuildsTheSameCandidatesAsServingForTheSameRequest(t *testing.T) {
+func TestRouteAnthropicRequest_BuildsTheSameProviderSetsAndExclusionsAsServing(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		ctx  func(context.Context) context.Context
@@ -44,6 +44,7 @@ func TestRouteAnthropicRequest_BuildsTheSameCandidatesAsServingForTheSameRequest
 			request := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages", nil)
 			_ = routeServingParitySvc(served).ProxyMessages(ctx, []byte(routeServingParityBody), httptest.NewRecorder(), request)
 			require.NotNil(t, served.capturedReq)
+			require.NotEmpty(t, served.capturedReq.EnabledProviders)
 
 			routed := &fakeRouter{decision: hmmRouteDecision("claude-opus-5-5", 0.9)}
 			routeCtx := flags.WithOverrides(ctx, flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionFormat: string(flags.RouteDecisionFormatCompact)}})
