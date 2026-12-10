@@ -526,18 +526,19 @@ require_cmd() {
 # prepare a config before OpenCode is installed.
 check_opencode_major_version() {
   local version version_line major
+  local opencode_v2_hint=" Install OpenCode 2 with: curl -fsSL https://opencode.ai/v2/install | bash"
   if ! version="$(opencode --version 2>/dev/null)"; then
-    err "Unable to determine the installed opencode version; 'opencode --version' failed. OpenCode major version 2 is required."
+    err "Unable to determine the installed opencode version; 'opencode --version' failed. OpenCode major version 2 is required.$opencode_v2_hint"
     return 1
   fi
   version_line="$(printf '%s\n' "$version" | sed -n '1p' | tr -d '\r')"
   major="$(printf '%s\n' "$version_line" | sed -nE 's/^[^0-9]*([0-9]+)(\..*)?$/\1/p')"
   if [ -z "$major" ]; then
-    err "Unable to determine the installed opencode major version from '${version_line:-unknown}'. OpenCode major version 2 is required."
+    err "Unable to determine the installed opencode major version from '${version_line:-unknown}'. OpenCode major version 2 is required.$opencode_v2_hint"
     return 1
   fi
   if [ "$major" != "2" ]; then
-    err "OpenCode major version 2 is required; detected ${version_line:-unknown}."
+    err "OpenCode major version 2 is required; detected ${version_line:-unknown}.$opencode_v2_hint"
     return 1
   fi
 }
