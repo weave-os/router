@@ -2,6 +2,8 @@ package proxy_test
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,11 +16,13 @@ import (
 	"github.com/tidwall/gjson"
 
 	"weave-os/router/internal/dispatch"
+	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/providers/openai"
 	"weave-os/router/internal/proxy"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/hmm"
+	"weave-os/router/internal/translate"
 )
 
 func TestProxyMessages_StopSequencesOpenAIChat(t *testing.T) {
@@ -130,4 +134,43 @@ func TestProxyMessages_StopSequencesOpenAIResponses(t *testing.T) {
 	assert.NotContains(t, rec.Body.String(), "discarded")
 	assert.Contains(t, rec.Body.String(), `"stop_reason":"stop_sequence"`)
 	assert.Contains(t, rec.Body.String(), `"stop_sequence":"STOPHERE"`)
+}
+
+func TestProxyMessages_StopSequencesOverLimitReturnsBadRequest(t *testing.T) {
+	upstreamCalled := false
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamCalled = true
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer upstream.Close()
+
+	svc := proxy.WithStrategyPorts(proxy.NewService(
+		&fakeRouter{decision: router.Decision{Provider: providers.ProviderOpenAI, Model: "gpt-4.1"}},
+		dispatch.NewClients(map[string]providers.Client{
+			providers.ProviderOpenAI: openai.NewClient("test-key", upstream.URL),
+		}),
+		nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil), hmm.ServingPorts()).
+		WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderOpenAI: {}})
+
+	many := make([]string, 65)
+	for i := range many {
+		many[i] = fmt.Sprintf("STOP_%02d", i)
+	}
+	rawStops, err := json.Marshal(many)
+	require.NoError(t, err)
+
+	body := `{"model":"gpt-4.1","stream":false,"max_tokens":128,"stop_sequences":` + string(rawStops) + `,"messages":[{"role":"user","content":"hi"}]}`
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
+	err = svc.ProxyMessages(context.Background(), []byte(body), rec, req)
+	require.ErrorIs(t, err, translate.ErrAnthropicStopSequencesInvalid)
+	assert.False(t, upstreamCalled, "over-limit stop_sequences must be rejected before calling upstream")
+
+	cls, ok := proxy.ClassifyDispatchError(err)
+	require.True(t, ok)
+	assert.Equal(t, ingress.DispatchErrorAnthropicStopSequencesInvalid, cls.Kind)
+	assert.Equal(t, http.StatusBadRequest, cls.Status)
+	assert.True(t, cls.Kind.IsClientError())
+	assert.Contains(t, cls.Message, "invalid Anthropic stop_sequences")
+	assert.NotContains(t, cls.Message, "parse request:")
 }

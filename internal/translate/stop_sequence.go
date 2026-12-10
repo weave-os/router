@@ -2,6 +2,8 @@ package translate
 
 import (
 	"bufio"
+	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/tidwall/gjson"
@@ -9,6 +11,8 @@ import (
 	"weave-os/router/internal/sse"
 	"weave-os/router/internal/translate/toolcheck"
 )
+
+var ErrAnthropicStopSequencesInvalid = errors.New("invalid Anthropic stop_sequences")
 
 type openAIAnthropicOptions struct {
 	toolValidator     *toolcheck.Validator
@@ -63,14 +67,63 @@ const (
 	maxStopSequenceBytes = 1024
 )
 
+func StopSequencesClientMessage(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := err.Error()
+	if idx := strings.Index(msg, ErrAnthropicStopSequencesInvalid.Error()); idx >= 0 {
+		return msg[idx:]
+	}
+	return msg
+}
+
+func validateAnthropicRequest(body []byte) error {
+	if err := validateJSONObject(body); err != nil {
+		return err
+	}
+	return validateStopSequencesBytes(body, "stop_sequences")
+}
+
+func validateStopSequencesBytes(body []byte, key string) error {
+	r := gjson.GetBytes(body, key)
+	if !r.Exists() {
+		return nil
+	}
+	if r.Type == gjson.String {
+		if len(r.Str) > maxStopSequenceBytes {
+			return fmt.Errorf("%w: entry exceeds maximum length of %d bytes", ErrAnthropicStopSequencesInvalid, maxStopSequenceBytes)
+		}
+		return nil
+	}
+	if !r.IsArray() {
+		return nil
+	}
+	var validationErr error
+	count := 0
+	r.ForEach(func(_, item gjson.Result) bool {
+		count++
+		if count > maxStopSequenceCount {
+			validationErr = fmt.Errorf("%w: exceeds maximum of %d entries", ErrAnthropicStopSequencesInvalid, maxStopSequenceCount)
+			return false
+		}
+		if item.Type == gjson.String && len(item.Str) > maxStopSequenceBytes {
+			validationErr = fmt.Errorf("%w: entry exceeds maximum length of %d bytes", ErrAnthropicStopSequencesInvalid, maxStopSequenceBytes)
+			return false
+		}
+		return true
+	})
+	return validationErr
+}
+
 func normalizeStopSequences(stops []string) []string {
 	if len(stops) == 0 {
 		return nil
 	}
-	out := make([]string, 0, min(len(stops), maxStopSequenceCount))
-	seen := make(map[string]struct{}, min(len(stops), maxStopSequenceCount))
+	out := make([]string, 0, len(stops))
+	seen := make(map[string]struct{}, len(stops))
 	for _, s := range stops {
-		if s == "" || len(s) > maxStopSequenceBytes {
+		if s == "" {
 			continue
 		}
 		if _, dup := seen[s]; dup {
@@ -78,9 +131,6 @@ func normalizeStopSequences(stops []string) []string {
 		}
 		seen[s] = struct{}{}
 		out = append(out, s)
-		if len(out) >= maxStopSequenceCount {
-			break
-		}
 	}
 	if len(out) == 0 {
 		return nil
@@ -164,7 +214,7 @@ func (m *stopSequenceMatcher) Feed(chunk string) (emit, matched string, hit bool
 	m.buf += chunk
 
 	if prefix, stop, ok := matchStopSequence(m.buf, m.stops); ok {
-		if earlier := m.earliestPendingPrefix(len(prefix)); earlier >= 0 {
+		if earlier := m.firstPendingPrefix(len(prefix)); earlier >= 0 {
 			emit = m.buf[:earlier]
 			m.buf = m.buf[earlier:]
 			return emit, "", false
@@ -195,10 +245,6 @@ func (m *stopSequenceMatcher) Flush() (emit, matched string, hit bool) {
 	emit = m.buf
 	m.buf = ""
 	return emit, "", false
-}
-
-func (m *stopSequenceMatcher) earliestPendingPrefix(limit int) int {
-	return m.firstPendingPrefix(limit)
 }
 
 func (m *stopSequenceMatcher) pendingSuffixStart() int {

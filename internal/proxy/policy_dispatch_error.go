@@ -6,10 +6,19 @@ import (
 
 	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/translate"
 )
 
 func classifyPolicyDispatchError(err error) (ingress.DispatchErrorClass, bool) {
 	switch {
+	case errors.Is(err, translate.ErrAnthropicStopSequencesInvalid):
+		return ingress.DispatchErrorClass{
+			Kind:       ingress.DispatchErrorAnthropicStopSequencesInvalid,
+			Status:     http.StatusBadRequest,
+			Message:    translate.StopSequencesClientMessage(err),
+			LogLevel:   "warn",
+			LogMessage: "Rejected request: invalid Anthropic stop_sequences",
+		}, true
 	case errors.Is(err, router.ErrDecisionModelUnavailable):
 		return ingress.DispatchErrorClass{
 			Kind:       ingress.DispatchErrorDecisionModelUnavailable,

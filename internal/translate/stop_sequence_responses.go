@@ -10,8 +10,8 @@ import (
 )
 
 func (t *ResponsesToAnthropicWriter) WithStopSequences(stops []string) *ResponsesToAnthropicWriter {
-	t.stopSequences = normalizeStopSequences(stops)
-	t.stopMatcher = newStopSequenceMatcher(t.stopSequences)
+	t.stopMatcher = newStopSequenceMatcher(stops)
+	t.stopSequences = t.stopMatcher.stops
 	return t
 }
 

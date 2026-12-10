@@ -1,6 +1,7 @@
 package translate
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -28,15 +29,31 @@ func TestRequestEnvelope_StopSequences(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"A", "B"}, oaiArr.StopSequences())
 
-	oversized := strings.Repeat("x", maxStopSequenceBytes+1)
-	many := make([]string, 0, maxStopSequenceCount+10)
-	many = append(many, oversized)
-	for i := 0; i < maxStopSequenceCount+5; i++ {
-		many = append(many, fmt.Sprintf("STOP_%02d", i))
+	atLimit := make([]string, 0, maxStopSequenceCount)
+	for i := 0; i < maxStopSequenceCount; i++ {
+		atLimit = append(atLimit, fmt.Sprintf("STOP_%02d_%s", i, strings.Repeat("a", maxStopSequenceBytes-8)))
 	}
-	got := normalizeStopSequences(many)
-	assert.Len(t, got, maxStopSequenceCount)
-	assert.NotContains(t, got, oversized)
+	atLimitJSON, err := json.Marshal(atLimit)
+	require.NoError(t, err)
+	validMax, err := ParseAnthropic([]byte(`{"model":"claude-sonnet-5","max_tokens":64,"stop_sequences":` + string(atLimitJSON) + `,"messages":[{"role":"user","content":"hi"}]}`))
+	require.NoError(t, err)
+	assert.Equal(t, atLimit, validMax.StopSequences())
+
+	tooMany := append(append([]string(nil), atLimit...), "EXTRA")
+	tooManyJSON, err := json.Marshal(tooMany)
+	require.NoError(t, err)
+	_, err = ParseAnthropic([]byte(`{"model":"claude-sonnet-5","max_tokens":64,"stop_sequences":` + string(tooManyJSON) + `,"messages":[{"role":"user","content":"hi"}]}`))
+	require.ErrorIs(t, err, ErrAnthropicStopSequencesInvalid)
+
+	tooLongJSON, err := json.Marshal([]string{strings.Repeat("x", maxStopSequenceBytes+1)})
+	require.NoError(t, err)
+	_, err = ParseAnthropic([]byte(`{"model":"claude-sonnet-5","max_tokens":64,"stop_sequences":` + string(tooLongJSON) + `,"messages":[{"role":"user","content":"hi"}]}`))
+	require.ErrorIs(t, err, ErrAnthropicStopSequencesInvalid)
+
+	tooLongStrJSON, err := json.Marshal(strings.Repeat("y", maxStopSequenceBytes+1))
+	require.NoError(t, err)
+	_, err = ParseAnthropic([]byte(`{"model":"claude-sonnet-5","max_tokens":64,"stop_sequences":` + string(tooLongStrJSON) + `,"messages":[{"role":"user","content":"hi"}]}`))
+	require.ErrorIs(t, err, ErrAnthropicStopSequencesInvalid)
 }
 
 func TestStopSequenceMatcher_AllChunkSplitsMatchNonStreaming(t *testing.T) {

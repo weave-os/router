@@ -8,8 +8,8 @@ import (
 )
 
 func (t *AnthropicSSETranslator) WithStopSequences(stops []string) *AnthropicSSETranslator {
-	t.stopSequences = normalizeStopSequences(stops)
-	t.stopMatcher = newStopSequenceMatcher(t.stopSequences)
+	t.stopMatcher = newStopSequenceMatcher(stops)
+	t.stopSequences = t.stopMatcher.stops
 	return t
 }
 

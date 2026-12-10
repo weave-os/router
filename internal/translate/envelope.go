@@ -49,7 +49,7 @@ func ParseOpenAI(body []byte) (*RequestEnvelope, error) {
 }
 
 func ParseAnthropic(body []byte) (*RequestEnvelope, error) {
-	if err := validateJSONObject(body); err != nil {
+	if err := validateAnthropicRequest(body); err != nil {
 		return nil, err
 	}
 	return &RequestEnvelope{body: body, format: FormatAnthropic}, nil
