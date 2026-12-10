@@ -151,8 +151,6 @@ func correctedEV(pin, fresh catalog.Pricing, in Inputs, cfg EVConfig) (savings, 
 	savings = perTurn * float64(cfg.ExpectedRemainingTurns)
 	freshRebuild := rebuildPremium(fresh, tokens, k)
 	if in.PinCacheCold {
-		// Both sides write the prefix once and read it after; no live cache is destroyed,
-		// so the two write premiums net into savings.
 		return savings + rebuildPremium(pin, tokens, k) - freshRebuild, 0
 	}
 	return savings, freshRebuild
