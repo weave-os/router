@@ -56,7 +56,7 @@ func TestGeminiToOpenAIResponse_ThoughtWithToolCallKeepsContentNullAndPreservesS
 	require.NoError(t, err)
 
 	msg := gjson.GetBytes(out, "choices.0.message")
-	assert.Equal(t, gjson.Null, msg.Get("content").Type, "thought text must not populate content")
+	assert.Equal(t, "null", msg.Get("content").Raw, "thought text must not populate content")
 	assert.Equal(t, "Need to read config.", msg.Get("reasoning_content").Str)
 	require.Len(t, msg.Get("tool_calls").Array(), 1)
 	assert.Contains(t, msg.Get("tool_calls.0.id").Str, "__thought__c2lnLWFiYw")
@@ -90,14 +90,15 @@ func TestGeminiToOpenAISSETranslator_StreamsThoughtPartsAsReasoningContent(t *te
 
 	stream := strings.Join([]string{
 		`data: {"candidates":[{"content":{"role":"model","parts":[{"thought":true,"text":"Thinking first.","thoughtSignature":"sig-stream"}]}}]}`,
-		`data: {"candidates":[{"content":{"role":"model","parts":[{"text":"Final answer."}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":5,"thoughtsTokenCount":4}}`,
+		`data: {"candidates":[{"content":{"role":"model","parts":[{"text":"Final answer."}]}}]}`,
+		`data: {"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"read_file","args":{"path":"a.go"}}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":5,"thoughtsTokenCount":4}}`,
 	}, "\n\n") + "\n\n"
 
 	_, err := tr.Write([]byte(stream))
 	require.NoError(t, err)
 	require.NoError(t, tr.Finalize())
 
-	var reasoningDeltas, contentDeltas []string
+	var reasoningDeltas, contentDeltas, toolCallIDs []string
 	buf := rec.Body.Bytes()
 	for {
 		event, n := sse.SplitNext(buf)
@@ -116,8 +117,13 @@ func TestGeminiToOpenAISSETranslator_StreamsThoughtPartsAsReasoningContent(t *te
 		if c := delta.Get("content").Str; c != "" {
 			contentDeltas = append(contentDeltas, c)
 		}
+		if id := delta.Get("tool_calls.0.id").Str; id != "" {
+			toolCallIDs = append(toolCallIDs, id)
+		}
 	}
 
 	assert.Equal(t, []string{"Thinking first."}, reasoningDeltas)
 	assert.Equal(t, []string{"Final answer."}, contentDeltas)
+	require.Len(t, toolCallIDs, 1)
+	assert.Contains(t, toolCallIDs[0], "__thought__c2lnLXN0cmVhbQ")
 }
