@@ -225,3 +225,23 @@ func TestThinkTagStreaming_UnclosedFlushedAsThinking(t *testing.T) {
 	assert.Equal(t, "truncated reasoning", thinking)
 	assert.NotContains(t, out, "<think>")
 }
+
+func TestThinkTagStreaming_UTF8EmDashAtCut(t *testing.T) {
+	rec := httptest.NewRecorder()
+	w := translate.NewAnthropicSSETranslator(rec, "xiaomi/mimo-v2.5-pro", nil).
+		WithThinkTagReasoning(true)
+	require.NoError(t, w.Prelude(true))
+
+	openTag, closeTag := "<"+"think>", "</"+"think>"
+	feedChat(t, w,
+		`{"choices":[{"delta":{"content":"`+openTag+`The fix is simple — check"},"finish_reason":null}]}`,
+		`{"choices":[{"delta":{"content":" it`+closeTag+`Done"},"finish_reason":"stop"}]}`,
+	)
+	require.NoError(t, w.Finalize())
+
+	out := rec.Body.String()
+	thinking, text := collectDeltas(out)
+	assert.Equal(t, "The fix is simple — check it", thinking)
+	assert.Equal(t, "Done", text)
+	assert.NotContains(t, out, "\uFFFD")
+}

@@ -1,7 +1,9 @@
 package translate
 
 import (
+	"fmt"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -182,4 +184,108 @@ func TestThinkTagStreamsThinkingBeforeCloseTag(t *testing.T) {
 	segs := s.Feed("reasoning so far")
 	assert.Equal(t, []thinkSegment{{kind: segThinking, text: "reasoning"}}, segs,
 		"thinking streams as it arrives; only a close-tag-length tail is held back")
+}
+
+// assertValidUTF8 checks every raw segment, not the coalesced result:
+// merging adjacent segments re-joins split runes and hides the bug.
+func assertValidUTF8(t *testing.T, raw []thinkSegment, label string) {
+	t.Helper()
+	for _, seg := range raw {
+		assert.Truef(t, utf8.ValidString(seg.text), "%s: segment must be valid UTF-8: %q", label, seg.text)
+	}
+}
+
+func TestThinkTagUTF8EmDashAtCut(t *testing.T) {
+	var s thinkTagSplitter
+	raw := append(s.Feed(thinkOpenTag+"The fix is simple — check"), s.Feed(" it"+thinkCloseTag+"Done")...)
+	raw = append(raw, s.Flush()...)
+	assertValidUTF8(t, raw, "em dash")
+	assert.Equal(t, []thinkSegment{
+		{kind: segThinking, text: "The fix is simple — check it"},
+		{kind: segText, text: "Done"},
+	}, coalesce(raw))
+}
+
+func TestThinkTagUTF8ChineseAtCut(t *testing.T) {
+	var s thinkTagSplitter
+	raw := append(s.Feed(thinkOpenTag+"我想一想你好"), s.Feed("吗"+thinkCloseTag+"答案")...)
+	raw = append(raw, s.Flush()...)
+	assertValidUTF8(t, raw, "chinese")
+	assert.Equal(t, []thinkSegment{
+		{kind: segThinking, text: "我想一想你好吗"},
+		{kind: segText, text: "答案"},
+	}, coalesce(raw))
+}
+
+func TestThinkTagUTF8FourByteEmojiAtCut(t *testing.T) {
+	var s thinkTagSplitter
+	// "ab🙂cdef" is 10 bytes; the 7-byte tail cuts inside the 4-byte emoji.
+	raw := append(s.Feed(thinkOpenTag+"ab🙂cdef"), s.Feed(thinkCloseTag+"after")...)
+	raw = append(raw, s.Flush()...)
+	assertValidUTF8(t, raw, "emoji")
+	assert.Equal(t, []thinkSegment{
+		{kind: segThinking, text: "ab🙂cdef"},
+		{kind: segText, text: "after"},
+	}, coalesce(raw))
+}
+
+// runeBounds returns every rune-boundary index of full, plus len(full).
+func runeBounds(full string) []int {
+	var bounds []int
+	for i := range full {
+		bounds = append(bounds, i)
+	}
+	return append(bounds, len(full))
+}
+
+func TestThinkTagUTF8EveryRuneBoundarySplit(t *testing.T) {
+	const body = "plan — it’s café 我想 🙂 ok"
+	full := thinkOpenTag + body + thinkCloseTag + "answer"
+	want := []thinkSegment{
+		{kind: segThinking, text: body},
+		{kind: segText, text: "answer"},
+	}
+
+	for _, i := range runeBounds(full) {
+		var s thinkTagSplitter
+		raw := append(s.Feed(full[:i]), s.Feed(full[i:])...)
+		raw = append(raw, s.Flush()...)
+		assertValidUTF8(t, raw, fmt.Sprintf("split %d", i))
+		assert.Equal(t, want, coalesce(raw), "split %d", i)
+	}
+}
+
+func TestThinkTagUTF8ThreeChunkSplit(t *testing.T) {
+	const body = "plan — it’s café 我想 🙂 ok"
+	full := thinkOpenTag + body + thinkCloseTag + "answer"
+	want := []thinkSegment{
+		{kind: segThinking, text: body},
+		{kind: segText, text: "answer"},
+	}
+
+	bounds := runeBounds(full)
+	// Middle chunk is 1-3 runes long; the outer chunks land anywhere.
+	for a := 0; a < len(bounds); a++ {
+		for n := 1; n <= 3 && a+n < len(bounds); n++ {
+			i, j := bounds[a], bounds[a+n]
+			var s thinkTagSplitter
+			raw := append(s.Feed(full[:i]), s.Feed(full[i:j])...)
+			raw = append(raw, s.Feed(full[j:])...)
+			raw = append(raw, s.Flush()...)
+			assertValidUTF8(t, raw, fmt.Sprintf("split %d/%d", i, j))
+			assert.Equal(t, want, coalesce(raw), "split %d/%d", i, j)
+		}
+	}
+}
+
+func TestThinkTagUTF8CloseTagAfterMultiByteRune(t *testing.T) {
+	// Close tag directly after a multibyte rune, itself split across feeds.
+	var s thinkTagSplitter
+	raw := append(s.Feed(thinkOpenTag+"—"+thinkCloseTag[:4]), s.Feed(thinkCloseTag[4:]+"answer")...)
+	raw = append(raw, s.Flush()...)
+	assertValidUTF8(t, raw, "close tag after multibyte rune")
+	assert.Equal(t, []thinkSegment{
+		{kind: segThinking, text: "—"},
+		{kind: segText, text: "answer"},
+	}, coalesce(raw))
 }

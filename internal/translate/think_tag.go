@@ -1,6 +1,9 @@
 package translate
 
-import "strings"
+import (
+	"strings"
+	"unicode/utf8"
+)
 
 type thinkKind int
 
@@ -77,8 +80,14 @@ func (s *thinkTagSplitter) Feed(content string) []thinkSegment {
 		}
 		keep := len(thinkCloseTag) - 1
 		if len(combined) > keep {
-			segments = append(segments, thinkSegment{kind: segThinking, text: combined[:len(combined)-keep]})
-			s.tail.WriteString(combined[len(combined)-keep:])
+			cut := len(combined) - keep
+			for cut > 0 && !utf8.RuneStart(combined[cut]) {
+				cut--
+			}
+			if cut > 0 {
+				segments = append(segments, thinkSegment{kind: segThinking, text: combined[:cut]})
+			}
+			s.tail.WriteString(combined[cut:])
 		} else {
 			s.tail.WriteString(combined)
 		}
