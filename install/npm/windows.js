@@ -234,10 +234,12 @@ function refuseTrackedFiles(root, relativePaths, trackedPaths) {
   if (trackedFiles.length) throw new Error(`Config is already tracked by git and may expose credentials: ${trackedFiles.join(", ")}. Untrack it before installing.`);
 }
 
-// Absolute paths the git repo enclosing root tracks, covering at least relativePaths (relative to root); empty outside a repo.
+// The relativePaths (relative to root) the git repo enclosing root tracks, as paths under root; empty outside a repo.
+// The repo is found from root's physical path, so a --dir through a symlink or junction into a checkout cannot hide its .git.
 async function gitTrackedPaths(root, relativePaths) {
   const trackedPaths = new Set();
-  const repositoryRoot = findGitRoot(root);
+  const physicalRoot = physicalPath(root);
+  const repositoryRoot = findGitRoot(physicalRoot);
   if (!repositoryRoot) return trackedPaths;
   let gitDirectory = path.join(repositoryRoot, ".git");
   if (fs.statSync(gitDirectory).isFile()) {
@@ -245,9 +247,10 @@ async function gitTrackedPaths(root, relativePaths) {
     if (!gitDirectoryPointer.startsWith("gitdir: ")) throw new Error(`Invalid git directory pointer at ${gitDirectory}.`);
     gitDirectory = path.resolve(repositoryRoot, gitDirectoryPointer.slice("gitdir: ".length));
   }
+  const repositoryPath = (configPath) => path.relative(repositoryRoot, path.join(physicalRoot, configPath)).split(path.sep).join("/");
   let trackedFiles;
   try {
-    trackedFiles = execFileSync("git", ["-C", repositoryRoot, "ls-files", "-z", "--", ...relativePaths.map((configPath) => `:(literal)${path.relative(repositoryRoot, path.join(root, configPath)).split(path.sep).join("/")}`)], { encoding: "utf8" }).split("\0").filter(Boolean);
+    trackedFiles = execFileSync("git", ["-C", repositoryRoot, "ls-files", "-z", "--", ...relativePaths.map((configPath) => `:(literal)${repositoryPath(configPath)}`)], { encoding: "utf8" }).split("\0").filter(Boolean);
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
     try {
@@ -256,8 +259,21 @@ async function gitTrackedPaths(root, relativePaths) {
       throw new Error(`Cannot safely inspect this project's Git index: ${indexError.message}. Use --scope user to install without Git.`);
     }
   }
-  for (const trackedFile of trackedFiles) trackedPaths.add(path.resolve(repositoryRoot, trackedFile));
+  const trackedFileSet = new Set(trackedFiles);
+  for (const configPath of relativePaths) if (trackedFileSet.has(repositoryPath(configPath))) trackedPaths.add(path.join(root, configPath));
   return trackedPaths;
+}
+
+// directory with every symlink and junction resolved; trailing parts that do not exist yet keep their names.
+function physicalPath(directory) {
+  const resolved = path.resolve(directory);
+  try {
+    return fs.realpathSync.native(resolved);
+  } catch (error) {
+    const parent = path.dirname(resolved);
+    if (error.code !== "ENOENT" || parent === resolved) throw error;
+    return path.join(physicalPath(parent), path.basename(resolved));
+  }
 }
 
 // Claude Code sends a picker model ID verbatim (minus [1m], which it turns into

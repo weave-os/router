@@ -607,6 +607,25 @@ test("an omp uninstall leaves git-tracked agent files and the roles alone", asyn
   assert.equal(omp.state().calls.some((call) => call.args[0] === "config" && call.args[1] === "set"), false);
 });
 
+test("an omp --dir through a junction into a checkout still sees its tracked files", async () => {
+  const nested = path.join(temporaryHome, "omp-junction-checkout");
+  const agentDirectory = path.join(nested, "sub", ".omp", "agent");
+  const files = { "weave-router.json": JSON.stringify({ baseUrl: `${baseUrl}/down` }), ".weave_router_key": "rk_committed_placeholder\n" };
+  fs.mkdirSync(agentDirectory, { recursive: true });
+  for (const [fileName, contents] of Object.entries(files)) fs.writeFileSync(path.join(agentDirectory, fileName), contents);
+  await runFile("git", ["init", "-q", nested]);
+  await runFile("git", ["-C", nested, "add", "sub/.omp/agent"]);
+  const link = path.join(temporaryHome, "omp-junction-link");
+  fs.symlinkSync(path.join(nested, "sub"), link, "junction");
+  const omp = fakeOmp("omp-junction", { modelRoles: { default: "weave/auto" } });
+  seenRequests.length = 0;
+  await assert.rejects(runInstallerAt(link, ["--omp", "--dir", link, "--non-interactive"], { envOverrides: { ...omp.envOverrides, WEAVE_ROUTER_URL: baseUrl, WEAVE_ROUTER_KEY: "rk_user_own" } }), (error) => error.stderr.includes("already tracked by git"));
+  assert.deepEqual(seenRequests, []);
+  await runInstallerAt(link, ["--uninstall", "--omp", "--dir", link], { envOverrides: omp.envOverrides });
+  for (const [fileName, contents] of Object.entries(files)) assert.equal(fs.readFileSync(path.join(agentDirectory, fileName), "utf8"), contents);
+  assert.deepEqual(omp.state().modelRoles, { default: "weave/auto" });
+});
+
 test("an omp install leaves a modelRoles value that is not a record untouched", async () => {
   const home = path.join(temporaryHome, "omp-broken-roles-home");
   const omp = fakeOmp("omp-broken-roles", { modelRoles: "not-a-record" });

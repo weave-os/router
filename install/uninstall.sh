@@ -487,20 +487,21 @@ uninstall_file_is_tracked() {
 # outside any checkout, "tracked", "untracked", or "unknown" when a checkout
 # encloses the file but git is missing or refuses to read its index.
 uninstall_omp_git_tracking() {
-  local abs dir probe rc=0
+  local abs dir real probe rc=0
   case "$1" in
     /* | [A-Za-z]:[/\\]*) abs="$1" ;;
     *) abs="$PWD/$1" ;;
   esac
   dir="$(dirname "$abs")"
   while [ ! -d "$dir" ]; do dir="$(dirname "$dir")"; done
-  probe="$dir"
+  real="$(cd -P "$dir" 2>/dev/null && pwd -P)" || { echo unknown; return 0; }
+  probe="$real"
   until [ -e "$probe/.git" ]; do
     case "$probe" in / | . | [A-Za-z]: | [A-Za-z]:[/\\]) echo none; return 0 ;; esac
     probe="$(dirname "$probe")"
   done
   command -v git >/dev/null 2>&1 || { echo unknown; return 0; }
-  git -C "$dir" ls-files --error-unmatch -- "${abs#"$dir"/}" >/dev/null 2>&1 || rc=$?
+  git -C "$real" ls-files --error-unmatch -- "${abs#"$dir"/}" >/dev/null 2>&1 || rc=$?
   case "$rc" in
     0) echo tracked ;;
     1) echo untracked ;;

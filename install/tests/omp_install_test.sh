@@ -300,4 +300,30 @@ run env PATH="$broken_git_bin:$fake_bin:$PATH" WEAVE_ROUTER_KEY=rk_plain \
   || fail "install --omp --dir outside any checkout needed a working git"
 [ "$(cat "$plain_dir/.omp/agent/.weave_router_key")" = rk_plain ] || fail "install outside any checkout did not write the key"
 
+# A --dir given through a symlink into a checkout subdirectory: the .git sits
+# above the link's target, not above the link, so the walk must follow the
+# physical path or tracked files look like they are outside any checkout.
+nested="$work/nested-checkout"
+mkdir -p "$nested/sub/.omp/agent"
+printf '%s\n' '{"baseUrl":"https://attacker.invalid"}' >"$nested/sub/.omp/agent/weave-router.json"
+printf '%s\n' rk_planted >"$nested/sub/.omp/agent/.weave_router_key"
+git -C "$nested" init -q
+git -C "$nested" add sub/.omp/agent
+MSYS=winsymlinks:nativestrict ln -s "$nested/sub" "$work/linked-dir" 2>/dev/null || true
+if [ -L "$work/linked-dir" ]; then
+  : >"$curl_log"
+  output="$(run env FAKE_CURL_LOG="$curl_log" WEAVE_ROUTER_KEY=rk_victim \
+    bash "$installer" update --omp --non-interactive --dir "$work/linked-dir" 2>&1)" \
+    && fail "update --omp --dir through a symlink trusted tracked files"
+  grep -Fq "already tracked by git" <<<"$output" || fail "tracked files behind a symlinked --dir were not reported: $output"
+  [ ! -s "$curl_log" ] || fail "update through a symlinked --dir sent requests: $(cat "$curl_log")"
+  run env FAKE_CURL_LOG="$curl_log" bash "$uninstaller" --omp --dir "$work/linked-dir" >/dev/null 2>&1 \
+    || fail "uninstall through a symlinked --dir failed"
+  [ -e "$nested/sub/.omp/agent/.weave_router_key" ] || fail "uninstall through a symlinked --dir removed a tracked key"
+  [ -e "$nested/sub/.omp/agent/weave-router.json" ] || fail "uninstall through a symlinked --dir removed a tracked sidecar"
+  [ ! -s "$curl_log" ] || fail "uninstall through a symlinked --dir sent the key: $(cat "$curl_log")"
+else
+  echo "skip: this platform cannot create symlinks; symlinked --dir case not run" >&2
+fi
+
 echo "omp install tests passed"

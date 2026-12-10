@@ -3454,20 +3454,23 @@ key_source_is_own() {
 # one another user owns). Only "none" and "untracked" prove a file is not a
 # repo's. The .git walk needs no git, so a plain directory is still "none".
 omp_git_tracking() {
-  local abs dir probe rc=0
+  local abs dir real probe rc=0
   case "$1" in
     /* | [A-Za-z]:[/\\]*) abs="$1" ;;
     *) abs="$PWD/$1" ;;
   esac
   dir="$(dirname "$abs")"
   while [ ! -d "$dir" ]; do dir="$(dirname "$dir")"; done
-  probe="$dir"
+  # Walk the physical path: a symlinked ancestor (a --dir given through a link
+  # into a checkout) must not hide the .git above the real directory.
+  real="$(cd -P "$dir" 2>/dev/null && pwd -P)" || { echo unknown; return 0; }
+  probe="$real"
   until [ -e "$probe/.git" ]; do
     case "$probe" in / | . | [A-Za-z]: | [A-Za-z]:[/\\]) echo none; return 0 ;; esac
     probe="$(dirname "$probe")"
   done
   command -v git >/dev/null 2>&1 || { echo unknown; return 0; }
-  git -C "$dir" ls-files --error-unmatch -- "${abs#"$dir"/}" >/dev/null 2>&1 || rc=$?
+  git -C "$real" ls-files --error-unmatch -- "${abs#"$dir"/}" >/dev/null 2>&1 || rc=$?
   case "$rc" in
     0) echo tracked ;;
     1) echo untracked ;;
