@@ -24,8 +24,6 @@ var ErrModelNotFastCapable = errors.New("auth: model has no fast tier")
 
 var ErrUnknownProvider = errors.New("auth: unknown provider")
 
-var ErrPreferredProviderExcluded = errors.New("auth: preferred provider is excluded for this installation")
-
 var ErrInvalidBaseURL = errors.New("auth: invalid base url")
 
 var ErrBaseURLRequired = errors.New("auth: base url required for provider")
