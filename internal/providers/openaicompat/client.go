@@ -245,6 +245,9 @@ func (c *Client) setAuth(ctx context.Context, upstream *http.Request) {
 }
 
 func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep providers.PreparedRequest, w http.ResponseWriter, r *http.Request) error {
+	if creds := requestcontext.CredentialsFromContext(ctx); creds != nil && creds.CredentialError != nil {
+		return creds.CredentialError
+	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 
@@ -373,6 +376,9 @@ func logStreamStall(ctx context.Context, model, baseURL string, cause error) {
 }
 
 func (c *Client) Passthrough(ctx context.Context, prep providers.PreparedRequest, w http.ResponseWriter, r *http.Request) error {
+	if creds := requestcontext.CredentialsFromContext(ctx); creds != nil && creds.CredentialError != nil {
+		return creds.CredentialError
+	}
 	suffix := strings.TrimPrefix(r.URL.Path, "/v1")
 	baseURL := c.effectiveBaseURL(ctx)
 	url := baseURL + suffix
