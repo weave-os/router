@@ -368,7 +368,7 @@ func writeResponsesInputFromAnthropic(jw *jsonWriter, body []byte, scope string)
 				callID, _ := extractOpenAIReasoningSignatureFromID(block.Get("tool_use_id").String())
 				jw.Str(clampOpenAIToolCallID(callID))
 				jw.Key("output")
-				jw.Str(flattenAnthropicToolResultContent(block.Get("content")))
+				jw.Str(applyToolErrorPrefix(flattenAnthropicToolResultContent(block.Get("content")), block))
 				jw.EndObj()
 			}
 			return true

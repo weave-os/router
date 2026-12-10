@@ -33,6 +33,16 @@ func extractThoughtSignature(part gjson.Result) string {
 	return ""
 }
 
+func applyToolErrorPrefix(text string, block gjson.Result) string {
+	if !block.Get("is_error").Bool() {
+		return text
+	}
+	if strings.TrimSpace(text) == "" {
+		return "[tool error] The tool call failed and returned no output."
+	}
+	return "[tool error]\n" + text
+}
+
 func toolResultContentGJSON(content gjson.Result) string {
 	switch content.Type {
 	case gjson.String:

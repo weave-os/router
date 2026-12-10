@@ -745,7 +745,7 @@ func anthropicUserPartsGJSON(content gjson.Result, toolNames map[string]string) 
 				if name == "" {
 					return true
 				}
-				result := toolResultContentGJSON(block.Get("content"))
+				result := applyToolErrorPrefix(toolResultContentGJSON(block.Get("content")), block)
 				pw := newJSONWriter()
 				pw.Obj()
 				pw.Key("functionResponse")
