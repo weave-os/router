@@ -279,6 +279,81 @@ run_hosted_install
 [ ! -e "$saved_provider" ] || fail "install saved a Codex model_provider the user never set"
 run_uninstall
 
+# An installer-owned provider is never parked as the user's, however it is
+# quoted, so uninstall does not bring back a selection whose table it removes.
+for owned in "model_provider = 'weave'" 'model_provider = "weave-beta"'; do
+  printf '%s\n' "$owned" >"$config"
+  run_hosted_install
+  [ ! -e "$saved_provider" ] || fail "install parked an installer-owned Codex provider: $owned"
+  run_uninstall
+  python3 - "$config" <<'PY' || fail "uninstall left a Codex provider selection whose table it removed"
+import sys
+import tomllib
+
+with open(sys.argv[1], "rb") as config_file:
+    assert "model_provider" not in tomllib.load(config_file)
+PY
+done
+
+# The same goes for one left outside the block after install, so it cannot
+# shadow the provider the install parked.
+printf '%s\n' 'model_provider = "ollama"' >"$config"
+run_hosted_install
+grep -vx 'model_provider = "weave"' "$config" >"$work/moved.toml"
+{ printf '%s\n' "model_provider = 'weave'"; cat "$work/moved.toml"; } >"$config"
+run_uninstall
+assert_top_level_setting model_provider ollama
+
+# A provider id written with a TOML escape comes back as written.
+cat >"$config" <<'TOML'
+model_provider = "local\u002Dllm"
+
+[model_providers.local-llm]
+name = "Local"
+base_url = "http://localhost:8080/v1"
+TOML
+run_hosted_install
+run_uninstall
+assert_top_level_setting model_provider local-llm
+
+# Lines inside a multi-line string are text, not settings: neither the install
+# nor the uninstall takes one for the user's provider.
+cat >"$config" <<'TOML'
+model_provider = "ollama"
+developer_instructions = """
+model_provider = "not-a-setting"
+"""
+TOML
+run_hosted_install
+grep -qx 'model_provider = "ollama"' "$saved_provider" \
+  || fail "install parked a line from inside a multi-line string"
+run_uninstall
+assert_top_level_setting model_provider ollama
+printf '%s\n' 'model_provider = "ollama"' >"$config"
+run_hosted_install
+{ printf '%s\n' 'developer_instructions = """' 'model_provider = "not-a-setting"' '"""'; cat "$config"; } >"$work/ml.toml"
+mv "$work/ml.toml" "$config"
+run_uninstall
+assert_top_level_setting model_provider ollama
+
+# A symlink where the saved provider goes stops the install before it touches
+# the user's provider.
+printf '%s\n' 'model_provider = "ollama"' >"$config"
+ln -s "$work/elsewhere" "$saved_provider"
+if run_hosted_install >/dev/null 2>&1; then
+  fail "install went ahead with a symlinked saved Codex model_provider"
+fi
+assert_top_level_setting model_provider ollama
+[ ! -e "$work/elsewhere" ] || fail "install wrote the saved Codex model_provider through a symlink"
+rm -f "$saved_provider"
+
+# With no config left to restore into, uninstall drops the saved provider so a
+# later install cannot bring back a stale one.
+run_hosted_install
+rm -f "$config"
+run_uninstall
+[ ! -e "$saved_provider" ] || fail "uninstall left a saved Codex model_provider with no config"
+
 # Earlier installs kept the default model inside the managed block. If Codex
 # changed that line, reinstall must promote the selected model and effort to
 # top-level user settings before replacing the block.

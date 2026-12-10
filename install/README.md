@@ -215,8 +215,9 @@ managed blocks so they survive future reinstalls. Profiles, alternate
 providers, and unrelated settings stay untouched. If you had your own
 top-level `model_provider` (a local or Azure provider, say), the install keeps
 it in `.weave-saved-model-provider` next to `config.toml`, and
-`uninstall.sh --codex` puts it back, unless you have since switched the
-managed block's `model_provider` to another provider, which is then kept.
+`uninstall.sh --codex` puts it back. A provider you chose since wins over the
+saved one: either a top-level `model_provider` you set outside the managed
+block, or another provider you switched the block's `model_provider` to.
 
 Run `npx @weave-os/router --codex` again to enable native `/model` selection on
 an existing install, then restart Codex. `/model` shows the models available to

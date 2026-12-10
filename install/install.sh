@@ -602,6 +602,7 @@ claude_statusline_router_owned() {
 WEAVE_CODEX_BEGIN_MARKER="# >>> weave-router managed (do not edit between markers) >>>"
 WEAVE_CODEX_END_MARKER="# <<< weave-router managed <<<"
 WEAVE_CODEX_SAVED_PROVIDER_FILE=".weave-saved-model-provider"
+WEAVE_CODEX_OWNED_PROVIDER_RE='^[[:space:]]*model_provider[[:space:]]*=[[:space:]]*("weave(-beta)?"|'"'"'weave(-beta)?'"'"')[[:space:]]*(#.*)?$'
 
 # ---------- identity helpers ----------
 #
@@ -885,20 +886,31 @@ strip_weave_codex_hooks() {
 # OpenAI default with a model that provider does not serve. It goes in a
 # sidecar, not a comment in config.toml: Codex drops comments whenever it
 # rewrites the file. A re-install with no provider of the user's keeps the
-# saved one; a provider the user set since replaces it.
+# saved one; a provider the user set since replaces it. The installer's own
+# providers ("weave", "weave-beta", however quoted) are never parked, and
+# lines inside a multi-line string are text, not settings.
 save_codex_user_model_provider() {
   local config_file="$1" saved_file line
   saved_file="$(dirname "$config_file")/$WEAVE_CODEX_SAVED_PROVIDER_FILE"
-  line="$(awk -v begin="$WEAVE_CODEX_BEGIN_MARKER" -v end="$WEAVE_CODEX_END_MARKER" '
+  line="$(awk -v begin="$WEAVE_CODEX_BEGIN_MARKER" -v end="$WEAVE_CODEX_END_MARKER" \
+    -v owned="$WEAVE_CODEX_OWNED_PROVIDER_RE" -v dq='"""' -v sq="'''" '
+    function delimiters(text, delim,   n, at) {
+      n = 0
+      while ((at = index(text, delim)) > 0) { n++; text = substr(text, at + 3) }
+      return n
+    }
+    pending != "" { in_string = pending; pending = "" }
+    in_string != "" { if (delimiters($0, in_string) % 2) in_string = ""; next }
+    { if (delimiters($0, dq) % 2) pending = dq; else if (delimiters($0, sq) % 2) pending = sq }
     $0 == begin { skip = 1; next }
     $0 == end   { skip = 0; next }
     skip        { next }
     /^[[:space:]]*\[/ { exit }
-    /^[[:space:]]*model_provider[[:space:]]*=/ && !/^[[:space:]]*model_provider[[:space:]]*=[[:space:]]*"weave"[[:space:]]*(#.*)?$/ { line = $0 }
+    /^[[:space:]]*model_provider[[:space:]]*=/ && $0 !~ owned { line = $0 }
     END { if (line != "") print line }
   ' "$config_file")"
   [ -n "$line" ] || return 0
-  [ ! -L "$saved_file" ] || return 0
+  refuse_if_symlink "$saved_file"
   printf '%s\n' "$line" >"$saved_file"
   chmod 600 "$saved_file"
 }

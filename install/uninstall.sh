@@ -685,6 +685,7 @@ fi
 WEAVE_CODEX_BEGIN_MARKER="# >>> weave-router managed (do not edit between markers) >>>"
 WEAVE_CODEX_END_MARKER="# <<< weave-router managed <<<"
 WEAVE_CODEX_SAVED_PROVIDER_FILE=".weave-saved-model-provider"
+WEAVE_CODEX_OWNED_PROVIDER_RE='^[[:space:]]*model_provider[[:space:]]*=[[:space:]]*("weave(-beta)?"|'"'"'weave(-beta)?'"'"')[[:space:]]*(#.*)?$'
 
 # strip_codex_block rewrites config.toml without the managed block, any
 # top-level `model_provider = "weave"` that lived outside the markers (which
@@ -840,7 +841,7 @@ strip_codex_block() {
     /^[[:space:]]*model_provider[[:space:]]*=/ { print; exit }
   ' "$config_file")"
   local tmp; tmp="$(mktemp -t weave-codex-uninstall.XXXXXX)"
-  awk -v begin="$WEAVE_CODEX_BEGIN_MARKER" -v end="$WEAVE_CODEX_END_MARKER" '
+  awk -v begin="$WEAVE_CODEX_BEGIN_MARKER" -v end="$WEAVE_CODEX_END_MARKER" -v owned="$WEAVE_CODEX_OWNED_PROVIDER_RE" '
     $0 == begin { skip = 1; next }
     $0 == end   { skip = 0; next }
     skip        { next }
@@ -856,7 +857,7 @@ strip_codex_block() {
     in_weave_provider { next }
     !in_section && /^[[:space:]]*#[[:space:]]*model_provider[[:space:]]*=[[:space:]]*"weave".*weave-router: off/ { next }
     !in_section && /^[[:space:]]*#[[:space:]]*model[[:space:]]*=[[:space:]]*"weave-auto".*weave-router: off/ { next }
-    !in_section && /^[[:space:]]*model_provider[[:space:]]*=[[:space:]]*"weave"[[:space:]]*$/ { next }
+    !in_section && $0 ~ owned { next }
     !in_section && /^[[:space:]]*model[[:space:]]*=[[:space:]]*"weave-auto"[[:space:]]*$/ { next }
     { print }
   ' "$config_file" >"$tmp"
@@ -875,20 +876,28 @@ EOF
 # wants once the managed block is gone, as the Windows installer does: a
 # provider they switched the block to (its opt-out) is kept, otherwise the one
 # the install parked (see save_codex_user_model_provider in install.sh) comes
-# back. A provider already set outside the block wins, and anything but a
-# single `model_provider = "<id>"` assignment is never written into their
-# config. The line goes first in the file, where TOML keeps it top-level.
+# back. A provider already set outside the block wins; strip_codex_block has
+# removed the installer's own by then, and lines inside a multi-line string do
+# not count. Only a single `model_provider = "<id>"` assignment is written into
+# their config, first in the file, where TOML keeps it top-level.
 restore_codex_user_model_provider() {
   local config_file="$1" block_provider="$2" saved_file line="" tmp
-  local provider_re='^[[:space:]]*model_provider[[:space:]]*=[[:space:]]*("[^"\\]+"|'"'"'[^'"'"']+'"'"')[[:space:]]*(#.*)?$'
-  local ours_re='^[[:space:]]*model_provider[[:space:]]*=[[:space:]]*("weave(-beta)?"|'"'"'weave(-beta)?'"'"')[[:space:]]*(#.*)?$'
+  local provider_re='^[[:space:]]*model_provider[[:space:]]*=[[:space:]]*("([^"\\]|\\.)+"|'"'"'[^'"'"']+'"'"')[[:space:]]*(#.*)?$'
   saved_file="$(dirname "$config_file")/$WEAVE_CODEX_SAVED_PROVIDER_FILE"
-  if [ -n "$block_provider" ] && ! [[ "$block_provider" =~ $ours_re ]]; then
+  if [ -n "$block_provider" ] && ! [[ "$block_provider" =~ $WEAVE_CODEX_OWNED_PROVIDER_RE ]]; then
     line="$block_provider"
   elif [ -f "$saved_file" ] && [ ! -L "$saved_file" ]; then
     line="$(head -n 1 "$saved_file")"
   fi
-  if [[ "$line" =~ $provider_re ]] && ! awk '
+  if [[ "$line" =~ $provider_re ]] && ! awk -v dq='"""' -v sq="'''" '
+      function delimiters(text, delim,   n, at) {
+        n = 0
+        while ((at = index(text, delim)) > 0) { n++; text = substr(text, at + 3) }
+        return n
+      }
+      pending != "" { in_string = pending; pending = "" }
+      in_string != "" { if (delimiters($0, in_string) % 2) in_string = ""; next }
+      { if (delimiters($0, dq) % 2) pending = dq; else if (delimiters($0, sq) % 2) pending = sq }
       /^[[:space:]]*\[/ { exit }
       /^[[:space:]]*model_provider[[:space:]]*=/ { found = 1 }
       END { exit(found ? 0 : 1) }
@@ -1416,6 +1425,8 @@ if [ "$target" = "codex" ]; then
     fi
   else
     info "No Codex config at $codex_config_file (already uninstalled?)"
+    codex_saved_provider_file="$(dirname "$codex_config_file")/$WEAVE_CODEX_SAVED_PROVIDER_FILE"
+    [ -L "$codex_saved_provider_file" ] || rm -f "$codex_saved_provider_file"
   fi
 
   # A user config with an existing [features] table receives the installer
