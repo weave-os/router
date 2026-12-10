@@ -810,6 +810,9 @@ func strictToolParams(params any, strict bool) (any, bool) {
 	if strictParams, ok := strictifyOpenAISchema(params); ok {
 		return strictParams, true
 	}
+	if closedParams, ok := closeOpenAISchemaObjects(params); ok {
+		return closedParams, false
+	}
 	return params, false
 }
 
