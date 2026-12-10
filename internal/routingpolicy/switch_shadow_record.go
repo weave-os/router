@@ -89,7 +89,7 @@ func (r SwitchShadowRecord) validate() error {
 
 func (r SwitchShadowRecord) Turn() SwitchReplayTurn {
 	return SwitchReplayTurn{
-		Served: withoutEffort(r.ServedModel),
+		Selected: withoutEffort(r.ServedModel),
 		Input: SwitchInput{
 			Current:              withoutEffort(r.CurrentModel),
 			Fresh:                withoutEffort(r.FreshModel),

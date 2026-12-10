@@ -13,7 +13,7 @@ type namedRule struct {
 
 func (r namedRule) replay(session *routingpolicy.SwitchSession) routingpolicy.SwitchReplay {
 	if r.rule == nil {
-		return session.ReplayServed()
+		return session.ReplaySelected()
 	}
 	return session.Replay(r.rule)
 }
@@ -29,25 +29,25 @@ type worstSession struct {
 type ruleReport struct {
 	Rule                   string        `json:"rule"`
 	CostUSD                float64       `json:"cost_usd"`
-	HindsightUSD           float64       `json:"hindsight_usd"`
+	BenchmarkUSD           float64       `json:"seen_model_benchmark_usd"`
 	RegretUSD              float64       `json:"regret_usd"`
 	RegretShare            float64       `json:"regret_share_of_cost"`
 	Switches               int           `json:"switches"`
 	BelowPickTurns         int           `json:"below_pick_turns"`
-	LowerBoundOnlySessions int           `json:"hindsight_lower_bound_only_sessions"`
+	LowerBoundOnlySessions int           `json:"benchmark_lower_bound_only_sessions"`
 	WorstSession           *worstSession `json:"worst_session,omitempty"`
 }
 
 func (r *ruleReport) add(logged loggedSession, replay routingpolicy.SwitchReplay) {
 	r.CostUSD += replay.CostUSD
-	r.HindsightUSD += replay.Hindsight.CostUSD
+	r.BenchmarkUSD += replay.Benchmark.CostUSD
 	r.RegretUSD += replay.RegretUSD()
 	r.Switches += replay.Switches
 	r.BelowPickTurns += replay.BelowPickTurns
 	if r.CostUSD > 0 {
 		r.RegretShare = r.RegretUSD / r.CostUSD
 	}
-	if !replay.Hindsight.Exact {
+	if !replay.Benchmark.Exact {
 		r.LowerBoundOnlySessions++
 	}
 	if replay.RegretUSD() > 0 && (r.WorstSession == nil || replay.RegretUSD() > r.WorstSession.RegretUSD) {
@@ -97,10 +97,12 @@ func replay(log shadowLog, rules []namedRule) (report, error) {
 		InputSHA256: log.inputSHA256,
 		Excluded:    excluded{SideRequests: log.sideRequests, DuplicateRequests: log.duplicates, OtherLines: log.otherLines},
 		Limitations: []string{
-			"Costs are the router's own predicted turn costs, not billed amounts; every rule and the hindsight schedule use the same prices and cache model.",
+			"Costs are the router's own predicted turn costs, not billed amounts; every rule and the benchmark use the same prices and cache model.",
 			"Classifier picks, prompt sizes and timing are held fixed; a different model would have produced different later turns.",
-			"Hindsight may serve only models already seen in the session, at or above the lower of the pick's and the served model's catalog tier; tier is a coarse stand-in for answer quality.",
-			"Hindsight is computed per rule, so compare cost_usd between rules only alongside below_pick_turns.",
+			"gate_selection is the model the cost gate chose before dispatch; a later rescue can replace it and a failed request never serves, so it is not a record of what served.",
+			"The log does not record which models were eligible on a turn. The benchmark may use any model the session has already seen, and a replayed horizon may hold one, on turns where it was not eligible; regret is a way to compare rules, not a saving that was available.",
+			"The benchmark stays at or above the lower of the pick's and the rule's catalog tier; tier is a coarse stand-in for answer quality.",
+			"The benchmark is computed per rule, so compare cost_usd between rules only alongside below_pick_turns.",
 			"Turns that skip the cost gate are not logged and appear as gaps.",
 		},
 	}

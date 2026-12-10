@@ -49,18 +49,18 @@ func TestReportAccountsForEveryLoggedLine(t *testing.T) {
 	assert.NotEmpty(t, output.Limitations)
 }
 
-func TestEveryRuleIsMeasuredAgainstItsOwnHindsight(t *testing.T) {
+func TestEveryRuleIsMeasuredAgainstItsOwnBenchmark(t *testing.T) {
 	output := runReport(t, "-input", syntheticLog, "-downgrade-horizons", "1, 10,200", "-upgrade-horizon", "30")
 
 	names := make([]string, len(output.Rules))
 	for i, rule := range output.Rules {
 		names[i] = rule.Rule
-		assert.Positive(t, rule.HindsightUSD, rule.Rule)
+		assert.Positive(t, rule.BenchmarkUSD, rule.Rule)
 		assert.GreaterOrEqual(t, rule.RegretUSD, 0.0, rule.Rule)
-		assert.InDelta(t, rule.CostUSD-rule.HindsightUSD, rule.RegretUSD, 1e-9, rule.Rule)
+		assert.InDelta(t, rule.CostUSD-rule.BenchmarkUSD, rule.RegretUSD, 1e-9, rule.Rule)
 		assert.Zero(t, rule.LowerBoundOnlySessions, rule.Rule)
 	}
-	assert.Equal(t, []string{"served", "follow_pick", "horizon_1_30", "horizon_10_30", "horizon_200_30"}, names)
+	assert.Equal(t, []string{"gate_selection", "follow_pick", "horizon_1_30", "horizon_10_30", "horizon_200_30"}, names)
 	assert.Zero(t, output.Rules[1].BelowPickTurns, "following every pick never serves below it")
 }
 
@@ -75,6 +75,23 @@ func TestLogOrderDoesNotChangeTheReport(t *testing.T) {
 	for i := range inOrder.Rules {
 		assert.InDelta(t, inOrder.Rules[i].CostUSD, reversed.Rules[i].CostUSD, 1e-9)
 		assert.Equal(t, inOrder.Rules[i].Switches, reversed.Rules[i].Switches)
+	}
+}
+
+// An escalation that rolls back routes the request a second time, so the request
+// logs two lines and only the later one is the final selection.
+func TestARequestRoutedTwiceKeepsTheFinalSelection(t *testing.T) {
+	first := shadowLine("s", "r1", 1, 1, "claude-sonnet-5-5")
+	abandoned := shadowLine("s", "r2", 2, 3, "claude-opus-5-5")
+	final := shadowLine("s", "r2", 3, 3, "claude-sonnet-5-5")
+	last := shadowLine("s", "r3", 4, 5, "claude-sonnet-5-5")
+	want := runReport(t, "-input", writeLog(t, first, final, last))
+
+	for _, lines := range [][]string{{first, abandoned, final, last}, {last, final, abandoned, first}} {
+		output := runReport(t, "-input", writeLog(t, lines...))
+		assert.Equal(t, want.Rules, output.Rules)
+		assert.Equal(t, 3, output.Turns)
+		assert.Equal(t, 1, output.Excluded.DuplicateRequests)
 	}
 }
 

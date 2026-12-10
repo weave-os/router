@@ -34,7 +34,7 @@ func randomSwitchSession(rng seededChoices, turns int) []SwitchReplayTurn {
 			tokens, messages = tokens/2, messages/2
 		}
 		session[i] = SwitchReplayTurn{
-			Served: replayTestModels[rng.IntN(len(replayTestModels))],
+			Selected: replayTestModels[rng.IntN(len(replayTestModels))],
 			Input: SwitchInput{
 				Fresh: pick, Now: now, EstimatedInputTokens: tokens, PromptTokens: tokens * 9 / 10,
 				MessageCount: messages, UserPrompt: rng.IntN(4) == 0, PrefixBroken: broken,
@@ -66,7 +66,7 @@ func everyScheduleCheapestUSD(s *SwitchSession, floor []catalog.Tier, turn int, 
 	return best
 }
 
-func TestHindsightMatchesEnumeratingEverySchedule(t *testing.T) {
+func TestBenchmarkMatchesEnumeratingEverySchedule(t *testing.T) {
 	rng := seededChoices{rand.NewPCG(1, 2)}
 	for range 300 {
 		session, err := NewSwitchSession(randomSwitchSession(rng, 2+rng.IntN(7)))
@@ -76,25 +76,25 @@ func TestHindsightMatchesEnumeratingEverySchedule(t *testing.T) {
 		for turn, served := range replay.Serves {
 			floor[turn] = min(catalog.TierFor(session.turns[turn].Input.Fresh), catalog.TierFor(served))
 		}
-		require.True(t, replay.Hindsight.Exact)
-		assert.InDelta(t, everyScheduleCheapestUSD(session, floor, 0, session.nothingServed()), replay.Hindsight.CostUSD, 1e-9)
+		require.True(t, replay.Benchmark.Exact)
+		assert.InDelta(t, everyScheduleCheapestUSD(session, floor, 0, session.nothingServed()), replay.Benchmark.CostUSD, 1e-9)
 	}
 }
 
-func TestNoRuleBeatsHindsight(t *testing.T) {
+func TestNoRuleBeatsItsBenchmark(t *testing.T) {
 	rng := seededChoices{rand.NewPCG(3, 4)}
 	followPick := func(input SwitchInput) SwitchVerdict { return SwitchVerdict{Serve: input.Fresh} }
 	for range 200 {
 		session, err := NewSwitchSession(randomSwitchSession(rng, 5+rng.IntN(40)))
 		require.NoError(t, err)
 		for name, replay := range map[string]SwitchReplay{
-			"served":         session.ReplayServed(),
+			"gate_selection": session.ReplaySelected(),
 			"follow pick":    session.Replay(followPick),
 			"horizon 10/25":  session.Replay(DecideSwitch),
 			"horizon 100/25": session.Replay(SwitchHorizons{DowngradeTurns: 100, UpgradeTurns: 25}.Decide),
 		} {
 			assert.GreaterOrEqual(t, replay.RegretUSD(), 0.0, name)
-			assert.Positive(t, replay.Hindsight.CostUSD, name)
+			assert.Positive(t, replay.Benchmark.CostUSD, name)
 		}
 	}
 }
@@ -107,25 +107,25 @@ func TestReplayPricesTheMoveTheShadowPriced(t *testing.T) {
 		Current: "claude-opus-5-5", Fresh: "claude-sonnet-5-5", Now: now,
 		EstimatedInputTokens: 200_000, PromptTokens: 199_000, MessageCount: 80,
 	}
-	session, err := NewSwitchSession([]SwitchReplayTurn{{Input: input, Served: "claude-opus-5-5"}})
+	session, err := NewSwitchSession([]SwitchReplayTurn{{Input: input, Selected: "claude-opus-5-5"}})
 	require.NoError(t, err)
-	stay := session.ReplayServed().CostUSD
+	stay := session.ReplaySelected().CostUSD
 	move := session.Replay(func(in SwitchInput) SwitchVerdict { return SwitchVerdict{Serve: in.Fresh} }).CostUSD
 	economics := DecideSwitch(input).Economics
 	perTurn := economics.MoveValueUSD / float64(economics.HorizonTurns)
 	assert.InDelta(t, economics.EvictionUSD-perTurn, move-stay, 1e-6)
 }
 
-func TestHindsightPastItsStateBudgetIsStillALowerBound(t *testing.T) {
+func TestBenchmarkPastItsStateBudgetIsStillALowerBound(t *testing.T) {
 	rng := seededChoices{rand.NewPCG(5, 6)}
 	bounded := 0
 	for range 50 {
 		session, err := NewSwitchSession(randomSwitchSession(rng, 30))
 		require.NoError(t, err)
-		exact := session.Replay(DecideSwitch).Hindsight
+		exact := session.Replay(DecideSwitch).Benchmark
 		require.True(t, exact.Exact)
 		session.maxHindsightStates = 3
-		limited := session.Replay(DecideSwitch).Hindsight
+		limited := session.Replay(DecideSwitch).Benchmark
 		if !limited.Exact {
 			bounded++
 		}

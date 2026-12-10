@@ -27,7 +27,7 @@ func parseHorizons(list string) ([]int, error) {
 
 func replayedRules(downgradeHorizons []int, upgradeHorizon int) []namedRule {
 	rules := []namedRule{
-		{name: "served"},
+		{name: "gate_selection"},
 		{name: "follow_pick", rule: func(input routingpolicy.SwitchInput) routingpolicy.SwitchVerdict {
 			return routingpolicy.SwitchVerdict{Serve: input.Fresh}
 		}},

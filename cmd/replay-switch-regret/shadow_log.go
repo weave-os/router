@@ -32,6 +32,8 @@ func (s loggedSession) turns() []routingpolicy.SwitchReplayTurn {
 	return turns
 }
 
+type recordPosition struct{ session, record int }
+
 type shadowLog struct {
 	sessions     []loggedSession
 	inputSHA256  string
@@ -45,7 +47,7 @@ func readShadowLog(input io.Reader) (shadowLog, error) {
 	hash := sha256.New()
 	reader := bufio.NewReader(io.TeeReader(input, hash))
 	position := make(map[sessionID]int)
-	seenRequests := make(map[string]struct{})
+	requests := make(map[string]recordPosition)
 	for number := 1; ; number++ {
 		line, readErr := reader.ReadBytes('\n')
 		if readErr != nil && !errors.Is(readErr, io.EOF) {
@@ -56,7 +58,7 @@ func readShadowLog(input io.Reader) (shadowLog, error) {
 			if err != nil {
 				return shadowLog{}, fmt.Errorf("line %d: %w", number, err)
 			}
-			log.add(record, isShadow, position, seenRequests)
+			log.add(record, isShadow, position, requests)
 		}
 		if readErr != nil {
 			break
@@ -69,7 +71,7 @@ func readShadowLog(input io.Reader) (shadowLog, error) {
 	return log, nil
 }
 
-func (l *shadowLog) add(record routingpolicy.SwitchShadowRecord, isShadow bool, position map[sessionID]int, seenRequests map[string]struct{}) {
+func (l *shadowLog) add(record routingpolicy.SwitchShadowRecord, isShadow bool, position map[sessionID]int, requests map[string]recordPosition) {
 	if !isShadow {
 		l.otherLines++
 		return
@@ -78,11 +80,11 @@ func (l *shadowLog) add(record routingpolicy.SwitchShadowRecord, isShadow bool, 
 		l.sideRequests++
 		return
 	}
-	if _, seen := seenRequests[record.RequestID]; seen && record.RequestID != "" {
+	if earlier, seen := requests[record.RequestID]; seen && record.RequestID != "" {
 		l.duplicates++
+		l.keepFinalSelection(earlier, record)
 		return
 	}
-	seenRequests[record.RequestID] = struct{}{}
 	id := sessionID{Installation: record.InstallationID, Session: record.SessionKey, Role: record.Role}
 	at, known := position[id]
 	if !known {
@@ -90,5 +92,12 @@ func (l *shadowLog) add(record routingpolicy.SwitchShadowRecord, isShadow bool, 
 		position[id] = at
 		l.sessions = append(l.sessions, loggedSession{id: id})
 	}
+	requests[record.RequestID] = recordPosition{session: at, record: len(l.sessions[at].records)}
 	l.sessions[at].records = append(l.sessions[at].records, record)
+}
+
+func (l *shadowLog) keepFinalSelection(at recordPosition, rerouted routingpolicy.SwitchShadowRecord) {
+	if kept := &l.sessions[at.session].records[at.record]; rerouted.Time.After(kept.Time) {
+		*kept = rerouted
+	}
 }

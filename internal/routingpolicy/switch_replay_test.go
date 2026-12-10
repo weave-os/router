@@ -16,7 +16,7 @@ import (
 func repeatedPick(pick string, turns, promptTokens int) []routingpolicy.SwitchReplayTurn {
 	session := make([]routingpolicy.SwitchReplayTurn, turns)
 	for i := range session {
-		session[i] = routingpolicy.SwitchReplayTurn{Served: switchTestHigh, Input: routingpolicy.SwitchInput{
+		session[i] = routingpolicy.SwitchReplayTurn{Selected: switchTestHigh, Input: routingpolicy.SwitchInput{
 			Current: switchTestHigh, Fresh: pick, Now: switchTestNow.Add(time.Duration(i) * 20 * time.Second),
 			EstimatedInputTokens: promptTokens, PromptTokens: promptTokens, MessageCount: 100 + 2*i,
 		}}
@@ -30,8 +30,8 @@ func TestReplayExposesADowngradeTheHorizonNeverTakes(t *testing.T) {
 
 	ten := session.Replay(routingpolicy.DecideSwitch)
 	assert.Zero(t, ten.Switches, "the classifier asked for the cheaper model 200 turns in a row")
-	assert.True(t, ten.Hindsight.Exact)
-	assert.Greater(t, ten.CostUSD, 1.5*ten.Hindsight.CostUSD)
+	assert.True(t, ten.Benchmark.Exact)
+	assert.Greater(t, ten.CostUSD, 1.5*ten.Benchmark.CostUSD)
 
 	twentyFive := session.Replay(routingpolicy.SwitchHorizons{DowngradeTurns: 25, UpgradeTurns: 25}.Decide)
 	assert.Equal(t, 1, twentyFive.Switches)
@@ -46,13 +46,13 @@ func TestReplayFindsNoRegretWhenTheSessionEndsBeforeTheRewritePaysBack(t *testin
 	assert.Positive(t, session.Replay(routingpolicy.SwitchHorizons{DowngradeTurns: 25, UpgradeTurns: 25}.Decide).RegretUSD())
 }
 
-func TestReplayServedFollowsTheLoggedModels(t *testing.T) {
+func TestReplaySelectedFollowsTheLoggedModels(t *testing.T) {
 	turns := repeatedPick(switchTestMid, 3, 50_000)
-	turns[1].Served = switchTestMid
+	turns[1].Selected = switchTestMid
 	session, err := routingpolicy.NewSwitchSession(turns)
 	require.NoError(t, err)
 
-	served := session.ReplayServed()
+	served := session.ReplaySelected()
 	assert.Equal(t, []string{switchTestHigh, switchTestMid, switchTestHigh}, served.Serves)
 	assert.Equal(t, 2, served.Switches)
 	assert.Zero(t, served.BelowPickTurns)
@@ -60,11 +60,11 @@ func TestReplayServedFollowsTheLoggedModels(t *testing.T) {
 
 func TestReplayCountsTurnsServedBelowThePickedTier(t *testing.T) {
 	turns := repeatedPick(switchTestHigh, 4, 50_000)
-	turns[2].Served = switchTestLow
+	turns[2].Selected = switchTestLow
 	session, err := routingpolicy.NewSwitchSession(turns)
 	require.NoError(t, err)
 
-	assert.Equal(t, 1, session.ReplayServed().BelowPickTurns)
+	assert.Equal(t, 1, session.ReplaySelected().BelowPickTurns)
 }
 
 func TestNewSwitchSessionRejectsSessionsItCannotPriceFairly(t *testing.T) {

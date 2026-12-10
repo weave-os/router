@@ -47,7 +47,7 @@ func TestParseSwitchShadowReadsTheLineTheShadowWrites(t *testing.T) {
 	turn := record.Turn()
 	assert.Equal(t, record.Time, turn.Input.Now)
 	turn.Input.Now = now
-	assert.Equal(t, SwitchReplayTurn{Served: "claude-sonnet-5-5", Input: SwitchInput{
+	assert.Equal(t, SwitchReplayTurn{Selected: "claude-sonnet-5-5", Input: SwitchInput{
 		Current: "claude-opus-5-5", Fresh: "claude-sonnet-5-5", Now: now,
 		EstimatedInputTokens: 101_000, PromptTokens: 100_000, MessageCount: 42,
 		CacheCold: true, PrefixBroken: true, SideRequest: true, UserPrompt: true,

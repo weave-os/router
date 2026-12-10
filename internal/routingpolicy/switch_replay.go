@@ -25,8 +25,8 @@ const (
 type SwitchRule func(SwitchInput) SwitchVerdict
 
 type SwitchReplayTurn struct {
-	Input  SwitchInput
-	Served string
+	Input    SwitchInput
+	Selected string
 }
 
 type SwitchReplay struct {
@@ -34,10 +34,10 @@ type SwitchReplay struct {
 	CostUSD        float64
 	Switches       int
 	BelowPickTurns int
-	Hindsight      SwitchHindsight
+	Benchmark      SeenModelBenchmark
 }
 
-func (r SwitchReplay) RegretUSD() float64 { return r.CostUSD - r.Hindsight.CostUSD }
+func (r SwitchReplay) RegretUSD() float64 { return r.CostUSD - r.Benchmark.CostUSD }
 
 type SwitchSession struct {
 	turns              []SwitchReplayTurn
@@ -75,7 +75,7 @@ func threadsInterleave(prior, next SwitchInput) bool {
 }
 
 func (s *SwitchSession) offerModels(turn int) error {
-	offered := []string{s.turns[turn].Input.Fresh, s.turns[turn].Served}
+	offered := []string{s.turns[turn].Input.Fresh, s.turns[turn].Selected}
 	if turn == 0 {
 		offered = append(offered, s.startingModel())
 	}
@@ -153,10 +153,10 @@ func (s *SwitchSession) Replay(rule SwitchRule) SwitchReplay {
 	return s.score(serves)
 }
 
-func (s *SwitchSession) ReplayServed() SwitchReplay {
+func (s *SwitchSession) ReplaySelected() SwitchReplay {
 	serves := make([]int, len(s.turns))
 	for turn := range s.turns {
-		serves[turn] = slices.Index(s.models, s.turns[turn].Served)
+		serves[turn] = slices.Index(s.models, s.turns[turn].Selected)
 	}
 	return s.score(serves)
 }
@@ -202,7 +202,7 @@ func (s *SwitchSession) score(serves []int) SwitchReplay {
 		replay.CostUSD += s.serveUSD(turn, model, lastServed[model])
 		lastServed[model], prior = turn, model
 	}
-	replay.Hindsight = s.hindsight(floor, replay.CostUSD)
+	replay.Benchmark = s.seenModelBenchmark(floor, replay.CostUSD)
 	return replay
 }
 

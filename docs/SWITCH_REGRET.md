@@ -1,14 +1,15 @@
 Created: 2026-12-10
 Last edited: 2026-12-10
 
-# Replaying the switch rule against hindsight
+# Replaying the switch rule against a seen-model benchmark
 
 `routingpolicy.DecideSwitch` holds a cheaper pick unless ten turns of savings
 cover the cache rewrite. Whether ten is the right number depends on how long
 sessions run and how often the classifier changes its pick, which unit tests
 cannot answer. `cmd/replay-switch-regret` answers it from logs the router already
 writes: it replays each session's `router.switch_shadow` lines under several
-horizons and prices each result against the cheapest schedule that was possible.
+horizons and prices each result against a relaxed benchmark: the cheapest schedule
+in hindsight over the models the session had already seen.
 
 ```sh
 go run ./cmd/replay-switch-regret -input /private/router-logs.jsonl \
@@ -21,8 +22,10 @@ The sample shows the report's shape; its numbers say nothing about real traffic.
 The input is the router's JSON log, or a log export that wraps each line in
 `jsonPayload`. Lines for other events are ignored and counted. A
 `router.switch_shadow` line without its time, session, pick or served model fails
-the run. The command reads only model names, counts and timings, writes nothing
-but the report, and never contacts a provider or a database.
+the run. A request that was routed twice, as when an escalation rolls back, logs
+two lines with one request ID; the later line is replayed and the earlier one is
+counted in `duplicate_requests`. The shadow lines carry no prompt or reply text. The
+command writes nothing but the report and never contacts a provider or a database.
 
 ## How a session is replayed
 
@@ -33,11 +36,16 @@ by the prices it reasons with.
 
 | Rule | What it serves |
 |---|---|
-| `served` | The models the router actually served. |
+| `gate_selection` | The model recorded as `served_model` at the cost gate, before dispatch; this is not necessarily the model that ultimately served. |
 | `follow_pick` | The classifier's pick on every turn. |
 | `horizon_D_U` | `DecideSwitch` with a downgrade horizon of D turns and an upgrade horizon of U. |
 
-## How hindsight is computed
+A sibling rescue can replace the gate's choice after the line is written, and a failed
+request never serves, so `gate_selection` is the gate's decisions replayed as if each
+one had served. For a baseline of what did serve, join the lines to successful
+post-dispatch outcomes by request ID. This command does not do that join.
+
+## How the benchmark is computed
 
 A turn's predicted cost depends on the model and on when that model last served,
 not on the order of the other models. The solver therefore keeps the cheapest way
@@ -45,18 +53,29 @@ to reach each combination of last-served turns, and drops a partial schedule onc
 it cannot beat what the rule itself spent. The result is the exact minimum, checked
 in tests against enumerating every schedule. When a session needs more
 combinations than the solver's budget, it reports a proven lower bound instead and
-counts the session in `hindsight_lower_bound_only_sessions`.
+counts the session in `benchmark_lower_bound_only_sessions`.
 
-Hindsight may serve a turn only with a model the session had already seen, at or
-above the lower of the pick's catalog tier and the tier the rule served. It never
-saves money by serving worse than the rule did.
+The benchmark may use a model only once the session has seen it, at or above the lower
+of the pick's catalog tier and the tier the rule served. It never saves money by
+serving worse than the rule did.
+
+It is relaxed because seeing a model earlier does not show it was still eligible. The
+shadow line does not carry the eligible set, so the benchmark can use a model on a turn
+where credentials, compatibility or availability would have excluded it. A replayed
+horizon can hold an ineligible model for the same reason. Use regret to compare rules
+on the same log, not as a saving that was available, and check eligibility before
+choosing a production horizon from it.
 
 ## Reading the report
 
-- `regret_usd` is what the rule spent beyond hindsight. It is never negative.
+- `regret_usd` is what the rule spent beyond `seen_model_benchmark_usd`. It is never
+  negative.
 - Compare `cost_usd` between rules only alongside `below_pick_turns`: a rule can
   look cheap by holding a lower-tier model the classifier wanted to leave.
-- `worst_session` names the session that lost the most, as a place to start reading.
+- `worst_session` names the session with the most regret, as a place to start reading.
+  It includes the original log session key when regret is positive. Keep reports from
+  production logs private (for example, under ignored `.context/`); do not paste them
+  into public PRs or commit them as fixtures.
 - Check `excluded` first. Parallel threads that share a session key cannot be told
   apart, so a session whose message count drops without a trim is left out. A large
   excluded share means the totals describe only part of the traffic.

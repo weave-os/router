@@ -12,17 +12,17 @@ const (
 	hindsightMaxStates = 200_000
 )
 
-type SwitchHindsight struct {
+type SeenModelBenchmark struct {
 	CostUSD float64
 	Exact   bool
 }
 
 type lastServedByModel [hindsightMaxModels]int32
 
-func (s *SwitchSession) hindsight(floor []catalog.Tier, achievedUSD float64) SwitchHindsight {
+func (s *SwitchSession) seenModelBenchmark(floor []catalog.Tier, achievedUSD float64) SeenModelBenchmark {
 	leastRemainingUSD := s.leastRemainingUSD(floor)
 	if len(s.models) > hindsightMaxModels {
-		return SwitchHindsight{CostUSD: leastRemainingUSD[0]}
+		return SeenModelBenchmark{CostUSD: leastRemainingUSD[0]}
 	}
 	var start lastServedByModel
 	for model := range start {
@@ -35,11 +35,11 @@ func (s *SwitchSession) hindsight(floor []catalog.Tier, achievedUSD float64) Swi
 			s.extendSchedule(next, turn, history, spentUSD, floor[turn], achievedUSD-leastRemainingUSD[turn+1])
 		}
 		if len(next) > s.maxHindsightStates {
-			return SwitchHindsight{CostUSD: min(achievedUSD, leastUSD(next)+leastRemainingUSD[turn+1])}
+			return SeenModelBenchmark{CostUSD: min(achievedUSD, leastUSD(next)+leastRemainingUSD[turn+1])}
 		}
 		cheapestUSD = next
 	}
-	return SwitchHindsight{CostUSD: min(achievedUSD, leastUSD(cheapestUSD)), Exact: true}
+	return SeenModelBenchmark{CostUSD: min(achievedUSD, leastUSD(cheapestUSD)), Exact: true}
 }
 
 func (s *SwitchSession) extendSchedule(next map[lastServedByModel]float64, turn int, history lastServedByModel, spentUSD float64, floor catalog.Tier, ceilingUSD float64) {
