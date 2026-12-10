@@ -62,15 +62,125 @@ func RedactURL(rawURL string) string {
 }
 
 func RedactRequestError(err error) string {
-	var requestURLError *url.Error
-	if errors.As(err, &requestURLError) {
-		return (&url.Error{
-			Op:  requestURLError.Op,
-			URL: RedactURL(requestURLError.URL),
-			Err: requestURLError.Err,
-		}).Error()
+	if err == nil {
+		return ""
 	}
-	return err.Error()
+	_, redacted := redactURLError(err)
+	var requestURLError *url.Error
+	if errors.As(redacted, &requestURLError) {
+		return requestURLError.Error()
+	}
+	return redacted.Error()
+}
+
+type redactedSingleError struct {
+	message string
+	outer   error
+	cause   error
+}
+
+func (e *redactedSingleError) Error() string {
+	return e.message
+}
+
+func (e *redactedSingleError) Unwrap() error {
+	return e.cause
+}
+
+func (e *redactedSingleError) As(target any) bool {
+	if _, isURLError := target.(**url.Error); isURLError {
+		return false
+	}
+	return errors.As(e.outer, target)
+}
+
+type redactedMultiError struct {
+	message  string
+	children []error
+}
+
+func (e *redactedMultiError) Error() string {
+	return e.message
+}
+
+func (e *redactedMultiError) Unwrap() []error {
+	return e.children
+}
+
+func RedactURLError(err error) error {
+	_, redacted := redactURLError(err)
+	return redacted
+}
+
+func redactURLError(err error) (bool, error) {
+	if err == nil {
+		return false, nil
+	}
+	if direct, ok := err.(*url.Error); ok {
+		return redactDirectURLError(direct)
+	}
+	if multi, ok := err.(interface{ Unwrap() []error }); ok {
+		return redactMultiURLError(err, multi.Unwrap())
+	}
+	if single, ok := err.(interface{ Unwrap() error }); ok {
+		return redactSingleURLError(err, single.Unwrap())
+	}
+	return false, err
+}
+
+func redactDirectURLError(direct *url.Error) (bool, error) {
+	redactedURL := RedactURL(direct.URL)
+	innerChanged, redactedInner := redactURLError(direct.Err)
+	if redactedURL == direct.URL && !innerChanged {
+		return false, direct
+	}
+	return true, &url.Error{
+		Op:  direct.Op,
+		URL: redactedURL,
+		Err: redactedInner,
+	}
+}
+
+func redactMultiURLError(outer error, children []error) (bool, error) {
+	redactedChildren := make([]error, len(children))
+	changed := false
+	message := outer.Error()
+	for index, child := range children {
+		childChanged, redactedChild := redactURLError(child)
+		redactedChildren[index] = redactedChild
+		if childChanged {
+			changed = true
+			message = replaceRedactedMessage(message, child, redactedChild)
+		}
+	}
+	if !changed {
+		return false, outer
+	}
+	return true, &redactedMultiError{
+		message:  message,
+		children: redactedChildren,
+	}
+}
+
+func redactSingleURLError(outer, inner error) (bool, error) {
+	changed, redactedInner := redactURLError(inner)
+	if !changed {
+		return false, outer
+	}
+	return true, &redactedSingleError{
+		message: replaceRedactedMessage(outer.Error(), inner, redactedInner),
+		outer:   outer,
+		cause:   redactedInner,
+	}
+}
+
+func replaceRedactedMessage(message string, original, redacted error) string {
+	updated := strings.ReplaceAll(message, original.Error(), redacted.Error())
+	var origURLErr *url.Error
+	if errors.As(original, &origURLErr) && origURLErr.URL != "" {
+		updated = strings.ReplaceAll(updated, origURLErr.URL, RedactURL(origURLErr.URL))
+	}
+	return updated
 }
 
 func isCredentialQueryKey(key string) bool {
