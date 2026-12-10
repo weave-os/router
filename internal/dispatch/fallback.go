@@ -36,6 +36,7 @@ type SubscriptionCoverage interface {
 	NoteIntendedModel(ctx context.Context, model string)
 	EligibilityRefusal(ctx context.Context, model string) error
 	PoolExhausted(ctx context.Context) error
+	MayTryAlternative(ctx context.Context, err error) bool
 }
 
 type SubscriptionLanes interface {
@@ -144,36 +145,8 @@ func (f Fallback) dispatchAlternatives(ctx context.Context, in FailoverInputs) (
 		if ctx.Err() != nil || f.Coverage.RotationBudgetSpent(ctx) {
 			break
 		}
-		attemptIn := in
-		attemptIn.Alternatives = nil
-		attemptIn.DeferFlushOnExhaustion = true
-		if index > 0 {
-			attempt, buildErr := in.BuildAlternative(target)
-			if buildErr != nil {
-				continue
-			}
-			attemptIn.InitialDecision = target
-			attemptIn.Attempt = attempt
-			attemptIn.Bindings = f.Bindings.ResolveBindingsForDispatch(ctx, target)
-		}
-		if in.Prelude != nil {
-			in.Prelude.Discard()
-		}
-		attemptCtx := f.Coverage.WithAttempt(ctx)
-		selectedProviderInboundHeaders := in.SubscriptionStateHeaders
-		if target.Provider != selected.Provider {
-			attemptCtx = f.Credentials.ClearCredentials(attemptCtx)
-			selectedProviderInboundHeaders = http.Header{}
-		}
-		attemptCtx = f.Credentials.ResolveCredentials(attemptCtx, target.Provider, target.Model, selectedProviderInboundHeaders)
-		winner, attemptErr := f.Dispatch(attemptCtx, attemptIn)
-		if attemptErr == nil {
-			if index > 0 && in.OnAlternative != nil {
-				in.OnAlternative(target)
-			}
-			return winner, nil
-		}
-		if preludeCommitted(in.Prelude) || ctx.Err() != nil {
+		winner, attemptErr, stop := f.tryAlternativeTarget(ctx, in, selected, target, index)
+		if attemptErr == nil || stop {
 			return winner, attemptErr
 		}
 	}
@@ -189,6 +162,52 @@ func (f Fallback) dispatchAlternatives(ctx context.Context, in FailoverInputs) (
 	in.Alternatives = nil
 	apiCtx := f.Credentials.ResolveCredentials(f.Coverage.WithAPIOnly(ctx), selected.Provider, selected.Model, http.Header{})
 	return f.Dispatch(apiCtx, in)
+}
+
+func (f Fallback) tryAlternativeTarget(ctx context.Context, in FailoverInputs, selected, target router.Decision, index int) (int, error, bool) {
+	attemptIn := in
+	attemptIn.Alternatives = nil
+	attemptIn.DeferFlushOnExhaustion = true
+	if index > 0 {
+		attempt, buildErr := in.BuildAlternative(target)
+		if buildErr != nil {
+			return 0, buildErr, false
+		}
+		attemptIn.InitialDecision = target
+		attemptIn.Attempt = attempt
+		attemptIn.Bindings = f.Bindings.ResolveBindingsForDispatch(ctx, target)
+	}
+	if in.Prelude != nil {
+		in.Prelude.Discard()
+	}
+	attemptCtx := f.Coverage.WithAttempt(ctx)
+	selectedProviderInboundHeaders := in.SubscriptionStateHeaders
+	if target.Provider != selected.Provider {
+		attemptCtx = f.Credentials.ClearCredentials(attemptCtx)
+		selectedProviderInboundHeaders = http.Header{}
+	}
+	attemptCtx = f.Credentials.ResolveCredentials(attemptCtx, target.Provider, target.Model, selectedProviderInboundHeaders)
+	winner, attemptErr := f.Dispatch(attemptCtx, attemptIn)
+	if attemptErr == nil {
+		if index > 0 && in.OnAlternative != nil {
+			in.OnAlternative(target)
+		}
+		return winner, nil, true
+	}
+	if preludeCommitted(in.Prelude) || ctx.Err() != nil {
+		return winner, attemptErr, true
+	}
+	if !f.Coverage.MayTryAlternative(attemptCtx, attemptErr) {
+		flushErrorIfUncommitted(in, attemptErr)
+		return winner, attemptErr, true
+	}
+	return winner, attemptErr, false
+}
+
+func flushErrorIfUncommitted(in FailoverInputs, err error) {
+	if in.FlushErr != nil && !in.DeferFlushOnExhaustion && !preludeCommitted(in.Prelude) {
+		in.FlushErr(in.Writer, err)
+	}
 }
 
 func (f Fallback) dispatchPlanned(ctx context.Context, in FailoverInputs, plan inference.ResolvedPlan) (winnerIdx int, err error) {

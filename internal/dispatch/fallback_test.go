@@ -20,12 +20,15 @@ import (
 var errPoolExhausted = errors.New("subscription pool exhausted")
 
 type fakeCoverage struct {
-	stateModels    bool
-	covered        bool
-	paidForbidden  bool
-	attempts       int
-	apiOnlyEntered bool
-	intendedModel  string
+	stateModels       bool
+	covered           bool
+	paidForbidden     bool
+	attempts          int
+	apiOnlyEntered    bool
+	intendedModel     string
+	eligibilityErr    error
+	mayTryAlternative func(error) bool
+	mayTryCheckedErrs []error
 }
 
 func (c *fakeCoverage) Begin(ctx context.Context, _ dispatch.FailoverInputs) context.Context {
@@ -49,8 +52,15 @@ func (c *fakeCoverage) RotationBudgetSpent(context.Context) bool   { return fals
 func (c *fakeCoverage) NoteIntendedModel(_ context.Context, model string) {
 	c.intendedModel = model
 }
-func (c *fakeCoverage) EligibilityRefusal(context.Context, string) error { return nil }
+func (c *fakeCoverage) EligibilityRefusal(context.Context, string) error { return c.eligibilityErr }
 func (c *fakeCoverage) PoolExhausted(context.Context) error              { return errPoolExhausted }
+func (c *fakeCoverage) MayTryAlternative(_ context.Context, err error) bool {
+	c.mayTryCheckedErrs = append(c.mayTryCheckedErrs, err)
+	if c.mayTryAlternative == nil {
+		return err != nil
+	}
+	return c.mayTryAlternative(err)
+}
 
 type fakeFallbackCredentials struct {
 	resolved []string
@@ -151,4 +161,58 @@ func TestFallbackAlternativesFallBackToAPIOnlyWhenPaidFallbackAllowed(t *testing
 	assert.True(t, coverage.apiOnlyEntered)
 	assert.Zero(t, creds.cleared)
 	assert.Equal(t, []string{"provider-a", "provider-a", "provider-a"}, creds.resolved)
+}
+
+func TestFallbackAlternativesStopWhenMayTryAlternativeReturnsFalse(t *testing.T) {
+	nonRetryable := &providers.UpstreamErrorResponse{Status: http.StatusBadRequest, Body: []byte(`{"error":{"type":"invalid_request_error"}}`)}
+	for _, tc := range []struct {
+		name          string
+		paidForbidden bool
+		deferFlush    bool
+		nilFlushErr   bool
+		wantFlushed   bool
+	}{
+		{name: "flushes and returns error when paid fallback allowed", wantFlushed: true},
+		{name: "flushes and does not swallow as pool exhausted when paid fallback forbidden", paidForbidden: true, wantFlushed: true},
+		{name: "respects DeferFlushOnExhaustion", paidForbidden: true, deferFlush: true, wantFlushed: false},
+		{name: "handles nil FlushErr cleanly", nilFlushErr: true, wantFlushed: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			coverage := &fakeCoverage{
+				paidForbidden:     tc.paidForbidden,
+				eligibilityErr:    nonRetryable,
+				mayTryAlternative: func(error) bool { return false },
+			}
+			creds := &fakeFallbackCredentials{}
+			buildCalls := 0
+			var flushed error
+			in := dispatch.FailoverInputs{
+				Purpose:                inference.Purpose("messages"),
+				InitialDecision:        router.Decision{Model: "model-a", Provider: "provider-a"},
+				Alternatives:           []router.Decision{{Model: "model-b", Provider: "provider-b"}},
+				BuildAlternative:       func(router.Decision) (dispatch.UpstreamAttempt, error) { buildCalls++; return nil, nil },
+				Writer:                 httptest.NewRecorder(),
+				DeferFlushOnExhaustion: tc.deferFlush,
+			}
+			if !tc.nilFlushErr {
+				in.FlushErr = func(_ http.ResponseWriter, err error) { flushed = err }
+			}
+
+			_, err := fallbackWith(coverage, creds).Dispatch(context.Background(), in)
+
+			require.ErrorIs(t, err, nonRetryable)
+			assert.NotErrorIs(t, err, errPoolExhausted)
+			assert.Equal(t, 1, coverage.attempts)
+			assert.Equal(t, []error{nonRetryable}, coverage.mayTryCheckedErrs)
+			assert.Zero(t, buildCalls)
+			assert.Zero(t, creds.cleared)
+			assert.Equal(t, []string{"provider-a"}, creds.resolved)
+			assert.False(t, coverage.apiOnlyEntered)
+			if tc.wantFlushed {
+				assert.Equal(t, nonRetryable, flushed)
+			} else {
+				assert.Nil(t, flushed)
+			}
+		})
+	}
 }
