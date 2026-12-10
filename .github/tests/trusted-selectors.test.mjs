@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 
 // Windows can hold a directory open briefly after a child exits (git keeps a
@@ -212,21 +212,28 @@ test("the non-Go fail-closed path enables every check with usable file lists", (
     }
     // ShellCheck and Ruff only run when shell/python are true, and both read the
     // lists by redirect. If the lists do not exist those steps die on the
-    // redirect instead of linting, so run the consumer loop each one uses.
-    for (const list of ["shell-files.nul", "python-files.nul"]) {
-      const consumer = spawnSync(
-        "bash",
-        [
-          "-e",
-          "-c",
-          `files=(); while IFS= read -r -d '' f; do files+=("$f"); done <"$RUNNER_TEMP/changed-non-go/${list}"; echo "linting \${#files[@]} file(s)"`,
-        ],
-        { encoding: "utf8", env: { ...process.env, RUNNER_TEMP: run.scratch } },
-      );
+    // redirect instead of linting. Run the real step bodies (not a copy) with
+    // the linter binaries stubbed, so the test exercises what CI runs.
+    const workflow = readWorkflow("check_non_go.yml");
+    const consumers = [
+      { step: "ShellCheck changed scripts", bin: "shellcheck-v0.10.0/shellcheck" },
+      { step: "Ruff changed Python", bin: "ruff-x86_64-unknown-linux-gnu/ruff" },
+    ];
+    for (const { step, bin } of consumers) {
+      const body = stepBody(workflow, step);
+      const stubDir = join(run.scratch, dirname(bin));
+      mkdirSync(stubDir, { recursive: true });
+      const stub = join(run.scratch, bin);
+      writeFileSync(stub, "#!/usr/bin/env bash\nexit 0\n");
+      chmodSync(stub, 0o755);
+      const consumer = spawnSync("bash", ["-e", "-c", body], {
+        encoding: "utf8",
+        env: { ...process.env, RUNNER_TEMP: run.scratch },
+      });
       assert.equal(
         consumer.status,
         0,
-        `${list} is unreadable by its consumer step: ${consumer.stderr}`,
+        `${step} failed on the fail-closed lists: ${consumer.stderr}`,
       );
     }
   } finally {
@@ -288,5 +295,73 @@ test("a component-filter edit cannot skip its own lane", () => {
       new RegExp(`^ {6}${lane}: \\$\\{\\{ steps\\.workflows-changed\\.outputs\\.changed == 'true' \\|\\| steps\\.filter\\.outputs\\.${lane} \\}\\}$`, "m"),
       `test.yml: ${lane} output is not forced ON by a workflow-file change`,
     );
+  }
+});
+
+test("a gating job never runs the pull request copy of a selector before it decides", () => {
+  // Within a job that produces gating outputs, a pull request test that runs
+  // first could export GITHUB_ENV/PATH that the trusted `bash`/`git` calls then
+  // inherit. The proposed test may only run after the decision is recorded.
+  const nonGo = readWorkflow("check_non_go.yml");
+  const decisionAt = nonGo.indexOf("- name: Find changed non-Go files");
+  const proposedAt = nonGo.indexOf("- name: Test the proposed changed non-Go file discovery");
+  assert.notEqual(decisionAt, -1, "check_non_go.yml: no classification step");
+  assert.notEqual(proposedAt, -1, "check_non_go.yml: no proposed selector test");
+  assert.ok(
+    proposedAt > decisionAt,
+    "check_non_go.yml: the proposed selector test runs before the trusted decision",
+  );
+
+  // The smoke selection job feeds needs.changes.outputs.smoke, so no smoke
+  // unittest may run there against the pull request checkout. In that job the
+  // only permitted run is the trusted copy, which is reached through
+  // $TRUSTED_BASE. The proposed copy lives in the `smoke` job instead, where a
+  // failure fails a visible check rather than skipping it.
+  const smoke = readWorkflow("smoke.yml");
+  const changesJob = smoke.slice(
+    smoke.indexOf("\n  changes:"),
+    smoke.indexOf("\n  smoke:"),
+  );
+  const smokeJob = smoke.slice(smoke.indexOf("\n  smoke:"));
+  const smokeUnittest = /python3 -m unittest discover -s scripts\/smoke/;
+  for (const line of changesJob.split("\n")) {
+    if (!smokeUnittest.test(line)) continue;
+    assert.match(
+      line,
+      /\$TRUSTED_BASE/,
+      `smoke.yml: the changes job runs a smoke unittest off the pull request checkout: ${line.trim()}`,
+    );
+  }
+  assert.match(
+    smokeJob,
+    smokeUnittest,
+    "smoke.yml: the proposed smoke tests never run in the smoke job",
+  );
+  assert.match(
+    stepBody(smoke, "Select suites using the local agent validation contract"),
+    /TRUSTED_BASE/,
+    "smoke.yml: selection does not use the trusted base",
+  );
+});
+
+test("the workflow-file detector fails closed on a diff error", () => {
+  // A git diff failure must not be read as "no workflow change", or the lanes
+  // fall back to the pull request's own filters (fail open).
+  const body = stepBody(readWorkflow("test.yml"), "Detect workflow-file changes from the event SHAs");
+  // An unreadable revision makes any git diff in this scratch repo fail.
+  const run = runStepInScratchRepo(body, {
+    BASE_SHA: "f".repeat(40),
+    HEAD_SHA: "f".repeat(40),
+  });
+  try {
+    assert.ifError(run.error);
+    assert.equal(run.status, 0, `detector exited ${run.status}: ${run.stderr}`);
+    assert.match(
+      run.outputs,
+      /^changed=true$/m,
+      "detector did not force the lanes ON when the diff failed",
+    );
+  } finally {
+    removeQuietly(run.scratch);
   }
 });

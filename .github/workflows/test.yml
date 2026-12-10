@@ -87,7 +87,17 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           echo "changed=false" >>"$GITHUB_OUTPUT"
-          if [ -n "$BASE_SHA" ] && git diff --name-only --no-renames "$BASE_SHA...$HEAD_SHA" -- '.github/workflows/**' | grep -q .; then
+          if [ -z "$BASE_SHA" ]; then
+            exit 0
+          fi
+          # A diff failure must not be read as "no workflow change": that would
+          # leave the lanes to the pull request's own filters (fail open). Treat
+          # it as a change so every component lane is forced ON.
+          if ! changed=$(git diff --name-only --no-renames "$BASE_SHA...$HEAD_SHA" -- '.github/workflows/**'); then
+            echo "::warning::Could not diff workflow files; forcing every component lane ON"
+            changed="unknown"
+          fi
+          if [ -n "$changed" ]; then
             echo "Workflow files changed; forcing every component lane ON"
             echo "changed=true" >>"$GITHUB_OUTPUT"
           fi

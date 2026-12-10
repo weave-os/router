@@ -44,18 +44,17 @@ jobs:
             echo "::warning::Could not stage base revision $BASE_SHA; running every non-Go check"
           fi
 
-      - name: Test the proposed changed non-Go file discovery
-        # The pull request's own test, so an edit to the selector is exercised.
-        # The trusted classifier forces this lane on for any scripts/** change.
-        run: bash scripts/changed_non_go_files_test.sh
-
       - name: Test the trusted changed non-Go file discovery
         env:
           TRUSTED_BASE: ${{ steps.trusted-base.outputs.dir }}
         run: |
-          if [ -n "$TRUSTED_BASE" ] && [ -f "$TRUSTED_BASE/scripts/changed_non_go_files_test.sh" ]; then
-            ( cd "$TRUSTED_BASE" && bash scripts/changed_non_go_files_test.sh )
+          if [ -z "$TRUSTED_BASE" ]; then
+            echo "Trusted base not staged; the classification below runs every check"
+            exit 0
           fi
+          # A staged base without its test file is unexpected: fail rather than
+          # silently test nothing.
+          ( cd "$TRUSTED_BASE" && bash scripts/changed_non_go_files_test.sh )
 
       - name: Find changed non-Go files
         id: changes
@@ -183,3 +182,10 @@ jobs:
           done <"$RUNNER_TEMP/changed-non-go/python-files.nul"
           "$RUNNER_TEMP/ruff-x86_64-unknown-linux-gnu/ruff" check \
             --config ruff.toml --no-cache --output-format github -- "${files[@]}"
+
+      # The pull request's own selector test, so an edit to the selector is
+      # exercised against itself. It runs last, after the trusted classification
+      # above has already written its outputs: a pull request test could otherwise
+      # export GITHUB_ENV or PATH that the trusted `bash`/`git` calls inherit.
+      - name: Test the proposed changed non-Go file discovery
+        run: bash scripts/changed_non_go_files_test.sh

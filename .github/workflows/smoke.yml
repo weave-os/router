@@ -77,19 +77,19 @@ jobs:
             echo "::warning::Could not stage base revision $BASE_SHA; selecting smoke"
           fi
 
-      - name: Test the proposed smoke orchestration without starting Docker
-        # The pull request's own orchestration tests, so an edit to scripts/smoke
-        # is exercised against itself; the trusted classifier forces this lane on
-        # for any scripts/** change.
-        run: python3 -m unittest discover -s scripts/smoke -p 'test_*.py' -v
-
       - name: Test the trusted smoke orchestration without starting Docker
         env:
           TRUSTED_BASE: ${{ steps.trusted-base.outputs.dir }}
         run: |
-          if [ -n "$TRUSTED_BASE" ] && [ -d "$TRUSTED_BASE/scripts/smoke" ]; then
-            ( cd "$TRUSTED_BASE" && python3 -m unittest discover -s scripts/smoke -p 'test_*.py' -v )
+          # Only the base copy runs in this job: its result feeds the selection
+          # below, so nothing from the pull request checkout may run before it
+          # (a pull request test could export GITHUB_ENV/PATH the trusted calls
+          # inherit). The proposed copy runs in the `smoke` job instead.
+          if [ -z "$TRUSTED_BASE" ]; then
+            echo "Trusted base not staged; the selection below selects smoke"
+            exit 0
           fi
+          ( cd "$TRUSTED_BASE" && python3 -m unittest discover -s scripts/smoke -p 'test_*.py' -v )
 
       - name: Select suites using the local agent validation contract
         id: select
@@ -124,6 +124,12 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      # The proposed orchestration tests run here, after selection, so an edit to
+      # scripts/smoke is exercised against itself while a failure shows on this
+      # job (a failure in the `changes` job would skip, not fail, this one).
+      - name: Test the proposed smoke orchestration without starting Docker
+        run: python3 -m unittest discover -s scripts/smoke -p 'test_*.py' -v
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
