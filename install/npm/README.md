@@ -1,6 +1,6 @@
 # @weave-os/router
 
-One command to set up Weave Router for Claude Code, Codex, OpenCode, pi, or GitHub Copilot.
+One command to set up Weave Router for Claude Code, Codex, OpenCode, pi, GitHub Copilot, or Antigravity CLI.
 
 The package was renamed from `@workweave/router`. The old package remains
 published as a compatibility alias and continues to receive the same releases;
@@ -19,6 +19,7 @@ npx @weave-os/router status                 # connectivity, native configs, acco
 npx @weave-os/router --opencode            # install for opencode
 npx @weave-os/router --pi                  # install for pi + Loom UI
 npx @weave-os/router --copilot            # install for GitHub Copilot CLI
+npx @weave-os/router --antigravity        # install a router launcher for Antigravity CLI (agy)
 npx @weave-os/router --copilot --vscode   # add Weave Router to VS Code Copilot Chat
 npx @weave-os/router --copilot --app      # add Weave Router to the GitHub Copilot app (quit the app first)
 npx @weave-os/router --scope project       # per-repo install; key-bearing config stays out of git
@@ -102,7 +103,7 @@ Windows, it uses the full Bash installer when Git Bash is available and
 otherwise falls back to a native Node.js installer, so a fresh Windows machine
 does not need Git Bash, WSL, or jq for basic setup. The no-Bash path configures
 the client's router connection and supports uninstall for Claude Code, Codex,
-OpenCode, and pi. It does not yet install shell-based status displays, hooks, or
+OpenCode, pi, GitHub Copilot CLI, and Antigravity CLI. It does not yet install shell-based status displays, hooks, or
 slash-command assets; commands such as `status`, `update`, `models`,
 subscription login, and account management still require Git Bash or WSL.
 

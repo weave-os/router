@@ -1055,11 +1055,16 @@ if [ "$target" = "antigravity" ]; then
     antigravity_user_install=true
   fi
   antigravity_key_file="$antigravity_base/.weave/antigravity/router_key"
+  antigravity_settings_file="$antigravity_base/.weave/antigravity/settings.json"
   antigravity_launcher="$antigravity_base/.weave/bin/agy"
+  antigravity_cmd_launcher="$antigravity_base/.weave/bin/agy.cmd"
   [ -n "${WEAVE_UNINSTALL_ALL_CHILD:-}" ] && [ ! -e "$antigravity_key_file" ] \
-    && ! grep -Fq "# Weave Router Antigravity launcher." "$antigravity_launcher" 2>/dev/null && exit 3
+    && [ ! -e "$antigravity_settings_file" ] \
+    && ! grep -Fq "# Weave Router Antigravity launcher." "$antigravity_launcher" 2>/dev/null \
+    && ! grep -Fq "# Weave Router Antigravity launcher." "$antigravity_cmd_launcher" 2>/dev/null && exit 3
   for antigravity_path in "$antigravity_base/.weave" "$(dirname "$antigravity_key_file")" \
-      "$(dirname "$antigravity_launcher")" "$antigravity_launcher" "$antigravity_key_file"; do
+      "$(dirname "$antigravity_launcher")" "$antigravity_launcher" "$antigravity_cmd_launcher" \
+      "$antigravity_key_file" "$antigravity_settings_file"; do
     refuse_if_symlink "$antigravity_path"
   done
   if [ -f "$antigravity_launcher" ] && grep -Fq "# Weave Router Antigravity launcher." "$antigravity_launcher"; then
@@ -1067,6 +1072,12 @@ if [ "$target" = "antigravity" ]; then
     ok "Removed $antigravity_launcher"
   elif [ -e "$antigravity_launcher" ]; then
     warn "Leaving user-owned $antigravity_launcher untouched."
+  fi
+  if [ -f "$antigravity_cmd_launcher" ] && grep -Fq "# Weave Router Antigravity launcher." "$antigravity_cmd_launcher"; then
+    rm -f "$antigravity_cmd_launcher"
+    ok "Removed $antigravity_cmd_launcher"
+  elif [ -e "$antigravity_cmd_launcher" ]; then
+    warn "Leaving user-owned $antigravity_cmd_launcher untouched."
   fi
   antigravity_app_launcher="$antigravity_base/.weave/bin/antigravity-app"
   antigravity_app_entry="${XDG_DATA_HOME:-$antigravity_base/.local/share}/applications/weave-antigravity.desktop"
@@ -1103,11 +1114,17 @@ if [ "$target" = "antigravity" ]; then
       launchctl unsetenv CLOUD_CODE_URL >/dev/null 2>&1 || true
     fi
   fi
+  if [ -f "$antigravity_settings_file" ]; then
+    rm -f "$antigravity_settings_file"
+    ok "Removed $antigravity_settings_file"
+  fi
   if [ -f "$antigravity_key_file" ]; then
     rm -f "$antigravity_key_file"
-    rmdir "$(dirname "$antigravity_key_file")" 2>/dev/null || true
     ok "Removed $antigravity_key_file"
   fi
+  rmdir "$(dirname "$antigravity_key_file")" 2>/dev/null || true
+  rmdir "$(dirname "$antigravity_launcher")" 2>/dev/null || true
+  rmdir "$antigravity_base/.weave" 2>/dev/null || true
   antigravity_path_marker='# Weave Router: run agy through the router (npx @weave-os/router --uninstall --antigravity removes it)'
   if [ -z "$install_dir" ]; then
     for antigravity_rc in "${ZDOTDIR:-$HOME}/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
