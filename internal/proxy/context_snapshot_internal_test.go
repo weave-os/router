@@ -1,12 +1,17 @@
 package proxy
 
 import (
+	"context"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
+	"weave-os/router/internal/dispatch"
+	"weave-os/router/internal/inference"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/router"
 	"weave-os/router/internal/telemetry/turnrecord"
 	"weave-os/router/internal/translate"
 
@@ -63,4 +68,36 @@ func TestContextSnapshotUsesFinalServedModel(t *testing.T) {
 	require.NotNil(t, parsed)
 	require.Equal(t, "claude-opus-4-8", parsed.ServedModel)
 	require.Equal(t, 1_000_000, parsed.ContextWindow)
+}
+
+func TestContextSnapshotIncludesServedChatDiagnostics(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	env, err := translate.ParseOpenAI([]byte(`{"model":"weave-auto","messages":[{"role":"user","content":"hello"}]}`))
+	require.NoError(t, err)
+	recorder := httptest.NewRecorder()
+	setContextEstimateHeaders(recorder.Header(), 72000, 8000)
+	turn := &chatFinishedTurn{
+		w: recorder, feats: translate.RoutingFeatures{Model: "weave-auto"},
+		facts:    requestcontext.RequestFacts{RequestID: "request-test", Client: requestcontext.ClientIdentity{ClientApp: requestcontext.ClientAppCodex}},
+		decision: router.Decision{Model: "claude-opus-4-8", Provider: providers.ProviderAnthropic},
+		env:      env, requestStart: now, proxyStart: now.Add(25 * time.Millisecond), proxyMs: 900,
+		finalProvider: providers.ProviderAnthropic, effortServed: dispatch.EffortResolution{Sent: "high"},
+	}
+	body := []byte(`{"model":"weave-auto","input":"hello","reasoning":{"effort":"high"}}`)
+	ctx := withAttemptTrace(context.Background(), body, nil)
+	ctx = context.WithValue(ctx, nativeResponsesBodyContextKey{}, body)
+	trace := attemptTraceFromContext(ctx)
+	trace.BeginAttempt(inference.Target{CatalogID: turn.decision.Model, Provider: turn.finalProvider}, "", now)
+	trace.ObserveSent(ctx, []byte(`{"output_config":{"effort":"medium"},"thinking":{"type":"adaptive"}}`), false)
+	encoded := chatContextSnapshot(ctx, turn, now.Add(time.Second))
+	snapshot := turnrecord.ParseContextSnapshot(encoded)
+	require.NotNil(t, snapshot)
+	require.Equal(t, &turnrecord.RouteDiagnostics{
+		ServedProvider: providers.ProviderAnthropic, RequestedEffort: "high", SentEffort: "medium",
+		PreDispatchMs: 25, DispatchMs: 900,
+	}, snapshot.Route)
+
+	trace.BeginAttempt(inference.Target{CatalogID: "another-model", Provider: turn.finalProvider}, "", now)
+	trace.ObserveSent(ctx, []byte(`{"output_config":{"effort":"low"}}`), false)
+	require.Empty(t, chatRouteDiagnostics(ctx, turn).SentEffort)
 }

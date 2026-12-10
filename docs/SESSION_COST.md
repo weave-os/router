@@ -45,6 +45,12 @@ models cost, and *requested* is what the client's requested model would have
 cost. `savings_usd*` is requested minus actual and may be negative.
 `last_recorded_at` is RFC 3339 with nanoseconds, in UTC.
 
+A recent Codex turn's `context_snapshot` can include `route` with
+`served_provider`, `requested_effort`, `sent_effort`, `pre_dispatch_ms`, and
+`dispatch_ms`. Dispatch time includes any provider attempts and failover.
+Sent effort comes from the prepared request for the serving provider. Effort
+is absent when no level is known, including when a provider takes a token budget.
+
 Apart from the savings fields, the response matches the Weave public API's
 router session cost.
 

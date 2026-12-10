@@ -26,6 +26,15 @@ type ContextSnapshot struct {
 	RequestID           string              `json:"request_id"`
 	RequestedAt         time.Time           `json:"requested_at"`
 	RecordedAt          time.Time           `json:"recorded_at"`
+	Route               *RouteDiagnostics   `json:"route,omitempty"`
+}
+
+type RouteDiagnostics struct {
+	ServedProvider  string `json:"served_provider"`
+	RequestedEffort string `json:"requested_effort,omitempty"`
+	SentEffort      string `json:"sent_effort,omitempty"`
+	PreDispatchMs   int64  `json:"pre_dispatch_ms"`
+	DispatchMs      int64  `json:"dispatch_ms"`
 }
 
 func (snapshot ContextSnapshot) Fresh(now time.Time) bool {

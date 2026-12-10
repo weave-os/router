@@ -6,7 +6,9 @@ import (
 	"time"
 
 	"weave-os/router/internal/inference"
+	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/translate"
 )
 
 type AttemptTrace struct {
@@ -87,6 +89,22 @@ func (t *AttemptTrace) ObserveSent(ctx context.Context, body []byte, customerCre
 	t.subscription = creds != nil && creds.OAuth
 	t.baseURL = baseURL
 	t.mu.Unlock()
+}
+
+func (t *AttemptTrace) PreparedReasoningIntent(model, provider string) translate.ReasoningIntent {
+	if t == nil {
+		return translate.ReasoningIntent{}
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.current.CatalogID != model || t.current.Provider != provider {
+		return translate.ReasoningIntent{}
+	}
+	format := translate.FormatOpenAI
+	if providers.FamilyFor(provider) == providers.FamilyGemini {
+		format = translate.FormatGemini
+	}
+	return translate.ParseReasoningIntent(format, t.sent)
 }
 
 func (t *AttemptTrace) Record(attempt Attempt, err error, diagnose func(inbound, sent []byte, customerCredential bool) inference.AttemptDiagnosis) inference.AttemptDiagnosis {

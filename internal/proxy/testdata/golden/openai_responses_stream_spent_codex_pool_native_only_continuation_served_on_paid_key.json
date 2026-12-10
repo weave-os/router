@@ -641,6 +641,9 @@
             "output_reserve_tokens": 8000,
             "request_id": "\u003cuuid\u003e",
             "requested_model": "auto",
+            "route": {
+              "served_provider": "anthropic"
+            },
             "served_model": "claude-haiku-4-5",
             "version": 1
           },
@@ -1006,6 +1009,9 @@
             "output_reserve_tokens": 8000,
             "request_id": "\u003cuuid\u003e",
             "requested_model": "auto",
+            "route": {
+              "served_provider": "openai"
+            },
             "served_model": "gpt-5.6-sol",
             "version": 1
           },

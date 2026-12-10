@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 	"weave-os/router/internal/router/candidates"
 	"weave-os/router/internal/router/turntype"
 	"weave-os/router/internal/telemetry/turnrecord"
+	"weave-os/router/internal/translate"
 )
 
 func setContextEstimateHeaders(headers http.Header, estimate, reserve int) {
@@ -32,19 +34,63 @@ func contextSnapshotJSON(headers http.Header, requestID, requestedModel string, 
 }
 
 func contextSnapshotJSONForDecision(headers http.Header, requestID, requestedModel, servedModel, servedProvider string, requestedAt, recordedAt time.Time) []byte {
+	return encodeContextSnapshot(contextSnapshotForDecision(headers, requestID, requestedModel, servedModel, servedProvider, requestedAt, recordedAt))
+}
+
+func contextSnapshotForDecision(headers http.Header, requestID, requestedModel, servedModel, servedProvider string, requestedAt, recordedAt time.Time) turnrecord.ContextSnapshot {
 	estimate, _ := strconv.Atoi(headers.Get(requestcontext.HeaderRouterContextEstimate))
 	reserve, _ := strconv.Atoi(headers.Get(requestcontext.HeaderRouterContextReserve))
 	window := candidates.ContextWindow(servedModel, servedProvider)
-	snapshot := turnrecord.ContextSnapshot{
+	return turnrecord.ContextSnapshot{
 		Version: turnrecord.ContextSnapshotVersion, EstimateKind: turnrecord.ContextEstimateKind(headers.Get(requestcontext.HeaderRouterContextEstimateKind)),
 		EstimateTokens: estimate, ContextWindow: window, OutputReserveTokens: reserve,
 		RequestedModel: requestedModel, ServedModel: servedModel, RequestID: requestID, RequestedAt: requestedAt.UTC(), RecordedAt: recordedAt.UTC(),
 	}
-	if !snapshot.Fresh(recordedAt) {
+}
+
+func encodeContextSnapshot(snapshot turnrecord.ContextSnapshot) []byte {
+	if !snapshot.Fresh(snapshot.RecordedAt) {
 		return nil
 	}
 	encoded, _ := json.Marshal(snapshot)
 	return encoded
+}
+
+func chatContextSnapshot(ctx context.Context, t *chatFinishedTurn, recordedAt time.Time) []byte {
+	snapshot := contextSnapshotForDecision(t.w.Header(), t.facts.RequestID, t.feats.Model, t.decision.Model, t.decision.Provider, t.requestStart, recordedAt)
+	snapshot.Route = chatRouteDiagnostics(ctx, t)
+	return encodeContextSnapshot(snapshot)
+}
+
+func chatRouteDiagnostics(ctx context.Context, t *chatFinishedTurn) *turnrecord.RouteDiagnostics {
+	if t.facts.Client.ClientApp != requestcontext.ClientAppCodex || t.proxyErr != nil || t.finalProvider == "" || t.proxyStart.Before(t.requestStart) || t.proxyStart.IsZero() {
+		return nil
+	}
+	intent := t.env.ReasoningIntent()
+	if body, ok := ctx.Value(nativeResponsesBodyContextKey{}).([]byte); ok {
+		intent = translate.ParseReasoningIntent(translate.FormatOpenAIResponses, body)
+	}
+	sent := attemptTraceFromContext(ctx).PreparedReasoningIntent(t.decision.Model, t.finalProvider)
+	return &turnrecord.RouteDiagnostics{
+		ServedProvider: t.finalProvider, RequestedEffort: diagnosticEffortLevel(intent), SentEffort: diagnosticEffortLevel(sent),
+		PreDispatchMs: t.proxyStart.Sub(t.requestStart).Milliseconds(), DispatchMs: t.proxyMs,
+	}
+}
+
+func diagnosticEffortLevel(intent translate.ReasoningIntent) string {
+	switch intent.Kind {
+	case translate.ReasoningDisabled:
+		return "none"
+	case translate.ReasoningAuto:
+		return "auto"
+	case translate.ReasoningBudget:
+		return ""
+	case translate.ReasoningLevel:
+		if len(intent.Level) <= 24 {
+			return intent.Level
+		}
+	}
+	return ""
 }
 
 func conversationContextTurn(kind turntype.TurnType) bool {

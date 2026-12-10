@@ -217,7 +217,7 @@ func chatTelemetryRow(ctx context.Context, s *Service, t *chatFinishedTurn, usag
 		DecisionReason:           telemetryDecisionReason(ctx, t.decision.Reason),
 		RequestedAllowedModels:   requestedAllowedModelsForTelemetry(ctx),
 		EstimatedInputTokens:     int32(t.feats.Tokens),
-		ContextSnapshot:          contextSnapshotJSONForDecision(t.w.Header(), t.facts.RequestID, t.feats.Model, t.decision.Model, t.decision.Provider, t.requestStart, s.clock.Now()),
+		ContextSnapshot:          chatContextSnapshot(ctx, t, s.clock.Now()),
 		StickyHit:                t.stickyHit,
 		PinTier:                  t.routeRes.PinTier,
 		EmbedInput:               t.embedInput,

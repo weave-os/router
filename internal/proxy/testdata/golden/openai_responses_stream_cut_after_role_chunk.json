@@ -432,6 +432,9 @@
             "output_reserve_tokens": 8000,
             "request_id": "\u003cuuid\u003e",
             "requested_model": "gpt-5",
+            "route": {
+              "served_provider": "openrouter"
+            },
             "served_model": "deepseek/deepseek-v4-pro",
             "version": 1
           },
