@@ -11,6 +11,27 @@ prompt-cache controls, and detailed usage. The initial hard checks are native
 Responses extension unions, native Gemini ingress, and image input on known
 text-only models.
 
+`RestrictedToolCallers` records an Anthropic tool's `allowed_callers` when
+the array names any caller other than `direct`. An omitted field and
+`["direct"]` add no requirement. Mixed direct/programmatic caller
+lists retain the requirement because translation would otherwise remove the
+programmatic calling guidance. Native Anthropic emission preserves caller names,
+including both `code_execution_20260120` and `code_execution_20260521`.
+An empty or malformed explicit `allowed_callers` value also requires native
+preservation so its upstream validation is not bypassed by dropping the field.
+
+In `enforce` mode this requirement uses the existing Anthropic-native provider
+constraint. In `off` and `shadow` it records the
+`restricted_tool_callers_native_required` diagnostic without filtering providers.
+It remains set when search scoping releases the separate `CitationsOrSearch`
+requirement on an advertised-only turn. Native tool declarations and other
+requirements keep their existing rollout behavior.
+
+Anthropic describes `allowed_callers` as model guidance, not a hard API
+restriction. This compatibility requirement preserves that guidance; it does
+not enforce which caller actually invokes a tool. See
+[programmatic tool calling](https://platform.claude.com/docs/en/agents-and-tools/tool-use/programmatic-tool-calling).
+
 Responses-specific projection, passthrough and stream translation behavior is
 described in [RESPONSES_TRANSLATION.md](RESPONSES_TRANSLATION.md).
 
