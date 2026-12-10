@@ -120,26 +120,33 @@ func TestMarkUsedSerializesFirstUseAndCoalescesLastUse(t *testing.T) {
 
 type countingDBTX struct {
 	inner   *pgx.Conn
-	execMu  sync.Mutex
+	mu      sync.Mutex
 	execs   atomic.Int64
 	queries atomic.Int64
 }
 
 func (c *countingDBTX) Exec(ctx context.Context, query string, args ...any) (pgconn.CommandTag, error) {
-	c.execMu.Lock()
-	defer c.execMu.Unlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	tag, err := c.inner.Exec(ctx, query, args...)
 	c.execs.Add(1)
-	return c.inner.Exec(ctx, query, args...)
+	return tag, err
 }
 
 func (c *countingDBTX) Query(ctx context.Context, query string, args ...any) (pgx.Rows, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	rows, err := c.inner.Query(ctx, query, args...)
 	c.queries.Add(1)
-	return c.inner.Query(ctx, query, args...)
+	return rows, err
 }
 
 func (c *countingDBTX) QueryRow(ctx context.Context, query string, args ...any) pgx.Row {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	row := c.inner.QueryRow(ctx, query, args...)
 	c.queries.Add(1)
-	return c.inner.QueryRow(ctx, query, args...)
+	return row
 }
 
 func (c *countingDBTX) total() int64 {
