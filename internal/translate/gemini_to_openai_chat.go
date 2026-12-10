@@ -68,9 +68,7 @@ func geminiToOpenAIChatBody(body []byte) ([]byte, error) {
 	calls := &geminiCallIDs{byName: make(map[string][]string)}
 	root.Get("contents").ForEach(func(_, content gjson.Result) bool {
 		if content.Get("role").String() == "model" {
-			if msg, ok := geminiModelTurnToOpenAI(content, calls); ok {
-				messages = append(messages, msg)
-			}
+			messages = append(messages, geminiModelTurnToOpenAI(content, calls)...)
 			return true
 		}
 		messages = append(messages, geminiUserTurnToOpenAI(content, calls)...)
@@ -88,9 +86,10 @@ func geminiToOpenAIChatBody(body []byte) ([]byte, error) {
 	return json.Marshal(out)
 }
 
-func geminiModelTurnToOpenAI(content gjson.Result, calls *geminiCallIDs) (map[string]any, bool) {
+func geminiModelTurnToOpenAI(content gjson.Result, calls *geminiCallIDs) []any {
 	var text strings.Builder
 	var toolCalls []any
+	var toolResults []any
 	content.Get("parts").ForEach(func(_, part gjson.Result) bool {
 		if call := geminiPartField(part, "functionCall", "function_call"); call.Exists() {
 			args := call.Get("args").Raw
@@ -104,19 +103,28 @@ func geminiModelTurnToOpenAI(content gjson.Result, calls *geminiCallIDs) (map[st
 			})
 			return true
 		}
+		if response := geminiPartField(part, "functionResponse", "function_response"); response.Exists() {
+			toolResults = append(toolResults, map[string]any{
+				"role":         "tool",
+				"tool_call_id": calls.close(response),
+				"content":      response.Get("response").Raw,
+			})
+			return true
+		}
 		if !part.Get("thought").Bool() {
 			text.WriteString(part.Get("text").String())
 		}
 		return true
 	})
-	if text.Len() == 0 && len(toolCalls) == 0 {
-		return nil, false
+	var out []any
+	if text.Len() > 0 || len(toolCalls) > 0 {
+		msg := map[string]any{"role": "assistant", "content": text.String()}
+		if len(toolCalls) > 0 {
+			msg["tool_calls"] = toolCalls
+		}
+		out = append(out, msg)
 	}
-	msg := map[string]any{"role": "assistant", "content": text.String()}
-	if len(toolCalls) > 0 {
-		msg["tool_calls"] = toolCalls
-	}
-	return msg, true
+	return append(out, toolResults...)
 }
 
 func geminiUserTurnToOpenAI(content gjson.Result, calls *geminiCallIDs) []any {
