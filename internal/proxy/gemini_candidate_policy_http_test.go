@@ -181,7 +181,7 @@ func TestGeminiCandidateCount_ForcedEffortWithConfigAliases(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, int64(2), gjson.GetBytes(outbound, "generationConfig.candidateCount").Int())
 				require.Equal(t, "0.3", gjson.GetBytes(outbound, "generationConfig.temperature").Raw)
-				require.True(t, gjson.GetBytes(outbound, "generationConfig.thinkingConfig").Exists())
+				require.Equal(t, int64(1024), gjson.GetBytes(outbound, "generationConfig.thinkingConfig.thinkingBudget").Int())
 				require.False(t, gjson.GetBytes(outbound, "generation_config").Exists())
 				require.Equal(t, []int64{0, 1}, completedGeminiCandidateIndexes(t, h.lastResponseBody, stream))
 			})

@@ -51,7 +51,7 @@ func geminiCandidateCountRequiresNative(root gjson.Result) bool {
 		}
 		config.ForEach(func(key, count gjson.Result) bool {
 			if key.Str == "candidateCount" || key.Str == "candidate_count" {
-				requiresNative = count.Type != gjson.Number || count.Num != 1
+				requiresNative = count.Type != gjson.Number || !geminiJSONNumbersEqual(count.Raw, "1")
 			}
 			return !requiresNative
 		})

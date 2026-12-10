@@ -18,6 +18,7 @@ func TestGeminiCandidateCount_PreservesNativeRequestAndGuardsTranslation(t *test
 		{"default", `"generationConfig":{}`, false},
 		{"one", `"generationConfig":{"candidateCount":1}`, false},
 		{"one-in-exponent-form", `"generationConfig":{"candidateCount":1e0}`, false},
+		{"fraction-rounds-to-one", `"generationConfig":{"candidateCount":1.00000000000000001}`, true},
 		{"two", `"generationConfig":{"candidateCount":2}`, true},
 		{"snake", `"generation_config":{"candidate_count":2}`, true},
 		{"mixed", `"generationConfig":{"candidate_count":2}`, true},
@@ -64,6 +65,7 @@ func TestGeminiCandidateCount_PreservesGenerationConfigWhenForcingEffort(t *test
 		{"empty canonical", `"generationConfig":{},"generation_config":{"candidateCount":2,"temperature":0.3}`, "generationConfig.candidateCount"},
 		{"disjoint configs", `"generationConfig":{"temperature":0.3},"generation_config":{"candidate_count":2}`, "generationConfig.candidate_count"},
 		{"same count in both configs", `"generationConfig":{"candidateCount":2,"temperature":0.3},"generation_config":{"candidate_count":2,"thinkingConfig":{"thinkingLevel":"high"}}`, "generationConfig.candidateCount"},
+		{"equivalent numeric count", `"generationConfig":{"candidateCount":2,"temperature":0.3},"generation_config":{"candidate_count":2.00e0}`, "generationConfig.candidateCount"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := []byte(`{"contents":[],` + tc.config + `}`)
@@ -91,6 +93,8 @@ func TestGeminiCandidateCount_RejectsAmbiguousConfigWhenForcingEffort(t *testing
 		`"generationConfig":{"candidateCount":1},"generation_config":{"candidateCount":2}`,
 		`"generationConfig":{},"generation_config":{"candidateCount":1,"candidate_count":2}`,
 		`"generationConfig":{"candidateCount":1},"generationConfig":{"candidateCount":2},"generation_config":{}`,
+		`"generationConfig":{"candidateCount":2,"maxOutputTokens":256},"generation_config":{"max_output_tokens":512}`,
+		`"generationConfig":{"responseJsonSchema":{"const":9007199254740992}},"generation_config":{"response_json_schema":{"const":9007199254740993}}`,
 	} {
 		env, err := ParseGemini([]byte(`{"contents":[],` + config + `}`))
 		require.NoError(t, err)
@@ -99,4 +103,19 @@ func TestGeminiCandidateCount_RejectsAmbiguousConfigWhenForcingEffort(t *testing
 		})
 		require.ErrorContains(t, err, "ambiguous Gemini generation config")
 	}
+}
+
+func TestGeminiCandidateCount_DeduplicatesEquivalentGenerationSettings(t *testing.T) {
+	const body = `{"contents":[],"generationConfig":{"maxOutputTokens":256,"responseJsonSchema":{"type":"number","enum":[0,2.00],"description":"a"}},"generation_config":{"max_output_tokens":2.56e2,"response_json_schema":{"description":"\u0061","enum":[-0,20e-1],"type":"number"}}}`
+	env, err := ParseGemini([]byte(body))
+	require.NoError(t, err)
+	prep, err := env.PrepareGemini(nil, EmitOptions{
+		TargetModel: "gemini-3.8-flash", TargetProvider: providers.ProviderGoogle, ForceReasoningEffort: "low",
+	})
+	require.NoError(t, err)
+	config := gjson.GetBytes(prep.Body, "generationConfig")
+	require.Equal(t, "256", config.Get("maxOutputTokens").Raw)
+	require.False(t, config.Get("max_output_tokens").Exists())
+	require.Equal(t, `{"type":"number","enum":[0,2.00],"description":"a"}`, config.Get("responseJsonSchema").Raw)
+	require.False(t, config.Get("response_json_schema").Exists())
 }
