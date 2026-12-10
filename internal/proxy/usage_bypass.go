@@ -186,7 +186,7 @@ func (s *Service) bypassToAnthropic(
 	ctx context.Context,
 	env *translate.RequestEnvelope,
 	feats translate.RoutingFeatures,
-	modelSwitched bool,
+	stripThinkingHistory bool,
 	requestStart time.Time,
 	requestID, externalID string,
 	turnType turntype.TurnType,
@@ -223,7 +223,7 @@ func (s *Service) bypassToAnthropic(
 		IncludeStreamUsage:       s.usageRequired(),
 		EnableExtendedContext:    shouldEnableExtendedContext(env.FullTokenEstimate(), outputReserve),
 		EnableServerSideFallback: s.rescueConfig.AnthropicServerSideFallbackEnabled(ctx),
-		ModelSwitched:            modelSwitched,
+		StripThinkingHistory:     stripThinkingHistory,
 		FastMode:                 fastModeForAttempt(ctx, decision.Model, decision.Provider),
 	}
 	prep, emitErr := routingpolicy.PrepareAnthropicForTurn(env, r.Header, opts, turnType)

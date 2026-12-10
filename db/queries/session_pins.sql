@@ -21,7 +21,7 @@ WHERE session_key = @session_key::bytea
     routing_strategy = @expected_routing_strategy::varchar
     OR (routing_strategy = '' AND @expected_routing_strategy::varchar NOT IN ('hmm_beta', 'hmm_qwen'))
   )
-  AND pinned_until > CURRENT_TIMESTAMP
+  AND pinned_until > (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
 RETURNING *;
 
 -- Upserts a pin, refreshing pinned_until on every hit (sliding TTL).
@@ -513,4 +513,4 @@ WHERE session_key = @session_key::bytea
 -- session.
 -- name: SweepExpiredSessionPins :exec
 DELETE FROM router.session_pins
-WHERE pinned_until < now() - interval '24 hours';
+WHERE pinned_until < (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - interval '24 hours';

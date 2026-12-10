@@ -60,10 +60,10 @@ func (t SessionTurn) UpgradeDecision(pin sessionpin.Pin, res TurnRoute) *Authori
 	}
 	if decision.Evidence.HasPin {
 		decision.Evidence.CacheCold = PinCacheCold(pin, decision.Evidence.PrefixBroken, t.Now())
-		_, pinPriced := HMMEffectiveInputUSDPer1M(pin.Model, inputTokens)
-		_, freshPriced := HMMEffectiveInputUSDPer1M(fresh.Model, inputTokens)
+		_, pinPriced := HMMEffectiveInputUSDPer1M(pin.Provider, pin.Model, inputTokens)
+		_, freshPriced := HMMEffectiveInputUSDPer1M(fresh.Provider, fresh.Model, inputTokens)
 		decision.Evidence.PricingKnown = pinPriced && freshPriced
-		decision.Evidence.MoreExpensive = t.Ports.Upgrade.FreshIsMoreExpensive(pin.Model, fresh.Model, inputTokens)
+		decision.Evidence.MoreExpensive = t.Ports.Upgrade.FreshIsMoreExpensive(pin, fresh, inputTokens)
 		if !pin.FirstPinnedAt.IsZero() {
 			age := PinAge(pin, t.Now())
 			decision.PinAgeSec = &age

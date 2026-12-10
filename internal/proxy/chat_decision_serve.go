@@ -57,7 +57,7 @@ func serveChatDecision(ctx context.Context, routeRes *routingpolicy.TurnRoute, t
 	s.setFeedbackLinkHeader(ctx, t.w, t.facts.InstallationID, t.facts.ExternalID, t.facts.RequestID, auth.UserIDFrom(ctx))
 
 	t.reqPricing, _ = catalog.PrimaryPriceFor(s.baselineFor(ctx, t.feats.Model))
-	t.actPricing, _ = catalog.PrimaryPriceFor(t.decision.Model)
+	t.actPricing, _ = servedPricing(t.decision.Provider, t.decision.Model, false)
 	t.decidedAt = s.clock.Now()
 	if !t.usageBypass {
 		t.recordDecision(ctx)
@@ -70,7 +70,7 @@ func serveChatDecision(ctx context.Context, routeRes *routingpolicy.TurnRoute, t
 		IncludeStreamUsage:       s.usageRequired(),
 		SessionAffinity:          sessionAffinityHint(routeRes.SessionKey),
 		EnableServerSideFallback: s.rescueConfig.AnthropicServerSideFallbackEnabled(ctx),
-		ModelSwitched:            routeRes.ModelSwitched(),
+		StripThinkingHistory:     routeRes.StripsAllThinkingHistory(),
 		EnableExtendedContext:    shouldEnableExtendedContext(t.env.FullTokenEstimate(), t.outputReserveOAI),
 	}
 	t.effortServed = s.resolveEffort(ctx, t.decision, t.opts.Capabilities, routeRes.EscalateEffort)

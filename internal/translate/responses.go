@@ -173,7 +173,7 @@ func ConvertResponsesToChatCompletions(original []byte) (ResponsesConversion, er
 	}
 
 	if tc := root.Get("tool_choice"); tc.Exists() && hasTools {
-		out["tool_choice"] = json.RawMessage(tc.Raw)
+		out["tool_choice"] = responsesToolChoiceToChat(tc)
 	}
 	if pt := root.Get("parallel_tool_calls"); pt.Exists() {
 		out["parallel_tool_calls"] = pt.Bool()

@@ -109,10 +109,9 @@ func (a seatAdmission) mayAdmit(ctx context.Context, provider, model string) boo
 		return false
 	}
 	pool, _ := credentials.ManagedSubscriptionProviderFromUpstream(provider, model)
-	enterpriseOverage := pool == subscriptions.ProviderClaude && (credentials.ClaudeEnterpriseOnly(ctx) || !a.verifiedPlanOnly && credentials.ClaudeEnterpriseEnabled(ctx))
 	return credentials.ManagedSeatCanCover(ctx, pool, a.now, func(candidate credentials.ManagedSubscriptionCandidate) bool {
 		switch {
-		case enterpriseOverage, pool == subscriptions.ProviderClaude && a.enterpriseSeat(ctx, candidate, provider, model):
+		case pool == subscriptions.ProviderClaude && a.claudeOverageSeat(ctx, candidate, provider, model):
 			return false
 		case credentials.RecordedQuotaExhausted(ctx, candidate, a.now):
 			return true
@@ -124,8 +123,18 @@ func (a seatAdmission) mayAdmit(ctx context.Context, provider, model string) boo
 	})
 }
 
-func (a seatAdmission) enterpriseSeat(ctx context.Context, candidate credentials.ManagedSubscriptionCandidate, provider, model string) bool {
-	return credentials.ClaudeEnterpriseEnabled(ctx) && a.claudePlans.SeatPlan(candidate.AccountID) == providers.SubscriptionPlanEnterprise && !a.seatDenied(ctx, candidate.AccountID, provider, model)
+func (a seatAdmission) claudeOverageSeat(ctx context.Context, candidate credentials.ManagedSubscriptionCandidate, provider, model string) bool {
+	if credentials.ClaudeEnterpriseOnly(ctx) {
+		return true
+	}
+	if a.seatDenied(ctx, candidate.AccountID, provider, model) {
+		return false
+	}
+	plan := a.claudePlans.SeatPlan(candidate.AccountID)
+	if a.verifiedPlanOnly {
+		return credentials.ClaudeSeatCarriesOverage(ctx, plan)
+	}
+	return credentials.ClaudeSeatMayCarryOverage(ctx, plan)
 }
 
 func (a seatAdmission) seatDenied(ctx context.Context, account, provider, model string) bool {

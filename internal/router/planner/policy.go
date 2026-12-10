@@ -135,12 +135,12 @@ func legacyEV(pin, fresh catalog.Pricing, tokens float64, pinCold bool, cfg EVCo
 		freshMult = fresh.EffectiveCacheReadMultiplier()
 		eviction = fresh.InputUSDPer1M * tokens * (1 - freshMult) / 1e6
 	}
-	perTurn := (pin.InputUSDPer1M*pinMult - fresh.InputUSDPer1M*freshMult) * tokens / 1e6
+	perTurn := (float64(pin.InputUSDPer1M*pinMult) - float64(fresh.InputUSDPer1M*freshMult)) * tokens / 1e6
 	return perTurn * float64(cfg.ExpectedRemainingTurns), eviction
 }
 
 func effectiveRate(p catalog.Pricing, k float64) float64 {
-	return p.InputUSDPer1M * (1 - k*(1-p.EffectiveCacheReadMultiplier())) / 1e6
+	return p.InputUSDPer1M * (1 - float64(k*(1-p.EffectiveCacheReadMultiplier()))) / 1e6
 }
 
 func correctedEV(pin, fresh catalog.Pricing, in Inputs, cfg EVConfig) (savings, eviction float64) {
@@ -149,7 +149,7 @@ func correctedEV(pin, fresh catalog.Pricing, in Inputs, cfg EVConfig) (savings, 
 	if in.PinCacheCold {
 		k = 0
 	}
-	perTurn := tokens*(effectiveRate(pin, k)-effectiveRate(fresh, k)) +
+	perTurn := float64(tokens*(effectiveRate(pin, k)-effectiveRate(fresh, k))) +
 		float64(in.PriorOutputTokens)*(pin.OutputUSDPer1M-fresh.OutputUSDPer1M)/1e6
 	if !in.PinCacheCold {
 		eviction = tokens * k * fresh.InputUSDPer1M *
@@ -175,18 +175,18 @@ func shadowCosts(pin, fresh catalog.Pricing, total, prefix float64, remaining in
 	prefix = min(max(prefix, 0), total)
 	tail := total - prefix
 	warm := func(p catalog.Pricing) float64 {
-		return (prefix*p.InputUSDPer1M*p.EffectiveCacheReadMultiplier() + tail*p.InputUSDPer1M) / 1e6
+		return (float64(prefix*p.InputUSDPer1M*p.EffectiveCacheReadMultiplier()) + float64(tail*p.InputUSDPer1M)) / 1e6
 	}
 	cold := func(p catalog.Pricing) float64 {
-		return (prefix*p.InputUSDPer1M*p.EffectiveCacheWriteMultiplier() + tail*p.InputUSDPer1M) / 1e6
+		return (float64(prefix*p.InputUSDPer1M*p.EffectiveCacheWriteMultiplier()) + float64(tail*p.InputUSDPer1M)) / 1e6
 	}
 	pinWarm, freshWarm := warm(pin), warm(fresh)
 	stayCurrent := pinWarm
 	if pinCold {
 		stayCurrent = cold(pin)
 	}
-	stay := stayCurrent + float64(remaining-1)*pinWarm
-	switchCost := cold(fresh) + float64(remaining-1)*freshWarm
+	stay := stayCurrent + float64(float64(remaining-1)*pinWarm)
+	switchCost := cold(fresh) + float64(float64(remaining-1)*freshWarm)
 	savings := stay - switchCost
 	if savings > threshold {
 		return OutcomeSwitch, savings, stay, switchCost
