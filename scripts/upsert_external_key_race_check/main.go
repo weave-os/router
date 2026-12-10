@@ -53,8 +53,6 @@ func fail(step string, err error) {
 	os.Exit(1)
 }
 
-// keyLister is the subset of pgx.Rows the listing loop needs, so the terminal
-// error check can be exercised without a live database.
 type keyLister interface {
 	Next() bool
 	Scan(dest ...any) error
@@ -62,11 +60,6 @@ type keyLister interface {
 	Close()
 }
 
-// printExternalKeys prints the installation's external keys and returns the
-// terminal iteration error. pgx reports a stream that dies mid-iteration only
-// through Rows.Err(): rows.Next() returns false on both a clean end of data and
-// a terminal error, so treating it as completion would print a truncated
-// inventory as though it were complete.
 func printExternalKeys(rows keyLister) error {
 	defer rows.Close()
 	for rows.Next() {
