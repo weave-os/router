@@ -67,23 +67,6 @@
                   "content": {
                     "parts": [
                       {
-                        "text": "✦ **Weave Router** → gemini-2.5-flash · best pick for this turn\n\n"
-                      }
-                    ],
-                    "role": "model"
-                  },
-                  "index": 0
-                }
-              ]
-            }
-          },
-          {
-            "data": {
-              "candidates": [
-                {
-                  "content": {
-                    "parts": [
-                      {
                         "text": "hi"
                       }
                     ],

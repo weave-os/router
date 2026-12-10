@@ -578,6 +578,7 @@ func TestGolden(t *testing.T) {
 	scenarios = append(scenarios, goldenServingChannelScenarios()...)
 	scenarios = append(scenarios, goldenDefaultOutputTokenScenarios()...)
 	scenarios = append(scenarios, goldenAntigravityScenarios()...)
+	scenarios = append(scenarios, goldenPoolSwitchNudgeScenarios()...)
 	scenarios = append(scenarios, goldenToolChoiceDowngradeScenarios()...)
 	for _, sc := range append(scenarios, goldenIngressScenarios()...) {
 		require.False(t, names[sc.name], "duplicate golden scenario %s", sc.name)
