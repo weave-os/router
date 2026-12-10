@@ -1272,6 +1272,9 @@ func configuredByokFeeRate() (float64, error) {
 	if err != nil || math.IsNaN(rate) || math.IsInf(rate, 0) {
 		return 0, errors.New("BYOK_FEE_RATE must be a finite number")
 	}
+	if rate < 0 {
+		return 0, errors.New("BYOK_FEE_RATE must not be negative")
+	}
 	if rate > billing.MaxByokFeeRate {
 		return 0, errors.New("BYOK_FEE_RATE must not exceed 1 (100%)")
 	}

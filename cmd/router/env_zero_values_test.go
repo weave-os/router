@@ -19,6 +19,10 @@ func TestConfiguredByokFeeRate(t *testing.T) {
 		_, err := configuredByokFeeRate()
 		require.EqualError(t, err, "BYOK_FEE_RATE must not exceed 1 (100%)")
 	}
+	t.Setenv("BYOK_FEE_RATE", "-0.05")
+	_, err := configuredByokFeeRate()
+	require.EqualError(t, err, "BYOK_FEE_RATE must not be negative")
+
 	for raw, want := range map[string]float64{"": 0, "0": 0, "0.01234": 0.01234, "1": 1} {
 		t.Setenv("BYOK_FEE_RATE", raw)
 		rate, err := configuredByokFeeRate()
