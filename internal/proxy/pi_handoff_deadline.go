@@ -11,13 +11,18 @@ import (
 
 const defaultHandoffPreparationTimeout = 5 * time.Second
 
-var handoffPreparationTimeout = defaultHandoffPreparationTimeout
+func handoffPreparationBudget(s *Service) time.Duration {
+	if s == nil || s.handoffPreparationTimeout <= 0 {
+		return defaultHandoffPreparationTimeout
+	}
+	return s.handoffPreparationTimeout
+}
 
-func boundHandoffPreparation(ctx context.Context) (context.Context, context.CancelFunc) {
+func boundHandoffPreparation(ctx context.Context, s *Service) (context.Context, context.CancelFunc) {
 	if !conversation.PreparingHandoff(ctx) {
 		return ctx, func() {}
 	}
-	return context.WithTimeout(ctx, handoffPreparationTimeout)
+	return context.WithTimeout(ctx, handoffPreparationBudget(s))
 }
 
 func handoffPreparationExpired(ctx context.Context, err error) bool {

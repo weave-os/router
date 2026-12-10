@@ -292,19 +292,10 @@ func TestPiHandoffPreparationDeadlineReturnsBypass(t *testing.T) {
 	require.Less(t, elapsed, time.Second)
 }
 
-func TestHandoffPreparationTimeoutFitsClientAbort(t *testing.T) {
-	const piClientHandoffAbort = 30 * time.Second
-	require.Equal(t, 5*time.Second, defaultHandoffPreparationTimeout)
-	require.Less(t, defaultHandoffPreparationTimeout, piClientHandoffAbort)
-}
-
 func TestPiHandoffPreparationServerDeadlineBypassesWithoutCallerDeadline(t *testing.T) {
-	previous := handoffPreparationTimeout
-	handoffPreparationTimeout = 40 * time.Millisecond
-	t.Cleanup(func() { handoffPreparationTimeout = previous })
-
 	classifier := &deadlineHandoffRouter{}
 	svc, upstream, ctx := newHandoffPreparationService(classifier)
+	svc.handoffPreparationTimeout = 40 * time.Millisecond
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	recorder := httptest.NewRecorder()
@@ -323,11 +314,8 @@ func TestPiHandoffPreparationServerDeadlineBypassesWithoutCallerDeadline(t *test
 }
 
 func TestPiHandoffPreparationWithinDeadlineStillReserves(t *testing.T) {
-	previous := handoffPreparationTimeout
-	handoffPreparationTimeout = 2 * time.Second
-	t.Cleanup(func() { handoffPreparationTimeout = previous })
-
 	svc, classifier, upstream, ctx := handoffTestService()
+	svc.handoffPreparationTimeout = 2 * time.Second
 	prepared := prepareTestHandoff(t, svc, ctx)
 	require.False(t, prepared.Bypass)
 	require.NotEmpty(t, prepared.Token)

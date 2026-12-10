@@ -30,7 +30,7 @@ type routeTurnRequest struct {
 
 func routeTurn(ctx context.Context, s *Service, clock auth.Clock, log *slog.Logger, turn routeTurnRequest, route func(routeCtx context.Context) (routingpolicy.TurnRoute, error)) (routingpolicy.TurnRoute, int64, error) {
 	routeCtx, routeSpan := spans.StartRoutingSpan(ctx, turn.Failure.Strategy, turn.Request)
-	routeCtx, stopPreparation := boundHandoffPreparation(routeCtx)
+	routeCtx, stopPreparation := boundHandoffPreparation(routeCtx, s)
 	defer stopPreparation()
 	routeRes, err := route(routeCtx)
 	if err == nil {
