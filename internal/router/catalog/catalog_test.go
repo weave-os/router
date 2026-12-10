@@ -163,8 +163,17 @@ func TestServedPriceFor_PrefersServedProviderBinding(t *testing.T) {
 	for _, provider := range []string{"", "no-such-provider"} {
 		fallback, ok := ServedPriceFor(provider, "deepseek/deepseek-v4-flash")
 		require.True(t, ok, "provider %q must fall back to the primary binding", provider)
-		assert.Equal(t, primary, fallback)
+		assert.Equal(t, primary.WithoutInferenceGeoPremium(), fallback)
 	}
+
+	anthropicPrimary, ok := PrimaryPriceFor("claude-sonnet-5")
+	require.True(t, ok)
+	require.Positive(t, anthropicPrimary.USInferenceGeoMultiplier, "fixture primary binding must carry the geo premium")
+	fallback, ok := ServedPriceFor("no-such-provider", "claude-sonnet-5")
+	require.True(t, ok)
+	assert.Equal(t, anthropicPrimary.WithoutInferenceGeoPremium(), fallback,
+		"a borrowed primary price must not carry the first-party US inference premium")
+	assert.Equal(t, anthropicPrimary.InputUSDPer1M, fallback.InputUSDPer1M)
 
 	_, ok = ServedPriceFor(providers.ProviderWafer, "no-such-model")
 	assert.False(t, ok)

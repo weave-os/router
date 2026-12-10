@@ -302,7 +302,8 @@ func ServedPriceFor(provider, id string) (Pricing, bool) {
 	if price, ok := PriceFor(provider, id); ok {
 		return price, true
 	}
-	return PrimaryPriceFor(id)
+	price, ok := PrimaryPriceFor(id)
+	return price.WithoutInferenceGeoPremium(), ok
 }
 
 func TierFor(id string) Tier {
