@@ -37,6 +37,10 @@ type RoutingFeatures struct {
 	LastPreview string
 
 	OnlyUserMessageText string
+
+	// OnlyUserMessageTextAuthoritative is true when user text was present, even if
+	// client-injected content was deliberately removed and the safe result is empty.
+	OnlyUserMessageTextAuthoritative bool
 }
 
 func (e *RequestEnvelope) FullTokenEstimate() int {
@@ -129,16 +133,19 @@ func (e *RequestEnvelope) anthropicRoutingFeatures() RoutingFeatures {
 
 	msgs := gjson.GetBytes(e.body, "messages")
 	var (
-		msgCount  int
-		lastMsg   gjson.Result
-		onlyUserB strings.Builder
+		msgCount                  int
+		lastMsg                   gjson.Result
+		onlyUserB                 strings.Builder
+		onlyUserTextAuthoritative bool
 	)
 	msgs.ForEach(func(_, msg gjson.Result) bool {
 		msgCount++
 		appendText(&b, contentTextGJSON(msg.Get("content")))
 		lastMsg = msg
 		if msg.Get("role").String() == "user" {
-			if text := userPromptTextGJSON(msg.Get("content")); text != "" {
+			content := msg.Get("content")
+			onlyUserTextAuthoritative = onlyUserTextAuthoritative || hasUserPromptTextGJSON(content)
+			if text := userPromptTextWithClientWrappers(content, true); text != "" {
 				appendText(&onlyUserB, text)
 			}
 		}
@@ -148,14 +155,15 @@ func (e *RequestEnvelope) anthropicRoutingFeatures() RoutingFeatures {
 
 	imageCount := e.ImageCount()
 	feats := RoutingFeatures{
-		Tokens:       len(text) / 4,
-		Model:        e.Model(),
-		HasTools:     e.HasTools(),
-		HasImages:    imageCount > 0,
-		ImageCount:   imageCount,
-		PromptText:   text,
-		MessageCount: msgCount,
-		MaxTokens:    intGJSON(gjson.GetBytes(e.body, "max_tokens")),
+		Tokens:                           len(text) / 4,
+		Model:                            e.Model(),
+		HasTools:                         e.HasTools(),
+		HasImages:                        imageCount > 0,
+		ImageCount:                       imageCount,
+		PromptText:                       text,
+		MessageCount:                     msgCount,
+		MaxTokens:                        intGJSON(gjson.GetBytes(e.body, "max_tokens")),
+		OnlyUserMessageTextAuthoritative: onlyUserTextAuthoritative,
 	}
 
 	if msgCount > 0 {
@@ -419,13 +427,34 @@ func userPromptTextGJSON(content gjson.Result) string {
 	return userPromptTextWithClientWrappers(content, false)
 }
 
+func hasUserPromptTextGJSON(content gjson.Result) bool {
+	if !content.Exists() {
+		return false
+	}
+	if content.Type == gjson.String {
+		return content.String() != ""
+	}
+	if !content.IsArray() {
+		return false
+	}
+	found := false
+	content.ForEach(func(_, block gjson.Result) bool {
+		if block.Get("type").String() != "tool_result" && block.Get("text").String() != "" {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
 func userPromptTextWithClientWrappers(content gjson.Result, normalizeKnownWrappers bool) string {
 	if !content.Exists() {
 		return ""
 	}
 	if content.Type == gjson.String {
 		if normalizeKnownWrappers {
-			return WithoutLeadingClientInjectedText(content.String())
+			return stripLeadingClientInjectedTextForRouting(content.String())
 		}
 		return content.String()
 	}
@@ -445,7 +474,7 @@ func userPromptTextWithClientWrappers(content gjson.Result, normalizeKnownWrappe
 			if !normalizeKnownWrappers {
 				return true
 			}
-			text = WithoutLeadingClientInjectedText(text)
+			text = stripLeadingClientInjectedTextForRouting(text)
 			if text == "" {
 				return true
 			}
@@ -457,6 +486,38 @@ func userPromptTextWithClientWrappers(content gjson.Result, normalizeKnownWrappe
 		return true
 	})
 	return b.String()
+}
+
+// stripLeadingClientInjectedTextForRouting is deliberately separate from
+// WithoutLeadingClientInjectedText: routing requires fail-closed handling,
+// while other callers retain the legacy transcript/task-domain semantics.
+// stripLeadingClientInjectedTextForRouting removes client-injected wrappers
+// from the routing-only view. A quoted-result block is different: its body is
+// arbitrary background-task output and may contain the same closing tags as
+// the outer wrapper. There is no trustworthy textual boundary to extract a
+// suffix from, so discard that entire block. The caller still processes later
+// independent Anthropic text blocks.
+func stripLeadingClientInjectedTextForRouting(text string) string {
+	remainder := text
+	stripped := false
+	for {
+		trimmed := strings.TrimLeft(remainder, " \t\r\n")
+		if !isClaudeCodeInjectedBlock(trimmed) {
+			if stripped {
+				return strings.TrimSpace(remainder)
+			}
+			return remainder
+		}
+		if strings.HasPrefix(trimmed, "</summary>\n<result>") {
+			return ""
+		}
+		blockEnd := leadingClaudeCodeInjectedBlockEnd(trimmed)
+		if blockEnd == 0 {
+			return ""
+		}
+		remainder = trimmed[blockEnd:]
+		stripped = true
+	}
 }
 
 var claudeCodeInjectedBlockPrefixes = []string{
@@ -481,6 +542,9 @@ func isClaudeCodeInjectedBlock(text string) bool {
 	return false
 }
 
+// leadingClaudeCodeInjectedBlockEnd is the legacy shared parser used by
+// task-domain, escalation, and transcript features. Keep its historical
+// semantics isolated from the stricter routing-only parser above.
 func leadingClaudeCodeInjectedBlockEnd(trimmed string) int {
 	if strings.HasPrefix(trimmed, "</summary>\n<result>") {
 		resultEnd := strings.Index(trimmed, "</result>")
