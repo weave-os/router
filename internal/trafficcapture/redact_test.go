@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"testing"
 
@@ -110,7 +111,7 @@ func TestRedactURLError_JoinedAndCustomWrappers(t *testing.T) {
 		})
 	})
 
-	t.Run("custom_outer_wrapper_retains_errors_as_while_redacting_url_error", func(t *testing.T) {
+	t.Run("custom_outer_wrapper_cannot_leak_original_chain_via_errors_as", func(t *testing.T) {
 		outer := &customOuterError{
 			code: "E_UPSTREAM",
 			inner: &url.Error{
@@ -126,8 +127,12 @@ func TestRedactURLError_JoinedAndCustomWrappers(t *testing.T) {
 		assert.ErrorIs(t, redacted, context.DeadlineExceeded)
 
 		var matchedOuter *customOuterError
-		require.ErrorAs(t, redacted, &matchedOuter)
-		assert.Equal(t, "E_UPSTREAM", matchedOuter.code)
+		assert.False(t, errors.As(redacted, &matchedOuter), "unredacted outer wrapper must not be recoverable")
+
+		var matchedNetErr net.Error
+		require.ErrorAs(t, redacted, &matchedNetErr)
+		assert.True(t, matchedNetErr.Timeout())
+		assert.NotContains(t, matchedNetErr.Error(), "custom-secret")
 
 		var matchedURL *url.Error
 		require.ErrorAs(t, redacted, &matchedURL)

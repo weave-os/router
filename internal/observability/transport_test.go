@@ -96,6 +96,7 @@ func TestTracingTransportRedactsQueryCredentialsFromSpans(t *testing.T) {
 	require.NoError(t, resp.Body.Close())
 
 	assert.Equal(t, "https://generativelanguage.googleapis.com/v1beta/models/gemini:generateContent?key=AIzaSecret123&alt=sse", seenURL, "upstream must still receive the real URL")
+	assert.Equal(t, seenURL, req.URL.String(), "tracing must leave the original request URL unchanged")
 	assert.NotEmpty(t, seenTraceparent, "trace context must still propagate")
 
 	ended := recorder.Ended()

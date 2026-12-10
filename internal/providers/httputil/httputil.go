@@ -17,6 +17,7 @@ import (
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/timing"
+	"weave-os/router/internal/trafficcapture"
 )
 
 const FlushChunk = 4 * 1024
@@ -190,12 +191,56 @@ func newTransport(dialTimeout, tlsTimeout, responseHeaderTimeout time.Duration, 
 
 var ErrRefusedRedirect = errors.New("upstream returned a redirect, which is not followed")
 
+const refusedRedirectPlaceholderLocation = "https://refused-redirect.invalid/"
+
+type redirectSanitizingRoundTripper struct {
+	base http.RoundTripper
+}
+
+func (t *redirectSanitizingRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.base.RoundTrip(req)
+	if err != nil || resp == nil || !isRedirectStatus(resp.StatusCode) {
+		return resp, err
+	}
+	location := resp.Header.Get("Location")
+	if location == "" {
+		return resp, nil
+	}
+	if !validRedirectLocation(resp, location) {
+		resp.Header.Set("Location", refusedRedirectPlaceholderLocation)
+		return resp, nil
+	}
+	if redacted := trafficcapture.RedactURL(location); redacted != location {
+		resp.Header.Set("Location", redacted)
+	}
+	return resp, nil
+}
+
+func isRedirectStatus(status int) bool {
+	switch status {
+	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+		return true
+	default:
+		return false
+	}
+}
+
+func validRedirectLocation(resp *http.Response, location string) bool {
+	if resp.Request != nil && resp.Request.URL != nil {
+		_, err := resp.Location()
+		return err == nil
+	}
+	_, err := url.Parse(location)
+	return err == nil
+}
+
 func NewClient(transport http.RoundTripper) *http.Client {
 	if transport == nil {
 		transport = http.DefaultTransport
 	}
 	transport = &trafficCaptureRoundTripper{transport: transport}
-	return &http.Client{Transport: observability.NewTracingTransport(transport), CheckRedirect: refuseRedirect}
+	transport = &redirectSanitizingRoundTripper{base: observability.NewTracingTransport(transport)}
+	return &http.Client{Transport: transport, CheckRedirect: refuseRedirect}
 }
 
 func refuseRedirect(*http.Request, []*http.Request) error {

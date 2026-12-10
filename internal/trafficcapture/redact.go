@@ -75,7 +75,6 @@ func RedactRequestError(err error) string {
 
 type redactedSingleError struct {
 	message string
-	outer   error
 	cause   error
 }
 
@@ -85,13 +84,6 @@ func (e *redactedSingleError) Error() string {
 
 func (e *redactedSingleError) Unwrap() error {
 	return e.cause
-}
-
-func (e *redactedSingleError) As(target any) bool {
-	if _, isURLError := target.(**url.Error); isURLError {
-		return false
-	}
-	return errors.As(e.outer, target)
 }
 
 type redactedMultiError struct {
@@ -169,7 +161,6 @@ func redactSingleURLError(outer, inner error) (bool, error) {
 	}
 	return true, &redactedSingleError{
 		message: replaceRedactedMessage(outer.Error(), inner, redactedInner),
-		outer:   outer,
 		cause:   redactedInner,
 	}
 }
