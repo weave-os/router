@@ -1113,4 +1113,108 @@ lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
 assert lines.index("# --- END OTHER TOOL ---") < lines.index("# >>> weave-router managed (do not edit between markers) >>>")
 PY
 
+# ---------- project scope: symlinked skills paths skip, never abort ----------
+
+# The Codex skills are optional helpers, so a symlink under .codex/skills must
+# not exit the way config/keys do: that strands the config rewrite already on
+# disk and skips the .gitignore update and verification. Nothing is written
+# through the link, in any of these shapes.
+run_project_install() { # run_project_install <project> <home>
+  local project="$1" home="$2" status=0
+  git -C "$project" init -q 2>/dev/null || true
+  ( cd "$project" && HOME="$home" PATH="$test_path" WEAVE_ROUTER_KEY="rk_test_key" NO_COLOR=1 \
+      bash "$installer" --codex --scope project --quiet --base-url http://127.0.0.1:9 \
+      >"$work/project.log" 2>&1 ) || status=$?
+  return "$status"
+}
+
+# A per-skill dir symlink: that skill is skipped, the rest install, the
+# external dir stays empty, and the run reaches the .gitignore update.
+per_skill_project="$work/project-per-skill"
+per_skill_home="$work/home-per-skill"
+per_skill_outside="$work/per-skill-outside"
+mkdir -p "$per_skill_project/.codex/skills" "$per_skill_home" "$per_skill_outside"
+ln -s "$per_skill_outside" "$per_skill_project/.codex/skills/force-model"
+run_project_install "$per_skill_project" "$per_skill_home" \
+  || fail "a symlinked per-skill dir aborted the project install"
+grep -Fq "$per_skill_project/.codex/skills/force-model is a symlink (-> $per_skill_outside)" "$work/project.log" \
+  || fail "the skipped per-skill symlink was not named with its target"
+[ -z "$(ls -A "$per_skill_outside")" ] \
+  || fail "install wrote through a symlinked per-skill dir"
+[ -L "$per_skill_project/.codex/skills/force-model" ] \
+  || fail "install replaced the per-skill symlink"
+[ -f "$per_skill_project/.codex/skills/fm/SKILL.md" ] \
+  || fail "skills beside a symlinked one were not installed"
+grep -qxF '.codex/config.toml' "$per_skill_project/.gitignore" \
+  || fail "a symlinked per-skill dir skipped the .gitignore update"
+
+# A per-skill FILE symlink: only that file is skipped; the skill's directory
+# and the other skills still land.
+per_file_project="$work/project-per-file"
+per_file_home="$work/home-per-file"
+per_file_outside="$work/per-file-outside"
+mkdir -p "$per_file_project/.codex/skills/force-model" "$per_file_home"
+printf '%s\n' 'do not touch me' >"$per_file_outside"
+ln -s "$per_file_outside" "$per_file_project/.codex/skills/force-model/SKILL.md"
+run_project_install "$per_file_project" "$per_file_home" \
+  || fail "a symlinked SKILL.md aborted the project install"
+grep -Fq "symlink" "$work/project.log" \
+  || fail "a symlinked SKILL.md was not reported"
+[ "$(cat "$per_file_outside")" = "do not touch me" ] \
+  || fail "install wrote through a symlinked SKILL.md"
+[ -f "$per_file_project/.codex/skills/fm/SKILL.md" ] \
+  || fail "skills beside a symlinked SKILL.md were not installed"
+grep -qxF '.codex/config.toml' "$per_file_project/.gitignore" \
+  || fail "a symlinked SKILL.md skipped the .gitignore update"
+
+# A symlinked emit.sh: the prompt skill still installs; only the script is
+# left alone, never written through.
+emit_project="$work/project-emit"
+emit_home="$work/home-emit"
+emit_outside="$work/emit-outside"
+mkdir -p "$emit_project/.codex/skills/force-model/scripts" "$emit_home"
+printf '%s\n' '#!/usr/bin/env bash' 'echo outside' >"$emit_outside"
+chmod +x "$emit_outside"
+ln -s "$emit_outside" "$emit_project/.codex/skills/force-model/scripts/emit.sh"
+run_project_install "$emit_project" "$emit_home" \
+  || fail "a symlinked emit.sh aborted the project install"
+grep -Fq "emit.sh is a symlink" "$work/project.log" \
+  || fail "a symlinked emit.sh was not reported"
+[ "$(cat "$emit_outside")" = "#!/usr/bin/env bash
+echo outside" ] \
+  || fail "install wrote through a symlinked emit.sh"
+grep -Fq "weave-router managed force-model skill" "$emit_project/.codex/skills/force-model/SKILL.md" \
+  || fail "the skill was not installed around a symlinked emit.sh"
+
+# The whole skills dir symlinked: same skip, one warning. install_build_skill
+# refuses a symlinked .codex/skills in project scope until its own fix lands,
+# so this case runs the installer from a tree without install/skills/ — the
+# shape a `curl | sh` install already has — to pin that THIS path completes:
+# skills skipped, warning printed, .gitignore updated, exit 0.
+whole_project="$work/project-whole"
+whole_home="$work/home-whole"
+whole_outside="$work/whole-outside"
+whole_installer="$work/installer-noskills"
+mkdir -p "$whole_project/.codex" "$whole_home" "$whole_outside"
+git -C "$whole_project" init -q
+# Copy the install tree under test (INSTALLER may point elsewhere) so this
+# case follows the same red/green as the rest of the suite.
+cp -R "$(dirname "$installer")" "$whole_installer"
+rm -rf "$whole_installer/skills"
+ln -s "$whole_outside" "$whole_project/.codex/skills"
+( cd "$whole_project" && HOME="$whole_home" PATH="$test_path" WEAVE_ROUTER_KEY="rk_test_key" NO_COLOR=1 \
+    bash "$whole_installer/install.sh" --codex --scope project --quiet --base-url http://127.0.0.1:9 \
+    >"$work/project.log" 2>&1 ) \
+  || fail "a symlinked .codex/skills aborted the project install"
+grep -Fq "$whole_project/.codex/skills is a symlink (-> $whole_outside)" "$work/project.log" \
+  || fail "the symlinked skills dir was not named with its target"
+[ -z "$(ls -A "$whole_outside")" ] \
+  || fail "install wrote through a symlinked .codex/skills"
+[ -L "$whole_project/.codex/skills" ] \
+  || fail "install replaced the .codex/skills symlink"
+grep -qxF '.codex/config.toml' "$whole_project/.gitignore" \
+  || fail "a symlinked .codex/skills skipped the .gitignore update"
+[ -f "$whole_project/.codex/config.toml" ] \
+  || fail "the Codex config was not written beside a symlinked skills dir"
+
 echo "Codex installer routing regression tests passed"

@@ -504,6 +504,33 @@ else
 fi
 check "the symlink target is left untouched" "/etc/passwd" "$(readlink "$sym/.claude/commands/fm.md")"
 
+# A symlinked commands DIRECTORY is a different case: the slash commands are
+# optional helpers, so one link must not abort the run before the .gitignore
+# update and verification. Nothing is written through the link.
+sym_dir="$work/sym-dir"
+mkdir -p "$sym_dir/.claude" "$sym_dir/.agents/commands"
+( cd "$sym_dir" && git init -q . )
+ln -s ../.agents/commands "$sym_dir/.claude/commands"
+sym_dir_home="$work/claude-sym-dir"; mkdir -p "$sym_dir_home"
+sym_dir_status=0
+( cd "$sym_dir" && env ${XDG_CONFIG_HOME:+XDG_CONFIG_HOME="$XDG_CONFIG_HOME"} \
+    HOME="$sym_dir_home" PATH="$test_path" WEAVE_ROUTER_KEY="rk_test_key" NO_COLOR=1 \
+    bash "$installer" --claude --scope project --quiet --base-url http://127.0.0.1:9 \
+    >"$work/out.log" 2>&1 ) || sym_dir_status=$?
+check "a symlinked commands dir does not abort the project install" "0" "$sym_dir_status"
+if grep -Fq ".claude/commands is a symlink" "$work/out.log"; then
+  ok "the skipped commands dir is named in a warning"
+else
+  no "the skipped commands dir is named in a warning" "a warning naming the path" \
+    "$(grep -F 'symlink' "$work/out.log" | tr '\n' ' ')"
+fi
+check "nothing is written through the symlinked commands dir" "" "$(ls -A "$sym_dir/.agents/commands" | tr '\n' ' ')"
+check "the commands symlink is left in place" "../.agents/commands" "$(readlink "$sym_dir/.claude/commands")"
+check "the install still wrote settings.json" "present" \
+  "$([ -f "$sym_dir/.claude/settings.json" ] && echo present || echo absent)"
+check "the .gitignore update still ran" "present" \
+  "$([ -f "$sym_dir/.gitignore" ] && grep -qxF '.claude/settings.local.json' "$sym_dir/.gitignore" && echo present || echo absent)"
+
 printf '\nuninstall\n'
 
 run_uninstall "$cc_home" --claude --scope user
