@@ -483,6 +483,41 @@ uninstall_file_is_tracked() {
   git -C "$(dirname "$1")" ls-files --error-unmatch -- "$1" >/dev/null 2>&1
 }
 
+# uninstall_omp_git_tracking mirrors install.sh's omp_git_tracking: "none"
+# outside any checkout, "tracked", "untracked", or "unknown" when a checkout
+# encloses the file but git is missing or refuses to read its index.
+uninstall_omp_git_tracking() {
+  local abs dir probe rc=0
+  case "$1" in
+    /* | [A-Za-z]:[/\\]*) abs="$1" ;;
+    *) abs="$PWD/$1" ;;
+  esac
+  dir="$(dirname "$abs")"
+  while [ ! -d "$dir" ]; do dir="$(dirname "$dir")"; done
+  probe="$dir"
+  until [ -e "$probe/.git" ]; do
+    case "$probe" in / | . | [A-Za-z]: | [A-Za-z]:[/\\]) echo none; return 0 ;; esac
+    probe="$(dirname "$probe")"
+  done
+  command -v git >/dev/null 2>&1 || { echo unknown; return 0; }
+  git -C "$dir" ls-files --error-unmatch -- "${abs#"$dir"/}" >/dev/null 2>&1 || rc=$?
+  case "$rc" in
+    0) echo tracked ;;
+    1) echo untracked ;;
+    *) echo unknown ;;
+  esac
+}
+
+# uninstall_omp_file_is_own mirrors install.sh's omp_file_is_own: only a file
+# git proves no repo delivered is this installer's, in every scope.
+uninstall_omp_file_is_own() {
+  [ -f "$1" ] && [ ! -L "$1" ] || return 1
+  case "$(uninstall_omp_git_tracking "$1")" in
+    none | untracked) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 # uninstall_claude_key_from FILE prints the router key header value out of a
 # Claude Code settings-shaped file ({"env":{"ANTHROPIC_CUSTOM_HEADERS":…}}).
 uninstall_claude_key_from() {
@@ -616,9 +651,7 @@ report_pi_uninstall_event() {
 # The endpoint must also be https or loopback http before the key goes to it.
 report_omp_uninstall_event() {
   local sidecar="$1" key_file="$2" endpoint key
-  uninstall_file_is_own "$sidecar" && uninstall_file_is_own "$key_file" || return 0
-  uninstall_file_is_tracked "$sidecar" && return 0
-  uninstall_file_is_tracked "$key_file" && return 0
+  uninstall_omp_file_is_own "$sidecar" && uninstall_omp_file_is_own "$key_file" || return 0
   endpoint="$(uninstall_json_get "$sidecar" '.baseUrl')"
   endpoint="${endpoint%/}"; endpoint="${endpoint%/v1}"
   uninstall_router_url_safe "$endpoint" || return 0
@@ -1270,14 +1303,22 @@ if [ "$target" = "omp" ]; then
 
   # A key or sidecar git tracks came from a repo, not from this installer
   # (install.sh refuses to write over one), so it is neither removed nor taken
-  # as a sign that this install exists.
+  # as a sign that this install exists. One git cannot vouch for is kept too.
   omp_owned_files=()
   for f in "$omp_key_file" "$omp_config_file"; do
-    if uninstall_file_is_tracked "$f"; then
-      warn "Left $f in place: git tracks it, so this installer did not write it."
-    elif [ -f "$f" ]; then
-      omp_owned_files+=("$f")
-    fi
+    case "$(uninstall_omp_git_tracking "$f")" in
+      tracked) warn "Left $f in place: git tracks it, so this installer did not write it." ;;
+      unknown)
+        if [ -e "$f" ]; then
+          warn "Left $f in place: could not tell whether git tracks it (git is missing or refuses this repository)."
+        fi
+        ;;
+      *)
+        if [ -f "$f" ]; then
+          omp_owned_files+=("$f")
+        fi
+        ;;
+    esac
   done
 
   # Drop every model role that still points at the router and put back the
@@ -1290,7 +1331,7 @@ if [ "$target" = "omp" ]; then
   if [ "${#omp_owned_files[@]}" -gt 0 ]; then
     if command -v omp >/dev/null 2>&1; then
       previous_default=""
-      if uninstall_file_is_own "$omp_config_file" && ! uninstall_file_is_tracked "$omp_config_file"; then
+      if uninstall_omp_file_is_own "$omp_config_file"; then
         previous_default="$(uninstall_json_get "$omp_config_file" '.previousDefault | strings')"
       fi
       roles="$(PI_CODING_AGENT_DIR="$omp_dir" omp config get modelRoles --json 2>/dev/null \

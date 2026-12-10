@@ -318,7 +318,9 @@ installed once for every scope and stays loaded in every omp session; it only
 routes where a `weave/` model is selected. Launch omp against the project
 files with `PI_CODING_AGENT_DIR=<repo>/.omp/agent omp` (PowerShell:
 `$env:PI_CODING_AGENT_DIR="<repo>\.omp\agent"; omp`). Both refuse to install
-when git tracks the key, `weave-router.json` or `config.yml` there.
+when git tracks the key, `weave-router.json` or `config.yml` there, or when
+the directory is inside a checkout git can't read (git missing, or a repository
+git refuses, such as one another user owns).
 
 `off`, `on` and `status` are not supported for omp (`off --omp` exits 2).
 `npx @weave-os/router --uninstall --omp` drops `weave/` model roles, restores
@@ -326,8 +328,8 @@ the saved default, and removes the key and endpoint files; only a user-scope
 uninstall also removes the omp plugin. Project and `--dir` uninstalls leave it
 installed and say so. If omp can't read or update its `modelRoles`, nothing is
 removed. Without `omp` on `PATH`, only the key and endpoint files are removed,
-with a warning that the roles (and the plugin) remain. Files git tracks are
-never removed.
+with a warning that the roles (and the plugin) remain. Files git tracks, or
+can't vouch for inside a checkout, are never removed.
 
 **Onboarding flow for a new teammate (any target):**
 

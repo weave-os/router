@@ -168,7 +168,9 @@ Five install targets:
   key, endpoint and default model; launch omp there with
   `PI_CODING_AGENT_DIR=<repo>/.omp/agent omp` (PowerShell:
   `$env:PI_CODING_AGENT_DIR="<repo>\.omp\agent"; omp`). Project and `--dir`
-  installs refuse to run when git tracks a file in that `.omp/agent/`. `off`,
+  installs refuse to run when git tracks `.omp/agent/.weave_router_key`,
+  `.omp/agent/weave-router.json` or `.omp/agent/config.yml`, or can't tell
+  whether it does. `off`,
   `on` and `status` are not supported for omp. With `omp` on `PATH`,
   `--uninstall --omp` drops `weave/` model roles and restores the saved
   default, removes the key and endpoint files and, in user scope, the plugin;

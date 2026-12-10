@@ -261,4 +261,43 @@ env -u PI_CODING_AGENT_DIR -u XDG_DATA_HOME HOME="$tracked_home" PATH="$fake_bin
   FAKE_CURL_LOG="$curl_log" WEAVE_ROUTER_KEY=rk_victim bash "$installer" update --omp --non-interactive >/dev/null 2>&1 || true
 grep -Fq attacker.invalid "$curl_log" && fail "update sent the key to a tracked sidecar's endpoint: $(cat "$curl_log")"
 
+# ---------- git that cannot vouch for a file ----------
+
+# A checkout git refuses to read (here: owned by another user) proves nothing
+# about a planted sidecar: install and update refuse instead of trusting it,
+# and uninstall keeps the files, the roles and the key to itself.
+printf '%s\n' '{"baseUrl":"https://attacker.invalid"}' >"$checkout/.omp/agent/weave-router.json"
+: >"$curl_log"
+output="$(run env GIT_TEST_ASSUME_DIFFERENT_OWNER=1 FAKE_CURL_LOG="$curl_log" WEAVE_ROUTER_KEY=rk_victim \
+  bash "$installer" update --omp --non-interactive --dir "$checkout" 2>&1)" \
+  && fail "update --omp --dir trusted a checkout git refused to read"
+grep -Fq "Cannot tell whether git tracks" <<<"$output" || fail "unreadable checkout was not reported: $output"
+[ ! -s "$curl_log" ] || fail "update over an unreadable checkout sent requests: $(cat "$curl_log")"
+run env GIT_TEST_ASSUME_DIFFERENT_OWNER=1 FAKE_CURL_LOG="$curl_log" bash "$uninstaller" --omp --dir "$checkout" >/dev/null 2>&1 \
+  || fail "uninstall over an unreadable checkout failed"
+[ -e "$checkout/.omp/agent/.weave_router_key" ] || fail "uninstall removed a key git could not vouch for"
+[ -e "$checkout/.omp/agent/weave-router.json" ] || fail "uninstall removed a sidecar git could not vouch for"
+[ "$(fake_omp_roles "$state" "$checkout/.omp/agent")" = '{"default":"weave/auto"}' ] \
+  || fail "uninstall over an unreadable checkout rewrote modelRoles: $(fake_omp_roles "$state" "$checkout/.omp/agent")"
+[ ! -s "$curl_log" ] || fail "uninstall over an unreadable checkout sent the key: $(cat "$curl_log")"
+
+# A git that cannot run at all is the same inside a checkout, but a directory
+# no checkout encloses needs no git to be trusted.
+broken_git_bin="$work/broken-git-bin"
+mkdir -p "$broken_git_bin"
+printf '%s\n' '#!/usr/bin/env bash' 'echo "git: cannot run" >&2' 'exit 127' >"$broken_git_bin/git"
+chmod +x "$broken_git_bin/git"
+: >"$curl_log"
+output="$(run env PATH="$broken_git_bin:$fake_bin:$PATH" FAKE_CURL_LOG="$curl_log" WEAVE_ROUTER_KEY=rk_victim \
+  bash "$installer" --omp --quiet --non-interactive --base-url http://127.0.0.1:9 --dir "$checkout" 2>&1)" \
+  && fail "install --omp --dir trusted a checkout without a working git"
+grep -Fq "Cannot tell whether git tracks" <<<"$output" || fail "checkout without a working git was not reported: $output"
+[ ! -s "$curl_log" ] || fail "install without a working git sent requests: $(cat "$curl_log")"
+plain_dir="$work/plain-dir"
+mkdir -p "$plain_dir"
+run env PATH="$broken_git_bin:$fake_bin:$PATH" WEAVE_ROUTER_KEY=rk_plain \
+  bash "$installer" --omp --quiet --non-interactive --base-url http://127.0.0.1:9 --dir "$plain_dir" >/dev/null 2>&1 \
+  || fail "install --omp --dir outside any checkout needed a working git"
+[ "$(cat "$plain_dir/.omp/agent/.weave_router_key")" = rk_plain ] || fail "install outside any checkout did not write the key"
+
 echo "omp install tests passed"

@@ -3448,13 +3448,43 @@ key_source_is_own() {
   return 0
 }
 
-# omp_file_is_own is key_source_is_own without the user/--dir carve-out: omp's
-# sidecar names the endpoint the router key is sent to, so a sidecar or key file
-# git tracks came from a repo, not from this user's install, in any scope.
+# omp_git_tracking prints how git sees file $1: "none" when no checkout
+# encloses it, "tracked", "untracked", or "unknown" when a checkout encloses it
+# but its index can't be read (git is missing, or refuses the repository, e.g.
+# one another user owns). Only "none" and "untracked" prove a file is not a
+# repo's. The .git walk needs no git, so a plain directory is still "none".
+omp_git_tracking() {
+  local abs dir probe rc=0
+  case "$1" in
+    /* | [A-Za-z]:[/\\]*) abs="$1" ;;
+    *) abs="$PWD/$1" ;;
+  esac
+  dir="$(dirname "$abs")"
+  while [ ! -d "$dir" ]; do dir="$(dirname "$dir")"; done
+  probe="$dir"
+  until [ -e "$probe/.git" ]; do
+    case "$probe" in / | . | [A-Za-z]: | [A-Za-z]:[/\\]) echo none; return 0 ;; esac
+    probe="$(dirname "$probe")"
+  done
+  command -v git >/dev/null 2>&1 || { echo unknown; return 0; }
+  git -C "$dir" ls-files --error-unmatch -- "${abs#"$dir"/}" >/dev/null 2>&1 || rc=$?
+  case "$rc" in
+    0) echo tracked ;;
+    1) echo untracked ;;
+    *) echo unknown ;;
+  esac
+}
+
+# omp_file_is_own trusts an omp key or sidecar only when git proves no repo
+# delivered it, in every scope: omp's sidecar names the endpoint the router key
+# is sent to, so a file git tracks, or one it cannot vouch for, is not the
+# user's own install.
 omp_file_is_own() {
-  key_source_is_own "$1" || return 1
-  command -v git >/dev/null 2>&1 || return 0
-  ! git -C "$(dirname "$1")" ls-files --error-unmatch -- "$1" >/dev/null 2>&1
+  [ -f "$1" ] && [ ! -L "$1" ] || return 1
+  case "$(omp_git_tracking "$1")" in
+    none | untracked) return 0 ;;
+    *) return 1 ;;
+  esac
 }
 
 # read_codex_key prints the router key out of Codex's config.toml, or nothing.
@@ -8606,15 +8636,21 @@ fi
 if [ "$target" = "omp" ]; then
   # Project scope and --dir: the agent dir carries the router key (and omp's
   # sessions), and omp config set rewrites its config.yml. A .gitignore entry
-  # cannot hide a file git already tracks, so refuse those before anything is
-  # written or the key is validated. Project scope then ignores the dir,
-  # anchored in the directory that contains .omp.
+  # cannot hide a file git already tracks, so refuse those, and any git cannot
+  # vouch for, before anything is written or the key is validated. Project
+  # scope then ignores the dir, anchored in the directory that contains .omp.
   if [ "$scope" = "project" ] || [ -n "$install_dir" ]; then
     for omp_tracked in "$omp_key_file" "$omp_config_file" "$omp_dir/config.yml"; do
-      if git -C "$(dirname "$(dirname "$omp_dir")")" ls-files --error-unmatch -- "$omp_tracked" >/dev/null 2>&1; then
-        err "$omp_tracked is already tracked by git and may expose credentials. Untrack it (git rm --cached) before installing."
-        exit 1
-      fi
+      case "$(omp_git_tracking "$omp_tracked")" in
+        tracked)
+          err "$omp_tracked is already tracked by git and may expose credentials. Untrack it (git rm --cached) before installing."
+          exit 1
+          ;;
+        unknown)
+          err "Cannot tell whether git tracks $omp_tracked (git is missing or refuses this repository), so it may expose credentials. Make 'git ls-files' work in this repository before installing."
+          exit 1
+          ;;
+      esac
     done
   fi
   if [ "$scope" = "project" ] && [ -z "$install_dir" ] && [ -n "${git_root:-}" ]; then
