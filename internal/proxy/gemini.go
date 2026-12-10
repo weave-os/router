@@ -146,7 +146,7 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 	s.setFeedbackLinkHeader(ctx, w, facts.InstallationID, facts.ExternalID, facts.RequestID, "")
 
 	reqPricing, _ := catalog.PrimaryPriceFor(s.baselineFor(ctx, feats.Model))
-	actPricing, _ := catalog.PrimaryPriceFor(decision.Model)
+	actPricing := servedProviderPricing(decision.Provider, decision.Model)
 	recordDecisionSpan(ctx, s.clock, decisionSpan{
 		surface: decisionSpanBlindExperimentOnly, facts: facts, feats: feats, decision: decision, routeRes: &routeRes,
 		sessionKey: sessionKey, embedInput: embedInput, routeMs: routeMs,

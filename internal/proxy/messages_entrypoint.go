@@ -224,7 +224,7 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 	}
 
 	reqPricing, _ := catalog.PrimaryPriceFor(s.baselineFor(ctx, feats.Model))
-	actPricing, _ := catalog.PrimaryPriceFor(decision.Model)
+	actPricing := servedProviderPricing(decision.Provider, decision.Model)
 	recordDecisionSpan(ctx, s.clock, decisionSpan{
 		surface: decisionSpanWithTaskArmAndSubscriber, facts: facts, feats: feats, decision: decision, routeRes: &routeRes, taskArm: taskArm,
 		sessionKey: sessionKey, embedInput: embedInput, routeMs: routeMs,

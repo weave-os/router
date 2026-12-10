@@ -237,7 +237,7 @@ func routeTurnDecision(ctx context.Context, s *Service, endpoint router.Translat
 	decision.Effort = messagesWireEffort(caps, routeDecisionEffort(endpoint, body, caps, effortResolved.Sent))
 	baselineModel := s.baselineFor(routeCtx, feats.Model)
 	reqPricing, _ := catalog.PrimaryPriceFor(baselineModel)
-	actPricing, _ := catalog.PrimaryPriceFor(decision.Model)
+	actPricing := servedProviderPricing(decision.Provider, decision.Model)
 	recordDecisionSpan(routeCtx, s.clock, decisionSpan{
 		surface: decisionSpanWithTaskArmAndSubscriber, facts: facts, feats: feats, decision: decision, routeRes: &res,
 		sessionKey: res.SessionKey, embedInput: embedInput, routeMs: routeMs,
