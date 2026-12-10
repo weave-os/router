@@ -33,6 +33,9 @@ func TestCacheablePrefixUsesMeasuredRatioNotCurrentEstimate(t *testing.T) {
 	// The projected prefix can grow beyond the previous cache hit, up to the prior prompt length.
 	got, _ = routingpolicy.CacheablePrefixTokens(pin, 105_000, false)
 	assert.Equal(t, 94_500, got)
+
+	got, _ = routingpolicy.CacheablePrefixTokens(pin, 120_000, false)
+	assert.Equal(t, 100_000, got)
 }
 
 // input_tokens is fresh-only on Anthropic but already cache-inclusive on
