@@ -137,6 +137,18 @@ check "a newline in the model id cannot split the cache" \
 check "the whole model survives on one line" \
   test "$(cat "$newline_turn")" = "served opus-4-8servedevil"
 
+# A malformed transcript can carry a non-string model. A compact JSON object
+# must not be decoded into a fabricated model id that status would print.
+transcript="$work/session-nonstring.jsonl"
+printf '%s\n' \
+  '{"type":"assistant","message":{"model":{"name":"claude-opus-4-8"}}}' \
+  >"$transcript"
+printf '{"session_id":"sess-nonstring","transcript_path":"%s"}' "$transcript" \
+  | run_env "$home" ANTHROPIC_BASE_URL=http://127.0.0.1:9 \
+      bash "$helper" --record-turn
+check "a non-string model is not recorded as a served model" \
+  test ! -e "$home/.cache/weave-router/claude-status/sess-nonstring.turn"
+
 hook_out="$(printf '{"session_id":"sess-2787","prompt":"/router-status"}' \
   | run_env "$home" ANTHROPIC_BASE_URL=http://127.0.0.1:9 \
       ANTHROPIC_CUSTOM_HEADERS='X-Weave-Router-Key: rk_test' \
