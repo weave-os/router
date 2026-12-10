@@ -3,6 +3,8 @@ package translate
 import (
 	"fmt"
 
+	"weave-os/router/internal/router"
+
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
@@ -11,6 +13,19 @@ const forcedAnyToolInstruction = "This request requires a tool call. Respond by 
 
 func forcedNamedToolInstruction(name string) string {
 	return "This request requires a tool call. Respond only by calling the `" + name + "` tool."
+}
+
+func appendSystemInstructions(body []byte, opts EmitOptions) ([]byte, error) {
+	var err error
+	if opts.Capabilities.Supports(router.CapAutoToolChoiceOnly) {
+		if body, err = downgradeForcedToolChoiceBytes(body); err != nil {
+			return nil, err
+		}
+	}
+	if opts.AppendAutonomySystem {
+		return appendAutonomySystem(body)
+	}
+	return body, nil
 }
 
 func downgradeForcedToolChoiceBytes(body []byte) ([]byte, error) {

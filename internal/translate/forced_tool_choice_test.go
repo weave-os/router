@@ -71,6 +71,19 @@ func TestForcedAnyToolChoiceKeepsIntentOnAutoOnlyModels(t *testing.T) {
 	assert.Equal(t, "You are terse.", system[0].Get("text").String())
 	assert.Equal(t, "ephemeral", system[0].Get("cache_control.type").String(), "the client's cache breakpoint is left in place")
 	assert.Contains(t, system[1].Get("text").String(), "one of the provided tools")
+	assert.False(t, system[1].Get("cache_control").Exists(), "the router breakpoint stays on the client's stable system prefix")
+}
+
+func TestForcedToolChoiceInstructionDoesNotTakeRouterCacheBreakpoint(t *testing.T) {
+	for _, choice := range []string{`{"type":"tool","name":"ping"}`, `{"type":"tool","name":"lookup"}`} {
+		body := []byte(`{"model":"claude-sonnet-5-5","max_tokens":1200,"system":[{"type":"text","text":"You are terse."}],"tools":` + forcedToolTools + `,"tool_choice":` + choice + `,"messages":[{"role":"user","content":"Say hello."}]}`)
+		out := prepareAnthropicForModel(t, body, "claude-sonnet-5-5")
+
+		system := gjson.GetBytes(out, "system").Array()
+		require.Len(t, system, 2, choice)
+		assert.Equal(t, "ephemeral", system[0].Get("cache_control.type").String(), "the router breakpoint caches the client's system text, which every forced tool shares: %s", choice)
+		assert.False(t, system[1].Get("cache_control").Exists(), "the per-tool instruction stays outside the cached prefix: %s", choice)
+	}
 }
 
 func TestForcedAnyToolChoiceKeepsClientParallelLimit(t *testing.T) {
