@@ -44,11 +44,21 @@ class FrozenHMM:
             raise ValueError("invalid HMM transition matrix shape")
         if self.means.shape[0] != states or self.variances.shape != self.means.shape:
             raise ValueError("invalid HMM emission parameter shape")
+        self._pca_std = (
+            np.sqrt(self.pca_explained_variance) if self.pca_whiten else None
+        )
+        self._log_start = np.log(np.maximum(self.startprob, 1e-300))
+        self._log_trans = np.log(np.maximum(self.transmat, 1e-300))
+        self._clamped_variances = np.maximum(self.variances, 1e-12)
+        self._log_emission_norm = np.sum(
+            np.log(2.0 * np.pi * self._clamped_variances),
+            axis=1,
+        )[None, :]
 
     def project(self, raw: np.ndarray) -> np.ndarray:
         projected = (raw - self.pca_mean) @ self.pca_components.T
-        if self.pca_whiten:
-            projected = projected / np.sqrt(self.pca_explained_variance)
+        if self._pca_std is not None:
+            projected = projected / self._pca_std
         return projected
 
     def posterior(self, raw: np.ndarray) -> HMMReadout:
@@ -67,8 +77,8 @@ class FrozenHMM:
 
     def _forward_backward(self, observations: np.ndarray) -> np.ndarray:
         log_emit = self._log_emissions(observations)
-        log_start = np.log(np.maximum(self.startprob, 1e-300))
-        log_trans = np.log(np.maximum(self.transmat, 1e-300))
+        log_start = self._log_start
+        log_trans = self._log_trans
         timesteps, states = log_emit.shape
         alpha = np.empty((timesteps, states), dtype=np.float64)
         alpha[0] = log_start + log_emit[0]
@@ -88,9 +98,8 @@ class FrozenHMM:
         return np.exp(log_gamma)
 
     def _log_emissions(self, observations: np.ndarray) -> np.ndarray:
-        variances = np.maximum(self.variances, 1e-12)
         delta = observations[:, None, :] - self.means[None, :, :]
         return -0.5 * (
-            np.sum(np.log(2.0 * np.pi * variances), axis=1)[None, :]
-            + np.sum((delta * delta) / variances[None, :, :], axis=2)
+            self._log_emission_norm
+            + np.sum((delta * delta) / self._clamped_variances[None, :, :], axis=2)
         )

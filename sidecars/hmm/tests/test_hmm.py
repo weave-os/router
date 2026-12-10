@@ -52,3 +52,38 @@ def test_pca_whitening_matches_the_exported_contract(tmp_path: Path) -> None:
     projected = FrozenHMM(path).project(np.asarray([[3.0, 5.0]]))
 
     np.testing.assert_allclose(projected, [[1.0, 1.0]])
+
+
+def test_hmm_clamped_parameters_and_whitening_match_reference(tmp_path: Path) -> None:
+    path = tmp_path / "hmm_clamped.npz"
+    startprob = np.asarray([1.0, 0.0])
+    transmat = np.asarray([[0.8, 0.2], [0.0, 1.0]])
+    means = np.asarray([[0.0, 0.0], [2.0, -1.0]])
+    variances = np.asarray([[1e-15, 0.5], [0.25, 0.0]])
+    np.savez_compressed(
+        path,
+        pca_mean=np.asarray([0.5, -0.5]),
+        pca_components=np.asarray([[1.0, 0.0], [0.0, 1.0]]),
+        pca_whiten=np.asarray(True),
+        pca_explained_variance=np.asarray([4.0, 1.0]),
+        startprob=startprob,
+        transmat=transmat,
+        means=means,
+        variances=variances,
+    )
+    hmm = FrozenHMM(path)
+    raw = np.asarray([[0.5, -0.5], [4.5, -1.5], [4.5, -1.5]])
+
+    first = hmm.posterior(raw)
+    second = hmm.posterior(raw)
+
+    assert np.all(np.isfinite(first.gamma))
+    np.testing.assert_allclose(first.gamma.sum(axis=1), 1.0)
+    assert first.state_path == (0, 1, 1)
+    assert first.previous_state == 1
+    assert first.state == 1
+    assert first.confidence > 0.99
+    np.testing.assert_array_equal(first.gamma, second.gamma)
+    assert first.state_path == second.state_path
+    assert first.confidence == second.confidence
+    assert first.margin == second.margin
