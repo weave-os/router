@@ -215,19 +215,16 @@ func FreshIsMoreExpensive(stayModel, freshModel string, inputTokens int) bool {
 }
 
 func FreshIsUpgrade(stayPin sessionpin.Pin, fresh router.Decision, inputTokens int) bool {
+	if stayPin.Model == fresh.Model {
+		return false
+	}
 	if FreshIsMoreExpensive(stayPin.Model, fresh.Model, inputTokens) {
 		return true
 	}
-	if freshIsHigherTier(stayPin.Model, fresh.Model) {
+	if catalog.IsTierUpgrade(stayPin.Model, fresh.Model) {
 		return true
 	}
 	return freshIsHigherPolicyGroup(stayPin, fresh)
-}
-
-func freshIsHigherTier(stayModel, freshModel string) bool {
-	stayTier := catalog.TierFor(stayModel)
-	freshTier := catalog.TierFor(freshModel)
-	return stayTier != catalog.TierUnknown && freshTier != catalog.TierUnknown && freshTier > stayTier
 }
 
 func freshIsHigherPolicyGroup(stayPin sessionpin.Pin, fresh router.Decision) bool {

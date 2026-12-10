@@ -116,6 +116,7 @@
               null,
               1
             ],
+            "PolicyGroup": "medium",
             "Provider": "anthropic",
             "Reason": "hmm_policy",
             "Role": "default_mid_hmm_history",
@@ -340,6 +341,7 @@
                 "PromptTokens": 12
               }
             },
+            "PolicyGroup": "high",
             "Provider": "openai",
             "Reason": "hmm_policy",
             "Role": "default_mid_hmm_history",

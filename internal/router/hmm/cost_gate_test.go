@@ -278,7 +278,37 @@ func TestHMMCostGateDecideKeepsLateralAndDowngradeSwitchesCacheGated(t *testing.
 		assert.Equal(t, planner.ReasonEVNegative, plan.Reason)
 	})
 
-	t.Run("lateral same-tier switch stays cache-gated", func(t *testing.T) {
+	t.Run("equal-price lateral same-tier switch stays cache-gated", func(t *testing.T) {
+		pin := sessionpin.Pin{
+			Provider:        providers.ProviderAnthropic,
+			Model:           "claude-sonnet-5-5",
+			Reason:          "hmm_policy(group=medium)",
+			PolicyGroup:     "medium",
+			LastTurnEndedAt: gateNow.Add(-time.Minute),
+			PinnedUntil:     gateNow.Add(time.Hour),
+		}
+		fresh := router.Decision{
+			Provider: providers.ProviderAnthropic,
+			Model:    "claude-sonnet-5",
+			Reason:   "hmm_policy(group=medium)",
+			Metadata: &router.RoutingMetadata{
+				Strategy:    string(router.StrategyHMMEmbedding),
+				PolicyGroup: "medium",
+				ChosenScore: 0.90,
+			},
+		}
+		_, plan, sticky := gate.Decide(hmm.CostGateInput{
+			ActivePin:            pin,
+			Fresh:                fresh,
+			EstimatedInputTokens: 10_000,
+			Now:                  gateNow,
+		})
+		assert.True(t, sticky)
+		assert.Equal(t, planner.OutcomeStay, plan.Outcome)
+		assert.Equal(t, planner.ReasonEVNegative, plan.Reason)
+	})
+
+	t.Run("cheaper same-tier switch stays cache-gated", func(t *testing.T) {
 		pin := sessionpin.Pin{
 			Provider:        providers.ProviderAnthropic,
 			Model:           "claude-sonnet-5-5",
@@ -307,4 +337,40 @@ func TestHMMCostGateDecideKeepsLateralAndDowngradeSwitchesCacheGated(t *testing.
 		assert.Equal(t, planner.OutcomeStay, plan.Outcome)
 		assert.Equal(t, planner.ReasonEVNegative, plan.Reason)
 	})
+}
+
+func TestHMMCostGateDecideKeepsSameModelWhenPolicyGroupRises(t *testing.T) {
+	gate := hmm.CostGate{
+		RegisteredProviders: func() map[string]struct{} {
+			return map[string]struct{}{providers.ProviderAnthropic: {}, providers.ProviderOpenAI: {}}
+		},
+		UpgradeConfidenceThreshold: hmm.DefaultUpgradeConfidenceThreshold,
+	}
+	pin := sessionpin.Pin{
+		Provider:        providers.ProviderAnthropic,
+		Model:           "claude-sonnet-5-5",
+		Reason:          "hmm_policy(group=medium)",
+		PolicyGroup:     "medium",
+		LastTurnEndedAt: gateNow.Add(-time.Minute),
+		PinnedUntil:     gateNow.Add(time.Hour),
+	}
+	fresh := router.Decision{
+		Provider: providers.ProviderAnthropic,
+		Model:    "claude-sonnet-5-5",
+		Reason:   "hmm_policy(group=high)",
+		Metadata: &router.RoutingMetadata{
+			Strategy:    string(router.StrategyHMMEmbedding),
+			PolicyGroup: "high",
+			ChosenScore: 0.90,
+		},
+	}
+	_, plan, sticky := gate.Decide(hmm.CostGateInput{
+		ActivePin:            pin,
+		Fresh:                fresh,
+		EstimatedInputTokens: 10_000,
+		Now:                  gateNow,
+	})
+	assert.False(t, sticky)
+	assert.Equal(t, planner.OutcomeStay, plan.Outcome)
+	assert.Equal(t, planner.ReasonSameModel, plan.Reason)
 }

@@ -146,6 +146,7 @@
               null,
               1
             ],
+            "PolicyGroup": "golden-group",
             "Provider": "anthropic",
             "Reason": "hmm_policy",
             "Role": "default_mid_hmm_history",
@@ -389,6 +390,7 @@
                 "PromptTokens": 12
               }
             },
+            "PolicyGroup": "golden-group",
             "Provider": "anthropic",
             "Reason": "hmm_policy",
             "Role": "default_mid_hmm_history",
