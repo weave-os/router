@@ -214,7 +214,7 @@ func (t *GeminiToOpenAISSETranslator) translateEvent(raw []byte) error {
 				if sig := part.Get("thoughtSignature").String(); sig != "" && t.pendingSig == "" {
 					t.pendingSig = sig
 				}
-				if err := t.emitTextDelta(text.String()); err != nil {
+				if err := t.emitPartTextDelta(text.String(), part.Get("thought").Bool()); err != nil {
 					emitErr = err
 					return false
 				}
@@ -245,7 +245,15 @@ func (t *GeminiToOpenAISSETranslator) translateEvent(raw []byte) error {
 	return nil
 }
 
-func (t *GeminiToOpenAISSETranslator) emitTextDelta(text string) error {
+func (t *GeminiToOpenAISSETranslator) emitPartTextDelta(text string, thought bool) error {
+	field := "content"
+	if thought {
+		field = "reasoning_content"
+	}
+	return t.emitDeltaField(field, text)
+}
+
+func (t *GeminiToOpenAISSETranslator) emitDeltaField(field, text string) error {
 	if err := t.ensureStarted(); err != nil {
 		return err
 	}
@@ -254,7 +262,7 @@ func (t *GeminiToOpenAISSETranslator) emitTextDelta(text string) error {
 	}
 	t.markOutputProgress()
 	t.writeChunkHeader()
-	t.bw.WriteString(`"choices":[{"index":0,"delta":{"content":`)
+	t.bw.WriteString(`"choices":[{"index":0,"delta":{"` + field + `":`)
 	sse.WriteJSONString(t.bw, text)
 	t.bw.WriteString(`},"finish_reason":null}]}`)
 	t.bw.WriteString("\n\n")

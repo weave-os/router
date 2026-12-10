@@ -52,6 +52,7 @@ func writeOpenAIMessageFromGemini(jw *jsonWriter, candidate gjson.Result) (hasTo
 	parts := candidate.Get("content.parts")
 
 	var texts []string
+	var thoughts []string
 	var firstTextSig string
 	type toolCallEntry struct {
 		id   string
@@ -90,14 +91,7 @@ func writeOpenAIMessageFromGemini(jw *jsonWriter, candidate gjson.Result) (hasTo
 			toolCalls = append(toolCalls, toolCallEntry{id: id, name: call.Name, args: call.Arguments})
 			return true
 		}
-		if t := part.Get("text").String(); t != "" {
-			texts = append(texts, t)
-			if firstTextSig == "" {
-				if sig := part.Get("thoughtSignature").String(); sig != "" {
-					firstTextSig = sig
-				}
-			}
-		}
+		appendGeminiTextPart(part, &texts, &thoughts, &firstTextSig)
 		return true
 	})
 
@@ -109,13 +103,7 @@ func writeOpenAIMessageFromGemini(jw *jsonWriter, candidate gjson.Result) (hasTo
 	jw.Obj()
 	jw.Key("role")
 	jw.Str("assistant")
-	jw.Key("content")
-	text := strings.Join(texts, "")
-	if text != "" {
-		jw.Str(text)
-	} else {
-		jw.Null()
-	}
+	writeOpenAITextAndReasoning(jw, strings.Join(texts, ""), strings.Join(thoughts, ""))
 	if hasToolCalls {
 		jw.Key("tool_calls")
 		jw.Arr()
@@ -142,6 +130,36 @@ func writeOpenAIMessageFromGemini(jw *jsonWriter, candidate gjson.Result) (hasTo
 	jw.EndObj()
 
 	return hasToolCalls, leadingSig
+}
+
+func appendGeminiTextPart(part gjson.Result, texts, thoughts *[]string, firstTextSig *string) {
+	t := part.Get("text").String()
+	if t == "" {
+		return
+	}
+	if part.Get("thought").Bool() {
+		*thoughts = append(*thoughts, t)
+	} else {
+		*texts = append(*texts, t)
+	}
+	if *firstTextSig == "" {
+		if sig := part.Get("thoughtSignature").String(); sig != "" {
+			*firstTextSig = sig
+		}
+	}
+}
+
+func writeOpenAITextAndReasoning(jw *jsonWriter, text, reasoning string) {
+	jw.Key("content")
+	if text != "" {
+		jw.Str(text)
+	} else {
+		jw.Null()
+	}
+	if reasoning != "" {
+		jw.Key("reasoning_content")
+		jw.Str(reasoning)
+	}
 }
 
 func GeminiToOpenAIError(body []byte) []byte {
