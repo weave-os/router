@@ -82,7 +82,9 @@ func (s *Service) anthropicRoutingRequest(
 	if err != nil {
 		return ctx, "", nil, router.Request{}, err
 	}
-	eligibility.EnabledProviders = undispatchedDecisionFundedProviders(ctx, headers, eligibility.EnabledProviders)
+	if paidFallbackForbidden(ctx) {
+		eligibility.EnabledProviders = restrictToFundedProviders(ctx, headers, eligibility.EnabledProviders)
+	}
 	_, prefiltered := prefilterTurn(ctx, s, turnPrefilterInput{
 		env: env, feats: features, eligibility: eligibility, header: headers, excludeAdvisorOutranking: true, log: log,
 	})
@@ -100,13 +102,6 @@ func (s *Service) anthropicRoutingRequest(
 		req.InstallationID = id.String()
 	}
 	return ctx, strategy, env, req, nil
-}
-
-func undispatchedDecisionFundedProviders(ctx context.Context, headers http.Header, enabled map[string]struct{}) map[string]struct{} {
-	if !paidFallbackForbidden(ctx) {
-		return enabled
-	}
-	return restrictToFundedProviders(ctx, headers, enabled)
 }
 
 func cleanRouteBody(log *slog.Logger, body []byte) ([]byte, bool, error) {

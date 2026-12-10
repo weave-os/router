@@ -53,10 +53,6 @@ func UsesAssignedProfile(model RoutingModel) bool {
 	return model == ModelAutoEfficient
 }
 
-func RoutesAutomatically(model string) bool {
-	return model == ModelAutomaticAlias || IsRoutingModel(model)
-}
-
 func IsRoutingModel(model string) bool {
 	canonical := CanonicalRoutingModel(model)
 	if canonical == ModelAutomatic || UsesAssignedProfile(canonical) {
