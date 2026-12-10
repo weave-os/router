@@ -162,3 +162,39 @@ func TestGeminiCandidateCount_RetriesNativeProvider(t *testing.T) {
 	}
 	require.Equal(t, []int64{0, 1}, completedGeminiCandidateIndexes(t, h.lastResponseBody, true))
 }
+
+func TestGeminiCandidateCount_ForcedEffortWithConfigAliases(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(streamName(stream), func(t *testing.T) {
+			decision := goldenGeminiDecision
+			decision.Effort = "low"
+			sc := goldenScenario{ingress: ingressGemini, decisions: []router.Decision{decision},
+				upstreams: map[string][]goldenStep{providers.ProviderGoogle: {geminiCandidatePolicyResponse(stream)}},
+			}
+			t.Run("disjoint settings reach native provider", func(t *testing.T) {
+				h := newGoldenHarness(t, sc)
+				req := geminiCandidatePolicyRequest(stream, `"generationConfig":{"temperature":0.3},"generation_config":{"candidateCount":2},`)
+				trace := h.serve(t, ingressGemini, req)
+				require.Equal(t, http.StatusOK, trace.Response.Status)
+				require.Len(t, trace.Attempts, 1)
+				outbound, err := json.Marshal(trace.Attempts[0].Body)
+				require.NoError(t, err)
+				require.Equal(t, int64(2), gjson.GetBytes(outbound, "generationConfig.candidateCount").Int())
+				require.Equal(t, "0.3", gjson.GetBytes(outbound, "generationConfig.temperature").Raw)
+				require.True(t, gjson.GetBytes(outbound, "generationConfig.thinkingConfig").Exists())
+				require.False(t, gjson.GetBytes(outbound, "generation_config").Exists())
+				require.Equal(t, []int64{0, 1}, completedGeminiCandidateIndexes(t, h.lastResponseBody, stream))
+			})
+			t.Run("conflicting counts are rejected before dispatch", func(t *testing.T) {
+				h := newGoldenHarness(t, sc)
+				req := geminiCandidatePolicyRequest(stream, `"generationConfig":{"candidateCount":1},"generation_config":{"candidate_count":2},`)
+				req.noTelemetry = true
+				trace := h.serve(t, ingressGemini, req)
+				require.Equal(t, http.StatusBadRequest, trace.Response.Status)
+				require.Empty(t, trace.Attempts)
+				require.Equal(t, "INVALID_ARGUMENT", gjson.GetBytes(h.lastResponseBody, "error.status").String())
+				require.Contains(t, gjson.GetBytes(h.lastResponseBody, "error.message").String(), "generationConfig")
+			})
+		})
+	}
+}

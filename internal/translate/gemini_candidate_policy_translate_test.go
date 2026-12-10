@@ -60,6 +60,10 @@ func TestGeminiCandidateCount_PreservesGenerationConfigWhenForcingEffort(t *test
 		{"canonical", `"generationConfig":{"candidateCount":2,"temperature":0.3}`, "generationConfig.candidateCount"},
 		{"snake case", `"generation_config":{"candidate_count":2,"thinking_config":{"thinking_level":"high"},"temperature":0.3}`, "generationConfig.candidate_count"},
 		{"snake thinking field", `"generationConfig":{"candidateCount":2,"thinking_config":{"thinking_level":"high"},"temperature":0.3}`, "generationConfig.candidateCount"},
+		{"null canonical", `"generationConfig":null,"generation_config":{"candidateCount":2,"temperature":0.3}`, "generationConfig.candidateCount"},
+		{"empty canonical", `"generationConfig":{},"generation_config":{"candidateCount":2,"temperature":0.3}`, "generationConfig.candidateCount"},
+		{"disjoint configs", `"generationConfig":{"temperature":0.3},"generation_config":{"candidate_count":2}`, "generationConfig.candidate_count"},
+		{"same count in both configs", `"generationConfig":{"candidateCount":2,"temperature":0.3},"generation_config":{"candidate_count":2,"thinkingConfig":{"thinkingLevel":"high"}}`, "generationConfig.candidateCount"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := []byte(`{"contents":[],` + tc.config + `}`)
@@ -74,6 +78,25 @@ func TestGeminiCandidateCount_PreservesGenerationConfigWhenForcingEffort(t *test
 			require.Equal(t, "low", gjson.GetBytes(prep.Body, "generationConfig.thinkingConfig.thinkingLevel").String())
 			require.False(t, gjson.GetBytes(prep.Body, "generation_config").Exists())
 			require.False(t, gjson.GetBytes(prep.Body, "generationConfig.thinking_config").Exists())
+			if tc.countPath == "generationConfig.candidateCount" {
+				require.False(t, gjson.GetBytes(prep.Body, "generationConfig.candidate_count").Exists())
+			}
 		})
+	}
+}
+
+func TestGeminiCandidateCount_RejectsAmbiguousConfigWhenForcingEffort(t *testing.T) {
+	for _, config := range []string{
+		`"generationConfig":{"candidateCount":1},"generation_config":{"candidate_count":2}`,
+		`"generationConfig":{"candidateCount":1},"generation_config":{"candidateCount":2}`,
+		`"generationConfig":{},"generation_config":{"candidateCount":1,"candidate_count":2}`,
+		`"generationConfig":{"candidateCount":1},"generationConfig":{"candidateCount":2},"generation_config":{}`,
+	} {
+		env, err := ParseGemini([]byte(`{"contents":[],` + config + `}`))
+		require.NoError(t, err)
+		_, err = env.PrepareGemini(nil, EmitOptions{
+			TargetModel: "gemini-3.8-flash", TargetProvider: providers.ProviderGoogle, ForceReasoningEffort: "low",
+		})
+		require.ErrorContains(t, err, "ambiguous Gemini generation config")
 	}
 }

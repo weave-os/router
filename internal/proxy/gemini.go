@@ -169,7 +169,6 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 
 	prep, emitErr := env.PrepareGemini(r.Header, routingpolicy.WithForcedTurnPlaceholderSignatures(routingpolicy.GeminiOptionsForTurn(opts, routeRes.TurnType), routeRes))
 	if emitErr != nil {
-		log.Error("Failed to emit Gemini body", "err", emitErr)
 		return fmt.Errorf("emit body: %w", emitErr)
 	}
 

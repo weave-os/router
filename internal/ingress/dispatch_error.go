@@ -58,6 +58,7 @@ const (
 	DispatchErrorWeaveCreditsDisabled
 	DispatchErrorSubscriptionUnavailableForTurn
 	DispatchErrorNoEligibleArm
+	DispatchErrorGeminiGenerationConfigAmbiguous
 )
 
 type DispatchErrorClass struct {
@@ -73,7 +74,7 @@ type DispatchErrorClass struct {
 
 func (k DispatchErrorKind) IsClientError() bool {
 	switch k {
-	case DispatchErrorClassifierHistory, DispatchErrorClassifierInputTooLong:
+	case DispatchErrorClassifierHistory, DispatchErrorClassifierInputTooLong, DispatchErrorGeminiGenerationConfigAmbiguous:
 		return true
 	case DispatchErrorRequestNotJSONObject, DispatchErrorResponsesChatCompletionsBody, DispatchErrorNoEligibleProvider, DispatchErrorAllowlistEmptiesPool, DispatchErrorContextWindowExceeded, DispatchErrorImageLimitExceeded, DispatchErrorInvalidRoutingKnobs, DispatchErrorTranslationIntrinsicallyIncompatible, DispatchErrorAnthropicCacheControlInvalid, DispatchErrorForcedModelExcluded, DispatchErrorForcedModelUnknown, DispatchErrorPassthroughModelUnknown, DispatchErrorForcedClusterUnsupportedStrategy, DispatchErrorForcedClusterUnservable, DispatchErrorGatewayServesNoModel, DispatchErrorNoRoutableModels, DispatchErrorPlanOverrideRejected, DispatchErrorProductIneligible, DispatchErrorSubscriptionClientAppRefused, DispatchErrorNoEligibleArm:
 		return true
