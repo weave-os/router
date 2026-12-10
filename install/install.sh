@@ -5316,7 +5316,7 @@ print_copilot_status_row() {
 # installer sets weave/auto to activate the router and restores the parked
 # direct model when turned off, mirroring toggle_opencode.
 print_opencode_status_row() {
-  local oc_dir oc_config oc_parked oc_model="" oc_endpoint="" oc_has_weave="false"
+  local oc_dir oc_config oc_parked oc_dir_display="" oc_config_display="" oc_model="" oc_endpoint="" oc_has_weave="false" oc_config_present="false"
   if [ -n "$install_dir" ]; then oc_dir="$install_dir"
   elif [ "$scope" = "project" ]; then oc_dir="$settings_base"
   else oc_dir="${XDG_CONFIG_HOME:-$settings_base/.config}/opencode"
@@ -5324,6 +5324,8 @@ print_opencode_status_row() {
   oc_config="$oc_dir/opencode.json"
   oc_parked="$oc_dir/.weave-parked.json"
   oc_dir_display="$(printf '%s' "$oc_dir" | tr -d '[:cntrl:]')"
+  oc_config_display="$(printf '%s' "$oc_config" | tr -d '[:cntrl:]')"
+  if [ -e "$oc_config" ] || [ -L "$oc_config" ]; then oc_config_present="true"; fi
   # In project scope opencode.json lives inside the checkout, so only trust
   # values from a config the installer owns: key_source_is_own rejects
   # symlinks and git-tracked files, like resolve_installed_endpoint does when
@@ -5339,7 +5341,7 @@ print_opencode_status_row() {
     weave/*|weave-codex/*)
       printf '  %sOpenCode%s     on %s(%s)%s\n' "$C_BOLD" "$C_RESET" "$C_DIM" "$oc_dir_display" "$C_RESET"
       if [ -z "$oc_endpoint" ]; then
-        status_problem "Couldn't read OpenCode's router endpoint from $oc_config." "$npx update --opencode$scope_flags"
+        status_problem "Couldn't read OpenCode's router endpoint from $oc_config_display." "$npx update --opencode$scope_flags"
       elif [ -n "$base_url" ] && [ "${oc_endpoint%/}" != "${base_url%/}" ]; then
         status_problem "Uses a different router ($oc_endpoint) than the key check above." "$npx status --opencode$scope_flags"
       fi
@@ -5348,7 +5350,10 @@ print_opencode_status_row() {
       fi
       ;;
     *)
-      if [ "$oc_has_weave" = "true" ] || key_source_is_own "$oc_parked"; then
+      # The parked sidecar alone is not proof of off: toggle writes it while
+      # routing is on too. It only signals off when no config is present for
+      # the (trusted) model read to have reported on.
+      if [ "$oc_has_weave" = "true" ] || { [ "$oc_config_present" = "false" ] && key_source_is_own "$oc_parked"; }; then
         printf '  %sOpenCode%s     off (uses its direct model)\n' "$C_BOLD" "$C_RESET"
         printf '      %sturn on:%s %s on --opencode%s\n' "$C_DIM" "$C_RESET" "$npx" "$scope_flags"
       else

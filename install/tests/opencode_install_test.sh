@@ -203,6 +203,10 @@ symlink_status_dir="$work/opencode-status-symlink"
 mkdir -p "$symlink_status_dir" "$work/opencode-status-target"
 cp "$config" "$work/opencode-status-target/opencode.json"
 ln -s "$work/opencode-status-target/opencode.json" "$symlink_status_dir/opencode.json"
+# An owned parked sidecar beside the untrusted config must not flip the row to
+# off: the parked file is also written while routing is on.
+printf '%s\n' '{"direct_model":"anthropic/claude-sonnet-4-5","router_model":"weave/auto"}' \
+  >"$symlink_status_dir/.weave-parked.json"
 # General status, not --opencode: the explicit target setup refuses the symlink
 # and exits, while the multi-client report should simply not trust the config.
 status_output="$(HOME="$home" XDG_CONFIG_HOME="$home/xdg" PATH="$test_path" NO_COLOR=1 \
@@ -212,6 +216,10 @@ grep -Eq 'OpenCode +not set up' <<<"$status_output" || fail "status trusted a sy
 esc_path_dir="$work/$(printf 'oc\033[31mEVIL')"
 mkdir -p "$esc_path_dir"
 cp "$config" "$esc_path_dir/opencode.json"
+# No baseURL: the missing-endpoint problem line prints the config path too, so
+# this covers its sanitisation as well as the on row's.
+jq 'del(.provider.weave.options.baseURL)' "$esc_path_dir/opencode.json" >"$esc_path_dir/tmp.json"
+mv "$esc_path_dir/tmp.json" "$esc_path_dir/opencode.json"
 status_output="$(HOME="$home" XDG_CONFIG_HOME="$home/xdg" PATH="$test_path" NO_COLOR=1 \
   bash "$installer" status --dir "$esc_path_dir" 2>&1)"
 if printf '%s' "$status_output" | grep -q "$(printf '\033')"; then
