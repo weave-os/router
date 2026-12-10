@@ -11,19 +11,19 @@ import (
 )
 
 func (t *chatTurnDispatch) dispatchUsageBypass(ctx context.Context) error {
-	t.rescue.Attempt = singleUpstreamCall(t.rescue.Attempt)
-	t.rescue.HoldPrimary()
-	t.rescue.DispatchPrimaryAttempt(ctx, true)
-	if !t.preludeBuf.Committed() && usageBypassReroutable(ctx, &t.s.credentials, t.rescue.ProxyErr) {
+	c := t.rescue
+	c.HoldPrimary()
+	c.DispatchPrimaryOnly(ctx, singleUpstreamCall(c.Attempt))
+	if !t.preludeBuf.Committed() && usageBypassReroutable(ctx, &t.s.credentials, c.ProxyErr) {
 		t.preludeBuf.Discard()
-		t.restoreResponsesInner()
-		spans.FinishInferenceSpan(t.inferenceSpan, t.decision, t.decision.Provider, t.rescue.WinnerIdx, t.rescue.ProxyErr)
+		t.restoreResponsesWriter()
+		spans.FinishInferenceSpan(t.inferenceSpan, t.decision, t.decision.Provider, c.WinnerIdx, c.ProxyErr)
 		return errBypassRetryable
 	}
-	if t.rescue.ProxyErr != nil && !t.preludeBuf.Committed() {
-		t.rescue.FlushDeferredErr()
+	if c.ProxyErr != nil && !t.preludeBuf.Committed() {
+		c.FlushDeferredErr()
 	}
-	t.rescue.Finish(ctx)
+	c.Finish(ctx)
 	return nil
 }
 
@@ -45,8 +45,12 @@ func (t *chatTurnDispatch) holdResponsesInner() {
 	}
 }
 
-func (t *chatTurnDispatch) restoreResponsesInner() {
-	if responses, ok := t.w.(*translate.ResponsesWriter); ok && t.responsesInner != nil {
-		responses.WrapInner(func(http.ResponseWriter) http.ResponseWriter { return t.responsesInner })
+func (t *chatTurnDispatch) restoreResponsesWriter() {
+	responses, ok := t.w.(*translate.ResponsesWriter)
+	if !ok || t.responsesInner == nil {
+		return
 	}
+	responses.WrapInner(func(http.ResponseWriter) http.ResponseWriter { return t.responsesInner })
+	responses.ResetAttempt()
+	responses.ForgetWithheldHeaders()
 }

@@ -49,6 +49,11 @@ func chatBypassRoutedResponse(w http.ResponseWriter) {
 func chatBypassService(firstErr error, respond func(http.ResponseWriter), emitter telemetry.Emitter, repo turnrecord.TelemetryRepository, ledger billing.Repo) (*proxy.Service, *fakeRouter, *swapErrProvider, *fakeProvider) {
 	inner := &fakeProvider{proxyResponse: respond}
 	upstream := &swapErrProvider{first: firstErr, inner: inner}
+	svc, fr := chatBypassServiceWith(upstream, emitter, repo, ledger)
+	return svc, fr, upstream, inner
+}
+
+func chatBypassServiceWith(upstream providers.Client, emitter telemetry.Emitter, repo turnrecord.TelemetryRepository, ledger billing.Repo) (*proxy.Service, *fakeRouter) {
 	fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: bypassScorerPickMdl, Reason: chatBypassRoutedReason}}
 	obs := usage.NewObserver([]byte("salt"), 10*time.Minute, time.Now)
 	obs.Record(obs.Key([]byte(bypassSubToken)), usage.Snapshot{
@@ -59,8 +64,7 @@ func chatBypassService(firstErr error, respond func(http.ResponseWriter), emitte
 	if ledger != nil {
 		svc = proxy.WithDeps(svc, proxy.Deps{Telemetry: proxy.TelemetryDeps{Billing: billing.NewService(ledger)}})
 	}
-	svc = svc.WithUsageObserver(obs).WithRetrySleep(func(context.Context, time.Duration) error { return nil })
-	return svc, fr, upstream, inner
+	return svc.WithUsageObserver(obs).WithRetrySleep(func(context.Context, time.Duration) error { return nil }), fr
 }
 
 func chatBypassRequest(t *testing.T, path string, body string) (*httptest.ResponseRecorder, *http.Request, []byte) {
@@ -107,22 +111,43 @@ func TestProxyOpenAIChat_BypassWeeklyLimit_FallsBackToRoutedDispatch(t *testing.
 	assert.Equal(t, bypassScorerPickMdl, rec.Header().Get(requestcontext.HeaderRouterModel))
 }
 
+// The plan's model-access denial is per model: a routed pick the plan still
+// covers stays on the subscription, while the denied model itself moves to the
+// deployment key that made the reroute possible.
 func TestProxyOpenAIChat_BypassModelAccessDenied_ReroutesWithFallbackKey(t *testing.T) {
-	denied := &providers.UpstreamErrorResponse{
-		Status: http.StatusNotFound,
-		Body:   []byte(`{"type":"error","error":{"type":"not_found_error","message":"model: ` + bypassRequestedMdl + `"}}`),
+	cases := []struct {
+		name            string
+		scorerPick      string
+		wantRoutedOAuth bool
+	}{
+		{name: "routed to a model the plan covers", scorerPick: bypassScorerPickMdl, wantRoutedOAuth: true},
+		{name: "routed back to the denied model", scorerPick: bypassRequestedMdl, wantRoutedOAuth: false},
 	}
-	svc, fr, upstream, _ := chatBypassService(denied, chatBypassRoutedResponse, nil, nil, nil)
-	svc = svc.WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderAnthropic: {}})
-	rec, req, body := chatBypassRequest(t, "/v1/chat/completions", chatBypassBody)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			denied := &providers.UpstreamErrorResponse{
+				Status: http.StatusNotFound,
+				Body:   []byte(`{"type":"error","error":{"type":"not_found_error","message":"model: ` + bypassRequestedMdl + `"}}`),
+			}
+			svc, fr, upstream, inner := chatBypassService(denied, chatBypassRoutedResponse, nil, nil, nil)
+			fr.decision.Model = tc.scorerPick
+			svc = svc.WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderAnthropic: {}})
+			rec, req, body := chatBypassRequest(t, "/v1/chat/completions", chatBypassBody)
 
-	require.NoError(t, svc.ProxyOpenAIChatCompletion(bypassCtx(0.80), body, rec, req))
+			require.NoError(t, svc.ProxyOpenAIChatCompletion(bypassCtx(0.80), body, rec, req))
 
-	assert.Equal(t, 1, fr.routeCalls, "a model the plan cannot serve returns the turn to routing")
-	assert.Equal(t, 2, upstream.calls)
-	assert.Equal(t, http.StatusOK, rec.Code)
-	assert.Equal(t, chatBypassRoutedReason, rec.Header().Get(requestcontext.HeaderRouterDecision))
-	assert.Equal(t, bypassScorerPickMdl, rec.Header().Get(requestcontext.HeaderRouterModel))
+			assert.Equal(t, 1, fr.routeCalls, "a model the plan cannot serve returns the turn to routing")
+			require.Equal(t, 2, upstream.calls)
+			require.NotNil(t, inner.proxyCreds[0])
+			assert.True(t, inner.proxyCreds[0].OAuth, "the bypass attempt runs on the caller's subscription")
+			routedOAuth := inner.proxyCreds[1] != nil && inner.proxyCreds[1].OAuth
+			assert.Equal(t, tc.wantRoutedOAuth, routedOAuth)
+			assert.Contains(t, string(inner.proxyBodies[1]), `"`+tc.scorerPick+`"`)
+			assert.Equal(t, http.StatusOK, rec.Code)
+			assert.Equal(t, chatBypassRoutedReason, rec.Header().Get(requestcontext.HeaderRouterDecision))
+			assert.Equal(t, tc.scorerPick, rec.Header().Get(requestcontext.HeaderRouterModel))
+		})
+	}
 }
 
 func TestSubscriptionOnly_OpenAIChat_BypassRetryable_Refuses402(t *testing.T) {
@@ -170,6 +195,41 @@ func TestProxyOpenAIResponses_BypassWeeklyLimit_FallsBackToRoutedDispatch(t *tes
 	out := rec.Body.String()
 	assert.NotContains(t, out, "weekly limit exceeded")
 	assert.Equal(t, 1, strings.Count(out, "event: response.created"), "the routed pass opens the Responses stream exactly once")
+	assert.Contains(t, out, "event: response.completed")
+	assert.NotContains(t, out, "event: response.failed")
+}
+
+// A plan that opens a 200 stream and closes it before any event has sent its
+// stream header into the Responses writer without committing a byte; the routed
+// pass must still open, fill and complete one clean stream.
+func TestProxyOpenAIResponses_BypassEmptyStream_FallsBackToRoutedDispatch(t *testing.T) {
+	sse := map[string]string{"Content-Type": "text/event-stream"}
+	upstream := &goldenProvider{name: providers.ProviderAnthropic, rec: &goldenRecorder{calls: map[string]int{}}, steps: []goldenStep{
+		{status: http.StatusOK, headers: sse},
+		{status: http.StatusOK, headers: sse, frames: []string{
+			"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_routed\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"" + bypassScorerPickMdl + "\",\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":1,\"output_tokens\":0}}}\n\n",
+			"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+			"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"routed answer\"}}\n\n",
+			"event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+			"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":1}}\n\n",
+			"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+		}},
+	}}
+	svc, fr := chatBypassServiceWith(upstream, nil, nil, nil)
+	rec, req, body := chatBypassRequest(t, "/v1/responses", responsesBypassBody)
+
+	require.NoError(t, svc.ProxyOpenAIResponses(bypassCtx(0.80), body, rec, req))
+
+	assert.Equal(t, 1, fr.routeCalls, "a stream that ended before any event returns the turn to routing")
+	require.Len(t, upstream.rec.attempts, 2)
+	assert.Equal(t, bypassRequestedMdl, upstream.rec.attempts[0].Model)
+	assert.Equal(t, bypassScorerPickMdl, upstream.rec.attempts[1].Model)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "text/event-stream", rec.Header().Get("Content-Type"))
+	out := rec.Body.String()
+	assert.Equal(t, 1, strings.Count(out, "event: response.created"))
+	assert.Equal(t, 0, strings.Index(out, "event: response.created"), "the routed stream starts at its own response.created")
+	assert.Contains(t, out, "routed answer")
 	assert.Contains(t, out, "event: response.completed")
 	assert.NotContains(t, out, "event: response.failed")
 }

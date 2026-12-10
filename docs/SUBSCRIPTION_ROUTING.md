@@ -242,14 +242,16 @@ clock.
 
 On `/v1/chat/completions` and `/v1/responses` a Claude-covered pass-through runs
 through the regular Chat dispatcher, pinned to one upstream call on the
-subscription binding with every paid and sibling rescue disarmed. The routing
+subscription binding, with no subscription alternative, state-model target or
+paid or sibling rescue. The routing
 marker, funding notice, SSE role chunk and Responses prelude stay buffered until
 that call's outcome is known and are discarded when the turn returns to routed
 dispatch, which then serves the routed decision with its full rescue chain. A
 served Chat or Responses pass-through keeps that surface's regular accounting:
 one `router.decision` span, one telemetry row and a zero-delta subscription
 ledger row instead of the `router.usage_bypass` span. A pass-through attempt that
-returns the turn to routing records nothing of its own. Codex-covered turns keep
+returns the turn to routing ends its own `router.inference` span but records no
+decision span, telemetry row or ledger row of its own. Codex-covered turns keep
 normal dispatch on every surface.
 
 The telemetry columns `unified_limit_headers` (Claude) and `codex_limit_headers`
