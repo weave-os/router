@@ -214,11 +214,11 @@ func responsesInputItemToMessages(item gjson.Result) ([]map[string]any, error) {
 			role = "user"
 		}
 		text, toolCalls := responsesContentToChatContent(item.Get("content"), role)
-		if role == "assistant" && text == "" && len(toolCalls) == 0 {
+		if role == "assistant" && chatContentIsEmpty(text) && len(toolCalls) == 0 {
 			return nil, nil
 		}
 		msg := map[string]any{"role": role}
-		if text != "" || len(toolCalls) == 0 {
+		if !chatContentIsEmpty(text) || len(toolCalls) == 0 {
 			msg["content"] = text
 		}
 		if len(toolCalls) > 0 {
@@ -248,7 +248,7 @@ func responsesInputItemToMessages(item gjson.Result) ([]map[string]any, error) {
 	case "function_call_output":
 		out := map[string]any{
 			"role":    "tool",
-			"content": item.Get("output").Str,
+			"content": responsesToolOutputContent(item.Get("output")),
 		}
 		if id := item.Get("call_id").Str; id != "" {
 			out["tool_call_id"] = id
@@ -436,7 +436,82 @@ func responsesContentHasBody(content []gjson.Result, skipIndex int) bool {
 	return false
 }
 
-func responsesContentToChatContent(content gjson.Result, role string) (string, []map[string]any) {
+func chatContentIsEmpty(content any) bool {
+	if content == nil {
+		return true
+	}
+	if s, ok := content.(string); ok {
+		return s == ""
+	}
+	return false
+}
+
+// responsesInputImagePart projects a Responses input_image part onto the
+// Chat image_url part shape. The portable-Codex converter uses the same
+// {"type":"image_url","image_url":{"url":...}} shape.
+func responsesInputImagePart(part gjson.Result) (map[string]any, bool) {
+	urlValue := part.Get("image_url")
+	var rawURL string
+	switch {
+	case urlValue.Type == gjson.String:
+		rawURL = urlValue.Str
+	case urlValue.IsObject():
+		rawURL = urlValue.Get("url").Str
+	}
+	if rawURL == "" {
+		return nil, false
+	}
+	image := map[string]any{"url": rawURL}
+	if detail := part.Get("detail").Str; detail != "" {
+		image["detail"] = detail
+	}
+	return map[string]any{"type": "image_url", "image_url": image}, true
+}
+
+func appendChatTextPart(parts []map[string]any, text string) []map[string]any {
+	if text == "" {
+		return parts
+	}
+	if n := len(parts); n > 0 && parts[n-1]["type"] == "text" {
+		parts[n-1]["text"] = parts[n-1]["text"].(string) + text
+		return parts
+	}
+	return append(parts, map[string]any{"type": "text", "text": text})
+}
+
+// responsesToolOutputContent flattens a function_call_output output, which
+// the Responses API allows as a string or an array of content parts. Array
+// text parts are concatenated; image parts are preserved as Chat parts.
+func responsesToolOutputContent(output gjson.Result) any {
+	if output.Type == gjson.String {
+		return output.Str
+	}
+	if !output.IsArray() {
+		return output.Str
+	}
+	var text strings.Builder
+	var parts []map[string]any
+	hasImage := false
+	for _, part := range output.Array() {
+		switch part.Get("type").Str {
+		case "input_text", "output_text", "text":
+			s := part.Get("text").Str
+			text.WriteString(s)
+			parts = appendChatTextPart(parts, s)
+		case "input_image":
+			if image, ok := responsesInputImagePart(part); ok {
+				parts = append(parts, image)
+				hasImage = true
+			}
+		}
+	}
+	if hasImage {
+		return parts
+	}
+	return text.String()
+}
+
+func responsesContentToChatContent(content gjson.Result, role string) (any, []map[string]any) {
 	if content.Type == gjson.String {
 		s := content.Str
 		if role == "assistant" {
@@ -448,7 +523,9 @@ func responsesContentToChatContent(content gjson.Result, role string) (string, [
 		return "", nil
 	}
 	var text strings.Builder
+	var parts []map[string]any
 	var toolCalls []map[string]any
+	hasImage := false
 	firstAssistantTextStripped := false
 	for _, part := range content.Array() {
 		switch part.Get("type").Str {
@@ -459,8 +536,16 @@ func responsesContentToChatContent(content gjson.Result, role string) (string, [
 				firstAssistantTextStripped = true
 			}
 			text.WriteString(s)
+			parts = appendChatTextPart(parts, s)
 		case "refusal":
-			text.WriteString(part.Get("refusal").Str)
+			s := part.Get("refusal").Str
+			text.WriteString(s)
+			parts = appendChatTextPart(parts, s)
+		case "input_image":
+			if image, ok := responsesInputImagePart(part); ok {
+				parts = append(parts, image)
+				hasImage = true
+			}
 		case "tool_use":
 			if role == "assistant" {
 				toolCalls = append(toolCalls, map[string]any{
@@ -473,6 +558,9 @@ func responsesContentToChatContent(content gjson.Result, role string) (string, [
 				})
 			}
 		}
+	}
+	if hasImage {
+		return parts, toolCalls
 	}
 	return text.String(), toolCalls
 }
