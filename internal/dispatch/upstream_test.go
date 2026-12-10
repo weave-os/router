@@ -57,3 +57,26 @@ func TestClientsUpstreamRejectsUnconfiguredProvider(t *testing.T) {
 	_, err := dispatch.NewClients(nil).Upstream(providers.ProviderAnthropic)
 	require.ErrorIs(t, err, dispatch.ErrProviderNotConfigured)
 }
+
+func TestUpstream_SkipsCanceledCalls(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	client := &passthroughRecorder{}
+	observed := false
+	upstream := dispatch.NewUpstream(dispatch.ObservePrepared(client, func(context.Context, []byte) { observed = true }))
+	prep := providers.PreparedRequest{Body: []byte(`{"model":"kimi-k2.5"}`)}
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages", nil)
+	decision := router.Decision{Model: primary.CatalogID, Provider: primary.Provider}
+
+	t.Run("proxy", func(t *testing.T) {
+		err := upstream.Proxy(ctx, decision, prep, httptest.NewRecorder(), req)
+		assert.Empty(t, client.models, "provider must not run after streaming preparation cancels")
+		require.ErrorIs(t, err, context.Canceled)
+	})
+	t.Run("passthrough", func(t *testing.T) {
+		err := upstream.Passthrough(ctx, prep, httptest.NewRecorder(), req)
+		assert.Empty(t, client.bodies, "provider must not run for a canceled passthrough")
+		require.ErrorIs(t, err, context.Canceled)
+	})
+	assert.False(t, observed, "canceled work must not reach the prepared-request observer")
+}
