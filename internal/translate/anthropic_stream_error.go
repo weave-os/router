@@ -4,8 +4,12 @@ import (
 	"fmt"
 	"net/http"
 
+	"weave-os/router/internal/providers"
+
 	"github.com/tidwall/gjson"
 )
+
+const openAIChatStreamFailureMessage = "upstream stream reported an error"
 
 func anthropicErrorTypeForStatus(status int) string {
 	switch {
@@ -32,4 +36,47 @@ func upstreamErrorMessage(body string, status int) string {
 		}
 	}
 	return fmt.Sprintf("upstream provider returned HTTP %d", status)
+}
+
+func (t *AnthropicSSETranslator) failOnOpenAIStreamError(data []byte) error {
+	failure := openAIChatStreamFailure(data)
+	if failure == nil {
+		return nil
+	}
+	t.extractAndForwardUsage(data)
+	if t.lifecycle.State() == StreamStarted {
+		if err := t.lifecycle.Fail(); err != nil {
+			return err
+		}
+	}
+	t.closed = true
+	return failure
+}
+
+func openAIChatStreamFailure(data []byte) *providers.UpstreamErrorResponse {
+	upstream := gjson.GetBytes(data, "error")
+	declared := upstream.Exists() && upstream.Type != gjson.Null
+	if !declared && gjson.GetBytes(data, "choices.0.finish_reason").Str != "error" {
+		return nil
+	}
+	status := http.StatusBadGateway
+	if code := upstream.Get("code").Int(); code >= 400 && code <= 599 {
+		status = int(code)
+	}
+	return &providers.UpstreamErrorResponse{
+		Status: status,
+		Body:   openAIChatStreamFailureBody(upstream),
+		Cause:  ErrStreamIncomplete,
+	}
+}
+
+func openAIChatStreamFailureBody(upstream gjson.Result) []byte {
+	if upstream.IsObject() && len(upstream.Raw) <= upstreamErrorBodyCap {
+		return append(append([]byte(`{"error":`), upstream.Raw...), '}')
+	}
+	msg := upstream.Str
+	if msg == "" || len(msg) > upstreamErrorBodyCap {
+		msg = openAIChatStreamFailureMessage
+	}
+	return openAIErrorBody("", msg)
 }
