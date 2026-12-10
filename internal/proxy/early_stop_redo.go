@@ -87,6 +87,9 @@ func (s *Service) redoEarlyStop(ctx context.Context, redo dispatch.EarlyStopRedo
 		"stopped_output_bytes", len(body))
 	winnerIdx, err := redo.Dispatch(redoCtx, redo.Target, bindings, attempt)
 	if err == nil || redo.Prelude.Committed() {
+		if usage != nil && !usage.Finished {
+			recordWinningCredentials(ctx, redoCtx)
+		}
 		*redo.Served.Decision, *redo.Served.Bindings, *redo.Served.Marker = redo.Target, bindings, marker
 		*redo.Served.WinnerIdx, *redo.Served.Effort = winnerIdx, effort
 		return err == nil, err

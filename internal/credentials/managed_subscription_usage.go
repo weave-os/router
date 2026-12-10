@@ -46,14 +46,16 @@ func WithManagedSubscriptionUsage(ctx context.Context) context.Context {
 }
 
 type ManagedSubscriptionServedSnapshot struct {
-	Served                bool
-	CredentialSource      string
-	OverageInUse          bool
-	SubscriptionAccountID string
-	SubscriptionOwnerID   string
-	SubscriptionTier      auth.SubscriptionTier
-	Finished              bool
-	WinningCredentials    *requestcontext.Credentials
+	GoogleSignInRetryServedPaid  bool
+	GoogleSignInRetryCredentials *requestcontext.Credentials
+	Served                       bool
+	CredentialSource             string
+	OverageInUse                 bool
+	SubscriptionAccountID        string
+	SubscriptionOwnerID          string
+	SubscriptionTier             auth.SubscriptionTier
+	Finished                     bool
+	WinningCredentials           *requestcontext.Credentials
 }
 
 func (u *ManagedSubscriptionUsage) ClearServed() {
@@ -73,14 +75,16 @@ func (u *ManagedSubscriptionUsage) SaveServed() ManagedSubscriptionServedSnapsho
 		return ManagedSubscriptionServedSnapshot{}
 	}
 	return ManagedSubscriptionServedSnapshot{
-		Served:                u.Served,
-		CredentialSource:      u.CredentialSource,
-		OverageInUse:          u.OverageInUse,
-		SubscriptionAccountID: u.SubscriptionAccountID,
-		SubscriptionOwnerID:   u.SubscriptionOwnerID,
-		SubscriptionTier:      u.SubscriptionTier,
-		Finished:              u.Finished,
-		WinningCredentials:    u.WinningCredentials,
+		GoogleSignInRetryServedPaid:  u.GoogleSignInRetryServedPaid,
+		GoogleSignInRetryCredentials: u.GoogleSignInRetryCredentials,
+		Served:                       u.Served,
+		CredentialSource:             u.CredentialSource,
+		OverageInUse:                 u.OverageInUse,
+		SubscriptionAccountID:        u.SubscriptionAccountID,
+		SubscriptionOwnerID:          u.SubscriptionOwnerID,
+		SubscriptionTier:             u.SubscriptionTier,
+		Finished:                     u.Finished,
+		WinningCredentials:           u.WinningCredentials,
 	}
 }
 
@@ -89,6 +93,8 @@ func (u *ManagedSubscriptionUsage) ResetServed() {
 		return
 	}
 	u.ClearServed()
+	u.GoogleSignInRetryServedPaid = false
+	u.GoogleSignInRetryCredentials = nil
 	u.Finished = false
 	u.WinningCredentials = nil
 }
@@ -97,6 +103,8 @@ func (u *ManagedSubscriptionUsage) RestoreServed(snap ManagedSubscriptionServedS
 	if u == nil {
 		return
 	}
+	u.GoogleSignInRetryServedPaid = snap.GoogleSignInRetryServedPaid
+	u.GoogleSignInRetryCredentials = snap.GoogleSignInRetryCredentials
 	u.Served = snap.Served
 	u.CredentialSource = snap.CredentialSource
 	u.OverageInUse = snap.OverageInUse

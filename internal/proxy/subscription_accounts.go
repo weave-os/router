@@ -110,6 +110,9 @@ func (l *accountLoop) serveAccount(ctx, attemptCtx context.Context, account int)
 		l.recordServed(ctx, credentialCtx, bookkeepingCtx, leased)
 		return nil, true, nil
 	}
+	if committed(l.in.Prelude) {
+		recordAttemptWinningCredentials(ctx, credentialCtx, true)
+	}
 	if ctx.Err() != nil {
 		return nil, true, attemptErr
 	}
@@ -233,18 +236,22 @@ func (l *accountLoop) recordAccountAttempt(bookkeepingCtx, credentialCtx context
 	}
 }
 
-func (l *accountLoop) recordServed(ctx, credentialCtx, bookkeepingCtx context.Context, leased leasedAccount) {
-	s, decision := l.s, l.decision
+func recordAttemptWinningCredentials(ctx, credentialCtx context.Context, clearServed bool) {
 	if usage := managedSubscriptionUsageOf(ctx); usage != nil {
 		usage.WinningCredentials = requestcontext.CredentialsFromContext(credentialCtx)
 		if usage.GoogleSignInRetryServedPaid {
 			usage.WinningCredentials = usage.GoogleSignInRetryCredentials
 		}
 		usage.Finished = true
-		if !leased.managed {
+		if clearServed {
 			usage.ClearServed()
 		}
 	}
+}
+
+func (l *accountLoop) recordServed(ctx, credentialCtx, bookkeepingCtx context.Context, leased leasedAccount) {
+	s, decision := l.s, l.decision
+	recordAttemptWinningCredentials(ctx, credentialCtx, !leased.managed)
 	if leased.managed {
 		s.markManagedSubscriptionServed(ctx, credentialCtx, leased.lease)
 		s.recordManagedSubscriptionSuccess(bookkeepingCtx, decision.Provider, decision.Model, leased.lease)

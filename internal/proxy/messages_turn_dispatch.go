@@ -314,7 +314,11 @@ func (t *messagesTurnDispatch) settle(ctx context.Context) context.Context {
 	if t.rescue.SubscriptionFailoverUsed {
 		ctx = credentials.WithSuppressedClaudeSubscription(ctx)
 	}
-	ctx = credentials.ResolveAndInjectCredentials(ctx, t.finalProvider, t.decision.Model, t.r.Header)
+	if usage := managedSubscriptionUsageOf(ctx); usage != nil && usage.Finished {
+		ctx = context.WithValue(ctx, requestcontext.CredentialsContextKey{}, usage.WinningCredentials)
+	} else {
+		ctx = credentials.ResolveAndInjectCredentials(ctx, t.finalProvider, t.decision.Model, t.r.Header)
+	}
 
 	if t.extractor.Speed() == catalog.SpeedFast {
 		t.fastServed = true

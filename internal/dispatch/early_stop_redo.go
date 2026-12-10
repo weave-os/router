@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"slices"
 
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
@@ -51,7 +52,7 @@ type EarlyStopServedSnapshot struct {
 
 func (p *EarlyStopServed) Save() EarlyStopServedSnapshot {
 	snap := EarlyStopServedSnapshot{
-		Decision: *p.Decision, Bindings: *p.Bindings, Marker: *p.Marker, WinnerIdx: *p.WinnerIdx,
+		Decision: *p.Decision, Bindings: slices.Clone(*p.Bindings), Marker: *p.Marker, WinnerIdx: *p.WinnerIdx,
 		Extractor: *p.Extractor, Summary: *p.Summary, ReqStats: *p.ReqStats, FastServed: *p.FastServed, Effort: *p.Effort,
 	}
 	if p.SubscriptionStateWinnerProvider != nil {
@@ -61,7 +62,7 @@ func (p *EarlyStopServed) Save() EarlyStopServedSnapshot {
 }
 
 func (p *EarlyStopServed) Restore(s EarlyStopServedSnapshot) {
-	*p.Decision, *p.Bindings, *p.Marker, *p.WinnerIdx = s.Decision, s.Bindings, s.Marker, s.WinnerIdx
+	*p.Decision, *p.Bindings, *p.Marker, *p.WinnerIdx = s.Decision, slices.Clone(s.Bindings), s.Marker, s.WinnerIdx
 	*p.Extractor, *p.Summary, *p.ReqStats, *p.FastServed, *p.Effort = s.Extractor, s.Summary, s.ReqStats, s.FastServed, s.Effort
 	if p.SubscriptionStateWinnerProvider != nil {
 		*p.SubscriptionStateWinnerProvider = s.SubscriptionStateWinnerProvider
