@@ -56,6 +56,10 @@ type ManagedSubscriptionServedSnapshot struct {
 	SubscriptionTier             auth.SubscriptionTier
 	Finished                     bool
 	WinningCredentials           *requestcontext.Credentials
+	ClaudeSubscriptionPlan       providers.SubscriptionPlan
+	AttemptedClaudeCredentials   *requestcontext.Credentials
+	ClaudePlanUnverified         bool
+	ClaudeEnterpriseCapRefused   bool
 }
 
 func (u *ManagedSubscriptionUsage) ClearServed() {
@@ -85,6 +89,10 @@ func (u *ManagedSubscriptionUsage) SaveServed() ManagedSubscriptionServedSnapsho
 		SubscriptionTier:             u.SubscriptionTier,
 		Finished:                     u.Finished,
 		WinningCredentials:           u.WinningCredentials,
+		ClaudeSubscriptionPlan:       u.ClaudeSubscriptionPlan,
+		AttemptedClaudeCredentials:   u.AttemptedClaudeCredentials,
+		ClaudePlanUnverified:         u.ClaudePlanUnverified,
+		ClaudeEnterpriseCapRefused:   u.ClaudeEnterpriseCapRefused,
 	}
 }
 
@@ -97,6 +105,10 @@ func (u *ManagedSubscriptionUsage) ResetServed() {
 	u.GoogleSignInRetryCredentials = nil
 	u.Finished = false
 	u.WinningCredentials = nil
+	u.ClaudeSubscriptionPlan = ""
+	u.AttemptedClaudeCredentials = nil
+	u.ClaudePlanUnverified = false
+	u.ClaudeEnterpriseCapRefused = false
 }
 
 func (u *ManagedSubscriptionUsage) RestoreServed(snap ManagedSubscriptionServedSnapshot) {
@@ -113,4 +125,8 @@ func (u *ManagedSubscriptionUsage) RestoreServed(snap ManagedSubscriptionServedS
 	u.SubscriptionTier = snap.SubscriptionTier
 	u.Finished = snap.Finished
 	u.WinningCredentials = snap.WinningCredentials
+	u.ClaudeSubscriptionPlan = snap.ClaudeSubscriptionPlan
+	u.AttemptedClaudeCredentials = snap.AttemptedClaudeCredentials
+	u.ClaudePlanUnverified = snap.ClaudePlanUnverified
+	u.ClaudeEnterpriseCapRefused = snap.ClaudeEnterpriseCapRefused
 }
