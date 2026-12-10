@@ -20,6 +20,10 @@ const goldenForcedToolOpenAIStreamBody = `{"model":"gpt-5","stream":true,` +
 	`"tools":[{"type":"function","function":{"name":"ping","parameters":{"type":"object","properties":{}}}}],` +
 	`"tool_choice":"required","messages":[{"role":"user","content":"Say hello."}]}`
 
+// The streaming scenarios send a harness client so the routing notice is
+// emitted; only interactive coding harnesses get it.
+var goldenOpencodeHarnessHeaders = map[string]string{"X-App": "opencode"}
+
 const goldenForcedToolResponsesStreamBody = `{"model":"gpt-5","stream":true,` +
 	`"tools":[{"type":"function","name":"ping","parameters":{"type":"object","properties":{}}}],` +
 	`"tool_choice":"required","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Say hello."}]}]}`
@@ -56,13 +60,13 @@ func goldenToolChoiceDowngradeScenarios() []goldenScenario {
 			name: ingressOpenAI + "_stream_forced_tool_choice_downgrade_reported_before_eager_notice", ingress: ingressOpenAI,
 			decisions: []router.Decision{autoOnly},
 			upstreams: map[string][]goldenStep{providers.ProviderAnthropic: {goldenOK("text/event-stream", goldenAnthropicStream(goldenAutoOnlyToolModel, "Hello!"))}},
-			requests:  []goldenRequest{{body: goldenForcedToolOpenAIStreamBody}},
+			requests:  []goldenRequest{{body: goldenForcedToolOpenAIStreamBody, headers: goldenOpencodeHarnessHeaders}},
 		},
 		{
 			name: ingressResponses + "_stream_forced_tool_choice_downgrade_absent_once_stream_started", ingress: ingressResponses,
 			decisions: []router.Decision{autoOnly},
 			upstreams: map[string][]goldenStep{providers.ProviderAnthropic: {goldenOK("text/event-stream", goldenAnthropicStream(goldenAutoOnlyToolModel, "Hello!"))}},
-			requests:  []goldenRequest{{body: goldenForcedToolResponsesStreamBody}},
+			requests:  []goldenRequest{{body: goldenForcedToolResponsesStreamBody, headers: goldenCodexHeaders}},
 		},
 		{
 			name: ingressOpenAI + "_stream_forced_tool_choice_downgrade_kept_when_headers_sent_before_rescue", ingress: ingressOpenAI,
@@ -71,7 +75,7 @@ func goldenToolChoiceDowngradeScenarios() []goldenScenario {
 				providers.ProviderAnthropic: {goldenUpstreamError(529, goldenOverloadBody)},
 				providers.ProviderFireworks: {compatOK(true, "rescued")},
 			},
-			requests: []goldenRequest{{body: goldenForcedToolOpenAIStreamBody}},
+			requests: []goldenRequest{{body: goldenForcedToolOpenAIStreamBody, headers: goldenOpencodeHarnessHeaders}},
 		},
 		{
 			name: ingressAnthropic + "_nonstream_forced_tool_choice_downgrade_cleared_on_rescue", ingress: ingressAnthropic,
