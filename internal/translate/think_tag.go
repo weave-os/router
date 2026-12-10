@@ -78,25 +78,30 @@ func (s *thinkTagSplitter) Feed(content string) []thinkSegment {
 			}
 			return segments
 		}
-		keep := len(thinkCloseTag) - 1
-		if len(combined) > keep {
-			cut := len(combined) - keep
-			for i := cut; i >= 0 && i > cut-utf8.UTFMax; i-- {
-				if utf8.RuneStart(combined[i]) {
-					cut = i
-					break
-				}
-			}
-			if cut > 0 {
-				segments = append(segments, thinkSegment{kind: segThinking, text: combined[:cut]})
-			}
-			s.tail.WriteString(combined[cut:])
-		} else {
-			s.tail.WriteString(combined)
-		}
-		return segments
+		return append(segments, s.holdBack(combined)...)
 	}
 	return segments
+}
+
+func (s *thinkTagSplitter) holdBack(combined string) []thinkSegment {
+	cut := runeStartAtOrBefore(combined, len(combined)-(len(thinkCloseTag)-1))
+	s.tail.WriteString(combined[cut:])
+	if cut == 0 {
+		return nil
+	}
+	return []thinkSegment{{kind: segThinking, text: combined[:cut]}}
+}
+
+func runeStartAtOrBefore(s string, cut int) int {
+	if cut <= 0 {
+		return 0
+	}
+	for i := cut; i >= 0 && i > cut-utf8.UTFMax; i-- {
+		if utf8.RuneStart(s[i]) {
+			return i
+		}
+	}
+	return cut
 }
 
 func (s *thinkTagSplitter) Flush() []thinkSegment {

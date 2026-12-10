@@ -309,3 +309,15 @@ func TestThinkTagUTF8InvalidContinuationRunBoundedTail(t *testing.T) {
 	}
 	assert.GreaterOrEqual(t, total, 4900, "invalid continuation bytes must still stream out as thinking")
 }
+
+func TestThinkTagUTF8ShortInvalidRunEmitsEveryByte(t *testing.T) {
+	for n := 1; n <= 12; n++ {
+		var s thinkTagSplitter
+		raw := append(s.Feed(thinkOpenTag+strings.Repeat("\x80", n)), s.Flush()...)
+		total := 0
+		for _, seg := range raw {
+			total += len(seg.text)
+		}
+		assert.Equal(t, n, total, "n=%d", n)
+	}
+}
