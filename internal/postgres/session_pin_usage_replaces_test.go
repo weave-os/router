@@ -57,6 +57,41 @@ func TestSessionPinRepo_UpdateUsageReplacesOnlyTheExpectedDecision(t *testing.T)
 	assert.Equal(t, 22, got.LastInputTokens)
 }
 
+func TestSessionPinRepo_UpdateUsageAppliesOnlyTheNewestDecidedReport(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	installationID := uuid.New()
+	_, err := pool.Exec(ctx, "INSERT INTO router.model_router_installations (id, external_id, name) VALUES ($1, $2, $2)", installationID, installationID.String())
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), "DELETE FROM router.model_router_installations WHERE id = $1", installationID)
+	})
+	repo := postgres.NewSessionPinRepo(pool, pinstate.Accessor{})
+	id := uuid.New()
+	var key [sessionpin.SessionKeyLen]byte
+	copy(key[:], id[:sessionpin.SessionKeyLen])
+	require.NoError(t, repo.Upsert(ctx, sessionpin.Pin{
+		SessionKey: key, Role: sessionpin.DefaultRole, InstallationID: installationID, Provider: providers.ProviderAnthropic,
+		Model: "claude-sonnet-4-5", Reason: "test", Strategy: router.StrategyHMMEmbedding, TurnCount: 1, PinnedUntil: time.Now().Add(time.Hour),
+	}))
+	firstDecision := time.Now().UTC().Truncate(time.Microsecond)
+	secondDecision := firstDecision.Add(time.Second)
+	report := func(decidedAt time.Time, inputTokens int) error {
+		return repo.UpdateUsage(ctx, key, sessionpin.DefaultRole, sessionpin.Usage{
+			Strategy: router.StrategyHMMEmbedding, EndedAt: secondDecision.Add(time.Minute), ServedModel: "claude-sonnet-4-5", ServedProvider: providers.ProviderAnthropic,
+			InputTokens: inputTokens, RouteDecidedAt: decidedAt,
+		})
+	}
+
+	require.NoError(t, report(secondDecision, 24))
+	require.ErrorIs(t, report(firstDecision, 11), sessionpin.ErrUsageSuperseded)
+
+	got, found, err := repo.Get(ctx, key, sessionpin.DefaultRole)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, 24, got.LastInputTokens, "a late report for an older decision must not overwrite the newer counts")
+}
+
 func TestSessionPinRepo_FallbackReportDoesNotKeepTheDecisionsSwitch(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()

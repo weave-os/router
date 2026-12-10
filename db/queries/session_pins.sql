@@ -224,6 +224,8 @@ ON CONFLICT (session_key, role) DO UPDATE SET
 -- refreshing usage alone cannot attach a stale cap to another served model.
 -- A non-NULL expected_turn_ended_at applies the write only while the row still
 -- holds that exact decision (turn end and served model), atomically.
+-- A non-NULL usage_decided_at applies the write only if no report for a newer
+-- decision was applied.
 -- When that decision alone introduced a switch (prior_served_model differs from
 -- the decided model and session_ever_switched is false) and the report names the
 -- prior model, the switch never happened and the latch is cleared.
@@ -291,7 +293,8 @@ SET last_input_tokens        = CASE
       WHEN last_turn_ended_at IS NULL OR @last_turn_ended_at::timestamptz >= last_turn_ended_at
         THEN @last_served_model::varchar
       ELSE last_served_model
-    END
+    END,
+    last_usage_decided_at    = COALESCE(sqlc.narg(usage_decided_at)::timestamptz, last_usage_decided_at)
 WHERE session_key = @session_key::bytea
   AND role        = @role::varchar
   AND (
@@ -301,6 +304,11 @@ WHERE session_key = @session_key::bytea
   AND (
     sqlc.narg(expected_turn_ended_at)::timestamptz IS NULL
     OR (last_turn_ended_at = sqlc.narg(expected_turn_ended_at)::timestamptz AND last_served_model = @expected_served_model::varchar)
+  )
+  AND (
+    sqlc.narg(usage_decided_at)::timestamptz IS NULL
+    OR last_usage_decided_at IS NULL
+    OR last_usage_decided_at <= sqlc.narg(usage_decided_at)::timestamptz
   );
 
 -- Replaces the thread's tokenizer calibration (observations and measured
