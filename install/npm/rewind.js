@@ -4,18 +4,29 @@ const path = require("node:path");
 const { createInterface } = require("node:readline");
 const { pathToFileURL } = require("node:url");
 
-const usage = "Usage: weave rewind [transcript.jsonl | --demo] [--out report.html]\n" +
+const usage = "Usage: weave-router rewind [transcript.jsonl | --demo] [--out report.html]\n" +
   "Read one Claude Code transcript locally. With no transcript, show a synthetic demo.";
 
 function catalog() {
   const bundled = path.join(__dirname, "prices.generated.json");
-  return require(fs.existsSync(bundled) ? bundled : "../../bench/weave_bench/prices.generated.json");
+  const prices = require(fs.existsSync(bundled) ? bundled : "../../bench/weave_bench/prices.generated.json");
+  // A source checkout may still have a prepack file from before aliases were bundled.
+  const aliases = prices.aliases ?? require("../../export/model_catalog.json").aliases;
+  return { ...prices, aliases };
 }
 
 // Only known catalog IDs and numeric counters may reach the report.
-function price(message, models) {
+function price(message, { models, aliases }) {
   if (typeof message.model !== "string") return null;
-  const model = message.model.replace(/\[[^\]]*\]$/, "").replace(/-\d{8}$/, "");
+  let model = message.model;
+  // Scan once from the end so repeated opening brackets cannot trigger backtracking.
+  if (model.endsWith("]")) {
+    const start = model.lastIndexOf("[");
+    if (start < 0 || model.indexOf("]", start) !== model.length - 1) return null;
+    model = model.slice(0, start);
+  }
+  model = model.replace(/-\d{8}$/, "");
+  if (Object.hasOwn(aliases, model)) model = aliases[model];
   if (!Object.hasOwn(models, model)) return null;
   const rates = models[model];
   const { input_tokens: input, output_tokens: output, cache_creation_input_tokens: write = 0,
@@ -29,7 +40,7 @@ function price(message, models) {
   return { model, input, output, write, read, cost, maxSavings };
 }
 
-async function transcript(file, models) {
+async function transcript(file, prices) {
   if (!fs.statSync(file).isFile()) throw new Error("Expected a regular JSONL file.");
   const lines = createInterface({ input: fs.createReadStream(file), crlfDelay: Infinity });
   const requests = new Map();
@@ -48,7 +59,7 @@ async function transcript(file, models) {
     if (m?.model === "<synthetic>" || m?.model === "weave-router") continue;
     // Keep the first position and the last usage block for a repeated message.
     const key = typeof m?.id === "string" && m.id ? m.id : Symbol();
-    if (m?.usage) requests.set(key, price(m, models));
+    if (m?.usage) requests.set(key, price(m, prices));
     else if (!requests.has(key)) requests.set(key, null);
   }
   const rows = [];
@@ -60,7 +71,7 @@ async function transcript(file, models) {
   return { rows, skipped };
 }
 
-function example(models) {
+function example(prices) {
   const sample = [
     [12, 0, 430], [16, 75, 375], [22, 80, 520], [28, 82, 610],
     [37, 85, 430], [44, 88, 920], [57, 90, 420], [66, 92, 700],
@@ -71,7 +82,7 @@ function example(models) {
     model: "claude-sonnet-4-5",
     usage: { input_tokens: thousands * (100 - percent) * 10,
       cache_read_input_tokens: thousands * percent * 10, output_tokens: output },
-  }, models));
+  }, prices));
   return { rows, skipped: 0 };
 }
 
@@ -86,11 +97,11 @@ async function run(args) {
   }
   const demo = args.length === 0 || args[0] === "--demo";
   if (args.length > 1 || (!demo && args[0].startsWith("-"))) throw new Error(usage);
-  const { models, pricing_version: version } = catalog();
-  const { rows, skipped } = demo ? example(models) : await transcript(args[0], models);
+  const prices = catalog();
+  const { rows, skipped } = demo ? example(prices) : await transcript(args[0], prices);
   const peak = rows.reduce((best, row, i) => row.cost > rows[best].cost ? i : best, 0);
   const total = rows.reduce((sum, row) => sum + row.cost, 0);
-  const data = JSON.stringify({ demo, version, rows, skipped, peak, total }).replace(/</g, "\\u003c");
+  const data = JSON.stringify({ demo, version: prices.pricing_version, rows, skipped, peak, total }).replace(/</g, "\\u003c");
   const template = fs.readFileSync(path.join(__dirname, "rewind.html"), "utf8");
   const html = template.replace("<!--SESSION-->", () => data);
   if (!out) out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "weave-rewind-")), "report.html");

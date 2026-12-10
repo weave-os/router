@@ -7,7 +7,7 @@ clause; scripts and CI can read it with an analytics key.
 ## Offline session replay
 
 To see the individual requests behind a cost spike, run
-[`weave rewind`](../install/npm/README.md#weave-rewind) with a Claude Code
+[`weave-router rewind`](../install/npm/README.md#weave-rewind) with a Claude Code
 JSONL transcript. From a source checkout you can run it directly with Node.js.
 
 ```bash
@@ -30,8 +30,10 @@ with an error and writes no report.
 The npm package ships the [generated price catalog](../bench/weave_bench/prices.generated.json).
 For each recorded model, Rewind prices uncached input at the base input rate,
 cache reads and writes at their respective multipliers, and output at the
-output rate. It strips trailing variant tags and date suffixes to match the
-base model. The report identifies the catalog version.
+output rate. Rewind removes a trailing variant tag and date suffix, then
+resolves [catalog aliases](../export/model_catalog.json). For example,
+`claude-opus-4-20250514[1m]` uses the rates for `claude-opus-4-0`.
+The report identifies the price catalog version.
 
 For example, with input at $3 per million tokens and a cache read multiplier
 of 0.1, repricing 100,000 uncached tokens as reads reduces the estimate by

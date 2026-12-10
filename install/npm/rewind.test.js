@@ -54,6 +54,35 @@ test("prices final usage once per message, retaining request order and separate 
   if (process.platform !== "win32") assert.equal(fs.statSync(output).mode & 0o077, 0);
 });
 
+test("prices dated Opus 4 requests using the catalog alias after stripping the variant", (t) => {
+  const { report } = fixture(t);
+  const usage = { input_tokens: 1000, output_tokens: 100 };
+  const { data } = report([
+    assistant("dated", usage, "claude-opus-4-20250514"),
+    assistant("variant", usage, "claude-opus-4-20250514[1m]"),
+    assistant("canonical", usage, "claude-opus-4-0"),
+  ]);
+  assert.equal(data.skipped, 0);
+  assert.equal(data.rows.length, 3);
+  for (const row of data.rows) {
+    assert.equal(row.model, "claude-opus-4-0");
+    assert.ok(Math.abs(row.cost - 0.0225) < 1e-10);
+  }
+});
+
+test("rejects nested and long unterminated variant tags without discarding valid requests", (t) => {
+  const { report } = fixture(t);
+  const usage = { input_tokens: 1, output_tokens: 1 };
+  const { data } = report([
+    assistant("nested", usage, "claude-sonnet-4-5[[1m]"),
+    assistant("unclosed", usage, "claude-sonnet-4-5" + "[".repeat(32768)),
+    assistant("valid", usage, "claude-sonnet-4-5[1m]"),
+  ]);
+  assert.equal(data.skipped, 2);
+  assert.equal(data.rows.length, 1);
+  assert.equal(data.rows[0].model, "claude-sonnet-4-5");
+});
+
 test("skips broken records and unpriced models without leaking input or merging anonymous requests", (t) => {
   const { report } = fixture(t);
   const valid = { input_tokens: 0, output_tokens: 100 };
@@ -86,7 +115,7 @@ test("a late usage block fills its original slot and cache-only input cannot be 
 
 test("handles demo, help, bad input and existing files without invoking the installer", (t) => {
   const { run, output } = fixture(t);
-  assert.match(run("--help").stdout, /transcript\.jsonl/);
+  assert.match(run("--help").stdout, /^Usage: weave-router rewind .*transcript\.jsonl/);
   for (const args of [["--app"], ["missing.jsonl"], ["--demo", "--out"], ["--demo", "other"]]) {
     assert.notEqual(run(...args).status, 0);
   }

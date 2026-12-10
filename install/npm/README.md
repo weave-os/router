@@ -105,8 +105,8 @@ npx @weave-os/router rewind --demo
 npx @weave-os/router rewind ./session.jsonl --out ./report.html
 ```
 
-If you installed this package globally, use `weave rewind` or
-`weave-router rewind`. Running Rewind without a file selects the demo.
+If you installed this package globally, use `weave-router rewind`.
+Running Rewind without a file selects the demo.
 Pass a single Claude Code transcript from `~/.claude/projects/` to inspect
 your own session. Quote paths containing spaces.
 
