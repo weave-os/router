@@ -160,7 +160,7 @@ func TestTracingTransportClonedResponseRequestDoesNotRestorePriorURL(t *testing.
 	require.NoError(t, err)
 	require.NoError(t, firstResp.Body.Close())
 
-	retryURL, err := url.Parse("https://upstream.example/second?alt=sse")
+	retryURL, err := url.Parse("https://upstream.example/first?key=%5BREDACTED%5D")
 	require.NoError(t, err)
 	secondReq := firstResp.Request.Clone(firstResp.Request.Context())
 	secondReq.URL = retryURL
@@ -170,6 +170,6 @@ func TestTracingTransportClonedResponseRequestDoesNotRestorePriorURL(t *testing.
 
 	assert.Equal(t, []string{
 		"https://upstream.example/first?key=secret-first",
-		"https://upstream.example/second?alt=sse",
+		"https://upstream.example/first?key=%5BREDACTED%5D",
 	}, seenURLs)
 }

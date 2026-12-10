@@ -125,6 +125,7 @@ func TestRedactURLError_JoinedAndCustomWrappers(t *testing.T) {
 		assert.NotContains(t, redacted.Error(), "custom-secret")
 		assert.Contains(t, redacted.Error(), "key=%5BREDACTED%5D")
 		assert.ErrorIs(t, redacted, context.DeadlineExceeded)
+		assert.ErrorIs(t, redacted, errCustomOuterSentinel)
 
 		var matchedOuter *customOuterError
 		assert.False(t, errors.As(redacted, &matchedOuter), "unredacted outer wrapper must not be recoverable")
@@ -140,6 +141,8 @@ func TestRedactURLError_JoinedAndCustomWrappers(t *testing.T) {
 	})
 }
 
+var errCustomOuterSentinel = errors.New("custom outer sentinel")
+
 type customOuterError struct {
 	code  string
 	inner error
@@ -151,6 +154,10 @@ func (e *customOuterError) Error() string {
 
 func (e *customOuterError) Unwrap() error {
 	return e.inner
+}
+
+func (e *customOuterError) Is(target error) bool {
+	return target == errCustomOuterSentinel
 }
 
 type uncomparableError struct {

@@ -76,6 +76,7 @@ func RedactRequestError(err error) string {
 type redactedSingleError struct {
 	message string
 	cause   error
+	matchIs func(error) bool
 }
 
 func (e *redactedSingleError) Error() string {
@@ -84,6 +85,13 @@ func (e *redactedSingleError) Error() string {
 
 func (e *redactedSingleError) Unwrap() error {
 	return e.cause
+}
+
+func (e *redactedSingleError) Is(target error) bool {
+	if e.matchIs != nil && e.matchIs(target) {
+		return true
+	}
+	return false
 }
 
 type redactedMultiError struct {
@@ -159,9 +167,14 @@ func redactSingleURLError(outer, inner error) (bool, error) {
 	if !changed {
 		return false, outer
 	}
+	var matchIs func(error) bool
+	if matcher, ok := outer.(interface{ Is(error) bool }); ok {
+		matchIs = matcher.Is
+	}
 	return true, &redactedSingleError{
 		message: replaceRedactedMessage(outer.Error(), inner, redactedInner),
 		cause:   redactedInner,
+		matchIs: matchIs,
 	}
 }
 
