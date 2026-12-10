@@ -1,7 +1,7 @@
 secret_key=rk_offline_secret_permissions
 
 secret_fixture() {
-  secret_root="$work/secret-$1"
+  secret_root="${work:?}/secret-$1"
   secret_home="$secret_root/home"
   secret_project="$secret_root/project"
   secret_bin="$secret_root/bin"
@@ -32,6 +32,7 @@ exec "$SECRET_REAL_CHMOD" "$@"
 STUB
   printf '%s\n' '#!/usr/bin/env bash' 'exit 0' >"$secret_bin/pi"
   chmod +x "$secret_bin/curl" "$secret_bin/chmod" "$secret_bin/pi"
+  # shellcheck disable=SC2034
   case "$1" in
     user|setup) secret_args=(--scope user); secret_base="$secret_home" ;;
     project)
@@ -43,12 +44,12 @@ STUB
 
 secret_run() (
   umask 022
-  cd "$secret_project"
+  cd "$secret_project" || exit
   HOME="$secret_home" XDG_CACHE_HOME="$secret_home/.cache" TMPDIR="$secret_root/tmp" \
     PATH="$secret_bin:$PATH" WEAVE_ROUTER_KEY="$secret_key" NO_COLOR=1 \
     WEAVE_CODEX_STATUS_UPDATE=0 SECRET_REAL_CHMOD="$secret_real_chmod" \
     SECRET_CHMOD_LOG="$secret_log" SECRET_FAIL_CHMOD="${secret_fail_chmod:-}" \
-    bash "$installer" "$@" "${secret_args[@]}" --quiet --non-interactive \
+    bash "${installer:?}" "$@" "${secret_args[@]}" --quiet --non-interactive \
       --base-url http://127.0.0.1:9 </dev/null >"$secret_root/out" 2>"$secret_root/err"
 )
 
