@@ -40,14 +40,15 @@ type routeInputShape struct {
 	reasoningOffPath               string
 	reasoningOff                   string
 	writeError                     func(c *gin.Context, status int, errType, message string)
+	refusalErrorType               func(refusal.Contract) string
 	fullFormatRequiresConversation bool
 }
 
 var (
-	anthropicRouteInput = routeInputShape{conversationPath: "messages", conversationName: "message", reasoningOffPath: "thinking.type", reasoningOff: string(router.RouteThinkingDisabled), writeError: writeAnthropicError}
+	anthropicRouteInput = routeInputShape{conversationPath: "messages", conversationName: "message", reasoningOffPath: "thinking.type", reasoningOff: string(router.RouteThinkingDisabled), writeError: writeAnthropicError, refusalErrorType: refusal.Contract.AnthropicType}
 	openAIRouteInputs   = map[router.TranslationEndpoint]routeInputShape{
-		router.EndpointOpenAIChat:      {conversationPath: "messages", conversationName: "message", reasoningOffPath: "reasoning_effort", reasoningOff: "none", writeError: writeOpenAIRouteError, fullFormatRequiresConversation: true},
-		router.EndpointOpenAIResponses: {conversationPath: "input", conversationName: "input item", reasoningOffPath: "reasoning.effort", reasoningOff: "none", writeError: writeOpenAIRouteError, fullFormatRequiresConversation: true},
+		router.EndpointOpenAIChat:      {conversationPath: "messages", conversationName: "message", reasoningOffPath: "reasoning_effort", reasoningOff: "none", writeError: writeOpenAIRouteError, refusalErrorType: refusal.Contract.OpenAIType, fullFormatRequiresConversation: true},
+		router.EndpointOpenAIResponses: {conversationPath: "input", conversationName: "input item", reasoningOffPath: "reasoning.effort", reasoningOff: "none", writeError: writeOpenAIRouteError, refusalErrorType: refusal.Contract.OpenAIType, fullFormatRequiresConversation: true},
 	}
 )
 
@@ -144,7 +145,7 @@ func writeRouteFailure(c *gin.Context, compact bool, shape routeInputShape, fail
 	case errors.Is(routeErr, credentials.ErrWeaveCreditsDisabled):
 		log.Warn("Route refused: Weave credits disabled and no customer funding source", "err", routeErr)
 		contract := refusal.WeaveCreditsDisabled.Contract()
-		fail(contract.Status, contract.AnthropicType(), middleware.RouteErrorCode(contract.Code), contract.Message)
+		fail(contract.Status, shape.refusalErrorType(contract), middleware.RouteErrorCode(contract.Code), contract.Message)
 	case compact:
 		log.Error("Routing failed", "err", routeErr)
 		middleware.AbortRouteError(c, http.StatusServiceUnavailable, middleware.RouteErrorNoDecision, "Routing failed.")

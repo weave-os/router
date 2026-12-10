@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	anthropicapi "weave-os/router/internal/api/anthropic"
+	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
@@ -174,4 +175,16 @@ func TestOpenAIRouteHandler_FullFormatUsesTheOpenAIErrorEnvelope(t *testing.T) {
 		require.Equal(t, tc.status, rec.Code, tc.name)
 		assert.JSONEq(t, tc.want, rec.Body.String(), tc.name)
 	}
+}
+
+func TestOpenAIRouteHandler_FullFormatWeaveCreditsDisabledUsesAnOpenAIErrorType(t *testing.T) {
+	svc := &capturingOpenAIRouter{err: credentials.ErrWeaveCreditsDisabled}
+	body := `{"model":"weave-auto","messages":[{"role":"user","content":"hi"}]}`
+
+	rec, got := serveOpenAIRouteInFormat(t, flags.RouteDecisionFormatFull, svc, router.EndpointOpenAIChat, "/v1/route/chat/completions", body)
+
+	require.Equal(t, http.StatusPaymentRequired, rec.Code)
+	errObj, ok := got["error"].(map[string]any)
+	require.True(t, ok, got)
+	assert.Equal(t, "api_error", errObj["type"])
 }
