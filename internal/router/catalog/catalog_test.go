@@ -155,10 +155,13 @@ func TestServedPriceFor_PrefersServedProviderBinding(t *testing.T) {
 	require.True(t, ok)
 	assert.InDelta(t, 0.28, served.InputUSDPer1M, 1e-9)
 	assert.InDelta(t, 0.56, served.OutputUSDPer1M, 1e-9)
+	assert.InDelta(t, 0.07/0.280, served.CacheReadMultiplier, 1e-9)
 
 	primary, ok := PrimaryPriceFor("deepseek/deepseek-v4-flash")
 	require.True(t, ok)
 	assert.InDelta(t, 0.14, primary.InputUSDPer1M, 1e-9)
+	assert.NotEqual(t, primary.CacheReadMultiplier, served.CacheReadMultiplier,
+		"fixture needs divergent cache-read multipliers")
 
 	for _, provider := range []string{"", "no-such-provider"} {
 		fallback, ok := ServedPriceFor(provider, "deepseek/deepseek-v4-flash")

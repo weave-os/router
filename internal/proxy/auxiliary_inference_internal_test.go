@@ -237,7 +237,7 @@ func TestBillAuxiliaryInferenceTagsSessionAndCost(t *testing.T) {
 }
 
 func TestBillAuxiliaryInferencePricesByServedProvider(t *testing.T) {
-	s, _, telemetryRepo := auxTestService(t)
+	s, billingRepo, telemetryRepo := auxTestService(t)
 	usage := handover.Usage{
 		InputTokens:   4000,
 		OutputTokens:  700,
@@ -264,6 +264,12 @@ func TestBillAuxiliaryInferencePricesByServedProvider(t *testing.T) {
 	assert.InDelta(t, wantInput, row.ActualInputCostUSD, 1e-12,
 		"auxiliary cost must price at the served provider's binding, not the primary binding")
 	assert.InDelta(t, wantOutput, row.ActualOutputCostUSD, 1e-12)
+
+	require.Eventually(t, func() bool { return len(billingRepo.snapshot()) == 1 }, 2*time.Second, 5*time.Millisecond,
+		"auxiliary call must debit exactly once")
+	debit := billingRepo.snapshot()[0]
+	assert.Equal(t, catalog.USDToMicros(wantInput+wantOutput), debit.NotionalCostMicros,
+		"ledger notional must price at the served provider's binding, not the primary binding")
 }
 
 func TestEscalationJudgeTelemetryIsPlatformFunded(t *testing.T) {
