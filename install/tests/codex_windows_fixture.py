@@ -36,6 +36,8 @@ OS_VARS = {
     "CLIENTNAME", "SESSIONNAME",
 }
 JQ_WINDOWS_SHA256 = "23cb60a1354eed6bcc8d9b9735e8c7b388cd1fdcb75726b93bc299ef22dd9334"
+MANAGED_BEGIN = "# >>> weave-router managed (do not edit between markers) >>>"
+MANAGED_END = "# <<< weave-router managed <<<"
 
 
 def to_posix(path):
@@ -53,8 +55,10 @@ SHARED_FUNCTIONS = [
 
 
 def find_git_bash():
-    cands = [Path(os.environ.get(v, "")) / "Git" / "bin" / "bash.exe"
-             for v in ("ProgramFiles", "ProgramFiles(x86)", "LocalAppData")]
+    cands = [Path(os.environ[v]) / "Git" / "bin" / "bash.exe"
+             for v in ("ProgramFiles", "ProgramFiles(x86)") if os.environ.get(v)]
+    if local := os.environ.get("LocalAppData"):
+        cands.append(Path(local) / "Programs" / "Git" / "bin" / "bash.exe")
     which = shutil.which("bash")
     if which:
         cands.append(Path(which))
@@ -185,17 +189,16 @@ class CodexWindowsCase(unittest.TestCase):
                 b'printf "%s\\n" "' + STUB.encode() + b'"\n')
 
     def jq_asset(self):
-        """Real jq-windows-amd64.exe for the synthetic curl to serve.
-
-        WEAVE_TEST_JQ_ASSET wins; otherwise an installed jq whose sha256 matches
-        the pinned release checksum is reused. Returns None when neither is
-        available -- callers skip only the real-asset case then.
-        """
-        candidate = os.environ.get("WEAVE_TEST_JQ_ASSET") or (
-            str(self.jq) if self.jq is not None else "")
-        if candidate and Path(candidate).is_file() \
+        """Return the verified jq fixture; an invalid explicit override is a
+        test failure."""
+        override = os.environ.get("WEAVE_TEST_JQ_ASSET")
+        candidate = Path(override) if override is not None else self.jq
+        if candidate is not None and candidate.is_file() \
                 and sha256_file(candidate) == JQ_WINDOWS_SHA256:
-            return Path(candidate)
+            return candidate
+        if override is not None:
+            self.fail(f"WEAVE_TEST_JQ_ASSET must name a file matching the "
+                      f"pinned SHA-256: {override!r}")
         return None
 
     def bash_env_curl(self, name, serve_jq=False):
@@ -323,9 +326,7 @@ class CodexWindowsCase(unittest.TestCase):
         # Codex persists state through a TOML serializer that drops comments:
         # the managed-block markers are gone, everything else keeps its layout.
         lines = config_path.read_text(encoding="utf-8").splitlines()
-        kept = [line for line in lines
-                if line not in ("# >>> weave-router managed (do not edit between markers) >>>",
-                                "# <<< weave-router managed <<<")]
+        kept = [line for line in lines if line not in (MANAGED_BEGIN, MANAGED_END)]
         config_path.write_text("\n".join(kept) + "\n", encoding="utf-8")
 
     def move_managed_hook_group(self, config_path, needle):
@@ -334,8 +335,7 @@ class CodexWindowsCase(unittest.TestCase):
         # mentions `needle` to end-of-file, where it reads as an ordinary
         # user registration the installer does not own.
         lines = config_path.read_text(encoding="utf-8").splitlines()
-        end_marker = "# <<< weave-router managed <<<"
-        end_i = lines.index(end_marker)
+        end_i = lines.index(MANAGED_END)
         group_re = re.compile(r"\[\[hooks\.[A-Za-z]+\]\]")
         starts = [i for i in range(end_i) if group_re.fullmatch(lines[i])]
         for k, start in enumerate(starts):

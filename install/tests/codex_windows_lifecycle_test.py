@@ -20,6 +20,15 @@ from codex_windows_fixture import (
 
 @unittest.skipUnless(PREREQS, "needs Windows, Git for Windows, cmd.exe, PowerShell 5.1, cygpath")
 class CodexWindowsLifecycleTest(CodexWindowsCase):
+    def create_test_symlink(self, target, link):
+        try:
+            os.symlink(target, link)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 1314 \
+                    and not (os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS")):
+                self.skipTest(f"Windows symlink privilege unavailable: {exc}")
+            raise
+
     def test_user_scope_wrappers_and_registration(self):
         home, res = self.install("user", USER_ARGS)
         self.assertEqual(res.returncode, 0, res.stderr[-800:])
@@ -278,11 +287,9 @@ command = {toml_basic(foreign_child)}
                     cmd_path.write_bytes(foreign_bytes)
                 else:
                     cmd_path.unlink()
-                    try:
-                        os.symlink(str(payload if link == "symlink"
-                                       else home / "no-such-target"), str(cmd_path))
-                    except OSError as exc:
-                        self.skipTest(f"cannot create symlinks here: {exc}")
+                    self.create_test_symlink(
+                        payload if link == "symlink" else home / "no-such-target",
+                        cmd_path)
                 self.move_managed_hook_group(config_path, "codex-directive.cmd")
                 _, res = self.install(f"edge-{link}-d2", USER_ARGS, home=home)
                 self.assertEqual(res.returncode, 0, res.stderr[-800:])
@@ -335,11 +342,9 @@ command = {toml_basic(foreign_child)}
                 payload = home / ".weave" / f"foreign-{link}-status.txt"
                 payload.write_bytes(b"foreign payload\r\n")
                 cmd_path.unlink()
-                try:
-                    os.symlink(str(payload if link == "symlink"
-                                   else home / "no-such-target-status"), str(cmd_path))
-                except OSError as exc:
-                    self.skipTest(f"cannot create symlinks here: {exc}")
+                self.create_test_symlink(
+                    payload if link == "symlink" else home / "no-such-target-status",
+                    cmd_path)
                 _, res = self.install(f"edge-{link}-s2", USER_ARGS, home=home)
                 self.assertNotEqual(res.returncode, 0, "linked status wrapper must abort")
                 self.assertTrue(os.path.islink(cmd_path))
@@ -358,10 +363,7 @@ command = {toml_basic(foreign_child)}
         home = self.work / "edge dangling-sh"
         (home / ".weave").mkdir(parents=True)
         sh_path = home / ".weave" / "codex-status.sh"
-        try:
-            os.symlink(str(home / "no-such-target.sh"), str(sh_path))
-        except OSError as exc:
-            self.skipTest(f"cannot create symlinks here: {exc}")
+        self.create_test_symlink(home / "no-such-target.sh", sh_path)
         _, res = self.install("edge-dsh", USER_ARGS, home=home)
         self.assertNotEqual(res.returncode, 0, "dangling status helper must abort")
         self.assertTrue(os.path.islink(sh_path))

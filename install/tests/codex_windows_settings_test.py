@@ -13,8 +13,8 @@ import subprocess
 import unittest
 
 from codex_windows_fixture import (
-    CMD_EXE, INSTALL, JQ_WINDOWS_SHA256, PREREQS, STUB, USER_ARGS,
-    CodexWindowsCase, sha256_file, to_posix, toml_basic,
+    CMD_EXE, INSTALL, JQ_WINDOWS_SHA256, MANAGED_BEGIN, MANAGED_END, PREREQS,
+    STUB, USER_ARGS, CodexWindowsCase, sha256_file, to_posix, toml_basic,
 )
 
 
@@ -28,15 +28,7 @@ class CodexWindowsSettingsTest(CodexWindowsCase):
         config_path.write_text(body, encoding="utf-8")
         return config_path
 
-    def managed_region(self, text):
-        begin = "# >>> weave-router managed (do not edit between markers) >>>"
-        end = "# <<< weave-router managed <<<"
-        if begin in text and end in text:
-            return text.split(begin, 1)[1].split(end, 1)[0]
-        return ""
-
     def test_hook_feature_forms(self):
-        begin = "# >>> weave-router managed (do not edit between markers) >>>"
 
         def install_seed(label, seed, installs=1):
             home = self.work / f"feat {label}"
@@ -77,8 +69,11 @@ class CodexWindowsSettingsTest(CodexWindowsCase):
         text = config_path.read_text(encoding="utf-8")
         self.assertEqual(text.count("features.hooks"), 1,
                          f"features.hooks duplicated:\n{text}")
-        self.assertIn("features.hooks = true", text.split(begin, 1)[0])
-        self.assertNotIn("features.hooks", self.managed_region(text))
+        lines = text.splitlines()
+        begin = lines.index(MANAGED_BEGIN)
+        end = lines.index(MANAGED_END, begin + 1)
+        self.assertIn("features.hooks = true", lines[:begin])
+        self.assertFalse(any("features.hooks" in line for line in lines[begin + 1:end]))
         config = self.load_config(config_path)
         self.assertIs(config["features"]["hooks"], True)
         self.assertEqual(sum("codex-status.cmd" in c for c in self.all_commands(config)), 4)
@@ -224,6 +219,7 @@ class CodexWindowsSettingsTest(CodexWindowsCase):
                     [verb, "--codex", "--scope", "user", "--quiet",
                      "--base-url", "http://127.0.0.1:9"],
                     home, path=jq_path, extra=extra, timeout=120)
+                self.assertEqual(res.returncode, 0, res.stderr[-800:])
                 self.assertEqual(jqlang_fetches(), [],
                                  f"jq requested by '{verb}': {jqlang_fetches()}")
         self.assertFalse((home / ".weave" / "bin" / "jq.exe").exists(),
