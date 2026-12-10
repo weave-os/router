@@ -218,18 +218,27 @@ func TestFallbackAlternativesStopWhenMayTryAlternativeReturnsFalse(t *testing.T)
 }
 
 func TestFallbackAlternativesDoNotSwitchVendorForForcedModel(t *testing.T) {
-	coverage := &fakeCoverage{}
+	retryableErr := &providers.UpstreamErrorResponse{
+		Status: http.StatusTooManyRequests,
+		Body:   []byte(`{"error":{"type":"rate_limit_error"}}`),
+	}
+	coverage := &fakeCoverage{
+		eligibilityErr:    retryableErr,
+		mayTryAlternative: providers.IsRetryable,
+	}
 	creds := &fakeFallbackCredentials{}
 	buildCalls := 0
 	in := dispatch.FailoverInputs{
+		Purpose:          inference.Purpose("messages"),
 		InitialDecision:  router.Decision{Model: "model-a", Provider: "provider-a", Reason: router.ReasonUserForceModel},
 		Alternatives:     []router.Decision{{Model: "model-b", Provider: "provider-b"}},
 		BuildAlternative: func(router.Decision) (dispatch.UpstreamAttempt, error) { buildCalls++; return nil, nil },
 	}
 	_, err := fallbackWith(coverage, creds).Dispatch(context.Background(), in)
 
-	require.ErrorIs(t, err, dispatch.ErrDispatchWithoutPurpose)
+	require.ErrorIs(t, err, retryableErr)
 	assert.Equal(t, 1, coverage.attempts)
+	assert.Equal(t, []error{retryableErr}, coverage.mayTryCheckedErrs)
 	assert.Zero(t, buildCalls)
 	assert.Zero(t, creds.cleared)
 	assert.True(t, coverage.apiOnlyEntered)

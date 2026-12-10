@@ -255,7 +255,7 @@ func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispat
 		if err == nil || committed(in.Prelude) || ctx.Err() != nil {
 			return winner, err
 		}
-		if !subscriptionAlternativePoolError(attemptCtx, target, err) && !providers.IsRetryable(err) {
+		if !mayTrySubscriptionAlternative(attemptCtx, target, err) {
 			return winner, err
 		}
 		if !anotherSeatPoolCanServe(ctx, seatAdmissionOf(s), includedModels, target) && credentials.WaitOutShortSeatThrottle(ctx, target.Provider, target.Model, err, s.clock.Now(), s.engine.RetrySleep(), &throttleWaited) {
