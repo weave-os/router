@@ -16,12 +16,7 @@ func (c *portableCodexResponsesConverter) routingBody(out map[string]any, messag
 		routingMessages[index] = maps.Clone(messages[index])
 		routingMessages[index]["role"] = role
 	}
-	for index, callID := range c.toolImageRoutingCallIDs {
-		index += systemCount
-		routingMessages[index] = maps.Clone(messages[index])
-		routingMessages[index]["role"] = EscalationRoleTool
-		routingMessages[index]["tool_call_id"] = callID
-	}
+	tagToolImageMessages(routingMessages, messages, c.toolImageRoutingCallIDs, systemCount)
 	kept := routingMessages[:0]
 	for index, message := range routingMessages {
 		if !c.routingOmitted[index-systemCount] {

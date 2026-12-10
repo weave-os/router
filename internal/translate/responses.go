@@ -103,10 +103,11 @@ func ConvertResponsesToChatCompletions(original []byte) (ResponsesConversion, er
 		})
 	}
 
+	var toolImageCallIDs map[int]string
 	input := root.Get("input")
 	switch {
 	case input.IsArray():
-		messages = result.appendResponsesInput(messages, input)
+		messages, toolImageCallIDs = result.appendResponsesInput(messages, input)
 	case input.Type == gjson.String:
 		messages = append(messages, map[string]any{
 			"role":    "user",
@@ -180,6 +181,9 @@ func ConvertResponsesToChatCompletions(original []byte) (ResponsesConversion, er
 		return ResponsesConversion{}, fmt.Errorf("marshal chat completions: %w", err)
 	}
 	result.Body = bodyOut
+	if result.RoutingBody, err = responsesToolImageRoutingBody(out, messages, toolImageCallIDs); err != nil {
+		return ResponsesConversion{}, err
+	}
 	return result, nil
 }
 

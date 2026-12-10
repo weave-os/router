@@ -294,6 +294,52 @@ func TestConvertResponsesToChatCompletions_TrailingToolOutputImageIsFlushed(t *t
 	assert.Equal(t, responsesTestImage, messages[2].Get("content.1.image_url.url").Str)
 }
 
+func TestConvertResponsesToChatCompletions_ToolOutputImageTurnRoutesAsToolResult(t *testing.T) {
+	body := []byte(`{
+		"model":"weave-auto",
+		"instructions":"be brief",
+		"input":[
+			{"type":"message","role":"user","content":"take a screenshot"},
+			{"type":"function_call","call_id":"call_1","name":"shot","arguments":"{}"},
+			{"type":"function_call_output","call_id":"call_1","output":[
+				{"type":"input_image","image_url":"` + responsesTestImage + `"}
+			]}
+		]
+	}`)
+
+	converted, err := translate.ConvertResponsesToChatCompletions(body)
+	require.NoError(t, err)
+
+	sent := gjson.GetBytes(converted.Body, "messages").Array()
+	require.Len(t, sent, 5)
+	assert.Equal(t, "user", sent[4].Get("role").Str)
+
+	routed := gjson.GetBytes(converted.RoutingBody, "messages").Array()
+	require.Len(t, routed, 5)
+	assert.Equal(t, "tool", routed[4].Get("role").Str)
+	assert.Equal(t, "call_1", routed[4].Get("tool_call_id").Str)
+	assert.Equal(t, responsesTestImage, routed[4].Get("content.1.image_url.url").Str)
+	assert.Equal(t, "take a screenshot", routed[1].Get("content").Str)
+
+	env, err := translate.ParseOpenAI(converted.RoutingBody)
+	require.NoError(t, err)
+	assert.Equal(t, "tool_result", env.RoutingFeatures().LastKind)
+}
+
+func TestConvertResponsesToChatCompletions_MessageImageNeedsNoRoutingBody(t *testing.T) {
+	body := []byte(`{
+		"model":"weave-auto",
+		"input":[{"type":"message","role":"user","content":[
+			{"type":"input_text","text":"what colour is this?"},
+			{"type":"input_image","image_url":"` + responsesTestImage + `"}
+		]}]
+	}`)
+
+	converted, err := translate.ConvertResponsesToChatCompletions(body)
+	require.NoError(t, err)
+	assert.Empty(t, converted.RoutingBody)
+}
+
 func TestConvertResponsesToChatCompletions_EachToolRunHoistsItsOwnImages(t *testing.T) {
 	body := []byte(`{
 		"model":"weave-auto",
@@ -318,6 +364,11 @@ func TestConvertResponsesToChatCompletions_EachToolRunHoistsItsOwnImages(t *test
 	require.Len(t, messages[6].Get("content").Array(), 2)
 	assert.Equal(t, "Images returned by tool call call_2:", messages[6].Get("content.0.text").Str)
 	assert.Equal(t, "https://example.test/two.png", messages[6].Get("content.1.image_url.url").Str)
+
+	routed := gjson.GetBytes(converted.RoutingBody, "messages").Array()
+	require.Len(t, routed, 7)
+	assert.Equal(t, "call_1", routed[2].Get("tool_call_id").Str)
+	assert.Equal(t, "call_2", routed[6].Get("tool_call_id").Str)
 }
 
 func TestConvertResponsesToChatCompletions_SilentItemDoesNotSplitAToolRun(t *testing.T) {

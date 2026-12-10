@@ -1,6 +1,9 @@
 package translate
 
 import (
+	"encoding/json"
+	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 
@@ -8,8 +11,9 @@ import (
 )
 
 type responsesToolImages struct {
-	callIDs []string
-	byCall  map[string][]map[string]any
+	callIDs        []string
+	byCall         map[string][]map[string]any
+	routingCallIDs map[int]string
 }
 
 func (t *responsesToolImages) add(callID string, images []map[string]any) {
@@ -30,6 +34,10 @@ func (t *responsesToolImages) flush(messages []map[string]any) []map[string]any 
 		return messages
 	}
 	messages = append(messages, toolImagesMessage(t.callIDs, t.byCall))
+	if t.routingCallIDs == nil {
+		t.routingCallIDs = make(map[int]string)
+	}
+	t.routingCallIDs[len(messages)-1] = t.callIDs[len(t.callIDs)-1]
 	t.callIDs, t.byCall = nil, nil
 	return messages
 }
@@ -43,7 +51,30 @@ func toolImagesMessage(callIDs []string, images map[string][]map[string]any) map
 	return map[string]any{"role": "user", "content": content}
 }
 
-func (r *ResponsesConversion) appendResponsesInput(messages []map[string]any, input gjson.Result) []map[string]any {
+func tagToolImageMessages(routing, messages []map[string]any, callIDs map[int]string, offset int) {
+	for index, callID := range callIDs {
+		index += offset
+		routing[index] = maps.Clone(messages[index])
+		routing[index]["role"] = EscalationRoleTool
+		routing[index]["tool_call_id"] = callID
+	}
+}
+
+func responsesToolImageRoutingBody(out map[string]any, messages []map[string]any, callIDs map[int]string) ([]byte, error) {
+	if len(callIDs) == 0 {
+		return nil, nil
+	}
+	routing := append([]map[string]any(nil), messages...)
+	tagToolImageMessages(routing, messages, callIDs, 0)
+	out["messages"] = routing
+	body, err := json.Marshal(out)
+	if err != nil {
+		return nil, fmt.Errorf("marshal Responses routing history: %w", err)
+	}
+	return body, nil
+}
+
+func (r *ResponsesConversion) appendResponsesInput(messages []map[string]any, input gjson.Result) ([]map[string]any, map[int]string) {
 	var toolImages responsesToolImages
 	for index, item := range input.Array() {
 		path := "input." + strconv.Itoa(index)
@@ -65,7 +96,7 @@ func (r *ResponsesConversion) appendResponsesInput(messages []map[string]any, in
 		}
 		messages = append(messages, converted...)
 	}
-	return toolImages.flush(messages)
+	return toolImages.flush(messages), toolImages.routingCallIDs
 }
 
 func (r *ResponsesConversion) responsesInputItemMessages(item gjson.Result, path string, toolImages *responsesToolImages) ([]map[string]any, error) {
