@@ -377,6 +377,9 @@ func OpenAIToAnthropicError(body []byte) []byte {
 	if errType == "" && errMsg == "" {
 		return body
 	}
+	if errType == "" {
+		errType = anthropicErrorTypeForUpstreamBody(body)
+	}
 	jw := newJSONWriter()
 	jw.Obj()
 	jw.Key("type")
