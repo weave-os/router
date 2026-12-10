@@ -215,5 +215,35 @@ assert_contains 'empty install reports no router' "$status_output" 'Router   not
 assert_contains 'empty install lists Claude with its install command' "$status_output" 'Claude Code  not set up'
 assert_contains 'empty install lists Codex with its install command' "$status_output" 'Codex        not set up'
 assert_contains 'empty install status exits 0' "$status_rc" '0'
+
+# The read-only modes (status, accounts, login, beta status) never write
+# client config, so with no `claude` on PATH they must not print the
+# install-time "settings.json will be written" warning — nothing is written.
+# Strip any PATH entry that provides a claude binary so the case holds on
+# machines where Claude Code is installed, too.
+no_claude_path=""
+while IFS= read -r path_dir; do
+  [ -x "$path_dir/claude" ] || no_claude_path="${no_claude_path:+$no_claude_path:}$path_dir"
+done <<EOF
+$(printf '%s' "$PATH" | tr ':' '\n')
+EOF
+status_output="$(PATH="$no_claude_path" run_status "$empty_root" user)"
+assert_not_contains 'status without claude does not claim config will be written' "$status_output" 'will be written'
+# accounts and login likewise only read the client config (to find the
+# router), and beta status only reports the active channel: none of them
+# writes settings.json, so none may print the install-time warning either.
+accounts_output="$(PATH="$no_claude_path" bash "$installer" accounts --claude --dir "$empty_root" --quiet --non-interactive 2>&1)" || true
+assert_not_contains 'accounts without claude does not claim config will be written' "$accounts_output" 'will be written'
+login_output="$(PATH="$no_claude_path" bash "$installer" login claude --dir "$empty_root" --quiet --non-interactive 2>&1)" || true
+assert_not_contains 'login without claude does not claim config will be written' "$login_output" 'will be written'
+beta_status_output="$(PATH="$no_claude_path" bash "$installer" beta status --dir "$empty_root" --quiet --non-interactive 2>&1)" || true
+assert_not_contains 'beta status without claude does not claim config will be written' "$beta_status_output" 'will be written'
+# The toggle verbs do write config, so the same absence still warns there.
+toggle_output="$(PATH="$no_claude_path" bash "$installer" off --claude --dir "$empty_root" --quiet --non-interactive 2>&1)" || true
+assert_contains 'off without claude still warns config will be written' "$toggle_output" 'will be written'
+# beta on rewrites the base URL in settings.json, so it keeps the warning too.
+beta_on_output="$(PATH="$no_claude_path" bash "$installer" beta on --dir "$empty_root" --quiet --non-interactive 2>&1)" || true
+assert_contains 'beta on without claude still warns config will be written' "$beta_on_output" 'will be written'
+
 printf '\nFailures: %s\n' "$failures"
 [ "$failures" -eq 0 ]
