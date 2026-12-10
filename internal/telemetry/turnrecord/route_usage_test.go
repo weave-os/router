@@ -16,22 +16,22 @@ import (
 
 func TestBuildRouteUsageParamsPricesByServedProvider(t *testing.T) {
 	payload, err := turnrecord.MarshalRouteUsageTelemetry(turnrecord.RouteUsageTelemetry{
-		RequestID:       "req-route-usage-1",
-		RequestedModel:  "deepseek/deepseek-v4-flash",
-		BaselineModel:   "deepseek/deepseek-v4-flash",
-		DecisionReason:  "hmm_policy",
-		RouteLatencyMs:  3,
+		RequestID:            "req-route-usage-1",
+		RequestedModel:       "deepseek/deepseek-v4-flash",
+		BaselineModel:        "deepseek/deepseek-v4-flash",
+		DecisionReason:       "hmm_policy",
+		RouteLatencyMs:       3,
 		EstimatedInputTokens: 4000,
 	})
 	require.NoError(t, err)
 
 	now := time.Now()
 	in := turnrecord.RouteUsageParamsInput{
-		InstallationID: uuid.New(),
-		Strategy:       "hmm_policy",
-		ServedProvider: providers.ProviderWafer,
-		DecidedAt:      now,
-		Now:            now,
+		InstallationID:   uuid.New(),
+		Strategy:         "hmm_policy",
+		ServedProvider:   providers.ProviderWafer,
+		DecidedAt:        now,
+		Now:              now,
 		TelemetryPayload: payload,
 		Usage: sessionpin.Usage{
 			InputTokens:       4000,
