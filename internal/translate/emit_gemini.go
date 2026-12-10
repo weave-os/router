@@ -1860,69 +1860,6 @@ func valueInEnum(value, enum any) bool {
 	return false
 }
 
-func inlineGeminiSchemaRefs(v any) (any, error) {
-	root, ok := v.(map[string]any)
-	if !ok {
-		return v, nil
-	}
-	defs := make(map[string]any)
-	for _, key := range []string{"$defs", "definitions"} {
-		if definitions, ok := root[key].(map[string]any); ok {
-			for name, value := range definitions {
-				defs[key+"/"+name] = value
-			}
-		}
-	}
-	return resolveGeminiSchemaRefs(v, defs, map[string]struct{}{}, "$", 0, &schemaRefBudget{})
-}
-
-func resolveGeminiSchemaRefs(v any, defs map[string]any, visiting map[string]struct{}, path string, depth int, budget *schemaRefBudget) (any, error) {
-	if !budget.visit(depth) {
-		return nil, fmt.Errorf("%w at %s: schema reference expansion exceeds limit", ErrGeminiSchemaIncompatible, path)
-	}
-	switch node := v.(type) {
-	case map[string]any:
-		if ref, ok := node["$ref"].(string); ok {
-			name := strings.TrimPrefix(ref, "#/")
-			target, exists := defs[name]
-			if !exists {
-				return nil, fmt.Errorf("%w at %s: unresolved reference %q", ErrGeminiSchemaIncompatible, path, ref)
-			}
-			if _, cycle := visiting[name]; cycle {
-				return nil, fmt.Errorf("%w at %s: cyclic reference %q", ErrGeminiSchemaIncompatible, path, ref)
-			}
-			visiting[name] = struct{}{}
-			resolved, err := resolveGeminiSchemaRefs(target, defs, visiting, path, depth+1, budget)
-			delete(visiting, name)
-			return resolved, err
-		}
-		out := make(map[string]any, len(node))
-		for key, child := range node {
-			if key == "$defs" || key == "definitions" {
-				continue
-			}
-			resolved, err := resolveGeminiSchemaRefs(child, defs, visiting, path+"."+key, depth+1, budget)
-			if err != nil {
-				return nil, err
-			}
-			out[key] = resolved
-		}
-		return out, nil
-	case []any:
-		out := make([]any, len(node))
-		for i, child := range node {
-			resolved, err := resolveGeminiSchemaRefs(child, defs, visiting, fmt.Sprintf("%s[%d]", path, i), depth+1, budget)
-			if err != nil {
-				return nil, err
-			}
-			out[i] = resolved
-		}
-		return out, nil
-	default:
-		return deepCopyJSON(v), nil
-	}
-}
-
 func semanticJSONEqual(left, right any) bool {
 	return reflect.DeepEqual(canonicalJSON(left), canonicalJSON(right))
 }
