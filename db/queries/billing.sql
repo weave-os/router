@@ -206,15 +206,14 @@ SELECT
     EXISTS (SELECT 1 FROM updated) AS debited,
     COALESCE((SELECT balance_usd_micros FROM updated), 0)::bigint AS updated_balance;
 
--- Returns true if every table the billing debit path touches exists in the
--- router schema. Used by the router boot-time health check so a
--- missing-migration state disables billing rather than 500ing on every
--- request. Includes the monthly-spend counter and limit tables because
--- DebitOrgCredits writes the counters in the same statement as the debit,
--- and the subscriber autopay config because prepaid settlement reads it for
--- the recharge-signal crossing check. The idempotency column and index are
--- checked separately by CheckBillingIdempotencySchema; the boot path refuses
--- to start rather than serving billed turns it cannot debit.
+-- Returns true if every table the billing path touches exists in the router
+-- schema. Used by the boot-time health check so a missing-migration state falls
+-- back to BYOK-only instead of 500ing on every debit. Includes the
+-- monthly-spend counters and the limit tables because debit-time limit checks
+-- read them from the same path, and the override table because a prepaid debit
+-- consults it. The idempotency column and index are checked separately by
+-- postgres.BillingRepo.BillingIdempotencySchemaExists; a managed deployment
+-- refuses to boot without them rather than serving billed turns it cannot debit.
 -- name: CheckBillingTablesExist :one
 SELECT (
     SELECT COUNT(*) FROM information_schema.tables
@@ -227,22 +226,10 @@ SELECT (
         'organization_monthly_spend',
         'organization_spend_limits',
         'model_router_user_spend_limits',
-        'subscriber_autopay_config',
         'delegated_token_spend'
       )
-) = 9 AS billing_tables_exist;
+) = 8 AS billing_tables_exist;
 
--- Returns true when the idempotency column and its partial unique index are
--- both present. A managed deployment refuses to boot without them: the debit
--- statement cannot run, so serving turns would give inference away instead of
--- failing visibly.
--- name: CheckBillingIdempotencySchema :one
-SELECT (COUNT(*) = 1)::boolean AS schema_ready
-FROM information_schema.columns
-WHERE table_schema = 'router'
-  AND table_name = 'organization_credit_ledger'
-  AND column_name = 'idempotency_key'
-  AND to_regclass('router.organization_credit_ledger_idempotency_idx') IS NOT NULL;
 
 -- Fresh per-request read of a delegated session's and task's spend-to-date
 -- for the delegated spend-cap gate. A missing row is zero spend.

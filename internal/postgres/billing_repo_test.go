@@ -119,7 +119,7 @@ func TestDebitInference_ConcurrentRetriesChargeOneTurnOnce(t *testing.T) {
 	assert.Equal(t, int64(999000), balanceAfter, "the ledger row records the post-debit balance")
 }
 
-func TestBillingTablesExistDetectsMissingAutopayConfig(t *testing.T) {
+func TestBillingTablesExistDetectsMissingBillingTable(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
 
@@ -130,12 +130,12 @@ func TestBillingTablesExistDetectsMissingAutopayConfig(t *testing.T) {
 	tx, err := pool.Begin(ctx)
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback(ctx) }()
-	_, err = tx.Exec(ctx, "DROP TABLE router.subscriber_autopay_config")
+	_, err = tx.Exec(ctx, "DROP TABLE router.organization_billing_overrides")
 	require.NoError(t, err)
 
 	ok, err = postgres.NewBillingRepo(tx).BillingTablesExist(ctx)
 	require.NoError(t, err)
-	assert.False(t, ok, "missing subscriber_autopay_config must fail billing readiness")
+	assert.False(t, ok, "missing organization_billing_overrides must fail billing readiness")
 }
 
 func TestBillingIdempotencySchemaDetectsMissingIndex(t *testing.T) {
@@ -155,6 +155,40 @@ func TestBillingIdempotencySchemaDetectsMissingIndex(t *testing.T) {
 	ready, err = postgres.NewBillingRepo(tx).BillingIdempotencySchemaExists(ctx)
 	require.NoError(t, err)
 	assert.False(t, ready, "without the unique index a retry is not idempotent, so the deploy must be refused")
+}
+
+func TestBillingIdempotencySchemaRejectsWrongIndex(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+
+	for _, tc := range []struct {
+		name      string
+		statement string
+	}{
+		{
+			name:      "non-unique index",
+			statement: "CREATE INDEX organization_credit_ledger_idempotency_idx ON router.organization_credit_ledger (organization_id, idempotency_key, entry_type) WHERE idempotency_key IS NOT NULL",
+		},
+		{
+			name:      "unique index on the wrong columns",
+			statement: "CREATE UNIQUE INDEX organization_credit_ledger_idempotency_idx ON router.organization_credit_ledger (organization_id, idempotency_key) WHERE idempotency_key IS NOT NULL",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tx, err := pool.Begin(ctx)
+			require.NoError(t, err)
+			defer func() { _ = tx.Rollback(ctx) }()
+
+			_, err = tx.Exec(ctx, "DROP INDEX router.organization_credit_ledger_idempotency_idx")
+			require.NoError(t, err)
+			_, err = tx.Exec(ctx, tc.statement)
+			require.NoError(t, err)
+
+			ready, err := postgres.NewBillingRepo(tx).BillingIdempotencySchemaExists(ctx)
+			require.NoError(t, err)
+			assert.False(t, ready, "a mismatched index must not satisfy the debit arbiter check")
+		})
+	}
 }
 
 func TestMalformedSpendIDsEnforceNoCapWithoutError(t *testing.T) {
