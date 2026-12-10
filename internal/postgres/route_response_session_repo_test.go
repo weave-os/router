@@ -10,9 +10,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"weave-os/router/internal/postgres"
+	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/hmm/pinstate"
 	"weave-os/router/internal/router/sessionpin"
+	"weave-os/router/internal/routingpolicy"
 )
 
 func TestSessionPinRepo_ResponseSessionResolvesOnlyForItsInstallationAndCredential(t *testing.T) {
@@ -72,7 +74,7 @@ func TestSessionPinRepo_UpdateUsageAndResponseLinkCommitTogether(t *testing.T) {
 	const model = "claude-sonnet-4-5"
 	require.NoError(t, repo.Upsert(ctx, sessionpin.Pin{
 		SessionKey: key, Role: sessionpin.DefaultRole, InstallationID: installationID, Model: model,
-		Provider: "anthropic", Strategy: router.StrategyHMMEmbedding, TurnCount: 1, PinnedUntil: decidedAt.Add(time.Hour),
+		Provider: providers.ProviderAnthropic, Strategy: router.StrategyHMMEmbedding, TurnCount: 1, PinnedUntil: decidedAt.Add(time.Hour),
 	}))
 	require.NoError(t, repo.UpdateUsage(ctx, key, sessionpin.DefaultRole, sessionpin.Usage{
 		Strategy: router.StrategyHMMEmbedding, EndedAt: decidedAt, ServedModel: model,
@@ -112,4 +114,30 @@ func TestSessionPinRepo_UpdateUsageAndResponseLinkCommitTogether(t *testing.T) {
 	_, found, err = repo.ResponseSession(ctx, installationID, link.Digest)
 	require.NoError(t, err)
 	assert.False(t, found)
+
+	for _, tc := range []struct {
+		name     string
+		role     string
+		strategy router.Strategy
+	}{
+		{"missing history", routingpolicy.ForceModelHistoryRole(sessionpin.DefaultRole), router.StrategyHMMEmbedding},
+		{"strategy mismatch", sessionpin.DefaultRole, router.StrategyHMMBeta},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			response := link
+			response.Digest = sessionpin.ResponseDigest([]byte("key-1"), tc.name)
+			require.NoError(t, repo.UpdateUsage(ctx, key, tc.role, sessionpin.Usage{
+				Strategy: tc.strategy, ServedModel: model, EndedAt: usage.EndedAt.Add(time.Second),
+				OutputTokens: 45, ResponseLink: &response,
+			}))
+			got, found, err := repo.ResponseSession(ctx, installationID, response.Digest)
+			require.NoError(t, err)
+			require.True(t, found)
+			assert.Equal(t, key, got)
+		})
+	}
+	pin, found, err = repo.Get(ctx, key, sessionpin.DefaultRole)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, 30, pin.LastOutputTokens)
 }

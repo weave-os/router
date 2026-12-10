@@ -23,7 +23,7 @@ func (r *SessionPinRepo) updateUsageAndLinkResponse(ctx context.Context, key [se
 		if err != nil {
 			return fmt.Errorf("update session pin usage: %w", err)
 		}
-		if updated == 0 {
+		if updated == 0 && usage.ExpectedTurnEndedAt.Valid {
 			return sessionpin.ErrUsageSuperseded
 		}
 		txRepo := *r

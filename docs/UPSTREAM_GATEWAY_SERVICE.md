@@ -215,7 +215,9 @@ mode.
   a stream, the terminal event's `response`, including `response.incomplete`).
   When the usage is applied, a Response's top-level `id` links that response
   to the decision's session for 1 hour. If the link write fails, the usage
-  update rolls back and the gateway can retry the same token after a `503`.
+  update rolls back and the callback returns `503`. Retry with the same token.
+  If the router cannot release the claim, the token becomes available again
+  after the 30-second claim lease expires.
   The link is scoped to the installation, credential, session (an `rs_` token's
   signed session or the gateway's session header), and serving release that made
   the decision. A later `/v1/route/responses` turn from the same scope whose
@@ -245,14 +247,14 @@ mode.
   so a repeat writes nothing. The switch-history write applies atomically
   only while the row still holds this decision. The response is
   `202 {"applied": true|false}` with an `X-Request-Id`; `applied` is `false`
-  when the session has a newer decision, the callback is a repeat, or the
-  stored decision has expired. Errors
+  when the session has a newer decision, the callback is a repeat, the claim
+  lease is active, or the stored decision has expired. Errors
   use the envelope below: `400 invalid_request` (missing token header,
   malformed body, missing `model` or `usage`, a negative or non-integer
   count), `401` and `403` as on `/v1/route`, `404 route_not_found` (token
   expired, invalid, or issued to another installation), `429 rate_limited`
-  with `Retry-After` and `503 unavailable` (the usage or response link could not
-  be recorded).
+  with `Retry-After` and `503 unavailable` (the router could not claim the
+  decision, record the usage, or write the response link).
   Callbacks have their own per-installation bucket, the same size as
   `route_requests_per_minute`, shared across hosts. Retry only on `429` or
   `5xx`.

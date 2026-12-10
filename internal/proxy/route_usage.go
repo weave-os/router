@@ -189,9 +189,6 @@ func recordForcedRouteUsage(ctx context.Context, store sessionpin.Store, now tim
 	usage.Strategy = routeDecision.Strategy
 	usage.EndedAt = now
 	err := store.UpdateUsage(ctx, routeDecision.SessionKey, routingpolicy.ForceModelHistoryRole(routeDecision.PinRole), usage)
-	if errors.Is(err, sessionpin.ErrUsageSuperseded) {
-		return false, nil
-	}
 	return err == nil, err
 }
 
