@@ -30,27 +30,6 @@ func responsesToAnthropicResponse(body []byte, requestModel, reasoningScope stri
 	model := clientFacingModel(requestModel, root.Get("model").String())
 
 	ledger := NewToolCallLedger()
-	accepted := make(map[int]AcceptedToolCall)
-	var issues []toolcheck.Issue
-	hasToolCall := false
-	for index, item := range root.Get("output").Array() {
-		if responsesItemType(item.Get("type").String()) != responsesFunctionCallItem {
-			continue
-		}
-		call := ledger.Close(index, item.Get("call_id").String(), item.Get("name").String(), item.Get("arguments").String()).Accept(toolValidator)
-		accepted[index] = call
-		if call.Issue != nil {
-			issues = append(issues, *call.Issue)
-		}
-		hasToolCall = hasToolCall || call.Suppression == ToolCallNotSuppressed
-	}
-
-	stopReason := "end_turn"
-	if hasToolCall {
-		stopReason = "tool_use"
-	} else if root.Get("incomplete_details.reason").String() == "max_output_tokens" {
-		stopReason = "max_tokens"
-	}
 
 	jw := newJSONWriter()
 	jw.Obj()
@@ -65,24 +44,30 @@ func responsesToAnthropicResponse(body []byte, requestModel, reasoningScope stri
 
 	jw.Key("content")
 	jw.Arr()
-	summary := writeResponsesOutputItems(jw, root.Get("output"), accepted, ledger, reasoningScope, stopSequences)
+	summary := writeResponsesOutputItems(jw, root.Get("output"), toolValidator, ledger, reasoningScope, stopSequences)
 	jw.EndArr()
 
-	if summary.matchedStop != "" {
+	stopReason := "end_turn"
+	stopSeq := ""
+	switch {
+	case summary.emittedToolUse:
+		stopReason = "tool_use"
+	case summary.matchedStop != "":
 		stopReason = "stop_sequence"
-	} else if !summary.emittedToolUse && stopReason == "tool_use" {
-		stopReason = "end_turn"
+		stopSeq = summary.matchedStop
+	case root.Get("incomplete_details.reason").String() == "max_output_tokens":
+		stopReason = "max_tokens"
 	}
 
 	jw.Key("stop_reason")
 	jw.Str(stopReason)
-	writeStopSequenceJSONField(jw, summary.matchedStop)
+	writeStopSequenceJSONField(jw, stopSeq)
 
 	jw.Key("usage")
 	writeAnthropicUsageScaled(jw, facts, clientInputScale)
 
 	jw.EndObj()
-	return jw.Bytes(), issues, nil
+	return jw.Bytes(), summary.issues, nil
 }
 
 func joinReasoningSummary(summary gjson.Result) string {

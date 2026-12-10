@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
+	"weave-os/router/internal/translate/toolcheck"
 	"weave-os/router/internal/usage"
 )
 
@@ -190,7 +191,7 @@ func TestAnthropicSSETranslator_StopSequenceStreaming(t *testing.T) {
 		`data: {"id":"c1","model":"deepseek/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"reasoning_content":"Thinking about STOPHERE first."}}]}` + "\n\n",
 		`data: {"id":"c1","model":"deepseek/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":"one two ST"}}]}` + "\n\n",
 		`data: {"id":"c1","model":"deepseek/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":"OPH"}}]}` + "\n\n",
-		`data: {"id":"c1","model":"deepseek/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":"ERE three four"}}]}` + "\n\n",
+		`data: {"id":"c1","model":"deepseek/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":"ERE three four","tool_calls":[{"index":0,"id":"call_after","type":"function","function":{"name":"ping","arguments":"{}"}}]}}]}` + "\n\n",
 		`data: {"id":"c1","model":"deepseek/deepseek-v4.1-flash","choices":[{"index":0,"delta":{"content":" trailing text"}}],"finish_reason":null}` + "\n\n",
 		`data: {"id":"c1","model":"deepseek/deepseek-v4.1-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}` + "\n\n",
 		`data: {"id":"c1","model":"deepseek/deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":15,"completion_tokens":25}}` + "\n\n",
@@ -209,6 +210,84 @@ func TestAnthropicSSETranslator_StopSequenceStreaming(t *testing.T) {
 	assert.Equal(t, "STOPHERE", stopSeq)
 	assert.Equal(t, int64(25), outTokens)
 	assert.Equal(t, "stop_sequence", tr.Summary().StopReason)
+	assert.Zero(t, tr.Summary().ToolUseBlocks, "tool calls in or after a stop-matching delta must not be emitted")
+	assert.NotContains(t, rec.Body.String(), `"type":"tool_use"`)
+	assertBalancedSSEBlocks(t, rec.Body.String())
+}
+
+func TestAnthropicSSETranslator_HeldStopPrefixFlushedInsideSingleBalancedBlock(t *testing.T) {
+	t.Run("non_whitespace_partial_prefix", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		tr := NewAnthropicSSETranslator(rec, "gpt-4.1", nil).
+			WithStopSequences([]string{"STOPHERE"})
+
+		require.NoError(t, tr.Prelude(true))
+		for _, c := range []string{
+			`data: {"id":"c1","model":"gpt-4.1","choices":[{"index":0,"delta":{"content":"hello ST"}}]}` + "\n\n",
+			`data: {"id":"c1","model":"gpt-4.1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}` + "\n\n",
+			"data: [DONE]\n\n",
+		} {
+			_, err := tr.Write([]byte(c))
+			require.NoError(t, err)
+		}
+		require.NoError(t, tr.Finalize())
+
+		_, text, stopReason, stopSeq, _ := parseAnthropicSSEOutcome(t, rec.Body.String())
+		assert.Equal(t, "hello ST", text)
+		assert.Equal(t, "end_turn", stopReason)
+		assert.Empty(t, stopSeq)
+		assert.Equal(t, 1, strings.Count(rec.Body.String(), `"type":"content_block_start"`), "held suffix must flush into the existing text block")
+		assertBalancedSSEBlocks(t, rec.Body.String())
+	})
+
+	t.Run("whitespace_partial_prefix", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		tr := NewAnthropicSSETranslator(rec, "gpt-4.1", nil).
+			WithStopSequences([]string{"\n\nHuman:"})
+
+		require.NoError(t, tr.Prelude(true))
+		for _, c := range []string{
+			`data: {"id":"c1","model":"gpt-4.1","choices":[{"index":0,"delta":{"content":"hello\n"}}]}` + "\n\n",
+			`data: {"id":"c1","model":"gpt-4.1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}` + "\n\n",
+			"data: [DONE]\n\n",
+		} {
+			_, err := tr.Write([]byte(c))
+			require.NoError(t, err)
+		}
+		require.NoError(t, tr.Finalize())
+
+		_, text, stopReason, stopSeq, _ := parseAnthropicSSEOutcome(t, rec.Body.String())
+		assert.Equal(t, "hello\n", text)
+		assert.Equal(t, "end_turn", stopReason)
+		assert.Empty(t, stopSeq)
+		assertBalancedSSEBlocks(t, rec.Body.String())
+	})
+}
+
+func TestAnthropicSSETranslator_OpenToolBlockBeforeStopMatchClosedAndPromotedToToolUse(t *testing.T) {
+	rec := httptest.NewRecorder()
+	tr := NewAnthropicSSETranslator(rec, "gpt-4.1", nil).
+		WithStopSequences([]string{"STOPHERE"})
+
+	require.NoError(t, tr.Prelude(true))
+	for _, c := range []string{
+		`data: {"id":"c1","model":"gpt-4.1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"ping","arguments":"{\"ok\":true}"}}]}}]}` + "\n\n",
+		`data: {"id":"c1","model":"gpt-4.1","choices":[{"index":0,"delta":{"content":"done STOPHERE tail"}}]}` + "\n\n",
+		`data: {"id":"c1","model":"gpt-4.1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}` + "\n\n",
+		"data: [DONE]\n\n",
+	} {
+		_, err := tr.Write([]byte(c))
+		require.NoError(t, err)
+	}
+	require.NoError(t, tr.Finalize())
+
+	_, text, stopReason, stopSeq, _ := parseAnthropicSSEOutcome(t, rec.Body.String())
+	assert.Equal(t, "done ", text)
+	assert.Equal(t, "tool_use", stopReason)
+	assert.Empty(t, stopSeq)
+	assert.Contains(t, rec.Body.String(), `"type":"tool_use"`)
+	assert.Contains(t, rec.Body.String(), `"type":"input_json_delta"`)
+	assertBalancedSSEBlocks(t, rec.Body.String())
 }
 
 func TestResponsesToAnthropicResponse_StopSequenceSkipsReasoning(t *testing.T) {
@@ -281,6 +360,112 @@ func TestResponsesToAnthropicWriter_ImmediateStopAtZeroNotEmptyCompletion(t *tes
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, "stop_sequence", gjson.GetBytes(rec.Body.Bytes(), "stop_reason").String())
 	assert.Equal(t, "STOPHERE", gjson.GetBytes(rec.Body.Bytes(), "stop_sequence").String())
+}
+
+func TestResponsesToAnthropicWriter_HeldOnlyPartialPrefixNotEmptyCompletion(t *testing.T) {
+	rec := httptest.NewRecorder()
+	w := NewResponsesToAnthropicWriter(rec, "gpt-6-luna", nil).
+		WithStopSequences([]string{"STOPHERE"})
+
+	require.NoError(t, w.Prelude(true))
+	for _, ev := range []string{
+		`event: response.output_text.delta` + "\n" + `data: {"type":"response.output_text.delta","output_index":0,"delta":"ST"}` + "\n\n",
+		`event: response.completed` + "\n" + `data: {"type":"response.completed","response":{"id":"resp_st","model":"gpt-6-luna","status":"completed","usage":{"input_tokens":5,"output_tokens":1}}}` + "\n\n",
+	} {
+		_, err := w.Write([]byte(ev))
+		require.NoError(t, err)
+	}
+	require.NoError(t, w.Finalize())
+
+	_, text, stopReason, stopSeq, outTokens := parseAnthropicSSEOutcome(t, rec.Body.String())
+	assert.Equal(t, "ST", text)
+	assert.Equal(t, "end_turn", stopReason)
+	assert.Empty(t, stopSeq)
+	assert.Equal(t, int64(1), outTokens)
+	assertBalancedSSEBlocks(t, rec.Body.String())
+}
+
+func TestResponsesToAnthropicResponse_SplitTextPartsAndPostStopToolValidation(t *testing.T) {
+	validator := toolcheck.Compile([]byte(`[{"name":"ping","input_schema":{"type":"object","properties":{}}}]`))
+	require.NotNil(t, validator)
+	body := []byte(`{
+		"id": "resp_split_1",
+		"model": "gpt-6-luna",
+		"status": "completed",
+		"output": [
+			{"id": "msg_1", "type": "message", "role": "assistant", "content": [
+				{"type": "output_text", "text": "hello ST"},
+				{"type": "output_text", "text": "OPHERE tail"}
+			]},
+			{"id": "fc_bad", "type": "function_call", "call_id": "call_bad", "name": "undeclared_tool", "arguments": "{bad"}
+		],
+		"usage": {"input_tokens": 10, "output_tokens": 8}
+	}`)
+
+	out, issues, err := responsesToAnthropicResponse(body, "gpt-6-luna", "", validator, []string{"STOPHERE"}, usage.ParseOpenAI(gjson.GetBytes(body, "usage")), 1)
+	require.NoError(t, err)
+
+	assert.Empty(t, issues, "post-stop discarded tool calls must not produce validation issues")
+	assert.Equal(t, "stop_sequence", gjson.GetBytes(out, "stop_reason").String())
+	assert.Equal(t, "STOPHERE", gjson.GetBytes(out, "stop_sequence").String())
+	blocks := gjson.GetBytes(out, "content").Array()
+	require.Len(t, blocks, 1)
+	assert.Equal(t, "hello ", blocks[0].Get("text").String())
+}
+
+func TestResponsesToAnthropicResponse_ToolBeforeStopPromotesToToolUse(t *testing.T) {
+	body := []byte(`{
+		"id": "resp_tool_before_stop",
+		"model": "gpt-6-luna",
+		"status": "completed",
+		"output": [
+			{"id": "fc_1", "type": "function_call", "call_id": "call_1", "name": "ping", "arguments": "{}"},
+			{"id": "msg_1", "type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "done STOPHERE tail"}]}
+		]
+	}`)
+
+	out, _, err := responsesToAnthropicResponse(body, "gpt-6-luna", "", nil, []string{"STOPHERE"}, usage.Facts{}, 1)
+	require.NoError(t, err)
+
+	assert.Equal(t, "tool_use", gjson.GetBytes(out, "stop_reason").String())
+	assert.Equal(t, gjson.Null, gjson.GetBytes(out, "stop_sequence").Type)
+	blocks := gjson.GetBytes(out, "content").Array()
+	require.Len(t, blocks, 2)
+	assert.Equal(t, "tool_use", blocks[0].Get("type").String())
+	assert.Equal(t, "done ", blocks[1].Get("text").String())
+}
+
+func assertBalancedSSEBlocks(t *testing.T, body string) {
+	t.Helper()
+	open := make(map[int64]bool)
+	for _, block := range strings.Split(body, "\n\n") {
+		if strings.TrimSpace(block) == "" {
+			continue
+		}
+		var dataLine string
+		for _, line := range strings.Split(block, "\n") {
+			if strings.HasPrefix(line, "data: ") {
+				dataLine = strings.TrimPrefix(line, "data: ")
+			}
+		}
+		if dataLine == "" {
+			continue
+		}
+		ev := gjson.Parse(dataLine)
+		switch ev.Get("type").String() {
+		case "content_block_start":
+			idx := ev.Get("index").Int()
+			assert.False(t, open[idx], "content block %d opened twice", idx)
+			open[idx] = true
+		case "content_block_stop":
+			idx := ev.Get("index").Int()
+			assert.True(t, open[idx], "content block %d stopped without start", idx)
+			delete(open, idx)
+		case "message_delta":
+			assert.Empty(t, open, "all content blocks must be closed before message_delta")
+		}
+	}
+	assert.Empty(t, open, "all content blocks must be closed by end of stream")
 }
 
 func parseAnthropicSSEOutcome(t *testing.T, body string) (thinking, text, stopReason, stopSeq string, outputTokens int64) {

@@ -969,7 +969,7 @@ func (t *AnthropicSSETranslator) finishStream() error {
 			}
 		}
 	}
-	if err := t.resolveSeedToolCalls(); err != nil {
+	if err := t.flushPreCloseText(); err != nil {
 		return err
 	}
 	if t.textOpen {
@@ -1128,7 +1128,7 @@ func (t *AnthropicSSETranslator) emitMessageDelta() error {
 	t.log().Debug("AnthropicSSE emit", "event", "message_delta", "stop_reason", stopReason)
 	t.bw.WriteString("event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":")
 	sse.WriteJSONString(t.bw, stopReason)
-	writeSSEStopSequenceField(t.bw, t.matchedStopSequence)
+	writeSSEStopSequenceField(t.bw, t.emittedStopSequenceFor(stopReason))
 	if t.hasUsage {
 		jw := newJSONWriter()
 		writeAnthropicUsageScaled(jw, t.UsageFacts(), t.clientInputTokenScale())

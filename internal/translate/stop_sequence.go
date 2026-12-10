@@ -142,8 +142,9 @@ func newStopSequenceMatcher(stops []string) stopSequenceMatcher {
 	return stopSequenceMatcher{stops: norm, maxLen: maxLen}
 }
 
-func (m *stopSequenceMatcher) Active() bool    { return len(m.stops) > 0 }
-func (m *stopSequenceMatcher) Matched() string { return m.matched }
+func (m *stopSequenceMatcher) Active() bool     { return len(m.stops) > 0 }
+func (m *stopSequenceMatcher) Matched() string  { return m.matched }
+func (m *stopSequenceMatcher) HasPending() bool { return m.buf != "" }
 
 func (m *stopSequenceMatcher) Feed(chunk string) (emit, matched string, hit bool) {
 	if m.matched != "" {

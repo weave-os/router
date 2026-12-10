@@ -494,10 +494,10 @@ func (t *ResponsesToAnthropicWriter) emitTerminalOutput(resp gjson.Result) error
 
 func (t *ResponsesToAnthropicWriter) reconciledStopReason() string {
 	switch {
-	case t.matchedStopSequence != "":
-		return "stop_sequence"
 	case t.toolUseCount > 0:
 		return "tool_use"
+	case t.matchedStopSequence != "":
+		return "stop_sequence"
 	case t.outputLimitReached:
 		return "max_tokens"
 	case t.finalStopReason == "" || t.finalStopReason == "tool_use":
@@ -824,7 +824,7 @@ func (t *ResponsesToAnthropicWriter) emitContentBlockStop(index int) error {
 func (t *ResponsesToAnthropicWriter) emitMessageDelta(stopReason string) error {
 	t.bw.WriteString("event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":")
 	sse.WriteJSONString(t.bw, stopReason)
-	writeSSEStopSequenceField(t.bw, t.matchedStopSequence)
+	writeSSEStopSequenceField(t.bw, t.emittedStopSequenceFor(stopReason))
 	if t.hasUsage {
 		jw := newJSONWriter()
 		writeAnthropicUsageScaled(jw, t.UsageFacts(), t.clientInputTokenScale())

@@ -1,6 +1,7 @@
 package translate
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/tidwall/gjson"
@@ -52,6 +53,13 @@ func (t *AnthropicSSETranslator) completeTextOnStopMatch(prefix, matched string)
 	return nil
 }
 
+func (t *AnthropicSSETranslator) flushPreCloseText() error {
+	if err := t.resolveSeedToolCalls(); err != nil {
+		return err
+	}
+	return t.flushPendingStopText()
+}
+
 func (t *AnthropicSSETranslator) flushPendingStopText() error {
 	if !t.stopMatcher.Active() || t.matchedStopSequence != "" {
 		return nil
@@ -92,26 +100,42 @@ func (t *AnthropicSSETranslator) emitVisibleText(content string) error {
 }
 
 func (t *AnthropicSSETranslator) finishToolBlocksIfUnstopped() error {
-	if err := t.flushPendingStopText(); err != nil {
-		return err
+	if t.matchedStopSequence == "" {
+		return t.finishToolBlocks()
 	}
-	if t.matchedStopSequence != "" {
-		return nil
+	indices := make([]int, 0, len(t.toolBlocks))
+	for sourceIndex := range t.toolBlocks {
+		indices = append(indices, sourceIndex)
 	}
-	return t.finishToolBlocks()
+	slices.Sort(indices)
+	for _, sourceIndex := range indices {
+		if err := t.closeToolUseBlock(sourceIndex, t.toolBlocks[sourceIndex]); err != nil {
+			return err
+		}
+	}
+	t.toolBlocks = map[int]int{}
+	t.toolSignatures = map[int]string{}
+	return nil
 }
 
 func (t *AnthropicSSETranslator) resolvedStopReason() string {
+	if t.toolUseEmitted {
+		return "tool_use"
+	}
 	if t.matchedStopSequence != "" {
 		return "stop_sequence"
 	}
 	stopReason := openAIFinishToAnthropic(t.finishReason)
-	if t.toolUseEmitted {
-		return "tool_use"
-	}
 	if stopReason == "tool_use" {
 		t.stopReasonDemoted = true
 		return "end_turn"
 	}
 	return stopReason
+}
+
+func (t *AnthropicSSETranslator) emittedStopSequenceFor(stopReason string) string {
+	if stopReason != "stop_sequence" {
+		return ""
+	}
+	return t.matchedStopSequence
 }

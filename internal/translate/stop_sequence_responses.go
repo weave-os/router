@@ -1,9 +1,12 @@
 package translate
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/tidwall/gjson"
+
+	"weave-os/router/internal/translate/toolcheck"
 )
 
 func (t *ResponsesToAnthropicWriter) WithStopSequences(stops []string) *ResponsesToAnthropicWriter {
@@ -129,6 +132,53 @@ func (t *ResponsesToAnthropicWriter) flushOpenTextItem(idx int) error {
 	return t.emitContentBlockDeltaText(idx, rem)
 }
 
+func (t *ResponsesToAnthropicWriter) flushPendingTerminalText() error {
+	if !t.stopMatcher.Active() || t.matchedStopSequence != "" || !t.stopMatcher.HasPending() {
+		return nil
+	}
+	if oi, idx, ok := t.openTextItem(); ok {
+		if err := t.flushOpenTextItem(idx); err != nil {
+			return err
+		}
+		if t.matchedStopSequence != "" {
+			delete(t.itemBlocks, oi)
+			delete(t.itemKind, oi)
+			return t.emitContentBlockStop(idx)
+		}
+		return nil
+	}
+	oi := t.lastSeenTextOutputIndex()
+	rem, matched, hit := t.stopMatcher.Flush()
+	if hit {
+		return t.completeResponsesTextOnStop(oi, rem, matched)
+	}
+	if rem == "" {
+		return nil
+	}
+	return t.emitResponsesTextDelta(oi, rem)
+}
+
+func (t *ResponsesToAnthropicWriter) openTextItem() (int, int, bool) {
+	for oi, kind := range t.itemKind {
+		if kind == "text" {
+			return oi, t.itemBlocks[oi], true
+		}
+	}
+	return 0, 0, false
+}
+
+func (t *ResponsesToAnthropicWriter) lastSeenTextOutputIndex() int {
+	if len(t.textDeltasSeen) == 0 {
+		return 0
+	}
+	keys := make([]int, 0, len(t.textDeltasSeen))
+	for k := range t.textDeltasSeen {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return keys[len(keys)-1]
+}
+
 func (t *ResponsesToAnthropicWriter) emitDoneOnlyMessage(item gjson.Result) error {
 	var text strings.Builder
 	item.Get("content").ForEach(func(_, part gjson.Result) bool {
@@ -160,6 +210,9 @@ func (t *ResponsesToAnthropicWriter) emitDoneOnlyMessage(item gjson.Result) erro
 }
 
 func (t *ResponsesToAnthropicWriter) handleTerminalResponsesEvent(data []byte, resp gjson.Result) error {
+	if err := t.flushPendingTerminalText(); err != nil {
+		return err
+	}
 	if t.matchedStopSequence == "" {
 		if !t.lifecycle.OutputStarted() && !t.hasPendingOutput() && responsesResponseHasUsableOutput(resp) {
 			if err := t.emitTerminalOutput(resp); err != nil {
@@ -184,12 +237,20 @@ func (t *ResponsesToAnthropicWriter) handleTerminalResponsesEvent(data []byte, r
 	return nil
 }
 
+func (t *ResponsesToAnthropicWriter) emittedStopSequenceFor(stopReason string) string {
+	if stopReason != "stop_sequence" {
+		return ""
+	}
+	return t.matchedStopSequence
+}
+
 type responsesOutputSummary struct {
 	matchedStop    string
 	emittedToolUse bool
+	issues         []toolcheck.Issue
 }
 
-func writeResponsesOutputItems(jw *jsonWriter, output gjson.Result, accepted map[int]AcceptedToolCall, ledger *ToolCallLedger, reasoningScope string, stopSequences []string) responsesOutputSummary {
+func writeResponsesOutputItems(jw *jsonWriter, output gjson.Result, toolValidator *toolcheck.Validator, ledger *ToolCallLedger, reasoningScope string, stopSequences []string) responsesOutputSummary {
 	var summary responsesOutputSummary
 	pendingReasoningSignature := ""
 	output.ForEach(func(index, item gjson.Result) bool {
@@ -202,7 +263,11 @@ func writeResponsesOutputItems(jw *jsonWriter, output gjson.Result, accepted map
 		case "message":
 			summary.matchedStop = writeResponsesMessageItem(jw, item, stopSequences)
 		case "function_call":
-			if writeResponsesFunctionCallItem(jw, int(index.Int()), accepted, ledger, &pendingReasoningSignature) {
+			emitted, issue := writeResponsesFunctionCallItem(jw, int(index.Int()), item, toolValidator, ledger, &pendingReasoningSignature)
+			if issue != nil {
+				summary.issues = append(summary.issues, *issue)
+			}
+			if emitted {
 				summary.emittedToolUse = true
 			}
 		}
@@ -231,36 +296,51 @@ func writeResponsesReasoningItem(jw *jsonWriter, item gjson.Result, reasoningSco
 }
 
 func writeResponsesMessageItem(jw *jsonWriter, item gjson.Result, stopSequences []string) string {
-	matchedStop := ""
-	item.Get("content").ForEach(func(_, part gjson.Result) bool {
+	content := item.Get("content")
+	remaining, matchedStop := responsesMessageStopLimit(content, stopSequences)
+	content.ForEach(func(_, part gjson.Result) bool {
 		if part.Get("type").String() != "output_text" {
 			return true
 		}
-		t := part.Get("text").String()
-		if t == "" {
-			return true
+		text := part.Get("text").String()
+		if remaining >= 0 {
+			text = text[:min(remaining, len(text))]
+			remaining -= len(text)
 		}
-		if prefix, stop, ok := matchStopSequence(t, stopSequences); ok {
-			matchedStop = stop
-			t = prefix
-		}
-		if t != "" {
+		if text != "" {
 			jw.Obj()
 			jw.Key("type")
 			jw.Str("text")
 			jw.Key("text")
-			jw.Str(t)
+			jw.Str(text)
 			jw.EndObj()
 		}
-		return matchedStop == ""
+		return remaining != 0
 	})
 	return matchedStop
 }
 
-func writeResponsesFunctionCallItem(jw *jsonWriter, index int, accepted map[int]AcceptedToolCall, ledger *ToolCallLedger, pendingSig *string) bool {
-	call := accepted[index]
+func responsesMessageStopLimit(content gjson.Result, stopSequences []string) (int, string) {
+	if len(stopSequences) == 0 {
+		return -1, ""
+	}
+	var visible strings.Builder
+	content.ForEach(func(_, part gjson.Result) bool {
+		if part.Get("type").String() == "output_text" {
+			visible.WriteString(part.Get("text").String())
+		}
+		return true
+	})
+	if prefix, stop, ok := matchStopSequence(visible.String(), stopSequences); ok {
+		return len(prefix), stop
+	}
+	return -1, ""
+}
+
+func writeResponsesFunctionCallItem(jw *jsonWriter, index int, item gjson.Result, toolValidator *toolcheck.Validator, ledger *ToolCallLedger, pendingSig *string) (bool, *toolcheck.Issue) {
+	call := ledger.Close(index, item.Get("call_id").String(), item.Get("name").String(), item.Get("arguments").String()).Accept(toolValidator)
 	if call.Suppression != ToolCallNotSuppressed {
-		return false
+		return false, call.Issue
 	}
 	jw.Obj()
 	jw.Key("type")
@@ -277,5 +357,5 @@ func writeResponsesFunctionCallItem(jw *jsonWriter, index int, accepted map[int]
 	jw.Key("input")
 	jw.Raw(call.Arguments)
 	jw.EndObj()
-	return true
+	return true, call.Issue
 }
