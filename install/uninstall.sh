@@ -744,90 +744,227 @@ warn_if_symlink() {
 weave_owns_codex_helper() {
   local path="$1" marker="$2" lifecycle="$3"
   [ -n "$path" ] && [ -n "$marker" ] && [ -n "$lifecycle" ] || return 1
+  # -f guards every grep below: a device or FIFO at the helper path must
+  # never be read, and a link only counts when it resolves to a regular file.
   if [ -L "$path" ]; then
     [ "$lifecycle" = "rewrite" ] || return 1
+    [ -f "$path" ] || return 1
     grep -Fq "$marker" "$path" 2>/dev/null
     return $?
   fi
   [ -e "$path" ] || return 0
+  [ -f "$path" ] || return 1
   grep -Fq "$marker" "$path" 2>/dev/null
 }
 
-# weave_owned_codex_helpers prints, one per line, whichever of the two helper
-# paths this installation may unwire.
+# weave_owned_codex_helpers prints, one per line, every registration this
+# installation may unwire: each owned helper path, and on Windows the exact
+# .cmd wrapper command when the wrapper itself carries our marker. The two
+# decisions are independent on purpose -- an old managed wrapper must not
+# keep executing a helper that has become foreign, while a foreign or
+# symlinked wrapper's registration stays the user's and is never claimed.
 weave_owned_codex_helpers() {
-  weave_owns_codex_helper "${codex_status_file:-}" '<!-- weave-router managed codex status -->' rewrite \
-    && printf '%s\n' "$codex_status_file"
-  weave_owns_codex_helper "${codex_directive_file:-}" '<!-- weave-router managed codex directive -->' delete \
-    && printf '%s\n' "$codex_directive_file"
+  local kind sh lifecycle cmd
+  for kind in status directive; do
+    case "$kind" in
+      status)    sh="${codex_status_file:-}";    lifecycle=rewrite ;;
+      # delete, not rewrite: the directive helper is removed on uninstall and
+      # removal refuses to act through a link, so a symlink there is never ours.
+      directive) sh="${codex_directive_file:-}"; lifecycle=delete ;;
+    esac
+    [ -n "$sh" ] || continue
+    if weave_owns_codex_helper "$sh" "<!-- weave-router managed codex $kind -->" "$lifecycle"; then
+      printf '%s\n' "$sh"
+    fi
+    if codex_windows_host && codex_owns_windows_wrapper "${sh%.sh}.cmd" "$kind"; then
+      cmd="$(codex_windows_hook_command "$sh")" && printf '%s\n' "$cmd"
+    fi
+  done
   return 0
+}
+
+# The Windows hook helpers below are shared verbatim with install.sh: both
+# scripts ship standalone, so the copies must not drift.
+
+codex_windows_host() {
+  case "$(uname -s 2>/dev/null)" in
+    MINGW*|MSYS*|CYGWIN*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# codex_windows_path_ok <mode> <path>: mode is program (the unquoted exe in
+# the registered command), hook (the quoted wrapper path in it) or batch (a
+# value inside set "VAR=..." in the .cmd, which cmd reads in the console
+# codepage -- only ASCII is safe there). Every mode requires a native
+# drive-absolute path and refuses characters that would expand, split or
+# execute under cmd.exe, PowerShell or bash. String tests, not glob classes:
+# backslash is unreliable inside case patterns on MSYS.
+codex_windows_path_ok() {
+  local mode="$1" path="$2" c
+  case "$path" in
+    [A-Za-z]:?*) ;;
+    *) return 1 ;;
+  esac
+  [ "${path:2:1}" = "\\" ] || [ "${path:2:1}" = "/" ] || return 1
+  [[ $path != *[[:cntrl:]]* ]] || return 1
+  case "$mode" in
+    program|hook)
+      for c in '%' '!' '$' '`' '"' '&' '^' '(' ')' '<' '>' '|'; do
+        case "$path" in *"$c"*) return 1 ;; esac
+      done
+      [ "$mode" = "hook" ] || [[ $path != *[[:space:]]* ]] || return 1
+      ;;
+    batch)
+      for c in '%' '!' '"' '&' '|' '<' '>' '^'; do
+        case "$path" in *"$c"*) return 1 ;; esac
+      done
+      printf '%s' "$path" | LC_ALL=C grep -q '[^ -~]' && return 1
+      ;;
+    *) return 1 ;;
+  esac
+  return 0
+}
+
+# codex_windows_hook_command <sh> prints the command Codex registers for a
+# helper's .cmd wrapper: the real System32 cmd.exe (cygpath -wS, never a PATH
+# lookup) plus the quoted wrapper path. Fails rather than emit a command
+# whose paths could expand or split under cmd.exe.
+codex_windows_hook_command() {
+  local sh="$1" wrapper_posix wrapper cmd sysdir
+  case "$sh" in *.sh) ;; *) return 1 ;; esac
+  command -v cygpath >/dev/null 2>&1 || return 1
+  wrapper_posix="${sh%.sh}.cmd"
+  sysdir="$(cygpath -wS 2>/dev/null)" || return 1
+  sysdir="${sysdir%/}"
+  sysdir="${sysdir%\\}"
+  [ -n "$sysdir" ] || return 1
+  cmd="$sysdir\\cmd.exe"
+  wrapper="$(cygpath -w -- "$wrapper_posix" 2>/dev/null)" || return 1
+  [ -n "$cmd" ] && [ -n "$wrapper" ] || return 1
+  codex_windows_path_ok program "$cmd" || return 1
+  codex_windows_path_ok hook "$wrapper" || return 1
+  printf '%s /d /c "%s"' "$cmd" "$wrapper"
+}
+
+# codex_owns_windows_wrapper <file> <kind>: absent means nothing to preserve;
+# otherwise ours only as a regular file whose marker is a whole line, with or
+# without the CR of a CRLF write. Symlinks, other file types and near-miss
+# markers are never ours.
+codex_owns_windows_wrapper() {
+  local f="$1" marker=":: weave-router managed codex $2 wrapper"
+  [ ! -L "$f" ] || return 1
+  [ -e "$f" ] || return 0
+  [ -f "$f" ] && LC_ALL=C grep -Fxq -e "$marker" -e "$marker"$'\r' "$f"
 }
 
 strip_weave_codex_hooks() {
   local config_file="$1"; shift
   [ -f "$config_file" ] || return 0
-  # Exact paths, never a filename pattern: a third party's hook is free to be
-  # called weave-status.sh, and matching on the basename would delete it.
+  # Exact commands, never a filename pattern: a third party's hook is free to
+  # be called weave-status.sh, and matching on the basename would delete it.
   local owned="" candidate
   for candidate in "$@"; do
     [ -n "$candidate" ] || continue
-    # A unit separator, not a newline: BSD awk rejects an embedded newline in a
-    # -v value outright ("newline in string"), which silently disabled the whole
-    # pass on macOS.
+    # A unit separator, not a newline: awk rejects an embedded newline in a
+    # -v value outright ("newline in string"), which silently disabled the
+    # whole pass on macOS; ENVIRON carries it for the same reason.
     owned="${owned}${candidate}$(printf '\037')"
   done
   [ -n "$owned" ] || return 0
-  local tmp; tmp="$(mktemp -t weave-codex-hooks.XXXXXX)"
-  awk -v owned="$owned" '
+  local tmp
+  tmp="$(mktemp -t weave-codex-hooks.XXXXXX)" || return 1
+  WEAVE_OWNED_HOOKS="$owned" awk '
     BEGIN {
-      n = split(owned, list, "\037")
+      n = split(ENVIRON["WEAVE_OWNED_HOOKS"], list, "\037")
       for (i = 1; i <= n; i++) if (list[i] != "") own[list[i]] = 1
+      # A registration counts only as a complete single-line TOML string --
+      # basic or literal -- plus an optional comment. A prefix, a basename or
+      # trailing tokens all belong to somebody else. \047 is a literal quote
+      # inside this single-quoted program.
+      basic_line = "^[[:space:]]*command[[:space:]]*=[[:space:]]*\"([^\"\\\\]|\\\\.)*\"[[:space:]]*(#.*)?$"
+      lit_line = "^[[:space:]]*command[[:space:]]*=[[:space:]]*\047[^\047]*\047[[:space:]]*(#.*)?$"
+      basic_val = "\"([^\"\\\\]|\\\\.)*\""
+      lit_val = "\047[^\047]*\047"
     }
-    function flush_sub(   i) {
+    function decode_basic(s,   out, i, n, c, d) {
+      # write_codex_config escapes backslash and quote before writing; undo
+      # exactly those pairs, one at a time. Any other escape cannot be one of
+      # ours, so the value is not an ownership match.
+      out = ""; n = length(s)
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (c == "\\" && i < n) {
+          d = substr(s, i + 1, 1)
+          if (d == "\\") { out = out "\\"; i++ }
+          else if (d == "\"") { out = out "\""; i++ }
+          else return ""
+        } else out = out c
+      }
+      return out
+    }
+    function command_value(line,   v) {
+      if (line ~ basic_line) {
+        if (match(line, basic_val))
+          return decode_basic(substr(line, RSTART + 1, RLENGTH - 2))
+        return ""
+      }
+      if (line ~ lit_line) {
+        if (match(line, lit_val))
+          return substr(line, RSTART + 1, RLENGTH - 2)
+      }
+      return ""
+    }
+    function emit_group(   i) {
+      if (g_hdr == "") return
+      print g_hdr
+      for (i = 1; i <= g_meta_n; i++) print g_meta[i]
+    }
+    function flush_child(   i) {
       if (sub_n == 0) return
       if (!sub_is_weave) {
-        if (group_pending != "") {
-          print group_pending
-          group_pending = ""
-          if (group_blank) { print ""; group_blank = 0 }
-        }
+        if (!g_flushed) { emit_group(); g_flushed = 1 }
         for (i = 1; i <= sub_n; i++) print sub_line[i]
       }
       sub_n = 0
       sub_is_weave = 0
     }
-    function close_group() { flush_sub(); group_pending = ""; group_blank = 0 }
+    function close_group() {
+      flush_child()
+      # No children at all means an unrelated group: it stays whole, header
+      # and matcher included. Children that all stripped take the header and
+      # its metadata down with them; a surviving child flushes them first.
+      if (in_group && !g_flushed && !g_saw_child) emit_group()
+      in_group = 0; g_hdr = ""; g_meta_n = 0
+      g_saw_child = 0; g_flushed = 0
+    }
     /^[[:space:]]*\[\[hooks\.[A-Za-z]+\.hooks\]\][[:space:]]*$/ {
-      flush_sub(); sub_n = 1; sub_line[1] = $0; next
+      flush_child()
+      g_saw_child = 1
+      sub_n = 1; sub_line[1] = $0
+      next
     }
     /^[[:space:]]*\[\[hooks\.[A-Za-z]+\]\][[:space:]]*$/ {
-      close_group(); group_pending = $0; next
+      close_group()
+      in_group = 1
+      g_hdr = $0
+      next
     }
     /^[[:space:]]*\[/ { close_group(); print; next }
     {
       if (sub_n > 0) {
         sub_line[++sub_n] = $0
-        if (match($0, /^[[:space:]]*command[[:space:]]*=[[:space:]]*"([^"\\]|\\.)*"/)) {
-          v = substr($0, RSTART, RLENGTH)
-          sub(/^[^"]*"/, "", v); sub(/"$/, "", v)
-          # write_codex_config escapes the path before writing it, so undo that
-          # before comparing; quotes first, then backslashes.
-          gsub(/\\"/, "\"", v)
-          gsub(/\\\\/, "\\", v)
-          if (v in own) sub_is_weave = 1
-        }
+        v = command_value($0)
+        if (v != "" && (v in own)) sub_is_weave = 1
         next
       }
-      if (group_pending != "" && $0 ~ /^[[:space:]]*$/) { group_blank = 1; next }
-      if (group_pending != "") {
-        print group_pending; group_pending = ""
-        if (group_blank) { print ""; group_blank = 0 }
-      }
+      if (in_group) { g_meta[++g_meta_n] = $0; next }
       print
     }
     END { close_group() }
-  ' "$config_file" >"$tmp" && mv "$tmp" "$config_file"
-  rm -f "$tmp" 2>/dev/null || true
+  ' "$config_file" >"$tmp" && mv "$tmp" "$config_file" && return 0
+  rm -f "$tmp"
+  return 1
 }
 
 strip_codex_block() {
@@ -1386,6 +1523,23 @@ if [ "$target" = "codex" ]; then
     tmp="$(mktemp -t weave-codex-features-uninstall.XXXXXX)"
     awk '$0 != "hooks = true # weave-router managed codex hooks" { print }' "$codex_config_file" >"$tmp"
     mv "$tmp" "$codex_config_file"
+  fi
+
+  # Windows installs also drop a .cmd wrapper beside each helper. Remove only
+  # wrappers carrying our whole-line marker: a foreign file or a link is
+  # never followed, and [ -f ] alone would let a symlink's target decide.
+  if codex_windows_host; then
+    for hook_kind in status directive; do
+      case "$hook_kind" in
+        status)    hook_sh="$codex_status_file" ;;
+        directive) hook_sh="$codex_directive_file" ;;
+      esac
+      hook_wrapper="${hook_sh%.sh}.cmd"
+      if [ -f "$hook_wrapper" ] && codex_owns_windows_wrapper "$hook_wrapper" "$hook_kind"; then
+        rm -f -- "$hook_wrapper"
+        ok "Removed $hook_wrapper"
+      fi
+    done
   fi
 
   if [ -f "$codex_status_file" ] && warn_if_symlink "$codex_status_file"; then

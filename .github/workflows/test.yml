@@ -439,8 +439,11 @@ jobs:
     needs: changed-paths
     if: ${{ needs.changed-paths.outputs.installer == 'true' }}
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 40
     steps:
+      - name: Match POSIX line endings for shell tests
+        run: git config --global core.autocrlf false
+
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -454,6 +457,11 @@ jobs:
         run: |
           npm install --prefix install/npm --ignore-scripts --package-lock=false --no-audit --no-fund
           node --test install/npm/windows.test.js install/npm/vscode.test.js install/npm/copilot-app.test.js
+
+      - name: Run native Codex hook tests
+        shell: pwsh
+        timeout-minutes: 35
+        run: python -m unittest discover -s install/tests -p 'codex_windows*_test.py' -v
 
       - name: Check the npm package ships the native installer
         shell: pwsh
