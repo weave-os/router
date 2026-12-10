@@ -4,15 +4,15 @@ import (
 	"context"
 	"math"
 	"testing"
-	"weave-os/router/internal/routingpolicy"
 
 	"weave-os/router/internal/dispatch"
-
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/bandswap"
+	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/router/turntype"
+	"weave-os/router/internal/routingpolicy"
 )
 
 // Pin.OrderedBandPair must put the stronger-tier model in `large` regardless of which
@@ -48,11 +48,13 @@ func TestBandSwapServed_InvalidEmbeddingServesAnchor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	pin := sessionpin.Pin{
-		Provider: "anthropic", Model: "claude-opus-4-7",
-		PairedProvider: "anthropic", PairedModel: "claude-haiku-4-5", Reason: "cluster",
+	large := catalog.ModelIDClaudeOpus47.String()
+	small := catalog.ModelIDClaudeHaiku45.String()
+	s := &Service{
+		strategyServing: hmmPorts(),
+		routing:         routingpolicy.New(nil).WithAvailableModels(map[string]struct{}{large: {}, small: {}}),
+		engine:          dispatch.NewEngine(dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: nil})),
 	}
-	s := &Service{strategyServing: hmmPorts()}
 	s.bandSwap = clf
 
 	invalid := map[string][]float32{
@@ -63,9 +65,14 @@ func TestBandSwapServed_InvalidEmbeddingServesAnchor(t *testing.T) {
 		"wrong_dimension": make([]float32, bandswap.EmbedDim-1),
 	}
 	for name, emb := range invalid {
-		fresh := router.Decision{Metadata: &router.RoutingMetadata{Embedding: emb}}
-		if got := s.bandSwapServed(context.Background(), turntype.MainLoop, pin, fresh, false, 0, nil, nil); got.Model != pin.Model {
-			t.Errorf("%s: served %q, want anchor %q", name, got.Model, pin.Model)
+		for _, pin := range []sessionpin.Pin{
+			{Provider: providers.ProviderAnthropic, Model: large, PairedProvider: providers.ProviderAnthropic, PairedModel: small, Reason: "cluster"},
+			{Provider: providers.ProviderAnthropic, Model: small, PairedProvider: providers.ProviderAnthropic, PairedModel: large, Reason: "cluster"},
+		} {
+			fresh := router.Decision{Metadata: &router.RoutingMetadata{Embedding: emb}}
+			if got := s.bandSwapServed(context.Background(), turntype.MainLoop, pin, fresh, false, 0, nil, nil); got.Model != pin.Model {
+				t.Errorf("%s (anchor %s): served %q, want anchor %q", name, pin.Model, got.Model, pin.Model)
+			}
 		}
 	}
 }
