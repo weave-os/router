@@ -54,7 +54,7 @@ func (c *fakeCoverage) NoteIntendedModel(_ context.Context, model string) {
 }
 func (c *fakeCoverage) EligibilityRefusal(context.Context, string) error { return c.eligibilityErr }
 func (c *fakeCoverage) PoolExhausted(context.Context) error              { return errPoolExhausted }
-func (c *fakeCoverage) MayTryAlternative(_ context.Context, err error) bool {
+func (c *fakeCoverage) MayTryAlternative(_ context.Context, _ router.Decision, err error) bool {
 	c.mayTryCheckedErrs = append(c.mayTryCheckedErrs, err)
 	if c.mayTryAlternative == nil {
 		return err != nil
@@ -201,7 +201,7 @@ func TestFallbackAlternativesStopWhenMayTryAlternativeReturnsFalse(t *testing.T)
 			_, err := fallbackWith(coverage, creds).Dispatch(context.Background(), in)
 
 			require.ErrorIs(t, err, nonRetryable)
-			assert.NotErrorIs(t, err, errPoolExhausted)
+			require.NotErrorIs(t, err, errPoolExhausted)
 			assert.Equal(t, 1, coverage.attempts)
 			assert.Equal(t, []error{nonRetryable}, coverage.mayTryCheckedErrs)
 			assert.Zero(t, buildCalls)
@@ -211,8 +211,27 @@ func TestFallbackAlternativesStopWhenMayTryAlternativeReturnsFalse(t *testing.T)
 			if tc.wantFlushed {
 				assert.Equal(t, nonRetryable, flushed)
 			} else {
-				assert.Nil(t, flushed)
+				require.NoError(t, flushed)
 			}
 		})
 	}
+}
+
+func TestFallbackAlternativesDoNotSwitchVendorForForcedModel(t *testing.T) {
+	coverage := &fakeCoverage{}
+	creds := &fakeFallbackCredentials{}
+	buildCalls := 0
+	in := dispatch.FailoverInputs{
+		InitialDecision:  router.Decision{Model: "model-a", Provider: "provider-a", Reason: router.ReasonUserForceModel},
+		Alternatives:     []router.Decision{{Model: "model-b", Provider: "provider-b"}},
+		BuildAlternative: func(router.Decision) (dispatch.UpstreamAttempt, error) { buildCalls++; return nil, nil },
+	}
+	_, err := fallbackWith(coverage, creds).Dispatch(context.Background(), in)
+
+	require.ErrorIs(t, err, dispatch.ErrDispatchWithoutPurpose)
+	assert.Equal(t, 1, coverage.attempts)
+	assert.Zero(t, buildCalls)
+	assert.Zero(t, creds.cleared)
+	assert.True(t, coverage.apiOnlyEntered)
+	assert.Equal(t, []string{"provider-a", "provider-a"}, creds.resolved)
 }

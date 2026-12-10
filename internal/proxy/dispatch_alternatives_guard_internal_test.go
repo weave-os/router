@@ -15,6 +15,7 @@ import (
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/eligibility"
@@ -75,6 +76,29 @@ func TestDispatchAlternativesStopsOnNonRetryableUpstreamErrors(t *testing.T) {
 			wantFlushed:    false,
 			wantErrStatus:  http.StatusBadRequest,
 			wantErrMessage: "bad parameter",
+		},
+		{
+			name:           "403 Anthropic non-credential content policy stops without trying Codex alternative",
+			primaryErr:     &providers.UpstreamErrorResponse{Status: http.StatusForbidden, Body: []byte(`{"type":"error","error":{"type":"invalid_request_error","message":"content policy blocked"}}`)},
+			creditsDenied:  true,
+			wantFlushed:    true,
+			wantErrStatus:  http.StatusForbidden,
+			wantErrMessage: "content policy blocked",
+		},
+		{
+			name:         "401 Anthropic OAuth authentication error tries subscription alternative",
+			primaryErr:   &providers.UpstreamErrorResponse{Status: http.StatusUnauthorized, Body: []byte(`{"type":"error","error":{"type":"authentication_error","message":"invalid token"}}`)},
+			wantAltCalls: 1,
+		},
+		{
+			name:         "404 upstream model not found tries subscription alternative",
+			primaryErr:   &providers.UpstreamErrorResponse{Status: http.StatusNotFound, Body: []byte(`{"error":{"type":"not_found_error","message":"model missing"}}`)},
+			wantAltCalls: 1,
+		},
+		{
+			name:         "402 upstream billing blocked tries subscription alternative",
+			primaryErr:   &providers.UpstreamErrorResponse{Status: http.StatusPaymentRequired, Body: []byte(`{"error":{"message":"billing blocked"}}`)},
+			wantAltCalls: 1,
 		},
 		{
 			name:         "429 rate limit still tries subscription alternative",
@@ -138,7 +162,7 @@ func runAlternativesUpstreamErrorCase(t *testing.T, tc alternativesUpstreamError
 	}
 
 	require.Error(t, err)
-	assert.NotErrorIs(t, err, credentials.ErrSubscriptionPoolExhausted)
+	require.NotErrorIs(t, err, credentials.ErrSubscriptionPoolExhausted)
 	var upstream *providers.UpstreamErrorResponse
 	require.ErrorAs(t, err, &upstream)
 	assert.Equal(t, tc.wantErrStatus, upstream.Status)
@@ -149,7 +173,7 @@ func runAlternativesUpstreamErrorCase(t *testing.T, tc alternativesUpstreamError
 		assert.Equal(t, tc.wantErrStatus, recorder.Code)
 		assert.Contains(t, recorder.Body.String(), tc.wantErrMessage)
 	} else {
-		assert.Zero(t, recorder.Body.Len())
+		assert.Empty(t, recorder.Body.String())
 	}
 }
 
@@ -218,7 +242,7 @@ func TestDispatchAlternativesStopsOnExplicitRefusals(t *testing.T) {
 		_, err := fallbackFor(svc).Dispatch(ctx, in)
 
 		require.ErrorIs(t, err, credentials.ErrClaudeEnterpriseSubscriptionUnavailable)
-		assert.NotErrorIs(t, err, credentials.ErrSubscriptionPoolExhausted)
+		require.NotErrorIs(t, err, credentials.ErrSubscriptionPoolExhausted)
 		assert.Zero(t, claude.dispatches)
 		assert.Zero(t, codex.dispatches)
 	})
@@ -248,7 +272,7 @@ func TestDispatchAlternativesStopsOnExplicitRefusals(t *testing.T) {
 		_, err := fallbackFor(svc).Dispatch(ctx, in)
 
 		require.ErrorIs(t, err, eligibility.ErrModelIneligible)
-		assert.NotErrorIs(t, err, credentials.ErrSubscriptionPoolExhausted)
+		require.NotErrorIs(t, err, credentials.ErrSubscriptionPoolExhausted)
 		assert.Zero(t, claude.dispatches)
 		assert.Zero(t, codex.dispatches)
 	})
@@ -257,49 +281,91 @@ func TestDispatchAlternativesStopsOnExplicitRefusals(t *testing.T) {
 func TestSubscriptionCoverageMayTryAlternative(t *testing.T) {
 	ctx := context.Background()
 	depletedCtx := billing.WithSubscriptionOnly(ctx, billing.SubscriptionOnlyCreditsDepleted)
+	anthropicTarget := router.Decision{Provider: providers.ProviderAnthropic, Model: catalog.ModelIDClaudeOpus48.String()}
+	forcedAnthropicTarget := router.Decision{Provider: providers.ProviderAnthropic, Model: catalog.ModelIDClaudeOpus48.String(), Reason: router.ReasonUserForceModel}
+	openaiTarget := router.Decision{Provider: providers.ProviderOpenAI, Model: codexCoveredModel}
+
+	claudeOAuthCtx := context.WithValue(ctx, requestcontext.CredentialsContextKey{}, &requestcontext.Credentials{
+		APIKey: []byte("sk-ant-oat01-synthetic"),
+		OAuth:  true,
+		Source: requestcontext.SourceSubscription,
+	})
+	codexOAuthCtx := context.WithValue(ctx, requestcontext.CredentialsContextKey{}, &requestcontext.Credentials{
+		APIKey:    []byte(codexTestToken),
+		AccountID: []byte(codexTestAccountID),
+		OAuth:     true,
+		Source:    requestcontext.SourceCodexSubscription,
+	})
+	forcedCreditsOffCtx := credentials.WithClientAppRefusalPaidFallback(billing.WithWeaveCreditsDenied(claudeOAuthCtx), forcedAnthropicTarget)
+	forcedCreditsOnCtx := credentials.WithClientAppRefusalPaidFallback(claudeOAuthCtx, forcedAnthropicTarget)
+	forcedConsentedCtx := credentials.WithClientAppRefusalPaidFallback(
+		context.WithValue(billing.WithWeaveCreditsDenied(claudeOAuthCtx), requestcontext.APIKeyPaidFallbackOnSubscriptionRefusalContextKey{}, true),
+		forcedAnthropicTarget,
+	)
+	refusal400 := &providers.UpstreamErrorResponse{Status: http.StatusBadRequest, Body: []byte(`{"error":{"type":"invalid_request_error","message":"Third-party apps require extra usage"}}`)}
 	cov := subscriptionCoverage{}
 
 	cases := []struct {
-		name string
-		err  error
-		want bool
+		name   string
+		ctx    context.Context
+		target router.Decision
+		err    error
+		want   bool
 	}{
-		{name: "nil error", err: nil, want: false},
-		{name: "400 invalid request", err: &providers.UpstreamErrorResponse{Status: http.StatusBadRequest, Body: []byte(`{"error":{"type":"invalid_request_error","message":"bad param"}}`)}, want: false},
-		{name: "400 context window exceeded", err: &providers.UpstreamErrorResponse{Status: http.StatusBadRequest, Body: []byte(`{"error":{"type":"invalid_request_error","message":"prompt is too long"}}`)}, want: false},
-		{name: "400 content policy rejection", err: &providers.UpstreamErrorResponse{Status: http.StatusBadRequest, Body: []byte(`{"error":{"type":"invalid_request_error","code":"content_policy_violation"}}`)}, want: false},
-		{name: "413 payload too large", err: &providers.UpstreamErrorResponse{Status: http.StatusRequestEntityTooLarge}, want: false},
-		{name: "422 unprocessable entity", err: &providers.UpstreamErrorResponse{Status: http.StatusUnprocessableEntity}, want: false},
-		{name: "404 non-model error", err: &providers.UpstreamErrorResponse{Status: http.StatusNotFound, Body: []byte(`{"error":{"type":"not_found_error","message":"resource missing"}}`)}, want: false},
-		{name: "policy context window exceeded", err: policy.ErrContextWindowExceeded, want: false},
-		{name: "policy no routable models", err: policy.ErrNoRoutableModels, want: false},
-		{name: "router allowlist empties pool", err: router.ErrAllowlistEmptiesPool, want: false},
-		{name: "Claude enterprise refusal bare", err: credentials.ClaudeEnterpriseRefusal(ctx), want: false},
-		{name: "Claude enterprise refusal wrapped in Abort", err: dispatch.Abort{Err: credentials.ClaudeEnterpriseRefusal(depletedCtx)}, want: false},
-		{name: "client app refusal joined with pool exhausted", err: errors.Join(credentials.SubscriptionClientAppRefusal(depletedCtx), credentials.ErrSubscriptionPoolExhausted), want: false},
-		{name: "product eligibility refusal joined with lane refusal", err: credentials.ProductEligibilityRefusal(depletedCtx, eligibility.MaxOpenSourceOnly, catalog.ModelIDClaudeOpus48.String()), want: false},
-		{name: "non-pool dispatch Abort", err: dispatch.Abort{Err: errors.New("explicit refusal")}, want: false},
-		{name: "authorization denied", err: dispatch.ErrAuthorizationDenied, want: false},
-		{name: "target mismatch", err: dispatch.ErrTargetMismatch, want: false},
-		{name: "weave credits disabled", err: credentials.ErrWeaveCreditsDisabled, want: false},
-		{name: "intrinsically incompatible translation", err: translate.ErrReasoningIncompatible, want: false},
-		{name: "context canceled", err: context.Canceled, want: false},
-		{name: "context deadline exceeded", err: context.DeadlineExceeded, want: false},
-		{name: "subscription pool exhausted", err: credentials.ErrSubscriptionPoolExhausted, want: true},
-		{name: "subscription pool unavailable", err: credentials.ErrSubscriptionPoolUnavailable, want: true},
-		{name: "pool abort", err: dispatch.Abort{Err: credentials.ErrSubscriptionPoolExhausted}, want: true},
-		{name: "subscription lane refused", err: credentials.SubscriptionOnlyUnavailable(depletedCtx), want: true},
-		{name: "429 rate limited", err: &providers.UpstreamErrorResponse{Status: http.StatusTooManyRequests}, want: true},
-		{name: "503 service unavailable", err: &providers.UpstreamErrorResponse{Status: http.StatusServiceUnavailable}, want: true},
-		{name: "404 codex model not found", err: &providers.UpstreamErrorResponse{Status: http.StatusNotFound, Body: []byte(`{"error":{"code":"model_not_found"}}`)}, want: true},
-		{name: "404 anthropic model not found", err: &providers.UpstreamErrorResponse{Status: http.StatusNotFound, Body: []byte(`{"error":{"type":"not_found_error","message":"model: claude-opus-4-8"}}`)}, want: true},
-		{name: "401 OAuth credential rejected", err: &providers.UpstreamErrorResponse{Status: http.StatusUnauthorized, Body: []byte(`{"error":{"type":"authentication_error"}}`)}, want: true},
-		{name: "400 Anthropic third-party client app refused", err: &providers.UpstreamErrorResponse{Status: http.StatusBadRequest, Body: []byte(`{"error":{"type":"invalid_request_error","message":"Third-party apps require extra usage"}}`)}, want: true},
+		{name: "nil error", ctx: ctx, target: anthropicTarget, err: nil, want: false},
+		{name: "400 invalid request", ctx: ctx, target: anthropicTarget, err: &providers.UpstreamErrorResponse{Status: http.StatusBadRequest, Body: []byte(`{"error":{"type":"invalid_request_error","message":"bad param"}}`)}, want: false},
+		{name: "400 context window exceeded", ctx: ctx, target: anthropicTarget, err: &providers.UpstreamErrorResponse{Status: http.StatusBadRequest, Body: []byte(`{"error":{"type":"invalid_request_error","message":"prompt is too long"}}`)}, want: false},
+		{name: "400 content policy rejection", ctx: ctx, target: anthropicTarget, err: &providers.UpstreamErrorResponse{Status: http.StatusBadRequest, Body: []byte(`{"error":{"type":"invalid_request_error","code":"content_policy_violation"}}`)}, want: false},
+		{name: "413 payload too large", ctx: ctx, target: anthropicTarget, err: &providers.UpstreamErrorResponse{Status: http.StatusRequestEntityTooLarge}, want: false},
+		{name: "422 unprocessable entity", ctx: ctx, target: anthropicTarget, err: &providers.UpstreamErrorResponse{Status: http.StatusUnprocessableEntity}, want: false},
+		{name: "flushed 404 already on wire", ctx: ctx, target: anthropicTarget, err: &providers.UpstreamStatusError{Status: http.StatusNotFound}, want: false},
+		{name: "flushed 402 already on wire", ctx: ctx, target: anthropicTarget, err: &providers.UpstreamStatusError{Status: http.StatusPaymentRequired}, want: false},
+		{name: "policy context window exceeded", ctx: ctx, target: anthropicTarget, err: policy.ErrContextWindowExceeded, want: false},
+		{name: "policy no routable models", ctx: ctx, target: anthropicTarget, err: policy.ErrNoRoutableModels, want: false},
+		{name: "router allowlist empties pool", ctx: ctx, target: anthropicTarget, err: router.ErrAllowlistEmptiesPool, want: false},
+		{name: "Claude enterprise refusal bare", ctx: ctx, target: anthropicTarget, err: credentials.ClaudeEnterpriseRefusal(ctx), want: false},
+		{name: "Claude enterprise refusal wrapped in Abort", ctx: ctx, target: anthropicTarget, err: dispatch.Abort{Err: credentials.ClaudeEnterpriseRefusal(depletedCtx)}, want: false},
+		{name: "client app refusal joined with pool exhausted", ctx: ctx, target: anthropicTarget, err: errors.Join(credentials.SubscriptionClientAppRefusal(depletedCtx), credentials.ErrSubscriptionPoolExhausted), want: false},
+		{name: "product eligibility refusal joined with lane refusal", ctx: ctx, target: anthropicTarget, err: credentials.ProductEligibilityRefusal(depletedCtx, eligibility.MaxOpenSourceOnly, catalog.ModelIDClaudeOpus48.String()), want: false},
+		{name: "non-pool dispatch Abort", ctx: ctx, target: anthropicTarget, err: dispatch.Abort{Err: errors.New("explicit refusal")}, want: false},
+		{name: "authorization denied", ctx: ctx, target: anthropicTarget, err: dispatch.ErrAuthorizationDenied, want: false},
+		{name: "target mismatch", ctx: ctx, target: anthropicTarget, err: dispatch.ErrTargetMismatch, want: false},
+		{name: "weave credits disabled", ctx: ctx, target: anthropicTarget, err: credentials.ErrWeaveCreditsDisabled, want: false},
+		{name: "intrinsically incompatible translation", ctx: ctx, target: anthropicTarget, err: translate.ErrReasoningIncompatible, want: false},
+		{name: "context canceled", ctx: ctx, target: anthropicTarget, err: context.Canceled, want: false},
+		{name: "context deadline exceeded", ctx: ctx, target: anthropicTarget, err: context.DeadlineExceeded, want: false},
+		{name: "Anthropic OAuth 403 non-credential content policy", ctx: claudeOAuthCtx, target: anthropicTarget, err: &providers.UpstreamErrorResponse{Status: http.StatusForbidden, Body: []byte(`{"error":{"type":"invalid_request_error","message":"content policy"}}`)}, want: false},
+		{name: "Anthropic non-OAuth 401 authentication error", ctx: ctx, target: anthropicTarget, err: &providers.UpstreamErrorResponse{Status: http.StatusUnauthorized, Body: []byte(`{"error":{"type":"authentication_error"}}`)}, want: false},
+		{name: "Anthropic non-OAuth 403 permission error", ctx: ctx, target: anthropicTarget, err: &providers.UpstreamErrorResponse{Status: http.StatusForbidden, Body: []byte(`{"error":{"type":"permission_error"}}`)}, want: false},
+		{name: "Codex OAuth 403 non-credential policy rejection", ctx: codexOAuthCtx, target: openaiTarget, err: &providers.UpstreamErrorResponse{Status: http.StatusForbidden, Body: []byte(`{"error":{"type":"invalid_request_error","message":"model not allowed for this account"}}`)}, want: false},
+		{name: "Codex OAuth 403 permission error", ctx: codexOAuthCtx, target: openaiTarget, err: &providers.UpstreamErrorResponse{Status: http.StatusForbidden, Body: []byte(`{"error":{"type":"permission_error","message":"resource denied"}}`)}, want: false},
+		{name: "Codex OAuth 403 empty body", ctx: codexOAuthCtx, target: openaiTarget, err: &providers.UpstreamErrorResponse{Status: http.StatusForbidden}, want: false},
+		{name: "OpenAI non-OAuth 401 token_revoked", ctx: ctx, target: openaiTarget, err: &providers.UpstreamErrorResponse{Status: http.StatusUnauthorized, Body: []byte(`{"error":{"code":"token_revoked"}}`)}, want: false},
+		{name: "OpenAI non-OAuth 403 authentication_error", ctx: ctx, target: openaiTarget, err: &providers.UpstreamErrorResponse{Status: http.StatusForbidden, Body: []byte(`{"error":{"type":"authentication_error"}}`)}, want: false},
+		{name: "forced Claude client-app refusal with credits off", ctx: forcedCreditsOffCtx, target: forcedAnthropicTarget, err: refusal400, want: false},
+		{name: "OpenAI target does not match Anthropic client-app refusal", ctx: codexOAuthCtx, target: openaiTarget, err: refusal400, want: false},
+		{name: "subscription pool exhausted", ctx: ctx, target: anthropicTarget, err: credentials.ErrSubscriptionPoolExhausted, want: true},
+		{name: "subscription pool unavailable", ctx: ctx, target: anthropicTarget, err: credentials.ErrSubscriptionPoolUnavailable, want: true},
+		{name: "pool abort", ctx: ctx, target: anthropicTarget, err: dispatch.Abort{Err: credentials.ErrSubscriptionPoolExhausted}, want: true},
+		{name: "subscription lane refused", ctx: ctx, target: anthropicTarget, err: credentials.SubscriptionOnlyUnavailable(depletedCtx), want: true},
+		{name: "429 rate limited", ctx: ctx, target: anthropicTarget, err: &providers.UpstreamErrorResponse{Status: http.StatusTooManyRequests}, want: true},
+		{name: "503 service unavailable", ctx: ctx, target: anthropicTarget, err: &providers.UpstreamErrorResponse{Status: http.StatusServiceUnavailable}, want: true},
+		{name: "404 generic buffered model not found", ctx: ctx, target: anthropicTarget, err: &providers.UpstreamErrorResponse{Status: http.StatusNotFound, Body: []byte(`{"error":{"type":"not_found_error","message":"resource missing"}}`)}, want: true},
+		{name: "402 buffered provider billing blocked", ctx: ctx, target: anthropicTarget, err: &providers.UpstreamErrorResponse{Status: http.StatusPaymentRequired, Body: []byte(`{"error":{"message":"billing required"}}`)}, want: true},
+		{name: "404 codex model not found", ctx: codexOAuthCtx, target: openaiTarget, err: &providers.UpstreamErrorResponse{Status: http.StatusNotFound, Body: []byte(`{"error":{"code":"model_not_found"}}`)}, want: true},
+		{name: "404 anthropic model not found", ctx: claudeOAuthCtx, target: anthropicTarget, err: &providers.UpstreamErrorResponse{Status: http.StatusNotFound, Body: []byte(`{"error":{"type":"not_found_error","message":"model: claude-opus-4-8"}}`)}, want: true},
+		{name: "401 Anthropic OAuth credential rejected", ctx: claudeOAuthCtx, target: anthropicTarget, err: &providers.UpstreamErrorResponse{Status: http.StatusUnauthorized, Body: []byte(`{"error":{"type":"authentication_error"}}`)}, want: true},
+		{name: "403 Anthropic OAuth permission error", ctx: claudeOAuthCtx, target: anthropicTarget, err: &providers.UpstreamErrorResponse{Status: http.StatusForbidden, Body: []byte(`{"error":{"type":"permission_error"}}`)}, want: true},
+		{name: "401 Codex OAuth token_revoked", ctx: codexOAuthCtx, target: openaiTarget, err: &providers.UpstreamErrorResponse{Status: http.StatusUnauthorized, Body: []byte(`{"error":{"code":"token_revoked"}}`)}, want: true},
+		{name: "403 Codex OAuth authentication_error", ctx: codexOAuthCtx, target: openaiTarget, err: &providers.UpstreamErrorResponse{Status: http.StatusForbidden, Body: []byte(`{"error":{"type":"authentication_error"}}`)}, want: true},
+		{name: "400 routed Anthropic third-party client app refused", ctx: claudeOAuthCtx, target: anthropicTarget, err: refusal400, want: true},
+		{name: "400 forced Anthropic third-party refusal with credits allowed", ctx: forcedCreditsOnCtx, target: forcedAnthropicTarget, err: refusal400, want: true},
+		{name: "400 forced Anthropic third-party refusal with explicit opt-in consent", ctx: forcedConsentedCtx, target: forcedAnthropicTarget, err: refusal400, want: true},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, cov.MayTryAlternative(ctx, tc.err))
+			assert.Equal(t, tc.want, cov.MayTryAlternative(tc.ctx, tc.target, tc.err))
 		})
 	}
 }

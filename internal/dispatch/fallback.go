@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"weave-os/router/internal/inference"
@@ -36,7 +37,7 @@ type SubscriptionCoverage interface {
 	NoteIntendedModel(ctx context.Context, model string)
 	EligibilityRefusal(ctx context.Context, model string) error
 	PoolExhausted(ctx context.Context) error
-	MayTryAlternative(ctx context.Context, err error) bool
+	MayTryAlternative(ctx context.Context, target router.Decision, err error) bool
 }
 
 type SubscriptionLanes interface {
@@ -141,13 +142,17 @@ func (f Fallback) dispatchAlternatives(ctx context.Context, in FailoverInputs) (
 	selected := in.InitialDecision
 	f.Coverage.NoteIntendedModel(ctx, selected.Model)
 	targets := append([]router.Decision{selected}, in.Alternatives...)
+	forced := strings.HasPrefix(selected.Reason, router.ReasonUserForceModel)
 	for index, target := range targets {
 		if ctx.Err() != nil || f.Coverage.RotationBudgetSpent(ctx) {
 			break
 		}
-		winner, attemptErr, stop := f.tryAlternativeTarget(ctx, in, selected, target, index)
+		winner, stop, attemptErr := f.tryAlternativeTarget(ctx, in, selected, target, index)
 		if attemptErr == nil || stop {
 			return winner, attemptErr
+		}
+		if forced {
+			break
 		}
 	}
 	if ctx.Err() != nil {
@@ -164,14 +169,14 @@ func (f Fallback) dispatchAlternatives(ctx context.Context, in FailoverInputs) (
 	return f.Dispatch(apiCtx, in)
 }
 
-func (f Fallback) tryAlternativeTarget(ctx context.Context, in FailoverInputs, selected, target router.Decision, index int) (int, error, bool) {
+func (f Fallback) tryAlternativeTarget(ctx context.Context, in FailoverInputs, selected, target router.Decision, index int) (int, bool, error) {
 	attemptIn := in
 	attemptIn.Alternatives = nil
 	attemptIn.DeferFlushOnExhaustion = true
 	if index > 0 {
 		attempt, buildErr := in.BuildAlternative(target)
 		if buildErr != nil {
-			return 0, buildErr, false
+			return 0, false, buildErr
 		}
 		attemptIn.InitialDecision = target
 		attemptIn.Attempt = attempt
@@ -192,16 +197,16 @@ func (f Fallback) tryAlternativeTarget(ctx context.Context, in FailoverInputs, s
 		if index > 0 && in.OnAlternative != nil {
 			in.OnAlternative(target)
 		}
-		return winner, nil, true
+		return winner, true, nil
 	}
 	if preludeCommitted(in.Prelude) || ctx.Err() != nil {
-		return winner, attemptErr, true
+		return winner, true, attemptErr
 	}
-	if !f.Coverage.MayTryAlternative(attemptCtx, attemptErr) {
+	if !f.Coverage.MayTryAlternative(attemptCtx, target, attemptErr) {
 		flushErrorIfUncommitted(in, attemptErr)
-		return winner, attemptErr, true
+		return winner, true, attemptErr
 	}
-	return winner, attemptErr, false
+	return winner, false, attemptErr
 }
 
 func flushErrorIfUncommitted(in FailoverInputs, err error) {
