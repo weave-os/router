@@ -140,7 +140,9 @@ func (s *Service) routeWithoutPin(
 	forceModelFound bool,
 	forceModelPin sessionpin.Pin,
 ) (routingpolicy.TurnRoute, error) {
-	res.ClassifierSkippedForcePin = forceModelFound && res.TurnType == turntype.Classifier
+	if forceModelFound && res.TurnType == turntype.Classifier {
+		res.MarkClassifierForcePinSkipped()
+	}
 	if forcePinBindsNonClassifierTurn(forceModelFound, res.TurnType) && candidates.ForcedPinEligible(forceModelPin, req) {
 		res.ServeForceModelPin(forceModelPin)
 		return res, nil

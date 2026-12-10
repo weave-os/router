@@ -47,7 +47,7 @@ func routeTurn(ctx context.Context, s *Service, clock auth.Clock, log *slog.Logg
 		s.recordPolicyPinRouteFailure(ctx, turn.Failure, routeRes.TurnType, turn.IsUserPrompt, err)
 		return routeRes, routeMs, err
 	}
-	if routeRes.ClassifierSkippedForcePin {
+	if routeRes.ClassifierSkippedForcePin() {
 		turn.ResponseHeader.Set(requestcontext.HeaderRouterForceModelSkipped, "classifier")
 	}
 	return routeRes, routeMs, nil
