@@ -5339,7 +5339,7 @@ print_opencode_status_row() {
       printf '  %sOpenCode%s     on %s(%s)%s\n' "$C_BOLD" "$C_RESET" "$C_DIM" "$oc_dir" "$C_RESET"
       if [ -z "$oc_endpoint" ]; then
         status_problem "Couldn't read OpenCode's router endpoint from $oc_config." "$npx update --opencode$scope_flags"
-      elif [ "${oc_endpoint%/}" != "${base_url%/}" ]; then
+      elif [ -n "$base_url" ] && [ "${oc_endpoint%/}" != "${base_url%/}" ]; then
         status_problem "Uses a different router ($oc_endpoint) than the key check above." "$npx status --opencode$scope_flags"
       fi
       if ! command -v opencode >/dev/null 2>&1; then
@@ -5469,7 +5469,6 @@ run_router_status() {
       printf '  %sCodex%s        not set up %s(add it: %s --codex%s)%s\n' "$C_BOLD" "$C_RESET" "$C_DIM" "$npx" "$scope_flags" "$C_RESET"
       ;;
   esac
-  target="opencode"
   print_opencode_status_row
   print_copilot_status_row
 

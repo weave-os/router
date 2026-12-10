@@ -210,8 +210,11 @@ esc_dir="$work/opencode-status-escapes"
 mkdir -p "$esc_dir"
 jq --arg url "$(printf 'http://127.0.0.1:9/v1\033[31mEVIL')" \
   '.provider.weave.options.baseURL = $url' "$config" >"$esc_dir/opencode.json"
-# Default (Claude) target: the endpoint under the key check comes from elsewhere,
-# so only the OpenCode row's own printing of this value is exercised.
+# A Claude endpoint under the install dir gives the key check a clean base URL
+# to mismatch against, so only the OpenCode row's own printing of the escaped
+# endpoint is exercised.
+mkdir -p "$esc_dir/.claude"
+printf '%s\n' '{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:8"}}' >"$esc_dir/.claude/settings.json"
 status_output="$(HOME="$home" XDG_CONFIG_HOME="$home/xdg" PATH="$test_path" NO_COLOR=1 \
   bash "$installer" status --dir "$esc_dir" 2>&1)"
 if printf '%s' "$status_output" | grep -q "$(printf '\033')"; then
