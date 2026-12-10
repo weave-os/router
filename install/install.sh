@@ -1536,13 +1536,14 @@ omp_cmd() {
 # models.json to carry them: the router key in .weave_router_key (0600) and the
 # endpoint plus identity in weave-router.json. baseUrl is the router ROOT, as
 # for pi — the extension's Anthropic client appends /v1/messages. The sidecar
-# is installer-owned and rewritten whole; empty email/name are omitted. Both
-# files go through a private temp file and a rename, so an interrupted write
-# never truncates the old key or leaves half-written JSON.
+# is installer-owned and rewritten whole, carrying over only previousDefault
+# (see set_omp_default_model); empty email/name are omitted. Both files go
+# through a private temp file and a rename, so an interrupted write never
+# truncates the old key or leaves half-written JSON.
 #
 # Usage: write_omp_router_config <omp_dir> <base_url> <api_key> [user_email] [user_name]
 write_omp_router_config() {
-  local dir="$1" url="$2" key="$3" email="${4:-}" name="${5:-}"
+  local dir="$1" url="$2" key="$3" email="${4:-}" name="${5:-}" previous=""
   if [ -n "$key" ]; then
     local key_tmp
     key_tmp="$(umask 077 && mktemp "$dir/.weave_router_key.XXXXXX")" || return 1
@@ -1551,12 +1552,16 @@ write_omp_router_config() {
       return 1
     fi
   fi
+  if [ -f "$dir/weave-router.json" ]; then
+    previous="$(jq -r '.previousDefault | strings' "$dir/weave-router.json" 2>/dev/null | tr -d '\r' || true)"
+  fi
   local sidecar_tmp
   sidecar_tmp="$(umask 077 && mktemp "$dir/.weave-router.json.XXXXXX")" || return 1
-  if ! jq -n --arg url "${url%/}" --arg email "$email" --arg name "$name" '
+  if ! jq -n --arg url "${url%/}" --arg email "$email" --arg name "$name" --arg previous "$previous" '
     { baseUrl: $url }
     | (if $email != "" then . + { email: $email } else . end)
     | (if $name  != "" then . + { name:  $name  } else . end)
+    | (if $previous != "" then . + { previousDefault: $previous } else . end)
   ' >"$sidecar_tmp" || ! mv -f "$sidecar_tmp" "$dir/weave-router.json"; then
     rm -f "$sidecar_tmp"
     return 1
@@ -1586,13 +1591,26 @@ install_omp_plugin() {
 # set_omp_default_model makes weave/auto omp's default model role, keeping
 # every other role. omp's config is YAML, so the merge goes through omp's own
 # config command rather than editing config.yml. A modelRoles value that cannot
-# be read is left alone instead of being replaced with only the default.
+# be read is left alone instead of being replaced with only the default. The
+# default it replaces is saved as weave-router.json's previousDefault so the
+# uninstaller can put it back; a rerun, whose default is already weave/, keeps
+# the one saved first.
 set_omp_default_model() {
-  local roles
+  local roles previous sidecar="$omp_dir/weave-router.json" sidecar_tmp
   roles="$(omp_cmd config get modelRoles --json 2>/dev/null | jq -c '.value // {} | if type == "object" then . else error("not a record") end' 2>/dev/null | tr -d '\r' || true)"
   if [ -z "$roles" ]; then
     warn "Could not read omp's modelRoles; pick weave/auto with /model in omp."
     return 0
+  fi
+  previous="$(printf '%s' "$roles" | jq -r '.default | strings | select(startswith("weave/") | not)')"
+  if [ -n "$previous" ]; then
+    sidecar_tmp=""
+    if ! sidecar_tmp="$(umask 077 && mktemp "$omp_dir/.weave-router.json.XXXXXX")" \
+      || ! jq --arg previous "$previous" '.previousDefault = $previous' "$sidecar" >"$sidecar_tmp" \
+      || ! mv -f "$sidecar_tmp" "$sidecar"; then
+      [ -z "$sidecar_tmp" ] || rm -f "$sidecar_tmp"
+      warn "Could not save omp's current default model; uninstall will not restore $previous."
+    fi
   fi
   roles="$(printf '%s' "$roles" | jq -c '.default = "weave/auto"')"
   if omp_cmd config set modelRoles "$roles" >/dev/null 2>&1; then

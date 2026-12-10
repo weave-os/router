@@ -51,6 +51,9 @@ def run_rpc_prompt(command, cwd, env):
     child = subprocess.Popen(command, cwd=cwd, env=env, text=True, encoding="utf-8",
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     stdout = []
+    stderr_chunks = []
+    drain = threading.Thread(target=lambda: stderr_chunks.append(child.stderr.read()), daemon=True)
+    drain.start()
     timer = threading.Timer(90, child.kill)
     timer.start()
     try:
@@ -63,8 +66,9 @@ def run_rpc_prompt(command, cwd, env):
             elif frame.get("type") == "session_settled" or (frame.get("type") == "prompt_result" and frame.get("sessionSettled")):
                 break
         child.stdin.close()
-        stderr = child.stderr.read()
         child.wait()
+        drain.join()
+        stderr = "".join(stderr_chunks)
     finally:
         timer.cancel()
     return subprocess.CompletedProcess(command, child.returncode, "".join(stdout), stderr)

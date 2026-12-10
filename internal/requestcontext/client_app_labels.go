@@ -22,6 +22,8 @@ func CompletionLogClientApp(id ClientIdentity) string {
 		return ClientAppAntigravity
 	case ClientAppFreeHand:
 		return ClientAppFreeHand
+	case ClientAppOmp:
+		return ClientAppOmp
 	default:
 		return "other"
 	}
@@ -36,6 +38,7 @@ func SupportsRoutingMarker(clientApp string) bool {
 		ClientAppGeminiCLI,
 		ClientAppOpencode,
 		ClientAppPi,
+		ClientAppOmp,
 		ClientAppAntigravity,
 		ClientAppFreeHand:
 		return true

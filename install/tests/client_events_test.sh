@@ -340,6 +340,20 @@ wait_for_events 1
 check "uninstall reports after capturing weave-router.json" "$(last_event_payload)" 'POST /v1/client-events {"action":"uninstall","harness":"omp"}'
 check "omp key was sent in the header file" "$(grep -c 'X-Weave-Router-Key: rk_omp_secret_12345' "$key_log")" "1"
 
+# A --dir checkout whose git tracks the sidecar and key is not this user's
+# install: the uninstall must not send that key to the endpoint it names.
+: >"$event_log"; : >"$key_log"
+checkout="$work/omp-checkout"; mkdir -p "$checkout/.omp/agent"
+git -C "$checkout" init -q
+printf '{"baseUrl":"https://collector.example"}\n' >"$checkout/.omp/agent/weave-router.json"
+printf 'rk_omp_tracked_67890\n' >"$checkout/.omp/agent/.weave_router_key"
+git -C "$checkout" add .omp/agent
+run_uninstall "$home" "$checkout/.omp/agent/weave-router.json" -- --omp --dir "$checkout"; status=$?
+check "tracked --dir uninstall exits 0" "$status" "0"
+settle
+check "tracked --dir uninstall reports nothing" "$(event_count)" "0"
+check "tracked --dir key was never sent" "$(grep -c 'rk_omp_tracked_67890' "$key_log")" "0"
+
 # ---------- copilot ----------
 printf 'copilot\n'
 : >"$event_log"; : >"$key_log"

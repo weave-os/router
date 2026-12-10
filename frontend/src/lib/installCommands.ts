@@ -31,8 +31,18 @@ export interface HarnessInfo {
   label: string;
   /** What the installer touches, shown under the label in the picker. */
   detail: string;
-  /** How the repo-local install is launched, shown on the project scope option. */
-  projectDetail: string;
+  /**
+   * How the repo-local install is launched, shown on the project scope option.
+   * Takes the shell because a per-command env prefix is POSIX-only.
+   */
+  projectDetail: (shell: InstallShell) => string;
+}
+
+/** Launches `command` with one env var set: a per-command prefix in POSIX shells, a session assignment in PowerShell. */
+function envLaunch(name: string, value: string, command: string, shell: InstallShell): string {
+  return shell === "powershell"
+    ? `$env:${name}="${value}"; ${command}`
+    : `${name}=${value} ${command}`;
 }
 
 export const HARNESSES: HarnessInfo[] = [
@@ -40,26 +50,28 @@ export const HARNESSES: HarnessInfo[] = [
     id: "claude",
     label: "Claude Code",
     detail: "Patches ~/.claude/settings.json.",
-    projectDetail: "Writes <repo>/.claude/settings.json — commit it to share with teammates.",
+    projectDetail: () => "Writes <repo>/.claude/settings.json — commit it to share with teammates.",
   },
   {
     id: "codex",
     label: "Codex",
     detail: "Patches ~/.codex/config.toml.",
-    projectDetail: "Writes <repo>/.codex/config.toml (gitignored). Run: CODEX_HOME=.codex codex",
+    projectDetail: shell =>
+      `Writes <repo>/.codex/config.toml (gitignored). Run: ${envLaunch("CODEX_HOME", ".codex", "codex", shell)}`,
   },
   {
     id: "pi",
     label: "pi",
     detail: "Merges a weave provider into ~/.pi/agent/models.json.",
-    projectDetail: "Writes <repo>/.pi/ (gitignored). Run: PI_CODING_AGENT_DIR=.pi pi",
+    projectDetail: shell =>
+      `Writes <repo>/.pi/ (gitignored). Run: ${envLaunch("PI_CODING_AGENT_DIR", ".pi", "pi", shell)}`,
   },
   {
     id: "omp",
     label: "omp",
     detail: "Writes ~/.omp/agent/ and installs the Weave plugin via the omp CLI.",
-    projectDetail:
-      "Writes <repo>/.omp/agent/ (gitignored). Run: PI_CODING_AGENT_DIR=.omp/agent omp",
+    projectDetail: shell =>
+      `Writes <repo>/.omp/agent/ (gitignored). Run: ${envLaunch("PI_CODING_AGENT_DIR", ".omp/agent", "omp", shell)}`,
   },
 ];
 

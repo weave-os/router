@@ -30,9 +30,13 @@ loads pi extensions as omp plugins:
 WEAVE_ROUTER_KEY=rk_… npx --package @weave-os/router -y -- weave-router --omp
 ```
 
-The installer requires `omp` on `PATH`. It runs `omp plugin install
+The installer requires `omp` on `PATH`. On native Windows (the no-Bash path) it
+looks for `omp.exe`, as installed by omp's official installer; an npm
+`omp.cmd` shim is not detected. It runs `omp plugin install
 @weave-os/router`, stores the key in `~/.omp/agent/.weave_router_key` and the
-endpoint (plus optional email/name) in `~/.omp/agent/weave-router.json`, and
+endpoint plus optional identity in `~/.omp/agent/weave-router.json` (`email`
+and `name`; the native Windows installer accepts `email` and keeps an existing
+`name`, but never sets a new one), and
 sets omp's `modelRoles.default` to `weave/auto`, keeping your other roles. On
 omp the extension registers the `weave` provider itself from those two files;
 `WEAVE_ROUTER_URL` and `WEAVE_ROUTER_KEY` still override them.

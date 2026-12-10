@@ -63,11 +63,14 @@ async function main() {
     console.log(`Weave Router removed from ${target} settings.`);
     return;
   }
-  const trackedProjectPaths = options.scope === "project" ? await ensureProjectFilesPrivate(root, target) : new Set();
+  // Files git tracks are never this user's own: project scope refuses them, and an omp --dir or user install ignores a tracked endpoint or key.
+  const trackedConfigPaths = options.scope === "project"
+    ? await ensureProjectFilesPrivate(root, target)
+    : target === "omp" ? await gitTrackedPaths(root, [".omp/agent/weave-router.json", ".omp/agent/.weave_router_key"]) : new Set();
 
   // A rerun without --base-url keeps an omp install on the router it was set up for, so a self-hosted key never goes to the hosted default.
-  const baseUrl = (options.baseUrl || (target === "omp" ? installedOmpBaseUrl(paths) : "") || defaultBaseUrl).replace(/\/+$/, "");
-  let key = process.env.WEAVE_ROUTER_KEY || readInstalledKey(paths, target, trackedProjectPaths);
+  const baseUrl = (options.baseUrl || (target === "omp" ? installedOmpBaseUrl(paths, trackedConfigPaths) : "") || defaultBaseUrl).replace(/\/+$/, "");
+  let key = process.env.WEAVE_ROUTER_KEY || readInstalledKey(paths, target, trackedConfigPaths);
   if (!key && options.nonInteractive) throw new Error("--non-interactive requires WEAVE_ROUTER_KEY.");
   if (!key) {
     console.log(`Get your Weave Router API key at ${baseUrl}`);
@@ -208,28 +211,7 @@ async function ensureProjectFilesPrivate(root, target) {
   const gitignoreEntries = target === "omp" ? [".omp/agent/"] : projectConfigPaths;
   const gitignorePath = path.join(root, ".gitignore");
   refuseSymlink(gitignorePath);
-  const repositoryRoot = findGitRoot(root);
-  const trackedProjectPaths = new Set();
-  if (repositoryRoot) {
-    let gitDirectory = path.join(repositoryRoot, ".git");
-    if (fs.statSync(gitDirectory).isFile()) {
-      const gitDirectoryPointer = fs.readFileSync(gitDirectory, "utf8").trim();
-      if (!gitDirectoryPointer.startsWith("gitdir: ")) throw new Error(`Invalid git directory pointer at ${gitDirectory}.`);
-      gitDirectory = path.resolve(repositoryRoot, gitDirectoryPointer.slice("gitdir: ".length));
-    }
-    let trackedFiles;
-    try {
-      trackedFiles = execFileSync("git", ["-C", repositoryRoot, "ls-files", "-z", "--", ...[...projectConfigPaths, ".claude/settings.json"].map((configPath) => `:(literal)${path.relative(repositoryRoot, path.join(root, configPath)).split(path.sep).join("/")}`)], { encoding: "utf8" }).split("\0").filter(Boolean);
-    } catch (error) {
-      if (error.code !== "ENOENT") throw error;
-      try {
-        trackedFiles = await git.listFiles({ fs, dir: repositoryRoot, gitdir: gitDirectory });
-      } catch (indexError) {
-        throw new Error(`Cannot safely inspect this project's Git index: ${indexError.message}. Use --scope user to install without Git.`);
-      }
-    }
-    for (const trackedFile of trackedFiles) trackedProjectPaths.add(path.resolve(repositoryRoot, trackedFile));
-  }
+  const trackedProjectPaths = await gitTrackedPaths(root, [...projectConfigPaths, ".claude/settings.json"]);
   const trackedFiles = projectConfigPaths.filter((configPath) => trackedProjectPaths.has(path.join(root, configPath)));
   if (trackedFiles.length) throw new Error(`Project config is already tracked by git and may expose credentials: ${trackedFiles.join(", ")}. Untrack it before installing.`);
   const existingEntries = fs.existsSync(gitignorePath) ? fs.readFileSync(gitignorePath, "utf8").split(/\r?\n/) : [];
@@ -239,6 +221,32 @@ async function ensureProjectFilesPrivate(root, target) {
     fs.appendFileSync(gitignorePath, `${existingEntries.length && existingEntries.at(-1) ? "\n" : ""}${missingEntries.join("\n")}\n`);
   }
   return trackedProjectPaths;
+}
+
+// Absolute paths the git repo enclosing root tracks, covering at least relativePaths (relative to root); empty outside a repo.
+async function gitTrackedPaths(root, relativePaths) {
+  const trackedPaths = new Set();
+  const repositoryRoot = findGitRoot(root);
+  if (!repositoryRoot) return trackedPaths;
+  let gitDirectory = path.join(repositoryRoot, ".git");
+  if (fs.statSync(gitDirectory).isFile()) {
+    const gitDirectoryPointer = fs.readFileSync(gitDirectory, "utf8").trim();
+    if (!gitDirectoryPointer.startsWith("gitdir: ")) throw new Error(`Invalid git directory pointer at ${gitDirectory}.`);
+    gitDirectory = path.resolve(repositoryRoot, gitDirectoryPointer.slice("gitdir: ".length));
+  }
+  let trackedFiles;
+  try {
+    trackedFiles = execFileSync("git", ["-C", repositoryRoot, "ls-files", "-z", "--", ...relativePaths.map((configPath) => `:(literal)${path.relative(repositoryRoot, path.join(root, configPath)).split(path.sep).join("/")}`)], { encoding: "utf8" }).split("\0").filter(Boolean);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    try {
+      trackedFiles = await git.listFiles({ fs, dir: repositoryRoot, gitdir: gitDirectory });
+    } catch (indexError) {
+      throw new Error(`Cannot safely inspect this project's Git index: ${indexError.message}. Use --scope user to install without Git.`);
+    }
+  }
+  for (const trackedFile of trackedFiles) trackedPaths.add(path.resolve(repositoryRoot, trackedFile));
+  return trackedPaths;
 }
 
 // Claude Code sends a picker model ID verbatim (minus [1m], which it turns into
@@ -437,9 +445,12 @@ function runOmp(omp, agentDirectory, args) {
   return execFileSync(omp.file, [...omp.args, ...args], { encoding: "utf8", env: { ...process.env, PI_CODING_AGENT_DIR: agentDirectory }, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
 }
 
+// An unset modelRoles reads as {}; any other non-record value throws so it is never overwritten with only the Weave default.
 function readOmpModelRoles(omp, agentDirectory) {
   const value = JSON.parse(runOmp(omp, agentDirectory, ["config", "get", "modelRoles", "--json"])).value;
-  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  if (value === undefined || value === null) return {};
+  if (typeof value === "object" && !Array.isArray(value)) return value;
+  throw new Error("omp's modelRoles is not a record");
 }
 
 function writeOmpModelRoles(omp, agentDirectory, roles) {
@@ -452,8 +463,9 @@ function installedOmpPlugins(omp, agentDirectory) {
   return (JSON.parse(runOmp(omp, agentDirectory, ["plugin", "list", "--json"])).npm || []).map((plugin) => plugin.name);
 }
 
-// The project preflight has already refused a tracked sidecar, so a saved endpoint is this user's own.
-function installedOmpBaseUrl(paths) {
+// Only an untracked sidecar is this user's own (project scope has already refused a tracked one).
+function installedOmpBaseUrl(paths, trackedConfigPaths) {
+  if (trackedConfigPaths.has(paths.config)) return "";
   try {
     const saved = readJson(paths.config).baseUrl;
     return typeof saved === "string" && /^https?:$/.test(safeUrlProtocol(saved)) ? saved : "";
@@ -475,9 +487,25 @@ function installOmp(paths, baseUrl, key, email, omp, userScope) {
   }
   const previous = readJson(paths.config);
   const identity = email || previous.email || "";
+  // Roles that cannot be read are left alone, as in install.sh. The default they replace is saved for uninstall; a rerun keeps the first one saved.
+  let roles = null;
+  try {
+    roles = readOmpModelRoles(omp, paths.directory);
+  } catch (error) {
+    console.warn(`Warning: could not read omp's modelRoles (${error.message}); pick weave/auto with /model in omp.`);
+  }
+  const previousDefault = typeof roles?.default === "string" && !roles.default.startsWith("weave/")
+    ? roles.default
+    : typeof previous.previousDefault === "string" ? previous.previousDefault : "";
   writeText(paths.keyFile, `${key}\n`);
-  writeJson(paths.config, { baseUrl, ...(identity ? { email: identity } : {}), ...(previous.name ? { name: previous.name } : {}) });
-  writeOmpModelRoles(omp, paths.directory, { ...readOmpModelRoles(omp, paths.directory), default: "weave/auto" });
+  writeJson(paths.config, { baseUrl, ...(identity ? { email: identity } : {}), ...(previous.name ? { name: previous.name } : {}), ...(previousDefault ? { previousDefault } : {}) });
+  if (roles) {
+    try {
+      writeOmpModelRoles(omp, paths.directory, { ...roles, default: "weave/auto" });
+    } catch (error) {
+      console.warn(`Warning: could not set omp's default model (${error.message}); pick weave/auto with /model in omp.`);
+    }
+  }
   if (!userScope) {
     console.log("The omp plugin is installed globally (~/.omp/plugins), not per project.");
     console.log(process.platform === "win32" ? `Run omp with: $env:PI_CODING_AGENT_DIR="${paths.directory}"; omp` : `Run omp with: PI_CODING_AGENT_DIR=${paths.directory} omp`);
@@ -560,19 +588,46 @@ function uninstall(paths, target, userScope) {
     writeJson(paths.config, settings);
     fs.rmSync(paths.parked, { force: true });
   } else if (target === "omp") {
-    if (!fs.existsSync(paths.config) && !fs.existsSync(paths.keyFile)) return;
+    // Roles are cleaned (and the saved default restored) before anything is removed; a failure aborts so a rerun can finish.
+    // With neither marker present the roles are not this installer's to touch, but a user-scope run still removes the global plugin.
+    const installed = fs.existsSync(paths.config) || fs.existsSync(paths.keyFile);
     const omp = findOmp();
-    if (omp) {
-      const roles = readOmpModelRoles(omp, paths.directory);
-      const remainingRoles = Object.fromEntries(Object.entries(roles).filter(([, model]) => !(typeof model === "string" && model.startsWith("weave/"))));
-      if (Object.keys(remainingRoles).length !== Object.keys(roles).length) writeOmpModelRoles(omp, paths.directory, remainingRoles);
-      if (userScope) {
-        const installedPlugins = installedOmpPlugins(omp, paths.directory);
-        for (const name of new Set([...weavePluginNames, packageName])) if (installedPlugins.includes(name)) runOmp(omp, paths.directory, ["plugin", "uninstall", name]);
+    if (installed && omp) {
+      let roles;
+      try {
+        roles = readOmpModelRoles(omp, paths.directory);
+      } catch (error) {
+        throw new Error(`Could not read omp's modelRoles (${error.message}); nothing was removed. Fix omp's config, then re-run the uninstall.`);
       }
-    } else {
-      console.warn("Warning: 'omp' not found on PATH; modelRoles.default may still name weave/auto" + (userScope ? " and the Weave plugin was not uninstalled." : "."));
+      const remainingRoles = Object.fromEntries(Object.entries(roles).filter(([, model]) => !(typeof model === "string" && model.startsWith("weave/"))));
+      const previousDefault = readJson(paths.config).previousDefault;
+      if (typeof previousDefault === "string" && typeof roles.default === "string" && roles.default.startsWith("weave/")) remainingRoles.default = previousDefault;
+      if (JSON.stringify(remainingRoles) !== JSON.stringify(roles)) {
+        try {
+          writeOmpModelRoles(omp, paths.directory, remainingRoles);
+        } catch (error) {
+          throw new Error(`Could not update omp's modelRoles (${error.message}); nothing was removed. Fix omp's config, then re-run the uninstall.`);
+        }
+      }
     }
+    if (omp && userScope) {
+      let installedPlugins = [];
+      try {
+        installedPlugins = installedOmpPlugins(omp, paths.directory);
+      } catch (error) {
+        console.warn(`Warning: could not list omp plugins (${error.message}); remove the Weave plugin with 'omp plugin uninstall ${packageName}'.`);
+      }
+      for (const name of new Set([...weavePluginNames, packageName])) {
+        if (!installedPlugins.includes(name)) continue;
+        try {
+          runOmp(omp, paths.directory, ["plugin", "uninstall", name]);
+        } catch {
+          console.warn(`Warning: could not uninstall the ${name} omp plugin; run 'omp plugin uninstall ${name}'.`);
+        }
+      }
+    }
+    if (!omp && (installed || userScope)) console.warn("Warning: 'omp' not found on PATH; modelRoles.default may still name weave/auto" + (userScope ? " and the Weave plugin was not uninstalled." : "."));
+    if (!installed) return;
     if (!userScope) console.log("The global omp plugin was left installed; run 'omp plugin uninstall' to remove it.");
     fs.rmSync(paths.keyFile, { force: true });
     fs.rmSync(paths.config, { force: true });
@@ -619,7 +674,7 @@ function readInstalledKey(paths, target, trackedProjectPaths) {
     if (target === "codex") return readToml(paths.config).model_providers?.weave?.http_headers?.["X-Weave-Router-Key"] || "";
     if (target === "opencode") return readJson(paths.config).provider?.weave?.options?.headers?.["X-Weave-Router-Key"] || "";
     if (target === "copilot") return (readJson(paths.config).providers || []).find((entry) => entry.name === "weave")?.headers?.["X-Weave-Router-Key"] || "";
-    if (target === "omp") return readText(paths.keyFile).trim();
+    if (target === "omp") return trackedProjectPaths.has(paths.keyFile) ? "" : readText(paths.keyFile).trim();
     return readJson(paths.config).providers?.weave?.headers?.["X-Weave-Router-Key"] || "";
   } catch { return ""; }
 }

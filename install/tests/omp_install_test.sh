@@ -96,7 +96,7 @@ install_omp rk_omp_one >/dev/null 2>&1 || fail "user install failed"
 
 [ "$(cat "$key_file")" = rk_omp_one ] || fail "key file holds $(cat "$key_file")"
 [ "$(stat -c %a "$key_file" 2>/dev/null || stat -f %Lp "$key_file")" = "600" ] || fail "key file is not 0600"
-[ "$(jq -c . "$sidecar")" = '{"baseUrl":"http://127.0.0.1:9","email":"dev@example.com"}' ] \
+[ "$(jq -c . "$sidecar")" = '{"baseUrl":"http://127.0.0.1:9","email":"dev@example.com","previousDefault":"anthropic/claude-x"}' ] \
   || fail "unexpected sidecar: $(cat "$sidecar")"
 grep -Fq rk_omp_one "$sidecar" && fail "the sidecar embeds the router key"
 [ "$(fake_omp_roles "$state" "$agent")" = '{"default":"weave/auto","smol":"openai/gpt-y"}' ] \
@@ -115,6 +115,7 @@ run bash "$installer" update --omp --quiet >/dev/null 2>&1 || fail "update witho
 [ "$(cat "$key_file")" = rk_omp_one ] || fail "update replaced the stored key"
 [ "$(jq -r .email "$sidecar")" = dev@example.com ] || fail "update dropped the stored email: $(cat "$sidecar")"
 [ "$(jq -r .baseUrl "$sidecar")" = http://127.0.0.1:9 ] || fail "update replaced the stored endpoint: $(cat "$sidecar")"
+[ "$(jq -r .previousDefault "$sidecar")" = anthropic/claude-x ] || fail "update lost the saved default: $(cat "$sidecar")"
 grep -q 'plugin uninstall' "$state/calls.log" && fail "update uninstalled a plugin with no other alias present"
 [ "$(fake_omp_roles "$state" "$agent")" = '{"default":"weave/auto","smol":"openai/gpt-y"}' ] \
   || fail "update changed modelRoles: $(fake_omp_roles "$state" "$agent")"
@@ -147,6 +148,15 @@ run bash "$uninstaller" --omp --dir "$sandbox" >/dev/null 2>&1 || fail "sandbox 
 [ ! -e "$sandbox/.omp/agent/weave-router.json" ] || fail "sandbox uninstall left the sidecar"
 [ "$(fake_omp_roles "$state" "$sandbox/.omp/agent")" = '{}' ] || fail "sandbox uninstall left weave roles"
 grep -qxF "@weave-os/router" "$state/plugins" || fail "sandbox uninstall removed the global plugin"
+
+# With neither the key nor the sidecar present, the roles are not the
+# installer's: an explicit uninstall leaves them alone.
+foreign="$work/foreign"
+mkdir -p "$foreign/.omp/agent"
+PI_CODING_AGENT_DIR="$foreign/.omp/agent" "$fake_bin/omp" config set modelRoles '{"default":"weave/auto"}'
+run bash "$uninstaller" --omp --dir "$foreign" >/dev/null 2>&1 || fail "uninstall of an absent install failed"
+[ "$(fake_omp_roles "$state" "$foreign/.omp/agent")" = '{"default":"weave/auto"}' ] \
+  || fail "uninstall without markers rewrote modelRoles: $(fake_omp_roles "$state" "$foreign/.omp/agent")"
 
 # ---------- project scope ----------
 
@@ -184,18 +194,26 @@ grep -qxF "@weave-os/router" "$state/plugins" || fail "project uninstall removed
 # ---------- user uninstall ----------
 
 PI_CODING_AGENT_DIR="$agent" "$fake_bin/omp" config set modelRoles '{"default":"weave/auto","smol":"openai/gpt-y","slow":"weave/claude-opus"}'
+
+# A modelRoles write that fails aborts before anything is removed, so omp is
+# never left defaulting to weave/auto without the key and plugin behind it.
+run env FAKE_OMP_FAIL_CONFIG_SET=1 bash "$uninstaller" --omp >/dev/null 2>&1 && fail "uninstall succeeded although modelRoles could not be written"
+[ -e "$key_file" ] || fail "a failed roles write still removed the key"
+[ -e "$sidecar" ] || fail "a failed roles write still removed the sidecar"
+grep -qxF "@weave-os/router" "$state/plugins" || fail "a failed roles write still removed the plugin"
+
 run bash "$uninstaller" --omp >/dev/null 2>&1 || fail "user uninstall failed"
 [ ! -e "$key_file" ] || fail "uninstall left the key"
 [ ! -e "$sidecar" ] || fail "uninstall left the sidecar"
-[ "$(fake_omp_roles "$state" "$agent")" = '{"smol":"openai/gpt-y"}' ] \
-  || fail "uninstall did not drop exactly the weave roles: $(fake_omp_roles "$state" "$agent")"
+[ "$(fake_omp_roles "$state" "$agent")" = '{"smol":"openai/gpt-y","default":"anthropic/claude-x"}' ] \
+  || fail "uninstall did not drop the weave roles and restore the saved default: $(fake_omp_roles "$state" "$agent")"
 [ "$(cat "$state/plugins")" = "some-other-plugin" ] || fail "uninstall left plugins: $(cat "$state/plugins")"
 
 # A bare --uninstall finds an omp install on its own.
 install_omp rk_omp_two >/dev/null 2>&1 || fail "reinstall failed"
 run bash "$uninstaller" >/dev/null 2>&1 || fail "bare uninstall failed"
 [ ! -e "$key_file" ] || fail "bare uninstall left the omp key"
-[ "$(fake_omp_roles "$state" "$agent")" = '{"smol":"openai/gpt-y"}' ] \
+[ "$(fake_omp_roles "$state" "$agent")" = '{"smol":"openai/gpt-y","default":"anthropic/claude-x"}' ] \
   || fail "bare uninstall left weave roles: $(fake_omp_roles "$state" "$agent")"
 
 echo "omp install tests passed"

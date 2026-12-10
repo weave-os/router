@@ -88,7 +88,7 @@ export function InstallCommandPicker({ token }: InstallCommandPickerProps) {
       </div>
 
       <Text className="text-2xs text-muted-foreground">
-        {scope === "project" ? selected.projectDetail : selected.detail}
+        {scope === "project" ? selected.projectDetail(shell) : selected.detail}
       </Text>
 
       <InstallShellPicker shell={shell} onChange={setShell} />

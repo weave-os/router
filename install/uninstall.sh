@@ -611,15 +611,18 @@ report_pi_uninstall_event() {
 }
 
 # report_omp_uninstall_event reads the endpoint from omp's weave-router.json and
-# the key from the key file beside it; both are gated like the pi readers.
+# the key from the key file beside it. Both must be this user's own files: git
+# tracks neither, whatever the scope, since a --dir checkout can carry them too.
+# The endpoint must also be https or loopback http before the key goes to it.
 report_omp_uninstall_event() {
-  local sidecar="$1" key_file="$2" endpoint key=""
-  uninstall_file_is_own "$sidecar" || return 0
+  local sidecar="$1" key_file="$2" endpoint key
+  uninstall_file_is_own "$sidecar" && uninstall_file_is_own "$key_file" || return 0
+  uninstall_file_is_tracked "$sidecar" && return 0
+  uninstall_file_is_tracked "$key_file" && return 0
   endpoint="$(uninstall_json_get "$sidecar" '.baseUrl')"
   endpoint="${endpoint%/}"; endpoint="${endpoint%/v1}"
-  if uninstall_file_is_own "$key_file"; then
-    key="$(tr -d '[:space:]' <"$key_file" 2>/dev/null || true)"
-  fi
+  uninstall_router_url_safe "$endpoint" || return 0
+  key="$(tr -d '[:space:]' <"$key_file" 2>/dev/null || true)"
   report_uninstall_event omp "$endpoint" "$key"
 }
 
@@ -1264,29 +1267,44 @@ if [ "$target" = "omp" ]; then
   refuse_if_symlink "$omp_key_file"
 
   skip_if_not_installed "$omp_config_file" 'baseUrl' "$omp_key_file"
-  report_omp_uninstall_event "$omp_config_file" "$omp_key_file" || true
 
-  # Drop every model role that still points at the router: a role naming a
-  # provider whose extension is gone leaves omp without a usable model there.
-  # omp's config is YAML, so the edit goes through omp's own config command.
-  if command -v omp >/dev/null 2>&1; then
-    roles="$(PI_CODING_AGENT_DIR="$omp_dir" omp config get modelRoles --json 2>/dev/null \
-      | jq -c '.value // {} | if type == "object" then . else error("not a record") end' 2>/dev/null | tr -d '\r' || true)"
-    if [ -z "$roles" ]; then
-      warn "Could not read omp's modelRoles; check that none still names weave/auto (omp config get modelRoles)."
-    else
-      cleaned="$(printf '%s' "$roles" | jq -c 'with_entries(select((.value | type) != "string" or (.value | startswith("weave/") | not)))')"
-      if [ "$cleaned" != "$roles" ]; then
-        if PI_CODING_AGENT_DIR="$omp_dir" omp config set modelRoles "$cleaned" >/dev/null 2>&1; then
-          ok "Removed weave/ model roles from omp's config"
-        else
-          warn "Could not update omp's modelRoles; remove weave/auto with /model or omp config set."
-        fi
+  # Drop every model role that still points at the router and put back the
+  # default the install replaced (weave-router.json's previousDefault). omp's
+  # config is YAML, so the edit goes through omp's own config command. A role
+  # read or write that fails aborts before anything is removed: deleting the
+  # key while modelRoles still names weave/auto leaves omp pointing at a
+  # provider it cannot serve, and a rerun once omp works finishes the job.
+  # With neither marker present the roles are not this installer's to touch.
+  if [ -e "$omp_config_file" ] || [ -e "$omp_key_file" ]; then
+    if command -v omp >/dev/null 2>&1; then
+      previous_default=""
+      if uninstall_file_is_own "$omp_config_file"; then
+        previous_default="$(uninstall_json_get "$omp_config_file" '.previousDefault | strings')"
       fi
+      roles="$(PI_CODING_AGENT_DIR="$omp_dir" omp config get modelRoles --json 2>/dev/null \
+        | jq -c '.value // {} | if type == "object" then . else error("not a record") end' 2>/dev/null | tr -d '\r' || true)"
+      if [ -z "$roles" ]; then
+        err "Could not read omp's modelRoles (omp config get modelRoles); nothing was removed. Fix omp's config, then re-run the uninstall."
+        exit 1
+      fi
+      cleaned="$(printf '%s' "$roles" | jq -c --arg previous "$previous_default" '
+        . as $roles
+        | with_entries(select((.value | type) != "string" or (.value | startswith("weave/") | not)))
+        | if $previous != "" and ((($roles.default | strings) // "") | startswith("weave/"))
+          then .default = $previous else . end
+      ')"
+      if [ "$cleaned" != "$roles" ]; then
+        if ! PI_CODING_AGENT_DIR="$omp_dir" omp config set modelRoles "$cleaned" >/dev/null 2>&1; then
+          err "Could not update omp's modelRoles; nothing was removed. Fix omp's config, then re-run the uninstall."
+          exit 1
+        fi
+        ok "Removed weave/ model roles from omp's config"
+      fi
+    else
+      warn "'omp' not found on PATH; omp's modelRoles may still name weave/auto."
     fi
-  else
-    warn "'omp' not found on PATH; omp's modelRoles may still name weave/auto."
   fi
+  report_omp_uninstall_event "$omp_config_file" "$omp_key_file" || true
 
   for f in "$omp_key_file" "$omp_config_file"; do
     if [ -f "$f" ]; then

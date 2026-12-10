@@ -1,6 +1,6 @@
 # @weave-os/router
 
-One command to set up Weave Router for Claude Code, Codex, OpenCode, pi, or GitHub Copilot.
+One command to set up Weave Router for Claude Code, Codex, OpenCode, pi, omp, or GitHub Copilot.
 
 The package was renamed from `@workweave/router`. The old package remains
 published as a compatibility alias and continues to receive the same releases;
@@ -18,6 +18,7 @@ npx @weave-os/router login codex token      # use a Business/Enterprise Codex ac
 npx @weave-os/router status                 # connectivity, native configs, account health
 npx @weave-os/router --opencode            # install for opencode
 npx @weave-os/router --pi                  # install for pi + Loom UI
+npx @weave-os/router --omp                 # install for omp (oh-my-pi); needs omp on PATH
 npx @weave-os/router --copilot            # install for GitHub Copilot CLI
 npx @weave-os/router --copilot --vscode   # add Weave Router to VS Code Copilot Chat
 npx @weave-os/router --copilot --app      # add Weave Router to the GitHub Copilot app (quit the app first)
@@ -91,6 +92,7 @@ npx @weave-os/router --uninstall                       # Claude Code, user scope
 npx @weave-os/router --uninstall --codex               # Codex, user scope
 npx @weave-os/router --uninstall --opencode            # opencode, user scope
 npx @weave-os/router --uninstall --pi                  # pi, user scope
+npx @weave-os/router --uninstall --omp                 # omp, user scope (also removes the omp plugin)
 npx @weave-os/router --uninstall --scope project       # Claude Code, inside the repo
 npx @weave-os/router --uninstall --codex --scope project
 ```
@@ -102,11 +104,11 @@ Windows, it uses the full Bash installer when Git Bash is available and
 otherwise falls back to a native Node.js installer, so a fresh Windows machine
 does not need Git Bash, WSL, or jq for basic setup. The no-Bash path configures
 the client's router connection and supports uninstall for Claude Code, Codex,
-OpenCode, and pi. It does not yet install shell-based status displays, hooks, or
+OpenCode, pi, and omp. It does not yet install shell-based status displays, hooks, or
 slash-command assets; commands such as `status`, `update`, `models`,
 subscription login, and account management still require Git Bash or WSL.
 
-Four install targets:
+Five install targets:
 
 - **Claude Code** (default) — patches `~/.claude/settings.json` (or
   `<repo>/.claude/settings.json` with `--scope project`) so `claude` routes
@@ -154,6 +156,16 @@ Four install targets:
   `/fm` + `/ufm` model-pin commands with a `[forced]` status, and the
   context-isolated `dispatch` tool. There is no forked pi binary and no separate
   Loom runtime.
+- **omp** (`--omp`) — installs this package as an omp plugin with
+  `omp plugin install`, writes the router key and endpoint to
+  `~/.omp/agent/` (`<repo>/.omp/agent/` with `--scope project`), and sets
+  omp's `modelRoles.default` to `weave/auto`, keeping your other roles. `omp`
+  must be on `PATH`; the no-Bash Windows path looks for `omp.exe` from omp's
+  own installer (an npm `omp.cmd` shim is not detected). The plugin is global
+  to omp, so project scope only scopes the key, endpoint and default model;
+  launch omp with `PI_CODING_AGENT_DIR=<repo>/.omp/agent omp` there. `off`,
+  `on` and `status` are not supported for omp. `--uninstall --omp` removes the
+  key and endpoint files and `weave/` model roles, and in user scope the plugin.
 
 See the [main installer docs](https://github.com/weave-os/router/tree/main/install)
 for the full reference.

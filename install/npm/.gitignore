@@ -12,8 +12,10 @@ registry.sh
 directives.tsv
 desktop-shim.js
 router-commands/
+commands/
 codex-skills/
 router-skills/
+skills/
 pi-router/
 LICENSE
 NOTICE
