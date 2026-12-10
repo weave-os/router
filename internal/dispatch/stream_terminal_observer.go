@@ -114,7 +114,11 @@ func (o *StreamTerminalObserver) observeEvent(event []byte) {
 		case anthropicMessageStartEvent:
 			o.state.MarkStarted()
 		case anthropicMessageStopEvent, ingress.StreamErrorEvent:
-			if gjson.ValidBytes(payload) {
+			if !gjson.ValidBytes(payload) {
+				return
+			}
+			terminal := gjson.ParseBytes(payload)
+			if terminal.IsObject() && terminal.Get("type").Str == kind {
 				o.state.MarkEnded()
 			}
 		}
