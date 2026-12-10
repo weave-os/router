@@ -148,7 +148,7 @@ func InternalRevokeUpstreamGatewayPublicKeyHandler(authSvc *auth.Service) gin.Ha
 func writeUpstreamGatewayIssuerError(c *gin.Context, action string, err error) {
 	switch {
 	case errors.Is(err, auth.ErrInvalidUpstreamGatewayIssuer):
-		c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": publicAuthErrorMessage(err)})
 	case errors.Is(err, auth.ErrUpstreamGatewayIssuerNotFound):
 		c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": "Gateway issuer not found."})
 	case errors.Is(err, auth.ErrUpstreamGatewayPublicKeyNotFound):

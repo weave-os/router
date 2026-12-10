@@ -28,7 +28,7 @@ func DiscoverModelsHandler(lister dispatch.UpstreamModelLister) gin.HandlerFunc 
 		}
 		baseURL, err := auth.NormalizeBaseURL(req.BaseURL)
 		if err != nil {
-			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": publicAuthErrorMessage(err)})
 			return
 		}
 		key := &auth.ExternalAPIKey{Provider: req.Provider, Plaintext: []byte(req.Key)}
