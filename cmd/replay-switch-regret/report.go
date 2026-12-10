@@ -100,7 +100,7 @@ func replay(log shadowLog, rules []namedRule) (report, error) {
 			"Costs are the router's own predicted turn costs, not billed amounts; every rule and the benchmark use the same prices and cache model.",
 			"Classifier picks, prompt sizes and timing are held fixed; a different model would have produced different later turns.",
 			"cost_gate_selection is the model the cost gate chose before dispatch; a later rescue can replace it and a failed request never serves, so it is not a record of what served.",
-			"The log does not record which models were eligible on a turn. The benchmark may use any model the session has already seen, and a replayed horizon may hold one, on turns where it was not eligible; regret is a way to compare rules, not a saving that was available.",
+			"The log does not record which models were eligible on a turn. The benchmark is relaxed: it may use any model the session has already seen, and a replayed horizon may hold one, on turns where it was not eligible; regret is a way to compare rules, not a saving that was available.",
 			"The benchmark stays at or above the lower of the pick's and the rule's catalog tier; tier is a coarse stand-in for answer quality.",
 			"A session that starts mid-conversation with a warm cache is priced as if its first model had just served, because the log does not record the cache's age.",
 			"Parallel threads that share a session key are only detected when the message count drops; threads whose counts keep rising are replayed as one session.",

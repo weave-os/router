@@ -3,14 +3,19 @@ Last edited: 2026-12-10
 
 # Replaying the switch rule against a seen-model benchmark
 
-`routingpolicy.DecideSwitch` holds a cheaper pick until ten turns of savings cover
-the cache rewrite, the cache goes cold, or a trim breaks the cached prefix. Whether ten is the right number depends on how long
-sessions run and how often the classifier changes its pick, which unit tests
-cannot answer. `cmd/replay-switch-regret` answers it from logs the router already
-writes: it replays each session's `router.switch_shadow` lines under several
-horizons and prices each result against a relaxed benchmark: the cheapest schedule
-in hindsight over the models the session had already seen. The benchmark is computed
-per rule, so it is not one shared target.
+`routingpolicy.DecideSwitch` keeps the current model until a switch is worth the cache
+rewrite. By default it moves to a cheaper pick once ten turns of savings cover the
+rewrite, and to a more expensive one once 25 turns of the price difference do. A cold
+cache, or a trim that breaks the cached prefix, lets it move at once, except that a
+low-confidence upgrade always waits.
+
+Whether ten is the right downgrade horizon depends on how long sessions run and how
+often the classifier changes its pick, which unit tests cannot answer.
+`cmd/replay-switch-regret` answers it from logs the router already writes: it replays
+each session's `router.switch_shadow` lines under several horizons and prices each
+result against a relaxed benchmark: the cheapest schedule in hindsight over the models
+the session had already seen. The benchmark is computed per rule, so it is not one
+shared target.
 
 ```sh
 go run ./cmd/replay-switch-regret -input /private/router-logs.jsonl \
