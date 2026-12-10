@@ -20,6 +20,10 @@ import (
 )
 
 func preferredProviderEngine(models admin.HMMRosterSource, installation *auth.Installation, repo auth.InstallationRepository) *gin.Engine {
+	return preferredProviderEngineWithOverride(models, installation, repo, nil)
+}
+
+func preferredProviderEngineWithOverride(models admin.HMMRosterSource, installation *auth.Installation, repo auth.InstallationRepository, override admin.ProviderExclusionOverrideSource) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	svc := auth.NewService(repo, nil, nil, nil, auth.NoOpAPIKeyCache{}, nil, func() time.Time { return time.Unix(0, 0) })
 	engine := gin.New()
@@ -27,7 +31,7 @@ func preferredProviderEngine(models admin.HMMRosterSource, installation *auth.In
 		c.Set("router_installation", installation)
 	}
 	engine.GET("/admin/v1/preferred-provider", withInstallation, admin.GetPreferredProviderHandler(svc, models))
-	engine.PUT("/admin/v1/preferred-provider", withInstallation, admin.UpdatePreferredProviderHandler(svc, models))
+	engine.PUT("/admin/v1/preferred-provider", withInstallation, admin.UpdatePreferredProviderHandler(svc, models, override))
 	return engine
 }
 
@@ -64,6 +68,19 @@ func TestUpdatePreferredProviderHandler_RejectsExcludedProvider(t *testing.T) {
 	installation := &auth.Installation{ID: "inst-1", ExcludedProviders: []string{providers.ProviderOpenRouter}}
 	engine := preferredProviderEngine(hmmProviderRoster(), installation, &preferredProviderInstallationRepo{})
 	assert.Equal(t, http.StatusBadRequest, putPreferred(t, engine, providers.ProviderOpenRouter).Code, "an excluded provider can never serve, so preferring it would be a silent no-op")
+}
+
+type pinnedExclusions []string
+
+func (p pinnedExclusions) HasExcludedProvidersOverride() bool { return true }
+
+func (p pinnedExclusions) ExcludedProvidersOverride() []string { return p }
+
+func TestUpdatePreferredProviderHandler_RejectsProviderPinnedOutByDeployment(t *testing.T) {
+	repo := &preferredProviderInstallationRepo{}
+	engine := preferredProviderEngineWithOverride(hmmProviderRoster(), &auth.Installation{ID: "inst-1"}, repo, pinnedExclusions{providers.ProviderOpenRouter})
+	assert.Equal(t, http.StatusBadRequest, putPreferred(t, engine, providers.ProviderOpenRouter).Code)
+	assert.Empty(t, repo.stored)
 }
 
 func TestUpdatePreferredProviderHandler_MapsRepositoryRejections(t *testing.T) {
