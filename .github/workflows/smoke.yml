@@ -48,7 +48,7 @@ jobs:
       smoke: ${{ steps.select.outputs.smoke }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
 
@@ -77,13 +77,13 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - name: Set up Docker Compose
-        uses: docker/setup-compose-action@v2
+        uses: docker/setup-compose-action@54042514f505b273907334ae2b9cdbb9a0213c1a # v2.4.0
         with:
           version: latest
 
@@ -96,7 +96,7 @@ jobs:
         run: echo "SMOKE_BUILD_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
 
       - name: Build Smoke images with GitHub Actions cache
-        uses: docker/bake-action@v6
+        uses: docker/bake-action@5be5f02ff8819ecd3092ea6b2e6261c31774f2b4 # v6.10.0
         with:
           source: .
           files: ./docker-bake.smoke.hcl
@@ -116,7 +116,7 @@ jobs:
         run: echo "SMOKE_BUILD_SECONDS=$(( $(date +%s) - SMOKE_BUILD_STARTED_AT ))" >> "$GITHUB_ENV"
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: '1.26.10'
           cache-dependency-path: go.sum
@@ -147,7 +147,7 @@ jobs:
       pull-requests: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # Push + PR-create as the weave-bot machine user (not the default
           # GITHUB_TOKEN), so the cassette-refresh branch/PR actually triggers
@@ -156,18 +156,22 @@ jobs:
           # auto-merge waits forever. WEAVE_BOT_TOKEN needs push + PRs
           # (classic repo, or a fine-grained PAT with Contents R/W + Pull
           # requests R/W); a Contents-only token 403s on gh pr calls.
+          # persist-credentials: false keeps the PAT out of .git/config for
+          # the build/record steps below; the push step re-supplies it via a
+          # credential helper sourced from GH_TOKEN (see that step).
           token: ${{ secrets.WEAVE_BOT_TOKEN }}
+          persist-credentials: false
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - name: Set up Docker Compose
-        uses: docker/setup-compose-action@v2
+        uses: docker/setup-compose-action@54042514f505b273907334ae2b9cdbb9a0213c1a # v2.4.0
         with:
           version: latest
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: '1.26.10'
           cache-dependency-path: go.sum
@@ -185,7 +189,7 @@ jobs:
         run: echo "SMOKE_BUILD_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
 
       - name: Build Smoke images with GitHub Actions cache
-        uses: docker/bake-action@v6
+        uses: docker/bake-action@5be5f02ff8819ecd3092ea6b2e6261c31774f2b4 # v6.10.0
         with:
           source: .
           files: ./docker-bake.smoke.hcl
@@ -246,6 +250,11 @@ jobs:
           # rebuilt here is not necessarily a descendant of it, so a plain
           # push can be rejected. No open PR uses this branch, so overwriting
           # it is safe.
+          # Push with the bot PAT supplied only for this step: checkout runs
+          # with persist-credentials: false, so configure a helper that reads
+          # GH_TOKEN from the environment (nothing secret is written to disk)
+          # and use it for just this push.
+          git config credential.https://github.com.helper '!f() { echo username=x-access-token; echo "password=${GH_TOKEN}"; }; f'
           git push --force --set-upstream origin "$BRANCH"
           gh pr create --repo "$GITHUB_REPOSITORY" \
             --title "chore(smoke): nightly cassette refresh $(date -u +%Y-%m-%d)" \
