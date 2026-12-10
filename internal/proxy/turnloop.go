@@ -140,7 +140,8 @@ func (s *Service) routeWithoutPin(
 	forceModelFound bool,
 	forceModelPin sessionpin.Pin,
 ) (routingpolicy.TurnRoute, error) {
-	if forceModelFound && res.TurnType != turntype.Classifier && candidates.ForcedPinEligible(forceModelPin, req) {
+	res.ClassifierSkippedForcePin = forceModelFound && res.TurnType == turntype.Classifier
+	if forcePinBindsNonClassifierTurn(forceModelFound, res.TurnType) && candidates.ForcedPinEligible(forceModelPin, req) {
 		res.ServeForceModelPin(forceModelPin)
 		return res, nil
 	}
@@ -730,8 +731,4 @@ func buildPolicyTurnContext(
 		SessionEverSwitched: res.SessionEverSwitched,
 		HistoryTruncated:    req.HistoryTruncated || res.PrefixTrimmed,
 	}
-}
-
-func forcePinBindsNonClassifierTurn(found bool, tt turntype.TurnType) bool {
-	return found && tt != turntype.Classifier
 }

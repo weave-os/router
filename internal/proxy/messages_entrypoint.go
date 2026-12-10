@@ -137,7 +137,7 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 	inboundSpiralSignals, inboundSpiralReasons, inboundSpiralComputed := preRoute.inboundSpiralSignals, preRoute.inboundSpiralReasons, preRoute.inboundSpiralComputed
 	inboundLastUser, inboundUserPrompt, inboundLatestToolCalls := preRoute.inboundLastUser, preRoute.inboundUserPrompt, preRoute.inboundLatestToolCalls
 	routeRes, _, routeErr := routeTurn(ctx, s, s.clock, log, routeTurnRequest{
-		Request: req, Header: r.Header,
+		Request: req, Header: r.Header, ResponseHeader: w.Header(),
 		Started:        routeStart,
 		Failure:        routeFailureRequest{RequestID: facts.RequestID, RequestStart: requestStart, RequestedModel: feats.Model, Strategy: strategy},
 		FailureMessage: "Routing failed",

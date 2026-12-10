@@ -43,6 +43,7 @@ type TurnRoute struct {
 	CallerModelPassthrough      bool
 	PinTier                     string
 	PinAgeSec                   int64
+	ClassifierSkippedForcePin   bool
 	ForcedPinDropped            bool
 	ForcedPinDropReason         string
 	ForcedPinModel              string

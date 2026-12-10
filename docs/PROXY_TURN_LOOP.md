@@ -51,8 +51,10 @@ Operator-facing behavior of the same features is in [CONFIGURATION.md](CONFIGURA
    Session state (force pins, sticky pins, usage bypass, passthrough, planner
    stays) is not consulted. Utility hard pins stay exempt and report
    `policy_pin_honoured=false`.
-2. A user force (`/force-model`, `x-weave-force-model`) outranks every
-   automatic fast path, including hard pins and deployment-wide model disables.
+2. Classifier turns skip a user force (`/force-model`, `x-weave-force-model`)
+   and report `x-router-force-model-skipped: classifier` when a force was
+   present. On other turns a user force outranks automatic fast paths,
+   including hard pins and deployment-wide model disables.
    It is still dropped per request when the model is excluded, its provider is
    not enabled for the request, or the turn carries images the model cannot
    read. A dropped force sets `ForcedPinDropped` and constrains the fresh
