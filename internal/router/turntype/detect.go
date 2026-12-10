@@ -231,14 +231,12 @@ func trailingMessageOpensWith(lastUserText, phrase string) bool {
 	return strings.HasPrefix(strings.ToLower(text), phrase)
 }
 
+func HasSubAgentMarker(metadataUserID, billingHeader string) bool {
+	return strings.HasPrefix(metadataUserID, "subagent:") || strings.Contains(billingHeader, subAgentSystemMarker)
+}
+
 func isSubAgentDispatch(metadataUserID, billingHeader, firstUserText, subAgentHint string) bool {
-	if subAgentHint != "" {
-		return true
-	}
-	if strings.HasPrefix(metadataUserID, "subagent:") {
-		return true
-	}
-	if strings.Contains(billingHeader, subAgentSystemMarker) {
+	if subAgentHint != "" || HasSubAgentMarker(metadataUserID, billingHeader) {
 		return true
 	}
 	const sniffLen = 64

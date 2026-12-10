@@ -3,6 +3,7 @@ package proxy
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -14,7 +15,6 @@ import (
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/observability"
-	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/candidates"
@@ -29,30 +29,23 @@ import (
 
 func (s *Service) anthropicRoutingRequest(
 	ctx context.Context,
+	endpoint router.TranslationEndpoint,
 	body []byte,
 	headers http.Header,
 	ingress string,
 ) (context.Context, router.Strategy, *translate.RequestEnvelope, router.Request, error) {
 	ctx = s.withUsageObserver(ctx, headers)
 	log := observability.FromContext(ctx)
-	cleanBody, err := stripRoutingMarkerFromMessages(body)
+	input, err := newRouteInput(endpoint, body)
 	if err != nil {
-		return ctx, "", nil, router.Request{}, fmt.Errorf("strip routing marker: %w", err)
+		return ctx, "", nil, router.Request{}, err
 	}
-	if withoutFooter, footerErr := translate.StripFeedbackFooterFromMessages(cleanBody); footerErr != nil {
-		log.Error("Failed to strip feedback footer from route preview", "err", footerErr)
-	} else {
-		cleanBody = withoutFooter
-	}
-	var modelVariant1M bool
-	if canonical, hadVariant, modelErr := translate.CanonicalizeModelInBody(cleanBody); modelErr != nil {
-		log.Error("Failed to canonicalize model for route preview", "err", modelErr)
-	} else {
-		cleanBody = canonical
-		modelVariant1M = hadVariant
+	cleanBody, modelVariant1M, err := cleanRouteBody(log, input.body)
+	if err != nil {
+		return ctx, "", nil, router.Request{}, err
 	}
 
-	env, err := translate.ParseAnthropic(cleanBody)
+	env, requirements, err := input.parse(cleanBody)
 	if err != nil {
 		return ctx, "", nil, router.Request{}, fmt.Errorf("parse request: %w", err)
 	}
@@ -62,6 +55,7 @@ func (s *Service) anthropicRoutingRequest(
 	ctx = requestcontext.WithClientBudget(ctx, resolveClientBudget(clientIdentity, headers, env.Model(), modelVariant1M))
 
 	apiKeyID, _ := ctx.Value(requestcontext.APIKeyIDContextKey{}).(string)
+	ctx = withResponsesContinuation(ctx, s.pinStore, apiKeyID, input.previousResponseID)
 	ctx, log, _ = bindRequestLogger(ctx, env, apiKeyID, "", ingress)
 	if removed := env.StripRouterFeedbackArtifacts(); removed > 0 {
 		log.Info("Stripped router-feedback artifacts from route preview", "removed_messages", removed)
@@ -73,14 +67,17 @@ func (s *Service) anthropicRoutingRequest(
 		log.Info("Stripped retired beta notices from route preview", "removed_messages", removed)
 	}
 	strategy := router.StrategyFromContext(ctx)
-	features := env.RoutingFeatures()
+	features := input.routingFeatures(env)
 	ctx = requestcontext.WithRequestImageCount(ctx, features.ImageCount)
+	if input.titleGeneration && clientIdentity.ClientApp == requestcontext.ClientAppCodex {
+		ctx = context.WithValue(ctx, codexTitleGenerationContextKey{}, true)
+	}
 	promptText := features.PromptText
 	if features.OnlyUserMessageText != "" {
 		promptText = features.OnlyUserMessageText
 	}
 
-	enabledProviders := s.enabledProvidersForRequest(ctx, providers.ProviderAnthropic, headers)
+	enabledProviders := s.enabledProvidersForRequest(ctx, routeSurfaceProvider(input.endpoint), headers)
 	if paidFallbackForbidden(ctx) {
 		enabledProviders = restrictToFundedProviders(ctx, headers, enabledProviders)
 	}
@@ -113,7 +110,7 @@ func (s *Service) anthropicRoutingRequest(
 		HasTools:                     features.HasTools,
 		HasImages:                    features.HasImages,
 		ImageCount:                   features.ImageCount,
-		TranslationRequirements:      env.TranslationRequirements(router.EndpointAnthropicMessages),
+		TranslationRequirements:      requirements,
 		ReasoningConfigurationSHA256: env.ReasoningConfigurationSHA256(),
 		ToolConfigurationSHA256:      env.ToolConfigurationSHA256(),
 		PromptText:                   routingPromptText,
@@ -125,6 +122,7 @@ func (s *Service) anthropicRoutingRequest(
 		ClientSessionID:              clientSessionIDForRequest(ctx, env),
 		EnabledProviders:             enabledProviders,
 		CustomBindings:               s.customBindingsForRequest(ctx),
+		PreferredProvider:            preferredProviderForRequest(ctx),
 		GatewayProviders:             s.gatewayProvidersForRequest(ctx),
 		Candidates:                   router.Candidates{ExcludedModels: excluded, AllowedModels: allowedModelsForRequest(ctx)},
 		PreferredModels:              preferredModelsForRequest(ctx),
@@ -132,8 +130,26 @@ func (s *Service) anthropicRoutingRequest(
 	}, nil
 }
 
+func cleanRouteBody(log *slog.Logger, body []byte) ([]byte, bool, error) {
+	cleanBody, err := stripRoutingMarkerFromMessages(body)
+	if err != nil {
+		return nil, false, fmt.Errorf("strip routing marker: %w", err)
+	}
+	if withoutFooter, footerErr := translate.StripFeedbackFooterFromMessages(cleanBody); footerErr != nil {
+		log.Error("Failed to strip feedback footer from route preview", "err", footerErr)
+	} else {
+		cleanBody = withoutFooter
+	}
+	canonical, hadVariant, modelErr := translate.CanonicalizeModelInBody(cleanBody)
+	if modelErr != nil {
+		log.Error("Failed to canonicalize model for route preview", "err", modelErr)
+		return cleanBody, false, nil
+	}
+	return canonical, hadVariant, nil
+}
+
 func (s *Service) PreviewAnthropicRoute(ctx context.Context, body []byte, headers http.Header) (policy.PreviewResult, error) {
-	ctx, strategy, _, req, err := s.anthropicRoutingRequest(ctx, body, headers, "anthropic_route_preview")
+	ctx, strategy, _, req, err := s.anthropicRoutingRequest(ctx, router.EndpointAnthropicMessages, body, headers, "anthropic_route_preview")
 	if err != nil {
 		return policy.PreviewResult{}, err
 	}
@@ -164,7 +180,11 @@ func routeWithSpan(ctx context.Context, s *Service, strategy router.Strategy, re
 	return decision, err
 }
 
-func (s *Service) RouteAnthropicRequest(ctx context.Context, body []byte, headers http.Header) (_ router.RouteResult, err error) {
+func (s *Service) RouteAnthropicRequest(ctx context.Context, body []byte, headers http.Header) (router.RouteResult, error) {
+	return routeTurnDecision(ctx, s, router.EndpointAnthropicMessages, body, headers)
+}
+
+func routeTurnDecision(ctx context.Context, s *Service, endpoint router.TranslationEndpoint, body []byte, headers http.Header) (_ router.RouteResult, err error) {
 	var decision router.Decision
 	compact := flags.RouteDecisionFormatFrom(ctx) == flags.RouteDecisionFormatCompact
 	var routeModels []string
@@ -177,7 +197,7 @@ func (s *Service) RouteAnthropicRequest(ctx context.Context, body []byte, header
 		ctx = observability.WithRequestID(ctx, uuid.NewString())
 	}
 	requestStart := s.clock.Now()
-	ctx, strategy, env, req, err := s.anthropicRoutingRequest(ctx, body, headers, "anthropic_route")
+	ctx, strategy, env, req, err := s.anthropicRoutingRequest(ctx, endpoint, body, headers, routeIngressNames[endpoint])
 	if err != nil {
 		return router.RouteResult{Decision: decision}, err
 	}
@@ -193,10 +213,11 @@ func (s *Service) RouteAnthropicRequest(ctx context.Context, body []byte, header
 	ctx = telemetry.WithRecorder(ctx, s.newTelemetryRecorder())
 	facts := credentials.RequestFactsFrom(ctx, headers)
 	turn := turnRequest{Strategy: strategy, APIKeyID: facts.APIKeyID, InstallationID: facts.InstallationID}
-	if ctx, req.ForceModel, err = (routeChatCommands{s: s, surface: providers.ProviderAnthropic}).apply(ctx, env, headers, strategy, facts.APIKeyID, turn.InstallationID, routeModels); err != nil {
+	if ctx, req.ForceModel, err = (routeChatCommands{s: s, surface: routeSurfaceProvider(endpoint)}).apply(ctx, env, headers, strategy, facts.APIKeyID, turn.InstallationID, routeModels); err != nil {
 		return router.RouteResult{}, err
 	}
 	feats := env.RoutingFeatures()
+	feats.TitleGenHint, _ = ctx.Value(codexTitleGenerationContextKey{}).(bool)
 	_, embedInput := conversation.TurnPromptText(feats)
 	req.DecisionOnly = true
 	req.Candidates.AllowedModels = candidates.IntersectAllowed(req.Candidates.AllowedModels, candidates.ModelSet(routeModels))
@@ -213,7 +234,7 @@ func (s *Service) RouteAnthropicRequest(ctx context.Context, body []byte, header
 	decision = res.Decision
 	caps := router.Lookup(decision.Model)
 	effortResolved := s.resolveEffort(routeCtx, decision, caps, false)
-	decision.Effort = messagesWireEffort(caps, routeDecisionEffort(body, caps, effortResolved.Sent))
+	decision.Effort = messagesWireEffort(caps, routeDecisionEffort(endpoint, body, caps, effortResolved.Sent))
 	baselineModel := s.baselineFor(routeCtx, feats.Model)
 	reqPricing, _ := catalog.PrimaryPriceFor(baselineModel)
 	actPricing, _ := catalog.PrimaryPriceFor(decision.Model)
@@ -233,6 +254,7 @@ func (s *Service) RouteAnthropicRequest(ctx context.Context, body []byte, header
 		observability.FromContext(routeCtx).Warn("Failed to marshal route usage telemetry", "err", marshalErr)
 	}
 	usageDecision.Telemetry = telemetryPayload
+	usageDecision.ResponseScope = responseLinkScope(routeCtx, facts.APIKeyID)
 	return router.RouteResult{Decision: decision, UsageToken: issueRouteUsageToken(routeCtx, tokens, s.pinStore, usageDecision), DecisionModels: routeModels}, nil
 }
 

@@ -441,8 +441,8 @@ func (s *Service) runTurnLoop(
 
 	sessionKey := threadSessionKey
 
-	res.PrefixTrimmed = s.lifecycle.Compaction().CheckAndRecord(
-		sessionKey, installationID, res.PinRole,
+	res.PrefixTrimmed = checkHistoryTrim(
+		ctx, s.lifecycle.Compaction(), sessionKey, installationID, res.PinRole,
 		feats.MessageCount, len(env.AssistantToolCallSignatures()),
 	)
 	prefixBroken := s.routing.ResolvePrefixTrimFreeSwitch(ctx) && res.PrefixTrimmed
@@ -627,7 +627,7 @@ func modelExcludedForRecoveryProbe(req router.Request, model string) bool {
 		if _, available := gatewayProviderFor(model, req.CustomBindings, req.GatewayProviders); !available {
 			return true
 		}
-	} else if req.EnabledProviders != nil && len(catalog.EnumerateBindingsWithCustom(model, req.EnabledProviders, req.CustomBindings)) == 0 {
+	} else if req.EnabledProviders != nil && len(catalog.EnumerateBindingsWithCustomPreferring(model, req.EnabledProviders, req.CustomBindings, req.PreferredProvider)) == 0 {
 		return true
 	}
 	return req.HasImages && (!catalog.AcceptsImages(model) ||

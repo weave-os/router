@@ -104,3 +104,12 @@ func TestEmptyCandidateError_NamesMissingProviderCredentials(t *testing.T) {
 	})
 	assert.NotErrorIs(t, err, ErrNoProviderCredentials)
 }
+
+func TestEmptyCandidateError_NotAllowlistedIsNotContextWindowExceeded(t *testing.T) {
+	err := emptyCandidateError([]Diagnostic{
+		{CatalogID: "claude-opus-4-8", Reason: ExclusionNotAllowlisted},
+		{CatalogID: "claude-haiku-4-5", Reason: ExclusionNotAllowlisted},
+	})
+	require.ErrorIs(t, err, ErrNoRoutableModels)
+	assert.NotErrorIs(t, err, ErrContextWindowExceeded)
+}
