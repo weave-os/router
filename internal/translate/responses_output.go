@@ -1,6 +1,9 @@
 package translate
 
-import "sort"
+import (
+	"sort"
+	"strings"
+)
 
 func (t *ResponsesWriter) acceptLedgerCalls() {
 	for _, entry := range t.toolLedger.Entries() {
@@ -22,8 +25,33 @@ type indexedOutputItem struct {
 	item        map[string]any
 }
 
+func (t *ResponsesWriter) closeActiveTextItem(appendFooter bool) error {
+	item := t.activeTextItem
+	if item == nil {
+		return nil
+	}
+	if appendFooter && t.footerText != "" && !t.sawToolCall && t.finishReason == "stop" && !feedbackFooterPattern.MatchString(item.text.String()) && !strings.HasSuffix(item.text.String(), t.footerText) {
+		item.text.WriteString(t.footerText)
+		if err := t.emitTextDelta(item, t.footerText); err != nil {
+			return err
+		}
+	}
+	if err := t.emitTextDone(item); err != nil && len(t.toolMappings) > 0 {
+		return err
+	}
+	if err := t.emitContentPartDone(item); err != nil && len(t.toolMappings) > 0 {
+		return err
+	}
+	if err := t.emitMessageItemDone(item); err != nil && len(t.toolMappings) > 0 {
+		return err
+	}
+	item.closed = true
+	t.activeTextItem = nil
+	return nil
+}
+
 func (t *ResponsesWriter) assembleOutput() []any {
-	items := make([]indexedOutputItem, 0, len(t.toolItems)+len(t.reasoningItems)+1)
+	items := make([]indexedOutputItem, 0, len(t.toolItems)+len(t.reasoningItems)+len(t.textItems))
 	for _, reasoning := range t.reasoningItems {
 		if reasoning.encryptedContent != "" {
 			items = append(items, indexedOutputItem{reasoning.outputIndex, geminiSignatureCarrierOutputItem(reasoning.itemID, reasoning.encryptedContent)})
@@ -31,15 +59,15 @@ func (t *ResponsesWriter) assembleOutput() []any {
 		}
 		items = append(items, indexedOutputItem{reasoning.outputIndex, reasoningOutputItem(reasoning.itemID, reasoning.text)})
 	}
-	if t.textItem != nil {
-		items = append(items, indexedOutputItem{t.textItem.outputIndex, map[string]any{
-			"id":     t.textItem.itemID,
+	for _, textItem := range t.textItems {
+		items = append(items, indexedOutputItem{textItem.outputIndex, map[string]any{
+			"id":     textItem.itemID,
 			"type":   "message",
 			"status": "completed",
 			"role":   "assistant",
 			"content": []any{map[string]any{
 				"type":        "output_text",
-				"text":        t.textItem.text.String(),
+				"text":        textItem.text.String(),
 				"annotations": []any{},
 			}},
 		}})

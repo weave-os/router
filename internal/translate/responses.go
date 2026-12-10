@@ -534,7 +534,8 @@ type ResponsesWriter struct {
 	nativeFooterCommit          bool
 	finalized                   bool
 	nativeEmptyRejected         bool
-	textItem                    *responsesTextItem
+	textItems                   []*responsesTextItem
+	activeTextItem              *responsesTextItem
 	reasoningItems              []*responsesSummaryItem
 	pendingReasoning            strings.Builder
 	toolItems                   map[int]*responsesToolItem
@@ -632,16 +633,16 @@ func (t *ResponsesWriter) EmitRoutingBadge(text string) error {
 	if !t.streaming || !t.headersEmitted {
 		return nil
 	}
-	if t.textItem == nil || t.textItem.closed {
+	if t.activeTextItem == nil {
 		if err := t.openTextItem(); err != nil {
 			return err
 		}
-		if err := t.lifecycle.Output(t.textItem.outputIndex); err != nil {
+		if err := t.lifecycle.Output(t.activeTextItem.outputIndex); err != nil {
 			return err
 		}
 	}
-	t.textItem.text.WriteString(t.computeBadgeText())
-	return t.emitTextDelta(t.textItem, t.computeBadgeText())
+	t.activeTextItem.text.WriteString(t.computeBadgeText())
+	return t.emitTextDelta(t.activeTextItem, t.computeBadgeText())
 }
 
 func (t *ResponsesWriter) EnableTerminalBadgeProvenance() {
@@ -1848,32 +1849,34 @@ func (t *ResponsesWriter) appendText(s string) error {
 	if err := t.openTextItem(); err != nil {
 		return err
 	}
-	if err := t.lifecycle.Output(t.textItem.outputIndex); err != nil {
+	if err := t.lifecycle.Output(t.activeTextItem.outputIndex); err != nil {
 		return err
 	}
 
-	t.textItem.text.WriteString(s)
-	return t.emitTextDelta(t.textItem, s)
+	t.activeTextItem.text.WriteString(s)
+	return t.emitTextDelta(t.activeTextItem, s)
 }
 
 func (t *ResponsesWriter) openTextItem() error {
-	if t.textItem != nil {
+	if t.activeTextItem != nil {
 		return nil
 	}
 	if err := t.flushReasoning(); err != nil {
 		return err
 	}
-	t.textItem = &responsesTextItem{
+	item := &responsesTextItem{
 		itemID: newResponsesID("msg"),
 	}
-	t.textItem.outputIndex = t.nextOutputIndex()
-	if err := t.emitMessageItemAdded(t.textItem); err != nil {
+	t.textItems = append(t.textItems, item)
+	t.activeTextItem = item
+	item.outputIndex = t.nextOutputIndex()
+	if err := t.emitMessageItemAdded(item); err != nil {
 		return err
 	}
-	if err := t.emitContentPartAdded(t.textItem); err != nil {
+	if err := t.emitContentPartAdded(item); err != nil {
 		return err
 	}
-	t.textItem.openedPart = true
+	item.openedPart = true
 	return nil
 }
 
@@ -1889,11 +1892,11 @@ func (t *ResponsesWriter) ensureBadgeItem() error {
 	if err := t.openTextItem(); err != nil {
 		return err
 	}
-	if err := t.lifecycle.Output(t.textItem.outputIndex); err != nil {
+	if err := t.lifecycle.Output(t.activeTextItem.outputIndex); err != nil {
 		return err
 	}
-	t.textItem.text.WriteString(line)
-	return t.emitTextDelta(t.textItem, line)
+	t.activeTextItem.text.WriteString(line)
+	return t.emitTextDelta(t.activeTextItem, line)
 }
 
 func (t *ResponsesWriter) appendToolCall(idx int, tc gjson.Result) error {
@@ -1904,10 +1907,13 @@ func (t *ResponsesWriter) appendToolCall(idx int, tc gjson.Result) error {
 	if _, opened := t.toolItems[idx]; opened {
 		return nil
 	}
-	if err := t.flushReasoning(); err != nil {
+	if err := t.ensureBadgeItem(); err != nil {
 		return err
 	}
-	if err := t.ensureBadgeItem(); err != nil {
+	if err := t.closeActiveTextItem(false); err != nil {
+		return err
+	}
+	if err := t.flushReasoning(); err != nil {
 		return err
 	}
 	mapping, mapped := t.toolMappings[entry.Name]
@@ -1932,12 +1938,7 @@ func (t *ResponsesWriter) appendToolCall(idx int, tc gjson.Result) error {
 }
 
 func (t *ResponsesWriter) nextOutputIndex() int {
-	count := len(t.reasoningItems)
-	if t.textItem != nil {
-		count++
-	}
-	count += len(t.toolItems)
-	return t.outputIndexOffset + count - 1
+	return t.outputIndexOffset + len(t.reasoningItems) + len(t.textItems) + len(t.toolItems) - 1
 }
 
 func (t *ResponsesWriter) computeBadgeText() string {
@@ -1959,23 +1960,8 @@ func (t *ResponsesWriter) closeOpenItems() error {
 	}
 	t.acceptLedgerCalls()
 
-	if t.textItem != nil && !t.textItem.closed {
-		if t.footerText != "" && !t.sawToolCall && t.finishReason == "stop" && !feedbackFooterPattern.MatchString(t.textItem.text.String()) && !strings.HasSuffix(t.textItem.text.String(), t.footerText) {
-			t.textItem.text.WriteString(t.footerText)
-			if err := t.emitTextDelta(t.textItem, t.footerText); err != nil {
-				return err
-			}
-		}
-		if err := t.emitTextDone(t.textItem); err != nil && len(t.toolMappings) > 0 {
-			return err
-		}
-		if err := t.emitContentPartDone(t.textItem); err != nil && len(t.toolMappings) > 0 {
-			return err
-		}
-		if err := t.emitMessageItemDone(t.textItem); err != nil && len(t.toolMappings) > 0 {
-			return err
-		}
-		t.textItem.closed = true
+	if err := t.closeActiveTextItem(true); err != nil {
+		return err
 	}
 	for _, entry := range t.toolLedger.Entries() {
 		item, exists := t.toolItems[entry.SourceIndex]
