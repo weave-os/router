@@ -96,8 +96,7 @@ func (r *SessionPinRepo) UpdateUsage(ctx context.Context, sessionKey [sessionpin
 	if err != nil {
 		return err
 	}
-	q := dbbudget.Queries(r.tx)
-	updated, err := q.UpdateSessionPinUsage(ctx, sqlc.UpdateSessionPinUsageParams{
+	params := sqlc.UpdateSessionPinUsageParams{
 		SessionKey:              sessionKey[:],
 		Role:                    role,
 		LastInputTokens:         int32(usage.InputTokens),
@@ -115,7 +114,11 @@ func (r *SessionPinRepo) UpdateUsage(ctx context.Context, sessionKey [sessionpin
 		ModelCache:              cache,
 		ExpectedTurnEndedAt:     pgtype.Timestamptz{Time: usage.ReplacesTurnEndedAt.UTC(), Valid: !usage.ReplacesTurnEndedAt.IsZero()},
 		ExpectedServedModel:     usage.ReplacesServedModel,
-	})
+	}
+	if usage.ResponseLink != nil {
+		return r.updateUsageAndLinkResponse(ctx, sessionKey, params, *usage.ResponseLink)
+	}
+	updated, err := dbbudget.Queries(r.tx).UpdateSessionPinUsage(ctx, params)
 	if err == nil && updated == 0 && !usage.ReplacesTurnEndedAt.IsZero() {
 		return sessionpin.ErrUsageSuperseded
 	}

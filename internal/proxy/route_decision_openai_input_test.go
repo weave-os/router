@@ -2,6 +2,7 @@ package proxy_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -243,6 +244,36 @@ func TestRouteOpenAIRequest_ResponsesContinuationKeepsThePreviousResponseSession
 	assert.NotEqual(t, firstRow.SessionKey, otherCredential.SessionKey, "another credential cannot resume the session")
 	_, continuedRow := h.route(ctx, responsesContinuationBody("resp_first"))
 	assert.Equal(t, firstRow.SessionKey, continuedRow.SessionKey, "a continuation without history keeps the previous response's session")
+}
+
+func TestRouteUsage_RetriesFailedResponseSessionLink(t *testing.T) {
+	h, ctx := newResponsesContinuationHarness(t)
+	first, firstRow := h.route(ctx, routeDecisionResponsesBody)
+	before := h.store.historyRow()
+	report := router.RouteUsageReport{Model: first.Model, InputTokens: 120, OutputTokens: 30, ResponseID: "resp_link_retry"}
+	recorder := proxy.NewRouteUsageRecorder(h.svc)
+	linkErr := errors.New("synthetic response session write failure")
+	h.store.routeDecisions.responseLinkErr = linkErr
+
+	applied, err := recorder.RecordRouteUsage(ctx, first.UsageToken, report)
+	require.ErrorIs(t, err, linkErr)
+	assert.False(t, applied)
+	assert.Equal(t, before, h.store.historyRow(), "a failed link leaves history eligible for a retry")
+
+	h.store.routeDecisions.responseLinkErr = nil
+	applied, err = recorder.RecordRouteUsage(ctx, first.UsageToken, report)
+	require.NoError(t, err)
+	assert.True(t, applied)
+	after := h.store.historyRow()
+	assert.Equal(t, 30, after.LastOutputTokens)
+
+	applied, err = recorder.RecordRouteUsage(ctx, first.UsageToken, report)
+	require.NoError(t, err)
+	assert.False(t, applied)
+	assert.Equal(t, after, h.store.historyRow(), "a completed callback leaves history untouched")
+
+	_, continuation := h.route(ctx, responsesContinuationBody(report.ResponseID))
+	assert.Equal(t, firstRow.SessionKey, continuation.SessionKey)
 }
 
 func TestRouteOpenAIRequest_ResponsesContinuationScopesTheLinkToTheCaller(t *testing.T) {

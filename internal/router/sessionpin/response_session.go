@@ -10,8 +10,13 @@ import (
 
 const ResponseDigestLen = sha256.Size
 
+type ResponseSessionLink struct {
+	InstallationID uuid.UUID
+	Digest         [ResponseDigestLen]byte
+	TTL            time.Duration
+}
+
 type ResponseSessionStore interface {
-	LinkResponseSession(ctx context.Context, installationID uuid.UUID, responseDigest [ResponseDigestLen]byte, sessionKey [SessionKeyLen]byte, ttl time.Duration) error
 	ResponseSession(ctx context.Context, installationID uuid.UUID, responseDigest [ResponseDigestLen]byte) (sessionKey [SessionKeyLen]byte, found bool, err error)
 }
 

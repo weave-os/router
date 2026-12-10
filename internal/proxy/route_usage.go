@@ -104,8 +104,6 @@ func (r RouteUsageRecorder) RecordRouteUsage(ctx context.Context, token string, 
 	settle := decisions.CompleteRouteDecision
 	if err != nil {
 		settle = decisions.ReleaseRouteDecision
-	} else if applied {
-		linkRouteResponseSession(withRouteDecisionGatewaySession(ctx, routeDecision), s.pinStore, routeDecision, report.ResponseID)
 	}
 	if settleErr := settle(context.WithoutCancel(ctx), routeID, installationID); settleErr != nil {
 		observability.FromContext(ctx).Warn("Failed to settle route decision claim; it is retried after the claim lease", "err", settleErr)
@@ -148,6 +146,7 @@ func (r RouteUsageRecorder) applyRouteUsage(ctx context.Context, routeDecision s
 		OutputLimitReached: report.OutputLimitReached,
 		PriorServedModel:   routeDecision.PriorServedModel, SessionEverSwitched: routeDecision.SessionEverSwitched,
 		MessageCount: routeDecision.MessageCount, CacheWriteTTL: routeDecision.CacheWriteTTL,
+		ResponseLink: routeResponseSessionLink(routeDecision, report.ResponseID),
 	}
 	usage.PromptTokens = servedPromptTokens(usage.ServedProvider, usage.InputTokens, usage.CachedReadTokens, usage.CachedWriteTokens)
 	var applied bool
@@ -190,6 +189,9 @@ func recordForcedRouteUsage(ctx context.Context, store sessionpin.Store, now tim
 	usage.Strategy = routeDecision.Strategy
 	usage.EndedAt = now
 	err := store.UpdateUsage(ctx, routeDecision.SessionKey, routingpolicy.ForceModelHistoryRole(routeDecision.PinRole), usage)
+	if errors.Is(err, sessionpin.ErrUsageSuperseded) {
+		return false, nil
+	}
 	return err == nil, err
 }
 

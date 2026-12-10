@@ -214,10 +214,11 @@ mode.
   `incomplete_details.reason: "max_output_tokens"` marks the output limit; for
   a stream, the terminal event's `response`, including `response.incomplete`).
   When the usage is applied, a Response's top-level `id` links that response
-  to the decision's session for 1 hour. The link is scoped to what made the
-  decision: the installation, the credential, its session (an `rs_` token's
-  signed session or the gateway's session header) and its serving release. A
-  later `/v1/route/responses` turn from the same scope whose
+  to the decision's session for 1 hour. If the link write fails, the usage
+  update rolls back and the gateway can retry the same token after a `503`.
+  The link is scoped to the installation, credential, session (an `rs_` token's
+  signed session or the gateway's session header), and serving release that made
+  the decision. A later `/v1/route/responses` turn from the same scope whose
   `previous_response_id` names it keeps that session (and its pin) even when
   it sends only the new input instead of the full history; it is not counted
   as a client trimming its history. An unknown or expired ID, a turn from
@@ -250,7 +251,8 @@ mode.
   malformed body, missing `model` or `usage`, a negative or non-integer
   count), `401` and `403` as on `/v1/route`, `404 route_not_found` (token
   expired, invalid, or issued to another installation), `429 rate_limited`
-  with `Retry-After` and `503 unavailable` (the history store failed).
+  with `Retry-After` and `503 unavailable` (the usage or response link could not
+  be recorded).
   Callbacks have their own per-installation bucket, the same size as
   `route_requests_per_minute`, shared across hosts. Retry only on `429` or
   `5xx`.

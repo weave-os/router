@@ -94,6 +94,7 @@ type Usage struct {
 	CacheWriteTTL       time.Duration
 	ReplacesTurnEndedAt time.Time
 	ReplacesServedModel string
+	ResponseLink        *ResponseSessionLink
 }
 
 var ErrUsageSuperseded = errors.New("session history no longer holds the decision this usage belongs to")

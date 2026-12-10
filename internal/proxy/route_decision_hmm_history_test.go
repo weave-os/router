@@ -53,12 +53,17 @@ func (s *historyRowPinStore) Upsert(ctx context.Context, p sessionpin.Pin) error
 
 func (s *historyRowPinStore) UpdateUsage(ctx context.Context, key [sessionpin.SessionKeyLen]byte, role string, usage sessionpin.Usage) error {
 	s.rowsMu.Lock()
+	defer s.rowsMu.Unlock()
 	if row, ok := s.rows[role]; ok {
+		if link := usage.ResponseLink; link != nil {
+			if err := s.LinkResponseSession(ctx, link.InstallationID, link.Digest, key, link.TTL); err != nil {
+				return err
+			}
+		}
 		row.LastServedModel, row.LastTurnEndedAt = usage.ServedModel, usage.EndedAt
 		row.LastInputTokens, row.LastCachedReadTokens, row.LastCachedWriteTokens, row.LastOutputTokens = usage.InputTokens, usage.CachedReadTokens, usage.CachedWriteTokens, usage.OutputTokens
 		s.rows[role] = row
 	}
-	s.rowsMu.Unlock()
 	return s.fakePinStore.UpdateUsage(ctx, key, role, usage)
 }
 

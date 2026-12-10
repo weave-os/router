@@ -23,6 +23,7 @@ type fakeRouteDecisions struct {
 	mu               sync.Mutex
 	rows             map[uuid.UUID]fakeRouteDecision
 	writeErr         error
+	responseLinkErr  error
 	responseSessions map[fakeResponseSessionID]fakeResponseSession
 }
 
@@ -92,6 +93,9 @@ func (f *fakePinStore) LinkResponseSession(ctx context.Context, installationID u
 	}
 	f.routeDecisions.mu.Lock()
 	defer f.routeDecisions.mu.Unlock()
+	if f.routeDecisions.responseLinkErr != nil {
+		return f.routeDecisions.responseLinkErr
+	}
 	if f.routeDecisions.responseSessions == nil {
 		f.routeDecisions.responseSessions = map[fakeResponseSessionID]fakeResponseSession{}
 	}
