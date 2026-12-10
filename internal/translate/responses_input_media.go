@@ -2,11 +2,49 @@ package translate
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/tidwall/gjson"
 )
 
+type responsesToolImages struct {
+	callIDs []string
+	byCall  map[string][]map[string]any
+}
+
+func (t *responsesToolImages) add(callID string, images []map[string]any) {
+	if len(images) == 0 {
+		return
+	}
+	if t.byCall == nil {
+		t.byCall = make(map[string][]map[string]any)
+	}
+	if _, seen := t.byCall[callID]; !seen {
+		t.callIDs = append(t.callIDs, callID)
+	}
+	t.byCall[callID] = append(t.byCall[callID], images...)
+}
+
+func (t *responsesToolImages) flush(messages []map[string]any) []map[string]any {
+	if len(t.callIDs) == 0 {
+		return messages
+	}
+	messages = append(messages, toolImagesMessage(t.callIDs, t.byCall))
+	t.callIDs, t.byCall = nil, nil
+	return messages
+}
+
+func toolImagesMessage(callIDs []string, images map[string][]map[string]any) map[string]any {
+	var content []map[string]any
+	for _, callID := range callIDs {
+		content = append(content, map[string]any{"type": "text", "text": "Images returned by tool call " + callID + ":"})
+		content = append(content, images[callID]...)
+	}
+	return map[string]any{"role": "user", "content": content}
+}
+
 func (r *ResponsesConversion) appendResponsesInput(messages []map[string]any, input gjson.Result) []map[string]any {
+	var toolImages responsesToolImages
 	for index, item := range input.Array() {
 		path := "input." + strconv.Itoa(index)
 		itemType := item.Get("type").Str
@@ -17,24 +55,32 @@ func (r *ResponsesConversion) appendResponsesInput(messages []map[string]any, in
 			r.addReasoningInput(item, path)
 			continue
 		}
-		converted, err := r.responsesInputItemMessages(item, path)
+		converted, err := r.responsesInputItemMessages(item, path, &toolImages)
 		if err != nil {
 			r.markNativeOnly("responses_unknown_input_native_only", path)
 			continue
 		}
+		if itemType != "function_call_output" && len(converted) > 0 {
+			messages = toolImages.flush(messages)
+		}
 		messages = append(messages, converted...)
 	}
-	return messages
+	return toolImages.flush(messages)
 }
 
-func (r *ResponsesConversion) responsesInputItemMessages(item gjson.Result, path string) ([]map[string]any, error) {
+func (r *ResponsesConversion) responsesInputItemMessages(item gjson.Result, path string, toolImages *responsesToolImages) ([]map[string]any, error) {
 	itemType := item.Get("type").Str
 	if itemType == "" && item.Get("role").Str != "" {
 		itemType = "message"
 	}
-	if itemType == "message" {
+	switch itemType {
+	case "message":
 		if message, ok := r.messageWithImages(item, path+".content"); ok {
 			return []map[string]any{message}, nil
+		}
+	case "function_call_output":
+		if output := item.Get("output"); output.IsArray() {
+			return []map[string]any{r.toolOutputMessage(item, output, path+".output", toolImages)}, nil
 		}
 	}
 	return responsesInputItemToMessages(item)
@@ -75,6 +121,35 @@ func (r *ResponsesConversion) messageWithImages(item gjson.Result, path string) 
 		r.Report = append(r.Report, ResponseTransform{Code: "responses_message_image_projected", Action: "projected", Path: partPath})
 	}
 	return map[string]any{"role": role, "content": parts}, true
+}
+
+func (r *ResponsesConversion) toolOutputMessage(item, output gjson.Result, path string, toolImages *responsesToolImages) map[string]any {
+	callID := item.Get("call_id").Str
+	texts := make([]string, 0, len(output.Array()))
+	var images []map[string]any
+	for index, part := range output.Array() {
+		partPath := path + "." + strconv.Itoa(index)
+		if text, ok := responsesPartText(part); ok {
+			texts = append(texts, text)
+			continue
+		}
+		if !responsesMediaPartTypes[part.Get("type").Str] {
+			continue
+		}
+		image, ok := portableResponsesInputImage(part)
+		if !ok || callID == "" {
+			r.markNativeOnly("responses_tool_output_native_only", partPath)
+			continue
+		}
+		images = append(images, image)
+		r.Report = append(r.Report, ResponseTransform{Code: "responses_tool_output_image_hoisted", Action: "projected", Path: partPath})
+	}
+	toolImages.add(callID, images)
+	message := map[string]any{"role": "tool", "content": strings.Join(texts, "\n")}
+	if callID != "" {
+		message["tool_call_id"] = callID
+	}
+	return message
 }
 
 func (r *ResponsesConversion) markNativeOnly(code, path string) {

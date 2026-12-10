@@ -118,6 +118,32 @@ func TestConvertResponsesToChatCompletions_PortableImageSurvivesBesideUnportable
 	}, converted.Report)
 }
 
+func TestConvertResponsesToChatCompletions_TranslatedImagesMatchRoutedImageCount(t *testing.T) {
+	body := []byte(`{
+		"model":"weave-auto",
+		"input":[
+			{"type":"message","role":"user","content":[
+				{"type":"input_text","text":"compare"},
+				{"type":"input_image","image_url":"` + responsesTestImage + `"},
+				{"type":"input_image","image_url":"` + responsesTestImage + `"}
+			]},
+			{"type":"function_call","call_id":"call_1","name":"shot","arguments":"{}"},
+			{"type":"function_call_output","call_id":"call_1","output":[
+				{"type":"input_image","image_url":"` + responsesTestImage + `"}
+			]}
+		]
+	}`)
+
+	converted, err := translate.ConvertResponsesToChatCompletions(body)
+	require.NoError(t, err)
+	assert.False(t, converted.Requirements.NativeOnly)
+
+	env, err := translate.ParseOpenAI(converted.Body)
+	require.NoError(t, err)
+	assert.Equal(t, 3, translate.ResponsesInputImageCount(body))
+	assert.Equal(t, translate.ResponsesInputImageCount(body), env.ImageCount())
+}
+
 func TestConvertResponsesToChatCompletions_TextOnlyPartsStayOneString(t *testing.T) {
 	body := []byte(`{
 		"model":"weave-auto",
@@ -182,6 +208,175 @@ func TestConvertResponsesToChatCompletions_ImageOutsideAUserMessageFailsClosed(t
 			assert.Equal(t, []translate.ResponseTransform{
 				{Code: "responses_message_content_native_only", Action: "preserved", Path: "input.1.content.1"},
 			}, converted.Report)
+		})
+	}
+}
+
+func TestConvertResponsesToChatCompletions_ToolOutputPartsJoined(t *testing.T) {
+	body := []byte(`{
+		"model":"weave-auto",
+		"input":[
+			{"type":"function_call","call_id":"call_1","name":"run","arguments":"{}"},
+			{"type":"function_call_output","call_id":"call_1","output":[
+				{"type":"input_text","text":"Script completed"},
+				{"type":"input_text","text":"exit 0"}
+			]}
+		]
+	}`)
+
+	converted, err := translate.ConvertResponsesToChatCompletions(body)
+	require.NoError(t, err)
+	assert.False(t, converted.Requirements.NativeOnly)
+
+	messages := gjson.GetBytes(converted.Body, "messages").Array()
+	require.Len(t, messages, 2)
+	assert.Equal(t, "tool", messages[1].Get("role").Str)
+	assert.Equal(t, "call_1", messages[1].Get("tool_call_id").Str)
+	assert.Equal(t, "Script completed\nexit 0", messages[1].Get("content").Str)
+}
+
+func TestConvertResponsesToChatCompletions_ToolOutputImagesFollowTheToolRun(t *testing.T) {
+	body := []byte(`{
+		"model":"weave-auto",
+		"input":[
+			{"type":"function_call","call_id":"call_1","name":"shot","arguments":"{}"},
+			{"type":"function_call","call_id":"call_2","name":"ls","arguments":"{}"},
+			{"type":"function_call_output","call_id":"call_1","output":[
+				{"type":"input_text","text":"captured"},
+				{"type":"input_image","image_url":"` + responsesTestImage + `","detail":"low"}
+			]},
+			{"type":"function_call_output","call_id":"call_2","output":"a.go"},
+			{"type":"message","role":"user","content":"next"}
+		]
+	}`)
+
+	converted, err := translate.ConvertResponsesToChatCompletions(body)
+	require.NoError(t, err)
+	assert.False(t, converted.Requirements.NativeOnly)
+	assert.True(t, converted.Requirements.Images)
+
+	messages := gjson.GetBytes(converted.Body, "messages").Array()
+	require.Len(t, messages, 6)
+	assert.Equal(t, "assistant", messages[0].Get("role").Str)
+	assert.Equal(t, "assistant", messages[1].Get("role").Str)
+	assert.Equal(t, "call_1", messages[2].Get("tool_call_id").Str)
+	assert.Equal(t, "captured", messages[2].Get("content").Str)
+	assert.Equal(t, "call_2", messages[3].Get("tool_call_id").Str)
+	assert.Equal(t, "a.go", messages[3].Get("content").Str)
+	assert.Equal(t, "user", messages[4].Get("role").Str, "images follow the whole tool-output run so every result stays adjacent to its call")
+	assert.Equal(t, "Images returned by tool call call_1:", messages[4].Get("content.0.text").Str)
+	assert.Equal(t, responsesTestImage, messages[4].Get("content.1.image_url.url").Str)
+	assert.Equal(t, "low", messages[4].Get("content.1.image_url.detail").Str)
+	assert.Equal(t, "next", messages[5].Get("content").Str)
+	assertReportCode(t, converted.Report, "responses_tool_output_image_hoisted")
+}
+
+func TestConvertResponsesToChatCompletions_TrailingToolOutputImageIsFlushed(t *testing.T) {
+	body := []byte(`{
+		"model":"weave-auto",
+		"input":[
+			{"type":"function_call","call_id":"call_1","name":"shot","arguments":"{}"},
+			{"type":"function_call_output","call_id":"call_1","output":[
+				{"type":"input_image","image_url":"` + responsesTestImage + `"}
+			]}
+		]
+	}`)
+
+	converted, err := translate.ConvertResponsesToChatCompletions(body)
+	require.NoError(t, err)
+
+	messages := gjson.GetBytes(converted.Body, "messages").Array()
+	require.Len(t, messages, 3)
+	assert.Equal(t, "tool", messages[1].Get("role").Str)
+	assert.Equal(t, gjson.String, messages[1].Get("content").Type)
+	assert.Empty(t, messages[1].Get("content").Str)
+	assert.Equal(t, "user", messages[2].Get("role").Str)
+	assert.Equal(t, responsesTestImage, messages[2].Get("content.1.image_url.url").Str)
+}
+
+func TestConvertResponsesToChatCompletions_EachToolRunHoistsItsOwnImages(t *testing.T) {
+	body := []byte(`{
+		"model":"weave-auto",
+		"input":[
+			{"type":"function_call","call_id":"call_1","name":"shot","arguments":"{}"},
+			{"type":"function_call_output","call_id":"call_1","output":[{"type":"input_image","image_url":"https://example.test/one.png"}]},
+			{"type":"message","role":"user","content":"again"},
+			{"type":"function_call","call_id":"call_2","name":"shot","arguments":"{}"},
+			{"type":"function_call_output","call_id":"call_2","output":[{"type":"input_image","image_url":"https://example.test/two.png"}]}
+		]
+	}`)
+
+	converted, err := translate.ConvertResponsesToChatCompletions(body)
+	require.NoError(t, err)
+
+	messages := gjson.GetBytes(converted.Body, "messages").Array()
+	require.Len(t, messages, 7)
+	require.Len(t, messages[2].Get("content").Array(), 2)
+	assert.Equal(t, "Images returned by tool call call_1:", messages[2].Get("content.0.text").Str)
+	assert.Equal(t, "https://example.test/one.png", messages[2].Get("content.1.image_url.url").Str)
+	assert.Equal(t, "again", messages[3].Get("content").Str)
+	require.Len(t, messages[6].Get("content").Array(), 2)
+	assert.Equal(t, "Images returned by tool call call_2:", messages[6].Get("content.0.text").Str)
+	assert.Equal(t, "https://example.test/two.png", messages[6].Get("content.1.image_url.url").Str)
+}
+
+func TestConvertResponsesToChatCompletions_SilentItemDoesNotSplitAToolRun(t *testing.T) {
+	body := []byte(`{
+		"model":"weave-auto",
+		"input":[
+			{"type":"function_call","call_id":"call_1","name":"shot","arguments":"{}"},
+			{"type":"function_call","call_id":"call_2","name":"ls","arguments":"{}"},
+			{"type":"function_call_output","call_id":"call_1","output":[{"type":"input_image","image_url":"` + responsesTestImage + `"}]},
+			{"type":"message","role":"assistant","content":[]},
+			{"type":"function_call_output","call_id":"call_2","output":"a.go"}
+		]
+	}`)
+
+	converted, err := translate.ConvertResponsesToChatCompletions(body)
+	require.NoError(t, err)
+
+	messages := gjson.GetBytes(converted.Body, "messages").Array()
+	require.Len(t, messages, 5)
+	assert.Equal(t, "call_1", messages[2].Get("tool_call_id").Str)
+	assert.Equal(t, "call_2", messages[3].Get("tool_call_id").Str)
+	assert.Equal(t, "user", messages[4].Get("role").Str)
+}
+
+func TestConvertResponsesToChatCompletions_UnportableToolOutputFailsClosed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		item string
+		path string
+	}{
+		"image by file id": {
+			item: `{"type":"function_call_output","call_id":"call_1","output":[{"type":"input_text","text":"saved"},{"type":"input_image","file_id":"file_1"}]}`,
+			path: "input.1.output.1",
+		},
+		"file": {
+			item: `{"type":"function_call_output","call_id":"call_1","output":[{"type":"input_text","text":"saved"},{"type":"input_file","file_id":"file_1"}]}`,
+			path: "input.1.output.1",
+		},
+		"image with no call to attach to": {
+			item: `{"type":"function_call_output","output":[{"type":"input_text","text":"saved"},{"type":"input_image","image_url":"` + responsesTestImage + `"}]}`,
+			path: "input.1.output.1",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := []byte(`{
+				"model":"weave-auto",
+				"input":[{"type":"function_call","call_id":"call_1","name":"save","arguments":"{}"},` + tc.item + `]
+			}`)
+
+			converted, err := translate.ConvertResponsesToChatCompletions(body)
+			require.NoError(t, err)
+			assert.True(t, converted.Requirements.NativeOnly)
+
+			messages := gjson.GetBytes(converted.Body, "messages").Array()
+			require.Len(t, messages, 2)
+			assert.Equal(t, "saved", messages[1].Get("content").Str)
+			require.Len(t, converted.Report, 1)
+			assert.Equal(t, translate.ResponseTransform{
+				Code: "responses_tool_output_native_only", Action: "preserved", Path: tc.path,
+			}, converted.Report[0])
 		})
 	}
 }
