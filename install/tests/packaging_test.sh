@@ -32,7 +32,7 @@ check() { if [ "$2" = "$3" ]; then ok "$1"; else no "$1" "$2" "$3"; fi; }
 
 printf 'packaging\n'
 
-node --test "$npm_dir/windows.test.js" "$npm_dir/vscode.test.js" "$npm_dir/copilot-app.test.js"
+node --test "$npm_dir/rewind.test.js" "$npm_dir/windows.test.js" "$npm_dir/vscode.test.js" "$npm_dir/copilot-app.test.js"
 
 tarball="$(cd "$npm_dir" && npm pack --pack-destination "$work" 2>/dev/null | tail -1)"
 [ -f "$work/$tarball" ] || { echo "npm pack produced no tarball" >&2; exit 1; }
@@ -40,6 +40,12 @@ pkg="$work/extracted"
 mkdir -p "$pkg"
 tar -xzf "$work/$tarball" -C "$pkg"
 root="$pkg/package"
+
+check "the weave alias uses the shared CLI" "bin.js" \
+  "$(node -p 'require(process.argv[1]).bin.weave' "$root/package.json")"
+node "$root/bin.js" rewind --demo --out "$work/rewind.html" >/dev/null
+check "the packed CLI renders an offline replay" "yes" \
+  "$(grep -Fq '"demo":true' "$work/rewind.html" && echo yes || echo no)"
 
 # The registry itself must ship: install.sh sources it at runtime, so a tarball
 # without it is an installer that cannot resolve a single directive.

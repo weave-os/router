@@ -4,6 +4,40 @@
 client session. The Codex status hook reads it for the `saved $X.XX` title
 clause; scripts and CI can read it with an analytics key.
 
+## Offline session replay
+
+To see the individual requests behind a cost spike, run
+[`weave rewind`](../install/npm/README.md#weave-rewind) with a Claude Code
+JSONL transcript. From a source checkout you can run it directly with Node.js.
+
+```bash
+node install/npm/bin.js rewind --demo
+node install/npm/bin.js rewind ./session.jsonl --out ./session-cost.html
+```
+
+Rewind works without a router key or a running server. It estimates the
+usage in the file and never queries the session cost endpoint. The endpoint
+remains the source for committed router spend.
+
+Each bar represents one priced assistant message in transcript order.
+Repeated message IDs use the last usage record and keep the first position.
+Entries without IDs are counted separately. Router command replies and
+synthetic messages are excluded. Malformed lines, missing usage and unknown
+models are counted as skipped. The report marks the subtotal as partial and
+numbers only priced requests. If no request can be priced, the command exits
+with an error and writes no report.
+
+The npm package ships the [generated price catalog](../bench/weave_bench/prices.generated.json).
+For each recorded model, Rewind prices uncached input at the base input rate,
+cache reads and writes at their respective multipliers, and output at the
+output rate. It strips trailing variant tags and date suffixes to match the
+base model. The report identifies the catalog version.
+
+For example, with input at $3 per million tokens and a cache read multiplier
+of 0.1, repricing 100,000 uncached tokens as reads reduces the estimate by
+$0.27. This scenario assumes those tokens could be reused. The transcript
+alone cannot establish why the cache changed.
+
 ## Authentication
 
 Send an active routing key (`rk_`) or analytics key (`ra_`) as

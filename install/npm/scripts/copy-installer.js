@@ -20,6 +20,10 @@ for (const f of files) {
   console.log(`Copied ${f}.`);
 }
 
+// Rewind uses the same generated catalog as the benchmark runner.
+copyFileSync(path.join(repoRoot, "bench", "weave_bench", "prices.generated.json"),
+  path.join(root, "prices.generated.json"));
+
 const registry = path.join(installDir, "directives.tsv");
 const registryText = require("node:fs").readFileSync(registry, "utf8");
 

@@ -4,6 +4,7 @@
   "description": "One-command installer that points Claude Code, Codex, opencode, or pi at the Weave Router. For pi it also ships the routing extension, loaded via pi.extensions.",
   "bin": {
     "weave-router": "bin.js",
+    "weave": "bin.js",
     "router": "bin.js"
   },
   "pi": {
@@ -16,6 +17,9 @@
   },
   "files": [
     "bin.js",
+    "rewind.js",
+    "rewind.html",
+    "prices.generated.json",
     "windows.js",
     "vscode.js",
     "copilot-app.js",
