@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -158,4 +159,62 @@ func TestSpentCodexPoolFailingOverToClaudePoolDoesNotNudgeReconnect(t *testing.T
 	require.Contains(t, string(raw), "served on claude pool")
 	require.NotContains(t, string(raw), "your own ChatGPT (Codex) plan is out of usage")
 	require.NotContains(t, string(raw), "Connect or reconnect a Codex seat")
+}
+
+// TestSpentCodexResponsesPaidFallbackEmitsSingleReconnectNotice pins that a
+// streaming Responses turn with a spent Codex plan and no covering seat on any
+// pool emits only the reconnect notice (never a separate model-selection notice
+// ahead of it).
+func TestSpentCodexResponsesPaidFallbackEmitsSingleReconnectNotice(t *testing.T) {
+	t.Parallel()
+	sc := goldenScenario{
+		name:      ingressResponses + "_stream_spent_codex_paid_fallback_single_notice",
+		ingress:   ingressResponses,
+		decisions: []router.Decision{decision(providers.ProviderOpenAI, goldenCodexModel)},
+		upstreams: map[string][]goldenStep{
+			providers.ProviderOpenAI: {goldenResponsesOK("served on credits")},
+		},
+		requests: []goldenRequest{{
+			body:    goldenResponsesBody(true),
+			headers: goldenCodexHeaders,
+			decorateContext: func(ctx context.Context) context.Context {
+				ctx = goldenCodexCtx(ctx)
+				ctx = requestcontext.WithClientIdentity(ctx, requestcontext.ClientIdentity{
+					ClientApp: requestcontext.ClientAppCodex,
+					SessionID: "golden-codex-paid-fallback-session",
+				})
+				ctx = proxy.WithSubscriptionStateModels(ctx, []string{goldenCodexModel}, []string{goldenCodexModel})
+				ctx = credentials.WithManagedSubscriptionCandidates(ctx, []*auth.SubscriptionAccount{
+					{ID: "codex-seat", Provider: auth.SubscriptionProviderCodex, Enabled: true, State: auth.SubscriptionAccountStateExhausted, CooldownUntil: &goldenCodexSeatReset},
+				})
+				return credentials.WithManagedSubscriptionUsage(ctx)
+			},
+		}},
+		configure: func(svc *proxy.Service, h *goldenHarness) *proxy.Service {
+			observer := usage.NewObserver([]byte("golden-salt"), time.Hour, h.clock.Now)
+			observer.Record(observer.Key([]byte("eyJhbGciOiJIUzI1NiJ9.golden-codex-jwt.signature")), usage.Snapshot{
+				Primary: usage.Window{UsedPercent: 1.0, WindowMinutes: 300, ResetAt: goldenCodexSeatReset},
+			})
+			codex := newGoldenSubscriptionPool(h.clock.Now, "codex-seat")
+			codex.cooling["codex-seat"] = goldenCodexSeatReset
+			return svc.WithUsageObserver(observer).WithManagedSubscriptions(goldenProviderPools{
+				subscriptions.ProviderCodex: codex,
+			})
+		},
+	}
+	h := newGoldenHarness(t, sc)
+	served := h.serve(t, sc.ingress, sc.requests[0])
+	require.Equal(t, http.StatusOK, served.Response.Status, "response: %+v", served.Response.Body)
+	var noticeTexts []string
+	for _, ev := range served.Response.Events {
+		if ev.Event != "response.output_text.delta" {
+			continue
+		}
+		data, _ := ev.Data.(map[string]any)
+		if delta, _ := data["delta"].(string); strings.Contains(delta, "✦ **Weave Router** →") {
+			noticeTexts = append(noticeTexts, delta)
+		}
+	}
+	require.Len(t, noticeTexts, 1, "expected a single router notice, got: %v", noticeTexts)
+	require.Contains(t, noticeTexts[0], "your own ChatGPT (Codex) plan is out of usage")
 }

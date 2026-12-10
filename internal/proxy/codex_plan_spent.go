@@ -52,6 +52,10 @@ func emptyPaidPoolErr(ctx context.Context, includedFailure error, now time.Time)
 	return includedFailureOr(includedFailure, router.ErrAllowlistEmptiesPool)
 }
 
+func codexSeatsCoverOrThrottled(ctx context.Context, covered bool, now time.Time) bool {
+	return covered || credentials.SeatsThrottled(ctx, subscriptions.ProviderCodex, now)
+}
+
 func codexLoginReset(ctx context.Context, headers http.Header, observer *usage.Observer, err error, now time.Time) time.Time {
 	if reset, _ := credentials.CodexQuotaResetAsOf(err, now); !reset.IsZero() || observer == nil {
 		return reset
