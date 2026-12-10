@@ -28,9 +28,12 @@ const (
 
 func linkedSeatAvailabilityOf(ctx context.Context, pool subscriptions.Provider, candidate ManagedSubscriptionCandidate, now time.Time) linkedSeatAvailability {
 	resetPending := candidate.ResetAt.IsZero() || candidate.ResetAt.After(now)
+	turn, _ := ctx.Value(ManagedSubscriptionUsageContextKey{}).(*ManagedSubscriptionUsage)
 	switch {
 	case !candidate.Enabled || candidate.State == auth.SubscriptionAccountStateDisabled || candidate.State == auth.SubscriptionAccountStateReconnectRequired:
 		return linkedSeatUnusable
+	case turn != nil && turn.ThrottledAccounts[candidate.AccountID].After(now) && !turn.ThrottledAccounts[candidate.AccountID].After(now.Add(longestProviderThrottleCooldown)):
+		return linkedSeatThrottled
 	case candidate.State == auth.SubscriptionAccountStateExhausted && pool == subscriptions.ProviderClaude && requestcontext.SubscriptionExtraUsageFrom(ctx):
 		return linkedSeatUsable
 	case candidate.State == auth.SubscriptionAccountStateExhausted && resetPending:
