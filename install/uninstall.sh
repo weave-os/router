@@ -686,6 +686,38 @@ WEAVE_CODEX_BEGIN_MARKER="# >>> weave-router managed (do not edit between marker
 WEAVE_CODEX_END_MARKER="# <<< weave-router managed <<<"
 WEAVE_CODEX_SAVED_PROVIDER_FILE=".weave-saved-model-provider"
 WEAVE_CODEX_OWNED_PROVIDER_RE='^[[:space:]]*model_provider[[:space:]]*=[[:space:]]*("weave(-beta)?"|'"'"'weave(-beta)?'"'"')[[:space:]]*(#.*)?$'
+# WEAVE_TOML_MULTILINE_AWK lets an awk scan of config.toml skip the inside of
+# multi-line strings, so text there is never taken for a setting. A line opens
+# one only when a """ or ''' in its code is left unclosed: comments and
+# one-line strings are skipped, so triple quotes inside them open nothing.
+WEAVE_TOML_MULTILINE_AWK='
+function toml_string_opened(text,   i, c, delim, at) {
+  i = 1
+  while (i <= length(text)) {
+    c = substr(text, i, 1)
+    if (c == "#") return ""
+    if (c == "\"" || c == "\047") {
+      delim = c c c
+      if (substr(text, i, 3) == delim) {
+        at = index(substr(text, i + 3), delim)
+        if (at == 0) return delim
+        i += at + 5
+        continue
+      }
+      for (i++; i <= length(text) && substr(text, i, 1) != c; i++) {
+        if (c == "\"" && substr(text, i, 1) == "\\") i++
+      }
+    }
+    i++
+  }
+  return ""
+}
+function toml_delimiters(text, delim,   n, at) {
+  n = 0
+  while ((at = index(text, delim)) > 0) { n++; text = substr(text, at + 3) }
+  return n
+}
+'
 
 # strip_codex_block rewrites config.toml without the managed block, any
 # top-level `model_provider = "weave"` that lived outside the markers (which
@@ -841,7 +873,11 @@ strip_codex_block() {
     /^[[:space:]]*model_provider[[:space:]]*=/ { print; exit }
   ' "$config_file")"
   local tmp; tmp="$(mktemp -t weave-codex-uninstall.XXXXXX)"
-  awk -v begin="$WEAVE_CODEX_BEGIN_MARKER" -v end="$WEAVE_CODEX_END_MARKER" -v owned="$WEAVE_CODEX_OWNED_PROVIDER_RE" '
+  awk -v begin="$WEAVE_CODEX_BEGIN_MARKER" -v end="$WEAVE_CODEX_END_MARKER" -v owned="$WEAVE_CODEX_OWNED_PROVIDER_RE" \
+    "$WEAVE_TOML_MULTILINE_AWK"'
+    pending != "" { in_string = pending; pending = "" }
+    in_string != "" { if (toml_delimiters($0, in_string) % 2) in_string = ""; print; next }
+    { pending = toml_string_opened($0) }
     $0 == begin { skip = 1; next }
     $0 == end   { skip = 0; next }
     skip        { next }
@@ -889,15 +925,10 @@ restore_codex_user_model_provider() {
   elif [ -f "$saved_file" ] && [ ! -L "$saved_file" ]; then
     line="$(head -n 1 "$saved_file")"
   fi
-  if [[ "$line" =~ $provider_re ]] && ! awk -v dq='"""' -v sq="'''" '
-      function delimiters(text, delim,   n, at) {
-        n = 0
-        while ((at = index(text, delim)) > 0) { n++; text = substr(text, at + 3) }
-        return n
-      }
+  if [[ "$line" =~ $provider_re ]] && ! awk "$WEAVE_TOML_MULTILINE_AWK"'
       pending != "" { in_string = pending; pending = "" }
-      in_string != "" { if (delimiters($0, in_string) % 2) in_string = ""; next }
-      { if (delimiters($0, dq) % 2) pending = dq; else if (delimiters($0, sq) % 2) pending = sq }
+      in_string != "" { if (toml_delimiters($0, in_string) % 2) in_string = ""; next }
+      { pending = toml_string_opened($0) }
       /^[[:space:]]*\[/ { exit }
       /^[[:space:]]*model_provider[[:space:]]*=/ { found = 1 }
       END { exit(found ? 0 : 1) }

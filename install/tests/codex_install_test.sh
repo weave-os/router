@@ -336,6 +336,33 @@ mv "$work/ml.toml" "$config"
 run_uninstall
 assert_top_level_setting model_provider ollama
 
+# Triple quotes in a comment or in a one-line string open nothing, so the
+# provider after them is still the user's.
+for before in '# see """ in the docs' "note = 'has \"\"\" inside'"; do
+  printf '%s\n' "$before" 'model_provider = "ollama"' >"$config"
+  run_hosted_install
+  grep -qx 'model_provider = "ollama"' "$saved_provider" \
+    || fail "install missed the user's provider after: $before"
+  run_uninstall
+  assert_top_level_setting model_provider ollama
+done
+
+# Uninstall leaves a multi-line string alone even where a line of it looks like
+# the installer's own provider.
+printf '%s\n' 'model_provider = "ollama"' >"$config"
+run_hosted_install
+{ printf '%s\n' 'developer_instructions = """' 'model_provider = "weave"' '"""'; cat "$config"; } >"$work/ml.toml"
+mv "$work/ml.toml" "$config"
+run_uninstall
+assert_top_level_setting model_provider ollama
+python3 - "$config" <<'PY' || fail "uninstall changed a line inside a multi-line string"
+import sys
+import tomllib
+
+with open(sys.argv[1], "rb") as config_file:
+    assert tomllib.load(config_file)["developer_instructions"] == 'model_provider = "weave"\n'
+PY
+
 # A symlink where the saved provider goes stops the install before it touches
 # the user's provider.
 printf '%s\n' 'model_provider = "ollama"' >"$config"
