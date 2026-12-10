@@ -40,17 +40,13 @@ type RoutingFeatures struct {
 }
 
 func (e *RequestEnvelope) FullTokenEstimate() int {
-
-	imgBytes, imgCount := e.base64ImageStats()
-	signatureBytes, idBytes := e.routerReasoningTransportBytes()
-	return (len(e.body)-imgBytes-signatureBytes-idBytes)/fullBytesPerToken + imgCount*imageTokenEstimate
+	stats := e.bodyStats()
+	return (len(e.body)-stats.imageBytes-stats.signatureBytes-stats.carrierIDBytes)/fullBytesPerToken + stats.imageCount*imageTokenEstimate
 }
 
 func (e *RequestEnvelope) ContextOverflowTokenEstimate() int {
-
-	imgBytes, imgCount := e.base64ImageStats()
-	signatureBytes, idBytes := e.routerReasoningTransportBytes()
-	return (len(e.body)-imgBytes-signatureBytes-idBytes)/contentBytesPerToken + imgCount*imageTokenEstimate
+	stats := e.bodyStats()
+	return (len(e.body)-stats.imageBytes-stats.signatureBytes-stats.carrierIDBytes)/contentBytesPerToken + stats.imageCount*imageTokenEstimate
 }
 
 func (e *RequestEnvelope) SignatureTokenSavings() int {
@@ -58,8 +54,8 @@ func (e *RequestEnvelope) SignatureTokenSavings() int {
 		return 0
 	}
 
-	routerSignatureBytes, _ := e.routerReasoningTransportBytes()
-	return max(0, base64SignatureBytes(e.body)-routerSignatureBytes) / contentBytesPerToken
+	stats := e.bodyStats()
+	return max(0, stats.base64SignatureBytes-stats.signatureBytes) / contentBytesPerToken
 }
 
 func (e *RequestEnvelope) routerReasoningTransportBytes() (signatureBytes, idBytes int) {

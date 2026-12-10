@@ -82,7 +82,7 @@ func (e *RequestEnvelope) rewriteAnthropicForHandover(summary string) int {
 	if err != nil {
 		return 0
 	}
-	e.body = out
+	e.setBody(out)
 	return elided
 }
 
@@ -119,7 +119,7 @@ func (e *RequestEnvelope) trimAnthropicLastN(n int) int {
 	if err != nil {
 		return 0
 	}
-	e.body = out
+	e.setBody(out)
 	return len(all) - n
 }
 
@@ -172,7 +172,7 @@ func (e *RequestEnvelope) rewriteOpenAIForHandover(summary string) int {
 	if err != nil {
 		return 0
 	}
-	e.body = out
+	e.setBody(out)
 	return elided
 }
 
@@ -225,7 +225,7 @@ func (e *RequestEnvelope) trimOpenAILastN(n int) int {
 	if err != nil {
 		return 0
 	}
-	e.body = out
+	e.setBody(out)
 	return len(others) - n
 }
 
@@ -269,7 +269,7 @@ func (e *RequestEnvelope) rewriteGeminiForHandover(summary string) int {
 	if err != nil {
 		return 0
 	}
-	e.body = out
+	e.setBody(out)
 	return elided
 }
 
@@ -294,7 +294,7 @@ func (e *RequestEnvelope) trimGeminiLastN(n int) int {
 	if err != nil {
 		return 0
 	}
-	e.body = out
+	e.setBody(out)
 	return len(all) - len(rebuilt)
 }
 
@@ -554,7 +554,7 @@ func (e *RequestEnvelope) sanitizeOrphanedOpenAIToolCalls() int {
 	if err != nil {
 		return 0
 	}
-	e.body = out
+	e.setBody(out)
 	return callStripped + resultStripped
 }
 
@@ -644,7 +644,7 @@ func (e *RequestEnvelope) sanitizeOrphanedAnthropicToolCalls() int {
 	if err != nil {
 		return 0
 	}
-	e.body = out
+	e.setBody(out)
 	return totalStripped
 }
 
