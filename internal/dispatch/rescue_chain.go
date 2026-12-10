@@ -70,7 +70,11 @@ type RescueChain struct {
 	OverflowRescueViable    bool
 	RescueArmed             bool
 	OverflowRescueOnly      bool
+	BaselineModel           string
+	BaselineViable          bool
+	BaselineEligible        bool
 	BaselineAttempted       bool
+	BaselineFailoverUsed    bool
 	CrossBindingRejected    bool
 
 	SiblingFailoverUsed bool

@@ -16,13 +16,19 @@ import (
 )
 
 func TestOwnSubscriptionLoginRejectionServesOnCreditsWithReconnectNotice(t *testing.T) {
-	for _, in := range []parityIngress{parityAnthropicIngress()} {
+	// Skipping a held login before dispatch on the Chat ingress is the
+	// pre-dispatch suppression gap (#761), so Chat is pinned on the rescuing turn.
+	for _, tc := range []struct {
+		in    parityIngress
+		turns int
+	}{{in: parityAnthropicIngress(), turns: 2}, {in: parityClaudeChatIngress(), turns: 1}} {
+		in := tc.in
 		for _, stream := range []bool{false, true} {
 			t.Run(in.name+"/stream="+boolLit(stream), func(t *testing.T) {
 				upstream := &parityUpstream{subErr: upstreamErr(http.StatusUnauthorized, `{"error":{"type":"authentication_error"}}`), okBody: in.upstreamOK(stream)}
 				svc := in.quotaService(upstream)
 
-				for turn := range 2 {
+				for turn := range tc.turns {
 					rec, req, body := in.request(t, stream)
 					require.NoError(t, in.call(svc, in.subCtx(), body, rec, req), "turn %d", turn)
 					assert.Equal(t, http.StatusOK, rec.Code, "turn %d", turn)
@@ -31,7 +37,7 @@ func TestOwnSubscriptionLoginRejectionServesOnCreditsWithReconnectNotice(t *test
 					}
 				}
 				assert.Equal(t, 1, upstream.subDispatches, "a rejected login is not retried on the next turn")
-				assert.Equal(t, 2, upstream.paidDispatches, "a rejected login cannot serve, so Weave credits serve each turn")
+				assert.Equal(t, tc.turns, upstream.paidDispatches, "a rejected login cannot serve, so Weave credits serve each turn")
 			})
 		}
 	}

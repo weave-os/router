@@ -129,7 +129,8 @@ func recordChatUpstream(ctx context.Context, s *Service, t *chatFinishedTurn, us
 			primaryProvider: t.rescue.PrimaryProvider, primaryModel: t.rescue.PrimaryModel, fallbackAttempts: t.winnerIdx,
 			failoverUsed: t.rescue.FailoverUsed, failoverAttempted: t.rescue.FailoverAttempted,
 			surfaceAttrs: func(b *telemetry.AttrBuilder) {
-				b.Bool("dispatch.subscription_failover", t.rescue.CodexFailoverUsed || t.rescue.ClaudeFailoverUsed).
+				b.Bool("dispatch.baseline_failover", t.rescue.BaselineFailoverUsed).
+					Bool("dispatch.subscription_failover", t.rescue.CodexFailoverUsed || t.rescue.ClaudeFailoverUsed).
 					Bool("dispatch.cyber_refusal_retry", t.rescue.CyberRetryRan).
 					Bool("dispatch.sibling_failover", t.rescue.SiblingFailoverUsed)
 				if responsesSurface, _ := ctx.Value(responsesSurfaceContextKey{}).(bool); responsesSurface {
@@ -185,7 +186,9 @@ func strikeChatArms(ctx context.Context, s *Service, t *chatFinishedTurn) []any 
 			}
 		}
 		s.maybeExpireSubscriptionArmPin(ctx, t.strategy, t.rescue.PrimarySubscriptionArmFailure, t.decision.Reason, requestcontext.InstallationIDFromContext(ctx), t.routeRes.SessionKey, stickyStateRole(t.routeRes))
-		s.maybeDisableProviderAfterOverload(ctx, t.stickyHit, t.proxyErr, t.finalProvider, t.decision.Reason, routingpolicy.SessionTarget{Strategy: t.strategy, InstallationID: requestcontext.InstallationIDFromContext(ctx), SessionKey: t.routeRes.SessionKey}, stickyStateRole(t.routeRes), t.routeRes.PinRole)
+		if !t.rescue.BaselineAttempted {
+			s.maybeDisableProviderAfterOverload(ctx, t.stickyHit, t.proxyErr, t.finalProvider, t.decision.Reason, routingpolicy.SessionTarget{Strategy: t.strategy, InstallationID: requestcontext.InstallationIDFromContext(ctx), SessionKey: t.routeRes.SessionKey}, stickyStateRole(t.routeRes), t.routeRes.PinRole)
+		}
 	}
 	return armStrikeLogFieldsWithPrimaryReason(armDemotedOAI, armDemotionReasonOAI, rescuedArmDemotedOAI, rescuedArmDemotionReasonOAI)
 }

@@ -65,7 +65,7 @@ func prepareResponsesTargetNotice(ctx context.Context, deps chatAttemptDeps, tar
 }
 
 func buildChatAttempt(ctx context.Context, deps chatAttemptDeps, target router.Decision, targetOpts translate.EmitOptions, targetMarker string, fundingCtx context.Context) (dispatch.UpstreamAttempt, error) {
-	targetNotice := routerNoticeForDecision(withOwnCodexRejectionNudge(ctx, deps.request.Header, deps.svc.credentials.UsageObserver), deps.request.Header, target, targetMarker)
+	targetNotice := routerNoticeForDecision(withOwnLoginRejectionNudges(ctx, deps.request.Header, deps.svc.credentials.UsageObserver, target.Provider), deps.request.Header, target, targetMarker)
 	targetNotice = addRoutingFundingSource(fundingCtx, seatAdmissionOf(deps.svc), target.Provider, target.Model, targetNotice)
 	if err := prepareResponsesTargetNotice(ctx, deps, target, targetMarker, targetNotice, fundingCtx); err != nil {
 		return nil, err

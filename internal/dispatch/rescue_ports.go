@@ -72,7 +72,6 @@ type RescueFunding interface {
 	PaidRescueContext(ctx context.Context, model string) context.Context
 	PaidFallbackForbidden(ctx context.Context, model string) bool
 	PaidFallbackForbiddenOnProvider(ctx context.Context, provider, model string) bool
-	PaidCapacityUnfunded(ctx context.Context) bool
 	WeaveCreditsCannotFund(ctx context.Context, provider string) bool
 	AddRoutingFundingSource(ctx context.Context, provider, model string, notice translate.RouterNotice) translate.RouterNotice
 }

@@ -16,9 +16,11 @@ How `internal/proxy` recovers a failed turn, what it remembers about the failure
 
 `dispatch.RescueChain` is one turn's walk from the routed attempt through its rescues. It owns the served decision, bindings, marker and error while the walk runs. The failed primary's decision and error are captured before any rescue runs, because failover rewrites `decision.Model`; post-turn strikes always target the primary, never the rescuer.
 
-Order on `/v1/messages` (`messagesRescue`): baseline rescue (re-dispatch the requested model on Anthropic) or the subscription retry (suppress the OAuth token and retry the same model once on the Weave or BYOK key after a 429, timeout, 401/403, model-access 404 or third-party-client 400), then the shared sibling rescue last.
+The baseline rescue is shared by both surfaces: when a non-Anthropic routed model fails retryably, with model-not-found, or with a capability, cross-binding or intrinsic-incompatibility rejection, and the caller asked for a known Anthropic catalog model, the requested model is re-dispatched on Anthropic. An authoritative per-turn policy keeps its model on retryable failures and model-not-found. The rescue is skipped for caller-model passthrough and user-forced models, when Anthropic is excluded or the model is outside the allowlist or request subset, when credits cannot fund it, and when the model cannot fit the prompt. It needs `shouldFailover`, so a turn served on a plan credential never arms it.
 
-Order on Chat and Responses (`chatRescue`): Codex and Claude subscription retries, the cyber-refusal retry, then the sibling rescue.
+Order on `/v1/messages` (`messagesRescue`): baseline rescue or the subscription retry (suppress the OAuth token and retry the same model once on the Weave or BYOK key after a 429, timeout, 401/403, model-access 404 or third-party-client 400), then the shared sibling rescue last.
+
+Order on Chat and Responses (`chatRescue`): baseline rescue, the Codex and Claude subscription retries, the cyber-refusal retry, then the sibling rescue. The Claude retry uses the `/v1/messages` trigger set and handling, including a rejected login that the client sees as its own 401 when paid inference is not authorized. The baseline attempt goes through the Chat attempt builder, so the client gets Chat Completions or Responses output translated from Anthropic. A subscription retry does not run once the baseline was attempted.
 
 Invariants:
 

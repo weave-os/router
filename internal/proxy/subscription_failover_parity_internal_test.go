@@ -171,6 +171,23 @@ func parityIngresses() []parityIngress {
 	return []parityIngress{parityAnthropicIngress(), parityCodexIngress()}
 }
 
+// parityClaudeChatIngress drives a Claude subscription turn through the OpenAI
+// Chat Completions ingress; its rescue outcomes must match /v1/messages.
+func parityClaudeChatIngress() parityIngress {
+	in := parityAnthropicIngress()
+	in.name = "chat_claude"
+	in.path = "/v1/chat/completions"
+	in.call = (*Service).ProxyOpenAIChatCompletion
+	in.requestBody = func(stream bool) string {
+		return strings.ReplaceAll(parityCodexIngress().requestBody(stream), parityCodexModel, parityAnthropicModel)
+	}
+	return in
+}
+
+func parityRescueIngresses() []parityIngress {
+	return append(parityIngresses(), parityClaudeChatIngress())
+}
+
 // byokCtx adds a BYOK key for the ingress' provider.
 func (in parityIngress) byokCtx(ctx context.Context) context.Context {
 	// Mirrors stored keys: Anthropic rows predating funding priorities are key-first.
@@ -671,7 +688,7 @@ func TestSubscriptionFailoverParity_RescueDispatch(t *testing.T) {
 		{name: "retryable fault", err: upstreamErr(http.StatusServiceUnavailable, `{"error":{"type":"overloaded_error"}}`), wantRescue: true},
 		{name: "rejected token", err: upstreamErr(http.StatusUnauthorized, `{"error":{"type":"authentication_error"}}`)},
 	}
-	for _, in := range parityIngresses() {
+	for _, in := range parityRescueIngresses() {
 		for _, trigger := range triggers {
 			t.Run(in.name+"/"+trigger.name, func(t *testing.T) {
 				upstream := &parityUpstream{subErr: trigger.err, okBody: in.upstreamOK(false)}
@@ -759,7 +776,7 @@ func TestSubscriptionFailoverParity_RescueDispatch(t *testing.T) {
 // blind-experiment passthrough turn, both ingresses keep the caller's model
 // fixed without buying API inference for a non-quota failure.
 func TestSubscriptionFailoverParity_CallerModelPassthrough(t *testing.T) {
-	for _, in := range parityIngresses() {
+	for _, in := range parityRescueIngresses() {
 		t.Run(in.name, func(t *testing.T) {
 			upstream := &parityUpstream{
 				subErr: upstreamErr(http.StatusServiceUnavailable, `{"error":{"type":"overloaded_error"}}`),
@@ -792,13 +809,7 @@ func TestRoutingPolicyPassthroughPreservesSameModelCredentialRescue(t *testing.T
 	responses.requestBody = func(stream bool) string {
 		return `{"model":"` + parityCodexModel + `","stream":` + boolLit(stream) + `,"input":"investigate the failing dispatch and report back"}`
 	}
-	claudeChat := parityAnthropicIngress()
-	claudeChat.name = "chat_claude"
-	claudeChat.path = "/v1/chat/completions"
-	claudeChat.call = (*Service).ProxyOpenAIChatCompletion
-	claudeChat.requestBody = func(stream bool) string {
-		return strings.ReplaceAll(parityCodexIngress().requestBody(stream), parityCodexModel, parityAnthropicModel)
-	}
+	claudeChat := parityClaudeChatIngress()
 	for _, in := range append(parityIngresses(), responses, claudeChat) {
 		for _, mode := range []auth.RoutingPolicyMode{auth.RoutingPolicyPassthrough, auth.RoutingPolicyAssigned} {
 			for _, subscriptionOnly := range []bool{false, true} {
@@ -843,7 +854,7 @@ func TestSubscriptionFailoverParity_Telemetry(t *testing.T) {
 		{name: "rescue succeeds", rescueSucceeds: true},
 		{name: "rescue fails", rescueSucceeds: false},
 	}
-	for _, in := range parityIngresses() {
+	for _, in := range parityRescueIngresses() {
 		for _, tc := range cases {
 			t.Run(in.name+"/"+tc.name, func(t *testing.T) {
 				fault := upstreamErr(http.StatusServiceUnavailable, `{"error":{"type":"overloaded_error"}}`)
@@ -902,7 +913,7 @@ func TestSubscriptionFailoverParity_HeldErrorDelivery(t *testing.T) {
 	const needle = "parity-upstream-failure"
 	fault := upstreamErr(http.StatusServiceUnavailable, `{"error":{"type":"overloaded_error","message":"`+needle+`"}}`)
 
-	for _, in := range parityIngresses() {
+	for _, in := range parityRescueIngresses() {
 		t.Run(in.name+"/buffered response is written exactly once", func(t *testing.T) {
 			upstream := in.quotaFailureUpstream(fault, false)
 			svc := in.quotaService(upstream)
