@@ -53,6 +53,9 @@ instead of calling the forced tool. The value comes from the rewrite itself, so
 every downgraded request is reported. Each attempt sets or clears the header
 before it can commit the response (including an eager streaming Chat
 Completions notice), so a failover to a model that keeps the forced choice
-leaves it unset. Streaming Responses API requests start the response before any
-attempt is prepared, so they never carry it; like other per-attempt routing
-headers, it only reaches clients whose response headers are still open.
+leaves it unset while the response headers are still open. Once they are sent,
+the header describes the attempt that was in progress at that point: if an
+eager streaming Chat Completions notice sent them and a later failover served
+the turn, it keeps the earlier value, just as `x-router-model` keeps the
+earlier model. Streaming Responses API requests start the response before any
+attempt is prepared, so they never carry it.

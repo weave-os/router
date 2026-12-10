@@ -31,8 +31,10 @@ const goldenForcedToolOpenAIBody = `{"model":"gpt-5",` +
 // goldenToolChoiceDowngradeScenarios pin the response header that reports a
 // forced tool_choice rewritten to auto for a model that rejects forced choices:
 // set before an eager streaming Chat notice commits the response, cleared by a
-// failover attempt that keeps the forced choice, and absent on streaming
-// Responses, whose response starts before any attempt is prepared.
+// failover attempt that keeps the forced choice while headers are still open,
+// kept (like x-router-model) when the notice already sent them before the
+// failover, and absent on streaming Responses, whose response starts before
+// any attempt is prepared.
 func goldenToolChoiceDowngradeScenarios() []goldenScenario {
 	autoOnly := decision(providers.ProviderAnthropic, goldenAutoOnlyToolModel)
 	autoOnlyOK := map[string][]goldenStep{providers.ProviderAnthropic: {goldenOK("application/json", goldenAnthropicJSON(goldenAutoOnlyToolModel, "Hello!"))}}
@@ -63,6 +65,15 @@ func goldenToolChoiceDowngradeScenarios() []goldenScenario {
 			requests:  []goldenRequest{{body: goldenForcedToolResponsesStreamBody}},
 		},
 		{
+			name: ingressOpenAI + "_stream_forced_tool_choice_downgrade_kept_when_headers_sent_before_rescue", ingress: ingressOpenAI,
+			decisions: []router.Decision{rescue},
+			upstreams: map[string][]goldenStep{
+				providers.ProviderAnthropic: {goldenUpstreamError(529, goldenOverloadBody)},
+				providers.ProviderFireworks: {compatOK(true, "rescued")},
+			},
+			requests: []goldenRequest{{body: goldenForcedToolOpenAIStreamBody}},
+		},
+		{
 			name: ingressAnthropic + "_nonstream_forced_tool_choice_downgrade_cleared_on_rescue", ingress: ingressAnthropic,
 			decisions: []router.Decision{rescue},
 			upstreams: map[string][]goldenStep{
@@ -77,11 +88,12 @@ func goldenToolChoiceDowngradeScenarios() []goldenScenario {
 func TestForcedToolChoiceDowngradeResponseHeader(t *testing.T) {
 	t.Parallel()
 	want := map[string]string{
-		ingressAnthropic + "_nonstream_forced_tool_choice_downgrade_reported":                "tool->auto",
-		ingressOpenAI + "_nonstream_forced_tool_choice_downgrade_reported":                   "required->auto",
-		ingressOpenAI + "_stream_forced_tool_choice_downgrade_reported_before_eager_notice":  "required->auto",
-		ingressResponses + "_stream_forced_tool_choice_downgrade_absent_once_stream_started": "",
-		ingressAnthropic + "_nonstream_forced_tool_choice_downgrade_cleared_on_rescue":       "",
+		ingressAnthropic + "_nonstream_forced_tool_choice_downgrade_reported":                       "tool->auto",
+		ingressOpenAI + "_nonstream_forced_tool_choice_downgrade_reported":                          "required->auto",
+		ingressOpenAI + "_stream_forced_tool_choice_downgrade_reported_before_eager_notice":         "required->auto",
+		ingressOpenAI + "_stream_forced_tool_choice_downgrade_kept_when_headers_sent_before_rescue": "required->auto",
+		ingressResponses + "_stream_forced_tool_choice_downgrade_absent_once_stream_started":        "",
+		ingressAnthropic + "_nonstream_forced_tool_choice_downgrade_cleared_on_rescue":              "",
 	}
 	for _, sc := range goldenToolChoiceDowngradeScenarios() {
 		t.Run(sc.name, func(t *testing.T) {
