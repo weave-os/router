@@ -61,17 +61,30 @@ PIDS_FILE="$work/pids"
 export PIDS_FILE
 
 run_login() {
+  local out="$work/login.out" pid
   HOME="$home" XDG_CONFIG_HOME="$home/xdg" PATH="$launch_bin:$fake_bin:$PATH" NO_COLOR=1 \
-    timeout 20 bash "$installer" login claude --dir "$install_dir" \
-      --non-interactive --quiet 2>&1 || true
+    bash "$installer" login claude --dir "$install_dir" \
+      --non-interactive --quiet >"$out" 2>&1 &
+  pid=$!
+  # Portable watchdog (no GNU timeout on stock macOS): give up after 20 seconds.
+  (
+    i=0
+    while [ "$i" -lt 20 ] && kill -0 "$pid" 2>/dev/null; do
+      sleep 1
+      i=$((i + 1))
+    done
+    kill "$pid" 2>/dev/null || true
+  ) >/dev/null 2>&1 &
+  wait "$pid" || true
+  cat "$out"
 }
 
 # a. A blocking opener must not hold up the login.
 rm -rf "$launch_bin"; mkdir -p "$launch_bin"; : >"$OPENED_LOG"
-for opener in xdg-open open; do
+for opener in xdg-open open rundll32.exe; do
   cat >"$launch_bin/$opener" <<STUB
 #!/bin/sh
-printf '%s\n' "\$1" >>"\$OPENED_LOG"
+printf '%s\n' "\$*" >>"\$OPENED_LOG"
 printf '%s\n' "\$\$" >>"\$PIDS_FILE"
 exec sleep 30
 STUB
@@ -81,6 +94,15 @@ SECONDS=0
 out_a="$(run_login)"
 elapsed=$SECONDS
 [ "$elapsed" -lt 10 ] || fail "login took ${elapsed}s, expected under 10s with a blocking opener"
+found=0
+for _ in $(seq 50); do
+  if grep -F "https://claude.ai/oauth/authorize" "$OPENED_LOG" >/dev/null 2>&1; then
+    found=1
+    break
+  fi
+  sleep 0.1
+done
+[ "$found" = 1 ] || fail "blocking opener was never invoked with the OAuth URL"
 printf '%s' "$out_a" | grep -F "Open this URL to continue:" >/dev/null || fail "missing Open this URL banner"
 printf '%s' "$out_a" | grep -F "https://claude.ai/oauth/authorize" >/dev/null || fail "missing OAuth URL (a)"
 
@@ -93,7 +115,7 @@ Darwin*|MINGW*|MSYS*|CYGWIN*)
   rm -rf "$launch_bin"; mkdir -p "$launch_bin"; : >"$OPENED_LOG"
   cat >"$launch_bin/fake-browser" <<STUB
 #!/bin/sh
-printf '%s\n' "\$1" >>"\$OPENED_LOG"
+printf '%s\n' "\$*" >>"\$OPENED_LOG"
 exit 0
 STUB
   chmod +x "$launch_bin/fake-browser"
@@ -142,6 +164,11 @@ cat >"$launch_bin/open" <<'STUB'
 exit 1
 STUB
 chmod +x "$launch_bin/open"
+cat >"$launch_bin/rundll32.exe" <<'STUB'
+#!/bin/sh
+exit 1
+STUB
+chmod +x "$launch_bin/rundll32.exe"
 out_c="$(run_login)"
 printf '%s' "$out_c" | grep -F "https://claude.ai/oauth/authorize" >/dev/null || fail "missing OAuth URL (c)"
 printf '%s' "$out_c" | grep -F "Claude login requires an interactive terminal" >/dev/null || fail "missing interactive terminal message"

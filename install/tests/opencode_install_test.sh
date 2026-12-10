@@ -28,7 +28,7 @@ done
 FAKE_CURL
 chmod +x "$fake_bin/curl"
 # Never launch a real browser from the login checks below.
-for opener in open xdg-open; do printf '#!/bin/sh\nexit 0\n' >"$fake_bin/$opener"; chmod +x "$fake_bin/$opener"; done
+for opener in open xdg-open rundll32.exe; do printf '#!/bin/sh\nexit 0\n' >"$fake_bin/$opener"; chmod +x "$fake_bin/$opener"; done
 cat >"$fake_bin/opencode" <<'FAKE_OPENCODE'
 #!/usr/bin/env bash
 if [ "${1:-}" = "--version" ]; then
