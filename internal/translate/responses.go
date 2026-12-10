@@ -173,7 +173,7 @@ func ConvertResponsesToChatCompletions(original []byte) (ResponsesConversion, er
 	}
 
 	if tc := root.Get("tool_choice"); tc.Exists() && hasTools {
-		out["tool_choice"] = json.RawMessage(tc.Raw)
+		out["tool_choice"] = responsesToolChoiceToChatCompletions(tc)
 	}
 	if pt := root.Get("parallel_tool_calls"); pt.Exists() {
 		out["parallel_tool_calls"] = pt.Bool()
@@ -197,6 +197,18 @@ func ConvertResponsesToChatCompletions(original []byte) (ResponsesConversion, er
 	}
 	result.Body = bodyOut
 	return result, nil
+}
+
+func responsesToolChoiceToChatCompletions(choice gjson.Result) any {
+	if choice.IsObject() && len(choice.Map()) == 2 && choice.Get("type").Str == "function" {
+		if name := choice.Get("name").Str; name != "" {
+			return map[string]any{
+				"type":     "function",
+				"function": map[string]any{"name": name},
+			}
+		}
+	}
+	return json.RawMessage(choice.Raw)
 }
 
 func responsesInputItemToMessages(item gjson.Result) ([]map[string]any, error) {

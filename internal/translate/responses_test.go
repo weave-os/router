@@ -157,6 +157,25 @@ func TestResponsesToChatCompletions_ToolChoiceRequiresTools(t *testing.T) {
 	assert.False(t, gjson.GetBytes(out, "tool_choice").Exists())
 }
 
+func TestConvertResponsesToChatCompletions_NormalizesNamedToolChoice(t *testing.T) {
+	body := []byte(`{
+		"model": "gpt-5",
+		"input": "use the lookup tool",
+		"tools": [{"type":"function","name":"lookup","parameters":{"type":"object"}}],
+		"tool_choice": {"type":"function","name":"lookup"}
+	}`)
+
+	conversion, err := translate.ConvertResponsesToChatCompletions(body)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"type":"function","function":{"name":"lookup"}}`, gjson.GetBytes(conversion.Body, "tool_choice").Raw)
+
+	env, err := translate.ParseOpenAI(conversion.Body)
+	require.NoError(t, err)
+	prep, err := env.PrepareAnthropic(http.Header{}, translate.EmitOptions{TargetModel: "claude-sonnet-4-6"})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"type":"tool","name":"lookup"}`, gjson.GetBytes(prep.Body, "tool_choice").Raw)
+}
+
 func TestResponsesToChatCompletions_StripsRoutingBadgeFromAssistantHistory(t *testing.T) {
 	// The egress badge must not survive ingress, or repeated turns leak
 	// router bytes that break prompt-cache reuse.
