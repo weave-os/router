@@ -376,8 +376,8 @@ func OpenAIToAnthropicError(body []byte) []byte {
 	if !errorObject.Exists() {
 		return body
 	}
-	errType := trimmedStringField(errorObject, "type")
-	errMsg := trimmedStringField(errorObject, "message")
+	errType := errorObject.Get("type").String()
+	errMsg := errorObject.Get("message").String()
 	if errType != "" {
 		return writeAnthropicErrorJSON(errType, errMsg)
 	}

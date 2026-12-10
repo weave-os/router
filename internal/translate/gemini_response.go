@@ -168,27 +168,6 @@ func GeminiToOpenAIError(body []byte) []byte {
 	return jw.Bytes()
 }
 
-func GeminiToAnthropicError(body []byte) []byte {
-	errorObject := extractUpstreamErrorObject(body)
-	if !errorObject.Exists() {
-		return body
-	}
-	if trimmedStringField(errorObject, "type") != "" {
-		return body
-	}
-	status := trimmedStringField(errorObject, "status")
-	message := trimmedStringField(errorObject, "message")
-	codeResult := errorObject.Get("code")
-	hasHTTPCode := codeResult.Type == gjson.Number && codeResult.Int() >= 400
-	if status == "" && !hasHTTPCode {
-		return body
-	}
-	if message == "" {
-		message = status
-	}
-	return writeAnthropicErrorJSON(geminiErrorToAnthropicType(status, codeResult), message)
-}
-
 func extractUpstreamErrorObject(body []byte) gjson.Result {
 	if errorObject := gjson.GetBytes(body, "error"); errorObject.IsObject() {
 		return errorObject
@@ -238,20 +217,16 @@ func mapGeminiStatusToAnthropicErrorType(status string) string {
 
 func anthropicErrorTypeForHTTPCode(code int) string {
 	switch code {
-	case 400:
-		return "invalid_request_error"
 	case 401:
 		return "authentication_error"
 	case 403:
 		return "permission_error"
 	case 404:
 		return "not_found_error"
-	case 429:
-		return "rate_limit_error"
-	case 503, 529:
+	case 529:
 		return "overloaded_error"
 	default:
-		return "api_error"
+		return anthropicErrorTypeForStatus(code)
 	}
 }
 
