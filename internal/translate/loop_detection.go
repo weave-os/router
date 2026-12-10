@@ -19,6 +19,8 @@ func (e *RequestEnvelope) AssistantToolCallArgsPreview(offset, maxLen int) []str
 		return assistantToolCallArgsPreview(anthropicAssistantToolCallEntries(e.body), offset, maxLen)
 	case FormatOpenAI:
 		return assistantToolCallArgsPreview(openAIAssistantToolCallEntries(e.body), offset, maxLen)
+	case FormatGemini:
+		return assistantToolCallArgsPreview(geminiAssistantToolCallEntries(e.body), offset, maxLen)
 	default:
 		return nil
 	}
@@ -45,6 +47,8 @@ func (e *RequestEnvelope) AssistantToolCallSignatures() []ToolCallSig {
 		return anthropicAssistantToolCallSigs(e.body)
 	case FormatOpenAI:
 		return openAIAssistantToolCallSigs(e.body)
+	case FormatGemini:
+		return geminiAssistantToolCallSigs(e.body)
 	default:
 		return nil
 	}
@@ -139,6 +143,88 @@ func anthropicAssistantToolCallSigs(body []byte) []ToolCallSig {
 
 func openAIAssistantToolCallSigs(body []byte) []ToolCallSig {
 	return sigsFromEntries(openAIAssistantToolCallEntries(body))
+}
+
+func geminiAssistantToolCallSigs(body []byte) []ToolCallSig {
+	return sigsFromEntries(geminiAssistantToolCallEntries(body))
+}
+
+func geminiAssistantToolCallEntries(body []byte) []assistantToolCallEntry {
+	contents := gjson.GetBytes(body, "contents")
+	if !contents.IsArray() {
+		return nil
+	}
+	var entries []assistantToolCallEntry
+	contents.ForEach(func(_, content gjson.Result) bool {
+		role := content.Get("role").String()
+		if isGeminiUserRole(role) {
+			if geminiUserPromptTextGJSON(content.Get("parts")) != "" {
+				entries = nil
+			}
+			return true
+		}
+		if role != "model" {
+			return true
+		}
+		parts := content.Get("parts")
+		if !parts.IsArray() {
+			return true
+		}
+		parts.ForEach(func(_, part gjson.Result) bool {
+			fc := extractGeminiFunctionCall(part)
+			if !fc.Exists() {
+				return true
+			}
+			name := fc.Get("name").String()
+			if name == "" {
+				return true
+			}
+			args := fc.Get("args")
+			if !isMeaningfulInput(args) {
+				return true
+			}
+			entries = append(entries, assistantToolCallEntry{Name: name, InputRaw: args.Raw})
+			return true
+		})
+		return true
+	})
+	return entries
+}
+
+func extractGeminiFunctionCall(part gjson.Result) gjson.Result {
+	if fc := part.Get("functionCall"); fc.Exists() {
+		return fc
+	}
+	return part.Get("function_call")
+}
+
+func extractGeminiFunctionResponse(part gjson.Result) gjson.Result {
+	if fr := part.Get("functionResponse"); fr.Exists() {
+		return fr
+	}
+	return part.Get("function_response")
+}
+
+func geminiUserPromptTextGJSON(parts gjson.Result) string {
+	if !parts.IsArray() {
+		return ""
+	}
+	var builder strings.Builder
+	parts.ForEach(func(_, part gjson.Result) bool {
+		if extractGeminiFunctionResponse(part).Exists() {
+			return true
+		}
+		text := part.Get("text").String()
+		if text == "" || isClaudeCodeInjectedBlock(text) {
+			return true
+		}
+		if builder.Len() > 0 {
+			builder.WriteByte('\n')
+		}
+		builder.WriteString(text)
+		return true
+	})
+	return builder.String()
 }
 
 func sigsFromEntries(entries []assistantToolCallEntry) []ToolCallSig {

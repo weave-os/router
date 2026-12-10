@@ -22,11 +22,19 @@ type ToolResultErrorStats struct {
 }
 
 func (e *RequestEnvelope) ToolResultErrors() ToolResultErrorStats {
-	if e.format != FormatAnthropic {
+	switch e.format {
+	case FormatAnthropic:
+		return anthropicToolResultErrors(e.body)
+	case FormatGemini:
+		return geminiToolResultErrors(e.body)
+	default:
 		return ToolResultErrorStats{}
 	}
+}
+
+func anthropicToolResultErrors(body []byte) ToolResultErrorStats {
 	var stats ToolResultErrorStats
-	msgs := gjson.GetBytes(e.body, "messages")
+	msgs := gjson.GetBytes(body, "messages")
 	if !msgs.IsArray() {
 		return stats
 	}
@@ -95,10 +103,18 @@ type ToolCallOutcome struct {
 }
 
 func (e *RequestEnvelope) AssistantToolCallOutcomes() []ToolCallOutcome {
-	if e.format != FormatAnthropic {
+	switch e.format {
+	case FormatAnthropic:
+		return anthropicAssistantToolCallOutcomes(e.body)
+	case FormatGemini:
+		return geminiAssistantToolCallOutcomes(e.body)
+	default:
 		return nil
 	}
-	msgs := gjson.GetBytes(e.body, "messages")
+}
+
+func anthropicAssistantToolCallOutcomes(body []byte) []ToolCallOutcome {
+	msgs := gjson.GetBytes(body, "messages")
 	if !msgs.IsArray() {
 		return nil
 	}
@@ -161,10 +177,18 @@ type ToolCallFilePath struct {
 }
 
 func (e *RequestEnvelope) AssistantToolCallFilePaths() []ToolCallFilePath {
-	if e.format != FormatAnthropic {
+	switch e.format {
+	case FormatAnthropic:
+		return anthropicAssistantToolCallFilePaths(e.body)
+	case FormatGemini:
+		return geminiAssistantToolCallFilePaths(e.body)
+	default:
 		return nil
 	}
-	msgs := gjson.GetBytes(e.body, "messages")
+}
+
+func anthropicAssistantToolCallFilePaths(body []byte) []ToolCallFilePath {
+	msgs := gjson.GetBytes(body, "messages")
 	if !msgs.IsArray() {
 		return nil
 	}
@@ -201,10 +225,18 @@ func (e *RequestEnvelope) AssistantToolCallFilePaths() []ToolCallFilePath {
 }
 
 func (e *RequestEnvelope) TrailingAssistantMonologue() int {
-	if e.format != FormatAnthropic {
+	switch e.format {
+	case FormatAnthropic:
+		return anthropicTrailingAssistantMonologue(e.body)
+	case FormatGemini:
+		return geminiTrailingAssistantMonologue(e.body)
+	default:
 		return 0
 	}
-	msgs := gjson.GetBytes(e.body, "messages")
+}
+
+func anthropicTrailingAssistantMonologue(body []byte) int {
+	msgs := gjson.GetBytes(body, "messages")
 	if !msgs.IsArray() {
 		return 0
 	}

@@ -8,6 +8,7 @@ import (
 	"weave-os/router/internal/routingpolicy"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
@@ -17,11 +18,33 @@ import (
 	"weave-os/router/internal/router/turntype"
 	"weave-os/router/internal/telemetry"
 	"weave-os/router/internal/telemetry/capture"
+	"weave-os/router/internal/telemetry/iolog"
 	"weave-os/router/internal/telemetry/turnrecord"
 	"weave-os/router/internal/translate"
 
 	"github.com/google/uuid"
 )
+
+type inboundSpiralCapture struct {
+	signals  conversation.SpiralSignals
+	reasons  []conversation.SpiralReason
+	computed bool
+}
+
+func observeGeminiInboundTurn(ctx context.Context, s *Service, log *slog.Logger, env *translate.RequestEnvelope, messageCount int) inboundSpiralCapture {
+	if s.effectiveCaptureMode(ctx) != capture.Off {
+		iolog.LogInboundRequestDiagnostics(log, env)
+	}
+	if !s.turnTelemetry.flags.resolveTurnSignalCapture(ctx) {
+		return inboundSpiralCapture{}
+	}
+	signals := conversation.ComputeSpiralSignals(env, messageCount)
+	return inboundSpiralCapture{
+		signals:  signals,
+		reasons:  conversation.SpiralReasons(signals),
+		computed: true,
+	}
+}
 
 type geminiFinishedTurn struct {
 	w                 http.ResponseWriter
@@ -32,6 +55,7 @@ type geminiFinishedTurn struct {
 	facts             requestcontext.RequestFacts
 	inboundLastUser   translate.LastUserMessageInfo
 	inboundUserPrompt bool
+	inboundSpiral     inboundSpiralCapture
 	responseBuffer    *responseCostBuffer
 	feats             translate.RoutingFeatures
 	promptText        string
@@ -191,6 +215,8 @@ func geminiSubscriberTelemetry(ctx context.Context, s *Service, t *geminiFinishe
 			CredentialSource:       credentialSource,
 		}
 		applyServedTurnTelemetry(ctx, s.strategyPorts, &telemetryParams, t.routeRes, t.decision, t.effortServed)
+		signalTurn := t.tt == turntype.MainLoop || t.tt == turntype.ToolResult
+		applyTurnSignalTelemetry(&telemetryParams, t.inboundSpiral.signals, t.inboundSpiral.reasons, t.inboundSpiral.computed && signalTurn, geminiObs.TrainingAllowed, s.effectiveCaptureMode(ctx))
 		subscriberTelemetry = &telemetryParams
 	}
 	return subscriberTelemetry
