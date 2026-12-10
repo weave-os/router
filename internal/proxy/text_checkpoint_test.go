@@ -2,7 +2,6 @@ package proxy_test
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -72,7 +71,7 @@ func checkpointCases() []checkpointFixture {
 	}
 }
 
-func TestLabResponsesTextCheckpoints(t *testing.T) {
+func TestResponsesTextCheckpoints_ReconcileEmittedText(t *testing.T) {
 	for _, surface := range []string{"chat", "messages"} {
 		for _, fixture := range checkpointCases() {
 			t.Run(surface+"/"+fixture.name, func(t *testing.T) { observeCheckpoint(t, surface, fixture) })
@@ -135,17 +134,9 @@ func observeCheckpoint(t *testing.T, surface string, fixture checkpointFixture) 
 		err = svc.ProxyMessages(ctx, []byte(gatewayToolTurn), rec, req)
 	}
 	body := rec.Body.String()
-	actual, success, usage := labReadText(body, surface)
+	actual, success, usage := readTranslatedText(body, surface)
 	failureFrames, reason, integrity := checkpointTermination(body, surface)
-	blocksOK := surface != "messages" || labBlocksInOrder(body)
-	proof, e := json.Marshal(map[string]any{
-		"fixture": fixture.name, "surface": surface, "upstream_attempts": attempts.Load(), "upstream_terminal_events": terminals.Load(),
-		"http_status": rec.Code, "success_terminal": success, "reported_output_tokens": usage,
-		"blocks_in_order": blocksOK, "text_bytes": len(actual), "expected_text_bytes": len(fixture.wantText),
-		"exact_text": actual == fixture.wantText, "error_frames": failureFrames, "proxy_error": err != nil, "stop_reason": reason, "integrity_reason": integrity,
-	})
-	require.NoError(t, e)
-	t.Logf("LAB_STREAM %s", proof)
+	blocksOK := surface != "messages" || messagesBlocksInOrder(body)
 	assert.EqualValues(t, 1, attempts.Load())
 	wantTerminals := 1
 	if fixture.repeatTerminal {

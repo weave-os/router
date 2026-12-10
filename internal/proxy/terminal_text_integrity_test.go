@@ -2,7 +2,6 @@ package proxy_test
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -23,7 +22,7 @@ const terminalTextFirst = `{"id":"msg_a","type":"message","role":"assistant","st
 const terminalTextSecond = `{"id":"msg_b","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Second item."}]}`
 const terminalReasoning = `{"id":"rs_a","type":"reasoning","summary":[{"type":"summary_text","text":"Working."}]}`
 
-func TestLabResponsesTerminalTextIntegrity(t *testing.T) {
+func TestResponsesTerminalText_RecoversTextFromTerminalSnapshot(t *testing.T) {
 	for _, surface := range []string{"chat", "messages"} {
 		for _, fixture := range []string{"terminal_only", "fully_streamed", "mixed_text", "mixed_reasoning", "open_reasoning"} {
 			t.Run(surface+"/"+fixture, func(t *testing.T) {
@@ -33,7 +32,7 @@ func TestLabResponsesTerminalTextIntegrity(t *testing.T) {
 	}
 }
 
-func labTerminalFrames(fixture string) []string {
+func terminalTextFrames(fixture string) []string {
 	items := terminalTextFirst + "," + terminalTextSecond
 	frames := []string{`{"type":"response.created","response":{"id":"resp_fixture","status":"in_progress"}}`}
 	switch fixture {
@@ -66,7 +65,7 @@ func observeTerminalText(t *testing.T, surface, fixture string) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		for _, frame := range labTerminalFrames(fixture) {
+		for _, frame := range terminalTextFrames(fixture) {
 			if !flushResponsesFrame(w, frame) {
 				return
 			}
@@ -91,20 +90,12 @@ func observeTerminalText(t *testing.T, surface, fixture string) {
 		err = svc.ProxyMessages(ctx, []byte(gatewayToolTurn), rec, req)
 	}
 	require.NoError(t, err)
-	got, end, usage := labReadText(rec.Body.String(), surface)
+	got, end, usage := readTranslatedText(rec.Body.String(), surface)
 	want := "First item. Second item."
 	if fixture == "mixed_reasoning" || fixture == "open_reasoning" {
 		want = "Second item."
 	}
-	inOrder := surface != "messages" || labBlocksInOrder(rec.Body.String())
-	proof, err := json.Marshal(map[string]any{
-		"fixture": fixture, "surface": surface, "upstream_attempts": attempts.Load(),
-		"upstream_terminal_events": finalFrames.Load(), "http_status": rec.Code,
-		"first_item_count": strings.Count(got, "First item."), "second_item_count": strings.Count(got, "Second item."),
-		"success_terminal": end, "reported_output_tokens": usage, "blocks_in_order": inOrder,
-	})
-	require.NoError(t, err)
-	t.Logf("LAB_STREAM %s", proof)
+	inOrder := surface != "messages" || messagesBlocksInOrder(rec.Body.String())
 	assert.EqualValues(t, 1, attempts.Load())
 	assert.EqualValues(t, 1, finalFrames.Load())
 	assert.Equal(t, http.StatusOK, rec.Code)
@@ -116,7 +107,7 @@ func observeTerminalText(t *testing.T, surface, fixture string) {
 	assert.True(t, strings.HasSuffix(got, want), "client text must end with the complete fixture answer")
 }
 
-func labBlocksInOrder(stream string) bool {
+func messagesBlocksInOrder(stream string) bool {
 	open := int64(-1)
 	for _, line := range strings.Split(stream, "\n") {
 		data, ok := strings.CutPrefix(line, "data: ")
@@ -140,7 +131,7 @@ func labBlocksInOrder(stream string) bool {
 	return open == -1
 }
 
-func labReadText(stream, surface string) (string, bool, int64) {
+func readTranslatedText(stream, surface string) (string, bool, int64) {
 	var text strings.Builder
 	var done bool
 	var tokens int64
