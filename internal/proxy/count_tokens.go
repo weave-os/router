@@ -13,6 +13,7 @@ import (
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/translate"
 
 	"github.com/tidwall/gjson"
@@ -21,7 +22,7 @@ import (
 const countTokensUpstreamBudget = 5 * time.Second
 
 func (s *Service) countTokens(ctx context.Context, body []byte, w http.ResponseWriter, r *http.Request) error {
-	if _, isUpstreamGateway := requestcontext.UpstreamGatewayFrom(ctx); isUpstreamGateway || router.IsRoutingModel(gjson.GetBytes(body, "model").String()) {
+	if _, isUpstreamGateway := requestcontext.UpstreamGatewayFrom(ctx); isUpstreamGateway || router.IsRoutingModel(gjson.GetBytes(body, "model").String()) || countTokensModelIsNonAnthropic(body) {
 		return writeLocalCountTokens(w, body)
 	}
 	if !s.credentials.AnthropicCredentialReachable(ctx, r.Header, s.engine.Clients().Has) {
@@ -47,6 +48,15 @@ func (s *Service) countTokens(ctx context.Context, body []byte, w http.ResponseW
 		"upstream_err", upstreamErr,
 	)
 	return nil
+}
+
+func countTokensModelIsNonAnthropic(body []byte) bool {
+	model := gjson.GetBytes(body, "model").String()
+	if model == "" {
+		return false
+	}
+	entry, found := catalog.ByID(model)
+	return found && entry.PrimaryProvider() != providers.ProviderAnthropic
 }
 
 func countTokensShouldFallBack(err error, buf *bufferedResponse) bool {
