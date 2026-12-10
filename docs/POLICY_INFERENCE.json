@@ -1,6 +1,6 @@
 {
   "schema_version": "inference_policy_registry_v2",
-  "registry_revision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09",
+  "registry_revision": "sha256:8cf8a6e92faf325730aee2cff0acc676bf0ae219c1fadd3ae5111ebee5019e50",
   "policies": [
     {
       "purpose": "agent_shadow_evaluation",
@@ -69,6 +69,40 @@
       },
       "fallback": {
         "kind": "binding"
+      },
+      "migration_status": "executor"
+    },
+    {
+      "optional": true,
+      "purpose": "auto_mode_review",
+      "dispatch_class": "auxiliary_inference",
+      "policy_id": "aux-auto-mode-review",
+      "policy_revision": "1",
+      "owner": "@steventohme",
+      "rationale": "Answer Claude Code's server-side auto-mode review on turns served by a non-Claude model: through Weave-funded Fireworks when the installation allows Fireworks, else with Claude on the customer's own Anthropic credential; a failure marks the turn's tool uses unavailable so the client denies them.",
+      "selection_strategy": "fixed_catalog",
+      "candidate_source": "fixed_catalog",
+      "fixed_catalog_models": [
+        "deepseek/deepseek-v4.1-flash",
+        "claude-haiku-5-5"
+      ],
+      "hard_constraints": [
+        "catalog_binding",
+        "context_window",
+        "model_exclusions",
+        "provider_exclusions"
+      ],
+      "override_precedence": [
+        "policy_default"
+      ],
+      "budget": {
+        "source": "policy",
+        "max_attempts": 1,
+        "timeout_millis": 10000,
+        "max_output_tokens": 2048
+      },
+      "fallback": {
+        "kind": "none"
       },
       "migration_status": "executor"
     },

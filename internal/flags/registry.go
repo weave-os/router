@@ -1,6 +1,6 @@
 package flags
 
-const RegistryVersion = 41
+const RegistryVersion = 42
 
 var Registry = []Definition{
 	{Key: KeyEscalationActiveClassifier, Kind: KindString, Description: "Active escalation classifier: none, xgb, switchyard_llm_v1, or llm_escalation. Absent preserves legacy XGB flags.", OrgOverridable: true},
@@ -209,6 +209,13 @@ var Registry = []Definition{
 		EnvVar:         "ROUTER_CC_TASK_TOOLS_CROSSVENDOR",
 		Kind:           KindBool,
 		Description:    "Keep Claude Code's TaskCreate/TaskUpdate/TaskGet/TaskList tools (and their reminders) on cross-vendor emits. Off by default, they are stripped; requires the cross-vendor orchestration tools to be kept.",
+		OrgOverridable: true,
+	},
+	{
+		Key:            KeyAutoModeReview,
+		EnvVar:         "ROUTER_AUTO_MODE_REVIEW",
+		Kind:           KindBool,
+		Description:    "Release (owner steventohme, expires 2027-03-31): answer Claude Code's server-side auto-mode review (the safeguards request field) on turns served by a non-Claude model, using a Weave-funded classifier call that returns safeguard_results. Off by default; needs FIREWORKS_API_KEY.",
 		OrgOverridable: true,
 	},
 	{

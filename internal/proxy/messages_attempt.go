@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sync/atomic"
+	"weave-os/router/internal/autoreview"
 	"weave-os/router/internal/routingpolicy"
 
 	"weave-os/router/internal/dispatch"
@@ -41,6 +43,7 @@ type messagesAttemptDeps struct {
 	streamCost              *streamCostWriter
 	extractor               **telemetry.UsageExtractor
 	toolValidator           *toolcheck.Validator
+	autoReview              *autoreview.Turn
 }
 
 func buildMessagesAttempt(ctx context.Context, deps messagesAttemptDeps, target router.Decision, targetOpts translate.EmitOptions, targetMarker string, fundingCtx context.Context) (dispatch.UpstreamAttempt, error) {
@@ -107,7 +110,7 @@ func buildMessagesAttempt(ctx context.Context, deps messagesAttemptDeps, target 
 				usage = *deps.extractor
 			}
 			var translator translate.ResponseTranslator
-			attemptSink, noticeErr := deps.anthropicPrelude.prepare(actx, deps.sink, deps.preludeBuf, translate.FormatAnthropic, deps.env.Stream(), attemptNotice(actx, deps.request.Header, targetNotice))
+			attemptSink, usage, finishReview, noticeErr := deps.prepareAttemptSink(actx, d.Provider, targetNotice, usage)
 			if noticeErr != nil {
 				return func(err error) error { return err }, noticeErr
 			}
@@ -152,7 +155,7 @@ func buildMessagesAttempt(ctx context.Context, deps messagesAttemptDeps, target 
 					deps.streamCut.NoteCut(err)
 					err = emitAnthropicSSEErrorEvent(deps.sink, attributeStreamError(actx, d.Provider, err))
 				}
-				finErr := finalizeAfterProxy(finalizeAfterProxy(err, toolNames.Finalize), translator.Finalize)
+				finErr := finalizeAfterProxy(finalizeAfterProxy(finalizeAfterProxy(err, toolNames.Finalize), translator.Finalize), finishReview)
 				*deps.respSummary = translator.Summary()
 				return finErr
 			}
@@ -212,11 +215,11 @@ func buildMessagesAttempt(ctx context.Context, deps messagesAttemptDeps, target 
 				*deps.extractor = telemetry.NewUsageExtractor(d.Provider)
 				usage = *deps.extractor
 			}
-			attemptSink, noticeErr := deps.anthropicPrelude.prepare(actx, deps.sink, deps.preludeBuf, translate.FormatAnthropic, deps.env.Stream(), attemptNotice(actx, deps.request.Header, targetNotice))
+			attemptSink, usageWatch, finishReview, noticeErr := deps.prepareAttemptSink(actx, d.Provider, targetNotice, nil)
 			if noticeErr != nil {
 				return func(err error) error { return err }, noticeErr
 			}
-			anthropicTr := translate.NewAnthropicSSETranslator(attemptSink, d.Model, nil).
+			anthropicTr := translate.NewAnthropicSSETranslator(attemptSink, d.Model, usageWatch).
 				WithLogger(deps.log).
 				WithEstimatedInputTokens(deps.feats.Tokens).
 				WithEscapeNormalize(flags.BoolOr(ctx, flags.KeyEscapeNormalize, deps.svc.ingress.EscapeNormalize)).
@@ -236,7 +239,7 @@ func buildMessagesAttempt(ctx context.Context, deps messagesAttemptDeps, target 
 					err = emitAnthropicSSEErrorEvent(deps.sink, attributeStreamError(actx, d.Provider, err))
 				}
 				err = finalizeAfterProxy(err, geminiTr.Finalize)
-				finErr := finalizeAfterProxy(err, anthropicTr.Finalize)
+				finErr := finalizeAfterProxy(finalizeAfterProxy(err, anthropicTr.Finalize), finishReview)
 				*deps.respSummary = anthropicTr.Summary()
 				return finErr
 			}
@@ -252,5 +255,36 @@ func buildMessagesAttempt(ctx context.Context, deps messagesAttemptDeps, target 
 		}, nil
 	default:
 		return nil, fmt.Errorf("%w: %s (no translation path defined for inbound Anthropic Messages)", ErrProviderNotConfigured, target.Provider)
+	}
+}
+
+func (deps messagesAttemptDeps) prepareAttemptSink(actx context.Context, provider string, notice translate.RouterNotice, usageSink translate.UsageSink) (http.ResponseWriter, translate.UsageSink, func() error, error) {
+	sink, err := deps.anthropicPrelude.prepare(actx, deps.sink, deps.preludeBuf, translate.FormatAnthropic, deps.env.Stream(), attemptNotice(actx, deps.request.Header, notice))
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if deps.autoReview == nil || providers.IsGateway(provider) {
+		return sink, usageSink, func() error { return nil }, nil
+	}
+	watch := &outputLimitWatch{inner: usageSink}
+	sink, finishReview := deps.autoReview.Wrap(actx, sink, watch.reached.Load)
+	return sink, watch, finishReview, nil
+}
+
+type outputLimitWatch struct {
+	inner   translate.UsageSink
+	reached atomic.Bool
+}
+
+func (w *outputLimitWatch) RecordProviderUsage(facts providerusage.Facts) {
+	if w.inner != nil {
+		w.inner.RecordProviderUsage(facts)
+	}
+}
+
+func (w *outputLimitWatch) RecordOutputLimitReached() {
+	w.reached.Store(true)
+	if w.inner != nil {
+		w.inner.RecordOutputLimitReached()
 	}
 }

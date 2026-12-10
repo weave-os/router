@@ -441,7 +441,7 @@ func userPromptTextWithClientWrappers(content gjson.Result, normalizeKnownWrappe
 		if text == "" {
 			return true
 		}
-		if isClaudeCodeInjectedBlock(text) {
+		if IsClaudeCodeInjectedBlock(text) {
 			if !normalizeKnownWrappers {
 				return true
 			}
@@ -471,7 +471,7 @@ var claudeCodeInjectedBlockPrefixes = []string{
 	"</summary>\n<result>",
 }
 
-func isClaudeCodeInjectedBlock(text string) bool {
+func IsClaudeCodeInjectedBlock(text string) bool {
 	trimmed := strings.TrimLeft(text, " \t\r\n")
 	for _, prefix := range claudeCodeInjectedBlockPrefixes {
 		if strings.HasPrefix(trimmed, prefix) {
@@ -498,7 +498,7 @@ func leadingClaudeCodeInjectedBlockEnd(trimmed string) int {
 		}
 		return blockEnd
 	}
-	if !isClaudeCodeInjectedBlock(trimmed) {
+	if !IsClaudeCodeInjectedBlock(trimmed) {
 		return 0
 	}
 	openingTagEnd := strings.IndexByte(trimmed, '>')

@@ -688,12 +688,7 @@ func main() {
 	if escalationJudgeActiveEnabled && !escalationJudgeEnabled {
 		panic("ROUTER_ESCALATION_JUDGE_ACTIVE_ENABLED requires ROUTER_ESCALATION_JUDGE_ENABLED")
 	}
-	if escalationJudgeEnabled {
-		if escalationJudgeKey == "" {
-			panic("FIREWORKS_API_KEY is required when the escalation judge is enabled")
-		}
-		inferenceDeployment.EnabledOptionalPurposes = map[policy.Purpose]bool{policy.PurposeEscalationJudge: true}
-	}
+	autoModeReviewDefault, weaveFundedReviewLane := enableFireworksPurposes(&inferenceDeployment, escalationJudgeEnabled, escalationJudgeKey, envKeyedProviders)
 	if err := policy.DefaultRegistry().ValidateDeployment(inferenceDeployment); err != nil {
 		logger.Error("Invalid inference policy deployment; refusing to boot", "err", err)
 		panic(err)
@@ -907,6 +902,7 @@ func main() {
 		flags.KeyAllowedModelsHeader:                  boolDefault(allowedModelsHeader),
 		flags.KeyCCTaskToolsCrossVendor:               boolDefault(ccTaskToolsCrossVendor),
 		flags.KeyCCAutonomySystemAppend:               boolDefault(ccAutonomySystemAppend),
+		flags.KeyAutoModeReview:                       boolDefault(autoModeReviewDefault),
 		flags.KeyEarlyStopRedo:                        string(earlyStopRedo),
 		flags.KeyCCWorkspaceSystemAppend:              boolDefault(ccWorkspaceSystemAppend),
 		flags.KeyCommittedStreamArmDemotion:           boolDefault(committedStreamArmDemotion),
@@ -956,6 +952,8 @@ func main() {
 	ingressFormats.OpenAIResponsesBroad, ingressFormats.EscapeNormalize = openAIResponsesBroad, escapeNormalize
 	ingressFormats.CCOrchToolsCrossVendor, ingressFormats.CCTaskToolsCrossVendor = ccOrchToolsCrossVendor, ccTaskToolsCrossVendor
 	ingressFormats.CCAutonomySystemAppend, ingressFormats.CCWorkspaceSystemAppend = ccAutonomySystemAppend, ccWorkspaceSystemAppend
+	ingressFormats.AutoModeReviewDefault, ingressFormats.WeaveFundedReviewLane = autoModeReviewDefault, weaveFundedReviewLane
+	ingressFormats.AutoModeReviewer = newAutoModeReviewer(inferencePlans, inferenceExecutor, weaveFundedReviewLane, escalationJudgeKey)
 	seatUsage := postgres.NewSeatUsageRepo(pool)
 	usageObserver := newUsageObserver(logger, seatUsage)
 	if subscriptionRuntime != nil {

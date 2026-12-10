@@ -74,7 +74,7 @@
             "PolicyID": "main-openai-chat-completions",
             "PolicyRevision": "3",
             "Purpose": "openai_chat_completions",
-            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
+            "RegistryRevision": "sha256:8cf8a6e92faf325730aee2cff0acc676bf0ae219c1fadd3ae5111ebee5019e50"
           },
           "Target": {
             "CatalogID": "claude-haiku-4-5",
@@ -93,7 +93,7 @@
             "PolicyID": "main-openai-chat-completions",
             "PolicyRevision": "3",
             "Purpose": "openai_chat_completions",
-            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
+            "RegistryRevision": "sha256:8cf8a6e92faf325730aee2cff0acc676bf0ae219c1fadd3ae5111ebee5019e50"
           },
           "Target": {
             "CatalogID": "claude-haiku-4-5",
