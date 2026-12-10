@@ -1,0 +1,173 @@
+package proxy_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
+
+	"weave-os/router/internal/providers"
+	"weave-os/router/internal/providers/openai"
+	"weave-os/router/internal/router"
+)
+
+const terminalTextFirst = `{"id":"msg_a","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"First item. "}]}`
+const terminalTextSecond = `{"id":"msg_b","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Second item."}]}`
+const terminalReasoning = `{"id":"rs_a","type":"reasoning","summary":[{"type":"summary_text","text":"Working."}]}`
+
+func TestLabResponsesTerminalTextIntegrity(t *testing.T) {
+	for _, surface := range []string{"chat", "messages"} {
+		for _, fixture := range []string{"terminal_only", "fully_streamed", "mixed_text", "mixed_reasoning", "open_reasoning"} {
+			t.Run(surface+"/"+fixture, func(t *testing.T) {
+				observeTerminalText(t, surface, fixture)
+			})
+		}
+	}
+}
+
+func labTerminalFrames(fixture string) []string {
+	items := terminalTextFirst + "," + terminalTextSecond
+	frames := []string{`{"type":"response.created","response":{"id":"resp_fixture","status":"in_progress"}}`}
+	switch fixture {
+	case "fully_streamed", "mixed_text":
+		frames = append(frames, `{"type":"response.output_text.delta","item_id":"msg_a","output_index":0,"content_index":0,"delta":"First item. "}`,
+			`{"type":"response.output_item.done","output_index":0,"item":`+terminalTextFirst+`}`)
+	case "mixed_reasoning", "open_reasoning":
+		items = terminalReasoning + "," + terminalTextSecond
+		frames = append(frames, `{"type":"response.reasoning_summary_text.delta","item_id":"rs_a","output_index":0,"summary_index":0,"delta":"Working."}`)
+		if fixture == "mixed_reasoning" {
+			frames = append(frames, `{"type":"response.output_item.done","output_index":0,"item":`+terminalReasoning+`}`)
+		}
+	}
+	if fixture == "fully_streamed" {
+		frames = append(frames, `{"type":"response.output_text.delta","item_id":"msg_b","output_index":1,"content_index":0,"delta":"Second item."}`,
+			`{"type":"response.output_item.done","output_index":1,"item":`+terminalTextSecond+`}`)
+	}
+	return append(frames, `{"type":"response.completed","response":{"id":"resp_fixture","status":"completed","output":[`+items+`],"usage":{"input_tokens":40,"output_tokens":12}}}`)
+}
+
+func observeTerminalText(t *testing.T, surface, fixture string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var attempts, finalFrames atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		if r.URL.Path != "/v1/responses" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, frame := range labTerminalFrames(fixture) {
+			if !flushResponsesFrame(w, frame) {
+				return
+			}
+			if gjson.Get(frame, "type").String() == "response.completed" {
+				finalFrames.Add(1)
+			}
+		}
+	}))
+	defer upstream.Close()
+	adapter := openai.NewClientWithStallTimeouts("fixture", upstream.URL, time.Second, time.Second, time.Second)
+	svc := makeProxyService(router.Decision{Provider: providers.ProviderOpenAI, Model: reasoningProgressModel},
+		map[string]providers.Client{providers.ProviderOpenAI: adapter}).
+		WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderOpenAI: {}})
+
+	rec := httptest.NewRecorder()
+	var err error
+	if surface == "chat" {
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/chat/completions", strings.NewReader(chatToolTurnBody))
+		err = svc.ProxyOpenAIChatCompletion(ctx, []byte(chatToolTurnBody), rec, req)
+	} else {
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages", strings.NewReader(gatewayToolTurn))
+		err = svc.ProxyMessages(ctx, []byte(gatewayToolTurn), rec, req)
+	}
+	require.NoError(t, err)
+	got, end, usage := labReadText(rec.Body.String(), surface)
+	want := "First item. Second item."
+	if fixture == "mixed_reasoning" || fixture == "open_reasoning" {
+		want = "Second item."
+	}
+	inOrder := surface != "messages" || labBlocksInOrder(rec.Body.String())
+	proof, err := json.Marshal(map[string]any{
+		"fixture": fixture, "surface": surface, "upstream_attempts": attempts.Load(),
+		"upstream_terminal_events": finalFrames.Load(), "http_status": rec.Code,
+		"first_item_count": strings.Count(got, "First item."), "second_item_count": strings.Count(got, "Second item."),
+		"success_terminal": end, "reported_output_tokens": usage, "blocks_in_order": inOrder,
+	})
+	require.NoError(t, err)
+	t.Logf("LAB_STREAM %s", proof)
+	assert.EqualValues(t, 1, attempts.Load())
+	assert.EqualValues(t, 1, finalFrames.Load())
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.True(t, end)
+	assert.EqualValues(t, 12, usage)
+	assert.True(t, inOrder)
+	assert.Equal(t, strings.Count(want, "First item."), strings.Count(got, "First item."))
+	assert.Equal(t, 1, strings.Count(got, "Second item."))
+	assert.True(t, strings.HasSuffix(got, want), "client text must end with the complete fixture answer")
+}
+
+func labBlocksInOrder(stream string) bool {
+	open := int64(-1)
+	for _, line := range strings.Split(stream, "\n") {
+		data, ok := strings.CutPrefix(line, "data: ")
+		if !ok {
+			continue
+		}
+		index := gjson.Get(data, "index").Int()
+		switch gjson.Get(data, "type").String() {
+		case "content_block_start":
+			if open != -1 {
+				return false
+			}
+			open = index
+		case "content_block_stop":
+			if open != index {
+				return false
+			}
+			open = -1
+		}
+	}
+	return open == -1
+}
+
+func labReadText(stream, surface string) (string, bool, int64) {
+	var text strings.Builder
+	var done bool
+	var tokens int64
+	for _, line := range strings.Split(stream, "\n") {
+		data, ok := strings.CutPrefix(line, "data: ")
+		if !ok {
+			continue
+		}
+		if surface == "chat" {
+			if data == "[DONE]" {
+				done = true
+			}
+			text.WriteString(gjson.Get(data, "choices.0.delta.content").String())
+			if usage := gjson.Get(data, "usage.completion_tokens"); usage.Exists() {
+				tokens = usage.Int()
+			}
+		} else {
+			if gjson.Get(data, "type").String() == "message_stop" {
+				done = true
+			}
+			if gjson.Get(data, "delta.type").String() == "text_delta" {
+				text.WriteString(gjson.Get(data, "delta.text").String())
+			}
+			if usage := gjson.Get(data, "usage.output_tokens"); usage.Exists() {
+				tokens = usage.Int()
+			}
+		}
+	}
+	return text.String(), done, tokens
+}

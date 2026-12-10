@@ -355,14 +355,18 @@ func responsesEvent(eventType, data string) string {
 // small ones, then a function_call whose arguments stream in ~100-byte
 // deltas, then response.completed.
 func largeResponsesStream() string {
-	var body strings.Builder
+	var body, emitted strings.Builder
+	large := largeText(largeFrameBytes)
 	body.WriteString(responsesEvent("response.created", `{"type":"response.created","response":{"id":"resp_large","status":"in_progress","model":"gpt-5.5","output":[]}}`))
 	body.WriteString(responsesEvent("response.output_item.added", `{"type":"response.output_item.added","output_index":0,"item":{"id":"msg_large","type":"message","role":"assistant","status":"in_progress","content":[]}}`))
-	body.WriteString(responsesEvent("response.output_text.delta", `{"type":"response.output_text.delta","item_id":"msg_large","output_index":0,"content_index":0,"delta":"`+largeText(largeFrameBytes)+`"}`))
+	body.WriteString(responsesEvent("response.output_text.delta", `{"type":"response.output_text.delta","item_id":"msg_large","output_index":0,"content_index":0,"delta":"`+large+`"}`))
+	emitted.WriteString(large)
 	for i := 0; i < largeFixtureSmallFrames; i++ {
-		body.WriteString(responsesEvent("response.output_text.delta", `{"type":"response.output_text.delta","item_id":"msg_large","output_index":0,"content_index":0,"delta":"chunk `+strconv.Itoa(i)+` `+largeText(90)+`"}`))
+		piece := "chunk " + strconv.Itoa(i) + " " + largeText(90)
+		body.WriteString(responsesEvent("response.output_text.delta", `{"type":"response.output_text.delta","item_id":"msg_large","output_index":0,"content_index":0,"delta":`+strconv.Quote(piece)+`}`))
+		emitted.WriteString(piece)
 	}
-	body.WriteString(responsesEvent("response.output_item.done", `{"type":"response.output_item.done","output_index":0,"item":{"id":"msg_large","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"streamed"}]}}`))
+	body.WriteString(responsesEvent("response.output_item.done", `{"type":"response.output_item.done","output_index":0,"item":{"id":"msg_large","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":`+strconv.Quote(emitted.String())+`}]}}`))
 	body.WriteString(responsesEvent("response.output_item.added", `{"type":"response.output_item.added","output_index":1,"item":{"id":"fc_large","type":"function_call","call_id":"call_large","name":"write_file","arguments":"","status":"in_progress"}}`))
 	// The arguments are plain ASCII, for which strconv.Quote is a valid JSON
 	// string encoding.
