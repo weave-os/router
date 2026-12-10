@@ -32,6 +32,7 @@ func WithSubscriberAllowance(svc *entitlement.Service, coverage credentials.Subs
 			abortBillingUnavailable(c)
 			return
 		}
+		writeAllowanceHeaders(c.Writer.Header(), admission)
 
 		if admission.Plan != "" {
 			c.Request = c.Request.WithContext(entitlement.WithProductScope(c.Request.Context(), admission.Plan))

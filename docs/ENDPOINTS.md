@@ -42,3 +42,11 @@ Routed non-stream responses include `x-router-cost-usd`,
 responses cannot carry the final cost in HTTP headers because headers flush
 before usage is known; stream clients should read the `weave_cost` object on
 the final Anthropic `message_delta` usage event.
+
+Responses to Max and Boost subscribers also report the included allowance left
+before the turn: `x-router-allowance-plan` (`max` or `boost`), and for each of
+the `monthly`, `weekly` and `six-hour` windows
+`x-router-allowance-<window>-remaining-usd` (US dollars, six decimals, never
+below zero) and `x-router-allowance-<window>-resets-at` (RFC 3339 UTC). They
+are sent before the body, so streaming responses carry them too. Callers
+without a subscriber entitlement get none of them.
