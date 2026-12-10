@@ -71,6 +71,15 @@ describe("ROUTER_TURN_TYPE_SERIES_CONFIGS", () => {
         RouterTurnType.Work,
       ].sort(),
     );
-    expect(ROUTER_TURN_TYPE_SERIES_CONFIGS[RouterTurnType.Work].label).toBe("Your work");
+    expect(
+      Object.fromEntries(
+        Object.entries(ROUTER_TURN_TYPE_SERIES_CONFIGS).map(([key, config]) => [key, config.label]),
+      ),
+    ).toEqual({
+      [RouterTurnType.Background]: "Background (compaction, titles, recaps)",
+      [RouterTurnType.SubAgents]: "Sub-agents",
+      [RouterTurnType.Unclassified]: "Unclassified",
+      [RouterTurnType.Work]: "Your work",
+    });
   });
 });

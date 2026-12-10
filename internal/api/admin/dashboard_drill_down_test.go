@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -101,5 +102,30 @@ func TestDrillDownPeopleGroupsSessionsAndSortsByCost(t *testing.T) {
 	}
 	if got := sessions[0].Models[0]; got.CatalogCostUSD != 0 || got.SubscriptionRequests != 2 {
 		t.Fatalf("subscription pair = %+v, want zero billed cost and 2 subscription requests", got)
+	}
+}
+
+func TestDrillDownPeopleMergesTurnTypesOfOneModel(t *testing.T) {
+	at := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	work := drillDownRow("pricey", "s1", "claude-haiku-4-5", at, 3, false)
+	work.TurnType = string(turntype.MainLoop)
+	work.Providers = []string{"anthropic"}
+	compaction := drillDownRow("pricey", "s1", "claude-haiku-4-5", at.Add(time.Hour), 1, false)
+	compaction.TurnType = string(turntype.Compaction)
+	compaction.Providers = []string{"bedrock"}
+	other := drillDownRow("pricey", "s1", "gpt-5", at, 2, false)
+
+	people := drillDownPeople([]turnrecord.TelemetryDrillDownRow{work, compaction, other})
+
+	models := people[0].Sessions[0].Models
+	if len(models) != 2 {
+		t.Fatalf("models = %+v, want one entry per model pair, not per turn type", models)
+	}
+	merged := models[0]
+	if merged.DecisionModel != "claude-haiku-4-5" || merged.Requests != 4 || merged.CatalogCostUSD != 4 {
+		t.Fatalf("merged = %+v, want both turn types summed into one entry", merged)
+	}
+	if !slices.Equal(merged.Providers, []string{"anthropic", "bedrock"}) {
+		t.Fatalf("providers = %v, want the union of both turn types", merged.Providers)
 	}
 }

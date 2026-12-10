@@ -38,7 +38,7 @@ func TestDashboardFactsGroupByTurnTypeAgainstPostgres(t *testing.T) {
 		assert.NoError(t, exec(context.WithoutCancel(ctx), "DELETE FROM router.model_router_installations WHERE id = $1", installation))
 	})
 
-	for _, turnType := range []string{"main_loop", "tool_result", "compaction", ""} {
+	for _, turnType := range []string{"main_loop", "tool_result", "compaction", "", "legacy"} {
 		require.NoError(t, repo.InsertRequestTelemetry(ctx, turnrecord.InsertTelemetryParams{
 			InstallationID:     installation.String(),
 			RequestID:          uuid.NewString(),
@@ -57,6 +57,9 @@ func TestDashboardFactsGroupByTurnTypeAgainstPostgres(t *testing.T) {
 		}))
 	}
 
+	// Rows written before the turn_type column existed hold NULL, not ''.
+	require.NoError(t, exec(ctx, "UPDATE router.model_router_request_telemetry SET turn_type = NULL WHERE installation_id = $1 AND turn_type = 'legacy'", installation))
+
 	facts, err := repo.GetTelemetryDashboardFacts(ctx, installation.String(), from, to, "day")
 	require.NoError(t, err)
 
@@ -64,7 +67,7 @@ func TestDashboardFactsGroupByTurnTypeAgainstPostgres(t *testing.T) {
 	for _, fact := range facts {
 		byTurnType[fact.TurnType] += fact.RequestCount
 	}
-	assert.Equal(t, map[string]int64{"main_loop": 1, "tool_result": 1, "compaction": 1, "": 1}, byTurnType)
+	assert.Equal(t, map[string]int64{"main_loop": 1, "tool_result": 1, "compaction": 1, "": 2}, byTurnType)
 
 	drillDown, err := repo.GetTelemetryDashboardDrillDown(ctx, installation.String(), from, to)
 	require.NoError(t, err)

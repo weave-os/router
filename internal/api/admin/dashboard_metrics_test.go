@@ -96,13 +96,19 @@ func TestComparisonCostPricesAutoEfficientTurnsAtItsOwnModel(t *testing.T) {
 }
 
 func TestTurnTypeLabelsCoverEveryDetectedTurnType(t *testing.T) {
+	want := map[turntype.TurnType]string{
+		turntype.MainLoop:         turnTypeWork,
+		turntype.ToolResult:       turnTypeWork,
+		turntype.SubAgentDispatch: turnTypeSubAgents,
+		turntype.Compaction:       turnTypeBackground,
+		turntype.Probe:            turnTypeBackground,
+		turntype.TitleGen:         turnTypeBackground,
+		turntype.Recap:            turnTypeBackground,
+		turntype.Classifier:       turnTypeBackground,
+	}
 	for _, turnType := range turntype.All() {
-		label, ok := turnTypeLabels[turnType]
-		if !ok {
-			t.Fatalf("turn type %q has no activity label; add it to turnTypeLabels", turnType)
-		}
-		if label != turnTypeWork && label != turnTypeSubAgents && label != turnTypeBackground {
-			t.Fatalf("turn type %q maps to %q, want one of the activity labels", turnType, label)
+		if got := turnTypeLabel(string(turnType)); got != want[turnType] {
+			t.Fatalf("turn type %q maps to %q, want %q; add it to turnTypeLabels and this table", turnType, got, want[turnType])
 		}
 	}
 	if got := turnTypeLabel(""); got != turnTypeUnclassified {
