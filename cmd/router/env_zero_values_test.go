@@ -27,7 +27,7 @@ func TestConfiguredByokFeeRate(t *testing.T) {
 		t.Setenv("BYOK_FEE_RATE", raw)
 		rate, err := configuredByokFeeRate()
 		require.NoError(t, err)
-		assert.Equal(t, want, rate)
+		assert.InDelta(t, want, rate, 0)
 	}
 }
 
