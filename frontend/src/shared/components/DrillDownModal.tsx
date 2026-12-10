@@ -1,6 +1,6 @@
 "use client";
 
-import { format } from "date-fns";
+import { format, isValid } from "date-fns";
 
 import { isUnavailable } from "../data/availability";
 import {
@@ -29,6 +29,11 @@ function formatUSD(v: number) {
   if (v === 0) return "$0.00";
   if (Math.abs(v) < 0.01) return `$${v.toFixed(4)}`;
   return `$${v.toFixed(2)}`;
+}
+
+function formatRequestTime(timestamp: string) {
+  const date = new Date(timestamp);
+  return isValid(date) ? format(date, "yyyy-MM-dd h:mmaaa") : "Unknown time";
 }
 
 /** Provider name → display label + Tailwind classes for the badge. Mirrors
@@ -202,7 +207,7 @@ export function DrillDownModal({
                       className="border-border/50 border-t hover:bg-muted/30"
                     >
                       <td className="whitespace-nowrap px-4 py-3">
-                        {format(new Date(r.timestamp), "yyyy-MM-dd h:mmaaa")}
+                        {formatRequestTime(r.timestamp)}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3">
                         {r.user_email === "" ? (
