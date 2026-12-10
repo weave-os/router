@@ -1,0 +1,61 @@
+internal/proxy/turn_admission.go
+  s_5130bcf2d0c57b::t_ec64d0d68bac0e 26,28,31-32
+cmd/router/content_capture_config.go
+  s_5130bcf2d0c57b::t_999783bd686443 4,6,9,12,18-34,36-42
+  s_5130bcf2d0c57b::t_b72dfe8273c98a 5,7-8,10,14,35,43-55
+internal/proxy/openai_chat_entrypoint.go
+  s_5130bcf2d0c57b::t_ec64d0d68bac0e 76,132
+cmd/router/main.go
+  s_5130bcf2d0c57b::t_b72dfe8273c98a 986,1107
+  s_5130bcf2d0c57b::t_889bf7c96bd4db 738-739
+docs/CONFIGURATION.md
+  s_5130bcf2d0c57b::t_3c6c714ca71452 1429-1431,1435,1437,1449-1453
+internal/requestcontext/content_logging.go
+  s_5130bcf2d0c57b::t_ec64d0d68bac0e 12-13
+internal/proxy/capture_privacy_internal_test.go
+  s_5130bcf2d0c57b::t_893562a1a5fa2e 1-8,10-23,26-62,105-107
+  s_5130bcf2d0c57b::t_889bf7c96bd4db 9,63-104
+  s_5130bcf2d0c57b::t_3c6c714ca71452 24-25
+internal/proxy/messages_finish_turn.go
+  s_5130bcf2d0c57b::t_ec64d0d68bac0e 364
+cmd/router/content_capture_config_test.go
+  s_5130bcf2d0c57b::t_cef69b28c0675d 1-57
+internal/proxy/messages_entrypoint.go
+  s_5130bcf2d0c57b::t_ec64d0d68bac0e 104
+internal/proxy/chat_finish_turn.go
+  s_5130bcf2d0c57b::t_ec64d0d68bac0e 299
+internal/requestcontext/README.md
+  s_5130bcf2d0c57b::t_3c6c714ca71452 75-76
+internal/telemetry/iolog/log_io.go
+  s_5130bcf2d0c57b::t_ec64d0d68bac0e 4,8,37-40
+internal/proxy/turn_logs_internal_test.go
+  s_5130bcf2d0c57b::t_ec64d0d68bac0e 59-62,221-222,326,335,339,349,356
+  s_5130bcf2d0c57b::t_3c6c714ca71452 283-302
+  s_5130bcf2d0c57b::t_109075089928a2 239,309
+internal/proxy/deps.go
+  s_5130bcf2d0c57b::t_ec64d0d68bac0e 42,86
+internal/proxy/turn_logs.go
+  s_5130bcf2d0c57b::t_ec64d0d68bac0e 81-82,218,225,227
+internal/proxy/gemini.go
+  s_5130bcf2d0c57b::t_ec64d0d68bac0e 86
+internal/proxy/messages_pre_route.go
+  s_5130bcf2d0c57b::t_ec64d0d68bac0e 102
+internal/requestcontext/semantics_test.go
+  s_5130bcf2d0c57b::t_a3f2c7a6b4ebe9 13,15-16
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "31a56a04b894bfc76cbb90bf3df0b9a36a5fd8e4",
+  "prompts": {},
+  "sessions": {
+    "s_5130bcf2d0c57b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "49c113b9-38a8-4f35-89a9-7e9543bb7586",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}
