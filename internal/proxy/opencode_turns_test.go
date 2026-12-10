@@ -136,6 +136,9 @@ const (
 	openCodeHeaderlessTitleBody = `{"model":"auto","stream":false,"input":[
 		{"role":"system","content":"You are a title generator. You output ONLY a thread title. Nothing else.\n\n<task>\nGenerate a brief title that would help the user find this conversation later."},
 		{"role":"user","content":"who are you?"}]}`
+	openCodeNamingTitleBody = `{"model":"auto","stream":false,"input":[
+		{"type":"message","role":"developer","content":"You name conversations so the user can find them later in a list of past sessions.\n\nReply with a title for it and nothing else."},
+		{"type":"message","role":"user","content":[{"type":"input_text","text":"Here is the first message of the conversation:\n\n<message>\nhow is auth implemented in this codebase?\n</message>\n\nReply with only the title."}]}]}`
 )
 
 func headerlessSender(t *testing.T, svc *proxy.Service, clientApp string) func(body string) *httptest.ResponseRecorder {
@@ -175,6 +178,19 @@ func TestService_OpenCodeHeaderlessTitleScoresWithoutTouchingThePin(t *testing.T
 
 	assert.Equal(t, 3, fr.routeCalls, "each title must be scored independently of the conversation pin")
 	assert.Len(t, store.upserts, 1, "title generation must not anchor a pin")
+}
+
+func TestService_OpenCodeNamingPromptScoresWithoutMarkerOrPin(t *testing.T) {
+	store := newFakePinStore()
+	store.persistUpserts = true
+	fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderOpenAI, Model: openCodeScoredTitleModel, Reason: "cluster"}}
+	send := headerlessSender(t, newOpenCodeTurnSvc(fr, store), requestcontext.ClientAppOpencode)
+
+	rec := send(openCodeNamingTitleBody)
+
+	assert.Equal(t, openCodeScoredTitleModel, rec.Header().Get(requestcontext.HeaderRouterModel))
+	assert.NotContains(t, rec.Body.String(), "Weave Router", "a routing marker would become the session title")
+	assert.Empty(t, store.upserts, "title generation must not anchor a pin")
 }
 
 // The title-agent prompt is only trusted from OpenCode: another client sending
