@@ -18,7 +18,7 @@ import (
 
 const blindExperimentPublicDecisionReason = "cluster_argmax"
 
-const automaticProbeModel = "auto"
+const automaticProbeModel = router.ModelAutomaticAlias
 
 var ErrPassthroughModelUnknown = errors.New("passthrough requested model is not a known model")
 

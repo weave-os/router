@@ -263,10 +263,15 @@ mode.
   `421 misdirected_serving_channel`. A rejected body (`400`, or `413` over
   32 MB) is always `invalid_request`; so is a body without `model` or with
   no `messages` (no `input` on `/v1/route/responses`), and a Responses body
-  the router cannot read. A `model` that is not a `weave-*` routing model is
-  `403 routing_model_not_permitted` rather than being silently re-routed.
+  the router cannot read. A `model` that is neither `auto` nor a `weave-*`
+  routing model is `403 routing_model_not_permitted` rather than being
+  silently re-routed.
   Routing failures are `503 no_decision`,
-  so the caller falls back to its default model. In `full` mode, and for
+  so the caller falls back to its default model. When Weave credits are off
+  and none of the organization's own keys or plans can serve the request, the
+  decision is `402 weave_credits_disabled`, the same refusal normal serving
+  returns, with `x-should-retry: false`. The caller should surface it rather
+  than fall back, because no retry can fund the turn. In `full` mode, and for
   refusals written before the organization's flag overrides load (an invalid
   key, a gateway surface or hop refusal), errors keep their existing body and
   a nested `error` object gains `error.code` (its `type`, or `no_decision` /
