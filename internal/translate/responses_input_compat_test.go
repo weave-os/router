@@ -74,3 +74,22 @@ func TestConvertResponsesToChatCompletions_PortableInputImageProjectsWithoutNati
 	require.NoError(t, err)
 	assert.Equal(t, 1, env.ImageCount())
 }
+
+func TestConvertResponsesToChatCompletions_ObjectMessageContentRequiresNativeResponses(t *testing.T) {
+	body := []byte(`{
+		"model": "weave-auto",
+		"input": [{
+			"type": "message",
+			"role": "user",
+			"content": {"type": "input_file", "file_id": "file_123"}
+		}]
+	}`)
+
+	converted, err := translate.ConvertResponsesToChatCompletions(body)
+	require.NoError(t, err)
+	assert.True(t, converted.Requirements.NativeOnly)
+	assert.True(t, converted.Requirements.Files)
+	require.Len(t, converted.Report, 1)
+	assert.Equal(t, "responses_message_content_native_only", converted.Report[0].Code)
+	assert.Equal(t, "input.0.content", converted.Report[0].Path)
+}
