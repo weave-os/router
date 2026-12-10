@@ -61,6 +61,33 @@ func concatDelta(chunks []gjson.Result, field string) string {
 	return sb.String()
 }
 
+func TestResponsesToOpenAIChatWriter_RecoversTerminalReasoningAfterText(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		events string
+	}{
+		{name: "terminal only"},
+		{name: "already streamed", events: `data: {"type":"response.reasoning_summary_text.delta","output_index":0,"delta":"Summary."}` + "\n\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			w := translate.NewResponsesToOpenAIChatWriter(rec, "gpt-5.6-luna", nil)
+			require.NoError(t, w.Prelude(true))
+			const answerEvent = `data: {"type":"response.output_text.delta","output_index":1,"content_index":0,"delta":"Answer"}` + "\n\n"
+			const terminalEvent = `data: {"type":"response.completed","response":{"status":"completed","output":[{"type":"reasoning","summary":[{"type":"summary_text","text":"Summary."}]},{"type":"message","content":[{"type":"output_text","text":"Answer"}]}]}}` + "\n\n"
+			_, err := w.Write([]byte(tt.events + answerEvent))
+			require.NoError(t, err)
+			require.Contains(t, rec.Body.String(), `"content":"Answer"`)
+			_, err = w.Write([]byte(terminalEvent))
+			require.NoError(t, err)
+			require.NoError(t, w.Finalize())
+			chunks := chatChunks(t, rec.Body.String())
+			require.Equal(t, "Answer", concatDelta(chunks, "content"))
+			require.Equal(t, "Summary.", concatDelta(chunks, "reasoning_content"))
+		})
+	}
+}
+
 // A streaming chat client must see text, reasoning, tool calls, usage, and
 // [DONE] — the full translated Responses stream as chat chunks.
 func TestResponsesToOpenAIChatWriter_StreamingClient(t *testing.T) {

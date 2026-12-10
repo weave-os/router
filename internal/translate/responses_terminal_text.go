@@ -3,7 +3,6 @@ package translate
 import "github.com/tidwall/gjson"
 
 func (t *ResponsesToOpenAIChatWriter) emitTerminalOutput(resp gjson.Result) error {
-	started := t.lifecycle.OutputStarted()
 	for index, item := range resp.Get("output").Array() {
 		switch responsesItemType(item.Get("type").String()) {
 		case responsesMessageItem:
@@ -11,7 +10,7 @@ func (t *ResponsesToOpenAIChatWriter) emitTerminalOutput(resp gjson.Result) erro
 				return err
 			}
 		case responsesReasoningItem:
-			if _, emitted := t.reasoningItems[index]; !emitted && !started {
+			if _, emitted := t.reasoningItems[index]; !emitted {
 				if err := t.emitReasoningDelta(index, joinReasoningSummary(item.Get("summary"))); err != nil {
 					return err
 				}
