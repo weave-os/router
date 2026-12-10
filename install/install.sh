@@ -332,7 +332,7 @@ spin_log=""
 jq_download_tmp=""
 ensure_secret_mode() {
   if [ -e "$1" ] || [ -L "$1" ]; then
-    [ -f "$1" ] || { err "Not a regular file: $1"; return "$EXIT_SECRET_WRITE"; }
+    if [ -L "$1" ] || [ ! -f "$1" ]; then err "Not a regular file: $1"; return "$EXIT_SECRET_WRITE"; fi
     chmod 600 "$1" || { err "Cannot set mode 600 on $1"; return "$EXIT_SECRET_WRITE"; }
   fi
 }
@@ -7976,6 +7976,7 @@ if [ "$target" = "codex" ]; then
     refuse_if_symlink "$gitignore"
     for entry in \
       ".codex/config.toml" \
+      ".codex/config.toml.weave-tmp.*" \
       ".codex/weave-status.sh" \
       ".codex/weave-directive.sh" \
       ".codex/.weave-router-disabled" \
@@ -8430,6 +8431,7 @@ if [ "$target" = "pi" ]; then
     refuse_if_symlink "$gitignore"
     for entry in \
       ".pi/models.json" \
+      ".pi/models.json.weave-tmp.*" \
       ".pi/settings.json" \
       ".pi/.weave_router_key"
     do
