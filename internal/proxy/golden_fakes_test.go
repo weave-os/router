@@ -320,6 +320,9 @@ func (s *goldenPinStore) UpdateUsage(_ context.Context, key [sessionpin.SessionK
 	if !ok || p.Strategy != usage.Strategy {
 		return nil
 	}
+	if !usage.ReplacesTurnEndedAt.IsZero() && (!p.LastTurnEndedAt.Equal(usage.ReplacesTurnEndedAt) || p.LastServedModel != usage.ReplacesServedModel) {
+		return sessionpin.ErrUsageSuperseded
+	}
 	p.HasEverSwitched = p.HasEverSwitched || usage.SessionEverSwitched ||
 		(p.LastServedModel != "" && p.LastServedModel != usage.ServedModel) ||
 		(usage.PriorServedModel != "" && usage.PriorServedModel != usage.ServedModel)

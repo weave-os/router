@@ -53,6 +53,7 @@ func runFallbackBandScenario(t *testing.T, band string) {
 	require.Equal(t, openModelFlash, first.Model)
 	require.NotEmpty(t, first.UsageToken)
 	require.Eventually(t, func() bool { return store.historyRow().LastServedModel != "" }, 2*time.Second, 10*time.Millisecond)
+	require.Equal(t, band, store.historyRow().PolicyGroup, "the decided band must reach the history row")
 
 	report := router.RouteUsageReport{Model: openModelKimi, InputTokens: 9300, CacheReadInputTokens: 9000, OutputTokens: 450}
 	applied, err := proxy.NewRouteUsageRecorder(svc).RecordRouteUsage(ctx, first.UsageToken, report)

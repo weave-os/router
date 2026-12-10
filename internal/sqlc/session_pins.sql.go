@@ -1119,7 +1119,7 @@ type UpsertSessionPinParams struct {
 // stored one, and a model or strategy change without a group clears it.
 // The pin-sticky arm-selector guard compares it against the fresh decision's
 // group, so a stale group must never survive onto a different pinned model.
-// UpdateSessionPinUsage also clears it on a history row when a usage report names a different served model.
+// UpdateSessionPinUsage can also clear it on a history row; see the comment above that query.
 //
 // pinned_effort always takes the incoming value: it belongs to the pinned
 // model, so a rewrite that carries no level intentionally clears it.

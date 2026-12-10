@@ -47,14 +47,16 @@ func (s *historyPinStore) Upsert(_ context.Context, p sessionpin.Pin) error {
 func (s *historyPinStore) UpdateUsage(_ context.Context, key [sessionpin.SessionKeyLen]byte, role string, usage sessionpin.Usage) error {
 	s.roles = append(s.roles, role)
 	s.usage = append(s.usage, usage)
-	// Simplified UpdateSessionPinUsage (no turn-order checks): writes the usage
-	// columns and last_served_model, and clears the band on a history row when
-	// ClearPolicyGroup is set.
+	// Simplified UpdateSessionPinUsage: writes the usage columns and
+	// last_served_model without turn-order checks, and clears the band on a
+	// history row only when ClearPolicyGroup is set and the write does not move
+	// the turn end backwards.
 	rowKey := historyRowKey{key, role}
 	if row, ok := s.pins[rowKey]; ok {
+		prevEnded := row.LastTurnEndedAt
 		row.LastInputTokens, row.LastCachedReadTokens, row.LastCachedWriteTokens, row.LastOutputTokens = usage.InputTokens, usage.CachedReadTokens, usage.CachedWriteTokens, usage.OutputTokens
 		row.LastTurnEndedAt, row.LastServedModel = usage.EndedAt, usage.ServedModel
-		if usage.ClearPolicyGroup && row.Model == "" {
+		if usage.ClearPolicyGroup && row.Model == "" && (prevEnded.IsZero() || !usage.EndedAt.Before(prevEnded)) {
 			row.PolicyGroup = ""
 		}
 		s.pins[rowKey] = row
