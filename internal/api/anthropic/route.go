@@ -40,10 +40,11 @@ type routeInputShape struct {
 	reasoningOff                   string
 	writeError                     func(c *gin.Context, status int, errType, message string)
 	fullFormatRequiresConversation bool
+	invalidTool                    func(body []byte) (string, bool)
 }
 
 var (
-	anthropicRouteInput = routeInputShape{conversationPath: "messages", conversationName: "message", reasoningOffPath: "thinking.type", reasoningOff: string(router.RouteThinkingDisabled), writeError: writeAnthropicError}
+	anthropicRouteInput = routeInputShape{conversationPath: "messages", conversationName: "message", reasoningOffPath: "thinking.type", reasoningOff: string(router.RouteThinkingDisabled), writeError: writeAnthropicError, invalidTool: toolMissingInputSchema}
 	openAIRouteInputs   = map[router.TranslationEndpoint]routeInputShape{
 		router.EndpointOpenAIChat:      {conversationPath: "messages", conversationName: "message", reasoningOffPath: "reasoning_effort", reasoningOff: "none", writeError: writeOpenAIRouteError, fullFormatRequiresConversation: true},
 		router.EndpointOpenAIResponses: {conversationPath: "input", conversationName: "input item", reasoningOffPath: "reasoning.effort", reasoningOff: "none", writeError: writeOpenAIRouteError, fullFormatRequiresConversation: true},
@@ -97,6 +98,13 @@ func routeHandler(route routeFunc, shape routeInputShape, authSvc *auth.Service,
 		if !compact && shape.fullFormatRequiresConversation && !shape.hasConversation(body) {
 			fail(http.StatusBadRequest, "invalid_request_error", middleware.RouteErrorInvalidRequest, "Request body must include at least one "+shape.conversationName+".")
 			return
+		}
+
+		if shape.invalidTool != nil {
+			if name, invalid := shape.invalidTool(body); invalid {
+				fail(http.StatusBadRequest, "invalid_request_error", middleware.RouteErrorInvalidRequest, "tool "+name+" is missing input_schema")
+				return
+			}
 		}
 
 		body, err := withoutUpstreamGatewayEndUser(c.Request.Context(), body)

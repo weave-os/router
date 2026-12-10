@@ -769,3 +769,17 @@ func TestMessagesHandler_ServerToolWithoutInputSchemaPassesValidation(t *testing
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.NotNil(t, proxySvc.body, "a built-in server tool needs no input_schema and must pass")
 }
+
+func TestRouteHandler_ToolWithoutInputSchemaReturns400LikeMessages(t *testing.T) {
+	svc := newTestService(&fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-haiku-4-5"}}, "", nil)
+	engine := routeEngine(svc)
+	body := `{"model":"claude-sonnet-4-5","max_tokens":4096,"messages":[{"role":"user","content":"go"}],"tools":[{"name":"Read","description":"read a file"}]}`
+
+	rec := httptest.NewRecorder()
+	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/route", bytes.NewReader([]byte(body))))
+
+	require.Equal(t, http.StatusBadRequest, rec.Code, "/v1/route must reject the same tool declarations /v1/messages rejects")
+	errObj := errorEnvelope(t, rec.Body.Bytes())
+	assert.Equal(t, "invalid_request_error", errObj["type"])
+	assert.Contains(t, errObj["message"], "input_schema")
+}
