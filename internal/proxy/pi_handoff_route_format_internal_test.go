@@ -93,9 +93,6 @@ func fillExported(v reflect.Value, path string, onPath map[reflect.Type]bool) []
 		}
 		return unfilled
 	case reflect.Slice:
-		if v.Type().Elem().Kind() == reflect.Func {
-			return nil
-		}
 		v.Set(reflect.MakeSlice(v.Type(), 1, 1))
 		return fillExported(v.Index(0), path+".0", onPath)
 	case reflect.Map:
@@ -116,6 +113,9 @@ func fillExported(v reflect.Value, path string, onPath map[reflect.Type]bool) []
 		var unfilled []string
 		for i := range v.NumField() {
 			if field := v.Type().Field(i); field.IsExported() {
+				if field.Tag.Get("json") == "-" {
+					continue
+				}
 				unfilled = append(unfilled, fillExported(v.Field(i), path+"."+field.Name, onPath)...)
 			}
 		}
