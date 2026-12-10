@@ -2,12 +2,19 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"net/http"
+
+	"weave-os/router/internal/billing"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/inference"
+	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router/candidates"
+	"weave-os/router/internal/router/eligibility"
+	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/subscriptions/entitlement"
+	"weave-os/router/internal/translate"
 )
 
 func fallbackFor(s *Service) dispatch.Fallback {
@@ -83,6 +90,48 @@ func (subscriptionCoverage) EligibilityRefusal(ctx context.Context, model string
 
 func (subscriptionCoverage) PoolExhausted(ctx context.Context) error {
 	return credentials.SubscriptionPoolExhausted(ctx)
+}
+
+func (subscriptionCoverage) MayTryAlternative(ctx context.Context, err error) bool {
+	if err == nil || nonAlternativeError(err) {
+		return false
+	}
+	var abort dispatch.Abort
+	if errors.As(err, &abort) {
+		return subscriptionAlternativePoolError(ctx, abort.Err)
+	}
+	if subscriptionAlternativePoolError(ctx, err) {
+		return true
+	}
+	return providers.IsRetryable(err)
+}
+
+func nonAlternativeError(err error) bool {
+	return isContextOverflow(err) ||
+		policy.IsPolicyRejection(err) ||
+		errors.Is(err, eligibility.ErrModelIneligible) ||
+		errors.Is(err, credentials.ErrClaudeEnterpriseSubscriptionUnavailable) ||
+		errors.Is(err, credentials.ErrSubscriptionClientAppRefused) ||
+		errors.Is(err, credentials.ErrWeaveCreditsDisabled) ||
+		errors.Is(err, dispatch.ErrAuthorizationDenied) ||
+		errors.Is(err, dispatch.ErrDispatchWithoutPurpose) ||
+		errors.Is(err, dispatch.ErrTargetMismatch) ||
+		errors.Is(err, dispatch.ErrProviderNotConfigured) ||
+		errors.Is(err, ErrProviderNotConfigured) ||
+		errors.Is(err, providers.ErrNotImplemented) ||
+		errors.Is(err, billing.ErrUserMonthlySpendLimitReached) ||
+		errors.Is(err, billing.ErrSpendLimitCheckUnavailable) ||
+		translate.IsIntrinsicallyIncompatible(err)
+}
+
+func subscriptionAlternativePoolError(ctx context.Context, err error) bool {
+	return credentials.IsSubscriptionPoolError(err) ||
+		credentials.SubscriptionLaneRefused(err) ||
+		credentials.CodexSubscriptionModelRejected(err) ||
+		credentials.AnthropicSubscriptionModelRejected(err) ||
+		credentials.CodexOAuthCredentialRejected(err) ||
+		credentials.AnthropicOAuthCredentialRejected(err) ||
+		credentials.AnthropicClientAppRefused(ctx, err)
 }
 
 type subscriptionLanes struct{ s *Service }
