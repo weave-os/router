@@ -1221,27 +1221,32 @@ write_codex_config() {
   fi
 
   # On Windows the hooks run through .cmd wrappers pinned to Git for Windows'
-  # bash; resolve that launcher once, before the classifier's jq/health check,
-  # so a missing one fails or skips before anything else happens. Without a
-  # launcher no hook can be registered, so the whole hooks path -- wrappers,
-  # registrations and the features.hooks line -- is switched off here.
-  local git_bash=""
-  if [ "$codex_hooks_enabled" = "true" ] && codex_windows_host \
-     && ! git_bash="$(codex_git_bash_launcher)"; then
-    if [ "${WEAVE_CAPTURE_LLM_CLASSIFIER:-}" = "1" ]; then
-      err "Classifier opt-in requires managed Codex lifecycle hooks; no usable Git Bash found for .cmd wrappers on this Windows host."
-      return 1
+  # bash. Resolve the launcher and render both registered commands here, once,
+  # before the classifier's jq/health check: a missing launcher or a hook path
+  # that cannot be represented safely skips the whole hooks path -- wrappers,
+  # registrations and the features.hooks line -- while routing still installs.
+  # jq is bootstrapped only when hooks will actually be registered.
+  local status_command="$codex_status_file" directive_command="$codex_directive_file"
+  local git_bash="" skip_reason=""
+  if [ "$codex_hooks_enabled" = "true" ] && codex_windows_host; then
+    if ! git_bash="$(codex_git_bash_launcher)"; then
+      skip_reason='No usable Git Bash found for Codex hooks on this Windows host'
+    elif ! status_command="$(codex_windows_hook_command "$codex_status_file")"; then
+      skip_reason='Cannot safely represent the Codex status wrapper path in a Windows hook command'
+    else
+      directive_command="$(codex_windows_hook_command "$codex_directive_file")" || directive_command=''
     fi
-    warn "No usable Git Bash found for Codex hooks on this Windows host; skipping hook registration. Routing is still enabled."
-    codex_hooks_enabled="false"
-    hook_feature_line=""
-  fi
-
-  # The helpers need jq at run time; bootstrap it only when this run actually
-  # installs hooks, and only on install/update -- status, off and on never
-  # download, and neither do explicitly disabled or conflicting hook settings.
-  if [ -n "$git_bash" ]; then
-    case "$mode" in install|update) ensure_jq ;; esac
+    if [ -n "$skip_reason" ]; then
+      if [ "${WEAVE_CAPTURE_LLM_CLASSIFIER:-}" = "1" ]; then
+        err "Classifier opt-in requires managed Codex lifecycle hooks: $skip_reason."
+        return 1
+      fi
+      warn "$skip_reason; skipping hook registration. Routing is still enabled."
+      codex_hooks_enabled="false"
+      hook_feature_line=""
+    else
+      case "$mode" in install|update) ensure_jq ;; esac
+    fi
   fi
 
   if [ "${WEAVE_CAPTURE_LLM_CLASSIFIER:-}" = "1" ]; then
@@ -1310,32 +1315,19 @@ write_codex_config() {
   esac
 
   if [ "$codex_hooks_enabled" = "true" ]; then
-    # The registered command is the helper path on POSIX and the .cmd
-    # wrapper line on Windows; both are decided here, once, before any
-    # registration is rendered. On Windows the status wrapper is required --
-    # without it no hook can run, so a wrapper failure aborts the rewrite --
-    # while the directive wrapper is optional: its absence only drops the
-    # local-toggle hook, which the skills still cover. A missing launcher
-    # already cleared codex_hooks_enabled above, so this whole block is
-    # skipped: a bare .sh path is not a valid Codex hook command on Windows.
-    local status_command="$codex_status_file" directive_command="$codex_directive_file"
+    # The registered commands were decided once, up front: the helper paths
+    # on POSIX, the rendered .cmd wrapper lines on Windows (directive_command
+    # stays empty when its path cannot be represented). On Windows the status
+    # wrapper is required -- without it no hook can run, so a wrapper failure
+    # aborts the rewrite -- while the directive wrapper is optional: its
+    # absence only drops the local-toggle hook, which the skills still cover.
     if [ -n "$git_bash" ]; then
-      local rendered_status rendered_directive
-      # Render both commands before touching the filesystem: an unsafe path
-      # fails here rather than halfway through wrapper installation.
-      rendered_status="$(codex_windows_hook_command "$codex_status_file")" || rendered_status=""
-      rendered_directive="$(codex_windows_hook_command "$codex_directive_file")" || rendered_directive=""
-      if [ -n "$rendered_status" ] \
-         && install_codex_windows_wrapper "$codex_status_file" status "$git_bash"; then
-        status_command="$rendered_status"
-      else
+      if ! install_codex_windows_wrapper "$codex_status_file" status "$git_bash"; then
         err "Cannot install the Codex status hook wrapper safely; refusing to write hooks that could execute unowned code."
         return 1
       fi
-      if [ -n "$rendered_directive" ] \
-         && install_codex_windows_wrapper "$codex_directive_file" directive "$git_bash"; then
-        directive_command="$rendered_directive"
-      else
+      if [ -z "$directive_command" ] \
+         || ! install_codex_windows_wrapper "$codex_directive_file" directive "$git_bash"; then
         warn "Codex local-toggle hook wrapper could not be installed safely; the \$router-on/off/status toggles still work as skills."
         directive_command=""
       fi

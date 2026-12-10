@@ -229,6 +229,58 @@ class CodexWindowsSettingsTest(CodexWindowsCase):
         self.assertFalse((home / ".weave" / "bin" / "jq.exe").exists(),
                          "jq.exe materialized without an install that needs it")
 
+    def test_unrepresentable_hook_path_keeps_routing(self):
+        # The registered command rejects these characters in the wrapper path,
+        # independently of whether Git Bash itself can run from such a path.
+        for classifier in (False, True):
+            with self.subTest(classifier=classifier):
+                tag = "R&D (classifier)" if classifier else "R&D (ordinary)"
+                project = self.work / tag
+                project.mkdir()
+                name = "unrep-cls" if classifier else "unrep"
+                case = self.case_bin(name, npx_body=self.npx_stub_body())
+                curl_log = self.work / f"{name}-curl.log"
+                bashenv = self.bash_env_curl(name)  # logs every call, always denies
+                extra = {"BASH_ENV": to_posix(bashenv),
+                         "CURL_LOG": to_posix(curl_log),
+                         "WEAVE_CAPTURE_LLM_CLASSIFIER": "1" if classifier else "0"}
+                _, res = self.install(
+                    name,
+                    ["--codex", "--scope", "project", "--dir", to_posix(project),
+                     "--quiet", "--base-url", "http://127.0.0.1:9"],
+                    home=self.work / f"home {name}", path=self.path_with(case),
+                    extra=extra)
+                output = res.stdout + res.stderr
+                jq_fetches = []
+                if curl_log.exists():
+                    jq_fetches = [line for line in curl_log.read_text().splitlines()
+                                  if "jqlang" in line or "jq-1.8.1" in line]
+                config_path = project / ".codex" / "config.toml"
+                if classifier:
+                    self.assertNotEqual(res.returncode, 0,
+                                        f"classifier opt-in must abort: {res.stdout[-600:]}")
+                    self.assertIn("Classifier opt-in", res.stderr)
+                    self.assertIn("status wrapper path", res.stderr)
+                    self.assertFalse(config_path.exists(),
+                                     "classifier abort must not write config.toml")
+                else:
+                    self.assertEqual(res.returncode, 0, res.stderr[-1200:])
+                    self.assertIn("skipping hook registration", output)
+                    self.assertIn("status wrapper path", output)
+                    self.assertTrue(config_path.is_file(),
+                                    "routing config missing after hook skip")
+                    config = self.load_config(config_path)
+                    self.assertEqual(config.get("model_provider"), "weave")
+                    self.assertIn("weave", config.get("model_providers", {}))
+                    self.assertFalse(self.all_commands(config),
+                                     f"hook commands registered: {config.get('hooks')}")
+                    features = config.get("features", {})
+                    self.assertNotIn("hooks", features if isinstance(features, dict) else {})
+                    self.assertEqual(list(project.glob(".codex/*.cmd")), [],
+                                     "wrapper generated despite skipped hooks")
+                self.assertEqual(jq_fetches, [],
+                                 f"jq requested despite skipped hooks: {jq_fetches}")
+
     # ---------- Stop review record discrimination ----------
 
     def status_output(self, home):

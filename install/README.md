@@ -204,11 +204,11 @@ This supports the default PowerShell and `cmd.exe` hook shells, not an
 explicitly configured Bash hook shell. Without Git Bash, the native Node
 installer configures routing without installing these hooks.
 
-Each wrapper records the path to Git for Windows' Bash at install time. The
-Git installation path must be ASCII and safe to use in a batch file; if the
-installer cannot validate it, it normally skips hooks and keeps routing
-enabled. If Git moves after installation, the status hook exits quietly and
-the directive hook lets prompts through. Rerun the installer to record the
+Each wrapper records the path to Git for Windows' Bash at install time. Git
+must be installed at a batch-safe ASCII path. If the installer cannot validate
+Bash or safely represent the hook command, it normally skips hooks and keeps
+routing enabled. If Git moves after installation, the status hook exits quietly
+and the directive hook lets prompts through. Rerun the installer to record the
 new path. Upgrading from a direct `.sh` command to a `.cmd` wrapper changes
 the command Codex approved: review and approve the replacement Weave entries
 in `/hooks`.
