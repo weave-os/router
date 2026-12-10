@@ -37,6 +37,7 @@ func TestStreamTerminalObserver(t *testing.T) {
 		{name: "unframed json body", protocol: NativeStreamAnthropic, body: `{"type":"message","content":[]}`},
 		{name: "anthropic keepalives only", protocol: NativeStreamAnthropic, body: ": keepalive\n\n: keepalive\n\n", want: translate.ErrStreamEmpty},
 		{name: "anthropic truncated final frame", protocol: NativeStreamAnthropic, body: anthropicStart + "event: message_stop\ndata: {\"type\":\"mess", want: translate.ErrStreamIncomplete},
+		{name: "anthropic malformed stop with delimiter", protocol: NativeStreamAnthropic, body: anthropicStart + anthropicDelta + "event: message_stop\ndata: {\"type\":\"mess\n\n", want: translate.ErrStreamIncomplete},
 		{name: "chat finish reason", protocol: NativeStreamOpenAIChat, body: chatDelta + chatFinish},
 		{name: "chat done sentinel", protocol: NativeStreamOpenAIChat, body: chatDelta + "data: [DONE]\n\n"},
 		{name: "chat cut", protocol: NativeStreamOpenAIChat, body: chatDelta, want: translate.ErrStreamIncomplete},

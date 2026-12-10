@@ -114,7 +114,9 @@ func (o *StreamTerminalObserver) observeEvent(event []byte) {
 		case anthropicMessageStartEvent:
 			o.state.MarkStarted()
 		case anthropicMessageStopEvent, ingress.StreamErrorEvent:
-			o.state.MarkEnded()
+			if gjson.ValidBytes(payload) {
+				o.state.MarkEnded()
+			}
 		}
 	case NativeStreamOpenAIChat:
 		if len(payload) == 0 {
