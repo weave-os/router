@@ -289,4 +289,6 @@ func TestRouteHandler_CompactToolWithoutInputSchemaIsInvalidRequest(t *testing.T
 	errObj, ok := got["error"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, "invalid_request", errObj["code"])
+	assert.Contains(t, errObj["message"], "Read")
+	assert.Contains(t, errObj["message"], "input_schema")
 }

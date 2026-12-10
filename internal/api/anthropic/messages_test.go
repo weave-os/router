@@ -771,7 +771,8 @@ func TestMessagesHandler_ServerToolWithoutInputSchemaPassesValidation(t *testing
 }
 
 func TestRouteHandler_ToolWithoutInputSchemaReturns400LikeMessages(t *testing.T) {
-	svc := newTestService(&fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-haiku-4-5"}}, "", nil)
+	routed := &router.Request{}
+	svc := newTestService(&fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-haiku-4-5"}, got: routed}, "", nil)
 	engine := routeEngine(svc)
 	body := `{"model":"claude-sonnet-4-5","max_tokens":4096,"messages":[{"role":"user","content":"go"}],"tools":[{"name":"Read","description":"read a file"}]}`
 
@@ -782,4 +783,5 @@ func TestRouteHandler_ToolWithoutInputSchemaReturns400LikeMessages(t *testing.T)
 	errObj := errorEnvelope(t, rec.Body.Bytes())
 	assert.Equal(t, "invalid_request_error", errObj["type"])
 	assert.Contains(t, errObj["message"], "input_schema")
+	assert.Zero(t, *routed, "validation must reject before the router is consulted")
 }
