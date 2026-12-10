@@ -250,11 +250,7 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 
 	if s.claudeSubscriptionExhausted(ctx, r.Header) {
 		ctx = credentials.WithSuppressedClaudeSubscription(ctx)
-		if s.credentials.LinkedSeatCanCover(ctx, decision.Provider, decision.Model) {
-			ctx = withDeferredReconnectNudge(ctx, claudeSubscriptionReconnectNudge(ctx, r.Header, s.credentials.UsageObserver))
-		} else {
-			ctx = withSubscriptionReconnectNudge(ctx, claudeSubscriptionReconnectNudge(ctx, r.Header, s.credentials.UsageObserver))
-		}
+		ctx = withExhaustedPlanReconnectNudge(ctx, claudeSubscriptionReconnectNudge(ctx, r.Header, s.credentials.UsageObserver), ownClaudeLoginRejected(ctx, r.Header, s.credentials.UsageObserver), s.credentials.LinkedSeatCanCover(ctx, decision.Provider, decision.Model))
 	}
 	ctx = s.resolveCredentials(ctx, decision.Provider, decision.Model, r.Header)
 	opts.FastMode = fastModeForAttempt(ctx, decision.Model, decision.Provider)
