@@ -330,14 +330,6 @@ SPIN_INTERVAL=0.08
 spin_pid=""
 spin_log=""
 jq_download_tmp=""
-secret_tmp=""
-secret_stage=""
-
-cleanup_secret_temps() {
-  if [ -n "$secret_tmp" ] && rm -f "$secret_tmp"; then secret_tmp=""; fi
-  if [ -n "$secret_stage" ] && rm -f "$secret_stage"; then secret_stage=""; fi
-}
-
 ensure_secret_mode() {
   if [ -e "$1" ] || [ -L "$1" ]; then
     [ -f "$1" ] || { err "Not a regular file: $1"; return "$EXIT_SECRET_WRITE"; }
@@ -353,7 +345,6 @@ fail_secret_write() {
 
 new_secret_temp() {
   secret_tmp="$(umask 077 && mktemp "$1.weave-tmp.XXXXXX")" || { fail_secret_write "$1"; return "$?"; }
-  ensure_secret_mode "$secret_tmp" || { cleanup_secret_temps; return "$EXIT_SECRET_WRITE"; }
 }
 
 commit_secret_temp() {
@@ -374,14 +365,7 @@ _spin_cleanup() {
     rm -f "$jq_download_tmp" 2>/dev/null || true
     jq_download_tmp=""
   fi
-  if [ -n "${secret_tmp:-}" ]; then
-    rm -f "$secret_tmp" 2>/dev/null || true
-    secret_tmp=""
-  fi
-  if [ -n "${secret_stage:-}" ]; then
-    rm -f "$secret_stage" 2>/dev/null || true
-    secret_stage=""
-  fi
+  cleanup_secret_temps
   if [ "$tty_out" = "true" ]; then
     printf '\033[?25h' # show cursor
   fi
@@ -398,6 +382,14 @@ _spin_cleanup() {
   if [ -t 0 ]; then
     stty echo 2>/dev/null || true
   fi
+}
+
+secret_tmp=""
+secret_stage=""
+
+cleanup_secret_temps() {
+  if [ -n "$secret_tmp" ] && rm -f "$secret_tmp"; then secret_tmp=""; fi
+  if [ -n "$secret_stage" ] && rm -f "$secret_stage"; then secret_stage=""; fi
 }
 trap _spin_cleanup EXIT INT TERM HUP
 
@@ -1281,9 +1273,9 @@ EOF
     ' "$secret_tmp"; then
       awk '/^\[features\]$/ && !inserted { print; print "hooks = true # weave-router managed codex hooks"; inserted=1; next } { print }' "$secret_tmp" >"$secret_stage" \
         || { fail_secret_write "$config_file"; return "$?"; }
-      local unpatched="$secret_tmp"
+      local discarded_tmp="$secret_tmp"
       secret_tmp="$secret_stage"
-      secret_stage="$unpatched"
+      secret_stage="$discarded_tmp"
     fi
   fi
   if [ -n "$secret_stage" ]; then
@@ -2031,7 +2023,6 @@ if [ "$mode" = "setup" ]; then
   identity_resolved=""
   if [ "$setup_claude" = "true" ] && [ "$setup_codex" = "true" ]; then
     secret_tmp="$(umask 077 && mktemp -t weave-setup.XXXXXX)" || { fail_secret_write "setup key handoff"; exit "$?"; }
-    ensure_secret_mode "$secret_tmp" || exit "$?"
     setup_handoff="$secret_tmp"
   fi
   if [ "$setup_claude" = "true" ]; then
