@@ -306,6 +306,12 @@ func TierFor(id string) Tier {
 	return m.Tier
 }
 
+func IsTierUpgrade(fromModel, toModel string) bool {
+	fromTier := TierFor(fromModel)
+	toTier := TierFor(toModel)
+	return fromTier != TierUnknown && toTier != TierUnknown && toTier > fromTier
+}
+
 func AdvisorRankFor(id string) (rank int, ok bool) {
 	m, found := ByID(id)
 	return m.AdvisorRank, found && m.AdvisorRank > 0

@@ -9,6 +9,7 @@ import (
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/candidates"
 	"weave-os/router/internal/router/catalog"
+	"weave-os/router/internal/router/escalation"
 	"weave-os/router/internal/router/planner"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/routingpolicy"
@@ -51,11 +52,11 @@ func (g CostGate) Decide(input CostGateInput) (sessionpin.Pin, planner.Decision,
 		PinCacheCold:          routingpolicy.PinCacheCold(stayPin, input.PrefixBroken, input.Now),
 	}, cfg)
 
-	freshIsMoreExpensive := FreshIsMoreExpensive(stayPin.Model, input.Fresh.Model, input.EstimatedInputTokens)
-	if phaseChanged && freshIsMoreExpensive {
+	freshIsUpgrade := FreshIsUpgrade(stayPin, input.Fresh, input.EstimatedInputTokens)
+	if phaseChanged && freshIsUpgrade {
 		plan.Outcome = planner.OutcomeSwitch
 		plan.Reason = ReasonPhaseChange
-	} else if freshIsMoreExpensive {
+	} else if freshIsUpgrade {
 		confidence, ok := DecisionConfidence(input.Fresh)
 		if ok && confidence >= g.UpgradeConfidenceThreshold {
 			plan.Outcome = planner.OutcomeSwitch
@@ -211,6 +212,25 @@ func FreshIsMoreExpensive(stayModel, freshModel string, inputTokens int) bool {
 	stay, okStay := routingpolicy.HMMEffectiveInputUSDPer1M(stayModel, inputTokens)
 	fresh, okFresh := routingpolicy.HMMEffectiveInputUSDPer1M(freshModel, inputTokens)
 	return okStay && okFresh && fresh > stay
+}
+
+func FreshIsUpgrade(stayPin sessionpin.Pin, fresh router.Decision, inputTokens int) bool {
+	if stayPin.Model == fresh.Model {
+		return false
+	}
+	if FreshIsMoreExpensive(stayPin.Model, fresh.Model, inputTokens) {
+		return true
+	}
+	if catalog.IsTierUpgrade(stayPin.Model, fresh.Model) {
+		return true
+	}
+	return freshIsHigherPolicyGroup(stayPin, fresh)
+}
+
+func freshIsHigherPolicyGroup(stayPin sessionpin.Pin, fresh router.Decision) bool {
+	pinGroup := escalation.Group(stayPin.PolicyGroup)
+	freshGroup := escalation.Group(routingpolicy.DecisionPolicyGroup(fresh))
+	return escalation.Rank(pinGroup) >= 0 && escalation.Rank(freshGroup) > escalation.Rank(pinGroup)
 }
 
 func requestExcludes(req router.Request, model string) bool {

@@ -969,7 +969,8 @@ ON CONFLICT (session_key, role) DO UPDATE SET
   policy_group = CASE
     WHEN EXCLUDED.policy_group <> ''
       THEN EXCLUDED.policy_group
-    WHEN EXCLUDED.pinned_model = router.session_pins.pinned_model
+    WHEN EXCLUDED.pinned_model <> ''
+      AND EXCLUDED.pinned_model = router.session_pins.pinned_model
       AND EXCLUDED.routing_strategy = router.session_pins.routing_strategy
       THEN router.session_pins.policy_group
     ELSE ''
@@ -1164,7 +1165,8 @@ type UpsertSessionPinParams struct {
 //	  policy_group = CASE
 //	    WHEN EXCLUDED.policy_group <> ''
 //	      THEN EXCLUDED.policy_group
-//	    WHEN EXCLUDED.pinned_model = router.session_pins.pinned_model
+//	    WHEN EXCLUDED.pinned_model <> ''
+//	      AND EXCLUDED.pinned_model = router.session_pins.pinned_model
 //	      AND EXCLUDED.routing_strategy = router.session_pins.routing_strategy
 //	      THEN router.session_pins.policy_group
 //	    ELSE ''

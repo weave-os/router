@@ -118,7 +118,7 @@ func Decide(in Inputs, cfg EVConfig) Decision {
 	case expectedSavings-evictionCost > cfg.ThresholdUSD:
 		d.Outcome = OutcomeSwitch
 		d.Reason = ReasonEVPositive
-	case cfg.TierUpgradeEnabled && tierUpgrade(in.Pin.Model, in.Fresh.Model):
+	case cfg.TierUpgradeEnabled && catalog.IsTierUpgrade(in.Pin.Model, in.Fresh.Model):
 		d.Outcome = OutcomeSwitch
 		d.Reason = ReasonTierUpgrade
 	default:
@@ -202,13 +202,4 @@ func priceForDecision(provider, model string) (catalog.Pricing, bool, bool) {
 	}
 	price, ok := catalog.PrimaryPriceFor(model)
 	return price, true, ok
-}
-
-func tierUpgrade(pin, fresh string) bool {
-	pinTier := catalog.TierFor(pin)
-	freshTier := catalog.TierFor(fresh)
-	if pinTier == catalog.TierUnknown || freshTier == catalog.TierUnknown {
-		return false
-	}
-	return freshTier > pinTier
 }
