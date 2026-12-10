@@ -42,6 +42,7 @@ func TestRouteUsageHandler_ReadsAnOpenAIResponseAsCachedAndUncachedInput(t *test
 		InputTokens:          120,
 		CacheReadInputTokens: 9000,
 		OutputTokens:         450,
+		ResponseID:           "resp_1",
 	}, recorder.report)
 }
 

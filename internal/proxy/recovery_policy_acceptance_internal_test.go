@@ -28,7 +28,7 @@ import (
 // that the current permanent-strike policy implements transient recovery.
 func TestRecoveryAcceptanceRescued502HasBoundedWithdrawal(t *testing.T) {
 	store := &cooldownStubPinStore{}
-	svc := newRateLimitTestService(store, true, 45)
+	svc := newRateLimitTestService(store, true)
 	primary := router.Decision{Provider: providers.ProviderOpenAIGateway, Model: catalog.ModelGPT6Luna}
 	model, _ := svc.maybeStrikeArmAfterRescuedFailure(context.Background(), true, false,
 		&providers.UpstreamErrorResponse{Status: http.StatusBadGateway}, primary, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: uuid.New(), SessionKey: nonZeroSessionKey()},

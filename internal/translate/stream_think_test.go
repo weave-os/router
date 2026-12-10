@@ -225,3 +225,46 @@ func TestThinkTagStreaming_UnclosedFlushedAsThinking(t *testing.T) {
 	assert.Equal(t, "truncated reasoning", thinking)
 	assert.NotContains(t, out, "<think>")
 }
+
+// An Anthropic response can carry more than one thinking block in one turn.
+// The streamed translation concatenates them, so the non-streamed translation
+// must not insert a separator the streaming client never sees.
+func TestReasoningContent_MultipleThinkingBlocksReadTheSameStreamedOrNot(t *testing.T) {
+	body := `{"id":"x","content":[{"type":"thinking","thinking":"first"},{"type":"thinking","thinking":"second"},{"type":"text","text":"hi"}],"model":"m","stop_reason":"end_turn"}`
+	out, err := translate.AnthropicToOpenAIResponse([]byte(body), "m")
+	require.NoError(t, err)
+	nonStreamed := gjson.GetBytes(out, "choices.0.message.reasoning_content").String()
+
+	rec := httptest.NewRecorder()
+	w := translate.NewSSETranslator(rec, "m", nil)
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.WriteHeader(http.StatusOK)
+	events := []string{
+		"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"model\":\"m\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\n",
+		"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n",
+		"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"first\"}}\n\n",
+		"event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+		"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n",
+		"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"second\"}}\n\n",
+		"event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\n",
+		"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":5}}\n\n",
+		"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+	}
+	for _, event := range events {
+		_, err := w.Write([]byte(event))
+		require.NoError(t, err)
+	}
+	require.NoError(t, w.Finalize())
+
+	var streamed strings.Builder
+	for _, line := range strings.Split(rec.Body.String(), "\n") {
+		const p = "data: "
+		if !strings.HasPrefix(line, p) {
+			continue
+		}
+		streamed.WriteString(gjson.Get(line[len(p):], "choices.0.delta.reasoning_content").String())
+	}
+
+	assert.Equal(t, "firstsecond", nonStreamed)
+	assert.Equal(t, nonStreamed, streamed.String(), "the same thinking blocks must read identically streamed or not")
+}

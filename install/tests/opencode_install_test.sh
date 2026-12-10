@@ -88,17 +88,18 @@ cat >"$config" <<'JSON'
 }
 JSON
 
-bad_version_dir="$work/opencode-v1"
-if HOME="$home" XDG_CONFIG_HOME="$home/xdg" PATH="$test_path" NO_COLOR=1 \
-    WEAVE_ROUTER_KEY="rk_opencode_test" FAKE_OPENCODE_VERSION="1.9.0" \
-    bash "$installer" --opencode --dir "$bad_version_dir" --quiet --non-interactive \
+v1_dir="$work/opencode-v1"
+mkdir -p "$v1_dir"
+if ! HOME="$home" XDG_CONFIG_HOME="$home/xdg" PATH="$test_path" NO_COLOR=1 \
+    WEAVE_ROUTER_KEY="rk_opencode_test" FAKE_OPENCODE_VERSION="1.19.6" \
+    bash "$installer" --opencode --dir "$v1_dir" --quiet --non-interactive \
       --base-url http://127.0.0.1:9 >/dev/null 2>"$work/opencode-v1.err"; then
-  fail "install accepted an OpenCode major version other than 2"
+  fail "install rejected OpenCode v1: $(cat "$work/opencode-v1.err")"
 fi
-grep -Fq "OpenCode major version 2 is required" "$work/opencode-v1.err" || \
-  fail "incompatible OpenCode version error was not reported"
-[ ! -e "$bad_version_dir/opencode.json" ] || \
-  fail "incompatible OpenCode version wrote a config"
+[ -f "$v1_dir/opencode.json" ] || \
+  fail "OpenCode v1 install did not write opencode.json"
+[ "$(jq -r '.model' "$v1_dir/opencode.json")" = "weave/auto" ] || \
+  fail "OpenCode v1 install did not activate weave/auto"
 
 symlink_dir="$work/opencode-symlink"
 mkdir -p "$symlink_dir" "$work/symlink-target"
@@ -175,6 +176,72 @@ run_toggle on
 run_toggle off
 [ "$(jq -r '.model' "$config")" = "google/gemini-3.8-flash" ] || fail "off did not restore the latest direct model"
 run_toggle on
+
+# The multi-client status report carries an OpenCode row: on while weave/auto
+# is the default model, off once a direct model is restored, and not set up
+# when no weave provider was ever installed.
+run_status_row() {
+  HOME="$home" XDG_CONFIG_HOME="$home/xdg" PATH="$test_path" NO_COLOR=1 \
+    bash "$installer" status --opencode --dir "$1" 2>&1
+}
+status_output="$(run_status_row "$install_dir")"
+grep -Eq 'OpenCode +on \(' <<<"$status_output" || fail "status did not report OpenCode on"
+run_toggle off
+status_output="$(run_status_row "$install_dir")"
+grep -Fq "OpenCode     off (uses its direct model)" <<<"$status_output" || fail "status did not report OpenCode off"
+grep -Fq "on --opencode" <<<"$status_output" || fail "status off row did not print the turn-on command"
+run_toggle on
+status_output="$(run_status_row "$install_dir")"
+grep -Eq 'OpenCode +on \(' <<<"$status_output" || fail "status did not report OpenCode on again"
+mkdir -p "$work/opencode-absent"
+status_output="$(run_status_row "$work/opencode-absent")"
+grep -Eq 'OpenCode +not set up' <<<"$status_output" || fail "status did not report OpenCode not set up"
+grep -Fq -- "--opencode" <<<"$status_output" || fail "status not-set-up row did not print the add command"
+
+# A symlinked opencode.json is not trusted as an install, and control
+# characters in the stored endpoint never reach the terminal.
+symlink_status_dir="$work/opencode-status-symlink"
+mkdir -p "$symlink_status_dir" "$work/opencode-status-target"
+cp "$config" "$work/opencode-status-target/opencode.json"
+ln -s "$work/opencode-status-target/opencode.json" "$symlink_status_dir/opencode.json"
+# An owned parked sidecar beside the untrusted config must not flip the row to
+# off: the parked file is also written while routing is on.
+printf '%s\n' '{"direct_model":"anthropic/claude-sonnet-4-5","router_model":"weave/auto"}' \
+  >"$symlink_status_dir/.weave-parked.json"
+# General status, not --opencode: the explicit target setup refuses the symlink
+# and exits, while the multi-client report should simply not trust the config.
+status_output="$(HOME="$home" XDG_CONFIG_HOME="$home/xdg" PATH="$test_path" NO_COLOR=1 \
+  bash "$installer" status --dir "$symlink_status_dir" 2>&1)"
+grep -Eq 'OpenCode +not set up' <<<"$status_output" || fail "status trusted a symlinked opencode.json"
+
+esc_path_dir="$work/$(printf 'oc\033[31mEVIL')"
+mkdir -p "$esc_path_dir"
+cp "$config" "$esc_path_dir/opencode.json"
+# No baseURL: the missing-endpoint problem line prints the config path too, so
+# this covers its sanitisation as well as the on row's.
+jq 'del(.provider.weave.options.baseURL)' "$esc_path_dir/opencode.json" >"$esc_path_dir/tmp.json"
+mv "$esc_path_dir/tmp.json" "$esc_path_dir/opencode.json"
+status_output="$(HOME="$home" XDG_CONFIG_HOME="$home/xdg" PATH="$test_path" NO_COLOR=1 \
+  bash "$installer" status --dir "$esc_path_dir" 2>&1)"
+if printf '%s' "$status_output" | grep -q "$(printf '\033')"; then
+  fail "status printed raw control characters from the config path"
+fi
+
+esc_dir="$work/opencode-status-escapes"
+mkdir -p "$esc_dir"
+jq --arg url "$(printf 'http://127.0.0.1:9/v1\033[31mEVIL')" \
+  '.provider.weave.options.baseURL = $url' "$config" >"$esc_dir/opencode.json"
+# A Claude endpoint under the install dir gives the key check a clean base URL
+# to mismatch against, so only the OpenCode row's own printing of the escaped
+# endpoint is exercised.
+mkdir -p "$esc_dir/.claude"
+printf '%s\n' '{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:8"}}' >"$esc_dir/.claude/settings.json"
+status_output="$(HOME="$home" XDG_CONFIG_HOME="$home/xdg" PATH="$test_path" NO_COLOR=1 \
+  bash "$installer" status --dir "$esc_dir" 2>&1)"
+if printf '%s' "$status_output" | grep -q "$(printf '\033')"; then
+  fail "status printed raw control characters from opencode.json"
+fi
+grep -Fq "different router" <<<"$status_output" || fail "status did not flag the mismatched endpoint"
 mkdir -p "$legacy_plugin_dir"
 printf '%s\n' 'export default legacyPlugin' >"$legacy_plugin_dir/opencode-weave.ts"
 printf '%s\n' 'export const legacyDirectives = true' >"$legacy_plugin_dir/directives.ts"

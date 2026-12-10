@@ -121,7 +121,11 @@ func (a AuthorityCacheShadow) EVRan() bool {
 
 func (r TurnRoute) ModelSwitched() bool {
 	transition := r.PriorServedModel != "" && r.PriorServedModel != r.Decision.ServedIdentity()
-	return transition || r.SessionEverSwitched || r.StripThinkingBlocks
+	return transition || r.SessionEverSwitched
+}
+
+func (r TurnRoute) StripsAllThinkingHistory() bool {
+	return r.StripThinkingBlocks || r.ModelSwitched()
 }
 
 func (r TurnRoute) DispatchPurpose(surface inference.Purpose) inference.Purpose {

@@ -1,15 +1,23 @@
 package proxy_test
 
 import (
+	"context"
+	"net/http"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"weave-os/router/internal/auth"
+	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/proxy"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/sessionpin"
 )
 
 const (
@@ -177,4 +185,129 @@ func TestRouteOpenAIRequest_OnlyCodexResponsesTitleTurnsSkipTheSessionPin(t *tes
 		assert.Empty(t, store.upserts, tc.userAgent)
 		store.mu.Unlock()
 	}
+}
+
+type responsesContinuationHarness struct {
+	t       *testing.T
+	store   *historyRowPinStore
+	fr      *fakeRouter
+	svc     *proxy.Service
+	headers http.Header
+	tokens  conversation.RouteUsageTokens
+}
+
+func newResponsesContinuationHarness(t *testing.T) (*responsesContinuationHarness, context.Context) {
+	t.Helper()
+	store := newHistoryRowPinStore()
+	fr := &fakeRouter{decision: openModelRouteDecision(openModelFlash, 0.9)}
+	ctx, headers := routeDecisionRosterCtx("")
+	return &responsesContinuationHarness{
+		t: t, store: store, fr: fr, headers: headers,
+		svc:    newOpenModelRouteDecisionSvc(fr, store).WithPiHandoffSecret(routeUsageTestSecret),
+		tokens: conversation.RouteUsageTokens{Secret: []byte(routeUsageTestSecret), Now: time.Now},
+	}, ctx
+}
+
+func (h *responsesContinuationHarness) route(ctx context.Context, body string) (router.RouteResult, sessionpin.RouteDecision) {
+	h.t.Helper()
+	got, err := proxy.NewOpenAIRouteDecider(h.svc).RouteOpenAIRequest(ctx, router.EndpointOpenAIResponses, []byte(body), h.headers)
+	require.NoError(h.t, err)
+	routeID, err := h.tokens.ParseRouteID(got.UsageToken)
+	require.NoError(h.t, err)
+	h.store.routeDecisions.mu.Lock()
+	defer h.store.routeDecisions.mu.Unlock()
+	return got, h.store.routeDecisions.rows[routeID].decision
+}
+
+func (h *responsesContinuationHarness) reportUsage(ctx context.Context, usageToken, responseID string) {
+	h.t.Helper()
+	report := router.RouteUsageReport{Model: openModelFlash, InputTokens: 120, CacheReadInputTokens: 9000, OutputTokens: 450, ResponseID: responseID}
+	applied, err := proxy.NewRouteUsageRecorder(h.svc).RecordRouteUsage(ctx, usageToken, report)
+	require.NoError(h.t, err)
+	require.True(h.t, applied)
+}
+
+func responsesContinuationBody(previousResponseID string) string {
+	return `{"model":"weave-auto","previous_response_id":"` + previousResponseID + `","input":[{"role":"user","content":[{"type":"input_text","text":"now add tests"}]}]}`
+}
+
+func TestRouteOpenAIRequest_ResponsesContinuationKeepsThePreviousResponseSession(t *testing.T) {
+	h, ctx := newResponsesContinuationHarness(t)
+	first, firstRow := h.route(ctx, routeDecisionResponsesBody)
+	h.reportUsage(ctx, first.UsageToken, "resp_first")
+
+	_, unlinkedRow := h.route(ctx, responsesContinuationBody("resp_unknown"))
+	assert.NotEqual(t, firstRow.SessionKey, unlinkedRow.SessionKey, "an unlinked response ID starts its own session")
+	otherCredentialCtx := context.WithValue(ctx, requestcontext.APIKeyIDContextKey{}, "key-2")
+	_, otherCredential := h.route(otherCredentialCtx, responsesContinuationBody("resp_first"))
+	assert.NotEqual(t, firstRow.SessionKey, otherCredential.SessionKey, "another credential cannot resume the session")
+	_, continuedRow := h.route(ctx, responsesContinuationBody("resp_first"))
+	assert.Equal(t, firstRow.SessionKey, continuedRow.SessionKey, "a continuation without history keeps the previous response's session")
+}
+
+func TestRouteOpenAIRequest_ResponsesContinuationScopesTheLinkToTheCaller(t *testing.T) {
+	delegated := func(sessionID string) func(context.Context) context.Context {
+		return func(ctx context.Context) context.Context {
+			return auth.WithDelegatedSession(ctx, &auth.DelegatedSession{IssuerKeyID: "issuer-1", SessionID: sessionID})
+		}
+	}
+	unchanged := func(ctx context.Context) context.Context { return ctx }
+	serving := func(namespace string) func(context.Context) context.Context {
+		return func(ctx context.Context) context.Context {
+			return requestcontext.WithServingIdentity(ctx, requestcontext.ServingIdentity{CredentialIdentity: "credential-subject-1", StateNamespace: namespace})
+		}
+	}
+	gateway := func(sessionID string) func(context.Context) context.Context {
+		return func(ctx context.Context) context.Context {
+			return requestcontext.WithUpstreamGateway(ctx, requestcontext.UpstreamGatewaySession{Asserted: sessionID}, http.Header{})
+		}
+	}
+	client := func(sessionID string) func(context.Context) context.Context {
+		return func(ctx context.Context) context.Context {
+			return requestcontext.WithClientIdentity(ctx, requestcontext.ClientIdentity{SessionID: sessionID})
+		}
+	}
+	for name, tc := range map[string]struct {
+		decisionCtx, usageCtx, continuationCtx func(context.Context) context.Context
+		resumed                                bool
+	}{
+		"a managed key reports usage without serving admission": {decisionCtx: serving("release-1"), usageCtx: unchanged, continuationCtx: serving("release-1"), resumed: true},
+		"a managed key admitted under another serving release":  {decisionCtx: serving("release-1"), usageCtx: unchanged, continuationCtx: serving("release-2"), resumed: false},
+		"the same gateway session":                              {decisionCtx: gateway("session-1"), usageCtx: unchanged, continuationCtx: gateway("session-1"), resumed: true},
+		"a gateway usage callback without its session header":   {decisionCtx: gateway("session-1"), usageCtx: gateway(""), continuationCtx: gateway("session-1"), resumed: true},
+		"another gateway session of the same credential":        {decisionCtx: gateway("session-1"), usageCtx: unchanged, continuationCtx: gateway("session-2"), resumed: false},
+		"the same client session":                               {decisionCtx: client("session-1"), usageCtx: unchanged, continuationCtx: client("session-1"), resumed: true},
+		"another client session of the same credential":         {decisionCtx: client("session-1"), usageCtx: unchanged, continuationCtx: client("session-2"), resumed: false},
+		"the same delegated session":                            {decisionCtx: delegated("session-1"), usageCtx: delegated("session-1"), continuationCtx: delegated("session-1"), resumed: true},
+		"another delegated session of the same issuer":          {decisionCtx: delegated("session-1"), usageCtx: delegated("session-1"), continuationCtx: delegated("session-2"), resumed: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, ctx := newResponsesContinuationHarness(t)
+			first, firstRow := h.route(tc.decisionCtx(ctx), routeDecisionResponsesBody)
+			h.reportUsage(tc.usageCtx(ctx), first.UsageToken, "resp_first")
+
+			_, continuation := h.route(tc.continuationCtx(ctx), responsesContinuationBody("resp_first"))
+
+			assert.Equal(t, tc.resumed, firstRow.SessionKey == continuation.SessionKey)
+		})
+	}
+}
+
+func TestRouteOpenAIRequest_ResponsesContinuationIsNotAHistoryTrim(t *testing.T) {
+	h, ctx := newResponsesContinuationHarness(t)
+	var items []string
+	for i := range 10 {
+		role, part := "user", "input_text"
+		if i%2 == 1 {
+			role, part = "assistant", "output_text"
+		}
+		items = append(items, `{"role":"`+role+`","content":[{"type":"`+part+`","text":"turn `+strconv.Itoa(i)+`"}]}`)
+	}
+	first, firstRow := h.route(ctx, `{"model":"weave-auto","input":[`+strings.Join(items, ",")+`]}`)
+	h.reportUsage(ctx, first.UsageToken, "resp_first")
+
+	_, continuation := h.route(ctx, responsesContinuationBody("resp_first"))
+
+	require.Equal(t, firstRow.SessionKey, continuation.SessionKey)
+	assert.NotContains(t, string(continuation.Telemetry), `"ptrim":true`, "history held upstream is not a client trim")
 }

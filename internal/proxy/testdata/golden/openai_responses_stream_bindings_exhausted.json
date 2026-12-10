@@ -107,9 +107,9 @@
         }
       ],
       "response": {
-        "status": 200,
+        "status": 503,
         "headers": {
-          "Content-Type": "text/event-stream",
+          "Content-Type": "application/json",
           "X-Router-Context-Estimate-Kind": "approximate",
           "X-Router-Context-Estimate-Tokens": "29",
           "X-Router-Context-Output-Reserve-Tokens": "8000",
@@ -119,141 +119,14 @@
           "X-Router-Model": "deepseek/deepseek-v4-pro",
           "X-Router-Provider": "fireworks"
         },
-        "events": [
-          {
-            "event": "response.created",
-            "data": {
-              "response": {
-                "id": "resp_\u003cid\u003e",
-                "model": "deepseek/deepseek-v4-pro",
-                "object": "response",
-                "status": "in_progress"
-              },
-              "sequence_number": 0,
-              "type": "response.created"
-            }
-          },
-          {
-            "event": "response.output_item.added",
-            "data": {
-              "item": {
-                "content": [],
-                "id": "\u003cid\u003e",
-                "role": "assistant",
-                "status": "in_progress",
-                "type": "message"
-              },
-              "output_index": 0,
-              "sequence_number": 1,
-              "type": "response.output_item.added"
-            }
-          },
-          {
-            "event": "response.content_part.added",
-            "data": {
-              "content_index": 0,
-              "item_id": "msg_\u003cid\u003e",
-              "output_index": 0,
-              "part": {
-                "annotations": [],
-                "text": "",
-                "type": "output_text"
-              },
-              "sequence_number": 2,
-              "type": "response.content_part.added"
-            }
-          },
-          {
-            "event": "response.output_text.delta",
-            "data": {
-              "content_index": 0,
-              "delta": "⁣⁠⁣⁠✦ **Weave Router** → deepseek/deepseek-v4-pro · best pick for this turn\n\n",
-              "item_id": "msg_\u003cid\u003e",
-              "output_index": 0,
-              "sequence_number": 3,
-              "type": "response.output_text.delta"
-            }
-          },
-          {
-            "event": "response.output_text.done",
-            "data": {
-              "content_index": 0,
-              "item_id": "msg_\u003cid\u003e",
-              "output_index": 0,
-              "sequence_number": 4,
-              "text": "⁣⁠⁣⁠✦ **Weave Router** → deepseek/deepseek-v4-pro · best pick for this turn\n\n",
-              "type": "response.output_text.done"
-            }
-          },
-          {
-            "event": "response.content_part.done",
-            "data": {
-              "content_index": 0,
-              "item_id": "msg_\u003cid\u003e",
-              "output_index": 0,
-              "part": {
-                "annotations": [],
-                "text": "⁣⁠⁣⁠✦ **Weave Router** → deepseek/deepseek-v4-pro · best pick for this turn\n\n",
-                "type": "output_text"
-              },
-              "sequence_number": 5,
-              "type": "response.content_part.done"
-            }
-          },
-          {
-            "event": "response.output_item.done",
-            "data": {
-              "item": {
-                "content": [
-                  {
-                    "annotations": [],
-                    "text": "⁣⁠⁣⁠✦ **Weave Router** → deepseek/deepseek-v4-pro · best pick for this turn\n\n",
-                    "type": "output_text"
-                  }
-                ],
-                "id": "\u003cid\u003e",
-                "role": "assistant",
-                "status": "completed",
-                "type": "message"
-              },
-              "output_index": 0,
-              "sequence_number": 6,
-              "type": "response.output_item.done"
-            }
-          },
-          {
-            "event": "response.failed",
-            "data": {
-              "response": {
-                "error": {
-                  "code": "upstream_error",
-                  "message": "OpenRouter returned 503 (server error): unavailable"
-                },
-                "id": "resp_\u003cid\u003e",
-                "model": "deepseek/deepseek-v4-pro",
-                "object": "response",
-                "output": [
-                  {
-                    "content": [
-                      {
-                        "annotations": [],
-                        "text": "⁣⁠⁣⁠✦ **Weave Router** → deepseek/deepseek-v4-pro · best pick for this turn\n\n",
-                        "type": "output_text"
-                      }
-                    ],
-                    "id": "\u003cid\u003e",
-                    "role": "assistant",
-                    "status": "completed",
-                    "type": "message"
-                  }
-                ],
-                "status": "failed"
-              },
-              "sequence_number": 7,
-              "type": "response.failed"
-            }
+        "body": {
+          "error": {
+            "code": null,
+            "message": "OpenRouter returned 503 (server error): unavailable",
+            "param": null,
+            "type": "api_error"
           }
-        ]
+        }
       },
       "pin_events": [
         {

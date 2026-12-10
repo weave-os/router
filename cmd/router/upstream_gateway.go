@@ -8,6 +8,7 @@ import (
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/config"
 	"weave-os/router/internal/oidcjwks"
+	"weave-os/router/internal/providers/httputil"
 )
 
 func upstreamGatewayIssuers(logger *slog.Logger) ([]auth.UpstreamGatewayIssuer, auth.OIDCKeySet) {
@@ -30,7 +31,8 @@ func upstreamGatewayIssuers(logger *slog.Logger) ([]auth.UpstreamGatewayIssuer, 
 		return issuers, nil
 	}
 	jwksClient := &http.Client{
-		Timeout: 10 * time.Second,
+		Transport: httputil.NewPublicOnlyTransport(10*time.Second, 10*time.Second),
+		Timeout:   10 * time.Second,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
 		},

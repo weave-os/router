@@ -2,6 +2,8 @@ package proxy
 
 import (
 	"context"
+	"errors"
+	"time"
 
 	"weave-os/router/internal/billing"
 	"weave-os/router/internal/credentials"
@@ -96,13 +98,27 @@ func markHeldPoolsUnavailable(ctx context.Context, s *Service, models []string) 
 	})
 }
 
-func withUnservedHoldsReleased(ctx context.Context, holds *credentials.SubscriptionSessionHolds, enabledProviders map[string]struct{}) context.Context {
+func holdSessionOffThrottledPool(ctx context.Context, holds *credentials.SubscriptionSessionHolds, now time.Time, provider, model string, err error) {
+	owner := sessionHoldOwner(ctx)
+	pool, compatible := credentials.ManagedSubscriptionProviderFromUpstream(provider, model)
+	if owner == "" || !compatible || !errors.Is(err, credentials.ErrLinkedSeatsThrottled) {
+		return
+	}
+	hold, strikes := holds.HoldAdaptive(ctx, owner, pool, now)
+	observability.FromContext(ctx).Info("Session held off subscription pool after provider rate-limit cooldown", "pool", pool, "hold", hold, "strikes", strikes)
+}
+
+func withUnservedHoldsReleased(ctx context.Context, holds *credentials.SubscriptionSessionHolds, enabledProviders map[string]struct{}, now time.Time) context.Context {
 	owner := sessionHoldOwner(ctx)
 	state, _ := ctx.Value(credentials.ManagedSubscriptionUsageContextKey{}).(*credentials.ManagedSubscriptionUsage)
 	if owner == "" || state == nil || includedLaneVerdict(ctx) == nil {
 		return ctx
 	}
-	for pool := range state.UnavailableProviders {
+	for _, pool := range []subscriptions.Provider{subscriptions.ProviderClaude, subscriptions.ProviderCodex} {
+		_, unavailable := state.UnavailableProviders[pool]
+		if !unavailable && !credentials.SeatsThrottled(ctx, pool, now) {
+			continue
+		}
 		if !otherSubscriptionPoolEnabled(pool, enabledProviders) {
 			observability.FromContext(ctx).Info("Session hold kept; the turn could not use another included subscription pool", "pool", pool)
 			continue

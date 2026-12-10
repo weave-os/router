@@ -1102,6 +1102,14 @@ type RouterRouteDecision struct {
 	ConsumedAt          pgtype.Timestamptz
 	CompletedAt         pgtype.Timestamptz
 	ExpiresAt           pgtype.Timestamptz
+	ResponseScope       []byte
+}
+
+type RouterRouteResponseSession struct {
+	InstallationID uuid.UUID
+	ResponseDigest []byte
+	SessionKey     []byte
+	ExpiresAt      pgtype.Timestamptz
 }
 
 // User-submitted /router-feedback about routing decisions or model performance

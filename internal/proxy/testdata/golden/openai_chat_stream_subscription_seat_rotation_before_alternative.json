@@ -99,7 +99,7 @@
               "choices": [
                 {
                   "delta": {
-                    "content": "✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+                    "content": "",
                     "role": "assistant"
                   },
                   "finish_reason": null,

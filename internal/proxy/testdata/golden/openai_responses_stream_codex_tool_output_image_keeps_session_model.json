@@ -225,6 +225,7 @@
               null,
               1
             ],
+            "PolicyGroup": "golden-group",
             "Provider": "openai",
             "Reason": "hmm_policy",
             "Role": "default_hmm_history",
@@ -552,6 +553,7 @@
                 "PromptTokens": 12
               }
             },
+            "PolicyGroup": "golden-group",
             "Provider": "openai",
             "Reason": "hmm_policy",
             "Role": "default_hmm_history",
@@ -898,6 +900,7 @@
                 "PromptTokens": 12
               }
             },
+            "PolicyGroup": "golden-group",
             "Provider": "openai",
             "Reason": "hmm_policy",
             "Role": "default_hmm_history",

@@ -38,7 +38,7 @@ func GetPreferredProviderHandler(authSvc *auth.Service, models HMMRosterSource) 
 	}
 }
 
-func UpdatePreferredProviderHandler(authSvc *auth.Service, models HMMRosterSource) gin.HandlerFunc {
+func UpdatePreferredProviderHandler(authSvc *auth.Service, models HMMRosterSource, exclusionOverrides ProviderExclusionOverrideSource) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		log := observability.FromGin(c)
 		installation, ok := resolveInstallation(c, authSvc)
@@ -62,7 +62,8 @@ func UpdatePreferredProviderHandler(authSvc *auth.Service, models HMMRosterSourc
 			allowed[p] = struct{}{}
 		}
 
-		if req.Preferred != "" && slices.Contains(installation.ExcludedProviders, req.Preferred) {
+		pinnedOut := exclusionOverrides != nil && exclusionOverrides.HasExcludedProvidersOverride() && slices.Contains(exclusionOverrides.ExcludedProvidersOverride(), req.Preferred)
+		if req.Preferred != "" && (pinnedOut || slices.Contains(installation.ExcludedProviders, req.Preferred)) {
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "Preferred provider is excluded for this installation."})
 			return
 		}
@@ -70,6 +71,15 @@ func UpdatePreferredProviderHandler(authSvc *auth.Service, models HMMRosterSourc
 		if err := authSvc.SetInstallationPreferredProvider(c.Request.Context(), installation.ExternalID, installation.ID, req.Preferred, allowed); err != nil {
 			if errors.Is(err, auth.ErrUnknownProvider) {
 				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+				return
+			}
+			if errors.Is(err, auth.ErrPreferredProviderExcluded) {
+				log.Warn("Preferred provider rejected: installation excluded the provider during save", "installation_id", installation.ID, "provider", req.Preferred)
+				c.AbortWithStatusJSON(http.StatusConflict, gin.H{"error": "Preferred provider is excluded for this installation."})
+				return
+			}
+			if errors.Is(err, auth.ErrInstallationNotFound) {
+				c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": "Installation not found."})
 				return
 			}
 			log.Error("Failed to update preferred provider", "err", err, "installation_id", installation.ID)

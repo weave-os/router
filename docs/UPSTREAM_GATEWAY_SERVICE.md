@@ -25,7 +25,11 @@ The gateway sends `Authorization: Bearer <jwt>`, a short-lived JWT it signs
 itself. Each issuer entry gets its verification keys one of two ways:
 
 - **OIDC discovery** (`issuer_url`). The gateway is its own OIDC issuer and
-  keys come from its discovery document (`jwks_uri`).
+  keys come from its discovery document (`jwks_uri`). Both endpoints must
+  use HTTPS and resolve to public addresses. The router connects directly
+  and refuses redirects. This applies in self-hosted deployments too, even
+  when provider traffic can reach private origins. For a private issuer,
+  use static public keys instead.
 - **Static public keys** (`issuer` plus `public_keys`). The gateway hands over
   one or more PEM public keys and the router never fetches anything. `iss`
   can be any fixed string, for example `example-gateway`.
@@ -213,6 +217,16 @@ mode.
   `usage.input_tokens`, `output_tokens`, `input_tokens_details.cached_tokens`;
   `incomplete_details.reason: "max_output_tokens"` marks the output limit; for
   a stream, the terminal event's `response`, including `response.incomplete`).
+  When the usage is applied, a Response's top-level `id` links that response
+  to the decision's session for 1 hour. The link is scoped to what made the
+  decision: the installation, the credential, its session (an `rs_` token's
+  signed session or the gateway's session header) and its serving release. A
+  later `/v1/route/responses` turn from the same scope whose
+  `previous_response_id` names it keeps that session (and its pin) even when
+  it sends only the new input instead of the full history; it is not counted
+  as a client trimming its history. An unknown or expired ID, a turn from
+  another scope, or a turn with session pinning off derives the session from
+  the turn as usual.
   Cached tokens are recorded as
   cache reads and the rest of the prompt as uncached input; cached tokens
   above the prompt total are `400 invalid_request`. `model` is the model that
