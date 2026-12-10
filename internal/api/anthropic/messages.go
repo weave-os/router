@@ -42,7 +42,7 @@ func MessagesHandler(svc MessagesProxy, authSvc *auth.Service, vocab ingress.Err
 			return
 		}
 		if name, invalid := toolMissingInputSchema(body); invalid {
-			writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", "tool "+name+" is missing input_schema")
+			writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", missingInputSchemaMessage(name))
 			return
 		}
 
@@ -183,7 +183,7 @@ func toolMissingInputSchema(body []byte) (string, bool) {
 		if !toolTypeNeedsInputSchema(tool.Get("type").String()) {
 			return true
 		}
-		if schema := tool.Get("input_schema"); schema.Exists() && schema.IsObject() {
+		if tool.Get("input_schema").IsObject() {
 			return true
 		}
 		missing = tool.Get("name").String()
@@ -193,6 +193,10 @@ func toolMissingInputSchema(body []byte) (string, bool) {
 		return false
 	})
 	return missing, missing != ""
+}
+
+func missingInputSchemaMessage(name string) string {
+	return "tool " + name + " is missing input_schema"
 }
 
 func toolTypeNeedsInputSchema(toolType string) bool {

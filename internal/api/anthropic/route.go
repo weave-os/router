@@ -102,7 +102,7 @@ func routeHandler(route routeFunc, shape routeInputShape, authSvc *auth.Service,
 
 		if shape.invalidTool != nil {
 			if name, invalid := shape.invalidTool(body); invalid {
-				fail(http.StatusBadRequest, "invalid_request_error", middleware.RouteErrorInvalidRequest, "tool "+name+" is missing input_schema")
+				fail(http.StatusBadRequest, "invalid_request_error", middleware.RouteErrorInvalidRequest, missingInputSchemaMessage(name))
 				return
 			}
 		}
