@@ -50,7 +50,7 @@ func TestManagedResolverMiMoV26FlashProviderOrder(t *testing.T) {
 
 func TestManagedResolverUsesCurrentProvidersAndNeverOpenRouter(t *testing.T) {
 	resolver := policy.NewResolver(
-		set("z-ai/glm-5.1", "xiaomi/mimo-v2.5-pro"),
+		set("deepseek/deepseek-v4-pro", "xiaomi/mimo-v2.5-pro"),
 		set(providers.ProviderFireworks, providers.ProviderOpenRouter),
 		catalogRosterID,
 		policy.ManagedProviderPolicy(),
@@ -59,9 +59,9 @@ func TestManagedResolverUsesCurrentProvidersAndNeverOpenRouter(t *testing.T) {
 	resolved := resolver.Resolve(router.Request{})
 
 	require.Len(t, resolved.Candidates, 1)
-	assert.Equal(t, "z-ai/glm-5.1", resolved.Candidates[0].CatalogID)
+	assert.Equal(t, "deepseek/deepseek-v4-pro", resolved.Candidates[0].CatalogID)
 	assert.Equal(t, providers.ProviderFireworks, resolved.Candidates[0].Provider)
-	assert.Equal(t, "accounts/fireworks/models/glm-5p1", resolved.Candidates[0].UpstreamID)
+	assert.Equal(t, "accounts/fireworks/models/deepseek-v4-pro", resolved.Candidates[0].UpstreamID)
 	assert.Contains(t, resolved.Diagnostics, policy.Diagnostic{
 		CatalogID: "xiaomi/mimo-v2.5-pro",
 		RosterID:  "xiaomi/mimo-v2.5-pro",

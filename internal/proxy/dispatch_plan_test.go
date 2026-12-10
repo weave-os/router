@@ -21,7 +21,7 @@ import (
 	"weave-os/router/internal/translate"
 )
 
-const plannedTestModel = "deepseek/deepseek-v4.1-flash"
+const plannedTestModel = "deepseek/deepseek-v4-pro"
 
 func plannedInputs(ctx context.Context, rec *httptest.ResponseRecorder, buf *preludeBuffer, bindings []catalog.ProviderBinding, body []byte) dispatch.FailoverInputs {
 	r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages", nil)

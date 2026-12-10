@@ -215,7 +215,7 @@
           "ActualOutputCostUSD": 0.000024999999999999998,
           "CandidateModels": [
             "claude-opus-4-7",
-            "deepseek/deepseek-v4.1-flash"
+            "deepseek/deepseek-v4-pro"
           ],
           "CaptureMode": "off",
           "DecisionModel": "claude-opus-4-7",
