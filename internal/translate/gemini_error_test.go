@@ -65,3 +65,29 @@ func TestOpenAIToAnthropicError_PassthroughMalformedAndEmpty(t *testing.T) {
 		assert.Equal(t, []byte(raw), translate.OpenAIToAnthropicError([]byte(raw)))
 	}
 }
+
+func TestOpenAIToAnthropicError_MapsGeminiToOpenAIIntermediateTypes(t *testing.T) {
+	cases := []struct {
+		name     string
+		gemini   string
+		wantType string
+		wantMsg  string
+	}{
+		{"resource_exhausted", `{"error":{"code":429,"message":"Quota exceeded","status":"RESOURCE_EXHAUSTED"}}`, "rate_limit_error", "Quota exceeded"},
+		{"invalid_argument", `{"error":{"code":400,"message":"Bad contents","status":"INVALID_ARGUMENT"}}`, "invalid_request_error", "Bad contents"},
+		{"unavailable", `{"error":{"code":503,"message":"Overloaded","status":"UNAVAILABLE"}}`, "overloaded_error", "Overloaded"},
+		{"internal", `{"error":{"code":500,"message":"Internal error","status":"INTERNAL"}}`, "api_error", "Internal error"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			openAIIntermediate := translate.GeminiToOpenAIError([]byte(tc.gemini))
+			doc := unmarshal(t, translate.OpenAIToAnthropicError(openAIIntermediate))
+			assert.Equal(t, "error", doc["type"])
+			errObj, ok := doc["error"].(map[string]any)
+			require.True(t, ok)
+			assert.Equal(t, tc.wantType, errObj["type"])
+			assert.Equal(t, tc.wantMsg, errObj["message"])
+		})
+	}
+}

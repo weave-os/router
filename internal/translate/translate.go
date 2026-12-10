@@ -379,6 +379,9 @@ func OpenAIToAnthropicError(body []byte) []byte {
 	errType := errorObject.Get("type").String()
 	errMsg := errorObject.Get("message").String()
 	if errType != "" {
+		if mapped, ok := canonicalAnthropicTypeForGeminiStatus(errType); ok {
+			return writeAnthropicErrorJSON(mapped, errMsg)
+		}
 		return writeAnthropicErrorJSON(errType, errMsg)
 	}
 	status := trimmedStringField(errorObject, "status")

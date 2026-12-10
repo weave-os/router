@@ -188,7 +188,10 @@ func trimmedStringField(object gjson.Result, field string) string {
 
 func geminiErrorToAnthropicType(status string, codeResult gjson.Result) string {
 	if status != "" {
-		return mapGeminiStatusToAnthropicErrorType(status)
+		if mapped, ok := canonicalAnthropicTypeForGeminiStatus(status); ok {
+			return mapped
+		}
+		return "api_error"
 	}
 	if codeResult.Type == gjson.Number && codeResult.Int() >= 400 {
 		return anthropicErrorTypeForHTTPCode(int(codeResult.Int()))
@@ -196,22 +199,24 @@ func geminiErrorToAnthropicType(status string, codeResult gjson.Result) string {
 	return "api_error"
 }
 
-func mapGeminiStatusToAnthropicErrorType(status string) string {
-	switch strings.ToUpper(status) {
+func canonicalAnthropicTypeForGeminiStatus(status string) (string, bool) {
+	switch strings.ToUpper(strings.TrimSpace(status)) {
 	case "INVALID_ARGUMENT", "FAILED_PRECONDITION", "OUT_OF_RANGE":
-		return "invalid_request_error"
+		return "invalid_request_error", true
 	case "UNAUTHENTICATED":
-		return "authentication_error"
+		return "authentication_error", true
 	case "PERMISSION_DENIED":
-		return "permission_error"
+		return "permission_error", true
 	case "NOT_FOUND":
-		return "not_found_error"
+		return "not_found_error", true
 	case "RESOURCE_EXHAUSTED":
-		return "rate_limit_error"
+		return "rate_limit_error", true
 	case "UNAVAILABLE":
-		return "overloaded_error"
+		return "overloaded_error", true
+	case "INTERNAL", "DEADLINE_EXCEEDED", "ABORTED", "ALREADY_EXISTS", "CANCELLED", "DATA_LOSS", "UNIMPLEMENTED", "UNKNOWN":
+		return "api_error", true
 	default:
-		return "api_error"
+		return "", false
 	}
 }
 
