@@ -41,7 +41,6 @@ const EntryTypeByokFee = "byok_fee"
 
 const DefaultByokFeeRate = 0.0
 
-// MaxByokFeeRate keeps the fee within the range of the notional cost.
 const MaxByokFeeRate = 1.0
 
 const MinBalanceMicros int64 = 0
@@ -70,8 +69,6 @@ func (s *Service) DebitPrepaid(ctx context.Context, debit PrepaidDebit) (int64, 
 }
 
 func (s *Service) WithByokFeeRate(rate float64) *Service {
-	// Recover the decimal rate before doing monetary arithmetic so half-micro
-	// ties round up even when the float is slightly below the decimal value.
 	decimal, ok := new(big.Rat).SetString(strconv.FormatFloat(rate, 'g', -1, 64))
 	if !ok {
 		panic("billing: BYOK fee rate must be finite")
