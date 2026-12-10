@@ -482,7 +482,8 @@ SELECT
         (actual_input_cost_usd + actual_output_cost_usd)
     ), 0)::bigint                                             AS total_savings_usd
 FROM router.model_router_request_telemetry
-WHERE span_type = 'router.upstream'
+WHERE installation_id = ANY (ARRAY(SELECT id FROM router.model_router_installations))
+  AND span_type = 'router.upstream'
   AND timestamp >= @from_time::timestamptz
   AND timestamp < @to_time::timestamptz;
 
@@ -595,7 +596,8 @@ SELECT
     COALESCE(SUM(input_tokens::bigint + output_tokens::bigint), 0)::bigint AS total_tokens,
     COALESCE(SUM(actual_input_cost_usd + actual_output_cost_usd), 0)::bigint AS actual_cost_usd
 FROM router.model_router_request_telemetry
-WHERE span_type = 'router.upstream'
+WHERE installation_id = ANY (ARRAY(SELECT id FROM router.model_router_installations))
+  AND span_type = 'router.upstream'
   AND timestamp >= @from_time::timestamptz
   AND timestamp < @to_time::timestamptz
 GROUP BY date_trunc('hour', timestamp), COALESCE(decision_model, '')
@@ -611,7 +613,8 @@ SELECT
     COALESCE(SUM(input_tokens::bigint + output_tokens::bigint), 0)::bigint AS total_tokens,
     COALESCE(SUM(actual_input_cost_usd + actual_output_cost_usd), 0)::bigint AS actual_cost_usd
 FROM router.model_router_request_telemetry
-WHERE span_type = 'router.upstream'
+WHERE installation_id = ANY (ARRAY(SELECT id FROM router.model_router_installations))
+  AND span_type = 'router.upstream'
   AND timestamp >= @from_time::timestamptz
   AND timestamp < @to_time::timestamptz
 GROUP BY date_trunc('day', timestamp), COALESCE(decision_model, '')
@@ -627,7 +630,8 @@ SELECT
     COALESCE(SUM(input_tokens::bigint + output_tokens::bigint), 0)::bigint AS total_tokens,
     COALESCE(SUM(actual_input_cost_usd + actual_output_cost_usd), 0)::bigint AS actual_cost_usd
 FROM router.model_router_request_telemetry
-WHERE span_type = 'router.upstream'
+WHERE installation_id = ANY (ARRAY(SELECT id FROM router.model_router_installations))
+  AND span_type = 'router.upstream'
   AND timestamp >= @from_time::timestamptz
   AND timestamp < @to_time::timestamptz
 GROUP BY date_trunc('week', timestamp), COALESCE(decision_model, '')
