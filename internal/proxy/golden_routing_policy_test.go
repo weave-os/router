@@ -80,7 +80,11 @@ func routingPolicyHMMReason(model, reason string, confidence float32) router.Dec
 // routingPolicyBandPair is a scored decision that anchors a {model, paired} band.
 func routingPolicyBandPair(model, paired string) router.Decision {
 	d := routingPolicyAnthropic(model)
-	d.Metadata = &router.RoutingMetadata{PairedModel: paired, PairedProvider: providers.ProviderAnthropic, Embedding: make([]float32, bandswap.EmbedDim)}
+	emb := make([]float32, bandswap.EmbedDim)
+	for i := range emb {
+		emb[i] = 0.01
+	}
+	d.Metadata = &router.RoutingMetadata{PairedModel: paired, PairedProvider: providers.ProviderAnthropic, Embedding: emb}
 	return d
 }
 

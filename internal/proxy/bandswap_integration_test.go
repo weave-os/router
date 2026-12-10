@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"math"
 	"testing"
 	"weave-os/router/internal/routingpolicy"
 
@@ -38,6 +39,35 @@ func TestOrderBandPair_ByTier(t *testing.T) {
 	}
 	l, s = anchorSmall.OrderedBandPair()
 	want(l, s, "claude-opus-4-7", "claude-haiku-4-5")
+}
+
+// A numerically meaningless embedding (zero norm, NaN, Inf) must not drive a band
+// swap: the sticky turn serves the pin's anchor instead of an artifact-order pick.
+func TestBandSwapServed_InvalidEmbeddingServesAnchor(t *testing.T) {
+	clf, err := bandswap.New()
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	pin := sessionpin.Pin{
+		Provider: "anthropic", Model: "claude-opus-4-7",
+		PairedProvider: "anthropic", PairedModel: "claude-haiku-4-5", Reason: "cluster",
+	}
+	s := &Service{strategyServing: hmmPorts()}
+	s.bandSwap = clf
+
+	invalid := map[string][]float32{
+		"zero_norm":       make([]float32, bandswap.EmbedDim),
+		"nan":             append(make([]float32, bandswap.EmbedDim-1), float32(math.NaN())),
+		"positive_inf":    append(make([]float32, bandswap.EmbedDim-1), float32(math.Inf(1))),
+		"negative_inf":    append(make([]float32, bandswap.EmbedDim-1), float32(math.Inf(-1))),
+		"wrong_dimension": make([]float32, bandswap.EmbedDim-1),
+	}
+	for name, emb := range invalid {
+		fresh := router.Decision{Metadata: &router.RoutingMetadata{Embedding: emb}}
+		if got := s.bandSwapServed(context.Background(), turntype.MainLoop, pin, fresh, false, 0, nil, nil); got.Model != pin.Model {
+			t.Errorf("%s: served %q, want anchor %q", name, got.Model, pin.Model)
+		}
+	}
 }
 
 // With the swap head disabled the sticky turn must serve the pin's anchor.

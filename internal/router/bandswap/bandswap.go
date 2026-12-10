@@ -32,6 +32,40 @@ var bandMap = map[string]string{
 	"refinement":     Small,
 }
 
+type EmbeddingRejection string
+
+const (
+	RejectedWrongDimension EmbeddingRejection = "wrong_dimension"
+	RejectedNaN            EmbeddingRejection = "nan"
+	RejectedPositiveInf    EmbeddingRejection = "positive_inf"
+	RejectedNegativeInf    EmbeddingRejection = "negative_inf"
+	RejectedZeroNorm       EmbeddingRejection = "zero_norm"
+)
+
+func ValidateEmbedding(emb []float32) (EmbeddingRejection, bool) {
+	if len(emb) != EmbedDim {
+		return RejectedWrongDimension, false
+	}
+	var normSq float64
+	for _, e := range emb {
+		x := float64(e)
+		if math.IsNaN(x) {
+			return RejectedNaN, false
+		}
+		if math.IsInf(x, 1) {
+			return RejectedPositiveInf, false
+		}
+		if math.IsInf(x, -1) {
+			return RejectedNegativeInf, false
+		}
+		normSq += x * x
+	}
+	if normSq == 0 {
+		return RejectedZeroNorm, false
+	}
+	return "", true
+}
+
 type Classifier struct {
 	model   *leaves.Ensemble
 	classes []string
@@ -64,7 +98,7 @@ func New() (clf *Classifier, err error) {
 }
 
 func (c *Classifier) PredictAction(emb []float32) (action string, ok bool) {
-	if len(emb) != EmbedDim {
+	if _, valid := ValidateEmbedding(emb); !valid {
 		return "", false
 	}
 	fvals := make([]float64, EmbedDim)
