@@ -184,7 +184,7 @@ func compactRouteInputValid(c *gin.Context, shape routeInputShape, body []byte) 
 		middleware.AbortRouteError(c, http.StatusBadRequest, middleware.RouteErrorInvalidRequest, "Request body must include model.")
 	case !shape.hasConversation(body):
 		middleware.AbortRouteError(c, http.StatusBadRequest, middleware.RouteErrorInvalidRequest, "Request body must include at least one "+shape.conversationName+".")
-	case !router.IsRoutingModel(model):
+	case !router.RoutesAutomatically(model):
 		observability.FromGin(c).Debug("Concrete model refused on compact route", "model", model)
 		middleware.AbortRouteError(c, http.StatusForbidden, middleware.RouteErrorRoutingModelNotPermitted, "Only weave-* routing models can be routed.")
 	default:

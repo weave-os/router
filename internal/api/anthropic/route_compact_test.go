@@ -198,7 +198,7 @@ func TestRouteHandler_CompactRejectsRequestsWithoutARoutingDecisionInput(t *test
 }
 
 func TestRouteHandler_CompactAcceptsEachRoutingModel(t *testing.T) {
-	for _, model := range []string{"weave-auto", "weave-auto-efficient", "weave-auto-beta"} {
+	for _, model := range []string{"auto", "weave-auto", "weave-auto-efficient", "weave-auto-beta"} {
 		body := `{"model":"` + model + `","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`
 
 		status, got := serveCompactRoute(t, &fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-haiku-5-5"}}, body)

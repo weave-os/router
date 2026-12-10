@@ -77,57 +77,36 @@ func (s *Service) anthropicRoutingRequest(
 		promptText = features.OnlyUserMessageText
 	}
 
-	enabledProviders := s.enabledProvidersForRequest(ctx, routeSurfaceProvider(input.endpoint), headers)
-	if paidFallbackForbidden(ctx) {
-		enabledProviders = restrictToFundedProviders(ctx, headers, enabledProviders)
+	ctx = credentials.WithWeaveCreditsFunding(ctx, headers)
+	eligibility, err := requestEligibility(ctx, s, routeSurfaceProvider(input.endpoint), headers)
+	if err != nil {
+		return ctx, "", nil, router.Request{}, err
 	}
-	outputReserve := contextWindowOutputReserve
-	if features.MaxTokens > outputReserve {
-		outputReserve = features.MaxTokens
-	}
-	excluded := s.excludeCodexOAuthOnlyModels(ctx, headers, enabledProviders, s.excludedModelsForRequest(ctx))
-	excluded, _ = candidates.ExcludeContextOverflowModels(
-		env.ContextOverflowTokenEstimate(),
-		env.SignatureTokenSavings(),
-		outputReserve,
-		enabledProviders,
-		excluded,
-		s.routing.AvailableModels(),
-	)
-	excluded, _ = candidates.ExcludeGemini3xOnUnsignedHistory(env, excluded, candidates.WithModel(s.routing.AvailableModels(), features.Model))
-	excluded, _ = candidates.ExcludeAdvisorOutrankingModels(env, excluded, s.routableUniverse())
-
-	organizationID, _ := ctx.Value(requestcontext.ExternalIDContextKey{}).(string)
-	installationID := ""
-	if id := requestcontext.InstallationIDFromContext(ctx); id != uuid.Nil {
-		installationID = id.String()
-	}
+	eligibility.EnabledProviders = undispatchedDecisionFundedProviders(ctx, headers, eligibility.EnabledProviders)
+	_, prefiltered := prefilterTurn(ctx, s, turnPrefilterInput{
+		env: env, feats: features, eligibility: eligibility, header: headers, excludeAdvisorOutranking: true, log: log,
+	})
 	routingPromptText, routingMessages := routingInputForRequest(ctx, env, promptText)
-	return ctx, strategy, env, router.Request{
-		RequestedModel:               features.Model,
-		ClientBudget:                 requestcontext.ClientBudgetFrom(ctx),
-		EstimatedInputTokens:         features.Tokens,
-		HasTools:                     features.HasTools,
-		HasImages:                    features.HasImages,
-		ImageCount:                   features.ImageCount,
-		TranslationRequirements:      requirements,
-		ReasoningConfigurationSHA256: env.ReasoningConfigurationSHA256(),
-		ToolConfigurationSHA256:      env.ToolConfigurationSHA256(),
-		PromptText:                   routingPromptText,
-		ConversationMessages:         routingMessages,
-		AvailableTools:               availableToolsForRouting(env),
-		Tools:                        toolsForRouting(env),
-		OrganizationID:               organizationID,
-		InstallationID:               installationID,
-		ClientSessionID:              clientSessionIDForRequest(ctx, env),
-		EnabledProviders:             enabledProviders,
-		CustomBindings:               s.customBindingsForRequest(ctx),
-		PreferredProvider:            preferredProviderForRequest(ctx),
-		GatewayProviders:             s.gatewayProvidersForRequest(ctx),
-		Candidates:                   router.Candidates{ExcludedModels: excluded, AllowedModels: allowedModelsForRequest(ctx)},
-		PreferredModels:              preferredModelsForRequest(ctx),
-		RoutingKnobs:                 routingKnobsForRequest(ctx),
-	}, nil
+	req := preRouteRequest(ctx, s, preRouteRequestInput{
+		env: env, feats: features, endpoint: input.endpoint,
+		reasoningConfigHash: env.ReasoningConfigurationSHA256(), toolConfigHash: env.ToolConfigurationSHA256(),
+		promptText: routingPromptText, messages: routingMessages,
+		eligibility: eligibility, gatewayProviders: eligibility.GatewayProviders, header: headers, prefiltered: prefiltered,
+	})
+	req.TranslationRequirements = requirements
+	req.ClientBudget = requestcontext.ClientBudgetFrom(ctx)
+	req.OrganizationID, _ = ctx.Value(requestcontext.ExternalIDContextKey{}).(string)
+	if id := requestcontext.InstallationIDFromContext(ctx); id != uuid.Nil {
+		req.InstallationID = id.String()
+	}
+	return ctx, strategy, env, req, nil
+}
+
+func undispatchedDecisionFundedProviders(ctx context.Context, headers http.Header, enabled map[string]struct{}) map[string]struct{} {
+	if !paidFallbackForbidden(ctx) {
+		return enabled
+	}
+	return restrictToFundedProviders(ctx, headers, enabled)
 }
 
 func cleanRouteBody(log *slog.Logger, body []byte) ([]byte, bool, error) {

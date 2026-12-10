@@ -16,6 +16,8 @@ const (
 
 const ModelAutomaticDisplayName = "Weave Auto"
 
+const ModelAutomaticAlias = "auto"
+
 const PrimaryRoutingStrategy = StrategyHMM
 
 type RoutingModelPolicy struct {
@@ -49,6 +51,10 @@ func IsAutoBetaRoutingModel(model string) bool {
 
 func UsesAssignedProfile(model RoutingModel) bool {
 	return model == ModelAutoEfficient
+}
+
+func RoutesAutomatically(model string) bool {
+	return model == ModelAutomaticAlias || IsRoutingModel(model)
 }
 
 func IsRoutingModel(model string) bool {
