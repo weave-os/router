@@ -2,6 +2,7 @@ package translate
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"unicode/utf8"
 
@@ -288,4 +289,23 @@ func TestThinkTagUTF8CloseTagAfterMultiByteRune(t *testing.T) {
 		{kind: segThinking, text: "—"},
 		{kind: segText, text: "answer"},
 	}, coalesce(raw))
+}
+
+func TestThinkTagUTF8InvalidContinuationRunBoundedTail(t *testing.T) {
+	var s thinkTagSplitter
+	assert.Empty(t, s.Feed(thinkOpenTag))
+
+	const chunks = 50
+	const chunk = 100
+	total := 0
+	for i := 0; i < chunks; i++ {
+		for _, seg := range s.Feed(strings.Repeat("\x80", chunk)) {
+			if seg.kind == segThinking {
+				total += len(seg.text)
+			}
+		}
+		assert.LessOrEqual(t, s.tail.Len(), len(thinkCloseTag)-1+utf8.UTFMax-1,
+			"tail must stay bounded after chunk %d", i)
+	}
+	assert.GreaterOrEqual(t, total, 4900, "invalid continuation bytes must still stream out as thinking")
 }

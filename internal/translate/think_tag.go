@@ -81,8 +81,11 @@ func (s *thinkTagSplitter) Feed(content string) []thinkSegment {
 		keep := len(thinkCloseTag) - 1
 		if len(combined) > keep {
 			cut := len(combined) - keep
-			for cut > 0 && !utf8.RuneStart(combined[cut]) {
-				cut--
+			for i := cut; i >= 0 && i > cut-utf8.UTFMax; i-- {
+				if utf8.RuneStart(combined[i]) {
+					cut = i
+					break
+				}
 			}
 			if cut > 0 {
 				segments = append(segments, thinkSegment{kind: segThinking, text: combined[:cut]})
