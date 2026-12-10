@@ -125,6 +125,38 @@ func TestProviderSummarizer_SuccessReturnsAssistantText(t *testing.T) {
 	assert.Equal(t, "Refactor in progress: step 1 done, step 2 pending.", got)
 }
 
+func TestProviderSummarizer_SummarizesGeminiEnvelope(t *testing.T) {
+	t.Parallel()
+
+	geminiConversation := `{
+		"systemInstruction": {"parts": [{"text": "You are a helpful coding assistant."}]},
+		"contents": [
+			{"role": "user", "parts": [{"text": "Refactor the auth middleware."}]},
+			{"role": "model", "parts": [{"functionCall": {"name": "read_file", "args": {"path": "auth.go"}}}]},
+			{"role": "user", "parts": [{"functionResponse": {"name": "read_file", "response": {"content": "package auth"}}}]}
+		]
+	}`
+	envelope, err := translate.ParseGemini([]byte(geminiConversation))
+	require.NoError(t, err)
+
+	fake := &fakeHandoverProvider{
+		respBody:   canonicalAnthropicResponse,
+		respStatus: http.StatusOK,
+	}
+	summarizer := newTestSummarizer(t, fake, "", 200*time.Millisecond)
+
+	summary, _, err := summarizer.Summarize(context.Background(), envelope, router.Request{})
+	require.NoError(t, err)
+	assert.Equal(t, "Refactor in progress: step 1 done, step 2 pending.", summary)
+
+	elided := envelope.RewriteForHandover(summary)
+	assert.Equal(t, 3, elided)
+	prepared, err := envelope.PrepareGemini(nil, translate.EmitOptions{TargetModel: "gemini-3-pro-preview"})
+	require.NoError(t, err)
+	assert.NotContains(t, string(prepared.Body), "functionResponse")
+	assert.Contains(t, string(prepared.Body), translate.HandoverSummaryTag+summary)
+}
+
 func TestProviderSummarizer_TimeoutReturnsError(t *testing.T) {
 	t.Parallel()
 
