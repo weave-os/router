@@ -46,7 +46,7 @@ func TestRewriteForHandover_GeminiStripsOrphanFunctionResponses(t *testing.T) {
 		body := `{"systemInstruction":{"parts":[{"text":"sys"}]},"contents":[` +
 			`{"role":"user","parts":[{"text":"first"}]},` +
 			`{"role":"model","parts":[{"functionCall":{"name":"edit","args":{"path":"a.go"}}}]},` +
-			`{"role":"user","parts":[{"functionResponse":{"name":"edit","response":{"ok":true}}},{"text":"latest"}]}` +
+			`{"parts":[{"functionResponse":{"name":"edit","response":{"ok":true}}},{"text":"latest"}]}` +
 			`]}`
 		envelope, err := ParseGemini([]byte(body))
 		require.NoError(t, err)
@@ -61,7 +61,7 @@ func TestRewriteForHandover_GeminiStripsOrphanFunctionResponses(t *testing.T) {
 		require.Len(t, contents, 2)
 		assert.Equal(t, "model", contents[0].Get("role").String())
 		assert.Equal(t, HandoverSummaryTag+"prior work", contents[0].Get("parts.0.text").String())
-		assert.Equal(t, "user", contents[1].Get("role").String())
+		assert.False(t, contents[1].Get("role").Exists())
 		parts := contents[1].Get("parts").Array()
 		require.Len(t, parts, 1)
 		assert.Equal(t, "latest", parts[0].Get("text").String())
@@ -152,7 +152,9 @@ func TestTrimLastNMessages_GeminiDropsLeadingOrphanFunctionResponse(t *testing.T
 	e.TrimLastNMessages(2)
 
 	contents := gjson.GetBytes(e.body, "contents").Array()
-	require.NotEmpty(t, contents)
+	require.Len(t, contents, 2)
+	assert.Equal(t, "user", contents[0].Get("role").String())
+	assert.Equal(t, "b", contents[0].Get("parts.0.text").String())
 	for _, part := range contents[0].Get("parts").Array() {
 		assert.False(t, part.Get("functionResponse").Exists(), "a functionResponse cannot open the window without its functionCall")
 		assert.False(t, part.Get("function_response").Exists(), "a function_response cannot open the window without its functionCall")

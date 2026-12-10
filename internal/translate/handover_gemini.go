@@ -20,7 +20,7 @@ func (e *RequestEnvelope) rewriteGeminiForHandover(summary string) int {
 
 	var latestUser gjson.Result
 	for i := len(all) - 1; i >= 0; i-- {
-		if all[i].Get("role").String() == "user" {
+		if role := all[i].Get("role").String(); role == "user" || role == "" {
 			latestUser = all[i]
 			break
 		}
