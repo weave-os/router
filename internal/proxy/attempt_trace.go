@@ -17,6 +17,7 @@ import (
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router/candidates"
 	"weave-os/router/internal/telemetry/turnrecord"
+	"weave-os/router/internal/trafficcapture"
 )
 
 type attemptTraceContextKey struct{}
@@ -91,7 +92,7 @@ func logAttemptFailure(ctx context.Context, attempt dispatch.Attempt, err error,
 		"error_class", diagnosis.ErrorClass,
 		"failure_owner", diagnosis.FailureOwner,
 		"body_translated", diagnosis.BodyTranslated,
-		"err", err,
+		"err", trafficcapture.RedactRequestError(err),
 	}
 	level, msg := slog.LevelInfo, "Upstream attempt failed"
 	if turnrecord.FailureOwner(diagnosis.FailureOwner) == turnrecord.FailureOwnerUnknown {

@@ -13,6 +13,7 @@ import (
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/server/middleware"
+	"weave-os/router/internal/trafficcapture"
 
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -75,7 +76,7 @@ func MessagesHandler(svc MessagesProxy, authSvc *auth.Service, vocab ingress.Err
 				return
 			}
 			if c.Writer.Written() {
-				log.Error("Proxy failed mid-stream", "err", err)
+				log.Error("Proxy failed mid-stream", "err", trafficcapture.RedactRequestError(err))
 				return
 			}
 			if ok {
@@ -89,7 +90,7 @@ func MessagesHandler(svc MessagesProxy, authSvc *auth.Service, vocab ingress.Err
 				writeAnthropicError(c, cls.Status, anthropicErrorType(cls), cls.Message)
 				return
 			}
-			log.Error("Proxy failed", "err", err)
+			log.Error("Proxy failed", "err", trafficcapture.RedactRequestError(err))
 			writeAnthropicError(c, http.StatusBadGateway, "api_error", vocab.TerminalMessage(err))
 			return
 		}

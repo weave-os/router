@@ -20,6 +20,7 @@ import (
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/handover"
 	"weave-os/router/internal/router/policy"
+	"weave-os/router/internal/trafficcapture"
 	"weave-os/router/internal/translate"
 	"weave-os/router/internal/usage"
 
@@ -162,7 +163,7 @@ func (s *ProviderSummarizer) run(ctx context.Context, env *translate.RequestEnve
 	}.Transport()
 	result, err := s.executor.Run(callCtx, inference.InvocationRequest{Purpose: plan.Purpose(), RequestID: observability.RequestIDFromContext(ctx)}, plan, transport)
 	if err != nil {
-		log.Warn("Summarizer upstream call failed", "purpose", string(plan.Purpose()), "err", err, "model", plan.SelectedTarget().CatalogID, "provider", plan.SelectedTarget().Provider, "fallback_reason", result.Summary.FallbackReason)
+		log.Warn("Summarizer upstream call failed", "purpose", string(plan.Purpose()), "err", trafficcapture.RedactRequestError(err), "model", plan.SelectedTarget().CatalogID, "provider", plan.SelectedTarget().Provider, "fallback_reason", result.Summary.FallbackReason)
 		return "", handover.Usage{}, err
 	}
 	return text, usage, nil
