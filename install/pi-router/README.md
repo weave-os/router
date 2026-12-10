@@ -43,9 +43,10 @@ Differences from pi:
   scope only the key, endpoint and default model, under `<dir>/.omp/agent/`;
   run `PI_CODING_AGENT_DIR=<dir>/.omp/agent omp` to use them. The plugin stays
   loaded in every omp session but only routes where a `weave/` model is selected.
-- omp's own `task` subagents that would run on `weave/auto` run on
-  `weave/auto-subagent` instead, which carries the subagent routing knobs; the
-  `dispatch` tool works as on pi.
+- The `dispatch` and `lsp` tools, `lsp_enable`, the `--lsp` installer flag and
+  the bundled `lsp-guide`/`install-lsps` skills are pi-only; omp ships its own
+  `task` and `lsp` tools. omp `task` subagents that would run on `weave/auto`
+  run on `weave/auto-subagent` instead, which carries the subagent routing knobs.
 - In interactive omp, escalation compaction runs as on pi. In print mode
   (`omp -p`) omp has no compaction hook, so an escalation changes model
   without compacting first.
