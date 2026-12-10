@@ -969,7 +969,7 @@ GROUP BY t.session_id;
 SELECT
     date_trunc(@granularity::text, timestamp)::timestamptz AS bucket,
     COALESCE(decision_model, '')::text AS decision_model,
-    (credential_source IN ('subscription', 'codex_subscription'))::boolean AS subscription_served,
+    COALESCE(credential_source IN ('subscription', 'codex_subscription'), false)::boolean AS subscription_served,
     (CASE
         WHEN blind_experiment_arm = 'passthrough' OR decision_reason = 'cluster_argmax' THEN 'passthrough'
         WHEN decision_reason LIKE 'user_forced%' THEN 'forced'
@@ -1116,7 +1116,7 @@ SELECT
     COALESCE(t.requested_model, '')::text AS requested_model,
     COALESCE(t.decision_model, '')::text AS decision_model,
     COALESCE(array_agg(DISTINCT t.decision_provider) FILTER (WHERE COALESCE(t.decision_provider, '') <> ''), '{}')::text[] AS providers,
-    (t.credential_source IN ('subscription', 'codex_subscription'))::boolean AS subscription_served,
+    COALESCE(t.credential_source IN ('subscription', 'codex_subscription'), false)::boolean AS subscription_served,
     (CASE
         WHEN t.blind_experiment_arm = 'passthrough' OR t.decision_reason = 'cluster_argmax' THEN 'passthrough'
         WHEN t.decision_reason LIKE 'user_forced%' THEN 'forced'
@@ -1155,7 +1155,7 @@ SELECT
     COALESCE(MAX(u.email), '')::text AS email,
     date_trunc(@granularity::text, t.timestamp)::timestamptz AS bucket,
     COALESCE(t.decision_model, '')::text AS decision_model,
-    (t.credential_source IN ('subscription', 'codex_subscription'))::boolean AS subscription_served,
+    COALESCE(t.credential_source IN ('subscription', 'codex_subscription'), false)::boolean AS subscription_served,
     (CASE
         WHEN t.blind_experiment_arm = 'passthrough' OR t.decision_reason = 'cluster_argmax' THEN 'passthrough'
         WHEN t.decision_reason LIKE 'user_forced%' THEN 'forced'
