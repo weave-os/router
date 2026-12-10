@@ -1366,7 +1366,7 @@ write_opencode_config() {
       --argjson block "$block" \
       '
       .provider = ((.provider // {})
-        | ((.weave.models // {}) | if type == "object" then . else {} end) as $kept
+        | ((.weave | objects | .models | objects) // {}) as $kept
         | .weave = ($block | .models = ($kept + .models)))
       | (.provider |= del(."weave-codex"))
       | (.provider |= del(."weave-claude"))

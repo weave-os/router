@@ -150,6 +150,13 @@ rm -rf "$claude_settings_dir"
 [ "$(jq -r '.provider.weave.models["qwen/qwen3-coder-next"].name' "$config")" = "Qwen3 Coder Next" ] || fail "reinstall dropped a user-declared weave model"
 [ "$(jq -r '.provider.weave.options.headers["X-Weave-Model-Passthrough"]' "$config")" = "1" ] || fail "install did not send the model passthrough header"
 [ "$(jq -r '.provider.weave.options.headers["X-App"]' "$config")" = "opencode" ] || fail "install dropped the X-App header"
+# A non-object provider.weave must still be repaired, not abort the merge.
+for broken in false '"weave"' '[]' '{"models": "bad"}'; do
+  jq --argjson broken "$broken" '.provider.weave = $broken' "$config" >"$config.tmp"
+  mv "$config.tmp" "$config"
+  run_install
+  [ "$(jq -r '.provider.weave.models.auto.limit.context' "$config")" = "500000" ] || fail "reinstall did not repair provider.weave=$broken"
+done
 [ "$(jq -r '.provider.other.name' "$config")" = "Other" ] || fail "install replaced an unrelated provider"
 [ "$(jq -r '(.providers // {}) | has("weave")' "$config")" = "false" ] || fail "install left the legacy providers.weave block"
 [ "$(jq -r '(.providers // {}) | has("weave-claude")' "$config")" = "false" ] || fail "install left the legacy providers.weave-claude block"

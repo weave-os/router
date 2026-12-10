@@ -266,7 +266,7 @@ Responses provider directly; the installer does not install a plugin.
 
 | Path                                       | Purpose                                                       |
 | ------------------------------------------ | ------------------------------------------------------------- |
-| `~/.config/opencode/opencode.json`         | Merges a `provider.weave` entry backed by opencode's `@ai-sdk/openai`, pointed at `<base-url>/v1`. Headers carry `X-Weave-Router-Key`, the identity headers (`X-Weave-User-Email`, `X-Weave-User-Name`, `X-App: opencode`) and `X-Weave-Model-Passthrough: 1`. The single `weave/auto` choice delegates upstream-model selection to Weave Router. |
+| `~/.config/opencode/opencode.json`         | Merges a `provider.weave` entry backed by opencode's `@ai-sdk/openai`, pointed at `<base-url>/v1`. Headers carry `X-Weave-Router-Key`, the identity headers (`X-Weave-User-Email`, `X-Weave-User-Name`, `X-App: opencode`) and `X-Weave-Model-Passthrough: 1`. The installer adds `weave/auto` as its default choice, delegating upstream-model selection to Weave Router. |
 
 **Project scope (`--scope project`):**
 
