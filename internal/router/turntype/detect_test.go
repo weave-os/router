@@ -597,7 +597,7 @@ func TestDetect_OpenCodeNamingPromptWithoutHeader(t *testing.T) {
 	const namingPrompt = "You name conversations so the user can find them later in a list of past sessions.\n\nYou will receive the first message of a conversation, or for an ongoing conversation its original request and recent messages. Reply with a title for it and nothing else: one line, no quotes, no trailing period, no label such as \"Title:\"."
 	prompt, err := json.Marshal(namingPrompt)
 	require.NoError(t, err)
-	p := string(prompt)
+	promptJSON := string(prompt)
 	const tools = `"tools":[{"type":"function","name":"bash","parameters":{"type":"object"}}],`
 	openCode := turntype.OpenCodeCaller{IsClient: true}
 	tests := []struct {
@@ -609,7 +609,7 @@ func TestDetect_OpenCodeNamingPromptWithoutHeader(t *testing.T) {
 		{
 			name: "developer prompt and the wrapped first message",
 			body: `{"model":"auto","stream":true,"input":[
-				{"type":"message","role":"developer","content":` + p + `},
+				{"type":"message","role":"developer","content":` + promptJSON + `},
 				{"type":"message","role":"user","content":[{"type":"input_text","text":"Here is the first message of the conversation:\n\n<message>\nhow is auth implemented in this codebase?\n</message>\n\nReply with only the title."}]}]}`,
 			caller: openCode,
 			want:   turntype.TitleGen,
@@ -617,7 +617,7 @@ func TestDetect_OpenCodeNamingPromptWithoutHeader(t *testing.T) {
 		{
 			name: "same prompt with a tool registry stays main_loop",
 			body: `{"model":"auto","stream":true,` + tools + `"input":[
-				{"role":"developer","content":` + p + `},
+				{"role":"developer","content":` + promptJSON + `},
 				{"role":"user","content":"who are you?"}]}`,
 			caller: openCode,
 			want:   turntype.MainLoop,
@@ -625,7 +625,7 @@ func TestDetect_OpenCodeNamingPromptWithoutHeader(t *testing.T) {
 		{
 			name: "the same body from another client stays main_loop",
 			body: `{"model":"auto","stream":true,"input":[
-				{"role":"developer","content":` + p + `},
+				{"role":"developer","content":` + promptJSON + `},
 				{"role":"user","content":"who are you?"}]}`,
 			caller: turntype.OpenCodeCaller{},
 			want:   turntype.MainLoop,
