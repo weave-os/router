@@ -15,7 +15,7 @@ func forcedNamedToolInstruction(name string) string {
 	return "This request requires a tool call. Respond only by calling the `" + name + "` tool."
 }
 
-func appendSystemInstructions(body []byte, opts EmitOptions) ([]byte, error) {
+func downgradeToolChoiceAndAppendSystem(body []byte, opts EmitOptions) ([]byte, error) {
 	var err error
 	if opts.Capabilities.Supports(router.CapAutoToolChoiceOnly) {
 		if body, err = downgradeForcedToolChoiceBytes(body); err != nil {

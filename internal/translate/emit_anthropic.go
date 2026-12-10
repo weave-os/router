@@ -59,7 +59,7 @@ func (e *RequestEnvelope) PrepareAnthropic(in http.Header, opts EmitOptions) (pr
 	if err != nil {
 		return providers.PreparedRequest{}, err
 	}
-	body, err = appendSystemInstructions(body, opts)
+	body, err = downgradeToolChoiceAndAppendSystem(body, opts)
 	if err != nil {
 		return providers.PreparedRequest{}, err
 	}
