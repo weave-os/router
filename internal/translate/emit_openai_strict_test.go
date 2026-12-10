@@ -42,6 +42,8 @@ func TestAnthropicToOpenAI_PreservesToolStrict(t *testing.T) {
 	assert.True(t, tools.Get("0.function.strict").Bool(), "strict:true on the Anthropic tool must reach function.strict")
 	assert.True(t, tools.Get("1.function.strict").Exists(), "an explicit strict:false must be forwarded")
 	assert.False(t, tools.Get("1.function.strict").Bool(), "strict:false must stay false")
+	assert.False(t, tools.Get("1.function.parameters.required").Exists(), "strict:false must not strictify the schema")
+	assert.False(t, tools.Get("1.function.parameters.additionalProperties").Exists(), "strict:false must not close the schema")
 	assert.False(t, tools.Get("2.function.strict").Exists(), "a tool without strict keeps today's bytes: no strict field")
 }
 
