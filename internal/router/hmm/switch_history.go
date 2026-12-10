@@ -42,7 +42,8 @@ func RecordTurnHistory(ctx context.Context, rows continuity.HistoryRows, rec con
 	usage := rec.Usage
 	hasUsage := usage.InputTokens != 0 || usage.OutputTokens != 0 || usage.CachedWriteTokens != 0 || usage.CachedReadTokens != 0
 	var prior sessionpin.Pin
-	if !hasUsage || routingpolicy.DecisionPolicyGroup(rec.Decision) == "" {
+	servedDiffers := rec.Usage.ServedModel != "" && candidates.BaseModelOf(rec.Usage.ServedModel) != candidates.BaseModelOf(rec.Decision.Model)
+	if !hasUsage || routingpolicy.DecisionPolicyGroup(rec.Decision) == "" || servedDiffers {
 		prior = LoadHistory(ctx, rows, rec.SessionKey, rec.PinRole)
 	}
 	historyProvider := usage.ServedProvider
@@ -133,19 +134,22 @@ func historyStoredReason(fresh, decision router.Decision) string {
 }
 
 func historyStoredPolicyGroup(rec continuity.TurnHistoryRecord, prior sessionpin.Pin) string {
-	if group := routingpolicy.DecisionPolicyGroup(rec.Decision); group != "" {
-		return group
-	}
 	servedModel := candidates.BaseModelOf(cmp.Or(rec.Usage.ServedModel, rec.Decision.Model))
-	if servedModel != "" {
-		if servedModel == candidates.BaseModelOf(rec.Fresh.Model) {
-			if group := routingpolicy.DecisionPolicyGroup(rec.Fresh); group != "" {
-				return group
-			}
+	if servedModel == "" {
+		return ""
+	}
+	if servedModel == candidates.BaseModelOf(rec.Decision.Model) {
+		if group := routingpolicy.DecisionPolicyGroup(rec.Decision); group != "" {
+			return group
 		}
-		if servedModel == candidates.BaseModelOf(cmp.Or(prior.LastServedModel, prior.Model)) {
-			return prior.PolicyGroup
+	}
+	if servedModel == candidates.BaseModelOf(rec.Fresh.Model) {
+		if group := routingpolicy.DecisionPolicyGroup(rec.Fresh); group != "" {
+			return group
 		}
+	}
+	if servedModel == candidates.BaseModelOf(cmp.Or(prior.LastServedModel, prior.Model)) {
+		return prior.PolicyGroup
 	}
 	return ""
 }

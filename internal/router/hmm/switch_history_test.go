@@ -255,3 +255,23 @@ func TestRecordTurnHistoryPreservesPolicyGroupForHistoryBackedBandUpgrades(t *te
 	assert.Equal(t, planner.OutcomeSwitch, plan.Outcome)
 	assert.Equal(t, hmm.ReasonConfidentUpgrade, plan.Reason)
 }
+
+func TestRecordTurnHistoryDoesNotInheritBandOnFallbackModel(t *testing.T) {
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	store := newHistoryPinStore()
+	key := [sessionpin.SessionKeyLen]byte{12}
+	decision := router.Decision{
+		Provider: providers.ProviderAnthropic,
+		Model:    "claude-haiku-5-5",
+		Reason:   "hmm_policy(group=low)",
+		Metadata: &router.RoutingMetadata{Strategy: string(router.StrategyHMM), PolicyGroup: "low", ChosenScore: 0.90},
+	}
+
+	role, recorded := hmm.RecordTurnHistory(context.Background(), historyRows(store, now), continuity.TurnHistoryRecord{
+		SessionKey: key, InstallationID: uuid.New(), PinRole: sessionpin.DefaultRole,
+		Fresh: decision, Decision: decision,
+		Usage: sessionpin.Usage{ServedModel: "claude-sonnet-5-5", ServedProvider: providers.ProviderAnthropic, InputTokens: 500, OutputTokens: 50},
+	})
+	require.True(t, recorded)
+	assert.Empty(t, store.pins[historyRowKey{key, role}].PolicyGroup)
+}
