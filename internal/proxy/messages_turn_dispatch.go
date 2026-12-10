@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
@@ -124,11 +125,15 @@ func dispatchMessagesTurn(ctx, credentialCtx context.Context, t *messagesTurnDis
 	defer t.inferenceSpan.End()
 	fundingCtx := t.prepareAttempt(ctx, credentialCtx)
 	ctx, err = t.dispatchAttempts(ctx, fundingCtx)
+	var finalizeErr error
+	if err == nil && t.proxyErr == nil && t.streamCost != nil {
+		finalizeErr = t.streamCost.Finalize()
+	}
 	if err != nil {
 		return ctx, err
 	}
 	ctx = t.settle(ctx)
-	return ctx, t.finishTurn(ctx)
+	return ctx, errors.Join(finalizeErr, t.finishTurn(ctx))
 }
 
 func (t *messagesTurnDispatch) bindAndGate(ctx context.Context) (context.Context, error) {

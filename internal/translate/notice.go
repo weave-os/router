@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"sync"
 
@@ -85,6 +86,8 @@ type NoticeSink interface {
 }
 
 var ErrInvalidNotice = errors.New("router notice requires identity, provenance, kind and text")
+
+var ErrJSONFinalAfterCommit = errors.New("translate: cannot deliver a JSON response after SSE was committed")
 
 type NoticeDelivery struct {
 	mu                     sync.Mutex
@@ -252,6 +255,7 @@ func (d *NoticeDelivery) ResetAttempt(retainNotices bool) {
 	d.pending = nil
 	d.deferred = RouterNotice{}
 	d.scanner.Reset()
+	d.failure = nil
 	for _, notice := range d.queued {
 		delete(d.seen, notice.ID)
 	}
@@ -318,4 +322,111 @@ func (d *NoticeDelivery) emit(notice RouterNotice) error {
 		d.shownModelSelection = notice.Text
 	}
 	return nil
+}
+
+func (d *NoticeDelivery) Finalize() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if err := d.err(); err != nil {
+		return err
+	}
+	if len(d.pending) == 0 || d.terminal {
+		return nil
+	}
+	if json.Valid(bytes.TrimSpace(d.pending)) {
+		pending := d.pending
+		d.pending = nil
+		d.scanner.Reset()
+		if writer, ok := d.sink.(interface{ WriteJSONFinal([]byte) error }); ok {
+			d.failure = writer.WriteJSONFinal(pending)
+		} else {
+			_, d.failure = d.sink.Write(pending)
+		}
+		if d.failure == nil {
+			d.terminal = true
+		}
+		return d.failure
+	}
+	pendingLen := len(d.pending)
+	event, ok := finalSSEEvent(d.pending)
+	if !ok {
+		d.pending = nil
+		d.scanner.Reset()
+		d.failure = ErrStreamIncomplete
+		return d.failure
+	}
+	providerContent, err := d.beforeEvent(event)
+	if err != nil {
+		d.failure = err
+		return err
+	}
+	record := append(event, '\n', '\n')
+	n, writeErr := d.sink.Write(record)
+	d.failure = writeErr
+	if d.failure == nil && n != len(record) {
+		d.failure = io.ErrShortWrite
+	}
+	if d.failure == nil {
+		d.failure = d.afterEvent(event, pendingLen, providerContent)
+	}
+	d.scanner.Reset()
+	return d.failure
+}
+
+func finalSSEEvent(pending []byte) ([]byte, bool) {
+	end := len(pending)
+	for end > 0 {
+		if end >= 2 && pending[end-2] == '\r' && pending[end-1] == '\n' {
+			end -= 2
+			continue
+		}
+		if pending[end-1] == '\n' {
+			end--
+			continue
+		}
+		break
+	}
+	event := pending[:end]
+	if len(event) == 0 || event[len(event)-1] == '\r' {
+		return nil, false
+	}
+	probe := append(append([]byte(nil), event...), '\n', '\n')
+	parsed, consumed := sse.SplitNext(probe)
+	if consumed != len(probe) || !validSSEEvent(parsed) {
+		return nil, false
+	}
+	return event, true
+}
+
+func validSSEEvent(event []byte) bool {
+	var payload []byte
+	hasData := false
+	for _, line := range bytes.Split(event, []byte("\n")) {
+		line = bytes.TrimSuffix(line, []byte("\r"))
+		if len(line) == 0 || line[0] == ':' {
+			continue
+		}
+		switch {
+		case bytes.HasPrefix(line, []byte("event:")),
+			bytes.HasPrefix(line, []byte("id:")),
+			bytes.HasPrefix(line, []byte("retry:")):
+		case bytes.HasPrefix(line, []byte("data:")):
+			value := line[len("data:"):]
+			if len(value) > 0 && value[0] == ' ' {
+				value = value[1:]
+			}
+			if hasData {
+				payload = append(payload, '\n')
+			}
+			payload = append(payload, value...)
+			hasData = true
+		default:
+			return false
+		}
+	}
+	if !hasData {
+		return false
+	}
+	trimmed := bytes.TrimSpace(payload)
+	return json.Valid(trimmed) || bytes.Equal(trimmed, []byte("[DONE]"))
 }

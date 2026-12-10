@@ -889,6 +889,7 @@ func (s *Service) anthropicNativeAttempt(
 		if err == nil && terminal != nil {
 			err = terminal.StreamErr()
 		}
+		err = preludeState.finalize(err)
 		if err != nil && env.Stream() && preludeBuf.Committed() {
 			streamCut.NoteCut(err)
 			err = emitAnthropicSSEErrorEvent(sink, attributeStreamError(actx, d.Provider, err))

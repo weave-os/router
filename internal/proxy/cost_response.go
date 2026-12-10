@@ -3,9 +3,11 @@ package proxy
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"math"
 	"net/http"
 	"strconv"
+	"sync"
 
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router/catalog"
@@ -111,6 +113,8 @@ func setRouterCostHeaders(h http.Header, cost routerResponseCost) {
 }
 
 type streamCostWriter struct {
+	mu                 sync.Mutex
+	finalized          bool
 	inner              http.ResponseWriter
 	pending            bytes.Buffer
 	framing            sse.Scanner
@@ -128,6 +132,11 @@ func newStreamCostWriter(inner http.ResponseWriter) *streamCostWriter {
 func (w *streamCostWriter) Header() http.Header { return w.inner.Header() }
 
 func (w *streamCostWriter) WriteHeader(status int) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.finalized {
+		return
+	}
 	sse.PrepareJSONResponse(w.inner)
 	w.inner.WriteHeader(status)
 }
@@ -146,6 +155,11 @@ func (w *streamCostWriter) SetCostCalculator(calculator routerCostCalculator, in
 }
 
 func (w *streamCostWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.finalized {
+		return 0, io.ErrClosedPipe
+	}
 	if w.pending.Len() == 0 {
 		trimmed := bytes.TrimSpace(p)
 		if len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') {
@@ -222,4 +236,38 @@ func (w *streamCostWriter) annotateEvent(event []byte) []byte {
 	result = append(result, annotated...)
 	result = append(result, event[payloadEnd:]...)
 	return result
+}
+
+func (w *streamCostWriter) Finalize() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.finalized {
+		return nil
+	}
+	w.finalized = true
+	if w.pending.Len() == 0 {
+		return nil
+	}
+	tail := append(append([]byte(nil), w.pending.Bytes()...), '\n', '\n')
+	w.pending.Reset()
+	w.framing.Reset()
+	for {
+		event, consumed := w.framing.Next(tail)
+		if consumed == 0 {
+			return nil
+		}
+		event = w.annotateEvent(event)
+		record := append(event, '\n', '\n')
+		n, err := w.inner.Write(record)
+		if err != nil {
+			return err
+		}
+		if n != len(record) {
+			return io.ErrShortWrite
+		}
+		tail = tail[consumed:]
+		if len(bytes.TrimSpace(tail)) == 0 {
+			return nil
+		}
+	}
 }

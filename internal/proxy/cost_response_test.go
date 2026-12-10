@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -273,4 +274,33 @@ func TestStreamCostWriterUnsplitWritesUseRequestTTL(t *testing.T) {
 		require.True(t, annotated.Exists(), cacheCreation)
 		assert.InDelta(t, wantTotalUSD, annotated.Get("usd").Float(), 1e-12, cacheCreation)
 	}
+}
+
+func TestStreamCostWriterFinalizeWritesPendingTail(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writer := newStreamCostWriter(rec)
+
+	_, err := writer.Write([]byte("event: message_start\ndata: {}\n\nevent: message_stop\ndata: {}"))
+	require.NoError(t, err)
+	require.NotContains(t, rec.Body.String(), "message_stop")
+
+	require.NoError(t, writer.Finalize())
+	assert.Equal(t, "event: message_start\ndata: {}\n\nevent: message_stop\ndata: {}\n\n", rec.Body.String())
+
+	_, err = writer.Write([]byte("event: ping\ndata: {}\n\n"))
+	require.ErrorIs(t, err, io.ErrClosedPipe, "a write after finalize must not be acknowledged")
+	assert.Equal(t, "event: message_start\ndata: {}\n\nevent: message_stop\ndata: {}\n\n", rec.Body.String())
+}
+
+func TestStreamCostWriterFinalizeAnnotatesPendingMessageDelta(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writer := newAnnotatingStreamCostWriter(rec)
+
+	_, err := writer.Write([]byte("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":10}}}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"input_tokens\":10,\"output_tokens\":2}}"))
+	require.NoError(t, err)
+	require.NotContains(t, rec.Body.String(), "weave_cost")
+
+	require.NoError(t, writer.Finalize())
+	assert.Contains(t, rec.Body.String(), "weave_cost")
+	assert.True(t, strings.HasSuffix(rec.Body.String(), "\n\n"), "the flushed record must be terminated")
 }
