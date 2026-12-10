@@ -6400,16 +6400,18 @@ remove_build_skill_files() {
 }
 
 install_build_skill() {
-  local skills_dir="$1" agents_dir="${2:-}" src dst rel name agent_src agent_dst
+  local skills_dir="$1" agents_dir="${2:-}" src dst rel name agent_src agent_dst link
   src="$(build_skill_source_dir)" || return 0
   dst="$skills_dir/build"
-  if [ "$scope" = "project" ] || [ -n "$install_dir" ]; then
-    refuse_if_symlink "$skills_dir"
-    refuse_if_symlink "$dst"
-  elif [ -L "$skills_dir" ] || [ -L "$dst" ]; then
-    warn "Build skill path contains a symlink; leaving the build skill untouched."
-    return 0
-  fi
+  # The build skill is optional, so a symlinked path skips it in every scope
+  # (see warn_if_symlink): refusing would abort the run before the gitignore
+  # update and verification. Nothing is written through the link either way.
+  for link in "$skills_dir" "$dst"; do
+    if [ -L "$link" ]; then
+      warn "$link is a symlink (-> $(readlink "$link")); skipped the build skill."
+      return 0
+    fi
+  done
   if [ -e "$dst/SKILL.md" ] && { [ ! -f "$dst/SKILL.md" ] || ! grep -Fq "$build_skill_marker" "$dst/SKILL.md"; }; then
     warn "A user-owned build skill already exists at $dst; leaving it untouched."
     return 0
@@ -6418,8 +6420,11 @@ install_build_skill() {
   mkdir -p "$dst"
   : >"$dst/$build_skill_manifest"
   while IFS= read -r rel; do
-    if [ -L "$dst/$(dirname "$rel")" ] || [ -L "$dst/$rel" ]; then
-      warn "Build skill file $dst/$rel is a symlink; leaving it untouched."
+    # Walk every component, not just the parent: a symlinked grandparent is
+    # invisible to a dirname-only test, and mkdir -p would then create the rest
+    # of the path through the link.
+    if build_skill_entry_has_symlink "$dst" "$rel"; then
+      warn "Build skill file $dst/$rel is behind a symlink; leaving it untouched."
       continue
     fi
     mkdir -p "$dst/$(dirname "$rel")"
@@ -6432,13 +6437,9 @@ EOS
     chmod +x "$dst/scripts/pin-coordinator.sh"
   fi
 
-  if [ -n "$agents_dir" ] && [ -d "$src/agents" ]; then
-    if [ "$scope" = "project" ] || [ -n "$install_dir" ]; then
-      refuse_if_symlink "$agents_dir"
-    elif [ -L "$agents_dir" ]; then
-      warn "$agents_dir is a symlink; leaving build agents untouched."
-      agents_dir=""
-    fi
+  if [ -n "$agents_dir" ] && [ -d "$src/agents" ] && [ -L "$agents_dir" ]; then
+    warn "$agents_dir is a symlink (-> $(readlink "$agents_dir")); skipped the build agents."
+    agents_dir=""
   fi
   if [ -n "$agents_dir" ] && [ -d "$src/agents" ]; then
     mkdir -p "$agents_dir"
