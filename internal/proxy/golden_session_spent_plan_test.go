@@ -303,8 +303,15 @@ func goldenThrottledSeat(id string, provider auth.SubscriptionProvider, until ti
 func TestThrottledClaudePoolHoldsSessionOffClaudeUntilHoldExpires(t *testing.T) {
 	t.Parallel()
 	const throttleBody = `{"type":"error","error":{"type":"rate_limit_error","message":"Rate limit exceeded"}}`
-	throttleStep := goldenUpstreamError(http.StatusTooManyRequests, throttleBody)
-	throttleStep.err.(*providers.UpstreamErrorResponse).Headers.Set("Retry-After", "30")
+	throttleStep := goldenStep{err: &providers.UpstreamErrorResponse{
+		Status: http.StatusTooManyRequests,
+		Headers: http.Header{
+			"Content-Type": {"application/json"},
+			"Retry-After":  {"30"},
+		},
+		Body:      []byte(throttleBody),
+		BodyBytes: int64(len(throttleBody)),
+	}}
 
 	for _, tc := range []struct {
 		name           string
