@@ -225,6 +225,37 @@ func TestInlineGeminiSchemaRefs_rejectsExpansionPastDepth(t *testing.T) {
 	}
 }
 
+func TestInlineGeminiSchemaRefs_doesNotLimitSchemaWithoutDefinitions(t *testing.T) {
+	in := deeplyNestedSchemaWithoutDefinitions()
+
+	out, err := inlineGeminiSchemaRefs(in)
+	if err != nil {
+		t.Fatalf("definition-free schema was rejected: %v", err)
+	}
+	if !reflect.DeepEqual(out, in) {
+		t.Fatalf("definition-free schema was changed: %#v", out)
+	}
+	mustAs[map[string]any](t, out)["mutated"] = true
+	if _, changed := in["mutated"]; changed {
+		t.Fatalf("definition-free schema was not copied")
+	}
+}
+
+func TestInlineSchemaDefs_ignoresUnreferencedDefinitionsForBudget(t *testing.T) {
+	in := exponentiallyExpandingSchema()
+	in["properties"] = map[string]any{
+		"root": map[string]any{"$ref": "#/$defs/Leaf"},
+	}
+
+	out := mustAs[map[string]any](t, inlineSchemaDefs(in))
+	if _, hasDefs := out["$defs"]; hasDefs {
+		t.Fatalf("unreferenced definitions were not stripped: %#v", out)
+	}
+	if got := mustAs[map[string]any](t, out["properties"])["root"]; !reflect.DeepEqual(got, map[string]any{"type": "string"}) {
+		t.Fatalf("reachable reference was not inlined: %#v", got)
+	}
+}
+
 func exponentiallyExpandingSchema() map[string]any {
 	defs := make(map[string]any)
 	for i := 0; i < 14; i++ {
@@ -269,4 +300,17 @@ func deeplyNestedSchema() map[string]any {
 		"$ref":  "#/$defs/Node0",
 		"$defs": defs,
 	}
+}
+
+func deeplyNestedSchemaWithoutDefinitions() map[string]any {
+	root := map[string]any{"type": "string"}
+	for i := 0; i <= maxSchemaRefExpansionDepth; i++ {
+		root = map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"next": root,
+			},
+		}
+	}
+	return root
 }

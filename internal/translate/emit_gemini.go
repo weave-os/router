@@ -1873,6 +1873,9 @@ func inlineGeminiSchemaRefs(v any) (any, error) {
 			}
 		}
 	}
+	if len(defs) == 0 {
+		return deepCopyJSON(v), nil
+	}
 	return resolveGeminiSchemaRefs(v, defs, map[string]struct{}{}, "$", newSchemaRefBudget(), 0)
 }
 
@@ -1892,7 +1895,7 @@ func resolveGeminiSchemaRefs(v any, defs map[string]any, visiting map[string]str
 				return nil, fmt.Errorf("%w at %s: cyclic reference %q", ErrGeminiSchemaIncompatible, path, ref)
 			}
 			visiting[name] = struct{}{}
-			resolved, err := resolveGeminiSchemaRefs(deepCopyJSON(target), defs, visiting, path, budget, depth+1)
+			resolved, err := resolveGeminiSchemaRefs(target, defs, visiting, path, budget, depth+1)
 			delete(visiting, name)
 			return resolved, err
 		}

@@ -761,12 +761,19 @@ func resolveSchemaRefs(node any, defs map[string]any, visited map[string]struct{
 				return v, true
 			}
 			visited[name] = struct{}{}
-			out, complete := resolveSchemaRefs(deepCopyJSON(target), defs, visited, budget, depth+1)
+			out, complete := resolveSchemaRefs(target, defs, visited, budget, depth+1)
 			delete(visited, name)
 			return out, complete
 		}
 		out := make(map[string]any, len(v))
 		for k, child := range v {
+			if k == "$defs" || k == "definitions" {
+				// Definitions are only an index for reference resolution. Walking
+				// unreferenced entries spends the expansion budget without adding
+				// anything to the schema that will be emitted.
+				out[k] = deepCopyJSON(child)
+				continue
+			}
 			resolved, complete := resolveSchemaRefs(child, defs, visited, budget, depth+1)
 			if !complete {
 				return nil, false
