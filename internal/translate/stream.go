@@ -733,7 +733,7 @@ func (t *AnthropicSSETranslator) processOpenAISSEBuffer() error {
 		if n == 0 {
 			return nil
 		}
-		err := t.translateOpenAIEvent(event)
+		err := t.translateOpenAIFrame(event)
 		t.buf.Next(n)
 		if err != nil {
 			return err
@@ -748,7 +748,7 @@ func (t *AnthropicSSETranslator) processFinalOpenAISSETail() error {
 	event := append([]byte(nil), t.buf.Bytes()...)
 	t.buf.Reset()
 	t.scanner.Reset()
-	return t.translateOpenAIEvent(event)
+	return t.translateOpenAIFrame(event)
 }
 
 func (t *AnthropicSSETranslator) translateOpenAIEvent(raw []byte) error {

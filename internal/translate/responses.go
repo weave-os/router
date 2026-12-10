@@ -681,7 +681,7 @@ func (t *ResponsesWriter) ResetAttempt() {
 	t.toolItems = map[int]*responsesToolItem{}
 	t.pendingReasoning.Reset()
 	t.reasoningItems = nil
-	t.lifecycle.RewindOutput(t.nextOutputIndex())
+	t.lifecycle.ResetAttempt(t.nextOutputIndex())
 	t.providerUsageState = providerUsageState{}
 	t.toolLedger = NewToolCallLedger()
 }
@@ -1730,7 +1730,7 @@ func (t *ResponsesWriter) processSSEBuffer() error {
 		if n == 0 {
 			return nil
 		}
-		err := t.translateChunk(event)
+		err := t.translateChatFrame(event)
 		t.buf.Next(n)
 		if err != nil {
 			return err
@@ -1746,7 +1746,7 @@ func (t *ResponsesWriter) processFinalSSETail() error {
 	event := append([]byte(nil), t.buf.Bytes()...)
 	t.buf.Reset()
 	t.streamScanner.Reset()
-	return t.translateChunk(event)
+	return t.translateChatFrame(event)
 }
 
 func (t *ResponsesWriter) translateChunk(raw []byte) error {

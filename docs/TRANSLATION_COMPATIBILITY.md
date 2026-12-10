@@ -90,6 +90,10 @@ rules; each is pinned by a translate unit test that fails when it is broken.
 - A stream succeeds only on an explicit upstream terminal (finish reason or
   `[DONE]`). EOF before any output defers to failover; EOF after output emits
   an error event instead of a clean `end_turn`.
+- A chat upstream's `error` chunk before the finish is a failure, not a
+  terminal: the Anthropic and Responses writers ignore the frames after it,
+  `[DONE]` included, so the stream ends as an EOF would. Before upstream
+  output the Responses writer keeps reporting it as an empty completion.
 - An upstream error status that arrives after the SSE prelude is committed is
   surfaced as an Anthropic `error` event (429 `rate_limit_error`, 503
   `overloaded_error`, other 4xx `invalid_request_error`, else `api_error`).

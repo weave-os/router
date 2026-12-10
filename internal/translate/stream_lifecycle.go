@@ -19,10 +19,11 @@ var (
 )
 
 type StreamLifecycle struct {
-	state         StreamState
-	outputStarted bool
-	hasOutputIdx  bool
-	lastOutputIdx int
+	state          StreamState
+	outputStarted  bool
+	hasOutputIdx   bool
+	lastOutputIdx  int
+	upstreamFailed bool
 }
 
 func NewStreamLifecycle() *StreamLifecycle { return &StreamLifecycle{} }
@@ -54,9 +55,14 @@ func (l *StreamLifecycle) Output(index int) error {
 	return nil
 }
 
-func (l *StreamLifecycle) RewindOutput(lastIndex int) {
+func (l *StreamLifecycle) ResetAttempt(lastIndex int) {
 	l.lastOutputIdx = lastIndex
+	l.upstreamFailed = false
 }
+
+func (l *StreamLifecycle) MarkUpstreamFailed() { l.upstreamFailed = true }
+
+func (l *StreamLifecycle) UpstreamFailed() bool { return l.upstreamFailed }
 
 func (l *StreamLifecycle) Terminal() error {
 	if l.state != StreamStarted {

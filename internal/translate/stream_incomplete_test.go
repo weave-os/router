@@ -3,8 +3,10 @@ package translate_test
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"weave-os/router/internal/providers"
 	"weave-os/router/internal/translate"
 
 	"github.com/stretchr/testify/assert"
@@ -136,4 +138,103 @@ func TestResponsesWriter_BareDoneAfterTruncatedToolCallTerminatesAsFailed(t *tes
 	require.ErrorIs(t, w.Finalize(), translate.ErrStreamIncomplete)
 	assert.Contains(t, rec.Body.String(), "response.failed")
 	assert.NotContains(t, rec.Body.String(), "response.output_item.done")
+}
+
+const (
+	chatFlaggedErrorFrame = "data: {\"error\":{\"code\":\"server_error\",\"message\":\"provider disconnected\"},\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\"},\"finish_reason\":\"error\"}]}\n\n"
+	chatBareErrorFrame    = "data: {\"error\":{\"code\":502,\"message\":\"provider disconnected\"}}\n\n"
+	chatBareFinishFrame   = "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
+	chatUsageOnlyFrame    = "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":40,\"completion_tokens\":9}}\n\n"
+)
+
+// A chat upstream that fails after its 200 says so in-stream: a chunk carrying
+// "error" (aggregators also set finish_reason "error"), then [DONE]. Closing
+// that as a finished message hands the client truncated text, or a truncated
+// tool call repaired into a runnable one, and hides the failure from failover.
+func TestAnthropicSSETranslator_InStreamErrorIsNotACompletedTurn(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		frames    string
+		committed bool
+	}{
+		{name: "text then error with finish_reason", frames: chatTextFrame("partial") + chatFlaggedErrorFrame + chatDoneFrame, committed: true},
+		{name: "text then bare error", frames: chatTextFrame("partial") + chatBareErrorFrame + chatDoneFrame, committed: true},
+		{name: "partial tool call then error", frames: chatToolCallFrame(truncatedEditArgs) + chatFlaggedErrorFrame + chatDoneFrame, committed: true},
+		{name: "error with finish_reason before output", frames: chatFlaggedErrorFrame + chatDoneFrame},
+		{name: "bare error before output", frames: chatBareErrorFrame + chatDoneFrame},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			w := translate.NewAnthropicSSETranslator(rec, "gpt-x", nil)
+			require.NoError(t, w.Prelude(true))
+			_, err := w.Write([]byte(tc.frames))
+			require.NoError(t, err)
+			require.ErrorIs(t, w.Finalize(), translate.ErrStreamIncomplete)
+			assert.Equal(t, tc.committed, strings.Contains(rec.Body.String(), "event: error"), "committed output gets an error terminal; a bare prelude stays retryable")
+			assert.NotContains(t, rec.Body.String(), "event: message_stop")
+			assert.NotContains(t, rec.Body.String(), "input_json_delta", "arguments of a call the upstream never finished are withheld")
+		})
+	}
+}
+
+// Once the upstream has finished, a later error chunk does not undo the turn
+// or hide the usage frame behind it.
+func TestAnthropicSSETranslator_ErrorAfterFinishKeepsTheTurnAndItsUsage(t *testing.T) {
+	rec := httptest.NewRecorder()
+	w := translate.NewAnthropicSSETranslator(rec, "gpt-x", nil)
+	require.NoError(t, w.Prelude(true))
+	_, err := w.Write([]byte(chatTextFrame("done") + chatBareFinishFrame + chatBareErrorFrame + chatUsageOnlyFrame + chatDoneFrame))
+	require.NoError(t, err)
+	require.NoError(t, w.Finalize())
+	assert.Contains(t, rec.Body.String(), "event: message_stop")
+	assert.Contains(t, rec.Body.String(), `"output_tokens":9`)
+}
+
+func TestResponsesWriter_InStreamErrorTerminatesAsFailed(t *testing.T) {
+	for name, errorFrame := range map[string]string{"error with finish_reason": chatFlaggedErrorFrame, "bare error": chatBareErrorFrame} {
+		t.Run(name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			w := translate.NewResponsesWriter(rec, "gpt-x")
+			require.NoError(t, w.Prelude(true))
+			_, err := w.Write([]byte(chatTextFrame("partial") + errorFrame + chatDoneFrame))
+			require.NoError(t, err)
+			require.ErrorIs(t, w.Finalize(), translate.ErrStreamIncomplete)
+			assert.Contains(t, rec.Body.String(), "response.failed")
+			assert.NotContains(t, rec.Body.String(), "response.completed")
+		})
+	}
+}
+
+func TestResponsesWriter_ErrorAfterFinishKeepsTheTurnAndItsUsage(t *testing.T) {
+	rec := httptest.NewRecorder()
+	w := translate.NewResponsesWriter(rec, "gpt-x")
+	require.NoError(t, w.Prelude(true))
+	_, err := w.Write([]byte(chatTextFrame("done") + chatBareFinishFrame + chatBareErrorFrame + chatUsageOnlyFrame + chatDoneFrame))
+	require.NoError(t, err)
+	require.NoError(t, w.Finalize())
+	assert.Contains(t, rec.Body.String(), "response.completed")
+	assert.Contains(t, rec.Body.String(), `"output_tokens":9`)
+}
+
+// Before any upstream output the Responses writer already rejects the
+// finish_reason "error" chunk as an empty completion, which dispatch retries.
+func TestResponsesWriter_InStreamErrorBeforeOutputStaysAnEmptyCompletion(t *testing.T) {
+	rec := httptest.NewRecorder()
+	w := translate.NewResponsesWriter(rec, "gpt-x")
+	require.NoError(t, w.Prelude(true))
+	_, err := w.Write([]byte(chatFlaggedErrorFrame + chatDoneFrame))
+	require.ErrorIs(t, err, providers.ErrUpstreamEmptyCompletion)
+}
+
+func TestResponsesWriter_ResetAttemptClearsAnInStreamError(t *testing.T) {
+	rec := httptest.NewRecorder()
+	w := translate.NewResponsesWriter(rec, "gpt-x")
+	require.NoError(t, w.Prelude(true))
+	_, err := w.Write([]byte(chatTextFrame("first ") + chatBareErrorFrame))
+	require.NoError(t, err)
+	w.ResetAttempt()
+	_, err = w.Write([]byte(chatTextFrame("second") + chatFinishFrame("stop", 3) + chatDoneFrame))
+	require.NoError(t, err)
+	require.NoError(t, w.Finalize())
+	assert.Contains(t, rec.Body.String(), "response.completed")
 }

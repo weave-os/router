@@ -200,3 +200,46 @@ func TestProxyMessages_TranslatedPathStreamCutLogsDiagnostics(t *testing.T) {
 	assert.Contains(t, logBuf.String(), "stream_failure_class=upstream_eof")
 	assert.Contains(t, rec.Body.String(), "event: error")
 }
+
+// A chat upstream that answers 200 and then reports its failure in-stream
+// returns cleanly from the provider call, so only the translator can tell the
+// turn failed. Before output that is an attempt the engine retries; after
+// output it is a cut the client must see.
+func TestProxyMessages_InStreamUpstreamErrorIsNotACompletedTurn(t *testing.T) {
+	const (
+		text  = "data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial answer\"},\"finish_reason\":null}]}\n\n"
+		fails = "data: {\"id\":\"c1\",\"error\":{\"code\":\"server_error\",\"message\":\"provider disconnected\"},\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\"},\"finish_reason\":\"error\"}]}\n\ndata: [DONE]\n\n"
+	)
+	for _, tc := range []struct {
+		name      string
+		frames    string
+		committed bool
+	}{
+		{name: "after output", frames: text + fails, committed: true},
+		{name: "before output", frames: fails},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := &fakeProvider{proxyResponse: func(w http.ResponseWriter) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, tc.frames)
+			}}
+			svc := makeProxyService(
+				router.Decision{Provider: providers.ProviderOpenRouter, Model: "qwen/qwen3-coder", Reason: "test"},
+				map[string]providers.Client{providers.ProviderOpenRouter: provider},
+			)
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(streamCutTurnBody))
+
+			require.Error(t, svc.ProxyMessages(context.Background(), []byte(streamCutTurnBody), rec, req))
+
+			assert.NotContains(t, rec.Body.String(), "message_stop", "the router does not fabricate a clean end to a failed turn")
+			if tc.committed {
+				assert.Len(t, provider.proxyBodies, 1, "a committed stream is never re-dispatched")
+				assert.Contains(t, rec.Body.String(), "event: error\ndata: ")
+				return
+			}
+			assert.Greater(t, len(provider.proxyBodies), 1, "a failure before any output is retried, not served as an empty turn")
+		})
+	}
+}
