@@ -97,6 +97,8 @@ func TestAdminHandlers400_DoNotLeakAuthPackagePrefix(t *testing.T) {
 	engine.PUT("/admin/v1/route-decision-models", withInstallation, UpdateRouteDecisionModelsHandler(authSvc, roster, resolveModel))
 	engine.PUT("/admin/v1/content-capture", withInstallation, UpdateContentCaptureHandler(authSvc, capture.Mode(0)))
 	engine.POST("/admin/v1/upstream-models", DiscoverModelsHandler(nil))
+	engine.PUT("/admin/v1/external-keys/:id/funding-priority", withInstallation, UpdateExternalKeyFundingPriorityHandler(authSvc))
+	engine.PUT("/internal/v1/installations/:installationID/route-rate-limit", InternalSetRouteRateLimitHandler(authSvc))
 
 	cases := []struct {
 		name      string
@@ -113,6 +115,8 @@ func TestAdminHandlers400_DoNotLeakAuthPackagePrefix(t *testing.T) {
 		{"route_decision_models", http.MethodPut, "/admin/v1/route-decision-models", map[string]any{"model_aliases": map[string]string{"nonexistent-model": "alias"}}, "unknown model"},
 		{"content_capture", http.MethodPut, "/admin/v1/content-capture", map[string]any{"mode": "invalid-mode"}, "capture mode"},
 		{"discover_models_bad_base_url", http.MethodPost, "/admin/v1/upstream-models", map[string]any{"provider": providers.ProviderOpenAI, "key": "sk-test", "base_url": "not-a-url"}, "absolute http(s) URL"},
+		{"external_key_funding_priority", http.MethodPut, "/admin/v1/external-keys/key-1/funding-priority", map[string]any{"funding_priority": "bogus"}, "funding"},
+		{"internal_route_rate_limit", http.MethodPut, "/internal/v1/installations/inst-1/route-rate-limit", map[string]any{"requests_per_minute": 0}, "route requests per minute"},
 	}
 
 	for _, tc := range cases {
@@ -131,4 +135,17 @@ func TestAdminHandlers400_DoNotLeakAuthPackagePrefix(t *testing.T) {
 			assert.Contains(t, body["error"], tc.wantMatch)
 		})
 	}
+}
+
+func TestWriteUpstreamGatewayIssuerError_DoesNotLeakAuthPrefix(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	writeUpstreamGatewayIssuerError(c, "save", fmt.Errorf("%w: issuer must be https", auth.ErrInvalidUpstreamGatewayIssuer))
+
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	var body map[string]string
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	assert.False(t, strings.HasPrefix(body["error"], "auth:"))
+	assert.Contains(t, body["error"], "issuer must be https")
 }
