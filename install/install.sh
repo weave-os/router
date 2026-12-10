@@ -177,6 +177,7 @@ setup_codex="false"
 # so a newline-delimited string stays readable where a bash 3.2 array under
 # `set -u` would not. --json switches the output to the raw API payload.
 models_args=""
+status_explain="false"
 models_json="false"
 beta_action=""
 models_auto_target="false"
@@ -434,6 +435,7 @@ Set up
 
 Every day
   $npx status                   is each tool routed, signed in, working?
+  $npx status --codex --explain  show details for the last recorded Codex request
   $npx off --claude             go direct to Anthropic (on --claude to undo)
   $npx beta on | off            send Claude Code to the beta channel (restart after)
   $npx models                   which models the router can pick
@@ -1891,6 +1893,9 @@ while [ $# -gt 0 ]; do
         mode="${1#--}"; shift
       fi
       ;;
+    --explain)
+      status_explain="true"; shift
+      ;;
     update|--update)
       # Non-interactive refresh of an existing install. Takes the same target
       # and scope flags as install; resolves the key from env or disk only.
@@ -1938,6 +1943,11 @@ while [ $# -gt 0 ]; do
       ;;
   esac
 done
+
+if [ "$status_explain" = "true" ] && { [ "$mode" != "status" ] || [ "$target" != "codex" ]; }; then
+  err "--explain requires status --codex."
+  exit 2
+fi
 
 if [ -n "$context_window" ]; then
   if [ "$target" != "claude" ] || { [ "$mode" != "install" ] && [ "$mode" != "update" ]; }; then
@@ -5206,10 +5216,10 @@ file_mtime() {
 }
 
 # newest_file prints the newest regular file in directory $1 whose name ends in
-# $2. The directory stays quoted so a cache path with spaces still matches.
+# $2 and optionally starts with $3. Quote the directory and prefix.
 newest_file() {
   local file newest="" newest_time=0 file_time
-  for file in "$1"/*"$2"; do
+  for file in "$1"/"${3:-}"*"$2"; do
     [ -f "$file" ] || continue
     file_time="$(file_mtime "$file")" || continue
     if [ "$file_time" -gt "$newest_time" ]; then
@@ -5309,6 +5319,51 @@ print_copilot_status_row() {
       printf '      %sturn on:%s %s on --copilot\n' "$C_DIM" "$C_RESET" "npx $npm_package_name"
       ;;
   esac
+}
+
+print_codex_route_details() {
+  local session_id="${WEAVE_CODEX_STATUS_SESSION:-}" helper_dir scope_id file details
+  if [ -z "$session_id" ]; then
+    helper_dir="$(cd "$(dirname "$codex_status_file")" 2>/dev/null && pwd -P)" || helper_dir=""
+    if [ -n "$helper_dir" ]; then
+      scope_id="$(printf '%s' "$helper_dir" | cksum | awk '{print $1}')"
+      file="$(newest_file "${XDG_CACHE_HOME:-$HOME/.cache}/weave-router/codex" ".context" "$scope_id-")" || file=""
+      session_id="${file##*/}"
+      session_id="${session_id#"$scope_id-"}"
+      session_id="${session_id%.context}"
+    fi
+  fi
+  case "$session_id" in
+    ''|.|..|*[!A-Za-z0-9._-]*)
+      printf '    Route details unavailable. Run a routed Codex turn first.\n'
+      return 0
+      ;;
+  esac
+  if [ "${#session_id}" -gt 128 ] || [ -z "$api_key" ] || ! models_api GET "/v1/sessions/$session_id/cost"; then
+    printf '    Could not load Codex route details.\n'
+    return 0
+  fi
+  details="$(jq -er --arg session "$session_id" '
+    def safe_label: if type == "string" and test("^[A-Za-z0-9._:/-]{1,128}$") then . else "unavailable" end;
+    def ms: if type == "number" and . >= 0 then "\(.) ms" else "unavailable" end;
+    select(.session_id == $session)
+    | .context_snapshot
+    | select(.served_model != null)
+    | .route as $route
+    | "    Requested model  \(.requested_model | safe_label)",
+      (if $route == null then "    Recorded model   \(.served_model | safe_label)",
+                              "    Effort and timing unavailable for this request."
+       else "    Served model     \(.served_model | safe_label)",
+            "    Served provider  \($route.served_provider | safe_label)",
+            "    Reasoning effort requested \($route.requested_effort | safe_label), sent \($route.sent_effort | safe_label)",
+            "    Timing before dispatch \($route.pre_dispatch_ms | ms), dispatch \($route.dispatch_ms | ms)"
+       end)
+    ' <<<"$models_http_body" 2>/dev/null)" || details=""
+  if [ -n "$details" ]; then
+    printf '%s\n' "$details"
+  else
+    printf '    No recent Codex route details are available for this session.\n'
+  fi
 }
 
 run_router_status() {
@@ -5413,6 +5468,9 @@ run_router_status() {
         printf '    last routed turn %s\n' "$last_turn"
       else
         printf '    no routed turn yet\n'
+      fi
+      if [ "$status_explain" = "true" ]; then
+        print_codex_route_details
       fi
       ;;
     off)
@@ -7738,10 +7796,16 @@ esac
 #
 # Local-config toggles only. router-on/off/status flip this install's
 # config.toml; disable-routing is `off` plus the reversal hint below.
+status_args=()
+status_session=""
 case "$verb" in
   router-on)       toggle="on" ;;
   router-off)      toggle="off" ;;
-  router-status)   toggle="status" ;;
+  router-status)
+    toggle="status"
+    status_args=(--explain)
+    status_session="$(jq -r '.session_id // empty' <<<"$payload")"
+    ;;
   disable-routing) toggle="off" ;;
   *) pass_through ;;
 esac
@@ -7817,9 +7881,9 @@ trap "rm -f '$out_file'" EXIT
 # installed under $HOME.
 # shellcheck disable=SC1083,SC2016
 run_bounded "$WEAVE_TOGGLE_TIMEOUT" "$out_file" \
-  env NPM_CONFIG_UPDATE_NOTIFIER=false WEAVE_SESSION_DIR="$session_dir" \
+  env NPM_CONFIG_UPDATE_NOTIFIER=false WEAVE_SESSION_DIR="$session_dir" WEAVE_CODEX_STATUS_SESSION="$status_session" \
   npx --prefix "$HOME" --ignore-scripts --package @weave-os/router@latest -y -- \
-  sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router "$toggle" --codex{{SCOPE}}
+  sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router "$toggle" --codex ${status_args[@]+"${status_args[@]}"}{{SCOPE}}
 status=$?
 
 output="$(cat "$out_file" 2>/dev/null || true)"

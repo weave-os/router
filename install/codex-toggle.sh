@@ -111,10 +111,16 @@ esac
 #
 # Local-config toggles only. router-on/off/status flip this install's
 # config.toml; disable-routing is `off` plus the reversal hint below.
+status_args=()
+status_session=""
 case "$verb" in
   router-on)       toggle="on" ;;
   router-off)      toggle="off" ;;
-  router-status)   toggle="status" ;;
+  router-status)
+    toggle="status"
+    status_args=(--explain)
+    status_session="$(jq -r '.session_id // empty' <<<"$payload")"
+    ;;
   disable-routing) toggle="off" ;;
   *) pass_through ;;
 esac
@@ -190,9 +196,9 @@ trap "rm -f '$out_file'" EXIT
 # installed under $HOME.
 # shellcheck disable=SC1083,SC2016
 run_bounded "$WEAVE_TOGGLE_TIMEOUT" "$out_file" \
-  env NPM_CONFIG_UPDATE_NOTIFIER=false WEAVE_SESSION_DIR="$session_dir" \
+  env NPM_CONFIG_UPDATE_NOTIFIER=false WEAVE_SESSION_DIR="$session_dir" WEAVE_CODEX_STATUS_SESSION="$status_session" \
   npx --prefix "$HOME" --ignore-scripts --package @weave-os/router@latest -y -- \
-  sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router "$toggle" --codex{{SCOPE}}
+  sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router "$toggle" --codex ${status_args[@]+"${status_args[@]}"}{{SCOPE}}
 status=$?
 
 output="$(cat "$out_file" 2>/dev/null || true)"

@@ -36,6 +36,9 @@ grep -Fq '{{SCOPE}}' "$hook" && { echo "scope token survived rendering" >&2; exi
 cat >"$fake_bin/npx" <<'FAKE'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$NPX_LOG"
+if [ -n "${WEAVE_CODEX_STATUS_SESSION:-}" ]; then
+  printf 'status session %s\n' "$WEAVE_CODEX_STATUS_SESSION" >>"$NPX_LOG"
+fi
 printf 'weave-router fake output\n'
 FAKE
 chmod +x "$fake_bin/npx"
@@ -106,7 +109,8 @@ echo "toggles"
 
 out="$(run_hook '$router-status')"
 contains "router-status blocks the turn" '"decision":"block"' "$out"
-contains "router-status runs the status subcommand" 'weave-router status --codex' "$(npx_log)"
+contains "router-status runs the status subcommand" 'weave-router status --codex --explain' "$(npx_log)"
+contains "router-status passes the active session" 'status session sess-1' "$(npx_log)"
 contains "router-status surfaces the command output" 'weave-router fake output' "$out"
 # Nothing changed, so the restart note would be noise.
 case "$out" in

@@ -768,16 +768,22 @@ npx @weave-os/router off --claude       # route Claude Code directly to Anthropi
 npx @weave-os/router on --claude        # route Claude Code through the router again
 npx @weave-os/router status             # every tool: on/off, key check, signed in, last routed turn, fixes
 npx @weave-os/router status --codex     # report whether Codex is on the router or direct
+npx @weave-os/router status --codex --explain  # show the latest recorded Codex route in this scope
 npx @weave-os/router disable-routing    # switch Codex back to its default provider
 npx @weave-os/router off --opencode --scope project   # project-scoped opencode
 ```
+
+In an active Codex session, `$router-status` shows the most recent recorded
+route for that session while the server snapshot is fresh. It shows the requested model
+and effort, served model and provider, effort sent upstream, and dispatch
+timings when the router provides them.
 
 A real `off`/`on` transition (and an uninstall) tells the install's router
 about it with one authenticated `POST /v1/client-events`, so the router can log
 and export a lifecycle span. It is fail-open on purpose: the local change has
 already been applied, the ping runs detached with a two-second timeout, and an
 unreachable router — often the reason for turning routing off — never changes
-the result. Nothing is sent for a no-op (`already off`, not installed) or for
+the result. No lifecycle event is sent for a no-op (`already off`, not installed) or for
 `status`, and the endpoint/key trust gate is the same one `models` uses.
 
 Inside Claude Code you can also run the slash commands `/router-off`,

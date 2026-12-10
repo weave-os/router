@@ -1,6 +1,6 @@
 ---
 name: router-status
-description: "Show whether Codex is routing through the Weave Router or using its default provider."
+description: "Show whether Codex uses Weave Router and summarize its latest recorded route."
 ---
 
 <!-- weave-router managed router-status skill -->
@@ -13,7 +13,7 @@ routes through the Weave Router.
 Run exactly:
 
 ```bash
-(cd "$HOME" && WEAVE_SESSION_DIR="$OLDPWD" npx --prefix "$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router status --codex{{SCOPE}})
+(cd "$HOME" && WEAVE_SESSION_DIR="$OLDPWD" npx --prefix "$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router status --codex --explain{{SCOPE}})
 ```
 
-Then summarize the result in one line. Do not change any configuration.
+Report the routing state and any last-request details returned by the command. Do not change any configuration.

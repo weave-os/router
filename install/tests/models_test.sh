@@ -81,6 +81,10 @@ if [ "${ROUTER_MODE:-full}" = "managed" ]; then
 fi
 
 case "$path" in
+  /v1/sessions/session-active/cost)
+    emit 200 '{"session_id":"session-active","context_snapshot":{"requested_model":"weave-auto","served_model":"deepseek/deepseek-v4.1-flash","route":{"served_provider":"makora","requested_effort":"high","sent_effort":"medium","pre_dispatch_ms":0,"dispatch_ms":900}}}' ;;
+  /v1/sessions/session-older-router/cost)
+    emit 200 '{"session_id":"session-older-router","context_snapshot":{"requested_model":"weave-auto","served_model":"deepseek/deepseek-v4.1-flash"}}' ;;
   /admin/v1/models)                  emit 200 "$models" ;;
   /admin/v1/providers)               emit 200 "$providers" ;;
   /admin/v1/preferred-models)        emit 200 '{"preferred":["claude-opus-5"]}' ;;
@@ -555,6 +559,32 @@ contains "enable with no model id shows usage" "$out" "needs at least one model 
 run_models "$home" -- frobnicate --claude
 check "an unknown sub-command is refused" "$rc" "2"
 contains "an unknown sub-command shows usage" "$out" "Unknown models sub-command"
+
+# ---------- Codex status details ----------
+
+status_home="$work/status-home"
+seed_codex_install "$status_home" "https://codex-router.example" "rk_codex_test"
+mkdir -p "$status_home/.weave" "$status_home/.cache/weave-router/codex"
+scope_id="$(printf '%s' "$status_home/.weave" | cksum | awk '{print $1}')"
+touch "$status_home/.cache/weave-router/codex/$scope_id-session-older-router.context"
+
+run_codex_status() {
+  HOME="$status_home" XDG_CACHE_HOME="$status_home/.cache" PATH="$test_path" NO_COLOR=1 \
+    REQUEST_LOG="$work/status-requests" WEAVE_CODEX_STATUS_SESSION="$1" \
+    bash "$installer" status --codex --explain </dev/null 2>&1
+}
+
+out="$(run_codex_status session-active)"
+contains "status uses the active Codex session instead of a cached session" "$(cat "$work/status-requests")" "GET /v1/sessions/session-active/cost"
+contains "status shows the served model and provider" "$out" "Served model     deepseek/deepseek-v4.1-flash"
+contains "status shows the served provider" "$out" "Served provider  makora"
+contains "status shows requested and sent effort" "$out" "Reasoning effort requested high, sent medium"
+contains "status shows pre-dispatch and dispatch time including zero" "$out" "Timing before dispatch 0 ms, dispatch 900 ms"
+
+out="$(run_codex_status "")"
+contains "terminal status uses the most recent cached session from this scope" "$(cat "$work/status-requests")" "GET /v1/sessions/session-older-router/cost"
+contains "status on an older router reports the recorded model" "$out" "Recorded model   deepseek/deepseek-v4.1-flash"
+contains "status on an older router identifies unavailable diagnostics" "$out" "Effort and timing unavailable for this request."
 
 # ---------- the shipped slash commands ----------
 
