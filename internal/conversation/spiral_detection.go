@@ -63,9 +63,10 @@ func ComputeSpiralSignals(env *translate.RequestEnvelope, messageCount int) Spir
 		MessageCount:  messageCount,
 	}
 
+	format := env.SourceFormat()
 	pathCounts := make(map[string]int)
 	for _, fp := range env.AssistantToolCallFilePaths() {
-		if _, isEdit := editToolNames[fp.Name]; !isEdit {
+		if !isEditTool(format, fp.Name) {
 			continue
 		}
 		pathCounts[fp.Path]++
@@ -92,7 +93,7 @@ func ComputeSpiralSignals(env *translate.RequestEnvelope, messageCount int) Spir
 	}
 
 	s.PingPongLen = trailingPingPongLen(sigs)
-	s.StepsSinceProgress, s.EditAttempted = stepsSinceProgress(env.AssistantToolCallOutcomes())
+	s.StepsSinceProgress, s.EditAttempted = stepsSinceProgress(format, env.AssistantToolCallOutcomes())
 	return s
 }
 
@@ -118,10 +119,10 @@ func trailingPingPongLen(sigs []translate.ToolCallSig) int {
 	return run
 }
 
-func stepsSinceProgress(outcomes []translate.ToolCallOutcome) (steps int, editAttempted bool) {
+func stepsSinceProgress(format translate.Format, outcomes []translate.ToolCallOutcome) (steps int, editAttempted bool) {
 	lastProgress := -1
 	for i, o := range outcomes {
-		if _, isEdit := editToolNames[o.Name]; !isEdit {
+		if !isEditTool(format, o.Name) {
 			continue
 		}
 		editAttempted = true
@@ -163,5 +164,19 @@ func SpiralReasons(s SpiralSignals) []SpiralReason {
 
 var editToolNames = map[string]struct{}{
 	"Edit": {}, "Write": {}, "MultiEdit": {}, "NotebookEdit": {},
+}
+
+var geminiEditToolNames = map[string]struct{}{
 	"replace": {}, "write_file": {},
+}
+
+func isEditTool(format translate.Format, name string) bool {
+	if _, ok := editToolNames[name]; ok {
+		return true
+	}
+	if format == translate.FormatGemini {
+		_, ok := geminiEditToolNames[name]
+		return ok
+	}
+	return false
 }

@@ -72,7 +72,31 @@ func TestAssistantToolCallSignatures_GeminiUserTextResetsAndInjectedDoesNot(t *t
 					map[string]any{"functionCall": map[string]any{"name": "ls", "args": map[string]any{"path": "/tmp"}}},
 				}},
 				map[string]any{"parts": []any{
-					map[string]any{"functionResponse": nil, "text": "now check hosts"},
+					map[string]any{"functionResponse": map[string]any{"name": "ls", "response": map[string]any{"ok": true}}},
+					map[string]any{"text": "now check hosts"},
+				}},
+				map[string]any{"role": "model", "parts": []any{
+					map[string]any{"functionCall": map[string]any{"name": "read", "args": map[string]any{"path": "/etc/hosts"}}},
+				}},
+			},
+		})
+		env, err := translate.ParseGemini(body)
+		require.NoError(t, err)
+
+		sigs := env.AssistantToolCallSignatures()
+		require.Len(t, sigs, 1)
+		assert.Equal(t, "read", sigs[0].Name)
+	})
+
+	t.Run("null_functionResponse_field_does_not_mask_user_text_reset", func(t *testing.T) {
+		body := mustMarshalJSON(t, map[string]any{
+			"model": "gemini-2.5-pro",
+			"contents": []any{
+				map[string]any{"role": "model", "parts": []any{
+					map[string]any{"functionCall": map[string]any{"name": "ls", "args": map[string]any{"path": "/tmp"}}},
+				}},
+				map[string]any{"role": "user", "parts": []any{
+					map[string]any{"functionResponse": nil, "text": "switch task"},
 				}},
 				map[string]any{"role": "model", "parts": []any{
 					map[string]any{"functionCall": map[string]any{"name": "read", "args": map[string]any{"path": "/etc/hosts"}}},
