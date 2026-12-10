@@ -203,6 +203,7 @@ The status helper is installed with mode `0700`, stores only the session's reque
 | `<repo>/.codex/weave-status.sh`  | ❌ ignored | Per-teammate Codex lifecycle helper used by the managed status hooks. |
 | `<repo>/.codex/.weave-router-disabled` | ❌ ignored | Local off-state marker used by the helper. |
 | `<repo>/.codex/.weave-auto-hidden` | ❌ ignored | Local marker that restores Weave Auto after a blind experiment ends. |
+| `<repo>/.codex/.weave-saved-model-provider` | ❌ ignored | Your own `model_provider` line from before the install, put back on uninstall. |
 | `<repo>/.gitignore`              | ✅ commit  | Adds the Codex config, status helper, and off-state marker to the ignore list. |
 
 Run Codex from the repo with `CODEX_HOME=<repo>/.codex codex` so it picks
@@ -211,7 +212,11 @@ up the project-local config instead of `~/.codex/`.
 Re-running the installer rewrites the managed block and top-level
 `model_provider`. It also moves model and effort selections out of older
 managed blocks so they survive future reinstalls. Profiles, alternate
-providers, and unrelated settings stay untouched.
+providers, and unrelated settings stay untouched. If you had your own
+top-level `model_provider` (a local or Azure provider, say), the install keeps
+it in `.weave-saved-model-provider` next to `config.toml`, and
+`uninstall.sh --codex` puts it back, unless you have since switched the
+managed block's `model_provider` to another provider, which is then kept.
 
 Run `npx @weave-os/router --codex` again to enable native `/model` selection on
 an existing install, then restart Codex. `/model` shows the models available to

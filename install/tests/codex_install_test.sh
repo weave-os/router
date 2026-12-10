@@ -216,6 +216,69 @@ run_uninstall
 grep -qx 'model = "gpt-6-sol"' "$config" \
   || fail "uninstall removed the user's native model selection"
 
+# Install replaces the user's own top-level model_provider with "weave".
+# Uninstall must give it back, or Codex falls back to its OpenAI default with
+# a model that provider does not serve. A reinstall must not lose it.
+saved_provider="$home/.codex/.weave-saved-model-provider"
+cat >"$config" <<'TOML'
+model = "llama3.3"
+model_provider = "ollama"
+
+[model_providers.ollama]
+name = "Ollama"
+base_url = "http://localhost:11434/v1"
+TOML
+run_hosted_install
+assert_top_level_setting model_provider weave
+[ -f "$saved_provider" ] || fail "install did not keep the user's Codex model_provider"
+[ "$(stat -c '%a' "$saved_provider" 2>/dev/null || stat -f '%Lp' "$saved_provider")" = 600 ] \
+  || fail "saved Codex model_provider is not private"
+run_hosted_install
+run_uninstall
+assert_top_level_setting model_provider ollama
+assert_top_level_setting model llama3.3
+python3 - "$config" <<'PY' || fail "uninstall lost the user's Codex provider table"
+import sys
+import tomllib
+
+with open(sys.argv[1], "rb") as config_file:
+    config = tomllib.load(config_file)
+assert config["model_providers"] == {"ollama": {"name": "Ollama", "base_url": "http://localhost:11434/v1"}}, config
+PY
+[ ! -e "$saved_provider" ] || fail "uninstall left the saved Codex model_provider behind"
+
+# Routing switched off still leaves the saved provider to come back.
+printf '%s\n' 'model_provider = "ollama"' >"$config"
+run_hosted_install
+HOME="$home" PATH="$test_path" NO_COLOR=1 \
+  bash "$installer" off --codex --scope user --quiet >/dev/null
+run_uninstall
+assert_top_level_setting model_provider ollama
+
+# A provider the user switched the managed block to is kept.
+run_hosted_install
+sed 's/^model_provider = "weave"$/model_provider = "lmstudio"/' "$config" >"$work/switched.toml"
+mv "$work/switched.toml" "$config"
+run_uninstall
+assert_top_level_setting model_provider lmstudio
+[ ! -e "$saved_provider" ] || fail "uninstall left a superseded Codex model_provider behind"
+
+# A saved line that is not a plain provider assignment is never written back.
+rm -f "$config"
+run_hosted_install
+printf '%s\n' '[model_providers.other]' >"$saved_provider"
+run_uninstall
+if grep -q 'model_providers.other' "$config"; then
+  fail "uninstall wrote a malformed saved Codex model_provider into config"
+fi
+[ ! -e "$saved_provider" ] || fail "uninstall left a malformed saved Codex model_provider behind"
+
+# Nothing is saved when the user had no provider of their own.
+rm -f "$config"
+run_hosted_install
+[ ! -e "$saved_provider" ] || fail "install saved a Codex model_provider the user never set"
+run_uninstall
+
 # Earlier installs kept the default model inside the managed block. If Codex
 # changed that line, reinstall must promote the selected model and effort to
 # top-level user settings before replacing the block.
@@ -849,7 +912,8 @@ for entry in \
   ".codex/weave-status.sh" \
   ".codex/weave-directive.sh" \
   ".codex/.weave-router-disabled" \
-  ".codex/.weave-auto-hidden"
+  ".codex/.weave-auto-hidden" \
+  ".codex/.weave-saved-model-provider"
 do
   grep -qxF "$entry" "$proj_repo/.gitignore" \
     || fail "project install did not gitignore $entry"

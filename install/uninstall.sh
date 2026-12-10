@@ -684,6 +684,7 @@ fi
 # Markers must stay in sync with install.sh. Keep verbatim.
 WEAVE_CODEX_BEGIN_MARKER="# >>> weave-router managed (do not edit between markers) >>>"
 WEAVE_CODEX_END_MARKER="# <<< weave-router managed <<<"
+WEAVE_CODEX_SAVED_PROVIDER_FILE=".weave-saved-model-provider"
 
 # strip_codex_block rewrites config.toml without the managed block, any
 # top-level `model_provider = "weave"` that lived outside the markers (which
@@ -831,7 +832,13 @@ strip_weave_codex_hooks() {
 }
 
 strip_codex_block() {
-  local config_file="$1"
+  local config_file="$1" block_provider
+  block_provider="$(awk -v begin="$WEAVE_CODEX_BEGIN_MARKER" -v end="$WEAVE_CODEX_END_MARKER" '
+    $0 == begin { inside = 1; next }
+    !inside     { next }
+    $0 == end || /^[[:space:]]*\[/ { exit }
+    /^[[:space:]]*model_provider[[:space:]]*=/ { print; exit }
+  ' "$config_file")"
   local tmp; tmp="$(mktemp -t weave-codex-uninstall.XXXXXX)"
   awk -v begin="$WEAVE_CODEX_BEGIN_MARKER" -v end="$WEAVE_CODEX_END_MARKER" '
     $0 == begin { skip = 1; next }
@@ -861,6 +868,37 @@ strip_codex_block() {
 $(weave_owned_codex_helpers)
 EOF
   strip_weave_codex_hooks "$config_file" ${owned_helpers[@]+"${owned_helpers[@]}"}
+  restore_codex_user_model_provider "$config_file" "$block_provider"
+}
+
+# restore_codex_user_model_provider leaves Codex on the provider the user
+# wants once the managed block is gone, as the Windows installer does: a
+# provider they switched the block to (its opt-out) is kept, otherwise the one
+# the install parked (see save_codex_user_model_provider in install.sh) comes
+# back. A provider already set outside the block wins, and anything but a
+# single `model_provider = "<id>"` assignment is never written into their
+# config. The line goes first in the file, where TOML keeps it top-level.
+restore_codex_user_model_provider() {
+  local config_file="$1" block_provider="$2" saved_file line="" tmp
+  local provider_re='^[[:space:]]*model_provider[[:space:]]*=[[:space:]]*("[^"\\]+"|'"'"'[^'"'"']+'"'"')[[:space:]]*(#.*)?$'
+  local ours_re='^[[:space:]]*model_provider[[:space:]]*=[[:space:]]*("weave(-beta)?"|'"'"'weave(-beta)?'"'"')[[:space:]]*(#.*)?$'
+  saved_file="$(dirname "$config_file")/$WEAVE_CODEX_SAVED_PROVIDER_FILE"
+  if [ -n "$block_provider" ] && ! [[ "$block_provider" =~ $ours_re ]]; then
+    line="$block_provider"
+  elif [ -f "$saved_file" ] && [ ! -L "$saved_file" ]; then
+    line="$(head -n 1 "$saved_file")"
+  fi
+  if [[ "$line" =~ $provider_re ]] && ! awk '
+      /^[[:space:]]*\[/ { exit }
+      /^[[:space:]]*model_provider[[:space:]]*=/ { found = 1 }
+      END { exit(found ? 0 : 1) }
+    ' "$config_file"; then
+    tmp="$(mktemp -t weave-codex-provider.XXXXXX)"
+    { printf '%s\n' "$line"; cat "$config_file"; } >"$tmp"
+    mv "$tmp" "$config_file"
+    ok "Restored your Codex model_provider in $config_file"
+  fi
+  [ -L "$saved_file" ] || rm -f "$saved_file"
 }
 
 # ---------- opencode uninstall path ----------

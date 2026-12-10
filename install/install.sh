@@ -601,6 +601,7 @@ claude_statusline_router_owned() {
 # --codex) can find and replace the block instead of duplicating it.
 WEAVE_CODEX_BEGIN_MARKER="# >>> weave-router managed (do not edit between markers) >>>"
 WEAVE_CODEX_END_MARKER="# <<< weave-router managed <<<"
+WEAVE_CODEX_SAVED_PROVIDER_FILE=".weave-saved-model-provider"
 
 # ---------- identity helpers ----------
 #
@@ -878,6 +879,30 @@ strip_weave_codex_hooks() {
   rm -f "$tmp" 2>/dev/null || true
 }
 
+# save_codex_user_model_provider parks the user's own top-level model_provider
+# (a local or Azure provider, say) before the install replaces it with
+# "weave", so uninstall can give it back instead of leaving Codex on its
+# OpenAI default with a model that provider does not serve. It goes in a
+# sidecar, not a comment in config.toml: Codex drops comments whenever it
+# rewrites the file. A re-install with no provider of the user's keeps the
+# saved one; a provider the user set since replaces it.
+save_codex_user_model_provider() {
+  local config_file="$1" saved_file line
+  saved_file="$(dirname "$config_file")/$WEAVE_CODEX_SAVED_PROVIDER_FILE"
+  line="$(awk -v begin="$WEAVE_CODEX_BEGIN_MARKER" -v end="$WEAVE_CODEX_END_MARKER" '
+    $0 == begin { skip = 1; next }
+    $0 == end   { skip = 0; next }
+    skip        { next }
+    /^[[:space:]]*\[/ { exit }
+    /^[[:space:]]*model_provider[[:space:]]*=/ && !/^[[:space:]]*model_provider[[:space:]]*=[[:space:]]*"weave"[[:space:]]*(#.*)?$/ { line = $0 }
+    END { if (line != "") print line }
+  ' "$config_file")"
+  [ -n "$line" ] || return 0
+  [ ! -L "$saved_file" ] || return 0
+  printf '%s\n' "$line" >"$saved_file"
+  chmod 600 "$saved_file"
+}
+
 # codex_existing_option finds a Codex setting before the managed block is
 # replaced. Codex can save a selection inside our old block or immediately
 # after it, where TOML incorrectly scopes it to the preceding table.
@@ -1124,6 +1149,7 @@ TOML
   [ -z "$codex_model_line" ] || codex_insertion="${codex_model_line}"$'\n'"${codex_insertion}"
 
   if [ -f "$config_file" ]; then
+    save_codex_user_model_provider "$config_file"
     local tmp; tmp="$(mktemp -t weave-codex.XXXXXX)"
     # Strip the managed block (between markers), any top-level
     # `model_provider =` outside it, and any `[model_providers.weave]` table
@@ -7933,7 +7959,8 @@ if [ "$target" = "codex" ]; then
       ".codex/weave-status.sh" \
       ".codex/weave-directive.sh" \
       ".codex/.weave-router-disabled" \
-      ".codex/.weave-auto-hidden"
+      ".codex/.weave-auto-hidden" \
+      ".codex/$WEAVE_CODEX_SAVED_PROVIDER_FILE"
     do
       if [ ! -f "$gitignore" ] || ! grep -qxF "$entry" "$gitignore"; then
         append_gitignore_entry "$gitignore" "$entry"
