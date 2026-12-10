@@ -175,6 +175,27 @@ run_toggle on
 run_toggle off
 [ "$(jq -r '.model' "$config")" = "google/gemini-3.8-flash" ] || fail "off did not restore the latest direct model"
 run_toggle on
+
+# The multi-client status report carries an OpenCode row: on while weave/auto
+# is the default model, off once a direct model is restored, and not set up
+# when no weave provider was ever installed.
+run_status_row() {
+  HOME="$home" XDG_CONFIG_HOME="$home/xdg" PATH="$test_path" NO_COLOR=1 \
+    bash "$installer" status --opencode --dir "$1" 2>&1
+}
+status_output="$(run_status_row "$install_dir")"
+grep -Eq 'OpenCode +on \(' <<<"$status_output" || fail "status did not report OpenCode on"
+run_toggle off
+status_output="$(run_status_row "$install_dir")"
+grep -Fq "OpenCode     off (uses its direct model)" <<<"$status_output" || fail "status did not report OpenCode off"
+grep -Fq "on --opencode" <<<"$status_output" || fail "status off row did not print the turn-on command"
+run_toggle on
+status_output="$(run_status_row "$install_dir")"
+grep -Eq 'OpenCode +on \(' <<<"$status_output" || fail "status did not report OpenCode on again"
+mkdir -p "$work/opencode-absent"
+status_output="$(run_status_row "$work/opencode-absent")"
+grep -Eq 'OpenCode +not set up' <<<"$status_output" || fail "status did not report OpenCode not set up"
+grep -Fq -- "--opencode" <<<"$status_output" || fail "status not-set-up row did not print the add command"
 mkdir -p "$legacy_plugin_dir"
 printf '%s\n' 'export default legacyPlugin' >"$legacy_plugin_dir/opencode-weave.ts"
 printf '%s\n' 'export const legacyDirectives = true' >"$legacy_plugin_dir/directives.ts"
