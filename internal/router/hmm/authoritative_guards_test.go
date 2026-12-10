@@ -118,3 +118,21 @@ func TestAuthoritativeGuardsTreatsEqualPriceHigherTierAsUpgrade(t *testing.T) {
 	assert.Equal(t, hmm.AuthoritativeHoldDowngradeHysteresis, downgrade.Hold)
 	assert.True(t, downgrade.Downgrade)
 }
+
+func TestAuthoritativeGuardsPricesActualProviderBinding(t *testing.T) {
+	const deep = "deepseek/deepseek-v4-flash"
+	const qwen = "qwen/qwen3-next-80b-a3b-instruct"
+	guards := hmm.AuthoritativeGuards{ConfidenceThreshold: .5, UpgradeGate: true, HysteresisTurns: 2}
+	pin := sessionpin.Pin{Model: deep, Provider: providers.ProviderWafer}
+	fresh := router.Decision{Model: qwen, Provider: providers.ProviderBedrock, Metadata: &router.RoutingMetadata{ChosenScore: .4}}
+	first := guards.Judge(pin, true, fresh, 10000)
+	assert.Equal(t, hmm.AuthoritativeHoldDowngradeHysteresis, first.Hold)
+	assert.Equal(t, 1, first.DowngradeVotes)
+	pin.ConsecutiveDowngradeVotes = first.DowngradeVotes
+	assert.Equal(t, hmm.AuthoritativeServe, guards.Judge(pin, true, fresh, 10000).Hold)
+	pin.Provider = providers.ProviderOpenRouter
+	assert.Equal(t, hmm.AuthoritativeHoldUpgradeConfidenceLow, guards.Judge(pin, true, fresh, 10000).Hold)
+	old := sessionpin.Pin{Model: qwen, Provider: providers.ProviderBedrock, ConsecutiveDowngradeVotes: 1}
+	expensive := router.Decision{Model: deep, Provider: providers.ProviderWafer, Metadata: &router.RoutingMetadata{ChosenScore: .4}}
+	assert.Equal(t, hmm.AuthoritativeHoldUpgradeConfidenceLow, guards.Judge(old, true, expensive, 10000).Hold)
+}
