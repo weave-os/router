@@ -66,13 +66,8 @@ func (e *RequestEnvelope) trimGeminiLastN(limit int) int {
 	if len(all) <= limit {
 		return 0
 	}
-	keep, boundaryPulledBack := recentMessagesWithUserTextBoundary(all, limit, FormatGemini)
-	var rebuilt []string
-	if boundaryPulledBack {
-		rebuilt = append([]string{keep[0].Raw}, stripLeadingGeminiOrphanFunctionResponses(keep[1:])...)
-	} else {
-		rebuilt = stripLeadingGeminiOrphanFunctionResponses(keep)
-	}
+	keep, _ := recentMessagesWithUserTextBoundary(all, limit, FormatGemini)
+	rebuilt := stripLeadingGeminiOrphanFunctionResponses(keep)
 	newContents := "[" + strings.Join(rebuilt, ",") + "]"
 	out, err := sjson.SetRawBytes(e.body, "contents", []byte(newContents))
 	if err != nil {
@@ -84,8 +79,12 @@ func (e *RequestEnvelope) trimGeminiLastN(limit int) int {
 
 func stripLeadingGeminiOrphanFunctionResponses(kept []gjson.Result) []string {
 	out := make([]string, 0, len(kept))
-	for i, content := range kept {
-		if i > 0 {
+	seenModel := false
+	for _, content := range kept {
+		if !seenModel && content.Get("role").String() == "model" {
+			seenModel = true
+		}
+		if seenModel {
 			out = append(out, content.Raw)
 			continue
 		}

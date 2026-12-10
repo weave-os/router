@@ -161,6 +161,35 @@ func TestTrimLastNMessages_GeminiDropsLeadingOrphanFunctionResponse(t *testing.T
 	}
 }
 
+func TestTrimLastNMessages_GeminiPulledBackBoundaryStripsOrphanFunctionResponse(t *testing.T) {
+	body := `{"contents":[` +
+		`{"role":"user","parts":[{"text":"first"}]},` +
+		`{"role":"model","parts":[{"functionCall":{"name":"init","args":{}}}]},` +
+		`{"role":"user","parts":[{"functionResponse":{"name":"init","response":{"ok":true}}},{"text":"continue task"}]},` +
+		`{"role":"model","parts":[{"functionCall":{"name":"step1","args":{}}}]},` +
+		`{"role":"user","parts":[{"functionResponse":{"name":"step1","response":{"ok":true}}}]},` +
+		`{"role":"model","parts":[{"functionCall":{"name":"step2","args":{}}}]},` +
+		`{"role":"user","parts":[{"functionResponse":{"name":"step2","response":{"ok":true}}}]}` +
+		`]}`
+	envelope, err := ParseGemini([]byte(body))
+	require.NoError(t, err)
+
+	elided := envelope.TrimLastNMessages(3)
+
+	assert.Equal(t, 4, elided)
+	contents := gjson.GetBytes(envelope.body, "contents").Array()
+	require.Len(t, contents, 3)
+	assert.Equal(t, "user", contents[0].Get("role").String())
+	parts := contents[0].Get("parts").Array()
+	require.Len(t, parts, 1)
+	assert.Equal(t, "continue task", parts[0].Get("text").String())
+	assert.False(t, parts[0].Get("functionResponse").Exists())
+	assert.Equal(t, "model", contents[1].Get("role").String())
+	assert.Equal(t, "step2", contents[1].Get("parts.0.functionCall.name").String())
+	assert.Equal(t, "user", contents[2].Get("role").String())
+	assert.Equal(t, "step2", contents[2].Get("parts.0.functionResponse.name").String())
+}
+
 func TestRequestsTitleSchema(t *testing.T) {
 	cases := []struct {
 		name   string
