@@ -285,3 +285,56 @@ func BenchmarkHotPathRequestTranslation(b *testing.B) {
 		})
 	}
 }
+
+// geminiToolDeclarationsRequest builds an OpenAI request whose tool list matches
+// a Claude Code session: ~40 tools with nested object, array, enum and anyOf
+// parameter schemas. A multi-turn session resends the identical tool block on
+// every request, which is the workload the Gemini tool cache targets.
+func geminiToolDeclarationsRequest() []byte {
+	const toolCount = 40
+	prefixes := []string{"read", "write", "edit", "search", "list", "run", "git", "mcp"}
+	var b strings.Builder
+	b.WriteString(`{"model":"gpt-4.1","max_completion_tokens":8192,"stream":true,"tools":[`)
+	for i := 0; i < toolCount; i++ {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		name := prefixes[i%len(prefixes)] + "_tool_" + strconv.Itoa(i)
+		b.WriteString(`{"type":"function","function":{"name":`)
+		b.WriteString(benchJSONString(name))
+		b.WriteString(`,"description":`)
+		b.WriteString(benchJSONString("Tool " + name + " used by the coding assistant to inspect or mutate the workspace."))
+		b.WriteString(`,"parameters":{"type":"object","properties":{`)
+		b.WriteString(`"path":{"type":"string","description":"Workspace-relative path."},`)
+		b.WriteString(`"options":{"type":"object","properties":{"recursive":{"type":"boolean"},"depth":{"type":"integer","minimum":1,"maximum":10},"encoding":{"type":"string","enum":["utf-8","base64","latin-1"]}},"required":["recursive"]},`)
+		b.WriteString(`"targets":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"weight":{"type":"number"}},"required":["id"]}},`)
+		b.WriteString(`"mode":{"type":"string","enum":["fast","safe","auto"]},`)
+		b.WriteString(`"comment":{"anyOf":[{"type":"string"},{"type":"null"}]}`)
+		b.WriteString(`},"required":["path","targets"]}}}`)
+	}
+	b.WriteString(`],"messages":[{"role":"user","content":"Refactor the module and summarize the change."}]}`)
+	return []byte(b.String())
+}
+
+// BenchmarkGeminiToolDeclarations measures OpenAI -> Gemini emit for a request
+// whose ~40 tool declarations are re-sent unchanged on every turn, so the
+// declaration cache serves all but the first iteration.
+func BenchmarkGeminiToolDeclarations(b *testing.B) {
+	body := geminiToolDeclarationsRequest()
+	envelope, err := translate.ParseOpenAI(body)
+	if err != nil {
+		b.Fatal(err)
+	}
+	opts := translate.EmitOptions{TargetModel: "gemini-2.5-flash"}
+	if _, err := envelope.PrepareGemini(http.Header{}, opts); err != nil {
+		b.Fatal(err)
+	}
+	b.SetBytes(int64(len(body)))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := envelope.PrepareGemini(http.Header{}, opts); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
