@@ -26,6 +26,8 @@ type usageTestKeyRepo struct {
 	refreshNoOp bool
 	markNoOp    bool
 	markDelay   time.Duration
+	markStarted chan struct{}
+	markRelease chan struct{}
 }
 
 func (r *usageTestKeyRepo) Create(context.Context, CreateAPIKeyParams) (*APIKey, error) {
@@ -55,6 +57,15 @@ func (r *usageTestKeyRepo) MarkUsed(ctx context.Context, id string) (bool, error
 }
 
 func (r *usageTestKeyRepo) MarkUsedWithStatus(_ context.Context, id string) (bool, bool, error) {
+	if r.markStarted != nil {
+		select {
+		case r.markStarted <- struct{}{}:
+		default:
+		}
+	}
+	if r.markRelease != nil {
+		<-r.markRelease
+	}
 	if r.markDelay > 0 {
 		time.Sleep(r.markDelay)
 	}
@@ -95,12 +106,23 @@ func (r *usageTestKeyRepo) counts() (markCount, refreshCount int) {
 
 type usageTestInstallRepo struct {
 	InstallationRepository
-	mu    sync.Mutex
-	calls []string
-	err   error
+	mu      sync.Mutex
+	calls   []string
+	err     error
+	started chan struct{}
+	release chan struct{}
 }
 
 func (r *usageTestInstallRepo) MarkFirstRequestServed(_ context.Context, id string) error {
+	if r.started != nil {
+		select {
+		case r.started <- struct{}{}:
+		default:
+		}
+	}
+	if r.release != nil {
+		<-r.release
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.calls = append(r.calls, id)
@@ -321,5 +343,46 @@ func TestVerifyAPIKey_NoOpRefreshDoesNotAdvanceLocalWindow(t *testing.T) {
 	assert.Never(t, func() bool {
 		marks, refreshes := keyRepo.counts()
 		return marks > 1 || refreshes > refreshesAfterPersist
+	}, 100*time.Millisecond, 10*time.Millisecond)
+}
+
+func TestVerifyAPIKey_ConcurrentInFlightWritesCoalesceToOne(t *testing.T) {
+	rawToken := "rk_concurrent_inflight_usage_test_token"
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	install := &Installation{ID: "inst-conc", ExternalID: "org-conc"}
+	key := &APIKey{ID: "key-conc", InstallationID: install.ID, KeyHash: HashAPIKeySHA256(rawToken), Scope: ScopeRouting}
+	svc, keyRepo, installRepo, onboarding := newUsageTrackingTestFixture(key, install, func() time.Time { return now })
+
+	keyRepo.markStarted = make(chan struct{}, 1)
+	keyRepo.markRelease = make(chan struct{})
+	installRepo.started = make(chan struct{}, 1)
+	installRepo.release = make(chan struct{})
+
+	_, _, _, _, err := svc.VerifyAPIKey(context.Background(), rawToken)
+	require.NoError(t, err)
+	<-keyRepo.markStarted
+	<-installRepo.started
+
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _, _, _, verifyErr := svc.VerifyAPIKey(context.Background(), rawToken)
+			assert.NoError(t, verifyErr)
+		}()
+	}
+	wg.Wait()
+
+	close(keyRepo.markRelease)
+	close(installRepo.release)
+
+	require.Eventually(t, func() bool {
+		marks, _ := keyRepo.counts()
+		return marks == 1 && installRepo.callCount() == 1 && onboarding.count.Load() == 1
+	}, time.Second, 10*time.Millisecond)
+	assert.Never(t, func() bool {
+		marks, refreshes := keyRepo.counts()
+		return marks > 1 || refreshes > 0 || installRepo.callCount() > 1
 	}, 100*time.Millisecond, 10*time.Millisecond)
 }
