@@ -46,6 +46,9 @@ mkdir -p "$linux_bin"
 printf '%s\n' '#!/usr/bin/env bash' 'echo Linux' >"$linux_bin/uname"
 chmod +x "$fake_bin/curl" "$fake_bin/agy" "$fake_bin/antigravity" "$fake_bin/launchctl" "$linux_bin/uname"
 test_path="$fake_bin:$PATH"
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) test_path="$linux_bin:$test_path" ;;
+esac
 settings="$home/.gemini/antigravity-cli/settings.json"
 printf '%s\n' '{"theme":"dark"}' >"$settings"
 launcher="$home/.weave/bin/agy"
@@ -239,4 +242,49 @@ grep -Fq "unsetenv" "$work/launchctl.log" && fail "macOS sandbox uninstall clear
 uninstall_sandbox_on_macos_with_session_url rk_antigravity_sandbox_other
 grep -Fxq "setenv CLOUD_CODE_URL http://127.0.0.1:9/antigravity/k/rk_antigravity_shared" "$work/launchctl.log" \
   || fail "macOS sandbox uninstall did not restore the user install's CLOUD_CODE_URL: $(cat "$work/launchctl.log")"
+
+win_bin="$work/win-bin"
+mkdir -p "$win_bin"
+printf '%s\n' '#!/usr/bin/env bash' 'echo MINGW64_NT-10.0' >"$win_bin/uname"
+chmod +x "$win_bin/uname"
+win_home="$work/win-home"
+mkdir -p "$win_home"
+win_cmd_launcher="$win_home/.weave/bin/agy.cmd"
+win_unix_launcher="$win_home/.weave/bin/agy"
+win_settings_file="$win_home/.weave/antigravity/settings.json"
+win_key_file="$win_home/.weave/antigravity/router_key"
+
+env -u WEAVE_ROUTER_KEY -u XDG_DATA_HOME -u ZDOTDIR HOME="$win_home" PATH="$win_bin:$fake_bin:$PATH" SHELL=/bin/bash NO_COLOR=1 \
+  WEAVE_ROUTER_KEY=rk_antigravity_win bash "$installer" --antigravity --quiet --non-interactive \
+  --base-url http://127.0.0.1:9 --email dev@example.com >/dev/null 2>&1 || fail "Windows Git Bash install failed"
+[ -x "$win_unix_launcher" ] || fail "Windows Git Bash install did not write Unix agy launcher"
+[ -f "$win_cmd_launcher" ] || fail "Windows Git Bash install did not write agy.cmd launcher"
+grep -Fq '# Weave Router Antigravity launcher.' "$win_cmd_launcher" || fail "agy.cmd missing ownership marker"
+grep -Fq 'ENDPOINT=http://127.0.0.1:9/antigravity' "$win_cmd_launcher" || fail "agy.cmd missing router endpoint"
+grep -Fq rk_antigravity_win "$win_cmd_launcher" && fail "agy.cmd embeds the router key"
+[ "$(cat "$win_settings_file")" = '{"modelProvider":"gemini"}' ] || fail "Windows install did not write antigravity settings.json"
+[ ! -e "$win_home/.weave/bin/antigravity-app" ] || fail "Windows install wrote Unix-only antigravity-app launcher"
+[ ! -e "$win_home/.local/share/applications/weave-antigravity.desktop" ] || fail "Windows install wrote a Linux .desktop entry"
+
+printf '@echo off\r\necho custom\r\n' >"$win_cmd_launcher"
+env -u WEAVE_ROUTER_KEY -u XDG_DATA_HOME -u ZDOTDIR HOME="$win_home" PATH="$win_bin:$fake_bin:$PATH" SHELL=/bin/bash NO_COLOR=1 \
+  WEAVE_ROUTER_KEY=rk_antigravity_win_unowned bash "$installer" --antigravity --quiet --non-interactive \
+  --base-url http://127.0.0.1:9 --email dev@example.com >/dev/null 2>&1 && fail "Windows install overwrote user-owned agy.cmd"
+[ "$(cat "$win_key_file")" = rk_antigravity_win ] || fail "Windows install rotated key before refusing user-owned agy.cmd"
+env -u WEAVE_ROUTER_KEY -u XDG_DATA_HOME -u ZDOTDIR HOME="$win_home" PATH="$win_bin:$fake_bin:$PATH" NO_COLOR=1 \
+  bash "$uninstaller" --antigravity >/dev/null 2>&1 || fail "Windows uninstall with user-owned agy.cmd failed"
+[ -f "$win_cmd_launcher" ] || fail "Windows uninstall removed user-owned agy.cmd"
+[ ! -e "$win_unix_launcher" ] || fail "Windows uninstall left Unix agy launcher"
+[ ! -e "$win_key_file" ] || fail "Windows uninstall left router_key"
+[ ! -e "$win_settings_file" ] || fail "Windows uninstall left settings.json"
+
+rm -f "$win_cmd_launcher"
+env -u WEAVE_ROUTER_KEY -u XDG_DATA_HOME -u ZDOTDIR HOME="$win_home" PATH="$win_bin:$fake_bin:$PATH" SHELL=/bin/bash NO_COLOR=1 \
+  WEAVE_ROUTER_KEY=rk_antigravity_win_clean bash "$installer" --antigravity --quiet --non-interactive \
+  --base-url http://127.0.0.1:9 --email dev@example.com >/dev/null 2>&1 || fail "Windows clean reinstall failed"
+env -u WEAVE_ROUTER_KEY -u XDG_DATA_HOME -u ZDOTDIR HOME="$win_home" PATH="$win_bin:$fake_bin:$PATH" NO_COLOR=1 \
+  bash "$uninstaller" --antigravity >/dev/null 2>&1 || fail "Windows clean uninstall failed"
+[ ! -e "$win_cmd_launcher" ] || fail "Windows uninstall left agy.cmd"
+[ ! -e "$win_unix_launcher" ] || fail "Windows uninstall left agy"
+[ ! -e "$win_home/.weave" ] || fail "Windows uninstall left empty .weave directory"
 echo "antigravity install tests passed"
