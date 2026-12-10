@@ -202,10 +202,6 @@ jq --arg plugin "$legacy_plugin_dir/opencode-weave.ts" \
   "$config" >"$config.tmp"
 mv "$config.tmp" "$config"
 run_uninstall
-
-status_absent="$(run_status --opencode --dir "$install_dir")"
-printf '%s\n' "$status_absent" | grep -Fq "OpenCode     not set up" || \
-  fail "status --opencode did not report missing OpenCode install: $status_absent"
 [ "$(jq -r '.model' "$config")" = "google/gemini-3.8-flash" ] || fail "uninstall did not restore the direct model"
 [ "$(jq -r '(.provider // {}) | has("weave")' "$config")" = "false" ] || fail "uninstall left the Weave provider"
 [ "$(jq -r '(.providers // {}) | has("weave")' "$config")" = "false" ] || fail "uninstall left legacy providers.weave"
@@ -220,5 +216,9 @@ printf '%s\n' "$status_absent" | grep -Fq "OpenCode     not set up" || \
 [ ! -e "$legacy_plugin_dir" ] || fail "uninstall left the empty legacy plugin directory"
 [ ! -e "$parked" ] || fail "uninstall left the parked model"
 [ ! -e "$install_dir/.opencode/commands/fm.md" ] || fail "uninstall left managed commands"
+
+status_absent="$(run_status --opencode --dir "$install_dir")"
+printf '%s\n' "$status_absent" | grep -Fq "OpenCode     not set up" || \
+  fail "status --opencode did not report missing OpenCode install: $status_absent"
 
 echo "OpenCode installer lifecycle passed"
