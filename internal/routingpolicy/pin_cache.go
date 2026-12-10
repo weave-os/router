@@ -10,8 +10,11 @@ import (
 	"weave-os/router/internal/router/sessionpin"
 )
 
-func HMMEffectiveInputUSDPer1M(model string, inputTokens int) (float64, bool) {
-	price, ok := catalog.PrimaryPriceFor(model)
+func HMMEffectiveInputUSDPer1M(provider, model string, inputTokens int) (float64, bool) {
+	price, ok := catalog.PriceFor(provider, model)
+	if !ok {
+		price, ok = catalog.PrimaryPriceFor(model)
+	}
 	if !ok {
 		return 0, false
 	}

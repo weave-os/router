@@ -208,9 +208,9 @@ func DecisionConfidence(dec router.Decision) (float64, bool) {
 	return confidence, true
 }
 
-func FreshIsMoreExpensive(stayModel, freshModel string, inputTokens int) bool {
-	stay, okStay := routingpolicy.HMMEffectiveInputUSDPer1M(stayModel, inputTokens)
-	fresh, okFresh := routingpolicy.HMMEffectiveInputUSDPer1M(freshModel, inputTokens)
+func FreshIsMoreExpensive(stayPin sessionpin.Pin, freshPick router.Decision, inputTokens int) bool {
+	stay, okStay := routingpolicy.HMMEffectiveInputUSDPer1M(stayPin.Provider, stayPin.Model, inputTokens)
+	fresh, okFresh := routingpolicy.HMMEffectiveInputUSDPer1M(freshPick.Provider, freshPick.Model, inputTokens)
 	return okStay && okFresh && fresh > stay
 }
 
@@ -218,7 +218,7 @@ func FreshIsUpgrade(stayPin sessionpin.Pin, fresh router.Decision, inputTokens i
 	if stayPin.Model == fresh.Model {
 		return false
 	}
-	if FreshIsMoreExpensive(stayPin.Model, fresh.Model, inputTokens) {
+	if FreshIsMoreExpensive(stayPin, fresh, inputTokens) {
 		return true
 	}
 	if catalog.IsTierUpgrade(stayPin.Model, fresh.Model) {
