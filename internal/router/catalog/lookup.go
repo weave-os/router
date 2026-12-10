@@ -298,6 +298,13 @@ func PrimaryPriceFor(id string) (Pricing, bool) {
 	return m.Providers[0].Price, true
 }
 
+func ServedPriceFor(provider, id string) (Pricing, bool) {
+	if price, ok := PriceFor(provider, id); ok {
+		return price, true
+	}
+	return PrimaryPriceFor(id)
+}
+
 func TierFor(id string) Tier {
 	m, ok := ByID(id)
 	if !ok {

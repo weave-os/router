@@ -236,6 +236,36 @@ func TestBillAuxiliaryInferenceTagsSessionAndCost(t *testing.T) {
 	assert.Equal(t, int32(usage.CacheRead), *row.CacheReadTokens)
 }
 
+func TestBillAuxiliaryInferencePricesByServedProvider(t *testing.T) {
+	s, _, telemetryRepo := auxTestService(t)
+	usage := handover.Usage{
+		InputTokens:   4000,
+		OutputTokens:  700,
+		CacheCreation: 1200,
+		CacheRead:     9000,
+		Model:         "deepseek/deepseek-v4-flash",
+		Provider:      providers.ProviderWafer,
+	}
+	servedPricing, ok := catalog.PriceFor(usage.Provider, usage.Model)
+	require.True(t, ok, "the served provider must have a priced binding for the fixture model")
+	primaryPricing, ok := catalog.PrimaryPriceFor(usage.Model)
+	require.True(t, ok)
+	require.NotEqual(t, primaryPricing.InputUSDPer1M, servedPricing.InputUSDPer1M,
+		"fixture needs divergent binding prices so primary pricing cannot pass by coincidence")
+
+	s.billAuxiliaryInference(auxTestContext(uuid.New()),
+		auxTestRequestID, auxSuffixHandoverSummary, auxTestOrgID, usage)
+
+	rows := telemetryRepo.waitForRows(1)
+	require.Len(t, rows, 1, "a billed auxiliary call must write exactly one telemetry row")
+	row := rows[0]
+	wantInput := catalog.EffectiveInputCost(usage.InputTokens, usage.CacheCreation, usage.CacheRead, servedPricing, usage.Provider, catalog.UsageModifiers{})
+	wantOutput := catalog.EffectiveOutputCost(usage.InputTokens, usage.OutputTokens, servedPricing, catalog.UsageModifiers{})
+	assert.InDelta(t, wantInput, row.ActualInputCostUSD, 1e-12,
+		"auxiliary cost must price at the served provider's binding, not the primary binding")
+	assert.InDelta(t, wantOutput, row.ActualOutputCostUSD, 1e-12)
+}
+
 func TestEscalationJudgeTelemetryIsPlatformFunded(t *testing.T) {
 	service, billingRepo, telemetryRepo := auxTestService(t)
 	job := llmescalation.Job{ID: "checkpoint-3", Lifetime: "classifier-session", Model: policy.EscalationJudgeModel, Provider: providers.ProviderFireworks, Version: llmescalation.Version}

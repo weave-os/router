@@ -150,6 +150,26 @@ func TestPrimaryPriceFor_LegacyOpusIDsResolve(t *testing.T) {
 	}
 }
 
+func TestServedPriceFor_PrefersServedProviderBinding(t *testing.T) {
+	served, ok := ServedPriceFor(providers.ProviderWafer, "deepseek/deepseek-v4-flash")
+	require.True(t, ok)
+	assert.InDelta(t, 0.28, served.InputUSDPer1M, 1e-9)
+	assert.InDelta(t, 0.56, served.OutputUSDPer1M, 1e-9)
+
+	primary, ok := PrimaryPriceFor("deepseek/deepseek-v4-flash")
+	require.True(t, ok)
+	assert.InDelta(t, 0.14, primary.InputUSDPer1M, 1e-9)
+
+	for _, provider := range []string{"", "no-such-provider"} {
+		fallback, ok := ServedPriceFor(provider, "deepseek/deepseek-v4-flash")
+		require.True(t, ok, "provider %q must fall back to the primary binding", provider)
+		assert.Equal(t, primary, fallback)
+	}
+
+	_, ok = ServedPriceFor(providers.ProviderWafer, "no-such-model")
+	assert.False(t, ok)
+}
+
 func TestSpendReportingModels_ArePricedButNeverRoutable(t *testing.T) {
 	prices := map[string]Pricing{}
 	for _, m := range SpendReportingModels {

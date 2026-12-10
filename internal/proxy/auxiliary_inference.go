@@ -30,7 +30,7 @@ func (s *Service) billAuxiliaryInference(ctx context.Context, requestID, request
 	if usage.Model == "" || (usage.InputTokens == 0 && usage.OutputTokens == 0) {
 		return
 	}
-	pricing, _ := catalog.PrimaryPriceFor(usage.Model)
+	pricing, _ := catalog.ServedPriceFor(usage.Provider, usage.Model)
 	usageMods := catalog.UsageModifiers{CacheCreation1h: usage.CacheCreation1h, InferenceGeo: catalog.InferenceGeo(usage.InferenceGeo)}
 	apiKeyID := requestcontext.APIKeyIDFromContext(ctx)
 	auxRequestID := requestID + requestIDSuffix
