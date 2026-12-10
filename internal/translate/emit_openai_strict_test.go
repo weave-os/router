@@ -1,0 +1,73 @@
+package translate_test
+
+import (
+	"net/http"
+	"testing"
+
+	"weave-os/router/internal/providers"
+	"weave-os/router/internal/router"
+	"weave-os/router/internal/translate"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
+)
+
+// TestAnthropicToOpenAI_PreservesToolStrict covers #1385 case 8: an Anthropic
+// tool that sets strict:true must reach an OpenAI-format Chat Completions
+// target as function.strict:true, and a tool without it must stay non-strict.
+func TestAnthropicToOpenAI_PreservesToolStrict(t *testing.T) {
+	body := []byte(`{
+		"model":"claude-sonnet-4-20250514",
+		"max_tokens":1024,
+		"messages":[{"role":"user","content":"go"}],
+		"tools":[
+			{"name":"StrictTool","description":"a","input_schema":{"type":"object","properties":{"x":{"type":"string"}},"required":["x"]},"strict":true},
+			{"name":"LooseTool","description":"b","input_schema":{"type":"object","properties":{"y":{"type":"string"}}},"strict":false},
+			{"name":"QuietTool","description":"c","input_schema":{"type":"object","properties":{"z":{"type":"string"}}}}
+		]
+	}`)
+	env, err := translate.ParseAnthropic(body)
+	require.NoError(t, err)
+
+	prep, err := env.PrepareOpenAI(http.Header{}, translate.EmitOptions{
+		TargetModel:    "gpt-4.1-mini",
+		TargetProvider: providers.ProviderOpenAI,
+		Capabilities:   router.Lookup("gpt-4.1-mini"),
+	})
+	require.NoError(t, err)
+
+	tools := gjson.GetBytes(prep.Body, "tools")
+	require.Equal(t, int64(3), tools.Get("#").Int())
+	assert.True(t, tools.Get("0.function.strict").Bool(), "strict:true on the Anthropic tool must reach function.strict")
+	assert.True(t, tools.Get("1.function.strict").Exists(), "an explicit strict:false must be forwarded")
+	assert.False(t, tools.Get("1.function.strict").Bool(), "strict:false must stay false")
+	assert.False(t, tools.Get("2.function.strict").Exists(), "a tool without strict keeps today's bytes: no strict field")
+}
+
+// TestAnthropicToOpenAI_StrictToolKeepsSchemaNarrowOnlyForDeclaredTool guards
+// that flipping strict does not change the emitted parameters of a tool that
+// did not ask for strict.
+func TestAnthropicToOpenAI_StrictToolKeepsSchemaNarrowOnlyForDeclaredTool(t *testing.T) {
+	body := []byte(`{
+		"model":"claude-sonnet-4-20250514",
+		"max_tokens":1024,
+		"messages":[{"role":"user","content":"go"}],
+		"tools":[
+			{"name":"StrictTool","input_schema":{"type":"object","properties":{"x":{"type":"string"}},"required":["x"]},"strict":true}
+		]
+	}`)
+	env, err := translate.ParseAnthropic(body)
+	require.NoError(t, err)
+	prep, err := env.PrepareOpenAI(http.Header{}, translate.EmitOptions{
+		TargetModel:    "gpt-4.1-mini",
+		TargetProvider: providers.ProviderOpenAI,
+		Capabilities:   router.Lookup("gpt-4.1-mini"),
+	})
+	require.NoError(t, err)
+	params := gjson.GetBytes(prep.Body, "tools.0.function.parameters")
+	require.True(t, params.Exists())
+	assert.Equal(t, "object", params.Get("type").String())
+	assert.Equal(t, "false", params.Get("additionalProperties").Raw, "a strict tool's object schema must be closed")
+	assert.Equal(t, "x", params.Get("required.0").String())
+}

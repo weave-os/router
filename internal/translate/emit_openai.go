@@ -667,11 +667,18 @@ func writeOpenAIToolsFromAnthropic(jw *jsonWriter, body []byte) {
 		}
 		count++
 		var params any
+		strict := false
+		explicitStrict := false
+		if s := tool.Get("strict"); s.Type == gjson.True || s.Type == gjson.False {
+			explicitStrict = true
+			strict = s.Bool()
+		}
 		if schema := tool.Get("input_schema"); schema.Exists() {
 			_ = json.Unmarshal([]byte(schema.Raw), &params)
 			params = inlineSchemaDefs(params)
 			sanitizeOpenAIToolSchema(params)
 		}
+		params, strict = strictToolParams(params, strict)
 		jw.Obj()
 		jw.Key("type")
 		jw.Str("function")
@@ -691,6 +698,10 @@ func writeOpenAIToolsFromAnthropic(jw *jsonWriter, body []byte) {
 		}
 		jw.Key("parameters")
 		jw.RawBytes(paramBytes)
+		if explicitStrict {
+			jw.Key("strict")
+			jw.Bool(strict)
+		}
 		jw.EndObj()
 		jw.EndObj()
 		return true
@@ -791,6 +802,16 @@ func deepCopyJSON(node any) any {
 }
 
 var emptyOpenAIToolParameters = []byte(`{"type":"object","properties":{}}`)
+
+func strictToolParams(params any, strict bool) (any, bool) {
+	if !strict {
+		return params, false
+	}
+	if strictParams, ok := strictifyOpenAISchema(params); ok {
+		return strictParams, true
+	}
+	return params, false
+}
 
 func ensureOpenAIToolParameters(body []byte) ([]byte, error) {
 	tools := gjson.GetBytes(body, "tools")
