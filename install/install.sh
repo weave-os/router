@@ -5311,8 +5311,50 @@ print_copilot_status_row() {
   esac
 }
 
+# print_opencode_status_row reports the OpenCode install for the current scope.
+# toggle_opencode has its own status branch, but `status` is answered by
+# run_router_status for every client, so without this row `status --opencode`
+# never mentioned OpenCode. Like Copilot, the row is hidden when OpenCode is not
+# installed, unless --opencode asked about it.
+print_opencode_status_row() {
+  local npx="$1" scope_flags="$2" asked="$3" dir config model endpoint
+  if [ -n "$install_dir" ]; then
+    dir="$install_dir"
+  elif [ "$scope" = "project" ]; then
+    dir="$settings_base"
+  else
+    dir="${XDG_CONFIG_HOME:-$settings_base/.config}/opencode"
+  fi
+  config="$dir/opencode.json"
+  if [ ! -f "$config" ] || [ -L "$config" ] \
+     || [ "$(jq -r '((.provider // {}) | has("weave"))' "$config" 2>/dev/null || true)" != "true" ]; then
+    [ "$asked" = "true" ] || return 0
+    printf '  %sOpenCode%s     not set up %s(add it: %s --opencode%s)%s\n' "$C_BOLD" "$C_RESET" "$C_DIM" "$npx" "$scope_flags" "$C_RESET"
+    return 0
+  fi
+  model="$(json_get "$config" '.model')"
+  endpoint="$(jq -r '.provider.weave.options.baseURL // empty' "$config" 2>/dev/null || true)"
+  endpoint="${endpoint%/}"
+  endpoint="${endpoint%/v1}"
+  case "$model" in
+    weave/*)
+      printf '  %sOpenCode%s     on, default model %s %s(%s)%s\n' "$C_BOLD" "$C_RESET" "$model" "$C_DIM" "$config" "$C_RESET"
+      if [ -n "$base_url" ] && [ -n "$endpoint" ] && [ "$endpoint" != "${base_url%/}" ]; then
+        status_problem "Uses a different router ($endpoint) than the key check above." "$npx status --opencode$scope_flags"
+      fi
+      if ! command -v opencode >/dev/null 2>&1; then
+        status_problem "The opencode command isn't on PATH." "install OpenCode v2: https://opencode.ai"
+      fi
+      ;;
+    *)
+      printf '  %sOpenCode%s     off, weave/auto is configured but not the default\n' "$C_BOLD" "$C_RESET"
+      printf '      %sturn on:%s %s on --opencode%s\n' "$C_DIM" "$C_RESET" "$npx" "$scope_flags"
+      ;;
+  esac
+}
+
 run_router_status() {
-  local npx="npx $npm_package_name" scope_flags="" redacted_key key_ok="false"
+  local npx="npx $npm_package_name" scope_flags="" redacted_key key_ok="false" status_target="${status_requested_target:-$target}"
   local claude_state claude_endpoint codex_state codex_endpoint last_turn
   if [ -n "$install_dir" ]; then
     scope_flags=" --dir $(printf '%q' "$install_dir")"
@@ -5423,6 +5465,7 @@ run_router_status() {
       printf '  %sCodex%s        not set up %s(add it: %s --codex%s)%s\n' "$C_BOLD" "$C_RESET" "$C_DIM" "$npx" "$scope_flags" "$C_RESET"
       ;;
   esac
+  print_opencode_status_row "$npx" "$scope_flags" "$([ "$status_target" = "opencode" ] && echo true || echo false)"
   print_copilot_status_row
 
   if [ -z "$api_key" ]; then
@@ -5479,11 +5522,37 @@ if [ "$mode" = "models" ] || [ "$mode" = "accounts" ] || [ "$mode" = "login" ] |
       fi
     fi
   fi
+  status_requested_target="$target"
   if [ "$base_url_explicit" != "true" ]; then
     models_base="$(resolve_installed_endpoint)"
+    # `status --opencode` in a scope without an OpenCode install still reports
+    # the router the other clients use, rather than "not set up" plus a
+    # mismatch warning against an empty endpoint.
+    if [ -z "$models_base" ] && [ "$mode" = "status" ] && [ "$target" = "opencode" ]; then
+      target="claude"
+      settings_dir="$settings_base/.claude"
+      settings_file="$settings_dir/settings.json"
+      local_settings_file=""
+      [ "$scope" != "project" ] || local_settings_file="$settings_dir/settings.local.json"
+      models_base="$(resolve_installed_endpoint)"
+    fi
     if [ -z "$models_base" ] && { [ "$mode" = "accounts" ] || [ "$mode" = "status" ] || [ "$models_auto_target" = "true" ]; } && [ "$target" = "claude" ]; then
       target="codex"
       models_base="$(resolve_installed_endpoint)"
+    fi
+    # An OpenCode-only machine still has a router to check.
+    if [ -z "$models_base" ] && [ "$mode" = "status" ] && [ "$status_requested_target" != "opencode" ]; then
+      target="opencode"
+      if [ -n "$install_dir" ]; then
+        opencode_dir="$install_dir"
+      elif [ "$scope" = "project" ]; then
+        opencode_dir="$settings_base"
+      else
+        opencode_dir="${XDG_CONFIG_HOME:-$settings_base/.config}/opencode"
+      fi
+      opencode_config_file="$opencode_dir/opencode.json"
+      models_base="$(resolve_installed_endpoint)"
+      [ -n "$models_base" ] || target="$status_requested_target"
     fi
     # status reports a missing install as a per-tool row instead of failing.
     if [ -z "$models_base" ] && [ "$mode" = "status" ]; then

@@ -174,7 +174,29 @@ run_toggle on
 [ "$(jq -r '.model' "$config")" = "weave/auto" ] || fail "on did not reactivate weave/auto"
 run_toggle off
 [ "$(jq -r '.model' "$config")" = "google/gemini-3.8-flash" ] || fail "off did not restore the latest direct model"
+
+# status answers for OpenCode: `status --opencode` used to print only the
+# Claude Code and Codex rows, so the client it was asked about was missing.
+run_status() {
+  HOME="$home" XDG_CONFIG_HOME="$home/xdg" PATH="$test_path" NO_COLOR=1 \
+    bash "$installer" status "$@" --dir "$install_dir" 2>&1
+}
+status_output="$(run_status --opencode)"
+grep -Fq 'OpenCode     off, weave/auto is configured but not the default' <<<"$status_output" \
+  || fail "status --opencode did not report OpenCode as off: $status_output"
+grep -Fq "on --opencode --dir" <<<"$status_output" || fail "status did not offer the OpenCode turn-on command"
+
 run_toggle on
+status_output="$(run_status --opencode)"
+grep -Fq 'Router   http://127.0.0.1:9' <<<"$status_output" || fail "status --opencode did not resolve the router: $status_output"
+grep -Fq 'OpenCode     on, default model weave/auto' <<<"$status_output" \
+  || fail "status --opencode did not report OpenCode as on: $status_output"
+if grep -Fq 'different router' <<<"$status_output"; then fail "status flagged a router mismatch for a matching OpenCode install"; fi
+status_output="$(run_status)"
+grep -Fq 'OpenCode     on, default model weave/auto' <<<"$status_output" || fail "status without a target hid an installed OpenCode"
+grep -Fq 'Router   http://127.0.0.1:9' <<<"$status_output" \
+  || fail "status without a target did not find the router of an OpenCode-only install: $status_output"
+
 mkdir -p "$legacy_plugin_dir"
 printf '%s\n' 'export default legacyPlugin' >"$legacy_plugin_dir/opencode-weave.ts"
 printf '%s\n' 'export const legacyDirectives = true' >"$legacy_plugin_dir/directives.ts"
