@@ -126,7 +126,7 @@ func toolResultText(encoded string) []string {
 	}
 	parts := make([]string, 0, len(blocks))
 	for _, block := range blocks {
-		if block.Type == translate.EscalationBlockText {
+		if block.Type == translate.EscalationBlockText || block.Type == "input_text" {
 			parts = append(parts, block.Text)
 		}
 		if block.Type == translate.EscalationBlockToolResult {
