@@ -47,7 +47,9 @@ cost. `savings_usd*` is requested minus actual and may be negative.
 
 A recent Codex turn's `context_snapshot` can include `route` with
 `served_provider`, `requested_effort`, `sent_effort`, `pre_dispatch_ms`, and
-`dispatch_ms`. Dispatch time includes any provider attempts and failover.
+`dispatch_ms`. A failed dispatch reports `attempted_provider` in place of
+`served_provider` when the last attempt can be identified. Dispatch time
+includes any provider attempts and failover.
 Sent effort comes from the prepared request for the serving provider. Effort
 is absent when no level is known, including when a provider takes a token budget.
 

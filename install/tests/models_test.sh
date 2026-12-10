@@ -83,6 +83,8 @@ fi
 case "$path" in
   /v1/sessions/session-active/cost)
     emit 200 '{"session_id":"session-active","context_snapshot":{"requested_model":"weave-auto","served_model":"deepseek/deepseek-v4.1-flash","route":{"served_provider":"makora","requested_effort":"high","sent_effort":"medium","pre_dispatch_ms":0,"dispatch_ms":900}}}' ;;
+  /v1/sessions/session-failed/cost)
+    emit 200 '{"session_id":"session-failed","context_snapshot":{"requested_model":"weave-auto","served_model":"deepseek/deepseek-v4.1-flash","route":{"attempted_provider":"makora","requested_effort":"high","pre_dispatch_ms":42,"dispatch_ms":900}}}' ;;
   /v1/sessions/session-older-router/cost)
     emit 200 '{"session_id":"session-older-router","context_snapshot":{"requested_model":"weave-auto","served_model":"deepseek/deepseek-v4.1-flash"}}' ;;
   /admin/v1/models)                  emit 200 "$models" ;;
@@ -569,20 +571,37 @@ scope_id="$(printf '%s' "$status_home/.weave" | cksum | awk '{print $1}')"
 touch "$status_home/.cache/weave-router/codex/$scope_id-session-older-router.context"
 
 run_codex_status() {
+  unset WEAVE_CODEX_STATUS_SESSION
+  if [ "$#" -ne 0 ]; then
+    export WEAVE_CODEX_STATUS_SESSION="$1"
+  fi
+  : >"$work/status-requests"
   HOME="$status_home" XDG_CACHE_HOME="$status_home/.cache" PATH="$test_path" NO_COLOR=1 \
-    REQUEST_LOG="$work/status-requests" WEAVE_CODEX_STATUS_SESSION="$1" \
+    REQUEST_LOG="$work/status-requests" \
     bash "$installer" status --codex --explain </dev/null 2>&1
 }
 
+status_cost_paths() {
+  awk '$2 ~ /^\/v1\/sessions\/[^/]+\/cost$/ { print $2 }' "$work/status-requests"
+}
+
 out="$(run_codex_status session-active)"
-contains "status uses the active Codex session instead of a cached session" "$(cat "$work/status-requests")" "GET /v1/sessions/session-active/cost"
+check "status requests only the active Codex session" "$(status_cost_paths)" "/v1/sessions/session-active/cost"
 contains "status shows the served model and provider" "$out" "Served model     deepseek/deepseek-v4.1-flash"
 contains "status shows the served provider" "$out" "Served provider  makora"
 contains "status shows requested and sent effort" "$out" "Reasoning effort requested high, sent medium"
 contains "status shows pre-dispatch and dispatch time including zero" "$out" "Timing before dispatch 0 ms, dispatch 900 ms"
 
+out="$(run_codex_status session-failed)"
+contains "failed status identifies the attempted provider" "$out" "Attempted provider  makora"
+contains "failed status identifies the outcome" "$out" "Outcome             failed"
+contains "failed status preserves dispatch time" "$out" "Timing before dispatch 42 ms, dispatch 900 ms"
+
 out="$(run_codex_status "")"
-contains "terminal status uses the most recent cached session from this scope" "$(cat "$work/status-requests")" "GET /v1/sessions/session-older-router/cost"
+check "status with a missing active session never requests a cached route" "$(status_cost_paths)" ""
+
+out="$(run_codex_status)"
+check "terminal status requests only the most recent cached session from this scope" "$(status_cost_paths)" "/v1/sessions/session-older-router/cost"
 contains "status on an older router reports the recorded model" "$out" "Recorded model   deepseek/deepseek-v4.1-flash"
 contains "status on an older router identifies unavailable diagnostics" "$out" "Effort and timing unavailable for this request."
 

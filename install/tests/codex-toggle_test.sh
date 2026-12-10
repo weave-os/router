@@ -63,13 +63,13 @@ contains() {
   esac
 }
 
-# run_hook PROMPT -> prints the hook's stdout. What npx saw is read back with
+# run_hook PROMPT [SESSION] prints the hook's stdout. What npx saw is read back with
 # npx_log, not through a variable: run_hook is used in a command substitution,
 # so anything it assigns dies with the subshell.
 run_hook() {
-  local prompt="$1"
+  local prompt="$1" session="${2-sess-1}"
   : >"$work/npx.log"
-  jq -Rn --arg p "$prompt" '{prompt:$p, session_id:"sess-1", model:"gpt-5.6-sol"}' \
+  jq -Rn --arg p "$prompt" --arg session "$session" '{prompt:$p, model:"gpt-5.6-sol"} + (if $session == "" then {} else {session_id:$session} end)' \
     | NPX_LOG="$work/npx.log" PATH="$fake_bin:$PATH" bash "$hook"
 }
 
@@ -107,16 +107,22 @@ check "an unset HOME passes the prompt through" "$passthrough" "$out"
 echo
 echo "toggles"
 
-out="$(run_hook '$router-status')"
+out="$(run_hook '$router-status' codex-first-session)"
 contains "router-status blocks the turn" '"decision":"block"' "$out"
 contains "router-status runs the status subcommand" 'weave-router status --codex --explain' "$(npx_log)"
-contains "router-status passes the active session" 'status session sess-1' "$(npx_log)"
+contains "router-status passes the active session" 'status session codex-first-session' "$(npx_log)"
 contains "router-status surfaces the command output" 'weave-router fake output' "$out"
 # Nothing changed, so the restart note would be noise.
 case "$out" in
   *'next `codex` launch'*) printf '  FAIL router-status should not claim a restart is needed\n'; fails=$((fails + 1)) ;;
   *) printf '  ok   router-status omits the restart note\n' ;;
 esac
+
+out="$(run_hook '$router-status' codex-second-session)"
+contains "router-status forwards a different session from the next payload" 'status session codex-second-session' "$(npx_log)"
+out="$(run_hook '$router-status' '')"
+contains "router-status stays a local command without a session ID" '"decision":"block"' "$out"
+check "router-status does not pass a stale session ID" "" "$(grep '^status session ' "$work/npx.log" || true)"
 
 echo
 echo "npx cannot be redirected by the session's repository"

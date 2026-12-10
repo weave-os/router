@@ -773,10 +773,11 @@ npx @weave-os/router disable-routing    # switch Codex back to its default provi
 npx @weave-os/router off --opencode --scope project   # project-scoped opencode
 ```
 
-In an active Codex session, `$router-status` shows the most recent recorded
-route for that session while the server snapshot is fresh. It shows the requested model
-and effort, served model and provider, effort sent upstream, and dispatch
-timings when the router provides them.
+In Codex, `$router-status` shows the latest route for the active session
+while the server snapshot is fresh. It shows the requested model and effort,
+the model and provider, the effort sent upstream, and dispatch timings.
+A failed dispatch labels the model and provider as attempted. The standalone
+`status --codex --explain` command uses the latest cached session in that scope.
 
 A real `off`/`on` transition (and an uninstall) tells the install's router
 about it with one authenticated `POST /v1/client-events`, so the router can log

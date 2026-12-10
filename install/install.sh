@@ -5323,7 +5323,8 @@ print_copilot_status_row() {
 
 print_codex_route_details() {
   local session_id="${WEAVE_CODEX_STATUS_SESSION:-}" helper_dir scope_id file details
-  if [ -z "$session_id" ]; then
+  # Only standalone terminal invocations may use the latest cached session.
+  if [ -z "${WEAVE_CODEX_STATUS_SESSION+x}" ]; then
     helper_dir="$(cd "$(dirname "$codex_status_file")" 2>/dev/null && pwd -P)" || helper_dir=""
     if [ -n "$helper_dir" ]; then
       scope_id="$(printf '%s' "$helper_dir" | cksum | awk '{print $1}')"
@@ -5353,8 +5354,14 @@ print_codex_route_details() {
     | "    Requested model  \(.requested_model | safe_label)",
       (if $route == null then "    Recorded model   \(.served_model | safe_label)",
                               "    Effort and timing unavailable for this request."
-       else "    Served model     \(.served_model | safe_label)",
-            "    Served provider  \($route.served_provider | safe_label)",
+       else (if $route.attempted_provider != null then
+               "    Attempted model     \(.served_model | safe_label)",
+               "    Attempted provider  \($route.attempted_provider | safe_label)",
+               "    Outcome             failed"
+             else
+               "    Served model     \(.served_model | safe_label)",
+               "    Served provider  \($route.served_provider | safe_label)"
+             end),
             "    Reasoning effort requested \($route.requested_effort | safe_label), sent \($route.sent_effort | safe_label)",
             "    Timing before dispatch \($route.pre_dispatch_ms | ms), dispatch \($route.dispatch_ms | ms)"
        end)
@@ -5464,13 +5471,12 @@ run_router_status() {
       if grep -q 'codex-status' "$codex_config_file" 2>/dev/null && ! codex_hooks_trusted; then
         status_problem "Codex hasn't trusted Weave Router's hooks yet, so the routed-model title and \$router-on / \$router-off don't run." "start codex and choose Trust all when it asks to review hooks"
       fi
-      if last_turn="$(last_routed_turn codex)"; then
+      if [ "$status_explain" = "true" ]; then
+        print_codex_route_details
+      elif last_turn="$(last_routed_turn codex)"; then
         printf '    last routed turn %s\n' "$last_turn"
       else
         printf '    no routed turn yet\n'
-      fi
-      if [ "$status_explain" = "true" ]; then
-        print_codex_route_details
       fi
       ;;
     off)
@@ -7804,7 +7810,7 @@ case "$verb" in
   router-status)
     toggle="status"
     status_args=(--explain)
-    status_session="$(jq -r '.session_id // empty' <<<"$payload")"
+    status_session="$(jq -r '.session_id | strings' <<<"$payload")"
     ;;
   disable-routing) toggle="off" ;;
   *) pass_through ;;

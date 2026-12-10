@@ -91,20 +91,20 @@ func (t *AttemptTrace) ObserveSent(ctx context.Context, body []byte, customerCre
 	t.mu.Unlock()
 }
 
-func (t *AttemptTrace) PreparedReasoningIntent(model, provider string) translate.ReasoningIntent {
+func (t *AttemptTrace) PreparedReasoningIntent(model, provider string) (translate.ReasoningIntent, bool) {
 	if t == nil {
-		return translate.ReasoningIntent{}
+		return translate.ReasoningIntent{}, false
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.current.CatalogID != model || t.current.Provider != provider {
-		return translate.ReasoningIntent{}
+	if len(t.sent) == 0 || t.current.CatalogID != model || t.current.Provider != provider {
+		return translate.ReasoningIntent{}, false
 	}
 	format := translate.FormatOpenAI
 	if providers.FamilyFor(provider) == providers.FamilyGemini {
 		format = translate.FormatGemini
 	}
-	return translate.ParseReasoningIntent(format, t.sent)
+	return translate.ParseReasoningIntent(format, t.sent), true
 }
 
 func (t *AttemptTrace) Record(attempt Attempt, err error, diagnose func(inbound, sent []byte, customerCredential bool) inference.AttemptDiagnosis) inference.AttemptDiagnosis {

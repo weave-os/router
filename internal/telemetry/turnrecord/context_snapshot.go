@@ -30,11 +30,12 @@ type ContextSnapshot struct {
 }
 
 type RouteDiagnostics struct {
-	ServedProvider  string `json:"served_provider"`
-	RequestedEffort string `json:"requested_effort,omitempty"`
-	SentEffort      string `json:"sent_effort,omitempty"`
-	PreDispatchMs   int64  `json:"pre_dispatch_ms"`
-	DispatchMs      int64  `json:"dispatch_ms"`
+	ServedProvider    string `json:"served_provider,omitempty"`
+	AttemptedProvider string `json:"attempted_provider,omitempty"`
+	RequestedEffort   string `json:"requested_effort,omitempty"`
+	SentEffort        string `json:"sent_effort,omitempty"`
+	PreDispatchMs     int64  `json:"pre_dispatch_ms"`
+	DispatchMs        int64  `json:"dispatch_ms"`
 }
 
 func (snapshot ContextSnapshot) Fresh(now time.Time) bool {

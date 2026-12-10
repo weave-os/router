@@ -63,18 +63,26 @@ func chatContextSnapshot(ctx context.Context, t *chatFinishedTurn, recordedAt ti
 }
 
 func chatRouteDiagnostics(ctx context.Context, t *chatFinishedTurn) *turnrecord.RouteDiagnostics {
-	if t.facts.Client.ClientApp != requestcontext.ClientAppCodex || t.proxyErr != nil || t.finalProvider == "" || t.proxyStart.Before(t.requestStart) || t.proxyStart.IsZero() {
+	if t.facts.Client.ClientApp != requestcontext.ClientAppCodex || t.finalProvider == "" || t.proxyStart.Before(t.requestStart) || t.proxyStart.IsZero() {
 		return nil
 	}
 	intent := t.env.ReasoningIntent()
 	if body, ok := ctx.Value(nativeResponsesBodyContextKey{}).([]byte); ok {
 		intent = translate.ParseReasoningIntent(translate.FormatOpenAIResponses, body)
 	}
-	sent := attemptTraceFromContext(ctx).PreparedReasoningIntent(t.decision.Model, t.finalProvider)
-	return &turnrecord.RouteDiagnostics{
-		ServedProvider: t.finalProvider, RequestedEffort: diagnosticEffortLevel(intent), SentEffort: diagnosticEffortLevel(sent),
+	sent, attempted := attemptTraceFromContext(ctx).PreparedReasoningIntent(t.decision.Model, t.finalProvider)
+	details := &turnrecord.RouteDiagnostics{
+		RequestedEffort: diagnosticEffortLevel(intent), SentEffort: diagnosticEffortLevel(sent),
 		PreDispatchMs: t.proxyStart.Sub(t.requestStart).Milliseconds(), DispatchMs: t.proxyMs,
 	}
+	if t.proxyErr == nil {
+		details.ServedProvider = t.finalProvider
+	} else if attempted {
+		details.AttemptedProvider = t.finalProvider
+	} else {
+		return nil
+	}
+	return details
 }
 
 func diagnosticEffortLevel(intent translate.ReasoningIntent) string {

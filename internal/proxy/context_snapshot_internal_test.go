@@ -97,7 +97,18 @@ func TestContextSnapshotIncludesServedChatDiagnostics(t *testing.T) {
 		PreDispatchMs: 25, DispatchMs: 900,
 	}, snapshot.Route)
 
+	turn.proxyErr = context.DeadlineExceeded
+	failed := turnrecord.ParseContextSnapshot(chatContextSnapshot(ctx, turn, now.Add(time.Second)))
+	require.NotNil(t, failed)
+	require.NotNil(t, failed.Route, "retain timing for a failed request that reached dispatch")
+	require.Equal(t, &turnrecord.RouteDiagnostics{
+		AttemptedProvider: providers.ProviderAnthropic, RequestedEffort: "high", SentEffort: "medium",
+		PreDispatchMs: 25, DispatchMs: 900,
+	}, failed.Route)
+
 	trace.BeginAttempt(inference.Target{CatalogID: "another-model", Provider: turn.finalProvider}, "", now)
 	trace.ObserveSent(ctx, []byte(`{"output_config":{"effort":"low"}}`), false)
+	require.Nil(t, chatRouteDiagnostics(ctx, turn), "a failed request needs a matching attempt")
+	turn.proxyErr = nil
 	require.Empty(t, chatRouteDiagnostics(ctx, turn).SentEffort)
 }

@@ -119,7 +119,7 @@ case "$verb" in
   router-status)
     toggle="status"
     status_args=(--explain)
-    status_session="$(jq -r '.session_id // empty' <<<"$payload")"
+    status_session="$(jq -r '.session_id | strings' <<<"$payload")"
     ;;
   disable-routing) toggle="off" ;;
   *) pass_through ;;
