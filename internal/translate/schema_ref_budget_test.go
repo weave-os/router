@@ -119,6 +119,65 @@ func TestInlineSchemaDefs_StillInlinesWithinBudget(t *testing.T) {
 	}
 }
 
+// An empty (or non-map) $defs/definitions key carries no references, so it
+// must not be read as "inlining failed". A schema that declares an empty
+// definitions table is otherwise valid and must keep its parameters.
+func TestInlineSchemaDefs_EmptyDefinitionsStillInlines(t *testing.T) {
+	shape := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"name": map[string]any{"type": "string"},
+		},
+		"$defs": map[string]any{},
+	}
+
+	out := mustAs[map[string]any](t, inlineSchemaDefs(shape))
+	if _, ok := out["$defs"]; ok {
+		t.Fatal("an empty $defs table must be stripped, not treated as unresolved")
+	}
+	props := mustAs[map[string]any](t, out["properties"])
+	if _, ok := props["name"]; !ok {
+		t.Fatal("the schema's properties must survive an empty $defs table")
+	}
+
+	// The OpenAI emitters drop parameters when inlining fails; an empty table
+	// must not trigger that path.
+	params := inlineOpenAIToolParams(shape, newSchemaRefBudget())
+	if params == nil {
+		t.Fatal("a schema with only an empty $defs table must keep its parameters")
+	}
+}
+
+// A tool parameter may legitimately be named `definitions` (or `$defs`). Only
+// the root definitions tables are inlined away; a property with that name is
+// a field, not a schema keyword, and must survive the walk.
+func TestInlineSchemaDefs_PropertyNamedDefinitionsSurvives(t *testing.T) {
+	shape := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"definitions": map[string]any{"type": "string"},
+			"a":           map[string]any{"$ref": "#/$defs/Used"},
+		},
+		"$defs": map[string]any{"Used": map[string]any{"type": "integer"}},
+	}
+
+	out := mustAs[map[string]any](t, inlineSchemaDefs(shape))
+	if _, ok := out["$defs"]; ok {
+		t.Fatal("the root $defs table must still be stripped")
+	}
+	props := mustAs[map[string]any](t, out["properties"])
+	def, ok := props["definitions"]
+	if !ok {
+		t.Fatalf("a property named `definitions` was dropped: %#v", props)
+	}
+	if mustAs[map[string]any](t, def)["type"] != "string" {
+		t.Fatalf("a property named `definitions` was altered: %#v", def)
+	}
+	if mustAs[map[string]any](t, props["a"])["type"] != "integer" {
+		t.Fatalf("the sibling $ref must still inline: %#v", props["a"])
+	}
+}
+
 func TestInlineSchemaDefs_UnusedDefinitionsDoNotSpendBudget(t *testing.T) {
 	large := map[string]any{"type": "object", "properties": map[string]any{}}
 	props := mustAs[map[string]any](t, large["properties"])

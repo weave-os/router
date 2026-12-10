@@ -23,11 +23,11 @@ func newSchemaRefBudget() *schemaRefBudget {
 }
 
 func (b *schemaRefBudget) spend(n int) bool {
-	b.remaining -= n
-	if b.remaining < 0 {
+	if n > b.remaining {
 		b.exceeded = true
 		return false
 	}
+	b.remaining -= n
 	return true
 }
 
@@ -92,6 +92,17 @@ func schemaRefDefinitions(root map[string]any) map[string]any {
 	return defs
 }
 
+func schemaBody(root map[string]any) map[string]any {
+	body := make(map[string]any, len(root))
+	for key, child := range root {
+		if key == "$defs" || key == "definitions" {
+			continue
+		}
+		body[key] = child
+	}
+	return body
+}
+
 func inlineSchemaDefs(node any) any {
 	return inlineSchemaDefsBudget(node, newSchemaRefBudget())
 }
@@ -111,14 +122,12 @@ func inlineSchemaDefsBudget(node any, budget *schemaRefBudget) any {
 	}
 	defs := schemaRefDefinitions(root)
 	if len(defs) == 0 {
-		return node
+		return schemaBody(root)
 	}
-	resolved, ok := resolveSchemaRefs(root, defs, map[string]struct{}{}, budget, 0).(map[string]any)
+	resolved, ok := resolveSchemaRefs(schemaBody(root), defs, map[string]struct{}{}, budget, 0).(map[string]any)
 	if !ok || budget.exceeded {
 		return node
 	}
-	delete(resolved, "$defs")
-	delete(resolved, "definitions")
 	return resolved
 }
 
@@ -136,9 +145,6 @@ func resolveSchemaRefs(node any, defs map[string]any, visited map[string]struct{
 		}
 		out := make(map[string]any, len(v))
 		for k, child := range v {
-			if k == "$defs" || k == "definitions" {
-				continue
-			}
 			out[k] = resolveSchemaRefs(child, defs, visited, budget, depth)
 		}
 		return out
@@ -185,7 +191,7 @@ func inlineGeminiSchemaRefsBudget(v any, budget *schemaRefBudget) (any, error) {
 	if !ok {
 		return v, nil
 	}
-	return resolveGeminiSchemaRefs(v, schemaRefDefinitions(root), map[string]struct{}{}, budget, 0, "$")
+	return resolveGeminiSchemaRefs(schemaBody(root), schemaRefDefinitions(root), map[string]struct{}{}, budget, 0, "$")
 }
 
 func resolveGeminiSchemaRefs(v any, defs map[string]any, visiting map[string]struct{}, budget *schemaRefBudget, depth int, path string) (any, error) {
@@ -196,9 +202,6 @@ func resolveGeminiSchemaRefs(v any, defs map[string]any, visiting map[string]str
 		}
 		out := make(map[string]any, len(node))
 		for key, child := range node {
-			if key == "$defs" || key == "definitions" {
-				continue
-			}
 			resolved, err := resolveGeminiSchemaRefs(child, defs, visiting, budget, depth, path+"."+key)
 			if err != nil {
 				return nil, err
