@@ -436,24 +436,31 @@ func (r *apiKeyRepo) ListForInstallation(ctx context.Context, installationID str
 }
 
 func (r *apiKeyRepo) MarkUsed(ctx context.Context, id string) (bool, error) {
+	firstUse, _, err := r.MarkUsedWithStatus(ctx, id)
+	return firstUse, err
+}
+
+func (r *apiKeyRepo) MarkUsedWithStatus(ctx context.Context, id string) (bool, bool, error) {
 	parsed, err := uuid.Parse(id)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	queries := dbbudget.Queries(r.tx)
 	updatedRows, err := queries.MarkModelRouterAPIKeyFirstUsed(ctx, parsed)
 	if err != nil || updatedRows > 0 {
-		return updatedRows > 0, err
+		return updatedRows > 0, updatedRows > 0, err
 	}
-	return false, queries.RefreshModelRouterAPIKeyLastUsed(ctx, parsed)
+	refreshedRows, err := queries.RefreshModelRouterAPIKeyLastUsed(ctx, parsed)
+	return false, refreshedRows > 0, err
 }
 
-func (r *apiKeyRepo) RefreshLastUsed(ctx context.Context, id string) error {
+func (r *apiKeyRepo) RefreshLastUsed(ctx context.Context, id string) (bool, error) {
 	parsed, err := uuid.Parse(id)
 	if err != nil {
-		return err
+		return false, err
 	}
-	return dbbudget.Queries(r.tx).RefreshModelRouterAPIKeyLastUsed(ctx, parsed)
+	updatedRows, err := dbbudget.Queries(r.tx).RefreshModelRouterAPIKeyLastUsed(ctx, parsed)
+	return updatedRows > 0, err
 }
 
 func (r *apiKeyRepo) SoftDelete(ctx context.Context, installationID, id string) (int64, error) {

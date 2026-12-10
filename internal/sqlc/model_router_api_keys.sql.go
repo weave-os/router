@@ -328,7 +328,7 @@ func (q *Queries) MarkModelRouterAPIKeyFirstUsed(ctx context.Context, id uuid.UU
 	return result.RowsAffected(), nil
 }
 
-const refreshModelRouterAPIKeyLastUsed = `-- name: RefreshModelRouterAPIKeyLastUsed :exec
+const refreshModelRouterAPIKeyLastUsed = `-- name: RefreshModelRouterAPIKeyLastUsed :execrows
 UPDATE router.model_router_api_keys
 SET last_used_at = NOW()
 WHERE id = $1::uuid
@@ -343,9 +343,12 @@ WHERE id = $1::uuid
 //	WHERE id = $1::uuid
 //	  AND deleted_at IS NULL
 //	  AND last_used_at < NOW() - INTERVAL '1 minute'
-func (q *Queries) RefreshModelRouterAPIKeyLastUsed(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.Exec(ctx, refreshModelRouterAPIKeyLastUsed, id)
-	return err
+func (q *Queries) RefreshModelRouterAPIKeyLastUsed(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, refreshModelRouterAPIKeyLastUsed, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const softDeleteModelRouterAPIKey = `-- name: SoftDeleteModelRouterAPIKey :execrows

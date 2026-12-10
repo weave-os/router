@@ -216,6 +216,14 @@ func TestVerifyAPIKeyWarmCacheSkipsNoOpUsageUpdates(t *testing.T) {
 		return len(queries) > 0 || len(errs) > 0
 	}, 200*time.Millisecond, 10*time.Millisecond, "warm cache hits within one minute must issue zero usage queries")
 
+	var lastUsedBefore time.Time
+	err = pool.QueryRow(ctx, `
+		UPDATE router.model_router_api_keys
+		SET last_used_at = NOW() - INTERVAL '2 minutes'
+		WHERE id = $1
+		RETURNING last_used_at`, uuid.MustParse(key.ID)).Scan(&lastUsedBefore)
+	require.NoError(t, err)
+
 	clockMu.Lock()
 	now = now.Add(2 * time.Minute)
 	clockMu.Unlock()
@@ -237,4 +245,9 @@ func TestVerifyAPIKeyWarmCacheSkipsNoOpUsageUpdates(t *testing.T) {
 	require.Empty(t, errs)
 	require.Len(t, queries, 1)
 	require.Contains(t, queries[0], "INTERVAL '1 minute'")
+
+	refreshedKey, _, err := repo.APIKeys.GetActiveByHashWithInstallation(ctx, auth.HashAPIKeySHA256(rawToken))
+	require.NoError(t, err)
+	require.NotNil(t, refreshedKey.LastUsedAt)
+	require.True(t, refreshedKey.LastUsedAt.After(lastUsedBefore), "refresh must advance the stored last_used_at")
 }

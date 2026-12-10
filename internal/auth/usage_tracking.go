@@ -16,7 +16,11 @@ const (
 )
 
 type apiKeyLastUsedRefresher interface {
-	RefreshLastUsed(ctx context.Context, id string) error
+	RefreshLastUsed(ctx context.Context, id string) (updated bool, err error)
+}
+
+type apiKeyUsageStatusRecorder interface {
+	MarkUsedWithStatus(ctx context.Context, id string) (firstUse bool, updated bool, err error)
 }
 
 type apiKeyUsageState struct {
@@ -89,18 +93,19 @@ func (t *apiKeyUsageTracker) claimAPIKey(apiKey *APIKey, now time.Time) (bool, b
 	return true, confirmedFirstUse, token
 }
 
-func (t *apiKeyUsageTracker) completeAPIKey(id string, token uint64, now time.Time, succeeded bool) {
+func (t *apiKeyUsageTracker) completeAPIKey(id string, token uint64, completedAt time.Time, persisted, confirmFirstUse bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.ensureInitializedLocked()
 
 	state, ok := t.apiKeys.Get(id)
 	if !ok {
-		if succeeded {
-			t.apiKeys.Add(id, apiKeyUsageState{
-				confirmedFirstUse: true,
-				lastMarkedAt:      now,
-			})
+		if persisted || confirmFirstUse {
+			next := apiKeyUsageState{confirmedFirstUse: persisted || confirmFirstUse}
+			if persisted {
+				next.lastMarkedAt = completedAt
+			}
+			t.apiKeys.Add(id, next)
 		}
 		return
 	}
@@ -108,9 +113,11 @@ func (t *apiKeyUsageTracker) completeAPIKey(id string, token uint64, now time.Ti
 		return
 	}
 	state.inFlight = false
-	if succeeded {
+	if confirmFirstUse || persisted {
 		state.confirmedFirstUse = true
-		state.lastMarkedAt = now
+	}
+	if persisted {
+		state.lastMarkedAt = completedAt
 	}
 	t.apiKeys.Add(id, state)
 }
@@ -164,26 +171,30 @@ func (s *Service) fireMarkUsed(ctx context.Context, apiKey *APIKey, installation
 	}
 	log := observability.Get().With("api_key_id", apiKey.ID)
 	observability.SafeGoContext(ctx, log, 2*time.Second, "fireMarkUsed", func(ctx context.Context) {
-		succeeded := false
+		persisted := false
+		confirmFirstUse := false
 		defer func() {
-			s.usageTracker.completeAPIKey(apiKey.ID, token, now, succeeded)
+			s.usageTracker.completeAPIKey(apiKey.ID, token, s.now(), persisted, confirmFirstUse)
 		}()
 		if refreshOnly {
 			if refresher, ok := s.apiKeys.(apiKeyLastUsedRefresher); ok {
-				if err := refresher.RefreshLastUsed(ctx, apiKey.ID); err != nil {
+				updated, err := refresher.RefreshLastUsed(ctx, apiKey.ID)
+				if err != nil {
 					log.Warn("Failed to refresh router api key last_used_at", "err", err)
 					return
 				}
-				succeeded = true
+				confirmFirstUse = true
+				persisted = updated
 				return
 			}
 		}
-		firstUse, err := s.apiKeys.MarkUsed(ctx, apiKey.ID)
+		firstUse, updated, err := s.markAPIKeyUsed(ctx, apiKey.ID)
 		if err != nil {
 			log.Warn("Failed to mark router api key used", "err", err)
 			return
 		}
-		succeeded = true
+		confirmFirstUse = true
+		persisted = updated
 		if !refreshOnly && firstUse && s.onboarding != nil && installation != nil && apiKey.Scope.Normalized() == ScopeRouting {
 			s.onboarding.APIKeyFirstUsed(APIKeyFirstUsedEvent{
 				InstallationExternalID: installation.ExternalID,
@@ -194,6 +205,14 @@ func (s *Service) fireMarkUsed(ctx context.Context, apiKey *APIKey, installation
 			})
 		}
 	})
+}
+
+func (s *Service) markAPIKeyUsed(ctx context.Context, id string) (bool, bool, error) {
+	if recorder, ok := s.apiKeys.(apiKeyUsageStatusRecorder); ok {
+		return recorder.MarkUsedWithStatus(ctx, id)
+	}
+	firstUse, err := s.apiKeys.MarkUsed(ctx, id)
+	return firstUse, err == nil, err
 }
 
 func (s *Service) fireMarkFirstRequestServed(ctx context.Context, installationID string, installation *Installation) {

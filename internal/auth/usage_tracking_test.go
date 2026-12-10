@@ -23,6 +23,8 @@ type usageTestKeyRepo struct {
 	firstUsed   map[string]bool
 	markErr     error
 	refreshErr  error
+	refreshNoOp bool
+	markNoOp    bool
 	markDelay   time.Duration
 }
 
@@ -47,7 +49,12 @@ func (r *usageTestKeyRepo) SoftDelete(context.Context, string, string) (int64, e
 	return 0, nil
 }
 
-func (r *usageTestKeyRepo) MarkUsed(_ context.Context, id string) (bool, error) {
+func (r *usageTestKeyRepo) MarkUsed(ctx context.Context, id string) (bool, error) {
+	firstUse, _, err := r.MarkUsedWithStatus(ctx, id)
+	return firstUse, err
+}
+
+func (r *usageTestKeyRepo) MarkUsedWithStatus(_ context.Context, id string) (bool, bool, error) {
 	if r.markDelay > 0 {
 		time.Sleep(r.markDelay)
 	}
@@ -55,23 +62,29 @@ func (r *usageTestKeyRepo) MarkUsed(_ context.Context, id string) (bool, error) 
 	defer r.mu.Unlock()
 	r.markUsed = append(r.markUsed, id)
 	if r.markErr != nil {
-		return false, r.markErr
+		return false, false, r.markErr
+	}
+	if r.markNoOp {
+		return false, false, nil
 	}
 	if r.firstUsed == nil {
 		r.firstUsed = make(map[string]bool)
 	}
 	if r.firstUsed[id] {
-		return false, nil
+		return false, true, nil
 	}
 	r.firstUsed[id] = true
-	return true, nil
+	return true, true, nil
 }
 
-func (r *usageTestKeyRepo) RefreshLastUsed(_ context.Context, id string) error {
+func (r *usageTestKeyRepo) RefreshLastUsed(_ context.Context, id string) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.refreshUsed = append(r.refreshUsed, id)
-	return r.refreshErr
+	if r.refreshErr != nil {
+		return false, r.refreshErr
+	}
+	return !r.refreshNoOp, nil
 }
 
 func (r *usageTestKeyRepo) counts() (markCount, refreshCount int) {
@@ -236,10 +249,77 @@ func TestAPIKeyUsageTracker_BoundsLocalState(t *testing.T) {
 	for _, id := range []string{"k1", "k2", "k3"} {
 		shouldRun, _, token := tracker.claimAPIKey(&APIKey{ID: id}, now)
 		require.True(t, shouldRun)
-		tracker.completeAPIKey(id, token, now, true)
+		tracker.completeAPIKey(id, token, now, true, true)
 	}
 	assert.Equal(t, 2, tracker.apiKeys.Len())
 
 	shouldRun, _, _ := tracker.claimAPIKey(&APIKey{ID: "k1"}, now)
 	assert.True(t, shouldRun, "evicted key must fall back cleanly to SQL")
+}
+
+func TestVerifyAPIKey_NoOpRefreshDoesNotAdvanceLocalWindow(t *testing.T) {
+	rawToken := "rk_noop_refresh_usage_test_token"
+	var clockMu sync.Mutex
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	clock := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+	install := &Installation{ID: "inst-noop", ExternalID: "org-noop"}
+	key := &APIKey{ID: "key-noop", InstallationID: install.ID, KeyHash: HashAPIKeySHA256(rawToken), Scope: ScopeRouting}
+	svc, keyRepo, _, _ := newUsageTrackingTestFixture(key, install, clock)
+
+	_, _, _, _, err := svc.VerifyAPIKey(context.Background(), rawToken)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		marks, _ := keyRepo.counts()
+		return marks == 1
+	}, time.Second, 10*time.Millisecond)
+
+	// Simulate another replica having refreshed last_used_at at t=61s so this
+	// replica's refresh at t=95s affects 0 rows in Postgres.
+	clockMu.Lock()
+	now = now.Add(95 * time.Second)
+	clockMu.Unlock()
+	keyRepo.mu.Lock()
+	keyRepo.refreshNoOp = true
+	keyRepo.mu.Unlock()
+
+	_, _, _, _, err = svc.VerifyAPIKey(context.Background(), rawToken)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		_, refreshes := keyRepo.counts()
+		return refreshes == 1
+	}, time.Second, 10*time.Millisecond)
+
+	// At t=122s (27s after the no-op, well under 1m), Postgres is due again.
+	// Because the t=95s no-op must not advance the local suppression window,
+	// this request must execute a refresh and persist it.
+	clockMu.Lock()
+	now = now.Add(27 * time.Second)
+	clockMu.Unlock()
+	keyRepo.mu.Lock()
+	keyRepo.refreshNoOp = false
+	keyRepo.mu.Unlock()
+
+	require.Eventually(t, func() bool {
+		_, _, _, _, verifyErr := svc.VerifyAPIKey(context.Background(), rawToken)
+		if verifyErr != nil {
+			return false
+		}
+		_, refreshes := keyRepo.counts()
+		return refreshes >= 2
+	}, time.Second, 10*time.Millisecond)
+
+	// Once persisted at t=122s, subsequent warm hits within a minute are suppressed.
+	_, refreshesAfterPersist := keyRepo.counts()
+	for range 5 {
+		_, _, _, _, err = svc.VerifyAPIKey(context.Background(), rawToken)
+		require.NoError(t, err)
+	}
+	assert.Never(t, func() bool {
+		marks, refreshes := keyRepo.counts()
+		return marks > 1 || refreshes > refreshesAfterPersist
+	}, 100*time.Millisecond, 10*time.Millisecond)
 }

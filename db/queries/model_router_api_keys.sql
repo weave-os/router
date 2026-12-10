@@ -58,7 +58,7 @@ WHERE id = @id::uuid
   AND last_used_at IS NULL;
 
 -- Coalesce subsequent usage writes to at most one per minute per key.
--- name: RefreshModelRouterAPIKeyLastUsed :exec
+-- name: RefreshModelRouterAPIKeyLastUsed :execrows
 UPDATE router.model_router_api_keys
 SET last_used_at = NOW()
 WHERE id = @id::uuid
