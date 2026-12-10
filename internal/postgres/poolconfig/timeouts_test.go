@@ -18,3 +18,17 @@ func TestConfigureTimeoutsReplacesLongerConnectionDefaults(t *testing.T) {
 	require.Equal(t, lockTimeout, config.ConnConfig.RuntimeParams["lock_timeout"])
 	require.Equal(t, statementTimeout, config.ConnConfig.RuntimeParams["statement_timeout"])
 }
+
+func TestConfigureTimeoutsPinsSessionTimeZoneToUTC(t *testing.T) {
+	for _, dsn := range []string{
+		"postgres://router:router@localhost/router?sslmode=disable",
+		"postgres://router:router@localhost/router?sslmode=disable&timezone=America/Los_Angeles",
+	} {
+		config, err := pgxpool.ParseConfig(dsn)
+		require.NoError(t, err)
+
+		ConfigureTimeouts(config)
+
+		require.Equal(t, "UTC", config.ConnConfig.RuntimeParams["timezone"], dsn)
+	}
+}
