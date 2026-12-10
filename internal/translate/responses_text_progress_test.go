@@ -22,6 +22,8 @@ func TestResponsesTextProgress_ReconcilesEmittedPrefix(t *testing.T) {
 		{name: "already emitted", snapshot: `"café "`, want: "café "},
 		{name: "shorter snapshot", snapshot: `"caf"`, want: "café ", wantErr: errResponsesTextConflict},
 		{name: "different prefix", snapshot: `"cafe 🌿 complete."`, want: "café ", wantErr: errResponsesTextConflict},
+		{name: "missing text", snapshot: `null`, want: "café ", wantErr: errResponsesTextConflict},
+		{name: "non-string text", snapshot: `12`, want: "café ", wantErr: errResponsesTextConflict},
 		{name: "suffix arrives after later part", snapshot: `"café 🌿 complete."`, later: true, want: "café later", wantErr: errResponsesTextOrder},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

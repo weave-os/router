@@ -21,10 +21,11 @@ import (
 const terminalTextFirst = `{"id":"msg_a","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"First item. "}]}`
 const terminalTextSecond = `{"id":"msg_b","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Second item."}]}`
 const terminalReasoning = `{"id":"rs_a","type":"reasoning","summary":[{"type":"summary_text","text":"Working."}]}`
+const terminalTool = `{"id":"fc_a","type":"function_call","call_id":"call_fixture","name":"read_file","arguments":"{\"path\":\"fixture.txt\"}","status":"completed"}`
 
 func TestResponsesTerminalText_RecoversTextFromTerminalSnapshot(t *testing.T) {
 	for _, surface := range []string{"chat", "messages"} {
-		for _, fixture := range []string{"terminal_only", "fully_streamed", "mixed_text", "mixed_reasoning", "open_reasoning"} {
+		for _, fixture := range []string{"terminal_only", "fully_streamed", "mixed_text", "mixed_reasoning", "open_reasoning", "open_tool"} {
 			t.Run(surface+"/"+fixture, func(t *testing.T) {
 				observeTerminalText(t, surface, fixture)
 			})
@@ -45,6 +46,9 @@ func terminalTextFrames(fixture string) []string {
 		if fixture == "mixed_reasoning" {
 			frames = append(frames, `{"type":"response.output_item.done","output_index":0,"item":`+terminalReasoning+`}`)
 		}
+	case "open_tool":
+		items = terminalTool + "," + terminalTextSecond
+		frames = append(frames, `{"type":"response.output_item.added","output_index":0,"item":{"id":"fc_a","type":"function_call","call_id":"call_fixture","name":"read_file","arguments":"","status":"in_progress"}}`)
 	}
 	if fixture == "fully_streamed" {
 		frames = append(frames, `{"type":"response.output_text.delta","item_id":"msg_b","output_index":1,"content_index":0,"delta":"Second item."}`,
@@ -92,7 +96,7 @@ func observeTerminalText(t *testing.T, surface, fixture string) {
 	require.NoError(t, err)
 	got, end, usage := readTranslatedText(rec.Body.String(), surface)
 	want := "First item. Second item."
-	if fixture == "mixed_reasoning" || fixture == "open_reasoning" {
+	if fixture == "mixed_reasoning" || fixture == "open_reasoning" || fixture == "open_tool" {
 		want = "Second item."
 	}
 	inOrder := surface != "messages" || messagesBlocksInOrder(rec.Body.String())
@@ -105,6 +109,12 @@ func observeTerminalText(t *testing.T, surface, fixture string) {
 	assert.Equal(t, strings.Count(want, "First item."), strings.Count(got, "First item."))
 	assert.Equal(t, 1, strings.Count(got, "Second item."))
 	assert.True(t, strings.HasSuffix(got, want), "client text must end with the complete fixture answer")
+	if fixture == "open_tool" {
+		assert.Equal(t, 1, strings.Count(rec.Body.String(), `"path\":\"fixture.txt\"`))
+		if surface == "messages" {
+			assert.Equal(t, 1, strings.Count(rec.Body.String(), `"type":"tool_use","id":`))
+		}
+	}
 }
 
 func messagesBlocksInOrder(stream string) bool {

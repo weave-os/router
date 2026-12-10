@@ -57,18 +57,40 @@ func (t *ResponsesToAnthropicWriter) reconcileTerminalText(resp gjson.Result) er
 		if responsesItemType(item.Get("type").String()) != responsesMessageItem {
 			continue
 		}
-		if err := t.textProgress.reconcileItem(index, item, t.emitTerminalTextDelta); err != nil {
+		if err := t.textProgress.reconcileItem(index, item, func(pos responsesTextPosition, text string) error {
+			return t.emitTerminalTextDelta(pos, text, items)
+		}); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (t *ResponsesToAnthropicWriter) emitTerminalTextDelta(pos responsesTextPosition, text string) error {
-	if _, exists := t.itemBlocks[pos.item]; !exists {
+func (t *ResponsesToAnthropicWriter) emitTerminalTextDelta(pos responsesTextPosition, text string, items []gjson.Result) error {
+	if _, exists := t.itemBlocks[pos.item]; !exists && len(t.itemBlocks) > 0 {
+		if err := t.settleOpenTools(items); err != nil {
+			return err
+		}
 		if err := t.closeOpenBlocks(); err != nil {
 			return err
 		}
 	}
 	return t.emitMessageText(pos, text)
+}
+
+func (t *ResponsesToAnthropicWriter) settleOpenTools(items []gjson.Result) error {
+	for _, entry := range t.toolLedger.Entries() {
+		index := entry.SourceIndex
+		if t.itemKind[index] != "tool_use" {
+			continue
+		}
+		if index >= 0 && index < len(items) && responsesItemType(items[index].Get("type").String()) == responsesFunctionCallItem {
+			item := items[index]
+			t.toolLedger.Close(index, item.Get("call_id").String(), item.Get("name").String(), item.Get("arguments").String())
+		}
+		if err := t.emitAcceptedTool(index); err != nil {
+			return err
+		}
+	}
+	return nil
 }

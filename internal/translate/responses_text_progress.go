@@ -99,11 +99,15 @@ func (s *responsesTextProgress) emittedPart(p responsesTextPosition) *responsesE
 }
 
 func (s *responsesTextProgress) reconcile(p responsesTextPosition, snapshot gjson.Result, write func(responsesTextPosition, string) error) error {
+	part := s.emittedPart(p)
 	if snapshot.Type != gjson.String {
+		if part != nil {
+			return errResponsesTextConflict
+		}
 		return nil
 	}
 	text := snapshot.Str
-	if part := s.emittedPart(p); part != nil {
+	if part != nil {
 		if !s.matchesPrefix(part, text) {
 			return errResponsesTextConflict
 		}

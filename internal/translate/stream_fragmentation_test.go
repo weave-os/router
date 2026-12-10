@@ -105,6 +105,8 @@ type streamFixture struct {
 	// reference output.
 	mustContain    []string
 	mustNotContain []string
+	wantText       string
+	textDeltaPath  string
 	// wantFinalizeErr is the owner's EOF policy for this body; nil means a
 	// clean Finalize.
 	wantFinalizeErr error
@@ -125,6 +127,15 @@ func (f streamFixture) checkReference(t *testing.T, reference streamObservation)
 	}
 	for _, unwanted := range f.mustNotContain {
 		require.NotContains(t, reference.body, unwanted)
+	}
+	if f.textDeltaPath != "" {
+		var text strings.Builder
+		for line := range strings.SplitSeq(reference.body, "\n") {
+			if data, ok := strings.CutPrefix(line, "data: "); ok {
+				text.WriteString(gjson.Get(data, f.textDeltaPath).String())
+			}
+		}
+		require.Equal(t, f.wantText, text.String(), "concatenated text differs from the fixture snapshot")
 	}
 	if f.wantProgress {
 		require.Positive(t, reference.progressMarks)
@@ -351,22 +362,39 @@ func responsesEvent(eventType, data string) string {
 	return "event: " + eventType + "\ndata: " + data + "\n\n"
 }
 
+const largeResponsesTextSuffix = "Snapshot-only suffix."
+
+func largeResponsesTextDeltas() []string {
+	deltas := make([]string, 1, largeFixtureSmallFrames+1)
+	deltas[0] = largeText(largeFrameBytes)
+	for i := 0; i < largeFixtureSmallFrames; i++ {
+		deltas = append(deltas, "chunk "+strconv.Itoa(i)+" "+largeText(90))
+	}
+	return deltas
+}
+
+func largeResponsesFixture(textPath string, terminal ...string) streamFixture {
+	return streamFixture{
+		name: "large text and tool arguments", body: largeResponsesStream(), streaming: true,
+		mustContain:   append([]string{`"name":"write_file"`, "call_large"}, terminal...),
+		wantText:      strings.Join(largeResponsesTextDeltas(), "") + largeResponsesTextSuffix,
+		textDeltaPath: textPath, wantProgress: true,
+	}
+}
+
 // largeResponsesStream is a message with one oversized text delta plus many
 // small ones, then a function_call whose arguments stream in ~100-byte
 // deltas, then response.completed.
 func largeResponsesStream() string {
-	var body, emitted strings.Builder
-	large := largeText(largeFrameBytes)
+	var body strings.Builder
+	deltas := largeResponsesTextDeltas()
 	body.WriteString(responsesEvent("response.created", `{"type":"response.created","response":{"id":"resp_large","status":"in_progress","model":"gpt-5.5","output":[]}}`))
 	body.WriteString(responsesEvent("response.output_item.added", `{"type":"response.output_item.added","output_index":0,"item":{"id":"msg_large","type":"message","role":"assistant","status":"in_progress","content":[]}}`))
-	body.WriteString(responsesEvent("response.output_text.delta", `{"type":"response.output_text.delta","item_id":"msg_large","output_index":0,"content_index":0,"delta":"`+large+`"}`))
-	emitted.WriteString(large)
-	for i := 0; i < largeFixtureSmallFrames; i++ {
-		piece := "chunk " + strconv.Itoa(i) + " " + largeText(90)
+	for _, piece := range deltas {
 		body.WriteString(responsesEvent("response.output_text.delta", `{"type":"response.output_text.delta","item_id":"msg_large","output_index":0,"content_index":0,"delta":`+strconv.Quote(piece)+`}`))
-		emitted.WriteString(piece)
 	}
-	body.WriteString(responsesEvent("response.output_item.done", `{"type":"response.output_item.done","output_index":0,"item":{"id":"msg_large","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":`+strconv.Quote(emitted.String())+`}]}}`))
+	messageText := strings.Join(deltas, "") + largeResponsesTextSuffix
+	body.WriteString(responsesEvent("response.output_item.done", `{"type":"response.output_item.done","output_index":0,"item":{"id":"msg_large","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":`+strconv.Quote(messageText)+`}]}}`))
 	body.WriteString(responsesEvent("response.output_item.added", `{"type":"response.output_item.added","output_index":1,"item":{"id":"fc_large","type":"function_call","call_id":"call_large","name":"write_file","arguments":"","status":"in_progress"}}`))
 	// The arguments are plain ASCII, for which strconv.Quote is a valid JSON
 	// string encoding.
@@ -506,7 +534,7 @@ func geminiAndResponsesTranslatorFamilies() []streamFamily {
 					name: "non-streaming client renders one body", body: responsesStreamFixture,
 					mustContain: []string{`"text":"Let me check the weather."`, `"id":"call_xyz`, `"stop_reason":"tool_use"`},
 				},
-				{name: "large text and tool arguments", body: largeResponsesStream(), streaming: true, mustContain: []string{`"name":"write_file"`, "call_large", `"stop_reason":"tool_use"`, "event: message_stop"}, wantProgress: true},
+				largeResponsesFixture("delta.text", `"stop_reason":"tool_use"`, "event: message_stop"),
 			},
 			run: func(t *testing.T, fixture streamFixture, chunks [][]byte) streamObservation {
 				t.Helper()
@@ -538,7 +566,7 @@ func geminiAndResponsesTranslatorFamilies() []streamFamily {
 					name: "non-streaming client renders one body", body: responsesStreamFixture,
 					mustContain: []string{`"content":"Let me check the weather."`, `"id":"call_xyz"`, `"finish_reason":"tool_calls"`},
 				},
-				{name: "large text and tool arguments", body: largeResponsesStream(), streaming: true, mustContain: []string{`"name":"write_file"`, "call_large", `"finish_reason":"tool_calls"`, "data: [DONE]"}, wantProgress: true},
+				largeResponsesFixture("choices.0.delta.content", `"finish_reason":"tool_calls"`, "data: [DONE]"),
 			},
 			run: func(t *testing.T, fixture streamFixture, chunks [][]byte) streamObservation {
 				t.Helper()
