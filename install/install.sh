@@ -5325,18 +5325,20 @@ opencode_config_dir() {
 # print_opencode_status_row reports OpenCode when configured in this scope or when
 # the user explicitly asked for `status --opencode`.
 print_opencode_status_row() {
-  local oc_dir oc_config oc_parked model="" has_weave="false" parked_present="false" on="false" oc_endpoint=""
+  local oc_dir oc_dir_display oc_config oc_config_display oc_parked model="" has_weave="false" parked_present="false" on="false" oc_endpoint=""
   oc_dir="$(opencode_config_dir)"
+  oc_dir_display="$(printf '%s' "$oc_dir" | tr -d '[:cntrl:]')"
   oc_config="$oc_dir/opencode.json"
+  oc_config_display="$(printf '%s' "$oc_config" | tr -d '[:cntrl:]')"
   oc_parked="$oc_dir/.weave-parked.json"
 
-  if [ -f "$oc_config" ] && [ ! -L "$oc_config" ]; then
+  if key_source_is_own "$oc_config"; then
     model="$(json_get "$oc_config" '.model' | tr -d '[:cntrl:]')"
     if [ "$(jq -r '((.provider // {}) | has("weave"))' "$oc_config" 2>/dev/null || true)" = "true" ]; then
       has_weave="true"
     fi
   fi
-  if [ -f "$oc_parked" ] && [ ! -L "$oc_parked" ]; then
+  if key_source_is_own "$oc_parked"; then
     parked_present="true"
   fi
   case "$model" in weave/* | weave-codex/*) on="true" ;; esac
@@ -5351,23 +5353,23 @@ print_opencode_status_row() {
 
   if [ "$on" = "true" ]; then
     printf '  %sOpenCode%s     on, default model %s %s(%s)%s\n' \
-      "$C_BOLD" "$C_RESET" "$model" "$C_DIM" "$oc_dir" "$C_RESET"
+      "$C_BOLD" "$C_RESET" "$model" "$C_DIM" "$oc_dir_display" "$C_RESET"
     oc_endpoint="$(target=opencode opencode_config_file="$oc_config" resolve_installed_endpoint | tr -d '[:cntrl:]')"
     oc_endpoint="${oc_endpoint%/}"
     if [ -z "$oc_endpoint" ]; then
-      status_problem "Couldn't read OpenCode's router endpoint from $oc_config." "$npx update --opencode$scope_flags"
+      status_problem "Couldn't read OpenCode's router endpoint from $oc_config_display." "$npx update --opencode$scope_flags"
     elif [ -n "$base_url" ] && [ "$oc_endpoint" != "${base_url%/}" ]; then
       status_problem "Uses a different router ($oc_endpoint) than the key check above." "$npx status --opencode$scope_flags"
     fi
     if [ -z "$(read_opencode_key "$oc_config")" ]; then
-      status_problem "The router key header is missing from $oc_config." "$npx update --opencode$scope_flags"
+      status_problem "The router key header is missing from $oc_config_display." "$npx update --opencode$scope_flags"
     fi
     if ! command -v opencode >/dev/null 2>&1; then
       status_problem "The opencode command isn't on PATH." "install OpenCode v2 from https://opencode.ai"
     fi
   else
     printf '  %sOpenCode%s     off, not using the Weave Router model %s(%s)%s\n' \
-      "$C_BOLD" "$C_RESET" "$C_DIM" "$oc_dir" "$C_RESET"
+      "$C_BOLD" "$C_RESET" "$C_DIM" "$oc_dir_display" "$C_RESET"
     printf '      %sturn on:%s %s on --opencode%s\n' "$C_DIM" "$C_RESET" "$npx" "$scope_flags"
   fi
 }

@@ -221,4 +221,16 @@ status_absent="$(run_status --opencode --dir "$install_dir")"
 printf '%s\n' "$status_absent" | grep -Fq "OpenCode     not set up" || \
   fail "status --opencode did not report missing OpenCode install: $status_absent"
 
+# Project-scope git-tracked opencode.json must not be trusted or printed by status.
+tracked_dir="$work/tracked-project"
+mkdir -p "$tracked_dir"
+git -C "$tracked_dir" init -q
+cat >"$tracked_dir/opencode.json" <<'JSON'
+{"model":"weave/auto","provider":{"weave":{"options":{"baseURL":"http://127.0.0.1:9/v1","headers":{"X-Weave-Router-Key":"rk_tracked"}}}}}
+JSON
+git -C "$tracked_dir" add opencode.json
+status_tracked="$(cd "$tracked_dir" && run_status --opencode --scope project)"
+printf '%s\n' "$status_tracked" | grep -Fq "OpenCode     not set up" || \
+  fail "status --opencode trusted a git-tracked project opencode.json: $status_tracked"
+
 echo "OpenCode installer lifecycle passed"
