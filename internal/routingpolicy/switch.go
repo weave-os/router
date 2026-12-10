@@ -28,6 +28,13 @@ const (
 	switchDefaultOutputTokens   = 1_500
 )
 
+type SwitchHorizons struct {
+	DowngradeTurns int
+	UpgradeTurns   int
+}
+
+var DefaultSwitchHorizons = SwitchHorizons{DowngradeTurns: switchDowngradeHorizonTurns, UpgradeTurns: switchUpgradeHorizonTurns}
+
 type SwitchInput struct {
 	Current              string
 	Fresh                string
@@ -62,6 +69,10 @@ type SwitchEconomics struct {
 }
 
 func DecideSwitch(input SwitchInput) SwitchVerdict {
+	return DefaultSwitchHorizons.Decide(input)
+}
+
+func (h SwitchHorizons) Decide(input SwitchInput) SwitchVerdict {
 	stay := func(reason SwitchReason) SwitchVerdict {
 		return SwitchVerdict{Serve: input.Current, Reason: reason}
 	}
@@ -96,9 +107,9 @@ func DecideSwitch(input SwitchInput) SwitchVerdict {
 	freshTurn, _ := expectedTurnUSD(input.Fresh, predictCacheOutlook(input.Fresh, freshState, freshKnown, switchTurn(input, tokens, 0)), tokens, output, input.CacheWriteTTL)
 	eviction := (freshTurn - freshWarm) - (currentTurn - currentWarm)
 	downgrade := freshWarm < currentWarm
-	horizon := switchUpgradeHorizonTurns
+	horizon := h.UpgradeTurns
 	if downgrade {
-		horizon = switchDowngradeHorizonTurns
+		horizon = h.DowngradeTurns
 	}
 	economics := SwitchEconomics{
 		Priced:       true,

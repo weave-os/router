@@ -44,7 +44,7 @@ func logSwitchShadow(ctx context.Context, shadow switchShadowTurn, res TurnRoute
 	}
 	verdict := DecideSwitch(input)
 	fresh := FreshCacheView(input)
-	observability.FromContext(ctx).Info("router.switch_shadow",
+	observability.FromContext(ctx).Info(switchShadowMessage,
 		"installation_id", res.InstallationID.String(),
 		"role", res.PinRole,
 		"turn_type", res.TurnType,

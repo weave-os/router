@@ -1,0 +1,128 @@
+package main
+
+import (
+	"errors"
+
+	"weave-os/router/internal/routingpolicy"
+)
+
+type namedRule struct {
+	name string
+	rule routingpolicy.SwitchRule
+}
+
+func (r namedRule) replay(session *routingpolicy.SwitchSession) routingpolicy.SwitchReplay {
+	if r.rule == nil {
+		return session.ReplayServed()
+	}
+	return session.Replay(r.rule)
+}
+
+type worstSession struct {
+	SessionKey string  `json:"session_key"`
+	Role       string  `json:"role"`
+	Turns      int     `json:"turns"`
+	CostUSD    float64 `json:"cost_usd"`
+	RegretUSD  float64 `json:"regret_usd"`
+}
+
+type ruleReport struct {
+	Rule                   string        `json:"rule"`
+	CostUSD                float64       `json:"cost_usd"`
+	HindsightUSD           float64       `json:"hindsight_usd"`
+	RegretUSD              float64       `json:"regret_usd"`
+	RegretShare            float64       `json:"regret_share_of_cost"`
+	Switches               int           `json:"switches"`
+	BelowPickTurns         int           `json:"below_pick_turns"`
+	LowerBoundOnlySessions int           `json:"hindsight_lower_bound_only_sessions"`
+	WorstSession           *worstSession `json:"worst_session,omitempty"`
+}
+
+func (r *ruleReport) add(logged loggedSession, replay routingpolicy.SwitchReplay) {
+	r.CostUSD += replay.CostUSD
+	r.HindsightUSD += replay.Hindsight.CostUSD
+	r.RegretUSD += replay.RegretUSD()
+	r.Switches += replay.Switches
+	r.BelowPickTurns += replay.BelowPickTurns
+	if r.CostUSD > 0 {
+		r.RegretShare = r.RegretUSD / r.CostUSD
+	}
+	if !replay.Hindsight.Exact {
+		r.LowerBoundOnlySessions++
+	}
+	if replay.RegretUSD() > 0 && (r.WorstSession == nil || replay.RegretUSD() > r.WorstSession.RegretUSD) {
+		r.WorstSession = &worstSession{
+			SessionKey: logged.id.Session, Role: logged.id.Role, Turns: len(logged.records),
+			CostUSD: replay.CostUSD, RegretUSD: replay.RegretUSD(),
+		}
+	}
+}
+
+type excluded struct {
+	InterleavedSessions int `json:"interleaved_sessions"`
+	UnratedSessions     int `json:"unrated_model_sessions"`
+	TooLongSessions     int `json:"too_long_sessions"`
+	Turns               int `json:"turns_in_excluded_sessions"`
+	SideRequests        int `json:"side_requests"`
+	DuplicateRequests   int `json:"duplicate_requests"`
+	OtherLines          int `json:"other_log_lines"`
+}
+
+func (e *excluded) addSession(logged loggedSession, reason error) error {
+	switch {
+	case errors.Is(reason, routingpolicy.ErrSwitchReplayInterleaved):
+		e.InterleavedSessions++
+	case errors.Is(reason, routingpolicy.ErrSwitchReplayUnrated):
+		e.UnratedSessions++
+	case errors.Is(reason, routingpolicy.ErrSwitchReplayTooLong):
+		e.TooLongSessions++
+	default:
+		return reason
+	}
+	e.Turns += len(logged.records)
+	return nil
+}
+
+type report struct {
+	InputSHA256 string       `json:"input_sha256"`
+	Sessions    int          `json:"sessions"`
+	Turns       int          `json:"turns"`
+	Excluded    excluded     `json:"excluded"`
+	Rules       []ruleReport `json:"rules"`
+	Limitations []string     `json:"limitations"`
+}
+
+func replay(log shadowLog, rules []namedRule) (report, error) {
+	output := report{
+		InputSHA256: log.inputSHA256,
+		Excluded:    excluded{SideRequests: log.sideRequests, DuplicateRequests: log.duplicates, OtherLines: log.otherLines},
+		Limitations: []string{
+			"Costs are the router's own predicted turn costs, not billed amounts; every rule and the hindsight schedule use the same prices and cache model.",
+			"Classifier picks, prompt sizes and timing are held fixed; a different model would have produced different later turns.",
+			"Hindsight may serve only models already seen in the session, at or above the lower of the pick's and the served model's catalog tier; tier is a coarse stand-in for answer quality.",
+			"Hindsight is computed per rule, so compare cost_usd between rules only alongside below_pick_turns.",
+			"Turns that skip the cost gate are not logged and appear as gaps.",
+		},
+	}
+	for _, named := range rules {
+		output.Rules = append(output.Rules, ruleReport{Rule: named.name})
+	}
+	for _, logged := range log.sessions {
+		session, err := routingpolicy.NewSwitchSession(logged.turns())
+		if err != nil {
+			if err := output.Excluded.addSession(logged, err); err != nil {
+				return report{}, err
+			}
+			continue
+		}
+		output.Sessions++
+		output.Turns += len(logged.records)
+		for i, named := range rules {
+			output.Rules[i].add(logged, named.replay(session))
+		}
+	}
+	if output.Sessions == 0 {
+		return report{}, errors.New("input has no router.switch_shadow session that can be replayed")
+	}
+	return output, nil
+}
