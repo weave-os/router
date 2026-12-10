@@ -47,8 +47,12 @@ the final Anthropic `message_delta` usage event.
 model that rejects a forced `tool_choice` (`CapAutoToolChoiceOnly`), so the
 router sent `auto` instead. Its value is the client's choice type and the type
 sent upstream: `tool->auto` or `any->auto` for Messages, `function->auto` or
-`required->auto` for chat completions. The model may then answer in text
-instead of calling the forced tool. Each attempt sets or clears the header, so
-a failover to a model that keeps the forced choice leaves it unset. Like the
-other routing headers, it is only accurate for attempts that start before the
-response headers are flushed.
+`required->auto` for Chat Completions. Gemini `ANY` is normalized to the Chat
+Completions form and uses those same labels. The model may then answer in text
+instead of calling the forced tool. The value comes from the rewrite itself, so
+every downgraded request is reported. Each attempt sets or clears the header
+before it can commit the response (including an eager streaming Chat
+Completions notice), so a failover to a model that keeps the forced choice
+leaves it unset. Streaming Responses API requests start the response before any
+attempt is prepared, so they never carry it; like other per-attempt routing
+headers, it only reaches clients whose response headers are still open.

@@ -15,23 +15,24 @@ func forcedNamedToolInstruction(name string) string {
 	return "This request requires a tool call. Respond only by calling the `" + name + "` tool."
 }
 
-func downgradeToolChoiceAndAppendSystem(body []byte, opts EmitOptions) ([]byte, error) {
+func downgradeToolChoiceAndAppendSystem(body []byte, opts EmitOptions) ([]byte, string, error) {
 	var err error
+	var downgradedFrom string
 	if opts.Capabilities.Supports(router.CapAutoToolChoiceOnly) {
-		if body, err = downgradeForcedToolChoiceBytes(body); err != nil {
-			return nil, err
+		if body, downgradedFrom, err = downgradeForcedToolChoiceBytes(body); err != nil {
+			return nil, "", err
 		}
 	}
 	if opts.AppendAutonomySystem {
-		return appendAutonomySystem(body)
+		body, err = appendAutonomySystem(body)
 	}
-	return body, nil
+	return body, downgradedFrom, err
 }
 
-func downgradeForcedToolChoiceBytes(body []byte) ([]byte, error) {
+func downgradeForcedToolChoiceBytes(body []byte) ([]byte, string, error) {
 	tc := gjson.GetBytes(body, "tool_choice")
 	if !tc.IsObject() {
-		return body, nil
+		return body, "", nil
 	}
 	var instruction string
 	disableParallel := tc.Get("disable_parallel_tool_use")
@@ -49,11 +50,12 @@ func downgradeForcedToolChoiceBytes(body []byte) ([]byte, error) {
 		}
 		choice["disable_parallel_tool_use"] = true
 	default:
-		return body, nil
+		return body, "", nil
 	}
 	out, err := sjson.SetBytes(body, "tool_choice", choice)
 	if err != nil {
-		return nil, fmt.Errorf("downgrade tool_choice: %w", err)
+		return nil, "", fmt.Errorf("downgrade tool_choice: %w", err)
 	}
-	return appendSystemText(out, instruction)
+	out, err = appendSystemText(out, instruction)
+	return out, tc.Get("type").String(), err
 }

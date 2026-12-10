@@ -30,11 +30,15 @@ func (c toolChoiceDowngradeReporter) Passthrough(ctx context.Context, prep provi
 }
 
 func (c toolChoiceDowngradeReporter) report(prep providers.PreparedRequest) {
+	ApplyToolChoiceDowngradeHeader(c.header, prep)
+}
+
+func ApplyToolChoiceDowngradeHeader(header http.Header, prep providers.PreparedRequest) {
 	for _, transform := range prep.Stats.Transformations {
 		if transform.Code == translate.TransformToolChoiceDowngraded {
-			c.header.Set(requestcontext.HeaderRouterToolChoiceDowngraded, transform.Reason)
+			header.Set(requestcontext.HeaderRouterToolChoiceDowngraded, transform.Reason)
 			return
 		}
 	}
-	c.header.Del(requestcontext.HeaderRouterToolChoiceDowngraded)
+	header.Del(requestcontext.HeaderRouterToolChoiceDowngraded)
 }

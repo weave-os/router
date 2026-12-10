@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 func toolChoiceDowngrade(t *testing.T, prep providers.PreparedRequest) (providers.RequestTransformation, bool) {
@@ -32,8 +33,9 @@ func TestPrepareAnthropicReportsForcedToolChoiceDowngrade(t *testing.T) {
 		choice string
 		reason string
 	}{
-		"named tool": {choice: `{"type":"tool","name":"ping"}`, reason: "tool->auto"},
-		"any tool":   {choice: `{"type":"any"}`, reason: "any->auto"},
+		"named tool":   {choice: `{"type":"tool","name":"ping"}`, reason: "tool->auto"},
+		"unnamed tool": {choice: `{"type":"tool"}`, reason: "tool->auto"},
+		"any tool":     {choice: `{"type":"any"}`, reason: "any->auto"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -43,6 +45,7 @@ func TestPrepareAnthropicReportsForcedToolChoiceDowngrade(t *testing.T) {
 			prep, err := env.PrepareAnthropic(http.Header{}, translate.EmitOptions{TargetModel: "claude-sonnet-5-5", Capabilities: router.Lookup("claude-sonnet-5-5")})
 			require.NoError(t, err)
 
+			assert.Equal(t, "auto", gjson.GetBytes(prep.Body, "tool_choice.type").String(), "the report and the emitted choice come from the same rewrite")
 			transform, ok := toolChoiceDowngrade(t, prep)
 			require.True(t, ok, "a forced choice rewritten to auto must be reported")
 			assert.Equal(t, providers.TransformationRewritten, transform.Action)
@@ -69,6 +72,7 @@ func TestPrepareAnthropicReportsOpenAIForcedToolChoiceDowngrade(t *testing.T) {
 			prep, err := env.PrepareAnthropic(http.Header{}, translate.EmitOptions{TargetModel: "claude-sonnet-5-5", Capabilities: router.Lookup("claude-sonnet-5-5")})
 			require.NoError(t, err)
 
+			assert.Equal(t, "auto", gjson.GetBytes(prep.Body, "tool_choice.type").String())
 			transform, ok := toolChoiceDowngrade(t, prep)
 			require.True(t, ok)
 			assert.Equal(t, tc.reason, transform.Reason)

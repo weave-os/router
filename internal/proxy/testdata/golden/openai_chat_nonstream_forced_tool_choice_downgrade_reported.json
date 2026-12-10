@@ -33,6 +33,7 @@
               }
             ],
             "model": "claude-sonnet-5-5",
+            "system": "This request requires a tool call. Respond by calling one of the provided tools.",
             "tool_choice": {
               "type": "auto"
             },

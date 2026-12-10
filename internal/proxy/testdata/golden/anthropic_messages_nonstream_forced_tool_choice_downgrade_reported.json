@@ -33,7 +33,9 @@
               }
             ],
             "model": "claude-sonnet-5-5",
+            "system": "This request requires a tool call. Respond only by calling the `ping` tool.",
             "tool_choice": {
+              "disable_parallel_tool_use": true,
               "type": "auto"
             },
             "tools": [
