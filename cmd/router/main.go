@@ -82,7 +82,18 @@ func init() {
 	logconfig.Configure()
 }
 
+// configureGinMode defaults Gin to release mode unless GIN_MODE is set
+// explicitly. In debug mode gin.Recovery dumps the full request headers
+// (redacting only Authorization), which would write router keys, cookies,
+// and x-api-key values to stderr/central logs on any handler panic.
+func configureGinMode() {
+	if strings.TrimSpace(os.Getenv("GIN_MODE")) == "" {
+		gin.SetMode(gin.ReleaseMode)
+	}
+}
+
 func main() {
+	configureGinMode()
 	logger := observability.Get()
 	egressProbe, err := newStartupEgressProbe(config.GetOr("ROUTER_STARTUP_EGRESS_ORIGINS", ""))
 	if err != nil {
