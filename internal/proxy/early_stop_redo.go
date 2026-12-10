@@ -63,8 +63,12 @@ func lowerTierCandidates(target string, candidates []string) []string {
 }
 
 func (s *Service) redoEarlyStop(ctx context.Context, redo dispatch.EarlyStopRedo) (redone bool, err error) {
+	usage := managedSubscriptionUsageOf(ctx)
+	savedUsage := usage.SaveServed()
+	usage.ResetServed()
 	attempt, bindings, marker, effort, redoCtx, buildErr := redo.Build(ctx, redo.Target)
 	if buildErr != nil || len(bindings) == 0 {
+		usage.RestoreServed(savedUsage)
 		redo.Log.Warn("Early-stop redo: candidate is not dispatchable; serving the stopped response",
 			"redo_model", redo.Target.Model, "redo_provider", redo.Target.Provider, "err", buildErr)
 		return false, nil
@@ -75,6 +79,9 @@ func (s *Service) redoEarlyStop(ctx context.Context, redo dispatch.EarlyStopRedo
 	redo.Prelude.Discard()
 	*redo.Served.Summary = translate.ResponseSummary{}
 	*redo.Served.ReqStats = providers.RequestMutationStats{}
+	if redo.Served.SubscriptionStateWinnerProvider != nil {
+		*redo.Served.SubscriptionStateWinnerProvider = ""
+	}
 	redo.Log.Info("Early-stop redo: re-serving the turn on a higher-tier candidate",
 		"stopped_model", stopped.Decision.Model, "redo_model", redo.Target.Model, "redo_provider", redo.Target.Provider,
 		"stopped_output_bytes", len(body))
@@ -86,6 +93,7 @@ func (s *Service) redoEarlyStop(ctx context.Context, redo dispatch.EarlyStopRedo
 	}
 	redo.Log.Warn("Early-stop redo failed before output; serving the stopped response",
 		"redo_model", redo.Target.Model, "upstream_status", upstreamStatus(err), "err", err)
+	usage.RestoreServed(savedUsage)
 	redo.Served.Restore(stopped)
 	redo.Prelude.Discard()
 	clear(redo.Header)

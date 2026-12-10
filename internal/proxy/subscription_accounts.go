@@ -241,6 +241,9 @@ func (l *accountLoop) recordServed(ctx, credentialCtx, bookkeepingCtx context.Co
 			usage.WinningCredentials = usage.GoogleSignInRetryCredentials
 		}
 		usage.Finished = true
+		if !leased.managed {
+			usage.ClearServed()
+		}
 	}
 	if leased.managed {
 		s.markManagedSubscriptionServed(ctx, credentialCtx, leased.lease)

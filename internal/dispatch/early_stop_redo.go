@@ -24,37 +24,46 @@ type EarlyStopRedo struct {
 }
 
 type EarlyStopServed struct {
-	Decision   *router.Decision
-	Bindings   *[]catalog.ProviderBinding
-	Marker     *string
-	WinnerIdx  *int
-	Extractor  **telemetry.UsageExtractor
-	Summary    *translate.ResponseSummary
-	ReqStats   *providers.RequestMutationStats
-	FastServed *bool
-	Effort     *EffortResolution
+	Decision                        *router.Decision
+	Bindings                        *[]catalog.ProviderBinding
+	Marker                          *string
+	WinnerIdx                       *int
+	Extractor                       **telemetry.UsageExtractor
+	Summary                         *translate.ResponseSummary
+	ReqStats                        *providers.RequestMutationStats
+	FastServed                      *bool
+	Effort                          *EffortResolution
+	SubscriptionStateWinnerProvider *string
 }
 
 type EarlyStopServedSnapshot struct {
-	Decision   router.Decision
-	Bindings   []catalog.ProviderBinding
-	Marker     string
-	WinnerIdx  int
-	Extractor  *telemetry.UsageExtractor
-	Summary    translate.ResponseSummary
-	ReqStats   providers.RequestMutationStats
-	FastServed bool
-	Effort     EffortResolution
+	Decision                        router.Decision
+	Bindings                        []catalog.ProviderBinding
+	Marker                          string
+	WinnerIdx                       int
+	Extractor                       *telemetry.UsageExtractor
+	Summary                         translate.ResponseSummary
+	ReqStats                        providers.RequestMutationStats
+	FastServed                      bool
+	Effort                          EffortResolution
+	SubscriptionStateWinnerProvider string
 }
 
 func (p *EarlyStopServed) Save() EarlyStopServedSnapshot {
-	return EarlyStopServedSnapshot{
+	snap := EarlyStopServedSnapshot{
 		Decision: *p.Decision, Bindings: *p.Bindings, Marker: *p.Marker, WinnerIdx: *p.WinnerIdx,
 		Extractor: *p.Extractor, Summary: *p.Summary, ReqStats: *p.ReqStats, FastServed: *p.FastServed, Effort: *p.Effort,
 	}
+	if p.SubscriptionStateWinnerProvider != nil {
+		snap.SubscriptionStateWinnerProvider = *p.SubscriptionStateWinnerProvider
+	}
+	return snap
 }
 
 func (p *EarlyStopServed) Restore(s EarlyStopServedSnapshot) {
 	*p.Decision, *p.Bindings, *p.Marker, *p.WinnerIdx = s.Decision, s.Bindings, s.Marker, s.WinnerIdx
 	*p.Extractor, *p.Summary, *p.ReqStats, *p.FastServed, *p.Effort = s.Extractor, s.Summary, s.ReqStats, s.FastServed, s.Effort
+	if p.SubscriptionStateWinnerProvider != nil {
+		*p.SubscriptionStateWinnerProvider = s.SubscriptionStateWinnerProvider
+	}
 }
