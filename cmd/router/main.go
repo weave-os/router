@@ -199,7 +199,7 @@ func main() {
 		billingRepo := postgres.NewBillingRepo(pool)
 		plan, bootErr := resolveManagedBilling(context.Background(), billingRepo, logger, defaultBillingBootPolicy())
 		if bootErr != nil {
-			logger.Error("Billing schema is not ready; refusing to boot in managed mode", "err", bootErr)
+			logger.Error("Managed billing initialization failed; refusing to boot", "err", bootErr)
 			panic(bootErr)
 		}
 		switch {

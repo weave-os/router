@@ -77,7 +77,7 @@ func resolveManagedBilling(ctx context.Context, repo billingSchemaChecker, logge
 			ready, err = checkBillingSchema(ctx, policy.CheckTimeout, repo.BillingIdempotencySchemaExists)
 			if err == nil {
 				if !ready {
-					return managedBillingPlan{}, fmt.Errorf("billing schema is missing migration 0176_billing-debit-idempotency; apply it before serving managed turns")
+					return managedBillingPlan{}, fmt.Errorf("billing schema is not ready: expected router.organization_credit_ledger.idempotency_key and a valid partial unique index organization_credit_ledger_idempotency_idx on (organization_id, idempotency_key, entry_type); apply migration 0176_billing-debit-idempotency or repair the index drift")
 				}
 				return managedBillingPlan{Enabled: true}, nil
 			}
