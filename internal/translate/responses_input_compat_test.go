@@ -52,3 +52,25 @@ func TestConvertResponsesToChatCompletions_MixedTextAndInputFileRequiresNativeRe
 	assert.Equal(t, "responses_message_content_native_only", converted.Report[0].Code)
 	assert.Equal(t, "input.0.content.1", converted.Report[0].Path)
 }
+
+func TestConvertResponsesToChatCompletions_PortableInputImageProjectsWithoutNativeOnly(t *testing.T) {
+	body := []byte(`{
+		"model": "weave-auto",
+		"input": [{
+			"type": "message",
+			"role": "user",
+			"content": [
+				{"type": "input_text", "text": "describe this"},
+				{"type": "input_image", "image_url": "https://example.test/one.png"}
+			]
+		}]
+	}`)
+
+	converted, err := translate.ConvertResponsesToChatCompletions(body)
+	require.NoError(t, err)
+	assert.False(t, converted.Requirements.NativeOnly, "portable input_image must stay cross-provider routable")
+	assert.Empty(t, converted.Report)
+	env, err := translate.ParseOpenAI(converted.Body)
+	require.NoError(t, err)
+	assert.Equal(t, 1, env.ImageCount())
+}

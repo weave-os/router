@@ -33,7 +33,70 @@ func convertResponsesInputItem(result *ResponsesConversion, item gjson.Result, i
 	return msgs
 }
 
-func responsesMessageContentToChatContent(content gjson.Result, role, contentPath string) (string, []map[string]any, []ResponseTransform, bool) {
+type responsesChatContentAccumulator struct {
+	role                       string
+	text                       strings.Builder
+	parts                      []map[string]any
+	toolCalls                  []map[string]any
+	unsupported                []ResponseTransform
+	hasImages                  bool
+	hasFiles                   bool
+	firstAssistantTextStripped bool
+}
+
+func (a *responsesChatContentAccumulator) appendText(s string, stripBadge bool) {
+	if stripBadge && a.role == "assistant" && !a.firstAssistantTextStripped {
+		s = responsesBadgePattern.ReplaceAllString(s, "")
+		a.firstAssistantTextStripped = true
+	}
+	a.text.WriteString(s)
+	if s != "" {
+		a.parts = append(a.parts, map[string]any{"type": "text", "text": s})
+	}
+}
+
+func (a *responsesChatContentAccumulator) appendPart(part gjson.Result, partPath string) {
+	partType := part.Get("type").Str
+	switch partType {
+	case "input_text", "output_text", "text":
+		a.appendText(part.Get("text").Str, true)
+	case "refusal":
+		a.appendText(part.Get("refusal").Str, false)
+	case "input_image":
+		if img, ok := portableResponsesImage(part); a.role == "user" && ok {
+			a.hasImages = true
+			a.parts = append(a.parts, img)
+			return
+		}
+		a.markUnsupported(partPath, false)
+	case "tool_use":
+		if a.role == "assistant" {
+			a.toolCalls = append(a.toolCalls, map[string]any{
+				"id":   part.Get("id").Str,
+				"type": "function",
+				"function": map[string]any{
+					"name":      part.Get("name").Str,
+					"arguments": part.Get("arguments").Str,
+				},
+			})
+		}
+	default:
+		a.markUnsupported(partPath, partType == "input_file")
+	}
+}
+
+func (a *responsesChatContentAccumulator) markUnsupported(partPath string, isFile bool) {
+	if isFile {
+		a.hasFiles = true
+	}
+	a.unsupported = append(a.unsupported, ResponseTransform{
+		Code:   "responses_message_content_native_only",
+		Action: "preserved",
+		Path:   partPath,
+	})
+}
+
+func responsesMessageContentToChatContent(content gjson.Result, role, contentPath string) (any, []map[string]any, []ResponseTransform, bool) {
 	if content.Type == gjson.String {
 		s := content.Str
 		if role == "assistant" {
@@ -44,44 +107,12 @@ func responsesMessageContentToChatContent(content gjson.Result, role, contentPat
 	if !content.IsArray() {
 		return "", nil, nil, false
 	}
-	var text strings.Builder
-	var toolCalls []map[string]any
-	var unsupported []ResponseTransform
-	hasFiles := false
-	firstAssistantTextStripped := false
+	acc := responsesChatContentAccumulator{role: role}
 	for index, part := range content.Array() {
-		partType := part.Get("type").Str
-		switch partType {
-		case "input_text", "output_text", "text":
-			s := part.Get("text").Str
-			if role == "assistant" && !firstAssistantTextStripped {
-				s = responsesBadgePattern.ReplaceAllString(s, "")
-				firstAssistantTextStripped = true
-			}
-			text.WriteString(s)
-		case "refusal":
-			text.WriteString(part.Get("refusal").Str)
-		case "tool_use":
-			if role == "assistant" {
-				toolCalls = append(toolCalls, map[string]any{
-					"id":   part.Get("id").Str,
-					"type": "function",
-					"function": map[string]any{
-						"name":      part.Get("name").Str,
-						"arguments": part.Get("arguments").Str,
-					},
-				})
-			}
-		default:
-			if partType == "input_file" {
-				hasFiles = true
-			}
-			unsupported = append(unsupported, ResponseTransform{
-				Code:   "responses_message_content_native_only",
-				Action: "preserved",
-				Path:   contentPath + "." + strconv.Itoa(index),
-			})
-		}
+		acc.appendPart(part, contentPath+"."+strconv.Itoa(index))
 	}
-	return text.String(), toolCalls, unsupported, hasFiles
+	if acc.hasImages {
+		return acc.parts, acc.toolCalls, acc.unsupported, acc.hasFiles
+	}
+	return acc.text.String(), acc.toolCalls, acc.unsupported, acc.hasFiles
 }

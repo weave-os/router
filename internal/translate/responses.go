@@ -199,13 +199,14 @@ func responsesInputItemToMessages(item gjson.Result, path string) ([]map[string]
 		if role == "" {
 			role = "user"
 		}
-		text, toolCalls, unsupported, hasFiles := responsesMessageContentToChatContent(item.Get("content"), role, path+".content")
-		if role == "assistant" && text == "" && len(toolCalls) == 0 {
+		content, toolCalls, unsupported, hasFiles := responsesMessageContentToChatContent(item.Get("content"), role, path+".content")
+		emptyText := content == ""
+		if role == "assistant" && emptyText && len(toolCalls) == 0 {
 			return nil, unsupported, hasFiles, nil
 		}
 		msg := map[string]any{"role": role}
-		if text != "" || len(toolCalls) == 0 {
-			msg["content"] = text
+		if !emptyText || len(toolCalls) == 0 {
+			msg["content"] = content
 		}
 		if len(toolCalls) > 0 {
 			msg["tool_calls"] = toolCalls
