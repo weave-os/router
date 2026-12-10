@@ -223,7 +223,7 @@ func (c *Client) setAuth(ctx context.Context, upstream *http.Request, inbound *h
 	if v := httputil.SanitizeInboundAuthHeader(inbound.Header.Get("authorization")); v != "" {
 		upstream.Header.Set("authorization", v)
 	}
-	if v := inbound.Header.Get("x-api-key"); v != "" {
+	if v := strings.TrimSpace(inbound.Header.Get("x-api-key")); v != "" && !auth.HasAPIKeyPrefix(v) {
 		upstream.Header.Set("x-api-key", v)
 	}
 }

@@ -251,6 +251,28 @@ func TestProxy_NonOAuthCredentialUsesAPIKey(t *testing.T) {
 	assert.NotContains(t, gotBeta, "oauth-2025-04-20", "ordinary API keys must not claim the OAuth beta")
 }
 
+func TestProxy_DoesNotForwardRouterKeyAsXAPIKey(t *testing.T) {
+	for _, inboundKey := range []string{"rk_test-router-key", "ra_test-analytics-key", "rs_test-session-token"} {
+		var gotAPIKey, gotAuth string
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotAPIKey = r.Header.Get("x-api-key")
+			gotAuth = r.Header.Get("Authorization")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"id":"msg_1"}`))
+		}))
+		c := anthropic.NewClient("", upstream.URL)
+		clientReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
+		clientReq.Header.Set("x-api-key", inboundKey)
+		prep := providers.PreparedRequest{Body: []byte(`{"model":"x"}`), Headers: make(http.Header)}
+
+		err := c.Proxy(context.Background(), router.Decision{Model: "claude-opus-4-8"}, prep, httptest.NewRecorder(), clientReq)
+		upstream.Close()
+		require.NoError(t, err)
+		assert.Empty(t, gotAPIKey, "router/analytics/session tokens must never be forwarded upstream as x-api-key: %s", inboundKey)
+		assert.Empty(t, gotAuth)
+	}
+}
+
 func TestRefusesUnresolvedInboundSubscriptionBearerOnEveryEntryPoint(t *testing.T) {
 	for _, entryPoint := range []string{"proxy", "passthrough"} {
 		for _, authorization := range []string{"Bearer sk-ant-oat01-subscription-token", "bearer sk-ant-oat01-subscription-token"} {
