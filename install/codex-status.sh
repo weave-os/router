@@ -147,7 +147,8 @@ sync_weave_auto_model() {
     awk '/^[[:space:]]*\[/ { exit } /^[[:space:]]*model[[:space:]]*=[[:space:]]*"weave-auto"[[:space:]]*$/ { found = 1 } END { exit(found ? 0 : 1) }' "$config" || return 0
     tmp="$(mktemp "$marker.XXXXXX" 2>/dev/null)" || return 0
     mv "$tmp" "$marker" 2>/dev/null || { rm -f "$tmp" 2>/dev/null; return 0; }
-    tmp="$(mktemp "$config.weave-tmp.XXXXXX" 2>/dev/null)" || return 0
+    chmod 600 "$config" 2>/dev/null || return 0
+    tmp="$(umask 077 && mktemp "$config.weave-tmp.XXXXXX" 2>/dev/null)" || return 0
     if awk '/^[[:space:]]*\[/ { in_section = 1 } !in_section && /^[[:space:]]*model[[:space:]]*=[[:space:]]*"weave-auto"[[:space:]]*$/ { next } { print }' "$config" >"$tmp" 2>/dev/null; then
       mv "$tmp" "$config" 2>/dev/null
     fi
@@ -158,7 +159,8 @@ sync_weave_auto_model() {
   # Restore only while Codex still routes through Weave and has no model of
   # its own; an "off" config or a newer pick keeps what the user has.
   if awk '/^[[:space:]]*\[/ { exit } /^[[:space:]]*model[[:space:]]*=/ { model = 1 } /^[[:space:]]*model_provider[[:space:]]*=[[:space:]]*"weave"[[:space:]]*$/ { routed = 1 } END { exit(routed && !model ? 0 : 1) }' "$config"; then
-    tmp="$(mktemp "$config.weave-tmp.XXXXXX" 2>/dev/null)" || return 0
+    chmod 600 "$config" 2>/dev/null || return 0
+    tmp="$(umask 077 && mktemp "$config.weave-tmp.XXXXXX" 2>/dev/null)" || return 0
     if ! { awk '/^[[:space:]]*model_provider[[:space:]]*=[[:space:]]*"weave"[[:space:]]*$/ && !done { print; print "model = \"weave-auto\""; done = 1; next } { print }' "$config" >"$tmp" 2>/dev/null \
       && mv "$tmp" "$config" 2>/dev/null; }; then
       rm -f "$tmp" 2>/dev/null

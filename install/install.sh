@@ -199,6 +199,7 @@ install_verification_succeeded="false"
 # its own status so `setup` can tell it from a failed write and still install
 # the next client, which may hold a different key.
 EXIT_KEY_REJECTED=3
+EXIT_SECRET_WRITE=4
 # Set by verify_install: valid | rejected | unverified (router unreachable),
 # or empty when there was no key to check.
 key_verdict=""
@@ -329,6 +330,36 @@ SPIN_INTERVAL=0.08
 spin_pid=""
 spin_log=""
 jq_download_tmp=""
+secret_tmp=""
+secret_stage=""
+
+cleanup_secret_temps() {
+  if [ -n "$secret_tmp" ] && rm -f "$secret_tmp"; then secret_tmp=""; fi
+  if [ -n "$secret_stage" ] && rm -f "$secret_stage"; then secret_stage=""; fi
+}
+
+ensure_secret_mode() {
+  if [ -e "$1" ] || [ -L "$1" ]; then
+    [ -f "$1" ] || { err "Not a regular file: $1"; return "$EXIT_SECRET_WRITE"; }
+    chmod 600 "$1" || { err "Cannot set mode 600 on $1"; return "$EXIT_SECRET_WRITE"; }
+  fi
+}
+
+fail_secret_write() {
+  err "Cannot safely write $1"
+  cleanup_secret_temps
+  return "$EXIT_SECRET_WRITE"
+}
+
+new_secret_temp() {
+  secret_tmp="$(umask 077 && mktemp "$1.weave-tmp.XXXXXX")" || { fail_secret_write "$1"; return "$?"; }
+  ensure_secret_mode "$secret_tmp" || { cleanup_secret_temps; return "$EXIT_SECRET_WRITE"; }
+}
+
+commit_secret_temp() {
+  mv -f "$secret_tmp" "$1" || { fail_secret_write "$1"; return "$?"; }
+  secret_tmp=""
+}
 
 _spin_cleanup() {
   # Kill any active spinner child and restore the cursor. Called from the
@@ -342,6 +373,14 @@ _spin_cleanup() {
   if [ -n "$jq_download_tmp" ]; then
     rm -f "$jq_download_tmp" 2>/dev/null || true
     jq_download_tmp=""
+  fi
+  if [ -n "${secret_tmp:-}" ]; then
+    rm -f "$secret_tmp" 2>/dev/null || true
+    secret_tmp=""
+  fi
+  if [ -n "${secret_stage:-}" ]; then
+    rm -f "$secret_stage" 2>/dev/null || true
+    secret_stage=""
   fi
   if [ "$tty_out" = "true" ]; then
     printf '\033[?25h' # show cursor
@@ -812,8 +851,6 @@ weave_owned_codex_helpers() {
 }
 
 strip_weave_codex_hooks() {
-  local config_file="$1"; shift
-  [ -f "$config_file" ] || return 0
   # Exact paths, never a filename pattern: a third party's hook is free to be
   # called weave-status.sh, and matching on the basename would delete it.
   local owned="" candidate
@@ -824,8 +861,7 @@ strip_weave_codex_hooks() {
     # pass on macOS.
     owned="${owned}${candidate}$(printf '\037')"
   done
-  [ -n "$owned" ] || return 0
-  local tmp; tmp="$(mktemp -t weave-codex-hooks.XXXXXX)"
+  if [ -z "$owned" ]; then cat; return "$?"; fi
   awk -v owned="$owned" '
     BEGIN {
       n = split(owned, list, "\037")
@@ -874,8 +910,7 @@ strip_weave_codex_hooks() {
       print
     }
     END { close_group() }
-  ' "$config_file" >"$tmp" && mv "$tmp" "$config_file"
-  rm -f "$tmp" 2>/dev/null || true
+  '
 }
 
 # codex_existing_option finds a Codex setting before the managed block is
@@ -928,6 +963,8 @@ write_codex_config() {
   local block_key="$3"
   local block_email="${4:-}"
   local block_name="${5:-}"
+
+  ensure_secret_mode "$config_file" || return "$?"
 
   if [ "${WEAVE_CAPTURE_LLM_CLASSIFIER:-}" = "1" ]; then
     local capture_url="${WEAVE_CAPTURE_PROXY_URL:-http://127.0.0.1:41984}"
@@ -1124,7 +1161,15 @@ TOML
   [ -z "$codex_model_line" ] || codex_insertion="${codex_model_line}"$'\n'"${codex_insertion}"
 
   if [ -f "$config_file" ]; then
-    local tmp; tmp="$(mktemp -t weave-codex.XXXXXX)"
+    new_secret_temp "$config_file" || return "$?"
+    secret_stage="$secret_tmp"
+    secret_tmp=""
+    local owned_helpers=() owned_helper
+    while IFS= read -r owned_helper; do
+      [ -n "$owned_helper" ] && owned_helpers+=("$owned_helper")
+    done <<EOF
+$(weave_owned_codex_helpers)
+EOF
     # Strip the managed block (between markers), any top-level
     # `model_provider =` outside it, and any `[model_providers.weave]` table
     # (with its subtables) outside it. "Top-level" means everything before the
@@ -1160,7 +1205,8 @@ TOML
       !in_section && /^[[:space:]]*#[[:space:]]*model[[:space:]]*=[[:space:]]*"weave-auto".*weave-router: off/ { next }
       !in_section && /^[[:space:]]*model_provider[[:space:]]*=/ { next }
       { print }
-    ' "$config_file" >"$tmp"
+    ' "$config_file" | strip_weave_codex_hooks ${owned_helpers[@]+"${owned_helpers[@]}"} >"$secret_stage" \
+      || { fail_secret_write "$config_file"; return "$?"; }
 
     # Insert the managed block at TOML top-level scope, NOT end-of-file. In
     # TOML, every bare key after a `[section]` header belongs to that
@@ -1176,82 +1222,78 @@ TOML
     # Drop every registration we own first; the managed block below re-adds
     # exactly the ones this version still ships. The section scan has to run
     # after it, since removing a group can move the first header.
-    local owned_helpers=()
-    while IFS= read -r owned_helper; do
-      [ -n "$owned_helper" ] && owned_helpers+=("$owned_helper")
-    done <<EOF
-$(weave_owned_codex_helpers)
-EOF
-    strip_weave_codex_hooks "$tmp" ${owned_helpers[@]+"${owned_helpers[@]}"}
-    local first_section
     # The Weave Codex telemetry plugin opens its marked region with a begin
     # marker above its first table and deletes everything between its markers
     # when it reinstalls. When that table is the first header, splice above
     # the marker so the managed block stays outside the region. Keys
     # between the marker and its table move out with it: left below the
     # block they would become members of its last table. Comments stay.
-    local first_section telemetry_begin_line
-    read -r first_section telemetry_begin_line <<EOF
-$(awk '
+    local first_section telemetry_begin_line section_lines
+    section_lines="$(awk '
       /^[[:space:]]*\[/ { print NR, telemetry_begin_line + 0; exit }
       index($0, "# --- BEGIN WEAVE TELEMETRY") == 1 { telemetry_begin_line = NR }
-    ' "$tmp")
-EOF
+    ' "$secret_stage")" || { fail_secret_write "$config_file"; return "$?"; }
+    read -r first_section telemetry_begin_line <<<"$section_lines"
+    new_secret_temp "$config_file" || return "$?"
     if [ "${telemetry_begin_line:-0}" -gt 0 ]; then
       {
         if [ "$telemetry_begin_line" -gt 1 ]; then
-          head -n "$((telemetry_begin_line - 1))" "$tmp"
-        fi
+          head -n "$((telemetry_begin_line - 1))" "$secret_stage"
+        fi &&
         awk -v begin="$telemetry_begin_line" -v table_line="$first_section" \
-          'NR > begin && NR < table_line && !/^[[:space:]]*(#.*)?$/' "$tmp"
-        printf "%s\n" "$codex_insertion"
+          'NR > begin && NR < table_line && !/^[[:space:]]*(#.*)?$/' "$secret_stage" &&
+        printf "%s\n" "$codex_insertion" &&
         awk -v begin="$telemetry_begin_line" -v table_line="$first_section" \
-          'NR == begin || NR >= table_line || (NR > begin && /^[[:space:]]*(#.*)?$/)' "$tmp"
-      } >"$config_file"
+          'NR == begin || NR >= table_line || (NR > begin && /^[[:space:]]*(#.*)?$/)' "$secret_stage"
+      } >"$secret_tmp" || { fail_secret_write "$config_file"; return "$?"; }
     elif [ -n "$first_section" ]; then
       # BSD `head -n 0` (macOS default) errors with "illegal line count"
       # and trips `set -euo pipefail`, leaving an empty config. Skip the
       # head call entirely when the file starts with a section header.
       {
         if [ "$first_section" -gt 1 ]; then
-          head -n "$((first_section - 1))" "$tmp"
-        fi
-        printf "%s\n" "$codex_insertion"
-        tail -n "+${first_section}" "$tmp"
-      } >"$config_file"
+          head -n "$((first_section - 1))" "$secret_stage"
+        fi &&
+        printf "%s\n" "$codex_insertion" &&
+        tail -n "+${first_section}" "$secret_stage"
+      } >"$secret_tmp" || { fail_secret_write "$config_file"; return "$?"; }
     else
       # No section headers in the existing file — every prior user key was
       # already at top-level. Our block ends with its own [section], so
       # appending is safe (no bare keys follow).
-      cp "$tmp" "$config_file"
-      printf "\n%s\n" "$codex_insertion" >>"$config_file"
+      { cat "$secret_stage" && printf "\n%s\n" "$codex_insertion"; } >"$secret_tmp" \
+        || { fail_secret_write "$config_file"; return "$?"; }
     fi
-    rm -f "$tmp"
   else
-    printf "%s\n" "$codex_insertion" >"$config_file"
+    new_secret_temp "$config_file" || return "$?"
+    printf "%s\n" "$codex_insertion" >"$secret_tmp" || { fail_secret_write "$config_file"; return "$?"; }
   fi
 
   # If the user already has a [features] table, place our managed hook
   # setting in that table instead of using a duplicate dotted key. Preserve an
   # explicit user setting and mark only the line this installer owns.
-  if grep -q '^\[features\]$' "$config_file"; then
+  if [ -n "$secret_stage" ] && grep -q '^\[features\]$' "$secret_tmp"; then
     if ! awk '
       /^\[features\]$/ { in_features=1; next }
       /^\[/ { in_features=0 }
       in_features && /^[[:space:]]*hooks[[:space:]]*=/ { found=1 }
       END { exit(found ? 0 : 1) }
-    ' "$config_file"; then
-      tmp="$(mktemp -t weave-codex-features.XXXXXX)"
-      awk '/^\[features\]$/ && !inserted { print; print "hooks = true # weave-router managed codex hooks"; inserted=1; next } { print }' "$config_file" >"$tmp"
-      mv "$tmp" "$config_file"
+    ' "$secret_tmp"; then
+      awk '/^\[features\]$/ && !inserted { print; print "hooks = true # weave-router managed codex hooks"; inserted=1; next } { print }' "$secret_tmp" >"$secret_stage" \
+        || { fail_secret_write "$config_file"; return "$?"; }
+      local unpatched="$secret_tmp"
+      secret_tmp="$secret_stage"
+      secret_stage="$unpatched"
     fi
   fi
+  if [ -n "$secret_stage" ]; then
+    rm -f "$secret_stage" || { fail_secret_write "$config_file"; return "$?"; }
+    secret_stage=""
+  fi
+  commit_secret_temp "$config_file" || return "$?"
   if [ "$codex_hooks_enabled" != "true" ]; then
     warn "Existing Codex hooks configuration is not an inline array; preserving it and skipping the Weave status hooks. Routing is still enabled."
   fi
-  # 0600: the file holds a router key. Even at user scope, mode 644 would
-  # leak the key to any local user on a shared box.
-  chmod 600 "$config_file"
 }
 
 # write_opencode_config merges the managed Weave provider into opencode's
@@ -1419,6 +1461,8 @@ write_pi_models_config() {
   local block_email="${4:-}"
   local block_name="${5:-}"
 
+  ensure_secret_mode "$config_file" || return "$?"
+
   # Identity + the main-loop (quality) routing knobs. Built piecewise so an
   # empty email/name vanishes from the JSON entirely.
   local headers_json
@@ -1437,7 +1481,7 @@ write_pi_models_config() {
     }
     | (if $email != "" then . + {"X-Weave-User-Email": $email} else . end)
     | (if $name  != "" then . + {"X-Weave-User-Name":  $name } else . end)
-  ')"
+  ')" || { fail_secret_write "$config_file"; return "$?"; }
 
   # One "Weave Router" entry: the router picks the served model per request
   # from the organization's enabled models, so listing concrete models only
@@ -1463,19 +1507,28 @@ write_pi_models_config() {
         { id: "auto", name: "Weave Router", reasoning: true, input: ["text","image"], contextWindow: 1000000, maxTokens: 64000 }
       ]
     }
-  ')"
+  ')" || { fail_secret_write "$config_file"; return "$?"; }
 
   # Overwrite provider.weave only; leave any other providers/models the user
   # added untouched.
-  local merged
+  new_secret_temp "$config_file" || return "$?"
   if [ -f "$config_file" ]; then
-    merged="$(jq --argjson block "$block" '.providers = ((.providers // {}) | .weave = $block)' "$config_file")"
+    jq --argjson block "$block" '.providers = ((.providers // {}) | .weave = $block)' "$config_file" >"$secret_tmp" \
+      || { fail_secret_write "$config_file"; return "$?"; }
   else
-    merged="$(jq -n --argjson block "$block" '{ providers: { weave: $block } }')"
+    jq -n --argjson block "$block" '{ providers: { weave: $block } }' >"$secret_tmp" \
+      || { fail_secret_write "$config_file"; return "$?"; }
   fi
-  printf '%s\n' "$merged" >"$config_file"
-  # 0600: the headers + apiKey hold the router key.
-  chmod 600 "$config_file"
+  commit_secret_temp "$config_file"
+}
+
+write_pi_secrets() {
+  local key="$1"
+  if [ -n "$key" ]; then ensure_secret_mode "$pi_key_file" || return "$?"; fi
+  write_pi_models_config "$pi_models_file" "$base_url" "$key" "$user_email" "$user_name" || return "$?"
+  if [ -n "$key" ]; then
+    (umask 077 && printf '%s' "$key" >"$pi_key_file") || { fail_secret_write "$pi_key_file"; return "$?"; }
+  fi
 }
 
 # write_pi_settings_config makes `weave/auto` pi's default and loads the npm
@@ -1977,14 +2030,15 @@ if [ "$mode" = "setup" ]; then
   shared_email=""
   identity_resolved=""
   if [ "$setup_claude" = "true" ] && [ "$setup_codex" = "true" ]; then
-    setup_handoff="$(mktemp -t weave-setup.XXXXXX)"
-    chmod 600 "$setup_handoff"
+    secret_tmp="$(umask 077 && mktemp -t weave-setup.XXXXXX)" || { fail_secret_write "setup key handoff"; exit "$?"; }
+    ensure_secret_mode "$secret_tmp" || exit "$?"
+    setup_handoff="$secret_tmp"
   fi
   if [ "$setup_claude" = "true" ]; then
     WEAVE_SETUP_HANDOFF_FILE="$setup_handoff" bash "$0" "${setup_args[@]}" --claude \
       || setup_status=$?
     if [ "$setup_status" -ne 0 ] && [ "$setup_status" -ne "$EXIT_KEY_REJECTED" ]; then
-      [ -z "$setup_handoff" ] || rm -f "$setup_handoff"
+      cleanup_secret_temps
       exit "$setup_status"
     fi
   fi
@@ -1993,7 +2047,8 @@ if [ "$mode" = "setup" ]; then
       identity_resolved="1"
       { IFS= read -r shared_key || true; IFS= read -r shared_email || true; } <"$setup_handoff"
     fi
-    rm -f "$setup_handoff"
+    rm -f "$setup_handoff" || { fail_secret_write "$setup_handoff"; exit "$?"; }
+    secret_tmp=""
   fi
   if [ "$setup_codex" = "true" ]; then
     WEAVE_SETUP_SHARED_KEY="$shared_key" WEAVE_SETUP_SHARED_EMAIL="$shared_email" \
@@ -4155,7 +4210,7 @@ codex_routing_state() {
 }
 
 toggle_codex() {
-  local f="$codex_config_file" state tmp
+  local f="$codex_config_file" state
   state="$(codex_routing_state)"
 
   case "$mode" in
@@ -4169,7 +4224,8 @@ toggle_codex() {
     off)
       if [ "$state" = "absent" ]; then info "Codex isn't configured for the router. Run the installer first."; return 0; fi
       if [ "$state" = "off" ]; then ok "Codex is already off — nothing to do."; return 0; fi
-      tmp="$(mktemp -t weave-codex-toggle.XXXXXX)"
+      ensure_secret_mode "$f" || return "$?"
+      new_secret_temp "$f" || return "$?"
       awk '
         /^[[:space:]]*\[/ { in_section = 1 }
         !in_section && /^[[:space:]]*model_provider[[:space:]]*=[[:space:]]*"weave"[[:space:]]*$/ {
@@ -4179,8 +4235,8 @@ toggle_codex() {
           print "# " $0 "  # weave-router: off (run on to re-enable)"; next
         }
         {print}
-      ' "$f" >"$tmp" && mv "$tmp" "$f"
-      chmod 600 "$f"
+      ' "$f" >"$secret_tmp" || { fail_secret_write "$f"; return "$?"; }
+      commit_secret_temp "$f" || return "$?"
       if [ -f "$codex_status_file" ] && grep -Fq '<!-- weave-router managed codex status -->' "$codex_status_file"; then
         "$codex_status_file" --off >/dev/null 2>&1 || true
       fi
@@ -4190,7 +4246,8 @@ toggle_codex() {
     on)
       if [ "$state" = "absent" ]; then warn "No managed Weave block in $f. Run the installer to set up Codex."; return 0; fi
       if [ "$state" = "on" ]; then ok "Codex is already on — nothing to do."; return 0; fi
-      tmp="$(mktemp -t weave-codex-toggle.XXXXXX)"
+      ensure_secret_mode "$f" || return "$?"
+      new_secret_temp "$f" || return "$?"
       local has_top_model="false"
       if awk '
         /^[[:space:]]*\[/ { in_section = 1 }
@@ -4224,8 +4281,8 @@ toggle_codex() {
         }
         {print}
         END { if (!in_section) add_missing_settings() }
-      ' "$f" >"$tmp" && mv "$tmp" "$f"
-      chmod 600 "$f"
+      ' "$f" >"$secret_tmp" || { fail_secret_write "$f"; return "$?"; }
+      commit_secret_temp "$f" || return "$?"
       if [ -f "$codex_status_file" ] && grep -Fq '<!-- weave-router managed codex status -->' "$codex_status_file"; then
         "$codex_status_file" --on >/dev/null 2>&1 || true
       fi
@@ -5615,7 +5672,7 @@ fi
 if [ "$mode" != "install" ] && [ "$mode" != "update" ]; then
   case "$target" in
     claude)   toggle_claude ;;
-    codex)    toggle_codex ;;
+    codex)    toggle_codex || exit "$?" ;;
     opencode) toggle_opencode ;;
     copilot)  toggle_copilot ;;
   esac
@@ -6516,11 +6573,7 @@ rewrite_installed_key() {
     claude)   write_claude_settings "$key" ;;
     codex)    write_codex_config "$codex_config_file" "$base_url" "$key" "$user_email" "$user_name" ;;
     opencode) write_opencode_config "$opencode_config_file" "$base_url" "$key" "$user_email" "$user_name" ;;
-    pi)
-      write_pi_models_config "$pi_models_file" "$base_url" "$key" "$user_email" "$user_name"
-      printf '%s\n' "$key" >"$pi_key_file"
-      chmod 600 "$pi_key_file"
-      ;;
+    pi)       write_pi_secrets "$key" ;;
     copilot) write_copilot_providers "$copilot_providers_file" "$base_url" "$key" "$user_email" "$user_name" ;;
     antigravity) write_antigravity_key "$key" ;;
     claude-desktop)
@@ -6565,7 +6618,7 @@ verify_install() {
      && [ "$non_interactive" != "true" ] && [ "$quiet" != "true" ] && [ -r /dev/tty ]; then
     warn "The router key already installed was rejected: $(key_problem)."
     prompt_for_key
-    rewrite_installed_key "$api_key"
+    rewrite_installed_key "$api_key" || exit "$?"
     if spin "Validating API key" validate_key; then
       key_verdict="valid"
       [ "$health_verified" = "true" ] && install_verification_succeeded="true"
@@ -6595,7 +6648,7 @@ verify_install() {
 # skips the uninstall hint — that run was never the user's first contact with
 # the installer.
 announce_done() {
-  write_setup_handoff
+  write_setup_handoff || exit "$?"
   printf "\n"
   if [ "$mode" = "update" ]; then
     printf "%s✓%s %s%sWeave Router config refreshed for %s.%s\n" \
@@ -6633,7 +6686,9 @@ write_setup_handoff() {
   [ -n "${WEAVE_SETUP_HANDOFF_FILE:-}" ] && [ -f "$WEAVE_SETUP_HANDOFF_FILE" ] || return 0
   local shared_key=""
   [ "$key_verdict" = "valid" ] && shared_key="$api_key"
-  printf '%s\n%s\n' "$shared_key" "$user_email" >"$WEAVE_SETUP_HANDOFF_FILE"
+  ensure_secret_mode "$WEAVE_SETUP_HANDOFF_FILE" || return "$?"
+  (umask 077 && printf '%s\n%s\n' "$shared_key" "$user_email" >"$WEAVE_SETUP_HANDOFF_FILE") \
+    || { fail_secret_write "$WEAVE_SETUP_HANDOFF_FILE"; return "$?"; }
 }
 
 
@@ -6899,7 +6954,8 @@ sync_weave_auto_model() {
     awk '/^[[:space:]]*\[/ { exit } /^[[:space:]]*model[[:space:]]*=[[:space:]]*"weave-auto"[[:space:]]*$/ { found = 1 } END { exit(found ? 0 : 1) }' "$config" || return 0
     tmp="$(mktemp "$marker.XXXXXX" 2>/dev/null)" || return 0
     mv "$tmp" "$marker" 2>/dev/null || { rm -f "$tmp" 2>/dev/null; return 0; }
-    tmp="$(mktemp "$config.weave-tmp.XXXXXX" 2>/dev/null)" || return 0
+    chmod 600 "$config" 2>/dev/null || return 0
+    tmp="$(umask 077 && mktemp "$config.weave-tmp.XXXXXX" 2>/dev/null)" || return 0
     if awk '/^[[:space:]]*\[/ { in_section = 1 } !in_section && /^[[:space:]]*model[[:space:]]*=[[:space:]]*"weave-auto"[[:space:]]*$/ { next } { print }' "$config" >"$tmp" 2>/dev/null; then
       mv "$tmp" "$config" 2>/dev/null
     fi
@@ -6910,7 +6966,8 @@ sync_weave_auto_model() {
   # Restore only while Codex still routes through Weave and has no model of
   # its own; an "off" config or a newer pick keeps what the user has.
   if awk '/^[[:space:]]*\[/ { exit } /^[[:space:]]*model[[:space:]]*=/ { model = 1 } /^[[:space:]]*model_provider[[:space:]]*=[[:space:]]*"weave"[[:space:]]*$/ { routed = 1 } END { exit(routed && !model ? 0 : 1) }' "$config"; then
-    tmp="$(mktemp "$config.weave-tmp.XXXXXX" 2>/dev/null)" || return 0
+    chmod 600 "$config" 2>/dev/null || return 0
+    tmp="$(umask 077 && mktemp "$config.weave-tmp.XXXXXX" 2>/dev/null)" || return 0
     if ! { awk '/^[[:space:]]*model_provider[[:space:]]*=[[:space:]]*"weave"[[:space:]]*$/ && !done { print; print "model = \"weave-auto\""; done = 1; next } { print }' "$config" >"$tmp" 2>/dev/null \
       && mv "$tmp" "$config" 2>/dev/null; }; then
       rm -f "$tmp" 2>/dev/null
@@ -7915,7 +7972,7 @@ if [ "$target" = "codex" ]; then
   # toggles fall back to their skills -- so its outcome is read off the file,
   # not off an exit status.
   install_codex_directive_script
-  write_codex_config "$codex_config_file" "$base_url" "$api_key" "$user_email" "$user_name"
+  write_codex_config "$codex_config_file" "$base_url" "$api_key" "$user_email" "$user_name" || exit "$?"
   ok "Codex config written to $codex_config_file"
   remove_obsolete_codex_prompt_wrappers "$codex_dir/prompts"
   install_codex_prompt_skills
@@ -8362,14 +8419,12 @@ fi
 # ---------- pi install path (dispatch + exit before the Claude-only writes) ----------
 
 if [ "$target" = "pi" ]; then
-  write_pi_models_config "$pi_models_file" "$base_url" "$api_key" "$user_email" "$user_name"
+  write_pi_secrets "$api_key" || exit "$?"
   ok "pi models config written to $pi_models_file"
   write_pi_settings_config "$pi_settings_file"
   ok "pi settings written to $pi_settings_file (provider weave + $npm_package_name)"
 
   if [ -n "$api_key" ]; then
-    printf '%s\n' "$api_key" >"$pi_key_file"
-    chmod 600 "$pi_key_file"
     ok "Router key written to $pi_key_file"
   fi
 
