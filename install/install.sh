@@ -456,6 +456,11 @@ USAGE
   exit "${1:-0}"
 }
 
+# ensure_jq guarantees jq 1.6+ is callable as `jq` on success. With
+# --if-available it instead returns 0 when the platform has no supported
+# download or the download itself fails, leaving jq unavailable: the caller
+# must then check jq_meets_minimum itself. Checksum and install errors stay
+# fatal either way.
 ensure_jq() {
   if command -v jq >/dev/null 2>&1; then
     jq_meets_minimum jq && return 0
@@ -471,7 +476,8 @@ ensure_jq() {
     Linux:x86_64) asset=jq-linux-amd64; checksum=020468de7539ce70ef1bceaf7cde2e8c4f2ca6c3afb84642aabc5c97d9fc2a0d ;;
     Linux:aarch64|Linux:arm64) asset=jq-linux-arm64; checksum=6bc62f25981328edd3cfcfe6fe51b073f2d7e7710d7ef7fcdac28d4e384fc3d4 ;;
     MINGW*:x86_64|MSYS*:x86_64|CYGWIN*:x86_64) asset=jq-windows-amd64.exe; checksum=23cb60a1354eed6bcc8d9b9735e8c7b388cd1fdcb75726b93bc299ef22dd9334 ;;
-    *) err "Automatic jq installation is unavailable for $(uname -s)/$(uname -m). Install jq 1.6 or newer and retry."; exit 1 ;;
+    *) [ "${1:-}" != --if-available ] || return 0
+       err "Automatic jq installation is unavailable for $(uname -s)/$(uname -m). Install jq 1.6 or newer and retry."; exit 1 ;;
   esac
   require_cmd curl "curl is required to download jq."
   destination="$HOME/.weave/bin"
@@ -481,6 +487,11 @@ ensure_jq() {
   info "Downloading jq 1.8.1 ($asset)."
   if ! curl --fail --location --silent --show-error --connect-timeout 15 --max-time 120 \
     "https://github.com/jqlang/jq/releases/download/jq-1.8.1/$asset" -o "$temporary"; then
+    if [ "${1:-}" = --if-available ]; then
+      rm -f -- "$temporary"
+      jq_download_tmp=""
+      return 0
+    fi
     err "Could not download jq. Check access to github.com or install jq and retry."
     exit 1
   fi
@@ -1235,6 +1246,14 @@ write_codex_config() {
       skip_reason='Cannot safely represent the Codex status wrapper path in a Windows hook command'
     else
       directive_command="$(codex_windows_hook_command "$codex_directive_file")" || directive_command=''
+      case "$mode" in
+        install|update)
+          ensure_jq --if-available
+          if ! jq_meets_minimum jq; then
+            skip_reason='Could not obtain jq 1.6 or newer for Codex hooks. Install jq or restore download access and rerun the installer'
+          fi
+          ;;
+      esac
     fi
     if [ -n "$skip_reason" ]; then
       if [ "${WEAVE_CAPTURE_LLM_CLASSIFIER:-}" = "1" ]; then
@@ -1244,8 +1263,6 @@ write_codex_config() {
       warn "$skip_reason; skipping hook registration. Routing is still enabled."
       codex_hooks_enabled="false"
       hook_feature_line=""
-    else
-      case "$mode" in install|update) ensure_jq ;; esac
     fi
   fi
 

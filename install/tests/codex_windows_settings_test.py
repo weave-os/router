@@ -225,6 +225,93 @@ class CodexWindowsSettingsTest(CodexWindowsCase):
         self.assertFalse((home / ".weave" / "bin" / "jq.exe").exists(),
                          "jq.exe materialized without an install that needs it")
 
+    # ---------- optional jq download vs fatal integrity ----------
+
+    def test_jq_download_unavailable_keeps_routing(self):
+        # Optional jq must never fail routing: with the download denied, both
+        # a fresh install and an update of an already-hooked home keep the
+        # provider config, drop only the managed hooks, and keep the foreign
+        # registration. /validate is answered so update's key check passes.
+        home = self.work / "home jqunavail"
+        home.mkdir()
+        foreign = "echo foreign-notification"
+        config_path = self.seed_config(home, 'model = "gpt-5.1"\n\n'
+                           '[[hooks.Notification]]\n[[hooks.Notification.hooks]]\n'
+                           'type = "command"\n'
+                           f'command = "{foreign}"\n')
+        curl_log = self.work / "jq-unavailable.log"
+        path = self.path_with()
+        extra = {"CURL_LOG": to_posix(curl_log),
+                 "BASH_ENV": to_posix(
+                     self.bash_env_curl("jq-unavailable", validate=True))}
+        for verb in ("install", "update"):
+            with self.subTest(verb=verb):
+                if verb == "update":
+                    # Seed managed hook groups first: a version-only jq stub
+                    # satisfies the minimum check so no download is needed.
+                    stub_case = self.case_bin("jqunavail-stub")
+                    (stub_case / "jq").write_bytes(
+                        b'#!/usr/bin/env bash\n'
+                        b'if [ "$1" = "--version" ]; then echo "jq-1.8.1"; exit 0; fi\n'
+                        b'echo "jq stub: unsupported" >&2\nexit 1\n')
+                    _, res = self.install("jqunavail-setup", USER_ARGS, home=home,
+                                          path=self.path_with(stub_case), extra=extra)
+                    self.assertEqual(res.returncode, 0, res.stderr[-800:])
+                    seeded = self.load_config(config_path)
+                    self.assertTrue(any("codex-status.cmd" in c
+                                        for c in self.all_commands(seeded)),
+                                    "setup install did not register managed hooks")
+                args = USER_ARGS if verb == "install" else ["update", *USER_ARGS]
+                if curl_log.exists():
+                    curl_log.unlink()
+                res = self.run_script(INSTALL, args, home, path=path, extra=extra)
+                self.assertEqual(res.returncode, 0, res.stderr[-1200:])
+                self.assertIn("Could not obtain jq", res.stderr)
+                self.assertIn("skipping hook registration", res.stderr)
+                config = self.load_config(config_path)
+                self.assertEqual(config.get("model_provider"), "weave")
+                self.assertIn("weave", config.get("model_providers", {}))
+                self.assertEqual(self.all_commands(config), [foreign])
+                features = config.get("features", {})
+                self.assertNotIn("hooks",
+                                 features if isinstance(features, dict) else {})
+                bin_dir = home / ".weave" / "bin"
+                self.assertFalse((bin_dir / "jq.exe").exists())
+                self.assertEqual(list(bin_dir.glob(".jq.*")), [])
+                logged = curl_log.read_text().splitlines()
+                self.assertTrue(any("jq-windows-amd64.exe" in line for line in logged),
+                                f"pinned jq download was never attempted: {logged}")
+
+    def test_jq_bootstrap_failures_that_must_stop(self):
+        # Availability is optional; integrity is not: classifier opt-in aborts
+        # when jq cannot be obtained, and a checksum mismatch stays fatal.
+        bad_asset = self.work / "bad-jq-asset.bin"
+        bad_asset.write_bytes(b"not the pinned jq release")
+        for tag, classifier, expected in (
+            ("classifier", True, "Classifier opt-in"),
+            ("bad-sha", False, "checksum verification"),
+        ):
+            with self.subTest(case=tag):
+                log = self.work / f"jqfail-{tag}.log"
+                extra = {"CURL_LOG": to_posix(log),
+                         "BASH_ENV": to_posix(
+                             self.bash_env_curl(tag, serve_jq=not classifier)),
+                         "JQ_ASSET": to_posix(bad_asset)}
+                if classifier:
+                    extra["WEAVE_CAPTURE_LLM_CLASSIFIER"] = "1"
+                home, res = self.install(tag, USER_ARGS, path=self.path_with(),
+                                         extra=extra)
+                self.assertNotEqual(res.returncode, 0, res.stdout[-600:])
+                self.assertIn(expected, res.stderr)
+                if classifier:
+                    self.assertIn("jq 1.6 or newer", res.stderr)
+                self.assertFalse((home / ".codex/config.toml").exists())
+                self.assertFalse((home / ".weave/bin/jq.exe").exists())
+                self.assertEqual(list((home / ".weave/bin").glob(".jq.*")), [])
+                logged = log.read_text().splitlines()
+                self.assertTrue(any("jq-windows-amd64.exe" in line for line in logged),
+                                f"pinned jq download was never attempted: {logged}")
+
     def test_unrepresentable_hook_path_keeps_routing(self):
         # The registered command rejects these characters in the wrapper path,
         # independently of whether Git Bash itself can run from such a path.

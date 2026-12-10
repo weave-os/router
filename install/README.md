@@ -722,11 +722,13 @@ The skill and its script remain installed as a fallback for older routers.
 
 **Session savings.** The title also carries `· saved $X.XX` when the router has beaten the model Codex asked for. The number comes from the router — the hook reads `GET <base-url>/v1/sessions/<session-id>/cost` with the router key already in `config.toml` — and is never computed locally: Codex records only its *requested* model on every turn, never the one that served, so client-side pricing would compare a model against itself and always report zero. The fetch is detached and its result is cached for the following turn, so no turn ever blocks on the network; a slow, unreachable, or older router simply leaves the title model-only. A session where the router spent more than the requested model would have shows no clause at all rather than a negative number, and a total under a cent reads `saved <$0.01`. Set `WEAVE_CODEX_STATUS_SAVINGS=0` to turn the lookup off entirely.
 
-Windows hook installs and updates reuse `jq` 1.6 or newer if available. If
-not, and Git Bash reports `x86_64`, the installer downloads and verifies
-`~/.weave/bin/jq.exe`. If the download or verification fails, or no download
-is available for the reported architecture, the install or update stops.
-Install a compatible `jq` and retry.
+Windows hook installs and updates reuse `jq` 1.6 or newer if available. On
+`x86_64` Git Bash, the installer can download a checksum-verified copy to
+`~/.weave/bin/jq.exe`. If no download is available or the download fails,
+routing is configured without Weave hooks. Install `jq` or restore download
+access, then rerun the installer to enable them. A checksum mismatch still
+stops the install or update. Classifier opt-in also stops if `jq` is
+unavailable because it requires the hooks.
 
 At runtime both helpers look for `jq` on `PATH`, including `~/.weave/bin`. If
 Codex cannot find it, the status hook skips updates and the directive hook

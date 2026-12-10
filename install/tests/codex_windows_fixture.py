@@ -201,13 +201,15 @@ class CodexWindowsCase(unittest.TestCase):
                       f"pinned SHA-256: {override!r}")
         return None
 
-    def bash_env_curl(self, name, serve_jq=False):
+    def bash_env_curl(self, name, serve_jq=False, validate=False):
         """Write a BASH_ENV file defining curl() for every non-interactive bash
         the installer spawns. MSYS bash prepends /mingw64/bin:/usr/bin to PATH,
         so Git's own curl.exe always shadows a PATH-placed stub; a shell
         function is the only reliable interception. The function logs every
         call to CURL_LOG, serves JQ_ASSET only for the pinned release URL with
-        -o, and exits 22 for everything else."""
+        -o, and exits 22 for everything else. validate=True also answers the
+        fixture router's /validate probe with 200 so update-mode key checks
+        pass offline."""
         serve = ""
         if serve_jq:
             serve = ("""  if [ "$url" = "https://github.com/jqlang/jq/releases/download/jq-1.8.1/jq-windows-amd64.exe" ] \\
@@ -215,6 +217,9 @@ class CodexWindowsCase(unittest.TestCase):
     cp "$JQ_ASSET" "$out" && return 0
   fi
 """)
+        validation = ("  if [ \"$url\" = \"http://127.0.0.1:9/validate\" ]; then\n"
+                      "    printf 200; return 0\n"
+                      "  fi\n") if validate else ""
         path = self.work / f"bashenv-{name}.sh"
         path.write_bytes(("curl() {\n"
                           "  printf '%s\\n' \"$*\" >> \"${CURL_LOG:?}\"\n"
@@ -223,7 +228,7 @@ class CodexWindowsCase(unittest.TestCase):
                           "    [ \"$prev\" = \"-o\" ] && out=\"$arg\"\n"
                           "    case \"$arg\" in http://*|https://*) url=\"$arg\" ;; esac\n"
                           "    prev=\"$arg\"\n"
-                          "  done\n" + serve + "  return 22\n}\n").encode())
+                          "  done\n" + serve + validation + "  return 22\n}\n").encode())
         return path
 
     # ---------- config helpers ----------
