@@ -256,11 +256,9 @@ npx --package @weave-os/router -y -- weave-router disable-routing
 
 ### opencode (`--opencode`)
 
-The installer targets OpenCode major version 2. If `opencode` is on `PATH`, the
-installer checks its version and exits before writing config unless the major
-version is `2`. When the CLI is not installed yet, the installer warns and can
-prepare the config for a later v2 install. OpenCode v2 uses the configured
-Responses provider directly; the installer does not install a plugin.
+OpenCode uses the configured Responses provider directly; the installer does
+not install a plugin. When the CLI is not installed yet, the installer warns
+and prepares `opencode.json` for when OpenCode is installed.
 
 **User scope:**
 
@@ -283,7 +281,7 @@ the managed `provider.weave` block and migrates legacy `weave/*` choices to
 `weave/auto`; other providers, MCP servers, and agents stay untouched.
 `--uninstall --opencode` strips the block and restores the parked model.
 Re-install also removes stale v1 plugin registrations/files while preserving
-other plugins. OpenCode v2 supplies its own session headers; the router uses
+other plugins. OpenCode supplies its own session headers; the router uses
 those for session continuity.
 
 **Onboarding flow for a new teammate (any target):**

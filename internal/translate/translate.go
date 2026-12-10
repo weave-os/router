@@ -96,13 +96,13 @@ func writeOpenAIMessageFromAnthropic(jw *jsonWriter, content gjson.Result, ledge
 
 	jw.Key("content")
 	if len(textParts) > 0 {
-		jw.Str(strings.Join(textParts, "\n"))
+		jw.Str(strings.Join(textParts, ""))
 	} else {
 		jw.Null()
 	}
 	if len(thinkingParts) > 0 {
 		jw.Key("reasoning_content")
-		jw.Str(strings.Join(thinkingParts, "\n"))
+		jw.Str(strings.Join(thinkingParts, ""))
 	}
 
 	if len(toolCallBlocks) > 0 {
