@@ -1,6 +1,7 @@
 package oidcjwks
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"encoding/json"
@@ -158,35 +159,64 @@ func (k *KeySet) fetch(ctx context.Context, issuerURL string) (map[string]crypto
 	if parsed, err := url.Parse(discovery.JWKSURI); err != nil || parsed.Scheme != "https" || parsed.Host == "" {
 		return nil, fmt.Errorf("%w: jwks_uri must be an https URL", errUntrustedDiscovery)
 	}
-	var set jose.JSONWebKeySet
-	if err := k.getJSON(ctx, discovery.JWKSURI, &set); err != nil {
+	document, err := k.getBytes(ctx, discovery.JWKSURI)
+	if err != nil {
 		return nil, err
 	}
-	keys := make(map[string]crypto.PublicKey, len(set.Keys))
-	for _, key := range set.Keys {
+	return parseJWKSMembers(document)
+}
+
+func parseJWKSMembers(document []byte) (map[string]crypto.PublicKey, error) {
+	var raw struct {
+		Keys []json.RawMessage `json:"keys"`
+	}
+	if err := json.Unmarshal(document, &raw); err != nil {
+		return nil, fmt.Errorf("%w: decode jwks: %w", ErrFetch, err)
+	}
+	keys := make(map[string]crypto.PublicKey, len(raw.Keys))
+	for _, member := range raw.Keys {
+		var key jose.JSONWebKey
+		if err := json.Unmarshal(member, &key); err != nil {
+			continue
+		}
 		if key.KeyID == "" || key.Use == "enc" || !key.IsPublic() || !key.Valid() {
 			continue
 		}
 		keys[key.KeyID] = key.Key
 	}
+	if len(raw.Keys) > 0 && len(keys) == 0 {
+		return nil, fmt.Errorf("%w: no usable key in JWKS document", ErrFetch)
+	}
 	return keys, nil
 }
 
-func (k *KeySet) getJSON(ctx context.Context, target string, out any) error {
+func (k *KeySet) getBytes(ctx context.Context, target string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrFetch, err)
+		return nil, fmt.Errorf("%w: %w", ErrFetch, err)
 	}
 	req.Header.Set("Accept", "application/json")
 	resp, err := k.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrFetch, err)
+		return nil, fmt.Errorf("%w: %w", ErrFetch, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("%w: status %d", ErrFetch, resp.StatusCode)
+		return nil, fmt.Errorf("%w: status %d", ErrFetch, resp.StatusCode)
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxDocumentBytes)).Decode(out); err != nil {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxDocumentBytes))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrFetch, err)
+	}
+	return body, nil
+}
+
+func (k *KeySet) getJSON(ctx context.Context, target string, out any) error {
+	body, err := k.getBytes(ctx, target)
+	if err != nil {
+		return err
+	}
+	if err := json.NewDecoder(bytes.NewReader(body)).Decode(out); err != nil {
 		return fmt.Errorf("%w: %w", ErrFetch, err)
 	}
 	return nil
