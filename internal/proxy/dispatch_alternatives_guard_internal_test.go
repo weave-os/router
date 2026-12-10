@@ -14,9 +14,11 @@ import (
 	"weave-os/router/internal/billing"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/dispatch"
+	"weave-os/router/internal/inference"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/candidates"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/eligibility"
 	"weave-os/router/internal/router/policy"
@@ -322,6 +324,7 @@ func TestSubscriptionCoverageMayTryAlternative(t *testing.T) {
 		{name: "flushed 402 already on wire", ctx: ctx, target: anthropicTarget, err: &providers.UpstreamStatusError{Status: http.StatusPaymentRequired}, want: false},
 		{name: "policy context window exceeded", ctx: ctx, target: anthropicTarget, err: policy.ErrContextWindowExceeded, want: false},
 		{name: "policy no routable models", ctx: ctx, target: anthropicTarget, err: policy.ErrNoRoutableModels, want: false},
+		{name: "policy no eligible arm", ctx: ctx, target: anthropicTarget, err: policy.ErrNoEligibleArm, want: false},
 		{name: "router allowlist empties pool", ctx: ctx, target: anthropicTarget, err: router.ErrAllowlistEmptiesPool, want: false},
 		{name: "Claude enterprise refusal bare", ctx: ctx, target: anthropicTarget, err: credentials.ClaudeEnterpriseRefusal(ctx), want: false},
 		{name: "Claude enterprise refusal wrapped in Abort", ctx: ctx, target: anthropicTarget, err: dispatch.Abort{Err: credentials.ClaudeEnterpriseRefusal(depletedCtx)}, want: false},
@@ -368,4 +371,142 @@ func TestSubscriptionCoverageMayTryAlternative(t *testing.T) {
 			assert.Equal(t, tc.want, cov.MayTryAlternative(tc.ctx, tc.target, tc.err))
 		})
 	}
+}
+
+type subscriptionStateModelsGuardCase struct {
+	name            string
+	buildErr        error
+	proxyErr        error
+	wantErrIs       error
+	wantContinueTo  string
+	wantCodexCalls  int
+	wantClaudeCalls int
+}
+
+func TestDispatchSubscriptionStateModelsAlternativeGuard(t *testing.T) {
+	flushed404 := &providers.UpstreamStatusError{Status: http.StatusNotFound}
+	cases := []subscriptionStateModelsGuardCase{
+		{
+			name:      "policy ErrContextWindowExceeded stops without trying another model",
+			buildErr:  policy.ErrContextWindowExceeded,
+			wantErrIs: policy.ErrContextWindowExceeded,
+		},
+		{
+			name:      "policy ErrNoRoutableModels stops without trying another model",
+			buildErr:  policy.ErrNoRoutableModels,
+			wantErrIs: policy.ErrNoRoutableModels,
+		},
+		{
+			name:      "policy ErrNoEligibleArm stops without trying another model",
+			buildErr:  policy.ErrNoEligibleArm,
+			wantErrIs: policy.ErrNoEligibleArm,
+		},
+		{
+			name:      "ErrSubscriptionClientAppRefused stops without trying another model",
+			buildErr:  credentials.ErrSubscriptionClientAppRefused,
+			wantErrIs: credentials.ErrSubscriptionClientAppRefused,
+		},
+		{
+			name:            "joined pool error with ErrContextWindowExceeded stops without trying another model",
+			proxyErr:        policy.ErrContextWindowExceeded,
+			wantErrIs:       policy.ErrContextWindowExceeded,
+			wantClaudeCalls: 1,
+		},
+		{
+			name:            "flushed 404 stops without trying another model",
+			proxyErr:        flushed404,
+			wantErrIs:       flushed404,
+			wantClaudeCalls: 1,
+		},
+		{
+			name:            "generic buffered 404 model not found continues to next included target",
+			proxyErr:        &providers.UpstreamErrorResponse{Status: http.StatusNotFound, Body: []byte(`{"error":{"type":"not_found_error","message":"resource missing"}}`)},
+			wantContinueTo:  stateCodexModel,
+			wantClaudeCalls: 1,
+			wantCodexCalls:  1,
+		},
+		{
+			name:            "generic buffered 402 provider billing blocked continues to next included target",
+			proxyErr:        &providers.UpstreamErrorResponse{Status: http.StatusPaymentRequired, Body: []byte(`{"error":{"message":"billing blocked"}}`)},
+			wantContinueTo:  stateCodexModel,
+			wantClaudeCalls: 1,
+			wantCodexCalls:  1,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			runSubscriptionStateModelsGuardCase(t, tc)
+		})
+	}
+}
+
+func runSubscriptionStateModelsGuardCase(t *testing.T, tc subscriptionStateModelsGuardCase) {
+	t.Helper()
+	claude := &fakeClient{name: providers.ProviderAnthropic, outcomes: []fakeOutcome{{err: tc.proxyErr}}}
+	codex := &fakeClient{name: providers.ProviderOpenAI, outcomes: []fakeOutcome{{writeBytes: []byte("included Codex answer")}}}
+	paid := &fakeClient{name: providers.ProviderOpenRouter, outcomes: []fakeOutcome{{writeBytes: []byte("cheap paid answer")}}}
+	svc := withHMMPorts(NewService(stateModelRouter{}, dispatch.NewClients(map[string]providers.Client{
+		providers.ProviderAnthropic:  claude,
+		providers.ProviderOpenAI:     codex,
+		providers.ProviderOpenRouter: paid,
+	}), nil, nil, false, "", "", nil)).
+		WithManagedSubscriptions(&stateModelLeaser{activeProviders: map[subscriptions.Provider]bool{
+			subscriptions.ProviderClaude: true,
+			subscriptions.ProviderCodex:  true,
+		}}).
+		WithDeploymentKeyedProviders(candidates.ModelSet([]string{
+			providers.ProviderAnthropic,
+			providers.ProviderOpenAI,
+			providers.ProviderOpenRouter,
+		}))
+
+	ctx := context.WithValue(managedSubscriptionTestContext(), credentials.ManagedSubscriptionProvidersContextKey{}, map[auth.SubscriptionProvider]struct{}{
+		auth.SubscriptionProviderClaude: {},
+		auth.SubscriptionProviderCodex:  {},
+	})
+	ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenActiveContextKey{}, []string{stateClaudeModel, stateCodexModel})
+	ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenInactiveContextKey{}, []string{statePaidModel})
+	ctx = requestcontext.WithTurnFailures(ctx)
+
+	req := router.Request{
+		Candidates:       router.Candidates{AllowedModels: allowedModelsForRequest(ctx)},
+		EnabledProviders: candidates.ModelSet([]string{providers.ProviderAnthropic, providers.ProviderOpenAI, providers.ProviderOpenRouter}),
+	}
+	rec := httptest.NewRecorder()
+	buffer := newPreludeBuffer(rec)
+	var winner router.Decision
+	var attempted []string
+	_, err := fallbackFor(svc).Dispatch(ctx, dispatch.FailoverInputs{
+		Writer:                          rec,
+		Prelude:                         buffer,
+		SubscriptionStateRequest:        &req,
+		SubscriptionStateWinnerProvider: new(string),
+		InitialDecision:                 router.Decision{Model: stateClaudeModel, Provider: providers.ProviderAnthropic},
+		Purpose:                         inference.PurposeAnthropicMessages,
+		BuildAlternative: func(target router.Decision) (dispatch.UpstreamAttempt, error) {
+			attempted = append(attempted, target.Model)
+			if tc.buildErr != nil && target.Model == stateClaudeModel {
+				return nil, tc.buildErr
+			}
+			return func(attemptCtx context.Context, decision router.Decision, client dispatch.Upstream) error {
+				buffer.Seal()
+				return client.Proxy(attemptCtx, decision, providers.PreparedRequest{}, buffer, httptest.NewRequestWithContext(attemptCtx, http.MethodPost, requestcontext.RoutePathMessages, nil))
+			}, nil
+		},
+		OnAlternative: func(decision router.Decision) { winner = decision },
+	})
+
+	if tc.wantContinueTo != "" {
+		require.NoError(t, err)
+		assert.Equal(t, tc.wantContinueTo, winner.Model)
+		assert.Equal(t, []string{stateClaudeModel, tc.wantContinueTo}, attempted)
+		assert.Contains(t, rec.Body.String(), "included Codex answer")
+	} else {
+		require.ErrorIs(t, err, tc.wantErrIs)
+		assert.Equal(t, []string{stateClaudeModel}, attempted)
+	}
+	assert.Equal(t, tc.wantClaudeCalls, claude.calls)
+	assert.Equal(t, tc.wantCodexCalls, codex.calls)
+	assert.Zero(t, paid.calls)
 }

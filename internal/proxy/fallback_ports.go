@@ -99,6 +99,10 @@ func (subscriptionCoverage) PoolExhausted(ctx context.Context) error {
 }
 
 func (subscriptionCoverage) MayTryAlternative(ctx context.Context, target router.Decision, err error) bool {
+	return mayTrySubscriptionAlternative(ctx, target, err)
+}
+
+func mayTrySubscriptionAlternative(ctx context.Context, target router.Decision, err error) bool {
 	if err == nil || nonAlternativeError(err) {
 		return false
 	}
