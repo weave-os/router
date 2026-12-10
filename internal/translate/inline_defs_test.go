@@ -5,6 +5,11 @@ import (
 	"testing"
 )
 
+func inlineWithBudget(t *testing.T, node any) any {
+	t.Helper()
+	return inlineSchemaDefs(node, newSchemaRefBudget())
+}
+
 func TestInlineSchemaDefs_resolvesDefsRef(t *testing.T) {
 	in := map[string]any{
 		"type": "object",
@@ -21,7 +26,7 @@ func TestInlineSchemaDefs_resolvesDefsRef(t *testing.T) {
 		},
 	}
 
-	out := mustAs[map[string]any](t, inlineSchemaDefs(in))
+	out := mustAs[map[string]any](t, inlineWithBudget(t, in))
 
 	if _, ok := out["$defs"]; ok {
 		t.Fatalf("$defs not stripped: %#v", out)
@@ -47,7 +52,7 @@ func TestInlineSchemaDefs_resolvesDefinitionsRef(t *testing.T) {
 			"Foo": map[string]any{"type": "string"},
 		},
 	}
-	out := mustAs[map[string]any](t, inlineSchemaDefs(in))
+	out := mustAs[map[string]any](t, inlineWithBudget(t, in))
 	if _, ok := out["definitions"]; ok {
 		t.Fatalf("definitions not stripped")
 	}
@@ -73,7 +78,7 @@ func TestInlineSchemaDefs_resolvesNestedRef(t *testing.T) {
 			"Inner": map[string]any{"type": "integer"},
 		},
 	}
-	out := mustAs[map[string]any](t, inlineSchemaDefs(in))
+	out := mustAs[map[string]any](t, inlineWithBudget(t, in))
 	outer := mustAs[map[string]any](t, mustAs[map[string]any](t, out["properties"])["outer"])
 	inner := mustAs[map[string]any](t, outer["properties"])["inner"]
 	want := map[string]any{"type": "integer"}
@@ -98,7 +103,7 @@ func TestInlineSchemaDefs_handlesCycle(t *testing.T) {
 		},
 	}
 	// Must not infinite-loop. The inner $ref is left intact when cycle detected.
-	out := mustAs[map[string]any](t, inlineSchemaDefs(in))
+	out := mustAs[map[string]any](t, inlineWithBudget(t, in))
 	root := mustAs[map[string]any](t, mustAs[map[string]any](t, out["properties"])["root"])
 	next := mustAs[map[string]any](t, mustAs[map[string]any](t, root["properties"])["next"])
 	if next["$ref"] != "#/$defs/Node" {
@@ -115,7 +120,7 @@ func TestInlineSchemaDefs_unresolvedRefPreserved(t *testing.T) {
 			"Other": map[string]any{"type": "string"},
 		},
 	}
-	out := mustAs[map[string]any](t, inlineSchemaDefs(in))
+	out := mustAs[map[string]any](t, inlineWithBudget(t, in))
 	got := mustAs[map[string]any](t, mustAs[map[string]any](t, out["properties"])["x"])
 	if got["$ref"] != "#/$defs/Missing" {
 		t.Fatalf("unresolved $ref dropped: %#v", got)
@@ -129,7 +134,7 @@ func TestInlineSchemaDefs_noDefsIsNoop(t *testing.T) {
 			"a": map[string]any{"type": "string"},
 		},
 	}
-	out := inlineSchemaDefs(in)
+	out := inlineWithBudget(t, in)
 	if !reflect.DeepEqual(out, in) {
 		t.Fatalf("no-defs case mutated input: %#v", out)
 	}
@@ -157,7 +162,7 @@ func TestInlineSchemaDefs_resolvesRefWithSiblingKeys(t *testing.T) {
 			},
 		},
 	}
-	out := mustAs[map[string]any](t, inlineSchemaDefs(in))
+	out := mustAs[map[string]any](t, inlineWithBudget(t, in))
 	if _, ok := out["$defs"]; ok {
 		t.Fatalf("$defs not stripped: %#v", out)
 	}
@@ -182,7 +187,7 @@ func TestInlineSchemaDefs_inlineCopiesNotShares(t *testing.T) {
 			"T": map[string]any{"type": "array"},
 		},
 	}
-	out := mustAs[map[string]any](t, inlineSchemaDefs(in))
+	out := mustAs[map[string]any](t, inlineWithBudget(t, in))
 	a := mustAs[map[string]any](t, mustAs[map[string]any](t, out["properties"])["a"])
 	b := mustAs[map[string]any](t, mustAs[map[string]any](t, out["properties"])["b"])
 	a["mutated"] = true

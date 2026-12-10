@@ -1,5 +1,12 @@
 package translate
 
+func responsesSchemaFailureCode(budget *schemaRefBudget) string {
+	if budget.exceeded {
+		return "responses_function_schema_budget_exceeded"
+	}
+	return "responses_function_schema_native_only"
+}
+
 func schemaContainsDefinitionsOrRefs(node any) bool {
 	var visit func(any) bool
 	visit = func(value any) bool {

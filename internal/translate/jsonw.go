@@ -14,6 +14,14 @@ type jsonWriter struct {
 	depth    int
 	first    []bool
 	afterKey bool
+	refs     *schemaRefBudget
+}
+
+func (w *jsonWriter) refBudget() *schemaRefBudget {
+	if w.refs == nil {
+		w.refs = newSchemaRefBudget()
+	}
+	return w.refs
 }
 
 func newJSONWriter() *jsonWriter {
