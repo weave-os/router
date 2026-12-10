@@ -130,3 +130,102 @@ func TestEscalationYieldsToExplicitClusterForce(t *testing.T) {
 	assert.Equal(t, string(escalation.Low), decision.Metadata.PolicyGroup)
 	assert.Nil(t, decision.Metadata.Escalation)
 }
+
+func TestRouteWithoutUserTextPopulatesEscalationMetadata(t *testing.T) {
+	roster := &rosterdata.Roster{
+		SchemaVersion: rosterdata.SchemaVersionV6,
+		ClassOrder:    []string{"low", "medium", "high", "maximum"},
+		Clusters: map[string]rosterdata.Cluster{
+			string(escalation.Low):     {Arms: []string{escalationSonnetArm}},
+			string(escalation.Medium):  {Arms: []string{escalationOpusArm}},
+			string(escalation.High):    {Arms: []string{escalationSonnetArm}},
+			string(escalation.Maximum): {Arms: []string{escalationOpusArm}},
+		},
+	}
+
+	tests := []struct {
+		name            string
+		previousGroup   escalation.Group
+		constraint      *escalation.Constraint
+		forceCluster    string
+		forceModel      string
+		wantModel       string
+		wantGroup       escalation.Group
+		wantNilMeta     bool
+		wantOutcome     escalation.Outcome
+		wantConstrained bool
+	}{
+		{name: "promotion from low", previousGroup: escalation.Low, constraint: &escalation.Constraint{Escalate: true}, wantModel: escalationOpus, wantGroup: escalation.Maximum, wantOutcome: escalation.OutcomePromoted, wantConstrained: true},
+		{name: "promotion with empty previous group", constraint: &escalation.Constraint{Escalate: true}, wantModel: escalationOpus, wantGroup: escalation.Maximum, wantOutcome: escalation.OutcomePromoted, wantConstrained: true},
+		{name: "persisted floor", previousGroup: escalation.Low, constraint: &escalation.Constraint{Floor: escalation.Medium}, wantModel: escalationOpus, wantGroup: escalation.Medium, wantOutcome: escalation.OutcomeFloor, wantConstrained: true},
+		{name: "promotion already at maximum constrains unscorable selection", previousGroup: escalation.Maximum, constraint: &escalation.Constraint{Escalate: true}, wantModel: escalationOpus, wantGroup: escalation.Maximum, wantOutcome: escalation.OutcomeMaximum, wantConstrained: true},
+		{name: "ForceCluster suppresses escalation metadata", constraint: &escalation.Constraint{Floor: escalation.High, Escalate: true}, forceCluster: string(escalation.Low), wantModel: escalationSonnet, wantGroup: escalation.Low, wantNilMeta: true},
+		{name: "ForceModel suppresses escalation metadata", constraint: &escalation.Constraint{Floor: escalation.High, Escalate: true}, forceModel: escalationSonnet, wantModel: escalationSonnet, wantGroup: escalation.Low, wantNilMeta: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			adapter := newSelectorAdapter(policy.Result{}).WithArmSelector(selection.Selector(roster))
+			decision, err := adapter.RouteWithoutUserText(context.Background(), router.Request{
+				Unscorable:   true,
+				ForceCluster: tc.forceCluster,
+				ForceModel:   tc.forceModel,
+				Session:      router.SessionView{PreviousPolicyGroup: tc.previousGroup},
+				Escalation:   tc.constraint,
+			})
+			require.NoError(t, err)
+			require.NotNil(t, decision.Metadata)
+			assert.Equal(t, tc.wantModel, decision.Model)
+			assert.Equal(t, string(tc.wantGroup), decision.Metadata.PolicyGroup)
+			if tc.wantNilMeta {
+				assert.Nil(t, decision.Metadata.Escalation)
+				return
+			}
+			require.NotNil(t, decision.Metadata.Escalation)
+			assert.Equal(t, tc.previousGroup, decision.Metadata.Escalation.Baseline)
+			assert.Equal(t, tc.wantGroup, decision.Metadata.Escalation.Effective)
+			assert.Equal(t, tc.wantOutcome, decision.Metadata.Escalation.Outcome)
+			assert.Equal(t, tc.wantConstrained, decision.Metadata.Escalation.Constrained)
+		})
+	}
+}
+
+func TestRouteWithoutUserTextAppliesEscalationTargetOverrides(t *testing.T) {
+	roster := &rosterdata.Roster{
+		SchemaVersion: rosterdata.SchemaVersionV6,
+		ClassOrder:    []string{"low", "medium", "high", "maximum"},
+		Clusters: map[string]rosterdata.Cluster{
+			string(escalation.Low):     {Arms: []string{escalationSonnetArm}},
+			string(escalation.Maximum): {Arms: []string{escalationSonnetArm, escalationOpusArm}},
+		},
+	}
+	overrides := map[string][]string{
+		string(escalation.Maximum):    {escalationSonnet},
+		escalation.TargetClusterLabel: {escalationOpus},
+	}
+
+	for _, tc := range []struct {
+		name       string
+		constraint *escalation.Constraint
+	}{
+		{name: "promoted turn", constraint: &escalation.Constraint{Escalate: true}},
+		{name: "persisted floor turn", constraint: &escalation.Constraint{Floor: escalation.Maximum}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			adapter := newSelectorAdapter(policy.Result{}).WithArmSelector(selection.Selector(roster))
+			decision, err := adapter.RouteWithoutUserText(context.Background(), router.Request{
+				Unscorable:          true,
+				Session:             router.SessionView{PreviousPolicyGroup: escalation.Low},
+				Escalation:          tc.constraint,
+				ClusterArmOverrides: overrides,
+			})
+			require.NoError(t, err)
+			require.NotNil(t, decision.Metadata)
+			require.NotNil(t, decision.Metadata.Escalation)
+			assert.True(t, decision.Metadata.Escalation.Constrained)
+			assert.Equal(t, escalationOpus, decision.Model)
+			require.NotEmpty(t, decision.Metadata.RescueModels)
+			assert.Subset(t, []string{escalationOpus}, decision.Metadata.RescueModels, "escalated rescue must use escalation target override")
+		})
+	}
+}
