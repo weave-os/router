@@ -5323,6 +5323,7 @@ print_opencode_status_row() {
   fi
   oc_config="$oc_dir/opencode.json"
   oc_parked="$oc_dir/.weave-parked.json"
+  oc_dir_display="$(printf '%s' "$oc_dir" | tr -d '[:cntrl:]')"
   # In project scope opencode.json lives inside the checkout, so only trust
   # values from a config the installer owns: key_source_is_own rejects
   # symlinks and git-tracked files, like resolve_installed_endpoint does when
@@ -5336,7 +5337,7 @@ print_opencode_status_row() {
   fi
   case "$oc_model" in
     weave/*|weave-codex/*)
-      printf '  %sOpenCode%s     on %s(%s)%s\n' "$C_BOLD" "$C_RESET" "$C_DIM" "$oc_dir" "$C_RESET"
+      printf '  %sOpenCode%s     on %s(%s)%s\n' "$C_BOLD" "$C_RESET" "$C_DIM" "$oc_dir_display" "$C_RESET"
       if [ -z "$oc_endpoint" ]; then
         status_problem "Couldn't read OpenCode's router endpoint from $oc_config." "$npx update --opencode$scope_flags"
       elif [ -n "$base_url" ] && [ "${oc_endpoint%/}" != "${base_url%/}" ]; then

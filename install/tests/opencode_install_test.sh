@@ -203,8 +203,20 @@ symlink_status_dir="$work/opencode-status-symlink"
 mkdir -p "$symlink_status_dir" "$work/opencode-status-target"
 cp "$config" "$work/opencode-status-target/opencode.json"
 ln -s "$work/opencode-status-target/opencode.json" "$symlink_status_dir/opencode.json"
-status_output="$(run_status_row "$symlink_status_dir")"
+# General status, not --opencode: the explicit target setup refuses the symlink
+# and exits, while the multi-client report should simply not trust the config.
+status_output="$(HOME="$home" XDG_CONFIG_HOME="$home/xdg" PATH="$test_path" NO_COLOR=1 \
+  bash "$installer" status --dir "$symlink_status_dir" 2>&1)"
 grep -Eq 'OpenCode +not set up' <<<"$status_output" || fail "status trusted a symlinked opencode.json"
+
+esc_path_dir="$work/$(printf 'oc\033[31mEVIL')"
+mkdir -p "$esc_path_dir"
+cp "$config" "$esc_path_dir/opencode.json"
+status_output="$(HOME="$home" XDG_CONFIG_HOME="$home/xdg" PATH="$test_path" NO_COLOR=1 \
+  bash "$installer" status --dir "$esc_path_dir" 2>&1)"
+if printf '%s' "$status_output" | grep -q "$(printf '\033')"; then
+  fail "status printed raw control characters from the config path"
+fi
 
 esc_dir="$work/opencode-status-escapes"
 mkdir -p "$esc_dir"
