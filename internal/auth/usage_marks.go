@@ -14,6 +14,7 @@ const (
 	apiKeyLastUsedCoalesceInterval = time.Minute
 	usageMarkConfirmationCapacity  = 50_000
 	lastUsedRefreshCapacity        = 50_000
+	lastUsedRetryBackoff           = time.Second
 )
 
 type lastUsedRefreshes struct {
@@ -53,6 +54,15 @@ func (r *lastUsedRefreshes) release(id string, claimedAt time.Time) {
 	if r.last[id].Equal(claimedAt) {
 		delete(r.last, id)
 	}
+}
+
+func (r *lastUsedRefreshes) deferRetry(id string, now time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.last == nil {
+		return
+	}
+	r.last[id] = now.Add(lastUsedRetryBackoff - apiKeyLastUsedCoalesceInterval)
 }
 
 type usageMarks struct {
@@ -129,8 +139,13 @@ func (s *Service) fireMarkUsed(ctx context.Context, apiKey *APIKey, installation
 	log := observability.Get().With("api_key_id", apiKey.ID)
 	observability.SafeGoContext(ctx, log, 2*time.Second, "fireMarkUsed", func(ctx context.Context) {
 		settled := false
+		noWrite := false
 		defer func() {
-			if !settled {
+			switch {
+			case settled:
+			case noWrite:
+				s.usageMarks.lastUsed.deferRetry(apiKey.ID, now)
+			default:
 				s.usageMarks.lastUsed.release(apiKey.ID, now)
 			}
 		}()
@@ -141,6 +156,7 @@ func (s *Service) fireMarkUsed(ctx context.Context, apiKey *APIKey, installation
 				return
 			}
 			settled = wrote
+			noWrite = !wrote
 			return
 		}
 		firstUse, wrote, err := s.apiKeys.MarkUsed(ctx, apiKey.ID)
@@ -149,6 +165,7 @@ func (s *Service) fireMarkUsed(ctx context.Context, apiKey *APIKey, installation
 			return
 		}
 		settled = wrote
+		noWrite = !wrote
 		if !firstUse {
 			return
 		}
