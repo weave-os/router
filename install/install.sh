@@ -6103,11 +6103,8 @@ install_slash_commands() {
   done
   [ -n "$commands_src_dir" ] || return 0
 
-  # Slash commands are optional (see warn_if_symlink): in project scope, where
-  # the repo supplies the path, a symlinked commands dir skips them instead of
-  # refusing — which would abort the run before the .gitignore update and
-  # verification. User scope and per-file symlinks still refuse (below).
-  # Nothing is written through the link either way.
+  # Slash commands are optional: in project scope a symlinked commands dir
+  # skips them rather than aborting before the .gitignore update.
   if [ "$scope" = "project" ] || [ -n "$install_dir" ]; then
     if [ -L "$dst_dir" ]; then
       warn "$dst_dir is a symlink (-> $(readlink "$dst_dir")); skipped the slash commands. Run without the link to install them."
@@ -6204,7 +6201,6 @@ remove_retired_commands() {
       warn "$commands_dir is a symlink (-> $(readlink "$commands_dir")); skipped the retired-command cleanup."
       return 0
     fi
-    refuse_if_symlink "$commands_dir"
   fi
   command_file="$commands_dir/beta.md"
   ownership_file="$command_file.weave-router"
@@ -6287,7 +6283,6 @@ remove_obsolete_codex_prompt_wrappers() {
       warn "$dst_dir is a symlink (-> $(readlink "$dst_dir")); skipped the obsolete prompt cleanup."
       return 0
     fi
-    refuse_if_symlink "$dst_dir"
   fi
 
   while IFS= read -r cmd; do
@@ -6315,7 +6310,7 @@ EOF
 # A name with no SKILL.md is skipped: an alias may exist for the Claude command
 # surface without a Codex skill behind it (registry_test.sh pins which ones do).
 install_codex_prompt_skills() {
-  local canonical candidate skill_src dst_dir dst_file emit_src emit_dst scope_args body link
+  local canonical candidate skill_src dst_dir dst_file emit_src emit_dst scope_args body link emit_skipped
   # Codex skills are optional (see warn_if_symlink): in project scope a
   # symlinked skills dir skips them all rather than refusing, which would
   # abort the run before the .gitignore update and verification. User scope
@@ -6367,9 +6362,12 @@ install_codex_prompt_skills() {
     printf '%s\n' "$body" >"$dst_file"
     # Prompt skills emit their directive through a script Codex execs; toggles
     # shell out to the installer's own verbs and ship none.
+    # Only the script is skipped — SKILL.md is already written, so the skill
+    # still installs without its directive and the success line below stands.
     emit_src="${skill_src%/SKILL.md}/scripts/emit.sh"
     if [ -f "$emit_src" ]; then
       emit_dst="$dst_dir/scripts/emit.sh"
+      emit_skipped=""
       for link in "$dst_dir/scripts" "$emit_dst"; do
         if [ -L "$link" ]; then
           if [ "$scope" = "project" ] || [ -n "$install_dir" ]; then
@@ -6377,12 +6375,15 @@ install_codex_prompt_skills() {
           else
             warn "Codex skill script path contains a symlink; leaving $canonical emit.sh untouched."
           fi
-          continue 2
+          emit_skipped=1
+          break
         fi
       done
-      mkdir -p "$dst_dir/scripts"
-      cp "$emit_src" "$emit_dst"
-      chmod +x "$emit_dst"
+      if [ -z "$emit_skipped" ]; then
+        mkdir -p "$dst_dir/scripts"
+        cp "$emit_src" "$emit_dst"
+        chmod +x "$emit_dst"
+      fi
     fi
     ok "Codex skill installed: \$$canonical"
   done <<EOF

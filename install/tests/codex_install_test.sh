@@ -1185,6 +1185,10 @@ echo outside" ] \
   || fail "install wrote through a symlinked emit.sh"
 grep -Fq "weave-router managed force-model skill" "$emit_project/.codex/skills/force-model/SKILL.md" \
   || fail "the skill was not installed around a symlinked emit.sh"
+# Only the script is skipped: SKILL.md landed, so the skill still counts as
+# installed and the success line must survive the skip.
+grep -Fq 'Codex skill installed: $force-model' "$work/project.log" \
+  || fail "a symlinked emit.sh suppressed the Codex skill installed line"
 
 # The whole skills dir symlinked: same skip, one warning. install_build_skill
 # refuses a symlinked .codex/skills in project scope until its own fix lands,
