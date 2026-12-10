@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/tidwall/gjson"
+
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/translate"
@@ -23,13 +25,14 @@ func (d OpenAIRouteDecider) RouteOpenAIRequest(ctx context.Context, endpoint rou
 }
 
 type routeInput struct {
-	endpoint        router.TranslationEndpoint
-	body            []byte
-	requirements    router.TranslationRequirements
-	converted       bool
-	imageCount      int
-	carriesMedia    bool
-	titleGeneration bool
+	endpoint           router.TranslationEndpoint
+	body               []byte
+	requirements       router.TranslationRequirements
+	converted          bool
+	imageCount         int
+	carriesMedia       bool
+	titleGeneration    bool
+	previousResponseID string
 }
 
 func newRouteInput(endpoint router.TranslationEndpoint, body []byte) (routeInput, error) {
@@ -46,7 +49,7 @@ func newRouteInput(endpoint router.TranslationEndpoint, body []byte) (routeInput
 	if err != nil {
 		return routeInput{}, fmt.Errorf("%w: %w", router.ErrRouteInputInvalid, err)
 	}
-	return routeInput{endpoint: endpoint, body: conversion.Body, requirements: conversion.Requirements, converted: true, imageCount: translate.ResponsesInputImageCount(body), carriesMedia: translate.ConversationCarriesMedia(body, endpoint), titleGeneration: conversion.TitleGeneration}, nil
+	return routeInput{endpoint: endpoint, body: conversion.Body, requirements: conversion.Requirements, converted: true, imageCount: translate.ResponsesInputImageCount(body), carriesMedia: translate.ConversationCarriesMedia(body, endpoint), titleGeneration: conversion.TitleGeneration, previousResponseID: gjson.GetBytes(body, "previous_response_id").Str}, nil
 }
 
 func (in routeInput) routingFeatures(env *translate.RequestEnvelope) translate.RoutingFeatures {

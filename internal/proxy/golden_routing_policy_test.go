@@ -376,6 +376,33 @@ func routingPolicySelectionGateScenarios() []goldenScenario {
 		routingPolicyScenario("hmm_first_turn_routes_unpinned", routingPolicySetup{turns: routingPolicyTurns(routingPolicyHMM(routingPolicyLow, 0.9))}, first),
 		routingPolicyScenario("hmm_low_confidence_upgrade_stays", routingPolicySetup{turns: routingPolicyTurns(routingPolicyHMM(routingPolicyLow, 0.9), routingPolicyHMM(routingPolicyHigh, 0.3))}, first, next),
 		routingPolicyScenario("hmm_confident_upgrade_switches", routingPolicySetup{turns: routingPolicyTurns(routingPolicyHMM(routingPolicyLow, 0.9), routingPolicyHMM(routingPolicyHigh, 0.9))}, first, next),
+		{
+			name:    "routing_policy_hmm_equal_price_tier_upgrade_switches",
+			ingress: ingressAnthropic,
+			upstreams: map[string][]goldenStep{
+				providers.ProviderAnthropic: {anthropicOK(false, "ok")},
+				providers.ProviderOpenAI: {goldenOK("text/event-stream", []string{
+					goldenSSE("", `{"type":"response.created","response":{"id":"resp_golden","status":"in_progress"}}`),
+					goldenSSE("", `{"type":"response.output_text.delta","delta":"ok"}`),
+					goldenSSE("", `{"type":"response.completed","response":{"id":"resp_golden","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":12,"output_tokens":7}}}`),
+				})},
+			},
+			configure: routingPolicySetup{turns: routingPolicyTurns(
+				router.Decision{
+					Provider: providers.ProviderAnthropic,
+					Model:    "claude-sonnet-5-5",
+					Reason:   "hmm_policy",
+					Metadata: &router.RoutingMetadata{Strategy: string(router.StrategyHMMEmbedding), ChosenScore: 0.9, PolicyGroup: "medium"},
+				},
+				router.Decision{
+					Provider: providers.ProviderOpenAI,
+					Model:    "gpt-6.2-sol",
+					Reason:   "hmm_policy",
+					Metadata: &router.RoutingMetadata{Strategy: string(router.StrategyHMMEmbedding), ChosenScore: 0.75, PolicyGroup: "high"},
+				},
+			)}.configure,
+			requests: []goldenRequest{first, next},
+		},
 		routingPolicyScenario("hmm_cheaper_fresh_on_warm_history", routingPolicySetup{turns: routingPolicyTurns(routingPolicyHMM(routingPolicyHigh, 0.9), routingPolicyHMM(routingPolicyLow, 0.9))}, first, next),
 		routingPolicyScenario("hmm_tool_execution_phase_change_switches", routingPolicySetup{turns: routingPolicyTurns(routingPolicyHMMReason(routingPolicyLow, "hmm_policy:tool_execution", 0.9), routingPolicyHMM(routingPolicyHigh, 0.3))},
 			first, next),

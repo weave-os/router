@@ -10,8 +10,11 @@ import (
 	"weave-os/router/internal/router/sessionpin"
 )
 
-func HMMEffectiveInputUSDPer1M(model string, inputTokens int) (float64, bool) {
-	price, ok := catalog.PrimaryPriceFor(model)
+func HMMEffectiveInputUSDPer1M(provider, model string, inputTokens int) (float64, bool) {
+	price, ok := catalog.PriceFor(provider, model)
+	if !ok {
+		price, ok = catalog.PrimaryPriceFor(model)
+	}
 	if !ok {
 		return 0, false
 	}
@@ -29,7 +32,7 @@ func CacheablePrefixTokens(pin sessionpin.Pin, total int, prefixBroken bool) (in
 		return 0, false
 	}
 	share := min(1.0, float64(cached)/float64(prior))
-	return int(share * float64(total)), true
+	return min(prior, int(share*float64(total))), true
 }
 
 func PriorPromptTokens(pin sessionpin.Pin) int {

@@ -28,17 +28,17 @@ func TestSubscriptionOnlyWarningsForReason(t *testing.T) {
 		ctx  context.Context
 		want string
 	}{
-		"not subscription-only": {context.Background(), ""},
+		"not subscription-only": {testHarnessCtx(), ""},
 		"credits depleted": {
-			billing.WithSubscriptionOnly(context.Background(), billing.SubscriptionOnlyCreditsDepleted),
+			billing.WithSubscriptionOnly(testHarnessCtx(), billing.SubscriptionOnlyCreditsDepleted),
 			"",
 		},
 		"spend cap reached": {
-			billing.WithSubscriptionOnly(context.Background(), billing.SubscriptionOnlySpendCapReached),
+			billing.WithSubscriptionOnly(testHarnessCtx(), billing.SubscriptionOnlySpendCapReached),
 			subscriptionSpendCapWarningMarker,
 		},
 		"linked first": {
-			billing.WithSubscriptionOnly(context.Background(), billing.SubscriptionOnlyLinkedFirst),
+			billing.WithSubscriptionOnly(testHarnessCtx(), billing.SubscriptionOnlyLinkedFirst),
 			"",
 		},
 	} {
@@ -67,7 +67,7 @@ func TestSubscriptionOnlyUnavailableNamesTheGate(t *testing.T) {
 }
 
 func TestSubscriptionOnlyWarningShowsOncePerConversation(t *testing.T) {
-	capCtx := billing.WithSubscriptionOnly(context.Background(), billing.SubscriptionOnlySpendCapReached)
+	capCtx := billing.WithSubscriptionOnly(testHarnessCtx(), billing.SubscriptionOnlySpendCapReached)
 	fresh := withSubscriptionOnlyWarningEcho(capCtx, []byte(`{"messages":[{"role":"user","content":"hi"}]}`))
 	assert.Equal(t, subscriptionSpendCapWarningMarker, routerNoticeForRequest(fresh, http.Header{}, subscriptions.ProviderClaude, "model", "").Text)
 
@@ -117,7 +117,7 @@ func TestSubscriptionOnlyUnavailableNamesTheSpentAllowanceWindow(t *testing.T) {
 }
 
 func spendCapOnCustomerKey() context.Context {
-	ctx := billing.WithSubscriptionOnly(context.Background(), billing.SubscriptionOnlySpendCapReached)
+	ctx := billing.WithSubscriptionOnly(testHarnessCtx(), billing.SubscriptionOnlySpendCapReached)
 	return context.WithValue(ctx, requestcontext.CredentialsContextKey{}, &requestcontext.Credentials{APIKey: []byte("synthetic-key"), Source: requestcontext.SourceBYOK})
 }
 

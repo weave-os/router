@@ -28,7 +28,7 @@ type UpgradeJudge interface {
 	SlidingThresholdServes(req router.Request, pin sessionpin.Pin, fresh router.Decision) SlidingThreshold
 	EffortHysteresisHold(fresh router.Decision, prevServedModel, chosenModel, chosenEffort string) string
 	AppendEffortHysteresisReason(reason string) string
-	FreshIsMoreExpensive(stayModel, freshModel string, inputTokens int) bool
+	FreshIsMoreExpensive(stayPin sessionpin.Pin, fresh router.Decision, inputTokens int) bool
 }
 
 type CostGate interface {

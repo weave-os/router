@@ -37,6 +37,16 @@ func openAIUsageShapeOf(body []byte, usage gjson.Result) (openAIUsageShape, bool
 	return openAIUsageShape{}, false
 }
 
+func responsesResponseID(body []byte, usage gjson.Result) string {
+	if shape, ok := openAIUsageShapeOf(body, usage); !ok || shape != openAIResponsesUsage {
+		return ""
+	}
+	if id := gjson.GetBytes(body, "id"); id.Type == gjson.String {
+		return strings.TrimSpace(id.Str)
+	}
+	return ""
+}
+
 func openAIRouteUsageCounts(body []byte, usage gjson.Result, shape openAIUsageShape) (map[routeUsageCount]int, string, bool, string) {
 	counts := map[routeUsageCount]int{}
 	for _, field := range []struct {

@@ -122,6 +122,7 @@
               null,
               1
             ],
+            "PolicyGroup": "high",
             "Provider": "anthropic",
             "Reason": "hmm_policy",
             "Role": "default_mid_hmm_history",
@@ -345,6 +346,7 @@
                 "PromptTokens": 12
               }
             },
+            "PolicyGroup": "high",
             "Provider": "anthropic",
             "Reason": "hmm_policy",
             "Role": "default_mid_hmm_history",
@@ -424,7 +426,7 @@
           "RequestedOutputCostUSD": 0.000105,
           "Role": "default_mid",
           "SelectionTrace": {
-            "served_group": ""
+            "served_group": "high"
           },
           "SpanType": "router.upstream",
           "StickyHit": true,
