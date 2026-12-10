@@ -65,6 +65,7 @@ func (s *Service) resolveBindingsForDispatch(ctx context.Context, decision route
 		req.SubscriptionServes = credentials.ManagedSubscriptionCanServe(ctx, decision.Provider, decision.Model) && s.supportsSubscriptionTransport(decision.Provider)
 		req.Excluded = s.excludedProvidersForRequest(ctx)
 		req.CustomerKeyedProviders = credentials.UsableBYOKProviders(ctx)
+		req.Cooled = s.engine.CooledProviders(decision.Model, s.clock.Now())
 	}
 	return dispatch.OrderedBindings(req)
 }

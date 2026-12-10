@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	multiBindingModel = "deepseek/deepseek-v4-pro"
+	multiBindingModel = "moonshotai/kimi-k2.6"
 	imageCappedModel  = "xiaomi/mimo-v2.6-pro"
 )
 
@@ -140,6 +140,7 @@ func TestOrderedBindingsForcedTurnReachesForceModelOnlyBinding(t *testing.T) {
 		Decision:                 router.Decision{Model: router.ModelGemini4Neon, Provider: providers.ProviderOpenRouter},
 		DeploymentKeyedProviders: keyed(providers.ProviderOpenRouter),
 		UserForced:               true,
+		Cooled:                   map[string]bool{providers.ProviderOpenRouter: true},
 	}
 	got := dispatch.OrderedBindings(req)
 	require.NotEmpty(t, got)
@@ -212,4 +213,14 @@ func TestOrderedBindingsPreferredOverflowJoinsFailoverForAnthropicDecision(t *te
 		providers = append(providers, binding.Provider)
 	}
 	assert.Contains(t, providers, "openrouter", "the preferred overflow binding joins the failover walk for a direct-provider decision")
+}
+
+func TestOrderedBindingsCooledPreferredProviderYieldsToHealthySibling(t *testing.T) {
+	bindings := dispatch.OrderedBindings(dispatch.BindingRequest{
+		Decision:                 router.Decision{Model: "claude-haiku-4-5", Provider: providers.ProviderOpenRouter},
+		DeploymentKeyedProviders: keyed(providers.ProviderAnthropic, providers.ProviderOpenRouter),
+		PreferredProvider:        providers.ProviderOpenRouter,
+		Cooled:                   map[string]bool{providers.ProviderOpenRouter: true},
+	})
+	assert.Equal(t, []string{providers.ProviderAnthropic, providers.ProviderOpenRouter}, providersOf(bindings))
 }

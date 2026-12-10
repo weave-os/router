@@ -7,7 +7,7 @@ export interface ModelPricing {
 	cacheReadMultiplier: number;
 }
 
-export const PRICING_VERSION = "catalog-sha256:d1eb977fd45c4d98";
+export const PRICING_VERSION = "catalog-sha256:02a6cfb9f6d34ce3";
 
 export const MODEL_PRICING: Readonly<Record<string, ModelPricing>> = Object.freeze({
 	"claude-fable-5": { inputUsdPerMillion: 10, outputUsdPerMillion: 50, cacheReadMultiplier: 0.1 },
@@ -31,8 +31,8 @@ export const MODEL_PRICING: Readonly<Record<string, ModelPricing>> = Object.free
 	"deepseek/deepseek-v4-flash": { inputUsdPerMillion: 0.14, outputUsdPerMillion: 0.28, cacheReadMultiplier: 0.1 },
 	"deepseek/deepseek-v4-flash-0731": { inputUsdPerMillion: 0.06, outputUsdPerMillion: 0.18, cacheReadMultiplier: 0.25 },
 	"deepseek/deepseek-v4-flash-vision-exp": { inputUsdPerMillion: 0.44, outputUsdPerMillion: 1.32, cacheReadMultiplier: 0.031818181818181815 },
-	"deepseek/deepseek-v4-pro": { inputUsdPerMillion: 1.74, outputUsdPerMillion: 3.48, cacheReadMultiplier: 0.0862 },
-	"deepseek/deepseek-v4-pro-0813": { inputUsdPerMillion: 1.74, outputUsdPerMillion: 3.48, cacheReadMultiplier: 0.0862 },
+	"deepseek/deepseek-v4-pro": { inputUsdPerMillion: 0.435, outputUsdPerMillion: 0.87, cacheReadMultiplier: 0.1 },
+	"deepseek/deepseek-v4-pro-0813": { inputUsdPerMillion: 0.66, outputUsdPerMillion: 1.98, cacheReadMultiplier: 0.03333333333333333 },
 	"deepseek/deepseek-v4.1-flash": { inputUsdPerMillion: 0.2, outputUsdPerMillion: 0.99, cacheReadMultiplier: 0.03 },
 	"deepseek/deepseek-v4.1-flash-1017": { inputUsdPerMillion: 0.3, outputUsdPerMillion: 1.2, cacheReadMultiplier: 0.02 },
 	"gemini-2.0-flash": { inputUsdPerMillion: 0.1, outputUsdPerMillion: 0.4, cacheReadMultiplier: 0.25 },

@@ -18,9 +18,14 @@ type BindingRequest struct {
 	UserForced               bool
 	ForceModel               bool
 	PreferredProvider        string
+	Cooled                   map[string]bool
 }
 
 func OrderedBindings(req BindingRequest) []catalog.ProviderBinding {
+	return cooledLast(orderedBindings(req), req.Cooled)
+}
+
+func orderedBindings(req BindingRequest) []catalog.ProviderBinding {
 	decision := req.Decision
 	primary := catalog.ProviderBinding{Provider: decision.Provider}
 	if binding, known := catalog.BindingFor(decision.Model, decision.Provider); known && binding.ForceModelOnly && !req.UserForced && !req.ForceModel {
@@ -69,6 +74,27 @@ func OrderedBindings(req BindingRequest) []catalog.ProviderBinding {
 		}
 	}
 	return customerKeyedFirst(withPrimaryFirst(bindings, primary, primaryExcluded), req.CustomerKeyedProviders)
+}
+
+func cooledLast(bindings []catalog.ProviderBinding, cooled map[string]bool) []catalog.ProviderBinding {
+	if len(bindings) < 2 || len(cooled) == 0 {
+		return bindings
+	}
+	ordered := make([]catalog.ProviderBinding, 0, len(bindings))
+	for _, binding := range bindings {
+		if !cooled[binding.Provider] {
+			ordered = append(ordered, binding)
+		}
+	}
+	if len(ordered) == 0 || len(ordered) == len(bindings) {
+		return bindings
+	}
+	for _, binding := range bindings {
+		if cooled[binding.Provider] {
+			ordered = append(ordered, binding)
+		}
+	}
+	return ordered
 }
 
 func customerKeyedFirst(bindings []catalog.ProviderBinding, customerKeyed map[string]struct{}) []catalog.ProviderBinding {
