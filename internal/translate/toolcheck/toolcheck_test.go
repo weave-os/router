@@ -140,6 +140,18 @@ func TestCheck_RepairsTruncatedJSON(t *testing.T) {
 	assert.JSONEq(t, `{"file_path":"/a.go","limit":20}`, got.Args)
 }
 
+func TestCheck_RepairsTruncationAfterBackslash(t *testing.T) {
+	// Cut right after the backslash of a JSON-escaped Windows path: the
+	// dangling escape must be dropped instead of discarding the whole call.
+	v := compileRead(t)
+	got := v.Check("Read", `{"file_path":"C:\`)
+	assert.False(t, got.OK)
+	require.NotNil(t, got.Issue)
+	assert.Equal(t, BucketInvalidJSON, got.Issue.Bucket)
+	assert.True(t, got.Issue.Repaired)
+	assert.JSONEq(t, `{"file_path":"C:"}`, got.Args)
+}
+
 func TestCheck_RepairsDanglingKey(t *testing.T) {
 	v := compileRead(t)
 	got := v.Check("Read", `{"file_path":"/a.go","pages":`)
