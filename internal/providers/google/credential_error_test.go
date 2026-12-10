@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -58,9 +60,16 @@ func TestUnavailableCredentialErrorNeverUsesDeploymentKey(t *testing.T) {
 }
 
 func TestEmptyCredentialAPIKeyNeverFallsBackToDeploymentKey(t *testing.T) {
-	var gotAPIKey atomic.Value
+	var (
+		mu        sync.Mutex
+		gotAPIKey string
+		gotAuth   string
+	)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotAPIKey.Store(r.Header.Get("x-goog-api-key"))
+		mu.Lock()
+		gotAPIKey = r.Header.Get("x-goog-api-key")
+		gotAuth = r.Header.Get("Authorization")
+		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"candidates":[]}`))
@@ -85,7 +94,16 @@ func TestEmptyCredentialAPIKeyNeverFallsBackToDeploymentKey(t *testing.T) {
 				httptest.NewRecorder(),
 				httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1beta/models/synthetic-model:generateContent", nil),
 			))
-			assert.Empty(t, gotAPIKey.Load(), "Proxy must never fall back to the deployment platform key")
+			mu.Lock()
+			proxyAPIKey, proxyAuth := gotAPIKey, gotAuth
+			mu.Unlock()
+			assert.Empty(t, proxyAPIKey, "Proxy must never fall back to the deployment platform key")
+			if oauth {
+				assert.NotContains(t, proxyAuth, "synthetic-platform-key", "cloud code must not send the deployment platform key as a bearer token")
+				assert.Equal(t, "Bearer", strings.TrimSpace(proxyAuth), "cloud code must not send a non-empty bearer token")
+			} else {
+				assert.Empty(t, proxyAuth, "native Gemini must not send an Authorization header for empty customer credentials")
+			}
 
 			require.NoError(t, client.Passthrough(
 				ctx,
@@ -93,7 +111,11 @@ func TestEmptyCredentialAPIKeyNeverFallsBackToDeploymentKey(t *testing.T) {
 				httptest.NewRecorder(),
 				httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1beta/models/synthetic-model:generateContent", nil),
 			))
-			assert.Empty(t, gotAPIKey.Load(), "Passthrough must never fall back to the deployment platform key")
+			mu.Lock()
+			passthroughAPIKey, passthroughAuth := gotAPIKey, gotAuth
+			mu.Unlock()
+			assert.Empty(t, passthroughAPIKey, "Passthrough must never fall back to the deployment platform key")
+			assert.Empty(t, passthroughAuth, "Passthrough must not send an Authorization header for empty customer credentials")
 		})
 	}
 }
