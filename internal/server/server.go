@@ -468,6 +468,11 @@ func registerUIStatic(engine *gin.Engine, root string) {
 		absRoot = root
 	}
 	handler := func(c *gin.Context) {
+		c.Header("Content-Security-Policy", "frame-ancestors 'none'; object-src 'none'; base-uri 'none'")
+		c.Header("X-Frame-Options", "DENY")
+		c.Header("X-Content-Type-Options", "nosniff")
+		c.Header("Referrer-Policy", "no-referrer")
+
 		raw := c.Param("filepath")
 		raw = strings.TrimPrefix(raw, "/")
 

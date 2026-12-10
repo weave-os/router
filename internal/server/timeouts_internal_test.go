@@ -51,4 +51,10 @@ func TestUIStaticServesCleanURLsUnderRoot(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, serve("/ui/missing").Code)
 	assert.Equal(t, http.StatusNotFound, serve("/ui/../outside").Code)
 	assert.Equal(t, http.StatusNotFound, serve("/ui/%2e%2e/outside").Code)
+
+	index := serve("/ui")
+	assert.Equal(t, "DENY", index.Header().Get("X-Frame-Options"))
+	assert.Contains(t, index.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'")
+	assert.Equal(t, "nosniff", index.Header().Get("X-Content-Type-Options"))
+	assert.Equal(t, "no-referrer", index.Header().Get("Referrer-Policy"))
 }
