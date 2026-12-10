@@ -3,6 +3,7 @@ package billing
 import (
 	"context"
 	"errors"
+	"math"
 
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/router/catalog"
@@ -338,6 +339,6 @@ func (s *Service) byokFeeMicros(notionalMicros int64) int64 {
 		return 0
 	}
 	const scale = 10_000
-	rate := int64(s.byokFeeRate * scale)
+	rate := int64(math.Round(s.byokFeeRate * scale))
 	return (notionalMicros*rate + scale/2) / scale
 }

@@ -261,6 +261,36 @@ func TestDebitForInference_ByokFeeIsExactlyFivePercent(t *testing.T) {
 		"$100 of customer upstream spend must bill exactly $5")
 }
 
+// BYOK_FEE_RATE is the decimal an operator typed, but its float64 image can
+// sit just below it: 0.043*10000 evaluates to 429.99999999999994. The fee must
+// bill the rate as configured, not one basis point under it.
+func TestDebitForInference_ByokFeeBillsConfiguredRateExactly(t *testing.T) {
+	for _, tc := range []struct {
+		rate        float64
+		expectedFee int64
+	}{
+		{rate: 0.043, expectedFee: 4_300_000},
+		{rate: 0.051, expectedFee: 5_100_000},
+		{rate: 0.57, expectedFee: 57_000_000},
+	} {
+		repo := &fakeRepo{balanceRowExists: true, balanceMicros: 1_000_000_000}
+		svc := billing.NewService(repo).WithByokFeeRate(tc.rate)
+		_, err := svc.DebitForInference(context.Background(), billing.DebitInferenceParams{
+			OrganizationID:  "org_byok",
+			RouterRequestID: "req_rate",
+			Model:           "m",
+			Provider:        providers.ProviderAnthropic,
+			InputTokens:     100_000_000,
+			Pricing:         catalog.Pricing{InputUSDPer1M: 1.00},
+			ByokServed:      true,
+		})
+		require.NoError(t, err)
+		require.Len(t, repo.ledgerCalls, 1)
+		require.Equal(t, int64(100_000_000), repo.ledgerCalls[0].NotionalCostMicros, "$100 upstream")
+		assert.Equal(t, -tc.expectedFee, repo.ledgerCalls[0].FeeUsdMicros, "rate %v of $100", tc.rate)
+	}
+}
+
 func TestDebitForInference_ByokDefaultRateChargesNoFee(t *testing.T) {
 	// The default BYOK fee rate is zero: a BYOK turn debits nothing and
 	// writes no fee, only the $0 inference row with its notional trail.
