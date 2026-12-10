@@ -127,8 +127,40 @@ func isPublicAddr(address netip.Addr) bool {
 		if bytes[0] == 0 || (bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127) || bytes[0] >= 240 {
 			return false
 		}
+		if inAnyPrefix(address, nonPublicIPv4Prefixes) {
+			return false
+		}
+	}
+	if inAnyPrefix(address, nonPublicIPv6Prefixes) {
+		return false
 	}
 	return true
+}
+
+var (
+	// NAT64 well-known prefix, 6to4, and Teredo embed IPv4 (including
+	// link-local/metadata) endpoints inside IPv6 transition addresses.
+	nonPublicIPv6Prefixes = []netip.Prefix{
+		netip.MustParsePrefix("64:ff9b::/96"),
+		netip.MustParsePrefix("2002::/16"),
+		netip.MustParsePrefix("2001::/32"),
+	}
+	// 192.0.0.0/24 covers cloud metadata (192.0.0.192); 198.18.0.0/15 is
+	// benchmarking/reserved; 192.88.99.0/24 is the deprecated 6to4 relay range.
+	nonPublicIPv4Prefixes = []netip.Prefix{
+		netip.MustParsePrefix("192.0.0.0/24"),
+		netip.MustParsePrefix("198.18.0.0/15"),
+		netip.MustParsePrefix("192.88.99.0/24"),
+	}
+)
+
+func inAnyPrefix(address netip.Addr, prefixes []netip.Prefix) bool {
+	for _, prefix := range prefixes {
+		if prefix.Contains(address) {
+			return true
+		}
+	}
+	return false
 }
 
 func parseModelDiscoveryPrivateOrigins(raw string) (map[string]struct{}, error) {

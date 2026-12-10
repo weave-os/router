@@ -143,6 +143,12 @@ func TestModelDiscoveryAddressClassification(t *testing.T) {
 		{address: "240.0.0.1"},
 		{address: "255.255.255.255"},
 		{address: "::ffff:240.0.0.1"},
+		{address: "64:ff9b::a9fe:a9fe"},
+		{address: "2002:0a00:0001::1"},
+		{address: "2001:0:4137:9e76::1"},
+		{address: "192.0.0.192"},
+		{address: "198.18.0.1"},
+		{address: "192.88.99.1"},
 	} {
 		address := netip.MustParseAddr(testCase.address)
 		assert.Equal(t, testCase.public, isPublicAddr(address), testCase.address)
