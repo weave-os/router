@@ -1,7 +1,9 @@
 package translate
 
 import (
+	"errors"
 	"reflect"
+	"strconv"
 	"testing"
 )
 
@@ -188,5 +190,83 @@ func TestInlineSchemaDefs_inlineCopiesNotShares(t *testing.T) {
 	a["mutated"] = true
 	if _, leaked := b["mutated"]; leaked {
 		t.Fatalf("inlined refs share underlying map: %#v", b)
+	}
+}
+
+func TestInlineSchemaDefs_preservesSchemaWhenExpansionExceedsBudget(t *testing.T) {
+	in := exponentiallyExpandingSchema()
+
+	out := inlineSchemaDefs(in)
+	if !reflect.DeepEqual(out, in) {
+		t.Fatalf("budget-exhausted schema was partially expanded: %#v", out)
+	}
+}
+
+func TestInlineGeminiSchemaRefs_rejectsExpansionPastBudget(t *testing.T) {
+	_, err := inlineGeminiSchemaRefs(exponentiallyExpandingSchema())
+	if !errors.Is(err, ErrGeminiSchemaIncompatible) {
+		t.Fatalf("expected incompatible schema error, got %v", err)
+	}
+}
+
+func TestInlineSchemaDefs_preservesSchemaWhenExpansionExceedsDepth(t *testing.T) {
+	in := deeplyNestedSchema()
+
+	out := inlineSchemaDefs(in)
+	if !reflect.DeepEqual(out, in) {
+		t.Fatalf("depth-exhausted schema was partially expanded: %#v", out)
+	}
+}
+
+func TestInlineGeminiSchemaRefs_rejectsExpansionPastDepth(t *testing.T) {
+	_, err := inlineGeminiSchemaRefs(deeplyNestedSchema())
+	if !errors.Is(err, ErrGeminiSchemaIncompatible) {
+		t.Fatalf("expected incompatible schema error, got %v", err)
+	}
+}
+
+func exponentiallyExpandingSchema() map[string]any {
+	defs := make(map[string]any)
+	for i := 0; i < 14; i++ {
+		name := "Leaf"
+		if i == 0 {
+			defs[name] = map[string]any{"type": "string"}
+			continue
+		}
+		name = "Node" + strconv.Itoa(i)
+		previous := "Leaf"
+		if i > 1 {
+			previous = "Node" + strconv.Itoa(i-1)
+		}
+		defs[name] = map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"left":  map[string]any{"$ref": "#/$defs/" + previous},
+				"right": map[string]any{"$ref": "#/$defs/" + previous},
+			},
+		}
+	}
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"root": map[string]any{"$ref": "#/$defs/Node13"},
+		},
+		"$defs": defs,
+	}
+}
+
+func deeplyNestedSchema() map[string]any {
+	defs := make(map[string]any, maxSchemaRefExpansionDepth+1)
+	for i := 0; i <= maxSchemaRefExpansionDepth; i++ {
+		name := "Node" + strconv.Itoa(i)
+		if i == maxSchemaRefExpansionDepth {
+			defs[name] = map[string]any{"type": "string"}
+			continue
+		}
+		defs[name] = map[string]any{"$ref": "#/$defs/Node" + strconv.Itoa(i+1)}
+	}
+	return map[string]any{
+		"$ref":  "#/$defs/Node0",
+		"$defs": defs,
 	}
 }

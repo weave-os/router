@@ -732,42 +732,60 @@ func inlineSchemaDefs(node any) any {
 	if len(defs) == 0 {
 		return node
 	}
-	resolved, _ := resolveSchemaRefs(node, defs, map[string]struct{}{}).(map[string]any)
-	delete(resolved, "$defs")
-	delete(resolved, "definitions")
-	return resolved
+	resolved, complete := resolveSchemaRefs(node, defs, map[string]struct{}{}, newSchemaRefBudget(), 0)
+	if !complete {
+		// Keep the original, valid schema when expansion would be too expensive.
+		// In particular, do not strip its definitions: callers that can preserve
+		// native schemas use the remaining $ref as their fallback signal.
+		return node
+	}
+	resolvedMap, _ := resolved.(map[string]any)
+	delete(resolvedMap, "$defs")
+	delete(resolvedMap, "definitions")
+	return resolvedMap
 }
 
-func resolveSchemaRefs(node any, defs map[string]any, visited map[string]struct{}) any {
+func resolveSchemaRefs(node any, defs map[string]any, visited map[string]struct{}, budget *schemaRefBudget, depth int) (any, bool) {
+	if !budget.consume(depth) {
+		return nil, false
+	}
 	switch v := node.(type) {
 	case map[string]any:
 		if ref, ok := v["$ref"].(string); ok {
 			name := strings.TrimPrefix(ref, "#/")
 			if _, cycle := visited[name]; cycle {
-				return v
+				return v, true
 			}
 			target, ok := defs[name]
 			if !ok {
-				return v
+				return v, true
 			}
 			visited[name] = struct{}{}
-			out := resolveSchemaRefs(deepCopyJSON(target), defs, visited)
+			out, complete := resolveSchemaRefs(deepCopyJSON(target), defs, visited, budget, depth+1)
 			delete(visited, name)
-			return out
+			return out, complete
 		}
 		out := make(map[string]any, len(v))
 		for k, child := range v {
-			out[k] = resolveSchemaRefs(child, defs, visited)
+			resolved, complete := resolveSchemaRefs(child, defs, visited, budget, depth+1)
+			if !complete {
+				return nil, false
+			}
+			out[k] = resolved
 		}
-		return out
+		return out, true
 	case []any:
 		out := make([]any, len(v))
 		for i, child := range v {
-			out[i] = resolveSchemaRefs(child, defs, visited)
+			resolved, complete := resolveSchemaRefs(child, defs, visited, budget, depth+1)
+			if !complete {
+				return nil, false
+			}
+			out[i] = resolved
 		}
-		return out
+		return out, true
 	default:
-		return v
+		return v, true
 	}
 }
 
