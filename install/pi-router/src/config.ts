@@ -14,6 +14,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { ProviderModelConfig } from "@mariozechner/pi-coding-agent";
+import { isOmp, ompAgentDirectory } from "./host.js";
 
 /** Provider name. NOT "anthropic" — overriding the built-in provider hijacks the Claude OAuth token. */
 export const PROVIDER_NAME = "weave";
@@ -23,6 +24,18 @@ export type Role = "main" | "subagent";
 /** Children spawned by the dispatch tool run with WEAVE_PI_SUBAGENT=1. */
 export function isSubagent(): boolean {
 	return process.env.WEAVE_PI_SUBAGENT === "1";
+}
+
+/**
+ * Whether a session is a subagent. pi subagents are dispatch-spawned processes
+ * (WEAVE_PI_SUBAGENT); omp runs its task subagents in-process and reports each
+ * session's kind on `ctx.agent`.
+ */
+export function isSubagentContext(ctx: unknown): boolean {
+	if (isSubagent()) return true;
+	if (ctx === null || typeof ctx !== "object" || !("agent" in ctx)) return false;
+	const agent = ctx.agent;
+	return agent !== null && typeof agent === "object" && "kind" in agent && agent.kind === "sub";
 }
 
 export function getRole(): Role {
@@ -59,8 +72,13 @@ export function getRouterBaseUrl(): string {
 
 // ---------- router key resolution ----------
 
-/** Agent config dir, honoring PI_CODING_AGENT_DIR (set for project-scope installs). */
+/**
+ * Agent config dir. omp reports its own (profile-aware) directory; pi honors
+ * PI_CODING_AGENT_DIR (set for project-scope installs).
+ */
 export function getAgentDir(): string {
+	const ompDir = isOmp() ? ompAgentDirectory() : undefined;
+	if (ompDir) return ompDir;
 	const env = process.env.PI_CODING_AGENT_DIR?.trim();
 	if (env) return env.startsWith("~/") ? path.join(os.homedir(), env.slice(2)) : env;
 	return path.join(os.homedir(), ".pi", "agent");
@@ -75,23 +93,55 @@ export function getLspPrefsPath(): string {
 	return path.join(getAgentDir(), ".weave_lsp.json");
 }
 
+/**
+ * Installer-written omp settings. omp keeps providers in YAML, which the
+ * installer does not edit; this extension registers the provider itself from
+ * this file and the key file.
+ */
+export const OMP_CONFIG_FILE = "weave-router.json";
+
 interface WeaveProviderConfig {
 	baseUrl?: string;
 	apiKey?: string;
+	email?: string;
+	name?: string;
 }
 
 let cachedWeaveProvider: WeaveProviderConfig | undefined;
 
-/** Read the installer-written `weave` provider block from models.json (cached). */
+function stringField(value: object, key: string): string | undefined {
+	const field: unknown = key in value ? Reflect.get(value, key) : undefined;
+	return typeof field === "string" ? field : undefined;
+}
+
+function objectField(value: object, key: string): object | undefined {
+	const field: unknown = key in value ? Reflect.get(value, key) : undefined;
+	return field !== null && typeof field === "object" ? field : undefined;
+}
+
+/** pi: the `weave` block of models.json. omp: the weave-router.json sidecar. */
+function parseWeaveProvider(raw: string): WeaveProviderConfig {
+	const parsed: unknown = JSON.parse(raw);
+	if (parsed === null || typeof parsed !== "object") return {};
+	const block = isOmp() ? parsed : objectField(objectField(parsed, "providers") ?? {}, "weave");
+	if (!block) return {};
+	return {
+		baseUrl: stringField(block, "baseUrl"),
+		apiKey: stringField(block, "apiKey"),
+		email: stringField(block, "email"),
+		name: stringField(block, "name"),
+	};
+}
+
+/** Read the installer-written provider settings (cached). */
 function readWeaveProvider(): WeaveProviderConfig {
 	if (cachedWeaveProvider) return cachedWeaveProvider;
 	let result: WeaveProviderConfig = {};
 	try {
-		const raw = fs.readFileSync(path.join(getAgentDir(), "models.json"), "utf-8");
-		const parsed = JSON.parse(raw) as { providers?: { weave?: WeaveProviderConfig } };
-		result = parsed.providers?.weave ?? {};
+		const file = path.join(getAgentDir(), isOmp() ? OMP_CONFIG_FILE : "models.json");
+		result = parseWeaveProvider(fs.readFileSync(file, "utf-8"));
 	} catch {
-		/* no models.json — fall through to env/defaults */
+		/* no installer config — fall through to env/defaults */
 	}
 	// Cache only a successful, non-empty read. An empty result (file missing or no
 	// weave block yet) must not be cached forever — a later install/write should be
@@ -122,11 +172,12 @@ export interface Identity {
 
 let cachedIdentity: Identity | undefined;
 
-/** Resolve identity from explicit environment variables. */
+/** Resolve identity from explicit environment variables, else the omp installer config. */
 export function resolveIdentity(): Identity {
 	if (cachedIdentity) return cachedIdentity;
-	const email = process.env.WEAVE_USER_EMAIL?.trim();
-	const name = process.env.WEAVE_USER_NAME?.trim();
+	const installed: WeaveProviderConfig = isOmp() ? readWeaveProvider() : {};
+	const email = process.env.WEAVE_USER_EMAIL?.trim() || installed.email?.trim();
+	const name = process.env.WEAVE_USER_NAME?.trim() || installed.name?.trim();
 	cachedIdentity = { email: email || undefined, name: name || undefined };
 	return cachedIdentity;
 }
@@ -181,12 +232,18 @@ export function knobHeaders(k: Knobs): Record<string, string> {
 	};
 }
 
+/** Value the router reads as this client. omp marks subagents in metadata.user_id instead. */
+function clientApp(role: Role): string {
+	if (isOmp()) return "omp";
+	return role === "subagent" ? "pi-subagent" : "pi";
+}
+
 /** Identity + auth headers. The router authenticates off X-Weave-Router-Key (authHeader stays false). */
 export function identityHeaders(role: Role, key: string): Record<string, string> {
 	const id = resolveIdentity();
 	const headers: Record<string, string> = {
 		"X-Weave-Router-Key": key,
-		"X-App": role === "subagent" ? "pi-subagent" : "pi",
+		"X-App": clientApp(role),
 	};
 	if (id.email) headers["X-Weave-User-Email"] = id.email;
 	if (id.name) headers["X-Weave-User-Name"] = id.name;
@@ -224,27 +281,48 @@ export const WEAVE_AUTO_MODEL_ID = "auto";
  */
 export const AUTO_WIRE_MODEL = "claude-sonnet-4-6";
 
-/** Maps `auto` to AUTO_WIRE_MODEL; every other pi model id passes through unchanged. */
+/**
+ * omp runs subagents in-process on the parent's provider, so the subagent knobs
+ * ride on a second model whose own headers override the provider's main-loop
+ * knobs. before_subagent_spawn moves weave/auto children onto it.
+ */
+export const WEAVE_SUBAGENT_MODEL_ID = "auto-subagent";
+
+/** Maps `auto` (and omp's subagent entry) to AUTO_WIRE_MODEL; every other model id passes through unchanged. */
 export function wireModelId(modelId: string): string {
-	return modelId === WEAVE_AUTO_MODEL_ID ? AUTO_WIRE_MODEL : modelId;
+	return modelId === WEAVE_AUTO_MODEL_ID || modelId === WEAVE_SUBAGENT_MODEL_ID ? AUTO_WIRE_MODEL : modelId;
 }
+
+const WEAVE_AUTO_MODEL: ProviderModelConfig = {
+	id: WEAVE_AUTO_MODEL_ID,
+	name: "Weave Router",
+	reasoning: true,
+	input: ["text", "image"],
+	// Real cost is decided by the router per request and is unknown client-side.
+	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+	contextWindow: 1_000_000,
+	maxTokens: 64000,
+};
 
 // Registered with explicit models (not left to models.json) so a dispatched
 // child or a `pi -e` run without models.json still resolves weave/auto.
 // The window is a starting value: each response's served-window header
 // replaces it with the routed model's window.
-export const WEAVE_MODELS: ProviderModelConfig[] = [
-	{
-		id: WEAVE_AUTO_MODEL_ID,
-		name: "Weave Router",
-		reasoning: true,
-		input: ["text", "image"],
-		// Real cost is decided by the router per request and is unknown client-side.
-		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-		contextWindow: 1_000_000,
-		maxTokens: 64000,
-	},
-];
+export const WEAVE_MODELS: ProviderModelConfig[] = [WEAVE_AUTO_MODEL];
+
+/** The models this host registers: omp adds the subagent-knob entry. */
+export function weaveModels(): ProviderModelConfig[] {
+	if (!isOmp()) return WEAVE_MODELS;
+	return [
+		WEAVE_AUTO_MODEL,
+		{
+			...WEAVE_AUTO_MODEL,
+			id: WEAVE_SUBAGENT_MODEL_ID,
+			name: "Weave Router (subagents)",
+			headers: knobHeaders(knobsForRole("subagent")),
+		},
+	];
+}
 
 // ---------- dispatch / misc tunables ----------
 

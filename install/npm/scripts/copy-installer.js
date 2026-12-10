@@ -24,9 +24,12 @@ const registry = path.join(installDir, "directives.tsv");
 const registryText = require("node:fs").readFileSync(registry, "utf8");
 
 // commands dir relative to its own location, so colocating it alongside the
-// script makes the bundle self-contained for `npx @weave-os/router`.
+// script makes the bundle self-contained for `npx @weave-os/router`. It ships
+// as router-commands/, not commands/: omp loads a plugin root's commands/,
+// skills/, hooks/, tools/, rules/, prompts/ and agents/ dirs, and these are
+// Claude Code commands that must never become omp slash commands.
 const commandsSrc = path.join(installDir, "commands");
-const commandsDst = path.join(root, "commands");
+const commandsDst = path.join(root, "router-commands");
 const commandsSrcReal = realpathSync(commandsSrc);
 mkdirSync(commandsDst, { recursive: true });
 for (const f of readdirSync(commandsSrc)) {
@@ -41,7 +44,7 @@ for (const f of readdirSync(commandsSrc)) {
     throw new Error(`Refusing to package command outside commands dir: ${src}`);
   }
   copyFileSync(srcReal, path.join(commandsDst, f));
-  console.log(`Copied commands/${f}.`);
+  console.log(`Copied router-commands/${f}.`);
 }
 
 // Codex discovers local skills under $CODEX_HOME/skills.
@@ -98,14 +101,14 @@ for (const line of registryText.split(/\r?\n/)) {
 
 // The build skill is a resource tree install.sh copies whole into Claude Code
 // and Codex skill dirs, so it ships as plain files with no links.
-cpSync(path.join(installDir, "skills", "build"), path.join(root, "skills", "build"), {
+cpSync(path.join(installDir, "skills", "build"), path.join(root, "router-skills", "build"), {
   recursive: true,
   filter: (src) => {
     if (lstatSync(src).isSymbolicLink()) throw new Error(`Refusing to package symlink: ${src}`);
     return true;
   },
 });
-console.log("Copied skills/build/.");
+console.log("Copied router-skills/build/.");
 
 // installer and the pi-router extension: pi loads it via the "pi.extensions"
 // field in package.json, and install.sh adds `npm:@weave-os/router` to pi's

@@ -49,6 +49,7 @@ const (
 	LifecycleHarnessCodex    LifecycleHarness = "codex"
 	LifecycleHarnessOpencode LifecycleHarness = "opencode"
 	LifecycleHarnessPi       LifecycleHarness = "pi"
+	LifecycleHarnessOmp      LifecycleHarness = "omp"
 	LifecycleHarnessCopilot  LifecycleHarness = "copilot"
 	LifecycleHarnessDesktop  LifecycleHarness = "claude_desktop"
 )
@@ -56,7 +57,7 @@ const (
 func (h LifecycleHarness) Valid() bool {
 	switch h {
 	case LifecycleHarnessClaude, LifecycleHarnessCodex, LifecycleHarnessOpencode, LifecycleHarnessPi,
-		LifecycleHarnessCopilot, LifecycleHarnessDesktop:
+		LifecycleHarnessOmp, LifecycleHarnessCopilot, LifecycleHarnessDesktop:
 		return true
 	}
 	return false

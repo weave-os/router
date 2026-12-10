@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# Regression tests for the omp (oh-my-pi) install and uninstall lifecycle: the
+# installer writes the router key and weave-router.json into omp's agent dir,
+# installs the extension with omp's plugin manager, and merges weave/auto into
+# omp's modelRoles without dropping the user's other roles. omp itself is a
+# fake (fake_omp.sh) that keeps modelRoles per agent dir and plugins globally.
+
+set -euo pipefail
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+installer="$script_dir/../install.sh"
+uninstaller="$script_dir/../uninstall.sh"
+# shellcheck source=install/tests/fake_omp.sh
+. "$script_dir/fake_omp.sh"
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+home="$work/home"
+fake_bin="$work/bin"
+state="$work/omp-state"
+mkdir -p "$home" "$fake_bin"
+cat >"$fake_bin/curl" <<'FAKE_CURL'
+#!/usr/bin/env bash
+case "${!#}" in
+  http://127.0.0.1:9/validate|http://127.0.0.1:9/health) ;;
+  *) exit 22 ;;
+esac
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) printf '%s' '{}' >"$2"; shift 2 ;;
+    -w) printf '200'; shift 2 ;;
+    *) shift ;;
+  esac
+done
+FAKE_CURL
+chmod +x "$fake_bin/curl"
+write_fake_omp "$fake_bin" "$state"
+
+agent="$home/.omp/agent"
+key_file="$agent/.weave_router_key"
+sidecar="$agent/weave-router.json"
+
+fail() {
+  echo "FAIL: $*" >&2
+  exit 1
+}
+
+run() {
+  env -u WEAVE_ROUTER_KEY -u PI_CODING_AGENT_DIR -u XDG_DATA_HOME HOME="$home" PATH="$fake_bin:$PATH" NO_COLOR=1 "$@"
+}
+
+install_omp() {
+  local key="$1"; shift
+  run env WEAVE_ROUTER_KEY="$key" bash "$installer" --omp --quiet --non-interactive \
+    --base-url http://127.0.0.1:9 --email dev@example.com "$@"
+}
+
+# ---------- omp missing ----------
+
+# The system PATH minus any dir holding an omp (a developer machine may have
+# the real one), plus the fake curl. Some Windows bash builds keep PATH in
+# Windows form, separated by ';'.
+no_omp_bin="$work/no-omp-bin"
+mkdir -p "$no_omp_bin"
+cp "$fake_bin/curl" "$no_omp_bin/curl"
+path_sep=":"
+case "$PATH" in *";"*) path_sep=";" ;; esac
+no_omp_path="$no_omp_bin"
+IFS="$path_sep" read -r -a path_dirs <<<"$PATH"
+for d in "${path_dirs[@]}"; do
+  [ -n "$d" ] || continue
+  [ -e "$d/omp" ] || [ -e "$d/omp.exe" ] || no_omp_path="$no_omp_path$path_sep$d"
+done
+output="$(env -u WEAVE_ROUTER_KEY -u PI_CODING_AGENT_DIR HOME="$home" PATH="$no_omp_path" NO_COLOR=1 WEAVE_ROUTER_KEY=rk_omp_none \
+  bash "$installer" --omp --quiet --non-interactive --base-url http://127.0.0.1:9 2>&1)" \
+  && fail "install without omp on PATH succeeded"
+grep -Fq "'omp' not found on PATH" <<<"$output" || fail "missing-omp error was not reported: $output"
+[ ! -e "$home/.omp" ] || fail "install without omp wrote $home/.omp"
+
+# ---------- plugin install failure ----------
+
+run env FAKE_OMP_FAIL_INSTALL=1 WEAVE_ROUTER_KEY=rk_omp_fail bash "$installer" --omp --quiet --non-interactive \
+  --base-url http://127.0.0.1:9 >/dev/null 2>&1 && fail "install succeeded although omp plugin install failed"
+[ ! -e "$key_file" ] || fail "a failed plugin install still wrote the router key"
+[ "$(fake_omp_roles "$state" "$agent")" = "{}" ] || fail "a failed plugin install still set modelRoles"
+: >"$state/calls.log"
+
+# ---------- user scope ----------
+
+# An older alias is installed and the user has their own roles.
+printf '%s\n' "@workweave/router" "some-other-plugin" >"$state/plugins"
+PI_CODING_AGENT_DIR="$agent" "$fake_bin/omp" config set modelRoles '{"default":"anthropic/claude-x","smol":"openai/gpt-y"}'
+: >"$state/calls.log"
+
+install_omp rk_omp_one >/dev/null 2>&1 || fail "user install failed"
+
+[ "$(cat "$key_file")" = rk_omp_one ] || fail "key file holds $(cat "$key_file")"
+[ "$(stat -c %a "$key_file" 2>/dev/null || stat -f %Lp "$key_file")" = "600" ] || fail "key file is not 0600"
+[ "$(jq -c . "$sidecar")" = '{"baseUrl":"http://127.0.0.1:9","email":"dev@example.com"}' ] \
+  || fail "unexpected sidecar: $(cat "$sidecar")"
+grep -Fq rk_omp_one "$sidecar" && fail "the sidecar embeds the router key"
+[ "$(fake_omp_roles "$state" "$agent")" = '{"default":"weave/auto","smol":"openai/gpt-y"}' ] \
+  || fail "modelRoles not merged: $(fake_omp_roles "$state" "$agent")"
+[ "$(sort "$state/plugins" | tr '\n' ' ')" = "@weave-os/router some-other-plugin " ] \
+  || fail "plugins after install: $(cat "$state/plugins")"
+grep -v "^$agent|" "$state/calls.log" && fail "an omp call ran outside the user agent dir"
+[ "$(grep -n 'plugin install' "$state/calls.log" | cut -d: -f1)" -lt "$(grep -n 'config set' "$state/calls.log" | cut -d: -f1)" ] \
+  || fail "modelRoles changed before the plugin was installed: $(cat "$state/calls.log")"
+
+# A re-run reuses the stored key and does not touch the alias again.
+: >"$state/calls.log"
+run bash "$installer" update --omp --quiet >/dev/null 2>&1 || fail "update without a key failed"
+[ "$(cat "$key_file")" = rk_omp_one ] || fail "update replaced the stored key"
+[ "$(jq -r .email "$sidecar")" = dev@example.com ] || fail "update dropped the stored email: $(cat "$sidecar")"
+[ "$(jq -r .baseUrl "$sidecar")" = http://127.0.0.1:9 ] || fail "update replaced the stored endpoint: $(cat "$sidecar")"
+grep -q 'plugin uninstall' "$state/calls.log" && fail "update uninstalled a plugin with no other alias present"
+[ "$(fake_omp_roles "$state" "$agent")" = '{"default":"weave/auto","smol":"openai/gpt-y"}' ] \
+  || fail "update changed modelRoles: $(fake_omp_roles "$state" "$agent")"
+
+set +e; run bash "$installer" off --omp >/dev/null 2>&1; status=$?; set -e
+[ "$status" = 2 ] || fail "off --omp exited $status, want 2"
+
+# ---------- --dir sandbox ----------
+
+sandbox="$work/sandbox"
+mkdir -p "$sandbox"
+install_omp rk_omp_sandbox --dir "$sandbox" >/dev/null 2>&1 || fail "sandbox install failed"
+[ "$(cat "$sandbox/.omp/agent/.weave_router_key")" = rk_omp_sandbox ] || fail "sandbox key not written"
+[ "$(fake_omp_roles "$state" "$sandbox/.omp/agent")" = '{"default":"weave/auto"}' ] \
+  || fail "sandbox modelRoles: $(fake_omp_roles "$state" "$sandbox/.omp/agent")"
+[ "$(cat "$key_file")" = rk_omp_one ] || fail "sandbox install changed the user key"
+
+run bash "$uninstaller" --omp --dir "$sandbox" >/dev/null 2>&1 || fail "sandbox uninstall failed"
+[ ! -e "$sandbox/.omp/agent/.weave_router_key" ] || fail "sandbox uninstall left the key"
+[ ! -e "$sandbox/.omp/agent/weave-router.json" ] || fail "sandbox uninstall left the sidecar"
+[ "$(fake_omp_roles "$state" "$sandbox/.omp/agent")" = '{}' ] || fail "sandbox uninstall left weave roles"
+grep -qxF "@weave-os/router" "$state/plugins" || fail "sandbox uninstall removed the global plugin"
+
+# ---------- project scope ----------
+
+repo="$work/repo"
+mkdir -p "$repo"
+git -C "$repo" init -q
+(cd "$repo" && install_omp rk_omp_project --scope project) >/dev/null 2>&1 || fail "project install failed"
+[ "$(cat "$repo/.omp/agent/.weave_router_key")" = rk_omp_project ] || fail "project key not written"
+grep -qxF ".omp/agent/" "$repo/.gitignore" || fail "project install did not gitignore .omp/agent/"
+[ -z "$(git -C "$repo" status --porcelain --untracked-files=all -- .omp)" ] || fail "project .omp/agent is not ignored"
+(cd "$repo" && install_omp rk_omp_project --scope project) >/dev/null 2>&1 || fail "project reinstall failed"
+[ "$(grep -cxF ".omp/agent/" "$repo/.gitignore")" = 1 ] || fail "project reinstall duplicated the gitignore entry"
+
+(cd "$repo" && run bash "$uninstaller" --omp --scope project) >/dev/null 2>&1 || fail "project uninstall failed"
+[ ! -e "$repo/.omp/agent/.weave_router_key" ] || fail "project uninstall left the key"
+[ "$(fake_omp_roles "$state" "$repo/.omp/agent")" = '{}' ] || fail "project uninstall left weave roles"
+grep -qxF "@weave-os/router" "$state/plugins" || fail "project uninstall removed the global plugin"
+
+# ---------- user uninstall ----------
+
+PI_CODING_AGENT_DIR="$agent" "$fake_bin/omp" config set modelRoles '{"default":"weave/auto","smol":"openai/gpt-y","slow":"weave/claude-opus"}'
+run bash "$uninstaller" --omp >/dev/null 2>&1 || fail "user uninstall failed"
+[ ! -e "$key_file" ] || fail "uninstall left the key"
+[ ! -e "$sidecar" ] || fail "uninstall left the sidecar"
+[ "$(fake_omp_roles "$state" "$agent")" = '{"smol":"openai/gpt-y"}' ] \
+  || fail "uninstall did not drop exactly the weave roles: $(fake_omp_roles "$state" "$agent")"
+[ "$(cat "$state/plugins")" = "some-other-plugin" ] || fail "uninstall left plugins: $(cat "$state/plugins")"
+
+# A bare --uninstall finds an omp install on its own.
+install_omp rk_omp_two >/dev/null 2>&1 || fail "reinstall failed"
+run bash "$uninstaller" >/dev/null 2>&1 || fail "bare uninstall failed"
+[ ! -e "$key_file" ] || fail "bare uninstall left the omp key"
+[ "$(fake_omp_roles "$state" "$agent")" = '{"smol":"openai/gpt-y"}' ] \
+  || fail "bare uninstall left weave roles: $(fake_omp_roles "$state" "$agent")"
+
+echo "omp install tests passed"

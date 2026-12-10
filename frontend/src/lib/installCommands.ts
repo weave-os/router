@@ -7,7 +7,7 @@
 // the same reason — install.sh otherwise falls back to the hosted default.
 
 /** A harness the installer can configure, in the order the picker shows them. */
-export type HarnessID = "claude" | "codex" | "pi";
+export type HarnessID = "claude" | "codex" | "pi" | "omp";
 
 /** Whether the installer writes machine-wide config or repo-local config. */
 export type InstallScope = "user" | "project";
@@ -53,6 +53,13 @@ export const HARNESSES: HarnessInfo[] = [
     label: "pi",
     detail: "Merges a weave provider into ~/.pi/agent/models.json.",
     projectDetail: "Writes <repo>/.pi/ (gitignored). Run: PI_CODING_AGENT_DIR=.pi pi",
+  },
+  {
+    id: "omp",
+    label: "omp",
+    detail: "Writes ~/.omp/agent/ and installs the Weave plugin via the omp CLI.",
+    projectDetail:
+      "Writes <repo>/.omp/agent/ (gitignored). Run: PI_CODING_AGENT_DIR=.omp/agent omp",
   },
 ];
 

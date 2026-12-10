@@ -135,7 +135,7 @@ function isGitBash(executable) {
 
 function openDefaultEntrypoint(url) {
   console.log(`Weave Router: opening ${url} in your browser to get your key and finish setup.`);
-  console.log("Already have a key? Run npx @weave-os/router --claude (or --codex, --opencode, --pi).");
+  console.log("Already have a key? Run npx @weave-os/router --claude (or --codex, --opencode, --pi, --omp).");
   console.log("All options: npx @weave-os/router --help");
   const opener = process.platform === "darwin"
     ? ["open", [url]]

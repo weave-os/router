@@ -21,6 +21,38 @@ from npm on next start and loads this extension via its `pi.extensions` field.
 Plain `pi` then connects to the installed endpoint, normally
 `https://router.weaveos.com`; it does not start a local Python proxy.
 
+## omp (oh-my-pi)
+
+The same extension runs on [omp](https://github.com/can1357/oh-my-pi), which
+loads pi extensions as omp plugins:
+
+```bash
+WEAVE_ROUTER_KEY=rk_… npx --package @weave-os/router -y -- weave-router --omp
+```
+
+The installer requires `omp` on `PATH`. It runs `omp plugin install
+@weave-os/router`, stores the key in `~/.omp/agent/.weave_router_key` and the
+endpoint (plus optional email/name) in `~/.omp/agent/weave-router.json`, and
+sets omp's `modelRoles.default` to `weave/auto`, keeping your other roles. On
+omp the extension registers the `weave` provider itself from those two files;
+`WEAVE_ROUTER_URL` and `WEAVE_ROUTER_KEY` still override them.
+
+Differences from pi:
+
+- omp plugins are global to the omp install. `--scope project` and `--dir`
+  scope only the key, endpoint and default model, under `<dir>/.omp/agent/`;
+  run `PI_CODING_AGENT_DIR=<dir>/.omp/agent omp` to use them. The plugin stays
+  loaded in every omp session but only routes where a `weave/` model is selected.
+- omp's own `task` subagents that would run on `weave/auto` run on
+  `weave/auto-subagent` instead, which carries the subagent routing knobs; the
+  `dispatch` tool works as on pi.
+- In interactive omp, escalation compaction runs as on pi. In print mode
+  (`omp -p`) omp has no compaction hook, so an escalation changes model
+  without compacting first.
+- Toggle verbs (`off`/`on`/`status`) are not supported; uninstall with
+  `npx @weave-os/router --uninstall --omp`, which removes the key and endpoint
+  files, drops `weave/` model roles and, in user scope, uninstalls the plugin.
+
 ## What it does
 
 - **Loom experience on stock pi.** Replaces pi's startup header through the

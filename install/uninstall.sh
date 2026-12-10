@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Weave Router uninstaller for Claude Code, Codex, opencode, pi, and GitHub Copilot CLI.
+# Weave Router uninstaller for Claude Code, Codex, opencode, pi, omp, and GitHub Copilot CLI.
 #
 # Without a client flag, every client with Weave Router config is uninstalled
 # in turn. --claude removes the env vars, statusLine, and local
@@ -12,7 +12,9 @@
 # it points at the router) from opencode.json; other providers and user
 # settings are preserved. Pass --pi to strip the `weave` provider from
 # pi's models.json, drop @workweave/router from settings.json, revert the
-# weave defaults, and remove the router key file.
+# weave defaults, and remove the router key file. Pass --omp to drop weave/
+# model roles from omp's config, remove the router key and weave-router.json
+# from omp's agent dir and, in user scope, uninstall the omp plugin.
 #
 # Usage:
 #   npx @workweave/router --uninstall                            # every configured client, user scope
@@ -20,6 +22,7 @@
 #   npx @workweave/router --uninstall --codex                    # Codex, user scope
 #   npx @workweave/router --uninstall --opencode                 # opencode, user scope
 #   npx @workweave/router --uninstall --pi                       # pi, user scope
+#   npx @workweave/router --uninstall --omp                      # omp, user scope
 #   npx @workweave/router --uninstall --copilot                  # GitHub Copilot CLI (providers.json, skills)
 #   npx @workweave/router --uninstall --scope project            # run inside the repo
 #   npx @workweave/router --uninstall --dir /tmp/test            # --dir alone (user scope, .weave/)
@@ -250,6 +253,7 @@ weave_command_router_owned() {
   fi
 
   for candidate in \
+    "$script_dir/router-commands" \
     "$script_dir/commands" \
     "$script_dir/../commands"
   do
@@ -336,6 +340,9 @@ while [ $# -gt 0 ]; do
     --pi)
       target="pi"; target_explicit="true"; shift
       ;;
+    --omp)
+      target="omp"; target_explicit="true"; shift
+      ;;
     --antigravity)
       target="antigravity"; target_explicit="true"; shift
       ;;
@@ -402,7 +409,7 @@ if [ "$target_explicit" = "false" ] && [ -z "${WEAVE_UNINSTALL_ALL_CHILD:-}" ] \
   fi
   removed=""
   failed=""
-  for client in claude codex opencode pi copilot antigravity claude-desktop; do
+  for client in claude codex opencode pi omp copilot antigravity claude-desktop; do
     child_status=0
     WEAVE_UNINSTALL_ALL_CHILD=1 bash "$uninstall_self" "${uninstall_args[@]+"${uninstall_args[@]}"}" "--$client" || child_status=$?
     case "$child_status" in
@@ -414,7 +421,7 @@ if [ "$target_explicit" = "false" ] && [ -z "${WEAVE_UNINSTALL_ALL_CHILD:-}" ] \
   [ -z "$uninstall_self_tmp" ] || rm -f "$uninstall_self_tmp"
   printf '\n'
   if [ -z "$removed" ] && [ -z "$failed" ]; then
-    info "Weave Router isn't configured for Claude Code, Codex, opencode, pi, Copilot CLI or Claude Desktop here (scope=$scope); nothing to remove."
+    info "Weave Router isn't configured for Claude Code, Codex, opencode, pi, omp, Copilot CLI or Claude Desktop here (scope=$scope); nothing to remove."
   fi
   [ -z "$removed" ] || ok "Removed Weave Router from: $removed."
   if [ -n "$failed" ]; then
@@ -424,7 +431,7 @@ if [ "$target_explicit" = "false" ] && [ -z "${WEAVE_UNINSTALL_ALL_CHILD:-}" ] \
   exit 0
 fi
 
-if [ -z "${WEAVE_UNINSTALL_ALL_CHILD:-}" ] && { [ "$target" = "claude" ] || [ "$target" = "opencode" ] || [ "$target" = "pi" ] || [ "$target" = "copilot" ]; } && ! command -v jq >/dev/null 2>&1; then
+if [ -z "${WEAVE_UNINSTALL_ALL_CHILD:-}" ] && { [ "$target" = "claude" ] || [ "$target" = "opencode" ] || [ "$target" = "pi" ] || [ "$target" = "omp" ] || [ "$target" = "copilot" ]; } && ! command -v jq >/dev/null 2>&1; then
   err "jq is required for the $target uninstall path."
   exit 1
 fi
@@ -601,6 +608,19 @@ report_pi_uninstall_event() {
   fi
   [ -n "$key" ] || key="$(uninstall_json_get "$models" '.providers.weave.headers["X-Weave-Router-Key"]')"
   report_uninstall_event pi "$endpoint" "$key"
+}
+
+# report_omp_uninstall_event reads the endpoint from omp's weave-router.json and
+# the key from the key file beside it; both are gated like the pi readers.
+report_omp_uninstall_event() {
+  local sidecar="$1" key_file="$2" endpoint key=""
+  uninstall_file_is_own "$sidecar" || return 0
+  endpoint="$(uninstall_json_get "$sidecar" '.baseUrl')"
+  endpoint="${endpoint%/}"; endpoint="${endpoint%/v1}"
+  if uninstall_file_is_own "$key_file"; then
+    key="$(tr -d '[:space:]' <"$key_file" 2>/dev/null || true)"
+  fi
+  report_uninstall_event omp "$endpoint" "$key"
 }
 
 report_desktop_uninstall_event() {
@@ -1190,6 +1210,113 @@ if [ "$target" = "copilot" ]; then
     done
     rmdir "$copilot_dir/skills" 2>/dev/null || true
     ok "Removed Weave Router Copilot skills"
+  fi
+  exit 0
+fi
+
+# ---------- omp uninstall path ----------
+
+if [ "$target" = "omp" ]; then
+  # Resolve omp's agent dir the way install.sh does: ~/.omp/agent in user
+  # scope, <project>/.omp/agent in project scope, <dir>/.omp/agent for --dir.
+  if [ -n "$install_dir" ]; then
+    install_dir="$(cd "$install_dir" 2>/dev/null && pwd || echo "$install_dir")"
+    omp_dir="$install_dir/.omp/agent"
+  elif [ "$scope" = "user" ]; then
+    omp_dir="$HOME/.omp/agent"
+  else
+    project_dir=""
+    if [ "$scope_explicit" = "false" ] && [ -r /dev/tty ]; then
+      default_project_dir="$(pwd)"
+      printf "Project directory to uninstall from [default: %s]: " "$default_project_dir"
+      read -r project_dir_choice </dev/tty || project_dir_choice=""
+      project_dir="${project_dir_choice:-$default_project_dir}"
+      # The pattern intentionally matches a literal tilde.
+      # shellcheck disable=SC2088
+      case "$project_dir" in
+        "~")    project_dir="$HOME" ;;
+        "~/"*)  project_dir="$HOME/${project_dir#~/}" ;;
+      esac
+      if [ ! -d "$project_dir" ]; then
+        err "Directory does not exist: $project_dir."
+        exit 1
+      fi
+      project_dir="$(cd "$project_dir" && pwd)"
+    fi
+    if [ -n "${project_dir:-}" ]; then
+      omp_dir="$project_dir/.omp/agent"
+    else
+      if ! git_root="$(git rev-parse --show-toplevel 2>/dev/null)"; then
+        err "--scope project must be run inside a git repo, or use --dir <path>."
+        exit 1
+      fi
+      omp_dir="$git_root/.omp/agent"
+    fi
+  fi
+  if [ "$scope" = "project" ] || [ -n "$install_dir" ]; then
+    refuse_if_symlink "$(dirname "$omp_dir")"
+    refuse_if_symlink "$omp_dir"
+  fi
+
+  omp_config_file="$omp_dir/weave-router.json"
+  omp_key_file="$omp_dir/.weave_router_key"
+  refuse_if_symlink "$omp_config_file"
+  refuse_if_symlink "$omp_key_file"
+
+  skip_if_not_installed "$omp_config_file" 'baseUrl' "$omp_key_file"
+  report_omp_uninstall_event "$omp_config_file" "$omp_key_file" || true
+
+  # Drop every model role that still points at the router: a role naming a
+  # provider whose extension is gone leaves omp without a usable model there.
+  # omp's config is YAML, so the edit goes through omp's own config command.
+  if command -v omp >/dev/null 2>&1; then
+    roles="$(PI_CODING_AGENT_DIR="$omp_dir" omp config get modelRoles --json 2>/dev/null \
+      | jq -c '.value // {} | if type == "object" then . else error("not a record") end' 2>/dev/null | tr -d '\r' || true)"
+    if [ -z "$roles" ]; then
+      warn "Could not read omp's modelRoles; check that none still names weave/auto (omp config get modelRoles)."
+    else
+      cleaned="$(printf '%s' "$roles" | jq -c 'with_entries(select((.value | type) != "string" or (.value | startswith("weave/") | not)))')"
+      if [ "$cleaned" != "$roles" ]; then
+        if PI_CODING_AGENT_DIR="$omp_dir" omp config set modelRoles "$cleaned" >/dev/null 2>&1; then
+          ok "Removed weave/ model roles from omp's config"
+        else
+          warn "Could not update omp's modelRoles; remove weave/auto with /model or omp config set."
+        fi
+      fi
+    fi
+  else
+    warn "'omp' not found on PATH; omp's modelRoles may still name weave/auto."
+  fi
+
+  for f in "$omp_key_file" "$omp_config_file"; do
+    if [ -f "$f" ]; then
+      rm -f "$f"
+      ok "Removed $f"
+    fi
+  done
+
+  # The plugin is global to the omp install. Only a user-scope uninstall owns
+  # it; a project or --dir install shares it with the user's other omp setups.
+  if [ "$scope" = "user" ] && [ -z "$install_dir" ]; then
+    if command -v omp >/dev/null 2>&1; then
+      installed="$(omp plugin list --json 2>/dev/null | jq -r '.npm[]?.name' 2>/dev/null | tr -d '\r' || true)"
+      for name in "@workweave/router" "@weave-os/router"; do
+        printf '%s\n' "$installed" | grep -qxF "$name" || continue
+        if omp plugin uninstall "$name" >/dev/null 2>&1; then
+          ok "Uninstalled the $name omp plugin"
+        else
+          warn "Could not uninstall the $name omp plugin; run 'omp plugin uninstall $name'."
+        fi
+      done
+    fi
+  else
+    info "Left the global Weave omp plugin installed; remove it with 'omp plugin uninstall @weave-os/router' once no omp setup uses weave/auto."
+  fi
+
+  if [ -n "$install_dir" ]; then
+    ok "Weave Router uninstalled from $install_dir (omp)."
+  else
+    ok "Weave Router uninstalled (omp, scope=$scope)."
   fi
   exit 0
 fi

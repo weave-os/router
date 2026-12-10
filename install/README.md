@@ -15,6 +15,7 @@ npx @weave-os/router
 npx @weave-os/router --claude                     # Claude Code, user scope
 npx @weave-os/router --codex                      # Codex, user scope
 npx @weave-os/router --opencode                   # opencode, user scope
+npx @weave-os/router --omp                        # omp (oh-my-pi): installs the omp plugin, defaults to weave/auto
 npx @weave-os/router --copilot                    # GitHub Copilot CLI: adds weave/auto to /model
 npx @weave-os/router --copilot --vscode           # VS Code Copilot Chat: adds Weave Router to the picker
 npx @weave-os/router --copilot --app              # GitHub Copilot app: adds Weave Router to the model picker
@@ -600,7 +601,7 @@ env or disk only, refreshes the managed config and assets in place, and errors
 ```bash
 npx @weave-os/router update --claude                    # user scope
 npx @weave-os/router update --claude --scope project    # in the repo
-npx @weave-os/router update --codex                     # Codex / opencode / pi too
+npx @weave-os/router update --codex                     # Codex / opencode / pi / omp too
 ```
 
 A rejected key is an error for `update` (exit 1), not a warning, so a scheduled
@@ -869,7 +870,8 @@ installer owns the config file.
   `disable-routing`, `router-session`, `list-models`, and `router-models` are not
   installed.
 - **pi** implements `/fm` and `/ufm` in the `@weave-os/router` extension rather
-  than through installed files; the registry asserts its names match.
+  than through installed files; the registry asserts its names match. **omp**
+  loads the same extension as an omp plugin and gets the same two commands.
 - **Cursor** exposes no command or skill file this installer owns, so its
   directives are manual: type the leading-space form ( `/force-model …`)
   yourself. The base-URL toggle lives in Cursor's own settings UI.

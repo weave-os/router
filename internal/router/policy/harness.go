@@ -28,7 +28,10 @@ func HarnessForClientApp(clientApp string) string {
 		return HarnessClaudeCode
 	case "codex", "openai-codex", "chatgpt":
 		return HarnessCodex
-	case "pi", "pi-subagent":
+	// omp (oh-my-pi) is a pi fork that runs the same Weave extension and sends
+	// pi-shaped transcripts. Selection keeps its own key ("omp") until a
+	// per-harness roster is evaluated for it.
+	case "pi", "pi-subagent", "omp":
 		return HarnessPi
 	case "cursor":
 		return HarnessCursor

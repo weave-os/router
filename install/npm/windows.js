@@ -27,7 +27,7 @@ async function main() {
   ({ patch: patchToml } = await import("@decimalturn/toml-patch"));
   const options = parseArgs(process.argv.slice(2));
   if (options.help) {
-    console.log("Usage: npx @weave-os/router [--claude|--codex|--opencode|--pi|--copilot] [--wire anthropic|openai] [--scope user|project] [--dir PATH] [--base-url URL] [--email EMAIL] [--return-url URL] [--non-interactive] [--no-attribution] [--uninstall]");
+    console.log("Usage: npx @weave-os/router [--claude|--codex|--opencode|--pi|--omp|--copilot] [--wire anthropic|openai] [--scope user|project] [--dir PATH] [--base-url URL] [--email EMAIL] [--return-url URL] [--non-interactive] [--no-attribution] [--uninstall]");
     console.log("On Windows, install and uninstall run natively in Node.js; no Git Bash or jq is needed.");
     return;
   }
@@ -55,8 +55,11 @@ async function main() {
     refuseSymlink(filePath);
   }
 
+  // Install needs omp to register the plugin and set the default model; fail before writing anything.
+  const omp = options.mode === "install" && target === "omp" ? requireOmp() : null;
+
   if (options.mode === "uninstall") {
-    uninstall(paths, target);
+    uninstall(paths, target, options.scope === "user" && !options.explicitDirectory);
     console.log(`Weave Router removed from ${target} settings.`);
     return;
   }
@@ -84,6 +87,7 @@ async function main() {
   else if (target === "codex") installCodex(paths, baseUrl, key, email);
   else if (target === "opencode") installOpenCode(paths, baseUrl, key, email);
   else if (target === "copilot") installCopilot(paths, baseUrl, key, email, options.wire);
+  else if (target === "omp") installOmp(paths, baseUrl, key, email, omp, options.scope === "user" && !options.explicitDirectory);
   else installPi(paths, baseUrl, key, email);
   console.log(`Weave Router configured for ${target} at ${paths.config}.`);
   if (keyIsRejected && options.nonInteractive) {
@@ -137,7 +141,7 @@ function parseArgs(args) {
   const options = { mode: "install", scope: "user", target: null, nonInteractive: false, explicitDirectory: false, help: false, attribution: true };
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
-    if (["--claude", "--codex", "--opencode", "--pi", "--copilot"].includes(arg)) options.target = arg.slice(2);
+    if (["--claude", "--codex", "--opencode", "--pi", "--omp", "--copilot"].includes(arg)) options.target = arg.slice(2);
     else if (arg === "--uninstall") options.mode = "uninstall";
     else if (arg === "--non-interactive") options.nonInteractive = true;
     else if (arg === "--no-attribution") options.attribution = false;
@@ -184,6 +188,10 @@ function configPaths(root, target, scope, directory) {
     const copilotRoot = directory ? path.join(root, ".copilot") : process.env.COPILOT_HOME || path.join(root, ".copilot");
     return { config: path.join(copilotRoot, "providers.json"), settings: path.join(copilotRoot, "settings.json"), parked: path.join(copilotRoot, ".weave-parked.json") };
   }
+  if (target === "omp") {
+    const directoryPath = path.join(root, ".omp", "agent");
+    return { directory: directoryPath, config: path.join(directoryPath, "weave-router.json"), keyFile: path.join(directoryPath, ".weave_router_key") };
+  }
   const piRoot = path.join(root, ".pi", scope === "project" || directory ? "" : "agent");
   return { config: path.join(piRoot, "models.json"), settings: path.join(piRoot, "settings.json"), state: path.join(piRoot, ".weave-router-state.json") };
 }
@@ -194,7 +202,9 @@ async function ensureProjectFilesPrivate(root, target) {
     codex: [".codex/config.toml", ".codex/.weave-router-state.json"],
     opencode: ["opencode.json", ".weave-parked.json"],
     pi: [".pi/models.json", ".pi/settings.json", ".pi/.weave-router-state.json"],
+    omp: [".omp/agent/weave-router.json", ".omp/agent/.weave_router_key"],
   }[target];
+  const gitignoreEntries = target === "omp" ? [".omp/agent/"] : projectConfigPaths;
   const gitignorePath = path.join(root, ".gitignore");
   refuseSymlink(gitignorePath);
   const repositoryRoot = findGitRoot(root);
@@ -222,7 +232,7 @@ async function ensureProjectFilesPrivate(root, target) {
   const trackedFiles = projectConfigPaths.filter((configPath) => trackedProjectPaths.has(path.join(root, configPath)));
   if (trackedFiles.length) throw new Error(`Project config is already tracked by git and may expose credentials: ${trackedFiles.join(", ")}. Untrack it before installing.`);
   const existingEntries = fs.existsSync(gitignorePath) ? fs.readFileSync(gitignorePath, "utf8").split(/\r?\n/) : [];
-  const missingEntries = projectConfigPaths.filter((entry) => !existingEntries.includes(entry));
+  const missingEntries = gitignoreEntries.filter((entry) => !existingEntries.includes(entry));
   if (missingEntries.length) {
     fs.mkdirSync(root, { recursive: true });
     fs.appendFileSync(gitignorePath, `${existingEntries.length && existingEntries.at(-1) ? "\n" : ""}${missingEntries.join("\n")}\n`);
@@ -404,7 +414,60 @@ function installPi(paths, baseUrl, key, email) {
   writeJson(paths.state, state);
 }
 
-function uninstall(paths, target) {
+// omp is a native executable (omp.exe on Windows); WEAVE_OMP_BIN lets tests substitute a Node script.
+function findOmp() {
+  const override = process.env.WEAVE_OMP_BIN;
+  if (override) return /\.[cm]?js$/.test(override) ? { file: process.execPath, args: [override] } : { file: override, args: [] };
+  for (const directory of (process.env.PATH || "").split(path.delimiter).filter(Boolean)) {
+    const candidate = path.join(directory, process.platform === "win32" ? "omp.exe" : "omp");
+    try { if (fs.statSync(candidate).isFile()) return { file: candidate, args: [] }; } catch { /* not in this directory */ }
+  }
+  return null;
+}
+
+function requireOmp() {
+  const omp = findOmp();
+  if (!omp) throw new Error("'omp' not found on PATH. Install omp (https://github.com/can1357/oh-my-pi: curl -fsSL https://omp.sh/install | sh, or irm https://omp.sh/install.ps1 | iex on Windows), then re-run this installer.");
+  return omp;
+}
+
+// Every omp call runs against the target agent directory so it edits that directory's config.yml.
+function runOmp(omp, agentDirectory, args) {
+  return execFileSync(omp.file, [...omp.args, ...args], { encoding: "utf8", env: { ...process.env, PI_CODING_AGENT_DIR: agentDirectory }, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+}
+
+function readOmpModelRoles(omp, agentDirectory) {
+  const value = JSON.parse(runOmp(omp, agentDirectory, ["config", "get", "modelRoles", "--json"])).value;
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+
+function writeOmpModelRoles(omp, agentDirectory, roles) {
+  runOmp(omp, agentDirectory, ["config", "set", "modelRoles", JSON.stringify(roles)]);
+}
+
+const weavePluginNames = ["@workweave/router", "@weave-os/router"];
+
+function installedOmpPlugins(omp, agentDirectory) {
+  return (JSON.parse(runOmp(omp, agentDirectory, ["plugin", "list", "--json"])).npm || []).map((plugin) => plugin.name);
+}
+
+// Plugin first: a default model naming a provider that never loads would break omp's start.
+function installOmp(paths, baseUrl, key, email, omp, userScope) {
+  const installedPlugins = installedOmpPlugins(omp, paths.directory);
+  for (const name of weavePluginNames) if (name !== packageName && installedPlugins.includes(name)) runOmp(omp, paths.directory, ["plugin", "uninstall", name]);
+  runOmp(omp, paths.directory, ["plugin", "install", packageName]);
+  const previous = readJson(paths.config);
+  const identity = email || previous.email || "";
+  writeText(paths.keyFile, `${key}\n`);
+  writeJson(paths.config, { baseUrl, ...(identity ? { email: identity } : {}), ...(previous.name ? { name: previous.name } : {}) });
+  writeOmpModelRoles(omp, paths.directory, { ...readOmpModelRoles(omp, paths.directory), default: "weave/auto" });
+  if (!userScope) {
+    console.log("The omp plugin is installed globally (~/.omp/plugins), not per project.");
+    console.log(process.platform === "win32" ? `Run omp with: $env:PI_CODING_AGENT_DIR="${paths.directory}"; omp` : `Run omp with: PI_CODING_AGENT_DIR=${paths.directory} omp`);
+  }
+}
+
+function uninstall(paths, target, userScope) {
   if (target === "claude") {
     if (!fs.existsSync(paths.config) && !fs.existsSync(paths.localConfig || "")) return;
     const settings = readJson(paths.config);
@@ -479,6 +542,23 @@ function uninstall(paths, target) {
     }
     writeJson(paths.config, settings);
     fs.rmSync(paths.parked, { force: true });
+  } else if (target === "omp") {
+    if (!fs.existsSync(paths.config) && !fs.existsSync(paths.keyFile)) return;
+    const omp = findOmp();
+    if (omp) {
+      const roles = readOmpModelRoles(omp, paths.directory);
+      const remainingRoles = Object.fromEntries(Object.entries(roles).filter(([, model]) => !(typeof model === "string" && model.startsWith("weave/"))));
+      if (Object.keys(remainingRoles).length !== Object.keys(roles).length) writeOmpModelRoles(omp, paths.directory, remainingRoles);
+      if (userScope) {
+        const installedPlugins = installedOmpPlugins(omp, paths.directory);
+        for (const name of new Set([...weavePluginNames, packageName])) if (installedPlugins.includes(name)) runOmp(omp, paths.directory, ["plugin", "uninstall", name]);
+      }
+    } else {
+      console.warn("Warning: 'omp' not found on PATH; modelRoles.default may still name weave/auto" + (userScope ? " and the Weave plugin was not uninstalled." : "."));
+    }
+    if (!userScope) console.log("The global omp plugin was left installed; run 'omp plugin uninstall' to remove it.");
+    fs.rmSync(paths.keyFile, { force: true });
+    fs.rmSync(paths.config, { force: true });
   } else {
     if (!fs.existsSync(paths.config) && !fs.existsSync(paths.settings)) return;
     const models = readJson(paths.config);
@@ -522,6 +602,7 @@ function readInstalledKey(paths, target, trackedProjectPaths) {
     if (target === "codex") return readToml(paths.config).model_providers?.weave?.http_headers?.["X-Weave-Router-Key"] || "";
     if (target === "opencode") return readJson(paths.config).provider?.weave?.options?.headers?.["X-Weave-Router-Key"] || "";
     if (target === "copilot") return (readJson(paths.config).providers || []).find((entry) => entry.name === "weave")?.headers?.["X-Weave-Router-Key"] || "";
+    if (target === "omp") return readText(paths.keyFile).trim();
     return readJson(paths.config).providers?.weave?.headers?.["X-Weave-Router-Key"] || "";
   } catch { return ""; }
 }
@@ -529,8 +610,8 @@ function readInstalledKey(paths, target, trackedProjectPaths) {
 async function selectTarget() {
   const terminal = readline.createInterface({ input: stdin, output: stdout });
   try {
-    const answer = (await terminal.question("Install target: [1] Claude Code (default), [2] Codex, [3] OpenCode, [4] pi, [5] Copilot CLI: ")).trim();
-    return ({ "": "claude", "1": "claude", "2": "codex", "3": "opencode", "4": "pi", "5": "copilot" })[answer] || (() => { throw new Error("Choose 1, 2, 3, 4, or 5."); })();
+    const answer = (await terminal.question("Install target: [1] Claude Code (default), [2] Codex, [3] OpenCode, [4] pi, [5] Copilot CLI, [6] omp: ")).trim();
+    return ({ "": "claude", "1": "claude", "2": "codex", "3": "opencode", "4": "pi", "5": "copilot", "6": "omp" })[answer] || (() => { throw new Error("Choose 1, 2, 3, 4, 5, or 6."); })();
   } finally { terminal.close(); }
 }
 

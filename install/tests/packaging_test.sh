@@ -64,13 +64,13 @@ done
 
 missing=""
 while IFS= read -r name; do
-  [ -f "$root/commands/$name.md" ] || missing="$missing $name"
+  [ -f "$root/router-commands/$name.md" ] || missing="$missing $name"
 done < <(weave_registry_names claude)
 check "every Claude directive's command file is packaged" "" "$missing"
 
 missing=""
 while IFS= read -r name; do
-  [ -f "$root/commands/$name.md" ] || missing="$missing $name"
+  [ -f "$root/router-commands/$name.md" ] || missing="$missing $name"
 done < <(weave_registry_names opencode)
 check "every opencode directive's command file is packaged" "" "$missing"
 
@@ -81,7 +81,7 @@ done < <(weave_registry_skill_names codex)
 check "every Codex prompt directive's skill is packaged" "" "$missing"
 
 orphans=""
-for f in "$root"/commands/*.md; do
+for f in "$root"/router-commands/*.md; do
   name="$(basename "$f" .md)"
   weave_registry_canonical_for "$name" >/dev/null || orphans="$orphans $name"
 done
@@ -97,9 +97,17 @@ check "no packaged Codex skill lacks a registry entry" "" "$orphans"
 missing=""
 for rel in SKILL.md scripts/pin-coordinator.sh agents/build-researcher.md agents/build-implementer.md \
   agents/build-verifier.md agents/build-reviewer.md; do
-  [ -f "$root/skills/build/$rel" ] || missing="$missing $rel"
+  [ -f "$root/router-skills/build/$rel" ] || missing="$missing $rel"
 done
 check "the build skill tree is packaged" "" "$missing"
+
+# omp loads these conventional dirs from any plugin root, so a package root
+# that has one leaks Claude Code commands or skills into omp.
+leaked=""
+for d in commands skills hooks tools rules prompts agents; do
+  [ ! -e "$root/$d" ] || leaked="$leaked $d"
+done
+check "the package root has no dir omp auto-loads from a plugin" "" "$leaked"
 
 # Pi adapters travel through the existing pi.skills bundle path, not the
 # installer, so assert the manifest still points at them.

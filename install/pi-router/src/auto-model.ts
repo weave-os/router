@@ -11,7 +11,31 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@mariozechner/pi-coding-agent";
-import { getAgentDir, isSubagent, PROVIDER_NAME, WEAVE_AUTO_MODEL_ID, wireModelId } from "./config.js";
+import {
+	getAgentDir,
+	isSubagent,
+	PROVIDER_NAME,
+	WEAVE_AUTO_MODEL_ID,
+	WEAVE_SUBAGENT_MODEL_ID,
+	wireModelId,
+} from "./config.js";
+import { isOmp, onOmpEvent } from "./host.js";
+
+const AUTO_SELECTOR = `${PROVIDER_NAME}/${WEAVE_AUTO_MODEL_ID}`;
+
+/**
+ * omp spawn patterns with weave/auto (any `:thinking` suffix kept) moved to the
+ * subagent-knob model, or undefined when no pattern selects weave/auto.
+ */
+export function subagentModelPatterns(patterns: readonly string[]): string[] | undefined {
+	let changed = false;
+	const next = patterns.map((pattern) => {
+		if (pattern !== AUTO_SELECTOR && !pattern.startsWith(`${AUTO_SELECTOR}:`)) return pattern;
+		changed = true;
+		return `${PROVIDER_NAME}/${WEAVE_SUBAGENT_MODEL_ID}${pattern.slice(AUTO_SELECTOR.length)}`;
+	});
+	return changed ? next : undefined;
+}
 
 /** Rewrite an `auto` request body's model to its wire id. Returns undefined when unchanged. */
 export function rewriteAutoPayload(payload: unknown): Record<string, unknown> | undefined {
@@ -109,6 +133,18 @@ export function registerAutoModel(pi: ExtensionAPI, argv: readonly string[] = pr
 
 	// Children launch with an explicit model and must not write the user's settings.
 	if (isSubagent()) return;
+	if (isOmp()) {
+		// omp subagents inherit weave/auto (or get it from modelRoles.task) and
+		// would route on main-loop knobs; the subagent model carries the fast ones.
+		onOmpEvent(pi, "before_subagent_spawn", (event) => {
+			if (event === null || typeof event !== "object" || !("patterns" in event) || !Array.isArray(event.patterns)) return;
+			const model = subagentModelPatterns(event.patterns.filter((pattern) => typeof pattern === "string"));
+			return model ? { model } : undefined;
+		});
+		// omp selects weave/auto through its modelRoles, which the installer sets;
+		// the settings.json migration below is pi's format only.
+		return;
+	}
 	pi.on("session_start", async (_event, ctx) => {
 		const saved = migrateSavedDefaults(ctx.cwd);
 		if (!shouldSelectAuto(ctx, saved, argv)) return;

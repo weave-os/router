@@ -72,6 +72,9 @@ printf '000'
 exit 7
 FAKE_CURL
 chmod +x "$fake_bin/curl"
+# shellcheck source=install/tests/fake_omp.sh
+. "$script_dir/fake_omp.sh"
+write_fake_omp "$fake_bin" "$work/omp-state"
 test_path="$fake_bin:$PATH"
 
 pass=0
@@ -321,6 +324,21 @@ check "uninstall exits 0" "$status" "0"
 wait_for_events 1
 check "uninstall reports after capturing models.json" "$(last_event_payload)" 'POST /v1/client-events {"action":"uninstall","harness":"pi"}'
 check "pi key was sent in the header file" "$(grep -c 'X-Weave-Router-Key: rk_pi_secret_12345' "$key_log")" "1"
+
+# ---------- omp ----------
+printf 'omp\n'
+: >"$event_log"; : >"$key_log"
+home="$work/omp"; mkdir -p "$home"
+run "$home" WEAVE_ROUTER_KEY=rk_omp_secret_12345 -- --omp --scope user --quiet --non-interactive --base-url https://router.weaveos.com
+sidecar="$home/.omp/agent/weave-router.json"
+if [ ! -f "$sidecar" ]; then echo "omp install did not write weave-router.json" >&2; exit 1; fi
+settle
+check "install itself reports nothing" "$(event_count)" "0"
+run_uninstall "$home" "$sidecar" -- --omp --scope user; status=$?
+check "uninstall exits 0" "$status" "0"
+wait_for_events 1
+check "uninstall reports after capturing weave-router.json" "$(last_event_payload)" 'POST /v1/client-events {"action":"uninstall","harness":"omp"}'
+check "omp key was sent in the header file" "$(grep -c 'X-Weave-Router-Key: rk_omp_secret_12345' "$key_log")" "1"
 
 # ---------- copilot ----------
 printf 'copilot\n'

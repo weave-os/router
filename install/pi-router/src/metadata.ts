@@ -12,7 +12,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@mariozechner/pi-coding-agent";
-import { isSubagent } from "./config.js";
+import { isSubagent, isSubagentContext } from "./config.js";
 
 // One id per child process so all of a subagent's requests share a single pin.
 // The parent passes WEAVE_PI_SUBAGENT_ID; a standalone child falls back to a uuid.
@@ -23,7 +23,12 @@ export function registerMetadata(pi: ExtensionAPI): void {
 		const body = event.payload as { metadata?: { user_id?: string } } | undefined;
 		if (!body || typeof body !== "object") return undefined;
 
-		const userId = isSubagent() ? SUBAGENT_USER_ID : `pi:${ctx.sessionManager.getSessionId()}`;
+		// omp subagents share the parent's process; each has its own session id.
+		const userId = isSubagent()
+			? SUBAGENT_USER_ID
+			: isSubagentContext(ctx)
+				? `subagent:${ctx.sessionManager.getSessionId()}`
+				: `pi:${ctx.sessionManager.getSessionId()}`;
 		if (body.metadata?.user_id === userId) return undefined;
 
 		body.metadata = { ...(body.metadata ?? {}), user_id: userId };

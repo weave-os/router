@@ -18,6 +18,11 @@
  *
  * The same module loads in dispatched children via `-e <self>`; WEAVE_PI_SUBAGENT
  * flips the provider knobs and suppresses the dispatch tool so fan-out doesn't recurse.
+ *
+ * omp (oh-my-pi) loads this module too. It ships its own `task` and `lsp`
+ * tools, so dispatch and lsp load on pi only (dynamically: they import
+ * @mariozechner/pi-tui, which omp cannot resolve), and its in-process
+ * subagents take their knobs from the `auto-subagent` model.
  */
 
 import { fileURLToPath } from "node:url";
@@ -27,9 +32,8 @@ import { registerClassifierThread } from "./classifier-thread.js";
 import { isSubagent } from "./config.js";
 import { registerCompaction } from "./compaction.js";
 import { registerEscalationCompaction } from "./escalation.js";
-import { registerDispatch } from "./dispatch.js";
 import { registerForceModelCommands } from "./force-model.js";
-import { registerLsp } from "./lsp.js";
+import { detectHost } from "./host.js";
 import { registerMetadata } from "./metadata.js";
 import { registerRoutedModel } from "./routed-model.js";
 import { registerSafety } from "./safety.js";
@@ -38,7 +42,9 @@ import { registerWooly } from "./ui.js";
 
 const SELF_PATH = fileURLToPath(import.meta.url);
 
-export default function (pi: ExtensionAPI): void {
+export default async function (pi: ExtensionAPI): Promise<void> {
+	const host = detectHost(pi);
+
 	// Register at load so the provider is available for `--list-models` and
 	// print mode (dispatched children), and again on session_start so the right
 	// knob headers survive `/reload` and new/resumed sessions.
@@ -58,13 +64,20 @@ export default function (pi: ExtensionAPI): void {
 
 	if (process.env.WEAVE_NO_SAFETY !== "1") registerSafety(pi);
 
+	if (host === "omp") return;
+
 	// registerLsp picks its own role: the main process gets the pool-backed tool
 	// and returns the broker provider below; a child gets the broker-backed tool
 	// only when dispatch actually handed it a socket.
+	// Dynamic: lsp.ts and dispatch.ts import @mariozechner/pi-tui, absent under omp.
+	const { registerLsp } = await import("./lsp.js");
 	const lspBroker = process.env.WEAVE_PI_NO_LSP === "1" ? undefined : registerLsp(pi);
 
 	// Only the top-level process fans out. Children (WEAVE_PI_SUBAGENT=1) load
 	// this same extension but get no dispatch tool, so subagents can't spawn
 	// grandchildren.
-	if (!isSubagent()) registerDispatch(pi, SELF_PATH, lspBroker);
+	if (!isSubagent()) {
+		const { registerDispatch } = await import("./dispatch.js");
+		registerDispatch(pi, SELF_PATH, lspBroker);
+	}
 }

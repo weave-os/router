@@ -11,6 +11,7 @@ import type { AssistantMessage } from "@mariozechner/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@mariozechner/pi-coding-agent";
 import {
 	isSubagent,
+	isSubagentContext,
 	ROUTED_MODEL_HEADER,
 	ROUTED_MODEL_STDERR_PREFIX,
 	ROUTED_CONTEXT_WINDOW_HEADER,
@@ -83,7 +84,7 @@ export function registerRoutedModel(pi: ExtensionAPI): void {
 	let pendingCommand: PendingCommand | undefined;
 
 	const refresh = (ctx: ExtensionContext) => {
-		if (isSubagent()) return;
+		if (isSubagentContext(ctx)) return;
 		updateRouterStatus(ctx, { requestedModel, routedModel, lastPinModel, savings });
 	};
 
@@ -106,7 +107,7 @@ export function registerRoutedModel(pi: ExtensionAPI): void {
 
 	pi.on("session_start", (_event, ctx: ExtensionContext) => {
 		restore(ctx);
-		if (!isSubagent()) installLoomUi(ctx);
+		if (!isSubagentContext(ctx)) installLoomUi(ctx);
 		refresh(ctx);
 	});
 
@@ -119,7 +120,7 @@ export function registerRoutedModel(pi: ExtensionAPI): void {
 		// A new requested model has not yet received a router-confirmed window.
 		// Restore the conservative virtual-model default until its first response.
 		registerWeave(pi);
-		if (isSubagent()) return;
+		if (isSubagentContext(ctx)) return;
 		requestedModel = wireModelId(event.model.id);
 		routedModel = undefined;
 		refresh(ctx);
@@ -148,9 +149,12 @@ export function registerRoutedModel(pi: ExtensionAPI): void {
 			...(event.headers[ROUTED_PROVIDER_HEADER] ? { provider: event.headers[ROUTED_PROVIDER_HEADER] } : {}),
 			...(event.headers[ROUTER_DECISION_HEADER] ? { decision: event.headers[ROUTER_DECISION_HEADER] } : {}),
 		};
-		if (!isSubagent()) pendingRoutes.push(route);
+		const subagent = isSubagentContext(ctx);
+		if (!subagent) pendingRoutes.push(route);
+		// omp subagents run inside the parent's process: its terminal is not theirs.
+		if (subagent && !isSubagent()) return;
 
-		if (!ctx.hasUI || isSubagent()) {
+		if (!ctx.hasUI || subagent) {
 			if (route.routedModel !== lastNotifiedModel) {
 				process.stderr.write(`${ROUTED_MODEL_STDERR_PREFIX} ${route.routedModel}\n`);
 				lastNotifiedModel = route.routedModel;
@@ -168,7 +172,7 @@ export function registerRoutedModel(pi: ExtensionAPI): void {
 	});
 
 	pi.on("turn_end", (event, ctx: ExtensionContext) => {
-		if (isSubagent() || event.message.role !== "assistant") return;
+		if (isSubagentContext(ctx) || event.message.role !== "assistant") return;
 		const command = pendingCommand;
 		pendingCommand = undefined;
 		if (command && command.turnIndex === event.turnIndex && command.sessionId === ctx.sessionManager.getSessionId() && event.message.stopReason === "stop") {
@@ -208,7 +212,7 @@ export function registerRoutedModel(pi: ExtensionAPI): void {
 		// A branch can have been served by another pinned model. Do not carry that
 		// window into the first request on the newly selected branch.
 		registerWeave(pi);
-		if (isSubagent()) return;
+		if (isSubagentContext(ctx)) return;
 		restore(ctx);
 		refresh(ctx);
 	});
@@ -217,7 +221,7 @@ export function registerRoutedModel(pi: ExtensionAPI): void {
 		pendingRoutes = [];
 		pendingCommand = undefined;
 		activeTurnIndex = undefined;
-		if (!isSubagent()) clearLoomUi(ctx);
+		if (!isSubagentContext(ctx)) clearLoomUi(ctx);
 	});
 
 	pi.on("agent_end", () => {

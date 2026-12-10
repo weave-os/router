@@ -1,7 +1,8 @@
 import { compact, VERSION, type ExtensionAPI, type ExtensionContext } from "@mariozechner/pi-coding-agent";
 import { streamSimple } from "@mariozechner/pi-ai";
-import { getRole, getRouterBaseUrl, isSubagent, PROVIDER_NAME, providerHeaders, resolveRouterKey, ROUTED_MODEL_HEADER } from "./config.js";
+import { getRole, getRouterBaseUrl, isSubagentContext, PROVIDER_NAME, providerHeaders, resolveRouterKey, ROUTED_MODEL_HEADER } from "./config.js";
 import { ROUTED_COMPACTION_CONTINUATION } from "./compaction.js";
+import { isOmp } from "./host.js";
 
 type Complexity = "low" | "medium" | "high" | "maximum";
 const COMPLEXITY_RANK: Record<Complexity, number> = { low: 0, medium: 1, high: 2, maximum: 3 };
@@ -75,6 +76,36 @@ export function needsEscalationCompaction(previous: Pick<RouteSelection, "model"
 		tokens >= MIN_HANDOFF_TOKENS && !!next.summary_token;
 }
 
+/** The text of a non-streaming Anthropic Messages response. */
+function messageText(body: unknown): string {
+	if (!isRecord(body) || !Array.isArray(body.content)) throw new Error("Invalid compaction summary response");
+	return body.content
+		.map((block: unknown) => (isRecord(block) && block.type === "text" && typeof block.text === "string" ? block.text : ""))
+		.join("");
+}
+
+/**
+ * omp's summarizer takes no request hooks, so the summary request is sent
+ * directly: the handoff payload (old model's cache prefix) with the summary
+ * instruction appended, signed by the summary token.
+ */
+async function requestHandoffSummary(
+	request: typeof fetch,
+	handoff: PendingHandoff,
+	key: string,
+	customInstructions: string | undefined,
+	signal: AbortSignal,
+): Promise<string> {
+	const response = await request(`${getRouterBaseUrl()}/v1/messages`, {
+		method: "POST",
+		headers: { ...providerHeaders(getRole(), key), "content-type": "application/json", "anthropic-version": "2023-06-01" },
+		body: JSON.stringify(handoffSummaryPayload(handoff.payload, { stream: false }, handoff.route.summary_token!, customInstructions)),
+		signal,
+	});
+	if (!response.ok) throw new Error(`Compaction summary returned HTTP ${response.status}`);
+	return messageText(await response.json());
+}
+
 export function registerEscalationCompaction(
 	pi: ExtensionAPI,
 	request: typeof fetch = fetch,
@@ -144,7 +175,7 @@ export function registerEscalationCompaction(
 
 	pi.on("before_provider_request", async (event, ctx) => {
 		if (classifierThreadActive()) return;
-		if (process.env.WEAVE_PI_ESCALATION_COMPACTION === "0" || isSubagent() || ctx.model?.provider !== PROVIDER_NAME) return;
+		if (process.env.WEAVE_PI_ESCALATION_COMPACTION === "0" || isSubagentContext(ctx) || ctx.model?.provider !== PROVIDER_NAME) return;
 		if (!isRecord(event.payload)) return;
 		let payload = sessionToken ? { ...event.payload, weave_session: sessionToken } : event.payload;
 		const requestGeneration = generation;
@@ -194,7 +225,17 @@ export function registerEscalationCompaction(
 				dispatched = prepared;
 				return { ...payload, weave_handoff: prepared.token };
 			}
+			if (isOmp() && !ctx.hasUI) {
+				// omp print mode disposes the session once the aborted turn unwinds,
+				// before compaction could resume it: escalate on the full context.
+				dispatched = prepared;
+				return { ...payload, weave_handoff: prepared.token };
+			}
 			pending = { stage: "waiting", route: prepared, sessionId: ctx.sessionManager.getSessionId(), modelId: ctx.model.id, payload: structuredClone(payload) };
+			if (isOmp()) {
+				await compactLiveTurn(ctx, pending);
+				return;
+			}
 			// Awaiting compact/abort here deadlocks the active provider request. The
 			// aborted signal prevents dispatch; agent_settled owns compaction.
 			ctx.abort();
@@ -211,6 +252,36 @@ export function registerEscalationCompaction(
 		}
 		dispatched = undefined;
 	});
+
+	/**
+	 * omp's manual compaction aborts the live turn, which releases this hook
+	 * before dispatch, and resumes that turn once the summary commits; the
+	 * resumed request then carries the reserved token. Awaiting the outcome
+	 * keeps the hook from releasing the request before the abort lands.
+	 */
+	const compactLiveTurn = async (ctx: ExtensionContext, handoff: PendingHandoff) => {
+		handoff.stage = "compacting";
+		if (ctx.hasUI) ctx.ui.setStatus(STATUS_KEY, `compacting before handoff to ${handoff.route.model}...`);
+		// Not Promise.withResolvers: Pi still runs on Node 20, which lacks it.
+		let settled = () => {};
+		const outcome = new Promise<void>((resolve) => { settled = resolve; });
+		const compaction: unknown = ctx.compact({
+			onComplete: () => {
+				if (ctx.hasUI) ctx.ui.setStatus(STATUS_KEY, undefined);
+				if (pending === handoff) handoff.stage = "ready";
+				settled();
+			},
+			onError: (error) => {
+				if (ctx.hasUI) ctx.ui.setStatus(STATUS_KEY, undefined);
+				if (pending === handoff) fail(ctx, error);
+				ctx.abort();
+				settled();
+			},
+		});
+		// omp's compact() also rejects with the error onError already reported.
+		if (compaction instanceof Promise) compaction.catch(() => undefined);
+		await outcome;
+	};
 
 	pi.on("agent_settled", async (_event, ctx) => {
 		if (pending?.stage !== "waiting") {
@@ -251,14 +322,20 @@ export function registerEscalationCompaction(
 		const key = resolveRouterKey();
 		if (!ctx.model || !key) return { cancel: true };
 		try {
-			const summary = await compact(
-				event.preparation, ctx.model, key, providerHeaders(getRole(), key), event.customInstructions, event.signal,
-				undefined,
-				(model, context, options) => streamSimple(model, context, {
-					...options,
-					onPayload: (payload) => handoffSummaryPayload(handoff.payload, payload, handoff.route.summary_token!, event.customInstructions),
-				}),
-			);
+			const summary = isOmp()
+				? {
+					summary: await requestHandoffSummary(request, handoff, key, event.customInstructions, event.signal),
+					firstKeptEntryId: event.preparation.firstKeptEntryId,
+					tokensBefore: event.preparation.tokensBefore,
+				}
+				: await compact(
+					event.preparation, ctx.model, key, providerHeaders(getRole(), key), event.customInstructions, event.signal,
+					undefined,
+					(model, context, options) => streamSimple(model, context, {
+						...options,
+						onPayload: (payload) => handoffSummaryPayload(handoff.payload, payload, handoff.route.summary_token!, event.customInstructions),
+					}),
+				);
 			if (!summary.summary.trim()) throw new Error("The previous model returned an empty compaction summary");
 			if (pending !== handoff || event.signal.aborted) return { cancel: true };
 			return { compaction: summary };
