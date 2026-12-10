@@ -96,7 +96,7 @@ func writeOpenAIMessageFromAnthropic(jw *jsonWriter, content gjson.Result, ledge
 
 	jw.Key("content")
 	if len(textParts) > 0 {
-		jw.Str(strings.Join(textParts, "\n"))
+		jw.Str(strings.Join(textParts, ""))
 	} else {
 		jw.Null()
 	}
