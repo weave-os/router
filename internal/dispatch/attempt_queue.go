@@ -5,11 +5,14 @@ import (
 	"log/slog"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"weave-os/router/internal/inference"
 )
 
 const DefaultAttemptSinkQueueSize = 1024
+
+const workerUnwindBudget = 2 * time.Second
 
 type queuedAttempt struct {
 	ctx   context.Context
@@ -77,11 +80,10 @@ func (s *AsyncAttemptSink) Shutdown(ctx context.Context) error {
 		return nil
 	}
 	s.closeMu.Lock()
-	if s.closed.Swap(true) {
-		s.closeMu.Unlock()
-		return nil
+	first := !s.closed.Swap(true)
+	if first {
+		close(s.queue)
 	}
-	close(s.queue)
 	s.closeMu.Unlock()
 
 	var err error
@@ -90,6 +92,12 @@ func (s *AsyncAttemptSink) Shutdown(ctx context.Context) error {
 	case <-ctx.Done():
 		s.workerCancel()
 		err = ctx.Err()
+	}
+	if err != nil {
+		select {
+		case <-s.drained:
+		case <-time.After(workerUnwindBudget):
+		}
 	}
 	if dropped := s.dropped.Load(); dropped > 0 && s.logger != nil {
 		s.logger.Warn("Dropped inference attempt events", "count", dropped)
