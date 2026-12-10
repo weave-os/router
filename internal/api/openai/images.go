@@ -31,7 +31,7 @@ func ImagesHandler(operation string, forward CodexImageForwarder) gin.HandlerFun
 		if err == nil || c.Writer.Written() {
 			return
 		}
-		if errors.Is(err, ingress.ErrCodexImagesRequireOwnCredential) || errors.Is(err, ingress.ErrCodexImagesUnavailableWithGateway) {
+		if errors.Is(err, ingress.ErrCodexImagesRequireOwnCredential) || errors.Is(err, ingress.ErrCodexImagesUnavailableWithGateway) || errors.Is(err, ingress.ErrCodexImagesProviderExcluded) {
 			writeOpenAIError(c, http.StatusForbidden, "invalid_request_error", err.Error())
 			return
 		}

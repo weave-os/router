@@ -38,6 +38,9 @@ func (c CodexImages) ForwardWithCallerCredential(ctx context.Context, headers ht
 	if operation != ingress.CodexImageGenerations && operation != ingress.CodexImageEdits {
 		return fmt.Errorf("unsupported Codex image operation %q", operation)
 	}
+	if _, excluded := c.svc.excludedProvidersForRequest(ctx)[providers.ProviderOpenAI]; excluded {
+		return ingress.ErrCodexImagesProviderExcluded
+	}
 	client, err := c.svc.provider(providers.ProviderOpenAI)
 	if err != nil {
 		return err
