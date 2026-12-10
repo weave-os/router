@@ -6361,13 +6361,13 @@ install_codex_prompt_skills() {
     body="${body//\{\{SCOPE\}\}/$scope_args}"
     printf '%s\n' "$body" >"$dst_file"
     # Prompt skills emit their directive through a script Codex execs; toggles
-    # shell out to the installer's own verbs and ship none.
-    # Only the script is skipped — SKILL.md is already written, so the skill
-    # still installs without its directive and the success line below stands.
+    # shell out to the installer's own verbs and ship none. A skill whose script
+    # was skipped still lands (SKILL.md is already written) but cannot emit its
+    # directive, so it is reported as incomplete rather than installed.
     emit_src="${skill_src%/SKILL.md}/scripts/emit.sh"
+    emit_skipped=""
     if [ -f "$emit_src" ]; then
       emit_dst="$dst_dir/scripts/emit.sh"
-      emit_skipped=""
       for link in "$dst_dir/scripts" "$emit_dst"; do
         if [ -L "$link" ]; then
           if [ "$scope" = "project" ] || [ -n "$install_dir" ]; then
@@ -6385,7 +6385,11 @@ install_codex_prompt_skills() {
         chmod +x "$emit_dst"
       fi
     fi
-    ok "Codex skill installed: \$$canonical"
+    if [ -n "$emit_skipped" ]; then
+      warn "Codex skill installed without its directive script: \$$canonical ($emit_dst is a symlink; rerun without the link)."
+    else
+      ok "Codex skill installed: \$$canonical"
+    fi
   done <<EOF
 $(weave_registry_skill_assets codex)
 EOF

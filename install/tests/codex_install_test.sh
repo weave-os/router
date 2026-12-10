@@ -1158,7 +1158,7 @@ printf '%s\n' 'do not touch me' >"$per_file_outside"
 ln -s "$per_file_outside" "$per_file_project/.codex/skills/force-model/SKILL.md"
 run_project_install "$per_file_project" "$per_file_home" \
   || fail "a symlinked SKILL.md aborted the project install"
-grep -Fq "symlink" "$work/project.log" \
+grep -Fq "$per_file_project/.codex/skills/force-model/SKILL.md is a symlink" "$work/project.log" \
   || fail "a symlinked SKILL.md was not reported"
 [ "$(cat "$per_file_outside")" = "do not touch me" ] \
   || fail "install wrote through a symlinked SKILL.md"
@@ -1167,8 +1167,9 @@ grep -Fq "symlink" "$work/project.log" \
 grep -qxF '.codex/config.toml' "$per_file_project/.gitignore" \
   || fail "a symlinked SKILL.md skipped the .gitignore update"
 
-# A symlinked emit.sh: the prompt skill still installs; only the script is
-# left alone, never written through.
+# A symlinked emit.sh: the prompt skill still lands; only the script is
+# left alone, never written through. Without the script the skill cannot emit
+# its directive, so the run reports it as incomplete rather than installed.
 emit_project="$work/project-emit"
 emit_home="$work/home-emit"
 emit_outside="$work/emit-outside"
@@ -1185,10 +1186,10 @@ echo outside" ] \
   || fail "install wrote through a symlinked emit.sh"
 grep -Fq "weave-router managed force-model skill" "$emit_project/.codex/skills/force-model/SKILL.md" \
   || fail "the skill was not installed around a symlinked emit.sh"
-# Only the script is skipped: SKILL.md landed, so the skill still counts as
-# installed and the success line must survive the skip.
-grep -Fq 'Codex skill installed: $force-model' "$work/project.log" \
-  || fail "a symlinked emit.sh suppressed the Codex skill installed line"
+# Only the script is skipped: SKILL.md landed, but a skill that cannot emit its
+# directive is reported as incomplete, not as installed.
+grep -Fq 'Codex skill installed without its directive script: $force-model' "$work/project.log" \
+  || fail "a symlinked emit.sh was not reported as an incomplete skill"
 
 # The whole skills dir symlinked: same skip, one warning. install_build_skill
 # refuses a symlinked .codex/skills in project scope until its own fix lands,
