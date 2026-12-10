@@ -5,7 +5,7 @@
 | `POST /v1/messages`            | Anthropic Messages, routed               |
 | `POST /v1/chat/completions`    | OpenAI Chat Completions, routed          |
 | `POST /v1beta/models/:action`  | Gemini `generateContent`, routed         |
-| `POST /v1/route`               | Returns the decision (model, effort, provider, reason), no upstream call; `route_decision_format=compact` returns the upstream gateway contract (model, effort, thinking) ([docs](UPSTREAM_GATEWAY_SERVICE.md)) |
+| `POST /v1/route`               | Returns the decision (model, effort, provider, reason), no upstream call (preview only, see note below); `route_decision_format=compact` returns the upstream gateway contract (model, effort, thinking) ([docs](UPSTREAM_GATEWAY_SERVICE.md)) |
 | `POST /v1/route/chat/completions` | `/v1/route` for an OpenAI Chat Completions body ([docs](UPSTREAM_GATEWAY_SERVICE.md#request-handling)) |
 | `POST /v1/route/responses`     | `/v1/route` for an OpenAI Responses body ([docs](UPSTREAM_GATEWAY_SERVICE.md#request-handling)) |
 | `POST /v1/route/usage`         | Reports a compact route turn's served model and Anthropic or OpenAI `usage` with the `x-weave-route-token` header returned by the compact route-decision endpoint; updates session switch history only, `202 {"applied": bool}` ([docs](UPSTREAM_GATEWAY_SERVICE.md#request-handling)) |
@@ -16,6 +16,15 @@
 | `GET /v1/sessions/:session_id/cost` | One session's committed cost + savings, scoped to your key's installation; `rk_` or `ra_` key ([docs](SESSION_COST.md)) |
 | `GET /v1/analytics/routing-decisions` | **Deprecated.** Raw routing decisions as cursor-paginated NDJSON ([docs](ANALYTICS_EXPORT.md)) |
 | `GET /v1/analytics/schema` &nbsp;·&nbsp; `GET /v1/analytics/models` | **Deprecated.** Export field dictionary + price book |
+
+`POST /v1/route` and its `/v1/route/chat/completions` and
+`/v1/route/responses` variants return a preview decision and serve nothing.
+A `full` decision does not read or write session pins, and serving the turn
+re-runs routing, including arm selection for that turn, so the served model
+can differ from the previewed one. Check the served turn's `x-router-model`
+header when the model matters. `route_decision_format=compact` is the
+exception: it runs the same session-pin lookup as a served turn
+([docs](UPSTREAM_GATEWAY_SERVICE.md#request-handling)).
 
 Use `/startupz` for Cloud Run startup and `/livez` for its process responsive
 check. The listener starts after artifact/client initialization and bounded

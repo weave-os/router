@@ -115,7 +115,11 @@ mode.
   `full`, route-handler errors on the OpenAI paths use the OpenAI error
   envelope, and a body with no readable `messages` or `input` gets `400`.
   Middleware rejections such as rate limits keep their `error.code` and
-  `error.message` shape.
+  `error.message` shape. A `full` decision is a preview: it does not read or
+  write session pins (see **Session pins** below), and serving the turn
+  re-runs routing, so per-turn arm selection can return a different arm than
+  the previewed decision. Compact decisions run the pin lookup a served turn
+  runs.
 - **Compact decision.** The response is only `model`, an optional `effort` and
   an optional `thinking` object. `model` is one of the organization's
   `route_decision_models` flag override (comma-separated catalog model IDs;
