@@ -86,6 +86,7 @@ func (s *Service) ProxyOpenAIResponses(ctx context.Context, body []byte, w http.
 	deferredLog.requestBody = body
 	proxyErr := s.ProxyOpenAIChatCompletion(ctx, chatBody, wrapper, r)
 	if proxyErr != nil {
+		proxyErr = wrapResponsesUnsupportedInputError(proxyErr, conversion.Requirements.NativeOnly, conversion.Report, conversionBody)
 		if msg := TerminalErrorMessage(proxyErr); msg != upstreamCallFailedMessage {
 			wrapper.SetUpstreamFailureMessage(msg)
 		}

@@ -107,21 +107,7 @@ func ConvertResponsesToChatCompletions(original []byte) (ResponsesConversion, er
 	switch {
 	case input.IsArray():
 		for index, item := range input.Array() {
-			itemType := item.Get("type").Str
-			if itemType == "function_call" || itemType == "function_call_output" {
-				result.Requirements.FunctionTools = true
-			}
-			if itemType == "reasoning" {
-				result.addReasoningInput(item, "input."+strconv.Itoa(index))
-				continue
-			}
-			msgs, err := responsesInputItemToMessages(item)
-			if err != nil {
-				result.Requirements.NativeOnly = true
-				result.Report = append(result.Report, ResponseTransform{Code: "responses_unknown_input_native_only", Action: "preserved", Path: "input." + strconv.Itoa(index)})
-				continue
-			}
-			messages = append(messages, msgs...)
+			messages = append(messages, convertResponsesInputItem(&result, item, index)...)
 		}
 	case input.Type == gjson.String:
 		messages = append(messages, map[string]any{
@@ -199,7 +185,7 @@ func ConvertResponsesToChatCompletions(original []byte) (ResponsesConversion, er
 	return result, nil
 }
 
-func responsesInputItemToMessages(item gjson.Result) ([]map[string]any, error) {
+func responsesInputItemToMessages(item gjson.Result, path string) ([]map[string]any, []ResponseTransform, bool, error) {
 	itemType := item.Get("type").Str
 	if itemType == "" {
 		if role := item.Get("role").Str; role != "" {
@@ -213,9 +199,9 @@ func responsesInputItemToMessages(item gjson.Result) ([]map[string]any, error) {
 		if role == "" {
 			role = "user"
 		}
-		text, toolCalls := responsesContentToChatContent(item.Get("content"), role)
+		text, toolCalls, unsupported, hasFiles := responsesMessageContentToChatContent(item.Get("content"), role, path+".content")
 		if role == "assistant" && text == "" && len(toolCalls) == 0 {
-			return nil, nil
+			return nil, unsupported, hasFiles, nil
 		}
 		msg := map[string]any{"role": role}
 		if text != "" || len(toolCalls) == 0 {
@@ -224,7 +210,7 @@ func responsesInputItemToMessages(item gjson.Result) ([]map[string]any, error) {
 		if len(toolCalls) > 0 {
 			msg["tool_calls"] = toolCalls
 		}
-		return []map[string]any{msg}, nil
+		return []map[string]any{msg}, unsupported, hasFiles, nil
 
 	case "function_call":
 		call := map[string]any{
@@ -243,7 +229,7 @@ func responsesInputItemToMessages(item gjson.Result) ([]map[string]any, error) {
 			"role":       "assistant",
 			"content":    "",
 			"tool_calls": []map[string]any{call},
-		}}, nil
+		}}, nil, false, nil
 
 	case "function_call_output":
 		out := map[string]any{
@@ -253,12 +239,12 @@ func responsesInputItemToMessages(item gjson.Result) ([]map[string]any, error) {
 		if id := item.Get("call_id").Str; id != "" {
 			out["tool_call_id"] = id
 		}
-		return []map[string]any{out}, nil
+		return []map[string]any{out}, nil, false, nil
 
 	case "reasoning":
-		return nil, fmt.Errorf("responses reasoning item requires native Responses routing")
+		return nil, nil, false, fmt.Errorf("responses reasoning item requires native Responses routing")
 	}
-	return nil, fmt.Errorf("unsupported Responses input item type %q", itemType)
+	return nil, nil, false, fmt.Errorf("unsupported Responses input item type %q", itemType)
 }
 
 var responsesBadgePattern = regexp.MustCompile(`(?is)\A(?:` + regexp.QuoteMeta(routerNoticeSentinel) + `.*?\n\n|` + legacyNoticeExpression + `)`)
@@ -434,47 +420,6 @@ func responsesContentHasBody(content []gjson.Result, skipIndex int) bool {
 		}
 	}
 	return false
-}
-
-func responsesContentToChatContent(content gjson.Result, role string) (string, []map[string]any) {
-	if content.Type == gjson.String {
-		s := content.Str
-		if role == "assistant" {
-			s = responsesBadgePattern.ReplaceAllString(s, "")
-		}
-		return s, nil
-	}
-	if !content.IsArray() {
-		return "", nil
-	}
-	var text strings.Builder
-	var toolCalls []map[string]any
-	firstAssistantTextStripped := false
-	for _, part := range content.Array() {
-		switch part.Get("type").Str {
-		case "input_text", "output_text", "text":
-			s := part.Get("text").Str
-			if role == "assistant" && !firstAssistantTextStripped {
-				s = responsesBadgePattern.ReplaceAllString(s, "")
-				firstAssistantTextStripped = true
-			}
-			text.WriteString(s)
-		case "refusal":
-			text.WriteString(part.Get("refusal").Str)
-		case "tool_use":
-			if role == "assistant" {
-				toolCalls = append(toolCalls, map[string]any{
-					"id":   part.Get("id").Str,
-					"type": "function",
-					"function": map[string]any{
-						"name":      part.Get("name").Str,
-						"arguments": part.Get("arguments").Str,
-					},
-				})
-			}
-		}
-	}
-	return text.String(), toolCalls
 }
 
 type ResponsesWriter struct {
