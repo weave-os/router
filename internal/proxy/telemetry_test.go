@@ -46,10 +46,17 @@ func TestAttemptSinkDoesNotBlockOnStalledTelemetryDatabase(t *testing.T) {
 	t.Cleanup(func() { close(store.release) })
 
 	ctx := context.WithValue(context.Background(), requestcontext.InstallationIDContextKey{}, "installation-1")
-	started := time.Now()
-	sink.RecordAttempt(ctx, inference.AttemptEvent{RequestID: "req-1"})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		sink.RecordAttempt(ctx, inference.AttemptEvent{RequestID: "req-1"})
+	}()
 
-	assert.Less(t, time.Since(started), 500*time.Millisecond)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("recording an attempt waited for the stalled telemetry store")
+	}
 }
 
 func TestAttemptSinkKeepsInstallationAcrossAsyncPersist(t *testing.T) {

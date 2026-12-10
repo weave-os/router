@@ -77,7 +77,8 @@ func TestAsyncAttemptSinkFlushesQueuedEventsOnShutdown(t *testing.T) {
 	sink := dispatch.NewAsyncAttemptSink(dispatch.AttemptSinkFunc(func(ctx context.Context, event inference.AttemptEvent) {
 		mu.Lock()
 		defer mu.Unlock()
-		recorded = append(recorded, recordedAttempt{value: ctx.Value(asyncSinkKey{}).(string), event: event})
+		value, _ := ctx.Value(asyncSinkKey{}).(string)
+		recorded = append(recorded, recordedAttempt{value: value, event: event})
 	}), slog.Default(), 16)
 
 	ctx := context.WithValue(context.Background(), asyncSinkKey{}, "installation-1")
@@ -135,4 +136,30 @@ func TestAsyncAttemptSinkDropsEventsAfterShutdown(t *testing.T) {
 	defer mu.Unlock()
 	assert.Equal(t, 0, recorded)
 	assert.Equal(t, int64(1), sink.Dropped())
+}
+
+func TestAsyncAttemptSinkShutdownDeadlineStopsTheWriter(t *testing.T) {
+	blocked := make(chan struct{})
+	entered := make(chan struct{})
+	var once sync.Once
+	sink := dispatch.NewAsyncAttemptSink(dispatch.AttemptSinkFunc(func(ctx context.Context, event inference.AttemptEvent) {
+		once.Do(func() { close(entered) })
+		select {
+		case <-ctx.Done():
+		case <-blocked:
+		}
+	}), slog.Default(), 8)
+
+	ctx := context.WithValue(context.Background(), asyncSinkKey{}, "installation-1")
+	for index := range 4 {
+		sink.RecordAttempt(ctx, inference.AttemptEvent{RequestID: "req-1", AttemptIndex: index})
+	}
+	<-entered
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	require.Error(t, sink.Shutdown(shutdownCtx))
+
+	require.Eventually(t, func() bool { return sink.Dropped() >= 3 }, 2*time.Second, 10*time.Millisecond,
+		"the shutdown deadline must cancel the in-flight write and drop the remaining backlog")
 }
