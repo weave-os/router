@@ -43,6 +43,12 @@ func (e *RequestEnvelope) PrepareAnthropic(in http.Header, opts EmitOptions) (pr
 	if err != nil {
 		return providers.PreparedRequest{}, fmt.Errorf("sanitize anthropic tool names: %w", err)
 	}
+	if opts.Capabilities.Supports(router.CapAutoToolChoiceOnly) {
+		body, err = downgradeForcedToolChoiceBytes(body)
+		if err != nil {
+			return providers.PreparedRequest{}, err
+		}
+	}
 	body, err = applyAnthropicCachePolicy(body, false)
 	if err != nil {
 		return providers.PreparedRequest{}, err
@@ -233,7 +239,7 @@ func (e *RequestEnvelope) buildAnthropicFromOpenAI(opts EmitOptions) []byte {
 	suppressTools := kind == toolChoiceNone
 	if !suppressTools {
 		writeAnthropicTools(jw, e.body)
-		writeAnthropicToolChoice(jw, e.body, opts.Capabilities.Supports(router.CapAutoToolChoiceOnly))
+		writeAnthropicToolChoice(jw, e.body)
 	}
 	jw.EndObj()
 	return jw.Bytes()
@@ -657,11 +663,8 @@ func hasAnthropicFunctionTools(body []byte) bool {
 	return found
 }
 
-func writeAnthropicToolChoice(jw *jsonWriter, body []byte, autoOnly bool) {
+func writeAnthropicToolChoice(jw *jsonWriter, body []byte) {
 	kind, name := openAIToolChoice(body)
-	if autoOnly && (kind == toolChoiceRequired || kind == toolChoiceNamed) {
-		kind = toolChoiceAuto
-	}
 	parallel := gjson.GetBytes(body, "parallel_tool_calls")
 	disableParallel := isJSONBool(parallel) && !parallel.Bool() && hasAnthropicFunctionTools(body)
 	if disableParallel && kind == toolChoiceAbsent {

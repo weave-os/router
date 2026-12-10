@@ -50,7 +50,7 @@ How `internal/translate` reads an inbound request (`translate.RequestEnvelope`),
   The always-on `disabled` case exists because those models 400 on `thinking.type=disabled`; the floor stops hidden reasoning from exhausting a budget sized for a visible-only answer (Claude Code's 64-token auto-mode verdict).
 - `xhigh` effort (top-level and `output_config.effort`) is clamped to `max` on adaptive targets without the xhigh capability, so a mid-session re-route cannot forward a level Anthropic rejects with a session-ending 400.
 - A forced effort sets `output_config.effort` and deletes a top-level `effort`: Anthropic Messages accepts only the nested form.
-- `tool_choice` `any`/`tool` becomes `auto` (keeping `disable_parallel_tool_use`) on auto-only targets.
+- `tool_choice` `any`/`tool` (and OpenAI `required`/named function) becomes `auto` on auto-only targets, which 400 on a forced choice. So the request still asks for a tool call, the downgrade appends a system block that names the forced tool (or asks for any provided tool), and a named choice also sends `disable_parallel_tool_use: true`; `any` keeps the client's own `disable_parallel_tool_use`. It runs after tool-name sanitization so the instruction uses the name the upstream model sees, and it appends after the client's system blocks so their cache breakpoints still match.
 - Metadata passthrough (count_tokens, model list) deletes `effort`, `thinking`, `context_management` and `output_config`, which those endpoints reject.
 
 ## OpenAI same-format overrides
