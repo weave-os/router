@@ -53,8 +53,8 @@ func (servingPorts) AppendEffortHysteresisReason(reason string) string {
 	return AppendEffortHysteresisReason(reason)
 }
 
-func (servingPorts) FreshIsMoreExpensive(stayModel, freshModel string, inputTokens int) bool {
-	return FreshIsMoreExpensive(stayModel, freshModel, inputTokens)
+func (servingPorts) FreshIsMoreExpensive(stayPin sessionpin.Pin, fresh router.Decision, inputTokens int) bool {
+	return FreshIsMoreExpensive(stayPin, fresh, inputTokens)
 }
 
 func (servingPorts) Decide(gate continuity.CostGateConfig, input CostGateInput) (sessionpin.Pin, planner.Decision, bool) {

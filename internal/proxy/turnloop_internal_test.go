@@ -1180,6 +1180,20 @@ func TestModelSwitched(t *testing.T) {
 	}
 }
 
+func TestStripsAllThinkingHistory(t *testing.T) {
+	sameModel := routingpolicy.TurnRoute{Decision: router.Decision{Model: "claude-opus-4-7"}, PriorServedModel: "claude-opus-4-7"}
+	assert.False(t, sameModel.StripsAllThinkingHistory())
+
+	noPin := sameModel
+	noPin.StripThinkingBlocks = true
+	assert.True(t, noPin.StripsAllThinkingHistory())
+	assert.False(t, noPin.ModelSwitched(), "a route-level strip is not a model switch")
+
+	everSwitched := sameModel
+	everSwitched.SessionEverSwitched = true
+	assert.True(t, everSwitched.StripsAllThinkingHistory())
+}
+
 func TestService_NewService_HMMUpgradeConfidenceDefaults(t *testing.T) {
 	svc := withHMMPorts(NewService(
 		nil,
