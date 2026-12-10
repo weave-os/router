@@ -26,7 +26,7 @@ func TestExtractListModelsCommand_BareForceModelListsModels(t *testing.T) {
 }
 
 func TestExtractListModelsCommand_ForceModelWithNameIsNotClaimed(t *testing.T) {
-	for _, text := range []string{"/force-model qwen/qwen3-coder-next", "$fm gpt-5", "/unforce-model", "/force-parent"} {
+	for _, text := range []string{"/force-model qwen/qwen3-coder-next", "$fm gpt-5", "/unforce-model", "/force-parent", "/fm\nthen force the cheapest one"} {
 		t.Run(text, func(t *testing.T) {
 			env := codexEnvelope(t, codexUserItem(text))
 			assert.False(t, env.ExtractListModelsCommand(), "%q must not be answered as list-models", text)

@@ -16,6 +16,7 @@ type fakeCommandSource struct {
 	models         bool
 	listModels     bool
 	extractedForce bool
+	extractedList  bool
 }
 
 func (f *fakeCommandSource) ExtractForceModelCommand() (translate.ForceModelResult, bool) {
@@ -35,7 +36,10 @@ func (f *fakeCommandSource) ExtractRouterFeedbackCommand() (translate.RouterFeed
 
 func (f *fakeCommandSource) ExtractRouterSessionCommand() bool { return f.session }
 func (f *fakeCommandSource) ExtractRouterModelsCommand() bool  { return f.models }
-func (f *fakeCommandSource) ExtractListModelsCommand() bool    { return f.listModels }
+func (f *fakeCommandSource) ExtractListModelsCommand() bool {
+	f.extractedList = true
+	return f.listModels
+}
 
 type recordingCommandHandlers struct {
 	calls []string
@@ -128,6 +132,18 @@ func TestCommandDispatchSkipsForceModelWhenDisabled(t *testing.T) {
 	if err != nil || out != (conversation.CommandOutcome{}) || source.extractedForce {
 		t.Fatalf("outcome = %+v, err = %v, extracted = %v", out, err, source.extractedForce)
 	}
+}
+
+func TestCommandDispatchSkipsListModelsWhenForceModelDisabled(t *testing.T) {
+	source := &fakeCommandSource{listModels: true}
+	handlers := &recordingCommandHandlers{}
+	dispatch := dispatchFor(source, handlers)
+	dispatch.ForceModelEnabled = false
+	out, err := dispatch.Run(context.Background())
+	if err != nil || out != (conversation.CommandOutcome{}) || source.extractedList {
+		t.Fatalf("outcome = %+v, err = %v, extracted = %v", out, err, source.extractedList)
+	}
+	assertCalls(t, handlers.calls)
 }
 
 func TestCommandDispatchReturnsHandlerErrorWithoutGrant(t *testing.T) {
