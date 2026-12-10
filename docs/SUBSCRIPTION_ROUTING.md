@@ -243,7 +243,7 @@ clock.
 On `/v1/chat/completions` and `/v1/responses` a Claude-covered pass-through runs
 through the regular Chat dispatcher, pinned to one upstream call on the
 subscription binding, with no subscription alternative, state-model target or
-paid or sibling rescue. The routing
+paid, sibling or cyber rescue. The routing
 marker, funding notice, SSE role chunk and Responses prelude stay buffered until
 that call's outcome is known and are discarded when the turn returns to routed
 dispatch, which then serves the routed decision with its full rescue chain. A
