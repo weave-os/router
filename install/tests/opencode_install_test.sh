@@ -164,8 +164,26 @@ case "$(uname -s)" in
 esac
 [ "$mode" = "600" ] || fail "opencode.json mode is $mode, expected 600"
 
+run_status() {
+  HOME="$home" XDG_CONFIG_HOME="$home/xdg" PATH="$test_path" NO_COLOR=1 \
+    bash "$installer" status "$@" --quiet --non-interactive 2>&1
+}
+
+status_on="$(run_status --opencode --dir "$install_dir")"
+printf '%s\n' "$status_on" | grep -Fq "OpenCode     on, default model weave/auto" || \
+  fail "status --opencode did not report OpenCode as on: $status_on"
+
+# Plain `status` (without --opencode) also resolves an OpenCode-only install.
+status_auto="$(run_status --dir "$install_dir")"
+printf '%s\n' "$status_auto" | grep -Fq "OpenCode     on, default model weave/auto" || \
+  fail "status did not report an OpenCode-only install: $status_auto"
+
 run_toggle off
 [ "$(jq -r '.model' "$config")" = "anthropic/claude-sonnet-4-5" ] || fail "off did not restore the previous model"
+
+status_off="$(run_status --opencode --dir "$install_dir")"
+printf '%s\n' "$status_off" | grep -Fq "OpenCode     off, not using the Weave Router model" || \
+  fail "status --opencode did not report OpenCode as off: $status_off"
 
 # A direct model selected while off becomes the next exact restore target.
 jq '.model = "google/gemini-3.8-flash"' "$config" >"$config.tmp"
@@ -184,6 +202,10 @@ jq --arg plugin "$legacy_plugin_dir/opencode-weave.ts" \
   "$config" >"$config.tmp"
 mv "$config.tmp" "$config"
 run_uninstall
+
+status_absent="$(run_status --opencode --dir "$install_dir")"
+printf '%s\n' "$status_absent" | grep -Fq "OpenCode     not set up" || \
+  fail "status --opencode did not report missing OpenCode install: $status_absent"
 [ "$(jq -r '.model' "$config")" = "google/gemini-3.8-flash" ] || fail "uninstall did not restore the direct model"
 [ "$(jq -r '(.provider // {}) | has("weave")' "$config")" = "false" ] || fail "uninstall left the Weave provider"
 [ "$(jq -r '(.providers // {}) | has("weave")' "$config")" = "false" ] || fail "uninstall left legacy providers.weave"

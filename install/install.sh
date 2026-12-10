@@ -5311,8 +5311,70 @@ print_copilot_status_row() {
   esac
 }
 
+# print_opencode_status_row reports OpenCode when configured in this scope or when
+# the user explicitly asked for `status --opencode`.
+print_opencode_status_row() {
+  local oc_dir oc_config oc_parked model="" has_weave="false" parked_present="false" oc_endpoint=""
+  if [ -n "$install_dir" ]; then
+    oc_dir="$install_dir"
+  elif [ "$scope" = "project" ]; then
+    oc_dir="$settings_base"
+  else
+    oc_dir="${XDG_CONFIG_HOME:-$settings_base/.config}/opencode"
+  fi
+  oc_config="$oc_dir/opencode.json"
+  oc_parked="$oc_dir/.weave-parked.json"
+
+  if [ -f "$oc_config" ] && [ ! -L "$oc_config" ]; then
+    model="$(json_get "$oc_config" '.model')"
+    if [ "$(jq -r '((.provider // {}) | has("weave"))' "$oc_config" 2>/dev/null || true)" = "true" ]; then
+      has_weave="true"
+    fi
+  fi
+  if [ -f "$oc_parked" ] && [ ! -L "$oc_parked" ]; then
+    parked_present="true"
+  fi
+
+  if [ "$has_weave" != "true" ] && [ "$parked_present" != "true" ]; then
+    if [ "${requested_target:-}" = "opencode" ]; then
+      printf '  %sOpenCode%s     not set up %s(add it: %s --opencode%s)%s\n' \
+        "$C_BOLD" "$C_RESET" "$C_DIM" "$npx" "$scope_flags" "$C_RESET"
+    fi
+    return 0
+  fi
+
+  case "$model" in
+    weave/* | weave-codex/*)
+      printf '  %sOpenCode%s     on, default model %s %s(%s)%s\n' \
+        "$C_BOLD" "$C_RESET" "$model" "$C_DIM" "$oc_dir" "$C_RESET"
+      if key_source_is_own "$oc_config"; then
+        oc_endpoint="$(json_get "$oc_config" '.provider.weave.options.baseURL')"
+        oc_endpoint="${oc_endpoint%/v1}"
+        oc_endpoint="${oc_endpoint%/}"
+      fi
+      if [ -z "$oc_endpoint" ]; then
+        status_problem "Couldn't read OpenCode's router endpoint from $oc_config." "$npx update --opencode$scope_flags"
+      elif [ -n "$base_url" ] && [ "$oc_endpoint" != "${base_url%/}" ]; then
+        status_problem "Uses a different router ($oc_endpoint) than the key check above." "$npx status --opencode$scope_flags"
+      fi
+      if [ -z "$(read_opencode_key "$oc_config")" ]; then
+        status_problem "The router key header is missing from $oc_config." "$npx update --opencode$scope_flags"
+      fi
+      if ! command -v opencode >/dev/null 2>&1; then
+        status_problem "The opencode command isn't on PATH." "install OpenCode v2 from https://opencode.ai"
+      fi
+      ;;
+    *)
+      printf '  %sOpenCode%s     off, not using the Weave Router model %s(%s)%s\n' \
+        "$C_BOLD" "$C_RESET" "$C_DIM" "$oc_dir" "$C_RESET"
+      printf '      %sturn on:%s %s on --opencode%s\n' "$C_DIM" "$C_RESET" "$npx" "$scope_flags"
+      ;;
+  esac
+}
+
 run_router_status() {
   local npx="npx $npm_package_name" scope_flags="" redacted_key key_ok="false"
+  local requested_target="$target"
   local claude_state claude_endpoint codex_state codex_endpoint last_turn
   if [ -n "$install_dir" ]; then
     scope_flags=" --dir $(printf '%q' "$install_dir")"
@@ -5334,7 +5396,7 @@ run_router_status() {
   printf '%sWeave Router status%s %s(%s scope; saved settings, not a running session)%s\n' \
     "$C_BOLD" "$C_RESET" "$C_DIM" "$scope" "$C_RESET"
   if [ -z "$base_url" ]; then
-    printf '  Router   not set up for Claude Code or Codex\n'
+    printf '  Router   not set up for Claude Code, Codex, or OpenCode\n'
   elif [ -z "$api_key" ]; then
     printf '  Router   %s\n' "$base_url"
     printf '  Key      none saved\n'
@@ -5424,6 +5486,7 @@ run_router_status() {
       ;;
   esac
   print_copilot_status_row
+  print_opencode_status_row
 
   if [ -z "$api_key" ]; then
     :
@@ -5484,6 +5547,19 @@ if [ "$mode" = "models" ] || [ "$mode" = "accounts" ] || [ "$mode" = "login" ] |
     if [ -z "$models_base" ] && { [ "$mode" = "accounts" ] || [ "$mode" = "status" ] || [ "$models_auto_target" = "true" ]; } && [ "$target" = "claude" ]; then
       target="codex"
       models_base="$(resolve_installed_endpoint)"
+      if [ -z "$models_base" ] && [ "$mode" = "status" ]; then
+        target="opencode"
+        if [ -n "$install_dir" ]; then
+          opencode_dir="$install_dir"
+        elif [ "$scope" = "project" ]; then
+          opencode_dir="$settings_base"
+        else
+          opencode_dir="${XDG_CONFIG_HOME:-$settings_base/.config}/opencode"
+        fi
+        opencode_config_file="$opencode_dir/opencode.json"
+        models_base="$(resolve_installed_endpoint)"
+        [ -n "$models_base" ] || target="claude"
+      fi
     fi
     # status reports a missing install as a per-tool row instead of failing.
     if [ -z "$models_base" ] && [ "$mode" = "status" ]; then
@@ -5569,7 +5645,25 @@ if [ "$mode" = "models" ] || [ "$mode" = "accounts" ] || [ "$mode" = "login" ] |
       models_base_source="$(models_config_file_for_target)"
       models_key_source="$models_base_source"
     else
-      target="claude"
+      target="opencode"
+      if [ -n "$install_dir" ]; then
+        opencode_dir="$install_dir"
+      elif [ "$scope" = "project" ]; then
+        opencode_dir="$settings_base"
+      else
+        opencode_dir="${XDG_CONFIG_HOME:-$settings_base/.config}/opencode"
+      fi
+      opencode_config_file="$opencode_dir/opencode.json"
+      status_opencode_base="$(resolve_installed_endpoint)"
+      status_opencode_key="$(read_installed_key)"
+      if [ -n "$status_opencode_base" ] && [ -n "$status_opencode_key" ]; then
+        base_url="$status_opencode_base"
+        api_key="$status_opencode_key"
+        models_base_source="$(models_config_file_for_target)"
+        models_key_source="$models_base_source"
+      else
+        target="claude"
+      fi
     fi
   fi
   if [ -z "$api_key" ] && [ "$mode" = "status" ]; then
