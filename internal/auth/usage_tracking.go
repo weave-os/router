@@ -109,7 +109,7 @@ func (t *apiKeyUsageTracker) completeAPIKey(id string, token uint64, completedAt
 		}
 		return
 	}
-	if state.inFlight && state.token != token {
+	if state.token != token {
 		return
 	}
 	state.inFlight = false
@@ -151,11 +151,15 @@ func (t *apiKeyUsageTracker) completeFirstRequest(installationID string, token u
 	defer t.mu.Unlock()
 	t.ensureInitializedLocked()
 
-	if succeeded {
-		t.installations.Add(installationID, firstRequestState{confirmed: true})
+	state, ok := t.installations.Get(installationID)
+	if ok && state.token != token {
 		return
 	}
-	if state, ok := t.installations.Get(installationID); ok && state.token == token {
+	if succeeded {
+		t.installations.Add(installationID, firstRequestState{confirmed: true, token: token})
+		return
+	}
+	if ok {
 		t.installations.Remove(installationID)
 	}
 }
