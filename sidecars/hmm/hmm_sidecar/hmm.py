@@ -54,6 +54,28 @@ class FrozenHMM:
             np.log(2.0 * np.pi * self._clamped_variances),
             axis=1,
         )[None, :]
+        for array in (
+            self.pca_mean,
+            self.pca_components,
+            self.pca_explained_variance,
+            self.startprob,
+            self.transmat,
+            self.means,
+            self.variances,
+            self._log_start,
+            self._log_trans,
+            self._clamped_variances,
+            self._log_emission_norm,
+        ):
+            array.setflags(write=False)
+        if self._pca_std is not None:
+            self._pca_std.setflags(write=False)
+        object.__setattr__(self, "_frozen", True)
+
+    def __setattr__(self, name: str, value: object) -> None:
+        if getattr(self, "_frozen", False):
+            raise AttributeError("FrozenHMM is immutable")
+        object.__setattr__(self, name, value)
 
     def project(self, raw: np.ndarray) -> np.ndarray:
         projected = (raw - self.pca_mean) @ self.pca_components.T
@@ -77,11 +99,10 @@ class FrozenHMM:
 
     def _forward_backward(self, observations: np.ndarray) -> np.ndarray:
         log_emit = self._log_emissions(observations)
-        log_start = self._log_start
         log_trans = self._log_trans
         timesteps, states = log_emit.shape
         alpha = np.empty((timesteps, states), dtype=np.float64)
-        alpha[0] = log_start + log_emit[0]
+        alpha[0] = self._log_start + log_emit[0]
         for index in range(1, timesteps):
             alpha[index] = log_emit[index] + _logsumexp(
                 alpha[index - 1][:, None] + log_trans,
