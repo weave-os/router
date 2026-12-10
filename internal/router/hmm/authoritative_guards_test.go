@@ -88,3 +88,33 @@ func TestAuthoritativeGuardsServedDowngradeShadow(t *testing.T) {
 	assert.False(t, confident.HysteresisWouldHold)
 	assert.False(t, confident.ConfidenceWouldHold)
 }
+
+func TestAuthoritativeGuardsTreatsEqualPriceHigherTierAsUpgrade(t *testing.T) {
+	guards := allGuardsOn
+	guards.HysteresisTurns = 2
+
+	sonnetPin := guardPin("claude-sonnet-5-5", 0)
+	solConfident := router.Decision{
+		Provider: providers.ProviderOpenAI,
+		Model:    "gpt-6.2-sol",
+		Metadata: &router.RoutingMetadata{ChosenScore: 0.8},
+	}
+	got := guards.Judge(sonnetPin, true, solConfident, 10_000)
+	assert.Equal(t, hmm.AuthoritativeServe, got.Hold)
+	assert.False(t, got.Downgrade)
+
+	solUnconfident := router.Decision{
+		Provider: providers.ProviderOpenAI,
+		Model:    "gpt-6.2-sol",
+		Metadata: &router.RoutingMetadata{ChosenScore: 0.4},
+	}
+	held := guards.Judge(sonnetPin, true, solUnconfident, 10_000)
+	assert.Equal(t, hmm.AuthoritativeHoldUpgradeConfidenceLow, held.Hold)
+	assert.False(t, held.Downgrade)
+
+	solPin := sessionpin.Pin{Provider: providers.ProviderOpenAI, Model: "gpt-6.2-sol"}
+	sonnetDowngrade := scoredPick("claude-sonnet-5-5", 0.8)
+	downgrade := guards.Judge(solPin, true, sonnetDowngrade, 10_000)
+	assert.Equal(t, hmm.AuthoritativeHoldDowngradeHysteresis, downgrade.Hold)
+	assert.True(t, downgrade.Downgrade)
+}
