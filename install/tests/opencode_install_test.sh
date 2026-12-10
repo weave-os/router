@@ -97,6 +97,8 @@ if HOME="$home" XDG_CONFIG_HOME="$home/xdg" PATH="$test_path" NO_COLOR=1 \
 fi
 grep -Fq "OpenCode major version 2 is required" "$work/opencode-v1.err" || \
   fail "incompatible OpenCode version error was not reported"
+grep -Fq "Install OpenCode 2 with: curl -fsSL https://opencode.ai/v2/install | bash" "$work/opencode-v1.err" || \
+  fail "incompatible OpenCode version error did not say how to install OpenCode 2"
 [ ! -e "$bad_version_dir/opencode.json" ] || \
   fail "incompatible OpenCode version wrote a config"
 

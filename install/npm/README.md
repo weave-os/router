@@ -142,7 +142,8 @@ Four install targets:
   entry backed by `@ai-sdk/openai` into
   `~/.config/opencode/opencode.json` (or `<repo>/opencode.json` with
   `--scope project`). OpenCode major version 2 is required when the CLI is
-  installed and available on `PATH`. Installation activates `weave/auto` and
+  installed and available on `PATH`. To install OpenCode 2, run
+  `curl -fsSL https://opencode.ai/v2/install | bash`. Installation activates `weave/auto` and
   parks any prior default model so `off` and uninstall can restore it exactly.
   The installer uses OpenCode's native Responses provider and session headers;
   no plugin is installed. Re-install rewrites only the managed provider and
