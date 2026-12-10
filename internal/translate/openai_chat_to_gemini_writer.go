@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"weave-os/router/internal/sse"
+	"weave-os/router/internal/usage"
 
 	"github.com/tidwall/gjson"
 )
@@ -27,6 +28,7 @@ type OpenAIChatToGeminiWriter struct {
 	toolCalls      map[int]*geminiPendingCall
 	finishReason   string
 	usageMetadata  map[string]any
+	outputBasis    usage.OutputBasis
 	finished       bool
 	upstreamFailed bool
 	sawOutput      bool
@@ -49,6 +51,10 @@ func NewOpenAIChatToGeminiWriter(w http.ResponseWriter, model string) *OpenAICha
 		statusCode: http.StatusOK,
 		toolCalls:  make(map[int]*geminiPendingCall),
 	}
+}
+
+func (t *OpenAIChatToGeminiWriter) SetUsageOutputBasis(basis usage.OutputBasis) {
+	t.outputBasis = basis
 }
 
 func (t *OpenAIChatToGeminiWriter) Header() http.Header { return t.inner.Header() }
@@ -106,7 +112,7 @@ func (t *OpenAIChatToGeminiWriter) Finalize() error {
 		_, err := t.inner.Write(geminiErrorFromOpenAI(t.statusCode, t.buf.Bytes()))
 		return err
 	}
-	translated, err := geminiResponseFromOpenAIChat(t.buf.Bytes(), t.model)
+	translated, err := geminiResponseFromOpenAIChat(t.buf.Bytes(), t.model, t.outputBasis)
 	if err != nil {
 		t.inner.WriteHeader(http.StatusBadGateway)
 		_, _ = t.inner.Write(geminiErrorFromOpenAI(http.StatusBadGateway, nil))
@@ -149,7 +155,7 @@ func (t *OpenAIChatToGeminiWriter) translateEvent(raw []byte) error {
 		return t.writeEvent(geminiErrorFromOpenAI(http.StatusBadGateway, data))
 	}
 	if u := chunk.Get("usage"); u.IsObject() {
-		t.usageMetadata = geminiUsageFromOpenAI(u)
+		t.usageMetadata = geminiUsageFromOpenAI(u, t.outputBasis)
 	}
 	choice := chunk.Get("choices.0")
 	delta := choice.Get("delta")
@@ -265,22 +271,27 @@ func geminiFinishReasonFromOpenAI(reason string) string {
 	}
 }
 
-func geminiUsageFromOpenAI(u gjson.Result) map[string]any {
+func geminiUsageFromOpenAI(u gjson.Result, basis usage.OutputBasis) map[string]any {
+	candidates := u.Get("completion_tokens").Int()
+	thoughts := u.Get("completion_tokens_details.reasoning_tokens").Int()
+	if thoughts > 0 && basis != usage.OutputExcludesReasoning {
+		candidates = max(0, candidates-thoughts)
+	}
 	metadata := map[string]any{
 		"promptTokenCount":     u.Get("prompt_tokens").Int(),
-		"candidatesTokenCount": u.Get("completion_tokens").Int(),
+		"candidatesTokenCount": candidates,
 		"totalTokenCount":      u.Get("total_tokens").Int(),
 	}
 	if cached := u.Get("prompt_tokens_details.cached_tokens").Int(); cached > 0 {
 		metadata["cachedContentTokenCount"] = cached
 	}
-	if thoughts := u.Get("completion_tokens_details.reasoning_tokens").Int(); thoughts > 0 {
+	if thoughts > 0 {
 		metadata["thoughtsTokenCount"] = thoughts
 	}
 	return metadata
 }
 
-func geminiResponseFromOpenAIChat(body []byte, model string) ([]byte, error) {
+func geminiResponseFromOpenAIChat(body []byte, model string, basis usage.OutputBasis) ([]byte, error) {
 	if !gjson.ValidBytes(body) {
 		return nil, ErrNotJSONObject
 	}
@@ -308,7 +319,7 @@ func geminiResponseFromOpenAIChat(body []byte, model string) ([]byte, error) {
 		"modelVersion": model,
 	}
 	if u := gjson.GetBytes(body, "usage"); u.IsObject() {
-		response["usageMetadata"] = geminiUsageFromOpenAI(u)
+		response["usageMetadata"] = geminiUsageFromOpenAI(u, basis)
 	}
 	return json.Marshal(response)
 }
