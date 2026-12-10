@@ -141,6 +141,64 @@ func TestRedactURLError_JoinedAndCustomWrappers(t *testing.T) {
 	})
 }
 
+func TestRedactURLError_NestedAndAsOnlyWrappers(t *testing.T) {
+	t.Run("nested_url_error_redacts_inner_secret_and_aws_session_token", func(t *testing.T) {
+		nested := &url.Error{
+			Op:  "Post",
+			URL: "https://upstream.example/outer?X-Amz-Security-Token=aws-sts-secret&alt=sse",
+			Err: &url.Error{
+				Op:  "Get",
+				URL: "https://upstream.example/inner?key=inner-secret",
+				Err: context.DeadlineExceeded,
+			},
+		}
+		redacted := RedactURLError(nested)
+		require.Error(t, redacted)
+		assert.NotContains(t, redacted.Error(), "aws-sts-secret")
+		assert.NotContains(t, redacted.Error(), "inner-secret")
+		assert.Contains(t, redacted.Error(), "X-Amz-Security-Token=%5BREDACTED%5D")
+		assert.Contains(t, redacted.Error(), "key=%5BREDACTED%5D")
+		assert.Contains(t, redacted.Error(), "alt=sse")
+		assert.ErrorIs(t, redacted, context.DeadlineExceeded)
+	})
+
+	t.Run("as_only_wrapper_without_unwrap_redacts_exposed_url_error", func(t *testing.T) {
+		asOnly := &asOnlyURLError{
+			target: &url.Error{
+				Op:  "Post",
+				URL: "https://upstream.example/v1?key=as-only-secret",
+				Err: context.Canceled,
+			},
+		}
+		redacted := RedactURLError(asOnly)
+		require.Error(t, redacted)
+		assert.NotContains(t, redacted.Error(), "as-only-secret")
+		assert.Contains(t, redacted.Error(), "key=%5BREDACTED%5D")
+		assert.ErrorIs(t, redacted, context.Canceled)
+
+		var matchedURL *url.Error
+		require.ErrorAs(t, redacted, &matchedURL)
+		assert.NotContains(t, matchedURL.URL, "as-only-secret")
+	})
+}
+
+type asOnlyURLError struct {
+	target *url.Error
+}
+
+func (e *asOnlyURLError) Error() string {
+	return "as-only: " + e.target.Error()
+}
+
+func (e *asOnlyURLError) As(target any) bool {
+	urlTarget, ok := target.(**url.Error)
+	if !ok {
+		return false
+	}
+	*urlTarget = e.target
+	return true
+}
+
 var errCustomOuterSentinel = errors.New("custom outer sentinel")
 
 type customOuterError struct {

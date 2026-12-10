@@ -27,8 +27,9 @@ const (
 	queryRefreshToken    credentialQueryKey = "refresh_token"
 	queryXAPIKey         credentialQueryKey = "x_api_key"
 	queryXGoogAPIKey     credentialQueryKey = "x_goog_api_key"
-	queryXAMZCredential  credentialQueryKey = "x_amz_credential"
-	queryXAMZSignature   credentialQueryKey = "x_amz_signature"
+	queryXAMZCredential    credentialQueryKey = "x_amz_credential"
+	queryXAMZSecurityToken credentialQueryKey = "x_amz_security_token"
+	queryXAMZSignature     credentialQueryKey = "x_amz_signature"
 	queryXGoogCredential credentialQueryKey = "x_goog_credential"
 	queryXGoogSignature  credentialQueryKey = "x_goog_signature"
 )
@@ -125,6 +126,10 @@ func redactURLError(err error) (bool, error) {
 	if single, ok := err.(interface{ Unwrap() error }); ok {
 		return redactSingleURLError(err, single.Unwrap())
 	}
+	var asURLError *url.Error
+	if errors.As(err, &asURLError) {
+		return redactSingleURLError(err, asURLError)
+	}
 	return false, err
 }
 
@@ -194,8 +199,8 @@ func isCredentialQueryKey(key string) bool {
 		queryCredential, queryCredentials, queryIDToken,
 		queryKey, queryPassword, querySecret, querySignature,
 		querySig, queryToken, queryRefreshToken, queryXAPIKey,
-		queryXGoogAPIKey, queryXAMZCredential, queryXAMZSignature,
-		queryXGoogCredential, queryXGoogSignature:
+		queryXGoogAPIKey, queryXAMZCredential, queryXAMZSecurityToken,
+		queryXAMZSignature, queryXGoogCredential, queryXGoogSignature:
 		return true
 	default:
 		return false
