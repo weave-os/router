@@ -24,14 +24,7 @@ func routingMarkerOptedOut(ctx context.Context, h http.Header) bool {
 }
 
 func suppressMarkerIfRequested(ctx context.Context, h http.Header, marker string) string {
-	if routingMarkerOptedOut(ctx, h) {
-		return ""
-	}
-	clientApp := requestcontext.ClientIdentityFrom(ctx).ClientApp
-	if clientApp == "" && h != nil {
-		clientApp = requestcontext.ClientIdentityFromHeaders(h).ClientApp
-	}
-	if !requestcontext.SupportsRoutingMarker(clientApp) {
+	if routingMarkerOptedOut(ctx, h) || !requestcontext.SupportsRoutingMarker(routeClientIdentity(ctx, h, nil).ClientApp) {
 		return ""
 	}
 	return marker

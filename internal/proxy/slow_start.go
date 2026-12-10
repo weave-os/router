@@ -115,12 +115,9 @@ func slowStartNotice(ctx context.Context, trace *dispatch.AttemptTrace, tracker 
 		p50 = 0
 	}
 	wait := now.Sub(snap.FirstAttemptAt)
-	client := requestcontext.ClientIdentityFrom(ctx)
-	clientApp := client.ClientApp
-	if clientApp == "" {
-		clientApp = requestcontext.NormalizeClientApp("", client.UserAgent)
-	}
-	if wait <= threshold || trace.HideDetails() || !requestcontext.SupportsRoutingMarker(clientApp) || isHeadlessClientUserAgent(client.UserAgent) {
+	if wait <= threshold || trace.HideDetails() ||
+		!requestcontext.SupportsRoutingMarker(requestcontext.NormalizeClientApp(requestcontext.ClientIdentityFrom(ctx).ClientApp, requestcontext.ClientIdentityFrom(ctx).UserAgent)) ||
+		isHeadlessClientUserAgent(requestcontext.ClientIdentityFrom(ctx).UserAgent) {
 		return translate.RouterNotice{}, false
 	}
 	if requestcontext.ClientIdentityFrom(ctx).ClientApp == requestcontext.ClientAppCodex && translate.SlowStartInResponsesTurn(trace.Inbound()) {
