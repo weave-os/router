@@ -196,6 +196,28 @@ mkdir -p "$work/opencode-absent"
 status_output="$(run_status_row "$work/opencode-absent")"
 grep -Eq 'OpenCode +not set up' <<<"$status_output" || fail "status did not report OpenCode not set up"
 grep -Fq -- "--opencode" <<<"$status_output" || fail "status not-set-up row did not print the add command"
+
+# A symlinked opencode.json is not trusted as an install, and control
+# characters in the stored endpoint never reach the terminal.
+symlink_status_dir="$work/opencode-status-symlink"
+mkdir -p "$symlink_status_dir" "$work/opencode-status-target"
+cp "$config" "$work/opencode-status-target/opencode.json"
+ln -s "$work/opencode-status-target/opencode.json" "$symlink_status_dir/opencode.json"
+status_output="$(run_status_row "$symlink_status_dir")"
+grep -Eq 'OpenCode +not set up' <<<"$status_output" || fail "status trusted a symlinked opencode.json"
+
+esc_dir="$work/opencode-status-escapes"
+mkdir -p "$esc_dir"
+jq --arg url "$(printf 'http://127.0.0.1:9/v1\033[31mEVIL')" \
+  '.provider.weave.options.baseURL = $url' "$config" >"$esc_dir/opencode.json"
+# Default (Claude) target: the endpoint under the key check comes from elsewhere,
+# so only the OpenCode row's own printing of this value is exercised.
+status_output="$(HOME="$home" XDG_CONFIG_HOME="$home/xdg" PATH="$test_path" NO_COLOR=1 \
+  bash "$installer" status --dir "$esc_dir" 2>&1)"
+if printf '%s' "$status_output" | grep -q "$(printf '\033')"; then
+  fail "status printed raw control characters from opencode.json"
+fi
+grep -Fq "different router" <<<"$status_output" || fail "status did not flag the mismatched endpoint"
 mkdir -p "$legacy_plugin_dir"
 printf '%s\n' 'export default legacyPlugin' >"$legacy_plugin_dir/opencode-weave.ts"
 printf '%s\n' 'export const legacyDirectives = true' >"$legacy_plugin_dir/directives.ts"

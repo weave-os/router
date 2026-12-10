@@ -5323,11 +5323,16 @@ print_opencode_status_row() {
   fi
   oc_config="$oc_dir/opencode.json"
   oc_parked="$oc_dir/.weave-parked.json"
-  if [ -f "$oc_config" ]; then
+  # In project scope opencode.json lives inside the checkout, so only trust
+  # values from a config the installer owns: key_source_is_own rejects
+  # symlinks and git-tracked files, like resolve_installed_endpoint does when
+  # it reads this same config for an endpoint.
+  if key_source_is_own "$oc_config"; then
     oc_model="$(json_get "$oc_config" '.model')"
     [ "$(jq -r '((.provider // {}) | has("weave"))' "$oc_config" 2>/dev/null || true)" = "true" ] && oc_has_weave="true"
     oc_endpoint="$(json_get "$oc_config" '.provider.weave.options.baseURL')"
     oc_endpoint="${oc_endpoint%/v1}"
+    oc_endpoint="$(printf '%s' "$oc_endpoint" | tr -d '[:cntrl:]')"
   fi
   case "$oc_model" in
     weave/*|weave-codex/*)
@@ -5342,7 +5347,7 @@ print_opencode_status_row() {
       fi
       ;;
     *)
-      if [ "$oc_has_weave" = "true" ] || [ -f "$oc_parked" ]; then
+      if [ "$oc_has_weave" = "true" ] || key_source_is_own "$oc_parked"; then
         printf '  %sOpenCode%s     off (uses its direct model)\n' "$C_BOLD" "$C_RESET"
         printf '      %sturn on:%s %s on --opencode%s\n' "$C_DIM" "$C_RESET" "$npx" "$scope_flags"
       else
