@@ -17,6 +17,18 @@ conventions, and PR process.
 This project follows the [Contributor Covenant](CODE_OF_CONDUCT.md).
 By participating, you agree to abide by its terms.
 
+## Updating GitHub Actions pins
+
+For a workflow or local composite action update, verify the exact release tag
+against the upstream repository and use the commit SHA (peel annotated tags).
+Update both the `uses:` reference with its exact release comment and
+[`.github/action-pins.json`](.github/action-pins.json). Remove obsolete entries
+when no workflow or local action uses them. Keep local actions under
+`.github/actions/` and reusable workflows under `.github/workflows/` so the
+offline check and CODEOWNERS both cover them. The check uses the reviewed list;
+it does not contact or trust a moving tag during CI. Review the privileged
+`weave-os/checks` reusable workflow pin separately from dependency update PRs.
+
 ## Developer Certificate of Origin (DCO)
 
 Every commit must be signed off, certifying you wrote the change (or have
