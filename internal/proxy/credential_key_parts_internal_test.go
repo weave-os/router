@@ -33,7 +33,7 @@ func TestCredentialKeyParts_DeploymentKeyTurnIsEmpty(t *testing.T) {
 
 func TestCredentialKeyParts_RecordsPrefixSuffixAndSource(t *testing.T) {
 	s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts()}
-	ctx := ctxWithCreds(&requestcontext.Credentials{APIKey: []byte("sk-ant-oat-vinh-1234"), Source: requestcontext.SourceSubscription})
+	ctx := ctxWithCreds(&requestcontext.Credentials{APIKey: []byte("sk-ant-oat-synthetic-key-1234"), Source: requestcontext.SourceSubscription})
 
 	prefix, suffix, src := s.credentialKeyParts(ctx)
 	assert.Equal(t, "sk-ant-o", prefix)
@@ -54,10 +54,10 @@ func TestCredentialKeyParts_SharedTokenAcrossUsersMatches(t *testing.T) {
 	assert.NotEqual(t, prefixA+suffixA, prefixOther+suffixOther, "distinct tokens should differ in their safe display parts")
 }
 
-func TestCredentialKeyParts_ShortKey(t *testing.T) {
+func TestCredentialKeyParts_KeyTooShortToMaskRecordsOnlySource(t *testing.T) {
 	s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts()}
 	prefix, suffix, src := s.credentialKeyParts(ctxWithCreds(&requestcontext.Credentials{APIKey: []byte("short-key"), Source: requestcontext.SourceClient}))
-	assert.Equal(t, "short-key", prefix)
+	assert.Empty(t, prefix, "a key too short to mask must not reach the telemetry row")
 	assert.Empty(t, suffix)
 	assert.Equal(t, requestcontext.SourceClient, src)
 }
