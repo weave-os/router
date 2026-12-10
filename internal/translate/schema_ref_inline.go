@@ -9,7 +9,7 @@ import (
 var errSchemaRefBudgetExceeded = errors.New("tool schema $ref expansion exceeded its budget")
 
 const (
-	maxSchemaRefNodes = 10000
+	maxSchemaRefNodes = 100000
 	maxSchemaRefDepth = 64
 )
 
@@ -22,14 +22,6 @@ func newSchemaRefBudget() *schemaRefBudget {
 	return &schemaRefBudget{remaining: maxSchemaRefNodes}
 }
 
-func (b *schemaRefBudget) enter(depth int) bool {
-	if depth > maxSchemaRefDepth {
-		b.exceeded = true
-		return false
-	}
-	return b.spend(1)
-}
-
 func (b *schemaRefBudget) spend(n int) bool {
 	b.remaining -= n
 	if b.remaining < 0 {
@@ -39,15 +31,26 @@ func (b *schemaRefBudget) spend(n int) bool {
 	return true
 }
 
-func boundedDeepCopy(node any, budget *schemaRefBudget) (any, bool) {
-	if !budget.spend(1) {
+func (b *schemaRefBudget) afford(n int) bool {
+	if n > b.remaining {
+		b.exceeded = true
+		return false
+	}
+	return true
+}
+
+func copyWithinBudget(node any, budget *schemaRefBudget, depth int) (any, bool) {
+	if depth > maxSchemaRefDepth || !budget.spend(1) {
 		return nil, false
 	}
 	switch v := node.(type) {
 	case map[string]any:
+		if !budget.afford(len(v)) {
+			return nil, false
+		}
 		out := make(map[string]any, len(v))
 		for k, c := range v {
-			copied, ok := boundedDeepCopy(c, budget)
+			copied, ok := copyWithinBudget(c, budget, depth+1)
 			if !ok {
 				return nil, false
 			}
@@ -55,9 +58,12 @@ func boundedDeepCopy(node any, budget *schemaRefBudget) (any, bool) {
 		}
 		return out, true
 	case []any:
+		if !budget.afford(len(v)) {
+			return nil, false
+		}
 		out := make([]any, len(v))
 		for i, c := range v {
-			copied, ok := boundedDeepCopy(c, budget)
+			copied, ok := copyWithinBudget(c, budget, depth+1)
 			if !ok {
 				return nil, false
 			}
@@ -87,6 +93,10 @@ func schemaRefDefinitions(root map[string]any) map[string]any {
 }
 
 func inlineSchemaDefs(node any) any {
+	return inlineSchemaDefsBudget(node, newSchemaRefBudget())
+}
+
+func inlineSchemaDefsBudget(node any, budget *schemaRefBudget) any {
 	root, ok := node.(map[string]any)
 	if !ok {
 		return node
@@ -95,8 +105,7 @@ func inlineSchemaDefs(node any) any {
 	if len(defs) == 0 {
 		return node
 	}
-	budget := newSchemaRefBudget()
-	resolved, ok := resolveSchemaRefs(node, defs, map[string]struct{}{}, budget, 0).(map[string]any)
+	resolved, ok := resolveSchemaRefs(root, defs, map[string]struct{}{}, budget, 0).(map[string]any)
 	if !ok || budget.exceeded {
 		return node
 	}
@@ -106,7 +115,7 @@ func inlineSchemaDefs(node any) any {
 }
 
 func resolveSchemaRefs(node any, defs map[string]any, visited map[string]struct{}, budget *schemaRefBudget, depth int) any {
-	if !budget.enter(depth) {
+	if budget.exceeded {
 		return node
 	}
 	switch v := node.(type) {
@@ -119,13 +128,16 @@ func resolveSchemaRefs(node any, defs map[string]any, visited map[string]struct{
 		}
 		out := make(map[string]any, len(v))
 		for k, child := range v {
-			out[k] = resolveSchemaRefs(child, defs, visited, budget, depth+1)
+			if k == "$defs" || k == "definitions" {
+				continue
+			}
+			out[k] = resolveSchemaRefs(child, defs, visited, budget, depth)
 		}
 		return out
 	case []any:
 		out := make([]any, len(v))
 		for i, child := range v {
-			out[i] = resolveSchemaRefs(child, defs, visited, budget, depth+1)
+			out[i] = resolveSchemaRefs(child, defs, visited, budget, depth)
 		}
 		return out
 	default:
@@ -134,6 +146,10 @@ func resolveSchemaRefs(node any, defs map[string]any, visited map[string]struct{
 }
 
 func resolveSchemaRef(ref string, defs map[string]any, visited map[string]struct{}, budget *schemaRefBudget, depth int) (any, bool) {
+	if depth >= maxSchemaRefDepth {
+		budget.exceeded = true
+		return nil, false
+	}
 	name := strings.TrimPrefix(ref, "#/")
 	if _, cycle := visited[name]; cycle {
 		return nil, false
@@ -142,7 +158,7 @@ func resolveSchemaRef(ref string, defs map[string]any, visited map[string]struct
 	if !ok {
 		return nil, false
 	}
-	copied, ok := boundedDeepCopy(target, budget)
+	copied, ok := copyWithinBudget(target, budget, 0)
 	if !ok {
 		return nil, false
 	}
@@ -153,17 +169,18 @@ func resolveSchemaRef(ref string, defs map[string]any, visited map[string]struct
 }
 
 func inlineGeminiSchemaRefs(v any) (any, error) {
+	return inlineGeminiSchemaRefsBudget(v, newSchemaRefBudget())
+}
+
+func inlineGeminiSchemaRefsBudget(v any, budget *schemaRefBudget) (any, error) {
 	root, ok := v.(map[string]any)
 	if !ok {
 		return v, nil
 	}
-	return resolveGeminiSchemaRefs(v, schemaRefDefinitions(root), map[string]struct{}{}, newSchemaRefBudget(), 0, "$")
+	return resolveGeminiSchemaRefs(v, schemaRefDefinitions(root), map[string]struct{}{}, budget, 0, "$")
 }
 
 func resolveGeminiSchemaRefs(v any, defs map[string]any, visiting map[string]struct{}, budget *schemaRefBudget, depth int, path string) (any, error) {
-	if !budget.enter(depth) {
-		return nil, fmt.Errorf("%w at %s: %v", ErrGeminiSchemaIncompatible, path, errSchemaRefBudgetExceeded)
-	}
 	switch node := v.(type) {
 	case map[string]any:
 		if ref, ok := node["$ref"].(string); ok {
@@ -174,7 +191,7 @@ func resolveGeminiSchemaRefs(v any, defs map[string]any, visiting map[string]str
 			if key == "$defs" || key == "definitions" {
 				continue
 			}
-			resolved, err := resolveGeminiSchemaRefs(child, defs, visiting, budget, depth+1, path+"."+key)
+			resolved, err := resolveGeminiSchemaRefs(child, defs, visiting, budget, depth, path+"."+key)
 			if err != nil {
 				return nil, err
 			}
@@ -184,7 +201,7 @@ func resolveGeminiSchemaRefs(v any, defs map[string]any, visiting map[string]str
 	case []any:
 		out := make([]any, len(node))
 		for i, child := range node {
-			resolved, err := resolveGeminiSchemaRefs(child, defs, visiting, budget, depth+1, fmt.Sprintf("%s[%d]", path, i))
+			resolved, err := resolveGeminiSchemaRefs(child, defs, visiting, budget, depth, fmt.Sprintf("%s[%d]", path, i))
 			if err != nil {
 				return nil, err
 			}
@@ -205,7 +222,10 @@ func resolveGeminiSchemaRef(ref string, defs map[string]any, visiting map[string
 	if _, cycle := visiting[name]; cycle {
 		return nil, fmt.Errorf("%w at %s: cyclic reference %q", ErrGeminiSchemaIncompatible, path, ref)
 	}
-	copied, ok := boundedDeepCopy(target, budget)
+	if depth >= maxSchemaRefDepth {
+		return nil, fmt.Errorf("%w at %s: %v", ErrGeminiSchemaIncompatible, path, errSchemaRefBudgetExceeded)
+	}
+	copied, ok := copyWithinBudget(target, budget, 0)
 	if !ok {
 		return nil, fmt.Errorf("%w at %s: %v", ErrGeminiSchemaIncompatible, path, errSchemaRefBudgetExceeded)
 	}

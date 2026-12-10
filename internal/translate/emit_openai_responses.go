@@ -259,7 +259,7 @@ func (e *RequestEnvelope) buildResponsesFromAnthropic(opts EmitOptions) ([]byte,
 		jw.EndArr()
 	}
 
-	writeResponsesToolsFromAnthropic(jw, body)
+	writeResponsesToolsFromAnthropic(jw, body, newSchemaRefBudget())
 	writeResponsesToolChoiceFromAnthropic(jw, body)
 	writeOpenAIParallelToolCallsFromAnthropic(jw, body)
 
@@ -518,7 +518,7 @@ func flattenAnthropicToolResultContent(content gjson.Result) string {
 	}
 }
 
-func writeResponsesToolsFromAnthropic(jw *jsonWriter, body []byte) {
+func writeResponsesToolsFromAnthropic(jw *jsonWriter, body []byte, budget *schemaRefBudget) {
 	var collected []responsesFunctionTool
 	gjson.GetBytes(body, "tools").ForEach(func(_, tool gjson.Result) bool {
 		collected = append(collected, responsesFunctionTool{
@@ -528,7 +528,7 @@ func writeResponsesToolsFromAnthropic(jw *jsonWriter, body []byte) {
 		})
 		return true
 	})
-	writeResponsesFunctionTools(jw, collected)
+	writeResponsesFunctionTools(jw, collected, budget)
 }
 
 type responsesFunctionTool struct {
@@ -537,7 +537,7 @@ type responsesFunctionTool struct {
 	schema      gjson.Result
 }
 
-func writeResponsesFunctionTools(jw *jsonWriter, tools []responsesFunctionTool) {
+func writeResponsesFunctionTools(jw *jsonWriter, tools []responsesFunctionTool, budget *schemaRefBudget) {
 	if len(tools) == 0 {
 		return
 	}
@@ -551,7 +551,7 @@ func writeResponsesFunctionTools(jw *jsonWriter, tools []responsesFunctionTool) 
 		strict := false
 		if tool.schema.Exists() {
 			_ = json.Unmarshal([]byte(tool.schema.Raw), &params)
-			params = inlineSchemaDefs(params)
+			params = inlineSchemaDefsBudget(params, budget)
 			sanitizeOpenAIToolSchema(params)
 			if strictParams, ok := strictifyOpenAISchema(params); ok {
 				params = strictParams

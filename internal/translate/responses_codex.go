@@ -211,7 +211,7 @@ func convertPortableCodexResponses(original []byte, lossy bool) (ResponsesConver
 		out["stream_options"] = map[string]any{"include_usage": true}
 	}
 
-	converter.collectDeclaredTools(root)
+	converter.collectDeclaredTools(root, newSchemaRefBudget())
 	converter.requireNativeForForcedWebSearch(root.Get("tool_choice"))
 	converter.result.CodexSkill = codexSkillTurnFor(root.Get("input"))
 	converter.result.CodexModelSwitch = codexModelSwitchPresent(root.Get("input"))
@@ -249,9 +249,9 @@ func convertPortableCodexResponses(original []byte, lossy bool) (ResponsesConver
 	return converter.result, nil
 }
 
-func (c *portableCodexResponsesConverter) collectDeclaredTools(root gjson.Result) {
+func (c *portableCodexResponsesConverter) collectDeclaredTools(root gjson.Result, budget *schemaRefBudget) {
 	if tools := root.Get("tools"); tools.IsArray() {
-		c.collectToolArray(tools, "", "tools")
+		c.collectToolArray(tools, "", "tools", budget)
 	}
 	input := root.Get("input")
 	if !input.IsArray() {
@@ -267,11 +267,11 @@ func (c *portableCodexResponsesConverter) collectDeclaredTools(root gjson.Result
 			c.markNativeOnly("responses_additional_tools_native_only", path)
 			continue
 		}
-		c.collectToolArray(tools, "", path)
+		c.collectToolArray(tools, "", path, budget)
 	}
 }
 
-func (c *portableCodexResponsesConverter) collectToolArray(tools gjson.Result, namespace, path string) {
+func (c *portableCodexResponsesConverter) collectToolArray(tools gjson.Result, namespace, path string, budget *schemaRefBudget) {
 	for index, tool := range tools.Array() {
 		toolPath := path + "." + strconv.Itoa(index)
 		switch tool.Get("type").Str {
@@ -282,9 +282,9 @@ func (c *portableCodexResponsesConverter) collectToolArray(tools gjson.Result, n
 				c.markNativeOnly("responses_namespace_tool_native_only", toolPath)
 				continue
 			}
-			c.collectToolArray(children, name, toolPath+".tools")
+			c.collectToolArray(children, name, toolPath+".tools", budget)
 		case "function":
-			c.collectFunctionTool(tool, namespace, toolPath)
+			c.collectFunctionTool(tool, namespace, toolPath, budget)
 		case "custom":
 			c.collectCustomTool(tool, namespace, toolPath)
 		case "web_search", "web_search_preview":
@@ -301,7 +301,7 @@ func (c *portableCodexResponsesConverter) collectToolArray(tools gjson.Result, n
 	}
 }
 
-func (c *portableCodexResponsesConverter) collectFunctionTool(tool gjson.Result, namespace, path string) {
+func (c *portableCodexResponsesConverter) collectFunctionTool(tool gjson.Result, namespace, path string, budget *schemaRefBudget) {
 	name := tool.Get("name").Str
 	if name == "" {
 		name = tool.Get("function.name").Str
@@ -328,7 +328,7 @@ func (c *portableCodexResponsesConverter) collectFunctionTool(tool gjson.Result,
 			return
 		}
 		hadDefinitions := schemaContainsDefinitionsOrRefs(schema)
-		schema = inlineSchemaDefs(schema)
+		schema = inlineSchemaDefsBudget(schema, budget)
 		if schemaContainsDefinitionsOrRefs(schema) {
 			c.markNativeOnly("responses_function_schema_native_only", path+".parameters")
 			return

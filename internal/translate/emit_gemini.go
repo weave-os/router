@@ -40,7 +40,7 @@ func (e *RequestEnvelope) PrepareGemini(_ http.Header, opts EmitOptions) (provid
 		if err != nil {
 			return providers.PreparedRequest{}, fmt.Errorf("strip stream field: %w", err)
 		}
-		body, err = sanitizeGeminiTools(body)
+		body, err = sanitizeGeminiTools(body, newSchemaRefBudget())
 		if err != nil {
 			return providers.PreparedRequest{}, fmt.Errorf("sanitize gemini tools: %w", err)
 		}
@@ -100,11 +100,11 @@ func (e *RequestEnvelope) PrepareGemini(_ http.Header, opts EmitOptions) (provid
 
 const GeminiStreamHintHeader = "X-Router-Gemini-Stream"
 
-func sanitizeGeminiTools(body []byte) ([]byte, error) {
+func sanitizeGeminiTools(body []byte, budget *schemaRefBudget) ([]byte, error) {
 	if !gjson.GetBytes(body, "tools").Exists() {
 		return body, nil
 	}
-	tools, err := sanitizeGeminiToolsRaw(gjson.GetBytes(body, "tools").Value())
+	tools, err := sanitizeGeminiToolsRaw(gjson.GetBytes(body, "tools").Value(), budget)
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +123,7 @@ func sanitizeGeminiTools(body []byte) ([]byte, error) {
 	return body, nil
 }
 
-func sanitizeGeminiToolsRaw(v any) (any, error) {
+func sanitizeGeminiToolsRaw(v any, budget *schemaRefBudget) (any, error) {
 	tools, ok := v.([]any)
 	if !ok {
 		return v, nil
@@ -155,7 +155,7 @@ func sanitizeGeminiToolsRaw(v any) (any, error) {
 			if params, ok := fdMap["parameters"]; ok && params != nil {
 				fdMap = copyMap(fdMap)
 				var err error
-				fdMap["parameters"], err = sanitizeSchemaForGemini(params)
+				fdMap["parameters"], err = sanitizeSchemaForGeminiBudget(params, budget)
 				if err != nil {
 					return nil, fmt.Errorf("function %q parameters: %w", name, err)
 				}
@@ -279,7 +279,7 @@ func writeGeminiFromOpenAI(jw *jsonWriter, body []byte, opts EmitOptions) error 
 	}
 	emitGeminiContents(jw, collapseConsecutiveRoles(entries))
 
-	if err := writeGeminiToolsFromOpenAI(jw, body); err != nil {
+	if err := writeGeminiToolsFromOpenAI(jw, body, newSchemaRefBudget()); err != nil {
 		return err
 	}
 	writeGeminiToolChoiceFromOpenAI(jw, body, opts.TargetModel, opts.DowngradeGeminiValidatedToAuto)
@@ -406,7 +406,7 @@ func geminiTextPart(text string) string {
 	return string(jw.Bytes())
 }
 
-func writeGeminiToolsFromOpenAI(jw *jsonWriter, body []byte) error {
+func writeGeminiToolsFromOpenAI(jw *jsonWriter, body []byte, budget *schemaRefBudget) error {
 	tools := gjson.GetBytes(body, "tools")
 	if !tools.Exists() || !tools.IsArray() || tools.Get("#").Int() == 0 {
 		return nil
@@ -433,7 +433,7 @@ func writeGeminiToolsFromOpenAI(jw *jsonWriter, body []byte) error {
 				emitErr = fmt.Errorf("function %q parameters: invalid JSON: %w", name, err)
 				return false
 			}
-			clean, err := sanitizeSchemaForGemini(schema)
+			clean, err := sanitizeSchemaForGeminiBudget(schema, budget)
 			if err != nil {
 				observability.Get().Warn("Gemini tool schema is unrepresentable — emitting declaration without parameters", "tool_name", name, "err", err)
 			} else {
@@ -609,7 +609,7 @@ func writeGeminiFromAnthropic(jw *jsonWriter, body []byte, opts EmitOptions) err
 	})
 	emitGeminiContents(jw, collapseConsecutiveRoles(entries))
 
-	if err := writeGeminiToolsFromAnthropic(jw, body); err != nil {
+	if err := writeGeminiToolsFromAnthropic(jw, body, newSchemaRefBudget()); err != nil {
 		return err
 	}
 	writeGeminiToolChoiceFromAnthropic(jw, body, opts.TargetModel, opts.DowngradeGeminiValidatedToAuto)
@@ -838,7 +838,7 @@ func anthropicAssistantPartsGJSON(content gjson.Result) []string {
 	return nil
 }
 
-func writeGeminiToolsFromAnthropic(jw *jsonWriter, body []byte) error {
+func writeGeminiToolsFromAnthropic(jw *jsonWriter, body []byte, budget *schemaRefBudget) error {
 	tools := gjson.GetBytes(body, "tools")
 	if !tools.Exists() || !tools.IsArray() || tools.Get("#").Int() == 0 {
 		return nil
@@ -861,7 +861,7 @@ func writeGeminiToolsFromAnthropic(jw *jsonWriter, body []byte) error {
 				emitErr = fmt.Errorf("function %q input_schema: invalid JSON: %w", name, err)
 				return false
 			}
-			clean, err := sanitizeSchemaForGemini(schema)
+			clean, err := sanitizeSchemaForGeminiBudget(schema, budget)
 			if err != nil {
 				observability.Get().Warn("Gemini tool schema is unrepresentable — emitting declaration without parameters", "tool_name", name, "err", err)
 			} else {
@@ -1123,7 +1123,11 @@ var geminiSupportedFormats = map[string]struct{}{
 }
 
 func sanitizeSchemaForGemini(v any) (any, error) {
-	inlined, err := inlineGeminiSchemaRefs(v)
+	return sanitizeSchemaForGeminiBudget(v, newSchemaRefBudget())
+}
+
+func sanitizeSchemaForGeminiBudget(v any, budget *schemaRefBudget) (any, error) {
+	inlined, err := inlineGeminiSchemaRefsBudget(v, budget)
 	if err != nil {
 		return nil, err
 	}

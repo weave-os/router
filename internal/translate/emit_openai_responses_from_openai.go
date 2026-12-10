@@ -48,7 +48,7 @@ func (e *RequestEnvelope) buildResponsesFromOpenAI(opts EmitOptions) ([]byte, er
 		}
 	}
 
-	writeResponsesToolsFromOpenAI(jw, body)
+	writeResponsesToolsFromOpenAI(jw, body, newSchemaRefBudget())
 	writeResponsesToolChoiceFromOpenAI(jw, body)
 	if p := gjson.GetBytes(body, "parallel_tool_calls"); isJSONBool(p) {
 		jw.Key("parallel_tool_calls")
@@ -245,7 +245,7 @@ func buildResponsesFilePartFromOpenAI(part gjson.Result) string {
 	return string(jw.Bytes())
 }
 
-func writeResponsesToolsFromOpenAI(jw *jsonWriter, body []byte) {
+func writeResponsesToolsFromOpenAI(jw *jsonWriter, body []byte, budget *schemaRefBudget) {
 	var collected []responsesFunctionTool
 	gjson.GetBytes(body, "tools").ForEach(func(_, tool gjson.Result) bool {
 		if t := tool.Get("type").String(); t != "function" && t != "" {
@@ -259,7 +259,7 @@ func writeResponsesToolsFromOpenAI(jw *jsonWriter, body []byte) {
 		})
 		return true
 	})
-	writeResponsesFunctionTools(jw, collected)
+	writeResponsesFunctionTools(jw, collected, budget)
 }
 
 func writeResponsesToolChoiceFromOpenAI(jw *jsonWriter, body []byte) {

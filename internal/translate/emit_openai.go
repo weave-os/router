@@ -238,7 +238,7 @@ func (e *RequestEnvelope) buildOpenAIFromAnthropic(opts EmitOptions) ([]byte, pr
 		jw.Raw(r.Raw)
 	}
 
-	writeOpenAIToolsFromAnthropic(jw, body)
+	writeOpenAIToolsFromAnthropic(jw, body, newSchemaRefBudget())
 
 	writeOpenAIToolChoiceFromAnthropic(jw, body)
 	writeOpenAIParallelToolCallsFromAnthropic(jw, body)
@@ -652,7 +652,7 @@ func buildOpenAIImagePart(block gjson.Result) string {
 
 const openAIMaxTools = 128
 
-func writeOpenAIToolsFromAnthropic(jw *jsonWriter, body []byte) {
+func writeOpenAIToolsFromAnthropic(jw *jsonWriter, body []byte, budget *schemaRefBudget) {
 	tools := gjson.GetBytes(body, "tools")
 	if !tools.Exists() || !tools.IsArray() || tools.Get("#").Int() == 0 {
 		return
@@ -669,7 +669,7 @@ func writeOpenAIToolsFromAnthropic(jw *jsonWriter, body []byte) {
 		var params any
 		if schema := tool.Get("input_schema"); schema.Exists() {
 			_ = json.Unmarshal([]byte(schema.Raw), &params)
-			params = inlineSchemaDefs(params)
+			params = inlineSchemaDefsBudget(params, budget)
 			sanitizeOpenAIToolSchema(params)
 		}
 		jw.Obj()

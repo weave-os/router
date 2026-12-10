@@ -58,11 +58,12 @@ bytes.
   Codex's presentation layer). A `null` optional content field is empty.
 - Function schemas are inlined (`$defs`/`definitions`); unresolvable `$ref`s
   stay native. Inlining copies a shared definition once per reference, so a
-  request can expand multiplicatively. One pass spends a single node budget
-  shared across nested copies and bounds recursion depth; when either cap is
-  reached the schema is left unresolved and the native path applies (Gemini
-  rejects the declaration instead). Keys inside `properties` are field names,
-  not schema keywords.
+  request can expand multiplicatively; one node budget shared across the pass
+  and a reference-depth cap bound it. When either cap is reached, the
+  definitions are still stripped and the `$ref`s are left in place: the Codex
+  converter then keeps the request on the native Responses path, while a
+  Gemini declaration drops that tool's parameters instead of expanding without
+  bound. Keys inside `properties` are field names, not schema keywords.
 - Tool names are aliased by hashing the original, and names already shaped
   like generated aliases are rewritten too, so aliases stay distinct and
   reversible.
