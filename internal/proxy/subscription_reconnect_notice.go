@@ -56,6 +56,13 @@ func withOwnClaudeRejectionNudge(ctx context.Context, headers http.Header, obser
 	return withSubscriptionReconnectNudge(ctx, ownClaudeCredentialRejectedNudge)
 }
 
+func withExhaustedPlanReconnectNudge(ctx context.Context, nudge string, loginRejected, linkedSeatCanCover bool) context.Context {
+	if loginRejected && !linkedSeatCanCover {
+		return withSubscriptionReconnectNudge(ctx, nudge)
+	}
+	return withDeferredReconnectNudge(ctx, nudge)
+}
+
 func recordOwnClaudeLoginRejected(ctx context.Context, headers http.Header, observer *usage.Observer, now time.Time, err error) {
 	var upstream *providers.UpstreamErrorResponse
 	if observer == nil || !credentials.AnthropicOAuthCredentialRejected(err) || !errors.As(err, &upstream) || upstream.Status != http.StatusUnauthorized {
