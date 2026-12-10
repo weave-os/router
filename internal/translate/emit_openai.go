@@ -669,7 +669,7 @@ func writeOpenAIToolsFromAnthropic(jw *jsonWriter, body []byte, budget *schemaRe
 		var params any
 		if schema := tool.Get("input_schema"); schema.Exists() {
 			_ = json.Unmarshal([]byte(schema.Raw), &params)
-			params = inlineSchemaDefsBudget(params, budget)
+			params = inlineOpenAIToolParams(params, budget)
 			sanitizeOpenAIToolSchema(params)
 		}
 		jw.Obj()

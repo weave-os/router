@@ -551,7 +551,7 @@ func writeResponsesFunctionTools(jw *jsonWriter, tools []responsesFunctionTool, 
 		strict := false
 		if tool.schema.Exists() {
 			_ = json.Unmarshal([]byte(tool.schema.Raw), &params)
-			params = inlineSchemaDefsBudget(params, budget)
+			params = inlineOpenAIToolParams(params, budget)
 			sanitizeOpenAIToolSchema(params)
 			if strictParams, ok := strictifyOpenAISchema(params); ok {
 				params = strictParams

@@ -96,6 +96,14 @@ func inlineSchemaDefs(node any) any {
 	return inlineSchemaDefsBudget(node, newSchemaRefBudget())
 }
 
+func inlineOpenAIToolParams(params any, budget *schemaRefBudget) any {
+	resolved := inlineSchemaDefsBudget(params, budget)
+	if resolved != nil && schemaContainsDefinitionsOrRefs(resolved) {
+		return nil
+	}
+	return resolved
+}
+
 func inlineSchemaDefsBudget(node any, budget *schemaRefBudget) any {
 	root, ok := node.(map[string]any)
 	if !ok {

@@ -226,3 +226,20 @@ func TestInlineSchemaDefsBudget_SharedAcrossTools(t *testing.T) {
 		t.Fatalf("shared budget overspent: %d > %d", spent, maxSchemaRefNodes)
 	}
 }
+
+// An OpenAI-family target rejects a schema whose $refs no longer resolve, so
+// the OpenAI emitters drop the parameters when the inlining budget is spent.
+// The Codex converter instead keeps the request native.
+func TestInlineOpenAIToolParams_OverBudgetDropsParameters(t *testing.T) {
+	shape := sharedDefSchema(4, 7)
+
+	if got := inlineOpenAIToolParams(shape, newSchemaRefBudget()); got != nil {
+		t.Fatalf("an over-budget OpenAI schema must degrade to no parameters, got %#v", got)
+	}
+
+	small := sharedDefSchema(3, 2)
+	resolved := mustAs[map[string]any](t, inlineOpenAIToolParams(small, newSchemaRefBudget()))
+	if _, ok := resolved["$defs"]; ok {
+		t.Fatal("a within-budget OpenAI schema must inline with $defs stripped")
+	}
+}
