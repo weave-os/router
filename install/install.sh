@@ -1536,39 +1536,51 @@ omp_cmd() {
 # models.json to carry them: the router key in .weave_router_key (0600) and the
 # endpoint plus identity in weave-router.json. baseUrl is the router ROOT, as
 # for pi — the extension's Anthropic client appends /v1/messages. The sidecar
-# is installer-owned and rewritten whole; empty email/name are omitted.
+# is installer-owned and rewritten whole; empty email/name are omitted. Both
+# files go through a private temp file and a rename, so an interrupted write
+# never truncates the old key or leaves half-written JSON.
 #
 # Usage: write_omp_router_config <omp_dir> <base_url> <api_key> [user_email] [user_name]
 write_omp_router_config() {
   local dir="$1" url="$2" key="$3" email="${4:-}" name="${5:-}"
   if [ -n "$key" ]; then
-    (umask 077 && printf '%s\n' "$key" >"$dir/.weave_router_key")
-    chmod 600 "$dir/.weave_router_key"
+    local key_tmp
+    key_tmp="$(umask 077 && mktemp "$dir/.weave_router_key.XXXXXX")" || return 1
+    if ! printf '%s\n' "$key" >"$key_tmp" || ! mv -f "$key_tmp" "$dir/.weave_router_key"; then
+      rm -f "$key_tmp"
+      return 1
+    fi
   fi
-  jq -n --arg url "${url%/}" --arg email "$email" --arg name "$name" '
+  local sidecar_tmp
+  sidecar_tmp="$(umask 077 && mktemp "$dir/.weave-router.json.XXXXXX")" || return 1
+  if ! jq -n --arg url "${url%/}" --arg email "$email" --arg name "$name" '
     { baseUrl: $url }
     | (if $email != "" then . + { email: $email } else . end)
     | (if $name  != "" then . + { name:  $name  } else . end)
-  ' >"$dir/weave-router.json"
+  ' >"$sidecar_tmp" || ! mv -f "$sidecar_tmp" "$dir/weave-router.json"; then
+    rm -f "$sidecar_tmp"
+    return 1
+  fi
 }
 
 # install_omp_plugin installs the extension package with omp's own plugin
 # manager. Plugins are global to the omp install whatever the scope, so the
 # key and default model are what scope the routing. Any other Weave package
-# alias is removed first so a re-install or alias switch cannot load two
-# copies of the extension.
+# alias is removed only after this one installed: a failed install (offline,
+# npm missing) then leaves the working alias in place, and a successful one
+# retires the other so omp never loads two copies of the extension.
 install_omp_plugin() {
   local installed name
   installed="$(omp_cmd plugin list --json 2>/dev/null | jq -r '.npm[]?.name' 2>/dev/null | tr -d '\r' || true)"
+  if ! spin "Installing the $npm_package_name omp plugin" omp_cmd plugin install "$npm_package_name"; then
+    err "omp could not install $npm_package_name. Run 'omp plugin install $npm_package_name' to see why, then re-run this installer."
+    exit 1
+  fi
   for name in "@workweave/router" "@weave-os/router"; do
     [ "$name" = "$npm_package_name" ] && continue
     printf '%s\n' "$installed" | grep -qxF "$name" || continue
     omp_cmd plugin uninstall "$name" >/dev/null 2>&1 || warn "Could not remove the older $name omp plugin; run 'omp plugin uninstall $name'."
   done
-  if ! spin "Installing the $npm_package_name omp plugin" omp_cmd plugin install "$npm_package_name"; then
-    err "omp could not install $npm_package_name. Run 'omp plugin install $npm_package_name' to see why, then re-run this installer."
-    exit 1
-  fi
 }
 
 # set_omp_default_model makes weave/auto omp's default model role, keeping
@@ -8565,17 +8577,17 @@ fi
 # ---------- omp install path (dispatch + exit before the Claude-only writes) ----------
 
 if [ "$target" = "omp" ]; then
-  # Plugin first: it is the step most likely to fail (network, npm), and a
-  # default model naming a provider that never loads would break omp's start.
-  install_omp_plugin
-  write_omp_router_config "$omp_dir" "$base_url" "$api_key" "$user_email" "$user_name"
-  ok "omp router config written to $omp_config_file"
-  [ -z "$api_key" ] || ok "Router key written to $omp_key_file"
-  set_omp_default_model
-
-  # Project scope: the agent dir carries the router key (and omp's sessions),
-  # so keep it out of git, anchored in the directory that contains .omp.
+  # Project scope: the agent dir carries the router key (and omp's sessions).
+  # A .gitignore entry cannot hide a file git already tracks, so refuse those
+  # before anything is written, then ignore the dir, anchored in the directory
+  # that contains .omp.
   if [ "$scope" = "project" ] && [ -z "$install_dir" ] && [ -n "${git_root:-}" ]; then
+    for omp_tracked in "$omp_key_file" "$omp_config_file" "$omp_dir/config.yml"; do
+      if git -C "$git_root" ls-files --error-unmatch -- "$omp_tracked" >/dev/null 2>&1; then
+        err "$omp_tracked is already tracked by git and may expose credentials. Untrack it (git rm --cached) before installing."
+        exit 1
+      fi
+    done
     gitignore="$(dirname "$(dirname "$omp_dir")")/.gitignore"
     refuse_if_symlink "$gitignore"
     if [ ! -f "$gitignore" ] || ! grep -qxF ".omp/agent/" "$gitignore"; then
@@ -8583,6 +8595,17 @@ if [ "$target" = "omp" ]; then
     fi
     ok "Updated $gitignore (ignored repo-local .omp/agent router config)"
   fi
+
+  # Plugin before config: it is the step most likely to fail (network, npm),
+  # and a default model naming a provider that never loads would break omp's start.
+  install_omp_plugin
+  if ! write_omp_router_config "$omp_dir" "$base_url" "$api_key" "$user_email" "$user_name"; then
+    err "Could not write the omp router config to $omp_dir."
+    exit 1
+  fi
+  ok "omp router config written to $omp_config_file"
+  [ -z "$api_key" ] || ok "Router key written to $omp_key_file"
+  set_omp_default_model
 
   verify_install
 

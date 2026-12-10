@@ -65,7 +65,8 @@ async function main() {
   }
   const trackedProjectPaths = options.scope === "project" ? await ensureProjectFilesPrivate(root, target) : new Set();
 
-  const baseUrl = (options.baseUrl || defaultBaseUrl).replace(/\/+$/, "");
+  // A rerun without --base-url keeps an omp install on the router it was set up for, so a self-hosted key never goes to the hosted default.
+  const baseUrl = (options.baseUrl || (target === "omp" ? installedOmpBaseUrl(paths) : "") || defaultBaseUrl).replace(/\/+$/, "");
   let key = process.env.WEAVE_ROUTER_KEY || readInstalledKey(paths, target, trackedProjectPaths);
   if (!key && options.nonInteractive) throw new Error("--non-interactive requires WEAVE_ROUTER_KEY.");
   if (!key) {
@@ -202,7 +203,7 @@ async function ensureProjectFilesPrivate(root, target) {
     codex: [".codex/config.toml", ".codex/.weave-router-state.json"],
     opencode: ["opencode.json", ".weave-parked.json"],
     pi: [".pi/models.json", ".pi/settings.json", ".pi/.weave-router-state.json"],
-    omp: [".omp/agent/weave-router.json", ".omp/agent/.weave_router_key"],
+    omp: [".omp/agent/weave-router.json", ".omp/agent/.weave_router_key", ".omp/agent/config.yml"],
   }[target];
   const gitignoreEntries = target === "omp" ? [".omp/agent/"] : projectConfigPaths;
   const gitignorePath = path.join(root, ".gitignore");
@@ -451,11 +452,27 @@ function installedOmpPlugins(omp, agentDirectory) {
   return (JSON.parse(runOmp(omp, agentDirectory, ["plugin", "list", "--json"])).npm || []).map((plugin) => plugin.name);
 }
 
+// The project preflight has already refused a tracked sidecar, so a saved endpoint is this user's own.
+function installedOmpBaseUrl(paths) {
+  try {
+    const saved = readJson(paths.config).baseUrl;
+    return typeof saved === "string" && /^https?:$/.test(safeUrlProtocol(saved)) ? saved : "";
+  } catch { return ""; }
+}
+
 // Plugin first: a default model naming a provider that never loads would break omp's start.
+// Other Weave aliases go only after the install succeeds, so a failed install leaves the working one in place.
 function installOmp(paths, baseUrl, key, email, omp, userScope) {
   const installedPlugins = installedOmpPlugins(omp, paths.directory);
-  for (const name of weavePluginNames) if (name !== packageName && installedPlugins.includes(name)) runOmp(omp, paths.directory, ["plugin", "uninstall", name]);
   runOmp(omp, paths.directory, ["plugin", "install", packageName]);
+  for (const name of weavePluginNames) {
+    if (name === packageName || !installedPlugins.includes(name)) continue;
+    try {
+      runOmp(omp, paths.directory, ["plugin", "uninstall", name]);
+    } catch {
+      console.warn(`Warning: could not remove the older ${name} omp plugin; run 'omp plugin uninstall ${name}'.`);
+    }
+  }
   const previous = readJson(paths.config);
   const identity = email || previous.email || "";
   writeText(paths.keyFile, `${key}\n`);

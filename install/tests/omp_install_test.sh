@@ -106,6 +106,8 @@ grep -Fq rk_omp_one "$sidecar" && fail "the sidecar embeds the router key"
 grep -v "^$agent|" "$state/calls.log" && fail "an omp call ran outside the user agent dir"
 [ "$(grep -n 'plugin install' "$state/calls.log" | cut -d: -f1)" -lt "$(grep -n 'config set' "$state/calls.log" | cut -d: -f1)" ] \
   || fail "modelRoles changed before the plugin was installed: $(cat "$state/calls.log")"
+[ "$(grep -n 'plugin install' "$state/calls.log" | cut -d: -f1)" -lt "$(grep -n 'plugin uninstall' "$state/calls.log" | cut -d: -f1)" ] \
+  || fail "the old alias was removed before the new plugin installed: $(cat "$state/calls.log")"
 
 # A re-run reuses the stored key and does not touch the alias again.
 : >"$state/calls.log"
@@ -116,6 +118,16 @@ run bash "$installer" update --omp --quiet >/dev/null 2>&1 || fail "update witho
 grep -q 'plugin uninstall' "$state/calls.log" && fail "update uninstalled a plugin with no other alias present"
 [ "$(fake_omp_roles "$state" "$agent")" = '{"default":"weave/auto","smol":"openai/gpt-y"}' ] \
   || fail "update changed modelRoles: $(fake_omp_roles "$state" "$agent")"
+
+# A failed reinstall over a working older alias leaves that alias, the key and
+# the default model in place, so omp still starts with weave/auto.
+printf '%s\n' "@workweave/router" "some-other-plugin" >"$state/plugins"
+run env FAKE_OMP_FAIL_INSTALL=1 WEAVE_ROUTER_KEY=rk_omp_retry bash "$installer" --omp --quiet --non-interactive \
+  --base-url http://127.0.0.1:9 >/dev/null 2>&1 && fail "install succeeded although the replacement plugin failed"
+grep -qxF "@workweave/router" "$state/plugins" || fail "a failed replacement removed the working alias: $(cat "$state/plugins")"
+[ "$(cat "$key_file")" = rk_omp_one ] || fail "a failed replacement rewrote the key"
+[ "$(fake_omp_roles "$state" "$agent")" = '{"default":"weave/auto","smol":"openai/gpt-y"}' ] \
+  || fail "a failed replacement changed modelRoles: $(fake_omp_roles "$state" "$agent")"
 
 set +e; run bash "$installer" off --omp >/dev/null 2>&1; status=$?; set -e
 [ "$status" = 2 ] || fail "off --omp exited $status, want 2"
@@ -147,6 +159,22 @@ grep -qxF ".omp/agent/" "$repo/.gitignore" || fail "project install did not giti
 [ -z "$(git -C "$repo" status --porcelain --untracked-files=all -- .omp)" ] || fail "project .omp/agent is not ignored"
 (cd "$repo" && install_omp rk_omp_project --scope project) >/dev/null 2>&1 || fail "project reinstall failed"
 [ "$(grep -cxF ".omp/agent/" "$repo/.gitignore")" = 1 ] || fail "project reinstall duplicated the gitignore entry"
+
+# A tracked placeholder key is refused before anything is written, even with a
+# replacement key in hand: .gitignore cannot hide a file git already tracks.
+tracked_repo="$work/tracked-repo"
+mkdir -p "$tracked_repo/.omp/agent"
+git -C "$tracked_repo" init -q
+printf 'rk_placeholder\n' >"$tracked_repo/.omp/agent/.weave_router_key"
+git -C "$tracked_repo" add .omp/agent/.weave_router_key
+: >"$state/calls.log"
+output="$(cd "$tracked_repo" && install_omp rk_omp_synthetic_replacement --scope project 2>&1)" \
+  && fail "project install over a tracked key succeeded"
+grep -Fq "already tracked by git" <<<"$output" || fail "tracked key was not reported: $output"
+[ "$(cat "$tracked_repo/.omp/agent/.weave_router_key")" = rk_placeholder ] || fail "the tracked key was overwritten"
+[ ! -e "$tracked_repo/.omp/agent/weave-router.json" ] || fail "a tracked key still got a sidecar"
+[ ! -e "$tracked_repo/.gitignore" ] || fail "a refused install still edited .gitignore"
+[ ! -s "$state/calls.log" ] || fail "a refused install still ran omp: $(cat "$state/calls.log")"
 
 (cd "$repo" && run bash "$uninstaller" --omp --scope project) >/dev/null 2>&1 || fail "project uninstall failed"
 [ ! -e "$repo/.omp/agent/.weave_router_key" ] || fail "project uninstall left the key"
