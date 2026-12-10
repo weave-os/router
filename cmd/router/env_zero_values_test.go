@@ -5,7 +5,27 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+func TestConfiguredByokFeeRate(t *testing.T) {
+	for _, raw := range []string{"NaN", "+Inf", "-Inf", "invalid", "1e999"} {
+		t.Setenv("BYOK_FEE_RATE", raw)
+		_, err := configuredByokFeeRate()
+		require.EqualError(t, err, "BYOK_FEE_RATE must be a finite number")
+	}
+	for _, raw := range []string{"1.000001", "1e300"} {
+		t.Setenv("BYOK_FEE_RATE", raw)
+		_, err := configuredByokFeeRate()
+		require.EqualError(t, err, "BYOK_FEE_RATE must not exceed 1 (100%)")
+	}
+	for raw, want := range map[string]float64{"": 0, "0": 0, "0.01234": 0.01234, "1": 1} {
+		t.Setenv("BYOK_FEE_RATE", raw)
+		rate, err := configuredByokFeeRate()
+		require.NoError(t, err)
+		assert.Equal(t, want, rate)
+	}
+}
 
 func TestParseEnvFloatAcceptsZeroAndNegative(t *testing.T) {
 	const key = "ROUTER_TEST_FLOAT"

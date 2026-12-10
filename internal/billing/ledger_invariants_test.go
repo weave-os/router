@@ -3,6 +3,7 @@ package billing_test
 import (
 	"context"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -56,6 +57,24 @@ func TestNegativeByokFeeRateChargesNoFee(t *testing.T) {
 	row, balance := byokLedgerRow(t, -0.05, 1_000_000)
 	assert.Equal(t, int64(0), row.FeeUsdMicros, "a negative fee rate clamps to zero instead of crediting the organization")
 	assert.Equal(t, int64(1_000_000), balance)
+}
+
+func TestNonFiniteByokFeeRateIsRejected(t *testing.T) {
+	for _, rate := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		assert.Panics(t, func() {
+			billing.NewService(&fakeRepo{}).WithByokFeeRate(rate)
+		})
+	}
+}
+
+func TestByokFeeRateCannotExceed100Percent(t *testing.T) {
+	row, _ := byokLedgerRow(t, 1, 15)
+	assert.Equal(t, int64(-15), row.FeeUsdMicros)
+	for _, rate := range []float64{1.000001, math.MaxFloat64} {
+		assert.Panics(t, func() {
+			billing.NewService(&fakeRepo{}).WithByokFeeRate(rate)
+		})
+	}
 }
 
 func TestOverrideDebitReturnsTheUnchangedBalance(t *testing.T) {

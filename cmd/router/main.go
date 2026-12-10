@@ -195,7 +195,11 @@ func main() {
 
 	var billingSvc *billing.Service
 	if deploymentMode == server.DeploymentModeManaged {
-		byokFeeRate := parseEnvFloat("BYOK_FEE_RATE", billing.DefaultByokFeeRate)
+		byokFeeRate, err := configuredByokFeeRate()
+		if err != nil {
+			logger.Error("Refusing to boot with invalid billing configuration", "err", err)
+			panic(err)
+		}
 		billingRepo := postgres.NewBillingRepo(pool)
 		bootCtx, bootCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		tablesExist, billingCheckErr := billingRepo.BillingTablesExist(bootCtx)
@@ -1257,6 +1261,21 @@ func proxyRoutableModels(generic, providers map[string]struct{}, hmmWired bool) 
 		out[m] = struct{}{}
 	}
 	return out
+}
+
+func configuredByokFeeRate() (float64, error) {
+	raw := config.GetOr("BYOK_FEE_RATE", "")
+	if raw == "" {
+		return billing.DefaultByokFeeRate, nil
+	}
+	rate, err := strconv.ParseFloat(raw, 64)
+	if err != nil || math.IsNaN(rate) || math.IsInf(rate, 0) {
+		return 0, errors.New("BYOK_FEE_RATE must be a finite number")
+	}
+	if rate > billing.MaxByokFeeRate {
+		return 0, errors.New("BYOK_FEE_RATE must not exceed 1 (100%)")
+	}
+	return rate, nil
 }
 
 func parseEnvFloat(key string, fallback float64) float64 {

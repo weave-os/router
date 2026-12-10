@@ -548,7 +548,8 @@ strips BYOK keys so a stored key can't spend against a deployment that bills
 prepaid credits. Once enabled, a BYOK turn debits no inference cost (the
 customer paid their own provider). A platform fee can be charged on top,
 recorded as a separate `byok_fee` ledger row: set `BYOK_FEE_RATE` to a
-fraction of upstream cost (e.g. `0.05` for 5%). The default is `0` — no
+finite fraction of upstream cost (e.g. `0.05` for 5%), with a maximum of `1`
+(100%). Invalid or above-maximum values prevent managed startup. The default is `0` — no
 fee, and no `byok_fee` row is written. A turn the organization cannot pay
 for (credits depleted or a spend cap reached) still serves on the customer's
 own key at a zero rate. With a rate above zero the organization cannot pay
