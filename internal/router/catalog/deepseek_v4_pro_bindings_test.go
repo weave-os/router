@@ -1,12 +1,13 @@
 package catalog
 
 import (
+	"strings"
 	"testing"
-
-	"weave-os/router/internal/providers"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"weave-os/router/internal/providers"
 )
 
 const deadFireworksDeepSeekV4Pro = "accounts/fireworks/models/deepseek-v4-pro"
@@ -18,6 +19,7 @@ func TestDeepSeekV4ProBindingsDoNotUseDeadFireworksModel(t *testing.T) {
 		require.Len(t, model.Providers, 2)
 		assert.Equal(t, providers.ProviderOpenRouter, model.Providers[0].Provider)
 		assert.Equal(t, providers.ProviderConcentrate, model.Providers[1].Provider)
+		assert.Equal(t, strings.TrimPrefix(modelID, "deepseek/"), model.Providers[1].UpstreamID)
 		for _, binding := range model.Providers {
 			assert.NotEqual(t, deadFireworksDeepSeekV4Pro, binding.UpstreamID)
 			_, hasDeploymentKey := providers.APIKeyEnvVars[binding.Provider]

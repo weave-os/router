@@ -60,13 +60,13 @@ func (s *Service) resolveBindingsForDispatch(ctx context.Context, decision route
 		ForceModel:        decision.UserForcedModel(),
 		PreferredProvider: preferredProviderForRequest(ctx),
 		PlanProviders:     planProvidersForRequest(ctx, s, nil),
-		Cooled:            s.engine.CooledProviders(decision.Model, s.clock.Now()),
 	}
 	if s.shouldFailover(ctx) && s.credentials.KeyedProviders != nil {
 		req.DeploymentKeyedProviders = s.credentials.KeyedProviders
 		req.SubscriptionServes = credentials.ManagedSubscriptionCanServe(ctx, decision.Provider, decision.Model) && s.supportsSubscriptionTransport(decision.Provider)
 		req.Excluded = s.excludedProvidersForRequest(ctx)
 		req.CustomerKeyedProviders = credentials.UsableBYOKProviders(ctx)
+		req.Cooled = s.engine.CooledProviders(decision.Model, s.clock.Now())
 	}
 	return dispatch.OrderedBindings(req)
 }

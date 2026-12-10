@@ -16,19 +16,27 @@ type bindingCooldownEntry struct {
 	consecutive int
 }
 
-type bindingCooldowns struct {
-	mu      sync.Mutex
-	entries map[string]bindingCooldownEntry
+type bindingKey struct {
+	model    string
+	provider string
 }
 
-func bindingCooldownKey(model, provider string) (string, bool) {
-	if model == "" || !catalog.IsSharedBinding(provider) {
-		return "", false
+type bindingCooldowns struct {
+	mu      sync.Mutex
+	entries map[bindingKey]bindingCooldownEntry
+}
+
+func bindingCooldownKey(model, provider string) (bindingKey, bool) {
+	entry, known := catalog.ByID(model)
+	if !known || !catalog.IsSharedBinding(provider) {
+		return bindingKey{}, false
 	}
-	if _, ok := catalog.BindingFor(model, provider); !ok {
-		return "", false
+	for _, binding := range entry.Providers {
+		if binding.Provider == provider {
+			return bindingKey{model: entry.ID, provider: provider}, true
+		}
 	}
-	return model + "|" + provider, true
+	return bindingKey{}, false
 }
 
 func (c *bindingCooldowns) observe(model, provider string, err error, now time.Time) {
@@ -38,9 +46,6 @@ func (c *bindingCooldowns) observe(model, provider string, err error, now time.T
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.entries == nil {
-		c.entries = make(map[string]bindingCooldownEntry)
-	}
 	entry := c.entries[key]
 	if !providers.IsUpstreamModelNotFound(err) {
 		entry.consecutive = 0
@@ -52,11 +57,14 @@ func (c *bindingCooldowns) observe(model, provider string, err error, now time.T
 		return
 	}
 	if !entry.until.IsZero() && !now.Before(entry.until) {
-		entry.until = time.Time{}
+		entry = bindingCooldownEntry{}
 	}
-	entry.consecutive++
+	entry.consecutive = min(entry.consecutive+1, 2)
 	if shouldStrikeBinding(err, entry.consecutive) {
 		entry.until = now.Add(bindingNotFoundCooldown)
+	}
+	if c.entries == nil {
+		c.entries = make(map[bindingKey]bindingCooldownEntry)
 	}
 	c.entries[key] = entry
 }
@@ -72,22 +80,28 @@ func (c *bindingCooldowns) clear(model, provider string) {
 }
 
 func (c *bindingCooldowns) cooled(model string, now time.Time) map[string]bool {
+	canonical, known := catalog.ByID(model)
+	if !known {
+		return nil
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var out map[string]bool
-	prefix := model + "|"
 	for key, entry := range c.entries {
-		if entry.until.IsZero() || !strings.HasPrefix(key, prefix) {
+		if entry.until.IsZero() {
 			continue
 		}
 		if !now.Before(entry.until) {
 			delete(c.entries, key)
 			continue
 		}
+		if key.model != canonical.ID {
+			continue
+		}
 		if out == nil {
 			out = make(map[string]bool)
 		}
-		out[key[len(prefix):]] = true
+		out[key.provider] = true
 	}
 	return out
 }
@@ -96,7 +110,7 @@ func shouldStrikeBinding(err error, consecutive int) bool {
 	if !providers.IsUpstreamModelNotFound(err) {
 		return false
 	}
-	return namesUnknownModel(providers.UpstreamErrorBodyMessage(err)) || consecutive >= 2
+	return consecutive >= 2 || providers.UpstreamErrorHasCode(err, "model_not_found") || namesUnknownModel(providers.UpstreamErrorBodyMessage(err))
 }
 
 func namesUnknownModel(message string) bool {
