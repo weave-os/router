@@ -1,6 +1,8 @@
 package translate
 
 import (
+	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 )
@@ -188,5 +190,42 @@ func TestInlineSchemaDefs_inlineCopiesNotShares(t *testing.T) {
 	a["mutated"] = true
 	if _, leaked := b["mutated"]; leaked {
 		t.Fatalf("inlined refs share underlying map: %#v", b)
+	}
+}
+
+func billionLaughsSchema(levels int) map[string]any {
+	defs := map[string]any{
+		"d0": map[string]any{"type": "string"},
+	}
+	for i := 1; i <= levels; i++ {
+		prev := fmt.Sprintf("#/$defs/d%d", i-1)
+		defs[fmt.Sprintf("d%d", i)] = map[string]any{
+			"anyOf": []any{
+				map[string]any{"$ref": prev},
+				map[string]any{"$ref": prev},
+			},
+		}
+	}
+	return map[string]any{
+		"$defs": defs,
+		"properties": map[string]any{
+			"x": map[string]any{"$ref": fmt.Sprintf("#/$defs/d%d", levels)},
+		},
+	}
+}
+
+func TestInlineSchemaDefs_CapsExponentialRefExpansion(t *testing.T) {
+	in := billionLaughsSchema(24) // 2^24 leaf copies if unbounded
+	out := mustAs[map[string]any](t, inlineSchemaDefs(in))
+	if _, hasDefs := out["$defs"]; !hasDefs {
+		t.Fatalf("expected $defs to remain when expansion budget is exceeded")
+	}
+}
+
+func TestInlineGeminiSchemaRefs_CapsExponentialRefExpansion(t *testing.T) {
+	in := billionLaughsSchema(24)
+	_, err := inlineGeminiSchemaRefs(in)
+	if !errors.Is(err, ErrGeminiSchemaIncompatible) {
+		t.Fatalf("expected ErrGeminiSchemaIncompatible, got %v", err)
 	}
 }

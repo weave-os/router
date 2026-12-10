@@ -1873,10 +1873,13 @@ func inlineGeminiSchemaRefs(v any) (any, error) {
 			}
 		}
 	}
-	return resolveGeminiSchemaRefs(v, defs, map[string]struct{}{}, "$")
+	return resolveGeminiSchemaRefs(v, defs, map[string]struct{}{}, "$", 0, &schemaRefBudget{})
 }
 
-func resolveGeminiSchemaRefs(v any, defs map[string]any, visiting map[string]struct{}, path string) (any, error) {
+func resolveGeminiSchemaRefs(v any, defs map[string]any, visiting map[string]struct{}, path string, depth int, budget *schemaRefBudget) (any, error) {
+	if !budget.visit(depth) {
+		return nil, fmt.Errorf("%w at %s: schema reference expansion exceeds limit", ErrGeminiSchemaIncompatible, path)
+	}
 	switch node := v.(type) {
 	case map[string]any:
 		if ref, ok := node["$ref"].(string); ok {
@@ -1889,7 +1892,7 @@ func resolveGeminiSchemaRefs(v any, defs map[string]any, visiting map[string]str
 				return nil, fmt.Errorf("%w at %s: cyclic reference %q", ErrGeminiSchemaIncompatible, path, ref)
 			}
 			visiting[name] = struct{}{}
-			resolved, err := resolveGeminiSchemaRefs(deepCopyJSON(target), defs, visiting, path)
+			resolved, err := resolveGeminiSchemaRefs(target, defs, visiting, path, depth+1, budget)
 			delete(visiting, name)
 			return resolved, err
 		}
@@ -1898,7 +1901,7 @@ func resolveGeminiSchemaRefs(v any, defs map[string]any, visiting map[string]str
 			if key == "$defs" || key == "definitions" {
 				continue
 			}
-			resolved, err := resolveGeminiSchemaRefs(child, defs, visiting, path+"."+key)
+			resolved, err := resolveGeminiSchemaRefs(child, defs, visiting, path+"."+key, depth+1, budget)
 			if err != nil {
 				return nil, err
 			}
@@ -1908,7 +1911,7 @@ func resolveGeminiSchemaRefs(v any, defs map[string]any, visiting map[string]str
 	case []any:
 		out := make([]any, len(node))
 		for i, child := range node {
-			resolved, err := resolveGeminiSchemaRefs(child, defs, visiting, fmt.Sprintf("%s[%d]", path, i))
+			resolved, err := resolveGeminiSchemaRefs(child, defs, visiting, fmt.Sprintf("%s[%d]", path, i), depth+1, budget)
 			if err != nil {
 				return nil, err
 			}

@@ -714,6 +714,25 @@ func writeOpenAIMaxTokensFromAnthropic(jw *jsonWriter, body []byte, opts EmitOpt
 	jw.Int(val)
 }
 
+const (
+	maxSchemaRefNodes = 10000
+	maxSchemaRefDepth = 64
+)
+
+type schemaRefBudget struct {
+	nodes    int
+	exceeded bool
+}
+
+func (b *schemaRefBudget) visit(depth int) bool {
+	if b.exceeded || depth > maxSchemaRefDepth || b.nodes >= maxSchemaRefNodes {
+		b.exceeded = true
+		return false
+	}
+	b.nodes++
+	return true
+}
+
 func inlineSchemaDefs(node any) any {
 	root, ok := node.(map[string]any)
 	if !ok {
@@ -732,13 +751,20 @@ func inlineSchemaDefs(node any) any {
 	if len(defs) == 0 {
 		return node
 	}
-	resolved, _ := resolveSchemaRefs(node, defs, map[string]struct{}{}).(map[string]any)
+	budget := &schemaRefBudget{}
+	resolved, ok := resolveSchemaRefs(node, defs, map[string]struct{}{}, 0, budget).(map[string]any)
+	if budget.exceeded || !ok {
+		return node
+	}
 	delete(resolved, "$defs")
 	delete(resolved, "definitions")
 	return resolved
 }
 
-func resolveSchemaRefs(node any, defs map[string]any, visited map[string]struct{}) any {
+func resolveSchemaRefs(node any, defs map[string]any, visited map[string]struct{}, depth int, budget *schemaRefBudget) any {
+	if !budget.visit(depth) {
+		return node
+	}
 	switch v := node.(type) {
 	case map[string]any:
 		if ref, ok := v["$ref"].(string); ok {
@@ -751,19 +777,25 @@ func resolveSchemaRefs(node any, defs map[string]any, visited map[string]struct{
 				return v
 			}
 			visited[name] = struct{}{}
-			out := resolveSchemaRefs(deepCopyJSON(target), defs, visited)
+			out := resolveSchemaRefs(target, defs, visited, depth+1, budget)
 			delete(visited, name)
 			return out
 		}
 		out := make(map[string]any, len(v))
 		for k, child := range v {
-			out[k] = resolveSchemaRefs(child, defs, visited)
+			out[k] = resolveSchemaRefs(child, defs, visited, depth+1, budget)
+			if budget.exceeded {
+				return node
+			}
 		}
 		return out
 	case []any:
 		out := make([]any, len(v))
 		for i, child := range v {
-			out[i] = resolveSchemaRefs(child, defs, visited)
+			out[i] = resolveSchemaRefs(child, defs, visited, depth+1, budget)
+			if budget.exceeded {
+				return node
+			}
 		}
 		return out
 	default:
