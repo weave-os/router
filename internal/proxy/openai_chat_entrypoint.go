@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/http"
-	"weave-os/router/internal/auth"
 	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/ingress"
@@ -13,7 +12,6 @@ import (
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
-	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/telemetry/capture"
@@ -185,84 +183,12 @@ func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w 
 	ctx = withCodexPickFunding(ctx, routeRes.Decision.Model, routeRes.Decision.Provider)
 	ctx = withTurnOverloadProbe(ctx, s.throttling.Overload, routeRes)
 	ctx = withRouteSessionState(ctx, routeRes)
-	routeRes.SuggestionMode = r.Header.Get("x-weave-suggestion-mode") == "true"
-	decision := routeRes.Decision
-	s.firePolicyShadowForServingDecision(ctx, strategy, decision, routeRequest)
-	tt := routeRes.TurnType
-	stickyHit := routeRes.StickyHit
-	pinTier := routeRes.PinTier
-	pinAgeSec := routeRes.PinAgeSec
-	logPlannerOutcome(ctx, s.strategyPorts, routeRes)
-
-	credentialCtx := credentials.ResolveAndInjectCredentials(ctx, decision.Provider, decision.Model, r.Header)
-
-	if _, err := s.provider(decision.Provider); err != nil {
-		return err
-	}
-
-	setDecisionHeaders(w.Header(), decision)
-	setContextEstimateHeaders(w.Header(), env.ContextOverflowTokenEstimate(), outputReserveOAI)
-	s.setFeedbackLinkHeader(ctx, w, facts.InstallationID, facts.ExternalID, facts.RequestID, auth.UserIDFrom(ctx))
-
-	reqPricing, _ := catalog.PrimaryPriceFor(s.baselineFor(ctx, feats.Model))
-	actPricing, _ := catalog.PrimaryPriceFor(decision.Model)
-	recordDecisionSpan(ctx, s.clock, decisionSpan{
-		surface: decisionSpanWithTaskArmAndSubscriber, facts: facts, feats: feats, decision: decision, routeRes: &routeRes, taskArm: taskArm,
-		sessionKey: sessionKey, embedInput: embedInput, routeMs: routeMs,
-		reqPricing: reqPricing, actPricing: actPricing, start: requestStart,
-	})
-
-	opts := translate.EmitOptions{
-		TargetModel:              decision.Model,
-		TargetProvider:           decision.Provider,
-		Capabilities:             router.Lookup(decision.Model),
-		IncludeStreamUsage:       s.usageRequired(),
-		SessionAffinity:          sessionAffinityHint(routeRes.SessionKey),
-		EnableServerSideFallback: s.rescueConfig.AnthropicServerSideFallbackEnabled(ctx),
-		ModelSwitched:            routeRes.ModelSwitched(),
-		EnableExtendedContext:    shouldEnableExtendedContext(env.FullTokenEstimate(), outputReserveOAI),
-	}
-	effortServed := s.resolveEffort(ctx, decision, opts.Capabilities, routeRes.EscalateEffort)
-	effortServed.Apply(&opts)
-
-	if s.codexSubscriptionExhausted(ctx, r.Header) {
-		ctx = credentials.WithSuppressedCodexSubscription(ctx)
-		ctx = withExhaustedPlanReconnectNudge(ctx, codexSubscriptionReconnectNudge(ctx, r.Header, s.credentials.UsageObserver), &s.credentials, decision.Provider, decision.Model)
-	}
-	resolvedCtx := s.resolveCredentials(ctx, decision.Provider, decision.Model, r.Header)
-	responsesEndpointKey := requestcontext.EffectiveBaseURL(resolvedCtx, decision.Provider)
-	openAIResponsesEndpoint := len(responsesBody) > 0
-	if !openAIResponsesEndpoint && decision.Provider == providers.ProviderOpenAI {
-		openAIResponsesEndpoint = translate.UseOpenAIResponsesAPI(translate.ResponsesRoute{
-			Provider:       decision.Provider,
-			Capabilities:   opts.Capabilities,
-			HasTools:       feats.HasTools,
-			ChatOnlyParams: env.RequiresChatCompletionsParams(opts.Capabilities),
-			Broad:          s.ingress.ResponsesBroad(ctx),
-		}) && !s.engine.GatewayCaps().LacksResponses(responsesEndpointKey)
-		if !env.RequiresChatCompletionsParams(opts.Capabilities) && !s.engine.GatewayCaps().LacksResponses(responsesEndpointKey) && s.supportsSubscriptionTransport(decision.Provider) &&
-			(credentials.ServedOnCodexSubscription(resolvedCtx) || credentials.ManagedSubscriptionCanServe(ctx, decision.Provider, decision.Model)) {
-			openAIResponsesEndpoint = true
-		}
-	}
-	endpointCtx, endpointErr := s.avoidCodexOnChatEndpoint(ctx, decision.Provider, decision.Model, openAIResponsesEndpoint, r.Header)
-	if endpointErr != nil {
-		return endpointErr
-	}
-	if credentials.CodexChatEndpoint(endpointCtx) {
-		ctx = s.resolveCredentials(endpointCtx, decision.Provider, decision.Model, r.Header)
-	} else {
-		ctx = resolvedCtx
-	}
-	opts.FastMode = fastModeForAttempt(ctx, decision.Model, decision.Provider)
-	ctx, err = dispatchChatTurn(ctx, credentialCtx, &chatTurnDispatch{
+	ctx, err = serveChatTurn(ctx, &routeRes, &chatTurnDispatch{
 		s: s, w: w, r: r, body: body, requestStart: requestStart, facts: facts, rateLimit: rateLimit, log: log, env: env, sessionKey: sessionKey,
 		feats: feats, promptText: promptText, embedInput: embedInput, strategy: strategy, taskArm: taskArm, inboundLastUser: inboundLastUser,
-		inboundUserPromptOpenAI: inboundUserPromptOpenAI, routeRequest: routeRequest, routeRes: routeRes, routeMs: routeMs, decision: decision, tt: tt,
-		stickyHit: stickyHit, pinTier: pinTier, pinAgeSec: pinAgeSec, reqPricing: reqPricing, actPricing: actPricing, effortServed: effortServed,
-		opts: opts, replayedModel: replayedModel, footerEchoed: footerEchoed, responsesBody: responsesBody,
-		openAIResponsesEndpoint: openAIResponsesEndpoint, isResponsesWriter: isResponsesWriter, overflowEstimateOAI: overflowEstimateOAI,
-		outputReserveOAI: outputReserveOAI, responsesEndpointKey: responsesEndpointKey, escalationCapture: &escalationCapture,
+		inboundUserPromptOpenAI: inboundUserPromptOpenAI, routeRequest: routeRequest, routeMs: routeMs, replayedModel: replayedModel,
+		footerEchoed: footerEchoed, responsesBody: responsesBody, isResponsesWriter: isResponsesWriter, overflowEstimateOAI: overflowEstimateOAI,
+		outputReserveOAI: outputReserveOAI, escalationCapture: &escalationCapture,
 	})
 	return err
 }

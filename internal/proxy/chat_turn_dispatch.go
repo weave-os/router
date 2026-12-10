@@ -63,6 +63,8 @@ type chatTurnDispatch struct {
 	outputReserveOAI        int
 	responsesEndpointKey    string
 	escalationCapture       **capture.Writer
+	usageBypass             bool
+	decidedAt               time.Time
 
 	bindings             []catalog.ProviderBinding
 	contentSink          http.ResponseWriter
@@ -95,6 +97,7 @@ type chatTurnDispatch struct {
 	winnerIdx            int
 	finalProvider        string
 	fastServed           bool
+	responsesInner       http.ResponseWriter
 }
 
 func dispatchChatTurn(ctx, credentialCtx context.Context, t *chatTurnDispatch) (context.Context, error) {
@@ -102,6 +105,7 @@ func dispatchChatTurn(ctx, credentialCtx context.Context, t *chatTurnDispatch) (
 	if err != nil {
 		return ctx, err
 	}
+	t.holdResponsesInner()
 	fundingCtx, err := t.prepareSinks(ctx, credentialCtx)
 	if err != nil {
 		return ctx, err
@@ -119,6 +123,9 @@ func dispatchChatTurn(ctx, credentialCtx context.Context, t *chatTurnDispatch) (
 
 func (t *chatTurnDispatch) bindAndGate(ctx context.Context) (context.Context, error) {
 	t.bindings = t.s.resolveBindingsForDispatch(ctx, t.decision)
+	if t.usageBypass {
+		t.bindings = []catalog.ProviderBinding{{Provider: t.decision.Provider}}
+	}
 
 	if billing.SubscriptionOnlyFromContext(ctx) && !subscriptionStateModelsEnabled(ctx) {
 		if subscriptionOnlyUnservable(ctx, t.decision.Provider, t.decision.Model) {
@@ -163,7 +170,7 @@ func (t *chatTurnDispatch) prepareSinks(ctx, credentialCtx context.Context) (con
 	prelude, err := prepareChatResponsesPrelude(ctx, chatResponsesPreludeDeps{
 		svc: t.s, responseWriter: t.w, contentSink: t.contentSink, responsesBody: t.responsesBody, openAIResponsesEndpoint: t.openAIResponsesEndpoint,
 		handoverInvoked: t.routeRes.Handover.Invoked, turnType: t.routeRes.TurnType, decision: t.decision, facts: t.facts, footerEchoed: t.footerEchoed,
-		bindingCount: len(t.bindings), marker: t.marker, notice: notice, stream: t.env.Stream(), log: t.log,
+		bindingCount: len(t.bindings), marker: t.marker, notice: notice, stream: t.env.Stream(), log: t.log, holdPrelude: t.usageBypass,
 	})
 	if err != nil {
 		return nil, err
@@ -177,6 +184,22 @@ func (t *chatTurnDispatch) prepareSinks(ctx, credentialCtx context.Context) (con
 }
 
 func (t *chatTurnDispatch) dispatchAttempts(ctx, fundingCtx context.Context) (context.Context, error) {
+	if err := t.buildRescue(ctx, fundingCtx); err != nil {
+		return ctx, err
+	}
+	if t.usageBypass {
+		if err := t.dispatchUsageBypass(ctx); err != nil {
+			return ctx, err
+		}
+	} else {
+		ctx = t.runRescueChain(ctx)
+	}
+	t.decision, t.marker, t.proxyErr, t.effortServed = t.rescue.Decision, t.rescue.Marker, t.rescue.ProxyErr, t.rescue.EffortServed
+	t.winnerIdx, t.finalProvider = t.rescue.WinnerIdx, t.rescue.FinalProvider
+	return ctx, nil
+}
+
+func (t *chatTurnDispatch) buildRescue(ctx, fundingCtx context.Context) error {
 	attemptDeps := chatAttemptDeps{
 		request:              t.r,
 		svc:                  t.s,
@@ -214,7 +237,7 @@ func (t *chatTurnDispatch) dispatchAttempts(ctx, fundingCtx context.Context) (co
 	t.attempt, attemptBuildErr = t.buildAttempt(t.decision, t.opts, t.marker, fundingCtx)
 	if attemptBuildErr != nil {
 		spans.FinishInferenceSpan(t.inferenceSpan, t.decision, t.decision.Provider, -1, attemptBuildErr)
-		return ctx, attemptBuildErr
+		return attemptBuildErr
 	}
 
 	surfacePurpose := inference.PurposeOpenAIChatCompletions
@@ -251,6 +274,10 @@ func (t *chatTurnDispatch) dispatchAttempts(ctx, fundingCtx context.Context) (co
 		PreOutputRescueArmed: &t.preOutputRescueArmed,
 	}
 	t.rescue.FlushErr = t.rescue.FlushErrAsOpenAI
+	return nil
+}
+
+func (t *chatTurnDispatch) runRescueChain(ctx context.Context) context.Context {
 	t.rescue.ArmCyberRetry(ctx, t.strategy)
 	t.rescue.ArmSubscriptionRetries(ctx)
 	ctx = t.rescue.ArmRescues(ctx)
@@ -262,9 +289,7 @@ func (t *chatTurnDispatch) dispatchAttempts(ctx, fundingCtx context.Context) (co
 	t.rescue.CyberRetry(ctx)
 	t.rescue.SiblingRescue(ctx)
 	t.rescue.Finish(ctx)
-	t.decision, t.marker, t.proxyErr, t.effortServed = t.rescue.Decision, t.rescue.Marker, t.rescue.ProxyErr, t.rescue.EffortServed
-	t.winnerIdx, t.finalProvider = t.rescue.WinnerIdx, t.rescue.FinalProvider
-	return ctx, nil
+	return ctx
 }
 
 func (t *chatTurnDispatch) finish(ctx context.Context) (context.Context, error) {

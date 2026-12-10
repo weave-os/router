@@ -29,6 +29,7 @@ type chatResponsesPreludeDeps struct {
 	notice                  translate.RouterNotice
 	stream                  bool
 	log                     *slog.Logger
+	holdPrelude             bool
 }
 
 type chatResponsesPrelude struct {
@@ -127,7 +128,7 @@ func (p *chatResponsesPrelude) startResponses(ctx context.Context, d chatRespons
 		p.responseSwitch.native(requestcontext.SupportsResponsesTerminalSurfaces(d.facts.Client.ClientApp) &&
 			(d.marker != "" || d.svc.feedbackFooter(ctx, d.facts.Client.ClientApp, d.turnType, d.footerEchoed) != ""))
 	}
-	if !responsesPreludeWillEmit {
+	if !responsesPreludeWillEmit || d.holdPrelude {
 		return nil
 	}
 	if err := p.responsesWriter.Prelude(true); err != nil {
