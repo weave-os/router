@@ -141,10 +141,16 @@ subagents routed: on `/v1/messages`, a Claude Code subagent identified by its
 metadata or billing marker requesting `catalog.WeaveAutoSubagentStandInModel`
 is routed instead of passed through. Main-loop
 picks, non-stand-in models, org routing-policy passthrough/assigned modes, and
-blind-experiment arms are unchanged. Owner: `internal/routingpolicy`
+blind-experiment arms are unchanged. A subagent that deliberately requests the
+stand-in is indistinguishable from one that inherited it and is routed too.
+Owner: `internal/routingpolicy`
 (`ShouldClearClientModelPassthrough`). Removal condition: remove once the
 Claude Code installer no longer advertises a concrete `behavesAs` model for
 Weave Auto or Claude Code sends `weave-auto` for subagents.
+
+The drift test checks the catalog constant against `behavesAs` in
+`CLAUDE_WEAVE_AUTO_OPTION` in `install/install.sh` and the Weave Auto option in
+`install/npm/windows.js`.
 
 ## Force-model name resolution
 
