@@ -38,8 +38,6 @@ func TestInferenceNetBindingMetadata(t *testing.T) {
 		{"moonshotai/kimi-k2.6", "kimi-k2.6", 262_144, 1.25, 5.30, 0.21},
 		{"moonshotai/kimi-k3", "moonshotai/kimi-k3", 1_048_576, 1.07, 15.00, 0.107},
 		{"moonshotai/kimi-k3.1", "moonshotai/kimi-k3.1-pro", 1_048_576, 1.80, 9.00, 0.198},
-		{"qwen/qwen3.7-plus", "qwen3.7-plus", 262_144, 0.40, 1.60, 0.08},
-		{"z-ai/glm-5.2", "glm-5.2", 1_048_576, 1.30, 4.40, 0.20},
 		{"z-ai/glm-5.3", "glm-5.3", 1_048_576, 0.32, 3.00, 0.064},
 		{"z-ai/glm-5.3-flash", "glm-5.3-flash", 1_048_576, 0.10, 0.35, 0.029},
 	}
@@ -64,7 +62,6 @@ func TestInferenceNetTextOnlyModelsRejectImages(t *testing.T) {
 		"deepseek/deepseek-v4-flash-0731",
 		"deepseek/deepseek-v4-pro",
 		"deepseek/deepseek-v4-pro-0813",
-		"z-ai/glm-5.2",
 		"z-ai/glm-5.3",
 	} {
 		t.Run(id, func(t *testing.T) {

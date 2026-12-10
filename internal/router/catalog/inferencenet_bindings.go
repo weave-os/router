@@ -47,14 +47,6 @@ var inferenceNetBindings = map[string][]ProviderBinding{
 		{Provider: providers.ProviderInferenceNet, UpstreamID: "moonshotai/kimi-k3.1-pro",
 			Price: Pricing{InputUSDPer1M: 1.80, OutputUSDPer1M: 9.00, CacheReadMultiplier: 0.11}},
 	},
-	"qwen/qwen3.7-plus": {
-		{Provider: providers.ProviderInferenceNet, UpstreamID: "qwen3.7-plus",
-			Price: Pricing{InputUSDPer1M: 0.40, OutputUSDPer1M: 1.60, CacheReadMultiplier: 0.20}},
-	},
-	"z-ai/glm-5.2": {
-		{Provider: providers.ProviderInferenceNet, UpstreamID: "glm-5.2",
-			Price: Pricing{InputUSDPer1M: 1.30, OutputUSDPer1M: 4.40, CacheReadMultiplier: 0.20 / 1.30}},
-	},
 	"z-ai/glm-5.3": {
 		{Provider: providers.ProviderInferenceNet, UpstreamID: "glm-5.3",
 			Price: Pricing{InputUSDPer1M: 0.32, OutputUSDPer1M: 3.00, CacheReadMultiplier: 0.20}},
