@@ -126,6 +126,11 @@ func TestProxyOpenAIChat_OSSOutageFailsOverToBaselineAnthropic(t *testing.T) {
 			assert.Equal(t, http.StatusOK, rec.Code)
 			assert.Equal(t, providers.ProviderAnthropic, rec.Header().Get(requestcontext.HeaderRouterProvider), "served provider header reflects the baseline failover")
 			assert.NotContains(t, rec.Body.String(), "provider unavailable", "the OSS upstream error must not reach the client")
+			row := f.tel.firstRow(t)
+			assert.Equal(t, "claude-opus-4-8", row.DecisionModel)
+			assert.Equal(t, providers.ProviderAnthropic, row.DecisionProvider)
+			require.NotNil(t, row.FailoverUsed)
+			assert.True(t, *row.FailoverUsed, "the baseline served the turn")
 			if stream {
 				assert.Contains(t, rec.Body.String(), `"object":"chat.completion.chunk"`)
 				assert.Contains(t, rec.Body.String(), "data: [DONE]", "client sees a complete Chat Completions stream")
@@ -133,12 +138,6 @@ func TestProxyOpenAIChat_OSSOutageFailsOverToBaselineAnthropic(t *testing.T) {
 			}
 			assert.Equal(t, "chat.completion", gjson.Get(rec.Body.String(), "object").String(), "client gets a Chat Completions body, got %s", rec.Body.String())
 			assert.Equal(t, "hi", gjson.Get(rec.Body.String(), "choices.0.message.content").String())
-
-			row := f.tel.firstRow(t)
-			assert.Equal(t, "claude-opus-4-8", row.DecisionModel)
-			assert.Equal(t, providers.ProviderAnthropic, row.DecisionProvider)
-			require.NotNil(t, row.FailoverUsed)
-			assert.True(t, *row.FailoverUsed, "the baseline served the turn")
 		})
 	}
 }

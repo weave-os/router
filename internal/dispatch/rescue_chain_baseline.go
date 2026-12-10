@@ -66,7 +66,7 @@ func (c *RescueChain) prepareBaseline(ctx context.Context) baselineTarget {
 	opts, effort := c.Attempts.SwitchedOptions(ctx, c.Opts, decision, routeRes.EscalateEffort)
 	opts.ModelSwitched = c.Routing.BaseModelOf(routeRes.PriorServedModel) != c.BaselineModel ||
 		routeRes.SessionEverSwitched
-	fundingCtx := c.Funding.PaidRescueContext(ctx, c.BaselineModel)
+	fundingCtx := c.Funding.PaidRescueContext(c.Credentials.RescueCredentialContext(ctx, providers.ProviderAnthropic), c.BaselineModel)
 	subExhausted := c.Credentials.ClaudeSubscriptionExhausted(ctx, r.Header)
 	if subExhausted {
 		fundingCtx = credentials.WithSuppressedClaudeSubscription(fundingCtx)
