@@ -10,6 +10,7 @@ import (
 	"weave-os/router/internal/inference"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/policy"
@@ -61,16 +62,22 @@ type FallbackDiagnostics interface {
 	RecordOverloadOutcome(ctx context.Context, model, provider string, committed bool, err error)
 }
 
+type BindingHealth interface {
+	ObserveBindingFailure(model, provider string, err error, now time.Time)
+	ClearBinding(model, provider string)
+}
+
 type Fallback struct {
-	Coverage    SubscriptionCoverage
-	Lanes       SubscriptionLanes
-	Accounts    SubscriptionAccountPool
-	Credentials FallbackCredentials
-	Bindings    BindingResolver
-	Diagnostics FallbackDiagnostics
-	Plans       func() (*policy.PlanResolver, error)
-	Executor    func() (*Executor, error)
-	Now         func() time.Time
+	BindingHealth BindingHealth
+	Coverage      SubscriptionCoverage
+	Lanes         SubscriptionLanes
+	Accounts      SubscriptionAccountPool
+	Credentials   FallbackCredentials
+	Bindings      BindingResolver
+	Diagnostics   FallbackDiagnostics
+	Plans         func() (*policy.PlanResolver, error)
+	Executor      func() (*Executor, error)
+	Now           func() time.Time
 }
 
 func preludeCommitted(b *PreludeBuffer) bool {
@@ -224,7 +231,15 @@ func (f Fallback) dispatchPlanned(ctx context.Context, in FailoverInputs, plan i
 		RetryDelay: ThrottleLedgerFromContext(ctx).RetryDelay(f.Now),
 	}
 	transport.Attempt = func(attemptCtx context.Context, attempt Attempt, client providers.Client) error {
-		return accounts.Serve(ctx, attemptCtx, AccountAttempt{Inputs: in, Plan: plan, Attempt: attempt, Client: client})
+		attemptErr := accounts.Serve(ctx, attemptCtx, AccountAttempt{Inputs: in, Plan: plan, Attempt: attempt, Client: client})
+		if f.BindingHealth != nil && catalog.IsSharedBinding(attempt.Target.Provider) && !accounts.Bound() && requestcontext.CredentialsFromContext(attemptCtx) == nil {
+			if attemptErr == nil {
+				f.BindingHealth.ClearBinding(in.InitialDecision.Model, attempt.Target.Provider)
+			} else {
+				f.BindingHealth.ObserveBindingFailure(in.InitialDecision.Model, attempt.Target.Provider, attemptErr, f.Now())
+			}
+		}
+		return attemptErr
 	}
 
 	if trace := f.Diagnostics.Trace(ctx); trace != nil {
