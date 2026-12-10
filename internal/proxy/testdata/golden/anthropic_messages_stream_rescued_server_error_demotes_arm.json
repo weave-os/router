@@ -214,7 +214,7 @@
                 "stop_sequence": null,
                 "type": "message",
                 "usage": {
-                  "input_tokens": 0,
+                  "input_tokens": 1,
                   "output_tokens": 0
                 }
               },
@@ -236,46 +236,17 @@
             "event": "content_block_delta",
             "data": {
               "delta": {
-                "text": "✦ **Weave Router** → deepseek/deepseek-v4-pro · switched after claude-opus-4-7 returned a 503\n\n↳ switched: Anthropic returned a 503 (provider issue)\n\n",
-                "type": "text_delta"
-              },
-              "index": 0,
-              "type": "content_block_delta"
-            }
-          },
-          {
-            "event": "content_block_stop",
-            "data": {
-              "index": 0,
-              "type": "content_block_stop"
-            }
-          },
-          {
-            "event": "content_block_start",
-            "data": {
-              "content_block": {
-                "text": "",
-                "type": "text"
-              },
-              "index": 1,
-              "type": "content_block_start"
-            }
-          },
-          {
-            "event": "content_block_delta",
-            "data": {
-              "delta": {
                 "text": "rescued",
                 "type": "text_delta"
               },
-              "index": 1,
+              "index": 0,
               "type": "content_block_delta"
             }
           },
           {
             "event": "content_block_stop",
             "data": {
-              "index": 1,
+              "index": 0,
               "type": "content_block_stop"
             }
           },

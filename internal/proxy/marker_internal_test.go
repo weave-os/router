@@ -529,7 +529,7 @@ func TestSubscriptionTargetMarker_UnchangedModelKeepsRoutedMarker(t *testing.T) 
 }
 
 func TestSubscriptionTargetMarker_SwitchedModelIsWordedAsRescue(t *testing.T) {
-	ctx := context.WithValue(context.Background(), attemptTraceContextKey{}, traceOf(cortexAttempt("gpt-6-luna", cortexStatusError(529, `{}`, nil), turnrecord.TurnErrorRateLimited)))
+	ctx := context.WithValue(testHarnessCtx(), attemptTraceContextKey{}, traceOf(cortexAttempt("gpt-6-luna", cortexStatusError(529, `{}`, nil), turnrecord.TurnErrorRateLimited)))
 	picked := router.Decision{Model: "gpt-6-luna", Provider: "openai"}
 	target := router.Decision{Model: "gpt-6.1-sol", Provider: "openai"}
 	res := routingpolicy.TurnRoute{Decision: picked}
@@ -544,7 +544,7 @@ func TestSubscriptionTargetMarker_SwitchedModelIsWordedAsRescue(t *testing.T) {
 }
 
 func TestSubscriptionTargetMarker_RotationBackToPickRestoresRoutedMarker(t *testing.T) {
-	ctx := context.WithValue(context.Background(), attemptTraceContextKey{}, traceOf(cortexAttempt("gpt-6-luna", cortexStatusError(529, `{}`, nil), turnrecord.TurnErrorRateLimited)))
+	ctx := context.WithValue(testHarnessCtx(), attemptTraceContextKey{}, traceOf(cortexAttempt("gpt-6-luna", cortexStatusError(529, `{}`, nil), turnrecord.TurnErrorRateLimited)))
 	picked := router.Decision{Model: "gpt-6-luna", Provider: "openai"}
 	sibling := router.Decision{Model: "gpt-6.1-sol", Provider: "openai"}
 	res := routingpolicy.TurnRoute{Decision: picked, CallerModelPassthrough: true}
@@ -561,13 +561,13 @@ func TestSubscriptionTargetMarker_UndispatchedPickIsNotCalledOverloaded(t *testi
 	target := router.Decision{Model: "claude-opus-5-5", Provider: "anthropic"}
 	res := routingpolicy.TurnRoute{Decision: picked}
 
-	got := subscriptionTargetMarker(hmm.ServingPorts(), context.Background(), http.Header{}, res, picked, target, routingMarkerFor(res))
+	got := subscriptionTargetMarker(hmm.ServingPorts(), testHarnessCtx(), http.Header{}, res, picked, target, routingMarkerFor(res))
 	assert.Equal(t, "✦ **Weave Router** → claude-opus-5-5 · "+markerReasonSubscriptionCovered+"\n\n", got,
 		"a pick that was never dispatched did not fail, so the badge must not blame it")
 
 	failed := dispatch.TracedAttempt{Target: inference.Target{Provider: providers.ProviderOpenAI, CatalogID: "xiaomi/mimo-v2.6-pro"}, Err: errors.New("boom"),
 		Diagnosis: inference.AttemptDiagnosis{ErrorClass: string(turnrecord.TurnErrorUpstream5xx)}}
-	traced := context.WithValue(context.Background(), attemptTraceContextKey{}, traceOf(failed))
+	traced := context.WithValue(testHarnessCtx(), attemptTraceContextKey{}, traceOf(failed))
 	assert.Contains(t, subscriptionTargetMarker(hmm.ServingPorts(), traced, http.Header{}, res, picked, target, routingMarkerFor(res)), "switched after xiaomi/mimo-v2.6-pro",
 		"a pick that did fail is still named as the failed model")
 }
