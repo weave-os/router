@@ -1,6 +1,7 @@
 package translate_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -168,6 +169,9 @@ func TestResponsesWriter_BadgeClosesBeforeReasoningAndToolCall(t *testing.T) {
 
 func TestResponsesWriter_FooterOnlyAtFinishNotBeforeToolCall(t *testing.T) {
 	const footer = "\n\n_Weave Router feedback:_ `$rf +` good"
+	encodedFooterRaw, err := json.Marshal(footer)
+	require.NoError(t, err)
+	encodedFooter := string(encodedFooterRaw[1 : len(encodedFooterRaw)-1])
 
 	t.Run("tool turn omits footer from both pre-tool and post-tool messages", func(t *testing.T) {
 		rec := httptest.NewRecorder()
@@ -189,7 +193,26 @@ func TestResponsesWriter_FooterOnlyAtFinishNotBeforeToolCall(t *testing.T) {
 		}
 		require.NoError(t, w.Finalize())
 
-		assert.NotContains(t, rec.Body.String(), footer)
+		assert.NotContains(t, rec.Body.String(), encodedFooter)
+
+		frames := reasoningToResponsesDataFrames(rec.Body.String())
+		assertMonotonicSequenceAndClosedBeforeNext(t, frames)
+
+		var completed gjson.Result
+		for _, frame := range frames {
+			switch frame.Get("type").Str {
+			case "response.output_text.delta":
+				assert.NotContains(t, frame.Get("delta").Str, footer)
+			case "response.output_text.done":
+				assert.NotContains(t, frame.Get("text").Str, footer)
+			case "response.completed":
+				completed = frame.Get("response.output")
+			}
+		}
+		require.Equal(t, []string{"message", "function_call", "message"}, outputTypes(completed))
+		assert.Equal(t, "Running tool.", completed.Get("0.content.0.text").Str)
+		assert.Equal(t, "Read", completed.Get("1.name").Str)
+		assert.Equal(t, "Finished.", completed.Get("2.content.0.text").Str)
 	})
 
 	t.Run("tool-free stop turn still appends footer once at finish", func(t *testing.T) {
@@ -210,6 +233,8 @@ func TestResponsesWriter_FooterOnlyAtFinishNotBeforeToolCall(t *testing.T) {
 		}
 		require.NoError(t, w.Finalize())
 
+		assert.Contains(t, rec.Body.String(), encodedFooter)
+
 		frames := reasoningToResponsesDataFrames(rec.Body.String())
 		var completed gjson.Result
 		for _, frame := range frames {
@@ -219,5 +244,116 @@ func TestResponsesWriter_FooterOnlyAtFinishNotBeforeToolCall(t *testing.T) {
 		}
 		require.Equal(t, []string{"message"}, outputTypes(completed))
 		assert.Equal(t, "Answer."+footer, completed.Get("0.content.0.text").Str)
+	})
+}
+
+func TestResponsesWriter_ResetAttemptDropsStaleTextItems(t *testing.T) {
+	t.Run("closed and active text items from failed attempt do not leak into retry", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		w := translate.NewResponsesWriter(rec, "client-model")
+		require.NoError(t, w.Prelude(true))
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+
+		for _, chunk := range []string{
+			`data: {"choices":[{"index":0,"delta":{"content":"Stale preface."},"finish_reason":null}]}` + "\n\n",
+			`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_stale","type":"function","function":{"name":"Read","arguments":"{}"}}]},"finish_reason":null}]}` + "\n\n",
+			`data: {"choices":[{"index":0,"delta":{"content":"Stale tail."},"finish_reason":null}]}` + "\n\n",
+		} {
+			_, err := w.Write([]byte(chunk))
+			require.NoError(t, err)
+		}
+
+		w.ResetAttempt()
+		retryOffset := rec.Body.Len()
+
+		for _, chunk := range []string{
+			`data: {"choices":[{"index":0,"delta":{"content":"Fresh preface."},"finish_reason":null}]}` + "\n\n",
+			`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_fresh","type":"function","function":{"name":"Write","arguments":"{\"path\":\"b.go\"}"}}]},"finish_reason":null}]}` + "\n\n",
+			`data: {"choices":[{"index":0,"delta":{"content":"Fresh done."},"finish_reason":null}]}` + "\n\n",
+			`data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":6,"completion_tokens":4,"total_tokens":10}}` + "\n\n",
+			"data: [DONE]\n\n",
+		} {
+			_, err := w.Write([]byte(chunk))
+			require.NoError(t, err)
+		}
+		require.NoError(t, w.Finalize())
+
+		retryBody := rec.Body.String()[retryOffset:]
+		assert.NotContains(t, retryBody, "Stale preface.")
+		assert.NotContains(t, retryBody, "Stale tail.")
+
+		frames := reasoningToResponsesDataFrames(retryBody)
+		var addedIndices []int64
+		addedIDs := map[int64]string{}
+		var completed gjson.Result
+		for _, frame := range frames {
+			switch frame.Get("type").Str {
+			case "response.output_item.added":
+				idx := frame.Get("output_index").Int()
+				addedIndices = append(addedIndices, idx)
+				addedIDs[idx] = frame.Get("item.id").Str
+			case "response.completed":
+				completed = frame.Get("response.output")
+			}
+		}
+		require.Equal(t, []int64{0, 1, 2}, addedIndices, "retry output_index must restart cleanly at 0")
+		require.Equal(t, []string{"message", "function_call", "message"}, outputTypes(completed))
+		assert.Equal(t, "Fresh preface.", completed.Get("0.content.0.text").Str)
+		assert.Equal(t, "Write", completed.Get("1.name").Str)
+		assert.Equal(t, "Fresh done.", completed.Get("2.content.0.text").Str)
+		for pos, item := range completed.Array() {
+			assert.Equal(t, addedIDs[int64(pos)], item.Get("id").Str, "completed output[%d] id must match retry output_index %d", pos, pos)
+		}
+	})
+
+	t.Run("multiple closed text items from failed attempt do not collide with retry output_index", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		w := translate.NewResponsesWriter(rec, "client-model")
+		require.NoError(t, w.Prelude(true))
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+
+		for _, chunk := range []string{
+			`data: {"choices":[{"index":0,"delta":{"content":"Stale one."},"finish_reason":null}]}` + "\n\n",
+			`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"Read","arguments":"{}"}}]},"finish_reason":null}]}` + "\n\n",
+			`data: {"choices":[{"index":0,"delta":{"content":"Stale two."},"finish_reason":null}]}` + "\n\n",
+			`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"call_2","type":"function","function":{"name":"Write","arguments":"{}"}}]},"finish_reason":null}]}` + "\n\n",
+		} {
+			_, err := w.Write([]byte(chunk))
+			require.NoError(t, err)
+		}
+
+		w.ResetAttempt()
+		retryOffset := rec.Body.Len()
+
+		for _, chunk := range []string{
+			`data: {"choices":[{"index":0,"delta":{"content":"Clean answer."},"finish_reason":null}]}` + "\n\n",
+			`data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":4,"completion_tokens":2,"total_tokens":6}}` + "\n\n",
+			"data: [DONE]\n\n",
+		} {
+			_, err := w.Write([]byte(chunk))
+			require.NoError(t, err)
+		}
+		require.NoError(t, w.Finalize())
+
+		retryBody := rec.Body.String()[retryOffset:]
+		assert.NotContains(t, retryBody, "Stale one.")
+		assert.NotContains(t, retryBody, "Stale two.")
+
+		frames := reasoningToResponsesDataFrames(retryBody)
+		var addedIndices []int64
+		var completed gjson.Result
+		for _, frame := range frames {
+			switch frame.Get("type").Str {
+			case "response.output_item.added":
+				addedIndices = append(addedIndices, frame.Get("output_index").Int())
+			case "response.completed":
+				completed = frame.Get("response.output")
+			}
+		}
+		require.Equal(t, []int64{0}, addedIndices, "retry output_index must restart cleanly at 0")
+		require.Equal(t, []string{"message"}, outputTypes(completed))
+		assert.Equal(t, "Clean answer.", completed.Get("0.content.0.text").Str)
 	})
 }

@@ -550,7 +550,6 @@ type responsesTextItem struct {
 	outputIndex int
 	openedPart  bool
 	text        strings.Builder
-	closed      bool
 }
 
 type responsesToolItem struct {
@@ -679,6 +678,8 @@ func (t *ResponsesWriter) ResetAttempt() {
 	t.completedEmitted = false
 	t.nativeEmptyRejected = false
 	t.finishReason = ""
+	t.textItems = nil
+	t.activeTextItem = nil
 	t.toolItems = map[int]*responsesToolItem{}
 	t.pendingReasoning.Reset()
 	t.reasoningItems = nil

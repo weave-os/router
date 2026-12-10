@@ -45,7 +45,6 @@ func (t *ResponsesWriter) closeActiveTextItem(appendFooter bool) error {
 	if err := t.emitMessageItemDone(item); err != nil && len(t.toolMappings) > 0 {
 		return err
 	}
-	item.closed = true
 	t.activeTextItem = nil
 	return nil
 }
