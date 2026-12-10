@@ -39,11 +39,25 @@ conversations receive promotions or roster rollback. See
 [SERVING_CONTROL.md](SERVING_CONTROL.md#shared-code-cohorts-and-roster-configuration-selection-v3)
 for schema, retention and reader-rollout requirements.
 
-Rosters come from the admitted serving selection, not a boot file. The local
+Rosters come from the admitted serving selection, not a boot file. The plain local
 compose stack serves the same runtime from the stub's read-only serving
 registry directory (`ROUTER_SERVING_REGISTRY_URI` set to a local path). The
 legacy `ROUTER_POLICY_ENVIRONMENT` lane-head reader remains, local-dev only, for
-`make up-hmm` until a public v5 classifier package exists; managed boot refuses it. With no serving target or release, HMM strategies return HTTP 503.
+`make up-hmm` until a public v5 classifier package exists; managed boot refuses it.
+The `make up-hmm` overlay disables `ROUTER_SERVING_TARGET` and sets
+`ROUTER_POLICY_RELEASE_DIR=/policy/releases`. Before Compose starts, the
+host-side `scripts/stage_hmm_policy.py` reads the existing `stable` lane for
+`ROUTER_POLICY_ENVIRONMENT` (`staging-01` or `prod-01`) from the operator's
+`WEAVE_REGISTRY_URI`. It uses a host `gcloud storage cat --impersonate-service-account` invocation,
+downloads only the lane head, its release, and its selection policy, and
+verifies the release/policy SHA-256 references. It prints the SHA-256 of the
+exact lane-head bytes fetched; Make passes it as
+`ROUTER_POLICY_RELEASE_HEAD_SHA256`. The Router checks this pin before
+decoding the staged `head.json`. The container mounts the staged directory
+read-only and receives no GCS credential or registry client. If the environment or registry
+is invalid, staging stops before Compose starts; if the staged directory is
+missing or tampered with, the router refuses to boot. The shared GCS fallback
+is not used by this path.
 
 Per decision: Go's deterministic pick serves (reason suffixed `:go_selection`)
 and the sidecar's classifier label/confidence is kept. Explicit force-cluster

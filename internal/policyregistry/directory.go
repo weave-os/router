@@ -28,9 +28,28 @@ type DirectoryRegistry struct {
 }
 
 func NewDirectoryRegistry(dir, classifierURL string) (*DirectoryRegistry, error) {
+	return newDirectoryRegistry(dir, classifierURL, "")
+}
+
+// NewDirectoryRegistryWithPinnedHead loads a local policy directory only when
+// its lane-head bytes match a digest captured by the trusted staging process.
+func NewDirectoryRegistryWithPinnedHead(dir, classifierURL, expectedHeadSHA256 string) (*DirectoryRegistry, error) {
+	if !ValidDigest(expectedHeadSHA256) {
+		return nil, errors.New("local lane head pin is not a valid SHA-256 digest")
+	}
+	return newDirectoryRegistry(dir, classifierURL, expectedHeadSHA256)
+}
+
+func newDirectoryRegistry(dir, classifierURL, expectedHeadSHA256 string) (*DirectoryRegistry, error) {
 	payload, err := readLocalObject(filepath.Join(dir, directoryHeadFile))
 	if err != nil {
 		return nil, err
+	}
+	if expectedHeadSHA256 != "" {
+		actual := Digest(payload)
+		if actual != expectedHeadSHA256 {
+			return nil, fmt.Errorf("local lane head does not match staged digest: got %s, want %s", actual, expectedHeadSHA256)
+		}
 	}
 	var probe LaneHead
 	if err := StrictDecode(payload, &probe); err != nil {
