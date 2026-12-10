@@ -41,6 +41,10 @@ func MessagesHandler(svc MessagesProxy, authSvc *auth.Service, vocab ingress.Err
 		if err != nil {
 			return
 		}
+		if name, invalid := toolMissingInputSchema(body); invalid {
+			writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", "tool "+name+" is missing input_schema")
+			return
+		}
 
 		msgs := gjson.GetBytes(body, "messages")
 		log.Debug("inbound anthropic request",
@@ -167,6 +171,32 @@ func logOversizeBody(log *slog.Logger, r *http.Request) {
 		"client_session_id", r.Header.Get("X-Claude-Code-Session-Id"),
 		"user_agent", r.UserAgent(),
 	)
+}
+
+func toolMissingInputSchema(body []byte) (string, bool) {
+	tools := gjson.GetBytes(body, "tools")
+	if !tools.IsArray() {
+		return "", false
+	}
+	missing := ""
+	tools.ForEach(func(_, tool gjson.Result) bool {
+		if !toolTypeNeedsInputSchema(tool.Get("type").String()) {
+			return true
+		}
+		if schema := tool.Get("input_schema"); schema.Exists() && schema.IsObject() {
+			return true
+		}
+		missing = tool.Get("name").String()
+		if missing == "" {
+			missing = "(unnamed)"
+		}
+		return false
+	})
+	return missing, missing != ""
+}
+
+func toolTypeNeedsInputSchema(toolType string) bool {
+	return toolType == "" || toolType == "custom"
 }
 
 func writeAnthropicError(c *gin.Context, status int, errType, message string) {
