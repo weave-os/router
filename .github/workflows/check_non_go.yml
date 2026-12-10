@@ -19,17 +19,57 @@ jobs:
           # both exact event SHAs are locally available without fetching a fork.
           fetch-depth: 0
 
-      - name: Test changed non-Go file discovery
-        run: bash scripts/changed_non_go_files_test.sh
+      # The selector that decides whether ShellCheck, Ruff and the frontend
+      # checks run must not be editable by the pull request it gates, or a diff
+      # could report "nothing changed" and skip its own checks (#2948). Run the
+      # base revision's selector and its regression test from a base worktree; a
+      # missing trusted selector turns every check ON instead of off.
+      - name: Stage selectors from the base revision
+        id: trusted-base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -z "$BASE_SHA" ]; then
+            echo "dir=$GITHUB_WORKSPACE" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          dir="$RUNNER_TEMP/trusted-base"
+          rm -rf "$dir"
+          if git worktree add --detach --quiet "$dir" "$BASE_SHA"; then
+            echo "dir=$dir" >>"$GITHUB_OUTPUT"
+          else
+            echo "::warning::Could not stage base revision $BASE_SHA; gating every check ON"
+          fi
+
+      - name: Test the trusted changed non-Go file discovery
+        env:
+          TRUSTED_BASE: ${{ steps.trusted-base.outputs.dir }}
+        run: |
+          if [ -n "$TRUSTED_BASE" ] && [ -f "$TRUSTED_BASE/scripts/changed_non_go_files_test.sh" ]; then
+            ( cd "$TRUSTED_BASE" && bash scripts/changed_non_go_files_test.sh )
+          fi
 
       - name: Find changed non-Go files
         id: changes
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          TRUSTED_BASE: ${{ steps.trusted-base.outputs.dir }}
         run: |
           files_dir="$RUNNER_TEMP/changed-non-go"
-          scripts/changed_non_go_files.sh "$BASE_SHA" "$HEAD_SHA" "$files_dir"
+          if [ -z "$TRUSTED_BASE" ] || [ ! -f "$TRUSTED_BASE/scripts/changed_non_go_files.sh" ]; then
+            # No trusted selector: turn every check ON rather than skip them.
+            echo "Trusted changed-file selector unavailable; gating every check ON"
+            echo "typescript_frontend=true" >>"$GITHUB_OUTPUT"
+            echo "typescript_pi=true" >>"$GITHUB_OUTPUT"
+            echo "shell=true" >>"$GITHUB_OUTPUT"
+            echo "python=true" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Run the trusted selector, but keep the head checkout as the working
+          # directory: the selector tests each changed path with `[[ -f ]]`, so a
+          # file the pull request adds only exists under the head checkout.
+          bash "$TRUSTED_BASE/scripts/changed_non_go_files.sh" "$BASE_SHA" "$HEAD_SHA" "$files_dir"
 
           test -f "$files_dir/typescript-frontend" && echo "typescript_frontend=true" >>"$GITHUB_OUTPUT" || true
           test -f "$files_dir/typescript-pi" && echo "typescript_pi=true" >>"$GITHUB_OUTPUT" || true

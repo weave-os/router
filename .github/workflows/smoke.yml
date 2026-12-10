@@ -52,8 +52,34 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Test isolated smoke orchestration without starting Docker
-        run: python3 -m unittest discover -s scripts/smoke -p 'test_*.py' -v
+      # The smoke selector and its test must come from the base revision, not the
+      # pull request checkout: a diff that edits the selector could report "smoke
+      # not selected" and skip the check that would classify it (#2948). Run both
+      # from a base worktree; a missing trusted selector selects smoke (ON).
+      - name: Stage selectors from the base revision
+        id: trusted-base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -z "$BASE_SHA" ]; then
+            echo "dir=$GITHUB_WORKSPACE" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          dir="$RUNNER_TEMP/trusted-base"
+          rm -rf "$dir"
+          if git worktree add --detach --quiet "$dir" "$BASE_SHA"; then
+            echo "dir=$dir" >>"$GITHUB_OUTPUT"
+          else
+            echo "::warning::Could not stage base revision $BASE_SHA; selecting smoke"
+          fi
+
+      - name: Test the trusted smoke orchestration without starting Docker
+        env:
+          TRUSTED_BASE: ${{ steps.trusted-base.outputs.dir }}
+        run: |
+          if [ -n "$TRUSTED_BASE" ] && [ -d "$TRUSTED_BASE/scripts/smoke" ]; then
+            ( cd "$TRUSTED_BASE" && python3 -m unittest discover -s scripts/smoke -p 'test_*.py' -v )
+          fi
 
       - name: Select suites using the local agent validation contract
         id: select
@@ -61,11 +87,21 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          TRUSTED_BASE: ${{ steps.trusted-base.outputs.dir }}
         run: |
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             echo "smoke=true" >> "$GITHUB_OUTPUT"
           else
-            SELECTED=$(python3 scripts/agent_checks.py selected smoke --base "$BASE_SHA" --head "$HEAD_SHA")
+            if [ -z "$TRUSTED_BASE" ] || [ ! -f "$TRUSTED_BASE/scripts/agent_checks.py" ]; then
+              # No trusted selector: select smoke rather than skip it.
+              echo "Trusted smoke selector unavailable; selecting smoke"
+              echo "smoke=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            # agent_checks.py resolves the repo root from its own path, so the
+            # trusted path is enough; the base worktree shares this repository's
+            # object database and can diff both event SHAs.
+            SELECTED=$(python3 "$TRUSTED_BASE/scripts/agent_checks.py" selected smoke --base "$BASE_SHA" --head "$HEAD_SHA")
             echo "smoke=$SELECTED" >> "$GITHUB_OUTPUT"
           fi
 

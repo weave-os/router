@@ -41,6 +41,35 @@ jobs:
           # the Go classifier needs both exact pull-request event SHAs.
           fetch-depth: 0
 
+      # A pull_request run checks out and executes the pull request's merge ref,
+      # so a script that decides whether a gated check runs is controlled by the
+      # diff it gates: editing the selector to report "nothing changed" would skip
+      # the checks that would classify the edit (#2948). Run the selectors from
+      # the base revision instead, so a selector change only takes effect once
+      # merged and reviewed. A base worktree gives every selector a real repo
+      # root; on push/workflow_dispatch there is no base and the trusted main
+      # checkout is used directly.
+      - name: Stage selectors from the base revision
+        id: trusted-base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -z "$BASE_SHA" ]; then
+            # Push and workflow_dispatch: the checkout is already the merged
+            # default branch, which is trusted.
+            echo "dir=$GITHUB_WORKSPACE" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          dir="$RUNNER_TEMP/trusted-base"
+          rm -rf "$dir"
+          # Leave the output unset if staging fails: callers gate their checks ON
+          # rather than fall back to the pull request's own selector.
+          if git worktree add --detach --quiet "$dir" "$BASE_SHA"; then
+            echo "dir=$dir" >>"$GITHUB_OUTPUT"
+          else
+            echo "::warning::Could not stage base revision $BASE_SHA; gating required checks ON"
+          fi
+
       - name: Detect component changes
         id: filter
         uses: dorny/paths-filter@v3
@@ -70,13 +99,37 @@ jobs:
               - '.github/workflows/**'
 
       # Push and workflow_dispatch runs have no base SHA, so the classifier
-      # gates the Go checks ON for them.
+      # gates the Go checks ON for them. The trusted checkout runs the base
+      # revision's classifier, never the pull request's.
       - name: Classify Go relevance
         id: go-relevance
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: scripts/go_ci_relevance.sh changed "$BASE_SHA" "$HEAD_SHA" >>"$GITHUB_OUTPUT"
+          TRUSTED_BASE: ${{ steps.trusted-base.outputs.dir }}
+        run: |
+          if [ -z "$TRUSTED_BASE" ] || [ ! -f "$TRUSTED_BASE/scripts/go_ci_relevance.sh" ]; then
+            # No trusted classifier: gate the checks ON rather than skip them.
+            echo "Trusted Go relevance classifier unavailable; gating Go checks ON"
+            echo "go_changed=true" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          bash "$TRUSTED_BASE/scripts/go_ci_relevance.sh" changed "$BASE_SHA" "$HEAD_SHA" >>"$GITHUB_OUTPUT"
+
+      # Selector regression tests run from the trusted base copy, so a pull
+      # request cannot disable the test it is supposed to fail by editing it.
+      # When the base revision could not be staged, the classification above has
+      # already gated the Go checks ON, so there is nothing to test here.
+      - name: Test the Go CI relevance and evidence classifiers
+        env:
+          TRUSTED_BASE: ${{ steps.trusted-base.outputs.dir }}
+        run: |
+          if [ -z "$TRUSTED_BASE" ] || [ ! -f "$TRUSTED_BASE/scripts/go_ci_relevance_test.sh" ]; then
+            echo "Trusted selector tests unavailable; Go checks were gated ON above"
+            exit 0
+          fi
+          ( cd "$TRUSTED_BASE" && bash scripts/go_ci_relevance_test.sh )
+          ( cd "$TRUSTED_BASE" && bash scripts/go_ci_evidence_test.sh )
 
       # A squash merge whose tree and parent tree match the merged pull
       # request's tested merge commit reuses that run's Go checks.
@@ -137,11 +190,9 @@ jobs:
           go-version: '1.26.10'
           cache-dependency-path: go.sum
 
-      - name: Test the Go CI relevance classifier
-        run: bash scripts/go_ci_relevance_test.sh
-
-      - name: Test the Go CI evidence reuse check
-        run: bash scripts/go_ci_evidence_test.sh
+      # The selector regression tests live in the always-on Classify changed
+      # paths job and run from the trusted base revision, so a pull request
+      # cannot neutralize them by editing the checks below it.
 
       - name: Install golang-migrate
         run: |
