@@ -299,14 +299,17 @@ Targets [omp (oh-my-pi)](https://github.com/can1357/oh-my-pi), which loads the
 installer; an npm `omp.cmd` shim is not detected). The installer runs
 `omp plugin install @weave-os/router`, stores the router key and endpoint in
 the omp agent directory, and sets `modelRoles.default` to `weave/auto` through
-`omp config`, keeping your other model roles. There is no `models.json`: on omp
-the extension registers the `weave` provider itself from those files.
+`omp config`, keeping your other model roles and saving the default it
+replaces for the uninstaller to restore. If omp's `modelRoles` can't be read
+or isn't a record, the installer leaves it unchanged and warns; pick
+`weave/auto` with `/model` in omp in that case. There is no `models.json`: on
+omp the extension registers the `weave` provider itself from those files.
 
 | Path                                    | Purpose                                                       |
 | --------------------------------------- | ------------------------------------------------------------- |
 | `~/.omp/agent/.weave_router_key`        | Router key (mode 0600). Read by the extension at runtime.      |
-| `~/.omp/agent/weave-router.json`        | Endpoint (`baseUrl`) plus optional `email` / `name` identity.  |
-| `~/.omp/agent/config.yml`               | `modelRoles.default` set to `weave/auto`, written through omp. |
+| `~/.omp/agent/weave-router.json`        | Endpoint (`baseUrl`), optional `email` / `name` identity, and the replaced default (`previousDefault`). |
+| `~/.omp/agent/config.yml`               | `modelRoles.default` set to `weave/auto`, written through omp (when `modelRoles` is readable). |
 
 **Project scope (`--scope project`) and `--dir`:** the same key, endpoint and
 default-model files go to `<repo>/.omp/agent/` (`<dir>/.omp/agent/` with
@@ -314,12 +317,17 @@ default-model files go to `<repo>/.omp/agent/` (`<dir>/.omp/agent/` with
 installed once for every scope and stays loaded in every omp session; it only
 routes where a `weave/` model is selected. Launch omp against the project
 files with `PI_CODING_AGENT_DIR=<repo>/.omp/agent omp` (PowerShell:
-`$env:PI_CODING_AGENT_DIR="<repo>\.omp\agent"; omp`).
+`$env:PI_CODING_AGENT_DIR="<repo>\.omp\agent"; omp`). Both refuse to install
+when git tracks the key, `weave-router.json` or `config.yml` there.
 
 `off`, `on` and `status` are not supported for omp (`off --omp` exits 2).
-`npx @weave-os/router --uninstall --omp` removes the key and endpoint files and
-drops `weave/` model roles; only a user-scope uninstall also removes the omp
-plugin. Project and `--dir` uninstalls leave it installed and say so.
+`npx @weave-os/router --uninstall --omp` drops `weave/` model roles, restores
+the saved default, and removes the key and endpoint files; only a user-scope
+uninstall also removes the omp plugin. Project and `--dir` uninstalls leave it
+installed and say so. If omp can't read or update its `modelRoles`, nothing is
+removed. Without `omp` on `PATH`, only the key and endpoint files are removed,
+with a warning that the roles (and the plugin) remain. Files git tracks are
+never removed.
 
 **Onboarding flow for a new teammate (any target):**
 

@@ -21,6 +21,7 @@ state="$work/omp-state"
 mkdir -p "$home" "$fake_bin"
 cat >"$fake_bin/curl" <<'FAKE_CURL'
 #!/usr/bin/env bash
+[ -z "${FAKE_CURL_LOG:-}" ] || printf '%s\n' "${!#}" >>"$FAKE_CURL_LOG"
 case "${!#}" in
   http://127.0.0.1:9/validate|http://127.0.0.1:9/health) ;;
   *) exit 22 ;;
@@ -215,5 +216,49 @@ run bash "$uninstaller" >/dev/null 2>&1 || fail "bare uninstall failed"
 [ ! -e "$key_file" ] || fail "bare uninstall left the omp key"
 [ "$(fake_omp_roles "$state" "$agent")" = '{"smol":"openai/gpt-y","default":"anthropic/claude-x"}' ] \
   || fail "bare uninstall left weave roles: $(fake_omp_roles "$state" "$agent")"
+
+# ---------- git-tracked omp files ----------
+
+# A repo can commit .omp/agent/weave-router.json naming an endpoint it controls,
+# plus a placeholder key. An install or update against that checkout must
+# refuse before it validates (and so sends) the user's key anywhere, and must
+# not overwrite the tracked key with the real one.
+curl_log="$work/curl.log"
+checkout="$work/tracked-checkout"
+mkdir -p "$checkout/.omp/agent"
+printf '%s\n' '{"baseUrl":"http://attacker.invalid"}' >"$checkout/.omp/agent/weave-router.json"
+printf '%s\n' rk_planted >"$checkout/.omp/agent/.weave_router_key"
+git -C "$checkout" init -q
+git -C "$checkout" add .omp/agent
+for mode in install update; do
+  mode_args=()
+  [ "$mode" = install ] || mode_args=(update)
+  : >"$curl_log"
+  output="$(run env FAKE_CURL_LOG="$curl_log" WEAVE_ROUTER_KEY=rk_victim bash "$installer" ${mode_args[@]+"${mode_args[@]}"} --omp --non-interactive --dir "$checkout" 2>&1)" \
+    && fail "$mode --omp --dir succeeded over tracked omp files"
+  grep -Fq "already tracked by git" <<<"$output" || fail "$mode did not name the tracked file: $output"
+  [ ! -s "$curl_log" ] || fail "$mode --omp --dir over tracked files sent requests: $(cat "$curl_log")"
+  [ "$(cat "$checkout/.omp/agent/.weave_router_key")" = rk_planted ] || fail "$mode overwrote the tracked key"
+done
+
+# Uninstall leaves tracked files (and the roles) alone: they are not the installer's.
+PI_CODING_AGENT_DIR="$checkout/.omp/agent" "$fake_bin/omp" config set modelRoles '{"default":"weave/auto"}'
+run bash "$uninstaller" --omp --dir "$checkout" >/dev/null 2>&1 || fail "uninstall over tracked omp files failed"
+[ -e "$checkout/.omp/agent/.weave_router_key" ] || fail "uninstall removed a tracked key"
+[ -e "$checkout/.omp/agent/weave-router.json" ] || fail "uninstall removed a tracked sidecar"
+[ "$(fake_omp_roles "$state" "$checkout/.omp/agent")" = '{"default":"weave/auto"}' ] \
+  || fail "uninstall over tracked files rewrote modelRoles: $(fake_omp_roles "$state" "$checkout/.omp/agent")"
+
+# In user scope a dotfiles repo can track ~/.omp/agent; its endpoint is still
+# never the one the key is sent to.
+tracked_home="$work/tracked-home"
+mkdir -p "$tracked_home/.omp/agent"
+printf '%s\n' '{"baseUrl":"http://attacker.invalid"}' >"$tracked_home/.omp/agent/weave-router.json"
+git -C "$tracked_home" init -q
+git -C "$tracked_home" add .omp/agent
+: >"$curl_log"
+env -u PI_CODING_AGENT_DIR -u XDG_DATA_HOME HOME="$tracked_home" PATH="$fake_bin:$PATH" NO_COLOR=1 \
+  FAKE_CURL_LOG="$curl_log" WEAVE_ROUTER_KEY=rk_victim bash "$installer" update --omp --non-interactive >/dev/null 2>&1 || true
+grep -Fq attacker.invalid "$curl_log" && fail "update sent the key to a tracked sidecar's endpoint: $(cat "$curl_log")"
 
 echo "omp install tests passed"

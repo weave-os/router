@@ -1552,7 +1552,7 @@ write_omp_router_config() {
       return 1
     fi
   fi
-  if [ -f "$dir/weave-router.json" ]; then
+  if omp_file_is_own "$dir/weave-router.json"; then
     previous="$(jq -r '.previousDefault | strings' "$dir/weave-router.json" 2>/dev/null | tr -d '\r' || true)"
   fi
   local sidecar_tmp
@@ -3448,6 +3448,15 @@ key_source_is_own() {
   return 0
 }
 
+# omp_file_is_own is key_source_is_own without the user/--dir carve-out: omp's
+# sidecar names the endpoint the router key is sent to, so a sidecar or key file
+# git tracks came from a repo, not from this user's install, in any scope.
+omp_file_is_own() {
+  key_source_is_own "$1" || return 1
+  command -v git >/dev/null 2>&1 || return 0
+  ! git -C "$(dirname "$1")" ls-files --error-unmatch -- "$1" >/dev/null 2>&1
+}
+
 # read_codex_key prints the router key out of Codex's config.toml, or nothing.
 # Scoped to the managed block so a key-shaped string the user wrote elsewhere in
 # the file is never adopted. awk rather than jq on purpose: the Codex path is the
@@ -3504,7 +3513,7 @@ read_pi_key() {
 # read_omp_key prints the router key this omp install already has: the key file
 # the @weave-os/router extension reads at runtime. omp keeps no second copy.
 read_omp_key() {
-  key_source_is_own "$omp_key_file" || return 0
+  omp_file_is_own "$omp_key_file" || return 0
   tr -d '[:space:]' <"$omp_key_file" 2>/dev/null || true
 }
 
@@ -3630,7 +3639,7 @@ read_installed_header() {
     omp)
       # The sidecar holds identity as plain fields; the extension turns them
       # into these same headers.
-      key_source_is_own "$omp_config_file" || return 0
+      omp_file_is_own "$omp_config_file" || return 0
       case "$header" in
         X-Weave-User-Email) value="$(json_get "$omp_config_file" '.email')" ;;
         X-Weave-User-Name)  value="$(json_get "$omp_config_file" '.name')" ;;
@@ -3762,7 +3771,7 @@ resolve_installed_endpoint() {
       fi
       ;;
     omp)
-      if key_source_is_own "$omp_config_file"; then
+      if omp_file_is_own "$omp_config_file"; then
         found="$(json_get "$omp_config_file" '.baseUrl')"
       fi
       found="${found%/}"
@@ -8595,17 +8604,20 @@ fi
 # ---------- omp install path (dispatch + exit before the Claude-only writes) ----------
 
 if [ "$target" = "omp" ]; then
-  # Project scope: the agent dir carries the router key (and omp's sessions).
-  # A .gitignore entry cannot hide a file git already tracks, so refuse those
-  # before anything is written, then ignore the dir, anchored in the directory
-  # that contains .omp.
-  if [ "$scope" = "project" ] && [ -z "$install_dir" ] && [ -n "${git_root:-}" ]; then
+  # Project scope and --dir: the agent dir carries the router key (and omp's
+  # sessions), and omp config set rewrites its config.yml. A .gitignore entry
+  # cannot hide a file git already tracks, so refuse those before anything is
+  # written or the key is validated. Project scope then ignores the dir,
+  # anchored in the directory that contains .omp.
+  if [ "$scope" = "project" ] || [ -n "$install_dir" ]; then
     for omp_tracked in "$omp_key_file" "$omp_config_file" "$omp_dir/config.yml"; do
-      if git -C "$git_root" ls-files --error-unmatch -- "$omp_tracked" >/dev/null 2>&1; then
+      if git -C "$(dirname "$(dirname "$omp_dir")")" ls-files --error-unmatch -- "$omp_tracked" >/dev/null 2>&1; then
         err "$omp_tracked is already tracked by git and may expose credentials. Untrack it (git rm --cached) before installing."
         exit 1
       fi
     done
+  fi
+  if [ "$scope" = "project" ] && [ -z "$install_dir" ] && [ -n "${git_root:-}" ]; then
     gitignore="$(dirname "$(dirname "$omp_dir")")/.gitignore"
     refuse_if_symlink "$gitignore"
     if [ ! -f "$gitignore" ] || ! grep -qxF ".omp/agent/" "$gitignore"; then

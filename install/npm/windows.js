@@ -59,14 +59,17 @@ async function main() {
   const omp = options.mode === "install" && target === "omp" ? requireOmp() : null;
 
   if (options.mode === "uninstall") {
-    uninstall(paths, target, options.scope === "user" && !options.explicitDirectory);
+    // A tracked omp key or endpoint came from a repo, not from this installer, which refuses to write over one.
+    const trackedOmpPaths = target === "omp" ? await gitTrackedPaths(root, ompAgentFiles) : new Set();
+    uninstall(paths, target, options.scope === "user" && !options.explicitDirectory, trackedOmpPaths);
     console.log(`Weave Router removed from ${target} settings.`);
     return;
   }
-  // Files git tracks are never this user's own: project scope refuses them, and an omp --dir or user install ignores a tracked endpoint or key.
+  // Files git tracks are never this user's own: project scope and an omp --dir install refuse them, and an omp user install ignores a tracked endpoint or key.
   const trackedConfigPaths = options.scope === "project"
     ? await ensureProjectFilesPrivate(root, target)
-    : target === "omp" ? await gitTrackedPaths(root, [".omp/agent/weave-router.json", ".omp/agent/.weave_router_key"]) : new Set();
+    : target === "omp" ? await gitTrackedPaths(root, ompAgentFiles) : new Set();
+  if (target === "omp" && options.explicitDirectory) refuseTrackedFiles(root, ompAgentFiles, trackedConfigPaths);
 
   // A rerun without --base-url keeps an omp install on the router it was set up for, so a self-hosted key never goes to the hosted default.
   const baseUrl = (options.baseUrl || (target === "omp" ? installedOmpBaseUrl(paths, trackedConfigPaths) : "") || defaultBaseUrl).replace(/\/+$/, "");
@@ -200,20 +203,22 @@ function configPaths(root, target, scope, directory) {
   return { config: path.join(piRoot, "models.json"), settings: path.join(piRoot, "settings.json"), state: path.join(piRoot, ".weave-router-state.json") };
 }
 
+// omp's agent files under the install root: the key and endpoint this installer writes, and the config.yml omp config set rewrites.
+const ompAgentFiles = [".omp/agent/weave-router.json", ".omp/agent/.weave_router_key", ".omp/agent/config.yml"];
+
 async function ensureProjectFilesPrivate(root, target) {
   const projectConfigPaths = {
     claude: [".claude/settings.local.json", ".claude/.weave-router-state.json"],
     codex: [".codex/config.toml", ".codex/.weave-router-state.json"],
     opencode: ["opencode.json", ".weave-parked.json"],
     pi: [".pi/models.json", ".pi/settings.json", ".pi/.weave-router-state.json"],
-    omp: [".omp/agent/weave-router.json", ".omp/agent/.weave_router_key", ".omp/agent/config.yml"],
+    omp: ompAgentFiles,
   }[target];
   const gitignoreEntries = target === "omp" ? [".omp/agent/"] : projectConfigPaths;
   const gitignorePath = path.join(root, ".gitignore");
   refuseSymlink(gitignorePath);
   const trackedProjectPaths = await gitTrackedPaths(root, [...projectConfigPaths, ".claude/settings.json"]);
-  const trackedFiles = projectConfigPaths.filter((configPath) => trackedProjectPaths.has(path.join(root, configPath)));
-  if (trackedFiles.length) throw new Error(`Project config is already tracked by git and may expose credentials: ${trackedFiles.join(", ")}. Untrack it before installing.`);
+  refuseTrackedFiles(root, projectConfigPaths, trackedProjectPaths);
   const existingEntries = fs.existsSync(gitignorePath) ? fs.readFileSync(gitignorePath, "utf8").split(/\r?\n/) : [];
   const missingEntries = gitignoreEntries.filter((entry) => !existingEntries.includes(entry));
   if (missingEntries.length) {
@@ -221,6 +226,12 @@ async function ensureProjectFilesPrivate(root, target) {
     fs.appendFileSync(gitignorePath, `${existingEntries.length && existingEntries.at(-1) ? "\n" : ""}${missingEntries.join("\n")}\n`);
   }
   return trackedProjectPaths;
+}
+
+// Throws before anything is written when git tracks one of relativePaths: a .gitignore entry cannot hide a tracked file.
+function refuseTrackedFiles(root, relativePaths, trackedPaths) {
+  const trackedFiles = relativePaths.filter((configPath) => trackedPaths.has(path.join(root, configPath)));
+  if (trackedFiles.length) throw new Error(`Config is already tracked by git and may expose credentials: ${trackedFiles.join(", ")}. Untrack it before installing.`);
 }
 
 // Absolute paths the git repo enclosing root tracks, covering at least relativePaths (relative to root); empty outside a repo.
@@ -512,7 +523,7 @@ function installOmp(paths, baseUrl, key, email, omp, userScope) {
   }
 }
 
-function uninstall(paths, target, userScope) {
+function uninstall(paths, target, userScope, trackedOmpPaths) {
   if (target === "claude") {
     if (!fs.existsSync(paths.config) && !fs.existsSync(paths.localConfig || "")) return;
     const settings = readJson(paths.config);
@@ -589,8 +600,11 @@ function uninstall(paths, target, userScope) {
     fs.rmSync(paths.parked, { force: true });
   } else if (target === "omp") {
     // Roles are cleaned (and the saved default restored) before anything is removed; a failure aborts so a rerun can finish.
-    // With neither marker present the roles are not this installer's to touch, but a user-scope run still removes the global plugin.
-    const installed = fs.existsSync(paths.config) || fs.existsSync(paths.keyFile);
+    // A tracked key or endpoint is not this installer's: it is left in place and does not count as an install.
+    // With no file of the installer's present the roles are not its to touch, but a user-scope run still removes the global plugin.
+    const ownFiles = [paths.keyFile, paths.config].filter((filePath) => fs.existsSync(filePath) && !trackedOmpPaths.has(filePath));
+    for (const filePath of [paths.keyFile, paths.config].filter((trackedPath) => trackedOmpPaths.has(trackedPath))) console.warn(`Left ${filePath} in place: git tracks it, so this installer did not write it.`);
+    const installed = ownFiles.length > 0;
     const omp = findOmp();
     if (installed && omp) {
       let roles;
@@ -600,7 +614,7 @@ function uninstall(paths, target, userScope) {
         throw new Error(`Could not read omp's modelRoles (${error.message}); nothing was removed. Fix omp's config, then re-run the uninstall.`);
       }
       const remainingRoles = Object.fromEntries(Object.entries(roles).filter(([, model]) => !(typeof model === "string" && model.startsWith("weave/"))));
-      const previousDefault = readJson(paths.config).previousDefault;
+      const previousDefault = ownFiles.includes(paths.config) ? readJson(paths.config).previousDefault : undefined;
       if (typeof previousDefault === "string" && typeof roles.default === "string" && roles.default.startsWith("weave/")) remainingRoles.default = previousDefault;
       if (JSON.stringify(remainingRoles) !== JSON.stringify(roles)) {
         try {
@@ -629,8 +643,7 @@ function uninstall(paths, target, userScope) {
     if (!omp && (installed || userScope)) console.warn("Warning: 'omp' not found on PATH; modelRoles.default may still name weave/auto" + (userScope ? " and the Weave plugin was not uninstalled." : "."));
     if (!installed) return;
     if (!userScope) console.log("The global omp plugin was left installed; run 'omp plugin uninstall' to remove it.");
-    fs.rmSync(paths.keyFile, { force: true });
-    fs.rmSync(paths.config, { force: true });
+    for (const filePath of ownFiles) fs.rmSync(filePath, { force: true });
   } else {
     if (!fs.existsSync(paths.config) && !fs.existsSync(paths.settings)) return;
     const models = readJson(paths.config);

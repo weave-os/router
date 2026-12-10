@@ -1268,17 +1268,29 @@ if [ "$target" = "omp" ]; then
 
   skip_if_not_installed "$omp_config_file" 'baseUrl' "$omp_key_file"
 
+  # A key or sidecar git tracks came from a repo, not from this installer
+  # (install.sh refuses to write over one), so it is neither removed nor taken
+  # as a sign that this install exists.
+  omp_owned_files=()
+  for f in "$omp_key_file" "$omp_config_file"; do
+    if uninstall_file_is_tracked "$f"; then
+      warn "Left $f in place: git tracks it, so this installer did not write it."
+    elif [ -f "$f" ]; then
+      omp_owned_files+=("$f")
+    fi
+  done
+
   # Drop every model role that still points at the router and put back the
   # default the install replaced (weave-router.json's previousDefault). omp's
   # config is YAML, so the edit goes through omp's own config command. A role
   # read or write that fails aborts before anything is removed: deleting the
   # key while modelRoles still names weave/auto leaves omp pointing at a
   # provider it cannot serve, and a rerun once omp works finishes the job.
-  # With neither marker present the roles are not this installer's to touch.
-  if [ -e "$omp_config_file" ] || [ -e "$omp_key_file" ]; then
+  # With neither file this installer's, the roles are not its to touch.
+  if [ "${#omp_owned_files[@]}" -gt 0 ]; then
     if command -v omp >/dev/null 2>&1; then
       previous_default=""
-      if uninstall_file_is_own "$omp_config_file"; then
+      if uninstall_file_is_own "$omp_config_file" && ! uninstall_file_is_tracked "$omp_config_file"; then
         previous_default="$(uninstall_json_get "$omp_config_file" '.previousDefault | strings')"
       fi
       roles="$(PI_CODING_AGENT_DIR="$omp_dir" omp config get modelRoles --json 2>/dev/null \
@@ -1306,11 +1318,9 @@ if [ "$target" = "omp" ]; then
   fi
   report_omp_uninstall_event "$omp_config_file" "$omp_key_file" || true
 
-  for f in "$omp_key_file" "$omp_config_file"; do
-    if [ -f "$f" ]; then
-      rm -f "$f"
-      ok "Removed $f"
-    fi
+  for f in ${omp_owned_files[@]+"${omp_owned_files[@]}"}; do
+    rm -f "$f"
+    ok "Removed $f"
   done
 
   # The plugin is global to the omp install. Only a user-scope uninstall owns
@@ -1326,6 +1336,8 @@ if [ "$target" = "omp" ]; then
           warn "Could not uninstall the $name omp plugin; run 'omp plugin uninstall $name'."
         fi
       done
+    else
+      warn "'omp' not found on PATH; the Weave omp plugin was not uninstalled. Once omp is back, run 'omp plugin uninstall @weave-os/router'."
     fi
   else
     info "Left the global Weave omp plugin installed; remove it with 'omp plugin uninstall @weave-os/router' once no omp setup uses weave/auto."

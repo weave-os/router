@@ -159,13 +159,23 @@ Five install targets:
 - **omp** (`--omp`) — installs this package as an omp plugin with
   `omp plugin install`, writes the router key and endpoint to
   `~/.omp/agent/` (`<repo>/.omp/agent/` with `--scope project`), and sets
-  omp's `modelRoles.default` to `weave/auto`, keeping your other roles. `omp`
-  must be on `PATH`; the no-Bash Windows path looks for `omp.exe` from omp's
-  own installer (an npm `omp.cmd` shim is not detected). The plugin is global
-  to omp, so project scope only scopes the key, endpoint and default model;
-  launch omp with `PI_CODING_AGENT_DIR=<repo>/.omp/agent omp` there. `off`,
-  `on` and `status` are not supported for omp. `--uninstall --omp` removes the
-  key and endpoint files and `weave/` model roles, and in user scope the plugin.
+  omp's `modelRoles.default` to `weave/auto`, keeping your other roles and
+  saving the default it replaces. If omp's `modelRoles` can't be read or isn't
+  a record, it is left unchanged with a warning; pick `weave/auto` with
+  `/model` in omp then. `omp` must be on `PATH`; the no-Bash Windows path looks
+  for `omp.exe` from omp's own installer (an npm `omp.cmd` shim is not
+  detected). The plugin is global to omp, so project scope only scopes the
+  key, endpoint and default model; launch omp there with
+  `PI_CODING_AGENT_DIR=<repo>/.omp/agent omp` (PowerShell:
+  `$env:PI_CODING_AGENT_DIR="<repo>\.omp\agent"; omp`). Project and `--dir`
+  installs refuse to run when git tracks a file in that `.omp/agent/`. `off`,
+  `on` and `status` are not supported for omp. With `omp` on `PATH`,
+  `--uninstall --omp` drops `weave/` model roles and restores the saved
+  default, removes the key and endpoint files and, in user scope, the plugin;
+  if omp can't update its roles, nothing is removed. Without `omp` on `PATH` it
+  removes only the key and endpoint files and warns that the roles (and, in
+  user scope, the plugin) are left for `omp` to clean up. Files git tracks are
+  never removed.
 
 See the [main installer docs](https://github.com/weave-os/router/tree/main/install)
 for the full reference.
