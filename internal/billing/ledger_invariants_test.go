@@ -40,6 +40,16 @@ func TestByokFeeRoundsHalfAMicroUp(t *testing.T) {
 	below, _ := byokLedgerRow(t, 0.05, 9)
 	assert.Equal(t, int64(9), below.NotionalCostMicros)
 	assert.Equal(t, int64(0), below.FeeUsdMicros, "a fee under half a micro rounds down to nothing")
+
+	decimalHalf, _ := byokLedgerRow(t, 0.29, 50)
+	assert.Equal(t, int64(-15), decimalHalf.FeeUsdMicros, "14.5 micros rounds up to 15")
+}
+
+func TestBYOKFeePreservesConfiguredFraction(t *testing.T) {
+	row, balance := byokLedgerRow(t, 0.01234, 100_000_000)
+	assert.Equal(t, int64(100_000_000), row.NotionalCostMicros)
+	assert.Equal(t, int64(-1_234_000), row.FeeUsdMicros)
+	assert.Equal(t, int64(-234_000), balance)
 }
 
 func TestNegativeByokFeeRateChargesNoFee(t *testing.T) {
