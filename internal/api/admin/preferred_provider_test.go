@@ -83,6 +83,14 @@ func TestUpdatePreferredProviderHandler_RejectsProviderPinnedOutByDeployment(t *
 	assert.Empty(t, repo.stored)
 }
 
+func TestUpdatePreferredProviderHandler_RejectsInstallationExclusionDuringDeploymentPin(t *testing.T) {
+	repo := &preferredProviderInstallationRepo{}
+	installation := &auth.Installation{ID: "inst-1", ExcludedProviders: []string{providers.ProviderOpenRouter}}
+	engine := preferredProviderEngineWithOverride(hmmProviderRoster(), installation, repo, pinnedExclusions{providers.ProviderAnthropic})
+	assert.Equal(t, http.StatusBadRequest, putPreferred(t, engine, providers.ProviderOpenRouter).Code)
+	assert.Empty(t, repo.stored)
+}
+
 func TestUpdatePreferredProviderHandler_MapsRepositoryRejections(t *testing.T) {
 	for updateErr, wantStatus := range map[error]int{
 		auth.ErrPreferredProviderExcluded: http.StatusConflict,
