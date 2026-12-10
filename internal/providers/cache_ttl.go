@@ -2,9 +2,6 @@ package providers
 
 import "time"
 
-// Anthropic is 5m because the router injects plain ephemeral breakpoints; a 1h
-// window applies only when the client requests ttl:"1h" and is read from the
-// recorded per-turn write TTL, not from this table.
 var CacheTTL = map[string]time.Duration{
 	ProviderAnthropic:        5 * time.Minute,
 	ProviderOpenAI:           5 * time.Minute,
