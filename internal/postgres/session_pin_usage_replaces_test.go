@@ -12,6 +12,7 @@ import (
 	"weave-os/router/internal/postgres"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/candidates"
 	"weave-os/router/internal/router/hmm/pinstate"
 	"weave-os/router/internal/router/sessionpin"
 )
@@ -128,6 +129,82 @@ func TestSessionPinRepo_UpdateUsageAppliesTheNewestDecisionWhenItArrivesStampedE
 	assert.Equal(t, 24, got.LastInputTokens, "the newest decision's counts must apply even though its report arrived stamped earlier")
 	assert.Equal(t, 9, got.LastOutputTokens)
 	assert.True(t, got.LastTurnEndedAt.Equal(base.Add(time.Minute)), "last_turn_ended_at must not move backward")
+}
+
+func TestSessionPinRepo_UpdateUsageKeepsTheOutputLimitOnTheNewestDecisionStampedEarlier(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	installationID := uuid.New()
+	_, err := pool.Exec(ctx, "INSERT INTO router.model_router_installations (id, external_id, name) VALUES ($1, $2, $2)", installationID, installationID.String())
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), "DELETE FROM router.model_router_installations WHERE id = $1", installationID)
+	})
+	repo := postgres.NewSessionPinRepo(pool, pinstate.Accessor{})
+	id := uuid.New()
+	var key [sessionpin.SessionKeyLen]byte
+	copy(key[:], id[:sessionpin.SessionKeyLen])
+	require.NoError(t, repo.Upsert(ctx, sessionpin.Pin{
+		SessionKey: key, Role: sessionpin.DefaultRole, InstallationID: installationID, Provider: providers.ProviderAnthropic,
+		Model: "claude-sonnet-4-5", Reason: "test", Strategy: router.StrategyHMMEmbedding, TurnCount: 1, PinnedUntil: time.Now().Add(time.Hour),
+	}))
+	base := time.Now().UTC().Truncate(time.Microsecond)
+	firstDecision := base
+	secondDecision := base.Add(time.Second)
+	report := func(decidedAt, endedAt time.Time, outputLimitReached bool) error {
+		return repo.UpdateUsage(ctx, key, sessionpin.DefaultRole, sessionpin.Usage{
+			Strategy: router.StrategyHMMEmbedding, EndedAt: endedAt, ServedModel: "claude-sonnet-4-5", ServedProvider: providers.ProviderAnthropic,
+			OutputLimitReached: outputLimitReached, RouteDecidedAt: decidedAt,
+		})
+	}
+
+	require.NoError(t, report(firstDecision, base.Add(time.Minute), false))
+	require.NoError(t, report(secondDecision, base, true))
+
+	got, found, err := repo.Get(ctx, key, sessionpin.DefaultRole)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.True(t, got.LastTurnEndedAt.Equal(base.Add(time.Minute)), "last_turn_ended_at must stay at the earlier-decided, later-stamped turn")
+	assert.True(t, got.LastOutputLimitAt.Equal(got.LastTurnEndedAt), "the newest decision's output limit must carry the turn end time")
+	assert.NotEmpty(t, candidates.MaxedOutServedModel(got))
+}
+
+func TestSessionPinRepo_UpdateUsageClearsTheOutputLimitWhenTheNewestDecisionDidNotHitIt(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	installationID := uuid.New()
+	_, err := pool.Exec(ctx, "INSERT INTO router.model_router_installations (id, external_id, name) VALUES ($1, $2, $2)", installationID, installationID.String())
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), "DELETE FROM router.model_router_installations WHERE id = $1", installationID)
+	})
+	repo := postgres.NewSessionPinRepo(pool, pinstate.Accessor{})
+	id := uuid.New()
+	var key [sessionpin.SessionKeyLen]byte
+	copy(key[:], id[:sessionpin.SessionKeyLen])
+	require.NoError(t, repo.Upsert(ctx, sessionpin.Pin{
+		SessionKey: key, Role: sessionpin.DefaultRole, InstallationID: installationID, Provider: providers.ProviderAnthropic,
+		Model: "claude-sonnet-4-5", Reason: "test", Strategy: router.StrategyHMMEmbedding, TurnCount: 1, PinnedUntil: time.Now().Add(time.Hour),
+	}))
+	base := time.Now().UTC().Truncate(time.Microsecond)
+	firstDecision := base
+	secondDecision := base.Add(time.Second)
+	report := func(decidedAt, endedAt time.Time, outputLimitReached bool) error {
+		return repo.UpdateUsage(ctx, key, sessionpin.DefaultRole, sessionpin.Usage{
+			Strategy: router.StrategyHMMEmbedding, EndedAt: endedAt, ServedModel: "claude-sonnet-4-5", ServedProvider: providers.ProviderAnthropic,
+			OutputLimitReached: outputLimitReached, RouteDecidedAt: decidedAt,
+		})
+	}
+
+	require.NoError(t, report(firstDecision, base.Add(time.Minute), true))
+	require.NoError(t, report(secondDecision, base, false))
+
+	got, found, err := repo.Get(ctx, key, sessionpin.DefaultRole)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.True(t, got.LastTurnEndedAt.Equal(base.Add(time.Minute)), "last_turn_ended_at must stay at the earlier-decided, later-stamped turn")
+	assert.True(t, got.LastOutputLimitAt.IsZero(), "the newest decision did not hit the cap, so the stale cap must clear")
+	assert.Empty(t, candidates.MaxedOutServedModel(got))
 }
 
 func TestSessionPinRepo_UpsertWithANewStrategyClearsTheDecidedMarker(t *testing.T) {

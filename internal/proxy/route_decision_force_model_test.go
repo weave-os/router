@@ -87,7 +87,17 @@ func (s *forceControlPinStore) UpdateUsage(ctx context.Context, key [sessionpin.
 		s.usageDecidedAt[controlKey] = usage.RouteDecidedAt
 	}
 	pin.LastInputTokens, pin.LastCachedReadTokens, pin.LastCachedWriteTokens, pin.LastOutputTokens = usage.InputTokens, usage.CachedReadTokens, usage.CachedWriteTokens, usage.OutputTokens
-	pin.LastServedModel, pin.LastTurnEndedAt = usage.ServedModel, usage.EndedAt
+	pin.LastServedModel = usage.ServedModel
+	if usage.RouteDecidedAt.IsZero() {
+		pin.LastTurnEndedAt = usage.EndedAt
+	} else if usage.EndedAt.After(pin.LastTurnEndedAt) {
+		pin.LastTurnEndedAt = usage.EndedAt
+	}
+	if usage.OutputLimitReached {
+		pin.LastOutputLimitAt = pin.LastTurnEndedAt
+	} else {
+		pin.LastOutputLimitAt = time.Time{}
+	}
 	s.control[controlKey] = pin
 	return nil
 }

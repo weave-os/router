@@ -266,7 +266,12 @@ SET last_input_tokens        = CASE
     last_output_limit_at     = CASE
       WHEN sqlc.narg(usage_decided_at)::timestamptz IS NOT NULL OR last_turn_ended_at IS NULL OR @last_turn_ended_at::timestamptz >= last_turn_ended_at
         THEN CASE
-          WHEN @output_limit_reached::boolean THEN @last_turn_ended_at::timestamptz
+          WHEN @output_limit_reached::boolean THEN
+            CASE
+              WHEN sqlc.narg(usage_decided_at)::timestamptz IS NOT NULL
+                THEN GREATEST(last_turn_ended_at, @last_turn_ended_at::timestamptz)
+              ELSE @last_turn_ended_at::timestamptz
+            END
           ELSE NULL
         END
       ELSE last_output_limit_at

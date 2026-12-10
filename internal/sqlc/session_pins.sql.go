@@ -721,7 +721,12 @@ SET last_input_tokens        = CASE
     last_output_limit_at     = CASE
       WHEN $1::timestamptz IS NOT NULL OR last_turn_ended_at IS NULL OR $2::timestamptz >= last_turn_ended_at
         THEN CASE
-          WHEN $7::boolean THEN $2::timestamptz
+          WHEN $7::boolean THEN
+            CASE
+              WHEN $1::timestamptz IS NOT NULL
+                THEN GREATEST(last_turn_ended_at, $2::timestamptz)
+              ELSE $2::timestamptz
+            END
           ELSE NULL
         END
       ELSE last_output_limit_at
@@ -856,7 +861,12 @@ type UpdateSessionPinUsageParams struct {
 //	    last_output_limit_at     = CASE
 //	      WHEN $1::timestamptz IS NOT NULL OR last_turn_ended_at IS NULL OR $2::timestamptz >= last_turn_ended_at
 //	        THEN CASE
-//	          WHEN $7::boolean THEN $2::timestamptz
+//	          WHEN $7::boolean THEN
+//	            CASE
+//	              WHEN $1::timestamptz IS NOT NULL
+//	                THEN GREATEST(last_turn_ended_at, $2::timestamptz)
+//	              ELSE $2::timestamptz
+//	            END
 //	          ELSE NULL
 //	        END
 //	      ELSE last_output_limit_at
