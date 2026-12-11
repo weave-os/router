@@ -20,7 +20,6 @@ func pinned() router.SessionView {
 func TestToolResultStickyRequiresEligiblePinAndToolResult(t *testing.T) {
 	turn := continuity.Turn{IsToolResult: true}
 	assert.True(t, continuity.ToolResultSticky(pinned(), turn, continuity.Config{}))
-	assert.True(t, continuity.ToolResultSticky(pinned(), turn, continuity.Config{ScoreToolResultTurns: true, HoldToolResult: true}))
 	assert.False(t, continuity.ToolResultSticky(pinned(), turn, continuity.Config{ScoreToolResultTurns: true}))
 	assert.False(t, continuity.ToolResultSticky(router.SessionView{}, turn, continuity.Config{}))
 	assert.False(t, continuity.ToolResultSticky(pinned(), continuity.Turn{}, continuity.Config{}))

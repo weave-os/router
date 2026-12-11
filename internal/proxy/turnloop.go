@@ -18,7 +18,6 @@ import (
 	"weave-os/router/internal/router/candidates"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/continuity"
-	"weave-os/router/internal/router/escalation"
 	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/telemetry/turnrecord"
 
@@ -66,15 +65,6 @@ func (s *Service) plannerTokensFor(ctx context.Context, env *translate.RequestEn
 }
 
 const policyPinTier = "policy_pin"
-
-func downgradeShadowLogFields(res routingpolicy.TurnRoute) []any {
-	return []any{
-		"authoritative_downgrade_served", res.DowngradeShadow.Served,
-		"downgrade_votes", res.DowngradeShadow.Votes,
-		"downgrade_shadow_hysteresis_would_hold", res.DowngradeShadow.HysteresisWouldHold,
-		"downgrade_shadow_confidence_would_hold", res.DowngradeShadow.ConfidenceWouldHold,
-	}
-}
 
 func baselineWarmPrefillTokens(r routingpolicy.TurnRoute, requestStart time.Time, cacheCreation, cacheRead int, servedModel, baselineModel string, historyTruncated bool) int {
 	if cacheCreation <= 0 || r.PriorServedModel == "" || r.PrefixTrimmed || historyTruncated {
@@ -214,9 +204,6 @@ func (s *Service) runTurnLoop(
 	defer func() {
 		if routeErr == nil {
 			routeErr = policyPinServed(ctx, res)
-			if routeErr == nil {
-				logAuthoritativeUpgrade(ctx, res)
-			}
 		}
 		if routeErr != nil && agreementShadowEnabled(ctx) {
 			key := deriveSessionKeyForRequest(ctx, env, apiKeyID)
@@ -611,10 +598,6 @@ func (s *Service) runTurnLoop(
 		return res, nil
 	}
 
-	if s.strategyPorts.Ownership.Owns(strategy) && pinFound && res.AuthoritativePerTurn && req.ForceCluster == "" &&
-		escalation.Rank(escalation.Group(s.strategyPorts.Facts.PinStateOf(pin).PolicyGroup)) >= 0 && s.hmmConfig.ResolveAuthoritativeUpgradeSlidingThreshold(ctx) {
-		req.Session.SlidingThresholdPinGroup = escalation.Group(s.strategyPorts.Facts.PinStateOf(pin).PolicyGroup)
-	}
 	return sessionTurnFor(ctx, s, sessionTurnInput{
 		env: env, feats: feats, strategy: strategy, req: req, pin: pin, pinFound: pinFound, switchHistory: switchHistory,
 		prefixBroken: prefixBroken, sessionPins: sessionPins, installationID: installationID, reqHeaders: reqHeaders,

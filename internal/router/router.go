@@ -114,10 +114,9 @@ type Request struct {
 }
 
 type SessionView struct {
-	PreviousPolicyGroup      escalation.Group
-	SlidingThresholdPinGroup escalation.Group
-	PolicyTurnContext        *PolicyTurnContext
-	Pin                      SessionPin
+	PreviousPolicyGroup escalation.Group
+	PolicyTurnContext   *PolicyTurnContext
+	Pin                 SessionPin
 }
 
 type SessionPin struct {

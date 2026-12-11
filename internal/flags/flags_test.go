@@ -135,7 +135,7 @@ func TestAccessorsFallBackToDeploymentDefault(t *testing.T) {
 	// A bare context carries no overrides at all.
 	assert.True(t, flags.BoolOr(context.Background(), flags.KeyPlannerEnabled, true))
 	assert.False(t, flags.BoolOr(context.Background(), flags.KeyPlannerEnabled, false))
-	assert.Equal(t, 10, flags.IntOr(context.Background(), flags.KeyAuthoritativeUpgradeVotes, 10))
+	assert.Equal(t, 10, flags.IntOr(context.Background(), flags.KeyHMMDowngradeHysteresisTurns, 10))
 	assert.Equal(t, "a", flags.StringOr(context.Background(), flags.KeyCyberRefusalFallback, "a"))
 
 	// A context carrying *some* overrides still falls back for the others.
@@ -144,7 +144,7 @@ func TestAccessorsFallBackToDeploymentDefault(t *testing.T) {
 	})
 	assert.False(t, flags.BoolOr(ctx, flags.KeyPlannerEnabled, true), "override should win")
 	assert.True(t, flags.BoolOr(ctx, flags.KeySiblingFailover, true), "unset flag keeps its default")
-	assert.Equal(t, 10, flags.IntOr(ctx, flags.KeyAuthoritativeUpgradeVotes, 10))
+	assert.Equal(t, 10, flags.IntOr(ctx, flags.KeyHMMDowngradeHysteresisTurns, 10))
 }
 
 func TestOverrideWinsOverDeploymentDefaultInBothDirections(t *testing.T) {
@@ -231,12 +231,12 @@ func TestKeysIsSortedAcrossKinds(t *testing.T) {
 	o, err := flags.ParseOverrides([]byte(`{
 		"planner_enabled": true,
 		"cyber_refusal_fallback_model": "x",
-		"authoritative_upgrade_votes": 1
+		"hmm_downgrade_hysteresis_turns": 1
 	}`))
 	require.NoError(t, err)
 	assert.Equal(t, []flags.Key{
-		flags.KeyAuthoritativeUpgradeVotes,
 		flags.KeyCyberRefusalFallback,
+		flags.KeyHMMDowngradeHysteresisTurns,
 		flags.KeyPlannerEnabled,
 	}, o.Keys())
 }
@@ -254,43 +254,35 @@ func TestAuthoritativeDowngradeControlsAreOrgOverridable(t *testing.T) {
 	assert.Equal(t, "ROUTER_HMM_DOWNGRADE_HYSTERESIS_TURNS", hysteresis.EnvVar)
 	assert.True(t, hysteresis.OrgOverridable)
 
-	shadow, ok := flags.Lookup(flags.KeyHMMDowngradeHysteresisShadowTurns)
-	require.True(t, ok)
-	assert.Equal(t, flags.KindInt, shadow.Kind)
-	assert.Equal(t, "ROUTER_HMM_DOWNGRADE_HYSTERESIS_SHADOW_TURNS", shadow.EnvVar)
-	assert.True(t, shadow.OrgOverridable)
-
 	overrides := flags.Overrides{
 		Bools: map[flags.Key]bool{flags.KeyAuthoritativeDowngradeGate: true},
 		Ints: map[flags.Key]int{
-			flags.KeyHMMDowngradeHysteresisTurns:       3,
-			flags.KeyHMMDowngradeHysteresisShadowTurns: 0,
+			flags.KeyHMMDowngradeHysteresisTurns: 3,
 		},
 	}
 	require.NoError(t, flags.ValidateOverrides(overrides))
 	ctx := flags.WithOverrides(context.Background(), overrides)
 	assert.True(t, flags.BoolOr(ctx, flags.KeyAuthoritativeDowngradeGate, false))
 	assert.Equal(t, 3, flags.IntOr(ctx, flags.KeyHMMDowngradeHysteresisTurns, 0))
-	assert.Equal(t, 0, flags.IntOr(ctx, flags.KeyHMMDowngradeHysteresisShadowTurns, 2))
 }
 
 func TestRegistryVersionTracksRegistryMembership(t *testing.T) {
-	const membershipAtVersion41 = "5cdb8d943e106523aeeb51e0362e6eef371872ed3ad6c9b46fc439611d427648"
+	const membershipAtVersion42 = "c8ebee574a4a0723cf33e24d1afcf4a5e7fa560dd313b2ece5ff05351f8ead19"
 	keys := make([]string, 0, len(flags.Registry))
 	for _, def := range flags.Registry {
 		keys = append(keys, string(def.Key))
 	}
 	sort.Strings(keys)
 	digest := sha256.Sum256([]byte(strings.Join(keys, "\n")))
-	require.Equal(t, 41, flags.RegistryVersion, "re-pin the membership digest for the new RegistryVersion")
-	assert.Equal(t, membershipAtVersion41, hex.EncodeToString(digest[:]),
+	require.Equal(t, 42, flags.RegistryVersion, "re-pin the membership digest for the new RegistryVersion")
+	assert.Equal(t, membershipAtVersion42, hex.EncodeToString(digest[:]),
 		"Registry membership changed: bump flags.RegistryVersion (currently %d) and re-pin this digest", flags.RegistryVersion)
 }
 
 func TestOverridesOverlayReplacesOnlyLayeredKeys(t *testing.T) {
 	stored := flags.Overrides{
 		Bools: map[flags.Key]bool{flags.KeyPlannerEnabled: true, flags.KeySiblingFailover: true},
-		Ints:  map[flags.Key]int{flags.KeyAuthoritativeUpgradeVotes: 10},
+		Ints:  map[flags.Key]int{flags.KeyHMMDowngradeHysteresisTurns: 10},
 	}
 	layered := stored.Overlay(flags.Overrides{
 		Bools:   map[flags.Key]bool{flags.KeyPlannerEnabled: false},
@@ -298,7 +290,7 @@ func TestOverridesOverlayReplacesOnlyLayeredKeys(t *testing.T) {
 	})
 
 	assert.Equal(t, map[flags.Key]bool{flags.KeyPlannerEnabled: false, flags.KeySiblingFailover: true}, layered.Bools)
-	assert.Equal(t, map[flags.Key]int{flags.KeyAuthoritativeUpgradeVotes: 10}, layered.Ints)
+	assert.Equal(t, map[flags.Key]int{flags.KeyHMMDowngradeHysteresisTurns: 10}, layered.Ints)
 	assert.Equal(t, map[flags.Key]string{flags.KeyEscalationActiveClassifier: "none"}, layered.Strings)
 	assert.Nil(t, layered.Floats)
 	assert.True(t, stored.Bools[flags.KeyPlannerEnabled], "overlay must not mutate the stored overrides")
