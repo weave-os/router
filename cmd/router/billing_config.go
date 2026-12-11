@@ -46,7 +46,8 @@ func configureBilling(mode server.DeploymentMode, logger *slog.Logger, pool *pgx
 	startOrgMonthlySpendReservationSweep(logger, pool)
 	return billing.NewService(repo).WithByokFeeRate(rate).
 		WithInternalTestPrepaid(servingpostgres.NewInternalTestBook(pool)).
-		WithDelegatedSpend(repo)
+		WithDelegatedSpend(repo).
+		WithOrgSpendDecisionRecorder(postgres.NewOrgSpendDecisionRecorder(pool))
 }
 
 func configuredByokFeeRate() (float64, error) {
