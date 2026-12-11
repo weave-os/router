@@ -40,9 +40,10 @@ type SessionCaps struct {
 
 type SessionClaims struct {
 	jwt.RegisteredClaims
-	IssuerID string       `json:"https://weave.ai/issuer_id"`
-	Task     string       `json:"https://weave.ai/task,omitempty"`
-	Caps     *SessionCaps `json:"https://weave.ai/caps,omitempty"`
+	IssuerID      string       `json:"https://weave.ai/issuer_id"`
+	Task          string       `json:"https://weave.ai/task,omitempty"`
+	Caps          *SessionCaps `json:"https://weave.ai/caps,omitempty"`
+	AllowedModels []string     `json:"https://weave.ai/allowed_models,omitempty"`
 }
 
 type DelegatedSession struct {
@@ -52,6 +53,7 @@ type DelegatedSession struct {
 	SessionCapMicros *int64
 	TaskCapMicros    *int64
 	ExpiresAt        time.Time
+	AllowedModels    []string
 }
 
 type delegatedSessionContextKey struct{}
@@ -201,11 +203,32 @@ func (s *Service) VerifySessionToken(ctx context.Context, rawToken string, inclu
 		strings.ContainsRune(claims.Subject, '\x00') || strings.ContainsRune(claims.Task, '\x00') || claims.IssuedAt == nil || claims.ExpiresAt.Sub(claims.IssuedAt.Time) > SessionTokenMaxLifetime {
 		return nil, nil, nil, nil, nil, ErrInvalidToken
 	}
+	var allowedModels []string
+	if claims.AllowedModels != nil {
+		if len(claims.AllowedModels) == 0 {
+			return nil, nil, nil, nil, nil, ErrInvalidToken
+		}
+		seen := make(map[string]struct{}, len(claims.AllowedModels))
+		for _, model := range claims.AllowedModels {
+			if model == "" {
+				return nil, nil, nil, nil, nil, ErrInvalidToken
+			}
+			if _, dup := seen[model]; dup {
+				continue
+			}
+			seen[model] = struct{}{}
+		}
+		if len(seen) == 0 {
+			return nil, nil, nil, nil, nil, ErrInvalidToken
+		}
+		allowedModels = claims.AllowedModels
+	}
 	session := &DelegatedSession{
-		IssuerKeyID: issuer.APIKey.ID,
-		SessionID:   claims.Subject,
-		TaskID:      claims.Task,
-		ExpiresAt:   claims.ExpiresAt.UTC(),
+		IssuerKeyID:   issuer.APIKey.ID,
+		SessionID:     claims.Subject,
+		TaskID:        claims.Task,
+		ExpiresAt:     claims.ExpiresAt.UTC(),
+		AllowedModels: allowedModels,
 	}
 	if claims.Caps != nil {
 		if !s.delegatedSpendCapsEnabled {

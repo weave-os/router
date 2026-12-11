@@ -218,7 +218,7 @@ func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w 
 		Capabilities:             router.Lookup(decision.Model),
 		IncludeStreamUsage:       s.usageRequired(),
 		SessionAffinity:          sessionAffinityHint(routeRes.SessionKey),
-		EnableServerSideFallback: s.rescueConfig.AnthropicServerSideFallbackEnabled(ctx),
+		EnableServerSideFallback: serverSideFallbackEnabled(ctx, s.rescueConfig.AnthropicServerSideFallbackEnabled(ctx)),
 		StripThinkingHistory:     routeRes.StripsAllThinkingHistory(),
 		EnableExtendedContext:    shouldEnableExtendedContext(env.FullTokenEstimate(), outputReserveOAI),
 	}

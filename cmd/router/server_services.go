@@ -29,6 +29,9 @@ func serverServices(proxySvc *proxy.Service, ingressFormats ingress.Formats) ser
 		ParseAllowedModelsHeader: func(raw string, installationAllowed []string, routeDecisionAliases map[string]string, gatewayModelAliases map[string]map[string]string) (any, error) {
 			return proxy.ParseAllowedModelsHeader(raw, installationAllowed, routeDecisionAliases, gatewayModelAliases)
 		},
+		ParseScopedAllowedModelsHeader: func(raw string, installationAllowed, restrict []string, routeDecisionAliases map[string]string, gatewayModelAliases map[string]map[string]string) (any, error) {
+			return proxy.ParseScopedAllowedModelsHeader(raw, installationAllowed, restrict, routeDecisionAliases, gatewayModelAliases)
+		},
 		ResolveModelName: proxy.ResolveModelName,
 		RoutingCatalog:   proxy.NewRoutingCatalog(proxySvc),
 		UpstreamModels:   proxy.DispatchEngine(proxySvc),

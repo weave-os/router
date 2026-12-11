@@ -19,7 +19,7 @@ func messagesEmitOptions(ctx context.Context, s *Service, body []byte, env *tran
 		ModelSwitched:                     routeRes.ModelSwitched(),
 		StripThinkingHistory:              routeRes.StripThinkingBlocks,
 		EnableExtendedContext:             shouldEnableExtendedContext(env.FullTokenEstimate(), outputReserve),
-		EnableServerSideFallback:          s.rescueConfig.AnthropicServerSideFallbackEnabled(ctx),
+		EnableServerSideFallback:          serverSideFallbackEnabled(ctx, s.rescueConfig.AnthropicServerSideFallbackEnabled(ctx)),
 		KeepCrossVendorOrchestrationTools: flags.BoolOr(ctx, flags.KeyCCOrchToolsCrossVendor, s.ingress.CCOrchToolsCrossVendor),
 		KeepCrossVendorTaskTools:          s.ingress.TaskToolsCrossVendor(ctx),
 		AppendAutonomySystem:              s.autonomySystemAppendApplies(ctx, body, env, routeRes.TurnType),

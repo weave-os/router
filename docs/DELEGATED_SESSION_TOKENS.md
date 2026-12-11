@@ -30,6 +30,7 @@ from provider JWTs and makes the upstream header scrubbers drop it.
 | `jti` | Optional token ID |
 | `https://weave.ai/task` | Optional task ID |
 | `https://weave.ai/caps` | Optional `{session_usd_micros, task_usd_micros}` |
+| `https://weave.ai/allowed_models` | Optional list of canonical model IDs; see [Model scope](#model-scope) |
 
 Verification uses `github.com/golang-jwt/jwt/v5` with the RFC 8725 checks:
 a fixed algorithm, issuer, audience, required expiry and issued-at, and 30
@@ -57,6 +58,31 @@ overshoots by at most one request.
 
 Tokens carrying caps are rejected when billing is not configured, since that
 worker cannot enforce or record their limits.
+
+## Model scope
+
+An issuer can narrow a session to specific models with the optional
+`https://weave.ai/allowed_models` claim, a list of canonical model IDs (for
+example `["gpt-5.6-sol", "gpt-6.1-terra"]`). The live router resolves every
+entry against the model catalog and rejects the request (403
+`delegated_session_allowed_models_invalid`) when an entry is unknown. An empty
+list or an empty entry is rejected at verification time. Omitting the claim
+keeps the previous behavior: the token inherits the issuer's model access.
+
+Model scope is supported on `POST /v1/responses` only. A scoped token on any
+other model-serving endpoint (`/v1/messages`, `/v1/chat/completions`, Gemini,
+passthrough and route endpoints) is rejected with 403
+`delegated_session_allowed_models_endpoint_not_supported`.
+
+On `/v1/responses` the effective model set is the intersection of the token
+list, the installation's allowed-models list, and any `x-weave-allowed-models`
+request header. An empty intersection fails closed with 403. The restriction
+applies to automatic selection, explicit model picks, session pins and every
+fallback or rescue attempt: a model outside the set is never sent upstream. If
+every in-scope model is unavailable the request fails instead of escaping the
+scope. Provider-managed (server-side) fallback is suppressed for scoped
+requests, since the router cannot verify the eventual model an upstream
+fallback would choose.
 
 ## Issuers
 

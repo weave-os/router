@@ -17,28 +17,29 @@ import (
 )
 
 type Services struct {
-	Messages                  anthropicapi.MessagesProxy
-	Passthrough               anthropicapi.Passthrough
-	Router                    anthropicapi.AnthropicRouter
-	OpenAIRouter              anthropicapi.OpenAIRouter
-	RoutePreviewer            anthropicapi.RoutePreviewer
-	RouteUsage                anthropicapi.RouteUsageRecorder
-	ChatCompletions           openaiapi.ChatCompletions
-	Responses                 openaiapi.Responses
-	GenerateContent           geminiapi.GenerateContent
-	CloudCode                 cloudcodeapi.Upstream
-	CodexImages               openaiapi.CodexImageForwarder
-	CodexModelCatalog         func(context.Context, http.Header, string) ([]byte, error)
-	CodexSelectionCatalog     func(context.Context, http.Header, string) ([]byte, error)
-	ModelPreparer             classifierapi.RouterModelPreparer
-	ClassifierThreads         classifierapi.ClassifierThreads
-	ClassifierThreadAdmission middleware.ClassifierThreadAdmission
-	AllowedModelsHeader       middleware.AllowedModelsHeaderGate
-	CompactRouteModelName     anthropicapi.CompactModelNamer
-	ParseAllowedModelsHeader  middleware.AllowedModelsHeaderParser
-	ResolveModelName          auth.ModelNameResolver
-	RoutingCatalog            admin.RoutingCatalog
-	UpstreamModels            dispatch.UpstreamModelLister
-	InferencePlans            dispatch.InferencePlanInspector
-	ErrorVocab                ingress.ErrorVocabulary
+	Messages                       anthropicapi.MessagesProxy
+	Passthrough                    anthropicapi.Passthrough
+	Router                         anthropicapi.AnthropicRouter
+	OpenAIRouter                   anthropicapi.OpenAIRouter
+	RoutePreviewer                 anthropicapi.RoutePreviewer
+	RouteUsage                     anthropicapi.RouteUsageRecorder
+	ChatCompletions                openaiapi.ChatCompletions
+	Responses                      openaiapi.Responses
+	GenerateContent                geminiapi.GenerateContent
+	CloudCode                      cloudcodeapi.Upstream
+	CodexImages                    openaiapi.CodexImageForwarder
+	CodexModelCatalog              func(context.Context, http.Header, string) ([]byte, error)
+	CodexSelectionCatalog          func(context.Context, http.Header, string) ([]byte, error)
+	ModelPreparer                  classifierapi.RouterModelPreparer
+	ClassifierThreads              classifierapi.ClassifierThreads
+	ClassifierThreadAdmission      middleware.ClassifierThreadAdmission
+	AllowedModelsHeader            middleware.AllowedModelsHeaderGate
+	CompactRouteModelName          anthropicapi.CompactModelNamer
+	ParseAllowedModelsHeader       middleware.AllowedModelsHeaderParser
+	ParseScopedAllowedModelsHeader middleware.ScopedAllowedModelsParser
+	ResolveModelName               auth.ModelNameResolver
+	RoutingCatalog                 admin.RoutingCatalog
+	UpstreamModels                 dispatch.UpstreamModelLister
+	InferencePlans                 dispatch.InferencePlanInspector
+	ErrorVocab                     ingress.ErrorVocabulary
 }

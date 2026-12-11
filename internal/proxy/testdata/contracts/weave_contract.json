@@ -193,6 +193,8 @@
   ],
   "model_router_request_telemetry_vocabularies": {
     "decision_reason": [
+      "allowlist_override:golden_route",
+      "allowlist_override:sibling_failover",
       "candidate_fallback",
       "classifier_requested_model",
       "cluster_argmax",
@@ -245,6 +247,8 @@
     ]
   },
   "decision_reason_classification": {
+    "allowlist_override:golden_route": "router_decision",
+    "allowlist_override:sibling_failover": "router_decision",
     "candidate_fallback": "router_decision",
     "classifier_requested_model": "router_decision",
     "cluster_argmax": "router_decision",

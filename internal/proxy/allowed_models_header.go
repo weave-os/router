@@ -33,6 +33,16 @@ func (e *AllowedModelsHeaderError) Error() string {
 	return fmt.Sprintf("invalid %s header: %s", requestcontext.AllowedModelsHeader, e.Reason)
 }
 
+// DelegatedAllowedModelsError rejects a model-scoped delegated session token
+// whose restriction cannot be honored for this request.
+type DelegatedAllowedModelsError struct {
+	Reason string
+}
+
+func (e *DelegatedAllowedModelsError) Error() string {
+	return fmt.Sprintf("delegated session allowed_models: %s", e.Reason)
+}
+
 func ParseAllowedModelsHeader(raw string, installationAllowed []string, routeDecisionAliases map[string]string, gatewayModelAliases map[string]map[string]string) (RequestAllowedModels, error) {
 	requested := make([]string, 0, 4)
 	seen := make(map[string]struct{}, 4)
@@ -74,6 +84,46 @@ func ParseAllowedModelsHeader(raw string, installationAllowed []string, routeDec
 		}
 	}
 	return RequestAllowedModels{Requested: requested, Effective: effective, Caller: requested}, nil
+}
+
+// ParseScopedAllowedModelsHeader parses raw (the allowed-models header when
+// present, otherwise the joined token models) and intersects the result with
+// the token's restrict list. restrict entries are canonical model IDs from the
+// signed claim; they are resolved through the same alias/catalog rules so an
+// unknown token model fails closed instead of silently widening access.
+func ParseScopedAllowedModelsHeader(raw string, installationAllowed, restrict []string, routeDecisionAliases map[string]string, gatewayModelAliases map[string]map[string]string) (RequestAllowedModels, error) {
+	subset, err := ParseAllowedModelsHeader(raw, installationAllowed, routeDecisionAliases, gatewayModelAliases)
+	if err != nil {
+		return RequestAllowedModels{}, err
+	}
+	if len(restrict) == 0 {
+		return subset, nil
+	}
+	fromAlias := returnedModelNameResolver(routeDecisionAliases, gatewayModelAliases)
+	allowed := make(map[string]struct{}, len(restrict))
+	for _, model := range restrict {
+		canonical, _, known := resolveForceModel(fromAlias(model))
+		if !known {
+			return RequestAllowedModels{}, &DelegatedAllowedModelsError{Reason: fmt.Sprintf("%q is not a known model", model)}
+		}
+		allowed[canonical] = struct{}{}
+	}
+	subset.Effective = intersectStringList(subset.Effective, allowed)
+	subset.Caller = intersectStringList(subset.Caller, allowed)
+	if len(subset.Effective) == 0 {
+		return RequestAllowedModels{}, &DelegatedAllowedModelsError{Reason: "none of the requested models is on the delegated session's allowed-model list"}
+	}
+	return subset, nil
+}
+
+func intersectStringList(models []string, allowed map[string]struct{}) []string {
+	out := make([]string, 0, len(models))
+	for _, m := range models {
+		if _, ok := allowed[m]; ok {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 type returnedModelNameIndex struct {

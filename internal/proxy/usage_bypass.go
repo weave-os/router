@@ -222,7 +222,7 @@ func (s *Service) bypassToAnthropic(
 		Capabilities:             router.Lookup(decision.Model),
 		IncludeStreamUsage:       s.usageRequired(),
 		EnableExtendedContext:    shouldEnableExtendedContext(env.FullTokenEstimate(), outputReserve),
-		EnableServerSideFallback: s.rescueConfig.AnthropicServerSideFallbackEnabled(ctx),
+		EnableServerSideFallback: serverSideFallbackEnabled(ctx, s.rescueConfig.AnthropicServerSideFallbackEnabled(ctx)),
 		StripThinkingHistory:     stripThinkingHistory,
 		FastMode:                 fastModeForAttempt(ctx, decision.Model, decision.Provider),
 	}

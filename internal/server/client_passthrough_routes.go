@@ -24,6 +24,7 @@ func registerClientPassthroughRoutes(engine *gin.Engine, authSvc *auth.Service, 
 		middleware.WithAuth(authSvc, byokRequiresOptIn, features.ServingAdmission),
 	)
 	codexImagesGroup.Use(servingAdmissionMiddleware...)
+	codexImagesGroup.Use(middleware.RejectDelegatedSessionModelScope())
 	codexImagesGroup.POST("/v1/images/generations", openaiapi.ImagesHandler(ingress.CodexImageGenerations, services.CodexImages))
 	codexImagesGroup.POST("/v1/images/edits", openaiapi.ImagesHandler(ingress.CodexImageEdits, services.CodexImages))
 
@@ -43,6 +44,7 @@ func registerClientPassthroughRoutes(engine *gin.Engine, authSvc *auth.Service, 
 		middleware.WithAuth(authSvc, byokRequiresOptIn, features.ServingAdmission),
 	)
 	passthroughGroup.Use(servingAdmissionMiddleware...)
+	passthroughGroup.Use(middleware.RejectDelegatedSessionModelScope())
 	passthroughGroup.POST("/v1/messages/count_tokens", anthropicapi.PassthroughHandler(services.Passthrough, services.ErrorVocab))
 	passthroughGroup.GET("/v1/models", withCodexCatalogExperimentState, openaiapi.ModelsHandler(anthropicapi.PassthroughHandler(services.Passthrough, services.ErrorVocab), services.CodexModelCatalog))
 	passthroughGroup.GET("/v1/models/:model", anthropicapi.PassthroughHandler(services.Passthrough, services.ErrorVocab))

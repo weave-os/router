@@ -115,6 +115,7 @@ func TestVerifySessionToken_RejectsInvalidTokens(t *testing.T) {
 	cases := forgedSessionTokenCases(f, otherKey)
 	maps.Copy(cases, invalidSessionClaimsCases(f))
 	maps.Copy(cases, invalidSessionCapsCases(f))
+	maps.Copy(cases, invalidSessionAllowedModelsCases(f))
 	for name, build := range cases {
 		t.Run(name, func(t *testing.T) {
 			svc, _ := f.service(t)
@@ -280,6 +281,71 @@ func invalidSessionCapsCases(f sessionIssuerFixture) map[string]func(t *testing.
 			return "rs_" + signed
 		},
 	}
+}
+
+func invalidSessionAllowedModelsCases(f sessionIssuerFixture) map[string]func(t *testing.T) string {
+	return map[string]func(t *testing.T) string{
+		"empty allowed_models list": func(t *testing.T) string {
+			t.Helper()
+			// MapClaims (not SessionClaims) because the struct's omitempty
+			// would drop an empty list before signing.
+			emptyListClaims := jwt.MapClaims{
+				"iss": auth.SessionTokenIssuer, "aud": auth.SessionTokenAudience, "sub": "session-1",
+				"iat": sessionClock.Add(-time.Minute).Unix(), "exp": sessionClock.Add(time.Hour).Unix(),
+				"https://weave.ai/issuer_id":      f.apiKey.ID,
+				"https://weave.ai/allowed_models": []string{},
+			}
+			token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, emptyListClaims)
+			token.Header["typ"], token.Header["kid"] = auth.SessionTokenType, f.kid
+			signed, err := token.SignedString(f.privateKey)
+			require.NoError(t, err)
+			return "rs_" + signed
+		},
+		"allowed_models with an empty entry": func(t *testing.T) string {
+			t.Helper()
+			c := f.claims()
+			c.AllowedModels = []string{"gpt-5.6-sol", ""}
+			return f.sign(t, c, nil)
+		},
+		"allowed_models of the wrong type": func(t *testing.T) string {
+			t.Helper()
+			wrongTypeClaims := jwt.MapClaims{
+				"iss": auth.SessionTokenIssuer, "aud": auth.SessionTokenAudience, "sub": "session-1",
+				"iat": sessionClock.Add(-time.Minute).Unix(), "exp": sessionClock.Add(time.Hour).Unix(),
+				"https://weave.ai/issuer_id":      f.apiKey.ID,
+				"https://weave.ai/allowed_models": "gpt-5.6-sol",
+			}
+			token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, wrongTypeClaims)
+			token.Header["typ"], token.Header["kid"] = auth.SessionTokenType, f.kid
+			signed, err := token.SignedString(f.privateKey)
+			require.NoError(t, err)
+			return "rs_" + signed
+		},
+	}
+}
+
+func TestVerifySessionToken_CarriesAllowedModels(t *testing.T) {
+	f := newSessionIssuerFixture(t)
+	svc, _ := f.service(t)
+	c := f.claims()
+	c.AllowedModels = []string{"gpt-5.6-sol", "gpt-5.6-terra"}
+
+	_, _, _, _, session, err := svc.VerifySessionToken(context.Background(), f.sign(t, c, nil), true)
+
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Equal(t, []string{"gpt-5.6-sol", "gpt-5.6-terra"}, session.AllowedModels)
+}
+
+func TestVerifySessionToken_OmittedAllowedModelsStaysUnscoped(t *testing.T) {
+	f := newSessionIssuerFixture(t)
+	svc, _ := f.service(t)
+
+	_, _, _, _, session, err := svc.VerifySessionToken(context.Background(), f.sign(t, f.claims(), nil), true)
+
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Empty(t, session.AllowedModels)
 }
 
 func TestVerifySessionToken_AcceptsTwoHourLifetime(t *testing.T) {

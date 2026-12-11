@@ -345,6 +345,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 		middleware.WithRouterStrategyDefault(defaultStrategy, strategyAvailability, registeredStrategies...),
 		middleware.WithPolicyDebugOverride(), middleware.WithFlagOverridesHeader(authSvc),
 		middleware.WithAllowedModelsOverride(services.AllowedModelsHeader, services.ParseAllowedModelsHeader),
+		middleware.RejectDelegatedSessionModelScope(),
 		middleware.WithRoutingKnobsOverride(),
 		middleware.WithForceEffortOverride(),
 	)
@@ -381,10 +382,13 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 	chatCompletionMiddleware = append(chatCompletionMiddleware, middleware.WithClassifierThread(services.ClassifierThreadAdmission, strategyAvailability))
 	chatCompletionWithoutPolicyPin := append([]gin.HandlerFunc(nil), chatCompletionMiddleware...)
 	chatCompletionMiddleware = append(chatCompletionMiddleware, policyPinMiddleware...)
+	// Model-scoped delegated session tokens are supported on POST /v1/responses
+	// only (wired on that route below); reject them on chat completions.
+	chatCompletionMiddleware = append(chatCompletionMiddleware, middleware.RejectDelegatedSessionModelScope())
 	chatCompletionGroup := engine.Group("", chatCompletionMiddleware...)
 	chatCompletionGroup.POST("/v1/chat/completions", openaiapi.ChatCompletionHandler(services.ChatCompletions, authSvc, services.ErrorVocab))
 	chatCompletionWithoutPolicyPinGroup := engine.Group("", chatCompletionWithoutPolicyPin...)
-	chatCompletionWithoutPolicyPinGroup.POST("/v1/responses", openaiapi.ResponsesHandler(services.Responses, authSvc, services.ErrorVocab))
+	chatCompletionWithoutPolicyPinGroup.POST("/v1/responses", middleware.WithDelegatedSessionModelScope(services.ParseScopedAllowedModelsHeader), openaiapi.ResponsesHandler(services.Responses, authSvc, services.ErrorVocab))
 	registerGeminiRoutes(chatCompletionWithoutPolicyPinGroup, authSvc, services)
 
 	registerClientPassthroughRoutes(engine, authSvc, services, byokRequiresOptIn, servingAdmissionMiddleware, features)
@@ -416,6 +420,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 		middleware.WithRouterStrategyDefault(defaultStrategy, strategyAvailability, registeredStrategies...),
 		middleware.WithPolicyDebugOverride(), middleware.WithFlagOverridesHeader(authSvc),
 		middleware.WithAllowedModelsOverride(services.AllowedModelsHeader, services.ParseAllowedModelsHeader),
+		middleware.RejectDelegatedSessionModelScope(),
 		middleware.WithRoutingKnobsOverride(),
 		middleware.WithForceEffortOverride(),
 	)
@@ -436,6 +441,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 		middleware.WithRouterStrategyDefault(defaultStrategy, strategyAvailability, registeredStrategies...),
 		middleware.WithPolicyDebugOverride(), middleware.WithFlagOverridesHeader(authSvc),
 		middleware.WithAllowedModelsOverride(services.AllowedModelsHeader, services.ParseAllowedModelsHeader),
+		middleware.RejectDelegatedSessionModelScope(),
 		middleware.WithRoutingKnobsOverride(),
 	)
 	previewMiddleware = append(previewMiddleware, policyPinMiddleware...)
