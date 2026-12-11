@@ -55,10 +55,12 @@ func (c *geminiCallIDs) close(response gjson.Result) string {
 	return pending[0]
 }
 
+var ErrGeminiCachedContentRequiresNative = errors.New("cachedContent requires a native Gemini provider")
+
 func geminiToOpenAIChatBody(body []byte) ([]byte, error) {
 	root := gjson.ParseBytes(body)
 	if geminiReferencesCachedContent(root) {
-		return nil, errors.New("cachedContent requires a native Gemini provider")
+		return nil, ErrGeminiCachedContentRequiresNative
 	}
 	out := map[string]any{"model": root.Get("model").String()}
 	if root.Get("stream").Bool() {

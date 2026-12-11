@@ -139,7 +139,13 @@ func geminiMediaRequirements(body []byte) (audio, files bool) {
 }
 
 func geminiReferencesCachedContent(root gjson.Result) bool {
-	return root.Get("cachedContent").Str != "" || root.Get("cached_content").Str != ""
+	for _, field := range [...]string{"cachedContent", "cached_content"} {
+		value := root.Get(field)
+		if value.Type != gjson.Null && (value.Type != gjson.String || value.Str != "") {
+			return true
+		}
+	}
+	return false
 }
 
 func geminiStructuredOutput(body []byte) bool {

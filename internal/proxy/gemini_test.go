@@ -96,16 +96,16 @@ func TestProxyGeminiGenerateContent_RestrictsRoutingToGeminiFamily(t *testing.T)
 func TestAntigravityGeminiCachedContextRequiresNativeDispatch(t *testing.T) {
 	const cache = "cachedContents/test-context"
 	for _, tc := range []struct {
-		name  string
-		mode  proxy.TranslationCompatibilityMode
-		field string
+		name, field, value string
+		mode               proxy.TranslationCompatibilityMode
 	}{
-		{"enforce", proxy.TranslationCompatibilityEnforce, "cachedContent"},
-		{"shadow", proxy.TranslationCompatibilityShadow, "cachedContent"},
-		{"off with snake case", proxy.TranslationCompatibilityOff, "cached_content"},
+		{"enforce", "cachedContent", `"` + cache + `"`, proxy.TranslationCompatibilityEnforce},
+		{"shadow", "cachedContent", `"` + cache + `"`, proxy.TranslationCompatibilityShadow},
+		{"off with snake case", "cached_content", `"` + cache + `"`, proxy.TranslationCompatibilityOff},
+		{"malformed goes to native validation", "cachedContent", `false`, proxy.TranslationCompatibilityEnforce},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			body := []byte(`{"` + tc.field + `":"` + cache + `",` + geminiInjectedBody[1:])
+			body := []byte(`{"` + tc.field + `":` + tc.value + `,` + geminiInjectedBody[1:])
 			ctx := requestcontext.WithClientIdentity(authedCtx("00000000-0000-0000-0000-000000000001"), requestcontext.ClientIdentity{ClientApp: requestcontext.ClientAppAntigravity})
 			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1beta/models/gemini-2.5-pro:generateContent", nil)
 			google, other := &fakeProvider{}, &fakeProvider{}
@@ -116,7 +116,7 @@ func TestAntigravityGeminiCachedContextRequiresNativeDispatch(t *testing.T) {
 				WithTranslationCompatibilityMode(tc.mode)
 			require.NoError(t, svc.ProxyGeminiGenerateContent(ctx, body, httptest.NewRecorder(), req))
 			require.Len(t, google.proxyBodies, 1)
-			assert.Equal(t, cache, gjson.GetBytes(google.proxyBodies[0], tc.field).String())
+			assert.Equal(t, tc.value, gjson.GetBytes(google.proxyBodies[0], tc.field).Raw)
 			require.NotNil(t, fr.capturedReq)
 			assert.Equal(t, map[string]struct{}{providers.ProviderGoogle: {}}, fr.capturedReq.EnabledProviders)
 		})
