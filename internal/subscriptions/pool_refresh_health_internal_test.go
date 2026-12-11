@@ -47,6 +47,17 @@ func assertNotLeased(t *testing.T, p *Pool, accountID string) {
 	}
 }
 
+func awaitLeaseResult(t *testing.T, ch <-chan inFlightRefreshLeaseResult, label string) inFlightRefreshLeaseResult {
+	t.Helper()
+	select {
+	case res := <-ch:
+		return res
+	case <-time.After(5 * time.Second):
+		t.Fatalf("%s lease did not return", label)
+		return inFlightRefreshLeaseResult{}
+	}
+}
+
 func runInFlightRefreshCase(t *testing.T, now time.Time, tc inFlightRefreshCase) {
 	t.Helper()
 	p := NewPool("owner", ProviderClaude, func() time.Time { return now })
@@ -91,12 +102,12 @@ func runInFlightRefreshCase(t *testing.T, now time.Time, tc inFlightRefreshCase)
 	require.True(t, tc.mutate(p))
 	close(releaseRefresh)
 
-	leader := <-leaderDone
+	leader := awaitLeaseResult(t, leaderDone, "leader")
 	require.NoError(t, leader.err)
 	leader.release()
 	assert.Equal(t, tc.wantLeaderSeat, leader.acct.ID)
 
-	waiter := <-waiterDone
+	waiter := awaitLeaseResult(t, waiterDone, "waiter")
 	require.NoError(t, waiter.err)
 	waiter.release()
 	assert.Equal(t, tc.wantWaiterSeat, waiter.acct.ID)
@@ -224,7 +235,7 @@ func TestPoolInFlightRefreshHandlesConcurrentUpsertVersions(t *testing.T) {
 		}))
 		close(releaseFirst)
 
-		got := <-done
+		got := awaitLeaseResult(t, done, "empty-token upsert")
 		require.NoError(t, got.err)
 		got.release()
 		assert.Equal(t, "fresh-v4", got.acct.AccessToken)
@@ -264,7 +275,7 @@ func TestPoolInFlightRefreshHandlesConcurrentUpsertVersions(t *testing.T) {
 		}))
 		close(releaseRefresh)
 
-		got := <-done
+		got := awaitLeaseResult(t, done, "populated-token upsert")
 		require.NoError(t, got.err)
 		got.release()
 		assert.Equal(t, "newer-token", got.acct.AccessToken)
@@ -331,7 +342,7 @@ func TestPoolInFlightRefreshDoesNotRestoreCooldownAfterReconnectRequired(t *test
 	require.True(t, p.ReconnectRequired("a"))
 	close(releaseRefresh)
 
-	got := <-done
+	got := awaitLeaseResult(t, done, "reconnect-required")
 	require.ErrorIs(t, got.err, ErrNoAvailableAccount)
 
 	require.NoError(t, p.Upsert(Account{
@@ -380,7 +391,7 @@ func TestPoolInFlightRefreshDoesNotPromoteExpiredCooldownOverLiveExhausted(t *te
 	require.True(t, p.Exhaust("a", futureReset))
 	close(releaseRefresh)
 
-	got := <-done
+	got := awaitLeaseResult(t, done, "expired-cooldown exhausted")
 	require.NoError(t, got.err)
 	got.release()
 	assert.Equal(t, "a", got.acct.ID)
