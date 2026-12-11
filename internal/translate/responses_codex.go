@@ -36,20 +36,6 @@ type responsesToolIdentity struct {
 	custom    bool
 }
 
-type portableCodexResponsesConverter struct {
-	lossy                   bool
-	result                  ResponsesConversion
-	toolAliases             map[responsesToolIdentity]string
-	declaredAliases         map[string]struct{}
-	tools                   []map[string]any
-	agentPath               string
-	routingRoles            map[int]EscalationRole
-	toolImageRoutingCallIDs map[int]string
-	routingOmitted          map[int]bool
-	pendingStandalone       []map[string]any
-	hostedWebSearch         bool
-}
-
 func codexFeedbackSkillInvocation(input gjson.Result) bool {
 	if !input.IsArray() {
 		return false
@@ -328,7 +314,7 @@ func (c *portableCodexResponsesConverter) collectFunctionTool(tool gjson.Result,
 			return
 		}
 		hadDefinitions := schemaContainsDefinitionsOrRefs(schema)
-		schema = inlineSchemaDefs(schema)
+		schema = inlineSchemaDefs(schema, &c.schemaBudget)
 		if schemaContainsDefinitionsOrRefs(schema) {
 			c.markNativeOnly("responses_function_schema_native_only", path+".parameters")
 			return

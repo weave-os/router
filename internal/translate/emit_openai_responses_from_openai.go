@@ -259,7 +259,7 @@ func writeResponsesToolsFromOpenAI(jw *jsonWriter, body []byte) {
 		})
 		return true
 	})
-	writeResponsesFunctionTools(jw, collected)
+	writeResponsesFunctionTools(jw, collected, &schemaInlineBudget{})
 }
 
 func writeResponsesToolChoiceFromOpenAI(jw *jsonWriter, body []byte) {

@@ -21,6 +21,21 @@ type ResponsesToolMapping struct {
 	Custom    bool
 }
 
+type portableCodexResponsesConverter struct {
+	lossy                   bool
+	result                  ResponsesConversion
+	toolAliases             map[responsesToolIdentity]string
+	declaredAliases         map[string]struct{}
+	tools                   []map[string]any
+	agentPath               string
+	routingRoles            map[int]EscalationRole
+	toolImageRoutingCallIDs map[int]string
+	routingOmitted          map[int]bool
+	pendingStandalone       []map[string]any
+	hostedWebSearch         bool
+	schemaBudget            schemaInlineBudget
+}
+
 func customToolInput(arguments string) (string, error) {
 	if !json.Valid([]byte(arguments)) {
 		return arguments, nil

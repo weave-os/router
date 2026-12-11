@@ -2,7 +2,12 @@ package translate
 
 import (
 	"reflect"
+	"runtime"
+	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestInlineSchemaDefs_resolvesDefsRef(t *testing.T) {
@@ -21,7 +26,7 @@ func TestInlineSchemaDefs_resolvesDefsRef(t *testing.T) {
 		},
 	}
 
-	out := mustAs[map[string]any](t, inlineSchemaDefs(in))
+	out := mustAs[map[string]any](t, inlineSchemaDefs(in, &schemaInlineBudget{}))
 
 	if _, ok := out["$defs"]; ok {
 		t.Fatalf("$defs not stripped: %#v", out)
@@ -47,7 +52,7 @@ func TestInlineSchemaDefs_resolvesDefinitionsRef(t *testing.T) {
 			"Foo": map[string]any{"type": "string"},
 		},
 	}
-	out := mustAs[map[string]any](t, inlineSchemaDefs(in))
+	out := mustAs[map[string]any](t, inlineSchemaDefs(in, &schemaInlineBudget{}))
 	if _, ok := out["definitions"]; ok {
 		t.Fatalf("definitions not stripped")
 	}
@@ -73,7 +78,7 @@ func TestInlineSchemaDefs_resolvesNestedRef(t *testing.T) {
 			"Inner": map[string]any{"type": "integer"},
 		},
 	}
-	out := mustAs[map[string]any](t, inlineSchemaDefs(in))
+	out := mustAs[map[string]any](t, inlineSchemaDefs(in, &schemaInlineBudget{}))
 	outer := mustAs[map[string]any](t, mustAs[map[string]any](t, out["properties"])["outer"])
 	inner := mustAs[map[string]any](t, outer["properties"])["inner"]
 	want := map[string]any{"type": "integer"}
@@ -98,7 +103,7 @@ func TestInlineSchemaDefs_handlesCycle(t *testing.T) {
 		},
 	}
 	// Must not infinite-loop. The inner $ref is left intact when cycle detected.
-	out := mustAs[map[string]any](t, inlineSchemaDefs(in))
+	out := mustAs[map[string]any](t, inlineSchemaDefs(in, &schemaInlineBudget{}))
 	root := mustAs[map[string]any](t, mustAs[map[string]any](t, out["properties"])["root"])
 	next := mustAs[map[string]any](t, mustAs[map[string]any](t, root["properties"])["next"])
 	if next["$ref"] != "#/$defs/Node" {
@@ -115,7 +120,7 @@ func TestInlineSchemaDefs_unresolvedRefPreserved(t *testing.T) {
 			"Other": map[string]any{"type": "string"},
 		},
 	}
-	out := mustAs[map[string]any](t, inlineSchemaDefs(in))
+	out := mustAs[map[string]any](t, inlineSchemaDefs(in, &schemaInlineBudget{}))
 	got := mustAs[map[string]any](t, mustAs[map[string]any](t, out["properties"])["x"])
 	if got["$ref"] != "#/$defs/Missing" {
 		t.Fatalf("unresolved $ref dropped: %#v", got)
@@ -129,7 +134,7 @@ func TestInlineSchemaDefs_noDefsIsNoop(t *testing.T) {
 			"a": map[string]any{"type": "string"},
 		},
 	}
-	out := inlineSchemaDefs(in)
+	out := inlineSchemaDefs(in, &schemaInlineBudget{})
 	if !reflect.DeepEqual(out, in) {
 		t.Fatalf("no-defs case mutated input: %#v", out)
 	}
@@ -157,7 +162,7 @@ func TestInlineSchemaDefs_resolvesRefWithSiblingKeys(t *testing.T) {
 			},
 		},
 	}
-	out := mustAs[map[string]any](t, inlineSchemaDefs(in))
+	out := mustAs[map[string]any](t, inlineSchemaDefs(in, &schemaInlineBudget{}))
 	if _, ok := out["$defs"]; ok {
 		t.Fatalf("$defs not stripped: %#v", out)
 	}
@@ -182,11 +187,39 @@ func TestInlineSchemaDefs_inlineCopiesNotShares(t *testing.T) {
 			"T": map[string]any{"type": "array"},
 		},
 	}
-	out := mustAs[map[string]any](t, inlineSchemaDefs(in))
+	out := mustAs[map[string]any](t, inlineSchemaDefs(in, &schemaInlineBudget{}))
 	a := mustAs[map[string]any](t, mustAs[map[string]any](t, out["properties"])["a"])
 	b := mustAs[map[string]any](t, mustAs[map[string]any](t, out["properties"])["b"])
 	a["mutated"] = true
 	if _, leaked := b["mutated"]; leaked {
 		t.Fatalf("inlined refs share underlying map: %#v", b)
 	}
+}
+
+func TestInlineGeminiSchemaRefs_deepSchemaAllocatesLinearly(t *testing.T) {
+	// Error paths are only rendered for errors; building one per node made a
+	// deep schema allocate quadratically in its depth.
+	key := strings.Repeat("k", 100)
+	var node any = map[string]any{"type": "string"}
+	for range 2000 {
+		node = map[string]any{"type": "object", "properties": map[string]any{key: node}}
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err := inlineGeminiSchemaRefs(node, &schemaInlineBudget{})
+	runtime.ReadMemStats(&after)
+	require.NoError(t, err)
+	assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(16<<20))
+}
+
+func TestInlineGeminiSchemaRefs_errorsNameTheReferencePath(t *testing.T) {
+	in := map[string]any{
+		"properties": map[string]any{
+			"list": map[string]any{"items": []any{map[string]any{"$ref": "#/$defs/Missing"}}},
+		},
+		"$defs": map[string]any{"Other": map[string]any{"type": "string"}},
+	}
+	_, err := inlineGeminiSchemaRefs(in, &schemaInlineBudget{})
+	require.ErrorIs(t, err, ErrGeminiSchemaIncompatible)
+	assert.Contains(t, err.Error(), `at $.properties.list.items[0]: unresolved reference "#/$defs/Missing"`)
 }

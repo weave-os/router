@@ -130,6 +130,7 @@ func sanitizeGeminiToolsRaw(v any) (any, error) {
 	}
 	out := make([]any, 0, len(tools))
 	seen := make(map[string]any)
+	var budget schemaInlineBudget
 	for _, t := range tools {
 		tool, _ := t.(map[string]any)
 		if tool == nil {
@@ -155,7 +156,7 @@ func sanitizeGeminiToolsRaw(v any) (any, error) {
 			if params, ok := fdMap["parameters"]; ok && params != nil {
 				fdMap = copyMap(fdMap)
 				var err error
-				fdMap["parameters"], err = sanitizeSchemaForGemini(params)
+				fdMap["parameters"], err = sanitizeSchemaForGemini(params, &budget)
 				if err != nil {
 					return nil, fmt.Errorf("function %q parameters: %w", name, err)
 				}
@@ -412,6 +413,7 @@ func writeGeminiToolsFromOpenAI(jw *jsonWriter, body []byte) error {
 		return nil
 	}
 
+	var budget schemaInlineBudget
 	declarations := make([]any, 0, int(tools.Get("#").Int()))
 	var emitErr error
 	tools.ForEach(func(_, t gjson.Result) bool {
@@ -433,7 +435,7 @@ func writeGeminiToolsFromOpenAI(jw *jsonWriter, body []byte) error {
 				emitErr = fmt.Errorf("function %q parameters: invalid JSON: %w", name, err)
 				return false
 			}
-			clean, err := sanitizeSchemaForGemini(schema)
+			clean, err := sanitizeSchemaForGemini(schema, &budget)
 			if err != nil {
 				observability.Get().Warn("Gemini tool schema is unrepresentable — emitting declaration without parameters", "tool_name", name, "err", err)
 			} else {
@@ -844,6 +846,7 @@ func writeGeminiToolsFromAnthropic(jw *jsonWriter, body []byte) error {
 		return nil
 	}
 
+	var budget schemaInlineBudget
 	declarations := make([]any, 0, int(tools.Get("#").Int()))
 	var emitErr error
 	tools.ForEach(func(_, t gjson.Result) bool {
@@ -861,7 +864,7 @@ func writeGeminiToolsFromAnthropic(jw *jsonWriter, body []byte) error {
 				emitErr = fmt.Errorf("function %q input_schema: invalid JSON: %w", name, err)
 				return false
 			}
-			clean, err := sanitizeSchemaForGemini(schema)
+			clean, err := sanitizeSchemaForGemini(schema, &budget)
 			if err != nil {
 				observability.Get().Warn("Gemini tool schema is unrepresentable — emitting declaration without parameters", "tool_name", name, "err", err)
 			} else {
@@ -1122,8 +1125,8 @@ var geminiSupportedFormats = map[string]struct{}{
 	"int64":     {},
 }
 
-func sanitizeSchemaForGemini(v any) (any, error) {
-	inlined, err := inlineGeminiSchemaRefs(v)
+func sanitizeSchemaForGemini(v any, budget *schemaInlineBudget) (any, error) {
+	inlined, err := inlineGeminiSchemaRefs(v, budget)
 	if err != nil {
 		return nil, err
 	}
@@ -1858,66 +1861,6 @@ func valueInEnum(value, enum any) bool {
 		}
 	}
 	return false
-}
-
-func inlineGeminiSchemaRefs(v any) (any, error) {
-	root, ok := v.(map[string]any)
-	if !ok {
-		return v, nil
-	}
-	defs := make(map[string]any)
-	for _, key := range []string{"$defs", "definitions"} {
-		if definitions, ok := root[key].(map[string]any); ok {
-			for name, value := range definitions {
-				defs[key+"/"+name] = value
-			}
-		}
-	}
-	return resolveGeminiSchemaRefs(v, defs, map[string]struct{}{}, "$")
-}
-
-func resolveGeminiSchemaRefs(v any, defs map[string]any, visiting map[string]struct{}, path string) (any, error) {
-	switch node := v.(type) {
-	case map[string]any:
-		if ref, ok := node["$ref"].(string); ok {
-			name := strings.TrimPrefix(ref, "#/")
-			target, exists := defs[name]
-			if !exists {
-				return nil, fmt.Errorf("%w at %s: unresolved reference %q", ErrGeminiSchemaIncompatible, path, ref)
-			}
-			if _, cycle := visiting[name]; cycle {
-				return nil, fmt.Errorf("%w at %s: cyclic reference %q", ErrGeminiSchemaIncompatible, path, ref)
-			}
-			visiting[name] = struct{}{}
-			resolved, err := resolveGeminiSchemaRefs(deepCopyJSON(target), defs, visiting, path)
-			delete(visiting, name)
-			return resolved, err
-		}
-		out := make(map[string]any, len(node))
-		for key, child := range node {
-			if key == "$defs" || key == "definitions" {
-				continue
-			}
-			resolved, err := resolveGeminiSchemaRefs(child, defs, visiting, path+"."+key)
-			if err != nil {
-				return nil, err
-			}
-			out[key] = resolved
-		}
-		return out, nil
-	case []any:
-		out := make([]any, len(node))
-		for i, child := range node {
-			resolved, err := resolveGeminiSchemaRefs(child, defs, visiting, fmt.Sprintf("%s[%d]", path, i))
-			if err != nil {
-				return nil, err
-			}
-			out[i] = resolved
-		}
-		return out, nil
-	default:
-		return deepCopyJSON(v), nil
-	}
 }
 
 func semanticJSONEqual(left, right any) bool {
