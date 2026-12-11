@@ -1,6 +1,9 @@
 package billing
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 type Repo interface {
 	GetBalance(ctx context.Context, orgID string) (balanceMicros int64, err error)
@@ -15,9 +18,23 @@ type Repo interface {
 
 	GetOrgMonthlySpendAndLimit(ctx context.Context, organizationID string) (spentMicros int64, limitMicros *int64, err error)
 
+	ReserveOrgMonthlySpend(ctx context.Context, organizationID string, boundMicros int64) (OrgMonthlySpendReservationRow, error)
+
+	ReleaseOrgMonthlySpend(ctx context.Context, organizationID string, amountMicros int64, bucket time.Time) error
+
 	GetAutopayConfig(ctx context.Context, owner Owner) (enabled bool, thresholdMicros int64, err error)
 
 	BillingTablesExist(ctx context.Context) (bool, error)
+}
+
+type OrgMonthlySpendReservationRow struct {
+	HasCap         bool
+	Reserved       bool
+	ClaimedMicros  int64
+	SpentMicros    int64
+	ReservedMicros int64
+	LimitUsdMicros *int64
+	Bucket         time.Time
 }
 
 type DebitParams struct {

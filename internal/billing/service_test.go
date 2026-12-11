@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 	"weave-os/router/internal/subscriptionlane"
 
 	"weave-os/router/internal/billing"
@@ -59,6 +60,7 @@ type fakeRepo struct {
 	orgMonthSpent    int64
 	orgMonthLimit    *int64
 	orgMonthErr      error
+	orgMonthReserved int64
 }
 
 func (r *fakeRepo) GetBalance(_ context.Context, _ string) (int64, error) {
@@ -113,6 +115,38 @@ func (r *fakeRepo) GetOrgMonthlySpendAndLimit(_ context.Context, _ string) (int6
 		return 0, nil, r.orgMonthErr
 	}
 	return r.orgMonthSpent, r.orgMonthLimit, nil
+}
+
+func (r *fakeRepo) ReserveOrgMonthlySpend(_ context.Context, _ string, boundMicros int64) (billing.OrgMonthlySpendReservationRow, error) {
+	if r.orgMonthErr != nil {
+		return billing.OrgMonthlySpendReservationRow{}, r.orgMonthErr
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.orgMonthLimit == nil {
+		return billing.OrgMonthlySpendReservationRow{HasCap: false}, nil
+	}
+	limit := *r.orgMonthLimit
+	remaining := limit - r.orgMonthSpent - r.orgMonthReserved
+	if remaining <= 0 {
+		return billing.OrgMonthlySpendReservationRow{HasCap: true, SpentMicros: r.orgMonthSpent, LimitUsdMicros: r.orgMonthLimit}, nil
+	}
+	claimed := min(boundMicros, remaining)
+	if claimed <= 0 {
+		claimed = 1
+	}
+	r.orgMonthReserved += claimed
+	return billing.OrgMonthlySpendReservationRow{HasCap: true, Reserved: true, ClaimedMicros: claimed, SpentMicros: r.orgMonthSpent, LimitUsdMicros: r.orgMonthLimit}, nil
+}
+
+func (r *fakeRepo) ReleaseOrgMonthlySpend(_ context.Context, _ string, amountMicros int64, _ time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.orgMonthReserved -= amountMicros
+	if r.orgMonthReserved < 0 {
+		r.orgMonthReserved = 0
+	}
+	return nil
 }
 
 func (r *fakeRepo) GetAutopayConfig(_ context.Context, owner billing.Owner) (bool, int64, error) {

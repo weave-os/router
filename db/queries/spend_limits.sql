@@ -51,3 +51,42 @@ SELECT
         WHERE sp.organization_id = @organization_id::varchar
           AND sp.month = DATE_TRUNC('month', NOW() AT TIME ZONE 'utc')::date
     ), 0)::bigint AS spent_usd_micros;
+
+-- Releases the exact amount claimed by ReserveOrgMonthlySpend, from the month
+-- that granted it. Takes the claimed amount and bucket so the release is exact
+-- and month-correct: a turn admitted on the last day of a UTC month returns its
+-- hold to that month, not the one that rolled over. Not idempotent: each call
+-- subtracts @amount_micros, so each claim must be released exactly once. A
+-- missing row is a no-op; GREATEST clamps the counter at zero, which keeps the
+-- CHECK (reserved_usd_micros >= 0) from firing if a release ever exceeds what
+-- the row holds.
+-- name: ReleaseOrgMonthlySpendReservation :exec
+UPDATE router.organization_monthly_spend
+SET reserved_usd_micros = GREATEST(reserved_usd_micros - @amount_micros::bigint, 0),
+    updated_at = NOW()
+WHERE organization_id = @organization_id::varchar
+  AND month = @bucket::date;
+
+-- name: CreateOrgMonthlySpendRowIfMissing :exec
+INSERT INTO router.organization_monthly_spend (organization_id, month, spent_usd_micros, reserved_usd_micros, updated_at)
+VALUES (@organization_id::varchar, DATE_TRUNC('month', NOW() AT TIME ZONE 'utc')::date, 0, 0, NOW())
+ON CONFLICT (organization_id, month) DO NOTHING;
+
+-- name: GetOrgMonthlySpendForUpdate :one
+SELECT spent_usd_micros, reserved_usd_micros
+FROM router.organization_monthly_spend
+WHERE organization_id = @organization_id::varchar
+  AND month = DATE_TRUNC('month', NOW() AT TIME ZONE 'utc')::date
+FOR UPDATE;
+
+-- name: AddOrgMonthlySpendReservation :exec
+UPDATE router.organization_monthly_spend
+SET reserved_usd_micros = reserved_usd_micros + @amount_micros::bigint,
+    updated_at = NOW()
+WHERE organization_id = @organization_id::varchar
+  AND month = DATE_TRUNC('month', NOW() AT TIME ZONE 'utc')::date;
+
+-- name: GetOrgMonthlyLimitValue :one
+SELECT org_monthly_limit_usd_micros
+FROM router.organization_spend_limits
+WHERE organization_id = @organization_id::varchar;

@@ -958,10 +958,11 @@ type RouterOrganizationCreditLedger struct {
 }
 
 type RouterOrganizationMonthlySpend struct {
-	OrganizationID string
-	Month          pgtype.Date
-	SpentUsdMicros int64
-	UpdatedAt      pgtype.Timestamptz
+	OrganizationID    string
+	Month             pgtype.Date
+	SpentUsdMicros    int64
+	UpdatedAt         pgtype.Timestamptz
+	ReservedUsdMicros int64
 }
 
 type RouterOrganizationSpendLimit struct {
