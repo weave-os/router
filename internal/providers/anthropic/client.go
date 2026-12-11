@@ -168,7 +168,9 @@ func (c *Client) outputStallTimeout() time.Duration {
 
 func (c *Client) outputWatchdog(ctx context.Context, cancel context.CancelCauseFunc, body []byte) (mark, stop func()) {
 	if gjson.GetBytes(body, "thinking.display").Str == "omitted" {
-		return httputil.IdleWatchdogFromFirstMark(ctx, cancel, c.outputStallTimeout(), httputil.ErrUpstreamOutputStall)
+		const firstOutputMultiplier = 4
+		stall := c.outputStallTimeout()
+		return httputil.StartIdleWatchdogWithInitialTimeout(ctx, cancel, max(stall, firstOutputMultiplier*stall), stall, httputil.ErrUpstreamOutputStall)
 	}
 	return httputil.StartIdleWatchdogCause(ctx, cancel, c.outputStallTimeout(), httputil.ErrUpstreamOutputStall)
 }

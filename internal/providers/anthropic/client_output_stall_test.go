@@ -202,8 +202,7 @@ func TestProxy_OmittedThinkingWaitsForFirstOutput(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 			defer cancel()
 			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages", nil)
-			prep := messagesPrep()
-			prep.Body = []byte(`{"model":"claude-sonnet-5","stream":true,"thinking":{"type":"adaptive","display":"omitted"},"messages":[{"role":"user","content":"hi"}]}`)
+			prep := omittedThinkingPrep()
 			err := client.Proxy(ctx, router.Decision{Model: "claude-sonnet-5"}, prep, w, req)
 			require.Contains(t, rec.Body.String(), `"text":"x"`)
 			if tc.stallAfterText {
@@ -214,4 +213,25 @@ func TestProxy_OmittedThinkingWaitsForFirstOutput(t *testing.T) {
 			}
 		})
 	}
+}
+
+func omittedThinkingPrep() providers.PreparedRequest {
+	prep := messagesPrep()
+	prep.Body = []byte(`{"model":"claude-sonnet-5","stream":true,"thinking":{"type":"adaptive","display":"omitted"},"messages":[{"role":"user","content":"hi"}]}`)
+	return prep
+}
+
+func TestProxy_OmittedThinkingPingOnlyExpires(t *testing.T) {
+	const stall = 100 * time.Millisecond
+	upstream := streamsFramesForever(pingFrame, stall/10)
+	defer upstream.Close()
+
+	client := anthropic.NewClientWithStallTimeouts("test-key", upstream.URL, time.Second, stall)
+	w := translate.NewAnthropicRoutingMarkerWriter(httptest.NewRecorder(), "claude-sonnet-5", "[routed]")
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages", nil)
+	err := client.Proxy(ctx, router.Decision{Model: "claude-sonnet-5"}, omittedThinkingPrep(), w, req)
+	require.ErrorIs(t, err, httputil.ErrUpstreamOutputStall)
+	require.True(t, providers.IsRetryable(err))
 }
