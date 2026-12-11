@@ -2,12 +2,14 @@ package postgres
 
 import (
 	"context"
+	"errors"
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/postgres/dbbudget"
 	"weave-os/router/internal/sqlc"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -47,16 +49,25 @@ func (r *userRepo) UpsertByAccountUUID(ctx context.Context, params auth.UpsertUs
 		return nil, err
 	}
 	q := dbbudget.Queries(r.tx)
-	row, err := q.UpsertModelRouterUserByAccountUUID(ctx, sqlc.UpsertModelRouterUserByAccountUUIDParams{
+	queryParams := sqlc.UpsertModelRouterUserByAccountUUIDParams{
 		InstallationID:      installationID,
 		ClaudeAccountUUID:   accountUUID,
 		CredentialSubjectID: nullableUUIDArg(params.CredentialSubjectID),
 		DisplayName:         nullableTextArg(params.DisplayName),
-	})
-	if err != nil {
-		return nil, err
 	}
-	return toAuthUser(sqlc.RouterModelRouterUser(row)), nil
+	const maxUniqueConflictRetries = 3
+	var row sqlc.UpsertModelRouterUserByAccountUUIDRow
+	for range maxUniqueConflictRetries {
+		row, err = q.UpsertModelRouterUserByAccountUUID(ctx, queryParams)
+		if err == nil {
+			return toAuthUser(sqlc.RouterModelRouterUser(row)), nil
+		}
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != uniqueViolationCode {
+			return nil, err
+		}
+	}
+	return nil, err
 }
 
 func (r *userRepo) UpsertByCredentialSubject(ctx context.Context, params auth.UpsertUserByCredentialSubjectParams) (*auth.User, error) {

@@ -2,6 +2,7 @@ package postgres_test
 
 import (
 	"context"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -281,4 +282,58 @@ func TestUserRepo_UpsertByAccountUUIDReusesExistingSubjectOnlyRow(t *testing.T) 
 	users, err := repo.ListForInstallation(ctx, installationID.String())
 	require.NoError(t, err)
 	assert.Len(t, users, 1)
+}
+
+func TestUserRepo_UpsertByAccountUUIDConcurrentAttachment(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	installationID := seedUserTestInstallation(t, pool)
+	repo := postgres.NewUserRepository(pool)
+
+	for range 10 {
+		subjectID := seedUserTestSubject(t, pool, installationID).String()
+		accountUUID := uuid.New().String()
+
+		_, err := repo.UpsertByCredentialSubject(ctx, auth.UpsertUserByCredentialSubjectParams{
+			InstallationID:      installationID.String(),
+			CredentialSubjectID: subjectID,
+		})
+		require.NoError(t, err)
+
+		start := make(chan struct{})
+		var (
+			wg           sync.WaitGroup
+			personalUser *auth.User
+			personalErr  error
+			sharedUser   *auth.User
+			sharedErr    error
+		)
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			personalUser, personalErr = repo.UpsertByAccountUUID(ctx, auth.UpsertUserByAccountUUIDParams{
+				InstallationID:      installationID.String(),
+				ClaudeAccountUUID:   accountUUID,
+				CredentialSubjectID: &subjectID,
+			})
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			sharedUser, sharedErr = repo.UpsertByAccountUUID(ctx, auth.UpsertUserByAccountUUIDParams{
+				InstallationID:    installationID.String(),
+				ClaudeAccountUUID: accountUUID,
+			})
+		}()
+		close(start)
+		wg.Wait()
+
+		require.NoError(t, personalErr)
+		require.NoError(t, sharedErr)
+		require.NotNil(t, personalUser)
+		require.NotNil(t, sharedUser)
+		assert.NotEmpty(t, personalUser.ID)
+		assert.NotEmpty(t, sharedUser.ID)
+	}
 }
