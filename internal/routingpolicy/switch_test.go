@@ -166,12 +166,14 @@ func TestDecideSwitchPricesTheWarmTurnAtTheSessionsCacheShare(t *testing.T) {
 	assert.False(t, fullyRead.Economics.Downgrade)
 	assert.Equal(t, routingpolicy.SwitchReasonUpgradeConfidenceLow, fullyRead.Reason)
 	assert.Equal(t, switchTestDearInputCheapCacheRead, fullyRead.Serve)
+	assert.False(t, fullyRead.Switch)
 
 	atShare := routingpolicy.DecideSwitch(observed)
 	assert.InDelta(t, 0.85, atShare.Economics.WarmCacheShare, 1e-9)
 	assert.True(t, atShare.Economics.Downgrade)
 	assert.Equal(t, routingpolicy.SwitchReasonDowngrade, atShare.Reason)
 	assert.Equal(t, switchTestCheapInputDearCacheRead, atShare.Serve)
+	assert.True(t, atShare.Switch)
 	assert.Less(t, atShare.Economics.HorizonTurns, fullyRead.Economics.HorizonTurns)
 	assert.InDelta(t, 0.01352, atShare.Economics.MoveValueUSD/float64(atShare.Economics.HorizonTurns), 1e-5)
 	assert.InDelta(t, fullyRead.Economics.EvictionUSD, atShare.Economics.EvictionUSD, 1e-12)
@@ -182,6 +184,7 @@ func TestDecideSwitchPricesTheWarmTurnAtTheSessionsCacheShare(t *testing.T) {
 	assert.True(t, held.Economics.Downgrade)
 	assert.Equal(t, routingpolicy.SwitchReasonDowngradeConfidenceLow, held.Reason)
 	assert.Equal(t, switchTestDearInputCheapCacheRead, held.Serve)
+	assert.False(t, held.Switch)
 }
 
 func TestDecideSwitchKeepsTheObservedShareOnColdAndBrokenPrefixTurns(t *testing.T) {
