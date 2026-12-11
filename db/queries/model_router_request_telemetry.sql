@@ -1152,7 +1152,7 @@ ORDER BY started_at DESC;
 -- Dashboard facts per person, bucket and dimension, for the Individuals page.
 -- Unlinked traffic is keyed by its API key, like the drill-down.
 -- name: GetTelemetryDashboardIndividualFacts :many
-WITH agg AS MATERIALIZED (
+WITH aggregated AS MATERIALIZED (
     SELECT
         t.router_user_id,
         t.api_key_id,
@@ -1186,12 +1186,12 @@ WITH agg AS MATERIALIZED (
 users AS (
     SELECT u.id, u.display_name, u.email
     FROM router.model_router_users u
-    WHERE u.id = ANY(ARRAY(SELECT DISTINCT router_user_id FROM agg WHERE router_user_id IS NOT NULL))
+    WHERE u.id = ANY(ARRAY(SELECT DISTINCT router_user_id FROM aggregated WHERE router_user_id IS NOT NULL))
 ),
 keys AS (
     SELECT k.id, k.name
     FROM router.model_router_api_keys k
-    WHERE k.id = ANY(ARRAY(SELECT DISTINCT api_key_id FROM agg WHERE api_key_id IS NOT NULL))
+    WHERE k.id = ANY(ARRAY(SELECT DISTINCT api_key_id FROM aggregated WHERE api_key_id IS NOT NULL))
 )
 SELECT
     COALESCE(a.router_user_id::text, a.api_key_id::text, a.installation_id::text)::text AS person_id,
@@ -1203,13 +1203,13 @@ SELECT
     a.subscription_served::boolean AS subscription_served,
     a.decision_type::text AS decision_type,
     a.comparison_routing_model::text AS comparison_routing_model,
-    COALESCE(SUM(a.request_count), 0)::bigint AS request_count,
-    COALESCE(SUM(a.input_tokens), 0)::bigint AS input_tokens,
-    COALESCE(SUM(a.output_tokens), 0)::bigint AS output_tokens,
-    COALESCE(SUM(a.cache_creation_tokens), 0)::bigint AS cache_creation_tokens,
-    COALESCE(SUM(a.cache_read_tokens), 0)::bigint AS cache_read_tokens,
-    COALESCE(SUM(a.actual_cost_usd), 0)::bigint AS actual_cost_usd
-FROM agg a
+    SUM(a.request_count)::bigint AS request_count,
+    SUM(a.input_tokens)::bigint AS input_tokens,
+    SUM(a.output_tokens)::bigint AS output_tokens,
+    SUM(a.cache_creation_tokens)::bigint AS cache_creation_tokens,
+    SUM(a.cache_read_tokens)::bigint AS cache_read_tokens,
+    SUM(a.actual_cost_usd)::bigint AS actual_cost_usd
+FROM aggregated a
 LEFT JOIN users u ON u.id = a.router_user_id
 LEFT JOIN keys k ON k.id = a.api_key_id
 GROUP BY 1, 2, 5, 6, 7, 8, 9
