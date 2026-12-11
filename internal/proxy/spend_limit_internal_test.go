@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"testing"
+	"time"
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/billing"
@@ -41,6 +42,12 @@ func (r *spendLimitRepo) GetUserMonthlySpendAndLimit(context.Context, string, st
 }
 func (r *spendLimitRepo) GetOrgMonthlySpendAndLimit(context.Context, string) (int64, *int64, error) {
 	return 0, nil, nil
+}
+func (r *spendLimitRepo) ReserveOrgMonthlySpend(context.Context, string, int64) (billing.OrgMonthlySpendReservationRow, error) {
+	return billing.OrgMonthlySpendReservationRow{HasCap: false}, nil
+}
+func (r *spendLimitRepo) ReleaseOrgMonthlySpend(context.Context, string, int64, time.Time) error {
+	return nil
 }
 func (r *spendLimitRepo) GetAutopayConfig(context.Context, billing.Owner) (bool, int64, error) {
 	return false, 0, nil

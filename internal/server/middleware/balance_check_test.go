@@ -6,7 +6,9 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
+	"time"
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/billing"
@@ -34,11 +36,15 @@ type stubBillingRepo struct {
 	spendFound  bool
 	spendErr    error
 	// Org monthly spend-cap fields, exercised by WithOrgMonthlySpendCap.
-	orgMonthSpent  int64
-	orgMonthLimit  *int64
-	orgMonthErr    error
-	balanceOrgIDs  []string
-	orgMonthOrgIDs []string
+	// mu guards orgMonthSpent/orgMonthReserved so concurrent reservations
+	// serialize the way the real single-statement claim does.
+	mu               sync.Mutex
+	orgMonthSpent    int64
+	orgMonthLimit    *int64
+	orgMonthErr      error
+	orgMonthReserved int64
+	balanceOrgIDs    []string
+	orgMonthOrgIDs   []string
 }
 
 func (r *stubBillingRepo) GetBalance(_ context.Context, organizationID string) (int64, error) {
@@ -60,6 +66,41 @@ func (r *stubBillingRepo) GetUserMonthlySpendAndLimit(_ context.Context, _, _ st
 func (r *stubBillingRepo) GetOrgMonthlySpendAndLimit(_ context.Context, organizationID string) (int64, *int64, error) {
 	r.orgMonthOrgIDs = append(r.orgMonthOrgIDs, organizationID)
 	return r.orgMonthSpent, r.orgMonthLimit, r.orgMonthErr
+}
+
+// ReserveOrgMonthlySpend mirrors the atomic clamp: under the lock it claims
+// min(bound, remaining) or refuses when there is no headroom left.
+func (r *stubBillingRepo) ReserveOrgMonthlySpend(_ context.Context, _ string, boundMicros int64) (billing.OrgMonthlySpendReservationRow, error) {
+	if r.orgMonthErr != nil {
+		return billing.OrgMonthlySpendReservationRow{}, r.orgMonthErr
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.orgMonthLimit == nil {
+		return billing.OrgMonthlySpendReservationRow{HasCap: false}, nil
+	}
+	limit := *r.orgMonthLimit
+	bucket := time.Date(time.Now().UTC().Year(), time.Now().UTC().Month(), 1, 0, 0, 0, 0, time.UTC)
+	remaining := limit - r.orgMonthSpent - r.orgMonthReserved
+	if remaining <= 0 {
+		return billing.OrgMonthlySpendReservationRow{HasCap: true, SpentMicros: r.orgMonthSpent, ReservedMicros: r.orgMonthReserved, LimitUsdMicros: r.orgMonthLimit, Bucket: bucket}, nil
+	}
+	claimed := min(boundMicros, remaining)
+	if claimed <= 0 {
+		claimed = 1
+	}
+	r.orgMonthReserved += claimed
+	return billing.OrgMonthlySpendReservationRow{HasCap: true, Reserved: true, ClaimedMicros: claimed, SpentMicros: r.orgMonthSpent, ReservedMicros: r.orgMonthReserved, LimitUsdMicros: r.orgMonthLimit, Bucket: bucket}, nil
+}
+
+func (r *stubBillingRepo) ReleaseOrgMonthlySpend(_ context.Context, _ string, amountMicros int64, _ time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.orgMonthReserved -= amountMicros
+	if r.orgMonthReserved < 0 {
+		r.orgMonthReserved = 0
+	}
+	return nil
 }
 func (r *stubBillingRepo) BillingTablesExist(_ context.Context) (bool, error) {
 	return true, nil

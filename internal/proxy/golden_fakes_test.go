@@ -538,6 +538,14 @@ func (b *goldenBilling) GetOrgMonthlySpendAndLimit(context.Context, string) (int
 	return 0, nil, nil
 }
 
+func (b *goldenBilling) ReserveOrgMonthlySpend(context.Context, string, int64) (billing.OrgMonthlySpendReservationRow, error) {
+	return billing.OrgMonthlySpendReservationRow{HasCap: false}, nil
+}
+
+func (b *goldenBilling) ReleaseOrgMonthlySpend(context.Context, string, int64, time.Time) error {
+	return nil
+}
+
 func (b *goldenBilling) GetAutopayConfig(context.Context, billing.Owner) (bool, int64, error) {
 	return false, 0, nil
 }
