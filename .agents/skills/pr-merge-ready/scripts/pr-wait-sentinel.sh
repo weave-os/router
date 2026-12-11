@@ -292,7 +292,7 @@ while true; do
   CYCLES_SINCE_CI=$((CYCLES_SINCE_CI + 1))
   if (( CYCLES_SINCE_CI >= CI_EVERY )); then
     CYCLES_SINCE_CI=0
-    if FIX_JSON=$("$FIX_PLAN_SCRIPT" "$PR_NUMBER" --owner "$OWNER" --repo "$REPO" --max-comments 0 --json 2>/dev/null); then
+    if FIX_JSON=$("$FIX_PLAN_SCRIPT" "$PR_NUMBER" --owner "$OWNER" --repo "$REPO" --max-comments 0 --json); then
       FIX_PLAN_POLLS=$((FIX_PLAN_POLLS + 1))
       PLAN_UNRESOLVED=$(jq -r '[.unresolved_comments // [] | .[] | select((.is_outdated // false) == false)] | length' <<<"$FIX_JSON")
       THRESHOLD="${EXPECTED_UNRESOLVED:-$BASE_UNRESOLVED}"

@@ -411,7 +411,7 @@ gh api graphql -f query='
 
 #### Blocking watcher script (do not poll from the LLM)
 
-Run the bundled self-contained sentinel script so the `sleep` + GraphQL sentinel + dispatch check + periodic CI check all run inside **one blocking shell process** and wake the LLM only on a real transition:
+Run the bundled self-contained sentinel script so the `sleep` + GraphQL sentinel + dispatch check + periodic CI check all run inside **one blocking shell process** and minimize LLM wakeups:
 
 ```bash
 ./.claude/skills/pr-merge-ready/scripts/pr-wait-sentinel.sh "$PR_NUMBER" \
