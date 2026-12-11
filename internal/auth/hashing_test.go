@@ -2,6 +2,7 @@ package auth_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"weave-os/router/internal/auth"
@@ -52,4 +53,63 @@ func TestService_UpsertExternalAPIKey_ShortSecretStoresNoDisplayParts(t *testing
 	assert.Empty(t, repo.created.KeySuffix)
 	assert.Equal(t, "88dc28d0f030c55ed4ab77ed8faf098196cb1c05df778539800c9f1243fe6b4b", repo.created.KeyFingerprint,
 		"the fingerprint still identifies the stored secret")
+}
+
+func TestService_ListExternalAPIKeys_ReturnsOnlyDisplayPartsTheCurrentRuleAllows(t *testing.T) {
+	sixteen := "sk-1234567890abc"
+	seven := "sk-1234"
+	forty := "sk-" + strings.Repeat("x", 33) + "wxyz"
+	repo := &fakeExternalAPIKeyRepo{keys: []*auth.ExternalAPIKey{
+		{ID: "ekid_sixteen", Provider: providers.ProviderAnthropic, AuthType: auth.AuthTypeBearer,
+			KeyPrefix: sixteen[:8], KeySuffix: sixteen[len(sixteen)-4:], Plaintext: []byte(sixteen)},
+		{ID: "ekid_seven", Provider: providers.ProviderOpenAI, AuthType: auth.AuthTypeBearer,
+			KeyPrefix: seven, Plaintext: []byte(seven)},
+		{ID: "ekid_forty", Provider: providers.ProviderOpenRouter, AuthType: auth.AuthTypeBearer,
+			KeyPrefix: forty[:8], KeySuffix: forty[len(forty)-4:], Plaintext: []byte(forty)},
+		{ID: "ekid_wif", Provider: providers.ProviderAnthropicGateway, AuthType: auth.AuthTypeWIF,
+			Plaintext: []byte(forty)},
+	}}
+	svc := makeServiceWithExternalKeys(t, repo)
+
+	keys, err := svc.ListExternalAPIKeys(context.Background(), syntheticInstallation)
+
+	require.NoError(t, err)
+	listed := map[string][2]string{}
+	for _, key := range keys {
+		listed[key.ID] = [2]string{key.KeyPrefix, key.KeySuffix}
+	}
+	assert.Equal(t, map[string][2]string{
+		"ekid_sixteen": {"", ""},
+		"ekid_seven":   {"", ""},
+		"ekid_forty":   {"sk-xxxxx", "wxyz"},
+		"ekid_wif":     {"", ""},
+	}, listed, "the listing must return only display parts the current rule produces, and none for a key stored without them")
+}
+
+func legacySixteenCharacterKey() *auth.ExternalAPIKey {
+	secret := "sk-1234567890abc"
+	return &auth.ExternalAPIKey{
+		ID: "ekid_sixteen", InstallationID: syntheticInstallation, Provider: providers.ProviderAnthropic, AuthType: auth.AuthTypeBearer,
+		KeyPrefix: secret[:8], KeySuffix: secret[len(secret)-4:], Plaintext: []byte(secret),
+	}
+}
+
+func TestService_SetExternalAPIKeyModelAliases_ReturnsNoDisplayPartsForLegacyShortKey(t *testing.T) {
+	svc := makeServiceWithExternalKeys(t, &fakeExternalAPIKeyRepo{keys: []*auth.ExternalAPIKey{legacySixteenCharacterKey()}})
+
+	key, err := svc.SetExternalAPIKeyModelAliases(context.Background(), syntheticInstallation, "ekid_sixteen", nil, nil)
+
+	require.NoError(t, err)
+	assert.Empty(t, key.KeyPrefix, "a 16-character key stored with 8 + 4 parts must not show them after an alias update")
+	assert.Empty(t, key.KeySuffix)
+}
+
+func TestService_SetExternalAPIKeyFundingPriority_ReturnsNoDisplayPartsForLegacyShortKey(t *testing.T) {
+	svc := makeServiceWithExternalKeys(t, &fakeExternalAPIKeyRepo{keys: []*auth.ExternalAPIKey{legacySixteenCharacterKey()}})
+
+	key, err := svc.SetExternalAPIKeyFundingPriority(context.Background(), syntheticInstallation, "ekid_sixteen", auth.FundingPriorityKeyFirst)
+
+	require.NoError(t, err)
+	assert.Empty(t, key.KeyPrefix, "a 16-character key stored with 8 + 4 parts must not show them after a funding-priority update")
+	assert.Empty(t, key.KeySuffix)
 }
