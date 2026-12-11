@@ -1417,6 +1417,7 @@ func TestCrossFormat_AnthropicToAnthropic_ClaudeOmitsRejectedSamplingParams(t *t
 // that sets only one of them as it is.
 var claudeModelsWithTemperatureOrTopP = []string{
 	"claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5", "claude-opus-4-5", "claude-sonnet-4-5",
+	"claude-opus-4-1", "claude-opus-4-0", "claude-sonnet-4-0",
 }
 
 func TestCrossFormat_ClaudeKeepsTemperatureOverTopP(t *testing.T) {
@@ -1457,6 +1458,18 @@ func TestCrossFormat_ClaudeKeepsTemperatureOverTopP(t *testing.T) {
 			doc := unmarshalBody(t, prep.Body)
 			assert.InDelta(t, 0.8, doc["top_p"], 1e-9)
 			assert.NotContains(t, doc, "temperature")
+		})
+		t.Run(model+"/temperature only", func(t *testing.T) {
+			env, err := translate.ParseOpenAI([]byte(`{"model":"gpt-6-luna","messages":[{"role":"user","content":"hi"}],"temperature":0.4}`))
+			require.NoError(t, err)
+			prep, err := env.PrepareAnthropic(http.Header{}, translate.EmitOptions{
+				TargetModel: model, Capabilities: router.Lookup(model), TargetProvider: "anthropic",
+			})
+			require.NoError(t, err)
+
+			doc := unmarshalBody(t, prep.Body)
+			assert.InDelta(t, 0.4, doc["temperature"], 1e-9)
+			assert.NotContains(t, doc, "top_p")
 		})
 	}
 }
