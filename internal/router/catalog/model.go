@@ -20,3 +20,7 @@ type Model struct {
 	CodexSubscriptionFallback bool
 	Providers                 []ProviderBinding
 }
+
+func (m Model) ExceedsInputLimit(estimatedTokens int) bool {
+	return m.MaxInputTokens > 0 && estimatedTokens > m.MaxInputTokens
+}

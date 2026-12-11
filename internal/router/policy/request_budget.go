@@ -16,7 +16,7 @@ func requiredContextTokens(req router.Request) int {
 }
 
 func exceedsContextWindow(req router.Request, catalogID string, model catalog.Model) bool {
-	if model.MaxInputTokens > 0 && req.EstimatedInputTokens > model.MaxInputTokens {
+	if model.ExceedsInputLimit(req.EstimatedInputTokens) {
 		return true
 	}
 	if _, admitted := req.Candidates.OverflowAdmittedModels[catalogID]; admitted {
