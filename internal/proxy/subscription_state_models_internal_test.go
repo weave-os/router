@@ -1108,7 +1108,8 @@ func TestSubscriptionAttemptRequestFallsBackToLastResort(t *testing.T) {
 			ExcludedModels: candidates.ModelSet([]string{stateClaudeModel}),
 		},
 	}
-	_, attemptReq, lastResort := subscriptionAttemptRequest(ctx, svc, req, nil, []string{stateClaudeModel, stateCodexModel}, false)
+	_, attemptReq, lastResort, skipToPaid := subscriptionAttemptRequest(ctx, svc, req, nil, []string{stateClaudeModel, stateCodexModel}, false)
+	require.False(t, skipToPaid)
 	require.Equal(t, []string{stateClaudeModel, stateCodexModel}, lastResort)
 	require.Contains(t, attemptReq.Candidates.AllowedModels, stateCodexModel)
 	require.NotContains(t, attemptReq.Candidates.AllowedModels, stateClaudeModel)
@@ -1116,6 +1117,6 @@ func TestSubscriptionAttemptRequestFallsBackToLastResort(t *testing.T) {
 	// When the codex plan itself is spent, lastResort drops it so an overflow
 	// check on the emptied lane does not misreport plan exhaustion as overflow.
 	svc.credentials.SessionSpentPlans.Mark(sessionHoldOwner(ctx), subscriptions.ProviderCodex, svc.clock.Now().Add(time.Minute), svc.clock.Now().Add(time.Minute))
-	_, _, spentLastResort := subscriptionAttemptRequest(ctx, svc, req, nil, []string{stateCodexModel}, false)
+	_, _, spentLastResort, _ := subscriptionAttemptRequest(ctx, svc, req, nil, []string{stateCodexModel}, false)
 	require.Empty(t, spentLastResort)
 }

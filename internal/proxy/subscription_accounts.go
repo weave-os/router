@@ -245,6 +245,9 @@ func (l *accountLoop) recordServed(ctx, credentialCtx, bookkeepingCtx context.Co
 	if leased.managed {
 		s.markManagedSubscriptionServed(ctx, credentialCtx, leased.lease)
 		s.recordManagedSubscriptionSuccess(bookkeepingCtx, decision.Provider, decision.Model, leased.lease)
+		resetSessionSubscriptionHold(bookkeepingCtx, &s.credentials.SessionHolds, decision.Provider, decision.Model)
+	} else if creds := credentials.CredentialsFromContext(credentialCtx); creds != nil && creds.OAuth {
+		resetSessionSubscriptionHold(bookkeepingCtx, &s.credentials.SessionHolds, decision.Provider, decision.Model)
 	}
 	if l.attempt.Index > 0 {
 		observability.FromContext(ctx).Info("dispatchWithFallback: succeeded on fallback",

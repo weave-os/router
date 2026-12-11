@@ -98,13 +98,17 @@ func subscriptionLaneOverflow(req router.Request, allowed map[string]struct{}, m
 	return policy.ErrContextWindowExceeded
 }
 
-func subscriptionAttemptRequest(ctx context.Context, s *Service, request router.Request, headers http.Header, includedModels []string, hasFixedTarget bool) (context.Context, router.Request, []string) {
+func subscriptionAttemptRequest(ctx context.Context, s *Service, request router.Request, headers http.Header, includedModels []string, hasFixedTarget bool) (context.Context, router.Request, []string, bool) {
 	attemptModels, lastResort := sessionAttemptModels(ctx, s, headers, includedModels, hasFixedTarget, admittedBy(request))
 	attemptCtx, attemptReq := s.subscriptionStateRequest(ctx, request, attemptModels)
 	if len(attemptReq.Candidates.AllowedModels) == 0 && len(attemptModels) < len(lastResort) {
+		if canSkipHeldPoolToPaid(ctx, s, request) {
+			markHeldPoolsUnavailable(ctx, s, lastResort)
+			return attemptCtx, attemptReq, lastResort, true
+		}
 		attemptCtx, attemptReq = s.subscriptionStateRequest(ctx, request, lastResort)
 	}
-	return attemptCtx, attemptReq, lastResort
+	return attemptCtx, attemptReq, lastResort, false
 }
 
 func (s *Service) memberPickPaidContext(ctx context.Context, req router.Request, headers http.Header, pick router.Decision, includedModels []string) (context.Context, bool) {
@@ -179,19 +183,23 @@ func beginSubscriptionStateLane(ctx context.Context, initial router.Decision) co
 	return credentials.WithClientAppRefusalPaidFallback(ctx, initial)
 }
 
-func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispatch.FailoverInputs) (int, error) {
-	request := *in.SubscriptionStateRequest
-	ctx = beginSubscriptionStateLane(ctx, in.InitialDecision)
+func sessionUnavailableModelSet(ctx context.Context, now time.Time) map[string]struct{} {
 	sessionUnavailableModels := candidates.ModelSet(sessionDemotedModelsFromContext(ctx))
 	if sessionUnavailableModels == nil {
 		sessionUnavailableModels = make(map[string]struct{})
 	}
 	for model, cooldownUntil := range sessionCooldownModelsFromContext(ctx) {
-		if cooldownUntil.After(s.clock.Now()) {
+		if cooldownUntil.After(now) {
 			sessionUnavailableModels[model] = struct{}{}
 		}
 	}
-	request.Candidates.AutomaticExcludedModels = candidates.MergeExcludedModels(request.Candidates.AutomaticExcludedModels, sessionUnavailableModels)
+	return sessionUnavailableModels
+}
+
+func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispatch.FailoverInputs) (int, error) {
+	request := *in.SubscriptionStateRequest
+	ctx = beginSubscriptionStateLane(ctx, in.InitialDecision)
+	request.Candidates.AutomaticExcludedModels = candidates.MergeExcludedModels(request.Candidates.AutomaticExcludedModels, sessionUnavailableModelSet(ctx, s.clock.Now()))
 	if in.InitialDecision.UserForcedModel() {
 		request.ForceModel = in.InitialDecision.Model
 	}
@@ -210,7 +218,10 @@ func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispat
 	var throttleWaited time.Duration
 	var spentCodexModels map[string]struct{}
 	for len(includedModels) > 0 && rotationBudget.Remaining > 0 {
-		attemptCtx, attemptReq, eligibleModels := subscriptionAttemptRequest(ctx, s, request, in.SubscriptionStateHeaders, includedModels, hasFixedTarget)
+		attemptCtx, attemptReq, eligibleModels, skipToPaid := subscriptionAttemptRequest(ctx, s, request, in.SubscriptionStateHeaders, includedModels, hasFixedTarget)
+		if skipToPaid {
+			break
+		}
 		includedOverflow = subscriptionLaneOverflow(request, attemptReq.Candidates.AllowedModels, eligibleModels, includedOverflow)
 		attemptCtx = withSubscriptionAttempt(attemptCtx)
 		attemptReq.Candidates.ExcludedModels = candidates.MergeExcludedModels(attemptReq.Candidates.ExcludedModels, spentCodexModels)

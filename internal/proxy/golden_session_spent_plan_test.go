@@ -238,15 +238,17 @@ func TestBothPlansSpentPayOncePerTurn(t *testing.T) {
 
 // TestCodexOverloadHoldOutlivesPaidTurn: an overloaded Codex seat is a
 // temporary outage, not a spent plan. With the Claude plan spent, the held
-// Codex plan stays the last resort before paying, so once its seat recovers
-// the session is served on Codex again. The spent Claude plan is never asked
-// for a seat after the first turn.
+// Codex plan skips straight to paid while the capacity hold is active (40s
+// < 1m) and returns to the recovered Codex plan once the hold expires (6m).
+// The spent Claude plan is never asked for a seat after the first turn.
 func TestCodexOverloadHoldOutlivesPaidTurn(t *testing.T) {
 	t.Parallel()
 	turns := serveSessionTurns(t, goldenSessionSpentPlanScenarios()[3])
 	require.Empty(t, turns[0].funding, "turn 1 is paid after the overload")
+	require.Empty(t, turns[1].funding, "turn 2 stays on paid while the 1m capacity hold is active")
+	require.Zero(t, turns[1].codexLeases, "turn 2 skips Codex during active capacity hold")
+	require.Equal(t, "codex_subscription", turns[2].funding, "turn 3 returns to the recovered Codex plan after hold expires")
 	for i, turn := range turns[1:] {
-		require.Equal(t, "codex_subscription", turn.funding, "turn %d returns to the recovered Codex plan", i+2)
 		require.Zero(t, turn.claudeLeases, "turn %d went back to the spent Claude plan", i+2)
 	}
 }
@@ -295,12 +297,21 @@ func goldenThrottledSeat(id string, provider auth.SubscriptionProvider, until ti
 // TestThrottledClaudePoolHoldsSessionOffClaudeUntilHoldExpires reproduces a
 // mixed pool where most Claude seats are spent until reset and the remaining
 // seat is in a short 429 rate-limit cooldown. Moving the turn to Codex must
-// hold the session off Claude for the five-minute hold window so later turns
-// do not ping-pong back to Claude when the 60s seat cooldown briefly clears,
+// hold the session off Claude for the adaptive hold window so later turns
+// do not ping-pong back to Claude when the shorter seat cooldown clears,
 // then return to Claude once the session hold expires.
 func TestThrottledClaudePoolHoldsSessionOffClaudeUntilHoldExpires(t *testing.T) {
 	t.Parallel()
 	const throttleBody = `{"type":"error","error":{"type":"rate_limit_error","message":"Rate limit exceeded"}}`
+	throttleStep := goldenStep{err: &providers.UpstreamErrorResponse{
+		Status: http.StatusTooManyRequests,
+		Headers: http.Header{
+			"Content-Type": {"application/json"},
+			"Retry-After":  {"30"},
+		},
+		Body:      []byte(throttleBody),
+		BodyBytes: int64(len(throttleBody)),
+	}}
 
 	for _, tc := range []struct {
 		name           string
@@ -311,7 +322,7 @@ func TestThrottledClaudePoolHoldsSessionOffClaudeUntilHoldExpires(t *testing.T) 
 			name:           "throttled_on_turn",
 			alreadyCooling: false,
 			anthropicSteps: []goldenStep{
-				goldenUpstreamError(http.StatusTooManyRequests, throttleBody),
+				throttleStep,
 				anthropicOK(true, "claude recovered"),
 			},
 		},
@@ -325,7 +336,7 @@ func TestThrottledClaudePoolHoldsSessionOffClaudeUntilHoldExpires(t *testing.T) 
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			throttleUntil := goldenEpoch.Add(time.Minute)
+			throttleUntil := goldenEpoch.Add(30 * time.Second)
 			throttledSeat := goldenSessionSeat("claude-throttled", auth.SubscriptionProviderClaude, false)
 			if tc.alreadyCooling {
 				throttledSeat = goldenThrottledSeat("claude-throttled", auth.SubscriptionProviderClaude, throttleUntil)
@@ -344,7 +355,7 @@ func TestThrottledClaudePoolHoldsSessionOffClaudeUntilHoldExpires(t *testing.T) 
 					providers.ProviderOpenAI:    {goldenResponsesOK("codex 1"), goldenResponsesOK("codex 2"), goldenResponsesOK("codex 3")},
 					providers.ProviderAnthropic: tc.anthropicSteps,
 				},
-				requests: goldenSessionTurns(seats, 0, 10*time.Second, 90*time.Second, 6*time.Minute),
+				requests: goldenSessionTurns(seats, 0, 10*time.Second, 45*time.Second, 2*time.Minute),
 				configure: func(svc *proxy.Service, h *goldenHarness) *proxy.Service {
 					claudePool := newGoldenSubscriptionPool(h.clock.Now, "claude-spent", "claude-throttled")
 					if tc.alreadyCooling {
@@ -367,7 +378,7 @@ func TestThrottledClaudePoolHoldsSessionOffClaudeUntilHoldExpires(t *testing.T) 
 			require.Equal(t, "codex_subscription", turns[0].funding, "turn 1 falls back to Codex")
 			require.Equal(t, "codex_subscription", turns[1].funding, "turn 2 stays on Codex during cooldown")
 			require.Zero(t, turns[1].claudeLeases, "turn 2 must not re-lease Claude while session hold is active")
-			require.Equal(t, "codex_subscription", turns[2].funding, "turn 3 stays on Codex even after 60s seat cooldown expires")
+			require.Equal(t, "codex_subscription", turns[2].funding, "turn 3 stays on Codex even after 30s seat cooldown expires")
 			require.Zero(t, turns[2].claudeLeases, "turn 3 must not flip back to Claude before session hold expires")
 			require.Equal(t, "subscription", turns[3].funding, "turn 4 returns to Claude after the session hold expires")
 		})

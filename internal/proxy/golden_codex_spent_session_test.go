@@ -182,7 +182,7 @@ func TestCodexHoldOutlivesTurnOnlyCodexCouldCarry(t *testing.T) {
 		},
 		requests: []goldenRequest{
 			turn(goldenCodexNativeOnlyImageTurn, 0),
-			turn(goldenCodexPortableToolTurn, time.Minute),
+			turn(goldenCodexPortableToolTurn, 30*time.Second),
 			turn(goldenCodexNativeOnlyImageTurn, 5*time.Second),
 		},
 		configure: withOverloadedCodexAndFreeClaudeSeat,
