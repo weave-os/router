@@ -56,4 +56,23 @@ func TestGetSubscriberForEmailRequiresCompleteProjection(t *testing.T) {
 	gotEmail, err := repo.GetEmailForSubject(ctx, installationID.String(), subjectID.String())
 	require.NoError(t, err)
 	assert.Equal(t, email, gotEmail)
+
+	_, err = pool.Exec(ctx, "UPDATE router.credential_subject_installations SET access_enabled = FALSE WHERE subject_id = $1 AND installation_id = $2", subjectID, installationID)
+	require.NoError(t, err)
+	_, err = repo.GetEmailForSubject(ctx, installationID.String(), subjectID.String())
+	require.ErrorIs(t, err, sql.ErrNoRows, "disabled installation access must not resolve owner email")
+
+	_, err = pool.Exec(ctx, "UPDATE router.credential_subject_installations SET access_enabled = TRUE WHERE subject_id = $1 AND installation_id = $2", subjectID, installationID)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, "UPDATE router.credential_subject_identities SET revoked_at = CURRENT_TIMESTAMP WHERE subject_id = $1 AND installation_id = $2", subjectID, installationID)
+	require.NoError(t, err)
+	_, err = repo.GetEmailForSubject(ctx, installationID.String(), subjectID.String())
+	require.ErrorIs(t, err, sql.ErrNoRows, "revoked identity must not resolve owner email")
+
+	_, err = pool.Exec(ctx, "UPDATE router.credential_subject_identities SET revoked_at = NULL WHERE subject_id = $1 AND installation_id = $2", subjectID, installationID)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, "UPDATE router.credential_subjects SET revoked_at = CURRENT_TIMESTAMP WHERE id = $1", subjectID)
+	require.NoError(t, err)
+	_, err = repo.GetEmailForSubject(ctx, installationID.String(), subjectID.String())
+	require.ErrorIs(t, err, sql.ErrNoRows, "revoked subject must not resolve owner email")
 }

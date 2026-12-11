@@ -55,11 +55,6 @@ func ResolveUserIdentityFromContext(ctx context.Context, authSvc *Service, insta
 		return ctx
 	}
 	ctx = observability.WithClientSessionID(ctx, caller.SessionID)
-	if caller.Email == "" && apiKey != nil && apiKey.CredentialSubjectID != "" {
-		if ownerEmail := authSvc.ResolveKeyOwnerEmail(ctx, installation.ID, apiKey.CredentialSubjectID); ownerEmail != "" {
-			caller.Email = ownerEmail
-		}
-	}
 	if caller.Email == "" && caller.AccountID == "" {
 		if apiKey != nil && apiKey.CredentialSubjectID != "" {
 			return authSvc.ResolveAndStashKeyOwner(ctx, installation.ID, apiKey.CredentialSubjectID, caller.DisplayName)
@@ -72,6 +67,11 @@ func ResolveUserIdentityFromContext(ctx context.Context, authSvc *Service, insta
 			"installation_id", installation.ID,
 		)
 		return ctx
+	}
+	if caller.Email == "" && apiKey != nil && apiKey.CredentialSubjectID != "" {
+		if ownerEmail := authSvc.ResolveKeyOwnerEmail(ctx, installation.ID, apiKey.CredentialSubjectID); ownerEmail != "" {
+			return authSvc.ResolveAndStashUser(ctx, installation.ID, ownerEmail, "", caller.DisplayName)
+		}
 	}
 	log.Debug("ResolveUserFromContext dispatch",
 		"installation_id", installation.ID,

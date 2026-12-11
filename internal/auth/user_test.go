@@ -474,17 +474,24 @@ func TestResolveUserIdentityFromContext_PersonalKeyResolvesOwnerEmailForUUIDOnly
 	require.Equal(t, "user-email-1", auth.UserIDFrom(ctx))
 	require.Len(t, repo.upserts, 1)
 	assert.Equal(t, "alice@example.com", repo.upserts[0].Email)
-	require.NotNil(t, repo.upserts[0].ClaudeAccountUUID)
-	assert.Equal(t, "00000000-0000-4000-8000-000000000042", *repo.upserts[0].ClaudeAccountUUID)
+	assert.Nil(t, repo.upserts[0].ClaudeAccountUUID, "client-supplied account UUID must not be passed to email merge when email came from the personal key")
 	assert.Empty(t, repo.accountUpserts)
 	assert.Empty(t, repo.subjectUpserts)
 
-	// Second request with the same personal key hits both the subject-email and user caches.
-	ctx = auth.ResolveUserIdentityFromContext(context.Background(), svc, inst, key, auth.Caller{})
+	// Second UUID-only request with the same personal key hits both the subject-email and user caches.
+	ctx = auth.ResolveUserIdentityFromContext(context.Background(), svc, inst, key, auth.Caller{
+		AccountID: "00000000-0000-4000-8000-000000000043",
+	})
 	require.Equal(t, "user-email-1", auth.UserIDFrom(ctx))
 	assert.Equal(t, 1, subjects.calls, "resolved subject email must be cached")
 	assert.Len(t, repo.upserts, 1, "email user cache hit must avoid duplicate upsert")
 	assert.Empty(t, repo.subjectUpserts)
+
+	// Callers with neither email nor account UUID keep using the subject-keyed row so saved settings stay intact.
+	ctx = auth.ResolveUserIdentityFromContext(context.Background(), svc, inst, key, auth.Caller{})
+	require.Equal(t, "user-email-1", auth.UserIDFrom(ctx))
+	require.Len(t, repo.subjectUpserts, 1)
+	assert.Equal(t, "subj-1", repo.subjectUpserts[0].CredentialSubjectID)
 }
 
 func TestResolveUserIdentityFromContext_PersonalKeyWithoutProjectedEmailFallsBack(t *testing.T) {
@@ -513,4 +520,34 @@ func TestResolveUserIdentityFromContext_PersonalKeyWithoutProjectedEmailFallsBac
 	require.Equal(t, "user-fallback", auth.UserIDFrom(ctx))
 	require.Len(t, repo.subjectUpserts, 1)
 	assert.Equal(t, "subj-missing", repo.subjectUpserts[0].CredentialSubjectID)
+}
+
+func TestResolveUserIdentityFromContext_PersonalKeyEmailLookupErrorFallsBackWithoutCaching(t *testing.T) {
+	repo := &fakeUserRepo{user: &auth.User{ID: "user-fallback"}}
+	subjects := &fakeSubjectEmailLookup{err: errors.New("db down")}
+	svc := auth.NewService(
+		&fakeInstallationRepository{},
+		&fakeAPIKeyRepository{byHash: map[string]fakeKeyRow{}},
+		nil,
+		repo,
+		auth.NoOpAPIKeyCache{},
+		auth.NewLRUUserCache(8, 5*time.Minute),
+		frozenClock(),
+	).WithCredentialSubjectLookup(subjects)
+	inst := &auth.Installation{ID: "inst-1"}
+	key := &auth.APIKey{ID: "key-1", CredentialSubjectID: "subj-1"}
+
+	ctx := auth.ResolveUserIdentityFromContext(context.Background(), svc, inst, key, auth.Caller{
+		AccountID: "00000000-0000-4000-8000-000000000042",
+	})
+	require.Equal(t, "user-fallback", auth.UserIDFrom(ctx))
+	require.Len(t, repo.accountUpserts, 1)
+	assert.Empty(t, repo.upserts)
+
+	// Lookup error must not be cached: a subsequent call retries GetEmailForSubject.
+	ctx = auth.ResolveUserIdentityFromContext(context.Background(), svc, inst, key, auth.Caller{
+		AccountID: "00000000-0000-4000-8000-000000000043",
+	})
+	require.Equal(t, "user-fallback", auth.UserIDFrom(ctx))
+	assert.Equal(t, 2, subjects.calls)
 }

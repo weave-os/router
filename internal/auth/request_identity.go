@@ -9,7 +9,7 @@ import (
 )
 
 func (s *Service) ResolveKeyOwnerEmail(ctx context.Context, installationID, credentialSubjectID string) string {
-	if s.credentialSubjects == nil || installationID == "" || credentialSubjectID == "" {
+	if s.credentialSubjects == nil || installationID == "" {
 		return ""
 	}
 	cacheKey := "subject-email:" + credentialSubjectID
