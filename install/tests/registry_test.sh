@@ -416,7 +416,7 @@ done
 case "$url" in
   */validate) printf '{}' >"$out" ;;
   */validate/funding/responses) printf '{"servable":true}' >"$out" ;;
-  */v1/subscriptions/accounts) printf '[]' >"$out" ;;
+  */v1/subscriptions/accounts) printf '%s' "${STATUS_ACCOUNTS:-[]}" >"$out" ;;
   *) exit 22 ;;
 esac
 printf '200'
@@ -434,6 +434,20 @@ for expected in 'Codex        on' 'Subscriptions  details unavailable (jq not in
     no "codex status without jq prints: $expected" "$expected" "$nojq_status"
   fi
 done
+
+assert_jq_subscription_status() {
+  local accounts="$1" expected="$2" status
+  if status="$(HOME="$nojq_home" PATH="$nojq_bin:$PATH" WEAVE_ROUTER_KEY="rk_test_key" NO_COLOR=1 \
+      STATUS_ACCOUNTS="$accounts" bash "$installer" status --codex --scope user --non-interactive 2>&1)" &&
+      [[ "$status" == *"$expected"* ]]; then
+    ok "codex status with jq prints: $expected"
+  else
+    no "codex status with jq prints: $expected" "$expected with exit 0" "$status"
+  fi
+}
+assert_jq_subscription_status '[]' 'Subscriptions  none enrolled'
+assert_jq_subscription_status '[{"provider":"codex","external_account_id":"synthetic-account","enabled":true}]' \
+  'codex  synthetic-account  enabled  ready'
 
 # Project scope renders the scope selector into the commands that shell out to
 # this installer, so they flip this install rather than the user-scope one.
