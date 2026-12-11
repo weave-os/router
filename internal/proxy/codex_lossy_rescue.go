@@ -7,9 +7,11 @@ import (
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/turntype"
 	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/subscriptions"
@@ -32,8 +34,8 @@ func codexLossyRescueNeeded(ctx context.Context, s *Service, headers http.Header
 
 func forcedProviderForResponsesTurn(ctx context.Context, s *Service, headers http.Header, nativeBody, chatBody []byte) (string, bool) {
 	if raw := strings.TrimSpace(headers.Get(requestcontext.ForceModelHeader)); raw != "" {
-		model, provider, known := resolveForceModel(raw)
-		return provider, known && auth.DelegatedModelAllowed(ctx, model)
+		_, provider, known := resolveForceModel(raw)
+		return provider, known
 	}
 	env, err := translate.ParseOpenAI(chatBody)
 	if err != nil {
@@ -45,6 +47,25 @@ func forcedProviderForResponsesTurn(ctx context.Context, s *Service, headers htt
 	isSubagent := turntype.IsSubAgent(env, subAgentHintForRequest(turnCtx, headers.Get("x-weave-subagent-type")), openCodeCaller(requestcontext.ClientIdentityFrom(ctx)))
 	pin, found, _ := routingpolicy.NewForceModelPins(s.pinStore, s.clock.Now).Load(ctx, deriveForceModelSessionKeyForRequest(turnCtx, env, apiKeyID, threadKey), sessionKeyHex(threadKey), isSubagent)
 	return pin.Provider, found && auth.DelegatedModelAllowed(ctx, pin.Model)
+}
+
+func checkDelegatedForceHeader(ctx context.Context, headers http.Header) error {
+	if auth.DelegatedModelScopeFrom(ctx) == nil {
+		return nil
+	}
+	model, _, known := resolveForceModel(strings.TrimSpace(headers.Get(requestcontext.ForceModelHeader)))
+	if known && !auth.DelegatedModelAllowed(ctx, model) {
+		return dispatch.ErrDelegatedModelNotAllowed
+	}
+	return nil
+}
+
+func scopedResponsesClassifierInput(ctx context.Context, s *Service, body []byte, headers http.Header) (context.Context, error) {
+	if err := checkDelegatedForceHeader(ctx, headers); err != nil {
+		return ctx, err
+	}
+	ctx, _, err := withTurnClassifierInput(ctx, s, body, router.EndpointOpenAIResponses)
+	return ctx, err
 }
 
 func codexPoolHasFreeSeat(ctx context.Context, s *Service) bool {

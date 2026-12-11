@@ -8,7 +8,6 @@ import (
 	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/requestcontext"
-	"weave-os/router/internal/router"
 	"weave-os/router/internal/translate"
 
 	"github.com/tidwall/gjson"
@@ -19,7 +18,7 @@ func (s *Service) ProxyOpenAIResponses(ctx context.Context, body []byte, w http.
 	defer finishBlindExperimentWriter()
 	ctx = withAttemptTrace(ctx, body, r.Header)
 	ctx = context.WithValue(ctx, responsesSurfaceContextKey{}, true)
-	ctx, _, inputErr := withTurnClassifierInput(ctx, s, body, router.EndpointOpenAIResponses)
+	ctx, inputErr := scopedResponsesClassifierInput(ctx, s, body, r.Header)
 	if inputErr != nil {
 		return inputErr
 	}

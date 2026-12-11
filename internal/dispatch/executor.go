@@ -256,7 +256,7 @@ func (e *Executor) Run(ctx context.Context, req inference.InvocationRequest, pla
 				transport.reset()
 				return fail(attemptErr, FailureReasonTargetMismatch)
 			}
-			if errors.Is(attemptErr, ErrAuthorizationDenied) {
+			if isAttemptAuthorizationDenied(attemptErr) {
 				transport.reset()
 				return fail(attemptErr, string(FailureReasonAuthorization))
 			}
@@ -329,7 +329,7 @@ func failureReason(err error) string {
 		return ""
 	case errors.Is(err, ErrTargetMismatch):
 		return FailureReasonTargetMismatch
-	case errors.Is(err, ErrAuthorizationDenied):
+	case isAttemptAuthorizationDenied(err):
 		return string(FailureReasonAuthorization)
 	case errors.Is(err, ErrProviderNotConfigured):
 		return FailureReasonProviderNotConfigured

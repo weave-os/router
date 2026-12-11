@@ -11,6 +11,7 @@ import (
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/dispatch"
+	"weave-os/router/internal/inference"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 )
@@ -34,7 +35,7 @@ func TestUpstreamEnforcesDelegatedModelScope(t *testing.T) {
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/responses", nil)
 
 	prep := providers.PreparedRequest{
-		Body:    []byte(`{"model":"claude-opus-4-8","fallbacks":"default","models":["gpt-5-mini"],"route":"fallback","stream":true}`),
+		Body:    []byte(`{"model":"claude-opus-4-8","fallbacks":"default","stream":true}`),
 		Headers: http.Header{"Anthropic-Beta": {"context-1m-2025-08-07", "server-side-fallback-2026-07-01"}},
 	}
 	rec := httptest.NewRecorder()
@@ -51,6 +52,20 @@ func TestUpstreamEnforcesDelegatedModelScope(t *testing.T) {
 	require.ErrorIs(t, upstream.Passthrough(ctx, prep, rec, req), dispatch.ErrDelegatedModelNotAllowed)
 	assert.Len(t, client.prepared, 1, "denied attempts must never reach the client")
 	assert.Empty(t, client.bodies, "passthrough without a verified model must never reach the client")
+}
+
+func TestScopedUpstreamAcceptsPlannedWireModel(t *testing.T) {
+	const model = "gpt-5-mini"
+	ctx := auth.WithDelegatedSession(t.Context(), &auth.DelegatedSession{AllowedModels: map[string]struct{}{model: {}}})
+	client := &scopedUpstreamRecorder{}
+	target := inference.Target{CatalogID: model, Provider: providers.ProviderOpenRouter, UpstreamID: "configured-model-alias"}
+	upstream := dispatch.NewUpstream(dispatch.GuardTarget(client, target))
+	decision := router.Decision{Model: model, Provider: target.Provider}
+	prep := providers.PreparedRequest{Endpoint: providers.EndpointResponses, Body: []byte(`{"model":"configured-model-alias","models":["gpt-6-sol"],"route":"fallback","input":"synthetic"}`)}
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/responses", nil)
+	require.NoError(t, upstream.Proxy(ctx, decision, prep, httptest.NewRecorder(), req))
+	require.Len(t, client.prepared, 1)
+	assert.JSONEq(t, `{"model":"configured-model-alias","input":"synthetic"}`, string(client.prepared[0].Body))
 }
 
 type scopedUpstreamRecorder struct {

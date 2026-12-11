@@ -59,3 +59,18 @@ func TestFundingAuthorizationSurvivesReplacedAttemptContext(t *testing.T) {
 		})
 	}
 }
+
+func TestDelegatedModelDenialIsTerminal(t *testing.T) {
+	first, second := &fakeUpstream{}, &fakeUpstream{}
+	executor := newExecutor(t, map[string]providers.Client{primary.Provider: first, backup.Provider: second}, &recorder{})
+	attempts := 0
+	result, err := executor.Run(t.Context(), inference.InvocationRequest{}, fakePlan{selected: primary, alternatives: []inference.Target{backup}}, dispatch.Transport{
+		Attempt: func(context.Context, dispatch.Attempt, providers.Client) error {
+			attempts++
+			return dispatch.ErrDelegatedModelNotAllowed
+		},
+	})
+	require.ErrorIs(t, err, dispatch.ErrDelegatedModelNotAllowed)
+	require.Equal(t, string(dispatch.FailureReasonAuthorization), result.Summary.FallbackReason)
+	require.Equal(t, 1, attempts)
+}

@@ -20,7 +20,7 @@ func (u Upstream) Proxy(ctx context.Context, decision router.Decision, prep prov
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	prep, err := prepareDelegatedModelAttempt(ctx, decision, prep)
+	prep, err := u.prepareDelegatedModelAttempt(ctx, decision, prep)
 	if err != nil {
 		return err
 	}

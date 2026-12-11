@@ -255,6 +255,7 @@ type requestSubsetForcePins struct {
 }
 
 const forcedPinDropOutsideAllowedModels = "outside_request_allowed_models"
+const forcedPinDropOutsideDelegatedScope = "outside_delegated_model_scope"
 
 func callerAllowsModel(ctx context.Context, model string) bool {
 	allowed, _ := ctx.Value(requestcontext.RequestAllowedModelsContextKey{}).(RequestAllowedModels)
@@ -267,8 +268,12 @@ func (r requestSubsetForcePins) serves(pin sessionpin.Pin) bool {
 	}
 	r.res.ForcedPinDropped = true
 	r.res.ForcedPinModel = pin.Model
-	r.res.ForcedPinDropReason = forcedPinDropOutsideAllowedModels
-	observability.FromContext(r.ctx).Info("Forced session pin dropped for this turn", "pin_model", pin.Model, "pin_provider", pin.Provider, "drop_reason", forcedPinDropOutsideAllowedModels)
+	reason := forcedPinDropOutsideAllowedModels
+	if !auth.DelegatedModelAllowed(r.ctx, pin.Model) {
+		reason = forcedPinDropOutsideDelegatedScope
+	}
+	r.res.ForcedPinDropReason = reason
+	observability.FromContext(r.ctx).Info("Forced session pin dropped for this turn", "pin_model", pin.Model, "pin_provider", pin.Provider, "drop_reason", reason)
 	return false
 }
 

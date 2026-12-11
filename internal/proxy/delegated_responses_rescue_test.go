@@ -16,6 +16,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 
 	openaiapi "weave-os/router/internal/api/openai"
 	"weave-os/router/internal/auth"
@@ -61,12 +62,37 @@ func TestDelegatedResponsesModelScopeRescue(t *testing.T) {
 				assert.Equal(t, allowedRescue, rec.Header().Get(requestcontext.HeaderRouterModel))
 			} else if rec.Code < http.StatusBadRequest {
 				assert.Contains(t, rec.Body.String(), "event: response.failed")
+			} else {
+				assert.NotEmpty(t, gjson.Get(rec.Body.String(), "error.message").String())
 			}
 			fixture.mu.Lock()
 			defer fixture.mu.Unlock()
 			assert.Equal(t, tc.wantCalls, fixture.fireworksModels, "ranked fallback must only send to permitted upstream models")
 		})
 	}
+}
+
+func TestDelegatedResponsesModelScopeRejectsExplicitForce(t *testing.T) {
+	fixture := newRankedRescueFixture(t)
+	svc, token := newRankedRescueSession(t, []string{"claude-opus-4-8"})
+	engine := gin.New()
+	engine.POST(requestcontext.RoutePathResponses, middleware.WithAuth(svc, false),
+		openaiapi.ResponsesHandler(fixture.svc, svc, ingress.ErrorVocabulary{
+			Classify: proxy.ClassifyDispatchError, TerminalMessage: proxy.TerminalErrorMessage,
+		}))
+	const body = `{"model":"auto","stream":true,"input":"synthetic task","previous_response_id":"resp_synthetic"}`
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, requestcontext.RoutePathResponses, strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set(requestcontext.ForceModelHeader, "moonshotai/kimi-k2.6")
+	rec := httptest.NewRecorder()
+	engine.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+	assert.Equal(t, "delegated_model_rejected", gjson.Get(rec.Body.String(), "error.code").String())
+	assert.Equal(t, "invalid_request_error", gjson.Get(rec.Body.String(), "error.type").String())
+	assert.Equal(t, "false", rec.Header().Get("x-should-retry"))
+	fixture.mu.Lock()
+	defer fixture.mu.Unlock()
+	assert.Empty(t, fixture.fireworksModels)
 }
 
 func TestDelegatedResponsesModelScopeRejectsOtherSurfaces(t *testing.T) {
