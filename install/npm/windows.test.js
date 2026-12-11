@@ -79,14 +79,14 @@ test("the native installer writes each client's config and keeps existing settin
   assert.equal(claude.modelPicker.options[0].model, "weave-auto[1m]");
   assert.deepEqual(claude.attribution, { commit: "original commit", custom: "keep" });
   const codexConfig = fs.readFileSync(path.join(temporaryHome, ".codex", "config.toml"), "utf8");
-  assert.match(codexConfig, /model = "gpt-4.1"/);
+  assert.match(codexConfig, /model = "weave-auto"/);
   assert.match(codexConfig, /model_provider = "weave"/);
   assert.equal(TOML.parse(codexConfig).model_providers.weave.model_catalog_url, `${baseUrl}/v1/codex/models`);
   assert.equal(TOML.parse(codexConfig).model_providers.weave.http_headers["X-Weave-Codex-Model-Catalog"], "1");
   assert.equal(TOML.parse(codexConfig).profiles.work.model_provider, "openai");
   await runInstaller("--codex", "--non-interactive", "--base-url", baseUrl, "--email", "user@example.com");
   const reinstalledCodex = TOML.parse(fs.readFileSync(codexConfigPath, "utf8"));
-  assert.equal(reinstalledCodex.model, "gpt-4.1");
+  assert.equal(reinstalledCodex.model, "weave-auto");
   assert.equal(reinstalledCodex.profiles.work.instructions, "[not_a_table]\nkeep this text\n");
   assert.equal(reinstalledCodex.model_providers.weave.http_headers["X-Weave-User-Email"], "user@example.com");
   assert.equal(JSON.parse(fs.readFileSync(path.join(temporaryHome, ".config", "opencode", "opencode.json"), "utf8")).model, "weave/auto");

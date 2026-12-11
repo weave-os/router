@@ -313,11 +313,10 @@ function installCodex(paths, baseUrl, key, email) {
   const settings = readToml(paths.config);
   const state = readJson(paths.state);
   state.modelProvider ||= { exists: Object.hasOwn(settings, "model_provider") && settings.model_provider !== "weave", value: settings.model_provider !== "weave" ? settings.model_provider : undefined };
+  state.model ||= { exists: Object.hasOwn(settings, "model") && settings.model !== "weave-auto", value: settings.model !== "weave-auto" ? settings.model : undefined };
   writeJson(paths.state, state);
-  const currentModel = settings.model;
-  const hasUserModel = typeof currentModel === "string" && currentModel !== "weave-auto";
   settings.model_provider = "weave";
-  if (!hasUserModel) settings.model = "weave-auto";
+  settings.model = "weave-auto";
   settings.model_providers ||= {};
   settings.model_providers.weave = {
     name: "Weave Router",
@@ -442,8 +441,9 @@ function uninstall(paths, target) {
     if (!fs.existsSync(paths.config)) return;
     const settings = readToml(paths.config);
     if (!settings.model_providers?.weave?.http_headers?.["X-Weave-Router-Key"]) return;
-    restoreField(settings, "model_provider", readJson(paths.state).modelProvider, "weave");
-    if (settings.model === "weave-auto") delete settings.model;
+    const state = readJson(paths.state);
+    restoreField(settings, "model_provider", state.modelProvider, "weave");
+    restoreField(settings, "model", state.model, "weave-auto");
     delete settings.model_providers?.weave;
     if (settings.model_providers && !Object.keys(settings.model_providers).length) delete settings.model_providers;
     writeToml(paths.config, settings);

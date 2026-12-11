@@ -205,20 +205,27 @@ if grep -Fq 'weave-router: off' "$config"; then
   fail "uninstall left Codex off-state comments behind"
 fi
 
-printf 'model = "gpt-6-sol"\n' >"$config"
+# Existing top-level model is switched to weave-auto on install, preserved
+# across re-installs, and restored on uninstall.
+printf 'model = "gpt-6-astra"\n' >"$config"
 run_hosted_install
-[ "$(grep -cx 'model = "gpt-6-sol"' "$config")" -eq 1 ] \
-  || fail "install replaced a user-selected native model"
-if grep -qx 'model = "weave-auto"' "$config"; then
-  fail "install duplicated a user-selected native model"
-fi
+assert_top_level_setting model weave-auto
+[ "$(grep -c '^model =' "$config")" -eq 1 ] \
+  || fail "install duplicated top-level model when switching from existing model"
+grep -qx 'model = "gpt-6-astra"' "$home/.codex/.weave-previous-model" \
+  || fail "install did not save the previous top-level model"
+run_hosted_install
+assert_top_level_setting model weave-auto
+grep -qx 'model = "gpt-6-astra"' "$home/.codex/.weave-previous-model" \
+  || fail "re-install overwrote the saved previous model"
 run_uninstall
-grep -qx 'model = "gpt-6-sol"' "$config" \
-  || fail "uninstall removed the user's native model selection"
+assert_top_level_setting model gpt-6-astra
+[ ! -e "$home/.codex/.weave-previous-model" ] \
+  || fail "uninstall left .weave-previous-model behind"
 
 # Earlier installs kept the default model inside the managed block. If Codex
-# changed that line, reinstall must promote the selected model and effort to
-# top-level user settings before replacing the block.
+# changed that line, reinstall must promote effort to top-level, switch model
+# to weave-auto, and restore the prior model on uninstall.
 rm -f "$config"
 run_hosted_install
 awk '
@@ -233,10 +240,10 @@ awk '
 ' "$config" >"$work/old-codex-config.toml"
 mv "$work/old-codex-config.toml" "$config"
 run_hosted_install
-assert_top_level_setting model gpt-6-sol
+assert_top_level_setting model weave-auto
 assert_top_level_setting model_reasoning_effort max
 run_hosted_install
-assert_top_level_setting model gpt-6-sol
+assert_top_level_setting model weave-auto
 run_uninstall
 assert_top_level_setting model gpt-6-sol
 assert_top_level_setting model_reasoning_effort max
@@ -258,9 +265,10 @@ awk '
 ' "$config" >"$work/after-marker-config.toml"
 mv "$work/after-marker-config.toml" "$config"
 run_hosted_install
-assert_top_level_setting model gpt-6-sol
+assert_top_level_setting model weave-auto
 assert_top_level_setting model_reasoning_effort max
 run_uninstall
+assert_top_level_setting model gpt-6-sol
 
 # A selection written after the Weave provider header is scoped to that table
 # by TOML, not to Codex. Reinstall repairs its scope while replacing the table.
@@ -273,9 +281,10 @@ model = "gpt-5.6-sol"
 model_reasoning_effort = "high"
 MISPLACED
 run_hosted_install
-assert_top_level_setting model gpt-5.6-sol
+assert_top_level_setting model weave-auto
 assert_top_level_setting model_reasoning_effort high
 run_uninstall
+assert_top_level_setting model gpt-5.6-sol
 
 for name in force-model fm unforce-model ufm router-feedback rf \
             router-off router-on router-status router-models; do
@@ -849,7 +858,8 @@ for entry in \
   ".codex/weave-status.sh" \
   ".codex/weave-directive.sh" \
   ".codex/.weave-router-disabled" \
-  ".codex/.weave-auto-hidden"
+  ".codex/.weave-auto-hidden" \
+  ".codex/.weave-previous-model"
 do
   grep -qxF "$entry" "$proj_repo/.gitignore" \
     || fail "project install did not gitignore $entry"
