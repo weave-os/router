@@ -139,6 +139,14 @@ func (r *auxBillingRepo) GetOrgMonthlySpendAndLimit(context.Context, string) (in
 	return 0, nil, nil
 }
 
+func (r *auxBillingRepo) ReserveOrgMonthlySpend(context.Context, string, int64) (billing.OrgMonthlySpendReservationRow, error) {
+	return billing.OrgMonthlySpendReservationRow{HasCap: false}, nil
+}
+
+func (r *auxBillingRepo) ReleaseOrgMonthlySpend(context.Context, string, int64, time.Time) error {
+	return nil
+}
+
 func (r *auxBillingRepo) GetAutopayConfig(context.Context, billing.Owner) (bool, int64, error) {
 	return false, 0, nil
 }

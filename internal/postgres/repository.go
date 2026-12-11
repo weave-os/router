@@ -31,6 +31,7 @@ type Repository struct {
 	Feedback                  *FeedbackRepo
 	Analytics                 *AnalyticsRepo
 	Usage                     *UsageRepo
+	OrgSpendDecisions         *OrgSpendDecisionRepo
 	FlagDefinitions           *FlagDefinitionRepo
 	GlobalAutomaticExclusions *GlobalAutomaticExclusionRepo
 }
@@ -53,6 +54,7 @@ func NewRepository(tx sqlc.DBTX, encryptor auth.Encryptor) *Repository {
 		Feedback:                  NewFeedbackRepo(tx),
 		Analytics:                 NewAnalyticsRepo(tx),
 		Usage:                     NewUsageRepo(tx),
+		OrgSpendDecisions:         NewOrgSpendDecisionRepo(tx),
 		FlagDefinitions:           NewFlagDefinitionRepo(tx),
 		GlobalAutomaticExclusions: NewGlobalAutomaticExclusionRepo(tx),
 	}
