@@ -61,6 +61,9 @@ func TestAnthropicSSETranslator_MapsUpstreamStatusToErrorType(t *testing.T) {
 		{http.StatusServiceUnavailable, `{"error":{"message":"Authentication backend unavailable.","status":"UNAVAILABLE"}}`, "overloaded_error", "Authentication backend unavailable."},
 		{http.StatusTooManyRequests, `{"error":{"message":"rate limited"}}`, "rate_limit_error", "rate limited"},
 		{http.StatusInternalServerError, `{}`, "api_error", "upstream provider returned HTTP 500"},
+		{http.StatusUnauthorized, `{"error":{"message":"bad key"}}`, "invalid_request_error", "bad key"},
+		{http.StatusNotFound, `{"error":{"message":"no such model"}}`, "invalid_request_error", "no such model"},
+		{http.StatusUnprocessableEntity, `{"error":{"message":"unprocessable"}}`, "invalid_request_error", "unprocessable"},
 	}
 	for _, tc := range cases {
 		body := driveAnthropicSSEUpstreamError(t, tc.status, tc.body)

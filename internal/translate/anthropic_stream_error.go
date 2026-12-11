@@ -12,15 +12,24 @@ import (
 
 const openAIChatStreamFailureMessage = "upstream stream reported an error"
 
+var openAIStreamErrorStatuses = map[string]int{
+	responsesContextOverflowCode:                      http.StatusBadRequest,
+	"rate_limit_exceeded":                             http.StatusTooManyRequests,
+	"insufficient_quota":                              http.StatusTooManyRequests,
+	string(providers.ProviderErrorTypeInvalidRequest): http.StatusBadRequest,
+	string(providers.ProviderErrorTypeAuthentication): http.StatusUnauthorized,
+	string(providers.ProviderErrorTypePermission):     http.StatusForbidden,
+	string(providers.ProviderErrorTypeNotFound):       http.StatusNotFound,
+	string(providers.ProviderErrorTypeRateLimit):      http.StatusTooManyRequests,
+}
+
 func anthropicErrorTypeForStatus(status int) string {
 	switch {
 	case status == http.StatusTooManyRequests:
 		return "rate_limit_error"
 	case status == http.StatusServiceUnavailable:
 		return "overloaded_error"
-	case status >= 500:
-		return "api_error"
-	case status == http.StatusBadRequest:
+	case status >= 400 && status < 500:
 		return "invalid_request_error"
 	default:
 		return "api_error"
@@ -60,15 +69,26 @@ func openAIChatStreamFailure(data []byte) *providers.UpstreamErrorResponse {
 	if !declared && gjson.GetBytes(data, "choices.0.finish_reason").Str != "error" {
 		return nil
 	}
-	status := responsesFailureStatus(upstream.Get("code").String())
-	if code := upstream.Get("code").Int(); code >= 400 && code <= 599 {
-		status = int(code)
-	}
+	status := openAIStreamErrorStatus(upstream)
 	return &providers.UpstreamErrorResponse{
 		Status: status,
 		Body:   openAIChatStreamFailureBody(upstream, status),
 		Cause:  ErrStreamIncomplete,
 	}
+}
+
+func openAIStreamErrorStatus(upstream gjson.Result) int {
+	code := upstream.Get("code")
+	if n := code.Int(); n >= 400 && n <= 599 {
+		return int(n)
+	}
+	if status, ok := openAIStreamErrorStatuses[code.String()]; ok {
+		return status
+	}
+	if status, ok := openAIStreamErrorStatuses[upstream.Get("type").String()]; ok {
+		return status
+	}
+	return http.StatusBadGateway
 }
 
 func openAIChatStreamFailureBody(upstream gjson.Result, status int) []byte {
