@@ -666,6 +666,129 @@ func (q *Queries) GetSessionCost(ctx context.Context, arg GetSessionCostParams) 
 	return i, err
 }
 
+const getSessionTurns = `-- name: GetSessionTurns :many
+SELECT
+    t.timestamp,
+    t.request_id,
+    COALESCE(t.turn_type, '')::text AS turn_type,
+    COALESCE(t.requested_model, '')::text AS requested_model,
+    COALESCE(t.decision_model, '')::text AS decision_model,
+    COALESCE(t.decision_provider, '')::text AS decision_provider,
+    COALESCE(t.decision_reason, '')::text AS decision_reason,
+    COALESCE(t.classifier_predicted_label, '')::text AS classifier_predicted_label,
+    COALESCE(t.fallback_reason, '')::text AS fallback_reason,
+    COALESCE(t.sticky_hit, false)::boolean AS sticky_hit,
+    t.classifier_probabilities,
+    t.candidate_scores,
+    COALESCE(t.input_tokens, 0)::int AS input_tokens,
+    COALESCE(t.output_tokens, 0)::int AS output_tokens,
+    COALESCE(t.actual_input_cost_usd + t.actual_output_cost_usd, 0)::bigint AS actual_cost_usd_micros,
+    COALESCE(t.requested_input_cost_usd + t.requested_output_cost_usd, 0)::bigint AS requested_cost_usd_micros,
+    COALESCE(t.total_latency_ms, 0)::bigint AS total_latency_ms,
+    (COALESCE(t.blind_experiment_arm, '') <> '')::boolean AS blind_experiment
+FROM router.model_router_request_telemetry t
+WHERE t.installation_id = $1::uuid
+  AND t.session_id = $2::varchar
+  AND t.span_type = 'router.upstream'
+ORDER BY t.timestamp ASC, t.created_at ASC
+LIMIT $3::int
+`
+
+type GetSessionTurnsParams struct {
+	InstallationID uuid.UUID
+	SessionID      string
+	RowLimit       int32
+}
+
+type GetSessionTurnsRow struct {
+	Timestamp                pgtype.Timestamptz
+	RequestID                string
+	TurnType                 string
+	RequestedModel           string
+	DecisionModel            string
+	DecisionProvider         string
+	DecisionReason           string
+	ClassifierPredictedLabel string
+	FallbackReason           string
+	StickyHit                bool
+	ClassifierProbabilities  []byte
+	CandidateScores          []byte
+	InputTokens              int32
+	OutputTokens             int32
+	ActualCostUsdMicros      int64
+	RequestedCostUsdMicros   int64
+	TotalLatencyMs           int64
+	BlindExperiment          bool
+}
+
+// One client session's turn-serving spans, oldest first, with the routing
+// decision behind each turn. The session-cost index serves it: the
+// span_type equality implies that index's partial predicate.
+//
+//	SELECT
+//	    t.timestamp,
+//	    t.request_id,
+//	    COALESCE(t.turn_type, '')::text AS turn_type,
+//	    COALESCE(t.requested_model, '')::text AS requested_model,
+//	    COALESCE(t.decision_model, '')::text AS decision_model,
+//	    COALESCE(t.decision_provider, '')::text AS decision_provider,
+//	    COALESCE(t.decision_reason, '')::text AS decision_reason,
+//	    COALESCE(t.classifier_predicted_label, '')::text AS classifier_predicted_label,
+//	    COALESCE(t.fallback_reason, '')::text AS fallback_reason,
+//	    COALESCE(t.sticky_hit, false)::boolean AS sticky_hit,
+//	    t.classifier_probabilities,
+//	    t.candidate_scores,
+//	    COALESCE(t.input_tokens, 0)::int AS input_tokens,
+//	    COALESCE(t.output_tokens, 0)::int AS output_tokens,
+//	    COALESCE(t.actual_input_cost_usd + t.actual_output_cost_usd, 0)::bigint AS actual_cost_usd_micros,
+//	    COALESCE(t.requested_input_cost_usd + t.requested_output_cost_usd, 0)::bigint AS requested_cost_usd_micros,
+//	    COALESCE(t.total_latency_ms, 0)::bigint AS total_latency_ms,
+//	    (COALESCE(t.blind_experiment_arm, '') <> '')::boolean AS blind_experiment
+//	FROM router.model_router_request_telemetry t
+//	WHERE t.installation_id = $1::uuid
+//	  AND t.session_id = $2::varchar
+//	  AND t.span_type = 'router.upstream'
+//	ORDER BY t.timestamp ASC, t.created_at ASC
+//	LIMIT $3::int
+func (q *Queries) GetSessionTurns(ctx context.Context, arg GetSessionTurnsParams) ([]GetSessionTurnsRow, error) {
+	rows, err := q.db.Query(ctx, getSessionTurns, arg.InstallationID, arg.SessionID, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetSessionTurnsRow
+	for rows.Next() {
+		var i GetSessionTurnsRow
+		if err := rows.Scan(
+			&i.Timestamp,
+			&i.RequestID,
+			&i.TurnType,
+			&i.RequestedModel,
+			&i.DecisionModel,
+			&i.DecisionProvider,
+			&i.DecisionReason,
+			&i.ClassifierPredictedLabel,
+			&i.FallbackReason,
+			&i.StickyHit,
+			&i.ClassifierProbabilities,
+			&i.CandidateScores,
+			&i.InputTokens,
+			&i.OutputTokens,
+			&i.ActualCostUsdMicros,
+			&i.RequestedCostUsdMicros,
+			&i.TotalLatencyMs,
+			&i.BlindExperiment,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getTelemetryBySessionAsc = `-- name: GetTelemetryBySessionAsc :one
 SELECT
     request_id,

@@ -966,6 +966,36 @@ WHERE t.installation_id = @installation_id::uuid
   AND t.span_type IN ('router.upstream', 'router.auxiliary_inference')
 GROUP BY t.session_id;
 
+-- One client session's turn-serving spans, oldest first, with the routing
+-- decision behind each turn. The session-cost index serves it: the
+-- span_type equality implies that index's partial predicate.
+-- name: GetSessionTurns :many
+SELECT
+    t.timestamp,
+    t.request_id,
+    COALESCE(t.turn_type, '')::text AS turn_type,
+    COALESCE(t.requested_model, '')::text AS requested_model,
+    COALESCE(t.decision_model, '')::text AS decision_model,
+    COALESCE(t.decision_provider, '')::text AS decision_provider,
+    COALESCE(t.decision_reason, '')::text AS decision_reason,
+    COALESCE(t.classifier_predicted_label, '')::text AS classifier_predicted_label,
+    COALESCE(t.fallback_reason, '')::text AS fallback_reason,
+    COALESCE(t.sticky_hit, false)::boolean AS sticky_hit,
+    t.classifier_probabilities,
+    t.candidate_scores,
+    COALESCE(t.input_tokens, 0)::int AS input_tokens,
+    COALESCE(t.output_tokens, 0)::int AS output_tokens,
+    COALESCE(t.actual_input_cost_usd + t.actual_output_cost_usd, 0)::bigint AS actual_cost_usd_micros,
+    COALESCE(t.requested_input_cost_usd + t.requested_output_cost_usd, 0)::bigint AS requested_cost_usd_micros,
+    COALESCE(t.total_latency_ms, 0)::bigint AS total_latency_ms,
+    (COALESCE(t.blind_experiment_arm, '') <> '')::boolean AS blind_experiment
+FROM router.model_router_request_telemetry t
+WHERE t.installation_id = @installation_id::uuid
+  AND t.session_id = @session_id::varchar
+  AND t.span_type = 'router.upstream'
+ORDER BY t.timestamp ASC, t.created_at ASC
+LIMIT @row_limit::int;
+
 -- Dashboard facts per bucket and dimension; the admin layer derives every
 -- chart series from these sums. Reason markers mirror the hosted classifier:
 -- user_forced prefix, _hard_pin utility suffix, cluster_argmax passthrough.

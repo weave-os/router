@@ -395,6 +395,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 		middleware.WithInstallationRateLimit(middleware.SessionCostRequestsPerMinute, time.Now),
 	)
 	sessionCostGroup.GET("/v1/sessions/:session_id/cost", admin.SessionCostHandler(features.TelemetryQueries))
+	sessionCostGroup.GET("/v1/sessions/:session_id/turns", admin.SessionTurnsHandler(features.TelemetryQueries))
 
 	routeMiddleware := []gin.HandlerFunc{
 		middleware.WithRouteErrorEnvelope(), middleware.WithTimeout(routeTimeout),
