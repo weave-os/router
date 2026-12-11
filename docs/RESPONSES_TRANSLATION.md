@@ -24,13 +24,16 @@ spec Codex emits: `instructions`, input items (`message`, `function_call`,
   model: only from the first text part of an assistant message, never from
   user text. An assistant item left with no text and no non-text part is
   dropped rather than sent as an empty shell.
-- A non-empty `previous_response_id` names conversation state that only the
-  upstream which issued it holds.
-  `translate.ConvertResponsesToChatCompletionsWithOptions`, the conversion
-  `/v1/responses` serves from, marks such a turn native-only
-  (`responses_previous_response_native_only`) in both projections, so it is
-  never answered from the new input alone. `/v1/route/responses` converts
-  without the mark: its caller serves the turn and holds that state.
+- Only a non-empty string `previous_response_id` is a continuation: it names
+  conversation state that only the upstream which issued it holds. An absent,
+  empty, `null` or non-string value leaves the turn portable. The
+  `/v1/responses` serving conversion,
+  `translate.ConvertResponsesToChatCompletionsWithOptions`, marks a
+  continuation native-only (`responses_previous_response_native_only`) in
+  both projections, so it is never answered from the new input alone. The
+  `/v1/route/responses` decision conversion,
+  `translate.ConvertResponsesToChatCompletions`, does not mark it: that
+  caller serves the turn itself and holds the state.
 
 ### Portable Codex projection
 
