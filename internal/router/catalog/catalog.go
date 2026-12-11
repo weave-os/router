@@ -53,7 +53,7 @@ type Model struct {
 	Providers                 []ProviderBinding
 }
 
-var Models = withConcentrateBindings(append([]Model{
+var Models = withAIMLAPIBindings(withConcentrateBindings(append([]Model{
 	{ID: "claude-haiku-4-5", Source: SourceClosedSource, Tier: TierLow, AdvisorRank: 1, ContextWindow: 200_000, Providers: []ProviderBinding{
 		{Provider: providers.ProviderAnthropic, AcceptsCrossModelThinkingSignatures: true, Price: Pricing{InputUSDPer1M: 1.00, OutputUSDPer1M: 5.00, CacheReadMultiplier: 0.10}},
 		{Provider: providers.ProviderAnthropicGateway, Price: Pricing{InputUSDPer1M: 1.00, OutputUSDPer1M: 5.00}},
@@ -365,7 +365,6 @@ var Models = withConcentrateBindings(append([]Model{
 			Price: Pricing{InputUSDPer1M: 0.280, OutputUSDPer1M: 0.560, CacheReadMultiplier: 0.07 / 0.280}},
 		{Provider: providers.ProviderWaferAnthropic, UpstreamID: "DeepSeek-V4-Flash-0731-Fast",
 			Price: Pricing{InputUSDPer1M: 0.280, OutputUSDPer1M: 0.560, CacheReadMultiplier: 0.07 / 0.280}},
-		{Provider: providers.ProviderAIMLAPI, Price: Pricing{InputUSDPer1M: 0.150, OutputUSDPer1M: 0.600, CacheReadMultiplier: 0.003 / 0.150}},
 	}},
 	{ID: "deepseek/deepseek-v4.1-flash", Source: SourceOpenSource, Tier: TierLow, ContextWindow: 1_048_576, Providers: []ProviderBinding{
 		{Provider: providers.ProviderMakora, UpstreamID: "deepseek-ai/DeepSeek-V4.1-Flash",
@@ -396,7 +395,6 @@ var Models = withConcentrateBindings(append([]Model{
 		{Provider: providers.ProviderFireworks, UpstreamID: "accounts/fireworks/models/deepseek-v4-pro",
 			Price: Pricing{InputUSDPer1M: 1.740, OutputUSDPer1M: 3.480, CacheReadMultiplier: 0.0862}},
 		{Provider: providers.ProviderOpenRouter, Price: Pricing{InputUSDPer1M: 0.435, OutputUSDPer1M: 0.870, CacheReadMultiplier: 0.10}},
-		{Provider: providers.ProviderAIMLAPI, Price: Pricing{InputUSDPer1M: 0.660, OutputUSDPer1M: 1.980, CacheReadMultiplier: 0.022 / 0.660}},
 	}},
 	{ID: "deepseek/deepseek-v4-pro-0813", Source: SourceOpenSource, Tier: TierMid, ContextWindow: 1_048_576, ImageInput: ImageInputUnsupported, Providers: []ProviderBinding{
 		{Provider: providers.ProviderFireworks, UpstreamID: "accounts/fireworks/models/deepseek-v4-pro",
@@ -457,7 +455,6 @@ var Models = withConcentrateBindings(append([]Model{
 		{Provider: providers.ProviderMiniMax, UpstreamID: "MiniMax-M3.1-Flash",
 			Price: Pricing{InputUSDPer1M: 0.150, OutputUSDPer1M: 0.600, CacheReadMultiplier: 0.015 / 0.150}},
 		{Provider: providers.ProviderOpenRouter, Price: Pricing{InputUSDPer1M: 0.150, OutputUSDPer1M: 0.600, CacheReadMultiplier: 0.10}},
-		{Provider: providers.ProviderAIMLAPI, Price: Pricing{InputUSDPer1M: 0.150, OutputUSDPer1M: 0.600, CacheReadMultiplier: 0.015 / 0.150}},
 	}},
 	{ID: "minimax/minimax-m3", Source: SourceOpenSource, Tier: TierHigh, ContextWindow: 512_000, AgenticUse: AgenticLow, Providers: []ProviderBinding{
 		{Provider: providers.ProviderFireworks, UpstreamID: "accounts/fireworks/models/minimax-m3",
@@ -499,11 +496,9 @@ var Models = withConcentrateBindings(append([]Model{
 			Price: Pricing{InputUSDPer1M: 0.150, OutputUSDPer1M: 0.500, CacheReadMultiplier: 0.03 / 0.150}},
 		{Provider: providers.ProviderFireworks, UpstreamID: "accounts/fireworks/models/glm-5p3-flash",
 			Price: Pricing{InputUSDPer1M: 0.150, OutputUSDPer1M: 0.500, CacheReadMultiplier: 0.03 / 0.150}},
-		{Provider: providers.ProviderAIMLAPI, Price: Pricing{InputUSDPer1M: 0.120, OutputUSDPer1M: 0.400, CacheReadMultiplier: 0.024 / 0.120}},
 	}},
 	{ID: "mistralai/mistral-small-2603", Source: SourceOpenSource, Tier: TierMid, ContextWindow: 262_144, Providers: []ProviderBinding{
 		{Provider: providers.ProviderOpenRouter, Price: Pricing{InputUSDPer1M: 0.200, OutputUSDPer1M: 0.600, CacheReadMultiplier: 0.10}},
-		{Provider: providers.ProviderAIMLAPI, Price: Pricing{InputUSDPer1M: 0.198375, OutputUSDPer1M: 0.7935, CacheReadMultiplier: 0.01587 / 0.198375}},
 	}},
 	{ID: "qwen/qwen3-30b-a3b-instruct-2507", Source: SourceOpenSource, Tier: TierMid, ContextWindow: 262_144, ImageInput: ImageInputUnsupported, Providers: []ProviderBinding{
 		{Provider: providers.ProviderFireworks, UpstreamID: "accounts/fireworks/models/qwen3-30b-a3b-instruct-2507",
@@ -526,4 +521,4 @@ var Models = withConcentrateBindings(append([]Model{
 		{Provider: providers.ProviderFireworks, UpstreamID: "accounts/fireworks/models/qwen3p8-max",
 			Price: Pricing{InputUSDPer1M: 2.000, OutputUSDPer1M: 6.000, CacheReadMultiplier: 0.125}},
 	}},
-}, append(append(openAIGPT6Models, googleGemini4Models...), forceOnlyModels...)...))
+}, append(append(openAIGPT6Models, googleGemini4Models...), forceOnlyModels...)...)))

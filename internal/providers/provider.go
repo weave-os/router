@@ -177,7 +177,6 @@ func OutputExcludesReasoning(provider string) bool {
 	return provider == ProviderXAI
 }
 
-
 var HopByHopHeaders = map[string]struct{}{
 	"Connection":          {},
 	"Keep-Alive":          {},
