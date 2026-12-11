@@ -42,6 +42,14 @@ func TestByokFeeRoundsHalfAMicroUp(t *testing.T) {
 	assert.Equal(t, int64(0), below.FeeUsdMicros, "a fee under half a micro rounds down to nothing")
 }
 
+func TestByokFeeChargesTheConfiguredRateExactly(t *testing.T) {
+	for rate, want := range map[float64]int64{0.0003: -300, 0.0029: -2_900, 0.0058: -5_800, 0.0113: -11_300, 0.0249: -24_900} {
+		row, _ := byokLedgerRow(t, rate, 1_000_000)
+		require.Equal(t, int64(1_000_000), row.NotionalCostMicros)
+		assert.Equal(t, want, row.FeeUsdMicros, "rate %v must not lose a basis point to float truncation", rate)
+	}
+}
+
 func TestNegativeByokFeeRateChargesNoFee(t *testing.T) {
 	row, balance := byokLedgerRow(t, -0.05, 1_000_000)
 	assert.Equal(t, int64(0), row.FeeUsdMicros, "a negative fee rate clamps to zero instead of crediting the organization")
