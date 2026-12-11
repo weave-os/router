@@ -8,7 +8,8 @@ on:
 jobs:
   weave-checks:
     if: github.event.pull_request.head.repo.full_name == github.repository
-    uses: weave-os/checks/.github/workflows/weave-checks.yml@671f4698b80c8a593b768488533de320b8cf36b6 # v1.0.2
+    # Keep on a release tag (not a raw SHA): OIDC token exchange validates job_workflow_ref against release tags.
+    uses: weave-os/checks/.github/workflows/weave-checks.yml@v1.0.2
     permissions:
       id-token: write
     with:
