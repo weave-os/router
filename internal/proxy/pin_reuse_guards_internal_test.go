@@ -378,7 +378,7 @@ func TestProxyMessages_ExcludedHigherTierPinDoesNotServeExcludedModel(t *testing
 
 	// Turn 1: pins claude-sonnet-4-5 (Mid tier).
 	turn1Body := []byte(`{"model":"claude-sonnet-4-5","max_tokens":1024,"messages":[{"role":"user","content":"hello"}]}`)
-	req1 := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(string(turn1Body)))
+	req1 := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(string(turn1Body)))
 	rec1 := httptest.NewRecorder()
 	require.NoError(t, svc.ProxyMessages(baseCtx, turn1Body, rec1, req1))
 	require.Equal(t, "claude-sonnet-4-5", rec1.Header().Get(requestcontext.HeaderRouterModel))
@@ -386,7 +386,7 @@ func TestProxyMessages_ExcludedHigherTierPinDoesNotServeExcludedModel(t *testing
 	// Turn 2: customer excludes claude-sonnet-4-5; fresh scorer picks lower-tier claude-haiku-4-5.
 	turn2Ctx := context.WithValue(baseCtx, requestcontext.InstallationExcludedModelsContextKey{}, []string{"claude-sonnet-4-5"})
 	turn2Body := []byte(`{"model":"claude-sonnet-4-5","max_tokens":1024,"messages":[{"role":"user","content":"hello"},{"role":"assistant","content":"ok"},{"role":"user","content":"now do step 2"}]}`)
-	req2 := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(string(turn2Body)))
+	req2 := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(string(turn2Body)))
 	rec2 := httptest.NewRecorder()
 	require.NoError(t, svc.ProxyMessages(turn2Ctx, turn2Body, rec2, req2))
 
