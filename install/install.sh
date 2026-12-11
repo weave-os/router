@@ -899,13 +899,14 @@ codex_existing_option() {
 # that). Inline `model_provider` keys inside `[profiles.*]` sections stay
 # untouched.
 #
-# Usage: write_codex_config <config_file_path> <base_url> <api_key> [user_email] [user_name]
+# Usage: write_codex_config <config_file_path> <base_url> <api_key> [user_email] [user_name] [hide_weave_auto]
 write_codex_config() {
   local config_file="$1"
   local block_url="$2"
   local block_key="$3"
   local block_email="${4:-}"
   local block_name="${5:-}"
+  local hide_weave_auto="${6:-false}"
 
   if [ "${WEAVE_CAPTURE_LLM_CLASSIFIER:-}" = "1" ]; then
     local capture_url="${WEAVE_CAPTURE_PROXY_URL:-http://127.0.0.1:41984}"
@@ -964,11 +965,37 @@ write_codex_config() {
   # reaches them. Every endpoint, hosted or self-hosted, uses its own default.
   local headers_line="http_headers = { ${headers_parts} }"
   local codex_model_line='model = "weave-auto"' codex_effort_line="" saved_option
+  local strip_top_model=1 existing_model_line="" prev_model_file prev_tmp
   saved_option="$(codex_existing_option "$config_file" model)"
-  case "${saved_option:0:1}" in
-    T) codex_model_line="" ;;
-    S|B) codex_model_line="${saved_option:1}" ;;
-  esac
+  existing_model_line="${saved_option:1}"
+  if [ "$hide_weave_auto" = "true" ]; then
+    if [ -n "$existing_model_line" ] && ! printf '%s\n' "$existing_model_line" | grep -Eq '^[[:space:]]*model[[:space:]]*=[[:space:]]*["'"'"']weave-auto["'"'"'][[:space:]]*(#.*)?$'; then
+      case "${saved_option:0:1}" in
+        T) codex_model_line=""; strip_top_model=0 ;;
+        S|B) codex_model_line="$existing_model_line" ;;
+      esac
+    else
+      codex_model_line=""
+      local hidden_marker_file hidden_marker_tmp
+      hidden_marker_file="$(dirname "$config_file")/.weave-auto-hidden"
+      mkdir -p "$(dirname "$config_file")"
+      refuse_if_symlink "$hidden_marker_file"
+      if [ ! -f "$hidden_marker_file" ]; then
+        hidden_marker_tmp="$(mktemp "$hidden_marker_file.XXXXXX")"
+        chmod 600 "$hidden_marker_tmp"
+        mv "$hidden_marker_tmp" "$hidden_marker_file"
+      fi
+    fi
+  elif [ -n "$existing_model_line" ] && ! printf '%s\n' "$existing_model_line" | grep -Eq '^[[:space:]]*model[[:space:]]*=[[:space:]]*["'"'"']weave-auto["'"'"'][[:space:]]*(#.*)?$'; then
+    prev_model_file="$(dirname "$config_file")/.weave-previous-model"
+    refuse_if_symlink "$prev_model_file"
+    if [ ! -f "$prev_model_file" ]; then
+      prev_tmp="$(mktemp "$prev_model_file.XXXXXX")"
+      printf '%s\n' "$existing_model_line" >"$prev_tmp"
+      chmod 600 "$prev_tmp"
+      mv "$prev_tmp" "$prev_model_file"
+    fi
+  fi
   saved_option="$(codex_existing_option "$config_file" model_reasoning_effort)"
   case "${saved_option:0:1}" in
     S|B) codex_effort_line="${saved_option:1}" ;;
@@ -1118,7 +1145,7 @@ TOML
     # appended a second one -- TOML rejects a table declared twice, so Codex
     # refused to start with "duplicate key" while the installer reported
     # success.
-    awk -v begin="$WEAVE_CODEX_BEGIN_MARKER" -v end="$WEAVE_CODEX_END_MARKER" '
+    awk -v begin="$WEAVE_CODEX_BEGIN_MARKER" -v end="$WEAVE_CODEX_END_MARKER" -v strip_top_model="$strip_top_model" '
       $0 == begin { skip = 1; after_managed = 0; next }
       $0 == end   { skip = 0; after_managed = 1; next }
       skip        { next }
@@ -1137,6 +1164,7 @@ TOML
       !in_section && /^[[:space:]]*#[[:space:]]*model_provider[[:space:]]*=[[:space:]]*"weave".*weave-router: off/ { next }
       !in_section && /^[[:space:]]*#[[:space:]]*model[[:space:]]*=[[:space:]]*"weave-auto".*weave-router: off/ { next }
       !in_section && /^[[:space:]]*model_provider[[:space:]]*=/ { next }
+      strip_top_model == 1 && !in_section && /^[[:space:]]*model[[:space:]]*=/ { next }
       { print }
     ' "$config_file" >"$tmp"
 
@@ -3452,6 +3480,12 @@ read_installed_header() {
       key_source_is_own "$copilot_providers_file" || return 0
       value="$(jq -r --arg h "$header" '[(.providers // [])[] | select(.name == "weave") | .headers[$h] // empty][0] // empty' \
         "$copilot_providers_file" 2>/dev/null || true)"
+      ;;
+    claude-desktop)
+      case "$header" in
+        X-Weave-User-Email) value="$(json_get "$desktop_shim_config" '.user_email')" ;;
+        X-Weave-User-Name)  value="$(json_get "$desktop_shim_config" '.user_name')" ;;
+      esac
       ;;
   esac
   printf '%s' "$value"
@@ -6646,7 +6680,7 @@ rewrite_installed_key() {
   local key="$1"
   case "$target" in
     claude)   write_claude_settings "$key" ;;
-    codex)    write_codex_config "$codex_config_file" "$base_url" "$key" "$user_email" "$user_name" ;;
+    codex)    write_codex_config "$codex_config_file" "$base_url" "$key" "$user_email" "$user_name" "${codex_hide_weave_auto:-false}" ;;
     opencode) write_opencode_config "$opencode_config_file" "$base_url" "$key" "$user_email" "$user_name" ;;
     pi)
       write_pi_models_config "$pi_models_file" "$base_url" "$key" "$user_email" "$user_name"
@@ -6656,7 +6690,7 @@ rewrite_installed_key() {
     copilot) write_copilot_providers "$copilot_providers_file" "$base_url" "$key" "$user_email" "$user_name" ;;
     antigravity) write_antigravity_key "$key" ;;
     claude-desktop)
-      write_desktop_shim_config "$key"
+      write_desktop_shim_config "$key" "$user_email" "$user_name"
       start_desktop_shim_service
       ;;
   esac
@@ -8066,6 +8100,17 @@ CODEX_TOGGLE_EOF
   ok "Codex local-toggle hook installed at $codex_directive_file"
 }
 
+codex_experiment_hide_setting() {
+  local models_user_email="$user_email"
+  models_api GET "/v1/display-settings" || return 0
+  printf '%s' "$models_http_body" | grep -Eq '"hide_weave_auto"[[:space:]]*:' || return 0
+  if printf '%s' "$models_http_body" | grep -Eq '"hide_weave_auto"[[:space:]]*:[[:space:]]*true'; then
+    printf 'true'
+  else
+    printf 'false'
+  fi
+}
+
 # The status hooks keep a blind experiment subject's Codex config off Weave
 # Auto, but an install that skipped them (existing hooks, no jq) never runs
 # them, so the install applies the same display setting once itself.
@@ -8091,7 +8136,8 @@ if [ "$target" = "codex" ]; then
   # toggles fall back to their skills -- so its outcome is read off the file,
   # not off an exit status.
   install_codex_directive_script
-  write_codex_config "$codex_config_file" "$base_url" "$api_key" "$user_email" "$user_name"
+  codex_hide_weave_auto="$(codex_experiment_hide_setting)"
+  write_codex_config "$codex_config_file" "$base_url" "$api_key" "$user_email" "$user_name" "${codex_hide_weave_auto:-false}"
   ok "Codex config written to $codex_config_file"
   remove_obsolete_codex_prompt_wrappers "$codex_dir/prompts"
   install_codex_prompt_skills
@@ -8110,7 +8156,8 @@ if [ "$target" = "codex" ]; then
       ".codex/weave-status.sh" \
       ".codex/weave-directive.sh" \
       ".codex/.weave-router-disabled" \
-      ".codex/.weave-auto-hidden"
+      ".codex/.weave-auto-hidden" \
+      ".codex/.weave-previous-model"
     do
       if [ ! -f "$gitignore" ] || ! grep -qxF "$entry" "$gitignore"; then
         append_gitignore_entry "$gitignore" "$entry"
@@ -8222,7 +8269,7 @@ EXT
 }
 
 write_desktop_shim_config() {
-  local key="$1" tmp
+  local key="$1" email="$2" user_name="$3" tmp
   tmp="$(mktemp "$desktop_shim_dir/config.json.XXXXXX")"
   chmod 600 "$tmp"
   jq -n \
@@ -8231,7 +8278,11 @@ write_desktop_shim_config() {
     --argjson port "$desktop_shim_port" \
     --arg cert "$desktop_shim_dir/leaf.pem" \
     --arg cert_key "$desktop_shim_dir/leaf-key.pem" \
-    '{listen_host: "127.0.0.1", listen_port: $port, router_base_url: $base, router_key: $key, cert_file: $cert, key_file: $cert_key}' >"$tmp"
+    --arg email "$email" \
+    --arg user_name "$user_name" \
+    '{listen_host: "127.0.0.1", listen_port: $port, router_base_url: $base, router_key: $key, cert_file: $cert, key_file: $cert_key}
+     | (if $email != "" then . + {user_email: $email} else . end)
+     | (if $user_name != "" then . + {user_name: $user_name} else . end)' >"$tmp"
   mv "$tmp" "$desktop_shim_config"
 }
 
@@ -8400,7 +8451,7 @@ if [ "$target" = "claude-desktop" ]; then
   fi
   cp "$desktop_shim_src" "$desktop_shim_dir/desktop-shim.js"
   write_desktop_shim_certs
-  write_desktop_shim_config "$api_key"
+  write_desktop_shim_config "$api_key" "$user_email" "$user_name"
   ok "Proxy config written to $desktop_shim_config"
   start_desktop_shim_service
   if wait_for_desktop_shim; then
@@ -9503,6 +9554,7 @@ prices='{
     "gpt-6.1-terra":                         0.001,
     "gpt-6.2-astra":                         0.008,
     "gpt-6.2-sol":                           0.002,
+    "gpt-6.3-astra":                         0.008,
     "grok-4.20":                             0.00125,
     "grok-4.5":                              0.002,
     "grok-4.6":                              0.002,
@@ -9623,6 +9675,7 @@ prices='{
     "gpt-6.1-terra":                         0.005,
     "gpt-6.2-astra":                         0.04,
     "gpt-6.2-sol":                           0.01,
+    "gpt-6.3-astra":                         0.04,
     "grok-4.20":                             0.0025,
     "grok-4.5":                              0.006,
     "grok-4.6":                              0.006,
@@ -9743,6 +9796,7 @@ prices='{
     "gpt-6.1-terra":                         0.05,
     "gpt-6.2-astra":                         0.05,
     "gpt-6.2-sol":                           0.05,
+    "gpt-6.3-astra":                         0.05,
     "grok-4.20":                             0.16,
     "grok-4.5":                              0.15,
     "grok-4.6":                              0.25,

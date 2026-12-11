@@ -1,5 +1,5 @@
 {
-  "pricing_version": "catalog-sha256:ee16e9fe8978631a",
+  "pricing_version": "catalog-sha256:a04717f5aeb2d36b",
   "models": {
     "claude-fable-5": {
       "input_usd_per_million": 10,
@@ -448,6 +448,12 @@
     "gpt-6.2-sol": {
       "input_usd_per_million": 2,
       "output_usd_per_million": 10,
+      "cache_read_multiplier": 0.05,
+      "cache_write_multiplier": 1.25
+    },
+    "gpt-6.3-astra": {
+      "input_usd_per_million": 8,
+      "output_usd_per_million": 40,
       "cache_read_multiplier": 0.05,
       "cache_write_multiplier": 1.25
     },
