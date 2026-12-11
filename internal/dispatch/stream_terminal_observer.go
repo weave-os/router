@@ -33,6 +33,7 @@ type StreamTerminalObserver struct {
 	state           ingress.StreamTerminalState
 	openChoices     map[int64]struct{}
 	finishedChoices map[int64]struct{}
+	chatOverflowing bool
 }
 
 func NewStreamTerminalObserver(inner http.ResponseWriter, protocol NativeStreamProtocol) *StreamTerminalObserver {
@@ -91,9 +92,16 @@ func (o *StreamTerminalObserver) ArmReasoningProgress(mark func()) bool {
 	return arm.ArmReasoningProgress(mark)
 }
 
+func (o *StreamTerminalObserver) FlushPending() error {
+	if o.protocol != NativeStreamOpenAIChat {
+		return nil
+	}
+	return o.flushOpenAIChatTail()
+}
+
 func (o *StreamTerminalObserver) StreamErr() error {
 	if o.protocol == NativeStreamOpenAIChat {
-		if err := o.flushOpenAIChatTail(); err != nil {
+		if err := o.FlushPending(); err != nil {
 			return err
 		}
 		if len(o.finishedChoices) > 0 && len(o.openChoices) == 0 {

@@ -11,11 +11,15 @@ import (
 )
 
 type chatFinishDedupCase struct {
-	name               string
-	body               string
-	wantFinishReasons  [][]string
-	wantUsagePromptTok int64
-	wantHasDone        bool
+	name                   string
+	body                   string
+	wantFinishReasons      [][]string
+	wantContents           []string
+	wantUsagePromptTok     int64
+	wantUsageCompletionTok int64
+	wantUsageTotalTok      int64
+	wantSubstrings         []string
+	wantHasDone            bool
 }
 
 func chatFinishDedupCases() []chatFinishDedupCase {
@@ -28,9 +32,12 @@ func chatFinishDedupCases() []chatFinishDedupCase {
 				`data: {"id":"gen-1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":14,"completion_tokens":6,"total_tokens":20}}`,
 				`data: [DONE]`,
 			}, "\n\n") + "\n\n",
-			wantFinishReasons:  [][]string{{""}, {"stop"}, {""}},
-			wantUsagePromptTok: 14,
-			wantHasDone:        true,
+			wantFinishReasons:      [][]string{{""}, {"stop"}, {""}},
+			wantContents:           []string{"OK"},
+			wantUsagePromptTok:     14,
+			wantUsageCompletionTok: 6,
+			wantUsageTotalTok:      20,
+			wantHasDone:            true,
 		},
 		{
 			name: "deduplicates repeated tool_calls finish_reason with empty assistant delta",
@@ -40,9 +47,11 @@ func chatFinishDedupCases() []chatFinishDedupCase {
 				`data: {"id":"gen-2","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":22,"completion_tokens":9,"total_tokens":31}}`,
 				`data: [DONE]`,
 			}, "\n\n") + "\n\n",
-			wantFinishReasons:  [][]string{{""}, {"tool_calls"}, {""}},
-			wantUsagePromptTok: 22,
-			wantHasDone:        true,
+			wantFinishReasons:      [][]string{{""}, {"tool_calls"}, {""}},
+			wantUsagePromptTok:     22,
+			wantUsageCompletionTok: 9,
+			wantUsageTotalTok:      31,
+			wantHasDone:            true,
 		},
 		{
 			name: "tracks finished choice index independently when choice.index differs from array position",
@@ -53,9 +62,12 @@ func chatFinishDedupCases() []chatFinishDedupCase {
 				`data: {"id":"gen-3","choices":[{"index":0,"delta":{},"finish_reason":"length"}]}`,
 				`data: [DONE]`,
 			}, "\n\n") + "\n\n",
-			wantFinishReasons:  [][]string{{"", ""}, {"stop"}, {""}, {"length"}},
-			wantUsagePromptTok: 30,
-			wantHasDone:        true,
+			wantFinishReasons:      [][]string{{"", ""}, {"stop"}, {""}, {"length"}},
+			wantContents:           []string{"a", "b"},
+			wantUsagePromptTok:     30,
+			wantUsageCompletionTok: 10,
+			wantUsageTotalTok:      40,
+			wantHasDone:            true,
 		},
 		{
 			name: "preserves standard OpenAI empty-choices usage trailer and keepalives",
@@ -64,20 +76,64 @@ func chatFinishDedupCases() []chatFinishDedupCase {
 				`data: {"id":"gen-4","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}` + "\r\n\r\n" +
 				`data: {"id":"gen-4","choices":[],"usage":{"prompt_tokens":8,"completion_tokens":2,"total_tokens":10}}` + "\r\n\r\n" +
 				"data: [DONE]\r\n\r\n",
-			wantFinishReasons:  [][]string{{""}, {"stop"}, {}},
-			wantUsagePromptTok: 8,
-			wantHasDone:        true,
+			wantFinishReasons:      [][]string{{""}, {"stop"}, {}},
+			wantContents:           []string{"hi"},
+			wantUsagePromptTok:     8,
+			wantUsageCompletionTok: 2,
+			wantUsageTotalTok:      10,
+			wantSubstrings:         []string{": OPENROUTER PROCESSING\n\n"},
+			wantHasDone:            true,
 		},
 		{
-			name: "does not strip finish_reason when trailing chunk carries real output",
+			name: "does not strip finish_reason when trailing chunk carries real text output",
 			body: strings.Join([]string{
 				`data: {"id":"gen-5","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`,
 				`data: {"id":"gen-5","choices":[{"index":0,"delta":{"content":"late"},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":3,"total_tokens":8}}`,
 				`data: [DONE]`,
 			}, "\n\n") + "\n\n",
-			wantFinishReasons:  [][]string{{"stop"}, {"stop"}},
-			wantUsagePromptTok: 5,
-			wantHasDone:        true,
+			wantFinishReasons:      [][]string{{"stop"}, {"stop"}},
+			wantContents:           []string{"late"},
+			wantUsagePromptTok:     5,
+			wantUsageCompletionTok: 3,
+			wantUsageTotalTok:      8,
+			wantHasDone:            true,
+		},
+		{
+			name: "does not strip finish_reason on repeated non-usage terminal frame",
+			body: strings.Join([]string{
+				`data: {"id":"gen-6","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`,
+				`data: {"id":"gen-6","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`,
+				`data: [DONE]`,
+			}, "\n\n") + "\n\n",
+			wantFinishReasons: [][]string{{"stop"}, {"stop"}},
+			wantHasDone:       true,
+		},
+		{
+			name: "does not strip finish_reason when trailing chunk carries legacy delta.function_call",
+			body: strings.Join([]string{
+				`data: {"id":"gen-7","choices":[{"index":0,"delta":{},"finish_reason":"function_call"}]}`,
+				`data: {"id":"gen-7","choices":[{"index":0,"delta":{"function_call":{"name":"lookup","arguments":"{}"}},"finish_reason":"function_call"}],"usage":{"prompt_tokens":9,"completion_tokens":4,"total_tokens":13}}`,
+				`data: [DONE]`,
+			}, "\n\n") + "\n\n",
+			wantFinishReasons:      [][]string{{"function_call"}, {"function_call"}},
+			wantUsagePromptTok:     9,
+			wantUsageCompletionTok: 4,
+			wantUsageTotalTok:      13,
+			wantHasDone:            true,
+		},
+		{
+			name: "preserves preceding SSE comment identical to data payload while rewriting data line",
+			body: strings.Join([]string{
+				`data: {"id":"gen-8","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`,
+				": {\"id\":\"gen-8\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3,\"total_tokens\":10}}\ndata: {\"id\":\"gen-8\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3,\"total_tokens\":10}}",
+				`data: [DONE]`,
+			}, "\n\n") + "\n\n",
+			wantFinishReasons:      [][]string{{"stop"}, {""}},
+			wantUsagePromptTok:     7,
+			wantUsageCompletionTok: 3,
+			wantUsageTotalTok:      10,
+			wantSubstrings:         []string{": {\"id\":\"gen-8\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3,\"total_tokens\":10}}\n"},
+			wantHasDone:            true,
 		},
 	}
 }
@@ -95,20 +151,75 @@ func TestStreamTerminalObserverDeduplicatesChatFinishReason(t *testing.T) {
 
 			gotBody := rec.Body.String()
 			assert.Equal(t, tc.wantHasDone, strings.Contains(gotBody, "data: [DONE]"))
+			for _, sub := range tc.wantSubstrings {
+				assert.Contains(t, gotBody, sub)
+			}
 
 			gotChunks := parseSSEDataPayloads(gotBody)
 			require.Len(t, gotChunks, len(tc.wantFinishReasons), "body=%s", gotBody)
-
-			var sawUsagePromptTok int64
-			for i, chunk := range gotChunks {
-				assert.Equal(t, tc.wantFinishReasons[i], choiceFinishReasons(chunk), "chunk %d: %s", i, chunk)
-				if pt := gjson.Get(chunk, "usage.prompt_tokens").Int(); pt > 0 {
-					sawUsagePromptTok = pt
-				}
-			}
-			assert.Equal(t, tc.wantUsagePromptTok, sawUsagePromptTok)
+			assertChatDedupChunks(t, tc, gotChunks)
 		})
 	}
+}
+
+func assertChatDedupChunks(t *testing.T, tc chatFinishDedupCase, gotChunks []string) {
+	t.Helper()
+	var gotContents []string
+	var sawPrompt, sawCompletion, sawTotal int64
+	for i, chunk := range gotChunks {
+		assert.Equal(t, tc.wantFinishReasons[i], choiceFinishReasons(chunk), "chunk %d: %s", i, chunk)
+		gjson.Get(chunk, "choices").ForEach(func(_, c gjson.Result) bool {
+			if content := c.Get("delta.content").String(); content != "" {
+				gotContents = append(gotContents, content)
+			}
+			return true
+		})
+		if pt := gjson.Get(chunk, "usage.prompt_tokens").Int(); pt > 0 {
+			sawPrompt = pt
+			sawCompletion = gjson.Get(chunk, "usage.completion_tokens").Int()
+			sawTotal = gjson.Get(chunk, "usage.total_tokens").Int()
+		}
+	}
+	assert.Equal(t, tc.wantContents, gotContents)
+	assert.Equal(t, tc.wantUsagePromptTok, sawPrompt)
+	assert.Equal(t, tc.wantUsageCompletionTok, sawCompletion)
+	assert.Equal(t, tc.wantUsageTotalTok, sawTotal)
+}
+
+func TestStreamTerminalObserverOpenAIChatBoundsOversizedFrameAndResyncs(t *testing.T) {
+	rec := httptest.NewRecorder()
+	o := NewStreamTerminalObserver(rec, NativeStreamOpenAIChat)
+	oversized := `data: {"id":"big","choices":[{"index":0,"delta":{"content":"` + strings.Repeat("x", streamCutCarryCap+2048) + `"},"finish_reason":null}]}`
+	_, err := o.Write([]byte(oversized[:streamCutCarryCap+100]))
+	require.NoError(t, err)
+	assert.LessOrEqual(t, o.buf.Len(), streamCutCarryCap)
+
+	rest := oversized[streamCutCarryCap+100:] + "\n\n" +
+		`data: {"id":"big","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}` + "\n\n" +
+		`data: {"id":"big","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}` + "\n\n" +
+		"data: [DONE]\n\n"
+	_, err = o.Write([]byte(rest))
+	require.NoError(t, err)
+	require.NoError(t, o.StreamErr())
+
+	chunks := parseSSEDataPayloads(rec.Body.String())
+	require.Len(t, chunks, 3)
+	assert.Len(t, gjson.Get(chunks[0], "choices.0.delta.content").String(), streamCutCarryCap+2048)
+	assert.Equal(t, []string{"stop"}, choiceFinishReasons(chunks[1]))
+	assert.Equal(t, []string{""}, choiceFinishReasons(chunks[2]))
+}
+
+func TestStreamTerminalObserverOpenAIChatFlushPendingPreservesUndelimitedTail(t *testing.T) {
+	rec := httptest.NewRecorder()
+	o := NewStreamTerminalObserver(rec, NativeStreamOpenAIChat)
+	tail := `data: {"id":"tail","choices":[{"index":0,"delta":{"content":"kept"},"finish_reason":"stop"}]}`
+	_, err := o.Write([]byte(tail))
+	require.NoError(t, err)
+	assert.Empty(t, rec.Body.String())
+
+	require.NoError(t, o.FlushPending())
+	assert.Equal(t, tail, rec.Body.String())
+	assert.NoError(t, o.StreamErr())
 }
 
 func parseSSEDataPayloads(body string) []string {

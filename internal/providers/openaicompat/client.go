@@ -289,6 +289,9 @@ func (c *Client) proxyTo(ctx context.Context, cancel context.CancelCauseFunc, ur
 	if v := r.Header.Get("Accept"); v != "" {
 		upstream.Header.Set("Accept", v)
 	}
+	if c.needsResponseHygiene(decision, prep, baseURL) {
+		upstream.Header.Del("Accept-Encoding")
+	}
 
 	t := timing.TimingFrom(ctx)
 	t.StampUpstreamRequest()
@@ -328,8 +331,11 @@ func (c *Client) proxyTo(ctx context.Context, cancel context.CancelCauseFunc, ur
 	}
 
 	providers.CopyUpstreamHeaders(w, resp)
-	streamWriter, finalize := c.wrapResponseHygiene(w, resp, decision, prep, baseURL)
-	w.WriteHeader(resp.StatusCode)
+	streamBody, streamWriter, finishHygiene, decodeErr := c.wrapResponseHygiene(w, resp, decision, prep, baseURL)
+	if decodeErr != nil {
+		return decodeErr
+	}
+	streamWriter.WriteHeader(resp.StatusCode)
 
 	if arm, ok := w.(providers.OutputProgressArmer); ok {
 		outMark, outStop := httputil.StartIdleWatchdogCause(ctx, cancel, c.outputStallTimeout(), httputil.ErrUpstreamOutputStall)
@@ -351,9 +357,9 @@ func (c *Client) proxyTo(ctx context.Context, cancel context.CancelCauseFunc, ur
 		}
 	}
 
-	streamErr := httputil.StreamBody(ctx, cancel, c.idleTimeout(), resp.Body, resp.StatusCode, streamWriter, t)
-	if streamErr == nil && finalize != nil {
-		streamErr = finalize()
+	streamErr := httputil.StreamBody(ctx, cancel, c.idleTimeout(), streamBody, resp.StatusCode, streamWriter, t)
+	if finishHygiene != nil {
+		streamErr = finishHygiene(streamErr)
 	}
 	if errors.Is(streamErr, httputil.ErrUpstreamIdleTimeout) || errors.Is(streamErr, httputil.ErrUpstreamOutputStall) || errors.Is(streamErr, httputil.ErrUpstreamSlowThroughput) {
 		logStreamStall(ctx, decision.Model, baseURL, streamErr)

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -134,15 +135,20 @@ func TestProxy_CanonicalizesMappedModelInChatResponses(t *testing.T) {
 	for _, tc := range modelCanonicalizationCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			var gotReqModel string
+			isSSE := strings.Contains(tc.contentType, "text/event-stream")
+			joined := strings.Join(tc.upstreamChunks, "")
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				raw, _ := io.ReadAll(r.Body)
 				gotReqModel = gjson.GetBytes(raw, "model").String()
 				w.Header().Set("Content-Type", tc.contentType)
+				if !isSSE {
+					w.Header().Set("Content-Length", strconv.Itoa(len(joined)))
+				}
 				w.WriteHeader(tc.upstreamStatus)
 				flusher, _ := w.(http.Flusher)
 				for _, chunk := range tc.upstreamChunks {
 					_, _ = io.WriteString(w, chunk)
-					if flusher != nil {
+					if isSSE && flusher != nil {
 						flusher.Flush()
 					}
 				}
@@ -281,9 +287,10 @@ func extractSSEDataJSON(body string) []string {
 				continue
 			}
 			payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-			if payload != "" && payload != "[DONE]" {
-				out = append(out, payload)
+			if payload == "" || payload == "[DONE]" {
+				continue
 			}
+			out = append(out, payload)
 		}
 	}
 	return out

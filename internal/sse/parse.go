@@ -44,3 +44,40 @@ func ParseEvent(event []byte) (eventType, data []byte) {
 	}
 	return eventType, data
 }
+
+func ReplaceDataPayload(record, replacement []byte) []byte {
+	offset := 0
+	for offset < len(record) {
+		lineEnd := len(record)
+		if idx := bytes.IndexByte(record[offset:], '\n'); idx >= 0 {
+			lineEnd = offset + idx
+		}
+		trimmedEnd := lineEnd
+		for trimmedEnd > offset && record[trimmedEnd-1] == '\r' {
+			trimmedEnd--
+		}
+		if bytes.HasPrefix(record[offset:trimmedEnd], []byte("data:")) {
+			valStart, valEnd := dataPayloadSpan(record, offset+len("data:"), trimmedEnd)
+			out := make([]byte, 0, len(record)-(valEnd-valStart)+len(replacement))
+			out = append(out, record[:valStart]...)
+			out = append(out, replacement...)
+			out = append(out, record[valEnd:]...)
+			return out
+		}
+		if lineEnd == len(record) {
+			break
+		}
+		offset = lineEnd + 1
+	}
+	return record
+}
+
+func dataPayloadSpan(record []byte, start, end int) (int, int) {
+	for start < end && (record[start] == ' ' || record[start] == '\t') {
+		start++
+	}
+	for end > start && (record[end-1] == ' ' || record[end-1] == '\t') {
+		end--
+	}
+	return start, end
+}

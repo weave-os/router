@@ -20,14 +20,33 @@ func (o *StreamTerminalObserver) writeOpenAIChat(p []byte) (int, error) {
 			break
 		}
 		record := o.buf.Bytes()[:n]
-		out := o.observeAndNormalizeChatRecord(event, record)
+		out := record
+		if o.chatOverflowing {
+			o.chatOverflowing = false
+		} else {
+			out = o.observeAndNormalizeChatRecord(event, record)
+		}
 		if _, err := o.inner.Write(out); err != nil {
 			o.buf.Next(n)
 			return 0, err
 		}
 		o.buf.Next(n)
 	}
+	if o.buf.Len() > streamCutCarryCap {
+		if err := o.flushChatOverflow(); err != nil {
+			return 0, err
+		}
+	}
 	return len(p), nil
+}
+
+func (o *StreamTerminalObserver) flushChatOverflow() error {
+	raw := append([]byte(nil), o.buf.Bytes()...)
+	o.buf.Reset()
+	o.framing.Reset()
+	o.chatOverflowing = true
+	_, err := o.inner.Write(raw)
+	return err
 }
 
 func (o *StreamTerminalObserver) flushOpenAIChatTail() error {
@@ -38,11 +57,15 @@ func (o *StreamTerminalObserver) flushOpenAIChatTail() error {
 	o.buf.Reset()
 	o.framing.Reset()
 	out := rest
-	eventType, payload := sse.ParseEvent(rest)
-	if ingress.CompleteTailPayload(payload) {
-		out = o.observeAndNormalizeChatRecord(rest, rest)
+	if o.chatOverflowing {
+		o.chatOverflowing = false
 	} else {
-		o.state.NoteFrame(rest, eventType, payload)
+		eventType, payload := sse.ParseEvent(rest)
+		if ingress.CompleteTailPayload(payload) {
+			out = o.observeAndNormalizeChatRecord(rest, rest)
+		} else {
+			o.state.NoteFrame(rest, eventType, payload)
+		}
 	}
 	_, err := o.inner.Write(out)
 	return err
@@ -67,7 +90,7 @@ func (o *StreamTerminalObserver) observeAndNormalizeChatRecord(event, record []b
 	if bytes.Equal(normalized, payload) {
 		return record
 	}
-	return bytes.Replace(record, payload, normalized, 1)
+	return sse.ReplaceDataPayload(record, normalized)
 }
 
 func (o *StreamTerminalObserver) normalizeAndObserveChatChoices(payload []byte) []byte {
@@ -75,23 +98,24 @@ func (o *StreamTerminalObserver) normalizeAndObserveChatChoices(payload []byte) 
 	if !choices.IsArray() {
 		return payload
 	}
+	hasUsage := gjson.GetBytes(payload, "usage").IsObject()
 	out := payload
 	var arrayPos int
 	choices.ForEach(func(_, choice gjson.Result) bool {
 		pos := arrayPos
 		arrayPos++
-		out = o.observeSingleChatChoice(out, pos, choice)
+		out = o.observeSingleChatChoice(out, pos, choice, hasUsage)
 		return true
 	})
 	return out
 }
 
-func (o *StreamTerminalObserver) observeSingleChatChoice(payload []byte, pos int, choice gjson.Result) []byte {
+func (o *StreamTerminalObserver) observeSingleChatChoice(payload []byte, pos int, choice gjson.Result, hasUsage bool) []byte {
 	index := choice.Get("index").Int()
 	finish := choice.Get("finish_reason")
 	if finish.Type == gjson.String && finish.Str != "" {
 		if _, alreadyFinished := o.finishedChoices[index]; alreadyFinished {
-			if !openAIChatChoiceHasOutput(choice) {
+			if hasUsage && !openAIChatChoiceHasOutput(choice) {
 				if updated, err := sjson.SetRawBytes(payload, "choices."+strconv.Itoa(pos)+".finish_reason", []byte("null")); err == nil {
 					return updated
 				}
@@ -119,11 +143,13 @@ func openAIChatChoiceHasOutput(choice gjson.Result) bool {
 	if !delta.Exists() {
 		return false
 	}
-	if delta.Get("content").Str != "" || delta.Get("reasoning").Str != "" || delta.Get("reasoning_content").Str != "" {
+	if delta.Get("content").Str != "" || delta.Get("reasoning").Str != "" || delta.Get("reasoning_content").Str != "" || delta.Get("refusal").Str != "" {
 		return true
 	}
-	if delta.Get("refusal").Str != "" {
-		return true
+	if fnCall := delta.Get("function_call"); fnCall.IsObject() {
+		if fnCall.Get("name").Str != "" || fnCall.Get("arguments").Str != "" {
+			return true
+		}
 	}
 	toolCalls := delta.Get("tool_calls")
 	return toolCalls.IsArray() && len(toolCalls.Array()) > 0

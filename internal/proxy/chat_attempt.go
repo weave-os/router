@@ -2,24 +2,19 @@ package proxy
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
-	"weave-os/router/internal/credentials"
-	"weave-os/router/internal/routingpolicy"
 
+	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/dispatch"
-	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/telemetry"
 	"weave-os/router/internal/translate"
 	"weave-os/router/internal/translate/toolcheck"
-	providerusage "weave-os/router/internal/usage"
-
-	"github.com/tidwall/sjson"
 )
 
 type chatAttemptDeps struct {
@@ -74,186 +69,19 @@ func buildChatAttempt(ctx context.Context, deps chatAttemptDeps, target router.D
 	case providers.FamilyOpenAICompat:
 		dispatchOpenAI := func(actx context.Context, d router.Decision, p dispatch.Upstream, surface openAISurface, stripPromptCacheKey bool) error {
 			resetResponsesAttempt(deps.responseWriter)
-			var prep providers.PreparedRequest
-			switch surface {
-			case surfaceResponsesNative:
-				outBody, setErr := sjson.SetBytes(deps.responsesBody, "model", d.Model)
-				if setErr != nil {
-					deps.log.Error("Failed to set routed model on Codex Responses body", "err", setErr, "decision_model", d.Model)
-					return fmt.Errorf("set codex model: %w", setErr)
-				}
-				outBody, setErr = translate.ClampResponsesInputCallIDs(outBody)
-				if setErr != nil {
-					return fmt.Errorf("clamp codex call_id: %w", setErr)
-				}
-				nativeOpts := targetOpts
-				nativeOpts.TargetProvider = d.Provider
-				nativeOpts.FastMode = fastModeForAttempt(actx, d.Model, d.Provider)
-				*deps.fastServed = nativeOpts.FastMode
-				outBody, setErr = routingpolicy.CodexNativeFastMode(outBody, nativeOpts, deps.routeRes.TurnType)
-				if setErr != nil {
-					return fmt.Errorf("set codex service_tier: %w", setErr)
-				}
-				outBody, setErr = routingpolicy.CodexNativeEffort(outBody, nativeOpts, deps.routeRes.TurnType)
-				if setErr != nil {
-					return fmt.Errorf("set codex reasoning effort: %w", setErr)
-				}
-				prep = providers.PreparedRequest{
-					Body:     outBody,
-					Endpoint: providers.EndpointResponses,
-					Headers:  make(http.Header),
-					Stats: providers.RequestMutationStats{
-						Transformations: responseTransformationsFromContext(actx),
-					},
-				}
-			default:
-				attemptOpts := targetOpts
-				attemptOpts.TargetProvider = d.Provider
-				attemptOpts.StripPromptCacheKey = stripPromptCacheKey
-				attemptOpts.FastMode = fastModeForAttempt(actx, d.Model, d.Provider)
-				attemptOpts.ReasoningReplayScope = deps.svc.engine.ReasoningReplayScope(actx, d)
-				*deps.fastServed = attemptOpts.FastMode
-				var emitErr error
-				if surface == surfaceResponsesTranslated {
-					prep, emitErr = deps.env.PrepareOpenAIResponses(deps.request.Header, attemptOpts)
-				} else {
-					prep, emitErr = routingpolicy.PrepareOpenAIForTurn(deps.env, deps.request.Header, attemptOpts, deps.routeRes.TurnType)
-				}
-				if emitErr != nil {
-					deps.log.Error("Failed to emit OpenAI body", "err", emitErr,
-						"decision_provider", d.Provider, "endpoint", prep.Endpoint)
-					return fmt.Errorf("emit body: %w", emitErr)
-				}
+			prep, prepErr := prepareOpenAIAttempt(actx, deps, targetOpts, d, surface, stripPromptCacheKey)
+			if prepErr != nil {
+				return prepErr
 			}
-			noticeSink, noticeErr := deps.makeMarkerSink(attemptNotice(actx, deps.request.Header, targetNotice))
-			if noticeErr != nil {
-				return fmt.Errorf("emit OpenAI router notice: %w", noticeErr)
-			}
-			refusalGate := newCyberRefusalGate(noticeSink,
-				*deps.cyberRetryArmed && d.Provider == providers.ProviderOpenAI)
-			if surface == surfaceResponsesNative && deps.env.Stream() && *deps.preOutputRescueArmed {
-				refusalGate.holdPreOutputFailure()
-			}
-			var attemptSink http.ResponseWriter = refusalGate
-			var seedToolCalls *translate.SeedToolCallChatWriter
-			if surface == surfaceChat {
-				if names := deps.env.SeedToolCallNames(prep.ResponseToolNames); len(names) > 0 {
-					seedToolCalls = translate.NewSeedToolCallChatWriter(attemptSink, names)
-					attemptSink = seedToolCalls
-				}
-			}
-			proxyWriter := attemptSink
-			var translator *translate.ResponsesToOpenAIChatWriter
-			var toolNames *translate.ToolNameWriter
-			var nativeTerminal *ingress.ResponsesTerminalObserver
-			switch {
-			case surface == surfaceResponsesTranslated:
-				var usage translate.UsageSink
-				if deps.svc.usageRequired() {
-					*deps.extractor = telemetry.NewUsageExtractor(d.Provider)
-					usage = *deps.extractor
-				}
-				translator = translate.NewResponsesToOpenAIChatWriter(attemptSink, d.Model, usage).
-					WithLogger(deps.log).
-					WithToolValidator(deps.toolValidator)
-				if providers.OutputExcludesReasoning(d.Provider) {
-					translator.SetUsageOutputBasis(providerusage.OutputExcludesReasoning)
-				}
-				if deps.isResponses {
-					deps.responsesWriter.SetUsageSource(translator.UsageFacts)
-				}
-				if err := translator.Prelude(deps.env.Stream()); err != nil {
-					deps.log.Error("chat/completions prelude failed (Responses upstream)", "err", err)
-				}
-				toolNames = translate.NewOpenAIToolNameWriter(translator, prep.ResponseToolNames)
-				proxyWriter = toolNames
-			case surface == surfaceResponsesNative:
-				nativeTerminal = ingress.NewResponsesTerminalObserver(attemptSink)
-				proxyWriter = nativeTerminal
-				if deps.svc.usageRequired() {
-					*deps.extractor, proxyWriter = deps.svc.turnTelemetry.newUsageExtractor(nativeTerminal, d.Provider)
-				}
-			case deps.svc.usageRequired() || deps.isResponses:
-				*deps.extractor, proxyWriter = deps.svc.turnTelemetry.newUsageExtractor(attemptSink, d.Provider)
-			}
-			if surface == surfaceChat && deps.isResponses {
-				deps.responsesWriter.SetUsageSource((*deps.extractor).UsageFacts)
-			}
-			var chatTerminal *dispatch.StreamTerminalObserver
-			if surface == surfaceChat && !deps.isResponses && deps.env.Stream() {
-				chatTerminal = dispatch.NewStreamTerminalObserver(proxyWriter, dispatch.NativeStreamOpenAIChat)
-				proxyWriter = chatTerminal
+			pipe, pipeErr := buildOpenAIAttemptPipeline(actx, deps, d, prep, surface, targetNotice)
+			if pipeErr != nil {
+				return pipeErr
 			}
 			if deps.preludeBuf != nil {
 				deps.preludeBuf.Seal()
 			}
-			err := p.Proxy(actx, d, prep, proxyWriter, deps.request)
-			if nativeTerminal != nil && nativeTerminal.Observed() && errors.Is(err, context.Canceled) {
-				err = nil
-			}
-			if seedToolCalls != nil {
-				err = finalizeAfterProxy(err, seedToolCalls.Finalize)
-				if n := seedToolCalls.ConvertedToolCalls(); n > 0 {
-					deps.log.Warn("Recovered tool calls from Seed text markup",
-						"model", d.Model,
-						"provider", d.Provider,
-						"tool_calls", n)
-				}
-			}
-			if err == nil && chatTerminal != nil {
-				err = chatTerminal.StreamErr()
-			}
-			if err != nil && surface != surfaceResponsesNative && deps.env.Stream() && deps.preludeBuf.Committed() {
-				_ = emitOpenAISSEErrorEvent(deps.sink, attributeStreamError(actx, d.Provider, err))
-			}
-			if translator != nil {
-				err = finalizeAfterProxy(finalizeAfterProxy(err, toolNames.Finalize), translator.Finalize)
-				if err == nil {
-					err = translator.UpstreamError()
-				}
-				*deps.respSummary = translator.Summary()
-				*deps.nativeRespSummary = false
-			} else if nativeTerminal != nil {
-				nativeTerminal.Finalize()
-				if rw, ok := deps.responseWriter.(*translate.ResponsesWriter); ok {
-					err = finalizeAfterProxy(err, rw.Finalize)
-				}
-				if err == nil && deps.env.Stream() {
-					err = nativeTerminal.Err()
-				}
-				if dispatch.IsStreamTerminalMissing(err) {
-					refusalGate.Abandon()
-				}
-				if nativeTerminal.Observed() && nativeTerminal.Signals().OutputLimitReached {
-					(*deps.extractor).RecordOutputLimitReached()
-				}
-				*deps.respSummary = translate.ResponseSummary{UpstreamFinishReason: nativeTerminal.Signals().FinishReason}
-				*deps.nativeRespSummary = false
-				if nativeTerminal.Observed() && deps.svc.turnTelemetry.flags.resolveNativeOpenAIResponseSignals(actx) {
-					deps.respSummary.StopReason = nativeTerminal.Signals().FinishReason
-					deps.respSummary.ToolUseBlocks = nativeTerminal.Signals().ToolCalls
-					*deps.nativeRespSummary = true
-				}
-			}
-			if releaseErr := refusalGate.finalizeAttempt(err); releaseErr != nil && (err == nil || providers.IsUpstreamCyberPolicyRefusal(releaseErr)) {
-				err = releaseErr
-			}
-			if err != nil && refusalGate.holdFailure && refusalGate.releaseEvent != "" {
-				deps.log.Warn("Held Responses stream released before upstream failure",
-					"model", d.Model,
-					"provider", d.Provider,
-					"release_event", refusalGate.releaseEvent,
-					"release_item_type", refusalGate.releaseItemType,
-					"err", err)
-			}
-			if refusalGate.refused {
-				*deps.cyberRefusalSeen = true
-			}
-			if refusalGate.withheld {
-				err = providers.CyberPolicyRefusalError()
-			}
-
-			return err
+			err := p.Proxy(actx, d, prep, pipe.proxyWriter, deps.request)
+			return finalizeOpenAIAttempt(actx, deps, d, surface, pipe, err)
 		}
 		return func(actx context.Context, d router.Decision, p dispatch.Upstream) error {
 			surface := deps.responseSwitch.surface(d.Provider, credentials.ServedOnCodexSubscription(actx))

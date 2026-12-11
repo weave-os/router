@@ -2,6 +2,10 @@ package openaicompat
 
 import (
 	"bytes"
+	"compress/gzip"
+	"compress/zlib"
+	"fmt"
+	"io"
 	"net/http"
 	"strings"
 
@@ -13,12 +17,21 @@ import (
 	"weave-os/router/internal/sse"
 )
 
+const (
+	maxHygieneSSECarryBytes = 64 * 1024
+	maxHygieneJSONBodyBytes = 4 * 1024 * 1024
+)
+
 type chatResponseHygieneWriter struct {
 	inner               http.ResponseWriter
 	flusher             http.Flusher
 	canonicalModel      string
 	stripOpenRouterCost bool
 	streaming           bool
+	status              int
+	headerCommitted     bool
+	passthrough         bool
+	overflowing         bool
 	pending             bytes.Buffer
 	scanner             sse.Scanner
 }
@@ -35,17 +48,59 @@ func (c *Client) canonicalModelFor(prepBody []byte) string {
 	return model
 }
 
-func (c *Client) wrapResponseHygiene(w http.ResponseWriter, resp *http.Response, decision router.Decision, prep providers.PreparedRequest, baseURL string) (http.ResponseWriter, func() error) {
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 || prep.Endpoint != providers.EndpointChatCompletions {
-		return w, nil
+func (c *Client) needsResponseHygiene(decision router.Decision, prep providers.PreparedRequest, baseURL string) bool {
+	if prep.Endpoint != providers.EndpointChatCompletions {
+		return false
 	}
-	if resp.Header.Get("Content-Encoding") != "" {
-		return w, nil
+	if c.canonicalModelFor(prep.Body) != "" {
+		return true
+	}
+	return isOpenRouterTarget(decision, baseURL)
+}
+
+func isOpenRouterTarget(decision router.Decision, baseURL string) bool {
+	return decision.Provider == providers.ProviderOpenRouter || (decision.Provider == "" && baseURL == DefaultBaseURL)
+}
+
+func decodeUpstreamBody(w http.ResponseWriter, resp *http.Response) (body io.Reader, closer io.Closer, decoded bool, err error) {
+	enc := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Encoding")))
+	switch enc {
+	case "", "identity":
+		return resp.Body, nil, true, nil
+	case "gzip":
+		gz, gzErr := gzip.NewReader(resp.Body)
+		if gzErr != nil {
+			return nil, nil, false, fmt.Errorf("decode upstream gzip: %w", gzErr)
+		}
+		w.Header().Del("Content-Encoding")
+		return gz, gz, true, nil
+	case "deflate":
+		zr, zErr := zlib.NewReader(resp.Body)
+		if zErr != nil {
+			return nil, nil, false, fmt.Errorf("decode upstream deflate: %w", zErr)
+		}
+		w.Header().Del("Content-Encoding")
+		return zr, zr, true, nil
+	default:
+		return resp.Body, nil, false, nil
+	}
+}
+
+func (c *Client) wrapResponseHygiene(w http.ResponseWriter, resp *http.Response, decision router.Decision, prep providers.PreparedRequest, baseURL string) (io.Reader, http.ResponseWriter, func(error) error, error) {
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 || prep.Endpoint != providers.EndpointChatCompletions {
+		return resp.Body, w, nil, nil
 	}
 	canonicalModel := c.canonicalModelFor(prep.Body)
-	stripCost := decision.Provider == providers.ProviderOpenRouter || (decision.Provider == "" && baseURL == DefaultBaseURL)
+	stripCost := isOpenRouterTarget(decision, baseURL)
 	if canonicalModel == "" && !stripCost {
-		return w, nil
+		return resp.Body, w, nil, nil
+	}
+	body, closer, ok, err := decodeUpstreamBody(w, resp)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if !ok {
+		return resp.Body, w, nil, nil
 	}
 	w.Header().Del("Content-Length")
 	flusher, _ := w.(http.Flusher)
@@ -55,16 +110,36 @@ func (c *Client) wrapResponseHygiene(w http.ResponseWriter, resp *http.Response,
 		canonicalModel:      canonicalModel,
 		stripOpenRouterCost: stripCost,
 		streaming:           strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream"),
+		status:              resp.StatusCode,
 	}
-	return hw, hw.Finalize
+	finish := func(streamErr error) error {
+		if closer != nil {
+			_ = closer.Close()
+		}
+		return hw.finish(streamErr)
+	}
+	return body, hw, finish, nil
 }
 
 func (w *chatResponseHygieneWriter) Header() http.Header { return w.inner.Header() }
 
-func (w *chatResponseHygieneWriter) WriteHeader(status int) { w.inner.WriteHeader(status) }
+func (w *chatResponseHygieneWriter) WriteHeader(status int) {
+	w.status = status
+	if w.streaming {
+		w.commitHeader()
+	}
+}
+
+func (w *chatResponseHygieneWriter) commitHeader() {
+	if w.headerCommitted {
+		return
+	}
+	w.headerCommitted = true
+	w.inner.WriteHeader(w.status)
+}
 
 func (w *chatResponseHygieneWriter) Flush() {
-	if w.streaming && w.flusher != nil {
+	if w.headerCommitted && (w.streaming || w.passthrough) && w.flusher != nil {
 		w.flusher.Flush()
 	}
 }
@@ -80,27 +155,77 @@ func (w *chatResponseHygieneWriter) ArmReasoningProgress(mark func()) bool {
 }
 
 func (w *chatResponseHygieneWriter) Write(chunk []byte) (int, error) {
-	w.pending.Write(chunk)
 	if !w.streaming {
+		return w.writeJSON(chunk)
+	}
+	return w.writeSSE(chunk)
+}
+
+func (w *chatResponseHygieneWriter) writeJSON(chunk []byte) (int, error) {
+	if w.passthrough {
+		return w.inner.Write(chunk)
+	}
+	w.pending.Write(chunk)
+	if w.pending.Len() <= maxHygieneJSONBodyBytes {
 		return len(chunk), nil
 	}
+	w.passthrough = true
+	w.commitHeader()
+	raw := append([]byte(nil), w.pending.Bytes()...)
+	w.pending.Reset()
+	if _, err := w.inner.Write(raw); err != nil {
+		return 0, err
+	}
+	return len(chunk), nil
+}
+
+func (w *chatResponseHygieneWriter) writeSSE(chunk []byte) (int, error) {
+	w.commitHeader()
+	w.pending.Write(chunk)
 	for {
 		event, consumed := w.scanner.Next(w.pending.Bytes())
 		if consumed == 0 {
 			break
 		}
 		record := w.pending.Bytes()[:consumed]
-		out := w.rewriteSSERecord(event, record)
+		out := record
+		if w.overflowing {
+			w.overflowing = false
+		} else {
+			out = w.rewriteSSERecord(event, record)
+		}
 		if _, err := w.inner.Write(out); err != nil {
 			w.pending.Next(consumed)
 			return 0, err
 		}
 		w.pending.Next(consumed)
 	}
+	if w.pending.Len() > maxHygieneSSECarryBytes {
+		raw := append([]byte(nil), w.pending.Bytes()...)
+		w.pending.Reset()
+		w.scanner.Reset()
+		w.overflowing = true
+		if _, err := w.inner.Write(raw); err != nil {
+			return 0, err
+		}
+	}
 	return len(chunk), nil
 }
 
-func (w *chatResponseHygieneWriter) Finalize() error {
+func (w *chatResponseHygieneWriter) finish(streamErr error) error {
+	if streamErr != nil {
+		if w.headerCommitted && w.pending.Len() > 0 {
+			raw := append([]byte(nil), w.pending.Bytes()...)
+			w.pending.Reset()
+			w.scanner.Reset()
+			_, _ = w.inner.Write(raw)
+			if w.flusher != nil {
+				w.flusher.Flush()
+			}
+		}
+		return streamErr
+	}
+	w.commitHeader()
 	if w.pending.Len() == 0 {
 		return nil
 	}
@@ -108,7 +233,10 @@ func (w *chatResponseHygieneWriter) Finalize() error {
 	w.pending.Reset()
 	w.scanner.Reset()
 	if w.streaming {
-		body = w.rewriteSSERecord(body, body)
+		if !w.overflowing {
+			body = w.rewriteSSERecord(body, body)
+		}
+		w.overflowing = false
 	} else {
 		body = rewriteChatPayload(body, w.canonicalModel, w.stripOpenRouterCost)
 	}
@@ -130,7 +258,7 @@ func (w *chatResponseHygieneWriter) rewriteSSERecord(event, record []byte) []byt
 	if bytes.Equal(rewritten, payload) {
 		return record
 	}
-	return bytes.Replace(record, payload, rewritten, 1)
+	return sse.ReplaceDataPayload(record, rewritten)
 }
 
 func rewriteChatPayload(payload []byte, canonicalModel string, stripOpenRouterCost bool) []byte {
