@@ -2,16 +2,124 @@ package postgres_test
 
 import (
 	"context"
+	"errors"
+	"sync"
 	"testing"
 
 	"weave-os/router/internal/billing"
 	"weave-os/router/internal/postgres"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestBillingTablesExistDetectsMissingAutopayConfig(t *testing.T) {
+func TestDebitInference_IdempotencyKeyChargesOneTurnOnce(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	repo := postgres.NewBillingRepo(pool)
+	org := uuid.NewString()
+
+	_, err := pool.Exec(ctx, `INSERT INTO router.organization_credit_balance (organization_id, balance_usd_micros) VALUES ($1, 1000000)`, org)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM router.organization_credit_ledger WHERE organization_id = $1`, org)
+		_, _ = pool.Exec(ctx, `DELETE FROM router.organization_credit_balance WHERE organization_id = $1`, org)
+	})
+
+	debit := billing.DebitParams{
+		OrganizationID:     org,
+		DeltaUsdMicros:     0,
+		NotionalCostMicros: 2000,
+		EntryType:          billing.EntryTypeInference,
+		FeeUsdMicros:       -500,
+		FeeEntryType:       billing.EntryTypeByokFee,
+		RouterRequestID:    "req-idempotent",
+		IdempotencyKey:     "turn-idempotent",
+	}
+
+	balance, err := repo.DebitInference(ctx, debit)
+	require.NoError(t, err)
+	assert.Equal(t, int64(999500), balance, "the BYOK fee moves the balance once")
+
+	balance, err = repo.DebitInference(ctx, debit)
+	require.ErrorIs(t, err, billing.ErrDebitReplayed)
+	assert.Equal(t, int64(999500), balance, "a retried turn must report the committed balance, not debit again")
+
+	var ledgerRows int
+	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM router.organization_credit_ledger WHERE organization_id = $1`, org).Scan(&ledgerRows))
+	assert.Equal(t, 2, ledgerRows, "one inference row and one fee row, no duplicates from the retry")
+
+	var inferenceAfter, feeAfter int64
+	require.NoError(t, pool.QueryRow(ctx, `SELECT balance_after_micros FROM router.organization_credit_ledger WHERE organization_id = $1 AND entry_type = 'inference'`, org).Scan(&inferenceAfter))
+	require.NoError(t, pool.QueryRow(ctx, `SELECT balance_after_micros FROM router.organization_credit_ledger WHERE organization_id = $1 AND entry_type = 'byok_fee'`, org).Scan(&feeAfter))
+	assert.Equal(t, int64(1_000_000), inferenceAfter, "the inference row records the pre-fee balance after the zero-delta turn")
+	assert.Equal(t, int64(999_500), feeAfter, "the fee row records the true post-fee balance")
+}
+
+func TestDebitInference_ConcurrentRetriesChargeOneTurnOnce(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	repo := postgres.NewBillingRepo(pool)
+	org := uuid.NewString()
+
+	_, err := pool.Exec(ctx, `INSERT INTO router.organization_credit_balance (organization_id, balance_usd_micros) VALUES ($1, 1000000)`, org)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM router.organization_credit_ledger WHERE organization_id = $1`, org)
+		_, _ = pool.Exec(ctx, `DELETE FROM router.organization_credit_balance WHERE organization_id = $1`, org)
+	})
+
+	debit := billing.DebitParams{
+		OrganizationID:     org,
+		DeltaUsdMicros:     -1000,
+		NotionalCostMicros: 1000,
+		EntryType:          billing.EntryTypeInference,
+		RouterRequestID:    "req-concurrent",
+		IdempotencyKey:     "turn-concurrent",
+	}
+
+	const attempts = 5
+	var wg sync.WaitGroup
+	errs := make(chan error, attempts)
+	for range attempts {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := repo.DebitInference(ctx, debit)
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	nilCount, replayCount := 0, 0
+	for err := range errs {
+		switch {
+		case err == nil:
+			nilCount++
+		case errors.Is(err, billing.ErrDebitReplayed):
+			replayCount++
+		default:
+			require.NoError(t, err, "concurrent retry failed")
+		}
+	}
+	assert.Equal(t, 1, nilCount, "exactly one concurrent attempt admits the debit")
+	assert.Equal(t, attempts-1, replayCount, "every other concurrent attempt is a replay")
+
+	balance, err := repo.GetBalance(ctx, org)
+	require.NoError(t, err)
+	assert.Equal(t, int64(999000), balance, "concurrent retries must move the balance exactly once")
+
+	var ledgerRows int
+	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM router.organization_credit_ledger WHERE organization_id = $1`, org).Scan(&ledgerRows))
+	assert.Equal(t, 1, ledgerRows, "concurrent retries must write one ledger row")
+
+	var balanceAfter int64
+	require.NoError(t, pool.QueryRow(ctx, `SELECT balance_after_micros FROM router.organization_credit_ledger WHERE organization_id = $1`, org).Scan(&balanceAfter))
+	assert.Equal(t, int64(999000), balanceAfter, "the ledger row records the post-debit balance")
+}
+
+func TestBillingTablesExistDetectsMissingBillingTable(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
 
@@ -22,12 +130,65 @@ func TestBillingTablesExistDetectsMissingAutopayConfig(t *testing.T) {
 	tx, err := pool.Begin(ctx)
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback(ctx) }()
-	_, err = tx.Exec(ctx, "DROP TABLE router.subscriber_autopay_config")
+	_, err = tx.Exec(ctx, "DROP TABLE router.organization_billing_overrides")
 	require.NoError(t, err)
 
 	ok, err = postgres.NewBillingRepo(tx).BillingTablesExist(ctx)
 	require.NoError(t, err)
-	assert.False(t, ok, "missing subscriber_autopay_config must fail billing readiness")
+	assert.False(t, ok, "missing organization_billing_overrides must fail billing readiness")
+}
+
+func TestBillingIdempotencySchemaDetectsMissingIndex(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	tx, err := pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	ready, err := postgres.NewBillingRepo(tx).BillingIdempotencySchemaExists(ctx)
+	require.NoError(t, err)
+	require.True(t, ready, "the migrated schema carries the idempotency column and partial unique index")
+
+	_, err = tx.Exec(ctx, "DROP INDEX router.organization_credit_ledger_idempotency_idx")
+	require.NoError(t, err)
+
+	ready, err = postgres.NewBillingRepo(tx).BillingIdempotencySchemaExists(ctx)
+	require.NoError(t, err)
+	assert.False(t, ready, "without the unique index a retry is not idempotent, so the deploy must be refused")
+}
+
+func TestBillingIdempotencySchemaRejectsWrongIndex(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+
+	for _, tc := range []struct {
+		name      string
+		statement string
+	}{
+		{
+			name:      "non-unique index",
+			statement: "CREATE INDEX organization_credit_ledger_idempotency_idx ON router.organization_credit_ledger (organization_id, idempotency_key, entry_type) WHERE idempotency_key IS NOT NULL",
+		},
+		{
+			name:      "unique index on the wrong columns",
+			statement: "CREATE UNIQUE INDEX organization_credit_ledger_idempotency_idx ON router.organization_credit_ledger (organization_id, idempotency_key) WHERE idempotency_key IS NOT NULL",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tx, err := pool.Begin(ctx)
+			require.NoError(t, err)
+			defer func() { _ = tx.Rollback(ctx) }()
+
+			_, err = tx.Exec(ctx, "DROP INDEX router.organization_credit_ledger_idempotency_idx")
+			require.NoError(t, err)
+			_, err = tx.Exec(ctx, tc.statement)
+			require.NoError(t, err)
+
+			ready, err := postgres.NewBillingRepo(tx).BillingIdempotencySchemaExists(ctx)
+			require.NoError(t, err)
+			assert.False(t, ready, "a mismatched index must not satisfy the debit arbiter check")
+		})
+	}
 }
 
 func TestMalformedSpendIDsEnforceNoCapWithoutError(t *testing.T) {

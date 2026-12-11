@@ -197,16 +197,15 @@ func main() {
 	if deploymentMode == server.DeploymentModeManaged {
 		byokFeeRate := parseEnvFloat("BYOK_FEE_RATE", billing.DefaultByokFeeRate)
 		billingRepo := postgres.NewBillingRepo(pool)
-		bootCtx, bootCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		tablesExist, billingCheckErr := billingRepo.BillingTablesExist(bootCtx)
-		bootCancel()
+		plan, bootErr := resolveManagedBilling(context.Background(), billingRepo, logger, defaultBillingBootPolicy())
+		if bootErr != nil {
+			logger.Error("Managed billing initialization failed; refusing to boot", "err", bootErr)
+			panic(bootErr)
+		}
 		switch {
-		case billingCheckErr != nil:
-			logger.Warn("Boot billing health check errored; defaulting to billing-enabled in managed mode", "err", billingCheckErr)
-			billingSvc = billing.NewService(billingRepo).WithByokFeeRate(byokFeeRate)
-		case !tablesExist:
+		case plan.BYOKOnly:
 			logger.Warn("Billing tables missing from router schema; staying in BYOK-only mode. Apply db migration 0006_credit_billing to enable billing.")
-		default:
+		case plan.Enabled:
 			billingSvc = billing.NewService(billingRepo).WithByokFeeRate(byokFeeRate)
 			logger.Info("Router billing enabled", "min_balance_usd_micros", billing.MinBalanceMicros, "byok_fee_rate", byokFeeRate)
 		}

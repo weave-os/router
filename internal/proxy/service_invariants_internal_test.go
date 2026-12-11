@@ -2,6 +2,8 @@ package proxy
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -16,11 +18,13 @@ import (
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/credentials/usage"
 	"weave-os/router/internal/dispatch"
+	"weave-os/router/internal/inference"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/sessionpin"
+	"weave-os/router/internal/telemetry/turnrecord"
 )
 
 func TestPinNeverExpires_OutlivesAnyIdleGapWithinPostgresRange(t *testing.T) {
@@ -62,6 +66,224 @@ func TestFireBilling_DebitsAfterClientCancellation(t *testing.T) {
 	}
 	if repo.ctxErrs[0] != nil {
 		t.Fatalf("debit ran on a canceled context: %v", repo.ctxErrs[0])
+	}
+}
+
+type flakyBillingRepo struct {
+	*auxBillingRepo
+	remainingFailures int
+	debitCalls        int
+	failureErr        error
+}
+
+func (r *flakyBillingRepo) DebitInference(ctx context.Context, p billing.DebitParams) (int64, error) {
+	r.debitCalls++
+	if r.remainingFailures > 0 {
+		r.remainingFailures--
+		if r.failureErr != nil {
+			return 0, r.failureErr
+		}
+		return 0, errors.New("transient database error")
+	}
+	return r.auxBillingRepo.DebitInference(ctx, p)
+}
+
+func TestFireBilling_RetriesTransientDebitFailure(t *testing.T) {
+	repo := &flakyBillingRepo{auxBillingRepo: &auxBillingRepo{}, remainingFailures: 1}
+	s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), billing: billing.NewService(repo)}
+
+	result := s.fireBilling(context.Background(), billing.DebitInferenceParams{
+		OrganizationID:  auxTestOrgID,
+		RouterRequestID: auxTestRequestID,
+		Model:           auxTestModel,
+		Provider:        "anthropic",
+		InputTokens:     4000,
+		OutputTokens:    700,
+	})
+
+	if repo.debitCalls != 2 {
+		t.Fatalf("debit attempts = %d, want 2 (one transient failure then a retry)", repo.debitCalls)
+	}
+	debits := repo.snapshot()
+	if len(debits) != 1 {
+		t.Fatalf("recorded debits = %d, want 1", len(debits))
+	}
+	if !result.attempted || !result.billed {
+		t.Fatalf("result = %+v, want an attempted, billed debit", result)
+	}
+}
+
+func TestFireBilling_MarksExhaustedTransientDebitUnbilled(t *testing.T) {
+	repo := &flakyBillingRepo{auxBillingRepo: &auxBillingRepo{}, remainingFailures: billingDebitAttempts}
+	s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), billing: billing.NewService(repo)}
+
+	result := s.fireBilling(context.Background(), billing.DebitInferenceParams{
+		OrganizationID:  auxTestOrgID,
+		RouterRequestID: auxTestRequestID,
+		Model:           auxTestModel,
+		Provider:        "anthropic",
+		InputTokens:     4000,
+		OutputTokens:    700,
+	})
+
+	if repo.debitCalls != billingDebitAttempts {
+		t.Fatalf("debit attempts = %d, want %d", repo.debitCalls, billingDebitAttempts)
+	}
+	if !result.attempted || result.billed {
+		t.Fatalf("result = %+v, want an attempted, unbilled debit", result)
+	}
+}
+
+func TestFireBilling_KeysRetriesToTheBilledTurn(t *testing.T) {
+	repo := &auxBillingRepo{}
+	s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), billing: billing.NewService(repo)}
+
+	result := s.fireBilling(context.Background(), billing.DebitInferenceParams{
+		OrganizationID:  auxTestOrgID,
+		RouterRequestID: auxTestRequestID,
+		Model:           auxTestModel,
+		Provider:        "anthropic",
+		InputTokens:     4000,
+		OutputTokens:    700,
+	})
+
+	if !result.attempted || !result.billed {
+		t.Fatalf("result = %+v, want an attempted, billed debit", result)
+	}
+	debits := repo.snapshot()
+	if len(debits) != 1 {
+		t.Fatalf("recorded debits = %d, want 1", len(debits))
+	}
+	if debits[0].IdempotencyKey != auxTestRequestID {
+		t.Fatalf("idempotency key = %q, want the billed turn's request id %q", debits[0].IdempotencyKey, auxTestRequestID)
+	}
+}
+
+func TestFireBilling_DoesNotRetryWithoutATurnIdentity(t *testing.T) {
+	repo := &flakyBillingRepo{auxBillingRepo: &auxBillingRepo{}, remainingFailures: 1}
+	s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), billing: billing.NewService(repo)}
+
+	result := s.fireBilling(context.Background(), billing.DebitInferenceParams{
+		OrganizationID: auxTestOrgID,
+		Model:          auxTestModel,
+		Provider:       "anthropic",
+		InputTokens:    4000,
+		OutputTokens:   700,
+	})
+
+	if repo.debitCalls != 1 {
+		t.Fatalf("debit attempts = %d, want 1 (no idempotency key means no safe retry)", repo.debitCalls)
+	}
+	if !result.attempted || result.billed {
+		t.Fatalf("result = %+v, want an attempted, unbilled debit", result)
+	}
+}
+
+type failingPrepaidBook struct {
+	calls int
+}
+
+func (b *failingPrepaidBook) Balance(context.Context, billing.Owner) (int64, error) { return 0, nil }
+
+func (b *failingPrepaidBook) Debit(context.Context, billing.PrepaidDebit) (int64, error) {
+	b.calls++
+	return 0, fmt.Errorf("%w: %w", billing.ErrPrepaidDebitFailed, errors.New("transient database error"))
+}
+
+func TestFireBilling_DoesNotRetryInternalTestBudgetDebits(t *testing.T) {
+	book := &failingPrepaidBook{}
+	s := &Service{
+		engine:          dispatch.NewEngine(nil),
+		strategyServing: hmmPorts(),
+		billing:         billing.NewService(&auxBillingRepo{}).WithInternalTestPrepaid(book),
+	}
+	ctx := requestcontext.WithInternalTestIdentity(context.Background(), requestcontext.InternalTestIdentity{SubjectID: "subject", SessionID: "session"})
+
+	result := s.fireBilling(ctx, billing.DebitInferenceParams{
+		OrganizationID:  auxTestOrgID,
+		RouterRequestID: auxTestRequestID,
+		Model:           auxTestModel,
+		Provider:        "anthropic",
+		InputTokens:     4000,
+		OutputTokens:    700,
+	})
+
+	if book.calls != 1 {
+		t.Fatalf("internal-test debit attempts = %d, want 1 (the test book does not honour the key)", book.calls)
+	}
+	if !result.attempted || result.billed {
+		t.Fatalf("result = %+v, want an attempted, unbilled debit", result)
+	}
+}
+
+func TestFireBilling_ReportsAllowanceSettledFailure(t *testing.T) {
+	failure := fmt.Errorf("%w: %w", billing.ErrPrepaidDebitFailed, billing.ErrAllowanceSettledBeforeDebit)
+	repo := &flakyBillingRepo{auxBillingRepo: &auxBillingRepo{}, remainingFailures: 1, failureErr: failure}
+	s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), billing: billing.NewService(repo)}
+
+	result := s.fireBilling(context.Background(), billing.DebitInferenceParams{
+		OrganizationID:  auxTestOrgID,
+		RouterRequestID: auxTestRequestID,
+		Model:           auxTestModel,
+		Provider:        "anthropic",
+		InputTokens:     4000,
+		OutputTokens:    700,
+	})
+
+	if repo.debitCalls != 1 {
+		t.Fatalf("debit attempts = %d, want 1 (allowance-settled failures are not retried)", repo.debitCalls)
+	}
+	if !result.attempted || result.billed || !result.allowanceSettled {
+		t.Fatalf("result = %+v, want an attempted, allowance-settled failure", result)
+	}
+}
+
+func TestApplyBillingAccountingOutcome_MarksAllowanceSettled(t *testing.T) {
+	tel := turnrecord.InsertTelemetryParams{}
+	applyBillingAccountingOutcome(&tel, billingDebitResult{attempted: true, allowanceSettled: true})
+
+	if tel.AccountingOutcome != inference.AccountingOutcomeAllowanceSettled {
+		t.Fatalf("accounting outcome = %q, want %q", tel.AccountingOutcome, inference.AccountingOutcomeAllowanceSettled)
+	}
+}
+
+func TestApplyBillingAccountingOutcome_MarksUnbilled(t *testing.T) {
+	tel := turnrecord.InsertTelemetryParams{}
+	applyBillingAccountingOutcome(&tel, billingDebitResult{attempted: true})
+
+	if tel.AccountingOutcome != inference.AccountingOutcomeUnbilled {
+		t.Fatalf("accounting outcome = %q, want %q", tel.AccountingOutcome, inference.AccountingOutcomeUnbilled)
+	}
+	if tel.Inference != nil {
+		t.Fatal("accounting outcome must not manufacture an operation summary")
+	}
+}
+
+func TestApplyBillingAccountingOutcome_MarksBilledTurnsUnmarked(t *testing.T) {
+	tel := turnrecord.InsertTelemetryParams{}
+	applyBillingAccountingOutcome(&tel, billingDebitResult{attempted: true, billed: true})
+
+	if tel.AccountingOutcome != "" {
+		t.Fatalf("accounting outcome = %q, want no marker on a billed turn", tel.AccountingOutcome)
+	}
+}
+
+func TestBillingDebitRetryable(t *testing.T) {
+	transient := fmt.Errorf("%w: %w", billing.ErrPrepaidDebitFailed, errors.New("connection refused"))
+	if !billingDebitRetryable(transient) {
+		t.Fatal("a transient prepaid debit failure must be retried")
+	}
+	for _, permanent := range []error{
+		fmt.Errorf("%w: %w", billing.ErrPrepaidDebitFailed, billing.ErrBalanceRowMissing),
+		fmt.Errorf("%w: %w", billing.ErrPrepaidDebitFailed, billing.ErrInvalidOwner),
+		fmt.Errorf("%w: %w", billing.ErrPrepaidDebitFailed, billing.ErrOwnerKindUnsupported),
+		fmt.Errorf("%w: %w", billing.ErrPrepaidDebitFailed, billing.ErrAllowanceSettledBeforeDebit),
+		fmt.Errorf("%w: %w", billing.ErrPrepaidDebitFailed, billing.ErrAllowanceHoldStands),
+		errors.New("subscriber allowance settlement failed"),
+	} {
+		if billingDebitRetryable(permanent) {
+			t.Fatalf("%v must not be retried", permanent)
+		}
 	}
 }
 

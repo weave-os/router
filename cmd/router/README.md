@@ -30,10 +30,11 @@ into `auth.Service` and `proxy.Service`. Operator-facing variables are listed in
   boot without fleet admission.
 - **Encryption.** An absent `EXTERNAL_KEY_ENCRYPTION_KEY` selects the no-op
   encryptor (self-hosted/local only); a malformed keyset fails boot.
-- **Billing.** Managed mode wires billing by default. A boot-time billing health
-  check error keeps billing enabled rather than dropping to BYOK-only, which would
-  400 every request. Managed without billing is BYOK-only so a wiring failure never
-  spends platform keys; self-hosted is never BYOK-only.
+- **Billing.** Managed mode wires billing by default. The boot schema check
+  retries a transient database error, then refuses to boot if the idempotency
+  schema is still unverifiable or migration 0176 is missing; it never serves
+  billed turns it cannot debit. Managed without billing tables is BYOK-only so a
+  wiring failure never spends platform keys; self-hosted is never BYOK-only.
 - **Credential surfaces.** `deploymentEligible` holds only providers with a real
   deployment key. Client-auth passthrough providers (Anthropic `x-api-key`/OAuth,
   OpenAI plan auth) are kept in a separate set admitted only when the request

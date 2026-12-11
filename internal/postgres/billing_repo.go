@@ -59,6 +59,7 @@ func (r *BillingRepo) DebitInference(ctx context.Context, p billing.DebitParams)
 		FeeEntryType:       feeEntryType,
 		RouterRequestID:    stringPtrOrNil(p.RouterRequestID),
 		RouterModel:        stringPtrOrNil(p.RouterModel),
+		IdempotencyKey:     stringPtrOrNil(p.IdempotencyKey),
 		APIKeyID:           uuidOrNil(p.APIKeyID),
 		DelegatedSessionID: stringPtrOrNil(p.DelegatedSessionID),
 		DelegatedTaskID:    stringPtrOrNil(p.DelegatedTaskID),
@@ -70,7 +71,17 @@ func (r *BillingRepo) DebitInference(ctx context.Context, p billing.DebitParams)
 		}
 		return 0, err
 	}
-	return balanceAfter, nil
+	if !balanceAfter.BalanceExists {
+		return 0, billing.ErrBalanceRowMissing
+	}
+	if balanceAfter.Debited {
+		return balanceAfter.UpdatedBalance, nil
+	}
+	balance, err := r.GetBalance(ctx, p.OrganizationID)
+	if err != nil {
+		return 0, err
+	}
+	return balance, billing.ErrDebitReplayed
 }
 
 func (r *BillingRepo) GetDelegatedTokenSpend(ctx context.Context, issuerKeyID, sessionID, taskID string) (int64, int64, error) {
@@ -157,6 +168,49 @@ func (r *BillingRepo) GetAutopayConfig(ctx context.Context, owner billing.Owner)
 func (r *BillingRepo) BillingTablesExist(ctx context.Context) (bool, error) {
 	q := dbbudget.Queries(r.tx)
 	return q.CheckBillingTablesExist(ctx)
+}
+
+// billingIdempotencySchemaQuery verifies the debit statement's ON CONFLICT
+// arbiter: the idempotency column and a valid, partial, unique index on
+// (organization_id, idempotency_key, entry_type). It reads pg_catalog directly
+// because sqlc builds its model from the migration files and cannot see the
+// catalog; a name-only to_regclass check would accept a non-unique or
+// differently-keyed index with the expected name.
+const billingIdempotencySchemaQuery = `
+SELECT (
+    EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'router'
+          AND table_name = 'organization_credit_ledger'
+          AND column_name = 'idempotency_key'
+    )
+    AND EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_index i
+        JOIN pg_catalog.pg_class idx ON idx.oid = i.indexrelid
+        JOIN pg_catalog.pg_namespace idx_ns ON idx_ns.oid = idx.relnamespace
+        JOIN pg_catalog.pg_class tbl ON tbl.oid = i.indrelid
+        JOIN pg_catalog.pg_namespace tbl_ns ON tbl_ns.oid = tbl.relnamespace
+        WHERE idx_ns.nspname = 'router'
+          AND idx.relname = 'organization_credit_ledger_idempotency_idx'
+          AND tbl_ns.nspname = 'router'
+          AND tbl.relname = 'organization_credit_ledger'
+          AND i.indisunique
+          AND i.indisvalid
+          AND i.indpred IS NOT NULL
+          AND i.indnkeyatts = 3
+          AND i.indkey[0] = (SELECT a.attnum FROM pg_catalog.pg_attribute a WHERE a.attrelid = i.indrelid AND a.attname = 'organization_id' AND NOT a.attisdropped)
+          AND i.indkey[1] = (SELECT a.attnum FROM pg_catalog.pg_attribute a WHERE a.attrelid = i.indrelid AND a.attname = 'idempotency_key' AND NOT a.attisdropped)
+          AND i.indkey[2] = (SELECT a.attnum FROM pg_catalog.pg_attribute a WHERE a.attrelid = i.indrelid AND a.attname = 'entry_type' AND NOT a.attisdropped)
+    )
+)`
+
+func (r *BillingRepo) BillingIdempotencySchemaExists(ctx context.Context) (bool, error) {
+	var ready bool
+	if err := r.tx.QueryRow(ctx, billingIdempotencySchemaQuery).Scan(&ready); err != nil {
+		return false, err
+	}
+	return ready, nil
 }
 
 func parseOptionalUUID(value string) (uuid.UUID, bool) {

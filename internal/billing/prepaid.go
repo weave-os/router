@@ -57,6 +57,7 @@ type PrepaidDebit struct {
 	RouterUserID       string
 	DelegatedSessionID string
 	DelegatedTaskID    string
+	IdempotencyKey     string
 }
 
 type PrepaidBook interface {
@@ -141,5 +142,6 @@ func (b organizationBook) Debit(ctx context.Context, debit PrepaidDebit) (int64,
 		RouterUserID:       debit.RouterUserID,
 		DelegatedSessionID: debit.DelegatedSessionID,
 		DelegatedTaskID:    debit.DelegatedTaskID,
+		IdempotencyKey:     debit.IdempotencyKey,
 	})
 }

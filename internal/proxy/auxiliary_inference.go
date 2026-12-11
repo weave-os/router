@@ -37,7 +37,7 @@ func (s *Service) billAuxiliaryInference(ctx context.Context, requestID, request
 
 	byokServed := credentials.ByokServedForProvider(ctx, usage.Provider)
 
-	s.fireBilling(ctx, billing.DebitInferenceParams{
+	debit := s.fireBilling(ctx, billing.DebitInferenceParams{
 		OrganizationID:  externalID,
 		RouterRequestID: auxRequestID,
 		Model:           usage.Model,
@@ -62,7 +62,7 @@ func (s *Service) billAuxiliaryInference(ctx context.Context, requestID, request
 	inputCost := catalog.EffectiveInputCost(usage.InputTokens, usage.CacheCreation, usage.CacheRead, pricing, usage.Provider, usageMods)
 	outputCost := catalog.EffectiveOutputCost(catalog.PromptTokens(usage.InputTokens, usage.CacheCreation, usage.CacheRead, usage.Provider), usage.OutputTokens, pricing, usageMods)
 
-	s.fireTelemetry(ctx, turnrecord.InsertTelemetryParams{
+	auxTelemetry := turnrecord.InsertTelemetryParams{
 		InstallationID:         installationID.String(),
 		APIKeyID:               apiKeyID,
 		RequestID:              auxRequestID,
@@ -86,7 +86,9 @@ func (s *Service) billAuxiliaryInference(ctx context.Context, requestID, request
 		RouterUserID:           auth.UserIDFrom(ctx),
 		ClientApp:              clientID.TelemetryClientApp(),
 		RolloutID:              clientID.RolloutID,
-	})
+	}
+	applyBillingAccountingOutcome(&auxTelemetry, debit)
+	s.fireTelemetry(ctx, auxTelemetry)
 }
 
 func (s *Service) recordEscalationJudgeInference(ctx context.Context, installationID, requestID string, mode llmescalation.Mode, job llmescalation.Job, judgment llmescalation.Judgment, failure llmescalation.FailureCode) {
