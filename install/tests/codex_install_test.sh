@@ -1123,4 +1123,71 @@ lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
 assert lines.index("# --- END OTHER TOOL ---") < lines.index("# >>> weave-router managed (do not edit between markers) >>>")
 PY
 
+# Blind-experiment hide_weave_auto=true: fresh install omits weave-auto and
+# records .weave-auto-hidden so codex-status.sh restores weave-auto when the
+# experiment ends; an existing named model is preserved without creating the
+# hidden marker.
+hide_server_port="$(python3 - <<'PY'
+import socket
+with socket.socket() as s:
+    s.bind(("127.0.0.1", 0))
+    print(s.getsockname()[1])
+PY
+)"
+python3 - "$hide_server_port" <<'PY' >/dev/null 2>&1 &
+import http.server, json, sys
+port = int(sys.argv[1])
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/v1/display-settings":
+            body = json.dumps({"hide_weave_auto": True}).encode()
+        else:
+            body = b'{"ok":true}'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *args):
+        pass
+http.server.HTTPServer(("127.0.0.1", port), Handler).serve_forever()
+PY
+hide_server_pid=$!
+trap 'kill "$hide_server_pid" 2>/dev/null || true; rm -rf "$work"' EXIT
+for _ in $(seq 1 20); do
+  curl -fsS "http://127.0.0.1:${hide_server_port}/health" >/dev/null 2>&1 && break
+  sleep 0.1
+done
+
+rm -rf "$home/.codex"
+HOME="$home" WEAVE_ROUTER_KEY="rk_test_key" NO_COLOR=1 \
+  bash "$installer" --codex --scope user --quiet --base-url "http://127.0.0.1:${hide_server_port}" >/dev/null 2>&1 \
+  || fail "hide_weave_auto fresh install failed"
+assert_config_parses "hide_weave_auto fresh install produced unparseable TOML"
+assert_top_level_setting model_provider weave
+python3 - "$config" <<'PY' || fail "hide_weave_auto fresh install must omit model = weave-auto"
+import sys, tomllib
+with open(sys.argv[1], "rb") as f:
+    data = tomllib.load(f)
+assert "model" not in data, data.get("model")
+PY
+[ -f "$home/.codex/.weave-auto-hidden" ] \
+  || fail "hide_weave_auto fresh install must create .weave-auto-hidden for post-experiment restore"
+
+rm -rf "$home/.codex"
+mkdir -p "$home/.codex"
+cat >"$config" <<'TOML'
+model = "gpt-6-astra"
+TOML
+HOME="$home" WEAVE_ROUTER_KEY="rk_test_key" NO_COLOR=1 \
+  bash "$installer" --codex --scope user --quiet --base-url "http://127.0.0.1:${hide_server_port}" >/dev/null 2>&1 \
+  || fail "hide_weave_auto named-model install failed"
+assert_config_parses "hide_weave_auto named-model install produced unparseable TOML"
+assert_top_level_setting model gpt-6-astra
+[ ! -f "$home/.codex/.weave-auto-hidden" ] \
+  || fail "hide_weave_auto with existing named model must not create .weave-auto-hidden"
+[ ! -f "$home/.codex/.weave-previous-model" ] \
+  || fail "hide_weave_auto with existing named model must not create .weave-previous-model"
+kill "$hide_server_pid" 2>/dev/null || true
+
 echo "Codex installer routing regression tests passed"

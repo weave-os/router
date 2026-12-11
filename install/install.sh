@@ -974,6 +974,17 @@ write_codex_config() {
         T) codex_model_line=""; strip_top_model=0 ;;
         S|B) codex_model_line="$existing_model_line" ;;
       esac
+    else
+      codex_model_line=""
+      local hidden_marker_file hidden_marker_tmp
+      hidden_marker_file="$(dirname "$config_file")/.weave-auto-hidden"
+      mkdir -p "$(dirname "$config_file")"
+      refuse_if_symlink "$hidden_marker_file"
+      if [ ! -f "$hidden_marker_file" ]; then
+        hidden_marker_tmp="$(mktemp "$hidden_marker_file.XXXXXX")"
+        chmod 600 "$hidden_marker_tmp"
+        mv "$hidden_marker_tmp" "$hidden_marker_file"
+      fi
     fi
   elif [ -n "$existing_model_line" ] && ! printf '%s\n' "$existing_model_line" | grep -Eq '^[[:space:]]*model[[:space:]]*=[[:space:]]*["'"'"']weave-auto["'"'"'][[:space:]]*(#.*)?$'; then
     prev_model_file="$(dirname "$config_file")/.weave-previous-model"

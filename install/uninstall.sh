@@ -850,7 +850,7 @@ strip_codex_block() {
     !in_section && /^[[:space:]]*#[[:space:]]*model_provider[[:space:]]*=[[:space:]]*"weave".*weave-router: off/ { next }
     !in_section && /^[[:space:]]*#[[:space:]]*model[[:space:]]*=[[:space:]]*"weave-auto".*weave-router: off/ { next }
     !in_section && /^[[:space:]]*model_provider[[:space:]]*=[[:space:]]*"weave"[[:space:]]*$/ { next }
-    !in_section && /^[[:space:]]*model[[:space:]]*=[[:space:]]*"weave-auto"[[:space:]]*$/ { next }
+    !in_section && /^[[:space:]]*model[[:space:]]*=[[:space:]]*["'\'']weave-auto["'\''][[:space:]]*(#.*)?$/ { next }
     { print }
   ' "$config_file" >"$tmp"
   mv "$tmp" "$config_file"
@@ -868,7 +868,7 @@ restore_codex_previous_model() {
   refuse_if_symlink "$prev_model_file"
   [ -f "$prev_model_file" ] || return 0
   prev_line="$(head -n 1 "$prev_model_file" 2>/dev/null || true)"
-  if printf '%s\n' "$prev_line" | grep -Eq '^[[:space:]]*model[[:space:]]*='; then
+  if printf '%s\n' "$prev_line" | grep -Eq '^[[:space:]]*model[[:space:]]*=[[:space:]]*("[^"]*"|'\''[^'\'']*'\'')[[:space:]]*(#.*)?$'; then
     if [ ! -f "$config_file" ] || ! awk '/^[[:space:]]*\[/ { exit } /^[[:space:]]*model[[:space:]]*=/ { found = 1 } END { exit(found ? 0 : 1) }' "$config_file"; then
       tmp="$(mktemp -t weave-codex-restore-model.XXXXXX)"
       {
