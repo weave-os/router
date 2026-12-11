@@ -6802,6 +6802,26 @@ print_next_steps() {
   esac
 }
 
+# print_installed_skills_onboarding summarizes the slash commands (Claude Code)
+# or skills (Codex) installed during onboarding so first-time users know what
+# they can run inside their client and how to view the full list.
+print_installed_skills_onboarding() {
+  local prefix="/" label="commands" client="Claude Code"
+  if [ "$target" = "codex" ]; then
+    prefix='$'
+    label="skills"
+    client="Codex"
+  fi
+  printf "\n"
+  printf "%sInstalled %s%s (run inside %s, zero LLM cost):\n" "$C_BOLD" "$label" "$C_RESET" "$client"
+  printf "  %-28s %s\n" "${prefix}router-help" "Show all router $label and dashboard link"
+  printf "  %-28s %s\n" "${prefix}router-status" "Check if routing is on/off and view session status"
+  printf "  %-28s %s\n" "${prefix}router-on / ${prefix}router-off" "Turn Weave Router on or off (takes effect next launch)"
+  printf "  %-28s %s\n" "${prefix}force-model <model> (${prefix}fm)" "Pin this session to a model (${prefix}unforce-model to clear)"
+  printf "  %-28s %s\n" "${prefix}list-models" "List models you can pin"
+  printf "  %-28s %s\n" "${prefix}router-feedback (${prefix}rf)" "Rate or report a routing decision (e.g. ${prefix}rf+ or ${prefix}rf- too slow)"
+}
+
 # finish_install closes a Claude Code or Codex run. Only a working first install
 # gets onboarding; a failed check or an update must not invite the user in.
 finish_install() {
@@ -6810,6 +6830,7 @@ finish_install() {
     [ "$scope" = "project" ] && flags="$flags --scope project"
     [ "$target" = "codex" ] && feedback="type \$rf <what happened> in Codex"
     print_next_steps
+    print_installed_skills_onboarding
     printf "\n"
     printf "  %-14s %s\n" "Check routing" "$pkg status $flags"
     printf "  %-14s %s\n" "Turn off" "$pkg off $flags"
@@ -8630,13 +8651,13 @@ weave_router_status_seats() {
 }
 
 weave_router_run_bounded() {
-  local seconds="$1" out="$2"; shift 2
+  local seconds="$1" out_file="$2"; shift 2
   WEAVE_TOGGLE_TIMED_OUT=0
 
   local had_monitor=0
   case "$-" in *m*) had_monitor=1 ;; esac
   set -m
-  "$@" >"$out" 2>&1 &
+  "$@" >"$out_file" 2>&1 &
   local pid=$!
   [ "$had_monitor" -eq 1 ] || set +m
 
@@ -8702,7 +8723,7 @@ weave_router_toggle_claude() {
 
 weave_router_help_text() {
   cat <<'HELP_EOF'
-✦ **Weave Router** → Weave Router automatically picks the best model for each turn across your connected subscriptions and providers.
+✦ **Weave Router** → Automatically picks the best model for each turn across your connected subscriptions and providers.
 
 Commands:
   /router-status              Check if routing is on/off and view session status

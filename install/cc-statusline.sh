@@ -54,13 +54,13 @@ weave_router_status_seats() {
 }
 
 weave_router_run_bounded() {
-  local seconds="$1" out="$2"; shift 2
+  local seconds="$1" out_file="$2"; shift 2
   WEAVE_TOGGLE_TIMED_OUT=0
 
   local had_monitor=0
   case "$-" in *m*) had_monitor=1 ;; esac
   set -m
-  "$@" >"$out" 2>&1 &
+  "$@" >"$out_file" 2>&1 &
   local pid=$!
   [ "$had_monitor" -eq 1 ] || set +m
 
@@ -126,7 +126,7 @@ weave_router_toggle_claude() {
 
 weave_router_help_text() {
   cat <<'HELP_EOF'
-✦ **Weave Router** → Weave Router automatically picks the best model for each turn across your connected subscriptions and providers.
+✦ **Weave Router** → Automatically picks the best model for each turn across your connected subscriptions and providers.
 
 Commands:
   /router-status              Check if routing is on/off and view session status
