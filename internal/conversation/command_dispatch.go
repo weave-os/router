@@ -98,7 +98,7 @@ func (d CommandDispatch) routerInfo(ctx context.Context, out CommandOutcome) (Co
 		name, answer = "router-session", d.Handlers.RouterSession
 	case d.Source.ExtractRouterModelsCommand():
 		name, answer = "router-models", d.Handlers.RouterModels
-	case d.Source.ExtractListModelsCommand():
+	case d.ForceModelEnabled && d.Source.ExtractListModelsCommand():
 		name, answer = "list-models", d.Handlers.ListModels
 	default:
 		return out, nil

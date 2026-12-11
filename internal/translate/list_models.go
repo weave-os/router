@@ -3,6 +3,10 @@ package translate
 var listModelsTokens = [...]string{
 	"/list-models",
 	"$list-models",
+	"/force-model",
+	"$force-model",
+	"/fm",
+	"$fm",
 }
 
 func (e *RequestEnvelope) ExtractListModelsCommand() bool {
