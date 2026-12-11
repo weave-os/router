@@ -49,7 +49,12 @@ implements it), so another inbound method can plug in without touching the
 middleware. Keys are refreshed every 10 minutes, and at once (at most once a
 minute) for an unknown `kid`. If a refresh fails, keys the issuer last served
 keep verifying for up to 24 hours; an unknown `kid`, older keys, or a
-discovery document naming another issuer fail closed.
+discovery document naming another issuer fail closed. The discovery and JWKS
+fetches dial through the shared upstream transport, so a managed deployment
+applies the same public-destinations egress policy as every provider adapter: a
+`issuer_url` or `jwks_uri` host that resolves to a loopback, private,
+link-local or metadata address is refused at dial time. `ROUTER_RESTRICT_UPSTREAM_EGRESS`
+turns the policy off for a self-hosted router that fronts an in-cluster issuer.
 
 ### Static public keys
 

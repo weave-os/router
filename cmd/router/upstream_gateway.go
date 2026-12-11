@@ -8,7 +8,21 @@ import (
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/config"
 	"weave-os/router/internal/oidcjwks"
+	"weave-os/router/internal/providers/httputil"
 )
+
+const upstreamGatewayKeyFetchTimeout = 10 * time.Second
+
+func newUpstreamGatewayJWKSClient() *http.Client {
+	return &http.Client{
+		Transport: httputil.NewTransportWithResponseHeaderTimeout(
+			upstreamGatewayKeyFetchTimeout, upstreamGatewayKeyFetchTimeout, upstreamGatewayKeyFetchTimeout),
+		Timeout: upstreamGatewayKeyFetchTimeout,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
 
 func upstreamGatewayIssuers(logger *slog.Logger) ([]auth.UpstreamGatewayIssuer, auth.OIDCKeySet) {
 	issuers, err := auth.ParseUpstreamGatewayIssuers(config.GetOr("ROUTER_UPSTREAM_GATEWAY_ISSUERS", ""))
@@ -29,11 +43,5 @@ func upstreamGatewayIssuers(logger *slog.Logger) ([]auth.UpstreamGatewayIssuer, 
 	if discovery == 0 {
 		return issuers, nil
 	}
-	jwksClient := &http.Client{
-		Timeout: 10 * time.Second,
-		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
-	return issuers, oidcjwks.New(jwksClient, time.Now)
+	return issuers, oidcjwks.New(newUpstreamGatewayJWKSClient(), time.Now)
 }
