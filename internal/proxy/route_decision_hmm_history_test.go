@@ -54,8 +54,12 @@ func (s *historyRowPinStore) Upsert(ctx context.Context, p sessionpin.Pin) error
 func (s *historyRowPinStore) UpdateUsage(ctx context.Context, key [sessionpin.SessionKeyLen]byte, role string, usage sessionpin.Usage) error {
 	s.rowsMu.Lock()
 	if row, ok := s.rows[role]; ok {
+		prevEnded := row.LastTurnEndedAt
 		row.LastServedModel, row.LastTurnEndedAt = usage.ServedModel, usage.EndedAt
 		row.LastInputTokens, row.LastCachedReadTokens, row.LastCachedWriteTokens, row.LastOutputTokens = usage.InputTokens, usage.CachedReadTokens, usage.CachedWriteTokens, usage.OutputTokens
+		if usage.ClearPolicyGroup && row.Model == "" && (prevEnded.IsZero() || !usage.EndedAt.Before(prevEnded)) {
+			row.PolicyGroup = ""
+		}
 		s.rows[role] = row
 	}
 	s.rowsMu.Unlock()

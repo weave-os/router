@@ -53,6 +53,7 @@ RETURNING *;
 -- stored one, and a model or strategy change without a group clears it.
 -- The pin-sticky arm-selector guard compares it against the fresh decision's
 -- group, so a stale group must never survive onto a different pinned model.
+-- UpdateSessionPinUsage can also clear it on a history row; see the comment above that query.
 --
 -- pinned_effort always takes the incoming value: it belongs to the pinned
 -- model, so a rewrite that carries no level intentionally clears it.
@@ -227,6 +228,10 @@ ON CONFLICT (session_key, role) DO UPDATE SET
 -- When that decision alone introduced a switch (prior_served_model differs from
 -- the decided model and session_ever_switched is false) and the report names the
 -- prior model, the switch never happened and the latch is cleared.
+-- policy_group is cleared on a history row (empty pinned_model) when
+-- clear_policy_group says the reported served model is a different base
+-- model from the decided one and the write advances last_served_model, so
+-- a fallback never keeps the decided model's band.
 -- name: UpdateSessionPinUsage :execrows
 UPDATE router.session_pins
 SET last_input_tokens        = CASE
@@ -291,6 +296,12 @@ SET last_input_tokens        = CASE
       WHEN last_turn_ended_at IS NULL OR @last_turn_ended_at::timestamptz >= last_turn_ended_at
         THEN @last_served_model::varchar
       ELSE last_served_model
+    END,
+    policy_group             = CASE
+      WHEN @clear_policy_group::boolean AND pinned_model = ''
+        AND (last_turn_ended_at IS NULL OR @last_turn_ended_at::timestamptz >= last_turn_ended_at)
+        THEN ''
+      ELSE policy_group
     END
 WHERE session_key = @session_key::bytea
   AND role        = @role::varchar
