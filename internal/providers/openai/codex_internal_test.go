@@ -460,9 +460,10 @@ func TestProxy_CodexNonStreamingSuccessForwardsCommittedHeaders(t *testing.T) {
 	)
 
 	require.NoError(t, err)
-	assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
-	assert.Empty(t, rec.Header().Get("Content-Length"))
-	assert.Equal(t, "upstream-request-id", rec.Header().Get("X-Request-Id"))
+	headers := rec.Result().Header
+	assert.Equal(t, "application/json", headers.Get("Content-Type"))
+	assert.Empty(t, headers.Get("Content-Length"))
+	assert.Equal(t, "upstream-request-id", headers.Get("X-Request-Id"))
 	assert.True(t, gjson.ValidBytes(rec.Body.Bytes()))
 }
 
