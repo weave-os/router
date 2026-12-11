@@ -427,9 +427,10 @@ Exit codes and JSON `event` field:
 
 - Exit `0` with `head_changed` or `review_activity` → return to Step 1 immediately.
 - Exit `0` with `check_failed` → read failing logs, then Step 1 with them as extra Fix items.
-- Exit `0` with `checks_settled` → run Step 1 fetch once more (bots post at the end of CI), accumulate `fix_plan_polls` and `elapsed_secs` reported by each watcher run (plus Step 1 fetches since the push) to apply the bounded bot-thread fallback against the skip ledger (force-resolve if ≥2 polls AND ≥5 min), and evaluate DONE.
+- Exit `0` with `checks_settled` → run Step 1 fetch once more (bots post at the end of CI), accumulate `fix_plan_polls` and `elapsed_secs` reported by each watcher run (plus Step 1 fetches since the push) to apply the bounded bot-thread fallback against the skip ledger (force-resolve if ≥2 polls AND ≥5 min), and evaluate DONE. If DONE is still blocked by a human action or unresolved escalation (nothing left that will clear on its own), stop and surface the blocker rather than re-running the watcher.
 - Exit `0` with `merged` or `closed` → stop the loop and report.
 - Exit `2` with `timeout` (default 540 s) → run Step 1 once before re-entering the watcher, then re-run `pr-wait-sentinel.sh` only if no state transition needs handling (stopping and surfacing to the user if total watch time exceeds 45 min).
+- Exit `1` (bad arguments, or the sentinel GraphQL query failed 3 times in a row) → surface the stderr error to the user and stop the watcher; do not re-run it blindly.
 
 If you genuinely must yield (`/loop` pacing, user asked to unpin, wait outlives 45 min), follow "If you must yield" — never schedule a wake-up whose prompt re-invokes `/pr-merge-ready`.
 
