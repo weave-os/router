@@ -229,75 +229,6 @@ func (e *RequestEnvelope) trimOpenAILastN(n int) int {
 	return len(others) - n
 }
 
-func (e *RequestEnvelope) rewriteGeminiForHandover(summary string) int {
-	contents := gjson.GetBytes(e.body, "contents")
-	if !contents.IsArray() {
-		return 0
-	}
-	all := contents.Array()
-	if len(all) == 0 {
-		return 0
-	}
-
-	var latestUser gjson.Result
-	for i := len(all) - 1; i >= 0; i-- {
-		if all[i].Get("role").String() == "user" {
-			latestUser = all[i]
-			break
-		}
-	}
-
-	tagged := HandoverSummaryTag + summary
-	summaryEntry := map[string]any{
-		"role":  "model",
-		"parts": []any{map[string]any{"text": tagged}},
-	}
-	summaryRaw, _ := json.Marshal(summaryEntry)
-
-	rebuilt := make([]string, 0, 2)
-	rebuilt = append(rebuilt, string(summaryRaw))
-	preserved := 0
-	if latestUser.Exists() {
-		rebuilt = append(rebuilt, latestUser.Raw)
-		preserved = 1
-	}
-
-	elided := max(len(all)-preserved, 0)
-
-	newContents := "[" + strings.Join(rebuilt, ",") + "]"
-	out, err := sjson.SetRawBytes(e.body, "contents", []byte(newContents))
-	if err != nil {
-		return 0
-	}
-	e.body = out
-	return elided
-}
-
-func (e *RequestEnvelope) trimGeminiLastN(n int) int {
-	contents := gjson.GetBytes(e.body, "contents")
-	if !contents.IsArray() {
-		return 0
-	}
-	all := contents.Array()
-	if len(all) <= n {
-		return 0
-	}
-	keep, boundaryPulledBack := recentMessagesWithUserTextBoundary(all, n, FormatGemini)
-	var rebuilt []string
-	if boundaryPulledBack {
-		rebuilt = append([]string{keep[0].Raw}, stripLeadingGeminiOrphanFunctionResponses(keep[1:])...)
-	} else {
-		rebuilt = stripLeadingGeminiOrphanFunctionResponses(keep)
-	}
-	newContents := "[" + strings.Join(rebuilt, ",") + "]"
-	out, err := sjson.SetRawBytes(e.body, "contents", []byte(newContents))
-	if err != nil {
-		return 0
-	}
-	e.body = out
-	return len(all) - len(rebuilt)
-}
-
 func recentMessagesWithUserTextBoundary(messages []gjson.Result, limit int, format Format) ([]gjson.Result, bool) {
 	if limit <= 0 || len(messages) <= limit {
 		return messages, false
@@ -646,38 +577,4 @@ func (e *RequestEnvelope) sanitizeOrphanedAnthropicToolCalls() int {
 	}
 	e.body = out
 	return totalStripped
-}
-
-func stripLeadingGeminiOrphanFunctionResponses(kept []gjson.Result) []string {
-	out := make([]string, 0, len(kept))
-	for i, c := range kept {
-		parts := c.Get("parts")
-		if i > 0 || !parts.IsArray() {
-			out = append(out, c.Raw)
-			continue
-		}
-		keptParts := make([]string, 0, len(parts.Array()))
-		dropped := false
-		parts.ForEach(func(_, p gjson.Result) bool {
-			if p.Get("functionResponse").Exists() {
-				dropped = true
-				return true
-			}
-			keptParts = append(keptParts, p.Raw)
-			return true
-		})
-		switch {
-		case !dropped:
-			out = append(out, c.Raw)
-		case len(keptParts) == 0:
-		default:
-			nc, err := sjson.SetRawBytes([]byte(c.Raw), "parts", []byte("["+strings.Join(keptParts, ",")+"]"))
-			if err != nil {
-				out = append(out, c.Raw)
-				continue
-			}
-			out = append(out, string(nc))
-		}
-	}
-	return out
 }
