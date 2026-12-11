@@ -22,7 +22,7 @@ func TestStripHistoricalCommands_ChatHistory(t *testing.T) {
 			map[string]any{"role": "assistant", "content": "pinned"},
 			map[string]any{"role": "user", "content": "/router-session"},
 			map[string]any{"role": "assistant", "content": "about a dollar"},
-			map[string]any{"role": "user", "content": "/router-models\nenable gpt"},
+			map[string]any{"role": "user", "content": "/list-models\nenable gpt"},
 			map[string]any{"role": "assistant", "content": "that is an admin operation"},
 			map[string]any{"role": "user", "content": "$ufm"},
 		},
@@ -35,7 +35,7 @@ func TestStripHistoricalCommands_ChatHistory(t *testing.T) {
 	assert.Equal(t, 7, removed, "every directive before the first kept user turn goes with its ack")
 	msgs := gjson.GetBytes(env.body, "messages").Array()
 	require.Len(t, msgs, 3)
-	assert.Equal(t, "/router-models\nenable gpt", msgs[0].Get("content").Str,
+	assert.Equal(t, "/list-models\nenable gpt", msgs[0].Get("content").Str,
 		"a bare-only directive with arguments never fired, so the model saw it and it stays")
 	assert.Equal(t, "that is an admin operation", msgs[1].Get("content").Str)
 	assert.Equal(t, "$ufm", msgs[2].Get("content").Str, "trailing directive is live")

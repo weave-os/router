@@ -287,7 +287,7 @@ run_uninstall
 assert_top_level_setting model gpt-5.6-sol
 
 for name in force-model fm unforce-model ufm router-feedback rf \
-            router-off router-on router-status router-models; do
+            router-off router-on router-status router-help; do
   [ ! -e "$home/.codex/skills/$name" ] \
     || fail "uninstall left the Codex \$$name skill directory behind"
 done
