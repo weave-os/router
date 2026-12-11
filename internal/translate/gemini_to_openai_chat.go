@@ -2,6 +2,7 @@ package translate
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -56,6 +57,9 @@ func (c *geminiCallIDs) close(response gjson.Result) string {
 
 func geminiToOpenAIChatBody(body []byte) ([]byte, error) {
 	root := gjson.ParseBytes(body)
+	if geminiReferencesCachedContent(root) {
+		return nil, errors.New("cachedContent requires a native Gemini provider")
+	}
 	out := map[string]any{"model": root.Get("model").String()}
 	if root.Get("stream").Bool() {
 		out["stream"] = true

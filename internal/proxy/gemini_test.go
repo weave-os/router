@@ -22,6 +22,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 // Post-injection body shape: handler adds "model" and "stream" before calling.
@@ -90,6 +91,89 @@ func TestProxyGeminiGenerateContent_RestrictsRoutingToGeminiFamily(t *testing.T)
 
 	require.NotNil(t, fr.capturedReq)
 	assert.Equal(t, map[string]struct{}{providers.ProviderGoogle: {}}, fr.capturedReq.EnabledProviders)
+}
+
+func TestAntigravityGeminiCachedContextRequiresNativeDispatch(t *testing.T) {
+	const cache = "cachedContents/test-context"
+	for _, tc := range []struct {
+		name  string
+		mode  proxy.TranslationCompatibilityMode
+		field string
+	}{
+		{"enforce", proxy.TranslationCompatibilityEnforce, "cachedContent"},
+		{"shadow", proxy.TranslationCompatibilityShadow, "cachedContent"},
+		{"off with snake case", proxy.TranslationCompatibilityOff, "cached_content"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(`{"` + tc.field + `":"` + cache + `",` + geminiInjectedBody[1:])
+			ctx := requestcontext.WithClientIdentity(authedCtx("00000000-0000-0000-0000-000000000001"), requestcontext.ClientIdentity{ClientApp: requestcontext.ClientAppAntigravity})
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1beta/models/gemini-2.5-pro:generateContent", nil)
+			google, other := &fakeProvider{}, &fakeProvider{}
+			fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderGoogle, Model: "gemini-2.5-pro", Reason: "cluster"}}
+			clients := map[string]providers.Client{providers.ProviderGoogle: google, providers.ProviderAnthropic: other}
+			svc := proxy.WithStrategyPorts(proxy.NewService(fr, dispatch.NewClients(clients),
+				nil, newFakePinStore(), false, providers.ProviderGoogle, "gemini-2.5-flash", nil), hmm.ServingPorts()).
+				WithTranslationCompatibilityMode(tc.mode)
+			require.NoError(t, svc.ProxyGeminiGenerateContent(ctx, body, httptest.NewRecorder(), req))
+			require.Len(t, google.proxyBodies, 1)
+			assert.Equal(t, cache, gjson.GetBytes(google.proxyBodies[0], tc.field).String())
+			require.NotNil(t, fr.capturedReq)
+			assert.Equal(t, map[string]struct{}{providers.ProviderGoogle: {}}, fr.capturedReq.EnabledProviders)
+		})
+	}
+}
+
+func TestAntigravityGeminiCachedContextWithoutGoogleDoesNotDispatch(t *testing.T) {
+	const body = `{"model":"gemini-2.5-pro","cachedContent":"cachedContents/test-context","contents":[{"role":"user","parts":[{"text":"summarize the cached document"}]}]}`
+	ctx := requestcontext.WithClientIdentity(authedCtx("00000000-0000-0000-0000-000000000001"), requestcontext.ClientIdentity{ClientApp: requestcontext.ClientAppAntigravity})
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1beta/models/gemini-2.5-pro:generateContent", nil)
+	other := &fakeProvider{}
+	svc := makeProxyService(router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-haiku-4-5", Reason: "cluster"},
+		map[string]providers.Client{providers.ProviderAnthropic: other}).
+		WithTranslationCompatibilityMode(proxy.TranslationCompatibilityOff).
+		WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderAnthropic: {}})
+	err := svc.ProxyGeminiGenerateContent(ctx, []byte(body), httptest.NewRecorder(), req)
+	require.ErrorIs(t, err, proxy.ErrTranslationCompatibleProviderUnavailable)
+	assert.Empty(t, other.proxyBodies)
+}
+
+func TestAntigravityGeminiCachedContextDisablesCrossFormatFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name, cacheField string
+	}{
+		{"ordinary request", ""},
+		{"cached request", `"cachedContent":"cachedContents/test-context",`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const turn = `"model":"gemini-2.5-pro","contents":[{"role":"user","parts":[{"text":"continue"}]}]}`
+			body := []byte(`{` + tc.cacheField + turn)
+			ctx := requestcontext.WithClientIdentity(authedCtx("00000000-0000-0000-0000-000000000001"), requestcontext.ClientIdentity{ClientApp: requestcontext.ClientAppAntigravity})
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1beta/models/gemini-2.5-pro:generateContent", nil)
+			upstreamErr := &providers.UpstreamErrorResponse{
+				Status: http.StatusServiceUnavailable,
+				Body:   []byte(`{"error":{"message":"native provider temporarily unavailable"}}`),
+			}
+			google := &fakeProvider{proxyErr: upstreamErr}
+			other := &fakeProvider{proxyResponse: func(w http.ResponseWriter) {
+				_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"fallback answer"},"finish_reason":"stop"}]}`))
+			}}
+			svc := makeProxyService(router.Decision{Provider: providers.ProviderGoogle, Model: "gemini-2.5-pro", Reason: "cluster"},
+				map[string]providers.Client{providers.ProviderGoogle: google, providers.ProviderConcentrate: other}).
+				WithRetrySleep(noRetrySleep).
+				WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderGoogle: {}, providers.ProviderConcentrate: {}})
+			rec := httptest.NewRecorder()
+			err := svc.ProxyGeminiGenerateContent(ctx, body, rec, req)
+			require.NotEmpty(t, google.proxyBodies)
+			if tc.cacheField == "" {
+				require.NoError(t, err)
+				assert.Equal(t, "fallback answer", gjson.Get(rec.Body.String(), "candidates.0.content.parts.0.text").String())
+			} else {
+				require.ErrorIs(t, err, upstreamErr)
+				assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+				assert.Empty(t, other.proxyBodies)
+			}
+		})
+	}
 }
 
 func TestProxyGeminiGenerateContent_CrossFormatReturnsSentinel(t *testing.T) {
