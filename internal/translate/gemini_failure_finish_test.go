@@ -13,7 +13,24 @@ import (
 
 const geminiFailureFinishUsage = `"usageMetadata":{"promptTokenCount":12,"candidatesTokenCount":0,"totalTokenCount":12}`
 
-var geminiFailureFinishReasons = []string{"MALFORMED_FUNCTION_CALL", "UNEXPECTED_TOOL_CALL", "SYNTHETIC_UNKNOWN_REASON"}
+var geminiFailureFinishReasons = []string{"MALFORMED_FUNCTION_CALL", "UNEXPECTED_TOOL_CALL", "NO_IMAGE", "SYNTHETIC_UNKNOWN_REASON"}
+
+type geminiFinishCase struct{ reason, want string }
+
+var geminiNonFailureFinishes = []geminiFinishCase{
+	{"STOP", "stop"},
+	{"MAX_TOKENS", "length"},
+	{"SAFETY", "content_filter"},
+	{"LANGUAGE", "stop"},
+	{"IMAGE_SAFETY", "stop"},
+	{"IMAGE_PROHIBITED_CONTENT", "stop"},
+	{"IMAGE_RECITATION", "stop"},
+	{"IMAGE_OTHER", "stop"},
+	{"MODEL_ARMOR", "stop"},
+	{"ESCALATION", "stop"},
+	{"PUP_LIMITED_DISABLED", "stop"},
+	{"CONTINUATION", "stop"},
+}
 
 func geminiPartlessFinish(reason string) string {
 	return `{"candidates":[{"finishReason":"` + reason + `"}],` + geminiFailureFinishUsage + `}`
@@ -50,32 +67,56 @@ func TestGeminiStream_FailureFinishThroughAnthropicIsNotEndTurn(t *testing.T) {
 	assert.Equal(t, prelude, rec.Body.String())
 }
 
-func TestGeminiStream_FailureFinishAfterTextKeepsStop(t *testing.T) {
+func TestGeminiStream_UsageBeforeFailureFinishIsRetryable(t *testing.T) {
 	tr, rec := newGeminiFinishTranslator(true)
-	_, err := tr.Write(geminiSSE(`{"candidates":[{"content":{"parts":[{"text":"partial"}]}}]}`))
+	_, err := tr.Write(geminiSSE(`{` + geminiFailureFinishUsage + `}`))
 	require.NoError(t, err)
-	_, err = tr.Write(geminiSSE(geminiPartlessFinish("MALFORMED_FUNCTION_CALL")))
-	require.NoError(t, err)
-	require.NoError(t, tr.Finalize())
-	body := rec.Body.String()
-	assert.Contains(t, body, `"content":"partial"`)
-	assert.Contains(t, body, `"finish_reason":"stop"`)
-	assert.Contains(t, body, "data: [DONE]")
+	_, err = tr.Write(geminiSSE(`{"candidates":[{"finishReason":"MALFORMED_FUNCTION_CALL"}]}`))
+	require.ErrorIs(t, err, providers.ErrUpstreamEmptyCompletion)
+	assert.True(t, providers.IsRetryable(err))
+	assert.Empty(t, rec.Body.String())
 }
 
-func TestGeminiStream_OrdinaryFinishWithoutOutputStillCompletes(t *testing.T) {
-	for reason, want := range map[string]string{
-		"STOP":       "stop",
-		"MAX_TOKENS": "length",
-		"SAFETY":     "content_filter",
+func TestGeminiStream_UsageBeforeOutputRidesTheNextChunk(t *testing.T) {
+	tr, rec := newGeminiFinishTranslator(true)
+	_, err := tr.Write(geminiSSE(`{` + geminiFailureFinishUsage + `}`))
+	require.NoError(t, err)
+	require.Empty(t, rec.Body.String())
+	_, err = tr.Write(geminiSSE(`{"candidates":[{"content":{"parts":[{"text":"hi"}]},"finishReason":"STOP"}]}`))
+	require.NoError(t, err)
+	require.NoError(t, tr.Finalize())
+	assert.Contains(t, rec.Body.String(), `"prompt_tokens":12`)
+}
+
+func TestGeminiStream_FailureFinishAfterOutputKeepsStop(t *testing.T) {
+	for name, tc := range map[string]struct{ part, want string }{
+		"text": {`{"text":"partial"}`, `"content":"partial"`},
+		"tool": {`{"functionCall":{"name":"lookup","args":{"q":"x"}}}`, `"name":"lookup"`},
 	} {
-		t.Run(reason, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			tr, rec := newGeminiFinishTranslator(true)
-			_, err := tr.Write(geminiSSE(geminiPartlessFinish(reason)))
+			_, err := tr.Write(geminiSSE(`{"candidates":[{"content":{"parts":[` + tc.part + `]}}]}`))
+			require.NoError(t, err)
+			_, err = tr.Write(geminiSSE(geminiPartlessFinish("MALFORMED_FUNCTION_CALL")))
 			require.NoError(t, err)
 			require.NoError(t, tr.Finalize())
 			body := rec.Body.String()
-			assert.Contains(t, body, `"finish_reason":"`+want+`"`)
+			assert.Contains(t, body, tc.want)
+			assert.Contains(t, body, `"finish_reason":"stop"`)
+			assert.Contains(t, body, "data: [DONE]")
+		})
+	}
+}
+
+func TestGeminiStream_OrdinaryFinishWithoutOutputStillCompletes(t *testing.T) {
+	for _, tc := range geminiNonFailureFinishes {
+		t.Run(tc.reason, func(t *testing.T) {
+			tr, rec := newGeminiFinishTranslator(true)
+			_, err := tr.Write(geminiSSE(geminiPartlessFinish(tc.reason)))
+			require.NoError(t, err)
+			require.NoError(t, tr.Finalize())
+			body := rec.Body.String()
+			assert.Contains(t, body, `"finish_reason":"`+tc.want+`"`)
 			assert.Contains(t, body, "data: [DONE]")
 		})
 	}
@@ -108,16 +149,11 @@ func TestGeminiToOpenAIResponse_FailureFinishAfterTextKeepsStop(t *testing.T) {
 }
 
 func TestGeminiToOpenAIResponse_OrdinaryFinishWithoutOutputStillCompletes(t *testing.T) {
-	for reason, want := range map[string]string{
-		"STOP":       "stop",
-		"MAX_TOKENS": "length",
-		"SAFETY":     "content_filter",
-		"":           "stop",
-	} {
-		t.Run(reason, func(t *testing.T) {
-			out, err := translate.GeminiToOpenAIResponse([]byte(geminiPartlessFinish(reason)), "gemini-x")
+	for _, tc := range append([]geminiFinishCase{{"", "stop"}}, geminiNonFailureFinishes...) {
+		t.Run(tc.reason, func(t *testing.T) {
+			out, err := translate.GeminiToOpenAIResponse([]byte(geminiPartlessFinish(tc.reason)), "gemini-x")
 			require.NoError(t, err)
-			assert.Equal(t, want, firstChoice(t, unmarshal(t, out))["finish_reason"])
+			assert.Equal(t, tc.want, firstChoice(t, unmarshal(t, out))["finish_reason"])
 		})
 	}
 }

@@ -192,7 +192,9 @@ func mapGeminiFinishReason(reason string, hasToolCalls bool) string {
 
 func geminiFinishReasonIsFailure(reason string) bool {
 	switch reason {
-	case "", "STOP", "MAX_TOKENS":
+	case "", "STOP", "MAX_TOKENS", "CONTINUATION",
+		"LANGUAGE", "IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION", "IMAGE_OTHER",
+		"MODEL_ARMOR", "ESCALATION", "PUP_LIMITED_DISABLED":
 		return false
 	default:
 		return mapGeminiFinishReason(reason, false) == "stop"

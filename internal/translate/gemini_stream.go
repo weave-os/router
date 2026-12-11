@@ -314,6 +314,9 @@ func (t *GeminiToOpenAISSETranslator) emitFinalChunk(finishReason string, facts 
 }
 
 func (t *GeminiToOpenAISSETranslator) emitUsageOnlyChunk(facts usage.Facts) error {
+	if !t.lifecycle.OutputStarted() {
+		return nil
+	}
 	t.writeChunkHeader()
 	t.bw.WriteString(`"choices":[]`)
 	t.writeUsageJSON(facts)
