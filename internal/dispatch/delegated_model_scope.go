@@ -9,6 +9,7 @@ import (
 	"weave-os/router/internal/inference"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/translate"
 )
 
@@ -28,7 +29,11 @@ func (u Upstream) prepareDelegatedModelAttempt(ctx context.Context, decision rou
 	if _, planned := u.client.(targetGuard); planned {
 		return prep, nil
 	}
-	return prep, ValidatePreparedTarget(prep, inference.Target{CatalogID: decision.Model, Provider: decision.Provider})
+	target := inference.Target{CatalogID: decision.Model, Provider: decision.Provider}
+	if binding, ok := catalog.BindingFor(decision.Model, decision.Provider); ok {
+		target.UpstreamID = binding.UpstreamID
+	}
+	return prep, ValidatePreparedTarget(prep, target)
 }
 
 func checkDelegatedModelPassthrough(ctx context.Context) error {

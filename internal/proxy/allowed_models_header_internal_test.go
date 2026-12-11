@@ -6,6 +6,7 @@ import (
 	"time"
 	"weave-os/router/internal/routingpolicy"
 
+	"weave-os/router/internal/auth"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/providers"
@@ -354,6 +355,19 @@ func TestForcedModelBinding_RouteDecisionRosterKeepsGatewayBypass(t *testing.T) 
 }
 
 func TestTurnLoop_ForcePinOutsideRequestSubsetIsReportedDropped(t *testing.T) {
+	ctx := ctxWithRequestSubset(t.Context(), "gpt-5.4-mini")
+	assertTurnLoopDropsOutOfScopeForcePin(t, ctx, forcedPinDropOutsideAllowedModels)
+}
+
+func TestTurnLoop_ForcePinOutsideDelegatedScopeIsReportedDropped(t *testing.T) {
+	ctx := auth.WithDelegatedSession(t.Context(), &auth.DelegatedSession{
+		AllowedModels: map[string]struct{}{"gpt-5.4-mini": {}},
+	})
+	assertTurnLoopDropsOutOfScopeForcePin(t, ctx, "outside_delegated_model_scope")
+}
+
+func assertTurnLoopDropsOutOfScopeForcePin(t *testing.T, ctx context.Context, wantReason string) {
+	t.Helper()
 	store := &overwritingPinStore{pin: sessionpin.Pin{
 		Provider:    providers.ProviderAnthropic,
 		Model:       testOpus,
@@ -365,8 +379,6 @@ func TestTurnLoop_ForcePinOutsideRequestSubsetIsReportedDropped(t *testing.T) {
 		WithDeploymentKeyedProviders(keyed(providers.ProviderAnthropic, providers.ProviderOpenAI))
 	env := forceCommandEnv(t)
 	feats := env.RoutingFeatures()
-	ctx := ctxWithRequestSubset(context.Background(), "gpt-5.4-mini")
-
 	res, err := svc.runTurnLoop(ctx, env, feats, testTurnRequest(ctx, "key-1", uuid.New()), "", nil,
 		router.Request{RequestedModel: feats.Model, Candidates: router.Candidates{ExcludedModels: svc.excludedModelsForRequest(ctx)}})
 
@@ -374,5 +386,5 @@ func TestTurnLoop_ForcePinOutsideRequestSubsetIsReportedDropped(t *testing.T) {
 	assert.Equal(t, "gpt-5.4-mini", res.Decision.Model)
 	assert.True(t, res.ForcedPinDropped, "the routing marker tells the user the force was not served")
 	assert.Equal(t, testOpus, res.ForcedPinModel)
-	assert.Equal(t, forcedPinDropOutsideAllowedModels, res.ForcedPinDropReason)
+	assert.Equal(t, wantReason, res.ForcedPinDropReason)
 }

@@ -53,9 +53,10 @@ Provider-managed model fallback is suppressed on scoped requests.
 Non-Responses endpoints refuse scoped tokens with
 `delegated_model_surface_rejected`.
 
-In Go, `auth.DelegatedModelScopeFrom` returns the session's read-only backing
-map, or nil when there is no model scope. `auth.DelegatedModelAllowed` checks
-only that scope and returns true for requests without one.
+In Go, `auth.DelegatedModelScopeFrom` returns the session's backing map, or nil
+when there is no model scope. Callers must not modify the returned map.
+`auth.DelegatedModelAllowed` checks only that scope and returns true for
+requests without one.
 
 Omit the claim to keep the issuer's existing model access. An empty list,
 null, an unknown ID, a duplicate ID, or a model alias makes the token invalid.

@@ -62,7 +62,8 @@ func TestFundingAuthorizationSurvivesReplacedAttemptContext(t *testing.T) {
 
 func TestDelegatedModelDenialIsTerminal(t *testing.T) {
 	first, second := &fakeUpstream{}, &fakeUpstream{}
-	executor := newExecutor(t, map[string]providers.Client{primary.Provider: first, backup.Provider: second}, &recorder{})
+	events := &recorder{}
+	executor := newExecutor(t, map[string]providers.Client{primary.Provider: first, backup.Provider: second}, events)
 	attempts := 0
 	result, err := executor.Run(t.Context(), inference.InvocationRequest{}, fakePlan{selected: primary, alternatives: []inference.Target{backup}}, dispatch.Transport{
 		Attempt: func(context.Context, dispatch.Attempt, providers.Client) error {
@@ -71,6 +72,8 @@ func TestDelegatedModelDenialIsTerminal(t *testing.T) {
 		},
 	})
 	require.ErrorIs(t, err, dispatch.ErrDelegatedModelNotAllowed)
-	require.Equal(t, string(dispatch.FailureReasonAuthorization), result.Summary.FallbackReason)
+	require.Equal(t, string(dispatch.FailureReasonDelegatedModelScope), result.Summary.FallbackReason)
+	require.Len(t, events.events, 1)
+	require.Equal(t, string(dispatch.FailureReasonDelegatedModelScope), events.events[0].FailureReason)
 	require.Equal(t, 1, attempts)
 }

@@ -17,11 +17,8 @@ import (
 func isNonRetryableRouterRejection(err error) bool {
 	return policy.IsPolicyRejection(err) ||
 		errors.Is(err, ErrTargetMismatch) ||
-		isAttemptAuthorizationDenied(err)
-}
-
-func isAttemptAuthorizationDenied(err error) bool {
-	return errors.Is(err, ErrAuthorizationDenied) || errors.Is(err, ErrDelegatedModelNotAllowed)
+		errors.Is(err, ErrAuthorizationDenied) ||
+		errors.Is(err, ErrDelegatedModelNotAllowed)
 }
 
 func isRetryableDispatchFailure(err error) bool {
