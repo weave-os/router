@@ -13,6 +13,7 @@ import (
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/hmm"
+	"weave-os/router/internal/router/sessionpin"
 )
 
 const fallbackBandRoster = openModelFlash + "," + openModelKimi + ",gpt-6.2-sol"
@@ -42,7 +43,7 @@ func newFallbackBandSvc(fr *fakeRouter, store *historyRowPinStore) *proxy.Servic
 func runFallbackBandScenario(t *testing.T, band string) {
 	t.Helper()
 	require.Equal(t, catalog.TierFor(openModelKimi), catalog.TierFor("gpt-6.2-sol"), "scenario needs same-tier models")
-	require.False(t, hmm.FreshIsMoreExpensive(openModelKimi, "gpt-6.2-sol", 9300), "scenario needs a same-price pick")
+	require.False(t, hmm.FreshIsMoreExpensive(sessionpin.Pin{Model: openModelKimi}, router.Decision{Model: "gpt-6.2-sol", Provider: providers.ProviderOpenAI}, 9300), "scenario needs a same-price pick")
 	store := newHistoryRowPinStore()
 	fr := &fakeRouter{decision: fallbackBandDecision(openModelFlash, providers.ProviderDeepInfra, band, 0.9)}
 	svc := newFallbackBandSvc(fr, store)
