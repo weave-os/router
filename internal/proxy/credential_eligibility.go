@@ -18,25 +18,7 @@ func preferredProviderForRequest(ctx context.Context) string {
 	return out
 }
 
-type callerSubscriptionHeadersContextKey struct{}
-
-func withCallerSubscriptionHeaders(ctx context.Context, headers http.Header) context.Context {
-	if headers == nil {
-		return ctx
-	}
-	logins := http.Header{}
-	for _, name := range []string{"Authorization", "X-Api-Key", requestcontext.ChatGPTAccountIDHeader} {
-		if v := headers.Get(name); v != "" {
-			logins.Set(name, v)
-		}
-	}
-	return context.WithValue(ctx, callerSubscriptionHeadersContextKey{}, logins)
-}
-
 func planProvidersForRequest(ctx context.Context, s *Service, headers http.Header) map[string]struct{} {
-	if headers == nil {
-		headers, _ = ctx.Value(callerSubscriptionHeadersContextKey{}).(http.Header)
-	}
 	plans := s.credentials.PlanProviders(ctx, headers, s.excludedProvidersForRequest(ctx))
 	maps.DeleteFunc(plans, func(provider string, _ struct{}) bool { return !s.supportsSubscriptionTransport(provider) })
 	return plans

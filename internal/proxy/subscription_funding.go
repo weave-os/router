@@ -19,7 +19,7 @@ import (
 )
 
 func (s *Service) withSubscriptionFundingAuthorization(ctx context.Context, headers http.Header) context.Context {
-	ctx = credentials.WithManagedSubscriptionUsage(withCallerSubscriptionHeaders(ctx, headers))
+	ctx = credentials.WithManagedSubscriptionUsage(credentials.WithCallerSubscriptionLogins(ctx, headers))
 	ctx, _ = credentials.WithSubscriptionAdmissionBudget(ctx)
 	if dispatch.AuthorizationFromContext(ctx) != nil {
 		return ctx

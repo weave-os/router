@@ -10,8 +10,26 @@ import (
 	"weave-os/router/internal/subscriptions"
 )
 
+type callerSubscriptionLoginsContextKey struct{}
+
+func WithCallerSubscriptionLogins(ctx context.Context, headers http.Header) context.Context {
+	if headers == nil {
+		return ctx
+	}
+	logins := http.Header{}
+	for _, name := range []string{"Authorization", "X-Api-Key", requestcontext.ChatGPTAccountIDHeader} {
+		if v := headers.Get(name); v != "" {
+			logins.Set(name, v)
+		}
+	}
+	return context.WithValue(ctx, callerSubscriptionLoginsContextKey{}, logins)
+}
+
 func (b *Brokerage) PlanProviders(ctx context.Context, headers http.Header, excluded map[string]struct{}) map[string]struct{} {
 	out := map[string]struct{}{}
+	if headers == nil {
+		headers, _ = ctx.Value(callerSubscriptionLoginsContextKey{}).(http.Header)
+	}
 	if SubscriptionRoutingDisabledForRequest(ctx) || SubscriptionFundingOutOfPlayForRequest(ctx) {
 		return out
 	}
