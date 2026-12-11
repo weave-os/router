@@ -4,6 +4,7 @@
 | ------------------------------ | ---------------------------------------- |
 | `POST /v1/messages`            | Anthropic Messages, routed               |
 | `POST /v1/chat/completions`    | OpenAI Chat Completions, routed          |
+| `POST /v1/responses`           | OpenAI Responses, routed ([request compatibility](#openai-responses-inference)) |
 | `POST /v1beta/models/:action`  | Gemini `generateContent`, routed         |
 | `POST /v1/route`               | Returns the decision (model, effort, provider, reason), no upstream call; `route_decision_format=compact` returns the upstream gateway contract (model, effort, thinking) ([docs](UPSTREAM_GATEWAY_SERVICE.md)) |
 | `POST /v1/route/chat/completions` | `/v1/route` for an OpenAI Chat Completions body ([docs](UPSTREAM_GATEWAY_SERVICE.md#request-handling)) |
@@ -42,3 +43,15 @@ Routed non-stream responses include `x-router-cost-usd`,
 responses cannot carry the final cost in HTTP headers because headers flush
 before usage is known; stream clients should read the `weave_cost` object on
 the final Anthropic `message_delta` usage event.
+
+## OpenAI Responses inference
+
+`POST /v1/responses` performs routed inference. Use `POST /v1/route/responses`
+to request the routing decision alone.
+
+When the router translates a Responses request to Chat Completions, it omits
+`truncation` and `include`, including `include: ["reasoning.encrypted_content"]`.
+For requests that need to work across providers, send content directly as
+message items where possible. An `item_reference` may require a native Responses
+route. See [Responses API translation](RESPONSES_TRANSLATION.md) for supported
+input and tool shapes.
