@@ -868,9 +868,10 @@ installer owns the config file.
   installed.
 - **pi** implements `/fm` and `/ufm` in the `@weave-os/router` extension rather
   than through installed files; the registry asserts its names match. Run
-  `npx @weave-os/router status --pi` with the same scope as your install to check
-  whether `weave/auto` is the saved default. This is a local check, not a key
-  or inference check. On Windows, use Git Bash with jq 1.6 or newer.
+  `npx @weave-os/router status --pi` to check whether Weave is the saved default.
+  Add `--scope project` or `--dir <path>` if you used it to install. This local
+  check does not test your key or send a request to a model. It requires jq 1.6
+  or newer and does not install jq. On Windows, use Git Bash.
 - **Cursor** exposes no command or skill file this installer owns, so its
   directives are manual: type the leading-space form ( `/force-model …`)
   yourself. The base-URL toggle lives in Cursor's own settings UI.

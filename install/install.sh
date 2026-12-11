@@ -434,6 +434,7 @@ Set up
 
 Every day
   $npx status                   is each tool routed, signed in, working?
+  $npx status --pi              inspect Pi's saved default locally (jq 1.6+; Git Bash on Windows)
   $npx off --claude             go direct to Anthropic (on --claude to undo)
   $npx beta on | off            send Claude Code to the beta channel (restart after)
   $npx models                   which models the router can pick
@@ -445,7 +446,7 @@ Accounts
   $npx accounts list            show enrolled subscriptions
 
 Options
-  --scope project | --dir <path>   install for a repo or a throwaway dir
+  --scope project | --dir <path>   select the repo or directory to install or inspect
   --base-url <url> | --local       self-hosted or local router
   --rotate-key                     replace the saved key
   --no-attribution                 don't credit Weave Router in commits
@@ -2279,7 +2280,7 @@ fi
 if [ "$mode" = "status" ] && [ "$target" = "pi" ]; then
   # Status must not bootstrap jq or contact a router.
   if ! jq_meets_minimum jq; then
-    jq_meets_minimum "$HOME/.weave/bin/jq" || { err "Pi status requires jq 1.6 or newer."; exit 1; }
+    jq_meets_minimum "$HOME/.weave/bin/jq" || { err "Pi status requires jq 1.6 or newer. Install or upgrade jq and add it to PATH, then retry."; exit 1; }
     export PATH="$HOME/.weave/bin:$PATH"
   fi
 elif [ "$target" = "claude" ] || [ "$target" = "opencode" ] || [ "$target" = "pi" ] || [ "$target" = "copilot" ] || [ "$target" = "claude-desktop" ] \
@@ -5348,17 +5349,22 @@ print_opencode_status_row() {
 
 # Pi's saved model selection is local; status does not need its endpoint or key.
 run_pi_status() {
-  local scope_flags="" config_state="absent" state=""
+  local scope_flags="" config_state="absent" state="" follow_links="false"
+  # User-scope installs allow symlinks; project and --dir installs do not.
+  if [ "$scope" = "user" ] && [ -z "$install_dir" ]; then follow_links="true"; fi
   printf '%sWeave Router status%s (%s scope; saved settings, not a running session)\n' "$C_BOLD" "$C_RESET" "$scope"
-  if [ -L "$pi_dir" ] || [ -L "$pi_models_file" ]; then
+  if { [ -L "$pi_dir" ] && [ ! -d "$pi_dir" ]; } ||
+     { [ "$follow_links" = "false" ] && { [ -L "$pi_dir" ] || [ -L "$pi_models_file" ]; }; }; then
     config_state=""
-  elif [ -e "$pi_models_file" ]; then
+  elif [ -e "$pi_models_file" ] || [ -L "$pi_models_file" ]; then
     config_state=""
     if [ -f "$pi_models_file" ]; then
       config_state="$(jq -r '
         if type != "object" then empty
+        elif (has("providers") | not) then "absent"
+        elif (.providers | type) != "object" then empty
+        elif (.providers | has("weave") | not) then "absent"
         elif (.providers.weave | type) == "object" then "installed"
-        elif .providers.weave == null then "absent"
         else empty
         end
       ' "$pi_models_file" 2>/dev/null)" || config_state=""
@@ -5376,9 +5382,13 @@ run_pi_status() {
     printf '  %sPi%s           unknown (cannot read Weave provider configuration)\n' "$C_BOLD" "$C_RESET"
     return
   fi
-  if [ -f "$pi_settings_file" ] && [ ! -L "$pi_settings_file" ]; then
+  if [ -f "$pi_settings_file" ] && { [ "$follow_links" = "true" ] || [ ! -L "$pi_settings_file" ]; }; then
     state="$(jq -r '
-      if .defaultProvider == "weave" and .defaultModel == "auto" then "on (default model weave/auto)"
+      if .defaultProvider == "weave" then
+        if .defaultModel == "auto" then "on (default model weave/auto)"
+        elif (.defaultModel | type == "string" and length > 0) then "on (saved provider weave; legacy default)"
+        else "on (saved provider weave)"
+        end
       elif (.defaultProvider | type == "string" and length > 0) and
            (.defaultModel | type == "string" and length > 0) then "off (Weave is not the default model)"
       else empty

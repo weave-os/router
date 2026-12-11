@@ -230,16 +230,34 @@ assert_contains 'Pi status reports its saved Weave default' "$status_output" 'Pi
 
 pi_home="$work/pi-home"
 mkdir -p "$pi_home/.pi"
-cp -R "$pi_root/.pi" "$pi_home/.pi/agent"
+pi_agent="$pi_home/agent-config"
+mkdir -p "$pi_agent"
+ln -s "$pi_agent" "$pi_home/.pi/agent"
+ln -s "$pi_root/.pi/models.json" "$pi_agent/models.json"
+ln -s "$pi_root/.pi/settings.json" "$pi_agent/settings.json"
 status_output="$(HOME="$pi_home" bash "$installer" status --pi --quiet 2>&1)"
-assert_contains 'Pi status reads the user agent directory' "$status_output" 'Pi           on (default model weave/auto)'
+assert_contains 'Pi status follows user-scope config links' "$status_output" 'Pi           on (default model weave/auto)'
+pi_linked="$work/pi-linked"
+mkdir -p "$pi_linked"
+ln -s "$pi_agent" "$pi_linked/.pi"
+status_output="$(bash "$installer" status --pi --dir "$pi_linked" --quiet 2>&1)"
+assert_contains 'Pi status does not follow config links in an explicit directory' "$status_output" 'Pi           unknown (cannot read Weave provider configuration)'
+pi_missing_home="$work/pi-missing-home"
+mkdir -p "$pi_missing_home/.pi"
+ln -s "$pi_missing_home/missing-agent" "$pi_missing_home/.pi/agent"
+status_output="$(HOME="$pi_missing_home" bash "$installer" status --pi --quiet 2>&1)"
+assert_contains 'Pi status does not recommend installing over a broken user agent link' "$status_output" 'Pi           unknown (cannot read Weave provider configuration)'
 
 git -C "$pi_root" init -q
 git -C "$pi_root" add -f .pi/models.json
 mv "$pi_root/.pi/.weave_router_key" "$pi_root/unused-key"
-ln -s "$pi_root/unused-key" "$pi_root/.pi/.weave_router_key"
+ln -s "$pi_root/missing-key" "$pi_root/.pi/.weave_router_key"
 status_output="$(cd "$pi_root" && bash "$installer" status --pi --scope project --quiet 2>&1)"
-assert_contains 'Pi status reads project config without consulting the key file' "$status_output" 'Pi           on (default model weave/auto)'
+assert_contains 'Pi status reports the project default with a dangling key link' "$status_output" 'Pi           on (default model weave/auto)'
+
+printf '%s\n' '{"defaultProvider":"weave","defaultModel":"claude-sonnet-4-6"}' >"$pi_root/.pi/settings.json"
+status_output="$(bash "$installer" status --pi --dir "$pi_root" --quiet 2>&1)"
+assert_contains 'Pi status recognizes a legacy Weave default' "$status_output" 'Pi           on (saved provider weave; legacy default)'
 
 printf '%s\n' '{"defaultProvider":"anthropic","defaultModel":"direct-model"}' >"$pi_root/.pi/settings.json"
 status_output="$(bash "$installer" status --pi --dir "$pi_root" --quiet 2>&1)"
@@ -252,6 +270,10 @@ assert_contains 'Pi status distinguishes unreadable settings' "$status_output" '
 printf '%s\n' '{' >"$pi_root/.pi/models.json"
 status_output="$(bash "$installer" status --pi --dir "$pi_root" --quiet 2>&1)"
 assert_contains 'Pi status distinguishes unreadable provider config from an absent install' "$status_output" 'Pi           unknown (cannot read Weave provider configuration)'
+
+printf '%s\n' '{"providers":{"weave":null}}' >"$pi_root/.pi/models.json"
+status_output="$(bash "$installer" status --pi --dir "$pi_root" --quiet 2>&1)"
+assert_contains 'Pi status reports a null Weave provider as malformed' "$status_output" 'Pi           unknown (cannot read Weave provider configuration)'
 
 status_output="$(bash "$installer" status --pi --dir "$empty_root" --quiet 2>&1)"
 assert_contains 'Pi status reports an absent install' "$status_output" 'Pi           not set up'
