@@ -325,6 +325,13 @@ func TestResolveBinding_GemmaUsesNativeGoogleUpstreamID(t *testing.T) {
 	assert.Equal(t, "gemma-4-26b-a4b-it", b.UpstreamID)
 }
 
+func TestGemma4OutputLimitForBinding(t *testing.T) {
+	const id = "google/gemma-4-26b-a4b-it"
+	require.Equal(t, 32_768, MaxOutputTokensForBinding(id, providers.ProviderGoogle))
+	require.Equal(t, 16_384, MaxOutputTokensForBinding(id, providers.ProviderConcentrate))
+	require.Equal(t, 32_768, MaxOutputTokensForBinding(id, ""))
+}
+
 func TestResolveBinding_MiniMaxUsesNativeModelIDs(t *testing.T) {
 	cases := []struct {
 		model                                       string

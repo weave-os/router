@@ -3,17 +3,8 @@ package catalog
 import (
 	"testing"
 
-	"weave-os/router/internal/providers"
-
 	"github.com/stretchr/testify/require"
 )
-
-func TestGemma4OutputLimitForBinding(t *testing.T) {
-	const id = "google/gemma-4-26b-a4b-it"
-	require.Equal(t, 32_768, MaxOutputTokensForBinding(id, providers.ProviderGoogle))
-	require.Equal(t, 16_384, MaxOutputTokensForBinding(id, providers.ProviderConcentrate))
-	require.Equal(t, 32_768, MaxOutputTokensForBinding(id, ""))
-}
 
 func TestFlashModelsDeclareTheirOutputLimit(t *testing.T) {
 	for id, want := range map[string]int{
