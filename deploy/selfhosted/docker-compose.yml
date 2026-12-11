@@ -209,6 +209,7 @@ services:
       TOGETHER_API_KEY: ${TOGETHER_API_KEY:-}
       CONCENTRATE_API_KEY: ${CONCENTRATE_API_KEY:-}
       ORCAROUTER_API_KEY: ${ORCAROUTER_API_KEY:-}
+      ORCAROUTER_BASE_URL: ${ORCAROUTER_BASE_URL:-}
     depends_on:
       pubsub-emulator:
         condition: service_healthy

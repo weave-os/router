@@ -10,6 +10,7 @@ import (
 
 	"weave-os/router/internal/providers"
 	openaiCompatProvider "weave-os/router/internal/providers/openaicompat"
+	"weave-os/router/internal/router/catalog"
 )
 
 // registerExtensionsForTest runs the exact registration entrypoint main uses,
@@ -63,6 +64,23 @@ func TestRegisterProviderExtensionsEnvKeysOrcaRouterWhenDeploymentKeySet(t *test
 	assert.True(t, envKeyed, "a set ORCAROUTER_API_KEY must make the deployment key usable")
 }
 
+func TestRegisterProviderExtensionsRoutesCatalogModelWithOnlyOrcaRouter(t *testing.T) {
+	t.Setenv("ORCAROUTER_API_KEY", "sk-test-orcarouter-deployment-key")
+	t.Setenv("ORCAROUTER_BASE_URL", "")
+	t.Setenv("CONCENTRATE_API_KEY", "")
+
+	_, envKeyedProviders := registerExtensionsForTest(t, false)
+
+	require.Equal(t, map[string]struct{}{providers.ProviderOrcaRouter: {}}, envKeyedProviders)
+	modelID := catalog.ModelIDGPT41Mini.String()
+	binding, ok := catalog.ResolveBinding(modelID, envKeyedProviders)
+	require.True(t, ok, "an OrcaRouter-only deployment must resolve a catalog model")
+	assert.Equal(t, providers.ProviderOrcaRouter, binding.Provider)
+	assert.Equal(t, "openai/gpt-4.1-mini", binding.UpstreamID)
+	assert.Equal(t, catalog.Pricing{InputUSDPer1M: 0.40, OutputUSDPer1M: 1.60, CacheReadMultiplier: 0.25}, binding.Price)
+	assert.Contains(t, catalog.RoutingTargetSet(envKeyedProviders), modelID)
+}
+
 // Without a deployment key the client is still registered so BYOK turns can
 // reach it, but the deployment must not be able to spend a key it never set.
 func TestRegisterProviderExtensionsLeavesOrcaRouterUnkeyedWithoutDeploymentKey(t *testing.T) {
@@ -87,4 +105,5 @@ func TestRegisterProviderExtensionsByokOnlyIgnoresOrcaRouterDeploymentKey(t *tes
 	assert.Equal(t, openaiCompatProvider.OrcaRouterBaseURL, orcaRouterClient(t, providerMap).BaseURL())
 	_, envKeyed := envKeyedProviders[providers.ProviderOrcaRouter]
 	assert.False(t, envKeyed, "byokOnly must not admit a deployment key")
+	assert.Empty(t, orcaRouterClient(t, providerMap).DeploymentPrincipal(), "byokOnly must not retain a deployment key")
 }
