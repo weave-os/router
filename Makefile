@@ -79,6 +79,7 @@ setup-install-tests: ## Install npm dependencies before running offline installe
 	@npm install --prefix install/npm --ignore-scripts --package-lock=false --no-audit --no-fund
 
 test-install: ## Run offline installer regression tests (after make setup-install-tests)
+	node --test install/github-action/run.test.cjs
 	@bash install/tests/jq_bootstrap_test.sh
 	@bash install/tests/jq_compat_test.sh
 	@bash install/tests/claude-status_test.sh
