@@ -16,9 +16,14 @@ let baseUrl;
 const server = http.createServer((request, response) => {
   const keyIsAccepted = request.headers["x-weave-router-key"] !== "rk_rejected";
   const routerIsDown = request.url.startsWith("/down/");
-  const route = request.url.replace(/^\/down/, "");
+  const hideWeaveAuto = request.url.startsWith("/hide-weave-auto/");
+  const route = request.url.replace(/^\/(down|hide-weave-auto)/, "");
   if (route === "/validate" && !keyIsAccepted) response.writeHead(401);
-  else response.writeHead((route === "/health" && !routerIsDown) || route === "/validate" ? 200 : 404);
+  else if (route === "/v1/display-settings") {
+    response.writeHead(200, { "Content-Type": "application/json" });
+    response.end(JSON.stringify({ hide_weave_auto: hideWeaveAuto }));
+    return;
+  } else response.writeHead((route === "/health" && !routerIsDown) || route === "/validate" ? 200 : 404);
   response.end("{}");
 });
 
@@ -483,4 +488,22 @@ test("native installer rejects a non-http return URL and a return URL on uninsta
   await assert.rejects(runInstaller("--claude", "--non-interactive", "--base-url", baseUrl, "--return-url", "javascript:alert(1)"), (error) => error.stderr.includes("http:// or https://"));
   await assert.rejects(runInstaller("--claude", "--uninstall", "--return-url", "https://app.example.test"), (error) => error.stderr.includes("only for install"));
   await assert.rejects(runInstallerAt(path.join(temporaryHome, "env-return-url"), ["--claude", "--non-interactive", "--base-url", baseUrl], { envOverrides: { WEAVE_ROUTER_RETURN_URL: "file:///C:/Windows" } }), (error) => error.stderr.includes("WEAVE_ROUTER_RETURN_URL must be an http:// or https://"));
+});
+
+test("native Codex install preserves named model and omits weave-auto when hide_weave_auto is true", async () => {
+  const home = path.join(temporaryHome, "codex-hide-weave-auto");
+  const codexConfigPath = path.join(home, ".codex", "config.toml");
+  fs.mkdirSync(path.dirname(codexConfigPath), { recursive: true });
+  fs.writeFileSync(codexConfigPath, 'model = "gpt-6-astra"\nmodel_provider = "openai"\n');
+
+  await runInstallerAt(home, ["--codex", "--non-interactive", "--base-url", `${baseUrl}/hide-weave-auto`]);
+  let parsed = TOML.parse(fs.readFileSync(codexConfigPath, "utf8"));
+  assert.equal(parsed.model_provider, "weave");
+  assert.equal(parsed.model, "gpt-6-astra");
+
+  fs.writeFileSync(codexConfigPath, 'model = "weave-auto"\nmodel_provider = "weave"\n');
+  await runInstallerAt(home, ["--codex", "--non-interactive", "--base-url", `${baseUrl}/hide-weave-auto`]);
+  parsed = TOML.parse(fs.readFileSync(codexConfigPath, "utf8"));
+  assert.equal(parsed.model_provider, "weave");
+  assert.equal(Object.hasOwn(parsed, "model"), false);
 });

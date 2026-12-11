@@ -81,7 +81,7 @@ async function main() {
   const email = options.email || process.env.WEAVE_USER_EMAIL || "";
   if (/[\x00-\x1f\x7f]/.test(email)) throw new Error("Email must not contain control characters.");
   if (target === "claude") installClaude(paths, baseUrl, key, email, options.attribution);
-  else if (target === "codex") installCodex(paths, baseUrl, key, email);
+  else if (target === "codex") installCodex(paths, baseUrl, key, email, await fetchCodexHideWeaveAuto(baseUrl, key));
   else if (target === "opencode") installOpenCode(paths, baseUrl, key, email);
   else if (target === "copilot") installCopilot(paths, baseUrl, key, email, options.wire);
   else installPi(paths, baseUrl, key, email);
@@ -121,6 +121,20 @@ function probe(url, headers) {
 // Resolves to the HTTP status, or 0 when the router could not be reached.
 function probeStatus(url, headers) {
   return fetch(url, { headers, signal: AbortSignal.timeout(5000) }).then((response) => response.status).catch(() => 0);
+}
+
+async function fetchCodexHideWeaveAuto(baseUrl, key) {
+  try {
+    const response = await fetch(`${baseUrl}/v1/display-settings`, {
+      headers: { "X-Weave-Router-Key": key },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) return false;
+    const data = await response.json();
+    return data?.hide_weave_auto === true;
+  } catch {
+    return false;
+  }
 }
 
 // explorer.exe can exit without opening anything, and `cmd /c start` would parse the URL's '&' query separators as shell syntax.
@@ -309,14 +323,20 @@ function installClaude(paths, baseUrl, key, email, attribution) {
   writeJson(paths.state, state);
 }
 
-function installCodex(paths, baseUrl, key, email) {
+function installCodex(paths, baseUrl, key, email, hideWeaveAuto = false) {
   const settings = readToml(paths.config);
   const state = readJson(paths.state);
   state.modelProvider ||= { exists: Object.hasOwn(settings, "model_provider") && settings.model_provider !== "weave", value: settings.model_provider !== "weave" ? settings.model_provider : undefined };
-  state.model ||= { exists: Object.hasOwn(settings, "model") && settings.model !== "weave-auto", value: settings.model !== "weave-auto" ? settings.model : undefined };
+  if (!hideWeaveAuto) {
+    state.model ||= { exists: Object.hasOwn(settings, "model") && settings.model !== "weave-auto", value: settings.model !== "weave-auto" ? settings.model : undefined };
+  }
   writeJson(paths.state, state);
   settings.model_provider = "weave";
-  settings.model = "weave-auto";
+  if (hideWeaveAuto) {
+    if (settings.model === "weave-auto") delete settings.model;
+  } else {
+    settings.model = "weave-auto";
+  }
   settings.model_providers ||= {};
   settings.model_providers.weave = {
     name: "Weave Router",
