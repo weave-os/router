@@ -257,4 +257,15 @@ grep -Fq "'agy' not found on PATH" <<<"$noagy_output" \
 grep -Fxq "endpoint='http://127.0.0.1:9/v1beta/antigravity'" "$launcher" \
   || fail "install without agy rewrote the launcher before failing the pre-flight check"
 
+# The pre-flight PATH scan must not glob-expand entries: a real agy under a
+# directory whose name contains glob characters is still found (the sibling
+# glob1/ dir is what an unquoted expansion would match instead).
+mkdir -p "$work/glob[1]" "$work/glob1"
+cp "$fake_bin/agy" "$work/glob[1]/agy"
+chmod +x "$work/glob[1]/agy"
+env -u XDG_DATA_HOME HOME="$home" PATH="$work/glob[1]:$noagy_bin:/usr/bin:/bin" NO_COLOR=1 \
+  WEAVE_ROUTER_KEY=rk_antigravity_glob bash "$installer" --antigravity --quiet --non-interactive \
+  --base-url http://127.0.0.1:9 --email dev@example.com >/dev/null 2>&1 \
+  || fail "install missed agy in a PATH entry containing glob characters"
+
 echo "antigravity install tests passed"

@@ -2335,15 +2335,14 @@ case "$target" in
     # Weave launcher: a prior install's ~/.weave/bin/agy must not pass for the
     # real CLI the way `command -v agy` would let it.
     real_agy_on_path="false"
-    antigravity_saved_ifs="$IFS"
-    IFS=:
-    for dir in ${PATH:-}; do
+    antigravity_path_dirs=()
+    IFS=: read -r -a antigravity_path_dirs <<<"${PATH:-}" || true
+    for dir in "${antigravity_path_dirs[@]:-}"; do
       if [ -n "$dir" ] && [ -x "$dir/agy" ] && ! grep -Fq "# Weave Router Antigravity launcher." "$dir/agy" 2>/dev/null; then
         real_agy_on_path="true"
         break
       fi
     done
-    IFS="$antigravity_saved_ifs"
     if [ "$real_agy_on_path" != "true" ]; then
       err "'agy' not found on PATH. Install the Antigravity CLI from https://antigravity.google/download, then re-run this script."
       exit 1
