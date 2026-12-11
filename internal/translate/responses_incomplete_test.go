@@ -291,11 +291,11 @@ func TestPrepareOpenAI_MaxCompletionTokensForNonReasoningChatUpstreams(t *testin
 	})
 }
 
-func TestResponsesWriter_LengthTruncatedNonStreamingOmitsBadgeOnlyMessage(t *testing.T) {
+func TestResponsesWriter_LengthTruncatedNonStreamingBadgeConsistent(t *testing.T) {
 	const badge = "Routed to deepseek/deepseek-v4-pro\n\n"
 	const footer = "\n\n_Weave Router feedback:_ `$rf +` good"
 
-	t.Run("reasoning-only length omits badge and footer", func(t *testing.T) {
+	t.Run("reasoning-only length keeps badge and omits footer", func(t *testing.T) {
 		rec := httptest.NewRecorder()
 		w := translate.NewResponsesWriter(rec, "deepseek/deepseek-v4-pro")
 		w.SetBadgeText(badge)
@@ -311,13 +311,14 @@ func TestResponsesWriter_LengthTruncatedNonStreamingOmitsBadgeOnlyMessage(t *tes
 		assert.Equal(t, "incomplete", resp.Get("status").String())
 		assert.Equal(t, "max_output_tokens", resp.Get("incomplete_details.reason").String())
 		output := resp.Get("output").Array()
-		require.Len(t, output, 1)
+		require.Len(t, output, 2)
 		assert.Equal(t, "reasoning", output[0].Get("type").String())
-		assert.NotContains(t, rec.Body.String(), "Routed to deepseek")
+		assert.Equal(t, "message", output[1].Get("type").String())
+		assert.Equal(t, badge, output[1].Get("content.0.text").String())
 		assert.NotContains(t, rec.Body.String(), "Weave Router feedback")
 	})
 
-	t.Run("hidden reasoning length emits empty output without badge", func(t *testing.T) {
+	t.Run("hidden reasoning length keeps badge and omits footer", func(t *testing.T) {
 		rec := httptest.NewRecorder()
 		w := translate.NewResponsesWriter(rec, "deepseek/deepseek-v4-pro")
 		w.SetBadgeText(badge)
@@ -331,8 +332,11 @@ func TestResponsesWriter_LengthTruncatedNonStreamingOmitsBadgeOnlyMessage(t *tes
 
 		resp := gjson.ParseBytes(rec.Body.Bytes())
 		assert.Equal(t, "incomplete", resp.Get("status").String())
-		assert.Empty(t, resp.Get("output").Array())
-		assert.NotContains(t, rec.Body.String(), "Routed to deepseek")
+		output := resp.Get("output").Array()
+		require.Len(t, output, 1)
+		assert.Equal(t, "message", output[0].Get("type").String())
+		assert.Equal(t, badge, output[0].Get("content.0.text").String())
+		assert.NotContains(t, rec.Body.String(), "Weave Router feedback")
 	})
 
 	t.Run("partial text length keeps badge without footer", func(t *testing.T) {
@@ -353,64 +357,98 @@ func TestResponsesWriter_LengthTruncatedNonStreamingOmitsBadgeOnlyMessage(t *tes
 		require.Len(t, output, 1)
 		assert.Equal(t, "message", output[0].Get("type").String())
 		assert.Equal(t, badge+"Partial answer", output[0].Get("content.0.text").String())
+		assert.NotContains(t, rec.Body.String(), "Weave Router feedback")
 	})
 }
 
-func TestResponsesWriter_LengthTruncatedStreamingOmitsBadgeOnlyMessage(t *testing.T) {
+func TestResponsesWriter_LengthTruncatedStreamingBadgeConsistent(t *testing.T) {
 	const badge = "Routed to deepseek/deepseek-v4-pro\n\n"
 	const footer = "\n\n_Weave Router feedback:_ `$rf +` good"
 
-	t.Run("reasoning-only length omits badge-only message", func(t *testing.T) {
-		rec := httptest.NewRecorder()
-		w := translate.NewResponsesWriter(rec, "deepseek/deepseek-v4-pro")
-		w.SetBadgeText(badge)
-		w.SetFooterText(footer)
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.WriteHeader(http.StatusOK)
-
-		for _, chunk := range []string{
-			`data: {"choices":[{"index":0,"delta":{"reasoning_content":"Step 1."},"finish_reason":null}]}` + "\n\n",
-			`data: {"choices":[{"index":0,"delta":{},"finish_reason":"length"}],"usage":{"prompt_tokens":12,"completion_tokens":64,"total_tokens":76}}` + "\n\n",
-			"data: [DONE]\n\n",
-		} {
-			_, err := w.Write([]byte(chunk))
-			require.NoError(t, err)
+	for _, withPrelude := range []bool{true, false} {
+		mode := "without_prelude"
+		if withPrelude {
+			mode = "with_prelude"
 		}
-		require.NoError(t, w.Finalize())
+		t.Run("reasoning-only length "+mode, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			w := translate.NewResponsesWriter(rec, "deepseek/deepseek-v4-pro")
+			w.SetBadgeText(badge)
+			w.SetFooterText(footer)
+			if withPrelude {
+				require.NoError(t, w.Prelude(true))
+			} else {
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(http.StatusOK)
+			}
 
-		assert.NotContains(t, rec.Body.String(), "Routed to deepseek")
-		assert.NotContains(t, rec.Body.String(), "Weave Router feedback")
-		events := parseSSEEvents(t, rec.Body.Bytes())
-		final := events[len(events)-1]
-		assert.Equal(t, "response.incomplete", final["type"])
-		resp := mustAs[map[string]any](t, final["response"])
-		output := mustAs[[]any](t, resp["output"])
-		require.Len(t, output, 1)
-		assert.Equal(t, "reasoning", mustAs[map[string]any](t, output[0])["type"])
-	})
+			for _, chunk := range []string{
+				`data: {"choices":[{"index":0,"delta":{"reasoning_content":"Step 1."},"finish_reason":null}]}` + "\n\n",
+				`data: {"choices":[{"index":0,"delta":{},"finish_reason":"length"}],"usage":{"prompt_tokens":12,"completion_tokens":64,"total_tokens":76}}` + "\n\n",
+				"data: [DONE]\n\n",
+			} {
+				_, err := w.Write([]byte(chunk))
+				require.NoError(t, err)
+			}
+			require.NoError(t, w.Finalize())
 
-	t.Run("empty length omits badge-only message", func(t *testing.T) {
-		rec := httptest.NewRecorder()
-		w := translate.NewResponsesWriter(rec, "deepseek/deepseek-v4-pro")
-		w.SetBadgeText(badge)
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.WriteHeader(http.StatusOK)
+			assert.NotContains(t, rec.Body.String(), "Weave Router feedback")
+			events := parseSSEEvents(t, rec.Body.Bytes())
+			final := events[len(events)-1]
+			assert.Equal(t, "response.incomplete", final["type"])
+			resp := mustAs[map[string]any](t, final["response"])
+			output := mustAs[[]any](t, resp["output"])
+			require.Len(t, output, 2)
+			var sawReasoning, sawBadgeMessage bool
+			for _, raw := range output {
+				item := mustAs[map[string]any](t, raw)
+				switch item["type"] {
+				case "reasoning":
+					sawReasoning = true
+				case "message":
+					content := mustAs[[]any](t, item["content"])
+					require.Len(t, content, 1)
+					assert.Equal(t, badge, mustAs[map[string]any](t, content[0])["text"])
+					sawBadgeMessage = true
+				}
+			}
+			assert.True(t, sawReasoning)
+			assert.True(t, sawBadgeMessage)
+		})
 
-		for _, chunk := range []string{
-			`data: {"choices":[{"index":0,"delta":{},"finish_reason":"length"}],"usage":{"prompt_tokens":12,"completion_tokens":64,"total_tokens":76}}` + "\n\n",
-			"data: [DONE]\n\n",
-		} {
-			_, err := w.Write([]byte(chunk))
-			require.NoError(t, err)
-		}
-		require.NoError(t, w.Finalize())
+		t.Run("empty length "+mode, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			w := translate.NewResponsesWriter(rec, "deepseek/deepseek-v4-pro")
+			w.SetBadgeText(badge)
+			w.SetFooterText(footer)
+			if withPrelude {
+				require.NoError(t, w.Prelude(true))
+			} else {
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(http.StatusOK)
+			}
 
-		assert.NotContains(t, rec.Body.String(), "Routed to deepseek")
-		events := parseSSEEvents(t, rec.Body.Bytes())
-		final := events[len(events)-1]
-		assert.Equal(t, "response.incomplete", final["type"])
-		resp := mustAs[map[string]any](t, final["response"])
-		output := mustAs[[]any](t, resp["output"])
-		assert.Empty(t, output)
-	})
+			for _, chunk := range []string{
+				`data: {"choices":[{"index":0,"delta":{},"finish_reason":"length"}],"usage":{"prompt_tokens":12,"completion_tokens":64,"total_tokens":76}}` + "\n\n",
+				"data: [DONE]\n\n",
+			} {
+				_, err := w.Write([]byte(chunk))
+				require.NoError(t, err)
+			}
+			require.NoError(t, w.Finalize())
+
+			assert.NotContains(t, rec.Body.String(), "Weave Router feedback")
+			events := parseSSEEvents(t, rec.Body.Bytes())
+			final := events[len(events)-1]
+			assert.Equal(t, "response.incomplete", final["type"])
+			resp := mustAs[map[string]any](t, final["response"])
+			output := mustAs[[]any](t, resp["output"])
+			require.Len(t, output, 1)
+			msg := mustAs[map[string]any](t, output[0])
+			assert.Equal(t, "message", msg["type"])
+			content := mustAs[[]any](t, msg["content"])
+			require.Len(t, content, 1)
+			assert.Equal(t, badge, mustAs[map[string]any](t, content[0])["text"])
+		})
+	}
 }

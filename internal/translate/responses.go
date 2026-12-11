@@ -1863,7 +1863,7 @@ func (t *ResponsesWriter) translateChunk(raw []byte) error {
 			}
 			return emptyCompletionOpenAIError()
 		}
-		if err := t.ensureFinishBadge(); err != nil {
+		if err := t.ensureBadgeItem(); err != nil {
 			return err
 		}
 		if err := t.closeOpenItems(); err != nil {
