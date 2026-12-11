@@ -44,7 +44,7 @@ func chatErrorFrame(errorObject string) string {
 func TestAnthropicSSETranslator_ErrorFrameThenDoneFailsInsteadOfEndTurn(t *testing.T) {
 	run := runChatStreamToAnthropic(t,
 		chatTextFrame("partial"),
-		chatErrorFrame(`{"message":"upstream overloaded","code":503}`),
+		chatErrorFrame(`{"message":"upstream overloaded","type":"server_error","code":503}`),
 		chatDoneFrame,
 	)
 
@@ -55,7 +55,10 @@ func TestAnthropicSSETranslator_ErrorFrameThenDoneFailsInsteadOfEndTurn(t *testi
 	require.ErrorAs(t, run.writeErr, &upstream)
 	require.ErrorIs(t, run.writeErr, translate.ErrStreamIncomplete)
 	assert.Equal(t, http.StatusServiceUnavailable, upstream.Status)
-	assert.Equal(t, "upstream overloaded", gjson.GetBytes(upstream.Body, "error.message").Str)
+	assert.EqualValues(t, http.StatusServiceUnavailable, gjson.GetBytes(upstream.Body, "error.code").Int())
+	rendered := translate.OpenAIToAnthropicError(upstream.Body)
+	assert.Equal(t, "overloaded_error", gjson.GetBytes(rendered, "error.type").Str)
+	assert.Equal(t, "upstream overloaded", gjson.GetBytes(rendered, "error.message").Str)
 }
 
 func TestAnthropicSSETranslator_ErrorFinishDropsOpenToolCall(t *testing.T) {
@@ -71,7 +74,7 @@ func TestAnthropicSSETranslator_ErrorFinishDropsOpenToolCall(t *testing.T) {
 	require.ErrorAs(t, run.writeErr, &upstream)
 	assert.Equal(t, http.StatusBadGateway, upstream.Status)
 	rendered := translate.OpenAIToAnthropicError(upstream.Body)
-	assert.Equal(t, "error", gjson.GetBytes(rendered, "type").Str)
+	assert.Equal(t, "api_error", gjson.GetBytes(rendered, "error.type").Str)
 	assert.NotEmpty(t, gjson.GetBytes(rendered, "error.message").Str)
 }
 
@@ -80,11 +83,13 @@ func TestAnthropicSSETranslator_ErrorFrameBeforeOutputKeepsPreludeRetryable(t *t
 		name        string
 		errorObject string
 		wantStatus  int
+		wantType    string
 	}{
-		{"numeric code in the HTTP error range", `{"message":"rate limited","code":429}`, http.StatusTooManyRequests},
-		{"numeric string code", `{"message":"rate limited","code":"500"}`, http.StatusInternalServerError},
-		{"symbolic code", `{"message":"rate limited","code":"rate_limit_exceeded"}`, http.StatusBadGateway},
-		{"code outside the HTTP error range", `{"message":"rate limited","code":200}`, http.StatusBadGateway},
+		{"numeric code in the HTTP error range", `{"message":"rate limited","code":429}`, http.StatusTooManyRequests, "rate_limit_error"},
+		{"numeric string code", `{"message":"rate limited","code":"500"}`, http.StatusInternalServerError, "api_error"},
+		{"symbolic code", `{"message":"rate limited","code":"rate_limit_exceeded"}`, http.StatusBadGateway, "api_error"},
+		{"context overflow code", `{"message":"rate limited","code":"context_length_exceeded"}`, http.StatusBadRequest, "invalid_request_error"},
+		{"code outside the HTTP error range", `{"message":"rate limited","code":200}`, http.StatusBadGateway, "api_error"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -94,7 +99,9 @@ func TestAnthropicSSETranslator_ErrorFrameBeforeOutputKeepsPreludeRetryable(t *t
 			var upstream *providers.UpstreamErrorResponse
 			require.ErrorAs(t, run.writeErr, &upstream)
 			assert.Equal(t, tc.wantStatus, upstream.Status)
-			assert.Equal(t, "rate limited", gjson.GetBytes(upstream.Body, "error.message").Str)
+			rendered := translate.OpenAIToAnthropicError(upstream.Body)
+			assert.Equal(t, tc.wantType, gjson.GetBytes(rendered, "error.type").Str)
+			assert.Equal(t, "rate limited", gjson.GetBytes(rendered, "error.message").Str)
 		})
 	}
 }
