@@ -23,9 +23,10 @@ import (
 )
 
 type memoryFirstRoutedClaimer struct {
-	mu      sync.Mutex
-	claimed map[string]bool
-	calls   []string
+	mu       sync.Mutex
+	claimed  map[string]bool
+	calls    []string
+	releases []string
 }
 
 func newMemoryFirstRoutedClaimer() *memoryFirstRoutedClaimer {
@@ -46,6 +47,7 @@ func (c *memoryFirstRoutedClaimer) ClaimFirstRoutedPrompt(_ context.Context, api
 func (c *memoryFirstRoutedClaimer) ReleaseFirstRoutedPrompt(_ context.Context, apiKeyID string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.releases = append(c.releases, apiKeyID)
 	delete(c.claimed, apiKeyID)
 	return nil
 }

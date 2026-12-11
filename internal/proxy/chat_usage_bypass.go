@@ -18,6 +18,7 @@ func (t *chatTurnDispatch) dispatchUsageBypass(ctx context.Context) error {
 		t.preludeBuf.Discard()
 		t.restoreResponsesWriter()
 		spans.FinishInferenceSpan(t.inferenceSpan, t.decision, t.decision.Provider, c.WinnerIdx, c.ProxyErr)
+		t.proxyErr = c.ProxyErr
 		return errBypassRetryable
 	}
 	if c.ProxyErr != nil && !t.preludeBuf.Committed() {
@@ -53,4 +54,5 @@ func (t *chatTurnDispatch) restoreResponsesWriter() {
 	responses.WrapInner(func(http.ResponseWriter) http.ResponseWriter { return t.responsesInner })
 	responses.ResetAttempt()
 	responses.ForgetWithheldHeaders()
+	responses.SetFooterText("")
 }

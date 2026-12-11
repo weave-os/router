@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"weave-os/router/internal/billing"
+	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/credentials/usage"
 	"weave-os/router/internal/dispatch"
@@ -19,9 +20,11 @@ import (
 	"weave-os/router/internal/router/hmm"
 	"weave-os/router/internal/telemetry"
 	"weave-os/router/internal/telemetry/turnrecord"
+	"weave-os/router/internal/translate"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 const chatBypassRoutedReason = "cluster:v0.2"
@@ -232,6 +235,33 @@ func TestProxyOpenAIResponses_BypassEmptyStream_FallsBackToRoutedDispatch(t *tes
 	assert.Contains(t, out, "routed answer")
 	assert.Contains(t, out, "event: response.completed")
 	assert.NotContains(t, out, "event: response.failed")
+}
+
+// A new key's bypass attempt claims the first routed prompt; when that
+// buffered non-stream attempt falls through to routing, nothing reached the
+// client, so the claim must return and the routed answer must confirm it.
+func TestProxyOpenAIResponses_NonStreamBypassFallThrough_RoutedTurnConfirmsFirstRoutedPrompt(t *testing.T) {
+	const apiKeyID = "key-bypass-ns"
+	svc, fr, upstream, _ := chatBypassService(chatBypassWeeklyLimit(), chatBypassRoutedResponse, nil, nil, nil)
+	claimer := newMemoryFirstRoutedClaimer()
+	svc = proxy.WithDeps(svc, proxy.Deps{Conversation: conversation.Config{FirstRoutedPromptClaimer: claimer}})
+	rec, req, body := chatBypassRequest(t, "/v1/responses", `{"model":"`+bypassRequestedMdl+`","stream":false,"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}]}`)
+	req.Header.Set("X-Weave-Routing-Marker", "off")
+	ctx := context.WithValue(bypassCtx(0.80), requestcontext.APIKeyIDContextKey{}, apiKeyID)
+	ctx = context.WithValue(ctx, requestcontext.InstallationHideTerminalSurfacesContextKey{}, true)
+
+	require.NoError(t, svc.ProxyOpenAIResponses(ctx, body, rec, req))
+
+	assert.Equal(t, 1, fr.routeCalls)
+	require.Equal(t, 2, upstream.calls, "one bypass attempt, then one routed dispatch")
+	assert.Equal(t, []string{apiKeyID, apiKeyID}, claimer.calls, "the bypass attempt and the routed turn each claim")
+	assert.Equal(t, []string{apiKeyID}, claimer.releases, "the undelivered bypass claim is released once, before the routed claim")
+	assert.True(t, claimer.claimed[apiKeyID], "the routed turn holds the claim it delivered")
+	text := gjson.GetBytes(rec.Body.Bytes(), `output.#(type=="message").content.0.text`).String()
+	assert.True(t, strings.HasPrefix(text, translate.FirstRoutedPromptPrefix), "got: %q", text)
+	assert.Contains(t, text, "hi")
+	assert.True(t, strings.HasSuffix(text, translate.FirstRoutedPromptSuffix), "got: %q", text)
+	assert.NotContains(t, rec.Body.String(), "weekly limit exceeded")
 }
 
 // A served Chat bypass keeps the Chat accounting trail (one decision span, one
