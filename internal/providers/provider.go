@@ -196,7 +196,7 @@ func CopyUpstreamHeaders(w http.ResponseWriter, resp *http.Response) {
 	}
 	for k, vs := range resp.Header {
 		canon := http.CanonicalHeaderKey(k)
-		if _, hop := HopByHopHeaders[canon]; hop {
+		if ShouldStripUpstreamHeader(canon) {
 			continue
 		}
 		if _, hop := dynamicHop[canon]; hop {

@@ -99,7 +99,7 @@ func flushUpstreamErrorRendered(w http.ResponseWriter, err error, render func([]
 func copyReplayedErrorHeaders(dst, upstream http.Header, bodyRewritten bool) {
 	for k, vs := range upstream {
 		canon := http.CanonicalHeaderKey(k)
-		if _, hop := providers.HopByHopHeaders[canon]; hop || canon == "Content-Length" {
+		if providers.ShouldStripUpstreamHeader(canon) || canon == "Content-Length" {
 			continue
 		}
 		if bodyRewritten && (canon == "Content-Encoding" || canon == "Content-Type") {
