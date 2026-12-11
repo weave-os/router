@@ -36,6 +36,7 @@ func TestSubscriptionFundingAuthorizationDecisionOrder(t *testing.T) {
 	}
 	creditFallback := func() context.Context { return withClaudeCreditFallback(context.Background()) }
 	openRouterOpus := inference.Target{Provider: providers.ProviderOpenRouter, CatalogID: claudeOpus.CatalogID}
+	openRouterHaiku := inference.Target{Provider: providers.ProviderOpenRouter, CatalogID: catalog.ModelIDClaudeHaiku55.String()}
 	preferringOpenRouter := func(ctx context.Context) context.Context {
 		ctx = context.WithValue(ctx, credentials.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{{Provider: providers.ProviderOpenRouter, Plaintext: []byte("synthetic-byok-key"), FundingPriority: auth.FundingPriorityPlanFirst}})
 		ctx = requestcontext.WithInstallationPreferredProvider(ctx, providers.ProviderOpenRouter)
@@ -80,6 +81,8 @@ func TestSubscriptionFundingAuthorizationDecisionOrder(t *testing.T) {
 		{name: "BYOK-first admits before subscription API authorization", ctx: credentials.WithManagedSubscriptionCandidates(withClaudeCreditFallback(ctxWithExternalKeys(keyFirstAnthropic)), seat(auth.SubscriptionAccountStateActive)), target: claudeOpus},
 		{name: "the preferred provider's own key admits once the plan cannot serve", ctx: preferringOpenRouterAfterPlanFailure(), callCreds: byokCreds, target: openRouterOpus},
 		{name: "the preferred provider's own key admits for a model the plan refused", ctx: context.WithValue(preferringOpenRouter(context.Background()), credentials.SuppressClaudeModelContextKey{}, map[string]struct{}{claudeOpus.CatalogID: {}}), callCreds: byokCreds, target: openRouterOpus},
+		{name: "an explicit custom binding on the preferred provider funds ahead of a usable plan", ctx: context.WithValue(preferringOpenRouter(context.Background()), credentials.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{{Provider: providers.ProviderOpenRouter, Plaintext: []byte("synthetic-byok-key"), FundingPriority: auth.FundingPriorityPlanFirst, ModelAliases: map[string]string{catalog.ModelIDClaudeHaiku55.String(): "synthetic/haiku"}}}), callCreds: byokCreds, target: openRouterHaiku},
+		{name: "without that custom binding a usable plan outranks the preferred key", ctx: preferringOpenRouter(context.Background()), callCreds: byokCreds, target: openRouterHaiku, wantIs: credentials.ErrSubscriptionPoolUnavailable, wantErr: "subscription account pool unavailable: included quota is available or unknown"},
 		{name: "a usable plan outranks the preferred provider's own key", ctx: preferringOpenRouter(context.Background()), callCreds: byokCreds, target: openRouterOpus, wantIs: credentials.ErrSubscriptionPoolUnavailable, wantErr: "subscription account pool unavailable: included quota is available or unknown"},
 		{name: "a preferred provider admits only its own key attempt", ctx: preferringOpenRouter(context.Background()), target: openRouterOpus, wantIs: credentials.ErrSubscriptionPoolUnavailable, wantErr: "subscription account pool unavailable: included quota is available or unknown"},
 		{name: "a preferred provider does not admit a key on another provider", ctx: preferringOpenRouter(context.Background()), callCreds: byokCreds, target: claudeOpus, wantIs: credentials.ErrSubscriptionPoolUnavailable, wantErr: "subscription account pool unavailable: included quota is available or unknown"},
