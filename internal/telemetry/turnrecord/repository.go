@@ -261,6 +261,7 @@ type TelemetryDashboardFact struct {
 	SubscriptionServed     bool
 	DecisionType           string
 	ComparisonRoutingModel string
+	TurnType               string
 	RequestCount           int64
 	InputTokens            int64
 	OutputTokens           int64
