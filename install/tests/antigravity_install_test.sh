@@ -73,7 +73,7 @@ install_with_key rk_antigravity_one || fail "install failed"
 grep -Fq rk_antigravity_one "$launcher" && fail "launcher embeds the router key"
 
 output="$(HOME="$home" PATH="$home/.weave/bin:$test_path" agy --print hi)"
-[ "$output" = "$(printf 'key=rk_antigravity_one\nbase=http://127.0.0.1:9/antigravity\nargs=--settings {"modelProvider":"gemini"} --print hi')" ] \
+[ "$output" = "$(printf 'key=rk_antigravity_one\nbase=http://127.0.0.1:9/v1beta/antigravity\nargs=--settings {"modelProvider":"gemini"} --print hi')" ] \
   || fail "launcher did not exec the real agy with router env: $output"
 
 app_launcher="$home/.weave/bin/antigravity-app"
@@ -86,7 +86,7 @@ else
 fi
 grep -Fq rk_antigravity_one "$app_launcher" && fail "App launcher embeds the router key"
 output="$(HOME="$home" PATH="$linux_bin:$test_path" "$app_launcher" --new-window)"
-[ "$output" = "$(printf 'cloud_code_url=http://127.0.0.1:9/antigravity/k/rk_antigravity_one\nargs=--new-window')" ] \
+[ "$output" = "$(printf 'cloud_code_url=http://127.0.0.1:9/v1beta/antigravity/k/rk_antigravity_one\nargs=--new-window')" ] \
   || fail "App launcher did not start the App with the router Cloud Code URL: $output"
 
 mac_bin="$work/mac-bin"
@@ -94,7 +94,7 @@ mkdir -p "$mac_bin"
 printf '%s\n' '#!/usr/bin/env bash' 'echo Darwin' >"$mac_bin/uname"
 chmod +x "$mac_bin/uname"
 HOME="$home" PATH="$mac_bin:$test_path" "$app_launcher" --env-only || fail "macOS App launcher failed"
-grep -Fxq "setenv CLOUD_CODE_URL http://127.0.0.1:9/antigravity/k/rk_antigravity_one" "$work/launchctl.log" \
+grep -Fxq "setenv CLOUD_CODE_URL http://127.0.0.1:9/v1beta/antigravity/k/rk_antigravity_one" "$work/launchctl.log" \
   || fail "macOS App launcher did not set CLOUD_CODE_URL: $(cat "$work/launchctl.log")"
 
 mv "$app_launcher" "$work/antigravity-app.owned"
@@ -115,7 +115,7 @@ output="$(HOME="$home" PATH="$home/.weave/bin:$test_path" agy)"
 
 run env WEAVE_ROUTER_KEY=rk_antigravity_two bash "$installer" update --antigravity --quiet >/dev/null 2>&1 \
   || fail "update failed"
-grep -Fxq "endpoint='http://127.0.0.1:9/antigravity'" "$launcher" || fail "update replaced the saved endpoint"
+grep -Fxq "endpoint='http://127.0.0.1:9/v1beta/antigravity'" "$launcher" || fail "update replaced the saved endpoint"
 
 run bash "$uninstaller" --antigravity --scope project >/dev/null 2>&1 && fail "project-scope uninstall was accepted"
 [ -e "$launcher" ] || fail "project-scope uninstall removed the user launcher"
@@ -153,7 +153,7 @@ uninstall_on_macos_with_session_url() {
   env -u WEAVE_ROUTER_KEY HOME="$home" PATH="$mac_bin:$test_path" NO_COLOR=1 \
     bash "$uninstaller" --antigravity >/dev/null 2>&1 || fail "macOS uninstall failed"
 }
-uninstall_on_macos_with_session_url http://127.0.0.1:9/antigravity/k/rk_antigravity_mac
+uninstall_on_macos_with_session_url http://127.0.0.1:9/v1beta/antigravity/k/rk_antigravity_mac
 grep -Fxq "unsetenv CLOUD_CODE_URL" "$work/launchctl.log" \
   || fail "macOS uninstall left the installer's CLOUD_CODE_URL without a LaunchAgent: $(cat "$work/launchctl.log")"
 uninstall_on_macos_with_session_url https://other.example/antigravity/k/rk_other
@@ -161,7 +161,7 @@ grep -Fq "unsetenv" "$work/launchctl.log" && fail "macOS uninstall cleared a CLO
 uninstall_sandbox_on_macos_with_session_url() {
   run env WEAVE_ROUTER_KEY="$1" bash "$installer" --antigravity --quiet --non-interactive \
     --dir "$sandbox" --base-url http://127.0.0.1:9 --email dev@example.com >/dev/null 2>&1 || fail "sandbox reinstall failed"
-  printf '%s\n' http://127.0.0.1:9/antigravity/k/"$1" >"$work/session_cloud_code_url"
+  printf '%s\n' http://127.0.0.1:9/v1beta/antigravity/k/"$1" >"$work/session_cloud_code_url"
   : >"$work/launchctl.log"
   env -u WEAVE_ROUTER_KEY HOME="$home" PATH="$mac_bin:$test_path" NO_COLOR=1 \
     bash "$uninstaller" --antigravity --dir "$sandbox" >/dev/null 2>&1 || fail "macOS sandbox uninstall failed"
@@ -173,6 +173,24 @@ install_with_key rk_antigravity_shared || fail "reinstall before shared-key sand
 uninstall_sandbox_on_macos_with_session_url rk_antigravity_shared
 grep -Fq "unsetenv" "$work/launchctl.log" && fail "macOS sandbox uninstall cleared the user install's CLOUD_CODE_URL"
 uninstall_sandbox_on_macos_with_session_url rk_antigravity_sandbox_other
-grep -Fxq "setenv CLOUD_CODE_URL http://127.0.0.1:9/antigravity/k/rk_antigravity_shared" "$work/launchctl.log" \
+grep -Fxq "setenv CLOUD_CODE_URL http://127.0.0.1:9/v1beta/antigravity/k/rk_antigravity_shared" "$work/launchctl.log" \
   || fail "macOS sandbox uninstall did not restore the user install's CLOUD_CODE_URL: $(cat "$work/launchctl.log")"
+# Pre-flight: with no real agy on PATH — only the Weave launcher itself, which a
+# plain `command -v agy` would mistake for the CLI — install must fail before
+# rotating the key, instead of exiting cleanly and leaving agy on Google OAuth.
+noagy_bin="$work/noagy-bin"
+mkdir -p "$noagy_bin"
+cp "$fake_bin/curl" "$noagy_bin/curl"
+chmod +x "$noagy_bin/curl"
+noagy_output="$(env -u XDG_DATA_HOME HOME="$home" PATH="$home/.weave/bin:$noagy_bin:/usr/bin:/bin" NO_COLOR=1 \
+  WEAVE_ROUTER_KEY=rk_should_not_stick bash "$installer" --antigravity --quiet --non-interactive \
+  --base-url http://127.0.0.1:9 --email dev@example.com 2>&1)" \
+  && fail "install without a real agy on PATH succeeded"
+grep -Fq "'agy' not found on PATH" <<<"$noagy_output" \
+  || fail "install without agy did not name the missing CLI: $noagy_output"
+[ "$(cat "$key_file")" = rk_antigravity_shared ] \
+  || fail "install without agy rotated the key before failing the pre-flight check"
+grep -Fxq "endpoint='http://127.0.0.1:9/v1beta/antigravity'" "$launcher" \
+  || fail "install without agy rewrote the launcher before failing the pre-flight check"
+
 echo "antigravity install tests passed"

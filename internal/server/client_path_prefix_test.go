@@ -12,8 +12,10 @@ import (
 )
 
 // Antigravity's User-Agent is the generic google-genai Go SDK, so the
-// installer points its base URL at /antigravity and the prefix is the only
-// signal that names the client.
+// installer points its base URL at /v1beta/antigravity and the prefix is the
+// only signal that names the client. The segment rides under /v1beta because
+// the hosted edge forwards /v1beta/* to this backend but not /antigravity/*
+// (#3057); the bare /antigravity prefix is the pre-carrier launcher shape.
 func TestClientPathPrefixesIdentifyAntigravity(t *testing.T) {
 	for _, test := range []struct {
 		name, path, xApp                      string
@@ -24,6 +26,8 @@ func TestClientPathPrefixesIdentifyAntigravity(t *testing.T) {
 		{name: "unprefixed path untouched", path: "/v1beta/models/m:generateContent", wantPath: "/v1beta/models/m:generateContent", wantClientApp: requestcontext.ClientAppGeminiCLI},
 		{name: "cloud code rpc without antigravity prefix untouched", path: "/v1internal:loadCodeAssist", wantPath: "/v1internal:loadCodeAssist", wantClientApp: requestcontext.ClientAppGeminiCLI},
 		{name: "lookalike prefix untouched", path: "/antigravityx/v1beta/models/m:generateContent", wantPath: "/antigravityx/v1beta/models/m:generateContent", wantClientApp: requestcontext.ClientAppGeminiCLI},
+		{name: "v1beta carrier prefix", path: "/v1beta/antigravity/v1beta/models/gemini-3.1-pro-preview:streamGenerateContent?alt=sse", wantPath: "/v1beta/models/gemini-3.1-pro-preview:streamGenerateContent", wantRawQuery: "alt=sse", wantClientApp: requestcontext.ClientAppAntigravity},
+		{name: "v1beta carrier lookalike untouched", path: "/v1beta/antigravityx/v1beta/models/m:generateContent", wantPath: "/v1beta/antigravityx/v1beta/models/m:generateContent", wantClientApp: requestcontext.ClientAppGeminiCLI},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var gotPath, gotRawQuery, gotClientApp string
@@ -57,6 +61,8 @@ func TestClientPathPrefixesMoveAntigravityPathKeyToHeader(t *testing.T) {
 		{name: "cloud code resource path", path: "/antigravity/k/rk_path_key/v1internal/cascadeNuxes?page_size=1000", wantPath: "/v1internal/cascadeNuxes", wantRawQuery: "page_size=1000", wantKey: "rk_path_key"},
 		{name: "empty key segment untouched", path: "/antigravity/k//v1internal:loadCodeAssist", wantPath: "/k//v1internal:loadCodeAssist"},
 		{name: "key without a following path", path: "/antigravity/k/rk_path_key", wantPath: "/", wantKey: "rk_path_key"},
+		{name: "v1beta carrier path key", path: "/v1beta/antigravity/k/rk_path_key/v1internal:loadCodeAssist", wantPath: "/v1internal/rpc/loadCodeAssist", wantKey: "rk_path_key"},
+		{name: "v1beta carrier cloud code resource path", path: "/v1beta/antigravity/k/rk_path_key/v1internal/cascadeNuxes?page_size=1000", wantPath: "/v1internal/cascadeNuxes", wantRawQuery: "page_size=1000", wantKey: "rk_path_key"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var gotPath, gotRawQuery, gotRequestURI, gotKey, gotClientApp string

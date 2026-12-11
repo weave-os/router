@@ -303,7 +303,7 @@ The Antigravity CLI (`agy`) reads its Gemini API key and base URL only from the 
 
 | Path | What it does |
 | --- | --- |
-| `~/.weave/bin/agy` | Runs the next `agy` on `PATH` with `GEMINI_API_KEY` from the key file, `GOOGLE_GEMINI_BASE_URL=<router>/antigravity` and `--settings '{"modelProvider":"gemini"}'`. A user-owned file at this path is never overwritten. |
+| `~/.weave/bin/agy` | Runs the next `agy` on `PATH` with `GEMINI_API_KEY` from the key file, `GOOGLE_GEMINI_BASE_URL=<router>/v1beta/antigravity` and `--settings '{"modelProvider":"gemini"}'`. The segment rides under `/v1beta` because the hosted edge forwards `/v1beta/*` to the router backend but not `/antigravity/*`; the backend strips it and tags the client. A user-owned file at this path is never overwritten. |
 | `~/.weave/antigravity/router_key` | The router key, mode `0600`. Re-running the installer rotates it in place. |
 
 The Antigravity App and IDE sign in with Google and are not routed by this launcher.
