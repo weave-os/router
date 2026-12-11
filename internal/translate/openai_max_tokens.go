@@ -15,14 +15,27 @@ func isThirdPartyOpenAICompat(provider string) bool {
 		provider != providers.ProviderOpenAIGateway
 }
 
+func effectiveRewrittenMaxTokens(maxTokens, maxComp gjson.Result) (int64, bool) {
+	comp := maxComp.Int()
+	if maxTokens.Type != gjson.Number {
+		return comp, true
+	}
+	cur := maxTokens.Int()
+	if comp > 0 && (cur <= 0 || comp < cur) {
+		return comp, true
+	}
+	return 0, false
+}
+
 func resolveOpenAIMaxTokenOverrides(body []byte, opts EmitOptions, supportsReasoning bool, ov *EmitOverrides) {
-	hasMaxTokens := gjson.GetBytes(body, "max_tokens").Exists()
+	maxTokens := gjson.GetBytes(body, "max_tokens")
+	hasMaxTokens := maxTokens.Exists()
 	maxComp := gjson.GetBytes(body, "max_completion_tokens")
 	hasMaxComp := maxComp.Exists()
 
 	if hasMaxTokens && supportsReasoning {
 		if !hasMaxComp {
-			val := gjson.GetBytes(body, "max_tokens").Int()
+			val := maxTokens.Int()
 			ov.SetMaxCompletionTokens = &val
 		}
 		ov.DeleteKeys = append(ov.DeleteKeys, "max_tokens")
@@ -30,8 +43,7 @@ func resolveOpenAIMaxTokenOverrides(body []byte, opts EmitOptions, supportsReaso
 
 	rewriteMaxComp := hasMaxComp && !supportsReasoning && isThirdPartyOpenAICompat(opts.TargetProvider) && maxComp.Type == gjson.Number
 	if rewriteMaxComp {
-		if !hasMaxTokens {
-			val := maxComp.Int()
+		if val, set := effectiveRewrittenMaxTokens(maxTokens, maxComp); set {
 			ov.SetMaxTokens = &val
 		}
 		ov.DeleteKeys = append(ov.DeleteKeys, "max_completion_tokens")

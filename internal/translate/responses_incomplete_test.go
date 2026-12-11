@@ -249,4 +249,168 @@ func TestPrepareOpenAI_MaxCompletionTokensForNonReasoningChatUpstreams(t *testin
 		assert.Equal(t, int64(64), gjson.GetBytes(prep.Body, "max_completion_tokens").Int())
 		assert.False(t, gjson.GetBytes(prep.Body, "max_tokens").Exists())
 	})
+
+	t.Run("null max_tokens with max_completion_tokens rewrites cleanly", func(t *testing.T) {
+		nullEnv, err := translate.ParseOpenAI([]byte(`{"model":"deepseek/deepseek-v4-pro","messages":[{"role":"user","content":"hi"}],"max_tokens":null,"max_completion_tokens":256}`))
+		require.NoError(t, err)
+		prep, err := nullEnv.PrepareOpenAI(http.Header{}, translate.EmitOptions{
+			TargetModel:    "deepseek/deepseek-v4-pro",
+			TargetProvider: providers.ProviderOpenRouter,
+			Capabilities:   router.Lookup("deepseek/deepseek-v4-pro"),
+		})
+		require.NoError(t, err)
+		assert.Equal(t, gjson.Number, gjson.GetBytes(prep.Body, "max_tokens").Type)
+		assert.Equal(t, int64(256), gjson.GetBytes(prep.Body, "max_tokens").Int())
+		assert.False(t, gjson.GetBytes(prep.Body, "max_completion_tokens").Exists())
+	})
+
+	t.Run("both numeric uses stricter cap when max_completion_tokens is greater", func(t *testing.T) {
+		bothEnv, err := translate.ParseOpenAI([]byte(`{"model":"deepseek/deepseek-v4-pro","messages":[{"role":"user","content":"hi"}],"max_tokens":128,"max_completion_tokens":256}`))
+		require.NoError(t, err)
+		prep, err := bothEnv.PrepareOpenAI(http.Header{}, translate.EmitOptions{
+			TargetModel:    "deepseek/deepseek-v4-pro",
+			TargetProvider: providers.ProviderOpenRouter,
+			Capabilities:   router.Lookup("deepseek/deepseek-v4-pro"),
+		})
+		require.NoError(t, err)
+		assert.Equal(t, int64(128), gjson.GetBytes(prep.Body, "max_tokens").Int())
+		assert.False(t, gjson.GetBytes(prep.Body, "max_completion_tokens").Exists())
+	})
+
+	t.Run("both numeric uses stricter cap when max_completion_tokens is smaller", func(t *testing.T) {
+		bothEnv, err := translate.ParseOpenAI([]byte(`{"model":"deepseek/deepseek-v4-pro","messages":[{"role":"user","content":"hi"}],"max_tokens":512,"max_completion_tokens":128}`))
+		require.NoError(t, err)
+		prep, err := bothEnv.PrepareOpenAI(http.Header{}, translate.EmitOptions{
+			TargetModel:    "deepseek/deepseek-v4-pro",
+			TargetProvider: providers.ProviderOpenRouter,
+			Capabilities:   router.Lookup("deepseek/deepseek-v4-pro"),
+		})
+		require.NoError(t, err)
+		assert.Equal(t, int64(128), gjson.GetBytes(prep.Body, "max_tokens").Int())
+		assert.False(t, gjson.GetBytes(prep.Body, "max_completion_tokens").Exists())
+	})
+}
+
+func TestResponsesWriter_LengthTruncatedNonStreamingOmitsBadgeOnlyMessage(t *testing.T) {
+	const badge = "Routed to deepseek/deepseek-v4-pro\n\n"
+	const footer = "\n\n_Weave Router feedback:_ `$rf +` good"
+
+	t.Run("reasoning-only length omits badge and footer", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		w := translate.NewResponsesWriter(rec, "deepseek/deepseek-v4-pro")
+		w.SetBadgeText(badge)
+		w.SetFooterText(footer)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+
+		_, err := w.Write([]byte(`{"id":"chatcmpl-1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":null,"reasoning_content":"Thinking..."},"finish_reason":"length"}],"usage":{"prompt_tokens":15,"completion_tokens":64,"total_tokens":79}}`))
+		require.NoError(t, err)
+		require.NoError(t, w.Finalize())
+
+		resp := gjson.ParseBytes(rec.Body.Bytes())
+		assert.Equal(t, "incomplete", resp.Get("status").String())
+		assert.Equal(t, "max_output_tokens", resp.Get("incomplete_details.reason").String())
+		output := resp.Get("output").Array()
+		require.Len(t, output, 1)
+		assert.Equal(t, "reasoning", output[0].Get("type").String())
+		assert.NotContains(t, rec.Body.String(), "Routed to deepseek")
+		assert.NotContains(t, rec.Body.String(), "Weave Router feedback")
+	})
+
+	t.Run("hidden reasoning length emits empty output without badge", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		w := translate.NewResponsesWriter(rec, "deepseek/deepseek-v4-pro")
+		w.SetBadgeText(badge)
+		w.SetFooterText(footer)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+
+		_, err := w.Write([]byte(`{"id":"chatcmpl-2","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":null},"finish_reason":"length"}],"usage":{"prompt_tokens":15,"completion_tokens":64,"total_tokens":79}}`))
+		require.NoError(t, err)
+		require.NoError(t, w.Finalize())
+
+		resp := gjson.ParseBytes(rec.Body.Bytes())
+		assert.Equal(t, "incomplete", resp.Get("status").String())
+		assert.Empty(t, resp.Get("output").Array())
+		assert.NotContains(t, rec.Body.String(), "Routed to deepseek")
+	})
+
+	t.Run("partial text length keeps badge without footer", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		w := translate.NewResponsesWriter(rec, "deepseek/deepseek-v4-pro")
+		w.SetBadgeText(badge)
+		w.SetFooterText(footer)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+
+		_, err := w.Write([]byte(`{"id":"chatcmpl-3","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"Partial answer"},"finish_reason":"length"}],"usage":{"prompt_tokens":15,"completion_tokens":64,"total_tokens":79}}`))
+		require.NoError(t, err)
+		require.NoError(t, w.Finalize())
+
+		resp := gjson.ParseBytes(rec.Body.Bytes())
+		assert.Equal(t, "incomplete", resp.Get("status").String())
+		output := resp.Get("output").Array()
+		require.Len(t, output, 1)
+		assert.Equal(t, "message", output[0].Get("type").String())
+		assert.Equal(t, badge+"Partial answer", output[0].Get("content.0.text").String())
+	})
+}
+
+func TestResponsesWriter_LengthTruncatedStreamingOmitsBadgeOnlyMessage(t *testing.T) {
+	const badge = "Routed to deepseek/deepseek-v4-pro\n\n"
+	const footer = "\n\n_Weave Router feedback:_ `$rf +` good"
+
+	t.Run("reasoning-only length omits badge-only message", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		w := translate.NewResponsesWriter(rec, "deepseek/deepseek-v4-pro")
+		w.SetBadgeText(badge)
+		w.SetFooterText(footer)
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+
+		for _, chunk := range []string{
+			`data: {"choices":[{"index":0,"delta":{"reasoning_content":"Step 1."},"finish_reason":null}]}` + "\n\n",
+			`data: {"choices":[{"index":0,"delta":{},"finish_reason":"length"}],"usage":{"prompt_tokens":12,"completion_tokens":64,"total_tokens":76}}` + "\n\n",
+			"data: [DONE]\n\n",
+		} {
+			_, err := w.Write([]byte(chunk))
+			require.NoError(t, err)
+		}
+		require.NoError(t, w.Finalize())
+
+		assert.NotContains(t, rec.Body.String(), "Routed to deepseek")
+		assert.NotContains(t, rec.Body.String(), "Weave Router feedback")
+		events := parseSSEEvents(t, rec.Body.Bytes())
+		final := events[len(events)-1]
+		assert.Equal(t, "response.incomplete", final["type"])
+		resp := mustAs[map[string]any](t, final["response"])
+		output := mustAs[[]any](t, resp["output"])
+		require.Len(t, output, 1)
+		assert.Equal(t, "reasoning", mustAs[map[string]any](t, output[0])["type"])
+	})
+
+	t.Run("empty length omits badge-only message", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		w := translate.NewResponsesWriter(rec, "deepseek/deepseek-v4-pro")
+		w.SetBadgeText(badge)
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+
+		for _, chunk := range []string{
+			`data: {"choices":[{"index":0,"delta":{},"finish_reason":"length"}],"usage":{"prompt_tokens":12,"completion_tokens":64,"total_tokens":76}}` + "\n\n",
+			"data: [DONE]\n\n",
+		} {
+			_, err := w.Write([]byte(chunk))
+			require.NoError(t, err)
+		}
+		require.NoError(t, w.Finalize())
+
+		assert.NotContains(t, rec.Body.String(), "Routed to deepseek")
+		events := parseSSEEvents(t, rec.Body.Bytes())
+		final := events[len(events)-1]
+		assert.Equal(t, "response.incomplete", final["type"])
+		resp := mustAs[map[string]any](t, final["response"])
+		output := mustAs[[]any](t, resp["output"])
+		assert.Empty(t, output)
+	})
 }

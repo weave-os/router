@@ -197,3 +197,165 @@ func TestPrepareOpenAI_AnthropicNoCacheControl_StaysFlatOnOpenRouter(t *testing.
 	assert.Equal(t, gjson.String, msgs[2].Get("content").Type)
 	assert.Equal(t, "Plain assistant block.", msgs[2].Get("content").String())
 }
+
+func TestPrepareOpenAI_AnthropicCacheControl_SanitizesFirstPartyFieldsOnOpenRouter(t *testing.T) {
+	body := []byte(`{
+		"model": "claude-opus-4-7",
+		"max_tokens": 512,
+		"system": [
+			{"type": "text", "text": "System prompt.", "cache_control": {"type": "ephemeral", "ttl": "1h", "scope": "global", "evict_on_complete": true}}
+		],
+		"messages": [
+			{
+				"role": "user",
+				"content": [
+					{"type": "text", "text": "User prompt.", "cache_control": {"type": "ephemeral", "scope": "org", "evict_on_complete": false, "unknown_field": 123}},
+					{"type": "image", "source": {"type": "url", "url": "https://example.com/img.png"}, "cache_control": {"type": "ephemeral", "ttl": "5m", "scope": "global", "evict_on_complete": true}},
+					{"type": "text", "text": "Invalid type block.", "cache_control": {"type": "persistent"}}
+				]
+			},
+			{
+				"role": "assistant",
+				"content": [
+					{"type": "text", "text": "Assistant reply.", "cache_control": {"type": "ephemeral", "ttl": "invalid", "scope": "global"}}
+				]
+			}
+		]
+	}`)
+	env, err := translate.ParseAnthropic(body)
+	require.NoError(t, err)
+
+	prep, err := env.PrepareOpenAI(http.Header{}, translate.EmitOptions{
+		TargetModel:    "deepseek/deepseek-v4-pro",
+		TargetProvider: providers.ProviderOpenRouter,
+		Capabilities:   router.Lookup("deepseek/deepseek-v4-pro"),
+	})
+	require.NoError(t, err)
+
+	assert.NotContains(t, string(prep.Body), `"scope"`)
+	assert.NotContains(t, string(prep.Body), `"evict_on_complete"`)
+	assert.NotContains(t, string(prep.Body), `"unknown_field"`)
+
+	msgs := gjson.GetBytes(prep.Body, "messages").Array()
+	require.Len(t, msgs, 3)
+
+	sysCC := msgs[0].Get("content.0.cache_control")
+	assert.Equal(t, `{"type":"ephemeral","ttl":"1h"}`, sysCC.Raw)
+
+	userParts := msgs[1].Get("content").Array()
+	require.Len(t, userParts, 3)
+	assert.Equal(t, `{"type":"ephemeral"}`, userParts[0].Get("cache_control").Raw)
+	assert.Equal(t, `{"type":"ephemeral","ttl":"5m"}`, userParts[1].Get("cache_control").Raw)
+	assert.False(t, userParts[2].Get("cache_control").Exists())
+
+	asstCC := msgs[2].Get("content.0.cache_control")
+	assert.Equal(t, `{"type":"ephemeral"}`, asstCC.Raw)
+}
+
+func TestPrepareOpenAI_AnthropicCacheControl_ToolResultPreservedOnOpenRouter(t *testing.T) {
+	body := []byte(`{
+		"model": "claude-opus-4-7",
+		"max_tokens": 512,
+		"messages": [
+			{
+				"role": "assistant",
+				"content": [
+					{"type": "tool_use", "id": "toolu_1", "name": "read_file", "input": {"path": "a.go"}},
+					{"type": "tool_use", "id": "toolu_2", "name": "read_file", "input": {"path": "b.go"}},
+					{"type": "tool_use", "id": "toolu_3", "name": "read_file", "input": {"path": "c.go"}},
+					{"type": "tool_use", "id": "toolu_4", "name": "read_file", "input": {"path": "empty.go"}}
+				]
+			},
+			{
+				"role": "user",
+				"content": [
+					{"type": "tool_result", "tool_use_id": "toolu_1", "content": "string tool output", "cache_control": {"type": "ephemeral", "scope": "global"}},
+					{
+						"type": "tool_result",
+						"tool_use_id": "toolu_2",
+						"content": [
+							{"type": "text", "text": "part one"},
+							{"type": "text", "text": "part two", "cache_control": {"type": "ephemeral", "ttl": "1h", "evict_on_complete": true}}
+						]
+					},
+					{
+						"type": "tool_result",
+						"tool_use_id": "toolu_3",
+						"content": [
+							{"type": "text", "text": "chunk a"},
+							{"type": "text", "text": "chunk b"}
+						],
+						"cache_control": {"type": "ephemeral"}
+					},
+					{"type": "tool_result", "tool_use_id": "toolu_4", "content": "", "cache_control": {"type": "ephemeral"}}
+				]
+			}
+		]
+	}`)
+	env, err := translate.ParseAnthropic(body)
+	require.NoError(t, err)
+
+	t.Run("OpenRouter preserves sanitized cache_control on tool_result", func(t *testing.T) {
+		prep, err := env.PrepareOpenAI(http.Header{}, translate.EmitOptions{
+			TargetModel:    "deepseek/deepseek-v4-pro",
+			TargetProvider: providers.ProviderOpenRouter,
+			Capabilities:   router.Lookup("deepseek/deepseek-v4-pro"),
+		})
+		require.NoError(t, err)
+
+		assert.NotContains(t, string(prep.Body), `"scope"`)
+		assert.NotContains(t, string(prep.Body), `"evict_on_complete"`)
+
+		msgs := gjson.GetBytes(prep.Body, "messages").Array()
+		require.Len(t, msgs, 5)
+
+		tool1 := msgs[1]
+		assert.Equal(t, "tool", tool1.Get("role").String())
+		require.True(t, tool1.Get("content").IsArray())
+		require.Len(t, tool1.Get("content").Array(), 1)
+		assert.Equal(t, "string tool output", tool1.Get("content.0.text").String())
+		assert.Equal(t, `{"type":"ephemeral"}`, tool1.Get("content.0.cache_control").Raw)
+
+		tool2 := msgs[2]
+		assert.Equal(t, "tool", tool2.Get("role").String())
+		require.True(t, tool2.Get("content").IsArray())
+		parts2 := tool2.Get("content").Array()
+		require.Len(t, parts2, 2)
+		assert.Equal(t, "part one", parts2[0].Get("text").String())
+		assert.False(t, parts2[0].Get("cache_control").Exists())
+		assert.Equal(t, "part two", parts2[1].Get("text").String())
+		assert.Equal(t, `{"type":"ephemeral","ttl":"1h"}`, parts2[1].Get("cache_control").Raw)
+
+		tool3 := msgs[3]
+		assert.Equal(t, "tool", tool3.Get("role").String())
+		require.True(t, tool3.Get("content").IsArray())
+		parts3 := tool3.Get("content").Array()
+		require.Len(t, parts3, 2)
+		assert.Equal(t, "chunk a", parts3[0].Get("text").String())
+		assert.False(t, parts3[0].Get("cache_control").Exists())
+		assert.Equal(t, "chunk b", parts3[1].Get("text").String())
+		assert.Equal(t, `{"type":"ephemeral"}`, parts3[1].Get("cache_control").Raw)
+
+		tool4 := msgs[4]
+		assert.Equal(t, "tool", tool4.Get("role").String())
+		assert.Equal(t, gjson.String, tool4.Get("content").Type)
+		assert.Equal(t, "", tool4.Get("content").String())
+	})
+
+	t.Run("non-OpenRouter flattens tool_result to plain string", func(t *testing.T) {
+		prep, err := env.PrepareOpenAI(http.Header{}, translate.EmitOptions{
+			TargetModel:    "deepseek/deepseek-v4-pro",
+			TargetProvider: providers.ProviderFireworks,
+			Capabilities:   router.Lookup("deepseek/deepseek-v4-pro"),
+		})
+		require.NoError(t, err)
+
+		assert.NotContains(t, string(prep.Body), "cache_control")
+		msgs := gjson.GetBytes(prep.Body, "messages").Array()
+		require.Len(t, msgs, 5)
+		assert.Equal(t, gjson.String, msgs[1].Get("content").Type)
+		assert.Equal(t, "string tool output", msgs[1].Get("content").String())
+		assert.Equal(t, gjson.String, msgs[2].Get("content").Type)
+		assert.Equal(t, "part one\npart two", msgs[2].Get("content").String())
+	})
+}

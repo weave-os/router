@@ -1863,7 +1863,7 @@ func (t *ResponsesWriter) translateChunk(raw []byte) error {
 			}
 			return emptyCompletionOpenAIError()
 		}
-		if err := t.ensureBadgeItem(); err != nil {
+		if err := t.ensureFinishBadge(); err != nil {
 			return err
 		}
 		if err := t.closeOpenItems(); err != nil {
@@ -2312,12 +2312,9 @@ func chatCompletionToResponse(body []byte, responseID, model string, createdAt i
 	if reasoning := chatDeltaReasoning(choice); reasoning != "" {
 		output = append(output, reasoningOutputItem(newResponsesID(routerReasoningItemIDPrefix), reasoning))
 	}
-	text := badge
-	text += chatContentText(choice.Get("content"))
+	contentText := chatContentText(choice.Get("content"))
 	calls, _ := acceptedChatToolCallsWithMappings(choice.Get("tool_calls"), nil, false, mappings)
-	if footer != "" && len(calls) == 0 && !feedbackFooterPattern.MatchString(text) {
-		text += footer
-	}
+	text := formatNonStreamingResponseText(badge, contentText, footer, root.Get("choices.0.finish_reason").Str, len(calls))
 	if text != "" {
 		output = append(output, map[string]any{
 			"id":     newResponsesID("msg"),

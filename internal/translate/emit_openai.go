@@ -441,19 +441,6 @@ func buildOpenAIToolCall(block gjson.Result) string {
 	return string(inner.Bytes())
 }
 
-func buildOpenAIToolResultMessage(block gjson.Result) string {
-	inner := newJSONWriter()
-	inner.Obj()
-	inner.Key("role")
-	inner.Str("tool")
-	inner.Key("tool_call_id")
-	inner.Str(clampOpenAIToolCallID(block.Get("tool_use_id").String()))
-	inner.Key("content")
-	inner.Str(toolResultContentGJSON(block.Get("content")))
-	inner.EndObj()
-	return string(inner.Bytes())
-}
-
 func buildOpenAIImagePart(block gjson.Result, preserveCacheControl bool) string {
 	src := block.Get("source")
 	if !src.Exists() {
@@ -487,11 +474,9 @@ func buildOpenAIImagePart(block gjson.Result, preserveCacheControl bool) string 
 		return ""
 	}
 	inner.EndObj()
-	if preserveCacheControl {
-		if cc := block.Get("cache_control"); cc.Exists() && cc.IsObject() {
-			inner.Key("cache_control")
-			inner.Raw(cc.Raw)
-		}
+	if cc := extractCacheControlRaw(block, preserveCacheControl); cc != "" {
+		inner.Key("cache_control")
+		inner.Raw(cc)
 	}
 	inner.EndObj()
 	return string(inner.Bytes())

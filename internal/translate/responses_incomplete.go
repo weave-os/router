@@ -25,6 +25,24 @@ func (t *ResponsesWriter) shouldRejectEmptyStream() bool {
 	return !t.hasUpstreamOutput && t.finishReason != chatFinishReasonLength
 }
 
+func (t *ResponsesWriter) ensureFinishBadge() error {
+	if !t.hasUpstreamOutput {
+		return nil
+	}
+	return t.ensureBadgeItem()
+}
+
+func formatNonStreamingResponseText(badge, contentText, footer, finishReason string, callCount int) string {
+	if contentText == "" && callCount == 0 {
+		return ""
+	}
+	text := badge + contentText
+	if footer != "" && callCount == 0 && finishReason != chatFinishReasonLength && !feedbackFooterPattern.MatchString(text) {
+		text += footer
+	}
+	return text
+}
+
 func (t *ResponsesWriter) canEmitDoneTerminal() bool {
 	return t.lifecycle.OutputStarted() || t.finishReason == chatFinishReasonLength
 }

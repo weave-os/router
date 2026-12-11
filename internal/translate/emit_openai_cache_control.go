@@ -16,10 +16,22 @@ func extractCacheControlRaw(block gjson.Result, preserve bool) string {
 		return ""
 	}
 	cc := block.Get("cache_control")
-	if cc.Exists() && cc.IsObject() {
-		return cc.Raw
+	if !cc.Exists() || !cc.IsObject() {
+		return ""
 	}
-	return ""
+	if typ := cc.Get("type"); typ.Type != gjson.String || typ.String() != "ephemeral" {
+		return ""
+	}
+	jw := newJSONWriter()
+	jw.Obj()
+	jw.Key("type")
+	jw.Str("ephemeral")
+	if ttl := cc.Get("ttl"); ttl.Type == gjson.String && (ttl.String() == anthropicCacheTTLWire5m || ttl.String() == anthropicCacheTTLWire1h) {
+		jw.Key("ttl")
+		jw.Str(ttl.String())
+	}
+	jw.EndObj()
+	return string(jw.Bytes())
 }
 
 func collectAnthropicSystemParts(system gjson.Result) ([]cachedTextPart, bool) {
@@ -198,6 +210,75 @@ func buildOpenAITextPart(block gjson.Result, preserveCacheControl bool) string {
 	return string(inner.Bytes())
 }
 
+func collectToolResultArrayParts(content gjson.Result, outerCC string) ([]cachedTextPart, bool) {
+	if !content.IsArray() {
+		return nil, false
+	}
+	var parts []cachedTextPart
+	hasCC := false
+	content.ForEach(func(_, inner gjson.Result) bool {
+		if inner.Get("type").String() != "text" {
+			return true
+		}
+		text := inner.Get("text").String()
+		if text == "" {
+			return true
+		}
+		cc := extractCacheControlRaw(inner, true)
+		if cc != "" {
+			hasCC = true
+		}
+		parts = append(parts, cachedTextPart{text: text, cacheControl: cc})
+		return true
+	})
+	if len(parts) == 0 {
+		return nil, false
+	}
+	if outerCC != "" {
+		if parts[len(parts)-1].cacheControl == "" {
+			parts[len(parts)-1].cacheControl = outerCC
+		}
+		hasCC = true
+	}
+	return parts, hasCC
+}
+
+func collectToolResultCachedParts(block gjson.Result, preserveCacheControl bool) ([]cachedTextPart, bool) {
+	if !preserveCacheControl {
+		return nil, false
+	}
+	outerCC := extractCacheControlRaw(block, true)
+	content := block.Get("content")
+	switch content.Type {
+	case gjson.String:
+		if outerCC == "" || content.String() == "" {
+			return nil, false
+		}
+		return []cachedTextPart{{text: content.String(), cacheControl: outerCC}}, true
+	case gjson.JSON:
+		return collectToolResultArrayParts(content, outerCC)
+	default:
+		return nil, false
+	}
+}
+
+func buildOpenAIToolResultMessage(block gjson.Result, preserveCacheControl bool) string {
+	inner := newJSONWriter()
+	inner.Obj()
+	inner.Key("role")
+	inner.Str("tool")
+	inner.Key("tool_call_id")
+	inner.Str(clampOpenAIToolCallID(block.Get("tool_use_id").String()))
+	inner.Key("content")
+	if parts, ok := collectToolResultCachedParts(block, preserveCacheControl); ok {
+		writeCachedTextPartsArray(inner, parts)
+	} else {
+		inner.Str(toolResultContentGJSON(block.Get("content")))
+	}
+	inner.EndObj()
+	return string(inner.Bytes())
+}
+
 func writeOpenAIUserFromAnthropicWithCacheControl(jw *jsonWriter, msg gjson.Result, preserveCacheControl bool) {
 	content := msg.Get("content")
 	switch content.Type {
@@ -223,7 +304,7 @@ func writeOpenAIUserFromAnthropicWithCacheControl(jw *jsonWriter, msg gjson.Resu
 	content.ForEach(func(_, block gjson.Result) bool {
 		switch block.Get("type").String() {
 		case "tool_result":
-			toolResultRaws = append(toolResultRaws, buildOpenAIToolResultMessage(block))
+			toolResultRaws = append(toolResultRaws, buildOpenAIToolResultMessage(block, preserveCacheControl))
 			block.Get("content").ForEach(func(_, inner gjson.Result) bool {
 				if inner.Get("type").String() == "image" {
 					if part := buildOpenAIImagePart(inner, preserveCacheControl); part != "" {
