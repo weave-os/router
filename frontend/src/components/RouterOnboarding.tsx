@@ -436,9 +436,7 @@ function InstalledCommandsCard({
     <div className="flex w-full flex-col gap-2 rounded-lg border border-border bg-card/50 p-4">
       <div className="flex items-baseline justify-between gap-2">
         <Text className="text-xs font-medium">Included {kind}</Text>
-        <Text className="text-2xs text-muted-foreground">
-          Run inside {harnessLabel} · zero LLM cost
-        </Text>
+        <Text className="text-2xs text-muted-foreground">Run inside {harnessLabel}</Text>
       </div>
       <dl className="grid grid-cols-1 gap-x-4 gap-y-1.5 sm:grid-cols-2">
         {items.map(item => (

@@ -6813,7 +6813,7 @@ print_installed_skills_onboarding() {
     client="Codex"
   fi
   printf "\n"
-  printf "%sInstalled %s%s (run inside %s, zero LLM cost):\n" "$C_BOLD" "$label" "$C_RESET" "$client"
+  printf "%sInstalled %s%s (run inside %s):\n" "$C_BOLD" "$label" "$C_RESET" "$client"
   printf "  %-28s %s\n" "${prefix}router-help" "Show all router $label and dashboard link"
   printf "  %-28s %s\n" "${prefix}router-status" "Check if routing is on/off and view session status"
   printf "  %-28s %s\n" "${prefix}router-on / ${prefix}router-off" "Turn Weave Router on or off (takes effect next launch)"
