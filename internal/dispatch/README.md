@@ -72,11 +72,11 @@ fails with `ErrTargetMismatch` before any upstream I/O.
   executor deadline.
 - Every other error keeps the executor's default schedule.
 
-`ThrottleLedger` records policy decisions for the per-turn completion log.
-It observes the policy's decision before the executor checks whether the
-requested wait fits the deadline. It exists only while the
-`transient_rate_limit` flag is on. A nil ledger adds no log fields and returns
-a nil `RetryDelay`, so the executor keeps its default schedule.
+For `Retry-After`, `ThrottleLedger` records delays accepted by `ThrottlePolicy`
+for the per-turn completion log before the executor checks whether they fit the
+remaining retry budget. The ledger exists only while the `transient_rate_limit`
+flag is on. A nil ledger adds no log fields and returns a nil `RetryDelay`, so
+the executor keeps its default schedule.
 
 ## Response writers
 
