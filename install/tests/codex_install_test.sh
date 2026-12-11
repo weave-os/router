@@ -363,6 +363,31 @@ with open(sys.argv[1], "rb") as config_file:
     assert tomllib.load(config_file)["developer_instructions"] == 'model_provider = "weave"\n'
 PY
 
+# An escaped quote inside a """ string is text: it does not end the string.
+cat >"$config" <<'TOML'
+developer_instructions = """
+say \""" hi
+"""
+model_provider = "ollama"
+TOML
+run_hosted_install
+grep -qx 'model_provider = "ollama"' "$saved_provider" \
+  || fail "install missed the user's provider after an escaped quote in a multi-line string"
+run_uninstall
+assert_top_level_setting model_provider ollama
+run_hosted_install
+{ printf '%s\n' 'developer_instructions = """' 'say \""" hi' 'model_provider = "weave"' '"""'; grep -v '^developer_instructions\|^say \|^"""$' "$config"; } >"$work/ml.toml"
+mv "$work/ml.toml" "$config"
+run_uninstall
+assert_top_level_setting model_provider ollama
+python3 - "$config" <<'PY' || fail "uninstall changed a multi-line string holding an escaped quote"
+import sys
+import tomllib
+
+with open(sys.argv[1], "rb") as config_file:
+    assert tomllib.load(config_file)["developer_instructions"] == 'say """ hi\nmodel_provider = "weave"\n'
+PY
+
 # A symlink where the saved provider goes stops the install before it touches
 # the user's provider.
 printf '%s\n' 'model_provider = "ollama"' >"$config"

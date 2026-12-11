@@ -607,8 +607,17 @@ WEAVE_CODEX_OWNED_PROVIDER_RE='^[[:space:]]*model_provider[[:space:]]*=[[:space:
 # multi-line strings, so text there is never taken for a setting. A line opens
 # one only when a """ or ''' in its code is left unclosed: comments and
 # one-line strings are skipped, so triple quotes inside them open nothing.
+# toml_string_end finds where such a string closes, passing over escapes like
+# \""" in a """ string, which TOML reads as text.
 WEAVE_TOML_MULTILINE_AWK='
-function toml_string_opened(text,   i, c, delim, at) {
+function toml_string_end(text, delim,   i) {
+  for (i = 1; i <= length(text); i++) {
+    if (delim == "\"\"\"" && substr(text, i, 1) == "\\") { i++; continue }
+    if (substr(text, i, 3) == delim) return i + 3
+  }
+  return 0
+}
+function toml_string_opened(text,   i, c, delim, end) {
   i = 1
   while (i <= length(text)) {
     c = substr(text, i, 1)
@@ -616,9 +625,9 @@ function toml_string_opened(text,   i, c, delim, at) {
     if (c == "\"" || c == "\047") {
       delim = c c c
       if (substr(text, i, 3) == delim) {
-        at = index(substr(text, i + 3), delim)
-        if (at == 0) return delim
-        i += at + 5
+        end = toml_string_end(substr(text, i + 3), delim)
+        if (end == 0) return delim
+        i += end + 2
         continue
       }
       for (i++; i <= length(text) && substr(text, i, 1) != c; i++) {
@@ -628,11 +637,6 @@ function toml_string_opened(text,   i, c, delim, at) {
     i++
   }
   return ""
-}
-function toml_delimiters(text, delim,   n, at) {
-  n = 0
-  while ((at = index(text, delim)) > 0) { n++; text = substr(text, at + 3) }
-  return n
 }
 '
 
@@ -927,7 +931,7 @@ save_codex_user_model_provider() {
   line="$(awk -v begin="$WEAVE_CODEX_BEGIN_MARKER" -v end="$WEAVE_CODEX_END_MARKER" \
     -v owned="$WEAVE_CODEX_OWNED_PROVIDER_RE" "$WEAVE_TOML_MULTILINE_AWK"'
     pending != "" { in_string = pending; pending = "" }
-    in_string != "" { if (toml_delimiters($0, in_string) % 2) in_string = ""; next }
+    in_string != "" { if (toml_string_end($0, in_string)) in_string = ""; next }
     { pending = toml_string_opened($0) }
     $0 == begin { skip = 1; next }
     $0 == end   { skip = 0; next }
