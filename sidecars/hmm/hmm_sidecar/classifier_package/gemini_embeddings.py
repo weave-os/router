@@ -8,6 +8,7 @@ same document always produces the same vector.
 from __future__ import annotations
 
 import asyncio
+import math
 import os
 import random
 from array import array
@@ -132,7 +133,17 @@ async def _embed_one(
             embeddings = response.embeddings or []
             if len(embeddings) != 1 or not embeddings[0].values:
                 raise EmbeddingError("Gemini embedding response lacks one vector")
-            return [float(value) for value in embeddings[0].values]
+            values = embeddings[0].values
+            if not all(
+                isinstance(value, (int, float))
+                and not isinstance(value, bool)
+                and math.isfinite(value)
+                for value in values
+            ):
+                raise EmbeddingError(
+                    "Gemini embedding response returned a non-finite vector"
+                )
+            return [float(value) for value in values]
         except EmbeddingError:
             raise
         except Exception as exc:
