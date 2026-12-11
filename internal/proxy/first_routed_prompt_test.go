@@ -66,12 +66,29 @@ func firstRoutedCtx(apiKeyID string) context.Context {
 	return context.WithValue(ctx, requestcontext.InstallationHideTerminalSurfacesContextKey{}, true)
 }
 
-func countFirstRoutedConfirmations(s string) int {
-	return strings.Count(s, translate.FirstRoutedPromptConfirmation)
+const (
+	firstRoutedStartConfirmation = "✦ You are now being routed by Weave Router."
+	firstRoutedEndConfirmation   = "✦ Thank you for installing Weave Router!"
+)
+
+func assertFirstRoutedStartAndEnd(t *testing.T, resp, bodyMarker string) {
+	t.Helper()
+	assert.Equal(t, 1, strings.Count(resp, firstRoutedStartConfirmation), "expected one start confirmation in: %s", resp)
+	assert.Equal(t, 1, strings.Count(resp, firstRoutedEndConfirmation), "expected one end confirmation in: %s", resp)
+	startIdx := strings.Index(resp, firstRoutedStartConfirmation)
+	bodyIdx := strings.Index(resp, bodyMarker)
+	endIdx := strings.Index(resp, firstRoutedEndConfirmation)
+	assert.Less(t, startIdx, bodyIdx, "start confirmation must precede response body")
+	assert.Less(t, bodyIdx, endIdx, "end confirmation must follow response body")
+}
+
+func assertNoFirstRoutedConfirmation(t *testing.T, resp string) {
+	t.Helper()
+	assert.NotContains(t, resp, firstRoutedStartConfirmation)
+	assert.NotContains(t, resp, firstRoutedEndConfirmation)
 }
 
 func TestFirstRoutedPrompt_AnthropicStreamingAndNonStreaming(t *testing.T) {
-	const confirmation = "✦ You are now being routed by Weave Router."
 
 	t.Run("streaming fires once per key even when markers are suppressed", func(t *testing.T) {
 		claimer := newMemoryFirstRoutedClaimer()
@@ -97,24 +114,19 @@ func TestFirstRoutedPrompt_AnthropicStreamingAndNonStreaming(t *testing.T) {
 		rec1 := httptest.NewRecorder()
 		require.NoError(t, svc.ProxyMessages(firstRoutedCtx("key-a"), body, rec1, req1))
 		resp1 := rec1.Body.String()
-		assert.Equal(t, 2, countFirstRoutedConfirmations(resp1), "first routed prompt must confirm at both start and end: %s", resp1)
-		firstIdx := strings.Index(resp1, confirmation)
-		helloIdx := strings.Index(resp1, "Hello!")
-		lastIdx := strings.LastIndex(resp1, confirmation)
-		assert.Less(t, firstIdx, helloIdx, "start confirmation must precede response body")
-		assert.Less(t, helloIdx, lastIdx, "end confirmation must follow response body")
+		assertFirstRoutedStartAndEnd(t, resp1, "Hello!")
 
 		req2 := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)
 		req2.Header.Set("X-Weave-Routing-Marker", "off")
 		rec2 := httptest.NewRecorder()
 		require.NoError(t, svc.ProxyMessages(firstRoutedCtx("key-a"), body, rec2, req2))
-		assert.NotContains(t, rec2.Body.String(), confirmation, "second turn on same key must not repeat confirmation")
+		assertNoFirstRoutedConfirmation(t, rec2.Body.String())
 
 		req3 := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)
 		req3.Header.Set("X-Weave-Routing-Marker", "off")
 		rec3 := httptest.NewRecorder()
 		require.NoError(t, svc.ProxyMessages(firstRoutedCtx("key-b"), body, rec3, req3))
-		assert.Equal(t, 2, countFirstRoutedConfirmations(rec3.Body.String()), "different API key must receive its own first-prompt confirmation")
+		assertFirstRoutedStartAndEnd(t, rec3.Body.String(), "Hello!")
 	})
 
 	t.Run("non-streaming fires once per key even when markers are suppressed", func(t *testing.T) {
@@ -146,7 +158,6 @@ func TestFirstRoutedPrompt_AnthropicStreamingAndNonStreaming(t *testing.T) {
 }
 
 func TestFirstRoutedPrompt_OpenAIChatStreamingAndNonStreaming(t *testing.T) {
-	const confirmation = "✦ You are now being routed by Weave Router."
 
 	t.Run("streaming", func(t *testing.T) {
 		claimer := newMemoryFirstRoutedClaimer()
@@ -169,14 +180,12 @@ func TestFirstRoutedPrompt_OpenAIChatStreamingAndNonStreaming(t *testing.T) {
 		rec1 := httptest.NewRecorder()
 		require.NoError(t, svc.ProxyOpenAIChatCompletion(firstRoutedCtx("key-chat-s"), body, rec1, req1))
 		resp1 := rec1.Body.String()
-		assert.Equal(t, 2, countFirstRoutedConfirmations(resp1), "resp: %s", resp1)
-		assert.Less(t, strings.Index(resp1, confirmation), strings.Index(resp1, "Hello chat!"))
-		assert.Less(t, strings.Index(resp1, "Hello chat!"), strings.LastIndex(resp1, confirmation))
+		assertFirstRoutedStartAndEnd(t, resp1, "Hello chat!")
 
 		req2 := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", nil)
 		rec2 := httptest.NewRecorder()
 		require.NoError(t, svc.ProxyOpenAIChatCompletion(firstRoutedCtx("key-chat-s"), body, rec2, req2))
-		assert.NotContains(t, rec2.Body.String(), confirmation)
+		assertNoFirstRoutedConfirmation(t, rec2.Body.String())
 	})
 
 	t.Run("non-streaming", func(t *testing.T) {
@@ -203,7 +212,6 @@ func TestFirstRoutedPrompt_OpenAIChatStreamingAndNonStreaming(t *testing.T) {
 }
 
 func TestFirstRoutedPrompt_OpenAIResponsesStreamingAndNonStreaming(t *testing.T) {
-	const confirmation = "✦ You are now being routed by Weave Router."
 
 	t.Run("streaming native responses", func(t *testing.T) {
 		claimer := newMemoryFirstRoutedClaimer()
@@ -231,14 +239,15 @@ func TestFirstRoutedPrompt_OpenAIResponsesStreamingAndNonStreaming(t *testing.T)
 		rec1 := httptest.NewRecorder()
 		require.NoError(t, svc.ProxyOpenAIResponses(firstRoutedCtx("key-resp-s"), body, rec1, req1))
 		resp1 := rec1.Body.String()
-		assert.Contains(t, resp1, confirmation)
-		assert.Less(t, strings.Index(resp1, confirmation), strings.Index(resp1, "Hello responses!"))
-		assert.Less(t, strings.Index(resp1, "Hello responses!"), strings.LastIndex(resp1, confirmation))
+		assert.Contains(t, resp1, firstRoutedStartConfirmation)
+		assert.Contains(t, resp1, firstRoutedEndConfirmation)
+		assert.Less(t, strings.Index(resp1, firstRoutedStartConfirmation), strings.Index(resp1, "Hello responses!"))
+		assert.Less(t, strings.Index(resp1, "Hello responses!"), strings.LastIndex(resp1, firstRoutedEndConfirmation))
 
 		req2 := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", nil)
 		rec2 := httptest.NewRecorder()
 		require.NoError(t, svc.ProxyOpenAIResponses(firstRoutedCtx("key-resp-s"), body, rec2, req2))
-		assert.NotContains(t, rec2.Body.String(), confirmation)
+		assertNoFirstRoutedConfirmation(t, rec2.Body.String())
 	})
 
 	t.Run("non-streaming native responses", func(t *testing.T) {
@@ -265,7 +274,6 @@ func TestFirstRoutedPrompt_OpenAIResponsesStreamingAndNonStreaming(t *testing.T)
 }
 
 func TestFirstRoutedPrompt_GeminiStreamingAndNonStreaming(t *testing.T) {
-	const confirmation = "✦ You are now being routed by Weave Router."
 
 	t.Run("streaming", func(t *testing.T) {
 		claimer := newMemoryFirstRoutedClaimer()
@@ -287,14 +295,12 @@ func TestFirstRoutedPrompt_GeminiStreamingAndNonStreaming(t *testing.T) {
 		rec1 := httptest.NewRecorder()
 		require.NoError(t, svc.ProxyGeminiGenerateContent(firstRoutedCtx("key-gem-s"), body, rec1, req1))
 		resp1 := rec1.Body.String()
-		assert.Equal(t, 2, countFirstRoutedConfirmations(resp1), "resp: %s", resp1)
-		assert.Less(t, strings.Index(resp1, confirmation), strings.Index(resp1, "Hello gemini!"))
-		assert.Less(t, strings.Index(resp1, "Hello gemini!"), strings.LastIndex(resp1, confirmation))
+		assertFirstRoutedStartAndEnd(t, resp1, "Hello gemini!")
 
 		req2 := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1beta/models/"+router.ModelGemini4Argon+":streamGenerateContent?alt=sse", nil)
 		rec2 := httptest.NewRecorder()
 		require.NoError(t, svc.ProxyGeminiGenerateContent(firstRoutedCtx("key-gem-s"), body, rec2, req2))
-		assert.NotContains(t, rec2.Body.String(), confirmation)
+		assertNoFirstRoutedConfirmation(t, rec2.Body.String())
 	})
 
 	t.Run("non-streaming", func(t *testing.T) {
@@ -321,7 +327,6 @@ func TestFirstRoutedPrompt_GeminiStreamingAndNonStreaming(t *testing.T) {
 }
 
 func TestFirstRoutedPrompt_SkipsBackgroundProbeAndStillFiresOnFirstMainTurn(t *testing.T) {
-	const confirmation = "✦ You are now being routed by Weave Router."
 	claimer := newMemoryFirstRoutedClaimer()
 	fp := &fakeProvider{
 		proxyResponse: func(w http.ResponseWriter) {
@@ -343,12 +348,11 @@ func TestFirstRoutedPrompt_SkipsBackgroundProbeAndStillFiresOnFirstMainTurn(t *t
 	mainRec := httptest.NewRecorder()
 	require.NoError(t, svc.ProxyMessages(firstRoutedCtx("key-probe"), mainBody, mainRec, mainReq))
 	text := gjson.GetBytes(mainRec.Body.Bytes(), "content.0.text").String()
-	assert.Contains(t, text, confirmation, "first real user turn after probe must still get confirmation")
-	assert.Equal(t, 2, countFirstRoutedConfirmations(text))
+	assert.True(t, strings.HasPrefix(text, translate.FirstRoutedPromptPrefix), "got: %q", text)
+	assert.True(t, strings.HasSuffix(text, translate.FirstRoutedPromptSuffix), "got: %q", text)
 }
 
 func TestFirstRoutedPrompt_SkipsStructuredOutputAndReleasesFailedTurn(t *testing.T) {
-	const confirmation = "✦ You are now being routed by Weave Router."
 
 	t.Run("structured output is left untouched and does not consume claim", func(t *testing.T) {
 		claimer := newMemoryFirstRoutedClaimer()
@@ -417,7 +421,7 @@ func TestFirstRoutedPrompt_SkipsStructuredOutputAndReleasesFailedTurn(t *testing
 		rec1 := httptest.NewRecorder()
 		_ = svc.ProxyMessages(firstRoutedCtx("key-retry"), body, rec1, req1)
 		assert.Equal(t, http.StatusBadRequest, rec1.Code)
-		assert.NotContains(t, rec1.Body.String(), confirmation)
+		assertNoFirstRoutedConfirmation(t, rec1.Body.String())
 
 		fp.proxyErr = nil
 		fp.proxyResponse = func(w http.ResponseWriter) {

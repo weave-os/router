@@ -13,14 +13,18 @@ import (
 )
 
 const (
-	FirstRoutedPromptConfirmation = "✦ You are now being routed by Weave Router."
-	FirstRoutedPromptPrefix       = routerNoticeSentinel + FirstRoutedPromptConfirmation + "\n\n"
-	FirstRoutedPromptSuffix       = "\n\n" + routerNoticeSentinel + FirstRoutedPromptConfirmation
+	FirstRoutedPromptConfirmation    = "✦ You are now being routed by Weave Router."
+	FirstRoutedPromptEndConfirmation = "✦ Thank you for installing Weave Router!"
+	FirstRoutedPromptPrefix          = routerNoticeSentinel + FirstRoutedPromptConfirmation + "\n\n"
+	FirstRoutedPromptSuffix          = "\n\n" + routerNoticeSentinel + FirstRoutedPromptEndConfirmation
 )
 
 var firstRoutedPromptPrefixExpression = regexp.QuoteMeta(routerNoticeSentinel) + regexp.QuoteMeta(FirstRoutedPromptConfirmation) + `\n\n`
 
-var firstRoutedPromptPattern = regexp.MustCompile(`\n*` + regexp.QuoteMeta(routerNoticeSentinel) + regexp.QuoteMeta(FirstRoutedPromptConfirmation) + `\n*`)
+var firstRoutedPromptPattern = regexp.MustCompile(
+	`\n*` + regexp.QuoteMeta(routerNoticeSentinel) +
+		`(?:` + regexp.QuoteMeta(FirstRoutedPromptConfirmation) + `|` + regexp.QuoteMeta(FirstRoutedPromptEndConfirmation) + `)\n*`,
+)
 
 func stripReplayedFooterText(text string) string {
 	text = feedbackFooterPattern.ReplaceAllString(text, "")
