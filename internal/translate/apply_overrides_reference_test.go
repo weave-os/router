@@ -1,6 +1,7 @@
 package translate
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -14,9 +15,16 @@ func refApplyOverrides(body []byte, ov EmitOverrides) ([]byte, error) {
 		return nil, err
 	}
 	if ov.SanitizeAnthropicToolSchemas {
-		out, err = sanitizeAnthropicToolSchemasBytes(out)
-		if err != nil {
-			return nil, fmt.Errorf("sanitize anthropic tool schemas: %w", err)
+		tools := gjson.GetBytes(out, "tools")
+		if tools.Exists() && tools.IsArray() && tools.Get("#").Int() > 0 {
+			raw, marshalErr := json.Marshal(sanitizeAnthropicTools(tools.Value()))
+			if marshalErr != nil {
+				return nil, fmt.Errorf("sanitize anthropic tool schemas: %w", marshalErr)
+			}
+			out, err = sjson.SetRawBytes(out, "tools", raw)
+			if err != nil {
+				return nil, fmt.Errorf("sanitize anthropic tool schemas: %w", err)
+			}
 		}
 	}
 	out, err = refTokenFields(out, ov)

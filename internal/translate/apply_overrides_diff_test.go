@@ -3,6 +3,8 @@ package translate
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 )
 
@@ -138,4 +140,54 @@ func FuzzApplyOverridesMatchesReference(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestApplyOverridesRelocatesSystemMessageBetweenUnsignedAndForeignDrops(t *testing.T) {
+	foreign := encodeOpenAIReasoningSignature("rs_1", "enc", "scope")
+	body := `{"model":"m","messages":[` +
+		`{"role":"user","content":[{"type":"text","text":"hi"}]},` +
+		`{"role":"assistant","content":[{"type":"thinking","thinking":"t","signature":""}]},` +
+		`{"role":"assistant","content":[{"type":"server_tool_result","tool_use_id":"srv_1","content":"ok"},{"type":"thinking","thinking":"t","signature":"` + foreign + `"}]},` +
+		`{"role":"assistant","content":[{"type":"thinking","thinking":"t","signature":"` + foreign + `"}]},` +
+		`{"role":"system","content":[{"type":"tool_addition","tool":{"type":"tool_reference","name":"Read"}}]}` +
+		`]}`
+	ov := EmitOverrides{StripUnsignedThinkingBlocks: true, StripForeignSignedThinkingBlocks: true}
+
+	got, gotErr := applyOverrides([]byte(body), ov)
+	require.NoError(t, gotErr)
+	want, wantErr := refApplyOverrides([]byte(body), ov)
+	require.NoError(t, wantErr)
+	assert.Equal(t, string(want), string(got))
+}
+
+func TestApplyOverridesNestedParentParity(t *testing.T) {
+	bodies := map[string]string{
+		"stream-options-string": `{"model":"m","stream":true,"stream_options":"legacy","messages":[]}`,
+		"stream-options-number": `{"model":"m","stream":true,"stream_options":123,"messages":[]}`,
+		"stream-options-bool":   `{"model":"m","stream":true,"stream_options":true,"messages":[]}`,
+		"stream-options-array":  `{"model":"m","stream":true,"stream_options":[],"messages":[]}`,
+		"output-config-string":  `{"model":"m","output_config":"bad","messages":[]}`,
+		"output-config-null":    `{"model":"m","output_config":null,"messages":[]}`,
+		"output-config-array":   `{"model":"m","output_config":[],"messages":[]}`,
+	}
+	overrides := map[string]EmitOverrides{
+		"inject-stream-usage": {InjectStreamUsage: true},
+		"force-output-effort": {ForceOutputConfigEffort: "high"},
+		"rewrite-adaptive":    {RewriteThinkingAdaptive: true},
+	}
+	for bodyName, body := range bodies {
+		for ovName, ov := range overrides {
+			t.Run(bodyName+"/"+ovName, func(t *testing.T) {
+				got, gotErr := applyOverrides([]byte(body), ov)
+				want, wantErr := refApplyOverrides([]byte(body), ov)
+				if (gotErr == nil) != (wantErr == nil) {
+					t.Fatalf("error presence mismatch: got %v, want %v", gotErr, wantErr)
+				}
+				if gotErr != nil {
+					return
+				}
+				assert.Equal(t, string(want), string(got))
+			})
+		}
+	}
 }

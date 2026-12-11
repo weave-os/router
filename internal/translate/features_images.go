@@ -17,6 +17,6 @@ func jsonStringBytes(v gjson.Result) int {
 }
 
 func anthropicImageBytes(body []byte) (total, count int) {
-	stats := anthropicBodyStats(body)
+	stats := anthropicBodyStats(body, false)
 	return stats.imageBytes, stats.imageB64Count
 }

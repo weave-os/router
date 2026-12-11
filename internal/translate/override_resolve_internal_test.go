@@ -21,14 +21,27 @@ func TestResolveOpenAIOverridesReusesCachedImageStats(t *testing.T) {
 	model, err := newObjectModel(env.body)
 	require.NoError(t, err)
 	env.ImageCount()
+	ptr := env.stats.Load()
+	require.NotNil(t, ptr)
 	ov := resolveOpenAIOverrides(model, env, opts)
 	require.Equal(t, "max_tokens", ov.DefaultMaxTokensKey)
+	assert.Same(t, ptr, env.stats.Load(), "resolveOpenAIOverrides must reuse the cached stats without rescanning")
 	imgBytes, imgCount := env.base64ImageStats()
 	require.Equal(t, 1, imgCount)
 	require.Equal(t, defaultOutputTokensForPrompt(opts, densePromptTokens(len(env.body), imgBytes, imgCount)), ov.DefaultMaxTokensValue)
 
+	sentinel := &bodyStats{imageBytes: 80000, imageB64Count: 5}
+	env.stats.Store(sentinel)
+	ovSentinel := resolveOpenAIOverrides(model, env, opts)
+	assert.Same(t, sentinel, env.stats.Load(), "a cached sentinel must be reused without rescanning env.body")
+	sentinelBytes, sentinelCount := env.base64ImageStats()
+	require.Equal(t, 80000, sentinelBytes)
+	require.Equal(t, 5, sentinelCount)
+	require.Equal(t, defaultOutputTokensForPrompt(opts, densePromptTokens(len(env.body), sentinelBytes, sentinelCount)), ovSentinel.DefaultMaxTokensValue)
+
 	small := []byte(`{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}`)
 	env.setBody(small)
+	assert.Nil(t, env.stats.Load(), "a body mutation clears the cached stats")
 	model2, err := newObjectModel(env.body)
 	require.NoError(t, err)
 	ov2 := resolveOpenAIOverrides(model2, env, opts)
@@ -45,6 +58,7 @@ func TestResolveOpenAIOverridesCompatRejectedKeys(t *testing.T) {
 	ov := resolveOpenAIOverrides(model, &RequestEnvelope{}, reasoningOpts)
 	assert.Contains(t, ov.DeleteKeys, "presence_penalty")
 	assert.Contains(t, ov.DeleteKeys, "frequency_penalty")
+	assert.Contains(t, ov.DeleteKeys, "stop")
 }
 
 func TestHasNonEmptyToolsEdgeCases(t *testing.T) {
@@ -124,14 +138,16 @@ func TestApplyOverridesWithModelMatchesWrapper(t *testing.T) {
 
 func TestSameFormatAnthropicThinkingModesPreserved(t *testing.T) {
 	cases := []struct {
-		name      string
-		model     string
-		body      string
-		wantThink bool
+		name       string
+		model      string
+		body       string
+		wantThink  bool
+		wantType   string
+		wantEffort bool
 	}{
-		{"adaptive to non-adaptive target deletes thinking", "claude-sonnet-4-5", `{"model":"claude-opus-4-8","thinking":{"type":"adaptive"},"max_tokens":1024,"messages":[{"role":"user","content":"hi"}]}`, false},
-		{"enabled upconverts to adaptive", "claude-opus-4-8", `{"model":"m","thinking":{"type":"enabled","budget_tokens":4096},"max_tokens":1024,"messages":[{"role":"user","content":"hi"}]}`, true},
-		{"disabled kept for extended-thinking target", "claude-opus-4-5", `{"model":"m","thinking":{"type":"disabled"},"max_tokens":1024,"messages":[{"role":"user","content":"hi"}]}`, true},
+		{"adaptive to non-adaptive target deletes thinking", "claude-sonnet-4-5", `{"model":"claude-opus-4-8","thinking":{"type":"adaptive"},"max_tokens":1024,"messages":[{"role":"user","content":"hi"}]}`, false, "", false},
+		{"enabled upconverts to adaptive", "claude-opus-4-8", `{"model":"m","thinking":{"type":"enabled","budget_tokens":4096},"max_tokens":1024,"messages":[{"role":"user","content":"hi"}]}`, true, "adaptive", true},
+		{"disabled kept for extended-thinking target", "claude-opus-4-5", `{"model":"m","thinking":{"type":"disabled"},"max_tokens":1024,"messages":[{"role":"user","content":"hi"}]}`, true, "disabled", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -141,8 +157,19 @@ func TestSameFormatAnthropicThinkingModesPreserved(t *testing.T) {
 			require.NoError(t, err)
 			var decoded map[string]any
 			require.NoError(t, json.Unmarshal(prep.Body, &decoded))
-			_, hasThinking := decoded["thinking"]
+			thinking, hasThinking := decoded["thinking"]
 			assert.Equal(t, tc.wantThink, hasThinking)
+			gotType := ""
+			if thinkingMap, ok := thinking.(map[string]any); ok {
+				gotType, _ = thinkingMap["type"].(string)
+			}
+			assert.Equal(t, tc.wantType, gotType)
+			outputConfig, _ := decoded["output_config"].(map[string]any)
+			if tc.wantEffort {
+				assert.Equal(t, effortLow, outputConfig["effort"])
+			} else {
+				assert.NotContains(t, outputConfig, "effort")
+			}
 		})
 	}
 }

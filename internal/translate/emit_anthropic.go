@@ -918,14 +918,6 @@ func hoistAnthropicSystemMessages(body []byte) ([]byte, error) {
 	return out, nil
 }
 
-func sanitizeAnthropicToolSchemasBytes(body []byte) ([]byte, error) {
-	raw, changed, err := anthropicToolSchemasRaw(rawTopLevelTools(body))
-	if err != nil || !changed {
-		return body, err
-	}
-	return sjson.SetRawBytes(body, "tools", raw)
-}
-
 const maxAnthropicHistoricalToolNameChars = 200
 
 var anthropicDeclaredToolNamePattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)

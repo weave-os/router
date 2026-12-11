@@ -80,12 +80,15 @@ func TestBodyStatsConcurrentReads(t *testing.T) {
 	wantCount := env.ImageCount()
 	wantOverflow := env.ContextOverflowTokenEstimate()
 	wantFull := env.FullTokenEstimate()
+	env.stats.Store(nil)
 
+	start := make(chan struct{})
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			<-start
 			for range 200 {
 				assert.Equal(t, wantCount, env.ImageCount())
 				assert.Equal(t, wantOverflow, env.ContextOverflowTokenEstimate())
@@ -95,6 +98,7 @@ func TestBodyStatsConcurrentReads(t *testing.T) {
 			}
 		}()
 	}
+	close(start)
 	wg.Wait()
 }
 

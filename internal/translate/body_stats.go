@@ -35,7 +35,7 @@ func (e *RequestEnvelope) bodyStats() bodyStats {
 func computeBodyStats(format Format, body []byte) bodyStats {
 	switch format {
 	case FormatAnthropic:
-		return anthropicBodyStats(body)
+		return anthropicBodyStats(body, true)
 	case FormatOpenAI:
 		return openAIBodyStats(body)
 	case FormatGemini:
@@ -45,43 +45,58 @@ func computeBodyStats(format Format, body []byte) bodyStats {
 	}
 }
 
-func anthropicBodyStats(body []byte) bodyStats {
+func anthropicBodyStats(body []byte, includeReasoning bool) bodyStats {
 	var stats bodyStats
 	gjson.GetBytes(body, "messages").ForEach(func(_, msg gjson.Result) bool {
-		msg.Get("content").ForEach(func(_, block gjson.Result) bool {
-			switch block.Get("type").String() {
-			case "image":
-				stats.imageTotalCount++
-				if data := block.Get("source.data"); data.Exists() {
-					stats.imageBytes += jsonStringBytes(data)
-					stats.imageB64Count++
-				}
-			case "tool_result":
-				stats.reasoningIDBytes += reasoningCarrierBytes(block.Get("tool_use_id").String())
-				block.Get("content").ForEach(func(_, inner gjson.Result) bool {
-					if inner.Get("type").String() != "image" {
-						return true
-					}
-					stats.imageTotalCount++
-					if data := inner.Get("source.data"); data.Exists() {
-						stats.imageBytes += jsonStringBytes(data)
-						stats.imageB64Count++
-					}
-					return true
-				})
-			case "thinking":
-				signature := block.Get("signature").String()
-				if _, ok := decodeOpenAIReasoningSignature(signature); ok {
-					stats.reasoningSigBytes += len(signature)
-				}
-			case "tool_use":
-				stats.reasoningIDBytes += reasoningCarrierBytes(block.Get("id").String())
-			}
-			return true
-		})
+		stats.addAnthropicMessageStats(msg, includeReasoning)
 		return true
 	})
 	return stats
+}
+
+func (stats *bodyStats) addAnthropicMessageStats(msg gjson.Result, includeReasoning bool) {
+	msg.Get("content").ForEach(func(_, block gjson.Result) bool {
+		switch block.Get("type").String() {
+		case "image":
+			stats.addAnthropicImageStats(block)
+		case "tool_result":
+			if includeReasoning {
+				stats.reasoningIDBytes += reasoningCarrierBytes(block.Get("tool_use_id").String())
+			}
+			block.Get("content").ForEach(func(_, inner gjson.Result) bool {
+				if inner.Get("type").String() == "image" {
+					stats.addAnthropicImageStats(inner)
+				}
+				return true
+			})
+		case "thinking":
+			if includeReasoning {
+				stats.addAnthropicThinkingStats(block)
+			}
+		case "tool_use":
+			if includeReasoning {
+				stats.reasoningIDBytes += reasoningCarrierBytes(block.Get("id").String())
+			}
+		}
+		return true
+	})
+}
+
+func (stats *bodyStats) addAnthropicImageStats(block gjson.Result) {
+	stats.imageTotalCount++
+	data := block.Get("source.data")
+	if !data.Exists() {
+		return
+	}
+	stats.imageBytes += jsonStringBytes(data)
+	stats.imageB64Count++
+}
+
+func (stats *bodyStats) addAnthropicThinkingStats(block gjson.Result) {
+	signature := block.Get("signature").String()
+	if _, ok := decodeOpenAIReasoningSignature(signature); ok {
+		stats.reasoningSigBytes += len(signature)
+	}
 }
 
 func reasoningCarrierBytes(id string) int {

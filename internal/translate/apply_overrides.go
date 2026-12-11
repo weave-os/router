@@ -338,10 +338,41 @@ func rewriteMessages(messagesRaw []byte, plan messagesPlan) ([]byte, bool, error
 	if !anyChanged {
 		return nil, false, nil
 	}
+	if droppedMessage && !plan.stripThinking && plan.stripUnsigned && plan.stripForeign {
+		return rewriteMessagesSequential(messagesRaw, plan)
+	}
 	if droppedMessage {
 		parts = relocateDroppedMessages(parts)
 	}
 	return joinRawArray(parts), true, nil
+}
+
+func rewriteMessagesSequential(messagesRaw []byte, plan messagesPlan) ([]byte, bool, error) {
+	current := messagesRaw
+	anyChanged := false
+	passes := []messagesPlan{
+		{stripUnsigned: true},
+		{stripForeign: true},
+		{stripSig: plan.stripSig},
+		{sanitizeIDs: plan.sanitizeIDs},
+	}
+	for _, pass := range passes {
+		if !pass.active() {
+			continue
+		}
+		rewritten, changed, err := rewriteMessages(current, pass)
+		if err != nil {
+			return nil, false, err
+		}
+		if changed {
+			current = rewritten
+			anyChanged = true
+		}
+	}
+	if !anyChanged {
+		return nil, false, nil
+	}
+	return current, true, nil
 }
 
 func rewriteMessageRaw(msgRaw []byte, plan messagesPlan) ([]byte, bool, bool, error) {
