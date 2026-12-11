@@ -269,7 +269,7 @@ func writeGeminiFromOpenAI(jw *jsonWriter, body []byte, opts EmitOptions) error 
 			result := toolResultContentGJSON(msg.Get("content"))
 			entries = append(entries, contentEntry{
 				role:  "user",
-				parts: []string{geminiFunctionResponsePart(name, result)},
+				parts: []string{geminiFunctionResponsePart(name, geminiFunctionResponseResult, result)},
 			})
 		}
 		return true
@@ -660,26 +660,12 @@ func emitGeminiContents(jw *jsonWriter, entries []contentEntry) {
 	jw.EndArr()
 }
 
-type geminiFunctionResponseKey string
-
 const (
-	geminiFunctionResponseResult geminiFunctionResponseKey = "result"
-	geminiFunctionResponseError  geminiFunctionResponseKey = "error"
+	geminiFunctionResponseResult = "result"
+	geminiFunctionResponseError  = "error"
 )
 
-func geminiFunctionResponsePart(name, result string) string {
-	return geminiKeyedFunctionResponsePart(name, geminiFunctionResponseResult, result)
-}
-
-func geminiAnthropicToolResultPart(name string, block gjson.Result) string {
-	key := geminiFunctionResponseResult
-	if block.Get("is_error").Bool() {
-		key = geminiFunctionResponseError
-	}
-	return geminiKeyedFunctionResponsePart(name, key, toolResultContentGJSON(block.Get("content")))
-}
-
-func geminiKeyedFunctionResponsePart(name string, key geminiFunctionResponseKey, text string) string {
+func geminiFunctionResponsePart(name, key, text string) string {
 	pw := newJSONWriter()
 	pw.Obj()
 	pw.Key("functionResponse")
@@ -688,7 +674,7 @@ func geminiKeyedFunctionResponsePart(name string, key geminiFunctionResponseKey,
 	pw.Str(name)
 	pw.Key("response")
 	pw.Obj()
-	pw.Key(string(key))
+	pw.Key(key)
 	pw.Str(text)
 	pw.EndObj()
 	pw.EndObj()
@@ -764,7 +750,11 @@ func anthropicUserPartsGJSON(content gjson.Result, toolNames map[string]string) 
 				if name == "" {
 					return true
 				}
-				parts = append(parts, geminiAnthropicToolResultPart(name, block))
+				key := geminiFunctionResponseResult
+				if block.Get("is_error").Bool() {
+					key = geminiFunctionResponseError
+				}
+				parts = append(parts, geminiFunctionResponsePart(name, key, toolResultContentGJSON(block.Get("content"))))
 			}
 			return true
 		})

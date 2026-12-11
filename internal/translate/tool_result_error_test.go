@@ -93,18 +93,23 @@ func TestToolResultIsError_GeminiSendsFailedResultsUnderErrorKey(t *testing.T) {
 	prepared, err := env.PrepareGemini(nil, translate.EmitOptions{TargetModel: "gemini-2.5-pro"})
 	require.NoError(t, err)
 
-	var responses []string
+	var responses []map[string]string
 	gjson.GetBytes(prepared.Body, "contents.#.parts.#.functionResponse.response").ForEach(func(_, contentResponses gjson.Result) bool {
 		contentResponses.ForEach(func(_, response gjson.Result) bool {
-			responses = append(responses, response.Raw)
+			fields := make(map[string]string)
+			response.ForEach(func(key, value gjson.Result) bool {
+				fields[key.String()] = value.String()
+				return true
+			})
+			responses = append(responses, fields)
 			return true
 		})
 		return true
 	})
-	assert.Equal(t, []string{
-		`{"result":"alpha=1"}`,
-		`{"error":"lookup finished"}`,
-		`{"error":"key not found"}`,
-		`{"error":""}`,
+	assert.Equal(t, []map[string]string{
+		{"result": "alpha=1"},
+		{"error": "lookup finished"},
+		{"error": "key not found"},
+		{"error": ""},
 	}, responses)
 }
