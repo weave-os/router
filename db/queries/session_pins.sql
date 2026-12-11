@@ -21,7 +21,7 @@ WHERE session_key = @session_key::bytea
     routing_strategy = @expected_routing_strategy::varchar
     OR (routing_strategy = '' AND @expected_routing_strategy::varchar NOT IN ('hmm_beta', 'hmm_qwen'))
   )
-  AND pinned_until > CURRENT_TIMESTAMP
+  AND pinned_until > (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
 RETURNING *;
 
 -- Upserts a pin, refreshing pinned_until on every hit (sliding TTL).
@@ -117,7 +117,8 @@ ON CONFLICT (session_key, role) DO UPDATE SET
   policy_group = CASE
     WHEN EXCLUDED.policy_group <> ''
       THEN EXCLUDED.policy_group
-    WHEN EXCLUDED.pinned_model = router.session_pins.pinned_model
+    WHEN EXCLUDED.pinned_model <> ''
+      AND EXCLUDED.pinned_model = router.session_pins.pinned_model
       AND EXCLUDED.routing_strategy = router.session_pins.routing_strategy
       THEN router.session_pins.policy_group
     ELSE ''
@@ -221,7 +222,12 @@ ON CONFLICT (session_key, role) DO UPDATE SET
 -- last_output_limit_at shares the usage timestamp on a confirmed cap, else
 -- NULL. Readers require equality with last_turn_ended_at so an older writer
 -- refreshing usage alone cannot attach a stale cap to another served model.
--- name: UpdateSessionPinUsage :exec
+-- A non-NULL expected_turn_ended_at applies the write only while the row still
+-- holds that exact decision (turn end and served model), atomically.
+-- When that decision alone introduced a switch (prior_served_model differs from
+-- the decided model and session_ever_switched is false) and the report names the
+-- prior model, the switch never happened and the latch is cleared.
+-- name: UpdateSessionPinUsage :execrows
 UPDATE router.session_pins
 SET last_input_tokens        = CASE
       WHEN last_turn_ended_at IS NULL OR @last_turn_ended_at::timestamptz >= last_turn_ended_at
@@ -264,10 +270,18 @@ SET last_input_tokens        = CASE
         THEN @last_served_provider::varchar
       ELSE pinned_provider
     END,
-    has_ever_switched        = has_ever_switched
-      OR @session_ever_switched::boolean
-      OR (last_served_model <> '' AND last_served_model <> @last_served_model::varchar)
-      OR (@prior_served_model::varchar <> '' AND @prior_served_model::varchar <> @last_served_model::varchar),
+    has_ever_switched        = CASE
+      WHEN sqlc.narg(expected_turn_ended_at)::timestamptz IS NOT NULL
+        AND NOT @session_ever_switched::boolean
+        AND @prior_served_model::varchar <> ''
+        AND @prior_served_model::varchar <> @expected_served_model::varchar
+        AND @prior_served_model::varchar = @last_served_model::varchar
+        THEN FALSE
+      ELSE has_ever_switched
+        OR @session_ever_switched::boolean
+        OR (last_served_model <> '' AND last_served_model <> @last_served_model::varchar)
+        OR (@prior_served_model::varchar <> '' AND @prior_served_model::varchar <> @last_served_model::varchar)
+    END,
     model_caches             = CASE
       WHEN @model_cache_model::varchar = '' OR sqlc.narg(model_cache)::jsonb IS NULL THEN model_caches
       WHEN (model_caches -> @model_cache_model::varchar ->> 'served_at')::timestamptz > (sqlc.narg(model_cache)::jsonb ->> 'served_at')::timestamptz THEN model_caches
@@ -283,6 +297,10 @@ WHERE session_key = @session_key::bytea
   AND (
     routing_strategy = @expected_routing_strategy::varchar
     OR (routing_strategy = '' AND @expected_routing_strategy::varchar NOT IN ('hmm_beta', 'hmm_qwen'))
+  )
+  AND (
+    sqlc.narg(expected_turn_ended_at)::timestamptz IS NULL
+    OR (last_turn_ended_at = sqlc.narg(expected_turn_ended_at)::timestamptz AND last_served_model = @expected_served_model::varchar)
   );
 
 -- Replaces the thread's tokenizer calibration (observations and measured
@@ -495,4 +513,4 @@ WHERE session_key = @session_key::bytea
 -- session.
 -- name: SweepExpiredSessionPins :exec
 DELETE FROM router.session_pins
-WHERE pinned_until < now() - interval '24 hours';
+WHERE pinned_until < (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - interval '24 hours';

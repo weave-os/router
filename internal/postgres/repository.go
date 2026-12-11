@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/flags"
@@ -10,6 +11,7 @@ import (
 	"weave-os/router/internal/sqlc"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 type Repository struct {
@@ -209,6 +211,33 @@ func (r *installationRepo) UpdateExcludedProviders(ctx context.Context, external
 		return auth.ErrInstallationNotFound
 	}
 	return nil
+}
+
+func (r *installationRepo) UpdatePreferredProvider(ctx context.Context, externalID, id string, provider string) error {
+	parsed, err := uuid.Parse(id)
+	if err != nil {
+		return err
+	}
+	q := dbbudget.Queries(r.tx)
+	rows, err := q.UpdateModelRouterInstallationPreferredProvider(ctx, sqlc.UpdateModelRouterInstallationPreferredProviderParams{
+		ID:                parsed,
+		ExternalID:        externalID,
+		PreferredProvider: provider,
+	})
+	if err != nil {
+		return err
+	}
+	if rows > 0 {
+		return nil
+	}
+	_, err = q.GetModelRouterInstallation(ctx, sqlc.GetModelRouterInstallationParams{ID: parsed, ExternalID: externalID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return auth.ErrInstallationNotFound
+	}
+	if err != nil {
+		return err
+	}
+	return auth.ErrPreferredProviderExcluded
 }
 
 func (r *installationRepo) UpdateRoutingPreference(ctx context.Context, externalID, id string, qualityWeight *float64) error {

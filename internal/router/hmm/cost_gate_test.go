@@ -77,6 +77,7 @@ func TestHMMCostGateNormalizeStayPinRejectsIneligibleModels(t *testing.T) {
 		req  router.Request
 	}{
 		"excluded":             {hmmGate(), router.Request{Candidates: router.Candidates{ExcludedModels: map[string]struct{}{stayModel: {}}}}},
+		"outside allowed":      {hmmGate(), router.Request{Candidates: router.Candidates{AllowedModels: map[string]struct{}{otherModel: {}}}}},
 		"auto-disabled":        {hmmGate(), router.Request{Candidates: router.Candidates{AutomaticExcludedModels: map[string]struct{}{stayModel: {}}}}},
 		"unavailable":          {unavailable, router.Request{}},
 		"provider not enabled": {hmmGate(), router.Request{EnabledProviders: map[string]struct{}{providers.ProviderOpenAI: {}}}},
@@ -126,4 +127,268 @@ func TestHMMCostGateDecideSwitchesOnPricierPhaseChange(t *testing.T) {
 	assert.Equal(t, stayModel, stay.Model)
 	assert.Equal(t, planner.OutcomeSwitch, plan.Outcome)
 	assert.Equal(t, hmm.ReasonPhaseChange, plan.Reason)
+}
+
+func TestHMMCostGateDecideUpgradesEqualPriceHigherTier(t *testing.T) {
+	gate := hmm.CostGate{
+		RegisteredProviders: func() map[string]struct{} {
+			return map[string]struct{}{providers.ProviderAnthropic: {}, providers.ProviderOpenAI: {}}
+		},
+		UpgradeConfidenceThreshold: hmm.DefaultUpgradeConfidenceThreshold,
+	}
+	pin := sessionpin.Pin{
+		Provider:        providers.ProviderAnthropic,
+		Model:           "claude-sonnet-5-5",
+		Reason:          "hmm_policy(group=medium,arm=anthropic/claude-sonnet-5.5,fallback_depth=0)",
+		LastTurnEndedAt: gateNow.Add(-time.Minute),
+		PinnedUntil:     gateNow.Add(time.Hour),
+	}
+	fresh := router.Decision{
+		Provider: providers.ProviderOpenAI,
+		Model:    "gpt-6.2-sol",
+		Reason:   "hmm_policy(group=high,arm=openai/gpt-6.2-sol,fallback_depth=0)",
+		Metadata: &router.RoutingMetadata{
+			Strategy:    string(router.StrategyHMMEmbedding),
+			PolicyGroup: "high",
+			ChosenScore: 0.75,
+		},
+	}
+
+	t.Run("confident tier upgrade switches", func(t *testing.T) {
+		stay, plan, sticky := gate.Decide(hmm.CostGateInput{
+			ActivePin:            pin,
+			Fresh:                fresh,
+			EstimatedInputTokens: 10_000,
+			Now:                  gateNow,
+		})
+		assert.False(t, sticky)
+		assert.Equal(t, "claude-sonnet-5-5", stay.Model)
+		assert.Equal(t, planner.OutcomeSwitch, plan.Outcome)
+		assert.Equal(t, hmm.ReasonConfidentUpgrade, plan.Reason)
+	})
+
+	t.Run("low confidence tier upgrade stays with confidence reason", func(t *testing.T) {
+		lowConf := fresh
+		md := *fresh.Metadata
+		md.ChosenScore = 0.30
+		lowConf.Metadata = &md
+		stay, plan, sticky := gate.Decide(hmm.CostGateInput{
+			ActivePin:            pin,
+			Fresh:                lowConf,
+			EstimatedInputTokens: 10_000,
+			Now:                  gateNow,
+		})
+		assert.True(t, sticky)
+		assert.Equal(t, "claude-sonnet-5-5", stay.Model)
+		assert.Equal(t, planner.OutcomeStay, plan.Outcome)
+		assert.Equal(t, hmm.ReasonUpgradeConfidenceLow, plan.Reason)
+	})
+
+	t.Run("phase change tier upgrade switches regardless of confidence", func(t *testing.T) {
+		toolPin := pin
+		toolPin.Reason = "hmm_policy:tool_execution(group=low)"
+		lowConf := fresh
+		md := *fresh.Metadata
+		md.ChosenScore = 0.30
+		lowConf.Metadata = &md
+		_, plan, sticky := gate.Decide(hmm.CostGateInput{
+			ActivePin:            toolPin,
+			Fresh:                lowConf,
+			EstimatedInputTokens: 10_000,
+			Now:                  gateNow,
+		})
+		assert.False(t, sticky)
+		assert.Equal(t, planner.OutcomeSwitch, plan.Outcome)
+		assert.Equal(t, hmm.ReasonPhaseChange, plan.Reason)
+	})
+}
+
+func TestHMMCostGateDecideUpgradesHigherPolicyGroupWithinSameTier(t *testing.T) {
+	gate := hmm.CostGate{
+		RegisteredProviders: func() map[string]struct{} {
+			return map[string]struct{}{providers.ProviderAnthropic: {}, providers.ProviderOpenAI: {}}
+		},
+		UpgradeConfidenceThreshold: hmm.DefaultUpgradeConfidenceThreshold,
+	}
+	pin := sessionpin.Pin{
+		Provider:        providers.ProviderAnthropic,
+		Model:           "claude-sonnet-5-5",
+		Reason:          "hmm_policy(group=medium)",
+		PolicyGroup:     "medium",
+		LastTurnEndedAt: gateNow.Add(-time.Minute),
+		PinnedUntil:     gateNow.Add(time.Hour),
+	}
+	fresh := router.Decision{
+		Provider: providers.ProviderOpenAI,
+		Model:    "gpt-6.1-terra",
+		Reason:   "hmm_policy(group=high)",
+		Metadata: &router.RoutingMetadata{
+			Strategy:    string(router.StrategyHMMEmbedding),
+			PolicyGroup: "high",
+			ChosenScore: 0.75,
+		},
+	}
+
+	_, plan, sticky := gate.Decide(hmm.CostGateInput{
+		ActivePin:            pin,
+		Fresh:                fresh,
+		EstimatedInputTokens: 10_000,
+		Now:                  gateNow,
+	})
+	assert.False(t, sticky)
+	assert.Equal(t, planner.OutcomeSwitch, plan.Outcome)
+	assert.Equal(t, hmm.ReasonConfidentUpgrade, plan.Reason)
+}
+
+func TestHMMCostGateDecideKeepsLateralAndDowngradeSwitchesCacheGated(t *testing.T) {
+	gate := hmm.CostGate{
+		RegisteredProviders: func() map[string]struct{} {
+			return map[string]struct{}{providers.ProviderAnthropic: {}, providers.ProviderOpenAI: {}}
+		},
+		UpgradeConfidenceThreshold: hmm.DefaultUpgradeConfidenceThreshold,
+	}
+
+	t.Run("equal price tier downgrade stays cache-gated", func(t *testing.T) {
+		pin := sessionpin.Pin{
+			Provider:        providers.ProviderOpenAI,
+			Model:           "gpt-6.2-sol",
+			Reason:          "hmm_policy(group=high)",
+			PolicyGroup:     "high",
+			LastTurnEndedAt: gateNow.Add(-time.Minute),
+			PinnedUntil:     gateNow.Add(time.Hour),
+		}
+		fresh := router.Decision{
+			Provider: providers.ProviderAnthropic,
+			Model:    "claude-sonnet-5-5",
+			Reason:   "hmm_policy(group=medium)",
+			Metadata: &router.RoutingMetadata{
+				Strategy:    string(router.StrategyHMMEmbedding),
+				PolicyGroup: "medium",
+				ChosenScore: 0.90,
+			},
+		}
+		_, plan, sticky := gate.Decide(hmm.CostGateInput{
+			ActivePin:            pin,
+			Fresh:                fresh,
+			EstimatedInputTokens: 10_000,
+			Now:                  gateNow,
+		})
+		assert.True(t, sticky)
+		assert.Equal(t, planner.OutcomeStay, plan.Outcome)
+		assert.Equal(t, planner.ReasonEVNegative, plan.Reason)
+	})
+
+	t.Run("equal-price lateral same-tier switch stays cache-gated", func(t *testing.T) {
+		pin := sessionpin.Pin{
+			Provider:        providers.ProviderAnthropic,
+			Model:           "claude-sonnet-5-5",
+			Reason:          "hmm_policy(group=medium)",
+			PolicyGroup:     "medium",
+			LastTurnEndedAt: gateNow.Add(-time.Minute),
+			PinnedUntil:     gateNow.Add(time.Hour),
+		}
+		fresh := router.Decision{
+			Provider: providers.ProviderAnthropic,
+			Model:    "claude-sonnet-5",
+			Reason:   "hmm_policy(group=medium)",
+			Metadata: &router.RoutingMetadata{
+				Strategy:    string(router.StrategyHMMEmbedding),
+				PolicyGroup: "medium",
+				ChosenScore: 0.90,
+			},
+		}
+		_, plan, sticky := gate.Decide(hmm.CostGateInput{
+			ActivePin:            pin,
+			Fresh:                fresh,
+			EstimatedInputTokens: 10_000,
+			Now:                  gateNow,
+		})
+		assert.True(t, sticky)
+		assert.Equal(t, planner.OutcomeStay, plan.Outcome)
+		assert.Equal(t, planner.ReasonEVNegative, plan.Reason)
+	})
+
+	t.Run("cheaper same-tier switch stays cache-gated", func(t *testing.T) {
+		pin := sessionpin.Pin{
+			Provider:        providers.ProviderAnthropic,
+			Model:           "claude-sonnet-5-5",
+			Reason:          "hmm_policy(group=medium)",
+			PolicyGroup:     "medium",
+			LastTurnEndedAt: gateNow.Add(-time.Minute),
+			PinnedUntil:     gateNow.Add(time.Hour),
+		}
+		fresh := router.Decision{
+			Provider: providers.ProviderOpenAI,
+			Model:    "gpt-6.1-terra",
+			Reason:   "hmm_policy(group=medium)",
+			Metadata: &router.RoutingMetadata{
+				Strategy:    string(router.StrategyHMMEmbedding),
+				PolicyGroup: "medium",
+				ChosenScore: 0.90,
+			},
+		}
+		_, plan, sticky := gate.Decide(hmm.CostGateInput{
+			ActivePin:            pin,
+			Fresh:                fresh,
+			EstimatedInputTokens: 10_000,
+			Now:                  gateNow,
+		})
+		assert.True(t, sticky)
+		assert.Equal(t, planner.OutcomeStay, plan.Outcome)
+		assert.Equal(t, planner.ReasonEVNegative, plan.Reason)
+	})
+}
+
+func TestHMMCostGateDecideKeepsSameModelWhenPolicyGroupRises(t *testing.T) {
+	gate := hmm.CostGate{
+		RegisteredProviders: func() map[string]struct{} {
+			return map[string]struct{}{providers.ProviderAnthropic: {}, providers.ProviderOpenAI: {}}
+		},
+		UpgradeConfidenceThreshold: hmm.DefaultUpgradeConfidenceThreshold,
+	}
+	pin := sessionpin.Pin{
+		Provider:        providers.ProviderAnthropic,
+		Model:           "claude-sonnet-5-5",
+		Reason:          "hmm_policy(group=medium)",
+		PolicyGroup:     "medium",
+		LastTurnEndedAt: gateNow.Add(-time.Minute),
+		PinnedUntil:     gateNow.Add(time.Hour),
+	}
+	fresh := router.Decision{
+		Provider: providers.ProviderAnthropic,
+		Model:    "claude-sonnet-5-5",
+		Reason:   "hmm_policy(group=high)",
+		Metadata: &router.RoutingMetadata{
+			Strategy:    string(router.StrategyHMMEmbedding),
+			PolicyGroup: "high",
+			ChosenScore: 0.90,
+		},
+	}
+	_, plan, sticky := gate.Decide(hmm.CostGateInput{
+		ActivePin:            pin,
+		Fresh:                fresh,
+		EstimatedInputTokens: 10_000,
+		Now:                  gateNow,
+	})
+	assert.False(t, sticky)
+	assert.Equal(t, planner.OutcomeStay, plan.Outcome)
+	assert.Equal(t, planner.ReasonSameModel, plan.Reason)
+}
+
+func TestHMMCostGateServeAfterPromptGrowth(t *testing.T) {
+	pin := hmmPin("hmm_policy", time.Minute)
+	pin.Model = otherModel
+	pin.LastCachedReadTokens = 10_000
+
+	served := hmmGate().Serve(hmm.CostGateInput{
+		ActivePin:            pin,
+		Fresh:                router.Decision{Provider: providers.ProviderAnthropic, Model: stayModel},
+		EstimatedInputTokens: 100_000,
+		Planner:              planner.EVConfig{CorrectedEconomics: true, ExpectedRemainingTurns: 1},
+		Now:                  gateNow,
+	}, pin.Model)
+
+	assert.Equal(t, stayModel, served.Decision.Model)
+	assert.InDelta(t, 0.0115, served.Planner.EvictionCostUSD, 1e-9,
+		"only the prior 10k-token prompt could have been cached before this turn")
 }

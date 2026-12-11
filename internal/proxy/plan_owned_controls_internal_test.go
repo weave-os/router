@@ -42,6 +42,7 @@ func planOwnedContextFor(plan entitlement.Plan) context.Context {
 	ctx = context.WithValue(ctx, requestcontext.InstallationExcludedProvidersContextKey{}, []string{"customer-provider"})
 	ctx = context.WithValue(ctx, requestcontext.InstallationPreferredModelsContextKey{}, []string{"customer-preferred"})
 	ctx = context.WithValue(ctx, requestcontext.InstallationFastModeModelsContextKey{}, []string{"customer-fast"})
+	ctx = requestcontext.WithInstallationPreferredProvider(ctx, "customer-provider")
 	ctx = context.WithValue(ctx, requestcontext.ClusterModelListsContextKey{}, map[string][]string{"cluster": {"customer-arm"}})
 	return router.WithRoutingKnobs(ctx, &router.Overrides{Alpha: &alpha})
 }
@@ -57,6 +58,14 @@ func TestPlanOwnedServingIgnoresCustomerRoutingControls(t *testing.T) {
 	assert.Nil(t, routingKnobsForRequest(ctx))
 	assert.Nil(t, preferredModelsForRequest(ctx))
 	assert.Nil(t, clusterArmOverridesForRequest(ctx))
+	assert.Empty(t, preferredProviderForRequest(ctx))
+}
+
+func TestPreferredProviderForRequestHonoredOutsidePlanOwnedServing(t *testing.T) {
+	t.Parallel()
+
+	ctx := requestcontext.WithInstallationPreferredProvider(context.Background(), "customer-provider")
+	assert.Equal(t, "customer-provider", preferredProviderForRequest(ctx))
 }
 
 func TestPlanOwnedServingAppliesMemberClusterListsOnlyWhenFlagged(t *testing.T) {
@@ -105,6 +114,7 @@ func TestBoostServingUsesDefaultRoutingControls(t *testing.T) {
 	assert.Equal(t, []string{"customer-preferred"}, preferredModelsForRequest(ctx))
 	assert.Equal(t, map[string][]string{"cluster": {"customer-arm"}}, clusterArmOverridesForRequest(ctx))
 	assert.False(t, planHasDedicatedServingPolicy(ctx))
+	assert.Equal(t, "customer-provider", preferredProviderForRequest(ctx))
 }
 
 func TestPlanOwnedServingHonorsCustomerExcludedModels(t *testing.T) {
@@ -127,7 +137,7 @@ func TestBoostServingAllowsForceModelHeader(t *testing.T) {
 	require.NoError(t, err)
 	request.Header.Set(requestcontext.ForceModelHeader, "claude-opus-5")
 
-	ctx, forced, err := (&Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts()}).applyForceModelHeader(request.Context(), request, uuid.Nil, [sessionpin.SessionKeyLen]byte{})
+	ctx, forced, err := (&Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts()}).applyForceModelHeader(request.Context(), "", request, uuid.Nil, [sessionpin.SessionKeyLen]byte{})
 	require.NoError(t, err)
 	assert.Equal(t, "claude-opus-5", forced)
 	assert.False(t, planHasDedicatedServingPolicy(ctx))
@@ -141,7 +151,7 @@ func TestBoostServingHeaderForceModelCarriesEffortSameTurn(t *testing.T) {
 	request.Header.Set(requestcontext.ForceModelHeader, "sol:medium")
 
 	svc := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts()}
-	ctx, forced, err := svc.applyForceModelHeader(request.Context(), request, uuid.Nil, [sessionpin.SessionKeyLen]byte{})
+	ctx, forced, err := svc.applyForceModelHeader(request.Context(), "", request, uuid.Nil, [sessionpin.SessionKeyLen]byte{})
 	require.NoError(t, err)
 	assert.Equal(t, "gpt-6.2-sol:medium", forced)
 
@@ -189,7 +199,7 @@ func TestBoostServingAppliesForceModelCommand(t *testing.T) {
 	threadKey := [sessionpin.SessionKeyLen]byte{2}
 	forceKey := [sessionpin.SessionKeyLen]byte{3}
 
-	forcedModel, message, err := (forceModelCommands{svc}).apply(
+	forcedModel, message, err := (forceModelCommands{s: svc}).apply(
 		boostDefaultRoutingContext(), router.StrategyFromContext(boostDefaultRoutingContext()), translate.ForceModelResult{Model: "sol"}, uuid.New(), threadKey, forceKey,
 	)
 	require.NoError(t, err)
@@ -224,7 +234,7 @@ func TestMaxServingStillRejectsClosedSourceForceModel(t *testing.T) {
 	store := newForceModelMapStore()
 	svc := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), pinStore: store}
 	env := forceCommandEnv(t)
-	_, message, err := (forceModelCommands{svc}).apply(
+	_, message, err := (forceModelCommands{s: svc}).apply(
 		planOwnedContext(), router.StrategyFromContext(planOwnedContext()), translate.ForceModelResult{Model: "opus"}, uuid.New(),
 		[sessionpin.SessionKeyLen]byte{4}, [sessionpin.SessionKeyLen]byte{5},
 	)

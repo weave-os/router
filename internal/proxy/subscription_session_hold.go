@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"weave-os/router/internal/credentials"
@@ -32,13 +33,27 @@ func (s *Service) holdSessionOffSubscriptionPool(ctx context.Context, provider, 
 	observability.FromContext(ctx).Info("Session held off subscription pool after capacity failure", "pool", pool, "hold", subscriptionSessionHold)
 }
 
-func withUnservedHoldsReleased(ctx context.Context, holds *credentials.SubscriptionSessionHolds, enabledProviders map[string]struct{}) context.Context {
+func holdSessionOffThrottledPool(ctx context.Context, holds *credentials.SubscriptionSessionHolds, now time.Time, provider, model string, err error) {
+	owner := sessionHoldOwner(ctx)
+	pool, compatible := credentials.ManagedSubscriptionProviderFromUpstream(provider, model)
+	if owner == "" || !compatible || !errors.Is(err, credentials.ErrLinkedSeatsThrottled) {
+		return
+	}
+	holds.Hold(owner, pool, now.Add(subscriptionSessionHold))
+	observability.FromContext(ctx).Info("Session held off subscription pool after provider rate-limit cooldown", "pool", pool, "hold", subscriptionSessionHold)
+}
+
+func withUnservedHoldsReleased(ctx context.Context, holds *credentials.SubscriptionSessionHolds, enabledProviders map[string]struct{}, now time.Time) context.Context {
 	owner := sessionHoldOwner(ctx)
 	state, _ := ctx.Value(credentials.ManagedSubscriptionUsageContextKey{}).(*credentials.ManagedSubscriptionUsage)
-	if owner == "" || state == nil {
+	if owner == "" || state == nil || includedLaneVerdict(ctx) == nil {
 		return ctx
 	}
-	for pool := range state.UnavailableProviders {
+	for _, pool := range []subscriptions.Provider{subscriptions.ProviderClaude, subscriptions.ProviderCodex} {
+		_, unavailable := state.UnavailableProviders[pool]
+		if !unavailable && !credentials.SeatsThrottled(ctx, pool, now) {
+			continue
+		}
 		if !otherSubscriptionPoolEnabled(pool, enabledProviders) {
 			observability.FromContext(ctx).Info("Session hold kept; the turn could not use another included subscription pool", "pool", pool)
 			continue
@@ -56,9 +71,12 @@ func (s *Service) withoutHeldSubscriptionModels(ctx context.Context, models []st
 		return models
 	}
 	now := s.clock.Now()
-	held := func(pool subscriptions.Provider) bool {
+	return modelsOffPools(models, func(pool subscriptions.Provider) bool {
 		return s.credentials.SessionHolds.Held(owner, pool, now)
-	}
+	})
+}
+
+func modelsOffPools(models []string, held func(subscriptions.Provider) bool) []string {
 	kept := make([]string, 0, len(models))
 	for _, model := range models {
 		if !modelOnHeldPool(model, held) {

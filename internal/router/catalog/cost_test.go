@@ -102,7 +102,7 @@ func TestEffectiveInputCost_AnthropicFamilyInputIsFreshOnly(t *testing.T) {
 	sonnet := catalog.Pricing{InputUSDPer1M: 3, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.10}
 
 	// 2k fresh + 10k write + 100k read: $0.006 + $0.0375 + $0.03.
-	for _, provider := range []string{providers.ProviderAnthropic, providers.ProviderAnthropicGateway, providers.ProviderWaferAnthropic} {
+	for _, provider := range []string{providers.ProviderAnthropic, providers.ProviderAnthropicGateway, providers.ProviderWaferAnthropic, providers.ProviderConcentrateAnthropic} {
 		got := catalog.EffectiveInputCost(2_000, 10_000, 100_000, sonnet, provider, catalog.UsageModifiers{})
 		assert.InDelta(t, 0.0735, got, 1e-12, provider)
 	}
@@ -112,7 +112,7 @@ func TestEffectiveInputCost_AnthropicFamilyInputIsFreshOnly(t *testing.T) {
 func TestCounterfactualInputCost_AnthropicFamilyInputIsFreshOnly(t *testing.T) {
 	opus := catalog.Pricing{InputUSDPer1M: 5, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.10}
 
-	for _, provider := range []string{providers.ProviderAnthropicGateway, providers.ProviderWaferAnthropic} {
+	for _, provider := range []string{providers.ProviderAnthropicGateway, providers.ProviderWaferAnthropic, providers.ProviderConcentrateAnthropic} {
 		assert.InDelta(t, 0.060, catalog.CounterfactualInputCost(2_000, 100_000, 0, 100_000, opus, provider, catalog.UsageModifiers{}), 1e-12, provider)
 	}
 }
@@ -154,6 +154,21 @@ func TestPricingForInputTokens_ThresholdIsExclusive(t *testing.T) {
 
 	assert.InDelta(t, 0.20, price.ForInputTokens(272_000).InputUSDPer1M, 1e-9)
 	assert.InDelta(t, 0.40, price.ForInputTokens(272_001).InputUSDPer1M, 1e-9)
+}
+
+func TestPricingForInputTokens_SelectsHighestExceededStep(t *testing.T) {
+	price := catalog.Pricing{
+		InputUSDPer1M: 2.50, OutputUSDPer1M: 7.50,
+		LongContext: &catalog.LongContextPricing{
+			ThresholdTokens: 32_000, InputUSDPer1M: 5.00, OutputUSDPer1M: 15.00,
+			Above: &catalog.LongContextPricing{ThresholdTokens: 128_000, InputUSDPer1M: 6.25, OutputUSDPer1M: 18.50},
+		},
+	}
+
+	assert.InDelta(t, 2.50, price.ForInputTokens(32_000).InputUSDPer1M, 1e-9)
+	assert.InDelta(t, 5.00, price.ForInputTokens(128_000).InputUSDPer1M, 1e-9)
+	assert.InDelta(t, 6.25, price.ForInputTokens(128_001).InputUSDPer1M, 1e-9)
+	assert.InDelta(t, 0.0185, catalog.EffectiveOutputCost(200_000, 1_000, price, catalog.UsageModifiers{}), 1e-12)
 }
 
 func TestSignedUSDToMicrosPreservesNegatives(t *testing.T) {
@@ -253,18 +268,18 @@ func TestCounterfactualInputCost_ReusesObservedTTLSplit(t *testing.T) {
 func TestSynthesizedBindingsDoNotInheritUSInferenceGeoPremium(t *testing.T) {
 	const custom = "custom_anthropic_endpoint"
 	available := map[string]struct{}{custom: {}}
-	customs := map[string][]string{"claude-fable-5-1": {custom}}
+	customs := map[string][]string{"claude-fable-5-2": {custom}}
 
-	binding, ok := catalog.ResolveBindingWithCustom("claude-fable-5-1", available, customs)
+	binding, ok := catalog.ResolveBindingWithCustom("claude-fable-5-2", available, customs)
 	require.True(t, ok)
 	require.Equal(t, custom, binding.Provider)
 	assert.InDelta(t, 1.0, binding.Price.EffectiveUSInferenceGeoMultiplier(), 1e-9)
 
-	bindings := catalog.EnumerateBindingsWithCustom("claude-fable-5-1", available, customs)
+	bindings := catalog.EnumerateBindingsWithCustom("claude-fable-5-2", available, customs)
 	require.Len(t, bindings, 1)
 	assert.InDelta(t, 1.0, bindings[0].Price.EffectiveUSInferenceGeoMultiplier(), 1e-9)
 
-	primary, ok := catalog.PrimaryPriceFor("claude-fable-5-1")
+	primary, ok := catalog.PrimaryPriceFor("claude-fable-5-2")
 	require.True(t, ok)
 	assert.InDelta(t, catalog.USInferenceGeoMultiplier, primary.EffectiveUSInferenceGeoMultiplier(), 1e-9, "first-party binding keeps the premium")
 }

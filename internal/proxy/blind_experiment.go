@@ -18,7 +18,7 @@ import (
 
 const blindExperimentPublicDecisionReason = "cluster_argmax"
 
-const automaticProbeModel = "auto"
+const automaticProbeModel = router.ModelAutomaticAlias
 
 var ErrPassthroughModelUnknown = errors.New("passthrough requested model is not a known model")
 
@@ -205,7 +205,7 @@ func (s *Service) passthroughDecision(ctx context.Context, req router.Request) (
 }
 
 func passthroughServedModel(ctx context.Context, req router.Request) string {
-	requested := clientRequestedModel(ctx, req.RequestedModel)
+	requested := catalog.CurrentModelID(clientRequestedModel(ctx, req.RequestedModel))
 	experimentArm := blindExperimentPassthroughActive(ctx) && !auth.RoutingPassthroughFrom(ctx) && !auth.ClientModelPassthroughFrom(ctx)
 	if !experimentArm {
 		return requested
@@ -229,7 +229,7 @@ func controlModelApplies(requestedModel string) bool {
 
 func (s *Service) callerModelPassthroughDecision(ctx context.Context, req router.Request) (router.Decision, error) {
 	req.RequestedModel = passthroughServedModel(ctx, req)
-	if !modelPermittedByAllowlist(ctx, req.RequestedModel) || !modelInRequestSubset(ctx, req.RequestedModel) {
+	if !modelPermittedByAllowlist(ctx, req.RequestedModel) || !modelInRequestSubset(ctx, req.RequestedModel) || !catalog.PermittedBy(req.ProductEligibility, req.RequestedModel) {
 		return router.Decision{}, fmt.Errorf("requested model %q is not allowed: %w", req.RequestedModel, router.ErrAllowlistEmptiesPool)
 	}
 	if _, excluded := req.Candidates.ExcludedModels[req.RequestedModel]; excluded {
@@ -280,7 +280,7 @@ func (s *Service) callerModelPassthroughDecision(ctx context.Context, req router
 		}, nil
 	}
 
-	binding, found := catalog.ResolveBindingWithCustom(req.RequestedModel, availableProviders, req.CustomBindings)
+	binding, found := catalog.ResolveBindingWithCustomPreferring(req.RequestedModel, availableProviders, req.CustomBindings, req.PreferredProvider)
 	if !found {
 		return router.Decision{}, fmt.Errorf("requested model %q has no available provider: %w", req.RequestedModel, router.ErrNoEligibleProvider)
 	}

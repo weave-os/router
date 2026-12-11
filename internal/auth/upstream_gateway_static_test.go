@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"strings"
 	"testing"
 	"time"
 
@@ -231,32 +232,51 @@ func TestVerifyUpstreamGatewayToken_StaticKeyIssuerRejectsInvalidTokens(t *testi
 		mutate(&claims)
 		return signStatic(t, jwt.SigningMethodRS256, f.signing, kid, claims)
 	}
-	cases := map[string]string{
-		"expired past the leeway": with(func(c *jwt.RegisteredClaims) {
+	cases := map[string]struct {
+		token  string
+		reason auth.RejectionReason
+	}{
+		"expired past the leeway": {with(func(c *jwt.RegisteredClaims) {
 			c.IssuedAt = jwt.NewNumericDate(sessionClock.Add(-6 * time.Minute))
 			c.ExpiresAt = jwt.NewNumericDate(sessionClock.Add(-61 * time.Second))
-		}),
-		"lifetime over max_lifetime": with(func(c *jwt.RegisteredClaims) { c.ExpiresAt = jwt.NewNumericDate(sessionClock.Add(5 * time.Minute)) }),
-		"issued in the future":       with(func(c *jwt.RegisteredClaims) { c.IssuedAt = jwt.NewNumericDate(sessionClock.Add(2 * time.Minute)) }),
-		"wrong audience":             with(func(c *jwt.RegisteredClaims) { c.Audience = jwt.ClaimStrings{"beta." + staticGatewayAudience} }),
-		"wrong issuer":               with(func(c *jwt.RegisteredClaims) { c.Issuer = "other-gateway" }),
-		"subject not allowed":        with(func(c *jwt.RegisteredClaims) { c.Subject = "someone-else" }),
-		"missing expiry":             with(func(c *jwt.RegisteredClaims) { c.ExpiresAt = nil }),
-		"unknown kid":                signStatic(t, jwt.SigningMethodRS256, other, keyFingerprint(t, &other.PublicKey, base64.RawURLEncoding), f.claims()),
-		"configured kid, other key":  signStatic(t, jwt.SigningMethodRS256, other, kid, f.claims()),
-		"kid of the other configured key": signStatic(t, jwt.SigningMethodRS256, f.signing,
-			keyFingerprint(t, &f.rotated.PublicKey, base64.RawURLEncoding), f.claims()),
-		"kid without SHA256 prefix": signStatic(t, jwt.SigningMethodRS256, f.signing, kid[len("SHA256:"):], f.claims()),
-		"missing kid":               signStatic(t, jwt.SigningMethodRS256, f.signing, "", f.claims()),
-		"algorithm not pinned":      signStatic(t, jwt.SigningMethodPS256, f.signing, kid, f.claims()),
+		}), auth.RejectionExpired},
+		"lifetime over max_lifetime": {with(func(c *jwt.RegisteredClaims) { c.ExpiresAt = jwt.NewNumericDate(sessionClock.Add(5 * time.Minute)) }), auth.RejectionLifetimeExceedsMax},
+		"issued in the future":       {with(func(c *jwt.RegisteredClaims) { c.IssuedAt = jwt.NewNumericDate(sessionClock.Add(2 * time.Minute)) }), auth.RejectionIssuedInFuture},
+		"missing issued at":          {with(func(c *jwt.RegisteredClaims) { c.IssuedAt = nil }), auth.RejectionMissingClaim},
+		"not yet valid":              {with(func(c *jwt.RegisteredClaims) { c.NotBefore = jwt.NewNumericDate(sessionClock.Add(2 * time.Minute)) }), auth.RejectionNotYetValid},
+		"wrong audience":             {with(func(c *jwt.RegisteredClaims) { c.Audience = jwt.ClaimStrings{"beta." + staticGatewayAudience} }), auth.RejectionBadAudience},
+		"wrong issuer":               {with(func(c *jwt.RegisteredClaims) { c.Issuer = "other-gateway" }), auth.RejectionUnknownIssuer},
+		"subject not allowed":        {with(func(c *jwt.RegisteredClaims) { c.Subject = "someone-else" }), auth.RejectionSubjectNotAllowed},
+		"missing expiry":             {with(func(c *jwt.RegisteredClaims) { c.ExpiresAt = nil }), auth.RejectionMissingClaim},
+		"unknown kid": {signStatic(t, jwt.SigningMethodRS256, other, keyFingerprint(t, &other.PublicKey, base64.RawURLEncoding), f.claims()),
+			auth.RejectionUnknownKID},
+		"configured kid, other key": {signStatic(t, jwt.SigningMethodRS256, other, kid, f.claims()), auth.RejectionBadSignature},
+		"kid of the other configured key": {signStatic(t, jwt.SigningMethodRS256, f.signing,
+			keyFingerprint(t, &f.rotated.PublicKey, base64.RawURLEncoding), f.claims()), auth.RejectionBadSignature},
+		"kid without SHA256 prefix": {signStatic(t, jwt.SigningMethodRS256, f.signing, kid[len("SHA256:"):], f.claims()), auth.RejectionUnknownKID},
+		"missing kid":               {signStatic(t, jwt.SigningMethodRS256, f.signing, "", f.claims()), auth.RejectionMissingKID},
+		"algorithm not pinned":      {signStatic(t, jwt.SigningMethodPS256, f.signing, kid, f.claims()), auth.RejectionDisallowedAlgorithm},
+		"malformed payload":         {"eyJhbGciOiJSUzI1NiJ9.not-json.c2ln", auth.RejectionMalformedToken},
+		"oversized token":           {"eyJhbGciOiJSUzI1NiJ9." + strings.Repeat("a", auth.UpstreamGatewayTokenMaxBytes) + ".c2ln", auth.RejectionTokenTooLarge},
 	}
-	for name, token := range cases {
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, _, _, _, principal, err := svc.VerifyUpstreamGatewayToken(context.Background(), token)
+			_, _, _, _, principal, err := svc.VerifyUpstreamGatewayToken(context.Background(), tc.token)
 			require.ErrorIs(t, err, auth.ErrInvalidToken)
+			assert.Equal(t, tc.reason, auth.RejectionReasonOf(err))
+			assert.NotContains(t, err.Error(), tc.token, "rejection errors never carry the token")
 			assert.Nil(t, principal)
 		})
 	}
+}
+
+func TestVerifyUpstreamGatewayToken_RejectsWhenNoIssuerIsConfigured(t *testing.T) {
+	f := newStaticGatewayFixture(t)
+	svc := f.service(t, nil, nil)
+	token := signStatic(t, jwt.SigningMethodRS256, f.signing, keyFingerprint(t, &f.signing.PublicKey, base64.RawURLEncoding), f.claims())
+	_, _, _, _, _, err := svc.VerifyUpstreamGatewayToken(context.Background(), token)
+	require.ErrorIs(t, err, auth.ErrInvalidToken)
+	assert.Equal(t, auth.RejectionNoIssuersConfigured, auth.RejectionReasonOf(err))
 }
 
 func TestVerifyUpstreamGatewayToken_StaticAndOIDCIssuersCoexist(t *testing.T) {

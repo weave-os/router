@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"maps"
+	"slices"
 
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
@@ -10,25 +11,32 @@ import (
 type BindingRequest struct {
 	Decision                 router.Decision
 	DeploymentKeyedProviders map[string]struct{}
+	CustomerKeyedProviders   map[string]struct{}
 	SubscriptionServes       bool
 	Excluded                 map[string]struct{}
 	ImageCount               int
 	UserForced               bool
 	ForceModel               bool
+	PreferredProvider        string
 }
 
 func OrderedBindings(req BindingRequest) []catalog.ProviderBinding {
 	decision := req.Decision
 	primary := catalog.ProviderBinding{Provider: decision.Provider}
+	if binding, known := catalog.BindingFor(decision.Model, decision.Provider); known && binding.ForceModelOnly && !req.UserForced && !req.ForceModel {
+		return nil
+	}
 	if req.DeploymentKeyedProviders == nil {
-		if binding, ok := catalog.BindingFor(decision.Model, decision.Provider); ok &&
-			!binding.AcceptsImageCount(req.ImageCount) && !req.UserForced {
-			return nil
+		if binding, ok := catalog.BindingFor(decision.Model, decision.Provider); ok {
+			if !binding.AcceptsImageCount(req.ImageCount) && !req.UserForced {
+				return nil
+			}
+			return []catalog.ProviderBinding{binding}
 		}
 		return []catalog.ProviderBinding{primary}
 	}
 	_, primaryExcluded := req.Excluded[decision.Provider]
-	indexedBindings, imagePrimaryExcluded, ok := imageCapableBindings(catalog.EnumerateBindings(decision.Model, eligibleProviders(req)), req)
+	indexedBindings, imagePrimaryExcluded, ok := imageCapableBindings(catalog.EnumerateBindingsForTurn(decision.Model, eligibleProviders(req), req.UserForced || req.ForceModel, req.PreferredProvider), req)
 	if !ok {
 		return nil
 	}
@@ -57,16 +65,39 @@ func OrderedBindings(req BindingRequest) []catalog.ProviderBinding {
 			decision.Metadata.BindingIndex,
 		)
 		if found {
-			return bindings
+			return customerKeyedFirst(bindings, req.CustomerKeyedProviders)
 		}
 	}
-	return withPrimaryFirst(bindings, primary, primaryExcluded)
+	return customerKeyedFirst(withPrimaryFirst(bindings, primary, primaryExcluded), req.CustomerKeyedProviders)
+}
+
+func customerKeyedFirst(bindings []catalog.ProviderBinding, customerKeyed map[string]struct{}) []catalog.ProviderBinding {
+	if len(customerKeyed) == 0 || len(bindings) < 3 {
+		return bindings
+	}
+	alternatives := slices.Clone(bindings[1:])
+	slices.SortStableFunc(alternatives, func(a, b catalog.ProviderBinding) int {
+		_, aKeyed := customerKeyed[a.Provider]
+		_, bKeyed := customerKeyed[b.Provider]
+		switch {
+		case aKeyed == bKeyed:
+			return 0
+		case aKeyed:
+			return -1
+		default:
+			return 1
+		}
+	})
+	return append([]catalog.ProviderBinding{bindings[0]}, alternatives...)
 }
 
 func eligibleProviders(req BindingRequest) map[string]struct{} {
 	available := req.DeploymentKeyedProviders
-	if req.SubscriptionServes {
+	if req.SubscriptionServes || len(req.CustomerKeyedProviders) > 0 {
 		available = maps.Clone(available)
+		maps.Copy(available, req.CustomerKeyedProviders)
+	}
+	if req.SubscriptionServes {
 		available[req.Decision.Provider] = struct{}{}
 	}
 	if len(req.Excluded) == 0 {
@@ -107,7 +138,17 @@ func imageCapableBindings(indexedBindings []catalog.IndexedBinding, req BindingR
 }
 
 func withPrimaryFirst(bindings []catalog.ProviderBinding, primary catalog.ProviderBinding, primaryExcluded bool) []catalog.ProviderBinding {
+	hydrated := primary
+	for _, b := range bindings {
+		if b.Provider == primary.Provider {
+			hydrated = b
+			break
+		}
+	}
 	if len(bindings) == 1 && !primaryExcluded {
+		if bindings[0].Provider == primary.Provider {
+			return []catalog.ProviderBinding{hydrated}
+		}
 		return []catalog.ProviderBinding{primary}
 	}
 	if bindings[0].Provider == primary.Provider {
@@ -116,7 +157,7 @@ func withPrimaryFirst(bindings []catalog.ProviderBinding, primary catalog.Provid
 	if primaryExcluded {
 		return bindings
 	}
-	out := []catalog.ProviderBinding{primary}
+	out := []catalog.ProviderBinding{hydrated}
 	for _, b := range bindings {
 		if b.Provider != primary.Provider {
 			out = append(out, b)

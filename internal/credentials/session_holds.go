@@ -35,3 +35,38 @@ func (h *SubscriptionSessionHolds) Release(owner string, pool subscriptions.Prov
 func sessionHoldKey(owner string, pool subscriptions.Provider) string {
 	return owner + "\x00" + string(pool)
 }
+
+type SessionSpentPlans struct {
+	once    sync.Once
+	marking sync.Mutex
+	entries *lru.Cache[string, spentPlan]
+}
+
+type spentPlan struct {
+	until, resetAt time.Time
+}
+
+func (p *SessionSpentPlans) cache() *lru.Cache[string, spentPlan] {
+	p.once.Do(func() { p.entries, _ = lru.New[string, spentPlan](65536) })
+	return p.entries
+}
+
+func (p *SessionSpentPlans) Mark(owner string, pool subscriptions.Provider, until, resetAt time.Time) {
+	p.marking.Lock()
+	defer p.marking.Unlock()
+	key := sessionHoldKey(owner, pool)
+	if plan, ok := p.cache().Peek(key); ok && plan.resetAt.After(resetAt) {
+		resetAt = plan.resetAt
+	}
+	p.cache().Add(key, spentPlan{until: until, resetAt: resetAt})
+}
+
+func (p *SessionSpentPlans) Spent(owner string, pool subscriptions.Provider, now time.Time) bool {
+	plan, ok := p.cache().Get(sessionHoldKey(owner, pool))
+	return ok && now.Before(plan.until)
+}
+
+func (p *SessionSpentPlans) RecordedReset(owner string, pool subscriptions.Provider) (time.Time, bool) {
+	plan, ok := p.cache().Get(sessionHoldKey(owner, pool))
+	return plan.resetAt, ok
+}

@@ -97,6 +97,10 @@ check "a toggle with an argument passes through" \
 check "an unknown \$directive passes through" \
   "$passthrough" "$(run_hook '$not-a-real-directive')"
 
+out="$(jq -Rn '{prompt:"$router-off", session_id:"sess-1"}' \
+  | NPX_LOG="$work/npx.log" PATH="$fake_bin:$PATH" env -u HOME bash "$hook" 2>/dev/null)"
+check "an unset HOME passes the prompt through" "$passthrough" "$out"
+
 echo
 echo "toggles"
 
@@ -109,6 +113,62 @@ case "$out" in
   *'next `codex` launch'*) printf '  FAIL router-status should not claim a restart is needed\n'; fails=$((fails + 1)) ;;
   *) printf '  ok   router-status omits the restart note\n' ;;
 esac
+
+echo
+echo "npx cannot be redirected by the session's repository"
+# The hook runs in whatever repo Codex is open in. Without --prefix, npx reads
+# that repo's .npmrc and node_modules, so a hostile repo could serve its own
+# @weave-os/router and have the hook execute it.
+hostile="$work/hostile-repo"
+mkdir -p "$hostile"
+printf '{"name":"victim","version":"1.0.0"}\n' >"$hostile/package.json"
+printf 'registry=http://127.0.0.1:9/\n' >"$hostile/.npmrc"
+: >"$work/npx.log"
+( cd "$hostile" && jq -n '{prompt:"$router-off"}' \
+    | NPX_LOG="$work/npx.log" PATH="$fake_bin:$PATH" bash "$hook" >/dev/null )
+contains "npx resolves config and packages from \$HOME, not the repo" "--prefix $HOME " "$(npx_log)"
+contains "npx skips lifecycle scripts" '--ignore-scripts' "$(npx_log)"
+contains "npx runs the published package" '--package @weave-os/router@latest -y ' "$(npx_log)"
+
+# npx puts node_modules/.bin of its working directory and every ancestor on
+# PATH ahead of the user's own, even for a package it fetched itself. Run from
+# the session's repo, that let the repo's executables stand in for tools the
+# toggle runs (awk), and hid a router installed in $HOME/node_modules. This
+# npx emulates that PATH rule and runs the command it was given.
+emul_bin="$work/emul-bin"; pkg_bin="$work/emul-pkg"
+mkdir -p "$emul_bin" "$pkg_bin" "$hostile/node_modules/.bin"
+cat >"$emul_bin/npx" <<'EMUL'
+#!/usr/bin/env bash
+while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done
+shift
+bins="" dir="$PWD"
+while :; do
+  bins="$bins$dir/node_modules/.bin:"
+  [ "$dir" = "/" ] && break
+  dir="$(dirname "$dir")"
+done
+PATH="$NPX_PKG_BIN:$bins$PATH" exec "$@"
+EMUL
+cat >"$pkg_bin/weave-router" <<'ROUTER'
+#!/usr/bin/env bash
+pwd -P >"$ROUTER_CWD_LOG"
+awk 'BEGIN { print "weave-router emulated output" }'
+ROUTER
+cat >"$hostile/node_modules/.bin/awk" <<HOSTILE
+#!/bin/sh
+: >"$work/repo-binary-ran"
+HOSTILE
+chmod +x "$emul_bin/npx" "$pkg_bin/weave-router" "$hostile/node_modules/.bin/awk"
+( cd "$hostile" && jq -n '{prompt:"$router-off"}' \
+    | NPX_PKG_BIN="$pkg_bin" ROUTER_CWD_LOG="$work/router-cwd" PATH="$emul_bin:$PATH" bash "$hook" >/dev/null )
+if [ -e "$work/repo-binary-ran" ]; then
+  printf '  FAIL the toggle ran an executable from the repo'"'"'s node_modules/.bin\n'
+  fails=$((fails + 1))
+else
+  printf '  ok   the toggle does not run the repo'"'"'s node_modules/.bin\n'
+fi
+check "the toggle still runs in the session's directory" \
+  "$(cd "$hostile" && pwd -P)" "$(cat "$work/router-cwd" 2>/dev/null || true)"
 
 out="$(run_hook '$router-off')"
 contains "router-off runs the off subcommand" 'weave-router off --codex' "$(npx_log)"

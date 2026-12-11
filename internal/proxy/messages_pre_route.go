@@ -79,7 +79,7 @@ func assembleMessagesPreRoute(ctx context.Context, s *Service, in messagesPreRou
 	if !agentShadowMode {
 		var headerForceModel string
 		var forceErr error
-		ctx, headerForceModel, forceErr = s.applyForceModelHeader(ctx, r, facts.InstallationID, forceModelSessionKey)
+		ctx, headerForceModel, forceErr = s.applyForceModelHeader(ctx, providers.ProviderAnthropic, r, facts.InstallationID, forceModelSessionKey)
 		if forceErr != nil {
 			return ctx, messagesPreRoute{}, false, forceErr
 		}

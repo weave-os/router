@@ -23,6 +23,7 @@ type Installation struct {
 	ModelsWhenSubscriptionActive     []string
 	ModelsWhenSubscriptionInactive   []string
 	ExcludedProviders                []string
+	PreferredProvider                string
 	PreferredModels                  []string
 	FastModeModels                   []string
 	RouteDecisionModelAliases        map[string]string
@@ -69,6 +70,7 @@ type InstallationRepository interface {
 	UpdateExcludedModels(ctx context.Context, externalID, id string, models []string) error
 	UpdateAllowedModels(ctx context.Context, externalID, id string, models []string) error
 	UpdateExcludedProviders(ctx context.Context, externalID, id string, providerNames []string) error
+	UpdatePreferredProvider(ctx context.Context, externalID, id string, provider string) error
 	UpdateRoutingPreference(ctx context.Context, externalID, id string, qualityWeight *float64) error
 	UpdateUsageBypass(ctx context.Context, externalID, id string, enabled bool, threshold *float64) error
 	UpdateSubscriptionRoutingDisabled(ctx context.Context, externalID, id string, disabled bool) error

@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1004,4 +1007,59 @@ func TestQwenWarmingStopsClassificationRetries(t *testing.T) {
 	_, err := client.Decide(context.Background(), policy.Query{Strategy: router.StrategyHMMQwen, RouteID: "cold", SchemaVersion: policy.SchemaVersionV4})
 	require.ErrorIs(t, err, policy.ErrClassifierWarming)
 	require.Equal(t, 1, calls, "cold GPU startup should be prepared explicitly, not retried inside classification")
+}
+
+type burstGate struct {
+	arrived atomic.Int32
+	release chan struct{}
+}
+
+func TestPolicyClientReusesConnectionsAcrossBursts(t *testing.T) {
+	const burstSize = 8
+	var connections atomic.Int64
+	var gate atomic.Pointer[burstGate]
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		current := gate.Load()
+		if current.arrived.Add(1) == burstSize {
+			close(current.release)
+		}
+		select {
+		case <-current.release:
+		case <-request.Context().Done():
+		case <-time.After(10 * time.Second):
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			connections.Add(1)
+		}
+	}
+	server.Start()
+	defer server.Close()
+
+	client := New(server.URL, nil, 10*time.Second)
+	runBurst := func() {
+		gate.Store(&burstGate{release: make(chan struct{})})
+		failures := make(chan error, burstSize)
+		var waiting sync.WaitGroup
+		for range burstSize {
+			waiting.Add(1)
+			go func() {
+				defer waiting.Done()
+				failures <- client.ReportOutcome(context.Background(), map[string]interface{}{"route_id": "route-1"})
+			}()
+		}
+		waiting.Wait()
+		close(failures)
+		for err := range failures {
+			require.NoError(t, err)
+		}
+	}
+
+	runBurst()
+	runBurst()
+
+	assert.LessOrEqual(t, connections.Load(), int64(burstSize),
+		"the second burst must reuse the idle connections the first burst left behind")
 }

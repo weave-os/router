@@ -55,7 +55,7 @@ func TestForceModelCommand_TypedForms(t *testing.T) {
 			require.True(t, found, "command parsed")
 
 			rec := httptest.NewRecorder()
-			require.NoError(t, (forceModelCommands{svc}).handle(context.Background(), rec, env, cmd, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: uuid.New(), SessionKey: DeriveSessionKey(env, "key-1")},
+			require.NoError(t, (forceModelCommands{s: svc}).handle(context.Background(), rec, env, cmd, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: uuid.New(), SessionKey: DeriveSessionKey(env, "key-1")},
 				DeriveSessionKey(env, "key-1"), 10))
 
 			require.Len(t, store.upserts, 1, "pin written")
@@ -80,7 +80,7 @@ func TestForceModelCommand_TypedUnknownKeepsRouting(t *testing.T) {
 			require.True(t, found, "command parsed")
 
 			rec := httptest.NewRecorder()
-			require.NoError(t, (forceModelCommands{svc}).handle(context.Background(), rec, env, cmd, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: uuid.New(), SessionKey: DeriveSessionKey(env, "key-1")},
+			require.NoError(t, (forceModelCommands{s: svc}).handle(context.Background(), rec, env, cmd, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: uuid.New(), SessionKey: DeriveSessionKey(env, "key-1")},
 				DeriveSessionKey(env, "key-1"), 10))
 
 			assert.Empty(t, store.upserts, "no pin")
@@ -99,7 +99,7 @@ func TestForceModelCommand_TypoSuggestsWithoutPinning(t *testing.T) {
 	require.True(t, found, "command parsed")
 
 	rec := httptest.NewRecorder()
-	require.NoError(t, (forceModelCommands{svc}).handle(context.Background(), rec, env, cmd, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: uuid.New(), SessionKey: DeriveSessionKey(env, "key-1")},
+	require.NoError(t, (forceModelCommands{s: svc}).handle(context.Background(), rec, env, cmd, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: uuid.New(), SessionKey: DeriveSessionKey(env, "key-1")},
 		DeriveSessionKey(env, "key-1"), 10))
 
 	assert.Empty(t, store.upserts, "a suggestion never pins")

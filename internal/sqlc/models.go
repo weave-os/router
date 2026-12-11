@@ -403,7 +403,8 @@ type RouterModelRouterAPIKey struct {
 	SharedSubscriptionAccess          bool
 	PaidFallbackOnSubscriptionRefusal bool
 	// Ed25519 public key (RFC 8037 OKP JWK: kty, crv, x) of a session_issuer row; NULL for every other scope
-	PublicJwk []byte
+	PublicJwk                  []byte
+	RetiredCredentialSubjectID pgtype.UUID
 }
 
 // Customer-owned provider API keys for BYOK routing
@@ -548,6 +549,7 @@ type RouterModelRouterInstallation struct {
 	RouteDecisionModelAliases []byte
 	// POST /v1/route requests per minute across every router replica and serving channel; NULL uses the router default (ROUTER_ROUTE_DEFAULT_REQUESTS_PER_MINUTE)
 	RouteRequestsPerMinute *int32
+	PreferredProvider      string
 }
 
 type RouterModelRouterRequestTelemetry struct {
@@ -824,6 +826,8 @@ type RouterModelRouterSubscriptionAccount struct {
 	CredentialLastRejectionReason *string
 	TokenRefreshedAt              pgtype.Timestamptz
 	QuotaReactivatedAt            pgtype.Timestamptz
+	CredentialKind                string
+	CredentialExpiresAt           pgtype.Timestamp
 }
 
 type RouterModelRouterSubscriptionAccountInstallation struct {
@@ -1078,6 +1082,34 @@ type RouterRequestFeedback struct {
 	Comment        *string
 	Source         string
 	RouterUserID   pgtype.UUID
+}
+
+type RouterRouteDecision struct {
+	RouteID             uuid.UUID
+	InstallationID      uuid.UUID
+	SessionKey          []byte
+	PinRole             string
+	HistoryTarget       string
+	RoutingStrategy     string
+	DecidedModel        string
+	DecidedProvider     string
+	DecidedAt           pgtype.Timestamptz
+	PriorServedModel    string
+	SessionEverSwitched bool
+	MessageCount        int32
+	CacheWriteTtlMs     int64
+	Telemetry           []byte
+	ConsumedAt          pgtype.Timestamptz
+	CompletedAt         pgtype.Timestamptz
+	ExpiresAt           pgtype.Timestamptz
+	ResponseScope       []byte
+}
+
+type RouterRouteResponseSession struct {
+	InstallationID uuid.UUID
+	ResponseDigest []byte
+	SessionKey     []byte
+	ExpiresAt      pgtype.Timestamptz
 }
 
 // User-submitted /router-feedback about routing decisions or model performance
@@ -1415,4 +1447,33 @@ type RouterTaskDomainProfile struct {
 	Outcome         []byte
 	ExpiresAt       pgtype.Timestamptz
 	RetryAfter      pgtype.Timestamptz
+}
+
+type RouterUpstreamGatewayIssuer struct {
+	Issuer                   string
+	Audience                 string
+	Subjects                 []string
+	Algorithms               []string
+	MaxLifetimeSeconds       int32
+	LeewaySeconds            int32
+	SessionIssuerKid         string
+	RetiredSessionIssuerKids []string
+	SessionHeaders           []string
+	Surfaces                 []string
+	DisabledAt               pgtype.Timestamptz
+	CreatedAt                pgtype.Timestamptz
+	UpdatedAt                pgtype.Timestamptz
+}
+
+type RouterUpstreamGatewayPublicKey struct {
+	Issuer       string
+	Kid          string
+	PublicKeyPem string
+	CreatedAt    pgtype.Timestamptz
+	RevokedAt    pgtype.Timestamptz
+}
+
+type RouterUpstreamGatewayRetiredSessionIssuer struct {
+	SessionIssuerKid string
+	RetiredAt        pgtype.Timestamptz
 }

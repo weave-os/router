@@ -20,7 +20,9 @@ type Services struct {
 	Messages                  anthropicapi.MessagesProxy
 	Passthrough               anthropicapi.Passthrough
 	Router                    anthropicapi.AnthropicRouter
+	OpenAIRouter              anthropicapi.OpenAIRouter
 	RoutePreviewer            anthropicapi.RoutePreviewer
+	RouteUsage                anthropicapi.RouteUsageRecorder
 	ChatCompletions           openaiapi.ChatCompletions
 	Responses                 openaiapi.Responses
 	GenerateContent           geminiapi.GenerateContent
@@ -32,6 +34,7 @@ type Services struct {
 	ClassifierThreads         classifierapi.ClassifierThreads
 	ClassifierThreadAdmission middleware.ClassifierThreadAdmission
 	AllowedModelsHeader       middleware.AllowedModelsHeaderGate
+	CompactRouteModelName     anthropicapi.CompactModelNamer
 	ParseAllowedModelsHeader  middleware.AllowedModelsHeaderParser
 	ResolveModelName          auth.ModelNameResolver
 	RoutingCatalog            admin.RoutingCatalog

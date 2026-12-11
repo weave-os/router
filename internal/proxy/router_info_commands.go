@@ -11,7 +11,9 @@ import (
 )
 
 type routerInfoCommands struct {
-	s *Service
+	s       *Service
+	surface string
+	headers http.Header
 }
 
 func (c routerInfoCommands) session(

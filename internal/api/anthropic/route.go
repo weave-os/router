@@ -1,17 +1,22 @@
 package anthropic
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
 	"net/http"
 	"slices"
 
+	"weave-os/router/internal/auth"
+	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/refusal"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/armid"
 	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/server/middleware"
 
@@ -20,54 +25,98 @@ import (
 )
 
 type AnthropicRouter interface {
-	RouteAnthropicRequest(ctx context.Context, body []byte, headers http.Header) (router.Decision, error)
+	RouteAnthropicRequest(ctx context.Context, body []byte, headers http.Header) (router.RouteResult, error)
 }
 
-func RouteHandler(svc AnthropicRouter) gin.HandlerFunc {
+type OpenAIRouter interface {
+	RouteOpenAIRequest(ctx context.Context, endpoint router.TranslationEndpoint, body []byte, headers http.Header) (router.RouteResult, error)
+}
+
+type routeFunc func(ctx context.Context, body []byte, headers http.Header) (router.RouteResult, error)
+
+type routeInputShape struct {
+	conversationPath               string
+	conversationName               string
+	reasoningOffPath               string
+	reasoningOff                   string
+	writeError                     func(c *gin.Context, status int, errType, message string)
+	refusalErrorType               func(refusal.Contract) string
+	fullFormatRequiresConversation bool
+}
+
+var (
+	anthropicRouteInput = routeInputShape{conversationPath: "messages", conversationName: "message", reasoningOffPath: "thinking.type", reasoningOff: string(router.RouteThinkingDisabled), writeError: writeAnthropicError, refusalErrorType: refusal.Contract.AnthropicType}
+	openAIRouteInputs   = map[router.TranslationEndpoint]routeInputShape{
+		router.EndpointOpenAIChat:      {conversationPath: "messages", conversationName: "message", reasoningOffPath: "reasoning_effort", reasoningOff: "none", writeError: writeOpenAIRouteError, refusalErrorType: refusal.Contract.OpenAIType, fullFormatRequiresConversation: true},
+		router.EndpointOpenAIResponses: {conversationPath: "input", conversationName: "input item", reasoningOffPath: "reasoning.effort", reasoningOff: "none", writeError: writeOpenAIRouteError, refusalErrorType: refusal.Contract.OpenAIType, fullFormatRequiresConversation: true},
+	}
+)
+
+func (shape routeInputShape) hasConversation(body []byte) bool {
+	conversation := gjson.GetBytes(body, shape.conversationPath)
+	if conversation.Type == gjson.String {
+		return shape.conversationPath == "input" && conversation.Str != ""
+	}
+	return conversation.IsArray() && conversation.Get("0").Exists()
+}
+
+func (shape routeInputShape) reasoningDisabled(body []byte) bool {
+	return gjson.GetBytes(body, shape.reasoningOffPath).String() == shape.reasoningOff
+}
+
+type CompactModelNamer func(routeDecisionAliases map[string]string, gatewayModelAliases map[string]map[string]string, provider, model string) string
+
+func RouteHandler(svc AnthropicRouter, authSvc *auth.Service, compactModelName CompactModelNamer) gin.HandlerFunc {
+	route := func(ctx context.Context, body []byte, headers http.Header) (router.RouteResult, error) {
+		return svc.RouteAnthropicRequest(ctx, body, headers)
+	}
+	return routeHandler(route, anthropicRouteInput, authSvc, compactModelName)
+}
+
+func OpenAIRouteHandler(svc OpenAIRouter, endpoint router.TranslationEndpoint, authSvc *auth.Service, compactModelName CompactModelNamer) gin.HandlerFunc {
+	shape := openAIRouteInputs[endpoint]
+	route := func(ctx context.Context, body []byte, headers http.Header) (router.RouteResult, error) {
+		return svc.RouteOpenAIRequest(ctx, endpoint, body, headers)
+	}
+	return routeHandler(route, shape, authSvc, compactModelName)
+}
+
+func routeHandler(route routeFunc, shape routeInputShape, authSvc *auth.Service, compactModelName CompactModelNamer) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		log := observability.FromGin(c)
 		compact := flags.RouteDecisionFormatFrom(c.Request.Context()) == flags.RouteDecisionFormatCompact
 		fail := func(status int, errType string, code middleware.RouteErrorCode, message string) {
 			if compact {
 				middleware.AbortRouteError(c, status, code, message)
 				return
 			}
-			writeAnthropicError(c, status, errType, message)
+			shape.writeError(c, status, errType, message)
 		}
 
 		body, ok := readRouteBody(c, fail)
-		if !ok || compact && !compactRouteInputValid(c, body) {
+		if !ok || compact && !compactRouteInputValid(c, shape, body) {
+			return
+		}
+		if !compact && shape.fullFormatRequiresConversation && !shape.hasConversation(body) {
+			fail(http.StatusBadRequest, "invalid_request_error", middleware.RouteErrorInvalidRequest, "Request body must include at least one "+shape.conversationName+".")
 			return
 		}
 
-		ctx := c.Request.Context()
-		decision, routeErr := svc.RouteAnthropicRequest(ctx, body, c.Request.Header)
+		body, err := withoutUpstreamGatewayEndUser(c.Request.Context(), body)
+		if err != nil {
+			fail(http.StatusBadRequest, "invalid_request_error", middleware.RouteErrorInvalidRequest, "Request body must be a JSON object.")
+			return
+		}
+		ctx := stashClientIdentity(c.Request.Context(), c.Request.Header, body)
+		ctx = auth.ResolveUserIdentityFromContext(ctx, authSvc, middleware.InstallationFrom(c), middleware.APIKeyFrom(c), requestcontext.CallerFrom(ctx))
+		c.Request = c.Request.WithContext(ctx)
+		decision, routeErr := route(ctx, body, c.Request.Header)
 		if routeErr != nil {
-			if errors.Is(routeErr, ingress.ErrRequestNotJSONObject) {
-				fail(http.StatusBadRequest, "invalid_request_error", middleware.RouteErrorInvalidRequest, "Request body must be a JSON object.")
-				return
-			}
-			if errors.Is(routeErr, router.ErrInvalidRoutingKnobs) {
-				log.Warn("Invalid routing knobs supplied on route", "err", routeErr)
-				fail(http.StatusBadRequest, "invalid_request_error", middleware.RouteErrorInvalidRequest, "Invalid routing knobs supplied.")
-				return
-			}
-			if errors.Is(routeErr, router.ErrPolicyPinUnavailable) {
-				log.Warn("Policy pin unavailable on route", "err", routeErr)
-				fail(http.StatusServiceUnavailable, "api_error", middleware.RouteErrorNoDecision, router.PolicyPinUnavailableReason)
-				return
-			}
-			log.Error("Routing failed", "err", routeErr)
-			if compact {
-				middleware.AbortRouteError(c, http.StatusServiceUnavailable, middleware.RouteErrorNoDecision, "Routing failed.")
-				return
-			}
-			writeAnthropicError(c, http.StatusBadGateway, "api_error", "Routing failed.")
+			writeRouteFailure(c, compact, shape, fail, routeErr)
 			return
 		}
 
 		if compact {
-			writeCompactRouteDecision(c, body, decision)
+			writeCompactRouteDecision(c, shape.reasoningDisabled(body), decision, compactModelName)
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{
@@ -77,6 +126,45 @@ func RouteHandler(svc AnthropicRouter) gin.HandlerFunc {
 			"reason":   decision.Reason,
 		})
 	}
+}
+
+func writeRouteFailure(c *gin.Context, compact bool, shape routeInputShape, fail func(status int, errType string, code middleware.RouteErrorCode, message string), routeErr error) {
+	log := observability.FromGin(c)
+	switch {
+	case errors.Is(routeErr, ingress.ErrRequestNotJSONObject):
+		fail(http.StatusBadRequest, "invalid_request_error", middleware.RouteErrorInvalidRequest, "Request body must be a JSON object.")
+	case errors.Is(routeErr, router.ErrRouteInputInvalid):
+		log.Debug("Invalid route input", "err", routeErr)
+		fail(http.StatusBadRequest, "invalid_request_error", middleware.RouteErrorInvalidRequest, "Request body is not a valid request for this route.")
+	case errors.Is(routeErr, router.ErrInvalidRoutingKnobs):
+		log.Warn("Invalid routing knobs supplied on route", "err", routeErr)
+		fail(http.StatusBadRequest, "invalid_request_error", middleware.RouteErrorInvalidRequest, "Invalid routing knobs supplied.")
+	case errors.Is(routeErr, router.ErrPolicyPinUnavailable):
+		log.Warn("Policy pin unavailable on route", "err", routeErr)
+		fail(http.StatusServiceUnavailable, "api_error", middleware.RouteErrorNoDecision, router.PolicyPinUnavailableReason)
+	case errors.Is(routeErr, credentials.ErrWeaveCreditsDisabled):
+		log.Warn("Route refused: Weave credits disabled and no customer funding source", "err", routeErr)
+		contract := refusal.WeaveCreditsDisabled.Contract()
+		middleware.SetRefusalHeaders(c, contract)
+		fail(contract.Status, shape.refusalErrorType(contract), middleware.RouteErrorCode(contract.Code), contract.Message)
+	case compact:
+		log.Error("Routing failed", "err", routeErr)
+		middleware.AbortRouteError(c, http.StatusServiceUnavailable, middleware.RouteErrorNoDecision, "Routing failed.")
+	default:
+		log.Error("Routing failed", "err", routeErr)
+		shape.writeError(c, http.StatusBadGateway, "api_error", "Routing failed.")
+	}
+}
+
+func writeOpenAIRouteError(c *gin.Context, status int, errType, message string) {
+	c.AbortWithStatusJSON(status, gin.H{
+		"error": gin.H{
+			"message": message,
+			"type":    errType,
+			"param":   nil,
+			"code":    nil,
+		},
+	})
 }
 
 func readRouteBody(c *gin.Context, fail func(status int, errType string, code middleware.RouteErrorCode, message string)) ([]byte, bool) {
@@ -94,17 +182,16 @@ func readRouteBody(c *gin.Context, fail func(status int, errType string, code mi
 	return body, true
 }
 
-func compactRouteInputValid(c *gin.Context, body []byte) bool {
+func compactRouteInputValid(c *gin.Context, shape routeInputShape, body []byte) bool {
 	model := gjson.GetBytes(body, "model").String()
-	messages := gjson.GetBytes(body, "messages")
 	switch {
 	case !gjson.ValidBytes(body):
 		middleware.AbortRouteError(c, http.StatusBadRequest, middleware.RouteErrorInvalidRequest, "Request body must be a JSON object.")
 	case model == "":
 		middleware.AbortRouteError(c, http.StatusBadRequest, middleware.RouteErrorInvalidRequest, "Request body must include model.")
-	case !messages.IsArray() || !messages.Get("0").Exists():
-		middleware.AbortRouteError(c, http.StatusBadRequest, middleware.RouteErrorInvalidRequest, "Request body must include at least one message.")
-	case !router.IsRoutingModel(model):
+	case !shape.hasConversation(body):
+		middleware.AbortRouteError(c, http.StatusBadRequest, middleware.RouteErrorInvalidRequest, "Request body must include at least one "+shape.conversationName+".")
+	case model != router.ModelAutomaticAlias && !router.IsRoutingModel(model):
 		observability.FromGin(c).Debug("Concrete model refused on compact route", "model", model)
 		middleware.AbortRouteError(c, http.StatusForbidden, middleware.RouteErrorRoutingModelNotPermitted, "Only weave-* routing models can be routed.")
 	default:
@@ -113,17 +200,20 @@ func compactRouteInputValid(c *gin.Context, body []byte) bool {
 	return false
 }
 
-func writeCompactRouteDecision(c *gin.Context, body []byte, decision router.Decision) {
+func writeCompactRouteDecision(c *gin.Context, thinkingOff bool, result router.RouteResult, compactModelName CompactModelNamer) {
 	aliases := requestcontext.RouteDecisionModelAliasesFromContext(c.Request.Context())
-	if !slices.Contains(router.RouteDecisionModelsFor(aliases, flags.RouteDecisionModelsFrom(c.Request.Context())), decision.Model) {
-		observability.FromGin(c).Warn("Routed model is outside the route decision models", "model", decision.Model)
+	model, armEffort := armid.SplitEffort(result.Model)
+	if !slices.Contains(result.DecisionModels, model) {
+		observability.FromGin(c).Warn("Routed model is outside the route decision models", "model", result.Model)
 		middleware.AbortRouteError(c, http.StatusServiceUnavailable, middleware.RouteErrorNoDecision, "No route decision model is available for this request.")
 		return
 	}
-	caps := router.Lookup(decision.Model)
-	thinkingOff := gjson.GetBytes(body, "thinking.type").String() == string(router.RouteThinkingDisabled)
-	thinking, effort := router.RouteThinkingOff(caps, thinkingOff, decision.Effort)
-	compactDecision := gin.H{"model": router.RouteDecisionModelName(aliases, decision.Model)}
+	if result.UsageToken != "" {
+		c.Header(HeaderRouteToken, result.UsageToken)
+	}
+	caps := router.Lookup(model)
+	thinking, effort := router.RouteThinkingOff(caps, thinkingOff, cmp.Or(result.Effort, armEffort))
+	compactDecision := gin.H{"model": compactModelName(aliases, credentials.GatewayModelAliasMaps(credentials.ExternalKeysFromContext(c.Request.Context())), result.Provider, model)}
 	if router.IsValidEffort(effort) {
 		compactDecision["effort"] = router.CanonicalizeEffort(effort)
 	}
@@ -171,6 +261,13 @@ func PreviewRouteHandler(svc RoutePreviewer) gin.HandlerFunc {
 			}
 			if errors.Is(previewErr, router.ErrInvalidRoutingKnobs) {
 				writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", "Invalid routing knobs supplied.")
+				return
+			}
+			if errors.Is(previewErr, credentials.ErrWeaveCreditsDisabled) {
+				log.Warn("Route preview refused: Weave credits disabled and no customer funding source", "err", previewErr)
+				contract := refusal.WeaveCreditsDisabled.Contract()
+				middleware.SetRefusalHeaders(c, contract)
+				writeAnthropicError(c, contract.Status, contract.AnthropicType(), contract.Message)
 				return
 			}
 			if errors.Is(previewErr, router.ErrPolicyPinUnavailable) {

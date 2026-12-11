@@ -22,6 +22,7 @@ const (
 	ctxKeyAPIKey            = "router_api_key"
 	ctxKeyAdminPrincipal    = "router_admin_principal"
 	ctxKeySubscriptionOwner = "router_subscription_owner"
+	ctxKeyCallerSubscriber  = "router_caller_subscriber"
 )
 
 const RouterKeyHeader = auth.RouterKeyHeader
@@ -136,41 +137,7 @@ func withAPIKey(svc *auth.Service, byokRequiresOptIn bool, serving ...*ServingAd
 				ctx = context.WithValue(ctx, requestcontext.InstallationIDContextKey{}, installation.ID)
 			}
 			ctx = withInstallationModelLists(ctx, installation)
-			if installation.SubscriptionStateModelsEnabled {
-				ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionStateModelsEnabledContextKey{}, true)
-			}
-			if len(installation.ModelsWhenSubscriptionActive) > 0 {
-				ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenActiveContextKey{}, installation.ModelsWhenSubscriptionActive)
-			}
-			if len(installation.ModelsWhenSubscriptionInactive) > 0 {
-				ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenInactiveContextKey{}, installation.ModelsWhenSubscriptionInactive)
-			}
-			if len(installation.ExcludedProviders) > 0 {
-				ctx = context.WithValue(ctx, requestcontext.InstallationExcludedProvidersContextKey{}, installation.ExcludedProviders)
-			}
-			if len(installation.PreferredModels) > 0 {
-				ctx = context.WithValue(ctx, requestcontext.InstallationPreferredModelsContextKey{}, installation.PreferredModels)
-			}
-			if len(installation.FastModeModels) > 0 {
-				ctx = context.WithValue(ctx, requestcontext.InstallationFastModeModelsContextKey{}, installation.FastModeModels)
-			}
-			if installation.RoutingQualityWeight != nil {
-				ctx = context.WithValue(ctx, requestcontext.InstallationRoutingKnobsContextKey{}, &router.Overrides{
-					QualityBias: installation.RoutingQualityWeight,
-				})
-			}
-			if installation.UsageBypassEnabled {
-				ctx = context.WithValue(ctx, requestcontext.InstallationUsageBypassContextKey{}, requestcontext.UsageBypassConfig{
-					Enabled:   true,
-					Threshold: installation.UsageBypassThreshold,
-				})
-			}
-			if installation.SubscriptionRoutingDisabled {
-				ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionRoutingDisabledContextKey{}, true)
-			}
-			if installation.PickedModelCreditFallbackEnabled {
-				ctx = context.WithValue(ctx, requestcontext.InstallationPickedModelCreditFallbackContextKey{}, true)
-			}
+			ctx = withInstallationRoutingControls(ctx, installation)
 			ctx = withInstallationDisplaySettings(ctx, installation)
 			if installation.TrialCaptureEnabled {
 				ctx = context.WithValue(ctx, requestcontext.InstallationTrialCaptureContextKey{}, true)
@@ -200,8 +167,7 @@ func withAPIKey(svc *auth.Service, byokRequiresOptIn bool, serving ...*ServingAd
 		}
 		byokAllowed := testPlan == nil && (!byokRequiresOptIn || (installation != nil && installation.ByokEnabled))
 		if externalKeys != nil && byokAllowed {
-			ctx = context.WithValue(ctx, credentials.ExternalAPIKeysContextKey{}, externalKeys)
-			ctx = requestcontext.WithForwardedHeaderSnapshot(ctx, externalKeys, c.Request.Header)
+			ctx = credentials.WithExternalKeys(ctx, externalKeys, c.Request.Header)
 		}
 		ctx = withClusterModelListOverrides(ctx, clusterModelLists)
 		if installation != nil && installation.ID != "" {
@@ -213,6 +179,48 @@ func withAPIKey(svc *auth.Service, byokRequiresOptIn bool, serving ...*ServingAd
 		c.Request = c.Request.WithContext(ctx)
 		c.Next()
 	}
+}
+
+func withInstallationRoutingControls(ctx context.Context, installation *auth.Installation) context.Context {
+	if installation.SubscriptionStateModelsEnabled {
+		ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionStateModelsEnabledContextKey{}, true)
+	}
+	if len(installation.ModelsWhenSubscriptionActive) > 0 {
+		ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenActiveContextKey{}, installation.ModelsWhenSubscriptionActive)
+	}
+	if len(installation.ModelsWhenSubscriptionInactive) > 0 {
+		ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenInactiveContextKey{}, installation.ModelsWhenSubscriptionInactive)
+	}
+	if len(installation.ExcludedProviders) > 0 {
+		ctx = context.WithValue(ctx, requestcontext.InstallationExcludedProvidersContextKey{}, installation.ExcludedProviders)
+	}
+	if installation.PreferredProvider != "" {
+		ctx = requestcontext.WithInstallationPreferredProvider(ctx, installation.PreferredProvider)
+	}
+	if len(installation.PreferredModels) > 0 {
+		ctx = context.WithValue(ctx, requestcontext.InstallationPreferredModelsContextKey{}, installation.PreferredModels)
+	}
+	if len(installation.FastModeModels) > 0 {
+		ctx = context.WithValue(ctx, requestcontext.InstallationFastModeModelsContextKey{}, installation.FastModeModels)
+	}
+	if installation.RoutingQualityWeight != nil {
+		ctx = context.WithValue(ctx, requestcontext.InstallationRoutingKnobsContextKey{}, &router.Overrides{
+			QualityBias: installation.RoutingQualityWeight,
+		})
+	}
+	if installation.UsageBypassEnabled {
+		ctx = context.WithValue(ctx, requestcontext.InstallationUsageBypassContextKey{}, requestcontext.UsageBypassConfig{
+			Enabled:   true,
+			Threshold: installation.UsageBypassThreshold,
+		})
+	}
+	if installation.SubscriptionRoutingDisabled {
+		ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionRoutingDisabledContextKey{}, true)
+	}
+	if installation.PickedModelCreditFallbackEnabled {
+		ctx = context.WithValue(ctx, requestcontext.InstallationPickedModelCreditFallbackContextKey{}, true)
+	}
+	return ctx
 }
 
 func withInstallationModelLists(ctx context.Context, installation *auth.Installation) context.Context {
@@ -268,14 +276,8 @@ func extractToken(c *gin.Context) string {
 func handleAuthError(c *gin.Context, err error) {
 	logger := observability.FromGin(c)
 	switch {
-	case errors.Is(err, auth.ErrInvalidPrefix):
-		logger.Debug("Auth rejected: invalid bearer prefix (expected rk_...)")
-	case errors.Is(err, auth.ErrInvalidToken):
-		logger.Debug("Auth rejected: bearer token did not match an active key")
-	case errors.Is(err, auth.ErrWrongKeyScope):
-		logger.Debug("Auth rejected: bearer key scope does not cover this surface")
-	case errors.Is(err, auth.ErrPersonalCredentialRequired):
-		logger.Debug("Auth rejected: personal credential subject is disabled or revoked")
+	case isAuthFailure(err):
+		logger.Info("Auth rejected", "reason", auth.RejectionReasonOf(err))
 	case errors.Is(err, errOrganizationNotAllowed):
 		logger.Info("Auth rejected: organization is not on the inference allowlist")
 		abortRefusal(c, refusal.OrganizationNotAllowed, nil)
@@ -317,6 +319,15 @@ func SubscriptionOwnerFrom(c *gin.Context) auth.SubscriptionOwner {
 		}
 	}
 	return auth.SubscriptionOwnerForKey(APIKeyFrom(c))
+}
+
+func CallerSubscriberFrom(c *gin.Context) string {
+	if owner := SubscriptionOwnerFrom(c); owner.SubscriberID != "" {
+		return owner.SubscriberID
+	}
+	subscriberID, _ := c.Get(ctxKeyCallerSubscriber)
+	resolved, _ := subscriberID.(string)
+	return resolved
 }
 
 func SubscriptionOwnerLive(c *gin.Context, svc *auth.Service) (auth.SubscriptionOwner, error) {

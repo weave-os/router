@@ -20,8 +20,27 @@ func CompletionLogClientApp(id ClientIdentity) string {
 		return ClientAppOpencode
 	case ClientAppAntigravity:
 		return ClientAppAntigravity
+	case ClientAppFreeHand:
+		return ClientAppFreeHand
 	default:
 		return "other"
+	}
+}
+
+func SupportsRoutingMarker(clientApp string) bool {
+	switch clientApp {
+	case ClientAppClaudeCode,
+		ClientAppCodex,
+		ClientAppCopilot,
+		ClientAppCursor,
+		ClientAppGeminiCLI,
+		ClientAppOpencode,
+		ClientAppPi,
+		ClientAppAntigravity,
+		ClientAppFreeHand:
+		return true
+	default:
+		return false
 	}
 }
 

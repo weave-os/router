@@ -454,9 +454,11 @@ cp "$script_dir/../commands"/*.md "$commands_upstream/"
 # unrendered canonical bodies.
 make_command_install() { # make_command_install <root> <cache_home> [scope_args]
   local root="$1" cache="$2" scope_args="${3:-}" name body
-  mkdir -p "$root/.weave" "$root/.claude/commands"
-  cp "$upstream" "$root/.weave/cc-statusline.sh"
-  chmod +x "$root/.weave/cc-statusline.sh"
+  local statusline_dir="$root/.weave"
+  [ "$scope_args" != " --scope project" ] || statusline_dir="$root/.claude"
+  mkdir -p "$statusline_dir" "$root/.claude/commands"
+  cp "$upstream" "$statusline_dir/cc-statusline.sh"
+  chmod +x "$statusline_dir/cc-statusline.sh"
   local baseline
   baseline="$cache/weave-router/commands$(printf '%s' "$(cd "$root/.claude/commands" && pwd -P)" | tr -c 'A-Za-z0-9._-' '_')"
   mkdir -p "$baseline"
@@ -474,9 +476,11 @@ make_command_install() { # make_command_install <root> <cache_home> [scope_args]
 # so these cases can't use it to isolate the wrapper refresh. Point the script's
 # own refresh at the same offline fixture instead — it lands as a content no-op.
 sync_commands() { # sync_commands <root> <cache_home> <commands_url_base>
+  local statusline="$1/.weave/cc-statusline.sh"
+  [ ! -f "$1/.claude/cc-statusline.sh" ] || statusline="$1/.claude/cc-statusline.sh"
   echo "{\"model\":{\"id\":\"$STALE_MODEL\"},\"transcript_path\":\"$transcript\"}" \
     | XDG_CACHE_HOME="$2" WEAVE_STATUSLINE_URL="file://$upstream" WEAVE_COMMANDS_URL_BASE="$3" \
-      bash "$1/.weave/cc-statusline.sh" >/dev/null 2>&1
+      bash "$statusline" >/dev/null 2>&1
 }
 
 # An upstream wrapper change reaches an untouched install.
@@ -520,18 +524,57 @@ check "a git-tracked wrapper is never overwritten" \
 # The router-* wrappers bake this install's scope into their npx line. A
 # refresh that dropped it would point a project install's toggle at the
 # user-scope config — silently flipping the wrong install.
-c="$work/cmd3"; mkdir -p "$c/cache"
-make_command_install "$c/root" "$c/cache" " --scope project"
-printf '%s\n' '---' 'description: refreshed off.' 'allowed-tools: Bash(npx:*)' '---' '' \
-  'Turn it off:' '' "\`npx @workweave/router off --claude{{SCOPE}}\`" \
+weave_expected_command() {
+  local template
+  template="$(cat "$1")"
+  printf '%s' "${template//\{\{SCOPE\}\}/$2}"
+}
+sed 's/^description:.*/description: refreshed off./' "$script_dir/../commands/router-off.md" \
   >"$commands_upstream/router-off.md"
+for previous_format in legacy hardened explicit-dir; do
+  c="$work/cmd3-$previous_format"
+  command_root="$c/root"
+  scope_args=" --scope project"
+  if [ "$previous_format" = explicit-dir ]; then
+    command_root="$c/root with spaces"
+    scope_args=" --dir $(printf '%q' "$command_root")"
+  fi
+  make_command_install "$command_root" "$c/cache" "$scope_args"
+  installed_off="$command_root/.claude/commands/router-off.md"
+  if [ "$previous_format" = legacy ]; then
+    baseline="$c/cache/weave-router/commands$(printf '%s' "$(cd "$(dirname "$installed_off")" && pwd -P)" | tr -c 'A-Za-z0-9._-' '_')"
+    # shellcheck disable=SC2016 # Preserve the literal command template for scope rendering.
+    printf '%s\n' '---' 'description: legacy off.' '---' '' '`npx @workweave/router off --claude{{SCOPE}}`' \
+      >"$baseline/router-off.md"
+    sed "s/{{SCOPE}}/$scope_args/" "$baseline/router-off.md" >"$installed_off"
+  fi
+  sync_commands "$command_root" "$c/cache" "file://$commands_upstream"
+  if wait_for 20 grep -q 'refreshed off.' "$installed_off"; then
+    check "refreshed $previous_format router-off keeps this install's scope" \
+      "$(cat "$installed_off")" "$(weave_expected_command "$commands_upstream/router-off.md" "$scope_args")"
+  else
+    no "refreshed $previous_format router-off keeps this install's scope" "refreshed body" "not refreshed"
+  fi
+done
+
+# A tracked custom wrapper must not affect the refresh of other commands.
+c="$work/cmd3-tracked-off"
+make_command_install "$c/root" "$c/cache" " --scope project"
+printf '%s\n' 'Custom router-off command' >"$c/root/.claude/commands/router-off.md"
+git -C "$c/root" init -q
+git -C "$c/root" add .claude/commands/router-off.md
+sed 's/^description:.*/description: refreshed on./' "$script_dir/../commands/router-on.md" \
+  >"$commands_upstream/router-on.md"
 sync_commands "$c/root" "$c/cache" "file://$commands_upstream"
-if wait_for 20 grep -q 'refreshed off.' "$c/root/.claude/commands/router-off.md"; then
-  check_contains "refreshed router-off keeps this install's scope" \
-    "$(cat "$c/root/.claude/commands/router-off.md")" 'off --claude --scope project'
+installed_on="$c/root/.claude/commands/router-on.md"
+if wait_for 20 grep -q 'refreshed on.' "$installed_on"; then
+  check "a tracked router-off does not block router-on refresh" \
+    "$(cat "$installed_on")" "$(weave_expected_command "$commands_upstream/router-on.md" " --scope project")"
 else
-  no "refreshed router-off keeps this install's scope" "refreshed body" "not refreshed"
+  no "a tracked router-off does not block router-on refresh" "refreshed body" "not refreshed"
 fi
+check "the tracked router-off command stays intact" "Custom router-off command" \
+  "$(cat "$c/root/.claude/commands/router-off.md")"
 
 # A 404 (or any HTML error page) must never land as a slash command.
 c="$work/cmd4"; mkdir -p "$c/cache"; make_command_install "$c/root" "$c/cache"
@@ -1054,6 +1097,190 @@ printf '{"hide_terminal_surfaces": true}' > "$c/ds.json"
 run_weave_auto_refresh "$c"
 check "a response without hide_weave_auto keeps Weave Auto" \
   "$(jq -c '[.modelPicker.options[].model]' "$c/proj/.claude/settings.json")" '["weave-auto[1m]","my-model"]'
+
+# ---------- incremental transcript scan ----------
+#
+# Each render keeps a per-transcript scan state and reads only the bytes
+# appended since the previous render. Results must match a cold full scan.
+scan_render() { # scan_render <cache_home> <transcript> [model_id]
+  echo "{\"model\":{\"id\":\"${3:-claude-opus-4-7}\"},\"transcript_path\":\"$2\"}" \
+    | XDG_CACHE_HOME="$1" HOME="$1/home" WEAVE_STATUSLINE_UPDATE=0 WEAVE_COMMANDS_UPDATE=0 \
+      WEAVE_STATUSLINE_CONTEXT=0 WEAVE_ROUTER_BASE_URL='' ANTHROPIC_BASE_URL='' \
+      WEAVE_ROUTER_KEY='' ANTHROPIC_CUSTOM_HEADERS='' bash "$upstream" 2>&1 \
+    | sed 's/\x1b\[[0-9;]*m//g'
+}
+scan_turn() { # scan_turn <id> <model> <input_tokens> [filler_bytes]
+  jq -cn --arg id "$1" --arg model "$2" --argjson in "$3" --arg pad "$(head -c "${4:-600}" /dev/zero | tr '\0' x)" \
+    '{type:"assistant",message:{id:$id,model:$model,content:[{type:"text",text:$pad}],usage:{input_tokens:$in,output_tokens:500,cache_creation_input_tokens:100,cache_read_input_tokens:20000}}}'
+}
+transcript_slug() { # mirrors the state-file name in cc-statusline.sh
+  local slug="${1//[!A-Za-z0-9._-]/_}" checksum=0 i code
+  for (( i = 0; i < ${#1}; i++ )); do
+    printf -v code '%d' "'${1:i:1}"
+    checksum=$(( (checksum * 31 + code) % 4294967291 ))
+  done
+  printf '%s-%s' "${slug:$(( ${#slug} > 150 ? ${#slug} - 150 : 0 ))}" "$checksum"
+}
+
+c="$work/scan"; mkdir -p "$c"
+t="$c/session.jsonl"
+{
+  head -n 1 "$c/../routing-evidence/pin.jsonl"
+  scan_turn msg_a claude-sonnet-4-5 1000
+  scan_turn msg_a claude-sonnet-4-5 1000
+  scan_turn msg_b claude-haiku-4-5 4000
+} > "$t"
+scan_render "$c/warm" "$t" >/dev/null
+check "a render stores the transcript scan state" \
+  "$(test -f "$c/warm/weave-router/transcripts/$(transcript_slug "$t").scan" && echo yes)" "yes"
+{
+  scan_turn msg_b claude-haiku-4-5 4000
+  jq -cn '{type:"assistant",message:{model:"weave-router",router_command:{version:1,id:"11111111-2222-4333-8444-555555555555",command:"force_model",disposition:"accepted",pin:{transition:"applied",model:"synthetic-model",provider:"synthetic"}},content:[]}}'
+  scan_turn msg_c claude-sonnet-4-5 9000
+  printf 'not-json\n'
+} >> "$t"
+warm="$(scan_render "$c/warm" "$t")"
+cold="$(scan_render "$c/cold-1" "$t")"
+check "an appended transcript renders the same as a cold scan" "$warm" "$cold"
+check_contains "an appended pin acknowledgment is folded in" "$warm" "last pin: synthetic-model"
+check_contains "an appended response model is the latest" "$warm" "served sonnet-4-5"
+
+sed -i.bak 's/not-json/{"type":"assistant","message":{"id":"msg_d","model":"gpt-5.4","usage":{"input_tokens":7}}}/' "$t"
+warm="$(scan_render "$c/warm" "$t")"
+cold="$(scan_render "$c/cold-2" "$t")"
+check "a rewritten transcript renders the same as a cold scan" "$warm" "$cold"
+check_contains "a rewritten transcript drops the replaced line" "$warm" "served gpt-5.4"
+
+printf '%s' "$(scan_turn msg_e claude-haiku-4-5 10)" >> "$t"
+warm="$(scan_render "$c/warm" "$t")"
+check_contains "an unterminated final record still counts" "$warm" "served haiku-4-5"
+printf '\n' >> "$t"
+check "a completed final record renders the same as a cold scan" \
+  "$(scan_render "$c/warm" "$t")" "$(scan_render "$c/cold-3" "$t")"
+
+: > "$t"
+scan_turn msg_f claude-opus-4-7 100 >> "$t"
+check "a truncated transcript renders the same as a cold scan" \
+  "$(scan_render "$c/warm" "$t")" "$(scan_render "$c/cold-4" "$t")"
+
+# A large session costs a full scan once; later renders read only the tail.
+big="$c/big.jsonl"
+for i in $(seq 1 400); do scan_turn "msg_big_$i" claude-sonnet-4-5 "$i" 4000; done > "$c/chunk.jsonl"
+for _ in $(seq 1 25); do cat "$c/chunk.jsonl"; done > "$big"
+mkdir -p "$c/tail-log"
+cat > "$c/tail-log/tail" <<SHIM
+#!/usr/bin/env bash
+[ "\$1" != -c ] || printf '%s\n' "\$2" >> "$c/tail-args"
+exec "$(command -v tail)" "\$@"
+SHIM
+chmod +x "$c/tail-log/tail"
+PATH="$c/tail-log:$PATH" scan_render "$c/big-warm" "$big" >/dev/null
+scan_turn msg_big_tail claude-haiku-4-5 7 >> "$big"
+: > "$c/tail-args"
+warm="$(PATH="$c/tail-log:$PATH" scan_render "$c/big-warm" "$big")"
+check "a render after an append reads only the new bytes" \
+  "$(awk -v size="$(wc -c < "$big")" '{ start = substr($0, 2) + 0 } END { print (start > 1 && size - start < 20000) ? "tail" : "full" }' "$c/tail-args")" "tail"
+check "a large appended transcript renders the same as a cold scan" "$warm" "$(scan_render "$c/big-cold" "$big")"
+
+# One render per transcript at a time: an overlapping render reuses the last
+# line instead of starting a second scan that would be cancelled anyway.
+lock="$c/warm/weave-router/transcripts/$(transcript_slug "$t").lock"
+scan_render "$c/warm" "$t" >/dev/null
+scan_turn msg_g claude-sonnet-4-5 100 >> "$t"
+sleep 30 & holder=$!
+mkdir -p "$lock"; echo "$holder" > "$lock/owner"
+check_contains "an overlapping render repeats the last line" "$(scan_render "$c/warm" "$t")" "served opus-4-7"
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+check_contains "a dead render's lock is reclaimed" "$(scan_render "$c/warm" "$t")" "served sonnet-4-5"
+check "a finished render releases its lock" "$(test -d "$lock" && echo held || echo free)" "free"
+touch "${lock%.lock}.head.99999" "${lock%.lock}.scan.next.99999" "${lock%.lock}.line.99999"
+scan_render "$c/warm" "$t" >/dev/null
+check "a render clears per-render files that cancelled renders left behind" \
+  "$(find "${lock%/*}" -name "$(transcript_slug "$t").*.[0-9]*" | wc -l | tr -d ' ')" "0"
+scan_turn msg_j claude-haiku-4-5 100 >> "$t"
+mkdir -p "$lock"
+check_contains "a young lock without an owner is still being taken" "$(scan_render "$c/warm" "$t")" "served sonnet-4-5"
+check "a young lock without an owner is not reclaimed" "$(test -d "$lock" && echo held || echo free)" "held"
+rmdir "$lock"
+
+# Without a writable cache the transcript is still scanned, just not saved.
+: > "$c/not-a-dir"
+check_contains "a cache that cannot be created still scans the transcript" \
+  "$(scan_render "$c/not-a-dir" "$t")" "served haiku-4-5"
+if [ "$(id -u)" != 0 ]; then
+  read_only="$c/read-only"; scan_render "$read_only" "$t" >/dev/null
+  chmod 500 "$read_only/weave-router/transcripts"
+  check_contains "a cache that cannot be written still scans the transcript" \
+    "$(scan_render "$read_only" "$t")" "served haiku-4-5"
+  chmod 700 "$read_only/weave-router/transcripts"
+fi
+
+# A jq.exe that ends lines with CRLF must not break resuming the transcript fold.
+# The transcript prefix must not reach any process's arguments.
+mkdir -p "$c/crlf"
+cat > "$c/crlf/jq" <<SHIM
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$c/jq-args"
+case "\$*" in
+  *"--rawfile saved"*) "$(command -v jq)" "\$@" | sed 's/\$/\r/' ;;
+  *) exec "$(command -v jq)" "\$@" ;;
+esac
+SHIM
+chmod +x "$c/crlf/jq"
+crlf_t="$c/crlf.jsonl"
+{ printf '{"type":"user","message":{"content":"private-prompt-marker"}}\n'; scan_turn msg_h claude-sonnet-4-5 10; } > "$crlf_t"
+PATH="$c/crlf:$PATH" scan_render "$c/crlf-cache" "$crlf_t" >/dev/null
+scan_turn msg_i claude-haiku-4-5 10 >> "$crlf_t"
+out="$(PATH="$c/crlf:$PATH" scan_render "$c/crlf-cache" "$crlf_t")"
+check_contains "a CRLF jq still renders the latest model" "$out" "served haiku-4-5"
+check "a CRLF jq saves a resumable offset" \
+  "$(sed -n 4p "$c/crlf-cache/weave-router/transcripts/$(transcript_slug "$crlf_t").scan")" "$(wc -c < "$crlf_t" | tr -d ' ')"
+check "the transcript prefix is not passed as an argument" \
+  "$(grep -c private-prompt-marker "$c/jq-args")" "0"
+check "saved scan state holds no transcript text" \
+  "$(grep -c private-prompt-marker "$c/crlf-cache/weave-router/transcripts/$(transcript_slug "$crlf_t").scan")" "0"
+
+# Paths that differ only in characters the slug replaces keep separate state.
+mkdir -p "$c/a/b" "$c/a_b"
+scan_turn msg_j claude-opus-4-7 10 > "$c/a/b/s.jsonl"
+scan_turn msg_k claude-haiku-4-5 10 > "$c/a_b/s.jsonl"
+scan_render "$c/slug-cache" "$c/a/b/s.jsonl" >/dev/null
+slug_lock="$c/slug-cache/weave-router/transcripts/$(transcript_slug "$c/a/b/s.jsonl").lock"
+sleep 30 & holder=$!
+mkdir -p "$slug_lock"; echo "$holder" > "$slug_lock/owner"
+check_contains "a transcript whose slug matches another's renders its own model" \
+  "$(scan_render "$c/slug-cache" "$c/a_b/s.jsonl")" "served haiku-4-5"
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+
+# An unreachable display-settings endpoint is retried after a pause, not on
+# every render.
+c="$work/ds-fail"; mkdir -p "$c/proj/.claude" "$c/cache" "$c/bin"
+write_install "$c/proj" project "rk_key" "file://$c/missing.json"
+cache_file="$(gate_cache "$c/cache" "$c/proj/.claude/cc-statusline.sh")"
+cat > "$c/bin/curl" <<'SHIM'
+#!/usr/bin/env bash
+echo fetch >> "$WEAVE_TEST_CALLS"
+exit 7
+SHIM
+chmod +x "$c/bin/curl"
+: > "$c/calls"
+failing_gate_render() {
+  echo "{\"model\":{\"id\":\"$STALE_MODEL\"},\"transcript_path\":\"$transcript\"}" \
+    | PATH="$c/bin:$PATH" XDG_CACHE_HOME="$c/cache" WEAVE_STATUSLINE_UPDATE=0 \
+      WEAVE_COMMANDS_UPDATE=0 HOME="$c/home" WEAVE_ROUTER_BASE_URL='' ANTHROPIC_BASE_URL='' \
+      WEAVE_ROUTER_KEY='' ANTHROPIC_CUSTOM_HEADERS='' WEAVE_DISPLAY_SETTINGS_COLD_WAIT_TENTHS=0 \
+      WEAVE_TEST_CALLS="$c/calls" bash "$c/proj/.claude/cc-statusline.sh" >/dev/null 2>&1
+}
+failing_gate_render
+wait_for 5 test -f "$cache_file.failed"
+check "a failed display-settings refresh is recorded" "$(test -f "$cache_file.failed" && echo yes)" "yes"
+failing_gate_render; failing_gate_render
+sleep 1
+check "a recent failure suppresses further refreshes" "$(wc -l < "$c/calls" | tr -d ' ')" "1"
+touch -d '@1' "$cache_file.failed" 2>/dev/null || touch -t 197001010000 "$cache_file.failed"
+failing_gate_render
+wait_for 5 line_count_at_least "$c/calls" 2
+check "an old failure is retried" "$(wc -l < "$c/calls" | tr -d ' ')" "2"
 
 echo
 echo "$pass passed, $fail failed"

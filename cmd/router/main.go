@@ -371,25 +371,9 @@ func main() {
 			})
 	}
 
-	{
-		waferAnthropicKey := ""
-		if !byokOnly {
-			waferAnthropicKey = config.GetOr(providers.APIKeyEnvVar(providers.ProviderWaferAnthropic), "")
-		}
-		waferMessagesBaseURL := anthropic.WaferMessagesBaseURL
-		providerMap[providers.ProviderWaferAnthropic] = anthropic.NewClient(
-			waferAnthropicKey, waferMessagesBaseURL,
-			anthropic.WithAuthScheme(anthropic.AuthBearer),
-			anthropic.WithModelListHTTPClient(discoveryHTTPClient)).
-			WithProtectedHeaders(http.Header{"Wafer-ZDR": []string{"required"}}).
-			WithModelIDMap(upstreamIDsForProvider(providers.ProviderWaferAnthropic))
-		if waferAnthropicKey != "" {
-			envKeyedProviders[providers.ProviderWaferAnthropic] = struct{}{}
-			logger.Info("Wafer Anthropic provider enabled", "base_url", waferMessagesBaseURL)
-		} else {
-			logger.Info("Wafer Anthropic provider registered (BYOK only — set WAFER_API_KEY for deployment-level use)", "base_url", waferMessagesBaseURL)
-		}
-	}
+	registerWaferAnthropicProvider(providerMap, envKeyedProviders, logger, byokOnly, discoveryHTTPClient)
+
+	registerConcentrateProviders(providerMap, envKeyedProviders, logger, byokOnly, discoveryHTTPClient)
 
 	{
 		bedrockRegion := config.GetOr("AWS_REGION", "us-east-1")
@@ -513,8 +497,8 @@ func main() {
 		WithWIFTokenSource(buildWIFTokenSource(logger)).
 		WithAnthropicFederationTokenSource(buildAnthropicFederationTokenSource(deploymentMode)).
 		WithEntraTokenSource(buildEntraTokenSource(logger)).
-		WithFlagOverridesDisabled(flagOverridesDisabled).
-		WithSessionSpendCaps(billingSvc != nil).WithUpstreamGatewayIssuers(upstreamGatewayIssuers(logger))
+		WithFlagOverridesDisabled(flagOverridesDisabled).WithSessionSpendCaps(billingSvc != nil).
+		WithUpstreamGatewayIssuers(upstreamGatewayIssuers(logger)).WithUpstreamGatewayIssuerStore(postgres.NewUpstreamGatewayIssuerRepo(pool), time.Now)
 	subscriptionPoolsEnabled := config.GetOr("ROUTER_SUBSCRIPTION_POOLS_ENABLED", "false") == "true"
 	subscriptionRuntime, subscriptionLogins := buildSubscriptionRuntime(subscriptionPoolsEnabled, authSvc, repo.SubscriptionAccounts, subscriptionQuotaProber(providerMap[providers.ProviderOpenAI]), logger)
 
@@ -647,11 +631,7 @@ func main() {
 	turnSignalCaptureEnabled := config.GetOr("ROUTER_TURN_SIGNAL_CAPTURE_ENABLED", "true") == "true"
 
 	prefixTrimFreeSwitch := config.GetOr("ROUTER_PREFIX_TRIM_FREE_SWITCH", "true") == "true"
-	hmmConfig, err := hmmConfigFromEnv()
-	if err != nil {
-		logger.Error("Invalid HMM configuration; refusing to boot", "err", err)
-		panic(err)
-	}
+	hmmConfig := hmmConfigFromEnv()
 	policyDeadlineFallback := config.GetOr("ROUTER_POLICY_DEADLINE_FALLBACK", "false") == "true"
 	policyDeadlineDefaultModel := config.GetOr("ROUTER_POLICY_DEADLINE_DEFAULT_MODEL", "")
 	handoverProviderName := config.GetOr("ROUTER_HANDOVER_PROVIDER", providers.ProviderAnthropic)
@@ -906,16 +886,9 @@ func main() {
 		flags.KeyTurnSignalCapture:                    boolDefault(turnSignalCaptureEnabled),
 		flags.KeyPlannerEnabled:                       boolDefault(continuityConfig.PlannerEnabled),
 		flags.KeyScoreToolResultTurns:                 boolDefault(continuityConfig.ScoreToolResultTurns),
-		flags.KeyHMMToolResultHold:                    boolDefault(false),
 		flags.KeyPrefixTrimFreeSwitch:                 boolDefault(prefixTrimFreeSwitch),
-		flags.KeyAuthoritativeUpgradeGate:             boolDefault(hmmConfig.UpgradeGate),
-		flags.KeyAuthoritativeUpgradePolicy:           string(hmmConfig.UpgradePolicy),
-		flags.KeyAuthoritativeUpgradeVotes:            strconv.Itoa(hmmConfig.UpgradeVotes),
 		flags.KeyAuthoritativeDowngradeGate:           boolDefault(hmmConfig.DowngradeGate),
-		flags.KeyAuthoritativeUpgradeSlidingThreshold: boolDefault(hmmConfig.UpgradeSlidingThreshold),
 		flags.KeyHMMDowngradeHysteresisTurns:          strconv.Itoa(hmmConfig.DowngradeHysteresisTurns),
-		flags.KeyHMMDowngradeHysteresisShadowTurns:    strconv.Itoa(hmmConfig.DowngradeHysteresisShadowTurns),
-		flags.KeyAuthorityCacheShadow:                 boolDefault(hmmConfig.AuthorityCacheShadow),
 		flags.KeySwitchDecideShadow:                   boolDefault(true),
 		flags.KeyAgreementShadowEpoch:                 "0",
 		flags.KeySiblingFailover:                      boolDefault(siblingFailover),
@@ -1383,31 +1356,6 @@ func resolveHardPinModel() (provider, model string, resolutionErr error) {
 		return "", "", errors.New("ROUTER_HARD_PIN_PROVIDER requires ROUTER_HARD_PIN_MODEL")
 	}
 	return policy.UtilityHardPinDefaultProvider, policy.UtilityHardPinDefaultModel, nil
-}
-
-func registerDeploymentKeyedProvider(
-	providerMap map[string]providers.Client,
-	envKeyedProviders map[string]struct{},
-	logger *slog.Logger,
-	name, displayName, keyEnvVar, baseURL string,
-	byokOnly bool,
-	newClient func(key, baseURL string) providers.Client,
-	extraLogAttrs ...any,
-) {
-	key := ""
-	if !byokOnly {
-		key = config.GetOr(keyEnvVar, "")
-	}
-	providerMap[name] = newClient(key, baseURL)
-	switch {
-	case byokOnly:
-		logger.Info(displayName+" provider enabled (BYOK only)", "base_url", baseURL)
-	case key != "":
-		envKeyedProviders[name] = struct{}{}
-		logger.Info(displayName+" provider enabled", append([]any{"base_url", baseURL}, extraLogAttrs...)...)
-	default:
-		logger.Info(displayName+" provider registered (BYOK only — set "+keyEnvVar+" for deployment-level use)", "base_url", baseURL)
-	}
 }
 
 func openRouterModelIDs(raw string) (map[string]string, error) {

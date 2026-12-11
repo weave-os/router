@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"time"
 
@@ -71,27 +72,55 @@ func CodexOAuthCredentialRejected(err error) bool {
 	return buffered.Status == http.StatusUnauthorized || buffered.Status == http.StatusForbidden
 }
 
-func CodexQuotaExhaustion(err error) (time.Time, bool) {
+type codexQuotaError struct {
+	Type            string `json:"type"`
+	ResetsAt        int64  `json:"resets_at"`
+	ResetsInSeconds int64  `json:"resets_in_seconds"`
+}
+
+func parseCodexQuotaError(err error) (codexQuotaError, bool) {
 	var buffered *providers.UpstreamErrorResponse
 	if !errors.As(err, &buffered) {
-		return time.Time{}, false
+		return codexQuotaError{}, false
 	}
 	var env struct {
-		Error struct {
-			Type     string `json:"type"`
-			ResetsAt int64  `json:"resets_at"`
-		} `json:"error"`
+		Error codexQuotaError `json:"error"`
 	}
-	if jsonErr := json.Unmarshal(buffered.Body, &env); jsonErr != nil {
+	var malformedField *json.UnmarshalTypeError
+	if jsonErr := json.Unmarshal(buffered.Body, &env); jsonErr != nil && !errors.As(jsonErr, &malformedField) {
+		return codexQuotaError{}, false
+	}
+	_, knownQuotaType := CodexQuotaErrorTypes[env.Error.Type]
+	return env.Error, knownQuotaType
+}
+
+const codexModelQuotaErrorType = "model_usage_limit_reached"
+
+func CodexModelQuotaExhausted(err error) bool {
+	quota, _ := parseCodexQuotaError(err)
+	return quota.Type == codexModelQuotaErrorType
+}
+
+func CodexQuotaExhaustion(err error) (time.Time, bool) {
+	quota, spent := parseCodexQuotaError(err)
+	if !spent || quota.ResetsAt <= 0 {
+		return time.Time{}, spent
+	}
+	return time.Unix(quota.ResetsAt, 0).UTC(), true
+}
+
+func CodexQuotaResetAsOf(err error, now time.Time) (time.Time, bool) {
+	quota, spent := parseCodexQuotaError(err)
+	switch {
+	case !spent:
 		return time.Time{}, false
-	}
-	if _, ok := CodexQuotaErrorTypes[env.Error.Type]; !ok {
-		return time.Time{}, false
-	}
-	if env.Error.ResetsAt <= 0 {
+	case quota.ResetsAt > 0:
+		return time.Unix(quota.ResetsAt, 0).UTC(), true
+	case quota.ResetsInSeconds > 0 && quota.ResetsInSeconds <= int64(math.MaxInt64/time.Second):
+		return now.Add(time.Duration(quota.ResetsInSeconds) * time.Second), true
+	default:
 		return time.Time{}, true
 	}
-	return time.Unix(env.Error.ResetsAt, 0).UTC(), true
 }
 
 func CodexSubscriptionRotates(credentialCtx context.Context, err error) bool {

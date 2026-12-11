@@ -33,6 +33,8 @@ func TestDirectRoutingModelSelection(t *testing.T) {
 		{name: "Gemini selector", method: http.MethodPost, path: "/v1beta/models/" + string(router.ModelQwen) + ":streamGenerateContent", body: `{}`, model: router.ModelQwen, selectsRouter: true},
 		{name: "Gemini URL overrides new HMM body", method: http.MethodPost, path: "/v1beta/models/" + string(router.ModelQwen) + ":generateContent", body: `{"model":"` + string(router.ModelHMM) + `"}`, model: router.ModelQwen, selectsRouter: true},
 		{name: "Gemini URL overrides current HMM body", method: http.MethodPost, path: "/v1beta/models/" + string(router.ModelQwen) + ":streamGenerateContent", body: `{"model":"` + string(router.ModelAutomatic) + `"}`, model: router.ModelQwen, selectsRouter: true},
+		{name: "Chat route decision", method: http.MethodPost, path: "/v1/route/chat/completions", body: `{"model":"` + string(router.ModelHMM) + `"}`, model: router.ModelHMM, selectsRouter: true},
+		{name: "Responses route decision", method: http.MethodPost, path: "/v1/route/responses", body: `{}`, model: router.ModelAutomatic, selectsRouter: true},
 		{name: "inspection", method: http.MethodGet, path: "/v1/models", body: `{}`},
 		{name: "prepare", method: http.MethodPost, path: "/v1/router/models/" + string(router.ModelQwen) + "/prepare", body: `{}`},
 		{name: "unknown selector", method: http.MethodPost, path: "/v1/messages", body: `{"model":"weave-unknown"}`},

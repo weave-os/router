@@ -3,6 +3,7 @@ package translate
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/tidwall/gjson"
@@ -184,8 +185,9 @@ func geminiToolsToOpenAI(tools gjson.Result, allowed map[string]bool) []any {
 }
 
 var (
-	geminiSchemaLiteralKeys = map[string]bool{"enum": true, "const": true, "default": true, "example": true, "examples": true}
-	geminiSchemaMapKeys     = map[string]bool{"properties": true, "patternProperties": true, "$defs": true, "definitions": true}
+	geminiSchemaLiteralKeys    = map[string]bool{"enum": true, "const": true, "default": true, "example": true, "examples": true}
+	geminiSchemaMapKeys        = map[string]bool{"properties": true, "patternProperties": true, "$defs": true, "definitions": true}
+	geminiProtoInt64StringKeys = map[string]bool{"minItems": true, "maxItems": true, "minLength": true, "maxLength": true, "minProperties": true, "maxProperties": true}
 )
 
 func lowerGeminiSchemaTypes(node any) any {
@@ -204,6 +206,8 @@ func lowerGeminiSchemaTypes(node any) any {
 				if s, ok := value.(string); ok {
 					typed[key] = strings.ToLower(s)
 				}
+			case geminiProtoInt64StringKeys[key]:
+				typed[key] = geminiProtoInt64(value)
 			default:
 				typed[key] = lowerGeminiSchemaTypes(value)
 			}
@@ -214,6 +218,17 @@ func lowerGeminiSchemaTypes(node any) any {
 		}
 	}
 	return node
+}
+
+func geminiProtoInt64(value any) any {
+	s, ok := value.(string)
+	if !ok {
+		return value
+	}
+	if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+		return n
+	}
+	return value
 }
 
 func geminiToolChoiceToOpenAI(config gjson.Result) (any, bool) {

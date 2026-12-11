@@ -146,12 +146,12 @@ func (f Features) defaultStrategy() router.Strategy {
 	return f.DefaultStrategy
 }
 
-func registerValidate(adminAuthed *gin.RouterGroup, billingSvc *billing.Service, features Features) {
+func registerValidate(adminAuthed *gin.RouterGroup, authSvc *auth.Service, billingSvc *billing.Service, features Features) {
 	adminAuthed.GET("/validate", admin.ValidateHandler)
 	for surface, routePath := range map[string]string{"messages": requestcontext.RoutePathMessages, "responses": requestcontext.RoutePathResponses} {
 		var fundingCheck []gin.HandlerFunc
 		if features.SubscriberAllowance != nil {
-			fundingCheck = append(fundingCheck, middleware.WithSubscriberAllowance(features.SubscriberAllowance, middleware.CoverageForRoute(routePath, features.SubscriptionCoverage)))
+			fundingCheck = append(fundingCheck, middleware.WithCallerSubscriber(authSvc), middleware.WithSubscriberAllowance(features.SubscriberAllowance, middleware.CoverageForRoute(routePath, features.SubscriptionCoverage)))
 		}
 		if billingSvc != nil {
 			funding := middleware.FundingForRoute(routePath, features.CustomerFunding)
@@ -161,23 +161,29 @@ func registerValidate(adminAuthed *gin.RouterGroup, billingSvc *billing.Service,
 	}
 }
 
-func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Services, hmmModels admin.HMMRosterSource, mode DeploymentMode, billingSvc *billing.Service, readinessChecker admin.HealthChecker, hmmRosterSources map[router.Strategy]policy.RosterSource, analyticsSvc *analytics.Service, features Features) {
-	engine.Use(func(c *gin.Context) {
-		c.Header("Access-Control-Expose-Headers", strings.Join([]string{
-			requestcontext.HeaderRouterDecision,
-			requestcontext.HeaderRouterProvider,
-			requestcontext.HeaderRouterModel,
-			requestcontext.HeaderRouterContextWindow,
-			requestcontext.HeaderRouterFallbackFrom,
-			requestcontext.HeaderRouterFallbackAttempt,
-			requestcontext.HeaderRouterCostUSD,
-			requestcontext.HeaderRouterCostInputUSD,
-			requestcontext.HeaderRouterCostOutputUSD,
-			requestcontext.HeaderRouterCacheReadTokens,
-			requestcontext.HeaderRouterCacheCreationTokens,
-		}, ", "))
+func exposeRouterHeaders() gin.HandlerFunc {
+	headers := strings.Join([]string{
+		requestcontext.HeaderRouterDecision,
+		requestcontext.HeaderRouterForceModelSkipped,
+		requestcontext.HeaderRouterProvider,
+		requestcontext.HeaderRouterModel,
+		requestcontext.HeaderRouterContextWindow,
+		requestcontext.HeaderRouterFallbackFrom,
+		requestcontext.HeaderRouterFallbackAttempt,
+		requestcontext.HeaderRouterCostUSD,
+		requestcontext.HeaderRouterCostInputUSD,
+		requestcontext.HeaderRouterCostOutputUSD,
+		requestcontext.HeaderRouterCacheReadTokens,
+		requestcontext.HeaderRouterCacheCreationTokens,
+	}, ", ")
+	return func(c *gin.Context) {
+		c.Header("Access-Control-Expose-Headers", headers)
 		c.Next()
-	})
+	}
+}
+
+func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Services, hmmModels admin.HMMRosterSource, mode DeploymentMode, billingSvc *billing.Service, readinessChecker admin.HealthChecker, hmmRosterSources map[router.Strategy]policy.RosterSource, analyticsSvc *analytics.Service, features Features) {
+	engine.Use(exposeRouterHeaders())
 	if features.TrafficCapture != nil {
 		engine.Use(middleware.WithTrafficCapture(features.TrafficCapture))
 	}
@@ -190,8 +196,8 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 	var subscriberAllowanceMiddleware []gin.HandlerFunc
 	var subscriberProductScopeMiddleware []gin.HandlerFunc
 	if features.SubscriberAllowance != nil {
-		subscriberAllowanceMiddleware = []gin.HandlerFunc{middleware.WithSubscriberAllowance(features.SubscriberAllowance, features.SubscriptionCoverage)}
-		subscriberProductScopeMiddleware = []gin.HandlerFunc{middleware.WithSubscriberProductScope(features.SubscriberAllowance)}
+		subscriberAllowanceMiddleware = []gin.HandlerFunc{middleware.WithCallerSubscriber(authSvc), middleware.WithSubscriberAllowance(features.SubscriberAllowance, features.SubscriptionCoverage)}
+		subscriberProductScopeMiddleware = []gin.HandlerFunc{middleware.WithCallerSubscriber(authSvc), middleware.WithSubscriberProductScope(features.SubscriberAllowance)}
 	}
 	var servingAdmissionMiddleware []gin.HandlerFunc
 	if features.ServingAdmission != nil {
@@ -260,7 +266,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 	threadHandlers = append(threadHandlers, classifierapi.StartThreadHandler(services.ClassifierThreads))
 	engine.POST("/v1/router/threads", threadHandlers...)
 	adminAuthed.Use(servingAdmissionMiddleware...)
-	registerValidate(adminAuthed, billingSvc, features)
+	registerValidate(adminAuthed, authSvc, billingSvc, features)
 	adminAuthed.POST("/v1/client-events", admin.ClientEventHandler(authSvc))
 	if authSvc.SubscriptionAccountsEnabled() {
 		subscriptionGroup := engine.Group("/v1", middleware.WithTimeout(subscriptionAccountTimeout), middleware.WithAuth(authSvc, byokRequiresOptIn, features.ServingAdmission))
@@ -313,8 +319,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 			mgmt.PUT("/excluded-models", admin.UpdateExcludedModelsHandler(authSvc, routingCatalog))
 			mgmt.GET("/allowed-models", admin.GetAllowedModelsHandler(authSvc))
 			mgmt.PUT("/allowed-models", admin.UpdateAllowedModelsHandler(authSvc, routingCatalog))
-			mgmt.GET("/excluded-providers", admin.GetExcludedProvidersHandler(authSvc, hmmModels, routingCatalog))
-			mgmt.PUT("/excluded-providers", admin.UpdateExcludedProvidersHandler(authSvc, hmmModels, routingCatalog))
+			registerInstallationProviderRoutes(mgmt, authSvc, hmmModels, routingCatalog)
 		}
 	}
 
@@ -416,8 +421,8 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 	)
 	routeMiddleware = append(routeMiddleware, policyPinMiddleware...)
 	routeMiddleware = append(routeMiddleware, middleware.WithClassifierThread(services.ClassifierThreadAdmission, strategyAvailability))
-	routeGroup := engine.Group("", routeMiddleware...)
-	routeGroup.POST("/v1/route", anthropicapi.RouteHandler(services.Router))
+	registerRouteDecisions(engine.Group("", routeMiddleware...), authSvc, services)
+	registerRouteUsage(engine, authSvc, byokRequiresOptIn, services, features)
 
 	previewMiddleware := []gin.HandlerFunc{
 		middleware.WithTimingEntry(),
@@ -509,6 +514,13 @@ func registerStrategyDiscovery(discovery gin.IRoutes, hmmRosterSources map[route
 	if len(hmmRosterSources) > 0 && features.RosterCatalogID != nil {
 		discovery.GET("/v1/router/hmm-roster", middleware.WithTimeout(readinessTimeout), admin.HMMRosterHandler(hmmRosterSources, features.RosterCatalogID))
 	}
+}
+
+func registerInstallationProviderRoutes(mgmt *gin.RouterGroup, authSvc *auth.Service, hmmModels admin.HMMRosterSource, routingCatalog admin.RoutingCatalog) {
+	mgmt.GET("/excluded-providers", admin.GetExcludedProvidersHandler(authSvc, hmmModels, routingCatalog))
+	mgmt.PUT("/excluded-providers", admin.UpdateExcludedProvidersHandler(authSvc, hmmModels, routingCatalog))
+	mgmt.GET("/preferred-provider", admin.GetPreferredProviderHandler(authSvc, hmmModels))
+	mgmt.PUT("/preferred-provider", admin.UpdatePreferredProviderHandler(authSvc, hmmModels, routingCatalog))
 }
 
 func registerInstallationModelRoutes(mgmt *gin.RouterGroup, authSvc *auth.Service, hmmModels admin.HMMRosterSource, resolveModel auth.ModelNameResolver) {

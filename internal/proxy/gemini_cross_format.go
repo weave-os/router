@@ -12,6 +12,7 @@ import (
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/telemetry"
 	"weave-os/router/internal/translate"
+	providerusage "weave-os/router/internal/usage"
 )
 
 type geminiAttempt struct {
@@ -66,11 +67,17 @@ func geminiAttemptTargetFor(env *translate.RequestEnvelope, headers http.Header,
 			return finalizeAfterProxy(finalizeAfterProxy(toolNameWriter.Finalize(), chat.Finalize), toGemini.Finalize)
 		}}, nil
 	case providers.FamilyOpenAICompat:
+		if geminiTurnNeedsOpenAIResponses(env, opts, d) {
+			return geminiOpenAIResponsesTarget(env, headers, opts, d, sink)
+		}
 		prep, err := env.PrepareOpenAI(headers, opts)
 		if err != nil {
 			return geminiAttemptTarget{}, fmt.Errorf("translate gemini request to openai: %w", err)
 		}
 		toGemini := translate.NewOpenAIChatToGeminiWriter(sink, d.Model)
+		if providers.OutputExcludesReasoning(d.Provider) {
+			toGemini.SetUsageOutputBasis(providerusage.OutputExcludesReasoning)
+		}
 		toolNameWriter := translate.NewOpenAIToolNameWriter(toGemini, prep.ResponseToolNames)
 		return geminiAttemptTarget{prep: prep, upstream: toolNameWriter, finalize: func() error {
 			return finalizeAfterProxy(toolNameWriter.Finalize(), toGemini.Finalize)
@@ -78,6 +85,31 @@ func geminiAttemptTargetFor(env *translate.RequestEnvelope, headers http.Header,
 	default:
 		return geminiAttemptTarget{}, fmt.Errorf("%w: provider %q", ingress.ErrGeminiCrossFormatUnsupported, d.Provider)
 	}
+}
+
+func geminiTurnNeedsOpenAIResponses(env *translate.RequestEnvelope, opts translate.EmitOptions, d router.Decision) bool {
+	return d.Provider == providers.ProviderOpenAI && translate.UseOpenAIResponsesAPI(translate.ResponsesRoute{
+		Provider:       d.Provider,
+		Capabilities:   opts.Capabilities,
+		HasTools:       env.HasTools(),
+		ChatOnlyParams: env.RequiresChatCompletionsParams(opts.Capabilities),
+	})
+}
+
+func geminiOpenAIResponsesTarget(env *translate.RequestEnvelope, headers http.Header, opts translate.EmitOptions, d router.Decision, sink http.ResponseWriter) (geminiAttemptTarget, error) {
+	prep, err := env.PrepareOpenAIResponsesFromGemini(headers, opts)
+	if err != nil {
+		return geminiAttemptTarget{}, fmt.Errorf("translate gemini request to openai responses: %w", err)
+	}
+	toGemini := translate.NewOpenAIChatToGeminiWriter(sink, d.Model)
+	chat := translate.NewResponsesToOpenAIChatWriter(toGemini, d.Model, nil)
+	if err := chat.Prelude(env.Stream()); err != nil {
+		return geminiAttemptTarget{}, fmt.Errorf("start openai responses translation: %w", err)
+	}
+	toolNameWriter := translate.NewOpenAIToolNameWriter(chat, prep.ResponseToolNames)
+	return geminiAttemptTarget{prep: prep, upstream: toolNameWriter, finalize: func() error {
+		return finalizeAfterProxy(finalizeAfterProxy(toolNameWriter.Finalize(), chat.Finalize), toGemini.Finalize)
+	}}, nil
 }
 
 func withoutAnthropicClientHeaders(headers http.Header) http.Header {

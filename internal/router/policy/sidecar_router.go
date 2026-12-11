@@ -472,16 +472,12 @@ func (r *SidecarRouter) Route(ctx context.Context, req router.Request) (router.D
 		}
 		originalSelectionInput := selectionInputFor(strategy, executionMode, req, res, resolved)
 		originalSelectionInput.RosterSHA256 = pin.RosterSHA256
-		slidingInput := slidingThresholdGroupInput(req, originalSelectionInput)
-		selectionInput, decision, constrained := constrainEscalation(req, slidingInput, resolved)
+		selectionInput, decision, constrained := constrainEscalation(req, originalSelectionInput, resolved)
 		escalationDecision = decision
 		pick, selectErr := r.selectEscalationArm(ctx, req, selectionInput, resolved, constrained)
 		for selectErr != nil && constrained && errors.Is(selectErr, ErrNoEligibleArm) {
-			selectionInput, escalationDecision, constrained = fallbackEscalation(req, slidingInput, resolved, escalationDecision)
+			selectionInput, escalationDecision, constrained = fallbackEscalation(req, originalSelectionInput, resolved, escalationDecision)
 			pick, selectErr = r.selectEscalationArm(ctx, req, selectionInput, resolved, constrained)
-		}
-		if slidingInput.LeadGroup != "" && !constrained && pick.Group == slidingInput.LeadGroup {
-			overrideReason = router.SelectionOverrideSlidingThreshold
 		}
 		if selectErr != nil {
 			if errors.Is(selectErr, router.ErrPolicyPinUnavailable) {
@@ -647,7 +643,7 @@ func (r *SidecarRouter) Route(ctx context.Context, req router.Request) (router.D
 		"provider", binding.Provider,
 		"arm_id", binding.ArmID,
 		"roster_model", overrideRosterID,
-		"score", res.Score,
+		"score", res.Score, "requested_model", req.RequestedModel, "installation_id", req.InstallationID,
 	)
 	rescueGroups := EscalatingRescueGroups(res.PolicyGroup, req.ForceCluster, res.RankedFallback)
 	rescueOverrides := req.ClusterArmOverrides

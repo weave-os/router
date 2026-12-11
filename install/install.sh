@@ -41,7 +41,7 @@
 #   npx @weave-os/router --codex                          # install for Codex
 #   npx @weave-os/router setup --claude --codex            # configure both native clients
 #   npx @weave-os/router login claude                      # enroll Claude Pro/Max
-#   npx @weave-os/router login codex                       # enroll ChatGPT Pro/Plus
+#   npx @weave-os/router login codex [token|sign-in]       # enroll ChatGPT (Codex)
 #   npx @weave-os/router accounts list                     # inspect enrolled accounts
 #   npx @weave-os/router status                            # router + native client status
 #   npx @weave-os/router --opencode                       # install for opencode
@@ -119,6 +119,9 @@ HOSTED_BASE_URL="https://router.weaveos.com"
 LEGACY_HOSTED_BASE_URL="https://router.workweave.ai"
 # Where a hosted user gets a key; the same page the no-argument npx command opens.
 HOSTED_KEY_SETUP_URL="https://router.workweave.ai/start"
+# The Weave app that signs a machine in for a hosted router. WEAVE_APP_URL
+# overrides it, and also turns sign-in on for a self-hosted Weave app.
+HOSTED_APP_URL="https://app.weaveos.com"
 DEFAULT_BASE_URL="${WEAVE_ROUTER_URL:-$HOSTED_BASE_URL}"
 # The hosted beta channel. Sessions sent here run the beta release; the router
 # still admits only installations granted beta access. WEAVE_ROUTER_BETA_URL
@@ -188,6 +191,8 @@ rotate_key="false"
 # Where $api_key came from: env | disk | prompt. Drives the fallback re-prompt
 # when /validate rejects a key we read back off disk.
 api_key_source=""
+sign_in_app_url=""
+sign_in_interrupted="false"
 # Set by verify_install; a return URL is opened only after both probes pass.
 install_verification_succeeded="false"
 # Exit status of a non-interactive install whose key the router refused. It is
@@ -201,6 +206,24 @@ key_verdict=""
 validate_status_file=""
 
 # ---------- helpers ----------
+
+# trim_router_key prints $1 without the whitespace and quotes pasted around it.
+# Chat apps and notes turn 'rk_...' into curly quotes, which a shell keeps as
+# part of the value.
+trim_router_key() {
+  local key="$1" before="" quote
+  while [ "$key" != "$before" ]; do
+    before="$key"
+    key="${key#"${key%%[![:space:]]*}"}"
+    key="${key%"${key##*[![:space:]]}"}"
+    # shellcheck disable=SC1112 # the curly quotes are the characters to strip.
+    for quote in "'" '"' '`' '‘' '’' '“' '”'; do
+      key="${key#"$quote"}"
+      key="${key%"$quote"}"
+    done
+  done
+  printf '%s' "$key"
+}
 
 # Detect whether stdout is a real terminal that grokks ANSI escapes. Pipes,
 # CI logs, and `curl ... | sh` redirects all fail this check, so we degrade
@@ -232,6 +255,10 @@ warn() { printf "%swarning:%s %s\n" "$C_YELLOW" "$C_RESET" "$*" >&2; }
 info() { printf "%s==>%s %s\n" "$C_CYAN" "$C_RESET" "$*"; }
 ok()   { printf "%s✓%s %s\n" "$C_GREEN" "$C_RESET" "$*"; }
 skip() { printf "%s⊙%s %s%s%s\n" "$C_DIM" "$C_RESET" "$C_DIM" "$*" "$C_RESET"; }
+
+# tty_openable succeeds only when /dev/tty can actually be opened. A readable
+# device node is not enough without a controlling terminal.
+tty_openable() { { : </dev/tty; } 2>/dev/null; }
 
 # uninstall_cmd echoes the npx one-liner that reverses the current install,
 # matching the target (--codex/--opencode), scope, and --dir so the hint we
@@ -402,6 +429,7 @@ Set up
   $npx --antigravity      install a router launcher for the Antigravity CLI (agy)
   $npx --copilot                add Weave Router to Copilot CLI's /model picker
   $npx --copilot --vscode       add Weave Router to VS Code Copilot Chat
+  $npx --copilot --app          add Weave Router to the GitHub Copilot app
   $npx --claude-desktop         route Claude Desktop's Code tab and Cowork (local proxy)
 
 Every day
@@ -413,6 +441,7 @@ Every day
 
 Accounts
   $npx login claude | codex     use your Claude or ChatGPT subscription
+  $npx login codex token        connect Codex with a workspace access token
   $npx accounts list            show enrolled subscriptions
 
 Options
@@ -488,28 +517,6 @@ require_cmd() {
     err "$cmd is required but not installed."
     printf "  install: %s\n" "$hint" >&2
     exit 1
-  fi
-}
-
-# check_opencode_major_version rejects OpenCode versions whose config schema or
-# provider contract is incompatible with this installer. A missing executable
-# is handled by the target-specific warning below so the installer can still
-# prepare a config before OpenCode is installed.
-check_opencode_major_version() {
-  local version version_line major
-  if ! version="$(opencode --version 2>/dev/null)"; then
-    err "Unable to determine the installed opencode version; 'opencode --version' failed. OpenCode major version 2 is required."
-    return 1
-  fi
-  version_line="$(printf '%s\n' "$version" | sed -n '1p' | tr -d '\r')"
-  major="$(printf '%s\n' "$version_line" | sed -nE 's/^[^0-9]*([0-9]+)(\..*)?$/\1/p')"
-  if [ -z "$major" ]; then
-    err "Unable to determine the installed opencode major version from '${version_line:-unknown}'. OpenCode major version 2 is required."
-    return 1
-  fi
-  if [ "$major" != "2" ]; then
-    err "OpenCode major version 2 is required; detected ${version_line:-unknown}."
-    return 1
   fi
 }
 
@@ -636,9 +643,11 @@ normalize_name() {
 # resolve_user_email picks the email to plant in router request headers so the
 # router can attribute traffic to a person even on shared API keys. Priority:
 # explicit --email → WEAVE_USER_EMAIL env override → the email already installed
-# for this target → git config user.email → interactive prompt (pre-filled with whatever we found). In --non-interactive
-# mode we never prompt, so unset/invalid means we ship no header (router treats
-# that as account_uuid-only, same as today). Echoes the validated email on stdout.
+# for this target. An installed email is only a suggestion at an interactive
+# prompt; Enter keeps it. A git config user.email is only offered when nothing is
+# installed, and only an explicit yes sends it. Without an openable terminal, or
+# in --non-interactive/--quiet mode, git-derived email is never sent. Echoes the
+# validated email on stdout.
 resolve_user_email() {
   local candidate=""
   if [ "$email_explicit" = "true" ]; then
@@ -662,45 +671,43 @@ resolve_user_email() {
   if [ -z "$candidate" ]; then
     candidate="$(normalize_email "$(read_installed_header X-Weave-User-Email)")"
   fi
-  if [ -z "$candidate" ]; then
-    local git_email
-    git_email="$(git config --global user.email 2>/dev/null || true)"
-    candidate="$(normalize_email "$git_email")"
-  fi
-  if [ "$non_interactive" = "true" ] || [ ! -r /dev/tty ]; then
+  if [ "$non_interactive" = "true" ] || [ "$quiet" = "true" ] || ! tty_openable; then
     printf '%s' "$candidate"
     return
   fi
-  # Interactive: confirm/edit. Empty input keeps the suggested default; a
-  # literal `-` lets the user opt out (ship no header). This stays out of
-  # --quiet runs because --quiet implies the caller doesn't want prompts;
-  # they can still use WEAVE_USER_EMAIL to provide one explicitly.
-  if [ "$quiet" = "true" ]; then
-    printf '%s' "$candidate"
-    return
-  fi
-  local prompt_default="$candidate"
   local response=""
-  if [ -n "$prompt_default" ]; then
+  if [ -n "$candidate" ]; then
     printf "%sIdentify router traffic as %s[%s]%s (Enter to accept, '-' to skip): " \
-      "$C_DIM" "$C_BOLD" "$prompt_default" "$C_RESET" >/dev/tty
+      "$C_DIM" "$C_BOLD" "$candidate" "$C_RESET" >/dev/tty
+    read -r response </dev/tty || response=""
+    case "$response" in
+      "")  printf '%s' "$candidate"; return ;;
+      "-") printf ''; return ;;
+    esac
   else
+    local git_email
+    git_email="$(normalize_email "$(git config --global user.email 2>/dev/null || true)")"
+    if [ -n "$git_email" ]; then
+      printf "%sIdentify router traffic as your git email %s%s%s? [y/N]: %s" \
+        "$C_DIM" "$C_BOLD" "$git_email" "$C_RESET$C_DIM" "$C_RESET" >/dev/tty
+      read -r response </dev/tty || response=""
+      case "$response" in
+        y|Y|yes|YES|Yes) printf '%s' "$git_email" ;;
+        *)               printf '' ;;
+      esac
+      return
+    fi
     printf "%sEmail to identify your router traffic (blank to skip): %s" \
       "$C_DIM" "$C_RESET" >/dev/tty
+    read -r response </dev/tty || response=""
+    [ -n "$response" ] || { printf ''; return; }
   fi
-  read -r response </dev/tty || response=""
-  case "$response" in
-    "")   printf '%s' "$prompt_default" ;;
-    "-")  printf '' ;;
-    *)
-      local cleaned
-      cleaned="$(normalize_email "$response")"
-      if [ -z "$cleaned" ]; then
-        warn "\"$response\" is not a valid email; skipping identity header."
-      fi
-      printf '%s' "$cleaned"
-      ;;
-  esac
+  local cleaned
+  cleaned="$(normalize_email "$response")"
+  if [ -z "$cleaned" ]; then
+    warn "\"$response\" is not a valid email; skipping identity header."
+  fi
+  printf '%s' "$cleaned"
 }
 
 # strip_weave_codex_hooks rewrites config.toml without any hook registration
@@ -1550,8 +1557,8 @@ install_lsp_servers() {
 }
 
 # resolve_user_name mirrors resolve_user_email but for display name. Priority:
-# WEAVE_USER_NAME env override → installed name → git config user.name →
-# empty. We don't prompt for name independently: if email prompting yielded
+# WEAVE_USER_NAME env override → installed name → empty. git config user.name
+# is never used without consent. We don't prompt for name independently: if email prompting yielded
 # nothing, name almost certainly will too, and a second prompt is noise. Echoes
 # the validated name on stdout.
 resolve_user_name() {
@@ -1564,11 +1571,6 @@ resolve_user_name() {
   fi
   if [ -z "$candidate" ]; then
     candidate="$(normalize_name "$(read_installed_header X-Weave-User-Name)")"
-  fi
-  if [ -z "$candidate" ]; then
-    local git_name
-    git_name="$(git config --global user.name 2>/dev/null || true)"
-    candidate="$(normalize_name "$git_name")"
   fi
   printf '%s' "$candidate"
 }
@@ -2311,10 +2313,8 @@ case "$target" in
     ;;
   opencode)
     if ! command -v opencode >/dev/null 2>&1; then
-      warn "'opencode' not found on PATH. Install OpenCode v2 from https://opencode.ai (Homebrew: 'brew install anomalyco/tap/opencode-v2'), then re-run this script."
+      warn "'opencode' not found on PATH. Install from https://opencode.ai (or 'npm install -g opencode-ai'), then re-run this script."
       warn "Continuing — opencode.json will be written and will take effect once opencode is installed."
-    elif ! check_opencode_major_version; then
-      exit 1
     fi
     ;;
   pi)
@@ -2851,7 +2851,7 @@ write_claude_beta_settings() {
   tmp="$(mktemp "$settings_dir/.weave-beta.XXXXXX")"
   jq -n --arg url "$beta_url" --arg header "$custom_headers" --arg override "$override" '{
     env: ({ ANTHROPIC_BASE_URL: $url, ANTHROPIC_CUSTOM_HEADERS: $header,
-            ENABLE_TOOL_SEARCH: "true", CLAUDE_CODE_AUTO_MODE_SERVER: "0" }
+            ENABLE_TOOL_SEARCH: "true" }
           + (if $override == "" then {} else { WEAVE_ROUTER_BETA_URL: $override } end))
   }' >"$tmp"
   mv -f "$tmp" "$beta_file"
@@ -2948,6 +2948,55 @@ LAUNCHER_EOF
   } >"$tmp"
   chmod 755 "$tmp"
   mv -f "$tmp" "$launcher"
+}
+
+# The launcher only routes agy once ~/.weave/bin precedes the Antigravity CLI's
+# own bin directory, which its installer prepends in the shell rc, so the PATH
+# line goes last in the rc files a new terminal of the user's shell reads.
+antigravity_path_marker='# Weave Router: run agy through the router (npx @weave-os/router --uninstall --antigravity removes it)'
+# shellcheck disable=SC2016
+antigravity_path_export='export PATH="$HOME/.weave/bin:$PATH"'
+
+antigravity_shell_rc_files() {
+  local profile
+  case "$(basename "${SHELL:-}")" in
+    zsh) printf '%s\n' "${ZDOTDIR:-$HOME}/.zshrc" ;;
+    bash)
+      printf '%s\n' "$HOME/.bashrc"
+      # Login shells read only the first of these that exists, and a stock
+      # ~/.profile prepends ~/.local/bin again after sourcing ~/.bashrc.
+      for profile in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+        [ -f "$profile" ] || continue
+        printf '%s\n' "$profile"
+        return 0
+      done
+      ;;
+  esac
+}
+
+put_antigravity_launcher_first_on_path() {
+  local rc rcs="" kept
+  while IFS= read -r rc; do
+    kept=""
+    if [ -f "$rc" ] && ! kept="$(awk -v marker="$antigravity_path_marker" -v line="$antigravity_path_export" '
+      $0 == marker { skip = 1; next }
+      skip && $0 == line { skip = 0; next }
+      { skip = 0; print }' "$rc")"; then
+      warn "Could not read $rc; add $antigravity_path_export to the end of it so agy runs through the router."
+      continue
+    fi
+    # Rewritten in place so a symlinked dotfile stays a symlink.
+    if ! { [ -z "$kept" ] || printf '%s\n' "$kept"; printf '%s\n%s\n' "$antigravity_path_marker" "$antigravity_path_export"; } 2>/dev/null >"$rc"; then
+      warn "Could not write $rc; add $antigravity_path_export to the end of it so agy runs through the router."
+      continue
+    fi
+    rcs="${rcs:+$rcs, }$rc"
+  done < <(antigravity_shell_rc_files)
+  if [ -z "$rcs" ]; then
+    info "Put $HOME/.weave/bin first on your PATH, ahead of the Antigravity CLI, so agy runs through the router."
+    return 0
+  fi
+  ok "Put $HOME/.weave/bin first on PATH in $rcs; open a new terminal so agy runs through the router."
 }
 
 antigravity_app_entry_path() {
@@ -3378,6 +3427,9 @@ read_installed_header() {
     claude)
       while IFS= read -r candidate; do
         [ -n "$candidate" ] || continue
+        if [ "$scope" = "project" ] && [ -z "$install_dir" ]; then
+          key_source_is_own "$candidate" || continue
+        fi
         value="$(json_get "$candidate" '.env.ANTHROPIC_CUSTOM_HEADERS' \
           | sed -n "s/^[[:space:]]*${header}:[[:space:]]*//p" | head -n 1)"
         [ -n "$value" ] && break
@@ -4056,7 +4108,7 @@ toggle_claude() {
         warn "Can't re-enable: the parked config has no router key (it was created without one). Re-run the installer to set up your router key — leaving the current direct-to-Anthropic setup in place."
         return 0
       fi
-      merged="$(jq --argjson p "$parked_env" '.env = (((.env // {}) | del(.ANTHROPIC_BASE_URL)) + $p)' "$active")"
+      merged="$(jq --argjson p "$parked_env" '.env = (((.env // {}) | del(.ANTHROPIC_BASE_URL)) + $p) | .env |= (if .CLAUDE_CODE_AUTO_MODE_SERVER == "0" then del(.CLAUDE_CODE_AUTO_MODE_SERVER) else . end)' "$active")"
       printf '%s\n' "$merged" >"$active"
       [ "$proj" = "true" ] && chmod 600 "$active"
       local off_pin
@@ -4407,8 +4459,8 @@ hosted_router() {
 # which connects the seat to whoever is signed in. Router keys are org keys,
 # so the terminal never decides whose seat it is.
 run_login_in_browser() {
-  local provider="$1" url
-  url="$SUBSCRIPTIONS_DASHBOARD_URL?reconnect=$provider"
+  local provider="$1" method="${2:-}" url
+  url="$SUBSCRIPTIONS_DASHBOARD_URL?reconnect=$provider${method:+&method=$method}"
   info "Connect your subscription in the browser while signed in to Weave."
   printf '  If the browser does not open, visit:\n  %s\n' "$url"
   open_url_in_browser "$url" || true
@@ -4760,6 +4812,12 @@ open_url_in_browser() {
       rundll32.exe url.dll,FileProtocolHandler "$url" >/dev/null 2>&1
       ;;
     *)
+      # Honour $BROWSER first (as xdg-open itself does), so headless shells and
+      # tests can point the installer at a harmless opener.
+      if [ -n "${BROWSER:-}" ] && command -v "$BROWSER" >/dev/null 2>&1; then
+        "$BROWSER" "$url" >/dev/null 2>&1
+        return
+      fi
       command -v xdg-open >/dev/null 2>&1 || return 1
       xdg-open "$url" >/dev/null 2>&1
       ;;
@@ -4782,12 +4840,10 @@ open_return_url_if_verified() {
 
 open_oauth_url() {
   local url="$1"
-  if command -v open >/dev/null 2>&1; then
-    open "$url" >/dev/null 2>&1 || true
-  elif command -v xdg-open >/dev/null 2>&1; then
-    xdg-open "$url" >/dev/null 2>&1 || true
-  fi
   printf '%s\n' "Open this URL to continue:" "$url"
+  # Launch in the background, like sign_in_with_weave: browser launchers can stay
+  # in the foreground until the browser exits, which would block the installer.
+  open_url_in_browser "$url" </dev/null >/dev/null 2>&1 &
 }
 
 jwt_account_id() {
@@ -4845,14 +4901,15 @@ oauth_post_form() {
 }
 
 run_login_claude() {
-  local verifier challenge expected_state authorize_endpoint authorize_url pasted_code auth_code returned_state token_response refresh_token account_uuid organization_uuid account_email organization_name display_name external_account_id body
+  local verifier challenge expected_state authorize_endpoint authorize_url pasted_code auth_code returned_state token_response access_token expires_in expires_at account_uuid organization_uuid account_email organization_name display_name external_account_id body
   verifier="$(openssl rand 32 | oauth_base64url)"
   challenge="$(printf '%s' "$verifier" | openssl dgst -sha256 -binary | oauth_base64url)"
   expected_state="$(openssl rand 32 | oauth_base64url)"
   authorize_endpoint="${WEAVE_ANTHROPIC_OAUTH_AUTHORIZE:-https://claude.ai/oauth/authorize}"
-  authorize_url="$authorize_endpoint?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&response_type=code&redirect_uri=$(jq -nr '"https://console.anthropic.com/oauth/code/callback"|@uri')&scope=$(jq -nr '"org:create_api_key user:profile user:inference"|@uri')&code_challenge=$challenge&code_challenge_method=S256&state=$expected_state"
+  authorize_url="$authorize_endpoint?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&response_type=code&redirect_uri=$(jq -nr '"https://console.anthropic.com/oauth/code/callback"|@uri')&scope=$(jq -nr '"user:inference user:profile"|@uri')&code_challenge=$challenge&code_challenge_method=S256&state=$expected_state"
+  print_claude_login_tradeoffs
   open_oauth_url "$authorize_url"
-  if [ "$non_interactive" = "true" ] || [ ! -r /dev/tty ]; then
+  if [ "$non_interactive" = "true" ] || ! tty_openable; then
     err "Claude login requires an interactive terminal to paste the authorization code."
     exit 1
   fi
@@ -4863,10 +4920,15 @@ run_login_claude() {
   [ "$auth_code" != "$pasted_code" ] || { err "Expected Claude's code#state value."; exit 1; }
   [ "$returned_state" = "$expected_state" ] || { err "Claude authorization state did not match this login attempt."; exit 1; }
   token_response="$(oauth_post_json "${WEAVE_ANTHROPIC_OAUTH_TOKEN:-https://console.anthropic.com/v1/oauth/token}" \
-    "$(jq -nc --arg code "$auth_code" --arg state "$returned_state" --arg verifier "$verifier" '{grant_type:"authorization_code",code:$code,state:$state,client_id:"9d1c250a-e61b-44d9-88ed-5944d1962f5e",redirect_uri:"https://console.anthropic.com/oauth/code/callback",code_verifier:$verifier}')")" \
+    "$(jq -nc --arg code "$auth_code" --arg state "$returned_state" --arg verifier "$verifier" '{grant_type:"authorization_code",code:$code,state:$state,client_id:"9d1c250a-e61b-44d9-88ed-5944d1962f5e",redirect_uri:"https://console.anthropic.com/oauth/code/callback",code_verifier:$verifier,expires_in:31536000}')")" \
     || { err "Claude token exchange failed."; exit 1; }
-  refresh_token="$(printf '%s' "$token_response" | jq -r '.refresh_token // empty')"
-  [ -n "$refresh_token" ] || { err "Claude token exchange returned no refresh token."; exit 1; }
+  access_token="$(printf '%s' "$token_response" | jq -r '.access_token // empty')"
+  expires_in="$(printf '%s' "$token_response" | jq -r '.expires_in | select(type == "number" and . > 0 and . <= 31536000) | floor' 2>/dev/null || true)"
+  if [ -z "$access_token" ] || [ -z "$expires_in" ]; then
+    err "Claude token exchange returned no one-year login; subscription was not enrolled."
+    exit 1
+  fi
+  expires_at="$(jq -nr --argjson seconds "$expires_in" '(now + $seconds) | floor | todate')"
   account_uuid="$(printf '%s' "$token_response" | jq -er '.account.uuid | select(type == "string" and test("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")) | ascii_downcase' 2>/dev/null)" \
     || { err "Claude token exchange returned no valid account UUID; subscription was not enrolled. Update the installer and try again."; exit 1; }
   organization_uuid="$(printf '%s' "$token_response" | jq -er '.organization.uuid | select(type == "string" and test("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")) | ascii_downcase' 2>/dev/null)" \
@@ -4881,10 +4943,10 @@ run_login_claude() {
     else $organization end
   ')"
   external_account_id="${account_uuid}:${organization_uuid}"
-  body="$(jq -nc --arg provider claude --arg account "$external_account_id" --arg token "$refresh_token" --arg display_name "$display_name" '{provider:$provider,external_account_id:$account,refresh_token:$token} | if $display_name != "" then .display_name = $display_name else . end')"
+  body="$(SUBSCRIPTION_CREDENTIAL="$access_token" jq -nc --arg provider claude --arg account "$external_account_id" --arg expires_at "$expires_at" --arg display_name "$display_name" '{provider:$provider,external_account_id:$account,access_token:env.SUBSCRIPTION_CREDENTIAL,expires_at:$expires_at} | if $display_name != "" then .display_name = $display_name else . end')"
   models_api POST "/v1/subscriptions/accounts" "$body" || models_fail "enrolling Claude subscription"
   forget_plan_warning claude
-  ok "Claude subscription enrolled."
+  ok "Claude subscription enrolled. Its sign-in expires ${expires_at%%T*}."
 }
 
 # A new login supersedes the statusline's cached "needs login" warning for
@@ -4916,6 +4978,70 @@ forget_plan_warning() {
     [ "$owned" = false ] || rmdir "$lock" 2>/dev/null
   done
   return 0
+}
+
+print_claude_login_tradeoffs() {
+  printf '%s\n' \
+    "Router connects Claude with a one-year login: you approve it once a year, and" \
+    "'status' and the Weave page warn before it expires. It never rotates, so if it" \
+    "leaks it keeps working until you revoke it in claude.ai settings."
+}
+
+print_codex_login_tradeoffs() {
+  printf '%s\n' \
+    "How should Router connect your ChatGPT seat?" \
+    "  1) Codex access token (Business and Enterprise workspaces)" \
+    "     No refresh step, so OpenAI can't sign the seat out between uses." \
+    "     It lasts until the expiry you pick (capped by your workspace); create and" \
+    "     paste a new one before then. A workspace owner must allow access tokens." \
+    "  2) ChatGPT sign-in" \
+    "     Nothing to paste or renew by hand, but OpenAI can sign the seat out at any" \
+    "     token refresh, and then you have to reconnect it."
+}
+
+choose_codex_login_method() {
+  local choice
+  if [ "$non_interactive" = "true" ] || ! tty_openable; then
+    printf '%s' sign-in
+    return 0
+  fi
+  print_codex_login_tradeoffs >/dev/tty
+  printf 'Choose 1 or 2 [1]: ' >/dev/tty
+  read -r choice </dev/tty
+  case "$choice" in
+    ""|1) printf '%s' token ;;
+    2) printf '%s' sign-in ;;
+    *) err "Choose 1 or 2."; exit 2 ;;
+  esac
+}
+
+run_login_codex_token() {
+  local access_token expires_on expires_at body
+  if [ "$non_interactive" = "true" ] || ! tty_openable; then
+    err "Codex access-token login requires an interactive terminal to paste the token."
+    exit 1
+  fi
+  printf '%s\n' "Create a token at https://chatgpt.com/admin/access-tokens, then paste it here."
+  printf 'Paste the Codex access token (hidden): ' >/dev/tty
+  read -rs access_token </dev/tty
+  printf '\n' >/dev/tty
+  access_token="$(printf '%s' "$access_token" | tr -d '[:space:]')"
+  [ -n "$access_token" ] || { err "No access token was pasted."; exit 1; }
+  printf 'Token expiry date shown in ChatGPT (YYYY-MM-DD): ' >/dev/tty
+  read -r expires_on </dev/tty
+  case "$expires_on" in
+    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ;;
+    *) err "Enter the expiry date as YYYY-MM-DD."; exit 1 ;;
+  esac
+  expires_at="${expires_on}T00:00:00Z"
+  jq -ne --arg expires_at "$expires_at" '($expires_at | fromdateiso8601) > now' >/dev/null 2>&1 \
+    || { err "That expiry date has already passed or isn't a real date."; exit 1; }
+  jq -ne --arg expires_at "$expires_at" '($expires_at | fromdateiso8601) <= (now | floor | gmtime | .[0] += 1 | mktime)' >/dev/null 2>&1 \
+    || { err "Router accepts access tokens that expire within a year. Create one with a shorter expiry."; exit 1; }
+  body="$(SUBSCRIPTION_CREDENTIAL="$access_token" jq -nc --arg expires_at "$expires_at" '{provider:"codex",access_token:env.SUBSCRIPTION_CREDENTIAL,expires_at:$expires_at}')"
+  models_api POST "/v1/subscriptions/accounts" "$body" || models_fail "enrolling Codex access token"
+  forget_plan_warning codex
+  ok "Codex subscription enrolled from an access token. Router stops using it on $expires_on (UTC); paste a new token before then."
 }
 
 run_login_codex() {
@@ -4959,35 +5085,47 @@ run_login_codex() {
     err "Codex token exchange omitted account identity or refresh credentials."
     exit 1
   fi
-  body="$(jq -nc --arg provider codex --arg account "$account_id" --arg token "$refresh_token" --arg display_name "$display_name" '{provider:$provider,external_account_id:$account,refresh_token:$token} | if $display_name != "" then .display_name = $display_name else . end')"
+  body="$(SUBSCRIPTION_CREDENTIAL="$refresh_token" jq -nc --arg provider codex --arg account "$account_id" --arg display_name "$display_name" '{provider:$provider,external_account_id:$account,refresh_token:env.SUBSCRIPTION_CREDENTIAL} | if $display_name != "" then .display_name = $display_name else . end')"
   models_api POST "/v1/subscriptions/accounts" "$body" || models_fail "enrolling Codex subscription"
   forget_plan_warning codex
   ok "Codex subscription enrolled."
 }
 
 run_login() {
-  local provider extra
+  local provider method extra
   provider="$(printf '%s' "$models_args" | head -n 1)"
-  extra="$(printf '%s\n' "$models_args" | tail -n +2)"
+  method="$(printf '%s\n' "$models_args" | sed -n 2p)"
+  extra="$(printf '%s\n' "$models_args" | tail -n +3)"
   [ -n "$provider" ] || { err "Use 'login claude' or 'login codex'."; exit 2; }
-  [ -z "$extra" ] || { err "Login accepts exactly one provider."; exit 2; }
+  [ -z "$extra" ] || { err "Login accepts one provider and, for Codex, one method."; exit 2; }
+  case "$provider:$method" in
+    claude:|codex:|codex:token|codex:sign-in) ;;
+    claude:*) err "Claude connects only with its one-year login; run 'login claude'."; exit 2 ;;
+    codex:*) err "Unknown Codex login method: $method. Use 'login codex token' or 'login codex sign-in'."; exit 2 ;;
+  esac
   ensure_jq
   case "$provider" in
     claude|codex) models_api GET "/validate" || models_fail "checking Router setup" ;;
     *) err "Unknown subscription provider: $provider."; exit 2 ;;
   esac
   if hosted_router; then
-    run_login_in_browser "$provider"
+    case "$provider" in
+      claude) print_claude_login_tradeoffs ;;
+      codex) print_codex_login_tradeoffs ;;
+    esac
+    run_login_in_browser "$provider" "$method"
     return 0
   fi
   if [ "$(printf '%s' "$models_http_body" | jq -r '.shared // false' 2>/dev/null)" = "true" ]; then
     shared_key_login_hint
     exit 1
   fi
-  require_cmd openssl "Install OpenSSL to enroll a subscription account."
-  case "$provider" in
-    claude) run_login_claude ;;
-    codex) run_login_codex ;;
+  [ "$provider" = claude ] || [ -n "$method" ] || method="$(choose_codex_login_method)" || exit $?
+  [ "$method" = token ] || require_cmd openssl "Install OpenSSL to enroll a subscription account."
+  case "$provider:$method" in
+    claude:*) run_login_claude ;;
+    codex:token) run_login_codex_token ;;
+    codex:*) run_login_codex ;;
   esac
 }
 
@@ -5172,6 +5310,58 @@ print_copilot_status_row() {
   esac
 }
 
+# print_opencode_status_row reports OpenCode in the same per-client block as
+# Claude Code and Codex. Its on/off state is the config's default model: the
+# installer sets weave/auto to activate the router and restores the parked
+# direct model when turned off, mirroring toggle_opencode.
+print_opencode_status_row() {
+  local oc_dir oc_config oc_parked oc_dir_display="" oc_config_display="" oc_model="" oc_endpoint="" oc_has_weave="false" oc_config_present="false"
+  if [ -n "$install_dir" ]; then oc_dir="$install_dir"
+  elif [ "$scope" = "project" ]; then oc_dir="$settings_base"
+  else oc_dir="${XDG_CONFIG_HOME:-$settings_base/.config}/opencode"
+  fi
+  oc_config="$oc_dir/opencode.json"
+  oc_parked="$oc_dir/.weave-parked.json"
+  oc_dir_display="$(printf '%s' "$oc_dir" | tr -d '[:cntrl:]')"
+  oc_config_display="$(printf '%s' "$oc_config" | tr -d '[:cntrl:]')"
+  if [ -e "$oc_config" ] || [ -L "$oc_config" ]; then oc_config_present="true"; fi
+  # In project scope opencode.json lives inside the checkout, so only trust
+  # values from a config the installer owns: key_source_is_own rejects
+  # symlinks and git-tracked files, like resolve_installed_endpoint does when
+  # it reads this same config for an endpoint.
+  if key_source_is_own "$oc_config"; then
+    oc_model="$(json_get "$oc_config" '.model')"
+    [ "$(jq -r '((.provider // {}) | has("weave"))' "$oc_config" 2>/dev/null || true)" = "true" ] && oc_has_weave="true"
+    oc_endpoint="$(json_get "$oc_config" '.provider.weave.options.baseURL')"
+    oc_endpoint="${oc_endpoint%/v1}"
+    oc_endpoint="$(printf '%s' "$oc_endpoint" | tr -d '[:cntrl:]')"
+  fi
+  case "$oc_model" in
+    weave/*|weave-codex/*)
+      printf '  %sOpenCode%s     on %s(%s)%s\n' "$C_BOLD" "$C_RESET" "$C_DIM" "$oc_dir_display" "$C_RESET"
+      if [ -z "$oc_endpoint" ]; then
+        status_problem "Couldn't read OpenCode's router endpoint from $oc_config_display." "$npx update --opencode$scope_flags"
+      elif [ -n "$base_url" ] && [ "${oc_endpoint%/}" != "${base_url%/}" ]; then
+        status_problem "Uses a different router ($oc_endpoint) than the key check above." "$npx status --opencode$scope_flags"
+      fi
+      if ! command -v opencode >/dev/null 2>&1; then
+        status_problem "The opencode command isn't on PATH." "install OpenCode: https://opencode.ai"
+      fi
+      ;;
+    *)
+      # The parked sidecar alone is not proof of off: toggle writes it while
+      # routing is on too. It only signals off when no config is present for
+      # the (trusted) model read to have reported on.
+      if [ "$oc_has_weave" = "true" ] || { [ "$oc_config_present" = "false" ] && key_source_is_own "$oc_parked"; }; then
+        printf '  %sOpenCode%s     off (uses its direct model)\n' "$C_BOLD" "$C_RESET"
+        printf '      %sturn on:%s %s on --opencode%s\n' "$C_DIM" "$C_RESET" "$npx" "$scope_flags"
+      else
+        printf '  %sOpenCode%s     not set up %s(add it: %s --opencode%s)%s\n' "$C_BOLD" "$C_RESET" "$C_DIM" "$npx" "$scope_flags" "$C_RESET"
+      fi
+      ;;
+  esac
+}
+
 run_router_status() {
   local npx="npx $npm_package_name" scope_flags="" redacted_key key_ok="false"
   local claude_state claude_endpoint codex_state codex_endpoint last_turn
@@ -5284,6 +5474,7 @@ run_router_status() {
       printf '  %sCodex%s        not set up %s(add it: %s --codex%s)%s\n' "$C_BOLD" "$C_RESET" "$C_DIM" "$npx" "$scope_flags" "$C_RESET"
       ;;
   esac
+  print_opencode_status_row
   print_copilot_status_row
 
   if [ -z "$api_key" ]; then
@@ -5377,7 +5568,7 @@ if [ "$mode" = "models" ] || [ "$mode" = "accounts" ] || [ "$mode" = "login" ] |
   fi
   # WEAVE_ROUTER_KEY is the user's own choice, so it pairs with any endpoint.
   if [ -n "${WEAVE_ROUTER_KEY:-}" ]; then
-    api_key="$WEAVE_ROUTER_KEY"
+    api_key="$(trim_router_key "$WEAVE_ROUTER_KEY")"
     models_key_source="env:WEAVE_ROUTER_KEY"
   else
     api_key="$(read_installed_key)"
@@ -5592,14 +5783,238 @@ prompt_for_key() {
   read -r api_key </dev/tty
   stty echo </dev/tty 2>/dev/null || true
   printf "\n"
+  api_key="$(trim_router_key "$api_key")"
   api_key_source="prompt"
   [ -n "$api_key" ] || { err "No key provided."; exit 1; }
+}
+
+# weave_app_url prints the Weave app that issues keys for this router, or
+# nothing when the router is self-hosted and no WEAVE_APP_URL says where its
+# app lives. The hosted router always pairs with the hosted app, so a key one
+# deployment issues is never sent to another deployment's router.
+weave_app_url() {
+  if [ "$(key_setup_url "$base_url")" = "$HOSTED_KEY_SETUP_URL" ]; then
+    printf '%s' "$HOSTED_APP_URL"
+  elif [ -n "${WEAVE_APP_URL:-}" ]; then
+    printf '%s' "${WEAVE_APP_URL%/}"
+  fi
+}
+
+# weave_machine_id prints this machine's install id, shared with the Weave
+# all-agents installer so both name the same machine.
+weave_machine_id() {
+  local id_file="$HOME/.weave/machine-id" id=""
+  [ -f "$id_file" ] && id="$(tr -cd 'A-Za-z0-9_-' <"$id_file" | cut -c1-64)"
+  if [ -z "$id" ]; then
+    id="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+    mkdir -p "$HOME/.weave"
+    (umask 077 && printf '%s\n' "$id" >"$id_file")
+  fi
+  chmod 600 "$id_file" 2>/dev/null || true
+  printf '%s' "$id"
+}
+
+# The keys browser sign-in issued this machine, one "<router url> <key>" line
+# per router. Weave keeps one installer key per machine and revokes the
+# previous key on each sign-in, so every client installed here for the same
+# router reuses its key instead of signing in again.
+signed_in_key_file="$HOME/.weave/router-keys"
+
+# read_signed_in_key prints the key sign-in saved for this router, if any.
+read_signed_in_key() {
+  local saved_url="" key=""
+  [ -f "$signed_in_key_file" ] && [ ! -L "$signed_in_key_file" ] || return 0
+  while IFS=' ' read -r saved_url key; do
+    [ "$saved_url" = "$base_url" ] || continue
+    case "$key" in
+      rk_*[!A-Za-z0-9_-]* | rk_) ;;
+      rk_*) printf '%s' "$key" ;;
+    esac
+    return 0
+  done <"$signed_in_key_file"
+}
+
+# save_signed_in_key <key> records the key for this router, keeping the keys
+# saved for other routers.
+save_signed_in_key() {
+  local others="" saved_url="" key=""
+  mkdir -p "$HOME/.weave"
+  if [ -f "$signed_in_key_file" ] && [ ! -L "$signed_in_key_file" ]; then
+    while IFS=' ' read -r saved_url key; do
+      if [ -z "$saved_url" ] || [ "$saved_url" = "$base_url" ]; then continue; fi
+      others="$others$saved_url $key
+"
+    done <"$signed_in_key_file"
+  fi
+  # Write a private temp file, then rename it over the cache, so a failed or
+  # interrupted write never drops the keys saved for other routers.
+  local tmp
+  if tmp=$(umask 077 && mktemp "$signed_in_key_file.XXXXXX") &&
+    printf '%s%s %s\n' "$others" "$base_url" "$1" >"$tmp" &&
+    mv -f "$tmp" "$signed_in_key_file"; then
+    return 0
+  fi
+  [ -z "${tmp:-}" ] || rm -f "$tmp"
+  warn "Could not save the signed-in key for other clients on this machine."
+}
+
+# device_login_seconds <value> <min> <max> <default> prints value as a decimal
+# when it is a whole number in [min, max], else the default. Leading zeros are
+# stripped first so Bash arithmetic does not read them as octal.
+device_login_seconds() {
+  local value="$1"
+  case "$value" in ""|*[!0-9]*) printf '%s' "$4"; return 0 ;; esac
+  [ "${#value}" -le 6 ] || { printf '%s' "$4"; return 0; }
+  while [ "${#value}" -gt 1 ] && [ "${value#0}" != "$value" ]; do value="${value#0}"; done
+  if [ "${#value}" -le 5 ] && [ "$value" -ge "$2" ] && [ "$value" -le "$3" ]; then
+    printf '%s' "$value"
+  else
+    printf '%s' "$4"
+  fi
+}
+
+# device_login_post <url> posts the JSON on stdin and prints the response body
+# followed by a line holding the HTTP status. Codes travel in the body, never
+# in argv, so they do not show in `ps`.
+device_login_post() {
+  curl -sS --max-time 15 -H 'Content-Type: application/json' --data-binary @- \
+    -w '\n%{http_code}' "$1" 2>/dev/null
+}
+
+# sign_in_with_weave runs the device-code sign-in against the Weave app: it
+# shows a one-time code, opens the approval page, and polls until the person
+# approves in the browser. On approval the app issues a key for this machine,
+# named after its hostname, into $api_key. Returns 1 when sign-in is
+# unavailable, denied or expired so the caller can fall back to pasting a key.
+sign_in_with_weave() {
+  local app_url="$1" device_hostname device_os response status body device_code user_code verify_url interval expires_in
+  # The poll's answer carries the router key, so it never travels over plain
+  # HTTP except to a Weave app on this machine.
+  if ! router_url_safe "$app_url"; then
+    warn "Skipping browser sign-in: the Weave app URL is not https."
+    return 1
+  fi
+  # ensure_jq exits when it cannot install jq; the paste fallback needs no jq.
+  if ! (ensure_jq); then
+    warn "Skipping browser sign-in: jq is unavailable."
+    return 1
+  fi
+  jq_meets_minimum jq || export PATH="$HOME/.weave/bin:$PATH"
+  device_hostname="$(hostname 2>/dev/null || uname -n 2>/dev/null || printf 'device')"
+  device_os="$(uname -s 2>/dev/null || printf 'unknown')"
+  response="$(jq -cn --arg machine_id "$(weave_machine_id)" --arg hostname "$device_hostname" --arg os "$device_os" \
+    '{machine_id: $machine_id, hostname: $hostname, os: $os}' \
+    | device_login_post "$app_url/api/install/device-logins")" || return 1
+  status="${response##*$'\n'}"
+  body="${response%$'\n'*}"
+  [ "$status" = "200" ] || return 1
+  device_code="$(printf '%s' "$body" | jq -r '.device_code // empty' 2>/dev/null)" || true
+  user_code="$(printf '%s' "$body" | jq -r '.user_code // empty' 2>/dev/null)" || true
+  verify_url="$(printf '%s' "$body" | jq -r '.verification_uri // empty' 2>/dev/null)" || true
+  interval="$(printf '%s' "$body" | jq -r '.interval // 5' 2>/dev/null)" || true
+  expires_in="$(printf '%s' "$body" | jq -r '.expires_in // 600' 2>/dev/null)" || true
+  case "$device_code" in ""|*[!A-Za-z0-9_-]*) return 1 ;; esac
+  case "$user_code" in [A-Z][A-Z][A-Z][A-Z]-[A-Z][A-Z][A-Z][A-Z]) ;; *) return 1 ;; esac
+  router_url_safe "$verify_url" || return 1
+  interval="$(device_login_seconds "$interval" 1 60 5)"
+  expires_in="$(device_login_seconds "$expires_in" 1 1800 600)"
+
+  printf "\n  Confirm this code in your browser: %s%s%s\n" "$C_BOLD" "$user_code" "$C_RESET"
+  printf "  If the browser does not open, visit:\n  %s?code=%s\n" "$verify_url" "$user_code"
+  # The browser opens the page without the code: an opener's argv is readable
+  # by other local users, who could approve the sign-in into their own account.
+  # Backgrounded so a browser that stays in the foreground cannot stall polling.
+  open_url_in_browser "$verify_url" </dev/null >/dev/null 2>&1 &
+  printf "%sWaiting for approval (Ctrl-C to cancel)…%s\n" "$C_DIM" "$C_RESET"
+
+  # Ctrl-C during the wait cancels sign-in and falls back to pasting a key;
+  # the global trap would otherwise swallow it and keep polling.
+  sign_in_interrupted="false"
+  trap '_spin_cleanup; sign_in_interrupted=true' INT
+  local poll_status=0
+  poll_device_login "$app_url" "$device_code" "$interval" "$expires_in" || poll_status=$?
+  trap _spin_cleanup INT
+  return "$poll_status"
+}
+
+# poll_device_login polls until the sign-in is approved, denied, expired or
+# interrupted, putting the issued key in $api_key on approval.
+poll_device_login() {
+  local app_url="$1" device_code="$2" interval="$3" expires_in="$4" response status body grant_error deadline
+  deadline=$(( $(date +%s) + expires_in ))
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    sleep "$interval" || true
+    if [ "$sign_in_interrupted" = "true" ]; then
+      warn "Sign-in cancelled."
+      return 1
+    fi
+    response="$(printf '{"device_code":"%s"}' "$device_code" \
+      | device_login_post "$app_url/api/install/device-logins/token")" || {
+      [ "$sign_in_interrupted" = "false" ] || { warn "Sign-in cancelled."; return 1; }
+      continue
+    }
+    status="${response##*$'\n'}"
+    body="${response%$'\n'*}"
+    if [ "$status" = "200" ]; then
+      api_key="$(printf '%s' "$body" | jq -r '.router_key // empty' 2>/dev/null)" || true
+      case "$api_key" in rk_*[!A-Za-z0-9_-]*|rk_) ;; rk_*) return 0 ;; esac
+      api_key=""
+      warn "Weave approved the sign-in but returned no usable key."
+      return 1
+    fi
+    grant_error="$(printf '%s' "$body" | jq -r '.error // empty' 2>/dev/null)" || true
+    case "$grant_error" in
+      authorization_pending) ;;
+      slow_down|rate_limited) [ "$interval" -ge 60 ] || interval=$((interval + 5)) ;;
+      access_denied) warn "The sign-in was denied in the browser."; return 1 ;;
+      expired_token) break ;;
+      *) warn "Weave sign-in failed (HTTP $status)."; return 1 ;;
+    esac
+  done
+  warn "The sign-in code expired before it was approved."
+  return 1
+}
+
+# offer_sign_in asks whether to sign in through the browser instead of pasting
+# a key. Declining, or any sign-in failure, returns 1 so the paste prompt runs.
+offer_sign_in() {
+  local app_url="$1" answer=""
+  printf "%sSign in to Weave in your browser to add this machine? [Y/n] (n to paste a key)%s " "$C_BRAND" "$C_RESET"
+  read -r answer </dev/tty || answer="n"
+  case "$answer" in [Nn]*) return 1 ;; esac
+  if sign_in_with_weave "$app_url"; then
+    api_key_source="signin"
+    save_signed_in_key "$api_key"
+    ok "Signed in. This machine has its own key, named after its hostname."
+    return 0
+  fi
+  info "Falling back to pasting a key."
+  return 1
 }
 
 api_key=""
 installed_key=""
 [ "$rotate_key" = "true" ] || installed_key="$(read_installed_key)"
 [ -n "$installed_key" ] || [ "$rotate_key" = "true" ] || installed_key="$desktop_cli_key"
+# The machine's signed-in key only fills the user's own config on an install
+# that could have prompted for it, never a checkout or --dir another party controls.
+machine_signed_in_key=""
+[ "$rotate_key" = "true" ] || [ "$mode" = "update" ] || machine_signed_in_key="$(read_signed_in_key)"
+# `[ -r /dev/tty ]` is true with no controlling terminal, so only an open proves one.
+# A moved XDG_CONFIG_HOME/COPILOT_HOME can point into a checkout, so only the default home counts.
+user_config_dir_default="true"
+case "$target" in
+  opencode) [ "${XDG_CONFIG_HOME:-$HOME/.config}" = "$HOME/.config" ] || user_config_dir_default="false" ;;
+  copilot) [ "${COPILOT_HOME:-$HOME/.copilot}" = "$HOME/.copilot" ] || user_config_dir_default="false" ;;
+esac
+own_user_config="false"
+if [ "$scope" = "user" ] && [ -z "$install_dir" ] && [ "$user_config_dir_default" = "true" ]; then
+  own_user_config="true"
+fi
+signed_in_key=""
+if [ "$non_interactive" != "true" ] && [ "$own_user_config" = "true" ] && tty_openable; then
+  signed_in_key="$machine_signed_in_key"
+fi
 
 if [ -n "${WEAVE_ROUTER_KEY:-}" ]; then
   api_key="$WEAVE_ROUTER_KEY"
@@ -5613,6 +6028,10 @@ elif [ -n "${WEAVE_SETUP_SHARED_KEY:-}" ]; then
   api_key="$WEAVE_SETUP_SHARED_KEY"
   api_key_source="setup"
   [ "$quiet" = "true" ] || info "Using the router key from the Claude Code setup above."
+elif [ -n "$signed_in_key" ]; then
+  api_key="$signed_in_key"
+  api_key_source="disk"
+  [ "$quiet" = "true" ] || info "Reusing the key this machine signed in with (pass --rotate-key to replace it)."
 elif [ "$mode" = "update" ]; then
   err "No router key found for $target. Export WEAVE_ROUTER_KEY, or run the installer once to set one up."
   exit 1
@@ -5629,12 +6048,25 @@ elif [ "$non_interactive" = "true" ]; then
 else
   # If /dev/tty isn't available (e.g. CI without a controlling terminal) the
   # user must use --non-interactive.
-  if [ ! -r /dev/tty ]; then
+  if ! tty_openable; then
     err "No controlling terminal — set WEAVE_ROUTER_KEY and re-run with --non-interactive."
     exit 1
   fi
-  prompt_for_key
+  sign_in_app_url="$(weave_app_url)"
+  if [ -n "$machine_signed_in_key" ]; then
+    # Signing in again would revoke the machine's key that other clients use.
+    info "This machine is already signed in to Weave. Paste a key for this install."
+    prompt_for_key
+  elif [ "$own_user_config" != "true" ]; then
+    # A signed-in key is the machine's key; it never goes into a checkout or a moved config home.
+    info "Sign in to Weave only sets up your own user config. Paste a key for this install."
+    prompt_for_key
+  elif [ -z "$sign_in_app_url" ] || ! offer_sign_in "$sign_in_app_url"; then
+    prompt_for_key
+  fi
 fi
+api_key="$(trim_router_key "$api_key")"
+[ -n "$api_key" ] || { err "The router key is empty once surrounding quotes and spaces are removed."; exit 1; }
 
 # A project-scoped Claude install intentionally reads its endpoint from the
 # tracked settings.json and its key from the ignored settings.local.json. An
@@ -6020,16 +6452,20 @@ remove_build_skill_files() {
 }
 
 install_build_skill() {
-  local skills_dir="$1" agents_dir="${2:-}" src dst rel name agent_src agent_dst
+  local skills_dir="$1" agents_dir="${2:-}" src dst rel name agent_src agent_dst link
   src="$(build_skill_source_dir)" || return 0
   dst="$skills_dir/build"
-  if [ "$scope" = "project" ] || [ -n "$install_dir" ]; then
-    refuse_if_symlink "$skills_dir"
-    refuse_if_symlink "$dst"
-  elif [ -L "$skills_dir" ] || [ -L "$dst" ]; then
-    warn "Build skill path contains a symlink; leaving the build skill untouched."
-    return 0
-  fi
+  # The build skill is optional, so this function skips a symlinked path in
+  # every scope (see warn_if_symlink) rather than refusing: refusing would abort
+  # the run before the gitignore update and verification. Nothing is written
+  # through the link either way. A symlinked .codex/skills is still refused
+  # earlier by the prompt-skill loop in install_codex_prompt_skills.
+  for link in "$skills_dir" "$dst"; do
+    if [ -L "$link" ]; then
+      warn "$link is a symlink (-> $(readlink "$link")); skipped the build skill."
+      return 0
+    fi
+  done
   if [ -e "$dst/SKILL.md" ] && { [ ! -f "$dst/SKILL.md" ] || ! grep -Fq "$build_skill_marker" "$dst/SKILL.md"; }; then
     warn "A user-owned build skill already exists at $dst; leaving it untouched."
     return 0
@@ -6038,8 +6474,11 @@ install_build_skill() {
   mkdir -p "$dst"
   : >"$dst/$build_skill_manifest"
   while IFS= read -r rel; do
-    if [ -L "$dst/$(dirname "$rel")" ] || [ -L "$dst/$rel" ]; then
-      warn "Build skill file $dst/$rel is a symlink; leaving it untouched."
+    # Walk every component, not just the parent: a symlinked grandparent is
+    # invisible to a dirname-only test, and mkdir -p would then create the rest
+    # of the path through the link.
+    if build_skill_entry_has_symlink "$dst" "$rel"; then
+      warn "Build skill file $dst/$rel is behind a symlink; leaving it untouched."
       continue
     fi
     mkdir -p "$dst/$(dirname "$rel")"
@@ -6052,13 +6491,9 @@ EOS
     chmod +x "$dst/scripts/pin-coordinator.sh"
   fi
 
-  if [ -n "$agents_dir" ] && [ -d "$src/agents" ]; then
-    if [ "$scope" = "project" ] || [ -n "$install_dir" ]; then
-      refuse_if_symlink "$agents_dir"
-    elif [ -L "$agents_dir" ]; then
-      warn "$agents_dir is a symlink; leaving build agents untouched."
-      agents_dir=""
-    fi
+  if [ -n "$agents_dir" ] && [ -d "$src/agents" ] && [ -L "$agents_dir" ]; then
+    warn "$agents_dir is a symlink (-> $(readlink "$agents_dir")); skipped the build agents."
+    agents_dir=""
   fi
   if [ -n "$agents_dir" ] && [ -d "$src/agents" ]; then
     mkdir -p "$agents_dir"
@@ -6238,6 +6673,9 @@ announce_done() {
     *)
       printf "%s✓%s %s%sWeave Router installed for %s.%s\n" \
         "$C_GREEN" "$C_RESET" "$C_BOLD" "$C_BRAND" "$1" "$C_RESET"
+      if [ "$api_key_source" = "signin" ]; then
+        printf "  Linked to your Weave account. Usage from all your machines shows at %s/home/router\n" "$sign_in_app_url"
+      fi
       ;;
   esac
   open_return_url_if_verified
@@ -7273,7 +7711,7 @@ install_codex_directive_script() {
 # fire.
 
 set -uo pipefail
-export PATH="$PATH:$HOME/.weave/bin"
+export PATH="$PATH${HOME:+:$HOME/.weave/bin}"
 
 # How long the toggle may take before the hook gives up and passes the prompt
 # through. npx resolves from cache after first use; the budget covers a cold
@@ -7407,6 +7845,11 @@ run_bounded() {
   wait "$pid"
 }
 
+# npx runs from $HOME (see below). Move there before creating the output
+# file so a relative TMPDIR resolves the same way for both.
+[ -n "${HOME:-}" ] || pass_through
+session_dir="$PWD"
+cd "$HOME" 2>/dev/null || pass_through
 out_file="$(mktemp -t weave-codex-toggle.XXXXXX)" || pass_through
 # shellcheck disable=SC2064  # expand out_file now; it never changes after this
 trap "rm -f '$out_file'" EXIT
@@ -7415,9 +7858,23 @@ trap "rm -f '$out_file'" EXIT
 # this install is user, project, or --dir scoped. It becomes literal argument
 # text (the installer printf %q-quotes any path), so there is nothing here to
 # word-split at runtime -- the braces are a template token, not an expansion.
-# shellcheck disable=SC1083
+#
+# The hook runs in whatever repository the Codex session is open in, and npx
+# would otherwise honour that repository's .npmrc (registry, scoped registry)
+# and its node_modules, so a hostile repo could serve its own
+# @weave-os/router. npx also puts node_modules/.bin of its working directory
+# and every ancestor on PATH, which would let the repo's executables stand in
+# for the tools the toggle runs. So npx runs from $HOME with --prefix "$HOME",
+# and only the toggle itself goes back to the session's directory, which
+# --scope project needs to find its repo. --ignore-scripts keeps a fetch from
+# running package lifecycle scripts. @latest, unlike a bare name, makes npx
+# check the registry rather than accept any older @weave-os/router already
+# installed under $HOME.
+# shellcheck disable=SC1083,SC2016
 run_bounded "$WEAVE_TOGGLE_TIMEOUT" "$out_file" \
-  env NPM_CONFIG_UPDATE_NOTIFIER=false npx --package @weave-os/router -y -- weave-router "$toggle" --codex{{SCOPE}}
+  env NPM_CONFIG_UPDATE_NOTIFIER=false WEAVE_SESSION_DIR="$session_dir" \
+  npx --prefix "$HOME" --ignore-scripts --package @weave-os/router@latest -y -- \
+  sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router "$toggle" --codex{{SCOPE}}
 status=$?
 
 output="$(cat "$out_file" 2>/dev/null || true)"
@@ -7862,7 +8319,11 @@ if [ "$target" = "antigravity" ]; then
   fi
   verify_install
   announce_done "Antigravity CLI"
-  info "Put $(dirname "$antigravity_launcher") first on your PATH, ahead of the Antigravity CLI, so agy runs through the router."
+  if [ -n "$install_dir" ]; then
+    info "Put $(dirname "$antigravity_launcher") first on your PATH, ahead of the Antigravity CLI, so agy runs through the router."
+  else
+    put_antigravity_launcher_first_on_path
+  fi
   write_antigravity_app_launcher "$antigravity_app_launcher" "$antigravity_key_file" "$antigravity_endpoint"
   [ -n "$install_dir" ] || install_antigravity_app_entry "$antigravity_app_launcher"
   [ "$mode" = "update" ] || print_uninstall_hint
@@ -8279,16 +8740,24 @@ weave_sync_commands() {
   [ "${WEAVE_COMMANDS_UPDATE:-1}" = "0" ] && return 0
   command -v curl >/dev/null 2>&1 || return 0
 
-  local self="${BASH_SOURCE[0]:-$0}" self_dir cmd_dir
+  local self="${BASH_SOURCE[0]:-$0}" self_dir cmd_dir install_base
+  local -a scope_candidates
   self_dir="$(cd "$(dirname "$self")" 2>/dev/null && pwd -P)" || return 0
-  # User scope installs this script at <base>/.weave/, project and --dir at
-  # <base>/.claude/. Claude Code reads commands from <base>/.claude/commands in
-  # both layouts.
+  # The installer places project statuslines next to settings. --dir can
+  # override the base in either layout.
   case "${self_dir##*/}" in
-    .weave)  cmd_dir="${self_dir%/*}/.claude/commands" ;;
-    .claude) cmd_dir="$self_dir/commands" ;;
-    *)       return 0 ;;
+    .weave)
+      cmd_dir="${self_dir%/*}/.claude/commands"
+      scope_candidates=("")
+      ;;
+    .claude)
+      cmd_dir="$self_dir/commands"
+      scope_candidates=(" --scope project")
+      ;;
+    *) return 0 ;;
   esac
+  install_base="$(cd "$(dirname "$self")/.." 2>/dev/null && pwd -L)" || return 0
+  scope_candidates+=(" --dir $(printf '%q' "$install_base")")
   [ -d "$cmd_dir" ] && [ -w "$cmd_dir" ] || return 0
 
   local cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/weave-router"
@@ -8317,23 +8786,8 @@ weave_sync_commands() {
   # every turn and concurrent invocations must not all start downloading.
   : > "$stamp" 2>/dev/null || return 0
 
-  # router-off/on/status bake this install's scope selector into their npx
-  # line (upstream carries {{SCOPE}} there). Recover it from the installed copy
-  # so a project or --dir install keeps toggling its own config; when it can't
-  # be recovered those three are skipped rather than rewritten to point at the
-  # user-scope install.
-  local scope_args="" scope_known="false" off="$cmd_dir/router-off.md"
-  # Backticks are literal Markdown delimiters.
-  # shellcheck disable=SC2016
-  if [ -f "$off" ] && grep -Eq '^`npx @(workweave/router|weave-os/router) off --claude.*`$' "$off" 2>/dev/null; then
-    scope_known="true"
-    # Backticks are literal Markdown delimiters.
-    # shellcheck disable=SC2016
-    scope_args="$(sed -En 's#^`npx @(workweave/router|weave-os/router) off --claude(.*)`$#\2#p' "$off" | head -n 1)"
-  fi
-
   local url_base="${WEAVE_COMMANDS_URL_BASE:-https://raw.githubusercontent.com/weave-os/router/main/install/commands}"
-  local name installed raw prev tmp new_body prev_body installed_body
+  local name installed raw prev tmp new_body installed_body scope_args
   (
     # Detach stdin (CC pipes JSON to us) so curl can't consume it, and silence
     # everything so no output leaks into the statusline.
@@ -8359,16 +8813,14 @@ weave_sync_commands() {
       fi
 
       prev="$baseline_dir/$name.md"
-      if grep -q '{{SCOPE}}' "$raw" && [ "$scope_known" != "true" ]; then
-        mv "$raw" "$prev" 2>/dev/null || rm -f "$raw"
-        continue
-      fi
-
       if [ -f "$prev" ]; then
-        new_body="$(weave_render_command "$raw" "$scope_args")"
-        prev_body="$(weave_render_command "$prev" "$scope_args")"
         installed_body="$(sed '/^<!-- weave-router managed command: .* -->$/d' "$installed" 2>/dev/null)" || installed_body=""
-        if [ "$prev_body" = "$installed_body" ] && [ "$new_body" != "$installed_body" ]; then
+        # Match this wrapper against its own baseline using only installer
+        # scope selectors. One edited or tracked wrapper cannot affect another.
+        for scope_args in "${scope_candidates[@]}"; do
+          [ "$(weave_render_command "$prev" "$scope_args")" = "$installed_body" ] || continue
+          new_body="$(weave_render_command "$raw" "$scope_args")"
+          [ "$new_body" != "$installed_body" ] || break
           tmp="$installed.tmp.$$"
           if printf '%s\n' "$new_body" >"$tmp" 2>/dev/null; then
             mv "$tmp" "$installed" 2>/dev/null || rm -f "$tmp"
@@ -8380,7 +8832,8 @@ weave_sync_commands() {
           else
             rm -f "$tmp"
           fi
-        fi
+          break
+        done
       fi
       mv "$raw" "$prev" 2>/dev/null || rm -f "$raw"
     done <<EOF
@@ -8571,6 +9024,17 @@ weave_hidden_gate() {
     return
   fi
 
+  # A refresh that failed recently is not retried on every render: each
+  # attempt starts a subshell, several jq processes and a curl.
+  local retry="${WEAVE_DISPLAY_SETTINGS_RETRY_SECONDS:-300}"
+  if [ -f "$cache.failed" ]; then
+    mtime="$(stat -c %Y "$cache.failed" 2>/dev/null || stat -f %m "$cache.failed" 2>/dev/null)" || mtime=0
+    if [ "${mtime:-0}" -gt 0 ] && [ $(( now - mtime )) -lt "$retry" ]; then
+      [ "$stale_hidden" = "true" ]
+      return
+    fi
+  fi
+
   # Background refresh for the next invocation. Resolve the router base URL
   # and key inside the subshell from the Claude Code settings the installer
   # wrote: project/--dir installs put both under <base>/.claude alongside
@@ -8637,7 +9101,10 @@ weave_hidden_gate() {
     if [ -z "$base_url" ] && [ -f "$settings" ]; then
       base_url="$(jq -r '.env.ANTHROPIC_BASE_URL // empty' "$settings" 2>/dev/null)"
     fi
-    [ -n "$base_url" ] && [ -n "$key" ] || exit 0
+    if [ -z "$base_url" ] || [ -z "$key" ]; then
+      : >"$cache.failed" 2>/dev/null
+      exit 0
+    fi
     url="${base_url%/}"
     case "$url" in
       file://*) ;;
@@ -8655,9 +9122,10 @@ weave_hidden_gate() {
     response_headers="$(mktemp "$cache_dir/.response-headers.XXXXXX")" || { rm -f "$header_file"; exit 0; }
     if ! body="$(curl -fsS --max-time 5 -D "$response_headers" -K "$header_file" "$url" 2>/dev/null)"; then
       rm -f "$header_file" "$response_headers"
+      : >"$cache.failed" 2>/dev/null
       exit 0
     fi
-    rm -f "$header_file"
+    rm -f "$header_file" "$cache.failed"
     weave_store_release "$response_headers" "$base_url"
     rm -f "$response_headers"
     hidden="$(printf '%s' "$body" | jq -r '.hide_terminal_surfaces // false' 2>/dev/null)"
@@ -8729,322 +9197,361 @@ normalize_model() {
 # BEGIN_GENERATED_PRICES
 prices='{
   "input": {
-    "claude-fable-5":                   0.01,
-    "claude-fable-5-1":                 0.01,
-    "claude-fable-5-2":                 0.008,
-    "claude-haiku-4-5":                 0.001,
-    "claude-haiku-5-5":                 0.0001,
-    "claude-mythos-5-2":                0.008,
-    "claude-opus-4-0":                  0.015,
-    "claude-opus-4-1":                  0.015,
-    "claude-opus-4-5":                  0.005,
-    "claude-opus-4-6":                  0.005,
-    "claude-opus-4-7":                  0.005,
-    "claude-opus-4-8":                  0.005,
-    "claude-opus-5":                    0.005,
-    "claude-opus-5-5":                  0.004,
-    "claude-sonnet-4-5":                0.003,
-    "claude-sonnet-4-6":                0.003,
-    "claude-sonnet-5":                  0.002,
-    "claude-sonnet-5-5":                0.002,
-    "deepseek/deepseek-v4-flash":       0.00014,
-    "deepseek/deepseek-v4-pro":         0.00174,
-    "deepseek/deepseek-v4-pro-0813":    0.00174,
-    "deepseek/deepseek-v4.1-flash":     0.0002,
-    "gemini-2.0-flash":                 0.0001,
-    "gemini-2.0-flash-lite":            0.000075,
-    "gemini-2.5-flash":                 0.0003,
-    "gemini-2.5-flash-lite":            0.0001,
-    "gemini-2.5-pro":                   0.00125,
-    "gemini-3-flash-preview":           0.0005,
-    "gemini-3-pro-preview":             0.002,
-    "gemini-3.1-flash-lite-preview":    0.0001,
-    "gemini-3.1-pro-preview":           0.002,
-    "gemini-3.5-flash":                 0.0015,
-    "gemini-3.5-flash-lite":            0.0003,
-    "gemini-3.6-flash":                 0.0015,
-    "gemini-3.7-flash":                 0.0015,
-    "gemini-3.8-flash":                 0.0015,
-    "gemini-4-argon":                   0.002,
-    "gemini-4-carbon":                  0.002,
-    "gemini-4-hydrogen":                0.0015,
-    "gemini-4-neon":                    0.003,
-    "google/gemma-4-26b-a4b-it":        0.00015,
-    "gpt-4.1":                          0.002,
-    "gpt-4.1-mini":                     0.0004,
-    "gpt-4.1-nano":                     0.0001,
-    "gpt-4o":                           0.0025,
-    "gpt-4o-mini":                      0.00015,
-    "gpt-5":                            0.0025,
-    "gpt-5-chat":                       0.0025,
-    "gpt-5-mini":                       0.0005,
-    "gpt-5-nano":                       0.0001,
-    "gpt-5.4":                          0.0025,
-    "gpt-5.4-mini":                     0.00075,
-    "gpt-5.4-nano":                     0.0002,
-    "gpt-5.4-pro":                      0.03,
-    "gpt-5.5":                          0.005,
-    "gpt-5.5-mini":                     0.0005,
-    "gpt-5.5-nano":                     0.00015,
-    "gpt-5.5-pro":                      0.03,
-    "gpt-5.6-luna":                     0.0002,
-    "gpt-5.6-luna-pro":                 0.0002,
-    "gpt-5.6-sol":                      0.004,
-    "gpt-5.6-sol-pro":                  0.004,
-    "gpt-5.6-terra":                    0.002,
-    "gpt-6-astra":                      0.01,
-    "gpt-6-luna":                       0.0001,
-    "gpt-6-sol":                        0.002,
-    "gpt-6.1-sol":                      0.002,
-    "gpt-6.1-terra":                    0.001,
-    "gpt-6.2-astra":                    0.008,
-    "gpt-6.2-sol":                      0.002,
-    "grok-4.5":                         0.002,
-    "grok-4.6":                         0.002,
-    "grok-4.7":                         0.002,
-    "inclusionai/ling-3.0-flash":       0.00006,
-    "meta/muse-spark-open":             0.00125,
-    "minimax/minimax-m2.7":             0.0003,
-    "minimax/minimax-m3":               0.0003,
-    "minimax/minimax-m3.1-flash":       0.00015,
-    "mistralai/mistral-small-2603":     0.0002,
-    "moonshotai/kimi-k2.5":             0.0006,
-    "moonshotai/kimi-k2.6":             0.00095,
-    "moonshotai/kimi-k2.7":             0.00095,
-    "moonshotai/kimi-k3":               0.003,
-    "moonshotai/kimi-k3.1":             0.002,
-    "muse-ember-1.0":                   0.0001,
-    "muse-spark-1.3":                   0.00125,
-    "muse-wonder-1.0":                  0.004,
-    "qwen/qwen3-235b-a22b-2507":        0.0002266,
-    "qwen/qwen3-30b-a3b-instruct-2507": 0.00015,
-    "qwen/qwen3-coder":                 0.0009,
-    "qwen/qwen3-coder-next":            0.0005,
-    "qwen/qwen3-next-80b-a3b-instruct": 0.00015,
-    "qwen/qwen3.5-flash-02-23":         0.00005,
-    "qwen/qwen3.6-35b-a3b":             0.00015,
-    "qwen/qwen3.7-plus":                0.0004,
-    "qwen/qwen3.8-max":                 0.002,
-    "xiaomi/mimo-v2.5-pro":             0.001,
-    "xiaomi/mimo-v2.6-flash":           0.00013,
-    "xiaomi/mimo-v2.6-pro":             0.000435,
-    "z-ai/glm-5":                       0.001,
-    "z-ai/glm-5.1":                     0.0014,
-    "z-ai/glm-5.2":                     0.0014,
-    "z-ai/glm-5.3":                     0.0014,
-    "z-ai/glm-5.3-flash":               0.00015
+    "claude-fable-5":                        0.01,
+    "claude-fable-5-1":                      0.01,
+    "claude-fable-5-2":                      0.008,
+    "claude-haiku-4-5":                      0.001,
+    "claude-haiku-5-5":                      0.0001,
+    "claude-mythos-5-2":                     0.008,
+    "claude-opus-4-0":                       0.015,
+    "claude-opus-4-1":                       0.015,
+    "claude-opus-4-5":                       0.005,
+    "claude-opus-4-6":                       0.005,
+    "claude-opus-4-7":                       0.005,
+    "claude-opus-4-8":                       0.005,
+    "claude-opus-5":                         0.005,
+    "claude-opus-5-5":                       0.004,
+    "claude-sonnet-4-5":                     0.003,
+    "claude-sonnet-4-6":                     0.003,
+    "claude-sonnet-5":                       0.002,
+    "claude-sonnet-5-5":                     0.002,
+    "deepseek/deepseek-v4-flash":            0.00014,
+    "deepseek/deepseek-v4-flash-0731":       0.00006,
+    "deepseek/deepseek-v4-flash-vision-exp": 0.00044,
+    "deepseek/deepseek-v4-pro":              0.00174,
+    "deepseek/deepseek-v4-pro-0813":         0.00174,
+    "deepseek/deepseek-v4.1-flash":          0.0002,
+    "deepseek/deepseek-v4.1-flash-1017":     0.0003,
+    "gemini-2.0-flash":                      0.0001,
+    "gemini-2.0-flash-lite":                 0.000075,
+    "gemini-2.5-flash":                      0.0003,
+    "gemini-2.5-flash-lite":                 0.0001,
+    "gemini-2.5-pro":                        0.00125,
+    "gemini-3-flash-preview":                0.0005,
+    "gemini-3-pro-preview":                  0.002,
+    "gemini-3.1-flash-lite":                 0.00025,
+    "gemini-3.1-flash-lite-preview":         0.0001,
+    "gemini-3.1-pro-preview":                0.002,
+    "gemini-3.5-flash":                      0.0015,
+    "gemini-3.5-flash-lite":                 0.0003,
+    "gemini-3.6-flash":                      0.0015,
+    "gemini-3.7-flash":                      0.0015,
+    "gemini-3.8-flash":                      0.0015,
+    "gemini-4-argon":                        0.004,
+    "gemini-4-carbon":                       0.004,
+    "gemini-4-hydrogen":                     0.0015,
+    "gemini-4-neon":                         0.003,
+    "google/gemma-4-26b-a4b-it":             0.00015,
+    "google/gemma-4-31b-it":                 0.0002,
+    "gpt-4.1":                               0.002,
+    "gpt-4.1-mini":                          0.0004,
+    "gpt-4.1-nano":                          0.0001,
+    "gpt-4o":                                0.0025,
+    "gpt-4o-mini":                           0.00015,
+    "gpt-5":                                 0.0025,
+    "gpt-5-chat":                            0.0025,
+    "gpt-5-mini":                            0.0005,
+    "gpt-5-nano":                            0.0001,
+    "gpt-5.4":                               0.0025,
+    "gpt-5.4-mini":                          0.00075,
+    "gpt-5.4-nano":                          0.0002,
+    "gpt-5.4-pro":                           0.03,
+    "gpt-5.5":                               0.005,
+    "gpt-5.5-mini":                          0.0005,
+    "gpt-5.5-nano":                          0.00015,
+    "gpt-5.5-pro":                           0.03,
+    "gpt-5.6-luna":                          0.0002,
+    "gpt-5.6-luna-pro":                      0.0002,
+    "gpt-5.6-sol":                           0.004,
+    "gpt-5.6-sol-pro":                       0.004,
+    "gpt-5.6-terra":                         0.002,
+    "gpt-6-astra":                           0.01,
+    "gpt-6-luna":                            0.0001,
+    "gpt-6-sol":                             0.002,
+    "gpt-6.1-sol":                           0.002,
+    "gpt-6.1-terra":                         0.001,
+    "gpt-6.2-astra":                         0.008,
+    "gpt-6.2-sol":                           0.002,
+    "grok-4.20":                             0.00125,
+    "grok-4.5":                              0.002,
+    "grok-4.6":                              0.002,
+    "grok-4.7":                              0.002,
+    "inclusionai/ling-3.0-flash":            0.00006,
+    "inclusionai/ling-3.2-flash":            0.0003,
+    "meta/muse-glimmer-30b":                 0.0003,
+    "meta/muse-spark-open":                  0.00125,
+    "minimax/minimax-m2.7":                  0.0003,
+    "minimax/minimax-m3":                    0.0003,
+    "minimax/minimax-m3.1-flash":            0.00015,
+    "minimax/minimax-m4":                    0.0008,
+    "mistralai/mistral-small-2603":          0.0002,
+    "moonshotai/kimi-k2.5":                  0.0006,
+    "moonshotai/kimi-k2.6":                  0.00095,
+    "moonshotai/kimi-k2.7":                  0.00095,
+    "moonshotai/kimi-k3":                    0.003,
+    "moonshotai/kimi-k3.1":                  0.002,
+    "muse-ember-1.0":                        0.0001,
+    "muse-spark-1.3":                        0.00125,
+    "muse-wonder-1.0":                       0.004,
+    "qwen/qwen3-235b-a22b-2507":             0.0002266,
+    "qwen/qwen3-30b-a3b-instruct-2507":      0.00015,
+    "qwen/qwen3-coder":                      0.0009,
+    "qwen/qwen3-coder-next":                 0.0005,
+    "qwen/qwen3-next-80b-a3b-instruct":      0.00015,
+    "qwen/qwen3.5-flash-02-23":              0.00005,
+    "qwen/qwen3.6-35b-a3b":                  0.00015,
+    "qwen/qwen3.7-max":                      0.0025,
+    "qwen/qwen3.7-plus":                     0.0004,
+    "qwen/qwen3.8-27b":                      0.0002,
+    "qwen/qwen3.8-flash":                    0.000113,
+    "qwen/qwen3.8-max":                      0.002,
+    "qwen/qwen4-max":                        0.001413,
+    "xiaomi/mimo-v2.5-pro":                  0.001,
+    "xiaomi/mimo-v2.6-flash":                0.00013,
+    "xiaomi/mimo-v2.6-pro":                  0.000435,
+    "z-ai/glm-5":                            0.001,
+    "z-ai/glm-5.1":                          0.0014,
+    "z-ai/glm-5.2":                          0.0014,
+    "z-ai/glm-5.3":                          0.0014,
+    "z-ai/glm-5.3-flash":                    0.00015
   },
   "output": {
-    "claude-fable-5":                   0.05,
-    "claude-fable-5-1":                 0.05,
-    "claude-fable-5-2":                 0.04,
-    "claude-haiku-4-5":                 0.005,
-    "claude-haiku-5-5":                 0.0005,
-    "claude-mythos-5-2":                0.04,
-    "claude-opus-4-0":                  0.075,
-    "claude-opus-4-1":                  0.075,
-    "claude-opus-4-5":                  0.025,
-    "claude-opus-4-6":                  0.025,
-    "claude-opus-4-7":                  0.025,
-    "claude-opus-4-8":                  0.025,
-    "claude-opus-5":                    0.025,
-    "claude-opus-5-5":                  0.02,
-    "claude-sonnet-4-5":                0.015,
-    "claude-sonnet-4-6":                0.015,
-    "claude-sonnet-5":                  0.01,
-    "claude-sonnet-5-5":                0.01,
-    "deepseek/deepseek-v4-flash":       0.00028,
-    "deepseek/deepseek-v4-pro":         0.00348,
-    "deepseek/deepseek-v4-pro-0813":    0.00348,
-    "deepseek/deepseek-v4.1-flash":     0.00099,
-    "gemini-2.0-flash":                 0.0004,
-    "gemini-2.0-flash-lite":            0.0003,
-    "gemini-2.5-flash":                 0.0012,
-    "gemini-2.5-flash-lite":            0.0004,
-    "gemini-2.5-pro":                   0.005,
-    "gemini-3-flash-preview":           0.002,
-    "gemini-3-pro-preview":             0.008,
-    "gemini-3.1-flash-lite-preview":    0.0004,
-    "gemini-3.1-pro-preview":           0.008,
-    "gemini-3.5-flash":                 0.009,
-    "gemini-3.5-flash-lite":            0.0025,
-    "gemini-3.6-flash":                 0.0075,
-    "gemini-3.7-flash":                 0.0075,
-    "gemini-3.8-flash":                 0.0075,
-    "gemini-4-argon":                   0.01,
-    "gemini-4-carbon":                  0.01,
-    "gemini-4-hydrogen":                0.0075,
-    "gemini-4-neon":                    0.015,
-    "google/gemma-4-26b-a4b-it":        0.0006,
-    "gpt-4.1":                          0.008,
-    "gpt-4.1-mini":                     0.0016,
-    "gpt-4.1-nano":                     0.0004,
-    "gpt-4o":                           0.01,
-    "gpt-4o-mini":                      0.0006,
-    "gpt-5":                            0.01,
-    "gpt-5-chat":                       0.01,
-    "gpt-5-mini":                       0.002,
-    "gpt-5-nano":                       0.0004,
-    "gpt-5.4":                          0.015,
-    "gpt-5.4-mini":                     0.0045,
-    "gpt-5.4-nano":                     0.00125,
-    "gpt-5.4-pro":                      0.18,
-    "gpt-5.5":                          0.03,
-    "gpt-5.5-mini":                     0.0025,
-    "gpt-5.5-nano":                     0.0006,
-    "gpt-5.5-pro":                      0.18,
-    "gpt-5.6-luna":                     0.0012,
-    "gpt-5.6-luna-pro":                 0.0012,
-    "gpt-5.6-sol":                      0.02,
-    "gpt-5.6-sol-pro":                  0.02,
-    "gpt-5.6-terra":                    0.012,
-    "gpt-6-astra":                      0.05,
-    "gpt-6-luna":                       0.0005,
-    "gpt-6-sol":                        0.01,
-    "gpt-6.1-sol":                      0.01,
-    "gpt-6.1-terra":                    0.005,
-    "gpt-6.2-astra":                    0.04,
-    "gpt-6.2-sol":                      0.01,
-    "grok-4.5":                         0.006,
-    "grok-4.6":                         0.006,
-    "grok-4.7":                         0.006,
-    "inclusionai/ling-3.0-flash":       0.00018,
-    "meta/muse-spark-open":             0.00425,
-    "minimax/minimax-m2.7":             0.0012,
-    "minimax/minimax-m3":               0.0012,
-    "minimax/minimax-m3.1-flash":       0.0006,
-    "mistralai/mistral-small-2603":     0.0006,
-    "moonshotai/kimi-k2.5":             0.003,
-    "moonshotai/kimi-k2.6":             0.004,
-    "moonshotai/kimi-k2.7":             0.004,
-    "moonshotai/kimi-k3":               0.015,
-    "moonshotai/kimi-k3.1":             0.01,
-    "muse-ember-1.0":                   0.0005,
-    "muse-spark-1.3":                   0.00425,
-    "muse-wonder-1.0":                  0.02,
-    "qwen/qwen3-235b-a22b-2507":        0.0009064,
-    "qwen/qwen3-30b-a3b-instruct-2507": 0.0006,
-    "qwen/qwen3-coder":                 0.0027,
-    "qwen/qwen3-coder-next":            0.0012,
-    "qwen/qwen3-next-80b-a3b-instruct": 0.0012,
-    "qwen/qwen3.5-flash-02-23":         0.00015,
-    "qwen/qwen3.6-35b-a3b":             0.001,
-    "qwen/qwen3.7-plus":                0.0016,
-    "qwen/qwen3.8-max":                 0.006,
-    "xiaomi/mimo-v2.5-pro":             0.003,
-    "xiaomi/mimo-v2.6-flash":           0.00028,
-    "xiaomi/mimo-v2.6-pro":             0.00087,
-    "z-ai/glm-5":                       0.0032,
-    "z-ai/glm-5.1":                     0.0044,
-    "z-ai/glm-5.2":                     0.0044,
-    "z-ai/glm-5.3":                     0.0044,
-    "z-ai/glm-5.3-flash":               0.0005
+    "claude-fable-5":                        0.05,
+    "claude-fable-5-1":                      0.05,
+    "claude-fable-5-2":                      0.04,
+    "claude-haiku-4-5":                      0.005,
+    "claude-haiku-5-5":                      0.0005,
+    "claude-mythos-5-2":                     0.04,
+    "claude-opus-4-0":                       0.075,
+    "claude-opus-4-1":                       0.075,
+    "claude-opus-4-5":                       0.025,
+    "claude-opus-4-6":                       0.025,
+    "claude-opus-4-7":                       0.025,
+    "claude-opus-4-8":                       0.025,
+    "claude-opus-5":                         0.025,
+    "claude-opus-5-5":                       0.02,
+    "claude-sonnet-4-5":                     0.015,
+    "claude-sonnet-4-6":                     0.015,
+    "claude-sonnet-5":                       0.01,
+    "claude-sonnet-5-5":                     0.01,
+    "deepseek/deepseek-v4-flash":            0.00028,
+    "deepseek/deepseek-v4-flash-0731":       0.00018,
+    "deepseek/deepseek-v4-flash-vision-exp": 0.00132,
+    "deepseek/deepseek-v4-pro":              0.00348,
+    "deepseek/deepseek-v4-pro-0813":         0.00348,
+    "deepseek/deepseek-v4.1-flash":          0.00099,
+    "deepseek/deepseek-v4.1-flash-1017":     0.0012,
+    "gemini-2.0-flash":                      0.0004,
+    "gemini-2.0-flash-lite":                 0.0003,
+    "gemini-2.5-flash":                      0.0012,
+    "gemini-2.5-flash-lite":                 0.0004,
+    "gemini-2.5-pro":                        0.005,
+    "gemini-3-flash-preview":                0.002,
+    "gemini-3-pro-preview":                  0.008,
+    "gemini-3.1-flash-lite":                 0.0015,
+    "gemini-3.1-flash-lite-preview":         0.0004,
+    "gemini-3.1-pro-preview":                0.012,
+    "gemini-3.5-flash":                      0.009,
+    "gemini-3.5-flash-lite":                 0.0025,
+    "gemini-3.6-flash":                      0.0075,
+    "gemini-3.7-flash":                      0.0075,
+    "gemini-3.8-flash":                      0.0075,
+    "gemini-4-argon":                        0.02,
+    "gemini-4-carbon":                       0.02,
+    "gemini-4-hydrogen":                     0.0075,
+    "gemini-4-neon":                         0.015,
+    "google/gemma-4-26b-a4b-it":             0.0006,
+    "google/gemma-4-31b-it":                 0.0004,
+    "gpt-4.1":                               0.008,
+    "gpt-4.1-mini":                          0.0016,
+    "gpt-4.1-nano":                          0.0004,
+    "gpt-4o":                                0.01,
+    "gpt-4o-mini":                           0.0006,
+    "gpt-5":                                 0.01,
+    "gpt-5-chat":                            0.01,
+    "gpt-5-mini":                            0.002,
+    "gpt-5-nano":                            0.0004,
+    "gpt-5.4":                               0.015,
+    "gpt-5.4-mini":                          0.0045,
+    "gpt-5.4-nano":                          0.00125,
+    "gpt-5.4-pro":                           0.18,
+    "gpt-5.5":                               0.03,
+    "gpt-5.5-mini":                          0.0025,
+    "gpt-5.5-nano":                          0.0006,
+    "gpt-5.5-pro":                           0.18,
+    "gpt-5.6-luna":                          0.0012,
+    "gpt-5.6-luna-pro":                      0.0012,
+    "gpt-5.6-sol":                           0.02,
+    "gpt-5.6-sol-pro":                       0.02,
+    "gpt-5.6-terra":                         0.012,
+    "gpt-6-astra":                           0.05,
+    "gpt-6-luna":                            0.0005,
+    "gpt-6-sol":                             0.01,
+    "gpt-6.1-sol":                           0.01,
+    "gpt-6.1-terra":                         0.005,
+    "gpt-6.2-astra":                         0.04,
+    "gpt-6.2-sol":                           0.01,
+    "grok-4.20":                             0.0025,
+    "grok-4.5":                              0.006,
+    "grok-4.6":                              0.006,
+    "grok-4.7":                              0.006,
+    "inclusionai/ling-3.0-flash":            0.00018,
+    "inclusionai/ling-3.2-flash":            0.0009,
+    "meta/muse-glimmer-30b":                 0.0012,
+    "meta/muse-spark-open":                  0.00425,
+    "minimax/minimax-m2.7":                  0.0012,
+    "minimax/minimax-m3":                    0.0012,
+    "minimax/minimax-m3.1-flash":            0.0006,
+    "minimax/minimax-m4":                    0.0031,
+    "mistralai/mistral-small-2603":          0.0006,
+    "moonshotai/kimi-k2.5":                  0.003,
+    "moonshotai/kimi-k2.6":                  0.004,
+    "moonshotai/kimi-k2.7":                  0.004,
+    "moonshotai/kimi-k3":                    0.015,
+    "moonshotai/kimi-k3.1":                  0.01,
+    "muse-ember-1.0":                        0.0005,
+    "muse-spark-1.3":                        0.00425,
+    "muse-wonder-1.0":                       0.02,
+    "qwen/qwen3-235b-a22b-2507":             0.0009064,
+    "qwen/qwen3-30b-a3b-instruct-2507":      0.0006,
+    "qwen/qwen3-coder":                      0.0027,
+    "qwen/qwen3-coder-next":                 0.0012,
+    "qwen/qwen3-next-80b-a3b-instruct":      0.0012,
+    "qwen/qwen3.5-flash-02-23":              0.00015,
+    "qwen/qwen3.6-35b-a3b":                  0.001,
+    "qwen/qwen3.7-max":                      0.0075,
+    "qwen/qwen3.7-plus":                     0.0016,
+    "qwen/qwen3.8-27b":                      0.0025,
+    "qwen/qwen3.8-flash":                    0.000382,
+    "qwen/qwen3.8-max":                      0.006,
+    "qwen/qwen4-max":                        0.00424,
+    "xiaomi/mimo-v2.5-pro":                  0.003,
+    "xiaomi/mimo-v2.6-flash":                0.00028,
+    "xiaomi/mimo-v2.6-pro":                  0.00087,
+    "z-ai/glm-5":                            0.0032,
+    "z-ai/glm-5.1":                          0.0044,
+    "z-ai/glm-5.2":                          0.0044,
+    "z-ai/glm-5.3":                          0.0044,
+    "z-ai/glm-5.3-flash":                    0.0005
   },
   "cache_read": {
-    "claude-fable-5":                   0.1,
-    "claude-fable-5-1":                 0.025,
-    "claude-fable-5-2":                 0.025,
-    "claude-haiku-4-5":                 0.1,
-    "claude-haiku-5-5":                 0.1,
-    "claude-mythos-5-2":                0.025,
-    "claude-opus-4-0":                  0.1,
-    "claude-opus-4-1":                  0.1,
-    "claude-opus-4-5":                  0.1,
-    "claude-opus-4-6":                  0.1,
-    "claude-opus-4-7":                  0.1,
-    "claude-opus-4-8":                  0.1,
-    "claude-opus-5":                    0.1,
-    "claude-opus-5-5":                  0.05,
-    "claude-sonnet-4-5":                0.1,
-    "claude-sonnet-4-6":                0.1,
-    "claude-sonnet-5":                  0.1,
-    "claude-sonnet-5-5":                0.05,
-    "deepseek/deepseek-v4-flash":       0.1,
-    "deepseek/deepseek-v4-pro":         0.0862,
-    "deepseek/deepseek-v4-pro-0813":    0.0862,
-    "deepseek/deepseek-v4.1-flash":     0.03,
-    "gemini-2.0-flash":                 0.25,
-    "gemini-2.0-flash-lite":            0.25,
-    "gemini-2.5-flash":                 0.1,
-    "gemini-2.5-flash-lite":            0.1,
-    "gemini-2.5-pro":                   0.1,
-    "gemini-3-flash-preview":           0.1,
-    "gemini-3-pro-preview":             0.1,
-    "gemini-3.1-flash-lite-preview":    0.1,
-    "gemini-3.1-pro-preview":           0.1,
-    "gemini-3.5-flash":                 0.1,
-    "gemini-3.5-flash-lite":            0.1,
-    "gemini-3.6-flash":                 0.1,
-    "gemini-3.7-flash":                 0.1,
-    "gemini-3.8-flash":                 0.1,
-    "gemini-4-argon":                   0.1,
-    "gemini-4-carbon":                  0.05,
-    "gemini-4-hydrogen":                0.05,
-    "gemini-4-neon":                    0.05,
-    "google/gemma-4-26b-a4b-it":        0.1,
-    "gpt-4.1":                          0.25,
-    "gpt-4.1-mini":                     0.25,
-    "gpt-4.1-nano":                     0.25,
-    "gpt-4o":                           0.5,
-    "gpt-4o-mini":                      0.5,
-    "gpt-5":                            0.1,
-    "gpt-5-chat":                       0.1,
-    "gpt-5-mini":                       0.1,
-    "gpt-5-nano":                       0.1,
-    "gpt-5.4":                          0.1,
-    "gpt-5.4-mini":                     0.1,
-    "gpt-5.4-nano":                     0.1,
-    "gpt-5.4-pro":                      1,
-    "gpt-5.5":                          0.1,
-    "gpt-5.5-mini":                     0.1,
-    "gpt-5.5-nano":                     0.1,
-    "gpt-5.5-pro":                      1,
-    "gpt-5.6-luna":                     0.1,
-    "gpt-5.6-luna-pro":                 0.1,
-    "gpt-5.6-sol":                      0.1,
-    "gpt-5.6-sol-pro":                  0.1,
-    "gpt-5.6-terra":                    0.1,
-    "gpt-6-astra":                      0.1,
-    "gpt-6-luna":                       0.1,
-    "gpt-6-sol":                        0.1,
-    "gpt-6.1-sol":                      0.05,
-    "gpt-6.1-terra":                    0.05,
-    "gpt-6.2-astra":                    0.05,
-    "gpt-6.2-sol":                      0.05,
-    "grok-4.5":                         0.25,
-    "grok-4.6":                         0.25,
-    "grok-4.7":                         0.25,
-    "inclusionai/ling-3.0-flash":       0.2,
-    "meta/muse-spark-open":             0.12,
-    "minimax/minimax-m2.7":             0.2,
-    "minimax/minimax-m3":               0.2,
-    "minimax/minimax-m3.1-flash":       0.1,
-    "mistralai/mistral-small-2603":     0.1,
-    "moonshotai/kimi-k2.5":             0.5,
-    "moonshotai/kimi-k2.6":             0.1684,
-    "moonshotai/kimi-k2.7":             0.2,
-    "moonshotai/kimi-k3":               0.1,
-    "moonshotai/kimi-k3.1":             0.1,
-    "muse-ember-1.0":                   0.04,
-    "muse-spark-1.3":                   0.12,
-    "muse-wonder-1.0":                  0.05,
-    "qwen/qwen3-235b-a22b-2507":        0.5,
-    "qwen/qwen3-30b-a3b-instruct-2507": 0.1684,
-    "qwen/qwen3-coder":                 0.1684,
-    "qwen/qwen3-coder-next":            0.5,
-    "qwen/qwen3-next-80b-a3b-instruct": 0.5,
-    "qwen/qwen3.5-flash-02-23":         0.1,
-    "qwen/qwen3.6-35b-a3b":             0.1,
-    "qwen/qwen3.7-plus":                0.2,
-    "qwen/qwen3.8-max":                 0.125,
-    "xiaomi/mimo-v2.5-pro":             0.1,
-    "xiaomi/mimo-v2.6-flash":           0.015384615384615385,
-    "xiaomi/mimo-v2.6-pro":             0.00827586,
-    "z-ai/glm-5":                       0.2,
-    "z-ai/glm-5.1":                     0.18571428571428572,
-    "z-ai/glm-5.2":                     0.18571428571428572,
-    "z-ai/glm-5.3":                     0.18571428571428572,
-    "z-ai/glm-5.3-flash":               0.2
+    "claude-fable-5":                        0.1,
+    "claude-fable-5-1":                      0.025,
+    "claude-fable-5-2":                      0.025,
+    "claude-haiku-4-5":                      0.1,
+    "claude-haiku-5-5":                      0.1,
+    "claude-mythos-5-2":                     0.025,
+    "claude-opus-4-0":                       0.1,
+    "claude-opus-4-1":                       0.1,
+    "claude-opus-4-5":                       0.1,
+    "claude-opus-4-6":                       0.1,
+    "claude-opus-4-7":                       0.1,
+    "claude-opus-4-8":                       0.1,
+    "claude-opus-5":                         0.1,
+    "claude-opus-5-5":                       0.05,
+    "claude-sonnet-4-5":                     0.1,
+    "claude-sonnet-4-6":                     0.1,
+    "claude-sonnet-5":                       0.1,
+    "claude-sonnet-5-5":                     0.05,
+    "deepseek/deepseek-v4-flash":            0.1,
+    "deepseek/deepseek-v4-flash-0731":       0.25,
+    "deepseek/deepseek-v4-flash-vision-exp": 0.031818181818181815,
+    "deepseek/deepseek-v4-pro":              0.0862,
+    "deepseek/deepseek-v4-pro-0813":         0.0862,
+    "deepseek/deepseek-v4.1-flash":          0.03,
+    "deepseek/deepseek-v4.1-flash-1017":     0.02,
+    "gemini-2.0-flash":                      0.25,
+    "gemini-2.0-flash-lite":                 0.25,
+    "gemini-2.5-flash":                      0.1,
+    "gemini-2.5-flash-lite":                 0.1,
+    "gemini-2.5-pro":                        0.1,
+    "gemini-3-flash-preview":                0.1,
+    "gemini-3-pro-preview":                  0.1,
+    "gemini-3.1-flash-lite":                 0.1,
+    "gemini-3.1-flash-lite-preview":         0.1,
+    "gemini-3.1-pro-preview":                0.1,
+    "gemini-3.5-flash":                      0.1,
+    "gemini-3.5-flash-lite":                 0.1,
+    "gemini-3.6-flash":                      0.1,
+    "gemini-3.7-flash":                      0.1,
+    "gemini-3.8-flash":                      0.1,
+    "gemini-4-argon":                        0.1,
+    "gemini-4-carbon":                       0.05,
+    "gemini-4-hydrogen":                     0.05,
+    "gemini-4-neon":                         0.05,
+    "google/gemma-4-26b-a4b-it":             0.1,
+    "google/gemma-4-31b-it":                 0.5,
+    "gpt-4.1":                               0.25,
+    "gpt-4.1-mini":                          0.25,
+    "gpt-4.1-nano":                          0.25,
+    "gpt-4o":                                0.5,
+    "gpt-4o-mini":                           0.5,
+    "gpt-5":                                 0.1,
+    "gpt-5-chat":                            0.1,
+    "gpt-5-mini":                            0.1,
+    "gpt-5-nano":                            0.1,
+    "gpt-5.4":                               0.1,
+    "gpt-5.4-mini":                          0.1,
+    "gpt-5.4-nano":                          0.1,
+    "gpt-5.4-pro":                           1,
+    "gpt-5.5":                               0.1,
+    "gpt-5.5-mini":                          0.1,
+    "gpt-5.5-nano":                          0.1,
+    "gpt-5.5-pro":                           1,
+    "gpt-5.6-luna":                          0.1,
+    "gpt-5.6-luna-pro":                      0.1,
+    "gpt-5.6-sol":                           0.1,
+    "gpt-5.6-sol-pro":                       0.1,
+    "gpt-5.6-terra":                         0.1,
+    "gpt-6-astra":                           0.1,
+    "gpt-6-luna":                            0.1,
+    "gpt-6-sol":                             0.1,
+    "gpt-6.1-sol":                           0.05,
+    "gpt-6.1-terra":                         0.05,
+    "gpt-6.2-astra":                         0.05,
+    "gpt-6.2-sol":                           0.05,
+    "grok-4.20":                             0.16,
+    "grok-4.5":                              0.15,
+    "grok-4.6":                              0.25,
+    "grok-4.7":                              0.25,
+    "inclusionai/ling-3.0-flash":            0.2,
+    "inclusionai/ling-3.2-flash":            0.2,
+    "meta/muse-glimmer-30b":                 0.13333333333333333,
+    "meta/muse-spark-open":                  0.12,
+    "minimax/minimax-m2.7":                  0.2,
+    "minimax/minimax-m3":                    0.2,
+    "minimax/minimax-m3.1-flash":            0.1,
+    "minimax/minimax-m4":                    0.0625,
+    "mistralai/mistral-small-2603":          0.1,
+    "moonshotai/kimi-k2.5":                  0.5,
+    "moonshotai/kimi-k2.6":                  0.1684,
+    "moonshotai/kimi-k2.7":                  0.2,
+    "moonshotai/kimi-k3":                    0.1,
+    "moonshotai/kimi-k3.1":                  0.1,
+    "muse-ember-1.0":                        0.04,
+    "muse-spark-1.3":                        0.12,
+    "muse-wonder-1.0":                       0.05,
+    "qwen/qwen3-235b-a22b-2507":             0.5,
+    "qwen/qwen3-30b-a3b-instruct-2507":      0.1684,
+    "qwen/qwen3-coder":                      0.1684,
+    "qwen/qwen3-coder-next":                 0.5,
+    "qwen/qwen3-next-80b-a3b-instruct":      0.5,
+    "qwen/qwen3.5-flash-02-23":              0.1,
+    "qwen/qwen3.6-35b-a3b":                  0.1,
+    "qwen/qwen3.7-max":                      0.2,
+    "qwen/qwen3.7-plus":                     0.2,
+    "qwen/qwen3.8-27b":                      0.25,
+    "qwen/qwen3.8-flash":                    0.12477876106194691,
+    "qwen/qwen3.8-max":                      0.125,
+    "qwen/qwen4-max":                        0.05024769992922859,
+    "xiaomi/mimo-v2.5-pro":                  0.1,
+    "xiaomi/mimo-v2.6-flash":                0.015384615384615385,
+    "xiaomi/mimo-v2.6-pro":                  0.008275862068965517,
+    "z-ai/glm-5":                            0.2,
+    "z-ai/glm-5.1":                          0.18571428571428572,
+    "z-ai/glm-5.2":                          0.18571428571428572,
+    "z-ai/glm-5.3":                          0.18571428571428572,
+    "z-ai/glm-5.3-flash":                    0.2
   }
 }'
 # END_GENERATED_PRICES
@@ -9061,111 +9568,241 @@ session_cost_difference=""
 # Normalize the CC-side selection once for use in the jq math below.
 requested_norm="$(normalize_model "$selected_display")"
 
-if [[ -n "$transcript_path" && -f "$transcript_path" ]]; then
-  # macOS ships `tail -r`, GNU coreutils ships `tac`. Either works to walk the
-  # JSONL in reverse so we can grab the latest assistant turn.
-  if command -v tac >/dev/null 2>&1; then reverse=(tac); else reverse=(tail -r); fi
+# One jq pass folds transcript records into the latest response model, the
+# acknowledged pin and per-model token totals. The fold state is saved per
+# transcript, so a render reads only bytes appended since the previous one:
+# rescanning a long session on every render costs seconds per render on
+# Windows. The saved state keeps checksums of the first bytes of the file and
+# of the last record it consumed; a mismatch (a truncated or replaced
+# transcript) rescans from the start. Claude Code only appends, so an in-place
+# edit that keeps every length and both ends of the last record is not caught.
+#
+# Pin folding: acknowledged transitions apply in transcript order.
+# Content-block copies and replayed outcome IDs are the same event, not a
+# newer state change.
+#
+# Cost dedup: CC writes one JSONL entry per *content block* in an assistant
+# turn (text, text, tool_use → 3 entries), and every entry carries the same
+# `message.usage`. Summing per-entry triple-counts the turn. We dedupe on
+# (message.id, message.usage) before summing:
+#   * For native Anthropic upstreams message.id is unique per turn, so
+#     this collapses the content-block fan-out cleanly.
+#   * For non-Anthropic upstreams that round-trip through the router's
+#     translator, message.id can be a constant placeholder
+#     ("msg_translated"); usage still differs per turn (input_tokens
+#     grows), so the composite key keeps turns distinct. Two turns with
+#     byte-identical id AND usage would still collapse, but that's a
+#     genuine retry/duplicate we want to drop.
+# Missing prices, or a record the comparison cannot read, leave the
+# comparison unknown without hiding the model.
+# shellcheck disable=SC2016 # jq program; $vars are jq's, not bash's.
+weave_transcript_fold='
+  def model: type == "string" and test("^[A-Za-z0-9._:/-]{1,128}$");
+  def valid_command_outcome:
+    try (.version == 1 and (.id | type == "string" and test("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"))
+      and (.command | IN("force_model", "router_session", "router_models", "router_feedback", "loop_stop"))
+      and (.disposition | IN("accepted", "rejected"))
+      and (.pin.transition | IN("unchanged", "applied", "cleared"))
+      and (if .pin.transition == "unchanged" then true else
+        .command == "force_model" and .disposition == "accepted" end)
+      and (if .pin.transition == "applied" then (.pin.model | model)
+        and (.pin.provider | model)
+        and ((.pin.effort // "") | type == "string" and test("^[A-Za-z0-9_-]{0,32}$")) else true end)) catch false;
+  def canonical: if type == "object" then to_entries | sort_by(.key) | map([.key, (.value | canonical)])
+    elif type == "array" then map(canonical) else . end;
+  # Saved state keeps only a length and checksum of the transcript text it anchors on.
+  # Only the ends are summed so a multi-megabyte record stays cheap to check.
+  def digest: [utf8bytelength, ((.[:256] + .[-256:]) | explode | reduce .[] as $c (0; (. * 31 + $c) % 4294967291))];
+  def fresh: {version: 2, head: null, last: null, last_len: 0, model: "", pin_seen: {}, pin: null,
+    usage_seen: {}, turns: 0, unreadable: false, tokens: {}};
+  def fold_model($entry):
+    (try (if $entry.type == "assistant" then ($entry.message.model // "") else "" end) catch "") as $m |
+    if $m == "" or $m == null then . else .model = ($m | tostring | gsub("[\r\n]"; "")) end;
+  def fold_pin($entry): . as $state | try (
+    if ($entry | type) != "object" or $entry.type != "assistant" or (try $entry.message.model catch null) != "weave-router" then .
+    elif ($entry.message | has("router_command")) then
+      $entry.message.router_command as $o |
+      if ($o | valid_command_outcome) and (.pin_seen[$o.id] != true) then
+        .pin_seen[$o.id] = true |
+        if $o.pin.transition == "applied" then
+          .pin = ($o.pin.model + (if ($o.pin.effort // "") == "" then "" else ":" + $o.pin.effort end))
+        elif $o.pin.transition == "cleared" then .pin = null else . end
+      else . end
+    else
+      (try ([$entry.message.content[]? | select(.type? == "text") | .text] | join(" ")
+        | sub("^(?:✦ \\*\\*Weave Router\\*\\* →|Weave Router:)[[:space:]]*"; "")) catch "") as $t |
+      if ($t | test("^force-(model|parent) applied: [A-Za-z0-9._:/-]+")) then
+        .pin = ($t | capture("force-(?:model|parent) applied: (?<m>[A-Za-z0-9._:/-]+)").m)
+      elif ($t | test("^force-model cleared\\b")) then .pin = null else . end
+    end) catch $state;
+  def fold_usage($entry): . as $state | try (
+      if $entry == null or ($entry.type != "assistant" or $entry.message.model == "<synthetic>" or $entry.message.model == "weave-router") then .
+      else
+        ([$entry.message.id, ($entry.message.usage | canonical)] | tojson) as $key |
+        if .usage_seen[$key] then . else
+          .usage_seen[$key] = true | .turns += 1 |
+          $entry.message as $m |
+          ($m.model // "" | sub("\\[[^]]*\\]$"; "") | sub("-[0-9]{8}$"; "")) as $rm |
+          [($m.usage.input_tokens // 0), ($m.usage.output_tokens // 0),
+           ($m.usage.cache_creation_input_tokens // 0), ($m.usage.cache_read_input_tokens // 0)] as $t |
+          if ($t | add) == 0 then .
+          else .tokens[$rm] = ([.tokens[$rm] // [0, 0, 0, 0], $t] | transpose | map(add)) end
+        end
+      end) catch ($state | .unreadable = true);
+  def fold_line($line):
+    if ($line | test("^[[:space:]]*$")) then .
+    else (try ($line | fromjson) catch {"\u0000": true}) as $entry |
+      if ($entry | type) == "object" and ($entry | has("\u0000")) then .unreadable = true
+      else fold_model($entry) | fold_pin($entry) | fold_usage($entry) end
+    end;
+  def comparison:
+    (try ($prices | fromjson) catch null) as $p |
+    if $p == null then "unknown"
+    elif .unreadable or .turns == 0 then "unknown"
+    else
+      ($p.input[$requested] // null) as $sin | ($p.output[$requested] // null) as $sout |
+      ($p.cache_read[$requested] // null) as $scr |
+      [.tokens | to_entries[] | .key as $rm | .value as [$in, $out, $cwrt, $crd] |
+        ($p.input[$rm] // null) as $rin | ($p.output[$rm] // null) as $rout | ($p.cache_read[$rm] // null) as $rcr |
+        if ($rin == null or $rout == null or $rcr == null or $sin == null or $sout == null or $scr == null) then null
+        else
+          (($in + 1.25 * $cwrt + $scr * $crd) / 1000 * $sin + $out / 1000 * $sout)
+          - (($in + 1.25 * $cwrt + $rcr * $crd) / 1000 * $rin + $out / 1000 * $rout)
+        end] |
+      if any(. == null) then "unknown" else (add // 0 | tostring) end
+    end;
+  ($saved | split("\n")) as $saved_lines |
+  (try ($saved_lines[5] | fromjson) catch null) as $state |
+  split("\n") as $lines |
+  if $offset > 0 and (($state | type) != "object" or $state.version != 2 or $state.head != ($head | digest)
+      or ($lines | length) < 2 or ($lines[0] | digest) != $state.last) then "RESCAN"
+  else
+    (if $offset > 0 then $lines[1:-1] else $lines[:-1] end) as $complete |
+    (reduce $complete[] as $line (if $offset > 0 then $state else fresh end; fold_line($line))) as $folded |
+    ($offset + ($complete | map(utf8bytelength + 1) | add // 0)) as $consumed |
+    ($folded | if ($complete | length) > 0
+        then .last = ($complete[-1] | digest) | .last_len = ($complete[-1] | utf8bytelength) else . end
+      | .head = (if $consumed >= 512 then ($head | digest) else null end)) as $folded |
+    ($folded | fold_line($lines[-1] | if (try fromjson catch null) == null then "" else . end)) as $current |
+    ($current.model,
+     (if $current.pin then "APPLIED " + $current.pin else "CLEARED" end),
+     ($current | comparison),
+     $consumed,
+     ($folded.last_len // 0),
+     ($folded | tojson))
+  end
+'
 
-  # CC stamps message.model = "<synthetic>" on assistant turns it generated
-  # locally (errored requests, cancellations, tool-only stubs) instead of a
-  # real model id. Show that as "failure" rather than leaking the internal
-  # sentinel into the statusline.
-  transcript_model="$("${reverse[@]}" "$transcript_path" 2>/dev/null \
-    | jq -r 'select(.type=="assistant") | .message.model // empty' \
-    | head -n 1 || true)"
+weave_transcript_state_file() { # weave_transcript_state_file <transcript>
+  local dir="${XDG_CACHE_HOME:-$HOME/.cache}/weave-router/transcripts" slug="${1//[!A-Za-z0-9._-]/_}" checksum=0 i code
+  [ -d "$dir" ] || { mkdir -p "$dir" && chmod 700 "$dir"; } || return 1
+  # The slug is lossy, so a checksum of the full path keeps distinct transcripts apart.
+  for (( i = 0; i < ${#1}; i++ )); do
+    printf -v code '%d' "'${1:i:1}"
+    checksum=$(( (checksum * 31 + code) % 4294967291 ))
+  done
+  printf '%s/%s-%s' "$dir" "${slug:$(( ${#slug} > 150 ? ${#slug} - 150 : 0 ))}" "$checksum"
+}
+
+weave_scan_transcript() { # weave_scan_transcript <transcript> <state_base>
+  local transcript="$1" state="$2.scan" offset=0 last_len=0 saved="" head_file="$2.head.$$" result
+  if [ -f "$state" ]; then
+    { read -r _; read -r _; read -r _; read -r offset; read -r last_len; } <"$state" 2>/dev/null || offset=0
+    saved="$state"
+  fi
+  case "$offset:$last_len" in *[!0-9:]*|:*|*:) offset=0 last_len=0 ;; esac
+  [ "$offset" -gt "$last_len" ] || offset=0
+  # The prefix goes through a file: as an argument it would be visible to other local users.
+  head -c 512 "$transcript" >"$head_file" 2>/dev/null || : >"$head_file"
+  result="$state.next.$$"
+  tail -c +"$(( offset > 0 ? offset - last_len : 1 ))" "$transcript" 2>/dev/null \
+    | jq -Rrs --rawfile saved "${saved:-/dev/null}" --rawfile head "$head_file" --argjson offset "$offset" \
+        --arg prices "$prices" --arg requested "$requested_norm" "$weave_transcript_fold" 2>/dev/null \
+    | tr -d '\r' >"$result"
+  if [ "$offset" -gt 0 ] && [ "$(head -c 6 "$result" 2>/dev/null)" = "RESCAN" ]; then
+    tail -c +1 "$transcript" 2>/dev/null \
+      | jq -Rrs --rawfile saved /dev/null --rawfile head "$head_file" --argjson offset 0 \
+          --arg prices "$prices" --arg requested "$requested_norm" "$weave_transcript_fold" 2>/dev/null \
+      | tr -d '\r' >"$result"
+  fi
+  { read -r transcript_model; read -r force_state; read -r session_cost_difference; } <"$result" 2>/dev/null
+  if [ -n "${session_cost_difference:-}" ] && [ "$session_cost_difference" != "unknown" ]; then
+    session_cost_difference="$(LC_ALL=C printf '%.4f' "$session_cost_difference" 2>/dev/null)" || session_cost_difference="unknown"
+  fi
+  mv -f "$result" "$state" 2>/dev/null || rm -f "$result"
+  rm -f "$head_file"
+}
+
+# One render per transcript at a time. Claude Code cancels a render that is
+# still running when the next update arrives, and on Windows the kill can
+# orphan the render's child processes, so an overlapping render repeats the
+# last line instead of starting a second scan. A lock whose holder is gone, or
+# that has been held for 30s, is reclaimed.
+# Returns 1 while another render holds the lock and 2 when it cannot be taken.
+weave_render_lock() { # weave_render_lock <state_base>
+  local lock="$1.lock" holder mtime now age
+  if ! mkdir "$lock" 2>/dev/null; then
+    [ -d "$lock" ] || return 2
+    { read -r holder <"$lock/owner"; } 2>/dev/null || holder=""
+    mtime="$(stat -c %Y "$lock" 2>/dev/null || stat -f %m "$lock" 2>/dev/null)" || mtime=0
+    now="$(date +%s 2>/dev/null)" || now=0
+    age=$(( now - ${mtime:-0} ))
+    # A young lock without an owner is still being taken.
+    if [ -z "$holder" ] && [ "$age" -le 5 ]; then return 1; fi
+    if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null && [ "$age" -le 30 ]; then return 1; fi
+    mv "$lock" "$lock.dead.$$" 2>/dev/null && rm -rf "$lock.dead.$$" 2>/dev/null
+    mkdir "$lock" 2>/dev/null || return 1
+  fi
+  # Shell noclobber supplies the exclusive claim independently of mkdir.
+  if ! (set -C; printf '%s\n' "$$" >"$lock/owner") 2>/dev/null; then
+    [ -e "$lock/owner" ] && return 1
+    rmdir "$lock" 2>/dev/null
+    return 2
+  fi
+  weave_render_lock_dir="$lock"
+  trap '{ read -r weave_lock_owner <"$weave_render_lock_dir/owner"; } 2>/dev/null
+    [ "${weave_lock_owner:-}" = "$$" ] && rm -rf "$weave_render_lock_dir" 2>/dev/null' EXIT
+}
+
+weave_render_state=""
+weave_render_lock_dir=""
+weave_lock_owner=""
+if [[ -n "$transcript_path" && -f "$transcript_path" ]]; then
+  weave_render_state="$(weave_transcript_state_file "$transcript_path" 2>/dev/null)" || weave_render_state=""
+fi
+weave_render_lock_status=0
+[ -z "$weave_render_state" ] || weave_render_lock "$weave_render_state" || weave_render_lock_status=$?
+if [ "$weave_render_lock_status" -eq 1 ]; then
+  cat "$weave_render_state.line" 2>/dev/null
+  exit 0
+fi
+# Clear files left by cancelled renders; only the lock holder writes them.
+[ "$weave_render_lock_status" -ne 0 ] || [ -z "$weave_render_state" ] \
+  || rm -f "$weave_render_state".head.* "$weave_render_state".scan.next.* "$weave_render_state".line.[0-9]* 2>/dev/null
+# Without a writable cache, scan the whole transcript in a scratch directory.
+weave_scratch=""
+if [[ -n "$transcript_path" && -f "$transcript_path" ]] && { [ -z "$weave_render_state" ] || [ "$weave_render_lock_status" -ne 0 ]; }; then
+  weave_scratch="$(mktemp -d 2>/dev/null)" || weave_scratch=""
+  [ -z "$weave_scratch" ] || trap 'rm -rf "$weave_scratch" 2>/dev/null' EXIT
+  weave_render_state="${weave_scratch:+$weave_scratch/transcript}"
+fi
+
+if [ -n "$weave_render_state" ]; then
+  weave_scan_transcript "$transcript_path" "$weave_render_state"
+  [ -z "$weave_scratch" ] || { rm -rf "$weave_scratch"; weave_render_state=""; }
   if [[ "$transcript_model" == "<synthetic>" ]]; then
+    # CC stamps message.model = "<synthetic>" on assistant turns it generated
+    # locally (errored requests, cancellations, tool-only stubs) instead of a
+    # real model id. Show that as "failure" rather than leaking the internal
+    # sentinel into the statusline.
     transcript_model="failure"
   else
     transcript_model="$(normalize_model "$transcript_model")"
   fi
-
-  # Fold acknowledged transitions in transcript order. Content-block copies and
-  # replayed outcome IDs are the same event, not a newer state change.
-  force_state="$(jq -nRr '
-    def model: type == "string" and test("^[A-Za-z0-9._:/-]{1,128}$");
-    def valid_command_outcome:
-      try (.version == 1 and (.id | type == "string" and test("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"))
-        and (.command | IN("force_model", "router_session", "router_models", "router_feedback", "loop_stop"))
-        and (.disposition | IN("accepted", "rejected"))
-        and (.pin.transition | IN("unchanged", "applied", "cleared"))
-        and (if .pin.transition == "unchanged" then true else
-          .command == "force_model" and .disposition == "accepted" end)
-        and (if .pin.transition == "applied" then (.pin.model | model)
-          and (.pin.provider | model)
-          and ((.pin.effort // "") | type == "string" and test("^[A-Za-z0-9_-]{0,32}$")) else true end)) catch false;
-    reduce (inputs | fromjson? | objects) as $entry ({seen:{}, pin:null};
-      if $entry.type != "assistant" or $entry.message.model != "weave-router" then .
-      elif ($entry.message | has("router_command")) then
-        $entry.message.router_command as $o |
-        if ($o | valid_command_outcome) and (.seen[$o.id] != true) then
-          .seen[$o.id] = true |
-          if $o.pin.transition == "applied" then
-            .pin = ($o.pin.model + (if ($o.pin.effort // "") == "" then "" else ":" + $o.pin.effort end))
-          elif $o.pin.transition == "cleared" then .pin = null else . end
-        else . end
-      else
-        ([$entry.message.content[]? | select(.type? == "text") | .text] | join(" ") | sub("^(?:✦ \\*\\*Weave Router\\*\\* →|Weave Router:)[[:space:]]*"; "")) as $t |
-        if ($t | test("^force-(model|parent) applied: [A-Za-z0-9._:/-]+")) then
-          .pin = ($t | capture("force-(?:model|parent) applied: (?<m>[A-Za-z0-9._:/-]+)").m)
-        elif ($t | test("^force-model cleared\\b")) then .pin = null else . end
-      end) | if .pin then "APPLIED " + .pin else "CLEARED" end
-    ' "$transcript_path" 2>/dev/null || true)"
   if [[ "$force_state" == APPLIED\ * ]]; then
     has_pin_record="true"
     last_pin_model="${force_state#APPLIED }"
   fi
-
-  # Missing prices leave the comparison unknown without hiding the model.
-  #
-  # Dedup note: CC writes one JSONL entry per *content block* in an
-  # assistant turn (text, text, tool_use → 3 entries), and every entry
-  # carries the same `message.usage`. Summing per-entry triple-counts the
-  # turn. We dedupe on (message.id, message.usage) before summing:
-  #   * For native Anthropic upstreams message.id is unique per turn, so
-  #     this collapses the content-block fan-out cleanly.
-  #   * For non-Anthropic upstreams that round-trip through the router's
-  #     translator, message.id can be a constant placeholder
-  #     ("msg_translated"); usage still differs per turn (input_tokens
-  #     grows), so the composite key keeps turns distinct. Two turns with
-  #     byte-identical id AND usage would still collapse, but that's a
-  #     genuine retry/duplicate we want to drop.
-  session_cost_difference="$(
-    jq -rs --argjson p "$prices" --arg requested "$requested_norm" '
-      [.[] | select(.type=="assistant" and .message.model!="<synthetic>" and .message.model!="weave-router")] |
-      unique_by([.message.id, .message.usage]) |
-      .[] |
-      .message as $m |
-      ($m.model // "" | sub("\\[[^]]*\\]$"; "") | sub("-[0-9]{8}$"; "")) as $rm |
-      {
-        in:    ($m.usage.input_tokens // 0),
-        out:   ($m.usage.output_tokens // 0),
-        cwrt:  ($m.usage.cache_creation_input_tokens // 0),
-        crd:   ($m.usage.cache_read_input_tokens // 0)
-      } as $t |
-      (if ($t.in + $t.out + $t.cwrt + $t.crd) == 0 then 0
-       else
-         ($p.input[$rm] // null)             as $rin  | ($p.output[$rm] // null)             as $rout |
-         ($p.cache_read[$rm] // null)        as $rcr  |
-         ($p.input[$requested] // null)      as $sin  | ($p.output[$requested] // null)      as $sout |
-         ($p.cache_read[$requested] // null) as $scr  |
-         if ($rin == null or $rout == null or $rcr == null or $sin == null or $sout == null or $scr == null) then null
-         else
-           (($t.in + 1.25 * $t.cwrt + $rcr * $t.crd) / 1000) as $routed_input_units |
-           (($t.in + 1.25 * $t.cwrt + $scr * $t.crd) / 1000) as $requested_input_units |
-           ($t.out / 1000)                                    as $output_units |
-           ($routed_input_units * $rin + $output_units * $rout)       as $routed_cost |
-           ($requested_input_units * $sin + $output_units * $sout)    as $requested_cost |
-           ($requested_cost - $routed_cost)
-         end
-       end) as $savings |
-      if $savings == null then "unknown" else $savings end
-    ' "$transcript_path" 2>/dev/null \
-    | awk 'BEGIN{s=0}
-           {if ($1 == "unknown") comparison_unknown=1; else s+=$1}
-           END{
-             if (NR == 0 || comparison_unknown) printf "unknown"; else printf "%.4f", s;
-           }'
-  )" || true
 fi
 
 # ---------- refresh when a model isn't in the pricing table ----------
@@ -9389,8 +10026,12 @@ weave_cache_status_line() {
 }
 weave_cache_status_line 2>/dev/null || true
 
-printf '%s%s%s' "$brand" "$(weave_channel_clause 2>/dev/null)" "$status_text"
-printf '%s' "$context_clause"
+rendered_line="$brand$(weave_channel_clause 2>/dev/null)$status_text$context_clause"
+printf '%s' "$rendered_line"
+if [ -n "$weave_render_state" ]; then
+  printf '%s' "$rendered_line" >"$weave_render_state.line.$$" 2>/dev/null \
+    && mv -f "$weave_render_state.line.$$" "$weave_render_state.line" 2>/dev/null
+fi
 STATUSLINE_EOF
 chmod +x "$statusline_file"
 printf '%s\n' "$CLAUDE_STATUSLINE_MARKER" >"$statusline_ownership_file"
@@ -9448,11 +10089,10 @@ write_claude_settings() {
   # Setting ANTHROPIC_BASE_URL makes Claude Code treat us as non-first-party.
   # Force tool-search deferral to match first-party Claude Code; "auto" can inline
   # every tool schema when the custom endpoint advertises a 200K context window.
-  # Auto mode's server-side classifier only returns verdicts on Anthropic-served
-  # turns; the first routed non-Anthropic turn makes Claude Code fall back for
-  # the session and hold an action behind a "gateway isn't compatible" notice.
-  # Opt out up front so it uses its own classifier requests from the start.
-  # Project scope keeps the opt-out in settings.local.json so `off` can drop it.
+  # The router forwards auto mode's server-side review, so drop the
+  # CLAUDE_CODE_AUTO_MODE_SERVER=0 opt-out that earlier installs wrote. Only a
+  # file that already carries a router key had one; a "0" anywhere else is the
+  # user's own.
   local prompt_hook_scope=""
   if [ -n "$install_dir" ]; then
     prompt_hook_scope=" --dir $(printf '%q' "$install_dir")"
@@ -9469,7 +10109,7 @@ write_claude_settings() {
         hooks: {UserPromptSubmit: [{hooks: [{type: "command", command: ("[ ! -x \"" + $sl + "\" ] || \"" + $sl + "\" --prompt-hook" + $prompt_hook_scope)}]}]}} else {} end)' >"$tmp_patch"
   else
     jq -n --arg attribution "$attribution" --arg url "$base_url" --arg header "$custom_headers" --arg sl "$statusline_path_for_settings" --arg prompt_hook_scope "$prompt_hook_scope" --arg statusline_install "$statusline_install" '{
-      env: { ANTHROPIC_BASE_URL: $url, ANTHROPIC_CUSTOM_HEADERS: $header, ENABLE_TOOL_SEARCH: "true", CLAUDE_CODE_AUTO_MODE_SERVER: "0" }
+      env: { ANTHROPIC_BASE_URL: $url, ANTHROPIC_CUSTOM_HEADERS: $header, ENABLE_TOOL_SEARCH: "true" }
     } + (if $attribution == "true" then {attribution: {
         commit: "Co-Authored-By: Weave Router <router@weaveos.com>",
         pr: "🤖 Generated with [Weave Router](https://router.weaveos.com)"
@@ -9488,7 +10128,7 @@ write_claude_settings() {
   if [ -f "$settings_file" ]; then
     merged="$(jq -s '.[0] as $a | .[1] as $b
       | $a
-      | .env = (($a.env // {} | del(.ANTHROPIC_AUTH_TOKEN, .ANTHROPIC_CUSTOM_HEADERS)) + ($b.env // {}))
+      | .env = (($a.env // {} | del(.ANTHROPIC_AUTH_TOKEN, .ANTHROPIC_CUSTOM_HEADERS) | (if .CLAUDE_CODE_AUTO_MODE_SERVER == "0" and ($a.env.ANTHROPIC_CUSTOM_HEADERS // "" | tostring | test("(^|\n)X-Weave-Router-Key:")) then del(.CLAUDE_CODE_AUTO_MODE_SERVER) else . end)) + ($b.env // {}))
       | (if (.env | length) == 0 then del(.env) else . end)
       | del(.apiKeyHelper)
       | (if $b.statusLine then .statusLine = $b.statusLine else . end)
@@ -9518,7 +10158,7 @@ write_claude_settings() {
 
   if [ "$scope" = "project" ] && [ -z "$install_dir" ]; then
     jq -n --arg header "$custom_headers" --arg router_url "$base_url" '{
-      env: { ANTHROPIC_CUSTOM_HEADERS: $header, WEAVE_ROUTER_BASE_URL: $router_url, CLAUDE_CODE_AUTO_MODE_SERVER: "0" }
+      env: { ANTHROPIC_CUSTOM_HEADERS: $header, WEAVE_ROUTER_BASE_URL: $router_url }
     }' >"$tmp_patch"
     if [ -f "$local_settings_file" ]; then
       # Also strip ANTHROPIC_BASE_URL: `off` in project scope points this file
@@ -9528,7 +10168,7 @@ write_claude_settings() {
       # a fresh key and reports success.
       merged="$(jq -s '.[0] as $a | .[1] as $b
         | $a
-        | .env = (($a.env // {} | del(.ANTHROPIC_AUTH_TOKEN, .ANTHROPIC_CUSTOM_HEADERS, .ANTHROPIC_BASE_URL)) + ($b.env // {}))
+        | .env = (($a.env // {} | del(.ANTHROPIC_AUTH_TOKEN, .ANTHROPIC_CUSTOM_HEADERS, .ANTHROPIC_BASE_URL) | (if .CLAUDE_CODE_AUTO_MODE_SERVER == "0" and ($a.env.ANTHROPIC_CUSTOM_HEADERS // "" | tostring | test("(^|\n)X-Weave-Router-Key:")) then del(.CLAUDE_CODE_AUTO_MODE_SERVER) else . end)) + ($b.env // {}))
         | (if (.env | length) == 0 then del(.env) else . end)
         | del(.apiKeyHelper)
       ' "$local_settings_file" "$tmp_patch")"

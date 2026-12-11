@@ -89,7 +89,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "CatalogID": "gpt-5.6-sol",
@@ -159,7 +159,7 @@
             "event": "response.output_text.delta",
             "data": {
               "content_index": 0,
-              "delta": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+              "delta": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
               "item_id": "msg_\u003cid\u003e",
               "output_index": 0,
               "sequence_number": 3,
@@ -173,7 +173,7 @@
               "item_id": "msg_\u003cid\u003e",
               "output_index": 0,
               "sequence_number": 4,
-              "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+              "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
               "type": "response.output_text.done"
             }
           },
@@ -185,7 +185,7 @@
               "output_index": 0,
               "part": {
                 "annotations": [],
-                "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+                "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
                 "type": "output_text"
               },
               "sequence_number": 5,
@@ -199,7 +199,7 @@
                 "content": [
                   {
                     "annotations": [],
-                    "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+                    "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
                     "type": "output_text"
                   }
                 ],
@@ -375,9 +375,12 @@
           "requested_model": "auto",
           "excluded": [
             "deepseek/deepseek-v4-flash",
+            "deepseek/deepseek-v4-flash-0731",
+            "deepseek/deepseek-v4-flash-vision-exp",
             "deepseek/deepseek-v4-pro",
             "deepseek/deepseek-v4-pro-0813",
             "deepseek/deepseek-v4.1-flash",
+            "deepseek/deepseek-v4.1-flash-1017",
             "gemini-2.0-flash",
             "gemini-2.0-flash-lite",
             "gemini-2.5-flash",
@@ -385,6 +388,7 @@
             "gemini-2.5-pro",
             "gemini-3-flash-preview",
             "gemini-3-pro-preview",
+            "gemini-3.1-flash-lite",
             "gemini-3.1-flash-lite-preview",
             "gemini-3.1-pro-preview",
             "gemini-3.5-flash",
@@ -397,6 +401,7 @@
             "gemini-4-hydrogen",
             "gemini-4-neon",
             "google/gemma-4-26b-a4b-it",
+            "google/gemma-4-31b-it",
             "gpt-4.1",
             "gpt-4.1-mini",
             "gpt-4.1-nano",
@@ -426,14 +431,17 @@
             "gpt-6.1-terra",
             "gpt-6.2-astra",
             "gpt-6.2-sol",
+            "grok-4.20",
             "grok-4.5",
             "grok-4.6",
             "grok-4.7",
-            "inclusionai/ling-3.0-flash",
+            "inclusionai/ling-3.2-flash",
+            "meta/muse-glimmer-30b",
             "meta/muse-spark-open",
             "minimax/minimax-m2.7",
             "minimax/minimax-m3",
             "minimax/minimax-m3.1-flash",
+            "minimax/minimax-m4",
             "mistralai/mistral-small-2603",
             "moonshotai/kimi-k2.5",
             "moonshotai/kimi-k2.6",
@@ -450,8 +458,12 @@
             "qwen/qwen3-next-80b-a3b-instruct",
             "qwen/qwen3.5-flash-02-23",
             "qwen/qwen3.6-35b-a3b",
+            "qwen/qwen3.7-max",
             "qwen/qwen3.7-plus",
+            "qwen/qwen3.8-27b",
+            "qwen/qwen3.8-flash",
             "qwen/qwen3.8-max",
+            "qwen/qwen4-max",
             "xiaomi/mimo-v2.5-pro",
             "xiaomi/mimo-v2.6-flash",
             "xiaomi/mimo-v2.6-pro",
@@ -468,11 +480,30 @@
         {
           "requested_model": "auto",
           "excluded": [
+            "claude-fable-5",
+            "claude-fable-5-2",
             "claude-haiku-4-5",
+            "claude-haiku-5-5",
+            "claude-mythos-5-2",
+            "claude-opus-4-0",
+            "claude-opus-4-1",
+            "claude-opus-4-5",
+            "claude-opus-4-6",
+            "claude-opus-4-7",
+            "claude-opus-4-8",
+            "claude-opus-5",
+            "claude-opus-5-5",
+            "claude-sonnet-4-5",
+            "claude-sonnet-4-6",
+            "claude-sonnet-5",
+            "claude-sonnet-5-5",
             "deepseek/deepseek-v4-flash",
+            "deepseek/deepseek-v4-flash-0731",
+            "deepseek/deepseek-v4-flash-vision-exp",
             "deepseek/deepseek-v4-pro",
             "deepseek/deepseek-v4-pro-0813",
             "deepseek/deepseek-v4.1-flash",
+            "deepseek/deepseek-v4.1-flash-1017",
             "gemini-2.0-flash",
             "gemini-2.0-flash-lite",
             "gemini-2.5-flash",
@@ -480,6 +511,7 @@
             "gemini-2.5-pro",
             "gemini-3-flash-preview",
             "gemini-3-pro-preview",
+            "gemini-3.1-flash-lite",
             "gemini-3.1-flash-lite-preview",
             "gemini-3.1-pro-preview",
             "gemini-3.5-flash",
@@ -492,6 +524,7 @@
             "gemini-4-hydrogen",
             "gemini-4-neon",
             "google/gemma-4-26b-a4b-it",
+            "google/gemma-4-31b-it",
             "gpt-4.1",
             "gpt-4.1-mini",
             "gpt-4.1-nano",
@@ -509,26 +542,20 @@
             "gpt-5.5-mini",
             "gpt-5.5-nano",
             "gpt-5.5-pro",
-            "gpt-5.6-luna",
             "gpt-5.6-luna-pro",
             "gpt-5.6-sol",
             "gpt-5.6-sol-pro",
-            "gpt-5.6-terra",
-            "gpt-6-astra",
-            "gpt-6-luna",
-            "gpt-6-sol",
-            "gpt-6.1-sol",
-            "gpt-6.1-terra",
-            "gpt-6.2-astra",
-            "gpt-6.2-sol",
+            "grok-4.20",
             "grok-4.5",
             "grok-4.6",
             "grok-4.7",
-            "inclusionai/ling-3.0-flash",
+            "inclusionai/ling-3.2-flash",
+            "meta/muse-glimmer-30b",
             "meta/muse-spark-open",
             "minimax/minimax-m2.7",
             "minimax/minimax-m3",
             "minimax/minimax-m3.1-flash",
+            "minimax/minimax-m4",
             "mistralai/mistral-small-2603",
             "moonshotai/kimi-k2.5",
             "moonshotai/kimi-k2.6",
@@ -545,8 +572,12 @@
             "qwen/qwen3-next-80b-a3b-instruct",
             "qwen/qwen3.5-flash-02-23",
             "qwen/qwen3.6-35b-a3b",
+            "qwen/qwen3.7-max",
             "qwen/qwen3.7-plus",
+            "qwen/qwen3.8-27b",
+            "qwen/qwen3.8-flash",
             "qwen/qwen3.8-max",
+            "qwen/qwen4-max",
             "xiaomi/mimo-v2.5-pro",
             "xiaomi/mimo-v2.6-flash",
             "xiaomi/mimo-v2.6-pro",
@@ -678,7 +709,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "CatalogID": "gpt-5.6-sol",
@@ -698,7 +729,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "CatalogID": "claude-haiku-4-5",
@@ -715,7 +746,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "CatalogID": "gpt-5.6-sol",
@@ -785,7 +816,7 @@
             "event": "response.output_text.delta",
             "data": {
               "content_index": 0,
-              "delta": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+              "delta": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
               "item_id": "msg_\u003cid\u003e",
               "output_index": 0,
               "sequence_number": 3,
@@ -799,7 +830,7 @@
               "item_id": "msg_\u003cid\u003e",
               "output_index": 0,
               "sequence_number": 4,
-              "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+              "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
               "type": "response.output_text.done"
             }
           },
@@ -811,7 +842,7 @@
               "output_index": 0,
               "part": {
                 "annotations": [],
-                "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+                "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
                 "type": "output_text"
               },
               "sequence_number": 5,
@@ -825,7 +856,7 @@
                 "content": [
                   {
                     "annotations": [],
-                    "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+                    "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
                     "type": "output_text"
                   }
                 ],
@@ -873,7 +904,7 @@
             "event": "response.output_text.delta",
             "data": {
               "content_index": 0,
-              "delta": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
+              "delta": "served after overload",
               "item_id": "msg_\u003cid\u003e",
               "output_index": 1,
               "sequence_number": 9,
@@ -887,94 +918,6 @@
               "item_id": "msg_\u003cid\u003e",
               "output_index": 1,
               "sequence_number": 10,
-              "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
-              "type": "response.output_text.done"
-            }
-          },
-          {
-            "event": "response.content_part.done",
-            "data": {
-              "content_index": 0,
-              "item_id": "msg_\u003cid\u003e",
-              "output_index": 1,
-              "part": {
-                "annotations": [],
-                "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
-                "type": "output_text"
-              },
-              "sequence_number": 11,
-              "type": "response.content_part.done"
-            }
-          },
-          {
-            "event": "response.output_item.done",
-            "data": {
-              "item": {
-                "content": [
-                  {
-                    "annotations": [],
-                    "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
-                    "type": "output_text"
-                  }
-                ],
-                "id": "\u003cid\u003e",
-                "role": "assistant",
-                "status": "completed",
-                "type": "message"
-              },
-              "output_index": 1,
-              "sequence_number": 12,
-              "type": "response.output_item.done"
-            }
-          },
-          {
-            "event": "response.output_item.added",
-            "data": {
-              "item": {
-                "content": [],
-                "id": "\u003cid\u003e",
-                "role": "assistant",
-                "status": "in_progress",
-                "type": "message"
-              },
-              "output_index": 2,
-              "sequence_number": 13,
-              "type": "response.output_item.added"
-            }
-          },
-          {
-            "event": "response.content_part.added",
-            "data": {
-              "content_index": 0,
-              "item_id": "msg_\u003cid\u003e",
-              "output_index": 2,
-              "part": {
-                "annotations": [],
-                "text": "",
-                "type": "output_text"
-              },
-              "sequence_number": 14,
-              "type": "response.content_part.added"
-            }
-          },
-          {
-            "event": "response.output_text.delta",
-            "data": {
-              "content_index": 0,
-              "delta": "served after overload",
-              "item_id": "msg_\u003cid\u003e",
-              "output_index": 2,
-              "sequence_number": 15,
-              "type": "response.output_text.delta"
-            }
-          },
-          {
-            "event": "response.output_text.done",
-            "data": {
-              "content_index": 0,
-              "item_id": "msg_\u003cid\u003e",
-              "output_index": 2,
-              "sequence_number": 16,
               "text": "served after overload",
               "type": "response.output_text.done"
             }
@@ -984,13 +927,13 @@
             "data": {
               "content_index": 0,
               "item_id": "msg_\u003cid\u003e",
-              "output_index": 2,
+              "output_index": 1,
               "part": {
                 "annotations": [],
                 "text": "served after overload",
                 "type": "output_text"
               },
-              "sequence_number": 17,
+              "sequence_number": 11,
               "type": "response.content_part.done"
             }
           },
@@ -1010,8 +953,8 @@
                 "status": "completed",
                 "type": "message"
               },
-              "output_index": 2,
-              "sequence_number": 18,
+              "output_index": 1,
+              "sequence_number": 12,
               "type": "response.output_item.done"
             }
           },
@@ -1023,19 +966,6 @@
                 "model": "gpt-5.6-sol",
                 "object": "response",
                 "output": [
-                  {
-                    "content": [
-                      {
-                        "annotations": [],
-                        "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
-                        "type": "output_text"
-                      }
-                    ],
-                    "id": "\u003cid\u003e",
-                    "role": "assistant",
-                    "status": "completed",
-                    "type": "message"
-                  },
                   {
                     "content": [
                       {
@@ -1070,7 +1000,7 @@
                   "total_tokens": 19
                 }
               },
-              "sequence_number": 19,
+              "sequence_number": 13,
               "type": "response.completed"
             }
           }
@@ -1284,7 +1214,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "CatalogID": "gpt-5.6-sol",
@@ -1354,7 +1284,7 @@
             "event": "response.output_text.delta",
             "data": {
               "content_index": 0,
-              "delta": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+              "delta": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
               "item_id": "msg_\u003cid\u003e",
               "output_index": 0,
               "sequence_number": 3,
@@ -1368,7 +1298,7 @@
               "item_id": "msg_\u003cid\u003e",
               "output_index": 0,
               "sequence_number": 4,
-              "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+              "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
               "type": "response.output_text.done"
             }
           },
@@ -1380,7 +1310,7 @@
               "output_index": 0,
               "part": {
                 "annotations": [],
-                "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+                "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
                 "type": "output_text"
               },
               "sequence_number": 5,
@@ -1394,7 +1324,7 @@
                 "content": [
                   {
                     "annotations": [],
-                    "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+                    "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
                     "type": "output_text"
                   }
                 ],
@@ -1637,7 +1567,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "CatalogID": "gpt-5.6-sol",
@@ -1707,7 +1637,7 @@
             "event": "response.output_text.delta",
             "data": {
               "content_index": 0,
-              "delta": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+              "delta": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
               "item_id": "msg_\u003cid\u003e",
               "output_index": 0,
               "sequence_number": 3,
@@ -1721,7 +1651,7 @@
               "item_id": "msg_\u003cid\u003e",
               "output_index": 0,
               "sequence_number": 4,
-              "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+              "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
               "type": "response.output_text.done"
             }
           },
@@ -1733,7 +1663,7 @@
               "output_index": 0,
               "part": {
                 "annotations": [],
-                "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+                "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
                 "type": "output_text"
               },
               "sequence_number": 5,
@@ -1747,7 +1677,7 @@
                 "content": [
                   {
                     "annotations": [],
-                    "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+                    "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
                     "type": "output_text"
                   }
                 ],

@@ -54,6 +54,16 @@ func main() {
 		os.Exit(1)
 	}
 	fmt.Printf("Wrote %s\n", benchPricingPath)
+	catalogJSON, err := buildCatalogExport()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: encoding %s: %v\n", catalogExportPath, err)
+		os.Exit(1)
+	}
+	if err := os.WriteFile(catalogExportPath, catalogJSON, 0o600); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: writing %s: %v\n", catalogExportPath, err)
+		os.Exit(1)
+	}
+	fmt.Printf("Wrote %s\n", catalogExportPath)
 }
 
 type benchModelPricing struct {

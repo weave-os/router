@@ -34,6 +34,7 @@ func TestCanonicalConversationIdentityGolden(t *testing.T) {
 		{"gemini metadata", requestcontext.ConversationGemini, nil, `{"metadata":{"user_id":"prefix_` + sessionUUID + `"}}`, sessionUUID},
 		{"no first-message fallback", requestcontext.ConversationAnthropic, nil, `{"messages":[{"role":"user","content":"hello"}]}`, ""},
 		{"opencode session", requestcontext.ConversationResponses, map[string]string{"X-OpenCode-Session": "ses_opencode"}, `{}`, "ses_opencode"},
+		{"opencode v1 session", requestcontext.ConversationResponses, map[string]string{"X-OpenCode-Session-Id": "ses_opencode_v1"}, `{}`, "ses_opencode_v1"},
 		{"opencode subagent binds parent", requestcontext.ConversationResponses, map[string]string{"X-OpenCode-Session": "ses_child", "X-Parent-Session-Id": "ses_parent"}, `{}`, "ses_parent"},
 		{"standard header before opencode", requestcontext.ConversationResponses, map[string]string{"Session-Id": "plugin", "X-OpenCode-Session": "ses_opencode"}, `{}`, "plugin"},
 		{"opencode before metadata", requestcontext.ConversationResponses, map[string]string{"X-OpenCode-Session": "ses_opencode"}, `{"metadata":{"user_id":"body"}}`, "ses_opencode"},
@@ -48,6 +49,31 @@ func TestCanonicalConversationIdentityGolden(t *testing.T) {
 	}
 }
 
+func TestFreeHandConversationIdentity(t *testing.T) {
+	const sessionID = "12345678-1234-1234-1234-123456789abc"
+	for _, tc := range []struct {
+		name, userAgent, appHeader, clientSession, standardSession, want, wantApp string
+	}{
+		{"FreeHand tool follow-up", "freehand/0.1.5", "", sessionID, "", sessionID, requestcontext.ClientAppFreeHand},
+		{"eval keeps the FreeHand session", "", requestcontext.EvalClientAppPrefix + requestcontext.ClientAppFreeHand, sessionID, "", sessionID, "eval"},
+		{"standard header wins", "freehand/0.1.5", "", sessionID, "canonical", "canonical", requestcontext.ClientAppFreeHand},
+		{"oversized FreeHand header is ignored", "freehand/0.1.5", "", strings.Repeat("a", 129), "", "", requestcontext.ClientAppFreeHand},
+		{"unrecognized client ignores the alias", "other/1.0", "", sessionID, "", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			headers := make(http.Header)
+			headers.Set("User-Agent", tc.userAgent)
+			headers.Set("X-App", tc.appHeader)
+			headers.Set("session_id", tc.clientSession)
+			headers.Set("Session-Id", tc.standardSession)
+			assert.Equal(t, tc.want, requestcontext.CanonicalConversationID(headers, []byte(`{"input":"compacted follow-up"}`), requestcontext.ConversationResponses))
+			identity := requestcontext.ClientIdentityFromHeaders(headers)
+			assert.Equal(t, tc.want, identity.SessionID)
+			assert.Equal(t, tc.wantApp, requestcontext.CompletionLogClientApp(identity))
+		})
+	}
+}
+
 func TestOpenCodeSessionIDFromHeaders(t *testing.T) {
 	for _, test := range []struct {
 		name    string
@@ -55,6 +81,9 @@ func TestOpenCodeSessionIDFromHeaders(t *testing.T) {
 		want    string
 	}{
 		{"own session", map[string]string{"X-OpenCode-Session": "ses_opencode"}, "ses_opencode"},
+		{"v1 own session", map[string]string{"X-OpenCode-Session-Id": "ses_opencode_v1"}, "ses_opencode_v1"},
+		{"v2 session wins over v1", map[string]string{"X-OpenCode-Session": "ses_v2", "X-OpenCode-Session-Id": "ses_v1"}, "ses_v2"},
+		{"oversized v2 falls back to v1", map[string]string{"X-OpenCode-Session": strings.Repeat("a", 129), "X-OpenCode-Session-Id": "ses_v1"}, "ses_v1"},
 		{"subagent uses parent session", map[string]string{"X-OpenCode-Session": "ses_child", "X-Parent-Session-Id": "ses_parent"}, "ses_parent"},
 		{"parent session alone is ignored", map[string]string{"X-Parent-Session-Id": "ses_parent"}, ""},
 		{"oversized parent falls back to own session", map[string]string{"X-OpenCode-Session": "ses_child", "X-Parent-Session-Id": strings.Repeat("a", 129)}, "ses_child"},

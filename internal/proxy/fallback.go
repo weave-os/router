@@ -10,6 +10,7 @@ import (
 
 	"github.com/tidwall/sjson"
 
+	"weave-os/router/internal/billing"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/ingress"
@@ -37,26 +38,33 @@ func (s *Service) shouldFailover(ctx context.Context) bool {
 	if s.credentials.BYOKOnly {
 		return false
 	}
-	if credentials.CredentialsFromContext(ctx) != nil {
+	keys := credentials.ExternalKeysFromContext(ctx)
+	if creds := credentials.CredentialsFromContext(ctx); creds != nil && (creds.Source != requestcontext.SourceBYOK || len(keys) == 0) {
 		return false
 	}
-	if len(credentials.ExternalKeysFromContext(ctx)) > 0 {
-		return false
+	if len(keys) == 0 {
+		return true
 	}
-	return true
+	return len(credentials.GatewayProviders(keys)) == 0 && weaveCreditsCanFundFailover(ctx)
+}
+
+func weaveCreditsCanFundFailover(ctx context.Context) bool {
+	return !billing.WeaveCreditsDeniedFromContext(ctx) && !credentials.PaidCapacityUnfunded(ctx) && !paidFallbackForbidden(ctx)
 }
 
 func (s *Service) resolveBindingsForDispatch(ctx context.Context, decision router.Decision) []catalog.ProviderBinding {
 	req := dispatch.BindingRequest{
-		Decision:   decision,
-		ImageCount: requestcontext.RequestImageCountFromContext(ctx),
-		UserForced: routingpolicy.IsUserForcedReason(decision.Reason),
-		ForceModel: decision.UserForcedModel(),
+		Decision:          decision,
+		ImageCount:        requestcontext.RequestImageCountFromContext(ctx),
+		UserForced:        routingpolicy.IsUserForcedReason(decision.Reason),
+		ForceModel:        decision.UserForcedModel(),
+		PreferredProvider: preferredProviderForRequest(ctx),
 	}
 	if s.shouldFailover(ctx) && s.credentials.KeyedProviders != nil {
 		req.DeploymentKeyedProviders = s.credentials.KeyedProviders
 		req.SubscriptionServes = credentials.ManagedSubscriptionCanServe(ctx, decision.Provider, decision.Model) && s.supportsSubscriptionTransport(decision.Provider)
 		req.Excluded = s.excludedProvidersForRequest(ctx)
+		req.CustomerKeyedProviders = credentials.UsableBYOKProviders(ctx)
 	}
 	return dispatch.OrderedBindings(req)
 }

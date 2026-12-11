@@ -5,7 +5,9 @@ import (
 	"io"
 	"net/http"
 
+	"weave-os/router/internal/auth"
 	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/router/catalog"
 
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -30,6 +32,9 @@ func StreamGenerateHandler(generateContent gin.HandlerFunc) gin.HandlerFunc {
 			return
 		}
 
+		if catalog.IsAntigravityPickerModel(catalogModel(model)) {
+			c.Request = c.Request.WithContext(auth.WithClientModelPassthrough(c.Request.Context()))
+		}
 		c.Request.Header.Set(requestcontext.CloudCodeAuthorizationHeader, c.Request.Header.Get("Authorization"))
 		c.Request.Header.Set(requestcontext.CloudCodeProjectHeader, gjson.GetBytes(envelope, "project").String())
 		c.Request.Header.Del("Authorization")

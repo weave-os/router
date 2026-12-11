@@ -1108,6 +1108,21 @@ if [ "$target" = "antigravity" ]; then
     rmdir "$(dirname "$antigravity_key_file")" 2>/dev/null || true
     ok "Removed $antigravity_key_file"
   fi
+  antigravity_path_marker='# Weave Router: run agy through the router (npx @weave-os/router --uninstall --antigravity removes it)'
+  if [ -z "$install_dir" ]; then
+    for antigravity_rc in "${ZDOTDIR:-$HOME}/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+      grep -Fxq "$antigravity_path_marker" "$antigravity_rc" 2>/dev/null || continue
+      antigravity_rc_kept="$(awk -v marker="$antigravity_path_marker" -v line='export PATH="$HOME/.weave/bin:$PATH"' '
+        $0 == marker { skip = 1; next }
+        skip && $0 == line { skip = 0; next }
+        { skip = 0; print }' "$antigravity_rc")"
+      if ! { [ -z "$antigravity_rc_kept" ] || printf '%s\n' "$antigravity_rc_kept"; } 2>/dev/null >"$antigravity_rc"; then
+        warn "Could not write $antigravity_rc; remove the Weave Router PATH line from it by hand."
+        continue
+      fi
+      ok "Removed the Antigravity PATH line from $antigravity_rc"
+    done
+  fi
   exit 0
 fi
 
@@ -1598,7 +1613,7 @@ if [ -f "$settings_file" ]; then
     --arg beta_override_set "$beta_override_set" --arg beta_override_host "$beta_override_host" \
     --arg beta_override_before "$beta_override_before" "$CLAUDE_WEAVE_AUTO_STRIP_JQ"' | 
     if .env then
-      .env |= (del(.ANTHROPIC_BASE_URL, .ANTHROPIC_AUTH_TOKEN, .ANTHROPIC_CUSTOM_HEADERS, .ENABLE_TOOL_SEARCH, .CLAUDE_CODE_AUTO_MODE_SERVER))
+      .env |= ((.ANTHROPIC_CUSTOM_HEADERS // "" | tostring | test("(^|\n)X-Weave-Router-Key:")) as $routed | del(.ANTHROPIC_BASE_URL, .ANTHROPIC_AUTH_TOKEN, .ANTHROPIC_CUSTOM_HEADERS, .ENABLE_TOOL_SEARCH) | (if $routed and .CLAUDE_CODE_AUTO_MODE_SERVER == "0" then del(.CLAUDE_CODE_AUTO_MODE_SERVER) else . end))
       | (if $beta_override_set == "true" and $beta_override_host != "" and .env.WEAVE_ROUTER_BETA_URL == $beta_override_host then
            (if $beta_override_before == "" then .env |= del(.WEAVE_ROUTER_BETA_URL) else .env.WEAVE_ROUTER_BETA_URL = $beta_override_before end)
          else . end)
@@ -1632,7 +1647,7 @@ if [ -n "$local_settings_file" ] && [ -f "$local_settings_file" ]; then
   # router key; scrub both so uninstall fully reverts the local config.
   cleaned="$(jq "$CLAUDE_WEAVE_AUTO_STRIP_JQ"' |
     if .env then
-      .env |= (del(.ANTHROPIC_BASE_URL, .ANTHROPIC_AUTH_TOKEN, .ANTHROPIC_CUSTOM_HEADERS, .ENABLE_TOOL_SEARCH, .CLAUDE_CODE_AUTO_MODE_SERVER, .WEAVE_ROUTER_BASE_URL))
+      .env |= ((.ANTHROPIC_CUSTOM_HEADERS // "" | tostring | test("(^|\n)X-Weave-Router-Key:")) as $routed | del(.ANTHROPIC_BASE_URL, .ANTHROPIC_AUTH_TOKEN, .ANTHROPIC_CUSTOM_HEADERS, .ENABLE_TOOL_SEARCH, .WEAVE_ROUTER_BASE_URL) | (if $routed and .CLAUDE_CODE_AUTO_MODE_SERVER == "0" then del(.CLAUDE_CODE_AUTO_MODE_SERVER) else . end))
       | (if (.env | length) == 0 then del(.env) else . end)
     else . end
     | del(.apiKeyHelper)

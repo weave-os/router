@@ -11,7 +11,9 @@ func WithSubscriberProductScope(svc *entitlement.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		subscriberID := allowanceSubscriber(c)
 		if subscriberID == "" {
-			c.Next()
+			if withInstallationPlanScope(c, svc) {
+				c.Next()
+			}
 			return
 		}
 
@@ -24,6 +26,8 @@ func WithSubscriberProductScope(svc *entitlement.Service) gin.HandlerFunc {
 		if plan != "" {
 			c.Request = c.Request.WithContext(entitlement.WithProductScope(c.Request.Context(), plan))
 		}
-		c.Next()
+		if withInstallationPlanScope(c, svc) {
+			c.Next()
+		}
 	}
 }

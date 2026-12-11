@@ -35,10 +35,6 @@ func inspectSSEPrelude(
 		if n > 0 {
 			mark()
 			t.StampUpstreamFirstByte()
-			remaining := providers.MaxBufferedErrorBytes - buffered.Len()
-			if n > remaining {
-				n = remaining
-			}
 			_, _ = buffered.Write(readBuf[:n])
 
 			event, consumed := framing.Next(buffered.Bytes())

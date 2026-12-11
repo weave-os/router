@@ -12,13 +12,15 @@ npx @weave-os/router --claude              # install for Claude Code
 npx @weave-os/router --codex               # install for the OpenAI Codex CLI
 npx @weave-os/router setup --claude --codex # configure both native clients
 npx @weave-os/router accounts list --claude # list enrolled subscription accounts
-npx @weave-os/router login claude           # enroll Claude Pro/Max with PKCE
-npx @weave-os/router login codex            # enroll ChatGPT Pro/Plus device flow
+npx @weave-os/router login claude           # enroll Claude with a one-year login (PKCE)
+npx @weave-os/router login codex            # choose a Codex access token or ChatGPT sign-in
+npx @weave-os/router login codex token      # use a Business/Enterprise Codex access token (hosted: opens Weave)
 npx @weave-os/router status                 # connectivity, native configs, account health
 npx @weave-os/router --opencode            # install for opencode
 npx @weave-os/router --pi                  # install for pi + Loom UI
 npx @weave-os/router --copilot            # install for GitHub Copilot CLI
 npx @weave-os/router --copilot --vscode   # add Weave Router to VS Code Copilot Chat
+npx @weave-os/router --copilot --app      # add Weave Router to the GitHub Copilot app (quit the app first)
 npx @weave-os/router --scope project       # per-repo install; key-bearing config stays out of git
 npx @weave-os/router --local               # self-hosted via docker-compose (localhost:8080)
 npx @weave-os/router --base-url https://router.acme.internal
@@ -139,8 +141,7 @@ Four install targets:
 - **opencode** (`--opencode`) — merges a Responses-format `provider.weave`
   entry backed by `@ai-sdk/openai` into
   `~/.config/opencode/opencode.json` (or `<repo>/opencode.json` with
-  `--scope project`). OpenCode major version 2 is required when the CLI is
-  installed and available on `PATH`. Installation activates `weave/auto` and
+  `--scope project`). Installation activates `weave/auto` and
   parks any prior default model so `off` and uninstall can restore it exactly.
   The installer uses OpenCode's native Responses provider and session headers;
   no plugin is installed. Re-install rewrites only the managed provider and

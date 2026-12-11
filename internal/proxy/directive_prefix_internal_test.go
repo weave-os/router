@@ -36,7 +36,7 @@ func TestForceModelCommand_CodexAckNamesTheDollarForm(t *testing.T) {
 
 	env := forceCommandEnv(t)
 	rec := httptest.NewRecorder()
-	require.NoError(t, (forceModelCommands{svc}).handle(codexCtx("sess-1"), rec, env,
+	require.NoError(t, (forceModelCommands{s: svc}).handle(codexCtx("sess-1"), rec, env,
 		translate.ForceModelResult{Model: "opus"}, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(codexCtx("sess-1")), InstallationID: uuid.New(), SessionKey: DeriveSessionKey(env, "key-1")},
 
 		DeriveSessionKey(env, "key-1"), 10))
@@ -58,7 +58,7 @@ func TestForceModelCommand_ClaudeCodeAckKeepsTheSlashForm(t *testing.T) {
 	rec := httptest.NewRecorder()
 	ctx := context.WithValue(context.Background(), ClientIdentityContextKey{},
 		ClientIdentity{ClientApp: requestcontext.ClientAppClaudeCode})
-	require.NoError(t, (forceModelCommands{svc}).handle(ctx, rec, env,
+	require.NoError(t, (forceModelCommands{s: svc}).handle(ctx, rec, env,
 		translate.ForceModelResult{Model: "opus"}, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(ctx), InstallationID: uuid.New(), SessionKey: DeriveSessionKey(env, "key-1")},
 
 		DeriveSessionKey(env, "key-1"), 10))
@@ -77,7 +77,7 @@ func TestRouterSessionCommand_AnswersSyntheticallyFromRequestIdentity(t *testing
 
 	env := forceCommandEnv(t)
 	rec := httptest.NewRecorder()
-	require.NoError(t, (routerInfoCommands{svc}).session(
+	require.NoError(t, (routerInfoCommands{s: svc}).session(
 		codexCtx("01a08ca1-6f83-7233-9e53-bc6c07d2a805"), rec, env, 10))
 
 	assert.Contains(t, rec.Body.String(), "01a08ca1-6f83-7233-9e53-bc6c07d2a805")

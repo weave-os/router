@@ -16,21 +16,6 @@ import (
 	"github.com/tidwall/sjson"
 )
 
-const maxToolCallIDLen = 64
-
-func clampOpenAIToolCallID(id string) string {
-	if id == "" {
-		return id
-	}
-	cleanID, _ := extractSignatureFromID(id)
-	cleanID = sanitizeToolUseID(cleanID)
-	if len(cleanID) <= maxToolCallIDLen {
-		return cleanID
-	}
-	sum := sha256.Sum256([]byte(cleanID))
-	return "tc_" + hex.EncodeToString(sum[:20])
-}
-
 func hasNonEmptyTools(body []byte) bool {
 	tools := gjson.GetBytes(body, "tools")
 	return tools.Exists() && tools.IsArray() && tools.Get("#").Int() > 0
@@ -162,7 +147,7 @@ func stablePromptCacheKey(body []byte) string {
 
 func (e *RequestEnvelope) buildOpenAIFromOpenAI(opts EmitOptions) ([]byte, error) {
 	ov := resolveOpenAIOverrides(e.body, opts)
-	body, err := e.emitSameFormat(ov)
+	body, err := e.emitChatWithClampedToolCallIDs(ov)
 	if err != nil {
 		return nil, err
 	}
@@ -248,7 +233,7 @@ func (e *RequestEnvelope) buildOpenAIFromAnthropic(opts EmitOptions) ([]byte, pr
 	writeOpenAISystemAndMessagesFromAnthropic(jw, body, opts)
 
 	if r := gjson.GetBytes(body, "stop_sequences"); r.Exists() &&
-		!opts.Capabilities.Supports(router.CapReasoning) {
+		!opts.Capabilities.Supports(router.CapRejectsStopSequences) {
 		jw.Key("stop")
 		jw.Raw(r.Raw)
 	}
@@ -714,17 +699,12 @@ func writeOpenAIToolsFromAnthropic(jw *jsonWriter, body []byte) {
 }
 
 func writeOpenAIMaxTokensFromAnthropic(jw *jsonWriter, body []byte, opts EmitOptions) {
-	r := gjson.GetBytes(body, "max_tokens")
-	val := defaultOutputTokens(opts.TargetModel)
-	if r.Exists() {
-		val = r.Int()
-	}
 	reasoning := opts.Capabilities.Supports(router.CapReasoning)
 	effort := resolveReasoningEffortFor(opts)
 	if toolTurnNeedsExplicitEffortNone(opts, hasNonEmptyTools(body)) {
 		effort = "none"
 	}
-	val = reasoningOutputFloor(val, reasoning && effort != "none")
+	val := anthropicOutputBudget(opts, body, reasoning && effort != "none")
 	val = clampToModelOutputCap(val, opts.TargetModel)
 	if reasoning {
 		jw.Key("max_completion_tokens")

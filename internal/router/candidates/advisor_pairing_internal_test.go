@@ -11,7 +11,7 @@ import (
 
 func TestExcludeAdvisorOutrankingModels_ExcludesModelsTheAdvisorCannotAdvise(t *testing.T) {
 	available := map[string]struct{}{
-		"claude-fable-5-1":  {},
+		"claude-fable-5-2":  {},
 		"claude-fable-5":    {},
 		"claude-opus-5-5":   {},
 		"claude-sonnet-5":   {},
@@ -22,13 +22,13 @@ func TestExcludeAdvisorOutrankingModels_ExcludesModelsTheAdvisorCannotAdvise(t *
 	require.NoError(t, err)
 
 	out, modelsAdvisorCannotAdvise := ExcludeAdvisorOutrankingModels(env, map[string]struct{}{"claude-fable-5": {}}, available)
-	assert.Equal(t, []string{"claude-fable-5", "claude-fable-5-1", "claude-sonnet-4-5"}, modelsAdvisorCannotAdvise,
+	assert.Equal(t, []string{"claude-fable-5", "claude-fable-5-2", "claude-sonnet-4-5"}, modelsAdvisorCannotAdvise,
 		"already-excluded and unranked Claude models are reported so later re-admission keeps them out")
-	assert.Equal(t, map[string]struct{}{"claude-fable-5": {}, "claude-fable-5-1": {}, "claude-sonnet-4-5": {}}, out)
+	assert.Equal(t, map[string]struct{}{"claude-fable-5": {}, "claude-fable-5-2": {}, "claude-sonnet-4-5": {}}, out)
 }
 
 func TestExcludeAdvisorOutrankingModels_NoAdvisorIsNoop(t *testing.T) {
-	available := map[string]struct{}{"claude-fable-5-1": {}, "claude-opus-5-5": {}}
+	available := map[string]struct{}{"claude-fable-5-2": {}, "claude-opus-5-5": {}}
 	env, err := translate.ParseAnthropic([]byte(`{"model":"claude-opus-5-5","messages":[{"role":"user","content":"hi"}],"tools":[{"name":"Bash","input_schema":{"type":"object"}}]}`))
 	require.NoError(t, err)
 
@@ -38,18 +38,18 @@ func TestExcludeAdvisorOutrankingModels_NoAdvisorIsNoop(t *testing.T) {
 }
 
 func TestSafetyExcludedModelsIncludesAdvisorOutranking(t *testing.T) {
-	available := map[string]struct{}{"claude-fable-5-1": {}, "claude-opus-5-5": {}}
+	available := map[string]struct{}{"claude-fable-5-2": {}, "claude-opus-5-5": {}}
 	env, err := translate.ParseAnthropic([]byte(`{"model":"claude-opus-5-5","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"advisor_20260301","name":"advisor","model":"claude-opus-5-5"}]}`))
 	require.NoError(t, err)
 
 	_, advisorOutranking := ExcludeAdvisorOutrankingModels(env, nil, available)
-	assert.Equal(t, map[string]struct{}{"claude-fable-5-1": {}}, SafetyExcludedModels(env, 0, nil, nil, available, advisorOutranking))
+	assert.Equal(t, map[string]struct{}{"claude-fable-5-2": {}}, SafetyExcludedModels(env, 0, nil, nil, available, advisorOutranking))
 }
 
 func TestAdvisorRejectsModel(t *testing.T) {
 	env, err := translate.ParseAnthropic([]byte(`{"model":"claude-opus-5-5","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"advisor_20260301","name":"advisor","model":"claude-opus-5-5"}]}`))
 	require.NoError(t, err)
-	assert.True(t, AdvisorRejectsModel(env, "claude-fable-5-1"))
+	assert.True(t, AdvisorRejectsModel(env, "claude-fable-5-2"))
 	assert.True(t, AdvisorRejectsModel(env, "claude-sonnet-4-5"), "unranked Claude models take no advisor")
 	assert.False(t, AdvisorRejectsModel(env, "claude-opus-5"))
 	assert.False(t, AdvisorRejectsModel(env, "gpt-5.5"))

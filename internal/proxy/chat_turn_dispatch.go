@@ -72,6 +72,7 @@ type chatTurnDispatch struct {
 	isResponses          bool
 	responseSwitch       *responseProtocolSwitch
 	responsesNotices     *requestNoticeStream
+	openAINotices        *requestNoticeStream
 	responsesPreludeBuf  *preludeBuffer
 	preludeBuf           *preludeBuffer
 	sink                 http.ResponseWriter
@@ -169,6 +170,7 @@ func (t *chatTurnDispatch) prepareSinks(ctx, credentialCtx context.Context) (con
 	}
 	t.responsesBody, t.responsesWriter, t.isResponses, t.responseSwitch = prelude.responsesBody, prelude.responsesWriter, prelude.isResponses, prelude.responseSwitch
 	t.responsesNotices, t.responsesPreludeBuf, t.preludeBuf, t.sink, t.makeMarkerSink = prelude.responsesNotices, prelude.responsesPreludeBuf, prelude.preludeBuf, prelude.sink, prelude.makeMarkerSink
+	t.openAINotices = prelude.openAINotices
 
 	t.toolValidator = t.env.ToolValidator()
 	return fundingCtx, nil
@@ -204,7 +206,8 @@ func (t *chatTurnDispatch) dispatchAttempts(ctx, fundingCtx context.Context) (co
 		crossFormat:          &t.crossFormat,
 	}
 	buildProviderAttempt := func(target router.Decision, targetOpts translate.EmitOptions, targetMarker string, fundingCtx context.Context) (dispatch.UpstreamAttempt, error) {
-		return buildChatAttempt(ctx, attemptDeps, target, targetOpts, targetMarker, fundingCtx)
+		targetOpts.StripThinkingHistory = targetOpts.StripThinkingHistory || targetOpts.ModelSwitched
+		return buildChatAttempt(ctx, attemptDeps, target, routingpolicy.WithForcedTurnPlaceholderSignatures(targetOpts, t.routeRes), targetMarker, fundingCtx)
 	}
 
 	t.buildAttempt = t.responseSwitch.wrapBuilder(buildProviderAttempt)
@@ -221,7 +224,7 @@ func (t *chatTurnDispatch) dispatchAttempts(ctx, fundingCtx context.Context) (co
 	}
 	t.rescue = &dispatch.ChatRescue{
 		RescueChain: &dispatch.RescueChain{
-			RescuePorts: rescuePortsFor(t.s), Markers: rescueMarkers{t.s.strategyPorts, t.r.Header, t.routeRes, t.s.credentials.UsageObserver},
+			RescuePorts: rescuePortsFor(t.s), Markers: rescueMarkers{t.s.strategyPorts, t.r.Header, t.routeRes, t.s.credentials.UsageObserver, sessionLeftPlanOf(t.s)},
 			HTTPRequest:      t.r,
 			Log:              t.log,
 			Env:              t.env,
@@ -289,7 +292,7 @@ func (t *chatTurnDispatch) finish(ctx context.Context) (context.Context, error) 
 		promptText: t.promptText, embedInput: t.embedInput, strategy: t.strategy, taskArm: t.taskArm, inboundLastUser: t.inboundLastUser,
 		inboundUserPromptOpenAI: t.inboundUserPromptOpenAI, routeRequest: t.routeRequest, routeRes: t.routeRes, routeMs: t.routeMs, decision: t.decision,
 		tt: t.tt, stickyHit: t.stickyHit, pinTier: t.pinTier, pinAgeSec: t.pinAgeSec, reqPricing: t.reqPricing, actPricing: t.actPricing,
-		effortServed: t.effortServed, fastServed: t.fastServed, contentCap: t.contentCap, marker: t.marker, responsesPreludeBuf: t.responsesPreludeBuf,
+		effortServed: t.effortServed, fastServed: t.fastServed, contentCap: t.contentCap, marker: shownRoutingMarker(t.marker, t.openAINotices, t.responsesNotices), responsesPreludeBuf: t.responsesPreludeBuf,
 		preludeBuf: t.preludeBuf, proxyStart: t.proxyStart, proxyErr: t.proxyErr, crossFormat: t.crossFormat, extractor: t.extractor,
 		respSummary: t.respSummary, nativeRespSummary: t.nativeRespSummary, cyberRefusalSeen: t.cyberRefusalSeen, rescue: t.rescue, winnerIdx: t.winnerIdx,
 		finalProvider: t.finalProvider, proxyMs: proxyMs,

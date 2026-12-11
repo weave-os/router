@@ -299,7 +299,7 @@ func TestForceModelHeader_OverridesHardPin(t *testing.T) {
 	headerReq, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)
 	require.NoError(t, err)
 	headerReq.Header.Set(requestcontext.ForceModelHeader, "opus")
-	_, _, forceErr := svc.applyForceModelHeader(context.Background(), headerReq, uuid.New(), key)
+	_, _, forceErr := svc.applyForceModelHeader(context.Background(), "", headerReq, uuid.New(), key)
 	require.NoError(t, forceErr)
 
 	feats := env.RoutingFeatures()

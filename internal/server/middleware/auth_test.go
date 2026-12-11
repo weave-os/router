@@ -14,6 +14,7 @@ import (
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/flags"
+	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/server/middleware"
@@ -112,6 +113,10 @@ func (r failingCredentialSubjectLookup) GetCredentialSubject(context.Context, st
 	return nil, r.err
 }
 
+func (r failingCredentialSubjectLookup) GetSubscriberForEmail(context.Context, string, string) (string, error) {
+	return "", nil
+}
+
 func (r failingSubscriptionAccountRepository) UpsertSubscriptionAccount(context.Context, auth.CreateSubscriptionAccountParams) (*auth.SubscriptionAccount, auth.SubscriptionUpsertKind, error) {
 	return nil, auth.SubscriptionUpsertUpdated, r.err
 }
@@ -191,6 +196,9 @@ func (fakeInstallationRepository) UpdateAllowedModels(ctx context.Context, exter
 
 func (fakeInstallationRepository) UpdateExcludedProviders(ctx context.Context, externalID, id string, providerNames []string) error {
 	return errors.New("not used")
+}
+func (fakeInstallationRepository) UpdatePreferredProvider(ctx context.Context, externalID, id string, provider string) error {
+	return nil
 }
 
 func (fakeInstallationRepository) UpdateRoutingPreference(ctx context.Context, externalID, id string, qualityWeight *float64) error {
@@ -432,6 +440,43 @@ func TestWithAuthManagedModeKeepsBYOKWhenOptedIn(t *testing.T) {
 		require.Len(t, v, 1)
 		assert.Equal(t, "makora", v[0].Provider)
 		assert.Equal(t, "https://byok.example.com/v1", v[0].BaseURL)
+		c.Status(http.StatusOK)
+	})
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/probe", nil)
+	req.Header.Set(middleware.RouterKeyHeader, routerToken)
+	rr := httptest.NewRecorder()
+	engine.ServeHTTP(rr, req)
+
+	require.Equal(t, http.StatusOK, rr.Code)
+}
+
+func TestWithAuthConcentrateKeyServesMessagesSurface(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const routerToken = "rk_managed_concentrate"
+	hash, prefix, suffix := auth.APITokenFingerprint(routerToken)
+	apiKey := &auth.APIKey{ID: "key-concentrate", InstallationID: "inst-concentrate", KeyHash: hash, KeyPrefix: prefix, KeySuffix: suffix}
+	installation := &auth.Installation{ID: "inst-concentrate", ExternalID: "ext-concentrate", ByokEnabled: true}
+	repo := &fakeAPIKeyRepository{byHash: map[string]fakeKeyRow{
+		hash: {apiKey: apiKey, installation: installation},
+	}}
+	externalRepo := &fakeExternalAPIKeyRepository{byInstallationID: map[string][]*auth.ExternalAPIKey{
+		installation.ID: {{
+			ID: "ext-concentrate", InstallationID: installation.ID, Provider: providers.ProviderConcentrate,
+			Plaintext: []byte("sk-byok"),
+		}},
+	}}
+	svc := auth.NewService(fakeInstallationRepository{}, repo, externalRepo, nil, auth.NoOpAPIKeyCache{}, nil, func() time.Time { return time.Now() })
+
+	engine := gin.New()
+	engine.Use(middleware.WithAuth(svc, true))
+	engine.GET("/probe", func(c *gin.Context) {
+		v, ok := c.Request.Context().Value(credentials.ExternalAPIKeysContextKey{}).([]*auth.ExternalAPIKey)
+		require.True(t, ok)
+		require.Len(t, v, 2)
+		assert.Equal(t, providers.ProviderConcentrate, v[0].Provider)
+		assert.Equal(t, providers.ProviderConcentrateAnthropic, v[1].Provider)
+		assert.Equal(t, "ext-concentrate", v[1].ID)
 		c.Status(http.StatusOK)
 	})
 

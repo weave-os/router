@@ -568,11 +568,11 @@ func runPoolAllowanceMiddleware(t *testing.T, entitlements *stubEntitlements, pr
 	return reached, observed
 }
 
-func TestWithSubscriberAllowance_OwnerlessKeyUsesInstallationPool(t *testing.T) {
+func TestWithSubscriberAllowance_OwnerlessKeyIgnoresInstallationPool(t *testing.T) {
 	entitlements := &stubEntitlements{current: activeSubscriberEntitlement(), found: true}
 	reached, coverage := runPoolAllowanceMiddleware(t, entitlements, func(ctx context.Context) context.Context { return ctx })
 	require.True(t, reached)
-	assert.Equal(t, entitlement.SubscriberID(allowanceSubscriberID), coverage.SubscriberID)
+	assert.Empty(t, coverage.SubscriberID)
 }
 
 func TestWithSubscriberAllowance_InternalTestIgnoresInstallationPool(t *testing.T) {

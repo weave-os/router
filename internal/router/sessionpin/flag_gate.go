@@ -17,6 +17,8 @@ type FullStore interface {
 	TurnStrikeStore
 	RecoveryProbeStore
 	TokenizerCalibrationStore
+	RouteDecisionStore
+	ResponseSessionStore
 }
 
 type flagGatedStore struct {
@@ -155,4 +157,34 @@ func (g flagGatedStore) UpdateTokenizerCalibration(ctx context.Context, sessionK
 		return nil
 	}
 	return g.base.UpdateTokenizerCalibration(ctx, sessionKey, role, expectedStrategy, cal)
+}
+
+func (g flagGatedStore) InsertRouteDecision(ctx context.Context, decision RouteDecision, ttl time.Duration) error {
+	return g.base.InsertRouteDecision(ctx, decision, ttl)
+}
+
+func (g flagGatedStore) ConsumeRouteDecision(ctx context.Context, routeID, installationID uuid.UUID) (RouteDecision, bool, error) {
+	return g.base.ConsumeRouteDecision(ctx, routeID, installationID)
+}
+
+func (g flagGatedStore) CompleteRouteDecision(ctx context.Context, routeID, installationID uuid.UUID) error {
+	return g.base.CompleteRouteDecision(ctx, routeID, installationID)
+}
+
+func (g flagGatedStore) ReleaseRouteDecision(ctx context.Context, routeID, installationID uuid.UUID) error {
+	return g.base.ReleaseRouteDecision(ctx, routeID, installationID)
+}
+
+func (g flagGatedStore) LinkResponseSession(ctx context.Context, installationID uuid.UUID, responseDigest [ResponseDigestLen]byte, sessionKey [SessionKeyLen]byte, ttl time.Duration) error {
+	if !Enabled(ctx) {
+		return nil
+	}
+	return g.base.LinkResponseSession(ctx, installationID, responseDigest, sessionKey, ttl)
+}
+
+func (g flagGatedStore) ResponseSession(ctx context.Context, installationID uuid.UUID, responseDigest [ResponseDigestLen]byte) ([SessionKeyLen]byte, bool, error) {
+	if !Enabled(ctx) {
+		return [SessionKeyLen]byte{}, false, nil
+	}
+	return g.base.ResponseSession(ctx, installationID, responseDigest)
 }

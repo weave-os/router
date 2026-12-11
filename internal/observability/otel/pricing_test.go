@@ -17,7 +17,6 @@ func TestLookup(t *testing.T) {
 	}{
 		// ── Anthropic ──────────────────────────────────────────
 		{name: "claude-fable-5-2", model: "claude-fable-5-2", wantInput: 8.00, wantOutput: 40.00},
-		{name: "claude-fable-5-1", model: "claude-fable-5-1", wantInput: 10.00, wantOutput: 50.00},
 		{name: "claude-fable-5", model: "claude-fable-5", wantInput: 10.00, wantOutput: 50.00},
 		{name: "claude-opus-5-5", model: "claude-opus-5-5", wantInput: 4.00, wantOutput: 20.00},
 		{name: "claude-opus-5", model: "claude-opus-5", wantInput: 5.00, wantOutput: 25.00},
@@ -75,7 +74,7 @@ func TestLookup(t *testing.T) {
 
 		// ── Google Gemini 3.x ──────────────────────────────────
 		{name: "gemini-3-pro-preview", model: "gemini-3-pro-preview", wantInput: 2.00, wantOutput: 8.00},
-		{name: "gemini-3.1-pro-preview", model: "gemini-3.1-pro-preview", wantInput: 2.00, wantOutput: 8.00},
+		{name: "gemini-3.1-pro-preview", model: "gemini-3.1-pro-preview", wantInput: 2.00, wantOutput: 12.00},
 		{name: "gemini-3-flash-preview", model: "gemini-3-flash-preview", wantInput: 0.50, wantOutput: 2.00},
 		{name: "gemini-3.1-flash-lite-preview", model: "gemini-3.1-flash-lite-preview", wantInput: 0.10, wantOutput: 0.40},
 		{name: "gemini-3.6-flash", model: "gemini-3.6-flash", wantInput: 1.50, wantOutput: 7.50},
@@ -83,7 +82,8 @@ func TestLookup(t *testing.T) {
 		{name: "gemini-3.7-flash", model: "gemini-3.7-flash", wantInput: 1.50, wantOutput: 7.50},
 		{name: "gemini-3.8-flash", model: "gemini-3.8-flash", wantInput: 1.50, wantOutput: 7.50},
 		{name: "gemini-4-neon", model: "gemini-4-neon", wantInput: 3.00, wantOutput: 15.00},
-		{name: "gemini-4-carbon", model: "gemini-4-carbon", wantInput: 2.00, wantOutput: 10.00},
+		{name: "gemini-4-carbon", model: "gemini-4-carbon", wantInput: 4.00, wantOutput: 20.00},
+		{name: "gemini-4-argon", model: "gemini-4-argon", wantInput: 4.00, wantOutput: 20.00},
 		{name: "gemini-4-hydrogen", model: "gemini-4-hydrogen", wantInput: 1.50, wantOutput: 7.50},
 
 		// ── Google Gemini 2.x (legacy) ─────────────────────────

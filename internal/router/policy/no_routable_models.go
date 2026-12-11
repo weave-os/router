@@ -6,6 +6,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"weave-os/router/internal/router"
 )
 
 var ErrNoRoutableModels = errors.New("policy: configuration leaves no routable model")
@@ -23,6 +25,13 @@ var ErrImageLimitExceeded = fmt.Errorf(
 
 func IsRequestLimitRejection(err error) bool {
 	return errors.Is(err, ErrContextWindowExceeded) || errors.Is(err, ErrImageLimitExceeded)
+}
+
+func IsPolicyRejection(err error) bool {
+	return IsRequestLimitRejection(err) ||
+		errors.Is(err, ErrNoRoutableModels) ||
+		errors.Is(err, ErrNoEligibleArm) ||
+		router.IsRoutingRejection(err)
 }
 
 func emptyCandidateError(diagnostics []Diagnostic) error {

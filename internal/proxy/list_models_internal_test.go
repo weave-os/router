@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"net/http"
 	"testing"
 
 	"weave-os/router/internal/conversation"
@@ -23,7 +24,7 @@ func forceableByID(models []conversation.ForceableModel) map[string]conversation
 }
 
 func forceableModels(ctx context.Context, svc *Service) []conversation.ForceableModel {
-	return conversation.ListForceableModels(ctx, forceModelNames(), forceModelResolver{svc})
+	return conversation.ListForceableModels(ctx, forceModelNames(), forceModelResolver{s: svc})
 }
 
 // The listing is judged by the same check /force-model applies, so a model the
@@ -63,4 +64,21 @@ func TestForceableModels_ShorthandsResolveToTheirRow(t *testing.T) {
 		}
 	}
 	assert.Contains(t, forceableByID(models)[routingpolicy.ForceModelAliases["opus"]].Shorthands, "opus")
+}
+
+// /list-models marks a model refused when this request cannot reach its
+// provider, matching what /force-model would answer.
+func TestForceableModels_MarksModelsThisRequestCannotReach(t *testing.T) {
+	svc := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, nil, false,
+		providers.ProviderOpenAI, "gpt-5.4", nil)).
+		WithDeploymentKeyedProviders(keyed(providers.ProviderOpenAI))
+
+	models := forceableByID(conversation.ListForceableModels(context.Background(), forceModelNames(),
+		forceModelResolver{s: svc, surface: providers.ProviderOpenAI, headers: http.Header{}}))
+
+	require.Contains(t, models, "gpt-5.4")
+	assert.False(t, models["gpt-5.4"].Refused)
+	require.Contains(t, models, "claude-opus-5-5")
+	require.True(t, models["claude-opus-5-5"].Refused)
+	assert.Contains(t, models["claude-opus-5-5"].RefusalReason, "can't reach")
 }

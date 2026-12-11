@@ -88,3 +88,29 @@ func TestInstallationRouteRateLimitSkipsWithoutLimitOrDefault(t *testing.T) {
 		}
 	}
 }
+
+func TestInstallationRouteUsageRateLimitUsesItsOwnBucket(t *testing.T) {
+	at := time.Date(2026, 1, 1, 12, 0, 50, 0, time.UTC)
+	limiter := ratelimit.NewSharedLimiter(&countingWindowStore{counts: map[time.Time]int64{}}, func() time.Time { return at }, nil)
+	perMinute := 1
+	installation := &auth.Installation{ID: "11111111-1111-1111-1111-111111111111", RouteRequestsPerMinute: &perMinute}
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	setInstallation := func(c *gin.Context) { c.Set(ctxKeyInstallation, installation) }
+	ok := func(c *gin.Context) { c.Status(http.StatusOK) }
+	engine.POST("/v1/route", setInstallation, WithInstallationRouteRateLimit(limiter, 1000), ok)
+	engine.POST("/v1/route/usage", setInstallation, WithInstallationRouteUsageRateLimit(limiter, 1000), ok)
+	post := func(path string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, nil))
+		return rec
+	}
+
+	require.Equal(t, http.StatusOK, post("/v1/route").Code)
+	require.Equal(t, http.StatusTooManyRequests, post("/v1/route").Code)
+	require.Equal(t, http.StatusOK, post("/v1/route/usage").Code, "usage callbacks must not spend the routing budget")
+	limited := post("/v1/route/usage")
+	require.Equal(t, http.StatusTooManyRequests, limited.Code)
+	assert.NotEmpty(t, limited.Header().Get("Retry-After"))
+	assert.Contains(t, limited.Body.String(), `"code":"rate_limited","message":"Installation route usage limit exceeded. Retry after `)
+}

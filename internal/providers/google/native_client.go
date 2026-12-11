@@ -19,6 +19,18 @@ import (
 
 const NativeBaseURL = "https://generativelanguage.googleapis.com"
 
+const DefaultResponseHeaderTimeout = 120 * time.Second
+
+var responseHeaderTimeout = DefaultResponseHeaderTimeout
+
+type Config struct {
+	ResponseHeaderTimeout time.Duration
+}
+
+func Configure(cfg Config) {
+	responseHeaderTimeout = cfg.ResponseHeaderTimeout
+}
+
 type NativeClient struct {
 	apiKey           string
 	baseURL          string
@@ -36,8 +48,14 @@ func NewNativeClient(apiKey, baseURL string) *NativeClient {
 		apiKey:           apiKey,
 		baseURL:          baseURL,
 		cloudCodeBaseURL: CloudCodeBaseURL,
-		http:             httputil.NewClient(httputil.NewTransport(5*time.Second, 5*time.Second)),
+		http:             httputil.NewClient(httputil.NewTransportWithResponseHeaderTimeout(5*time.Second, 5*time.Second, responseHeaderTimeout)),
 	}
+}
+
+func NewNativeClientWithResponseHeaderTimeout(apiKey, baseURL string, timeout time.Duration) *NativeClient {
+	c := NewNativeClient(apiKey, baseURL)
+	c.http = httputil.NewClient(httputil.NewTransportWithResponseHeaderTimeout(5*time.Second, 5*time.Second, timeout))
+	return c
 }
 
 func (c *NativeClient) SupportsSubscriptions() bool { return true }

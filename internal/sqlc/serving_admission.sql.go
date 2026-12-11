@@ -70,7 +70,7 @@ func (q *Queries) GetServingConversationLock(ctx context.Context, admissionLockK
 }
 
 const getServingCredentialForAdmission = `-- name: GetServingCredentialForAdmission :one
-SELECT id, credential_subject_id, scope
+SELECT id, credential_subject_id, retired_credential_subject_id, scope
 FROM router.model_router_api_keys
 WHERE id = $1::uuid AND installation_id = $2::uuid AND deleted_at IS NULL
 FOR SHARE
@@ -82,21 +82,27 @@ type GetServingCredentialForAdmissionParams struct {
 }
 
 type GetServingCredentialForAdmissionRow struct {
-	ID                  uuid.UUID
-	CredentialSubjectID pgtype.UUID
-	Scope               string
+	ID                         uuid.UUID
+	CredentialSubjectID        pgtype.UUID
+	RetiredCredentialSubjectID pgtype.UUID
+	Scope                      string
 }
 
 // Read the credential again after authentication so cache staleness cannot bypass revocation.
 //
-//	SELECT id, credential_subject_id, scope
+//	SELECT id, credential_subject_id, retired_credential_subject_id, scope
 //	FROM router.model_router_api_keys
 //	WHERE id = $1::uuid AND installation_id = $2::uuid AND deleted_at IS NULL
 //	FOR SHARE
 func (q *Queries) GetServingCredentialForAdmission(ctx context.Context, arg GetServingCredentialForAdmissionParams) (GetServingCredentialForAdmissionRow, error) {
 	row := q.db.QueryRow(ctx, getServingCredentialForAdmission, arg.APIKeyID, arg.InstallationID)
 	var i GetServingCredentialForAdmissionRow
-	err := row.Scan(&i.ID, &i.CredentialSubjectID, &i.Scope)
+	err := row.Scan(
+		&i.ID,
+		&i.CredentialSubjectID,
+		&i.RetiredCredentialSubjectID,
+		&i.Scope,
+	)
 	return i, err
 }
 

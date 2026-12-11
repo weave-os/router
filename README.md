@@ -14,6 +14,9 @@ Anthropic, OpenAI, and Gemini APIs, so you can use it with coding tools or your
 own application. You can use the hosted router or run it yourself with your own
 provider keys. For the best experience, use the managed router hosted by Weave.
 
+> [!TIP]
+> Want to use the router to get the most out of open source models for $10/month? Try [Weave Max](https://weavemax.com), first month free!
+
 The router uses an HMM classifier policy to choose from enabled models.
 It supports streaming, tool calls, and vision.
 
@@ -49,6 +52,22 @@ what changes for each tool, project-level setup, and all available options.
 For client-specific setup, connection checks, switching back, and uninstall, see the
 [Router quickstart](https://weaveos.com/router/quickstart), [Claude Code guide](https://weaveos.com/router/claude-code),
 and [Codex CLI guide](https://weaveos.com/router/codex).
+
+### FreeHand (bring your own harness)
+
+Set `WEAVE_ROUTER_API_KEY` to a Weave Router routing key (`rk_…`) and use
+FreeHand's OpenAI Responses provider. No separate FreeHand login is required.
+
+```bash
+freehand --provider openai-responses \
+  --api-base https://router.weaveos.com/v1 \
+  --api-key-env WEAVE_ROUTER_API_KEY \
+  --model weave-auto
+```
+
+For self-hosted setups, use your router's URL ending in `/v1`. FreeHand can
+run shell commands without confirmation; use a sandbox with no unrelated
+credentials for untrusted workspaces or prompts.
 
 ## Run it yourself
 
@@ -136,8 +155,9 @@ Compose runs an emulator locally.
 ## API
 
 The router accepts Anthropic Messages (`/v1/messages`), OpenAI Chat Completions
-(`/v1/chat/completions`), and Gemini requests (`/v1beta/models/:action`). To
-inspect a routing decision without sending a request to a model, use
+(`/v1/chat/completions`), OpenAI Responses (`/v1/responses`), and Gemini requests
+(`/v1beta/models/:action`). To inspect a routing decision without sending a
+request to a model, use
 `POST /v1/route`. The [endpoint reference](docs/ENDPOINTS.md) covers health
 checks, response costs, and the other endpoints.
 

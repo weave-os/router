@@ -115,3 +115,101 @@ func TestOrderedBindingsExcludedPrimaryWithNoBindingsHasNoWalk(t *testing.T) {
 	})
 	assert.Nil(t, got)
 }
+
+func TestOrderedBindingsCustomerKeyedPrimaryFailsOverToDeploymentKey(t *testing.T) {
+	req := dispatch.BindingRequest{
+		Decision:                 router.Decision{Model: multiBindingModel, Provider: providers.ProviderFireworks},
+		DeploymentKeyedProviders: keyed(providers.ProviderOpenRouter),
+		CustomerKeyedProviders:   keyed(providers.ProviderFireworks),
+	}
+	assert.Equal(t, []string{providers.ProviderFireworks, providers.ProviderOpenRouter}, providersOf(dispatch.OrderedBindings(req)))
+	assert.Equal(t, keyed(providers.ProviderOpenRouter), req.DeploymentKeyedProviders, "the keyed set must not be mutated")
+}
+
+func TestOrderedBindingsCustomerKeyedAlternativesPrecedeDeploymentKeys(t *testing.T) {
+	req := dispatch.BindingRequest{
+		Decision:                 router.Decision{Model: "moonshotai/kimi-k3", Provider: providers.ProviderOpenRouter},
+		DeploymentKeyedProviders: keyed(providers.ProviderFireworks),
+		CustomerKeyedProviders:   keyed(providers.ProviderOpenRouter, providers.ProviderWafer),
+	}
+	assert.Equal(t, []string{providers.ProviderOpenRouter, providers.ProviderWafer, providers.ProviderFireworks}, providersOf(dispatch.OrderedBindings(req)))
+}
+
+func TestOrderedBindingsForcedTurnReachesForceModelOnlyBinding(t *testing.T) {
+	req := dispatch.BindingRequest{
+		Decision:                 router.Decision{Model: router.ModelGemini4Neon, Provider: providers.ProviderOpenRouter},
+		DeploymentKeyedProviders: keyed(providers.ProviderOpenRouter),
+		UserForced:               true,
+	}
+	got := dispatch.OrderedBindings(req)
+	require.NotEmpty(t, got)
+	assert.Equal(t, providers.ProviderOpenRouter, got[0].Provider)
+	assert.Equal(t, "google/gemini-4-neon", got[0].UpstreamID)
+
+	req.UserForced = false
+	req.ForceModel = true
+	got = dispatch.OrderedBindings(req)
+	require.Len(t, got, 1)
+	assert.Equal(t, providers.ProviderOpenRouter, got[0].Provider)
+	assert.Equal(t, "google/gemini-4-neon", got[0].UpstreamID)
+}
+
+func TestOrderedBindingsUnforcedTurnSkipsForceModelOnlyFallbacks(t *testing.T) {
+	got := dispatch.OrderedBindings(dispatch.BindingRequest{
+		Decision:                 router.Decision{Model: router.ModelGemini4Neon, Provider: providers.ProviderGoogle},
+		DeploymentKeyedProviders: keyed(providers.ProviderOpenRouter),
+	})
+	assert.Equal(t, []string{providers.ProviderGoogle}, providersOf(got), "unforced failover must not reach the force-only OpenRouter binding")
+}
+
+func TestOrderedBindingsWithoutKeyedSetHydratesCatalogBinding(t *testing.T) {
+	got := dispatch.OrderedBindings(dispatch.BindingRequest{
+		Decision:   router.Decision{Model: router.ModelGemini4Neon, Provider: providers.ProviderOpenRouter},
+		ForceModel: true,
+	})
+	require.Len(t, got, 1)
+	assert.Equal(t, "google/gemini-4-neon", got[0].UpstreamID)
+
+	unforced := dispatch.OrderedBindings(dispatch.BindingRequest{
+		Decision: router.Decision{Model: router.ModelGemini4Neon, Provider: providers.ProviderOpenRouter},
+	})
+	assert.Empty(t, unforced, "an unforced decision must never reach the force-only binding")
+}
+
+func TestOrderedBindingsPreferredProviderAdmitsOverflowBinding(t *testing.T) {
+	keyed := map[string]struct{}{providers.ProviderAnthropic: {}, providers.ProviderOpenRouter: {}}
+
+	unpreferred := dispatch.OrderedBindings(dispatch.BindingRequest{
+		Decision:                 router.Decision{Model: "claude-haiku-4-5", Provider: providers.ProviderAnthropic},
+		DeploymentKeyedProviders: keyed,
+	})
+	require.NotEmpty(t, unpreferred)
+	for _, binding := range unpreferred {
+		assert.NotEqual(t, providers.ProviderOpenRouter, binding.Provider, "overflow-only bindings stay out of failover without a preference")
+	}
+
+	preferred := dispatch.OrderedBindings(dispatch.BindingRequest{
+		Decision:                 router.Decision{Model: "claude-haiku-4-5", Provider: providers.ProviderOpenRouter},
+		DeploymentKeyedProviders: keyed,
+		PreferredProvider:        providers.ProviderOpenRouter,
+	})
+	require.NotEmpty(t, preferred)
+	assert.Equal(t, providers.ProviderOpenRouter, preferred[0].Provider)
+	assert.Equal(t, "anthropic/claude-haiku-4.5", preferred[0].UpstreamID)
+}
+
+func TestOrderedBindingsPreferredOverflowJoinsFailoverForAnthropicDecision(t *testing.T) {
+	keyed := map[string]struct{}{providers.ProviderAnthropic: {}, providers.ProviderOpenRouter: {}}
+
+	bindings := dispatch.OrderedBindings(dispatch.BindingRequest{
+		Decision:                 router.Decision{Model: "claude-haiku-4-5", Provider: providers.ProviderAnthropic},
+		DeploymentKeyedProviders: keyed,
+		PreferredProvider:        providers.ProviderOpenRouter,
+	})
+	require.NotEmpty(t, bindings)
+	providers := make([]string, 0, len(bindings))
+	for _, binding := range bindings {
+		providers = append(providers, binding.Provider)
+	}
+	assert.Contains(t, providers, "openrouter", "the preferred overflow binding joins the failover walk for a direct-provider decision")
+}

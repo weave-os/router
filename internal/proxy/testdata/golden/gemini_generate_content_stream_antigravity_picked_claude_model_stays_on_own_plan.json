@@ -1,0 +1,209 @@
+{
+  "requests": [
+    {
+      "ingress": "gemini_generate_content",
+      "stream": true,
+      "routing_decisions": [],
+      "dispatch_attempts": [
+        {
+          "provider": "anthropic",
+          "wire_model": "claude-opus-5-5",
+          "credential_source": "subscription",
+          "credential": {
+            "label": "subscription_context",
+            "source": "subscription",
+            "oauth": true
+          },
+          "outbound_body": {
+            "max_tokens": 256,
+            "messages": [
+              {
+                "content": [
+                  {
+                    "text": "Say hi",
+                    "type": "text"
+                  }
+                ],
+                "role": "user"
+              },
+              {
+                "content": "hello",
+                "role": "assistant"
+              },
+              {
+                "content": [
+                  {
+                    "cache_control": {
+                      "type": "ephemeral"
+                    },
+                    "text": "Weather in Paris?",
+                    "type": "text"
+                  }
+                ],
+                "role": "user"
+              }
+            ],
+            "model": "claude-opus-5-5",
+            "stream": true,
+            "system": [
+              {
+                "cache_control": {
+                  "type": "ephemeral"
+                },
+                "text": "Be brief.",
+                "type": "text"
+              }
+            ],
+            "temperature": 0.2,
+            "tools": [
+              {
+                "input_schema": {
+                  "properties": {
+                    "city": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "name": "get_weather"
+              }
+            ]
+          },
+          "outcome": "ok"
+        }
+      ],
+      "attempt_events": [
+        {
+          "Diagnosis": {
+            "BodyTranslated": true
+          },
+          "Outcome": "served",
+          "Provenance": {
+            "PolicyID": "main-gemini-generate-content",
+            "PolicyRevision": "3",
+            "Purpose": "gemini_generate_content",
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
+          },
+          "Target": {
+            "CatalogID": "claude-opus-5-5",
+            "Provider": "anthropic",
+            "UpstreamID": "claude-opus-5-5"
+          }
+        }
+      ],
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "text/event-stream",
+          "X-Router-Context-Estimate-Kind": "approximate",
+          "X-Router-Context-Estimate-Tokens": "110",
+          "X-Router-Context-Output-Reserve-Tokens": "8000",
+          "X-Router-Context-Version": "1",
+          "X-Router-Context-Window": "1000000",
+          "X-Router-Decision": "cluster_argmax",
+          "X-Router-Model": "claude-opus-5-5",
+          "X-Router-Provider": "anthropic"
+        },
+        "events": [
+          {
+            "data": {
+              "candidates": [
+                {
+                  "content": {
+                    "parts": [
+                      {
+                        "text": "picked claude"
+                      }
+                    ],
+                    "role": "model"
+                  },
+                  "index": 0
+                }
+              ],
+              "modelVersion": "claude-opus-5-5"
+            }
+          },
+          {
+            "data": {
+              "candidates": [
+                {
+                  "content": {
+                    "parts": [
+                      {
+                        "text": ""
+                      }
+                    ],
+                    "role": "model"
+                  },
+                  "finishReason": "STOP",
+                  "index": 0
+                }
+              ],
+              "modelVersion": "claude-opus-5-5",
+              "usageMetadata": {
+                "candidatesTokenCount": 7,
+                "promptTokenCount": 12,
+                "totalTokenCount": 19
+              }
+            }
+          }
+        ]
+      },
+      "billing": [
+        {
+          "APIKeyID": "golden-key",
+          "EntryType": "inference",
+          "FeeEntryType": "byok_fee",
+          "NotionalCostMicros": 188,
+          "OrganizationID": "golden-org",
+          "RouterModel": "claude-opus-5-5"
+        }
+      ],
+      "telemetry": [
+        {
+          "APIKeyID": "golden-key",
+          "ActualInputCostUSD": 0.000048,
+          "ActualOutputCostUSD": 0.00014,
+          "CaptureMode": "off",
+          "ClientApp": "antigravity",
+          "ContextSnapshot": {
+            "context_window": 1000000,
+            "estimate_kind": "approximate",
+            "estimate_tokens": 110,
+            "output_reserve_tokens": 8000,
+            "request_id": "\u003cuuid\u003e",
+            "requested_model": "claude-opus-5-5",
+            "served_model": "claude-opus-5-5",
+            "version": 1
+          },
+          "CredentialKeyPrefix": "sk-ant-o",
+          "CredentialKeySuffix": "tion",
+          "CredentialSource": "subscription",
+          "DecisionModel": "claude-opus-5-5",
+          "DecisionProvider": "anthropic",
+          "DecisionReason": "cluster_argmax",
+          "EmbedInput": "only_user_message",
+          "EstimatedInputTokens": 10,
+          "FinalModelFamily": "claude-opus",
+          "InputTokens": 12,
+          "InstallationID": "00000000-0000-4000-8000-000000000001",
+          "IntendedModelFamily": "claude-opus",
+          "OutputTokens": 7,
+          "PinTier": "miss",
+          "RequestedInputCostUSD": 0.000048,
+          "RequestedModel": "claude-opus-5-5",
+          "RequestedOutputCostUSD": 0.00014,
+          "Role": "default_high",
+          "SelectionTrace": {
+            "served_group": ""
+          },
+          "SpanType": "router.upstream",
+          "TurnType": "main_loop",
+          "UpstreamStatusCode": 200,
+          "UserPrompt": true
+        }
+      ]
+    }
+  ],
+  "scenario": "gemini_generate_content_stream_antigravity_picked_claude_model_stays_on_own_plan"
+}

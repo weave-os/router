@@ -385,7 +385,7 @@ func routeEngine(svc *proxy.Service) *gin.Engine {
 		c.Request = c.Request.WithContext(flags.WithOverrides(c.Request.Context(), overrides))
 		c.Next()
 	})
-	engine.POST("/v1/route", anthropicapi.RouteHandler(svc))
+	engine.POST("/v1/route", anthropicapi.RouteHandler(svc, nil, compactRouteModelName))
 	return engine
 }
 

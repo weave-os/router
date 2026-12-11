@@ -3,6 +3,7 @@ package proxy
 import (
 	"context"
 	"log/slog"
+	"net/http"
 
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
@@ -23,7 +24,7 @@ func reloadUsageBypassSession(ctx context.Context, s *Service, strategy router.S
 	applySwitchHistory(routeRes, pin, loadSwitchHistory(ctx, s.strategyPorts, sessionPins, sessionKey, role), routingpolicy.NewForceModelPins(s.pinStore, s.clock.Now).LoadHistory(ctx, sessionKey, role))
 }
 
-func rerouteAfterUsageBypass(ctx context.Context, s *Service, log *slog.Logger, strategy router.Strategy, req router.Request, routeRes *routingpolicy.TurnRoute) error {
+func rerouteAfterUsageBypass(ctx context.Context, s *Service, log *slog.Logger, strategy router.Strategy, req router.Request, header http.Header, routeRes *routingpolicy.TurnRoute) error {
 	rerouteCtx, rerouteSpan := spans.StartRoutingSpan(ctx, strategy, req)
 	decision, err := s.routeFor(rerouteCtx, strategy, req)
 	spans.FinishRoutingSpan(rerouteSpan, decision, err)
@@ -33,5 +34,6 @@ func rerouteAfterUsageBypass(ctx context.Context, s *Service, log *slog.Logger, 
 	}
 	routeRes.Decision, routeRes.UserForced = decision, false
 	routeRes.Fresh = decision
+	preferCustomerKeyProvider(ctx, log, header, routeRes, nil)
 	return nil
 }

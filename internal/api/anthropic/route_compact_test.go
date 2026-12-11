@@ -2,6 +2,7 @@ package anthropic_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -9,12 +10,16 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	anthropicapi "weave-os/router/internal/api/anthropic"
+	"weave-os/router/internal/auth"
+	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 )
 
@@ -31,7 +36,7 @@ func compactRouteEngine(fake *fakeRouter, routeModels string) *gin.Engine {
 		c.Request = c.Request.WithContext(flags.WithOverrides(c.Request.Context(), overrides))
 		c.Next()
 	})
-	engine.POST("/v1/route", anthropicapi.RouteHandler(newTestService(fake, "", nil)))
+	engine.POST("/v1/route", anthropicapi.RouteHandler(newTestService(fake, "", nil), nil, compactRouteModelName))
 	return engine
 }
 
@@ -67,6 +72,16 @@ func TestRouteHandler_CompactOmitsEmptyEffort(t *testing.T) {
 	assert.Equal(t, map[string]any{"model": "claude-sonnet-5-5"}, got)
 }
 
+func TestRouteHandler_CompactMatchesDisabledThinkingExactly(t *testing.T) {
+	decision := router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-5-5", Effort: "high"}
+	body := `{"model":"weave-auto","max_tokens":16,"thinking":{"type":"Disabled"},"messages":[{"role":"user","content":"hi"}]}`
+
+	status, got := serveCompactRoute(t, &fakeRouter{decision: decision}, body)
+
+	require.Equal(t, http.StatusOK, status)
+	assert.Equal(t, map[string]any{"model": "claude-sonnet-5-5", "effort": "high"}, got)
+}
+
 func TestRouteHandler_CompactMapsThinkingOffToTheModelsMode(t *testing.T) {
 	decision := router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-5-5", Effort: "max"}
 	body := `{"model":"weave-auto","max_tokens":16,"thinking":{"type":"disabled"},"messages":[{"role":"user","content":"hi"}]}`
@@ -82,7 +97,7 @@ func TestRouteHandler_CompactRefusesModelsOutsideTheContract(t *testing.T) {
 		{Provider: providers.ProviderOpenAI, Model: "gpt-5", Effort: "high"},
 		{Provider: providers.ProviderAnthropic, Model: "claude-opus-4-8", Effort: "high"},
 	} {
-		status, got := serveCompactRoute(t, &fakeRouter{decision: decision}, compactRouteBody)
+		status, got := serveCompactRouteForModels(t, &fakeRouter{decision: decision}, "claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5", compactRouteBody)
 
 		require.Equal(t, http.StatusServiceUnavailable, status, decision.Model)
 		errObj, ok := got["error"].(map[string]any)
@@ -129,7 +144,7 @@ func TestRouteHandler_FullIsTheDefault(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
 	decision := router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-opus-5-5", Effort: "high", Reason: "hard_task"}
-	engine.POST("/v1/route", anthropicapi.RouteHandler(newTestService(&fakeRouter{decision: decision}, "", nil)))
+	engine.POST("/v1/route", anthropicapi.RouteHandler(newTestService(&fakeRouter{decision: decision}, "", nil), nil, compactRouteModelName))
 	rec := httptest.NewRecorder()
 
 	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/route", bytes.NewReader([]byte(validAnthropicBody))))
@@ -143,6 +158,15 @@ func TestRouteHandler_CompactRoutingFailureIsNoDecision(t *testing.T) {
 
 	require.Equal(t, http.StatusServiceUnavailable, status)
 	assert.Equal(t, map[string]any{"error": map[string]any{"code": "no_decision", "message": "Routing failed."}}, got)
+}
+
+func TestRouteHandler_CompactWeaveCreditsDisabledIsRefusal(t *testing.T) {
+	status, got := serveCompactRoute(t, &fakeRouter{err: credentials.ErrWeaveCreditsDisabled}, compactRouteBody)
+
+	require.Equal(t, http.StatusPaymentRequired, status)
+	errObj, ok := got["error"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "weave_credits_disabled", errObj["code"])
 }
 
 func TestRouteHandler_CompactInvalidKnobsIsInvalidRequest(t *testing.T) {
@@ -184,7 +208,7 @@ func TestRouteHandler_CompactRejectsRequestsWithoutARoutingDecisionInput(t *test
 }
 
 func TestRouteHandler_CompactAcceptsEachRoutingModel(t *testing.T) {
-	for _, model := range []string{"weave-auto", "weave-auto-efficient", "weave-auto-beta"} {
+	for _, model := range []string{"auto", "weave-auto", "weave-auto-efficient", "weave-auto-beta"} {
 		body := `{"model":"` + model + `","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`
 
 		status, got := serveCompactRoute(t, &fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-haiku-5-5"}}, body)
@@ -197,10 +221,72 @@ func TestRouteHandler_CompactAcceptsEachRoutingModel(t *testing.T) {
 func TestRouteHandler_FullStillRoutesConcreteModels(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
-	engine.POST("/v1/route", anthropicapi.RouteHandler(newTestService(&fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-opus-5-5"}}, "", nil)))
+	engine.POST("/v1/route", anthropicapi.RouteHandler(newTestService(&fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-opus-5-5"}}, "", nil), nil, compactRouteModelName))
 	rec := httptest.NewRecorder()
 
 	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/route", bytes.NewReader([]byte(validAnthropicBody))))
 
 	require.Equal(t, http.StatusOK, rec.Code)
+}
+
+type capturingAnthropicRouter struct {
+	userID      string
+	callerEmail string
+	result      router.RouteResult
+}
+
+func (c *capturingAnthropicRouter) RouteAnthropicRequest(ctx context.Context, _ []byte, _ http.Header) (router.RouteResult, error) {
+	c.userID = auth.UserIDFrom(ctx)
+	c.callerEmail = requestcontext.CallerFrom(ctx).Email
+	return c.result, nil
+}
+
+func TestRouteHandler_ResolvesRouterUserForTelemetry(t *testing.T) {
+	users := &countingUserRepository{}
+	authSvc := auth.NewService(nil, nil, nil, users, nil, nil, nil)
+	capture := &capturingAnthropicRouter{result: router.RouteResult{Decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-5-5"}, DecisionModels: []string{"claude-sonnet-5-5"}}}
+
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	engine.Use(func(c *gin.Context) {
+		c.Set("router_installation", &auth.Installation{ID: uuid.NewString()})
+		c.Set("router_api_key", &auth.APIKey{ID: "key-1"})
+		c.Request = c.Request.WithContext(flags.WithOverrides(c.Request.Context(), flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionFormat: string(flags.RouteDecisionFormatCompact)}}))
+		c.Next()
+	})
+	engine.POST("/v1/route", anthropicapi.RouteHandler(capture, authSvc, compactRouteModelName))
+
+	body := `{"model":"weave-auto","messages":[{"role":"user","content":"hi"}],"metadata":{"user_id":"{\"email\":\"engineer@example.com\"}"}}`
+	rec := httptest.NewRecorder()
+	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/route", bytes.NewReader([]byte(body))))
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, 1, users.upserts)
+	assert.Equal(t, "unexpected", capture.userID)
+	assert.Equal(t, "engineer@example.com", capture.callerEmail)
+}
+
+func TestRouteHandler_UpstreamGatewayStripsEndUserMetadata(t *testing.T) {
+	users := &countingUserRepository{}
+	authSvc := auth.NewService(nil, nil, nil, users, nil, nil, nil)
+	capture := &capturingAnthropicRouter{result: router.RouteResult{Decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-5-5"}, DecisionModels: []string{"claude-sonnet-5-5"}}}
+
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	engine.Use(func(c *gin.Context) {
+		ctx := requestcontext.WithUpstreamGateway(c.Request.Context(), requestcontext.UpstreamGatewaySession{Asserted: "gw-session"}, nil)
+		ctx = flags.WithOverrides(ctx, flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionFormat: string(flags.RouteDecisionFormatCompact)}})
+		c.Set("router_installation", &auth.Installation{ID: uuid.NewString()})
+		c.Set("router_api_key", &auth.APIKey{ID: "key-1"})
+		c.Request = c.Request.WithContext(ctx)
+		c.Next()
+	})
+	engine.POST("/v1/route", anthropicapi.RouteHandler(capture, authSvc, compactRouteModelName))
+
+	body := `{"model":"weave-auto","messages":[{"role":"user","content":"hi"}],"metadata":{"user_id":"{\"email\":\"victim@example.com\"}"}}`
+	rec := httptest.NewRecorder()
+	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/route", bytes.NewReader([]byte(body))))
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Empty(t, capture.callerEmail)
 }

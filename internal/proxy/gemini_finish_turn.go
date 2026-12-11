@@ -106,7 +106,8 @@ func recordGeminiUpstream(ctx context.Context, s *Service, t *geminiFinishedTurn
 		},
 	})
 	respBody, respTrunc := capturedResponse(t.contentCap)
-	s.recordCallLog(ctx, geminiUpstreamBuilder.Build(), t.routeMs, t.proxyErr, t.body, respBody, respTrunc)
+	callLogBase := append(geminiUpstreamBuilder.Build(), workMetadataAttrs(ctx, t.facts.Headers)...)
+	s.recordCallLog(ctx, callLogBase, t.routeMs, t.proxyErr, t.body, respBody, respTrunc)
 	telemetry.Flush(ctx)
 
 	s.recordTurnUsage(ctx, withServedCacheWriteTTL(t.routeRes, t.extractor), t.finalProvider, t.decision.ServedIdentity(), usage.in, usage.out, usage.cacheCreation, usage.cacheRead, t.extractor.OutputLimitReached())
