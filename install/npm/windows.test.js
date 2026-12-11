@@ -196,7 +196,7 @@ test("native Copilot install adds weave/auto beside existing providers and unins
 
 test("uninstalling an absent target does not create configuration files", async () => {
   const emptyHome = path.join(temporaryHome, "empty");
-  for (const target of ["claude", "codex", "opencode", "pi", "copilot"]) await runInstallerAt(emptyHome, ["--uninstall", `--${target}`]);
+  for (const target of ["claude", "codex", "opencode", "pi", "copilot", "antigravity"]) await runInstallerAt(emptyHome, ["--uninstall", `--${target}`]);
   assert.equal(fs.existsSync(emptyHome), false);
 });
 
@@ -483,4 +483,176 @@ test("native installer rejects a non-http return URL and a return URL on uninsta
   await assert.rejects(runInstaller("--claude", "--non-interactive", "--base-url", baseUrl, "--return-url", "javascript:alert(1)"), (error) => error.stderr.includes("http:// or https://"));
   await assert.rejects(runInstaller("--claude", "--uninstall", "--return-url", "https://app.example.test"), (error) => error.stderr.includes("only for install"));
   await assert.rejects(runInstallerAt(path.join(temporaryHome, "env-return-url"), ["--claude", "--non-interactive", "--base-url", baseUrl], { envOverrides: { WEAVE_ROUTER_RETURN_URL: "file:///C:/Windows" } }), (error) => error.stderr.includes("WEAVE_ROUTER_RETURN_URL must be an http:// or https://"));
+});
+
+test("native Antigravity install writes agy.cmd and router_key, reuses/rotates keys, protects user files, and uninstalls cleanly", async () => {
+  const home = path.join(temporaryHome, "antigravity-home");
+  const cliSettings = path.join(home, ".gemini", "antigravity-cli", "settings.json");
+  fs.mkdirSync(path.dirname(cliSettings), { recursive: true });
+  fs.writeFileSync(cliSettings, JSON.stringify({ theme: "dark" }));
+
+  const installOutput = await runInstallerAt(home, ["--antigravity", "--non-interactive", "--base-url", baseUrl], {
+    envOverrides: { WEAVE_ROUTER_KEY: "rk_antigravity_one" },
+  });
+  const launcher = path.join(home, ".weave", "bin", "agy.cmd");
+  const keyFile = path.join(home, ".weave", "antigravity", "router_key");
+  const sessionSettings = path.join(home, ".weave", "antigravity", "settings.json");
+
+  assert.match(installOutput, /first on your PATH/);
+  assert.equal(fs.existsSync(launcher), true);
+  assert.equal(fs.readFileSync(keyFile, "utf8").trim(), "rk_antigravity_one");
+  assert.deepEqual(JSON.parse(fs.readFileSync(sessionSettings, "utf8")), { modelProvider: "gemini" });
+  assert.deepEqual(JSON.parse(fs.readFileSync(cliSettings, "utf8")), { theme: "dark" });
+
+  const launcherText = fs.readFileSync(launcher, "utf8");
+  assert.match(launcherText, /# Weave Router Antigravity launcher\./);
+  assert.match(launcherText, new RegExp(`ENDPOINT=${baseUrl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/antigravity`));
+  assert.doesNotMatch(launcherText, /rk_antigravity_one/);
+  assert.equal(launcherText.includes("\r\n"), true);
+
+  await runInstallerAt(home, ["--antigravity", "--non-interactive", "--base-url", baseUrl], {
+    envOverrides: { WEAVE_ROUTER_KEY: "" },
+  });
+  assert.equal(fs.readFileSync(keyFile, "utf8").trim(), "rk_antigravity_one");
+
+  await runInstallerAt(home, ["--antigravity", "--non-interactive", "--base-url", baseUrl], {
+    envOverrides: { WEAVE_ROUTER_KEY: "rk_antigravity_two" },
+  });
+  assert.equal(fs.readFileSync(keyFile, "utf8").trim(), "rk_antigravity_two");
+
+  await assert.rejects(
+    runInstallerAt(home, ["--antigravity", "--scope", "project", "--non-interactive", "--base-url", baseUrl]),
+    (error) => error.stderr.includes("user scope only"),
+  );
+  await assert.rejects(
+    runInstallerAt(home, ["--antigravity", "--non-interactive", "--base-url", "file:///C:/Windows"]),
+    (error) => error.stderr.includes("http:// or https://"),
+  );
+  await assert.rejects(
+    runInstallerAt(home, ["--antigravity", "--non-interactive", "--base-url", `${baseUrl}/bad&cmd`]),
+    (error) => error.stderr.includes("unsupported in Windows batch launchers"),
+  );
+
+  fs.writeFileSync(sessionSettings, JSON.stringify({ modelProvider: "gemini", custom: true }));
+  await assert.rejects(
+    runInstallerAt(home, ["--antigravity", "--non-interactive", "--base-url", baseUrl], {
+      envOverrides: { WEAVE_ROUTER_KEY: "rk_antigravity_settings_guard" },
+    }),
+    (error) => error.stderr.includes("user-owned"),
+  );
+  assert.equal(fs.readFileSync(keyFile, "utf8").trim(), "rk_antigravity_two");
+  await runInstallerAt(home, ["--uninstall", "--antigravity"]);
+  assert.equal(fs.existsSync(sessionSettings), true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(sessionSettings, "utf8")), { modelProvider: "gemini", custom: true });
+  fs.rmSync(sessionSettings, { force: true });
+
+  await runInstallerAt(home, ["--antigravity", "--non-interactive", "--base-url", baseUrl], {
+    envOverrides: { WEAVE_ROUTER_KEY: "rk_antigravity_two" },
+  });
+  fs.writeFileSync(launcher, "@echo off\r\necho mine\r\n");
+  await assert.rejects(
+    runInstallerAt(home, ["--antigravity", "--non-interactive", "--base-url", baseUrl], {
+      envOverrides: { WEAVE_ROUTER_KEY: "rk_antigravity_three" },
+    }),
+    (error) => error.stderr.includes("user-owned"),
+  );
+  assert.equal(fs.readFileSync(keyFile, "utf8").trim(), "rk_antigravity_two");
+  assert.match(fs.readFileSync(launcher, "utf8"), /echo mine/);
+
+  await runInstallerAt(home, ["--uninstall", "--antigravity"]);
+  assert.equal(fs.existsSync(launcher), true);
+  assert.equal(fs.existsSync(keyFile), false);
+  assert.equal(fs.existsSync(sessionSettings), false);
+
+  fs.rmSync(launcher, { force: true });
+  await runInstallerAt(home, ["--antigravity", "--non-interactive", "--base-url", baseUrl], {
+    envOverrides: { WEAVE_ROUTER_KEY: "rk_antigravity_clean" },
+  });
+  fs.writeFileSync(path.join(home, ".weave", "bin", "agy"), "#!/usr/bin/env bash\n# Weave Router Antigravity launcher.\n");
+  await runInstallerAt(home, ["--uninstall", "--antigravity"]);
+  assert.equal(fs.existsSync(launcher), false);
+  assert.equal(fs.existsSync(path.join(home, ".weave", "bin", "agy")), false);
+  assert.equal(fs.existsSync(keyFile), false);
+  assert.equal(fs.existsSync(sessionSettings), false);
+  assert.equal(fs.existsSync(path.join(home, ".weave")), false);
+});
+
+test("native Antigravity agy.cmd launcher routes to the real agy on PATH and reads rotated keys", { skip: process.platform !== "win32" && "agy.cmd executes via cmd.exe on Windows" }, async () => {
+  const home = path.join(temporaryHome, "antigravity-exec");
+  const fakeAgyDir = path.join(home, "real-agy-bin");
+  const extraWeaveDir = path.join(home, "other-weave-bin");
+  fs.mkdirSync(fakeAgyDir, { recursive: true });
+  fs.mkdirSync(extraWeaveDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(fakeAgyDir, "agy.cmd"),
+    [
+      "@echo off",
+      "echo key=%GEMINI_API_KEY%",
+      "echo base=%GOOGLE_GEMINI_BASE_URL%",
+      "echo args=%*",
+      "",
+    ].join("\r\n"),
+  );
+  fs.writeFileSync(
+    path.join(extraWeaveDir, "agy.cmd"),
+    "@echo off\r\nrem # Weave Router Antigravity launcher.\r\necho wrong-launcher\r\n",
+  );
+
+  await runInstallerAt(home, ["--antigravity", "--non-interactive", "--base-url", baseUrl], {
+    envOverrides: { WEAVE_ROUTER_KEY: "rk_exec_one" },
+  });
+  const weaveBin = path.join(home, ".weave", "bin");
+  const launcher = path.join(weaveBin, "agy.cmd");
+  const settingsFile = path.join(home, ".weave", "antigravity", "settings.json");
+  const systemRoot = process.env.SystemRoot || "C:\\Windows";
+  const system32 = path.join(systemRoot, "System32");
+
+  const firstRun = await runFile(path.join(system32, "cmd.exe"), ["/d", "/c", launcher, "--print", "hi"], {
+    env: {
+      SystemRoot: systemRoot,
+      PATHEXT: ".COM;.EXE;.BAT;.CMD",
+      PATH: [weaveBin, extraWeaveDir, fakeAgyDir, system32].join(path.delimiter),
+    },
+  });
+  const firstLines = firstRun.stdout.trim().split(/\r?\n/);
+  assert.equal(firstLines[0], "key=rk_exec_one");
+  assert.equal(firstLines[1], `base=${baseUrl}/antigravity`);
+  assert.equal(firstLines[2], `args=--settings "${settingsFile}" --print hi`);
+
+  const decoyCwd = path.join(home, "untrusted-repo");
+  fs.mkdirSync(decoyCwd, { recursive: true });
+  fs.writeFileSync(path.join(decoyCwd, "agy.cmd"), "@echo off\r\necho wrong-cwd-launcher\r\n");
+  const cwdRun = await runFile(path.join(system32, "cmd.exe"), ["/d", "/c", launcher], {
+    cwd: decoyCwd,
+    env: {
+      SystemRoot: systemRoot,
+      PATHEXT: ".COM;.EXE;.BAT;.CMD",
+      PATH: [weaveBin, fakeAgyDir, system32].join(path.delimiter),
+    },
+  });
+  assert.equal(cwdRun.stdout.trim().split(/\r?\n/)[0], "key=rk_exec_one");
+  assert.doesNotMatch(cwdRun.stdout, /wrong-cwd-launcher/);
+
+  await runInstallerAt(home, ["--antigravity", "--non-interactive", "--base-url", baseUrl], {
+    envOverrides: { WEAVE_ROUTER_KEY: "rk_exec_two" },
+  });
+  const secondRun = await runFile(path.join(system32, "cmd.exe"), ["/d", "/c", launcher], {
+    env: {
+      SystemRoot: systemRoot,
+      PATHEXT: ".COM;.EXE;.BAT;.CMD",
+      PATH: [weaveBin, fakeAgyDir, system32].join(path.delimiter),
+    },
+  });
+  assert.equal(secondRun.stdout.trim().split(/\r?\n/)[0], "key=rk_exec_two");
+
+  await assert.rejects(
+    runFile(path.join(system32, "cmd.exe"), ["/d", "/c", launcher], {
+      env: {
+        SystemRoot: systemRoot,
+        PATHEXT: ".COM;.EXE;.BAT;.CMD",
+        PATH: [weaveBin, system32].join(path.delimiter),
+      },
+    }),
+    (error) => error.code === 127 && error.stderr.includes("not on PATH"),
+  );
 });

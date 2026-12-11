@@ -2626,14 +2626,18 @@ elif [ "$target" = "antigravity" ]; then
   # --settings, leaving ~/.gemini/antigravity-cli/settings.json untouched.
   antigravity_dir="$settings_base/.weave/antigravity"
   antigravity_key_file="$antigravity_dir/router_key"
+  antigravity_settings_file="$antigravity_dir/settings.json"
   antigravity_launcher="$settings_base/.weave/bin/agy"
+  antigravity_cmd_launcher="$settings_base/.weave/bin/agy.cmd"
   antigravity_app_launcher="$settings_base/.weave/bin/antigravity-app"
   refuse_if_symlink "$antigravity_app_launcher"
   refuse_if_symlink "$settings_base/.weave"
   refuse_if_symlink "$antigravity_dir"
   refuse_if_symlink "$antigravity_key_file"
+  refuse_if_symlink "$antigravity_settings_file"
   refuse_if_symlink "$(dirname "$antigravity_launcher")"
   refuse_if_symlink "$antigravity_launcher"
+  refuse_if_symlink "$antigravity_cmd_launcher"
   mkdir -p "$antigravity_dir" "$(dirname "$antigravity_launcher")"
 elif [ "$target" = "copilot" ]; then
   # Copilot CLI reads $COPILOT_HOME (default ~/.copilot). --dir is a throwaway
@@ -2891,6 +2895,94 @@ LAUNCHER_EOF
   ok "Antigravity launcher installed at $launcher"
 }
 
+is_windows_bash() {
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+is_managed_antigravity_settings() {
+  local content
+  [ -f "$1" ] || return 1
+  content="$(tr -d ' \t\r\n' <"$1" 2>/dev/null)" || return 1
+  [ "$content" = '{"modelProvider":"gemini"}' ]
+}
+
+# write_antigravity_cmd_launcher writes agy.cmd and a session settings file so
+# PowerShell and CMD users can run agy through the router on Windows.
+write_antigravity_cmd_launcher() {
+  local launcher="$1" settings_file="$2" endpoint="$3" tmp settings_tmp
+  if [ -e "$launcher" ] && ! grep -Fq "$WEAVE_ANTIGRAVITY_LAUNCHER_MARKER" "$launcher" 2>/dev/null; then
+    err "Refusing to overwrite user-owned $launcher."
+    exit 1
+  fi
+  if [ -e "$settings_file" ] && ! is_managed_antigravity_settings "$settings_file"; then
+    err "Refusing to overwrite user-owned $settings_file."
+    exit 1
+  fi
+  settings_tmp="$(mktemp "$(dirname "$settings_file")/.settings.json.XXXXXX")"
+  printf '{"modelProvider":"gemini"}\n' >"$settings_tmp"
+  chmod 600 "$settings_tmp"
+  mv -f "$settings_tmp" "$settings_file"
+  tmp="$(mktemp "$(dirname "$launcher")/.agy.cmd.XXXXXX")"
+  # shellcheck disable=SC2016 # Batch backticks are literal in the generated .cmd file.
+  printf '%s\r\n' \
+    '@echo off' \
+    "rem $WEAVE_ANTIGRAVITY_LAUNCHER_MARKER" \
+    'rem Runs the Antigravity CLI through the Weave Router.' \
+    'rem npx @weave-os/router --uninstall --antigravity removes it.' \
+    'setlocal EnableExtensions DisableDelayedExpansion' \
+    '' \
+    'set "SELF_PATH=%~f0"' \
+    'set "SELF_DIR=%~dp0"' \
+    'for %%I in ("%~dp0..\antigravity") do set "ANTIGRAVITY_DIR=%%~fI"' \
+    'set "KEY_FILE=%ANTIGRAVITY_DIR%\router_key"' \
+    'set "SETTINGS_FILE=%ANTIGRAVITY_DIR%\settings.json"' \
+    "set \"ENDPOINT=$endpoint\"" \
+    'set "REAL_AGY="' \
+    'set "REAL_EXT="' \
+    '' \
+    'set "WHERE_EXE=%SystemRoot%\System32\where.exe"' \
+    'if not exist "%WHERE_EXE%" set "WHERE_EXE=where"' \
+    'set "FINDSTR_EXE=%SystemRoot%\System32\findstr.exe"' \
+    'if not exist "%FINDSTR_EXE%" set "FINDSTR_EXE=findstr"' \
+    'for /f "usebackq delims=" %%I in (`"%WHERE_EXE%" $PATH:agy 2^>nul`) do call :check_candidate "%%~fI" "%%~dpI" "%%~xI"' \
+    'if not defined REAL_AGY (' \
+    '  echo agy: the Antigravity CLI is not on PATH 1>&2' \
+    '  endlocal & exit /b 127' \
+    ')' \
+    '' \
+    'set "GEMINI_API_KEY="' \
+    'if exist "%KEY_FILE%" set /p "GEMINI_API_KEY="<"%KEY_FILE%"' \
+    'set "GOOGLE_GEMINI_BASE_URL=%ENDPOINT%"' \
+    'if /i "%REAL_EXT%"==".cmd" goto :run_batch' \
+    'if /i "%REAL_EXT%"==".bat" goto :run_batch' \
+    '"%REAL_AGY%" --settings "%SETTINGS_FILE%" %*' \
+    'set "EXIT_CODE=%ERRORLEVEL%"' \
+    'endlocal & exit /b %EXIT_CODE%' \
+    '' \
+    ':run_batch' \
+    'call "%REAL_AGY%" --settings "%SETTINGS_FILE%" %*' \
+    'set "EXIT_CODE=%ERRORLEVEL%"' \
+    'endlocal & exit /b %EXIT_CODE%' \
+    '' \
+    ':check_candidate' \
+    'if defined REAL_AGY goto :eof' \
+    'if /i "%~1"=="%SELF_PATH%" goto :eof' \
+    'if /i "%~2"=="%SELF_DIR%" goto :eof' \
+    'if /i not "%~3"==".exe" (' \
+    "  \"%FINDSTR_EXE%\" /c:\"$WEAVE_ANTIGRAVITY_LAUNCHER_MARKER\" \"%~1\" >nul 2>&1" \
+    '  if not errorlevel 1 goto :eof' \
+    ')' \
+    'set "REAL_AGY=%~1"' \
+    'set "REAL_EXT=%~3"' \
+    'goto :eof' >"$tmp"
+  chmod 755 "$tmp"
+  mv -f "$tmp" "$launcher"
+  ok "Windows Antigravity launcher installed at $launcher"
+}
+
 refuse_unowned_antigravity_app_file() {
   if [ -e "$1" ] && ! grep -Fq "$WEAVE_ANTIGRAVITY_APP_MARKER" "$1" 2>/dev/null; then
     err "Refusing to overwrite user-owned $1."
@@ -2984,6 +3076,7 @@ put_antigravity_launcher_first_on_path() {
 antigravity_app_entry_path() {
   case "$(uname -s)" in
     Darwin) printf '%s\n' "$HOME/Library/LaunchAgents/$antigravity_app_launchd_label.plist" ;;
+    MINGW*|MSYS*|CYGWIN*) ;;
     *) printf '%s\n' "${XDG_DATA_HOME:-$HOME/.local/share}/applications/weave-antigravity.desktop" ;;
   esac
 }
@@ -2991,6 +3084,7 @@ antigravity_app_entry_path() {
 install_antigravity_app_entry() {
   local launcher="$1" entry uid attempt=1
   entry="$(antigravity_app_entry_path)"
+  [ -n "$entry" ] || return 0
   case "$(uname -s)" in
     Darwin)
       refuse_if_symlink "$entry"
@@ -8283,12 +8377,42 @@ fi
 # ---------- antigravity install path (dispatch + exit before the Claude-only writes) ----------
 
 if [ "$target" = "antigravity" ]; then
-  refuse_unowned_antigravity_app_file "$antigravity_app_launcher"
-  if [ -z "$install_dir" ]; then
-    refuse_if_symlink "$(antigravity_app_entry_path)"
-    refuse_unowned_antigravity_app_file "$(antigravity_app_entry_path)"
+  if is_windows_bash; then
+    case "$base_url" in
+      http://*|https://*) ;;
+      *)
+        err "Router URL must be an http:// or https:// URL: $base_url"
+        exit 2
+        ;;
+    esac
+    case "$base_url" in
+      *"'"*|*'"'*|*'&'*|*'|'*|*'<'*|*'>'*|*'%'*|*'^'*|*'!'*|*$'\r'*|*$'\n'*)
+        err "Router URL contains characters unsupported in Windows batch launchers: $base_url"
+        exit 2
+        ;;
+    esac
+    if [ -e "$antigravity_cmd_launcher" ] && ! grep -Fq "$WEAVE_ANTIGRAVITY_LAUNCHER_MARKER" "$antigravity_cmd_launcher" 2>/dev/null; then
+      err "Refusing to overwrite user-owned $antigravity_cmd_launcher."
+      exit 1
+    fi
+    if [ -e "$antigravity_settings_file" ] && ! is_managed_antigravity_settings "$antigravity_settings_file"; then
+      err "Refusing to overwrite user-owned $antigravity_settings_file."
+      exit 1
+    fi
+  else
+    refuse_unowned_antigravity_app_file "$antigravity_app_launcher"
+    if [ -z "$install_dir" ]; then
+      antigravity_app_entry="$(antigravity_app_entry_path)"
+      if [ -n "$antigravity_app_entry" ]; then
+        refuse_if_symlink "$antigravity_app_entry"
+        refuse_unowned_antigravity_app_file "$antigravity_app_entry"
+      fi
+    fi
   fi
   write_antigravity_launcher "$antigravity_launcher" "$antigravity_key_file" "${base_url%/}/antigravity"
+  if is_windows_bash; then
+    write_antigravity_cmd_launcher "$antigravity_cmd_launcher" "$antigravity_settings_file" "${base_url%/}/antigravity"
+  fi
   if [ -n "$api_key" ]; then
     write_antigravity_key "$api_key"
     ok "Router key written to $antigravity_key_file"
@@ -8300,8 +8424,16 @@ if [ "$target" = "antigravity" ]; then
   else
     put_antigravity_launcher_first_on_path
   fi
-  write_antigravity_app_launcher "$antigravity_app_launcher" "$antigravity_key_file" "${base_url%/}/antigravity"
-  [ -n "$install_dir" ] || install_antigravity_app_entry "$antigravity_app_launcher"
+  if is_windows_bash; then
+    antigravity_win_bin="$(dirname "$antigravity_cmd_launcher")"
+    if command -v cygpath >/dev/null 2>&1; then
+      antigravity_win_bin="$(cygpath -w "$antigravity_win_bin" 2>/dev/null || printf '%s' "$antigravity_win_bin")"
+    fi
+    info "For PowerShell/CMD, put $antigravity_win_bin ahead of the Antigravity CLI on your Windows PATH."
+  else
+    write_antigravity_app_launcher "$antigravity_app_launcher" "$antigravity_key_file" "${base_url%/}/antigravity"
+    [ -n "$install_dir" ] || install_antigravity_app_entry "$antigravity_app_launcher"
+  fi
   [ "$mode" = "update" ] || print_uninstall_hint
   exit 0
 fi
