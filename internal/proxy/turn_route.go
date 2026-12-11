@@ -100,10 +100,32 @@ func customerKeyPreferenceAllowed(routeRes routingpolicy.TurnRoute) bool {
 }
 
 func geminiTargetCheck(s *Service, req router.Request) func(provider string) error {
+	if req.TranslationRequirements.GeminiCandidateCountRequiresNative {
+		return func(provider string) error {
+			if s.ingress.Gemini.CheckTarget(provider) != nil {
+				return ErrTranslationCompatibleProviderUnavailable
+			}
+			return nil
+		}
+	}
 	if req.TranslationRequirements.CrossFormatEmit {
 		return nil
 	}
 	return s.ingress.Gemini.CheckTarget
+}
+
+func resolveGeminiDispatchBindings(ctx context.Context, s *Service, req router.Request, decision router.Decision) ([]catalog.ProviderBinding, error) {
+	checkTarget := geminiTargetCheck(s, req)
+	if checkTarget != nil {
+		if err := checkTarget(decision.Provider); err != nil {
+			return nil, err
+		}
+	}
+	bindings := bindingsTheSurfaceAccepts(s.resolveBindingsForDispatch(ctx, decision), checkTarget)
+	if req.TranslationRequirements.GeminiCandidateCountRequiresNative && len(bindings) == 0 {
+		return nil, ErrTranslationCompatibleProviderUnavailable
+	}
+	return bindings, nil
 }
 
 func bindingsTheSurfaceAccepts(bindings []catalog.ProviderBinding, checkTarget func(provider string) error) []catalog.ProviderBinding {

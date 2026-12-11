@@ -145,7 +145,7 @@ func geminiErrorStatus(cls ingress.DispatchErrorClass) string {
 		return "UNIMPLEMENTED"
 	case ingress.DispatchErrorProviderNotConfigured:
 		return "FAILED_PRECONDITION"
-	case ingress.DispatchErrorRequestNotJSONObject, ingress.DispatchErrorContextWindowExceeded:
+	case ingress.DispatchErrorRequestNotJSONObject, ingress.DispatchErrorContextWindowExceeded, ingress.DispatchErrorGeminiGenerationConfigAmbiguous:
 		return "INVALID_ARGUMENT"
 	case ingress.DispatchErrorNoEligibleProvider:
 		return "FAILED_PRECONDITION"
