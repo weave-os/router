@@ -366,7 +366,11 @@ function InstallStep({
       )}
 
       {(harnessID === "claude" || harnessID === "codex") && (
-        <InstalledCommandsCard harnessID={harnessID} harnessLabel={selected.label} />
+        <InstalledCommandsCard
+          harnessID={harnessID}
+          harnessLabel={selected.label}
+          isPowerShell={shell === "powershell"}
+        />
       )}
 
       <div className="flex items-center gap-2 text-muted-foreground">
@@ -396,18 +400,30 @@ function InstallStep({
 interface InstalledCommandsCardProps {
   harnessID: "claude" | "codex";
   harnessLabel: string;
+  isPowerShell: boolean;
 }
 
-function InstalledCommandsCard({ harnessID, harnessLabel }: InstalledCommandsCardProps) {
+function InstalledCommandsCard({
+  harnessID,
+  harnessLabel,
+  isPowerShell,
+}: InstalledCommandsCardProps) {
   const prefix = harnessID === "codex" ? "$" : "/";
   const kind = harnessID === "codex" ? "skills" : "commands";
   const items = [
     { command: `${prefix}router-help`, summary: `Show all router ${kind} and dashboard link` },
-    { command: `${prefix}router-status`, summary: "Check if routing is on/off and session status" },
-    {
-      command: `${prefix}router-on / ${prefix}router-off`,
-      summary: "Turn Weave Router on or off (next launch)",
-    },
+    ...(isPowerShell
+      ? []
+      : [
+          {
+            command: `${prefix}router-status`,
+            summary: "Check if routing is on/off and session status",
+          },
+          {
+            command: `${prefix}router-on / ${prefix}router-off`,
+            summary: "Turn Weave Router on or off (next launch)",
+          },
+        ]),
     {
       command: `${prefix}force-model (${prefix}fm)`,
       summary: `Pin a model (${prefix}ufm to clear)`,
@@ -419,7 +435,7 @@ function InstalledCommandsCard({ harnessID, harnessLabel }: InstalledCommandsCar
   return (
     <div className="flex w-full flex-col gap-2 rounded-lg border border-border bg-card/50 p-4">
       <div className="flex items-baseline justify-between gap-2">
-        <Text className="text-xs font-medium">Installed {kind}</Text>
+        <Text className="text-xs font-medium">Included {kind}</Text>
         <Text className="text-2xs text-muted-foreground">
           Run inside {harnessLabel} · zero LLM cost
         </Text>
@@ -432,6 +448,12 @@ function InstalledCommandsCard({ harnessID, harnessLabel }: InstalledCommandsCar
           </div>
         ))}
       </dl>
+      {isPowerShell && (
+        <Text className="text-2xs text-muted-foreground">
+          {prefix}router-status, {prefix}router-on, and {prefix}router-off are also installed when
+          Git Bash is available.
+        </Text>
+      )}
     </div>
   );
 }
