@@ -19,7 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestProbeCodexQuota_MissingAccountIDDoesNotPanic(t *testing.T) {
+func TestProbeCodexQuota_MissingCredentialsDoesNotPanic(t *testing.T) {
 	for _, tc := range []struct {
 		name, accessToken, accountID string
 	}{
