@@ -116,7 +116,7 @@ func (s *Service) rescueWalkOrReadmitCooling(
 	if len(decisions) > 0 || reason != ReasonSiblingFailover {
 		return decisions
 	}
-	if overloaded := slices.Sorted(maps.Keys(s.throttling.Overload.OpenModels(ctx, overloadOrg(ctx)))); len(overloaded) > 0 {
+	if overloaded := slices.Sorted(maps.Keys(s.throttling.Overload.OpenModels(ctx, overloadOrg(ctx), overloadIsolated(ctx)))); len(overloaded) > 0 {
 		if decisions = s.readmissionWalk(ctx, failed, candidates, overloaded, reason, excludedModels, est, sigSavings, outputReserve, providerFor); len(decisions) > 0 {
 			return decisions
 		}
@@ -171,7 +171,7 @@ func (s *Service) readmissionWalk(
 		}
 	}
 	readmitExcluded = candidatefilter.MergeExcludedModels(readmitExcluded, s.controlPlaneExcludedModels(ctx))
-	for model := range s.throttling.Overload.OpenModels(ctx, overloadOrg(ctx)) {
+	for model := range s.throttling.Overload.OpenModels(ctx, overloadOrg(ctx), overloadIsolated(ctx)) {
 		if !slices.Contains(readmit, model) {
 			readmitExcluded[model] = struct{}{}
 		}

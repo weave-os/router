@@ -121,7 +121,7 @@ func orgCtx(org string) context.Context {
 // withdrawn reports whether the primary model is out of the harness
 // organization's automatic selection.
 func (h *overloadHarness) withdrawn() bool {
-	_, withdrawn := h.registry.Withdrawn(h.org)[rescuedPrimaryModel]
+	_, withdrawn := h.registry.Withdrawn(h.org, false)[rescuedPrimaryModel]
 	return withdrawn
 }
 
@@ -389,7 +389,7 @@ func TestRecordOverloadOutcome_IgnoresNonOverloadSignals(t *testing.T) {
 		for range 3 {
 			h.svc.throttling.Overload.RecordOutcome(context.Background(), overloadOrg(context.Background()), rescuedPrimaryModel, providers.ProviderAnthropic, false, overloaded529())
 		}
-		assert.Empty(t, h.registry.Withdrawn(""), "failures without an organization must not reach the registry")
+		assert.Empty(t, h.registry.Withdrawn("", false), "failures without an organization must not reach the registry")
 	})
 }
 
@@ -427,7 +427,7 @@ func TestOverloadBreaker_SharedRecoveryClearsEveryOrganization(t *testing.T) {
 	h.turn(t, h.ctx())
 	h.turn(t, orgCtx(musinsa))
 	h.turn(t, orgCtx(musinsa))
-	require.Contains(t, h.registry.Withdrawn(musinsa), rescuedPrimaryModel)
+	require.Contains(t, h.registry.Withdrawn(musinsa, false), rescuedPrimaryModel)
 
 	h.clock = h.clock.Add(30 * time.Second)
 	h.primary.failWith = nil
@@ -446,17 +446,17 @@ func TestOverloadBreaker_GatewayOrganizationIsIsolated(t *testing.T) {
 		h.svc.throttling.Overload.RecordOutcome(orgCtx(cortex), overloadOrg(orgCtx(cortex)), rescuedPrimaryModel, providers.ProviderAnthropicGateway, false, overloaded529())
 	}
 
-	assert.Contains(t, h.registry.Withdrawn(cortex), rescuedPrimaryModel)
-	assert.Contains(t, h.svc.throttling.Overload.OpenModels(orgCtx(cortex), overloadOrg(orgCtx(cortex))), rescuedPrimaryModel)
+	assert.Contains(t, h.registry.Withdrawn(cortex, true), rescuedPrimaryModel)
+	assert.Contains(t, h.svc.throttling.Overload.OpenModels(orgCtx(cortex), overloadOrg(orgCtx(cortex)), true), rescuedPrimaryModel)
 	assert.False(t, h.withdrawn(), "gateway failures are not shared evidence")
-	assert.Empty(t, h.svc.throttling.Overload.OpenModels(h.ctx(), overloadOrg(h.ctx())))
+	assert.Empty(t, h.svc.throttling.Overload.OpenModels(h.ctx(), overloadOrg(h.ctx()), false))
 
 	for range 3 {
 		h.svc.throttling.Overload.RecordOutcome(h.ctx(), overloadOrg(h.ctx()), rescuedPrimaryModel, providers.ProviderAnthropic, false, overloaded529())
 	}
 	require.True(t, h.withdrawn())
-	assert.Equal(t, map[string]struct{}{rescuedPrimaryModel: {}}, h.svc.throttling.Overload.OpenModels(orgCtx(cortex), overloadOrg(orgCtx(cortex))), "shared evidence does not confirm for the gateway organization")
-	assert.Contains(t, h.registry.Withdrawn(cortex), rescuedPrimaryModel)
+	assert.Equal(t, map[string]struct{}{rescuedPrimaryModel: {}}, h.svc.throttling.Overload.OpenModels(orgCtx(cortex), overloadOrg(orgCtx(cortex)), true), "shared evidence does not confirm for the gateway organization")
+	assert.Contains(t, h.registry.Withdrawn(cortex, true), rescuedPrimaryModel)
 }
 
 // The Snowflake shape: a two-model gateway roster whose overloaded arm is
@@ -478,7 +478,7 @@ func TestOverloadBreaker_GatewayTwoModelRosterStillServes(t *testing.T) {
 		WithProviderOverloaded(true, registry)
 	ctx := twoModelGatewayContext()
 	registry.RecordOverload(requestcontext.InstallationIDFromContext(ctx).String(), recoveryOpusModel, true)
-	require.Contains(t, svc.throttling.Overload.OpenModels(ctx, overloadOrg(ctx)), recoveryOpusModel)
+	require.Contains(t, svc.throttling.Overload.OpenModels(ctx, overloadOrg(ctx), overloadIsolated(ctx)), recoveryOpusModel)
 
 	rec := httptest.NewRecorder()
 	body := []byte(`{"model":"gpt-6-luna","stream":true,"messages":[{"role":"user","content":"synthetic recovery check"}]}`)

@@ -6,6 +6,7 @@ import (
 	"weave-os/router/internal/routingpolicy"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/breaker"
@@ -20,6 +21,10 @@ func overloadOrg(ctx context.Context) string {
 	return ""
 }
 
+func overloadIsolated(ctx context.Context) bool {
+	return len(credentials.GatewayProviders(credentials.ExternalKeysFromContext(ctx))) > 0
+}
+
 func (s *Service) claimOverloadProbe(ctx context.Context, req router.Request) (breaker.Probe, func(), bool) {
 	if !s.throttling.Overload.Armed(ctx) || !s.overloadProbeRescuable(ctx, req) {
 		return breaker.Probe{}, nil, false
@@ -30,7 +35,7 @@ func (s *Service) claimOverloadProbe(ctx context.Context, req router.Request) (b
 	}
 	eligibility := req
 	eligibility.Candidates.AutomaticExcludedModels = s.controlPlaneExcludedModels(ctx)
-	return s.throttling.Overload.ClaimProbe(ctx, org, len(s.gatewayProvidersForRequest(ctx)) > 0, func(model string) bool {
+	return s.throttling.Overload.ClaimProbe(ctx, org, overloadIsolated(ctx), func(model string) bool {
 		return !modelExcludedForRecoveryProbe(eligibility, model)
 	})
 }

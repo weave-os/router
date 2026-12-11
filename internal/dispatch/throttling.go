@@ -63,13 +63,13 @@ func (b OverloadBreaker) Armed(ctx context.Context) bool {
 	return b.registry != nil && b.Enabled(ctx)
 }
 
-func (b OverloadBreaker) OpenModels(ctx context.Context, org string) map[string]struct{} {
+func (b OverloadBreaker) OpenModels(ctx context.Context, org string, isolated bool) map[string]struct{} {
 	if b.registry == nil || org == "" || !b.Enabled(ctx) {
 		return nil
 	}
-	withdrawn := b.registry.Withdrawn(org)
+	withdrawn := b.registry.Withdrawn(org, isolated)
 	probe, held := ctx.Value(overloadProbeContextKey{}).(breaker.Probe)
-	if _, excluded := withdrawn[probe.Model]; !held || !excluded || b.registry.WithdrawnByOtherCircuit(org, probe) {
+	if _, excluded := withdrawn[probe.Model]; !held || !excluded || probe.Isolated() != isolated {
 		return withdrawn
 	}
 	readmitted := maps.Clone(withdrawn)
