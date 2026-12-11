@@ -232,7 +232,7 @@ func (s *Service) bypassToAnthropic(
 	w, flushBuffered := bufferNonStreamBypassResponse(w, env.Stream(), log)
 	defer flushBuffered()
 	bypassAPIKeyID, _ := ctx.Value(requestcontext.APIKeyIDContextKey{}).(string)
-	firstRouted := claimFirstRoutedPrompt(ctx, s, log, bypassAPIKeyID, turnType, env.TranslationRequirements(router.EndpointAnthropicMessages).StructuredOutput)
+	firstRouted := claimFirstRoutedPrompt(ctx, s, log, bypassAPIKeyID, turnType, env.StructuredJSONOutput())
 	respW, firstRoutedDec := wrapFirstRoutedResponseSink(w, translate.FormatAnthropic, env.Stream(), firstRouted, "")
 	var streamCost *streamCostWriter
 	if env.Stream() {
@@ -271,7 +271,7 @@ func (s *Service) bypassToAnthropic(
 		return p.Proxy(ctx, d, prep, out, r)
 	}, decision, prep, newClassifierRefusalRescue(ctx, newClassifierRescuePolicy(ctx, s), turnType, decision, env, r.Header, opts), toolNames)
 	proxyErr = finalizeFirstRoutedDecorator(finalizeAfterProxy(proxyErr, toolNames.Finalize), firstRoutedDec)
-	releaseUndeliveredFirstRoutedPrompt(ctx, s, log, bypassAPIKeyID, firstRouted, firstRoutedDelivered(env.Stream(), proxyErr, preludeBuf.Committed(), firstRoutedDec))
+	releaseUndeliveredFirstRoutedPrompt(ctx, s, log, bypassAPIKeyID, firstRouted, firstRoutedDelivered(env.Stream(), proxyErr, preludeBuf, firstRoutedDec))
 	if proxyErr == nil && terminal != nil {
 		proxyErr = terminal.StreamErr()
 	}

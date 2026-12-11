@@ -19,8 +19,8 @@ func isUserFacingRoutedTurn(tt turntype.TurnType) bool {
 	}
 }
 
-func claimFirstRoutedPrompt(ctx context.Context, s *Service, log *slog.Logger, apiKeyID string, tt turntype.TurnType, skip bool) bool {
-	if apiKeyID == "" || skip || !isUserFacingRoutedTurn(tt) {
+func claimFirstRoutedPrompt(ctx context.Context, s *Service, log *slog.Logger, apiKeyID string, tt turntype.TurnType, skipClaim bool) bool {
+	if apiKeyID == "" || skipClaim || !isUserFacingRoutedTurn(tt) {
 		return false
 	}
 	claimer := s.lifecycle.FirstRoutedPromptClaimer()
@@ -85,9 +85,10 @@ func wrapFirstRoutedResponseSink(w http.ResponseWriter, format translate.Format,
 		return translate.NewOpenAIRoutingFooterWriter(w, footer), nil
 	case translate.FormatGemini:
 		return translate.NewGeminiRoutingFooterWriter(w, footer), nil
-	default:
+	case translate.FormatOpenAIResponses:
 		return w, nil
 	}
+	return w, nil
 }
 
 func finalizeFirstRoutedDecorator(err error, dec *translate.NonStreamingTextDecorationWriter) error {
@@ -100,9 +101,9 @@ func finalizeFirstRoutedDecorator(err error, dec *translate.NonStreamingTextDeco
 	return err
 }
 
-func firstRoutedDelivered(stream bool, proxyErr error, preludeCommitted bool, dec *translate.NonStreamingTextDecorationWriter) bool {
+func firstRoutedDelivered(stream bool, proxyErr error, prelude *preludeBuffer, dec *translate.NonStreamingTextDecorationWriter) bool {
 	if stream {
-		return preludeCommitted
+		return prelude != nil && (prelude.Committed() || prelude.PreludeSent())
 	}
 	return proxyErr == nil && (dec == nil || dec.Delivered())
 }

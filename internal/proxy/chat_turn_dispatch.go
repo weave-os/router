@@ -106,6 +106,7 @@ func dispatchChatTurn(ctx, credentialCtx context.Context, t *chatTurnDispatch) (
 	}
 	fundingCtx, err := t.prepareSinks(ctx, credentialCtx)
 	if err != nil {
+		releaseUndeliveredFirstRoutedPrompt(ctx, t.s, t.log, t.facts.APIKeyID, t.firstRouted, false)
 		return ctx, err
 	}
 	t.proxyStart = t.s.clock.Now()
@@ -114,7 +115,7 @@ func dispatchChatTurn(ctx, credentialCtx context.Context, t *chatTurnDispatch) (
 	defer t.inferenceSpan.End()
 	ctx, err = t.dispatchAttempts(ctx, fundingCtx)
 	t.proxyErr = finalizeFirstRoutedDecorator(t.proxyErr, t.firstRoutedDecorator)
-	releaseUndeliveredFirstRoutedPrompt(ctx, t.s, t.log, t.facts.APIKeyID, t.firstRouted, firstRoutedDelivered(t.env.Stream(), t.proxyErr, t.preludeBuf.Committed(), t.firstRoutedDecorator))
+	releaseUndeliveredFirstRoutedPrompt(ctx, t.s, t.log, t.facts.APIKeyID, t.firstRouted, firstRoutedDelivered(t.env.Stream(), t.proxyErr, t.preludeBuf, t.firstRoutedDecorator))
 	if err != nil {
 		return ctx, err
 	}
@@ -141,7 +142,7 @@ func (t *chatTurnDispatch) bindAndGate(ctx context.Context) (context.Context, er
 }
 
 func (t *chatTurnDispatch) prepareSinks(ctx, credentialCtx context.Context) (context.Context, error) {
-	t.firstRouted = claimFirstRoutedPrompt(ctx, t.s, t.log, t.facts.APIKeyID, t.routeRes.TurnType, t.routeRequest.TranslationRequirements.StructuredOutput)
+	t.firstRouted = claimFirstRoutedPrompt(ctx, t.s, t.log, t.facts.APIKeyID, t.routeRes.TurnType, t.env.StructuredJSONOutput())
 	clientSink := t.w
 	_, isResponses := t.w.(*translate.ResponsesWriter)
 	if !isResponses {

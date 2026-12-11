@@ -382,20 +382,31 @@ func TestFirstRoutedPrompt_SkipsStructuredOutputAndReleasesFailedTurn(t *testing
 		assert.True(t, strings.HasSuffix(text, translate.FirstRoutedPromptSuffix), "got: %q", text)
 	})
 
-	t.Run("failed non-streaming turn releases claim for next successful turn", func(t *testing.T) {
+	t.Run("explicit plain text response_format still receives activation", func(t *testing.T) {
 		claimer := newMemoryFirstRoutedClaimer()
-		callCount := 0
 		fp := &fakeProvider{
 			proxyResponse: func(w http.ResponseWriter) {
-				callCount++
 				w.Header().Set("Content-Type", "application/json")
-				if callCount == 1 {
-					w.WriteHeader(http.StatusBadRequest)
-					_, _ = w.Write([]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"bad request"}}`))
-					return
-				}
 				w.WriteHeader(http.StatusOK)
-				_, _ = w.Write([]byte(`{"id":"msg_ok","type":"message","role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"text","text":"Recovered!"}],"stop_reason":"end_turn","usage":{"input_tokens":5,"output_tokens":4}}`))
+				_, _ = w.Write([]byte(`{"id":"chatcmpl_text","object":"chat.completion","model":"gpt-4.1","choices":[{"index":0,"message":{"role":"assistant","content":"Plain text reply."},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":4,"total_tokens":9}}`))
+			},
+		}
+		svc := newFirstRoutedTestService(providers.ProviderOpenRouter, "gpt-4.1", fp, claimer)
+		body := []byte(`{"model":"gpt-4.1","stream":false,"response_format":{"type":"text"},"messages":[{"role":"user","content":"hi"}]}`)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", nil)
+		rec := httptest.NewRecorder()
+		require.NoError(t, svc.ProxyOpenAIChatCompletion(firstRoutedCtx("key-text-rf"), body, rec, req))
+		text := gjson.GetBytes(rec.Body.Bytes(), "choices.0.message.content").String()
+		assert.True(t, strings.HasPrefix(text, translate.FirstRoutedPromptPrefix), "got: %q", text)
+		assert.True(t, strings.HasSuffix(text, translate.FirstRoutedPromptSuffix), "got: %q", text)
+	})
+
+	t.Run("failed non-streaming turn releases claim for next successful turn", func(t *testing.T) {
+		claimer := newMemoryFirstRoutedClaimer()
+		fp := &fakeProvider{
+			proxyErr: &providers.UpstreamErrorResponse{
+				Status: http.StatusBadRequest,
+				Body:   []byte(`{"type":"error","error":{"type":"invalid_request_error","message":"bad request"}}`),
 			},
 		}
 		svc := newFirstRoutedTestService(providers.ProviderAnthropic, "claude-sonnet-4-6", fp, claimer)
@@ -407,6 +418,12 @@ func TestFirstRoutedPrompt_SkipsStructuredOutputAndReleasesFailedTurn(t *testing
 		assert.Equal(t, http.StatusBadRequest, rec1.Code)
 		assert.NotContains(t, rec1.Body.String(), confirmation)
 
+		fp.proxyErr = nil
+		fp.proxyResponse = func(w http.ResponseWriter) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"id":"msg_ok","type":"message","role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"text","text":"Recovered!"}],"stop_reason":"end_turn","usage":{"input_tokens":5,"output_tokens":4}}`))
+		}
 		req2 := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)
 		rec2 := httptest.NewRecorder()
 		require.NoError(t, svc.ProxyMessages(firstRoutedCtx("key-retry"), body, rec2, req2))

@@ -178,7 +178,7 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 	ctx, inferenceSpan := spans.StartInferenceSpan(ctx, decision, clientSessionIDForRequest(ctx, env))
 	defer inferenceSpan.End()
 	var extractor *telemetry.UsageExtractor
-	firstRouted := claimFirstRoutedPrompt(ctx, s, log, facts.APIKeyID, routeRes.TurnType, routeRequest.TranslationRequirements.StructuredOutput)
+	firstRouted := claimFirstRoutedPrompt(ctx, s, log, facts.APIKeyID, routeRes.TurnType, env.StructuredJSONOutput())
 	clientSink, firstRoutedDec := wrapFirstRoutedResponseSink(w, translate.FormatGemini, env.Stream(), firstRouted, s.feedbackFooter(ctx, requestcontext.ClientIdentityFrom(ctx).ClientApp, routeRes.TurnType, false))
 	clientSink, escalationCapture = s.captureEscalationResponse(clientSink, routeRes)
 	contentSink, contentCap := s.maybeCaptureResponse(ctx, clientSink)
@@ -219,7 +219,7 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 		Origin:  dispatchOrigin(routeRes, decision),
 	})
 	proxyErr = finalizeFirstRoutedDecorator(proxyErr, firstRoutedDec)
-	releaseUndeliveredFirstRoutedPrompt(ctx, s, log, facts.APIKeyID, firstRouted, firstRoutedDelivered(env.Stream(), proxyErr, preludeBuf.Committed(), firstRoutedDec))
+	releaseUndeliveredFirstRoutedPrompt(ctx, s, log, facts.APIKeyID, firstRouted, firstRoutedDelivered(env.Stream(), proxyErr, preludeBuf, firstRoutedDec))
 	primaryFailureErr := proxyErr
 	proxyMs := s.clock.Now().Sub(proxyStart).Milliseconds()
 	primaryProvider := decision.Provider
