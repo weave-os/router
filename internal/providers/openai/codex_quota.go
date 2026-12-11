@@ -46,6 +46,10 @@ func (c *Client) checkCodexIncludedQuota(ctx context.Context, model string, allo
 		return codexQuotaUnavailable(providers.QuotaVerificationFailureRequest, 0)
 	}
 	creds := codexSubscriptionCreds(ctx)
+	if creds == nil || len(creds.APIKey) == 0 {
+		log.Warn("Codex quota preflight missing subscription credentials")
+		return codexQuotaUnavailable(providers.QuotaVerificationFailureRequest, 0)
+	}
 	req.Header.Set("Authorization", "Bearer "+string(creds.APIKey))
 	req.Header.Set(requestcontext.ChatGPTAccountIDHeader, string(creds.AccountID))
 	req.Header.Set(codexOriginatorHeader, codexOriginatorValue)
@@ -135,7 +139,7 @@ func (c *Client) checkCodexIncludedQuota(ctx context.Context, model string, allo
 		return codexQuotaExhausted(0)
 	}
 	for _, modelRateLimit := range quotaStatus.AdditionalRateLimits {
-		if modelRateLimit.Model == model {
+		if model != "" && modelRateLimit.Model == model {
 			if err = validateCodexIncludedQuota(modelRateLimit.RateLimit, planReported); err != nil {
 				logCodexQuotaDenial(log, err, "plan_type", quotaStatus.PlanType, "model", model, "has_rate_limit", modelRateLimit.RateLimit != nil)
 				var upstream *providers.UpstreamErrorResponse
