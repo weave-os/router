@@ -375,7 +375,7 @@ func openAIAssistantPartsGJSON(msg gjson.Result) ([]string, error) {
 		pw.Key("name")
 		pw.Str(name)
 		pw.Key("args")
-		if argsStr != "" {
+		if argsStr != "" && gjson.Parse(argsStr).IsObject() {
 			pw.Raw(argsStr)
 		} else {
 			pw.Raw("{}")
