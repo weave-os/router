@@ -32,6 +32,7 @@ func runServingExportSelfHosted(ctx context.Context, args []string, openSource s
 	outDir := flags.String("out", "", "empty directory that receives the self-hosted serving registry")
 	previousDir := flags.String("previous", "", "export the install currently runs; its activations are carried forward so saved sessions rebind")
 	routerImageDigest := flags.String("router-image-digest", "", "router image digest the self-hosted worker runs; must equal the exported candidate's")
+	rebindRouterDigest := flags.Bool("rebind-router-digest", false, "explicitly rebind the exported candidate to a different router image digest")
 	classifierURL := flags.String("classifier-url", "", "classifier origin the self-hosted router calls, for example http://classifier:8080")
 	classifierImageDigest := flags.String("classifier-image-digest", "", "classifier image the customer runs; the release is re-bound only when it differs from the released runtime image")
 	workerProject := flags.String("worker-project", policyregistry.SelfHostedServingProject, "self-hosted worker project label")
@@ -60,6 +61,7 @@ func runServingExportSelfHosted(ctx context.Context, args []string, openSource s
 		},
 		ClassifierURL:         *classifierURL,
 		ClassifierImageDigest: *classifierImageDigest,
+		RebindRouterDigest:    *rebindRouterDigest,
 		Dir:                   *outDir,
 		PreviousDir:           *previousDir,
 	})
