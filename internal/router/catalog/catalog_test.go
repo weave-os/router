@@ -710,3 +710,12 @@ func TestRetiredModelsNameRoutableTieredSuccessors(t *testing.T) {
 		assert.NotEqual(t, TierUnknown, successor.Tier, "retired model %s names successor %s, which has no tier", retired, successorID)
 	}
 }
+
+func TestGPT5InputLimit(t *testing.T) {
+	for _, id := range []string{"gpt-5", "gpt-5-mini", "gpt-5-nano"} {
+		m, ok := ByID(id)
+		require.True(t, ok, id)
+		assert.Equal(t, 272_000, m.MaxInputTokens, id)
+		assert.Equal(t, 400_000, m.ContextWindow, id)
+	}
+}
