@@ -54,7 +54,6 @@
                 "type": "text"
               }
             ],
-            "temperature": 0.2,
             "tools": [
               {
                 "input_schema": {

@@ -826,6 +826,9 @@ func resolveAnthropicOverrides(body []byte, opts EmitOptions) EmitOverrides {
 			}
 		}
 	}
+	if dropsTopPForTemperature(body, opts.Capabilities) {
+		ov.DeleteKeys = append(ov.DeleteKeys, "top_p")
+	}
 
 	if forced := resolveForceEffort(opts); forced != "" && opts.Capabilities.Supports(router.CapAdaptiveThinking) {
 		ov.RewriteThinkingAdaptive = true
