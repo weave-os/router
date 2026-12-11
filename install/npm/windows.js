@@ -125,7 +125,7 @@ function probeStatus(url, headers) {
 
 // explorer.exe can exit without opening anything, and `cmd /c start` would parse the URL's '&' query separators as shell syntax.
 function openInBrowser(url) {
-  const [opener, ...openerArgs] = process.platform === "win32" ? ["rundll32.exe", "url.dll,FileProtocolHandler"] : [process.platform === "darwin" ? "open" : "xdg-open"];
+  const [opener, ...openerArgs] = process.platform === "win32" ? [windowsSystemExecutable("rundll32.exe"), "url.dll,FileProtocolHandler"] : [process.platform === "darwin" ? "open" : "xdg-open"];
   return new Promise((resolve) => {
     const child = spawn(opener, [...openerArgs, url], { stdio: "ignore", windowsHide: true });
     child.once("error", () => resolve(false));
@@ -208,7 +208,7 @@ async function ensureProjectFilesPrivate(root, target) {
     }
     let trackedFiles;
     try {
-      trackedFiles = execFileSync("git", ["-C", repositoryRoot, "ls-files", "-z", "--", ...[...projectConfigPaths, ".claude/settings.json"].map((configPath) => `:(literal)${path.relative(repositoryRoot, path.join(root, configPath)).split(path.sep).join("/")}`)], { encoding: "utf8" }).split("\0").filter(Boolean);
+      trackedFiles = execFileSync(gitExecutable(), ["-C", repositoryRoot, "ls-files", "-z", "--", ...[...projectConfigPaths, ".claude/settings.json"].map((configPath) => `:(literal)${path.relative(repositoryRoot, path.join(root, configPath)).split(path.sep).join("/")}`)], { encoding: "utf8" }).split("\0").filter(Boolean);
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
       try {
@@ -592,6 +592,23 @@ function writeText(filePath, value) {
 function refuseSymlink(filePath) {
   try { if (fs.lstatSync(filePath).isSymbolicLink()) throw new Error(`${filePath} is a symlink; refusing to write through it.`); }
   catch (error) { if (error.code !== "ENOENT") throw error; }
+}
+// Windows resolves a bare executable name against the current directory before
+// PATH, and that directory may be the project being configured.
+function windowsSystemExecutable(name) {
+  const systemRoot = process.env.SystemRoot;
+  return path.join(systemRoot && path.isAbsolute(systemRoot) ? systemRoot : "C:\\Windows", "System32", name);
+}
+function gitExecutable() {
+  if (process.platform !== "win32") return "git";
+  for (const entry of String(process.env.PATH || "").split(path.delimiter)) {
+    const directory = entry.replace(/^"(.*)"$/, "$1");
+    if (!path.isAbsolute(directory)) continue;
+    const candidate = path.join(directory, "git.exe");
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  // The caller falls back to reading the index itself, as when git is not installed.
+  throw Object.assign(new Error("git was not found on PATH"), { code: "ENOENT" });
 }
 function findGitRoot(directory) {
   let current = path.resolve(directory);

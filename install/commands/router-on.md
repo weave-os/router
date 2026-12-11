@@ -1,6 +1,5 @@
 ---
 description: Route Claude Code through the Weave Router again (turn it back on).
-allowed-tools: Bash(npx:*)
 ---
 
 Turn the Weave Router **on** for Claude Code by running:
