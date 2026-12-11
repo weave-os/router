@@ -94,3 +94,26 @@ func writeOpenAIToolChoiceFromAnthropic(jw *jsonWriter, body []byte) {
 	case toolChoiceAbsent, toolChoiceUnrecognized:
 	}
 }
+
+func openAIAllowedTools(body []byte) (map[string]bool, toolChoiceKind, bool) {
+	tc := gjson.GetBytes(body, "tool_choice")
+	if !tc.IsObject() || tc.Get("type").String() != "allowed_tools" {
+		return nil, toolChoiceAbsent, false
+	}
+	kind := toolChoiceAuto
+	if tc.Get("mode").String() == "required" {
+		kind = toolChoiceRequired
+	}
+	names := make(map[string]bool)
+	tc.Get("tools").ForEach(func(_, tool gjson.Result) bool {
+		name := tool.Get("function.name").String()
+		if name == "" {
+			name = tool.Get("name").String()
+		}
+		if name != "" {
+			names[name] = true
+		}
+		return true
+	})
+	return names, kind, true
+}
