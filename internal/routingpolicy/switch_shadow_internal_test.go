@@ -226,12 +226,12 @@ func TestLogSwitchShadowPricesTheWarmTurnAtTheStayPinsCacheShare(t *testing.T) {
 	)
 	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
-		name          string
-		writeTTL      time.Duration
-		wantMoveValue float64
+		name            string
+		writeTTL        time.Duration
+		wantMovePerTurn float64
 	}{
-		{name: "one-hour writes", writeTTL: time.Hour, wantMoveValue: 0.93},
-		{name: "five-minute writes", writeTTL: 5 * time.Minute, wantMoveValue: 0.78},
+		{name: "one-hour writes", writeTTL: time.Hour, wantMovePerTurn: 0.093},
+		{name: "five-minute writes", writeTTL: 5 * time.Minute, wantMovePerTurn: 0.078},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var logs bytes.Buffer
@@ -252,7 +252,9 @@ func TestLogSwitchShadowPricesTheWarmTurnAtTheStayPinsCacheShare(t *testing.T) {
 			require.NoError(t, json.Unmarshal(logs.Bytes(), &line))
 			assert.InDelta(t, 200_000, line["prompt_tokens"], 0)
 			assert.InDelta(t, 0.95, line["warm_cache_share"], 1e-9)
-			assert.InDelta(t, tc.wantMoveValue, line["move_value_usd"], 1e-9)
+			horizon, ok := line["horizon_turns"].(float64)
+			require.True(t, ok)
+			assert.InDelta(t, tc.wantMovePerTurn*horizon, line["move_value_usd"], 1e-9)
 		})
 	}
 }
