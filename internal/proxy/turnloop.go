@@ -568,8 +568,8 @@ func (s *Service) runTurnLoop(
 
 	reusable := turnPin{pin: pin, found: pinFound}
 	dropPinRuledOutLastTurn(ctx, s, env, &req, &res, &reusable, switchHistory)
-	screenPinContextWindow(ctx, s, env, feats, &res, &req, &reusable)
 	screenPinForRequest(ctx, req, &reusable)
+	screenPinContextWindow(ctx, s, env, feats, &res, &req, &reusable)
 	pin, pinFound = reusable.pin, reusable.found
 	if !pinFound {
 		clearPinEvidence(&res)

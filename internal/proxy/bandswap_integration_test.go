@@ -47,7 +47,7 @@ func TestBandSwapServed_DisabledServesAnchor(t *testing.T) {
 		Provider: "anthropic", Model: "claude-opus-4-7",
 		PairedProvider: "anthropic", PairedModel: "claude-haiku-4-5", Reason: "cluster",
 	}
-	got := s.bandSwapServed(context.Background(), turntype.MainLoop, pin, router.Decision{}, false, 0, nil, nil)
+	got := s.bandSwapServed(context.Background(), turntype.MainLoop, pin, router.Decision{}, router.Request{})
 	if got.Model != "claude-opus-4-7" {
 		t.Fatalf("served %q, want anchor claude-opus-4-7", got.Model)
 	}
@@ -57,7 +57,7 @@ func TestBandSwapServed_DisabledServesAnchor(t *testing.T) {
 func TestBandSwapServed_NoPairServesAnchor(t *testing.T) {
 	s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts()}
 	pin := sessionpin.Pin{Provider: "anthropic", Model: "claude-opus-4-7", Reason: "cluster"}
-	got := s.bandSwapServed(context.Background(), turntype.MainLoop, pin, router.Decision{}, false, 0, nil, nil)
+	got := s.bandSwapServed(context.Background(), turntype.MainLoop, pin, router.Decision{}, router.Request{})
 	if got.Model != "claude-opus-4-7" {
 		t.Fatalf("served %q, want anchor", got.Model)
 	}
@@ -106,17 +106,32 @@ func TestBandSwapServed_UnservableChoiceFallsBackToAnchor(t *testing.T) {
 	fresh := router.Decision{Metadata: &router.RoutingMetadata{Embedding: emb}}
 
 	// Baseline: with no restrictions the head swaps to the paired model.
-	if got := s.bandSwapServed(context.Background(), turntype.MainLoop, pin, fresh, false, 0, nil, nil); got.Model != served {
+	if got := s.bandSwapServed(context.Background(), turntype.MainLoop, pin, fresh, router.Request{}); got.Model != served {
 		t.Fatalf("baseline swap served %q, want %q", got.Model, served)
 	}
 	// Chosen model in the context-window deny set -> anchor.
 	excluded := map[string]struct{}{served: {}}
-	if got := s.bandSwapServed(context.Background(), turntype.MainLoop, pin, fresh, false, 0, nil, excluded); got.Model != anchor {
+	if got := s.bandSwapServed(context.Background(), turntype.MainLoop, pin, fresh, router.Request{Candidates: router.Candidates{ExcludedModels: excluded}}); got.Model != anchor {
 		t.Fatalf("excluded-model swap served %q, want anchor %q", got.Model, anchor)
 	}
 	// Chosen model's provider not in the request's enabled set -> anchor.
 	enabled := map[string]struct{}{"openrouter": {}}
-	if got := s.bandSwapServed(context.Background(), turntype.MainLoop, pin, fresh, false, 0, enabled, nil); got.Model != anchor {
+	if got := s.bandSwapServed(context.Background(), turntype.MainLoop, pin, fresh, router.Request{EnabledProviders: enabled}); got.Model != anchor {
 		t.Fatalf("ineligible-provider swap served %q, want anchor %q", got.Model, anchor)
+	}
+	// Chosen peer outside AllowedModels even when ExcludedModels is nil -> anchor.
+	allowedOnlyAnchor := map[string]struct{}{anchor: {}}
+	if got := s.bandSwapServed(context.Background(), turntype.MainLoop, pin, fresh, router.Request{Candidates: router.Candidates{AllowedModels: allowedOnlyAnchor}}); got.Model != anchor {
+		t.Fatalf("unallowlisted-peer swap served %q, want anchor %q", got.Model, anchor)
+	}
+	// Chosen peer outside per-request x-weave-allowed-models subset -> anchor.
+	subsetCtx := ctxWithRequestSubset(context.Background(), anchor)
+	if got := s.bandSwapServed(subsetCtx, turntype.MainLoop, pin, fresh, router.Request{}); got.Model != anchor {
+		t.Fatalf("request-subset peer swap served %q, want anchor %q", got.Model, anchor)
+	}
+	// Chosen peer session-demoted in AutomaticExcludedModels -> anchor.
+	demoted := map[string]struct{}{served: {}}
+	if got := s.bandSwapServed(context.Background(), turntype.MainLoop, pin, fresh, router.Request{Candidates: router.Candidates{AutomaticExcludedModels: demoted}}); got.Model != anchor {
+		t.Fatalf("session-demoted peer swap served %q, want anchor %q", got.Model, anchor)
 	}
 }

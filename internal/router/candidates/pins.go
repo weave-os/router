@@ -52,11 +52,25 @@ func ExcludingModel(excluded map[string]struct{}, model string) map[string]struc
 	return out
 }
 
+func ModelInSet(set map[string]struct{}, model string) bool {
+	if len(set) == 0 {
+		return false
+	}
+	if _, ok := set[model]; ok {
+		return true
+	}
+	if base := router.StripDateSuffix(model); base != model {
+		_, ok := set[base]
+		return ok
+	}
+	return false
+}
+
 func PinEligible(pin sessionpin.Pin, req router.Request) bool {
 	if pin.Model == "" || pin.Provider == "" {
 		return false
 	}
-	if _, excluded := req.Candidates.ExcludedModels[pin.Model]; excluded {
+	if ModelInSet(req.Candidates.ExcludedModels, pin.Model) {
 		return false
 	}
 	if !PinServesImages(pin, req) {
@@ -69,8 +83,17 @@ func PinEligible(pin sessionpin.Pin, req router.Request) bool {
 	return ok
 }
 
+func AutomaticPinModelPermitted(req router.Request, model string) bool {
+	if req.Candidates.AllowedModels != nil {
+		if _, allowed := req.Candidates.AllowedModels[model]; !allowed {
+			return false
+		}
+	}
+	return catalog.PermittedBy(req.ProductEligibility, model)
+}
+
 func AutomaticPinEligible(pin sessionpin.Pin, req router.Request) bool {
-	return PinEligible(pin, req) && !AutomaticallyDisabled(req, pin.Model)
+	return PinEligible(pin, req) && !AutomaticallyDisabled(req, pin.Model) && AutomaticPinModelPermitted(req, pin.Model)
 }
 
 func ForcedPinEligible(pin sessionpin.Pin, req router.Request) bool {
@@ -125,8 +148,7 @@ func ReadmitForcedContextEstimate(req router.Request, model string) router.Reque
 }
 
 func AutomaticallyDisabled(req router.Request, model string) bool {
-	_, disabled := req.Candidates.AutomaticExcludedModels[model]
-	return disabled
+	return ModelInSet(req.Candidates.AutomaticExcludedModels, model)
 }
 
 func MaxedOutServedModel(pin sessionpin.Pin) string {
@@ -157,11 +179,7 @@ func ExcludeMaxedModel(req router.Request, model string) router.Request {
 }
 
 func ReadmitPinnedModel(req router.Request, model string) router.Request {
-	if len(req.Candidates.ExcludedModels) > 0 {
-		pruned := maps.Clone(req.Candidates.ExcludedModels)
-		delete(pruned, model)
-		req.Candidates.ExcludedModels = pruned
-	}
-	delete(req.Candidates.SafetyExcludedModels, model)
+	req.Candidates.ExcludedModels = WithoutModels(req.Candidates.ExcludedModels, []string{model})
+	req.Candidates.SafetyExcludedModels = WithoutModels(req.Candidates.SafetyExcludedModels, []string{model})
 	return req
 }

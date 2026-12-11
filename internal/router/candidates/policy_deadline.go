@@ -3,6 +3,7 @@ package candidates
 import (
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
+	"weave-os/router/internal/router/sessionpin"
 )
 
 const PolicyDeadlineDefaultReason = "policy_deadline_default_model"
@@ -11,10 +12,13 @@ func PolicyDeadlineDefault(model string, req router.Request, servedProviders []s
 	if model == "" {
 		return router.Decision{}, false
 	}
-	if _, excluded := req.Candidates.ExcludedModels[model]; excluded {
+	if ModelInSet(req.Candidates.ExcludedModels, model) {
 		return router.Decision{}, false
 	}
-	if _, excluded := req.Candidates.SafetyExcludedModels[model]; excluded {
+	if ModelInSet(req.Candidates.SafetyExcludedModels, model) {
+		return router.Decision{}, false
+	}
+	if !AutomaticPinModelPermitted(req, model) || !PinServesImages(sessionpin.Pin{Model: model}, req) {
 		return router.Decision{}, false
 	}
 

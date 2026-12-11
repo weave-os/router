@@ -86,7 +86,7 @@ type turnServing struct {
 }
 
 func (t turnServing) BandSwap(ctx context.Context, turnType turntype.TurnType, pin sessionpin.Pin, fresh router.Decision, req router.Request) router.Decision {
-	return t.s.bandSwapServed(ctx, turnType, pin, fresh, req.HasImages, req.ImageCount, req.EnabledProviders, req.Candidates.ExcludedModels)
+	return t.s.bandSwapServed(ctx, turnType, pin, fresh, req)
 }
 
 func (t turnServing) Handover(ctx context.Context, req router.Request, pinModel, freshModel string) (handover.Outcome, int, bool) {

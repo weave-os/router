@@ -69,44 +69,52 @@ func dropPinRuledOutLastTurn(ctx context.Context, s *Service, env *translate.Req
 
 func screenPinContextWindow(ctx context.Context, s *Service, env *translate.RequestEnvelope, feats translate.RoutingFeatures, res *routingpolicy.TurnRoute, req *router.Request, tp *turnPin) {
 	log := observability.FromContext(ctx)
-	if tp.found {
-		if _, overCapacity := req.Candidates.ExcludedModels[tp.pin.Model]; overCapacity {
-			outputReserveForPin := contextWindowOutputReserve
-			if feats.MaxTokens > outputReserveForPin {
-				outputReserveForPin = feats.MaxTokens
-			}
-			pinTokenEstimate := env.ContextOverflowTokenEstimate()
-			if candidates.StripsAnthropicSignatures(tp.pin.Model) {
-				pinTokenEstimate -= env.SignatureTokenSavings()
-			}
-			if projected, ok := res.TokenizerCalibration.ProjectedPrompt(tokenizerFamilyFor(tp.pin.Provider), res.ContextEstimate); ok && projected > pinTokenEstimate {
-				pinTokenEstimate = projected
-			}
-			needed := pinTokenEstimate + outputReserveForPin
-			modelCW := gatewayContextWindow(cortexGatewayProvidersForRequest(ctx), tp.pin.Model, tp.pin.Provider)
-			if needed > modelCW {
-				log.Info("Session pin excluded by context-window pre-filter; falling through to scorer",
-					"pin_model", tp.pin.Model,
-					"pin_provider", tp.pin.Provider,
-					"token_estimate", pinTokenEstimate,
-					"needed", needed,
-					"model_context_window", modelCW,
-				)
-				tp.drop()
-			} else {
-				_, policyExcludes := s.excludedModelsForRequest(ctx)[tp.pin.Model]
-				if !policyExcludes && !compatibilityExcludesModel(*req, tp.pin.Model) {
-					*req = candidates.ReadmitPinnedModel(*req, tp.pin.Model)
-				}
-				log.Info("Session pin preserved despite context-window pre-filter exclusion",
-					"pin_model", tp.pin.Model,
-					"token_estimate", pinTokenEstimate,
-					"needed", needed,
-					"model_context_window", modelCW,
-				)
-			}
-		}
+	if !tp.found {
+		return
 	}
+	if _, overCapacity := req.Candidates.ContextWindowExcludedModels[tp.pin.Model]; !overCapacity {
+		return
+	}
+	outputReserveForPin := contextWindowOutputReserve
+	if feats.MaxTokens > outputReserveForPin {
+		outputReserveForPin = feats.MaxTokens
+	}
+	pinTokenEstimate := env.ContextOverflowTokenEstimate()
+	if candidates.StripsAnthropicSignatures(tp.pin.Model) {
+		pinTokenEstimate -= env.SignatureTokenSavings()
+	}
+	if projected, ok := res.TokenizerCalibration.ProjectedPrompt(tokenizerFamilyFor(tp.pin.Provider), res.ContextEstimate); ok && projected > pinTokenEstimate {
+		pinTokenEstimate = projected
+	}
+	needed := pinTokenEstimate + outputReserveForPin
+	modelCW := gatewayContextWindow(cortexGatewayProvidersForRequest(ctx), tp.pin.Model, tp.pin.Provider)
+	if needed > modelCW {
+		log.Info("Session pin excluded by context-window pre-filter; falling through to scorer",
+			"pin_model", tp.pin.Model,
+			"pin_provider", tp.pin.Provider,
+			"token_estimate", pinTokenEstimate,
+			"needed", needed,
+			"model_context_window", modelCW,
+		)
+		tp.drop()
+		return
+	}
+	policyExcludes := candidates.ModelInSet(s.excludedModelsForRequest(ctx), tp.pin.Model)
+	if policyExcludes || compatibilityExcludesModel(*req, tp.pin.Model) {
+		log.Info("Session pin model is excluded for this request; falling through to scorer",
+			"pin_model", tp.pin.Model,
+			"pin_provider", tp.pin.Provider,
+		)
+		tp.drop()
+		return
+	}
+	*req = candidates.ReadmitPinnedModel(*req, tp.pin.Model)
+	log.Info("Session pin preserved despite context-window pre-filter exclusion",
+		"pin_model", tp.pin.Model,
+		"token_estimate", pinTokenEstimate,
+		"needed", needed,
+		"model_context_window", modelCW,
+	)
 }
 
 func screenPinForRequest(ctx context.Context, req router.Request, tp *turnPin) {
@@ -116,7 +124,7 @@ func screenPinForRequest(ctx context.Context, req router.Request, tp *turnPin) {
 			"pin_model", tp.pin.Model,
 			"pin_provider", tp.pin.Provider,
 		)
-		tp.found = false
+		tp.drop()
 	}
 
 	if tp.found && req.EnabledProviders != nil {
@@ -136,5 +144,17 @@ func screenPinForRequest(ctx context.Context, req router.Request, tp *turnPin) {
 			"pin_provider", tp.pin.Provider,
 		)
 		tp.drop()
+	}
+
+	if tp.found {
+		_, contextWindowOnly := req.Candidates.ContextWindowExcludedModels[tp.pin.Model]
+		excluded := candidates.ModelInSet(req.Candidates.ExcludedModels, tp.pin.Model) && !contextWindowOnly
+		if excluded || !candidates.AutomaticPinModelPermitted(req, tp.pin.Model) {
+			log.Info("Session pin model is excluded for this request; falling through to scorer",
+				"pin_model", tp.pin.Model,
+				"pin_provider", tp.pin.Provider,
+			)
+			tp.drop()
+		}
 	}
 }

@@ -22,7 +22,9 @@ func JudgeReanchor(pin sessionpin.Pin, fresh router.Decision, req router.Request
 	if pinTier == catalog.TierUnknown || freshTier == catalog.TierUnknown || freshTier > pinTier {
 		return ReanchorNone
 	}
-	if _, excluded := req.Candidates.ExcludedModels[pin.Model]; excluded || candidates.AutomaticallyDisabled(req, pin.Model) {
+	if candidates.ModelInSet(req.Candidates.ExcludedModels, pin.Model) ||
+		candidates.AutomaticallyDisabled(req, pin.Model) ||
+		!candidates.AutomaticPinModelPermitted(req, pin.Model) {
 		return ReanchorNone
 	}
 	if _, available := availableModels[pin.Model]; !available {

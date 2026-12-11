@@ -53,7 +53,7 @@ func switchHistoryRecord(res routingpolicy.TurnRoute, served sessionpin.Usage) c
 	}
 }
 
-func (s *Service) bandSwapServed(ctx context.Context, turnType turntype.TurnType, pin sessionpin.Pin, fresh router.Decision, hasImages bool, imageCount int, enabledProviders, excludedModels map[string]struct{}) router.Decision {
+func (s *Service) bandSwapServed(ctx context.Context, turnType turntype.TurnType, pin sessionpin.Pin, fresh router.Decision, req router.Request) router.Decision {
 	anchor := pin.Decision()
 	if s.bandSwap == nil || pin.PairedModel == "" || turnType != turntype.MainLoop {
 		return anchor
@@ -67,11 +67,21 @@ func (s *Service) bandSwapServed(ctx context.Context, turnType turntype.TurnType
 	}
 	served := candidates.BandSwapTarget(pin, band)
 	if served.Model != pin.Model {
-		eligibility := candidates.BandSwapEligibility{Available: s.routing.AvailableModels(), Excluded: excludedModels, EnabledProviders: enabledProviders, HasImages: hasImages, ImageCount: imageCount}
-		if !eligibility.Admits(served) {
+		eligibility := candidates.BandSwapEligibility{
+			Available:        s.routing.AvailableModels(),
+			Excluded:         req.Candidates.ExcludedModels,
+			EnabledProviders: req.EnabledProviders,
+			HasImages:        req.HasImages,
+			ImageCount:       req.ImageCount,
+		}
+		if !eligibility.Admits(served) ||
+			candidates.ModelInSet(req.Candidates.ExcludedModels, served.Model) ||
+			candidates.AutomaticallyDisabled(req, served.Model) ||
+			!candidates.AutomaticPinModelPermitted(req, served.Model) ||
+			!modelInRequestSubset(ctx, served.Model) {
 			return anchor
 		}
-		if _, disabled := s.globalAutomaticExcludedModels(ctx)[served.Model]; disabled {
+		if candidates.ModelInSet(s.globalAutomaticExcludedModels(ctx), served.Model) {
 			return anchor
 		}
 		if !s.engine.Clients().Has(served.Provider) {
