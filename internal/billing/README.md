@@ -18,10 +18,12 @@ the test book in. `prepaid_test.go` and
 
 ## Preflight gates
 
-- A balance at or below `MinBalanceMicros` (zero) blocks new requests with 402;
-  debits already in flight still settle below it, matching provider prepaid
-  semantics
-  (`TestWithBalanceCheck_ProductionThresholdBlocksAtZeroAndAdmitsOneMicro`).
+- A balance at or below `MinBalanceMicros` (zero) blocks new requests with 402
+  (`TestWithBalanceCheck_ProductionThresholdBlocksAtZeroAndAdmitsOneMicro`),
+  and the atomic debit refuses any charge that would take the balance below
+  zero: a debit already in flight that no longer fits fails with
+  `ErrInsufficientCredits` instead of settling negative. Zero-delta rows and
+  positive top-ups still apply, including top-ups of legacy negative balances.
 - A missing balance row (`ErrBalanceRowMissing`) gets the same 402 as a depleted
   balance, with a distinct operator log line; the organization needs a backfill.
 - Spend caps (API key lifetime, delegated session/task, engineer and organization

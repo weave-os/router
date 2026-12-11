@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"weave-os/router/internal/billing"
 	"weave-os/router/internal/postgres/dbbudget"
@@ -66,7 +67,13 @@ func (r *BillingRepo) DebitInference(ctx context.Context, p billing.DebitParams)
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return 0, billing.ErrBalanceRowMissing
+			if _, balanceErr := q.GetOrgCreditBalance(ctx, p.OrganizationID); balanceErr != nil {
+				if errors.Is(balanceErr, pgx.ErrNoRows) {
+					return 0, billing.ErrBalanceRowMissing
+				}
+				return 0, fmt.Errorf("billing: balance lookup after refused debit for org %s: %w", p.OrganizationID, balanceErr)
+			}
+			return 0, billing.ErrInsufficientCredits
 		}
 		return 0, err
 	}

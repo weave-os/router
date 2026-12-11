@@ -66,6 +66,10 @@ WITH updated AS (
     SET balance_usd_micros = balance_usd_micros + $1::bigint,
         updated_at = NOW()
     WHERE organization_id = $2::varchar
+      AND (
+          $1::bigint >= 0
+          OR balance_usd_micros + $1::bigint >= 0
+      )
     RETURNING balance_usd_micros
 ),
 ledger AS (
@@ -220,11 +224,6 @@ type DebitOrgCreditsParams struct {
 // is always the would-be charge, populated for both override and real
 // debits so we keep a shadow billing trail.
 //
-// No `balance >= amount` guard: concurrent requests can both pass the
-// preflight balance check and both debit; both debits must be recorded
-// even if the resulting balance is briefly negative. The min-balance
-// threshold on the middleware bounds the typical dip.
-//
 // Returns the post-debit balance so middleware/log lines can report the
 // new value without a follow-up read.
 //
@@ -251,6 +250,10 @@ type DebitOrgCreditsParams struct {
 //	    SET balance_usd_micros = balance_usd_micros + $1::bigint,
 //	        updated_at = NOW()
 //	    WHERE organization_id = $2::varchar
+//	      AND (
+//	          $1::bigint >= 0
+//	          OR balance_usd_micros + $1::bigint >= 0
+//	      )
 //	    RETURNING balance_usd_micros
 //	),
 //	ledger AS (

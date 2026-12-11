@@ -90,7 +90,11 @@ func (r *fakeRepo) DebitInference(_ context.Context, p billing.DebitParams) (int
 	}
 	// Mirrors the real repo: the balance moves by delta + fee, since the fee
 	// row is written in the same statement.
-	r.balanceMicros += p.DeltaUsdMicros + p.FeeUsdMicros
+	charged := p.DeltaUsdMicros + p.FeeUsdMicros
+	if charged < 0 && r.balanceMicros+charged < 0 {
+		return 0, billing.ErrInsufficientCredits
+	}
+	r.balanceMicros += charged
 	r.ledgerCalls = append(r.ledgerCalls, p)
 	return r.balanceMicros, nil
 }
@@ -489,27 +493,31 @@ func TestDebitForInference_OverrideBeatsSubscription(t *testing.T) {
 	assert.Equal(t, int64(6_750_000), repo.ledgerCalls[0].NotionalCostMicros)
 }
 
-func TestDebitForInference_BalanceCanGoNegative(t *testing.T) {
-	// Two concurrent debits against a thin balance: the Service has no
-	// balance>=amount guard, so the second goes negative by design.
-	repo := &fakeRepo{balanceRowExists: true, balanceMicros: 500_000} // $0.50
+func TestDebitForInference_InsufficientCreditsLeaveBalanceAndLedgerUnchanged(t *testing.T) {
+	repo := &fakeRepo{balanceRowExists: true, balanceMicros: 500_000}
 	svc := billing.NewService(repo)
-	p := catalog.Pricing{InputUSDPer1M: 3.00, OutputUSDPer1M: 15.00, CacheReadMultiplier: 0.10}
-
-	for range 2 {
-		_, err := svc.DebitForInference(context.Background(), billing.DebitInferenceParams{
-			OrganizationID: "org_x",
-			InputTokens:    1_000_000,
-			OutputTokens:   250_000,
-			Pricing:        p,
-			Provider:       providers.ProviderAnthropic,
-		})
-		require.NoError(t, err)
+	params := billing.DebitInferenceParams{
+		OrganizationID: "org_x",
+		Model:          catalog.ModelIDClaudeSonnet46.String(),
+		InputTokens:    1_000_000,
+		OutputTokens:   250_000,
+		Pricing:        catalog.Pricing{InputUSDPer1M: 3.00, OutputUSDPer1M: 15.00, CacheReadMultiplier: 0.10},
+		Provider:       providers.ProviderAnthropic,
 	}
 
-	// 500_000 - 6_750_000*2 = -13_000_000
-	assert.Equal(t, int64(-13_000_000), repo.balanceMicros)
-	assert.Len(t, repo.ledgerCalls, 2, "both debits recorded; nothing dropped")
+	balance, err := svc.DebitForInference(context.Background(), params)
+	require.ErrorIs(t, err, billing.ErrInsufficientCredits)
+	assert.Zero(t, balance)
+	assert.Equal(t, int64(500_000), repo.balanceMicros)
+	assert.Empty(t, repo.ledgerCalls)
+
+	params.InputTokens = 100_000
+	params.OutputTokens = 0
+	balance, err = svc.DebitForInference(context.Background(), params)
+	require.NoError(t, err)
+	assert.Equal(t, int64(200_000), balance)
+	assert.Equal(t, int64(200_000), repo.balanceMicros)
+	require.Len(t, repo.ledgerCalls, 1)
 }
 
 func TestDebitForInference_ZeroTokensYieldsZeroCharge(t *testing.T) {
@@ -609,8 +617,8 @@ func TestDebitForInference_AutopaySignalsOnDownwardCrossing(t *testing.T) {
 	})
 
 	t.Run("does not fire when already below the threshold (below to below)", func(t *testing.T) {
-		// $3.25 balance is already under the $5 threshold: the next debit is not a crossing.
-		repo := &fakeRepo{balanceRowExists: true, balanceMicros: 3_250_000, autopayEnabled: true, autopayThreshold: 5_000_000}
+		// $6.75 is already under the $10 threshold and exactly affordable: the next debit is not a crossing.
+		repo := &fakeRepo{balanceRowExists: true, balanceMicros: 6_750_000, autopayEnabled: true, autopayThreshold: 10_000_000}
 		notifier := &fakeAutopayNotifier{}
 		svc := billing.NewService(repo).WithAutopayNotifier(notifier)
 		require.NoError(t, debit(svc))
