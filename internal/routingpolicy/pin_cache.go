@@ -46,7 +46,7 @@ func CacheWarm(pin sessionpin.Pin, now time.Time) bool {
 	if pin.LastTurnEndedAt.IsZero() {
 		return false
 	}
-	return now.Sub(pin.LastTurnEndedAt) < providers.CacheTTLFor(pin.Provider)
+	return now.Sub(pin.LastTurnEndedAt) < catalog.PromptCacheTTLFor(sessionpin.BaseModelOf(pin.Model), pin.Provider)
 }
 
 func PinCacheCold(pin sessionpin.Pin, prefixBroken bool, now time.Time) bool {
