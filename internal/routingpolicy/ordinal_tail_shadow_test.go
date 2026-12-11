@@ -4,19 +4,15 @@ import (
 	"math"
 	"testing"
 
-	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/escalation"
-	"weave-os/router/internal/router/sessionpin"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func ordinalPin(group string) sessionpin.Pin {
-	return sessionpin.Pin{Model: string(catalog.ModelIDClaudeSonnet46), Provider: providers.ProviderAnthropic, PolicyGroup: group}
-}
+func ordinalPinModel() string { return string(catalog.ModelIDClaudeSonnet46) }
 
 func ordinalFresh(policyGroup, predicted string, probs map[string]float64) router.Decision {
 	return router.Decision{Metadata: &router.RoutingMetadata{PolicyGroup: policyGroup, ClassifierPredictedLabel: predicted, ClassifierProbabilities: probs}}
@@ -48,12 +44,12 @@ func TestComputeOrdinalTailShadow(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := ComputeOrdinalTailShadow(ordinalPin(tc.pinRaw), ordinalFresh(tc.cand, tc.pred, tc.probs))
+			got := ComputeOrdinalTailShadow(ordinalPinModel(), tc.pinRaw, ordinalFresh(tc.cand, tc.pred, tc.probs))
 			assert.True(t, got.Computed)
 			assert.Equal(t, tc.wantPin, got.PinPolicyGroup)
 			assert.Equal(t, tc.wantCand, got.CandidatePolicyGroup)
 			assert.Equal(t, tc.wantPred, got.ClassifierPredictedLabel)
-			assert.Equal(t, tc.mismatch, got.RosterFallbackMismatch)
+			assert.Equal(t, tc.mismatch, got.ClassifierCandidateGroupMismatch)
 			assert.Equal(t, tc.lowerComputed, got.LowerTailComputed)
 			assert.InDelta(t, tc.upper, got.UpperTailProb, 1e-12)
 			assert.InDelta(t, tc.lower, got.CandidateLowerTailProb, 1e-12)
@@ -65,32 +61,33 @@ func TestComputeOrdinalTailShadow(t *testing.T) {
 func TestComputeOrdinalTailShadowRejectsInvalidInputs(t *testing.T) {
 	valid := probs(0.05, 0.25, 0.45, 0.25)
 	cases := []struct {
-		name  string
-		pin   sessionpin.Pin
-		fresh router.Decision
+		name     string
+		pinModel string
+		pinGroup string
+		fresh    router.Decision
 	}{
-		{"empty stay pin model", sessionpin.Pin{PolicyGroup: "medium"}, ordinalFresh("high", "high", valid)},
-		{"unknown pin policy group", ordinalPin("mystery"), ordinalFresh("high", "high", valid)},
-		{"nil metadata", ordinalPin("medium"), router.Decision{Model: string(catalog.ModelIDClaudeSonnet46)}},
-		{"empty probabilities", ordinalPin("medium"), ordinalFresh("high", "high", map[string]float64{})},
-		{"nan probability", ordinalPin("medium"), ordinalFresh("high", "high", map[string]float64{"low": math.NaN(), "medium": 1})},
-		{"infinite probability", ordinalPin("medium"), ordinalFresh("high", "high", map[string]float64{"low": math.Inf(1), "medium": 1})},
-		{"negative probability", ordinalPin("medium"), ordinalFresh("high", "high", map[string]float64{"low": -0.1, "medium": 1.1})},
-		{"above one probability", ordinalPin("medium"), ordinalFresh("high", "high", map[string]float64{"low": 1.2, "medium": -0.2})},
-		{"unknown probability label", ordinalPin("medium"), ordinalFresh("high", "high", map[string]float64{"low": 0.5, "mystery": 0.5})},
-		{"mass below one", ordinalPin("medium"), ordinalFresh("high", "high", map[string]float64{"low": 0.25, "medium": 0.25})},
-		{"mass above one", ordinalPin("medium"), ordinalFresh("high", "high", map[string]float64{"low": 0.75, "medium": 0.75})},
+		{"empty stay pin model", "", "medium", ordinalFresh("high", "high", valid)},
+		{"unknown pin policy group", ordinalPinModel(), "mystery", ordinalFresh("high", "high", valid)},
+		{"nil metadata", ordinalPinModel(), "medium", router.Decision{Model: string(catalog.ModelIDClaudeSonnet46)}},
+		{"empty probabilities", ordinalPinModel(), "medium", ordinalFresh("high", "high", map[string]float64{})},
+		{"nan probability", ordinalPinModel(), "medium", ordinalFresh("high", "high", map[string]float64{"low": math.NaN(), "medium": 1})},
+		{"infinite probability", ordinalPinModel(), "medium", ordinalFresh("high", "high", map[string]float64{"low": math.Inf(1), "medium": 1})},
+		{"negative probability", ordinalPinModel(), "medium", ordinalFresh("high", "high", map[string]float64{"low": -0.1, "medium": 1.1})},
+		{"above one probability", ordinalPinModel(), "medium", ordinalFresh("high", "high", map[string]float64{"low": 1.2, "medium": -0.2})},
+		{"unknown probability label", ordinalPinModel(), "medium", ordinalFresh("high", "high", map[string]float64{"low": 0.5, "mystery": 0.5})},
+		{"mass below one", ordinalPinModel(), "medium", ordinalFresh("high", "high", map[string]float64{"low": 0.25, "medium": 0.25})},
+		{"mass above one", ordinalPinModel(), "medium", ordinalFresh("high", "high", map[string]float64{"low": 0.75, "medium": 0.75})},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.False(t, ComputeOrdinalTailShadow(tc.pin, tc.fresh).Computed)
+			assert.False(t, ComputeOrdinalTailShadow(tc.pinModel, tc.pinGroup, tc.fresh).Computed)
 		})
 	}
 }
 
 func TestComputeOrdinalTailShadowInvariants(t *testing.T) {
 	at := func(low, medium, high, maximum float64) OrdinalTailShadow {
-		return ComputeOrdinalTailShadow(ordinalPin("medium"), ordinalFresh("medium", "medium", probs(low, medium, high, maximum)))
+		return ComputeOrdinalTailShadow(ordinalPinModel(), "medium", ordinalFresh("medium", "medium", probs(low, medium, high, maximum)))
 	}
 
 	dense, split := at(0.05, 0.25, 0.65, 0.05), at(0.05, 0.25, 0.35, 0.35)

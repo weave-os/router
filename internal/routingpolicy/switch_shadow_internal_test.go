@@ -40,7 +40,7 @@ func TestLogSwitchShadowRecordsTheEvictionEconomicsWithoutChangingTheServedTurn(
 		cacheShape: TurnCacheShape{MessageCount: 302, UserPrompt: true},
 	}
 
-	logSwitchShadow(ctx, switchShadowTurn{StayPin: stayPin, Gate: gate, Now: now}, res)
+	logSwitchShadow(ctx, switchShadowTurn{StayPin: stayPin, PinPolicyGroup: "medium", Gate: gate, Now: now}, res)
 
 	var line map[string]any
 	require.NoError(t, json.Unmarshal(logs.Bytes(), &line))
@@ -238,7 +238,7 @@ func TestLogSwitchShadowRecordsOrdinalTailProbabilities(t *testing.T) {
 	}
 	res := TurnRoute{Decision: router.Decision{Model: string(catalog.ModelIDClaudeOpus48)}}
 
-	logSwitchShadow(ctx, switchShadowTurn{StayPin: stayPin, Gate: gate, Now: now}, res)
+	logSwitchShadow(ctx, switchShadowTurn{StayPin: stayPin, PinPolicyGroup: stayPin.PolicyGroup, Gate: gate, Now: now}, res)
 
 	var line map[string]any
 	require.NoError(t, json.Unmarshal(logs.Bytes(), &line))
@@ -246,7 +246,7 @@ func TestLogSwitchShadowRecordsOrdinalTailProbabilities(t *testing.T) {
 	assert.Equal(t, "medium", line["pin_policy_group"])
 	assert.Equal(t, "high", line["candidate_policy_group"])
 	assert.Equal(t, "high", line["classifier_predicted_label"])
-	assert.Equal(t, false, line["roster_fallback_mismatch"])
+	assert.Equal(t, false, line["classifier_candidate_group_mismatch"])
 	assert.InDelta(t, 0.70, line["upper_tail_prob"], 1e-12)
 	assert.Equal(t, false, line["candidate_lower_tail_computed"])
 	_, hasLower := line["candidate_lower_tail_prob"]
@@ -257,18 +257,21 @@ func TestLogSwitchShadowRecordsOrdinalTailProbabilities(t *testing.T) {
 func TestLogSwitchShadowMarksOrdinalTailUncomputedWhenMetadataMissing(t *testing.T) {
 	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 	cases := []struct {
-		name    string
-		stayPin sessionpin.Pin
-		fresh   router.Decision
+		name           string
+		stayPin        sessionpin.Pin
+		pinPolicyGroup string
+		fresh          router.Decision
 	}{
 		{
-			name:    "metadata missing",
-			stayPin: sessionpin.Pin{Model: string(catalog.ModelIDClaudeSonnet46), Provider: providers.ProviderAnthropic, PolicyGroup: "medium"},
-			fresh:   router.Decision{Model: string(catalog.ModelIDClaudeOpus48)},
+			name:           "metadata missing",
+			stayPin:        sessionpin.Pin{Model: string(catalog.ModelIDClaudeSonnet46), Provider: providers.ProviderAnthropic},
+			pinPolicyGroup: "medium",
+			fresh:          router.Decision{Model: string(catalog.ModelIDClaudeOpus48)},
 		},
 		{
-			name:    "policy group missing",
-			stayPin: sessionpin.Pin{Model: string(catalog.ModelIDClaudeSonnet46), Provider: providers.ProviderAnthropic},
+			name:           "policy group missing",
+			stayPin:        sessionpin.Pin{Model: string(catalog.ModelIDClaudeSonnet46), Provider: providers.ProviderAnthropic},
+			pinPolicyGroup: "",
 			fresh: router.Decision{Model: string(catalog.ModelIDClaudeOpus48), Metadata: &router.RoutingMetadata{
 				ClassifierProbabilities: map[string]float64{"low": 0.05, "medium": 0.25, "high": 0.45, "maximum": 0.25},
 			}},
@@ -281,12 +284,12 @@ func TestLogSwitchShadowMarksOrdinalTailUncomputedWhenMetadataMissing(t *testing
 			gate := continuity.CostGateInput{Fresh: tc.fresh, EstimatedInputTokens: 20_000}
 			res := TurnRoute{Decision: router.Decision{Model: string(catalog.ModelIDClaudeOpus48)}}
 
-			logSwitchShadow(ctx, switchShadowTurn{StayPin: tc.stayPin, Gate: gate, Now: now}, res)
+			logSwitchShadow(ctx, switchShadowTurn{StayPin: tc.stayPin, PinPolicyGroup: tc.pinPolicyGroup, Gate: gate, Now: now}, res)
 
 			var line map[string]any
 			require.NoError(t, json.Unmarshal(logs.Bytes(), &line))
 			assert.Equal(t, false, line["ordinal_tail_computed"])
-			for _, key := range []string{"pin_policy_group", "candidate_policy_group", "classifier_predicted_label", "roster_fallback_mismatch", "upper_tail_prob", "candidate_lower_tail_computed", "candidate_lower_tail_prob"} {
+			for _, key := range []string{"pin_policy_group", "candidate_policy_group", "classifier_predicted_label", "classifier_candidate_group_mismatch", "upper_tail_prob", "candidate_lower_tail_computed", "candidate_lower_tail_prob"} {
 				_, present := line[key]
 				assert.False(t, present, "unexpected key %s", key)
 			}

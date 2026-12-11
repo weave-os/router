@@ -6,18 +6,17 @@ import (
 
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/escalation"
-	"weave-os/router/internal/router/sessionpin"
 )
 
 type OrdinalTailShadow struct {
-	Computed                 bool
-	PinPolicyGroup           string
-	CandidatePolicyGroup     string
-	ClassifierPredictedLabel string
-	RosterFallbackMismatch   bool
-	UpperTailProb            float64
-	LowerTailComputed        bool
-	CandidateLowerTailProb   float64
+	Computed                         bool
+	PinPolicyGroup                   string
+	CandidatePolicyGroup             string
+	ClassifierPredictedLabel         string
+	ClassifierCandidateGroupMismatch bool
+	UpperTailProb                    float64
+	LowerTailComputed                bool
+	CandidateLowerTailProb           float64
 }
 
 func normalizeOrdinalGroup(raw string) escalation.Group {
@@ -86,11 +85,11 @@ func sumTailUpTo(massByRank [4]float64, rank int) float64 {
 	return clampUnit(total)
 }
 
-func ComputeOrdinalTailShadow(stayPin sessionpin.Pin, fresh router.Decision) OrdinalTailShadow {
-	if stayPin.Model == "" || fresh.Metadata == nil {
+func ComputeOrdinalTailShadow(stayPinModel, pinPolicyGroup string, fresh router.Decision) OrdinalTailShadow {
+	if stayPinModel == "" || fresh.Metadata == nil {
 		return OrdinalTailShadow{}
 	}
-	pinGroup := normalizeOrdinalGroup(stayPin.PolicyGroup)
+	pinGroup := normalizeOrdinalGroup(pinPolicyGroup)
 	pinRank := escalation.Rank(pinGroup)
 	if pinRank < 0 {
 		return OrdinalTailShadow{}
@@ -103,21 +102,21 @@ func ComputeOrdinalTailShadow(stayPin sessionpin.Pin, fresh router.Decision) Ord
 	candGroup := normalizeOrdinalGroup(DecisionPolicyGroup(fresh))
 	candRank := escalation.Rank(candGroup)
 	predictedGroup := normalizeOrdinalGroup(fresh.Metadata.ClassifierPredictedLabel)
-	fallbackMismatch := candGroup != "" && predictedGroup != "" && candGroup != predictedGroup
+	classifierCandidateGroupMismatch := candGroup != "" && predictedGroup != "" && candGroup != predictedGroup
 	lowerComputed := candRank >= 0 && candRank < pinRank
 	lowerTail := 0.0
 	if lowerComputed {
 		lowerTail = sumTailUpTo(massByRank, candRank)
 	}
 	return OrdinalTailShadow{
-		Computed:                 true,
-		PinPolicyGroup:           string(pinGroup),
-		CandidatePolicyGroup:     string(candGroup),
-		ClassifierPredictedLabel: string(predictedGroup),
-		RosterFallbackMismatch:   fallbackMismatch,
-		UpperTailProb:            upperTail,
-		LowerTailComputed:        lowerComputed,
-		CandidateLowerTailProb:   lowerTail,
+		Computed:                         true,
+		PinPolicyGroup:                   string(pinGroup),
+		CandidatePolicyGroup:             string(candGroup),
+		ClassifierPredictedLabel:         string(predictedGroup),
+		ClassifierCandidateGroupMismatch: classifierCandidateGroupMismatch,
+		UpperTailProb:                    upperTail,
+		LowerTailComputed:                lowerComputed,
+		CandidateLowerTailProb:           lowerTail,
 	}
 }
 
@@ -130,7 +129,7 @@ func appendOrdinalTailLogFields(fields []any, tail OrdinalTailShadow) []any {
 		"pin_policy_group", tail.PinPolicyGroup,
 		"candidate_policy_group", tail.CandidatePolicyGroup,
 		"classifier_predicted_label", tail.ClassifierPredictedLabel,
-		"roster_fallback_mismatch", tail.RosterFallbackMismatch,
+		"classifier_candidate_group_mismatch", tail.ClassifierCandidateGroupMismatch,
 		"upper_tail_prob", tail.UpperTailProb,
 		"candidate_lower_tail_computed", tail.LowerTailComputed,
 	)

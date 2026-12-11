@@ -14,10 +14,11 @@ import (
 const switchDecideShadowDefault = true
 
 type switchShadowTurn struct {
-	StayPin sessionpin.Pin
-	Gate    continuity.CostGateInput
-	Served  continuity.CostGateServe
-	Now     time.Time
+	StayPin        sessionpin.Pin
+	PinPolicyGroup string
+	Gate           continuity.CostGateInput
+	Served         continuity.CostGateServe
+	Now            time.Time
 }
 
 func logSwitchShadow(ctx context.Context, shadow switchShadowTurn, res TurnRoute) {
@@ -46,7 +47,7 @@ func logSwitchShadow(ctx context.Context, shadow switchShadowTurn, res TurnRoute
 	}
 	verdict := DecideSwitch(input)
 	fresh := FreshCacheView(input)
-	tail := ComputeOrdinalTailShadow(stayPin, gate.Fresh)
+	tail := ComputeOrdinalTailShadow(stayPin.Model, shadow.PinPolicyGroup, gate.Fresh)
 	fields := appendOrdinalTailLogFields([]any{
 		"installation_id", res.InstallationID.String(),
 		"role", res.PinRole,
