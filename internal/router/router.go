@@ -100,6 +100,7 @@ type Request struct {
 	EnabledProviders      map[string]struct{}
 	CustomBindings        map[string][]string
 	PreferredProvider     string
+	PlanProviders         map[string]struct{}
 	GatewayProviders      map[string]struct{}
 	SubscriptionProviders map[string]struct{}
 	ProductEligibility    eligibility.Boundary

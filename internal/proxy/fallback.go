@@ -59,6 +59,7 @@ func (s *Service) resolveBindingsForDispatch(ctx context.Context, decision route
 		UserForced:        routingpolicy.IsUserForcedReason(decision.Reason),
 		ForceModel:        decision.UserForcedModel(),
 		PreferredProvider: preferredProviderForRequest(ctx),
+		PlanProviders:     planProvidersForRequest(ctx, s, nil),
 	}
 	if s.shouldFailover(ctx) && s.credentials.KeyedProviders != nil {
 		req.DeploymentKeyedProviders = s.credentials.KeyedProviders
