@@ -16,10 +16,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestMigration0180ClearsWholeSecretDisplayPrefixes(t *testing.T) {
+func TestMigration0181ClearsWholeSecretDisplayPrefixes(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
-	migration, err := os.ReadFile("../../db/migrations/0180_clear-whole-secret-display-prefixes.up.sql")
+	migration, err := os.ReadFile("../../db/migrations/0181_clear-whole-secret-display-prefixes.up.sql")
 	require.NoError(t, err)
 
 	installationID := uuid.New()

@@ -9,8 +9,8 @@
 --
 -- The telemetry UPDATE scans the table without an index, but takes only ROW
 -- EXCLUSIVE, so inserts and reads continue; the application never updates
--- telemetry rows. A lock or statement timeout leaves version 180 dirty: run
--- `migrate force 179` and run it again; both statements are re-runnable.
+-- telemetry rows. A lock or statement timeout leaves version 181 dirty: run
+-- `migrate force 180` and run it again; both statements are re-runnable.
 BEGIN;
 
 SET LOCAL lock_timeout = '5s';
