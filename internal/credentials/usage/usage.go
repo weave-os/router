@@ -335,9 +335,11 @@ func parseAnthropicWindow(h http.Header, which string, windowMinutes int) (Windo
 	if !lOK || !rOK || limit <= 0 {
 		return Window{}, false
 	}
-	used := math.Max(0, 1-remaining/limit)
+	used := min(1, max(0, 1-remaining/limit))
 	return Window{UsedPercent: used, WindowMinutes: windowMinutes, ResetAt: resetAt}, true
 }
+
+const firstUnixSecondAfterYear9999 = 253402300800
 
 func ParseResetTime(s string) (time.Time, bool) {
 	s = strings.TrimSpace(s)
@@ -347,7 +349,7 @@ func ParseResetTime(s string) (time.Time, bool) {
 	if t, err := time.Parse(time.RFC3339, s); err == nil {
 		return t.UTC(), true
 	}
-	if secs, ok := parseFloat(s); ok && secs > 0 {
+	if secs, ok := parseFloat(s); ok && secs >= 1 && secs < firstUnixSecondAfterYear9999 {
 		return time.Unix(int64(secs), 0).UTC(), true
 	}
 	return time.Time{}, false
@@ -388,7 +390,7 @@ func parseFloat(s string) (float64, bool) {
 		return 0, false
 	}
 	v, err := strconv.ParseFloat(s, 64)
-	if err != nil {
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
 		return 0, false
 	}
 	return v, true
