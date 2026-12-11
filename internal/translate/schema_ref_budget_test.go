@@ -264,7 +264,8 @@ func TestSchemaRefInlining_SchemasWithinLimitsAreInlined(t *testing.T) {
 }
 
 func TestSchemaRefInlining_RootRefDropsTheDefinitionsOfItsTarget(t *testing.T) {
-	schema := `{"$ref":"#/$defs/A","$defs":{"A":{"type":"object","properties":{"x":{"$ref":"#/$defs/B"}},"$defs":{"Z":{"type":"string"}}},"B":{"type":"integer"}}}`
+	unused := strings.Repeat(`{"type":"array","items":`, 257) + stringLeaf + strings.Repeat("}", 257)
+	schema := `{"$ref":"#/$defs/A","$defs":{"A":{"type":"object","properties":{"x":{"$ref":"#/$defs/B"}},"$defs":{"Z":` + unused + `}},"B":{"type":"integer"}}}`
 	for _, route := range schemaRoutes {
 		t.Run(route.name, func(t *testing.T) {
 			res := route.run(t, schema)
