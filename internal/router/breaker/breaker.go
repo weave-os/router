@@ -36,6 +36,8 @@ type Probe struct {
 	slot    *probeSlot
 }
 
+func (p Probe) Isolated() bool { return p.circuit != nil && p.circuit.org != "" }
+
 type Transition struct {
 	Model string
 
@@ -158,7 +160,7 @@ func (r *Registry) RecordOverload(org, model string, isolated bool) Transition {
 	return transition
 }
 
-func (r *Registry) ClaimProbe(org string, eligible func(model string) bool) (Probe, Transition, bool) {
+func (r *Registry) ClaimProbe(org string, isolated bool, eligible func(model string) bool) (Probe, Transition, bool) {
 	snap := r.published.Load()
 	if snap == nil || len(snap.open) == 0 {
 		return Probe{}, Transition{}, false
@@ -172,7 +174,7 @@ func (r *Registry) ClaimProbe(org string, eligible func(model string) bool) (Pro
 	for i := range snap.open {
 		candidate := &snap.open[i]
 		c := candidate.circuit
-		if now.Before(candidate.dueAt) || (c.org != "" && c.org != org) {
+		if now.Before(candidate.dueAt) || !c.claimableBy(org, isolated) {
 			continue
 		}
 		slot := c.probe.Load()
@@ -209,6 +211,13 @@ func (r *Registry) ReleaseProbe(p Probe) Transition {
 		return Transition{Model: p.Model}
 	}
 	return Transition{Model: p.Model, Org: p.org, Isolated: p.circuit.org != "", From: StateHalfOpen, To: StateOpen}
+}
+
+func (r *Registry) WithdrawnByOtherCircuit(org string, p Probe) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	other := r.circuits[circuitKey(org, p.Model, !p.Isolated())]
+	return other != nil && r.confirmedLocked(other, org, r.now())
 }
 
 func (r *Registry) ProbeSucceeded(p Probe) Transition {
@@ -334,6 +343,13 @@ func circuitKey(org, model string, isolated bool) string {
 		return model
 	}
 	return org + "\x00" + model
+}
+
+func (c *circuit) claimableBy(org string, isolated bool) bool {
+	if !isolated {
+		return c.org == ""
+	}
+	return c.org != "" && c.org == org
 }
 
 func recentFailures(failures []time.Time, cutoff time.Time, limit int) []time.Time {

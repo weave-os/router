@@ -30,7 +30,7 @@ func (s *Service) claimOverloadProbe(ctx context.Context, req router.Request) (b
 	}
 	eligibility := req
 	eligibility.Candidates.AutomaticExcludedModels = s.controlPlaneExcludedModels(ctx)
-	return s.throttling.Overload.ClaimProbe(ctx, org, func(model string) bool {
+	return s.throttling.Overload.ClaimProbe(ctx, org, len(s.gatewayProvidersForRequest(ctx)) > 0, func(model string) bool {
 		return !modelExcludedForRecoveryProbe(eligibility, model)
 	})
 }

@@ -69,7 +69,7 @@ func (b OverloadBreaker) OpenModels(ctx context.Context, org string) map[string]
 	}
 	withdrawn := b.registry.Withdrawn(org)
 	probe, held := ctx.Value(overloadProbeContextKey{}).(breaker.Probe)
-	if _, excluded := withdrawn[probe.Model]; !held || !excluded {
+	if _, excluded := withdrawn[probe.Model]; !held || !excluded || b.registry.WithdrawnByOtherCircuit(org, probe) {
 		return withdrawn
 	}
 	readmitted := maps.Clone(withdrawn)
@@ -77,8 +77,8 @@ func (b OverloadBreaker) OpenModels(ctx context.Context, org string) map[string]
 	return readmitted
 }
 
-func (b OverloadBreaker) ClaimProbe(ctx context.Context, org string, eligible func(model string) bool) (breaker.Probe, func(), bool) {
-	probe, transition, ok := b.registry.ClaimProbe(org, eligible)
+func (b OverloadBreaker) ClaimProbe(ctx context.Context, org string, isolated bool, eligible func(model string) bool) (breaker.Probe, func(), bool) {
+	probe, transition, ok := b.registry.ClaimProbe(org, isolated, eligible)
 	if !ok {
 		return breaker.Probe{}, nil, false
 	}
@@ -100,17 +100,21 @@ func (b OverloadBreaker) RecordOutcome(ctx context.Context, org, model, provider
 		return
 	}
 	overloaded := err != nil && !committed && !errors.Is(err, context.Canceled) && IsProviderOverloaded(err)
+	isolated := providers.IsGateway(provider)
 	if probe, held := ctx.Value(overloadProbeContextKey{}).(breaker.Probe); held && probe.Model == model {
-		switch {
-		case err == nil:
-			logOverloadTransition(ctx, b.registry.ProbeSucceeded(probe))
-		case overloaded:
-			logOverloadTransition(ctx, b.registry.ProbeFailed(probe))
+		if probe.Isolated() == isolated {
+			switch {
+			case err == nil:
+				logOverloadTransition(ctx, b.registry.ProbeSucceeded(probe))
+			case overloaded:
+				logOverloadTransition(ctx, b.registry.ProbeFailed(probe))
+			}
+			return
 		}
-		return
+		b.registry.ReleaseProbe(probe)
 	}
 	if overloaded {
-		logOverloadTransition(ctx, b.registry.RecordOverload(org, model, providers.IsGateway(provider)))
+		logOverloadTransition(ctx, b.registry.RecordOverload(org, model, isolated))
 	}
 }
 

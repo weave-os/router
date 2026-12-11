@@ -74,7 +74,7 @@ func openShared(t *testing.T, r *Registry) {
 
 func claim(t *testing.T, r *Registry, org string) Probe {
 	t.Helper()
-	probe, _, ok := r.ClaimProbe(org, anyModel)
+	probe, _, ok := r.ClaimProbe(org, false, anyModel)
 	require.True(t, ok)
 	return probe
 }
@@ -182,7 +182,7 @@ func TestOpenCircuitIsNotDueBeforeRecoveryTimeout(t *testing.T) {
 	openShared(t, r)
 
 	c.Advance(29 * time.Second)
-	_, _, ok := r.ClaimProbe(weaveOrg, anyModel)
+	_, _, ok := r.ClaimProbe(weaveOrg, false, anyModel)
 
 	assert.False(t, ok)
 }
@@ -200,7 +200,7 @@ func TestHalfOpenAdmitsExactlyOneProbe(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, _, ok := r.ClaimProbe(org, anyModel); ok {
+			if _, _, ok := r.ClaimProbe(org, false, anyModel); ok {
 				mu.Lock()
 				claims++
 				mu.Unlock()
@@ -251,13 +251,70 @@ func TestOnlyTheOwnerProbesAnIsolatedCircuit(t *testing.T) {
 	strike(r, cortexOrg, overloadedModel, true, 3)
 	c.Advance(30 * time.Second)
 
-	_, _, claimedByOther := r.ClaimProbe(weaveOrg, anyModel)
-	owner, _, ok := r.ClaimProbe(cortexOrg, anyModel)
+	_, _, claimedByOther := r.ClaimProbe(weaveOrg, true, anyModel)
+	owner, _, ok := r.ClaimProbe(cortexOrg, true, anyModel)
 
 	assert.False(t, claimedByOther)
 	require.True(t, ok)
 	assert.Equal(t, StateClosed, r.ProbeSucceeded(owner).To)
 	assert.Nil(t, r.Withdrawn(cortexOrg))
+}
+
+// A due shared circuit is offered to provider-direct traffic only: a request
+// through an organization's own gateway cannot take its probe, whether or not
+// that organization confirmed the circuit.
+func TestGatewayTrafficIsNotOfferedSharedCircuit(t *testing.T) {
+	c := newClock()
+	r := newRegistry(c)
+	openShared(t, r)
+	c.Advance(30 * time.Second)
+
+	_, _, claimedByGateway := r.ClaimProbe(cortexOrg, true, anyModel)
+	_, _, claimedByConfirmedGateway := r.ClaimProbe(weaveOrg, true, anyModel)
+
+	assert.False(t, claimedByGateway)
+	assert.False(t, claimedByConfirmedGateway)
+	assert.Equal(t, StateOpen, circuitStateOf(r, weaveOrg, false), "the probe is still due for provider-direct traffic")
+	assert.False(t, claim(t, r, musinsaOrg).Isolated())
+}
+
+// An organization's provider-direct traffic is no evidence about its gateway:
+// only a request through the gateway probes the organization's own circuit.
+func TestDirectTrafficIsNotOfferedIsolatedCircuit(t *testing.T) {
+	c := newClock()
+	r := newRegistry(c)
+	strike(r, cortexOrg, overloadedModel, true, 3)
+	c.Advance(30 * time.Second)
+
+	_, _, claimedDirect := r.ClaimProbe(cortexOrg, false, anyModel)
+	owner, _, ok := r.ClaimProbe(cortexOrg, true, anyModel)
+
+	assert.False(t, claimedDirect)
+	require.True(t, ok)
+	assert.True(t, owner.Isolated())
+}
+
+// A probe speaks for its own circuit only: while the organization's other
+// circuit for the model is open, that circuit still withdraws the model.
+func TestProbeDoesNotLiftTheOtherCircuitsWithdrawal(t *testing.T) {
+	c := newClock()
+	r := newRegistry(c)
+	openShared(t, r)
+	strike(r, weaveOrg, overloadedModel, true, 3)
+	strike(r, cortexOrg, overloadedModel, true, 3)
+	c.Advance(30 * time.Second)
+	shared := claim(t, r, weaveOrg)
+	own, _, ownClaimed := r.ClaimProbe(weaveOrg, true, anyModel)
+	unconfirmed, _, unconfirmedClaimed := r.ClaimProbe(cortexOrg, true, anyModel)
+	require.True(t, ownClaimed)
+	require.True(t, unconfirmedClaimed)
+
+	assert.True(t, r.WithdrawnByOtherCircuit(weaveOrg, shared), "its own gateway circuit is still open")
+	assert.True(t, r.WithdrawnByOtherCircuit(weaveOrg, own), "the shared circuit it confirmed is still open")
+	assert.False(t, r.WithdrawnByOtherCircuit(cortexOrg, unconfirmed), "it never confirmed the shared circuit")
+
+	r.ProbeSucceeded(shared)
+	assert.False(t, r.WithdrawnByOtherCircuit(weaveOrg, own), "the shared circuit closed")
 }
 
 func TestFailedProbeReopensWithBackoffUpToCap(t *testing.T) {
@@ -275,7 +332,7 @@ func TestFailedProbeReopensWithBackoffUpToCap(t *testing.T) {
 		assert.True(t, withdrawnFrom(r, weaveOrg, overloadedModel), "confirmations carry over a failed probe")
 	}
 	c.Advance(2*time.Minute - time.Second)
-	_, _, ok := r.ClaimProbe(weaveOrg, anyModel)
+	_, _, ok := r.ClaimProbe(weaveOrg, false, anyModel)
 	assert.False(t, ok, "the capped recovery timeout still applies")
 }
 
@@ -349,9 +406,9 @@ func TestAbandonedProbeIsReclaimedAfterLease(t *testing.T) {
 	stale := claim(t, r, weaveOrg)
 
 	c.Advance(probeLease - time.Second)
-	_, _, early := r.ClaimProbe(weaveOrg, anyModel)
+	_, _, early := r.ClaimProbe(weaveOrg, false, anyModel)
 	c.Advance(time.Second)
-	_, _, late := r.ClaimProbe(weaveOrg, anyModel)
+	_, _, late := r.ClaimProbe(weaveOrg, false, anyModel)
 
 	assert.False(t, early)
 	assert.True(t, late)
@@ -364,7 +421,7 @@ func TestClaimSkipsIneligibleModels(t *testing.T) {
 	openShared(t, r)
 	c.Advance(30 * time.Second)
 
-	_, _, ok := r.ClaimProbe(weaveOrg, func(string) bool { return false })
+	_, _, ok := r.ClaimProbe(weaveOrg, false, func(string) bool { return false })
 
 	assert.False(t, ok)
 	assert.Equal(t, StateOpen, circuitStateOf(r, weaveOrg, false), "an ineligible request leaves the circuit due for the next one")
@@ -396,7 +453,7 @@ func TestClaimAndReleaseDoNotTakeTheLock(t *testing.T) {
 
 	done := make(chan bool)
 	go func() {
-		probe, _, ok := r.ClaimProbe(weaveOrg, anyModel)
+		probe, _, ok := r.ClaimProbe(weaveOrg, false, anyModel)
 		released := r.ReleaseProbe(probe).Changed()
 		withdrawn := r.Withdrawn(weaveOrg) != nil
 		done <- ok && released && withdrawn
