@@ -85,7 +85,7 @@ fail() {
 }
 
 run() {
-  env -u WEAVE_ROUTER_KEY -u WEAVE_ROUTER_URL -u XDG_CONFIG_HOME -u WEAVE_DESKTOP_CERT_DIR HOME="$home" PATH="$test_path" NO_COLOR=1 EVENT_LOG="$events" "$@"
+  env -u WEAVE_ROUTER_KEY -u WEAVE_ROUTER_URL -u WEAVE_USER_EMAIL -u WEAVE_USER_NAME -u WEAVE_SETUP_IDENTITY_RESOLVED -u WEAVE_SETUP_SHARED_EMAIL -u XDG_CONFIG_HOME -u WEAVE_DESKTOP_CERT_DIR HOME="$home" PATH="$test_path" NO_COLOR=1 EVENT_LOG="$events" "$@"
 }
 
 install_desktop() {
@@ -108,6 +108,8 @@ out="$(install_desktop env WEAVE_ROUTER_KEY=rk_desktop_test 2>&1)" || fail "inst
 [ "$(jq -r '.router_key' "$config")" = "rk_desktop_test" ] || fail "router key not stored"
 [ "$(jq -r '.router_base_url' "$config")" = "http://127.0.0.1:9" ] || fail "router base URL not stored"
 [ "$(jq -r '.listen_port' "$config")" = "47821" ] || fail "default port not stored"
+[ "$(jq -r '.user_email' "$config")" = "dev@example.com" ] || fail "user_email not stored"
+[ "$(jq 'has("user_name")' "$config")" = "false" ] || fail "unset user_name should be omitted"
 [ "$(stat -c %a "$config" 2>/dev/null || stat -f %Lp "$config")" = "600" ] || fail "config holding the key is not 0600"
 [ "$(stat -c %a "$shim_dir/leaf-key.pem" 2>/dev/null || stat -f %Lp "$shim_dir/leaf-key.pem")" = "600" ] || fail "leaf key is not 0600"
 openssl verify -CAfile "$shim_dir/ca.pem" "$shim_dir/leaf.pem" >/dev/null || fail "leaf is not signed by the trusted CA"
@@ -133,6 +135,33 @@ install_desktop >/dev/null 2>&1 || fail "re-install without a key in env failed"
 # A re-install without --base-url keeps the proxy's endpoint.
 run bash "$installer" --claude-desktop --non-interactive --email dev@example.com >/dev/null 2>&1 || fail "re-install without --base-url failed"
 [ "$(jq -r '.router_base_url' "$config")" = "http://127.0.0.1:9" ] || fail "re-install retargeted the proxy at the hosted default"
+
+# Identity config: WEAVE_USER_NAME is stored alongside email, re-install without
+# identity flags preserves both, changing --email updates user_email, and opting
+# out clears both fields from config.json.
+run env WEAVE_USER_NAME="Ada Lovelace" bash "$installer" --claude-desktop --non-interactive --email dev@example.com >/dev/null 2>&1 || fail "install with WEAVE_USER_NAME failed"
+[ "$(jq -r '.user_email' "$config")" = "dev@example.com" ] || fail "user_email lost when setting WEAVE_USER_NAME"
+[ "$(jq -r '.user_name' "$config")" = "Ada Lovelace" ] || fail "user_name not stored"
+
+run bash "$installer" --claude-desktop --non-interactive >/dev/null 2>&1 || fail "re-install without identity flags failed"
+[ "$(jq -r '.user_email' "$config")" = "dev@example.com" ] || fail "re-install dropped stored user_email"
+[ "$(jq -r '.user_name' "$config")" = "Ada Lovelace" ] || fail "re-install dropped stored user_name"
+
+run bash "$installer" --claude-desktop --non-interactive --email updated@example.com >/dev/null 2>&1 || fail "re-install with new --email failed"
+[ "$(jq -r '.user_email' "$config")" = "updated@example.com" ] || fail "re-install did not update user_email"
+[ "$(jq -r '.user_name' "$config")" = "Ada Lovelace" ] || fail "re-install with new --email dropped user_name"
+
+run env WEAVE_SETUP_IDENTITY_RESOLVED=1 WEAVE_SETUP_SHARED_EMAIL="" bash "$installer" --claude-desktop --non-interactive >/dev/null 2>&1 || fail "re-install opting out of identity failed"
+[ "$(jq 'has("user_email")' "$config")" = "false" ] || fail "opt-out re-install did not clear user_email"
+[ "$(jq 'has("user_name")' "$config")" = "false" ] || fail "opt-out re-install did not clear user_name"
+
+# Fresh install with no email omits both identity fields.
+anon_home="$work/anon-home"
+mkdir -p "$anon_home"
+run env HOME="$anon_home" WEAVE_ROUTER_KEY=rk_anon_test bash "$installer" --claude-desktop --non-interactive --base-url http://127.0.0.1:9 >/dev/null 2>&1 || fail "anonymous install failed"
+anon_config="$anon_home/.weave-router/desktop-shim/config.json"
+[ "$(jq 'has("user_email")' "$anon_config")" = "false" ] || fail "anonymous install wrote user_email"
+[ "$(jq 'has("user_name")' "$anon_config")" = "false" ] || fail "anonymous install wrote user_name"
 
 # A first install takes the endpoint and key from the Claude Code CLI install,
 # since a key is only admitted on its own fleet.

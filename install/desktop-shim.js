@@ -18,6 +18,8 @@ const tls = require("node:tls");
 
 const INTERCEPT_HOST = "api.anthropic.com";
 const ROUTER_KEY_HEADER = "x-weave-router-key";
+const USER_EMAIL_HEADER = "x-weave-user-email";
+const USER_NAME_HEADER = "x-weave-user-name";
 // Desktop's model picker can't list Weave Auto, so Desktop's picks are routed
 // instead of honoring the CLI's passthrough header from ~/.claude/settings.json.
 const MODEL_PASSTHROUGH_HEADER = "x-weave-model-passthrough";
@@ -49,6 +51,8 @@ function loadConfig(file) {
     port: Number(parsed.listen_port ?? 47821),
     router: new URL(parsed.router_base_url),
     routerKey: typeof parsed.router_key === "string" ? parsed.router_key : "",
+    userEmail: typeof parsed.user_email === "string" ? parsed.user_email.trim() : "",
+    userName: typeof parsed.user_name === "string" ? parsed.user_name.trim() : "",
     reportTimeoutMs: Number(parsed.report_timeout_ms ?? 5000),
     anthropic: new URL(parsed.anthropic_origin || `https://${INTERCEPT_HOST}`),
     cert: fs.readFileSync(parsed.cert_file),
@@ -145,6 +149,12 @@ function reportConnected(cfg) {
   req.end(body);
 }
 
+function hasHeaderValue(value) {
+  if (typeof value === "string") return value.trim() !== "";
+  if (Array.isArray(value)) return value.some((v) => typeof v === "string" && v.trim() !== "");
+  return false;
+}
+
 function forward(cfg, req, res) {
   const toRouter = routesToRouter(req);
   const target = toRouter ? cfg.router : cfg.anthropic;
@@ -152,9 +162,13 @@ function forward(cfg, req, res) {
   for (const [name, value] of Object.entries(req.headers)) {
     if (!HOP_BY_HOP.has(name) && name !== ROUTER_KEY_HEADER) headers[name] = value;
   }
-  if (toRouter) delete headers[MODEL_PASSTHROUGH_HEADER];
   headers.host = target.host;
-  if (toRouter && cfg.routerKey) headers[ROUTER_KEY_HEADER] = cfg.routerKey;
+  if (toRouter) {
+    delete headers[MODEL_PASSTHROUGH_HEADER];
+    if (cfg.routerKey) headers[ROUTER_KEY_HEADER] = cfg.routerKey;
+    if (cfg.userEmail && !hasHeaderValue(headers[USER_EMAIL_HEADER])) headers[USER_EMAIL_HEADER] = cfg.userEmail;
+    if (cfg.userName && !hasHeaderValue(headers[USER_NAME_HEADER])) headers[USER_NAME_HEADER] = cfg.userName;
+  }
 
   const client = target.protocol === "http:" ? http : https;
   const upstream = client.request(

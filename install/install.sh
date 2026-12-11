@@ -3453,6 +3453,12 @@ read_installed_header() {
       value="$(jq -r --arg h "$header" '[(.providers // [])[] | select(.name == "weave") | .headers[$h] // empty][0] // empty' \
         "$copilot_providers_file" 2>/dev/null || true)"
       ;;
+    claude-desktop)
+      case "$header" in
+        X-Weave-User-Email) value="$(json_get "$desktop_shim_config" '.user_email')" ;;
+        X-Weave-User-Name)  value="$(json_get "$desktop_shim_config" '.user_name')" ;;
+      esac
+      ;;
   esac
   printf '%s' "$value"
 }
@@ -6560,7 +6566,7 @@ rewrite_installed_key() {
     copilot) write_copilot_providers "$copilot_providers_file" "$base_url" "$key" "$user_email" "$user_name" ;;
     antigravity) write_antigravity_key "$key" ;;
     claude-desktop)
-      write_desktop_shim_config "$key"
+      write_desktop_shim_config "$key" "$user_email" "$user_name"
       start_desktop_shim_service
       ;;
   esac
@@ -8081,7 +8087,7 @@ EXT
 }
 
 write_desktop_shim_config() {
-  local key="$1" tmp
+  local key="$1" email="${2:-}" name="${3:-}" tmp
   tmp="$(mktemp "$desktop_shim_dir/config.json.XXXXXX")"
   chmod 600 "$tmp"
   jq -n \
@@ -8090,7 +8096,11 @@ write_desktop_shim_config() {
     --argjson port "$desktop_shim_port" \
     --arg cert "$desktop_shim_dir/leaf.pem" \
     --arg cert_key "$desktop_shim_dir/leaf-key.pem" \
-    '{listen_host: "127.0.0.1", listen_port: $port, router_base_url: $base, router_key: $key, cert_file: $cert, key_file: $cert_key}' >"$tmp"
+    --arg email "$email" \
+    --arg name "$name" \
+    '{listen_host: "127.0.0.1", listen_port: $port, router_base_url: $base, router_key: $key, cert_file: $cert, key_file: $cert_key}
+     | (if $email != "" then . + {user_email: $email} else . end)
+     | (if $name  != "" then . + {user_name:  $name } else . end)' >"$tmp"
   mv "$tmp" "$desktop_shim_config"
 }
 
@@ -8259,7 +8269,7 @@ if [ "$target" = "claude-desktop" ]; then
   fi
   cp "$desktop_shim_src" "$desktop_shim_dir/desktop-shim.js"
   write_desktop_shim_certs
-  write_desktop_shim_config "$api_key"
+  write_desktop_shim_config "$api_key" "$user_email" "$user_name"
   ok "Proxy config written to $desktop_shim_config"
   start_desktop_shim_service
   if wait_for_desktop_shim; then
