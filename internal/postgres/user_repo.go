@@ -48,23 +48,28 @@ func (r *userRepo) UpsertByAccountUUID(ctx context.Context, params auth.UpsertUs
 	}
 	q := dbbudget.Queries(r.tx)
 	row, err := q.UpsertModelRouterUserByAccountUUID(ctx, sqlc.UpsertModelRouterUserByAccountUUIDParams{
-		InstallationID:    installationID,
-		ClaudeAccountUUID: accountUUID,
-		DisplayName:       nullableTextArg(params.DisplayName),
+		InstallationID:      installationID,
+		ClaudeAccountUUID:   accountUUID,
+		CredentialSubjectID: nullableUUIDArg(params.CredentialSubjectID),
+		DisplayName:         nullableTextArg(params.DisplayName),
 	})
 	if err != nil {
 		return nil, err
 	}
-	return toAuthUser(row), nil
+	return toAuthUser(sqlc.RouterModelRouterUser(row)), nil
 }
 
 func (r *userRepo) UpsertByCredentialSubject(ctx context.Context, params auth.UpsertUserByCredentialSubjectParams) (*auth.User, error) {
 	return upsertScopedUser(params.InstallationID, params.CredentialSubjectID, func(installationID, credentialSubjectID uuid.UUID) (sqlc.RouterModelRouterUser, error) {
-		return dbbudget.Queries(r.tx).UpsertModelRouterUserByCredentialSubject(ctx, sqlc.UpsertModelRouterUserByCredentialSubjectParams{
+		row, err := dbbudget.Queries(r.tx).UpsertModelRouterUserByCredentialSubject(ctx, sqlc.UpsertModelRouterUserByCredentialSubjectParams{
 			InstallationID:      installationID,
 			CredentialSubjectID: credentialSubjectID,
 			DisplayName:         nullableTextArg(params.DisplayName),
 		})
+		if err != nil {
+			return sqlc.RouterModelRouterUser{}, err
+		}
+		return sqlc.RouterModelRouterUser(row), nil
 	})
 }
 
@@ -138,6 +143,10 @@ func toAuthUser(row sqlc.RouterModelRouterUser) *auth.User {
 		s := uuid.UUID(row.ClaudeAccountUUID.Bytes).String()
 		user.ClaudeAccountUUID = &s
 	}
+	if row.CredentialSubjectID.Valid {
+		s := uuid.UUID(row.CredentialSubjectID.Bytes).String()
+		user.CredentialSubjectID = &s
+	}
 	if row.DisplayName != nil {
 		s := *row.DisplayName
 		user.DisplayName = &s
@@ -146,6 +155,10 @@ func toAuthUser(row sqlc.RouterModelRouterUser) *auth.User {
 }
 
 func claudeAccountUUIDArg(s *string) pgtype.UUID {
+	return nullableUUIDArg(s)
+}
+
+func nullableUUIDArg(s *string) pgtype.UUID {
 	if s == nil || *s == "" {
 		return pgtype.UUID{Valid: false}
 	}
