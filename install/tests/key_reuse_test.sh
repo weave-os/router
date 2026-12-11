@@ -154,7 +154,7 @@ check "non-interactive install honours WEAVE_USER_EMAIL" \
   "$(installed_email "$explicit_env_home/.claude/settings.json")" "env@example.invalid"
 
 run_no_tty() {
-  if command -v setsid >/dev/null 2>&1; then
+  if setsid -w true >/dev/null 2>&1; then
     setsid -w "$@"
   elif command -v python3 >/dev/null 2>&1; then
     python3 -c 'import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:], start_new_session=True).returncode)' "$@"
@@ -163,7 +163,7 @@ run_no_tty() {
   fi
 }
 
-if command -v setsid >/dev/null 2>&1 || command -v python3 >/dev/null 2>&1; then
+if setsid -w true >/dev/null 2>&1 || command -v python3 >/dev/null 2>&1; then
   no_tty_home="$work/no-tty"; mkdir -p "$no_tty_home"
   HOME="$no_tty_home" git config --global user.email "dev@example.invalid"
   no_tty_out="$(HOME="$no_tty_home" XDG_CACHE_HOME="$no_tty_home/.cache" PATH="$test_path" NO_COLOR=1 \
@@ -181,6 +181,10 @@ if command -v setsid >/dev/null 2>&1 || command -v python3 >/dev/null 2>&1; then
     "$(grep -Fq "Install scope:" <<<"$no_tty_out" && echo yes || echo no)" "no"
   check "unopenable tty install avoids /dev/tty errors" \
     "$(grep -Fq "/dev/tty" <<<"$no_tty_out" && echo yes || echo no)" "no"
+  tty_probe_def="$(grep -m1 '^tty_openable()' "$installer")"
+  posix_probe_out="$(run_no_tty bash --posix -c "$tty_probe_def; tty_openable; echo after:\$?" </dev/null 2>&1)"
+  check "tty_openable returns cleanly under POSIX mode without a controlling tty" \
+    "$posix_probe_out" "after:1"
 else
   echo "  skip unopenable tty cases (setsid and python3 unavailable)"
 fi
