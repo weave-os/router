@@ -49,7 +49,11 @@ func newRouteInput(endpoint router.TranslationEndpoint, body []byte) (routeInput
 	if err != nil {
 		return routeInput{}, fmt.Errorf("%w: %w", router.ErrRouteInputInvalid, err)
 	}
-	return routeInput{endpoint: endpoint, body: conversion.Body, requirements: conversion.Requirements, converted: true, imageCount: translate.ResponsesInputImageCount(body), carriesMedia: translate.ConversationCarriesMedia(body, endpoint), titleGeneration: conversion.TitleGeneration, previousResponseID: gjson.GetBytes(body, "previous_response_id").Str}, nil
+	routed := conversion.Body
+	if len(conversion.RoutingBody) > 0 {
+		routed = conversion.RoutingBody
+	}
+	return routeInput{endpoint: endpoint, body: routed, requirements: conversion.Requirements, converted: true, imageCount: translate.ResponsesInputImageCount(body), carriesMedia: translate.ConversationCarriesMedia(body, endpoint), titleGeneration: conversion.TitleGeneration, previousResponseID: gjson.GetBytes(body, "previous_response_id").Str}, nil
 }
 
 func (in routeInput) routingFeatures(env *translate.RequestEnvelope) translate.RoutingFeatures {

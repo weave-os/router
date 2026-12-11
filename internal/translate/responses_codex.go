@@ -401,12 +401,7 @@ func (c *portableCodexResponsesConverter) convertInput(input gjson.Result) []map
 		if len(toolImageCalls) == 0 {
 			return
 		}
-		var content []map[string]any
-		for _, callID := range toolImageCalls {
-			content = append(content, map[string]any{"type": "text", "text": "Images returned by tool call " + callID + ":"})
-			content = append(content, toolImages[callID]...)
-		}
-		messages = append(messages, map[string]any{"role": "user", "content": content})
+		messages = append(messages, toolImagesMessage(toolImageCalls, toolImages))
 		c.toolImageRoutingCallIDs[len(messages)-1] = toolImageCalls[len(toolImageCalls)-1]
 		toolImageCalls = nil
 		clear(toolImages)
