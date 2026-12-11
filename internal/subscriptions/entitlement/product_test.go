@@ -51,3 +51,23 @@ func TestProductScopeSurvivesExhaustedAllowance(t *testing.T) {
 	assert.False(t, boundary.PermitsSource(eligibility.SourceClosedSource))
 	assert.True(t, boundary.PermitsSource(eligibility.SourceOpenSource))
 }
+
+func TestUnresolvedCallerProductScopePreservesBoundaryAndMarksCallerUnresolved(t *testing.T) {
+	for _, plan := range []Plan{PlanMax, PlanBoost} {
+		t.Run(string(plan), func(t *testing.T) {
+			resolvedCtx := WithProductScope(context.Background(), plan)
+			_, unresolved := UnresolvedCallerPlanFromContext(resolvedCtx)
+			assert.False(t, unresolved)
+
+			unresolvedCtx := WithUnresolvedCallerProductScope(context.Background(), plan)
+			gotPlan, scoped := ProductScopeFromContext(unresolvedCtx)
+			assert.True(t, scoped)
+			assert.Equal(t, plan, gotPlan)
+
+			unresolvedPlan, ok := UnresolvedCallerPlanFromContext(unresolvedCtx)
+			assert.True(t, ok)
+			assert.Equal(t, plan, unresolvedPlan)
+			assert.Equal(t, ModelBoundaryFor(plan), ModelBoundaryFromContext(unresolvedCtx))
+		})
+	}
+}

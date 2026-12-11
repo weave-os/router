@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/billing"
@@ -13,6 +14,7 @@ import (
 	"weave-os/router/internal/refusal"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/server/middleware"
+	"weave-os/router/internal/subscriptions/entitlement"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -82,4 +84,128 @@ func TestFundingDryRun_OwedByokFeeDoesNotDisqualifyByok(t *testing.T) {
 	w, reached := runFundingDryRun(t, false, byokUnlessFeeOwed)
 	require.Equal(t, http.StatusOK, w.Code)
 	require.True(t, reached)
+}
+
+func runSharedKeyFundingDryRun(t *testing.T, poolPlan entitlement.Plan, credentialSubjectID, email string, entitlements entitlement.EntitlementRepository, allowances *stubAllowances) *httptest.ResponseRecorder {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	const routerToken = "rk_shared_funding_dry_run"
+	hash, prefix, suffix := auth.APITokenFingerprint(routerToken)
+	poolSubjectID := ""
+	if poolPlan != "" {
+		poolSubjectID = callerPoolSubjectID
+	}
+	apiKey := &auth.APIKey{
+		ID:                  "key-shared-funding",
+		InstallationID:      callerInstallationID,
+		CredentialSubjectID: credentialSubjectID,
+		KeyHash:             hash,
+		KeyPrefix:           prefix,
+		KeySuffix:           suffix,
+	}
+	installation := &auth.Installation{
+		ID:                          callerInstallationID,
+		ExternalID:                  "org_shared_plan",
+		PoolSubjectID:               poolSubjectID,
+		WeaveCreditInferenceEnabled: false,
+	}
+	repo := &fakeAPIKeyRepository{byHash: map[string]fakeKeyRow{hash: {apiKey: apiKey, installation: installation}}}
+	authSvc := auth.NewService(fakeInstallationRepository{}, repo, nil, nil, auth.NoOpAPIKeyCache{}, nil, time.Now).
+		WithCredentialSubjectLookup(teamEmails())
+	if allowances == nil {
+		allowances = &stubAllowances{}
+	}
+	allowanceSvc := entitlement.NewService(entitlements, allowances).WithClock(func() time.Time { return allowanceNow })
+	billingSvc := billing.NewService(&stubBillingRepo{balance: -1})
+	noFunding := middleware.FundingForRoute(requestcontext.RoutePathMessages, func(context.Context, http.Header, string, bool) bool { return false })
+
+	engine := gin.New()
+	engine.GET(fundingDryRunPath,
+		middleware.WithAuth(authSvc, false),
+		middleware.WithCallerSubscriber(authSvc),
+		middleware.WithSubscriberAllowance(allowanceSvc, middleware.CoverageForRoute(requestcontext.RoutePathMessages, credentials.RequestPresentsCoveringSubscription)),
+		middleware.WithBalanceCheck(billingSvc, 0, noFunding),
+		middleware.RequireFundingWhenCreditsDenied(noFunding),
+		func(c *gin.Context) { c.Status(http.StatusOK) },
+	)
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, fundingDryRunPath, nil)
+	req.Header.Set(middleware.RouterKeyHeader, routerToken)
+	if email != "" {
+		req.Header.Set("X-Weave-User-Email", email)
+	}
+	w := httptest.NewRecorder()
+	engine.ServeHTTP(w, req)
+	return w
+}
+
+func TestFundingDryRun_UnresolvedSharedKeySubscriberNamesHeader(t *testing.T) {
+	for _, plan := range []struct {
+		plan entitlement.Plan
+		name string
+	}{
+		{plan: entitlement.PlanMax, name: "Max"},
+		{plan: entitlement.PlanBoost, name: "Boost"},
+	} {
+		for _, tc := range []struct {
+			label string
+			email string
+		}{
+			{label: "missing email", email: ""},
+			{label: "unmatched email", email: "stranger@example.test"},
+		} {
+			t.Run(plan.name+"/"+tc.label, func(t *testing.T) {
+				plans := plansBySubject{plans: map[string]entitlement.Plan{callerPoolSubjectID: plan.plan}}
+				w := runSharedKeyFundingDryRun(t, plan.plan, "", tc.email, plans, nil)
+
+				assert.Equal(t, http.StatusPaymentRequired, w.Code)
+				var body map[string]any
+				require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+				assert.Equal(t, refusal.WeaveCreditsDisabled.Contract().Code, body["error"])
+				assert.Equal(t, refusal.ProvidersURL, body["providers_url"])
+				msg, _ := body["message"].(string)
+				assert.Contains(t, msg, "X-Weave-User-Email")
+				assert.Contains(t, msg, "personal router key")
+				assert.Contains(t, msg, plan.name)
+			})
+		}
+	}
+}
+
+func TestFundingDryRun_ResolvedOrNonSubscriberKeepsGenericCreditsMessage(t *testing.T) {
+	t.Run("non-subscriber installation", func(t *testing.T) {
+		w := runSharedKeyFundingDryRun(t, "", "", "", plansBySubject{}, nil)
+
+		assert.Equal(t, http.StatusPaymentRequired, w.Code)
+		var body map[string]any
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+		msg, _ := body["message"].(string)
+		assert.NotContains(t, msg, "X-Weave-User-Email")
+		assert.Contains(t, msg, "Weave credits are turned off for your organization")
+	})
+
+	t.Run("personal key without plan on Max installation", func(t *testing.T) {
+		plans := plansBySubject{plans: map[string]entitlement.Plan{callerPoolSubjectID: entitlement.PlanMax}}
+		w := runSharedKeyFundingDryRun(t, entitlement.PlanMax, keyOwnerSubjectID, "", plans, nil)
+
+		assert.Equal(t, http.StatusPaymentRequired, w.Code)
+		var body map[string]any
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+		msg, _ := body["message"].(string)
+		assert.NotContains(t, msg, "X-Weave-User-Email")
+		assert.Contains(t, msg, "Weave credits are turned off for your organization")
+	})
+
+	t.Run("shared key with matched subscriber whose allowance is spent", func(t *testing.T) {
+		plans := plansBySubject{plans: map[string]entitlement.Plan{callerPoolSubjectID: entitlement.PlanMax, aliceSubjectID: entitlement.PlanMax}}
+		spent := &stubAllowances{sixHourConsumed: 1_000_000_000}
+		w := runSharedKeyFundingDryRun(t, entitlement.PlanMax, "", "alice@example.test", plans, spent)
+
+		assert.Equal(t, http.StatusPaymentRequired, w.Code)
+		var body map[string]any
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+		msg, _ := body["message"].(string)
+		assert.NotContains(t, msg, "X-Weave-User-Email")
+		assert.Contains(t, msg, "Weave credits are turned off for your organization")
+	})
 }

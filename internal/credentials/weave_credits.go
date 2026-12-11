@@ -72,7 +72,7 @@ func ApplyWeaveCreditsPolicy(ctx context.Context, enabled map[string]struct{}) (
 		}
 	}
 	if len(out) == 0 {
-		return nil, ErrWeaveCreditsDisabled
+		return nil, WeaveCreditsDisabledError(ctx)
 	}
 	return out, nil
 }

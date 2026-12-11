@@ -7,6 +7,7 @@ import (
 	"weave-os/router/internal/billing"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/refusal"
+	"weave-os/router/internal/subscriptions/entitlement"
 
 	"github.com/gin-gonic/gin"
 )
@@ -14,6 +15,13 @@ import (
 const fundingDryRunRefusedMessage = "Weave credits are turned off for your organization, and none of your plans or provider API keys can serve requests. Add a provider key and turn on \"Use my provider keys\", or allow Weave credits in settings."
 
 const byokFeeSettledByBalanceGate = false
+
+func fundingDryRunRefusedMessageFor(ctx context.Context) string {
+	if plan, ok := entitlement.UnresolvedCallerPlanFromContext(ctx); ok {
+		return credentials.UnresolvedCallerWeaveCreditsMessage(plan)
+	}
+	return fundingDryRunRefusedMessage
+}
 
 func FundingForRoute(routePath string, funding credentials.CustomerFunding) credentials.CustomerFunding {
 	return func(ctx context.Context, headers http.Header, _ string, byokFeeOwed bool) bool {
@@ -33,7 +41,7 @@ func RequireFundingWhenCreditsDenied(funding credentials.CustomerFunding) gin.Ha
 		ctx := c.Request.Context()
 		if billing.WeaveCreditsDeniedFromContext(ctx) && !funding(ctx, c.Request.Header, c.FullPath(), byokFeeSettledByBalanceGate) {
 			abortRefusal(c, refusal.WeaveCreditsDisabled, gin.H{
-				"message":       fundingDryRunRefusedMessage,
+				"message":       fundingDryRunRefusedMessageFor(ctx),
 				"providers_url": refusal.ProvidersURL,
 			})
 			return
