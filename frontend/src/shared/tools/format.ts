@@ -508,6 +508,7 @@ export const ROUTER_MODEL_SHORT_NAMES = {
 const ROUTER_MODEL_EFFORT_LABELS = {
   high: "high",
   low: "low",
+  max: "max",
   medium: "medium",
   xhigh: "extra high",
 } as const;
