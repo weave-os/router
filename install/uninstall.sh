@@ -1147,6 +1147,11 @@ fi
 # ---------- copilot uninstall path ----------
 
 if [ "$target" = "copilot" ]; then
+  if [ "$scope" = "project" ]; then
+    [ -n "${WEAVE_UNINSTALL_ALL_CHILD:-}" ] && exit 3
+    err "--copilot installs in user scope only. Drop --scope project, or use --dir for a throwaway COPILOT_HOME."
+    exit 2
+  fi
   # Mirrors install.sh: user scope only; --dir is a throwaway COPILOT_HOME.
   if [ -n "$install_dir" ]; then
     install_dir="$(cd "$install_dir" 2>/dev/null && pwd || echo "$install_dir")"
