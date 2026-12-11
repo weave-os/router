@@ -304,11 +304,11 @@ func TestAvailableToolNamesProviderNeutral(t *testing.T) {
 				{"name":"read_file","parameters":{"type":"OBJECT"}},
 				{"name":"grep","parameters":{"type":"OBJECT"}}
 			]},
-			{"function_declarations":[{"name":"read_file"},{"name":""}]},
+			{"function_declarations":[{"name":"run_tests"},{"name":"read_file"},{"name":""}]},
 			{"googleSearch":{}}
 		],
 		"contents":[{"role":"user","parts":[{"text":"inspect"}]}]
 	}`))
 	require.NoError(t, err)
-	assert.Equal(t, []string{"grep", "read_file"}, geminiEnv.AvailableToolNames())
+	assert.Equal(t, []string{"grep", "read_file", "run_tests"}, geminiEnv.AvailableToolNames())
 }
