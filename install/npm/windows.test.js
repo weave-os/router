@@ -506,4 +506,14 @@ test("native Codex install preserves named model and omits weave-auto when hide_
   parsed = TOML.parse(fs.readFileSync(codexConfigPath, "utf8"));
   assert.equal(parsed.model_provider, "weave");
   assert.equal(Object.hasOwn(parsed, "model"), false);
+
+  const reinstallHome = path.join(temporaryHome, "codex-hide-restore");
+  const reinstallConfig = path.join(reinstallHome, ".codex", "config.toml");
+  fs.mkdirSync(path.dirname(reinstallConfig), { recursive: true });
+  fs.writeFileSync(reinstallConfig, 'model = "gpt-6-astra"\nmodel_provider = "openai"\n');
+  await runInstallerAt(reinstallHome, ["--codex", "--non-interactive", "--base-url", baseUrl]);
+  await runInstallerAt(reinstallHome, ["--codex", "--non-interactive", "--base-url", `${baseUrl}/hide-weave-auto`]);
+  await runInstallerAt(reinstallHome, ["--uninstall", "--codex"]);
+  parsed = TOML.parse(fs.readFileSync(reinstallConfig, "utf8"));
+  assert.equal(parsed.model, "gpt-6-astra");
 });

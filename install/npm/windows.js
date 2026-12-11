@@ -81,7 +81,7 @@ async function main() {
   const email = options.email || process.env.WEAVE_USER_EMAIL || "";
   if (/[\x00-\x1f\x7f]/.test(email)) throw new Error("Email must not contain control characters.");
   if (target === "claude") installClaude(paths, baseUrl, key, email, options.attribution);
-  else if (target === "codex") installCodex(paths, baseUrl, key, email, await fetchCodexHideWeaveAuto(baseUrl, key));
+  else if (target === "codex") installCodex(paths, baseUrl, key, email, await fetchCodexHideWeaveAuto(baseUrl, key, email));
   else if (target === "opencode") installOpenCode(paths, baseUrl, key, email);
   else if (target === "copilot") installCopilot(paths, baseUrl, key, email, options.wire);
   else installPi(paths, baseUrl, key, email);
@@ -123,10 +123,10 @@ function probeStatus(url, headers) {
   return fetch(url, { headers, signal: AbortSignal.timeout(5000) }).then((response) => response.status).catch(() => 0);
 }
 
-async function fetchCodexHideWeaveAuto(baseUrl, key) {
+async function fetchCodexHideWeaveAuto(baseUrl, key, email) {
   try {
     const response = await fetch(`${baseUrl}/v1/display-settings`, {
-      headers: { "X-Weave-Router-Key": key },
+      headers: { "X-Weave-Router-Key": key, ...(email ? { "X-Weave-User-Email": email } : {}) },
       signal: AbortSignal.timeout(5000),
     });
     if (!response.ok) return false;
@@ -463,7 +463,8 @@ function uninstall(paths, target) {
     if (!settings.model_providers?.weave?.http_headers?.["X-Weave-Router-Key"]) return;
     const state = readJson(paths.state);
     restoreField(settings, "model_provider", state.modelProvider, "weave");
-    restoreField(settings, "model", state.model, "weave-auto");
+    if (!Object.hasOwn(settings, "model") && state.model?.exists) settings.model = state.model.value;
+    else restoreField(settings, "model", state.model, "weave-auto");
     delete settings.model_providers?.weave;
     if (settings.model_providers && !Object.keys(settings.model_providers).length) delete settings.model_providers;
     writeToml(paths.config, settings);
