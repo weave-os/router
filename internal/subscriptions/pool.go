@@ -468,7 +468,8 @@ func (p *Pool) applyRefreshedAccountLocked(accountID string, refreshed Account, 
 	if live.State != auth.SubscriptionAccountStateReconnectRequired && refreshed.CooldownTil.After(live.CooldownTil) {
 		live.CooldownTil = refreshed.CooldownTil
 	}
-	if subscriptionHealthRank(refreshed.State) > subscriptionHealthRank(live.State) {
+	if subscriptionHealthRank(refreshed.State) > subscriptionHealthRank(live.State) &&
+		(refreshed.State != auth.SubscriptionAccountStateCooldown || refreshed.CooldownTil.After(now)) {
 		live.State = refreshed.State
 	}
 	return tokenApplied

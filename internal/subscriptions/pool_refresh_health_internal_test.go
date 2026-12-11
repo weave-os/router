@@ -347,3 +347,50 @@ func TestPoolInFlightRefreshDoesNotRestoreCooldownAfterReconnectRequired(t *test
 	assert.Equal(t, "reconnected-token", reconnected.AccessToken)
 	assert.Equal(t, auth.SubscriptionAccountStateActive, reconnected.State)
 }
+
+func TestPoolInFlightRefreshDoesNotPromoteExpiredCooldownOverLiveExhausted(t *testing.T) {
+	now := time.Date(2026, 9, 20, 12, 0, 0, 0, time.UTC)
+	p := NewPool("owner", ProviderClaude, func() time.Time { return now })
+	require.NoError(t, p.Upsert(Account{
+		ID: "a", OwnerID: "owner", Provider: ProviderClaude,
+		Enabled: true, State: auth.SubscriptionAccountStateCooldown,
+		CooldownTil: now.Add(-time.Second), TokenRefreshVersion: 1,
+	}))
+
+	started := make(chan struct{})
+	releaseRefresh := make(chan struct{})
+	refresh := func(ctx context.Context, acct Account) (Account, error) {
+		close(started)
+		<-releaseRefresh
+		acct.AccessToken = "fresh-token"
+		acct.AccessTokenExpiresAt = now.Add(time.Hour)
+		acct.TokenRefreshVersion = 2
+		return acct, ctx.Err()
+	}
+
+	extraCtx := requestcontext.WithSubscriptionExtraUsage(context.Background())
+	done := make(chan inFlightRefreshLeaseResult, 1)
+	go func() {
+		acct, rel, err := p.Lease(extraCtx, ProviderClaude, "", refresh)
+		done <- inFlightRefreshLeaseResult{acct: acct, release: rel, err: err}
+	}()
+	<-started
+
+	futureReset := now.Add(time.Hour)
+	require.True(t, p.Exhaust("a", futureReset))
+	close(releaseRefresh)
+
+	got := <-done
+	require.NoError(t, got.err)
+	got.release()
+	assert.Equal(t, "a", got.acct.ID)
+	assert.Equal(t, auth.SubscriptionAccountStateExhausted, got.acct.State)
+	assert.Equal(t, futureReset, got.acct.CooldownTil)
+	assert.Equal(t, "fresh-token", got.acct.AccessToken)
+	assertNotLeased(t, p, "a")
+
+	followUp, rel, err := p.Lease(extraCtx, ProviderClaude, "", nil)
+	require.NoError(t, err)
+	rel()
+	assert.Equal(t, auth.SubscriptionAccountStateExhausted, followUp.State)
+}
