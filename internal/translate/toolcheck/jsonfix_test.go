@@ -1,6 +1,7 @@
 package toolcheck
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/tidwall/gjson"
@@ -59,16 +60,24 @@ func TestRepairJSON(t *testing.T) {
 	}
 }
 
-func TestRepairJSON_EveryTruncationOfANestedDocumentIsValid(t *testing.T) {
+func TestRepairJSON_EveryTruncationOfANestedDocumentKeepsCompleteMembers(t *testing.T) {
 	doc := `{"file_path":"/a/b.go","edits":[{"old_string":"x := 1","new_string":"x := 2","lines":[10,11]},{"old_string":"y","new_string":"z","lines":[]}],"meta":{"tags":["a","b"],"owner":{"name":"n","ids":[1,22,333]}},"note":"done"}`
-	repaired := 0
+	firstValueEnd := strings.Index(doc, `"/a/b.go"`) + len(`"/a/b.go"`)
+	firstEditEnd := strings.Index(doc, "}") + 1
 	for cut := 1; cut < len(doc); cut++ {
 		got, _ := repairJSON(doc[:cut])
-		if got == "" {
+		if cut < firstValueEnd {
+			if got != "" {
+				assert.Truef(t, gjson.Valid(got), "cut at %d: %s -> %s", cut, doc[:cut], got)
+			}
 			continue
 		}
-		repaired++
-		assert.Truef(t, gjson.Valid(got), "cut at %d: %s -> %s", cut, doc[:cut], got)
+		if !assert.Truef(t, gjson.Valid(got), "cut at %d: %s -> %q", cut, doc[:cut], got) {
+			continue
+		}
+		assert.Equalf(t, "/a/b.go", gjson.Get(got, "file_path").String(), "cut at %d: %s", cut, got)
+		if cut >= firstEditEnd {
+			assert.Equalf(t, "x := 1", gjson.Get(got, "edits.0.old_string").String(), "cut at %d: %s", cut, got)
+		}
 	}
-	assert.Greater(t, repaired, len(doc)/2)
 }
