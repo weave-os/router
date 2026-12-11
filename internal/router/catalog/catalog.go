@@ -521,4 +521,4 @@ var Models = withConcentrateBindings(append([]Model{
 		{Provider: providers.ProviderFireworks, UpstreamID: "accounts/fireworks/models/qwen3p8-max",
 			Price: Pricing{InputUSDPer1M: 2.000, OutputUSDPer1M: 6.000, CacheReadMultiplier: 0.125}},
 	}},
-}, append(append(openAIGPT6Models, googleGemini4Models...), forceOnlyModels...)...))
+}, append(append(append(openAIGPT6Models, googleGemini4Models...), tencentModels...), forceOnlyModels...)...))

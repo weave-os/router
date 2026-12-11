@@ -1,5 +1,5 @@
 {
-  "pricing_version": "catalog-sha256:d1eb977fd45c4d98",
+  "pricing_version": "catalog-sha256:ee16e9fe8978631a",
   "models": {
     "claude-fable-5": {
       "input_usd_per_million": 10,
@@ -653,6 +653,12 @@
       "input_usd_per_million": 1.413,
       "output_usd_per_million": 4.24,
       "cache_read_multiplier": 0.05024769992922859,
+      "cache_write_multiplier": 1.25
+    },
+    "tencent/hy4-flash": {
+      "input_usd_per_million": 0.07,
+      "output_usd_per_million": 0.28,
+      "cache_read_multiplier": 0.04285714285714286,
       "cache_write_multiplier": 1.25
     },
     "xiaomi/mimo-v2.5-pro": {
