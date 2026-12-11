@@ -159,3 +159,59 @@ func TestProxy_NotArmedWriterStillByteIdleGuarded(t *testing.T) {
 	assert.GreaterOrEqual(t, elapsed, byteIdle)
 	assert.Less(t, elapsed, outputStall, "byte-idle must fire well before the output-stall budget")
 }
+
+func TestProxy_OmittedThinkingWaitsForFirstOutput(t *testing.T) {
+	const stall = 120 * time.Millisecond
+	for _, tc := range []struct {
+		name           string
+		stallAfterText bool
+	}{
+		{name: "answer after keepalives"},
+		{name: "stalled after first text delta", stallAfterText: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				f := assertAs[http.Flusher](t, w)
+				send := func(frame string) {
+					_, _ = io.WriteString(w, frame)
+					f.Flush()
+				}
+				pings := time.NewTicker(stall / 8)
+				defer pings.Stop()
+				answer := time.After(3 * stall)
+				for {
+					select {
+					case <-r.Context().Done():
+						return
+					case <-pings.C:
+						send(pingFrame)
+					case <-answer:
+						send(textDeltaFrame)
+						if !tc.stallAfterText {
+							send("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+							return
+						}
+					}
+				}
+			}))
+			defer upstream.Close()
+			client := anthropic.NewClientWithStallTimeouts("test-key", upstream.URL, time.Second, stall)
+			rec := httptest.NewRecorder()
+			w := translate.NewAnthropicRoutingMarkerWriter(rec, "claude-sonnet-5", "[routed]")
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages", nil)
+			prep := messagesPrep()
+			prep.Body = []byte(`{"model":"claude-sonnet-5","stream":true,"thinking":{"type":"adaptive","display":"omitted"},"messages":[{"role":"user","content":"hi"}]}`)
+			err := client.Proxy(ctx, router.Decision{Model: "claude-sonnet-5"}, prep, w, req)
+			require.Contains(t, rec.Body.String(), `"text":"x"`)
+			if tc.stallAfterText {
+				require.ErrorIs(t, err, httputil.ErrUpstreamOutputStall)
+			} else {
+				require.NoError(t, err)
+				require.Contains(t, rec.Body.String(), "message_stop")
+			}
+		})
+	}
+}

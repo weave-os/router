@@ -211,11 +211,17 @@ func StartIdleWatchdog(ctx context.Context, cancel context.CancelCauseFunc, idle
 }
 
 func StartIdleWatchdogCause(ctx context.Context, cancel context.CancelCauseFunc, idleTimeout time.Duration, cause error) (mark func(), stop func()) {
+	mark, stop = IdleWatchdogFromFirstMark(ctx, cancel, idleTimeout, cause)
+	mark()
+	return mark, stop
+}
+
+func IdleWatchdogFromFirstMark(ctx context.Context, cancel context.CancelCauseFunc, idleTimeout time.Duration, cause error) (mark func(), stop func()) {
 	if idleTimeout <= 0 || cancel == nil {
 		return func() {}, func() {}
 	}
 	var mu sync.Mutex
-	lastProgress := time.Now()
+	var lastProgress time.Time
 	stopped := false
 	done := make(chan struct{})
 	go func() {
@@ -233,7 +239,10 @@ func StartIdleWatchdogCause(ctx context.Context, cancel context.CancelCauseFunc,
 					mu.Unlock()
 					return
 				}
-				remaining := idleTimeout - time.Since(lastProgress)
+				remaining := idleTimeout
+				if !lastProgress.IsZero() {
+					remaining -= time.Since(lastProgress)
+				}
 				if remaining <= 0 {
 					stopped = true
 					cancel(cause)

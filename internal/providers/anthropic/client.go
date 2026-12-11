@@ -166,6 +166,13 @@ func (c *Client) outputStallTimeout() time.Duration {
 	return httputil.DefaultOutputStallTimeout
 }
 
+func (c *Client) outputWatchdog(ctx context.Context, cancel context.CancelCauseFunc, body []byte) (mark, stop func()) {
+	if gjson.GetBytes(body, "thinking.display").Str == "omitted" {
+		return httputil.IdleWatchdogFromFirstMark(ctx, cancel, c.outputStallTimeout(), httputil.ErrUpstreamOutputStall)
+	}
+	return httputil.StartIdleWatchdogCause(ctx, cancel, c.outputStallTimeout(), httputil.ErrUpstreamOutputStall)
+}
+
 func (c *Client) throughputParams() (window, minElapsed time.Duration, minDeltas int) {
 	if c.throughputOverride {
 		return c.throughputWindow, c.throughputMinElapsed, c.throughputMinDeltas
@@ -387,7 +394,7 @@ func (c *Client) proxyTo(ctx context.Context, cancel context.CancelCauseFunc, ur
 	w.WriteHeader(resp.StatusCode)
 
 	if arm, ok := w.(providers.OutputProgressArmer); ok {
-		outMark, outStop := httputil.StartIdleWatchdogCause(ctx, cancel, c.outputStallTimeout(), httputil.ErrUpstreamOutputStall)
+		outMark, outStop := c.outputWatchdog(ctx, cancel, body)
 		tpWindow, tpMinElapsed, tpMinDeltas := c.throughputParams()
 		tpMark, tpStop := httputil.StartThroughputWatchdog(ctx, cancel, tpWindow, tpMinElapsed, tpMinDeltas, httputil.ErrUpstreamSlowThroughput)
 		combined := func() {
