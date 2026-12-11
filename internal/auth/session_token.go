@@ -245,13 +245,15 @@ func (s *Service) sessionIssuer(ctx context.Context, kid string, includeUpstream
 		return CachedKey{}, ErrInvalidToken
 	}
 	entry := CachedKey{APIKey: apiKey, Installation: installation}
+	cacheable := includeUpstreamKeys
 	if includeUpstreamKeys && s.externalKeys != nil {
 		entry.ExternalKeys, err = s.externalKeys.GetForInstallation(ctx, apiKey.InstallationID)
 		if err != nil {
 			observability.FromContext(ctx).Warn("Failed to fetch external API keys", "installation_id", apiKey.InstallationID, "err", err)
+			entry.ExternalKeys = nil
+			cacheable = false
 		}
 	}
-	cacheable := includeUpstreamKeys
 	if s.clusterModelLists != nil {
 		entry.ClusterModelLists, err = s.clusterModelLists.GetForAPIKey(ctx, apiKey.ID)
 		if err != nil {
