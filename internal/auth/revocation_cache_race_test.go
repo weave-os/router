@@ -139,3 +139,68 @@ func TestVerifyAPIKeyDoesNotCacheRevokedKeyAcrossConcurrentDelete(t *testing.T) 
 			gotInstID, gotKeyID, err)
 	}
 }
+
+type raceHookAPIKeys struct {
+	raceTestAPIKeys
+	afterReadOnce sync.Once
+	inFlight      chan struct{}
+	release       chan struct{}
+}
+
+func (r *raceHookAPIKeys) GetActiveByHashWithInstallation(ctx context.Context, keyHash string) (*auth.APIKey, *auth.Installation, error) {
+	k, inst, err := r.raceTestAPIKeys.GetActiveByHashWithInstallation(ctx, keyHash)
+	if err == nil && r.inFlight != nil {
+		r.afterReadOnce.Do(func() {
+			close(r.inFlight)
+			<-r.release
+		})
+	}
+	return k, inst, err
+}
+
+func TestVerifyAnalyticsAPIKeyDoesNotCacheRevokedKeyAcrossConcurrentDelete(t *testing.T) {
+	ctx := context.Background()
+	rawToken := auth.GenerateID(auth.ScopeAnalyticsRead.TokenPrefix())
+	keyHash := auth.HashAPIKeySHA256(rawToken)
+	inst := &auth.Installation{ID: "inst-analytics-race-test"}
+	apiKey := &auth.APIKey{
+		ID:             "key-analytics-race-test",
+		InstallationID: inst.ID,
+		KeyHash:        keyHash,
+		KeyPrefix:      rawToken[:8],
+		KeySuffix:      rawToken[len(rawToken)-4:],
+		Scope:          auth.ScopeAnalyticsRead,
+	}
+
+	apiKeys := &raceHookAPIKeys{
+		raceTestAPIKeys: raceTestAPIKeys{
+			keyHash:      keyHash,
+			key:          apiKey,
+			installation: inst,
+		},
+		inFlight: make(chan struct{}),
+		release:  make(chan struct{}),
+	}
+	cache := auth.NewLRUAPIKeyCache(10000, 50000, 5*time.Minute, 60*time.Second)
+	svc := auth.NewService(raceTestInstallations{}, apiKeys, nil, nil, cache, nil, time.Now)
+
+	verifyDone := make(chan error, 1)
+	go func() {
+		_, _, err := svc.VerifyAnalyticsAPIKey(ctx, rawToken)
+		verifyDone <- err
+	}()
+
+	<-apiKeys.inFlight
+	if err := svc.DeleteAPIKey(ctx, inst.ID, apiKey.ID); err != nil {
+		t.Fatalf("DeleteAPIKey: %v", err)
+	}
+	close(apiKeys.release)
+
+	if err := <-verifyDone; err != nil {
+		t.Fatalf("in-flight VerifyAnalyticsAPIKey returned unexpected error: %v", err)
+	}
+
+	if _, _, err := svc.VerifyAnalyticsAPIKey(ctx, rawToken); !errors.Is(err, auth.ErrInvalidToken) {
+		t.Fatalf("revoked analytics API key accepted after DeleteAPIKey: err=%v, want %v", err, auth.ErrInvalidToken)
+	}
+}
