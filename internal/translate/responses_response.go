@@ -2,6 +2,7 @@ package translate
 
 import (
 	"fmt"
+	"strings"
 
 	"weave-os/router/internal/translate/toolcheck"
 	"weave-os/router/internal/usage"
@@ -150,7 +151,7 @@ func joinReasoningSummary(summary gjson.Result) string {
 		}
 		return true
 	})
-	return joinNonEmpty(parts)
+	return strings.Join(parts, "\n")
 }
 
 func ResponsesToAnthropicError(body []byte) []byte {

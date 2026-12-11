@@ -1,6 +1,8 @@
 package translate
 
 import (
+	"strings"
+
 	"weave-os/router/internal/router"
 
 	"github.com/tidwall/gjson"
@@ -99,7 +101,7 @@ func hoistOpenAIInstructions(messages gjson.Result) (int, string) {
 			return false
 		}
 	})
-	return hoisted, joinNonEmpty(parts)
+	return hoisted, strings.Join(parts, "\n")
 }
 
 func writeResponsesInputFromOpenAI(jw *jsonWriter, messages gjson.Result, skip int) {
@@ -154,32 +156,23 @@ func writeResponsesInputFromOpenAI(jw *jsonWriter, messages gjson.Result, skip i
 }
 
 func writeResponsesMessageFromOpenAI(jw *jsonWriter, role string, content gjson.Result) {
+	message := responsesContentWriter{jw: jw, role: role}
 	if content.Type == gjson.String {
-		writeResponsesContentMessage(jw, role, content.String(), nil)
-		return
+		message.writeText(content.String())
+	} else if content.IsArray() {
+		content.ForEach(func(_, part gjson.Result) bool {
+			switch part.Get("type").String() {
+			case "text", "":
+				message.addText(part.Get("text").String())
+			case "image_url":
+				message.addMedia(buildResponsesImagePartFromOpenAI(part))
+			case "file":
+				message.addMedia(buildResponsesFilePartFromOpenAI(part))
+			}
+			return true
+		})
 	}
-	if !content.IsArray() {
-		return
-	}
-	var textParts, extraPartRaws []string
-	content.ForEach(func(_, part gjson.Result) bool {
-		switch part.Get("type").String() {
-		case "text", "":
-			if t := part.Get("text").String(); t != "" {
-				textParts = append(textParts, t)
-			}
-		case "image_url":
-			if raw := buildResponsesImagePartFromOpenAI(part); raw != "" {
-				extraPartRaws = append(extraPartRaws, raw)
-			}
-		case "file":
-			if raw := buildResponsesFilePartFromOpenAI(part); raw != "" {
-				extraPartRaws = append(extraPartRaws, raw)
-			}
-		}
-		return true
-	})
-	writeResponsesContentMessage(jw, role, joinNonEmpty(textParts), extraPartRaws)
+	message.close()
 }
 
 func flattenOpenAIMessageText(content gjson.Result) string {
@@ -196,7 +189,7 @@ func flattenOpenAIMessageText(content gjson.Result) string {
 		}
 		return true
 	})
-	return joinNonEmpty(parts)
+	return strings.Join(parts, "\n")
 }
 
 func buildResponsesImagePartFromOpenAI(part gjson.Result) string {
