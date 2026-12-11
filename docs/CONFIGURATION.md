@@ -811,10 +811,13 @@ inference. Partially stamped managed revisions fail closed. Admission decisions
 use a 10,000-entry per-process LRU with a 30-second TTL; installation broadcasts
 invalidate that installation and release broadcasts invalidate the whole cache.
 Misses use the authoritative Postgres transaction and durable conversation lock.
-Client serving headers are stripped. Worker validation additionally requires
-`ROUTER_INTERNAL_SERVICE_TOKEN`; classifier validation retains Cloud Run IAM.
-Inject `ROUTER_INTERNAL_SERVICE_TOKEN` into every worker fleet and the
-`policyctl serving` runner so exact-revision worker validation can authenticate.
+Client serving headers are stripped. Worker validation is an administrative
+internal operation and additionally requires an explicitly configured internal
+administrator credential; classifier validation retains Cloud Run IAM. Inject
+that credential into every worker fleet and the `policyctl serving` runner so
+exact-revision worker validation can authenticate. See
+[`INTERNAL_TENANT_AUTHORIZATION.md`](INTERNAL_TENANT_AUTHORIZATION.md) for the
+caller contract and for migration from `ROUTER_INTERNAL_SERVICE_TOKEN`.
 The `policyctl serving` runner and worker fleets must also share `PUBSUB_PROJECT_ID`
 and `PUBSUB_TOPIC_ROUTER_POLICY_INVALIDATION` so activation invalidations reach
 the admission caches using the same Pub/Sub project and topic.

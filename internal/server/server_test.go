@@ -127,7 +127,7 @@ func TestRegister_DeploymentMode(t *testing.T) {
 
 	t.Run("selfhosted with the UI disabled keeps product, internal and version routes", func(t *testing.T) {
 		engine := gin.New()
-		server.RegisterWithFeatures(engine, nil, server.Services{}, fakeHMMRosterSource{}, server.DeploymentModeSelfHosted, nil, nil, nil, nil, server.Features{UIDisabled: true, InternalServiceToken: "internal-token"})
+		server.RegisterWithFeatures(engine, nil, server.Services{}, fakeHMMRosterSource{}, server.DeploymentModeSelfHosted, nil, nil, nil, nil, server.Features{UIDisabled: true, InternalAuth: testInternalAuthConfig(t, "internal-token")})
 		got := routeSet(engine)
 		for _, want := range append(slices.Clone(productRoutes), "GET /v1/version", "POST /internal/v1/session-issuers") {
 			assert.Contains(t, got, want, "route missing with the UI disabled")
@@ -295,7 +295,7 @@ func TestStartupDatabaseCheckHonorsRequestCancellation(t *testing.T) {
 
 func TestManagedValidationRejectsPublicCredentials(t *testing.T) {
 	engine := gin.New()
-	server.RegisterWithFeatures(engine, nil, server.Services{}, nil, server.DeploymentModeManaged, nil, nil, nil, nil, server.Features{ServingAdmission: &middleware.ServingAdmissionConfig{}, InternalServiceToken: "internal-fixture-token"})
+	server.RegisterWithFeatures(engine, nil, server.Services{}, nil, server.DeploymentModeManaged, nil, nil, nil, nil, server.Features{ServingAdmission: &middleware.ServingAdmissionConfig{}, InternalAuth: testInternalAuthConfig(t, "internal-fixture-token")})
 	for _, credential := range []string{"", "rk_public-key"} {
 		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, policyregistry.WorkerValidationPath, nil)
 		request.Header.Set("Authorization", "Bearer "+credential)

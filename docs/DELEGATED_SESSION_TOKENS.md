@@ -2,7 +2,10 @@
 
 Session token verification is always on. A deployment accepts an `rs_` token
 only when its signing key is registered as a session issuer, and the issuer
-endpoints require `ROUTER_INTERNAL_SERVICE_TOKEN`.
+endpoints require an authenticated internal caller. That caller must be
+tenant-scoped to the installation in the request; the shared token alone no
+longer establishes authority over an installation. See
+[`INTERNAL_TENANT_AUTHORIZATION.md`](INTERNAL_TENANT_AUTHORIZATION.md).
 
 A delegated session token lets a trusted service give each of its client
 sessions a short-lived router credential without minting a key row per
@@ -61,7 +64,8 @@ worker cannot enforce or record their limits.
 ## Issuers
 
 The control plane registers and revokes issuers through the internal API, which
-is mounted only when `ROUTER_INTERNAL_SERVICE_TOKEN` is set.
+is mounted only when an internal caller is configured. Registration and
+revocation require a caller scoped to the installation named in the request.
 
 - `POST /internal/v1/session-issuers` with
   `{"installation_id", "name", "public_jwk"}` returns `{"issuer_id", "kid"}`.

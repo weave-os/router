@@ -38,11 +38,20 @@ func TestAdminConfigFromEnvParsing(t *testing.T) {
 	assert.True(t, cfg.HasDeploymentProviderKey(providers.ProviderAnthropic))
 }
 
-func TestInternalServiceTokenFromEnvTrims(t *testing.T) {
-	t.Setenv("ROUTER_INTERNAL_SERVICE_TOKEN", "  synthetic-token \n")
-	assert.Equal(t, "synthetic-token", internalServiceTokenFromEnv())
-	t.Setenv("ROUTER_INTERNAL_SERVICE_TOKEN", "   ")
-	assert.Empty(t, internalServiceTokenFromEnv())
+func TestInternalAuthFromEnvRequiresLegacyScope(t *testing.T) {
+	t.Setenv("ROUTER_INTERNAL_CALLERS", "")
+	t.Setenv("ROUTER_INTERNAL_SERVICE_TOKEN", "synthetic-token")
+	t.Setenv("ROUTER_INTERNAL_SCOPE_INSTALLATION_ID", "")
+	_, err := internalAuthFromEnv()
+	require.Error(t, err)
+
+	t.Setenv("ROUTER_INTERNAL_SCOPE_INSTALLATION_ID", "11111111-1111-1111-1111-111111111111")
+	cfg, err := internalAuthFromEnv()
+	require.NoError(t, err)
+	caller, ok := cfg.Authenticate("synthetic-token")
+	require.True(t, ok)
+	assert.Equal(t, "11111111-1111-1111-1111-111111111111", caller.Scope.InstallationID)
+	assert.False(t, caller.Scope.Admin)
 }
 
 func TestDefaultStrategyFromEnv(t *testing.T) {

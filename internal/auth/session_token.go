@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"weave-os/router/internal/internalauth"
 	"weave-os/router/internal/observability"
 
 	"github.com/go-jose/go-jose/v4"
@@ -102,6 +103,9 @@ func (s *Service) WithSessionSpendCaps(enabled bool) *Service {
 }
 
 func (s *Service) RegisterSessionIssuer(ctx context.Context, installationID string, name *string, publicJWK []byte) (*APIKey, string, error) {
+	if err := internalauth.AuthorizeInstallation(ctx, installationID); err != nil {
+		return nil, "", err
+	}
 	_, kid, canonical, err := ParseSessionIssuerJWK(publicJWK)
 	if err != nil {
 		return nil, "", err
@@ -142,6 +146,9 @@ func (s *Service) existingSessionIssuer(ctx context.Context, installationID, key
 }
 
 func (s *Service) RevokeSessionIssuer(ctx context.Context, installationID, kid string) error {
+	if err := internalauth.AuthorizeInstallation(ctx, installationID); err != nil {
+		return err
+	}
 	key, _, err := s.apiKeys.GetActiveByHashWithInstallation(ctx, SessionIssuerKeyHash(kid))
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrAPIKeyNotFound

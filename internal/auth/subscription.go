@@ -3,10 +3,12 @@ package auth
 import (
 	"context"
 	"errors"
+
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
+	"weave-os/router/internal/internalauth"
 )
 
 type SubscriptionProvider string
@@ -158,6 +160,9 @@ type SubscriptionEnrollmentOwnerResolver interface {
 var ErrSubscriptionEnrollmentMembershipNotFound = errors.New("subscriber is not an active installation member")
 
 func (s *Service) SubscriberEnrollmentOwner(ctx context.Context, subscriberID string) (SubscriptionOwner, error) {
+	if err := internalauth.AuthorizeSubscriber(ctx, subscriberID); err != nil {
+		return SubscriptionOwner{}, err
+	}
 	resolver, ok := s.subscriptionAccounts.(SubscriptionEnrollmentOwnerResolver)
 	if !ok {
 		return SubscriptionOwner{}, errors.New("subscription enrollment owner lookup is not configured")
@@ -178,6 +183,9 @@ func (s *Service) SubscriptionAccountsEnabled() bool {
 }
 
 func (s *Service) AddSubscriptionAccount(ctx context.Context, params CreateSubscriptionAccountParams) (*SubscriptionAccount, error) {
+	if err := internalauth.AuthorizeSubscriber(ctx, params.Owner.SubscriberID); err != nil {
+		return nil, err
+	}
 	if s.subscriptionAccounts == nil {
 		return nil, errors.New("subscription accounts are not configured")
 	}
@@ -244,6 +252,9 @@ func (s *Service) UpdateSubscriptionAccountCooldown(ctx context.Context, owner S
 }
 
 func (s *Service) ListSubscriptionAccounts(ctx context.Context, owner SubscriptionOwner) ([]*SubscriptionAccount, error) {
+	if err := internalauth.AuthorizeSubscriber(ctx, owner.SubscriberID); err != nil {
+		return nil, err
+	}
 	if s.subscriptionAccounts == nil {
 		return nil, errors.New("subscription accounts are not configured")
 	}
@@ -418,6 +429,9 @@ func subscriptionAccessPurpose(provider SubscriptionProvider) string {
 }
 
 func (s *Service) UpdateSubscriptionAccountState(ctx context.Context, owner SubscriptionOwner, accountID string, enabled bool, cooldownUntil *time.Time) error {
+	if err := internalauth.AuthorizeSubscriber(ctx, owner.SubscriberID); err != nil {
+		return err
+	}
 	if s.subscriptionAccounts == nil {
 		return errors.New("subscription accounts are not configured")
 	}
@@ -448,6 +462,9 @@ func (s *Service) ReactivateSubscriptionAccountQuota(ctx context.Context, owner 
 }
 
 func (s *Service) DeleteSubscriptionAccount(ctx context.Context, owner SubscriptionOwner, accountID string) error {
+	if err := internalauth.AuthorizeSubscriber(ctx, owner.SubscriberID); err != nil {
+		return err
+	}
 	if s.subscriptionAccounts == nil {
 		return errors.New("subscription accounts are not configured")
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/internalauth"
 	"weave-os/router/internal/server/middleware"
 	"weave-os/router/internal/subscriptions"
 )
@@ -31,9 +32,11 @@ func TestInternalRefreshRouteRetainsAuthAndAllowsTokenExchangeBudget(t *testing.
 	engine := gin.New()
 	authSvc := auth.NewService(nil, nil, nil, nil, auth.NoOpAPIKeyCache{}, nil, time.Now).
 		WithSubscriptionAccounts(refreshRouteAccounts{})
-	group := engine.Group("/internal/v1", middleware.WithTimeout(adminTimeout), middleware.WithInternalServiceAuth(token))
+	cfg, err := internalauth.Parse(`{"scoped":[{"token":"`+token+`","subscriber_id":"11111111-1111-1111-1111-111111111111"}]}`, "", "")
+	require.NoError(t, err)
+	group := engine.Group("/internal/v1", middleware.WithTimeout(adminTimeout), middleware.WithInternalServiceAuth(cfg))
 	probe := &refreshDeadlineProbe{}
-	registerInternalSubscriptions(engine, group, authSvc, Features{SubscriptionRefresh: probe}, token)
+	registerInternalSubscriptions(engine, group, authSvc, Features{SubscriptionRefresh: probe}, cfg, middleware.RequireInternalTenant(internalauth.SubscriberParam("subscriberID")))
 	path := "/internal/v1/subscription-accounts/11111111-1111-1111-1111-111111111111/22222222-2222-2222-2222-222222222222/refresh"
 	unauthenticated := httptest.NewRecorder()
 	engine.ServeHTTP(unauthenticated, httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, nil))
