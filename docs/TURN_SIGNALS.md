@@ -10,15 +10,12 @@ the way they are.
 - A nullable column group is all-or-nothing. `NULL` means "not measured on this
   turn"; a stored zero is a measured zero. Helpers that copy a verdict onto the
   row (`applyPlannerTelemetry`, `applyEffortTelemetry`,
-  `applyAuthorityShadowTelemetry`, `applyTurnSignalTelemetry`) return early
-  rather than write zero values, because a stored `0.0` would read as evidence
-  the planner, gate or shadow ran.
-- An authority-shadow early exit (`no_pin`, `no_prior_usage`, `same_model`,
-  `pricing_missing`) keeps its outcome and reason but leaves the EV columns
-  `NULL`. The corrected-economics shadow verdict is pre-gate: the HMM cost gate
+  `applyTurnSignalTelemetry`) return early rather than write zero values,
+  because a stored `0.0` would read as evidence the planner, gate or shadow ran.
+- The corrected-economics shadow verdict is pre-gate: the HMM cost gate
   can override the served outcome without mirroring it onto the shadow.
-- `AuthorityShadow*` and other `*Shadow*` columns never describe what was
-  served; an authoritative turn always serves `decision_model`.
+- `*Shadow*` columns never describe what was served; `decision_model` records
+  the served model.
 - Costs are integer USD micros (`$1.00 = 1,000,000`) so sums never accumulate
   float error. `Actual` is the router's chosen binding; `Requested` is the
   client's originally requested model.

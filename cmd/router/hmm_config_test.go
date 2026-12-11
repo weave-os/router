@@ -4,14 +4,12 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 
 	"weave-os/router/internal/router/hmm"
 )
 
 func TestHMMConfigFromEnvDefaults(t *testing.T) {
-	cfg, err := hmmConfigFromEnv()
-	require.NoError(t, err)
+	cfg := hmmConfigFromEnv()
 	assert.Equal(t, hmm.DefaultConfig(), cfg)
 }
 
@@ -23,8 +21,7 @@ func TestHMMConfigFromEnvMapsEveryField(t *testing.T) {
 	} {
 		t.Setenv(key, value)
 	}
-	cfg, err := hmmConfigFromEnv()
-	require.NoError(t, err)
+	cfg := hmmConfigFromEnv()
 	assert.Equal(t, hmm.Config{
 		UpgradeConfidenceThreshold: 0.2,
 		DowngradeGate:              false,
@@ -35,12 +32,10 @@ func TestHMMConfigFromEnvMapsEveryField(t *testing.T) {
 func TestHMMConfigFromEnvKeepsThresholdDefaultOutsideUnitInterval(t *testing.T) {
 	for _, raw := range []string{"-0.1", "1.5", "x"} {
 		t.Setenv(envHMMUpgradeConfidenceThreshold, raw)
-		cfg, err := hmmConfigFromEnv()
-		require.NoError(t, err)
+		cfg := hmmConfigFromEnv()
 		assert.InDelta(t, hmm.DefaultUpgradeConfidenceThreshold, cfg.UpgradeConfidenceThreshold, 1e-9, raw)
 	}
 	t.Setenv(envHMMUpgradeConfidenceThreshold, "0")
-	cfg, err := hmmConfigFromEnv()
-	require.NoError(t, err)
+	cfg := hmmConfigFromEnv()
 	assert.InDelta(t, 0.0, cfg.UpgradeConfidenceThreshold, 1e-9)
 }

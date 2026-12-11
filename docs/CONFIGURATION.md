@@ -953,7 +953,7 @@ restricted to admitted internal traffic; it never replaces the gates below.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `ROUTER_HMM_UPGRADE_CONFIDENCE_THRESHOLD` | `0.50` | Minimum top-class classifier probability (four groups, floor 0.25) for an HMM CostGate upgrade or downgrade relative to the session pin. |
+| `ROUTER_HMM_UPGRADE_CONFIDENCE_THRESHOLD` | `0.50` | Minimum top-class classifier probability (four groups, floor 0.25) for an HMM CostGate upgrade or downgrade relative to the session pin; phase-change upgrades bypass this floor. |
 | (no env var; installation override `switch_decide_shadow`) | `true` | Experiment, expires 2026-12-21. Logs `router.switch_shadow` with what the eviction-cost switch rule (downgrade horizon 2 turns, upgrade 25) would serve on HMM cost-gate turns, with its predicted rewrite cost and move value. Observation only. |
 
 ## Escalation target

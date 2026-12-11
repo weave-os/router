@@ -76,17 +76,17 @@ func (r *blockingDeadlineRouter) Route(ctx context.Context, _ router.Request) (r
 	return router.Decision{}, fmt.Errorf("hmm_embedding: sidecar decide: %w: %w", ctx.Err(), router.ErrHMMUnavailable)
 }
 
-func newDeadlineFallbackSvc(strategyRouter router.Router, store sessionpin.Store, defaultModel string) *proxy.Service {
+func newDeadlineFallbackSvc(strategy router.Strategy, strategyRouter router.Router, store sessionpin.Store, defaultModel string) *proxy.Service {
 	return newHMMRouteDecisionSvc(&fakeRouter{}, store).
 		WithPiHandoffSecret(routeUsageTestSecret).
 		WithPolicyDeadlineFallback(true).
 		WithPolicyDeadlineDefaultModel(defaultModel).
 		WithPolicyStrategy(policy.StrategySpec{
-			Strategy: router.StrategyHMMEmbedding,
+			Strategy: strategy,
 			Router:   strategyRouter,
 			Capabilities: policy.Capabilities{
 				SchemaVersion:                 policy.SchemaVersionV1,
-				AuthoritativePerTurnSelection: true,
+				AuthoritativePerTurnSelection: strategy == router.StrategyDecisionModel,
 			},
 		})
 }
@@ -94,7 +94,7 @@ func newDeadlineFallbackSvc(strategyRouter router.Router, store sessionpin.Store
 func TestRouteAnthropicRequest_ExpiredDeadlineFallbackStillPersistsHistoryAndMintsUsageToken(t *testing.T) {
 	t.Run("tier-3 default fallback", func(t *testing.T) {
 		store := newCtxAwareHistoryPinStore()
-		svc := newDeadlineFallbackSvc(&blockingDeadlineRouter{}, store, "claude-sonnet-5-5")
+		svc := newDeadlineFallbackSvc(router.StrategyHMMEmbedding, &blockingDeadlineRouter{}, store, "claude-sonnet-5-5")
 		baseCtx, headers := routeDecisionCtx(flags.RouteDecisionFormatCompact)
 		baseCtx = router.WithStrategy(baseCtx, router.StrategyHMMEmbedding)
 
@@ -122,7 +122,7 @@ func TestRouteAnthropicRequest_ExpiredDeadlineFallbackStillPersistsHistoryAndMin
 		firstDecision := hmmRouteDecision("claude-sonnet-5-5", 0.9)
 		firstDecision.Metadata.Strategy = string(router.StrategyHMMEmbedding)
 		r := &blockingDeadlineRouter{fallbackAfter: 1, decision: firstDecision}
-		svc := newDeadlineFallbackSvc(r, store, "")
+		svc := newDeadlineFallbackSvc(router.StrategyHMMEmbedding, r, store, "")
 		baseCtx, headers := routeDecisionCtx(flags.RouteDecisionFormatCompact)
 		baseCtx = router.WithStrategy(baseCtx, router.StrategyHMMEmbedding)
 
@@ -130,7 +130,17 @@ func TestRouteAnthropicRequest_ExpiredDeadlineFallbackStillPersistsHistoryAndMin
 		require.NoError(t, err)
 		require.Equal(t, "claude-sonnet-5-5", first.Model)
 		require.NotEmpty(t, first.UsageToken)
-		firstEnded := store.historyRow().LastTurnEndedAt
+		firstHist := store.historyRow()
+		firstEnded := firstHist.LastTurnEndedAt
+		require.NoError(t, store.Upsert(baseCtx, sessionpin.Pin{
+			SessionKey:      firstHist.SessionKey,
+			Role:            "default_high",
+			Model:           "claude-sonnet-5-5",
+			Provider:        "anthropic",
+			Strategy:        router.StrategyHMMEmbedding,
+			PinnedUntil:     time.Now().Add(time.Hour),
+			LastTurnEndedAt: firstEnded,
+		}))
 
 		time.Sleep(2 * time.Millisecond)
 		deadlineCtx, cancel := context.WithTimeout(baseCtx, 20*time.Millisecond)

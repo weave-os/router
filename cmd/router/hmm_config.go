@@ -11,7 +11,7 @@ const (
 	envHMMDowngradeHysteresisTurns   = "ROUTER_HMM_DOWNGRADE_HYSTERESIS_TURNS"
 )
 
-func hmmConfigFromEnv() (hmm.Config, error) {
+func hmmConfigFromEnv() hmm.Config {
 	cfg := hmm.DefaultConfig()
 	threshold := parseEnvFloat(envHMMUpgradeConfidenceThreshold, cfg.UpgradeConfidenceThreshold)
 	if threshold >= 0 && threshold <= 1 {
@@ -19,5 +19,5 @@ func hmmConfigFromEnv() (hmm.Config, error) {
 	}
 	cfg.DowngradeGate = config.GetOr(envHMMDowngradeGate, boolDefault(cfg.DowngradeGate)) == "true"
 	cfg.DowngradeHysteresisTurns = parseEnvNonNegativeInt(envHMMDowngradeHysteresisTurns, cfg.DowngradeHysteresisTurns)
-	return cfg, nil
+	return cfg
 }

@@ -249,10 +249,9 @@ type RoutingMetadata struct {
 type SelectionOverrideReason string
 
 const (
-	SelectionOverrideNone             SelectionOverrideReason = ""
-	SelectionOverrideSlidingThreshold SelectionOverrideReason = "sliding_threshold"
-	SelectionOverrideForceCluster     SelectionOverrideReason = "force_cluster"
-	SelectionOverrideCluster          SelectionOverrideReason = "cluster_override"
+	SelectionOverrideNone         SelectionOverrideReason = ""
+	SelectionOverrideForceCluster SelectionOverrideReason = "force_cluster"
+	SelectionOverrideCluster      SelectionOverrideReason = "cluster_override"
 )
 
 type SelectionTrace struct {

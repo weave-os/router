@@ -49,7 +49,7 @@ func (constrainCase) Generate(r *rand.Rand, _ int) reflect.Value {
 	}
 	input := SelectionInput{
 		Strategy: "strategy", RouteID: "route", PredictedLabel: string(group()), ClassOrder: []string{"low", "high"},
-		ClassProbabilities: probabilities, ForcedGroup: req.ForceCluster, LeadGroup: string(group()),
+		ClassProbabilities: probabilities, ForcedGroup: req.ForceCluster,
 		CandidateRosterIDs: arms, PreferredModels: []string{"preferred"}, MinimumGroup: group(),
 	}
 	return reflect.ValueOf(constrainCase{req: req, input: input})
