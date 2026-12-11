@@ -296,4 +296,19 @@ func TestAvailableToolNamesProviderNeutral(t *testing.T) {
 	}`))
 	require.NoError(t, err)
 	assert.Equal(t, []string{"Bash"}, openAIEnv.AvailableToolNames())
+
+	geminiEnv, err := translate.ParseGemini([]byte(`{
+		"model":"gemini-2.5-pro",
+		"tools":[
+			{"functionDeclarations":[
+				{"name":"read_file","parameters":{"type":"OBJECT"}},
+				{"name":"grep","parameters":{"type":"OBJECT"}}
+			]},
+			{"function_declarations":[{"name":"read_file"},{"name":""}]},
+			{"googleSearch":{}}
+		],
+		"contents":[{"role":"user","parts":[{"text":"inspect"}]}]
+	}`))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"grep", "read_file"}, geminiEnv.AvailableToolNames())
 }
