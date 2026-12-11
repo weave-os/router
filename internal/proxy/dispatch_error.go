@@ -301,7 +301,7 @@ func weaveCreditsDisabledClass(err error) ingress.DispatchErrorClass {
 	var unresolved *credentials.UnresolvedCallerWeaveCreditsError
 	if errors.As(err, &unresolved) {
 		return refusalClass(ingress.DispatchErrorWeaveCreditsDisabled, refusal.WeaveCreditsDisabled,
-			credentials.UnresolvedCallerWeaveCreditsMessage(unresolved.Plan),
+			refusal.UnresolvedCallerWeaveCreditsMessage(string(unresolved.Plan)),
 			"warn", "Request refused: shared key has no matched subscriber identity and Weave credits are disabled")
 	}
 	return refusalClass(ingress.DispatchErrorWeaveCreditsDisabled, refusal.WeaveCreditsDisabled,

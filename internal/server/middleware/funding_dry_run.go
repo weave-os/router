@@ -18,7 +18,7 @@ const byokFeeSettledByBalanceGate = false
 
 func fundingDryRunRefusedMessageFor(ctx context.Context) string {
 	if plan, ok := entitlement.UnresolvedCallerPlanFromContext(ctx); ok {
-		return credentials.UnresolvedCallerWeaveCreditsMessage(plan)
+		return refusal.UnresolvedCallerWeaveCreditsMessage(string(plan))
 	}
 	return fundingDryRunRefusedMessage
 }

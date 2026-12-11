@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	"weave-os/router/internal/billing"
-	"weave-os/router/internal/refusal"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/subscriptionlane"
 	"weave-os/router/internal/subscriptions/entitlement"
@@ -29,17 +28,6 @@ func WeaveCreditsDisabledError(ctx context.Context) error {
 		return &UnresolvedCallerWeaveCreditsError{Plan: plan}
 	}
 	return ErrWeaveCreditsDisabled
-}
-
-func UnresolvedCallerWeaveCreditsMessage(plan entitlement.Plan) string {
-	planName := "subscriber"
-	switch plan {
-	case entitlement.PlanMax:
-		planName = "Max"
-	case entitlement.PlanBoost:
-		planName = "Boost"
-	}
-	return fmt.Sprintf("Your organization uses a Weave %s plan, but this shared key request did not match a subscriber seat. Pass the X-Weave-User-Email header with your %s seat email or use a personal router key, or allow Weave credits or BYOK provider keys in settings. Provider keys: %s", planName, planName, refusal.ProvidersURL)
 }
 
 func CustomerFunded(creds *requestcontext.Credentials) bool {

@@ -159,7 +159,7 @@ func writeRouteFailure(c *gin.Context, compact bool, shape routeInputShape, fail
 func weaveCreditsRouteMessage(err error, fallback string) string {
 	var unresolved *credentials.UnresolvedCallerWeaveCreditsError
 	if errors.As(err, &unresolved) {
-		return credentials.UnresolvedCallerWeaveCreditsMessage(unresolved.Plan)
+		return refusal.UnresolvedCallerWeaveCreditsMessage(string(unresolved.Plan))
 	}
 	return fallback
 }
@@ -275,7 +275,7 @@ func PreviewRouteHandler(svc RoutePreviewer) gin.HandlerFunc {
 				log.Warn("Route preview refused: Weave credits disabled and no customer funding source", "err", previewErr)
 				contract := refusal.WeaveCreditsDisabled.Contract()
 				middleware.SetRefusalHeaders(c, contract)
-				writeAnthropicError(c, contract.Status, contract.AnthropicType(), weaveCreditsRouteMessage(previewErr, contract.Message))
+				writeAnthropicError(c, contract.Status, contract.AnthropicType(), contract.Message)
 				return
 			}
 			if errors.Is(previewErr, router.ErrPolicyPinUnavailable) {
