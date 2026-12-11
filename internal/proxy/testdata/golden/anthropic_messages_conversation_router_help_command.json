@@ -1,0 +1,44 @@
+{
+  "requests": [
+    {
+      "ingress": "anthropic_messages",
+      "stream": false,
+      "routing_decisions": [],
+      "dispatch_attempts": [],
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "content": [
+            {
+              "text": "✦ **Weave Router** → Weave Router automatically picks the best model for each turn across your connected subscriptions and providers.\n\nCommands:\n  /router-status              Check if routing is on/off and view session status\n  /router-on / /router-off   Turn Weave Router on or off (takes effect next launch)\n  /list-models                List models you can pin\n  /force-model \u003cmodel\u003e (/fm) Pin this session to a model (optional :low/:medium/:high/:max)\n  /force-parent \u003cmodel\u003e       Pin only this parent thread while subagents route automatically\n  /unforce-model (/ufm)       Clear an active pin and resume automatic routing\n  /router-feedback (/rf)     Rate or report a routing decision (e.g. /rf+ or /rf- too slow)\n  /router-session             Show this session's ID and dashboard link\n  /router-help                Show this help summary\n\nManage subscriptions and org model settings: https://app.weaveos.com/home/router/settings/subscriptions\n\n",
+              "type": "text"
+            }
+          ],
+          "id": "\u003cid\u003e",
+          "model": "weave-router",
+          "role": "assistant",
+          "router_command": {
+            "command": "router_help",
+            "disposition": "accepted",
+            "id": "\u003cuuid\u003e",
+            "pin": {
+              "transition": "unchanged"
+            },
+            "version": 1
+          },
+          "stop_reason": "end_turn",
+          "stop_sequence": null,
+          "type": "message",
+          "usage": {
+            "input_tokens": 22,
+            "output_tokens": 239
+          }
+        }
+      }
+    }
+  ],
+  "scenario": "anthropic_messages_conversation_router_help_command"
+}

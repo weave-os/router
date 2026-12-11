@@ -54,8 +54,8 @@ router-off||local-toggle|yes|yes|no|no|manual|command,skill
 router-on||local-toggle|yes|yes|no|no|manual|command,skill
 router-status||local-toggle|yes|yes|no|no|manual|command,skill
 router-session||prompt|yes|yes|no|no|manual|command,skill
+router-help||prompt|yes|yes|no|no|manual|command,skill
 list-models||prompt|yes|yes|no|no|manual|command,skill
-router-models|models|local-toggle|yes|yes|no|no|manual|command,skill
 disable-routing||local-toggle|no|yes|no|no|manual|skill
 WEAVE_REGISTRY_EOF
 )
@@ -262,26 +262,34 @@ weave_command_router_owned() {
   return 1
 }
 
-# remove_retired_commands deletes the router-owned /beta wrapper an earlier
-# installer wrote and leaves a same-named user command alone. Ownership is
-# proven by the shipped body, the legacy in-file marker or the ownership sidecar.
+# remove_retired_commands deletes router-owned wrappers an earlier installer
+# wrote (/beta, /router-models, /models) and leaves same-named user commands alone.
 remove_retired_commands() {
-  local commands_dir="$1" client="$2" command_file shipped_body
+  local commands_dir="$1" client="$2" retired command_file shipped_body is_ours
   [ -d "$commands_dir" ] || return 0
   refuse_if_symlink "$commands_dir"
-  command_file="$commands_dir/beta.md"
-  [ -f "$command_file" ] || return 0
-  refuse_if_symlink "$command_file"
-  refuse_if_symlink "$command_file.weave-router"
-  # shellcheck disable=SC2016 # the shipped body holds a literal $ARGUMENTS
-  shipped_body="$(printf '%s\n' '---' 'description: Toggle beta HMM routing for this session.' '---' '' '/beta $ARGUMENTS')"
-  if [ "$(sed '/^<!-- weave-router managed command: .* -->$/d' "$command_file")" = "$shipped_body" ] \
-     || weave_command_router_owned "$command_file" beta; then
-    rm -f "$command_file" "$command_file.weave-router"
-    ok "Removed retired $client command $command_file"
-  else
-    warn "Leaving user-owned $client command at $command_file untouched."
-  fi
+  for retired in beta router-models models; do
+    command_file="$commands_dir/$retired.md"
+    [ -f "$command_file" ] || continue
+    refuse_if_symlink "$command_file"
+    refuse_if_symlink "$command_file.weave-router"
+    is_ours=0
+    if weave_command_router_owned "$command_file" "$retired"; then
+      is_ours=1
+    elif [ "$retired" = "beta" ]; then
+      # shellcheck disable=SC2016 # the shipped body holds a literal $ARGUMENTS
+      shipped_body="$(printf '%s\n' '---' 'description: Toggle beta HMM routing for this session.' '---' '' '/beta $ARGUMENTS')"
+      [ "$(sed '/^<!-- weave-router managed command: .* -->$/d' "$command_file")" = "$shipped_body" ] && is_ours=1
+    elif grep -Fq "weave-router models --claude" "$command_file" && grep -Fq "@weave-os/router" "$command_file"; then
+      is_ours=1
+    fi
+    if [ "$is_ours" -eq 1 ]; then
+      rm -f "$command_file" "$command_file.weave-router"
+      ok "Removed retired $client command $command_file"
+    else
+      warn "Leaving user-owned $client command at $command_file untouched."
+    fi
+  done
 }
 
 # Git Bash rewrites $HOME's /c/... form to C:/... in arguments to native
@@ -1465,6 +1473,7 @@ EOF
       fi
     done <<EOF
 $(weave_registry_skill_assets codex)
+router-models
 EOF
     # Drop skills/ when nothing is left in it, matching how the prompts and
     # Claude command paths clean up their now-empty directories. rmdir refuses

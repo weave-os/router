@@ -1182,8 +1182,7 @@ displaces every other provider instead.
 From a terminal, `npx @weave-os/router models` lists every deployed
 model with its on/off state and `models enable` / `models disable` edit it,
 reading the endpoint and key from the Claude Code (or else Codex) install already on disk.
-Claude Code gets the same thing as `/router-models` (alias `/models`). While
-either env var is set the CLI surfaces the 403 verbatim rather than pretending
+While either env var is set the CLI surfaces the 403 verbatim rather than pretending
 the edit landed. See [install/README.md](../install/README.md#choosing-which-models-the-router-may-pick).
 
 Exclusions are authoritative, not a preference. An excluded provider is
@@ -1210,8 +1209,7 @@ automatic routing. Each replica serves it from a snapshot refreshed every
 minute, so an edit takes up to that long to reach every replica. A failed
 refresh keeps the previous snapshot, and a replica whose first read fails
 excludes nothing rather than refusing traffic. These are soft exclusions: the
-router never picks such a model, but an explicit force still serves it, and
-`/router-models` marks it separately from hard exclusions. A model whose
+router never picks such a model, but an explicit force still serves it. A model whose
 overload circuit is open joins the same soft set.
 
 ### Request-scoped model subset (`x-weave-allowed-models`)

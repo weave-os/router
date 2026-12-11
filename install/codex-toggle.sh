@@ -6,11 +6,11 @@
 # `$skill` expansion and before any inference.
 #
 # Why this exists. The other directives ($fm, $ufm, $rf, $router-session,
-# a bare $router-models) are router state, and the router answers them itself
-# with no model turn. These four are not: they rewrite config.toml on this
-# machine, which a remote HTTP service cannot do. Left as skills they cost two
-# inference turns each -- one for the model to read the skill and decide to
-# exec, one to report the tool result.
+# $list-models) are router state, and the router answers them itself
+# with no model turn. These local toggles are not: they rewrite config.toml on
+# this machine (or print static help offline), which a remote HTTP service
+# cannot do. Left as skills they cost two inference turns each -- one for the
+# model to read the skill and decide to exec, one to report the tool result.
 #
 # The second reason matters more than the cost. $router-off and
 # $disable-routing are what you reach for when the router is slow, broken, or
@@ -109,9 +109,30 @@ esac
 
 # ---------- directive table ----------
 #
-# Local-config toggles only. router-on/off/status flip this install's
-# config.toml; disable-routing is `off` plus the reversal hint below.
+# Local-config toggles and offline help. router-on/off/status flip this
+# install's config.toml; disable-routing is `off` plus the reversal hint below;
+# router-help prints the help summary immediately with no network or model call.
 case "$verb" in
+  router-help)
+    help_text="$(cat <<'HELP_EOF'
+Weave Router: Weave Router automatically picks the best model for each turn across your connected subscriptions and providers.
+
+Commands:
+  $router-status              Check if routing is on/off and view session status
+  $router-on / $router-off    Turn Weave Router on or off (takes effect next launch)
+  $list-models                List models you can pin
+  $force-model <model> ($fm)  Pin this session to a model (optional :low/:medium/:high/:max)
+  $force-parent <model>       Pin only this parent thread while subagents route automatically
+  $unforce-model ($ufm)       Clear an active pin and resume automatic routing
+  $router-feedback ($rf)      Rate or report a routing decision (e.g. $rf+ or $rf- too slow)
+  $router-session             Show this session's ID and dashboard link
+  $router-help                Show this help summary
+
+Manage subscriptions and org model settings: https://app.weaveos.com/home/router/settings/subscriptions
+HELP_EOF
+)"
+    block "$help_text"
+    ;;
   router-on)       toggle="on" ;;
   router-off)      toggle="off" ;;
   router-status)   toggle="status" ;;

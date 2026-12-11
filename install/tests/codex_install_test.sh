@@ -278,7 +278,7 @@ assert_top_level_setting model_reasoning_effort high
 run_uninstall
 
 for name in force-model fm unforce-model ufm router-feedback rf \
-            router-off router-on router-status router-models; do
+            router-off router-on router-status router-help; do
   [ ! -e "$home/.codex/skills/$name" ] \
     || fail "uninstall left the Codex \$$name skill directory behind"
 done

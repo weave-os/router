@@ -69,7 +69,7 @@ check "every row declares a known capability and client support" "" "$bad_rows"
 dupes="$(weave_registry_names claude; weave_registry_names codex; weave_registry_names opencode)"
 dupes="$(printf '%s\n' "$dupes" | sort | uniq -d | tr '\n' ' ' | sed 's/ $//')"
 check "names shared across clients are the expected shared directives" \
-  "fm force-model force-parent list-models models rf router-feedback router-models router-off router-on router-session router-status ufm unforce-model" "$dupes"
+  "fm force-model force-parent list-models rf router-feedback router-help router-off router-on router-session router-status ufm unforce-model" "$dupes"
 
 check "an alias resolves to its canonical directive" "force-model" "$(weave_registry_canonical_for fm)"
 check "a canonical name resolves to itself" "router-feedback" "$(weave_registry_canonical_for router-feedback)"
@@ -317,7 +317,7 @@ check "piped uninstall removes markerless opencode commands" "" \
 # opencode must not receive the local-config toggles: it has no equivalent of
 # the Claude settings.json the toggles flip.
 absent=""
-for name in router-off router-on router-status router-models models; do
+for name in router-off router-on router-status router-help; do
   [ -e "$oc_cmds/$name.md" ] && absent="$absent $name"
 done
 check "opencode gets no Claude-only local toggle" "" "$absent"
@@ -327,7 +327,7 @@ cx_home="$work/codex-user"; mkdir -p "$cx_home"
 run_install "$cx_home" --codex --scope user
 codex_skills="$(cd "$cx_home/.codex/skills" && ls -d */ 2>/dev/null | tr -d '/' | grep -vx build | sort | tr '\n' ' ' | sed 's/ $//')"
 check "codex user install writes a skill per supported directive" \
-  "disable-routing fm force-model force-parent list-models rf router-feedback router-models router-off router-on router-session router-status ufm unforce-model" "$codex_skills"
+  "disable-routing fm force-model force-parent list-models rf router-feedback router-help router-off router-on router-session router-status ufm unforce-model" "$codex_skills"
 check "codex install writes no prompt wrappers" "" \
   "$(ls "$cx_home/.codex/prompts" 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
 
@@ -351,7 +351,7 @@ done
 # Local-config toggles reach the installer's own verbs. A skill that names the
 # wrong verb (or the wrong client) silently edits the wrong install, so pin the
 # command each one shells out to.
-for name in router-off:off router-on:on router-status:status router-models:models; do
+for name in router-off:off router-on:on router-status:status; do
   skill_name="${name%%:*}"; verb="${name##*:}"
   skill="$cx_home/.codex/skills/$skill_name/SKILL.md"
   if grep -Fq "weave-router $verb --codex" "$skill"; then
@@ -573,6 +573,58 @@ else
   no "uninstall does not delete through a symlinked per-skill dir" \
     "external file preserved" "deleted through the symlink"
 fi
+
+# Re-installing/updating cleans up retired router-models & models commands (Claude)
+# and router-models skill (Codex), while leaving user-owned files untouched.
+retire_cc="$work/retire-cc"
+mkdir -p "$retire_cc/.claude/commands"
+cat >"$retire_cc/.claude/commands/router-models.md" <<'EOF'
+---
+description: Pick models.
+---
+npx --package @weave-os/router@latest -y -- weave-router models --claude
+EOF
+printf 'weave-router managed command: router-models\n%s\n' "$(cat "$retire_cc/.claude/commands/router-models.md")" \
+  >"$retire_cc/.claude/commands/router-models.md.weave-router"
+cat >"$retire_cc/.claude/commands/models.md" <<'EOF'
+---
+description: Alias for /router-models.
+---
+npx --package @weave-os/router@latest -y -- weave-router models --claude
+EOF
+run_install "$retire_cc" --claude --scope user
+check "re-install removes retired Claude router-models.md" "no" \
+  "$([ -e "$retire_cc/.claude/commands/router-models.md" ] && echo yes || echo no)"
+check "re-install removes retired Claude router-models.md.weave-router" "no" \
+  "$([ -e "$retire_cc/.claude/commands/router-models.md.weave-router" ] && echo yes || echo no)"
+check "re-install removes retired Claude models.md" "no" \
+  "$([ -e "$retire_cc/.claude/commands/models.md" ] && echo yes || echo no)"
+
+# User-owned /models command is preserved on re-install.
+retire_cc_user="$work/retire-cc-user"
+mkdir -p "$retire_cc_user/.claude/commands"
+printf '%s\n' '---' 'description: My own models command.' '---' '' 'List my local models.' \
+  >"$retire_cc_user/.claude/commands/models.md"
+run_install "$retire_cc_user" --claude --scope user
+check "re-install preserves a user-owned models.md" "yes" \
+  "$([ -f "$retire_cc_user/.claude/commands/models.md" ] && echo yes || echo no)"
+
+# Codex re-install removes retired router-models skill while keeping a user-owned one.
+retire_cx="$work/retire-cx"
+mkdir -p "$retire_cx/.codex/skills/router-models"
+printf '%s\n' '<!-- weave-router managed router-models skill -->' \
+  >"$retire_cx/.codex/skills/router-models/SKILL.md"
+run_install "$retire_cx" --codex --scope user
+check "re-install removes retired Codex router-models skill" "no" \
+  "$([ -e "$retire_cx/.codex/skills/router-models" ] && echo yes || echo no)"
+
+retire_cx_user="$work/retire-cx-user"
+mkdir -p "$retire_cx_user/.codex/skills/router-models"
+printf '%s\n' 'My own router-models skill' \
+  >"$retire_cx_user/.codex/skills/router-models/SKILL.md"
+run_install "$retire_cx_user" --codex --scope user
+check "re-install preserves a user-owned Codex router-models skill" "yes" \
+  "$([ -f "$retire_cx_user/.codex/skills/router-models/SKILL.md" ] && echo yes || echo no)"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
