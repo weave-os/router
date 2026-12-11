@@ -248,7 +248,9 @@ func (t *messagesTurnDispatch) prepareAttempt(ctx, credentialCtx context.Context
 
 func (t *messagesTurnDispatch) dispatchAttempts(ctx, fundingCtx context.Context) (context.Context, error) {
 	buildAttempt := func(target router.Decision, targetOpts translate.EmitOptions, targetMarker string, fundingCtx context.Context) (dispatch.UpstreamAttempt, error) {
-		return buildMessagesAttempt(ctx, t.attemptDeps, target, routingpolicy.WithForcedTurnPlaceholderSignatures(targetOpts, t.routeRes), targetMarker, fundingCtx)
+		return dispatchByProvider(target, routingpolicy.WithForcedTurnPlaceholderSignatures(targetOpts, t.routeRes), &t.crossFormat, t.routeRes.TranslationEnabledProviders, func(d router.Decision, opts translate.EmitOptions) (dispatch.UpstreamAttempt, error) {
+			return buildMessagesAttempt(ctx, t.attemptDeps, d, opts, targetMarker, fundingCtx)
+		})
 	}
 	attempt, attemptBuildErr := buildAttempt(t.decision, t.opts, t.marker, fundingCtx)
 	if attemptBuildErr != nil && !translate.IsIntrinsicallyIncompatible(attemptBuildErr) {
@@ -283,13 +285,15 @@ func (t *messagesTurnDispatch) dispatchAttempts(ctx, fundingCtx context.Context)
 		Feats:           t.feats,
 		AgentShadowMode: t.agentShadowMode,
 
-		EarlyStop:            t.earlyStop,
-		NoteStreamCut:        t.streamCut.NoteCut,
-		AttemptBuildErr:      attemptBuildErr,
-		AnthropicTierAttempt: boundTierAttempt(t.anthropicTierAttemptFor, t.recordFastServed),
-		Extractor:            &t.extractor,
-		FastServed:           &t.fastServed,
-		CrossFormat:          &t.crossFormat,
+		EarlyStop:       t.earlyStop,
+		NoteStreamCut:   t.streamCut.NoteCut,
+		AttemptBuildErr: attemptBuildErr,
+		AnthropicTierAttempt: wrapAnthropicTierAttempt(boundTierAttempt(t.anthropicTierAttemptFor, t.recordFastServed), &t.crossFormat, t.routeRes.TranslationEnabledProviders, func(d router.Decision, opts translate.EmitOptions, marker string) (dispatch.UpstreamAttempt, error) {
+			return buildMessagesAttempt(ctx, t.attemptDeps, d, routingpolicy.WithForcedTurnPlaceholderSignatures(opts, t.routeRes), marker, fundingCtx)
+		}),
+		Extractor:   &t.extractor,
+		FastServed:  &t.fastServed,
+		CrossFormat: &t.crossFormat,
 	}
 	t.rescue.FlushErr = t.rescue.FlushErrAsAnthropic
 	t.rescue.ArmBaseline(ctx)
