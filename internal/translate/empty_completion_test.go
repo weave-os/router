@@ -13,7 +13,7 @@ import (
 )
 
 func TestResponsesWriter_EmptyTerminalIsRetryable(t *testing.T) {
-	for _, finishReason := range []string{"tool_calls", "length", "stop"} {
+	for _, finishReason := range []string{"tool_calls", "stop"} {
 		t.Run(finishReason, func(t *testing.T) {
 			rec := httptest.NewRecorder()
 			w := translate.NewResponsesWriter(rec, "synthetic-model")

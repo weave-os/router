@@ -373,36 +373,20 @@ func applyQwen3SamplersIfNeeded(body []byte, opts EmitOptions) ([]byte, error) {
 }
 
 func writeOpenAISystemAndMessagesFromAnthropic(jw *jsonWriter, body []byte, opts EmitOptions) {
-	systemText := flattenAnthropicSystemGJSON(gjson.GetBytes(body, "system"))
-	if targetIsOpenRouter(opts) && hasNonEmptyTools(body) {
-		if reminder := openRouterSystemReminder(opts.TargetModel); reminder != "" {
-			if systemText == "" {
-				systemText = reminder
-			} else {
-				systemText = systemText + "\n\n" + reminder
-			}
-		}
-	}
+	preserveCacheControl := targetIsOpenRouter(opts)
 
 	jw.Key("messages")
 	jw.Arr()
 
-	if systemText != "" {
-		jw.Obj()
-		jw.Key("role")
-		jw.Str("system")
-		jw.Key("content")
-		jw.Str(systemText)
-		jw.EndObj()
-	}
+	writeOpenAISystemMessageFromAnthropic(jw, body, opts)
 
 	gjson.GetBytes(body, "messages").ForEach(func(_, msg gjson.Result) bool {
 		role := msg.Get("role").String()
 		switch role {
 		case "assistant":
-			writeOpenAIAssistantFromAnthropic(jw, msg)
+			writeOpenAIAssistantFromAnthropicWithCacheControl(jw, msg, preserveCacheControl)
 		default:
-			writeOpenAIUserFromAnthropic(jw, msg)
+			writeOpenAIUserFromAnthropicWithCacheControl(jw, msg, preserveCacheControl)
 		}
 		return true
 	})
@@ -435,65 +419,6 @@ func flattenAnthropicSystemGJSON(system gjson.Result) string {
 	}
 }
 
-func writeOpenAIAssistantFromAnthropic(jw *jsonWriter, msg gjson.Result) {
-	jw.Obj()
-	jw.Key("role")
-	jw.Str("assistant")
-
-	content := msg.Get("content")
-	switch content.Type {
-	case gjson.String:
-		jw.Key("content")
-		jw.Raw(content.Raw)
-	case gjson.JSON:
-		if !content.IsArray() {
-			jw.Key("content")
-			jw.Null()
-			jw.EndObj()
-			return
-		}
-		var textParts []string
-		var toolCallRaws []string
-
-		content.ForEach(func(_, block gjson.Result) bool {
-			switch block.Get("type").String() {
-			case "text":
-				if text := block.Get("text").String(); text != "" {
-					textParts = append(textParts, text)
-				}
-			case "tool_use":
-				toolCallRaws = append(toolCallRaws, buildOpenAIToolCall(block))
-			}
-			return true
-		})
-
-		switch {
-		case len(textParts) > 0:
-			jw.Key("content")
-			jw.Str(strings.Join(textParts, "\n"))
-		case len(toolCallRaws) > 0:
-			jw.Key("content")
-			jw.Null()
-		default:
-			jw.Key("content")
-			jw.Str("")
-		}
-		if len(toolCallRaws) > 0 {
-			jw.Key("tool_calls")
-			jw.Arr()
-			for _, raw := range toolCallRaws {
-				jw.Raw(raw)
-			}
-			jw.EndArr()
-		}
-	default:
-		jw.Key("content")
-		jw.Null()
-	}
-
-	jw.EndObj()
-}
-
 func buildOpenAIToolCall(block gjson.Result) string {
 	inner := newJSONWriter()
 	inner.Obj()
@@ -516,104 +441,7 @@ func buildOpenAIToolCall(block gjson.Result) string {
 	return string(inner.Bytes())
 }
 
-func writeOpenAIUserFromAnthropic(jw *jsonWriter, msg gjson.Result) {
-	content := msg.Get("content")
-	switch content.Type {
-	case gjson.String:
-		jw.Obj()
-		jw.Key("role")
-		jw.Str("user")
-		jw.Key("content")
-		jw.Raw(content.Raw)
-		jw.EndObj()
-		return
-	case gjson.JSON:
-		if !content.IsArray() {
-			return
-		}
-	default:
-		return
-	}
-
-	var toolResultRaws []string
-	var userPartRaws []string
-
-	content.ForEach(func(_, block gjson.Result) bool {
-		switch block.Get("type").String() {
-		case "tool_result":
-			toolResultRaws = append(toolResultRaws, buildOpenAIToolResultMessage(block))
-			block.Get("content").ForEach(func(_, inner gjson.Result) bool {
-				if inner.Get("type").String() == "image" {
-					if part := buildOpenAIImagePart(inner); part != "" {
-						userPartRaws = append(userPartRaws, part)
-					}
-				}
-				return true
-			})
-		case "text":
-			inner := newJSONWriter()
-			inner.Obj()
-			inner.Key("type")
-			inner.Str("text")
-			inner.Key("text")
-			inner.Str(block.Get("text").String())
-			inner.EndObj()
-			userPartRaws = append(userPartRaws, string(inner.Bytes()))
-		case "image":
-			if part := buildOpenAIImagePart(block); part != "" {
-				userPartRaws = append(userPartRaws, part)
-			}
-		}
-		return true
-	})
-
-	for _, raw := range toolResultRaws {
-		jw.Raw(raw)
-	}
-
-	if len(userPartRaws) == 0 {
-		return
-	}
-
-	if len(userPartRaws) == 1 {
-		p := gjson.Parse(userPartRaws[0])
-		if p.Get("type").String() == "text" {
-			jw.Obj()
-			jw.Key("role")
-			jw.Str("user")
-			jw.Key("content")
-			jw.Str(p.Get("text").String())
-			jw.EndObj()
-			return
-		}
-	}
-
-	jw.Obj()
-	jw.Key("role")
-	jw.Str("user")
-	jw.Key("content")
-	jw.Arr()
-	for _, raw := range userPartRaws {
-		jw.Raw(raw)
-	}
-	jw.EndArr()
-	jw.EndObj()
-}
-
-func buildOpenAIToolResultMessage(block gjson.Result) string {
-	inner := newJSONWriter()
-	inner.Obj()
-	inner.Key("role")
-	inner.Str("tool")
-	inner.Key("tool_call_id")
-	inner.Str(clampOpenAIToolCallID(block.Get("tool_use_id").String()))
-	inner.Key("content")
-	inner.Str(toolResultContentGJSON(block.Get("content")))
-	inner.EndObj()
-	return string(inner.Bytes())
-}
-
-func buildOpenAIImagePart(block gjson.Result) string {
+func buildOpenAIImagePart(block gjson.Result, preserveCacheControl bool) string {
 	src := block.Get("source")
 	if !src.Exists() {
 		return ""
@@ -646,6 +474,10 @@ func buildOpenAIImagePart(block gjson.Result) string {
 		return ""
 	}
 	inner.EndObj()
+	if cc := extractCacheControlRaw(block, preserveCacheControl); cc != "" {
+		inner.Key("cache_control")
+		inner.Raw(cc)
+	}
 	inner.EndObj()
 	return string(inner.Bytes())
 }
