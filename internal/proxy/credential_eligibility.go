@@ -31,6 +31,7 @@ func requestEligibility(ctx context.Context, s *Service, surface string, headers
 		CustomBindings:    s.customBindingsForRequest(ctx),
 		GatewayProviders:  s.gatewayProvidersForRequest(ctx),
 		PreferredProvider: preferredProviderForRequest(ctx),
+		PlanProviders:     s.credentials.PlanProviders(ctx, s.excludedProvidersForRequest(ctx)),
 	}, nil
 }
 

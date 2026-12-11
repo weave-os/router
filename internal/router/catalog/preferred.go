@@ -2,7 +2,33 @@ package catalog
 
 import (
 	"sort"
+
+	"weave-os/router/internal/providers"
 )
+
+func PreferredProviderFor(model, preferredProvider string, planProviders map[string]struct{}) string {
+	if preferredProvider == "" || planServes(model, planProviders) {
+		return ""
+	}
+	return preferredProvider
+}
+
+func planServes(model string, planProviders map[string]struct{}) bool {
+	m, ok := ByID(model)
+	if !ok {
+		return false
+	}
+	for _, b := range m.Providers {
+		if _, plan := planProviders[b.Provider]; plan && !b.ForceModelOnly && planCoversModel(b.Provider, m) {
+			return true
+		}
+	}
+	return false
+}
+
+func planCoversModel(provider string, m Model) bool {
+	return provider != providers.ProviderOpenAI || m.CodexSubscription || m.CodexSubscriptionFallback
+}
 
 func RoutableBindingsPreferring(m Model, preferredProvider string) []ProviderBinding {
 	out := make([]ProviderBinding, 0, len(m.Providers))

@@ -108,6 +108,7 @@ func (s *Service) overflowRescueDecisions(ctx context.Context, failed router.Dec
 	req := router.Request{
 		CustomBindings:    s.customBindingsForRequest(ctx),
 		PreferredProvider: preferredProviderForRequest(ctx),
+		PlanProviders:     s.credentials.PlanProviders(ctx, s.excludedProvidersForRequest(ctx)),
 		GatewayProviders:  gateways,
 		Candidates: router.Candidates{
 			ExcludedModels:          s.excludedModelsForRequest(ctx),

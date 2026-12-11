@@ -85,8 +85,9 @@ func (s *Service) rescueDecisions(ctx context.Context, failed router.Decision, c
 	}
 	automaticExcluded := s.rescueExcludedModels(ctx)
 	imageCount := requestcontext.RequestImageCountFromContext(ctx)
+	preferredProvider, planProviders := preferredProviderForRequest(ctx), s.credentials.PlanProviders(ctx, s.excludedProvidersForRequest(ctx))
 	providerFor := func(id string) (string, bool) {
-		return siblingProvider(id, candidateProviders, available, imageCount, preferredProviderForRequest(ctx))
+		return siblingProvider(id, candidateProviders, available, imageCount, catalog.PreferredProviderFor(id, preferredProvider, planProviders))
 	}
 	return s.rescueWalkOrReadmitCooling(ctx, failed, candidates, reason, excludedModels, automaticExcluded, est, sigSavings, outputReserve, providerFor)
 }

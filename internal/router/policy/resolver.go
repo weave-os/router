@@ -317,17 +317,8 @@ func (r *Resolver) Resolve(req router.Request) ResolvedCandidates {
 			continue
 		}
 
-		allowedBindings := catalog.EnumerateBindingsWithCustomPreferring(
-			id,
-			r.allowedProviders(providerSet, req.PreferredProvider),
-			req.CustomBindings,
-			req.PreferredProvider,
-		)
+		allowedBindings, reason := r.providerBindings(id, providerSet, req)
 		if len(allowedBindings) == 0 {
-			reason := ExclusionNoProvider
-			if unrestrictedBindings := catalog.EnumerateBindingsWithCustomPreferring(id, providerSet, req.CustomBindings, req.PreferredProvider); len(unrestrictedBindings) > 0 {
-				reason = ExclusionProviderPolicy
-			}
 			diagnostics = append(diagnostics, Diagnostic{CatalogID: id, RosterID: rosterID, Reason: reason})
 			continue
 		}
@@ -508,6 +499,18 @@ func gatewayBindings(id string, gateways map[string]struct{}, custom map[string]
 		return nil
 	}
 	return catalog.EnumerateBindingsWithCustom(id, aliased, custom)
+}
+
+func (r *Resolver) providerBindings(id string, providerSet map[string]struct{}, req router.Request) ([]catalog.IndexedBinding, ExclusionReason) {
+	preferredProvider := catalog.PreferredProviderFor(id, req.PreferredProvider, req.PlanProviders)
+	allowed := catalog.EnumerateBindingsWithCustomPreferring(id, r.allowedProviders(providerSet, preferredProvider), req.CustomBindings, preferredProvider)
+	if len(allowed) > 0 {
+		return allowed, ""
+	}
+	if len(catalog.EnumerateBindingsWithCustomPreferring(id, providerSet, req.CustomBindings, preferredProvider)) > 0 {
+		return nil, ExclusionProviderPolicy
+	}
+	return nil, ExclusionNoProvider
 }
 
 func (r *Resolver) allowedProviders(in map[string]struct{}, preferredProvider string) map[string]struct{} {

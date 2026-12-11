@@ -140,7 +140,7 @@ func (c compactionSession) decision(ctx context.Context, sessionKey [sessionpin.
 	if providerSet == nil {
 		providerSet = c.providers
 	}
-	binding, bound := servedBindingPreferring(model, served.Provider, providerSet, req.CustomBindings, req.PreferredProvider)
+	binding, bound := servedBindingPreferring(model, served.Provider, providerSet, req.CustomBindings, catalog.PreferredProviderFor(model, req.PreferredProvider, req.PlanProviders))
 	if !bound {
 		return router.Decision{}, strikes, false
 	}

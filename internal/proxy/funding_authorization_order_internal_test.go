@@ -15,6 +15,7 @@ import (
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
+	"weave-os/router/internal/subscriptions"
 
 	"github.com/stretchr/testify/require"
 )
@@ -39,6 +40,11 @@ func TestSubscriptionFundingAuthorizationDecisionOrder(t *testing.T) {
 		ctx = context.WithValue(ctx, credentials.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{{Provider: providers.ProviderOpenRouter, Plaintext: []byte("synthetic-byok-key"), FundingPriority: auth.FundingPriorityPlanFirst}})
 		ctx = requestcontext.WithInstallationPreferredProvider(ctx, providers.ProviderOpenRouter)
 		return credentials.WithManagedSubscriptionCandidates(withClaudeCreditFallback(ctx), seat(auth.SubscriptionAccountStateActive))
+	}
+	preferringOpenRouterAfterPlanFailure := func() context.Context {
+		ctx := credentials.WithManagedSubscriptionUsage(preferringOpenRouter(context.Background()))
+		credentials.MarkSubscriptionPoolUnavailable(ctx, subscriptions.ProviderClaude, time.Now())
+		return ctx
 	}
 	unverifiedPlan := func() context.Context {
 		return context.WithValue(routerKeyedCtx(), credentials.AnthropicSubscriptionContextKey{}, parityAnthropicToken)
@@ -72,7 +78,8 @@ func TestSubscriptionFundingAuthorizationDecisionOrder(t *testing.T) {
 		{name: "BYOK-first admits a key-first rescue provider before the unverified-plan guard", ctx: unverifiedClaudeTurnWithKeyFirstGoogle(), target: gemini},
 		{name: "BYOK-first admits before the picked-model refusal", ctx: picked(withClaudeCreditFallback(ctxWithExternalKeys(keyFirstAnthropic))), target: claudeOpus},
 		{name: "BYOK-first admits before subscription API authorization", ctx: credentials.WithManagedSubscriptionCandidates(withClaudeCreditFallback(ctxWithExternalKeys(keyFirstAnthropic)), seat(auth.SubscriptionAccountStateActive)), target: claudeOpus},
-		{name: "the preferred provider's own key admits before subscription API authorization", ctx: preferringOpenRouter(context.Background()), callCreds: byokCreds, target: openRouterOpus},
+		{name: "the preferred provider's own key admits once the plan cannot serve", ctx: preferringOpenRouterAfterPlanFailure(), callCreds: byokCreds, target: openRouterOpus},
+		{name: "a usable plan outranks the preferred provider's own key", ctx: preferringOpenRouter(context.Background()), callCreds: byokCreds, target: openRouterOpus, wantIs: credentials.ErrSubscriptionPoolUnavailable, wantErr: "subscription account pool unavailable: included quota is available or unknown"},
 		{name: "a preferred provider admits only its own key attempt", ctx: preferringOpenRouter(context.Background()), target: openRouterOpus, wantIs: credentials.ErrSubscriptionPoolUnavailable, wantErr: "subscription account pool unavailable: included quota is available or unknown"},
 		{name: "a preferred provider does not admit a key on another provider", ctx: preferringOpenRouter(context.Background()), callCreds: byokCreds, target: claudeOpus, wantIs: credentials.ErrSubscriptionPoolUnavailable, wantErr: "subscription account pool unavailable: included quota is available or unknown"},
 		{name: "plan-owned serving ignores the preferred provider's key", ctx: preferringOpenRouter(planOwnedContext()), callCreds: byokCreds, target: openRouterOpus, wantIs: credentials.ErrSubscriptionPoolUnavailable, wantErr: "subscription account pool unavailable: included quota is available or unknown"},

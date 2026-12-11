@@ -77,3 +77,37 @@ func TestCustomBindingOutranksPreferenceButNotOntoForceOnlyProvider(t *testing.T
 	_, ok = ResolveBindingWithCustomPreferring(router.ModelGemini4Neon, openRouterOnly(), neon, providers.ProviderOpenRouter)
 	require.False(t, ok, "a custom alias onto a force-only provider does not resolve for unforced turns")
 }
+
+func TestUsablePlanOutranksPreferredProvider(t *testing.T) {
+	claudePlan := map[string]struct{}{providers.ProviderAnthropic: {}}
+	codexPlan := map[string]struct{}{providers.ProviderOpenAI: {}}
+	for _, tc := range []struct {
+		name  string
+		model string
+		plans map[string]struct{}
+		want  string
+	}{
+		{name: "a model the plan covers drops the preference", model: "claude-haiku-4-5", plans: claudePlan, want: ""},
+		{name: "a model outside the plan keeps the preference", model: ModelIDGemini31ProPreview.String(), plans: claudePlan, want: providers.ProviderOpenRouter},
+		{name: "an exhausted or absent plan keeps the preference", model: "claude-haiku-4-5", want: providers.ProviderOpenRouter},
+		{name: "a Codex-covered model drops the preference", model: "gpt-6-sol", plans: codexPlan, want: ""},
+		{name: "an OpenAI model outside Codex keeps the preference", model: "gpt-4.1", plans: codexPlan, want: providers.ProviderOpenRouter},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, PreferredProviderFor(tc.model, providers.ProviderOpenRouter, tc.plans))
+		})
+	}
+
+	binding, ok := ResolveBindingWithCustomPreferring("claude-haiku-4-5", anthropicAndOpenRouter(), nil, PreferredProviderFor("claude-haiku-4-5", providers.ProviderOpenRouter, claudePlan))
+	require.True(t, ok)
+	require.Equal(t, providers.ProviderAnthropic, binding.Provider, "the plan's provider resolves before the preferred provider")
+
+	custom := map[string][]string{"claude-haiku-4-5": {"groq"}}
+	available := map[string]struct{}{providers.ProviderAnthropic: {}, providers.ProviderOpenRouter: {}, "groq": {}}
+	binding, ok = ResolveBindingWithCustomPreferring("claude-haiku-4-5", available, custom, PreferredProviderFor("claude-haiku-4-5", providers.ProviderOpenRouter, nil))
+	require.True(t, ok)
+	require.Equal(t, "groq", binding.Provider, "an explicit custom binding still outranks the preference once the plan cannot serve")
+
+	require.Equal(t, providers.ProviderOpenRouter, PreferredProviderFor(router.ModelGemini4Neon, providers.ProviderOpenRouter, claudePlan))
+	require.Empty(t, EnumerateBindingsPreferring(router.ModelGemini4Neon, openRouterOnly(), PreferredProviderFor(router.ModelGemini4Neon, providers.ProviderOpenRouter, claudePlan)), "force-only bindings stay force-only")
+}
