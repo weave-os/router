@@ -87,3 +87,14 @@ func TestRequestUsesNonDeploymentCreds_RouterKeyedCountsInboundSubscription(t *t
 	assert.True(t, (&credentials.Brokerage{BYOKOnly: true}).RequestUsesNonDeploymentCreds(ctx, http.Header{}))
 	assert.False(t, b.RequestUsesNonDeploymentCreds(ctx, http.Header{}))
 }
+
+func TestRequestUsesNonDeploymentCreds_CountsCloudCodeSubscription(t *testing.T) {
+	b := &credentials.Brokerage{}
+	headers := http.Header{requestcontext.CloudCodeAuthorizationHeader: []string{"Bearer google-oauth-token"}}
+	for name, ctx := range map[string]context.Context{"router-keyed": routerKeyedContext(), "unkeyed": context.Background()} {
+		assert.True(t, b.RequestUsesNonDeploymentCreds(ctx, headers),
+			"%s: a Google turn served on the caller's Cloud Code subscription must not summarize on the deployment key", name)
+		assert.Nil(t, b.SummarizerCredentials(ctx, providers.ProviderGoogle, headers),
+			"%s: the Cloud Code OAuth token cannot fund the synthetic summarizer call", name)
+	}
+}

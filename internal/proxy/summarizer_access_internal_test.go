@@ -44,3 +44,14 @@ func TestSummarizerAccess_RouterKeyedInboundAPIKeyNotForwarded(t *testing.T) {
 	require.NotNil(t, unkeyed, "a request without a router key keeps summarizing on its own provider key")
 	assert.Equal(t, []byte("sk-ant-api-client"), unkeyed.APIKey)
 }
+
+func TestSummarizerAccess_RouterKeyedCloudCodeSubscriptionSkipsSummary(t *testing.T) {
+	ctx := context.WithValue(context.Background(), requestcontext.InstallationIDContextKey{}, testInstallationID)
+	access := summarizerAccess{s: &Service{}, headers: http.Header{requestcontext.CloudCodeAuthorizationHeader: []string{"Bearer google-oauth-token"}}}
+
+	for _, provider := range []string{providers.ProviderAnthropic, providers.ProviderGoogle} {
+		_, allowed := access.SummaryContext(ctx, provider)
+		assert.False(t, allowed,
+			"%s: a turn funded by the caller's Cloud Code subscription must not send its history to the summarizer on the deployment key", provider)
+	}
+}

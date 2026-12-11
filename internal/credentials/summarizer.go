@@ -30,6 +30,9 @@ func (b *Brokerage) SummarizerCredentials(ctx context.Context, provider string, 
 }
 
 func (b *Brokerage) RequestUsesNonDeploymentCreds(ctx context.Context, headers http.Header) bool {
+	if requestcontext.CloudCodeSubscriptionCreds(headers) != nil {
+		return true
+	}
 	keys := ExternalKeysFromContext(ctx)
 	if requestRouterKeyed(ctx) {
 		return b.BYOKOnly || len(keys) > 0 || inboundSubscription(headers)
