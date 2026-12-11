@@ -278,7 +278,7 @@ func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispat
 	if ctx.Err() != nil {
 		return -1, ctx.Err()
 	}
-	paidModels := installationSubscriptionModelsWhenInactiveFromContext(ctx)
+	paidModels, request := installationSubscriptionModelsWhenInactiveFromContext(ctx), withoutPlanPriority(request)
 	paidCtx, paidReq := s.subscriptionStateRequest(ctx, request, paidModels)
 	paidCtx = withIncludedLaneExhausted(paidCtx)
 	target := in.InitialDecision

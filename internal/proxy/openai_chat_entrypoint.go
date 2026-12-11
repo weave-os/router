@@ -162,7 +162,7 @@ func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w 
 		eligibility: eligibility, gatewayProviders: s.gatewayProvidersForRequest(ctx), header: r.Header, prefiltered: prefiltered,
 	})
 	routeRes, routeMs, err := routeTurn(ctx, s, s.clock, log, routeTurnRequest{
-		Request: routeRequest, Header: r.Header,
+		Request: routeRequest, Header: r.Header, ResponseHeader: w.Header(),
 		Started:        s.clock.Now(),
 		Failure:        routeFailureRequest{RequestID: facts.RequestID, RequestStart: requestStart, RequestedModel: feats.Model, Strategy: strategy},
 		FailureMessage: "Routing failed for OpenAI request",

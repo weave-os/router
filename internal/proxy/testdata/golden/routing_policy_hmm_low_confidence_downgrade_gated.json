@@ -6,7 +6,7 @@
       "routing_decisions": [
         {
           "requested_model": "claude-sonnet-4-5",
-          "model": "claude-haiku-4-5",
+          "model": "claude-opus-4-7",
           "provider": "anthropic",
           "reason": "hmm_policy"
         }
@@ -14,7 +14,7 @@
       "dispatch_attempts": [
         {
           "provider": "anthropic",
-          "wire_model": "claude-haiku-4-5",
+          "wire_model": "claude-opus-4-7",
           "outbound_body": {
             "max_tokens": 4096,
             "messages": [
@@ -31,7 +31,7 @@
                 "role": "user"
               }
             ],
-            "model": "claude-haiku-4-5",
+            "model": "claude-opus-4-7",
             "stream": false
           },
           "outcome": "ok"
@@ -50,9 +50,9 @@
             "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
-            "CatalogID": "claude-haiku-4-5",
+            "CatalogID": "claude-opus-4-7",
             "Provider": "anthropic",
-            "UpstreamID": "claude-haiku-4-5"
+            "UpstreamID": "claude-opus-4-7"
           }
         }
       ],
@@ -66,12 +66,12 @@
           "X-Router-Context-Estimate-Tokens": "27",
           "X-Router-Context-Output-Reserve-Tokens": "8000",
           "X-Router-Context-Version": "1",
-          "X-Router-Context-Window": "200000",
-          "X-Router-Cost-Input-Usd": "0.000012",
-          "X-Router-Cost-Output-Usd": "0.000035",
-          "X-Router-Cost-Usd": "0.000047",
+          "X-Router-Context-Window": "1000000",
+          "X-Router-Cost-Input-Usd": "0.00006",
+          "X-Router-Cost-Output-Usd": "0.000175",
+          "X-Router-Cost-Usd": "0.000235",
           "X-Router-Decision": "hmm_policy",
-          "X-Router-Model": "claude-haiku-4-5",
+          "X-Router-Model": "claude-opus-4-7",
           "X-Router-Provider": "anthropic"
         },
         "body": {
@@ -95,37 +95,6 @@
       "pin_events": [
         {
           "op": "upsert",
-          "role": "default_mid",
-          "detail": {
-            "InstallationID": [
-              null,
-              null,
-              null,
-              null,
-              null,
-              null,
-              64,
-              null,
-              128,
-              null,
-              null,
-              null,
-              null,
-              null,
-              null,
-              1
-            ],
-            "Model": "claude-haiku-4-5",
-            "PolicyGroup": "low",
-            "Provider": "anthropic",
-            "Reason": "hmm_policy",
-            "Role": "default_mid",
-            "Strategy": "hmm_embedding",
-            "TurnCount": 1
-          }
-        },
-        {
-          "op": "upsert",
           "role": "default_mid_hmm_history",
           "detail": {
             "InstallationID": [
@@ -146,7 +115,7 @@
               null,
               1
             ],
-            "PolicyGroup": "low",
+            "PolicyGroup": "golden-group",
             "Provider": "anthropic",
             "Reason": "hmm_policy",
             "Role": "default_mid_hmm_history",
@@ -162,7 +131,7 @@
             "MessageCount": 1,
             "OutputTokens": 7,
             "PromptTokens": 12,
-            "ServedModel": "claude-haiku-4-5",
+            "ServedModel": "claude-opus-4-7",
             "ServedProvider": "anthropic",
             "Strategy": "hmm_embedding"
           }
@@ -171,52 +140,52 @@
       "billing": [
         {
           "APIKeyID": "golden-key",
-          "DeltaUsdMicros": -47,
+          "DeltaUsdMicros": -235,
           "EntryType": "inference",
           "FeeEntryType": "byok_fee",
-          "NotionalCostMicros": 47,
+          "NotionalCostMicros": 235,
           "OrganizationID": "golden-org",
-          "RouterModel": "claude-haiku-4-5"
+          "RouterModel": "claude-opus-4-7"
         }
       ],
       "telemetry": [
         {
           "APIKeyID": "golden-key",
-          "ActualInputCostUSD": 0.000012,
-          "ActualOutputCostUSD": 0.000035,
-          "AuthorityShadowOutcome": "switch",
-          "AuthorityShadowReason": "no_pin",
+          "ActualInputCostUSD": 0.00006,
+          "ActualOutputCostUSD": 0.000175,
           "CaptureMode": "off",
           "ChosenScore": 0.8999999761581421,
           "ContextSnapshot": {
-            "context_window": 200000,
+            "context_window": 1000000,
             "estimate_kind": "approximate",
             "estimate_tokens": 27,
             "output_reserve_tokens": 8000,
             "request_id": "\u003cuuid\u003e",
             "requested_model": "claude-sonnet-4-5",
-            "served_model": "claude-haiku-4-5",
+            "served_model": "claude-opus-4-7",
             "version": 1
           },
-          "DecisionModel": "claude-haiku-4-5",
+          "DecisionModel": "claude-opus-4-7",
           "DecisionProvider": "anthropic",
           "DecisionReason": "hmm_policy",
           "EmbedInput": "only_user_message",
           "EstimatedInputTokens": 1,
-          "FinalModelFamily": "claude-haiku",
-          "FreshDecisionModel": "claude-haiku-4-5",
+          "FinalModelFamily": "claude-opus",
+          "FreshDecisionModel": "claude-opus-4-7",
           "InputTokens": 12,
           "InstallationID": "00000000-0000-4000-8000-000000000001",
-          "IntendedModelFamily": "claude-haiku",
+          "IntendedModelFamily": "claude-opus",
           "LatestToolCallCounts": {},
           "OutputTokens": 7,
-          "PinTier": "authoritative_per_turn",
+          "PinTier": "hmm_fresh_unpinned",
+          "PlannerOutcome": "switch",
+          "PlannerReason": "no_pin",
           "RequestedInputCostUSD": 0.000036,
           "RequestedModel": "claude-sonnet-4-5",
           "RequestedOutputCostUSD": 0.000105,
           "Role": "default_mid",
           "SelectionTrace": {
-            "served_group": "low"
+            "served_group": "golden-group"
           },
           "SpanType": "router.upstream",
           "StopReason": "end_turn",
@@ -234,7 +203,7 @@
       "routing_decisions": [
         {
           "requested_model": "claude-sonnet-4-5",
-          "model": "claude-opus-4-7",
+          "model": "claude-haiku-4-5",
           "provider": "anthropic",
           "reason": "hmm_policy"
         }
@@ -330,37 +299,6 @@
       "pin_events": [
         {
           "op": "upsert",
-          "role": "default_mid",
-          "detail": {
-            "InstallationID": [
-              null,
-              null,
-              null,
-              null,
-              null,
-              null,
-              64,
-              null,
-              128,
-              null,
-              null,
-              null,
-              null,
-              null,
-              null,
-              1
-            ],
-            "Model": "claude-opus-4-7",
-            "PolicyGroup": "high",
-            "Provider": "anthropic",
-            "Reason": "hmm_policy",
-            "Role": "default_mid",
-            "Strategy": "hmm_embedding",
-            "TurnCount": 1
-          }
-        },
-        {
-          "op": "upsert",
           "role": "default_mid_hmm_history",
           "detail": {
             "InstallationID": [
@@ -383,14 +321,14 @@
             ],
             "LastInputTokens": 12,
             "LastOutputTokens": 7,
-            "LastServedModel": "claude-haiku-4-5",
+            "LastServedModel": "claude-opus-4-7",
             "ModelCaches": {
-              "claude-haiku-4-5": {
+              "claude-opus-4-7": {
                 "MessageCount": 1,
                 "PromptTokens": 12
               }
             },
-            "PolicyGroup": "high",
+            "PolicyGroup": "golden-group",
             "Provider": "anthropic",
             "Reason": "hmm_policy",
             "Role": "default_mid_hmm_history",
@@ -405,7 +343,7 @@
             "InputTokens": 12,
             "MessageCount": 3,
             "OutputTokens": 7,
-            "PriorServedModel": "claude-haiku-4-5",
+            "PriorServedModel": "claude-opus-4-7",
             "PromptTokens": 12,
             "ServedModel": "claude-opus-4-7",
             "ServedProvider": "anthropic",
@@ -429,16 +367,7 @@
           "APIKeyID": "golden-key",
           "ActualInputCostUSD": 0.00006,
           "ActualOutputCostUSD": 0.000175,
-          "AuthorityShadowCorrectedOutcome": "stay",
-          "AuthorityShadowCorrectedSavingsUSD": -0.00006000000000000001,
-          "AuthorityShadowEvictionCostUSD": 0.0000225,
-          "AuthorityShadowExpectedSavingsUSD": -0.000006,
-          "AuthorityShadowOutcome": "switch",
-          "AuthorityShadowReason": "hmm_confident_upgrade",
-          "AuthorityShadowStayModel": "claude-haiku-4-5",
-          "AuthorityShadowStayProvider": "anthropic",
           "CaptureMode": "off",
-          "ChosenScore": 0.8999999761581421,
           "ContextSnapshot": {
             "context_window": 1000000,
             "estimate_kind": "approximate",
@@ -455,21 +384,30 @@
           "EmbedInput": "only_user_message",
           "EstimatedInputTokens": 5,
           "FinalModelFamily": "claude-opus",
-          "FreshDecisionModel": "claude-opus-4-7",
+          "FreshDecisionModel": "claude-haiku-4-5",
           "InputTokens": 12,
           "InstallationID": "00000000-0000-4000-8000-000000000001",
           "IntendedModelFamily": "claude-opus",
           "LatestToolCallCounts": {},
           "OutputTokens": 7,
-          "PinTier": "authoritative_per_turn",
+          "PinTier": "hmm_ev_stay_hmm_downgrade_confidence_low",
+          "PlannerEvictionCostUSD": 0.0000045,
+          "PlannerExpectedSavingsUSD": 0.000004,
+          "PlannerOutcome": "stay",
+          "PlannerPinModel": "claude-opus-4-7",
+          "PlannerPinProvider": "anthropic",
+          "PlannerReason": "hmm_downgrade_confidence_low",
+          "PlannerShadowExpectedSavingsUSD": 0.00004,
+          "PlannerShadowOutcome": "stay",
           "RequestedInputCostUSD": 0.000036,
           "RequestedModel": "claude-sonnet-4-5",
           "RequestedOutputCostUSD": 0.000105,
           "Role": "default_mid",
           "SelectionTrace": {
-            "served_group": "high"
+            "served_group": "golden-group"
           },
           "SpanType": "router.upstream",
+          "StickyHit": true,
           "StopReason": "end_turn",
           "Strategy": "hmm_embedding",
           "TurnType": "main_loop",
@@ -480,5 +418,5 @@
       ]
     }
   ],
-  "scenario": "router_atom_authoritative_upgrade_margin_missing"
+  "scenario": "routing_policy_hmm_low_confidence_downgrade_gated"
 }

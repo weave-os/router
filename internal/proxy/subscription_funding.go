@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,11 +15,12 @@ import (
 	"weave-os/router/internal/inference"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/subscriptions"
 )
 
 func (s *Service) withSubscriptionFundingAuthorization(ctx context.Context, headers http.Header) context.Context {
-	ctx = credentials.WithManagedSubscriptionUsage(ctx)
+	ctx = credentials.WithManagedSubscriptionUsage(credentials.WithCallerSubscriptionLogins(ctx, headers))
 	ctx, _ = credentials.WithSubscriptionAdmissionBudget(ctx)
 	if dispatch.AuthorizationFromContext(ctx) != nil {
 		return ctx
@@ -36,6 +38,12 @@ func (s *Service) withSubscriptionFundingAuthorization(ctx context.Context, head
 	ctx = s.withClaudeSubscriptionProfile(ctx, headers)
 	admissionCtx := ctx
 	return dispatch.WithAuthorization(ctx, func(callCtx context.Context, target inference.Target) error {
+		preference := catalog.PreferredProviderFor(target.CatalogID, preferredProviderForRequest(callCtx), credentials.WithoutSuppressedModelPlans(callCtx, target.CatalogID, planProvidersForRequest(callCtx, s, headers)))
+		fundingProvider := preference.OutsidePlan()
+		if slices.Contains(s.customBindingsForRequest(callCtx)[target.CatalogID], target.Provider) {
+			fundingProvider = preference.Provider
+		}
+		callCtx = credentials.WithPreferredFundingProvider(callCtx, fundingProvider)
 		return s.credentials.AuthorizeFunding(callCtx, admissionCtx, credentials.CredentialsFromContext(callCtx), target, codexToken, claudeToken)
 	})
 }

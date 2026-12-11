@@ -18,6 +18,7 @@ type BindingRequest struct {
 	UserForced               bool
 	ForceModel               bool
 	PreferredProvider        string
+	PlanProviders            map[string]struct{}
 }
 
 func OrderedBindings(req BindingRequest) []catalog.ProviderBinding {
@@ -36,7 +37,7 @@ func OrderedBindings(req BindingRequest) []catalog.ProviderBinding {
 		return []catalog.ProviderBinding{primary}
 	}
 	_, primaryExcluded := req.Excluded[decision.Provider]
-	indexedBindings, imagePrimaryExcluded, ok := imageCapableBindings(catalog.EnumerateBindingsForTurn(decision.Model, eligibleProviders(req), req.UserForced || req.ForceModel, req.PreferredProvider), req)
+	indexedBindings, imagePrimaryExcluded, ok := imageCapableBindings(catalog.EnumerateBindingsForTurn(decision.Model, eligibleProviders(req), req.UserForced || req.ForceModel, catalog.PreferredProviderFor(decision.Model, req.PreferredProvider, req.PlanProviders)), req)
 	if !ok {
 		return nil
 	}

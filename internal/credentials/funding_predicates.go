@@ -26,6 +26,17 @@ func UnfundedKeyFunds(ctx context.Context, creds *requestcontext.Credentials) bo
 	return CustomerKeyFunded(creds) && !billing.ByokFeeUnpayable(ctx)
 }
 
+type PreferredFundingProviderKey struct{}
+
+func WithPreferredFundingProvider(ctx context.Context, provider string) context.Context {
+	return context.WithValue(ctx, PreferredFundingProviderKey{}, provider)
+}
+
+func PreferredKeyFunds(ctx context.Context, creds *requestcontext.Credentials, provider string) bool {
+	preferred, _ := ctx.Value(PreferredFundingProviderKey{}).(string)
+	return preferred != "" && preferred == provider && UnfundedKeyFunds(ctx, creds)
+}
+
 func QuotaProofExempt(ctx context.Context, creds *requestcontext.Credentials) bool {
 	return creds != nil && creds.OAuth || PaidCapacityUnfunded(ctx) && UnfundedKeyFunds(ctx, creds)
 }

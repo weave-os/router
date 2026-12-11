@@ -116,7 +116,7 @@ func (s *Service) servableBindings(ctx context.Context, model, provider string) 
 		return []string{provider}
 	}
 	out := make([]string, 0, len(m.Providers))
-	for _, b := range catalog.ForceServableBindingsPreferring(m, preferredProviderForRequest(ctx)) {
+	for _, b := range catalog.ForceServableBindingsPreferring(m, catalog.PreferredProviderFor(model, preferredProviderForRequest(ctx), planProvidersForRequest(ctx, s, nil))) {
 		if s.credentials.KeyedProviders != nil {
 			if _, keyed := s.credentials.KeyedProviders[b.Provider]; !keyed && credentials.UsableBYOK(ctx, b.Provider) == nil {
 				continue

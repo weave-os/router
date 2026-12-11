@@ -117,6 +117,10 @@ func (r failingCredentialSubjectLookup) GetSubscriberForEmail(context.Context, s
 	return "", nil
 }
 
+func (r failingCredentialSubjectLookup) GetEmailForSubject(context.Context, string, string) (string, error) {
+	return "", nil
+}
+
 func (r failingSubscriptionAccountRepository) UpsertSubscriptionAccount(context.Context, auth.CreateSubscriptionAccountParams) (*auth.SubscriptionAccount, auth.SubscriptionUpsertKind, error) {
 	return nil, auth.SubscriptionUpsertUpdated, r.err
 }
