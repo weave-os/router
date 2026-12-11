@@ -29,14 +29,21 @@ func (b *schemaInlineBudget) copyWithin(node any, depth int) (any, bool) {
 	if depth > maxSchemaInlineDepth || !b.spend(1, 0) {
 		return nil, false
 	}
+	return b.copyReserved(node, depth)
+}
+
+func (b *schemaInlineBudget) copyReserved(node any, depth int) (any, bool) {
 	switch v := node.(type) {
 	case map[string]any:
+		if (depth == maxSchemaInlineDepth && len(v) > 0) || !b.spend(len(v), 0) {
+			return nil, false
+		}
 		out := make(map[string]any, len(v))
 		for _, key := range slices.Sorted(maps.Keys(v)) {
 			if !b.spend(0, len(key)) {
 				return nil, false
 			}
-			copied, ok := b.copyWithin(v[key], depth+1)
+			copied, ok := b.copyReserved(v[key], depth+1)
 			if !ok {
 				return nil, false
 			}
@@ -44,9 +51,12 @@ func (b *schemaInlineBudget) copyWithin(node any, depth int) (any, bool) {
 		}
 		return out, true
 	case []any:
+		if (depth == maxSchemaInlineDepth && len(v) > 0) || !b.spend(len(v), 0) {
+			return nil, false
+		}
 		out := make([]any, len(v))
 		for i, child := range v {
-			copied, ok := b.copyWithin(child, depth+1)
+			copied, ok := b.copyReserved(child, depth+1)
 			if !ok {
 				return nil, false
 			}
