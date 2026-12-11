@@ -220,7 +220,7 @@ var Models = withConcentrateBindings(append([]Model{
 	}},
 
 	{ID: "gpt-5.6-luna", Source: SourceClosedSource, Tier: TierMid, CodexSubscription: true, ContextWindow: 1_050_000, Providers: []ProviderBinding{
-		{Provider: providers.ProviderOpenAI, Price: Pricing{
+		{Provider: providers.ProviderOpenAI, PromptCacheMinTTL: OpenAIResponsesDefaultPromptCacheTTL, Price: Pricing{
 			InputUSDPer1M: 0.20, OutputUSDPer1M: 1.20, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.10,
 			LongContext: &LongContextPricing{ThresholdTokens: 272_000, InputUSDPer1M: 0.40, OutputUSDPer1M: 1.80, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.10},
 		}, FastPrice: Pricing{
@@ -230,7 +230,7 @@ var Models = withConcentrateBindings(append([]Model{
 		{Provider: providers.ProviderOpenRouter, UpstreamID: "openai/gpt-5.6-luna", SubscriptionOverflowOnly: true, Price: Pricing{InputUSDPer1M: 0.20, OutputUSDPer1M: 1.20, CacheReadMultiplier: 0.10}},
 	}},
 	{ID: "gpt-5.6-luna-pro", Source: SourceClosedSource, HMMTarget: true, ContextWindow: 1_050_000, Providers: []ProviderBinding{
-		{Provider: providers.ProviderOpenAI, UpstreamID: "gpt-5.6-luna", Price: Pricing{
+		{Provider: providers.ProviderOpenAI, PromptCacheMinTTL: OpenAIResponsesDefaultPromptCacheTTL, UpstreamID: "gpt-5.6-luna", Price: Pricing{
 			InputUSDPer1M: 0.20, OutputUSDPer1M: 1.20, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.10,
 			LongContext: &LongContextPricing{ThresholdTokens: 272_000, InputUSDPer1M: 0.40, OutputUSDPer1M: 1.80, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.10},
 		}, FastPrice: Pricing{
@@ -240,7 +240,7 @@ var Models = withConcentrateBindings(append([]Model{
 		{Provider: providers.ProviderOpenRouter, UpstreamID: "openai/gpt-5.6-luna-pro", SubscriptionOverflowOnly: true, Price: Pricing{InputUSDPer1M: 0.20, OutputUSDPer1M: 1.20, CacheReadMultiplier: 0.10}},
 	}},
 	{ID: "gpt-5.6-terra", Source: SourceClosedSource, Tier: TierHigh, CodexSubscription: true, ContextWindow: 1_050_000, Providers: []ProviderBinding{
-		{Provider: providers.ProviderOpenAI, Price: Pricing{
+		{Provider: providers.ProviderOpenAI, PromptCacheMinTTL: OpenAIResponsesDefaultPromptCacheTTL, Price: Pricing{
 			InputUSDPer1M: 2.00, OutputUSDPer1M: 12.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.10,
 			LongContext: &LongContextPricing{ThresholdTokens: 272_000, InputUSDPer1M: 4.00, OutputUSDPer1M: 18.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.10},
 		}, FastPrice: Pricing{
@@ -250,7 +250,7 @@ var Models = withConcentrateBindings(append([]Model{
 		{Provider: providers.ProviderOpenRouter, UpstreamID: "openai/gpt-5.6-terra", SubscriptionOverflowOnly: true, Price: Pricing{InputUSDPer1M: 2.00, OutputUSDPer1M: 12.00, CacheReadMultiplier: 0.10}},
 	}},
 	{ID: "gpt-5.6-sol", Source: SourceClosedSource, Tier: TierHigh, CodexSubscription: true, ContextWindow: 1_050_000, Providers: []ProviderBinding{
-		{Provider: providers.ProviderOpenAI, Price: Pricing{
+		{Provider: providers.ProviderOpenAI, PromptCacheMinTTL: OpenAIResponsesDefaultPromptCacheTTL, Price: Pricing{
 			InputUSDPer1M: 4.00, OutputUSDPer1M: 20.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.10,
 			LongContext: &LongContextPricing{ThresholdTokens: 272_000, InputUSDPer1M: 8.00, OutputUSDPer1M: 30.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.10},
 		}, FastPrice: Pricing{
@@ -260,7 +260,7 @@ var Models = withConcentrateBindings(append([]Model{
 		{Provider: providers.ProviderOpenRouter, UpstreamID: "openai/gpt-5.6-sol", SubscriptionOverflowOnly: true, Price: Pricing{InputUSDPer1M: 4.00, OutputUSDPer1M: 20.00, CacheReadMultiplier: 0.10}},
 	}},
 	{ID: "gpt-5.6-sol-pro", Source: SourceClosedSource, HMMTarget: true, ContextWindow: 1_050_000, Providers: []ProviderBinding{
-		{Provider: providers.ProviderOpenAI, UpstreamID: "gpt-5.6-sol", Price: Pricing{
+		{Provider: providers.ProviderOpenAI, PromptCacheMinTTL: OpenAIResponsesDefaultPromptCacheTTL, UpstreamID: "gpt-5.6-sol", Price: Pricing{
 			InputUSDPer1M: 4.00, OutputUSDPer1M: 20.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.10,
 			LongContext: &LongContextPricing{ThresholdTokens: 272_000, InputUSDPer1M: 8.00, OutputUSDPer1M: 30.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.10},
 		}, FastPrice: Pricing{
