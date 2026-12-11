@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"weave-os/router/internal/auth"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
@@ -31,8 +32,8 @@ func codexLossyRescueNeeded(ctx context.Context, s *Service, headers http.Header
 
 func forcedProviderForResponsesTurn(ctx context.Context, s *Service, headers http.Header, nativeBody, chatBody []byte) (string, bool) {
 	if raw := strings.TrimSpace(headers.Get(requestcontext.ForceModelHeader)); raw != "" {
-		_, provider, known := resolveForceModel(raw)
-		return provider, known
+		model, provider, known := resolveForceModel(raw)
+		return provider, known && auth.DelegatedModelAllowed(ctx, model)
 	}
 	env, err := translate.ParseOpenAI(chatBody)
 	if err != nil {
@@ -43,7 +44,7 @@ func forcedProviderForResponsesTurn(ctx context.Context, s *Service, headers htt
 	threadKey := deriveSessionKeyForRequest(turnCtx, env, apiKeyID)
 	isSubagent := turntype.IsSubAgent(env, subAgentHintForRequest(turnCtx, headers.Get("x-weave-subagent-type")), openCodeCaller(requestcontext.ClientIdentityFrom(ctx)))
 	pin, found, _ := routingpolicy.NewForceModelPins(s.pinStore, s.clock.Now).Load(ctx, deriveForceModelSessionKeyForRequest(turnCtx, env, apiKeyID, threadKey), sessionKeyHex(threadKey), isSubagent)
-	return pin.Provider, found
+	return pin.Provider, found && auth.DelegatedModelAllowed(ctx, pin.Model)
 }
 
 func codexPoolHasFreeSeat(ctx context.Context, s *Service) bool {

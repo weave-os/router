@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"weave-os/router/internal/auth"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/observability"
@@ -101,6 +102,16 @@ func (s *Service) rescueWalkOrReadmitCooling(
 	est, sigSavings, outputReserve int,
 	providerFor func(id string) (string, bool),
 ) []router.Decision {
+	if auth.DelegatedModelScopeFrom(ctx) != nil {
+		next := providerFor
+		allowed := allowedModelsForRequest(ctx)
+		providerFor = func(id string) (string, bool) {
+			if _, ok := allowed[id]; !ok {
+				return "", false
+			}
+			return next(id)
+		}
+	}
 	var skipped []string
 	decisions := walkRescueCandidates(failed, candidates, reason, requestcontext.RequestImageCountFromContext(ctx), excludedModels, automaticExcluded, cortexGatewayProvidersForRequest(ctx), est, sigSavings, outputReserve, providerFor, func(model string, why rescueSkipReason) {
 		skipped = append(skipped, model+":"+string(why))

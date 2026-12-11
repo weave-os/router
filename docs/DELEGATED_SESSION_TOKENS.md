@@ -30,6 +30,7 @@ from provider JWTs and makes the upstream header scrubbers drop it.
 | `jti` | Optional token ID |
 | `https://weave.ai/task` | Optional task ID |
 | `https://weave.ai/caps` | Optional `{session_usd_micros, task_usd_micros}` |
+| `https://weave.ai/allowed_models` | Optional non-empty list of canonical catalog model IDs |
 
 Verification uses `github.com/golang-jwt/jwt/v5` with the RFC 8725 checks:
 a fixed algorithm, issuer, audience, required expiry and issued-at, and 30
@@ -41,6 +42,21 @@ key does not revive old tokens.
 A request authenticates as the issuer key. Spend, attribution, BYOK and cluster
 lists are the issuer's; the session and task IDs travel on the request context
 as `auth.DelegatedSession`.
+
+## Model scope
+
+A token with `https://weave.ai/allowed_models` can only be used with
+`POST /v1/responses`. The claim restricts the models otherwise allowed by the
+installation and request. The restriction applies to primary attempts, pins,
+and retries. Router-managed fallback can still try another allowed model.
+Provider-managed model fallback is suppressed on scoped requests.
+Non-Responses endpoints refuse scoped tokens with
+`delegated_model_surface_rejected`.
+
+Omit the claim to keep the issuer's existing model access. An empty list,
+null, an unknown ID, a duplicate ID, or a model alias makes the token invalid.
+In a rolling deployment, upgrade every serving worker before issuing scoped
+tokens. Older workers ignore the new claim.
 
 ## Spend caps
 

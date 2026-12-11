@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"weave-os/router/internal/auth"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/observability"
@@ -34,7 +35,7 @@ func (s *Service) subscriptionStateRequest(ctx context.Context, req router.Reque
 	req = candidates.ReadmitForcedContextEstimate(req, req.ForceModel)
 	allowed := make(map[string]struct{})
 	for _, model := range models {
-		if subscriptionRequestAdmits(req, model) {
+		if auth.DelegatedModelAllowed(ctx, model) && subscriptionRequestAdmits(req, model) {
 			allowed[model] = struct{}{}
 		}
 	}

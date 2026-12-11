@@ -90,7 +90,7 @@ func withAPIKey(svc *auth.Service, byokRequiresOptIn bool, serving ...*ServingAd
 			handleAuthError(c, err)
 			return
 		}
-		if refuseUpstreamGateway(c, credential.upstreamGateway, authSpan) {
+		if refuseCredentialSurface(c, credential, authSpan) {
 			return
 		}
 		if testPlan != nil && (apiKey.CredentialSubjectID != testPlan.SubjectID || apiKey.InstallationID != installation.ID) {

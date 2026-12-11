@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"weave-os/router/internal/auth"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
@@ -22,6 +23,44 @@ func TestUpstreamProxySendsThroughWrappedClient(t *testing.T) {
 
 	require.ErrorIs(t, err, sentinel)
 	assert.Equal(t, []string{"kimi-k2.5"}, client.models)
+}
+
+func TestUpstreamEnforcesDelegatedModelScope(t *testing.T) {
+	const allowed = "claude-opus-4-8"
+	ctx := auth.WithDelegatedSession(t.Context(), &auth.DelegatedSession{AllowedModels: map[string]struct{}{allowed: {}}})
+	client := &scopedUpstreamRecorder{}
+	upstream := dispatch.NewUpstream(client)
+	decision := router.Decision{Provider: providers.ProviderAnthropic, Model: allowed}
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/responses", nil)
+
+	prep := providers.PreparedRequest{
+		Body:    []byte(`{"model":"claude-opus-4-8","fallbacks":"default","models":["gpt-5-mini"],"route":"fallback","stream":true}`),
+		Headers: http.Header{"Anthropic-Beta": {"context-1m-2025-08-07", "server-side-fallback-2026-07-01"}},
+	}
+	rec := httptest.NewRecorder()
+	require.NoError(t, upstream.Proxy(ctx, decision, prep, rec, req))
+	require.Len(t, client.prepared, 1)
+	assert.JSONEq(t, `{"model":"claude-opus-4-8","stream":true}`, string(client.prepared[0].Body))
+	assert.Equal(t, []string{"context-1m-2025-08-07"}, client.prepared[0].Headers.Values("Anthropic-Beta"))
+	assert.Len(t, prep.Headers.Values("Anthropic-Beta"), 2)
+
+	mismatch := providers.PreparedRequest{Body: []byte(`{"model":"gpt-5-mini"}`)}
+	require.ErrorIs(t, upstream.Proxy(ctx, decision, mismatch, rec, req), dispatch.ErrTargetMismatch)
+	decision.Model = "gpt-5-mini"
+	require.ErrorIs(t, upstream.Proxy(ctx, decision, mismatch, rec, req), dispatch.ErrDelegatedModelNotAllowed)
+	require.ErrorIs(t, upstream.Passthrough(ctx, prep, rec, req), dispatch.ErrDelegatedModelNotAllowed)
+	assert.Len(t, client.prepared, 1, "denied attempts must never reach the client")
+	assert.Empty(t, client.bodies, "passthrough without a verified model must never reach the client")
+}
+
+type scopedUpstreamRecorder struct {
+	passthroughRecorder
+	prepared []providers.PreparedRequest
+}
+
+func (c *scopedUpstreamRecorder) Proxy(_ context.Context, _ router.Decision, prep providers.PreparedRequest, _ http.ResponseWriter, _ *http.Request) error {
+	c.prepared = append(c.prepared, prep)
+	return nil
 }
 
 func TestUpstreamKeepsTargetGuard(t *testing.T) {

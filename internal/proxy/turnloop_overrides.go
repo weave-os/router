@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"weave-os/router/internal/auth"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/candidates"
@@ -30,6 +31,9 @@ func utilityHardPinTarget(ctx context.Context, req router.Request, turnType turn
 		ExcludedModels:   req.Candidates.ExcludedModels,
 		CustomBindings:   req.CustomBindings,
 		GatewayProviders: req.GatewayProviders,
+	}
+	if scope := auth.DelegatedModelScopeFrom(ctx); scope != nil {
+		hardPinReq.AllowedModels = candidates.IntersectAllowed(req.Candidates.AllowedModels, scope)
 	}
 	switch {
 	case resolver != nil:
@@ -78,7 +82,7 @@ func utilityHardPinTarget(ctx context.Context, req router.Request, turnType turn
 			)
 		}
 	}
-	return provider, model, nil
+	return provider, model, delegatedRouteError(ctx, model, nil)
 }
 
 func hardPinBlockedByContextWindow(resolver HardPinResolver, hardPinReq HardPinRequest, req router.Request) bool {
