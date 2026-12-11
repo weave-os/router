@@ -269,7 +269,7 @@ func writeGeminiFromOpenAI(jw *jsonWriter, body []byte, opts EmitOptions) error 
 			result := toolResultContentGJSON(msg.Get("content"))
 			entries = append(entries, contentEntry{
 				role:  "user",
-				parts: []string{geminiFunctionResponsePart(name, geminiFunctionResponseResult, result)},
+				parts: []string{geminiFunctionResponsePart(name, result, false)},
 			})
 		}
 		return true
@@ -665,15 +665,11 @@ const (
 	geminiFunctionResponseError  = "error"
 )
 
-func geminiAnthropicToolResultPart(name string, block gjson.Result) string {
+func geminiFunctionResponsePart(name, text string, isError bool) string {
 	key := geminiFunctionResponseResult
-	if block.Get("is_error").Bool() {
+	if isError {
 		key = geminiFunctionResponseError
 	}
-	return geminiFunctionResponsePart(name, key, toolResultContentGJSON(block.Get("content")))
-}
-
-func geminiFunctionResponsePart(name, key, text string) string {
 	pw := newJSONWriter()
 	pw.Obj()
 	pw.Key("functionResponse")
@@ -758,7 +754,7 @@ func anthropicUserPartsGJSON(content gjson.Result, toolNames map[string]string) 
 				if name == "" {
 					return true
 				}
-				parts = append(parts, geminiAnthropicToolResultPart(name, block))
+				parts = append(parts, geminiFunctionResponsePart(name, toolResultContentGJSON(block.Get("content")), block.Get("is_error").Bool()))
 			}
 			return true
 		})
