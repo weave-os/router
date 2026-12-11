@@ -931,10 +931,8 @@ and keeps the default.
 | `ROUTER_NATIVE_OPENAI_RESPONSE_SIGNALS` | `true` | The same extraction for the OpenAI-native chat/completions and `/v1/responses` passthrough surfaces. |
 | `ROUTER_BAND_SWAP` | `false` | Per-turn large-vs-small action-classifier swap; enabling loads the compiled-in head. |
 | `ROUTER_TURN_SIGNAL_CAPTURE_ENABLED` | `true` | Per-turn signal snapshot on telemetry rows. Always skipped for opted-out installations. |
-| `ROUTER_HMM_DOWNGRADE_GATE` | `true` | Confidence floor for HMM picks that are cheaper than the pin (mirror of the upgrade gate). |
-| `ROUTER_HMM_DOWNGRADE_HYSTERESIS_TURNS` | `hmm.DefaultDowngradeHysteresisTurns`, 0 allowed | Consecutive cheaper-than-pin HMM votes (CostGate and authoritative-per-turn) required before a downgrade is served. Set to `0` to switch on the first vote. |
-| `ROUTER_HMM_DOWNGRADE_HYSTERESIS_SHADOW_TURNS` | `2`, 0 allowed | Telemetry threshold for served authoritative HMM downgrades. Set to `0` to disable this shadow. |
-| `ROUTER_HMM_AUTHORITY_CACHE_SHADOW` | `true` | Records the HMM cache gate's counterfactual verdict on authoritative-per-turn turns, which return before that gate runs. |
+| `ROUTER_HMM_DOWNGRADE_GATE` | `true` | Confidence floor for HMM CostGate picks that are cheaper than the pin (mirror of the upgrade threshold). |
+| `ROUTER_HMM_DOWNGRADE_HYSTERESIS_TURNS` | `hmm.DefaultDowngradeHysteresisTurns`, 0 allowed | Consecutive cheaper-than-pin HMM CostGate votes required before a downgrade is served. Set to `0` to switch on the first vote. |
 | `ROUTER_POLICY_DEADLINE_FALLBACK` | `false` | Serves the session pin, or `ROUTER_POLICY_DEADLINE_DEFAULT_MODEL`, when a policy sidecar misses its deadline or fails in transport. |
 | `ROUTER_POLICY_DEADLINE_DEFAULT_MODEL` | *(none)* | Static fallback for a deadline miss with no pin; empty keeps the 503. |
 | `ROUTER_SUBSCRIBER_ALLOWANCE_ENABLED` | `false` | Enforces and meters individual Max/Boost allowances. Only meaningful with billing wired. |
@@ -946,36 +944,19 @@ and keeps the default.
 | `PUBSUB_SUBSCRIPTION_ROUTER_INVALIDATION` | *(required)* | Subscription-name prefix. Each replica creates `<prefix>-<uuid>` so every replica receives every cache invalidation; a shared subscription would load-balance and break the broadcast. The 5-minute auth cache TTL bounds staleness if the listener falls behind. |
 | `PUBSUB_TOPIC_ROUTER_AUTOPAY` | *(none)* | When set with billing wired, the debit hook publishes a signal once an organization's balance crosses its recharge threshold. Unset leaves autopay disabled. |
 
-### Authoritative upgrade evidence policy
+### HMM switch gating and shadow rules
 
 For the independent observation-only agreement experiment, see
 [Internal agreement shadow](HMM_GO_SELECTION.md#internal-agreement-shadow).
 Its organization-only `agreement_shadow_epoch` is 0 (off) by default and
 restricted to admitted internal traffic; it never replaces the gates below.
 
-Authoritative HMM turns evaluate a typed evidence policy for expensive fresh
-models in shadow; it is logged and never served. The deployment default is
-`score`, the `ROUTER_HMM_UPGRADE_CONFIDENCE_THRESHOLD` floor. `off` (also the
-installation override `authoritative_upgrade_policy`) serves the fresh HMM pick
-without that floor.
-
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `ROUTER_HMM_UPGRADE_POLICY` | `score` | `score` or `off`. Installation override wins. |
-| `ROUTER_HMM_UPGRADE_VOTES` | `3` | Consecutive same-group expensive votes required before the shadow evidence policy would switch. `0` disables vote hysteresis. |
-| `ROUTER_HMM_UPGRADE_SHADOW_MARGIN` | unset | Top-1 minus top-2 classifier margin threshold in `[0,1]`. Unset falls back to the score gate for margin-needed cases. |
-| `ROUTER_HMM_UPGRADE_SHADOW_STALE_AFTER` | unset | Pin-age cutoff as a Go duration. Unset or `0s` disables the stale-pin rule. |
+| `ROUTER_HMM_UPGRADE_CONFIDENCE_THRESHOLD` | `0.50` | Minimum top-class classifier probability (four groups, floor 0.25) for an HMM CostGate upgrade or downgrade relative to the session pin; phase-change upgrades bypass this floor. |
 | (no env var; installation override `switch_decide_shadow`) | `true` | Experiment, expires 2026-12-21. Logs `router.switch_shadow` with what the eviction-cost switch rule (downgrade horizon 2 turns, upgrade 25) would serve on HMM cost-gate turns, with its predicted rewrite cost and move value. Observation only. |
-| `ROUTER_HMM_UPGRADE_CONFIDENCE_THRESHOLD` | `0.50` | Minimum top-class classifier probability (four groups, floor 0.25) for an upgrade to a pricier model than the session pin. |
-| `ROUTER_HMM_UPGRADE_GATE` | `true` | Confidence-floor kill switch, used when policy is `score`. |
-| `ROUTER_HMM_UPGRADE_SLIDING_THRESHOLD` | `false` | Upgrade by the predicted class's probability, bypassing the confidence floor. From a low/medium pin, maximum at 0.3-0.5 serves high and at >=0.5 maximum; from low, high at 0.3-0.5 serves medium and at >=0.5 high, and medium at >=0.3 serves medium; from medium, high needs >=0.4; from high, maximum needs >=0.5. Below a band, and for other transitions, the gates above decide. Installation override `authoritative_upgrade_sliding_threshold`. |
 
-Invalid policy, margin, or duration values fail startup. Force/hard
-pins, utility turns, deadline fallbacks, and active escalation floors still win.
-A content-free `authoritative upgrade evidence` log records mode, applied,
-outcome, reason, margin, votes, and served model.
-
-## Escalation target and tool-result hold
+## Escalation target
 
 A key-scoped cluster model list labelled `escalation` names the models served
 while an escalation verdict or persisted floor constrains a request. It
@@ -983,11 +964,6 @@ replaces the effective group's list only on escalated turns, so a key can keep
 every unescalated group on one model and promote only escalated sessions. The
 LLM escalation judge skips a checkpoint (`served_escalation_target`) when the
 turn was already served by one of these models.
-
-`hmm_tool_result_hold` is an organization-overridable boolean flag, stored in
-the installation's flag overrides (no environment variable), default `false`.
-When enabled, authoritative HMM selection reuses the session pin for tool-result
-calls unless escalation constrains the request.
 
 ## Per-organization flag overrides
 
@@ -1008,8 +984,6 @@ override, then organization override, then deployment default.
 - `ROUTER_FLAG_OVERRIDES_DISABLED=true` suppresses every organization override
   deployment-wide, so an incident rollback through a deployment default cannot
   be defeated by a stored per-organization row.
-- `hmm_tool_result_hold` is an eval control owned by router policy: promote or
-  remove it after the escalation benchmark comparison.
 - Routing code reads a flag through the `Resolve*` helpers in
   `internal/proxy/flag_resolution.go`. Reading the deployment default off
   `proxy.Service` directly silently ignores any organization override.

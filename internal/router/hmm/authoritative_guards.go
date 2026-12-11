@@ -45,8 +45,5 @@ func (g AuthoritativeGuards) Judge(pin sessionpin.Pin, pinFound bool, fresh rout
 		verdict.Hold = AuthoritativeHoldDowngradeHysteresis
 		return verdict
 	}
-	verdict.ShadowHysteresisTurns = g.ShadowHysteresisTurns
-	verdict.HysteresisWouldHold = g.ShadowHysteresisTurns > 0 && verdict.DowngradeVotes < g.ShadowHysteresisTurns
-	verdict.ConfidenceWouldHold = unconfident
 	return verdict
 }
