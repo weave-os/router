@@ -36,6 +36,7 @@ func (s *Service) withSubscriptionFundingAuthorization(ctx context.Context, head
 	ctx = s.withClaudeSubscriptionProfile(ctx, headers)
 	admissionCtx := ctx
 	return dispatch.WithAuthorization(ctx, func(callCtx context.Context, target inference.Target) error {
+		callCtx = credentials.WithPreferredFundingProvider(callCtx, preferredProviderForRequest(callCtx))
 		return s.credentials.AuthorizeFunding(callCtx, admissionCtx, credentials.CredentialsFromContext(callCtx), target, codexToken, claudeToken)
 	})
 }
