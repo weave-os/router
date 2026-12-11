@@ -404,7 +404,7 @@ func TestAuthoritativeUpgradeConfidenceGate(t *testing.T) {
 				providers.ProviderAnthropic,
 				"claude-haiku-4-5",
 				nil)).
-				EditHMMConfig(func(c *hmm.Config) { c.DowngradeHysteresisTurns = 0 }).WithPolicyStrategy(policy.StrategySpec{
+				EditHMMConfig(func(c *hmm.Config) { c.DowngradeGate, c.DowngradeHysteresisTurns = false, 0 }).WithPolicyStrategy(policy.StrategySpec{
 				Strategy: strategy,
 				Router:   policyRouter,
 				Capabilities: policy.Capabilities{

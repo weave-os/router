@@ -39,15 +39,18 @@ type CostGate interface {
 }
 
 type CostGateServe struct {
-	Decision             router.Decision
-	Planner              planner.Decision
-	Sticky               bool
-	StayModel            string
-	ChallengerEffort     string
-	HeldEffort           string
-	PinTier              string
-	UpgradeConfidence    float64
-	UpgradeConfidenceLow bool
+	Decision               router.Decision
+	Planner                planner.Decision
+	Sticky                 bool
+	StayModel              string
+	ChallengerEffort       string
+	HeldEffort             string
+	PinTier                string
+	UpgradeConfidence      float64
+	UpgradeConfidenceLow   bool
+	DowngradeConfidence    float64
+	DowngradeConfidenceLow bool
+	DowngradeVotes         int
 }
 
 type StrategyPorts struct {

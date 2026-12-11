@@ -94,7 +94,7 @@ var Registry = []Definition{
 		Key:            KeyAuthoritativeDowngradeGate,
 		EnvVar:         "ROUTER_HMM_DOWNGRADE_GATE",
 		Kind:           KindBool,
-		Description:    "Apply the upgrade gate's confidence floor to authoritative-per-turn downgrades too: a cheaper-than-pin pick below the threshold keeps the pin. Off by default.",
+		Description:    "Apply the upgrade gate's confidence floor to HMM downgrades (both CostGate and authoritative-per-turn): a cheaper-than-pin pick below the threshold keeps the pin. On by default.",
 		OrgOverridable: true,
 	},
 	{
@@ -108,7 +108,7 @@ var Registry = []Definition{
 		Key:            KeyHMMDowngradeHysteresisTurns,
 		EnvVar:         "ROUTER_HMM_DOWNGRADE_HYSTERESIS_TURNS",
 		Kind:           KindInt,
-		Description:    "Consecutive authoritative-per-turn classifier votes for a cheaper-than-pin model required before the downgrade is applied. 2 by default; 0 downgrades on the first vote.",
+		Description:    "Consecutive HMM classifier votes (CostGate and authoritative-per-turn) for a cheaper-than-pin model required before the downgrade is applied. 2 by default; 0 downgrades on the first vote.",
 		OrgOverridable: true,
 	},
 	{
@@ -121,7 +121,7 @@ var Registry = []Definition{
 	{
 		Key:            KeySwitchDecideShadow,
 		Kind:           KindBool,
-		Description:    "Experiment, expires 2026-12-21. Log what the eviction-cost switch rule (routingpolicy.DecideSwitch, downgrade horizon 10 turns, upgrade 25) would serve on HMM cost-gate turns, with its predicted rewrite cost. Observation only; never changes what is served.",
+		Description:    "Experiment, expires 2026-12-21. Log what the eviction-cost switch rule (routingpolicy.DecideSwitch, downgrade horizon 2 turns, upgrade 25) would serve on HMM cost-gate turns, with its predicted rewrite cost. Observation only; never changes what is served.",
 		OrgOverridable: true,
 	},
 	{

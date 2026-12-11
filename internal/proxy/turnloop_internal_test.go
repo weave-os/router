@@ -619,7 +619,7 @@ func TestHMMCostGate_StaysOnWarmCacheWhenCheaperFreshDoesNotClearEV(t *testing.T
 		nil,
 		false,
 		"anthropic", "claude-haiku-4-5",
-		nil))
+		nil)).EditHMMConfig(func(c *hmm.Config) { c.DowngradeHysteresisTurns = 1 })
 
 	history := sessionpin.Pin{
 		Provider:        providers.ProviderAnthropic,
@@ -658,7 +658,7 @@ func TestHMMCostGate_SwitchesCheaperFreshWhenEVPositive(t *testing.T) {
 		nil,
 		false,
 		"anthropic", "claude-haiku-4-5",
-		nil))
+		nil)).EditHMMConfig(func(c *hmm.Config) { c.DowngradeHysteresisTurns = 1 })
 
 	history := sessionpin.Pin{
 		Provider:        providers.ProviderAnthropic,
@@ -696,7 +696,7 @@ func TestHMMCostGate_PhaseChangeFollowsFreshDecisionWhenEVPositive(t *testing.T)
 		nil,
 		false,
 		"anthropic", "claude-haiku-4-5",
-		nil))
+		nil)).EditHMMConfig(func(c *hmm.Config) { c.DowngradeHysteresisTurns = 1 })
 
 	activePin := sessionpin.Pin{
 		Provider:        providers.ProviderAnthropic,
@@ -737,7 +737,7 @@ func TestHMMCostGate_HistoryPhaseChangeFollowsFreshDecisionWhenEVPositive(t *tes
 		nil,
 		false,
 		"anthropic", "claude-haiku-4-5",
-		nil))
+		nil)).EditHMMConfig(func(c *hmm.Config) { c.DowngradeHysteresisTurns = 1 })
 
 	history := sessionpin.Pin{
 		Provider:        providers.ProviderAnthropic,
@@ -910,7 +910,7 @@ func TestHMMCostGate_HonorsHMMReasonedActivePin(t *testing.T) {
 		nil,
 		false,
 		"anthropic", "claude-haiku-4-5",
-		nil))
+		nil)).EditHMMConfig(func(c *hmm.Config) { c.DowngradeHysteresisTurns = 1 })
 
 	// The active pin IS HMM-reasoned, so it remains a valid stay candidate: a
 	// cheaper fresh pick that doesn't clear EV must stay on it.

@@ -272,3 +272,20 @@ func TestAgreementShadowRoutingRefusalBreaksHistoryWithoutDispatch(t *testing.T)
 		t.Fatal("shadow routing refusal wrote a live model pin")
 	}
 }
+
+func TestAgreementShadowEvaluatesNonAuthoritativeHMMDecision(t *testing.T) {
+	p, res := agreementFixture()
+	res.AuthoritativePerTurn = false
+	res.Fresh.Metadata.Strategy = string(router.StrategyHMMEmbedding)
+
+	applyAgreementShadowTelemetry(hmm.ServingPorts(), agreementContext(policyregistry.TargetInternal, true), &p, res)
+	if p.AgreementShadow == nil {
+		t.Fatal("expected agreement shadow payload")
+	}
+	if p.AgreementShadow.Observation.Gap != switchpolicy.ShadowGapNone {
+		t.Fatalf("expected non-authoritative HMM turn to produce ShadowGapNone, got %q", p.AgreementShadow.Observation.Gap)
+	}
+	if p.AgreementShadow.Observation.Proposal.Target.Model != agreementSol {
+		t.Fatalf("expected proposal model %q, got %q", agreementSol, p.AgreementShadow.Observation.Proposal.Target.Model)
+	}
+}

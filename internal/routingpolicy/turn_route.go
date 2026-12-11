@@ -27,6 +27,8 @@ type TurnRoute struct {
 	EscalationOrdinal         int64
 	escalation                *floor.Turn
 	cacheShape                TurnCacheShape
+	downgradeVotes            int
+	preserveDowngradeVotes    bool
 
 	Decision                    router.Decision
 	SessionKey                  [sessionpin.SessionKeyLen]byte
@@ -171,6 +173,18 @@ func (r TurnRoute) CacheShape() TurnCacheShape { return r.cacheShape }
 
 func (r *TurnRoute) SetCacheShape(shape TurnCacheShape) { r.cacheShape = shape }
 
+func (r TurnRoute) DowngradeVotes() int { return r.downgradeVotes }
+
+func (r *TurnRoute) SetDowngradeVotes(votes int) { r.downgradeVotes = votes }
+
+func (r TurnRoute) PreserveDowngradeVotes() bool { return r.preserveDowngradeVotes }
+
+func (r *TurnRoute) SetPreserveDowngradeVotes(preserve bool) { r.preserveDowngradeVotes = preserve }
+
+func (r TurnRoute) IsEligibleHMMDecision(ports continuity.StrategyPorts) bool {
+	return ports.Ownership.IsDecision(r.Fresh) && !r.HardPinned && !r.ForcedPinDropped && !r.PolicyFallback && !r.CallerModelPassthrough && !r.UsageBypass && !floor.RoutingApplied(r.Fresh)
+}
+
 func (r TurnRoute) IsAuthoritativeHMMDecision(ports continuity.StrategyPorts) bool {
-	return r.AuthoritativePerTurn && ports.Ownership.IsDecision(r.Fresh) && !r.HardPinned && !r.ForcedPinDropped && !r.PolicyFallback && !r.CallerModelPassthrough && !r.UsageBypass && !floor.RoutingApplied(r.Fresh)
+	return r.AuthoritativePerTurn && r.IsEligibleHMMDecision(ports)
 }

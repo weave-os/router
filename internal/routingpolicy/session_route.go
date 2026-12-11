@@ -83,6 +83,7 @@ func (t SessionTurn) unscorableSticky(ctx context.Context, res *TurnRoute) (Turn
 	res.Decision = decision
 	res.StickyHit = true
 	res.PinTier = UnscorableHMMStickyReason
+	res.SetPreserveDowngradeVotes(true)
 	observability.FromContext(ctx).Info("HMM turn has no user text; preserving eligible session pin",
 		"pin_model", pin.Model, "pin_provider", pin.Provider)
 	t.Pins.Refresh(ctx, t.InstallationID, res.SessionKey, pin, res.PinRole, pin.Decision())
@@ -94,6 +95,7 @@ func (t SessionTurn) reusePin(ctx context.Context, res *TurnRoute, pinTier strin
 	res.Decision = decision
 	res.StickyHit = true
 	res.PinTier = pinTier
+	res.SetPreserveDowngradeVotes(true)
 	t.Pins.Refresh(ctx, t.InstallationID, res.SessionKey, t.Pin, res.PinRole, decision)
 	return *res
 }
@@ -150,6 +152,7 @@ func (t SessionTurn) serveCostGate(ctx context.Context, res *TurnRoute) TurnRout
 	serveInput.Now = t.Now()
 	served := t.Ports.CostGate.Serve(t.Settings.CostGate, serveInput, res.PriorServedModel)
 	res.Decision, res.PlannerDecision, res.PinTier = served.Decision, served.Planner, served.PinTier
+	res.SetDowngradeVotes(served.DowngradeVotes)
 	if served.HeldEffort != "" {
 		log.Info("HMM effort hysteresis held incumbent",
 			"incumbent", res.PriorServedModel,

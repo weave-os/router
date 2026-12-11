@@ -364,6 +364,7 @@
           "op": "upsert",
           "role": "default_mid_hmm_history",
           "detail": {
+            "ConsecutiveDowngradeVotes": 1,
             "InstallationID": [
               null,
               null,
@@ -431,11 +432,11 @@
           "ActualInputCostUSD": 0.00006,
           "ActualOutputCostUSD": 0.000175,
           "AuthorityShadowCorrectedOutcome": "stay",
-          "AuthorityShadowCorrectedSavingsUSD": 0.00006000000000000001,
+          "AuthorityShadowCorrectedSavingsUSD": 0.00004,
           "AuthorityShadowEvictionCostUSD": 0.0000045,
-          "AuthorityShadowExpectedSavingsUSD": 0.000006,
+          "AuthorityShadowExpectedSavingsUSD": 0.000004,
           "AuthorityShadowOutcome": "stay",
-          "AuthorityShadowReason": "ev_negative",
+          "AuthorityShadowReason": "hmm_downgrade_hysteresis",
           "AuthorityShadowStayModel": "claude-opus-4-7",
           "AuthorityShadowStayProvider": "anthropic",
           "AuthorityShadowWouldDiverge": true,

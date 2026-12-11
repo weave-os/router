@@ -26,10 +26,14 @@ const DefaultUpgradeConfidenceThreshold = continuity.DefaultUpgradeConfidenceThr
 const DefaultDowngradeHysteresisTurns = continuity.DefaultDowngradeHysteresisTurns
 
 const (
-	ReasonConfidentUpgrade     = "hmm_confident_upgrade"
-	ReasonUpgradeConfidenceLow = "hmm_upgrade_confidence_low"
-	ReasonPhaseChange          = "hmm_phase_change"
+	ReasonConfidentUpgrade       = "hmm_confident_upgrade"
+	ReasonUpgradeConfidenceLow   = "hmm_upgrade_confidence_low"
+	ReasonDowngradeConfidenceLow = "hmm_downgrade_confidence_low"
+	ReasonDowngradeHysteresis    = "hmm_downgrade_hysteresis"
+	ReasonPhaseChange            = "hmm_phase_change"
 )
+
+const downgradeExpectedRemainingTurns = 2
 
 func (g CostGate) Decide(input CostGateInput) (sessionpin.Pin, planner.Decision, bool) {
 	stayPin, ok := g.StayPin(input.Request, input.ActivePin, input.HMMHistory, input.Now)
@@ -38,8 +42,14 @@ func (g CostGate) Decide(input CostGateInput) (sessionpin.Pin, planner.Decision,
 	}
 	phaseChanged := IsToolExecutionReason(stayPin.Reason) != IsToolExecutionReason(input.Fresh.Reason)
 
+	freshIsUpgrade := FreshIsUpgrade(stayPin, input.Fresh, input.EstimatedInputTokens)
+	isDowngrade := stayPin.Model != input.Fresh.Model && !freshIsUpgrade
+
 	cfg := input.Planner
 	cfg.TierUpgradeEnabled = false
+	if isDowngrade && cfg.ExpectedRemainingTurns > downgradeExpectedRemainingTurns {
+		cfg.ExpectedRemainingTurns = downgradeExpectedRemainingTurns
+	}
 	stayPrefix, stayPrefixKnown := routingpolicy.CacheablePrefixTokens(stayPin, input.EstimatedInputTokens, input.PrefixBroken)
 	plan := planner.Decide(planner.Inputs{
 		Pin:                   stayPin,
@@ -52,7 +62,6 @@ func (g CostGate) Decide(input CostGateInput) (sessionpin.Pin, planner.Decision,
 		PinCacheCold:          routingpolicy.PinCacheCold(stayPin, input.PrefixBroken, input.Now),
 	}, cfg)
 
-	freshIsUpgrade := FreshIsUpgrade(stayPin, input.Fresh, input.EstimatedInputTokens)
 	if phaseChanged && freshIsUpgrade {
 		plan.Outcome = planner.OutcomeSwitch
 		plan.Reason = ReasonPhaseChange
@@ -65,6 +74,17 @@ func (g CostGate) Decide(input CostGateInput) (sessionpin.Pin, planner.Decision,
 			plan.Outcome = planner.OutcomeStay
 			plan.Reason = ReasonUpgradeConfidenceLow
 		}
+	} else if isDowngrade {
+		verdict := g.downgradeVerdict(stayPin, input.Fresh, input.EstimatedInputTokens)
+		switch verdict.Hold {
+		case continuity.AuthoritativeHoldDowngradeConfidenceLow:
+			plan.Outcome = planner.OutcomeStay
+			plan.Reason = ReasonDowngradeConfidenceLow
+		case continuity.AuthoritativeHoldDowngradeHysteresis:
+			plan.Outcome = planner.OutcomeStay
+			plan.Reason = ReasonDowngradeHysteresis
+		case continuity.AuthoritativeServe, continuity.AuthoritativeHoldUpgradeConfidenceLow:
+		}
 	}
 
 	if phaseChanged && plan.Outcome == planner.OutcomeSwitch && plan.Reason == planner.ReasonEVPositive {
@@ -74,12 +94,24 @@ func (g CostGate) Decide(input CostGateInput) (sessionpin.Pin, planner.Decision,
 	return stayPin, plan, plan.Outcome == planner.OutcomeStay && stayPin.Model != input.Fresh.Model
 }
 
+func (g CostGate) downgradeVerdict(stayPin sessionpin.Pin, fresh router.Decision, inputTokens int) continuity.AuthoritativeVerdict {
+	return AuthoritativeGuards{
+		ConfidenceThreshold: g.UpgradeConfidenceThreshold,
+		DowngradeGate:       g.DowngradeGate,
+		HysteresisTurns:     g.DowngradeHysteresisTurns,
+	}.Judge(stayPin, true, fresh, inputTokens)
+}
+
 func (g CostGate) Serve(input CostGateInput, priorServedModel string) continuity.CostGateServe {
 	stayPin, plan, sticky := g.Decide(input)
 	served := continuity.CostGateServe{Decision: input.Fresh, Planner: plan, Sticky: sticky, StayModel: stayPin.Model, PinTier: costGatePinTier(plan, sticky)}
 	served.UpgradeConfidence, served.UpgradeConfidenceLow = g.upgradeConfidence(stayPin, input.Fresh)
+	served.DowngradeConfidence, served.DowngradeConfidenceLow = g.downgradeConfidence(input.Fresh)
 	if sticky {
 		served.Decision = stayPin.Decision()
+		if verdict := g.downgradeVerdict(stayPin, input.Fresh, input.EstimatedInputTokens); verdict.Downgrade {
+			served.DowngradeVotes = verdict.DowngradeVotes
+		}
 	}
 	if held := EffortHysteresisHold(input.Fresh, priorServedModel, served.Decision.Model, served.Decision.Effort); held != "" {
 		served.ChallengerEffort, served.HeldEffort = served.Decision.Effort, held
@@ -87,6 +119,14 @@ func (g CostGate) Serve(input CostGateInput, priorServedModel string) continuity
 		served.Planner.Reason = AppendEffortHysteresisReason(served.Planner.Reason)
 	}
 	return served
+}
+
+func (g CostGate) downgradeConfidence(fresh router.Decision) (float64, bool) {
+	confidence, ok := DecisionConfidence(fresh)
+	if !g.DowngradeGate || !ok {
+		return confidence, false
+	}
+	return confidence, confidence < g.UpgradeConfidenceThreshold
 }
 
 func (g CostGate) upgradeConfidence(stayPin sessionpin.Pin, fresh router.Decision) (float64, bool) {
