@@ -1313,6 +1313,51 @@ func TestService_WriteHooksInvalidateAndNotify(t *testing.T) {
 	})
 }
 
+func TestService_SetExternalAPIKey_InvalidatesWheneverTheUpdateMayHaveWritten(t *testing.T) {
+	const installID = "inst-A"
+	decryptErr := errors.New("decrypt updated key")
+	calls := []struct {
+		name string
+		call func(context.Context, *auth.Service) error
+	}{
+		{"ModelAliases", func(ctx context.Context, svc *auth.Service) error {
+			_, err := svc.SetExternalAPIKeyModelAliases(ctx, installID, "ekid-1", nil, nil)
+			return err
+		}},
+		{"FundingPriority", func(ctx context.Context, svc *auth.Service) error {
+			_, err := svc.SetExternalAPIKeyFundingPriority(ctx, installID, "ekid-1", auth.FundingPriorityKeyFirst)
+			return err
+		}},
+	}
+	for _, repoErr := range []struct {
+		err             error
+		wantInvalidated bool
+	}{
+		{decryptErr, true},
+		{auth.ErrExternalAPIKeyNotFound, false},
+	} {
+		for _, tc := range calls {
+			t.Run(tc.name+"/"+repoErr.err.Error(), func(t *testing.T) {
+				cache := newRecordingAPIKeyCache()
+				nf := &recordingNotifier{}
+				svc := auth.NewService(&fakeInstallationRepository{}, &fakeAPIKeyRepository{byHash: map[string]fakeKeyRow{}},
+					&fakeExternalAPIKeyRepo{err: repoErr.err}, nil, cache, nil, frozenClock()).
+					WithInstallationChangeNotifier(nf)
+
+				require.ErrorIs(t, tc.call(context.Background(), svc), repoErr.err)
+				if repoErr.wantInvalidated {
+					assert.Equal(t, []string{installID}, cache.invalidationSnapshot(),
+						"an error after the UPDATE ran must still drop the cached external keys")
+					assert.Equal(t, []string{installID}, nf.snapshot())
+					return
+				}
+				assert.Empty(t, cache.invalidationSnapshot(), "a zero-row update changed nothing to reload")
+				assert.Empty(t, nf.snapshot())
+			})
+		}
+	}
+}
+
 type fakeClusterModelListRepo struct {
 	lists []auth.ClusterModelList
 	err   error

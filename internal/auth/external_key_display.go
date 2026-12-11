@@ -1,6 +1,9 @@
 package auth
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
 func (s *Service) ListExternalAPIKeys(ctx context.Context, installationID string) ([]*ExternalAPIKey, error) {
 	keys, err := s.externalKeys.GetForInstallation(ctx, installationID)
@@ -25,10 +28,10 @@ func (s *Service) SetExternalAPIKeyModelAliases(ctx context.Context, installatio
 		return nil, err
 	}
 	key, err := s.externalKeys.UpdateModelAliases(ctx, installationID, id, normalized)
+	s.invalidateAfterExternalKeyUpdate(installationID, err)
 	if err != nil {
 		return nil, err
 	}
-	s.invalidateInstallation(installationID)
 	applyCurrentDisplayParts(key)
 	return key, nil
 }
@@ -42,10 +45,16 @@ func (s *Service) SetExternalAPIKeyFundingPriority(ctx context.Context, installa
 		return nil, err
 	}
 	key, err := s.externalKeys.UpdateFundingPriority(ctx, installationID, id, normalized)
+	s.invalidateAfterExternalKeyUpdate(installationID, err)
 	if err != nil {
 		return nil, err
 	}
-	s.invalidateInstallation(installationID)
 	applyCurrentDisplayParts(key)
 	return key, nil
+}
+
+func (s *Service) invalidateAfterExternalKeyUpdate(installationID string, err error) {
+	if !errors.Is(err, ErrExternalAPIKeyNotFound) {
+		s.invalidateInstallation(installationID)
+	}
 }

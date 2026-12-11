@@ -3,9 +3,14 @@
 -- 4-character suffix, so a prefix without a suffix is exactly such a secret.
 -- Clear it to what is written for short secrets now.
 --
+-- Older rows for secrets of 13-23 characters keep their 8 + 4 parts, because
+-- neither table stores the secret's length. The admin external-key responses
+-- recompute the parts from the decrypted key instead.
+--
 -- The telemetry UPDATE scans the table without an index, but takes only ROW
 -- EXCLUSIVE, so inserts and reads continue; the application never updates
--- telemetry rows. Both statements are re-runnable.
+-- telemetry rows. A lock or statement timeout leaves version 180 dirty: run
+-- `migrate force 179` and run it again; both statements are re-runnable.
 BEGIN;
 
 SET LOCAL lock_timeout = '5s';
