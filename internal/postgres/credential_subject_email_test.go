@@ -44,10 +44,16 @@ func TestGetSubscriberForEmailRequiresCompleteProjection(t *testing.T) {
 
 	_, err = repo.GetSubscriberForEmail(ctx, installationID.String(), email)
 	require.ErrorIs(t, err, sql.ErrNoRows, "an incomplete projection must not fund a turn")
+	_, err = repo.GetEmailForSubject(ctx, installationID.String(), subjectID.String())
+	require.ErrorIs(t, err, sql.ErrNoRows, "an incomplete projection must not attribute a turn")
 
 	_, err = pool.Exec(ctx, "UPDATE router.credential_subjects SET projection_complete = TRUE WHERE id = $1", subjectID)
 	require.NoError(t, err)
 	subscriberID, err := repo.GetSubscriberForEmail(ctx, installationID.String(), email)
 	require.NoError(t, err)
 	assert.Equal(t, subjectID.String(), subscriberID)
+
+	gotEmail, err := repo.GetEmailForSubject(ctx, installationID.String(), subjectID.String())
+	require.NoError(t, err)
+	assert.Equal(t, email, gotEmail)
 }
