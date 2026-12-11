@@ -40,56 +40,29 @@ type RoutingFeatures struct {
 }
 
 func (e *RequestEnvelope) FullTokenEstimate() int {
-
-	imgBytes, imgCount := e.base64ImageStats()
-	signatureBytes, idBytes := e.routerReasoningTransportBytes()
-	return (len(e.body)-imgBytes-signatureBytes-idBytes)/fullBytesPerToken + imgCount*imageTokenEstimate
+	stats := e.bodyStats()
+	return (len(e.body)-stats.imageBytes-stats.reasoningSigBytes-stats.reasoningIDBytes)/fullBytesPerToken + stats.imageB64Count*imageTokenEstimate
 }
 
 func (e *RequestEnvelope) ContextOverflowTokenEstimate() int {
-
-	imgBytes, imgCount := e.base64ImageStats()
-	signatureBytes, idBytes := e.routerReasoningTransportBytes()
-	return (len(e.body)-imgBytes-signatureBytes-idBytes)/contentBytesPerToken + imgCount*imageTokenEstimate
+	stats := e.bodyStats()
+	return (len(e.body)-stats.imageBytes-stats.reasoningSigBytes-stats.reasoningIDBytes)/contentBytesPerToken + stats.imageB64Count*imageTokenEstimate
 }
 
 func (e *RequestEnvelope) SignatureTokenSavings() int {
 	if e.format != FormatAnthropic {
 		return 0
 	}
-
-	routerSignatureBytes, _ := e.routerReasoningTransportBytes()
-	return max(0, base64SignatureBytes(e.body)-routerSignatureBytes) / contentBytesPerToken
+	stats := e.bodyStats()
+	return max(0, stats.signatureFieldBytes-stats.reasoningSigBytes) / contentBytesPerToken
 }
 
 func (e *RequestEnvelope) routerReasoningTransportBytes() (signatureBytes, idBytes int) {
 	if e.format != FormatAnthropic {
 		return 0, 0
 	}
-	carrierBytes := func(id string) int {
-		if clean, stripped := stripOpenAIReasoningCarrier(id); stripped {
-			return len(id) - len(clean)
-		}
-		return 0
-	}
-	gjson.GetBytes(e.body, "messages").ForEach(func(_, message gjson.Result) bool {
-		message.Get("content").ForEach(func(_, block gjson.Result) bool {
-			switch block.Get("type").String() {
-			case "thinking":
-				signature := block.Get("signature").String()
-				if _, ok := decodeOpenAIReasoningSignature(signature); ok {
-					signatureBytes += len(signature)
-				}
-			case "tool_use":
-				idBytes += carrierBytes(block.Get("id").String())
-			case "tool_result":
-				idBytes += carrierBytes(block.Get("tool_use_id").String())
-			}
-			return true
-		})
-		return true
-	})
-	return signatureBytes, idBytes
+	stats := e.bodyStats()
+	return stats.reasoningSigBytes, stats.reasoningIDBytes
 }
 
 func base64SignatureBytes(body []byte) int {
@@ -549,48 +522,4 @@ func appendText(b *strings.Builder, s string) {
 		b.WriteByte('\n')
 	}
 	b.WriteString(s)
-}
-
-func anthropicImageCount(body []byte) int {
-	count := 0
-	gjson.GetBytes(body, "messages").ForEach(func(_, msg gjson.Result) bool {
-		content := msg.Get("content")
-		if !content.IsArray() {
-			return true
-		}
-		content.ForEach(func(_, block gjson.Result) bool {
-			switch block.Get("type").String() {
-			case "image":
-				count++
-			case "tool_result":
-				block.Get("content").ForEach(func(_, inner gjson.Result) bool {
-					if inner.Get("type").String() == "image" {
-						count++
-					}
-					return true
-				})
-			}
-			return true
-		})
-		return true
-	})
-	return count
-}
-
-func openAIImageCount(body []byte) int {
-	count := 0
-	gjson.GetBytes(body, "messages").ForEach(func(_, msg gjson.Result) bool {
-		content := msg.Get("content")
-		if !content.IsArray() {
-			return true
-		}
-		content.ForEach(func(_, part gjson.Result) bool {
-			if part.Get("type").String() == "image_url" {
-				count++
-			}
-			return true
-		})
-		return true
-	})
-	return count
 }

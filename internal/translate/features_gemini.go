@@ -120,21 +120,6 @@ func geminiPartsText(parts gjson.Result) string {
 	return b.String()
 }
 
-func geminiImageCount(body []byte) int {
-	count := 0
-	gjson.GetBytes(body, "contents").ForEach(func(_, content gjson.Result) bool {
-		content.Get("parts").ForEach(func(_, part gjson.Result) bool {
-			if part.Get("inlineData").Exists() || part.Get("inline_data").Exists() ||
-				part.Get("fileData").Exists() || part.Get("file_data").Exists() {
-				count++
-			}
-			return true
-		})
-		return true
-	})
-	return count
-}
-
 func geminiLastUserMessage(body []byte) LastUserMessageInfo {
 	contents := gjson.GetBytes(body, "contents")
 	if !contents.IsArray() {

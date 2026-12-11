@@ -2,6 +2,7 @@ package translate_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
@@ -250,6 +251,7 @@ func BenchmarkHotPathRequestTranslation(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
+	large := largeHotPathAnthropicRequest()
 	cases := []struct {
 		name  string
 		input []byte
@@ -262,6 +264,8 @@ func BenchmarkHotPathRequestTranslation(b *testing.B) {
 		{"gemini-to-gemini", toGemini, []hotPathHop{hopToGemini, hopToGemini}},
 		{"round-trip", hotPathAnthropicRequest, []hotPathHop{hopToAnthropic, hopToOpenAI, hopToAnthropic, hopToGemini}},
 		{"long-history-round-trip", hotPathAnthropicLongHistory(), []hotPathHop{hopToAnthropic, hopToOpenAI, hopToAnthropic, hopToGemini}},
+		{"anthropic-500kb-to-openai", large, []hotPathHop{hopToAnthropic, hopToOpenAI}},
+		{"anthropic-500kb-to-anthropic", large, []hotPathHop{hopToAnthropic, hopToAnthropic}},
 	}
 	for _, tc := range cases {
 		b.Run(tc.name, func(b *testing.B) {
@@ -284,4 +288,36 @@ func BenchmarkHotPathRequestTranslation(b *testing.B) {
 			}
 		})
 	}
+}
+
+// largeHotPathAnthropicRequest is a ~500 KB agentic Anthropic turn: a long
+// system prompt, a broad tool list, a completed tool call and a large
+// tool_result, the shape a coding client sends on a big-context turn. It
+// exercises the message-rewrite and top-level-field passes at scale.
+func largeHotPathAnthropicRequest() []byte {
+	var b strings.Builder
+	b.WriteString(`{"model":"claude-sonnet-4-5","max_tokens":8192,"stream":true,`)
+	b.WriteString(`"system":[{"type":"text","text":"You are a coding assistant working in a large Go repository with strict layering rules."}]`)
+	b.WriteString(`,"tools":[`)
+	for i := 0; i < 40; i++ {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		name := fmt.Sprintf("tool_%d", i)
+		if i == 0 {
+			name = "read_file"
+		}
+		fmt.Fprintf(&b, `{"name":%q,"description":"Tool %d for the benchmark suite.","input_schema":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}`, name, i)
+	}
+	b.WriteString(`],"messages":[`)
+	b.WriteString(`{"role":"user","content":[{"type":"text","text":"Why does the build fail? Read main.go and the rest of the package first."}]}`)
+	b.WriteString(`,{"role":"assistant","content":[{"type":"text","text":"I will read main.go."},{"type":"tool_use","id":"toolu_bench_1","name":"read_file","input":{"path":"main.go"}}]}`)
+	b.WriteString(`,{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_bench_1","content":"`)
+	for i := 0; i < 12000; i++ {
+		b.WriteString("line of source output for the benchmark\\n")
+	}
+	b.WriteString(`"}]}`)
+	b.WriteString(`,{"role":"assistant","content":[{"type":"text","text":"main.go uses fmt without importing it."}]}`)
+	b.WriteString(`,{"role":"user","content":[{"type":"text","text":"Fix it and run the tests."}]}]}`)
+	return []byte(b.String())
 }

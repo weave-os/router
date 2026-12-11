@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
+	"sync/atomic"
 
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
@@ -32,13 +32,22 @@ type RequestEnvelope struct {
 	format Format
 
 	threadDiscriminator *string
+
+	stats atomic.Pointer[bodyStats]
 }
 
 func (e *RequestEnvelope) Clone() *RequestEnvelope {
 	if e == nil {
 		return nil
 	}
-	return &RequestEnvelope{body: append([]byte(nil), e.body...), format: e.format, threadDiscriminator: e.threadDiscriminator}
+	clone := &RequestEnvelope{body: append([]byte(nil), e.body...), format: e.format, threadDiscriminator: e.threadDiscriminator}
+	clone.stats.Store(e.stats.Load())
+	return clone
+}
+
+func (e *RequestEnvelope) setBody(body []byte) {
+	e.body = body
+	e.stats.Store(nil)
 }
 
 func ParseOpenAI(body []byte) (*RequestEnvelope, error) {
@@ -60,16 +69,6 @@ func ParseGemini(body []byte) (*RequestEnvelope, error) {
 		return nil, err
 	}
 	return &RequestEnvelope{body: body, format: FormatGemini}, nil
-}
-
-func validateJSONObject(body []byte) error {
-	if !gjson.ValidBytes(body) {
-		return fmt.Errorf("%w: invalid JSON", ErrNotJSONObject)
-	}
-	if !gjson.ParseBytes(body).IsObject() {
-		return fmt.Errorf("%w: body is not a JSON object", ErrNotJSONObject)
-	}
-	return nil
 }
 
 func (e *RequestEnvelope) SourceFormat() Format { return e.format }
@@ -228,16 +227,7 @@ func anthropicToolShapeFromOpenAI(tools gjson.Result) []byte {
 }
 
 func (e *RequestEnvelope) ImageCount() int {
-	switch e.format {
-	case FormatAnthropic:
-		return anthropicImageCount(e.body)
-	case FormatOpenAI:
-		return openAIImageCount(e.body)
-	case FormatGemini:
-		return geminiImageCount(e.body)
-	default:
-		return 0
-	}
+	return e.bodyStats().imageTotalCount
 }
 
 func (e *RequestEnvelope) HasImages() bool {
@@ -393,205 +383,6 @@ type EmitOverrides struct {
 	DowngradeForcedToolChoice bool
 }
 
-func (e *RequestEnvelope) emitSameFormat(ov EmitOverrides) ([]byte, error) {
-	return applyOverrides(e.body, ov)
-}
-
-func applyOverrides(body []byte, ov EmitOverrides) ([]byte, error) {
-	var err error
-	out := body
-
-	if ov.StripThinkingBlocks {
-		out, err = stripThinkingBlocksBytes(out)
-		if err != nil {
-			return nil, fmt.Errorf("strip thinking blocks: %w", err)
-		}
-	} else {
-		if ov.StripUnsignedThinkingBlocks {
-			out, err = stripUnsignedThinkingBlocksBytes(out)
-			if err != nil {
-				return nil, fmt.Errorf("strip unsigned thinking blocks: %w", err)
-			}
-		}
-		if ov.StripForeignSignedThinkingBlocks {
-			out, err = stripForeignSignedThinkingBlocksBytes(out)
-			if err != nil {
-				return nil, fmt.Errorf("strip foreign-signed thinking blocks: %w", err)
-			}
-		}
-	}
-
-	if ov.StripThoughtSignature {
-		out, err = stripThoughtSignatureBytes(out)
-		if err != nil {
-			return nil, fmt.Errorf("strip thought_signature: %w", err)
-		}
-	}
-
-	if ov.SanitizeToolUseIDs {
-		out, err = sanitizeToolUseIDsBytes(out)
-		if err != nil {
-			return nil, fmt.Errorf("sanitize tool_use ids: %w", err)
-		}
-	}
-
-	if ov.SanitizeAnthropicToolSchemas {
-		out, err = sanitizeAnthropicToolSchemasBytes(out)
-		if err != nil {
-			return nil, fmt.Errorf("sanitize anthropic tool schemas: %w", err)
-		}
-	}
-
-	if ov.Model != "" {
-		out, err = sjson.SetBytes(out, "model", ov.Model)
-		if err != nil {
-			return nil, fmt.Errorf("set model: %w", err)
-		}
-	}
-
-	if ov.SetMaxCompletionTokens != nil {
-		out, err = sjson.SetBytes(out, "max_completion_tokens", *ov.SetMaxCompletionTokens)
-		if err != nil {
-			return nil, fmt.Errorf("set max_completion_tokens: %w", err)
-		}
-	}
-
-	if ov.FloorMaxTokensValue > 0 {
-		if r := gjson.GetBytes(out, "max_tokens"); r.Type == gjson.Number && r.Int() < ov.FloorMaxTokensValue {
-			out, err = sjson.SetBytes(out, "max_tokens", ov.FloorMaxTokensValue)
-			if err != nil {
-				return nil, fmt.Errorf("floor max_tokens: %w", err)
-			}
-		}
-	}
-	if ov.ClampMaxTokensKey != "" && ov.ClampMaxTokensValue > 0 {
-		out = clampFieldBytes(out, ov.ClampMaxTokensKey, ov.ClampMaxTokensValue)
-	}
-	if ov.ClampMaxCompTokensValue > 0 {
-		out = clampFieldBytes(out, "max_completion_tokens", ov.ClampMaxCompTokensValue)
-	}
-
-	if ov.DefaultMaxTokensKey != "" && ov.DefaultMaxTokensValue > 0 {
-		if !gjson.GetBytes(out, ov.DefaultMaxTokensKey).Exists() {
-			out, err = sjson.SetBytes(out, ov.DefaultMaxTokensKey, ov.DefaultMaxTokensValue)
-			if err != nil {
-				return nil, fmt.Errorf("set default %s: %w", ov.DefaultMaxTokensKey, err)
-			}
-		}
-	}
-
-	if ov.InjectStreamUsage {
-		if gjson.GetBytes(out, "stream").Bool() {
-			out, err = sjson.SetBytes(out, "stream_options.include_usage", true)
-			if err != nil {
-				return nil, fmt.Errorf("set stream_options.include_usage: %w", err)
-			}
-		}
-	}
-
-	if ov.RewriteThinkingAdaptive {
-		out, err = sjson.SetBytes(out, "thinking", map[string]string{"type": "adaptive"})
-		if err != nil {
-			return nil, fmt.Errorf("rewrite thinking to adaptive: %w", err)
-		}
-		if ov.OutputConfigEffort != "" {
-			if !gjson.GetBytes(out, "output_config.effort").Exists() {
-				out, err = sjson.SetBytes(out, "output_config.effort", ov.OutputConfigEffort)
-				if err != nil {
-					return nil, fmt.Errorf("set output_config.effort: %w", err)
-				}
-			}
-		}
-	}
-
-	if ov.ClampEffortXhighTo != "" {
-		for _, key := range []string{"effort", "output_config.effort"} {
-			if gjson.GetBytes(out, key).String() != effortXhigh {
-				continue
-			}
-			out, err = sjson.SetBytes(out, key, ov.ClampEffortXhighTo)
-			if err != nil {
-				return nil, fmt.Errorf("clamp %s: %w", key, err)
-			}
-		}
-	}
-
-	if ov.ForceOutputConfigEffort != "" {
-		out, err = sjson.SetBytes(out, "output_config.effort", ov.ForceOutputConfigEffort)
-		if err != nil {
-			return nil, fmt.Errorf("set output_config.effort (forced): %w", err)
-		}
-		out, err = sjson.DeleteBytes(out, "effort")
-		if err != nil {
-			return nil, fmt.Errorf("delete effort (forced): %w", err)
-		}
-	}
-
-	if ov.DowngradeForcedToolChoice {
-		out, err = downgradeForcedToolChoiceBytes(out)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	for _, key := range ov.DeleteKeys {
-		out, err = sjson.DeleteBytes(out, key)
-		if err != nil {
-			return nil, fmt.Errorf("delete %s: %w", key, err)
-		}
-	}
-
-	if ov.StripOutputConfigFormat {
-		out, err = stripOutputConfigFormatBytes(out)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	return out, nil
-}
-
-func downgradeForcedToolChoiceBytes(body []byte) ([]byte, error) {
-	tc := gjson.GetBytes(body, "tool_choice")
-	if !tc.IsObject() {
-		return body, nil
-	}
-	switch tc.Get("type").String() {
-	case "any", "tool":
-	default:
-		return body, nil
-	}
-	out, err := sjson.SetBytes(body, "tool_choice", map[string]string{"type": "auto"})
-	if err != nil {
-		return nil, fmt.Errorf("downgrade tool_choice: %w", err)
-	}
-	if dp := tc.Get("disable_parallel_tool_use"); dp.Exists() {
-		out, err = sjson.SetRawBytes(out, "tool_choice.disable_parallel_tool_use", []byte(dp.Raw))
-		if err != nil {
-			return nil, fmt.Errorf("downgrade tool_choice: %w", err)
-		}
-	}
-	return out, nil
-}
-
-func stripOutputConfigFormatBytes(body []byte) ([]byte, error) {
-	if !gjson.GetBytes(body, "output_config.format").Exists() {
-		return body, nil
-	}
-	out, err := sjson.DeleteBytes(body, "output_config.format")
-	if err != nil {
-		return nil, fmt.Errorf("delete output_config.format: %w", err)
-	}
-	if len(gjson.GetBytes(out, "output_config").Map()) > 0 {
-		return out, nil
-	}
-	out, err = sjson.DeleteBytes(out, "output_config")
-	if err != nil {
-		return nil, fmt.Errorf("delete empty output_config: %w", err)
-	}
-	return out, nil
-}
-
 func clampFieldBytes(body []byte, key string, maxVal int64) []byte {
 	r := gjson.GetBytes(body, key)
 	if !r.Exists() || r.Type != gjson.Number {
@@ -692,25 +483,13 @@ func rewriteMessageBlocks(
 	return sjson.SetRawBytes(body, "messages", []byte("["+strings.Join(msgRaws, ",")+"]"))
 }
 
-func stripThinkingBlocksBytes(body []byte) ([]byte, error) {
-	return rewriteMessageBlocks(body, isThinkingBlock, dropMatchedBlock)
-}
-
 func isThinkingBlock(block gjson.Result) bool {
 	blockType := block.Get("type").String()
 	return blockType == "thinking" || blockType == "redacted_thinking"
 }
 
-func stripUnsignedThinkingBlocksBytes(body []byte) ([]byte, error) {
-	return rewriteMessageBlocks(body, isUnsignedThinkingBlock, dropMatchedBlock)
-}
-
 func isUnsignedThinkingBlock(block gjson.Result) bool {
 	return block.Get("type").String() == "thinking" && block.Get("signature").String() == ""
-}
-
-func stripForeignSignedThinkingBlocksBytes(body []byte) ([]byte, error) {
-	return rewriteMessageBlocks(body, isForeignSignedThinkingBlock, dropMatchedBlock)
 }
 
 func isForeignSignedThinkingBlock(block gjson.Result) bool {
@@ -719,12 +498,6 @@ func isForeignSignedThinkingBlock(block gjson.Result) bool {
 	}
 	_, ok := decodeOpenAIReasoningSignature(block.Get("signature").String())
 	return ok
-}
-
-func dropMatchedBlock(string) (string, error) { return "", nil }
-
-func sanitizeToolUseIDsBytes(body []byte) ([]byte, error) {
-	return rewriteMessageBlocks(body, blockNeedsToolUseIDSanitize, sanitizeBlockToolUseID)
 }
 
 func blockNeedsToolUseIDSanitize(block gjson.Result) bool {
@@ -765,10 +538,6 @@ func sanitizeBlockToolUseID(raw string) (string, error) {
 	default:
 		return raw, nil
 	}
-}
-
-func stripThoughtSignatureBytes(body []byte) ([]byte, error) {
-	return rewriteMessageBlocks(body, hasThoughtSignature, deleteThoughtSignature)
 }
 
 func hasThoughtSignature(block gjson.Result) bool {
@@ -995,68 +764,6 @@ func stripPatternFromGeminiContents(body []byte, pattern *regexp.Regexp) ([]byte
 	return sjson.SetRawBytes(body, "contents", []byte("["+strings.Join(contentRaws, ",")+"]"))
 }
 
-func resolveOpenAIOverrides(body []byte, opts EmitOptions) EmitOverrides {
-	ov := EmitOverrides{
-		Model: opts.TargetModel,
-	}
-
-	ov.DeleteKeys = append(ov.DeleteKeys, "thinking")
-
-	if gjson.GetBytes(body, "reasoning_effort").Exists() &&
-		(!opts.Capabilities.Supports(router.CapReasoning) ||
-			!reasoningEffortAcceptedOnChatCompletions(opts, hasNonEmptyTools(body))) {
-		ov.DeleteKeys = append(ov.DeleteKeys, "reasoning_effort")
-	}
-
-	supportsReasoning := opts.Capabilities.Supports(router.CapReasoning)
-	ov.DeleteKeys = append(ov.DeleteKeys, openAICompatRejectedKeys(body, opts)...)
-
-	if !samplersAccepted(opts) {
-		for _, key := range []string{"temperature", "top_p"} {
-			if gjson.GetBytes(body, key).Exists() {
-				ov.DeleteKeys = append(ov.DeleteKeys, key)
-			}
-		}
-	}
-
-	hasMaxTokens := gjson.GetBytes(body, "max_tokens").Exists()
-	hasMaxComp := gjson.GetBytes(body, "max_completion_tokens").Exists()
-
-	if hasMaxTokens && supportsReasoning {
-		if !hasMaxComp {
-			val := gjson.GetBytes(body, "max_tokens").Int()
-			ov.SetMaxCompletionTokens = &val
-		}
-		ov.DeleteKeys = append(ov.DeleteKeys, "max_tokens")
-	}
-
-	tokenCap := modelOutputTokenLimit(opts.TargetModel)
-	maxTokensDeleted := hasMaxTokens && supportsReasoning
-	if hasMaxTokens && !maxTokensDeleted {
-		ov.ClampMaxTokensKey = "max_tokens"
-		ov.ClampMaxTokensValue = tokenCap
-	}
-	if hasMaxComp || ov.SetMaxCompletionTokens != nil {
-		ov.ClampMaxCompTokensValue = tokenCap
-	}
-
-	if !hasMaxTokens && !hasMaxComp {
-		if supportsReasoning {
-			ov.DefaultMaxTokensKey = "max_completion_tokens"
-		} else {
-			ov.DefaultMaxTokensKey = "max_tokens"
-		}
-		imgBytes, imgCount := openAIImageBytes(body)
-		ov.DefaultMaxTokensValue = defaultOutputTokensForPrompt(opts, densePromptTokens(len(body), imgBytes, imgCount))
-	}
-
-	if opts.IncludeStreamUsage {
-		ov.InjectStreamUsage = true
-	}
-
-	return ov
-}
-
 const (
 	effortLow    = "low"
 	effortMedium = "medium"
@@ -1088,124 +795,11 @@ func resolveForceEffort(opts EmitOptions) string {
 	return ResolveForceEffort(opts.Capabilities, opts.ForceEffort)
 }
 
-func resolveAnthropicOverrides(body []byte, opts EmitOptions) EmitOverrides {
-	ov := EmitOverrides{
-		Model:                        opts.TargetModel,
-		SanitizeToolUseIDs:           true,
-		StripThoughtSignature:        true,
-		SanitizeAnthropicToolSchemas: true,
-	}
-	if opts.Capabilities.Supports(router.CapSamplingParamsUnsupported) {
-		for _, key := range anthropicSamplingParams {
-			if gjson.GetBytes(body, key).Exists() {
-				ov.DeleteKeys = append(ov.DeleteKeys, key)
-			}
-		}
-	}
-
-	if forced := resolveForceEffort(opts); forced != "" && opts.Capabilities.Supports(router.CapAdaptiveThinking) {
-		ov.RewriteThinkingAdaptive = true
-		ov.OutputConfigEffort = forced
-		ov.ForceOutputConfigEffort = forced
-	}
-
-	thinkingResult := gjson.GetBytes(body, "thinking")
-	if thinkingResult.Exists() {
-		thinkingType := thinkingResult.Get("type").String()
-		shouldDelete := false
-		switch thinkingType {
-		case "adaptive":
-			shouldDelete = !opts.Capabilities.Supports(router.CapAdaptiveThinking)
-		case "enabled":
-			if opts.Capabilities.Supports(router.CapExtendedThinking) {
-
-			} else if opts.Capabilities.Supports(router.CapAdaptiveThinking) {
-				ov.RewriteThinkingAdaptive = true
-				ov.OutputConfigEffort = effortForBudget(thinkingResult.Get("budget_tokens").Int())
-			} else {
-				shouldDelete = true
-			}
-		case "disabled":
-			if opts.Capabilities.Supports(router.CapExtendedThinking) {
-
-			} else if opts.Capabilities.Supports(router.CapAdaptiveThinking) &&
-				!opts.Capabilities.Reasoning().AlwaysOn {
-
-			} else if opts.Capabilities.Supports(router.CapAdaptiveThinking) {
-
-				ov.RewriteThinkingAdaptive = true
-				ov.OutputConfigEffort = effortLow
-				ov.FloorMaxTokensValue = minReasoningOutputTokens
-				if gjson.GetBytes(body, "temperature").Exists() && !slices.Contains(ov.DeleteKeys, "temperature") {
-					ov.DeleteKeys = append(ov.DeleteKeys, "temperature")
-				}
-			} else {
-				shouldDelete = true
-			}
-		default:
-			shouldDelete = !opts.Capabilities.Supports(router.CapAdaptiveThinking) && !opts.Capabilities.Supports(router.CapExtendedThinking)
-		}
-		if shouldDelete {
-			ov.DeleteKeys = append(ov.DeleteKeys, "thinking")
-		}
-	}
-
-	if !opts.Capabilities.Supports(router.CapAdaptiveThinking) {
-		for _, key := range []string{"context_management", "effort", "output_config"} {
-			if gjson.GetBytes(body, key).Exists() {
-				ov.DeleteKeys = append(ov.DeleteKeys, key)
-			}
-		}
-	}
-
-	ov.StripOutputConfigFormat = opts.StripOutputConfigFormat
-
-	if opts.Capabilities.Supports(router.CapAdaptiveThinking) && !opts.Capabilities.Supports(router.CapXhighEffort) {
-		ov.ClampEffortXhighTo = effortMax
-	}
-
-	if !opts.Capabilities.Supports(router.CapAdaptiveThinking) && !opts.Capabilities.Supports(router.CapExtendedThinking) {
-		ov.StripThinkingBlocks = true
-	}
-
-	if StripsThinkingHistory(opts) {
-		ov.StripThinkingBlocks = true
-	}
-
-	ov.DowngradeForcedToolChoice = opts.Capabilities.Supports(router.CapAutoToolChoiceOnly)
-
-	ov.StripUnsignedThinkingBlocks = true
-	ov.StripForeignSignedThinkingBlocks = true
-
-	if !gjson.GetBytes(body, "max_tokens").Exists() {
-		ov.DefaultMaxTokensKey = "max_tokens"
-		ov.DefaultMaxTokensValue = defaultAnthropicOutputTokens(opts.TargetModel, opts.Capabilities)
-	}
-
-	return ov
-}
-
-func resolvePassthroughOverrides(body []byte) (EmitOverrides, bool) {
-	var deleteKeys []string
-	for _, key := range []string{"effort", "thinking", "context_management", "output_config"} {
-		if gjson.GetBytes(body, key).Exists() {
-			deleteKeys = append(deleteKeys, key)
-		}
-	}
-	if len(deleteKeys) == 0 {
-		return EmitOverrides{}, false
-	}
-	return EmitOverrides{
-		Model:      gjson.GetBytes(body, "model").String(),
-		DeleteKeys: deleteKeys,
-	}, true
-}
-
 func (e *RequestEnvelope) setMessages(rebuilt []string, ret int) int {
 	out, err := sjson.SetRawBytes(e.body, "messages", []byte("["+strings.Join(rebuilt, ",")+"]"))
 	if err != nil {
 		return 0
 	}
-	e.body = out
+	e.setBody(out)
 	return ret
 }

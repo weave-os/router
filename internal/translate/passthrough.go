@@ -13,9 +13,13 @@ import (
 )
 
 func (e *RequestEnvelope) PrepareAnthropicPassthrough(in http.Header) (providers.PreparedRequest, error) {
-	ov, _ := resolvePassthroughOverrides(e.body)
+	model, err := newObjectModel(e.body)
+	if err != nil {
+		return providers.PreparedRequest{}, fmt.Errorf("parse request object: %w", err)
+	}
+	ov, _ := resolvePassthroughOverrides(model)
 	ov.SanitizeAnthropicToolSchemas = true
-	body, err := e.emitSameFormat(ov)
+	body, err := applyOverridesWithModel(e.body, model, ov)
 	if err != nil {
 		return providers.PreparedRequest{}, err
 	}

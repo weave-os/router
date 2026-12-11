@@ -81,8 +81,8 @@ func clampChatMessageToolCallIDs(msg gjson.Result) (string, bool, error) {
 	return raw, true, err
 }
 
-func (e *RequestEnvelope) emitChatWithClampedToolCallIDs(ov EmitOverrides) ([]byte, error) {
-	body, err := e.emitSameFormat(ov)
+func (e *RequestEnvelope) emitChatWithClampedToolCallIDs(ov EmitOverrides, model *objectModel) ([]byte, error) {
+	body, err := applyOverridesWithModel(e.body, model, ov)
 	if err != nil {
 		return nil, err
 	}

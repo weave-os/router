@@ -718,8 +718,12 @@ func (e *RequestEnvelope) buildAnthropicFromAnthropic(opts EmitOptions) ([]byte,
 	if err != nil {
 		return nil, fmt.Errorf("hoist system messages: %w", err)
 	}
-	ov := resolveAnthropicOverrides(body, opts)
-	return applyOverrides(body, ov)
+	model, err := newObjectModel(body)
+	if err != nil {
+		return nil, fmt.Errorf("parse request object: %w", err)
+	}
+	ov := resolveAnthropicOverrides(model, opts)
+	return applyOverridesWithModel(body, model, ov)
 }
 
 func normalizeAnthropicSystemOnlyContentBlocks(body []byte) ([]byte, error) {
@@ -915,13 +919,9 @@ func hoistAnthropicSystemMessages(body []byte) ([]byte, error) {
 }
 
 func sanitizeAnthropicToolSchemasBytes(body []byte) ([]byte, error) {
-	tools := gjson.GetBytes(body, "tools")
-	if !tools.Exists() || !tools.IsArray() || tools.Get("#").Int() == 0 {
-		return body, nil
-	}
-	raw, err := json.Marshal(sanitizeAnthropicTools(tools.Value()))
-	if err != nil {
-		return nil, err
+	raw, changed, err := anthropicToolSchemasRaw(rawTopLevelTools(body))
+	if err != nil || !changed {
+		return body, err
 	}
 	return sjson.SetRawBytes(body, "tools", raw)
 }

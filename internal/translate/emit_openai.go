@@ -16,11 +16,6 @@ import (
 	"github.com/tidwall/sjson"
 )
 
-func hasNonEmptyTools(body []byte) bool {
-	tools := gjson.GetBytes(body, "tools")
-	return tools.Exists() && tools.IsArray() && tools.Get("#").Int() > 0
-}
-
 func (e *RequestEnvelope) PrepareOpenAI(in http.Header, opts EmitOptions) (providers.PreparedRequest, error) {
 	if e.format == FormatGemini {
 		chat, err := e.openAIChatEnvelopeFromGemini()
@@ -146,8 +141,7 @@ func stablePromptCacheKey(body []byte) string {
 }
 
 func (e *RequestEnvelope) buildOpenAIFromOpenAI(opts EmitOptions) ([]byte, error) {
-	ov := resolveOpenAIOverrides(e.body, opts)
-	body, err := e.emitChatWithClampedToolCallIDs(ov)
+	body, err := emitOpenAIWithModelOverride(e, opts)
 	if err != nil {
 		return nil, err
 	}
