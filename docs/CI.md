@@ -33,8 +33,8 @@ job retains the required check name `Test` and fails unless every constituent
 job succeeds. This keeps branch protection stable while changing the critical
 path to the longest constituent job plus the fan-in job's startup time.
 
-All `actions/setup-go` uses now install Go 1.26.10 explicitly, matching the
-`toolchain go1.26.10` directive in [`go.mod`](../go.mod). Previously setup-go
+All `actions/setup-go` uses now install Go 1.26.12 explicitly, matching the
+`toolchain go1.26.12` directive in [`go.mod`](../go.mod). Previously setup-go
 installed the `go` directive's minimum version first. Go then downloaded the
 toolchain version into the module cache before setup-go restored its roughly
 299 MB archive. Cache

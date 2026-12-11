@@ -17,7 +17,7 @@ COPY frontend/ ./
 # where the Go server reads it.
 RUN npm run build
 
-FROM golang:1.26.10-bookworm AS build-stage
+FROM golang:1.26.12-bookworm AS build-stage
 
 # Build identity stamped into the binary via -ldflags (see the go build below)
 # and surfaced at GET /v1/version. Default to "unknown" so a plain
@@ -46,7 +46,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 # The smoke suite's one-shot seed command is a small target in this Dockerfile
 # so CI does not start a fresh Go SDK container and run `go run` on every smoke
 # invocation.
-FROM golang:1.26.10-bookworm AS seed-build
+FROM golang:1.26.12-bookworm AS seed-build
 WORKDIR /app
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
