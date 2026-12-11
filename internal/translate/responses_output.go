@@ -2,6 +2,19 @@ package translate
 
 import "sort"
 
+func (t *ResponsesWriter) completesAtDone(done bool) bool {
+	if !done || t.finishReason != "" {
+		return done
+	}
+	for _, entry := range t.toolLedger.Entries() {
+		item, exists := t.toolItems[entry.SourceIndex]
+		if exists && !item.closed && !item.mapping.Custom && entry.Accept(nil).Issue != nil {
+			return false
+		}
+	}
+	return true
+}
+
 func (t *ResponsesWriter) acceptLedgerCalls() {
 	for _, entry := range t.toolLedger.Entries() {
 		var call AcceptedToolCall
@@ -11,7 +24,8 @@ func (t *ResponsesWriter) acceptLedgerCalls() {
 			call = entry.Accept(nil)
 		}
 		if item, exists := t.toolItems[entry.SourceIndex]; exists {
-			cutOffByFailedStream := call.Issue != nil && !item.closed && t.lifecycle.State() == StreamFailed
+			arrivedWhole := call.Issue == nil && entry.Arguments.Len() > 0 && !item.mapping.Custom
+			cutOffByFailedStream := !arrivedWhole && !item.closed && t.finishReason == "" && t.lifecycle.State() == StreamFailed
 			if cutOffByFailedStream {
 				delete(t.toolItems, entry.SourceIndex)
 				continue
