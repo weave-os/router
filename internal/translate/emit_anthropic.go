@@ -27,6 +27,7 @@ func (e *RequestEnvelope) PrepareAnthropic(in http.Header, opts EmitOptions) (pr
 		return chat.PrepareAnthropic(in, opts)
 	}
 	var body []byte
+	var stats providers.RequestMutationStats
 	var err error
 	switch e.format {
 	case FormatOpenAI:
@@ -42,6 +43,12 @@ func (e *RequestEnvelope) PrepareAnthropic(in http.Header, opts EmitOptions) (pr
 	body, toolAliases, err := sanitizeAnthropicToolNamesBytes(body)
 	if err != nil {
 		return providers.PreparedRequest{}, fmt.Errorf("sanitize anthropic tool names: %w", err)
+	}
+	if opts.Capabilities.Supports(router.CapAutoToolChoiceOnly) {
+		body, err = downgradeAnthropicToolChoice(body, &stats)
+		if err != nil {
+			return providers.PreparedRequest{}, err
+		}
 	}
 	body, err = applyAnthropicCachePolicy(body, false)
 	if err != nil {
@@ -80,7 +87,7 @@ func (e *RequestEnvelope) PrepareAnthropic(in http.Header, opts EmitOptions) (pr
 	if maxOutputTokens := modelOutputTokenCap(opts.TargetModel); maxOutputTokens > 0 {
 		body = clampFieldBytes(body, "max_tokens", int64(maxOutputTokens))
 	}
-	return providers.PreparedRequest{Body: body, Headers: deriveAnthropicHeaders(in, opts, body), ResponseToolNames: toolAliases}, nil
+	return providers.PreparedRequest{Body: body, Headers: deriveAnthropicHeaders(in, opts, body), ResponseToolNames: toolAliases, Stats: stats}, nil
 }
 
 func applyAnthropicSessionAffinity(body []byte, opts EmitOptions) ([]byte, error) {
@@ -233,7 +240,7 @@ func (e *RequestEnvelope) buildAnthropicFromOpenAI(opts EmitOptions) []byte {
 	suppressTools := kind == toolChoiceNone
 	if !suppressTools {
 		writeAnthropicTools(jw, e.body)
-		writeAnthropicToolChoice(jw, e.body, opts.Capabilities.Supports(router.CapAutoToolChoiceOnly))
+		writeAnthropicToolChoice(jw, e.body)
 	}
 	jw.EndObj()
 	return jw.Bytes()
@@ -646,53 +653,6 @@ func writeAnthropicTools(jw *jsonWriter, body []byte) {
 		return true
 	})
 	jw.EndArr()
-}
-
-func hasAnthropicFunctionTools(body []byte) bool {
-	found := false
-	gjson.GetBytes(body, "tools").ForEach(func(_, tool gjson.Result) bool {
-		found = tool.Get("function").Exists()
-		return !found
-	})
-	return found
-}
-
-func writeAnthropicToolChoice(jw *jsonWriter, body []byte, autoOnly bool) {
-	kind, name := openAIToolChoice(body)
-	if autoOnly && (kind == toolChoiceRequired || kind == toolChoiceNamed) {
-		kind = toolChoiceAuto
-	}
-	parallel := gjson.GetBytes(body, "parallel_tool_calls")
-	disableParallel := isJSONBool(parallel) && !parallel.Bool() && hasAnthropicFunctionTools(body)
-	if disableParallel && kind == toolChoiceAbsent {
-		kind = toolChoiceAuto
-	}
-	var choiceType string
-	switch kind {
-	case toolChoiceAuto:
-		choiceType = "auto"
-	case toolChoiceRequired:
-		choiceType = "any"
-	case toolChoiceNamed:
-		choiceType = "tool"
-	default:
-		return
-	}
-	tw := newJSONWriter()
-	tw.Obj()
-	tw.Key("type")
-	tw.Str(choiceType)
-	if kind == toolChoiceNamed {
-		tw.Key("name")
-		tw.Str(name)
-	}
-	if disableParallel {
-		tw.Key("disable_parallel_tool_use")
-		tw.Bool(true)
-	}
-	tw.EndObj()
-	jw.Key("tool_choice")
-	jw.Raw(string(tw.Bytes()))
 }
 
 var anthropicSamplingParams = []string{"temperature", "top_p", "top_k"}

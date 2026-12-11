@@ -337,7 +337,7 @@ func buildChatAttempt(ctx context.Context, deps chatAttemptDeps, target router.D
 			return nil, fmt.Errorf("translate openai request: %w", emitErr)
 		}
 		dispatchAnthropic := func(actx context.Context, d router.Decision, p dispatch.Upstream, attemptPrep providers.PreparedRequest, fast bool) (func(error) error, error) {
-			resetResponsesAttempt(deps.responseWriter)
+			resetAnthropicChatAttempt(deps.responseWriter, attemptPrep.Stats)
 			*deps.fastServed = fast
 			var usage translate.UsageSink
 			if deps.svc.usageRequired() {
