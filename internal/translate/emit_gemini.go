@@ -665,6 +665,14 @@ const (
 	geminiFunctionResponseError  = "error"
 )
 
+func geminiAnthropicToolResultPart(name string, block gjson.Result) string {
+	key := geminiFunctionResponseResult
+	if block.Get("is_error").Bool() {
+		key = geminiFunctionResponseError
+	}
+	return geminiFunctionResponsePart(name, key, toolResultContentGJSON(block.Get("content")))
+}
+
 func geminiFunctionResponsePart(name, key, text string) string {
 	pw := newJSONWriter()
 	pw.Obj()
@@ -750,11 +758,7 @@ func anthropicUserPartsGJSON(content gjson.Result, toolNames map[string]string) 
 				if name == "" {
 					return true
 				}
-				key := geminiFunctionResponseResult
-				if block.Get("is_error").Bool() {
-					key = geminiFunctionResponseError
-				}
-				parts = append(parts, geminiFunctionResponsePart(name, key, toolResultContentGJSON(block.Get("content"))))
+				parts = append(parts, geminiAnthropicToolResultPart(name, block))
 			}
 			return true
 		})
