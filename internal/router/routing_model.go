@@ -16,6 +16,8 @@ const (
 
 const ModelAutomaticDisplayName = "Weave Auto"
 
+const ModelAutomaticAlias = "auto"
+
 const PrimaryRoutingStrategy = StrategyHMM
 
 type RoutingModelPolicy struct {

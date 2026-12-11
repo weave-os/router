@@ -100,6 +100,7 @@ type Request struct {
 	EnabledProviders      map[string]struct{}
 	CustomBindings        map[string][]string
 	PreferredProvider     string
+	PlanProviders         map[string]struct{}
 	GatewayProviders      map[string]struct{}
 	SubscriptionProviders map[string]struct{}
 	ProductEligibility    eligibility.Boundary
@@ -114,10 +115,9 @@ type Request struct {
 }
 
 type SessionView struct {
-	PreviousPolicyGroup      escalation.Group
-	SlidingThresholdPinGroup escalation.Group
-	PolicyTurnContext        *PolicyTurnContext
-	Pin                      SessionPin
+	PreviousPolicyGroup escalation.Group
+	PolicyTurnContext   *PolicyTurnContext
+	Pin                 SessionPin
 }
 
 type SessionPin struct {
@@ -250,10 +250,9 @@ type RoutingMetadata struct {
 type SelectionOverrideReason string
 
 const (
-	SelectionOverrideNone             SelectionOverrideReason = ""
-	SelectionOverrideSlidingThreshold SelectionOverrideReason = "sliding_threshold"
-	SelectionOverrideForceCluster     SelectionOverrideReason = "force_cluster"
-	SelectionOverrideCluster          SelectionOverrideReason = "cluster_override"
+	SelectionOverrideNone         SelectionOverrideReason = ""
+	SelectionOverrideForceCluster SelectionOverrideReason = "force_cluster"
+	SelectionOverrideCluster      SelectionOverrideReason = "cluster_override"
 )
 
 type SelectionTrace struct {

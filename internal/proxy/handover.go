@@ -100,6 +100,7 @@ func summarizerRequest(scope router.Request, env *translate.RequestEnvelope) rou
 		GatewayProviders:  scope.GatewayProviders,
 		CustomBindings:    scope.CustomBindings,
 		PreferredProvider: scope.PreferredProvider,
+		PlanProviders:     scope.PlanProviders,
 	}
 	if env != nil {
 		request.EstimatedInputTokens = env.ContextOverflowTokenEstimate()

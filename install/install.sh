@@ -520,28 +520,6 @@ require_cmd() {
   fi
 }
 
-# check_opencode_major_version rejects OpenCode versions whose config schema or
-# provider contract is incompatible with this installer. A missing executable
-# is handled by the target-specific warning below so the installer can still
-# prepare a config before OpenCode is installed.
-check_opencode_major_version() {
-  local version version_line major
-  if ! version="$(opencode --version 2>/dev/null)"; then
-    err "Unable to determine the installed opencode version; 'opencode --version' failed. OpenCode major version 2 is required."
-    return 1
-  fi
-  version_line="$(printf '%s\n' "$version" | sed -n '1p' | tr -d '\r')"
-  major="$(printf '%s\n' "$version_line" | sed -nE 's/^[^0-9]*([0-9]+)(\..*)?$/\1/p')"
-  if [ -z "$major" ]; then
-    err "Unable to determine the installed opencode major version from '${version_line:-unknown}'. OpenCode major version 2 is required."
-    return 1
-  fi
-  if [ "$major" != "2" ]; then
-    err "OpenCode major version 2 is required; detected ${version_line:-unknown}."
-    return 1
-  fi
-}
-
 # Refuse to write through a symlink. Project scope reads the install path from
 # the user's git repo; a malicious checkout could ship `.claude/settings.json`
 # (or `.claude/` itself) as a symlink to e.g. `~/.ssh/authorized_keys`, and
@@ -2333,10 +2311,8 @@ case "$target" in
     ;;
   opencode)
     if ! command -v opencode >/dev/null 2>&1; then
-      warn "'opencode' not found on PATH. Install OpenCode v2 from https://opencode.ai (Homebrew: 'brew install anomalyco/tap/opencode-v2'), then re-run this script."
+      warn "'opencode' not found on PATH. Install from https://opencode.ai (or 'npm install -g opencode-ai'), then re-run this script."
       warn "Continuing — opencode.json will be written and will take effect once opencode is installed."
-    elif ! check_opencode_major_version; then
-      exit 1
     fi
     ;;
   pi)
@@ -4817,6 +4793,12 @@ open_url_in_browser() {
       rundll32.exe url.dll,FileProtocolHandler "$url" >/dev/null 2>&1
       ;;
     *)
+      # Honour $BROWSER first (as xdg-open itself does), so headless shells and
+      # tests can point the installer at a harmless opener.
+      if [ -n "${BROWSER:-}" ] && command -v "$BROWSER" >/dev/null 2>&1; then
+        "$BROWSER" "$url" >/dev/null 2>&1
+        return
+      fi
       command -v xdg-open >/dev/null 2>&1 || return 1
       xdg-open "$url" >/dev/null 2>&1
       ;;
@@ -4839,12 +4821,10 @@ open_return_url_if_verified() {
 
 open_oauth_url() {
   local url="$1"
-  if command -v open >/dev/null 2>&1; then
-    open "$url" >/dev/null 2>&1 || true
-  elif command -v xdg-open >/dev/null 2>&1; then
-    xdg-open "$url" >/dev/null 2>&1 || true
-  fi
   printf '%s\n' "Open this URL to continue:" "$url"
+  # Launch in the background, like sign_in_with_weave: browser launchers can stay
+  # in the foreground until the browser exits, which would block the installer.
+  open_url_in_browser "$url" </dev/null >/dev/null 2>&1 &
 }
 
 jwt_account_id() {
@@ -5311,6 +5291,58 @@ print_copilot_status_row() {
   esac
 }
 
+# print_opencode_status_row reports OpenCode in the same per-client block as
+# Claude Code and Codex. Its on/off state is the config's default model: the
+# installer sets weave/auto to activate the router and restores the parked
+# direct model when turned off, mirroring toggle_opencode.
+print_opencode_status_row() {
+  local oc_dir oc_config oc_parked oc_dir_display="" oc_config_display="" oc_model="" oc_endpoint="" oc_has_weave="false" oc_config_present="false"
+  if [ -n "$install_dir" ]; then oc_dir="$install_dir"
+  elif [ "$scope" = "project" ]; then oc_dir="$settings_base"
+  else oc_dir="${XDG_CONFIG_HOME:-$settings_base/.config}/opencode"
+  fi
+  oc_config="$oc_dir/opencode.json"
+  oc_parked="$oc_dir/.weave-parked.json"
+  oc_dir_display="$(printf '%s' "$oc_dir" | tr -d '[:cntrl:]')"
+  oc_config_display="$(printf '%s' "$oc_config" | tr -d '[:cntrl:]')"
+  if [ -e "$oc_config" ] || [ -L "$oc_config" ]; then oc_config_present="true"; fi
+  # In project scope opencode.json lives inside the checkout, so only trust
+  # values from a config the installer owns: key_source_is_own rejects
+  # symlinks and git-tracked files, like resolve_installed_endpoint does when
+  # it reads this same config for an endpoint.
+  if key_source_is_own "$oc_config"; then
+    oc_model="$(json_get "$oc_config" '.model')"
+    [ "$(jq -r '((.provider // {}) | has("weave"))' "$oc_config" 2>/dev/null || true)" = "true" ] && oc_has_weave="true"
+    oc_endpoint="$(json_get "$oc_config" '.provider.weave.options.baseURL')"
+    oc_endpoint="${oc_endpoint%/v1}"
+    oc_endpoint="$(printf '%s' "$oc_endpoint" | tr -d '[:cntrl:]')"
+  fi
+  case "$oc_model" in
+    weave/*|weave-codex/*)
+      printf '  %sOpenCode%s     on %s(%s)%s\n' "$C_BOLD" "$C_RESET" "$C_DIM" "$oc_dir_display" "$C_RESET"
+      if [ -z "$oc_endpoint" ]; then
+        status_problem "Couldn't read OpenCode's router endpoint from $oc_config_display." "$npx update --opencode$scope_flags"
+      elif [ -n "$base_url" ] && [ "${oc_endpoint%/}" != "${base_url%/}" ]; then
+        status_problem "Uses a different router ($oc_endpoint) than the key check above." "$npx status --opencode$scope_flags"
+      fi
+      if ! command -v opencode >/dev/null 2>&1; then
+        status_problem "The opencode command isn't on PATH." "install OpenCode: https://opencode.ai"
+      fi
+      ;;
+    *)
+      # The parked sidecar alone is not proof of off: toggle writes it while
+      # routing is on too. It only signals off when no config is present for
+      # the (trusted) model read to have reported on.
+      if [ "$oc_has_weave" = "true" ] || { [ "$oc_config_present" = "false" ] && key_source_is_own "$oc_parked"; }; then
+        printf '  %sOpenCode%s     off (uses its direct model)\n' "$C_BOLD" "$C_RESET"
+        printf '      %sturn on:%s %s on --opencode%s\n' "$C_DIM" "$C_RESET" "$npx" "$scope_flags"
+      else
+        printf '  %sOpenCode%s     not set up %s(add it: %s --opencode%s)%s\n' "$C_BOLD" "$C_RESET" "$C_DIM" "$npx" "$scope_flags" "$C_RESET"
+      fi
+      ;;
+  esac
+}
+
 run_router_status() {
   local npx="npx $npm_package_name" scope_flags="" redacted_key key_ok="false"
   local claude_state claude_endpoint codex_state codex_endpoint last_turn
@@ -5423,6 +5455,7 @@ run_router_status() {
       printf '  %sCodex%s        not set up %s(add it: %s --codex%s)%s\n' "$C_BOLD" "$C_RESET" "$C_DIM" "$npx" "$scope_flags" "$C_RESET"
       ;;
   esac
+  print_opencode_status_row
   print_copilot_status_row
 
   if [ -z "$api_key" ]; then
@@ -6400,16 +6433,20 @@ remove_build_skill_files() {
 }
 
 install_build_skill() {
-  local skills_dir="$1" agents_dir="${2:-}" src dst rel name agent_src agent_dst
+  local skills_dir="$1" agents_dir="${2:-}" src dst rel name agent_src agent_dst link
   src="$(build_skill_source_dir)" || return 0
   dst="$skills_dir/build"
-  if [ "$scope" = "project" ] || [ -n "$install_dir" ]; then
-    refuse_if_symlink "$skills_dir"
-    refuse_if_symlink "$dst"
-  elif [ -L "$skills_dir" ] || [ -L "$dst" ]; then
-    warn "Build skill path contains a symlink; leaving the build skill untouched."
-    return 0
-  fi
+  # The build skill is optional, so this function skips a symlinked path in
+  # every scope (see warn_if_symlink) rather than refusing: refusing would abort
+  # the run before the gitignore update and verification. Nothing is written
+  # through the link either way. A symlinked .codex/skills is still refused
+  # earlier by the prompt-skill loop in install_codex_prompt_skills.
+  for link in "$skills_dir" "$dst"; do
+    if [ -L "$link" ]; then
+      warn "$link is a symlink (-> $(readlink "$link")); skipped the build skill."
+      return 0
+    fi
+  done
   if [ -e "$dst/SKILL.md" ] && { [ ! -f "$dst/SKILL.md" ] || ! grep -Fq "$build_skill_marker" "$dst/SKILL.md"; }; then
     warn "A user-owned build skill already exists at $dst; leaving it untouched."
     return 0
@@ -6418,8 +6455,11 @@ install_build_skill() {
   mkdir -p "$dst"
   : >"$dst/$build_skill_manifest"
   while IFS= read -r rel; do
-    if [ -L "$dst/$(dirname "$rel")" ] || [ -L "$dst/$rel" ]; then
-      warn "Build skill file $dst/$rel is a symlink; leaving it untouched."
+    # Walk every component, not just the parent: a symlinked grandparent is
+    # invisible to a dirname-only test, and mkdir -p would then create the rest
+    # of the path through the link.
+    if build_skill_entry_has_symlink "$dst" "$rel"; then
+      warn "Build skill file $dst/$rel is behind a symlink; leaving it untouched."
       continue
     fi
     mkdir -p "$dst/$(dirname "$rel")"
@@ -6432,13 +6472,9 @@ EOS
     chmod +x "$dst/scripts/pin-coordinator.sh"
   fi
 
-  if [ -n "$agents_dir" ] && [ -d "$src/agents" ]; then
-    if [ "$scope" = "project" ] || [ -n "$install_dir" ]; then
-      refuse_if_symlink "$agents_dir"
-    elif [ -L "$agents_dir" ]; then
-      warn "$agents_dir is a symlink; leaving build agents untouched."
-      agents_dir=""
-    fi
+  if [ -n "$agents_dir" ] && [ -d "$src/agents" ] && [ -L "$agents_dir" ]; then
+    warn "$agents_dir is a symlink (-> $(readlink "$agents_dir")); skipped the build agents."
+    agents_dir=""
   fi
   if [ -n "$agents_dir" ] && [ -d "$src/agents" ]; then
     mkdir -p "$agents_dir"

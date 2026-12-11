@@ -18,17 +18,12 @@ type Ownership interface {
 type DecisionFacts interface {
 	ClassifierTelemetryOf(md *router.RoutingMetadata) ClassifierTelemetry
 	PinStateOf(pin sessionpin.Pin) PinState
-	ClassifierMargin(dec router.Decision) *float64
-	CandidateScore(dec router.Decision, servedIdentity, provider, rosterArmID string) *float64
 }
 
 type UpgradeJudge interface {
-	EvaluateAuthoritativeUpgrade(evidence UpgradeEvidence) UpgradeVerdict
-	JudgeAuthoritative(guards AuthoritativeGuards, pin sessionpin.Pin, pinFound bool, fresh router.Decision, inputTokens int) AuthoritativeVerdict
-	SlidingThresholdServes(req router.Request, pin sessionpin.Pin, fresh router.Decision) SlidingThreshold
 	EffortHysteresisHold(fresh router.Decision, prevServedModel, chosenModel, chosenEffort string) string
 	AppendEffortHysteresisReason(reason string) string
-	FreshIsMoreExpensive(stayModel, freshModel string, inputTokens int) bool
+	FreshIsMoreExpensive(stayPin sessionpin.Pin, fresh router.Decision, inputTokens int) bool
 }
 
 type CostGate interface {
@@ -39,15 +34,18 @@ type CostGate interface {
 }
 
 type CostGateServe struct {
-	Decision             router.Decision
-	Planner              planner.Decision
-	Sticky               bool
-	StayModel            string
-	ChallengerEffort     string
-	HeldEffort           string
-	PinTier              string
-	UpgradeConfidence    float64
-	UpgradeConfidenceLow bool
+	Decision               router.Decision
+	Planner                planner.Decision
+	Sticky                 bool
+	StayModel              string
+	ChallengerEffort       string
+	HeldEffort             string
+	PinTier                string
+	UpgradeConfidence      float64
+	UpgradeConfidenceLow   bool
+	DowngradeConfidence    float64
+	DowngradeConfidenceLow bool
+	DowngradeVotes         int
 }
 
 type StrategyPorts struct {

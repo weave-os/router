@@ -28,6 +28,7 @@ type chatResponsesPreludeDeps struct {
 	marker                  string
 	notice                  translate.RouterNotice
 	stream                  bool
+	firstRouted             bool
 	log                     *slog.Logger
 }
 
@@ -87,7 +88,7 @@ func (p *chatResponsesPrelude) selectProtocol(ctx context.Context, d chatRespons
 		promotedToResponses: promotedToResponses,
 	}
 	initialNativeResponses = p.responseSwitch.nativeRequest && d.decision.Provider == providers.ProviderOpenAI
-	if footer := d.svc.feedbackFooter(ctx, d.facts.Client.ClientApp, d.turnType, d.footerEchoed); p.isResponses && footer != "" {
+	if footer := combineFirstRoutedFooter(d.firstRouted, d.svc.feedbackFooter(ctx, d.facts.Client.ClientApp, d.turnType, d.footerEchoed)); p.isResponses && footer != "" {
 		p.responsesWriter.SetFooterText(footer)
 	}
 	responsesPreludeWillEmit = d.stream && !initialNativeResponses && (d.bindingCount <= 1 || d.marker != "")
@@ -106,7 +107,7 @@ func (p *chatResponsesPrelude) wrapResponsesNotice(ctx context.Context, d chatRe
 	rw.WrapInner(func(inner http.ResponseWriter) http.ResponseWriter {
 		p.responsesPreludeBuf = newPreludeBuffer(inner)
 		preludeNotice := d.notice
-		if initialNativeResponses && !requestcontext.SupportsResponsesTerminalSurfaces(d.facts.Client.ClientApp) {
+		if initialNativeResponses && !d.firstRouted && !requestcontext.SupportsResponsesTerminalSurfaces(d.facts.Client.ClientApp) {
 			preludeNotice.Text = ""
 		}
 		noticeSink, prepareErr := p.responsesNotices.prepare(ctx, p.responsesPreludeBuf, p.responsesPreludeBuf, translate.FormatOpenAIResponses, d.stream, preludeNotice)
@@ -124,8 +125,8 @@ func (p *chatResponsesPrelude) wrapResponsesNotice(ctx context.Context, d chatRe
 
 func (p *chatResponsesPrelude) startResponses(ctx context.Context, d chatResponsesPreludeDeps, initialNativeResponses, responsesPreludeWillEmit bool) error {
 	if initialNativeResponses {
-		p.responseSwitch.native(requestcontext.SupportsResponsesTerminalSurfaces(d.facts.Client.ClientApp) &&
-			(d.marker != "" || d.svc.feedbackFooter(ctx, d.facts.Client.ClientApp, d.turnType, d.footerEchoed) != ""))
+		p.responseSwitch.native(d.firstRouted || (requestcontext.SupportsResponsesTerminalSurfaces(d.facts.Client.ClientApp) &&
+			(d.marker != "" || d.svc.feedbackFooter(ctx, d.facts.Client.ClientApp, d.turnType, d.footerEchoed) != "")))
 	}
 	if !responsesPreludeWillEmit {
 		return nil

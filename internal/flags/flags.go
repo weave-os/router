@@ -69,23 +69,6 @@ const (
 	KindString Kind = "string"
 )
 
-type AuthoritativeUpgradePolicy string
-
-const (
-	AuthoritativeUpgradePolicyScore AuthoritativeUpgradePolicy = "score"
-	AuthoritativeUpgradePolicyOff   AuthoritativeUpgradePolicy = "off"
-)
-
-func ParseAuthoritativeUpgradePolicy(raw string) (AuthoritativeUpgradePolicy, error) {
-	policy := AuthoritativeUpgradePolicy(raw)
-	switch policy {
-	case AuthoritativeUpgradePolicyScore, AuthoritativeUpgradePolicyOff:
-		return policy, nil
-	default:
-		return "", fmt.Errorf("authoritative upgrade policy must be score or off, got %q", raw)
-	}
-}
-
 type EarlyStopRedoMode string
 
 const (
@@ -116,17 +99,10 @@ const (
 	KeyTurnSignalCapture                    Key = "turn_signal_capture_enabled"
 	KeyPlannerEnabled                       Key = "planner_enabled"
 	KeyScoreToolResultTurns                 Key = "score_tool_result_turns"
-	KeyHMMToolResultHold                    Key = "hmm_tool_result_hold"
 	KeyPrefixTrimFreeSwitch                 Key = "prefix_trim_free_switch"
-	KeyAuthoritativeUpgradeGate             Key = "authoritative_upgrade_gate"
-	KeyAuthoritativeUpgradePolicy           Key = "authoritative_upgrade_policy"
-	KeyAuthoritativeUpgradeVotes            Key = "authoritative_upgrade_votes"
 	KeyAuthoritativeDowngradeGate           Key = "authoritative_downgrade_gate"
-	KeyAuthoritativeUpgradeSlidingThreshold Key = "authoritative_upgrade_sliding_threshold"
 	KeyHMMDowngradeHysteresisTurns          Key = "hmm_downgrade_hysteresis_turns"
-	KeyHMMDowngradeHysteresisShadowTurns    Key = "hmm_downgrade_hysteresis_shadow_turns"
 	KeySwitchDecideShadow                   Key = "switch_decide_shadow"
-	KeyAuthorityCacheShadow                 Key = "authority_cache_shadow"
 	KeyAgreementShadowEpoch                 Key = "agreement_shadow_epoch"
 	KeyRecipeShadow                         Key = "recipe_shadow"
 	KeySiblingFailover                      Key = "sibling_failover"
@@ -249,7 +225,7 @@ func ValidateOverrides(o Overrides) error {
 				return fmt.Errorf("%w: %q must be between 0 and 100, got %d", ErrInvalidValue, key, value)
 			}
 		}
-		if (key == KeyAuthoritativeUpgradeVotes || key == KeyAgreementShadowEpoch) && value < 0 {
+		if key == KeyAgreementShadowEpoch && value < 0 {
 			return fmt.Errorf("%w: %q must be nonnegative, got %d", ErrInvalidValue, key, value)
 		}
 		if key == KeyRateLimitCooldownSeconds && value < 1 {
@@ -267,13 +243,6 @@ func ValidateOverrides(o Overrides) error {
 		}
 		if key == KeyCyberRefusalFallback && strings.TrimSpace(value) == "" {
 			return fmt.Errorf("%w: %q cannot be empty", ErrInvalidValue, key)
-		}
-		if key == KeyAuthoritativeUpgradePolicy {
-			switch AuthoritativeUpgradePolicy(value) {
-			case AuthoritativeUpgradePolicyScore, AuthoritativeUpgradePolicyOff:
-			default:
-				return fmt.Errorf("%w: %q must be score or off, got %q", ErrInvalidValue, key, value)
-			}
 		}
 	}
 	return validateFeatureOverrides(o)

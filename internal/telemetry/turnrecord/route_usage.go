@@ -92,7 +92,11 @@ func BuildRouteUsageParams(in RouteUsageParamsInput) (InsertTelemetryParams, boo
 	servedModel, _ := armid.SplitEffort(in.Usage.ServedModel)
 	baselineModel := cmp.Or(tel.BaselineModel, tel.RequestedModel)
 	reqPricing, _ := catalog.PrimaryPriceFor(baselineModel)
-	actPricing, _ := catalog.PrimaryPriceFor(servedModel)
+	actPricing, ok := catalog.PriceFor(in.ServedProvider, servedModel)
+	if !ok {
+		actPricing, _ = catalog.PrimaryPriceFor(servedModel)
+		actPricing = actPricing.WithoutInferenceGeoPremium()
+	}
 	usageModifiers := catalog.UsageModifiers{
 		CacheCreation1h: in.Report.CacheCreation1hInputTokens,
 		InferenceGeo:    catalog.InferenceGeo(in.Report.InferenceGeo),
