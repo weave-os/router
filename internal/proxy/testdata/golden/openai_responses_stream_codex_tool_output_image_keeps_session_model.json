@@ -550,7 +550,8 @@
             "ModelCaches": {
               "gpt-5.6-sol": {
                 "MessageCount": 1,
-                "PromptTokens": 12
+                "PromptTokens": 12,
+                "ServedProvider": "openai"
               }
             },
             "PolicyGroup": "golden-group",
@@ -897,7 +898,8 @@
             "ModelCaches": {
               "gpt-5.6-sol": {
                 "MessageCount": 3,
-                "PromptTokens": 12
+                "PromptTokens": 12,
+                "ServedProvider": "openai"
               }
             },
             "PolicyGroup": "golden-group",
