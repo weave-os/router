@@ -129,6 +129,7 @@ func TestAnthropicSameFormat_KeepsPatternKeyInsideToolSchemaDataValues(t *testin
 			"query":{
 				"type":"object",
 				"const":{"pattern":"TODO"},
+				"example":{"pattern":"TODO","path":"src"},
 				"examples":[{"pattern":"TODO"}]
 			}
 		}

@@ -2,7 +2,7 @@ package translate
 
 func sanitizeAnthropicSchemaKeyword(keyword string, value any) any {
 	switch keyword {
-	case "default", "examples", "enum", "const":
+	case "default", "example", "examples", "enum", "const":
 		return value
 	case "properties", "patternProperties", "$defs", "definitions", "dependentSchemas", "dependencies", "dependentRequired":
 		return sanitizeAnthropicNamedSchemas(value)
