@@ -727,33 +727,30 @@ func TestTurnLoop_HandoverIgnoresInboundAPIKeyOnRouterKeyedRequest(t *testing.T)
 	assert.Equal(t, "claude-haiku-4-5", rec.Header().Get(requestcontext.HeaderRouterModel))
 }
 
-// If the request is BYOK for a different provider than the summarizer's,
-// summarizing would route prior conversation through the platform account —
-// skip it and pass full history through unchanged.
-func TestTurnLoop_HandoverSkippedWhenClientCredsCrossProvider(t *testing.T) {
+func TestTurnLoop_HandoverIgnoresInboundCrossProviderKeyOnRouterKeyedRequest(t *testing.T) {
 	store := newFakePinStore()
 	store.hasPin = true
 	store.pin = sessionpin.Pin{
-		Provider:        providers.ProviderOpenAI,
-		Model:           "gpt-5",
+		Provider:        providers.ProviderAnthropic,
+		Model:           "claude-opus-4-7",
 		Reason:          "cluster:v0.2",
 		PinnedUntil:     time.Now().Add(time.Hour),
 		LastInputTokens: 5000,
 		LastTurnEndedAt: time.Now().Add(-30 * time.Second),
 	}
 	fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-haiku-4-5", Reason: "cluster:v0.2"}}
-	sz := &fakeSummarizer{summary: "Should not be invoked."}
+	sz := &fakeSummarizer{summary: "Prior conversation summary."}
 	svc := newPinSvc(fr, store).WithSummarizer(sz)
 
 	ctx := authedCtx(uuid.New().String())
 	rec := httptest.NewRecorder()
 	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
-	// Client-supplied OpenAI key — does NOT match the Anthropic summarizer.
 	httpReq.Header.Set("Authorization", "Bearer sk-customer-openai-key")
 	require.NoError(t, svc.ProxyMessages(ctx, largeBody(t), rec, httpReq))
 
-	assert.Equal(t, int32(0), sz.calls.Load(), "summarizer must NOT run when client creds are for a different provider than the summarizer")
-	assert.Equal(t, "claude-haiku-4-5", rec.Header().Get(requestcontext.HeaderRouterModel), "switch must still happen with full history passed through")
+	assert.Equal(t, int32(1), sz.calls.Load(), "an inbound key the router-keyed turn never uses must not skip the deployment-keyed summary")
+	assert.Nil(t, sz.creds.Load(), "the summary must not be dispatched on the caller's inbound OpenAI key")
+	assert.Equal(t, "claude-haiku-4-5", rec.Header().Get(requestcontext.HeaderRouterModel))
 }
 
 func TestTurnLoop_HandoverSummarizesOnStoredBYOKKeyForSummarizerProvider(t *testing.T) {

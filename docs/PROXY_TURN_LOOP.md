@@ -129,10 +129,10 @@ without matching summarizer credentials skips summarization and keeps the full
 (or client-compacted) history, so a tenant's history never reaches the
 summarizer on the deployment key. Claude subscription OAuth tokens cannot fund
 the synthetic summarizer call and are ignored for it. A request authenticated
-with a router key never summarizes on an inbound provider API key, as on the
-main dispatch path: the summarizer uses the installation's BYOK key for its
-provider or the deployment key, and the inbound key alone does not make the
-request client-keyed.
+with a router key ignores an inbound provider API key here, as the main
+dispatch path does: the summarizer never runs on that key, and the key alone
+does not make the request client-keyed, so the rules above apply as if it
+were absent.
 
 The guard is pinned by
 `TestTurnLoop_HandoverSkippedWhenStoredBYOKKeyIsForAnotherProvider`.
