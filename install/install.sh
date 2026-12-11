@@ -8087,7 +8087,7 @@ EXT
 }
 
 write_desktop_shim_config() {
-  local key="$1" email="${2:-}" name="${3:-}" tmp
+  local key="$1" email="$2" user_name="$3" tmp
   tmp="$(mktemp "$desktop_shim_dir/config.json.XXXXXX")"
   chmod 600 "$tmp"
   jq -n \
@@ -8097,10 +8097,10 @@ write_desktop_shim_config() {
     --arg cert "$desktop_shim_dir/leaf.pem" \
     --arg cert_key "$desktop_shim_dir/leaf-key.pem" \
     --arg email "$email" \
-    --arg name "$name" \
+    --arg user_name "$user_name" \
     '{listen_host: "127.0.0.1", listen_port: $port, router_base_url: $base, router_key: $key, cert_file: $cert, key_file: $cert_key}
      | (if $email != "" then . + {user_email: $email} else . end)
-     | (if $name  != "" then . + {user_name:  $name } else . end)' >"$tmp"
+     | (if $user_name != "" then . + {user_name: $user_name} else . end)' >"$tmp"
   mv "$tmp" "$desktop_shim_config"
 }
 

@@ -338,23 +338,24 @@ test("desktop shim", async (t) => {
     res.resume();
   });
 
-  await t.test("routed requests omit user identity headers when unset or blank", async () => {
+  await t.test("routed requests omit user identity headers when unset, blank, or invalid for HTTP headers", async () => {
     const blankConfig = path.join(work, "blank-identity.json");
     fs.writeFileSync(blankConfig, JSON.stringify({
       ...JSON.parse(fs.readFileSync(configFile, "utf8")),
       user_email: "   ",
-      user_name: "",
+      user_name: "田中",
     }));
     const blankProxy = shim.start(shim.loadConfig(blankConfig));
     await once(blankProxy, "listening");
     t.after(() => blankProxy.close());
 
-    await viaProxy(blankProxy.address().port, ca, {
+    const { res } = await viaProxy(blankProxy.address().port, ca, {
       method: "POST",
       reqPath: "/v1/messages",
       headers: { "user-agent": CODE_TAB_USER_AGENT },
       body: "{}",
     });
+    assert.equal(res.statusCode, 200);
     const req = router.seen.at(-1);
     assert.equal(req.headers["x-weave-user-email"], undefined);
     assert.equal(req.headers["x-weave-user-name"], undefined);
@@ -372,7 +373,6 @@ test("desktop shim", async (t) => {
     t.after(() => idProxy.close());
     const idPort = idProxy.address().port;
 
-    // Attached when missing on routed /v1/messages.
     await viaProxy(idPort, ca, {
       method: "POST",
       reqPath: "/v1/messages",
@@ -383,7 +383,6 @@ test("desktop shim", async (t) => {
     assert.equal(attached.headers["x-weave-user-email"], "dev@example.com");
     assert.equal(attached.headers["x-weave-user-name"], "Ada Lovelace");
 
-    // Existing headers on the incoming request are preserved, not overwritten.
     await viaProxy(idPort, ca, {
       method: "POST",
       reqPath: "/v1/messages",

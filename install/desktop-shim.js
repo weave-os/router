@@ -38,6 +38,18 @@ const HOP_BY_HOP = new Set([
   "upgrade",
 ]);
 
+function validHeaderValue(headerName, value) {
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  try {
+    http.validateHeaderValue(headerName, trimmed);
+    return trimmed;
+  } catch {
+    return "";
+  }
+}
+
 function loadConfig(file) {
   const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
   for (const field of ["router_base_url", "cert_file", "key_file"]) {
@@ -51,8 +63,8 @@ function loadConfig(file) {
     port: Number(parsed.listen_port ?? 47821),
     router: new URL(parsed.router_base_url),
     routerKey: typeof parsed.router_key === "string" ? parsed.router_key : "",
-    userEmail: typeof parsed.user_email === "string" ? parsed.user_email.trim() : "",
-    userName: typeof parsed.user_name === "string" ? parsed.user_name.trim() : "",
+    userEmail: validHeaderValue(USER_EMAIL_HEADER, parsed.user_email),
+    userName: validHeaderValue(USER_NAME_HEADER, parsed.user_name),
     reportTimeoutMs: Number(parsed.report_timeout_ms ?? 5000),
     anthropic: new URL(parsed.anthropic_origin || `https://${INTERCEPT_HOST}`),
     cert: fs.readFileSync(parsed.cert_file),
@@ -150,9 +162,7 @@ function reportConnected(cfg) {
 }
 
 function hasHeaderValue(value) {
-  if (typeof value === "string") return value.trim() !== "";
-  if (Array.isArray(value)) return value.some((v) => typeof v === "string" && v.trim() !== "");
-  return false;
+  return typeof value === "string" && value.trim() !== "";
 }
 
 function forward(cfg, req, res) {

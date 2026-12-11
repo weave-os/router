@@ -155,7 +155,6 @@ run env WEAVE_SETUP_IDENTITY_RESOLVED=1 WEAVE_SETUP_SHARED_EMAIL="" bash "$insta
 [ "$(jq 'has("user_email")' "$config")" = "false" ] || fail "opt-out re-install did not clear user_email"
 [ "$(jq 'has("user_name")' "$config")" = "false" ] || fail "opt-out re-install did not clear user_name"
 
-# Fresh install with no email omits both identity fields.
 anon_home="$work/anon-home"
 mkdir -p "$anon_home"
 run env HOME="$anon_home" WEAVE_ROUTER_KEY=rk_anon_test bash "$installer" --claude-desktop --non-interactive --base-url http://127.0.0.1:9 >/dev/null 2>&1 || fail "anonymous install failed"
