@@ -446,27 +446,15 @@ func (c *Client) Passthrough(ctx context.Context, prep providers.PreparedRequest
 	}
 	defer func() { _ = resp.Body.Close() }()
 
+	// Passthrough is a one-shot relay to a named provider: its only
+	// production caller (PassthroughToNamedProvider) has no failover loop,
+	// and the metadata handlers rely on the upstream status, headers and
+	// body reaching the client. Relay the error here; routed inference
+	// goes through Proxy, which buffers errors for failover instead.
 	if resp.StatusCode >= 400 {
-		bufBody, totalRead, _ := httputil.ReadCapped(resp.Body, providers.MaxBufferedErrorBytes)
-		httputil.LogUpstreamStatus(
-			ctx,
-			upstreamErrorLogMessage(passthroughBase != DefaultBaseURL, "Upstream Anthropic returned error status")+" (passthrough)",
-			resp.StatusCode,
-			"upstream_host", upstream.URL.Host,
-			"path", r.URL.Path,
-			"body_preview", httputil.PreviewBytes(bufBody),
-			"body_total_bytes", totalRead,
-		)
-		errHeaders := http.Header{}
-		providers.CopyUpstreamHeaders(httputil.HeaderCapture{H: errHeaders}, resp)
-		return &providers.UpstreamErrorResponse{
-			Status:     resp.StatusCode,
-			Headers:    errHeaders,
-			Body:       bufBody,
-			BodyBytes:  totalRead,
-			BodyCapped: totalRead > int64(len(bufBody)),
-			Rejection:  classifyRejection(resp.StatusCode, bufBody, prep.Body, prep.Body),
-		}
+		providers.CopyUpstreamHeaders(w, resp)
+		w.WriteHeader(resp.StatusCode)
+		return httputil.WritePassthroughError(ctx, w, resp, nil, nil, upstreamErrorLogMessage(passthroughBase != DefaultBaseURL, "Upstream Anthropic returned error status")+" (passthrough)", "upstream_host", upstream.URL.Host, "path", r.URL.Path)
 	}
 
 	providers.CopyUpstreamHeaders(w, resp)

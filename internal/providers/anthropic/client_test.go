@@ -699,16 +699,18 @@ func TestPassthrough_ErrorStatusLogsThroughContextLogger(t *testing.T) {
 	clientReq := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages/count_tokens", strings.NewReader(`{}`))
 	prep := providers.PreparedRequest{Body: []byte(`{}`), Headers: make(http.Header)}
 
-	rec := httptest.NewRecorder()
-	err := anthropic.NewClient("test-key", upstream.URL).Passthrough(ctx, prep, rec, clientReq)
+	err := anthropic.NewClient("test-key", upstream.URL).Passthrough(ctx, prep, httptest.NewRecorder(), clientReq)
 
-	var statusErr *providers.UpstreamErrorResponse
+	var statusErr *providers.UpstreamStatusError
 	require.ErrorAs(t, err, &statusErr)
 	assert.Contains(t, logs.String(), `"request_id":"req-bound"`)
 	assert.Contains(t, logs.String(), `"status":400`)
 }
 
-func TestPassthrough_BuffersUpstream4xx(t *testing.T) {
+// Passthrough is a one-shot relay: an upstream error must reach the client
+// writer verbatim (status, headers, body). Routed inference failover lives
+// in Proxy, which buffers its errors instead.
+func TestPassthrough_RelaysUpstreamError(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("x-upstream-marker", "present")
 		w.WriteHeader(http.StatusBadRequest)
@@ -722,13 +724,12 @@ func TestPassthrough_BuffersUpstream4xx(t *testing.T) {
 
 	err := anthropic.NewClient("test-key", upstream.URL).Passthrough(context.Background(), prep, rec, clientReq)
 
-	var buffered *providers.UpstreamErrorResponse
-	require.ErrorAs(t, err, &buffered, "an upstream error must come back buffered so dispatch can fail over")
-	assert.Equal(t, http.StatusBadRequest, buffered.Status)
-	assert.Equal(t, "present", buffered.Headers.Get("x-upstream-marker"))
-	assert.Contains(t, string(buffered.Body), "bad input")
-	assert.Empty(t, rec.Body.String(), "nothing reaches the client writer on an upstream error")
-	assert.Equal(t, http.StatusOK, rec.Code, "the client writer stays uncommitted")
+	var statusErr *providers.UpstreamStatusError
+	require.ErrorAs(t, err, &statusErr)
+	assert.Equal(t, http.StatusBadRequest, statusErr.Status)
+	assert.Equal(t, http.StatusBadRequest, rec.Code, "the upstream status reaches the client")
+	assert.Equal(t, "present", rec.Header().Get("x-upstream-marker"), "upstream headers reach the client")
+	assert.Contains(t, rec.Body.String(), "bad input", "the upstream error body reaches the client")
 }
 
 func TestProxy_BYOKModelAliasOverridesCatalogModelIDMap(t *testing.T) {
