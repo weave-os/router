@@ -74,7 +74,13 @@ func TestAIMLAPIBindingsDoNotChangeExistingRouting(t *testing.T) {
 			continue
 		}
 		bound++
-		assert.Equalf(t, len(m.Providers)-1, idx, "%s: AI/ML API binding must stay last", m.ID)
+		// The AI/ML API binding stays behind every inline binding. Only the
+		// Concentrate overlay, appended by the catalog composition after the
+		// inline rows, may follow it.
+		for _, b := range m.Providers[idx+1:] {
+			assert.Containsf(t, []string{providers.ProviderConcentrate, providers.ProviderConcentrateAnthropic}, b.Provider,
+				"%s: only Concentrate overlay bindings may follow AI/ML API, found %q", m.ID, b.Provider)
+		}
 
 		without, ok := catalog.ResolveBinding(m.ID, others)
 		require.Truef(t, ok, "%s resolves without AI/ML API", m.ID)
