@@ -153,18 +153,36 @@ HOME="$explicit_env_home" XDG_CACHE_HOME="$explicit_env_home/.cache" PATH="$test
 check "non-interactive install honours WEAVE_USER_EMAIL" \
   "$(installed_email "$explicit_env_home/.claude/settings.json")" "env@example.invalid"
 
-if command -v setsid >/dev/null 2>&1; then
+run_no_tty() {
+  if command -v setsid >/dev/null 2>&1; then
+    setsid -w "$@"
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:], start_new_session=True).returncode)' "$@"
+  else
+    return 125
+  fi
+}
+
+if command -v setsid >/dev/null 2>&1 || command -v python3 >/dev/null 2>&1; then
   no_tty_home="$work/no-tty"; mkdir -p "$no_tty_home"
   HOME="$no_tty_home" git config --global user.email "dev@example.invalid"
-  HOME="$no_tty_home" XDG_CACHE_HOME="$no_tty_home/.cache" PATH="$test_path" NO_COLOR=1 \
+  no_tty_out="$(HOME="$no_tty_home" XDG_CACHE_HOME="$no_tty_home/.cache" PATH="$test_path" NO_COLOR=1 \
     WEAVE_ROUTER_KEY="rk_no_tty" \
-    setsid -w bash "$installer" --claude --scope user --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1
+    run_no_tty bash "$installer" --base-url http://127.0.0.1:9 </dev/null 2>&1)"
+  no_tty_rc=$?
+  check "unopenable tty install succeeds without --claude or --scope" "$no_tty_rc" 0
   check "unopenable tty install writes the key" \
     "$(installed_key "$no_tty_home/.claude/settings.json")" "rk_no_tty"
   check "unopenable tty install ignores git email" \
     "$(installed_email "$no_tty_home/.claude/settings.json")" ""
+  check "unopenable tty install skips target prompt" \
+    "$(grep -Fq "Install target:" <<<"$no_tty_out" && echo yes || echo no)" "no"
+  check "unopenable tty install skips scope prompt" \
+    "$(grep -Fq "Install scope:" <<<"$no_tty_out" && echo yes || echo no)" "no"
+  check "unopenable tty install avoids /dev/tty errors" \
+    "$(grep -Fq "/dev/tty" <<<"$no_tty_out" && echo yes || echo no)" "no"
 else
-  echo "  skip unopenable tty email case (setsid unavailable)"
+  echo "  skip unopenable tty cases (setsid and python3 unavailable)"
 fi
 
 # --rotate-key deliberately skips read-back. With no env and no tty there is

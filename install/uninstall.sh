@@ -164,6 +164,10 @@ warn() { printf "\033[33mwarning:\033[0m %s\n" "$*" >&2; }
 info() { printf "\033[36m==>\033[0m %s\n" "$*"; }
 ok()   { printf "\033[32m✓\033[0m %s\n" "$*"; }
 
+# tty_openable succeeds only when /dev/tty can actually be opened. A readable
+# device node is not enough without a controlling terminal.
+tty_openable() { ( : </dev/tty ) 2>/dev/null; }
+
 # Refuse to write/delete through a symlink. Project scope reads paths from the
 # user's git repo; a hostile checkout could ship `.claude/settings.json` (or
 # `.claude/cc-statusline.sh`) as a symlink to e.g. `~/.ssh/authorized_keys`,
@@ -878,7 +882,7 @@ if [ "$target" = "opencode" ]; then
   else
     # Project scope: same prompt + git-root fallback as install.sh.
     project_dir=""
-    if [ "$scope_explicit" = "false" ] && [ -r /dev/tty ]; then
+    if [ "$scope_explicit" = "false" ] && tty_openable; then
       default_project_dir="$(pwd)"
       printf "Project directory to uninstall from [default: %s]: " "$default_project_dir"
       read -r project_dir_choice </dev/tty || project_dir_choice=""
@@ -1208,7 +1212,7 @@ if [ "$target" = "pi" ]; then
   else
     # Project scope: same prompt + git-root fallback as the opencode path.
     project_dir=""
-    if [ "$scope_explicit" = "false" ] && [ -r /dev/tty ]; then
+    if [ "$scope_explicit" = "false" ] && tty_openable; then
       default_project_dir="$(pwd)"
       printf "Project directory to uninstall from [default: %s]: " "$default_project_dir"
       read -r project_dir_choice </dev/tty || project_dir_choice=""
@@ -1319,7 +1323,7 @@ if [ "$target" = "codex" ]; then
   else
     # Project scope: same prompt + git-root fallback as install.sh.
     project_dir=""
-    if [ "$scope_explicit" = "false" ] && [ -r /dev/tty ]; then
+    if [ "$scope_explicit" = "false" ] && tty_openable; then
       default_project_dir="$(pwd)"
       printf "Project directory to uninstall from [default: %s]: " "$default_project_dir"
       read -r project_dir_choice </dev/tty || project_dir_choice=""
@@ -1516,7 +1520,7 @@ else
   # scope_explicit is false (interactive install path); explicit --scope project
   # uses the git root of CWD with no prompt.
   project_dir=""
-  if [ "$scope_explicit" = "false" ] && [ -r /dev/tty ]; then
+  if [ "$scope_explicit" = "false" ] && tty_openable; then
     default_project_dir="$(pwd)"
     printf "Project directory to uninstall from [default: %s]: " "$default_project_dir"
     read -r project_dir_choice </dev/tty || project_dir_choice=""

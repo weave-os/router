@@ -107,6 +107,27 @@ out="$(install "$work/bad-key" 401 WEAVE_ROUTER_KEY=rk_secret_401 -- --claude)"
 check "a 401 says the key was not recognized" has "$out" "not working yet: the router did not recognize this key"
 check "a 401 suggests --rotate-key" has "$out" "npx @weave-os/router --claude --rotate-key"
 
+run_no_tty() {
+  if command -v setsid >/dev/null 2>&1; then
+    setsid -w "$@"
+  else
+    python3 -c 'import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:], start_new_session=True).returncode)' "$@"
+  fi
+}
+
+if command -v setsid >/dev/null 2>&1 || command -v python3 >/dev/null 2>&1; then
+  stale_home="$work/stale-disk-no-tty"
+  install "$stale_home" 200 WEAVE_ROUTER_KEY=rk_stale_disk -- --claude >/dev/null
+  out="$(HOME="$stale_home" XDG_CACHE_HOME="$stale_home/.cache" TMPDIR="$work/tmp" PATH="$test_path" NO_COLOR=1 \
+    FAKE_VALIDATE_STATUS=401 \
+    run_no_tty bash "$installer" --claude --scope user --base-url http://127.0.0.1:9 </dev/null 2>&1)"
+  stale_rc=$?
+  check "a rejected disk key exits cleanly when /dev/tty cannot be opened" test "$stale_rc" -eq 0
+  check "a rejected disk key does not prompt when /dev/tty cannot be opened" lacks "$out" "Paste your key here"
+  check "a rejected disk key avoids /dev/tty errors without a controlling tty" lacks "$out" "/dev/tty"
+  check "a rejected disk key still reports the rejection verdict" has "$out" "not working yet: the router did not recognize this key"
+fi
+
 install "$work/bad-key-scripted" 401 WEAVE_ROUTER_KEY=rk_secret_401 -- --claude --non-interactive >/dev/null
 check "a rejected key fails a non-interactive install" test $? -eq 3
 install "$work/wrong-fleet-scripted" 403 WEAVE_ROUTER_KEY=rk_secret_403 -- --codex --non-interactive >/dev/null

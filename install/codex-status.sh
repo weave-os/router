@@ -228,8 +228,10 @@ emit_title() {
   esac
   if [ -n "${WEAVE_CODEX_STATUS_TITLE_FILE:-}" ]; then
     printf '%s\n' "$title" >"$WEAVE_CODEX_STATUS_TITLE_FILE"
-  elif { [ -t 2 ] || [ "${async_title_enabled:-0}" = "1" ]; } && [ -w /dev/tty ]; then
-    printf '\033]0;%s\007' "$title" >/dev/tty
+  elif [ -t 2 ] || [ "${async_title_enabled:-0}" = "1" ]; then
+    # Group the redirect so shell-level /dev/tty open errors (ENXIO without a
+    # controlling terminal) are suppressed instead of aborting under set -e.
+    { printf '\033]0;%s\007' "$title" >/dev/tty; } 2>/dev/null || true
   fi
   return 0
 }
