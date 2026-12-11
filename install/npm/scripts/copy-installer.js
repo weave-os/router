@@ -25,10 +25,14 @@ function gitValue(args) {
     return "";
   }
 }
-const buildInfo = {
-  commit: gitValue(["rev-parse", "--short", "HEAD"]),
-  builtAt: gitValue(["show", "-s", "--format=%cs", "HEAD"]),
-};
+// Only stamp when git actually tracks the installer at its canonical path.
+// `-C repoRoot` alone proves nothing under a contaminated GIT_DIR/GIT_WORK_TREE
+// (e.g. a pack in a wrapper checkout), which would otherwise bake a foreign
+// commit into the tarball.
+const ownsInstaller = gitValue(["ls-files", "--error-unmatch", "--full-name", "--", "install/npm/package.json"]) === "install/npm/package.json";
+const buildInfo = ownsInstaller
+  ? { commit: gitValue(["rev-parse", "--short", "HEAD"]), builtAt: gitValue(["show", "-s", "--format=%cs", "HEAD"]) }
+  : { commit: "", builtAt: "" };
 writeFileSync(path.join(root, "build-info.json"), `${JSON.stringify(buildInfo, null, 2)}\n`);
 console.log(`Wrote build-info.json (${buildInfo.commit || "unknown"} ${buildInfo.builtAt || "unknown"}).`);
 

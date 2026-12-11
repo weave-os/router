@@ -51,6 +51,16 @@ short_out="$(HOME="$work/home" PATH="$fake_bin:$PATH" NO_COLOR=1 \
   bash "$installer" -V </dev/null 2>/dev/null)"
 check "-V is an alias for --version" "$out" "$short_out"
 
+# `--version` must short-circuit before the uninstall delegation, which fetches
+# uninstall.sh over the network. The fake curl above fails loudly, so a network
+# attempt here shows up as stderr noise / a non-zero exit rather than a crash.
+combined_out="$(HOME="$work/home" PATH="$fake_bin:$PATH" NO_COLOR=1 \
+  WEAVE_ROUTER_NPM_VERSION="$package_version" WEAVE_ROUTER_NPM_COMMIT="abc1234" WEAVE_ROUTER_NPM_BUILT="2026-12-11" \
+  bash "$installer" --version --uninstall </dev/null 2>"$work/combined_err")"
+check "--version before --uninstall still prints the line" \
+  "@weave-os/router $package_version (abc1234 2026-12-11)" "$combined_out"
+check "--version --uninstall never reaches the network" "" "$(cat "$work/combined_err")"
+
 # With no env handoff the stamp comes from build-info.json beside the script,
 # then from git in the checkout. This checkout has no build-info.json, so it
 # must fall back to the repo's own HEAD (the test runs inside the git tree).
@@ -74,6 +84,31 @@ piped_out="$(cat "$installer" | env -u WEAVE_ROUTER_NPM_VERSION -u WEAVE_ROUTER_
   HOME="$work/pipe" NO_COLOR=1 bash -s -- --version 2>/dev/null || true)"
 check "a piped curl|sh copy prints no git stamp" \
   "@weave-os/router unknown" "$piped_out"
+
+# A copy saved into a host project must not borrow that project's identity: its
+# package.json names another package, and its git repo owns neither the
+# installer nor this module, so both the version and the stamp degrade rather
+# than reporting the host's name/hash.
+host="$work/hostproject"
+mkdir -p "$host"
+printf '{"name":"some-other-project","version":"9.9.9"}\n' >"$host/package.json"
+git -C "$host" init -q
+git -C "$host" add package.json
+git -C "$host" -c user.email=t@t -c user.name=t commit -qm host
+cp "$installer" "$host/install.sh"
+host_out="$(cd "$host" && env -u WEAVE_ROUTER_NPM_VERSION -u WEAVE_ROUTER_NPM_COMMIT -u WEAVE_ROUTER_NPM_BUILT \
+  HOME="$work/hosthome" NO_COLOR=1 bash install.sh --version </dev/null 2>/dev/null)"
+check "a copy inside a host project reports neither its version nor its git" \
+  "@weave-os/router unknown" "$host_out"
+
+# Even when GIT_DIR/GIT_WORK_TREE point at a foreign checkout, a copy that the
+# repo does not own must not report that checkout's HEAD (the canonical-path
+# guard). Pin it: the pointed-at repo resolves, but the stamp still drops.
+contaminated_out="$(cd "$host" && env -u WEAVE_ROUTER_NPM_VERSION -u WEAVE_ROUTER_NPM_COMMIT -u WEAVE_ROUTER_NPM_BUILT \
+  GIT_DIR="$host/.git" GIT_WORK_TREE="$host" HOME="$work/hosthome" NO_COLOR=1 \
+  bash install.sh --version </dev/null 2>/dev/null)"
+check "a contaminated GIT_DIR still yields no foreign stamp" \
+  "@weave-os/router unknown" "$contaminated_out"
 
 # No key or prompt may be required: an empty HOME with no WEAVE_ROUTER_KEY and
 # stdin closed still succeeds.

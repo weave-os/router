@@ -1,6 +1,7 @@
 // Cover the `--version` / `-V` line shared by bin.js, windows.js and
-// install.sh: the format a published tarball prints, the build-info.json
-// precedence, and that the flag is answered before any install/network path.
+// install.sh: the format a published tarball prints, the git-vs-build-info
+// precedence, the git-ownership guard, and that the flag is answered before
+// any install/network path.
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
@@ -55,9 +56,8 @@ test("a copy with no stamp falls back to `<name> <version>`", () => {
   }
 });
 
-// build-info.json wins over git: a published tarball must report the commit it
-// was packed from, not whatever repo happens to contain it.
-test("build-info.json supplies the stamp when present", () => {
+// A published tarball has no git, so it reports the packed build-info.json.
+test("build-info.json supplies the stamp when git is absent", () => {
   const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), "weave-version-"));
   try {
     fs.copyFileSync(path.join(packageDirectory, "package.json"), path.join(sandbox, "package.json"));
@@ -69,6 +69,57 @@ test("build-info.json supplies the stamp when present", () => {
     });
     assert.equal(line, `@weave-os/router ${packageVersion} (deadbee 2025-01-02)`);
   } finally {
+    fs.rmSync(sandbox, { recursive: true, force: true });
+  }
+});
+
+// Build a throwaway repo that genuinely owns version.js, returning its HEAD.
+function ownedCheckout() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "weave-owned-"));
+  fs.copyFileSync(path.join(packageDirectory, "package.json"), path.join(dir, "package.json"));
+  fs.copyFileSync(path.join(packageDirectory, "version.js"), path.join(dir, "version.js"));
+  execFileSync("git", ["init", "-q"], { cwd: dir });
+  execFileSync("git", ["add", "package.json", "version.js"], { cwd: dir });
+  execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"], { cwd: dir });
+  const commit = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: dir, encoding: "utf8" }).trim();
+  const builtAt = execFileSync("git", ["show", "-s", "--format=%cs", "HEAD"], { cwd: dir, encoding: "utf8" }).trim();
+  return { dir, commit, builtAt };
+}
+
+// git wins over a leftover build-info.json: a checkout that moved past the
+// packed revision must report its own HEAD, not the stale pack stamp.
+test("an owned checkout outranks a stale build-info.json", () => {
+  const owned = ownedCheckout();
+  try {
+    fs.writeFileSync(path.join(owned.dir, "build-info.json"), JSON.stringify({ commit: "deadbee", builtAt: "2020-01-01" }));
+    const line = execFileSync(process.execPath, ["-e", "process.stdout.write(require(process.argv[1]).versionLine())", path.join(owned.dir, "version.js")], {
+      encoding: "utf8",
+    });
+    assert.equal(line, `@weave-os/router ${packageVersion} (${owned.commit} ${owned.builtAt})`);
+  } finally {
+    fs.rmSync(owned.dir, { recursive: true, force: true });
+  }
+});
+
+// A copy that git does not own must not borrow a foreign checkout's HEAD, even
+// when GIT_DIR/GIT_WORK_TREE point at one.
+test("a non-owned copy ignores a foreign GIT_DIR", () => {
+  const foreign = fs.mkdtempSync(path.join(os.tmpdir(), "weave-foreign-"));
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), "weave-version-"));
+  try {
+    execFileSync("git", ["init", "-q"], { cwd: foreign });
+    fs.writeFileSync(path.join(foreign, "x.txt"), "x");
+    execFileSync("git", ["add", "x.txt"], { cwd: foreign });
+    execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"], { cwd: foreign });
+    fs.copyFileSync(path.join(packageDirectory, "package.json"), path.join(sandbox, "package.json"));
+    fs.copyFileSync(path.join(packageDirectory, "version.js"), path.join(sandbox, "version.js"));
+    const line = execFileSync(process.execPath, ["-e", "process.stdout.write(require(process.argv[1]).versionLine())", path.join(sandbox, "version.js")], {
+      encoding: "utf8",
+      env: { ...process.env, GIT_DIR: path.join(foreign, ".git"), GIT_WORK_TREE: foreign },
+    });
+    assert.equal(line, `@weave-os/router ${packageVersion}`);
+  } finally {
+    fs.rmSync(foreign, { recursive: true, force: true });
     fs.rmSync(sandbox, { recursive: true, force: true });
   }
 });

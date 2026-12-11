@@ -138,9 +138,9 @@ npm_package_name="${WEAVE_ROUTER_NPM_PACKAGE:-@weave-os/router}"
 # "unknown".
 npm_version="${WEAVE_ROUTER_NPM_VERSION:-}"
 # Build stamp behind `--version`: the short commit and build date the Node
-# wrapper read from build-info.json (written at `npm pack` time). A git
-# checkout has no build-info.json, so these stay empty and the stamp falls back
-# to `git rev-parse` when git is available.
+# wrapper resolved (git in a checkout, else build-info.json from `npm pack`).
+# A `curl | sh` copy has no wrapper, so these stay empty and the stamp is
+# resolved locally by installer_build_stamp.
 npm_commit="${WEAVE_ROUTER_NPM_COMMIT:-}"
 npm_built="${WEAVE_ROUTER_NPM_BUILT:-}"
 
@@ -480,23 +480,28 @@ USAGE
 
 # installer_version prints the published version of this installer without a
 # network call. The Node wrapper exports WEAVE_ROUTER_NPM_VERSION from
-# package.json; a git checkout or `curl | sh` copy has no package.json beside
-# it, so those fall back to reading one next to the script when present, then
-# to "unknown". Never triggers the jq bootstrap: --version must stay offline.
+# package.json; a git checkout or `curl | sh` copy has no env, so those fall
+# back to a package.json beside the script — but only one that names this
+# installer, so a copy saved inside a host project (whose own package.json and
+# git repo are unrelated) degrades to "unknown" instead of borrowing them.
+# Never triggers the jq bootstrap: --version must stay offline.
 installer_version() {
   if [ -n "$npm_version" ]; then
     printf '%s' "$npm_version"
     return 0
   fi
-  # No env handoff (git checkout, or a `curl | sh` copy): read the version from
-  # package.json. A published tarball keeps it beside install.sh; this repo
-  # keeps it at install/npm/package.json. Try both, then give up as "unknown"
-  # rather than guessing.
-  local dir candidate
+  local dir candidate name
   dir="$(installer_dir || true)"
   if [ -n "$dir" ]; then
     for candidate in "$dir/package.json" "$dir/npm/package.json"; do
       [ -f "$candidate" ] || continue
+      # Only accept a manifest that declares this installer: an arbitrary
+      # project's package.json must not satisfy `--version`.
+      name="$(sed -n 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$candidate" | head -n 1)"
+      case "$name" in
+        "$npm_package_name"|@weave-os/router|@workweave/router) ;;
+        *) continue ;;
+      esac
       npm_version="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$candidate" | head -n 1)"
       [ -n "$npm_version" ] && break
     done
@@ -515,29 +520,40 @@ installer_dir() {
   (cd "$(dirname "$script_path")" 2>/dev/null && pwd) || true
 }
 
+# installer_repo_owns is true only when the git repo containing $1 tracks this
+# installer at its canonical path (install/npm/package.json). It is what keeps a
+# copy saved inside a host project — or a contaminated GIT_DIR/GIT_WORK_TREE
+# pointing at some other checkout — from reporting that repo's HEAD as the
+# installer revision. A published tarball has no such path, so it returns 1.
+installer_repo_owns() {
+  local dir="$1"
+  [ -n "$dir" ] || return 1
+  command -v git >/dev/null 2>&1 || return 1
+  [ "$(git -C "$dir" ls-files --error-unmatch --full-name -- npm/package.json 2>/dev/null)" = "install/npm/package.json" ]
+}
+
 # installer_build_stamp prints "<commit> <built-date>" for `--version`, or an
-# empty string when neither a build-info.json nor a git checkout is reachable.
-# Order mirrors version.js: the baked file wins (a published tarball knows the
-# exact commit), then `git rev-parse` so a dev checkout still shows a real
-# revision. Both are local reads; no network, no jq.
+# empty string when no build-info.json or owned git checkout is reachable. A
+# checkout is the live source of truth and wins, so a checkout that moved past a
+# leftover packed build-info.json still reports its real HEAD; only a checkout
+# that actually tracks the installer counts (see installer_repo_owns). The
+# published tarball has no git, so it falls back to the packed build-info.json.
+# Both are local reads: no network, no jq.
 installer_build_stamp() {
   local commit built dir candidate
   commit="$npm_commit"
   built="$npm_built"
   dir="$(installer_dir || true)"
+  if [ -n "$dir" ] && installer_repo_owns "$dir"; then
+    [ -n "$commit" ] || commit="$(git -C "$dir" rev-parse --short HEAD 2>/dev/null || true)"
+    [ -n "$built" ] || built="$(git -C "$dir" show -s --format=%cs HEAD 2>/dev/null || true)"
+  fi
   if [ -n "$dir" ] && { [ -z "$commit" ] || [ -z "$built" ]; }; then
-    for candidate in "$dir/npm/build-info.json" "$dir/build-info.json"; do
+    for candidate in "$dir/build-info.json" "$dir/npm/build-info.json"; do
       [ -f "$candidate" ] || continue
       [ -n "$commit" ] || commit="$(sed -n 's/.*"commit"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$candidate" | head -n 1)"
       [ -n "$built" ] || built="$(sed -n 's/.*"builtAt"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$candidate" | head -n 1)"
     done
-  fi
-  # git fallback needs a real script path: a piped `curl | sh` copy has no
-  # install dir, and `git` there would report the *caller's* repo, not the
-  # installer's revision. Only trust git when dir resolves to the script.
-  if [ -n "$dir" ] && { [ -z "$commit" ] || [ -z "$built" ]; } && command -v git >/dev/null 2>&1; then
-    [ -n "$commit" ] || commit="$(git -C "${dir:-.}" rev-parse --short HEAD 2>/dev/null || true)"
-    [ -n "$built" ] || built="$(git -C "${dir:-.}" show -s --format=%cs HEAD 2>/dev/null || true)"
   fi
   # Always succeed (the printed value may be empty) so a `set -e` caller's
   # command substitution does not abort the script.
@@ -560,6 +576,17 @@ print_version() {
     printf '%s %s\n' "$npm_package_name" "$(installer_version)"
   fi
 }
+
+# --version is answered here, before any dispatch: before the uninstall
+# delegation below (which reaches the network to fetch uninstall.sh) and before
+# arg parsing. A pure offline read, so `install.sh --version` and the
+# combined `install.sh --version --uninstall` both just print and exit — the
+# same behavior as `npx @weave-os/router --version` through bin.js.
+for arg in "$@"; do
+  case "$arg" in
+    -V|--version) print_version; exit 0 ;;
+  esac
+done
 
 ensure_jq() {
   if command -v jq >/dev/null 2>&1; then
@@ -2034,13 +2061,6 @@ while [ $# -gt 0 ]; do
       ;;
     -h|--help)
       usage 0
-      ;;
-    -V|--version)
-      # Version reporting is offline and side-effect-free: print and stop
-      # before any prompt, key check, or install path. Works for the npx
-      # wrapper, a git checkout, and a `curl | sh` copy alike.
-      print_version
-      exit 0
       ;;
     *)
       # In `models` mode, a bare (non-dashed) word is a sub-verb or operand —

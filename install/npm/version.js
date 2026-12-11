@@ -6,12 +6,15 @@
 //   @weave-os/router 0.2.44 (3a67afbf 2026-12-11)
 //
 // Build-stamp precedence:
-//   1. build-info.json beside this module — written by the npm prepack hook,
-//      so a published tarball carries the commit and date it was built from.
-//   2. git in the checkout — this module lives at install/npm/, so `git`
-//      walks up to the repo root. A dev running from a checkout gets the
-//      current HEAD even though no build ran.
-//   3. no stamp — a bare copy with neither build-info.json nor git prints just
+//   1. git, but only when the repo actually tracks this module — this module
+//      lives at install/npm/, so `git` walks up to the repo root and a dev
+//      checkout reports the live HEAD. A checkout that moved past a leftover
+//      packed build-info.json must not report the stale packed revision, so
+//      git wins when it owns the file.
+//   2. build-info.json beside this module — written by the npm prepack hook,
+//      so a published tarball (no git) carries the commit and date it was
+//      built from.
+//   3. no stamp — a bare copy with neither git nor build-info.json prints just
 //      `<package> <version>` rather than an empty `()`.
 const { execFileSync } = require("node:child_process");
 const { existsSync, readFileSync } = require("node:fs");
@@ -30,31 +33,34 @@ function fromBuildInfo() {
   }
 }
 
+function gitRun(args) {
+  try {
+    return execFileSync("git", args, {
+      cwd: __dirname,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return "";
+  }
+}
+
 function fromGit() {
-  const run = (args) => {
-    try {
-      return execFileSync("git", args, {
-        cwd: __dirname,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-      }).trim();
-    } catch {
-      return "";
-    }
-  };
-  return { commit: run(["rev-parse", "--short", "HEAD"]), builtAt: run(["show", "-s", "--format=%cs", "HEAD"]) };
+  // Require git to actually own this module before trusting HEAD. `cwd` alone
+  // proves nothing: an exported copy with GIT_DIR/GIT_WORK_TREE pointing at
+  // another checkout would otherwise report that checkout's hash.
+  if (gitRun(["ls-files", "--error-unmatch", "--", "version.js"]) !== "version.js") return {};
+  return { commit: gitRun(["rev-parse", "--short", "HEAD"]), builtAt: gitRun(["show", "-s", "--format=%cs", "HEAD"]) };
 }
 
 // buildInfo returns the commit and build date with whichever fields are
-// knowable (build-info.json first, then a git checkout, else empty strings).
+// knowable (an owned git checkout first, then build-info.json, else empty
+// strings).
 function buildInfo() {
+  const git = fromGit();
   const info = fromBuildInfo();
-  let { commit = "", builtAt = "" } = info;
-  if (!commit || !builtAt) {
-    const git = fromGit();
-    commit = commit || git.commit;
-    builtAt = builtAt || git.builtAt;
-  }
+  const commit = git.commit || info.commit || "";
+  const builtAt = git.builtAt || info.builtAt || "";
   return { commit, builtAt };
 }
 

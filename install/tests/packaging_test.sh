@@ -47,17 +47,22 @@ for asset in registry.sh directives.tsv install.sh uninstall.sh cc-statusline.sh
   if [ -f "$root/$asset" ]; then ok "the tarball ships $asset"; else no "the tarball ships $asset" "present" "missing"; fi
 done
 
-# `--version` needs the build stamp at install time; a tarball that omits
-# build-info.json would print a stamp-less line even though it was packed.
+# `--version` must report the revision the pack actually came from, so derive
+# the expected stamp from the source checkout's HEAD rather than the tarball's
+# own build-info.json — otherwise a stale writer and its reader could agree on
+# the wrong commit and still pass.
 if [ -f "$root/build-info.json" ]; then
   ok "the tarball ships build-info.json"
-  stamp="$(node -p "const b=require('$root/build-info.json'); b.commit+' '+b.builtAt")"
-  check "the packed entrypoint reports its build stamp" \
-    "@weave-os/router $(node -p "require('$root/package.json').version") ($stamp)" \
-    "$(node "$root/bin.js" --version)"
 else
   no "the tarball ships build-info.json" "present" "missing"
 fi
+packed_version="$(node -p "require('$root/package.json').version")"
+expected="@weave-os/router $packed_version"
+if pack_commit="$(git -C "$npm_dir" rev-parse --short HEAD 2>/dev/null)"; then
+  expected="$expected ($pack_commit $(git -C "$npm_dir" show -s --format=%cs HEAD))"
+fi
+check "the packed entrypoint reports the source revision when known" \
+  "$expected" "$(node "$root/bin.js" --version)"
 
 # Every registry-declared adapter is packaged, and nothing is packaged that the
 # registry does not declare. This is the check that keeps the two in lockstep.
