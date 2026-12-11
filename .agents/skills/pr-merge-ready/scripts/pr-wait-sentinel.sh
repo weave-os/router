@@ -13,11 +13,13 @@ Options:
   --owner <owner>           Repository owner (required)
   --repo <repo>             Repository name (required)
   --head-sha <sha>          Expected PR head SHA (required)
-  --interval-fast <secs>    Poll interval during first 2 min (default: 15)
-  --interval-slow <secs>    Poll interval after 2 min (default: 30)
-  --ci-every <cycles>       Run full CI/fix-plan check every N sentinel cycles (default: 5)
-  --max-secs <secs>         Max wall-clock seconds before timeout exit 2 (default: 540)
-  -h, --help                Show this help
+  --interval-fast <secs>       Poll interval during first 2 min (default: 15)
+  --interval-slow <secs>       Poll interval after 2 min (default: 30)
+  --ci-every <cycles>          Run full CI/fix-plan check every N sentinel cycles (default: 5)
+  --max-secs <secs>            Max wall-clock seconds before timeout exit 2 (default: 540)
+  --expected-unresolved <n>    Expected unresolved thread count from last triage (Skip/bot-ledger);
+                               if current unresolved exceeds this, emit review_activity immediately
+  -h, --help                   Show this help
 EOF
 }
 
@@ -34,6 +36,7 @@ INTERVAL_FAST=15
 INTERVAL_SLOW=30
 CI_EVERY=5
 MAX_SECS=540
+EXPECTED_UNRESOLVED=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -69,6 +72,10 @@ while [[ $# -gt 0 ]]; do
       MAX_SECS="${2:?missing value for --max-secs}"
       shift 2
       ;;
+    --expected-unresolved)
+      EXPECTED_UNRESOLVED="${2:?missing value for --expected-unresolved}"
+      shift 2
+      ;;
     -*)
       echo "Unknown option: $1" >&2
       usage >&2
@@ -92,6 +99,32 @@ if [[ -z "$PR_NUMBER" || -z "$OWNER" || -z "$REPO" || -z "$HEAD_SHA" ]]; then
   usage >&2
   exit 1
 fi
+
+for pair in \
+  "pr_number:$PR_NUMBER" \
+  "interval-fast:$INTERVAL_FAST" \
+  "interval-slow:$INTERVAL_SLOW" \
+  "ci-every:$CI_EVERY" \
+  "max-secs:$MAX_SECS"; do
+  name="${pair%%:*}"
+  val="${pair#*:}"
+  if ! [[ "$val" =~ ^[0-9]+$ ]]; then
+    echo "Error: --$name must be a non-negative integer (got '$val')." >&2
+    exit 1
+  fi
+done
+if [[ -n "$EXPECTED_UNRESOLVED" ]] && ! [[ "$EXPECTED_UNRESOLVED" =~ ^[0-9]+$ ]]; then
+  echo "Error: --expected-unresolved must be a non-negative integer (got '$EXPECTED_UNRESOLVED')." >&2
+  exit 1
+fi
+
+lower_state() {
+  case "$1" in
+    MERGED) echo "merged" ;;
+    CLOSED) echo "closed" ;;
+    *) echo "$1" | tr '[:upper:]' '[:lower:]' ;;
+  esac
+}
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FIX_PLAN_SCRIPT="$SCRIPT_DIR/pr-fix-plan.sh"
@@ -167,12 +200,17 @@ BASE_REVIEW_TS=$(jq -r '.latest_review_timestamp' <<<"$BASELINE")
 BASE_COMMENT_TS=$(jq -r '.latest_conversation_comment_timestamp' <<<"$BASELINE")
 
 if [[ "$BASE_STATE" == "MERGED" || "$BASE_STATE" == "CLOSED" ]]; then
-  emit_event "${BASE_STATE,,}" "$BASELINE" 0
+  emit_event "$(lower_state "$BASE_STATE")" "$BASELINE" 0
   exit 0
 fi
 
 if [[ "$BASE_SHA" != "$HEAD_SHA" ]]; then
   emit_event "head_changed" "$BASELINE" 0
+  exit 0
+fi
+
+if [[ -n "$EXPECTED_UNRESOLVED" ]] && (( BASE_UNRESOLVED > EXPECTED_UNRESOLVED )); then
+  emit_event "review_activity" "$BASELINE" 0
   exit 0
 fi
 
@@ -221,7 +259,7 @@ while true; do
   CUR_COMMENT_TS=$(jq -r '.latest_conversation_comment_timestamp' <<<"$CURRENT")
 
   if [[ "$CUR_STATE" == "MERGED" || "$CUR_STATE" == "CLOSED" ]]; then
-    emit_event "${CUR_STATE,,}" "$CURRENT" "$ELAPSED"
+    emit_event "$(lower_state "$CUR_STATE")" "$CURRENT" "$ELAPSED"
     exit 0
   fi
 
@@ -252,6 +290,12 @@ while true; do
   if (( CYCLES_SINCE_CI >= CI_EVERY )); then
     CYCLES_SINCE_CI=0
     if FIX_JSON=$("$FIX_PLAN_SCRIPT" "$PR_NUMBER" --owner "$OWNER" --repo "$REPO" --max-comments 0 --json 2>/dev/null); then
+      PLAN_UNRESOLVED=$(jq -r '[.unresolved_comments // [] | .[] | select((.is_outdated // false) == false)] | length' <<<"$FIX_JSON")
+      THRESHOLD="${EXPECTED_UNRESOLVED:-$BASE_UNRESOLVED}"
+      if [[ "$PLAN_UNRESOLVED" =~ ^[0-9]+$ ]] && (( PLAN_UNRESOLVED > THRESHOLD )); then
+        emit_event "review_activity" "$CURRENT" "$ELAPSED"
+        exit 0
+      fi
       FETCH_FAILED=$(jq -r '.checks_fetch_failed // false' <<<"$FIX_JSON")
       if [[ "$FETCH_FAILED" != "true" ]]; then
         CHECKS_SUMMARY=$(jq -c '.checks_summary // {}' <<<"$FIX_JSON")

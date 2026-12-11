@@ -415,8 +415,11 @@ Run the bundled self-contained sentinel script so the `sleep` + GraphQL sentinel
 
 ```bash
 ./.claude/skills/pr-merge-ready/scripts/pr-wait-sentinel.sh "$PR_NUMBER" \
-  --owner "$OWNER" --repo "$REPO" --head-sha "$HEAD_SHA"
+  --owner "$OWNER" --repo "$REPO" --head-sha "$HEAD_SHA" \
+  --expected-unresolved "$EXPECTED_UNRESOLVED"
 ```
+
+Pass `--expected-unresolved` as the count of threads intentionally left open after Step 5 (Skip + auto-resolving-bot ledger) so any comment posted between `git push` and watcher startup triggers `review_activity` immediately instead of waiting for CI.
 
 **Do not hand-roll per-tick `sleep` / `gh` tool calls from the LLM, and do not busy-poll a running watcher via short `write_stdin` (`yield_time_ms` 1–10s).** Pass the maximum `yield_time_ms` supported by `exec_command` (e.g. `30000` in Codex, where `exec_command` caps effective wait at 30 s) when invoking `pr-wait-sentinel.sh`. When `exec_command` yields early and returns a PTY session ID, call `write_stdin` with its maximum supported `yield_time_ms` (e.g. `60000` or the tool's cap — **never** `1000`–`10000`) — every short empty `write_stdin` poll triggers a full-context LLM turn.
 
