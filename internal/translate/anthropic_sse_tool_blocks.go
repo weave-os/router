@@ -91,6 +91,12 @@ func (t *AnthropicSSETranslator) closeToolUseBlock(sourceIndex, blockIdx int) er
 
 func (t *AnthropicSSETranslator) emitValidatedToolArgsDelta(sourceIndex, blockIdx int) error {
 	entry, _ := t.toolLedger.Entry(sourceIndex)
+	if t.escapeNormalize {
+		raw := entry.Arguments.String()
+		if normalized := normalizeEditArgumentsJSON(t.escapeNormalize, entry.Name, raw); normalized != raw {
+			t.toolLedger.SetArguments(sourceIndex, normalized)
+		}
+	}
 	call := entry.Accept(t.toolValidator)
 	if call.Issue != nil {
 		t.toolCallIssues = append(t.toolCallIssues, *call.Issue)

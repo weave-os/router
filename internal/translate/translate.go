@@ -1,7 +1,6 @@
 package translate
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -198,7 +197,7 @@ func openAIToAnthropicResponse(body []byte, requestModel string, toolValidator *
 	reasoning, text := anthropicReasoningAndText(message, thinkTagReasoning)
 	if len(calls) == 0 && len(seedToolNames) > 0 && !message.Get("tool_calls.0").Exists() && leadsWithSeedToolCall(text) {
 		if seedCalls, ok := parseSeedToolCalls(text, seedToolNames); ok {
-			calls, issues = acceptedSeedToolCalls(seedCalls, toolValidator)
+			calls, issues = acceptedSeedToolCalls(seedCalls, toolValidator, escapeNormalize)
 			text = ""
 		}
 	}
@@ -311,16 +310,7 @@ func acceptedChatToolCallsWithMappings(
 	var issues []toolcheck.Issue
 	for index, toolCall := range toolCalls.Array() {
 		name := toolCall.Get("function.name").String()
-		arguments := toolCall.Get("function.arguments").String()
-		if escapeNormalize && isEditToolName(name) {
-			var input map[string]any
-			if json.Unmarshal([]byte(arguments), &input) == nil {
-				normalizeEditEscapes(escapeNormalize, name, input)
-				if encoded, err := json.Marshal(input); err == nil {
-					arguments = string(encoded)
-				}
-			}
-		}
+		arguments := normalizeEditArgumentsJSON(escapeNormalize, name, toolCall.Get("function.arguments").String())
 		entry := ledger.Close(index, toolCall.Get("id").String(), name, arguments)
 		var call AcceptedToolCall
 		if mapping, mapped := mappings[name]; mapped && mapping.Custom {
@@ -339,23 +329,19 @@ func acceptedChatToolCallsWithMappings(
 	return calls, issues
 }
 
-func acceptedSeedToolCalls(seedCalls []seedToolCall, validator *toolcheck.Validator) ([]AcceptedToolCall, []toolcheck.Issue) {
+func acceptedSeedToolCalls(seedCalls []seedToolCall, validator *toolcheck.Validator, escapeNormalize bool) ([]AcceptedToolCall, []toolcheck.Issue) {
 	ledger := NewToolCallLedger()
 	calls := make([]AcceptedToolCall, 0, len(seedCalls))
 	var issues []toolcheck.Issue
 	for index, seedCall := range seedCalls {
-		call := ledger.Close(index, "", seedCall.Name, seedCall.Arguments).Accept(validator)
+		arguments := normalizeEditArgumentsJSON(escapeNormalize, seedCall.Name, seedCall.Arguments)
+		call := ledger.Close(index, "", seedCall.Name, arguments).Accept(validator)
 		if call.Issue != nil {
 			issues = append(issues, *call.Issue)
 		}
 		calls = append(calls, call)
 	}
 	return calls, issues
-}
-
-func isEditToolName(name string) bool {
-	_, ok := escapeNormalizeToolNames[strings.ToLower(name)]
-	return ok
 }
 
 func openAIFinishToAnthropicStopReason(s string) string {
