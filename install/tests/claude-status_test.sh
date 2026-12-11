@@ -215,5 +215,55 @@ assert_contains 'empty install reports no router' "$status_output" 'Router   not
 assert_contains 'empty install lists Claude with its install command' "$status_output" 'Claude Code  not set up'
 assert_contains 'empty install lists Codex with its install command' "$status_output" 'Codex        not set up'
 assert_contains 'empty install status exits 0' "$status_rc" '0'
+
+pi_root="$work/pi"
+request_log_before="$(cat "$REQUEST_LOG")"
+mkdir -p "$pi_root/.pi"
+printf '%s\n' '{"providers":{"weave":{"baseUrl":"https://router.example.test"}}}' >"$pi_root/.pi/models.json"
+printf '%s\n' 'rk_synthetic_status_1234' >"$pi_root/.pi/.weave_router_key"
+printf '%s\n' '{"defaultProvider":"weave","defaultModel":"auto"}' >"$pi_root/.pi/settings.json"
+status_output="$(bash "$installer" status --pi --dir "$pi_root" --quiet 2>&1)" || {
+  printf 'FAIL: Pi status failed: %s\n' "$status_output" >&2
+  exit 1
+}
+assert_contains 'Pi status reports its saved Weave default' "$status_output" 'Pi           on (default model weave/auto)'
+
+pi_home="$work/pi-home"
+mkdir -p "$pi_home/.pi"
+cp -R "$pi_root/.pi" "$pi_home/.pi/agent"
+status_output="$(HOME="$pi_home" bash "$installer" status --pi --quiet 2>&1)"
+assert_contains 'Pi status reads the user agent directory' "$status_output" 'Pi           on (default model weave/auto)'
+
+git -C "$pi_root" init -q
+git -C "$pi_root" add -f .pi/models.json
+mv "$pi_root/.pi/.weave_router_key" "$pi_root/unused-key"
+ln -s "$pi_root/unused-key" "$pi_root/.pi/.weave_router_key"
+status_output="$(cd "$pi_root" && bash "$installer" status --pi --scope project --quiet 2>&1)"
+assert_contains 'Pi status reads project config without consulting the key file' "$status_output" 'Pi           on (default model weave/auto)'
+
+printf '%s\n' '{"defaultProvider":"anthropic","defaultModel":"direct-model"}' >"$pi_root/.pi/settings.json"
+status_output="$(bash "$installer" status --pi --dir "$pi_root" --quiet 2>&1)"
+assert_contains 'Pi status distinguishes a direct default' "$status_output" 'Pi           off (Weave is not the default model)'
+
+printf '%s\n' '{' >"$pi_root/.pi/settings.json"
+status_output="$(bash "$installer" status --pi --dir "$pi_root" --quiet 2>&1)"
+assert_contains 'Pi status distinguishes unreadable settings' "$status_output" 'Pi           installed (saved default unknown)'
+
+printf '%s\n' '{' >"$pi_root/.pi/models.json"
+status_output="$(bash "$installer" status --pi --dir "$pi_root" --quiet 2>&1)"
+assert_contains 'Pi status distinguishes unreadable provider config from an absent install' "$status_output" 'Pi           unknown (cannot read Weave provider configuration)'
+
+status_output="$(bash "$installer" status --pi --dir "$empty_root" --quiet 2>&1)"
+assert_contains 'Pi status reports an absent install' "$status_output" 'Pi           not set up'
+assert_contains 'Pi status suggests installing in the selected directory' "$status_output" "--pi --dir $empty_root"
+if [ -e "$empty_root/.pi" ]; then
+  printf 'FAIL: Pi status created a config directory\n' >&2
+  failures=$((failures + 1))
+fi
+if [ "$request_log_before" != "$(cat "$REQUEST_LOG")" ]; then
+  printf 'FAIL: Pi status contacted a router\n' >&2
+  failures=$((failures + 1))
+fi
+
 printf '\nFailures: %s\n' "$failures"
 [ "$failures" -eq 0 ]

@@ -867,7 +867,10 @@ installer owns the config file.
   `disable-routing`, `router-session`, `list-models`, and `router-models` are not
   installed.
 - **pi** implements `/fm` and `/ufm` in the `@weave-os/router` extension rather
-  than through installed files; the registry asserts its names match.
+  than through installed files; the registry asserts its names match. Run
+  `npx @weave-os/router status --pi` with the same scope as your install to check
+  whether `weave/auto` is the saved default. This is a local check, not a key
+  or inference check. On Windows, use Git Bash with jq 1.6 or newer.
 - **Cursor** exposes no command or skill file this installer owns, so its
   directives are manual: type the leading-space form ( `/force-model …`)
   yourself. The base-URL toggle lives in Cursor's own settings UI.
