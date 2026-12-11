@@ -111,7 +111,7 @@ func (c *Client) Search(ctx context.Context, q websearch.Query) (websearch.Respo
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return websearch.Response{}, fmt.Errorf("cortexagents: agent:run call: %w", err)
+		return websearch.Response{}, httputil.WrapTransportError("cortexagents: agent:run call", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 

@@ -8,12 +8,14 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/providers/google"
+	"weave-os/router/internal/providers/httputil"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/translate"
@@ -202,4 +204,42 @@ func TestPassthrough_RewritesClientPathOntoV1Beta(t *testing.T) {
 			assert.Equal(t, "pageSize=5", gotQuery)
 		})
 	}
+}
+
+func TestPassthrough_RedactsQueryCredentialsOnTransportError(t *testing.T) {
+	closedServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	closedURL := closedServer.URL
+	closedServer.Close()
+
+	clientReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1beta/models/gemini-2.5-pro:generateContent?key=AIzaTransportSecret7&alt=sse", strings.NewReader(`{}`))
+	prep := providers.PreparedRequest{Body: []byte(`{}`), Headers: make(http.Header)}
+
+	err := google.NewNativeClient("test-key", closedURL).Passthrough(context.Background(), prep, httptest.NewRecorder(), clientReq)
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "AIzaTransportSecret7")
+	assert.Contains(t, err.Error(), "key=%5BREDACTED%5D")
+	assert.Contains(t, err.Error(), "alt=sse")
+
+	var urlErr *url.Error
+	require.ErrorAs(t, err, &urlErr)
+	assert.NotContains(t, urlErr.URL, "AIzaTransportSecret7")
+}
+
+func TestPassthrough_MalformedRedirectDoesNotLeakQueryCredential(t *testing.T) {
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "https://bad host/callback?key=AIzaRedirectLeak99&alt=sse")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer redirector.Close()
+
+	clientReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1beta/models/gemini-2.5-pro:generateContent?key=AIzaInboundLeak88&alt=sse", strings.NewReader(`{}`))
+	prep := providers.PreparedRequest{Body: []byte(`{}`), Headers: make(http.Header)}
+
+	err := google.NewNativeClient("test-key", redirector.URL).Passthrough(context.Background(), prep, httptest.NewRecorder(), clientReq)
+	require.Error(t, err)
+	require.ErrorIs(t, err, httputil.ErrRefusedRedirect)
+	assert.NotContains(t, err.Error(), "AIzaRedirectLeak99")
+	assert.NotContains(t, err.Error(), "AIzaInboundLeak88")
 }

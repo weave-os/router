@@ -258,7 +258,7 @@ func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep provi
 	t.StampUpstreamRequest()
 	resp, err := c.http.Do(upstream)
 	if err != nil {
-		return fmt.Errorf("upstream call: %w", err)
+		return httputil.WrapTransportError("upstream call", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	t.StampUpstreamHeaders()
@@ -462,7 +462,7 @@ func (c *Client) Passthrough(ctx context.Context, prep providers.PreparedRequest
 
 	resp, err := c.http.Do(upstream)
 	if err != nil {
-		return fmt.Errorf("upstream passthrough call: %w", err)
+		return httputil.WrapTransportError("upstream passthrough call", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 

@@ -14,6 +14,7 @@ import (
 
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/providers/httputil"
 	"weave-os/router/internal/requestcontext"
 )
 
@@ -52,7 +53,7 @@ func (c *Client) checkCodexIncludedQuota(ctx context.Context, model string, allo
 	req.Header.Set(codexUserAgentHeader, codexUserAgentValue)
 	resp, err := c.http.Do(req)
 	if err != nil {
-		log.Warn("Codex quota preflight transport failed", "err", err)
+		log.Warn("Codex quota preflight transport failed", "err", httputil.RedactTransportError(err))
 		if parentCtx.Err() != nil {
 			return parentCtx.Err()
 		}
