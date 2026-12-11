@@ -66,10 +66,18 @@ type accountState struct {
 }
 
 type refreshCall struct {
-	done chan struct{}
-	acct Account
-	err  error
+	done         chan struct{}
+	err          error
+	tokenApplied bool
 }
+
+type leaseCheck int
+
+const (
+	leaseIneligible leaseCheck = iota
+	leaseNeedsRefresh
+	leaseReady
+)
 
 type terminalRefreshError interface {
 	Terminal() bool
@@ -248,50 +256,62 @@ func (p *Pool) Lease(ctx context.Context, provider Provider, sessionID string, r
 	if provider != p.provider {
 		return Account{}, nil, ErrProviderMismatch
 	}
-	for attempts := 0; attempts < p.accountCount(provider); attempts++ {
-		account, release, err := p.tryLease(ctx, provider, sessionID)
+	excluded := make(map[string]struct{})
+	for {
+		account, release, err := p.tryLease(ctx, provider, sessionID, excluded)
 		if err != nil {
 			return Account{}, nil, err
 		}
-		accessTokenUsable := account.AccessToken != "" &&
-			(account.AccessTokenExpiresAt.IsZero() || account.AccessTokenExpiresAt.After(p.clock().Add(time.Minute)))
-		if accessTokenUsable || refresh == nil {
+		if accessTokenUsable(account, p.clock()) || refresh == nil {
 			return account, release, nil
 		}
-		refreshed, err := p.refreshAccount(ctx, account, refresh)
-		if err == nil {
-			if ctx.Err() != nil {
-				release()
-				return Account{}, nil, ctx.Err()
-			}
-			return refreshed, release, nil
+		live, ok, err := p.refreshUntilLeasable(ctx, account, refresh)
+		if err == nil && ok {
+			return live, release, nil
 		}
 		release()
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return Account{}, nil, err
 		}
+		excluded[account.ID] = struct{}{}
 	}
-	return Account{}, nil, ErrNoAvailableAccount
 }
 
-func (p *Pool) accountCount(provider Provider) int {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	count := 0
-	for _, state := range p.accounts {
-		if state.account.Provider == provider {
-			count++
+func (p *Pool) refreshUntilLeasable(ctx context.Context, account Account, refresh Refresher) (Account, bool, error) {
+	current := account
+	for range 2 {
+		tokenApplied, err := p.refreshAccount(ctx, current, refresh)
+		if err != nil {
+			return Account{}, false, err
+		}
+		if ctx.Err() != nil {
+			return Account{}, false, ctx.Err()
+		}
+		live, status := p.inspectLeasable(ctx, account.ID)
+		switch status {
+		case leaseReady:
+			return live, true, nil
+		case leaseIneligible:
+			return Account{}, false, nil
+		case leaseNeedsRefresh:
+			if !tokenApplied && live.TokenRefreshVersion <= current.TokenRefreshVersion {
+				return Account{}, false, nil
+			}
+			current = live
 		}
 	}
-	return count
+	return Account{}, false, nil
 }
 
-func (p *Pool) tryLease(ctx context.Context, provider Provider, sessionID string) (Account, func(), error) {
+func (p *Pool) tryLease(ctx context.Context, provider Provider, sessionID string, excluded map[string]struct{}) (Account, func(), error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := p.clock()
 	ids := make([]string, 0, len(p.accounts))
 	for id, state := range p.accounts {
+		if _, skip := excluded[id]; skip {
+			continue
+		}
 		if state.account.Provider == provider && state.account.Enabled &&
 			subscriptionAccountEligible(ctx, provider, state.account.State, state.account.CooldownTil, now) {
 			ids = append(ids, id)
@@ -358,22 +378,24 @@ func (p *Pool) release(accountID string) {
 	}
 }
 
-func (p *Pool) refreshAccount(ctx context.Context, account Account, refresh Refresher) (Account, error) {
+func (p *Pool) refreshAccount(ctx context.Context, account Account, refresh Refresher) (bool, error) {
 	p.mu.Lock()
-	if state, ok := p.accounts[account.ID]; ok {
-		current := state.account
-		if current.AccessToken != "" && (current.AccessTokenExpiresAt.IsZero() || current.AccessTokenExpiresAt.After(p.clock().Add(time.Minute))) {
-			p.mu.Unlock()
-			return current, nil
-		}
+	state, ok := p.accounts[account.ID]
+	if !ok {
+		p.mu.Unlock()
+		return false, ErrNoAvailableAccount
+	}
+	if accessTokenUsable(state.account, p.clock()) {
+		p.mu.Unlock()
+		return true, nil
 	}
 	if call, ok := p.refresh[account.ID]; ok {
 		p.mu.Unlock()
 		select {
 		case <-ctx.Done():
-			return Account{}, ctx.Err()
+			return false, ctx.Err()
 		case <-call.done:
-			return call.acct, call.err
+			return call.tokenApplied, call.err
 		}
 	}
 	call := &refreshCall{done: make(chan struct{})}
@@ -406,20 +428,81 @@ func (p *Pool) refreshAccount(ctx context.Context, account Account, refresh Refr
 			p.Cooldown(account.ID, p.clock().Add(time.Minute))
 		}
 		p.mu.Lock()
-		call.acct, call.err = refreshed, err
+		tokenApplied := false
+		if err == nil {
+			tokenApplied = p.applyRefreshedAccountLocked(account.ID, refreshed, p.clock())
+		}
+		call.tokenApplied, call.err = tokenApplied, err
 		delete(p.refresh, account.ID)
 		close(call.done)
-		if err == nil {
-			if state, ok := p.accounts[account.ID]; ok {
-				state.account = refreshed
-			}
-		}
 		p.mu.Unlock()
 	}()
 	select {
 	case <-ctx.Done():
-		return Account{}, ctx.Err()
+		return false, ctx.Err()
 	case <-call.done:
-		return call.acct, call.err
+		return call.tokenApplied, call.err
 	}
+}
+
+func (p *Pool) applyRefreshedAccountLocked(accountID string, refreshed Account, now time.Time) bool {
+	state, ok := p.accounts[accountID]
+	if !ok {
+		return false
+	}
+	live := &state.account
+	tokenApplied := false
+	if refreshed.TokenRefreshVersion > live.TokenRefreshVersion ||
+		refreshed.TokenRefreshVersion == live.TokenRefreshVersion && refreshed.AccessToken != "" {
+		live.AccessToken = refreshed.AccessToken
+		live.AccessTokenExpiresAt = refreshed.AccessTokenExpiresAt
+		live.TokenRefreshVersion = refreshed.TokenRefreshVersion
+		if refreshed.AccountID != "" {
+			live.AccountID = refreshed.AccountID
+		}
+		tokenApplied = accessTokenUsable(*live, now)
+	}
+	if !refreshed.Enabled {
+		live.Enabled = false
+	}
+	if live.State != auth.SubscriptionAccountStateReconnectRequired && refreshed.CooldownTil.After(live.CooldownTil) {
+		live.CooldownTil = refreshed.CooldownTil
+	}
+	if subscriptionHealthRank(refreshed.State) > subscriptionHealthRank(live.State) {
+		live.State = refreshed.State
+	}
+	return tokenApplied
+}
+
+func subscriptionHealthRank(state auth.SubscriptionAccountState) int {
+	switch state {
+	case auth.SubscriptionAccountStateReconnectRequired, auth.SubscriptionAccountStateDisabled:
+		return 3
+	case auth.SubscriptionAccountStateCooldown:
+		return 2
+	case auth.SubscriptionAccountStateExhausted:
+		return 1
+	case auth.SubscriptionAccountStateActive, auth.SubscriptionAccountStateUnknown, "":
+		return 0
+	default:
+		return 0
+	}
+}
+
+func (p *Pool) inspectLeasable(ctx context.Context, accountID string) (Account, leaseCheck) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	state, ok := p.accounts[accountID]
+	now := p.clock()
+	if !ok || !state.account.Enabled || !subscriptionAccountEligible(ctx, p.provider, state.account.State, state.account.CooldownTil, now) {
+		return Account{}, leaseIneligible
+	}
+	if !accessTokenUsable(state.account, now) {
+		return state.account, leaseNeedsRefresh
+	}
+	return state.account, leaseReady
+}
+
+func accessTokenUsable(account Account, now time.Time) bool {
+	return account.AccessToken != "" && (account.AccessTokenExpiresAt.IsZero() || account.AccessTokenExpiresAt.After(now.Add(poolLeaseAccessTokenMargin)))
 }
