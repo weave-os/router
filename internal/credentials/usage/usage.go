@@ -347,7 +347,11 @@ func ParseResetTime(s string) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	if t, err := time.Parse(time.RFC3339, s); err == nil {
-		return t.UTC(), true
+		utc := t.UTC()
+		if utc.Year() < 0 || utc.Year() > 9999 {
+			return time.Time{}, false
+		}
+		return utc, true
 	}
 	if secs, ok := parseFloat(s); ok && secs >= 1 && secs < firstUnixSecondAfterYear9999 {
 		return time.Unix(int64(secs), 0).UTC(), true

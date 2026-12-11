@@ -81,6 +81,9 @@ func TestParseResetTime_BoundsUnixSeconds(t *testing.T) {
 		{raw: "1", wantOK: true, wantUnix: 1},
 		{raw: "1782702000", wantOK: true, wantUnix: 1782702000},
 		{raw: "253402300799", wantOK: true, wantUnix: 253402300799},
+		{raw: "9999-12-31T23:59:59-01:00", wantOK: false},
+		{raw: "0000-01-01T00:00:00+01:00", wantOK: false},
+		{raw: "9999-12-31T23:59:59Z", wantOK: true, wantUnix: 253402300799},
 	}
 
 	for _, tc := range cases {
