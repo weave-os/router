@@ -124,6 +124,10 @@ func TestContainsCyberPolicyRefusal_MatchesErrorShapes(t *testing.T) {
 			name: "gateway error wrapping the upstream body",
 			in:   `{"error":{"message":"Provider returned error","code":400,"metadata":{"raw":"{\"error\":{\"message\":\"This content was flagged for possible cybersecurity risk.\"}}"}}}`,
 		},
+		{
+			name: "frame labelled error carrying a bare message",
+			in:   "event: error\n" + `data: {"message":"This content was flagged for possible cybersecurity risk.","code":"cyber_policy"}` + "\n\n",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.True(t, providers.ContainsCyberPolicyRefusal([]byte(tc.in)))

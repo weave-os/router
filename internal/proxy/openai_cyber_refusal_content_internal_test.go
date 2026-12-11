@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -111,4 +112,44 @@ func TestCyberRefusalGate_UnarmedClassifiesNonStreamingErrorBodyOnFinalize(t *te
 	assert.True(t, gate.refused)
 	assert.False(t, gate.withheld)
 	assert.Equal(t, body, rec.Body.String())
+}
+
+// A frame that outgrows the hold cap leaves the scan before it completes, so it
+// is classified on the part seen: the error object precedes the echoed request,
+// and answer text in the same position still is not a failure.
+func TestCyberRefusalGate_ClassifiesOversizedFrameBeforeDroppingIt(t *testing.T) {
+	padding := strings.Repeat("x", cyberRefusalHoldCap+8192)
+	for _, tc := range []struct {
+		name        string
+		frame       string
+		wantRefused bool
+	}{
+		{
+			name: "failed response carrying the code",
+			frame: "event: response.failed\n" +
+				`data: {"type":"response.failed","response":{"id":"resp_1","status":"failed","error":{"code":"cyber_policy","message":"declined"},"instructions":"` +
+				padding + `"}}` + "\n\n",
+			wantRefused: true,
+		},
+		{
+			name: "completed response quoting the refusal",
+			frame: "event: response.completed\n" +
+				`data: {"type":"response.completed","response":{"id":"resp_1","status":"completed","error":null,"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"` +
+				quotedCyberRefusal + padding + `"}]}]}}` + "\n\n",
+			wantRefused: false,
+		},
+	} {
+		for _, armed := range []bool{false, true} {
+			rec := httptest.NewRecorder()
+			gate := newCyberRefusalGate(rec, armed)
+
+			stream := responsesCreatedFrame + tc.frame
+			writeChunks(t, gate, chunkEvery(stream, 4096))
+			require.NoError(t, gate.Finalize())
+
+			assert.Equal(t, tc.wantRefused, gate.refused, "%s, armed=%t", tc.name, armed)
+			assert.False(t, gate.withheld, "%s, armed=%t", tc.name, armed)
+			assert.Equal(t, len(stream), rec.Body.Len(), "%s, armed=%t", tc.name, armed)
+		}
+	}
 }

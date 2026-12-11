@@ -229,6 +229,7 @@ func (o *cyberRefusalObserver) observe(p []byte) (refused bool) {
 		b = b[n:]
 	}
 	if len(b) >= cyberRefusalHoldCap {
+		refused = refused || providers.ContainsCyberPolicyRefusal(b)
 		b = nil
 		o.framing.Reset()
 	}

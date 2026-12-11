@@ -27,7 +27,8 @@ func ContainsCyberPolicyRefusal(b []byte) bool {
 		if n == 0 {
 			event, n = b, len(b)
 		}
-		if _, payload := sse.ParseEvent(event); cyberPolicyRefusalPayload(payload) {
+		eventType, payload := sse.ParseEvent(event)
+		if (string(eventType) == "error" && namesCyberPolicyRefusal(string(payload))) || cyberPolicyRefusalPayload(payload) {
 			return true
 		}
 		b = b[n:]
