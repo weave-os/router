@@ -392,3 +392,20 @@ func TestHMMCostGateServeAfterPromptGrowth(t *testing.T) {
 	assert.InDelta(t, 0.0115, served.Planner.EvictionCostUSD, 1e-9,
 		"only the prior 10k-token prompt could have been cached before this turn")
 }
+
+func TestHMMCostGateNormalizeStayPinReturnsToARecoveredPlan(t *testing.T) {
+	gate := hmm.CostGate{RegisteredProviders: func() map[string]struct{} {
+		return map[string]struct{}{providers.ProviderAnthropic: {}, providers.ProviderOpenRouter: {}}
+	}}
+	pin := hmmPin("hmm_policy", time.Minute)
+	pin.Provider = providers.ProviderOpenRouter
+	claudePlan := map[string]struct{}{providers.ProviderAnthropic: {}}
+
+	got, ok := gate.NormalizeStayPin(router.Request{PreferredProvider: providers.ProviderOpenRouter, PlanProviders: claudePlan}, pin, gateNow)
+	require.True(t, ok)
+	assert.Equal(t, providers.ProviderAnthropic, got.Provider, "a usable plan outranks the preferred overflow pin")
+
+	got, ok = gate.NormalizeStayPin(router.Request{PreferredProvider: providers.ProviderOpenRouter}, pin, gateNow)
+	require.True(t, ok)
+	assert.Equal(t, providers.ProviderOpenRouter, got.Provider, "without a usable plan the preferred pin stays")
+}

@@ -35,6 +35,11 @@ func (p Preference) OutsidePlan() string {
 	return p.Provider
 }
 
+func (p Preference) Plan(provider string) bool {
+	_, plan := p.plans[provider]
+	return plan
+}
+
 func (p Preference) admits(b ProviderBinding) bool {
 	return !b.SubscriptionOverflowOnly || b.Provider == p.Provider
 }

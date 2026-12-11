@@ -212,17 +212,15 @@ func (g CostGate) NormalizeStayPin(req router.Request, p sessionpin.Pin, now tim
 	if providerSet == nil {
 		providerSet = g.RegisteredProviders()
 	}
-	if p.Provider != "" {
-		if _, enabled := providerSet[p.Provider]; enabled {
-			pinned := map[string]struct{}{p.Provider: {}}
-			if _, valid := catalog.ResolveBindingWithCustomPreferring(model, pinned, req.CustomBindings, catalog.PreferredProviderFor(model, req.PreferredProvider, req.PlanProviders)); valid {
-				return p, true
-			}
-		}
-	}
-	binding, ok := catalog.ResolveBindingWithCustomPreferring(model, providerSet, req.CustomBindings, catalog.PreferredProviderFor(model, req.PreferredProvider, req.PlanProviders))
+	preference := catalog.PreferredProviderFor(model, req.PreferredProvider, req.PlanProviders)
+	binding, ok := catalog.ResolveBindingWithCustomPreferring(model, providerSet, req.CustomBindings, preference)
 	if !ok {
 		return sessionpin.Pin{}, false
+	}
+	if _, enabled := providerSet[p.Provider]; enabled && !preference.Plan(binding.Provider) {
+		if _, valid := catalog.ResolveBindingWithCustomPreferring(model, map[string]struct{}{p.Provider: {}}, req.CustomBindings, preference); valid {
+			return p, true
+		}
 	}
 	p.Provider = binding.Provider
 	return p, true
