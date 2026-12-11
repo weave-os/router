@@ -116,3 +116,16 @@ func TestCompactionTracker_SeparateSessionsAreIsolated(t *testing.T) {
 	assert.True(t, ct.CheckAndRecord(keyA, install, "high", 5, 3), "drop on A must be detected")
 	assert.False(t, ct.CheckAndRecord(keyB, install, "high", 12, 6), "B growing from 10→12 must not be compaction")
 }
+
+func TestCompactionTracker_DetectsToolCallDropWhenMessageCountGrows(t *testing.T) {
+	// With a monotonic total tool-call count, dropping an earlier tool round-trip
+	// while appending multiple text exchanges grows messageCount (9→11) while
+	// shrinking toolCallCount (4→3), which still proves prefix history was trimmed.
+	tracker := NewCompactionTracker()
+	sessionKey := sessionKeyFromString("session-trim-net-growth")
+	installationID := uuid.New()
+
+	assert.False(t, tracker.CheckAndRecord(sessionKey, installationID, "high", 9, 4))
+	assert.True(t, tracker.CheckAndRecord(sessionKey, installationID, "high", 11, 3),
+		"total tool-call drop with messageCount >= min must still be detected when messageCount grows")
+}

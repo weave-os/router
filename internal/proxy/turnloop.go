@@ -433,7 +433,7 @@ func (s *Service) runTurnLoop(
 
 	res.PrefixTrimmed = checkHistoryTrim(
 		ctx, s.lifecycle.Compaction(), sessionKey, installationID, res.PinRole,
-		feats.MessageCount, len(env.AssistantToolCallSignatures()),
+		feats.MessageCount, feats.AssistantToolCallCount,
 	)
 	prefixBroken := s.routing.ResolvePrefixTrimFreeSwitch(ctx) && res.PrefixTrimmed
 	res.PrefixBroken = prefixBroken
