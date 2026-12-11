@@ -15,8 +15,8 @@ import (
 // Remove an entry once its cap is set; add one only after confirming the 8192
 // clamp is acceptable for that model.
 //
-// defaultAnthropicOutputTokens's adaptive floor reads modelMaxOutputTokens
-// directly and is outside this invariant.
+// The invariant checks the model-level cap with an empty provider; binding
+// overrides are pinned in the catalog tests.
 var uncappedOutputModels = map[string]struct{}{
 	// Anthropic models: native Messages bindings do not go through this clamp;
 	// the cap applies only on their OpenAI-chat style bindings.
@@ -35,7 +35,6 @@ var uncappedOutputModels = map[string]struct{}{
 	"claude-fable-5":    {},
 	"claude-fable-5-2":  {},
 
-	"google/gemma-4-26b-a4b-it":        {},
 	"moonshotai/kimi-k2.5":             {},
 	"moonshotai/kimi-k2.6":             {},
 	"moonshotai/kimi-k2.7":             {},
@@ -50,7 +49,7 @@ var uncappedOutputModels = map[string]struct{}{
 func uncappedCatalogModels() map[string]struct{} {
 	uncapped := map[string]struct{}{}
 	for _, m := range catalog.Models {
-		if modelOutputTokenCap(m.ID) == 0 {
+		if modelOutputTokenCap(m.ID, "") == 0 {
 			uncapped[m.ID] = struct{}{}
 		}
 	}

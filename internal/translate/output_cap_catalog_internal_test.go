@@ -72,3 +72,62 @@ func TestMiniMaxM4TranslatedOutputBudget(t *testing.T) {
 		require.EqualValues(t, min(requested, 262144), out[key], "requested %d", requested)
 	}
 }
+
+func TestGemma4GoogleOutputBudget(t *testing.T) {
+	const model = "google/gemma-4-26b-a4b-it"
+	for _, tc := range []struct {
+		requested int
+		want      int
+	}{
+		{requested: 32768, want: 32768},
+		{requested: 32769, want: 32768},
+	} {
+		body, err := json.Marshal(map[string]any{
+			"model": model, "max_tokens": tc.requested,
+			"messages": []map[string]string{{"role": "user", "content": "hi"}},
+		})
+		require.NoError(t, err)
+		env, err := ParseAnthropic(body)
+		require.NoError(t, err)
+		opts := EmitOptions{TargetModel: model, TargetProvider: providers.ProviderGoogle, Capabilities: router.Lookup(model)}
+		prep, err := env.PrepareGemini(http.Header{}, opts)
+		require.NoError(t, err)
+		var out struct {
+			GenerationConfig struct {
+				MaxOutputTokens int `json:"maxOutputTokens"`
+			} `json:"generationConfig"`
+		}
+		require.NoError(t, json.Unmarshal(prep.Body, &out))
+		require.Equal(t, tc.want, out.GenerationConfig.MaxOutputTokens, "requested %d", tc.requested)
+	}
+}
+
+func TestAnthropicAdaptiveDefaultUsesBindingOutputCap(t *testing.T) {
+	const model = "google/gemma-4-26b-a4b-it"
+	capabilities := router.NewSpecWithReasoning(router.ReasoningCapabilities{Levels: []string{"low", "medium", "high"}, AlwaysOn: true}, router.CapAdaptiveThinking)
+	require.EqualValues(t, 32_768, defaultAnthropicOutputTokens(model, providers.ProviderGoogle, capabilities))
+	require.EqualValues(t, 16_384, defaultAnthropicOutputTokens(model, providers.ProviderConcentrate, capabilities))
+}
+
+func TestGemma4ConcentrateOutputBudget(t *testing.T) {
+	const model = "google/gemma-4-26b-a4b-it"
+	for _, requested := range []int{16384, 16385, 32768} {
+		body, err := json.Marshal(map[string]any{
+			"model": model, "max_tokens": requested,
+			"messages": []map[string]string{{"role": "user", "content": "hi"}},
+		})
+		require.NoError(t, err)
+		env, err := ParseAnthropic(body)
+		require.NoError(t, err)
+		opts := EmitOptions{TargetModel: model, TargetProvider: providers.ProviderConcentrate, Capabilities: router.Lookup(model)}
+		prep, err := env.PrepareOpenAI(http.Header{}, opts)
+		require.NoError(t, err)
+		var out map[string]any
+		require.NoError(t, json.Unmarshal(prep.Body, &out))
+		key := "max_tokens"
+		if opts.Capabilities.Supports(router.CapReasoning) {
+			key = "max_completion_tokens"
+		}
+		require.EqualValues(t, 16384, out[key], "requested %d", requested)
+	}
+}

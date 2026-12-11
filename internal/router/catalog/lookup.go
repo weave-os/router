@@ -359,6 +359,19 @@ func ContextWindowForBinding(modelID, provider string) int {
 	return cw
 }
 
+func MaxOutputTokensForBinding(modelID, provider string) int {
+	m, ok := ByID(modelID)
+	if !ok {
+		return 0
+	}
+	for _, b := range m.Providers {
+		if b.Provider == provider && b.MaxOutputTokens > 0 {
+			return b.MaxOutputTokens
+		}
+	}
+	return m.MaxOutputTokens
+}
+
 func ToolUseLowSet() map[string]struct{} {
 	out := make(map[string]struct{}, len(Models))
 	for _, m := range Models {

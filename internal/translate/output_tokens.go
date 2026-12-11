@@ -65,10 +65,10 @@ const defaultMaxOutputTokenCap = 8192
 
 const denseBytesPerToken = 3
 
-func modelOutputTokenCap(model string) int {
+func modelOutputTokenCap(model, provider string) int {
 	modelID := router.StripDateSuffix(model)
-	if m, ok := catalog.ByID(modelID); ok && m.MaxOutputTokens > 0 {
-		return m.MaxOutputTokens
+	if tokenCap := catalog.MaxOutputTokensForBinding(modelID, provider); tokenCap > 0 {
+		return tokenCap
 	}
 	if tokenCap, ok := modelMaxOutputTokens[model]; ok {
 		return tokenCap
@@ -76,15 +76,15 @@ func modelOutputTokenCap(model string) int {
 	return modelMaxOutputTokens[modelID]
 }
 
-func modelOutputTokenLimit(model string) int64 {
-	if tokenCap := modelOutputTokenCap(model); tokenCap > 0 {
+func modelOutputTokenLimit(model, provider string) int64 {
+	if tokenCap := modelOutputTokenCap(model, provider); tokenCap > 0 {
 		return int64(tokenCap)
 	}
 	return defaultMaxOutputTokenCap
 }
 
 func defaultOutputTokensForPrompt(opts EmitOptions, promptTokens int) int64 {
-	return min(modelOutputTokenLimit(opts.TargetModel), contextOutputRoom(opts, promptTokens))
+	return min(modelOutputTokenLimit(opts.TargetModel, opts.TargetProvider), contextOutputRoom(opts, promptTokens))
 }
 
 func anthropicOutputBudget(opts EmitOptions, body []byte, reasoning bool) int64 {
@@ -103,22 +103,22 @@ func densePromptTokens(bodyBytes, imgBytes, imgCount int) int {
 
 func contextOutputRoom(opts EmitOptions, promptTokens int) int64 {
 	window := catalog.ContextWindowForBinding(router.StripDateSuffix(opts.TargetModel), opts.TargetProvider)
-	return max(int64(window-promptTokens), min(modelOutputTokenLimit(opts.TargetModel), defaultMaxOutputTokenCap))
+	return max(int64(window-promptTokens), min(modelOutputTokenLimit(opts.TargetModel, opts.TargetProvider), defaultMaxOutputTokenCap))
 }
 
-func defaultAnthropicOutputTokens(model string, capabilities router.ModelSpec) int64 {
+func defaultAnthropicOutputTokens(model, provider string, capabilities router.ModelSpec) int64 {
 	if !capabilities.Supports(router.CapAdaptiveThinking) {
 		catalogCapabilities := router.Lookup(model)
 		if catalogCapabilities.Supports(router.CapAdaptiveThinking) {
 			capabilities = catalogCapabilities
 		}
 	}
-	defaultTokens := min(modelOutputTokenLimit(model), defaultMaxOutputTokenCap)
+	defaultTokens := min(modelOutputTokenLimit(model, provider), defaultMaxOutputTokenCap)
 	if !capabilities.Supports(router.CapAdaptiveThinking) || !capabilities.Reasoning().AlwaysOn {
 		return defaultTokens
 	}
 	floored := int64(anthropicAdaptiveDefaultOutputTokens)
-	if tokenCap, ok := modelMaxOutputTokens[model]; ok && int64(tokenCap) < floored {
+	if tokenCap := modelOutputTokenCap(model, provider); tokenCap > 0 && int64(tokenCap) < floored {
 		return int64(tokenCap)
 	}
 	return floored

@@ -197,7 +197,7 @@ var concentrateBindings = map[string][]ProviderBinding{
 		{Provider: providers.ProviderConcentrate, UpstreamID: "gemini-4-argon", ForceModelOnly: true, Price: Pricing{InputUSDPer1M: 4.00, OutputUSDPer1M: 20.00, CacheReadMultiplier: 0.05}},
 	},
 	"google/gemma-4-26b-a4b-it": {
-		{Provider: providers.ProviderConcentrate, UpstreamID: "gemma-4-26b", Price: Pricing{InputUSDPer1M: 0.10, OutputUSDPer1M: 0.30}},
+		{Provider: providers.ProviderConcentrate, UpstreamID: "gemma-4-26b", MaxOutputTokens: 16_384, Price: Pricing{InputUSDPer1M: 0.10, OutputUSDPer1M: 0.30}},
 	},
 	"qwen/qwen3-235b-a22b-2507": {
 		{Provider: providers.ProviderConcentrate, UpstreamID: "qwen3-235b-a22b-instruct", Price: Pricing{InputUSDPer1M: 0.09, OutputUSDPer1M: 0.55}},

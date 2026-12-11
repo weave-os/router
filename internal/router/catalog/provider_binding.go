@@ -7,6 +7,7 @@ type ProviderBinding struct {
 	FastPrice                           Pricing
 	MaxImagesPerRequest                 int
 	ContextWindow                       int
+	MaxOutputTokens                     int
 	SubscriptionOverflowOnly            bool
 	ForceModelOnly                      bool
 	AcceptsCrossModelThinkingSignatures bool

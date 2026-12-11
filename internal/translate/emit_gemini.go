@@ -501,9 +501,9 @@ func writeGeminiGenerationConfigFromOpenAI(jw *jsonWriter, body []byte, opts Emi
 		fields = append(fields, field{"topP", string(fw.Bytes())})
 	}
 	if r := gjson.GetBytes(body, "max_completion_tokens"); r.Exists() && r.Type == gjson.Number {
-		fields = append(fields, field{"maxOutputTokens", geminiMaxOutputTokensRaw(int64(r.Num), thinking, model)})
+		fields = append(fields, field{"maxOutputTokens", geminiMaxOutputTokensRaw(int64(r.Num), thinking, model, opts.TargetProvider)})
 	} else if r := gjson.GetBytes(body, "max_tokens"); r.Exists() && r.Type == gjson.Number {
-		fields = append(fields, field{"maxOutputTokens", geminiMaxOutputTokensRaw(int64(r.Num), thinking, model)})
+		fields = append(fields, field{"maxOutputTokens", geminiMaxOutputTokensRaw(int64(r.Num), thinking, model, opts.TargetProvider)})
 	}
 	if r := gjson.GetBytes(body, "stop"); r.Exists() {
 		if raw := stopToArrayRaw(r); raw != "" {
@@ -965,7 +965,7 @@ func writeGeminiGenerationConfigFromAnthropic(jw *jsonWriter, body []byte, opts 
 		fields = append(fields, field{"topP", string(fw.Bytes())})
 	}
 	if r := gjson.GetBytes(body, "max_tokens"); r.Exists() && r.Type == gjson.Number {
-		fields = append(fields, field{"maxOutputTokens", geminiMaxOutputTokensRaw(int64(r.Num), thinking, model)})
+		fields = append(fields, field{"maxOutputTokens", geminiMaxOutputTokensRaw(int64(r.Num), thinking, model, opts.TargetProvider)})
 	}
 	if r := gjson.GetBytes(body, "stop_sequences"); r.Exists() {
 		if raw := stopToArrayRaw(r); raw != "" {
@@ -991,9 +991,9 @@ func writeGeminiGenerationConfigFromAnthropic(jw *jsonWriter, body []byte, opts 
 	return nil
 }
 
-func geminiMaxOutputTokensRaw(want int64, thinking bool, model string) string {
+func geminiMaxOutputTokensRaw(want int64, thinking bool, model, provider string) string {
 	fw := newJSONWriter()
-	fw.Int(clampToModelOutputCap(reasoningOutputFloor(want, thinking), model))
+	fw.Int(clampToModelOutputCap(reasoningOutputFloor(want, thinking), model, provider))
 	return string(fw.Bytes())
 }
 
@@ -1017,8 +1017,8 @@ func geminiThinkingActive(intent ReasoningIntent, opts EmitOptions) bool {
 	return true
 }
 
-func clampToModelOutputCap(v int64, model string) int64 {
-	return min(v, modelOutputTokenLimit(model))
+func clampToModelOutputCap(v int64, model, provider string) int64 {
+	return min(v, modelOutputTokenLimit(model, provider))
 }
 
 func stopToArrayRaw(r gjson.Result) string {

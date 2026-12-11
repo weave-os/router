@@ -705,7 +705,7 @@ func writeOpenAIMaxTokensFromAnthropic(jw *jsonWriter, body []byte, opts EmitOpt
 		effort = "none"
 	}
 	val := anthropicOutputBudget(opts, body, reasoning && effort != "none")
-	val = clampToModelOutputCap(val, opts.TargetModel)
+	val = clampToModelOutputCap(val, opts.TargetModel, opts.TargetProvider)
 	if reasoning {
 		jw.Key("max_completion_tokens")
 	} else {

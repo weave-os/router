@@ -63,7 +63,7 @@ func (e *RequestEnvelope) buildResponsesFromOpenAI(opts EmitOptions) ([]byte, er
 	if mt.Type == gjson.Number {
 		want := reasoningOutputFloor(mt.Int(), opts.Capabilities.Supports(router.CapReasoning))
 		jw.Key("max_output_tokens")
-		jw.Int(clampToModelOutputCap(want, opts.TargetModel))
+		jw.Int(clampToModelOutputCap(want, opts.TargetModel, opts.TargetProvider))
 	}
 	if samplersAccepted(opts) {
 		for _, key := range []string{"temperature", "top_p"} {
