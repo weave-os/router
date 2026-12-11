@@ -68,6 +68,11 @@ func ResolveUserIdentityFromContext(ctx context.Context, authSvc *Service, insta
 		)
 		return ctx
 	}
+	if caller.Email == "" && apiKey != nil && apiKey.CredentialSubjectID != "" {
+		if ownerEmail := authSvc.ResolveKeyOwnerEmail(ctx, installation.ID, apiKey.CredentialSubjectID); ownerEmail != "" {
+			return authSvc.ResolveAndStashUser(ctx, installation.ID, ownerEmail, "", caller.DisplayName)
+		}
+	}
 	log.Debug("ResolveUserFromContext dispatch",
 		"installation_id", installation.ID,
 		"email_present", caller.Email != "",
