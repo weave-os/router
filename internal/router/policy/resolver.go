@@ -502,12 +502,12 @@ func gatewayBindings(id string, gateways map[string]struct{}, custom map[string]
 }
 
 func (r *Resolver) providerBindings(id string, providerSet map[string]struct{}, req router.Request) ([]catalog.IndexedBinding, ExclusionReason) {
-	preferredProvider := catalog.PreferredProviderFor(id, req.PreferredProvider, req.PlanProviders)
-	allowed := catalog.EnumerateBindingsWithCustomPreferring(id, r.allowedProviders(providerSet, preferredProvider.Provider), req.CustomBindings, preferredProvider)
+	preference := catalog.PreferredProviderFor(id, req.PreferredProvider, req.PlanProviders)
+	allowed := catalog.EnumerateBindingsWithCustomPreferring(id, r.allowedProviders(providerSet, preference.Provider), req.CustomBindings, preference)
 	if len(allowed) > 0 {
 		return allowed, ""
 	}
-	if len(catalog.EnumerateBindingsWithCustomPreferring(id, providerSet, req.CustomBindings, preferredProvider)) > 0 {
+	if len(catalog.EnumerateBindingsWithCustomPreferring(id, providerSet, req.CustomBindings, preference)) > 0 {
 		return nil, ExclusionProviderPolicy
 	}
 	return nil, ExclusionNoProvider
