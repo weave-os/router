@@ -66,10 +66,18 @@ func validateJSONObject(body []byte) error {
 	if !gjson.ValidBytes(body) {
 		return fmt.Errorf("%w: invalid JSON", ErrNotJSONObject)
 	}
-	if !gjson.ParseBytes(body).IsObject() {
-		return fmt.Errorf("%w: body is not a JSON object", ErrNotJSONObject)
+	for i := 0; i < len(body); i++ {
+		switch body[i] {
+		case ' ', '\t', '\r', '\n':
+			continue
+		default:
+			if body[i] != '{' {
+				return fmt.Errorf("%w: body is not a JSON object", ErrNotJSONObject)
+			}
+			return nil
+		}
 	}
-	return nil
+	return fmt.Errorf("%w: body is not a JSON object", ErrNotJSONObject)
 }
 
 func (e *RequestEnvelope) SourceFormat() Format { return e.format }
