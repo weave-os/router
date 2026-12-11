@@ -2,6 +2,7 @@ package dispatch_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -15,14 +16,19 @@ import (
 )
 
 type retryStartBudgetCase struct {
-	name             string
-	firstAttemptTime time.Duration
-	useRetryAfter    bool
-	lateWake         time.Duration
-	retryPreparation time.Duration
-	wantSleep        []time.Duration
-	wantPreparations int
-	wantRetry        bool
+	name              string
+	firstAttemptTime  time.Duration
+	useRetryAfter     bool
+	retryPolicyTime   time.Duration
+	cancelOnPolicy    bool
+	resetTime         time.Duration
+	cancelOnReset     bool
+	lateWake          time.Duration
+	retryPreparation  time.Duration
+	retryPrepareFails bool
+	wantSleep         []time.Duration
+	wantPreparations  int
+	wantRetry         bool
 }
 
 func TestRunDoesNotStartSameBindingRetriesAtOrAfterTheDeadline(t *testing.T) {
@@ -32,8 +38,24 @@ func TestRunDoesNotStartSameBindingRetriesAtOrAfterTheDeadline(t *testing.T) {
 			wantPreparations: 1,
 		},
 		{
+			name: "cleanup cancels after deadline rules out a wait", firstAttemptTime: 9900 * time.Millisecond,
+			cancelOnReset: true, wantPreparations: 1,
+		},
+		{
 			name: "default delay would land exactly on the deadline", firstAttemptTime: 9750 * time.Millisecond,
 			wantPreparations: 1,
+		},
+		{
+			name: "retry policy consumes the time left", firstAttemptTime: 3 * time.Second,
+			useRetryAfter: true, retryPolicyTime: 4 * time.Second, wantPreparations: 1,
+		},
+		{
+			name: "retry policy consumes the time left and cancels", firstAttemptTime: 3 * time.Second,
+			useRetryAfter: true, retryPolicyTime: 4 * time.Second, cancelOnPolicy: true, wantPreparations: 1,
+		},
+		{
+			name: "reset consumes the time left", firstAttemptTime: 3 * time.Second,
+			useRetryAfter: true, resetTime: 4 * time.Second, wantPreparations: 1,
 		},
 		{
 			name: "retry after wakes past the deadline", firstAttemptTime: 3 * time.Second,
@@ -43,6 +65,11 @@ func TestRunDoesNotStartSameBindingRetriesAtOrAfterTheDeadline(t *testing.T) {
 		{
 			name: "retry preparation consumes the time left", firstAttemptTime: 3 * time.Second,
 			retryPreparation: 7 * time.Second, wantSleep: []time.Duration{250 * time.Millisecond}, wantPreparations: 2,
+		},
+		{
+			name: "late retry preparation fails", firstAttemptTime: 3 * time.Second,
+			retryPreparation: 7 * time.Second, retryPrepareFails: true,
+			wantSleep: []time.Duration{250 * time.Millisecond}, wantPreparations: 2,
 		},
 		{
 			name: "default retry one millisecond inside the deadline", firstAttemptTime: 9749 * time.Millisecond,
@@ -66,12 +93,21 @@ func TestRunDoesNotStartSameBindingRetriesAtOrAfterTheDeadline(t *testing.T) {
 
 func checkRetryStartBudget(t *testing.T, tc retryStartBudgetCase) {
 	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	now := time.Unix(100, 0)
 	var firstErr error = &providers.UpstreamErrorResponse{Status: http.StatusServiceUnavailable}
 	var policy func(dispatch.Attempt, error, time.Duration) (time.Duration, bool)
 	if tc.useRetryAfter {
 		firstErr = rateLimited("4")
-		policy = dispatch.ThrottlePolicy{}.RetryDelay
+		retryDelay := dispatch.ThrottlePolicy{}.RetryDelay
+		policy = func(a dispatch.Attempt, err error, waitLeft time.Duration) (time.Duration, bool) {
+			now = now.Add(tc.retryPolicyTime)
+			if tc.cancelOnPolicy {
+				cancel()
+			}
+			return retryDelay(a, err, waitLeft)
+		}
 	}
 	upstream := &fakeUpstream{errs: []error{firstErr}}
 	events := &recorder{}
@@ -89,11 +125,14 @@ func checkRetryStartBudget(t *testing.T, tc retryStartBudgetCase) {
 	require.NoError(t, err)
 	preparations := 0
 	attempt := attemptWith([]byte(`{"model":"kimi-k2.5"}`))
-	result, err := executor.Run(t.Context(), inference.InvocationRequest{}, fakePlan{selected: primary}, dispatch.Transport{
+	result, err := executor.Run(ctx, inference.InvocationRequest{}, fakePlan{selected: primary}, dispatch.Transport{
 		Prepare: func(ctx context.Context, a dispatch.Attempt) (context.Context, error) {
 			preparations++
 			if a.SameBindingRetry > 0 {
 				now = now.Add(tc.retryPreparation)
+				if tc.retryPrepareFails {
+					return ctx, errors.New("retry preparation failed")
+				}
 			}
 			return ctx, nil
 		},
@@ -104,6 +143,16 @@ func checkRetryStartBudget(t *testing.T, tc retryStartBudgetCase) {
 				now = now.Add(55 * time.Second)
 			}
 			return attempt(ctx, a, client)
+		},
+		Reset: func() {
+			now = now.Add(tc.resetTime)
+			if tc.cancelOnReset {
+				cancel()
+			}
+		},
+		Terminal: func(a dispatch.Attempt, _ error) bool {
+			assert.Equal(t, 0, a.SameBindingRetry, "only the initial attempt can produce an upstream error in this fixture")
+			return false
 		},
 		RetryDelay: policy,
 	})
@@ -120,8 +169,12 @@ func checkRetryStartBudget(t *testing.T, tc retryStartBudgetCase) {
 		require.Len(t, events.events, 2)
 		assert.Equal(t, inference.AttemptOutcomeServed, events.events[1].Outcome)
 	} else {
-		require.ErrorIs(t, err, firstErr)
-		assert.Equal(t, dispatch.FailureReasonUpstreamStatus, result.Summary.FallbackReason)
+		wantErr, wantReason := firstErr, dispatch.FailureReasonUpstreamStatus
+		if tc.cancelOnPolicy || tc.cancelOnReset {
+			wantErr, wantReason = context.Canceled, dispatch.FailureReasonCanceled
+		}
+		require.ErrorIs(t, err, wantErr)
+		assert.Equal(t, wantReason, result.Summary.FallbackReason)
 		assert.Equal(t, 1, result.Outcome.AttemptCount)
 		assert.Len(t, upstream.models, 1)
 		assert.Len(t, events.events, 1)
