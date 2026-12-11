@@ -173,4 +173,9 @@ func TestStripFirstRoutedPromptConfirmation(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, gjson.GetBytes(strippedResp, "input.0.content.0.text").String(), "You are now being routed by Weave Router.")
 	assert.Contains(t, gjson.GetBytes(strippedResp, "input.0.content.0.text").String(), "Hello there.")
+
+	quotedUserBody := []byte(`{"messages":[{"role":"user","content":"Why did I see ✦ You are now being routed by Weave Router.?"}]}`)
+	keptUser, err := translate.StripRoutingMarkerFromMessages(quotedUserBody)
+	require.NoError(t, err)
+	assert.Equal(t, "Why did I see ✦ You are now being routed by Weave Router.?", gjson.GetBytes(keptUser, "messages.0.content").String())
 }

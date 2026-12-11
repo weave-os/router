@@ -18,7 +18,7 @@ import (
 type Repository struct {
 	Installations             auth.InstallationRepository
 	APIKeys                   auth.APIKeyRepository
-	FirstRoutedPrompts        conversation.FirstRoutedPromptClaimer
+	FirstRoutedPromptClaimer  conversation.FirstRoutedPromptClaimer
 	ExternalAPIKeys           auth.ExternalAPIKeyRepository
 	Users                     auth.UserRepository
 	ClusterModelLists         auth.ClusterModelListRepository
@@ -40,7 +40,7 @@ func NewRepository(tx sqlc.DBTX, encryptor auth.Encryptor) *Repository {
 	return &Repository{
 		Installations:             &installationRepo{tx: tx},
 		APIKeys:                   apiKeys,
-		FirstRoutedPrompts:        apiKeys,
+		FirstRoutedPromptClaimer:  apiKeys,
 		ExternalAPIKeys:           NewExternalAPIKeyRepo(tx, encryptor),
 		Users:                     NewUserRepository(tx),
 		ClusterModelLists:         NewClusterModelListRepo(tx),
@@ -462,6 +462,14 @@ func (r *apiKeyRepo) ClaimFirstRoutedPrompt(ctx context.Context, id string) (boo
 		return false, err
 	}
 	return updatedRows > 0, nil
+}
+
+func (r *apiKeyRepo) ReleaseFirstRoutedPrompt(ctx context.Context, id string) error {
+	parsed, err := uuid.Parse(id)
+	if err != nil {
+		return err
+	}
+	return dbbudget.Queries(r.tx).ReleaseModelRouterAPIKeyFirstRoutedPrompt(ctx, parsed)
 }
 
 func (r *apiKeyRepo) SoftDelete(ctx context.Context, installationID, id string) (int64, error) {

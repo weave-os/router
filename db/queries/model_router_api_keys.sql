@@ -74,6 +74,13 @@ WHERE id = @id::uuid
   AND deleted_at IS NULL
   AND first_routed_prompt_at IS NULL;
 
+-- Releases an undelivered first routed prompt claim so a subsequent successful turn can confirm.
+-- name: ReleaseModelRouterAPIKeyFirstRoutedPrompt :exec
+UPDATE router.model_router_api_keys
+SET first_routed_prompt_at = NULL
+WHERE id = @id::uuid
+  AND deleted_at IS NULL;
+
 -- Fresh per-request read of a key's lifetime spend cap and spend-to-date for
 -- the spend-cap gate. Read straight from Postgres (not the auth cache) so a
 -- hot cached key cannot overrun its cap within the cache TTL window — mirrors

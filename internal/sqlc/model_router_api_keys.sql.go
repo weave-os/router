@@ -375,6 +375,24 @@ func (q *Queries) RefreshModelRouterAPIKeyLastUsed(ctx context.Context, id uuid.
 	return err
 }
 
+const releaseModelRouterAPIKeyFirstRoutedPrompt = `-- name: ReleaseModelRouterAPIKeyFirstRoutedPrompt :exec
+UPDATE router.model_router_api_keys
+SET first_routed_prompt_at = NULL
+WHERE id = $1::uuid
+  AND deleted_at IS NULL
+`
+
+// Releases an undelivered first routed prompt claim so a subsequent successful turn can confirm.
+//
+//	UPDATE router.model_router_api_keys
+//	SET first_routed_prompt_at = NULL
+//	WHERE id = $1::uuid
+//	  AND deleted_at IS NULL
+func (q *Queries) ReleaseModelRouterAPIKeyFirstRoutedPrompt(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, releaseModelRouterAPIKeyFirstRoutedPrompt, id)
+	return err
+}
+
 const softDeleteModelRouterAPIKey = `-- name: SoftDeleteModelRouterAPIKey :execrows
 UPDATE router.model_router_api_keys
 SET deleted_at = NOW()

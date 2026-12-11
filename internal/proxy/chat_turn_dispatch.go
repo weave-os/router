@@ -96,7 +96,7 @@ type chatTurnDispatch struct {
 	finalProvider        string
 	fastServed           bool
 	firstRouted          bool
-	finalizeDecorator    func() error
+	firstRoutedDecorator *translate.NonStreamingTextDecorationWriter
 }
 
 func dispatchChatTurn(ctx, credentialCtx context.Context, t *chatTurnDispatch) (context.Context, error) {
@@ -113,9 +113,8 @@ func dispatchChatTurn(ctx, credentialCtx context.Context, t *chatTurnDispatch) (
 	ctx, t.inferenceSpan = spans.StartInferenceSpan(ctx, t.decision, clientSessionIDForRequest(ctx, t.env))
 	defer t.inferenceSpan.End()
 	ctx, err = t.dispatchAttempts(ctx, fundingCtx)
-	if t.finalizeDecorator != nil {
-		err = finalizeAfterProxy(err, t.finalizeDecorator)
-	}
+	t.proxyErr = finalizeFirstRoutedDecorator(t.proxyErr, t.firstRoutedDecorator)
+	releaseUndeliveredFirstRoutedPrompt(ctx, t.s, t.log, t.facts.APIKeyID, t.firstRouted, firstRoutedDelivered(t.env.Stream(), t.proxyErr, t.preludeBuf.Committed(), t.firstRoutedDecorator))
 	if err != nil {
 		return ctx, err
 	}
@@ -142,17 +141,11 @@ func (t *chatTurnDispatch) bindAndGate(ctx context.Context) (context.Context, er
 }
 
 func (t *chatTurnDispatch) prepareSinks(ctx, credentialCtx context.Context) (context.Context, error) {
-	t.firstRouted = claimFirstRoutedPrompt(ctx, t.s, t.log, t.facts.APIKeyID, t.routeRes.TurnType, false)
+	t.firstRouted = claimFirstRoutedPrompt(ctx, t.s, t.log, t.facts.APIKeyID, t.routeRes.TurnType, t.routeRequest.TranslationRequirements.StructuredOutput)
 	clientSink := t.w
 	_, isResponses := t.w.(*translate.ResponsesWriter)
 	if !isResponses {
-		if t.env.Stream() {
-			if footer := combineFirstRoutedFooter(t.firstRouted, t.s.feedbackFooter(ctx, requestcontext.ClientIdentityFrom(ctx).ClientApp, t.routeRes.TurnType, t.footerEchoed)); footer != "" {
-				clientSink = translate.NewOpenAIRoutingFooterWriter(t.w, footer)
-			}
-		} else {
-			clientSink, t.finalizeDecorator = wrapNonStreamingFirstRoutedDecorator(clientSink, translate.FormatOpenAI, t.env.Stream(), t.firstRouted)
-		}
+		clientSink, t.firstRoutedDecorator = wrapFirstRoutedResponseSink(t.w, translate.FormatOpenAI, t.env.Stream(), t.firstRouted, t.s.feedbackFooter(ctx, requestcontext.ClientIdentityFrom(ctx).ClientApp, t.routeRes.TurnType, t.footerEchoed))
 	}
 	clientSink, *t.escalationCapture = t.s.captureEscalationResponse(clientSink, t.routeRes)
 	t.contentSink, t.contentCap = t.s.maybeCaptureResponse(ctx, clientSink)
@@ -169,10 +162,8 @@ func (t *chatTurnDispatch) prepareSinks(ctx, credentialCtx context.Context) (con
 	}
 	notice := routerNoticeForDecision(ctx, t.r.Header, t.decision, t.marker)
 	notice = addRoutingFundingSource(fundingCtx, seatAdmissionOf(t.s), t.decision.Provider, t.decision.Model, notice)
-	if isResponses || t.env.Stream() {
-		notice = withFirstRoutedPromptPrefix(notice, t.firstRouted)
-	}
 	t.marker = notice.Text
+	notice = withFirstRoutedPromptPrefix(notice, t.firstRouted, t.env.Stream(), isResponses)
 
 	prelude, err := prepareChatResponsesPrelude(ctx, chatResponsesPreludeDeps{
 		svc: t.s, responseWriter: t.w, contentSink: t.contentSink, responsesBody: t.responsesBody, openAIResponsesEndpoint: t.openAIResponsesEndpoint,

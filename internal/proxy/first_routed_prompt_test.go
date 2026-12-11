@@ -43,6 +43,13 @@ func (c *memoryFirstRoutedClaimer) ClaimFirstRoutedPrompt(_ context.Context, api
 	return true, nil
 }
 
+func (c *memoryFirstRoutedClaimer) ReleaseFirstRoutedPrompt(_ context.Context, apiKeyID string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.claimed, apiKeyID)
+	return nil
+}
+
 func newFirstRoutedTestService(providerName, model string, fp *fakeProvider, claimer conversation.FirstRoutedPromptClaimer) *proxy.Service {
 	fr := &fakeRouter{decision: router.Decision{Provider: providerName, Model: model, Reason: "test"}}
 	svc := proxy.WithStrategyPorts(
@@ -251,7 +258,7 @@ func TestFirstRoutedPrompt_OpenAIResponsesStreamingAndNonStreaming(t *testing.T)
 		rec1 := httptest.NewRecorder()
 		require.NoError(t, svc.ProxyOpenAIResponses(firstRoutedCtx("key-resp-ns"), body, rec1, req1))
 		text := gjson.GetBytes(rec1.Body.Bytes(), "output.0.content.0.text").String()
-		assert.Contains(t, text, translate.FirstRoutedPromptPrefix)
+		assert.True(t, strings.HasPrefix(text, translate.FirstRoutedPromptPrefix), "got: %q", text)
 		assert.Contains(t, text, "Hello responses ns.")
 		assert.True(t, strings.HasSuffix(text, translate.FirstRoutedPromptSuffix), "got: %q", text)
 	})
@@ -338,4 +345,73 @@ func TestFirstRoutedPrompt_SkipsBackgroundProbeAndStillFiresOnFirstMainTurn(t *t
 	text := gjson.GetBytes(mainRec.Body.Bytes(), "content.0.text").String()
 	assert.Contains(t, text, confirmation, "first real user turn after probe must still get confirmation")
 	assert.Equal(t, 2, countFirstRoutedConfirmations(text))
+}
+
+func TestFirstRoutedPrompt_SkipsStructuredOutputAndReleasesFailedTurn(t *testing.T) {
+	const confirmation = "✦ You are now being routed by Weave Router."
+
+	t.Run("structured output is left untouched and does not consume claim", func(t *testing.T) {
+		claimer := newMemoryFirstRoutedClaimer()
+		callCount := 0
+		fp := &fakeProvider{
+			proxyResponse: func(w http.ResponseWriter) {
+				callCount++
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusOK)
+				if callCount == 1 {
+					_, _ = w.Write([]byte(`{"id":"chatcmpl_so","object":"chat.completion","model":"gpt-4.1","choices":[{"index":0,"message":{"role":"assistant","content":"{\"ok\":true}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":4,"total_tokens":9}}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{"id":"chatcmpl_prose","object":"chat.completion","model":"gpt-4.1","choices":[{"index":0,"message":{"role":"assistant","content":"Hello after JSON."},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":4,"total_tokens":9}}`))
+			},
+		}
+		svc := newFirstRoutedTestService(providers.ProviderOpenRouter, "gpt-4.1", fp, claimer)
+
+		soBody := []byte(`{"model":"gpt-4.1","stream":false,"response_format":{"type":"json_object"},"messages":[{"role":"user","content":"return json"}]}`)
+		soReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", nil)
+		soRec := httptest.NewRecorder()
+		require.NoError(t, svc.ProxyOpenAIChatCompletion(firstRoutedCtx("key-so"), soBody, soRec, soReq))
+		assert.Equal(t, `{"ok":true}`, gjson.GetBytes(soRec.Body.Bytes(), "choices.0.message.content").String())
+
+		proseBody := []byte(`{"model":"gpt-4.1","stream":false,"messages":[{"role":"user","content":"hi"}]}`)
+		proseReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", nil)
+		proseRec := httptest.NewRecorder()
+		require.NoError(t, svc.ProxyOpenAIChatCompletion(firstRoutedCtx("key-so"), proseBody, proseRec, proseReq))
+		text := gjson.GetBytes(proseRec.Body.Bytes(), "choices.0.message.content").String()
+		assert.True(t, strings.HasPrefix(text, translate.FirstRoutedPromptPrefix), "got: %q", text)
+		assert.True(t, strings.HasSuffix(text, translate.FirstRoutedPromptSuffix), "got: %q", text)
+	})
+
+	t.Run("failed non-streaming turn releases claim for next successful turn", func(t *testing.T) {
+		claimer := newMemoryFirstRoutedClaimer()
+		callCount := 0
+		fp := &fakeProvider{
+			proxyResponse: func(w http.ResponseWriter) {
+				callCount++
+				w.Header().Set("Content-Type", "application/json")
+				if callCount == 1 {
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write([]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"bad request"}}`))
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{"id":"msg_ok","type":"message","role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"text","text":"Recovered!"}],"stop_reason":"end_turn","usage":{"input_tokens":5,"output_tokens":4}}`))
+			},
+		}
+		svc := newFirstRoutedTestService(providers.ProviderAnthropic, "claude-sonnet-4-6", fp, claimer)
+		body := []byte(`{"model":"claude-sonnet-4-6","max_tokens":1024,"stream":false,"messages":[{"role":"user","content":"hi"}]}`)
+
+		req1 := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)
+		rec1 := httptest.NewRecorder()
+		_ = svc.ProxyMessages(firstRoutedCtx("key-retry"), body, rec1, req1)
+		assert.Equal(t, http.StatusBadRequest, rec1.Code)
+		assert.NotContains(t, rec1.Body.String(), confirmation)
+
+		req2 := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)
+		rec2 := httptest.NewRecorder()
+		require.NoError(t, svc.ProxyMessages(firstRoutedCtx("key-retry"), body, rec2, req2))
+		text := gjson.GetBytes(rec2.Body.Bytes(), "content.0.text").String()
+		assert.True(t, strings.HasPrefix(text, translate.FirstRoutedPromptPrefix), "got: %q", text)
+		assert.True(t, strings.HasSuffix(text, translate.FirstRoutedPromptSuffix), "got: %q", text)
+	})
 }

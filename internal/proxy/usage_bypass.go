@@ -205,12 +205,10 @@ func (s *Service) bypassToAnthropic(
 	}
 	setDecisionHeaders(w.Header(), decision)
 	setContextEstimateHeaders(w.Header(), env.ContextOverflowTokenEstimate(), max(contextWindowOutputReserve, feats.MaxTokens))
-
 	p, provErr := s.engine.Clients().Upstream(providers.ProviderAnthropic)
 	if provErr != nil {
 		return provErr
 	}
-
 	ctx, telemetryCtx := resolveBypassCredentialsForTelemetry(s, ctx, decision.Provider, decision.Model, r.Header)
 	if credentials.ClaudeEnterpriseOnly(ctx) && !credentials.ServedOnSubscription(ctx) {
 		return credentials.ClaudeEnterpriseRefusal(ctx)
@@ -233,25 +231,30 @@ func (s *Service) bypassToAnthropic(
 	}
 	w, flushBuffered := bufferNonStreamBypassResponse(w, env.Stream(), log)
 	defer flushBuffered()
-
-	bypassSink, noticeErr := prepareBypassAnthropicSink(ctx, bypassAnthropicSinkInput{
-		svc: s, log: log, r: r, w: w, env: env, prep: prep, decision: decision, opts: opts, turnType: turnType,
-	})
+	bypassAPIKeyID, _ := ctx.Value(requestcontext.APIKeyIDContextKey{}).(string)
+	firstRouted := claimFirstRoutedPrompt(ctx, s, log, bypassAPIKeyID, turnType, env.TranslationRequirements(router.EndpointAnthropicMessages).StructuredOutput)
+	respW, firstRoutedDec := wrapFirstRoutedResponseSink(w, translate.FormatAnthropic, env.Stream(), firstRouted, "")
+	var streamCost *streamCostWriter
+	if env.Stream() {
+		streamCost = newStreamCostWriter(respW)
+		streamCost.SetCostCalculator(routerCostCalculatorFor(decision.Model, decision.Provider, opts.FastMode), false, func() bool { return translate.AnthropicRequestCacheTTL1h(prep.Body) })
+		respW = streamCost
+	}
+	preludeBuf := newPreludeBuffer(respW)
+	notices := &requestNoticeStream{now: s.clock.Now}
+	respW, noticeErr := notices.prepare(ctx, preludeBuf, preludeBuf, translate.FormatAnthropic, env.Stream(), withFirstRoutedPromptPrefix(routerNoticeForRequest(ctx, r.Header, subscriptions.ProviderClaude, decision.Model, ""), firstRouted, env.Stream(), false))
 	if noticeErr != nil {
+		releaseUndeliveredFirstRoutedPrompt(ctx, s, log, bypassAPIKeyID, firstRouted, false)
 		return fmt.Errorf("emit bypass funding notice: %w", noticeErr)
 	}
-	respW, preludeBuf, streamCost := bypassSink.respW, bypassSink.preludeBuf, bypassSink.streamCost
-
 	var extractor *telemetry.UsageExtractor
 	if s.usageRequired() || streamCost != nil {
 		extractor, respW = s.turnTelemetry.newUsageExtractor(respW, decision.Provider)
 		extractor.SetRequestCacheTTL1h(func() bool { return translate.AnthropicRequestCacheTTL1h(prep.Body) })
 	}
-
 	if streamCost != nil {
 		streamCost.source = extractor.UsageFacts
 	}
-
 	var terminal *dispatch.StreamTerminalObserver
 	if env.Stream() {
 		terminal = dispatch.NewStreamTerminalObserver(respW, dispatch.NativeStreamAnthropic)
@@ -267,7 +270,8 @@ func (s *Service) bypassToAnthropic(
 	decision, proxyErr := proxyClassifierWithRefusalRescue(ctx, func(d router.Decision, prep providers.PreparedRequest, out http.ResponseWriter) error {
 		return p.Proxy(ctx, d, prep, out, r)
 	}, decision, prep, newClassifierRefusalRescue(ctx, newClassifierRescuePolicy(ctx, s), turnType, decision, env, r.Header, opts), toolNames)
-	proxyErr = finalizeOptionalDecorator(finalizeAfterProxy(proxyErr, toolNames.Finalize), bypassSink.finalize)
+	proxyErr = finalizeFirstRoutedDecorator(finalizeAfterProxy(proxyErr, toolNames.Finalize), firstRoutedDec)
+	releaseUndeliveredFirstRoutedPrompt(ctx, s, log, bypassAPIKeyID, firstRouted, firstRoutedDelivered(env.Stream(), proxyErr, preludeBuf.Committed(), firstRoutedDec))
 	if proxyErr == nil && terminal != nil {
 		proxyErr = terminal.StreamErr()
 	}
@@ -300,7 +304,6 @@ func (s *Service) bypassToAnthropic(
 	}
 	inputCost := catalog.EffectiveInputCost(in, cacheCreation, cacheRead, pricing, decision.Provider, usageMods)
 	outputCost := catalog.EffectiveOutputCost(catalog.PromptTokens(in, cacheCreation, cacheRead, decision.Provider), out, pricing, usageMods)
-
 	clientID := requestcontext.ClientIdentityFrom(ctx)
 	stopReason := passiveRefusal.StopReason(extractor)
 	outcomeErr := proxyErr
@@ -308,11 +311,8 @@ func (s *Service) bypassToAnthropic(
 		outcomeErr = upstreamErr
 	}
 	bypassBuilder := telemetry.NewAttrBuilder(18).
-		String("request_id", requestID).
-		String("external_id", externalID).
-		String("router_user_id", auth.UserIDFrom(ctx)).
-		String("client.app", clientID.TelemetryClientApp()).
-		String("client.session_id", clientID.SessionID).
+		String("request_id", requestID).String("external_id", externalID).String("router_user_id", auth.UserIDFrom(ctx)).
+		String("client.app", clientID.TelemetryClientApp()).String("client.session_id", clientID.SessionID).
 		String("requested.model", feats.Model).
 		String("decision.model", decision.Model).
 		String("decision.provider", decision.Provider).

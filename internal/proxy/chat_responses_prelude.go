@@ -93,7 +93,7 @@ func (p *chatResponsesPrelude) selectProtocol(ctx context.Context, d chatRespons
 	}
 	responsesPreludeWillEmit = d.stream && !initialNativeResponses && (d.bindingCount <= 1 || d.marker != "")
 	if initialNativeResponses {
-		responsesPreludeWillEmit = d.stream && (d.firstRouted || requestcontext.SupportsResponsesTerminalSurfaces(d.facts.Client.ClientApp)) && d.marker != ""
+		responsesPreludeWillEmit = d.stream && requestcontext.SupportsResponsesTerminalSurfaces(d.facts.Client.ClientApp) && d.marker != ""
 	}
 	return initialNativeResponses, responsesPreludeWillEmit
 }

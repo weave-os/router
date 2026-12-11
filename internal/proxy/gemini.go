@@ -178,8 +178,8 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 	ctx, inferenceSpan := spans.StartInferenceSpan(ctx, decision, clientSessionIDForRequest(ctx, env))
 	defer inferenceSpan.End()
 	var extractor *telemetry.UsageExtractor
-	geminiSink := prepareGeminiFirstRoutedSink(ctx, s, log, w, facts, routeRes.TurnType, env.Stream())
-	clientSink := geminiSink.clientSink
+	firstRouted := claimFirstRoutedPrompt(ctx, s, log, facts.APIKeyID, routeRes.TurnType, routeRequest.TranslationRequirements.StructuredOutput)
+	clientSink, firstRoutedDec := wrapFirstRoutedResponseSink(w, translate.FormatGemini, env.Stream(), firstRouted, s.feedbackFooter(ctx, requestcontext.ClientIdentityFrom(ctx).ClientApp, routeRes.TurnType, false))
 	clientSink, escalationCapture = s.captureEscalationResponse(clientSink, routeRes)
 	contentSink, contentCap := s.maybeCaptureResponse(ctx, clientSink)
 	preludeBuf := newPreludeBuffer(contentSink)
@@ -189,7 +189,7 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 	primaryDecision := decision
 	notices := &requestNoticeStream{now: s.clock.Now}
 	attempt := func(actx context.Context, d router.Decision, p dispatch.Upstream) error {
-		attemptSink, noticeErr := notices.prepare(actx, preludeBuf, preludeBuf, translate.FormatGemini, env.Stream(), geminiAttemptNotice(marker, d.Model, env.Stream(), geminiSink.firstRouted))
+		attemptSink, noticeErr := notices.prepare(actx, preludeBuf, preludeBuf, translate.FormatGemini, env.Stream(), withFirstRoutedPromptPrefix(translate.NewRouterNotice(translate.NoticeModelSelection, marker, d.Model, ""), firstRouted, env.Stream(), false))
 		if noticeErr != nil {
 			return fmt.Errorf("emit Gemini router notice: %w", noticeErr)
 		}
@@ -218,7 +218,8 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 		Purpose: routeRes.DispatchPurpose(inference.PurposeGeminiGenerateContent),
 		Origin:  dispatchOrigin(routeRes, decision),
 	})
-	proxyErr = finalizeOptionalDecorator(proxyErr, geminiSink.finalize)
+	proxyErr = finalizeFirstRoutedDecorator(proxyErr, firstRoutedDec)
+	releaseUndeliveredFirstRoutedPrompt(ctx, s, log, facts.APIKeyID, firstRouted, firstRoutedDelivered(env.Stream(), proxyErr, preludeBuf.Committed(), firstRoutedDec))
 	primaryFailureErr := proxyErr
 	proxyMs := s.clock.Now().Sub(proxyStart).Milliseconds()
 	primaryProvider := decision.Provider

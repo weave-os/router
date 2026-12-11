@@ -10,6 +10,7 @@ import (
 
 type FirstRoutedPromptClaimer interface {
 	ClaimFirstRoutedPrompt(ctx context.Context, apiKeyID string) (bool, error)
+	ReleaseFirstRoutedPrompt(ctx context.Context, apiKeyID string) error
 }
 
 type Lifecycle struct {
@@ -95,12 +96,5 @@ func (l *Lifecycle) SetFeedbackLinks(links *feedback.Links) {
 }
 
 func (l *Lifecycle) FirstRoutedPromptClaimer() FirstRoutedPromptClaimer {
-	if l == nil {
-		return nil
-	}
 	return l.firstRoutedPromptClaimer
-}
-
-func (l *Lifecycle) SetFirstRoutedPromptClaimer(claimer FirstRoutedPromptClaimer) {
-	l.firstRoutedPromptClaimer = claimer
 }

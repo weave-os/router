@@ -14,13 +14,13 @@ import (
 
 const (
 	FirstRoutedPromptConfirmation = "✦ You are now being routed by Weave Router."
-	FirstRoutedPromptPrefix       = FirstRoutedPromptConfirmation + "\n\n"
-	FirstRoutedPromptSuffix       = "\n\n" + FirstRoutedPromptConfirmation
+	FirstRoutedPromptPrefix       = routerNoticeSentinel + FirstRoutedPromptConfirmation + "\n\n"
+	FirstRoutedPromptSuffix       = "\n\n" + routerNoticeSentinel + FirstRoutedPromptConfirmation
 )
 
-var firstRoutedPromptPrefixExpression = `(?:` + regexp.QuoteMeta(routerNoticeSentinel) + `)?` + regexp.QuoteMeta(FirstRoutedPromptConfirmation) + `\n\n`
+var firstRoutedPromptPrefixExpression = regexp.QuoteMeta(routerNoticeSentinel) + regexp.QuoteMeta(FirstRoutedPromptConfirmation) + `\n\n`
 
-var firstRoutedPromptPattern = regexp.MustCompile(`(?:\n*` + regexp.QuoteMeta(routerNoticeSentinel) + `|\n*)` + regexp.QuoteMeta(FirstRoutedPromptConfirmation) + `\n*`)
+var firstRoutedPromptPattern = regexp.MustCompile(`\n*` + regexp.QuoteMeta(routerNoticeSentinel) + regexp.QuoteMeta(FirstRoutedPromptConfirmation) + `\n*`)
 
 func stripReplayedFooterText(text string) string {
 	text = feedbackFooterPattern.ReplaceAllString(text, "")
@@ -173,6 +173,10 @@ func (w *NonStreamingTextDecorationWriter) Unwrap() http.ResponseWriter {
 	return w.inner
 }
 
+func (w *NonStreamingTextDecorationWriter) Delivered() bool {
+	return w.statusCode < http.StatusBadRequest && w.buf.Len() > 0
+}
+
 func (w *NonStreamingTextDecorationWriter) Finalize() error {
 	if w.finalized {
 		return nil
@@ -261,7 +265,7 @@ func findAnthropicTextBounds(body []byte, blocks []gjson.Result) textBlockBounds
 	b := textBlockBounds{firstTextIdx: -1, lastTextIdx: -1, hasToolCall: gjson.GetBytes(body, "stop_reason").Str == "tool_use"}
 	for i, block := range blocks {
 		switch block.Get("type").Str {
-		case "tool_use":
+		case "tool_use", "server_tool_use":
 			b.hasToolCall = true
 		case "text":
 			if b.firstTextIdx < 0 {
