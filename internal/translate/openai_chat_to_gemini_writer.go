@@ -246,12 +246,9 @@ func (t *OpenAIChatToGeminiWriter) writeEvent(payload []byte) error {
 }
 
 func geminiFunctionCallPart(id, name, arguments string) map[string]any {
-	var args any = map[string]any{}
-	if strings.TrimSpace(arguments) != "" {
-		var parsed map[string]any
-		if json.Unmarshal([]byte(arguments), &parsed) == nil {
-			args = parsed
-		}
+	args, err := decodeJSONObjectWithNumbers([]byte(arguments))
+	if err != nil {
+		args = map[string]any{}
 	}
 	call := map[string]any{"name": name, "args": args}
 	if id != "" {
