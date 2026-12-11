@@ -77,7 +77,7 @@ func baselineWarmPrefillTokens(r routingpolicy.TurnRoute, requestStart time.Time
 	if !ok {
 		return 0
 	}
-	if requestStart.Sub(r.PriorServedEndedAt) >= providers.CacheTTLFor(baseline.PrimaryProvider()) {
+	if requestStart.Sub(r.PriorServedEndedAt) >= providers.CacheTTLForModel(baseline.PrimaryProvider(), baseline.ID) {
 		return 0
 	}
 	return min(cacheCreation, max(r.PriorPromptTokens-cacheRead, 0))

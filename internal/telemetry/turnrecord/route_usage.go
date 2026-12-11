@@ -169,7 +169,7 @@ func routeUsageWarmPrefill(in RouteUsageParamsInput, tel RouteUsageTelemetry, se
 	if !ok {
 		return 0
 	}
-	if in.DecidedAt.Sub(time.UnixMicro(tel.PriorServedEndedAtMicros)) >= providers.CacheTTLFor(baseline.PrimaryProvider()) {
+	if in.DecidedAt.Sub(time.UnixMicro(tel.PriorServedEndedAtMicros)) >= providers.CacheTTLForModel(baseline.PrimaryProvider(), baseline.ID) {
 		return 0
 	}
 	return min(in.Usage.CachedWriteTokens, max(tel.PriorPromptTokens-in.Usage.CachedReadTokens, 0))
