@@ -94,3 +94,32 @@ func TestConversationMessages_Gemini_ModelRoleMixedTurnStaysAssistant(t *testing
 	assert.Equal(t, "checking", messages[0].Text)
 	require.Len(t, messages[0].ToolResults, 1)
 }
+
+const agyModelRoleThoughtToolResultBody = `{"contents":[
+ {"role":"user","parts":[{"text":"read CONTRIBUTING.md"}]},
+ {"role":"model","parts":[{"text":"hidden reasoning","thought":true},{"functionResponse":{"id":"call-1","name":"read_file","response":{"output":"Showing lines 1-2 of 254"}}}]}]}`
+
+func TestConversationMessages_Gemini_ModelRoleThoughtTextNeverBecomesUserText(t *testing.T) {
+	env, err := translate.ParseGemini([]byte(agyModelRoleThoughtToolResultBody))
+	require.NoError(t, err)
+
+	messages := env.ConversationMessages()
+	require.Len(t, messages, 2)
+	assert.Equal(t, "user", messages[0].Role)
+	assert.Equal(t, "read CONTRIBUTING.md", messages[0].Text)
+	assert.Equal(t, "user", messages[1].Role)
+	assert.Empty(t, messages[1].Text)
+	require.Len(t, messages[1].ToolResults, 1)
+	assert.NotContains(t, messages[1].Text, "hidden reasoning")
+}
+
+func TestRequestEnvelope_LastUserMessage_Gemini_ModelRoleThoughtTextNeverBecomesUserText(t *testing.T) {
+	env, err := translate.ParseGemini([]byte(agyModelRoleThoughtToolResultBody))
+	require.NoError(t, err)
+
+	info := env.LastUserMessage()
+	assert.True(t, info.HasToolResult)
+	assert.Equal(t, 1, info.ToolResultCount)
+	assert.False(t, info.HasText)
+	assert.NotContains(t, info.Text, "hidden reasoning")
+}

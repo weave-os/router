@@ -140,9 +140,15 @@ func geminiLastUserMessage(body []byte) LastUserMessageInfo {
 		return LastUserMessageInfo{}
 	}
 	var lastUser gjson.Result
+	lastUserIsToolResult := false
 	contents.ForEach(func(_, msg gjson.Result) bool {
-		if msg.Get("role").String() == "user" || geminiToolResultTurn(msg.Get("parts")) {
+		switch {
+		case msg.Get("role").String() == "user":
 			lastUser = msg
+			lastUserIsToolResult = false
+		case geminiToolResultTurn(msg.Get("parts")):
+			lastUser = msg
+			lastUserIsToolResult = true
 		}
 		return true
 	})
@@ -160,6 +166,9 @@ func geminiLastUserMessage(body []byte) LastUserMessageInfo {
 			info.HasToolResult = true
 			info.ToolResultCount++
 			info.ToolResultBytes += len(response.Raw)
+			return true
+		}
+		if lastUserIsToolResult && part.Get("thought").Bool() {
 			return true
 		}
 		text := part.Get("text").String()

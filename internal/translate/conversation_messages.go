@@ -130,12 +130,14 @@ func (e *RequestEnvelope) geminiConversationMessages() []ConversationMessage {
 		case "":
 			role = "user"
 		}
+		text := geminiPartsText(parts)
 		if role == "assistant" && geminiToolResultTurn(parts) {
 			role = "user"
+			text = geminiPartsTextWithoutThoughts(parts)
 		}
 		out = append(out, ConversationMessage{
 			Role:        role,
-			Text:        strings.TrimSpace(geminiPartsText(parts)),
+			Text:        strings.TrimSpace(text),
 			ToolCalls:   geminiToolCalls(parts),
 			ToolResults: geminiToolResults(parts),
 		})

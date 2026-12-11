@@ -1,6 +1,10 @@
 package translate
 
-import "github.com/tidwall/gjson"
+import (
+	"strings"
+
+	"github.com/tidwall/gjson"
+)
 
 func geminiResponsePart(part gjson.Result) (gjson.Result, bool) {
 	response := geminiPartField(part, "functionResponse", "function_response")
@@ -49,6 +53,28 @@ func geminiPartsHaveSpokenText(parts gjson.Result) bool {
 		return true
 	})
 	return found
+}
+
+func geminiPartsTextWithoutThoughts(parts gjson.Result) string {
+	if !parts.IsArray() {
+		return ""
+	}
+	var b strings.Builder
+	parts.ForEach(func(_, part gjson.Result) bool {
+		if part.Get("thought").Bool() {
+			return true
+		}
+		text := part.Get("text").String()
+		if text == "" {
+			return true
+		}
+		if b.Len() > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(text)
+		return true
+	})
+	return b.String()
 }
 
 func geminiToolResultTurn(parts gjson.Result) bool {
