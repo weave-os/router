@@ -47,12 +47,13 @@ const MaxByokFeeRate = 1.0
 const MinBalanceMicros int64 = 0
 
 type Service struct {
-	repo           Repo
-	autopay        AutopayNotifier
-	byokFeeRate    *big.Rat
-	allowances     SubscriberAllowanceSettler
-	prepaid        *PrepaidBooks
-	delegatedSpend DelegatedSpendReader
+	repo              Repo
+	autopay           AutopayNotifier
+	byokFeeRate       *big.Rat
+	orgSpendDecisions OrgSpendDecisionRecorder
+	allowances        SubscriberAllowanceSettler
+	prepaid           *PrepaidBooks
+	delegatedSpend    DelegatedSpendReader
 }
 
 func NewService(repo Repo) *Service {
@@ -82,6 +83,40 @@ func (s *Service) WithByokFeeRate(rate float64) *Service {
 	}
 	s.byokFeeRate = decimal
 	return s
+}
+
+const (
+	OrgSpendDecisionAdmitted = "admitted"
+	OrgSpendDecisionRefused  = "refused"
+)
+
+type OrgSpendDecisionRecord struct {
+	OrganizationID    string
+	InstallationID    string
+	APIKeyID          string
+	RequestID         string
+	Kind              string
+	UnitUSDMicros     int64
+	SpentUSDMicros    int64
+	ReservedUSDMicros int64
+	LimitUSDMicros    int64
+	HeadroomUSDMicros int64
+}
+
+type OrgSpendDecisionRecorder interface {
+	RecordOrgSpendDecision(ctx context.Context, in OrgSpendDecisionRecord) error
+}
+
+func (s *Service) WithOrgSpendDecisionRecorder(recorder OrgSpendDecisionRecorder) *Service {
+	s.orgSpendDecisions = recorder
+	return s
+}
+
+func (s *Service) RecordOrgSpendDecision(ctx context.Context, in OrgSpendDecisionRecord) error {
+	if s.orgSpendDecisions == nil {
+		return nil
+	}
+	return s.orgSpendDecisions.RecordOrgSpendDecision(ctx, in)
 }
 
 type AutopayNotifier interface {

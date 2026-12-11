@@ -15,6 +15,8 @@ import (
 
 const reservationReleaseTimeout = 2 * time.Second
 
+const orgSpendDecisionWriteTimeout = 5 * time.Second
+
 func WithOrgMonthlySpendCap(svc *billing.Service, funding credentials.CustomerFunding) gin.HandlerFunc {
 	requireCustomerFunding(funding)
 	return func(c *gin.Context) {
@@ -66,6 +68,7 @@ func WithOrgMonthlySpendCap(svc *billing.Service, funding credentials.CustomerFu
 				c.Next()
 				return
 			}
+			recordOrgSpendDecision(c, svc, reservation, billing.OrgSpendDecisionRefused)
 			log.Info("Request rejected: org monthly spend cap reached",
 				"organization_id", orgID,
 				"spent_usd_micros", reservation.SpentMicros,
@@ -79,6 +82,8 @@ func WithOrgMonthlySpendCap(svc *billing.Service, funding credentials.CustomerFu
 			c.Next()
 			return
 		}
+
+		recordOrgSpendDecision(c, svc, reservation, billing.OrgSpendDecisionAdmitted)
 
 		orgID, amount, bucket := reservation.OrganizationID, reservation.ClaimedMicros, reservation.Bucket
 		defer func() {
@@ -111,4 +116,31 @@ func orgSpendRefusalFields(reservation billing.OrgMonthlySpendReservation) gin.H
 		"monthly_limit_usd_micros": reservation.LimitMicros,
 		"message":                  message,
 	}
+}
+
+func recordOrgSpendDecision(c *gin.Context, svc *billing.Service, reservation billing.OrgMonthlySpendReservation, kind string) {
+	ctx := c.Request.Context()
+	installation := InstallationFrom(c)
+	record := billing.OrgSpendDecisionRecord{
+		OrganizationID:    reservation.OrganizationID,
+		RequestID:         observability.RequestIDFromContext(ctx),
+		Kind:              kind,
+		UnitUSDMicros:     reservation.ClaimedMicros,
+		SpentUSDMicros:    reservation.SpentMicros,
+		ReservedUSDMicros: reservation.ClaimedMicros,
+		LimitUSDMicros:    reservation.LimitMicros,
+		HeadroomUSDMicros: reservation.LimitMicros - reservation.SpentMicros - reservation.ClaimedMicros,
+	}
+	if installation != nil {
+		record.InstallationID = installation.ID
+	}
+	if apiKey := APIKeyFrom(c); apiKey != nil {
+		record.APIKeyID = apiKey.ID
+	}
+	log := observability.FromGin(c)
+	observability.SafeGoContext(ctx, log, orgSpendDecisionWriteTimeout, "recordOrgSpendDecision", func(ctx context.Context) {
+		if err := svc.RecordOrgSpendDecision(ctx, record); err != nil {
+			log.Warn("Org spend decision record failed", "err", err, "organization_id", record.OrganizationID)
+		}
+	})
 }

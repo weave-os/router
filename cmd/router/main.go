@@ -533,7 +533,7 @@ func main() {
 	}
 
 	sessionTurnClock := postgres.NewSessionTurnClockRepo(pool)
-	safeGo(logger, "session-turn-clock-sweep", func() { runSessionTurnClockSweep(context.Background(), sessionTurnClock) })
+	startSessionRetentionSweeps(logger, sessionTurnClock, repo.OrgSpendDecisions)
 
 	hardPinExplore := config.GetOr("ROUTER_HARD_PIN_EXPLORE", "true") == "true"
 	hardPinOverrideConfigured := strings.TrimSpace(config.GetOr("ROUTER_HARD_PIN_MODEL", "")) != ""
