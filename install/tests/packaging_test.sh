@@ -32,7 +32,7 @@ check() { if [ "$2" = "$3" ]; then ok "$1"; else no "$1" "$2" "$3"; fi; }
 
 printf 'packaging\n'
 
-node --test "$npm_dir/windows.test.js" "$npm_dir/vscode.test.js" "$npm_dir/copilot-app.test.js"
+node --test "$npm_dir/version.test.js" "$npm_dir/windows.test.js" "$npm_dir/vscode.test.js" "$npm_dir/copilot-app.test.js"
 
 tarball="$(cd "$npm_dir" && npm pack --pack-destination "$work" 2>/dev/null | tail -1)"
 [ -f "$work/$tarball" ] || { echo "npm pack produced no tarball" >&2; exit 1; }
@@ -43,9 +43,21 @@ root="$pkg/package"
 
 # The registry itself must ship: install.sh sources it at runtime, so a tarball
 # without it is an installer that cannot resolve a single directive.
-for asset in registry.sh directives.tsv install.sh uninstall.sh cc-statusline.sh codex-status.sh bin.js windows.js vscode.js copilot-app.js; do
+for asset in registry.sh directives.tsv install.sh uninstall.sh cc-statusline.sh codex-status.sh bin.js version.js windows.js vscode.js copilot-app.js; do
   if [ -f "$root/$asset" ]; then ok "the tarball ships $asset"; else no "the tarball ships $asset" "present" "missing"; fi
 done
+
+# `--version` needs the build stamp at install time; a tarball that omits
+# build-info.json would print a stamp-less line even though it was packed.
+if [ -f "$root/build-info.json" ]; then
+  ok "the tarball ships build-info.json"
+  stamp="$(node -p "const b=require('$root/build-info.json'); b.commit+' '+b.builtAt")"
+  check "the packed entrypoint reports its build stamp" \
+    "@weave-os/router $(node -p "require('$root/package.json').version") ($stamp)" \
+    "$(node "$root/bin.js" --version)"
+else
+  no "the tarball ships build-info.json" "present" "missing"
+fi
 
 # Every registry-declared adapter is packaged, and nothing is packaged that the
 # registry does not declare. This is the check that keeps the two in lockstep.

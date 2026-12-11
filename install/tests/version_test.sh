@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+#
+# Regression coverage for `--version` / `-V`. Version reporting is the one
+# question the docs keep pushing users to ask ("re-run to update") without a
+# way to answer, so it must (a) print the package name and version, (b) exit 0,
+# and (c) never touch the network, a key, or the jq bootstrap. It also asserts
+# that every flag the parser accepts is named in `--help`, so the help text
+# cannot silently drift behind the arg loop again.
+
+set -euo pipefail
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+install_dir="$script_dir/.."
+installer="${INSTALLER:-$install_dir/install.sh}"
+[ -f "$installer" ] || { echo "cannot find installer at $installer" >&2; exit 1; }
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+# A PATH with no jq and a curl that fails loudly: --version must work without
+# either. Anything that reaches for the network fails the test.
+fake_bin="$work/bin"
+mkdir -p "$fake_bin"
+printf '%s\n' '#!/usr/bin/env bash' 'echo "network attempted: $*" >&2; exit 22' >"$fake_bin/curl"
+chmod +x "$fake_bin/curl"
+
+pass=0
+fail=0
+ok() { printf '  ok   %s\n' "$1"; pass=$((pass + 1)); }
+no() { printf '  FAIL %s\n         expected: %s\n         actual:   %s\n' "$1" "$2" "$3"; fail=$((fail + 1)); }
+check() { if [ "$2" = "$3" ]; then ok "$1"; else no "$1" "$2" "$3"; fi; }
+
+echo "install.sh --version"
+
+package_version="$(node -p "require('$install_dir/npm/package.json').version")"
+
+# One line: `<package> <version> (<commit> <built-date>)`. The Node wrapper
+# exports every field from package.json + build-info.json, so assert the exact
+# line the published npx path prints.
+out="$(HOME="$work/home" PATH="$fake_bin:$PATH" NO_COLOR=1 \
+  WEAVE_ROUTER_NPM_VERSION="$package_version" WEAVE_ROUTER_NPM_COMMIT="abc1234" WEAVE_ROUTER_NPM_BUILT="2026-12-11" \
+  bash "$installer" --version </dev/null 2>"$work/err")"
+rc=$?
+check "--version exits 0" "0" "$rc"
+check "--version prints one formatted line" \
+  "@weave-os/router $package_version (abc1234 2026-12-11)" "$out"
+check "--version makes no network call" "" "$(cat "$work/err")"
+
+short_out="$(HOME="$work/home" PATH="$fake_bin:$PATH" NO_COLOR=1 \
+  WEAVE_ROUTER_NPM_VERSION="$package_version" WEAVE_ROUTER_NPM_COMMIT="abc1234" WEAVE_ROUTER_NPM_BUILT="2026-12-11" \
+  bash "$installer" -V </dev/null 2>/dev/null)"
+check "-V is an alias for --version" "$out" "$short_out"
+
+# With no env handoff the stamp comes from build-info.json beside the script,
+# then from git in the checkout. This checkout has no build-info.json, so it
+# must fall back to the repo's own HEAD (the test runs inside the git tree).
+fallback_out="$(env -u WEAVE_ROUTER_NPM_VERSION -u WEAVE_ROUTER_NPM_COMMIT -u WEAVE_ROUTER_NPM_BUILT \
+  HOME="$work/other" NO_COLOR=1 bash "$installer" --version </dev/null 2>/dev/null)"
+if command -v git >/dev/null 2>&1 && git -C "$install_dir" rev-parse --short HEAD >/dev/null 2>&1; then
+  expected_commit="$(git -C "$install_dir" rev-parse --short HEAD)"
+  expected_built="$(git -C "$install_dir" show -s --format=%cs HEAD)"
+  check "a checkout with no env falls back to git HEAD" \
+    "@weave-os/router $package_version ($expected_commit $expected_built)" "$fallback_out"
+else
+  check "a copy with no env, no build-info and no git drops the stamp" \
+    "@weave-os/router $package_version" "$fallback_out"
+fi
+
+# A piped `curl | sh` copy has no install dir: it must not adopt the caller's
+# repo as the installer revision, so the stamp is dropped, not guessed.
+# `cat` gets SIGPIPE once the installer exits on --version (exactly as `curl`
+# would), so tolerate the non-zero pipeline status rather than failing on it.
+piped_out="$(cat "$installer" | env -u WEAVE_ROUTER_NPM_VERSION -u WEAVE_ROUTER_NPM_COMMIT -u WEAVE_ROUTER_NPM_BUILT \
+  HOME="$work/pipe" NO_COLOR=1 bash -s -- --version 2>/dev/null || true)"
+check "a piped curl|sh copy prints no git stamp" \
+  "@weave-os/router unknown" "$piped_out"
+
+# No key or prompt may be required: an empty HOME with no WEAVE_ROUTER_KEY and
+# stdin closed still succeeds.
+nokey_rc=0
+env -u WEAVE_ROUTER_KEY HOME="$work/empty" PATH="$fake_bin:$PATH" NO_COLOR=1 \
+  WEAVE_ROUTER_NPM_VERSION="$package_version" WEAVE_ROUTER_NPM_COMMIT="abc1234" WEAVE_ROUTER_NPM_BUILT="2026-12-11" \
+  bash "$installer" --version </dev/null >/dev/null 2>&1 || nokey_rc=$?
+check "--version needs no key and exits 0" "0" "$nokey_rc"
+
+echo "help coverage"
+
+# Every flag the parser recognises must appear in --help. This is the drift
+# guard: adding an arm to the arg loop without a help line fails here.
+help_text="$(HOME="$work/home" NO_COLOR=1 bash "$installer" --help </dev/null 2>&1)"
+missing=""
+for flag in --claude --codex --opencode --pi --copilot --claude-desktop --antigravity \
+  --scope --context-window --base-url --email --return-url --local --non-interactive \
+  --quiet --no-attribution --rotate-key --dir --wire --lsp --json --uninstall --help --version; do
+  grep -qF -- "$flag" <<<"$help_text" || missing="$missing $flag"
+done
+check "every parsed flag is documented in --help" "" "$missing"
+
+printf '\n%s passed, %s failed\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]

@@ -4,12 +4,33 @@
 // published tarball is self-contained. Keeps a single source of truth for
 // the shell installer.
 
-const { copyFileSync, cpSync, chmodSync, existsSync, mkdirSync, readdirSync, lstatSync, realpathSync } = require("node:fs");
+const { copyFileSync, cpSync, chmodSync, existsSync, mkdirSync, readdirSync, lstatSync, realpathSync, writeFileSync } = require("node:fs");
+const { execFileSync } = require("node:child_process");
 const path = require("node:path");
 
 const root = path.resolve(__dirname, "..");
 const installDir = path.resolve(root, "..");
 const repoRoot = path.resolve(installDir, "..");
+
+// Stamp the tarball with the commit and date it was built from, so
+// `npx @weave-os/router --version` can name the exact revision a user is
+// running. `npm pack`/`publish` may run outside a git checkout (CI tarball,
+// `npm install <dir>`), so each field degrades to empty instead of failing the
+// pack. bin.js reads this file directly; install.sh gets it through the env
+// handoff. Written fresh every pack so a stale stamp can never ship.
+function gitValue(args) {
+  try {
+    return execFileSync("git", ["-C", repoRoot, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return "";
+  }
+}
+const buildInfo = {
+  commit: gitValue(["rev-parse", "--short", "HEAD"]),
+  builtAt: gitValue(["show", "-s", "--format=%cs", "HEAD"]),
+};
+writeFileSync(path.join(root, "build-info.json"), `${JSON.stringify(buildInfo, null, 2)}\n`);
+console.log(`Wrote build-info.json (${buildInfo.commit || "unknown"} ${buildInfo.builtAt || "unknown"}).`);
 
 const files = ["install.sh", "uninstall.sh", "cc-statusline.sh", "codex-status.sh", "codex-toggle.sh", "registry.sh", "directives.tsv", "desktop-shim.js"];
 for (const f of files) {

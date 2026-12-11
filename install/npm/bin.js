@@ -7,9 +7,26 @@ const { existsSync, readFileSync } = require("node:fs");
 const path = require("node:path");
 
 const args = process.argv.slice(2);
-const packageName = JSON.parse(
-  readFileSync(path.join(__dirname, "package.json"), "utf8"),
-).name;
+const packageMetadata = JSON.parse(readFileSync(path.join(__dirname, "package.json"), "utf8"));
+const packageName = packageMetadata.name;
+const packageVersion = packageMetadata.version;
+const { buildInfo, versionLine } = require("./version.js");
+// Memoized so the git fallback in buildInfo() runs at most once, and only when
+// install.sh actually needs the stamp (a `--version` handoff). The published
+// tarball carries build-info.json, so this is a single file read there.
+let cachedEnv;
+function installerEnv() {
+  if (cachedEnv) return cachedEnv;
+  const { commit, builtAt } = buildInfo();
+  cachedEnv = {
+    ...process.env,
+    WEAVE_ROUTER_NPM_PACKAGE: packageName,
+    WEAVE_ROUTER_NPM_VERSION: packageVersion,
+    WEAVE_ROUTER_NPM_COMMIT: commit,
+    WEAVE_ROUTER_NPM_BUILT: builtAt,
+  };
+  return cachedEnv;
+}
 
 const defaultEntrypointURL = "https://app.weaveos.com/start";
 
@@ -22,6 +39,14 @@ if (packageName === "@workweave/router") {
   console.error(
     "warning: @workweave/router is deprecated; use @weave-os/router instead (npx @weave-os/router).",
   );
+}
+
+// --version is answered here, before any bash/Windows dispatch, so it works
+// everywhere the package runs and never triggers a network or key check.
+// Shape: `@weave-os/router 0.2.44 (3a67afbf 2026-12-11)`.
+if (args.includes("--version") || args.includes("-V")) {
+  console.log(versionLine(packageName));
+  process.exit(0);
 }
 
 if (args.includes("--app")) {
@@ -63,7 +88,7 @@ if (process.platform === "win32") {
   if (bash) {
     const bashResult = spawnSync(bash, [script, ...args], {
       stdio: "inherit",
-      env: { ...process.env, WEAVE_ROUTER_NPM_PACKAGE: packageName },
+      env: installerEnv(),
     });
     if (bashResult.error) {
       console.error("Weave Router:", bashResult.error.message);
@@ -80,7 +105,7 @@ if (process.platform === "win32") {
   console.log("Git Bash was not found; using the native Windows installer.");
   const installerResult = spawnSync(process.execPath, [windowsInstaller, ...(isUninstall ? ["--uninstall"] : []), ...args], {
     stdio: "inherit",
-    env: { ...process.env, WEAVE_ROUTER_NPM_PACKAGE: packageName },
+    env: installerEnv(),
   });
   if (installerResult.error) {
     console.error("Weave Router:", installerResult.error.message);
@@ -99,10 +124,7 @@ if (!bash) {
 
 const unixBashResult = spawnSync(bash, [script, ...args], {
   stdio: "inherit",
-  env: {
-    ...process.env,
-    WEAVE_ROUTER_NPM_PACKAGE: packageName,
-  },
+  env: installerEnv(),
 });
 
 if (unixBashResult.error) {

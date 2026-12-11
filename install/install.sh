@@ -61,6 +61,7 @@
 #   npx @weave-os/router --claude --no-attribution        # don't credit Weave Router in Claude Code commits/PRs (kept on reinstall)
 #   npx @weave-os/router --rotate-key                     # ignore the installed key and prompt for a new one
 #   npx @weave-os/router --uninstall                      # remove a previous install (delegates to uninstall.sh)
+#   npx @weave-os/router --version                        # print version, commit, and build date (offline)
 #
 # Re-running the installer reuses the key already on disk, so you only paste it
 # once — for every client, not just Claude Code. `update` is the scriptable form
@@ -131,6 +132,17 @@ BETA_HOSTED_BASE_URL="https://beta.router.workweave.ai"
 # the current package name; WEAVE_ROUTER_NPM_PACKAGE remains an escape hatch for
 # compatibility with wrappers that explicitly select another package.
 npm_package_name="${WEAVE_ROUTER_NPM_PACKAGE:-@weave-os/router}"
+# Published version of this installer, supplied by the Node wrapper from
+# package.json. A bare `curl | sh` copy has no package.json beside it, so it
+# stays empty there and `--version` falls back to a sibling package.json, then
+# "unknown".
+npm_version="${WEAVE_ROUTER_NPM_VERSION:-}"
+# Build stamp behind `--version`: the short commit and build date the Node
+# wrapper read from build-info.json (written at `npm pack` time). A git
+# checkout has no build-info.json, so these stay empty and the stamp falls back
+# to `git rev-parse` when git is available.
+npm_commit="${WEAVE_ROUTER_NPM_COMMIT:-}"
+npm_built="${WEAVE_ROUTER_NPM_BUILT:-}"
 
 
 scope="user"
@@ -445,15 +457,108 @@ Accounts
   $npx accounts list            show enrolled subscriptions
 
 Options
-  --scope project | --dir <path>   install for a repo or a throwaway dir
-  --base-url <url> | --local       self-hosted or local router
-  --rotate-key                     replace the saved key
-  --no-attribution                 don't credit Weave Router in commits
-  --uninstall                      remove the router from every tool
+  --scope project | --dir <path>  install for a repo or a throwaway dir
+  --base-url <url> | --local      self-hosted or local router
+  --context-window 1m             opt Claude Code into its 1M-context variant
+  --wire anthropic | openai       Copilot only: the API format Copilot speaks
+  --lsp go,typescript,...         pi only: install language servers for its lsp tool
+  --return-url <url>              open a URL after a verified install
+  --non-interactive               read \$WEAVE_ROUTER_KEY, never prompt (CI)
+  --no-attribution                don't credit Weave Router in commits
+  --email <email>                 set the router identity without prompting
+  --rotate-key                    replace the saved key
+  --uninstall                     remove the router from every tool
+  --quiet                         suppress the banner and trailing tips
+  --json                          machine-readable models output (models only)
+  --help                          show this help
+  --version                       print the installer version, commit, and build date
 
 Full reference: https://github.com/weave-os/router/blob/main/install/README.md
 USAGE
   exit "${1:-0}"
+}
+
+# installer_version prints the published version of this installer without a
+# network call. The Node wrapper exports WEAVE_ROUTER_NPM_VERSION from
+# package.json; a git checkout or `curl | sh` copy has no package.json beside
+# it, so those fall back to reading one next to the script when present, then
+# to "unknown". Never triggers the jq bootstrap: --version must stay offline.
+installer_version() {
+  if [ -n "$npm_version" ]; then
+    printf '%s' "$npm_version"
+    return 0
+  fi
+  # No env handoff (git checkout, or a `curl | sh` copy): read the version from
+  # package.json. A published tarball keeps it beside install.sh; this repo
+  # keeps it at install/npm/package.json. Try both, then give up as "unknown"
+  # rather than guessing.
+  local dir candidate
+  dir="$(installer_dir || true)"
+  if [ -n "$dir" ]; then
+    for candidate in "$dir/package.json" "$dir/npm/package.json"; do
+      [ -f "$candidate" ] || continue
+      npm_version="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$candidate" | head -n 1)"
+      [ -n "$npm_version" ] && break
+    done
+  fi
+  printf '%s' "${npm_version:-unknown}"
+}
+
+# installer_dir prints the directory holding this script, or empty when the
+# script is piped in (`curl | sh`, where $0 is "bash" and no source path
+# exists). Callers guard on emptiness so a piped copy degrades to "unknown"
+# instead of reading package.json from the caller's cwd.
+installer_dir() {
+  local script_path
+  script_path="${BASH_SOURCE[0]:-$0}"
+  [ -f "$script_path" ] || return 0
+  (cd "$(dirname "$script_path")" 2>/dev/null && pwd) || true
+}
+
+# installer_build_stamp prints "<commit> <built-date>" for `--version`, or an
+# empty string when neither a build-info.json nor a git checkout is reachable.
+# Order mirrors version.js: the baked file wins (a published tarball knows the
+# exact commit), then `git rev-parse` so a dev checkout still shows a real
+# revision. Both are local reads; no network, no jq.
+installer_build_stamp() {
+  local commit built dir candidate
+  commit="$npm_commit"
+  built="$npm_built"
+  dir="$(installer_dir || true)"
+  if [ -n "$dir" ] && { [ -z "$commit" ] || [ -z "$built" ]; }; then
+    for candidate in "$dir/npm/build-info.json" "$dir/build-info.json"; do
+      [ -f "$candidate" ] || continue
+      [ -n "$commit" ] || commit="$(sed -n 's/.*"commit"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$candidate" | head -n 1)"
+      [ -n "$built" ] || built="$(sed -n 's/.*"builtAt"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$candidate" | head -n 1)"
+    done
+  fi
+  # git fallback needs a real script path: a piped `curl | sh` copy has no
+  # install dir, and `git` there would report the *caller's* repo, not the
+  # installer's revision. Only trust git when dir resolves to the script.
+  if [ -n "$dir" ] && { [ -z "$commit" ] || [ -z "$built" ]; } && command -v git >/dev/null 2>&1; then
+    [ -n "$commit" ] || commit="$(git -C "${dir:-.}" rev-parse --short HEAD 2>/dev/null || true)"
+    [ -n "$built" ] || built="$(git -C "${dir:-.}" show -s --format=%cs HEAD 2>/dev/null || true)"
+  fi
+  # Always succeed (the printed value may be empty) so a `set -e` caller's
+  # command substitution does not abort the script.
+  printf '%s %s' "$commit" "$built" | sed 's/ *$//'
+}
+
+# print_version answers `--version` from local data only: no banner, no prompt,
+# no key check, no network. Format is one line —
+#   @weave-os/router 0.2.44 (3a67afbf 2026-12-11)
+# — the same shape bin.js/windows.js print, so the npx wrapper and a bare
+# `curl | sh` copy name the identical build. With no stamp (neither
+# build-info.json nor git) the parenthetical is dropped rather than printing an
+# empty `()`.
+print_version() {
+  local stamp
+  stamp="$(installer_build_stamp)"
+  if [ -n "$stamp" ]; then
+    printf '%s %s (%s)\n' "$npm_package_name" "$(installer_version)" "$stamp"
+  else
+    printf '%s %s\n' "$npm_package_name" "$(installer_version)"
+  fi
 }
 
 ensure_jq() {
@@ -1901,6 +2006,13 @@ while [ $# -gt 0 ]; do
       ;;
     -h|--help)
       usage 0
+      ;;
+    -V|--version)
+      # Version reporting is offline and side-effect-free: print and stop
+      # before any prompt, key check, or install path. Works for the npx
+      # wrapper, a git checkout, and a `curl | sh` copy alike.
+      print_version
+      exit 0
       ;;
     *)
       # In `models` mode, a bare (non-dashed) word is a sub-verb or operand —
