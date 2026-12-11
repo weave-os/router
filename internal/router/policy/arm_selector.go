@@ -51,6 +51,7 @@ func selectionInputFor(strategy router.Strategy, executionMode string, req route
 	for _, candidate := range resolved.Candidates {
 		candidateRosterIDs = append(candidateRosterIDs, candidate.RosterID)
 	}
+	candidateRosterIDs = append(candidateRosterIDs, resolved.retiredRosterIDs...)
 	input := SelectionInput{
 		TaskDomain:         res.TaskDomain,
 		Strategy:           strategy,

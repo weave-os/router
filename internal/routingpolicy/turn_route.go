@@ -21,11 +21,14 @@ import (
 )
 
 type TurnRoute struct {
-	EscalationShadowMarked bool
-	EscalationScope        [32]byte
-	EscalationOrdinal      int64
-	escalation             *floor.Turn
-	cacheShape             TurnCacheShape
+	classifierSkippedForcePin bool
+	EscalationShadowMarked    bool
+	EscalationScope           [32]byte
+	EscalationOrdinal         int64
+	escalation                *floor.Turn
+	cacheShape                TurnCacheShape
+	downgradeVotes            int
+	preserveDowngradeVotes    bool
 
 	Decision                    router.Decision
 	SessionKey                  [sessionpin.SessionKeyLen]byte
@@ -121,7 +124,11 @@ func (a AuthorityCacheShadow) EVRan() bool {
 
 func (r TurnRoute) ModelSwitched() bool {
 	transition := r.PriorServedModel != "" && r.PriorServedModel != r.Decision.ServedIdentity()
-	return transition || r.SessionEverSwitched || r.StripThinkingBlocks
+	return transition || r.SessionEverSwitched
+}
+
+func (r TurnRoute) StripsAllThinkingHistory() bool {
+	return r.StripThinkingBlocks || r.ModelSwitched()
 }
 
 func (r TurnRoute) DispatchPurpose(surface inference.Purpose) inference.Purpose {
@@ -154,6 +161,10 @@ func (r *TurnRoute) ServeForceModelPin(forceModelPin sessionpin.Pin) {
 	r.PinTier = translate.ReasonUserForceModel
 }
 
+func (r *TurnRoute) MarkClassifierForcePinSkipped() { r.classifierSkippedForcePin = true }
+
+func (r TurnRoute) ClassifierSkippedForcePin() bool { return r.classifierSkippedForcePin }
+
 func (r TurnRoute) Escalation() *floor.Turn { return r.escalation }
 
 func (r *TurnRoute) SetEscalation(turn *floor.Turn) { r.escalation = turn }
@@ -162,6 +173,18 @@ func (r TurnRoute) CacheShape() TurnCacheShape { return r.cacheShape }
 
 func (r *TurnRoute) SetCacheShape(shape TurnCacheShape) { r.cacheShape = shape }
 
+func (r TurnRoute) DowngradeVotes() int { return r.downgradeVotes }
+
+func (r *TurnRoute) SetDowngradeVotes(votes int) { r.downgradeVotes = votes }
+
+func (r TurnRoute) PreserveDowngradeVotes() bool { return r.preserveDowngradeVotes }
+
+func (r *TurnRoute) SetPreserveDowngradeVotes(preserve bool) { r.preserveDowngradeVotes = preserve }
+
+func (r TurnRoute) IsEligibleHMMDecision(ports continuity.StrategyPorts) bool {
+	return ports.Ownership.IsDecision(r.Fresh) && !r.HardPinned && !r.ForcedPinDropped && !r.PolicyFallback && !r.CallerModelPassthrough && !r.UsageBypass && !floor.RoutingApplied(r.Fresh)
+}
+
 func (r TurnRoute) IsAuthoritativeHMMDecision(ports continuity.StrategyPorts) bool {
-	return r.AuthoritativePerTurn && ports.Ownership.IsDecision(r.Fresh) && !r.HardPinned && !r.ForcedPinDropped && !r.PolicyFallback && !r.CallerModelPassthrough && !r.UsageBypass && !floor.RoutingApplied(r.Fresh)
+	return r.AuthoritativePerTurn && r.IsEligibleHMMDecision(ports)
 }

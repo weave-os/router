@@ -7,6 +7,7 @@ import (
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/candidates"
+	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/routingpolicy"
 
@@ -73,6 +74,7 @@ func (c PostCommandContinuation) Consume(
 	if found && !routingpolicy.PinMatchesEffectiveStrategy(c.Strategy, pin) {
 		return sessionpin.Pin{}, false
 	}
+	pin.Model = catalog.CurrentModelID(pin.Model)
 	return pin, found
 }
 

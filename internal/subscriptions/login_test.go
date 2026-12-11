@@ -48,7 +48,7 @@ func TestCodexBrowserLoginPollsUntilApprovedThenReturnsIdentity(t *testing.T) {
 	now := time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)
 	client := NewOAuthClient(issuer.Client(), issuer.URL+"/oauth/token", "", func() time.Time { return now })
 
-	started, err := client.StartLogin(context.Background(), ProviderCodex)
+	started, err := client.StartLogin(context.Background(), ProviderCodex, LoginOptions{})
 	require.NoError(t, err)
 	require.Equal(t, issuer.URL+"/codex/device", started.VerificationURL)
 	require.Equal(t, "ABCD-1234", started.UserCode)
@@ -78,7 +78,7 @@ func TestClaudeBrowserLoginExchangesPastedCodeForItsOwnState(t *testing.T) {
 	defer tokenServer.Close()
 	client := NewOAuthClient(tokenServer.Client(), "", tokenServer.URL, time.Now)
 
-	started, err := client.StartLogin(context.Background(), ProviderClaude)
+	started, err := client.StartLogin(context.Background(), ProviderClaude, LoginOptions{})
 	require.NoError(t, err)
 	authorize, err := url.Parse(started.VerificationURL)
 	require.NoError(t, err)

@@ -105,6 +105,8 @@ type CostGateConfig struct {
 	AvailableModels            map[string]struct{}
 	RegisteredProviders        func() map[string]struct{}
 	UpgradeConfidenceThreshold float64
+	DowngradeGate              bool
+	DowngradeHysteresisTurns   int
 }
 
 type CostGateInput struct {
@@ -146,6 +148,7 @@ func DefaultAuthoritativeConfig() AuthoritativeConfig {
 		UpgradeGate:                true,
 		UpgradePolicy:              flags.AuthoritativeUpgradePolicyScore,
 		UpgradeVotes:               3,
+		DowngradeGate:              true,
 		DowngradeHysteresisTurns:   DefaultDowngradeHysteresisTurns,
 		AuthorityCacheShadow:       true,
 	}

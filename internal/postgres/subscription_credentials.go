@@ -48,6 +48,8 @@ func (r *subscriptionAccountRepo) GetSubscriptionCredentialRecord(ctx context.Co
 		Enabled:                row.Enabled,
 		State:                  auth.SubscriptionAccountState(row.HealthState),
 		CooldownUntil:          timestampPtr(row.CooldownUntil),
+		CredentialKind:         auth.SubscriptionCredentialKind(row.CredentialKind),
+		CredentialExpiresAt:    timestampPtr(row.CredentialExpiresAt),
 	}, nil
 }
 

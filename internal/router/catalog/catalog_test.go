@@ -54,6 +54,15 @@ func TestCatalog_BindingsReferenceCanonicalProviders(t *testing.T) {
 	}
 }
 
+func TestCatalog_OnlyFirstPartyAnthropicAcceptsCrossModelThinkingSignatures(t *testing.T) {
+	for _, m := range Models {
+		for _, b := range m.Providers {
+			assert.Equal(t, b.Provider == providers.ProviderAnthropic, b.AcceptsCrossModelThinkingSignatures,
+				"%s via %s: thinking signatures are platform-bound; only first-party Anthropic validates another Claude model's", m.ID, b.Provider)
+		}
+	}
+}
+
 func TestCatalog_CodexSubscriptionModelsUseOpenAI(t *testing.T) {
 	for _, model := range Models {
 		if !model.CodexSubscription {
@@ -165,27 +174,29 @@ func TestSpendReportingModels_ArePricedButNeverRoutable(t *testing.T) {
 		assert.Equal(t, TierUnknown, TierFor(m.ID), "%s must stay out of routing tiers", m.ID)
 	}
 	assert.Equal(t, map[string]Pricing{
-		"claude-sonnet-4":        {InputUSDPer1M: 3.00, OutputUSDPer1M: 15.00, CacheReadMultiplier: 0.10},
-		"x-ai/grok-4.5-fast":     {InputUSDPer1M: 2.00, OutputUSDPer1M: 6.00, CacheReadMultiplier: 0.15, LongContext: &LongContextPricing{ThresholdTokens: 200_000, InputUSDPer1M: 4.00, OutputUSDPer1M: 12.00, CacheReadMultiplier: 0.15}},
-		"x-ai/grok-4.6-fast":     {InputUSDPer1M: 2.00, OutputUSDPer1M: 6.00, CacheReadMultiplier: 0.25, LongContext: &LongContextPricing{ThresholdTokens: 200_000, InputUSDPer1M: 4.00, OutputUSDPer1M: 12.00, CacheReadMultiplier: 0.25}},
-		"x-ai/grok-4.7-fast":     {InputUSDPer1M: 2.00, OutputUSDPer1M: 6.00, CacheReadMultiplier: 0.25, LongContext: &LongContextPricing{ThresholdTokens: 200_000, InputUSDPer1M: 4.00, OutputUSDPer1M: 12.00, CacheReadMultiplier: 0.25}},
-		"gpt-5.6":                {InputUSDPer1M: 5.00, OutputUSDPer1M: 30.00, CacheReadMultiplier: 0.10},
-		"gpt-image-2":            {InputUSDPer1M: 5.00, OutputUSDPer1M: 10.00, CacheReadMultiplier: 0.25},
-		"o1":                     {InputUSDPer1M: 15.00, OutputUSDPer1M: 60.00, CacheReadMultiplier: 0.50},
-		"o1-mini":                {InputUSDPer1M: 1.10, OutputUSDPer1M: 4.40, CacheReadMultiplier: 0.50},
-		"o3":                     {InputUSDPer1M: 2.00, OutputUSDPer1M: 8.00, CacheReadMultiplier: 0.25},
-		"o3-mini":                {InputUSDPer1M: 1.10, OutputUSDPer1M: 4.40, CacheReadMultiplier: 0.50},
-		"o4-mini":                {InputUSDPer1M: 1.10, OutputUSDPer1M: 4.40, CacheReadMultiplier: 0.25},
-		"o3-pro":                 {InputUSDPer1M: 20.00, OutputUSDPer1M: 80.00, CacheReadMultiplier: 1.00},
-		"o1-pro":                 {InputUSDPer1M: 150.00, OutputUSDPer1M: 600.00, CacheReadMultiplier: 1.00},
-		"gpt-4o-mini-transcribe": {InputUSDPer1M: 1.25, OutputUSDPer1M: 5.00, CacheReadMultiplier: 1.00},
-		"gpt-4o-mini-tts":        {InputUSDPer1M: 0.60, OutputUSDPer1M: 12.00, CacheReadMultiplier: 1.00},
-		"gpt-4-turbo":            {InputUSDPer1M: 10.00, OutputUSDPer1M: 30.00, CacheReadMultiplier: 1.00},
-		"gpt-4":                  {InputUSDPer1M: 30.00, OutputUSDPer1M: 60.00, CacheReadMultiplier: 1.00},
-		"gpt-3.5-turbo":          {InputUSDPer1M: 0.50, OutputUSDPer1M: 1.50, CacheReadMultiplier: 1.00},
-		"text-embedding-3-small": {InputUSDPer1M: 0.02, CacheReadMultiplier: 1.00},
-		"text-embedding-3-large": {InputUSDPer1M: 0.13, CacheReadMultiplier: 1.00},
-		"text-embedding-ada-002": {InputUSDPer1M: 0.10, CacheReadMultiplier: 1.00},
+		"claude-fable-5-1":           {InputUSDPer1M: 10.00, OutputUSDPer1M: 50.00, CacheReadMultiplier: 0.025, USInferenceGeoMultiplier: USInferenceGeoMultiplier},
+		"inclusionai/ling-3.0-flash": {InputUSDPer1M: 0.060, OutputUSDPer1M: 0.180, CacheReadMultiplier: 0.20},
+		"claude-sonnet-4":            {InputUSDPer1M: 3.00, OutputUSDPer1M: 15.00, CacheReadMultiplier: 0.10},
+		"x-ai/grok-4.5-fast":         {InputUSDPer1M: 2.00, OutputUSDPer1M: 6.00, CacheReadMultiplier: 0.15, LongContext: &LongContextPricing{ThresholdTokens: 200_000, InputUSDPer1M: 4.00, OutputUSDPer1M: 12.00, CacheReadMultiplier: 0.15}},
+		"x-ai/grok-4.6-fast":         {InputUSDPer1M: 2.00, OutputUSDPer1M: 6.00, CacheReadMultiplier: 0.25, LongContext: &LongContextPricing{ThresholdTokens: 200_000, InputUSDPer1M: 4.00, OutputUSDPer1M: 12.00, CacheReadMultiplier: 0.25}},
+		"x-ai/grok-4.7-fast":         {InputUSDPer1M: 2.00, OutputUSDPer1M: 6.00, CacheReadMultiplier: 0.25, LongContext: &LongContextPricing{ThresholdTokens: 200_000, InputUSDPer1M: 4.00, OutputUSDPer1M: 12.00, CacheReadMultiplier: 0.25}},
+		"gpt-5.6":                    {InputUSDPer1M: 5.00, OutputUSDPer1M: 30.00, CacheReadMultiplier: 0.10},
+		"gpt-image-2":                {InputUSDPer1M: 5.00, OutputUSDPer1M: 10.00, CacheReadMultiplier: 0.25},
+		"o1":                         {InputUSDPer1M: 15.00, OutputUSDPer1M: 60.00, CacheReadMultiplier: 0.50},
+		"o1-mini":                    {InputUSDPer1M: 1.10, OutputUSDPer1M: 4.40, CacheReadMultiplier: 0.50},
+		"o3":                         {InputUSDPer1M: 2.00, OutputUSDPer1M: 8.00, CacheReadMultiplier: 0.25},
+		"o3-mini":                    {InputUSDPer1M: 1.10, OutputUSDPer1M: 4.40, CacheReadMultiplier: 0.50},
+		"o4-mini":                    {InputUSDPer1M: 1.10, OutputUSDPer1M: 4.40, CacheReadMultiplier: 0.25},
+		"o3-pro":                     {InputUSDPer1M: 20.00, OutputUSDPer1M: 80.00, CacheReadMultiplier: 1.00},
+		"o1-pro":                     {InputUSDPer1M: 150.00, OutputUSDPer1M: 600.00, CacheReadMultiplier: 1.00},
+		"gpt-4o-mini-transcribe":     {InputUSDPer1M: 1.25, OutputUSDPer1M: 5.00, CacheReadMultiplier: 1.00},
+		"gpt-4o-mini-tts":            {InputUSDPer1M: 0.60, OutputUSDPer1M: 12.00, CacheReadMultiplier: 1.00},
+		"gpt-4-turbo":                {InputUSDPer1M: 10.00, OutputUSDPer1M: 30.00, CacheReadMultiplier: 1.00},
+		"gpt-4":                      {InputUSDPer1M: 30.00, OutputUSDPer1M: 60.00, CacheReadMultiplier: 1.00},
+		"gpt-3.5-turbo":              {InputUSDPer1M: 0.50, OutputUSDPer1M: 1.50, CacheReadMultiplier: 1.00},
+		"text-embedding-3-small":     {InputUSDPer1M: 0.02, CacheReadMultiplier: 1.00},
+		"text-embedding-3-large":     {InputUSDPer1M: 0.13, CacheReadMultiplier: 1.00},
+		"text-embedding-ada-002":     {InputUSDPer1M: 0.10, CacheReadMultiplier: 1.00},
 	}, prices)
 }
 
@@ -476,7 +487,7 @@ func TestGLM53FlashProviderPricing(t *testing.T) {
 
 func TestMaxCandidateProviders(t *testing.T) {
 	for _, model := range []string{
-		"inclusionai/ling-3.0-flash",
+		"inclusionai/ling-3.2-flash",
 		"xiaomi/mimo-v2.6-flash",
 		"xiaomi/mimo-v2.6-pro",
 	} {
@@ -650,10 +661,26 @@ func TestPricing_ZeroCacheMultipliersFallBackToDefaults(t *testing.T) {
 }
 
 func TestClassifierRescueOrder_StrongestFirstAndSkipsForceOnly(t *testing.T) {
-	got := ClassifierRescueOrder([]string{"claude-haiku-5-5", "claude-fable-5-2", "claude-opus-5-5", "not-a-model", "claude-sonnet-5-5"})
+	got := ClassifierRescueOrder([]string{"claude-haiku-5-5", "claude-mythos-5-2", "claude-opus-5-5", "not-a-model", "claude-sonnet-5-5"})
 	if want := []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"}; !slices.Equal(got, want) {
 		t.Fatalf("ClassifierRescueOrder = %v, want %v", got, want)
 	}
+}
+
+func TestAllPrimaryPricingKeepsRetiredModelsForEarlierTurns(t *testing.T) {
+	prices := AllPrimaryPricing()
+	for retired := range RetiredModels {
+		_, priced := prices[retired]
+		assert.True(t, priced, "%s turns already in a transcript still need a price", retired)
+	}
+}
+
+func TestCurrentModelIDRedirectsEverySpellingOfARetiredModel(t *testing.T) {
+	for _, spelling := range []string{"claude-fable-5-1", "claude-fable-5.1", "Claude-Fable-5-1", "anthropic/claude-fable-5.1", "claude-fable-5-1-20260101"} {
+		assert.Equal(t, "claude-fable-5-2", CurrentModelID(spelling), spelling)
+	}
+	assert.Equal(t, "inclusionai/ling-3.2-flash", CurrentModelID("inclusionai/ling-3.0-flash"))
+	assert.Equal(t, "claude-sonnet-5", CurrentModelID("claude-sonnet-5"))
 }
 
 func TestMiMoProModelsDeclareOutputCap(t *testing.T) {
@@ -661,5 +688,25 @@ func TestMiMoProModelsDeclareOutputCap(t *testing.T) {
 		m, ok := ByID(id)
 		require.True(t, ok, id)
 		assert.Equal(t, 131_072, m.MaxOutputTokens, id)
+	}
+}
+
+func TestReportingTierKeepsOwnTierAndOtherwiseBorrowsTheSuccessors(t *testing.T) {
+	for retired, successorID := range RetiredModels {
+		successor, ok := ByID(successorID)
+		require.True(t, ok, "successor %s of %s", successorID, retired)
+		assert.Equal(t, successor.Tier, ReportingTier(Model{ID: retired}), "untiered retired model %s", retired)
+		assert.Equal(t, TierMid, ReportingTier(Model{ID: retired, Tier: TierMid}), "retired model %s with its own tier", retired)
+	}
+	assert.Equal(t, TierUnknown, ReportingTier(Model{ID: "not-a-retired-model"}))
+}
+
+func TestRetiredModelsNameRoutableTieredSuccessors(t *testing.T) {
+	for retired, successorID := range RetiredModels {
+		successor, ok := ByID(successorID)
+		require.True(t, ok, "retired model %s names successor %s, which is not a routable catalog model", retired, successorID)
+		assert.NotEmpty(t, RoutableBindings(successor), "retired model %s names successor %s, which has no routable provider binding", retired, successorID)
+		assert.NotContains(t, RetiredModels, successorID, "retired model %s names successor %s, which is itself retired", retired, successorID)
+		assert.NotEqual(t, TierUnknown, successor.Tier, "retired model %s names successor %s, which has no tier", retired, successorID)
 	}
 }

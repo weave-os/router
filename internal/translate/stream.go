@@ -205,16 +205,7 @@ func (t *SSETranslator) translateEvent(raw []byte) error {
 	case "message_delta":
 		return t.handleMessageDelta(data)
 	case "message_stop":
-		if t.lifecycle.State() == StreamIdle {
-			if err := t.lifecycle.Start(); err != nil {
-				return err
-			}
-		}
-		if err := t.lifecycle.Terminal(); err != nil {
-			return err
-		}
-		t.upstreamStopReason, t.finishReason = t.pendingStopReason, t.pendingFinishReason
-		return t.emitDone()
+		return t.handleMessageStop()
 	}
 	return nil
 }
@@ -345,6 +336,10 @@ func (t *SSETranslator) handleContentBlockStop() error {
 }
 
 func (t *SSETranslator) handleMessageDelta(data []byte) error {
+	if streamTerminal(t.lifecycle) {
+		t.observeLateAnthropicUsage(gjson.GetBytes(data, "usage"))
+		return nil
+	}
 	delta := gjson.GetBytes(data, "delta")
 	if !delta.Exists() {
 		return nil
@@ -761,20 +756,14 @@ func (t *AnthropicSSETranslator) translateOpenAIEvent(raw []byte) error {
 	if len(data) == 0 {
 		return nil
 	}
-	if bytes.Equal(bytes.TrimSpace(data), []byte("[DONE]")) {
-		if t.lifecycle.State() == StreamIdle {
-			if err := t.lifecycle.Start(); err != nil {
-				return err
-			}
-		}
-		if t.lifecycle.State() == StreamStarted {
-			if err := t.lifecycle.Terminal(); err != nil {
-				return err
-			}
-		} else if t.lifecycle.State() != StreamTerminal {
+	if t.closed {
+		if openAIChoiceHasOutput(gjson.GetBytes(data, "choices.0")) {
 			return ErrStreamOrder
 		}
-		return t.finishStream()
+		return nil
+	}
+	if bytes.Equal(bytes.TrimSpace(data), []byte("[DONE]")) {
+		return t.handleOpenAIDone()
 	}
 
 	if id := gjson.GetBytes(data, "id"); id.Str != "" && t.messageID == "" {
@@ -793,6 +782,10 @@ func (t *AnthropicSSETranslator) translateOpenAIEvent(raw []byte) error {
 	if !firstChoice.Exists() {
 		t.extractAndForwardUsage(data)
 		return nil
+	}
+
+	if streamTerminal(t.lifecycle) {
+		return t.handleOpenAIChoiceAfterTerminal(firstChoice, data)
 	}
 
 	if !t.started {

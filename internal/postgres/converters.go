@@ -79,6 +79,7 @@ func toAuthInstallation(row sqlc.RouterModelRouterInstallation) *auth.Installati
 		ModelsWhenSubscriptionInactive:   modelsWhenSubscriptionInactive,
 		SubscriptionStateModelsEnabled:   row.SubscriptionStateModelsEnabled,
 		ExcludedProviders:                excludedProviders,
+		PreferredProvider:                row.PreferredProvider,
 		PreferredModels:                  preferred,
 		FastModeModels:                   fastModeModels,
 		RouteDecisionModelAliases:        routeDecisionModelAliases(row.RouteDecisionModelAliases),
@@ -153,6 +154,13 @@ func timestampPtr(t pgtype.Timestamp) *time.Time {
 	}
 	out := t.Time
 	return &out
+}
+
+func optionalTimestamp(t *time.Time) pgtype.Timestamp {
+	if t == nil {
+		return pgtype.Timestamp{}
+	}
+	return pgtype.Timestamp{Time: t.UTC(), Valid: true}
 }
 
 func timestamptzPtr(t pgtype.Timestamptz) *time.Time {

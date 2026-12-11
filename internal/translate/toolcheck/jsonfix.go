@@ -118,7 +118,7 @@ func balanceJSON(s string) (out string, actions []string) {
 
 	out = b.String()
 	if inString && !stringIsKey {
-		out += `"`
+		out = trimPartialEscape(out, escaped) + `"`
 		actions = append(actions, "json_repair_close_string")
 		lastComplete = len(out)
 	}
@@ -142,6 +142,25 @@ func balanceJSON(s string) (out string, actions []string) {
 	}
 	actions = append(actions, "json_repair_close_brackets")
 	return out, actions
+}
+
+func trimPartialEscape(s string, escaped bool) string {
+	if escaped {
+		return s[:len(s)-1]
+	}
+	u := strings.LastIndex(s, `\u`)
+	if u < 0 || len(s)-u >= 6 || strings.TrimLeft(s[u+2:], "0123456789abcdefABCDEF") != "" || !startsEscape(s, u) {
+		return s
+	}
+	return s[:u]
+}
+
+func startsEscape(s string, i int) bool {
+	run := 0
+	for ; i >= 0 && s[i] == '\\'; i-- {
+		run++
+	}
+	return run%2 == 1
 }
 
 func isJSONWhitespace(c byte) bool {

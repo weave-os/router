@@ -41,13 +41,16 @@ func LoadHistory(ctx context.Context, rows continuity.HistoryRows, sessionKey [s
 func RecordTurnHistory(ctx context.Context, rows continuity.HistoryRows, rec continuity.TurnHistoryRecord) (role string, usageRecorded bool) {
 	usage := rec.Usage
 	hasUsage := usage.InputTokens != 0 || usage.OutputTokens != 0 || usage.CachedWriteTokens != 0 || usage.CachedReadTokens != 0
-	historyProvider := usage.ServedProvider
-	if !hasUsage {
-		if prior := LoadHistory(ctx, rows, rec.SessionKey, rec.PinRole); prior.Provider != "" {
-			historyProvider = prior.Provider
-		}
+	var prior sessionpin.Pin
+	servedDiffers := rec.Usage.ServedModel != "" && candidates.BaseModelOf(rec.Usage.ServedModel) != candidates.BaseModelOf(rec.Decision.Model)
+	if !hasUsage || routingpolicy.DecisionPolicyGroup(rec.Decision) == "" || servedDiffers || rec.PreserveDowngradeVotes {
+		prior = LoadHistory(ctx, rows, rec.SessionKey, rec.PinRole)
 	}
-	role = upsertHistory(ctx, rows, rec, historyProvider)
+	historyProvider := usage.ServedProvider
+	if !hasUsage && prior.Provider != "" {
+		historyProvider = prior.Provider
+	}
+	role = upsertHistory(ctx, rows, rec, prior, historyProvider)
 	if !hasUsage {
 		return role, false
 	}
@@ -69,7 +72,7 @@ func RecordDecisionHistory(ctx context.Context, rows continuity.HistoryRows, rec
 		usage.PromptTokens = routingpolicy.PriorPromptTokens(prior)
 		usage.OutputLimitReached = candidates.MaxedOutServedModel(prior) != ""
 	}
-	role := upsertHistory(ctx, rows, rec, rec.Usage.ServedProvider)
+	role := upsertHistory(ctx, rows, rec, prior, rec.Usage.ServedProvider)
 	return writeHistoryUsage(ctx, rows, rec.SessionKey, role, usage, rec.Usage.EndedAt)
 }
 
@@ -94,17 +97,23 @@ func RecordRouteUsage(ctx context.Context, rows continuity.HistoryRows, rec cont
 	return err == nil, err
 }
 
-func upsertHistory(ctx context.Context, rows continuity.HistoryRows, rec continuity.TurnHistoryRecord, provider string) string {
+func upsertHistory(ctx context.Context, rows continuity.HistoryRows, rec continuity.TurnHistoryRecord, prior sessionpin.Pin, provider string) string {
 	role := HistoryRole(rec.PinRole)
+	downgradeVotes := rec.DowngradeVotes
+	if rec.PreserveDowngradeVotes {
+		downgradeVotes = prior.ConsecutiveDowngradeVotes
+	}
 	routingpolicy.NewSessionPins(rows.Store, rows.Now, rows.Strategy).Upsert(ctx, sessionpin.Pin{
-		SessionKey:     rec.SessionKey,
-		Role:           role,
-		InstallationID: rec.InstallationID,
-		Provider:       provider,
-		Reason:         historyStoredReason(rec.Fresh, rec.Decision),
-		Strategy:       rows.Strategy,
-		TurnCount:      1,
-		PinnedUntil:    routingpolicy.PinExpiry(HistoryReason, rows.Now()),
+		SessionKey:                rec.SessionKey,
+		Role:                      role,
+		InstallationID:            rec.InstallationID,
+		Provider:                  provider,
+		Reason:                    historyStoredReason(rec.Fresh, rec.Decision),
+		Strategy:                  rows.Strategy,
+		PolicyGroup:               historyStoredPolicyGroup(rec, prior),
+		ConsecutiveDowngradeVotes: downgradeVotes,
+		TurnCount:                 1,
+		PinnedUntil:               routingpolicy.PinExpiry(HistoryReason, rows.Now()),
 	})
 	return role
 }
@@ -127,4 +136,25 @@ func historyStoredReason(fresh, decision router.Decision) string {
 		return decision.Reason
 	}
 	return HistoryReason
+}
+
+func historyStoredPolicyGroup(rec continuity.TurnHistoryRecord, prior sessionpin.Pin) string {
+	servedModel := candidates.BaseModelOf(cmp.Or(rec.Usage.ServedModel, rec.Decision.Model))
+	if servedModel == "" {
+		return ""
+	}
+	if servedModel == candidates.BaseModelOf(rec.Decision.Model) {
+		if group := routingpolicy.DecisionPolicyGroup(rec.Decision); group != "" {
+			return group
+		}
+	}
+	if servedModel == candidates.BaseModelOf(rec.Fresh.Model) {
+		if group := routingpolicy.DecisionPolicyGroup(rec.Fresh); group != "" {
+			return group
+		}
+	}
+	if servedModel == candidates.BaseModelOf(cmp.Or(prior.LastServedModel, prior.Model)) {
+		return prior.PolicyGroup
+	}
+	return ""
 }

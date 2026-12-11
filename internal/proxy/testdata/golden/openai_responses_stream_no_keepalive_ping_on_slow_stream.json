@@ -47,7 +47,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "CatalogID": "claude-haiku-4-5",
@@ -75,7 +75,7 @@
             "data": {
               "response": {
                 "id": "resp_\u003cid\u003e",
-                "model": "claude-haiku-4-5",
+                "model": "gpt-5",
                 "object": "response",
                 "status": "in_progress"
               },
@@ -117,7 +117,7 @@
             "event": "response.output_text.delta",
             "data": {
               "content_index": 0,
-              "delta": "⁣⁠⁣⁠✦ **Weave Router** → claude-haiku-4-5 · best pick for this turn\n\n",
+              "delta": "slow",
               "item_id": "msg_\u003cid\u003e",
               "output_index": 0,
               "sequence_number": 3,
@@ -131,94 +131,6 @@
               "item_id": "msg_\u003cid\u003e",
               "output_index": 0,
               "sequence_number": 4,
-              "text": "⁣⁠⁣⁠✦ **Weave Router** → claude-haiku-4-5 · best pick for this turn\n\n",
-              "type": "response.output_text.done"
-            }
-          },
-          {
-            "event": "response.content_part.done",
-            "data": {
-              "content_index": 0,
-              "item_id": "msg_\u003cid\u003e",
-              "output_index": 0,
-              "part": {
-                "annotations": [],
-                "text": "⁣⁠⁣⁠✦ **Weave Router** → claude-haiku-4-5 · best pick for this turn\n\n",
-                "type": "output_text"
-              },
-              "sequence_number": 5,
-              "type": "response.content_part.done"
-            }
-          },
-          {
-            "event": "response.output_item.done",
-            "data": {
-              "item": {
-                "content": [
-                  {
-                    "annotations": [],
-                    "text": "⁣⁠⁣⁠✦ **Weave Router** → claude-haiku-4-5 · best pick for this turn\n\n",
-                    "type": "output_text"
-                  }
-                ],
-                "id": "\u003cid\u003e",
-                "role": "assistant",
-                "status": "completed",
-                "type": "message"
-              },
-              "output_index": 0,
-              "sequence_number": 6,
-              "type": "response.output_item.done"
-            }
-          },
-          {
-            "event": "response.output_item.added",
-            "data": {
-              "item": {
-                "content": [],
-                "id": "\u003cid\u003e",
-                "role": "assistant",
-                "status": "in_progress",
-                "type": "message"
-              },
-              "output_index": 1,
-              "sequence_number": 7,
-              "type": "response.output_item.added"
-            }
-          },
-          {
-            "event": "response.content_part.added",
-            "data": {
-              "content_index": 0,
-              "item_id": "msg_\u003cid\u003e",
-              "output_index": 1,
-              "part": {
-                "annotations": [],
-                "text": "",
-                "type": "output_text"
-              },
-              "sequence_number": 8,
-              "type": "response.content_part.added"
-            }
-          },
-          {
-            "event": "response.output_text.delta",
-            "data": {
-              "content_index": 0,
-              "delta": "slow",
-              "item_id": "msg_\u003cid\u003e",
-              "output_index": 1,
-              "sequence_number": 9,
-              "type": "response.output_text.delta"
-            }
-          },
-          {
-            "event": "response.output_text.done",
-            "data": {
-              "content_index": 0,
-              "item_id": "msg_\u003cid\u003e",
-              "output_index": 1,
-              "sequence_number": 10,
               "text": "slow",
               "type": "response.output_text.done"
             }
@@ -228,13 +140,13 @@
             "data": {
               "content_index": 0,
               "item_id": "msg_\u003cid\u003e",
-              "output_index": 1,
+              "output_index": 0,
               "part": {
                 "annotations": [],
                 "text": "slow",
                 "type": "output_text"
               },
-              "sequence_number": 11,
+              "sequence_number": 5,
               "type": "response.content_part.done"
             }
           },
@@ -254,8 +166,8 @@
                 "status": "completed",
                 "type": "message"
               },
-              "output_index": 1,
-              "sequence_number": 12,
+              "output_index": 0,
+              "sequence_number": 6,
               "type": "response.output_item.done"
             }
           },
@@ -267,19 +179,6 @@
                 "model": "claude-haiku-4-5",
                 "object": "response",
                 "output": [
-                  {
-                    "content": [
-                      {
-                        "annotations": [],
-                        "text": "⁣⁠⁣⁠✦ **Weave Router** → claude-haiku-4-5 · best pick for this turn\n\n",
-                        "type": "output_text"
-                      }
-                    ],
-                    "id": "\u003cid\u003e",
-                    "role": "assistant",
-                    "status": "completed",
-                    "type": "message"
-                  },
                   {
                     "content": [
                       {
@@ -301,7 +200,7 @@
                   "total_tokens": 19
                 }
               },
-              "sequence_number": 13,
+              "sequence_number": 7,
               "type": "response.completed"
             }
           }

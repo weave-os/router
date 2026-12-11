@@ -140,7 +140,10 @@ func (s *Service) routeWithoutPin(
 	forceModelFound bool,
 	forceModelPin sessionpin.Pin,
 ) (routingpolicy.TurnRoute, error) {
-	if forceModelFound && res.TurnType != turntype.Classifier && candidates.ForcedPinEligible(forceModelPin, req) {
+	if forceModelFound && res.TurnType == turntype.Classifier {
+		res.MarkClassifierForcePinSkipped()
+	}
+	if forcePinBindsNonClassifierTurn(forceModelFound, res.TurnType) && candidates.ForcedPinEligible(forceModelPin, req) {
 		res.ServeForceModelPin(forceModelPin)
 		return res, nil
 	}
@@ -441,8 +444,8 @@ func (s *Service) runTurnLoop(
 
 	sessionKey := threadSessionKey
 
-	res.PrefixTrimmed = s.lifecycle.Compaction().CheckAndRecord(
-		sessionKey, installationID, res.PinRole,
+	res.PrefixTrimmed = checkHistoryTrim(
+		ctx, s.lifecycle.Compaction(), sessionKey, installationID, res.PinRole,
 		feats.MessageCount, len(env.AssistantToolCallSignatures()),
 	)
 	prefixBroken := s.routing.ResolvePrefixTrimFreeSwitch(ctx) && res.PrefixTrimmed
@@ -627,7 +630,7 @@ func modelExcludedForRecoveryProbe(req router.Request, model string) bool {
 		if _, available := gatewayProviderFor(model, req.CustomBindings, req.GatewayProviders); !available {
 			return true
 		}
-	} else if req.EnabledProviders != nil && len(catalog.EnumerateBindingsWithCustom(model, req.EnabledProviders, req.CustomBindings)) == 0 {
+	} else if req.EnabledProviders != nil && len(catalog.EnumerateBindingsWithCustomPreferring(model, req.EnabledProviders, req.CustomBindings, req.PreferredProvider)) == 0 {
 		return true
 	}
 	return req.HasImages && (!catalog.AcceptsImages(model) ||
@@ -730,8 +733,4 @@ func buildPolicyTurnContext(
 		SessionEverSwitched: res.SessionEverSwitched,
 		HistoryTruncated:    req.HistoryTruncated || res.PrefixTrimmed,
 	}
-}
-
-func forcePinBindsNonClassifierTurn(found bool, tt turntype.TurnType) bool {
-	return found && tt != turntype.Classifier
 }

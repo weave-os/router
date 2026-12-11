@@ -11,6 +11,7 @@ func proxyServices(proxySvc *proxy.Service) server.Services {
 		Messages:                  proxySvc,
 		Passthrough:               proxySvc,
 		Router:                    proxySvc,
+		OpenAIRouter:              proxy.NewOpenAIRouteDecider(proxySvc),
 		RoutePreviewer:            proxySvc,
 		ChatCompletions:           proxySvc,
 		Responses:                 proxySvc,

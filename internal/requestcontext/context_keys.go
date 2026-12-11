@@ -13,6 +13,7 @@ type (
 	InstallationCaptureModeContextKey                    struct{}
 	InstallationExcludedModelsContextKey                 struct{}
 	InstallationExcludedProvidersContextKey              struct{}
+	InstallationPreferredProviderContextKey              struct{}
 	InstallationFastModeModelsContextKey                 struct{}
 	InstallationHideTerminalSurfacesContextKey           struct{}
 	InstallationIDContextKey                             struct{}

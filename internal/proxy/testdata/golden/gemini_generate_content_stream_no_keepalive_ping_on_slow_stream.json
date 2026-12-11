@@ -37,7 +37,7 @@
             "PolicyID": "main-gemini-generate-content",
             "PolicyRevision": "3",
             "Purpose": "gemini_generate_content",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "CatalogID": "gemini-2.5-flash",
@@ -60,23 +60,6 @@
           "X-Router-Provider": "google"
         },
         "events": [
-          {
-            "data": {
-              "candidates": [
-                {
-                  "content": {
-                    "parts": [
-                      {
-                        "text": "✦ **Weave Router** → gemini-2.5-flash · best pick for this turn\n\n"
-                      }
-                    ],
-                    "role": "model"
-                  },
-                  "index": 0
-                }
-              ]
-            }
-          },
           {
             "data": {
               "candidates": [

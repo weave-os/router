@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const nearWindowModel = "inclusionai/ling-3.0-flash"
+const nearWindowModel = "inclusionai/ling-3.2-flash"
 
 func nearWindowPrompt(t *testing.T) []byte {
 	t.Helper()

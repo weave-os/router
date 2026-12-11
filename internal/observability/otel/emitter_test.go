@@ -3,6 +3,7 @@ package otel_test
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -269,4 +270,59 @@ func TestEmitter_ShutdownDeadlineCancelsInFlightExport(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("in-flight OTLP export was not canceled when Shutdown's deadline expired")
 	}
+}
+
+func TestEmitter_ReusesConnectionAfterFailedExport(t *testing.T) {
+	var mu sync.Mutex
+	var handled int
+	var connections int
+
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		mu.Lock()
+		handled++
+		mu.Unlock()
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte("unavailable"))
+	}))
+	srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			mu.Lock()
+			connections++
+			mu.Unlock()
+		}
+	}
+	srv.Start()
+	defer srv.Close()
+
+	em, err := otel.NewEmitter(otel.EmitterConfig{
+		Endpoint:      srv.URL,
+		Workers:       1,
+		QueueSize:     100,
+		BatchSize:     1,
+		FlushInterval: time.Second,
+	})
+	require.NoError(t, err)
+
+	em.Enqueue(testSpan("first"))
+	require.Eventually(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return handled == 1
+	}, 2*time.Second, time.Millisecond)
+
+	em.Enqueue(testSpan("second"))
+	require.Eventually(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return handled == 2
+	}, 2*time.Second, time.Millisecond)
+
+	mu.Lock()
+	got := connections
+	mu.Unlock()
+
+	assert.Equal(t, 1, got, "a failed export must not force a fresh connection for the next export")
+
+	require.NoError(t, em.Shutdown(context.Background()))
 }

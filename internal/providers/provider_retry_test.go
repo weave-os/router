@@ -274,6 +274,52 @@ func TestIsUpstreamThoughtSignatureRejection(t *testing.T) {
 		"a flushed 400 has already reached the client and cannot be rescued")
 }
 
+// TestIsUpstreamThinkingBlockSignatureRejection pins the 400 Anthropic returns
+// when a replayed thinking block's signature does not validate.
+func TestIsUpstreamThinkingBlockSignatureRejection(t *testing.T) {
+	cases := []struct {
+		name   string
+		status int
+		body   string
+		want   bool
+	}{
+		{
+			name:   "anthropic rejects a replayed thinking signature",
+			status: http.StatusBadRequest,
+			body:   "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"messages.1.content.0: Invalid `signature` in `thinking` block\"}}",
+			want:   true,
+		},
+		{
+			name:   "unquoted phrasing",
+			status: http.StatusBadRequest,
+			body:   `{"type":"error","error":{"type":"invalid_request_error","message":"Invalid signature in thinking block"}}`,
+			want:   true,
+		},
+		{
+			name:   "gemini thought signature is a different contract",
+			status: http.StatusBadRequest,
+			body:   `{"error":{"code":400,"message":"Corrupted thought signature.","status":"INVALID_ARGUMENT"}}`,
+			want:   false,
+		},
+		{
+			name:   "same phrase on a non-400",
+			status: http.StatusInternalServerError,
+			body:   `{"error":{"message":"Invalid signature in thinking block"}}`,
+			want:   false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := &providers.UpstreamErrorResponse{Status: tc.status, Body: []byte(tc.body)}
+			assert.Equal(t, tc.want, providers.IsUpstreamThinkingBlockSignatureRejection(err))
+			if tc.want {
+				assert.False(t, providers.IsRetryable(err), "an identical re-POST 400s; only the thinking-stripped re-emit may retry")
+			}
+		})
+	}
+	assert.False(t, providers.IsUpstreamThinkingBlockSignatureRejection(nil))
+}
+
 // TestIsUpstreamOutputConfigFormatRejection pins the gateway 400 that names
 // the structured-output knob as an unknown field; a schema-contents complaint
 // naming the same field must not match — it would silently unstructure a turn

@@ -51,8 +51,10 @@ Operator-facing behavior of the same features is in [CONFIGURATION.md](CONFIGURA
    Session state (force pins, sticky pins, usage bypass, passthrough, planner
    stays) is not consulted. Utility hard pins stay exempt and report
    `policy_pin_honoured=false`.
-2. A user force (`/force-model`, `x-weave-force-model`) outranks every
-   automatic fast path, including hard pins and deployment-wide model disables.
+2. Classifier turns skip a user force (`/force-model`, `x-weave-force-model`)
+   and report `x-router-force-model-skipped: classifier` when a force was
+   present. On other turns a user force outranks automatic fast paths,
+   including hard pins and deployment-wide model disables.
    It is still dropped per request when the model is excluded, its provider is
    not enabled for the request, or the turn carries images the model cannot
    read. A dropped force sets `ForcedPinDropped` and constrains the fresh
@@ -132,6 +134,25 @@ the synthetic summarizer call and are ignored for it.
 
 The guard is pinned by
 `TestTurnLoop_HandoverSkippedWhenStoredBYOKKeyIsForAnotherProvider`.
+
+## Client-selected model passthrough
+
+When `X-Weave-Model-Passthrough: 1` marks a request, the router serves the
+client-selected model as-is. One compatibility exception keeps Weave Auto
+subagents routed: on `/v1/messages`, a Claude Code subagent identified by its
+metadata or billing marker requesting `catalog.WeaveAutoSubagentStandInModel`
+is routed instead of passed through. Main-loop
+picks, non-stand-in models, org routing-policy passthrough/assigned modes, and
+blind-experiment arms are unchanged. A subagent that deliberately requests the
+stand-in is indistinguishable from one that inherited it and is routed too.
+Owner: `internal/routingpolicy`
+(`ShouldClearClientModelPassthrough`). Removal condition: remove once the
+Claude Code installer no longer advertises a concrete `behavesAs` model for
+Weave Auto or Claude Code sends `weave-auto` for subagents.
+
+The drift test checks the catalog constant against `behavesAs` in
+`CLAUDE_WEAVE_AUTO_OPTION` in `install/install.sh` and the Weave Auto option in
+`install/npm/windows.js`.
 
 ## Force-model name resolution
 

@@ -114,7 +114,13 @@ func refreshIdentityChanged(account Account, credentials auth.SubscriptionCreden
 }
 
 func (r *Runtime) exchangeAndPersist(ctx context.Context, op refreshOperation, holder refreshHolder, credentials auth.SubscriptionCredentials) (Account, error) {
-	refreshed, err := r.refreshWithHeartbeat(ctx, op.owner, op.account, holder.leaseID, string(credentials.RefreshToken))
+	var refreshed RefreshedToken
+	var err error
+	if credentials.CredentialKind == auth.SubscriptionCredentialAccessToken {
+		refreshed, err = r.reverifyAccessToken(ctx, op.account, credentials)
+	} else {
+		refreshed, err = r.refreshWithHeartbeat(ctx, op.owner, op.account, holder.leaseID, string(credentials.RefreshToken))
+	}
 	if err != nil {
 		return r.operationRefreshError(ctx, op, holder, credentials, err)
 	}
@@ -155,7 +161,7 @@ func (r *Runtime) operationRefreshError(ctx context.Context, op refreshOperation
 	if errors.Is(refreshErr, errRefreshLeaseLost) {
 		return Account{}, r.releaseRefreshLease(ctx, op.owner, op.account.ID, holder.leaseID, errRefreshLeaseLost)
 	}
-	if op.afterVersion != nil {
+	if op.afterVersion != nil && (credentials.CredentialKind != auth.SubscriptionCredentialAccessToken || !accessTokenSeatRetired(refreshErr)) {
 		return r.manualRefreshError(ctx, op, holder, refreshErr)
 	}
 	var terminal terminalRefreshError
@@ -170,9 +176,12 @@ func (r *Runtime) operationRefreshError(ctx context.Context, op refreshOperation
 		}
 		return account, r.releaseRefreshLease(ctx, op.owner, account.ID, holder.leaseID, nil)
 	}
-	_, err := r.handleRefreshError(ctx, op.owner, op.account, credentials, holder, refreshErr)
+	adopted, err := r.handleRefreshError(ctx, op.owner, op.account, credentials, holder, refreshErr)
 	if err != nil {
 		return Account{}, err
+	}
+	if op.afterVersion != nil && adopted.ID == "" {
+		return Account{}, refreshErr
 	}
 	account, err := r.observeRefresh(ctx, op)
 	if errors.Is(err, errRefreshPending) {

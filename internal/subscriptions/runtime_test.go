@@ -55,6 +55,8 @@ type runtimeStore struct {
 	extendCount          atomic.Int32
 	rejections           map[string]auth.SubscriptionCredentialRejection
 	rejectionReasons     map[string]string
+	credentialKinds      map[string]auth.SubscriptionCredentialKind
+	credentialExpiry     map[string]time.Time
 }
 
 // ListSubscriptionCandidates mirrors the candidate SQL: every subscriber-assigned
@@ -180,11 +182,11 @@ func (s *runtimeStore) LoadSubscriptionCredentials(_ context.Context, _ auth.Sub
 	defer s.mu.Unlock()
 	enabled := true
 	var cooldownUntil *time.Time
-	var providerUserID string
+	var providerUserID, externalAccountID string
 	var state auth.SubscriptionAccountState
 	for _, account := range s.accounts {
 		if account.ID == accountID {
-			providerUserID = account.ProviderUserID
+			providerUserID, externalAccountID = account.ProviderUserID, account.ExternalAccountID
 			state = account.State
 			enabled = account.Enabled
 			cooldownUntil = account.CooldownUntil
@@ -192,6 +194,7 @@ func (s *runtimeStore) LoadSubscriptionCredentials(_ context.Context, _ auth.Sub
 		}
 	}
 	credentials := auth.SubscriptionCredentials{
+		ExternalAccountID:   externalAccountID,
 		ProviderUserID:      providerUserID,
 		RefreshToken:        append([]byte(nil), s.refreshTokens[accountID]...),
 		AccessToken:         append([]byte(nil), s.accessTokens[accountID]...),
@@ -207,6 +210,10 @@ func (s *runtimeStore) LoadSubscriptionCredentials(_ context.Context, _ auth.Sub
 	if expiry := s.accessExpiry[accountID]; !expiry.IsZero() {
 		value := expiry
 		credentials.AccessTokenExpiresAt = &value
+	}
+	credentials.CredentialKind = s.credentialKinds[accountID]
+	if expiry := s.credentialExpiry[accountID]; !expiry.IsZero() {
+		credentials.CredentialExpiresAt = &expiry
 	}
 	return credentials, nil
 }
@@ -640,9 +647,11 @@ func (s *runtimeStore) DisableSubscriptionAccountIfRefreshHolder(_ context.Conte
 	if s.stateErr != nil {
 		return s.stateErr
 	}
+	s.healthStates[accountID] = auth.SubscriptionAccountStateReconnectRequired
 	for _, account := range s.accounts {
 		if account.ID == accountID {
 			account.Enabled = false
+			account.State = auth.SubscriptionAccountStateReconnectRequired
 			account.CooldownUntil = nil
 		}
 	}

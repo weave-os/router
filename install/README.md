@@ -133,7 +133,9 @@ that file), since before passthrough every model was routed anyway. Later update
 keep whatever model the user picked, and select Weave Auto only when none is set. The row is `weave-auto[1m]`, so Claude Code budgets a 1M window: it sends `weave-auto` with the 1M-context beta, and the router routes it.
 `X-Weave-Model-Passthrough: 1` in `ANTHROPIC_CUSTOM_HEADERS` serves any other
 model Claude Code sends (a picker choice, `--model`, a subagent's model) as-is,
-without routing. A model the organization cannot serve as-is (outside its
+without routing, except that a Claude Code subagent's Weave Auto stand-in model
+(`claude-opus-5-5`) is routed unless the organization uses `passthrough` or
+`assigned` routing or a blind experiment is active. A model the organization cannot serve as-is (outside its
 allowed models, excluded, or without a gateway alias) is routed instead. `off` removes the row and the default; `on` restores them.
 
 The router key lives in `ANTHROPIC_CUSTOM_HEADERS` so Claude Code can keep
@@ -254,11 +256,9 @@ npx --package @weave-os/router -y -- weave-router disable-routing
 
 ### opencode (`--opencode`)
 
-The installer targets OpenCode major version 2. If `opencode` is on `PATH`, the
-installer checks its version and exits before writing config unless the major
-version is `2`. When the CLI is not installed yet, the installer warns and can
-prepare the config for a later v2 install. OpenCode v2 uses the configured
-Responses provider directly; the installer does not install a plugin.
+OpenCode uses the configured Responses provider directly; the installer does
+not install a plugin. When the CLI is not installed yet, the installer warns
+and prepares `opencode.json` for when OpenCode is installed.
 
 **User scope:**
 
@@ -281,7 +281,7 @@ the managed `provider.weave` block and migrates legacy `weave/*` choices to
 `weave/auto`; other providers, MCP servers, and agents stay untouched.
 `--uninstall --opencode` strips the block and restores the parked model.
 Re-install also removes stale v1 plugin registrations/files while preserving
-other plugins. OpenCode v2 supplies its own session headers; the router uses
+other plugins. OpenCode supplies its own session headers; the router uses
 those for session continuity.
 
 **Onboarding flow for a new teammate (any target):**

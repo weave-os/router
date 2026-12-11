@@ -791,7 +791,7 @@ func TestAnthropicSameFormat_MidConversationSystemOutputConfigHoistedBeforeDemot
 }
 
 func TestAnthropicSameFormat_DemotedSystemClearAtRemoved(t *testing.T) {
-	body := []byte(`{"model":"claude-fable-5-1","messages":[{"role":"user","content":"hi"},{"role":"assistant","content":"hello"},{"role":"user","content":"go"},{"role":"system","content":"turn note","clear_at":"next_user_message"}],"max_tokens":1024}`)
+	body := []byte(`{"model":"claude-fable-5-2","messages":[{"role":"user","content":"hi"},{"role":"assistant","content":"hello"},{"role":"user","content":"go"},{"role":"system","content":"turn note","clear_at":"next_user_message"}],"max_tokens":1024}`)
 	opts := translate.EmitOptions{
 		TargetModel:  "claude-opus-4-7",
 		Capabilities: router.Lookup("claude-opus-4-7"),
@@ -1175,6 +1175,65 @@ func TestAnthropicSameFormat_ThinkingBlocksStrippedOnModelSwitch(t *testing.T) {
 	require.Len(t, content, 1, "thinking block with stale signature must be stripped on a model switch")
 	block, _ := content[0].(map[string]any)
 	assert.Equal(t, "text", block["type"], "only the text block should survive the strip")
+}
+
+// signedThinkingHistory is a transcript whose assistant turn carries a thinking
+// block signed by a different Claude model than the switch target.
+var signedThinkingHistory = []byte(`{"model":"claude-opus-4-7","messages":[{"role":"user","content":"hi"},{"role":"assistant","content":[{"type":"thinking","thinking":"thought","signature":"sig-from-other-claude-model"},{"type":"text","text":"reply"}]},{"role":"user","content":"next"}],"max_tokens":1024,"thinking":{"type":"adaptive"}}`)
+
+func assistantBlockTypes(t *testing.T, out map[string]any) []string {
+	t.Helper()
+	msgs, _ := out["messages"].([]any)
+	require.Len(t, msgs, 3)
+	assistantMsg, _ := msgs[1].(map[string]any)
+	content, _ := assistantMsg["content"].([]any)
+	types := make([]string, 0, len(content))
+	for _, raw := range content {
+		block, _ := raw.(map[string]any)
+		types = append(types, fmt.Sprint(block["type"]))
+	}
+	return types
+}
+
+// First-party Anthropic accepts a thinking signature minted by any Claude
+// model, so a switch between Claude models keeps the session's reasoning.
+func TestAnthropicSameFormat_ThinkingBlocksKeptOnFirstPartyAnthropicModelSwitch(t *testing.T) {
+	opts := translate.EmitOptions{
+		TargetModel:    "claude-opus-4-7",
+		TargetProvider: providers.ProviderAnthropic,
+		Capabilities:   router.Lookup("claude-opus-4-7"),
+		ModelSwitched:  true,
+	}
+	out := parseAndEmit(t, signedThinkingHistory, "anthropic", opts)
+	assert.Equal(t, []string{"thinking", "text"}, assistantBlockTypes(t, out),
+		"a Claude-to-Claude switch on first-party Anthropic must keep signed reasoning")
+}
+
+func TestAnthropicSameFormat_ThinkingBlocksStrippedOnSwitchToOtherSigningPlatform(t *testing.T) {
+	for _, provider := range []string{providers.ProviderBedrock, providers.ProviderOpenRouter, providers.ProviderAnthropicGateway} {
+		t.Run(provider, func(t *testing.T) {
+			opts := translate.EmitOptions{
+				TargetModel:    "claude-opus-4-7",
+				TargetProvider: provider,
+				Capabilities:   router.Lookup("claude-opus-4-7"),
+				ModelSwitched:  true,
+			}
+			out := parseAndEmit(t, signedThinkingHistory, "anthropic", opts)
+			assert.Equal(t, []string{"text"}, assistantBlockTypes(t, out),
+				"signatures are platform-bound, so a switch onto another platform must strip them")
+		})
+	}
+}
+
+func TestAnthropicSameFormat_StripThinkingHistoryStripsFirstPartyAnthropic(t *testing.T) {
+	opts := translate.EmitOptions{
+		TargetModel:          "claude-opus-4-7",
+		TargetProvider:       providers.ProviderAnthropic,
+		Capabilities:         router.Lookup("claude-opus-4-7"),
+		StripThinkingHistory: true,
+	}
+	out := parseAndEmit(t, signedThinkingHistory, "anthropic", opts)
+	assert.Equal(t, []string{"text"}, assistantBlockTypes(t, out))
 }
 
 func TestAnthropicSameFormat_ThinkingBlocksKeptWhenNoModelSwitch(t *testing.T) {
@@ -1752,8 +1811,8 @@ func TestAnthropicSameFormat_ForcedToolChoiceDowngradedForAutoOnlyModel(t *testi
 	} {
 		body := []byte(`{"model":"claude-opus-5","messages":[{"role":"user","content":"Perform a web search for the query: x"}],"max_tokens":1024,"tools":[{"type":"web_search_20260209","name":"web_search"}],"tool_choice":` + tc + `}`)
 		opts := translate.EmitOptions{
-			TargetModel:  "claude-fable-5-1",
-			Capabilities: router.Lookup("claude-fable-5-1"),
+			TargetModel:  "claude-fable-5-2",
+			Capabilities: router.Lookup("claude-fable-5-2"),
 		}
 		out := parseAndEmit(t, body, "anthropic", opts)
 		choice, _ := out["tool_choice"].(map[string]any)
@@ -1777,7 +1836,7 @@ func TestMythos52UsesAdaptiveThinkingAndAutoToolChoice(t *testing.T) {
 }
 
 func TestAnthropicSameFormat_ForcedToolChoicePreservedForCapableModel(t *testing.T) {
-	body := []byte(`{"model":"claude-fable-5-1","messages":[{"role":"user","content":"hi"}],"max_tokens":1024,"tools":[{"type":"web_search_20260209","name":"web_search"}],"tool_choice":{"type":"tool","name":"web_search"}}`)
+	body := []byte(`{"model":"claude-fable-5-2","messages":[{"role":"user","content":"hi"}],"max_tokens":1024,"tools":[{"type":"web_search_20260209","name":"web_search"}],"tool_choice":{"type":"tool","name":"web_search"}}`)
 	opts := translate.EmitOptions{
 		TargetModel:  "claude-opus-5",
 		Capabilities: router.Lookup("claude-opus-5"),
@@ -1797,8 +1856,8 @@ func TestOpenAIToAnthropic_ForcedToolChoiceDowngradedForAutoOnlyModel(t *testing
 		env, err := translate.ParseOpenAI(body)
 		require.NoError(t, err)
 		p, err := env.PrepareAnthropic(http.Header{}, translate.EmitOptions{
-			TargetModel:  "claude-fable-5-1",
-			Capabilities: router.Lookup("claude-fable-5-1"),
+			TargetModel:  "claude-fable-5-2",
+			Capabilities: router.Lookup("claude-fable-5-2"),
 		})
 		require.NoError(t, err)
 		assert.Equal(t, "auto", gjson.GetBytes(p.Body, "tool_choice.type").String(), tc)

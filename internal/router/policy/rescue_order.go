@@ -55,14 +55,7 @@ func RescueModelOrder(
 }
 
 func RescueCoolingPool(overrides map[string][]string, groups []PreviewGroup, resolved ResolvedCandidates) []string {
-	softExcluded := make(map[string]string)
-	softExcludedCatalog := make(map[string]struct{})
-	for _, diagnostic := range resolved.Diagnostics {
-		if diagnostic.Reason == ExclusionAutomaticDisabled {
-			softExcluded[diagnostic.RosterID] = diagnostic.CatalogID
-			softExcludedCatalog[diagnostic.CatalogID] = struct{}{}
-		}
-	}
+	softExcluded, softExcludedCatalog := automaticallyDisabled(resolved)
 	var pool []string
 	seen := make(map[string]struct{})
 	for _, group := range groups {
@@ -92,4 +85,21 @@ func RescueCoolingPool(overrides map[string][]string, groups []PreviewGroup, res
 		}
 	}
 	return pool
+}
+
+func automaticallyDisabled(resolved ResolvedCandidates) (byRosterID map[string]string, catalogIDs map[string]struct{}) {
+	byRosterID = make(map[string]string)
+	catalogIDs = make(map[string]struct{})
+	for _, diagnostic := range resolved.Diagnostics {
+		if diagnostic.Reason == ExclusionAutomaticDisabled {
+			byRosterID[diagnostic.RosterID] = diagnostic.CatalogID
+			catalogIDs[diagnostic.CatalogID] = struct{}{}
+		}
+	}
+	for retired, successor := range resolved.retiredArmSuccessor {
+		if model, disabled := byRosterID[successor]; disabled {
+			byRosterID[retired] = model
+		}
+	}
+	return byRosterID, catalogIDs
 }

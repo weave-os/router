@@ -98,6 +98,8 @@ type ResolvedCandidates struct {
 	ByRosterID          map[string]Binding
 	Diagnostics         []Diagnostic
 	bindingsByCatalogID map[string][]resolvedBinding
+	retiredRosterIDs    []string
+	retiredArmSuccessor map[string]string
 }
 
 func (r ResolvedCandidates) BindingsForCatalog(catalogID string) []Binding {
@@ -243,7 +245,7 @@ func (r *Resolver) Resolve(req router.Request) ResolvedCandidates {
 	sort.Strings(deployedIDs)
 
 	for _, id := range deployedIDs {
-		if len(req.Candidates.AllowedModels) > 0 {
+		if req.Candidates.AllowedModels != nil {
 			if _, allowed := req.Candidates.AllowedModels[id]; !allowed {
 				diagnostics = append(diagnostics, Diagnostic{CatalogID: id, Reason: ExclusionNotAllowlisted})
 				continue
@@ -288,6 +290,18 @@ func (r *Resolver) Resolve(req router.Request) ResolvedCandidates {
 			continue
 		}
 
+		appendModel := func(eligible []catalog.IndexedBinding) {
+			base = r.appendCandidates(base, candidateContext{
+				req:             req,
+				catalogID:       id,
+				rosterID:        rosterID,
+				model:           model,
+				contextWindow:   contextWindow,
+				armContext:      armContext,
+				preferenceRanks: preferenceRanks,
+			}, eligible)
+		}
+
 		if len(gateways) > 0 {
 			allowedBindings := gatewayBindings(id, gateways, req.CustomBindings)
 			if len(allowedBindings) == 0 {
@@ -299,26 +313,19 @@ func (r *Resolver) Resolve(req router.Request) ResolvedCandidates {
 				diagnostics = append(diagnostics, Diagnostic{CatalogID: id, RosterID: rosterID, Reason: ExclusionImageLimit})
 				continue
 			}
-			base = r.appendCandidates(base, candidateContext{
-				req:             req,
-				catalogID:       id,
-				rosterID:        rosterID,
-				model:           model,
-				contextWindow:   contextWindow,
-				armContext:      armContext,
-				preferenceRanks: preferenceRanks,
-			}, allowedBindings)
+			appendModel(allowedBindings)
 			continue
 		}
 
-		allowedBindings := catalog.EnumerateBindingsWithCustom(
+		allowedBindings := catalog.EnumerateBindingsWithCustomPreferring(
 			id,
-			r.allowedProviders(providerSet),
+			r.allowedProviders(providerSet, req.PreferredProvider),
 			req.CustomBindings,
+			req.PreferredProvider,
 		)
 		if len(allowedBindings) == 0 {
 			reason := ExclusionNoProvider
-			if unrestrictedBindings := catalog.EnumerateBindingsWithCustom(id, providerSet, req.CustomBindings); len(unrestrictedBindings) > 0 {
+			if unrestrictedBindings := catalog.EnumerateBindingsWithCustomPreferring(id, providerSet, req.CustomBindings, req.PreferredProvider); len(unrestrictedBindings) > 0 {
 				reason = ExclusionProviderPolicy
 			}
 			diagnostics = append(diagnostics, Diagnostic{CatalogID: id, RosterID: rosterID, Reason: reason})
@@ -330,15 +337,7 @@ func (r *Resolver) Resolve(req router.Request) ResolvedCandidates {
 			continue
 		}
 
-		base = r.appendCandidates(base, candidateContext{
-			req:             req,
-			catalogID:       id,
-			rosterID:        rosterID,
-			model:           model,
-			contextWindow:   contextWindow,
-			armContext:      armContext,
-			preferenceRanks: preferenceRanks,
-		}, allowedBindings)
+		appendModel(allowedBindings)
 	}
 
 	base, diagnostics = softFilter(base, req.HasImages, r.imageLow, ExclusionImageCapability, diagnostics)
@@ -383,7 +382,7 @@ func (r *Resolver) Resolve(req router.Request) ResolvedCandidates {
 			ambiguousRosterIDs[candidate.RosterID] = struct{}{}
 		}
 	}
-	return resolved
+	return r.withSuccessorsUnderRetiredArms(resolved)
 }
 
 func imageEligibleBindings(bindings []catalog.IndexedBinding, imageCount int) []catalog.IndexedBinding {
@@ -426,31 +425,6 @@ func splitEffort(armID string) (string, string) {
 		}
 	}
 	return armID, ""
-}
-
-func estimatedCostUSD(req router.Request, pricing catalog.Pricing) float64 {
-	pricing = pricing.ForInputTokens(req.EstimatedInputTokens)
-	outputTokens := expectedOutputTokens(req)
-	return (float64(req.EstimatedInputTokens)*pricing.InputUSDPer1M +
-		float64(outputTokens)*pricing.OutputUSDPer1M) / 1_000_000
-}
-
-func requiredContextTokens(req router.Request) int {
-	return max(req.EstimatedInputTokens, 0) + expectedOutputTokens(req)
-}
-
-func exceedsContextWindow(req router.Request, catalogID string, contextWindow int) bool {
-	if _, admitted := req.Candidates.OverflowAdmittedModels[catalogID]; admitted {
-		return false
-	}
-	return requiredContextTokens(req) > contextWindow
-}
-
-func expectedOutputTokens(req router.Request) int {
-	if req.RoutingKnobs == nil || req.RoutingKnobs.ExpectedOutputTokens == nil {
-		return 0
-	}
-	return max(*req.RoutingKnobs.ExpectedOutputTokens, 0)
 }
 
 type candidateContext struct {
@@ -536,26 +510,14 @@ func gatewayBindings(id string, gateways map[string]struct{}, custom map[string]
 	return catalog.EnumerateBindingsWithCustom(id, aliased, custom)
 }
 
-func (r *Resolver) allowedProviders(in map[string]struct{}) map[string]struct{} {
+func (r *Resolver) allowedProviders(in map[string]struct{}, preferredProvider string) map[string]struct{} {
 	allowed := make(map[string]struct{}, len(in))
 	for provider := range in {
-		if r.providerPolicy.Allows(provider) {
+		if r.providerPolicy.Allows(provider) || provider == preferredProvider {
 			allowed[provider] = struct{}{}
 		}
 	}
 	return allowed
-}
-
-func preferenceRanks(models []string) map[string]*int {
-	result := make(map[string]*int, len(models))
-	for rank, model := range models {
-		if _, exists := result[model]; exists {
-			continue
-		}
-		rankCopy := rank
-		result[model] = &rankCopy
-	}
-	return result
 }
 
 func softFilter(in []eligibleCandidate, active bool, drop map[string]struct{}, reason ExclusionReason, diagnostics []Diagnostic) ([]eligibleCandidate, []Diagnostic) {

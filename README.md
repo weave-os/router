@@ -53,6 +53,22 @@ For client-specific setup, connection checks, switching back, and uninstall, see
 [Router quickstart](https://weaveos.com/router/quickstart), [Claude Code guide](https://weaveos.com/router/claude-code),
 and [Codex CLI guide](https://weaveos.com/router/codex).
 
+### FreeHand (bring your own harness)
+
+Set `WEAVE_ROUTER_API_KEY` to a Weave Router routing key (`rk_…`) and use
+FreeHand's OpenAI Responses provider. No separate FreeHand login is required.
+
+```bash
+freehand --provider openai-responses \
+  --api-base https://router.weaveos.com/v1 \
+  --api-key-env WEAVE_ROUTER_API_KEY \
+  --model weave-auto
+```
+
+For self-hosted setups, use your router's URL ending in `/v1`. FreeHand can
+run shell commands without confirmation; use a sandbox with no unrelated
+credentials for untrusted workspaces or prompts.
+
 ## Run it yourself
 
 You'll need Docker, Go 1.26 or later, a provider API key, and a local checkout.
@@ -139,8 +155,9 @@ Compose runs an emulator locally.
 ## API
 
 The router accepts Anthropic Messages (`/v1/messages`), OpenAI Chat Completions
-(`/v1/chat/completions`), and Gemini requests (`/v1beta/models/:action`). To
-inspect a routing decision without sending a request to a model, use
+(`/v1/chat/completions`), OpenAI Responses (`/v1/responses`), and Gemini requests
+(`/v1beta/models/:action`). To inspect a routing decision without sending a
+request to a model, use
 `POST /v1/route`. The [endpoint reference](docs/ENDPOINTS.md) covers health
 checks, response costs, and the other endpoints.
 

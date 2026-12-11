@@ -25,7 +25,11 @@ The gateway sends `Authorization: Bearer <jwt>`, a short-lived JWT it signs
 itself. Each issuer entry gets its verification keys one of two ways:
 
 - **OIDC discovery** (`issuer_url`). The gateway is its own OIDC issuer and
-  keys come from its discovery document (`jwks_uri`).
+  keys come from its discovery document (`jwks_uri`). Both endpoints must
+  use HTTPS and resolve to public addresses. The router connects directly
+  and refuses redirects. This applies in self-hosted deployments too, even
+  when provider traffic can reach private origins. For a private issuer,
+  use static public keys instead.
 - **Static public keys** (`issuer` plus `public_keys`). The gateway hands over
   one or more PEM public keys and the router never fetches anything. `iss`
   can be any fixed string, for example `example-gateway`.
@@ -90,28 +94,50 @@ mode.
 ## Request handling
 
 - **Surface.** The issuer's `surfaces` decide where the credential is
-  accepted. `route` (the default) is `POST /v1/route`. `messages` is
+  accepted. `route` (the default) is `POST /v1/route`,
+  `POST /v1/route/chat/completions`, `POST /v1/route/responses` and their
+  usage callback `POST /v1/route/usage`. `messages` is
   `POST /v1/messages` and `POST /v1/messages/count_tokens` (Claude Code counts
   tokens before a turn; the router answers it with a local estimate and never
   calls upstream). Anything else returns `upstream_gateway_surface_rejected`.
 - **Decision.** `/v1/route` takes the Anthropic Messages body the client sent
-  and returns a decision. The router makes no upstream call, and the prompt is
+  and returns a decision. `/v1/route/chat/completions` takes an OpenAI Chat
+  Completions body and `/v1/route/responses` an OpenAI Responses body
+  (`input` as a string or item list, plus optional `instructions`); both
+  route exactly like `/v1/route` and return the same decision shapes, so a
+  gateway can send the body in whichever format its client used. The
+  requested effort is read from `output_config.effort`, `reasoning_effort` or
+  `reasoning.effort` respectively, and `reasoning_effort: "none"` (or
+  `reasoning.effort: "none"`) is the equivalent of Anthropic
+  `thinking: {"type":"disabled"}`. The router makes no upstream call, and the prompt is
   used only to route. Routing models such as `weave-auto-efficient` and
   `weave-auto-beta` (on the beta host) are selected by the request's `model`,
   with the same admission rules as other clients. The response shape is set by
   the organization's `route_decision_format` flag override: `full` (the
   default) returns `model`, `effort`, `provider` and `reason`; `compact` is the
-  gateway contract below. Set `compact` on the gateway's organization.
+  gateway contract below. Set `compact` on the gateway's organization. In
+  `full`, route-handler errors on the OpenAI paths use the OpenAI error
+  envelope, and a body with no readable `messages` or `input` gets `400`.
+  Middleware rejections such as rate limits keep their `error.code` and
+  `error.message` shape.
 - **Compact decision.** The response is only `model`, an optional `effort` and
   an optional `thinking` object. `model` is one of the organization's
   `route_decision_models` flag override (comma-separated catalog model IDs;
-  default `claude-opus-5-5`, `claude-sonnet-5-5` and `claude-haiku-5-5`;
+  default every model this deployment serves, Claude and open models alike;
   read from the stored organization overrides only, so an
   `x-weave-flag-overrides` header cannot change it):
   routing and pin reuse are limited to that list (intersected with the
   installation's `AllowedModels`), and an installation that allows none of
   them gets `503 no_decision`. Widen the list only when the gateway can serve
-  the added models. An installation's route-decision model map
+  the added models. A gateway that serves only Claude must set an explicit
+  Claude list, such as
+  `claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5`; without one it can get
+  any model the installation's `AllowedModels` permits. Because
+  the gateway serves the turn, a decision-only request is not narrowed to the
+  providers the router could translate the Anthropic request for (for example
+  a request with a native web search tool), but model capability limits such
+  as image input and custom tools still apply, and provider eligibility still
+  follows the installation's own credentials. An installation's route-decision model map
   (`GET`/`PUT /admin/v1/route-decision-models`, body
   `{"model_aliases":{"<catalog model id>":"<returned name>"}}`) replaces the
   flag list without a deploy: its keys are the model list and `model` is
@@ -128,10 +154,15 @@ mode.
   Keys must already be in the router's catalog and deployed roster; the map
   renames and selects models but cannot add a model the router does not
   serve. `effort` is the router's own effort when it chose one,
-  otherwise the request's `output_config.effort` (even with thinking off)
+  otherwise the request's effort field for its route (`output_config.effort`,
+  `reasoning_effort` or `reasoning.effort`; even with thinking off)
   clamped to the model and mapped to `low`, `medium`, `high`, `xhigh` or
   `max`, and is omitted when neither exists or the level has no contract
-  equivalent (the gateway then uses `medium`). A model without adaptive
+  equivalent (the gateway then uses `medium`). A model without reasoning
+  levels (most open models) never gets an `effort`, an effort the model does
+  not support is omitted, and an effort-suffixed
+  roster arm such as `<model>:low` is returned as its base model with that
+  effort. A model without adaptive
   thinking never gets a `thinking` object.
   `thinking` is present only when the request turned thinking off: it is the
   model's off mode (`between_tools` for Sonnet or `disabled` for Haiku, with
@@ -177,11 +208,39 @@ mode.
   "output_tokens": 0}}`. Unknown fields are ignored, so the whole
   non-streaming response body can be forwarded; for a stream, send
   `message_start`'s `model` and `usage` merged with the final
-  `message_delta`'s `usage` and `stop_reason`. `model` is the model that
+  `message_delta`'s `usage` and `stop_reason`. An OpenAI response body works
+  the same way whichever route took the decision: a Chat Completion
+  (`usage.prompt_tokens`, `completion_tokens`,
+  `prompt_tokens_details.cached_tokens`; `choices[0].finish_reason: "length"`
+  marks the output limit; for a stream, the final chunk's `usage` with the
+  last `finish_reason`) or a Response (`object: "response"`,
+  `usage.input_tokens`, `output_tokens`, `input_tokens_details.cached_tokens`;
+  `incomplete_details.reason: "max_output_tokens"` marks the output limit; for
+  a stream, the terminal event's `response`, including `response.incomplete`).
+  When the usage is applied, a Response's top-level `id` links that response
+  to the decision's session for 1 hour. The link is scoped to what made the
+  decision: the installation, the credential, its session (an `rs_` token's
+  signed session or the gateway's session header) and its serving release. A
+  later `/v1/route/responses` turn from the same scope whose
+  `previous_response_id` names it keeps that session (and its pin) even when
+  it sends only the new input instead of the full history; it is not counted
+  as a client trimming its history. An unknown or expired ID, a turn from
+  another scope, or a turn with session pinning off derives the session from
+  the turn as usual.
+  Cached tokens are recorded as
+  cache reads and the rest of the prompt as uncached input; cached tokens
+  above the prompt total are `400 invalid_request`. `model` is the model that
   actually served. A name that resolves, through the installation's
   route-decision aliases and gateway alias map, to a different route-decision
-  model the request may use is recorded as a fallback; any other name,
-  including a provider-native ID, is recorded as the decided model. The
+  model the request may use is recorded as a fallback under that model's
+  own provider, so its cache counts keep that provider's convention; any other name,
+  including a provider-native ID, is recorded as the decided model. When
+  more than one of the installation's providers can serve the recorded model,
+  the routed provider keeps the turn. The optional top-level `served_by`
+  names the router provider ID of the endpoint that actually served it (for
+  a gateway, `anthropic_gateway` or `openai_gateway`); it is honoured only
+  when the router kept the reported `model`, the request may use that provider
+  and it serves that model, and is ignored otherwise, so a wrong value never drops the usage. The
   router writes the counts, the served model and the turn end onto the
   switch-history row (the force-model history row for a forced turn), and `stop_reason: "max_tokens"` marks the output limit.
   It writes one telemetry row per decision and no usage or billing row. The
@@ -203,10 +262,16 @@ mode.
   `{"error":{"code","message"}}`, plus `beta_url` on
   `421 misdirected_serving_channel`. A rejected body (`400`, or `413` over
   32 MB) is always `invalid_request`; so is a body without `model` or with
-  no `messages`. A `model` that is not a `weave-*` routing model is
-  `403 routing_model_not_permitted` rather than being silently re-routed.
+  no `messages` (no `input` on `/v1/route/responses`), and a Responses body
+  the router cannot read. A `model` that is neither `auto` nor a `weave-*`
+  routing model is `403 routing_model_not_permitted` rather than being
+  silently re-routed.
   Routing failures are `503 no_decision`,
-  so the caller falls back to its default model. In `full` mode, and for
+  so the caller falls back to its default model. When Weave credits are off
+  and none of the organization's own keys or plans can serve the request, the
+  decision is `402 weave_credits_disabled`, the same refusal normal serving
+  returns, with `x-should-retry: false`. The caller should surface it rather
+  than fall back, because no retry can fund the turn. In `full` mode, and for
   refusals written before the organization's flag overrides load (an invalid
   key, a gateway surface or hop refusal), errors keep their existing body and
   a nested `error` object gains `error.code` (its `type`, or `no_decision` /

@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"weave-os/router/internal/auth"
+	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/inference"
@@ -149,4 +151,44 @@ func TestOpenRouterOverflowServesConfiguredModelRoutingCannotSee(t *testing.T) {
 
 	require.Equal(t, 0, d.anthropic.calls)
 	require.Equal(t, []router.Decision{{Model: "gpt-5.4", Provider: providers.ProviderOpenRouter}}, servedTargets(d.served))
+}
+
+func TestOpenRouterOverflowSkipsForceModelOnlyBindings(t *testing.T) {
+	ctx := flags.WithOverrides(context.Background(), flags.Overrides{Bools: map[flags.Key]bool{flags.KeySubscriptionExhaustedOpenRouterOnly: true}})
+
+	neon := openRouterOverflowTarget(ctx, router.Decision{Model: router.ModelGemini4Neon, Provider: providers.ProviderGoogle})
+	require.Equal(t, providers.ProviderGoogle, neon.Provider, "force-only bindings must stay out of the subscription overflow lane")
+
+	entry, ok := catalog.ByID("deepseek/deepseek-v4-pro")
+	require.True(t, ok)
+	normal := false
+	for _, b := range entry.Providers {
+		if b.Provider == providers.ProviderOpenRouter && !b.ForceModelOnly {
+			normal = true
+		}
+	}
+	require.True(t, normal, "catalog fixture must include a normal OpenRouter binding")
+	other := openRouterOverflowTarget(ctx, router.Decision{Model: entry.ID, Provider: providers.ProviderOpenAI})
+	require.Equal(t, providers.ProviderOpenRouter, other.Provider)
+}
+
+func TestOpenRouterOverflowForcedPinRewritesButRequiresOwnKey(t *testing.T) {
+	ctx := flags.WithOverrides(context.Background(), flags.Overrides{Bools: map[flags.Key]bool{flags.KeySubscriptionExhaustedOpenRouterOnly: true}})
+	forced := router.Decision{Model: router.ModelGemini4Neon, Provider: providers.ProviderGoogle, Reason: router.ReasonUserForceModel}
+
+	rewritten := openRouterOverflowTarget(ctx, forced)
+	require.Equal(t, providers.ProviderOpenRouter, rewritten.Provider)
+
+	d := newOverflowDispatch(map[subscriptions.Provider]bool{})
+	d.svc.credentials.KeyedProviders = nil
+	require.Empty(t, d.svc.openRouterOverflowBindings(ctx, rewritten), "a force-only binding must never be funded by the deployment key")
+
+	d.svc.credentials.KeyedProviders = map[string]struct{}{providers.ProviderOpenRouter: {}}
+	require.Empty(t, d.svc.openRouterOverflowBindings(ctx, rewritten), "the deployment OpenRouter key must not fund a force-only binding")
+
+	byokCtx := context.WithValue(ctx, credentials.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{{Provider: providers.ProviderOpenRouter, Plaintext: []byte("synthetic-byok")}})
+	require.Len(t, d.svc.openRouterOverflowBindings(byokCtx, rewritten), 1, "a caller-owned OpenRouter key funds the force-only binding")
+
+	unforced := openRouterOverflowTarget(ctx, router.Decision{Model: router.ModelGemini4Neon, Provider: providers.ProviderGoogle})
+	require.Equal(t, providers.ProviderGoogle, unforced.Provider)
 }

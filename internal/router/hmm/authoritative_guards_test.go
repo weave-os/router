@@ -88,3 +88,51 @@ func TestAuthoritativeGuardsServedDowngradeShadow(t *testing.T) {
 	assert.False(t, confident.HysteresisWouldHold)
 	assert.False(t, confident.ConfidenceWouldHold)
 }
+
+func TestAuthoritativeGuardsTreatsEqualPriceHigherTierAsUpgrade(t *testing.T) {
+	guards := allGuardsOn
+	guards.HysteresisTurns = 2
+
+	sonnetPin := guardPin("claude-sonnet-5-5", 0)
+	solConfident := router.Decision{
+		Provider: providers.ProviderOpenAI,
+		Model:    "gpt-6.2-sol",
+		Metadata: &router.RoutingMetadata{ChosenScore: 0.8},
+	}
+	got := guards.Judge(sonnetPin, true, solConfident, 10_000)
+	assert.Equal(t, hmm.AuthoritativeServe, got.Hold)
+	assert.False(t, got.Downgrade)
+
+	solUnconfident := router.Decision{
+		Provider: providers.ProviderOpenAI,
+		Model:    "gpt-6.2-sol",
+		Metadata: &router.RoutingMetadata{ChosenScore: 0.4},
+	}
+	held := guards.Judge(sonnetPin, true, solUnconfident, 10_000)
+	assert.Equal(t, hmm.AuthoritativeHoldUpgradeConfidenceLow, held.Hold)
+	assert.False(t, held.Downgrade)
+
+	solPin := sessionpin.Pin{Provider: providers.ProviderOpenAI, Model: "gpt-6.2-sol"}
+	sonnetDowngrade := scoredPick("claude-sonnet-5-5", 0.8)
+	downgrade := guards.Judge(solPin, true, sonnetDowngrade, 10_000)
+	assert.Equal(t, hmm.AuthoritativeHoldDowngradeHysteresis, downgrade.Hold)
+	assert.True(t, downgrade.Downgrade)
+}
+
+func TestAuthoritativeGuardsPricesActualProviderBinding(t *testing.T) {
+	const deep = "deepseek/deepseek-v4-flash"
+	const qwen = "qwen/qwen3-next-80b-a3b-instruct"
+	guards := hmm.AuthoritativeGuards{ConfidenceThreshold: .5, UpgradeGate: true, HysteresisTurns: 2}
+	pin := sessionpin.Pin{Model: deep, Provider: providers.ProviderWafer}
+	fresh := router.Decision{Model: qwen, Provider: providers.ProviderBedrock, Metadata: &router.RoutingMetadata{ChosenScore: .4}}
+	first := guards.Judge(pin, true, fresh, 10000)
+	assert.Equal(t, hmm.AuthoritativeHoldDowngradeHysteresis, first.Hold)
+	assert.Equal(t, 1, first.DowngradeVotes)
+	pin.ConsecutiveDowngradeVotes = first.DowngradeVotes
+	assert.Equal(t, hmm.AuthoritativeServe, guards.Judge(pin, true, fresh, 10000).Hold)
+	pin.Provider = providers.ProviderOpenRouter
+	assert.Equal(t, hmm.AuthoritativeHoldUpgradeConfidenceLow, guards.Judge(pin, true, fresh, 10000).Hold)
+	old := sessionpin.Pin{Model: qwen, Provider: providers.ProviderBedrock, ConsecutiveDowngradeVotes: 1}
+	expensive := router.Decision{Model: deep, Provider: providers.ProviderWafer, Metadata: &router.RoutingMetadata{ChosenScore: .4}}
+	assert.Equal(t, hmm.AuthoritativeHoldUpgradeConfidenceLow, guards.Judge(old, true, expensive, 10000).Hold)
+}

@@ -45,17 +45,22 @@ func sessionTurnFor(ctx context.Context, s *Service, in sessionTurnInput) routin
 }
 
 func sessionSettingsFor(ctx context.Context, s *Service) routingpolicy.SessionSettings {
+	downgradeGate := s.hmmConfig.ResolveAuthoritativeDowngradeGate(ctx)
+	downgradeHysteresis := s.hmmConfig.ResolveHMMDowngradeHysteresisTurns(ctx)
+	costGate := hmmCostGateFor(s)
+	costGate.DowngradeGate = downgradeGate
+	costGate.DowngradeHysteresisTurns = downgradeHysteresis
 	return routingpolicy.SessionSettings{
 		UpgradePolicy:                  s.hmmConfig.ResolveAuthoritativeUpgradePolicy(ctx),
 		UpgradeGate:                    s.hmmConfig.ResolveAuthoritativeUpgradeGate(ctx),
 		UpgradeVotes:                   s.hmmConfig.ResolveAuthoritativeUpgradeVotes(ctx),
-		DowngradeGate:                  s.hmmConfig.ResolveAuthoritativeDowngradeGate(ctx),
-		DowngradeHysteresisTurns:       s.hmmConfig.ResolveHMMDowngradeHysteresisTurns(ctx),
+		DowngradeGate:                  downgradeGate,
+		DowngradeHysteresisTurns:       downgradeHysteresis,
 		DowngradeHysteresisShadowTurns: s.hmmConfig.ResolveHMMDowngradeHysteresisShadowTurns(ctx),
 		CacheShadowEnabled:             s.hmmConfig.ResolveAuthorityCacheShadow(ctx),
 		HMMConfig:                      s.hmmConfig,
 		AvailableModels:                s.routing.AvailableModels(),
-		CostGate:                       hmmCostGateFor(s),
+		CostGate:                       costGate,
 		Planner:                        plannerConfigFor(ctx, s.continuityConfig.Planner),
 		PlannerEnabled:                 s.continuityConfig.ResolvePlannerEnabled(ctx),
 		ContinuityPlanner:              s.continuityConfig.Planner,

@@ -1,5 +1,5 @@
 {
-  "pricing_version": "catalog-sha256:816c726a288a03ef",
+  "pricing_version": "catalog-sha256:6853dfe708e39746",
   "models": [
     {
       "id": "claude-fable-5",
@@ -25,11 +25,12 @@
     },
     {
       "id": "claude-fable-5-1",
-      "routable": true,
+      "routable": false,
       "tier": "high",
       "provider": "anthropic",
       "vendor": "anthropic",
       "roster_id": "anthropic/claude-fable-5.1",
+      "successor": "claude-fable-5-2",
       "price": {
         "input_pico_usd_per_token": 10000000,
         "output_pico_usd_per_token": 50000000,
@@ -2030,11 +2031,12 @@
     },
     {
       "id": "inclusionai/ling-3.0-flash",
-      "routable": true,
+      "routable": false,
       "tier": "low",
       "provider": "deepinfra",
       "vendor": "inclusionai",
       "roster_id": "inclusionai/ling-3.0-flash",
+      "successor": "inclusionai/ling-3.2-flash",
       "price": {
         "input_pico_usd_per_token": 60000,
         "output_pico_usd_per_token": 180000,
@@ -2046,7 +2048,7 @@
     {
       "id": "inclusionai/ling-3.2-flash",
       "routable": true,
-      "tier": "unknown",
+      "tier": "low",
       "provider": "deepinfra",
       "vendor": "inclusionai",
       "roster_id": "inclusionai/ling-3.2-flash",

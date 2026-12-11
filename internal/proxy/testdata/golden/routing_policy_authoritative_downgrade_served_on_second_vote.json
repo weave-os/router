@@ -47,7 +47,7 @@
             "PolicyID": "main-anthropic-messages",
             "PolicyRevision": "3",
             "Purpose": "anthropic_messages",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "CatalogID": "claude-opus-4-7",
@@ -146,6 +146,7 @@
               null,
               1
             ],
+            "PolicyGroup": "golden-group",
             "Provider": "anthropic",
             "Reason": "hmm_policy",
             "Role": "default_mid_hmm_history",
@@ -281,7 +282,7 @@
             "PolicyID": "main-anthropic-messages",
             "PolicyRevision": "3",
             "Purpose": "anthropic_messages",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "CatalogID": "claude-opus-4-7",
@@ -363,6 +364,7 @@
           "op": "upsert",
           "role": "default_mid_hmm_history",
           "detail": {
+            "ConsecutiveDowngradeVotes": 1,
             "InstallationID": [
               null,
               null,
@@ -390,6 +392,7 @@
                 "PromptTokens": 12
               }
             },
+            "PolicyGroup": "golden-group",
             "Provider": "anthropic",
             "Reason": "hmm_policy",
             "Role": "default_mid_hmm_history",
@@ -429,11 +432,11 @@
           "ActualInputCostUSD": 0.00006,
           "ActualOutputCostUSD": 0.000175,
           "AuthorityShadowCorrectedOutcome": "stay",
-          "AuthorityShadowCorrectedSavingsUSD": 0.00006000000000000001,
+          "AuthorityShadowCorrectedSavingsUSD": 0.00004,
           "AuthorityShadowEvictionCostUSD": 0.0000045,
-          "AuthorityShadowExpectedSavingsUSD": 0.000006,
+          "AuthorityShadowExpectedSavingsUSD": 0.000004,
           "AuthorityShadowOutcome": "stay",
-          "AuthorityShadowReason": "ev_negative",
+          "AuthorityShadowReason": "hmm_downgrade_hysteresis",
           "AuthorityShadowStayModel": "claude-opus-4-7",
           "AuthorityShadowStayProvider": "anthropic",
           "AuthorityShadowWouldDiverge": true,
@@ -533,7 +536,7 @@
             "PolicyID": "main-anthropic-messages",
             "PolicyRevision": "3",
             "Purpose": "anthropic_messages",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "CatalogID": "claude-haiku-4-5",
@@ -641,6 +644,7 @@
                 "PromptTokens": 12
               }
             },
+            "PolicyGroup": "golden-group",
             "Provider": "anthropic",
             "Reason": "hmm_policy",
             "Role": "default_mid_hmm_history",
@@ -680,9 +684,9 @@
           "ActualInputCostUSD": 0.000012,
           "ActualOutputCostUSD": 0.000035,
           "AuthorityShadowCorrectedOutcome": "stay",
-          "AuthorityShadowCorrectedSavingsUSD": 0.00006000000000000001,
+          "AuthorityShadowCorrectedSavingsUSD": 0.00004,
           "AuthorityShadowEvictionCostUSD": 0.0000045,
-          "AuthorityShadowExpectedSavingsUSD": 0.000006,
+          "AuthorityShadowExpectedSavingsUSD": 0.000004,
           "AuthorityShadowOutcome": "stay",
           "AuthorityShadowReason": "ev_negative",
           "AuthorityShadowStayModel": "claude-opus-4-7",
