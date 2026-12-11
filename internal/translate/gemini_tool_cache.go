@@ -10,11 +10,14 @@ import (
 
 	lru "github.com/hashicorp/golang-lru/v2"
 	"github.com/tidwall/gjson"
+	"golang.org/x/sync/singleflight"
 )
 
 const geminiToolsCacheSize = 64
 
 var geminiToolsCache, _ = lru.New[string, []byte](geminiToolsCacheSize)
+
+var geminiToolsBuilds singleflight.Group
 
 func geminiToolsFragmentCached(toolsRaw string) ([]byte, error) {
 	sum := sha256.Sum256([]byte(toolsRaw))
@@ -22,11 +25,21 @@ func geminiToolsFragmentCached(toolsRaw string) ([]byte, error) {
 	if fragment, ok := geminiToolsCache.Get(key); ok {
 		return fragment, nil
 	}
-	fragment, err := buildGeminiToolsFragment([]byte(toolsRaw))
+	v, err, _ := geminiToolsBuilds.Do(key, func() (any, error) {
+		if fragment, ok := geminiToolsCache.Get(key); ok {
+			return fragment, nil
+		}
+		fragment, err := buildGeminiToolsFragment([]byte(toolsRaw))
+		if err != nil {
+			return nil, err
+		}
+		geminiToolsCache.Add(key, fragment)
+		return fragment, nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	geminiToolsCache.Add(key, fragment)
+	fragment, _ := v.([]byte)
 	return fragment, nil
 }
 
