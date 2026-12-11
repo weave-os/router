@@ -41,7 +41,7 @@ func TestPlanProvidersListOnlyPlansThatCanServeNow(t *testing.T) {
 	credentials.MarkSubscriptionPoolUnavailable(unavailable, subscriptions.ProviderClaude, now)
 	anthropicOnly := map[string]struct{}{providers.ProviderAnthropic: {}}
 	clientAppSeat := requestcontext.WithClientIdentity(claudeSeat(auth.SubscriptionAccountStateActive), requestcontext.ClientIdentity{ClientApp: "synthetic-agent"})
-	codexLogin := http.Header{"Authorization": {"Bearer synthetic-codex-login"}}
+	codexLogin := http.Header{"Authorization": {"Bearer synthetic-codex-login"}, requestcontext.ChatGPTAccountIDHeader: {"synthetic-account"}}
 	for _, tc := range []struct {
 		name     string
 		ctx      context.Context
