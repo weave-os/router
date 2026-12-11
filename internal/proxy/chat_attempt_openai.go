@@ -223,7 +223,10 @@ func finalizeChatAttemptStream(err error, chatTerminal *dispatch.StreamTerminalO
 		}
 	}
 	if seedToolCalls != nil {
-		err = finalizeAfterProxy(err, seedToolCalls.Finalize)
+		finErr := seedToolCalls.Finalize()
+		if err == nil {
+			err = finErr
+		}
 		if n := seedToolCalls.ConvertedToolCalls(); n > 0 {
 			log.Warn("Recovered tool calls from Seed text markup",
 				"model", d.Model,

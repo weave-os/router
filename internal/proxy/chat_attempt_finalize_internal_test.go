@@ -51,4 +51,21 @@ func TestFinalizeChatAttemptStream_FlushesTailBeforeSeedFinalizeAndOnError(t *te
 		require.ErrorIs(t, err, readErr)
 		assert.Equal(t, partial, rec.Body.String())
 	})
+
+	t.Run("flushes undelimited tail through SeedToolCallChatWriter Finalize on non-status upstream error", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		seed := translate.NewSeedToolCallChatWriter(rec, map[string]string{"Read": "Read"})
+		terminal := dispatch.NewStreamTerminalObserver(seed, dispatch.NativeStreamOpenAIChat)
+
+		terminal.Header().Set("Content-Type", "text/event-stream")
+		terminal.WriteHeader(http.StatusOK)
+		partial := `data: {"id":"s3","choices":[{"index":0,"delta":{"content":"before reset"}}]}`
+		_, err := terminal.Write([]byte(partial))
+		require.NoError(t, err)
+
+		readErr := errors.New("upstream connection reset")
+		err = finalizeChatAttemptStream(readErr, terminal, seed, logger, decision)
+		require.ErrorIs(t, err, readErr)
+		assert.Contains(t, rec.Body.String(), "before reset")
+	})
 }

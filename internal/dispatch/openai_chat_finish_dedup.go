@@ -41,11 +41,14 @@ func (o *StreamTerminalObserver) writeOpenAIChat(p []byte) (int, error) {
 }
 
 func (o *StreamTerminalObserver) flushChatOverflow() error {
-	raw := append([]byte(nil), o.buf.Bytes()...)
-	o.buf.Reset()
+	raw := o.buf.Bytes()
+	carry := sse.TrailingDelimiterCarry(raw)
+	flushLen := len(raw) - carry
+	flush := append([]byte(nil), raw[:flushLen]...)
+	o.buf.Next(flushLen)
 	o.framing.Reset()
 	o.chatOverflowing = true
-	_, err := o.inner.Write(raw)
+	_, err := o.inner.Write(flush)
 	return err
 }
 

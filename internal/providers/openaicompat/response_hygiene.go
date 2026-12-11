@@ -62,45 +62,49 @@ func isOpenRouterTarget(decision router.Decision, baseURL string) bool {
 	return decision.Provider == providers.ProviderOpenRouter || (decision.Provider == "" && baseURL == DefaultBaseURL)
 }
 
-func decodeUpstreamBody(w http.ResponseWriter, resp *http.Response) (body io.Reader, closer io.Closer, decoded bool, err error) {
+func decodeUpstreamBody(resp *http.Response) (body io.Reader, closer io.Closer, strippedEncoding, ok bool, err error) {
 	enc := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Encoding")))
 	switch enc {
 	case "", "identity":
-		return resp.Body, nil, true, nil
+		return resp.Body, nil, false, true, nil
 	case "gzip":
 		gz, gzErr := gzip.NewReader(resp.Body)
 		if gzErr != nil {
-			return nil, nil, false, fmt.Errorf("decode upstream gzip: %w", gzErr)
+			return nil, nil, false, false, fmt.Errorf("decode upstream gzip: %w", gzErr)
 		}
-		w.Header().Del("Content-Encoding")
-		return gz, gz, true, nil
+		return gz, gz, true, true, nil
 	case "deflate":
 		zr, zErr := zlib.NewReader(resp.Body)
 		if zErr != nil {
-			return nil, nil, false, fmt.Errorf("decode upstream deflate: %w", zErr)
+			return nil, nil, false, false, fmt.Errorf("decode upstream deflate: %w", zErr)
 		}
-		w.Header().Del("Content-Encoding")
-		return zr, zr, true, nil
+		return zr, zr, true, true, nil
 	default:
-		return resp.Body, nil, false, nil
+		return resp.Body, nil, false, false, nil
 	}
 }
 
-func (c *Client) wrapResponseHygiene(w http.ResponseWriter, resp *http.Response, decision router.Decision, prep providers.PreparedRequest, baseURL string) (io.Reader, http.ResponseWriter, func(error) error, error) {
+func (c *Client) prepareUpstreamStream(w http.ResponseWriter, resp *http.Response, decision router.Decision, prep providers.PreparedRequest, baseURL string) (io.Reader, http.ResponseWriter, func(error) error, error) {
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 || prep.Endpoint != providers.EndpointChatCompletions {
+		providers.CopyUpstreamHeaders(w, resp)
 		return resp.Body, w, nil, nil
 	}
 	canonicalModel := c.canonicalModelFor(prep.Body)
 	stripCost := isOpenRouterTarget(decision, baseURL)
 	if canonicalModel == "" && !stripCost {
+		providers.CopyUpstreamHeaders(w, resp)
 		return resp.Body, w, nil, nil
 	}
-	body, closer, ok, err := decodeUpstreamBody(w, resp)
+	body, closer, strippedEncoding, ok, err := decodeUpstreamBody(resp)
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	providers.CopyUpstreamHeaders(w, resp)
 	if !ok {
 		return resp.Body, w, nil, nil
+	}
+	if strippedEncoding {
+		w.Header().Del("Content-Encoding")
 	}
 	w.Header().Del("Content-Length")
 	flusher, _ := w.(http.Flusher)
@@ -201,15 +205,23 @@ func (w *chatResponseHygieneWriter) writeSSE(chunk []byte) (int, error) {
 		w.pending.Next(consumed)
 	}
 	if w.pending.Len() > maxHygieneSSECarryBytes {
-		raw := append([]byte(nil), w.pending.Bytes()...)
-		w.pending.Reset()
-		w.scanner.Reset()
-		w.overflowing = true
-		if _, err := w.inner.Write(raw); err != nil {
+		if err := w.flushSSEOverflow(); err != nil {
 			return 0, err
 		}
 	}
 	return len(chunk), nil
+}
+
+func (w *chatResponseHygieneWriter) flushSSEOverflow() error {
+	raw := w.pending.Bytes()
+	carry := sse.TrailingDelimiterCarry(raw)
+	flushLen := len(raw) - carry
+	flush := append([]byte(nil), raw[:flushLen]...)
+	w.pending.Next(flushLen)
+	w.scanner.Reset()
+	w.overflowing = true
+	_, err := w.inner.Write(flush)
+	return err
 }
 
 func (w *chatResponseHygieneWriter) finish(streamErr error) error {

@@ -222,6 +222,45 @@ func TestStreamTerminalObserverOpenAIChatFlushPendingPreservesUndelimitedTail(t 
 	assert.NoError(t, o.StreamErr())
 }
 
+func TestStreamTerminalObserverOpenAIChatOverflowPreservesSplitDelimiter(t *testing.T) {
+	cases := []struct {
+		name  string
+		head  string
+		tail  string
+		delim string
+	}{
+		{name: "LF split across overflow", head: "\n", tail: "\n", delim: "\n\n"},
+		{name: "CRLF split after CR", head: "\r", tail: "\n\r\n", delim: "\r\n\r\n"},
+		{name: "CRLF split after CRLF", head: "\r\n", tail: "\r\n", delim: "\r\n\r\n"},
+		{name: "CRLF split after CRLFCR", head: "\r\n\r", tail: "\n", delim: "\r\n\r\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			o := NewStreamTerminalObserver(rec, NativeStreamOpenAIChat)
+			oversized := `data: {"id":"split","choices":[{"index":0,"delta":{"content":"` + strings.Repeat("x", streamCutCarryCap+1024) + `"},"finish_reason":null}]}`
+
+			_, err := o.Write([]byte(oversized + tc.head))
+			require.NoError(t, err)
+			assert.Equal(t, len(tc.head), o.buf.Len())
+
+			next := tc.tail +
+				`data: {"id":"split","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}` + tc.delim +
+				`data: {"id":"split","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}` + tc.delim +
+				"data: [DONE]" + tc.delim
+			_, err = o.Write([]byte(next))
+			require.NoError(t, err)
+			require.NoError(t, o.StreamErr())
+
+			chunks := parseSSEDataPayloads(rec.Body.String())
+			require.Len(t, chunks, 3)
+			assert.Equal(t, []string{"stop"}, choiceFinishReasons(chunks[1]))
+			assert.Equal(t, []string{""}, choiceFinishReasons(chunks[2]))
+			assert.Contains(t, rec.Body.String(), "data: [DONE]"+tc.delim)
+		})
+	}
+}
+
 func parseSSEDataPayloads(body string) []string {
 	var payloads []string
 	normalized := strings.ReplaceAll(body, "\r\n", "\n")

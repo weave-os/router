@@ -81,3 +81,16 @@ func dataPayloadSpan(record []byte, start, end int) (int, int) {
 	}
 	return start, end
 }
+
+func TrailingDelimiterCarry(b []byte) int {
+	if bytes.HasSuffix(b, []byte("\r\n\r")) {
+		return 3
+	}
+	if bytes.HasSuffix(b, []byte("\r\n")) {
+		return 2
+	}
+	if len(b) > 0 && (b[len(b)-1] == '\n' || b[len(b)-1] == '\r') {
+		return 1
+	}
+	return 0
+}

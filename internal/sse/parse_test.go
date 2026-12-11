@@ -266,3 +266,12 @@ func TestReplaceDataPayload_RewritesOnlyDataFieldSpan(t *testing.T) {
 		})
 	}
 }
+
+func TestTrailingDelimiterCarry(t *testing.T) {
+	assert.Equal(t, 0, sse.TrailingDelimiterCarry(nil))
+	assert.Equal(t, 0, sse.TrailingDelimiterCarry([]byte("data: {}")))
+	assert.Equal(t, 1, sse.TrailingDelimiterCarry([]byte("data: {}\n")))
+	assert.Equal(t, 1, sse.TrailingDelimiterCarry([]byte("data: {}\r")))
+	assert.Equal(t, 2, sse.TrailingDelimiterCarry([]byte("data: {}\r\n")))
+	assert.Equal(t, 3, sse.TrailingDelimiterCarry([]byte("data: {}\r\n\r")))
+}

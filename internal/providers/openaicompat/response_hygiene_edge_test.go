@@ -276,3 +276,80 @@ func TestProxy_ResponseHygienePreservesIdenticalSSEComment(t *testing.T) {
 	require.Len(t, chunks, 1)
 	assert.Equal(t, "deepseek/deepseek-v4.1-flash", gjson.Get(chunks[0], "model").String())
 }
+
+func TestProxy_MalformedDeflateDoesNotLeakUpstreamHeaders(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Encoding", "deflate")
+		w.Header().Set("Content-Length", "11")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "not-deflate")
+	}))
+	defer upstream.Close()
+
+	c := openaicompat.NewClientWithModelIDMap("test-key", upstream.URL, map[string]string{
+		"moonshotai/kimi-k3.1": "moonshotai/kimi-k3.1-pro",
+	})
+	w := &commitTrackingWriter{}
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", nil)
+	prep := providers.PreparedRequest{
+		Body:     []byte(`{"model":"moonshotai/kimi-k3.1","messages":[{"role":"user","content":"hi"}]}`),
+		Headers:  make(http.Header),
+		Endpoint: providers.EndpointChatCompletions,
+	}
+	err := c.Proxy(context.Background(), router.Decision{Provider: providers.ProviderOpenRouter, Model: "moonshotai/kimi-k3.1"}, prep, w, req)
+	require.Error(t, err)
+	assert.False(t, w.headerCommitted)
+	assert.Empty(t, w.Header().Get("Content-Encoding"))
+	assert.Empty(t, w.Header().Get("Content-Length"))
+}
+
+func TestProxy_ResponseHygieneSSEOverflowPreservesSplitDelimiter(t *testing.T) {
+	cases := []struct {
+		name  string
+		head  string
+		tail  string
+		delim string
+	}{
+		{name: "LF split across overflow", head: "\n", tail: "\n", delim: "\n\n"},
+		{name: "CRLF split after CRLFCR", head: "\r\n\r", tail: "\n", delim: "\r\n\r\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			bigDelta := strings.Repeat("z", 70*1024)
+			oversized := `data: {"id":"big-split","model":"deepseek-ai/DeepSeek-V4.1-Flash","choices":[{"index":0,"delta":{"content":"` + bigDelta + `"},"finish_reason":null}]}`
+			trailing := `data: {"id":"big-split","model":"deepseek-ai/DeepSeek-V4.1-Flash","choices":[{"index":0,"delta":{"content":"after"},"finish_reason":"stop"}]}`
+
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(http.StatusOK)
+				flusher := w.(http.Flusher)
+				_, _ = io.WriteString(w, oversized+tc.head)
+				flusher.Flush()
+				_, _ = io.WriteString(w, tc.tail+trailing+tc.delim+"data: [DONE]"+tc.delim)
+				flusher.Flush()
+			}))
+			defer upstream.Close()
+
+			c := openaicompat.NewClientWithModelIDMap("test-key", upstream.URL, map[string]string{
+				"deepseek/deepseek-v4.1-flash": "deepseek-ai/DeepSeek-V4.1-Flash",
+			})
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", nil)
+			prep := providers.PreparedRequest{
+				Body:     []byte(`{"model":"deepseek/deepseek-v4.1-flash","stream":true,"messages":[{"role":"user","content":"hi"}]}`),
+				Headers:  make(http.Header),
+				Endpoint: providers.EndpointChatCompletions,
+			}
+			err := c.Proxy(context.Background(), router.Decision{Provider: providers.ProviderFireworks, Model: "deepseek/deepseek-v4.1-flash"}, prep, rec, req)
+			require.NoError(t, err)
+
+			body := strings.ReplaceAll(rec.Body.String(), "\r\n", "\n")
+			chunks := extractSSEDataJSON(body)
+			require.Len(t, chunks, 2)
+			assert.Equal(t, "deepseek/deepseek-v4.1-flash", gjson.Get(chunks[1], "model").String())
+			assert.Equal(t, "after", gjson.Get(chunks[1], "choices.0.delta.content").String())
+			assert.Contains(t, rec.Body.String(), "data: [DONE]"+tc.delim)
+		})
+	}
+}

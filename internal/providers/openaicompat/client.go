@@ -330,8 +330,7 @@ func (c *Client) proxyTo(ctx context.Context, cancel context.CancelCauseFunc, ur
 		}
 	}
 
-	providers.CopyUpstreamHeaders(w, resp)
-	streamBody, streamWriter, finishHygiene, decodeErr := c.wrapResponseHygiene(w, resp, decision, prep, baseURL)
+	streamBody, streamWriter, finishHygiene, decodeErr := c.prepareUpstreamStream(w, resp, decision, prep, baseURL)
 	if decodeErr != nil {
 		return decodeErr
 	}
