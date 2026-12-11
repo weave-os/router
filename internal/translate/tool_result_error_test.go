@@ -13,6 +13,8 @@ import (
 // Chat Completions tool messages and Responses function_call_output items have
 // no error field, so an Anthropic tool_result's is_error: true reaches an
 // OpenAI-format model only as a "[tool error]" prefix on the result text.
+// Gemini documents an "error" key in functionResponse.response for a failed
+// call, so a Gemini target gets the text under that key instead of "result".
 //
 // anthropicParallelToolResults answers three parallel calls in one user turn:
 // a success, a failure with string content, and a failure with array content.
@@ -82,4 +84,32 @@ func TestToolResultIsError_OpenAIResponsesMarksFailedResults(t *testing.T) {
 		return true
 	})
 	assert.Equal(t, expectedToolResultTextByCallID, outputByCallID)
+}
+
+func TestToolResultIsError_GeminiSendsFailedResultsUnderErrorKey(t *testing.T) {
+	env, err := translate.ParseAnthropic([]byte(anthropicParallelToolResults))
+	require.NoError(t, err)
+
+	prepared, err := env.PrepareGemini(nil, translate.EmitOptions{TargetModel: "gemini-2.5-pro"})
+	require.NoError(t, err)
+
+	var responses []map[string]string
+	gjson.GetBytes(prepared.Body, "contents.#.parts.#.functionResponse.response").ForEach(func(_, contentResponses gjson.Result) bool {
+		contentResponses.ForEach(func(_, response gjson.Result) bool {
+			fields := make(map[string]string)
+			response.ForEach(func(key, value gjson.Result) bool {
+				fields[key.String()] = value.String()
+				return true
+			})
+			responses = append(responses, fields)
+			return true
+		})
+		return true
+	})
+	assert.Equal(t, []map[string]string{
+		{"result": "alpha=1"},
+		{"error": "lookup finished"},
+		{"error": "key not found"},
+		{"error": ""},
+	}, responses)
 }
