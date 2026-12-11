@@ -174,7 +174,7 @@ func (u *UsageExtractor) scanBuffer() {
 		}
 		data = data[n:]
 
-		eventType, payload := sse.ParseEvent(event)
+		eventType, payload := sse.ParseEventWithMultilineData(event)
 		if len(payload) == 0 {
 			continue
 		}
