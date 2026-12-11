@@ -14,13 +14,22 @@ const repoRoot = path.resolve(installDir, "..");
 
 // Stamp the tarball with the commit and date it was built from, so
 // `npx @weave-os/router --version` can name the exact revision a user is
-// running. `npm pack`/`publish` may run outside a git checkout (CI tarball,
-// `npm install <dir>`), so each field degrades to empty instead of failing the
-// pack. bin.js reads this file directly; install.sh gets it through the env
-// handoff. Written fresh every pack so a stale stamp can never ship.
+// running. `npm pack`/`publish` may run outside a git checkout (an extracted
+// tarball, `npm install <dir>`), so each field degrades to empty instead of
+// failing the pack. Written fresh every pack so a stale stamp can never ship.
+// GIT_CEILING_DIRECTORIES stops discovery at repoRoot, so packing from an
+// extracted tarball that happens to sit inside another repo does not bake that
+// repo's HEAD; the canonical-path check below is the second guard.
+const gitEnv = {
+  ...process.env,
+  GIT_CEILING_DIRECTORIES: path.dirname(repoRoot),
+};
+for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR", "GIT_ALTERNATE_OBJECT_DIRECTORIES"]) {
+  delete gitEnv[key];
+}
 function gitValue(args) {
   try {
-    return execFileSync("git", ["-C", repoRoot, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    return execFileSync("git", ["-C", repoRoot, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: gitEnv }).trim();
   } catch {
     return "";
   }

@@ -50,7 +50,8 @@ done
 # `--version` must report the revision the pack actually came from, so derive
 # the expected stamp from the source checkout's HEAD rather than the tarball's
 # own build-info.json — otherwise a stale writer and its reader could agree on
-# the wrong commit and still pass.
+# the wrong commit and still pass. Mirror version.js's omit-empty rule: the
+# parenthetical appears only when both fields are present, never as `( )`.
 if [ -f "$root/build-info.json" ]; then
   ok "the tarball ships build-info.json"
 else
@@ -58,9 +59,9 @@ else
 fi
 packed_version="$(node -p "require('$root/package.json').version")"
 expected="@weave-os/router $packed_version"
-if pack_commit="$(git -C "$npm_dir" rev-parse --short HEAD 2>/dev/null)"; then
-  expected="$expected ($pack_commit $(git -C "$npm_dir" show -s --format=%cs HEAD))"
-fi
+pack_commit="$(git -C "$npm_dir" rev-parse --short HEAD 2>/dev/null || true)"
+pack_date="$(git -C "$npm_dir" show -s --format=%cs HEAD 2>/dev/null || true)"
+[ -n "$pack_commit" ] && [ -n "$pack_date" ] && expected="$expected ($pack_commit $pack_date)"
 check "the packed entrypoint reports the source revision when known" \
   "$expected" "$(node "$root/bin.js" --version)"
 

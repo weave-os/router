@@ -520,6 +520,16 @@ installer_dir() {
   (cd "$(dirname "$script_path")" 2>/dev/null && pwd) || true
 }
 
+# installer_git runs git rooted at $1 with GIT_DIR/GIT_WORK_TREE and friends
+# scrubbed, so an exported copy that shares the consumer's shell can't be
+# pointed at an unrelated checkout. Extra args follow the directory.
+installer_git() {
+  local dir="$1"; shift
+  env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY \
+    -u GIT_COMMON_DIR -u GIT_ALTERNATE_OBJECT_DIRECTORIES \
+    git -C "$dir" "$@" 2>/dev/null
+}
+
 # installer_repo_owns is true only when the git repo containing $1 tracks this
 # installer at its canonical path (install/npm/package.json). It is what keeps a
 # copy saved inside a host project — or a contaminated GIT_DIR/GIT_WORK_TREE
@@ -529,30 +539,32 @@ installer_repo_owns() {
   local dir="$1"
   [ -n "$dir" ] || return 1
   command -v git >/dev/null 2>&1 || return 1
-  [ "$(git -C "$dir" ls-files --error-unmatch --full-name -- npm/package.json 2>/dev/null)" = "install/npm/package.json" ]
+  [ "$(installer_git "$dir" ls-files --error-unmatch --full-name -- npm/package.json 2>/dev/null)" = "install/npm/package.json" ]
 }
 
 # installer_build_stamp prints "<commit> <built-date>" for `--version`, or an
-# empty string when no build-info.json or owned git checkout is reachable. A
-# checkout is the live source of truth and wins, so a checkout that moved past a
-# leftover packed build-info.json still reports its real HEAD; only a checkout
-# that actually tracks the installer counts (see installer_repo_owns). The
-# published tarball has no git, so it falls back to the packed build-info.json.
-# Both are local reads: no network, no jq.
+# empty string when no owned git checkout or build-info.json is reachable. An
+# owning checkout is the live source of truth and wins (so a checkout that moved
+# past a leftover packed build-info.json still reports its real HEAD). Otherwise
+# build-info.json is authoritative — including its empty fields — so a copy that
+# shares a repo with the consumer project never falls through to that repo's
+# HEAD. Each source supplies both fields; they are never mixed. All local reads:
+# no network, no jq.
 installer_build_stamp() {
   local commit built dir candidate
   commit="$npm_commit"
   built="$npm_built"
   dir="$(installer_dir || true)"
-  if [ -n "$dir" ] && installer_repo_owns "$dir"; then
-    [ -n "$commit" ] || commit="$(git -C "$dir" rev-parse --short HEAD 2>/dev/null || true)"
-    [ -n "$built" ] || built="$(git -C "$dir" show -s --format=%cs HEAD 2>/dev/null || true)"
+  if [ -z "$commit$built" ] && [ -n "$dir" ] && installer_repo_owns "$dir"; then
+    commit="$(installer_git "$dir" rev-parse --short HEAD || true)"
+    built="$(installer_git "$dir" show -s --format=%cs HEAD || true)"
   fi
-  if [ -n "$dir" ] && { [ -z "$commit" ] || [ -z "$built" ]; }; then
+  if [ -z "$commit$built" ]; then
     for candidate in "$dir/build-info.json" "$dir/npm/build-info.json"; do
       [ -f "$candidate" ] || continue
-      [ -n "$commit" ] || commit="$(sed -n 's/.*"commit"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$candidate" | head -n 1)"
-      [ -n "$built" ] || built="$(sed -n 's/.*"builtAt"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$candidate" | head -n 1)"
+      commit="$(sed -n 's/.*"commit"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$candidate" | head -n 1)"
+      built="$(sed -n 's/.*"builtAt"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$candidate" | head -n 1)"
+      break
     done
   fi
   # Always succeed (the printed value may be empty) so a `set -e` caller's

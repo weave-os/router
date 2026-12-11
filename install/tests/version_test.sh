@@ -37,10 +37,12 @@ package_version="$(node -p "require('$install_dir/npm/package.json').version")"
 # One line: `<package> <version> (<commit> <built-date>)`. The Node wrapper
 # exports every field from package.json + build-info.json, so assert the exact
 # line the published npx path prints.
+# Guard `rc=$?` with `|| rc=$?` so a `set -e` abort in the subshell is reported
+# as a FAIL line instead of silently ending the script.
+rc=0
 out="$(HOME="$work/home" PATH="$fake_bin:$PATH" NO_COLOR=1 \
   WEAVE_ROUTER_NPM_VERSION="$package_version" WEAVE_ROUTER_NPM_COMMIT="abc1234" WEAVE_ROUTER_NPM_BUILT="2026-12-11" \
-  bash "$installer" --version </dev/null 2>"$work/err")"
-rc=$?
+  bash "$installer" --version </dev/null 2>"$work/err")" || rc=$?
 check "--version exits 0" "0" "$rc"
 check "--version prints one formatted line" \
   "@weave-os/router $package_version (abc1234 2026-12-11)" "$out"
@@ -48,7 +50,7 @@ check "--version makes no network call" "" "$(cat "$work/err")"
 
 short_out="$(HOME="$work/home" PATH="$fake_bin:$PATH" NO_COLOR=1 \
   WEAVE_ROUTER_NPM_VERSION="$package_version" WEAVE_ROUTER_NPM_COMMIT="abc1234" WEAVE_ROUTER_NPM_BUILT="2026-12-11" \
-  bash "$installer" -V </dev/null 2>/dev/null)"
+  bash "$installer" -V </dev/null 2>/dev/null)" || short_out=""
 check "-V is an alias for --version" "$out" "$short_out"
 
 # `--version` must short-circuit before the uninstall delegation, which fetches
@@ -56,7 +58,7 @@ check "-V is an alias for --version" "$out" "$short_out"
 # attempt here shows up as stderr noise / a non-zero exit rather than a crash.
 combined_out="$(HOME="$work/home" PATH="$fake_bin:$PATH" NO_COLOR=1 \
   WEAVE_ROUTER_NPM_VERSION="$package_version" WEAVE_ROUTER_NPM_COMMIT="abc1234" WEAVE_ROUTER_NPM_BUILT="2026-12-11" \
-  bash "$installer" --version --uninstall </dev/null 2>"$work/combined_err")"
+  bash "$installer" --version --uninstall </dev/null 2>"$work/combined_err")" || combined_out=""
 check "--version before --uninstall still prints the line" \
   "@weave-os/router $package_version (abc1234 2026-12-11)" "$combined_out"
 check "--version --uninstall never reaches the network" "" "$(cat "$work/combined_err")"
@@ -65,7 +67,7 @@ check "--version --uninstall never reaches the network" "" "$(cat "$work/combine
 # then from git in the checkout. This checkout has no build-info.json, so it
 # must fall back to the repo's own HEAD (the test runs inside the git tree).
 fallback_out="$(env -u WEAVE_ROUTER_NPM_VERSION -u WEAVE_ROUTER_NPM_COMMIT -u WEAVE_ROUTER_NPM_BUILT \
-  HOME="$work/other" NO_COLOR=1 bash "$installer" --version </dev/null 2>/dev/null)"
+  HOME="$work/other" NO_COLOR=1 bash "$installer" --version </dev/null 2>/dev/null)" || fallback_out=""
 if command -v git >/dev/null 2>&1 && git -C "$install_dir" rev-parse --short HEAD >/dev/null 2>&1; then
   expected_commit="$(git -C "$install_dir" rev-parse --short HEAD)"
   expected_built="$(git -C "$install_dir" show -s --format=%cs HEAD)"
@@ -97,7 +99,7 @@ git -C "$host" add package.json
 git -C "$host" -c user.email=t@t -c user.name=t commit -qm host
 cp "$installer" "$host/install.sh"
 host_out="$(cd "$host" && env -u WEAVE_ROUTER_NPM_VERSION -u WEAVE_ROUTER_NPM_COMMIT -u WEAVE_ROUTER_NPM_BUILT \
-  HOME="$work/hosthome" NO_COLOR=1 bash install.sh --version </dev/null 2>/dev/null)"
+  HOME="$work/hosthome" NO_COLOR=1 bash install.sh --version </dev/null 2>/dev/null)" || host_out=""
 check "a copy inside a host project reports neither its version nor its git" \
   "@weave-os/router unknown" "$host_out"
 
@@ -106,7 +108,7 @@ check "a copy inside a host project reports neither its version nor its git" \
 # guard). Pin it: the pointed-at repo resolves, but the stamp still drops.
 contaminated_out="$(cd "$host" && env -u WEAVE_ROUTER_NPM_VERSION -u WEAVE_ROUTER_NPM_COMMIT -u WEAVE_ROUTER_NPM_BUILT \
   GIT_DIR="$host/.git" GIT_WORK_TREE="$host" HOME="$work/hosthome" NO_COLOR=1 \
-  bash install.sh --version </dev/null 2>/dev/null)"
+  bash install.sh --version </dev/null 2>/dev/null)" || contaminated_out=""
 check "a contaminated GIT_DIR still yields no foreign stamp" \
   "@weave-os/router unknown" "$contaminated_out"
 
@@ -120,16 +122,30 @@ check "--version needs no key and exits 0" "0" "$nokey_rc"
 
 echo "help coverage"
 
-# Every flag the parser recognises must appear in --help. This is the drift
-# guard: adding an arm to the arg loop without a help line fails here.
-help_text="$(HOME="$work/home" NO_COLOR=1 bash "$installer" --help </dev/null 2>&1)"
+# Every flag --help advertises must appear as a whole token, so removing a
+# documented flag from the help text fails here. Whole-token matching (not a
+# substring) keeps `--claude` from passing on `--claude-desktop`. Only the
+# dashed flags help actually surfaces are listed; bare verbs (beta, update,
+# setup, models, accounts, login) and their aliases are shown verbatim in the
+# task list, not as options, so they are out of scope for this guard.
+help_text="$(HOME="$work/home" NO_COLOR=1 bash "$installer" --help </dev/null 2>&1)" || help_text=""
+documents_flag() { grep -qE -- "(^|[^[:alnum:]-])$1([^[:alnum:]-]|\$)" <<<"$help_text"; }
 missing=""
-for flag in --claude --codex --opencode --pi --copilot --claude-desktop --antigravity \
-  --scope --context-window --base-url --email --return-url --local --non-interactive \
-  --quiet --no-attribution --rotate-key --dir --wire --lsp --json --uninstall --help --version; do
-  grep -qF -- "$flag" <<<"$help_text" || missing="$missing $flag"
+for flag in --claude --codex --opencode --pi --copilot --vscode --app --claude-desktop \
+  --antigravity --scope --context-window --base-url --email --return-url --local \
+  --non-interactive --quiet --no-attribution --rotate-key --dir --wire --lsp --json \
+  --uninstall --help --version; do
+  documents_flag "$flag" || missing="$missing $flag"
 done
-check "every parsed flag is documented in --help" "" "$missing"
+check "every flag --help advertises appears as a whole token" "" "$missing"
+
+# Pin the whole-token matcher itself: `--claude` must not be satisfied by
+# `--claude-desktop` alone, or the guard would silently pass on a regression.
+if grep -qE -- "(^|[^[:alnum:]-])--claude([^[:alnum:]-]|\$)" <<<"--claude-desktop only"; then
+  no "whole-token match rejects a prefix-only hit" "no match" "matched --claude-desktop"
+else
+  ok "whole-token match rejects a prefix-only hit"
+fi
 
 printf '\n%s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

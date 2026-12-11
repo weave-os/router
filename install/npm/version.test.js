@@ -73,17 +73,20 @@ test("build-info.json supplies the stamp when git is absent", () => {
   }
 });
 
-// Build a throwaway repo that genuinely owns version.js, returning its HEAD.
+// Build a throwaway repo that owns version.js at the installer's canonical path
+// (install/npm/version.js), returning the module path and its HEAD.
 function ownedCheckout() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "weave-owned-"));
-  fs.copyFileSync(path.join(packageDirectory, "package.json"), path.join(dir, "package.json"));
-  fs.copyFileSync(path.join(packageDirectory, "version.js"), path.join(dir, "version.js"));
+  const moduleDir = path.join(dir, "install", "npm");
+  fs.mkdirSync(moduleDir, { recursive: true });
+  fs.copyFileSync(path.join(packageDirectory, "package.json"), path.join(moduleDir, "package.json"));
+  fs.copyFileSync(path.join(packageDirectory, "version.js"), path.join(moduleDir, "version.js"));
   execFileSync("git", ["init", "-q"], { cwd: dir });
-  execFileSync("git", ["add", "package.json", "version.js"], { cwd: dir });
+  execFileSync("git", ["add", "."], { cwd: dir });
   execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"], { cwd: dir });
   const commit = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: dir, encoding: "utf8" }).trim();
   const builtAt = execFileSync("git", ["show", "-s", "--format=%cs", "HEAD"], { cwd: dir, encoding: "utf8" }).trim();
-  return { dir, commit, builtAt };
+  return { dir, module: path.join(moduleDir, "version.js"), commit, builtAt };
 }
 
 // git wins over a leftover build-info.json: a checkout that moved past the
@@ -91,8 +94,8 @@ function ownedCheckout() {
 test("an owned checkout outranks a stale build-info.json", () => {
   const owned = ownedCheckout();
   try {
-    fs.writeFileSync(path.join(owned.dir, "build-info.json"), JSON.stringify({ commit: "deadbee", builtAt: "2020-01-01" }));
-    const line = execFileSync(process.execPath, ["-e", "process.stdout.write(require(process.argv[1]).versionLine())", path.join(owned.dir, "version.js")], {
+    fs.writeFileSync(path.join(owned.dir, "install", "npm", "build-info.json"), JSON.stringify({ commit: "deadbee", builtAt: "2020-01-01" }));
+    const line = execFileSync(process.execPath, ["-e", "process.stdout.write(require(process.argv[1]).versionLine())", owned.module], {
       encoding: "utf8",
     });
     assert.equal(line, `@weave-os/router ${packageVersion} (${owned.commit} ${owned.builtAt})`);
@@ -121,5 +124,31 @@ test("a non-owned copy ignores a foreign GIT_DIR", () => {
   } finally {
     fs.rmSync(foreign, { recursive: true, force: true });
     fs.rmSync(sandbox, { recursive: true, force: true });
+  }
+});
+
+// A copy that git does not own (installed under node_modules/, or unpacked
+// outside the source tree) must not reach for a discovered enclosing repo's
+// HEAD. With a partial build-info.json present, only its field survives and the
+// missing one is dropped, rather than mixing a tarball commit with a foreign
+// repo's date.
+test("a partial build-info.json is not mixed with a foreign repo", () => {
+  const enclosing = fs.mkdtempSync(path.join(os.tmpdir(), "weave-enclosing-"));
+  const installed = path.join(enclosing, "node_modules", "@weave-os", "router");
+  try {
+    execFileSync("git", ["init", "-q"], { cwd: enclosing });
+    fs.writeFileSync(path.join(enclosing, "x.txt"), "x");
+    execFileSync("git", ["add", "x.txt"], { cwd: enclosing });
+    execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"], { cwd: enclosing });
+    fs.mkdirSync(installed, { recursive: true });
+    fs.copyFileSync(path.join(packageDirectory, "package.json"), path.join(installed, "package.json"));
+    fs.copyFileSync(path.join(packageDirectory, "version.js"), path.join(installed, "version.js"));
+    fs.writeFileSync(path.join(installed, "build-info.json"), JSON.stringify({ commit: "deadbee", builtAt: "" }));
+    const line = execFileSync(process.execPath, ["-e", "process.stdout.write(require(process.argv[1]).versionLine())", path.join(installed, "version.js")], {
+      encoding: "utf8",
+    });
+    assert.equal(line, `@weave-os/router ${packageVersion} (deadbee)`);
+  } finally {
+    fs.rmSync(enclosing, { recursive: true, force: true });
   }
 });

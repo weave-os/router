@@ -10,17 +10,28 @@
 //      lives at install/npm/, so `git` walks up to the repo root and a dev
 //      checkout reports the live HEAD. A checkout that moved past a leftover
 //      packed build-info.json must not report the stale packed revision, so
-//      git wins when it owns the file.
-//   2. build-info.json beside this module — written by the npm prepack hook,
-//      so a published tarball (no git) carries the commit and date it was
-//      built from.
-//   3. no stamp — a bare copy with neither git nor build-info.json prints just
-//      `<package> <version>` rather than an empty `()`.
+//      an owning checkout wins.
+//   2. build-info.json beside this module — written by the npm prepack hook so
+//      a published tarball carries the commit and date it was built from. It is
+//      authoritative when present: a copy that shares a repo with the consumer
+//      project (installed under node_modules/, or unpacked into a checkout) must
+//      not fall through to a discovered enclosing repo's HEAD. Both fields come
+//      from this file, never mixed with git from elsewhere.
+//   3. no stamp — a copy with neither an owning checkout nor build-info.json
+//      prints just `<package> <version>` rather than an empty `()`.
 const { execFileSync } = require("node:child_process");
 const { existsSync, readFileSync } = require("node:fs");
 const path = require("node:path");
 
 const packageMetadata = JSON.parse(readFileSync(path.join(__dirname, "package.json"), "utf8"));
+
+// Git reads GIT_DIR/GIT_WORK_TREE/etc. from the environment, so a copy that
+// shares the consumer's shell would otherwise be pointed at an unrelated
+// checkout. Drop them and let `-C __dirname` discover the repo on its own.
+const GIT_ENV = { ...process.env };
+for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR", "GIT_ALTERNATE_OBJECT_DIRECTORIES"]) {
+  delete GIT_ENV[key];
+}
 
 function fromBuildInfo() {
   const file = path.join(__dirname, "build-info.json");
@@ -39,6 +50,7 @@ function gitRun(args) {
       cwd: __dirname,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
+      env: GIT_ENV,
     }).trim();
   } catch {
     return "";
@@ -46,22 +58,23 @@ function gitRun(args) {
 }
 
 function fromGit() {
-  // Require git to actually own this module before trusting HEAD. `cwd` alone
-  // proves nothing: an exported copy with GIT_DIR/GIT_WORK_TREE pointing at
-  // another checkout would otherwise report that checkout's hash.
-  if (gitRun(["ls-files", "--error-unmatch", "--", "version.js"]) !== "version.js") return {};
+  // Require git to own this module at the installer's canonical path before
+  // trusting HEAD. A plain `ls-files` is not enough: an installed copy under
+  // node_modules/, or an extracted tarball inside another repo, can be tracked
+  // at a different path, and would then report that repo's HEAD as this build's
+  // revision. --full-name pins the path so only the real source checkout counts.
+  if (gitRun(["ls-files", "--error-unmatch", "--full-name", "--", "version.js"]) !== "install/npm/version.js") return {};
   return { commit: gitRun(["rev-parse", "--short", "HEAD"]), builtAt: gitRun(["show", "-s", "--format=%cs", "HEAD"]) };
 }
 
-// buildInfo returns the commit and build date with whichever fields are
-// knowable (an owned git checkout first, then build-info.json, else empty
-// strings).
+// buildInfo returns the commit and build date from a single source, so a
+// tarball's commit is never paired with a date from a different repo. An owning
+// git checkout wins; otherwise build-info.json is authoritative (including its
+// empty fields), and neither source is consulted if the other applies.
 function buildInfo() {
   const git = fromGit();
-  const info = fromBuildInfo();
-  const commit = git.commit || info.commit || "";
-  const builtAt = git.builtAt || info.builtAt || "";
-  return { commit, builtAt };
+  if (git.commit || git.builtAt) return { commit: git.commit || "", builtAt: git.builtAt || "" };
+  return fromBuildInfo();
 }
 
 // versionLine renders the full `--version` output. `name` defaults to this

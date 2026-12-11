@@ -10,23 +10,12 @@ const args = process.argv.slice(2);
 const packageMetadata = JSON.parse(readFileSync(path.join(__dirname, "package.json"), "utf8"));
 const packageName = packageMetadata.name;
 const packageVersion = packageMetadata.version;
-const { buildInfo, versionLine } = require("./version.js");
-// Memoized so the git fallback in buildInfo() runs at most once, and only when
-// install.sh actually needs the stamp (a `--version` handoff). The published
-// tarball carries build-info.json, so this is a single file read there.
-let cachedEnv;
-function installerEnv() {
-  if (cachedEnv) return cachedEnv;
-  const { commit, builtAt } = buildInfo();
-  cachedEnv = {
-    ...process.env,
-    WEAVE_ROUTER_NPM_PACKAGE: packageName,
-    WEAVE_ROUTER_NPM_VERSION: packageVersion,
-    WEAVE_ROUTER_NPM_COMMIT: commit,
-    WEAVE_ROUTER_NPM_BUILT: builtAt,
-  };
-  return cachedEnv;
-}
+const { versionLine } = require("./version.js");
+
+// install.sh only needs its package name from here: `--version` is answered
+// above (before any spawn), so the wrapper never forwards a stamp — when
+// install.sh runs with `--version` directly it resolves the stamp itself.
+const installerEnv = { ...process.env, WEAVE_ROUTER_NPM_PACKAGE: packageName };
 
 const defaultEntrypointURL = "https://app.weaveos.com/start";
 
@@ -88,7 +77,7 @@ if (process.platform === "win32") {
   if (bash) {
     const bashResult = spawnSync(bash, [script, ...args], {
       stdio: "inherit",
-      env: installerEnv(),
+      env: installerEnv,
     });
     if (bashResult.error) {
       console.error("Weave Router:", bashResult.error.message);
@@ -105,7 +94,7 @@ if (process.platform === "win32") {
   console.log("Git Bash was not found; using the native Windows installer.");
   const installerResult = spawnSync(process.execPath, [windowsInstaller, ...(isUninstall ? ["--uninstall"] : []), ...args], {
     stdio: "inherit",
-    env: installerEnv(),
+    env: installerEnv,
   });
   if (installerResult.error) {
     console.error("Weave Router:", installerResult.error.message);
@@ -124,7 +113,7 @@ if (!bash) {
 
 const unixBashResult = spawnSync(bash, [script, ...args], {
   stdio: "inherit",
-  env: installerEnv(),
+  env: installerEnv,
 });
 
 if (unixBashResult.error) {
