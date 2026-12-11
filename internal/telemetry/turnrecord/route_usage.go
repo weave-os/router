@@ -8,7 +8,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/armid"
 	"weave-os/router/internal/router/candidates"
@@ -169,7 +168,7 @@ func routeUsageWarmPrefill(in RouteUsageParamsInput, tel RouteUsageTelemetry, se
 	if !ok {
 		return 0
 	}
-	if in.DecidedAt.Sub(time.UnixMicro(tel.PriorServedEndedAtMicros)) >= providers.CacheTTLForModel(baseline.PrimaryProvider(), baseline.ID) {
+	if in.DecidedAt.Sub(time.UnixMicro(tel.PriorServedEndedAtMicros)) >= catalog.PromptCacheTTL(baseline.PrimaryProvider(), baseline.ID) {
 		return 0
 	}
 	return min(in.Usage.CachedWriteTokens, max(tel.PriorPromptTokens-in.Usage.CachedReadTokens, 0))

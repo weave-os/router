@@ -222,6 +222,16 @@ func (g CostGate) NormalizeStayPin(req router.Request, p sessionpin.Pin, now tim
 			return p, true
 		}
 	}
+	if p.Provider != "" && p.Provider != binding.Provider {
+		// The cached prefix lives on the provider that served the last
+		// turn. A pin rebound to a different binding prices cold there:
+		// no cache-read share, and no warmth window inherited from the
+		// serving binding's retention. Backdating past the new binding's
+		// cache window keeps the pin evaluable (a zero LastTurnEndedAt
+		// reads as no prior usage) while pricing it cold.
+		p.LastCachedReadTokens, p.LastCachedWriteTokens = 0, 0
+		p.LastTurnEndedAt = now.Add(-catalog.PromptCacheTTL(binding.Provider, p.Model) - time.Second)
+	}
 	p.Provider = binding.Provider
 	return p, true
 }

@@ -447,3 +447,33 @@ func TestHMMCostGateOpenAIResponsesDefaultCacheRetention(t *testing.T) {
 		})
 	}
 }
+
+func TestHMMCostGateReboundPinDoesNotInheritRetainedWarmth(t *testing.T) {
+	const incumbent = "gpt-6.2-sol"
+	const challenger = "gpt-6.1-terra"
+	const inputTokens = 10_000
+	gate := hmm.CostGate{}
+	// The pin was last served by Concentrate; only OpenAI is enabled now, so
+	// normalization rebounds it onto the OpenAI binding. The cache written on
+	// Concentrate is not reachable there, so the pin prices cold even though
+	// the gap is inside OpenAI's retained-cache window.
+	served := gate.Serve(hmm.CostGateInput{
+		Request: router.Request{EnabledProviders: map[string]struct{}{providers.ProviderOpenAI: {}}},
+		ActivePin: sessionpin.Pin{
+			Provider:             providers.ProviderConcentrate,
+			Model:                incumbent,
+			Reason:               hmm.HistoryReason,
+			LastTurnEndedAt:      gateNow.Add(-10 * time.Minute),
+			PinnedUntil:          gateNow.Add(time.Hour),
+			LastInputTokens:      inputTokens,
+			LastCachedReadTokens: inputTokens,
+		},
+		Fresh:                router.Decision{Provider: providers.ProviderOpenAI, Model: challenger},
+		EstimatedInputTokens: inputTokens,
+		Now:                  gateNow,
+		Planner:              planner.EVConfig{CorrectedEconomics: true, ExpectedRemainingTurns: 3},
+	}, incumbent)
+	require.True(t, served.Planner.EvaluatedAgainstPin())
+	assert.True(t, served.Planner.PinCacheCold, "a rebound pin must not inherit the new provider's cache warmth: %+v", served.Planner)
+	assert.Equal(t, challenger, served.Decision.Model, "planner: %+v", served.Planner)
+}

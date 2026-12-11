@@ -12,7 +12,6 @@ import (
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/inference"
 	"weave-os/router/internal/observability"
-	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/candidates"
@@ -77,7 +76,7 @@ func baselineWarmPrefillTokens(r routingpolicy.TurnRoute, requestStart time.Time
 	if !ok {
 		return 0
 	}
-	if requestStart.Sub(r.PriorServedEndedAt) >= providers.CacheTTLForModel(baseline.PrimaryProvider(), baseline.ID) {
+	if requestStart.Sub(r.PriorServedEndedAt) >= catalog.PromptCacheTTL(baseline.PrimaryProvider(), baseline.ID) {
 		return 0
 	}
 	return min(cacheCreation, max(r.PriorPromptTokens-cacheRead, 0))
