@@ -27,7 +27,7 @@ type OpenAIChatToGeminiWriter struct {
 
 	toolCalls      map[int]*geminiPendingCall
 	finishReason   string
-	usageMetadata  map[string]any
+	usageFacts     usage.Facts
 	outputBasis    usage.OutputBasis
 	finished       bool
 	upstreamFailed bool
@@ -154,9 +154,7 @@ func (t *OpenAIChatToGeminiWriter) translateEvent(raw []byte) error {
 		t.upstreamFailed = true
 		return t.writeEvent(geminiErrorFromOpenAI(http.StatusBadGateway, data))
 	}
-	if u := chunk.Get("usage"); u.IsObject() {
-		t.usageMetadata = geminiUsageFromOpenAI(u, t.outputBasis)
-	}
+	t.usageFacts.Merge(usage.ParseOpenAI(chunk.Get("usage")))
 	choice := chunk.Get("choices.0")
 	delta := choice.Get("delta")
 	reasoning := delta.Get("reasoning_content").String()
@@ -231,8 +229,8 @@ func (t *OpenAIChatToGeminiWriter) candidateJSON(parts []any, finishReason strin
 		candidate["finishReason"] = finishReason
 	}
 	event := map[string]any{"candidates": []any{candidate}, "modelVersion": t.model}
-	if finishReason != "" && t.usageMetadata != nil {
-		event["usageMetadata"] = t.usageMetadata
+	if finishReason != "" && t.usageFacts.Present {
+		event["usageMetadata"] = geminiUsageFromOpenAI(t.usageFacts, t.outputBasis)
 	}
 	encoded, _ := json.Marshal(event)
 	return encoded
@@ -271,18 +269,18 @@ func geminiFinishReasonFromOpenAI(reason string) string {
 	}
 }
 
-func geminiUsageFromOpenAI(u gjson.Result, basis usage.OutputBasis) map[string]any {
-	candidates := u.Get("completion_tokens").Int()
-	thoughts := u.Get("completion_tokens_details.reasoning_tokens").Int()
+func geminiUsageFromOpenAI(facts usage.Facts, basis usage.OutputBasis) map[string]any {
+	candidates := facts.Output.Value
+	thoughts := facts.Reasoning.Value
 	if thoughts > 0 && basis != usage.OutputExcludesReasoning {
 		candidates = max(0, candidates-thoughts)
 	}
 	metadata := map[string]any{
-		"promptTokenCount":     u.Get("prompt_tokens").Int(),
+		"promptTokenCount":     facts.Input.Value,
 		"candidatesTokenCount": candidates,
-		"totalTokenCount":      u.Get("total_tokens").Int(),
+		"totalTokenCount":      facts.Total.Value,
 	}
-	if cached := u.Get("prompt_tokens_details.cached_tokens").Int(); cached > 0 {
+	if cached := facts.CacheRead.Value; cached > 0 {
 		metadata["cachedContentTokenCount"] = cached
 	}
 	if thoughts > 0 {
@@ -318,8 +316,8 @@ func geminiResponseFromOpenAIChat(body []byte, model string, basis usage.OutputB
 		}},
 		"modelVersion": model,
 	}
-	if u := gjson.GetBytes(body, "usage"); u.IsObject() {
-		response["usageMetadata"] = geminiUsageFromOpenAI(u, basis)
+	if facts := usage.ParseOpenAI(gjson.GetBytes(body, "usage")); facts.Present {
+		response["usageMetadata"] = geminiUsageFromOpenAI(facts, basis)
 	}
 	return json.Marshal(response)
 }
