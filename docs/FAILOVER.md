@@ -25,7 +25,7 @@ Invariants:
 - The deferred upstream error reaches the client exactly once. Whichever rescue owns the deferred flush writes it when it declines to run; a failed retry keeps the same dark model and holds the error so the sibling rescue can still serve.
 - A managed-pool failure is rendered by the handler from the classified sentinel pre-commit; post-commit the proxy writes an in-stream frame but still returns the sentinel so the handler classifies and logs it.
 - Telemetry (`crossFormat`, response summary, request stats) reflects the binding that actually served; `baseline_failover` is true only when the baseline actually served.
-- Paid recovery is suppressed when credits are depleted. When the plan credential is the only reason the walk is open, the sibling walk waits for the plan's own 5xx; a 429 or timeout on the plan does not buy a paid sibling.
+- Paid recovery is suppressed when credits are depleted. When the plan credential is the only reason the walk is open, the sibling walk waits for the plan's own 5xx; a 429 or timeout on the plan does not buy a paid sibling, and the walk then writes the held error itself.
 
 ### Sibling rescue candidates
 

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"weave-os/router/internal/dispatch"
@@ -129,5 +130,79 @@ func TestRescueChainSiblingRescueRunsWithoutRequestStats(t *testing.T) {
 	}
 	if c.ServedProvider("unserved") != providers.ProviderAnthropic {
 		t.Fatalf("servedProvider = %q, want the binding that served", c.ServedProvider("unserved"))
+	}
+}
+
+func newHeldErrorChain(t *testing.T, env *translate.RequestEnvelope, held error) (*dispatch.RescueChain, *httptest.ResponseRecorder) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	c := newSiblingRescueChain(t.Context(), &fakeRescueServices{}, held,
+		router.Decision{Model: "first-sibling", Provider: providers.ProviderAnthropic})
+	c.Render = rescueRenderPort{}
+	c.Env = env
+	c.ContentSink = rec
+	c.PreludeBuf = newPreludeBuffer(rec)
+	c.RescueArmed = true
+	return c, rec
+}
+
+func TestRescueFinishWritesTheHeldErrorWhenNoSiblingRan(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		parse  func([]byte) (*translate.RequestEnvelope, error)
+		body   string
+		finish func(*dispatch.RescueChain)
+	}{
+		{
+			name:   "messages",
+			parse:  translate.ParseAnthropic,
+			body:   `{"type":"error","error":{"type":"rate_limit_error","message":"plan limit reached"}}`,
+			finish: func(c *dispatch.RescueChain) { (&dispatch.MessagesRescue{RescueChain: c}).Finish(context.Background()) },
+		},
+		{
+			name:   "chat",
+			parse:  translate.ParseOpenAI,
+			body:   `{"error":{"type":"rate_limit_exceeded","message":"plan limit reached"}}`,
+			finish: func(c *dispatch.RescueChain) { (&dispatch.ChatRescue{RescueChain: c}).Finish(context.Background()) },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, err := tc.parse([]byte(`{"model":"primary-model","messages":[{"role":"user","content":"hi"}]}`))
+			if err != nil {
+				t.Fatalf("parse request: %v", err)
+			}
+			c, rec := newHeldErrorChain(t, env, &providers.UpstreamErrorResponse{
+				Status:  http.StatusTooManyRequests,
+				Headers: http.Header{"Retry-After": []string{"120"}},
+				Body:    []byte(tc.body),
+			})
+
+			tc.finish(c)
+
+			if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != "120" {
+				t.Fatalf("status = %d, Retry-After = %q; want the upstream 429 and its header", rec.Code, rec.Header().Get("Retry-After"))
+			}
+			if got := strings.Count(rec.Body.String(), "plan limit reached"); got != 1 {
+				t.Fatalf("body = %q, want the upstream error exactly once", rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestMessagesRescueFinishLeavesTheBaselineErrorToItsOwnFlush(t *testing.T) {
+	env, err := translate.ParseAnthropic([]byte(`{"model":"primary-model","messages":[{"role":"user","content":"hi"}]}`))
+	if err != nil {
+		t.Fatalf("parse request: %v", err)
+	}
+	c, rec := newHeldErrorChain(t, env, &providers.UpstreamErrorResponse{
+		Status: http.StatusTooManyRequests,
+		Body:   []byte(`{"type":"error","error":{"type":"rate_limit_error","message":"baseline limit reached"}}`),
+	})
+	c.BaselineAttempted = true
+
+	(&dispatch.MessagesRescue{RescueChain: c}).Finish(context.Background())
+
+	if rec.Body.Len() != 0 {
+		t.Fatalf("body = %q; the baseline dispatch writes its own error, so the walk must not write it again", rec.Body.String())
 	}
 }
