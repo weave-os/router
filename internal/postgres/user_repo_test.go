@@ -127,7 +127,7 @@ func TestUserRepo_UpsertByAccountUUIDWithCredentialSubjectAndEmailPromotion(t *t
 	installationID := seedUserTestInstallation(t, pool)
 	subjectID := seedUserTestSubject(t, pool, installationID)
 	accountUUID := uuid.New().String()
-	subjectStr := subjectID.String()
+	credentialSubjectID := subjectID.String()
 	email := "bob-" + installationID.String()[:8] + "@example.com"
 	repo := postgres.NewUserRepository(pool)
 
@@ -135,18 +135,18 @@ func TestUserRepo_UpsertByAccountUUIDWithCredentialSubjectAndEmailPromotion(t *t
 	created, err := repo.UpsertByAccountUUID(ctx, auth.UpsertUserByAccountUUIDParams{
 		InstallationID:      installationID.String(),
 		ClaudeAccountUUID:   accountUUID,
-		CredentialSubjectID: &subjectStr,
+		CredentialSubjectID: &credentialSubjectID,
 	})
 	require.NoError(t, err)
 	require.NotNil(t, created.ClaudeAccountUUID)
 	assert.Equal(t, accountUUID, *created.ClaudeAccountUUID)
 	require.NotNil(t, created.CredentialSubjectID)
-	assert.Equal(t, subjectStr, *created.CredentialSubjectID)
+	assert.Equal(t, credentialSubjectID, *created.CredentialSubjectID)
 
 	// 2. Subsequent request with only credential_subject_id resolves to the same row.
 	bySubject, err := repo.UpsertByCredentialSubject(ctx, auth.UpsertUserByCredentialSubjectParams{
 		InstallationID:      installationID.String(),
-		CredentialSubjectID: subjectStr,
+		CredentialSubjectID: credentialSubjectID,
 	})
 	require.NoError(t, err)
 	assert.Equal(t, created.ID, bySubject.ID, "subject-only request must reuse existing account+subject row")
@@ -159,7 +159,7 @@ func TestUserRepo_UpsertByAccountUUIDWithCredentialSubjectAndEmailPromotion(t *t
 	require.NoError(t, err)
 	assert.Equal(t, created.ID, byAccount.ID)
 	require.NotNil(t, byAccount.CredentialSubjectID)
-	assert.Equal(t, subjectStr, *byAccount.CredentialSubjectID)
+	assert.Equal(t, credentialSubjectID, *byAccount.CredentialSubjectID)
 
 	// 4. Later email-bearing request with the same claude_account_uuid promotes the row in place.
 	promoted, err := repo.UpsertByEmail(ctx, auth.UpsertUserParams{
@@ -171,12 +171,12 @@ func TestUserRepo_UpsertByAccountUUIDWithCredentialSubjectAndEmailPromotion(t *t
 	assert.Equal(t, created.ID, promoted.ID, "email arrival must promote existing row in place")
 	assert.Equal(t, email, promoted.Email)
 	require.NotNil(t, promoted.CredentialSubjectID)
-	assert.Equal(t, subjectStr, *promoted.CredentialSubjectID)
+	assert.Equal(t, credentialSubjectID, *promoted.CredentialSubjectID)
 
 	// 5. Follow-up subject-only request still resolves to the promoted email row.
 	afterPromotion, err := repo.UpsertByCredentialSubject(ctx, auth.UpsertUserByCredentialSubjectParams{
 		InstallationID:      installationID.String(),
-		CredentialSubjectID: subjectStr,
+		CredentialSubjectID: credentialSubjectID,
 	})
 	require.NoError(t, err)
 	assert.Equal(t, created.ID, afterPromotion.ID)

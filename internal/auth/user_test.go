@@ -554,7 +554,6 @@ func TestResolveUserIdentityFromContext_PersonalKeyWithAccountUUIDUsesSeparateCa
 	require.NotNil(t, repo.accountUpserts[1].CredentialSubjectID)
 	assert.Equal(t, "subj-1", *repo.accountUpserts[1].CredentialSubjectID)
 
-	// Repeating the same personal-key + account-UUID request hits the cache.
 	ctx = auth.ResolveUserIdentityFromContext(context.Background(), svc, inst, personalKey, auth.Caller{AccountID: accountID})
 	require.Equal(t, "user-1", auth.UserIDFrom(ctx))
 	assert.Len(t, repo.accountUpserts, 2, "repeat personal-key request must hit cache")

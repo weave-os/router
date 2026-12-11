@@ -28,7 +28,7 @@ func (r *userRepo) UpsertByEmail(ctx context.Context, params auth.UpsertUserPara
 	row, err := q.UpsertModelRouterUserByEmail(ctx, sqlc.UpsertModelRouterUserByEmailParams{
 		InstallationID:    installationID,
 		Email:             params.Email,
-		ClaudeAccountUUID: claudeAccountUUIDArg(params.ClaudeAccountUUID),
+		ClaudeAccountUUID: nullableUUIDArg(params.ClaudeAccountUUID),
 		DisplayName:       nullableTextArg(params.DisplayName),
 	})
 	if err != nil {
@@ -152,10 +152,6 @@ func toAuthUser(row sqlc.RouterModelRouterUser) *auth.User {
 		user.DisplayName = &s
 	}
 	return user
-}
-
-func claudeAccountUUIDArg(s *string) pgtype.UUID {
-	return nullableUUIDArg(s)
 }
 
 func nullableUUIDArg(s *string) pgtype.UUID {
