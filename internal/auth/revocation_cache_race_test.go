@@ -204,3 +204,50 @@ func TestVerifyAnalyticsAPIKeyDoesNotCacheRevokedKeyAcrossConcurrentDelete(t *te
 		t.Fatalf("revoked analytics API key accepted after DeleteAPIKey: err=%v, want %v", err, auth.ErrInvalidToken)
 	}
 }
+
+func TestVerifySessionTokenDoesNotCacheRevokedIssuerAcrossConcurrentDelete(t *testing.T) {
+	ctx := context.Background()
+	f := newSessionIssuerFixture(t)
+	token := f.sign(t, f.claims(), nil)
+	cacheKey := auth.SessionIssuerKeyHash(f.kid)
+
+	apiKeys := &raceTestAPIKeys{
+		keyHash:      cacheKey,
+		key:          f.apiKey,
+		installation: f.inst,
+	}
+	extKeys := &raceTestExternalKeys{
+		inFlight: make(chan struct{}),
+		release:  make(chan struct{}),
+	}
+	cache := auth.NewLRUAPIKeyCache(10000, 50000, 5*time.Minute, 60*time.Second)
+	svc := auth.NewService(
+		raceTestInstallations{},
+		apiKeys,
+		extKeys,
+		nil,
+		cache,
+		nil,
+		func() time.Time { return sessionClock },
+	)
+
+	firstErrCh := make(chan error, 1)
+	go func() {
+		_, _, _, _, _, err := svc.VerifySessionToken(ctx, token, true)
+		firstErrCh <- err
+	}()
+
+	<-extKeys.inFlight
+	if err := svc.DeleteAPIKey(ctx, f.inst.ID, f.apiKey.ID); err != nil {
+		t.Fatalf("DeleteAPIKey failed: %v", err)
+	}
+	close(extKeys.release)
+
+	if err := <-firstErrCh; err != nil {
+		t.Fatalf("in-flight VerifySessionToken unexpectedly failed: %v", err)
+	}
+
+	if _, _, _, _, _, err := svc.VerifySessionToken(ctx, token, true); !errors.Is(err, auth.ErrInvalidToken) {
+		t.Fatalf("revoked session issuer accepted after DeleteAPIKey: err=%v, want %v", err, auth.ErrInvalidToken)
+	}
+}
