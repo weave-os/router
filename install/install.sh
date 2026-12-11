@@ -456,6 +456,11 @@ USAGE
   exit "${1:-0}"
 }
 
+# ensure_jq guarantees jq 1.6+ is callable as `jq` on success. With
+# --if-available it instead returns 0 when the platform has no supported
+# download or the download itself fails, leaving jq unavailable: the caller
+# must then check jq_meets_minimum itself. Checksum and install errors stay
+# fatal either way.
 ensure_jq() {
   if command -v jq >/dev/null 2>&1; then
     jq_meets_minimum jq && return 0
@@ -471,7 +476,8 @@ ensure_jq() {
     Linux:x86_64) asset=jq-linux-amd64; checksum=020468de7539ce70ef1bceaf7cde2e8c4f2ca6c3afb84642aabc5c97d9fc2a0d ;;
     Linux:aarch64|Linux:arm64) asset=jq-linux-arm64; checksum=6bc62f25981328edd3cfcfe6fe51b073f2d7e7710d7ef7fcdac28d4e384fc3d4 ;;
     MINGW*:x86_64|MSYS*:x86_64|CYGWIN*:x86_64) asset=jq-windows-amd64.exe; checksum=23cb60a1354eed6bcc8d9b9735e8c7b388cd1fdcb75726b93bc299ef22dd9334 ;;
-    *) err "Automatic jq installation is unavailable for $(uname -s)/$(uname -m). Install jq 1.6 or newer and retry."; exit 1 ;;
+    *) [ "${1:-}" != --if-available ] || return 0
+       err "Automatic jq installation is unavailable for $(uname -s)/$(uname -m). Install jq 1.6 or newer and retry."; exit 1 ;;
   esac
   require_cmd curl "curl is required to download jq."
   destination="$HOME/.weave/bin"
@@ -481,6 +487,11 @@ ensure_jq() {
   info "Downloading jq 1.8.1 ($asset)."
   if ! curl --fail --location --silent --show-error --connect-timeout 15 --max-time 120 \
     "https://github.com/jqlang/jq/releases/download/jq-1.8.1/$asset" -o "$temporary"; then
+    if [ "${1:-}" = --if-available ]; then
+      rm -f -- "$temporary"
+      jq_download_tmp=""
+      return 0
+    fi
     err "Could not download jq. Check access to github.com or install jq and retry."
     exit 1
   fi
@@ -765,95 +776,315 @@ warn_if_symlink() {
 weave_owns_codex_helper() {
   local path="$1" marker="$2" lifecycle="$3"
   [ -n "$path" ] && [ -n "$marker" ] && [ -n "$lifecycle" ] || return 1
+  # -f guards every grep below: a device or FIFO at the helper path must
+  # never be read, and a link only counts when it resolves to a regular file.
   if [ -L "$path" ]; then
     [ "$lifecycle" = "rewrite" ] || return 1
+    [ -f "$path" ] || return 1
     grep -Fq "$marker" "$path" 2>/dev/null
     return $?
   fi
   [ -e "$path" ] || return 0
+  [ -f "$path" ] || return 1
   grep -Fq "$marker" "$path" 2>/dev/null
 }
 
-# weave_owned_codex_helpers prints, one per line, whichever of the two helper
-# paths this installation may unwire.
+# weave_owned_codex_helpers prints, one per line, every registration this
+# installation may unwire: each owned helper path, and on Windows the exact
+# .cmd wrapper command when the wrapper itself carries our marker. The two
+# decisions are independent on purpose -- an old managed wrapper must not
+# keep executing a helper that has become foreign, while a foreign or
+# symlinked wrapper's registration stays the user's and is never claimed.
 weave_owned_codex_helpers() {
-  weave_owns_codex_helper "${codex_status_file:-}" '<!-- weave-router managed codex status -->' rewrite \
-    && printf '%s\n' "$codex_status_file"
-  # delete, not rewrite: unlike the status helper, a symlink at the directive
-  # path is never ours even when its target carries the marker. Classifying it
-  # rewrite-owned made a reinstall follow the link and overwrite whatever it
-  # pointed at. install_codex_directive_script skips symlinks for the same
-  # reason, so the two stay consistent.
-  weave_owns_codex_helper "${codex_directive_file:-}" '<!-- weave-router managed codex directive -->' delete \
-    && printf '%s\n' "$codex_directive_file"
+  local kind sh lifecycle cmd
+  for kind in status directive; do
+    case "$kind" in
+      status)    sh="${codex_status_file:-}";    lifecycle=rewrite ;;
+      # delete, not rewrite: the directive helper is removed on uninstall and
+      # removal refuses to act through a link, so a symlink there is never ours.
+      directive) sh="${codex_directive_file:-}"; lifecycle=delete ;;
+    esac
+    [ -n "$sh" ] || continue
+    if weave_owns_codex_helper "$sh" "<!-- weave-router managed codex $kind -->" "$lifecycle"; then
+      printf '%s\n' "$sh"
+    fi
+    if codex_windows_host && codex_owns_windows_wrapper "${sh%.sh}.cmd" "$kind"; then
+      cmd="$(codex_windows_hook_command "$sh")" && printf '%s\n' "$cmd"
+    fi
+  done
   return 0
+}
+
+# ---------- Codex hooks on Windows ----------
+#
+# Native Windows Codex normally runs commands through PowerShell or cmd.exe.
+# Register System32 cmd.exe explicitly and pin the Git for Windows launcher
+# inside each wrapper. An explicitly forced POSIX hook shell is not targeted.
+
+codex_windows_host() {
+  case "$(uname -s 2>/dev/null)" in
+    MINGW*|MSYS*|CYGWIN*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# codex_windows_path_ok <mode> <path>: mode is program (the unquoted exe in
+# the registered command), hook (the quoted wrapper path in it) or batch (a
+# value inside set "VAR=..." in the .cmd, which cmd reads in the console
+# codepage -- only ASCII is safe there). Every mode requires a native
+# drive-absolute path and refuses characters that would expand, split or
+# execute under cmd.exe, PowerShell or bash. String tests, not glob classes:
+# backslash is unreliable inside case patterns on MSYS.
+codex_windows_path_ok() {
+  local mode="$1" path="$2" c
+  case "$path" in
+    [A-Za-z]:?*) ;;
+    *) return 1 ;;
+  esac
+  [ "${path:2:1}" = "\\" ] || [ "${path:2:1}" = "/" ] || return 1
+  [[ $path != *[[:cntrl:]]* ]] || return 1
+  case "$mode" in
+    program|hook)
+      for c in '%' '!' '$' '`' '"' '&' '^' '(' ')' '<' '>' '|'; do
+        case "$path" in *"$c"*) return 1 ;; esac
+      done
+      [ "$mode" = "hook" ] || [[ $path != *[[:space:]]* ]] || return 1
+      ;;
+    batch)
+      for c in '%' '!' '"' '&' '|' '<' '>' '^'; do
+        case "$path" in *"$c"*) return 1 ;; esac
+      done
+      printf '%s' "$path" | LC_ALL=C grep -q '[^ -~]' && return 1
+      ;;
+    *) return 1 ;;
+  esac
+  return 0
+}
+
+# codex_git_bash_launcher prints the pinned Git for Windows bash.exe --
+# <MSYS root>\bin\bash.exe, never $BASH or /bin/bash (usr\bin does not
+# self-provision coreutils under a stripped PATH) -- after proving it exists
+# and survives the same minimal-PATH bootstrap the .cmd relies on.
+codex_git_bash_launcher() {
+  command -v cygpath >/dev/null 2>&1 || return 1
+  local root launcher
+  root="$(cygpath -w / 2>/dev/null)" || return 1
+  root="${root%\\}"
+  root="${root%/}"
+  [ -n "$root" ] || return 1
+  launcher="$root"'\bin\bash.exe'
+  [ -f "$launcher" ] || {
+    warn "Pinned Git Bash launcher $launcher does not exist; Codex hooks need Git for Windows."
+    return 1
+  }
+  BASH_ENV='' ENV='' PATH="$(cygpath -u "$(cygpath -wS 2>/dev/null)")" \
+    "$launcher" --noprofile --norc -c 'command -v cat && command -v dirname' >/dev/null 2>&1 || {
+    warn "Pinned Git Bash launcher $launcher cannot provide cat/dirname under a minimal PATH; Codex hooks would fail."
+    return 1
+  }
+  codex_windows_path_ok batch "$launcher" || {
+    warn "Pinned Git Bash launcher $launcher cannot be embedded in a .cmd file; Codex hooks need an ASCII Git for Windows path."
+    return 1
+  }
+  printf '%s' "$launcher"
+}
+
+# codex_windows_hook_command <sh> prints the command Codex registers for a
+# helper's .cmd wrapper: the real System32 cmd.exe (cygpath -wS, never a PATH
+# lookup) plus the quoted wrapper path. Fails rather than emit a command
+# whose paths could expand or split under cmd.exe.
+codex_windows_hook_command() {
+  local sh="$1" wrapper_posix wrapper cmd sysdir
+  case "$sh" in *.sh) ;; *) return 1 ;; esac
+  command -v cygpath >/dev/null 2>&1 || return 1
+  wrapper_posix="${sh%.sh}.cmd"
+  sysdir="$(cygpath -wS 2>/dev/null)" || return 1
+  sysdir="${sysdir%/}"
+  sysdir="${sysdir%\\}"
+  [ -n "$sysdir" ] || return 1
+  cmd="$sysdir\\cmd.exe"
+  wrapper="$(cygpath -w -- "$wrapper_posix" 2>/dev/null)" || return 1
+  [ -n "$cmd" ] && [ -n "$wrapper" ] || return 1
+  codex_windows_path_ok program "$cmd" || return 1
+  codex_windows_path_ok hook "$wrapper" || return 1
+  printf '%s /d /c "%s"' "$cmd" "$wrapper"
+}
+
+# codex_owns_windows_wrapper <file> <kind>: absent means nothing to preserve;
+# otherwise ours only as a regular file whose marker is a whole line, with or
+# without the CR of a CRLF write. Symlinks, other file types and near-miss
+# markers are never ours.
+codex_owns_windows_wrapper() {
+  local f="$1" marker=":: weave-router managed codex $2 wrapper"
+  [ ! -L "$f" ] || return 1
+  [ -e "$f" ] || return 0
+  [ -f "$f" ] && LC_ALL=C grep -Fxq -e "$marker" -e "$marker"$'\r' "$f"
+}
+
+# install_codex_windows_wrapper <sh> <kind> <launcher> writes the .cmd sibling
+# of an owned .sh helper. The helper check follows the per-kind ownership
+# policy: status may be a marked symlink (the rewrite policy follows it) but
+# never a dangling one; directive must be a plain marked file. The wrapper
+# path must be absent or carry our whole-line marker. The file is CRLF via a
+# sibling mktemp+mv, mode 700 -- and there is no runtime discovery: a missing
+# pinned bash falls back per kind and nothing else is ever executed.
+install_codex_windows_wrapper() {
+  local sh="$1" kind="$2" launcher="$3"
+  local sh_posix wrapper lifecycle script_name dir tmp
+  command -v cygpath >/dev/null 2>&1 || return 1
+  # $sh may arrive in either MSYS or Win32 form depending on how HOME was
+  # spelled; normalize once so basename/dirname semantics are POSIX.
+  sh_posix="$(cygpath -u -- "$sh" 2>/dev/null)" || return 1
+  case "$sh_posix" in *.sh) ;; *) return 1 ;; esac
+  wrapper="${sh_posix%.sh}.cmd"
+  case "$kind" in
+    status)    lifecycle=rewrite ;;
+    directive) lifecycle=delete ;;
+    *) return 1 ;;
+  esac
+  if [ ! -f "$sh_posix" ] \
+     || ! weave_owns_codex_helper "$sh_posix" \
+        "<!-- weave-router managed codex $kind -->" "$lifecycle"; then
+    warn "Refusing to wrap $sh: it is not the managed Codex $kind helper."
+    return 1
+  fi
+  codex_owns_windows_wrapper "$wrapper" "$kind" || {
+    warn "A user-owned file already sits at $wrapper; leaving it untouched."
+    return 1
+  }
+  script_name="${sh_posix##*/}"
+  dir="${wrapper%/*}"
+  tmp="$(mktemp "$dir/.weave-cmd.XXXXXX")" || return 1
+  {
+    printf '%s\r\n' '@echo off'
+    printf '%s\r\n' ":: weave-router managed codex $kind wrapper"
+    printf '%s\r\n' 'setlocal DisableDelayedExpansion'
+    printf '%s\r\n' "set \"GIT_BASH=$launcher\""
+    printf '%s\r\n' 'if not exist "%GIT_BASH%" ('
+    case "$kind" in
+      status)    printf '%s\r\n' '  exit /b 0' ;;
+      directive)
+        printf '%s\r\n' '  echo {"continue":true}'
+        printf '%s\r\n' '  exit /b 0'
+        ;;
+    esac
+    printf '%s\r\n' ')'
+    printf '%s\r\n' 'if not defined HOME if defined USERPROFILE set "HOME=%USERPROFILE%"'
+    printf '%s\r\n' "\"%GIT_BASH%\" \"%~dp0$script_name\""
+    printf '%s\r\n' 'exit /b %ERRORLEVEL%'
+  } >"$tmp" || { rm -f "$tmp"; return 1; }
+  chmod 700 "$tmp" 2>/dev/null || true
+  mv "$tmp" "$wrapper" || { rm -f "$tmp"; return 1; }
+  ok "Codex $kind hook wrapper installed at $wrapper"
 }
 
 strip_weave_codex_hooks() {
   local config_file="$1"; shift
   [ -f "$config_file" ] || return 0
-  # Exact paths, never a filename pattern: a third party's hook is free to be
-  # called weave-status.sh, and matching on the basename would delete it.
+  # Exact commands, never a filename pattern: a third party's hook is free to
+  # be called weave-status.sh, and matching on the basename would delete it.
   local owned="" candidate
   for candidate in "$@"; do
     [ -n "$candidate" ] || continue
-    # A unit separator, not a newline: BSD awk rejects an embedded newline in a
-    # -v value outright ("newline in string"), which silently disabled the whole
-    # pass on macOS.
+    # A unit separator, not a newline: awk rejects an embedded newline in a
+    # -v value outright ("newline in string"), which silently disabled the
+    # whole pass on macOS; ENVIRON carries it for the same reason.
     owned="${owned}${candidate}$(printf '\037')"
   done
   [ -n "$owned" ] || return 0
-  local tmp; tmp="$(mktemp -t weave-codex-hooks.XXXXXX)"
-  awk -v owned="$owned" '
+  local tmp
+  tmp="$(mktemp -t weave-codex-hooks.XXXXXX)" || return 1
+  WEAVE_OWNED_HOOKS="$owned" awk '
     BEGIN {
-      n = split(owned, list, "\037")
+      n = split(ENVIRON["WEAVE_OWNED_HOOKS"], list, "\037")
       for (i = 1; i <= n; i++) if (list[i] != "") own[list[i]] = 1
+      # A registration counts only as a complete single-line TOML string --
+      # basic or literal -- plus an optional comment. A prefix, a basename or
+      # trailing tokens all belong to somebody else. \047 is a literal quote
+      # inside this single-quoted program.
+      basic_line = "^[[:space:]]*command[[:space:]]*=[[:space:]]*\"([^\"\\\\]|\\\\.)*\"[[:space:]]*(#.*)?$"
+      lit_line = "^[[:space:]]*command[[:space:]]*=[[:space:]]*\047[^\047]*\047[[:space:]]*(#.*)?$"
+      basic_val = "\"([^\"\\\\]|\\\\.)*\""
+      lit_val = "\047[^\047]*\047"
     }
-    function flush_sub(   i) {
+    function decode_basic(s,   out, i, n, c, d) {
+      # write_codex_config escapes backslash and quote before writing; undo
+      # exactly those pairs, one at a time. Any other escape cannot be one of
+      # ours, so the value is not an ownership match.
+      out = ""; n = length(s)
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (c == "\\" && i < n) {
+          d = substr(s, i + 1, 1)
+          if (d == "\\") { out = out "\\"; i++ }
+          else if (d == "\"") { out = out "\""; i++ }
+          else return ""
+        } else out = out c
+      }
+      return out
+    }
+    function command_value(line,   v) {
+      if (line ~ basic_line) {
+        if (match(line, basic_val))
+          return decode_basic(substr(line, RSTART + 1, RLENGTH - 2))
+        return ""
+      }
+      if (line ~ lit_line) {
+        if (match(line, lit_val))
+          return substr(line, RSTART + 1, RLENGTH - 2)
+      }
+      return ""
+    }
+    function emit_group(   i) {
+      if (g_hdr == "") return
+      print g_hdr
+      for (i = 1; i <= g_meta_n; i++) print g_meta[i]
+    }
+    function flush_child(   i) {
       if (sub_n == 0) return
       if (!sub_is_weave) {
-        if (group_pending != "") {
-          print group_pending
-          group_pending = ""
-          if (group_blank) { print ""; group_blank = 0 }
-        }
+        if (!g_flushed) { emit_group(); g_flushed = 1 }
         for (i = 1; i <= sub_n; i++) print sub_line[i]
       }
       sub_n = 0
       sub_is_weave = 0
     }
-    function close_group() { flush_sub(); group_pending = ""; group_blank = 0 }
+    function close_group() {
+      flush_child()
+      # No children at all means an unrelated group: it stays whole, header
+      # and matcher included. Children that all stripped take the header and
+      # its metadata down with them; a surviving child flushes them first.
+      if (in_group && !g_flushed && !g_saw_child) emit_group()
+      in_group = 0; g_hdr = ""; g_meta_n = 0
+      g_saw_child = 0; g_flushed = 0
+    }
     /^[[:space:]]*\[\[hooks\.[A-Za-z]+\.hooks\]\][[:space:]]*$/ {
-      flush_sub(); sub_n = 1; sub_line[1] = $0; next
+      flush_child()
+      g_saw_child = 1
+      sub_n = 1; sub_line[1] = $0
+      next
     }
     /^[[:space:]]*\[\[hooks\.[A-Za-z]+\]\][[:space:]]*$/ {
-      close_group(); group_pending = $0; next
+      close_group()
+      in_group = 1
+      g_hdr = $0
+      next
     }
     /^[[:space:]]*\[/ { close_group(); print; next }
     {
       if (sub_n > 0) {
         sub_line[++sub_n] = $0
-        if (match($0, /^[[:space:]]*command[[:space:]]*=[[:space:]]*"([^"\\]|\\.)*"/)) {
-          v = substr($0, RSTART, RLENGTH)
-          sub(/^[^"]*"/, "", v); sub(/"$/, "", v)
-          # write_codex_config escapes the path before writing it, so undo that
-          # before comparing; quotes first, then backslashes.
-          gsub(/\\"/, "\"", v)
-          gsub(/\\\\/, "\\", v)
-          if (v in own) sub_is_weave = 1
-        }
+        v = command_value($0)
+        if (v != "" && (v in own)) sub_is_weave = 1
         next
       }
-      if (group_pending != "" && $0 ~ /^[[:space:]]*$/) { group_blank = 1; next }
-      if (group_pending != "") {
-        print group_pending; group_pending = ""
-        if (group_blank) { print ""; group_blank = 0 }
-      }
+      if (in_group) { g_meta[++g_meta_n] = $0; next }
       print
     }
     END { close_group() }
-  ' "$config_file" >"$tmp" && mv "$tmp" "$config_file"
-  rm -f "$tmp" 2>/dev/null || true
+  ' "$config_file" >"$tmp" && mv "$tmp" "$config_file" && return 0
+  rm -f "$tmp"
+  return 1
 }
 
 # codex_existing_option finds a Codex setting before the managed block is
@@ -886,6 +1117,62 @@ codex_existing_option() {
   ' "$config_file"
 }
 
+# codex_hook_feature_state prints the hook-feature state a Codex config.toml
+# is in, one of:
+#   default   no user hook/feature settings -- the installer emits its dotted key
+#   features  a [features] table exists without a hooks key -- tagged insertion
+#   enabled   features.hooks = true already set, dotted or inside [features]
+#   disabled  features.hooks = false, dotted or inside [features]
+#   conflict  an unrecognized hooks setting ([hooks] table or top-level hooks =)
+# Keys inside the managed markers are ours from a previous run and ignored, so
+# a second ordinary install still sees the user's own state. One awk pass.
+codex_hook_feature_state() {
+  local config_file="$1"
+  [ -f "$config_file" ] || { printf 'default\n'; return 0; }
+  awk -v begin="$WEAVE_CODEX_BEGIN_MARKER" -v end="$WEAVE_CODEX_END_MARKER" '
+    function bool_value(text) {
+      sub(/^[[:space:]]+/, "", text)
+      sub(/[[:space:]]*(#.*)?$/, "", text)
+      if (text == "true" || text == "false") return text
+      return ""
+    }
+    $0 == begin { in_managed = 1; next }
+    $0 == end   { in_managed = 0; next }
+    in_managed { next }
+    /^[[:space:]]*\[/ {
+      in_section = 1
+      in_features = ($0 ~ /^[[:space:]]*\[[[:space:]]*features[[:space:]]*\][[:space:]]*(#.*)?$/)
+      if (in_features) saw_features = 1
+      if ($0 ~ /^[[:space:]]*\[[[:space:]]*hooks[[:space:]]*\][[:space:]]*(#.*)?$/) conflict = 1
+      next
+    }
+    in_features {
+      if ($0 ~ /^[[:space:]]*hooks[[:space:]]*=/) {
+        v = bool_value(substr($0, index($0, "=") + 1))
+        if (v == "false") disabled = 1
+        else if (v == "true") explicit_true = 1
+        else conflict = 1
+      }
+      next
+    }
+    in_section { next }
+    /^[[:space:]]*hooks[[:space:]]*=/ { conflict = 1; next }
+    $0 ~ /^[[:space:]]*features[[:space:]]*\.[[:space:]]*hooks[[:space:]]*=/ {
+      v = bool_value(substr($0, index($0, "=") + 1))
+      if (v == "false") disabled = 1
+      else if (v == "true") explicit_true = 1
+      else conflict = 1
+    }
+    END {
+      if (conflict) print "conflict"
+      else if (disabled) print "disabled"
+      else if (explicit_true) print "enabled"
+      else if (saw_features) print "features"
+      else print "default"
+    }
+  ' "$config_file"
+}
+
 # write_codex_config writes a managed [model_providers.weave] block to the
 # Codex CLI's config.toml. Sets `model_provider = "weave"` at the top level so
 # Codex picks the routed provider by default. The provider requires OpenAI
@@ -906,6 +1193,56 @@ write_codex_config() {
   local block_key="$3"
   local block_email="${4:-}"
   local block_name="${5:-}"
+
+  # Hook compatibility and the features.hooks emission are decided first:
+  # the classifier opt-in, the Windows launcher/jq bootstrap and the managed
+  # block all depend on the state, and the scan must read the file before our
+  # own managed block is rewritten.
+  local hook_state hook_feature_line="" hook_block="" codex_hooks_enabled="false"
+  hook_state="$(codex_hook_feature_state "$config_file")"
+  case "$hook_state" in
+    default)          codex_hooks_enabled="true"; hook_feature_line="features.hooks = true" ;;
+    features|enabled) codex_hooks_enabled="true" ;;
+  esac
+  if [ "${WEAVE_CAPTURE_LLM_CLASSIFIER:-}" = "1" ] && [ "$codex_hooks_enabled" != "true" ]; then
+    err "Classifier opt-in requires managed Codex lifecycle hooks; existing hook configuration is incompatible"
+    return 1
+  fi
+
+  # On Windows the hooks run through .cmd wrappers pinned to Git for Windows'
+  # bash. Resolve the launcher and render both registered commands here, once,
+  # before the classifier's jq/health check: a missing launcher or a hook path
+  # that cannot be represented safely skips the whole hooks path -- wrappers,
+  # registrations and the features.hooks line -- while routing still installs.
+  # jq is bootstrapped only when hooks will actually be registered.
+  local status_command="$codex_status_file" directive_command="$codex_directive_file"
+  local git_bash="" skip_reason=""
+  if [ "$codex_hooks_enabled" = "true" ] && codex_windows_host; then
+    if ! git_bash="$(codex_git_bash_launcher)"; then
+      skip_reason='No usable Git Bash found for Codex hooks on this Windows host'
+    elif ! status_command="$(codex_windows_hook_command "$codex_status_file")"; then
+      skip_reason='Cannot safely represent the Codex status wrapper path in a Windows hook command'
+    else
+      directive_command="$(codex_windows_hook_command "$codex_directive_file")" || directive_command=''
+      case "$mode" in
+        install|update)
+          ensure_jq --if-available
+          if ! jq_meets_minimum jq; then
+            skip_reason='Could not obtain jq 1.6 or newer for Codex hooks. Install jq or restore download access and rerun the installer'
+          fi
+          ;;
+      esac
+    fi
+    if [ -n "$skip_reason" ]; then
+      if [ "${WEAVE_CAPTURE_LLM_CLASSIFIER:-}" = "1" ]; then
+        err "Classifier opt-in requires managed Codex lifecycle hooks: $skip_reason."
+        return 1
+      fi
+      warn "$skip_reason; skipping hook registration. Routing is still enabled."
+      codex_hooks_enabled="false"
+      hook_feature_line=""
+    fi
+  fi
 
   if [ "${WEAVE_CAPTURE_LLM_CLASSIFIER:-}" = "1" ]; then
     local capture_url="${WEAVE_CAPTURE_PROXY_URL:-http://127.0.0.1:41984}"
@@ -936,13 +1273,11 @@ write_codex_config() {
     printf '%s' "${s//\"/\\\"}"
   }
 
-  local esc_key esc_email esc_name esc_url esc_status
+  local esc_key esc_email esc_name esc_url
   esc_key="$(toml_escape "$block_key")"
   esc_email="$(toml_escape "$block_email")"
   esc_name="$(toml_escape "$block_name")"
   esc_url="$(toml_escape "$block_url")"
-  esc_status="$(toml_escape "$codex_status_file")"
-  esc_directive="$(toml_escape "$codex_directive_file")"
 
   # Plant whichever identity values we have alongside the router key so the
   # router can attribute Codex traffic to a person on shared keys. Build the
@@ -974,28 +1309,27 @@ write_codex_config() {
     S|B) codex_effort_line="${saved_option:1}" ;;
   esac
 
-  local hook_feature_line="features.hooks = true"
-  local hook_block=""
-  local codex_hooks_enabled="true"
-  if [ -f "$config_file" ]; then
-    if awk '
-      !in_section && /^[[:space:]]*hooks[[:space:]]*=/ { conflict=1 }
-      $0 == "[hooks]" { conflict=1 }
-      /^[[:space:]]*\[/ { in_section=1 }
-      END { exit(conflict ? 0 : 1) }
-    ' "$config_file"; then
-      codex_hooks_enabled="false"
-      hook_feature_line=""
-    fi
-  fi
-  if [ -f "$config_file" ] && grep -q '^\[features\]$' "$config_file"; then
-    hook_feature_line=""
-  fi
-  if [ "${WEAVE_CAPTURE_LLM_CLASSIFIER:-}" = "1" ] && [ "$codex_hooks_enabled" != "true" ]; then
-    err "Classifier opt-in requires managed Codex lifecycle hooks; existing hook configuration is incompatible"
-    return 1
-  fi
   if [ "$codex_hooks_enabled" = "true" ]; then
+    # The registered commands were decided once, up front: the helper paths
+    # on POSIX, the rendered .cmd wrapper lines on Windows (directive_command
+    # stays empty when its path cannot be represented). On Windows the status
+    # wrapper is required -- without it no hook can run, so a wrapper failure
+    # aborts the rewrite -- while the directive wrapper is optional: its
+    # absence only drops the local-toggle hook, which the skills still cover.
+    if [ -n "$git_bash" ]; then
+      if ! install_codex_windows_wrapper "$codex_status_file" status "$git_bash"; then
+        err "Cannot install the Codex status hook wrapper safely; refusing to write hooks that could execute unowned code."
+        return 1
+      fi
+      if [ -z "$directive_command" ] \
+         || ! install_codex_windows_wrapper "$codex_directive_file" directive "$git_bash"; then
+        warn "Codex local-toggle hook wrapper could not be installed safely; the \$router-on/off/status toggles still work as skills."
+        directive_command=""
+      fi
+    fi
+    local esc_status="" esc_directive=""
+    [ -n "$status_command" ] && esc_status="$(toml_escape "$status_command")"
+    [ -n "$directive_command" ] && esc_directive="$(toml_escape "$directive_command")"
     # UserPromptSubmit is registered only when OUR hook is actually on disk.
     # Existence alone is the wrong test: install_codex_directive_script leaves
     # a user-owned file at that path untouched, and registering it would hand
@@ -1003,9 +1337,11 @@ write_codex_config() {
     # there is the other failure -- Codex then fails every prompt rather than
     # every toggle -- so the file must exist and carry our marker. -L is
     # checked first because -f follows the link: a symlink to a marked file is
-    # still not a file we may point Codex at.
+    # still not a file we may point Codex at. On Windows the .cmd wrapper is
+    # the registered command, and directive_command is empty whenever its
+    # wrapper could not be installed safely.
     local directive_hook_block=""
-    if [ ! -L "$codex_directive_file" ] && [ -f "$codex_directive_file" ] && grep -Fq '<!-- weave-router managed codex directive -->' "$codex_directive_file"; then
+    if [ -n "$directive_command" ] && [ ! -L "$codex_directive_file" ] && [ -f "$codex_directive_file" ] && grep -Fq '<!-- weave-router managed codex directive -->' "$codex_directive_file"; then
       directive_hook_block="$(cat <<TOML
 
 [[hooks.UserPromptSubmit]]
@@ -1015,7 +1351,8 @@ command = "${esc_directive}"
 TOML
 )"
     fi
-    hook_block="$(cat <<TOML
+    if [ -n "$status_command" ]; then
+      hook_block="$(cat <<TOML
 
 [[hooks.SessionStart]]
 [[hooks.SessionStart.hooks]]
@@ -1038,8 +1375,8 @@ type = "command"
 command = "${esc_status}"
 TOML
 )${directive_hook_block}"
-    if [ "${WEAVE_CAPTURE_LLM_CLASSIFIER:-}" = "1" ]; then
-      hook_block="${hook_block}$(cat <<TOML
+      if [ "${WEAVE_CAPTURE_LLM_CLASSIFIER:-}" = "1" ]; then
+        hook_block="${hook_block}$(cat <<TOML
 
 [[hooks.PreToolUse]]
 matcher = "spawn_agent"
@@ -1049,6 +1386,7 @@ command = "${esc_status}"
 
 TOML
 )"
+      fi
     fi
   fi
   # The beta channel rides alongside as its own provider and profile, chosen
@@ -1209,24 +1547,31 @@ EOF
     printf "%s\n" "$codex_insertion" >"$config_file"
   fi
 
-  # If the user already has a [features] table, place our managed hook
-  # setting in that table instead of using a duplicate dotted key. Preserve an
-  # explicit user setting and mark only the line this installer owns.
-  if grep -q '^\[features\]$' "$config_file"; then
-    if ! awk '
-      /^\[features\]$/ { in_features=1; next }
-      /^\[/ { in_features=0 }
-      in_features && /^[[:space:]]*hooks[[:space:]]*=/ { found=1 }
-      END { exit(found ? 0 : 1) }
-    ' "$config_file"; then
-      tmp="$(mktemp -t weave-codex-features.XXXXXX)"
-      awk '/^\[features\]$/ && !inserted { print; print "hooks = true # weave-router managed codex hooks"; inserted=1; next } { print }' "$config_file" >"$tmp"
-      mv "$tmp" "$config_file"
+  # A [features] table without a hooks key receives ours inside it: the state
+  # scan already proved such a table exists, and one pass covers spaced or
+  # commented header spellings a literal `^\[features\]$` grep would miss.
+  # Only the features state reaches here; dotted/enabled, disabled and
+  # conflict configs keep exactly what the user wrote.
+  if [ "$hook_state" = "features" ] && [ "$codex_hooks_enabled" = "true" ]; then
+    local feat_tmp
+    feat_tmp="$(mktemp -t weave-codex-features.XXXXXX)" || feat_tmp=""
+    if [ -z "$feat_tmp" ] \
+       || ! awk '/^[[:space:]]*\[[[:space:]]*features[[:space:]]*\][[:space:]]*(#.*)?$/ && !inserted {
+              print
+              print "hooks = true # weave-router managed codex hooks"
+              inserted = 1
+              next
+            }
+            { print }' "$config_file" >"$feat_tmp" \
+       || ! mv "$feat_tmp" "$config_file"; then
+      if [ -n "$feat_tmp" ]; then rm -f -- "$feat_tmp"; fi
+      warn "Could not add the managed Codex hooks setting to the existing [features] table; routing is still enabled."
     fi
   fi
-  if [ "$codex_hooks_enabled" != "true" ]; then
-    warn "Existing Codex hooks configuration is not an inline array; preserving it and skipping the Weave status hooks. Routing is still enabled."
-  fi
+  case "$hook_state" in
+    disabled) warn "Codex hooks are disabled in your configuration (features.hooks = false); preserving it and skipping the Weave status hooks. Routing is still enabled." ;;
+    conflict) warn "Existing Codex hooks configuration is incompatible; preserving it and skipping the Weave status hooks. Routing is still enabled." ;;
+  esac
   # 0600: the file holds a router key. Even at user scope, mode 644 would
   # leak the key to any local user on a shared box.
   chmod 600 "$config_file"
@@ -2271,15 +2616,17 @@ if [ "$mode" != "install" ] && [ "$mode" != "update" ] && [ "$mode" != "models" 
   [ "$quiet" = "true" ] || info "mode=${C_BOLD}${mode}${C_RESET}  scope=${C_BOLD}${scope}${C_RESET}  target=${C_BOLD}${target}${C_RESET}"
 fi
 
-# Codex install only writes a TOML file (managed via awk) so jq isn't needed.
-# Claude Code's settings.json and opencode's opencode.json patching both use
-# jq to deep-merge / structurally rewrite JSON. Toggling those clients reads
-# and rewrites the same JSON, so jq is required there too.
+# Codex install only writes a TOML file (managed via awk), so jq isn't needed
+# here -- except on Windows, where the lifecycle hook helpers require jq at
+# run time and write_codex_config bootstraps it for that case. Claude Code's
+# settings.json and opencode's opencode.json patching both use jq to
+# deep-merge / structurally rewrite JSON. Toggling those clients reads and
+# rewrites the same JSON, so jq is required there too.
 #
 # `models` is the exception for Codex: it renders and edits the router's JSON
 # payloads with jq regardless of which client's config supplied the endpoint,
 # so require it there too rather than dying mid-render on `jq: command not
-# found`. Installing Codex itself still needs no jq.
+# found`.
 if [ "$target" = "claude" ] || [ "$target" = "opencode" ] || [ "$target" = "pi" ] || [ "$target" = "copilot" ] || [ "$target" = "claude-desktop" ] \
    || { [ "$mode" = "models" ] && [ "$target" = "codex" ]; }; then
   ensure_jq
@@ -5167,17 +5514,69 @@ claude_routing_state() {
   fi
 }
 
-# codex_hooks_trusted fails when Codex has not recorded a trust hash for any
-# hook in this config yet, which means it will ask for a review on next launch.
-# Codex keys trust records "<config path>:<event>:<group>:<hook>"; Weave Router
-# always installs a Stop hook in this config, so only a trusted Stop record for
-# this file counts. The installer has no TOML parser (jq only); unusual quoting
-# can only make status suggest an extra review.
-codex_hooks_trusted() {
-  awk -v state_prefix="[hooks.state.\"$codex_config_file:stop:" '
-    /^[[:space:]]*\[/ { in_state = (index($0, state_prefix) > 0) }
-    in_state && /^[[:space:]]*trusted_hash[[:space:]]*=/ { found = 1 }
-    END { exit(found ? 0 : 1) }
+# codex_stop_review_recorded reports whether Codex has recorded an enabled
+# Stop-hook review for this config. Codex keys trust records
+# "<config path>:stop:<group>:<hook>"; the record only proves the user
+# reviewed a hook command -- it is a saved marker, not proof that the current
+# Weave command was the one approved, so status never claims trust. Path
+# spellings cover the config path as stored plus the Windows-native forms
+# Codex may record; the key may be a TOML literal or basic (escaped) string.
+codex_stop_review_recorded() {
+  [ -f "$codex_config_file" ] || return 1
+  local review_paths="$codex_config_file" variant
+  if codex_windows_host; then
+    variant="$(cygpath -w -- "$codex_config_file" 2>/dev/null)" \
+      && [ -n "$variant" ] \
+      && review_paths="${review_paths}$(printf '\037')${variant}"
+    variant="$(cygpath -m -- "$codex_config_file" 2>/dev/null)" \
+      && [ -n "$variant" ] \
+      && review_paths="${review_paths}$(printf '\037')${variant}"
+  fi
+  WEAVE_REVIEW_PATHS="$review_paths" awk '
+    # The program stays free of literal single quotes: the whole script is
+    # single-quoted for the shell, so apos/dq carry the quote characters.
+    function tail_ok(text,   re) {
+      re = "^[0-9]+:[0-9]+[" apos "\"][[:space:]]*\\][[:space:]]*(#.*)?$"
+      return text ~ re
+    }
+    function flush_record(   ) {
+      if (in_rec && cur_hash && !cur_disabled) found = 1
+    }
+    BEGIN {
+      apos = "\047"; dq = "\""
+      npaths = split(ENVIRON["WEAVE_REVIEW_PATHS"], paths, "\037")
+      for (i = 1; i <= npaths; i++) {
+        p = paths[i]
+        if (p == "" || (p in seen)) continue
+        seen[p] = 1
+        lit[++nl] = apos p ":stop:"
+        e = p; gsub(/\\/, "\\\\", e); gsub(/"/, "\\\"", e)
+        bas[++nb] = dq e ":stop:"
+      }
+    }
+    /^[[:space:]]*\[/ {
+      flush_record()
+      in_rec = 0; cur_hash = 0; cur_disabled = 0
+      if ($0 ~ /^[[:space:]]*\[[[:space:]]*hooks[[:space:]]*\.[[:space:]]*state[[:space:]]*\./) {
+        for (k = 1; k <= nl; k++) {
+          pos = index($0, lit[k])
+          if (pos && tail_ok(substr($0, pos + length(lit[k])))) { in_rec = 1; break }
+        }
+        if (!in_rec) for (k = 1; k <= nb; k++) {
+          pos = index($0, bas[k])
+          if (pos && tail_ok(substr($0, pos + length(bas[k])))) { in_rec = 1; break }
+        }
+      }
+      next
+    }
+    in_rec && match($0, /^[[:space:]]*trusted_hash[[:space:]]*=[[:space:]]*/) {
+      v = substr($0, RSTART + RLENGTH)
+      c = substr(v, 1, 1)
+      if ((c == dq || c == apos) && substr(v, 2, 1) != c) cur_hash = 1
+      next
+    }
+    in_rec && /^[[:space:]]*enabled[[:space:]]*=[[:space:]]*false([^A-Za-z0-9_]|$)/ { cur_disabled = 1; next }
+    END { flush_record(); exit(found ? 0 : 1) }
   ' "$codex_config_file" 2>/dev/null
 }
 
@@ -5438,8 +5837,12 @@ run_router_status() {
       elif codex_login_missing; then
         status_problem "Codex isn't signed in." "codex login"
       fi
-      if grep -q 'codex-status' "$codex_config_file" 2>/dev/null && ! codex_hooks_trusted; then
-        status_problem "Codex hasn't trusted Weave Router's hooks yet, so the routed-model title and \$router-on / \$router-off don't run." "start codex and choose Trust all when it asks to review hooks"
+      if grep -qE 'codex-status|weave-status' "$codex_config_file" 2>/dev/null; then
+        if codex_stop_review_recorded; then
+          printf '    Stop hook review record found; check /hooks for the current Weave command.\n'
+        else
+          status_problem "No enabled Stop hook review record was found for this Codex config." "review Weave Router's commands in Codex /hooks"
+        fi
       fi
       if last_turn="$(last_routed_turn codex)"; then
         printf '    last routed turn %s\n' "$last_turn"
@@ -6700,7 +7103,7 @@ print_next_steps() {
         printf "%sNext:%s run %s%s%s; your next prompt goes through Weave Router.\n" \
           "$C_BOLD" "$C_RESET" "$C_BOLD" "$codex_cmd" "$C_RESET"
       fi
-      printf "  On first launch Codex asks you to review Weave Router's hooks. Choose %sTrust all%s, or the routed-model title and \$router-on / \$router-off won't work.\n" \
+      printf "  On first launch Codex asks you to review Weave Router's hooks. %sReview and approve the Weave commands in /hooks%s; updates that change a command may need approval again.\n" \
         "$C_BOLD" "$C_RESET"
       ;;
   esac
@@ -6773,6 +7176,13 @@ install_codex_status_script() {
     mkdir -p "$(dirname "$codex_status_file")"
   else
     refuse_if_symlink "$codex_status_file"
+  fi
+  # A dangling symlink at the helper path is never ours: -e follows links, so
+  # it would slip past the ownership check below and the write would create
+  # whatever the link points at.
+  if [ -L "$codex_status_file" ] && [ ! -e "$codex_status_file" ]; then
+    warn "Codex status helper path $codex_status_file is a dangling symlink; refusing to write through it."
+    return 1
   fi
   if [ -e "$codex_status_file" ] && { [ ! -f "$codex_status_file" ] || ! grep -Fq '<!-- weave-router managed codex status -->' "$codex_status_file"; }; then
     warn "A user-owned Codex status helper already exists at $codex_status_file; leaving it untouched."
@@ -7964,13 +8374,19 @@ if [ "$target" = "codex" ]; then
   if [ "$scope" = "project" ] && [ -z "$install_dir" ] && [ -n "${git_root:-}" ]; then
     gitignore="$git_root/.gitignore"
     refuse_if_symlink "$gitignore"
-    for entry in \
-      ".codex/config.toml" \
-      ".codex/weave-status.sh" \
-      ".codex/weave-directive.sh" \
-      ".codex/.weave-router-disabled" \
+    gitignore_entries=(
+      ".codex/config.toml"
+      ".codex/weave-status.sh"
+      ".codex/weave-directive.sh"
+      ".codex/.weave-router-disabled"
       ".codex/.weave-auto-hidden"
-    do
+    )
+    # Windows installs also drop the .cmd wrappers beside the helpers; they
+    # carry no secrets but would dirty the checkout the same way.
+    if codex_windows_host; then
+      gitignore_entries+=(".codex/weave-status.cmd" ".codex/weave-directive.cmd")
+    fi
+    for entry in "${gitignore_entries[@]}"; do
       if [ ! -f "$gitignore" ] || ! grep -qxF "$entry" "$gitignore"; then
         append_gitignore_entry "$gitignore" "$entry"
       fi

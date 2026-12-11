@@ -83,6 +83,7 @@ test-install: ## Run offline installer regression tests (after make setup-instal
 	@bash install/tests/jq_compat_test.sh
 	@bash install/tests/claude-status_test.sh
 	@bash install/tests/codex_install_test.sh
+	@python3 -m unittest discover -s install/tests -p 'codex_windows*_test.py'
 	@bash install/tests/build_skill_install_test.sh
 	@bash install/tests/opencode_install_test.sh
 	@bash install/tests/oauth_browser_test.sh

@@ -192,8 +192,26 @@ cloud-provider routing, and network access. See also
 | -------------------------- | ------------------------------------------------------------- |
 | `~/.codex/config.toml`     | Adds a managed `[model_providers.weave]` block and sets top-level `model_provider = "weave"`. Fresh installs select `model = "weave-auto"`; the model and reasoning effort stay outside the managed markers so reinstalling preserves your selection. The provider preserves the existing ChatGPT OAuth login and keeps the target router's default routing strategy. |
 | `~/.weave/codex-status.sh` | Codex `SessionStart`/`Stop` hook helper. Keeps the latest routed model in the terminal title without adding status messages to the conversation. |
+| `~/.weave/codex-directive.sh` | Handles local toggle directives such as `$router-status` before a model turn. |
+| `~/.weave/codex-status.cmd`, `~/.weave/codex-directive.cmd` | Windows only: launch the sibling `.sh` helpers with Git for Windows' Bash. |
 
 The status helper is installed with mode `0700`, stores only the session's requested and routed model IDs under `${XDG_CACHE_HOME:-~/.cache}/weave-router/codex/`, and never stores prompts, credentials, or response bodies. Existing Codex hooks are preserved and the managed hooks are safe to reinstall or remove.
+
+When `npx` finds Git Bash on Windows, the installer creates a sibling `.cmd`
+wrapper for each managed hook helper. Codex runs the wrapper through
+`cmd.exe /d /c "<wrapper>"`, using the absolute path to the system `cmd.exe`.
+This supports the default PowerShell and `cmd.exe` hook shells, not an
+explicitly configured Bash hook shell. Without Git Bash, the native Node
+installer configures routing without installing these hooks.
+
+Each wrapper records the path to Git for Windows' Bash at install time. Git
+must be installed at a batch-safe ASCII path. If the installer cannot validate
+Bash or safely represent the hook command, it normally skips hooks and keeps
+routing enabled. If Git moves after installation, the status hook exits quietly
+and the directive hook lets prompts through. Rerun the installer to record the
+new path. Upgrading from a direct `.sh` command to a `.cmd` wrapper changes
+the command Codex approved: review and approve the replacement Weave entries
+in `/hooks`.
 
 **Project scope (`--scope project`):**
 
@@ -201,9 +219,11 @@ The status helper is installed with mode `0700`, stores only the session's reque
 | -------------------------------- | ---------- | ------------------------------------------------------------- |
 | `<repo>/.codex/config.toml`      | ❌ ignored | Per-teammate config (holds the router key). Each teammate runs the installer for their own key. |
 | `<repo>/.codex/weave-status.sh`  | ❌ ignored | Per-teammate Codex lifecycle helper used by the managed status hooks. |
+| `<repo>/.codex/weave-directive.sh` | ❌ ignored | Handles local toggle directives for this project. |
+| `<repo>/.codex/weave-status.cmd`, `<repo>/.codex/weave-directive.cmd` | ❌ ignored | Windows only: launch the sibling `.sh` helpers. |
 | `<repo>/.codex/.weave-router-disabled` | ❌ ignored | Local off-state marker used by the helper. |
 | `<repo>/.codex/.weave-auto-hidden` | ❌ ignored | Local marker that restores Weave Auto after a blind experiment ends. |
-| `<repo>/.gitignore`              | ✅ commit  | Adds the Codex config, status helper, and off-state marker to the ignore list. |
+| `<repo>/.gitignore`              | ✅ commit  | For a Git project install without an explicit `--dir`, the installer adds missing ignore rules for the config, helpers, local markers, and (on Windows) both `.cmd` wrappers. It does not commit the file. |
 
 Run Codex from the repo with `CODEX_HOME=<repo>/.codex codex` so it picks
 up the project-local config instead of `~/.codex/`.
@@ -696,11 +716,23 @@ it now answers the directive itself — no inference, and the id is by
 construction the one telemetry recorded rather than a client-side guess at it.
 The skill and its script remain installed as a fallback for older routers.
 
-**Codex status integration.** Codex 0.150+ supports lifecycle hooks. The installer enables hooks and adds managed `SessionStart`, `Stop`, and `PreCompact` handlers. They maintain a small local state file and set the terminal title to `Weave Router · <requested-model> → <routed-model>` when the router provides a routed-model marker. On ordinary turns where the model is unchanged, the title remains the last known routed model; before the first routed response it shows `Weave Router · active`. The hooks intentionally emit no status messages: Codex renders hook output in the conversation, which makes a persistent router indicator noisy and easy to confuse with model output. It is not a replacement for Codex's requested-model line: that line continues to show the model selected in Codex configuration, while the Weave status identifies the model that actually served. Existing user and project hooks remain outside the managed block and are preserved on reinstall/uninstall.
+**Codex status integration.** Codex 0.150+ supports lifecycle hooks. When hook installation is enabled and supported, the installer adds managed `SessionStart`, `Stop`, and `PreCompact` handlers. They maintain a small local state file and set the terminal title to `Weave Router · <requested-model> → <routed-model>` when the router provides a routed-model marker. On ordinary turns where the model is unchanged, the title remains the last known routed model; before the first routed response it shows `Weave Router · active`. The hooks intentionally emit no status messages: Codex renders hook output in the conversation, which makes a persistent router indicator noisy and easy to confuse with model output. It is not a replacement for Codex's requested-model line: that line continues to show the model selected in Codex configuration, while the Weave status identifies the model that actually served. Existing user and project hooks remain outside the managed block and are preserved on reinstall/uninstall.
 
 **Session savings.** The title also carries `· saved $X.XX` when the router has beaten the model Codex asked for. The number comes from the router — the hook reads `GET <base-url>/v1/sessions/<session-id>/cost` with the router key already in `config.toml` — and is never computed locally: Codex records only its *requested* model on every turn, never the one that served, so client-side pricing would compare a model against itself and always report zero. The fetch is detached and its result is cached for the following turn, so no turn ever blocks on the network; a slow, unreachable, or older router simply leaves the title model-only. A session where the router spent more than the requested model would have shows no clause at all rather than a negative number, and a total under a cent reads `saved <$0.01`. Set `WEAVE_CODEX_STATUS_SAVINGS=0` to turn the lookup off entirely.
 
-The helper requires `jq` for per-turn updates. If `jq` is unavailable, the install still succeeds and the initial active terminal title remains available; no model metadata is updated by the hook. Disable or remove the integration with the normal Codex off/uninstall commands.
+Windows hook installs and updates reuse `jq` 1.6 or newer if available. On
+`x86_64` Git Bash, the installer can download a checksum-verified copy to
+`~/.weave/bin/jq.exe`. If no download is available or the download fails,
+routing is configured without Weave hooks. Install `jq` or restore download
+access, then rerun the installer to enable them. A checksum mismatch still
+stops the install or update. Classifier opt-in also stops if `jq` is
+unavailable because it requires the hooks.
+
+At runtime both helpers look for `jq` on `PATH`, including `~/.weave/bin`. If
+Codex cannot find it, the status hook skips updates and the directive hook
+lets prompts through. Only the local toggle directives also need `npx` on
+`PATH`. Disable or remove the integration with the normal Codex off/uninstall
+commands.
 
 ## Adding or changing a directive
 

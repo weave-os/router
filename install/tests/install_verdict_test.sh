@@ -147,7 +147,7 @@ check "a key that is only quotes and spaces is not saved" test ! -e "$work/quote
 
 out="$(install "$work/codex-new" 200 WEAVE_ROUTER_KEY=rk_ok -- --codex)"
 check "a signed-out Codex user is told to codex login" has "$out" "Next: Codex isn't signed in yet. Run codex login first"
-check "Codex users are warned about the hook review" has "$out" "Choose Trust all"
+check "Codex users are warned about the hook review" has "$out" "Review and approve the Weave commands in /hooks"
 
 started=$SECONDS
 out="$(install "$work/codex-stuck" 200 WEAVE_ROUTER_KEY=rk_ok FAKE_CLIENT_HOLDS_STDOUT=1 -- --codex)"
