@@ -17,6 +17,9 @@ func (r *SidecarRouter) selectEscalationArm(ctx context.Context, req router.Requ
 	if group == "" {
 		group = input.ForcedGroup
 	}
+	if group == "" {
+		group = string(input.MinimumGroup)
+	}
 	overrides := escalationArmOverrides(req.ClusterArmOverrides, group)
 	if _, hasOverride := overrides[group]; !hasOverride {
 		return pick, err
@@ -98,4 +101,104 @@ func escalationGroupInput(_ router.Request, input SelectionInput, _ ResolvedCand
 		return input, true
 	}
 	return input, false
+}
+
+func unscorableEscalation(req router.Request) (escalation.Group, *escalation.Decision) {
+	if req.Escalation == nil || req.ForceCluster != "" || req.ForceModel != "" {
+		return "", nil
+	}
+	hasFloor := escalation.Rank(req.Escalation.Floor) >= 0
+	if !hasFloor && !req.Escalation.Escalate {
+		return "", nil
+	}
+	base := req.Session.PreviousPolicyGroup
+	effective := escalation.Higher(base, req.Escalation.Floor)
+	decision := &escalation.Decision{Baseline: base, Effective: effective, Outcome: escalation.OutcomeBelowThreshold, Constrained: true}
+	if hasFloor {
+		decision.Outcome = escalation.OutcomeFloor
+	}
+	if req.Escalation.Escalate {
+		if effective == escalation.Maximum {
+			decision.Outcome = escalation.OutcomeMaximum
+		} else {
+			effective = escalation.Maximum
+			decision.Effective = effective
+			decision.Outcome = escalation.OutcomePromoted
+		}
+	}
+	return effective, decision
+}
+
+func fallbackUnscorableEscalation(req router.Request, unconstrainedInput, baseInput SelectionInput, decision *escalation.Decision) (SelectionInput, *escalation.Decision, bool) {
+	failedGroup := decision.Effective
+	decision.Constrained = false
+	decision.Outcome = escalation.OutcomeNoTarget
+	floorGroup := escalation.Higher(decision.Baseline, req.Escalation.Floor)
+	if escalation.Rank(req.Escalation.Floor) >= 0 && floorGroup != failedGroup {
+		floorInput := baseInput
+		floorInput.MinimumGroup = floorGroup
+		decision.Effective = floorGroup
+		return floorInput, decision, true
+	}
+	decision.Effective = decision.Baseline
+	fallbackInput := unconstrainedInput
+	if escalation.Rank(floorGroup) >= 0 {
+		fallbackInput.MinimumGroup = floorGroup
+	}
+	return fallbackInput, decision, false
+}
+
+func (r *SidecarRouter) selectUnscorableArm(ctx context.Context, req router.Request, baseInput SelectionInput, resolved ResolvedCandidates) (SelectionPick, SelectionInput, *escalation.Decision, error) {
+	unconstrainedInput := baseInput
+	for _, candidate := range resolved.Candidates {
+		if candidate.CatalogID == req.RequestedModel {
+			unconstrainedInput.PreferredRosterID = candidate.RosterID
+			break
+		}
+	}
+	selectionInput := unconstrainedInput
+	minimumGroup, escalationDecision := unscorableEscalation(req)
+	constrained := escalationDecision != nil
+	if constrained {
+		selectionInput = baseInput
+		selectionInput.MinimumGroup = minimumGroup
+	}
+	pick, err := r.selectEscalationArm(ctx, req, selectionInput, resolved, constrained)
+	for err != nil && constrained && errors.Is(err, ErrNoEligibleArm) {
+		selectionInput, escalationDecision, constrained = fallbackUnscorableEscalation(req, unconstrainedInput, baseInput, escalationDecision)
+		pick, err = r.selectEscalationArm(ctx, req, selectionInput, resolved, constrained)
+	}
+	if escalationDecision != nil {
+		escalationDecision.Constrained = constrained
+	}
+	return pick, selectionInput, escalationDecision, err
+}
+
+func applyUnscorableOverrides(req router.Request, pick SelectionPick, resolved ResolvedCandidates, escalationDecision *escalation.Decision) (string, string, error) {
+	selectedArm, selectedGroup := pick.Arm, pick.Group
+	if req.ForceCluster != "" {
+		override, err := ApplyClusterArmOverridesRequireMatch(req.ClusterArmOverrides, pick.RankedFallback, resolved, selectedArm, req.ForceCluster)
+		if err != nil {
+			return "", "", err
+		}
+		return override.RosterID, override.Group, nil
+	}
+	if len(req.ClusterArmOverrides) == 0 || (escalationDecision != nil && escalationDecision.Constrained) {
+		return selectedArm, selectedGroup, nil
+	}
+	if override := ApplyClusterArmOverrides(req.ClusterArmOverrides, pick.RankedFallback, resolved, selectedArm); override.Applied && override.Constrained {
+		return override.RosterID, override.Group, nil
+	}
+	return selectedArm, selectedGroup, nil
+}
+
+func escalationRescueOverrides(overrides map[string][]string, rescueGroups []PreviewGroup, decision *escalation.Decision) map[string][]string {
+	if decision == nil || !decision.Constrained {
+		return overrides
+	}
+	groupNames := make([]string, 0, len(rescueGroups))
+	for _, group := range rescueGroups {
+		groupNames = append(groupNames, group.Group)
+	}
+	return escalationArmOverrides(overrides, groupNames...)
 }
