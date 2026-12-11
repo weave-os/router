@@ -699,12 +699,36 @@ func TestPassthrough_ErrorStatusLogsThroughContextLogger(t *testing.T) {
 	clientReq := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages/count_tokens", strings.NewReader(`{}`))
 	prep := providers.PreparedRequest{Body: []byte(`{}`), Headers: make(http.Header)}
 
-	err := anthropic.NewClient("test-key", upstream.URL).Passthrough(ctx, prep, httptest.NewRecorder(), clientReq)
+	rec := httptest.NewRecorder()
+	err := anthropic.NewClient("test-key", upstream.URL).Passthrough(ctx, prep, rec, clientReq)
 
-	var statusErr *providers.UpstreamStatusError
+	var statusErr *providers.UpstreamErrorResponse
 	require.ErrorAs(t, err, &statusErr)
 	assert.Contains(t, logs.String(), `"request_id":"req-bound"`)
 	assert.Contains(t, logs.String(), `"status":400`)
+}
+
+func TestPassthrough_BuffersUpstream4xx(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("x-upstream-marker", "present")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":{"type":"invalid_request_error","message":"bad input"}}`))
+	}))
+	defer upstream.Close()
+
+	rec := httptest.NewRecorder()
+	clientReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages/count_tokens", strings.NewReader(`{}`))
+	prep := providers.PreparedRequest{Body: []byte(`{}`), Headers: make(http.Header)}
+
+	err := anthropic.NewClient("test-key", upstream.URL).Passthrough(context.Background(), prep, rec, clientReq)
+
+	var buffered *providers.UpstreamErrorResponse
+	require.ErrorAs(t, err, &buffered, "an upstream error must come back buffered so dispatch can fail over")
+	assert.Equal(t, http.StatusBadRequest, buffered.Status)
+	assert.Equal(t, "present", buffered.Headers.Get("x-upstream-marker"))
+	assert.Contains(t, string(buffered.Body), "bad input")
+	assert.Empty(t, rec.Body.String(), "nothing reaches the client writer on an upstream error")
+	assert.Equal(t, http.StatusOK, rec.Code, "the client writer stays uncommitted")
 }
 
 func TestProxy_BYOKModelAliasOverridesCatalogModelIDMap(t *testing.T) {
