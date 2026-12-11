@@ -5354,12 +5354,14 @@ run_pi_status() {
   if [ "$scope" = "user" ] && [ -z "$install_dir" ]; then follow_links="true"; fi
   printf '%sWeave Router status%s (%s scope; saved settings, not a running session)\n' "$C_BOLD" "$C_RESET" "$scope"
   if { [ -L "$pi_dir" ] && [ ! -d "$pi_dir" ]; } ||
+     { [ -e "$pi_dir" ] && { [ ! -d "$pi_dir" ] || [ ! -x "$pi_dir" ]; }; } ||
      { [ "$follow_links" = "false" ] && { [ -L "$pi_dir" ] || [ -L "$pi_models_file" ]; }; }; then
     config_state=""
   elif [ -e "$pi_models_file" ] || [ -L "$pi_models_file" ]; then
     config_state=""
     if [ -f "$pi_models_file" ]; then
-      config_state="$(jq -r '
+      config_state="$(jq -sj '
+        select(length == 1) | .[0] |
         if type != "object" then empty
         elif (has("providers") | not) then "absent"
         elif (.providers | type) != "object" then empty
@@ -5370,7 +5372,31 @@ run_pi_status() {
       ' "$pi_models_file" 2>/dev/null)" || config_state=""
     fi
   fi
+  if [ -z "$config_state" ]; then
+    printf '  %sPi%s           unknown (cannot read Weave provider configuration)\n' "$C_BOLD" "$C_RESET"
+    return
+  fi
+  if [ -f "$pi_settings_file" ] && { [ "$follow_links" = "true" ] || [ ! -L "$pi_settings_file" ]; }; then
+    state="$(jq -sj '
+      select(length == 1) | .[0] |
+      if .defaultProvider == "weave" then
+        if .defaultModel == "auto" then "auto"
+        elif (.defaultModel | type == "string" and length > 0) then "legacy"
+        else "weave"
+        end
+      elif (.defaultProvider | type == "string" and length > 0) and
+           (.defaultModel | type == "string" and length > 0) then "direct"
+      else empty
+      end
+    ' "$pi_settings_file" 2>/dev/null)" || state=""
+  fi
   if [ "$config_state" = "absent" ]; then
+    case "$state" in
+      auto|legacy|weave)
+        printf '  %sPi%s           saved default selects Weave (no installer provider configuration)\n' "$C_BOLD" "$C_RESET"
+        return
+        ;;
+    esac
     if [ -n "$install_dir" ]; then
       scope_flags=" --dir $(printf '%q' "$install_dir")"
     elif [ "$scope" = "project" ]; then
@@ -5378,24 +5404,15 @@ run_pi_status() {
     fi
     printf '  %sPi%s           not set up (add it: npx %s --pi%s)\n' "$C_BOLD" "$C_RESET" "$npm_package_name" "$scope_flags"
     return
-  elif [ "$config_state" != "installed" ]; then
-    printf '  %sPi%s           unknown (cannot read Weave provider configuration)\n' "$C_BOLD" "$C_RESET"
-    return
   fi
-  if [ -f "$pi_settings_file" ] && { [ "$follow_links" = "true" ] || [ ! -L "$pi_settings_file" ]; }; then
-    state="$(jq -r '
-      if .defaultProvider == "weave" then
-        if .defaultModel == "auto" then "on (default model weave/auto)"
-        elif (.defaultModel | type == "string" and length > 0) then "on (saved provider weave; legacy default)"
-        else "on (saved provider weave)"
-        end
-      elif (.defaultProvider | type == "string" and length > 0) and
-           (.defaultModel | type == "string" and length > 0) then "off (Weave is not the default model)"
-      else empty
-      end
-    ' "$pi_settings_file" 2>/dev/null)" || state=""
-  fi
-  printf '  %sPi%s           %s\n' "$C_BOLD" "$C_RESET" "${state:-installed (saved default unknown)}"
+  case "$state" in
+    auto) state='on (default model weave/auto)' ;;
+    legacy) state='on (saved provider weave; legacy default)' ;;
+    weave) state='on (saved provider weave)' ;;
+    direct) state='off (Weave is not the default model)' ;;
+    *) state='installed (saved default unknown)' ;;
+  esac
+  printf '  %sPi%s           %s\n' "$C_BOLD" "$C_RESET" "$state"
 }
 
 run_router_status() {

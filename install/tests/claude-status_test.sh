@@ -243,10 +243,15 @@ ln -s "$pi_agent" "$pi_linked/.pi"
 status_output="$(bash "$installer" status --pi --dir "$pi_linked" --quiet 2>&1)"
 assert_contains 'Pi status does not follow config links in an explicit directory' "$status_output" 'Pi           unknown (cannot read Weave provider configuration)'
 pi_missing_home="$work/pi-missing-home"
+pi_missing_agent="$pi_missing_home/missing-agent"
 mkdir -p "$pi_missing_home/.pi"
-ln -s "$pi_missing_home/missing-agent" "$pi_missing_home/.pi/agent"
+ln -s "$pi_missing_agent" "$pi_missing_home/.pi/agent"
 status_output="$(HOME="$pi_missing_home" bash "$installer" status --pi --quiet 2>&1)"
 assert_contains 'Pi status does not recommend installing over a broken user agent link' "$status_output" 'Pi           unknown (cannot read Weave provider configuration)'
+if [ -e "$pi_missing_agent" ] || [ ! -L "$pi_missing_home/.pi/agent" ]; then
+  printf 'FAIL: Pi status modified a broken agent link or created its target\n' >&2
+  failures=$((failures + 1))
+fi
 
 git -C "$pi_root" init -q
 git -C "$pi_root" add -f .pi/models.json
@@ -266,6 +271,22 @@ assert_contains 'Pi status distinguishes a direct default' "$status_output" 'Pi 
 printf '%s\n' '{' >"$pi_root/.pi/settings.json"
 status_output="$(bash "$installer" status --pi --dir "$pi_root" --quiet 2>&1)"
 assert_contains 'Pi status distinguishes unreadable settings' "$status_output" 'Pi           installed (saved default unknown)'
+
+printf '%s\n' '{"defaultProvider":"weave","defaultModel":"auto"}' '{"defaultProvider":"anthropic","defaultModel":"direct-model"}' >"$pi_root/.pi/settings.json"
+status_output="$(bash "$installer" status --pi --dir "$pi_root" --quiet 2>&1)"
+assert_contains 'Pi status does not interpret concatenated settings objects as defaults' "$status_output" 'Pi           installed (saved default unknown)'
+
+pi_settings_only="$work/pi-settings-only"
+mkdir -p "$pi_settings_only/.pi"
+printf '%s\n' '{"defaultProvider":"weave","defaultModel":"auto"}' >"$pi_settings_only/.pi/settings.json"
+status_output="$(bash "$installer" status --pi --dir "$pi_settings_only" --quiet 2>&1)"
+assert_contains 'Pi status surfaces a Weave default without installer provider configuration' "$status_output" 'saved default selects Weave (no installer provider configuration)'
+
+pi_bad_dir="$work/pi-bad-dir"
+mkdir -p "$pi_bad_dir"
+: >"$pi_bad_dir/.pi"
+status_output="$(bash "$installer" status --pi --dir "$pi_bad_dir" --quiet 2>&1)"
+assert_contains 'Pi status does not recommend installing over a file' "$status_output" 'Pi           unknown (cannot read Weave provider configuration)'
 
 printf '%s\n' '{' >"$pi_root/.pi/models.json"
 status_output="$(bash "$installer" status --pi --dir "$pi_root" --quiet 2>&1)"
