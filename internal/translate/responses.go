@@ -935,14 +935,14 @@ func (t *ResponsesWriter) Finalize() error {
 			if err := t.closeOpenItems(); err != nil {
 				return err
 			}
-			if !t.hasUpstreamOutput {
+			if t.shouldRejectEmptyStream() {
 				return emptyCompletionOpenAIError()
 			}
 			if err := t.lifecycle.Terminal(); err != nil {
 				return err
 			}
 			t.completedEmitted = true
-			if err := t.emitCompleted(); err != nil {
+			if err := t.emitTerminal(); err != nil {
 				return err
 			}
 		}
@@ -973,11 +973,11 @@ func (t *ResponsesWriter) Finalize() error {
 		_, _ = t.inner.Write([]byte(`{"error":{"message":"translation failed","type":"api_error"}}`))
 		return err
 	}
-	if !chatCompletionHasUsableOutput(body) {
+	if !chatCompletionAllowsOutput(body) {
 		return emptyCompletionOpenAIError()
 	}
 	t.inner.Header().Set("Content-Type", "application/json")
-	t.inner.WriteHeader(t.statusCode)
+	t.inner.WriteHeader(t.effectiveStatusCode())
 	_, err = t.inner.Write(translated)
 	return err
 }
@@ -1798,7 +1798,7 @@ func (t *ResponsesWriter) translateChunk(raw []byte) error {
 		if err := t.closeOpenItems(); err != nil {
 			return err
 		}
-		if !t.lifecycle.OutputStarted() {
+		if !t.canEmitDoneTerminal() {
 			return nil
 		}
 		if t.completedEmitted {
@@ -1808,7 +1808,7 @@ func (t *ResponsesWriter) translateChunk(raw []byte) error {
 			return err
 		}
 		t.completedEmitted = true
-		return t.emitCompleted()
+		return t.emitTerminal()
 	}
 	if !gjson.ValidBytes(data) {
 		return nil
@@ -1855,7 +1855,7 @@ func (t *ResponsesWriter) translateChunk(raw []byte) error {
 
 	if fr := choice.Get("finish_reason"); fr.Type == gjson.String && fr.Str != "" {
 		t.finishReason = fr.Str
-		if !t.hasUpstreamOutput {
+		if t.shouldRejectEmptyStream() {
 			if len(t.toolMappings) > 0 && len(t.toolItems) > 0 {
 				if err := t.closeOpenItems(); err != nil {
 					return err
@@ -1876,7 +1876,7 @@ func (t *ResponsesWriter) translateChunk(raw []byte) error {
 			return err
 		}
 		t.completedEmitted = true
-		return t.emitCompleted()
+		return t.emitTerminal()
 	}
 	return nil
 }
@@ -1992,7 +1992,7 @@ func (t *ResponsesWriter) computeBadgeText() string {
 }
 
 func (t *ResponsesWriter) closeOpenItems() error {
-	if t.hasUpstreamOutput && t.lifecycle.State() == StreamStarted {
+	if t.shouldFlushReasoning() {
 		if err := t.flushReasoning(); err != nil {
 			return err
 		}
@@ -2280,18 +2280,6 @@ func (t *ResponsesWriter) emitFunctionCallItemDone(item *responsesToolItem) erro
 	return t.writeEvent("response.output_item.done", map[string]any{"output_index": item.outputIndex, "item": call})
 }
 
-func (t *ResponsesWriter) emitCompleted() error {
-	env := t.responseEnvelope("completed")
-	env["output"] = t.assembleOutput()
-	jw := newJSONWriter()
-	writeResponsesUsage(jw, t.UsageFacts())
-	env["usage"] = json.RawMessage(jw.Bytes())
-
-	return t.writeEvent("response.completed", map[string]any{
-		"response": env,
-	})
-}
-
 func (t *ResponsesWriter) emitFailed() error {
 	env := t.responseEnvelope("failed")
 	env["output"] = t.assembleOutput()
@@ -2317,6 +2305,7 @@ func chatCompletionToResponse(body []byte, responseID, model string, createdAt i
 		"status":     "completed",
 		"model":      model,
 	}
+	applyLengthIncompleteFields(out, root.Get("choices.0.finish_reason").Str)
 
 	choice := root.Get("choices.0.message")
 	output := []any{}

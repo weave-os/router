@@ -360,6 +360,7 @@ func freshCodexResponsesUserText(input gjson.Result) (string, bool) {
 type EmitOverrides struct {
 	Model                   string
 	DeleteKeys              []string
+	SetMaxTokens            *int64
 	SetMaxCompletionTokens  *int64
 	ClampMaxTokensKey       string
 	ClampMaxTokensValue     int64
@@ -449,11 +450,9 @@ func applyOverrides(body []byte, ov EmitOverrides) ([]byte, error) {
 		}
 	}
 
-	if ov.SetMaxCompletionTokens != nil {
-		out, err = sjson.SetBytes(out, "max_completion_tokens", *ov.SetMaxCompletionTokens)
-		if err != nil {
-			return nil, fmt.Errorf("set max_completion_tokens: %w", err)
-		}
+	out, err = applyMaxTokenOverrideFields(out, ov)
+	if err != nil {
+		return nil, err
 	}
 
 	if ov.FloorMaxTokensValue > 0 {
@@ -1019,36 +1018,7 @@ func resolveOpenAIOverrides(body []byte, opts EmitOptions) EmitOverrides {
 		}
 	}
 
-	hasMaxTokens := gjson.GetBytes(body, "max_tokens").Exists()
-	hasMaxComp := gjson.GetBytes(body, "max_completion_tokens").Exists()
-
-	if hasMaxTokens && supportsReasoning {
-		if !hasMaxComp {
-			val := gjson.GetBytes(body, "max_tokens").Int()
-			ov.SetMaxCompletionTokens = &val
-		}
-		ov.DeleteKeys = append(ov.DeleteKeys, "max_tokens")
-	}
-
-	tokenCap := modelOutputTokenLimit(opts.TargetModel)
-	maxTokensDeleted := hasMaxTokens && supportsReasoning
-	if hasMaxTokens && !maxTokensDeleted {
-		ov.ClampMaxTokensKey = "max_tokens"
-		ov.ClampMaxTokensValue = tokenCap
-	}
-	if hasMaxComp || ov.SetMaxCompletionTokens != nil {
-		ov.ClampMaxCompTokensValue = tokenCap
-	}
-
-	if !hasMaxTokens && !hasMaxComp {
-		if supportsReasoning {
-			ov.DefaultMaxTokensKey = "max_completion_tokens"
-		} else {
-			ov.DefaultMaxTokensKey = "max_tokens"
-		}
-		imgBytes, imgCount := openAIImageBytes(body)
-		ov.DefaultMaxTokensValue = defaultOutputTokensForPrompt(opts, densePromptTokens(len(body), imgBytes, imgCount))
-	}
+	resolveOpenAIMaxTokenOverrides(body, opts, supportsReasoning, &ov)
 
 	if opts.IncludeStreamUsage {
 		ov.InjectStreamUsage = true
