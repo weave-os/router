@@ -399,9 +399,7 @@ func TestHMMCostGateNormalizeStayPinReturnsToARecoveredPlan(t *testing.T) {
 	}}
 	pin := hmmPin("hmm_policy", time.Minute)
 	pin.Provider = providers.ProviderOpenRouter
-	claudePlan := map[string]struct{}{providers.ProviderAnthropic: {}}
-
-	got, ok := gate.NormalizeStayPin(router.Request{PreferredProvider: providers.ProviderOpenRouter, PlanProviders: claudePlan}, pin, gateNow)
+	got, ok := gate.NormalizeStayPin(router.Request{PreferredProvider: providers.ProviderOpenRouter, PlanProviders: map[string]struct{}{providers.ProviderAnthropic: {}}}, pin, gateNow)
 	require.True(t, ok)
 	assert.Equal(t, providers.ProviderAnthropic, got.Provider, "a usable plan outranks the preferred overflow pin")
 
