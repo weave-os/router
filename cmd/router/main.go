@@ -361,19 +361,10 @@ func main() {
 			})
 	}
 
-	{
-		waferBaseURL := config.GetOr("WAFER_BASE_URL", openaiCompatProvider.WaferBaseURL)
-		registerDeploymentKeyedProvider(providerMap, envKeyedProviders, logger,
-			providers.ProviderWafer, "Wafer", "WAFER_API_KEY", waferBaseURL, byokOnly,
-			func(key, baseURL string) providers.Client {
-				return openaiCompatProvider.NewClientWithModelIDMap(key, baseURL, upstreamIDsForProvider(providers.ProviderWafer), openaiCompatProvider.WithModelListHTTPClient(discoveryHTTPClient)).
-					WithProtectedHeaders(http.Header{"Wafer-ZDR": []string{"required"}})
-			})
-	}
-
-	registerWaferAnthropicProvider(providerMap, envKeyedProviders, logger, byokOnly, discoveryHTTPClient)
+	registerWaferProviders(providerMap, envKeyedProviders, logger, byokOnly, discoveryHTTPClient)
 
 	registerConcentrateProviders(providerMap, envKeyedProviders, logger, byokOnly, discoveryHTTPClient)
+	registerIONetProvider(providerMap, envKeyedProviders, logger, byokOnly, discoveryHTTPClient)
 
 	{
 		bedrockRegion := config.GetOr("AWS_REGION", "us-east-1")
