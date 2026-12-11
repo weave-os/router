@@ -336,7 +336,8 @@
             "ModelCaches": {
               "claude-sonnet-4-5": {
                 "MessageCount": 1,
-                "PromptTokens": 12
+                "PromptTokens": 12,
+                "ServedProvider": "anthropic"
               }
             },
             "Provider": "anthropic",

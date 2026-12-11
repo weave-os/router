@@ -325,7 +325,8 @@
             "ModelCaches": {
               "claude-opus-4-7": {
                 "MessageCount": 1,
-                "PromptTokens": 12
+                "PromptTokens": 12,
+                "ServedProvider": "anthropic"
               }
             },
             "PolicyGroup": "golden-group",
