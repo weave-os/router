@@ -8314,7 +8314,7 @@ if [ "$target" = "antigravity" ]; then
   # strip that, so an installer-only update cannot strand them on a carrier
   # their backend predates. The backend strips both shapes and tags the client.
   case "$(strip_trailing_slashes "$base_url")" in
-    "$HOSTED_BASE_URL"|"$LEGACY_HOSTED_BASE_URL") antigravity_endpoint="${base_url%/}/v1beta/antigravity" ;;
+    "$HOSTED_BASE_URL"|"$LEGACY_HOSTED_BASE_URL"|"$BETA_HOSTED_BASE_URL") antigravity_endpoint="${base_url%/}/v1beta/antigravity" ;;
     *) antigravity_endpoint="${base_url%/}/antigravity" ;;
   esac
   write_antigravity_launcher "$antigravity_launcher" "$antigravity_key_file" "$antigravity_endpoint"
@@ -8330,7 +8330,7 @@ if [ "$target" = "antigravity" ]; then
     put_antigravity_launcher_first_on_path
   fi
   if [ "${real_agy_on_path:-false}" != "true" ]; then
-    warn "'agy' was not on PATH when this installer ran: agy stays on Google OAuth until the Antigravity CLI is installed and your shell resolves ~/.weave/bin/agy first (open a new terminal, then re-run this installer once 'command -v agy' finds the real CLI)."
+    warn "'agy' was not on PATH when this installer ran: agy stays on Google OAuth until the Antigravity CLI is installed and your shell resolves ~/.weave/bin/agy first (open a new terminal, then re-run this installer once the real CLI is available on PATH — the pre-flight scan skips the launcher, unlike 'command -v agy')."
   fi
   write_antigravity_app_launcher "$antigravity_app_launcher" "$antigravity_key_file" "$antigravity_endpoint"
   [ -n "$install_dir" ] || install_antigravity_app_entry "$antigravity_app_launcher"

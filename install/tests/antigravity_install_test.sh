@@ -17,7 +17,7 @@ mkdir -p "$home/.gemini/antigravity-cli" "$fake_bin"
 cat >"$fake_bin/curl" <<'FAKE_CURL'
 #!/usr/bin/env bash
 case "${!#}" in
-  http://127.0.0.1:9/validate|http://127.0.0.1:9/health|https://router.weaveos.com/validate|https://router.weaveos.com/health) ;;
+  http://127.0.0.1:9/validate|http://127.0.0.1:9/health|https://router.weaveos.com/validate|https://router.weaveos.com/health|https://beta.router.workweave.ai/validate|https://beta.router.workweave.ai/health) ;;
   *) exit 22 ;;
 esac
 while [ $# -gt 0 ]; do
@@ -281,5 +281,12 @@ run env WEAVE_ROUTER_KEY=rk_antigravity_hosted bash "$installer" --antigravity -
   || fail "hosted install failed"
 grep -Fxq "endpoint='https://router.weaveos.com/v1beta/antigravity'" "$launcher" \
   || fail "hosted install did not write the v1beta carrier endpoint"
+
+# The beta hosted origin gets the carrier too, like the other hosted origins.
+run env WEAVE_ROUTER_KEY=rk_antigravity_beta bash "$installer" --antigravity --quiet --non-interactive \
+  --base-url https://beta.router.workweave.ai --email dev@example.com >/dev/null 2>&1 \
+  || fail "beta hosted install failed"
+grep -Fxq "endpoint='https://beta.router.workweave.ai/v1beta/antigravity'" "$launcher" \
+  || fail "beta hosted install did not write the v1beta carrier endpoint"
 
 echo "antigravity install tests passed"
