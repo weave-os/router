@@ -150,6 +150,7 @@ func (t SessionTurn) serveCostGate(ctx context.Context, res *TurnRoute) TurnRout
 	serveInput.Now = t.Now()
 	served := t.Ports.CostGate.Serve(t.Settings.CostGate, serveInput, res.PriorServedModel)
 	res.Decision, res.PlannerDecision, res.PinTier = served.Decision, served.Planner, served.PinTier
+	res.SetDowngradeVotes(served.DowngradeVotes)
 	if served.HeldEffort != "" {
 		log.Info("HMM effort hysteresis held incumbent",
 			"incumbent", res.PriorServedModel,

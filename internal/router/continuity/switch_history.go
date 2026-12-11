@@ -23,6 +23,7 @@ type TurnHistoryRecord struct {
 	Fresh          router.Decision
 	Decision       router.Decision
 	Usage          sessionpin.Usage
+	DowngradeVotes int
 }
 
 type RouteUsageRecord struct {

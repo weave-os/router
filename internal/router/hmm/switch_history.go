@@ -100,15 +100,16 @@ func RecordRouteUsage(ctx context.Context, rows continuity.HistoryRows, rec cont
 func upsertHistory(ctx context.Context, rows continuity.HistoryRows, rec continuity.TurnHistoryRecord, prior sessionpin.Pin, provider string) string {
 	role := HistoryRole(rec.PinRole)
 	routingpolicy.NewSessionPins(rows.Store, rows.Now, rows.Strategy).Upsert(ctx, sessionpin.Pin{
-		SessionKey:     rec.SessionKey,
-		Role:           role,
-		InstallationID: rec.InstallationID,
-		Provider:       provider,
-		Reason:         historyStoredReason(rec.Fresh, rec.Decision),
-		Strategy:       rows.Strategy,
-		PolicyGroup:    historyStoredPolicyGroup(rec, prior),
-		TurnCount:      1,
-		PinnedUntil:    routingpolicy.PinExpiry(HistoryReason, rows.Now()),
+		SessionKey:                rec.SessionKey,
+		Role:                      role,
+		InstallationID:            rec.InstallationID,
+		Provider:                  provider,
+		Reason:                    historyStoredReason(rec.Fresh, rec.Decision),
+		Strategy:                  rows.Strategy,
+		PolicyGroup:               historyStoredPolicyGroup(rec, prior),
+		ConsecutiveDowngradeVotes: rec.DowngradeVotes,
+		TurnCount:                 1,
+		PinnedUntil:               routingpolicy.PinExpiry(HistoryReason, rows.Now()),
 	})
 	return role
 }

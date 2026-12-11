@@ -314,6 +314,7 @@ func TestAuthoritativeDowngradeShadow(t *testing.T) {
 			store.getPin = authoritativeDowngradePin(test.pinModel, 0)
 			svc := authoritativeDowngradeService(store, test.fresh).
 				EditHMMConfig(func(c *hmm.Config) {
+					c.DowngradeGate = false
 					c.DowngradeHysteresisTurns = 0
 					c.DowngradeHysteresisShadowTurns = test.shadowTurns
 				})
@@ -356,8 +357,8 @@ func TestAuthoritativeDowngradeHysteresisAcrossTurns(t *testing.T) {
 	cheaper := router.Decision{
 		Provider: providers.ProviderAnthropic,
 		Model:    "claude-haiku-4-5",
-		Reason:   "hmm_policy(classifier 'fast' (p=0.30))",
-		Metadata: &router.RoutingMetadata{ChosenScore: 0.3},
+		Reason:   "hmm_policy(classifier 'fast' (p=0.80))",
+		Metadata: &router.RoutingMetadata{ChosenScore: 0.8},
 	}
 	confirming := router.Decision{
 		Provider: providers.ProviderAnthropic,
@@ -403,8 +404,8 @@ func TestAuthoritativeDowngradeDefaultHysteresisHoldsSingleVote(t *testing.T) {
 	cheaper := router.Decision{
 		Provider: providers.ProviderAnthropic,
 		Model:    "claude-haiku-4-5",
-		Reason:   "hmm_policy:tool_execution(classifier 'low' (p=0.30))",
-		Metadata: &router.RoutingMetadata{ChosenScore: 0.3},
+		Reason:   "hmm_policy:tool_execution(classifier 'low' (p=0.80))",
+		Metadata: &router.RoutingMetadata{ChosenScore: 0.8},
 	}
 
 	pin := authoritativeDowngradePin("claude-opus-4-8", 0)

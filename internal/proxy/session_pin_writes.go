@@ -48,6 +48,7 @@ func switchHistoryRecord(res routingpolicy.TurnRoute, served sessionpin.Usage) c
 		Fresh:          res.Fresh,
 		Decision:       res.Decision,
 		Usage:          served,
+		DowngradeVotes: res.DowngradeVotes(),
 	}
 }
 
