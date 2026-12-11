@@ -1381,7 +1381,7 @@ if [ "$target" = "codex" ]; then
   # exits before strip_codex_block, so one symlinked helper left the config
   # wired to a router the uninstall had just been asked to remove.
 
-  skip_if_not_installed "$codex_config_file" 'model_providers.weave'
+  skip_if_not_installed "$codex_config_file" 'model_providers.weave' "$codex_dir/.weave-previous-model"
   report_codex_uninstall_event "$codex_config_file" || true
   if [ -f "$codex_config_file" ]; then
     strip_codex_block "$codex_config_file"
