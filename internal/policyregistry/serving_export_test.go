@@ -291,6 +291,7 @@ func TestExportSelfHostedRebindsCandidateRouterImageWhenExplicitlyAllowed(t *tes
 	require.NoError(t, err)
 	candidate := mustAs[*policyregistry.CandidateV3](t, manifest)
 	require.Equal(t, replacement, candidate.RouterImageDigest)
+	require.True(t, candidate.Rebound)
 	require.Empty(t, candidate.Provenance.RouterRevision)
 	require.Empty(t, candidate.Provenance.WeaveRevision)
 	require.Equal(t, policyregistry.ObjectRef{}, candidate.Provenance.BuildAttestation)

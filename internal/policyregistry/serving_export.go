@@ -285,6 +285,7 @@ func selfHostedCandidatePayload(pinned selfHostedPinnedObjects, request SelfHost
 	}
 	candidate := pinned.candidate
 	candidate.RouterImageDigest = request.Worker.ImageDigest
+	candidate.Rebound = true
 	candidate.Provenance = ServingProvenance{}
 	payload, err := CanonicalBytes(candidate)
 	if err != nil {

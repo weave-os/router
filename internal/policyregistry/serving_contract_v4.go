@@ -168,6 +168,7 @@ type CandidateV3 struct {
 	RouterImageDigest string                  `json:"router_image_digest"`
 	Requirements      CandidateRequirementsV3 `json:"requirements"`
 	Provenance        ServingProvenance       `json:"provenance"`
+	Rebound           bool                    `json:"rebound,omitempty"`
 }
 
 func (c CandidateV3) Validate(root string) error {
@@ -183,7 +184,10 @@ func (c CandidateV3) Validate(root string) error {
 	if !slices.IsSorted(c.Requirements.SupportedAPIMajors) || len(slices.Compact(slices.Clone(c.Requirements.SupportedAPIMajors))) != len(c.Requirements.SupportedAPIMajors) {
 		return errors.New("supported_api_majors must be sorted and unique")
 	}
-	if root == SelfHostedServingRoot && c.Provenance == (ServingProvenance{}) {
+	if c.Rebound && root != SelfHostedServingRoot {
+		return errors.New("rebound v3 Router candidate requires the self-hosted serving root")
+	}
+	if root == SelfHostedServingRoot && c.Rebound && c.Provenance == (ServingProvenance{}) {
 		return nil
 	}
 	return c.Provenance.validate()
