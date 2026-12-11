@@ -579,6 +579,44 @@ claude_statusline_router_owned() {
 # --codex) can find and replace the block instead of duplicating it.
 WEAVE_CODEX_BEGIN_MARKER="# >>> weave-router managed (do not edit between markers) >>>"
 WEAVE_CODEX_END_MARKER="# <<< weave-router managed <<<"
+WEAVE_CODEX_SAVED_PROVIDER_FILE=".weave-saved-model-provider"
+WEAVE_CODEX_OWNED_PROVIDER_RE='^[[:space:]]*model_provider[[:space:]]*=[[:space:]]*("weave(-beta)?"|'"'"'weave(-beta)?'"'"')[[:space:]]*(#.*)?$'
+# WEAVE_TOML_MULTILINE_AWK lets an awk scan of config.toml skip the inside of
+# multi-line strings, so text there is never taken for a setting. A line opens
+# one only when a """ or ''' in its code is left unclosed: comments and
+# one-line strings are skipped, so triple quotes inside them open nothing.
+# toml_string_end finds where such a string closes, passing over escapes like
+# \""" in a """ string, which TOML reads as text.
+WEAVE_TOML_MULTILINE_AWK='
+function toml_string_end(text, delim,   i) {
+  for (i = 1; i <= length(text); i++) {
+    if (delim == "\"\"\"" && substr(text, i, 1) == "\\") { i++; continue }
+    if (substr(text, i, 3) == delim) return i + 3
+  }
+  return 0
+}
+function toml_string_opened(text,   i, c, delim, end) {
+  i = 1
+  while (i <= length(text)) {
+    c = substr(text, i, 1)
+    if (c == "#") return ""
+    if (c == "\"" || c == "\047") {
+      delim = c c c
+      if (substr(text, i, 3) == delim) {
+        end = toml_string_end(substr(text, i + 3), delim)
+        if (end == 0) return delim
+        i += end + 2
+        continue
+      }
+      for (i++; i <= length(text) && substr(text, i, 1) != c; i++) {
+        if (c == "\"" && substr(text, i, 1) == "\\") i++
+      }
+    }
+    i++
+  }
+  return ""
+}
+'
 
 # ---------- identity helpers ----------
 #
@@ -856,6 +894,36 @@ strip_weave_codex_hooks() {
   rm -f "$tmp" 2>/dev/null || true
 }
 
+# save_codex_user_model_provider parks the user's own top-level model_provider
+# (a local or Azure provider, say) before the install replaces it with
+# "weave", so uninstall can give it back instead of leaving Codex on its
+# OpenAI default with a model that provider does not serve. It goes in a
+# sidecar, not a comment in config.toml: Codex drops comments whenever it
+# rewrites the file. A re-install with no provider of the user's keeps the
+# saved one; a provider the user set since replaces it. The installer's own
+# providers ("weave", "weave-beta", however quoted) are never parked, and
+# lines inside a multi-line string are text, not settings.
+save_codex_user_model_provider() {
+  local config_file="$1" saved_file line
+  saved_file="$(dirname "$config_file")/$WEAVE_CODEX_SAVED_PROVIDER_FILE"
+  line="$(awk -v begin="$WEAVE_CODEX_BEGIN_MARKER" -v end="$WEAVE_CODEX_END_MARKER" \
+    -v owned="$WEAVE_CODEX_OWNED_PROVIDER_RE" "$WEAVE_TOML_MULTILINE_AWK"'
+    pending != "" { in_string = pending; pending = "" }
+    in_string != "" { if (toml_string_end($0, in_string)) in_string = ""; next }
+    { pending = toml_string_opened($0) }
+    $0 == begin { skip = 1; next }
+    $0 == end   { skip = 0; next }
+    skip        { next }
+    /^[[:space:]]*\[/ { exit }
+    /^[[:space:]]*model_provider[[:space:]]*=/ && $0 !~ owned { line = $0 }
+    END { if (line != "") print line }
+  ' "$config_file")"
+  [ -n "$line" ] || return 0
+  refuse_if_symlink "$saved_file"
+  printf '%s\n' "$line" >"$saved_file"
+  chmod 600 "$saved_file"
+}
+
 # codex_existing_option finds a Codex setting before the managed block is
 # replaced. Codex can save a selection inside our old block or immediately
 # after it, where TOML incorrectly scopes it to the preceding table.
@@ -1102,6 +1170,7 @@ TOML
   [ -z "$codex_model_line" ] || codex_insertion="${codex_model_line}"$'\n'"${codex_insertion}"
 
   if [ -f "$config_file" ]; then
+    save_codex_user_model_provider "$config_file"
     local tmp; tmp="$(mktemp -t weave-codex.XXXXXX)"
     # Strip the managed block (between markers), any top-level
     # `model_provider =` outside it, and any `[model_providers.weave]` table
@@ -7969,7 +8038,8 @@ if [ "$target" = "codex" ]; then
       ".codex/weave-status.sh" \
       ".codex/weave-directive.sh" \
       ".codex/.weave-router-disabled" \
-      ".codex/.weave-auto-hidden"
+      ".codex/.weave-auto-hidden" \
+      ".codex/$WEAVE_CODEX_SAVED_PROVIDER_FILE"
     do
       if [ ! -f "$gitignore" ] || ! grep -qxF "$entry" "$gitignore"; then
         append_gitignore_entry "$gitignore" "$entry"

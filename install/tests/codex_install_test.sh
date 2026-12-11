@@ -216,6 +216,196 @@ run_uninstall
 grep -qx 'model = "gpt-6-sol"' "$config" \
   || fail "uninstall removed the user's native model selection"
 
+# Install replaces the user's own top-level model_provider with "weave".
+# Uninstall must give it back, or Codex falls back to its OpenAI default with
+# a model that provider does not serve. A reinstall must not lose it.
+saved_provider="$home/.codex/.weave-saved-model-provider"
+cat >"$config" <<'TOML'
+model = "llama3.3"
+model_provider = "ollama"
+
+[model_providers.ollama]
+name = "Ollama"
+base_url = "http://localhost:11434/v1"
+TOML
+run_hosted_install
+assert_top_level_setting model_provider weave
+[ -f "$saved_provider" ] || fail "install did not keep the user's Codex model_provider"
+[ "$(stat -c '%a' "$saved_provider" 2>/dev/null || stat -f '%Lp' "$saved_provider")" = 600 ] \
+  || fail "saved Codex model_provider is not private"
+run_hosted_install
+run_uninstall
+assert_top_level_setting model_provider ollama
+assert_top_level_setting model llama3.3
+python3 - "$config" <<'PY' || fail "uninstall lost the user's Codex provider table"
+import sys
+import tomllib
+
+with open(sys.argv[1], "rb") as config_file:
+    config = tomllib.load(config_file)
+assert config["model_providers"] == {"ollama": {"name": "Ollama", "base_url": "http://localhost:11434/v1"}}, config
+PY
+[ ! -e "$saved_provider" ] || fail "uninstall left the saved Codex model_provider behind"
+
+# Routing switched off still leaves the saved provider to come back.
+printf '%s\n' 'model_provider = "ollama"' >"$config"
+run_hosted_install
+HOME="$home" PATH="$test_path" NO_COLOR=1 \
+  bash "$installer" off --codex --scope user --quiet >/dev/null
+run_uninstall
+assert_top_level_setting model_provider ollama
+
+# A provider the user switched the managed block to is kept.
+run_hosted_install
+sed 's/^model_provider = "weave"$/model_provider = "lmstudio"/' "$config" >"$work/switched.toml"
+mv "$work/switched.toml" "$config"
+run_uninstall
+assert_top_level_setting model_provider lmstudio
+[ ! -e "$saved_provider" ] || fail "uninstall left a superseded Codex model_provider behind"
+
+# A saved line that is not a plain provider assignment is never written back.
+rm -f "$config"
+run_hosted_install
+printf '%s\n' '[model_providers.other]' >"$saved_provider"
+run_uninstall
+if grep -q 'model_providers.other' "$config"; then
+  fail "uninstall wrote a malformed saved Codex model_provider into config"
+fi
+[ ! -e "$saved_provider" ] || fail "uninstall left a malformed saved Codex model_provider behind"
+
+# Nothing is saved when the user had no provider of their own.
+rm -f "$config"
+run_hosted_install
+[ ! -e "$saved_provider" ] || fail "install saved a Codex model_provider the user never set"
+run_uninstall
+
+# An installer-owned provider is never parked as the user's, however it is
+# quoted, so uninstall does not bring back a selection whose table it removes.
+for owned in "model_provider = 'weave'" 'model_provider = "weave-beta"'; do
+  printf '%s\n' "$owned" >"$config"
+  run_hosted_install
+  [ ! -e "$saved_provider" ] || fail "install parked an installer-owned Codex provider: $owned"
+  run_uninstall
+  python3 - "$config" <<'PY' || fail "uninstall left a Codex provider selection whose table it removed"
+import sys
+import tomllib
+
+with open(sys.argv[1], "rb") as config_file:
+    assert "model_provider" not in tomllib.load(config_file)
+PY
+done
+
+# The same goes for one left outside the block after install, so it cannot
+# shadow the provider the install parked.
+printf '%s\n' 'model_provider = "ollama"' >"$config"
+run_hosted_install
+grep -vx 'model_provider = "weave"' "$config" >"$work/moved.toml"
+{ printf '%s\n' "model_provider = 'weave'"; cat "$work/moved.toml"; } >"$config"
+run_uninstall
+assert_top_level_setting model_provider ollama
+
+# A provider id written with a TOML escape comes back as written.
+cat >"$config" <<'TOML'
+model_provider = "local\u002Dllm"
+
+[model_providers.local-llm]
+name = "Local"
+base_url = "http://localhost:8080/v1"
+TOML
+run_hosted_install
+run_uninstall
+assert_top_level_setting model_provider local-llm
+
+# Lines inside a multi-line string are text, not settings: neither the install
+# nor the uninstall takes one for the user's provider.
+cat >"$config" <<'TOML'
+model_provider = "ollama"
+developer_instructions = """
+model_provider = "not-a-setting"
+"""
+TOML
+run_hosted_install
+grep -qx 'model_provider = "ollama"' "$saved_provider" \
+  || fail "install parked a line from inside a multi-line string"
+run_uninstall
+assert_top_level_setting model_provider ollama
+printf '%s\n' 'model_provider = "ollama"' >"$config"
+run_hosted_install
+{ printf '%s\n' 'developer_instructions = """' 'model_provider = "not-a-setting"' '"""'; cat "$config"; } >"$work/ml.toml"
+mv "$work/ml.toml" "$config"
+run_uninstall
+assert_top_level_setting model_provider ollama
+
+# Triple quotes in a comment or in a one-line string open nothing, so the
+# provider after them is still the user's.
+for before in '# see """ in the docs' "note = 'has \"\"\" inside'"; do
+  printf '%s\n' "$before" 'model_provider = "ollama"' >"$config"
+  run_hosted_install
+  grep -qx 'model_provider = "ollama"' "$saved_provider" \
+    || fail "install missed the user's provider after: $before"
+  run_uninstall
+  assert_top_level_setting model_provider ollama
+done
+
+# Uninstall leaves a multi-line string alone even where a line of it looks like
+# the installer's own provider.
+printf '%s\n' 'model_provider = "ollama"' >"$config"
+run_hosted_install
+{ printf '%s\n' 'developer_instructions = """' 'model_provider = "weave"' '"""'; cat "$config"; } >"$work/ml.toml"
+mv "$work/ml.toml" "$config"
+run_uninstall
+assert_top_level_setting model_provider ollama
+python3 - "$config" <<'PY' || fail "uninstall changed a line inside a multi-line string"
+import sys
+import tomllib
+
+with open(sys.argv[1], "rb") as config_file:
+    assert tomllib.load(config_file)["developer_instructions"] == 'model_provider = "weave"\n'
+PY
+
+# An escaped quote inside a """ string is text: it does not end the string.
+cat >"$config" <<'TOML'
+developer_instructions = """
+say \""" hi
+"""
+model_provider = "ollama"
+TOML
+run_hosted_install
+grep -qx 'model_provider = "ollama"' "$saved_provider" \
+  || fail "install missed the user's provider after an escaped quote in a multi-line string"
+run_uninstall
+assert_top_level_setting model_provider ollama
+run_hosted_install
+{ printf '%s\n' 'developer_instructions = """' 'say \""" hi' 'model_provider = "weave"' '"""'; grep -v '^developer_instructions\|^say \|^"""$' "$config"; } >"$work/ml.toml"
+mv "$work/ml.toml" "$config"
+run_uninstall
+assert_top_level_setting model_provider ollama
+python3 - "$config" <<'PY' || fail "uninstall changed a multi-line string holding an escaped quote"
+import sys
+import tomllib
+
+with open(sys.argv[1], "rb") as config_file:
+    assert tomllib.load(config_file)["developer_instructions"] == 'say """ hi\nmodel_provider = "weave"\n'
+PY
+
+# A symlink where the saved provider goes stops the install before it touches
+# the user's provider.
+printf '%s\n' 'model_provider = "ollama"' >"$config"
+ln -s "$work/elsewhere" "$saved_provider"
+if run_hosted_install >/dev/null 2>&1; then
+  fail "install went ahead with a symlinked saved Codex model_provider"
+fi
+assert_top_level_setting model_provider ollama
+[ ! -e "$work/elsewhere" ] || fail "install wrote the saved Codex model_provider through a symlink"
+rm -f "$saved_provider"
+
+# With no config left to restore into, uninstall drops the saved provider so a
+# later install cannot bring back a stale one.
+run_hosted_install
+rm -f "$config"
+run_uninstall
+[ ! -e "$saved_provider" ] || fail "uninstall left a saved Codex model_provider with no config"
+
 # Earlier installs kept the default model inside the managed block. If Codex
 # changed that line, reinstall must promote the selected model and effort to
 # top-level user settings before replacing the block.
@@ -849,7 +1039,8 @@ for entry in \
   ".codex/weave-status.sh" \
   ".codex/weave-directive.sh" \
   ".codex/.weave-router-disabled" \
-  ".codex/.weave-auto-hidden"
+  ".codex/.weave-auto-hidden" \
+  ".codex/.weave-saved-model-provider"
 do
   grep -qxF "$entry" "$proj_repo/.gitignore" \
     || fail "project install did not gitignore $entry"

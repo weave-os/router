@@ -684,6 +684,44 @@ fi
 # Markers must stay in sync with install.sh. Keep verbatim.
 WEAVE_CODEX_BEGIN_MARKER="# >>> weave-router managed (do not edit between markers) >>>"
 WEAVE_CODEX_END_MARKER="# <<< weave-router managed <<<"
+WEAVE_CODEX_SAVED_PROVIDER_FILE=".weave-saved-model-provider"
+WEAVE_CODEX_OWNED_PROVIDER_RE='^[[:space:]]*model_provider[[:space:]]*=[[:space:]]*("weave(-beta)?"|'"'"'weave(-beta)?'"'"')[[:space:]]*(#.*)?$'
+# WEAVE_TOML_MULTILINE_AWK lets an awk scan of config.toml skip the inside of
+# multi-line strings, so text there is never taken for a setting. A line opens
+# one only when a """ or ''' in its code is left unclosed: comments and
+# one-line strings are skipped, so triple quotes inside them open nothing.
+# toml_string_end finds where such a string closes, passing over escapes like
+# \""" in a """ string, which TOML reads as text.
+WEAVE_TOML_MULTILINE_AWK='
+function toml_string_end(text, delim,   i) {
+  for (i = 1; i <= length(text); i++) {
+    if (delim == "\"\"\"" && substr(text, i, 1) == "\\") { i++; continue }
+    if (substr(text, i, 3) == delim) return i + 3
+  }
+  return 0
+}
+function toml_string_opened(text,   i, c, delim, end) {
+  i = 1
+  while (i <= length(text)) {
+    c = substr(text, i, 1)
+    if (c == "#") return ""
+    if (c == "\"" || c == "\047") {
+      delim = c c c
+      if (substr(text, i, 3) == delim) {
+        end = toml_string_end(substr(text, i + 3), delim)
+        if (end == 0) return delim
+        i += end + 2
+        continue
+      }
+      for (i++; i <= length(text) && substr(text, i, 1) != c; i++) {
+        if (c == "\"" && substr(text, i, 1) == "\\") i++
+      }
+    }
+    i++
+  }
+  return ""
+}
+'
 
 # strip_codex_block rewrites config.toml without the managed block, any
 # top-level `model_provider = "weave"` that lived outside the markers (which
@@ -831,9 +869,19 @@ strip_weave_codex_hooks() {
 }
 
 strip_codex_block() {
-  local config_file="$1"
+  local config_file="$1" block_provider
+  block_provider="$(awk -v begin="$WEAVE_CODEX_BEGIN_MARKER" -v end="$WEAVE_CODEX_END_MARKER" '
+    $0 == begin { inside = 1; next }
+    !inside     { next }
+    $0 == end || /^[[:space:]]*\[/ { exit }
+    /^[[:space:]]*model_provider[[:space:]]*=/ { print; exit }
+  ' "$config_file")"
   local tmp; tmp="$(mktemp -t weave-codex-uninstall.XXXXXX)"
-  awk -v begin="$WEAVE_CODEX_BEGIN_MARKER" -v end="$WEAVE_CODEX_END_MARKER" '
+  awk -v begin="$WEAVE_CODEX_BEGIN_MARKER" -v end="$WEAVE_CODEX_END_MARKER" -v owned="$WEAVE_CODEX_OWNED_PROVIDER_RE" \
+    "$WEAVE_TOML_MULTILINE_AWK"'
+    pending != "" { in_string = pending; pending = "" }
+    in_string != "" { if (toml_string_end($0, in_string)) in_string = ""; print; next }
+    { pending = toml_string_opened($0) }
     $0 == begin { skip = 1; next }
     $0 == end   { skip = 0; next }
     skip        { next }
@@ -849,7 +897,7 @@ strip_codex_block() {
     in_weave_provider { next }
     !in_section && /^[[:space:]]*#[[:space:]]*model_provider[[:space:]]*=[[:space:]]*"weave".*weave-router: off/ { next }
     !in_section && /^[[:space:]]*#[[:space:]]*model[[:space:]]*=[[:space:]]*"weave-auto".*weave-router: off/ { next }
-    !in_section && /^[[:space:]]*model_provider[[:space:]]*=[[:space:]]*"weave"[[:space:]]*$/ { next }
+    !in_section && $0 ~ owned { next }
     !in_section && /^[[:space:]]*model[[:space:]]*=[[:space:]]*"weave-auto"[[:space:]]*$/ { next }
     { print }
   ' "$config_file" >"$tmp"
@@ -861,6 +909,40 @@ strip_codex_block() {
 $(weave_owned_codex_helpers)
 EOF
   strip_weave_codex_hooks "$config_file" ${owned_helpers[@]+"${owned_helpers[@]}"}
+  restore_codex_user_model_provider "$config_file" "$block_provider"
+}
+
+# restore_codex_user_model_provider leaves Codex on the provider the user
+# wants once the managed block is gone, as the Windows installer does: a
+# provider they switched the block to (its opt-out) is kept, otherwise the one
+# the install parked (see save_codex_user_model_provider in install.sh) comes
+# back. A provider already set outside the block wins; strip_codex_block has
+# removed the installer's own by then, and lines inside a multi-line string do
+# not count. Only a single `model_provider = "<id>"` assignment is written into
+# their config, first in the file, where TOML keeps it top-level.
+restore_codex_user_model_provider() {
+  local config_file="$1" block_provider="$2" saved_file line="" tmp
+  local provider_re='^[[:space:]]*model_provider[[:space:]]*=[[:space:]]*("([^"\\]|\\.)+"|'"'"'[^'"'"']+'"'"')[[:space:]]*(#.*)?$'
+  saved_file="$(dirname "$config_file")/$WEAVE_CODEX_SAVED_PROVIDER_FILE"
+  if [ -n "$block_provider" ] && ! [[ "$block_provider" =~ $WEAVE_CODEX_OWNED_PROVIDER_RE ]]; then
+    line="$block_provider"
+  elif [ -f "$saved_file" ] && [ ! -L "$saved_file" ]; then
+    line="$(head -n 1 "$saved_file")"
+  fi
+  if [[ "$line" =~ $provider_re ]] && ! awk "$WEAVE_TOML_MULTILINE_AWK"'
+      pending != "" { in_string = pending; pending = "" }
+      in_string != "" { if (toml_string_end($0, in_string)) in_string = ""; next }
+      { pending = toml_string_opened($0) }
+      /^[[:space:]]*\[/ { exit }
+      /^[[:space:]]*model_provider[[:space:]]*=/ { found = 1 }
+      END { exit(found ? 0 : 1) }
+    ' "$config_file"; then
+    tmp="$(mktemp -t weave-codex-provider.XXXXXX)"
+    { printf '%s\n' "$line"; cat "$config_file"; } >"$tmp"
+    mv "$tmp" "$config_file"
+    ok "Restored your Codex model_provider in $config_file"
+  fi
+  [ -L "$saved_file" ] || rm -f "$saved_file"
 }
 
 # ---------- opencode uninstall path ----------
@@ -1378,6 +1460,8 @@ if [ "$target" = "codex" ]; then
     fi
   else
     info "No Codex config at $codex_config_file (already uninstalled?)"
+    codex_saved_provider_file="$(dirname "$codex_config_file")/$WEAVE_CODEX_SAVED_PROVIDER_FILE"
+    [ -L "$codex_saved_provider_file" ] || rm -f "$codex_saved_provider_file"
   fi
 
   # A user config with an existing [features] table receives the installer
