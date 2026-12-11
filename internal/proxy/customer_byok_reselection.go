@@ -73,7 +73,7 @@ func dispatchPaidLaneTarget(
 	target router.Decision,
 	hasFixedTarget bool,
 ) (int, error) {
-	if !hasFixedTarget {
+	if !hasFixedTarget && (target.Metadata == nil || !target.Metadata.PolicyPinHonoured) {
 		enabled := maps.Clone(enabledProviders)
 		for excluded := range s.excludedProvidersForRequest(paidCtx) {
 			delete(enabled, excluded)

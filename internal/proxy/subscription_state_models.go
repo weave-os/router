@@ -305,7 +305,7 @@ func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispat
 			if !ok {
 				return -1, overflowOver(includedOverflow, includedFailure, includedFailureOr(includedFailure, err))
 			}
-			target = fallback
+			target, hasFixedTarget = fallback, true
 		}
 	}
 	return dispatchPaidLaneTarget(ctx, paidCtx, s, paidReq.EnabledProviders, in, target, hasFixedTarget)
