@@ -660,7 +660,26 @@ func emitGeminiContents(jw *jsonWriter, entries []contentEntry) {
 	jw.EndArr()
 }
 
+type geminiFunctionResponseKey string
+
+const (
+	geminiFunctionResponseResult geminiFunctionResponseKey = "result"
+	geminiFunctionResponseError  geminiFunctionResponseKey = "error"
+)
+
 func geminiFunctionResponsePart(name, result string) string {
+	return geminiKeyedFunctionResponsePart(name, geminiFunctionResponseResult, result)
+}
+
+func geminiAnthropicToolResultPart(name string, block gjson.Result) string {
+	key := geminiFunctionResponseResult
+	if block.Get("is_error").Bool() {
+		key = geminiFunctionResponseError
+	}
+	return geminiKeyedFunctionResponsePart(name, key, toolResultContentGJSON(block.Get("content")))
+}
+
+func geminiKeyedFunctionResponsePart(name string, key geminiFunctionResponseKey, text string) string {
 	pw := newJSONWriter()
 	pw.Obj()
 	pw.Key("functionResponse")
@@ -669,8 +688,8 @@ func geminiFunctionResponsePart(name, result string) string {
 	pw.Str(name)
 	pw.Key("response")
 	pw.Obj()
-	pw.Key("result")
-	pw.Str(result)
+	pw.Key(string(key))
+	pw.Str(text)
 	pw.EndObj()
 	pw.EndObj()
 	pw.EndObj()
@@ -745,21 +764,7 @@ func anthropicUserPartsGJSON(content gjson.Result, toolNames map[string]string) 
 				if name == "" {
 					return true
 				}
-				result := toolResultContentGJSON(block.Get("content"))
-				pw := newJSONWriter()
-				pw.Obj()
-				pw.Key("functionResponse")
-				pw.Obj()
-				pw.Key("name")
-				pw.Str(name)
-				pw.Key("response")
-				pw.Obj()
-				pw.Key("result")
-				pw.Str(result)
-				pw.EndObj()
-				pw.EndObj()
-				pw.EndObj()
-				parts = append(parts, string(pw.Bytes()))
+				parts = append(parts, geminiAnthropicToolResultPart(name, block))
 			}
 			return true
 		})
