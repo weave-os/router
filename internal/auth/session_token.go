@@ -234,6 +234,7 @@ func (s *Service) sessionIssuer(ctx context.Context, kid string, includeUpstream
 	if cached, ok := s.cache.Get(cacheKey); ok {
 		return cached, nil
 	}
+	preReadSeq := s.cache.Generation()
 	apiKey, installation, err := s.apiKeys.GetActiveByHashWithInstallation(ctx, cacheKey)
 	if errors.Is(err, sql.ErrNoRows) {
 		return CachedKey{}, ErrInvalidToken
@@ -261,7 +262,7 @@ func (s *Service) sessionIssuer(ctx context.Context, kid string, includeUpstream
 		}
 	}
 	if cacheable {
-		s.cache.Set(cacheKey, entry)
+		s.cache.SetIfFresh(cacheKey, entry, preReadSeq)
 	}
 	return entry, nil
 }

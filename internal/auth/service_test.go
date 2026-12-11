@@ -451,6 +451,12 @@ func (c *recordingAPIKeyCache) Set(keyHash string, entry auth.CachedKey) {
 	}
 }
 
+func (c *recordingAPIKeyCache) Generation() uint64 { return 0 }
+
+func (c *recordingAPIKeyCache) SetIfFresh(keyHash string, entry auth.CachedKey, _ uint64) {
+	c.Set(keyHash, entry)
+}
+
 func (c *recordingAPIKeyCache) InvalidateInstallation(installationID string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

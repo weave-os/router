@@ -64,6 +64,7 @@ func (s *Service) verifySlimAPIKey(ctx context.Context, rawToken string, scope A
 		}
 	}
 
+	preReadSeq := s.cache.Generation()
 	apiKey, installation, err := s.apiKeys.GetActiveByHashWithInstallation(ctx, keyHash)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -78,7 +79,7 @@ func (s *Service) verifySlimAPIKey(ctx context.Context, rawToken string, scope A
 	}
 
 	if scope == ScopeAnalyticsRead {
-		s.cache.Set(keyHash, CachedKey{APIKey: apiKey, Installation: installation})
+		s.cache.SetIfFresh(keyHash, CachedKey{APIKey: apiKey, Installation: installation}, preReadSeq)
 	}
 	s.fireMarkUsed(ctx, apiKey, installation)
 	return installation, apiKey, nil

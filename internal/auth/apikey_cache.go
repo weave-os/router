@@ -18,31 +18,42 @@ type CachedKey struct {
 type APIKeyCache interface {
 	Get(keyHash string) (CachedKey, bool)
 	Set(keyHash string, entry CachedKey)
+	Generation() uint64
+	SetIfFresh(keyHash string, entry CachedKey, preReadSeq uint64)
 	InvalidateInstallation(installationID string)
 }
 
 type NoOpAPIKeyCache struct{}
 
-func (NoOpAPIKeyCache) Get(string) (CachedKey, bool)  { return CachedKey{}, false }
-func (NoOpAPIKeyCache) Set(string, CachedKey)         {}
-func (NoOpAPIKeyCache) InvalidateInstallation(string) {}
+func (NoOpAPIKeyCache) Get(string) (CachedKey, bool)         { return CachedKey{}, false }
+func (NoOpAPIKeyCache) Set(string, CachedKey)                {}
+func (NoOpAPIKeyCache) Generation() uint64                   { return 0 }
+func (NoOpAPIKeyCache) SetIfFresh(string, CachedKey, uint64) {}
+func (NoOpAPIKeyCache) InvalidateInstallation(string)        {}
 
 type LRUAPIKeyCache struct {
-	mu              sync.Mutex
-	positive        *expirable.LRU[string, CachedKey]
-	negative        *expirable.LRU[string, CachedKey]
-	byInstallation  map[string]map[string]struct{}
-	invalidationGen map[string]uint64
+	mu                 sync.Mutex
+	positive           *expirable.LRU[string, CachedKey]
+	negative           *expirable.LRU[string, CachedKey]
+	byInstallation     map[string]map[string]struct{}
+	globalSeq          uint64
+	lastInvalidatedSeq map[string]uint64
 }
 
 func NewLRUAPIKeyCache(positiveSize, negativeSize int, positiveTTL, negativeTTL time.Duration) *LRUAPIKeyCache {
 	c := &LRUAPIKeyCache{
-		byInstallation:  make(map[string]map[string]struct{}),
-		invalidationGen: make(map[string]uint64),
+		byInstallation:     make(map[string]map[string]struct{}),
+		lastInvalidatedSeq: make(map[string]uint64),
 	}
 	c.positive = expirable.NewLRU(positiveSize, c.onPositiveEvict, positiveTTL)
 	c.negative = expirable.NewLRU[string, CachedKey](negativeSize, nil, negativeTTL)
 	return c
+}
+
+func (c *LRUAPIKeyCache) Generation() uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.globalSeq
 }
 
 func (c *LRUAPIKeyCache) Get(keyHash string) (CachedKey, bool) {
@@ -56,6 +67,10 @@ func (c *LRUAPIKeyCache) Get(keyHash string) (CachedKey, bool) {
 }
 
 func (c *LRUAPIKeyCache) Set(keyHash string, entry CachedKey) {
+	c.SetIfFresh(keyHash, entry, c.Generation())
+}
+
+func (c *LRUAPIKeyCache) SetIfFresh(keyHash string, entry CachedKey, preReadSeq uint64) {
 	if entry.Negative {
 		c.negative.Add(keyHash, entry)
 		return
@@ -64,10 +79,12 @@ func (c *LRUAPIKeyCache) Set(keyHash string, entry CachedKey) {
 	if entry.Installation != nil {
 		instID = entry.Installation.ID
 	}
-	var preGen uint64
 	c.mu.Lock()
 	if instID != "" {
-		preGen = c.invalidationGen[instID]
+		if c.lastInvalidatedSeq[instID] > preReadSeq {
+			c.mu.Unlock()
+			return
+		}
 		hashes, ok := c.byInstallation[instID]
 		if !ok {
 			hashes = make(map[string]struct{}, 1)
@@ -81,7 +98,7 @@ func (c *LRUAPIKeyCache) Set(keyHash string, entry CachedKey) {
 		return
 	}
 	c.mu.Lock()
-	if c.invalidationGen[instID] != preGen {
+	if c.lastInvalidatedSeq[instID] > preReadSeq {
 		if hashes, ok := c.byInstallation[instID]; ok {
 			delete(hashes, keyHash)
 			if len(hashes) == 0 {
@@ -102,7 +119,8 @@ func (c *LRUAPIKeyCache) InvalidateInstallation(installationID string) {
 	c.mu.Lock()
 	hashes := c.byInstallation[installationID]
 	delete(c.byInstallation, installationID)
-	c.invalidationGen[installationID]++
+	c.globalSeq++
+	c.lastInvalidatedSeq[installationID] = c.globalSeq
 	c.mu.Unlock()
 	for hash := range hashes {
 		c.positive.Remove(hash)
