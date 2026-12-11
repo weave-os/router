@@ -1,6 +1,10 @@
 package poolconfig
 
-import "github.com/jackc/pgx/v5/pgxpool"
+import (
+	"strings"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
 
 const (
 	lockTimeout      = "1s"
@@ -14,5 +18,10 @@ func ConfigureTimeouts(config *pgxpool.Config) {
 	}
 	config.ConnConfig.RuntimeParams["lock_timeout"] = lockTimeout
 	config.ConnConfig.RuntimeParams["statement_timeout"] = statementTimeout
+	for key := range config.ConnConfig.RuntimeParams {
+		if strings.EqualFold(key, "timezone") {
+			delete(config.ConnConfig.RuntimeParams, key)
+		}
+	}
 	config.ConnConfig.RuntimeParams["timezone"] = sessionTimeZone
 }

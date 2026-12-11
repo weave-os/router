@@ -1,6 +1,7 @@
 package poolconfig
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -23,12 +24,21 @@ func TestConfigureTimeoutsPinsSessionTimeZoneToUTC(t *testing.T) {
 	for _, dsn := range []string{
 		"postgres://router:router@localhost/router?sslmode=disable",
 		"postgres://router:router@localhost/router?sslmode=disable&timezone=America/Los_Angeles",
+		"postgres://router:router@localhost/router?sslmode=disable&TimeZone=America/Los_Angeles",
+		"host=localhost user=router password=router dbname=router sslmode=disable TimeZone=America/Los_Angeles",
+		"host=localhost user=router password=router dbname=router sslmode=disable TIMEZONE=America/Los_Angeles timezone=Asia/Kolkata",
 	} {
 		config, err := pgxpool.ParseConfig(dsn)
 		require.NoError(t, err)
 
 		ConfigureTimeouts(config)
 
-		require.Equal(t, "UTC", config.ConnConfig.RuntimeParams["timezone"], dsn)
+		timeZones := map[string]string{}
+		for key, value := range config.ConnConfig.RuntimeParams {
+			if strings.EqualFold(key, "timezone") {
+				timeZones[key] = value
+			}
+		}
+		require.Equal(t, map[string]string{"timezone": "UTC"}, timeZones, dsn)
 	}
 }
