@@ -446,11 +446,19 @@ func (c *Client) Passthrough(ctx context.Context, prep providers.PreparedRequest
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	providers.CopyUpstreamHeaders(w, resp)
-	w.WriteHeader(resp.StatusCode)
+	// Passthrough is a one-shot relay to a named provider: its only
+	// production caller (PassthroughToNamedProvider) has no failover loop,
+	// and the metadata handlers rely on the upstream status, headers and
+	// body reaching the client. Relay the error here; routed inference
+	// goes through Proxy, which buffers errors for failover instead.
 	if resp.StatusCode >= 400 {
+		providers.CopyUpstreamHeaders(w, resp)
+		w.WriteHeader(resp.StatusCode)
 		return httputil.WritePassthroughError(ctx, w, resp, nil, nil, upstreamErrorLogMessage(passthroughBase != DefaultBaseURL, "Upstream Anthropic returned error status")+" (passthrough)", "upstream_host", upstream.URL.Host, "path", r.URL.Path)
 	}
+
+	providers.CopyUpstreamHeaders(w, resp)
+	w.WriteHeader(resp.StatusCode)
 	_, err = io.Copy(w, resp.Body)
 	return err
 }

@@ -707,6 +707,31 @@ func TestPassthrough_ErrorStatusLogsThroughContextLogger(t *testing.T) {
 	assert.Contains(t, logs.String(), `"status":400`)
 }
 
+// Passthrough is a one-shot relay: an upstream error must reach the client
+// writer verbatim (status, headers, body). Routed inference failover lives
+// in Proxy, which buffers its errors instead.
+func TestPassthrough_RelaysUpstreamError(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("x-upstream-marker", "present")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":{"type":"invalid_request_error","message":"bad input"}}`))
+	}))
+	defer upstream.Close()
+
+	rec := httptest.NewRecorder()
+	clientReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages/count_tokens", strings.NewReader(`{}`))
+	prep := providers.PreparedRequest{Body: []byte(`{}`), Headers: make(http.Header)}
+
+	err := anthropic.NewClient("test-key", upstream.URL).Passthrough(context.Background(), prep, rec, clientReq)
+
+	var statusErr *providers.UpstreamStatusError
+	require.ErrorAs(t, err, &statusErr)
+	assert.Equal(t, http.StatusBadRequest, statusErr.Status)
+	assert.Equal(t, http.StatusBadRequest, rec.Code, "the upstream status reaches the client")
+	assert.Equal(t, "present", rec.Header().Get("x-upstream-marker"), "upstream headers reach the client")
+	assert.Contains(t, rec.Body.String(), "bad input", "the upstream error body reaches the client")
+}
+
 func TestProxy_BYOKModelAliasOverridesCatalogModelIDMap(t *testing.T) {
 	var gotBody map[string]any
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
