@@ -9,7 +9,67 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
+
+const addOrgMonthlySpendReservation = `-- name: AddOrgMonthlySpendReservation :exec
+UPDATE router.organization_monthly_spend
+SET reserved_usd_micros = reserved_usd_micros + $1::bigint,
+    updated_at = NOW()
+WHERE organization_id = $2::varchar
+  AND month = DATE_TRUNC('month', NOW() AT TIME ZONE 'utc')::date
+`
+
+type AddOrgMonthlySpendReservationParams struct {
+	AmountMicros   int64
+	OrganizationID string
+}
+
+// AddOrgMonthlySpendReservation
+//
+//	UPDATE router.organization_monthly_spend
+//	SET reserved_usd_micros = reserved_usd_micros + $1::bigint,
+//	    updated_at = NOW()
+//	WHERE organization_id = $2::varchar
+//	  AND month = DATE_TRUNC('month', NOW() AT TIME ZONE 'utc')::date
+func (q *Queries) AddOrgMonthlySpendReservation(ctx context.Context, arg AddOrgMonthlySpendReservationParams) error {
+	_, err := q.db.Exec(ctx, addOrgMonthlySpendReservation, arg.AmountMicros, arg.OrganizationID)
+	return err
+}
+
+const createOrgMonthlySpendRowIfMissing = `-- name: CreateOrgMonthlySpendRowIfMissing :exec
+INSERT INTO router.organization_monthly_spend (organization_id, month, spent_usd_micros, reserved_usd_micros, updated_at)
+VALUES ($1::varchar, DATE_TRUNC('month', NOW() AT TIME ZONE 'utc')::date, 0, 0, NOW())
+ON CONFLICT (organization_id, month) DO NOTHING
+`
+
+// CreateOrgMonthlySpendRowIfMissing
+//
+//	INSERT INTO router.organization_monthly_spend (organization_id, month, spent_usd_micros, reserved_usd_micros, updated_at)
+//	VALUES ($1::varchar, DATE_TRUNC('month', NOW() AT TIME ZONE 'utc')::date, 0, 0, NOW())
+//	ON CONFLICT (organization_id, month) DO NOTHING
+func (q *Queries) CreateOrgMonthlySpendRowIfMissing(ctx context.Context, organizationID string) error {
+	_, err := q.db.Exec(ctx, createOrgMonthlySpendRowIfMissing, organizationID)
+	return err
+}
+
+const getOrgMonthlyLimitValue = `-- name: GetOrgMonthlyLimitValue :one
+SELECT org_monthly_limit_usd_micros
+FROM router.organization_spend_limits
+WHERE organization_id = $1::varchar
+`
+
+// GetOrgMonthlyLimitValue
+//
+//	SELECT org_monthly_limit_usd_micros
+//	FROM router.organization_spend_limits
+//	WHERE organization_id = $1::varchar
+func (q *Queries) GetOrgMonthlyLimitValue(ctx context.Context, organizationID string) (*int64, error) {
+	row := q.db.QueryRow(ctx, getOrgMonthlyLimitValue, organizationID)
+	var org_monthly_limit_usd_micros *int64
+	err := row.Scan(&org_monthly_limit_usd_micros)
+	return org_monthly_limit_usd_micros, err
+}
 
 const getOrgMonthlySpendAndLimit = `-- name: GetOrgMonthlySpendAndLimit :one
 SELECT
@@ -47,6 +107,33 @@ func (q *Queries) GetOrgMonthlySpendAndLimit(ctx context.Context, organizationID
 	row := q.db.QueryRow(ctx, getOrgMonthlySpendAndLimit, organizationID)
 	var i GetOrgMonthlySpendAndLimitRow
 	err := row.Scan(&i.OrgLimitUsdMicros, &i.SpentUsdMicros)
+	return i, err
+}
+
+const getOrgMonthlySpendForUpdate = `-- name: GetOrgMonthlySpendForUpdate :one
+SELECT spent_usd_micros, reserved_usd_micros
+FROM router.organization_monthly_spend
+WHERE organization_id = $1::varchar
+  AND month = DATE_TRUNC('month', NOW() AT TIME ZONE 'utc')::date
+FOR UPDATE
+`
+
+type GetOrgMonthlySpendForUpdateRow struct {
+	SpentUsdMicros    int64
+	ReservedUsdMicros int64
+}
+
+// GetOrgMonthlySpendForUpdate
+//
+//	SELECT spent_usd_micros, reserved_usd_micros
+//	FROM router.organization_monthly_spend
+//	WHERE organization_id = $1::varchar
+//	  AND month = DATE_TRUNC('month', NOW() AT TIME ZONE 'utc')::date
+//	FOR UPDATE
+func (q *Queries) GetOrgMonthlySpendForUpdate(ctx context.Context, organizationID string) (GetOrgMonthlySpendForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, getOrgMonthlySpendForUpdate, organizationID)
+	var i GetOrgMonthlySpendForUpdateRow
+	err := row.Scan(&i.SpentUsdMicros, &i.ReservedUsdMicros)
 	return i, err
 }
 
@@ -155,4 +242,37 @@ func (q *Queries) GetUserMonthlySpendAndLimit(ctx context.Context, arg GetUserMo
 		&i.GrantedUsdMicros,
 	)
 	return i, err
+}
+
+const releaseOrgMonthlySpendReservation = `-- name: ReleaseOrgMonthlySpendReservation :exec
+UPDATE router.organization_monthly_spend
+SET reserved_usd_micros = GREATEST(reserved_usd_micros - $1::bigint, 0),
+    updated_at = NOW()
+WHERE organization_id = $2::varchar
+  AND month = $3::date
+`
+
+type ReleaseOrgMonthlySpendReservationParams struct {
+	AmountMicros   int64
+	OrganizationID string
+	Bucket         pgtype.Date
+}
+
+// Releases the exact amount claimed by ReserveOrgMonthlySpend, from the month
+// that granted it. Takes the claimed amount and bucket so the release is exact
+// and month-correct: a turn admitted on the last day of a UTC month returns its
+// hold to that month, not the one that rolled over. Not idempotent: each call
+// subtracts @amount_micros, so each claim must be released exactly once. A
+// missing row is a no-op; GREATEST clamps the counter at zero, which keeps the
+// CHECK (reserved_usd_micros >= 0) from firing if a release ever exceeds what
+// the row holds.
+//
+//	UPDATE router.organization_monthly_spend
+//	SET reserved_usd_micros = GREATEST(reserved_usd_micros - $1::bigint, 0),
+//	    updated_at = NOW()
+//	WHERE organization_id = $2::varchar
+//	  AND month = $3::date
+func (q *Queries) ReleaseOrgMonthlySpendReservation(ctx context.Context, arg ReleaseOrgMonthlySpendReservationParams) error {
+	_, err := q.db.Exec(ctx, releaseOrgMonthlySpendReservation, arg.AmountMicros, arg.OrganizationID, arg.Bucket)
+	return err
 }

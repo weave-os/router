@@ -87,8 +87,18 @@ func TestOrgMonthlySpendCap_NoCapPassesThrough(t *testing.T) {
 }
 
 func TestOrgMonthlySpendCap_UnderCapPassesThrough(t *testing.T) {
-	w, reached := runOrgMonthlyCap(t, "org-2", &stubBillingRepo{orgMonthSpent: 999_999, orgMonthLimit: capPtr(1_000_000)})
-	assert.True(t, reached, "spend just under the cap still routes")
+	// Admission clamps its claim to the remaining headroom, so any positive
+	// headroom lets the turn through: spend here leaves two cents under a $1 cap.
+	w, reached := runOrgMonthlyCap(t, "org-2", &stubBillingRepo{orgMonthSpent: 980_000, orgMonthLimit: capPtr(1_000_000)})
+	assert.True(t, reached, "spend under the cap with any headroom still routes")
+	assert.Equal(t, http.StatusOK, w.Code)
+}
+
+func TestOrgMonthlySpendCap_SubUnitHeadroomStillAdmits(t *testing.T) {
+	// The claim is clamped to the headroom, so a cent of room is enough to admit
+	// (the reservation holds just that cent). Only zero headroom refuses.
+	w, reached := runOrgMonthlyCap(t, "org-2b", &stubBillingRepo{orgMonthSpent: 999_000, orgMonthLimit: capPtr(1_000_000)})
+	assert.True(t, reached, "sub-unit headroom is claimed to the cent, not refused")
 	assert.Equal(t, http.StatusOK, w.Code)
 }
 

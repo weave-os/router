@@ -189,14 +189,15 @@ SELECT (SELECT balance_usd_micros FROM updated) AS balance_after_micros
 FROM ledger;
 
 -- Returns true if every table the billing debit path touches exists in the
--- router schema. Used by the router boot-time health check so a
--- missing-migration state disables billing rather than 500ing on every
+-- router schema, plus the org monthly-spend reservation column (migration 0181)
+-- that the cap admission query reads. Used by the router boot-time health check
+-- so a missing-migration state disables billing rather than 500ing on every
 -- request. Includes the monthly-spend counter and limit tables because
 -- DebitOrgCredits writes the counters in the same statement as the debit,
 -- and the subscriber autopay config because prepaid settlement reads it for
 -- the recharge-signal crossing check.
 -- name: CheckBillingTablesExist :one
-SELECT (
+SELECT COALESCE((
     SELECT COUNT(*) FROM information_schema.tables
     WHERE table_schema = 'router'
       AND table_name IN (
@@ -210,7 +211,12 @@ SELECT (
         'subscriber_autopay_config',
         'delegated_token_spend'
       )
-) = 9 AS billing_tables_exist;
+) = 9 AND EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'router'
+      AND table_name = 'organization_monthly_spend'
+      AND column_name = 'reserved_usd_micros'
+), false)::bool AS billing_tables_exist;
 
 -- Fresh per-request read of a delegated session's and task's spend-to-date
 -- for the delegated spend-cap gate. A missing row is zero spend.

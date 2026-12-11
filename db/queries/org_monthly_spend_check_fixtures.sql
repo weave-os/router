@@ -1,0 +1,22 @@
+-- The opt-in org-monthly-spend database check seeds and reads its own cap and
+-- reservation rows through these queries, keeping the SQL behind the postgres
+-- adapter (scripts hold no SQL).
+-- name: CreateOrgMonthlySpendCheckCap :exec
+INSERT INTO router.organization_spend_limits (organization_id, org_monthly_limit_usd_micros)
+VALUES (@organization_id::varchar, @limit_usd_micros::bigint)
+ON CONFLICT (organization_id)
+DO UPDATE SET org_monthly_limit_usd_micros = EXCLUDED.org_monthly_limit_usd_micros;
+
+-- Reads the reserved counter for the current UTC month; a missing row is zero.
+-- name: GetOrgMonthlySpendCheckReserved :one
+SELECT COALESCE(MAX(reserved_usd_micros), 0)::bigint AS reserved_usd_micros
+FROM router.organization_monthly_spend
+WHERE organization_id = @organization_id::varchar
+  AND month = DATE_TRUNC('month', NOW() AT TIME ZONE 'utc')::date;
+
+-- Removes the check's own cap and counter rows.
+-- name: DeleteOrgMonthlySpendCheckFixture :exec
+DELETE FROM router.organization_spend_limits WHERE organization_id = @organization_id::varchar;
+
+-- name: DeleteOrgMonthlySpendCheckCounter :exec
+DELETE FROM router.organization_monthly_spend WHERE organization_id = @organization_id::varchar;
