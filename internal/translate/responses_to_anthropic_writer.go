@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"log/slog"
 	"net/http"
-	"strings"
 
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
@@ -38,6 +37,7 @@ type ResponsesToAnthropicWriter struct {
 	headersEmitted bool
 	started        bool
 	closed         bool
+	textFailure    error
 
 	onOutputProgress    func()
 	onReasoningProgress func()
@@ -45,6 +45,7 @@ type ResponsesToAnthropicWriter struct {
 	blockIdx                  int
 	itemBlocks                map[int]int
 	itemKind                  map[int]string
+	textProgress              responsesTextProgress
 	reasoningSignatures       map[int]string
 	pendingReasoningSignature string
 	emittedTools              map[int]struct{}
@@ -178,10 +179,13 @@ func (t *ResponsesToAnthropicWriter) Prelude(streaming bool) error {
 func (t *ResponsesToAnthropicWriter) Finalize() error {
 	if t.streaming {
 		if t.closed {
-			return nil
+			return t.textFailure
 		}
 		if err := t.processFinalResponsesSSETail(); err != nil {
 			return err
+		}
+		if t.closed {
+			return t.textFailure
 		}
 		if err := t.lifecycle.EOF(); err != nil {
 			if t.lifecycle.State() == StreamStarted {
@@ -238,7 +242,16 @@ func (t *ResponsesToAnthropicWriter) log() *slog.Logger {
 }
 
 func (t *ResponsesToAnthropicWriter) translateResponsesEvent(raw []byte) error {
-	if t.closed {
+	err := t.translateResponsesFrame(raw)
+	if !isResponsesTextIntegrityError(err) {
+		return err
+	}
+	t.textFailure = &providers.UpstreamErrorResponse{Status: http.StatusBadGateway, Body: responsesErrorBody("api_error", err.Error())}
+	return t.emitStreamErrorEvent("api_error", err.Error())
+}
+
+func (t *ResponsesToAnthropicWriter) translateResponsesFrame(raw []byte) error {
+	if t.closed || t.lifecycle.State() == StreamTerminal {
 		return nil
 	}
 	_, data := sse.ParseEvent(raw)
@@ -257,9 +270,10 @@ func (t *ResponsesToAnthropicWriter) translateResponsesEvent(raw []byte) error {
 			t.markOutputProgress()
 		}
 		return t.handleOutputItemAdded(data)
-	case "response.output_text.delta":
-		t.markOutputProgress()
-		return t.handleTextDelta(data)
+	case responsesOutputTextDelta:
+		return t.textProgress.emit(responsesPositionFromEvent(data), gjson.GetBytes(data, "delta").String(), t.emitMessageText)
+	case responsesOutputTextDone, responsesContentPartDone:
+		return t.textProgress.reconcile(responsesPositionFromEvent(data), responsesCheckpointText(data), t.emitMessageText)
 	case responsesReasoningSummaryDelta, responsesReasoningTextDelta:
 		if delta := gjson.GetBytes(data, "delta"); delta.Type == gjson.String && delta.Str != "" {
 			t.markReasoningProgress()
@@ -287,29 +301,7 @@ func (t *ResponsesToAnthropicWriter) translateResponsesEvent(raw []byte) error {
 		errType, msg := responsesFailureFromResponse(resp)
 		return t.emitStreamErrorEvent(errType, msg)
 	case "response.completed", "response.incomplete":
-		resp := gjson.GetBytes(data, "response")
-		if responsesTerminalIsFailure(resp) {
-			errType, msg := responsesFailureFromResponse(resp)
-			return t.emitStreamErrorEvent(errType, msg)
-		}
-		if !t.lifecycle.OutputStarted() && !t.hasPendingOutput() && responsesResponseHasUsableOutput(resp) {
-			if err := t.emitTerminalOutput(resp); err != nil {
-				return err
-			}
-		}
-		if err := t.settleTools(resp); err != nil {
-			return err
-		}
-		if !t.lifecycle.OutputStarted() && !t.hasPendingOutput() {
-			t.captureFinalResponse(data)
-			return t.emitEmptyCompletion()
-		}
-		t.markOutputProgress()
-		if err := t.lifecycle.Terminal(); err != nil {
-			return err
-		}
-		t.captureFinalResponse(data)
-		return nil
+		return t.handleTerminalEvent(data)
 	default:
 	}
 	return nil
@@ -337,6 +329,7 @@ func (t *ResponsesToAnthropicWriter) handleOutputItemAdded(data []byte) error {
 		if err := t.lifecycle.Output(index); err != nil {
 			return err
 		}
+		t.textProgress.advanceItem(oi)
 		return t.emitContentBlockStartTool(index, t.toolLedger.ProjectID(oi, sanitizeToolUseID), entry.Name)
 	case responsesReasoningItem:
 		t.captureReasoningSignature(oi, item)
@@ -345,25 +338,28 @@ func (t *ResponsesToAnthropicWriter) handleOutputItemAdded(data []byte) error {
 	return nil
 }
 
-func (t *ResponsesToAnthropicWriter) handleTextDelta(data []byte) error {
-	idx, err := t.openBlock(int(gjson.GetBytes(data, "output_index").Int()), "text")
+func (t *ResponsesToAnthropicWriter) emitMessageText(pos responsesTextPosition, text string) error {
+	idx, err := t.openBlock(pos.item, "text")
 	if err != nil {
 		return err
 	}
 	if err := t.lifecycle.Output(idx); err != nil {
 		return err
 	}
-	return t.emitContentBlockDeltaText(idx, gjson.GetBytes(data, "delta").String())
+	t.markOutputProgress()
+	return t.emitContentBlockDeltaText(idx, text)
 }
 
 func (t *ResponsesToAnthropicWriter) handleReasoningDelta(data []byte) error {
-	idx, err := t.openBlock(int(gjson.GetBytes(data, "output_index").Int()), "thinking")
+	oi := int(gjson.GetBytes(data, "output_index").Int())
+	idx, err := t.openBlock(oi, "thinking")
 	if err != nil {
 		return err
 	}
 	if err := t.lifecycle.Output(idx); err != nil {
 		return err
 	}
+	t.textProgress.advanceItem(oi)
 	return t.emitContentBlockDeltaThinking(idx, gjson.GetBytes(data, "delta").String())
 }
 
@@ -387,12 +383,21 @@ func (t *ResponsesToAnthropicWriter) handleOutputItemDone(data []byte) error {
 	if item.Get("type").String() == "reasoning" {
 		t.captureReasoningSignature(oi, item)
 	}
-	idx, ok := t.itemBlocks[oi]
-	if !ok {
+	if item.Get("type").String() == "message" {
 		return t.emitDoneOnlyItem(oi, item)
 	}
-	switch t.itemKind[oi] {
-	case "thinking":
+	if _, ok := t.itemBlocks[oi]; !ok {
+		return t.emitDoneOnlyItem(oi, item)
+	}
+	return t.closeItemBlock(oi)
+}
+
+func (t *ResponsesToAnthropicWriter) closeItemBlock(oi int) error {
+	idx, ok := t.itemBlocks[oi]
+	if !ok {
+		return nil
+	}
+	if t.itemKind[oi] == "thinking" {
 		if err := t.emitReasoningSignatureDelta(oi, idx); err != nil {
 			return err
 		}
@@ -408,28 +413,10 @@ func (t *ResponsesToAnthropicWriter) emitDoneOnlyItem(oi int, item gjson.Result)
 		t.toolLedger.Close(oi, item.Get("call_id").String(), item.Get("name").String(), item.Get("arguments").String())
 		return t.emitAcceptedTool(oi)
 	case "message":
-		var text strings.Builder
-		item.Get("content").ForEach(func(_, part gjson.Result) bool {
-			if part.Get("type").String() == "output_text" {
-				text.WriteString(part.Get("text").String())
-			}
-			return true
-		})
-		if text.Len() == 0 {
-			return nil
-		}
-		idx := t.blockIdx
-		t.blockIdx++
-		if err := t.lifecycle.Output(idx); err != nil {
+		if err := t.textProgress.reconcileItem(oi, item, t.emitMessageText); err != nil {
 			return err
 		}
-		if err := t.emitContentBlockStartText(idx); err != nil {
-			return err
-		}
-		if err := t.emitContentBlockDeltaText(idx, text.String()); err != nil {
-			return err
-		}
-		return t.emitContentBlockStop(idx)
+		return t.closeItemBlock(oi)
 	case "reasoning":
 		t.captureReasoningSignature(oi, item)
 		text := joinReasoningSummary(item.Get("summary"))
@@ -441,6 +428,7 @@ func (t *ResponsesToAnthropicWriter) emitDoneOnlyItem(oi int, item gjson.Result)
 		if err := t.lifecycle.Output(idx); err != nil {
 			return err
 		}
+		t.textProgress.advanceItem(oi)
 		if err := t.emitContentBlockStartThinking(idx); err != nil {
 			return err
 		}
@@ -507,6 +495,21 @@ func (t *ResponsesToAnthropicWriter) captureFinalResponse(data []byte) {
 }
 
 func (t *ResponsesToAnthropicWriter) finishStream() error {
+	if err := t.closeOpenBlocks(); err != nil {
+		return err
+	}
+	t.emittedStopReason = t.reconciledStopReason()
+	if err := t.emitMessageDelta(t.emittedStopReason); err != nil {
+		return err
+	}
+	if err := t.emitMessageStop(); err != nil {
+		return err
+	}
+	t.closed = true
+	return nil
+}
+
+func (t *ResponsesToAnthropicWriter) closeOpenBlocks() error {
 	for oi, idx := range t.itemBlocks {
 		switch t.itemKind[oi] {
 		case "thinking":
@@ -520,14 +523,6 @@ func (t *ResponsesToAnthropicWriter) finishStream() error {
 			return err
 		}
 	}
-	t.emittedStopReason = t.reconciledStopReason()
-	if err := t.emitMessageDelta(t.emittedStopReason); err != nil {
-		return err
-	}
-	if err := t.emitMessageStop(); err != nil {
-		return err
-	}
-	t.closed = true
 	return nil
 }
 
@@ -865,6 +860,7 @@ func (t *ResponsesToAnthropicWriter) emitAcceptedTool(oi int) error {
 			return err
 		}
 	}
+	t.textProgress.advanceItem(oi)
 	delete(t.itemBlocks, oi)
 	delete(t.itemKind, oi)
 	t.bw.WriteString("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":")
