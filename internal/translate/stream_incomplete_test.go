@@ -79,3 +79,25 @@ func TestResponsesWriter_BareDoneTerminatesAsFailed(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), "response.failed")
 	assert.NotContains(t, rec.Body.String(), "response.completed")
 }
+
+func TestResponsesWriter_IncompleteEOFDropsTruncatedToolCall(t *testing.T) {
+	rec := httptest.NewRecorder()
+	w := translate.NewResponsesWriter(rec, "gpt-x")
+	require.NoError(t, w.Prelude(true))
+	_, err := w.Write([]byte("data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_a\",\"type\":\"function\",\"function\":{\"name\":\"Read\",\"arguments\":\"{\\\"file_path\\\":\\\"/tmp/a\"}}]},\"finish_reason\":null}]}\n\n"))
+	require.NoError(t, err)
+	require.ErrorIs(t, w.Finalize(), translate.ErrStreamIncomplete)
+	assert.Contains(t, rec.Body.String(), "response.failed")
+	assert.NotContains(t, rec.Body.String(), "response.function_call_arguments.done")
+}
+
+func TestResponsesWriter_FinalizeErrorDropsTruncatedToolCall(t *testing.T) {
+	rec := httptest.NewRecorder()
+	w := translate.NewResponsesWriter(rec, "gpt-x")
+	require.NoError(t, w.Prelude(true))
+	_, err := w.Write([]byte("data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_a\",\"type\":\"function\",\"function\":{\"name\":\"Read\",\"arguments\":\"{\\\"file_path\\\":\\\"/tmp/a\"}}]},\"finish_reason\":null}]}\n\n"))
+	require.NoError(t, err)
+	require.NoError(t, w.FinalizeError(translate.ErrStreamIncomplete))
+	assert.Contains(t, rec.Body.String(), "response.failed")
+	assert.NotContains(t, rec.Body.String(), "response.function_call_arguments.done")
+}

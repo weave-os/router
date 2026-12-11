@@ -11,6 +11,11 @@ func (t *ResponsesWriter) acceptLedgerCalls() {
 			call = entry.Accept(nil)
 		}
 		if item, exists := t.toolItems[entry.SourceIndex]; exists {
+			cutOffByFailedStream := call.Issue != nil && !item.closed && t.lifecycle.State() == StreamFailed
+			if cutOffByFailedStream {
+				delete(t.toolItems, entry.SourceIndex)
+				continue
+			}
 			item.call = call
 			t.sawToolCall = true
 		}
