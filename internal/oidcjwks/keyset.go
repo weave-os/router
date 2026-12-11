@@ -75,14 +75,15 @@ func (k *KeySet) VerificationKey(ctx context.Context, issuerURL, kid string) (cr
 		}
 	}
 	if failure, failed := k.recentFailure(issuerURL); failed {
-		return k.lastGoodKey(set, ok, kid, failure)
+		key, _, fallbackErr := k.lastGoodKey(issuerURL, kid, failure)
+		return key, fallbackErr
 	}
 	refreshed, err := k.refresh(ctx, issuerURL)
 	if err != nil {
-		key, fallbackErr := k.lastGoodKey(set, ok, kid, err)
+		key, age, fallbackErr := k.lastGoodKey(issuerURL, kid, err)
 		if fallbackErr == nil {
 			observability.FromContext(ctx).Warn("OIDC issuer key refresh failed; using last-good keys",
-				"issuer", issuerURL, "keys_age", k.now().Sub(set.fetchedAt).String(), "err", err)
+				"issuer", issuerURL, "keys_age", age.String(), "err", err)
 		}
 		return key, fallbackErr
 	}
@@ -92,13 +93,15 @@ func (k *KeySet) VerificationKey(ctx context.Context, issuerURL, kid string) (cr
 	return nil, auth.ErrInvalidToken
 }
 
-func (k *KeySet) lastGoodKey(set cachedSet, ok bool, kid string, refreshErr error) (crypto.PublicKey, error) {
-	if ok && !errors.Is(refreshErr, errUntrustedDiscovery) && k.now().Sub(set.fetchedAt) < StaleKeyGrace {
+func (k *KeySet) lastGoodKey(issuerURL, kid string, refreshErr error) (crypto.PublicKey, time.Duration, error) {
+	set, ok := k.cached(issuerURL)
+	age := k.now().Sub(set.fetchedAt)
+	if ok && !errors.Is(refreshErr, errUntrustedDiscovery) && age < StaleKeyGrace {
 		if key, found := set.keys[kid]; found {
-			return key, nil
+			return key, age, nil
 		}
 	}
-	return nil, refreshErr
+	return nil, age, refreshErr
 }
 
 func (k *KeySet) cached(issuerURL string) (cachedSet, bool) {
@@ -126,6 +129,9 @@ func (k *KeySet) refresh(ctx context.Context, issuerURL string) (cachedSet, erro
 		k.mu.Lock()
 		defer k.mu.Unlock()
 		if err != nil {
+			if errors.Is(err, errUntrustedDiscovery) {
+				delete(k.sets, issuerURL)
+			}
 			k.failures[issuerURL] = refreshFailure{at: k.now(), err: err}
 			return cachedSet{}, err
 		}
