@@ -151,10 +151,18 @@ func (o *StreamTerminalObserver) observeChatChoices(frame gjson.Result) {
 	if !choices.IsArray() {
 		return
 	}
+	malformed := false
 	choices.ForEach(func(_, choice gjson.Result) bool {
 		if !choice.IsObject() {
-			return true
+			malformed = true
+			return false
 		}
+		return true
+	})
+	if malformed {
+		return
+	}
+	choices.ForEach(func(_, choice gjson.Result) bool {
 		index := choice.Get("index").Int()
 		finishReason := choice.Get("finish_reason")
 		if finishReason.Type == gjson.String && finishReason.Str != "" {

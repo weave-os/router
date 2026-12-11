@@ -51,6 +51,7 @@ func TestStreamTerminalObserver(t *testing.T) {
 		{name: "chat malformed error with delimiter", protocol: NativeStreamOpenAIChat, body: `data: {"error":{"message":"overloaded"` + "\n\n", want: translate.ErrStreamIncomplete},
 		{name: "chat non-string finish reason", protocol: NativeStreamOpenAIChat, body: `data: {"choices":[{"index":0,"delta":{},"finish_reason":true}]}` + "\n\n", want: translate.ErrStreamIncomplete},
 		{name: "chat non-array choices object", protocol: NativeStreamOpenAIChat, body: `data: {"choices":{"0":{"index":0,"finish_reason":"stop"}}}` + "\n\n", want: translate.ErrStreamIncomplete},
+		{name: "chat choices array with non-object element", protocol: NativeStreamOpenAIChat, body: chatDelta + `data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"},null]}` + "\n\n", want: translate.ErrStreamIncomplete},
 		{name: "chat false error field is not an end", protocol: NativeStreamOpenAIChat, body: `data: {"error":false}` + "\n\n", want: translate.ErrStreamIncomplete},
 		{name: "chat empty string error field is not an end", protocol: NativeStreamOpenAIChat, body: `data: {"error":""}` + "\n\n", want: translate.ErrStreamIncomplete},
 		{name: "chat string error", protocol: NativeStreamOpenAIChat, body: `data: {"error":"overloaded"}` + "\n\n"},
