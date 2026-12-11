@@ -126,6 +126,9 @@ func (k *KeySet) refresh(ctx context.Context, issuerURL string) (cachedSet, erro
 		k.mu.Lock()
 		defer k.mu.Unlock()
 		if err != nil {
+			if errors.Is(err, errUntrustedDiscovery) {
+				delete(k.sets, issuerURL)
+			}
 			k.failures[issuerURL] = refreshFailure{at: k.now(), err: err}
 			return cachedSet{}, err
 		}

@@ -183,3 +183,41 @@ func TestKeySetBacksOffAfterAFailedRefresh(t *testing.T) {
 	_, err := keys.VerificationKey(context.Background(), issuer.server.URL, "k1")
 	require.NoError(t, err)
 }
+
+func TestKeySetUntrustedDiscoveryEvictsCachedKeysPermanently(t *testing.T) {
+	t.Run("does not serve cached key inside TTL after untrusted refresh", func(t *testing.T) {
+		issuer := newIssuerServer(t)
+		issuer.publish(t, "k1")
+		now := time.Date(2026, 5, 5, 0, 0, 0, 0, time.UTC)
+		keys := oidcjwks.New(issuer.server.Client(), func() time.Time { return now })
+		_, err := keys.VerificationKey(context.Background(), issuer.server.URL, "k1")
+		require.NoError(t, err)
+
+		issuer.issuerName = "https://someone-else.example"
+		now = now.Add(2 * time.Minute)
+		_, err = keys.VerificationKey(context.Background(), issuer.server.URL, "k2")
+		require.ErrorIs(t, err, oidcjwks.ErrFetch, "an unknown kid triggers an untrusted refresh")
+
+		_, err = keys.VerificationKey(context.Background(), issuer.server.URL, "k1")
+		require.ErrorIs(t, err, oidcjwks.ErrFetch, "a previously cached key must not be served once discovery is untrusted")
+	})
+
+	t.Run("does not resurrect dropped keys on a later transient outage", func(t *testing.T) {
+		issuer := newIssuerServer(t)
+		issuer.publish(t, "k1")
+		now := time.Date(2026, 5, 5, 0, 0, 0, 0, time.UTC)
+		keys := oidcjwks.New(issuer.server.Client(), func() time.Time { return now })
+		_, err := keys.VerificationKey(context.Background(), issuer.server.URL, "k1")
+		require.NoError(t, err)
+
+		issuer.issuerName = "https://someone-else.example"
+		now = now.Add(oidcjwks.DefaultTTL + time.Second)
+		_, err = keys.VerificationKey(context.Background(), issuer.server.URL, "k1")
+		require.ErrorIs(t, err, oidcjwks.ErrFetch, "untrusted discovery rejects the cached key")
+
+		issuer.failing.Store(true)
+		now = now.Add(2 * time.Minute)
+		_, err = keys.VerificationKey(context.Background(), issuer.server.URL, "k1")
+		require.ErrorIs(t, err, oidcjwks.ErrFetch, "a later transient outage must not resurrect a rejected issuer's cached keys")
+	})
+}
