@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
@@ -294,44 +295,33 @@ func writeResponsesInputFromAnthropic(jw *jsonWriter, body []byte, scope string)
 		replayReasoning := msgIdx >= replayFrom
 		role := msg.Get("role").String()
 		content := msg.Get("content")
+		message := responsesContentWriter{jw: jw, role: role}
 		if content.Type == gjson.String {
-			writeResponsesTextMessage(jw, role, content.String())
+			message.writeText(content.String())
+			message.close()
 			return true
 		}
 		if content.Type != gjson.JSON || !content.IsArray() {
 			return true
 		}
-		var textParts []string
-		var imagePartRaws []string
-		flushContent := func() {
-			if len(textParts) == 0 && len(imagePartRaws) == 0 {
-				return
-			}
-			writeResponsesContentMessage(jw, role, joinNonEmpty(textParts), imagePartRaws)
-			textParts, imagePartRaws = nil, nil
-		}
 		emittedReasoningSignatures := map[string]struct{}{}
 		content.ForEach(func(_, block gjson.Result) bool {
 			switch block.Get("type").String() {
 			case "text":
-				if t := block.Get("text").String(); t != "" {
-					textParts = append(textParts, t)
-				}
+				message.addText(block.Get("text").String())
 			case "image":
-				if part := buildResponsesImagePart(block); part != "" {
-					imagePartRaws = append(imagePartRaws, part)
-				}
+				message.addMedia(buildResponsesImagePart(block))
 			case "thinking":
 				sig := block.Get("signature").String()
 				if _, emitted := emittedReasoningSignatures[sig]; emitted || !replayReasoning || !openAIReasoningSignatureReplayable(sig, scope) {
 					return true
 				}
-				flushContent()
+				message.close()
 				emitResponsesReasoningItem(jw, sig, scope)
 				emittedReasoningSignatures[sig] = struct{}{}
 			case "tool_use":
 				callID, sig := extractOpenAIReasoningSignatureFromID(block.Get("id").String())
-				flushContent()
+				message.close()
 				if sig != "" && replayReasoning {
 					if _, emitted := emittedReasoningSignatures[sig]; !emitted && emitResponsesReasoningItem(jw, sig, scope) {
 						emittedReasoningSignatures[sig] = struct{}{}
@@ -352,15 +342,7 @@ func writeResponsesInputFromAnthropic(jw *jsonWriter, body []byte, scope string)
 				jw.Str(inputRaw)
 				jw.EndObj()
 			case "tool_result":
-				flushContent()
-				block.Get("content").ForEach(func(_, inner gjson.Result) bool {
-					if inner.Get("type").String() == "image" {
-						if part := buildResponsesImagePart(inner); part != "" {
-							imagePartRaws = append(imagePartRaws, part)
-						}
-					}
-					return true
-				})
+				message.close()
 				jw.Obj()
 				jw.Key("type")
 				jw.Str("function_call_output")
@@ -370,10 +352,16 @@ func writeResponsesInputFromAnthropic(jw *jsonWriter, body []byte, scope string)
 				jw.Key("output")
 				jw.Str(flattenAnthropicToolResultContent(block.Get("content")))
 				jw.EndObj()
+				block.Get("content").ForEach(func(_, inner gjson.Result) bool {
+					if inner.Get("type").String() == "image" {
+						message.addMedia(buildResponsesImagePart(inner))
+					}
+					return true
+				})
 			}
 			return true
 		})
-		flushContent()
+		message.close()
 		return true
 	})
 	jw.EndArr()
@@ -425,39 +413,6 @@ func emitResponsesReasoningItem(jw *jsonWriter, sig, scope string) bool {
 	jw.EndArr()
 	jw.EndObj()
 	return true
-}
-
-func writeResponsesTextMessage(jw *jsonWriter, role, text string) {
-	writeResponsesContentMessage(jw, role, text, nil)
-}
-
-func writeResponsesContentMessage(jw *jsonWriter, role, text string, extraPartRaws []string) {
-	partType := "input_text"
-	if role == "assistant" {
-		partType = "output_text"
-		extraPartRaws = nil
-	}
-	if text == "" && len(extraPartRaws) == 0 {
-		return
-	}
-	jw.Obj()
-	jw.Key("role")
-	jw.Str(role)
-	jw.Key("content")
-	jw.Arr()
-	if text != "" {
-		jw.Obj()
-		jw.Key("type")
-		jw.Str(partType)
-		jw.Key("text")
-		jw.Str(text)
-		jw.EndObj()
-	}
-	for _, raw := range extraPartRaws {
-		jw.Raw(raw)
-	}
-	jw.EndArr()
-	jw.EndObj()
 }
 
 func buildResponsesImagePart(block gjson.Result) string {
@@ -512,7 +467,7 @@ func flattenAnthropicToolResultContent(content gjson.Result) string {
 			}
 			return true
 		})
-		return joinNonEmpty(parts)
+		return strings.Join(parts, "\n")
 	default:
 		return ""
 	}
@@ -612,18 +567,4 @@ func writeResponsesToolChoiceFromAnthropic(jw *jsonWriter, body []byte) {
 		jw.EndObj()
 	case toolChoiceAbsent, toolChoiceUnrecognized:
 	}
-}
-
-func joinNonEmpty(parts []string) string {
-	out := ""
-	for _, p := range parts {
-		if p == "" {
-			continue
-		}
-		if out != "" {
-			out += "\n"
-		}
-		out += p
-	}
-	return out
 }
