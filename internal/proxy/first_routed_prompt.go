@@ -103,7 +103,7 @@ func finalizeFirstRoutedDecorator(err error, dec *translate.NonStreamingTextDeco
 
 func firstRoutedDelivered(stream bool, proxyErr error, prelude *preludeBuffer, dec *translate.NonStreamingTextDecorationWriter) bool {
 	if stream {
-		return prelude != nil && (prelude.Committed() || prelude.PreludeSent())
+		return prelude.Committed() || prelude.PreludeSent()
 	}
 	return proxyErr == nil && (dec == nil || dec.Delivered())
 }

@@ -398,6 +398,7 @@ func TestFirstRoutedPrompt_SkipsStructuredOutputAndReleasesFailedTurn(t *testing
 		require.NoError(t, svc.ProxyOpenAIChatCompletion(firstRoutedCtx("key-text-rf"), body, rec, req))
 		text := gjson.GetBytes(rec.Body.Bytes(), "choices.0.message.content").String()
 		assert.True(t, strings.HasPrefix(text, translate.FirstRoutedPromptPrefix), "got: %q", text)
+		assert.Contains(t, text, "Plain text reply.")
 		assert.True(t, strings.HasSuffix(text, translate.FirstRoutedPromptSuffix), "got: %q", text)
 	})
 

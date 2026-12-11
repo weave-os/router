@@ -116,22 +116,19 @@ func (t *ResponsesWriter) appendNativeNonStreamingFooter(data []byte) ([]byte, b
 }
 
 func (e *RequestEnvelope) StructuredJSONOutput() bool {
-	if e == nil {
-		return false
-	}
 	switch e.format {
 	case FormatAnthropic:
 		return gjson.GetBytes(e.body, "output_config.format").Exists()
 	case FormatOpenAI:
-		rf := gjson.GetBytes(e.body, "response_format")
-		return rf.Exists() && rf.Get("type").Str != "text"
+		responseFormat := gjson.GetBytes(e.body, "response_format")
+		return responseFormat.Exists() && responseFormat.Get("type").Str != "text"
 	case FormatOpenAIResponses:
-		tf := gjson.GetBytes(e.body, "text.format")
-		if tf.Exists() && tf.Get("type").Str != "text" {
+		textFormat := gjson.GetBytes(e.body, "text.format")
+		if textFormat.Exists() && textFormat.Get("type").Str != "text" {
 			return true
 		}
-		rf := gjson.GetBytes(e.body, "response_format")
-		return rf.Exists() && rf.Get("type").Str != "text"
+		responseFormat := gjson.GetBytes(e.body, "response_format")
+		return responseFormat.Exists() && responseFormat.Get("type").Str != "text"
 	case FormatGemini:
 		return geminiStructuredOutput(e.body)
 	}
