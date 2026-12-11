@@ -60,12 +60,26 @@ func TestFamilyForKnownProviders(t *testing.T) {
 		providers.ProviderWaferAnthropic:       providers.FamilyAnthropic,
 		providers.ProviderConcentrate:          providers.FamilyOpenAICompat,
 		providers.ProviderConcentrateAnthropic: providers.FamilyAnthropic,
+		providers.ProviderOrcaRouter:           providers.FamilyOpenAICompat,
 	}
 	for p, want := range cases {
 		assert.Equalf(t, want, providers.FamilyFor(p), "family for %q", p)
 		assert.Equalf(t, want == providers.FamilyOpenAICompat, providers.IsOpenAICompat(p),
 			"IsOpenAICompat for %q", p)
 	}
+}
+
+// TestOrcaRouterIsARegisteredOpenAICompatProvider pins the three facts the
+// router needs before OrcaRouter can serve a turn: AllProviders reports it (so
+// the boot guard, dashboards and eligibility see it), it translates as
+// OpenAI-compat, and its deployment-level key is read from ORCAROUTER_API_KEY.
+func TestOrcaRouterIsARegisteredOpenAICompatProvider(t *testing.T) {
+	assert.Contains(t, providers.AllProviders(), providers.ProviderOrcaRouter)
+
+	assert.Equal(t, providers.FamilyOpenAICompat, providers.FamilyFor(providers.ProviderOrcaRouter))
+	assert.True(t, providers.IsOpenAICompat(providers.ProviderOrcaRouter))
+
+	assert.Equal(t, "ORCAROUTER_API_KEY", providers.APIKeyEnvVar(providers.ProviderOrcaRouter))
 }
 
 // TestAllProvidersSorted asserts AllProviders returns a deterministic sorted
