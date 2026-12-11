@@ -1412,6 +1412,35 @@ func TestCrossFormat_AnthropicToAnthropic_ClaudeOmitsRejectedSamplingParams(t *t
 	}
 }
 
+func TestCrossFormat_GeminiToAnthropic_ClaudeSamplingParams(t *testing.T) {
+	body := []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"temperature":0.4,"topP":0.8,"topK":12}}`)
+	prepare := func(t *testing.T, model string) map[string]any {
+		t.Helper()
+		env, err := translate.ParseGemini(body)
+		require.NoError(t, err)
+		prep, err := env.PrepareAnthropic(http.Header{}, translate.EmitOptions{
+			TargetModel: model, Capabilities: router.Lookup(model), TargetProvider: "anthropic",
+		})
+		require.NoError(t, err)
+		return unmarshalBody(t, prep.Body)
+	}
+	for _, model := range claudeModelsWithoutSamplingParams {
+		t.Run(model, func(t *testing.T) {
+			doc := prepare(t, model)
+			assert.NotContains(t, doc, "temperature")
+			assert.NotContains(t, doc, "top_p")
+			assert.NotContains(t, doc, "top_k")
+		})
+	}
+	for _, model := range claudeModelsWithTemperatureOrTopP {
+		t.Run(model, func(t *testing.T) {
+			doc := prepare(t, model)
+			assert.InDelta(t, 0.4, doc["temperature"], 1e-9)
+			assert.NotContains(t, doc, "top_p")
+		})
+	}
+}
+
 // Earlier Claude 4 models still sample, but reject a request that sets both
 // temperature and top_p. Keep temperature, drop top_p, and leave a request
 // that sets only one of them as it is.
