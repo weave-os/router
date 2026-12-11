@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/sse"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -25,6 +27,10 @@ type siblingDeclineCase struct {
 	sibling   router.Decision
 	errorBody string
 	errorType string
+	// streamPreludeFirst marks an ingress that sends its routing prelude
+	// before dispatch on a stream: the status and headers are already on the
+	// wire, so the held error can only arrive as an SSE data frame.
+	streamPreludeFirst bool
 }
 
 func siblingDeclineCases() []siblingDeclineCase {
@@ -36,10 +42,11 @@ func siblingDeclineCases() []siblingDeclineCase {
 			errorType: "rate_limit_error",
 		},
 		{
-			in:        parityCodexIngress(),
-			sibling:   router.Decision{Provider: providers.ProviderAnthropic, Model: overloadRescuerModel},
-			errorBody: `{"error":{"type":"rate_limit_exceeded","message":"` + siblingDeclineNeedle + `"}}`,
-			errorType: "rate_limit_exceeded",
+			in:                 parityCodexIngress(),
+			sibling:            router.Decision{Provider: providers.ProviderAnthropic, Model: overloadRescuerModel},
+			errorBody:          `{"error":{"type":"rate_limit_exceeded","message":"` + siblingDeclineNeedle + `"}}`,
+			errorType:          "rate_limit_exceeded",
+			streamPreludeFirst: true,
 		},
 	}
 }
@@ -60,10 +67,27 @@ func (tc siblingDeclineCase) service(upstream, sibling providers.Client) *Servic
 	return svc
 }
 
+// sseDataContaining returns the data of the first SSE event in body whose data
+// carries needle.
+func sseDataContaining(body, needle string) (string, bool) {
+	buf := []byte(body)
+	for {
+		event, n := sse.SplitNext(buf)
+		if n == 0 {
+			return "", false
+		}
+		buf = buf[n:]
+		if _, data := sse.ParseEvent(event); strings.Contains(string(data), needle) {
+			return string(data), true
+		}
+	}
+}
+
 // A spent plan whose same-model retry on the paid key is throttled too leaves
 // the sibling walk shut: without a plan 5xx no paid sibling is bought. The
 // throttle the walk held back must still reach the client, once, with the
-// upstream error type and the replayed Retry-After.
+// upstream error type and, where the status is not yet sent, the replayed
+// Retry-After.
 func TestSubscriptionFailoverParity_HeldErrorDeliveryAfterSiblingDecline(t *testing.T) {
 	for _, tc := range siblingDeclineCases() {
 		in := tc.in
@@ -100,6 +124,17 @@ func TestSubscriptionFailoverParity_HeldErrorDeliveryAfterSiblingDecline(t *test
 			assert.Zero(t, sibling.calls, "a throttle is not capacity evidence, so no paid sibling is dispatched")
 			assert.Equal(t, 1, countOccurrences(rec.Body.String(), siblingDeclineNeedle),
 				"the held upstream error must reach the client exactly once")
+			if !tc.streamPreludeFirst {
+				assert.Equal(t, http.StatusTooManyRequests, rec.Code)
+				assert.Equal(t, []string{"120"}, rec.Header().Values("Retry-After"))
+				assert.Equal(t, tc.errorType, gjson.Get(rec.Body.String(), "error.type").String())
+				return
+			}
+			require.Contains(t, rec.Body.String(), "✦ **Weave Router**",
+				"the scenario under test needs the routing prelude already on the wire")
+			data, ok := sseDataContaining(rec.Body.String(), siblingDeclineNeedle)
+			require.True(t, ok, "the held upstream error must arrive as a complete SSE frame, got %q", rec.Body.String())
+			assert.Equal(t, tc.errorType, gjson.Get(data, "error.type").String())
 		})
 	}
 }
