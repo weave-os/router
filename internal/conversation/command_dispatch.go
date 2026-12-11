@@ -11,7 +11,7 @@ type CommandSource interface {
 	ExtractForceModelCommand() (translate.ForceModelResult, bool)
 	ExtractRouterFeedbackCommand() (translate.RouterFeedbackResult, bool)
 	ExtractRouterSessionCommand() bool
-	ExtractRouterModelsCommand() bool
+	ExtractRouterHelpCommand() bool
 	ExtractListModelsCommand() bool
 }
 
@@ -20,7 +20,7 @@ type CommandHandlers interface {
 	AcknowledgeForceModel(ctx context.Context, cmd translate.ForceModelResult) error
 	RecordRouterFeedback(ctx context.Context, cmd translate.RouterFeedbackResult, synthetic bool) error
 	RouterSession(ctx context.Context) error
-	RouterModels(ctx context.Context) error
+	RouterHelp(ctx context.Context) error
 	ListModels(ctx context.Context) error
 	GrantContinuation(ctx context.Context)
 }
@@ -96,8 +96,8 @@ func (d CommandDispatch) routerInfo(ctx context.Context, out CommandOutcome) (Co
 	switch {
 	case d.Source.ExtractRouterSessionCommand():
 		name, answer = "router-session", d.Handlers.RouterSession
-	case d.Source.ExtractRouterModelsCommand():
-		name, answer = "router-models", d.Handlers.RouterModels
+	case d.Source.ExtractRouterHelpCommand():
+		name, answer = "router-help", d.Handlers.RouterHelp
 	case d.Source.ExtractListModelsCommand():
 		name, answer = "list-models", d.Handlers.ListModels
 	default:

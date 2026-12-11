@@ -41,7 +41,7 @@ func (e *RequestEnvelope) extractLeadingCommand(parse func(text string) (found b
 		return parse(text)
 	})
 	if fromToolResult {
-		e.body = originalBody
+		e.setBody(originalBody)
 		return false
 	}
 	return found
@@ -190,12 +190,12 @@ func (e *RequestEnvelope) extractLeadingCommandWithSource(parse func(text string
 		}
 		if fromToolResult && stripped == "" && candidate.dropPath != "" {
 			if newBody, ok := dropCommandBlock(e.body, candidate.dropPath, lastIdx); ok {
-				e.body = newBody
+				e.setBody(newBody)
 				return true, fromToolResult
 			}
 		}
 		if newBody, err := sjson.SetBytes(e.body, candidate.path, stripped); err == nil {
-			e.body = newBody
+			e.setBody(newBody)
 		}
 		return true, fromToolResult
 	}

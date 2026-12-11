@@ -268,3 +268,23 @@ func TestReasoningContent_MultipleThinkingBlocksReadTheSameStreamedOrNot(t *test
 	assert.Equal(t, "firstsecond", nonStreamed)
 	assert.Equal(t, nonStreamed, streamed.String(), "the same thinking blocks must read identically streamed or not")
 }
+
+func TestThinkTagStreaming_UTF8EmDashAtCut(t *testing.T) {
+	rec := httptest.NewRecorder()
+	w := translate.NewAnthropicSSETranslator(rec, "xiaomi/mimo-v2.5-pro", nil).
+		WithThinkTagReasoning(true)
+	require.NoError(t, w.Prelude(true))
+
+	openTag, closeTag := "<"+"think>", "</"+"think>"
+	feedChat(t, w,
+		`{"choices":[{"delta":{"content":"`+openTag+`The fix is simple — check"},"finish_reason":null}]}`,
+		`{"choices":[{"delta":{"content":" it`+closeTag+`Done"},"finish_reason":"stop"}]}`,
+	)
+	require.NoError(t, w.Finalize())
+
+	out := rec.Body.String()
+	thinking, text := collectDeltas(out)
+	assert.Equal(t, "The fix is simple — check it", thinking)
+	assert.Equal(t, "Done", text)
+	assert.NotContains(t, out, "\uFFFD")
+}

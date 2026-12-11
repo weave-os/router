@@ -18,7 +18,7 @@ export const ROUTER_COMMAND_HEADER = "x-weave-router-command";
 export const ROUTER_COMMAND_ENTRY_TYPE = "weave-router-command";
 
 const COMMAND_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-const ROUTER_COMMANDS = ["force_model", "router_session", "router_models", "router_feedback", "loop_stop"] as const;
+const ROUTER_COMMANDS = ["force_model", "router_session", "router_help", "list_models", "router_models", "router_feedback", "loop_stop"] as const;
 type RouterCommand = (typeof ROUTER_COMMANDS)[number];
 type CommandDisposition = "accepted" | "rejected";
 

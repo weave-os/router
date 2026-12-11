@@ -102,7 +102,7 @@ func (s *Service) TripSubscriptionLane(ctx context.Context, event subscriptionla
 }
 
 func (s *Service) ByokFeeOwed(ctx context.Context) bool {
-	return s.byokFeeRate > 0 && !HasOverrideFromContext(ctx)
+	return s.byokFeeRate != nil && !HasOverrideFromContext(ctx)
 }
 
 func ByokFeeUnpayable(ctx context.Context) bool {

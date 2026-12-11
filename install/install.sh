@@ -899,13 +899,14 @@ codex_existing_option() {
 # that). Inline `model_provider` keys inside `[profiles.*]` sections stay
 # untouched.
 #
-# Usage: write_codex_config <config_file_path> <base_url> <api_key> [user_email] [user_name]
+# Usage: write_codex_config <config_file_path> <base_url> <api_key> [user_email] [user_name] [hide_weave_auto]
 write_codex_config() {
   local config_file="$1"
   local block_url="$2"
   local block_key="$3"
   local block_email="${4:-}"
   local block_name="${5:-}"
+  local hide_weave_auto="${6:-false}"
 
   if [ "${WEAVE_CAPTURE_LLM_CLASSIFIER:-}" = "1" ]; then
     local capture_url="${WEAVE_CAPTURE_PROXY_URL:-http://127.0.0.1:41984}"
@@ -964,11 +965,37 @@ write_codex_config() {
   # reaches them. Every endpoint, hosted or self-hosted, uses its own default.
   local headers_line="http_headers = { ${headers_parts} }"
   local codex_model_line='model = "weave-auto"' codex_effort_line="" saved_option
+  local strip_top_model=1 existing_model_line="" prev_model_file prev_tmp
   saved_option="$(codex_existing_option "$config_file" model)"
-  case "${saved_option:0:1}" in
-    T) codex_model_line="" ;;
-    S|B) codex_model_line="${saved_option:1}" ;;
-  esac
+  existing_model_line="${saved_option:1}"
+  if [ "$hide_weave_auto" = "true" ]; then
+    if [ -n "$existing_model_line" ] && ! printf '%s\n' "$existing_model_line" | grep -Eq '^[[:space:]]*model[[:space:]]*=[[:space:]]*["'"'"']weave-auto["'"'"'][[:space:]]*(#.*)?$'; then
+      case "${saved_option:0:1}" in
+        T) codex_model_line=""; strip_top_model=0 ;;
+        S|B) codex_model_line="$existing_model_line" ;;
+      esac
+    else
+      codex_model_line=""
+      local hidden_marker_file hidden_marker_tmp
+      hidden_marker_file="$(dirname "$config_file")/.weave-auto-hidden"
+      mkdir -p "$(dirname "$config_file")"
+      refuse_if_symlink "$hidden_marker_file"
+      if [ ! -f "$hidden_marker_file" ]; then
+        hidden_marker_tmp="$(mktemp "$hidden_marker_file.XXXXXX")"
+        chmod 600 "$hidden_marker_tmp"
+        mv "$hidden_marker_tmp" "$hidden_marker_file"
+      fi
+    fi
+  elif [ -n "$existing_model_line" ] && ! printf '%s\n' "$existing_model_line" | grep -Eq '^[[:space:]]*model[[:space:]]*=[[:space:]]*["'"'"']weave-auto["'"'"'][[:space:]]*(#.*)?$'; then
+    prev_model_file="$(dirname "$config_file")/.weave-previous-model"
+    refuse_if_symlink "$prev_model_file"
+    if [ ! -f "$prev_model_file" ]; then
+      prev_tmp="$(mktemp "$prev_model_file.XXXXXX")"
+      printf '%s\n' "$existing_model_line" >"$prev_tmp"
+      chmod 600 "$prev_tmp"
+      mv "$prev_tmp" "$prev_model_file"
+    fi
+  fi
   saved_option="$(codex_existing_option "$config_file" model_reasoning_effort)"
   case "${saved_option:0:1}" in
     S|B) codex_effort_line="${saved_option:1}" ;;
@@ -1118,7 +1145,7 @@ TOML
     # appended a second one -- TOML rejects a table declared twice, so Codex
     # refused to start with "duplicate key" while the installer reported
     # success.
-    awk -v begin="$WEAVE_CODEX_BEGIN_MARKER" -v end="$WEAVE_CODEX_END_MARKER" '
+    awk -v begin="$WEAVE_CODEX_BEGIN_MARKER" -v end="$WEAVE_CODEX_END_MARKER" -v strip_top_model="$strip_top_model" '
       $0 == begin { skip = 1; after_managed = 0; next }
       $0 == end   { skip = 0; after_managed = 1; next }
       skip        { next }
@@ -1137,6 +1164,7 @@ TOML
       !in_section && /^[[:space:]]*#[[:space:]]*model_provider[[:space:]]*=[[:space:]]*"weave".*weave-router: off/ { next }
       !in_section && /^[[:space:]]*#[[:space:]]*model[[:space:]]*=[[:space:]]*"weave-auto".*weave-router: off/ { next }
       !in_section && /^[[:space:]]*model_provider[[:space:]]*=/ { next }
+      strip_top_model == 1 && !in_section && /^[[:space:]]*model[[:space:]]*=/ { next }
       { print }
     ' "$config_file" >"$tmp"
 
@@ -1657,7 +1685,7 @@ set_copilot_default_model() {
 # are reused with the sigil and client names rewritten. Codex-only toggles and
 # skills that depend on Codex session state are excluded.
 copilot_skill_names() {
-  weave_registry_skill_assets codex | grep -vxE 'disable-routing|router-session|list-models|router-models|models' || true
+  weave_registry_skill_assets codex | grep -vxE 'disable-routing|router-session|router-help|list-models' || true
 }
 
 # install_copilot_skills installs each router directive as a Copilot skill.
@@ -2362,8 +2390,8 @@ router-off||local-toggle|yes|yes|no|no|manual|command,skill
 router-on||local-toggle|yes|yes|no|no|manual|command,skill
 router-status||local-toggle|yes|yes|no|no|manual|command,skill
 router-session||prompt|yes|yes|no|no|manual|command,skill
+router-help||prompt|yes|yes|no|no|manual|command,skill
 list-models||prompt|yes|yes|no|no|manual|command,skill
-router-models|models|local-toggle|yes|yes|no|no|manual|command,skill
 disable-routing||local-toggle|no|yes|no|no|manual|skill
 WEAVE_REGISTRY_EOF
 )
@@ -3452,6 +3480,12 @@ read_installed_header() {
       key_source_is_own "$copilot_providers_file" || return 0
       value="$(jq -r --arg h "$header" '[(.providers // [])[] | select(.name == "weave") | .headers[$h] // empty][0] // empty' \
         "$copilot_providers_file" 2>/dev/null || true)"
+      ;;
+    claude-desktop)
+      case "$header" in
+        X-Weave-User-Email) value="$(json_get "$desktop_shim_config" '.user_email')" ;;
+        X-Weave-User-Name)  value="$(json_get "$desktop_shim_config" '.user_name')" ;;
+      esac
       ;;
   esac
   printf '%s' "$value"
@@ -6142,17 +6176,15 @@ install_slash_commands() {
   mkdir -p "$dst_dir"
 
   # force-model/unforce-model are router-intercepted prompt expansions for the
-  # command-capable clients. The router-off/on/status wrappers shell out to
-  # this installer to flip the *local* config, so they're Claude Code-only and
-  # need the install scope baked into the command (the .md can't discover it
-  # at invocation time). {{SCOPE}} is substituted accordingly. router-models
-  # (alias models) is in the same boat: it shells out to read this install's
-  # endpoint and key.
+  # command-capable clients. The router-off/on/status wrappers flip the *local*
+  # config, so they're Claude Code-only and need the install scope baked into
+  # the command (the .md can't discover it at invocation time). {{SCOPE}} is
+  # substituted accordingly.
   cmds=""
   while IFS= read -r cmd; do
     [ -f "$commands_src_dir/$cmd.md" ] || continue
     case ",$cmd," in
-      *,router-off,*|*,router-on,*|*,router-status,*|*,router-session,*|*,list-models,*|*,router-models,*|*,models,*)
+      *,router-off,*|*,router-on,*|*,router-status,*|*,router-session,*|*,router-help,*|*,list-models,*)
         [ "$target" = "claude" ] || continue ;;
     esac
     [ -n "$cmds" ] && cmds="$cmds "
@@ -6213,36 +6245,134 @@ EOF
   ok "Slash commands written to $dst_dir ($installed)"
 }
 
-# remove_retired_commands deletes the router-owned /beta wrapper an earlier
-# installer wrote, so an update drops the retired directive from the slash menu.
-# The wrapper is ours when its body, minus the legacy marker, is the shipped
-# body or its ownership sidecar still matches it; anything else is a user
-# command and stays. install/uninstall.sh carries the same shipped body.
+# retired_models_shipped_body prints the canonical unmarked body of the retired
+# /router-models or /models command (with {{SCOPE}} stripped to the user-scope
+# form) so retirement cleanup recognizes unmodified pre-sidecar installs without
+# touching customized or user-authored files.
+retired_models_shipped_body() {
+  local desc
+  if [ "$1" = "models" ]; then
+    desc="Alias for /router-models — list the models the Weave Router may route to, and turn them on or off."
+  else
+    desc="List the models the Weave Router may route to, and turn them on or off."
+  fi
+  cat <<EOF
+---
+description: $desc
+argument-hint: [model or provider to enable/disable]
+allowed-tools: Bash(npx:*)
+---
+
+Show me which models this installation lets the Weave Router pick from, and
+change that selection when I ask. This is the same list — and the same stored
+setting — as the checkboxes on the router dashboard's settings page.
+
+Start by running:
+
+\`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models --claude)\`
+
+That prints every deployed model grouped by provider, with \`[x]\` for models the
+router may pick and \`[ ]\` for models it may not. Present it back to me as a
+compact checklist in that same \`[x]\` / \`[ ]\` form, keeping the provider
+grouping and the exact model ids — I select models by id.
+
+Then:
+
+- If I named models or providers in \`\$ARGUMENTS\`, work out whether I want them
+  on or off from how I phrased it, and apply it with
+  \`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models enable <id>... --claude)\` or
+  \`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models disable <id>... --claude)\` (add
+  \`providers\` before \`enable\`/\`disable\` to switch a whole provider). Several
+  ids can go in one call. Then re-run the list and show me the result.
+- If I named nothing, stop after the list and ask which ones I want to change.
+  Don't change anything I didn't ask for.
+
+Other things I might ask for:
+
+- Rank models by preference:
+  \`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models prefer <id> <id>... --claude)\` (order
+  matters), or \`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models prefer clear --claude)\` to
+  drop the ranking.
+- Providers only: \`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models providers --claude)\`.
+
+If the command reports that this router doesn't expose model selection, that's
+a Weave-hosted router: model selection belongs to the whole organization there,
+so tell me to change it at https://app.weaveos.com/organization/settings/weave-router/models —
+don't try to work around it. Its listing carries no on/off state, so present it
+as a plain list; don't infer which models are enabled.
+
+Disabling a model takes effect on the router's next routing decision; no
+restart is needed.
+EOF
+}
+
+# remove_retired_commands deletes router-owned wrappers that earlier installers
+# wrote (/beta, /router-models, /models), so an update drops retired directives
+# from the slash menu while leaving any same-named user command untouched.
 remove_retired_commands() {
-  local commands_dir="$1" command_file ownership_file shipped_body installed
+  local commands_dir="$1" retired command_file ownership_file shipped_body installed is_ours
   [ -d "$commands_dir" ] || return 0
   if [ "$scope" = "project" ] || [ -n "$install_dir" ]; then
     refuse_if_symlink "$commands_dir"
   fi
-  command_file="$commands_dir/beta.md"
-  ownership_file="$command_file.weave-router"
-  [ -f "$command_file" ] || return 0
-  # Symlinked commands or ownership files are not safe for retirement cleanup.
-  if [ -L "$command_file" ] || [ -L "$ownership_file" ]; then
-    warn "Leaving symlinked $target command or ownership file at $command_file untouched."
+  for retired in beta router-models models; do
+    command_file="$commands_dir/$retired.md"
+    ownership_file="$command_file.weave-router"
+    [ -f "$command_file" ] || continue
+    # Symlinked commands or ownership files are not safe for retirement cleanup.
+    if [ -L "$command_file" ] || [ -L "$ownership_file" ]; then
+      warn "Leaving symlinked $target command or ownership file at $command_file untouched."
+      continue
+    fi
+    is_ours=0
+    if [ -f "$ownership_file" ]; then
+      if [ "$(sed -n '1p' "$ownership_file")" = "weave-router managed command: $retired" ] \
+         && [ "$(sed '1d' "$ownership_file")" = "$(cat "$command_file")" ]; then
+        is_ours=1
+      fi
+    elif grep -Fq "<!-- weave-router managed command: $retired -->" "$command_file"; then
+      is_ours=1
+    elif [ "$retired" = "beta" ]; then
+      # shellcheck disable=SC2016 # the shipped body holds a literal $ARGUMENTS
+      shipped_body="$(printf '%s\n' '---' 'description: Toggle beta HMM routing for this session.' '---' '' '/beta $ARGUMENTS')"
+      installed="$(sed '/^<!-- weave-router managed command: .* -->$/d' "$command_file")"
+      [ "$installed" = "$shipped_body" ] && is_ours=1
+    else
+      shipped_body="$(retired_models_shipped_body "$retired")"
+      installed="$(sed -E 's/--claude( --scope project| --dir [^)]+)\)/--claude)/g' "$command_file")"
+      [ "$installed" = "$shipped_body" ] && is_ours=1
+    fi
+    if [ "$is_ours" -eq 1 ]; then
+      rm -f "$command_file" "$ownership_file"
+      ok "Removed retired /$retired command from $commands_dir"
+    else
+      warn "A user-owned $target command exists at $command_file; leaving it untouched."
+    fi
+  done
+}
+
+# remove_retired_codex_skills deletes router-owned Codex skill directories that
+# earlier installers wrote (router-models), leaving user-owned skills untouched.
+remove_retired_codex_skills() {
+  local skills_dir="$1" retired="router-models" skill_dir skill_file
+  [ -d "$skills_dir" ] || return 0
+  if [ -L "$skills_dir" ]; then
+    warn "$skills_dir is a symlink; leaving retired Codex skills untouched."
     return 0
   fi
-  # shellcheck disable=SC2016 # the shipped body holds a literal $ARGUMENTS
-  shipped_body="$(printf '%s\n' '---' 'description: Toggle beta HMM routing for this session.' '---' '' '/beta $ARGUMENTS')"
-  installed="$(sed '/^<!-- weave-router managed command: .* -->$/d' "$command_file")"
-  if [ "$installed" = "$shipped_body" ] \
-     || { [ -f "$ownership_file" ] \
-          && [ "$(sed -n '1p' "$ownership_file")" = "weave-router managed command: beta" ] \
-          && [ "$(sed '1d' "$ownership_file")" = "$(cat "$command_file")" ]; }; then
-    rm -f "$command_file" "$ownership_file"
-    ok "Removed retired /beta command from $commands_dir"
-  else
-    warn "A user-owned $target command exists at $command_file; leaving it untouched."
+  skill_dir="$skills_dir/$retired"
+  skill_file="$skill_dir/SKILL.md"
+  [ -e "$skill_dir" ] || return 0
+  if [ -L "$skill_dir" ] || [ -L "$skill_file" ]; then
+    warn "Leaving symlinked Codex skill at $skill_dir untouched."
+    return 0
+  fi
+  if [ -f "$skill_file" ] && grep -Fq "<!-- weave-router managed $retired skill -->" "$skill_file"; then
+    rm -f "$skill_file"
+    rmdir "$skill_dir" 2>/dev/null || true
+    ok "Removed retired Codex \$$retired skill from $skills_dir"
+  elif [ -f "$skill_file" ]; then
+    warn "Leaving user-owned Codex skill at $skill_file untouched."
   fi
 }
 
@@ -6550,7 +6680,7 @@ rewrite_installed_key() {
   local key="$1"
   case "$target" in
     claude)   write_claude_settings "$key" ;;
-    codex)    write_codex_config "$codex_config_file" "$base_url" "$key" "$user_email" "$user_name" ;;
+    codex)    write_codex_config "$codex_config_file" "$base_url" "$key" "$user_email" "$user_name" "${codex_hide_weave_auto:-false}" ;;
     opencode) write_opencode_config "$opencode_config_file" "$base_url" "$key" "$user_email" "$user_name" ;;
     pi)
       write_pi_models_config "$pi_models_file" "$base_url" "$key" "$user_email" "$user_name"
@@ -6560,7 +6690,7 @@ rewrite_installed_key() {
     copilot) write_copilot_providers "$copilot_providers_file" "$base_url" "$key" "$user_email" "$user_name" ;;
     antigravity) write_antigravity_key "$key" ;;
     claude-desktop)
-      write_desktop_shim_config "$key"
+      write_desktop_shim_config "$key" "$user_email" "$user_name"
       start_desktop_shim_service
       ;;
   esac
@@ -6706,6 +6836,26 @@ print_next_steps() {
   esac
 }
 
+# print_installed_skills_onboarding summarizes the slash commands (Claude Code)
+# or skills (Codex) installed during onboarding so first-time users know what
+# they can run inside their client and how to view the full list.
+print_installed_skills_onboarding() {
+  local prefix="/" label="commands" client="Claude Code"
+  if [ "$target" = "codex" ]; then
+    prefix='$'
+    label="skills"
+    client="Codex"
+  fi
+  printf "\n"
+  printf "%sInstalled %s%s (run inside %s):\n" "$C_BOLD" "$label" "$C_RESET" "$client"
+  printf "  %-28s %s\n" "${prefix}router-help" "Show all router $label and dashboard link"
+  printf "  %-28s %s\n" "${prefix}router-status" "Check if routing is on/off and view session status"
+  printf "  %-28s %s\n" "${prefix}router-on / ${prefix}router-off" "Turn Weave Router on or off (takes effect next launch)"
+  printf "  %-28s %s\n" "${prefix}force-model <model> (${prefix}fm)" "Pin this session to a model (${prefix}unforce-model to clear)"
+  printf "  %-28s %s\n" "${prefix}list-models" "List models you can pin"
+  printf "  %-28s %s\n" "${prefix}router-feedback (${prefix}rf)" "Rate or report a routing decision (e.g. ${prefix}rf+ or ${prefix}rf- too slow)"
+}
+
 # finish_install closes a Claude Code or Codex run. Only a working first install
 # gets onboarding; a failed check or an update must not invite the user in.
 finish_install() {
@@ -6714,6 +6864,7 @@ finish_install() {
     [ "$scope" = "project" ] && flags="$flags --scope project"
     [ "$target" = "codex" ] && feedback="type \$rf <what happened> in Codex"
     print_next_steps
+    print_installed_skills_onboarding
     printf "\n"
     printf "  %-14s %s\n" "Check routing" "$pkg status $flags"
     printf "  %-14s %s\n" "Turn off" "$pkg off $flags"
@@ -7141,7 +7292,7 @@ command_outcome() {
     capture("(?:^|\n)\\[weave-router-command-v1\\]: <weave-router:(?<encoded>[A-Za-z0-9_-]{1,8192})>(?:\n|$)").encoded |
     gsub("-"; "+") | gsub("_"; "/") | @base64d | fromjson |
     select(.version == 1 and (.id | type == "string" and test("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"))) |
-    select(.command == "force_model" or .command == "router_session" or .command == "router_models" or .command == "router_feedback" or .command == "loop_stop") |
+    select(.command == "force_model" or .command == "router_session" or .command == "router_help" or .command == "list_models" or .command == "router_models" or .command == "router_feedback" or .command == "loop_stop") |
     select(.disposition == "accepted" or .disposition == "rejected") |
     select(.pin.transition == "unchanged" or
       (.command == "force_model" and .disposition == "accepted" and
@@ -7669,11 +7820,11 @@ install_codex_directive_script() {
 # `$skill` expansion and before any inference.
 #
 # Why this exists. The other directives ($fm, $ufm, $rf, $router-session,
-# a bare $router-models) are router state, and the router answers them itself
-# with no model turn. These four are not: they rewrite config.toml on this
-# machine, which a remote HTTP service cannot do. Left as skills they cost two
-# inference turns each -- one for the model to read the skill and decide to
-# exec, one to report the tool result.
+# $list-models) are router state, and the router answers them itself
+# with no model turn. These local toggles are not: they rewrite config.toml on
+# this machine (or print static help offline), which a remote HTTP service
+# cannot do. Left as skills they cost two inference turns each -- one for the
+# model to read the skill and decide to exec, one to report the tool result.
 #
 # The second reason matters more than the cost. $router-off and
 # $disable-routing are what you reach for when the router is slow, broken, or
@@ -7682,9 +7833,11 @@ install_codex_directive_script() {
 # hook runs locally before any network call, so it works when the router does
 # not.
 #
-# Scope: only the four local toggles. Everything the router can answer is
-# deliberately absent -- a hook that intercepted those would re-open the
-# duplicate-path problem #1257 closed.
+# Scope: only the four local toggles plus offline $router-help. Router-state
+# directives ($fm, $ufm, $rf, $router-session, $list-models) are deliberately
+# absent -- a hook that intercepted those would re-open the duplicate-path
+# problem #1257 closed. $router-help is the one static offline exception so
+# help works even when the router is off or unreachable.
 #
 # FAIL OPEN. Every unexpected condition -- no jq, no npx, a malformed payload,
 # a command that errors -- must let the prompt through untouched. A directive
@@ -7772,9 +7925,30 @@ esac
 
 # ---------- directive table ----------
 #
-# Local-config toggles only. router-on/off/status flip this install's
-# config.toml; disable-routing is `off` plus the reversal hint below.
+# Local-config toggles and offline help. router-on/off/status flip this
+# install's config.toml; disable-routing is `off` plus the reversal hint below;
+# router-help prints the help summary immediately with no network or model call.
 case "$verb" in
+  router-help)
+    help_text="$(cat <<'HELP_EOF'
+Weave Router: Automatically picks the best model for each turn across your connected subscriptions and providers.
+
+Commands:
+  $router-status              Check if routing is on/off and view session status
+  $router-on / $router-off    Turn Weave Router on or off (takes effect next launch)
+  $list-models                List models you can pin
+  $force-model <model> ($fm)  Pin this session to a model (optional :low/:medium/:high/:max)
+  $force-parent <model>       Pin only this parent thread while subagents route automatically
+  $unforce-model ($ufm)       Clear an active pin and resume automatic routing
+  $router-feedback ($rf)      Rate or report a routing decision (e.g. $rf+ or $rf- too slow)
+  $router-session             Show this session's ID
+  $router-help                Show this help summary
+
+Manage subscriptions and org model settings: https://app.weaveos.com/home/router/settings/subscriptions
+HELP_EOF
+)"
+    block "$help_text"
+    ;;
   router-on)       toggle="on" ;;
   router-off)      toggle="off" ;;
   router-status)   toggle="status" ;;
@@ -7926,6 +8100,17 @@ CODEX_TOGGLE_EOF
   ok "Codex local-toggle hook installed at $codex_directive_file"
 }
 
+codex_experiment_hide_setting() {
+  local models_user_email="$user_email"
+  models_api GET "/v1/display-settings" || return 0
+  printf '%s' "$models_http_body" | grep -Eq '"hide_weave_auto"[[:space:]]*:' || return 0
+  if printf '%s' "$models_http_body" | grep -Eq '"hide_weave_auto"[[:space:]]*:[[:space:]]*true'; then
+    printf 'true'
+  else
+    printf 'false'
+  fi
+}
+
 # The status hooks keep a blind experiment subject's Codex config off Weave
 # Auto, but an install that skipped them (existing hooks, no jq) never runs
 # them, so the install applies the same display setting once itself.
@@ -7951,10 +8136,12 @@ if [ "$target" = "codex" ]; then
   # toggles fall back to their skills -- so its outcome is read off the file,
   # not off an exit status.
   install_codex_directive_script
-  write_codex_config "$codex_config_file" "$base_url" "$api_key" "$user_email" "$user_name"
+  codex_hide_weave_auto="$(codex_experiment_hide_setting)"
+  write_codex_config "$codex_config_file" "$base_url" "$api_key" "$user_email" "$user_name" "${codex_hide_weave_auto:-false}"
   ok "Codex config written to $codex_config_file"
   remove_obsolete_codex_prompt_wrappers "$codex_dir/prompts"
   install_codex_prompt_skills
+  remove_retired_codex_skills "$codex_dir/skills"
   install_build_skill "$codex_dir/skills"
 
   # Project scope: ensure the per-teammate config (which holds the router key)
@@ -7969,7 +8156,8 @@ if [ "$target" = "codex" ]; then
       ".codex/weave-status.sh" \
       ".codex/weave-directive.sh" \
       ".codex/.weave-router-disabled" \
-      ".codex/.weave-auto-hidden"
+      ".codex/.weave-auto-hidden" \
+      ".codex/.weave-previous-model"
     do
       if [ ! -f "$gitignore" ] || ! grep -qxF "$entry" "$gitignore"; then
         append_gitignore_entry "$gitignore" "$entry"
@@ -8081,7 +8269,7 @@ EXT
 }
 
 write_desktop_shim_config() {
-  local key="$1" tmp
+  local key="$1" email="$2" user_name="$3" tmp
   tmp="$(mktemp "$desktop_shim_dir/config.json.XXXXXX")"
   chmod 600 "$tmp"
   jq -n \
@@ -8090,7 +8278,11 @@ write_desktop_shim_config() {
     --argjson port "$desktop_shim_port" \
     --arg cert "$desktop_shim_dir/leaf.pem" \
     --arg cert_key "$desktop_shim_dir/leaf-key.pem" \
-    '{listen_host: "127.0.0.1", listen_port: $port, router_base_url: $base, router_key: $key, cert_file: $cert, key_file: $cert_key}' >"$tmp"
+    --arg email "$email" \
+    --arg user_name "$user_name" \
+    '{listen_host: "127.0.0.1", listen_port: $port, router_base_url: $base, router_key: $key, cert_file: $cert, key_file: $cert_key}
+     | (if $email != "" then . + {user_email: $email} else . end)
+     | (if $user_name != "" then . + {user_name: $user_name} else . end)' >"$tmp"
   mv "$tmp" "$desktop_shim_config"
 }
 
@@ -8259,7 +8451,7 @@ if [ "$target" = "claude-desktop" ]; then
   fi
   cp "$desktop_shim_src" "$desktop_shim_dir/desktop-shim.js"
   write_desktop_shim_certs
-  write_desktop_shim_config "$api_key"
+  write_desktop_shim_config "$api_key" "$user_email" "$user_name"
   ok "Proxy config written to $desktop_shim_config"
   start_desktop_shim_service
   if wait_for_desktop_shim; then
@@ -8509,13 +8701,127 @@ weave_router_status_seats() {
     | "Your \(if .provider == "claude" then "Claude" else "Codex" end) seat: \($windows | join(" · ")) (as of \(.observed_at[11:16]) UTC)"' <<<"$body" 2>/dev/null
 }
 
+weave_router_run_bounded() {
+  local seconds="$1" out_file="$2"; shift 2
+  WEAVE_TOGGLE_TIMED_OUT=0
+
+  local had_monitor=0
+  case "$-" in *m*) had_monitor=1 ;; esac
+  set -m
+  "$@" >"$out_file" 2>&1 &
+  local pid=$!
+  [ "$had_monitor" -eq 1 ] || set +m
+
+  local waited=0
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ "$waited" -ge "$seconds" ]; then
+      WEAVE_TOGGLE_TIMED_OUT=1
+      kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null
+      sleep 1
+      kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null
+      wait "$pid" 2>/dev/null || true
+      return 0
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+  wait "$pid"
+}
+
+weave_router_toggle_claude() {
+  local toggle="$1"; shift
+  command -v npx >/dev/null 2>&1 || return 0
+  [ -n "${HOME:-}" ] || return 0
+
+  local timeout_default=45 weave_timeout weave_timeout_invalid=""
+  weave_timeout="${WEAVE_TOGGLE_TIMEOUT:-$timeout_default}"
+  case "$weave_timeout" in
+    ''|*[!0-9]*|0) weave_timeout_invalid=1 ;;
+    *) [ "${#weave_timeout}" -gt 4 ] && weave_timeout_invalid=1 ;;
+  esac
+  if [ -n "$weave_timeout_invalid" ]; then
+    weave_timeout="$timeout_default"
+  fi
+
+  local session_dir="$PWD" out_file status=0 output=""
+  cd "$HOME" 2>/dev/null || return 0
+  out_file="$(mktemp -t weave-claude-toggle.XXXXXX)" || return 0
+  # shellcheck disable=SC2064
+  trap "rm -f '$out_file'" RETURN
+
+  WEAVE_TOGGLE_TIMED_OUT=0
+  # shellcheck disable=SC2016
+  weave_router_run_bounded "$weave_timeout" "$out_file" \
+    env NPM_CONFIG_UPDATE_NOTIFIER=false WEAVE_SESSION_DIR="$session_dir" \
+    npx --prefix "$HOME" --ignore-scripts --package @weave-os/router@latest -y -- \
+    sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router "$toggle" --claude "$@" \
+    || status=$?
+
+  if [ "$WEAVE_TOGGLE_TIMED_OUT" -eq 1 ]; then
+    jq -n --arg reason "weave-router $toggle --claude timed out; check your connection and try again." '{continue: false, stopReason: $reason, suppressOutput: true}'
+    return 0
+  fi
+
+  output="$(cat "$out_file" 2>/dev/null || true)"
+  output="$(printf '%s' "$output" | sed -e $'s/\x1b\\[[0-9;]*m//g')"
+  [ -n "$output" ] || output="weave-router $toggle --claude exited with status $status."
+
+  if [ "$status" -eq 0 ]; then
+    output="$output"$'\n\n'"Takes effect on your next Claude Code launch: Claude Code reads its router setting at startup, so fully quit and reopen Claude Code."
+  fi
+  jq -n --arg reason "$output" '{continue: false, stopReason: $reason, suppressOutput: true}'
+}
+
+weave_router_help_text() {
+  cat <<'HELP_EOF'
+✦ **Weave Router** → Automatically picks the best model for each turn across your connected subscriptions and providers.
+
+Commands:
+  /router-status              Check if routing is on/off and view session status
+  /router-on / /router-off    Turn Weave Router on or off (takes effect next launch)
+  /list-models                List models you can pin
+  /force-model <model> (/fm)  Pin this session to a model (optional :low/:medium/:high/:max)
+  /force-parent <model>       Pin only this parent thread while subagents route automatically
+  /unforce-model (/ufm)       Clear an active pin and resume automatic routing
+  /router-feedback (/rf)      Rate or report a routing decision (e.g. /rf+ or /rf- too slow)
+  /router-session             Show this session's ID and dashboard link
+  /router-help                Show this help summary
+
+Manage subscriptions and org model settings: https://app.weaveos.com/home/router/settings/subscriptions
+HELP_EOF
+}
+
 weave_router_status_hook() {
   command -v jq >/dev/null 2>&1 || return 0
-  local payload prompt session line="" root report scope_suffix="" seats=""
+  local payload prompt trimmed session line="" root report scope_suffix="" seats=""
   [ "$#" -eq 0 ] || scope_suffix="$(printf ' %q' "$@")"
   payload="$(cat)"
   prompt="$(jq -r '.prompt // empty' <<<"$payload" 2>/dev/null)" || return 0
-  [[ "$prompt" =~ ^[[:space:]]*/router-status[[:space:]]*$ ]] || return 0
+  trimmed="$(printf '%s' "$prompt" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+  case "$trimmed" in
+    /router-help)
+      jq -n --arg reason "$(weave_router_help_text)" '{continue: false, stopReason: $reason, suppressOutput: true}'
+      return 0
+      ;;
+    /router-on)
+      weave_router_toggle_claude on "$@"
+      return 0
+      ;;
+    /router-off)
+      weave_router_toggle_claude off "$@"
+      return 0
+      ;;
+    /router-session)
+      session="$(jq -r '.session_id // empty' <<<"$payload" 2>/dev/null)" || session=""
+      if [[ "$session" =~ ^[A-Za-z0-9._-]{1,128}$ ]]; then
+        report="✦ **Weave Router** → session id: \`${session}\` · open it at https://app.weaveos.com/home/router/sessions/${session} · quote it in support requests; \`/router-feedback\` attaches feedback to this session"
+        jq -n --arg reason "$report" '{continue: false, stopReason: $reason, suppressOutput: true}'
+      fi
+      return 0
+      ;;
+    /router-status) ;;
+    *) return 0 ;;
+  esac
   if [[ "${ANTHROPIC_BASE_URL:-}" == https://api.anthropic.com* ]]; then
     report="Weave Router is off: Claude Code talks to Anthropic directly. Turn it back on with /router-on."
   elif [[ -n "${ANTHROPIC_BASE_URL:-}" && "${ANTHROPIC_CUSTOM_HEADERS:-}" == *"X-Weave-Router-Key:"* ]]; then
@@ -9248,6 +9554,7 @@ prices='{
     "gpt-6.1-terra":                         0.001,
     "gpt-6.2-astra":                         0.008,
     "gpt-6.2-sol":                           0.002,
+    "gpt-6.3-astra":                         0.008,
     "grok-4.20":                             0.00125,
     "grok-4.5":                              0.002,
     "grok-4.6":                              0.002,
@@ -9282,6 +9589,7 @@ prices='{
     "qwen/qwen3.8-flash":                    0.000113,
     "qwen/qwen3.8-max":                      0.002,
     "qwen/qwen4-max":                        0.001413,
+    "tencent/hy4-flash":                     0.00007,
     "xiaomi/mimo-v2.5-pro":                  0.001,
     "xiaomi/mimo-v2.6-flash":                0.00013,
     "xiaomi/mimo-v2.6-pro":                  0.000435,
@@ -9367,6 +9675,7 @@ prices='{
     "gpt-6.1-terra":                         0.005,
     "gpt-6.2-astra":                         0.04,
     "gpt-6.2-sol":                           0.01,
+    "gpt-6.3-astra":                         0.04,
     "grok-4.20":                             0.0025,
     "grok-4.5":                              0.006,
     "grok-4.6":                              0.006,
@@ -9401,6 +9710,7 @@ prices='{
     "qwen/qwen3.8-flash":                    0.000382,
     "qwen/qwen3.8-max":                      0.006,
     "qwen/qwen4-max":                        0.00424,
+    "tencent/hy4-flash":                     0.00028,
     "xiaomi/mimo-v2.5-pro":                  0.003,
     "xiaomi/mimo-v2.6-flash":                0.00028,
     "xiaomi/mimo-v2.6-pro":                  0.00087,
@@ -9486,6 +9796,7 @@ prices='{
     "gpt-6.1-terra":                         0.05,
     "gpt-6.2-astra":                         0.05,
     "gpt-6.2-sol":                           0.05,
+    "gpt-6.3-astra":                         0.05,
     "grok-4.20":                             0.16,
     "grok-4.5":                              0.15,
     "grok-4.6":                              0.25,
@@ -9520,6 +9831,7 @@ prices='{
     "qwen/qwen3.8-flash":                    0.12477876106194691,
     "qwen/qwen3.8-max":                      0.125,
     "qwen/qwen4-max":                        0.05024769992922859,
+    "tencent/hy4-flash":                     0.04285714285714286,
     "xiaomi/mimo-v2.5-pro":                  0.1,
     "xiaomi/mimo-v2.6-flash":                0.015384615384615385,
     "xiaomi/mimo-v2.6-pro":                  0.008275862068965517,
@@ -9576,7 +9888,7 @@ weave_transcript_fold='
   def model: type == "string" and test("^[A-Za-z0-9._:/-]{1,128}$");
   def valid_command_outcome:
     try (.version == 1 and (.id | type == "string" and test("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"))
-      and (.command | IN("force_model", "router_session", "router_models", "router_feedback", "loop_stop"))
+      and (.command | IN("force_model", "router_session", "router_help", "list_models", "router_models", "router_feedback", "loop_stop"))
       and (.disposition | IN("accepted", "rejected"))
       and (.pin.transition | IN("unchanged", "applied", "cleared"))
       and (if .pin.transition == "unchanged" then true else

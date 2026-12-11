@@ -22,7 +22,6 @@ import (
 	"weave-os/router/internal/anthropicfederation"
 	"weave-os/router/internal/api/admin"
 	"weave-os/router/internal/auth"
-	"weave-os/router/internal/billing"
 	"weave-os/router/internal/config"
 	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/credentials"
@@ -193,29 +192,7 @@ func main() {
 	anthropicPassthroughEligible := false
 	openaiPassthroughEligible := false
 
-	var billingSvc *billing.Service
-	if deploymentMode == server.DeploymentModeManaged {
-		byokFeeRate := parseEnvFloat("BYOK_FEE_RATE", billing.DefaultByokFeeRate)
-		billingRepo := postgres.NewBillingRepo(pool)
-		bootCtx, bootCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		tablesExist, billingCheckErr := billingRepo.BillingTablesExist(bootCtx)
-		bootCancel()
-		switch {
-		case billingCheckErr != nil:
-			logger.Warn("Boot billing health check errored; defaulting to billing-enabled in managed mode", "err", billingCheckErr)
-			billingSvc = billing.NewService(billingRepo).WithByokFeeRate(byokFeeRate)
-		case !tablesExist:
-			logger.Warn("Billing tables missing from router schema; staying in BYOK-only mode. Apply db migration 0006_credit_billing to enable billing.")
-		default:
-			billingSvc = billing.NewService(billingRepo).WithByokFeeRate(byokFeeRate)
-			logger.Info("Router billing enabled", "min_balance_usd_micros", billing.MinBalanceMicros, "byok_fee_rate", byokFeeRate)
-		}
-	}
-
-	if billingSvc != nil {
-		billingSvc.WithInternalTestPrepaid(servingpostgres.NewInternalTestBook(pool))
-		billingSvc.WithDelegatedSpend(postgres.NewBillingRepo(pool))
-	}
+	billingSvc := configureBilling(deploymentMode, logger, pool)
 	byokOnly := deploymentMode == server.DeploymentModeManaged && billingSvc == nil
 
 	anthropicKey := ""

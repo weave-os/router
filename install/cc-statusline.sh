@@ -53,13 +53,127 @@ weave_router_status_seats() {
     | "Your \(if .provider == "claude" then "Claude" else "Codex" end) seat: \($windows | join(" · ")) (as of \(.observed_at[11:16]) UTC)"' <<<"$body" 2>/dev/null
 }
 
+weave_router_run_bounded() {
+  local seconds="$1" out_file="$2"; shift 2
+  WEAVE_TOGGLE_TIMED_OUT=0
+
+  local had_monitor=0
+  case "$-" in *m*) had_monitor=1 ;; esac
+  set -m
+  "$@" >"$out_file" 2>&1 &
+  local pid=$!
+  [ "$had_monitor" -eq 1 ] || set +m
+
+  local waited=0
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ "$waited" -ge "$seconds" ]; then
+      WEAVE_TOGGLE_TIMED_OUT=1
+      kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null
+      sleep 1
+      kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null
+      wait "$pid" 2>/dev/null || true
+      return 0
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+  wait "$pid"
+}
+
+weave_router_toggle_claude() {
+  local toggle="$1"; shift
+  command -v npx >/dev/null 2>&1 || return 0
+  [ -n "${HOME:-}" ] || return 0
+
+  local timeout_default=45 weave_timeout weave_timeout_invalid=""
+  weave_timeout="${WEAVE_TOGGLE_TIMEOUT:-$timeout_default}"
+  case "$weave_timeout" in
+    ''|*[!0-9]*|0) weave_timeout_invalid=1 ;;
+    *) [ "${#weave_timeout}" -gt 4 ] && weave_timeout_invalid=1 ;;
+  esac
+  if [ -n "$weave_timeout_invalid" ]; then
+    weave_timeout="$timeout_default"
+  fi
+
+  local session_dir="$PWD" out_file status=0 output=""
+  cd "$HOME" 2>/dev/null || return 0
+  out_file="$(mktemp -t weave-claude-toggle.XXXXXX)" || return 0
+  # shellcheck disable=SC2064
+  trap "rm -f '$out_file'" RETURN
+
+  WEAVE_TOGGLE_TIMED_OUT=0
+  # shellcheck disable=SC2016
+  weave_router_run_bounded "$weave_timeout" "$out_file" \
+    env NPM_CONFIG_UPDATE_NOTIFIER=false WEAVE_SESSION_DIR="$session_dir" \
+    npx --prefix "$HOME" --ignore-scripts --package @weave-os/router@latest -y -- \
+    sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router "$toggle" --claude "$@" \
+    || status=$?
+
+  if [ "$WEAVE_TOGGLE_TIMED_OUT" -eq 1 ]; then
+    jq -n --arg reason "weave-router $toggle --claude timed out; check your connection and try again." '{continue: false, stopReason: $reason, suppressOutput: true}'
+    return 0
+  fi
+
+  output="$(cat "$out_file" 2>/dev/null || true)"
+  output="$(printf '%s' "$output" | sed -e $'s/\x1b\\[[0-9;]*m//g')"
+  [ -n "$output" ] || output="weave-router $toggle --claude exited with status $status."
+
+  if [ "$status" -eq 0 ]; then
+    output="$output"$'\n\n'"Takes effect on your next Claude Code launch: Claude Code reads its router setting at startup, so fully quit and reopen Claude Code."
+  fi
+  jq -n --arg reason "$output" '{continue: false, stopReason: $reason, suppressOutput: true}'
+}
+
+weave_router_help_text() {
+  cat <<'HELP_EOF'
+✦ **Weave Router** → Automatically picks the best model for each turn across your connected subscriptions and providers.
+
+Commands:
+  /router-status              Check if routing is on/off and view session status
+  /router-on / /router-off    Turn Weave Router on or off (takes effect next launch)
+  /list-models                List models you can pin
+  /force-model <model> (/fm)  Pin this session to a model (optional :low/:medium/:high/:max)
+  /force-parent <model>       Pin only this parent thread while subagents route automatically
+  /unforce-model (/ufm)       Clear an active pin and resume automatic routing
+  /router-feedback (/rf)      Rate or report a routing decision (e.g. /rf+ or /rf- too slow)
+  /router-session             Show this session's ID and dashboard link
+  /router-help                Show this help summary
+
+Manage subscriptions and org model settings: https://app.weaveos.com/home/router/settings/subscriptions
+HELP_EOF
+}
+
 weave_router_status_hook() {
   command -v jq >/dev/null 2>&1 || return 0
-  local payload prompt session line="" root report scope_suffix="" seats=""
+  local payload prompt trimmed session line="" root report scope_suffix="" seats=""
   [ "$#" -eq 0 ] || scope_suffix="$(printf ' %q' "$@")"
   payload="$(cat)"
   prompt="$(jq -r '.prompt // empty' <<<"$payload" 2>/dev/null)" || return 0
-  [[ "$prompt" =~ ^[[:space:]]*/router-status[[:space:]]*$ ]] || return 0
+  trimmed="$(printf '%s' "$prompt" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+  case "$trimmed" in
+    /router-help)
+      jq -n --arg reason "$(weave_router_help_text)" '{continue: false, stopReason: $reason, suppressOutput: true}'
+      return 0
+      ;;
+    /router-on)
+      weave_router_toggle_claude on "$@"
+      return 0
+      ;;
+    /router-off)
+      weave_router_toggle_claude off "$@"
+      return 0
+      ;;
+    /router-session)
+      session="$(jq -r '.session_id // empty' <<<"$payload" 2>/dev/null)" || session=""
+      if [[ "$session" =~ ^[A-Za-z0-9._-]{1,128}$ ]]; then
+        report="✦ **Weave Router** → session id: \`${session}\` · open it at https://app.weaveos.com/home/router/sessions/${session} · quote it in support requests; \`/router-feedback\` attaches feedback to this session"
+        jq -n --arg reason "$report" '{continue: false, stopReason: $reason, suppressOutput: true}'
+      fi
+      return 0
+      ;;
+    /router-status) ;;
+    *) return 0 ;;
+  esac
   if [[ "${ANTHROPIC_BASE_URL:-}" == https://api.anthropic.com* ]]; then
     report="Weave Router is off: Claude Code talks to Anthropic directly. Turn it back on with /router-on."
   elif [[ -n "${ANTHROPIC_BASE_URL:-}" && "${ANTHROPIC_CUSTOM_HEADERS:-}" == *"X-Weave-Router-Key:"* ]]; then
@@ -792,6 +906,7 @@ prices='{
     "gpt-6.1-terra":                         0.001,
     "gpt-6.2-astra":                         0.008,
     "gpt-6.2-sol":                           0.002,
+    "gpt-6.3-astra":                         0.008,
     "grok-4.20":                             0.00125,
     "grok-4.5":                              0.002,
     "grok-4.6":                              0.002,
@@ -826,6 +941,7 @@ prices='{
     "qwen/qwen3.8-flash":                    0.000113,
     "qwen/qwen3.8-max":                      0.002,
     "qwen/qwen4-max":                        0.001413,
+    "tencent/hy4-flash":                     0.00007,
     "xiaomi/mimo-v2.5-pro":                  0.001,
     "xiaomi/mimo-v2.6-flash":                0.00013,
     "xiaomi/mimo-v2.6-pro":                  0.000435,
@@ -911,6 +1027,7 @@ prices='{
     "gpt-6.1-terra":                         0.005,
     "gpt-6.2-astra":                         0.04,
     "gpt-6.2-sol":                           0.01,
+    "gpt-6.3-astra":                         0.04,
     "grok-4.20":                             0.0025,
     "grok-4.5":                              0.006,
     "grok-4.6":                              0.006,
@@ -945,6 +1062,7 @@ prices='{
     "qwen/qwen3.8-flash":                    0.000382,
     "qwen/qwen3.8-max":                      0.006,
     "qwen/qwen4-max":                        0.00424,
+    "tencent/hy4-flash":                     0.00028,
     "xiaomi/mimo-v2.5-pro":                  0.003,
     "xiaomi/mimo-v2.6-flash":                0.00028,
     "xiaomi/mimo-v2.6-pro":                  0.00087,
@@ -1030,6 +1148,7 @@ prices='{
     "gpt-6.1-terra":                         0.05,
     "gpt-6.2-astra":                         0.05,
     "gpt-6.2-sol":                           0.05,
+    "gpt-6.3-astra":                         0.05,
     "grok-4.20":                             0.16,
     "grok-4.5":                              0.15,
     "grok-4.6":                              0.25,
@@ -1064,6 +1183,7 @@ prices='{
     "qwen/qwen3.8-flash":                    0.12477876106194691,
     "qwen/qwen3.8-max":                      0.125,
     "qwen/qwen4-max":                        0.05024769992922859,
+    "tencent/hy4-flash":                     0.04285714285714286,
     "xiaomi/mimo-v2.5-pro":                  0.1,
     "xiaomi/mimo-v2.6-flash":                0.015384615384615385,
     "xiaomi/mimo-v2.6-pro":                  0.008275862068965517,
@@ -1120,7 +1240,7 @@ weave_transcript_fold='
   def model: type == "string" and test("^[A-Za-z0-9._:/-]{1,128}$");
   def valid_command_outcome:
     try (.version == 1 and (.id | type == "string" and test("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"))
-      and (.command | IN("force_model", "router_session", "router_models", "router_feedback", "loop_stop"))
+      and (.command | IN("force_model", "router_session", "router_help", "list_models", "router_models", "router_feedback", "loop_stop"))
       and (.disposition | IN("accepted", "rejected"))
       and (.pin.transition | IN("unchanged", "applied", "cleared"))
       and (if .pin.transition == "unchanged" then true else

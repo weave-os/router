@@ -550,7 +550,9 @@ strips BYOK keys so a stored key can't spend against a deployment that bills
 prepaid credits. Once enabled, a BYOK turn debits no inference cost (the
 customer paid their own provider). A platform fee can be charged on top,
 recorded as a separate `byok_fee` ledger row: set `BYOK_FEE_RATE` to a
-fraction of upstream cost (e.g. `0.05` for 5%). The default is `0` — no
+finite fraction of upstream cost between `0` and `1` (100%), inclusive. For
+example, `0.05` charges 5%. Invalid or out-of-range values prevent managed
+startup. The default is `0` — no
 fee, and no `byok_fee` row is written. A turn the organization cannot pay
 for (credits depleted or a spend cap reached) still serves on the customer's
 own key at a zero rate. With a rate above zero the organization cannot pay
@@ -1184,8 +1186,7 @@ displaces every other provider instead.
 From a terminal, `npx @weave-os/router models` lists every deployed
 model with its on/off state and `models enable` / `models disable` edit it,
 reading the endpoint and key from the Claude Code (or else Codex) install already on disk.
-Claude Code gets the same thing as `/router-models` (alias `/models`). While
-either env var is set the CLI surfaces the 403 verbatim rather than pretending
+While either env var is set the CLI surfaces the 403 verbatim rather than pretending
 the edit landed. See [install/README.md](../install/README.md#choosing-which-models-the-router-may-pick).
 
 Exclusions are authoritative, not a preference. An excluded provider is
@@ -1212,8 +1213,7 @@ automatic routing. Each replica serves it from a snapshot refreshed every
 minute, so an edit takes up to that long to reach every replica. A failed
 refresh keeps the previous snapshot, and a replica whose first read fails
 excludes nothing rather than refusing traffic. These are soft exclusions: the
-router never picks such a model, but an explicit force still serves it, and
-`/router-models` marks it separately from hard exclusions. A model whose
+router never picks such a model, but an explicit force still serves it. A model whose
 overload circuit is open joins the same soft set.
 
 ### Request-scoped model subset (`x-weave-allowed-models`)
