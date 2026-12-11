@@ -220,4 +220,35 @@ func TestKeySetUntrustedDiscoveryEvictsCachedKeysPermanently(t *testing.T) {
 		_, err = keys.VerificationKey(context.Background(), issuer.server.URL, "k1")
 		require.ErrorIs(t, err, oidcjwks.ErrFetch, "a later transient outage must not resurrect a rejected issuer's cached keys")
 	})
+
+	t.Run("does not fall back to an evicted key when the cache entry is dropped concurrently", func(t *testing.T) {
+		issuer := newIssuerServer(t)
+		issuer.publish(t, "k1")
+		now := time.Date(2026, 5, 5, 0, 0, 0, 0, time.UTC)
+		armed := false
+		var keys *oidcjwks.KeySet
+		clock := func() time.Time {
+			if armed {
+				// Simulate another caller racing between this call's cache snapshot
+				// and its last-good fallback: discovery turns untrusted and evicts
+				// k.sets[issuerURL], then a transient outage overwrites
+				// k.failures[issuerURL] with a non-untrusted ErrFetch.
+				armed = false
+				issuer.issuerName = "https://someone-else.example"
+				now = now.Add(oidcjwks.DefaultTTL + time.Second)
+				_, _ = keys.VerificationKey(context.Background(), issuer.server.URL, "k1")
+				issuer.failing.Store(true)
+				now = now.Add(2 * time.Minute)
+				_, _ = keys.VerificationKey(context.Background(), issuer.server.URL, "k1")
+			}
+			return now
+		}
+		keys = oidcjwks.New(issuer.server.Client(), clock)
+		_, err := keys.VerificationKey(context.Background(), issuer.server.URL, "k1")
+		require.NoError(t, err)
+
+		armed = true
+		_, err = keys.VerificationKey(context.Background(), issuer.server.URL, "k1")
+		require.ErrorIs(t, err, oidcjwks.ErrFetch, "a caller must not fall back to a cached set evicted by a concurrent untrusted refresh")
+	})
 }
