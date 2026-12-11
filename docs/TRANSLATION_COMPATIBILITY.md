@@ -60,9 +60,11 @@ rules; each is pinned by a translate unit test that fails when it is broken.
 
 - A stream succeeds only on an explicit upstream terminal (finish reason or
   `[DONE]`); toward an Anthropic client, an OpenAI-shaped `error` frame or
-  `finish_reason: "error"` fails the stream as an upstream error instead. EOF
-  before any output defers to failover; EOF after output emits an error event
-  instead of a clean `end_turn`.
+  `finish_reason: "error"` is an upstream failure instead: before any output
+  it is returned as an upstream error that can fail over, after output the
+  client receives an Anthropic `error` event. EOF before any output defers to
+  failover; EOF after output emits an error event instead of a clean
+  `end_turn`.
 - An upstream error status that arrives after the SSE prelude is committed is
   surfaced as an Anthropic `error` event (429 `rate_limit_error`, 503
   `overloaded_error`, other 4xx `invalid_request_error`, else `api_error`).
