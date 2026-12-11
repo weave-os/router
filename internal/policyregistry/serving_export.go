@@ -72,10 +72,18 @@ type SelfHostedRouterEnv struct {
 	SelectionSetGeneration  string        `json:"ROUTER_SERVING_SELECTION_SET_GENERATION"`
 }
 
+type SelfHostedRouterProvenance struct {
+	ImageDigest      string    `json:"image_digest"`
+	RouterRevision   string    `json:"router_revision"`
+	WeaveRevision    string    `json:"weave_revision"`
+	BuildAttestation ObjectRef `json:"build_attestation"`
+}
+
 type SelfHostedRouterExport struct {
-	ImageDigest  string `json:"image_digest"`
-	Rebound      bool   `json:"rebound"`
-	RebindReason string `json:"rebind_reason,omitempty"`
+	ImageDigest  string                      `json:"image_digest"`
+	Rebound      bool                        `json:"rebound"`
+	RebindReason string                      `json:"rebind_reason,omitempty"`
+	ReboundFrom  *SelfHostedRouterProvenance `json:"rebound_from,omitempty"`
 }
 
 type SelfHostedClassifierExport struct {
@@ -277,6 +285,7 @@ func selfHostedCandidatePayload(pinned selfHostedPinnedObjects, request SelfHost
 	}
 	candidate := pinned.candidate
 	candidate.RouterImageDigest = request.Worker.ImageDigest
+	candidate.Provenance = ServingProvenance{}
 	payload, err := CanonicalBytes(candidate)
 	if err != nil {
 		return nil, false, fmt.Errorf("encode re-bound router candidate: %w", err)
@@ -428,10 +437,17 @@ func rebindReason(copied selfHostedCopied, pinned selfHostedPinnedObjects) strin
 func selfHostedExportDocument(request SelfHostedExportRequest, activation selfHostedActivationSource, pinned selfHostedPinnedObjects, copied selfHostedCopied, bound selfHostedBoundRefs) SelfHostedExport {
 	worker := request.Worker
 	primary := pinned.release.Variants[policy.ClassifierVariantPrimary]
+	router := SelfHostedRouterExport{
+		ImageDigest: worker.ImageDigest, Rebound: copied.routerRebound, RebindReason: routerRebindReason(request, pinned, copied),
+	}
+	if copied.routerRebound {
+		router.ReboundFrom = &SelfHostedRouterProvenance{
+			ImageDigest: pinned.candidate.RouterImageDigest, RouterRevision: pinned.candidate.Provenance.RouterRevision,
+			WeaveRevision: pinned.candidate.Provenance.WeaveRevision, BuildAttestation: pinned.candidate.Provenance.BuildAttestation,
+		}
+	}
 	return SelfHostedExport{
-		Router: SelfHostedRouterExport{
-			ImageDigest: worker.ImageDigest, Rebound: copied.routerRebound, RebindReason: routerRebindReason(request, pinned, copied),
-		},
+		Router: router,
 		RouterEnv: SelfHostedRouterEnv{
 			Target: request.Target, Project: worker.Project, Region: worker.Region, Revision: worker.Revision, ImageDigest: worker.ImageDigest,
 			ConfigurationURI: bound.configurationRef.URI, ConfigurationSHA256: bound.configurationRef.SHA256, ConfigurationGeneration: fmt.Sprint(bound.configurationRef.Generation),

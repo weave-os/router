@@ -270,6 +270,14 @@ func TestExportSelfHostedRebindsCandidateRouterImageWhenExplicitlyAllowed(t *tes
 	require.Equal(t, replacement, exported.RouterEnv.ImageDigest)
 	require.Contains(t, exported.Router.RebindReason, hmmstub.ServingImageDigest)
 	require.Contains(t, exported.Router.RebindReason, replacement)
+	require.NotNil(t, exported.Router.ReboundFrom)
+	require.Equal(t, hmmstub.ServingImageDigest, exported.Router.ReboundFrom.ImageDigest)
+	require.Equal(t, strings.Repeat("0", 40), exported.Router.ReboundFrom.RouterRevision)
+	require.Equal(t, strings.Repeat("0", 40), exported.Router.ReboundFrom.WeaveRevision)
+	managedAttestationSHA := policyregistry.Digest([]byte("hmm-stub-router-build"))
+	require.Equal(t, policyregistry.ObjectRef{
+		URI: hmmstub.RegistryRoot + "/artifacts/" + managedAttestationSHA + ".json", SHA256: managedAttestationSHA, Generation: 1,
+	}, exported.Router.ReboundFrom.BuildAttestation)
 
 	selectionBytes, err := os.ReadFile(filepath.Join(dir, exported.ClassifierEnv.SelectionPath))
 	require.NoError(t, err)
@@ -283,6 +291,10 @@ func TestExportSelfHostedRebindsCandidateRouterImageWhenExplicitlyAllowed(t *tes
 	require.NoError(t, err)
 	candidate := mustAs[*policyregistry.CandidateV3](t, manifest)
 	require.Equal(t, replacement, candidate.RouterImageDigest)
+	require.Empty(t, candidate.Provenance.RouterRevision)
+	require.Empty(t, candidate.Provenance.WeaveRevision)
+	require.Equal(t, policyregistry.ObjectRef{}, candidate.Provenance.BuildAttestation)
+	require.NoError(t, candidate.Validate(store.RootURI()))
 	require.Equal(t, selection.Code.Candidate.SHA256, policyregistry.Digest(candidateBytes))
 
 	worker, selectionRef := exportedWorker(exported)

@@ -183,6 +183,9 @@ func (c CandidateV3) Validate(root string) error {
 	if !slices.IsSorted(c.Requirements.SupportedAPIMajors) || len(slices.Compact(slices.Clone(c.Requirements.SupportedAPIMajors))) != len(c.Requirements.SupportedAPIMajors) {
 		return errors.New("supported_api_majors must be sorted and unique")
 	}
+	if root == SelfHostedServingRoot && c.Provenance == (ServingProvenance{}) {
+		return nil
+	}
 	return c.Provenance.validate()
 }
 

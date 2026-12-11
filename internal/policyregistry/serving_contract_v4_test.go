@@ -182,6 +182,10 @@ func TestCandidateV3AndSelectionSetV4KeepPhysicalClassifierOutOfTargetSet(t *tes
 	selectionSet.Profiles = map[string]PolicyObject{}
 	selectionSet.Classifier.EnabledVariants = []policy.ClassifierVariantID{policy.ClassifierVariantQwen, policy.ClassifierVariantPrimary}
 	require.ErrorContains(t, selectionSet.Validate(classifierContractRegistryRoot), "sorted and unique")
+
+	candidate.Provenance = ServingProvenance{}
+	require.ErrorContains(t, candidate.Validate(classifierContractRegistryRoot), "source revisions")
+	require.NoError(t, candidate.Validate(SelfHostedServingRoot))
 }
 
 func objectReferenceForTest(t *testing.T, kind ServingKind, manifest ServingManifest) ObjectRef {
