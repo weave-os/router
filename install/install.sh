@@ -6136,8 +6136,13 @@ install_slash_commands() {
   done
   [ -n "$commands_src_dir" ] || return 0
 
+  # Slash commands are optional: in project scope a symlinked commands dir
+  # skips them rather than aborting before the .gitignore update.
   if [ "$scope" = "project" ] || [ -n "$install_dir" ]; then
-    refuse_if_symlink "$dst_dir"
+    if [ -L "$dst_dir" ]; then
+      warn "$dst_dir is a symlink (-> $(readlink "$dst_dir")); skipped the slash commands. Run without the link to install them."
+      return 0
+    fi
   fi
   mkdir -p "$dst_dir"
 
@@ -6221,8 +6226,14 @@ EOF
 remove_retired_commands() {
   local commands_dir="$1" command_file ownership_file shipped_body installed
   [ -d "$commands_dir" ] || return 0
+  # Deletion must never follow a link out of the project, but in project scope
+  # a symlinked dir only skips this cleanup — refusing would abort the whole
+  # install around it.
   if [ "$scope" = "project" ] || [ -n "$install_dir" ]; then
-    refuse_if_symlink "$commands_dir"
+    if [ -L "$commands_dir" ]; then
+      warn "$commands_dir is a symlink (-> $(readlink "$commands_dir")); skipped the retired-command cleanup."
+      return 0
+    fi
   fi
   command_file="$commands_dir/beta.md"
   ownership_file="$command_file.weave-router"
@@ -6297,8 +6308,14 @@ remove_obsolete_codex_prompt_wrappers() {
   done
   [ -n "$commands_src_dir" ] || return 0
 
+  # Deletion must never follow a link out of the project, but in project scope
+  # a symlinked dir only skips this cleanup — refusing would abort the whole
+  # install around it.
   if [ "$scope" = "project" ] || [ -n "$install_dir" ]; then
-    refuse_if_symlink "$dst_dir"
+    if [ -L "$dst_dir" ]; then
+      warn "$dst_dir is a symlink (-> $(readlink "$dst_dir")); skipped the obsolete prompt cleanup."
+      return 0
+    fi
   fi
 
   while IFS= read -r cmd; do
@@ -6308,9 +6325,6 @@ remove_obsolete_codex_prompt_wrappers() {
       continue
     fi
     [ -L "$dst" ] && continue
-    if [ "$scope" = "project" ] || [ -n "$install_dir" ]; then
-      refuse_if_symlink "$dst"
-    fi
     cmp -s "$src" "$dst" && rm -f "$dst"
   done <<EOF
 $(weave_registry_names codex)
@@ -6329,7 +6343,19 @@ EOF
 # A name with no SKILL.md is skipped: an alias may exist for the Claude command
 # surface without a Codex skill behind it (registry_test.sh pins which ones do).
 install_codex_prompt_skills() {
-  local canonical candidate skill_src dst_dir dst_file emit_src emit_dst scope_args body
+  local canonical candidate skill_src dst_dir dst_file emit_src emit_dst scope_args body link emit_skipped
+  # Codex skills are optional (see warn_if_symlink): in project scope a
+  # symlinked skills dir skips them all rather than refusing, which would
+  # abort the run before the .gitignore update and verification. User scope
+  # keeps its existing warn-and-skip too — nothing is written through a link.
+  if [ -L "$codex_dir/skills" ]; then
+    if [ "$scope" = "project" ] || [ -n "$install_dir" ]; then
+      warn "$codex_dir/skills is a symlink (-> $(readlink "$codex_dir/skills")); skipped the Codex skills. Run without the link to install them."
+    else
+      warn "Codex skill path contains a symlink; leaving skills untouched."
+    fi
+    return 0
+  fi
   while IFS= read -r canonical; do
     skill_src=""
     for candidate in \
@@ -6344,14 +6370,18 @@ install_codex_prompt_skills() {
     grep -Fq "<!-- weave-router managed $canonical skill -->" "$skill_src" || continue
     dst_dir="$codex_dir/skills/$canonical"
     dst_file="$dst_dir/SKILL.md"
-    if [ "$scope" = "project" ] || [ -n "$install_dir" ]; then
-      refuse_if_symlink "$codex_dir/skills"
-      refuse_if_symlink "$dst_dir"
-      refuse_if_symlink "$dst_file"
-    elif [ -L "$codex_dir/skills" ] || [ -L "$dst_dir" ] || [ -L "$dst_file" ]; then
-      warn "Codex skill path contains a symlink; leaving $canonical untouched."
-      continue
-    fi
+    # A symlink at the per-skill dir or file skips just that skill; refusing
+    # would abort the rest of the install. User scope warns as before.
+    for link in "$dst_dir" "$dst_file"; do
+      if [ -L "$link" ]; then
+        if [ "$scope" = "project" ] || [ -n "$install_dir" ]; then
+          warn "$link is a symlink (-> $(readlink "$link")); skipped the \$$canonical skill."
+        else
+          warn "Codex skill path contains a symlink; leaving $canonical untouched."
+        fi
+        continue 2
+      fi
+    done
     if [ -e "$dst_file" ] && { [ ! -f "$dst_file" ] || ! grep -Fq "<!-- weave-router managed $canonical skill -->" "$dst_file"; }; then
       warn "A user-owned Codex $canonical skill already exists at $dst_file; leaving it untouched."
       continue
@@ -6364,22 +6394,35 @@ install_codex_prompt_skills() {
     body="${body//\{\{SCOPE\}\}/$scope_args}"
     printf '%s\n' "$body" >"$dst_file"
     # Prompt skills emit their directive through a script Codex execs; toggles
-    # shell out to the installer's own verbs and ship none.
+    # shell out to the installer's own verbs and ship none. A skill whose script
+    # was skipped still lands (SKILL.md is already written) but cannot emit its
+    # directive, so it is reported as incomplete rather than installed.
     emit_src="${skill_src%/SKILL.md}/scripts/emit.sh"
+    emit_skipped=""
     if [ -f "$emit_src" ]; then
-      mkdir -p "$dst_dir/scripts"
       emit_dst="$dst_dir/scripts/emit.sh"
-      if [ "$scope" = "project" ] || [ -n "$install_dir" ]; then
-        refuse_if_symlink "$dst_dir/scripts"
-        refuse_if_symlink "$emit_dst"
-      elif [ -L "$dst_dir/scripts" ] || [ -L "$emit_dst" ]; then
-        warn "Codex skill script path contains a symlink; leaving $canonical emit.sh untouched."
-      else
+      for link in "$dst_dir/scripts" "$emit_dst"; do
+        if [ -L "$link" ]; then
+          if [ "$scope" = "project" ] || [ -n "$install_dir" ]; then
+            warn "$link is a symlink (-> $(readlink "$link")); skipped the \$$canonical emit.sh."
+          else
+            warn "Codex skill script path contains a symlink; leaving $canonical emit.sh untouched."
+          fi
+          emit_skipped=1
+          break
+        fi
+      done
+      if [ -z "$emit_skipped" ]; then
+        mkdir -p "$dst_dir/scripts"
         cp "$emit_src" "$emit_dst"
         chmod +x "$emit_dst"
       fi
     fi
-    ok "Codex skill installed: \$$canonical"
+    if [ -n "$emit_skipped" ]; then
+      warn "Codex skill installed without its directive script: \$$canonical ($emit_dst is a symlink; rerun without the link)."
+    else
+      ok "Codex skill installed: \$$canonical"
+    fi
   done <<EOF
 $(weave_registry_skill_assets codex)
 EOF
