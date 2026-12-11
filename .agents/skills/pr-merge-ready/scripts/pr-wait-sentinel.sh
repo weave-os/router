@@ -108,8 +108,8 @@ for pair in \
   "max-secs:$MAX_SECS"; do
   name="${pair%%:*}"
   val="${pair#*:}"
-  if ! [[ "$val" =~ ^[0-9]+$ ]]; then
-    echo "Error: --$name must be a non-negative integer (got '$val')." >&2
+  if ! [[ "$val" =~ ^[1-9][0-9]*$ ]]; then
+    echo "Error: --$name must be a positive integer (got '$val')." >&2
     exit 1
   fi
 done
@@ -175,6 +175,8 @@ run_sentinel() {
     --jq "$SENTINEL_JQ"
 }
 
+FIX_PLAN_POLLS=0
+
 emit_event() {
   local event="$1"
   local sentinel_json="$2"
@@ -183,9 +185,10 @@ emit_event() {
   jq -cn \
     --arg event "$event" \
     --argjson elapsed_secs "$elapsed" \
+    --argjson fix_plan_polls "$FIX_PLAN_POLLS" \
     --argjson sentinel "$sentinel_json" \
     --argjson checks_summary "$checks_json" \
-    '{event: $event, elapsed_secs: $elapsed_secs, sentinel: $sentinel, checks_summary: $checks_summary}'
+    '{event: $event, elapsed_secs: $elapsed_secs, fix_plan_polls: $fix_plan_polls, sentinel: $sentinel, checks_summary: $checks_summary}'
 }
 
 START_TS=$(date +%s)
@@ -290,9 +293,10 @@ while true; do
   if (( CYCLES_SINCE_CI >= CI_EVERY )); then
     CYCLES_SINCE_CI=0
     if FIX_JSON=$("$FIX_PLAN_SCRIPT" "$PR_NUMBER" --owner "$OWNER" --repo "$REPO" --max-comments 0 --json 2>/dev/null); then
+      FIX_PLAN_POLLS=$((FIX_PLAN_POLLS + 1))
       PLAN_UNRESOLVED=$(jq -r '[.unresolved_comments // [] | .[] | select((.is_outdated // false) == false)] | length' <<<"$FIX_JSON")
       THRESHOLD="${EXPECTED_UNRESOLVED:-$BASE_UNRESOLVED}"
-      if [[ "$PLAN_UNRESOLVED" =~ ^[0-9]+$ ]] && (( PLAN_UNRESOLVED > THRESHOLD )); then
+      if (( PLAN_UNRESOLVED > THRESHOLD )); then
         emit_event "review_activity" "$CURRENT" "$ELAPSED"
         exit 0
       fi
