@@ -28,11 +28,11 @@ export PATH="$PATH:$HOME/.weave/bin"
 # the session's last statusline render is cached by the statusline below.
 # The router keeps the last usage it observed on this user's own Claude/Codex
 # login; the client never sends its provider token to ask for it.
-weave_router_status_seats() {
+weave_router_status_get() {
   command -v curl >/dev/null 2>&1 || return 0
-  local url="${ANTHROPIC_BASE_URL%/}" root header_file body header
+  local url="${ANTHROPIC_BASE_URL%/}" root header_file header body
   local forwarded='^X-Weave-(Router-Key|User-Email|User-Name):[[:space:]]*[^"\[:cntrl:]]+$'
-  case "$url" in file://*) ;; *) url="$url/v1/display-settings" ;; esac
+  case "$url" in file://*) ;; *) url="$url$1" ;; esac
   root="${XDG_CACHE_HOME:-$HOME/.cache}/weave-router"
   mkdir -p "$root" && chmod 700 "$root" || return 0
   header_file="$(mktemp "$root/.status-headers.XXXXXX")" || return 0
@@ -41,47 +41,66 @@ weave_router_status_seats() {
     [[ "$header" =~ $forwarded ]] \
       && printf 'header = "%s"\n' "$header" >>"$header_file"
   done <<<"${ANTHROPIC_CUSTOM_HEADERS:-}"
-  body="$(curl -fsS --max-time 3 -K "$header_file" "$url" 2>/dev/null)"
+  body="$(curl -fsS --max-time 3 --max-filesize 65536 -K "$header_file" "$url" 2>/dev/null)" || body=""
   rm -f "$header_file"
-  [ -n "$body" ] || return 0
+  printf '%s' "$body"
+}
+
+weave_router_status_seats() {
+  weave_router_status_get /v1/display-settings |
   jq -r '
     def span: if . == 10080 then "week" elif . % 1440 == 0 then "\(. / 1440)d" elif . % 60 == 0 then "\(. / 60)h" else "\(.)m" end;
     def window($minutes; $used): if ($minutes // 0) > 0 then "\($minutes | span) \($used // 0 | floor)%" else empty end;
     .own_seats[]? | select(.provider == "claude" or .provider == "codex")
     | [window(.primary_window_minutes; .primary_used_percent), window(.secondary_window_minutes; .secondary_used_percent)] as $windows
     | select($windows | length > 0)
-    | "Your \(if .provider == "claude" then "Claude" else "Codex" end) seat: \($windows | join(" · ")) (as of \(.observed_at[11:16]) UTC)"' <<<"$body" 2>/dev/null
+    | "Your \(if .provider == "claude" then "Claude" else "Codex" end) seat: \($windows | join(" · ")) (as of \(.observed_at[11:16]) UTC)"' 2>/dev/null
+}
+
+weave_router_status_cost() {
+  local session="$1"
+  [[ "$session" =~ ^[A-Za-z0-9._-]{1,128}$ ]] || return 0
+  weave_router_status_get "/v1/sessions/$session/cost" |
+    jq -r --arg session "$session" '
+      def integer: type == "number" and floor == .;
+      select(.session_id == $session and (.request_count | integer and . > 0)
+        and (.actual_cost_usd_micros | integer and . >= 0)) |
+      [.request_count, .actual_cost_usd_micros] | @tsv' 2>/dev/null |
+    LC_ALL=C awk '{
+      cost = ($2 > 0 && $2 < 10000) ? "<$0.01" : sprintf("$%.2f", $2 / 1000000)
+      printf "Router recorded %s across %s request%s this session.", cost, $1, ($1 == 1 ? "" : "s")
+    }'
 }
 
 weave_router_status_hook() {
   command -v jq >/dev/null 2>&1 || return 0
-  local payload prompt session line="" root report scope_suffix="" seats=""
+  local payload prompt session line="" root report scope_suffix="" seats="" cost=""
   [ "$#" -eq 0 ] || scope_suffix="$(printf ' %q' "$@")"
   payload="$(cat)"
   prompt="$(jq -r '.prompt // empty' <<<"$payload" 2>/dev/null)" || return 0
   [[ "$prompt" =~ ^[[:space:]]*/router-status[[:space:]]*$ ]] || return 0
+  session="$(jq -r '.session_id // empty' <<<"$payload")"
   if [[ "${ANTHROPIC_BASE_URL:-}" == https://api.anthropic.com* ]]; then
     report="Weave Router is off: Claude Code talks to Anthropic directly. Turn it back on with /router-on."
   elif [[ -n "${ANTHROPIC_BASE_URL:-}" && "${ANTHROPIC_CUSTOM_HEADERS:-}" == *"X-Weave-Router-Key:"* ]]; then
     report="Weave Router is on: Claude Code sends requests to ${ANTHROPIC_BASE_URL}."
+    seats="$(weave_router_status_seats)"
+    cost="$(weave_router_status_cost "$session")"
   elif [[ -n "${ANTHROPIC_BASE_URL:-}" ]]; then
     report="Claude Code sends requests to ${ANTHROPIC_BASE_URL}, but no Weave Router key is set. Repair it with: npx @weave-os/router update --claude${scope_suffix}"
   else
     report="Weave Router is off: Claude Code talks to Anthropic directly. Turn it back on with /router-on."
   fi
-  session="$(jq -r '.session_id // empty' <<<"$payload" 2>/dev/null)" || session=""
   root="${XDG_CACHE_HOME:-$HOME/.cache}/weave-router/claude-status"
   if [[ "$session" =~ ^[A-Za-z0-9._-]{1,128}$ && -f "$root/$session.line" ]]; then
     line="$(head -c 512 "$root/$session.line" | head -n 1)"
   fi
-  if [[ -n "${ANTHROPIC_BASE_URL:-}" && "${ANTHROPIC_CUSTOM_HEADERS:-}" == *"X-Weave-Router-Key:"* ]]; then
-    seats="$(weave_router_status_seats)"
-  fi
   [ -z "$seats" ] || report="$report"$'\n'"$seats"
+  [ -z "$cost" ] || report="$report"$'\n'"$cost"
   if [[ -n "$line" ]]; then
     report="$report"$'\n'"This session: $line"
-  else
-    report="$report"$'\n'"No routed turn yet in this session."
+  elif [[ -z "$cost" ]]; then
+    report="$report"$'\n'"No local response recorded for this session."
   fi
   report="$report"$'\n'"Full check (key, login, endpoint): npx @weave-os/router status --claude${scope_suffix}"
   jq -n --arg reason "$report" '{continue: false, stopReason: $reason, suppressOutput: true}'

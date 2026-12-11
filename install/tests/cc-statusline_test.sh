@@ -960,6 +960,31 @@ out="$(hook_out '/router-status' ANTHROPIC_BASE_URL="file://$h/seats.json" ANTHR
 check_contains "/router-status shows the caller's own seat usage" "$(jq -r '.stopReason' <<<"$out")" "Your Claude seat: 5h 42% · week 18% (as of 12:00 UTC)"
 check_contains "/router-status labels each window by its reported duration" "$(jq -r '.stopReason' <<<"$out")" "Your Codex seat: 2h 7% (as of 12:00 UTC)"
 check_not_contains "/router-status never echoes the router key" "$reason" "rk_x"
+# A custom statusline may never have written the local session line.
+mkdir -p "$h/bin"
+cat >"$h/bin/curl" <<'CURL'
+#!/usr/bin/env bash
+case "${!#}" in
+  https://router.example/v1/sessions/sess-1/cost) cat "$STATUS_COST_FIXTURE" ;;
+  *) exit 22 ;;
+esac
+CURL
+chmod +x "$h/bin/curl"
+rm -f "$h/cache/weave-router/claude-status/sess-1.line"
+cost_status() {
+  hook_out '/router-status' PATH="$h/bin:$PATH" STATUS_COST_FIXTURE="$h/cost.json" \
+    ANTHROPIC_BASE_URL=https://router.example ANTHROPIC_CUSTOM_HEADERS='X-Weave-Router-Key: rk_x' | jq -r '.stopReason'
+}
+printf '%s' '{"session_id":"sess-1","request_count":62,"actual_cost_usd_micros":2990000}' >"$h/cost.json"
+reason="$(cost_status)"
+check_contains "show the recorded session cost without a local statusline" "$reason" 'Router recorded $2.99 across 62 requests'
+check_not_contains "recorded requests prove the session has routed" "$reason" "No routed turn"
+printf '%s' '{"session_id":"sess-1","request_count":1,"actual_cost_usd_micros":350}' >"$h/cost.json"
+check_contains "sub-cent inference retains its cost" "$(cost_status)" 'Router recorded <$0.01 across 1 request'
+for invalid in '{"session_id":"other","request_count":3,"actual_cost_usd_micros":99}' '{"session_id":"sess-1","request_count":1}' '{}'; do
+  printf '%s' "$invalid" >"$h/cost.json"
+  check_not_contains "missing or mismatched telemetry supplies no cost" "$(cost_status)" 'Router recorded'
+done
 out="$(hook_out ' /router-status ')"
 check_contains "/router-status reports routing off without the router env" "$(jq -r '.stopReason' <<<"$out")" "Weave Router is off"
 out="$(printf '{"prompt":"/router-status"}' | XDG_CACHE_HOME="$h/cache" ANTHROPIC_BASE_URL=https://api.anthropic.com bash "$h/cc.sh" --prompt-hook --dir '/tmp/my proj')"
@@ -971,7 +996,7 @@ check_contains "a base URL without a router key is called out" "$(jq -r '.stopRe
 out="$(hook_out 'please explain /router-status')"
 if [ -z "$out" ]; then ok "other prompts pass through the hook untouched"; else no "other prompts pass through the hook untouched" "no output" "$out"; fi
 out="$(jq -cn '{session_id:"../x",prompt:"/router-status"}' | env -u ANTHROPIC_BASE_URL XDG_CACHE_HOME="$h/cache" bash "$h/cc.sh" --prompt-hook 2>&1)"
-check_contains "an unsafe session id falls back to no session line" "$(jq -r '.stopReason' <<<"$out")" "No routed turn yet in this session."
+check_contains "an unsafe session id falls back to no session line" "$(jq -r '.stopReason' <<<"$out")" "No local response recorded for this session."
 
 # install.sh ships the statusline as a heredoc; genprices keeps only the price
 # block in sync, so a code edit to one copy silently diverges from the other.
