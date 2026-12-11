@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -36,12 +35,11 @@ func TestAIMLAPIClientDoesNotLeakKeyOnRedirect(t *testing.T) {
 		_, _ = w.Write([]byte(`{"data":[{"id":"leaked"}]}`))
 	}))
 	defer foreign.Close()
-	foreignURL := strings.Replace(foreign.URL, "127.0.0.1", "localhost", 1)
 
 	var originAuth string
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		originAuth = r.Header.Get("Authorization")
-		w.Header().Set("Location", foreignURL+"/models")
+		w.Header().Set("Location", foreign.URL+"/models")
 		w.WriteHeader(http.StatusFound)
 	}))
 	defer origin.Close()
@@ -52,7 +50,9 @@ func TestAIMLAPIClientDoesNotLeakKeyOnRedirect(t *testing.T) {
 		upstreamIDsForProvider(providers.ProviderAIMLAPI), openaiCompatProvider.WithModelListHTTPClient(discovery))
 	_, err = c.ListModels(context.Background())
 
-	require.Error(t, err)
+	// The refusal must be the redirect policy itself (ErrRefusedRedirect),
+	// not the discovery client's private-address filtering of the target.
+	require.ErrorIs(t, err, httputil.ErrRefusedRedirect)
 	assert.Equal(t, "Bearer test-aimlapi-key", originAuth)
 	assert.False(t, foreignHit, "AI/ML API client followed a cross-host redirect")
 	assert.Empty(t, foreignAuth, "AI/ML API key forwarded to a redirect target")
@@ -74,13 +74,13 @@ func TestAIMLAPIBindingsDoNotChangeExistingRouting(t *testing.T) {
 			continue
 		}
 		bound++
-		// The AI/ML API binding stays behind every inline binding. Only the
-		// Concentrate overlay, appended by the catalog composition after the
-		// inline rows, may follow it.
-		for _, b := range m.Providers[idx+1:] {
-			assert.Containsf(t, []string{providers.ProviderConcentrate, providers.ProviderConcentrateAnthropic}, b.Provider,
-				"%s: only Concentrate overlay bindings may follow AI/ML API, found %q", m.ID, b.Provider)
-		}
+		// AI/ML API bindings are composed after the Concentrate bindings
+		// (and before subscription-only overflow), so among routable
+		// bindings AI/ML API stays last and never displaces a provider an
+		// installation already had.
+		routable := catalog.RoutableBindings(m)
+		require.NotEmpty(t, routable, m.ID)
+		assert.Equalf(t, providers.ProviderAIMLAPI, routable[len(routable)-1].Provider, "%s: AI/ML API should follow all existing routable bindings", m.ID)
 
 		without, ok := catalog.ResolveBinding(m.ID, others)
 		require.Truef(t, ok, "%s resolves without AI/ML API", m.ID)
