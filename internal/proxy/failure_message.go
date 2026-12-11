@@ -45,6 +45,7 @@ var providerDisplayNames = map[string]string{
 	providers.ProviderWaferAnthropic:       "Wafer",
 	providers.ProviderConcentrate:          "Concentrate",
 	providers.ProviderConcentrateAnthropic: "Concentrate",
+	providers.ProviderAIMLAPI:              "AI/ML API",
 }
 
 func providerDisplayNameFor(provider, baseURL string) string {
