@@ -397,10 +397,14 @@ test("desktop shim", async (t) => {
     assert.equal(preserved.headers["x-weave-user-email"], "override@example.com");
     assert.equal(preserved.headers["x-weave-user-name"], "Grace Hopper");
 
-    // Non-routed requests to Anthropic do not receive configured identity headers.
+    // Non-routed requests to Anthropic never receive configured or inbound identity headers.
     await viaProxy(idPort, ca, {
       reqPath: "/api/oauth/profile",
-      headers: { "user-agent": CODE_TAB_USER_AGENT },
+      headers: {
+        "user-agent": CODE_TAB_USER_AGENT,
+        "x-weave-user-email": "inbound@example.com",
+        "x-weave-user-name": "Inbound Name",
+      },
     });
     const anthropicReq = anthropic.seen.at(-1);
     assert.equal(anthropicReq.headers["x-weave-user-email"], undefined);

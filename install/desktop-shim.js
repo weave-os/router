@@ -178,6 +178,9 @@ function forward(cfg, req, res) {
     if (cfg.routerKey) headers[ROUTER_KEY_HEADER] = cfg.routerKey;
     if (cfg.userEmail && !hasHeaderValue(headers[USER_EMAIL_HEADER])) headers[USER_EMAIL_HEADER] = cfg.userEmail;
     if (cfg.userName && !hasHeaderValue(headers[USER_NAME_HEADER])) headers[USER_NAME_HEADER] = cfg.userName;
+  } else {
+    delete headers[USER_EMAIL_HEADER];
+    delete headers[USER_NAME_HEADER];
   }
 
   const client = target.protocol === "http:" ? http : https;
