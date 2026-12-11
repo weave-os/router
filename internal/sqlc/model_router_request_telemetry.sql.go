@@ -1154,37 +1154,66 @@ func (q *Queries) GetTelemetryDashboardFacts(ctx context.Context, arg GetTelemet
 }
 
 const getTelemetryDashboardIndividualFacts = `-- name: GetTelemetryDashboardIndividualFacts :many
+WITH agg AS MATERIALIZED (
+    SELECT
+        t.router_user_id,
+        t.api_key_id,
+        t.installation_id,
+        date_trunc($1::text, t.timestamp)::timestamptz AS bucket,
+        COALESCE(t.decision_model, '')::text AS decision_model,
+        COALESCE(t.credential_source IN ('subscription', 'codex_subscription'), false)::boolean AS subscription_served,
+        (CASE
+            WHEN t.blind_experiment_arm = 'passthrough' OR t.decision_reason = 'cluster_argmax' THEN 'passthrough'
+            WHEN t.decision_reason LIKE 'user_forced%' THEN 'forced'
+            WHEN (t.decision_reason LIKE '%\_hard\_pin' OR t.decision_reason IN ('usage_bypass', 'classifier_subscription_passthrough'))
+                 AND t.credential_source IN ('subscription', 'codex_subscription')
+                 AND COALESCE(t.requested_model, '') = COALESCE(t.decision_model, '') THEN 'subscription_bypass'
+            WHEN t.decision_reason LIKE '%\_hard\_pin' OR t.decision_reason IN ('usage_bypass', 'classifier_subscription_passthrough') THEN 'utility'
+            ELSE 'router_pick'
+        END)::text AS decision_type,
+        (CASE WHEN lower(COALESCE(t.requested_model, '')) = 'weave-auto-efficient' THEN 'weave-auto-efficient' ELSE '' END)::text AS comparison_routing_model,
+        COUNT(*)::bigint AS request_count,
+        COALESCE(SUM(t.input_tokens), 0)::bigint AS input_tokens,
+        COALESCE(SUM(t.output_tokens), 0)::bigint AS output_tokens,
+        COALESCE(SUM(t.cache_creation_tokens), 0)::bigint AS cache_creation_tokens,
+        COALESCE(SUM(t.cache_read_tokens), 0)::bigint AS cache_read_tokens,
+        COALESCE(SUM(t.actual_input_cost_usd + t.actual_output_cost_usd), 0)::bigint AS actual_cost_usd
+    FROM router.model_router_request_telemetry t
+    WHERE t.span_type = 'router.upstream'
+      AND t.timestamp >= $2::timestamptz
+      AND t.timestamp < $3::timestamptz
+      AND ($4::uuid IS NULL OR t.installation_id = $4::uuid)
+    GROUP BY 1, 2, 3, 4, 5, 6, 7, 8
+),
+users AS (
+    SELECT u.id, u.display_name, u.email
+    FROM router.model_router_users u
+    WHERE u.id = ANY(ARRAY(SELECT DISTINCT router_user_id FROM agg WHERE router_user_id IS NOT NULL))
+),
+keys AS (
+    SELECT k.id, k.name
+    FROM router.model_router_api_keys k
+    WHERE k.id = ANY(ARRAY(SELECT DISTINCT api_key_id FROM agg WHERE api_key_id IS NOT NULL))
+)
 SELECT
-    COALESCE(t.router_user_id::text, t.api_key_id::text, t.installation_id::text)::text AS person_id,
-    (t.router_user_id IS NOT NULL)::boolean AS linked,
+    COALESCE(a.router_user_id::text, a.api_key_id::text, a.installation_id::text)::text AS person_id,
+    (a.router_user_id IS NOT NULL)::boolean AS linked,
     COALESCE(NULLIF(MAX(u.display_name), ''), MAX(u.email), MAX(k.name), '')::text AS display_name,
     COALESCE(MAX(u.email), '')::text AS email,
-    date_trunc($1::text, t.timestamp)::timestamptz AS bucket,
-    COALESCE(t.decision_model, '')::text AS decision_model,
-    COALESCE(t.credential_source IN ('subscription', 'codex_subscription'), false)::boolean AS subscription_served,
-    (CASE
-        WHEN t.blind_experiment_arm = 'passthrough' OR t.decision_reason = 'cluster_argmax' THEN 'passthrough'
-        WHEN t.decision_reason LIKE 'user_forced%' THEN 'forced'
-        WHEN (t.decision_reason LIKE '%\_hard\_pin' OR t.decision_reason IN ('usage_bypass', 'classifier_subscription_passthrough'))
-             AND t.credential_source IN ('subscription', 'codex_subscription')
-             AND COALESCE(t.requested_model, '') = COALESCE(t.decision_model, '') THEN 'subscription_bypass'
-        WHEN t.decision_reason LIKE '%\_hard\_pin' OR t.decision_reason IN ('usage_bypass', 'classifier_subscription_passthrough') THEN 'utility'
-        ELSE 'router_pick'
-    END)::text AS decision_type,
-    (CASE WHEN lower(COALESCE(t.requested_model, '')) = 'weave-auto-efficient' THEN 'weave-auto-efficient' ELSE '' END)::text AS comparison_routing_model,
-    COUNT(*)::bigint AS request_count,
-    COALESCE(SUM(t.input_tokens), 0)::bigint AS input_tokens,
-    COALESCE(SUM(t.output_tokens), 0)::bigint AS output_tokens,
-    COALESCE(SUM(t.cache_creation_tokens), 0)::bigint AS cache_creation_tokens,
-    COALESCE(SUM(t.cache_read_tokens), 0)::bigint AS cache_read_tokens,
-    COALESCE(SUM(t.actual_input_cost_usd + t.actual_output_cost_usd), 0)::bigint AS actual_cost_usd
-FROM router.model_router_request_telemetry t
-LEFT JOIN router.model_router_users u ON u.id = t.router_user_id
-LEFT JOIN router.model_router_api_keys k ON k.id = t.api_key_id
-WHERE t.span_type = 'router.upstream'
-  AND t.timestamp >= $2::timestamptz
-  AND t.timestamp < $3::timestamptz
-  AND ($4::uuid IS NULL OR t.installation_id = $4::uuid)
+    a.bucket::timestamptz AS bucket,
+    a.decision_model::text AS decision_model,
+    a.subscription_served::boolean AS subscription_served,
+    a.decision_type::text AS decision_type,
+    a.comparison_routing_model::text AS comparison_routing_model,
+    COALESCE(SUM(a.request_count), 0)::bigint AS request_count,
+    COALESCE(SUM(a.input_tokens), 0)::bigint AS input_tokens,
+    COALESCE(SUM(a.output_tokens), 0)::bigint AS output_tokens,
+    COALESCE(SUM(a.cache_creation_tokens), 0)::bigint AS cache_creation_tokens,
+    COALESCE(SUM(a.cache_read_tokens), 0)::bigint AS cache_read_tokens,
+    COALESCE(SUM(a.actual_cost_usd), 0)::bigint AS actual_cost_usd
+FROM agg a
+LEFT JOIN users u ON u.id = a.router_user_id
+LEFT JOIN keys k ON k.id = a.api_key_id
 GROUP BY 1, 2, 5, 6, 7, 8, 9
 ORDER BY 5
 `
@@ -1217,37 +1246,66 @@ type GetTelemetryDashboardIndividualFactsRow struct {
 // Dashboard facts per person, bucket and dimension, for the Individuals page.
 // Unlinked traffic is keyed by its API key, like the drill-down.
 //
+//	WITH agg AS MATERIALIZED (
+//	    SELECT
+//	        t.router_user_id,
+//	        t.api_key_id,
+//	        t.installation_id,
+//	        date_trunc($1::text, t.timestamp)::timestamptz AS bucket,
+//	        COALESCE(t.decision_model, '')::text AS decision_model,
+//	        COALESCE(t.credential_source IN ('subscription', 'codex_subscription'), false)::boolean AS subscription_served,
+//	        (CASE
+//	            WHEN t.blind_experiment_arm = 'passthrough' OR t.decision_reason = 'cluster_argmax' THEN 'passthrough'
+//	            WHEN t.decision_reason LIKE 'user_forced%' THEN 'forced'
+//	            WHEN (t.decision_reason LIKE '%\_hard\_pin' OR t.decision_reason IN ('usage_bypass', 'classifier_subscription_passthrough'))
+//	                 AND t.credential_source IN ('subscription', 'codex_subscription')
+//	                 AND COALESCE(t.requested_model, '') = COALESCE(t.decision_model, '') THEN 'subscription_bypass'
+//	            WHEN t.decision_reason LIKE '%\_hard\_pin' OR t.decision_reason IN ('usage_bypass', 'classifier_subscription_passthrough') THEN 'utility'
+//	            ELSE 'router_pick'
+//	        END)::text AS decision_type,
+//	        (CASE WHEN lower(COALESCE(t.requested_model, '')) = 'weave-auto-efficient' THEN 'weave-auto-efficient' ELSE '' END)::text AS comparison_routing_model,
+//	        COUNT(*)::bigint AS request_count,
+//	        COALESCE(SUM(t.input_tokens), 0)::bigint AS input_tokens,
+//	        COALESCE(SUM(t.output_tokens), 0)::bigint AS output_tokens,
+//	        COALESCE(SUM(t.cache_creation_tokens), 0)::bigint AS cache_creation_tokens,
+//	        COALESCE(SUM(t.cache_read_tokens), 0)::bigint AS cache_read_tokens,
+//	        COALESCE(SUM(t.actual_input_cost_usd + t.actual_output_cost_usd), 0)::bigint AS actual_cost_usd
+//	    FROM router.model_router_request_telemetry t
+//	    WHERE t.span_type = 'router.upstream'
+//	      AND t.timestamp >= $2::timestamptz
+//	      AND t.timestamp < $3::timestamptz
+//	      AND ($4::uuid IS NULL OR t.installation_id = $4::uuid)
+//	    GROUP BY 1, 2, 3, 4, 5, 6, 7, 8
+//	),
+//	users AS (
+//	    SELECT u.id, u.display_name, u.email
+//	    FROM router.model_router_users u
+//	    WHERE u.id = ANY(ARRAY(SELECT DISTINCT router_user_id FROM agg WHERE router_user_id IS NOT NULL))
+//	),
+//	keys AS (
+//	    SELECT k.id, k.name
+//	    FROM router.model_router_api_keys k
+//	    WHERE k.id = ANY(ARRAY(SELECT DISTINCT api_key_id FROM agg WHERE api_key_id IS NOT NULL))
+//	)
 //	SELECT
-//	    COALESCE(t.router_user_id::text, t.api_key_id::text, t.installation_id::text)::text AS person_id,
-//	    (t.router_user_id IS NOT NULL)::boolean AS linked,
+//	    COALESCE(a.router_user_id::text, a.api_key_id::text, a.installation_id::text)::text AS person_id,
+//	    (a.router_user_id IS NOT NULL)::boolean AS linked,
 //	    COALESCE(NULLIF(MAX(u.display_name), ''), MAX(u.email), MAX(k.name), '')::text AS display_name,
 //	    COALESCE(MAX(u.email), '')::text AS email,
-//	    date_trunc($1::text, t.timestamp)::timestamptz AS bucket,
-//	    COALESCE(t.decision_model, '')::text AS decision_model,
-//	    COALESCE(t.credential_source IN ('subscription', 'codex_subscription'), false)::boolean AS subscription_served,
-//	    (CASE
-//	        WHEN t.blind_experiment_arm = 'passthrough' OR t.decision_reason = 'cluster_argmax' THEN 'passthrough'
-//	        WHEN t.decision_reason LIKE 'user_forced%' THEN 'forced'
-//	        WHEN (t.decision_reason LIKE '%\_hard\_pin' OR t.decision_reason IN ('usage_bypass', 'classifier_subscription_passthrough'))
-//	             AND t.credential_source IN ('subscription', 'codex_subscription')
-//	             AND COALESCE(t.requested_model, '') = COALESCE(t.decision_model, '') THEN 'subscription_bypass'
-//	        WHEN t.decision_reason LIKE '%\_hard\_pin' OR t.decision_reason IN ('usage_bypass', 'classifier_subscription_passthrough') THEN 'utility'
-//	        ELSE 'router_pick'
-//	    END)::text AS decision_type,
-//	    (CASE WHEN lower(COALESCE(t.requested_model, '')) = 'weave-auto-efficient' THEN 'weave-auto-efficient' ELSE '' END)::text AS comparison_routing_model,
-//	    COUNT(*)::bigint AS request_count,
-//	    COALESCE(SUM(t.input_tokens), 0)::bigint AS input_tokens,
-//	    COALESCE(SUM(t.output_tokens), 0)::bigint AS output_tokens,
-//	    COALESCE(SUM(t.cache_creation_tokens), 0)::bigint AS cache_creation_tokens,
-//	    COALESCE(SUM(t.cache_read_tokens), 0)::bigint AS cache_read_tokens,
-//	    COALESCE(SUM(t.actual_input_cost_usd + t.actual_output_cost_usd), 0)::bigint AS actual_cost_usd
-//	FROM router.model_router_request_telemetry t
-//	LEFT JOIN router.model_router_users u ON u.id = t.router_user_id
-//	LEFT JOIN router.model_router_api_keys k ON k.id = t.api_key_id
-//	WHERE t.span_type = 'router.upstream'
-//	  AND t.timestamp >= $2::timestamptz
-//	  AND t.timestamp < $3::timestamptz
-//	  AND ($4::uuid IS NULL OR t.installation_id = $4::uuid)
+//	    a.bucket::timestamptz AS bucket,
+//	    a.decision_model::text AS decision_model,
+//	    a.subscription_served::boolean AS subscription_served,
+//	    a.decision_type::text AS decision_type,
+//	    a.comparison_routing_model::text AS comparison_routing_model,
+//	    COALESCE(SUM(a.request_count), 0)::bigint AS request_count,
+//	    COALESCE(SUM(a.input_tokens), 0)::bigint AS input_tokens,
+//	    COALESCE(SUM(a.output_tokens), 0)::bigint AS output_tokens,
+//	    COALESCE(SUM(a.cache_creation_tokens), 0)::bigint AS cache_creation_tokens,
+//	    COALESCE(SUM(a.cache_read_tokens), 0)::bigint AS cache_read_tokens,
+//	    COALESCE(SUM(a.actual_cost_usd), 0)::bigint AS actual_cost_usd
+//	FROM agg a
+//	LEFT JOIN users u ON u.id = a.router_user_id
+//	LEFT JOIN keys k ON k.id = a.api_key_id
 //	GROUP BY 1, 2, 5, 6, 7, 8, 9
 //	ORDER BY 5
 func (q *Queries) GetTelemetryDashboardIndividualFacts(ctx context.Context, arg GetTelemetryDashboardIndividualFactsParams) ([]GetTelemetryDashboardIndividualFactsRow, error) {
