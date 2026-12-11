@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/tidwall/gjson"
 
@@ -246,11 +247,11 @@ func firstString(obj gjson.Result, keys ...string) string {
 	return ""
 }
 
-func truncate(s string, max int) string {
-	if len(s) <= max {
+func truncate(s string, maxChars int) string {
+	if utf8.RuneCountInString(s) <= maxChars {
 		return s
 	}
-	return strings.TrimSpace(s[:max]) + "…"
+	return strings.TrimSpace(string([]rune(s)[:maxChars])) + "…"
 }
 
 var _ websearch.Executor = (*Client)(nil)

@@ -162,6 +162,30 @@ func TestSearchCapsResultsAtRequestedMax(t *testing.T) {
 	}
 }
 
+func TestSearchClipsLongSnippetsOnCharacterBoundaries(t *testing.T) {
+	// 500 three-byte characters: a byte cut at 400 lands inside a character.
+	long := strings.Repeat("検", 500)
+	payload, err := json.Marshal(map[string]any{"content": []any{map[string]any{"type": "tool_result", "results": []map[string]string{
+		{"title": "hit", "url": "https://example.com/ja", "snippet": long},
+	}}}})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(payload) }))
+	defer srv.Close()
+
+	resp, err := cortexagents.NewClient("", cortexagents.WithHostSuffix("127.0.0.1")).Search(wifContext(srv.URL), websearch.Query{Text: "q"})
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if len(resp.Results) != 1 {
+		t.Fatalf("results = %d, want 1", len(resp.Results))
+	}
+	if want := strings.Repeat("検", 400) + "…"; resp.Results[0].Snippet != want {
+		t.Fatalf("snippet = %q (%d bytes), want the first 400 characters plus an ellipsis", resp.Results[0].Snippet, len(resp.Results[0].Snippet))
+	}
+}
+
 func TestSearchSurfacesUpstreamError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
