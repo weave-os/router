@@ -1113,4 +1113,43 @@ lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
 assert lines.index("# --- END OTHER TOOL ---") < lines.index("# >>> weave-router managed (do not edit between markers) >>>")
 PY
 
+# shellcheck source=install/tests/secret_permissions_helpers.bash
+source "$script_dir/secret_permissions_helpers.bash"
+
+for scope_case in user project dir; do
+  secret_fixture "$scope_case"
+  config="$secret_base/.codex/config.toml"
+  secret_run --codex || { cat "$secret_root/err" >&2; fail "fresh Codex install ($scope_case)"; }
+  secret_assert_private "$config"
+  secret_assert_no_copies "${config%/*}" "$config"
+
+  printf '[features]\n' >"$config"
+  chmod 644 "$config"
+  secret_expect_chmod_failure "$config" --codex
+  secret_assert_no_copies "${config%/*}"
+  : >"$secret_log"
+  secret_run --codex || fail "Codex reinstall ($scope_case)"
+  secret_assert_chmod_before_key "$config"
+  secret_assert_private "$config"
+  secret_assert_no_copies "${config%/*}" "$config"
+done
+
+secret_expect_chmod_failure "$config" off --codex
+secret_expect_chmod_failure "$config" disable-routing
+secret_run off --codex || fail "local Codex off"
+secret_assert_private "$config"
+secret_expect_chmod_failure "$config" on --codex
+secret_run on --codex || fail "local Codex on"
+secret_assert_private "$config"
+secret_expect_chmod_failure "$config" update --codex
+secret_assert_no_copies "${config%/*}" "$config"
+
+secret_fixture setup
+config="$secret_base/.codex/config.toml"
+mkdir -p "${config%/*}"
+printf '[features]\n' >"$config"
+chmod 644 "$config"
+secret_expect_chmod_failure "$config" setup --claude --codex
+secret_assert_no_copies "${config%/*}"
+
 echo "Codex installer routing regression tests passed"
