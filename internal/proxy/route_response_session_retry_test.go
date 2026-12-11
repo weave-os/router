@@ -56,7 +56,7 @@ func TestRecordRouteUsage_RetriesFailedResponseSessionLink(t *testing.T) {
 
 	// First callback fails on response-session link write: claim must be released and history left untouched.
 	applied, err := usage.RecordRouteUsage(ctx, first.UsageToken, report)
-	assert.ErrorIs(t, err, errSyntheticResponseSessionLink)
+	require.ErrorIs(t, err, errSyntheticResponseSessionLink)
 	assert.False(t, applied)
 	assert.Equal(t, 1, store.linkAttempts)
 	assert.Equal(t, initialUpdates, store.usageUpdateCnt, "failed link write must not apply usage before retry")
