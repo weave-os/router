@@ -7,7 +7,7 @@ export interface ModelPricing {
 	cacheReadMultiplier: number;
 }
 
-export const PRICING_VERSION = "catalog-sha256:ee16e9fe8978631a";
+export const PRICING_VERSION = "catalog-sha256:a04717f5aeb2d36b";
 
 export const MODEL_PRICING: Readonly<Record<string, ModelPricing>> = Object.freeze({
 	"claude-fable-5": { inputUsdPerMillion: 10, outputUsdPerMillion: 50, cacheReadMultiplier: 0.1 },
@@ -85,6 +85,7 @@ export const MODEL_PRICING: Readonly<Record<string, ModelPricing>> = Object.free
 	"gpt-6.1-terra": { inputUsdPerMillion: 1, outputUsdPerMillion: 5, cacheReadMultiplier: 0.05 },
 	"gpt-6.2-astra": { inputUsdPerMillion: 8, outputUsdPerMillion: 40, cacheReadMultiplier: 0.05 },
 	"gpt-6.2-sol": { inputUsdPerMillion: 2, outputUsdPerMillion: 10, cacheReadMultiplier: 0.05 },
+	"gpt-6.3-astra": { inputUsdPerMillion: 8, outputUsdPerMillion: 40, cacheReadMultiplier: 0.05 },
 	"grok-4.20": { inputUsdPerMillion: 1.25, outputUsdPerMillion: 2.5, cacheReadMultiplier: 0.16 },
 	"grok-4.5": { inputUsdPerMillion: 2, outputUsdPerMillion: 6, cacheReadMultiplier: 0.15 },
 	"grok-4.6": { inputUsdPerMillion: 2, outputUsdPerMillion: 6, cacheReadMultiplier: 0.25 },
