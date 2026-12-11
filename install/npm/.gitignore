@@ -20,8 +20,7 @@ build-info.json
 LICENSE
 NOTICE
 
-# Local `npm pack` / `npm install <tarball>` artifacts. The package has no
-# runtime deps, so no lockfile to track.
+# Local `npm pack` / `npm install <tarball>` artifacts. package-lock.json is
+# tracked: installs run `npm ci` against it.
 *.tgz
-package-lock.json
 node_modules/

@@ -13,18 +13,23 @@ func (e *RequestEnvelope) geminiRoutingFeatures() RoutingFeatures {
 	appendText(&b, geminiSystemText(e.body))
 
 	var (
-		msgCount  int
-		lastMsg   gjson.Result
-		onlyUserB strings.Builder
+		msgCount               int
+		assistantToolCallCount int
+		lastMsg                gjson.Result
+		onlyUserB              strings.Builder
 	)
 	contents.ForEach(func(_, msg gjson.Result) bool {
 		msgCount++
-		appendText(&b, geminiPartsText(msg.Get("parts")))
+		parts := msg.Get("parts")
+		appendText(&b, geminiPartsText(parts))
 		lastMsg = msg
-		if msg.Get("role").String() == "user" {
-			if text := geminiPartsText(msg.Get("parts")); text != "" {
+		switch msg.Get("role").String() {
+		case "user":
+			if text := geminiPartsText(parts); text != "" {
 				appendText(&onlyUserB, text)
 			}
+		case "model":
+			assistantToolCallCount += countGeminiAssistantToolCalls(parts)
 		}
 		return true
 	})
@@ -32,14 +37,15 @@ func (e *RequestEnvelope) geminiRoutingFeatures() RoutingFeatures {
 
 	imageCount := e.ImageCount()
 	feats := RoutingFeatures{
-		Tokens:       len(text) / 4,
-		Model:        e.Model(),
-		HasTools:     e.HasTools(),
-		HasImages:    imageCount > 0,
-		ImageCount:   imageCount,
-		PromptText:   text,
-		MessageCount: msgCount,
-		MaxTokens:    intGJSON(gjson.GetBytes(e.body, "generationConfig.maxOutputTokens")),
+		Tokens:                 len(text) / 4,
+		Model:                  e.Model(),
+		HasTools:               e.HasTools(),
+		HasImages:              imageCount > 0,
+		ImageCount:             imageCount,
+		PromptText:             text,
+		MessageCount:           msgCount,
+		AssistantToolCallCount: assistantToolCallCount,
+		MaxTokens:              intGJSON(gjson.GetBytes(e.body, "generationConfig.maxOutputTokens")),
 	}
 
 	if msgCount > 0 {
