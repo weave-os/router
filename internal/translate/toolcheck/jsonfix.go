@@ -44,7 +44,7 @@ func balanceJSON(s string) (out string, actions []string) {
 
 	expectKey := false
 	stringIsKey := false
-	lastComplete := -1
+	lastComplete, completeDepth := -1, 0
 	var b strings.Builder
 	b.Grow(len(s) + 4)
 
@@ -62,7 +62,7 @@ func balanceJSON(s string) (out string, actions []string) {
 			case '"':
 				inString = false
 				if !stringIsKey {
-					lastComplete = b.Len()
+					lastComplete, completeDepth = b.Len(), len(stack)
 				}
 			}
 			continue
@@ -97,7 +97,7 @@ func balanceJSON(s string) (out string, actions []string) {
 			stack = stack[:len(stack)-1]
 			expectKey = false
 			b.WriteByte(c)
-			lastComplete = b.Len()
+			lastComplete, completeDepth = b.Len(), len(stack)
 			if len(stack) == 0 {
 				if i+1 < len(s) && strings.TrimSpace(s[i+1:]) != "" {
 					actions = append(actions, "json_repair_strip_trailing")
@@ -107,7 +107,7 @@ func balanceJSON(s string) (out string, actions []string) {
 		default:
 			b.WriteByte(c)
 			if c != ',' && c != ':' && !isJSONWhitespace(c) {
-				lastComplete = b.Len()
+				lastComplete, completeDepth = b.Len(), len(stack)
 			}
 		}
 	}
@@ -127,12 +127,17 @@ func balanceJSON(s string) (out string, actions []string) {
 	}
 	if lastComplete < len(out) {
 		out = out[:lastComplete]
+		stack = stack[:completeDepth]
 		actions = append(actions, "json_repair_drop_partial_member")
 	}
 	for trimmed := strings.TrimRight(out, " \t\r\n"); strings.HasSuffix(trimmed, ","); trimmed = strings.TrimRight(out, " \t\r\n") {
 		out = trimmed[:len(trimmed)-1]
 		actions = append(actions, "json_repair_drop_trailing_comma")
 	}
+	return closeBrackets(out, stack), append(actions, "json_repair_close_brackets")
+}
+
+func closeBrackets(out string, stack []byte) string {
 	for i := len(stack) - 1; i >= 0; i-- {
 		if stack[i] == '{' {
 			out += "}"
@@ -140,8 +145,7 @@ func balanceJSON(s string) (out string, actions []string) {
 			out += "]"
 		}
 	}
-	actions = append(actions, "json_repair_close_brackets")
-	return out, actions
+	return out
 }
 
 func trimPartialEscape(s string, escaped bool) string {
