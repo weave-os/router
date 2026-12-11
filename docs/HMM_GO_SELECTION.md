@@ -213,3 +213,112 @@ qualified upgrade holds. Missing or intervention segments are not evidence that
 recovery or forcing has been counterfactually validated. The shadow holds live
 classifier evidence and tool history fixed, so it still does not measure alternative
 answer quality, cache behavior, billing, or the result of a fleet-wide rollout.
+
+## Ordinal tail probability shadow
+
+The cost gate compares the classifier's single most likely band
+(`DecisionConfidence`, i.e. `ChosenScore = max_c p(c)`) against a confidence
+threshold, treating `{low, medium, high, maximum}` as unordered classes. That
+hides how much probability mass sits above or below the pinned band. On a
+`medium` pin with `low 0.05, medium 0.25, high 0.45, maximum 0.25`, there is a
+`0.70` chance the turn needs a tier above `medium`, yet `max p = 0.45 < 0.50`
+holds the upgrade. Symmetrically, on a `high` pin with
+`low 0.30, medium 0.45, high 0.20, maximum 0.05`, `medium` suffices with
+probability `0.75`, yet `max p = 0.45 < 0.50` holds the downgrade.
+
+Under asymmetric ordinal loss (`L_under` for serving below the needed band,
+`L_over` for serving above it) and an amortized switch cost `E_switch / H`, the
+Bayes rule depends on cumulative tail mass rather than `max p`: upgrade when
+`P(Y > k) >= (L_over + E_switch/H) / (L_over + L_under)`, and downgrade when the
+symmetric lower-tail bound clears. The `router.switch_shadow` log now carries
+that sufficient statistic directly: `upper_tail_prob = P(Y > pin_band)` on every
+computable turn, including same-model stays that capture hidden upper-tail stays;
+`candidate_lower_tail_prob = P(Y <= candidate_band)` only when the candidate band
+sits strictly below the pin; the band labels `pin_policy_group`,
+`candidate_policy_group`, `classifier_predicted_label`; and
+`roster_fallback_mismatch`. Under roster fallback
+(`classifier_predicted_label != candidate_policy_group`) `ChosenScore` inspects
+the unreachable argmax band instead of the band actually selected, so logging the
+candidate lower tail beside the mismatch flag exposes that gap.
+
+### Calibration and taxonomy caveats
+
+Softmax calibration for the classifier is unverified in serving, and
+`P(Y > k) >= max_c p(c)` holds automatically whenever `candidate == predicted`,
+so a same-threshold boolean would confound targeting quality with raw switch
+volume. The shadow logs continuous tail probabilities (never threshold-baked
+booleans at `0.50`), which lets an operator evaluate a rate-matched threshold
+`t*` at constant switch volume before touching any policy. Legacy `"explore"`
+normalizes to `low` for compatibility (matching `hmm.isToolExecutionResult`),
+though it historically marked a tool-execution phase rather than pure difficulty;
+`"fast"` also maps to `low` and `"balanced"` to `medium`. Unknown labels fail
+closed (`ordinal_tail_computed=false`), as do probabilities that are non-finite,
+negative, above one, sum away from the simplex by more than `1e-5`, or carry an
+unrecognized label key. Nothing is silently dropped.
+
+### Isolation boundary
+
+These fields are computed only inside `internal/routingpolicy`
+(`logSwitchShadow`) and written only to the `router.switch_shadow` observability
+log. No serving path reads them, so removing the call would change only the log
+line. Every existing `router.switch_shadow` key and value is unchanged.
+
+### Experiment hygiene
+
+- **Owner:** Router HMM selection / routing-policy maintainers.
+- **Evaluation and promotion:** collect at least 7 days of `router.switch_shadow`
+  logs with `ordinal_tail_computed = true` and `turn_type = 'main_loop'`. Check
+  cumulative-tail calibration against `router.router_feedback.suggested_label`,
+  compute the rate-matched quantile threshold `t*` that matches live
+  upgrade/downgrade volume, and compare downstream outcomes on the discordant
+  turns where live `max p` gating and rate-matched tail gating disagree: escalation
+  floor firing within `N = 5` turns; `router.router_feedback.suggested_label`
+  above the served band (`source IN ('user', 'auto')`); downgrade then re-upgrade
+  churn within the session; and net billed session cost after the turn. Promote
+  ordinal tail gating to serving in a separate PR only if it improves quality and
+  churn on the discordant turns without raising billed session cost.
+- **Removal:** remove these shadow fields once ordinal tail gating is promoted to
+  serving, or rejected after the 7-day evaluation window.
+
+### Evaluation query sketch
+
+```sql
+-- Warehouse log-sink sketch over exported router.switch_shadow logs, not an
+-- in-serving query. Rate-matched threshold t*: the tail-prob value whose
+-- upgrade rate matches live switch volume, computed separately per pin_tier to
+-- keep EV-driven switches apart from confidence-gated holds.
+WITH eligible AS (
+  SELECT pin_tier, upper_tail_prob, candidate_lower_tail_prob,
+         would_reason, roster_fallback_mismatch
+  FROM router.switch_shadow
+  WHERE ordinal_tail_computed
+    AND turn_type = 'main_loop'
+)
+SELECT
+  pin_tier,
+  PERCENTILE_CONT(0.90) WITHIN GROUP (ORDER BY upper_tail_prob) AS t_star
+FROM eligible
+GROUP BY pin_tier;
+
+-- discordant turns: live max-p hold versus a rate-matched tail decision, joined
+-- to outcome telemetry and human/auto feedback labels.
+SELECT
+  s.installation_id,
+  s.pin_policy_group,
+  s.candidate_policy_group,
+  s.classifier_predicted_label,
+  s.upper_tail_prob,
+  s.candidate_lower_tail_prob,
+  s.roster_fallback_mismatch,
+  (t.actual_input_cost_usd + t.actual_output_cost_usd) / 1e6 AS actual_turn_cost_usd,
+  f.suggested_label,
+  f.source
+FROM router.switch_shadow AS s
+LEFT JOIN router.model_router_request_telemetry AS t ON t.request_id = s.request_id
+LEFT JOIN router.router_feedback AS f ON f.request_id = s.request_id
+WHERE s.ordinal_tail_computed
+  AND s.turn_type = 'main_loop'
+  AND s.upper_tail_prob >= t_star_by_pin
+  AND s.would_reason = 'upgrade_confidence_low';
+```
+

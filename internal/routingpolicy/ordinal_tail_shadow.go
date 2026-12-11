@@ -1,0 +1,141 @@
+package routingpolicy
+
+import (
+	"math"
+	"strings"
+
+	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/escalation"
+	"weave-os/router/internal/router/sessionpin"
+)
+
+type OrdinalTailShadow struct {
+	Computed                 bool
+	PinPolicyGroup           string
+	CandidatePolicyGroup     string
+	ClassifierPredictedLabel string
+	RosterFallbackMismatch   bool
+	UpperTailProb            float64
+	LowerTailComputed        bool
+	CandidateLowerTailProb   float64
+}
+
+func normalizeOrdinalGroup(raw string) escalation.Group {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "low", "fast", "explore":
+		return escalation.Low
+	case "medium", "balanced":
+		return escalation.Medium
+	case "high":
+		return escalation.High
+	case "maximum":
+		return escalation.Maximum
+	}
+	return escalation.Group("")
+}
+
+func ordinalMassByRank(probs map[string]float64) ([4]float64, bool) {
+	var massByRank [4]float64
+	if len(probs) == 0 {
+		return massByRank, false
+	}
+	totalMass := 0.0
+	for rawLabel, p := range probs {
+		if math.IsNaN(p) || math.IsInf(p, 0) || p < 0 || p > 1 {
+			return [4]float64{}, false
+		}
+		rank := escalation.Rank(normalizeOrdinalGroup(rawLabel))
+		if rank < 0 {
+			return [4]float64{}, false
+		}
+		massByRank[rank] += p
+		totalMass += p
+	}
+	if totalMass <= 0 || math.Abs(totalMass-1) > 1e-5 {
+		return [4]float64{}, false
+	}
+	for rank := range massByRank {
+		massByRank[rank] /= totalMass
+	}
+	return massByRank, true
+}
+
+func clampUnit(v float64) float64 {
+	if v < 0 {
+		return 0
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
+}
+
+func sumTailAbove(massByRank [4]float64, rank int) float64 {
+	total := 0.0
+	for r := rank + 1; r < len(massByRank); r++ {
+		total += massByRank[r]
+	}
+	return clampUnit(total)
+}
+
+func sumTailUpTo(massByRank [4]float64, rank int) float64 {
+	total := 0.0
+	for r := 0; r <= rank; r++ {
+		total += massByRank[r]
+	}
+	return clampUnit(total)
+}
+
+func ComputeOrdinalTailShadow(stayPin sessionpin.Pin, fresh router.Decision) OrdinalTailShadow {
+	if stayPin.Model == "" || fresh.Metadata == nil {
+		return OrdinalTailShadow{}
+	}
+	pinGroup := normalizeOrdinalGroup(stayPin.PolicyGroup)
+	pinRank := escalation.Rank(pinGroup)
+	if pinRank < 0 {
+		return OrdinalTailShadow{}
+	}
+	massByRank, ok := ordinalMassByRank(fresh.Metadata.ClassifierProbabilities)
+	if !ok {
+		return OrdinalTailShadow{}
+	}
+	upperTail := sumTailAbove(massByRank, pinRank)
+	candGroup := normalizeOrdinalGroup(DecisionPolicyGroup(fresh))
+	candRank := escalation.Rank(candGroup)
+	predictedGroup := normalizeOrdinalGroup(fresh.Metadata.ClassifierPredictedLabel)
+	fallbackMismatch := candGroup != "" && predictedGroup != "" && candGroup != predictedGroup
+	lowerComputed := candRank >= 0 && candRank < pinRank
+	lowerTail := 0.0
+	if lowerComputed {
+		lowerTail = sumTailUpTo(massByRank, candRank)
+	}
+	return OrdinalTailShadow{
+		Computed:                 true,
+		PinPolicyGroup:           string(pinGroup),
+		CandidatePolicyGroup:     string(candGroup),
+		ClassifierPredictedLabel: string(predictedGroup),
+		RosterFallbackMismatch:   fallbackMismatch,
+		UpperTailProb:            upperTail,
+		LowerTailComputed:        lowerComputed,
+		CandidateLowerTailProb:   lowerTail,
+	}
+}
+
+func appendOrdinalTailLogFields(fields []any, tail OrdinalTailShadow) []any {
+	fields = append(fields, "ordinal_tail_computed", tail.Computed)
+	if !tail.Computed {
+		return fields
+	}
+	fields = append(fields,
+		"pin_policy_group", tail.PinPolicyGroup,
+		"candidate_policy_group", tail.CandidatePolicyGroup,
+		"classifier_predicted_label", tail.ClassifierPredictedLabel,
+		"roster_fallback_mismatch", tail.RosterFallbackMismatch,
+		"upper_tail_prob", tail.UpperTailProb,
+		"candidate_lower_tail_computed", tail.LowerTailComputed,
+	)
+	if tail.LowerTailComputed {
+		fields = append(fields, "candidate_lower_tail_prob", tail.CandidateLowerTailProb)
+	}
+	return fields
+}
