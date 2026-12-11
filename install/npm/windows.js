@@ -130,8 +130,7 @@ async function fetchCodexHideWeaveAuto(baseUrl, key, email) {
       signal: AbortSignal.timeout(5000),
     });
     if (!response.ok) return false;
-    const data = await response.json();
-    return data?.hide_weave_auto === true;
+    return (await response.json())?.hide_weave_auto === true;
   } catch {
     return false;
   }

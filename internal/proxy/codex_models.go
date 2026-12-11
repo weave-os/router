@@ -85,7 +85,20 @@ func addCodexRoutingModels(catalog []byte, includeVariants bool) ([]byte, error)
 	if len(injected) == 0 {
 		return catalog, nil
 	}
-	catalog, err := sjson.SetRawBytes(catalog, "models", prependCodexModels(injected, models.Array()))
+	var merged bytes.Buffer
+	merged.WriteByte('[')
+	for i, item := range injected {
+		if i > 0 {
+			merged.WriteByte(',')
+		}
+		merged.Write(item)
+	}
+	for _, model := range models.Array() {
+		merged.WriteByte(',')
+		merged.WriteString(model.Raw)
+	}
+	merged.WriteByte(']')
+	catalog, err := sjson.SetRawBytes(catalog, "models", merged.Bytes())
 	if err != nil {
 		return nil, fmt.Errorf("prepend routing models: %w", err)
 	}
@@ -112,21 +125,4 @@ func buildCodexRoutingChoice(templateRaw string, choice modelcatalog.ModelChoice
 		}
 	}
 	return routingChoice, nil
-}
-
-func prependCodexModels(injected [][]byte, existing []gjson.Result) []byte {
-	var merged bytes.Buffer
-	merged.WriteByte('[')
-	for i, item := range injected {
-		if i > 0 {
-			merged.WriteByte(',')
-		}
-		merged.Write(item)
-	}
-	for _, model := range existing {
-		merged.WriteByte(',')
-		merged.WriteString(model.Raw)
-	}
-	merged.WriteByte(']')
-	return merged.Bytes()
 }
