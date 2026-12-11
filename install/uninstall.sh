@@ -868,7 +868,7 @@ restore_codex_previous_model() {
   refuse_if_symlink "$prev_model_file"
   [ -f "$prev_model_file" ] || return 0
   prev_line="$(head -n 1 "$prev_model_file" 2>/dev/null || true)"
-  if printf '%s\n' "$prev_line" | grep -Eq '^[[:space:]]*model[[:space:]]*=[[:space:]]*("[^"]*"|'\''[^'\'']*'\'')[[:space:]]*(#.*)?$'; then
+  if printf '%s\n' "$prev_line" | grep -Eq '^[[:space:]]*model[[:space:]]*=[[:space:]]*("""[^"]*"""|'\'''\'''\''[^'\'']*'\'''\'''\''|"[^"]*"|'\''[^'\'']*'\'')[[:space:]]*(#.*)?$'; then
     if [ ! -f "$config_file" ] || ! awk '/^[[:space:]]*\[/ { exit } /^[[:space:]]*model[[:space:]]*=/ { found = 1 } END { exit(found ? 0 : 1) }' "$config_file"; then
       tmp="$(mktemp -t weave-codex-restore-model.XXXXXX)"
       {
@@ -1381,7 +1381,7 @@ if [ "$target" = "codex" ]; then
   # exits before strip_codex_block, so one symlinked helper left the config
   # wired to a router the uninstall had just been asked to remove.
 
-  skip_if_not_installed "$codex_config_file" 'model_providers.weave' "$codex_dir/.weave-previous-model"
+  skip_if_not_installed "$codex_config_file" 'model_providers.weave' "$codex_dir/.weave-previous-model" "$codex_dir/.weave-auto-hidden"
   report_codex_uninstall_event "$codex_config_file" || true
   if [ -f "$codex_config_file" ]; then
     strip_codex_block "$codex_config_file"
@@ -1400,6 +1400,8 @@ if [ "$target" = "codex" ]; then
     rm -f "$codex_dir/.weave-previous-model"
     info "No Codex config at $codex_config_file (already uninstalled?)"
   fi
+  refuse_if_symlink "$codex_dir/.weave-auto-hidden"
+  rm -f "$codex_dir/.weave-auto-hidden"
 
   # A user config with an existing [features] table receives the installer
   # hook setting outside the managed block; remove only our tagged line.
