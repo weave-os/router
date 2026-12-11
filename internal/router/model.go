@@ -16,6 +16,7 @@ const (
 	CapServerSideFallback        ModelCapability = "server_side_fallback"
 	CapAutoToolChoiceOnly        ModelCapability = "auto_tool_choice_only"
 	CapSamplingParamsUnsupported ModelCapability = "sampling_params_unsupported"
+	CapTemperatureOrTopP         ModelCapability = "temperature_or_top_p"
 	CapAssistantPrefill          ModelCapability = "assistant_prefill"
 	CapRejectsStopSequences      ModelCapability = "rejects_stop_sequences"
 )
@@ -115,13 +116,14 @@ func Lookup(model string) ModelSpec {
 }
 
 var (
-	anthropicAdaptive                  = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max"}, AlwaysOn: true}, CapAdaptiveThinking, CapExtendedContext)
-	anthropicAdaptiveXhigh             = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max", "xhigh"}, AlwaysOn: true}, CapAdaptiveThinking, CapExtendedContext, CapXhighEffort)
-	anthropicAdaptiveFallback          = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max", "xhigh"}, AlwaysOn: true}, CapAdaptiveThinking, CapExtendedContext, CapXhighEffort, CapServerSideFallback)
-	anthropicAdaptiveFallbackAutoTools = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max", "xhigh"}, AlwaysOn: true, ThinkingOff: ThinkingOffBetweenTools}, CapAdaptiveThinking, CapExtendedContext, CapXhighEffort, CapServerSideFallback, CapAutoToolChoiceOnly)
-	anthropicExtended                  = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high"}, SupportsBudget: true}, CapExtendedThinking, CapAssistantPrefill)
+	anthropicAdaptive                  = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max"}, AlwaysOn: true}, CapAdaptiveThinking, CapExtendedContext, CapTemperatureOrTopP)
+	anthropicSonnet5                   = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max"}, AlwaysOn: true}, CapAdaptiveThinking, CapExtendedContext, CapSamplingParamsUnsupported)
+	anthropicAdaptiveXhigh             = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max", "xhigh"}, AlwaysOn: true}, CapAdaptiveThinking, CapExtendedContext, CapXhighEffort, CapSamplingParamsUnsupported)
+	anthropicAdaptiveFallback          = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max", "xhigh"}, AlwaysOn: true}, CapAdaptiveThinking, CapExtendedContext, CapXhighEffort, CapServerSideFallback, CapSamplingParamsUnsupported)
+	anthropicAdaptiveFallbackAutoTools = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max", "xhigh"}, AlwaysOn: true, ThinkingOff: ThinkingOffBetweenTools}, CapAdaptiveThinking, CapExtendedContext, CapXhighEffort, CapServerSideFallback, CapAutoToolChoiceOnly, CapSamplingParamsUnsupported)
+	anthropicExtended                  = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high"}, SupportsBudget: true}, CapExtendedThinking, CapAssistantPrefill, CapTemperatureOrTopP)
 
-	anthropicFable5  = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max", "xhigh"}, AlwaysOn: true, ThinkingOff: ThinkingOffAdaptiveLowEffort}, CapAdaptiveThinking, CapExtendedContext, CapXhighEffort, CapServerSideFallback)
+	anthropicFable5  = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max", "xhigh"}, AlwaysOn: true, ThinkingOff: ThinkingOffAdaptiveLowEffort}, CapAdaptiveThinking, CapExtendedContext, CapXhighEffort, CapServerSideFallback, CapSamplingParamsUnsupported)
 	anthropicFable52 = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max", "xhigh"}, AlwaysOn: true, ThinkingOff: ThinkingOffAdaptiveLowEffort}, CapAdaptiveThinking, CapExtendedContext, CapXhighEffort, CapServerSideFallback, CapAutoToolChoiceOnly, CapSamplingParamsUnsupported)
 )
 
@@ -153,13 +155,13 @@ var registry = map[string]ModelSpec{
 	"claude-opus-5-5": NewSpecWithReasoning(
 		ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max", "xhigh"}, AlwaysOn: true, ThinkingOff: ThinkingOffAdaptiveLowEffort},
 		CapAdaptiveThinking, CapExtendedContext, CapXhighEffort, CapServerSideFallback,
-		CapAutoToolChoiceOnly,
+		CapAutoToolChoiceOnly, CapSamplingParamsUnsupported,
 	),
 	"claude-sonnet-5-5": anthropicAdaptiveFallbackAutoTools,
 	"claude-opus-5":     anthropicAdaptiveFallback,
 	"claude-opus-4-8":   anthropicAdaptiveXhigh,
 	"claude-opus-4-7":   anthropicAdaptiveXhigh,
-	"claude-sonnet-5":   anthropicAdaptive,
+	"claude-sonnet-5":   anthropicSonnet5,
 	"claude-sonnet-4-6": anthropicAdaptive,
 	"claude-opus-4-6":   anthropicAdaptive,
 
@@ -174,10 +176,11 @@ var registry = map[string]ModelSpec{
 		CapExtendedContext,
 		CapXhighEffort,
 		CapServerSideFallback,
+		CapSamplingParamsUnsupported,
 	),
 
-	"claude-sonnet-4-5": NewSpec(CapAssistantPrefill),
-	"claude-sonnet-4-0": NewSpec(CapAssistantPrefill),
+	"claude-sonnet-4-5": NewSpec(CapAssistantPrefill, CapTemperatureOrTopP),
+	"claude-sonnet-4-0": NewSpec(CapAssistantPrefill, CapTemperatureOrTopP),
 
 	"gpt-6-astra":        openaiAstra,
 	"gpt-6-sol":          openai6,
