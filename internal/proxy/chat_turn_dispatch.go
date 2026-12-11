@@ -274,7 +274,9 @@ func (t *chatTurnDispatch) finish(ctx context.Context) (context.Context, error) 
 	} else if t.rescue.ClaudeFailoverUsed {
 		ctx = credentials.WithSuppressedClaudeSubscription(ctx)
 	}
-	ctx = t.s.resolveCredentials(ctx, t.finalProvider, t.decision.Model, t.r.Header)
+	ctx = settlementCredentialsContext(ctx, func(c context.Context) context.Context {
+		return t.s.resolveCredentials(c, t.finalProvider, t.decision.Model, t.r.Header)
+	})
 
 	if t.extractor.Speed() == catalog.SpeedFast {
 		t.fastServed = true
