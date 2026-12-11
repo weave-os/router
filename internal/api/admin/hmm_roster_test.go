@@ -95,3 +95,55 @@ func TestHMMRosterHandler_RejectsUnsupportedStrategy(t *testing.T) {
 
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 }
+
+type recordingRosterSource struct {
+	got        router.Strategy
+	byStrategy map[router.Strategy]policy.RosterSnapshot
+}
+
+func (r *recordingRosterSource) ClusterRoster(_ context.Context, strategy router.Strategy) (policy.RosterSnapshot, error) {
+	r.got = strategy
+	return r.byStrategy[strategy], nil
+}
+
+func TestHMMRosterHandler_PassesRequestedStrategyToClusterRoster(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	snapshots := map[router.Strategy]policy.RosterSnapshot{
+		router.StrategyHMM:          {Lane: "stable", RosterSHA256: "sha-hmm"},
+		router.StrategyHMMEmbedding: {Lane: "embedding", RosterSHA256: "sha-emb"},
+		router.StrategyHMMBeta:      {Lane: "beta", RosterSHA256: "sha-beta"},
+	}
+	cases := []struct {
+		name         string
+		query        string
+		wantStrategy router.Strategy
+		wantSHA      string
+	}{
+		{name: "empty defaults to hmm", query: "", wantStrategy: router.StrategyHMM, wantSHA: "sha-hmm"},
+		{name: "hmm passes hmm", query: "?strategy=hmm", wantStrategy: router.StrategyHMM, wantSHA: "sha-hmm"},
+		{name: "hmm_embedding normalizes to hmm", query: "?strategy=hmm_embedding", wantStrategy: router.StrategyHMM, wantSHA: "sha-hmm"},
+		{name: "hmm_beta passes hmm_beta", query: "?strategy=hmm_beta", wantStrategy: router.StrategyHMMBeta, wantSHA: "sha-beta"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			shared := &recordingRosterSource{byStrategy: snapshots}
+			engine := gin.New()
+			engine.GET("/v1/router/hmm-roster", admin.HMMRosterHandler(map[router.Strategy]policy.RosterSource{
+				router.StrategyHMM:     shared,
+				router.StrategyHMMBeta: shared,
+			}, hmm.CatalogIDForRoster))
+
+			rec := httptest.NewRecorder()
+			engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/router/hmm-roster"+tc.query, nil))
+
+			require.Equal(t, http.StatusOK, rec.Code)
+			assert.Equal(t, tc.wantStrategy, shared.got)
+			var body struct {
+				RosterSHA256 string `json:"roster_sha256"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+			assert.Equal(t, tc.wantSHA, body.RosterSHA256)
+		})
+	}
+}
