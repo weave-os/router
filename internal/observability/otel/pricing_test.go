@@ -101,6 +101,9 @@ func TestLookup(t *testing.T) {
 		// ── MiniMax ────────────────────────────────────────────
 		{name: "minimax/minimax-m3.1-flash", model: "minimax/minimax-m3.1-flash", wantInput: 0.15, wantOutput: 0.60},
 
+		// ── Tencent ────────────────────────────────────────────
+		{name: "tencent/hy4-flash", model: "tencent/hy4-flash", wantInput: 0.07, wantOutput: 0.28},
+
 		// ── Dated variants (8-digit suffix normalization) ──────
 		{name: "claude-haiku-4-5-20251001", model: "claude-haiku-4-5-20251001", wantInput: 1.00, wantOutput: 5.00},
 		{name: "claude-sonnet-4-5-20260315", model: "claude-sonnet-4-5-20260315", wantInput: 3.00, wantOutput: 15.00},

@@ -1,5 +1,5 @@
 {
-  "pricing_version": "catalog-sha256:6853dfe708e39746",
+  "pricing_version": "catalog-sha256:9135b2407f3eda00",
   "models": [
     {
       "id": "claude-fable-5",
@@ -2631,6 +2631,21 @@
         "cache_read_pico_usd_per_token": 71000,
         "cache_write_pico_usd_per_token": 1766250,
         "cache_write_1h_pico_usd_per_token": 1766250
+      }
+    },
+    {
+      "id": "tencent/hy4-flash",
+      "routable": true,
+      "tier": "low",
+      "provider": "fireworks",
+      "vendor": "tencent",
+      "roster_id": "tencent/hy4-flash",
+      "price": {
+        "input_pico_usd_per_token": 70000,
+        "output_pico_usd_per_token": 280000,
+        "cache_read_pico_usd_per_token": 3000,
+        "cache_write_pico_usd_per_token": 87500,
+        "cache_write_1h_pico_usd_per_token": 87500
       }
     },
     {

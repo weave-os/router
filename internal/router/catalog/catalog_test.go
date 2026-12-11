@@ -488,6 +488,7 @@ func TestGLM53FlashProviderPricing(t *testing.T) {
 func TestMaxCandidateProviders(t *testing.T) {
 	for _, model := range []string{
 		"inclusionai/ling-3.2-flash",
+		"tencent/hy4-flash",
 		"xiaomi/mimo-v2.6-flash",
 		"xiaomi/mimo-v2.6-pro",
 	} {
@@ -495,6 +496,14 @@ func TestMaxCandidateProviders(t *testing.T) {
 		require.True(t, ok, "DeepInfra should resolve %s", model)
 		assert.Equal(t, providers.ProviderDeepInfra, binding.Provider)
 	}
+
+	hy4Binding, ok := ResolveBinding("tencent/hy4-flash", map[string]struct{}{
+		providers.ProviderDeepInfra: {}, providers.ProviderFireworks: {},
+	})
+	require.True(t, ok)
+	assert.Equal(t, providers.ProviderFireworks, hy4Binding.Provider,
+		"Hy4 Flash is Fireworks-primary")
+	assert.Equal(t, "accounts/fireworks/models/hy4-flash", hy4Binding.UpstreamID)
 
 	deepSeekBinding, ok := ResolveBinding("deepseek/deepseek-v4.1-flash", map[string]struct{}{
 		providers.ProviderDeepInfra: {}, providers.ProviderFireworks: {},
