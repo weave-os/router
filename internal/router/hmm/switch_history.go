@@ -43,7 +43,7 @@ func RecordTurnHistory(ctx context.Context, rows continuity.HistoryRows, rec con
 	hasUsage := usage.InputTokens != 0 || usage.OutputTokens != 0 || usage.CachedWriteTokens != 0 || usage.CachedReadTokens != 0
 	var prior sessionpin.Pin
 	servedDiffers := rec.Usage.ServedModel != "" && candidates.BaseModelOf(rec.Usage.ServedModel) != candidates.BaseModelOf(rec.Decision.Model)
-	if !hasUsage || routingpolicy.DecisionPolicyGroup(rec.Decision) == "" || servedDiffers {
+	if !hasUsage || routingpolicy.DecisionPolicyGroup(rec.Decision) == "" || servedDiffers || rec.PreserveDowngradeVotes {
 		prior = LoadHistory(ctx, rows, rec.SessionKey, rec.PinRole)
 	}
 	historyProvider := usage.ServedProvider
@@ -99,6 +99,10 @@ func RecordRouteUsage(ctx context.Context, rows continuity.HistoryRows, rec cont
 
 func upsertHistory(ctx context.Context, rows continuity.HistoryRows, rec continuity.TurnHistoryRecord, prior sessionpin.Pin, provider string) string {
 	role := HistoryRole(rec.PinRole)
+	downgradeVotes := rec.DowngradeVotes
+	if rec.PreserveDowngradeVotes {
+		downgradeVotes = prior.ConsecutiveDowngradeVotes
+	}
 	routingpolicy.NewSessionPins(rows.Store, rows.Now, rows.Strategy).Upsert(ctx, sessionpin.Pin{
 		SessionKey:                rec.SessionKey,
 		Role:                      role,
@@ -107,7 +111,7 @@ func upsertHistory(ctx context.Context, rows continuity.HistoryRows, rec continu
 		Reason:                    historyStoredReason(rec.Fresh, rec.Decision),
 		Strategy:                  rows.Strategy,
 		PolicyGroup:               historyStoredPolicyGroup(rec, prior),
-		ConsecutiveDowngradeVotes: rec.DowngradeVotes,
+		ConsecutiveDowngradeVotes: downgradeVotes,
 		TurnCount:                 1,
 		PinnedUntil:               routingpolicy.PinExpiry(HistoryReason, rows.Now()),
 	})

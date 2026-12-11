@@ -107,11 +107,11 @@ func (g CostGate) Serve(input CostGateInput, priorServedModel string) continuity
 	served := continuity.CostGateServe{Decision: input.Fresh, Planner: plan, Sticky: sticky, StayModel: stayPin.Model, PinTier: costGatePinTier(plan, sticky)}
 	served.UpgradeConfidence, served.UpgradeConfidenceLow = g.upgradeConfidence(stayPin, input.Fresh)
 	served.DowngradeConfidence, served.DowngradeConfidenceLow = g.downgradeConfidence(input.Fresh)
-	if plan.Reason == ReasonDowngradeConfidenceLow || plan.Reason == ReasonDowngradeHysteresis {
-		served.DowngradeVotes = g.downgradeVerdict(stayPin, input.Fresh, input.EstimatedInputTokens).DowngradeVotes
-	}
 	if sticky {
 		served.Decision = stayPin.Decision()
+		if verdict := g.downgradeVerdict(stayPin, input.Fresh, input.EstimatedInputTokens); verdict.Downgrade {
+			served.DowngradeVotes = verdict.DowngradeVotes
+		}
 	}
 	if held := EffortHysteresisHold(input.Fresh, priorServedModel, served.Decision.Model, served.Decision.Effort); held != "" {
 		served.ChallengerEffort, served.HeldEffort = served.Decision.Effort, held

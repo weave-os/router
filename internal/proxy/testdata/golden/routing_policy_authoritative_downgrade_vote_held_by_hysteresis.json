@@ -364,6 +364,7 @@
           "op": "upsert",
           "role": "default_mid_hmm_history",
           "detail": {
+            "ConsecutiveDowngradeVotes": 1,
             "InstallationID": [
               null,
               null,

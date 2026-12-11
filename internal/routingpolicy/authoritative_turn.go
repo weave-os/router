@@ -196,10 +196,12 @@ func (t SessionTurn) holdPin(ctx context.Context, res *TurnRoute, verdict contin
 		t.Pins.Refresh(ctx, res.InstallationID, res.SessionKey, pin, res.PinRole, decision)
 	case continuity.AuthoritativeHoldDowngradeConfidenceLow:
 		res.PinTier = string(PinTierAuthoritativeDowngradeConfidenceLow)
+		res.SetDowngradeVotes(verdict.DowngradeVotes)
 		log.Info("turnloop suppressed low-confidence authoritative downgrade; keeping session pin", fields...)
 		t.Pins.RefreshDowngradeVotes(ctx, res.InstallationID, res.SessionKey, pin, res.PinRole, decision, verdict.DowngradeVotes)
 	default:
 		res.PinTier = string(PinTierAuthoritativeDowngradeHysteresis)
+		res.SetDowngradeVotes(verdict.DowngradeVotes)
 		log.Info("turnloop held authoritative downgrade below the hysteresis threshold; keeping session pin", fields...)
 		t.Pins.RefreshDowngradeVotes(ctx, res.InstallationID, res.SessionKey, pin, res.PinRole, decision, verdict.DowngradeVotes)
 	}

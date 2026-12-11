@@ -42,13 +42,14 @@ func switchHistoryRecord(res routingpolicy.TurnRoute, served sessionpin.Usage) c
 	served.MessageCount = res.CacheShape().MessageCount
 	served.CacheWriteTTL = res.CacheShape().CacheWriteTTL
 	return continuity.TurnHistoryRecord{
-		SessionKey:     res.SessionKey,
-		InstallationID: res.InstallationID,
-		PinRole:        res.PinRole,
-		Fresh:          res.Fresh,
-		Decision:       res.Decision,
-		Usage:          served,
-		DowngradeVotes: res.DowngradeVotes(),
+		SessionKey:             res.SessionKey,
+		InstallationID:         res.InstallationID,
+		PinRole:                res.PinRole,
+		Fresh:                  res.Fresh,
+		Decision:               res.Decision,
+		Usage:                  served,
+		DowngradeVotes:         res.DowngradeVotes(),
+		PreserveDowngradeVotes: res.PreserveDowngradeVotes(),
 	}
 }
 

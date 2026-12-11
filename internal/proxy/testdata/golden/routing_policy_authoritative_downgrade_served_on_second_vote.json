@@ -364,6 +364,7 @@
           "op": "upsert",
           "role": "default_mid_hmm_history",
           "detail": {
+            "ConsecutiveDowngradeVotes": 1,
             "InstallationID": [
               null,
               null,
@@ -687,7 +688,7 @@
           "AuthorityShadowEvictionCostUSD": 0.0000045,
           "AuthorityShadowExpectedSavingsUSD": 0.000004,
           "AuthorityShadowOutcome": "stay",
-          "AuthorityShadowReason": "hmm_downgrade_hysteresis",
+          "AuthorityShadowReason": "ev_negative",
           "AuthorityShadowStayModel": "claude-opus-4-7",
           "AuthorityShadowStayProvider": "anthropic",
           "AuthorityShadowWouldDiverge": true,

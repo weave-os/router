@@ -403,7 +403,7 @@ func routingPolicySelectionGateScenarios() []goldenScenario {
 			)}.configure,
 			requests: []goldenRequest{first, next},
 		},
-		routingPolicyScenario("hmm_cheaper_fresh_on_warm_history", routingPolicySetup{turns: routingPolicyTurns(routingPolicyHMM(routingPolicyHigh, 0.9), routingPolicyHMM(routingPolicyLow, 0.9))}, first, next),
+		routingPolicyScenario("hmm_cheaper_fresh_on_warm_history", routingPolicySetup{turns: routingPolicyTurns(routingPolicyHMM(routingPolicyHigh, 0.9), routingPolicyHMM(routingPolicyLow, 0.9), routingPolicyHMM(routingPolicyLow, 0.9))}, first, next, goldenRequest{body: routingPolicyFollowUp("Still simple")}),
 		routingPolicyScenario("hmm_low_confidence_downgrade_gated", routingPolicySetup{turns: routingPolicyTurns(routingPolicyHMM(routingPolicyHigh, 0.9), routingPolicyHMM(routingPolicyLow, 0.2))}, first, next),
 		routingPolicyScenario("hmm_tool_execution_phase_change_switches", routingPolicySetup{turns: routingPolicyTurns(routingPolicyHMMReason(routingPolicyLow, "hmm_policy:tool_execution", 0.9), routingPolicyHMM(routingPolicyHigh, 0.3))},
 			first, next),
