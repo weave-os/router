@@ -88,6 +88,45 @@ func TestOpenAIChatToGeminiWriterStreamsTextAndToolCall(t *testing.T) {
 		rec.Body.String())
 }
 
+func TestOpenAIChatToGeminiWriterNonStreamReasoningAndNullToolArgs(t *testing.T) {
+	rec := httptest.NewRecorder()
+	w := NewOpenAIChatToGeminiWriter(rec, "gpt-5.5")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","reasoning":"reasoning from reasoning","tool_calls":[{"id":"call_1","function":{"name":"run","arguments":"null"}}]},"finish_reason":"tool_calls"}]}`))
+	require.NoError(t, w.Finalize())
+
+	got := gjson.ParseBytes(rec.Body.Bytes())
+	assert.True(t, got.Get("candidates.0.content.parts.0.thought").Bool())
+	assert.Equal(t, "reasoning from reasoning", got.Get("candidates.0.content.parts.0.text").String())
+	assert.Equal(t, gjson.JSON, got.Get("candidates.0.content.parts.1.functionCall.args").Type)
+	assert.Equal(t, `{}`, got.Get("candidates.0.content.parts.1.functionCall.args").Raw)
+}
+
+func TestOpenAIChatToGeminiWriterNonStreamPrefersReasoningContent(t *testing.T) {
+	rec := httptest.NewRecorder()
+	w := NewOpenAIChatToGeminiWriter(rec, "gpt-5.5")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","reasoning_content":"preferred reasoning","reasoning":"fallback reasoning","content":"answer"},"finish_reason":"stop"}]}`))
+	require.NoError(t, w.Finalize())
+
+	got := gjson.ParseBytes(rec.Body.Bytes())
+	assert.True(t, got.Get("candidates.0.content.parts.0.thought").Bool())
+	assert.Equal(t, "preferred reasoning", got.Get("candidates.0.content.parts.0.text").String())
+}
+
+func TestOpenAIChatToGeminiWriterStreamNullToolArgs(t *testing.T) {
+	rec := httptest.NewRecorder()
+	rec.Header().Set("Content-Type", "text/event-stream")
+	w := NewOpenAIChatToGeminiWriter(rec, "gpt-5.5")
+	w.WriteHeader(http.StatusOK)
+	_, err := w.Write([]byte(`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"run","arguments":"null"}}]},"finish_reason":"tool_calls"}]}` + "\n\ndata: [DONE]\n\n"))
+	require.NoError(t, err)
+	require.NoError(t, w.Finalize())
+
+	assert.Contains(t, rec.Body.String(), `"args":{}`)
+	assert.NotContains(t, rec.Body.String(), `"args":null`)
+}
+
 func TestOpenAIChatToGeminiWriterTranslatesNonStreamResponseAndError(t *testing.T) {
 	rec := httptest.NewRecorder()
 	w := NewOpenAIChatToGeminiWriter(rec, "gpt-5.5")
