@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // TestBase64SignatureBytes sums the byte length of every base64
@@ -177,4 +178,50 @@ func TestSignatureTokenSavings_NeverNegative(t *testing.T) {
 	body := []byte(`{"messages": [{"role": "assistant", "content": [{"type": "thinking", "thinking": "", "signature": "` + minted + `"}]}]}`)
 	e := &RequestEnvelope{body: body, format: FormatAnthropic}
 	assert.Zero(t, e.SignatureTokenSavings(), "a spaced body the byte scan misses must not shrink the window")
+}
+
+// TestUserPromptText_KeepsInstructionAfterLeadingClientWrapper is the
+// regression for a quoted-result wrapper and a real instruction sharing one
+// text block: the routing feature must see the instruction, exactly as it does
+// when the same instruction arrives in its own block. A block that is only a
+// wrapper, or whose leading wrapper never closes, stays dropped.
+func TestUserPromptText_KeepsInstructionAfterLeadingClientWrapper(t *testing.T) {
+	const wrapper = `</summary>\n<result>background task completed</result>\n<usage><total_tokens>0</total_tokens></usage>`
+
+	for name, tc := range map[string]struct {
+		content string
+		want    string
+	}{
+		"plain instruction": {
+			content: `[{"type":"text","text":"please run the tests"}]`,
+			want:    "please run the tests",
+		},
+		"wrapper then instruction in one block": {
+			content: `[{"type":"text","text":"` + wrapper + `please run the tests"}]`,
+			want:    "please run the tests",
+		},
+		"wrapper and instruction in separate blocks": {
+			content: `[{"type":"text","text":"` + wrapper + `"},{"type":"text","text":"please run the tests"}]`,
+			want:    "please run the tests",
+		},
+		"wrapper only": {
+			content: `[{"type":"text","text":"` + wrapper + `"}]`,
+			want:    "",
+		},
+		"unterminated leading wrapper": {
+			content: `[{"type":"text","text":"</summary>\n<result>background task completed"}]`,
+			want:    "",
+		},
+		"system reminder then instruction": {
+			content: `[{"type":"text","text":"<system-reminder>be careful</system-reminder>please run the tests"}]`,
+			want:    "please run the tests",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := []byte(`{"model":"test","max_tokens":100,"messages":[{"role":"user","content":` + tc.content + `}]}`)
+			e, err := ParseAnthropic(body)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, e.RoutingFeatures().OnlyUserMessageText)
+		})
+	}
 }

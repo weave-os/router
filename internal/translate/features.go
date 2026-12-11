@@ -138,7 +138,7 @@ func (e *RequestEnvelope) anthropicRoutingFeatures() RoutingFeatures {
 		lastMsg = msg
 		switch msg.Get("role").String() {
 		case "user":
-			if text := userPromptTextGJSON(content); text != "" {
+			if text := userPromptTextWithPolicy(content, keepTextAfterLeadingClientWrappers); text != "" {
 				appendText(&onlyUserB, text)
 			}
 		case "assistant":
@@ -370,50 +370,6 @@ func classifyLastMessageGJSON(role string, content gjson.Result) string {
 
 func previewGJSON(content gjson.Result) string {
 	return previewText(contentTextGJSON(content))
-}
-
-func userPromptTextGJSON(content gjson.Result) string {
-	return userPromptTextWithClientWrappers(content, false)
-}
-
-func userPromptTextWithClientWrappers(content gjson.Result, normalizeKnownWrappers bool) string {
-	if !content.Exists() {
-		return ""
-	}
-	if content.Type == gjson.String {
-		if normalizeKnownWrappers {
-			return WithoutLeadingClientInjectedText(content.String())
-		}
-		return content.String()
-	}
-	if !content.IsArray() {
-		return ""
-	}
-	var b strings.Builder
-	content.ForEach(func(_, block gjson.Result) bool {
-		if block.Get("type").String() == "tool_result" {
-			return true
-		}
-		text := block.Get("text").String()
-		if text == "" {
-			return true
-		}
-		if isClaudeCodeInjectedBlock(text) {
-			if !normalizeKnownWrappers {
-				return true
-			}
-			text = WithoutLeadingClientInjectedText(text)
-			if text == "" {
-				return true
-			}
-		}
-		if b.Len() > 0 {
-			b.WriteByte('\n')
-		}
-		b.WriteString(text)
-		return true
-	})
-	return b.String()
 }
 
 var claudeCodeInjectedBlockPrefixes = []string{
