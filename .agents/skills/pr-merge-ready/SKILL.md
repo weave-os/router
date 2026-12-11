@@ -20,8 +20,8 @@ Do **not** auto-fix decisions that belong to a human. Product/architecture/scope
 
 Do not run the merge-ready loop at the tail of a long implementation session — replaying hundreds of thousands of tokens of prior conversation on every CI check or review round multiplies cost.
 
-- **Claude Code:** `context: fork` in this skill's frontmatter runs the loop in an isolated subagent automatically. When a thread requires a human decision (**Escalate**), return the structured escalation options to the parent session so it can ask the user.
-- **Codex (and harnesses that ignore `context: fork`):** If the current session already has prior implementation turns, **immediately spawn one dedicated subagent (`spawn_agent`) with a fresh context** to own the full merge-ready loop (including commits, pushes, and thread resolution). Pass only: PR number (or branch to open a PR from), `owner/repo`, base branch, and a 2–3 line summary of the PR's intent and constraints. Return only the Step 7 ready-to-merge summary or any Escalations that need a human decision.
+- **Claude Code:** `context: fork` in this skill's frontmatter runs the loop in an isolated subagent automatically. When a thread requires a human decision (**Escalate**), return the structured escalation options (with thread IDs/links) to the parent session so it can ask the user; once the user answers, the parent re-invokes `/pr-merge-ready` with the user's decision(s) so a fresh-context subagent applies the chosen option(s), resolves the thread(s), and finishes the loop.
+- **Codex (and harnesses that ignore `context: fork`):** If the current session already has prior implementation turns, **immediately spawn one dedicated subagent (`spawn_agent`) with a fresh context** to own the full merge-ready loop (including commits, pushes, and thread resolution). Pass only: PR number (or branch to open a PR from), `owner/repo`, base branch, a 2–3 line summary of the PR's intent and constraints, and any user decisions for previously escalated threads. Return only the Step 7 ready-to-merge summary or any Escalations that need a human decision; if Escalations are returned, the parent asks the user and then resumes the subagent (or spawns a fresh one) with the user's decision(s) to apply, resolve, and finish the loop.
 
 **This repo is public.** Commit messages, code comments, and fixtures written while fixing feedback follow the root `CLAUDE.md` rule: no customer/org names, org IDs, emails, or private ticket/Slack links — describe triggers generically.
 
@@ -249,9 +249,9 @@ Never change code or resolve on your own.
 
 1. Investigate first (referenced file/line, surrounding code, how similar cases are handled).
 2. Frame each thread: reviewer ask + link; why it needs a human; 2–4 options grounded in existing patterns with trade-offs; your recommendation.
-3. Present **all** escalations in one `AskQuestion` batch.
-4. If the user has not responded and the only remaining work is escalations, **stop the loop** — do not spin or sit in CI wait. Resume from Step 1 when they answer.
-5. Once they choose, treat the chosen option as a Fix (fold into the current pass if you haven't validated yet; otherwise a new iteration). Resolve silently. If they defer, leave unresolved — the PR is blocked on it.
+3. Present **all** escalations in one `AskQuestion` batch. If running inside a forked/delegated subagent without direct user interaction, return the structured escalation batch (with thread IDs and links) to the parent session so it can ask the user.
+4. If the user has not responded and the only remaining work is escalations, **stop the loop** — do not spin or sit in CI wait. Resume from Step 1 when they answer (or, from a forked/delegated run, have the parent re-invoke `/pr-merge-ready` / resume the subagent with the user's decision(s)).
+5. Once they choose (or when re-invoked/resumed with their decision(s)), treat the chosen option as a Fix (fold into the current pass if you haven't validated yet; otherwise a new iteration), resolve silently, and continue the loop until DONE. If they defer, leave unresolved — the PR is blocked on it.
 
 Do not auto-resolve an escalated thread. Do not let it slip through as a Fix because asking felt slower.
 
