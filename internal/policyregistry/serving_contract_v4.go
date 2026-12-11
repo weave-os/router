@@ -187,6 +187,9 @@ func (c CandidateV3) Validate(root string) error {
 	if c.Rebound && root != SelfHostedServingRoot {
 		return errors.New("rebound v3 Router candidate requires the self-hosted serving root")
 	}
+	if root == SelfHostedServingRoot && c.Rebound && c.Provenance != (ServingProvenance{}) {
+		return errors.New("rebound self-hosted candidate must not carry managed provenance")
+	}
 	if root == SelfHostedServingRoot && c.Rebound && c.Provenance == (ServingProvenance{}) {
 		return nil
 	}

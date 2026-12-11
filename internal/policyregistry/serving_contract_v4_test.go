@@ -189,6 +189,11 @@ func TestCandidateV3AndSelectionSetV4KeepPhysicalClassifierOutOfTargetSet(t *tes
 	candidate.Rebound = true
 	require.NoError(t, candidate.Validate(SelfHostedServingRoot))
 	require.ErrorContains(t, candidate.Validate(classifierContractRegistryRoot), "rebound v3 Router candidate requires the self-hosted serving root")
+	candidate.Provenance = ServingProvenance{
+		RouterRevision: strings.Repeat("2", 40), WeaveRevision: strings.Repeat("3", 40),
+		BuildAttestation: classifierContractArtifactRef("router-build"),
+	}
+	require.ErrorContains(t, candidate.Validate(SelfHostedServingRoot), "rebound self-hosted candidate must not carry managed provenance")
 }
 
 func objectReferenceForTest(t *testing.T, kind ServingKind, manifest ServingManifest) ObjectRef {
