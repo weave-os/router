@@ -26,8 +26,17 @@ let patchToml;
 async function main() {
   ({ patch: patchToml } = await import("@decimalturn/toml-patch"));
   const options = parseArgs(process.argv.slice(2));
+  if (options.version) {
+    // Same one-line shape as bin.js and install.sh:
+    // `@weave-os/router 0.2.44 (3a67afbf 2026-12-11)`. version.js finds the
+    // build stamp in build-info.json beside this script, then falls back to
+    // git. WEAVE_ROUTER_NPM_PACKAGE names the legacy mirror when it runs us.
+    const { versionLine } = require("./version.js");
+    console.log(versionLine(packageName));
+    return;
+  }
   if (options.help) {
-    console.log("Usage: npx @weave-os/router [--claude|--codex|--opencode|--pi|--copilot] [--wire anthropic|openai] [--scope user|project] [--dir PATH] [--base-url URL] [--email EMAIL] [--return-url URL] [--non-interactive] [--no-attribution] [--uninstall]");
+    console.log("Usage: npx @weave-os/router [--claude|--codex|--opencode|--pi|--copilot] [--wire anthropic|openai] [--scope user|project] [--dir PATH] [--base-url URL] [--email EMAIL] [--return-url URL] [--non-interactive] [--no-attribution] [--uninstall] [--version]");
     console.log("On Windows, install and uninstall run natively in Node.js; no Git Bash or jq is needed.");
     return;
   }
@@ -147,7 +156,7 @@ function openInBrowser(url) {
 }
 
 function parseArgs(args) {
-  const options = { mode: "install", scope: "user", target: null, nonInteractive: false, explicitDirectory: false, help: false, attribution: true };
+  const options = { mode: "install", scope: "user", target: null, nonInteractive: false, explicitDirectory: false, help: false, version: false, attribution: true };
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
     if (["--claude", "--codex", "--opencode", "--pi", "--copilot"].includes(arg)) options.target = arg.slice(2);
@@ -156,6 +165,7 @@ function parseArgs(args) {
     else if (arg === "--no-attribution") options.attribution = false;
     else if (arg === "--local") options.baseUrl = "http://localhost:8080";
     else if (arg === "-h" || arg === "--help") options.help = true;
+    else if (arg === "-V" || arg === "--version") options.version = true;
     else if (arg === "--wire") {
       const value = args[++index];
       if (value !== "anthropic" && value !== "openai") throw new Error("--wire must be 'anthropic' or 'openai'.");

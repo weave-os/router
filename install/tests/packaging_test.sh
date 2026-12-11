@@ -32,7 +32,7 @@ check() { if [ "$2" = "$3" ]; then ok "$1"; else no "$1" "$2" "$3"; fi; }
 
 printf 'packaging\n'
 
-node --test "$npm_dir/windows.test.js" "$npm_dir/vscode.test.js" "$npm_dir/copilot-app.test.js"
+node --test "$npm_dir/version.test.js" "$npm_dir/windows.test.js" "$npm_dir/vscode.test.js" "$npm_dir/copilot-app.test.js"
 
 tarball="$(cd "$npm_dir" && npm pack --pack-destination "$work" 2>/dev/null | tail -1)"
 [ -f "$work/$tarball" ] || { echo "npm pack produced no tarball" >&2; exit 1; }
@@ -43,9 +43,27 @@ root="$pkg/package"
 
 # The registry itself must ship: install.sh sources it at runtime, so a tarball
 # without it is an installer that cannot resolve a single directive.
-for asset in registry.sh directives.tsv install.sh uninstall.sh cc-statusline.sh codex-status.sh bin.js windows.js vscode.js copilot-app.js; do
+for asset in registry.sh directives.tsv install.sh uninstall.sh cc-statusline.sh codex-status.sh bin.js version.js windows.js vscode.js copilot-app.js; do
   if [ -f "$root/$asset" ]; then ok "the tarball ships $asset"; else no "the tarball ships $asset" "present" "missing"; fi
 done
+
+# `--version` must report the revision the pack actually came from, so derive
+# the expected stamp from the source checkout's HEAD rather than the tarball's
+# own build-info.json — otherwise a stale writer and its reader could agree on
+# the wrong commit and still pass. Mirror version.js's omit-empty rule: the
+# parenthetical appears only when both fields are present, never as `( )`.
+if [ -f "$root/build-info.json" ]; then
+  ok "the tarball ships build-info.json"
+else
+  no "the tarball ships build-info.json" "present" "missing"
+fi
+packed_version="$(node -p "require('$root/package.json').version")"
+expected="@weave-os/router $packed_version"
+pack_commit="$(git -C "$npm_dir" rev-parse --short HEAD 2>/dev/null || true)"
+pack_date="$(git -C "$npm_dir" show -s --format=%cs HEAD 2>/dev/null || true)"
+[ -n "$pack_commit" ] && [ -n "$pack_date" ] && expected="$expected ($pack_commit $pack_date)"
+check "the packed entrypoint reports the source revision when known" \
+  "$expected" "$(node "$root/bin.js" --version)"
 
 # Every registry-declared adapter is packaged, and nothing is packaged that the
 # registry does not declare. This is the check that keeps the two in lockstep.

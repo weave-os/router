@@ -108,6 +108,7 @@ test-install: ## Run offline installer regression tests (after make setup-instal
 	@bash install/tests/client_events_test.sh
 	@bash install/tests/beta_channel_test.sh
 	@bash install/tests/device_signin_test.sh
+	@bash install/tests/version_test.sh
 
 embed-registry: ## Re-embed install/directives.tsv + registry.sh into install.sh
 	@bash install/scripts/embed-registry.sh

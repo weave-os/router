@@ -4,12 +4,46 @@
 // published tarball is self-contained. Keeps a single source of truth for
 // the shell installer.
 
-const { copyFileSync, cpSync, chmodSync, existsSync, mkdirSync, readdirSync, lstatSync, realpathSync } = require("node:fs");
+const { copyFileSync, cpSync, chmodSync, existsSync, mkdirSync, readdirSync, lstatSync, realpathSync, writeFileSync } = require("node:fs");
+const { execFileSync } = require("node:child_process");
 const path = require("node:path");
 
 const root = path.resolve(__dirname, "..");
 const installDir = path.resolve(root, "..");
 const repoRoot = path.resolve(installDir, "..");
+
+// Stamp the tarball with the commit and date it was built from, so
+// `npx @weave-os/router --version` can name the exact revision a user is
+// running. `npm pack`/`publish` may run outside a git checkout (an extracted
+// tarball, `npm install <dir>`), so each field degrades to empty instead of
+// failing the pack. Written fresh every pack so a stale stamp can never ship.
+// GIT_CEILING_DIRECTORIES stops discovery at repoRoot, so packing from an
+// extracted tarball that happens to sit inside another repo does not bake that
+// repo's HEAD; the canonical-path check below is the second guard.
+const gitEnv = {
+  ...process.env,
+  GIT_CEILING_DIRECTORIES: path.dirname(repoRoot),
+};
+for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR", "GIT_ALTERNATE_OBJECT_DIRECTORIES"]) {
+  delete gitEnv[key];
+}
+function gitValue(args) {
+  try {
+    return execFileSync("git", ["-C", repoRoot, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: gitEnv }).trim();
+  } catch {
+    return "";
+  }
+}
+// Only stamp when git actually tracks the installer at its canonical path.
+// `-C repoRoot` alone proves nothing under a contaminated GIT_DIR/GIT_WORK_TREE
+// (e.g. a pack in a wrapper checkout), which would otherwise bake a foreign
+// commit into the tarball.
+const ownsInstaller = gitValue(["ls-files", "--error-unmatch", "--full-name", "--", "install/npm/package.json"]) === "install/npm/package.json";
+const buildInfo = ownsInstaller
+  ? { commit: gitValue(["rev-parse", "--short", "HEAD"]), builtAt: gitValue(["show", "-s", "--format=%cs", "HEAD"]) }
+  : { commit: "", builtAt: "" };
+writeFileSync(path.join(root, "build-info.json"), `${JSON.stringify(buildInfo, null, 2)}\n`);
+console.log(`Wrote build-info.json (${buildInfo.commit || "unknown"} ${buildInfo.builtAt || "unknown"}).`);
 
 const files = ["install.sh", "uninstall.sh", "cc-statusline.sh", "codex-status.sh", "codex-toggle.sh", "registry.sh", "directives.tsv", "desktop-shim.js"];
 for (const f of files) {

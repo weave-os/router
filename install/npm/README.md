@@ -27,6 +27,7 @@ npx @weave-os/router --base-url https://router.acme.internal
 npx @weave-os/router --email you@example.com # set identity without prompting
 npx @weave-os/router --claude --return-url https://app.example.com/onboarding # continue after a verified install
 npx @weave-os/router --non-interactive     # reads $WEAVE_ROUTER_KEY, no prompts (defaults to claude)
+npx @weave-os/router --version             # print version, commit, and build date (offline)
 ```
 
 In local VS Code Copilot Chat, open **Chat: Manage Language Models** after setup.
