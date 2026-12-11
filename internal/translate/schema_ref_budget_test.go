@@ -38,12 +38,16 @@ func refTo(name string) string { return fmt.Sprintf(`{"$ref":"#/$defs/%s"}`, nam
 // copies leaf 2^depth times.
 func fanOutSchema(depth int, leaf string) string {
 	defs := make(map[string]json.RawMessage, depth+1)
+	fanOutDefinitions(defs, depth, leaf)
+	return toolSchema("#/$defs/d0", defs)
+}
+
+func fanOutDefinitions(defs map[string]json.RawMessage, depth int, leaf string) {
 	for i := range depth {
 		next := refTo(fmt.Sprintf("d%d", i+1))
 		defs[fmt.Sprintf("d%d", i)] = json.RawMessage(`{"type":"object","properties":{"a":` + next + `,"b":` + next + `}}`)
 	}
 	defs[fmt.Sprintf("d%d", depth)] = json.RawMessage(leaf)
-	return toolSchema("#/$defs/d0", defs)
 }
 
 func chainDefinitions(defs map[string]json.RawMessage, prefix string, length int) {
@@ -129,14 +133,26 @@ func (r schemaRoute) run(t *testing.T, schemas ...string) schemaRouteResult {
 	for i, schema := range schemas {
 		tools[i] = r.tool(i, schema)
 	}
+	return r.runTools(t, tools...)
+}
+
+func (r schemaRoute) runTools(t *testing.T, tools ...string) schemaRouteResult {
+	t.Helper()
+	if r.source == "codex" {
+		list := strings.Join(tools, ",")
+		converted, err := translate.ConvertResponsesToChatCompletionsWithOptions([]byte(`{"model":"gpt-5","input":"go","tools":[`+list+`]}`), translate.ResponsesConversionOptions{PortableCodex: true})
+		require.NoError(t, err)
+		return schemaRouteResult{body: converted.Body, nativeOnly: converted.Requirements.NativeOnly}
+	}
+	return r.prepare(r.envelope(t, tools...))
+}
+
+func (r schemaRoute) envelope(t *testing.T, tools ...string) *translate.RequestEnvelope {
+	t.Helper()
 	list := strings.Join(tools, ",")
 	var env *translate.RequestEnvelope
 	var err error
 	switch r.source {
-	case "codex":
-		converted, err := translate.ConvertResponsesToChatCompletionsWithOptions([]byte(`{"model":"gpt-5","input":"go","tools":[`+list+`]}`), translate.ResponsesConversionOptions{PortableCodex: true})
-		require.NoError(t, err)
-		return schemaRouteResult{body: converted.Body, nativeOnly: converted.Requirements.NativeOnly}
 	case "anthropic":
 		env, err = translate.ParseAnthropic([]byte(`{"model":"claude-sonnet-4-5","max_tokens":64,"messages":[{"role":"user","content":"hi"}],"tools":[` + list + `]}`))
 	case "openai":
@@ -145,6 +161,10 @@ func (r schemaRoute) run(t *testing.T, schemas ...string) schemaRouteResult {
 		env, err = translate.ParseGemini([]byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"tools":[{"functionDeclarations":[` + list + `]}]}`))
 	}
 	require.NoError(t, err)
+	return env
+}
+
+func (r schemaRoute) prepare(env *translate.RequestEnvelope) schemaRouteResult {
 	switch r.target {
 	case "chat":
 		prep, err := env.PrepareOpenAI(nil, translate.EmitOptions{TargetModel: "gpt-4.1"})
@@ -271,6 +291,105 @@ func TestSchemaRefInlining_RootRefDropsTheDefinitionsOfItsTarget(t *testing.T) {
 			res := route.run(t, schema)
 			route.assertInlined(t, res, 0)
 			assert.False(t, res.nativeOnly)
+		})
+	}
+}
+
+// deepSchema nests levels of arrays around a string, deeper than inlining may copy.
+func deepSchema(levels int) string {
+	return strings.Repeat(`{"type":"array","items":`, levels) + stringLeaf + strings.Repeat("}", levels)
+}
+
+func TestSchemaRefInlining_UnusedNestedDefinitionsDoNotSpendTheBudget(t *testing.T) {
+	defs := map[string]json.RawMessage{
+		"A": json.RawMessage(`{"type":"object","properties":{"x":{"type":"string","$defs":{"Z":` + deepSchema(257) + `}}}}`),
+	}
+	schema := toolSchema("#/$defs/A", defs)
+	for _, route := range schemaRoutes {
+		t.Run(route.name, func(t *testing.T) {
+			res := route.run(t, schema)
+			route.assertInlined(t, res, 0)
+			assert.False(t, res.nativeOnly)
+		})
+	}
+}
+
+// Only keywords name definition catalogs: a property, or a key inside a
+// default value, may be called $defs or definitions and must be kept.
+func TestSchemaRefInlining_KeepsPropertiesAndDataNamedLikeDefinitions(t *testing.T) {
+	schema := `{"type":"object","properties":{` +
+		`"definitions":{"type":"array","items":` + refTo("Term") + `},` +
+		`"$defs":{"type":"string"},` +
+		`"glossary":{"type":"object","properties":{"definitions":{"type":"array","items":{"type":"string"}}},"default":{"definitions":["x"]}}` +
+		`},"$defs":{"Term":{"type":"object","properties":{"word":{"type":"string"}}}}}`
+	for _, route := range schemaRoutes {
+		t.Run(route.name, func(t *testing.T) {
+			res := route.run(t, schema)
+			route.assertInlined(t, res, 0)
+			assert.False(t, res.nativeOnly)
+			params := route.parameters(res.body, 0)
+			assert.True(t, params.Get("properties.definitions.items.properties.word").Exists(), "property named definitions dropped: %s", params.Raw)
+			assert.True(t, params.Get(`properties.\$defs`).Exists(), "property named $defs dropped: %s", params.Raw)
+			// Strict Responses schemas drop default altogether; elsewhere it is kept whole.
+			if def := params.Get("properties.glossary.default"); def.Exists() || route.target != "responses" {
+				assert.JSONEq(t, `{"definitions":["x"]}`, def.Raw, "default value changed: %s", params.Raw)
+			}
+		})
+	}
+}
+
+// A declaration repeated under the same name must translate the same way both
+// times, even when the first copy used most of the request's budget.
+func TestSchemaRefInlining_RepeatedGeminiDeclarationIsInlinedOnce(t *testing.T) {
+	schema := fanOutSchema(14, stringLeaf)
+	for _, route := range schemaRoutes {
+		if route.target != "gemini" {
+			continue
+		}
+		t.Run(route.name, func(t *testing.T) {
+			res := route.runTools(t, route.tool(0, schema), route.tool(0, schema))
+			require.NoError(t, res.err)
+			assert.Len(t, gjson.GetBytes(res.body, "tools.0.functionDeclarations").Array(), 1)
+			route.assertInlined(t, res, 0)
+		})
+	}
+}
+
+// A schema sent as written keeps its definitions, so they are sanitized too.
+func TestSchemaRefInlining_FallbackSanitizesDefinitions(t *testing.T) {
+	defs := map[string]json.RawMessage{
+		"Pattern": json.RawMessage(`{"type":"string","pattern":"^[a-z]+$"}`),
+		"List":    json.RawMessage(`{"type":"array"}`),
+	}
+	fanOutDefinitions(defs, 16, stringLeaf)
+	schema := toolSchema("#/$defs/d0", defs)
+	for _, route := range schemaRoutes {
+		if route.target != "chat" && route.target != "responses" {
+			continue
+		}
+		t.Run(route.name, func(t *testing.T) {
+			res := route.run(t, schema)
+			route.assertFellBack(t, res, 0)
+			params := route.parameters(res.body, 0)
+			assert.False(t, params.Get(`\$defs.Pattern.pattern`).Exists(), "definition pattern not sanitized: %s", params.Get(`\$defs.Pattern`).Raw)
+			assert.True(t, params.Get(`\$defs.List.items`).Exists(), "definition array not given items: %s", params.Get(`\$defs.List`).Raw)
+		})
+	}
+}
+
+// The budget covers one translation. Translating the same request again, as a
+// retry does, starts a new budget rather than inheriting what the first spent.
+func TestSchemaRefInlining_EachTranslationHasItsOwnBudget(t *testing.T) {
+	schema := fanOutSchema(14, stringLeaf)
+	for _, route := range schemaRoutes {
+		if route.source == "codex" {
+			continue
+		}
+		t.Run(route.name, func(t *testing.T) {
+			env := route.envelope(t, route.tool(0, schema))
+			for range 2 {
+				route.assertInlined(t, route.prepare(env), 0)
+			}
 		})
 	}
 }

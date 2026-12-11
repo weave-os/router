@@ -130,7 +130,7 @@ func sanitizeGeminiToolsRaw(v any) (any, error) {
 	}
 	out := make([]any, 0, len(tools))
 	seen := make(map[string]any)
-	var budget schemaInlineBudget
+	var schemas geminiDeclarationSchemas
 	for _, t := range tools {
 		tool, _ := t.(map[string]any)
 		if tool == nil {
@@ -156,7 +156,7 @@ func sanitizeGeminiToolsRaw(v any) (any, error) {
 			if params, ok := fdMap["parameters"]; ok && params != nil {
 				fdMap = copyMap(fdMap)
 				var err error
-				fdMap["parameters"], err = sanitizeSchemaForGemini(params, &budget)
+				fdMap["parameters"], err = schemas.sanitizeOnce(name, params)
 				if err != nil {
 					return nil, fmt.Errorf("function %q parameters: %w", name, err)
 				}
@@ -413,7 +413,7 @@ func writeGeminiToolsFromOpenAI(jw *jsonWriter, body []byte) error {
 		return nil
 	}
 
-	var budget schemaInlineBudget
+	var schemas geminiDeclarationSchemas
 	declarations := make([]any, 0, int(tools.Get("#").Int()))
 	var emitErr error
 	tools.ForEach(func(_, t gjson.Result) bool {
@@ -435,7 +435,7 @@ func writeGeminiToolsFromOpenAI(jw *jsonWriter, body []byte) error {
 				emitErr = fmt.Errorf("function %q parameters: invalid JSON: %w", name, err)
 				return false
 			}
-			clean, err := sanitizeSchemaForGemini(schema, &budget)
+			clean, err := schemas.sanitizeOnce(name, schema)
 			if err != nil {
 				observability.Get().Warn("Gemini tool schema is unrepresentable — emitting declaration without parameters", "tool_name", name, "err", err)
 			} else {
@@ -846,7 +846,7 @@ func writeGeminiToolsFromAnthropic(jw *jsonWriter, body []byte) error {
 		return nil
 	}
 
-	var budget schemaInlineBudget
+	var schemas geminiDeclarationSchemas
 	declarations := make([]any, 0, int(tools.Get("#").Int()))
 	var emitErr error
 	tools.ForEach(func(_, t gjson.Result) bool {
@@ -864,7 +864,7 @@ func writeGeminiToolsFromAnthropic(jw *jsonWriter, body []byte) error {
 				emitErr = fmt.Errorf("function %q input_schema: invalid JSON: %w", name, err)
 				return false
 			}
-			clean, err := sanitizeSchemaForGemini(schema, &budget)
+			clean, err := schemas.sanitizeOnce(name, schema)
 			if err != nil {
 				observability.Get().Warn("Gemini tool schema is unrepresentable — emitting declaration without parameters", "tool_name", name, "err", err)
 			} else {

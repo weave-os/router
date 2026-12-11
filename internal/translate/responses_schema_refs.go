@@ -1,42 +1,29 @@
 package translate
 
 func schemaContainsDefinitionsOrRefs(node any) bool {
-	var visit func(any) bool
-	visit = func(value any) bool {
-		switch typed := value.(type) {
-		case map[string]any:
-			if _, ok := typed["$ref"]; ok {
-				return true
-			}
-			if _, ok := typed["$defs"]; ok {
-				return true
-			}
-			if _, ok := typed["definitions"]; ok {
-				return true
-			}
-			for key, child := range typed {
-				if key == "properties" {
-					if properties, ok := child.(map[string]any); ok {
-						for _, propertySchema := range properties {
-							if visit(propertySchema) {
-								return true
-							}
-						}
-					}
-					continue
-				}
-				if visit(child) {
-					return true
-				}
-			}
-		case []any:
-			for _, child := range typed {
-				if visit(child) {
-					return true
-				}
-			}
-		}
+	return containsDefinitionsOrRefs(node, atKeywords)
+}
+
+func containsDefinitionsOrRefs(node any, at schemaPosition) bool {
+	if at == atInstanceData {
 		return false
 	}
-	return visit(node)
+	switch typed := node.(type) {
+	case map[string]any:
+		for key, child := range typed {
+			if at == atKeywords && (key == "$ref" || at.isDefinitionCatalog(key)) {
+				return true
+			}
+			if containsDefinitionsOrRefs(child, at.child(key)) {
+				return true
+			}
+		}
+	case []any:
+		for _, child := range typed {
+			if containsDefinitionsOrRefs(child, at) {
+				return true
+			}
+		}
+	}
+	return false
 }

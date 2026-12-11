@@ -3,6 +3,7 @@ package translate
 import (
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -222,4 +223,18 @@ func TestInlineGeminiSchemaRefs_errorsNameTheReferencePath(t *testing.T) {
 	_, err := inlineGeminiSchemaRefs(in, &schemaInlineBudget{})
 	require.ErrorIs(t, err, ErrGeminiSchemaIncompatible)
 	assert.Contains(t, err.Error(), `at $.properties.list.items[0]: unresolved reference "#/$defs/Missing"`)
+}
+
+func TestSchemaInlineBudget_wideDefinitionStopsBeforeAllocating(t *testing.T) {
+	wide := make(map[string]any, 200_000)
+	for i := range 200_000 {
+		wide["p"+strconv.Itoa(i)] = map[string]any{"type": "string"}
+	}
+	budget := schemaInlineBudget{nodes: maxSchemaInlineNodes - 10}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, ok := budget.copyWithin(map[string]any{"type": "object", "properties": wide}, atKeywords, 0)
+	runtime.ReadMemStats(&after)
+	assert.False(t, ok)
+	assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(1<<20))
 }

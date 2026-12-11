@@ -788,10 +788,8 @@ func sanitizeOpenAIToolSchema(node any) {
 			m["items"] = map[string]any{}
 		}
 	}
-	if props, ok := m["properties"].(map[string]any); ok {
-		for _, v := range props {
-			sanitizeOpenAIToolSchema(v)
-		}
+	for _, v := range propertyAndDefinitionSchemas(m) {
+		sanitizeOpenAIToolSchema(v)
 	}
 	sanitizeOpenAIToolSchema(m["items"])
 	sanitizeOpenAIToolSchema(m["additionalProperties"])
@@ -807,6 +805,18 @@ func sanitizeOpenAIToolSchema(node any) {
 		}
 	}
 	sanitizeOpenAIToolSchema(m["not"])
+}
+
+func propertyAndDefinitionSchemas(m map[string]any) []any {
+	var schemas []any
+	for _, key := range []string{"properties", "$defs", "definitions"} {
+		if named, ok := m[key].(map[string]any); ok {
+			for _, schema := range named {
+				schemas = append(schemas, schema)
+			}
+		}
+	}
+	return schemas
 }
 
 func addOpenAIAnyOfBranchType(node any) {
