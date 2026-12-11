@@ -337,4 +337,87 @@ test("desktop shim", async (t) => {
     assert.equal(res.statusCode, 200);
     res.resume();
   });
+
+  await t.test("routed requests omit user identity headers when unset, blank, or invalid for HTTP headers", async () => {
+    const blankConfig = path.join(work, "blank-identity.json");
+    fs.writeFileSync(blankConfig, JSON.stringify({
+      ...JSON.parse(fs.readFileSync(configFile, "utf8")),
+      user_email: "   ",
+      user_name: "田中",
+    }));
+    const blankProxy = shim.start(shim.loadConfig(blankConfig));
+    await once(blankProxy, "listening");
+    t.after(() => blankProxy.close());
+
+    const { res } = await viaProxy(blankProxy.address().port, ca, {
+      method: "POST",
+      reqPath: "/v1/messages",
+      headers: { "user-agent": CODE_TAB_USER_AGENT },
+      body: "{}",
+    });
+    assert.equal(res.statusCode, 200);
+    const req = router.seen.at(-1);
+    assert.equal(req.headers["x-weave-user-email"], undefined);
+    assert.equal(req.headers["x-weave-user-name"], undefined);
+  });
+
+  await t.test("configured user_email and user_name are attached to routed requests without overwriting or leaking to Anthropic", async () => {
+    const idConfig = path.join(work, "identity.json");
+    fs.writeFileSync(idConfig, JSON.stringify({
+      ...JSON.parse(fs.readFileSync(configFile, "utf8")),
+      user_email: "dev@example.com",
+      user_name: "Ada Lovelace",
+    }));
+    const idProxy = shim.start(shim.loadConfig(idConfig));
+    await once(idProxy, "listening");
+    t.after(() => idProxy.close());
+    const idPort = idProxy.address().port;
+
+    await viaProxy(idPort, ca, {
+      method: "POST",
+      reqPath: "/v1/messages",
+      headers: { "user-agent": CODE_TAB_USER_AGENT },
+      body: "{}",
+    });
+    const attached = router.seen.at(-1);
+    assert.equal(attached.headers["x-weave-user-email"], "dev@example.com");
+    assert.equal(attached.headers["x-weave-user-name"], "Ada Lovelace");
+
+    await viaProxy(idPort, ca, {
+      method: "POST",
+      reqPath: "/v1/messages",
+      headers: {
+        "user-agent": COWORK_USER_AGENT,
+        "x-weave-user-email": "override@example.com",
+        "x-weave-user-name": "Grace Hopper",
+      },
+      body: "{}",
+    });
+    const preserved = router.seen.at(-1);
+    assert.equal(preserved.headers["x-weave-user-email"], "override@example.com");
+    assert.equal(preserved.headers["x-weave-user-name"], "Grace Hopper");
+
+    // Non-routed requests to Anthropic never receive configured or inbound identity headers.
+    await viaProxy(idPort, ca, {
+      reqPath: "/api/oauth/profile",
+      headers: {
+        "user-agent": CODE_TAB_USER_AGENT,
+        "x-weave-user-email": "inbound@example.com",
+        "x-weave-user-name": "Inbound Name",
+      },
+    });
+    const anthropicReq = anthropic.seen.at(-1);
+    assert.equal(anthropicReq.headers["x-weave-user-email"], undefined);
+    assert.equal(anthropicReq.headers["x-weave-user-name"], undefined);
+
+    await viaProxy(idPort, ca, {
+      method: "POST",
+      reqPath: "/v1/messages",
+      headers: { "user-agent": "claude-cli/2.1.309 (external, cli)" },
+      body: "{}",
+    });
+    const cliAnthropicReq = anthropic.seen.at(-1);
+    assert.equal(cliAnthropicReq.headers["x-weave-user-email"], undefined);
+    assert.equal(cliAnthropicReq.headers["x-weave-user-name"], undefined);
+  });
 });
