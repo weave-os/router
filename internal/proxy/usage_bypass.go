@@ -234,20 +234,13 @@ func (s *Service) bypassToAnthropic(
 	w, flushBuffered := bufferNonStreamBypassResponse(w, env.Stream(), log)
 	defer flushBuffered()
 
-	respW := http.ResponseWriter(w)
-	var streamCost *streamCostWriter
-	if env.Stream() {
-		streamCost = newStreamCostWriter(respW)
-		streamCost.SetCostCalculator(routerCostCalculatorFor(decision.Model, decision.Provider, opts.FastMode), false, func() bool { return translate.AnthropicRequestCacheTTL1h(prep.Body) })
-		respW = streamCost
-	}
-	preludeBuf := newPreludeBuffer(respW)
-	notices := &requestNoticeStream{now: s.clock.Now}
-	notice := routerNoticeForRequest(ctx, r.Header, subscriptions.ProviderClaude, decision.Model, "")
-	respW, noticeErr := notices.prepare(ctx, preludeBuf, preludeBuf, translate.FormatAnthropic, env.Stream(), notice)
+	bypassSink, noticeErr := prepareBypassAnthropicSink(ctx, bypassAnthropicSinkInput{
+		svc: s, log: log, r: r, w: w, env: env, prep: prep, decision: decision, opts: opts, turnType: turnType,
+	})
 	if noticeErr != nil {
 		return fmt.Errorf("emit bypass funding notice: %w", noticeErr)
 	}
+	respW, preludeBuf, streamCost := bypassSink.respW, bypassSink.preludeBuf, bypassSink.streamCost
 
 	var extractor *telemetry.UsageExtractor
 	if s.usageRequired() || streamCost != nil {
@@ -274,7 +267,7 @@ func (s *Service) bypassToAnthropic(
 	decision, proxyErr := proxyClassifierWithRefusalRescue(ctx, func(d router.Decision, prep providers.PreparedRequest, out http.ResponseWriter) error {
 		return p.Proxy(ctx, d, prep, out, r)
 	}, decision, prep, newClassifierRefusalRescue(ctx, newClassifierRescuePolicy(ctx, s), turnType, decision, env, r.Header, opts), toolNames)
-	proxyErr = finalizeAfterProxy(proxyErr, toolNames.Finalize)
+	proxyErr = finalizeOptionalDecorator(finalizeAfterProxy(proxyErr, toolNames.Finalize), bypassSink.finalize)
 	if proxyErr == nil && terminal != nil {
 		proxyErr = terminal.StreamErr()
 	}

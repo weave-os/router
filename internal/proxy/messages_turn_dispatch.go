@@ -90,6 +90,8 @@ type messagesTurnDispatch struct {
 	respSummary             translate.ResponseSummary
 	reqStats                providers.RequestMutationStats
 	marker                  string
+	firstRouted             bool
+	finalizeDecorator       func() error
 	toolValidator           *toolcheck.Validator
 	setExtractor            func(e *telemetry.UsageExtractor)
 	anthropicPrelude        *requestNoticeStream
@@ -109,13 +111,18 @@ func dispatchMessagesTurn(ctx, credentialCtx context.Context, t *messagesTurnDis
 	if err != nil {
 		return ctx, err
 	}
+	if !t.firstRouted {
+		t.firstRouted = claimFirstRoutedPrompt(ctx, t.s, t.log, t.facts.APIKeyID, t.routeRes.TurnType, t.agentShadowMode)
+	}
 	clientSink := t.w
 	if t.env.Stream() && !t.agentShadowMode {
 		var closeKeepalive func()
 		clientSink, t.streamCost, closeKeepalive = anthropicStreamSink(t.w, t.s.ingress.Keepalive, func() string {
-			return t.s.feedbackFooter(ctx, requestcontext.ClientIdentityFrom(ctx).ClientApp, t.routeRes.TurnType, t.footerEchoed)
+			return combineFirstRoutedFooter(t.firstRouted, t.s.feedbackFooter(ctx, requestcontext.ClientIdentityFrom(ctx).ClientApp, t.routeRes.TurnType, t.footerEchoed))
 		})
 		defer closeKeepalive()
+	} else {
+		clientSink, t.finalizeDecorator = wrapNonStreamingFirstRoutedDecorator(clientSink, translate.FormatAnthropic, t.env.Stream(), t.firstRouted)
 	}
 	t.prepareSinks(ctx, clientSink)
 	t.proxyStart = t.s.clock.Now()
@@ -124,6 +131,9 @@ func dispatchMessagesTurn(ctx, credentialCtx context.Context, t *messagesTurnDis
 	defer t.inferenceSpan.End()
 	fundingCtx := t.prepareAttempt(ctx, credentialCtx)
 	ctx, err = t.dispatchAttempts(ctx, fundingCtx)
+	if t.finalizeDecorator != nil {
+		err = finalizeAfterProxy(err, t.finalizeDecorator)
+	}
 	if err != nil {
 		return ctx, err
 	}
@@ -188,6 +198,9 @@ func (t *messagesTurnDispatch) prepareAttempt(ctx, credentialCtx context.Context
 	}
 	notice := routerNoticeForRequest(ctx, t.r.Header, subscriptions.ProviderClaude, t.decision.Model, t.marker)
 	notice = addRoutingFundingSource(fundingCtx, seatAdmissionOf(t.s), t.decision.Provider, t.decision.Model, notice)
+	if t.env.Stream() {
+		notice = withFirstRoutedPromptPrefix(notice, t.firstRouted)
+	}
 	t.marker = notice.Text
 	t.toolValidator = t.env.ToolValidator()
 	t.setExtractor = func(e *telemetry.UsageExtractor) { t.extractor = e }
@@ -242,6 +255,7 @@ func (t *messagesTurnDispatch) prepareAttempt(ctx, credentialCtx context.Context
 		streamCost:              t.streamCost,
 		extractor:               &t.extractor,
 		toolValidator:           t.toolValidator,
+		firstRouted:             t.firstRouted,
 	}
 	return fundingCtx
 }

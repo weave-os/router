@@ -11,6 +11,30 @@ import (
 	"github.com/google/uuid"
 )
 
+const claimModelRouterAPIKeyFirstRoutedPrompt = `-- name: ClaimModelRouterAPIKeyFirstRoutedPrompt :execrows
+UPDATE router.model_router_api_keys
+SET first_routed_prompt_at = NOW()
+WHERE id = $1::uuid
+  AND deleted_at IS NULL
+  AND first_routed_prompt_at IS NULL
+`
+
+// Atomically claims the one-time first routed prompt confirmation for a key.
+// Only one concurrent caller can observe 1 updated row.
+//
+//	UPDATE router.model_router_api_keys
+//	SET first_routed_prompt_at = NOW()
+//	WHERE id = $1::uuid
+//	  AND deleted_at IS NULL
+//	  AND first_routed_prompt_at IS NULL
+func (q *Queries) ClaimModelRouterAPIKeyFirstRoutedPrompt(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, claimModelRouterAPIKeyFirstRoutedPrompt, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const createModelRouterAPIKey = `-- name: CreateModelRouterAPIKey :one
 INSERT INTO router.model_router_api_keys (
     installation_id,
@@ -36,7 +60,7 @@ VALUES (
     $9,
     $10::jsonb
 )
-RETURNING id, installation_id, external_id, name, key_prefix, key_hash, key_suffix, last_used_at, created_at, deleted_at, created_by, spend_cap_usd_micros, spent_usd_micros, scope, credential_subject_id, harness, shared_subscription_access, paid_fallback_on_subscription_refusal, public_jwk, retired_credential_subject_id
+RETURNING id, installation_id, external_id, name, key_prefix, key_hash, key_suffix, last_used_at, created_at, deleted_at, created_by, spend_cap_usd_micros, spent_usd_micros, scope, credential_subject_id, harness, shared_subscription_access, paid_fallback_on_subscription_refusal, public_jwk, retired_credential_subject_id, first_routed_prompt_at
 `
 
 type CreateModelRouterAPIKeyParams struct {
@@ -80,7 +104,7 @@ type CreateModelRouterAPIKeyParams struct {
 //	    $9,
 //	    $10::jsonb
 //	)
-//	RETURNING id, installation_id, external_id, name, key_prefix, key_hash, key_suffix, last_used_at, created_at, deleted_at, created_by, spend_cap_usd_micros, spent_usd_micros, scope, credential_subject_id, harness, shared_subscription_access, paid_fallback_on_subscription_refusal, public_jwk, retired_credential_subject_id
+//	RETURNING id, installation_id, external_id, name, key_prefix, key_hash, key_suffix, last_used_at, created_at, deleted_at, created_by, spend_cap_usd_micros, spent_usd_micros, scope, credential_subject_id, harness, shared_subscription_access, paid_fallback_on_subscription_refusal, public_jwk, retired_credential_subject_id, first_routed_prompt_at
 func (q *Queries) CreateModelRouterAPIKey(ctx context.Context, arg CreateModelRouterAPIKeyParams) (RouterModelRouterAPIKey, error) {
 	row := q.db.QueryRow(ctx, createModelRouterAPIKey,
 		arg.InstallationID,
@@ -116,12 +140,13 @@ func (q *Queries) CreateModelRouterAPIKey(ctx context.Context, arg CreateModelRo
 		&i.PaidFallbackOnSubscriptionRefusal,
 		&i.PublicJwk,
 		&i.RetiredCredentialSubjectID,
+		&i.FirstRoutedPromptAt,
 	)
 	return i, err
 }
 
 const getActiveModelRouterAPIKeyWithInstallationByHash = `-- name: GetActiveModelRouterAPIKeyWithInstallationByHash :one
-SELECT k.id, k.installation_id, k.external_id, k.name, k.key_prefix, k.key_hash, k.key_suffix, k.last_used_at, k.created_at, k.deleted_at, k.created_by, k.spend_cap_usd_micros, k.spent_usd_micros, k.scope, k.credential_subject_id, k.harness, k.shared_subscription_access, k.paid_fallback_on_subscription_refusal, k.public_jwk, k.retired_credential_subject_id, i.id, i.external_id, i.name, i.created_at, i.updated_at, i.deleted_at, i.created_by, i.excluded_models, i.excluded_providers, i.routing_quality_weight, i.usage_bypass_enabled, i.usage_bypass_threshold, i.preferred_models, i.subscription_routing_disabled, i.routing_strategy, i.routing_rollout_id, i.policy_shadow_strategy, i.policy_debug_enabled, i.policy_header_overrides_enabled, i.policy_routing_intent, i.ai_training_allowed, i.byok_enabled, i.content_capture_mode, i.hide_terminal_surfaces, i.allowed_models, i.first_request_served_at, i.flag_overrides, i.models_when_subscription_active, i.models_when_subscription_inactive, i.fast_mode_models, i.trial_capture_enabled, i.trial_enrollment_id, i.trial_shadow_sample_rate, i.trial_shadow_daily_ceiling_usd_micros, i.show_model_selection_reasoning, i.subscription_sharing_enabled, i.subscription_state_models_enabled, i.models_excluded_when_subscription_active, i.models_excluded_when_subscription_inactive, i.picked_model_credit_fallback_enabled, i.weave_credit_inference_enabled, i.pool_subject_id, i.serving_release_headers_enabled, i.route_decision_model_aliases, i.route_requests_per_minute, i.preferred_provider
+SELECT k.id, k.installation_id, k.external_id, k.name, k.key_prefix, k.key_hash, k.key_suffix, k.last_used_at, k.created_at, k.deleted_at, k.created_by, k.spend_cap_usd_micros, k.spent_usd_micros, k.scope, k.credential_subject_id, k.harness, k.shared_subscription_access, k.paid_fallback_on_subscription_refusal, k.public_jwk, k.retired_credential_subject_id, k.first_routed_prompt_at, i.id, i.external_id, i.name, i.created_at, i.updated_at, i.deleted_at, i.created_by, i.excluded_models, i.excluded_providers, i.routing_quality_weight, i.usage_bypass_enabled, i.usage_bypass_threshold, i.preferred_models, i.subscription_routing_disabled, i.routing_strategy, i.routing_rollout_id, i.policy_shadow_strategy, i.policy_debug_enabled, i.policy_header_overrides_enabled, i.policy_routing_intent, i.ai_training_allowed, i.byok_enabled, i.content_capture_mode, i.hide_terminal_surfaces, i.allowed_models, i.first_request_served_at, i.flag_overrides, i.models_when_subscription_active, i.models_when_subscription_inactive, i.fast_mode_models, i.trial_capture_enabled, i.trial_enrollment_id, i.trial_shadow_sample_rate, i.trial_shadow_daily_ceiling_usd_micros, i.show_model_selection_reasoning, i.subscription_sharing_enabled, i.subscription_state_models_enabled, i.models_excluded_when_subscription_active, i.models_excluded_when_subscription_inactive, i.picked_model_credit_fallback_enabled, i.weave_credit_inference_enabled, i.pool_subject_id, i.serving_release_headers_enabled, i.route_decision_model_aliases, i.route_requests_per_minute, i.preferred_provider
 FROM router.model_router_api_keys k
 INNER JOIN router.model_router_installations i ON i.id = k.installation_id
 WHERE k.key_hash = $1::varchar
@@ -140,7 +165,7 @@ type GetActiveModelRouterAPIKeyWithInstallationByHashRow struct {
 // both sides so a soft-deleted installation invalidates all its keys without per-key
 // updates.
 //
-//	SELECT k.id, k.installation_id, k.external_id, k.name, k.key_prefix, k.key_hash, k.key_suffix, k.last_used_at, k.created_at, k.deleted_at, k.created_by, k.spend_cap_usd_micros, k.spent_usd_micros, k.scope, k.credential_subject_id, k.harness, k.shared_subscription_access, k.paid_fallback_on_subscription_refusal, k.public_jwk, k.retired_credential_subject_id, i.id, i.external_id, i.name, i.created_at, i.updated_at, i.deleted_at, i.created_by, i.excluded_models, i.excluded_providers, i.routing_quality_weight, i.usage_bypass_enabled, i.usage_bypass_threshold, i.preferred_models, i.subscription_routing_disabled, i.routing_strategy, i.routing_rollout_id, i.policy_shadow_strategy, i.policy_debug_enabled, i.policy_header_overrides_enabled, i.policy_routing_intent, i.ai_training_allowed, i.byok_enabled, i.content_capture_mode, i.hide_terminal_surfaces, i.allowed_models, i.first_request_served_at, i.flag_overrides, i.models_when_subscription_active, i.models_when_subscription_inactive, i.fast_mode_models, i.trial_capture_enabled, i.trial_enrollment_id, i.trial_shadow_sample_rate, i.trial_shadow_daily_ceiling_usd_micros, i.show_model_selection_reasoning, i.subscription_sharing_enabled, i.subscription_state_models_enabled, i.models_excluded_when_subscription_active, i.models_excluded_when_subscription_inactive, i.picked_model_credit_fallback_enabled, i.weave_credit_inference_enabled, i.pool_subject_id, i.serving_release_headers_enabled, i.route_decision_model_aliases, i.route_requests_per_minute, i.preferred_provider
+//	SELECT k.id, k.installation_id, k.external_id, k.name, k.key_prefix, k.key_hash, k.key_suffix, k.last_used_at, k.created_at, k.deleted_at, k.created_by, k.spend_cap_usd_micros, k.spent_usd_micros, k.scope, k.credential_subject_id, k.harness, k.shared_subscription_access, k.paid_fallback_on_subscription_refusal, k.public_jwk, k.retired_credential_subject_id, k.first_routed_prompt_at, i.id, i.external_id, i.name, i.created_at, i.updated_at, i.deleted_at, i.created_by, i.excluded_models, i.excluded_providers, i.routing_quality_weight, i.usage_bypass_enabled, i.usage_bypass_threshold, i.preferred_models, i.subscription_routing_disabled, i.routing_strategy, i.routing_rollout_id, i.policy_shadow_strategy, i.policy_debug_enabled, i.policy_header_overrides_enabled, i.policy_routing_intent, i.ai_training_allowed, i.byok_enabled, i.content_capture_mode, i.hide_terminal_surfaces, i.allowed_models, i.first_request_served_at, i.flag_overrides, i.models_when_subscription_active, i.models_when_subscription_inactive, i.fast_mode_models, i.trial_capture_enabled, i.trial_enrollment_id, i.trial_shadow_sample_rate, i.trial_shadow_daily_ceiling_usd_micros, i.show_model_selection_reasoning, i.subscription_sharing_enabled, i.subscription_state_models_enabled, i.models_excluded_when_subscription_active, i.models_excluded_when_subscription_inactive, i.picked_model_credit_fallback_enabled, i.weave_credit_inference_enabled, i.pool_subject_id, i.serving_release_headers_enabled, i.route_decision_model_aliases, i.route_requests_per_minute, i.preferred_provider
 //	FROM router.model_router_api_keys k
 //	INNER JOIN router.model_router_installations i ON i.id = k.installation_id
 //	WHERE k.key_hash = $1::varchar
@@ -170,6 +195,7 @@ func (q *Queries) GetActiveModelRouterAPIKeyWithInstallationByHash(ctx context.C
 		&i.RouterModelRouterAPIKey.PaidFallbackOnSubscriptionRefusal,
 		&i.RouterModelRouterAPIKey.PublicJwk,
 		&i.RouterModelRouterAPIKey.RetiredCredentialSubjectID,
+		&i.RouterModelRouterAPIKey.FirstRoutedPromptAt,
 		&i.RouterModelRouterInstallation.ID,
 		&i.RouterModelRouterInstallation.ExternalID,
 		&i.RouterModelRouterInstallation.Name,
@@ -250,7 +276,7 @@ func (q *Queries) GetModelRouterAPIKeySpend(ctx context.Context, id uuid.UUID) (
 }
 
 const listModelRouterAPIKeysForInstallation = `-- name: ListModelRouterAPIKeysForInstallation :many
-SELECT id, installation_id, external_id, name, key_prefix, key_hash, key_suffix, last_used_at, created_at, deleted_at, created_by, spend_cap_usd_micros, spent_usd_micros, scope, credential_subject_id, harness, shared_subscription_access, paid_fallback_on_subscription_refusal, public_jwk, retired_credential_subject_id
+SELECT id, installation_id, external_id, name, key_prefix, key_hash, key_suffix, last_used_at, created_at, deleted_at, created_by, spend_cap_usd_micros, spent_usd_micros, scope, credential_subject_id, harness, shared_subscription_access, paid_fallback_on_subscription_refusal, public_jwk, retired_credential_subject_id, first_routed_prompt_at
 FROM router.model_router_api_keys
 WHERE installation_id = $1::uuid
   AND deleted_at IS NULL
@@ -259,7 +285,7 @@ ORDER BY created_at DESC
 
 // Lists active keys for an installation (dashboard / CRUD; not on the request path).
 //
-//	SELECT id, installation_id, external_id, name, key_prefix, key_hash, key_suffix, last_used_at, created_at, deleted_at, created_by, spend_cap_usd_micros, spent_usd_micros, scope, credential_subject_id, harness, shared_subscription_access, paid_fallback_on_subscription_refusal, public_jwk, retired_credential_subject_id
+//	SELECT id, installation_id, external_id, name, key_prefix, key_hash, key_suffix, last_used_at, created_at, deleted_at, created_by, spend_cap_usd_micros, spent_usd_micros, scope, credential_subject_id, harness, shared_subscription_access, paid_fallback_on_subscription_refusal, public_jwk, retired_credential_subject_id, first_routed_prompt_at
 //	FROM router.model_router_api_keys
 //	WHERE installation_id = $1::uuid
 //	  AND deleted_at IS NULL
@@ -294,6 +320,7 @@ func (q *Queries) ListModelRouterAPIKeysForInstallation(ctx context.Context, ins
 			&i.PaidFallbackOnSubscriptionRefusal,
 			&i.PublicJwk,
 			&i.RetiredCredentialSubjectID,
+			&i.FirstRoutedPromptAt,
 		); err != nil {
 			return nil, err
 		}
