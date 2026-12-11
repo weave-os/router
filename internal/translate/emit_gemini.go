@@ -207,19 +207,7 @@ func copyMap(m map[string]any) map[string]any {
 func writeGeminiFromOpenAI(jw *jsonWriter, body []byte, opts EmitOptions) error {
 	msgs := gjson.GetBytes(body, "messages")
 
-	toolNames := make(map[string]string)
-	msgs.ForEach(func(_, msg gjson.Result) bool {
-		if msg.Get("role").String() != "assistant" {
-			return true
-		}
-		msg.Get("tool_calls").ForEach(func(_, tc gjson.Result) bool {
-			if id := tc.Get("id").String(); id != "" {
-				toolNames[id] = tc.Get("function.name").String()
-			}
-			return true
-		})
-		return true
-	})
+	tools := collectGeminiChatTools(msgs)
 	sysParts := openAISystemTextParts(msgs)
 	if reminder := geminiSystemReminder(opts.TargetModel); reminder != "" && hasNonEmptyTools(body) {
 		sysParts = append(sysParts, reminder)
@@ -251,7 +239,7 @@ func writeGeminiFromOpenAI(jw *jsonWriter, body []byte, opts EmitOptions) error 
 			}
 			entries = append(entries, contentEntry{role: "user", parts: parts})
 		case "assistant":
-			parts, parseErr := openAIAssistantPartsGJSON(msg)
+			parts, parseErr := openAIAssistantPartsGJSON(msg, tools)
 			if parseErr != nil {
 				walkErr = parseErr
 				return false
@@ -261,15 +249,14 @@ func writeGeminiFromOpenAI(jw *jsonWriter, body []byte, opts EmitOptions) error 
 			}
 			entries = append(entries, contentEntry{role: "model", parts: parts})
 		case "tool":
-			tcID := msg.Get("tool_call_id").String()
-			name := toolNames[tcID]
-			if name == "" {
+			tool := tools[msg.Get("tool_call_id").Str]
+			if tool.name == "" {
 				return true
 			}
 			result := toolResultContentGJSON(msg.Get("content"))
 			entries = append(entries, contentEntry{
 				role:  "user",
-				parts: []string{geminiFunctionResponsePart(name, result, false)},
+				parts: []string{geminiFunctionResponsePart(tool.id, tool.name, result, false)},
 			})
 		}
 		return true
@@ -337,7 +324,7 @@ func openAIUserPartsGJSON(content gjson.Result) []string {
 	return nil
 }
 
-func openAIAssistantPartsGJSON(msg gjson.Result) ([]string, error) {
+func openAIAssistantPartsGJSON(msg gjson.Result, tools map[string]geminiChatTool) ([]string, error) {
 	var parts []string
 
 	content := msg.Get("content")
@@ -372,6 +359,10 @@ func openAIAssistantPartsGJSON(msg gjson.Result) ([]string, error) {
 		pw.Obj()
 		pw.Key("functionCall")
 		pw.Obj()
+		if id := tools[tc.Get("id").Str].id; id != "" {
+			pw.Key("id")
+			pw.Str(id)
+		}
 		pw.Key("name")
 		pw.Str(name)
 		pw.Key("args")
@@ -660,32 +651,6 @@ func emitGeminiContents(jw *jsonWriter, entries []contentEntry) {
 	jw.EndArr()
 }
 
-const (
-	geminiFunctionResponseResult = "result"
-	geminiFunctionResponseError  = "error"
-)
-
-func geminiFunctionResponsePart(name, text string, isError bool) string {
-	key := geminiFunctionResponseResult
-	if isError {
-		key = geminiFunctionResponseError
-	}
-	pw := newJSONWriter()
-	pw.Obj()
-	pw.Key("functionResponse")
-	pw.Obj()
-	pw.Key("name")
-	pw.Str(name)
-	pw.Key("response")
-	pw.Obj()
-	pw.Key(key)
-	pw.Str(text)
-	pw.EndObj()
-	pw.EndObj()
-	pw.EndObj()
-	return string(pw.Bytes())
-}
-
 func geminiToolMode(downgradeValidated bool) string {
 	if downgradeValidated {
 		return "AUTO"
@@ -754,7 +719,7 @@ func anthropicUserPartsGJSON(content gjson.Result, toolNames map[string]string) 
 				if name == "" {
 					return true
 				}
-				parts = append(parts, geminiFunctionResponsePart(name, toolResultContentGJSON(block.Get("content")), block.Get("is_error").Bool()))
+				parts = append(parts, geminiFunctionResponsePart("", name, toolResultContentGJSON(block.Get("content")), block.Get("is_error").Bool()))
 			}
 			return true
 		})

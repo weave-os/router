@@ -41,6 +41,9 @@ custom, namespace, built-in, and unknown Responses unions instead of reducing
 them to function tools. Gemini ingress selects the native Gemini family before
 routing; it no longer reaches the late unsupported-cross-format path.
 
+When Chat history is translated to Gemini, tool calls and their results keep
+matching IDs, so parallel calls to the same function can return out of order.
+
 ## Observability
 
 `translation.compatibility` OTel log records use stable requirement codes and
