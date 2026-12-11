@@ -132,15 +132,12 @@ BETA_HOSTED_BASE_URL="https://beta.router.workweave.ai"
 # the current package name; WEAVE_ROUTER_NPM_PACKAGE remains an escape hatch for
 # compatibility with wrappers that explicitly select another package.
 npm_package_name="${WEAVE_ROUTER_NPM_PACKAGE:-@weave-os/router}"
-# Published version of this installer, supplied by the Node wrapper from
-# package.json. A bare `curl | sh` copy has no package.json beside it, so it
-# stays empty there and `--version` falls back to a sibling package.json, then
-# "unknown".
+# `--version` is resolved locally: installer_version reads a package.json that
+# names this installer, and installer_build_stamp reads an owning git checkout or
+# a packed build-info.json. These env vars are optional overrides (a fork or a
+# wrapper may pin them); when unset the local resolution runs, so a bare
+# `curl | sh` copy still prints a real line.
 npm_version="${WEAVE_ROUTER_NPM_VERSION:-}"
-# Build stamp behind `--version`: the short commit and build date the Node
-# wrapper resolved (git in a checkout, else build-info.json from `npm pack`).
-# A `curl | sh` copy has no wrapper, so these stay empty and the stamp is
-# resolved locally by installer_build_stamp.
 npm_commit="${WEAVE_ROUTER_NPM_COMMIT:-}"
 npm_built="${WEAVE_ROUTER_NPM_BUILT:-}"
 
@@ -479,12 +476,11 @@ USAGE
 }
 
 # installer_version prints the published version of this installer without a
-# network call. The Node wrapper exports WEAVE_ROUTER_NPM_VERSION from
-# package.json; a git checkout or `curl | sh` copy has no env, so those fall
-# back to a package.json beside the script — but only one that names this
-# installer, so a copy saved inside a host project (whose own package.json and
-# git repo are unrelated) degrades to "unknown" instead of borrowing them.
-# Never triggers the jq bootstrap: --version must stay offline.
+# network call. It reads WEAVE_ROUTER_NPM_VERSION when a wrapper sets it, else a
+# package.json beside the script — but only one that names this installer, so a
+# copy saved inside a host project (whose own package.json and git repo are
+# unrelated) degrades to "unknown" instead of borrowing them. Never triggers the
+# jq bootstrap: --version must stay offline.
 installer_version() {
   if [ -n "$npm_version" ]; then
     printf '%s' "$npm_version"
@@ -522,11 +518,13 @@ installer_dir() {
 
 # installer_git runs git rooted at $1 with GIT_DIR/GIT_WORK_TREE and friends
 # scrubbed, so an exported copy that shares the consumer's shell can't be
-# pointed at an unrelated checkout. Extra args follow the directory.
+# pointed at an unrelated checkout. GIT_CEILING_DIRECTORIES is cleared too: an
+# inherited ceiling between the script and the repo root would stop discovery
+# and make a valid checkout look unowned. Extra args follow the directory.
 installer_git() {
   local dir="$1"; shift
   env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY \
-    -u GIT_COMMON_DIR -u GIT_ALTERNATE_OBJECT_DIRECTORIES \
+    -u GIT_COMMON_DIR -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_CEILING_DIRECTORIES \
     git -C "$dir" "$@" 2>/dev/null
 }
 

@@ -112,6 +112,17 @@ contaminated_out="$(cd "$host" && env -u WEAVE_ROUTER_NPM_VERSION -u WEAVE_ROUTE
 check "a contaminated GIT_DIR still yields no foreign stamp" \
   "@weave-os/router unknown" "$contaminated_out"
 
+# An inherited GIT_CEILING_DIRECTORIES between the script and the repo root must
+# not stop discovery: the installer clears it, so the real checkout still reports
+# its HEAD rather than dropping the stamp.
+if command -v git >/dev/null 2>&1 && git -C "$install_dir" rev-parse --short HEAD >/dev/null 2>&1; then
+  ceiling_out="$(env -u WEAVE_ROUTER_NPM_VERSION -u WEAVE_ROUTER_NPM_COMMIT -u WEAVE_ROUTER_NPM_BUILT \
+    GIT_CEILING_DIRECTORIES="$install_dir" HOME="$work/ceiling" NO_COLOR=1 \
+    bash "$installer" --version </dev/null 2>/dev/null)" || ceiling_out=""
+  check "an inherited GIT_CEILING_DIRECTORIES does not drop the checkout stamp" \
+    "@weave-os/router $package_version ($(git -C "$install_dir" rev-parse --short HEAD) $(git -C "$install_dir" show -s --format=%cs HEAD))" "$ceiling_out"
+fi
+
 # No key or prompt may be required: an empty HOME with no WEAVE_ROUTER_KEY and
 # stdin closed still succeeds.
 nokey_rc=0

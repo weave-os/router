@@ -27,9 +27,11 @@ const packageMetadata = JSON.parse(readFileSync(path.join(__dirname, "package.js
 
 // Git reads GIT_DIR/GIT_WORK_TREE/etc. from the environment, so a copy that
 // shares the consumer's shell would otherwise be pointed at an unrelated
-// checkout. Drop them and let `-C __dirname` discover the repo on its own.
+// checkout. GIT_CEILING_DIRECTORIES is cleared too: an inherited ceiling
+// between this module and the repo root would stop discovery and make a valid
+// checkout look unowned. Drop them all and let `-C __dirname` discover the repo.
 const GIT_ENV = { ...process.env };
-for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR", "GIT_ALTERNATE_OBJECT_DIRECTORIES"]) {
+for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CEILING_DIRECTORIES"]) {
   delete GIT_ENV[key];
 }
 

@@ -152,3 +152,20 @@ test("a partial build-info.json is not mixed with a foreign repo", () => {
     fs.rmSync(enclosing, { recursive: true, force: true });
   }
 });
+
+// An inherited GIT_CEILING_DIRECTORIES between the module and the repo root must
+// not stop discovery: the installer clears it, so an owning checkout still
+// reports its HEAD rather than dropping to no stamp.
+test("an inherited GIT_CEILING_DIRECTORIES does not drop an owned stamp", () => {
+  const owned = ownedCheckout();
+  try {
+    const line = execFileSync(process.execPath, ["-e", "process.stdout.write(require(process.argv[1]).versionLine())", owned.module], {
+      encoding: "utf8",
+      // A ceiling at the repo root's parent would hide .git one level up.
+      env: { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(owned.dir) },
+    });
+    assert.equal(line, `@weave-os/router ${packageVersion} (${owned.commit} ${owned.builtAt})`);
+  } finally {
+    fs.rmSync(owned.dir, { recursive: true, force: true });
+  }
+});
