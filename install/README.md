@@ -973,7 +973,10 @@ instead. Missing prices omit the estimate.
 
 `/router-status` answers without a model turn: a `UserPromptSubmit` hook
 (`cc-statusline.sh --prompt-hook`) reports whether routing is on, the session's
-latest status line, and the full-check command. Uninstall removes the hook.
+latest status line, and the full-check command. When the router has recorded
+requests for this session, the command also shows their count and combined
+inference cost. This works with a custom Claude Code status line. Uninstall
+removes the hook.
 `last pin` describes a recorded control acknowledgement, not a verified live pin.
 
 If the status line never appears, run `claude --debug` and check stderr for
