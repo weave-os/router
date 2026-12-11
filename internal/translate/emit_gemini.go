@@ -806,10 +806,9 @@ func anthropicAssistantPartsGJSON(content gjson.Result) []string {
 				parts = append(parts, string(pw.Bytes()))
 			case "tool_use":
 				name := block.Get("name").String()
-				input := block.Get("input")
-				inputRaw := "{}"
-				if input.IsObject() {
-					inputRaw = input.Raw
+				inputRaw := block.Get("input").Raw
+				if !gjson.Parse(inputRaw).IsObject() {
+					inputRaw = "{}"
 				}
 				pw := newJSONWriter()
 				pw.Obj()
