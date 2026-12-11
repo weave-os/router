@@ -161,29 +161,8 @@ func registerValidate(adminAuthed *gin.RouterGroup, authSvc *auth.Service, billi
 	}
 }
 
-func exposeRouterHeaders() gin.HandlerFunc {
-	headers := strings.Join([]string{
-		requestcontext.HeaderRouterDecision,
-		requestcontext.HeaderRouterForceModelSkipped,
-		requestcontext.HeaderRouterProvider,
-		requestcontext.HeaderRouterModel,
-		requestcontext.HeaderRouterContextWindow,
-		requestcontext.HeaderRouterFallbackFrom,
-		requestcontext.HeaderRouterFallbackAttempt,
-		requestcontext.HeaderRouterCostUSD,
-		requestcontext.HeaderRouterCostInputUSD,
-		requestcontext.HeaderRouterCostOutputUSD,
-		requestcontext.HeaderRouterCacheReadTokens,
-		requestcontext.HeaderRouterCacheCreationTokens,
-	}, ", ")
-	return func(c *gin.Context) {
-		c.Header("Access-Control-Expose-Headers", headers)
-		c.Next()
-	}
-}
-
 func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Services, hmmModels admin.HMMRosterSource, mode DeploymentMode, billingSvc *billing.Service, readinessChecker admin.HealthChecker, hmmRosterSources map[router.Strategy]policy.RosterSource, analyticsSvc *analytics.Service, features Features) {
-	engine.Use(exposeRouterHeaders())
+	engine.Use(nosniffHeaders(), exposeRouterHeaders())
 	if features.TrafficCapture != nil {
 		engine.Use(middleware.WithTrafficCapture(features.TrafficCapture))
 	}
