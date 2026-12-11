@@ -87,3 +87,50 @@ func TestCrossFormat_OpenAIToolCallArgumentsNormalizedToObject(t *testing.T) {
 		})
 	}
 }
+
+func anthropicToolUseInputRequest(t *testing.T, rawInput string) *translate.RequestEnvelope {
+	t.Helper()
+	body := []byte(`{
+		"model": "claude-sonnet-4-20250514",
+		"max_tokens": 256,
+		"messages": [
+			{"role": "user", "content": "Run the tool"},
+			{"role": "assistant", "content": [
+				{"type": "tool_use", "id": "toolu_1", "name": "RunTool", "input": ` + rawInput + `}
+			]},
+			{"role": "user", "content": [
+				{"type": "tool_result", "tool_use_id": "toolu_1", "content": "ok"}
+			]}
+		],
+		"tools": [
+			{"name": "RunTool", "input_schema": {"type": "object", "properties": {}}}
+		]
+	}`)
+	env, err := translate.ParseAnthropic(body)
+	require.NoError(t, err)
+	return env
+}
+
+func TestCrossFormat_AnthropicToolUseInputNormalizedToObjectForGemini(t *testing.T) {
+	cases := []struct {
+		name     string
+		rawInput string
+		wantRaw  string
+	}{
+		{name: "null", rawInput: "null", wantRaw: "{}"},
+		{name: "array", rawInput: "[1,2]", wantRaw: "{}"},
+		{name: "string", rawInput: `"hello"`, wantRaw: "{}"},
+		{name: "number", rawInput: "42", wantRaw: "{}"},
+		{name: "boolean", rawInput: "true", wantRaw: "{}"},
+		{name: "valid_object", rawInput: `{"count":2,"path":"main.go"}`, wantRaw: `{"count":2,"path":"main.go"}`},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := anthropicToolUseInputRequest(t, tc.rawInput)
+			prep, err := env.PrepareGemini(http.Header{}, translate.EmitOptions{TargetModel: "gemini-2.5-pro"})
+			require.NoError(t, err)
+			assertJSONObjectMatches(t, gjson.GetBytes(prep.Body, "contents.1.parts.0.functionCall.args"), tc.wantRaw)
+		})
+	}
+}
