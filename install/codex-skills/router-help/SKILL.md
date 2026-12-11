@@ -21,7 +21,7 @@ Available skills:
 - `$force-parent` — pin only this parent thread while subagents route automatically
 - `$unforce-model` (`$ufm`) — clear an active pin and resume automatic routing
 - `$router-feedback` (`$rf`) — rate or report a routing decision
-- `$router-session` — show this session's ID and dashboard link
+- `$router-session` — show this session's ID
 - `$router-help` — show this help summary
 
 Manage subscriptions and org model settings at

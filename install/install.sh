@@ -6211,6 +6211,67 @@ EOF
   ok "Slash commands written to $dst_dir ($installed)"
 }
 
+# retired_models_shipped_body prints the canonical unmarked body of the retired
+# /router-models or /models command (with {{SCOPE}} stripped to the user-scope
+# form) so retirement cleanup recognizes unmodified pre-sidecar installs without
+# touching customized or user-authored files.
+retired_models_shipped_body() {
+  local desc
+  if [ "$1" = "models" ]; then
+    desc="Alias for /router-models — list the models the Weave Router may route to, and turn them on or off."
+  else
+    desc="List the models the Weave Router may route to, and turn them on or off."
+  fi
+  cat <<EOF
+---
+description: $desc
+argument-hint: [model or provider to enable/disable]
+allowed-tools: Bash(npx:*)
+---
+
+Show me which models this installation lets the Weave Router pick from, and
+change that selection when I ask. This is the same list — and the same stored
+setting — as the checkboxes on the router dashboard's settings page.
+
+Start by running:
+
+\`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models --claude)\`
+
+That prints every deployed model grouped by provider, with \`[x]\` for models the
+router may pick and \`[ ]\` for models it may not. Present it back to me as a
+compact checklist in that same \`[x]\` / \`[ ]\` form, keeping the provider
+grouping and the exact model ids — I select models by id.
+
+Then:
+
+- If I named models or providers in \`\$ARGUMENTS\`, work out whether I want them
+  on or off from how I phrased it, and apply it with
+  \`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models enable <id>... --claude)\` or
+  \`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models disable <id>... --claude)\` (add
+  \`providers\` before \`enable\`/\`disable\` to switch a whole provider). Several
+  ids can go in one call. Then re-run the list and show me the result.
+- If I named nothing, stop after the list and ask which ones I want to change.
+  Don't change anything I didn't ask for.
+
+Other things I might ask for:
+
+- Rank models by preference:
+  \`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models prefer <id> <id>... --claude)\` (order
+  matters), or \`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models prefer clear --claude)\` to
+  drop the ranking.
+- Providers only: \`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models providers --claude)\`.
+
+If the command reports that this router doesn't expose model selection, that's
+a Weave-hosted router: model selection belongs to the whole organization there,
+so tell me to change it at https://app.weaveos.com/organization/settings/weave-router/models —
+don't try to work around it. Its listing carries no on/off state, so present it
+as a plain list; don't infer which models are enabled.
+
+Disabling a model takes effect on the router's next routing decision; no
+restart is needed.
+EOF
+}
+
 # remove_retired_commands deletes router-owned wrappers that earlier installers
 # wrote (/beta, /router-models, /models), so an update drops retired directives
 # from the slash menu while leaving any same-named user command untouched.
@@ -6230,19 +6291,22 @@ remove_retired_commands() {
       continue
     fi
     is_ours=0
-    if grep -Fq "<!-- weave-router managed command: $retired -->" "$command_file"; then
-      is_ours=1
-    elif [ -f "$ownership_file" ] \
-         && [ "$(sed -n '1p' "$ownership_file")" = "weave-router managed command: $retired" ] \
+    if [ -f "$ownership_file" ]; then
+      if [ "$(sed -n '1p' "$ownership_file")" = "weave-router managed command: $retired" ] \
          && [ "$(sed '1d' "$ownership_file")" = "$(cat "$command_file")" ]; then
+        is_ours=1
+      fi
+    elif grep -Fq "<!-- weave-router managed command: $retired -->" "$command_file"; then
       is_ours=1
     elif [ "$retired" = "beta" ]; then
       # shellcheck disable=SC2016 # the shipped body holds a literal $ARGUMENTS
       shipped_body="$(printf '%s\n' '---' 'description: Toggle beta HMM routing for this session.' '---' '' '/beta $ARGUMENTS')"
       installed="$(sed '/^<!-- weave-router managed command: .* -->$/d' "$command_file")"
       [ "$installed" = "$shipped_body" ] && is_ours=1
-    elif grep -Fq "weave-router models --claude" "$command_file" && grep -Fq "@weave-os/router" "$command_file"; then
-      is_ours=1
+    else
+      shipped_body="$(retired_models_shipped_body "$retired")"
+      installed="$(sed -E 's/--claude( --scope project| --dir [^)]+)\)/--claude)/g' "$command_file")"
+      [ "$installed" = "$shipped_body" ] && is_ours=1
     fi
     if [ "$is_ours" -eq 1 ]; then
       rm -f "$command_file" "$ownership_file"
@@ -6256,28 +6320,26 @@ remove_retired_commands() {
 # remove_retired_codex_skills deletes router-owned Codex skill directories that
 # earlier installers wrote (router-models), leaving user-owned skills untouched.
 remove_retired_codex_skills() {
-  local skills_dir="$1" retired skill_dir skill_file
+  local skills_dir="$1" retired="router-models" skill_dir skill_file
   [ -d "$skills_dir" ] || return 0
   if [ -L "$skills_dir" ]; then
     warn "$skills_dir is a symlink; leaving retired Codex skills untouched."
     return 0
   fi
-  for retired in router-models; do
-    skill_dir="$skills_dir/$retired"
-    skill_file="$skill_dir/SKILL.md"
-    [ -e "$skill_dir" ] || continue
-    if [ -L "$skill_dir" ] || [ -L "$skill_file" ]; then
-      warn "Leaving symlinked Codex skill at $skill_dir untouched."
-      continue
-    fi
-    if [ -f "$skill_file" ] && grep -Fq "<!-- weave-router managed $retired skill -->" "$skill_file"; then
-      rm -f "$skill_file"
-      rmdir "$skill_dir" 2>/dev/null || true
-      ok "Removed retired Codex \$$retired skill from $skills_dir"
-    elif [ -f "$skill_file" ]; then
-      warn "Leaving user-owned Codex skill at $skill_file untouched."
-    fi
-  done
+  skill_dir="$skills_dir/$retired"
+  skill_file="$skill_dir/SKILL.md"
+  [ -e "$skill_dir" ] || return 0
+  if [ -L "$skill_dir" ] || [ -L "$skill_file" ]; then
+    warn "Leaving symlinked Codex skill at $skill_dir untouched."
+    return 0
+  fi
+  if [ -f "$skill_file" ] && grep -Fq "<!-- weave-router managed $retired skill -->" "$skill_file"; then
+    rm -f "$skill_file"
+    rmdir "$skill_dir" 2>/dev/null || true
+    ok "Removed retired Codex \$$retired skill from $skills_dir"
+  elif [ -f "$skill_file" ]; then
+    warn "Leaving user-owned Codex skill at $skill_file untouched."
+  fi
 }
 
 # seed_command_baseline records the canonical (unrendered) wrapper bodies this
@@ -7716,9 +7778,11 @@ install_codex_directive_script() {
 # hook runs locally before any network call, so it works when the router does
 # not.
 #
-# Scope: only the four local toggles. Everything the router can answer is
-# deliberately absent -- a hook that intercepted those would re-open the
-# duplicate-path problem #1257 closed.
+# Scope: only the four local toggles plus offline $router-help. Router-state
+# directives ($fm, $ufm, $rf, $router-session, $list-models) are deliberately
+# absent -- a hook that intercepted those would re-open the duplicate-path
+# problem #1257 closed. $router-help is the one static offline exception so
+# help works even when the router is off or unreachable.
 #
 # FAIL OPEN. Every unexpected condition -- no jq, no npx, a malformed payload,
 # a command that errors -- must let the prompt through untouched. A directive
@@ -7812,7 +7876,7 @@ esac
 case "$verb" in
   router-help)
     help_text="$(cat <<'HELP_EOF'
-Weave Router: Weave Router automatically picks the best model for each turn across your connected subscriptions and providers.
+Weave Router: Automatically picks the best model for each turn across your connected subscriptions and providers.
 
 Commands:
   $router-status              Check if routing is on/off and view session status
@@ -7822,7 +7886,7 @@ Commands:
   $force-parent <model>       Pin only this parent thread while subagents route automatically
   $unforce-model ($ufm)       Clear an active pin and resume automatic routing
   $router-feedback ($rf)      Rate or report a routing decision (e.g. $rf+ or $rf- too slow)
-  $router-session             Show this session's ID and dashboard link
+  $router-session             Show this session's ID
   $router-help                Show this help summary
 
 Manage subscriptions and org model settings: https://app.weaveos.com/home/router/settings/subscriptions
@@ -8622,6 +8686,7 @@ weave_router_toggle_claude() {
     || status=$?
 
   if [ "$WEAVE_TOGGLE_TIMED_OUT" -eq 1 ]; then
+    jq -n --arg reason "weave-router $toggle --claude timed out; check your connection and try again." '{continue: false, stopReason: $reason, suppressOutput: true}'
     return 0
   fi
 

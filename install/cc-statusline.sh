@@ -110,6 +110,7 @@ weave_router_toggle_claude() {
     || status=$?
 
   if [ "$WEAVE_TOGGLE_TIMED_OUT" -eq 1 ]; then
+    jq -n --arg reason "weave-router $toggle --claude timed out; check your connection and try again." '{continue: false, stopReason: $reason, suppressOutput: true}'
     return 0
   fi
 

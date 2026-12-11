@@ -262,29 +262,94 @@ weave_command_router_owned() {
   return 1
 }
 
+# retired_models_shipped_body mirrors install.sh so uninstall recognizes
+# unmodified pre-sidecar /router-models and /models wrappers without deleting
+# customized or user-authored files.
+retired_models_shipped_body() {
+  local desc
+  if [ "$1" = "models" ]; then
+    desc="Alias for /router-models — list the models the Weave Router may route to, and turn them on or off."
+  else
+    desc="List the models the Weave Router may route to, and turn them on or off."
+  fi
+  cat <<EOF
+---
+description: $desc
+argument-hint: [model or provider to enable/disable]
+allowed-tools: Bash(npx:*)
+---
+
+Show me which models this installation lets the Weave Router pick from, and
+change that selection when I ask. This is the same list — and the same stored
+setting — as the checkboxes on the router dashboard's settings page.
+
+Start by running:
+
+\`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models --claude)\`
+
+That prints every deployed model grouped by provider, with \`[x]\` for models the
+router may pick and \`[ ]\` for models it may not. Present it back to me as a
+compact checklist in that same \`[x]\` / \`[ ]\` form, keeping the provider
+grouping and the exact model ids — I select models by id.
+
+Then:
+
+- If I named models or providers in \`\$ARGUMENTS\`, work out whether I want them
+  on or off from how I phrased it, and apply it with
+  \`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models enable <id>... --claude)\` or
+  \`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models disable <id>... --claude)\` (add
+  \`providers\` before \`enable\`/\`disable\` to switch a whole provider). Several
+  ids can go in one call. Then re-run the list and show me the result.
+- If I named nothing, stop after the list and ask which ones I want to change.
+  Don't change anything I didn't ask for.
+
+Other things I might ask for:
+
+- Rank models by preference:
+  \`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models prefer <id> <id>... --claude)\` (order
+  matters), or \`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models prefer clear --claude)\` to
+  drop the ranking.
+- Providers only: \`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models providers --claude)\`.
+
+If the command reports that this router doesn't expose model selection, that's
+a Weave-hosted router: model selection belongs to the whole organization there,
+so tell me to change it at https://app.weaveos.com/organization/settings/weave-router/models —
+don't try to work around it. Its listing carries no on/off state, so present it
+as a plain list; don't infer which models are enabled.
+
+Disabling a model takes effect on the router's next routing decision; no
+restart is needed.
+EOF
+}
+
 # remove_retired_commands deletes router-owned wrappers an earlier installer
 # wrote (/beta, /router-models, /models) and leaves same-named user commands alone.
 remove_retired_commands() {
-  local commands_dir="$1" client="$2" retired command_file shipped_body is_ours
+  local commands_dir="$1" client="$2" retired command_file ownership_file shipped_body installed is_ours
   [ -d "$commands_dir" ] || return 0
   refuse_if_symlink "$commands_dir"
   for retired in beta router-models models; do
     command_file="$commands_dir/$retired.md"
+    ownership_file="$command_file.weave-router"
     [ -f "$command_file" ] || continue
     refuse_if_symlink "$command_file"
-    refuse_if_symlink "$command_file.weave-router"
+    refuse_if_symlink "$ownership_file"
     is_ours=0
-    if weave_command_router_owned "$command_file" "$retired"; then
+    if [ -f "$ownership_file" ]; then
+      weave_command_router_owned "$command_file" "$retired" && is_ours=1
+    elif weave_command_router_owned "$command_file" "$retired"; then
       is_ours=1
     elif [ "$retired" = "beta" ]; then
       # shellcheck disable=SC2016 # the shipped body holds a literal $ARGUMENTS
       shipped_body="$(printf '%s\n' '---' 'description: Toggle beta HMM routing for this session.' '---' '' '/beta $ARGUMENTS')"
       [ "$(sed '/^<!-- weave-router managed command: .* -->$/d' "$command_file")" = "$shipped_body" ] && is_ours=1
-    elif grep -Fq "weave-router models --claude" "$command_file" && grep -Fq "@weave-os/router" "$command_file"; then
-      is_ours=1
+    else
+      shipped_body="$(retired_models_shipped_body "$retired")"
+      installed="$(sed -E 's/--claude( --scope project| --dir [^)]+)\)/--claude)/g' "$command_file")"
+      [ "$installed" = "$shipped_body" ] && is_ours=1
     fi
     if [ "$is_ours" -eq 1 ]; then
-      rm -f "$command_file" "$command_file.weave-router"
+      rm -f "$command_file" "$ownership_file"
       ok "Removed retired $client command $command_file"
     else
       warn "Leaving user-owned $client command at $command_file untouched."
@@ -1423,6 +1488,8 @@ if [ "$target" = "codex" ]; then
   if [ -d "$codex_prompts_dir" ]; then
     refuse_if_symlink "$codex_prompts_dir"
     while IFS= read -r cmd; do
+      # router-help was only ever shipped as a Codex skill, never a legacy prompt.
+      [ "$cmd" = "router-help" ] && continue
       cmd_file="$codex_prompts_dir/$cmd.md"
       if [ -f "$cmd_file" ]; then
         refuse_if_symlink "$cmd_file"

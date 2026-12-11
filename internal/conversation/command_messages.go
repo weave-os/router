@@ -33,10 +33,10 @@ func RouterHelpMessage(prefix string, format translate.Format) string {
 		prefix = "/"
 	}
 	body := fmt.Sprintf(
-		"Weave Router automatically picks the best model for each turn across your connected subscriptions and providers.\n\n"+
+		"Automatically picks the best model for each turn across your connected subscriptions and providers.\n\n"+
 			"Commands:\n"+
-			"  %srouter-status              Check if routing is on/off and view session status\n"+
-			"  %srouter-on / %srouter-off   Turn Weave Router on or off (takes effect next launch)\n"+
+			"  %srouter-status              Check if routing is on/off and view session status (CLI hook)\n"+
+			"  %srouter-on / %srouter-off   Turn Weave Router on or off (CLI hook; takes effect next launch)\n"+
 			"  %slist-models                List models you can pin\n"+
 			"  %sforce-model <model> (%sfm) Pin this session to a model (optional :low/:medium/:high/:max)\n"+
 			"  %sforce-parent <model>       Pin only this parent thread while subagents route automatically\n"+

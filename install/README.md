@@ -666,8 +666,9 @@ the fallback for a Codex older than 0.150, which has no hooks.
 
 0.2.17 shipped a hook for `$fm`/`$rf`/`$router-session` and #1257 retired it once
 the router answered those itself. This one is deliberately narrower: it claims
-only what the router cannot answer, so there is no second path to the same
-directive.
+only the four local toggles plus static offline `$router-help`, leaving all
+router-state directives (`$fm`, `$ufm`, `$rf`, `$router-session`,
+`$list-models`) to the router.
 
 `$list-models` lists every model `$force-model` accepts, with the shorthands that
 resolve to each one. The router answers it from the request, judging each model

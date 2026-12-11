@@ -19,9 +19,11 @@
 # hook runs locally before any network call, so it works when the router does
 # not.
 #
-# Scope: only the four local toggles. Everything the router can answer is
-# deliberately absent -- a hook that intercepted those would re-open the
-# duplicate-path problem #1257 closed.
+# Scope: only the four local toggles plus offline $router-help. Router-state
+# directives ($fm, $ufm, $rf, $router-session, $list-models) are deliberately
+# absent -- a hook that intercepted those would re-open the duplicate-path
+# problem #1257 closed. $router-help is the one static offline exception so
+# help works even when the router is off or unreachable.
 #
 # FAIL OPEN. Every unexpected condition -- no jq, no npx, a malformed payload,
 # a command that errors -- must let the prompt through untouched. A directive
@@ -115,7 +117,7 @@ esac
 case "$verb" in
   router-help)
     help_text="$(cat <<'HELP_EOF'
-Weave Router: Weave Router automatically picks the best model for each turn across your connected subscriptions and providers.
+Weave Router: Automatically picks the best model for each turn across your connected subscriptions and providers.
 
 Commands:
   $router-status              Check if routing is on/off and view session status
@@ -125,7 +127,7 @@ Commands:
   $force-parent <model>       Pin only this parent thread while subagents route automatically
   $unforce-model ($ufm)       Clear an active pin and resume automatic routing
   $router-feedback ($rf)      Rate or report a routing decision (e.g. $rf+ or $rf- too slow)
-  $router-session             Show this session's ID and dashboard link
+  $router-session             Show this session's ID
   $router-help                Show this help summary
 
 Manage subscriptions and org model settings: https://app.weaveos.com/home/router/settings/subscriptions
