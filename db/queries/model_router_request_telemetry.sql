@@ -973,12 +973,12 @@ GROUP BY t.session_id;
 SELECT
     date_trunc(@granularity::text, timestamp)::timestamptz AS bucket,
     COALESCE(decision_model, '')::text AS decision_model,
-    COALESCE(credential_source IN ('subscription', 'codex_subscription'), false)::boolean AS subscription_served,
+    funding.subscription_served AS subscription_served,
     (CASE
         WHEN blind_experiment_arm = 'passthrough' OR decision_reason = 'cluster_argmax' THEN 'passthrough'
         WHEN decision_reason LIKE 'user_forced%' THEN 'forced'
         WHEN (decision_reason LIKE '%\_hard\_pin' OR decision_reason IN ('usage_bypass', 'classifier_subscription_passthrough'))
-             AND credential_source IN ('subscription', 'codex_subscription')
+             AND funding.subscription_served
              AND COALESCE(requested_model, '') = COALESCE(decision_model, '') THEN 'subscription_bypass'
         WHEN decision_reason LIKE '%\_hard\_pin' OR decision_reason IN ('usage_bypass', 'classifier_subscription_passthrough') THEN 'utility'
         ELSE 'router_pick'
@@ -990,7 +990,20 @@ SELECT
     COALESCE(SUM(cache_creation_tokens), 0)::bigint AS cache_creation_tokens,
     COALESCE(SUM(cache_read_tokens), 0)::bigint AS cache_read_tokens,
     COALESCE(SUM(actual_input_cost_usd + actual_output_cost_usd), 0)::bigint AS actual_cost_usd
-FROM router.model_router_request_telemetry
+FROM router.model_router_request_telemetry t
+CROSS JOIN LATERAL (
+    -- Match the export and management-usage definition of included funding.
+    SELECT COALESCE(
+        t.credential_source IN ('subscription', 'codex_subscription')
+        AND ((t.upstream_status_code >= 200 AND t.upstream_status_code < 300)
+             OR (t.upstream_status_code = 0 AND t.error_class IS NULL))
+        AND (
+            t.unified_limit_headers->>'anthropic-ratelimit-unified-representative-claim' = 'overage'
+            AND t.unified_limit_headers->>'anthropic-ratelimit-unified-overage-in-use' = 'true'
+        ) IS DISTINCT FROM true,
+        false
+    )::boolean AS subscription_served
+) AS funding
 WHERE span_type = 'router.upstream'
   AND timestamp >= @from_time::timestamptz
   AND timestamp < @to_time::timestamptz
@@ -1120,12 +1133,12 @@ SELECT
     COALESCE(t.requested_model, '')::text AS requested_model,
     COALESCE(t.decision_model, '')::text AS decision_model,
     COALESCE(array_agg(DISTINCT t.decision_provider) FILTER (WHERE COALESCE(t.decision_provider, '') <> ''), '{}')::text[] AS providers,
-    COALESCE(t.credential_source IN ('subscription', 'codex_subscription'), false)::boolean AS subscription_served,
+    funding.subscription_served AS subscription_served,
     (CASE
         WHEN t.blind_experiment_arm = 'passthrough' OR t.decision_reason = 'cluster_argmax' THEN 'passthrough'
         WHEN t.decision_reason LIKE 'user_forced%' THEN 'forced'
         WHEN (t.decision_reason LIKE '%\_hard\_pin' OR t.decision_reason IN ('usage_bypass', 'classifier_subscription_passthrough'))
-             AND t.credential_source IN ('subscription', 'codex_subscription')
+             AND funding.subscription_served
              AND COALESCE(t.requested_model, '') = COALESCE(t.decision_model, '') THEN 'subscription_bypass'
         WHEN t.decision_reason LIKE '%\_hard\_pin' OR t.decision_reason IN ('usage_bypass', 'classifier_subscription_passthrough') THEN 'utility'
         ELSE 'router_pick'
@@ -1140,6 +1153,19 @@ SELECT
     COALESCE(SUM(t.cache_read_tokens), 0)::bigint AS cache_read_tokens,
     COALESCE(SUM(t.actual_input_cost_usd + t.actual_output_cost_usd), 0)::bigint AS actual_cost_usd
 FROM router.model_router_request_telemetry t
+CROSS JOIN LATERAL (
+    -- Match the export and management-usage definition of included funding.
+    SELECT COALESCE(
+        t.credential_source IN ('subscription', 'codex_subscription')
+        AND ((t.upstream_status_code >= 200 AND t.upstream_status_code < 300)
+             OR (t.upstream_status_code = 0 AND t.error_class IS NULL))
+        AND (
+            t.unified_limit_headers->>'anthropic-ratelimit-unified-representative-claim' = 'overage'
+            AND t.unified_limit_headers->>'anthropic-ratelimit-unified-overage-in-use' = 'true'
+        ) IS DISTINCT FROM true,
+        false
+    )::boolean AS subscription_served
+) AS funding
 LEFT JOIN router.model_router_users u ON u.id = t.router_user_id
 LEFT JOIN router.model_router_api_keys k ON k.id = t.api_key_id
 WHERE t.span_type = 'router.upstream'
@@ -1159,12 +1185,12 @@ SELECT
     COALESCE(MAX(u.email), '')::text AS email,
     date_trunc(@granularity::text, t.timestamp)::timestamptz AS bucket,
     COALESCE(t.decision_model, '')::text AS decision_model,
-    COALESCE(t.credential_source IN ('subscription', 'codex_subscription'), false)::boolean AS subscription_served,
+    funding.subscription_served AS subscription_served,
     (CASE
         WHEN t.blind_experiment_arm = 'passthrough' OR t.decision_reason = 'cluster_argmax' THEN 'passthrough'
         WHEN t.decision_reason LIKE 'user_forced%' THEN 'forced'
         WHEN (t.decision_reason LIKE '%\_hard\_pin' OR t.decision_reason IN ('usage_bypass', 'classifier_subscription_passthrough'))
-             AND t.credential_source IN ('subscription', 'codex_subscription')
+             AND funding.subscription_served
              AND COALESCE(t.requested_model, '') = COALESCE(t.decision_model, '') THEN 'subscription_bypass'
         WHEN t.decision_reason LIKE '%\_hard\_pin' OR t.decision_reason IN ('usage_bypass', 'classifier_subscription_passthrough') THEN 'utility'
         ELSE 'router_pick'
@@ -1177,6 +1203,19 @@ SELECT
     COALESCE(SUM(t.cache_read_tokens), 0)::bigint AS cache_read_tokens,
     COALESCE(SUM(t.actual_input_cost_usd + t.actual_output_cost_usd), 0)::bigint AS actual_cost_usd
 FROM router.model_router_request_telemetry t
+CROSS JOIN LATERAL (
+    -- Match the export and management-usage definition of included funding.
+    SELECT COALESCE(
+        t.credential_source IN ('subscription', 'codex_subscription')
+        AND ((t.upstream_status_code >= 200 AND t.upstream_status_code < 300)
+             OR (t.upstream_status_code = 0 AND t.error_class IS NULL))
+        AND (
+            t.unified_limit_headers->>'anthropic-ratelimit-unified-representative-claim' = 'overage'
+            AND t.unified_limit_headers->>'anthropic-ratelimit-unified-overage-in-use' = 'true'
+        ) IS DISTINCT FROM true,
+        false
+    )::boolean AS subscription_served
+) AS funding
 LEFT JOIN router.model_router_users u ON u.id = t.router_user_id
 LEFT JOIN router.model_router_api_keys k ON k.id = t.api_key_id
 WHERE t.span_type = 'router.upstream'
