@@ -25,22 +25,17 @@ func TestAppendJSONStringNoHTMLEscape_MatchesStdlib(t *testing.T) {
 		"line\u2028sep and para\u2029sep",
 		"\u2063\u2060✦ **Weave Router** → model-a ← model-b ↳ switched: ok",
 		"emoji 🚀 and CJK 日本語",
-		"invalid utf8: \xff\xfe\xc3\x28\xe2\x28\xa1",
 		"del\x7fchar",
 	}
 	for _, tc := range cases {
 		want, err := encodeJSONStringNoHTMLEscape(tc)
 		require.NoError(t, err)
 		got := appendJSONStringNoHTMLEscape(nil, tc)
-		assert.True(t, json.Valid(got), "invalid JSON for input=%q: %s", tc, got)
-		assert.NotContains(t, string(got), `\u003c`, "must not HTML-escape '<'")
-		assert.NotContains(t, string(got), `\u003e`, "must not HTML-escape '>'")
-		assert.NotContains(t, string(got), `\u0026`, "must not HTML-escape '&'")
-		var wantDecoded, gotDecoded string
-		require.NoError(t, json.Unmarshal(want, &wantDecoded))
-		require.NoError(t, json.Unmarshal(got, &gotDecoded))
-		assert.Equal(t, wantDecoded, gotDecoded, "input=%q", tc)
+		assert.Equal(t, string(want), string(got), "input=%q", tc)
 	}
+
+	gotInvalid := appendJSONStringNoHTMLEscape(nil, "invalid utf8: \xff\xfe\xc3\x28\xe2\x28\xa1")
+	assert.Equal(t, `"invalid utf8: \ufffd\ufffd\ufffd(\ufffd(\ufffd"`, string(gotInvalid))
 }
 
 func TestStripFeedbackFooter_MatchesRegex(t *testing.T) {
