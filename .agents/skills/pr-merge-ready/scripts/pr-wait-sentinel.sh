@@ -96,7 +96,7 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FIX_PLAN_SCRIPT="$SCRIPT_DIR/pr-fix-plan.sh"
 
-SENTINEL_QUERY='
+read -r -d '' SENTINEL_QUERY <<'EOF' || true
   query($owner: String!, $repo: String!, $pr: Int!) {
     repository(owner: $owner, name: $repo) {
       pullRequest(number: $pr) {
@@ -119,7 +119,7 @@ SENTINEL_QUERY='
       }
     }
   }
-'
+EOF
 
 SENTINEL_JQ='
   .data.repository.pullRequest | {

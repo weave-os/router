@@ -249,7 +249,7 @@ Never change code or resolve on your own.
 
 1. Investigate first (referenced file/line, surrounding code, how similar cases are handled).
 2. Frame each thread: reviewer ask + link; why it needs a human; 2–4 options grounded in existing patterns with trade-offs; your recommendation.
-3. Present **all** escalations in one `AskQuestion` batch. If running inside a forked/delegated subagent without direct user interaction, return the structured escalation batch (with thread IDs and links) to the parent session so it can ask the user.
+3. Present **all** escalations in one `AskQuestion` batch. If running inside a forked/delegated subagent without direct user interaction, finish any independent Fix/Decline edits, validation, push, and thread resolution for this iteration first, then return the structured escalation batch (with thread IDs and links) to the parent session so it can ask the user.
 4. If the user has not responded and the only remaining work is escalations, **stop the loop** — do not spin or sit in CI wait. Resume from Step 1 when they answer (or, from a forked/delegated run, have the parent re-invoke `/pr-merge-ready` / resume the subagent with the user's decision(s)).
 5. Once they choose (or when re-invoked/resumed with their decision(s)), treat the chosen option as a Fix (fold into the current pass if you haven't validated yet; otherwise a new iteration), resolve silently, and continue the loop until DONE. If they defer, leave unresolved — the PR is blocked on it.
 
