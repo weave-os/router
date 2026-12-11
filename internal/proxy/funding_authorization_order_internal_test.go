@@ -79,6 +79,7 @@ func TestSubscriptionFundingAuthorizationDecisionOrder(t *testing.T) {
 		{name: "BYOK-first admits before the picked-model refusal", ctx: picked(withClaudeCreditFallback(ctxWithExternalKeys(keyFirstAnthropic))), target: claudeOpus},
 		{name: "BYOK-first admits before subscription API authorization", ctx: credentials.WithManagedSubscriptionCandidates(withClaudeCreditFallback(ctxWithExternalKeys(keyFirstAnthropic)), seat(auth.SubscriptionAccountStateActive)), target: claudeOpus},
 		{name: "the preferred provider's own key admits once the plan cannot serve", ctx: preferringOpenRouterAfterPlanFailure(), callCreds: byokCreds, target: openRouterOpus},
+		{name: "the preferred provider's own key admits for a model the plan refused", ctx: context.WithValue(preferringOpenRouter(context.Background()), credentials.SuppressClaudeModelContextKey{}, map[string]struct{}{claudeOpus.CatalogID: {}}), callCreds: byokCreds, target: openRouterOpus},
 		{name: "a usable plan outranks the preferred provider's own key", ctx: preferringOpenRouter(context.Background()), callCreds: byokCreds, target: openRouterOpus, wantIs: credentials.ErrSubscriptionPoolUnavailable, wantErr: "subscription account pool unavailable: included quota is available or unknown"},
 		{name: "a preferred provider admits only its own key attempt", ctx: preferringOpenRouter(context.Background()), target: openRouterOpus, wantIs: credentials.ErrSubscriptionPoolUnavailable, wantErr: "subscription account pool unavailable: included quota is available or unknown"},
 		{name: "a preferred provider does not admit a key on another provider", ctx: preferringOpenRouter(context.Background()), callCreds: byokCreds, target: claudeOpus, wantIs: credentials.ErrSubscriptionPoolUnavailable, wantErr: "subscription account pool unavailable: included quota is available or unknown"},
@@ -96,6 +97,7 @@ func TestSubscriptionFundingAuthorizationDecisionOrder(t *testing.T) {
 			svc := newServiceWithProviders(t, nil).WithClaudeSubscriptionPlanReader(subscriptionPlanReaderFunc(func(context.Context, []byte) (providers.SubscriptionPlan, error) {
 				return providers.SubscriptionPlanUnknown, errors.New("synthetic profile unavailable")
 			}))
+			svc.credentials.ManagedSubscriptions = &scriptedSubscriptionLeaser{}
 			authCtx := svc.withSubscriptionFundingAuthorization(tc.ctx, nil)
 			callCtx := authCtx
 			if tc.callCreds != nil {

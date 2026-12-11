@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"maps"
 	"net/http"
 
 	"weave-os/router/internal/credentials"
@@ -15,6 +16,12 @@ func preferredProviderForRequest(ctx context.Context) string {
 	}
 	out, _ := ctx.Value(requestcontext.InstallationPreferredProviderContextKey{}).(string)
 	return out
+}
+
+func planProvidersForRequest(ctx context.Context, s *Service, headers http.Header) map[string]struct{} {
+	plans := s.credentials.PlanProviders(ctx, headers, s.excludedProvidersForRequest(ctx))
+	maps.DeleteFunc(plans, func(provider string, _ struct{}) bool { return !s.supportsSubscriptionTransport(provider) })
+	return plans
 }
 
 func requestEligibility(ctx context.Context, s *Service, surface string, headers http.Header) (credentials.Eligibility, error) {
@@ -31,7 +38,7 @@ func requestEligibility(ctx context.Context, s *Service, surface string, headers
 		CustomBindings:    s.customBindingsForRequest(ctx),
 		GatewayProviders:  s.gatewayProvidersForRequest(ctx),
 		PreferredProvider: preferredProviderForRequest(ctx),
-		PlanProviders:     s.credentials.PlanProviders(ctx, s.excludedProvidersForRequest(ctx)),
+		PlanProviders:     planProvidersForRequest(ctx, s, headers),
 	}, nil
 }
 

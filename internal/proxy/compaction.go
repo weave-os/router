@@ -207,12 +207,12 @@ func latestServedPin(pins ...sessionpin.Pin) sessionpin.Pin {
 	return latest
 }
 
-func servedBindingPreferring(model, servedProvider string, providerSet map[string]struct{}, custom map[string][]string, preferredProvider string) (catalog.ProviderBinding, bool) {
+func servedBindingPreferring(model, servedProvider string, providerSet map[string]struct{}, custom map[string][]string, preference catalog.Preference) (catalog.ProviderBinding, bool) {
 	if _, enabled := providerSet[servedProvider]; enabled {
 		pinned := map[string]struct{}{servedProvider: {}}
-		if binding, valid := catalog.ResolveBindingWithCustomPreferring(model, pinned, custom, preferredProvider); valid {
+		if binding, valid := catalog.ResolveBindingWithCustomPreferring(model, pinned, custom, preference); valid {
 			return binding, true
 		}
 	}
-	return catalog.ResolveBindingWithCustomPreferring(model, providerSet, custom, preferredProvider)
+	return catalog.ResolveBindingWithCustomPreferring(model, providerSet, custom, preference)
 }

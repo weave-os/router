@@ -37,7 +37,7 @@ func (s *Service) withSubscriptionFundingAuthorization(ctx context.Context, head
 	ctx = s.withClaudeSubscriptionProfile(ctx, headers)
 	admissionCtx := ctx
 	return dispatch.WithAuthorization(ctx, func(callCtx context.Context, target inference.Target) error {
-		callCtx = credentials.WithPreferredFundingProvider(callCtx, catalog.PreferredProviderFor(target.CatalogID, preferredProviderForRequest(callCtx), s.credentials.PlanProviders(callCtx, s.excludedProvidersForRequest(callCtx))))
+		callCtx = credentials.WithPreferredFundingProvider(callCtx, catalog.PreferredProviderFor(target.CatalogID, preferredProviderForRequest(callCtx), credentials.WithoutSuppressedModelPlans(callCtx, target.CatalogID, planProvidersForRequest(callCtx, s, headers))).OutsidePlan())
 		return s.credentials.AuthorizeFunding(callCtx, admissionCtx, credentials.CredentialsFromContext(callCtx), target, codexToken, claudeToken)
 	})
 }

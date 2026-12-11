@@ -141,7 +141,7 @@ func (r RouteUsageRecorder) applyRouteUsage(ctx context.Context, routeDecision s
 		return false, nil
 	}
 	ctx = withRouteDecisionGatewaySession(ctx, routeDecision)
-	servedModel, servedProvider := routeUsageServedBinding(ctx, s.routableUniverse(), s.enabledProvidersForRequest(ctx, providers.ProviderAnthropic, nil), s.credentials.PlanProviders(ctx, s.excludedProvidersForRequest(ctx)), routeDecision, report)
+	servedModel, servedProvider := routeUsageServedBinding(ctx, s.routableUniverse(), s.enabledProvidersForRequest(ctx, providers.ProviderAnthropic, nil), planProvidersForRequest(ctx, s, nil), routeDecision, report)
 	usage := sessionpin.Usage{
 		ServedModel: servedModel, ServedProvider: servedProvider,
 		InputTokens: routeUsageInputTokens(servedProvider, report), CachedReadTokens: report.CacheReadInputTokens, CachedWriteTokens: report.CacheCreationInputTokens, OutputTokens: report.OutputTokens,

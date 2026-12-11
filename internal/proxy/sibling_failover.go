@@ -85,7 +85,7 @@ func (s *Service) rescueDecisions(ctx context.Context, failed router.Decision, c
 	}
 	automaticExcluded := s.rescueExcludedModels(ctx)
 	imageCount := requestcontext.RequestImageCountFromContext(ctx)
-	preferredProvider, planProviders := preferredProviderForRequest(ctx), s.credentials.PlanProviders(ctx, s.excludedProvidersForRequest(ctx))
+	preferredProvider, planProviders := preferredProviderForRequest(ctx), planProvidersForRequest(ctx, s, nil)
 	providerFor := func(id string) (string, bool) {
 		return siblingProvider(id, candidateProviders, available, imageCount, catalog.PreferredProviderFor(id, preferredProvider, planProviders))
 	}
@@ -376,10 +376,10 @@ func siblingCandidateOrder(md *router.RoutingMetadata) []string {
 	return order
 }
 
-func siblingProvider(model string, resolved map[string]string, available map[string]struct{}, imageCount int, preferredProvider ...string) (string, bool) {
-	preferred := ""
-	if len(preferredProvider) > 0 {
-		preferred = preferredProvider[0]
+func siblingProvider(model string, resolved map[string]string, available map[string]struct{}, imageCount int, preferences ...catalog.Preference) (string, bool) {
+	var preferred catalog.Preference
+	if len(preferences) > 0 {
+		preferred = preferences[0]
 	}
 	if p, ok := resolved[model]; ok && p != "" {
 		if _, keyed := available[p]; keyed {
