@@ -254,7 +254,7 @@ func (q *Queries) ListModelRouterInstallationsForExternalID(ctx context.Context,
 	return items, nil
 }
 
-const markModelRouterInstallationFirstRequestServed = `-- name: MarkModelRouterInstallationFirstRequestServed :exec
+const markModelRouterInstallationFirstRequestServed = `-- name: MarkModelRouterInstallationFirstRequestServed :execrows
 UPDATE router.model_router_installations
 SET first_request_served_at = NOW()
 WHERE id = $1::uuid
@@ -271,9 +271,12 @@ WHERE id = $1::uuid
 //	WHERE id = $1::uuid
 //	  AND deleted_at IS NULL
 //	  AND first_request_served_at IS NULL
-func (q *Queries) MarkModelRouterInstallationFirstRequestServed(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.Exec(ctx, markModelRouterInstallationFirstRequestServed, id)
-	return err
+func (q *Queries) MarkModelRouterInstallationFirstRequestServed(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, markModelRouterInstallationFirstRequestServed, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const softDeleteModelRouterInstallation = `-- name: SoftDeleteModelRouterInstallation :exec

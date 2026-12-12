@@ -31,8 +31,17 @@ type fakeAPIKeyRepository struct {
 	markUsedPanic bool
 	markUsedErr   error
 
-	mu       sync.Mutex
-	markUsed []string
+	mu        sync.Mutex
+	markUsed  []string
+	refreshed []string
+}
+
+func (f *fakeAPIKeyRepository) refreshedSnapshot() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]string, len(f.refreshed))
+	copy(out, f.refreshed)
+	return out
 }
 
 func (f *fakeAPIKeyRepository) markUsedSnapshot() []string {
@@ -80,7 +89,7 @@ func (f *fakeAPIKeyRepository) ListForInstallation(ctx context.Context, installa
 	return nil, errors.New("not used by these tests")
 }
 
-func (f *fakeAPIKeyRepository) MarkUsed(ctx context.Context, id string) (bool, error) {
+func (f *fakeAPIKeyRepository) MarkUsed(ctx context.Context, id string) (bool, bool, error) {
 	if f.markUsedPanic {
 		panic("boom: mark used")
 	}
@@ -88,7 +97,7 @@ func (f *fakeAPIKeyRepository) MarkUsed(ctx context.Context, id string) (bool, e
 	defer f.mu.Unlock()
 	if f.markUsedErr != nil {
 		f.markUsed = append(f.markUsed, id)
-		return false, f.markUsedErr
+		return false, false, f.markUsedErr
 	}
 	firstUse := true
 	for _, seen := range f.markUsed {
@@ -98,7 +107,20 @@ func (f *fakeAPIKeyRepository) MarkUsed(ctx context.Context, id string) (bool, e
 		}
 	}
 	f.markUsed = append(f.markUsed, id)
-	return firstUse, nil
+	return firstUse, true, nil
+}
+
+func (f *fakeAPIKeyRepository) RefreshLastUsed(ctx context.Context, id string) (bool, error) {
+	if f.markUsedPanic {
+		panic("boom: refresh last used")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.markUsedErr != nil {
+		return false, f.markUsedErr
+	}
+	f.refreshed = append(f.refreshed, id)
+	return true, nil
 }
 
 func (f *fakeAPIKeyRepository) SoftDelete(ctx context.Context, installationID, id string) (int64, error) {
@@ -205,14 +227,14 @@ func (*fakeInstallationRepository) ListForExternalID(ctx context.Context, extern
 func (*fakeInstallationRepository) SoftDelete(ctx context.Context, externalID, id string) error {
 	return errors.New("not used")
 }
-func (f *fakeInstallationRepository) MarkFirstRequestServed(ctx context.Context, id string) error {
+func (f *fakeInstallationRepository) MarkFirstRequestServed(ctx context.Context, id string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.firstRequestServedIDs == nil {
 		f.firstRequestServedIDs = map[string]int{}
 	}
 	f.firstRequestServedIDs[id]++
-	return nil
+	return true, nil
 }
 
 // firstRequestServedCount reports how many times the installation was stamped.

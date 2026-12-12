@@ -285,7 +285,7 @@ func (s *Service) VerifyUpstreamGatewayToken(ctx context.Context, rawToken strin
 		Surfaces:       issuer.surfaces(),
 	}
 	s.fireMarkUsed(ctx, bound.APIKey, bound.Installation)
-	s.fireMarkFirstRequestServed(ctx, bound.APIKey.InstallationID)
+	s.fireMarkFirstRequestServed(ctx, bound.Installation)
 	return bound.Installation, bound.APIKey, s.resolveUpstreamSecrets(ctx, bound.ExternalKeys), bound.ClusterModelLists, principal, nil
 }
 

@@ -25,11 +25,15 @@ func (r validateKeyRepo) GetActiveByHashWithInstallation(context.Context, string
 	return r.apiKey, &auth.Installation{ID: "installation", Name: "Synthetic"}, nil
 }
 
-func (validateKeyRepo) MarkUsed(context.Context, string) (bool, error) { return false, nil }
+func (validateKeyRepo) MarkUsed(context.Context, string) (bool, bool, error) { return false, true, nil }
+
+func (validateKeyRepo) RefreshLastUsed(context.Context, string) (bool, error) { return true, nil }
 
 type validateInstallationRepo struct{ auth.InstallationRepository }
 
-func (validateInstallationRepo) MarkFirstRequestServed(context.Context, string) error { return nil }
+func (validateInstallationRepo) MarkFirstRequestServed(context.Context, string) (bool, error) {
+	return true, nil
+}
 
 func TestValidateReportsWhetherTheKeyIsShared(t *testing.T) {
 	gin.SetMode(gin.TestMode)

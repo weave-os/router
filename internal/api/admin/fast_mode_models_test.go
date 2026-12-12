@@ -39,8 +39,8 @@ func (*fastModeInstallationRepo) ListForExternalID(context.Context, string) ([]*
 func (*fastModeInstallationRepo) SoftDelete(context.Context, string, string) error {
 	return errFastModeRepoNotUsed
 }
-func (*fastModeInstallationRepo) MarkFirstRequestServed(context.Context, string) error {
-	return errFastModeRepoNotUsed
+func (*fastModeInstallationRepo) MarkFirstRequestServed(context.Context, string) (bool, error) {
+	return false, errFastModeRepoNotUsed
 }
 func (r *fastModeInstallationRepo) UpdateFastModeModels(_ context.Context, externalID, _ string, models []string) error {
 	r.stored = append([]string{}, models...)

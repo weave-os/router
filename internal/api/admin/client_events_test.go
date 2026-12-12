@@ -31,11 +31,17 @@ func (clientEventKeyRepo) GetActiveByHashWithInstallation(_ context.Context, has
 		&auth.Installation{ID: "installation", ExternalID: "org-test"}, nil
 }
 
-func (clientEventKeyRepo) MarkUsed(context.Context, string) (bool, error) { return false, nil }
+func (clientEventKeyRepo) MarkUsed(context.Context, string) (bool, bool, error) {
+	return false, true, nil
+}
+
+func (clientEventKeyRepo) RefreshLastUsed(context.Context, string) (bool, error) { return true, nil }
 
 type clientEventInstallationRepo struct{ auth.InstallationRepository }
 
-func (clientEventInstallationRepo) MarkFirstRequestServed(context.Context, string) error { return nil }
+func (clientEventInstallationRepo) MarkFirstRequestServed(context.Context, string) (bool, error) {
+	return true, nil
+}
 
 type lifecycleRecorder struct{ events []auth.HarnessLifecycleEvent }
 

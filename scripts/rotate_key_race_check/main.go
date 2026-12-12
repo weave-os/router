@@ -198,8 +198,12 @@ func (r *holdingAPIKeyRepo) ListForInstallation(ctx context.Context, installatio
 	return keys, nil
 }
 
-func (r *holdingAPIKeyRepo) MarkUsed(ctx context.Context, id string) (bool, error) {
+func (r *holdingAPIKeyRepo) MarkUsed(ctx context.Context, id string) (bool, bool, error) {
 	return r.inner.MarkUsed(ctx, id)
+}
+
+func (r *holdingAPIKeyRepo) RefreshLastUsed(ctx context.Context, id string) (bool, error) {
+	return r.inner.RefreshLastUsed(ctx, id)
 }
 
 func (r *holdingAPIKeyRepo) SoftDelete(ctx context.Context, installationID, id string) (int64, error) {
