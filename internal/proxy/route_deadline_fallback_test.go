@@ -85,8 +85,7 @@ func newDeadlineFallbackSvc(strategyRouter router.Router, store sessionpin.Store
 			Strategy: router.StrategyHMMEmbedding,
 			Router:   strategyRouter,
 			Capabilities: policy.Capabilities{
-				SchemaVersion:                 policy.SchemaVersionV1,
-				AuthoritativePerTurnSelection: true,
+				SchemaVersion: policy.SchemaVersionV1,
 			},
 		})
 }
@@ -130,7 +129,17 @@ func TestRouteAnthropicRequest_ExpiredDeadlineFallbackStillPersistsHistoryAndMin
 		require.NoError(t, err)
 		require.Equal(t, "claude-sonnet-5-5", first.Model)
 		require.NotEmpty(t, first.UsageToken)
-		firstEnded := store.historyRow().LastTurnEndedAt
+		firstHist := store.historyRow()
+		firstEnded := firstHist.LastTurnEndedAt
+		require.NoError(t, store.Upsert(baseCtx, sessionpin.Pin{
+			SessionKey:      firstHist.SessionKey,
+			Role:            "default_high",
+			Model:           "claude-sonnet-5-5",
+			Provider:        "anthropic",
+			Strategy:        router.StrategyHMMEmbedding,
+			PinnedUntil:     time.Now().Add(time.Hour),
+			LastTurnEndedAt: firstEnded,
+		}))
 
 		time.Sleep(2 * time.Millisecond)
 		deadlineCtx, cancel := context.WithTimeout(baseCtx, 20*time.Millisecond)

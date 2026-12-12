@@ -374,3 +374,36 @@ func TestHMMCostGateDecideKeepsSameModelWhenPolicyGroupRises(t *testing.T) {
 	assert.Equal(t, planner.OutcomeStay, plan.Outcome)
 	assert.Equal(t, planner.ReasonSameModel, plan.Reason)
 }
+
+func TestHMMCostGateServeAfterPromptGrowth(t *testing.T) {
+	pin := hmmPin("hmm_policy", time.Minute)
+	pin.Model = otherModel
+	pin.LastCachedReadTokens = 10_000
+
+	served := hmmGate().Serve(hmm.CostGateInput{
+		ActivePin:            pin,
+		Fresh:                router.Decision{Provider: providers.ProviderAnthropic, Model: stayModel},
+		EstimatedInputTokens: 100_000,
+		Planner:              planner.EVConfig{CorrectedEconomics: true, ExpectedRemainingTurns: 1},
+		Now:                  gateNow,
+	}, pin.Model)
+
+	assert.Equal(t, stayModel, served.Decision.Model)
+	assert.InDelta(t, 0.0115, served.Planner.EvictionCostUSD, 1e-9,
+		"only the prior 10k-token prompt could have been cached before this turn")
+}
+
+func TestHMMCostGateNormalizeStayPinReturnsToARecoveredPlan(t *testing.T) {
+	gate := hmm.CostGate{RegisteredProviders: func() map[string]struct{} {
+		return map[string]struct{}{providers.ProviderAnthropic: {}, providers.ProviderOpenRouter: {}}
+	}}
+	pin := hmmPin("hmm_policy", time.Minute)
+	pin.Provider = providers.ProviderOpenRouter
+	got, ok := gate.NormalizeStayPin(router.Request{PreferredProvider: providers.ProviderOpenRouter, PlanProviders: map[string]struct{}{providers.ProviderAnthropic: {}}}, pin, gateNow)
+	require.True(t, ok)
+	assert.Equal(t, providers.ProviderAnthropic, got.Provider, "a usable plan outranks the preferred overflow pin")
+
+	got, ok = gate.NormalizeStayPin(router.Request{PreferredProvider: providers.ProviderOpenRouter}, pin, gateNow)
+	require.True(t, ok)
+	assert.Equal(t, providers.ProviderOpenRouter, got.Provider, "without a usable plan the preferred pin stays")
+}

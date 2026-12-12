@@ -24,7 +24,7 @@ func (b *Brokerage) AuthorizeFunding(ctx, admissionCtx context.Context, attemptC
 	if QuotaProofExempt(ctx, attemptCreds) {
 		return nil
 	}
-	if ByokFirst(ctx, target.Provider) {
+	if ByokFirst(ctx, target.Provider) || PreferredKeyFunds(ctx, attemptCreds, target.Provider) {
 		return nil
 	}
 	if b.claudePlanUnverified(ctx, pool, compatible) {

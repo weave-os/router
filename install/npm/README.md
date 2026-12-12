@@ -61,9 +61,9 @@ npx @weave-os/router status --codex    # is Codex on the router or direct?
 
 Claude Code reads its router setting at launch, so quit and reopen it after an
 on/off. Codex and opencode pick it up on their next run. Inside Claude Code the
-slash commands `/router-off`, `/router-on`, and `/router-status` do the same.
-Codex installs `$router-status`, `$router-off`, `$router-on`, and
-`$router-models` skills that call the same CLI verbs, plus a
+slash commands `/router-off`, `/router-on`, `/router-status`, and `/router-help`
+run locally with zero LLM inference. Codex installs `$router-status`,
+`$router-off`, `$router-on`, and `$router-help` skills, plus a
 `$disable-routing` skill that switches its next session back
 to the normal provider; Codex does not support third-party `/disable-routing`
 slash commands. The shell equivalent is `npx @weave-os/router disable-routing`.
@@ -79,10 +79,9 @@ npx @weave-os/router models disable gpt-5.6 --claude  # take one out of rotation
 npx @weave-os/router models enable gpt-5.6 --claude   # put it back
 ```
 
-Inside Claude Code that's `/router-models` (alias `/models`). Editing needs a
-router that serves the model-selection API; against the Weave-hosted router the
-list still prints and points you at the dashboard, where model selection is an
-organization-wide setting.
+Editing via the CLI needs a router that serves the model-selection API; against
+the Weave-hosted router, manage subscriptions and org-wide model settings at
+`https://app.weaveos.com/home/router/settings/subscriptions`.
 
 Uninstall:
 
@@ -132,8 +131,9 @@ Four install targets:
    third-party slash-command files; the installer provides native skills
    `$force-model` (`$fm`), `$unforce-model` (`$ufm`), and `$router-feedback`
    (`$rf`), whose invocations are handled by the router directly. It also
-   installs `$router-status`, `$router-off`, `$router-on`, and `$router-models`,
-   which call this installer's own verbs, plus a `$disable-routing` skill that
+   installs `$router-status`, `$router-off`, `$router-on`, and `$router-help`,
+   which run locally via the UserPromptSubmit hook with zero LLM inference, plus
+   a `$disable-routing` skill that
    returns the next Codex session to the default provider without logging out
    or deleting the router configuration. The managed lifecycle hooks also keep
    the latest routed model in the terminal title and emit a compact status
@@ -141,8 +141,7 @@ Four install targets:
 - **opencode** (`--opencode`) — merges a Responses-format `provider.weave`
   entry backed by `@ai-sdk/openai` into
   `~/.config/opencode/opencode.json` (or `<repo>/opencode.json` with
-  `--scope project`). OpenCode major version 2 is required when the CLI is
-  installed and available on `PATH`. Installation activates `weave/auto` and
+  `--scope project`). Installation activates `weave/auto` and
   parks any prior default model so `off` and uninstall can restore it exactly.
   The installer uses OpenCode's native Responses provider and session headers;
   no plugin is installed. Re-install rewrites only the managed provider and

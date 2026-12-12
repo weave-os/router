@@ -256,11 +256,9 @@ npx --package @weave-os/router -y -- weave-router disable-routing
 
 ### opencode (`--opencode`)
 
-The installer targets OpenCode major version 2. If `opencode` is on `PATH`, the
-installer checks its version and exits before writing config unless the major
-version is `2`. When the CLI is not installed yet, the installer warns and can
-prepare the config for a later v2 install. OpenCode v2 uses the configured
-Responses provider directly; the installer does not install a plugin.
+OpenCode uses the configured Responses provider directly; the installer does
+not install a plugin. When the CLI is not installed yet, the installer warns
+and prepares `opencode.json` for when OpenCode is installed.
 
 **User scope:**
 
@@ -283,7 +281,7 @@ the managed `provider.weave` block and migrates legacy `weave/*` choices to
 `weave/auto`; other providers, MCP servers, and agents stay untouched.
 `--uninstall --opencode` strips the block and restores the parked model.
 Re-install also removes stale v1 plugin registrations/files while preserving
-other plugins. OpenCode v2 supplies its own session headers; the router uses
+other plugins. OpenCode supplies its own session headers; the router uses
 those for session continuity.
 
 **Onboarding flow for a new teammate (any target):**
@@ -467,11 +465,11 @@ Limitations:
   Responses wire, turns served by an OpenAI model stream through verbatim
   without one.
 - Prompt directives (`/force-model`, `/fm`, `/force-parent`, `/unforce-model`,
-  `/ufm`, `/router-feedback`, `/rf`, `/router-session`, and bare `/list-models` and
-  `/router-models`) work as plain prompt text because the router answers them.
-  `/router-off`, `/router-on`, `/router-status` and the `/router-models` forms
-  that change settings are handled by the installed clients and do nothing in an
-  SDK app; to bypass the router, create the session without it.
+  `/ufm`, `/router-feedback`, `/rf`, `/router-session`, `/router-help`, and
+  `/list-models`) work as plain prompt text because the router answers them.
+  `/router-off`, `/router-on`, and `/router-status` are handled by the installed
+  clients and do nothing in an SDK app; to bypass the router, create the session
+  without it.
 
 ### Claude Desktop (`--claude-desktop`)
 
@@ -668,27 +666,19 @@ the fallback for a Codex older than 0.150, which has no hooks.
 
 0.2.17 shipped a hook for `$fm`/`$rf`/`$router-session` and #1257 retired it once
 the router answered those itself. This one is deliberately narrower: it claims
-only what the router cannot answer, so there is no second path to the same
-directive.
-
-`$router-models` is split. A **bare** invocation is a read, and the router
-answers it directly — with more than the skill could: `weave-router models`
-gets a 404 from the admin API on a managed router and degrades to the plain
-catalog, which is why it has to print "this router does not report which of
-them your installation has enabled". The installation's exclusions are on the
-request, so the router marks each row `[x]`/`[ ]` instead. Anything with
-arguments (`enable`, `disable`, `prefer`, `providers`) still goes to the skill:
-those hit `/admin/v1/*`, which requires an admin session and rejects the `rk_`
-data-plane key a chat request carries — deliberately, so a leaked key cannot
-rewrite routing config. The registry still lists it as `local-toggle` because
-that column names the adapter its mutating path needs.
+only the four local toggles plus static offline `$router-help`, leaving all
+router-state directives (`$fm`, `$ufm`, `$rf`, `$router-session`,
+`$list-models`) to the router.
 
 `$list-models` lists every model `$force-model` accepts, with the shorthands that
 resolve to each one. The router answers it from the request, judging each model
 with the same installation allowlist, exclusion and provider policy a force is
-checked against, so a model marked `[x]` is one a force will pin. This differs
-from `$router-models`, which shows what automatic routing may choose: a model the
-deployment withholds from automatic routing still lists as forceable.
+checked against, so a model marked `[x]` is one a force will pin.
+
+`$router-help` prints a summary of how Weave Router works, all available skills,
+and a link to manage subscriptions and org model settings on the dashboard. The
+local hook answers it immediately offline with zero inference, and the router
+proxy also answers it synthetically when invoked without the hook.
 
 `$router-session` used to be in that group and no longer is. It reported
 `$CODEX_SESSION_ID` from a script, which cost a model turn plus a tool exec and
@@ -784,8 +774,7 @@ Inside Claude Code you can also run the slash commands `/router-off`,
 `/router-on`, `/router-status`, and `/router-session` (which prints the
 session id used for telemetry correlation and transcript lookup) — installed
 alongside `/force-model` (alias `/fm`), `/unforce-model` (alias `/ufm`),
-`/router-feedback` (alias `/rf`), `/router-models` (alias `/models`), and
-`/list-models`.
+`/router-feedback` (alias `/rf`), `/router-help`, and `/list-models`.
 
 ### Beta channel
 
@@ -855,8 +844,8 @@ installer owns the config file.
 | router-feedback (`rf`) | `/router-feedback` | `$router-feedback` | `/router-feedback` | — | manual |
 | router-session | `/router-session` | `$router-session` | — | — | — |
 | list-models | `/list-models` | `$list-models` | — | — | — |
+| router-help | `/router-help` | `$router-help` | — | — | — |
 | router-off / on / status | `/router-off` … | `$router-off` … (plus `$disable-routing`) | — | — | — |
-| router-models (`models`) | `/router-models` | `$router-models` | — | — | — |
 
 - **opencode** uses native command files for `/force-model`, `/unforce-model`,
   and `/router-feedback`; the router also recognizes leading `$` directive
@@ -866,7 +855,7 @@ installer owns the config file.
   skill sends the leading-space prompt form.
 - **Copilot CLI** gets the Codex skill set as Copilot skills, invoked with `/`
   (Copilot exposes `~/.copilot/skills/<name>` as `/<name>`). The Codex-only
-  `disable-routing`, `router-session`, `list-models`, and `router-models` are not
+  `disable-routing`, `router-session`, `router-help`, and `list-models` are not
   installed.
 - **pi** implements `/fm` and `/ufm` in the `@weave-os/router` extension rather
   than through installed files; the registry asserts its names match.
@@ -936,9 +925,9 @@ openai
   [x] gpt-5.6
 ```
 
-Inside Claude Code, `/router-models` (alias `/models`) runs the same thing and
-turns the result into a checklist you can edit conversationally — `/models
-disable haiku` disables it and re-lists.
+Manage subscriptions and org-wide model settings at
+`https://app.weaveos.com/home/router/settings/subscriptions` (or run
+`/router-help` / `$router-help` in-session for a quick command reference).
 
 Changes take effect on the router's next routing decision; nothing restarts.
 A model excluded here is never selected, so excluding everything in a cluster

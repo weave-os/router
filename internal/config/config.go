@@ -64,12 +64,12 @@ func PostgresDSN() string {
 	user := MustGet("POSTGRES_USER")
 	password := MustGet("POSTGRES_PASSWORD")
 	db := MustGet("POSTGRES_DB")
+	credentials := url.UserPassword(user, password).String()
 
 	if conn := os.Getenv("POSTGRES_CONNECTION_NAME"); conn != "" {
 		return fmt.Sprintf(
-			"postgres://%s:%s@/%s?host=/cloudsql/%s",
-			url.QueryEscape(user),
-			url.QueryEscape(password),
+			"postgres://%s@/%s?host=/cloudsql/%s",
+			credentials,
 			url.PathEscape(db),
 			conn,
 		)
@@ -79,9 +79,8 @@ func PostgresDSN() string {
 	port := GetOr("POSTGRES_PORT", "5432")
 	sslMode := GetOr("POSTGRES_SSLMODE", "require")
 	return fmt.Sprintf(
-		"postgres://%s:%s@%s:%s/%s?sslmode=%s",
-		url.QueryEscape(user),
-		url.QueryEscape(password),
+		"postgres://%s@%s:%s/%s?sslmode=%s",
+		credentials,
 		host,
 		port,
 		url.PathEscape(db),

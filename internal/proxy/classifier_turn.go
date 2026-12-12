@@ -55,7 +55,7 @@ func (s *Service) withClassifierInput(ctx context.Context, strategy router.Strat
 	if err == nil && env != nil {
 		_, forced := env.ExtractForceModelCommand()
 		_, feedback := env.ExtractRouterFeedbackCommand()
-		if forced || feedback || env.ExtractRouterSessionCommand() || env.ExtractRouterModelsCommand() || env.ExtractListModelsCommand() {
+		if forced || feedback || env.ExtractRouterSessionCommand() || env.ExtractRouterHelpCommand() || env.ExtractListModelsCommand() {
 			return ctx, router.ErrClassifierHistoryUnavailable
 		}
 		if !captured {

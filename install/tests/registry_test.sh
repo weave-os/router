@@ -69,7 +69,7 @@ check "every row declares a known capability and client support" "" "$bad_rows"
 dupes="$(weave_registry_names claude; weave_registry_names codex; weave_registry_names opencode)"
 dupes="$(printf '%s\n' "$dupes" | sort | uniq -d | tr '\n' ' ' | sed 's/ $//')"
 check "names shared across clients are the expected shared directives" \
-  "fm force-model force-parent list-models models rf router-feedback router-models router-off router-on router-session router-status ufm unforce-model" "$dupes"
+  "fm force-model force-parent list-models rf router-feedback router-help router-off router-on router-session router-status ufm unforce-model" "$dupes"
 
 check "an alias resolves to its canonical directive" "force-model" "$(weave_registry_canonical_for fm)"
 check "a canonical name resolves to itself" "router-feedback" "$(weave_registry_canonical_for router-feedback)"
@@ -317,7 +317,7 @@ check "piped uninstall removes markerless opencode commands" "" \
 # opencode must not receive the local-config toggles: it has no equivalent of
 # the Claude settings.json the toggles flip.
 absent=""
-for name in router-off router-on router-status router-models models; do
+for name in router-off router-on router-status router-help; do
   [ -e "$oc_cmds/$name.md" ] && absent="$absent $name"
 done
 check "opencode gets no Claude-only local toggle" "" "$absent"
@@ -327,7 +327,7 @@ cx_home="$work/codex-user"; mkdir -p "$cx_home"
 run_install "$cx_home" --codex --scope user
 codex_skills="$(cd "$cx_home/.codex/skills" && ls -d */ 2>/dev/null | tr -d '/' | grep -vx build | sort | tr '\n' ' ' | sed 's/ $//')"
 check "codex user install writes a skill per supported directive" \
-  "disable-routing fm force-model force-parent list-models rf router-feedback router-models router-off router-on router-session router-status ufm unforce-model" "$codex_skills"
+  "disable-routing fm force-model force-parent list-models rf router-feedback router-help router-off router-on router-session router-status ufm unforce-model" "$codex_skills"
 check "codex install writes no prompt wrappers" "" \
   "$(ls "$cx_home/.codex/prompts" 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
 
@@ -351,7 +351,7 @@ done
 # Local-config toggles reach the installer's own verbs. A skill that names the
 # wrong verb (or the wrong client) silently edits the wrong install, so pin the
 # command each one shells out to.
-for name in router-off:off router-on:on router-status:status router-models:models; do
+for name in router-off:off router-on:on router-status:status; do
   skill_name="${name%%:*}"; verb="${name##*:}"
   skill="$cx_home/.codex/skills/$skill_name/SKILL.md"
   if grep -Fq "weave-router $verb --codex" "$skill"; then
@@ -573,6 +573,128 @@ else
   no "uninstall does not delete through a symlinked per-skill dir" \
     "external file preserved" "deleted through the symlink"
 fi
+
+# Re-installing/updating cleans up retired router-models & models commands (Claude)
+# and router-models skill (Codex), while leaving user-owned or customized files untouched.
+retire_cc="$work/retire-cc"
+mkdir -p "$retire_cc/.claude/commands"
+cat >"$retire_cc/.claude/commands/router-models.md" <<'EOF'
+---
+description: Pick models.
+---
+npx --package @weave-os/router@latest -y -- weave-router models --claude
+EOF
+printf 'weave-router managed command: router-models\n%s\n' "$(cat "$retire_cc/.claude/commands/router-models.md")" \
+  >"$retire_cc/.claude/commands/router-models.md.weave-router"
+# Unmarked pre-sidecar shipped models.md (with project scope suffix).
+cat >"$retire_cc/.claude/commands/models.md" <<'EOF'
+---
+description: Alias for /router-models — list the models the Weave Router may route to, and turn them on or off.
+argument-hint: [model or provider to enable/disable]
+allowed-tools: Bash(npx:*)
+---
+
+Show me which models this installation lets the Weave Router pick from, and
+change that selection when I ask. This is the same list — and the same stored
+setting — as the checkboxes on the router dashboard's settings page.
+
+Start by running:
+
+`(cd "${HOME:?}" && WEAVE_SESSION_DIR="$OLDPWD" npx --prefix "$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router models --claude --scope project)`
+
+That prints every deployed model grouped by provider, with `[x]` for models the
+router may pick and `[ ]` for models it may not. Present it back to me as a
+compact checklist in that same `[x]` / `[ ]` form, keeping the provider
+grouping and the exact model ids — I select models by id.
+
+Then:
+
+- If I named models or providers in `$ARGUMENTS`, work out whether I want them
+  on or off from how I phrased it, and apply it with
+  `(cd "${HOME:?}" && WEAVE_SESSION_DIR="$OLDPWD" npx --prefix "$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router models enable <id>... --claude --scope project)` or
+  `(cd "${HOME:?}" && WEAVE_SESSION_DIR="$OLDPWD" npx --prefix "$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router models disable <id>... --claude --scope project)` (add
+  `providers` before `enable`/`disable` to switch a whole provider). Several
+  ids can go in one call. Then re-run the list and show me the result.
+- If I named nothing, stop after the list and ask which ones I want to change.
+  Don't change anything I didn't ask for.
+
+Other things I might ask for:
+
+- Rank models by preference:
+  `(cd "${HOME:?}" && WEAVE_SESSION_DIR="$OLDPWD" npx --prefix "$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router models prefer <id> <id>... --claude --scope project)` (order
+  matters), or `(cd "${HOME:?}" && WEAVE_SESSION_DIR="$OLDPWD" npx --prefix "$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router models prefer clear --claude --scope project)` to
+  drop the ranking.
+- Providers only: `(cd "${HOME:?}" && WEAVE_SESSION_DIR="$OLDPWD" npx --prefix "$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router models providers --claude --scope project)`.
+
+If the command reports that this router doesn't expose model selection, that's
+a Weave-hosted router: model selection belongs to the whole organization there,
+so tell me to change it at https://app.weaveos.com/organization/settings/weave-router/models —
+don't try to work around it. Its listing carries no on/off state, so present it
+as a plain list; don't infer which models are enabled.
+
+Disabling a model takes effect on the router's next routing decision; no
+restart is needed.
+EOF
+run_install "$retire_cc" --claude --scope user
+check "re-install removes retired Claude router-models.md" "no" \
+  "$([ -e "$retire_cc/.claude/commands/router-models.md" ] && echo yes || echo no)"
+check "re-install removes retired Claude router-models.md.weave-router" "no" \
+  "$([ -e "$retire_cc/.claude/commands/router-models.md.weave-router" ] && echo yes || echo no)"
+check "re-install removes retired Claude models.md" "no" \
+  "$([ -e "$retire_cc/.claude/commands/models.md" ] && echo yes || echo no)"
+
+# User-owned or customized /router-models and /models commands are preserved
+# even if they invoke the router CLI.
+retire_cc_user="$work/retire-cc-user"
+mkdir -p "$retire_cc_user/.claude/commands"
+cat >"$retire_cc_user/.claude/commands/router-models.md" <<'EOF'
+---
+description: Customized router-models command.
+---
+npx --package @weave-os/router@latest -y -- weave-router models --claude
+# user edit
+EOF
+printf 'weave-router managed command: router-models\noriginal body\n' \
+  >"$retire_cc_user/.claude/commands/router-models.md.weave-router"
+cat >"$retire_cc_user/.claude/commands/models.md" <<'EOF'
+---
+description: My own models command.
+---
+npx --package @weave-os/router@latest -y -- weave-router models --claude
+EOF
+run_install "$retire_cc_user" --claude --scope user
+check "re-install preserves a customized router-models.md with mismatched sidecar" "yes" \
+  "$([ -f "$retire_cc_user/.claude/commands/router-models.md" ] && echo yes || echo no)"
+check "re-install preserves a user-owned models.md even if it mentions the CLI" "yes" \
+  "$([ -f "$retire_cc_user/.claude/commands/models.md" ] && echo yes || echo no)"
+run_uninstall "$retire_cc_user" --claude --scope user
+check "uninstall preserves a customized router-models.md with mismatched sidecar" "yes" \
+  "$([ -f "$retire_cc_user/.claude/commands/router-models.md" ] && echo yes || echo no)"
+check "uninstall preserves a user-owned models.md even if it mentions the CLI" "yes" \
+  "$([ -f "$retire_cc_user/.claude/commands/models.md" ] && echo yes || echo no)"
+
+# Codex re-install removes retired router-models skill while keeping a user-owned one,
+# and Codex uninstall preserves a user-authored prompts/router-help.md.
+retire_cx="$work/retire-cx"
+mkdir -p "$retire_cx/.codex/skills/router-models" "$retire_cx/.codex/prompts"
+printf '%s\n' '<!-- weave-router managed router-models skill -->' \
+  >"$retire_cx/.codex/skills/router-models/SKILL.md"
+printf '%s\n' 'user custom router-help prompt' \
+  >"$retire_cx/.codex/prompts/router-help.md"
+run_install "$retire_cx" --codex --scope user
+check "re-install removes retired Codex router-models skill" "no" \
+  "$([ -e "$retire_cx/.codex/skills/router-models" ] && echo yes || echo no)"
+run_uninstall "$retire_cx" --codex --scope user
+check "uninstall preserves user-authored Codex prompts/router-help.md" "yes" \
+  "$([ -f "$retire_cx/.codex/prompts/router-help.md" ] && echo yes || echo no)"
+
+retire_cx_user="$work/retire-cx-user"
+mkdir -p "$retire_cx_user/.codex/skills/router-models"
+printf '%s\n' 'My own router-models skill' \
+  >"$retire_cx_user/.codex/skills/router-models/SKILL.md"
+run_install "$retire_cx_user" --codex --scope user
+check "re-install preserves a user-owned Codex router-models skill" "yes" \
+  "$([ -f "$retire_cx_user/.codex/skills/router-models/SKILL.md" ] && echo yes || echo no)"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

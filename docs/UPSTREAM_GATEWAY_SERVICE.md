@@ -25,7 +25,11 @@ The gateway sends `Authorization: Bearer <jwt>`, a short-lived JWT it signs
 itself. Each issuer entry gets its verification keys one of two ways:
 
 - **OIDC discovery** (`issuer_url`). The gateway is its own OIDC issuer and
-  keys come from its discovery document (`jwks_uri`).
+  keys come from its discovery document (`jwks_uri`). Both endpoints must
+  use HTTPS and resolve to public addresses. The router connects directly
+  and refuses redirects. This applies in self-hosted deployments too, even
+  when provider traffic can reach private origins. For a private issuer,
+  use static public keys instead.
 - **Static public keys** (`issuer` plus `public_keys`). The gateway hands over
   one or more PEM public keys and the router never fetches anything. `iss`
   can be any fixed string, for example `example-gateway`.
@@ -239,6 +243,7 @@ mode.
   and it serves that model, and is ignored otherwise, so a wrong value never drops the usage. The
   router writes the counts, the served model and the turn end onto the
   switch-history row (the force-model history row for a forced turn), and `stop_reason: "max_tokens"` marks the output limit.
+  When the reported model is a different base model from the decided one, the row has no active pin, and the write advances the row's turn end, the router also clears the decided model's policy band from that row, so the next turn is not compared against a band that belonged to another model.
   It writes one telemetry row per decision and no usage or billing row. The
   first callback from the owning installation consumes the stored decision,
   so a repeat writes nothing. The switch-history write applies atomically
@@ -259,10 +264,15 @@ mode.
   `421 misdirected_serving_channel`. A rejected body (`400`, or `413` over
   32 MB) is always `invalid_request`; so is a body without `model` or with
   no `messages` (no `input` on `/v1/route/responses`), and a Responses body
-  the router cannot read. A `model` that is not a `weave-*` routing model is
-  `403 routing_model_not_permitted` rather than being silently re-routed.
+  the router cannot read. A `model` that is neither `auto` nor a `weave-*`
+  routing model is `403 routing_model_not_permitted` rather than being
+  silently re-routed.
   Routing failures are `503 no_decision`,
-  so the caller falls back to its default model. In `full` mode, and for
+  so the caller falls back to its default model. When Weave credits are off
+  and none of the organization's own keys or plans can serve the request, the
+  decision is `402 weave_credits_disabled`, the same refusal normal serving
+  returns, with `x-should-retry: false`. The caller should surface it rather
+  than fall back, because no retry can fund the turn. In `full` mode, and for
   refusals written before the organization's flag overrides load (an invalid
   key, a gateway surface or hop refusal), errors keep their existing body and
   a nested `error` object gains `error.code` (its `type`, or `no_decision` /

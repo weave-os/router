@@ -173,7 +173,7 @@ func ConvertResponsesToChatCompletions(original []byte) (ResponsesConversion, er
 	}
 
 	if tc := root.Get("tool_choice"); tc.Exists() && hasTools {
-		out["tool_choice"] = json.RawMessage(tc.Raw)
+		out["tool_choice"] = responsesToolChoiceToChat(tc)
 	}
 	if pt := root.Get("parallel_tool_calls"); pt.Exists() {
 		out["parallel_tool_calls"] = pt.Bool()
@@ -265,7 +265,7 @@ var responsesBadgePattern = regexp.MustCompile(`(?is)\A(?:` + regexp.QuoteMeta(r
 
 const responsesTerminalBadgeSentinel = routerNoticeSentinel
 
-var responsesTerminalBadgePattern = regexp.MustCompile(`(?is)\A` + regexp.QuoteMeta(routerNoticeSentinel) + `.*?\n\n` + rescueDetailExpression)
+var responsesTerminalBadgePattern = regexp.MustCompile(`(?is)\A(?:` + regexp.QuoteMeta(routerNoticeSentinel) + `.*?\n\n` + rescueDetailExpression + `|` + firstRoutedPromptPrefixExpression + `)`)
 
 func StripFeedbackFooterFromResponsesInput(body []byte) ([]byte, error) {
 	input := gjson.GetBytes(body, "input")
@@ -287,7 +287,7 @@ func StripFeedbackFooterFromResponsesInput(body []byte) ([]byte, error) {
 		}
 		content := item.Get("content")
 		if content.Type == gjson.String {
-			stripped := feedbackFooterPattern.ReplaceAllString(content.Str, "")
+			stripped := stripReplayedFooterText(content.Str)
 			if stripped == content.Str {
 				newItemRaws = append(newItemRaws, item.Raw)
 				continue
@@ -315,7 +315,7 @@ func StripFeedbackFooterFromResponsesInput(body []byte) ([]byte, error) {
 			switch part.Get("type").Str {
 			case "input_text", "output_text", "text":
 				text := part.Get("text").Str
-				stripped := feedbackFooterPattern.ReplaceAllString(text, "")
+				stripped := stripReplayedFooterText(text)
 				if stripped == text {
 					continue
 				}
@@ -1125,7 +1125,7 @@ func (t *ResponsesWriter) suffixNativeFooter(data []byte, path string) ([]byte, 
 	if text.Type != gjson.String {
 		return data, false
 	}
-	if feedbackFooterPattern.MatchString(text.Str) {
+	if feedbackFooterPattern.MatchString(text.Str) || strings.HasSuffix(text.Str, t.footerText) {
 		return data, false
 	}
 	rewritten, err := sjson.SetBytes(append([]byte(nil), data...), path, text.Str+t.footerText)
@@ -1336,47 +1336,7 @@ func (t *ResponsesWriter) rewriteNativePassthroughFields(data []byte) ([]byte, b
 }
 
 func (t *ResponsesWriter) rewriteNativeNonStreamingBody(data []byte) ([]byte, bool) {
-	if !gjson.ValidBytes(data) {
-		return data, false
-	}
-	root := gjson.ParseBytes(data)
-	output := root.Get("output")
-	if !output.IsArray() || t.computeBadgeText() == "" {
-		return data, false
-	}
-	for index, item := range output.Array() {
-		if !nativeResponsesAssistantMessage(item) {
-			continue
-		}
-		partIndex, ok := firstNativeOutputTextPart(item)
-		if !ok {
-			continue
-		}
-		path := "output." + strconv.Itoa(index) + ".content." + strconv.Itoa(partIndex) + ".text"
-		return t.prefixNativeBadge(data, path)
-	}
-	for _, item := range output.Array() {
-		if item.Get("id").Str != "" && responsesTerminalBadgePattern.MatchString(item.Get("content.0.text").Str) {
-			return data, false
-		}
-	}
-	itemID := newResponsesID("msg")
-	badgeItem, err := json.Marshal(map[string]any{
-		"id": itemID, "type": "message", "status": "completed", "role": "assistant",
-		"content": []any{map[string]any{"type": "output_text", "text": t.computeBadgeText(), "annotations": []any{}}},
-	})
-	if err != nil {
-		return data, false
-	}
-	items := []string{string(badgeItem)}
-	for _, item := range output.Array() {
-		items = append(items, item.Raw)
-	}
-	rewritten, err := sjson.SetRawBytes(data, "output", []byte("["+strings.Join(items, ",")+"]"))
-	if err != nil {
-		return data, false
-	}
-	return rewritten, true
+	return t.rewriteNativeNonStreamingWithFooter(data)
 }
 
 func (t *ResponsesWriter) rewriteNativeResponsesEvent(raw []byte) []byte {
@@ -2000,7 +1960,7 @@ func (t *ResponsesWriter) closeOpenItems() error {
 	t.acceptLedgerCalls()
 
 	if t.textItem != nil && !t.textItem.closed {
-		if t.footerText != "" && !t.sawToolCall && t.finishReason == "stop" && !feedbackFooterPattern.MatchString(t.textItem.text.String()) {
+		if t.footerText != "" && !t.sawToolCall && t.finishReason == "stop" && !feedbackFooterPattern.MatchString(t.textItem.text.String()) && !strings.HasSuffix(t.textItem.text.String(), t.footerText) {
 			t.textItem.text.WriteString(t.footerText)
 			if err := t.emitTextDelta(t.textItem, t.footerText); err != nil {
 				return err

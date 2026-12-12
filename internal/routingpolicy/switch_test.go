@@ -142,3 +142,31 @@ func TestDecideSwitchPricesATrimmedTurnAtItsPriorPromptSize(t *testing.T) {
 
 	assert.Equal(t, routingpolicy.DecideSwitch(atPriorSize).Economics, routingpolicy.DecideSwitch(trimmed).Economics)
 }
+
+func TestDecideSwitchHoldsWarmDowngradeOnShortHorizon(t *testing.T) {
+	verdict := routingpolicy.DecideSwitch(routingpolicy.SwitchInput{
+		Current:              switchTestMid,
+		Fresh:                switchTestLow,
+		EstimatedInputTokens: 200_000,
+		PromptTokens:         200_000,
+		Now:                  switchTestNow,
+	})
+	assert.Equal(t, switchTestMid, verdict.Serve)
+	assert.False(t, verdict.Switch)
+	assert.Equal(t, routingpolicy.SwitchReasonDowngradePending, verdict.Reason)
+}
+
+func TestDecideSwitchHoldsLowConfidenceDowngrade(t *testing.T) {
+	verdict := routingpolicy.DecideSwitch(routingpolicy.SwitchInput{
+		Current:                switchTestMid,
+		Fresh:                  switchTestLow,
+		EstimatedInputTokens:   200_000,
+		PromptTokens:           200_000,
+		CacheCold:              true,
+		DowngradeConfidenceLow: true,
+		Now:                    switchTestNow,
+	})
+	assert.Equal(t, switchTestMid, verdict.Serve)
+	assert.False(t, verdict.Switch)
+	assert.Equal(t, routingpolicy.SwitchReasonDowngradeConfidenceLow, verdict.Reason)
+}
