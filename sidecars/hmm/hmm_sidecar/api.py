@@ -334,7 +334,7 @@ async def _classify(payload: dict[str, Any], operation: str) -> JSONResponse:
         return rejected
     try:
         result, timings = await policy.classify_with_timings(payload)
-    except (ValueError, EmbeddingError) as exc:
+    except ValueError as exc:
         log.warning("HMM %s request rejected: %s", operation, exc)
         return JSONResponse({"error": f"{operation} request rejected"}, status_code=422)
     except Exception as exc:

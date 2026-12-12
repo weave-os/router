@@ -91,7 +91,12 @@ def _validate_vector(vector: list[float], expected_dim: int | None) -> None:
             f"OpenAI-compatible endpoint returned a {len(vector)}-dimension vector;"
             f" expected {expected_dim}"
         )
-    if not all(math.isfinite(value) for value in vector):
+    if not all(
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        for value in vector
+    ):
         raise EmbeddingError("OpenAI-compatible endpoint returned a non-finite vector")
 
 
