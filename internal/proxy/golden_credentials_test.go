@@ -414,7 +414,7 @@ func goldenCredentialScenarios() []goldenScenario {
 	for _, c := range cases {
 		out = append(out, c.scenario())
 	}
-	return out
+	return append(out, goldenPickedModelKeyBeforeCrossProviderSeatScenario(), goldenRejectedKeyFallsToCrossProviderSeatScenario(), goldenCrossProviderSeatBeforeCreditsScenario())
 }
 
 func goldenBYOKProviderCredentialScenarios() []goldenScenario {
@@ -464,4 +464,80 @@ func goldenUpstreamGatewayCredentialScenarios() []goldenScenario {
 		out = append(out, c.scenario())
 	}
 	return out
+}
+
+var goldenAnthropicPickWithCodexAlternative = router.Decision{
+	Provider: providers.ProviderAnthropic, Model: goldenAnthropicModel, Reason: "golden_route",
+	Metadata: &router.RoutingMetadata{
+		CandidateModels: []string{goldenAnthropicModel, goldenCodexModel},
+		SelectionTrace: &router.SelectionTrace{
+			SelectedGroup:      "high",
+			EffectiveOrders:    map[string][]string{"high": {goldenAnthropicModel, goldenCodexModel}},
+			CandidateRosterIDs: []string{goldenAnthropicModel, goldenCodexModel},
+		},
+	},
+}
+
+// goldenPickedModelKeyBeforeCrossProviderSeatScenario pins an auto-routed
+// Claude pick with no Claude subscription, a plan-first Anthropic key and an
+// enrolled Codex seat: the picked model is served on the customer's own key
+// instead of hopping to another provider's subscription.
+func goldenPickedModelKeyBeforeCrossProviderSeatScenario() goldenScenario {
+	req := goldenCodexPoolRequest(`{"model":"auto","max_tokens":4096,"messages":[{"role":"user","content":"Say hi"}]}`, "seat-a")
+	enroll := req.decorateContext
+	req.decorateContext = chainCtx(enroll, withBYOK(byokKey(providers.ProviderAnthropic, goldenBYOKAnthropic, auth.FundingPriorityPlanFirst)))
+	return goldenScenario{name: ingressAnthropic + "_nonstream_credentials_picked_model_key_before_cross_provider_seat", ingress: ingressAnthropic,
+		decisions: []router.Decision{goldenAnthropicPickWithCodexAlternative},
+		upstreams: map[string][]goldenStep{
+			providers.ProviderAnthropic: {anthropicOK(false, "on customer key")},
+			providers.ProviderOpenAI:    {credentialResponsesOK()}},
+		requests:    []goldenRequest{req},
+		configure:   withGoldenCodexPool("seat-a"),
+		credentials: map[string]string{goldenBYOKAnthropic: goldenCredentialLabels[goldenBYOKAnthropic], "golden-seat-seat-a": "codex_seat"},
+	}
+}
+
+// goldenCrossProviderSeatBeforeCreditsScenario pins the same pick without a
+// key for the picked model's provider: the customer's other-provider seat
+// still serves before Weave credits fund the picked model.
+func goldenCrossProviderSeatBeforeCreditsScenario() goldenScenario {
+	sc := goldenPickedModelKeyBeforeCrossProviderSeatScenario()
+	req := goldenCodexPoolRequest(`{"model":"auto","max_tokens":4096,"messages":[{"role":"user","content":"Say hi"}]}`, "seat-a")
+	sc.name = ingressAnthropic + "_nonstream_credentials_cross_provider_seat_before_credits"
+	sc.requests = []goldenRequest{req}
+	sc.credentials = map[string]string{"golden-seat-seat-a": "codex_seat"}
+	return sc
+}
+
+// goldenRejectedKeyFallsToCrossProviderSeatScenario pins the same pick when the
+// customer's key is rejected upstream: the other provider's seat still serves.
+func goldenRejectedKeyFallsToCrossProviderSeatScenario() goldenScenario {
+	sc := goldenPickedModelKeyBeforeCrossProviderSeatScenario()
+	sc.name = ingressAnthropic + "_nonstream_credentials_rejected_key_falls_to_cross_provider_seat"
+	sc.upstreams = map[string][]goldenStep{
+		providers.ProviderAnthropic: {goldenUpstreamError(http.StatusUnauthorized, goldenUnauthorizedBody)},
+		providers.ProviderOpenAI:    {credentialResponsesOK()}}
+	return sc
+}
+
+// TestPickedModelServedOnOwnKeyBeforeCrossProviderSeat states the funding
+// order the scenario pins: a usable key for the picked model's provider funds
+// that model before any other provider's subscription alternative.
+func TestPickedModelServedOnOwnKeyBeforeCrossProviderSeat(t *testing.T) {
+	t.Parallel()
+	sc := goldenPickedModelKeyBeforeCrossProviderSeatScenario()
+	h := newGoldenHarness(t, sc)
+	served := h.serve(t, sc.ingress, sc.requests[0])
+	if served.Response.Status != http.StatusOK {
+		t.Fatalf("status = %d, response: %+v", served.Response.Status, served.Response.Body)
+	}
+	for _, attempt := range served.Attempts {
+		if attempt.Provider != providers.ProviderAnthropic {
+			t.Fatalf("attempt on %s/%s: the picked model's own key must fund the turn before another provider's subscription", attempt.Provider, attempt.Model)
+		}
+	}
+	last := served.Attempts[len(served.Attempts)-1]
+	if last.Model != goldenAnthropicModel || last.Resolved == nil || last.Resolved.Label != goldenCredentialLabels[goldenBYOKAnthropic] || last.Outcome != "ok" {
+		t.Fatalf("last attempt = %+v, want %s served on the Anthropic key", last, goldenAnthropicModel)
+	}
 }
