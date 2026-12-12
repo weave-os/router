@@ -110,10 +110,18 @@ func TestCodexOAuthCredentialRejected(t *testing.T) {
 			want: true,
 		},
 		{
-			name: "403 quota error keeps the recovery path",
+			name: "403 usage limit keeps the recovery path",
 			err: &providers.UpstreamErrorResponse{
 				Status: http.StatusForbidden,
 				Body:   []byte(`{"error":{"type":"usage_limit_reached"}}`),
+			},
+			want: true,
+		},
+		{
+			name: "403 insufficient quota keeps the recovery path",
+			err: &providers.UpstreamErrorResponse{
+				Status: http.StatusForbidden,
+				Body:   []byte(`{"error":{"type":"insufficient_quota"}}`),
 			},
 			want: true,
 		},
