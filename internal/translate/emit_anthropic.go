@@ -631,10 +631,10 @@ func writeAnthropicTools(jw *jsonWriter, body []byte) {
 	jw.Key("tools")
 	jw.Arr()
 	tools.ForEach(func(_, tool gjson.Result) bool {
-		fn := tool.Get("function")
-		if !fn.Exists() || (restricted && !allowed[fn.Get("name").String()]) {
+		if !anthropicToolKept(tool, allowed, restricted) {
 			return true
 		}
+		fn := tool.Get("function")
 		jw.Obj()
 		jw.Key("name")
 		jw.Str(fn.Get("name").String())
