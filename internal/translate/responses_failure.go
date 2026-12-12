@@ -2,6 +2,7 @@ package translate
 
 import (
 	"bytes"
+	"errors"
 	"net/http"
 
 	"weave-os/router/internal/providers"
@@ -11,6 +12,24 @@ import (
 )
 
 const responsesContextOverflowCode = "context_length_exceeded"
+
+var ErrResponsesContentFiltered = errors.New("upstream Responses result was content filtered")
+
+func nativeResponsesIncompleteFailure(resp gjson.Result) bool {
+	return resp.Get("status").Str == "incomplete" && responsesTerminalIsFailure(resp)
+}
+
+func NativeResponsesIncompleteError(payload []byte) error {
+	resp := gjson.GetBytes(payload, "response")
+	if !nativeResponsesIncompleteFailure(resp) {
+		return nil
+	}
+	if resp.Get("incomplete_details.reason").Str == "content_filter" && resp.Get("error").Type == gjson.Null {
+		return &providers.UpstreamStatusError{Status: http.StatusUnprocessableEntity, Cause: ErrResponsesContentFiltered}
+	}
+	code, _ := responsesFailureFromResponse(resp)
+	return &providers.UpstreamStatusError{Status: responsesFailureStatus(code)}
+}
 
 func responsesErrorEventFailure(data []byte) (errType, msg string) {
 	nested := gjson.GetBytes(data, "error")

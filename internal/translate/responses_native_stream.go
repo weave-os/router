@@ -12,7 +12,8 @@ func (t *ResponsesWriter) validateNativeResponsesEvent(event gjson.Result) error
 	}
 	switch responsesEventType(event.Get("type").Str) {
 	case responsesCompleted, responsesIncomplete:
-		if !t.hasUpstreamOutput && nativeResponsesIsEmptyTerminal(event.Get("response")) {
+		resp := event.Get("response")
+		if !t.hasUpstreamOutput && !nativeResponsesIncompleteFailure(resp) && nativeResponsesIsEmptyTerminal(resp) {
 			t.nativeEmptyRejected = true
 			return emptyCompletionOpenAIError()
 		}

@@ -1,6 +1,7 @@
 package ingress_test
 
 import (
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -248,4 +249,33 @@ func TestResponsesTerminalObserverState(t *testing.T) {
 			assert.ErrorIs(t, o.Err(), tc.want)
 		})
 	}
+}
+
+func TestNativeIncompleteTerminalIsDeliveredOnceOnCleanEOF(t *testing.T) {
+	const record = "event: response.incomplete\ndata: " + `{"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"content_filter"}}}`
+	for _, tc := range []struct{ tail, boundary string }{
+		{"", "\n\n"}, {"\n", "\n"}, {"\r\n", "\r\n"}, {"\r", "\n\r\n"}, {"\n\n", ""},
+	} {
+		t.Run(fmt.Sprintf("%q", tc.tail), func(t *testing.T) {
+			out := httptest.NewRecorder()
+			o := ingress.NewResponsesTerminalObserver(out)
+			_, err := o.Write([]byte(record + tc.tail))
+			require.NoError(t, err)
+			for range 2 {
+				require.ErrorIs(t, o.FinalizeStream(), translate.ErrResponsesContentFiltered)
+				require.Equal(t, record+tc.tail+tc.boundary, out.Body.String())
+			}
+		})
+	}
+}
+
+func TestNativeIncompleteTerminalDoesNotFinishTruncatedJSON(t *testing.T) {
+	const truncated = "event: response.incomplete\ndata: " + `{"type":"response.incomplete","response":{"status":"incomplete"`
+	out := httptest.NewRecorder()
+	o := ingress.NewResponsesTerminalObserver(out)
+	_, err := o.Write([]byte(truncated))
+	require.NoError(t, err)
+	require.NoError(t, o.FinalizeStream())
+	require.Error(t, o.Err())
+	require.Equal(t, truncated, out.Body.String())
 }

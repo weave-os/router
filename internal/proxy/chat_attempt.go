@@ -215,13 +215,7 @@ func buildChatAttempt(ctx context.Context, deps chatAttemptDeps, target router.D
 				*deps.respSummary = translator.Summary()
 				*deps.nativeRespSummary = false
 			} else if nativeTerminal != nil {
-				nativeTerminal.Finalize()
-				if rw, ok := deps.responseWriter.(*translate.ResponsesWriter); ok {
-					err = finalizeAfterProxy(err, rw.Finalize)
-				}
-				if err == nil && deps.env.Stream() {
-					err = nativeTerminal.Err()
-				}
+				err = finalizeNativeResponsesAttempt(err, nativeTerminal, deps.responseWriter, deps.env.Stream())
 				if dispatch.IsStreamTerminalMissing(err) {
 					refusalGate.Abandon()
 				}
@@ -400,4 +394,19 @@ func buildChatAttempt(ctx context.Context, deps chatAttemptDeps, target router.D
 	default:
 		return nil, fmt.Errorf("%w: %s (no translation path defined)", ErrProviderNotConfigured, target.Provider)
 	}
+}
+
+func finalizeNativeResponsesAttempt(err error, terminal *ingress.ResponsesTerminalObserver, writer http.ResponseWriter, stream bool) error {
+	if err == nil && stream {
+		err = terminal.FinalizeStream()
+	} else {
+		terminal.Finalize()
+	}
+	if rw, ok := writer.(*translate.ResponsesWriter); ok {
+		err = finalizeAfterProxy(err, rw.Finalize)
+	}
+	if err == nil && stream {
+		return terminal.Err()
+	}
+	return err
 }
