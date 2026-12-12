@@ -42,6 +42,15 @@ const RANKED_FIELD: Readonly<Record<RouterRankedMetric, "cost" | "requests">> = 
   [RouterRankedMetric.Requests]: "requests",
 };
 
+export function cacheReadShare({
+  inputTokens,
+  cacheCreationTokens,
+  cacheReadTokens,
+}: Pick<RouterIndividualUsage, "inputTokens" | "cacheCreationTokens" | "cacheReadTokens">) {
+  const input = inputTokens + cacheCreationTokens + cacheReadTokens;
+  return input > 0 ? cacheReadTokens / input : null;
+}
+
 export function totalTokens(usage: RouterIndividualUsage): number {
   return usage.inputTokens + usage.outputTokens + usage.cacheReadTokens + usage.cacheCreationTokens;
 }
