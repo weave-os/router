@@ -17,7 +17,7 @@ mkdir -p "$home/.gemini/antigravity-cli" "$fake_bin"
 cat >"$fake_bin/curl" <<'FAKE_CURL'
 #!/usr/bin/env bash
 case "${!#}" in
-  http://127.0.0.1:9/validate|http://127.0.0.1:9/health) ;;
+  http://127.0.0.1:9/validate|http://127.0.0.1:9/health|https://router.weaveos.com/validate|https://router.weaveos.com/health|https://beta.router.workweave.ai/validate|https://beta.router.workweave.ai/health) ;;
   *) exit 22 ;;
 esac
 while [ $# -gt 0 ]; do
@@ -239,4 +239,54 @@ grep -Fq "unsetenv" "$work/launchctl.log" && fail "macOS sandbox uninstall clear
 uninstall_sandbox_on_macos_with_session_url rk_antigravity_sandbox_other
 grep -Fxq "setenv CLOUD_CODE_URL http://127.0.0.1:9/antigravity/k/rk_antigravity_shared" "$work/launchctl.log" \
   || fail "macOS sandbox uninstall did not restore the user install's CLOUD_CODE_URL: $(cat "$work/launchctl.log")"
+# Pre-flight: with no real agy on PATH — only the Weave launcher itself, which a
+# plain `command -v agy` would mistake for the CLI — install must warn loudly
+# (pre-flight and again at the end) instead of exiting cleanly and leaving agy
+# on Google OAuth. It still writes the launcher: a just-installed agy may be
+# absent from this shell's PATH until the next terminal, so failing here would
+# be a false negative.
+noagy_bin="$work/noagy-bin"
+mkdir -p "$noagy_bin"
+cp "$fake_bin/curl" "$noagy_bin/curl"
+chmod +x "$noagy_bin/curl"
+noagy_output="$(env -u XDG_DATA_HOME HOME="$home" PATH="$home/.weave/bin:$noagy_bin:/usr/bin:/bin" NO_COLOR=1 \
+  WEAVE_ROUTER_KEY=rk_antigravity_noagy bash "$installer" --antigravity --quiet --non-interactive \
+  --base-url http://127.0.0.1:9 --email dev@example.com 2>&1)" \
+  || fail "install without a real agy on PATH failed instead of warning and continuing"
+grep -Fq "'agy' not found on PATH in this shell" <<<"$noagy_output" \
+  || fail "install without agy did not warn at pre-flight: $noagy_output"
+grep -Fq "'agy' was not on PATH when this installer ran" <<<"$noagy_output" \
+  || fail "install without agy did not warn again at the end: $noagy_output"
+[ "$(cat "$key_file")" = rk_antigravity_noagy ] \
+  || fail "install without agy did not write the key file"
+grep -Fxq "endpoint='http://127.0.0.1:9/antigravity'" "$launcher" \
+  || fail "install without agy did not write the launcher"
+
+# The pre-flight PATH scan must not glob-expand entries: a real agy under a
+# directory whose name contains glob characters is still found (the sibling
+# glob1/ dir is what an unquoted expansion would match instead).
+mkdir -p "$work/glob[1]" "$work/glob1"
+cp "$fake_bin/agy" "$work/glob[1]/agy"
+chmod +x "$work/glob[1]/agy"
+env -u XDG_DATA_HOME HOME="$home" PATH="$work/glob[1]:$noagy_bin:/usr/bin:/bin" NO_COLOR=1 \
+  WEAVE_ROUTER_KEY=rk_antigravity_glob bash "$installer" --antigravity --quiet --non-interactive \
+  --base-url http://127.0.0.1:9 --email dev@example.com >/dev/null 2>&1 \
+  || fail "install missed agy in a PATH entry containing glob characters"
+
+# Hosted base: the carrier segment rides under /v1beta, because the hosted
+# edge forwards only /v1beta/* to the backend (#3057). The loopback installs
+# above keep the bare prefix, which older self-hosted backends already strip.
+run env WEAVE_ROUTER_KEY=rk_antigravity_hosted bash "$installer" --antigravity --quiet --non-interactive \
+  --base-url https://router.weaveos.com --email dev@example.com >/dev/null 2>&1 \
+  || fail "hosted install failed"
+grep -Fxq "endpoint='https://router.weaveos.com/v1beta/antigravity'" "$launcher" \
+  || fail "hosted install did not write the v1beta carrier endpoint"
+
+# The beta hosted origin gets the carrier too, like the other hosted origins.
+run env WEAVE_ROUTER_KEY=rk_antigravity_beta bash "$installer" --antigravity --quiet --non-interactive \
+  --base-url https://beta.router.workweave.ai --email dev@example.com >/dev/null 2>&1 \
+  || fail "beta hosted install failed"
+grep -Fxq "endpoint='https://beta.router.workweave.ai/v1beta/antigravity'" "$launcher" \
+  || fail "beta hosted install did not write the v1beta carrier endpoint"
+
 echo "antigravity install tests passed"

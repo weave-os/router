@@ -2323,6 +2323,9 @@ fi
 # true for install/update/toggles and false for `models` — it only reads that
 # config to find the router. Whether the client itself is installed has no
 # bearing on a model-selection call, so skip the check there entirely.
+# Antigravity is the one warning that repeats at the end of its install path:
+# its routing is a PATH-shadowing launcher with no config file waiting for the
+# client, so a missing agy needs saying twice, not just once (#3057).
 if [ "$mode" != "models" ]; then
 case "$target" in
   claude)
@@ -2354,9 +2357,24 @@ case "$target" in
     require_cmd openssl "macOS: preinstalled; Linux: install openssl from your package manager"
     ;;
   antigravity)
-    if ! command -v agy >/dev/null 2>&1; then
-      warn "'agy' not found on PATH. Install the Antigravity CLI from https://antigravity.google/download, then re-run this script."
-      warn "Continuing — the launcher will be written and take effect once agy is installed."
+    # Pre-flight (#3057): antigravity routing is only a PATH-shadowing launcher,
+    # so without the real agy binary an install silently does nothing — the CLI
+    # stays bound to Google OAuth, typically because its own installer fronts
+    # ~/.weave/bin. Scan PATH the way the launcher itself does, skipping any
+    # Weave launcher: a prior install's ~/.weave/bin/agy must not pass for the
+    # real CLI the way `command -v agy` would let it.
+    real_agy_on_path="false"
+    antigravity_path_dirs=()
+    IFS=: read -r -a antigravity_path_dirs <<<"${PATH:-}" || true
+    for dir in "${antigravity_path_dirs[@]:-}"; do
+      if [ -n "$dir" ] && [ -x "$dir/agy" ] && ! grep -Fq "# Weave Router Antigravity launcher." "$dir/agy" 2>/dev/null; then
+        real_agy_on_path="true"
+        break
+      fi
+    done
+    if [ "$real_agy_on_path" != "true" ]; then
+      warn "'agy' not found on PATH in this shell. Install the Antigravity CLI from https://antigravity.google/download if it is missing, then open a new terminal so the shell picks it up."
+      warn "Continuing — the launcher will be written, and takes effect in shells where ~/.weave/bin fronts PATH once the real agy is present."
     fi
     ;;
   copilot)
@@ -3618,6 +3636,7 @@ resolve_installed_endpoint() {
       if grep -Fq "$WEAVE_ANTIGRAVITY_LAUNCHER_MARKER" "$antigravity_launcher" 2>/dev/null; then
         found="$(sed -n "s/^endpoint='\(.*\)'\$/\1/p" "$antigravity_launcher" | head -n 1)"
       fi
+      found="${found%/v1beta/antigravity}"
       found="${found%/antigravity}"
       ;;
   esac
@@ -8480,7 +8499,17 @@ if [ "$target" = "antigravity" ]; then
     refuse_if_symlink "$(antigravity_app_entry_path)"
     refuse_unowned_antigravity_app_file "$(antigravity_app_entry_path)"
   fi
-  write_antigravity_launcher "$antigravity_launcher" "$antigravity_key_file" "${base_url%/}/antigravity"
+  # On the hosted router the antigravity segment rides under /v1beta: its edge
+  # forwards /v1beta/* to the backend but /antigravity/* to the web app, where
+  # the CLI's generateContent request 404s as HTML (#3057). Self-hosted routers
+  # are reached directly and keep the bare prefix — older backends already
+  # strip that, so an installer-only update cannot strand them on a carrier
+  # their backend predates. The backend strips both shapes and tags the client.
+  case "$(strip_trailing_slashes "$base_url")" in
+    "$HOSTED_BASE_URL"|"$LEGACY_HOSTED_BASE_URL"|"$BETA_HOSTED_BASE_URL") antigravity_endpoint="${base_url%/}/v1beta/antigravity" ;;
+    *) antigravity_endpoint="${base_url%/}/antigravity" ;;
+  esac
+  write_antigravity_launcher "$antigravity_launcher" "$antigravity_key_file" "$antigravity_endpoint"
   if [ -n "$api_key" ]; then
     write_antigravity_key "$api_key"
     ok "Router key written to $antigravity_key_file"
@@ -8492,7 +8521,10 @@ if [ "$target" = "antigravity" ]; then
   else
     put_antigravity_launcher_first_on_path
   fi
-  write_antigravity_app_launcher "$antigravity_app_launcher" "$antigravity_key_file" "${base_url%/}/antigravity"
+  if [ "${real_agy_on_path:-false}" != "true" ]; then
+    warn "'agy' was not on PATH when this installer ran: agy stays on Google OAuth until the Antigravity CLI is installed and your shell resolves ~/.weave/bin/agy first (open a new terminal, then re-run this installer once the real CLI is available on PATH — the pre-flight scan skips the launcher, unlike 'command -v agy')."
+  fi
+  write_antigravity_app_launcher "$antigravity_app_launcher" "$antigravity_key_file" "$antigravity_endpoint"
   [ -n "$install_dir" ] || install_antigravity_app_entry "$antigravity_app_launcher"
   [ "$mode" = "update" ] || print_uninstall_hint
   exit 0
