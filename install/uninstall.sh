@@ -368,6 +368,29 @@ statusline_commands_match() {
   [ "$first_mixed" = "$second_mixed" ]
 }
 
+# claude_settings_weave_evidence succeeds when a Claude Code settings file holds
+# a field only this installer writes: the router key header, the router base
+# URL, the old weave-key.sh helper or the Weave Router commit credit. Text that
+# merely mentions Weave elsewhere, or an auth token that happens to look like a
+# router key, is not evidence. Without jq, which every Claude Code path needs
+# anyway, the same field names are matched as text.
+claude_settings_weave_evidence() {
+  local settings_path="$1"
+  [ -f "$settings_path" ] || return 1
+  if ! command -v jq >/dev/null 2>&1; then
+    grep -Eq -- 'X-Weave-Router-Key:|"WEAVE_ROUTER_BASE_URL"|weave-key\.sh"|Co-Authored-By: Weave Router' "$settings_path"
+    return
+  fi
+  jq -e 'try (
+    def str: if type == "string" then . else "" end;
+    (.env | if type == "object" then . else {} end) as $env
+    | ($env.ANTHROPIC_CUSTOM_HEADERS | str | test("(^|\n)X-Weave-Router-Key:"))
+      or ($env | has("WEAVE_ROUTER_BASE_URL"))
+      or (.apiKeyHelper | str | endswith("weave-key.sh"))
+      or (.attribution | if type == "object" then .commit else null end | str | startswith("Co-Authored-By: Weave Router"))
+  ) catch false' "$settings_path" >/dev/null 2>&1
+}
+
 # claude_statusline_router_owned reports whether a settings entry points at the
 # router's statusline. Existing scripts prove ownership with the marker; when a
 # script is missing, the adjacent ownership marker proves that the router wrote
@@ -1657,11 +1680,32 @@ else
   refuse_if_symlink "$statusline_ownership_file"
 fi
 
-skip_if_not_installed "$settings_file" 'ANTHROPIC_BASE_URL|Weave Router|cc-statusline' \
-  "$(dirname "$settings_file")/weave-beta.json" \
-  "$(dirname "$settings_file")/.weave-parked.json" "$(dirname "$settings_file")/.weave-context-window.json" "$statusline_file"
 statusline_file_owned="false"
 statusline_setting_owned="false"
+if [ -f "$statusline_file" ] && grep -Fq "$CLAUDE_STATUSLINE_MARKER" "$statusline_file"; then
+  statusline_file_owned="true"
+fi
+if claude_statusline_router_owned \
+     "$settings_file" "$statusline_command" "$statusline_file" "$statusline_ownership_file"; then
+  statusline_setting_owned="true"
+  statusline_file_owned="true"
+fi
+# A bare --uninstall must only clean a Claude Code config this installer wrote.
+# ANTHROPIC_BASE_URL alone is not evidence: people point Claude Code at their
+# own gateway, and that config (its auth token included) is not ours to strip.
+# A project install keeps the router key in settings.local.json, so that file
+# counts too, and a statusline counts only when it carries the installer's
+# marker, since a project may keep its own .claude/cc-statusline.sh.
+claude_evidence=()
+for claude_evidence_file in "$local_settings_file" "$settings_file"; do
+  [ -n "$claude_evidence_file" ] && claude_settings_weave_evidence "$claude_evidence_file" \
+    && claude_evidence+=("$claude_evidence_file")
+done
+[ "$statusline_file_owned" = "true" ] && claude_evidence+=("$statusline_file")
+skip_if_not_installed "" "" ${claude_evidence[@]+"${claude_evidence[@]}"} \
+  "$(dirname "$settings_file")/weave-beta.json" \
+  "$(dirname "$settings_file")/.weave-parked.json" "$(dirname "$settings_file")/.weave-context-window.json" \
+  "$statusline_ownership_file"
 context_state_file="$(dirname "$settings_file")/.weave-context-window.json"
 if [ -f "$context_state_file" ]; then
   refuse_if_symlink "$context_state_file"
@@ -1677,14 +1721,6 @@ if [ -f "$context_state_file" ]; then
   fi
   rm -f "$context_state_file"
   ok "Restored the previous Claude Code model setting (or kept a newer user selection)."
-fi
-if [ -f "$statusline_file" ] && grep -Fq "$CLAUDE_STATUSLINE_MARKER" "$statusline_file"; then
-  statusline_file_owned="true"
-fi
-if claude_statusline_router_owned \
-     "$settings_file" "$statusline_command" "$statusline_file" "$statusline_ownership_file"; then
-  statusline_setting_owned="true"
-  statusline_file_owned="true"
 fi
 
 report_claude_uninstall_event || true
