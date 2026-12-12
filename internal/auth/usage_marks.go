@@ -41,7 +41,10 @@ func (r *lastUsedRefreshes) claim(id string, now time.Time) bool {
 			}
 		}
 		if len(r.last) >= lastUsedRefreshCapacity {
-			return false
+			for key := range r.last {
+				delete(r.last, key)
+				break
+			}
 		}
 	}
 	r.last[id] = now
@@ -56,13 +59,13 @@ func (r *lastUsedRefreshes) release(id string, claimedAt time.Time) {
 	}
 }
 
-func (r *lastUsedRefreshes) deferRetry(id string, now time.Time) {
+func (r *lastUsedRefreshes) deferRetry(id string, claimedAt time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.last == nil {
+	if !r.last[id].Equal(claimedAt) {
 		return
 	}
-	r.last[id] = now.Add(lastUsedRetryBackoff - apiKeyLastUsedCoalesceInterval)
+	r.last[id] = claimedAt.Add(lastUsedRetryBackoff - apiKeyLastUsedCoalesceInterval)
 }
 
 type usageMarks struct {
@@ -166,10 +169,10 @@ func (s *Service) fireMarkUsed(ctx context.Context, apiKey *APIKey, installation
 		}
 		settled = wrote
 		noWrite = !wrote
+		s.usageMarks.confirmFirstUse(apiKey.ID)
 		if !firstUse {
 			return
 		}
-		s.usageMarks.confirmFirstUse(apiKey.ID)
 		if s.onboarding != nil && installation != nil && apiKey.Scope.Normalized() == ScopeRouting {
 			s.onboarding.APIKeyFirstUsed(APIKeyFirstUsedEvent{
 				InstallationExternalID: installation.ExternalID,
@@ -195,13 +198,11 @@ func (s *Service) fireMarkFirstRequestServed(ctx context.Context, installation *
 	log := observability.Get().With("installation_id", installation.ID)
 	observability.SafeGoContext(ctx, log, 2*time.Second, "fireMarkFirstRequestServed", func(ctx context.Context) {
 		defer s.usageMarks.firstRequestServedInFlight.release(installation.ID)
-		wrote, err := s.installations.MarkFirstRequestServed(ctx, installation.ID)
+		_, err := s.installations.MarkFirstRequestServed(ctx, installation.ID)
 		if err != nil {
 			log.Warn("Failed to mark installation first request served", "err", err)
 			return
 		}
-		if wrote {
-			s.usageMarks.confirmFirstRequestServed(installation.ID)
-		}
+		s.usageMarks.confirmFirstRequestServed(installation.ID)
 	})
 }
