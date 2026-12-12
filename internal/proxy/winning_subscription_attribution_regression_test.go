@@ -151,7 +151,7 @@ func TestSettlementCredentialsContext(t *testing.T) {
 func TestMessagesTurnSettlePreservesWinningCredentials(t *testing.T) {
 	now := time.Now()
 	svc := &Service{clock: func() time.Time { return now }}
-	req := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)
 	winningSub := &requestcontext.Credentials{APIKey: []byte("sk-ant-oat01-win"), OAuth: true, Source: requestcontext.SourceSubscription}
 
 	makeDispatch := func(ctx context.Context) *messagesTurnDispatch {
