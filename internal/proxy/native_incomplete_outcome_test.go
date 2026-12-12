@@ -25,7 +25,16 @@ func TestNativeIncompleteResponseDeliveryAndAccounting(t *testing.T) {
 		{"max_output_tokens", "max_tokens", 1, true},
 	} {
 		for _, tail := range []string{"", "\n\n"} {
-			t.Run(tc.reason, func(t *testing.T) {
+			name := tc.reason + "/empty_output"
+			if tc.withOutput {
+				name = tc.reason + "/partial_output"
+			}
+			if tail == "" {
+				name += "/eof_without_delimiter"
+			} else {
+				name += "/complete_delimiter"
+			}
+			t.Run(name, func(t *testing.T) {
 				frames := responsesOK(true, "partial answer").frames
 				if tc.withOutput {
 					frames = frames[:len(frames)-1]

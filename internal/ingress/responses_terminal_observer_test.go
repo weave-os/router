@@ -270,12 +270,13 @@ func TestNativeIncompleteTerminalIsDeliveredOnceOnCleanEOF(t *testing.T) {
 }
 
 func TestNativeIncompleteTerminalDoesNotFinishTruncatedJSON(t *testing.T) {
+	const created = "event: response.created\ndata: " + `{"type":"response.created","response":{"status":"in_progress"}}` + "\n\n"
 	const truncated = "event: response.incomplete\ndata: " + `{"type":"response.incomplete","response":{"status":"incomplete"`
 	out := httptest.NewRecorder()
 	o := ingress.NewResponsesTerminalObserver(out)
-	_, err := o.Write([]byte(truncated))
+	_, err := o.Write([]byte(created + truncated))
 	require.NoError(t, err)
 	require.NoError(t, o.FinalizeStream())
-	require.Error(t, o.Err())
-	require.Equal(t, truncated, out.Body.String())
+	require.ErrorIs(t, o.Err(), translate.ErrStreamIncomplete)
+	require.Equal(t, created+truncated, out.Body.String())
 }
