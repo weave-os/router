@@ -94,6 +94,41 @@ npx @weave-os/router --uninstall --scope project       # Claude Code, inside the
 npx @weave-os/router --uninstall --codex --scope project
 ```
 
+## Weave Rewind
+
+Find the most expensive request in a Claude Code session and explore how
+cache reads affect the estimate. Try the synthetic example first.
+
+```bash
+npx @weave-os/router rewind --demo
+npx @weave-os/router rewind ./session.jsonl --out ./report.html
+```
+
+If you installed this package globally, use `weave-router rewind`.
+Running Rewind without a file selects the demo.
+Pass a single Claude Code transcript from `~/.claude/projects/` to inspect
+your own session. Quote paths containing spaces.
+
+Open the printed file URL in your browser. Select a bar to inspect a request
+or choose **Jump to peak**. Move the slider to price more of that request's
+uncached input as cache reads. It starts at the previous request's read share
+when that is higher, or at 80% for the first request if its share is lower.
+The share excludes cache writes. All other requests, writes, output and
+model choices stay fixed.
+
+Rewind reads the transcript locally and makes no network requests. The first
+`npx` invocation may download the npm package. The self-contained report
+includes model IDs, token counts, catalog version and cost estimates.
+It omits prompts, replies, tool arguments, file paths and message IDs.
+Treat usage data as private. Without `--out`, Rewind creates a new temporary
+directory. It refuses to overwrite an existing file.
+
+These are estimates at the bundled model prices. Subscription coverage,
+provider pricing, cache eligibility and context surcharges can change the
+actual bill. An incomplete or unpriced record makes the estimate partial.
+See the [session cost guide](https://github.com/weave-os/router/blob/main/docs/SESSION_COST.md#offline-session-replay)
+for calculation details.
+
 ## What it does
 
 On macOS and Linux, this package runs [`install.sh`](../install.sh). On

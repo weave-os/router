@@ -24,6 +24,12 @@ if (packageName === "@workweave/router") {
   );
 }
 
+if (args[0] === "rewind") {
+  const replay = spawnSync(process.execPath, [path.join(__dirname, "rewind.js"), ...args.slice(1)], { stdio: "inherit" });
+  if (replay.error) console.error("Weave Rewind:", replay.error.message);
+  process.exit(replay.status ?? 1);
+}
+
 if (args.includes("--app")) {
   if (args.includes("--vscode")) {
     console.error("Weave Router: Pass either --app or --vscode, not both.");
