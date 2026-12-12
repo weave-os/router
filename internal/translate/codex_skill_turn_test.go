@@ -310,3 +310,15 @@ func TestStripHistoricalCommands_PreservesAvailableSkillsCatalog(t *testing.T) {
 	assert.Equal(t, "hello", decoded.Input[0].Content[0].Text)
 	assert.Equal(t, availableSkillsCatalog, decoded.Input[1].Content[0].Text, "skills catalog must be preserved when stripping historical directives")
 }
+
+func TestStripThenExtract_AvailableSkillsCatalogDoesNotEatFeedbackDirective(t *testing.T) {
+	env := codexEnvelope(t,
+		codexUserItem("/rf - too slow on this one"),
+		codexUserItem(availableSkillsCatalog),
+	)
+	env.StripRouterFeedbackArtifacts()
+	res, found := env.ExtractRouterFeedbackCommand()
+	require.True(t, found)
+	assert.Equal(t, "down", res.Rating)
+	assert.Equal(t, "too slow on this one", res.Feedback)
+}
