@@ -35,6 +35,54 @@ check() { # check <name> <actual> <expected>
   if [ "$2" = "$3" ]; then ok "$1"; else no "$1" "$3" "$2"; fi
 }
 
+reject_bin="$work/reject-bin"
+mkdir -p "$reject_bin"
+cat >"$reject_bin/curl" <<'FAKE_CURL'
+#!/usr/bin/env bash
+url="${!#}" header=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --header|-H) header="$2"; shift ;;
+  esac
+  shift
+done
+case "$url" in
+  */health) exit 0 ;;
+  */validate)
+    case "$header" in
+      @-) headers="$(cat)" ;;
+      @*) headers="$(cat "${header#@}")" ;;
+      *) exit 99 ;;
+    esac
+    status=200
+    case "$headers" in *rk_bad*) status="${REJECT_STATUS:-401}" ;; esac
+    if [ -n "${FLAP_FILE:-}" ]; then
+      if [ -f "$FLAP_FILE" ]; then status=401; else : >"$FLAP_FILE"; fi
+    fi
+    printf '%s' "$status"
+    [ "$status" = 200 ] || exit 22
+    ;;
+esac
+FAKE_CURL
+chmod +x "$reject_bin/curl"
+
+rotation_run() {
+  local home="$1"; shift
+  HOME="$home" XDG_CACHE_HOME="$home/.cache" PATH="$reject_bin:$test_path" NO_COLOR=1 \
+    WEAVE_ROUTER_KEY="${ROTATION_KEY:-rk_bad}" REJECT_STATUS="${REJECT_STATUS:-401}" FLAP_FILE="${FLAP_FILE:-}" \
+    bash "$installer" "$@" --base-url http://127.0.0.1:9 </dev/null >"$work/rotation-output" 2>&1
+}
+
+file_hash() { sha256sum "$1" | awk '{print $1}'; }
+listing() { find "$@" -print 2>/dev/null | LC_ALL=C sort; }
+check_output_redacted() {
+  if grep -Fq rk_bad "$work/rotation-output"; then
+    no "$1" "rk_bad absent" "rk_bad present"
+  else
+    ok "$1"
+  fi
+}
+
 # run <home> [env KEY=...] -- <installer args...>
 # Runs the installer with an isolated HOME and no controlling terminal on stdin,
 # so any code path that would prompt fails loudly instead of hanging the suite.
@@ -172,6 +220,71 @@ fi
 run "$home" -- --claude --scope user --quiet --non-interactive --rotate-key
 check "--rotate-key with no key source fails" "$?" 1
 check "--rotate-key failure leaves the key intact" "$(installed_key "$settings")" "rk_second"
+
+# --rotate-key is the explicit replacement path, so the replacement is checked
+# before the working config can be overwritten or partially refreshed.
+rotation_snapshot() {
+  local home="$1"
+  {
+    file_hash "$home/.claude/settings.json"
+    [ ! -f "$home/.claude/.weave-parked.json" ] || file_hash "$home/.claude/.weave-parked.json"
+  } | tr '\n' ' '
+}
+
+rotate_home="$work/rotate-reject"; mkdir -p "$rotate_home"
+rotate_settings="$rotate_home/.claude/settings.json"
+run "$rotate_home" rk_good -- --claude --scope user --quiet --non-interactive
+printf '%s\n' '{"direct":"kept"}' >"$rotate_home/.claude/.weave-parked.json"
+rotate_before="$(rotation_snapshot "$rotate_home")"
+rotate_listing="$(listing "$rotate_home")"
+rotation_run "$rotate_home" --claude --scope user --non-interactive --rotate-key
+check "rotation: 401 exits 3 before writing" "$?" 3
+check "rotation: 401 keeps the working key" "$(installed_key "$rotate_settings")" "rk_good"
+check "rotation: 401 leaves Claude files byte-identical" "$(rotation_snapshot "$rotate_home")" "$rotate_before"
+check "rotation: 401 creates no files" "$(listing "$rotate_home")" "$rotate_listing"
+check_output_redacted "rotation: rejected key is not printed"
+
+REJECT_STATUS=403 rotation_run "$rotate_home" --claude --scope user --non-interactive --rotate-key
+check "rotation: 403 exits 3 before writing" "$?" 3
+check "rotation: 403 leaves Claude files byte-identical" "$(rotation_snapshot "$rotate_home")" "$rotate_before"
+
+rotation_run "$rotate_home" --claude --scope user --non-interactive --quiet --rotate-key
+check "rotation: --quiet rejection still exits 3" "$?" 3
+check "rotation: --quiet rejection leaves Claude files byte-identical" "$(rotation_snapshot "$rotate_home")" "$rotate_before"
+
+if command -v setsid >/dev/null 2>&1; then
+  HOME="$rotate_home" XDG_CACHE_HOME="$rotate_home/.cache" PATH="$reject_bin:$test_path" NO_COLOR=1 \
+    WEAVE_ROUTER_KEY=rk_bad setsid -w bash "$installer" --claude --scope user --rotate-key \
+    --base-url http://127.0.0.1:9 </dev/null >"$work/rotation-output" 2>&1
+  check "rotation: default-mode rejection exits 3" "$?" 3
+  check "rotation: default-mode rejection leaves Claude files byte-identical" "$(rotation_snapshot "$rotate_home")" "$rotate_before"
+  check_output_redacted "rotation: default-mode rejected key is not printed"
+else
+  echo "  skip default-mode rotation rejection case (setsid unavailable)"
+fi
+
+flap_home="$work/rotate-flap"; mkdir -p "$flap_home"
+run "$flap_home" rk_good -- --claude --scope user --quiet --non-interactive
+flap_before="$(rotation_snapshot "$flap_home")"
+FLAP_FILE="$work/flap-seen" ROTATION_KEY=rk_new rotation_run "$flap_home" --claude --scope user --non-interactive --rotate-key
+check "rotation: post-write rejection exits 3" "$?" 3
+check "rotation: post-write rejection restores Claude files" "$(rotation_snapshot "$flap_home")" "$flap_before"
+check "rotation: post-write rejection restores the key" "$(installed_key "$flap_home/.claude/settings.json")" "rk_good"
+
+unreachable_home="$work/rotate-unreachable"; mkdir -p "$unreachable_home"
+run "$unreachable_home" rk_good -- --claude --scope user --quiet --non-interactive
+run "$unreachable_home" rk_new -- --claude --scope user --quiet --non-interactive --rotate-key
+check "rotation: unreachable router still rotates" "$?" 0
+check "rotation: unreachable router writes the new key" "$(installed_key "$unreachable_home/.claude/settings.json")" "rk_new"
+
+setup_home="$work/rotate-setup"; mkdir -p "$setup_home"
+run "$setup_home" rk_good -- --claude --scope user --quiet --non-interactive
+run "$setup_home" rk_good -- --codex --scope user --quiet --non-interactive
+setup_before="$(file_hash "$setup_home/.claude/settings.json") $(file_hash "$setup_home/.codex/config.toml")"
+rotation_run "$setup_home" setup --claude --codex --scope user --non-interactive --rotate-key
+check "rotation: setup rejection exits 3" "$?" 3
+check "rotation: setup rejection writes neither client" \
+  "$(file_hash "$setup_home/.claude/settings.json") $(file_hash "$setup_home/.codex/config.toml")" "$setup_before"
 
 # ---------- project scope ----------
 #
@@ -602,6 +715,27 @@ check "copilot: git-email install writes the key" \
   "$(jq -r '.providers[]? | select(.name == "weave") | .headers["X-Weave-Router-Key"] // ""' "$git_copilot_home/.copilot/providers.json" 2>/dev/null)" "rk_git_copilot"
 check "copilot: non-interactive install ignores git email" \
   "$(jq -r '.providers[]? | select(.name == "weave") | .headers["X-Weave-User-Email"] // ""' "$git_copilot_home/.copilot/providers.json" 2>/dev/null)" ""
+
+# Rejected rotation is checked before every --dir writer for the non-Claude
+# clients too, so each config and its sandbox listing stay unchanged.
+for rotation_target in codex opencode pi; do
+  rotation_target_home="$work/rotate-$rotation_target-home"
+  rotation_target_dir="$work/rotate-$rotation_target-dir"
+  mkdir -p "$rotation_target_home" "$rotation_target_dir"
+  run_dir "$rotation_target_home" "$rotation_target_dir" rk_good -- "--$rotation_target" --quiet --non-interactive
+  case "$rotation_target" in
+    codex) rotation_file="$rotation_target_dir/.codex/config.toml"; rotation_reader=codex_key ;;
+    opencode) rotation_file="$rotation_target_dir/opencode.json"; rotation_reader=opencode_key ;;
+    pi) rotation_file="$rotation_target_dir/.pi/models.json"; rotation_reader=pi_key ;;
+  esac
+  rotation_hash="$(file_hash "$rotation_file")"
+  rotation_listing="$(listing "$rotation_target_home" "$rotation_target_dir")"
+  rotation_run "$rotation_target_home" "--$rotation_target" --dir "$rotation_target_dir" --quiet --non-interactive --rotate-key
+  check "$rotation_target: rotation rejection exits 3" "$?" 3
+  check "$rotation_target: rotation rejection keeps the key" "$("$rotation_reader" "$rotation_file")" "rk_good"
+  check "$rotation_target: rotation rejection keeps the file" "$(file_hash "$rotation_file")" "$rotation_hash"
+  check "$rotation_target: rotation rejection creates no files" "$(listing "$rotation_target_home" "$rotation_target_dir")" "$rotation_listing"
+done
 
 echo
 echo "$pass passed, $fail failed"
