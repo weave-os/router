@@ -42,10 +42,11 @@ type routeInputShape struct {
 	writeError                     func(c *gin.Context, status int, errType, message string)
 	refusalErrorType               func(refusal.Contract) string
 	fullFormatRequiresConversation bool
+	invalidTool                    func(body []byte) (string, bool)
 }
 
 var (
-	anthropicRouteInput = routeInputShape{conversationPath: "messages", conversationName: "message", reasoningOffPath: "thinking.type", reasoningOff: string(router.RouteThinkingDisabled), writeError: writeAnthropicError, refusalErrorType: refusal.Contract.AnthropicType}
+	anthropicRouteInput = routeInputShape{conversationPath: "messages", conversationName: "message", reasoningOffPath: "thinking.type", reasoningOff: string(router.RouteThinkingDisabled), writeError: writeAnthropicError, refusalErrorType: refusal.Contract.AnthropicType, invalidTool: toolMissingInputSchema}
 	openAIRouteInputs   = map[router.TranslationEndpoint]routeInputShape{
 		router.EndpointOpenAIChat:      {conversationPath: "messages", conversationName: "message", reasoningOffPath: "reasoning_effort", reasoningOff: "none", writeError: writeOpenAIRouteError, refusalErrorType: refusal.Contract.OpenAIType, fullFormatRequiresConversation: true},
 		router.EndpointOpenAIResponses: {conversationPath: "input", conversationName: "input item", reasoningOffPath: "reasoning.effort", reasoningOff: "none", writeError: writeOpenAIRouteError, refusalErrorType: refusal.Contract.OpenAIType, fullFormatRequiresConversation: true},
@@ -99,6 +100,13 @@ func routeHandler(route routeFunc, shape routeInputShape, authSvc *auth.Service,
 		if !compact && shape.fullFormatRequiresConversation && !shape.hasConversation(body) {
 			fail(http.StatusBadRequest, "invalid_request_error", middleware.RouteErrorInvalidRequest, "Request body must include at least one "+shape.conversationName+".")
 			return
+		}
+
+		if shape.invalidTool != nil {
+			if name, invalid := shape.invalidTool(body); invalid {
+				fail(http.StatusBadRequest, "invalid_request_error", middleware.RouteErrorInvalidRequest, missingInputSchemaMessage(name))
+				return
+			}
 		}
 
 		body, err := withoutUpstreamGatewayEndUser(c.Request.Context(), body)

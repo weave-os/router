@@ -717,3 +717,71 @@ func TestMessagesHandler_OpenCodeNativeSessionHeaderIsTheSession(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, "ses_opencode_route", requestcontext.ClientIdentityFrom(proxySvc.ctx).SessionID)
 }
+
+func TestMessagesHandler_ToolWithoutInputSchemaReturns400(t *testing.T) {
+	proxySvc := &capturingMessagesProxy{}
+	engine := gin.New()
+	engine.POST("/v1/messages", anthropicapi.MessagesHandler(proxySvc, nil, errorVocabulary))
+	body := []byte(`{"model":"claude-sonnet-4-5","max_tokens":4096,"messages":[{"role":"user","content":"go"}],"tools":[{"name":"Read","description":"read a file"}]}`)
+
+	rec := postMessages(t.Context(), engine, body)
+
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	errObj := errorEnvelope(t, rec.Body.Bytes())
+	assert.Equal(t, "invalid_request_error", errObj["type"])
+	assert.Contains(t, errObj["message"], "input_schema")
+	assert.Contains(t, errObj["message"], "Read")
+	assert.Nil(t, proxySvc.body, "an invalid tool declaration must not reach the proxy")
+}
+
+func TestMessagesHandler_ToolWithNullInputSchemaReturns400(t *testing.T) {
+	proxySvc := &capturingMessagesProxy{}
+	engine := gin.New()
+	engine.POST("/v1/messages", anthropicapi.MessagesHandler(proxySvc, nil, errorVocabulary))
+	body := []byte(`{"model":"claude-sonnet-4-5","max_tokens":4096,"messages":[{"role":"user","content":"go"}],"tools":[{"name":"Read","input_schema":null}]}`)
+
+	rec := postMessages(t.Context(), engine, body)
+
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Equal(t, "invalid_request_error", errorEnvelope(t, rec.Body.Bytes())["type"])
+}
+
+func TestMessagesHandler_ToolWithInputSchemaPassesValidation(t *testing.T) {
+	proxySvc := &capturingMessagesProxy{}
+	engine := gin.New()
+	engine.POST("/v1/messages", anthropicapi.MessagesHandler(proxySvc, nil, errorVocabulary))
+	body := []byte(`{"model":"claude-sonnet-4-5","max_tokens":4096,"messages":[{"role":"user","content":"go"}],"tools":[{"name":"Read","input_schema":{"type":"object","properties":{"path":{"type":"string"}}}}]}`)
+
+	rec := postMessages(t.Context(), engine, body)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.NotNil(t, proxySvc.body, "a valid tool declaration must reach the proxy")
+}
+
+func TestMessagesHandler_ServerToolWithoutInputSchemaPassesValidation(t *testing.T) {
+	proxySvc := &capturingMessagesProxy{}
+	engine := gin.New()
+	engine.POST("/v1/messages", anthropicapi.MessagesHandler(proxySvc, nil, errorVocabulary))
+	body := []byte(`{"model":"claude-sonnet-4-5","max_tokens":4096,"messages":[{"role":"user","content":"go"}],"tools":[{"type":"web_search_20250305","name":"web_search","max_uses":5},{"type":"custom","name":"Read","input_schema":{"type":"object","properties":{}}}]}`)
+
+	rec := postMessages(t.Context(), engine, body)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.NotNil(t, proxySvc.body, "a built-in server tool needs no input_schema and must pass")
+}
+
+func TestRouteHandler_ToolWithoutInputSchemaReturns400LikeMessages(t *testing.T) {
+	routed := &router.Request{}
+	svc := newTestService(&fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-haiku-4-5"}, got: routed}, "", nil)
+	engine := routeEngine(svc)
+	body := `{"model":"claude-sonnet-4-5","max_tokens":4096,"messages":[{"role":"user","content":"go"}],"tools":[{"name":"Read","description":"read a file"}]}`
+
+	rec := httptest.NewRecorder()
+	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/route", bytes.NewReader([]byte(body))))
+
+	require.Equal(t, http.StatusBadRequest, rec.Code, "/v1/route must reject the same tool declarations /v1/messages rejects")
+	errObj := errorEnvelope(t, rec.Body.Bytes())
+	assert.Equal(t, "invalid_request_error", errObj["type"])
+	assert.Contains(t, errObj["message"], "input_schema")
+	assert.Zero(t, *routed, "validation must reject before the router is consulted")
+}
