@@ -1,6 +1,8 @@
 package translate
 
 import (
+	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 )
@@ -188,5 +190,129 @@ func TestInlineSchemaDefs_inlineCopiesNotShares(t *testing.T) {
 	a["mutated"] = true
 	if _, leaked := b["mutated"]; leaked {
 		t.Fatalf("inlined refs share underlying map: %#v", b)
+	}
+}
+
+func billionLaughsSchema(levels int) map[string]any {
+	defs := map[string]any{
+		"d0": map[string]any{"type": "string"},
+	}
+	for i := 1; i <= levels; i++ {
+		prev := fmt.Sprintf("#/$defs/d%d", i-1)
+		defs[fmt.Sprintf("d%d", i)] = map[string]any{
+			"anyOf": []any{
+				map[string]any{"$ref": prev},
+				map[string]any{"$ref": prev},
+			},
+		}
+	}
+	return map[string]any{
+		"$defs": defs,
+		"properties": map[string]any{
+			"x": map[string]any{"$ref": fmt.Sprintf("#/$defs/d%d", levels)},
+		},
+	}
+}
+
+func deepRefChainSchema(depth int) map[string]any {
+	defs := map[string]any{
+		"d0": map[string]any{"type": "string"},
+	}
+	for i := 1; i <= depth; i++ {
+		defs[fmt.Sprintf("d%d", i)] = map[string]any{
+			"$ref": fmt.Sprintf("#/$defs/d%d", i-1),
+		}
+	}
+	return map[string]any{
+		"$defs": defs,
+		"properties": map[string]any{
+			"x": map[string]any{"$ref": fmt.Sprintf("#/$defs/d%d", depth)},
+		},
+	}
+}
+
+func TestInlineSchemaDefs_CapsExponentialRefExpansion(t *testing.T) {
+	// 16 levels of binary fan-out stays under maxSchemaRefDepth (depth ~34 < 64)
+	// while exceeding maxSchemaRefNodes (2^16 = 65536 > 10000).
+	in := billionLaughsSchema(16)
+	want := deepCopyJSON(in)
+	out := inlineSchemaDefs(in)
+	if !reflect.DeepEqual(out, want) {
+		t.Fatalf("expected the original schema when the node budget is exceeded, got %#v", out)
+	}
+}
+
+func TestInlineSchemaDefs_CapsRefDepth(t *testing.T) {
+	// Linear chain of 70 refs uses ~140 nodes (<< 10000) but exceeds maxSchemaRefDepth (64).
+	in := deepRefChainSchema(70)
+	want := deepCopyJSON(in)
+	out := inlineSchemaDefs(in)
+	if !reflect.DeepEqual(out, want) {
+		t.Fatalf("expected the original schema when the depth budget is exceeded, got %#v", out)
+	}
+}
+
+func TestInlineGeminiSchemaRefs_CapsExponentialRefExpansion(t *testing.T) {
+	in := billionLaughsSchema(16)
+	_, err := inlineGeminiSchemaRefs(in)
+	if !errors.Is(err, ErrGeminiSchemaIncompatible) {
+		t.Fatalf("expected ErrGeminiSchemaIncompatible, got %v", err)
+	}
+}
+
+func TestInlineGeminiSchemaRefs_CapsRefDepth(t *testing.T) {
+	in := deepRefChainSchema(70)
+	_, err := inlineGeminiSchemaRefs(in)
+	if !errors.Is(err, ErrGeminiSchemaIncompatible) {
+		t.Fatalf("expected ErrGeminiSchemaIncompatible, got %v", err)
+	}
+}
+
+func TestInlineSchemaDefs_UnresolvedRefDoesNotShareMap(t *testing.T) {
+	in := map[string]any{
+		"properties": map[string]any{
+			"a": map[string]any{"$ref": "#/$defs/T"},
+			"b": map[string]any{"$ref": "#/$defs/T"},
+		},
+		"$defs": map[string]any{
+			"T": map[string]any{"$ref": "#/$defs/Missing"},
+		},
+	}
+	out := mustAs[map[string]any](t, inlineSchemaDefs(in))
+	a := mustAs[map[string]any](t, mustAs[map[string]any](t, out["properties"])["a"])
+	b := mustAs[map[string]any](t, mustAs[map[string]any](t, out["properties"])["b"])
+	a["mutated"] = true
+	if _, leaked := b["mutated"]; leaked {
+		t.Fatalf("preserved unresolved refs share underlying map: %#v", b)
+	}
+}
+
+func TestInlineSchemaDefs_UnusedLargeDefsDoNotExhaustBudget(t *testing.T) {
+	in := billionLaughsSchema(20)
+	in["properties"] = map[string]any{
+		"ok": map[string]any{"$ref": "#/$defs/used"},
+	}
+	in["$defs"].(map[string]any)["used"] = map[string]any{"type": "string"}
+	out := mustAs[map[string]any](t, inlineSchemaDefs(in))
+	if _, hasDefs := out["$defs"]; hasDefs {
+		t.Fatalf("expected unused $defs to be stripped when used refs fit in budget")
+	}
+	got := mustAs[map[string]any](t, mustAs[map[string]any](t, out["properties"])["ok"])
+	if got["type"] != "string" {
+		t.Fatalf("expected used ref to be inlined, got %#v", got)
+	}
+}
+
+func TestInlineGeminiSchemaRefs_RefFreeLargeSchemaNotRejected(t *testing.T) {
+	// Nested object deeper than maxSchemaRefDepth (64) with no $defs/$ref should still pass.
+	cur := map[string]any{"type": "string"}
+	for i := 0; i < 70; i++ {
+		cur = map[string]any{
+			"type":       "object",
+			"properties": map[string]any{"n": cur},
+		}
+	}
+	if _, err := inlineGeminiSchemaRefs(cur); err != nil {
+		t.Fatalf("expected ref-free deep schema to succeed, got %v", err)
 	}
 }

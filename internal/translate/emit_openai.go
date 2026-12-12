@@ -714,63 +714,6 @@ func writeOpenAIMaxTokensFromAnthropic(jw *jsonWriter, body []byte, opts EmitOpt
 	jw.Int(val)
 }
 
-func inlineSchemaDefs(node any) any {
-	root, ok := node.(map[string]any)
-	if !ok {
-		return node
-	}
-	defs := map[string]any{}
-	for _, key := range []string{"$defs", "definitions"} {
-		d, ok := root[key].(map[string]any)
-		if !ok {
-			continue
-		}
-		for name, v := range d {
-			defs[key+"/"+name] = v
-		}
-	}
-	if len(defs) == 0 {
-		return node
-	}
-	resolved, _ := resolveSchemaRefs(node, defs, map[string]struct{}{}).(map[string]any)
-	delete(resolved, "$defs")
-	delete(resolved, "definitions")
-	return resolved
-}
-
-func resolveSchemaRefs(node any, defs map[string]any, visited map[string]struct{}) any {
-	switch v := node.(type) {
-	case map[string]any:
-		if ref, ok := v["$ref"].(string); ok {
-			name := strings.TrimPrefix(ref, "#/")
-			if _, cycle := visited[name]; cycle {
-				return v
-			}
-			target, ok := defs[name]
-			if !ok {
-				return v
-			}
-			visited[name] = struct{}{}
-			out := resolveSchemaRefs(deepCopyJSON(target), defs, visited)
-			delete(visited, name)
-			return out
-		}
-		out := make(map[string]any, len(v))
-		for k, child := range v {
-			out[k] = resolveSchemaRefs(child, defs, visited)
-		}
-		return out
-	case []any:
-		out := make([]any, len(v))
-		for i, child := range v {
-			out[i] = resolveSchemaRefs(child, defs, visited)
-		}
-		return out
-	default:
-		return v
-	}
-}
-
 func deepCopyJSON(node any) any {
 	switch v := node.(type) {
 	case map[string]any:
