@@ -14,10 +14,11 @@ import (
 const switchDecideShadowDefault = true
 
 type switchShadowTurn struct {
-	StayPin sessionpin.Pin
-	Gate    continuity.CostGateInput
-	Served  continuity.CostGateServe
-	Now     time.Time
+	StayPin        sessionpin.Pin
+	PinPolicyGroup string
+	Gate           continuity.CostGateInput
+	Served         continuity.CostGateServe
+	Now            time.Time
 }
 
 func logSwitchShadow(ctx context.Context, shadow switchShadowTurn, res TurnRoute) {
@@ -46,7 +47,8 @@ func logSwitchShadow(ctx context.Context, shadow switchShadowTurn, res TurnRoute
 	}
 	verdict := DecideSwitch(input)
 	fresh := FreshCacheView(input)
-	observability.FromContext(ctx).Info("router.switch_shadow",
+	tail := ComputeOrdinalTailShadow(stayPin.Model, shadow.PinPolicyGroup, gate.Fresh)
+	fields := appendOrdinalTailLogFields([]any{
 		"installation_id", res.InstallationID.String(),
 		"role", res.PinRole,
 		"turn_type", res.TurnType,
@@ -77,9 +79,10 @@ func logSwitchShadow(ctx context.Context, shadow switchShadowTurn, res TurnRoute
 		"fresh_cache_known", fresh.Known,
 		"fresh_cache_other_thread", fresh.OtherThread,
 		"fresh_messages_since_served", fresh.MessagesSinceServed,
-		"fresh_seconds_since_served", int(fresh.SinceServed/time.Second),
-		"fresh_cache_ttl_seconds", int(fresh.TTL/time.Second),
-		"cache_write_ttl_seconds", int(input.CacheWriteTTL/time.Second),
+		"fresh_seconds_since_served", int(fresh.SinceServed / time.Second),
+		"fresh_cache_ttl_seconds", int(fresh.TTL / time.Second),
+		"cache_write_ttl_seconds", int(input.CacheWriteTTL / time.Second),
 		"tracked_model_caches", len(input.ModelCaches),
-	)
+	}, tail)
+	observability.FromContext(ctx).Info("router.switch_shadow", fields...)
 }
