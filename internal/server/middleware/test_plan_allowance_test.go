@@ -2,7 +2,6 @@ package middleware
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -50,19 +49,20 @@ func TestWorkerLoadsExactTestProfileWithoutSubscriberEntitlement(t *testing.T) {
 		t.Run(string(plan), func(t *testing.T) {
 			cfg, admitted, store, _ := admissionMiddlewareFixture(t)
 			cfg.TestBudgetEnabled = true
-			var release policyregistry.ServingRelease
-			require.NoError(t, json.Unmarshal(store.objects[admitted.Admission.Selection.Release], &release))
+			defaultPolicy := store.set.DefaultPolicy
 			profile, err := plan.Profile()
 			require.NoError(t, err)
 			if profile.Key != "" {
-				ref := store.put(t, policyregistry.ServingProfiles, &policyregistry.RoutingProfile{SchemaVersion: policyregistry.ServingProfileV1, ProfileKey: profile.Key, Policy: release.Policy, Requirements: release.Requirements})
+				set := store.set
+				set.Profiles = map[string]policyregistry.PolicyObject{profile.Key: defaultPolicy}
+				ref := store.put(t, policyregistry.ServingSelectionSet, &set)
 				admitted.Admission.ProfileKey = profile.Key
-				admitted.Admission.Selection.Profile = &ref
+				admitted.Admission.Selection = set.View(ref).Profiles[profile.Key]
 			}
 			subject, launch, session := uuid.NewString(), uuid.NewString(), uuid.NewString()
 			admitted.Scope.CredentialIdentity = subject
 			admitted.Scope.ConversationDigest, admitted.Scope.Persistent = policyregistry.ServingConversationDigest(subject, launch+"/"+session)
-			admitted.TestPlan = &policyregistry.TestPlanScope{Plan: plan, SubjectID: subject, LaunchID: launch, SessionID: session, PolicyRevision: release.Policy.SHA256, ExpiresAt: admitted.Admission.LastAdmittedAt.Add(time.Hour)}
+			admitted.TestPlan = &policyregistry.TestPlanScope{Plan: plan, SubjectID: subject, LaunchID: launch, SessionID: session, PolicyRevision: defaultPolicy.SHA256, ExpiresAt: admitted.Admission.LastAdmittedAt.Add(time.Hour)}
 			cfg.Attribution = admissionAttributionFunc(func(_ context.Context, _ string, assertion policyregistry.ServingAssertion) error {
 				require.Equal(t, subject, assertion.TestPlan.SubjectID)
 				require.Equal(t, admitted.Admission.Selection, assertion.Admission.Selection)
@@ -76,7 +76,7 @@ func TestWorkerLoadsExactTestProfileWithoutSubscriberEntitlement(t *testing.T) {
 					require.Equal(t, entitlement.Plan(plan), actual)
 				}
 				snapshot := policyregistry.ServingSnapshotFromContext(c.Request.Context())
-				require.Equal(t, release.Policy.SHA256, snapshot.Release.Policy.SHA256)
+				require.Equal(t, defaultPolicy.SHA256, snapshot.Release.Policy.SHA256)
 				c.Status(http.StatusNoContent)
 			})
 			require.Equal(t, http.StatusNoContent, response.Code)

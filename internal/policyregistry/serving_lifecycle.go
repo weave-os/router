@@ -281,14 +281,11 @@ func SelectSessionRelease(previous *SessionReleaseBinding, projection AdmissionP
 			if !exists {
 				return SessionReleaseBinding{}, errors.New("persisted session references an unknown activation")
 			}
-			selected, err := retainedSelectionForActivation(activation, previous.ProfileKey, sets, root, projection.Target)
+			readable, err := verifyRetainedSelection(activation, *previous, sets, root, projection.Target)
 			if err != nil {
 				return SessionReleaseBinding{}, err
 			}
-			if !sameSelection(selected, previous.Selection) {
-				return SessionReleaseBinding{}, errors.New("persisted session selection differs from its activation")
-			}
-			eligible := previous.ProfileKey == projection.ProfileKey && previous.ProfileName == projection.ProfileName && previous.Plan == projection.Plan && previous.EntitlementVersion == projection.EntitlementVersion && previous.EnrollmentGeneration == projection.EnrollmentGeneration && previous.AssignmentGeneration == projection.AssignmentGeneration && (previous.RoutingControlsDigest == "" || previous.RoutingControlsDigest == projection.RoutingControlsDigest) && now.Before(previous.LastAdmittedAt.Add(ServingIdleLifetime)) && activation.WithdrawnAt == nil
+			eligible := previous.ProfileKey == projection.ProfileKey && previous.ProfileName == projection.ProfileName && previous.Plan == projection.Plan && previous.EntitlementVersion == projection.EntitlementVersion && previous.EnrollmentGeneration == projection.EnrollmentGeneration && previous.AssignmentGeneration == projection.AssignmentGeneration && (previous.RoutingControlsDigest == "" || previous.RoutingControlsDigest == projection.RoutingControlsDigest) && now.Before(previous.LastAdmittedAt.Add(ServingIdleLifetime)) && activation.WithdrawnAt == nil && readable
 			if eligible {
 				retained := *previous
 				retained.LastAdmittedAt = now
@@ -301,6 +298,20 @@ func SelectSessionRelease(previous *SessionReleaseBinding, projection AdmissionP
 		return SessionReleaseBinding{}, err
 	}
 	return SessionReleaseBinding{RoutingModel: routingModel, Target: projection.Target, ActivationID: current.ID, Selection: selection, ProfileKey: projection.ProfileKey, ProfileName: projection.ProfileName, Plan: projection.Plan, EntitlementVersion: projection.EntitlementVersion, EnrollmentGeneration: projection.EnrollmentGeneration, AssignmentGeneration: projection.AssignmentGeneration, RoutingControlsDigest: projection.RoutingControlsDigest, BindingGeneration: generation, CreatedAt: createdAt, LastAdmittedAt: now}, nil
+}
+
+func verifyRetainedSelection(activation Activation, previous SessionReleaseBinding, sets map[string]SelectionSetView, root string, target ServingTarget) (bool, error) {
+	if _, readable := sets[activation.SelectionSet.SHA256]; !readable {
+		return false, nil
+	}
+	selected, err := retainedSelectionForActivation(activation, previous.ProfileKey, sets, root, target)
+	if err != nil {
+		return false, err
+	}
+	if !sameSelection(selected, previous.Selection) {
+		return false, errors.New("persisted session selection differs from its activation")
+	}
+	return true, nil
 }
 
 func retainedSelectionForActivation(activation Activation, profileKey string, sets map[string]SelectionSetView, root string, target ServingTarget) (ServingSelection, error) {

@@ -42,21 +42,11 @@ func ResolveAdmissionBinding(ctx context.Context, store ServingStore, admission 
 	if err := admission.Selection.validate(store.RootURI(), admission.ProfileKey != ""); err != nil {
 		return LaneBinding{}, err
 	}
-	if admission.Selection.isLane(store.RootURI()) {
-		lane, _, err := readLane(ctx, store, admission.Target, admission.ProfileKey, admission.Selection)
-		if err != nil {
-			return LaneBinding{}, err
-		}
-		return lane.LaneBinding, nil
-	}
-	binding, err := readServing[*DeploymentBinding](ctx, store, ServingBindings, admission.Selection.Binding)
+	lane, _, err := readLane(ctx, store, admission.Target, admission.ProfileKey, admission.Selection)
 	if err != nil {
 		return LaneBinding{}, err
 	}
-	if binding.Target != admission.Target || binding.Release != admission.Selection.Release {
-		return LaneBinding{}, errors.New("admitted destination differs from immutable binding")
-	}
-	return binding.lane(), nil
+	return lane.LaneBinding, nil
 }
 
 func ValidateWorkerSelection(ctx context.Context, store ServingStore, cache *ServingRuntimeCache, identity WorkerIdentity, request WorkerValidationRequest) (WorkerAttestation, error) {

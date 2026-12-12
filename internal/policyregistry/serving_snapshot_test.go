@@ -21,15 +21,16 @@ func TestServingRuntimeCacheEvictsWithoutChangingPinnedSnapshots(t *testing.T) {
 		return map[router.Strategy]router.Router{router.StrategyHMM: stubRouter{}}, nil
 	})
 	require.NoError(t, err)
-	admission := policyregistry.SessionReleaseBinding{Target: set.Target, Selection: set.Default}
+	admission := policyregistry.SessionReleaseBinding{Target: set.Target, Selection: selectionSetView(t, set).Default}
 	first, err := cache.Snapshot(context.Background(), admission)
 	require.NoError(t, err)
 	pinned := policyregistry.WithServingSnapshot(context.Background(), first)
-	base := mustAs[*policyregistry.ServingRelease](t, store.object(t, policyregistry.ServingReleases, set.Default.Release))
 	for range 256 {
 		profileKey := uuid.NewString()
-		selection := registerProfileFixture(t, store, set.Default, profileKey, base.Policy)
-		_, err := cache.Snapshot(context.Background(), policyregistry.SessionReleaseBinding{Target: set.Target, ProfileKey: profileKey, Selection: selection})
+		profileSet := set
+		profileSet.Profiles = map[string]policyregistry.PolicyObject{profileKey: set.DefaultPolicy}
+		store.publishArtifact(t, policyregistry.ServingSelectionSet, profileSet)
+		_, err := cache.Snapshot(context.Background(), policyregistry.SessionReleaseBinding{Target: set.Target, ProfileKey: profileKey, Selection: selectionSetView(t, profileSet).Profiles[profileKey]})
 		require.NoError(t, err)
 	}
 	require.Same(t, first, policyregistry.ServingSnapshotFromContext(pinned))
@@ -48,7 +49,7 @@ func TestServingRuntimeCacheEvictsWithoutChangingPinnedSnapshots(t *testing.T) {
 func TestServingRuntimeCacheReusesExactAdmission(t *testing.T) {
 	store, _, set := controllerFixture(t)
 	builds := 0
-	prepared, err := policyregistry.ReadPreparedSelection(context.Background(), store, set.Target, "", set.Default)
+	prepared, err := policyregistry.ReadPreparedSelection(context.Background(), store, set.Target, "", selectionSetView(t, set).Default)
 	require.NoError(t, err)
 	cache, err := policyregistry.NewServingRuntimeCache(store, func(_ context.Context, candidate policyregistry.Candidate) (map[router.Strategy]router.Router, error) {
 		builds++
@@ -56,7 +57,7 @@ func TestServingRuntimeCacheReusesExactAdmission(t *testing.T) {
 		return map[router.Strategy]router.Router{router.StrategyHMM: stubRouter{}}, nil
 	})
 	require.NoError(t, err)
-	admission := policyregistry.SessionReleaseBinding{Target: policyregistry.TargetStable, ActivationID: "activation", Selection: set.Default, BindingGeneration: 4}
+	admission := policyregistry.SessionReleaseBinding{Target: policyregistry.TargetStable, ActivationID: "activation", Selection: selectionSetView(t, set).Default, BindingGeneration: 4}
 	first, err := cache.Snapshot(context.Background(), admission)
 	require.NoError(t, err)
 	second, err := cache.Snapshot(context.Background(), admission)
@@ -73,8 +74,9 @@ func TestServingRuntimeCacheReusesExactAdmission(t *testing.T) {
 
 func TestServingRuntimeCacheCannotBypassProfileOwnershipOrExactReferences(t *testing.T) {
 	store, _, set := controllerFixture(t)
-	base := mustAs[*policyregistry.ServingRelease](t, store.object(t, policyregistry.ServingReleases, set.Default.Release))
-	profile := registerProfileFixture(t, store, set.Default, profileKeyOne, base.Policy)
+	set.Profiles[profileKeyOne] = set.DefaultPolicy
+	store.publishArtifact(t, policyregistry.ServingSelectionSet, set)
+	profile := selectionSetView(t, set).Profiles[profileKeyOne]
 	cache, err := policyregistry.NewServingRuntimeCache(store, func(context.Context, policyregistry.Candidate) (map[router.Strategy]router.Router, error) {
 		return map[router.Strategy]router.Router{router.StrategyHMM: stubRouter{}}, nil
 	})
@@ -109,6 +111,6 @@ func TestServingRuntimeCacheRejectsSnapshotWithoutPrimaryClassifier(t *testing.T
 		return map[router.Strategy]router.Router{router.StrategyHMMBeta: stubRouter{}}, nil
 	})
 	require.NoError(t, err)
-	_, err = cache.Snapshot(context.Background(), policyregistry.SessionReleaseBinding{Target: set.Target, Selection: set.Default})
+	_, err = cache.Snapshot(context.Background(), policyregistry.SessionReleaseBinding{Target: set.Target, Selection: selectionSetView(t, set).Default})
 	require.ErrorContains(t, err, "no primary classifier router")
 }

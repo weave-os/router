@@ -122,9 +122,9 @@ func TestGCSCompareAndSwapServingStateMigratesLegacyStateToNewPathOnce(t *testin
 func TestActivationRejectsV2ProposalBindingIncumbentOnEmptyTarget(t *testing.T) {
 	ctx := context.Background()
 	store, controller, set := controllerFixture(t)
-	fixture := newV2Fixture(t, store, set)
-	phantom := namespaceRef(policyregistry.ServingSelectionSets, "never-activated")
-	proposal := fixtureProposalV2(fixture, &phantom)
+	phantom := artifactStoredRef([]byte("never-activated"))
+	proposal := storedProposal(t, store, policyregistry.ServingStateSnapshot{}, set, servingEpoch)
+	proposal.PreviousSelectionSet = &phantom
 	proposal.Scope = policyregistry.ChangeRoster
 	require.NoError(t, proposal.Validate(testRegistryRoot))
 
@@ -137,8 +137,47 @@ func TestActivationRejectsV2ProposalBindingIncumbentOnEmptyTarget(t *testing.T) 
 	_, err = store.ReadServingState(ctx, set.Target)
 	require.ErrorIs(t, err, policyregistry.ErrNotFound, "a rejected bootstrap must not create target state")
 
-	bootstrap := fixtureProposalV2(fixture, nil)
+	bootstrap := storedProposal(t, store, policyregistry.ServingStateSnapshot{}, set, servingEpoch)
 	activation, err := controller.Activate(ctx, store.publishArtifact(t, policyregistry.ServingProposal, bootstrap), "workflow")
 	require.NoError(t, err)
-	assert.Equal(t, fixture.setRef, activation.Activation.SelectionSet)
+	assert.Equal(t, selectionSetRef(t, set), activation.Activation.SelectionSet)
+}
+
+func TestGCSReadServingStatePrefersNewPathAndFallsBackToLegacy(t *testing.T) {
+	registry, fixture := newServingGCSFixture(t)
+	ctx := context.Background()
+	set := fixtureSet("active")
+	legacySnapshot, _ := activateFixture(t, policyregistry.ServingStateSnapshot{}, set, servingEpoch)
+	newSnapshot, _ := activateFixture(t, legacySnapshot, fixtureSet("next"), servingEpoch.Add(time.Hour))
+	legacyName := "weave_registry/runtime_state/router_serving/v1/targets/prod-01/prod/stable/state.json"
+	newName := "weave_registry/state/prod-01/prod/stable.json"
+	seed := func(name string, state policyregistry.ServingControlState) int64 {
+		payload, err := json.Marshal(state)
+		require.NoError(t, err)
+		fixture.mu.Lock()
+		defer fixture.mu.Unlock()
+		fixture.generation++
+		fixture.objects[name] = map[int64][]byte{fixture.generation: payload}
+		fixture.current[name] = fixture.generation
+		return fixture.generation
+	}
+
+	_, err := registry.ReadServingState(ctx, policyregistry.TargetStable)
+	require.ErrorIs(t, err, policyregistry.ErrNotFound)
+
+	legacyGeneration := seed(legacyName, legacySnapshot.State)
+	observed, err := registry.ReadServingState(ctx, policyregistry.TargetStable)
+	require.NoError(t, err)
+	assert.Equal(t, policyregistry.ServingStateSnapshot{State: legacySnapshot.State, Generation: legacyGeneration, LegacyPath: true}, observed)
+
+	newGeneration := seed(newName, newSnapshot.State)
+	observed, err = registry.ReadServingState(ctx, policyregistry.TargetStable)
+	require.NoError(t, err)
+	assert.Equal(t, policyregistry.ServingStateSnapshot{State: newSnapshot.State, Generation: newGeneration}, observed, "the new path is authoritative even while the legacy object still exists")
+
+	fixture.mu.Lock()
+	fixture.objects[newName] = map[int64][]byte{fixture.current[newName]: []byte(`{"schema_version":"router_serving_control_state_v1"}`)}
+	fixture.mu.Unlock()
+	_, err = registry.ReadServingState(ctx, policyregistry.TargetStable)
+	require.Error(t, err, "an invalid new-path object is a failure, never a silent fall back to legacy state")
 }
