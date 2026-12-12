@@ -284,11 +284,7 @@ func (s *Service) bypassToAnthropic(
 	}
 	if env.Stream() && proxyErr != nil && preludeBuf.Committed() {
 		proxyErr = emitAnthropicSSEErrorEvent(w, proxyErr)
-	} else if !preludeBuf.Committed() && providers.IsRetryable(proxyErr) && credentials.BypassMayReroute(ctx, proxyErr) {
-		return errBypassRetryable
-	}
-	if !credentials.ClaudeEnterpriseOnly(ctx) && !preludeBuf.Committed() && (credentials.AnthropicSubscriptionModelRejected(proxyErr) || credentials.AnthropicSubscriptionThirdPartyRefused(proxyErr)) && s.credentials.AnthropicFallbackKeyAvailable(ctx) &&
-		(!billing.SubscriptionOnlyFromContext(ctx) || credentials.LinkedFirst(ctx)) {
+	} else if !preludeBuf.Committed() && usageBypassReroutable(ctx, &s.credentials, proxyErr) {
 		return errBypassRetryable
 	}
 	if !preludeBuf.Committed() && errors.As(proxyErr, &upstreamErr) {

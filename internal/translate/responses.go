@@ -716,7 +716,7 @@ func (t *ResponsesWriter) ClearPassthrough() bool {
 }
 
 func (t *ResponsesWriter) ForgetWithheldHeaders() {
-	if !t.passthrough || t.nativePreludeCreated || t.nativeStreamStarted || t.headersEmitted || t.buf.Len() > 0 {
+	if t.nativePreludeCreated || t.nativeStreamStarted || t.headersEmitted || t.buf.Len() > 0 {
 		return
 	}
 	t.httpHeadersSent = false

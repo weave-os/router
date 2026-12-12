@@ -177,18 +177,9 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 			return err
 		}
 
-		var linkedSubscriptionRetry bool
-		ctx, linkedSubscriptionRetry, err = s.credentials.RetryAfterSubscriptionOnlyBypass(ctx, log, facts.RequestID, facts.ExternalID, routeRes.Decision, credentials.ManagedSubscriptionCanServe)
+		ctx, err = usageBypassFallThrough{s: s, log: log, strategy: strategy, env: env, facts: facts, requestedModel: feats.Model, req: req, header: r.Header}.reroute(ctx, &routeRes)
 		if err != nil {
 			return err
-		}
-
-		reloadUsageBypassSession(ctx, s, strategy, env, facts.APIKeyID, feats.Model, &routeRes)
-		routeRes.UsageBypass = false
-		if !linkedSubscriptionRetry {
-			if err := rerouteAfterUsageBypass(ctx, s, log, strategy, req, r.Header, &routeRes); err != nil {
-				return err
-			}
 		}
 	}
 

@@ -112,46 +112,56 @@ func (c *RescueChain) HoldPrimary() {
 func (c *RescueChain) DispatchPrimaryAttempt(ctx context.Context, deferFlush bool) {
 	r := c.HTTPRequest
 	routeRes := c.RouteRes
-	c.WinnerIdx, c.ProxyErr = c.Dispatch(ctx, FailoverInputs{
-		Writer:                          c.ContentSink,
-		Prelude:                         c.PreludeBuf,
-		InitialDecision:                 c.Decision,
-		SubscriptionStateRequest:        c.TranslationEligibleRequest(),
-		SubscriptionStateHeaders:        r.Header,
-		SubscriptionStateWinnerProvider: &c.SubscriptionStateWinnerProvider,
-		Alternatives: func() []router.Decision {
-			if routeRes.HardPinned || routeRes.AuthoritativePerTurn {
-				return nil
-			}
-			return c.Credentials.SubscriptionAlternativeDecisions(ctx, *c.Request, c.Decision)
-		}(),
-		BuildAlternative: func(target router.Decision) (UpstreamAttempt, error) {
-			alternativeOpts, _ := c.Attempts.SwitchedOptions(ctx, c.Opts, target, routeRes.EscalateEffort)
-			alternativeMarker := c.Markers.SubscriptionTarget(ctx, c.PrimaryDecision, target, c.PickedMarker)
-			alternativeCtx := c.Credentials.ResolveCredentials(ctx, target.Provider, target.Model, r.Header)
-			return c.BuildAttempt(target, alternativeOpts, alternativeMarker, alternativeCtx)
-		},
-		OnAlternative: func(target router.Decision) {
-			overloadedModel := c.Decision.Model
-			c.Decision = target
-			c.Bindings = c.Routing.ResolveBindingsForDispatch(ctx, target)
-			c.Marker = c.Markers.Sibling(ctx, overloadedModel, target.Model)
-		},
-		OnSubscriptionStateTarget: func(target router.Decision, targetBindings []catalog.ProviderBinding) {
-			c.Marker = c.Markers.SubscriptionTarget(ctx, c.PrimaryDecision, target, c.PickedMarker)
-			c.Decision = target
-			c.Bindings = targetBindings
-		},
-		OnSubscriptionStatePaidTarget: func(target router.Decision, _ []catalog.ProviderBinding) {
-			c.SubscriptionStatePaidTargetAttempted = true
-		},
+	inputs := c.primaryInputs(c.Attempt, deferFlush)
+	inputs.SubscriptionStateRequest = c.TranslationEligibleRequest()
+	inputs.SubscriptionStateHeaders = r.Header
+	inputs.SubscriptionStateWinnerProvider = &c.SubscriptionStateWinnerProvider
+	if !routeRes.HardPinned && !routeRes.AuthoritativePerTurn {
+		inputs.Alternatives = c.Credentials.SubscriptionAlternativeDecisions(ctx, *c.Request, c.Decision)
+	}
+	inputs.BuildAlternative = func(target router.Decision) (UpstreamAttempt, error) {
+		alternativeOpts, _ := c.Attempts.SwitchedOptions(ctx, c.Opts, target, routeRes.EscalateEffort)
+		alternativeMarker := c.Markers.SubscriptionTarget(ctx, c.PrimaryDecision, target, c.PickedMarker)
+		alternativeCtx := c.Credentials.ResolveCredentials(ctx, target.Provider, target.Model, r.Header)
+		return c.BuildAttempt(target, alternativeOpts, alternativeMarker, alternativeCtx)
+	}
+	inputs.OnAlternative = func(target router.Decision) {
+		overloadedModel := c.Decision.Model
+		c.Decision = target
+		c.Bindings = c.Routing.ResolveBindingsForDispatch(ctx, target)
+		c.Marker = c.Markers.Sibling(ctx, overloadedModel, target.Model)
+	}
+	inputs.OnSubscriptionStateTarget = func(target router.Decision, targetBindings []catalog.ProviderBinding) {
+		c.Marker = c.Markers.SubscriptionTarget(ctx, c.PrimaryDecision, target, c.PickedMarker)
+		c.Decision = target
+		c.Bindings = targetBindings
+	}
+	inputs.OnSubscriptionStatePaidTarget = func(target router.Decision, _ []catalog.ProviderBinding) {
+		c.SubscriptionStatePaidTargetAttempted = true
+	}
+	c.dispatchPrimary(ctx, inputs)
+}
+
+func (c *RescueChain) DispatchPrimaryOnly(ctx context.Context, attempt UpstreamAttempt) {
+	c.dispatchPrimary(ctx, c.primaryInputs(attempt, true))
+}
+
+func (c *RescueChain) primaryInputs(attempt UpstreamAttempt, deferFlush bool) FailoverInputs {
+	return FailoverInputs{
+		Writer:                 c.ContentSink,
+		Prelude:                c.PreludeBuf,
+		InitialDecision:        c.Decision,
 		Bindings:               c.Bindings,
-		Attempt:                c.Attempt,
+		Attempt:                attempt,
 		FlushErr:               c.FlushErr,
 		DeferFlushOnExhaustion: deferFlush,
-		Purpose:                routeRes.DispatchPurpose(c.Surface),
-		Origin:                 routeRes.DispatchOrigin(c.Decision),
-	})
+		Purpose:                c.RouteRes.DispatchPurpose(c.Surface),
+		Origin:                 c.RouteRes.DispatchOrigin(c.Decision),
+	}
+}
+
+func (c *RescueChain) dispatchPrimary(ctx context.Context, inputs FailoverInputs) {
+	c.WinnerIdx, c.ProxyErr = c.Dispatch(ctx, inputs)
 	c.SubscriptionPoolFailure = c.Credentials.IsSubscriptionPoolError(c.ProxyErr)
 }
 
