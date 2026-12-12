@@ -70,6 +70,20 @@ func (r *raceTestExternalKeys) GetForInstallation(context.Context, string) ([]*a
 	return nil, nil
 }
 
+// An early return must fail the test instead of leaving it waiting for a
+// read that will never start. Unblock the reader even if deletion fails.
+func waitForCacheRead(t *testing.T, inFlight <-chan struct{}, done <-chan error, release chan struct{}) func() {
+	t.Helper()
+	select {
+	case <-inFlight:
+	case err := <-done:
+		t.Fatalf("verification returned before the cache fill read: %v", err)
+	}
+	resume := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(resume)
+	return resume
+}
+
 func TestVerifyAPIKeyDoesNotCacheRevokedKeyAcrossConcurrentDelete(t *testing.T) {
 	ctx := context.Background()
 	rawToken := auth.GenerateID(auth.ScopeRouting.TokenPrefix())
@@ -111,7 +125,7 @@ func TestVerifyAPIKeyDoesNotCacheRevokedKeyAcrossConcurrentDelete(t *testing.T) 
 		firstErrCh <- err
 	}()
 
-	<-extKeys.inFlight
+	resume := waitForCacheRead(t, extKeys.inFlight, firstErrCh, extKeys.release)
 
 	// Concurrently revoke the API key while the verification request is in flight.
 	if err := svc.DeleteAPIKey(ctx, inst.ID, key.ID); err != nil {
@@ -119,7 +133,7 @@ func TestVerifyAPIKeyDoesNotCacheRevokedKeyAcrossConcurrentDelete(t *testing.T) 
 	}
 
 	// Let the in-flight verification request resume and attempt to populate the cache.
-	close(extKeys.release)
+	resume()
 	if err := <-firstErrCh; err != nil {
 		t.Fatalf("in-flight VerifyAPIKey unexpectedly failed: %v", err)
 	}
@@ -190,11 +204,11 @@ func TestVerifyAnalyticsAPIKeyDoesNotCacheRevokedKeyAcrossConcurrentDelete(t *te
 		verifyDone <- err
 	}()
 
-	<-apiKeys.inFlight
+	resume := waitForCacheRead(t, apiKeys.inFlight, verifyDone, apiKeys.release)
 	if err := svc.DeleteAPIKey(ctx, inst.ID, apiKey.ID); err != nil {
 		t.Fatalf("DeleteAPIKey: %v", err)
 	}
-	close(apiKeys.release)
+	resume()
 
 	if err := <-verifyDone; err != nil {
 		t.Fatalf("in-flight VerifyAnalyticsAPIKey returned unexpected error: %v", err)
@@ -237,11 +251,11 @@ func TestVerifySessionTokenDoesNotCacheRevokedIssuerAcrossConcurrentDelete(t *te
 		firstErrCh <- err
 	}()
 
-	<-extKeys.inFlight
+	resume := waitForCacheRead(t, extKeys.inFlight, firstErrCh, extKeys.release)
 	if err := svc.DeleteAPIKey(ctx, f.inst.ID, f.apiKey.ID); err != nil {
 		t.Fatalf("DeleteAPIKey failed: %v", err)
 	}
-	close(extKeys.release)
+	resume()
 
 	if err := <-firstErrCh; err != nil {
 		t.Fatalf("in-flight VerifySessionToken unexpectedly failed: %v", err)
@@ -249,5 +263,21 @@ func TestVerifySessionTokenDoesNotCacheRevokedIssuerAcrossConcurrentDelete(t *te
 
 	if _, _, _, _, _, err := svc.VerifySessionToken(ctx, token, true); !errors.Is(err, auth.ErrInvalidToken) {
 		t.Fatalf("revoked session issuer accepted after DeleteAPIKey: err=%v, want %v", err, auth.ErrInvalidToken)
+	}
+}
+
+func TestRecordingAPIKeyCacheRejectsOnlyStaleFills(t *testing.T) {
+	cache := newRecordingAPIKeyCache()
+	before := cache.Generation()
+	cache.InvalidateInstallation("first")
+	first := auth.CachedKey{Installation: &auth.Installation{ID: "first"}}
+	second := auth.CachedKey{Installation: &auth.Installation{ID: "second"}}
+	cache.SetIfFresh("stale", first, before)
+	cache.SetIfFresh("other", second, before)
+	cache.SetIfFresh("fresh", first, cache.Generation())
+	for key, want := range map[string]bool{"stale": false, "other": true, "fresh": true} {
+		if _, ok := cache.Get(key); ok != want {
+			t.Errorf("Get(%q) hit = %v, want %v", key, ok, want)
+		}
 	}
 }

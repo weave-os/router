@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -439,6 +440,10 @@ func (c *recordingAPIKeyCache) Get(keyHash string) (auth.CachedKey, bool) {
 func (c *recordingAPIKeyCache) Set(keyHash string, entry auth.CachedKey) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.setLocked(keyHash, entry)
+}
+
+func (c *recordingAPIKeyCache) setLocked(keyHash string, entry auth.CachedKey) {
 	c.store[keyHash] = entry
 	c.sets = append(c.sets, recordedSet{keyHash: keyHash, entry: entry})
 	if !entry.Negative && entry.Installation != nil && entry.Installation.ID != "" {
@@ -451,10 +456,22 @@ func (c *recordingAPIKeyCache) Set(keyHash string, entry auth.CachedKey) {
 	}
 }
 
-func (c *recordingAPIKeyCache) Generation() uint64 { return 0 }
+func (c *recordingAPIKeyCache) Generation() uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return uint64(len(c.invalidations))
+}
 
-func (c *recordingAPIKeyCache) SetIfFresh(keyHash string, entry auth.CachedKey, _ uint64) {
-	c.Set(keyHash, entry)
+func (c *recordingAPIKeyCache) SetIfFresh(keyHash string, entry auth.CachedKey, preReadSeq uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// The append-only invalidation log doubles as a generation counter.
+	if !entry.Negative && entry.Installation != nil && entry.Installation.ID != "" &&
+		preReadSeq < uint64(len(c.invalidations)) &&
+		slices.Contains(c.invalidations[preReadSeq:], entry.Installation.ID) {
+		return
+	}
+	c.setLocked(keyHash, entry)
 }
 
 func (c *recordingAPIKeyCache) InvalidateInstallation(installationID string) {

@@ -727,7 +727,6 @@ func (s *Service) SetInstallationFlagOverrides(ctx context.Context, externalID, 
 	return nil
 }
 
-
 func (s *Service) withUserSettings(ctx context.Context, installationID, routerUserID string) context.Context {
 	ctx = s.withUserClusterLists(ctx, installationID, routerUserID)
 	if RoutingPolicyFrom(ctx).Mode != "" && RoutingPolicyFrom(ctx).Mode != RoutingPolicyInherit {
