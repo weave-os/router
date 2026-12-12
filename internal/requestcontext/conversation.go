@@ -107,7 +107,7 @@ func MetadataSessionID(raw string) string {
 	}
 	if raw[0] == '{' && gjson.Valid(raw) {
 		for _, key := range [...]string{"session_id", "sessionId", "conversation_id", "conversationId"} {
-			if id := gjson.Get(raw, key).String(); id != "" {
+			if id := NormalizeClientIdentifier(gjson.Get(raw, key).String()); id != "" {
 				return id
 			}
 		}
