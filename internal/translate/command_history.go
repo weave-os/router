@@ -50,7 +50,7 @@ func (e *RequestEnvelope) StripHistoricalCommands() (int, error) {
 				changed++
 				continue
 			}
-			dropAttachment = isInstructionMessage(msg)
+			dropAttachment = isInstructionMessage(msg) || isTrailingSkillMetadata(messages, i)
 		}
 		role := msg.Get("role").String()
 		if role == "user" && !isTrailingSkillMetadata(messages, i) && classifyLastMessageGJSON(role, msg.Get("content")) == "user_prompt" {
@@ -300,7 +300,7 @@ func StripHistoricalCommandsFromResponsesInput(body []byte) ([]byte, error) {
 				changed = true
 				continue
 			}
-			dropAttachment = isInstructionMessage(item)
+			dropAttachment = isInstructionMessage(item) || isTrailingSkillMetadata(items, i)
 		}
 		if responsesUserMessage(item) && !isTrailingSkillMetadata(items, i) {
 			skillExec.path = ""

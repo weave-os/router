@@ -322,3 +322,32 @@ func TestStripThenExtract_AvailableSkillsCatalogDoesNotEatFeedbackDirective(t *t
 	assert.Equal(t, "down", res.Rating)
 	assert.Equal(t, "too slow on this one", res.Feedback)
 }
+
+func TestStripHistoricalCommands_AvailableSkillsBeforeSkillAttachmentDropsOnlySkill(t *testing.T) {
+	body, err := json.Marshal(map[string]any{
+		"model": "gpt-5.6-sol",
+		"input": []any{
+			codexUserItem("/fm astra\nhello"),
+			codexUserItem(availableSkillsCatalog),
+			codexUserItem("<skill>\n<name>force-model</name>\n<path>/tmp/force-model/SKILL.md</path>\n</skill>"),
+			codexAssistantItem("Pinned."),
+			codexUserItem("follow up"),
+		},
+	})
+	require.NoError(t, err)
+	out, err := translate.StripHistoricalCommandsFromResponsesInput(body)
+	require.NoError(t, err)
+	var decoded struct {
+		Input []struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"input"`
+	}
+	require.NoError(t, json.Unmarshal(out, &decoded))
+	require.Len(t, decoded.Input, 4)
+	assert.Equal(t, "hello", decoded.Input[0].Content[0].Text)
+	assert.Equal(t, availableSkillsCatalog, decoded.Input[1].Content[0].Text)
+	assert.Equal(t, "Pinned.", decoded.Input[2].Content[0].Text)
+	assert.Equal(t, "follow up", decoded.Input[3].Content[0].Text)
+}
