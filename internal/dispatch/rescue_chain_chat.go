@@ -35,17 +35,21 @@ type ChatRescue struct {
 
 func (o *ChatRescue) ArmRescues(ctx context.Context) context.Context {
 	ctx = o.ArmSiblings(ctx, o.RouteRes.CallerModelPassthrough || strings.HasPrefix(o.Decision.Reason, translate.ReasonUserForceModel))
-	*o.PreOutputRescueArmed = o.CodexRetryViable || o.RescueArmed
+	*o.PreOutputRescueArmed = o.CodexRetryViable || o.BaselineViable || o.RescueArmed
 	return ctx
 }
 
 func (o *ChatRescue) DispatchPrimary(ctx context.Context) {
-	o.DispatchPrimaryAttempt(ctx, o.CyberRetryViable || o.CodexRetryViable || o.ClaudeRetryViable || o.RescueArmed)
+	o.DispatchPrimaryAttempt(ctx, o.CyberRetryViable || o.CodexRetryViable || o.ClaudeRetryViable || o.BaselineViable || o.RescueArmed)
 	if o.SubscriptionStatePaidTargetAttempted {
 		o.CodexRetryViable = false
 		o.ClaudeRetryViable = false
 	}
 	*o.CyberRefusalSeen = *o.CyberRefusalSeen || providers.IsUpstreamCyberPolicyRefusal(o.ProxyErr)
+}
+
+func (o *ChatRescue) ArmBaseline(ctx context.Context, requestedModel string) {
+	o.armBaseline(ctx, requestedModel, strings.HasPrefix(o.Decision.Reason, translate.ReasonUserForceModel))
 }
 
 func (o *ChatRescue) ArmCyberRetry(ctx context.Context, strategy router.Strategy) {
@@ -113,110 +117,153 @@ func (o *ChatRescue) FlushDeferredErr() {
 	o.Render.FlushOpenAIError(o.ContentSink, o.ProxyErr)
 }
 
+type chatPlanRetry struct {
+	provider           string
+	suppress           func(context.Context) context.Context
+	credentialRejected func(error) bool
+	buildFailedMsg     string
+	unboundMsg         string
+	retryingMsg        string
+}
+
+func (o *ChatRescue) planRetryDue(ctx context.Context) bool {
+	return !o.BaselineAttempted && o.ProxyErr != nil && !o.PreludeBuf.Committed() &&
+		!o.Funding.PaidFallbackForbiddenOnProvider(ctx, o.Decision.Provider, o.Decision.Model)
+}
+
 func (o *ChatRescue) CodexRetry(ctx context.Context) {
-	r := o.HTTPRequest
-	log := o.Log
-	routeRes := o.RouteRes
-	preludeBuf := o.PreludeBuf
-	if o.CodexRetryViable && !o.Funding.PaidFallbackForbiddenOnProvider(ctx, o.Decision.Provider, o.Decision.Model) && o.ProxyErr != nil && !preludeBuf.Committed() &&
-		(isRetryableDispatchFailure(o.ProxyErr) || o.Credentials.CodexOAuthRejected(o.ProxyErr) || o.Credentials.CodexSubscriptionModelRejected(o.ProxyErr)) {
-		o.Credentials.RecordCodexQuotaExhaustion(ctx, r.Header, o.ProxyErr)
-		subCtx := o.Funding.PaidRescueContext(o.Credentials.SuppressCodexSubscription(ctx), o.Decision.Model)
-		subCtx = o.Credentials.ResolveAndInjectCredentials(subCtx, providers.ProviderOpenAI, o.Decision.Model, r.Header)
-		subOpts, subEffort := o.Opts, o.EffortServed
-		if subOpts.TargetModel != o.Decision.Model {
-			subOpts, subEffort = o.Attempts.SwitchedOptions(ctx, o.Opts, o.Decision, routeRes.EscalateEffort)
-		}
-		subOpts.FastMode = o.Attempts.FastMode(subCtx, o.Decision.Model, providers.ProviderOpenAI)
-		subAttempt, subBuildErr := o.BuildAttempt(o.Decision, subOpts, o.Marker, subCtx)
-		subBindings := o.Routing.ResolveBindingsForDispatch(subCtx, o.Decision)
-		switch {
-		case subBuildErr != nil:
-			log.Error("Codex subscription failover: preparing the Weave-key retry failed; surfacing the original error",
-				"err", subBuildErr, "model", o.Decision.Model)
-		case len(subBindings) == 0:
-			log.Warn("Codex subscription failover: no fallback OpenAI binding available; surfacing the original error",
-				"model", o.Decision.Model, "upstream_status", providers.UpstreamStatus(o.ProxyErr))
-		default:
-			log.Warn("Codex subscription failover: ChatGPT plan rejected the turn, retrying on Weave credits",
-				"model", o.Decision.Model,
-				"err", o.ProxyErr,
-				"upstream_status", providers.UpstreamStatus(o.ProxyErr))
-			o.CodexRetryRan = true
-			o.EffortServed = subEffort
-			*o.RespSummary = translate.ResponseSummary{}
-			subscriptionErr := o.ProxyErr
-			o.WinnerIdx, o.ProxyErr = o.Dispatch(subCtx, FailoverInputs{
-				Writer:                 o.ContentSink,
-				Prelude:                preludeBuf,
-				InitialDecision:        o.Decision,
-				Bindings:               subBindings,
-				Attempt:                subAttempt,
-				FlushErr:               o.FlushErrAsOpenAI,
-				DeferFlushOnExhaustion: o.CyberRetryViable || o.RescueArmed,
-				Purpose:                routeRes.DispatchPurpose(o.Surface),
-				Origin:                 routeRes.DispatchOrigin(o.Decision),
-			})
-			o.Bindings = subBindings
-			o.CodexFailoverUsed = o.ProxyErr == nil
-			o.SubscriptionPoolFailure = o.Credentials.IsSubscriptionPoolError(o.ProxyErr)
-			*o.CyberRefusalSeen = *o.CyberRefusalSeen || providers.IsUpstreamCyberPolicyRefusal(o.ProxyErr)
-			if o.Credentials.CredentialRejectionStands(subscriptionErr, o.ProxyErr, o.Credentials.CodexOAuthRejected) {
-				o.ProxyErr = subscriptionErr
-				o.SubscriptionPoolFailure = false
-				o.FlushDeferredErr()
-			}
-		}
+	err := o.ProxyErr
+	if o.CodexRetryViable && o.planRetryDue(ctx) &&
+		(isRetryableDispatchFailure(err) || o.Credentials.CodexOAuthRejected(err) || o.Credentials.CodexSubscriptionModelRejected(err)) {
+		o.Credentials.RecordCodexQuotaExhaustion(ctx, o.HTTPRequest.Header, err)
+		o.CodexRetryRan, o.CodexFailoverUsed = o.retryPlanOnPaidKey(ctx, chatPlanRetry{
+			provider:           providers.ProviderOpenAI,
+			suppress:           o.Credentials.SuppressCodexSubscription,
+			credentialRejected: o.Credentials.CodexOAuthRejected,
+			buildFailedMsg:     "Codex subscription failover: preparing the Weave-key retry failed; surfacing the original error",
+			unboundMsg:         "Codex subscription failover: no fallback OpenAI binding available; surfacing the original error",
+			retryingMsg:        "Codex subscription failover: ChatGPT plan rejected the turn, retrying on Weave credits",
+		})
 	}
 }
 
 func (o *ChatRescue) ClaudeRetry(ctx context.Context) {
-	log := o.Log
-	routeRes := o.RouteRes
-	preludeBuf := o.PreludeBuf
-	if o.ClaudeRetryViable && !o.Funding.PaidFallbackForbiddenOnProvider(ctx, o.Decision.Provider, o.Decision.Model) && o.ProxyErr != nil && !preludeBuf.Committed() && (o.Credentials.AnthropicSubscriptionModelRejected(o.ProxyErr) || o.Credentials.AnthropicThirdPartyRefused(o.ProxyErr) || o.Funding.PaidCapacityUnfunded(ctx) && (isRetryableDispatchFailure(o.ProxyErr) || o.Credentials.AnthropicOAuthRejected(o.ProxyErr))) {
-		subCtx := o.Funding.PaidRescueContext(credentials.WithSuppressedClaudeSubscription(ctx), o.Decision.Model)
-		subCtx = o.Credentials.ResolveAndInjectCredentials(subCtx, providers.ProviderAnthropic, o.Decision.Model, o.HTTPRequest.Header)
-		subOpts := o.Opts
-		subOpts.FastMode = o.Attempts.FastMode(subCtx, o.Decision.Model, providers.ProviderAnthropic)
-		subAttempt, subBuildErr := o.BuildAttempt(o.Decision, subOpts, o.Marker, subCtx)
-		subBindings := o.Routing.ResolveBindingsForDispatch(subCtx, o.Decision)
-		switch {
-		case subBuildErr != nil:
-			log.Error("Claude subscription failover: preparing the Weave-key retry failed; surfacing the original error",
-				"err", subBuildErr, "model", o.Decision.Model)
-		case len(subBindings) == 0:
-			log.Warn("Claude subscription failover: no fallback Anthropic binding available; surfacing the original error",
-				"model", o.Decision.Model, "upstream_status", providers.UpstreamStatus(o.ProxyErr))
-		default:
-			log.Warn("Claude subscription failover: subscription rejected the turn, retrying on Weave credits",
-				"model", o.Decision.Model,
-				"err", o.ProxyErr,
-				"upstream_status", providers.UpstreamStatus(o.ProxyErr))
-			o.ClaudeRetryRan = true
-			*o.RespSummary = translate.ResponseSummary{}
-			o.WinnerIdx, o.ProxyErr = o.Dispatch(subCtx, FailoverInputs{
-				Writer:                 o.ContentSink,
-				Prelude:                preludeBuf,
-				InitialDecision:        o.Decision,
-				Bindings:               subBindings,
-				Attempt:                subAttempt,
-				FlushErr:               o.FlushErrAsOpenAI,
-				DeferFlushOnExhaustion: o.CyberRetryViable || o.RescueArmed,
-				Purpose:                routeRes.DispatchPurpose(o.Surface),
-				Origin:                 routeRes.DispatchOrigin(o.Decision),
-			})
-			o.Bindings = subBindings
-			o.ClaudeFailoverUsed = o.ProxyErr == nil
-			o.SubscriptionPoolFailure = o.Credentials.IsSubscriptionPoolError(o.ProxyErr)
-			*o.CyberRefusalSeen = *o.CyberRefusalSeen || providers.IsUpstreamCyberPolicyRefusal(o.ProxyErr)
-		}
+	err := o.ProxyErr
+	if o.ClaudeRetryViable && o.planRetryDue(ctx) &&
+		(isRetryableDispatchFailure(err) || o.Credentials.AnthropicOAuthRejected(err) || o.Credentials.AnthropicSubscriptionModelRejected(err) || o.Credentials.AnthropicThirdPartyRefused(err)) {
+		o.Credentials.RecordOwnClaudeLoginRejected(ctx, o.HTTPRequest.Header, err)
+		o.ClaudeRetryRan, o.ClaudeFailoverUsed = o.retryPlanOnPaidKey(ctx, chatPlanRetry{
+			provider:           providers.ProviderAnthropic,
+			suppress:           credentials.WithSuppressedClaudeSubscription,
+			credentialRejected: o.Credentials.AnthropicOAuthRejected,
+			buildFailedMsg:     "Claude subscription failover: preparing the Weave-key retry failed; surfacing the original error",
+			unboundMsg:         "Claude subscription failover: no fallback Anthropic binding available; surfacing the original error",
+			retryingMsg:        "Claude subscription failover: subscription rejected the turn, retrying on Weave credits",
+		})
 	}
 
 	if ((o.CodexRetryViable && !o.CodexRetryRan) || (o.ClaudeRetryViable && !o.ClaudeRetryRan)) &&
-		!o.CyberRetryViable && !o.RescueArmed && o.ProxyErr != nil && !preludeBuf.Committed() {
+		!o.CyberRetryViable && !o.RescueArmed && o.ProxyErr != nil && !o.PreludeBuf.Committed() {
 		o.FlushDeferredErr()
 	}
+}
+
+func (o *ChatRescue) retryPlanOnPaidKey(ctx context.Context, plan chatPlanRetry) (ran, served bool) {
+	log := o.Log
+	routeRes := o.RouteRes
+	subCtx := o.Funding.PaidRescueContext(plan.suppress(ctx), o.Decision.Model)
+	subCtx = o.Credentials.ResolveAndInjectCredentials(subCtx, plan.provider, o.Decision.Model, o.HTTPRequest.Header)
+	subOpts, subEffort := o.Opts, o.EffortServed
+	if subOpts.TargetModel != o.Decision.Model {
+		subOpts, subEffort = o.Attempts.SwitchedOptions(ctx, o.Opts, o.Decision, routeRes.EscalateEffort)
+	}
+	subOpts.FastMode = o.Attempts.FastMode(subCtx, o.Decision.Model, plan.provider)
+	subAttempt, subBuildErr := o.BuildAttempt(o.Decision, subOpts, o.Marker, subCtx)
+	subBindings := o.Routing.ResolveBindingsForDispatch(subCtx, o.Decision)
+	switch {
+	case subBuildErr != nil:
+		log.Error(plan.buildFailedMsg, "err", subBuildErr, "model", o.Decision.Model)
+		return false, false
+	case len(subBindings) == 0:
+		log.Warn(plan.unboundMsg, "model", o.Decision.Model, "upstream_status", providers.UpstreamStatus(o.ProxyErr))
+		return false, false
+	}
+	log.Warn(plan.retryingMsg,
+		"model", o.Decision.Model,
+		"err", o.ProxyErr,
+		"upstream_status", providers.UpstreamStatus(o.ProxyErr))
+	o.EffortServed = subEffort
+	*o.RespSummary = translate.ResponseSummary{}
+	subscriptionErr := o.ProxyErr
+	o.WinnerIdx, o.ProxyErr = o.Dispatch(subCtx, FailoverInputs{
+		Writer:                 o.ContentSink,
+		Prelude:                o.PreludeBuf,
+		InitialDecision:        o.Decision,
+		Bindings:               subBindings,
+		Attempt:                subAttempt,
+		FlushErr:               o.FlushErrAsOpenAI,
+		DeferFlushOnExhaustion: o.CyberRetryViable || o.RescueArmed,
+		Purpose:                routeRes.DispatchPurpose(o.Surface),
+		Origin:                 routeRes.DispatchOrigin(o.Decision),
+	})
+	o.Bindings = subBindings
+	served = o.ProxyErr == nil
+	o.SubscriptionPoolFailure = o.Credentials.IsSubscriptionPoolError(o.ProxyErr)
+	*o.CyberRefusalSeen = *o.CyberRefusalSeen || providers.IsUpstreamCyberPolicyRefusal(o.ProxyErr)
+	if o.Credentials.CredentialRejectionStands(subscriptionErr, o.ProxyErr, plan.credentialRejected) {
+		o.ProxyErr = subscriptionErr
+		o.SubscriptionPoolFailure = false
+		o.FlushDeferredErr()
+	}
+	return true, served
+}
+
+func (o *ChatRescue) BaselineRescue(ctx context.Context) context.Context {
+	if o.baselineRescueDue() {
+		return o.dispatchBaseline(ctx)
+	}
+	if o.BaselineViable {
+		o.declineBaseline()
+	}
+	return ctx
+}
+
+func (o *ChatRescue) declineBaseline() {
+	if !o.CyberRetryViable && !o.CodexRetryViable && !o.ClaudeRetryViable && !o.RescueArmed && o.ProxyErr != nil && !o.PreludeBuf.Committed() {
+		o.FlushDeferredErr()
+	}
+}
+
+func (o *ChatRescue) dispatchBaseline(ctx context.Context) context.Context {
+	routeRes := o.RouteRes
+	target := o.prepareBaseline(ctx)
+	baselineMarker := o.Markers.WithFailureDetail(ctx, o.Markers.Baseline(ctx, o.BaselineModel))
+	baselineAttempt, buildErr := o.BuildAttempt(target.decision, target.opts, baselineMarker, target.fundingCtx)
+	baselineBindings := o.Routing.ResolveBindingsForDispatch(target.fundingCtx, target.decision)
+	if buildErr != nil || len(baselineBindings) == 0 {
+		o.Log.Error("Baseline failover: preparing the Anthropic retry failed; surfacing original error",
+			"err", buildErr, "binding_count", len(baselineBindings), "baseline_model", o.BaselineModel)
+		o.declineBaseline()
+		return ctx
+	}
+	ctx = o.startBaselineAttempt(ctx, target)
+	o.WinnerIdx, o.ProxyErr = o.Dispatch(target.fundingCtx, FailoverInputs{
+		Writer:                 o.ContentSink,
+		Prelude:                o.PreludeBuf,
+		InitialDecision:        target.decision,
+		Bindings:               baselineBindings,
+		Attempt:                baselineAttempt,
+		FlushErr:               o.FlushErrAsOpenAI,
+		DeferFlushOnExhaustion: true,
+		Purpose:                routeRes.DispatchPurpose(o.Surface),
+		Origin:                 routeRes.RescueOrigin(),
+	})
+	o.noteBaselineDispatched(target, baselineBindings)
+	o.Marker = baselineMarker
+	if o.ProxyErr != nil && !o.PreludeBuf.Committed() {
+		o.FlushDeferredErr()
+	}
+	return ctx
 }
 
 func (o *ChatRescue) CyberRetry(ctx context.Context) {
@@ -289,5 +336,5 @@ func (o *ChatRescue) Finish(ctx context.Context) {
 	o.FinalProvider = o.ServedProvider(o.Decision.Provider)
 	o.Decision.Provider = o.FinalProvider
 	o.FailoverUsed = o.FinalProvider != o.PrimaryProvider || o.CodexFailoverUsed || o.ClaudeFailoverUsed || o.SiblingFailoverUsed
-	o.FailoverAttempted = o.FailoverUsed || o.CodexRetryRan || o.ClaudeRetryRan || o.SiblingRescueRan
+	o.FailoverAttempted = o.FailoverUsed || o.CodexRetryRan || o.ClaudeRetryRan || o.BaselineAttempted || o.SiblingRescueRan
 }

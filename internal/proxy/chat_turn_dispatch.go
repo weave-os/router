@@ -260,11 +260,13 @@ func (t *chatTurnDispatch) dispatchAttempts(ctx, fundingCtx context.Context) (co
 	}
 	t.rescue.FlushErr = t.rescue.FlushErrAsOpenAI
 	t.rescue.ArmCyberRetry(ctx, t.strategy)
+	t.rescue.ArmBaseline(ctx, t.feats.Model)
 	t.rescue.ArmSubscriptionRetries(ctx)
 	ctx = t.rescue.ArmRescues(ctx)
 	t.rescue.HoldPrimary()
 	t.rescue.DispatchPrimary(ctx)
 	t.rescue.NotePrimaryFailure(ctx)
+	ctx = t.rescue.BaselineRescue(ctx)
 	t.rescue.CodexRetry(ctx)
 	t.rescue.ClaudeRetry(ctx)
 	t.rescue.CyberRetry(ctx)

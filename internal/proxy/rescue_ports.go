@@ -244,10 +244,6 @@ func (rescueFundingPort) PaidFallbackForbiddenOnProvider(ctx context.Context, pr
 	return paidFallbackForbiddenForModelOnProvider(ctx, provider, model)
 }
 
-func (rescueFundingPort) PaidCapacityUnfunded(ctx context.Context) bool {
-	return credentials.PaidCapacityUnfunded(ctx)
-}
-
 func (rescueOverflowPort) AsCompactionUnservable(turnType turntype.TurnType, decision router.Decision, err error) error {
 	return asCompactionUnservable(turnType, decision, err)
 }

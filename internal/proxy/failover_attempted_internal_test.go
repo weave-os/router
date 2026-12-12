@@ -30,7 +30,7 @@ func TestSubscriptionFailover_RecordsAttemptSeparatelyFromUse(t *testing.T) {
 		{name: "served failover", quotaExhausted: true, wantUsed: true, wantAttempted: true},
 		{name: "no failover needed"},
 	}
-	for _, in := range parityIngresses() {
+	for _, in := range parityRescueIngresses() {
 		for _, tc := range cases {
 			t.Run(in.name+"/"+tc.name, func(t *testing.T) {
 				upstream := &parityUpstream{okBody: in.upstreamOK(false)}

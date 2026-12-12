@@ -3,7 +3,6 @@ package dispatch
 import (
 	"context"
 	"net/http"
-	"slices"
 
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/flags"
@@ -28,9 +27,6 @@ type MessagesRescue struct {
 	FastServed           *bool
 	CrossFormat          *bool
 
-	BaselineModel             string
-	BaselineViable            bool
-	BaselineEligible          bool
 	SubscriptionRetryEligible bool
 	EarlyStopMode             flags.EarlyStopRedoMode
 	EarlyStopTarget           router.Decision
@@ -38,7 +34,6 @@ type MessagesRescue struct {
 	RequestedWindowPassed     bool
 
 	EarlyStopRedone               bool
-	BaselineFailoverUsed          bool
 	CapabilityRejected            bool
 	DeadArmRejected               bool
 	SubscriptionFailoverUsed      bool
@@ -47,29 +42,7 @@ type MessagesRescue struct {
 }
 
 func (m *MessagesRescue) ArmBaseline(ctx context.Context) {
-	env := m.Env
-	routeRes := m.RouteRes
-	feats := m.Feats
-	m.BaselineModel = m.Routing.BaselineFor(ctx, feats.Model)
-	baselineCatalog, baselineKnown := catalog.ByID(m.BaselineModel)
-	_, m.ExplicitRequestedModel = catalog.ByID(m.Request.RequestedModel)
-	_, anthropicExcluded := m.Routing.ExcludedProvidersForRequest(ctx)[providers.ProviderAnthropic]
-	baselineAllowed := m.Routing.ModelPermittedByAllowlist(ctx, m.BaselineModel) &&
-		m.Routing.ModelInRequestSubset(ctx, m.BaselineModel)
-	m.BaselineViable = !m.AgentShadowMode &&
-		!routeRes.CallerModelPassthrough &&
-		!m.Decision.UserForcedModel() &&
-		m.Routing.ShouldFailover(ctx) &&
-		!m.Funding.PaidFallbackForbidden(ctx, m.BaselineModel) &&
-		!anthropicExcluded &&
-		!m.Funding.WeaveCreditsCannotFund(ctx, providers.ProviderAnthropic) &&
-		baselineAllowed &&
-		m.Decision.Provider != providers.ProviderAnthropic &&
-		m.BaselineModel != m.Decision.Model &&
-		baselineKnown && baselineCatalog.PrimaryProvider() == providers.ProviderAnthropic &&
-		m.Routing.SiblingFitsContext(nil, m.BaselineModel, providers.ProviderAnthropic, m.OverflowEstimate, env.SignatureTokenSavings(), m.OutputReserve) &&
-		!slices.Contains(m.Overflow.ObservedOverflowModels(ctx), m.BaselineModel)
-	m.BaselineEligible = !routeRes.AuthoritativePerTurn && m.BaselineViable
+	m.armBaseline(ctx, m.Feats.Model, m.AgentShadowMode)
 }
 
 func (m *MessagesRescue) ArmSubscriptionRetry(ctx context.Context) {
@@ -262,10 +235,7 @@ func (m *MessagesRescue) Finish(ctx context.Context) {
 }
 
 func (m *MessagesRescue) BaselineRescue(ctx context.Context) context.Context {
-	preludeBuf := m.PreludeBuf
-	if m.ProxyErr != nil && !preludeBuf.Committed() &&
-		((m.BaselineEligible && (isRetryableDispatchFailure(m.ProxyErr) || providers.IsUpstreamModelNotFound(m.ProxyErr))) ||
-			(m.BaselineViable && (m.CapabilityRejected || translate.IsIntrinsicallyIncompatible(m.ProxyErr) || m.CrossBindingRejected))) {
+	if m.baselineRescueDue() {
 		ctx = m.DispatchBaseline(ctx)
 	} else if m.BaselineViable && !m.RescueArmed && m.ProxyErr != nil {
 		m.FlushDeferredErr()
@@ -275,68 +245,36 @@ func (m *MessagesRescue) BaselineRescue(ctx context.Context) context.Context {
 
 func (m *MessagesRescue) DispatchBaseline(ctx context.Context) context.Context {
 	r := m.HTTPRequest
-	log := m.Log
-	env := m.Env
 	routeRes := m.RouteRes
-	opts := m.Opts
-	preludeBuf := m.PreludeBuf
-	feats := m.Feats
-	baselineDecision := m.Decision
-	baselineDecision.Model = m.BaselineModel
-	baselineDecision.Provider = providers.ProviderAnthropic
-	baselineDecision.Effort = ""
-	baselineOpts, baselineEffort := m.Attempts.SwitchedOptions(ctx, opts, baselineDecision, routeRes.EscalateEffort)
-	baselineOpts.ModelSwitched = m.Routing.BaseModelOf(routeRes.PriorServedModel) != m.BaselineModel ||
-		routeRes.SessionEverSwitched
-	baselineCtx := m.Funding.PaidRescueContext(ctx, m.BaselineModel)
-	baselineSubExhausted := m.Credentials.ClaudeSubscriptionExhausted(ctx, r.Header)
-	if baselineSubExhausted {
-		baselineCtx = credentials.WithSuppressedClaudeSubscription(baselineCtx)
-	}
-	baselineCtx = m.Credentials.ResolveCredentials(baselineCtx, providers.ProviderAnthropic, m.BaselineModel, r.Header)
-	baselineOpts.FastMode = m.Attempts.FastMode(baselineCtx, m.BaselineModel, providers.ProviderAnthropic)
-	baselinePrep, baselineEmitErr := env.PrepareAnthropic(r.Header, baselineOpts)
+	target := m.prepareBaseline(ctx)
+	baselinePrep, baselineEmitErr := m.Env.PrepareAnthropic(r.Header, target.opts)
 	if baselineEmitErr != nil {
-		log.Error("Baseline failover: emit Anthropic body failed; surfacing original error", "err", baselineEmitErr, "baseline_model", m.BaselineModel)
+		m.Log.Error("Baseline failover: emit Anthropic body failed; surfacing original error", "err", baselineEmitErr, "baseline_model", m.BaselineModel)
 		if !m.RescueArmed {
 			m.FlushDeferredErr()
 		}
-	} else {
-		log.Warn("Baseline failover: retrying requested model on Anthropic",
-			"failed_model", m.Decision.Model,
-			"failed_provider", m.PrimaryProvider,
-			"baseline_model", m.BaselineModel,
-			"err", m.ProxyErr)
-		if baselineSubExhausted {
-			ctx = credentials.WithSuppressedClaudeSubscription(ctx)
-		}
-		m.EffortServed = baselineEffort
-		baselineBindings := m.Routing.ResolveBindingsForDispatch(baselineCtx, baselineDecision)
-		baselineMarker := m.Markers.WithFailureDetail(ctx, m.Markers.Baseline(ctx, m.BaselineModel))
-		baselineNotice := m.Markers.ClaudeNotice(ctx, baselineOpts.TargetModel, baselineMarker)
-		baselineNotice = m.Funding.AddRoutingFundingSource(baselineCtx, providers.ProviderAnthropic, baselineOpts.TargetModel, baselineNotice)
-		baselineAttempt := m.AnthropicTierAttempt(baselineOpts, baselinePrep, baselineNotice)
-		*m.FastServed = baselineOpts.FastMode
-		*m.CrossFormat = false
-		*m.RespSummary = translate.ResponseSummary{}
-		*m.ReqStats = providers.RequestMutationStats{}
-		m.Render.LogUpstreamBody(log, routeRes.SessionKey, baselineDecision, feats, baselinePrep.Body)
-		m.WinnerIdx, m.ProxyErr = m.Dispatch(baselineCtx, FailoverInputs{
-			Writer:          m.ContentSink,
-			Prelude:         preludeBuf,
-			InitialDecision: baselineDecision,
-			Bindings:        baselineBindings,
-			Attempt:         baselineAttempt,
-			FlushErr:        m.FlushErrAsAnthropic,
-			Purpose:         routeRes.DispatchPurpose(inference.PurposeAnthropicMessages),
-			Origin:          routeRes.RescueOrigin(),
-		})
-		m.SubscriptionPoolFailure = m.Credentials.IsSubscriptionPoolError(m.ProxyErr)
-		m.Decision = baselineDecision
-		m.Bindings = baselineBindings
-		m.BaselineAttempted = true
-		m.BaselineFailoverUsed = m.ProxyErr == nil
+		return ctx
 	}
+	ctx = m.startBaselineAttempt(ctx, target)
+	baselineBindings := m.Routing.ResolveBindingsForDispatch(target.fundingCtx, target.decision)
+	baselineMarker := m.Markers.WithFailureDetail(ctx, m.Markers.Baseline(ctx, m.BaselineModel))
+	baselineNotice := m.Markers.ClaudeNotice(ctx, target.opts.TargetModel, baselineMarker)
+	baselineNotice = m.Funding.AddRoutingFundingSource(target.fundingCtx, providers.ProviderAnthropic, target.opts.TargetModel, baselineNotice)
+	baselineAttempt := m.AnthropicTierAttempt(target.opts, baselinePrep, baselineNotice)
+	*m.FastServed = target.opts.FastMode
+	*m.CrossFormat = false
+	m.Render.LogUpstreamBody(m.Log, routeRes.SessionKey, target.decision, m.Feats, baselinePrep.Body)
+	m.WinnerIdx, m.ProxyErr = m.Dispatch(target.fundingCtx, FailoverInputs{
+		Writer:          m.ContentSink,
+		Prelude:         m.PreludeBuf,
+		InitialDecision: target.decision,
+		Bindings:        baselineBindings,
+		Attempt:         baselineAttempt,
+		FlushErr:        m.FlushErrAsAnthropic,
+		Purpose:         routeRes.DispatchPurpose(inference.PurposeAnthropicMessages),
+		Origin:          routeRes.RescueOrigin(),
+	})
+	m.noteBaselineDispatched(target, baselineBindings)
 	return ctx
 }
 
