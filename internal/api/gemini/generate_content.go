@@ -143,15 +143,15 @@ func geminiErrorStatus(cls ingress.DispatchErrorClass) string {
 	switch cls.Kind {
 	case ingress.DispatchErrorNotImplemented:
 		return "UNIMPLEMENTED"
-	case ingress.DispatchErrorProviderNotConfigured:
+	case ingress.DispatchErrorProviderNotConfigured, ingress.DispatchErrorNoEligibleProvider:
 		return "FAILED_PRECONDITION"
-	case ingress.DispatchErrorRequestNotJSONObject, ingress.DispatchErrorContextWindowExceeded:
+	}
+	switch {
+	case cls.Kind.IsClientError():
 		return "INVALID_ARGUMENT"
-	case ingress.DispatchErrorNoEligibleProvider:
-		return "FAILED_PRECONDITION"
-	case ingress.DispatchErrorInvalidRoutingKnobs, ingress.DispatchErrorPlanOverrideRejected:
-		return "INVALID_ARGUMENT"
-	case ingress.DispatchErrorHMMUnavailable, ingress.DispatchErrorDecisionModelUnavailable, ingress.DispatchErrorPolicyUnavailable, ingress.DispatchErrorClusterUnavailable, ingress.DispatchErrorPlanUnresolvable:
+	case cls.Status == http.StatusTooManyRequests:
+		return "RESOURCE_EXHAUSTED"
+	case cls.Status == http.StatusServiceUnavailable:
 		return "UNAVAILABLE"
 	default:
 		return "UPSTREAM_ERROR"
