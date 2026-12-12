@@ -60,12 +60,12 @@ func (e *RequestEnvelope) PrepareGemini(_ http.Header, opts EmitOptions) (provid
 	}
 
 	var stats providers.RequestMutationStats
-	jw := newJSONWriterWithCap(len(e.body))
-	jw.Obj()
+	var jw *jsonWriter
 	switch e.format {
 	case FormatOpenAI:
 		stats.GeminiValidatedToolMode = !opts.DowngradeGeminiValidatedToAuto &&
 			geminiEmitsValidatedToolMode(e.body, opts.TargetModel, FormatOpenAI)
+		jw = newJSONObjectWriterWithCap(len(e.body))
 		if err := writeGeminiFromOpenAI(jw, e.body, opts); err != nil {
 			return providers.PreparedRequest{}, err
 		}
@@ -82,6 +82,7 @@ func (e *RequestEnvelope) PrepareGemini(_ http.Header, opts EmitOptions) (provid
 		}
 		stats.GeminiValidatedToolMode = !opts.DowngradeGeminiValidatedToAuto &&
 			geminiEmitsValidatedToolMode(filtered, opts.TargetModel, FormatAnthropic)
+		jw = newJSONObjectWriterWithCap(len(filtered))
 		if err := writeGeminiFromAnthropic(jw, filtered, opts); err != nil {
 			return providers.PreparedRequest{}, err
 		}
@@ -89,13 +90,11 @@ func (e *RequestEnvelope) PrepareGemini(_ http.Header, opts EmitOptions) (provid
 		return providers.PreparedRequest{}, fmt.Errorf("unsupported source format for Gemini emit: %d", e.format)
 	}
 	jw.EndObj()
-	body := jw.Bytes()
-
 	headers := make(http.Header)
 	if e.Stream() {
 		headers.Set(GeminiStreamHintHeader, "true")
 	}
-	return providers.PreparedRequest{Body: body, Headers: headers, Stats: stats}, nil
+	return providers.PreparedRequest{Body: jw.Bytes(), Headers: headers, Stats: stats}, nil
 }
 
 const GeminiStreamHintHeader = "X-Router-Gemini-Stream"

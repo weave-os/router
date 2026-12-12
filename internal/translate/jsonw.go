@@ -15,11 +15,14 @@ type jsonWriter struct {
 	afterKey    bool
 }
 
+const maxInitialJSONCapacity = 64 << 10
+
 func newJSONWriter() *jsonWriter {
 	return newJSONWriterWithCap(0)
 }
 
 func newJSONWriterWithCap(capHint int) *jsonWriter {
+	capHint = min(capHint, maxInitialJSONCapacity)
 	w := &jsonWriter{}
 	if capHint > len(w.inlineBuf) {
 		w.buf = make([]byte, 0, capHint)
@@ -28,6 +31,12 @@ func newJSONWriterWithCap(capHint int) *jsonWriter {
 	}
 	w.inlineFirst[0] = true
 	w.first = w.inlineFirst[:1]
+	return w
+}
+
+func newJSONObjectWriterWithCap(capHint int) *jsonWriter {
+	w := newJSONWriterWithCap(capHint)
+	w.Obj()
 	return w
 }
 

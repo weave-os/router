@@ -1,6 +1,7 @@
 package translate
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -241,4 +242,48 @@ func TestJSONWriter_ExactBytesOnEscapedContent(t *testing.T) {
 		"\"truncated\":\"\ufffd\ufffd\"" +
 		"}"
 	assert.Equal(t, want, string(w.Bytes()))
+}
+
+func TestNewJSONWriterWithCap_CapsLargeHint(t *testing.T) {
+	w := newJSONWriterWithCap(32 << 20)
+	require.Nil(t, w.Bytes())
+
+	w.Obj()
+	w.Key("k")
+	w.Str("v")
+	w.EndObj()
+
+	require.Equal(t, `{"k":"v"}`, string(w.Bytes()))
+	assert.Equal(t, maxInitialJSONCapacity, cap(w.buf))
+}
+
+func TestBuildAnthropicFromOpenAI_CapsBufferWhenToolsDropped(t *testing.T) {
+	bigDesc := strings.Repeat("x", 256<<10)
+	raw := []byte(`{"model":"gpt-5","messages":[{"role":"user","content":"hi"}],"tool_choice":"none","tools":[{"type":"function","function":{"name":"lookup","description":"` + bigDesc + `","parameters":{"type":"object"}}}]}`)
+	require.Greater(t, len(raw), 256<<10)
+
+	env, err := ParseOpenAI(raw)
+	require.NoError(t, err)
+
+	out := env.buildAnthropicFromOpenAI(EmitOptions{TargetModel: "claude-sonnet-4-5"})
+	require.True(t, json.Valid(out))
+	assert.NotContains(t, string(out), `"tools"`)
+	assert.Less(t, len(out), 4<<10)
+	assert.LessOrEqual(t, cap(out), maxInitialJSONCapacity)
+}
+
+func TestPrepareGemini_AnthropicWriterSizedAfterToolFiltering(t *testing.T) {
+	bigDomain := strings.Repeat("a", 128<<10)
+	raw := []byte(`{"model":"claude-sonnet-4-5","max_tokens":64,"messages":[{"role":"user","content":"hi"}],"tools":[{"type":"web_search_20250305","name":"web_search","allowed_domains":["` + bigDomain + `"]}]}`)
+	require.Greater(t, len(raw), 128<<10)
+
+	env, err := ParseAnthropic(raw)
+	require.NoError(t, err)
+
+	prep, err := env.PrepareGemini(nil, EmitOptions{TargetModel: "gemini-2.5-pro"})
+	require.NoError(t, err)
+	require.True(t, json.Valid(prep.Body))
+	assert.Equal(t, 1, prep.Stats.ServerToolsStripped)
+	assert.Less(t, len(prep.Body), 1<<10)
+	assert.Less(t, cap(prep.Body), 4<<10)
 }
