@@ -71,8 +71,9 @@ func TestVerifyAPIKeyReportsFirstUseOnceIncludingCacheHits(t *testing.T) {
 		_, _, _, _, err = svc.VerifyAPIKey(context.Background(), "rk_first")
 		require.NoError(t, err)
 	}
-	require.Eventually(t, func() bool { return len(keys.markUsedSnapshot()) == 4 }, time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return len(keys.markUsedSnapshot()) == 1 }, time.Second, time.Millisecond)
 	require.Never(t, func() bool { return len(recorder.harnessEvents()) != 1 }, 50*time.Millisecond, time.Millisecond)
+	require.Empty(t, keys.refreshedSnapshot(), "cache hits inside the coalescing window must not re-send a usage update")
 	require.Equal(t, want, recorder.harnessEvents())
 }
 

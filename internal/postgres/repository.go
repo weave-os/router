@@ -472,6 +472,14 @@ func (r *apiKeyRepo) ReleaseFirstRoutedPrompt(ctx context.Context, id string) er
 	return dbbudget.Queries(r.tx).ReleaseModelRouterAPIKeyFirstRoutedPrompt(ctx, parsed)
 }
 
+func (r *apiKeyRepo) RefreshLastUsed(ctx context.Context, id string) error {
+	parsed, err := uuid.Parse(id)
+	if err != nil {
+		return err
+	}
+	return dbbudget.Queries(r.tx).RefreshModelRouterAPIKeyLastUsed(ctx, parsed)
+}
+
 func (r *apiKeyRepo) SoftDelete(ctx context.Context, installationID, id string) (int64, error) {
 	installationUUID, err := uuid.Parse(installationID)
 	if err != nil {

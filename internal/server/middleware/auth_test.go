@@ -99,6 +99,10 @@ func (f *fakeAPIKeyRepository) MarkUsed(ctx context.Context, id string) (bool, e
 	return true, nil
 }
 
+func (f *fakeAPIKeyRepository) RefreshLastUsed(context.Context, string) error {
+	return nil
+}
+
 func (f *fakeAPIKeyRepository) SoftDelete(ctx context.Context, installationID, id string) (int64, error) {
 	return 0, errors.New("not used")
 }

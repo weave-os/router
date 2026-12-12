@@ -63,6 +63,8 @@ func (r *statefulAPIKeyRepo) ListForInstallation(_ context.Context, installation
 
 func (r *statefulAPIKeyRepo) MarkUsed(context.Context, string) (bool, error) { return false, nil }
 
+func (r *statefulAPIKeyRepo) RefreshLastUsed(context.Context, string) error { return nil }
+
 func (r *statefulAPIKeyRepo) SoftDelete(_ context.Context, installationID, id string) (int64, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -148,6 +150,9 @@ func (r *listHoldRepo) ListForInstallation(ctx context.Context, installationID s
 func (r *listHoldRepo) MarkUsed(ctx context.Context, id string) (bool, error) {
 	return r.inner.MarkUsed(ctx, id)
 }
+func (r *listHoldRepo) RefreshLastUsed(ctx context.Context, id string) error {
+	return r.inner.RefreshLastUsed(ctx, id)
+}
 func (r *listHoldRepo) SoftDelete(ctx context.Context, installationID, id string) (int64, error) {
 	return r.inner.SoftDelete(ctx, installationID, id)
 }
@@ -177,6 +182,9 @@ func (r *signalListRepo) ListForInstallation(ctx context.Context, installationID
 }
 func (r *signalListRepo) MarkUsed(ctx context.Context, id string) (bool, error) {
 	return r.inner.MarkUsed(ctx, id)
+}
+func (r *signalListRepo) RefreshLastUsed(ctx context.Context, id string) error {
+	return r.inner.RefreshLastUsed(ctx, id)
 }
 func (r *signalListRepo) SoftDelete(ctx context.Context, installationID, id string) (int64, error) {
 	return r.inner.SoftDelete(ctx, installationID, id)

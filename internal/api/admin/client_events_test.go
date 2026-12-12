@@ -33,6 +33,8 @@ func (clientEventKeyRepo) GetActiveByHashWithInstallation(_ context.Context, has
 
 func (clientEventKeyRepo) MarkUsed(context.Context, string) (bool, error) { return false, nil }
 
+func (clientEventKeyRepo) RefreshLastUsed(context.Context, string) error { return nil }
+
 type clientEventInstallationRepo struct{ auth.InstallationRepository }
 
 func (clientEventInstallationRepo) MarkFirstRequestServed(context.Context, string) error { return nil }

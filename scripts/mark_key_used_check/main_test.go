@@ -7,11 +7,13 @@ import (
 	"context"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
 	"weave-os/router/internal/auth"
@@ -114,4 +116,88 @@ func TestMarkUsedSerializesFirstUseAndCoalescesLastUse(t *testing.T) {
 	firstUse, err := root.APIKeys.MarkUsed(ctx, uuid.NewString())
 	require.NoError(t, err)
 	require.False(t, firstUse, "missing keys must not report first use")
+}
+
+type countingDBTX struct {
+	inner   *pgx.Conn
+	execs   atomic.Int64
+	queries atomic.Int64
+}
+
+func (c *countingDBTX) Exec(ctx context.Context, query string, args ...any) (pgconn.CommandTag, error) {
+	c.execs.Add(1)
+	return c.inner.Exec(ctx, query, args...)
+}
+
+func (c *countingDBTX) Query(ctx context.Context, query string, args ...any) (pgx.Rows, error) {
+	c.queries.Add(1)
+	return c.inner.Query(ctx, query, args...)
+}
+
+func (c *countingDBTX) QueryRow(ctx context.Context, query string, args ...any) pgx.Row {
+	c.queries.Add(1)
+	return c.inner.QueryRow(ctx, query, args...)
+}
+
+func (c *countingDBTX) total() int64 {
+	return c.execs.Load() + c.queries.Load()
+}
+
+func TestVerifyAPIKeyWarmCacheHitIssuesNoUsageQueries(t *testing.T) {
+	dsn := os.Getenv("ROUTER_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("ROUTER_TEST_DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	conn, err := pgx.Connect(ctx, dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, conn.Close(context.Background())) })
+	counting := &countingDBTX{inner: conn}
+	repo := postgres.NewRepository(counting, auth.NoOpEncryptor{})
+
+	installation, err := repo.Installations.Create(ctx, auth.CreateInstallationParams{
+		ExternalID: uuid.NewString(), Name: "warm-cache-regression",
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		require.NoError(t, repo.Installations.SoftDelete(context.Background(), installation.ExternalID, installation.ID))
+	})
+
+	rawToken := "rk_" + uuid.NewString()
+	keyHash, keyPrefix, keySuffix := auth.APITokenFingerprint(rawToken)
+	key, err := repo.APIKeys.Create(ctx, auth.CreateAPIKeyParams{
+		InstallationID: installation.ID, ExternalID: uuid.NewString(),
+		KeyPrefix: keyPrefix, KeyHash: keyHash, KeySuffix: keySuffix, Scope: auth.ScopeRouting,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, err := repo.APIKeys.SoftDelete(context.Background(), installation.ID, key.ID)
+		require.NoError(t, err)
+	})
+
+	svc := auth.NewService(
+		repo.Installations,
+		repo.APIKeys,
+		nil,
+		nil,
+		auth.NewLRUAPIKeyCache(16, 16, time.Minute, time.Minute),
+		nil,
+		time.Now,
+	)
+
+	_, _, _, _, err = svc.VerifyAPIKey(ctx, rawToken)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return counting.total() >= 3 }, 5*time.Second, 10*time.Millisecond,
+		"the cold verification must read the key and record first use plus the installation's first served request")
+	baseline := counting.total()
+
+	for range 5 {
+		_, _, _, _, err = svc.VerifyAPIKey(ctx, rawToken)
+		require.NoError(t, err)
+	}
+
+	require.Never(t, func() bool { return counting.total() != baseline }, 500*time.Millisecond, 10*time.Millisecond,
+		"a warm cache hit must not send a usage update")
 }

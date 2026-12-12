@@ -27,6 +27,8 @@ func (r validateKeyRepo) GetActiveByHashWithInstallation(context.Context, string
 
 func (validateKeyRepo) MarkUsed(context.Context, string) (bool, error) { return false, nil }
 
+func (validateKeyRepo) RefreshLastUsed(context.Context, string) error { return nil }
+
 type validateInstallationRepo struct{ auth.InstallationRepository }
 
 func (validateInstallationRepo) MarkFirstRequestServed(context.Context, string) error { return nil }

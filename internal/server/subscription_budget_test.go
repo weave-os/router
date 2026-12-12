@@ -21,6 +21,7 @@ func (subscriptionBudgetKeys) GetActiveByHashWithInstallation(context.Context, s
 	return &auth.APIKey{ID: "key", InstallationID: "installation", CredentialSubjectID: "subject", Scope: auth.ScopeRouting}, &auth.Installation{ID: "installation", ExternalID: "synthetic-installation"}, nil
 }
 func (subscriptionBudgetKeys) MarkUsed(context.Context, string) (bool, error) { return false, nil }
+func (subscriptionBudgetKeys) RefreshLastUsed(context.Context, string) error  { return nil }
 
 type subscriptionBudgetOwners struct{}
 

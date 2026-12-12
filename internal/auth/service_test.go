@@ -31,8 +31,17 @@ type fakeAPIKeyRepository struct {
 	markUsedPanic bool
 	markUsedErr   error
 
-	mu       sync.Mutex
-	markUsed []string
+	mu        sync.Mutex
+	markUsed  []string
+	refreshed []string
+}
+
+func (f *fakeAPIKeyRepository) refreshedSnapshot() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]string, len(f.refreshed))
+	copy(out, f.refreshed)
+	return out
 }
 
 func (f *fakeAPIKeyRepository) markUsedSnapshot() []string {
@@ -99,6 +108,19 @@ func (f *fakeAPIKeyRepository) MarkUsed(ctx context.Context, id string) (bool, e
 	}
 	f.markUsed = append(f.markUsed, id)
 	return firstUse, nil
+}
+
+func (f *fakeAPIKeyRepository) RefreshLastUsed(ctx context.Context, id string) error {
+	if f.markUsedPanic {
+		panic("boom: refresh last used")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.markUsedErr != nil {
+		return f.markUsedErr
+	}
+	f.refreshed = append(f.refreshed, id)
+	return nil
 }
 
 func (f *fakeAPIKeyRepository) SoftDelete(ctx context.Context, installationID, id string) (int64, error) {

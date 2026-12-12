@@ -42,6 +42,10 @@ func (*tracingAPIKeyRepository) MarkUsed(context.Context, string) (bool, error) 
 	return false, errors.New("not used")
 }
 
+func (*tracingAPIKeyRepository) RefreshLastUsed(context.Context, string) error {
+	return errors.New("not used")
+}
+
 func (*tracingAPIKeyRepository) SoftDelete(context.Context, string, string) (int64, error) {
 	return 0, errors.New("not used")
 }

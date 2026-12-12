@@ -202,6 +202,10 @@ func (r *holdingAPIKeyRepo) MarkUsed(ctx context.Context, id string) (bool, erro
 	return r.inner.MarkUsed(ctx, id)
 }
 
+func (r *holdingAPIKeyRepo) RefreshLastUsed(ctx context.Context, id string) error {
+	return r.inner.RefreshLastUsed(ctx, id)
+}
+
 func (r *holdingAPIKeyRepo) SoftDelete(ctx context.Context, installationID, id string) (int64, error) {
 	return r.inner.SoftDelete(ctx, installationID, id)
 }

@@ -70,6 +70,8 @@ func (f *fakeAPIKeyRepository) ListForInstallation(_ context.Context, installati
 
 func (f *fakeAPIKeyRepository) MarkUsed(context.Context, string) (bool, error) { return false, nil }
 
+func (f *fakeAPIKeyRepository) RefreshLastUsed(context.Context, string) error { return nil }
+
 func (f *fakeAPIKeyRepository) SoftDelete(_ context.Context, installationID, id string) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

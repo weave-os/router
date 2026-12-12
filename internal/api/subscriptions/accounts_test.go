@@ -33,6 +33,8 @@ func (r keyRepo) GetActiveByHashWithInstallation(context.Context, string) (*auth
 
 func (keyRepo) MarkUsed(context.Context, string) (bool, error) { return false, nil }
 
+func (keyRepo) RefreshLastUsed(context.Context, string) error { return nil }
+
 type installationRepo struct{ auth.InstallationRepository }
 
 func (installationRepo) MarkFirstRequestServed(context.Context, string) error { return nil }
