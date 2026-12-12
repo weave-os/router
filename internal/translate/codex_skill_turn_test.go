@@ -260,3 +260,53 @@ func TestStripThenExtract_HookContextDoesNotEatTheFeedbackDirective(t *testing.T
 	assert.Equal(t, "down", res.Rating)
 	assert.Equal(t, "too slow on this one", res.Feedback)
 }
+
+const availableSkillsCatalog = "<available_skills>\n<skill>\n<name>example</name>\n</skill>\n</available_skills>"
+
+func TestExtractForceModelCommand_AvailableSkillsCatalogFollowsDirective(t *testing.T) {
+	env := codexEnvelope(t,
+		codexUserItem("<system_info>workspace</system_info>"),
+		codexUserItem("/fm astra\nfix the bug"),
+		codexUserItem(availableSkillsCatalog),
+	)
+	res, found := env.ExtractForceModelCommand()
+	require.True(t, found, "trailing <available_skills> catalog must not hide a turn-1 directive")
+	assert.Equal(t, "astra", res.Model)
+	assert.False(t, res.FromToolResult)
+}
+
+func TestExtractForceModelCommand_AvailableSkillsCatalogDoesNotRevivePriorTurn(t *testing.T) {
+	env := codexEnvelope(t,
+		codexUserItem("/fm astra"),
+		codexAssistantItem("pinned"),
+		codexUserItem(availableSkillsCatalog),
+	)
+	_, found := env.ExtractForceModelCommand()
+	assert.False(t, found, "trailing <available_skills> catalog must not reach back past an assistant turn")
+}
+
+func TestStripHistoricalCommands_PreservesAvailableSkillsCatalog(t *testing.T) {
+	body, err := json.Marshal(map[string]any{
+		"model": "gpt-5.6-sol",
+		"input": []any{
+			codexUserItem("/fm astra\nhello"),
+			codexUserItem(availableSkillsCatalog),
+			codexAssistantItem("hi"),
+			codexUserItem("follow up"),
+		},
+	})
+	require.NoError(t, err)
+	out, err := translate.StripHistoricalCommandsFromResponsesInput(body)
+	require.NoError(t, err)
+	var decoded struct {
+		Input []struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"input"`
+	}
+	require.NoError(t, json.Unmarshal(out, &decoded))
+	require.Len(t, decoded.Input, 4)
+	assert.Equal(t, "hello", decoded.Input[0].Content[0].Text)
+	assert.Equal(t, availableSkillsCatalog, decoded.Input[1].Content[0].Text, "skills catalog must be preserved when stripping historical directives")
+}

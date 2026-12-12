@@ -53,7 +53,7 @@ func (e *RequestEnvelope) StripHistoricalCommands() (int, error) {
 			dropAttachment = isInstructionMessage(msg)
 		}
 		role := msg.Get("role").String()
-		if role == "user" && !isSkillAttachment(messages, i) && classifyLastMessageGJSON(role, msg.Get("content")) == "user_prompt" {
+		if role == "user" && !isTrailingSkillMetadata(messages, i) && classifyLastMessageGJSON(role, msg.Get("content")) == "user_prompt" {
 			skillExec.path = ""
 		}
 		raw, edited, keep, err := stripHistoricalSkillToolMessage(msg, &skillExec)
@@ -71,7 +71,7 @@ func (e *RequestEnvelope) StripHistoricalCommands() (int, error) {
 			changed++
 			continue
 		}
-		if role != "user" || i == lastUserIdx || isSkillAttachment(messages, i) {
+		if role != "user" || i == lastUserIdx || isTrailingSkillMetadata(messages, i) {
 			keptUser = keptUser || role == "user"
 			rebuilt = append(rebuilt, msg.Raw)
 			continue
@@ -102,7 +102,7 @@ func (e *RequestEnvelope) StripHistoricalCommands() (int, error) {
 
 func trailingUserTurnIndex(messages []gjson.Result, isUser func(gjson.Result) bool) int {
 	for i := len(messages) - 1; i >= 0; i-- {
-		if !isUser(messages[i]) || isSkillAttachment(messages, i) {
+		if !isUser(messages[i]) || isTrailingSkillMetadata(messages, i) {
 			continue
 		}
 		return i
@@ -302,7 +302,7 @@ func StripHistoricalCommandsFromResponsesInput(body []byte) ([]byte, error) {
 			}
 			dropAttachment = isInstructionMessage(item)
 		}
-		if responsesUserMessage(item) && !isSkillAttachment(items, i) {
+		if responsesUserMessage(item) && !isTrailingSkillMetadata(items, i) {
 			skillExec.path = ""
 		}
 		itemType := item.Get("type").Str
@@ -318,7 +318,7 @@ func StripHistoricalCommandsFromResponsesInput(body []byte) ([]byte, error) {
 				continue
 			}
 		}
-		if !responsesUserMessage(item) || i == lastUserIdx || isSkillAttachment(items, i) {
+		if !responsesUserMessage(item) || i == lastUserIdx || isTrailingSkillMetadata(items, i) {
 			rebuilt = append(rebuilt, item.Raw)
 			continue
 		}
