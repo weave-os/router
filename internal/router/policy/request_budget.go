@@ -15,11 +15,14 @@ func requiredContextTokens(req router.Request) int {
 	return max(req.EstimatedInputTokens, 0) + expectedOutputTokens(req)
 }
 
-func exceedsContextWindow(req router.Request, catalogID string, contextWindow int) bool {
+func exceedsContextWindow(req router.Request, catalogID string, model catalog.Model) bool {
+	if model.ExceedsInputLimit(req.EstimatedInputTokens) {
+		return true
+	}
 	if _, admitted := req.Candidates.OverflowAdmittedModels[catalogID]; admitted {
 		return false
 	}
-	return requiredContextTokens(req) > contextWindow
+	return requiredContextTokens(req) > model.ContextWindowOrDefault()
 }
 
 func expectedOutputTokens(req router.Request) int {
