@@ -78,6 +78,37 @@ func TestSubscriptionSkipsTaskDecision(t *testing.T) {
 	require.Equal(t, [][]decisionmodel.QuestionID{{decisionmodel.QuestionCallComplexity}}, classifier.asked)
 }
 
+func TestSubscriptionDoesNotFixSessionTaskComplexity(t *testing.T) {
+	classifier := &scriptedClassifier{answers: map[decisionmodel.QuestionID]decisionmodel.Choice{decisionmodel.QuestionTaskComplexity: decisionmodel.ChoiceLow, decisionmodel.QuestionCallComplexity: decisionmodel.ChoiceHigh}}
+	routing := decisionmodel.New(classifier)
+	subscribed := request("", 1)
+	subscribed.SubscriptionProviders = map[string]struct{}{providers.ProviderAnthropic: {}}
+	decision, err := routing.Route(context.Background(), subscribed)
+	require.NoError(t, err)
+	require.Equal(t, "claude-opus-4-8", decision.Model)
+	// The subscription dropped out (plan spent), so the task must be judged on its own.
+	decision, err = routing.Route(context.Background(), request("", 2))
+	require.NoError(t, err)
+	require.Equal(t, "z-ai/glm-5.3", decision.Model)
+	require.Equal(t, [][]decisionmodel.QuestionID{{decisionmodel.QuestionCallComplexity}, {decisionmodel.QuestionCallComplexity, decisionmodel.QuestionTaskComplexity}}, classifier.asked)
+}
+
+func TestEscalatedSubscriptionSessionSkipsTaskDecisionAfterSubscriptionDrops(t *testing.T) {
+	classifier := &scriptedClassifier{answers: map[decisionmodel.QuestionID]decisionmodel.Choice{decisionmodel.QuestionCallComplexity: decisionmodel.ChoiceLow, decisionmodel.QuestionEscalate: decisionmodel.ChoiceYes}}
+	routing := decisionmodel.New(classifier)
+	for calls := 1; calls <= 4; calls++ {
+		req := request("", calls)
+		req.SubscriptionProviders = map[string]struct{}{providers.ProviderAnthropic: {}}
+		_, err := routing.Route(context.Background(), req)
+		require.NoError(t, err)
+	}
+	require.Len(t, classifier.asked, 4)
+	decision, err := routing.Route(context.Background(), request("", 5))
+	require.NoError(t, err)
+	require.Equal(t, "claude-opus-4-8", decision.Model)
+	require.Len(t, classifier.asked, 4, "escalated sessions need no further judging")
+}
+
 func TestTaskComplexityIsAskedOncePerSession(t *testing.T) {
 	classifier := &scriptedClassifier{answers: map[decisionmodel.QuestionID]decisionmodel.Choice{decisionmodel.QuestionTaskComplexity: decisionmodel.ChoiceLow, decisionmodel.QuestionCallComplexity: decisionmodel.ChoiceLow}}
 	routing := decisionmodel.New(classifier)
