@@ -305,11 +305,10 @@ func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispat
 			if !ok {
 				return -1, overflowOver(includedOverflow, includedFailure, includedFailureOr(includedFailure, err))
 			}
-			target = fallback
+			target, hasFixedTarget = fallback, true
 		}
 	}
-	observability.FromContext(ctx).Info("Included subscription targets unavailable; using exhausted model set", "model", target.Model, "provider", target.Provider)
-	return s.dispatchSubscriptionStateTarget(paidCtx, in, target, false)
+	return dispatchPaidLaneTarget(ctx, paidCtx, s, paidReq.EnabledProviders, in, target, hasFixedTarget)
 }
 
 func includedFailureOr(includedFailure, paidErr error) error {
