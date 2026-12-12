@@ -48,7 +48,7 @@ func geminiEndsWithUserPrompt(body []byte) bool {
 			return sawTypedText
 		}
 		for _, part := range contents[i].Get("parts").Array() {
-			if part.Get("functionResponse").Exists() {
+			if _, ok := geminiResponsePart(part); ok {
 				return false
 			}
 			if !isOnlyKnownInjectedText(part.Get("text").String()) {

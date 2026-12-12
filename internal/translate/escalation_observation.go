@@ -185,11 +185,12 @@ func (e *RequestEnvelope) EscalationObservation() (EscalationObservation, error)
 			if err != nil {
 				return observation, err
 			}
-			blocks, hasOmittedMedia, err := escalationGeminiBlocks(message.Get("parts"))
+			parts := message.Get("parts")
+			blocks, hasOmittedMedia, err := escalationGeminiBlocks(parts)
 			if err != nil {
 				return observation, err
 			}
-			observation.Messages = append(observation.Messages, EscalationMessage{Role: role, Blocks: blocks, HasOmittedMedia: hasOmittedMedia})
+			observation.Messages = append(observation.Messages, EscalationMessage{Role: escalationGeminiMessageRole(role, parts), Blocks: blocks, HasOmittedMedia: hasOmittedMedia})
 		}
 	default:
 		return observation, fmt.Errorf("unsupported escalation request format %d", e.format)
@@ -351,6 +352,16 @@ func escalationContentBlocks(content gjson.Result) ([]EscalationBlock, bool, err
 		}
 	}
 	return blocks, hasOmittedMedia, nil
+}
+
+func escalationGeminiMessageRole(role EscalationRole, parts gjson.Result) EscalationRole {
+	if role != EscalationRoleAssistant {
+		return role
+	}
+	if geminiToolResultTurn(parts) {
+		return EscalationRoleTool
+	}
+	return role
 }
 
 func escalationGeminiBlocks(parts gjson.Result) ([]EscalationBlock, bool, error) {
