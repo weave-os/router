@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
@@ -24,6 +25,82 @@ func TestReadCapped_TruncatesAndDrainsRest(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, strings.Repeat("a", 10), string(prefix))
 	assert.EqualValues(t, 20, total)
+}
+
+// stallAfterPrefixReader returns prefix on the first Read, then blocks until
+// ctx is done and returns afterErr, or ctx's error when afterErr is nil.
+type stallAfterPrefixReader struct {
+	ctx      context.Context
+	prefix   string
+	sent     bool
+	afterErr error
+}
+
+func (r *stallAfterPrefixReader) Read(p []byte) (int, error) {
+	if !r.sent {
+		r.sent = true
+		return copy(p, r.prefix), nil
+	}
+	<-r.ctx.Done()
+	if r.afterErr != nil {
+		return 0, r.afterErr
+	}
+	return 0, r.ctx.Err()
+}
+
+func TestReadCappedIdle_StalledBodyReturnsBytesSoFar(t *testing.T) {
+	// A cancelled read may surface as io.EOF; the stall must still be reported.
+	for name, afterErr := range map[string]error{"context error": nil, "io.EOF": io.EOF} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancelCause(context.Background())
+			defer cancel(nil)
+			r := &stallAfterPrefixReader{ctx: ctx, prefix: "partial", afterErr: afterErr}
+
+			start := time.Now()
+			prefix, total, err := ReadCappedIdle(ctx, cancel, r, 1024, 50*time.Millisecond)
+			elapsed := time.Since(start)
+
+			require.ErrorIs(t, err, ErrUpstreamIdleTimeout)
+			require.ErrorIs(t, context.Cause(ctx), ErrUpstreamIdleTimeout)
+			assert.Equal(t, "partial", string(prefix))
+			assert.EqualValues(t, 7, total)
+			assert.Less(t, elapsed, time.Second)
+		})
+	}
+}
+
+func TestReadCappedIdle_FlowingBodyMatchesReadCapped(t *testing.T) {
+	body := strings.Repeat("a", 10) + strings.Repeat("b", 10)
+	wantPrefix, wantTotal, wantErr := ReadCapped(strings.NewReader(body), 10)
+	for _, idle := range []time.Duration{0, time.Second} {
+		ctx, cancel := context.WithCancelCause(context.Background())
+		prefix, total, err := ReadCappedIdle(ctx, cancel, strings.NewReader(body), 10, idle)
+		assert.Equal(t, wantErr, err, "idle=%s", idle)
+		assert.Equal(t, wantPrefix, prefix, "idle=%s", idle)
+		assert.Equal(t, wantTotal, total, "idle=%s", idle)
+		require.NoError(t, context.Cause(ctx), "idle=%s", idle)
+		cancel(nil)
+	}
+}
+
+type delayedReader struct {
+	delay time.Duration
+	r     io.Reader
+}
+
+func (d *delayedReader) Read(p []byte) (int, error) {
+	time.Sleep(d.delay)
+	return d.r.Read(p)
+}
+
+func TestReadCappedIdle_NilCancelReadsWithoutWatchdog(t *testing.T) {
+	// Like StartIdleWatchdog, a nil cancel means no watchdog: a body slower
+	// than the idle timeout is still read to the end.
+	r := &delayedReader{delay: 50 * time.Millisecond, r: strings.NewReader("slow body")}
+	prefix, total, err := ReadCappedIdle(context.Background(), nil, r, 1024, 10*time.Millisecond)
+	require.NoError(t, err)
+	assert.Equal(t, "slow body", string(prefix))
+	assert.EqualValues(t, 9, total)
 }
 
 func TestPreviewBytes_CapsAt1KB(t *testing.T) {

@@ -2,8 +2,11 @@ package httputil
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
+	"sync/atomic"
+	"time"
 
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
@@ -22,6 +25,39 @@ func ReadCapped(r io.Reader, limit int) ([]byte, int64, error) {
 	rest, drainErr := io.Copy(io.Discard, io.LimitReader(r, maxDrain))
 	totalRead += rest
 	return prefix, totalRead, drainErr
+}
+
+func ReadCappedIdle(ctx context.Context, cancel context.CancelCauseFunc, r io.Reader, limit int, idleTimeout time.Duration) ([]byte, int64, error) {
+	if cancel == nil {
+		return ReadCapped(r, limit)
+	}
+	var fired atomic.Bool
+	mark, stop := StartIdleWatchdog(ctx, func(cause error) {
+		fired.Store(true)
+		cancel(cause)
+	}, idleTimeout)
+	buf, totalRead, err := ReadCapped(&markingReader{r: r, mark: mark}, limit)
+	stop()
+	if !fired.Load() {
+		return buf, totalRead, err
+	}
+	if err == nil {
+		return buf, totalRead, ErrUpstreamIdleTimeout
+	}
+	return buf, totalRead, fmt.Errorf("%w: %w", ErrUpstreamIdleTimeout, err)
+}
+
+type markingReader struct {
+	r    io.Reader
+	mark func()
+}
+
+func (m *markingReader) Read(p []byte) (int, error) {
+	n, err := m.r.Read(p)
+	if n > 0 {
+		m.mark()
+	}
+	return n, err
 }
 
 func PreviewBytes(body []byte) string {
