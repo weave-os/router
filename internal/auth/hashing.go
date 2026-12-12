@@ -10,15 +10,21 @@ const (
 	APITokenSuffixLen = 4
 )
 
+const apiTokenDisplayMinLen = 2 * (APITokenPrefixLen + APITokenSuffixLen)
+
 func HashAPIKeySHA256(key string) string {
 	h := sha256.Sum256([]byte(key))
 	return hex.EncodeToString(h[:])
 }
 
-func APITokenFingerprint(token string) (hashHex, prefix, suffix string) {
-	hashHex = HashAPIKeySHA256(token)
-	if len(token) <= APITokenPrefixLen+APITokenSuffixLen {
-		return hashHex, token, ""
+func APITokenDisplayParts(token string) (prefix, suffix string) {
+	if len(token) < apiTokenDisplayMinLen {
+		return "", ""
 	}
-	return hashHex, token[:APITokenPrefixLen], token[len(token)-APITokenSuffixLen:]
+	return token[:APITokenPrefixLen], token[len(token)-APITokenSuffixLen:]
+}
+
+func APITokenFingerprint(token string) (hashHex, prefix, suffix string) {
+	prefix, suffix = APITokenDisplayParts(token)
+	return HashAPIKeySHA256(token), prefix, suffix
 }

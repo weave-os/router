@@ -184,7 +184,6 @@
             "served_model": "claude-haiku-4-5",
             "version": 1
           },
-          "CredentialKeyPrefix": "sk-golden",
           "CredentialSource": "byok",
           "DecisionModel": "claude-haiku-4-5",
           "DecisionProvider": "anthropic_gateway",

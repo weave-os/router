@@ -20,7 +20,10 @@ the way they are.
   float error. `Actual` is the router's chosen binding; `Requested` is the
   client's originally requested model.
 - `credential_key_prefix`/`credential_key_suffix` are the only safe display
-  parts of the serving credential. Equal values across distinct router users
+  parts of the serving credential; both are `NULL` when it is shorter than 24
+  characters. Migration 0181 cleared the prefix that older rows held for
+  credentials of 12 characters or fewer; older rows for 13–23-character
+  credentials keep both parts. Equal values across distinct router users
   reveal one subscription paying for many seats.
 - `session_key` plus `role` join a telemetry row to `session_pins` offline.
 - The per-turn spiral signal snapshot (`Spiral*` columns) is captured only

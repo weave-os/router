@@ -92,20 +92,27 @@ func (r *ExternalAPIKeyRepo) GetForInstallation(ctx context.Context, installatio
 
 	keys := make([]*auth.ExternalAPIKey, 0, len(rows))
 	for _, row := range rows {
-		key, err := toExternalAPIKey(row)
+		key, err := r.toDecryptedExternalAPIKey(row)
 		if err != nil {
 			return nil, err
-		}
-		if len(row.KeyCiphertext) > 0 {
-			plaintext, err := r.encryptor.Decrypt(row.KeyCiphertext, row.ExternalID, row.Provider)
-			if err != nil {
-				return nil, err
-			}
-			key.Plaintext = plaintext
 		}
 		keys = append(keys, key)
 	}
 	return keys, nil
+}
+
+func (r *ExternalAPIKeyRepo) toDecryptedExternalAPIKey(row sqlc.RouterModelRouterExternalAPIKey) (*auth.ExternalAPIKey, error) {
+	key, err := toExternalAPIKey(row)
+	if err != nil {
+		return nil, err
+	}
+	if len(row.KeyCiphertext) > 0 {
+		key.Plaintext, err = r.encryptor.Decrypt(row.KeyCiphertext, row.ExternalID, row.Provider)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return key, nil
 }
 
 func (r *ExternalAPIKeyRepo) SoftDeleteByProvider(ctx context.Context, installationID, provider string) error {
@@ -145,7 +152,7 @@ func (r *ExternalAPIKeyRepo) UpdateModelAliases(ctx context.Context, installatio
 		}
 		return nil, err
 	}
-	return toExternalAPIKey(row)
+	return r.toDecryptedExternalAPIKey(row)
 }
 
 func (r *ExternalAPIKeyRepo) UpdateFundingPriority(ctx context.Context, installationID, id string, priority auth.FundingPriority) (*auth.ExternalAPIKey, error) {
@@ -168,7 +175,7 @@ func (r *ExternalAPIKeyRepo) UpdateFundingPriority(ctx context.Context, installa
 		}
 		return nil, err
 	}
-	return toExternalAPIKey(row)
+	return r.toDecryptedExternalAPIKey(row)
 }
 
 func (r *ExternalAPIKeyRepo) ActiveFundingPriority(ctx context.Context, installationID, provider string) (auth.FundingPriority, error) {
