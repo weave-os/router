@@ -19,8 +19,10 @@ import (
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/refusal"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/subscriptions/entitlement"
 )
 
 const compactRouteBody = `{"model":"weave-auto","messages":[{"role":"user","content":"hi"}],"max_tokens":4096}`
@@ -167,6 +169,31 @@ func TestRouteHandler_CompactWeaveCreditsDisabledIsRefusal(t *testing.T) {
 	errObj, ok := got["error"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, "weave_credits_disabled", errObj["code"])
+	assert.Equal(t, refusal.WeaveCreditsDisabled.Contract().Message, errObj["message"])
+	assert.NotContains(t, errObj["message"], "X-Weave-User-Email")
+}
+
+func TestRouteHandler_CompactWeaveCreditsDisabledUnresolvedSubscriberNamesHeader(t *testing.T) {
+	for _, tc := range []struct {
+		plan     entitlement.Plan
+		wantPlan string
+	}{
+		{plan: entitlement.PlanMax, wantPlan: "Max"},
+		{plan: entitlement.PlanBoost, wantPlan: "Boost"},
+	} {
+		t.Run(tc.wantPlan, func(t *testing.T) {
+			status, got := serveCompactRoute(t, &fakeRouter{err: &credentials.UnresolvedCallerWeaveCreditsError{Plan: tc.plan}}, compactRouteBody)
+
+			require.Equal(t, http.StatusPaymentRequired, status)
+			errObj, ok := got["error"].(map[string]any)
+			require.True(t, ok)
+			assert.Equal(t, "weave_credits_disabled", errObj["code"])
+			msg, _ := errObj["message"].(string)
+			assert.Contains(t, msg, "X-Weave-User-Email")
+			assert.Contains(t, msg, "personal router key")
+			assert.Contains(t, msg, tc.wantPlan)
+		})
+	}
 }
 
 func TestRouteHandler_CompactInvalidKnobsIsInvalidRequest(t *testing.T) {

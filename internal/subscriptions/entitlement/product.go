@@ -21,15 +21,32 @@ func ModelBoundaryFor(plan Plan) eligibility.Boundary {
 	return boundary
 }
 
+type productScope struct {
+	plan             Plan
+	callerUnresolved bool
+}
+
 type productScopeContextKey struct{}
 
 func WithProductScope(ctx context.Context, plan Plan) context.Context {
-	return context.WithValue(ctx, productScopeContextKey{}, plan)
+	return context.WithValue(ctx, productScopeContextKey{}, productScope{plan: plan})
+}
+
+func WithUnresolvedCallerProductScope(ctx context.Context, plan Plan) context.Context {
+	return context.WithValue(ctx, productScopeContextKey{}, productScope{plan: plan, callerUnresolved: true})
 }
 
 func ProductScopeFromContext(ctx context.Context) (Plan, bool) {
-	plan, ok := ctx.Value(productScopeContextKey{}).(Plan)
-	return plan, ok
+	scope, ok := ctx.Value(productScopeContextKey{}).(productScope)
+	return scope.plan, ok
+}
+
+func UnresolvedCallerPlanFromContext(ctx context.Context) (Plan, bool) {
+	scope, ok := ctx.Value(productScopeContextKey{}).(productScope)
+	if !ok || !scope.callerUnresolved || !scope.plan.Valid() {
+		return "", false
+	}
+	return scope.plan, true
 }
 
 func ModelBoundaryFromContext(ctx context.Context) eligibility.Boundary {

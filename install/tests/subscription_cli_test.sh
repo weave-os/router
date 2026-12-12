@@ -390,6 +390,27 @@ grep -Fq 'Key      rk_…cret accepted' <<<"$status_output"
 grep -Fq 'Router   https://router.example.test' <<<"$status_output"
 grep -Fq 'codex  chatgpt-test  [Codex Org: codex@example.test]  enabled  ready' <<<"$status_output"
 grep -Fq 'Codex Org: codex@example.test' <<<"$status_output"
+
+shared_status_output="$(env "${common_env[@]}" FAKE_ENROLLMENT_STATUS=403 FAKE_ENROLLMENT_ERROR=personal_identity_required \
+  bash "$installer" status --base-url https://router.example.test --quiet)"
+grep -Fq 'Key      rk_…cret accepted' <<<"$shared_status_output"
+grep -Fq 'Subscriptions  not shown for shared team keys (personal key required)' <<<"$shared_status_output"
+if grep -Fq "couldn't load them just now" <<<"$shared_status_output"; then
+  echo 'status printed an HTTP error for personal_identity_required on a self-hosted shared key' >&2
+  exit 1
+fi
+
+hosted_shared_status_output="$(env "${common_env[@]}" FAKE_ENROLLMENT_STATUS=403 FAKE_ENROLLMENT_ERROR=personal_identity_required \
+  bash "$installer" status --base-url https://router.weaveos.com --quiet)"
+grep -Fq 'Subscriptions  not shown for shared team keys (manage at https://app.weaveos.com/home/router/settings/subscriptions)' <<<"$hosted_shared_status_output"
+if grep -Fq "couldn't load them just now" <<<"$hosted_shared_status_output"; then
+  echo 'status printed an HTTP error for personal_identity_required on a hosted shared key' >&2
+  exit 1
+fi
+
+other_403_status_output="$(env "${common_env[@]}" FAKE_ENROLLMENT_STATUS=403 FAKE_ENROLLMENT_ERROR=forbidden \
+  bash "$installer" status --base-url https://router.example.test --quiet)"
+grep -Fq "Subscriptions  couldn't load them just now (HTTP 403)" <<<"$other_403_status_output"
 if grep -Eq 'refresh-|access-' "$FAKE_CURL_LOG"; then
   echo 'refresh token leaked into curl argv log' >&2
   exit 1

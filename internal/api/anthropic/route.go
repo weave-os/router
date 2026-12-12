@@ -146,7 +146,7 @@ func writeRouteFailure(c *gin.Context, compact bool, shape routeInputShape, fail
 		log.Warn("Route refused: Weave credits disabled and no customer funding source", "err", routeErr)
 		contract := refusal.WeaveCreditsDisabled.Contract()
 		middleware.SetRefusalHeaders(c, contract)
-		fail(contract.Status, shape.refusalErrorType(contract), middleware.RouteErrorCode(contract.Code), contract.Message)
+		fail(contract.Status, shape.refusalErrorType(contract), middleware.RouteErrorCode(contract.Code), weaveCreditsRouteMessage(routeErr, contract.Message))
 	case compact:
 		log.Error("Routing failed", "err", routeErr)
 		middleware.AbortRouteError(c, http.StatusServiceUnavailable, middleware.RouteErrorNoDecision, "Routing failed.")
@@ -154,6 +154,14 @@ func writeRouteFailure(c *gin.Context, compact bool, shape routeInputShape, fail
 		log.Error("Routing failed", "err", routeErr)
 		shape.writeError(c, http.StatusBadGateway, "api_error", "Routing failed.")
 	}
+}
+
+func weaveCreditsRouteMessage(err error, fallback string) string {
+	var unresolved *credentials.UnresolvedCallerWeaveCreditsError
+	if errors.As(err, &unresolved) {
+		return refusal.UnresolvedCallerWeaveCreditsMessage(string(unresolved.Plan))
+	}
+	return fallback
 }
 
 func writeOpenAIRouteError(c *gin.Context, status int, errType, message string) {

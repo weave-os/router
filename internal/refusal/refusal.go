@@ -1,8 +1,22 @@
 package refusal
 
-import "net/http"
+import (
+	"fmt"
+	"net/http"
+)
 
 const ProvidersURL = "https://app.weaveos.com/organization/settings/weave-router/providers"
+
+func UnresolvedCallerWeaveCreditsMessage(plan string) string {
+	planName := "subscriber"
+	switch plan {
+	case "max":
+		planName = "Max"
+	case "boost":
+		planName = "Boost"
+	}
+	return fmt.Sprintf("Your organization uses a Weave %s plan, but this shared key request did not match a subscriber seat. Pass the X-Weave-User-Email header with your %s seat email or use a personal router key, or allow Weave credits or BYOK provider keys in settings. Provider keys: %s", planName, planName, ProvidersURL)
+}
 
 type Kind int
 

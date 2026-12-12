@@ -5504,6 +5504,12 @@ run_router_status() {
     fi
   elif [ "$models_http_status" = "404" ]; then
     printf '\n  Subscriptions  not offered by this router\n'
+  elif [ "$models_http_status" = "403" ] && [ "$(models_api_error)" = "personal_identity_required" ]; then
+    if hosted_router; then
+      printf '\n  Subscriptions  not shown for shared team keys %s(manage at %s)%s\n' "$C_DIM" "$SUBSCRIPTIONS_DASHBOARD_URL" "$C_RESET"
+    else
+      printf '\n  Subscriptions  not shown for shared team keys %s(personal key required)%s\n' "$C_DIM" "$C_RESET"
+    fi
   elif [ "$key_ok" = "true" ]; then
     printf "\n  Subscriptions  couldn't load them just now (HTTP %s)\n" "${models_http_status:-network error}"
   fi

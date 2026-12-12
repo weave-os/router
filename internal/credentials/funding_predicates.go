@@ -3,13 +3,32 @@ package credentials
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"weave-os/router/internal/billing"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/subscriptionlane"
+	"weave-os/router/internal/subscriptions/entitlement"
 )
 
 var ErrWeaveCreditsDisabled = errors.New("weave credits are disabled and no customer plan or provider key can serve this request")
+
+type UnresolvedCallerWeaveCreditsError struct {
+	Plan entitlement.Plan
+}
+
+func (e *UnresolvedCallerWeaveCreditsError) Error() string {
+	return fmt.Sprintf("weave %s seat identity unresolved: %v", e.Plan, ErrWeaveCreditsDisabled)
+}
+
+func (e *UnresolvedCallerWeaveCreditsError) Unwrap() error { return ErrWeaveCreditsDisabled }
+
+func WeaveCreditsDisabledError(ctx context.Context) error {
+	if plan, ok := entitlement.UnresolvedCallerPlanFromContext(ctx); ok {
+		return &UnresolvedCallerWeaveCreditsError{Plan: plan}
+	}
+	return ErrWeaveCreditsDisabled
+}
 
 func CustomerFunded(creds *requestcontext.Credentials) bool {
 	if creds == nil || creds.CredentialError != nil || len(creds.APIKey) == 0 {

@@ -29,7 +29,13 @@ func withInstallationPlanScope(c *gin.Context, svc *entitlement.Service) bool {
 		return false
 	}
 	if plan != "" {
-		c.Request = c.Request.WithContext(entitlement.WithProductScope(c.Request.Context(), plan))
+		ctx := c.Request.Context()
+		if CallerSubscriberFrom(c) == "" {
+			ctx = entitlement.WithUnresolvedCallerProductScope(ctx, plan)
+		} else {
+			ctx = entitlement.WithProductScope(ctx, plan)
+		}
+		c.Request = c.Request.WithContext(ctx)
 	}
 	return true
 }

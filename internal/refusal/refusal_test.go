@@ -95,3 +95,22 @@ func TestNativeErrorTypes(t *testing.T) {
 		assert.NotEqual(t, "INTERNAL", kind.Contract().GeminiStatus(), "kind %d has a status with no Gemini mapping", kind)
 	}
 }
+
+func TestUnresolvedCallerWeaveCreditsMessage(t *testing.T) {
+	for _, tc := range []struct {
+		plan     string
+		wantPlan string
+	}{
+		{plan: "max", wantPlan: "Max"},
+		{plan: "boost", wantPlan: "Boost"},
+		{plan: "", wantPlan: "subscriber"},
+	} {
+		t.Run(tc.wantPlan, func(t *testing.T) {
+			msg := UnresolvedCallerWeaveCreditsMessage(tc.plan)
+			assert.Contains(t, msg, "Weave "+tc.wantPlan+" plan")
+			assert.Contains(t, msg, "X-Weave-User-Email")
+			assert.Contains(t, msg, "personal router key")
+			assert.Contains(t, msg, ProvidersURL)
+		})
+	}
+}

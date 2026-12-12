@@ -17,11 +17,15 @@ type ForcedModelExcludedError struct {
 	Model           string
 	Reason          string
 	CreditsDisabled bool
+	CreditsCause    error
 }
 
 func (e *ForcedModelExcludedError) Error() string { return e.Reason }
 
 func (e *ForcedModelExcludedError) Unwrap() []error {
+	if e.CreditsCause != nil {
+		return []error{ErrForcedModelExcluded, e.CreditsCause}
+	}
 	if e.CreditsDisabled {
 		return []error{ErrForcedModelExcluded, credentials.ErrWeaveCreditsDisabled}
 	}
@@ -54,7 +58,7 @@ func (s *Service) forcedModelBinding(ctx context.Context, model, provider string
 			return !ok
 		})
 		if len(bindings) == 0 {
-			return "", &ForcedModelExcludedError{Model: model, Reason: credentials.ForcedModelUnfundedReason, CreditsDisabled: true}
+			return "", &ForcedModelExcludedError{Model: model, Reason: credentials.ForcedModelUnfundedReason, CreditsDisabled: true, CreditsCause: credentials.WeaveCreditsDisabledError(ctx)}
 		}
 	}
 	if len(excluded) == 0 {
