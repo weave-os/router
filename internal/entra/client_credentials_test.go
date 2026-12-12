@@ -204,3 +204,124 @@ func TestClientCredentialsSourceToken_RequiresCredentialFields(t *testing.T) {
 		})
 	}
 }
+
+func TestClientCredentialsSourceToken_AllowsTokensLargerThanErrorBodyCap(t *testing.T) {
+	largeToken := strings.Repeat("a", 8*1024)
+	var calls int32
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		atomic.AddInt32(&calls, 1)
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader(`{"access_token":"` + largeToken + `","expires_in":3600}`)),
+			Header:     make(http.Header),
+		}, nil
+	})}
+	current := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
+	source := entra.NewClientCredentialsSource(client, func() time.Time { return current })
+	key := entraKey()
+
+	got, err := source.Token(context.Background(), key)
+	require.NoError(t, err)
+	assert.Equal(t, []byte(largeToken), got)
+
+	got, err = source.Token(context.Background(), key)
+	require.NoError(t, err)
+	assert.Equal(t, []byte(largeToken), got)
+	assert.Equal(t, int32(1), atomic.LoadInt32(&calls))
+}
+
+func TestClientCredentialsSourceToken_EnforcesTokenResponseSizeLimit(t *testing.T) {
+	const limit = 64 * 1024
+	const prefix = `{"access_token":"`
+	const suffix = `","expires_in":3600}`
+
+	exactToken := strings.Repeat("b", limit-len(prefix)-len(suffix))
+	exactBody := prefix + exactToken + suffix
+	require.Len(t, exactBody, limit)
+
+	exactClient := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader(exactBody)),
+			Header:     make(http.Header),
+		}, nil
+	})}
+	source := entra.NewClientCredentialsSource(exactClient, time.Now)
+	got, err := source.Token(context.Background(), entraKey())
+	require.NoError(t, err)
+	assert.Equal(t, []byte(exactToken), got)
+
+	oversizedToken := strings.Repeat("c", limit+16*1024)
+	oversizedBody := prefix + oversizedToken + suffix
+	oversizedReader := &countingReadCloser{Reader: strings.NewReader(oversizedBody)}
+
+	oversizedClient := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       oversizedReader,
+			Header:     make(http.Header),
+		}, nil
+	})}
+	oversizedSource := entra.NewClientCredentialsSource(oversizedClient, time.Now)
+	_, err = oversizedSource.Token(context.Background(), entraKey())
+	require.Error(t, err)
+	require.ErrorIs(t, err, auth.ErrEntraUnavailable)
+	assert.Contains(t, err.Error(), "exceeds limit")
+	assert.NotContains(t, err.Error(), oversizedToken)
+	assert.Equal(t, limit+1, oversizedReader.readBytes)
+	assert.True(t, oversizedReader.closed)
+}
+
+func TestClientCredentialsSourceToken_DrainsErrorBodyWithinLimit(t *testing.T) {
+	smallBody := &countingReadCloser{Reader: strings.NewReader(`{"error":"invalid_client","error_description":"bad secret"}`)}
+	smallClient := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusUnauthorized,
+			Body:       smallBody,
+			Header:     make(http.Header),
+		}, nil
+	})}
+	smallSource := entra.NewClientCredentialsSource(smallClient, time.Now)
+
+	_, err := smallSource.Token(context.Background(), entraKey())
+	require.Error(t, err)
+	require.ErrorIs(t, err, auth.ErrEntraUnavailable)
+	assert.Contains(t, err.Error(), "status 401")
+	assert.NotContains(t, err.Error(), "bad secret")
+	assert.True(t, smallBody.closed)
+	assert.Equal(t, len(`{"error":"invalid_client","error_description":"bad secret"}`), smallBody.readBytes)
+
+	largeBody := &countingReadCloser{Reader: strings.NewReader(strings.Repeat("x", 16*1024))}
+	largeClient := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusBadGateway,
+			Body:       largeBody,
+			Header:     make(http.Header),
+		}, nil
+	})}
+	largeSource := entra.NewClientCredentialsSource(largeClient, time.Now)
+
+	_, err = largeSource.Token(context.Background(), entraKey())
+	require.Error(t, err)
+	require.ErrorIs(t, err, auth.ErrEntraUnavailable)
+	assert.Contains(t, err.Error(), "status 502")
+	assert.True(t, largeBody.closed)
+	assert.Equal(t, 4*1024, largeBody.readBytes)
+}
+
+type countingReadCloser struct {
+	io.Reader
+	readBytes int
+	closed    bool
+}
+
+func (r *countingReadCloser) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	r.readBytes += n
+	return n, err
+}
+
+func (r *countingReadCloser) Close() error {
+	r.closed = true
+	return nil
+}
