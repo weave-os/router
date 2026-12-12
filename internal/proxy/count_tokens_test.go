@@ -51,6 +51,19 @@ func TestCountTokens_RoutingModelNeverReachesUpstream(t *testing.T) {
 	}
 }
 
+func TestCountTokens_NonAnthropicCatalogModelNeverReachesUpstream(t *testing.T) {
+	provider := &fakeProvider{passthroughResponse: func(context.Context, http.ResponseWriter) error {
+		t.Fatal("non-Anthropic catalog model reached the Anthropic upstream")
+		return nil
+	}}
+	for _, model := range []string{"deepseek/deepseek-v4-flash", "gpt-5-nano"} {
+		rec := httptest.NewRecorder()
+		body := strings.Replace(countTokensBody, "claude-sonnet-4-6", model, 1)
+		require.NoError(t, countTokensService(provider).PassthroughToProvider(context.Background(), []byte(body), rec, countTokensRequest(t.Context())))
+		assertLocalEstimate(t, rec)
+	}
+}
+
 func TestCountTokens_UpstreamGatewayModeNeverReachesUpstream(t *testing.T) {
 	provider := &fakeProvider{passthroughResponse: func(context.Context, http.ResponseWriter) error {
 		t.Fatal("gateway-mode count_tokens reached upstream")
