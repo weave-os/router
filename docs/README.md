@@ -11,7 +11,7 @@ Start with the task you need to complete:
 | Find API endpoints | [API overview](../README.md#api) and [endpoint reference](ENDPOINTS.md) |
 | Understand per-action routing | [Canonical semantics](SEMANTICS.md) |
 | Configure providers, credentials, or telemetry | [Configuration reference](CONFIGURATION.md) |
-| Read session costs and routing decisions | [Session cost](SESSION_COST.md) and [analytics export](ANALYTICS_EXPORT.md) |
+| Read session costs and routing decisions | [Session cost](SESSION_COST.md), [session turns](SESSION_TURNS.md) and [analytics export](ANALYTICS_EXPORT.md) |
 | Inspect cross-format behavior | [Translation compatibility](TRANSLATION_COMPATIBILITY.md) |
 
 Use the instructions for your deployment: the hosted quickstart and self-hosted stack have different setup and credential requirements.
@@ -35,6 +35,7 @@ Index of Markdown documentation in the `router/` repo.
 | [UPSTREAM_GATEWAY_SERVICE.md](UPSTREAM_GATEWAY_SERVICE.md) | Server-to-server mode for an upstream AI gateway: OIDC/JWKS inbound auth, decision-only `/v1/route` (model and effort), credential isolation and correlation headers. |
 | [TURN_SIGNALS.md](TURN_SIGNALS.md) | Turn signals, stuck-session detectors, telemetry row NULL conventions, cross-tokenizer usage reporting and the feedback footer. |
 | [SESSION_COST.md](SESSION_COST.md) | `GET /v1/sessions/:session_id/cost`: `rk_`/`ra_` auth, installation scope, response fields, errors, rate limit. |
+| [SESSION_TURNS.md](SESSION_TURNS.md) | `GET /v1/sessions/:session_id/turns`: per-turn chosen model, reason, classifier label, cost and latency; errors. |
 | [POLICY_ROUTER_HARNESS.md](POLICY_ROUTER_HARNESS.md) | Contract for out-of-process policy sidecars. |
 | [LLM_CLASSIFIER_CONTEXT.md](LLM_CLASSIFIER_CONTEXT.md) | Staged atomic-response classifier input contract and unresolved admission/recovery requirements; not serving-enabled. |
 | [SELF_HOSTED.md](SELF_HOSTED.md) | Production self-hosted compose: exported prod/stable serving graph, standalone and Weave-linked modes, verification, upgrade and rollback. |
