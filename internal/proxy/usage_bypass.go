@@ -26,7 +26,6 @@ import (
 	"weave-os/router/internal/subscriptions/entitlement"
 	"weave-os/router/internal/telemetry"
 	"weave-os/router/internal/telemetry/spans"
-	"weave-os/router/internal/telemetry/turnrecord"
 	"weave-os/router/internal/translate"
 
 	"github.com/google/uuid"
@@ -344,54 +343,23 @@ func (s *Service) bypassToAnthropic(
 		credentialKeyPrefix, credentialKeySuffix, credSource := s.credentialKeyParts(ctx)
 		s.markServedExternalKeyUsed(ctx, outcomeErr)
 		sessionKey := deriveSessionKeyForRequest(ctx, env, requestcontext.APIKeyIDFromContext(ctx))
-		telemetryParams := turnrecord.InsertTelemetryParams{
-			InstallationID:         installationID.String(),
-			APIKeyID:               requestcontext.APIKeyIDFromContext(ctx),
-			RequestID:              requestID,
-			SpanType:               "router.upstream",
-			TraceID:                requestID,
-			Timestamp:              requestStart,
-			RequestedModel:         feats.Model,
-			DecisionModel:          decision.Model,
-			DecisionProvider:       decision.Provider,
-			DecisionReason:         telemetryDecisionReason(ctx, decision.Reason),
-			RequestedAllowedModels: requestedAllowedModelsForTelemetry(ctx),
-			EstimatedInputTokens:   int32(feats.Tokens),
-			ContextSnapshot:        contextSnapshotJSON(w.Header(), requestID, feats.Model, requestStart, s.clock.Now()),
-			InputTokens:            int32(in),
-			OutputTokens:           int32(out),
-			RequestedInputCostUSD:  inputCost,
-			RequestedOutputCostUSD: outputCost,
-			ActualInputCostUSD:     inputCost,
-			ActualOutputCostUSD:    outputCost,
-			UpstreamLatencyMs:      s.clock.Now().Sub(proxyStart).Milliseconds(),
-			TotalLatencyMs:         s.clock.Now().Sub(requestStart).Milliseconds(),
-			UpstreamStatusCode:     int32(upstreamStatus(outcomeErr)),
-			UpstreamFinishReason:   stringPtrOrEmpty(stopReason),
-			StopReason:             stringPtrOrEmpty(stopReason),
-			ErrorClass:             classifyTurnError(outcomeErr, stopReason, 0),
-			FailureOwner:           turnFailureOwnerFor(ctx, outcomeErr, classifyTurnError(outcomeErr, stopReason, 0)),
-			UserPrompt:             &userPrompt,
-			LatestToolCallCounts:   latestToolCallCountsJSON(env),
-			SessionKey:             sessionKey[:],
-			CaptureMode:            s.effectiveCaptureMode(ctx).String(),
-			TurnType:               string(turnType),
-			CacheCreationTokens:    cacheTokenPtr(cacheCreation),
-			CacheCreation1hTokens:  cacheCreation1hPtr(cacheCreation, usageMods.CacheCreation1h),
-			CacheReadTokens:        cacheTokenPtr(cacheRead),
-			Speed:                  string(extractor.Speed()),
-			InferenceGeo:           string(extractor.InferenceGeo()),
-			ReasoningTokens:        cacheTokenPtr(extractor.ReasoningTokens()),
-			DeviceID:               clientID.DeviceID,
-			SessionID:              clientID.SessionID,
-			RouterUserID:           auth.UserIDFrom(ctx),
-			ClientApp:              clientID.TelemetryClientApp(),
-			CredentialKeyPrefix:    credentialKeyPrefix,
-			CredentialKeySuffix:    credentialKeySuffix,
-			CredentialSource:       credSource,
-			UnifiedLimitHeaders:    credentials.UnifiedLimitHeadersJSON(ctx),
-			CodexLimitHeaders:      credentials.CodexLimitHeadersJSON(ctx),
-		}
+		telemetryParams := settlementTelemetryRow(ctx, s, settlementRowFacts{
+			installationID: installationID.String(), requestID: requestID, requestStart: requestStart,
+			requestedModel: feats.Model, decision: decision, decisionProvider: decision.Provider,
+			contextSnapshot:      contextSnapshotJSON(w.Header(), requestID, feats.Model, requestStart, s.clock.Now()),
+			estimatedInputTokens: int32(feats.Tokens),
+			usage:                settlementTurnUsage{in: in, out: out, cacheCreation: cacheCreation, cacheRead: cacheRead, usageMods: usageMods, requestedInputCost: inputCost},
+			reqPricing:           pricing, actPricing: pricing, upstreamLatencyMs: s.clock.Now().Sub(proxyStart).Milliseconds(),
+			statusErr: outcomeErr, captureMode: s.effectiveCaptureMode(ctx).String(), extractor: extractor,
+			includeCache1h: true, includeSpeedGeo: true, includeLimitHeaders: true, includeFinishReasons: true, includeToolBlocks: false, includeClassifier: true,
+			respSummary: translate.ResponseSummary{UpstreamFinishReason: stopReason, StopReason: stopReason},
+			sessionKey:  sessionKey[:], turnType: string(turnType), userPrompt: &userPrompt,
+			errorClass:           classifyTurnError(outcomeErr, stopReason, 0),
+			failureOwner:         turnFailureOwnerFor(ctx, outcomeErr, classifyTurnError(outcomeErr, stopReason, 0)),
+			latestToolCallCounts: latestToolCallCountsJSON(env),
+			deviceID:             clientID.DeviceID, clientSessionID: clientID.SessionID, clientApp: clientID.TelemetryClientApp(),
+			credentialKeyPrefix: credentialKeyPrefix, credentialKeySuffix: credentialKeySuffix, credentialSource: credSource,
+		})
 		applyBlindExperimentTelemetry(ctx, &telemetryParams, &routingpolicy.TurnRoute{Decision: decision, UsageBypass: true})
 		applyPolicyPinTelemetry(ctx, &telemetryParams, nil)
 		applySubscriberTelemetry(ctx, &telemetryParams)
