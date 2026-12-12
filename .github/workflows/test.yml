@@ -27,10 +27,17 @@ jobs:
       pull-requests: read
       actions: read
     outputs:
-      statusline: ${{ steps.filter.outputs.statusline }}
-      installer: ${{ steps.filter.outputs.installer }}
-      hmm: ${{ steps.filter.outputs.hmm }}
-      task-domain: ${{ steps.filter.outputs.task-domain }}
+      # The paths-filter component filters are inline in this workflow file,
+      # which a pull_request run takes from the merge ref, so a pull request can
+      # edit them to skip its own checks. Every filter lists
+      # `.github/workflows/**`, so editing this file already turns the lanes ON
+      # — the only way past that is to remove the pattern, which is itself a
+      # workflow edit. workflows_changed (computed from trusted git data) forces
+      # every component lane ON in that case.
+      statusline: ${{ steps.workflows-changed.outputs.changed == 'true' || steps.filter.outputs.statusline }}
+      installer: ${{ steps.workflows-changed.outputs.changed == 'true' || steps.filter.outputs.installer }}
+      hmm: ${{ steps.workflows-changed.outputs.changed == 'true' || steps.filter.outputs.hmm }}
+      task-domain: ${{ steps.workflows-changed.outputs.changed == 'true' || steps.filter.outputs.task-domain }}
       go: ${{ steps.go-evidence.outputs.go_evidence_reused == 'true' && 'false' || steps.go-relevance.outputs.go_changed }}
       go-evidence-reused: ${{ steps.go-evidence.outputs.go_evidence_reused == 'true' }}
     steps:
@@ -40,6 +47,60 @@ jobs:
           # paths-filter needs the previous commit when this runs on main, and
           # the Go classifier needs both exact pull-request event SHAs.
           fetch-depth: 0
+
+      # A pull_request run checks out and executes the pull request's merge ref,
+      # so a script that decides whether a gated check runs is controlled by the
+      # diff it gates: editing the selector to report "nothing changed" would skip
+      # the checks that would classify the edit (#2948). Run the selectors from
+      # the base revision instead, so a selector change only takes effect once
+      # merged and reviewed. A base worktree gives every selector a real repo
+      # root; on push/workflow_dispatch there is no base and the trusted main
+      # checkout is used directly.
+      - name: Stage selectors from the base revision
+        id: trusted-base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -z "$BASE_SHA" ]; then
+            # Push and workflow_dispatch: the checkout is already the merged
+            # default branch, which is trusted.
+            echo "dir=$GITHUB_WORKSPACE" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          dir="$RUNNER_TEMP/trusted-base"
+          rm -rf "$dir"
+          # Leave the output unset if staging fails: callers gate their checks ON
+          # rather than fall back to the pull request's own selector.
+          if git worktree add --detach --quiet "$dir" "$BASE_SHA"; then
+            echo "dir=$dir" >>"$GITHUB_OUTPUT"
+          else
+            echo "::warning::Could not stage base revision $BASE_SHA; gating required checks ON"
+          fi
+
+      # Trusted, from git rather than the pull request's workflow file. When any
+      # workflow file changed, the component filters below cannot be trusted to
+      # have run, so every component lane is forced ON (see the outputs above).
+      - name: Detect workflow-file changes from the event SHAs
+        id: workflows-changed
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          echo "changed=false" >>"$GITHUB_OUTPUT"
+          if [ -z "$BASE_SHA" ]; then
+            exit 0
+          fi
+          # A diff failure must not be read as "no workflow change": that would
+          # leave the lanes to the pull request's own filters (fail open). Treat
+          # it as a change so every component lane is forced ON.
+          if ! changed=$(git diff --name-only --no-renames "$BASE_SHA...$HEAD_SHA" -- '.github/workflows/**'); then
+            echo "::warning::Could not diff workflow files; forcing every component lane ON"
+            changed="unknown"
+          fi
+          if [ -n "$changed" ]; then
+            echo "Workflow files changed; forcing every component lane ON"
+            echo "changed=true" >>"$GITHUB_OUTPUT"
+          fi
 
       - name: Detect component changes
         id: filter
@@ -70,13 +131,38 @@ jobs:
               - '.github/workflows/**'
 
       # Push and workflow_dispatch runs have no base SHA, so the classifier
-      # gates the Go checks ON for them.
+      # gates the Go checks ON for them. The trusted checkout runs the base
+      # revision's classifier, never the pull request's.
       - name: Classify Go relevance
         id: go-relevance
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: scripts/go_ci_relevance.sh changed "$BASE_SHA" "$HEAD_SHA" >>"$GITHUB_OUTPUT"
+          TRUSTED_BASE: ${{ steps.trusted-base.outputs.dir }}
+        run: |
+          if [ -z "$TRUSTED_BASE" ] || [ ! -f "$TRUSTED_BASE/scripts/go_ci_relevance.sh" ]; then
+            # No trusted classifier: gate the checks ON rather than skip them.
+            echo "Trusted Go relevance classifier unavailable; gating Go checks ON"
+            echo "go_changed=true" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          bash "$TRUSTED_BASE/scripts/go_ci_relevance.sh" changed "$BASE_SHA" "$HEAD_SHA" >>"$GITHUB_OUTPUT"
+
+      # The trusted regression tests run from the base copy, so a pull request
+      # cannot disable the test it is supposed to fail by editing it. Skip only
+      # when the base could not be staged — the classification above then gated
+      # the Go checks ON. A base that staged *without* its test file is
+      # unexpected and fails, rather than silently testing nothing.
+      - name: Test the trusted Go CI relevance and evidence classifiers
+        env:
+          TRUSTED_BASE: ${{ steps.trusted-base.outputs.dir }}
+        run: |
+          if [ -z "$TRUSTED_BASE" ]; then
+            echo "Trusted base not staged; Go checks were gated ON above"
+            exit 0
+          fi
+          ( cd "$TRUSTED_BASE" && bash scripts/go_ci_relevance_test.sh )
+          ( cd "$TRUSTED_BASE" && bash scripts/go_ci_evidence_test.sh )
 
       # A squash merge whose tree and parent tree match the merged pull
       # request's tested merge commit reuses that run's Go checks.
@@ -137,10 +223,14 @@ jobs:
           go-version: '1.26.10'
           cache-dependency-path: go.sum
 
-      - name: Test the Go CI relevance classifier
+      # The proposed selector tests run in this gated lane, so a change to a
+      # selector is exercised against itself. This lane cannot be skipped for a
+      # selector change: the trusted classifier gates Go checks ON for any
+      # scripts/** edit (scripts/go_ci_relevance.sh is one of its patterns).
+      - name: Test the proposed Go CI relevance classifier
         run: bash scripts/go_ci_relevance_test.sh
 
-      - name: Test the Go CI evidence reuse check
+      - name: Test the proposed Go CI evidence reuse check
         run: bash scripts/go_ci_evidence_test.sh
 
       - name: Install golang-migrate

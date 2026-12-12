@@ -52,8 +52,44 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Test isolated smoke orchestration without starting Docker
-        run: python3 -m unittest discover -s scripts/smoke -p 'test_*.py' -v
+      # The smoke selector must come from the base revision, not the pull request
+      # checkout: a diff that edits the selector could report "smoke not selected"
+      # and skip the check that would classify it (#2948). Run it from a base
+      # worktree; when the base cannot be staged the selection step below selects
+      # smoke (ON). This job never runs for `schedule`, and on `workflow_dispatch`
+      # the selection step short-circuits to smoke=true, so an empty base SHA here
+      # only ever means "run from the trusted default-branch checkout".
+      - name: Stage selectors from the base revision
+        id: trusted-base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -z "$BASE_SHA" ]; then
+            # Not a pull request: the checkout is the default branch (trusted).
+            echo "dir=$GITHUB_WORKSPACE" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          dir="$RUNNER_TEMP/trusted-base"
+          rm -rf "$dir"
+          if git worktree add --detach --quiet "$dir" "$BASE_SHA"; then
+            echo "dir=$dir" >>"$GITHUB_OUTPUT"
+          else
+            echo "::warning::Could not stage base revision $BASE_SHA; selecting smoke"
+          fi
+
+      - name: Test the trusted smoke orchestration without starting Docker
+        env:
+          TRUSTED_BASE: ${{ steps.trusted-base.outputs.dir }}
+        run: |
+          # Only the base copy runs in this job: its result feeds the selection
+          # below, so nothing from the pull request checkout may run before it
+          # (a pull request test could export GITHUB_ENV/PATH the trusted calls
+          # inherit). The proposed copy runs in the `smoke` job instead.
+          if [ -z "$TRUSTED_BASE" ]; then
+            echo "Trusted base not staged; the selection below selects smoke"
+            exit 0
+          fi
+          ( cd "$TRUSTED_BASE" && python3 -m unittest discover -s scripts/smoke -p 'test_*.py' -v )
 
       - name: Select suites using the local agent validation contract
         id: select
@@ -61,11 +97,21 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          TRUSTED_BASE: ${{ steps.trusted-base.outputs.dir }}
         run: |
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             echo "smoke=true" >> "$GITHUB_OUTPUT"
           else
-            SELECTED=$(python3 scripts/agent_checks.py selected smoke --base "$BASE_SHA" --head "$HEAD_SHA")
+            if [ -z "$TRUSTED_BASE" ] || [ ! -f "$TRUSTED_BASE/scripts/agent_checks.py" ]; then
+              # No trusted selector: select smoke rather than skip it.
+              echo "Trusted smoke selector unavailable; selecting smoke"
+              echo "smoke=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            # agent_checks.py resolves the repo root from its own path, so the
+            # trusted path is enough; the base worktree shares this repository's
+            # object database and can diff both event SHAs.
+            SELECTED=$(python3 "$TRUSTED_BASE/scripts/agent_checks.py" selected smoke --base "$BASE_SHA" --head "$HEAD_SHA")
             echo "smoke=$SELECTED" >> "$GITHUB_OUTPUT"
           fi
 
@@ -78,6 +124,12 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # The proposed orchestration tests run here, after selection, so an edit to
+      # scripts/smoke is exercised against itself while a failure shows on this
+      # job (a failure in the `changes` job would skip, not fail, this one).
+      - name: Test the proposed smoke orchestration without starting Docker
+        run: python3 -m unittest discover -s scripts/smoke -p 'test_*.py' -v
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
