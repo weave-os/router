@@ -13,9 +13,19 @@ function revokeCostCsvUrl(url: string) {
   }
 }
 
+// Keep sub-microdollar amounts in decimal form without rounding to cents.
+const usd = new Intl.NumberFormat("en-US", {
+  maximumSignificantDigits: 21,
+  useGrouping: false,
+});
+
 export function downloadCostCsv(buckets: readonly CostBucket[]) {
   const rows = buckets.map(({ time, actual, comparison }) =>
-    [new Date(time).toISOString(), actual, comparison].join(","),
+    [
+      new Date(time).toISOString(),
+      usd.format(actual),
+      comparison == null ? "" : usd.format(comparison),
+    ].join(","),
   );
   const csv = ["bucket_start_utc,catalog_usd,comparison_usd", ...rows, ""].join("\r\n");
   const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));

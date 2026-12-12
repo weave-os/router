@@ -117,7 +117,7 @@ describe("downloadCostCsv", () => {
 
     downloadCostCsv(
       costBuckets([
-        { group: RouterCostType.Actual, time: 1000, value: 0.000123 },
+        { group: RouterCostType.Actual, time: 1000, value: 1.5e-7 },
         { group: RouterCostType.Comparison, time: 0, value: 0 },
         { group: RouterCostType.Actual, time: 0, value: 2 },
       ]),
@@ -133,7 +133,7 @@ describe("downloadCostCsv", () => {
 
     vi.useRealTimers();
     expect(await readBlob(create.mock.calls[0][0])).toBe(
-      "bucket_start_utc,catalog_usd,comparison_usd\r\n1970-01-01T00:00:00.000Z,2,0\r\n1970-01-01T00:00:01.000Z,0.000123,\r\n",
+      "bucket_start_utc,catalog_usd,comparison_usd\r\n1970-01-01T00:00:00.000Z,2,0\r\n1970-01-01T00:00:01.000Z,0.00000015,\r\n",
     );
   });
 
@@ -210,8 +210,7 @@ describe("RouterCostBreakdownChart CSV menu", () => {
     const breakdownCsv = await readBlob(create.mock.calls[0][0]);
     expect(breakdownCsv).toBe(EXPECTED_CSV);
 
-    // Close the chart options popover and switch from Breakdown to Trend mode.
-    await user.click(screen.getByRole("button", { name: "Chart options" }));
+    expect(breakdownDownload).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Breakdown" }));
     await user.click(screen.getByRole("button", { name: "Trend" }));
     expect(screen.getByRole("button", { name: "Trend" })).toBeInTheDocument();
@@ -226,6 +225,7 @@ describe("RouterCostBreakdownChart CSV menu", () => {
     });
     vi.useRealTimers();
 
+    expect(trendDownload).not.toBeInTheDocument();
     expect(click).toHaveBeenCalledTimes(2);
     expect(click.mock.contexts[1]).toMatchObject({
       download: "router-costs.csv",

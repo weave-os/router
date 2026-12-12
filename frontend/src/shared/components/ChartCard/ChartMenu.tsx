@@ -92,7 +92,7 @@ export function ChartMenu({ chartId, explainAction, extraItems, settingsContent 
               <Icon type="Link" />
               Copy link to chart
             </Button>
-            {explainAction != null && (
+            {(explainAction != null || extraItems != null) && (
               // Dismiss the menu on any bubble-up click from the action row so
               // callers don't have to thread a close callback through.
               // `display: contents` keeps this wrapper invisible to the
@@ -101,9 +101,9 @@ export function ChartMenu({ chartId, explainAction, extraItems, settingsContent 
               // menu spuriously.
               <div className="contents" onClick={() => setOpen(false)}>
                 {explainAction}
+                {extraItems}
               </div>
             )}
-            {extraItems}
             {hasSettings && (
               <Button
                 size="sm"
