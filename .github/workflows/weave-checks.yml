@@ -6,9 +6,40 @@ on:
     types: [opened, synchronize, reopened]
 
 jobs:
+  verify-pin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      TAG: v1.0.2
+      PINNED_SHA: 671f4698b80c8a593b768488533de320b8cf36b6
+    steps:
+      - name: Verify release tag commit
+        run: |
+          set -euo pipefail
+          resolved="$(
+            git ls-remote "https://github.com/weave-os/checks.git" "refs/tags/${TAG}" "refs/tags/${TAG}^{}" |
+              awk -v tag="refs/tags/${TAG}" '
+                $2 == tag { direct = $1 }
+                $2 == tag "^{}" { peeled = $1 }
+                END {
+                  if (peeled != "") print peeled
+                  else if (direct != "") print direct
+                  else exit 1
+                }
+              '
+          )"
+          if [[ "${resolved}" != "${PINNED_SHA}" ]]; then
+            printf 'Expected %s at %s, resolved %s\n' "${PINNED_SHA}" "${TAG}" "${resolved}" >&2
+            exit 1
+          fi
+
   weave-checks:
+    needs: verify-pin
     if: github.event.pull_request.head.repo.full_name == github.repository
     # Keep on a release tag (not a raw SHA): OIDC token exchange validates job_workflow_ref against release tags.
+    # verify-pin blocks a retargeted tag before this job receives secrets or OIDC.
     uses: weave-os/checks/.github/workflows/weave-checks.yml@v1.0.2
     permissions:
       id-token: write
