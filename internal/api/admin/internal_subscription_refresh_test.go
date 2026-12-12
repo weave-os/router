@@ -50,7 +50,7 @@ func TestInternalSubscriptionRefreshAuthenticatesAndScopesSeat(t *testing.T) {
 		t.Run(scenario.name, func(t *testing.T) {
 			stub := &accountRefreshStub{err: scenario.err}
 			engine := gin.New()
-			group := engine.Group("/internal/v1", middleware.WithInternalServiceAuth(internalAccountsToken))
+			group := engine.Group("/internal/v1", middleware.WithInternalServiceAuth(testInternalAuthConfig(t, internalAccountsToken)))
 			group.POST("/subscription-accounts/:subscriberID/:accountID/refresh", admin.InternalRefreshSubscriptionAccountHandler(stub))
 			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/internal/v1/subscription-accounts/"+subscriber+"/"+seat+"/refresh", nil)
 			if scenario.authenticated {
@@ -84,7 +84,7 @@ func TestInternalSubscriptionRefreshCanonicalizesValidUUIDForms(t *testing.T) {
 		t.Run(scenario.name, func(t *testing.T) {
 			stub := &accountRefreshStub{}
 			engine := gin.New()
-			group := engine.Group("/internal/v1", middleware.WithInternalServiceAuth(internalAccountsToken))
+			group := engine.Group("/internal/v1", middleware.WithInternalServiceAuth(testInternalAuthConfig(t, internalAccountsToken)))
 			group.POST("/subscription-accounts/:subscriberID/:accountID/refresh", admin.InternalRefreshSubscriptionAccountHandler(stub))
 			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/internal/v1/subscription-accounts/"+scenario.subscriber+"/"+scenario.seat+"/refresh", nil)
 			request.Header.Set("X-Weave-Internal-Token", internalAccountsToken)

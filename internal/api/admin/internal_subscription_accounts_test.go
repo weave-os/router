@@ -34,6 +34,10 @@ type internalSubscriptionAccountRepo struct {
 	mutationErr  error
 }
 
+func (r *internalSubscriptionAccountRepo) SubscriberEnrollmentOwner(_ context.Context, subscriberID string) (auth.SubscriptionOwner, error) {
+	return auth.SubscriptionOwner{SubscriberID: subscriberID, InstallationID: testInternalInstallationID}, nil
+}
+
 func (r *internalSubscriptionAccountRepo) UpsertSubscriptionAccount(context.Context, auth.CreateSubscriptionAccountParams) (*auth.SubscriptionAccount, auth.SubscriptionUpsertKind, error) {
 	panic("not used")
 }
@@ -98,12 +102,13 @@ func (r *internalSubscriptionAccountRepo) PersistSubscriptionTokens(context.Cont
 	panic("not used")
 }
 
-func internalSubscriptionAccountsEngine(repo *internalSubscriptionAccountRepo) *gin.Engine {
+func internalSubscriptionAccountsEngine(t *testing.T, repo *internalSubscriptionAccountRepo) *gin.Engine {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	authSvc := auth.NewService(nil, nil, nil, nil, auth.NoOpAPIKeyCache{}, nil, time.Now).
 		WithSubscriptionAccounts(repo)
 	engine := gin.New()
-	group := engine.Group("/internal/v1", middleware.WithInternalServiceAuth(internalAccountsToken))
+	group := engine.Group("/internal/v1", middleware.WithInternalServiceAuth(testInternalAuthConfig(t, internalAccountsToken)))
 	group.GET("/subscription-accounts/:subscriberID", admin.InternalListSubscriptionAccountsHandler(authSvc))
 	group.PATCH("/subscription-accounts/:subscriberID/:accountID", admin.InternalUpdateSubscriptionAccountHandler(authSvc))
 	group.DELETE("/subscription-accounts/:subscriberID/:accountID", admin.InternalDeleteSubscriptionAccountHandler(authSvc))
@@ -126,7 +131,7 @@ func TestInternalSubscriptionAccountsListsSafeHealthMetadata(t *testing.T) {
 		Enabled: true, State: auth.SubscriptionAccountStateExhausted, CooldownUntil: &resetAt,
 		RefreshTokenCiphertext: []byte("never-returned"),
 	}}}
-	engine := internalSubscriptionAccountsEngine(repo)
+	engine := internalSubscriptionAccountsEngine(t, repo)
 	response := httptest.NewRecorder()
 	engine.ServeHTTP(response, internalSubscriptionAccountsRequest(t.Context(),
 		http.MethodGet,
@@ -147,7 +152,7 @@ func TestInternalSubscriptionAccountsListsSafeHealthMetadata(t *testing.T) {
 
 func TestInternalSubscriptionAccountsMutationsStaySubscriberScoped(t *testing.T) {
 	repo := &internalSubscriptionAccountRepo{}
-	engine := internalSubscriptionAccountsEngine(repo)
+	engine := internalSubscriptionAccountsEngine(t, repo)
 
 	updateResponse := httptest.NewRecorder()
 	engine.ServeHTTP(updateResponse, internalSubscriptionAccountsRequest(t.Context(),
@@ -172,7 +177,7 @@ func TestInternalSubscriptionAccountsMutationsStaySubscriberScoped(t *testing.T)
 }
 
 func TestInternalSubscriptionAccountsRejectInvalidOwnershipAndRequireServiceToken(t *testing.T) {
-	engine := internalSubscriptionAccountsEngine(&internalSubscriptionAccountRepo{})
+	engine := internalSubscriptionAccountsEngine(t, &internalSubscriptionAccountRepo{})
 
 	invalidResponse := httptest.NewRecorder()
 	engine.ServeHTTP(invalidResponse, internalSubscriptionAccountsRequest(t.Context(),

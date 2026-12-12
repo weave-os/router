@@ -27,8 +27,8 @@ func registerUsageEngine(t *testing.T) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
 	server.RegisterWithFeatures(engine, nil, server.Services{}, nil, server.DeploymentModeManaged, nil, nil, nil, analytics.NewService(nil, nil), server.Features{
-		InternalServiceToken: usageTestToken,
-		UsageAnalytics:       analytics.NewUsageService(emptyUsageRepo{}, nil),
+		InternalAuth:   testInternalAdminAuthConfig(t, usageTestToken),
+		UsageAnalytics: analytics.NewUsageService(emptyUsageRepo{}, nil),
 	})
 	return engine
 }

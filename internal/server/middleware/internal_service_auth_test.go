@@ -5,16 +5,21 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"weave-os/router/internal/internalauth"
 	"weave-os/router/internal/server/middleware"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-func internalServiceEngine(token string) *gin.Engine {
+func internalServiceEngine(t *testing.T, token string) *gin.Engine {
+	t.Helper()
+	cfg, err := internalauth.Parse("", "", token, tenantAInstallation)
+	require.NoError(t, err)
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
-	engine.GET("/internal/v1/ping", middleware.WithInternalServiceAuth(token), func(c *gin.Context) {
+	engine.GET("/internal/v1/ping", middleware.WithInternalServiceAuth(cfg), func(c *gin.Context) {
 		c.Status(http.StatusNoContent)
 	})
 	return engine
@@ -27,7 +32,7 @@ func internalServiceResponse(t *testing.T, token, presented string) int {
 		req.Header.Set("X-Weave-Internal-Token", presented)
 	}
 	rec := httptest.NewRecorder()
-	internalServiceEngine(token).ServeHTTP(rec, req)
+	internalServiceEngine(t, token).ServeHTTP(rec, req)
 	return rec.Code
 }
 

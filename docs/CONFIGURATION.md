@@ -723,7 +723,7 @@ Set `DATABASE_URL` directly, or compose it from the individual vars:
 | ------------------------ | ------------ | ------- |
 | `PORT`                   | `8080`       | HTTP listen port. |
 | `ROUTER_DEPLOYMENT_MODE` | `selfhosted` | `selfhosted` mounts `/ui/*` and `/admin/v1/*`. `managed` skips both (for SaaS deployments with a separate admin UI). |
-| `ROUTER_UI_ENABLED`      | *(auto)*     | A boolean: `true`/`yes`/`on`/`1` or `false`/`no`/`off`/`0`, any case. Off stops a `selfhosted` router from mounting `/`, `/ui/*` and `/admin/v1/*`. `/v1/*`, `/internal/v1/*`, the health probes and `/v1/version` stay mounted. Any other non-empty value also turns it off, so a misspelling never leaves the console exposed. Unset or empty, the dashboard is on unless `ROUTER_INTERNAL_SERVICE_TOKEN` is set, which means a self-hosted Weave app owns the router's keys and settings (see [`SELF_HOSTED.md`](SELF_HOSTED.md)). Has no effect in `managed` mode, which never mounts the dashboard. |
+| `ROUTER_UI_ENABLED`      | *(auto)*     | A boolean: `true`/`yes`/`on`/`1` or `false`/`no`/`off`/`0`, any case. Off stops a `selfhosted` router from mounting `/`, `/ui/*` and `/admin/v1/*`. `/v1/*`, `/internal/v1/*`, the health probes and `/v1/version` stay mounted. Any other non-empty value also turns it off, so a misspelling never leaves the console exposed. Unset or empty, the dashboard is on unless an internal caller credential is set (`ROUTER_INTERNAL_SERVICE_TOKEN`, `ROUTER_INTERNAL_CALLERS` or `ROUTER_INTERNAL_ADMIN_TOKEN`), which means a self-hosted Weave app owns the router's keys and settings (see [`SELF_HOSTED.md`](SELF_HOSTED.md)). Has no effect in `managed` mode, which never mounts the dashboard. |
 | `ROUTER_ADMIN_PASSWORD`  | *(none)*     | Dashboard password. When unset, inference stays available but dashboard login and management endpoints return `admin_login_disabled`. |
 | `ROUTER_COOKIE_INSECURE` | `false`      | Set to `true` only for plain-HTTP local development; otherwise the admin session cookie is always `Secure`, `HttpOnly` and `SameSite=Lax`. |
 | `ROUTER_RESTRICT_UPSTREAM_EGRESS` | follows `ROUTER_DEPLOYMENT_MODE` | When true, provider adapters refuse to dial an upstream that resolves outside the public internet (loopback, private, link-local, CGNAT). Defaults to true in `managed` mode and false in `selfhosted`, where pointing a provider at an in-cluster or loopback gateway is normal. While on, provider adapters also ignore `HTTP_PROXY`/`HTTPS_PROXY`, since a proxied connection makes the destination unverifiable. |
@@ -813,10 +813,14 @@ inference. Partially stamped managed revisions fail closed. Admission decisions
 use a 10,000-entry per-process LRU with a 30-second TTL; installation broadcasts
 invalidate that installation and release broadcasts invalidate the whole cache.
 Misses use the authoritative Postgres transaction and durable conversation lock.
-Client serving headers are stripped. Worker validation additionally requires
-`ROUTER_INTERNAL_SERVICE_TOKEN`; classifier validation retains Cloud Run IAM.
-Inject `ROUTER_INTERNAL_SERVICE_TOKEN` into every worker fleet and the
-`policyctl serving` runner so exact-revision worker validation can authenticate.
+Client serving headers are stripped. Worker validation is an administrative
+internal operation and additionally requires the administrator credential from
+`ROUTER_INTERNAL_ADMIN_TOKEN` (or an `admin` entry in `ROUTER_INTERNAL_CALLERS`);
+classifier validation retains Cloud Run IAM. Inject that credential as
+`X-Weave-Internal-Token` into every worker fleet and the `policyctl serving`
+runner so exact-revision worker validation can authenticate. See
+[`INTERNAL_TENANT_AUTHORIZATION.md`](INTERNAL_TENANT_AUTHORIZATION.md) for the
+caller contract and for migration from `ROUTER_INTERNAL_SERVICE_TOKEN`.
 The `policyctl serving` runner and worker fleets must also share `PUBSUB_PROJECT_ID`
 and `PUBSUB_TOPIC_ROUTER_POLICY_INVALIDATION` so activation invalidations reach
 the admission caches using the same Pub/Sub project and topic.

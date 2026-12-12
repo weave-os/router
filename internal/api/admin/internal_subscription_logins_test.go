@@ -102,7 +102,7 @@ func loginTestEngineWithVerifier(t *testing.T, repo *loginAccountRepo, flow *fak
 	authSvc := auth.NewService(nil, nil, nil, nil, auth.NoOpAPIKeyCache{}, nil, time.Now).
 		WithSubscriptionAccounts(repo).WithEncryptor(encryptor).WithSubscriptionAccessTokenVerifier(verifier)
 	engine := gin.New()
-	group := engine.Group("/internal/v1", middleware.WithInternalServiceAuth(internalAccountsToken))
+	group := engine.Group("/internal/v1", middleware.WithInternalServiceAuth(testInternalScopeConfig(t, internalAccountsToken, testEnrollmentInstallationID)))
 	group.POST("/subscription-logins/:subscriberID", admin.InternalStartSubscriptionLoginHandler(authSvc, flow))
 	group.POST("/subscription-logins/:subscriberID/complete", admin.InternalCompleteSubscriptionLoginHandler(authSvc, flow))
 	group.POST("/subscription-access-tokens/:subscriberID", admin.InternalAddSubscriptionAccessTokenHandler(authSvc))

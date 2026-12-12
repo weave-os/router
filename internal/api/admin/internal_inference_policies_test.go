@@ -40,7 +40,7 @@ func inferencePoliciesEngine(t *testing.T) *gin.Engine {
 		}},
 	}}})
 	engine := gin.New()
-	group := engine.Group("/internal/v1", middleware.WithInternalServiceAuth(inspectionToken))
+	group := engine.Group("/internal/v1", middleware.WithInternalServiceAuth(testInternalAuthConfig(t, inspectionToken)))
 	group.GET("/inference-policies", admin.InternalInferencePoliciesHandler(proxy.DispatchEngine(proxySvc)))
 	group.GET("/inference-policies/deployment", admin.InternalInferenceDeploymentHandler(proxy.DispatchEngine(proxySvc)))
 	group.POST("/inference-policies/resolve", admin.InternalInferenceResolveHandler(proxy.DispatchEngine(proxySvc)))
