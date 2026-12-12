@@ -5,10 +5,17 @@ type Candidates struct {
 	AllowedModels                 map[string]struct{}
 	SafetyExcludedModels          map[string]struct{}
 	ContextWindowExcludedModels   map[string]struct{}
+	InputLimitExcludedModels      map[string]struct{}
 	ImageLimitExcludedModels      map[string]struct{}
 	UnsignedHistoryExcludedModels map[string]struct{}
 	OverflowAdmittedModels        map[string]struct{}
 	AutomaticExcludedModels       map[string]struct{}
+}
+
+func (c Candidates) CapacityExcludes(model string) bool {
+	_, pastWindow := c.ContextWindowExcludedModels[model]
+	_, pastInputLimit := c.InputLimitExcludedModels[model]
+	return pastWindow || pastInputLimit
 }
 
 type CandidateViolation string

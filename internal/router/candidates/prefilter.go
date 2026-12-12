@@ -288,6 +288,7 @@ type Prefiltered struct {
 	AdvisorOutranking []string
 	ImageLimited      []string
 	ContextOverflowed []string
+	InputOverflowed   []string
 	OverflowAdmitted  []string
 	OverflowEstimate  int
 }
@@ -317,7 +318,6 @@ func Prefilter(req PrefilterRequest) Prefiltered {
 	out.OverflowEstimate = env.ContextOverflowTokenEstimate()
 	excluded, out.ContextOverflowed = ExcludeContextOverflowModels(out.OverflowEstimate, env.SignatureTokenSavings(), req.OutputReserve, enabled, excluded, available)
 	var totalWindowOnlyOverflowed []string
-	var inputOverflowed []string
 	for _, model := range out.ContextOverflowed {
 		input := out.OverflowEstimate
 		if savings := env.SignatureTokenSavings(); savings > 0 && StripsAnthropicSignatures(model) {
@@ -327,13 +327,13 @@ func Prefilter(req PrefilterRequest) Prefiltered {
 		if entry.MaxInputTokens <= 0 || input <= entry.MaxInputTokens {
 			totalWindowOnlyOverflowed = append(totalWindowOnlyOverflowed, model)
 		} else {
-			inputOverflowed = append(inputOverflowed, model)
+			out.InputOverflowed = append(out.InputOverflowed, model)
 		}
 	}
 	out.OverflowAdmitted = AdmitWidestOnTotalOverflow(excluded, totalWindowOnlyOverflowed, available, enabled, router.RequestBindings{Custom: customBindings, Gateways: req.Eligibility.GatewayProviders})
 	out.Excluded = WithoutModels(excluded, out.OverflowAdmitted)
 	hardExcluded := append(append(append([]string(nil), out.UnsignedHistory...), out.AdvisorOutranking...), out.ImageLimited...)
-	hardExcluded = append(hardExcluded, inputOverflowed...)
+	hardExcluded = append(hardExcluded, out.InputOverflowed...)
 	_, safetyAdvisor := req.AdvisorExclusions(nil)
 	out.Safety = WithoutModelsKeep(SafetyExcludedModels(env, req.OutputReserve, enabled, customBindings, available, safetyAdvisor), out.OverflowAdmitted, hardExcluded)
 	out.ContextWindowOnly = ContextWindowOnlyExclusions(out.ContextOverflowed, out.OverflowAdmitted, hardExcluded)

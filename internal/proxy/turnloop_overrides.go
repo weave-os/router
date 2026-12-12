@@ -82,13 +82,12 @@ func utilityHardPinTarget(ctx context.Context, req router.Request, turnType turn
 }
 
 func hardPinBlockedByContextWindow(resolver HardPinResolver, hardPinReq HardPinRequest, req router.Request) bool {
-	if len(req.Candidates.ContextWindowExcludedModels) == 0 {
+	if len(req.Candidates.ContextWindowExcludedModels)+len(req.Candidates.InputLimitExcludedModels) == 0 {
 		return false
 	}
 	nonSizeExcluded := maps.Clone(req.Candidates.ExcludedModels)
 	maps.DeleteFunc(nonSizeExcluded, func(model string, _ struct{}) bool {
-		_, sized := req.Candidates.ContextWindowExcludedModels[model]
-		return sized
+		return req.Candidates.CapacityExcludes(model)
 	})
 	hardPinReq.ExcludedModels = nonSizeExcluded
 	_, _, ok := resolver(hardPinReq)

@@ -128,7 +128,9 @@ func (s *Service) excludeObservedOverflowModels(ctx context.Context, req router.
 	)
 	for _, model := range overWindow {
 		req.Candidates.ExcludedModels = candidatefilter.ExcludingModel(req.Candidates.ExcludedModels, model)
-		if _, hardLimit := overInputCap[model]; !hardLimit {
+		if _, hardLimit := overInputCap[model]; hardLimit {
+			req.Candidates.InputLimitExcludedModels = addToSet(req.Candidates.InputLimitExcludedModels, model)
+		} else {
 			req.Candidates.ContextWindowExcludedModels = addToSet(req.Candidates.ContextWindowExcludedModels, model)
 		}
 		req.Candidates.SafetyExcludedModels = addToSet(req.Candidates.SafetyExcludedModels, model)

@@ -14,7 +14,9 @@ import (
 	"weave-os/router/internal/inference"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/candidates"
 	"weave-os/router/internal/router/catalog"
+	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/telemetry/turnrecord"
 	"weave-os/router/internal/translate"
@@ -110,6 +112,28 @@ func TestScreenPinContextWindowHonorsSeparateInputCap(t *testing.T) {
 		_, excluded := req.Candidates.ExcludedModels[model]
 		assert.Equal(t, prompt > 922_000, excluded)
 	}
+}
+
+func TestObservedInputAndContextOverflowKeepsCapacityDiagnosis(t *testing.T) {
+	const model = "gpt-6.2-sol"
+	const prompt = 1_051_000
+	svc, ctx, _, _ := gatewayCompactionFixture(nil)
+	req := router.Request{
+		EnabledProviders: map[string]struct{}{providers.ProviderOpenAI: {}},
+		CustomBindings:   map[string][]string{model: {providers.ProviderOpenAI}},
+	}
+	res := routingpolicy.TurnRoute{
+		ContextEstimate: prompt,
+		TokenizerCalibration: sessionpin.TokenizerCalibration{}.
+			Observe(sessionpin.TokenizerFamilyOpenAI, prompt, prompt, time.Now()),
+	}
+	got, _ := svc.excludeObservedOverflowModels(ctx, req, res, contextWindowOutputReserve)
+	resolver := policy.NewResolver(map[string]struct{}{model: {}}, req.EnabledProviders, func(m catalog.Model) string { return m.ID }, policy.ManagedProviderPolicy())
+	resolved := resolver.Resolve(got)
+	require.Empty(t, resolved.Candidates)
+	require.Len(t, resolved.Diagnostics, 1)
+	assert.Equal(t, policy.ExclusionContextWindow, resolved.Diagnostics[0].Reason)
+	assert.False(t, candidates.JudgeForceModelPin(sessionpin.Pin{Model: model, Provider: providers.ProviderOpenAI}, got).Serve)
 }
 
 // A context overflow names its own cause in the badge instead of
