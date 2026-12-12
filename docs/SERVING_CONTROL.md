@@ -26,7 +26,7 @@ policyctl serving publish-release --candidate <file> --selection-set <file> --pr
 policyctl serving apply    --proposal <ObjectRef.json> | --proposal-sha256 <sha256> [--dry-run]
 policyctl serving status   --target staging|prod/stable|prod/weave-internal | --proposal <ObjectRef.json>
 policyctl serving export-selfhosted --target prod/stable [--activation <id>] [--registry <root>] [--previous <running export>] --out <dir>
-                           --router-image-digest sha256:<64 hex> --classifier-url http://classifier:8080 [--classifier-image-digest sha256:<64 hex>]
+                           --router-image-digest sha256:<64 hex> [--rebind-router-digest] --classifier-url http://classifier:8080 [--classifier-image-digest sha256:<64 hex>]
                            [--worker-project selfhosted] [--worker-region local] [--worker-revision selfhosted-router]
 ```
 
@@ -39,7 +39,7 @@ policyctl serving export-selfhosted --target prod/stable [--activation <id>] [--
 | `serving apply` | `--proposal <ObjectRef.json>` **or** `--proposal-sha256 <digest>` | Reads the proposal at its exact generation, checks `sha256(stored bytes) == ref.sha256`, computes the activation transition against the authoritative target state (replay detection first), validates the proposal (evidence, candidate attestation, every lane against its live worker and classifier revision, scope rules), then CASes the target's single state object, superseding the outgoing activation and applying explicit withdrawals in the same write. A proposal with `scope: rollback` — or any proposal listing `withdraw_activations` — additionally has its `source_candidate` checked against the target's retained activation history before the CAS, on the dry run as well as the commit. | `ActivationResult` — `{"snapshot":{"state","generation"},"activation","outcome":"activated"\|"superseded","replayed"}` |
 | `serving apply --dry-run` | Same | Everything above except the CAS: no registry write, no infrastructure change. A proposal that was already activated reconciles to its original outcome instead of re-validating destinations, so completed retries never require healthy old revisions. | `PreparationResult` — `{"proposal","prepared",` `"activation"?}`; `prepared:true` means ready to apply, `prepared:false` with `activation` means already applied |
 | `serving status --target` | `--target` | Authoritative target state read (`state/<env>/<target>.json`, falling back to the legacy path for targets that have not applied since the layout move). Never validates against reachable workers. | `ServingStateSnapshot` — `{"state","generation"}` |
-| `serving export-selfhosted` | `--target`, `--out`, `--router-image-digest`, `--classifier-url` (`--classifier-image-digest` and `--previous` optional) | Read-only against the source registry. Copies one activation's (default: current) candidate, classifier release and policies into an empty directory unchanged, writes a fresh selection set, serving state and classifier runtime binding bound to a self-hosted worker, and reads the result back through the directory store and `PrepareWorker` before printing. See [Self-hosted export](#self-hosted-export). | `{"router_env","classifier","sidecar_env","source"}` |
+| `serving export-selfhosted` | `--target`, `--out`, `--router-image-digest`, `--classifier-url` (`--rebind-router-digest`, `--classifier-image-digest` and `--previous` optional) | Read-only against the source registry. Copies one activation's (default: current) candidate, classifier release and policies into an empty directory, applies only explicitly requested image rebinds, writes a fresh selection set, serving state and classifier runtime binding bound to a self-hosted worker, and reads the result back through the directory store and `PrepareWorker` before printing. See [Self-hosted export](#self-hosted-export). | `{"router","router_env","classifier","classifier_env","source"}` |
 | `serving status --proposal` | `--proposal <ObjectRef.json>` | Outcome reconciliation for that exact proposal: scans the target's activations for `activation.proposal == ref`. | `ActivationResult` with `replayed:true` if activated; otherwise `{"proposal","activated":false,"generation"}` |
 
 Removed verbs `validate`, `resolve`, `prepare`, `activate`, and `rollback` exit
@@ -800,12 +800,13 @@ directory serving registry that a self-hosted router reads through
 `ROUTER_SERVING_REGISTRY_URI=<dir>`. The managed validators are unchanged;
 the export satisfies them by writing new objects rather than relaxing any check.
 
-Copied byte for byte (each copy must still hash to the digest the source
-selection set pinned, or the export fails):
+Objects are copied byte for byte unless an explicit image rebind applies. Each
+unchanged copy must still hash to the digest the source selection set pinned, or
+the export fails:
 
-- the v3 router candidate (so `router_image_digest` and the candidate requirements are prod's);
-- the v1 classifier release (so the classifier image, package and taxonomy are prod's);
-- the default, profile and strategy policies.
+- the v3 router candidate, unless `--rebind-router-digest` selects a different router image;
+- the v1 classifier release, unless `--classifier-image-digest` selects a different classifier image;
+- the default, profile and strategy policies, always unchanged.
 
 Pass `--previous <dir>` with the export the install currently runs. Its objects
 and activations are carried forward, the earlier activations are withdrawn in
@@ -822,9 +823,13 @@ Written fresh, bound to the self-hosted worker:
 | Classifier runtime binding | Prod's binding names the Cloud Run classifier worker. The export binds `--classifier-url` and the release's runtime image digest. A directory store skips the managed Cloud Run origin and project checks, as it already does for the local stub. |
 | Provenance artifact (`router_selfhosted_export_provenance_v1`) | The source configuration and attestation live under `artifacts/sha256/`, a layout the directory store does not serve. One artifact records the source target, activation, selection-set ref, configuration ref and attestation ref, and serves as the worker configuration, code attestation and activation proposal ref. The router reads it at boot to report `serving_source` on `/v1/version`. |
 
-`--router-image-digest` must equal the copied candidate's `router_image_digest`:
-`PrepareWorker` rejects any other digest, so a self-hosted install runs prod's exact
-router image. Only `v4` selection sets (classifier API v5) can be exported.
+By default, `--router-image-digest` must equal the copied candidate's
+`router_image_digest`, so a self-hosted install runs prod's exact router image.
+The opt-in `--rebind-router-digest` allows a different custom build. The exporter
+then writes a replacement candidate with that digest and empty build provenance,
+rather than attributing the managed build's attestation to the custom image.
+`PrepareWorker` reads back and validates the replacement binding. Only `v4`
+selection sets (classifier API v5) can be exported.
 
 The output directory must be empty. It holds the registry objects, `registry_root`
 (a label, `gs://weave-router-selfhosted/serving`; the directory store never reads
@@ -840,6 +845,21 @@ Stdout is one JSON document:
 
 ```json
 {
+  "router": {
+    "image_digest": "sha256:…",
+    "rebound": true,
+    "rebind_reason": "router image … differs from the candidate image …; candidate re-bound to the customer image",
+    "rebound_from": {
+      "image_digest": "sha256:…",
+      "router_revision": "<40 hex>",
+      "weave_revision": "<40 hex>",
+      "build_attestation": {
+        "uri": "gs://…/artifacts/<sha256>.json",
+        "sha256": "<sha256>",
+        "generation": 1
+      }
+    }
+  },
   "router_env": {
     "ROUTER_SERVING_TARGET": "prod/stable",
     "ROUTER_SERVING_PROJECT": "selfhosted",
@@ -859,18 +879,24 @@ Stdout is one JSON document:
     "package_sha256": "<sha256>",
     "release_manifest_path": "classifier/release.json",
     "selection_path": "classifier/selection.json",
-    "rebound": false,
-    "rebind_reason": "classifier image … differs from the released image …; release re-bound to the customer image"
+    "rebound": false
   },
   "classifier_env": {
     "CLASSIFIER_LOCAL_RELEASE_MANIFEST_PATH": "classifier/release.json",
     "CLASSIFIER_LOCAL_SELECTION_PATH": "classifier/selection.json"
-  },}
+  }
+}
 ```
 
 `router_env` values go to the router as-is, plus `ROUTER_SERVING_REGISTRY_URI`
 pointing at the copied directory. `classifier_env` paths are relative to `--out`;
 the deployment prefixes them with the directory the classifier service mounts.
+`router.rebound` is `false` when the candidate is copied unchanged. With an actual
+`--rebind-router-digest` override it is `true`, `router.rebind_reason` says why,
+and `router.rebound_from` preserves the managed candidate's `image_digest`,
+`router_revision`, `weave_revision` and `build_attestation` as source metadata.
+The replacement candidate itself has empty provenance, so it never presents the
+managed build attestation as the custom build's own.
 `classifier.rebound` is `false` when the release is copied unchanged, which happens
 when `--classifier-image-digest` is omitted or equals the release's runtime image.
 When it differs, the release is re-bound to that digest and `rebind_reason` says why.
