@@ -1191,3 +1191,4 @@ assert_top_level_setting model gpt-6-astra
 kill "$hide_server_pid" 2>/dev/null || true
 
 echo "Codex installer routing regression tests passed"
+bash "$script_dir/credential_safety_test.sh"
