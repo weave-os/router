@@ -121,6 +121,12 @@ func TestStreamTerminalObserverPropagatesTailWriteFailure(t *testing.T) {
 			require.NoError(t, err)
 			rec.fail = true
 			require.ErrorIs(t, observer.Finalize(), tc.want)
+			rec.fail = false
+			streamErr, deliveryErr := observer.FinalizeWithDeliveryOutcome()
+			require.NoError(t, streamErr)
+			require.ErrorIs(t, deliveryErr, tc.want)
+			require.ErrorIs(t, observer.Finalize(), tc.want)
+			require.Equal(t, "data: [DONE]", rec.Body.String())
 			require.False(t, rec.Flushed)
 		})
 	}

@@ -32,6 +32,7 @@ type StreamTerminalObserver struct {
 	buf             bytes.Buffer
 	framing         sse.Scanner
 	state           ingress.StreamTerminalState
+	tailDeliveryErr error
 	openChoices     map[int64]struct{}
 	finishedChoices map[int64]struct{}
 }
@@ -93,6 +94,9 @@ func (o *StreamTerminalObserver) Finalize() error {
 }
 
 func (o *StreamTerminalObserver) FinalizeWithDeliveryOutcome() (streamErr, deliveryErr error) {
+	if o.tailDeliveryErr != nil {
+		return nil, o.tailDeliveryErr
+	}
 	ending := o.acceptTail()
 	if o.protocol == NativeStreamOpenAIChat && len(o.finishedChoices) > 0 && len(o.openChoices) == 0 {
 		o.state.MarkEnded()
@@ -101,14 +105,14 @@ func (o *StreamTerminalObserver) FinalizeWithDeliveryOutcome() (streamErr, deliv
 		return err, nil
 	}
 	written, err := o.inner.Write([]byte(ending))
-	if err != nil {
-		return nil, err
+	if err == nil && written != len(ending) {
+		err = io.ErrShortWrite
 	}
-	if written != len(ending) {
-		return nil, io.ErrShortWrite
+	if err == nil {
+		o.Flush()
 	}
-	o.Flush()
-	return nil, nil
+	o.tailDeliveryErr = err
+	return nil, err
 }
 
 func (o *StreamTerminalObserver) acceptTail() string {
