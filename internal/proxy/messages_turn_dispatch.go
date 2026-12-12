@@ -325,7 +325,9 @@ func (t *messagesTurnDispatch) settle(ctx context.Context) context.Context {
 	if t.rescue.SubscriptionFailoverUsed {
 		ctx = credentials.WithSuppressedClaudeSubscription(ctx)
 	}
-	ctx = credentials.ResolveAndInjectCredentials(ctx, t.finalProvider, t.decision.Model, t.r.Header)
+	ctx = settlementCredentialsContext(ctx, func(c context.Context) context.Context {
+		return credentials.ResolveAndInjectCredentials(c, t.finalProvider, t.decision.Model, t.r.Header)
+	})
 
 	if t.extractor.Speed() == catalog.SpeedFast {
 		t.fastServed = true
