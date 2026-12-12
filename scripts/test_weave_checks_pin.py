@@ -1,3 +1,6 @@
+#!/usr/bin/env python3
+"""Regression tests for the Weave Checks release-tag verification gate."""
+
 import re
 import unittest
 from pathlib import Path
