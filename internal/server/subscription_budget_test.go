@@ -20,8 +20,12 @@ type subscriptionBudgetKeys struct{ auth.APIKeyRepository }
 func (subscriptionBudgetKeys) GetActiveByHashWithInstallation(context.Context, string) (*auth.APIKey, *auth.Installation, error) {
 	return &auth.APIKey{ID: "key", InstallationID: "installation", CredentialSubjectID: "subject", Scope: auth.ScopeRouting}, &auth.Installation{ID: "installation", ExternalID: "synthetic-installation"}, nil
 }
-func (subscriptionBudgetKeys) MarkUsed(context.Context, string) (bool, error) { return false, nil }
-func (subscriptionBudgetKeys) RefreshLastUsed(context.Context, string) error  { return nil }
+func (subscriptionBudgetKeys) MarkUsed(context.Context, string) (bool, bool, error) {
+	return false, true, nil
+}
+func (subscriptionBudgetKeys) RefreshLastUsed(context.Context, string) (bool, error) {
+	return true, nil
+}
 
 type subscriptionBudgetOwners struct{}
 

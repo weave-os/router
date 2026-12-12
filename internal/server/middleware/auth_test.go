@@ -92,15 +92,15 @@ func (f *fakeAPIKeyRepository) ListForInstallation(ctx context.Context, installa
 	return nil, errors.New("not used")
 }
 
-func (f *fakeAPIKeyRepository) MarkUsed(ctx context.Context, id string) (bool, error) {
+func (f *fakeAPIKeyRepository) MarkUsed(ctx context.Context, id string) (bool, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.used = append(f.used, id)
-	return true, nil
+	return true, true, nil
 }
 
-func (f *fakeAPIKeyRepository) RefreshLastUsed(context.Context, string) error {
-	return nil
+func (f *fakeAPIKeyRepository) RefreshLastUsed(context.Context, string) (bool, error) {
+	return true, nil
 }
 
 func (f *fakeAPIKeyRepository) SoftDelete(ctx context.Context, installationID, id string) (int64, error) {
@@ -178,8 +178,8 @@ func (fakeInstallationRepository) SoftDelete(ctx context.Context, externalID, id
 	return errors.New("not used")
 }
 
-func (fakeInstallationRepository) MarkFirstRequestServed(ctx context.Context, id string) error {
-	return nil
+func (fakeInstallationRepository) MarkFirstRequestServed(ctx context.Context, id string) (bool, error) {
+	return true, nil
 }
 
 func (fakeInstallationRepository) UpdateExcludedModels(ctx context.Context, externalID, id string, models []string) error {

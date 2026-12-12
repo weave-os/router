@@ -71,7 +71,7 @@ func TestMarkUsedSerializesFirstUseAndCoalescesLastUse(t *testing.T) {
 			go func() {
 				defer workers.Done()
 				<-start
-				first[i], errs[i] = repos[i].MarkUsed(ctx, key.ID)
+				first[i], _, errs[i] = repos[i].MarkUsed(ctx, key.ID)
 			}()
 		}
 		close(start)
@@ -88,7 +88,7 @@ func TestMarkUsedSerializesFirstUseAndCoalescesLastUse(t *testing.T) {
 		before, _, err := root.APIKeys.GetActiveByHashWithInstallation(ctx, keyHash)
 		require.NoError(t, err)
 		require.NotNil(t, before.LastUsedAt)
-		firstUse, err := root.APIKeys.MarkUsed(ctx, key.ID)
+		firstUse, _, err := root.APIKeys.MarkUsed(ctx, key.ID)
 		require.NoError(t, err)
 		require.False(t, firstUse)
 		after, _, err := root.APIKeys.GetActiveByHashWithInstallation(ctx, keyHash)
@@ -100,7 +100,7 @@ func TestMarkUsedSerializesFirstUseAndCoalescesLastUse(t *testing.T) {
 		require.NoError(t, err)
 		beforeRefresh, _, err := root.APIKeys.GetActiveByHashWithInstallation(ctx, keyHash)
 		require.NoError(t, err)
-		firstUse, err = root.APIKeys.MarkUsed(ctx, key.ID)
+		firstUse, _, err = root.APIKeys.MarkUsed(ctx, key.ID)
 		require.NoError(t, err)
 		require.False(t, firstUse)
 		afterRefresh, _, err := root.APIKeys.GetActiveByHashWithInstallation(ctx, keyHash)
@@ -109,22 +109,25 @@ func TestMarkUsedSerializesFirstUseAndCoalescesLastUse(t *testing.T) {
 
 		_, err = root.APIKeys.SoftDelete(ctx, installation.ID, key.ID)
 		require.NoError(t, err)
-		firstUse, err = root.APIKeys.MarkUsed(ctx, key.ID)
+		firstUse, _, err = root.APIKeys.MarkUsed(ctx, key.ID)
 		require.NoError(t, err)
 		require.False(t, firstUse, "deleted keys must not report first use")
 	}
-	firstUse, err := root.APIKeys.MarkUsed(ctx, uuid.NewString())
+	firstUse, _, err := root.APIKeys.MarkUsed(ctx, uuid.NewString())
 	require.NoError(t, err)
 	require.False(t, firstUse, "missing keys must not report first use")
 }
 
 type countingDBTX struct {
 	inner   *pgx.Conn
+	execMu  sync.Mutex
 	execs   atomic.Int64
 	queries atomic.Int64
 }
 
 func (c *countingDBTX) Exec(ctx context.Context, query string, args ...any) (pgconn.CommandTag, error) {
+	c.execMu.Lock()
+	defer c.execMu.Unlock()
 	c.execs.Add(1)
 	return c.inner.Exec(ctx, query, args...)
 }
@@ -177,6 +180,19 @@ func TestVerifyAPIKeyWarmCacheHitIssuesNoUsageQueries(t *testing.T) {
 		require.NoError(t, err)
 	})
 
+	var clockMu sync.Mutex
+	now := time.Now()
+	clock := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+	advance := func(d time.Duration) {
+		clockMu.Lock()
+		now = now.Add(d)
+		clockMu.Unlock()
+	}
+
 	svc := auth.NewService(
 		repo.Installations,
 		repo.APIKeys,
@@ -184,12 +200,13 @@ func TestVerifyAPIKeyWarmCacheHitIssuesNoUsageQueries(t *testing.T) {
 		nil,
 		auth.NewLRUAPIKeyCache(16, 16, time.Minute, time.Minute),
 		nil,
-		time.Now,
+		clock,
 	)
 
+	before := counting.total()
 	_, _, _, _, err = svc.VerifyAPIKey(ctx, rawToken)
 	require.NoError(t, err)
-	require.Eventually(t, func() bool { return counting.total() >= 3 }, 5*time.Second, 10*time.Millisecond,
+	require.Eventually(t, func() bool { return counting.total() >= before+3 }, 5*time.Second, 10*time.Millisecond,
 		"the cold verification must read the key and record first use plus the installation's first served request")
 	baseline := counting.total()
 
@@ -200,4 +217,23 @@ func TestVerifyAPIKeyWarmCacheHitIssuesNoUsageQueries(t *testing.T) {
 
 	require.Never(t, func() bool { return counting.total() != baseline }, 500*time.Millisecond, 10*time.Millisecond,
 		"a warm cache hit must not send a usage update")
+
+	advance(2 * time.Minute)
+	_, err = conn.Exec(ctx,
+		`UPDATE router.model_router_api_keys SET last_used_at = NOW() - INTERVAL '2 minutes' WHERE id = $1`, uuid.MustParse(key.ID))
+	require.NoError(t, err)
+	stale, _, err := repo.APIKeys.GetActiveByHashWithInstallation(ctx, keyHash)
+	require.NoError(t, err)
+	require.NotNil(t, stale.LastUsedAt)
+
+	dueBaseline := counting.total()
+	_, _, _, _, err = svc.VerifyAPIKey(ctx, rawToken)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return counting.total() > dueBaseline }, 5*time.Second, 10*time.Millisecond,
+		"a due hit must send a usage update")
+
+	advanced, _, err := repo.APIKeys.GetActiveByHashWithInstallation(ctx, keyHash)
+	require.NoError(t, err)
+	require.True(t, advanced.LastUsedAt.After(*stale.LastUsedAt),
+		"a due hit must advance last_used_at, not merely send SQL")
 }

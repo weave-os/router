@@ -116,13 +116,17 @@ func (r *installationRepo) SoftDelete(ctx context.Context, externalID, id string
 	})
 }
 
-func (r *installationRepo) MarkFirstRequestServed(ctx context.Context, id string) error {
+func (r *installationRepo) MarkFirstRequestServed(ctx context.Context, id string) (bool, error) {
 	parsed, err := uuid.Parse(id)
 	if err != nil {
-		return err
+		return false, err
 	}
 	q := dbbudget.Queries(r.tx)
-	return q.MarkModelRouterInstallationFirstRequestServed(ctx, parsed)
+	rows, err := q.MarkModelRouterInstallationFirstRequestServed(ctx, parsed)
+	if err != nil {
+		return false, err
+	}
+	return rows > 0, nil
 }
 
 func (r *installationRepo) UpdateFastModeModels(ctx context.Context, externalID, id string, models []string) error {
@@ -439,17 +443,36 @@ func (r *apiKeyRepo) ListForInstallation(ctx context.Context, installationID str
 	return out, nil
 }
 
-func (r *apiKeyRepo) MarkUsed(ctx context.Context, id string) (bool, error) {
+func (r *apiKeyRepo) MarkUsed(ctx context.Context, id string) (bool, bool, error) {
+	parsed, err := uuid.Parse(id)
+	if err != nil {
+		return false, false, err
+	}
+	queries := dbbudget.Queries(r.tx)
+	updatedRows, err := queries.MarkModelRouterAPIKeyFirstUsed(ctx, parsed)
+	if err != nil {
+		return false, false, err
+	}
+	if updatedRows > 0 {
+		return true, true, nil
+	}
+	refreshed, err := queries.RefreshModelRouterAPIKeyLastUsed(ctx, parsed)
+	if err != nil {
+		return false, false, err
+	}
+	return false, refreshed > 0, nil
+}
+
+func (r *apiKeyRepo) RefreshLastUsed(ctx context.Context, id string) (bool, error) {
 	parsed, err := uuid.Parse(id)
 	if err != nil {
 		return false, err
 	}
-	queries := dbbudget.Queries(r.tx)
-	updatedRows, err := queries.MarkModelRouterAPIKeyFirstUsed(ctx, parsed)
-	if err != nil || updatedRows > 0 {
-		return updatedRows > 0, err
+	rows, err := dbbudget.Queries(r.tx).RefreshModelRouterAPIKeyLastUsed(ctx, parsed)
+	if err != nil {
+		return false, err
 	}
-	return false, queries.RefreshModelRouterAPIKeyLastUsed(ctx, parsed)
+	return rows > 0, nil
 }
 
 func (r *apiKeyRepo) ClaimFirstRoutedPrompt(ctx context.Context, id string) (bool, error) {
@@ -470,14 +493,6 @@ func (r *apiKeyRepo) ReleaseFirstRoutedPrompt(ctx context.Context, id string) er
 		return err
 	}
 	return dbbudget.Queries(r.tx).ReleaseModelRouterAPIKeyFirstRoutedPrompt(ctx, parsed)
-}
-
-func (r *apiKeyRepo) RefreshLastUsed(ctx context.Context, id string) error {
-	parsed, err := uuid.Parse(id)
-	if err != nil {
-		return err
-	}
-	return dbbudget.Queries(r.tx).RefreshModelRouterAPIKeyLastUsed(ctx, parsed)
 }
 
 func (r *apiKeyRepo) SoftDelete(ctx context.Context, installationID, id string) (int64, error) {

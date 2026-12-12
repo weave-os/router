@@ -13,6 +13,7 @@ import (
 const (
 	apiKeyLastUsedCoalesceInterval = time.Minute
 	usageMarkConfirmationCapacity  = 50_000
+	lastUsedRefreshCapacity        = 50_000
 )
 
 type lastUsedRefreshes struct {
@@ -23,16 +24,24 @@ type lastUsedRefreshes struct {
 func (r *lastUsedRefreshes) claim(id string, now time.Time) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if last, ok := r.last[id]; ok && now.Sub(last) < apiKeyLastUsedCoalesceInterval {
-		return false
-	}
-	for key, last := range r.last {
-		if now.Sub(last) >= apiKeyLastUsedCoalesceInterval {
-			delete(r.last, key)
+	if last, ok := r.last[id]; ok {
+		if now.Sub(last) < apiKeyLastUsedCoalesceInterval {
+			return false
 		}
+		delete(r.last, id)
 	}
 	if r.last == nil {
 		r.last = make(map[string]time.Time)
+	}
+	if len(r.last) >= lastUsedRefreshCapacity {
+		for key, last := range r.last {
+			if now.Sub(last) >= apiKeyLastUsedCoalesceInterval {
+				delete(r.last, key)
+			}
+		}
+		if len(r.last) >= lastUsedRefreshCapacity {
+			return false
+		}
 	}
 	r.last[id] = now
 	return true
@@ -50,6 +59,31 @@ type usageMarks struct {
 	firstUseConfirmed           *lru.Cache[string, struct{}]
 	firstRequestServedConfirmed *lru.Cache[string, struct{}]
 	lastUsed                    lastUsedRefreshes
+	firstRequestServedInFlight  inFlightMarks
+}
+
+type inFlightMarks struct {
+	mu      sync.Mutex
+	pending map[string]struct{}
+}
+
+func (f *inFlightMarks) claim(id string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.pending[id]; ok {
+		return false
+	}
+	if f.pending == nil {
+		f.pending = make(map[string]struct{})
+	}
+	f.pending[id] = struct{}{}
+	return true
+}
+
+func (f *inFlightMarks) release(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.pending, id)
 }
 
 func newUsageMarks() usageMarks {
@@ -101,21 +135,25 @@ func (s *Service) fireMarkUsed(ctx context.Context, apiKey *APIKey, installation
 			}
 		}()
 		if firstUseSettled {
-			if err := s.apiKeys.RefreshLastUsed(ctx, apiKey.ID); err != nil {
+			wrote, err := s.apiKeys.RefreshLastUsed(ctx, apiKey.ID)
+			if err != nil {
 				log.Warn("Failed to refresh router api key last used", "err", err)
 				return
 			}
-			settled = true
+			settled = wrote
 			return
 		}
-		firstUse, err := s.apiKeys.MarkUsed(ctx, apiKey.ID)
+		firstUse, wrote, err := s.apiKeys.MarkUsed(ctx, apiKey.ID)
 		if err != nil {
 			log.Warn("Failed to mark router api key used", "err", err)
 			return
 		}
-		settled = true
+		settled = wrote
+		if !firstUse {
+			return
+		}
 		s.usageMarks.confirmFirstUse(apiKey.ID)
-		if firstUse && s.onboarding != nil && installation != nil && apiKey.Scope.Normalized() == ScopeRouting {
+		if s.onboarding != nil && installation != nil && apiKey.Scope.Normalized() == ScopeRouting {
 			s.onboarding.APIKeyFirstUsed(APIKeyFirstUsedEvent{
 				InstallationExternalID: installation.ExternalID,
 				CredentialSubjectID:    apiKey.CredentialSubjectID,
@@ -134,12 +172,19 @@ func (s *Service) fireMarkFirstRequestServed(ctx context.Context, installation *
 	if installation.FirstRequestServedAt != nil || s.usageMarks.firstRequestServedKnown(installation.ID) {
 		return
 	}
+	if !s.usageMarks.firstRequestServedInFlight.claim(installation.ID) {
+		return
+	}
 	log := observability.Get().With("installation_id", installation.ID)
 	observability.SafeGoContext(ctx, log, 2*time.Second, "fireMarkFirstRequestServed", func(ctx context.Context) {
-		if err := s.installations.MarkFirstRequestServed(ctx, installation.ID); err != nil {
+		defer s.usageMarks.firstRequestServedInFlight.release(installation.ID)
+		wrote, err := s.installations.MarkFirstRequestServed(ctx, installation.ID)
+		if err != nil {
 			log.Warn("Failed to mark installation first request served", "err", err)
 			return
 		}
-		s.usageMarks.confirmFirstRequestServed(installation.ID)
+		if wrote {
+			s.usageMarks.confirmFirstRequestServed(installation.ID)
+		}
 	})
 }

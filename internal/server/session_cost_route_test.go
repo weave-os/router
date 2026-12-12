@@ -74,9 +74,9 @@ func (r readKeyRepo) GetActiveByHashWithInstallation(_ context.Context, hash str
 	return nil, nil, sql.ErrNoRows
 }
 
-func (readKeyRepo) MarkUsed(context.Context, string) (bool, error) { return false, nil }
+func (readKeyRepo) MarkUsed(context.Context, string) (bool, bool, error) { return false, true, nil }
 
-func (readKeyRepo) RefreshLastUsed(context.Context, string) error { return nil }
+func (readKeyRepo) RefreshLastUsed(context.Context, string) (bool, error) { return true, nil }
 
 type readSubjectRepo map[string]*auth.CredentialSubject
 
