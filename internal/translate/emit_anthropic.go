@@ -1184,7 +1184,7 @@ func sanitizeAnthropicSchema(v any) any {
 			if k == "pattern" {
 				continue
 			}
-			out[k] = sanitizeAnthropicSchema(child)
+			out[k] = sanitizeAnthropicSchemaKeyword(k, child)
 		}
 		return out
 	case []any:
