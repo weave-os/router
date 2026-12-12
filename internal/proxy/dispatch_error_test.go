@@ -29,6 +29,17 @@ func TestClassifyDispatchError_UnknownErrorIsUnmatched(t *testing.T) {
 	assert.False(t, ok, "an error not matching any known sentinel must not be classified")
 }
 
+func TestClassifyDispatchError_InvalidClientRequest(t *testing.T) {
+	invalid := &ingress.InvalidRequestError{Field: "max_tokens", Reason: "must be a positive integer"}
+	cls, ok := proxy.ClassifyDispatchError(fmt.Errorf("request validation: %w", invalid))
+	require.True(t, ok)
+	assert.Equal(t, ingress.DispatchErrorInvalidRequest, cls.Kind)
+	assert.Equal(t, http.StatusBadRequest, cls.Status)
+	assert.Equal(t, "max_tokens: must be a positive integer", cls.Message)
+	assert.True(t, cls.Kind.IsClientError())
+	assert.Equal(t, "invalid_request_error", ingress.OpenAIErrorCode(cls.Kind))
+}
+
 func TestClassifyDispatchError_ClaudeEnterpriseOnlyIsNotRetryable(t *testing.T) {
 	classification, ok := proxy.ClassifyDispatchError(fmt.Errorf("dispatch: %w", credentials.ErrClaudeEnterpriseSubscriptionUnavailable))
 	require.True(t, ok)

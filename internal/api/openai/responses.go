@@ -2,7 +2,6 @@ package openai
 
 import (
 	"context"
-	"io"
 	"net/http"
 
 	"weave-os/router/internal/auth"
@@ -22,14 +21,8 @@ func ResponsesHandler(svc Responses, authSvc *auth.Service, vocab ingress.ErrorV
 	return func(c *gin.Context) {
 		log := observability.FromGin(c)
 
-		body, err := io.ReadAll(io.LimitReader(c.Request.Body, requestcontext.MaxRequestBodyBytes+1))
-		if err != nil {
-			log.Debug("Failed to read request body", "err", err)
-			writeOpenAIError(c, http.StatusBadRequest, "invalid_request_error", "Failed to read request body.")
-			return
-		}
-		if len(body) > requestcontext.MaxRequestBodyBytes {
-			writeOpenAIError(c, http.StatusRequestEntityTooLarge, "invalid_request_error", "Request body too large.")
+		body, ok := readOpenAIRequestBody(c, log, vocab, ingress.ValidateResponsesRequest)
+		if !ok {
 			return
 		}
 		observability.LogServerProxyRequestShape(c, body)
@@ -39,7 +32,7 @@ func ResponsesHandler(svc Responses, authSvc *auth.Service, vocab ingress.ErrorV
 		identity.DeviceID = requestcontext.CodexInstallationID(c.Request.Header, body)
 		ctx := requestcontext.WithClientIdentity(c.Request.Context(), identity)
 		ctx = auth.ResolveUserFromContext(ctx, authSvc, middleware.InstallationFrom(c), middleware.APIKeyFrom(c), requestcontext.CallerFrom(ctx))
-		ctx, err = auth.ResolveRoutingAssignment(ctx, authSvc, middleware.InstallationFrom(c), requestcontext.CallerFrom(ctx))
+		ctx, err := auth.ResolveRoutingAssignment(ctx, authSvc, middleware.InstallationFrom(c), requestcontext.CallerFrom(ctx))
 		if err != nil {
 			log.Error("Failed to resolve routing assignment", "installation_id", middleware.InstallationFrom(c).ID, "err", err)
 			c.Header("Retry-After", "1")

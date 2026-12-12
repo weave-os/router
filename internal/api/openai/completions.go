@@ -3,6 +3,7 @@ package openai
 import (
 	"context"
 	"io"
+	"log/slog"
 	"net/http"
 
 	"weave-os/router/internal/auth"
@@ -22,14 +23,8 @@ func ChatCompletionHandler(svc ChatCompletions, authSvc *auth.Service, vocab ing
 	return func(c *gin.Context) {
 		log := observability.FromGin(c)
 
-		body, err := io.ReadAll(io.LimitReader(c.Request.Body, requestcontext.MaxRequestBodyBytes+1))
-		if err != nil {
-			log.Debug("Failed to read request body", "err", err)
-			writeOpenAIError(c, http.StatusBadRequest, "invalid_request_error", "Failed to read request body.")
-			return
-		}
-		if len(body) > requestcontext.MaxRequestBodyBytes {
-			writeOpenAIError(c, http.StatusRequestEntityTooLarge, "invalid_request_error", "Request body too large.")
+		body, ok := readOpenAIRequestBody(c, log, vocab, ingress.ValidateChatCompletionsRequest)
+		if !ok {
 			return
 		}
 		observability.LogServerProxyRequestShape(c, body)
@@ -37,7 +32,7 @@ func ChatCompletionHandler(svc ChatCompletions, authSvc *auth.Service, vocab ing
 
 		ctx := requestcontext.WithClientIdentity(c.Request.Context(), requestcontext.ChatClientIdentity(c.Request.Header, body))
 		ctx = auth.ResolveUserFromContext(ctx, authSvc, middleware.InstallationFrom(c), middleware.APIKeyFrom(c), requestcontext.CallerFrom(ctx))
-		ctx, err = auth.ResolveRoutingAssignment(ctx, authSvc, middleware.InstallationFrom(c), requestcontext.CallerFrom(ctx))
+		ctx, err := auth.ResolveRoutingAssignment(ctx, authSvc, middleware.InstallationFrom(c), requestcontext.CallerFrom(ctx))
 		if err != nil {
 			log.Error("Failed to resolve routing assignment", "installation_id", middleware.InstallationFrom(c).ID, "err", err)
 			c.Header("Retry-After", "1")
@@ -75,6 +70,33 @@ func ChatCompletionHandler(svc ChatCompletions, authSvc *auth.Service, vocab ing
 			return
 		}
 	}
+}
+
+func readOpenAIRequestBody(c *gin.Context, log *slog.Logger, vocab ingress.ErrorVocabulary, validate func([]byte) error) ([]byte, bool) {
+	body, err := io.ReadAll(io.LimitReader(c.Request.Body, requestcontext.MaxRequestBodyBytes+1))
+	if err != nil {
+		log.Debug("Failed to read request body", "err", err)
+		writeOpenAIError(c, http.StatusBadRequest, "invalid_request_error", "Failed to read request body.")
+		return nil, false
+	}
+	if len(body) > requestcontext.MaxRequestBodyBytes {
+		writeOpenAIError(c, http.StatusRequestEntityTooLarge, "invalid_request_error", "Request body too large.")
+		return nil, false
+	}
+	if err := validate(body); err != nil {
+		writeRequestValidationError(c, log, vocab, err)
+		return nil, false
+	}
+	return body, true
+}
+
+func writeRequestValidationError(c *gin.Context, log *slog.Logger, vocab ingress.ErrorVocabulary, err error) {
+	if cls, ok := vocab.Classify(err); ok {
+		ingress.LogDispatchErrorClass(log, cls, err)
+		writeOpenAIErrorWithCode(c, cls.Status, openAIErrorType(cls), cls.Message, ingress.OpenAIErrorCode(cls.Kind))
+		return
+	}
+	writeOpenAIError(c, http.StatusBadRequest, "invalid_request_error", "Invalid request.")
 }
 
 func openAIErrorType(cls ingress.DispatchErrorClass) string {

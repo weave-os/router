@@ -34,7 +34,8 @@ func TestRegisterDefaultErrorVocabularyClassifiesDispatchErrors(t *testing.T) {
 	engine := gin.New()
 	server.Register(engine, authSvc, proxyServices(proxySvc), nil, server.DeploymentModeManaged, nil, nil, nil)
 
-	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(`[]`))
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages",
+		strings.NewReader(`{"model":"claude-haiku-4-5","messages":[{"role":"user","content":"hi"}]}`))
 	request.Header.Set("Authorization", "Bearer rk_synthetic")
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()

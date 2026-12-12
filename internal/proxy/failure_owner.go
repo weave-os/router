@@ -115,7 +115,7 @@ func dispatchErrorKindOwner(kind ingress.DispatchErrorKind) turnrecord.FailureOw
 		return turnrecord.FailureOwnerRouter
 	case ingress.DispatchErrorCompactionUnservable, ingress.DispatchErrorSubscriptionPoolThrottled:
 		return turnrecord.FailureOwnerProvider
-	case ingress.DispatchErrorRequestNotJSONObject, ingress.DispatchErrorResponsesChatCompletionsBody, ingress.DispatchErrorContextWindowExceeded, ingress.DispatchErrorImageLimitExceeded,
+	case ingress.DispatchErrorRequestNotJSONObject, ingress.DispatchErrorInvalidRequest, ingress.DispatchErrorResponsesChatCompletionsBody, ingress.DispatchErrorContextWindowExceeded, ingress.DispatchErrorImageLimitExceeded,
 		ingress.DispatchErrorInvalidRoutingKnobs, ingress.DispatchErrorAnthropicCacheControlInvalid, ingress.DispatchErrorForcedModelExcluded,
 		ingress.DispatchErrorForcedModelUnknown, ingress.DispatchErrorPassthroughModelUnknown, ingress.DispatchErrorForcedClusterUnsupportedStrategy,
 		ingress.DispatchErrorForcedClusterUnservable, ingress.DispatchErrorPlanOverrideRejected, ingress.DispatchErrorHandoff,

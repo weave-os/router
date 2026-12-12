@@ -41,6 +41,10 @@ func MessagesHandler(svc MessagesProxy, authSvc *auth.Service, vocab ingress.Err
 		if err != nil {
 			return
 		}
+		if err := ingress.ValidateMessagesRequest(body); err != nil {
+			writeMessagesValidationError(c, log, vocab, err)
+			return
+		}
 
 		msgs := gjson.GetBytes(body, "messages")
 		log.Debug("inbound anthropic request",
@@ -66,34 +70,45 @@ func MessagesHandler(svc MessagesProxy, authSvc *auth.Service, vocab ingress.Err
 		c.Request = c.Request.WithContext(ctx)
 
 		if err := svc.ProxyMessages(c.Request.Context(), body, c.Writer, c.Request); err != nil {
-			cls, ok := vocab.Classify(err)
-			if ok && cls.Kind == ingress.DispatchErrorUpstreamStatus {
-				if c.Writer.Written() {
-					return
-				}
-				writeAnthropicError(c, cls.Status, "api_error", cls.Message)
-				return
-			}
-			if c.Writer.Written() {
-				log.Error("Proxy failed mid-stream", "err", err)
-				return
-			}
-			if ok {
-				ingress.LogDispatchErrorClass(log, cls, err)
-				if cls.RetryAfter {
-					c.Header("Retry-After", "1")
-				}
-				if cls.NoClientRetry {
-					c.Header("x-should-retry", "false")
-				}
-				writeAnthropicError(c, cls.Status, anthropicErrorType(cls), cls.Message)
-				return
-			}
-			log.Error("Proxy failed", "err", err)
-			writeAnthropicError(c, http.StatusBadGateway, "api_error", vocab.TerminalMessage(err))
-			return
+			writeMessagesDispatchError(c, log, vocab, err)
 		}
 	}
+}
+
+func writeMessagesValidationError(c *gin.Context, log *slog.Logger, vocab ingress.ErrorVocabulary, err error) {
+	if cls, ok := vocab.Classify(err); ok {
+		ingress.LogDispatchErrorClass(log, cls, err)
+		writeAnthropicError(c, cls.Status, anthropicErrorType(cls), cls.Message)
+		return
+	}
+	writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", "Invalid request.")
+}
+
+func writeMessagesDispatchError(c *gin.Context, log *slog.Logger, vocab ingress.ErrorVocabulary, err error) {
+	cls, ok := vocab.Classify(err)
+	if ok && cls.Kind == ingress.DispatchErrorUpstreamStatus {
+		if !c.Writer.Written() {
+			writeAnthropicError(c, cls.Status, "api_error", cls.Message)
+		}
+		return
+	}
+	if c.Writer.Written() {
+		log.Error("Proxy failed mid-stream")
+		return
+	}
+	if ok {
+		ingress.LogDispatchErrorClass(log, cls, nil)
+		if cls.RetryAfter {
+			c.Header("Retry-After", "1")
+		}
+		if cls.NoClientRetry {
+			c.Header("x-should-retry", "false")
+		}
+		writeAnthropicError(c, cls.Status, anthropicErrorType(cls), cls.Message)
+		return
+	}
+	log.Error("Proxy failed")
+	writeAnthropicError(c, http.StatusBadGateway, "api_error", vocab.TerminalMessage(err))
 }
 
 func readMessagesBody(c *gin.Context, log *slog.Logger) ([]byte, error) {
