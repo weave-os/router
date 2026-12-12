@@ -85,6 +85,9 @@ func chatContentText(content gjson.Result) string {
 }
 
 func anthropicResponseHasUsableOutput(body []byte) bool {
+	if gjson.GetBytes(body, "stop_reason").String() == "stop_sequence" {
+		return true
+	}
 	for _, block := range gjson.GetBytes(body, "content").Array() {
 		switch block.Get("type").String() {
 		case "text", "tool_use":

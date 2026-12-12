@@ -174,11 +174,11 @@ func AnthropicToOpenAIError(body []byte) []byte {
 }
 
 func OpenAIToAnthropicResponse(body []byte, requestModel string) ([]byte, error) {
-	out, _, err := openAIToAnthropicResponse(body, requestModel, nil, false, false, nil, usage.ParseOpenAI(gjson.GetBytes(body, "usage")), 1)
+	out, _, err := openAIToAnthropicResponse(body, requestModel, openAIAnthropicOptions{clientInputScale: 1}, usage.ParseOpenAI(gjson.GetBytes(body, "usage")))
 	return out, err
 }
 
-func openAIToAnthropicResponse(body []byte, requestModel string, toolValidator *toolcheck.Validator, thinkTagReasoning, escapeNormalize bool, seedToolNames map[string]string, facts usage.Facts, clientInputScale float64) ([]byte, []toolcheck.Issue, error) {
+func openAIToAnthropicResponse(body []byte, requestModel string, opts openAIAnthropicOptions, facts usage.Facts) ([]byte, []toolcheck.Issue, error) {
 	if !gjson.ValidBytes(body) {
 		return nil, nil, fmt.Errorf("unmarshal openai response: invalid JSON")
 	}
@@ -194,18 +194,28 @@ func openAIToAnthropicResponse(body []byte, requestModel string, toolValidator *
 	firstChoice := gjson.GetBytes(body, "choices.0")
 	message := firstChoice.Get("message")
 	finishReason := firstChoice.Get("finish_reason").String()
-	calls, issues := acceptedChatToolCalls(message.Get("tool_calls"), toolValidator, escapeNormalize)
-	reasoning, text := anthropicReasoningAndText(message, thinkTagReasoning)
-	if len(calls) == 0 && len(seedToolNames) > 0 && !message.Get("tool_calls.0").Exists() && leadsWithSeedToolCall(text) {
-		if seedCalls, ok := parseSeedToolCalls(text, seedToolNames); ok {
-			calls, issues = acceptedSeedToolCalls(seedCalls, toolValidator)
+	calls, issues := acceptedChatToolCalls(message.Get("tool_calls"), opts.toolValidator, opts.escapeNormalize)
+	reasoning, text := anthropicReasoningAndText(message, opts.thinkTagReasoning)
+	if len(calls) == 0 && len(opts.seedToolNames) > 0 && !message.Get("tool_calls.0").Exists() && leadsWithSeedToolCall(text) {
+		if seedCalls, ok := parseSeedToolCalls(text, opts.seedToolNames); ok {
+			calls, issues = acceptedSeedToolCalls(seedCalls, opts.toolValidator)
 			text = ""
 		}
+	}
+	matchedStop := ""
+	if prefix, stop, ok := matchStopSequence(text, opts.stopSequences); ok {
+		text = prefix
+		matchedStop = stop
+		calls = nil
 	}
 	if len(calls) > 0 {
 		finishReason = "tool_calls"
 	} else if finishReason == "tool_calls" {
 		finishReason = "stop"
+	}
+	stopReason := openAIFinishToAnthropicStopReason(finishReason)
+	if matchedStop != "" {
+		stopReason = "stop_sequence"
 	}
 
 	jw := newJSONWriter()
@@ -221,11 +231,10 @@ func openAIToAnthropicResponse(body []byte, requestModel string, toolValidator *
 	jw.Key("content")
 	writeAnthropicContentFromOpenAI(jw, reasoning, text, calls, toolIDNonce)
 	jw.Key("stop_reason")
-	jw.Str(openAIFinishToAnthropicStopReason(finishReason))
-	jw.Key("stop_sequence")
-	jw.Null()
+	jw.Str(stopReason)
+	writeStopSequenceJSONField(jw, matchedStop)
 	jw.Key("usage")
-	writeAnthropicUsageScaled(jw, facts, clientInputScale)
+	writeAnthropicUsageScaled(jw, facts, opts.clientInputScale)
 	jw.EndObj()
 	return jw.Bytes(), issues, nil
 }

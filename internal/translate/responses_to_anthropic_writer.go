@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"log/slog"
 	"net/http"
-	"strings"
 
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
@@ -52,8 +51,12 @@ type ResponsesToAnthropicWriter struct {
 	toolValidator             *toolcheck.Validator
 	toolCallIssues            []toolcheck.Issue
 
-	finalStopReason string
-	hasUsage        bool
+	finalStopReason     string
+	hasUsage            bool
+	stopSequences       []string
+	stopMatcher         stopSequenceMatcher
+	matchedStopSequence string
+	textDeltasSeen      map[int]bool
 
 	toolUseCount      int
 	emittedStopReason string
@@ -75,6 +78,7 @@ func NewResponsesToAnthropicWriter(w http.ResponseWriter, requestModel string, s
 		itemKind:            make(map[int]string),
 		reasoningSignatures: make(map[int]string),
 		emittedTools:        make(map[int]struct{}),
+		textDeltasSeen:      make(map[int]bool),
 		lifecycle:           NewStreamLifecycle(),
 		toolLedger:          NewToolCallLedger(),
 	}
@@ -292,30 +296,16 @@ func (t *ResponsesToAnthropicWriter) translateResponsesEvent(raw []byte) error {
 			errType, msg := responsesFailureFromResponse(resp)
 			return t.emitStreamErrorEvent(errType, msg)
 		}
-		if !t.lifecycle.OutputStarted() && !t.hasPendingOutput() && responsesResponseHasUsableOutput(resp) {
-			if err := t.emitTerminalOutput(resp); err != nil {
-				return err
-			}
-		}
-		if err := t.settleTools(resp); err != nil {
-			return err
-		}
-		if !t.lifecycle.OutputStarted() && !t.hasPendingOutput() {
-			t.captureFinalResponse(data)
-			return t.emitEmptyCompletion()
-		}
-		t.markOutputProgress()
-		if err := t.lifecycle.Terminal(); err != nil {
-			return err
-		}
-		t.captureFinalResponse(data)
-		return nil
+		return t.handleTerminalResponsesEvent(data, resp)
 	default:
 	}
 	return nil
 }
 
 func (t *ResponsesToAnthropicWriter) handleOutputItemAdded(data []byte) error {
+	if t.matchedStopSequence != "" {
+		return nil
+	}
 	oi := int(gjson.GetBytes(data, "output_index").Int())
 	item := gjson.GetBytes(data, "item")
 	switch responsesItemType(item.Get("type").String()) {
@@ -345,18 +335,10 @@ func (t *ResponsesToAnthropicWriter) handleOutputItemAdded(data []byte) error {
 	return nil
 }
 
-func (t *ResponsesToAnthropicWriter) handleTextDelta(data []byte) error {
-	idx, err := t.openBlock(int(gjson.GetBytes(data, "output_index").Int()), "text")
-	if err != nil {
-		return err
-	}
-	if err := t.lifecycle.Output(idx); err != nil {
-		return err
-	}
-	return t.emitContentBlockDeltaText(idx, gjson.GetBytes(data, "delta").String())
-}
-
 func (t *ResponsesToAnthropicWriter) handleReasoningDelta(data []byte) error {
+	if t.matchedStopSequence != "" {
+		return nil
+	}
 	idx, err := t.openBlock(int(gjson.GetBytes(data, "output_index").Int()), "thinking")
 	if err != nil {
 		return err
@@ -368,6 +350,9 @@ func (t *ResponsesToAnthropicWriter) handleReasoningDelta(data []byte) error {
 }
 
 func (t *ResponsesToAnthropicWriter) bufferToolArgs(data []byte, field string, appendMode bool) {
+	if t.matchedStopSequence != "" {
+		return
+	}
 	oi := int(gjson.GetBytes(data, "output_index").Int())
 	arguments := gjson.GetBytes(data, field).String()
 	if appendMode {
@@ -377,59 +362,16 @@ func (t *ResponsesToAnthropicWriter) bufferToolArgs(data []byte, field string, a
 	}
 }
 
-func (t *ResponsesToAnthropicWriter) handleOutputItemDone(data []byte) error {
-	oi := int(gjson.GetBytes(data, "output_index").Int())
-	item := gjson.GetBytes(data, "item")
-	if responsesItemType(item.Get("type").String()) == responsesFunctionCallItem {
-		t.toolLedger.Close(oi, item.Get("call_id").String(), item.Get("name").String(), item.Get("arguments").String())
-		return t.emitAcceptedTool(oi)
-	}
-	if item.Get("type").String() == "reasoning" {
-		t.captureReasoningSignature(oi, item)
-	}
-	idx, ok := t.itemBlocks[oi]
-	if !ok {
-		return t.emitDoneOnlyItem(oi, item)
-	}
-	switch t.itemKind[oi] {
-	case "thinking":
-		if err := t.emitReasoningSignatureDelta(oi, idx); err != nil {
-			return err
-		}
-	}
-	delete(t.itemBlocks, oi)
-	delete(t.itemKind, oi)
-	return t.emitContentBlockStop(idx)
-}
-
 func (t *ResponsesToAnthropicWriter) emitDoneOnlyItem(oi int, item gjson.Result) error {
+	if t.matchedStopSequence != "" {
+		return nil
+	}
 	switch item.Get("type").String() {
 	case "function_call":
 		t.toolLedger.Close(oi, item.Get("call_id").String(), item.Get("name").String(), item.Get("arguments").String())
 		return t.emitAcceptedTool(oi)
 	case "message":
-		var text strings.Builder
-		item.Get("content").ForEach(func(_, part gjson.Result) bool {
-			if part.Get("type").String() == "output_text" {
-				text.WriteString(part.Get("text").String())
-			}
-			return true
-		})
-		if text.Len() == 0 {
-			return nil
-		}
-		idx := t.blockIdx
-		t.blockIdx++
-		if err := t.lifecycle.Output(idx); err != nil {
-			return err
-		}
-		if err := t.emitContentBlockStartText(idx); err != nil {
-			return err
-		}
-		if err := t.emitContentBlockDeltaText(idx, text.String()); err != nil {
-			return err
-		}
-		return t.emitContentBlockStop(idx)
+		return t.emitDoneOnlyMessage(item)
 	case "reasoning":
 		t.captureReasoningSignature(oi, item)
 		text := joinReasoningSummary(item.Get("summary"))
@@ -508,15 +450,7 @@ func (t *ResponsesToAnthropicWriter) captureFinalResponse(data []byte) {
 
 func (t *ResponsesToAnthropicWriter) finishStream() error {
 	for oi, idx := range t.itemBlocks {
-		switch t.itemKind[oi] {
-		case "thinking":
-			if err := t.emitReasoningSignatureDelta(oi, idx); err != nil {
-				return err
-			}
-		}
-		delete(t.itemBlocks, oi)
-		delete(t.itemKind, oi)
-		if err := t.emitContentBlockStop(idx); err != nil {
+		if err := t.closeOpenedItem(oi, idx); err != nil {
 			return err
 		}
 	}
@@ -562,6 +496,8 @@ func (t *ResponsesToAnthropicWriter) reconciledStopReason() string {
 	switch {
 	case t.toolUseCount > 0:
 		return "tool_use"
+	case t.matchedStopSequence != "":
+		return "stop_sequence"
 	case t.outputLimitReached:
 		return "max_tokens"
 	case t.finalStopReason == "" || t.finalStopReason == "tool_use":
@@ -592,7 +528,7 @@ func (t *ResponsesToAnthropicWriter) finalizeBuffered() error {
 		return t.finalizeError()
 	}
 	t.recordOpenAIUsage(resp.Get("usage"))
-	anthropic, issues, err := responsesToAnthropicResponse(finalResp, t.requestModel, t.reasoningScope, t.toolValidator, t.UsageFacts(), t.clientInputTokenScale())
+	anthropic, issues, err := responsesToAnthropicResponse(finalResp, t.requestModel, t.reasoningScope, t.toolValidator, t.stopSequences, t.UsageFacts(), t.clientInputTokenScale())
 	t.toolCallIssues = append(t.toolCallIssues, issues...)
 	if err != nil {
 		t.log().Error("ResponsesToAnthropic: translate failed", "err", err)
@@ -888,7 +824,7 @@ func (t *ResponsesToAnthropicWriter) emitContentBlockStop(index int) error {
 func (t *ResponsesToAnthropicWriter) emitMessageDelta(stopReason string) error {
 	t.bw.WriteString("event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":")
 	sse.WriteJSONString(t.bw, stopReason)
-	t.bw.WriteString(",\"stop_sequence\":null},\"usage\":")
+	writeSSEStopSequenceField(t.bw, t.emittedStopSequenceFor(stopReason))
 	if t.hasUsage {
 		jw := newJSONWriter()
 		writeAnthropicUsageScaled(jw, t.UsageFacts(), t.clientInputTokenScale())

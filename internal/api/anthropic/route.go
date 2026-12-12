@@ -133,6 +133,8 @@ func writeRouteFailure(c *gin.Context, compact bool, shape routeInputShape, fail
 	switch {
 	case errors.Is(routeErr, ingress.ErrRequestNotJSONObject):
 		fail(http.StatusBadRequest, "invalid_request_error", middleware.RouteErrorInvalidRequest, "Request body must be a JSON object.")
+	case errors.Is(routeErr, ingress.ErrAnthropicStopSequencesInvalid):
+		fail(http.StatusBadRequest, "invalid_request_error", middleware.RouteErrorInvalidRequest, ingress.StopSequencesClientMessage(routeErr))
 	case errors.Is(routeErr, router.ErrRouteInputInvalid):
 		log.Debug("Invalid route input", "err", routeErr)
 		fail(http.StatusBadRequest, "invalid_request_error", middleware.RouteErrorInvalidRequest, "Request body is not a valid request for this route.")
