@@ -2320,10 +2320,18 @@ if [ "$mode" = "install" ] || [ "$mode" = "update" ] || [ "$mode" = "models" ]; 
 fi
 
 # Every warning below says the client's config will be written anyway, which is
-# true for install/update/toggles and false for `models` — it only reads that
-# config to find the router. Whether the client itself is installed has no
-# bearing on a model-selection call, so skip the check there entirely.
-if [ "$mode" != "models" ]; then
+# true for install/update/toggles and false for the modes that only read that
+# config: `models`, `accounts`, and `login` read it to find the router,
+# `status` reads it to report on the install, and `beta status` only reports
+# which channel is active (`beta on|off` rewrite the base URL, so they keep
+# the warning). Whether the client itself is installed has no bearing on the
+# read-only modes, so skip the check there entirely.
+config_read_only="false"
+case "$mode" in
+  models|status|accounts|login) config_read_only="true" ;;
+  beta) [ "$beta_action" = "status" ] && config_read_only="true" ;;
+esac
+if [ "$config_read_only" != "true" ]; then
 case "$target" in
   claude)
     if ! command -v claude >/dev/null 2>&1; then
