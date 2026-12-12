@@ -4,6 +4,7 @@
 | ------------------------------ | ---------------------------------------- |
 | `POST /v1/messages`            | Anthropic Messages, routed               |
 | `POST /v1/chat/completions`    | OpenAI Chat Completions, routed          |
+| `POST /v1/responses` | OpenAI Responses, routed ([translation details](RESPONSES_TRANSLATION.md)) |
 | `POST /v1beta/models/:action`  | Gemini `generateContent`, routed         |
 | `POST /v1/route`               | Returns the decision (model, effort, provider, reason), no upstream call; `route_decision_format=compact` returns the upstream gateway contract (model, effort, thinking) ([docs](UPSTREAM_GATEWAY_SERVICE.md)) |
 | `POST /v1/route/chat/completions` | `/v1/route` for an OpenAI Chat Completions body ([docs](UPSTREAM_GATEWAY_SERVICE.md#request-handling)) |
