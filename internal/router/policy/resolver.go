@@ -313,6 +313,11 @@ func (r *Resolver) Resolve(req router.Request) ResolvedCandidates {
 				diagnostics = append(diagnostics, Diagnostic{CatalogID: id, RosterID: rosterID, Reason: ExclusionImageLimit})
 				continue
 			}
+			allowedBindings = contextEligibleBindings(req, id, allowedBindings)
+			if len(allowedBindings) == 0 {
+				diagnostics = append(diagnostics, Diagnostic{CatalogID: id, RosterID: rosterID, Reason: ExclusionContextWindow})
+				continue
+			}
 			appendModel(allowedBindings)
 			continue
 		}
@@ -325,6 +330,11 @@ func (r *Resolver) Resolve(req router.Request) ResolvedCandidates {
 		allowedBindings = imageEligibleBindings(allowedBindings, req.ImageCount)
 		if len(allowedBindings) == 0 {
 			diagnostics = append(diagnostics, Diagnostic{CatalogID: id, RosterID: rosterID, Reason: ExclusionImageLimit})
+			continue
+		}
+		allowedBindings = contextEligibleBindings(req, id, allowedBindings)
+		if len(allowedBindings) == 0 {
+			diagnostics = append(diagnostics, Diagnostic{CatalogID: id, RosterID: rosterID, Reason: ExclusionContextWindow})
 			continue
 		}
 
@@ -416,6 +426,20 @@ func splitEffort(armID string) (string, string) {
 		}
 	}
 	return armID, ""
+}
+
+func contextEligibleBindings(req router.Request, catalogID string, bindings []catalog.IndexedBinding) []catalog.IndexedBinding {
+	if _, admitted := req.Candidates.OverflowAdmittedModels[catalogID]; admitted {
+		return bindings
+	}
+	needed := requiredContextTokens(req)
+	eligible := make([]catalog.IndexedBinding, 0, len(bindings))
+	for _, binding := range bindings {
+		if catalog.ContextWindowForBinding(catalogID, binding.Provider) >= needed {
+			eligible = append(eligible, binding)
+		}
+	}
+	return eligible
 }
 
 type candidateContext struct {

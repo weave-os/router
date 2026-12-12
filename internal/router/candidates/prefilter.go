@@ -11,33 +11,36 @@ import (
 )
 
 func ContextWindow(modelID string, provider ...string) int {
-	if router.Lookup(modelID).Supports(router.CapExtendedContext) {
-		return 1_000_000
-	}
 	if len(provider) > 0 && provider[0] != "" {
 		return catalog.ContextWindowForBinding(modelID, provider[0])
+	}
+	if router.Lookup(modelID).Supports(router.CapExtendedContext) {
+		return 1_000_000
 	}
 	return catalog.ContextWindowFor(modelID)
 }
 
-func MinContextWindow(model string, enabledProviders map[string]struct{}) int {
-	cw := ContextWindow(model)
+func MaxContextWindow(model string, enabledProviders map[string]struct{}) int {
 	if len(enabledProviders) == 0 {
-		return cw
+		return ContextWindow(model)
 	}
 	m, ok := catalog.ByID(model)
 	if !ok || len(m.Providers) == 0 {
-		return cw
+		return ContextWindow(model)
 	}
-	for _, b := range catalog.RoutableBindings(m) {
+	widest := 0
+	matched := false
+	for _, b := range m.Providers {
 		if _, enabled := enabledProviders[b.Provider]; !enabled {
 			continue
 		}
-		if w := ContextWindow(model, b.Provider); w < cw {
-			cw = w
-		}
+		matched = true
+		widest = max(widest, ContextWindow(model, b.Provider))
 	}
-	return cw
+	if !matched {
+		return ContextWindow(model)
+	}
+	return widest
 }
 
 func StripsAnthropicSignatures(model string) bool {
@@ -62,7 +65,7 @@ func ExcludeContextOverflowModels(est, sigSavings, outputReserve int, enabledPro
 		if sigSavings > 0 && StripsAnthropicSignatures(model) {
 			needed -= sigSavings
 		}
-		cw := MinContextWindow(model, enabledProviders)
+		cw := MaxContextWindow(model, enabledProviders)
 		if needed <= cw {
 			continue
 		}
@@ -98,11 +101,11 @@ func AdmitWidestOnTotalOverflow(ruledOut map[string]struct{}, overflowed []strin
 			continue
 		}
 		servable = append(servable, model)
-		widest = max(widest, MinContextWindow(model, enabledProviders))
+		widest = max(widest, MaxContextWindow(model, enabledProviders))
 	}
 	var admitted []string
 	for _, model := range servable {
-		if MinContextWindow(model, enabledProviders) == widest {
+		if MaxContextWindow(model, enabledProviders) == widest {
 			admitted = append(admitted, model)
 		}
 	}

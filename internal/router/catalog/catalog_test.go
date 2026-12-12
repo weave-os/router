@@ -722,3 +722,57 @@ func TestRetiredModelsNameRoutableTieredSuccessors(t *testing.T) {
 		assert.NotEqual(t, TierUnknown, successor.Tier, "retired model %s names successor %s, which has no tier", retired, successorID)
 	}
 }
+
+// TestAnthropicContextWindowsMatchPlatformDocs pins the windows the resolver,
+// compaction skip list and client headers read directly from the catalog.
+// platform.claude.com/docs/en/about-claude/models/overview lists 1M for the
+// 4.6-and-later Opus/Sonnet generations and 200K for Opus 4.5 and Haiku 4.5.
+func TestAnthropicContextWindowsMatchPlatformDocs(t *testing.T) {
+	want := map[string]int{
+		ModelIDClaudeSonnet46.String(): 1_000_000,
+		"claude-sonnet-5":              1_000_000,
+		"claude-opus-4-6":              1_000_000,
+		ModelIDClaudeOpus47.String():   1_000_000,
+		ModelIDClaudeOpus48.String():   1_000_000,
+		"claude-opus-4-5":              200_000,
+		ModelIDClaudeHaiku45.String():  200_000,
+	}
+	for model, window := range want {
+		assert.Equalf(t, window, ContextWindowFor(model), "%s context window", model)
+	}
+}
+
+// TestExtendedContextBindingsWithoutTheBetaStayAt200K pins the per-binding
+// window for routes that emit an OpenAI-spec body and never add the
+// context-1m beta, so a 200K-1M prompt cannot be dispatched to them.
+func TestExtendedContextBindingsWithoutTheBetaStayAt200K(t *testing.T) {
+	models := []string{
+		ModelIDClaudeSonnet46.String(),
+		"claude-sonnet-5",
+		"claude-opus-4-6",
+		ModelIDClaudeOpus47.String(),
+		ModelIDClaudeOpus48.String(),
+	}
+	for _, id := range models {
+		model, ok := ByID(id)
+		require.Truef(t, ok, "%s must be in the catalog", id)
+		for _, binding := range model.Providers {
+			if binding.Provider != providers.ProviderOpenAIGateway && binding.Provider != providers.ProviderOpenRouter {
+				continue
+			}
+			assert.Equalf(t, 200_000, ContextWindowForBinding(id, binding.Provider),
+				"%s via %s does not relay the context-1m beta", id, binding.Provider)
+		}
+	}
+}
+
+// TestExtendedContextFallbackCapsUnannotatedRoutes pins the fallback for routes
+// the catalog does not list (custom model_aliases gateways) and the OpenAI-spec
+// concentrate binding: only Anthropic-family providers inherit the 1M window.
+func TestExtendedContextFallbackCapsUnannotatedRoutes(t *testing.T) {
+	assert.Equal(t, 200_000, ContextWindowForBinding("claude-sonnet-5", providers.ProviderConcentrate))
+	assert.Equal(t, 1_000_000, ContextWindowForBinding("claude-sonnet-5", providers.ProviderConcentrateAnthropic))
+	assert.Equal(t, 200_000, ContextWindowForBinding("claude-sonnet-5", "my-custom-gateway"))
+	assert.Equal(t, 1_000_000, ContextWindowForBinding("claude-opus-4-8", providers.ProviderAnthropic))
+	assert.Equal(t, 1_000_000, ContextWindowForBinding("claude-opus-4-8", providers.ProviderAnthropicGateway))
+}

@@ -60,10 +60,10 @@ Why individual rows look the way they do. Re-confirm a served context window bef
 | --- | --- |
 | `claude-haiku-4-5` | $1/$5 per the published table; $0.80/$4 is Haiku 3.5's rate. |
 | `claude-haiku-5-5` | $0.10/$0.50 up to 100K prompt tokens, $0.50/$2.50 above; 0.1x cache reads in both tiers. Native 1M, no fast tier. Unlike Sonnet/Opus 5.5 it accepts disabled thinking and forced `tool_choice`. |
-| `claude-sonnet-5` | $2/$10, 0.1x reads: the launch rate became standard and the planned $3/$15 increase was cancelled. 1M only behind the context-1m beta, so the catalog carries 200K. |
+| `claude-sonnet-5` | $2/$10, 0.1x reads: the launch rate became standard and the planned $3/$15 increase was cancelled. 1M behind the context-1m beta, which the proxy adds at dispatch; the OpenRouter binding stays at 200K because it never relays the beta. |
 | `claude-sonnet-5-5` | $2/$10, 0.05x reads, no fast tier, native 1M. Thinking cannot be disabled (`between_tools` is the floor) and forced `tool_choice` is rejected. |
 | Legacy Opus (4.1 and earlier, 4.5) | Untiered, priced passthrough: $15/$75 through 4.1, $5/$25 from 4.5. |
-| `claude-opus-4-6`/`-4-7` | $5/$25; 1M via the context-1m beta, so the catalog reports 200K and the proxy expands to 1M when the beta header is present. The 1M expansion is `contextWindowForRequest` in `internal/proxy`. `claude-opus-4-8` is retired to priced passthrough. `claude-opus-5` serves 1M natively (no beta header) at the same $5/$25. |
+| `claude-opus-4-6`/`-4-7` | $5/$25; 1M behind the context-1m beta, which the proxy adds at dispatch, so the catalog reports 1M and the resolver admits the model above 200K. The OpenRouter and `openai_gateway` bindings stay at 200K because their OpenAI-spec emit never relays the beta. `claude-opus-4-8` is retired to priced passthrough. `claude-opus-5` serves 1M natively (no beta header) at the same $5/$25. |
 | `claude-opus-5-5` | $4/$20, 0.05x reads, fast $8/$40. Native 1M, adaptive thinking always on, forced `tool_choice` rejected. |
 | Fable 5 / 5.1 / 5.2 | Fable 5 retired to priced passthrough (BYOK pins, compaction summarizer). Safety classifiers can return `stop_reason: "refusal"` with HTTP 200 (see translate's `mapStopReason`). 5.1: $10/$50, 0.025x reads; 5.2: $8/$40, 0.025x reads, fast $16/$80. Not cluster roster members until they have quality labels. |
 | `gpt-4o`, `gpt-4o-mini` | Priced for passthrough, not routing targets. |
