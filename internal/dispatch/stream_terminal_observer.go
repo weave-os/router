@@ -3,6 +3,7 @@ package dispatch
 import (
 	"bytes"
 	"errors"
+	"io"
 	"net/http"
 
 	"weave-os/router/internal/ingress"
@@ -83,22 +84,48 @@ func (o *StreamTerminalObserver) ArmReasoningProgress(mark func()) bool {
 	return arm.ArmReasoningProgress(mark)
 }
 
-func (o *StreamTerminalObserver) StreamErr() error {
-	if o.buf.Len() > 0 {
-		rest := o.buf.Bytes()
-		o.buf.Reset()
-		o.framing.Reset()
-		eventType, payload := sse.ParseEvent(rest)
-		if ingress.CompleteTailPayload(payload) {
-			o.observeEvent(rest)
-		} else {
-			o.state.NoteFrame(rest, eventType, payload)
-		}
-	}
+func (o *StreamTerminalObserver) Finalize() error {
+	ending := o.acceptTail()
 	if o.protocol == NativeStreamOpenAIChat && len(o.finishedChoices) > 0 && len(o.openChoices) == 0 {
 		o.state.MarkEnded()
 	}
-	return o.state.Err()
+	if err := o.state.Err(); err != nil || ending == "" {
+		return err
+	}
+	written, err := o.inner.Write([]byte(ending))
+	if err != nil {
+		return err
+	}
+	if written != len(ending) {
+		return io.ErrShortWrite
+	}
+	o.Flush()
+	return nil
+}
+
+func (o *StreamTerminalObserver) acceptTail() string {
+	rest := o.buf.Bytes()
+	if len(rest) == 0 {
+		return ""
+	}
+	o.buf.Reset()
+	o.framing.Reset()
+	eventType, payload := sse.ParseEvent(rest)
+	if !ingress.CompleteTailPayload(payload) {
+		o.state.NoteFrame(rest, eventType, payload)
+		return ""
+	}
+	o.observeEvent(rest)
+	switch {
+	case bytes.HasSuffix(rest, []byte("\r\n")):
+		return "\r\n"
+	case bytes.HasSuffix(rest, []byte("\n")):
+		return "\n"
+	case bytes.HasSuffix(rest, []byte("\r")):
+		return "\n\r\n"
+	default:
+		return "\n\n"
+	}
 }
 
 func (o *StreamTerminalObserver) observeEvent(event []byte) {

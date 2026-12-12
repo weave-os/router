@@ -887,7 +887,7 @@ func (s *Service) anthropicNativeAttempt(
 		err := p.Proxy(actx, d, prep, streamCut.Attach(toolNames), r)
 		err = finalizeAfterProxy(err, toolNames.Finalize)
 		if err == nil && terminal != nil {
-			err = terminal.StreamErr()
+			err = terminal.Finalize()
 		}
 		if err != nil && env.Stream() && preludeBuf.Committed() {
 			streamCut.NoteCut(err)
