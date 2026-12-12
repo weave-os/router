@@ -52,9 +52,9 @@ prints it).
 Turns are the session's turn-serving (`router.upstream`) spans, oldest first.
 At most 500 are returned; `truncated` is `true` when the session has more.
 
-Per-candidate scores and classifier probabilities are recorded per turn but not
-returned here, since routing keys reach this endpoint and those values expose
-internal policy ranking.
+Per-candidate scores and classifier probabilities may be recorded for a turn but
+are not returned here, since routing and analytics keys can access this endpoint
+and those values expose internal policy ranking.
 
 | Field | Meaning |
 | --- | --- |
