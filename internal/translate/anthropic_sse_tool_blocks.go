@@ -7,7 +7,10 @@ import (
 )
 
 func (t *AnthropicSSETranslator) emitToolCallDelta(tc gjson.Result) error {
-	idx := int(tc.Get("index").Int())
+	idx, err := t.toolLedger.ResolveIndex(tc.Get("index"), tc.Get("id").String(), tc.Get("function.name").String())
+	if err != nil {
+		return err
+	}
 	entry := t.toolLedger.AppendArguments(idx, tc.Get("id").String(), tc.Get("function.name").String(), tc.Get("function.arguments").String())
 	if entry.Name == "" {
 		return nil

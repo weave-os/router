@@ -74,6 +74,10 @@ func (l *StreamLifecycle) Fail() error {
 	return nil
 }
 
+func (l *StreamLifecycle) Abort() {
+	l.state = StreamFailed
+}
+
 func (l *StreamLifecycle) Cancel() error {
 	if l.state != StreamStarted {
 		return ErrStreamOrder
