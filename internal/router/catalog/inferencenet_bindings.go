@@ -53,7 +53,7 @@ var inferenceNetBindings = map[string][]ProviderBinding{
 	},
 	"z-ai/glm-5.3-flash": {
 		{Provider: providers.ProviderInferenceNet, UpstreamID: "glm-5.3-flash",
-			Price: Pricing{InputUSDPer1M: 0.10, OutputUSDPer1M: 0.35, CacheReadMultiplier: 0.29}},
+			Price: Pricing{InputUSDPer1M: 0.10, OutputUSDPer1M: 0.28, CacheReadMultiplier: 0.23}},
 	},
 }
 

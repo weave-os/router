@@ -39,7 +39,7 @@ func TestInferenceNetBindingMetadata(t *testing.T) {
 		{"moonshotai/kimi-k3", "moonshotai/kimi-k3", 1_048_576, 1.07, 15.00, 0.107},
 		{"moonshotai/kimi-k3.1", "moonshotai/kimi-k3.1-pro", 1_048_576, 1.80, 9.00, 0.198},
 		{"z-ai/glm-5.3", "glm-5.3", 1_048_576, 0.32, 3.00, 0.064},
-		{"z-ai/glm-5.3-flash", "glm-5.3-flash", 1_048_576, 0.10, 0.35, 0.029},
+		{"z-ai/glm-5.3-flash", "glm-5.3-flash", 1_048_576, 0.10, 0.28, 0.023},
 	}
 	require.Len(t, cases, len(inferenceNetBindings))
 	for _, tc := range cases {
