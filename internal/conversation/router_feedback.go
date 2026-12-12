@@ -78,7 +78,7 @@ type RouterFeedbackRequest struct {
 	ExternalID      string
 	RolloutID       string
 	TrainingAllowed bool
-	TrainingDelta   func() []router.ConversationMessage
+	TrainingDelta   func() ([]router.ConversationMessage, bool)
 }
 
 type RouterFeedbackResult string
@@ -203,9 +203,12 @@ func (f RouterFeedback) reportToStrategy(ctx context.Context, rated ratedFeedbac
 		return
 	}
 	owned := f.Reporters.Owns(strategy)
-	var trainingDelta []router.ConversationMessage
-	if (rated.Command.Sequence == 0 || rated.Command.Sequence == -1) && owned && rated.TrainingAllowed {
-		trainingDelta = rated.TrainingDelta()
+	var (
+		trainingDelta          []router.ConversationMessage
+		trainingDeltaTruncated bool
+	)
+	if (rated.Command.Sequence == 0 || rated.Command.Sequence == -1) && owned && rated.TrainingAllowed && rated.TrainingDelta != nil {
+		trainingDelta, trainingDeltaTruncated = rated.TrainingDelta()
 	}
 	payload := map[string]interface{}{
 		"strategy":          string(strategy),
@@ -235,6 +238,7 @@ func (f RouterFeedback) reportToStrategy(ctx context.Context, rated ratedFeedbac
 	}
 	if owned && rated.TrainingAllowed && len(trainingDelta) > 0 {
 		payload["training_conversation_delta"] = trainingDelta
+		payload["training_conversation_delta_truncated"] = trainingDeltaTruncated
 	}
 	log := observability.FromContext(ctx)
 	if identity, managed := requestcontext.ServingIdentityFromContext(ctx); managed {
