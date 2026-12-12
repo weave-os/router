@@ -1,28 +1,34 @@
 package translate
 
 import (
-	"bufio"
-	"bytes"
 	"strconv"
 
 	"weave-os/router/internal/sse"
 )
 
 type jsonWriter struct {
-	buf      *bytes.Buffer
-	bw       *bufio.Writer
-	depth    int
-	first    []bool
-	afterKey bool
+	buf         []byte
+	inlineBuf   [128]byte
+	inlineFirst [16]bool
+	depth       int
+	first       []bool
+	afterKey    bool
 }
 
 func newJSONWriter() *jsonWriter {
-	buf := &bytes.Buffer{}
-	return &jsonWriter{
-		buf:   buf,
-		bw:    bufio.NewWriterSize(buf, 512),
-		first: []bool{true},
+	return newJSONWriterWithCap(0)
+}
+
+func newJSONWriterWithCap(capHint int) *jsonWriter {
+	w := &jsonWriter{}
+	if capHint > len(w.inlineBuf) {
+		w.buf = make([]byte, 0, capHint)
+	} else {
+		w.buf = w.inlineBuf[:0]
 	}
+	w.inlineFirst[0] = true
+	w.first = w.inlineFirst[:1]
+	return w
 }
 
 func (w *jsonWriter) sep() {
@@ -34,19 +40,19 @@ func (w *jsonWriter) sep() {
 		w.first[w.depth] = false
 		return
 	}
-	w.bw.WriteByte(',')
+	w.buf = append(w.buf, ',')
 }
 
 func (w *jsonWriter) Obj() {
 	w.sep()
-	w.bw.WriteByte('{')
+	w.buf = append(w.buf, '{')
 	w.depth++
 	w.pushFirst()
 }
 
 func (w *jsonWriter) EndObj() {
 	w.depth--
-	w.bw.WriteByte('}')
+	w.buf = append(w.buf, '}')
 }
 
 func (w *jsonWriter) pushFirst() {
@@ -59,64 +65,65 @@ func (w *jsonWriter) pushFirst() {
 
 func (w *jsonWriter) Arr() {
 	w.sep()
-	w.bw.WriteByte('[')
+	w.buf = append(w.buf, '[')
 	w.depth++
 	w.pushFirst()
 }
 
 func (w *jsonWriter) EndArr() {
 	w.depth--
-	w.bw.WriteByte(']')
+	w.buf = append(w.buf, ']')
 }
 
 func (w *jsonWriter) Key(name string) {
 	w.sep()
-	sse.WriteJSONString(w.bw, name)
-	w.bw.WriteByte(':')
+	w.buf = sse.AppendJSONString(w.buf, name)
+	w.buf = append(w.buf, ':')
 	w.afterKey = true
 }
 
 func (w *jsonWriter) Str(s string) {
 	w.sep()
-	sse.WriteJSONString(w.bw, s)
+	w.buf = sse.AppendJSONString(w.buf, s)
 }
 
 func (w *jsonWriter) Int(n int64) {
 	w.sep()
-	sse.WriteJSONInt(w.bw, n)
+	w.buf = strconv.AppendInt(w.buf, n, 10)
 }
 
 func (w *jsonWriter) Float(f float64) {
 	w.sep()
-	var scratch [32]byte
-	w.bw.Write(strconv.AppendFloat(scratch[:0], f, 'f', -1, 64))
+	w.buf = strconv.AppendFloat(w.buf, f, 'f', -1, 64)
 }
 
 func (w *jsonWriter) Bool(b bool) {
 	w.sep()
 	if b {
-		w.bw.WriteString("true")
+		w.buf = append(w.buf, "true"...)
 	} else {
-		w.bw.WriteString("false")
+		w.buf = append(w.buf, "false"...)
 	}
 }
 
 func (w *jsonWriter) Null() {
 	w.sep()
-	w.bw.WriteString("null")
+	w.buf = append(w.buf, "null"...)
 }
 
 func (w *jsonWriter) Raw(json string) {
 	w.sep()
-	w.bw.WriteString(json)
+	w.buf = append(w.buf, json...)
 }
 
 func (w *jsonWriter) RawBytes(b []byte) {
 	w.sep()
-	w.bw.Write(b)
+	w.buf = append(w.buf, b...)
 }
 
 func (w *jsonWriter) Bytes() []byte {
-	_ = w.bw.Flush()
-	return w.buf.Bytes()
+	if len(w.buf) == 0 {
+		return nil
+	}
+	return w.buf
 }

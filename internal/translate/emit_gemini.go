@@ -60,7 +60,7 @@ func (e *RequestEnvelope) PrepareGemini(_ http.Header, opts EmitOptions) (provid
 	}
 
 	var stats providers.RequestMutationStats
-	jw := newJSONWriter()
+	jw := newJSONWriterWithCap(len(e.body))
 	jw.Obj()
 	switch e.format {
 	case FormatOpenAI:

@@ -8,7 +8,7 @@ import (
 
 func (e *RequestEnvelope) buildResponsesFromOpenAI(opts EmitOptions) ([]byte, error) {
 	body := e.body
-	jw := newJSONWriter()
+	jw := newJSONWriterWithCap(len(body))
 	jw.Obj()
 	jw.Key("model")
 	jw.Str(opts.TargetModel)

@@ -220,7 +220,7 @@ func (e *RequestEnvelope) buildOpenAIFromAnthropic(opts EmitOptions) ([]byte, pr
 	stats.CCOnlyToolsStripped = ccFilter.ToolsRemoved
 	stats.CCTaskRemindersStripped = ccFilter.TaskRemindersRemoved
 	body, stats.ServerToolsStripped = websearch.StripServerTools(body)
-	jw := newJSONWriter()
+	jw := newJSONWriterWithCap(len(body))
 	jw.Obj()
 	jw.Key("model")
 	jw.Str(opts.TargetModel)
