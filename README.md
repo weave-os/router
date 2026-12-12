@@ -123,25 +123,26 @@ real sidecar. See the
 
 ### Architecture
 
-The router, HMM policy sidecar, database, and dashboard run locally. Requests go
-from the router to your configured model provider; you can also send traces to
-an OpenTelemetry collector. The HMM sidecar uses a compatible embedding
-service; its default configuration calls Google's embedding API.
+The local development stack includes the router, classifier, and Postgres.
+Docker Compose uses a stub classifier by default. `make up-hmm` switches to
+the optional frozen HMM sidecar on port `8093`, which uses a compatible
+embedding service (Google's embedding API by default). For production
+deployments, see the [self-hosting guide](docs/SELF_HOSTED.md).
 
 ```mermaid
 flowchart LR
-    client["Claude Code, Codex, opencode,<br/>pi, Cursor, your own app"]
-    router["Router :8080<br/>/v1/messages · /v1/chat/completions<br/>/v1beta/models · /v1/route"]
-    hmm["HMM policy sidecar :8093<br/>local dev: stub by default, make up-hmm"]
+    accTitle: Weave Router local development stack
+    client["Claude Code · Codex<br/>opencode · pi · Cursor<br/>Your own app"]
+    router["Router :8080<br/>/v1/messages<br/>/v1/chat/completions<br/>/v1/responses<br/>/v1beta/models/:action<br/>POST /v1/route<br/>(decision only)<br/>Dashboard /ui"]
+    hmm["Classifier<br/>Stub by default<br/>Optional frozen HMM"]
     pg[("Postgres<br/>installations, rk_ keys,<br/>encrypted BYOK keys, usage")]
-    ui["Dashboard /ui<br/>selfhosted mode only"]
-    providers["Anthropic · OpenAI · Gemini<br/>OpenRouter and any<br/>OpenAI-compatible endpoint"]
+    providers["Model providers<br/>Anthropic · OpenAI · Gemini<br/>OpenRouter and any<br/>OpenAI-compatible endpoint"]
     otel["Your OTLP collector<br/>Honeycomb, Datadog, Grafana"]
 
-    client -->|"rk_… bearer token,<br/>streamed response back"| router
-    router -->|"classify the turn"| hmm
+    client -->|"Request<br/>rk_… bearer token"| router
+    router -->|"Response<br/>(streamed when requested)"| client
+    router -->|"classify request"| hmm
     router -->|"auth, config, usage"| pg
-    pg --> ui
     router -->|"provider key from env or BYOK"| providers
     router -.->|"spans and usage logs"| otel
 
