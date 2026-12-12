@@ -264,7 +264,7 @@ and prepares `opencode.json` for when OpenCode is installed.
 
 | Path                                       | Purpose                                                       |
 | ------------------------------------------ | ------------------------------------------------------------- |
-| `~/.config/opencode/opencode.json`         | Merges a `provider.weave` entry backed by opencode's `@ai-sdk/openai`, pointed at `<base-url>/v1`. Headers carry `X-Weave-Router-Key` plus the identity headers (`X-Weave-User-Email`, `X-Weave-User-Name`, `X-App: opencode`). The single `weave/auto` choice delegates upstream-model selection to Weave Router. |
+| `~/.config/opencode/opencode.json`         | Merges a `provider.weave` entry backed by opencode's `@ai-sdk/openai`, pointed at `<base-url>/v1`. Headers carry `X-Weave-Router-Key`, the identity headers (`X-Weave-User-Email`, `X-Weave-User-Name`, `X-App: opencode`) and `X-Weave-Model-Passthrough: 1`. The installer adds `weave/auto` as its default choice, delegating upstream-model selection to Weave Router. |
 
 **Project scope (`--scope project`):**
 
@@ -283,6 +283,28 @@ the managed `provider.weave` block and migrates legacy `weave/*` choices to
 Re-install also removes stale v1 plugin registrations/files while preserving
 other plugins. OpenCode supplies its own session headers; the router uses
 those for session continuity.
+
+To use a specific model instead of Weave Auto (for example
+`opencode run --model weave/qwen/qwen3-coder-next`), declare it under
+`provider.weave.models`; OpenCode rejects a `weave/<model>` that is not
+declared there:
+
+```json
+{
+  "provider": {
+    "weave": {
+      "models": {
+        "qwen/qwen3-coder-next": { "name": "Qwen3 Coder Next" }
+      }
+    }
+  }
+}
+```
+
+The `X-Weave-Model-Passthrough: 1` header makes the router serve that model
+as-is, the same contract Claude Code gets; `weave/auto` is still routed. A
+model the organization cannot serve as-is is routed instead. Re-install keeps
+declared models and rewrites only the `auto` entry.
 
 **Onboarding flow for a new teammate (any target):**
 

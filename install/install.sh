@@ -1279,20 +1279,23 @@ write_opencode_config() {
 
   # Build the headers object piecewise so empty email/name vanish from the
   # final JSON. The X-App tag lets router telemetry attribute traffic to
-  # opencode specifically.
+  # opencode specifically. X-Weave-Model-Passthrough makes the router serve a
+  # concrete model the user picks (opencode run --model weave/<model>) instead
+  # of routing it, the same contract Claude Code gets; weave/auto still routes.
   local headers_json
   headers_json="$(jq -n \
     --arg key   "$block_key" \
     --arg email "$block_email" \
     --arg name  "$block_name" '
-    {"X-Weave-Router-Key": $key, "X-App": "opencode"}
+    {"X-Weave-Router-Key": $key, "X-App": "opencode", "X-Weave-Model-Passthrough": "1"}
     | (if $email != "" then . + {"X-Weave-User-Email": $email} else . end)
     | (if $name  != "" then . + {"X-Weave-User-Name":  $name } else . end)
   ')"
 
-  # Surface one Auto choice in opencode's picker. The router chooses the
-  # upstream model for every request, so presenting pinned model names would
-  # imply a choice that the router intentionally does not honor. Whichever
+  # Surface one Auto choice in opencode's picker: the router chooses the
+  # upstream model for Auto turns. A user who wants a specific model declares
+  # it under provider.weave.models and the passthrough header above makes the
+  # router serve it when the org can (see install/README.md). Whichever
   # model serves a turn uses its matching subscription when one is connected.
   # OpenCode interprets omitted custom-model limits as zero, which disables its
   # overflow compaction. 500K matches the smallest Auto-roster window
@@ -1357,6 +1360,9 @@ write_opencode_config() {
   # so re-install reflects the latest key/identity, but we leave the rest of the
   # file (other providers, mcp, agent settings) untouched. The managed model is
   # always weave/auto; a prior direct choice was parked above for exact restore.
+  # Models the user declared under provider.weave.models survive re-install so
+  # `opencode run --model weave/<model>` keeps working; the installer owns only
+  # the auto entry.
   #
   # Legacy subscription providers and the v1 plugin are removed during the
   # migration; unrelated providers and plugins remain untouched.
@@ -1365,7 +1371,9 @@ write_opencode_config() {
     merged="$(jq \
       --argjson block "$block" \
       '
-      .provider = ((.provider // {}) | .weave = $block)
+      .provider = ((.provider // {})
+        | ((.weave | objects | .models | objects) // {}) as $kept
+        | .weave = ($block | .models = ($kept + .models)))
       | (.provider |= del(."weave-codex"))
       | (.provider |= del(."weave-claude"))
       | (if (.providers | type) == "object"
