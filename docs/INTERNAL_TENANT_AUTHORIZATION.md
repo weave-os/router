@@ -13,10 +13,12 @@ for. Request-supplied `installation_id`, `subscriberID`, `organization_id`,
 
 An internal caller is one of:
 
-- **Tenant-scoped** — bound in configuration to an `installation_id` and, where
-  the endpoint uses them, a `subscriber_id` and/or `organization_id`. It can
-  act only on identifiers that match its own binding. An empty or missing
-  identifier is always rejected; it never means "all tenants".
+- **Tenant-scoped** — bound in configuration to one or more tenant identifiers:
+  `installation_id`, `subscriber_id` and/or `organization_id`. Each route checks
+  the identifier it uses, so an operator should bind whichever identifiers the
+  caller's endpoints require. It can act only on identifiers that match its own
+  binding. An empty or missing identifier is always rejected; it never means
+  "all tenants".
 - **Administrative** — an explicitly configured credential used for genuinely
   deployment-wide operations (test plans, inference policies, upstream gateway
   issuers and keys, task-domain preview, worker validation, and the
@@ -49,9 +51,17 @@ Configure callers with `ROUTER_INTERNAL_CALLERS`, a JSON object:
 }
 ```
 
-Installation and subscriber identifiers must be UUIDs. Unknown JSON fields,
-duplicate tokens, empty tokens, a scoped caller without any tenant identifier,
-or an administrative caller carrying tenant identifiers all fail at startup.
+Installation and subscriber identifiers must be UUIDs; request IDs in other
+UUID spellings (uppercase, hyphenless, URN) are canonicalized before comparison.
+The JSON must contain exactly one document. Unknown JSON fields, duplicate
+tokens, empty tokens, a scoped caller without any tenant identifier, or an
+administrative caller carrying tenant identifiers all fail at startup.
+
+For deployment-wide operations (worker validation, `policyctl serving`, test
+plans, inference policies, gateway issuers, task-domain preview), configure a
+dedicated administrative credential with `ROUTER_INTERNAL_ADMIN_TOKEN` and send
+it as `X-Weave-Internal-Token`. It is equivalent to an entry in the JSON `admin`
+array. Tenant-scoped credentials are rejected from all of those operations.
 
 ## Migrating from the legacy shared token
 
@@ -69,6 +79,6 @@ credential only for the global operations listed above. Rotate credentials by
 adding the new token alongside the old one, switching callers, then removing
 the old token.
 
-`ROUTER_INTERNAL_SERVICE_TOKEN` still controls whether the internal routes are
-mounted and whether a self-hosted dashboard is disabled; see
+Internal routes are mounted and the self-hosted dashboard is disabled when any
+internal caller credential is configured; see
 [`CONFIGURATION.md`](CONFIGURATION.md).

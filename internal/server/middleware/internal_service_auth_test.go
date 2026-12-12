@@ -15,7 +15,7 @@ import (
 
 func internalServiceEngine(t *testing.T, token string) *gin.Engine {
 	t.Helper()
-	cfg, err := internalauth.Parse("", token, tenantAInstallation)
+	cfg, err := internalauth.Parse("", "", token, tenantAInstallation)
 	require.NoError(t, err)
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()

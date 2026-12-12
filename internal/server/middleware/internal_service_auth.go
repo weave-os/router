@@ -6,10 +6,12 @@ import (
 	"io"
 	"strings"
 
+	"weave-os/router/internal/auth"
 	"weave-os/router/internal/internalauth"
 	"weave-os/router/internal/refusal"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 )
 
 const internalServiceTokenHeader = "X-Weave-Internal-Token"
@@ -73,6 +75,40 @@ func RequireInternalTenant(fields ...internalauth.Field) gin.HandlerFunc {
 	}
 }
 
+func RequireInternalSubscriptionScope(svc *auth.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		caller, ok := internalCaller(c)
+		if !ok {
+			rejectInternalScope(c)
+			return
+		}
+		if caller.Scope.Admin {
+			c.Next()
+			return
+		}
+		subscriberID := strings.TrimSpace(c.Param("subscriberID"))
+		if _, err := uuid.Parse(subscriberID); err != nil {
+			rejectInternalScope(c)
+			return
+		}
+		if caller.Scope.SubscriberID != "" && !caller.Scope.AllowsSubscriber(subscriberID) {
+			rejectInternalScope(c)
+			return
+		}
+		if caller.Scope.InstallationID == "" && caller.Scope.SubscriberID == "" {
+			rejectInternalScope(c)
+			return
+		}
+		if caller.Scope.InstallationID != "" {
+			if _, err := svc.SubscriberEnrollmentOwner(c.Request.Context(), subscriberID); err != nil {
+				rejectInternalScope(c)
+				return
+			}
+		}
+		c.Next()
+	}
+}
+
 func internalCaller(c *gin.Context) (internalauth.Caller, bool) {
 	if caller, ok := internalauth.CallerFromContext(c.Request.Context()); ok {
 		return caller, true
@@ -94,8 +130,9 @@ func internalFieldValue(c *gin.Context, field internalauth.Field) string {
 		if c.Request.Body == nil {
 			return ""
 		}
-		body, err := io.ReadAll(c.Request.Body)
-		if err != nil {
+		const maxBodyBytes = 1 << 20
+		body, err := io.ReadAll(io.LimitReader(c.Request.Body, maxBodyBytes+1))
+		if err != nil || len(body) > maxBodyBytes {
 			return ""
 		}
 		c.Request.Body = io.NopCloser(bytes.NewReader(body))
@@ -103,8 +140,18 @@ func internalFieldValue(c *gin.Context, field internalauth.Field) string {
 		if json.Unmarshal(body, &values) != nil {
 			return ""
 		}
-		raw, exists := values[field.Key]
-		if !exists {
+		var raw json.RawMessage
+		var matched bool
+		for key, value := range values {
+			if !strings.EqualFold(key, field.Key) {
+				continue
+			}
+			if matched {
+				return ""
+			}
+			raw, matched = value, true
+		}
+		if !matched {
 			return ""
 		}
 		var value string

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/google/uuid"
@@ -27,14 +28,22 @@ func (s Scope) AllowsInstallation(id string) bool {
 	if id == "" {
 		return false
 	}
-	return s.Admin || s.InstallationID == id
+	if s.Admin {
+		return true
+	}
+	parsed, err := uuid.Parse(id)
+	return err == nil && s.InstallationID == parsed.String()
 }
 
 func (s Scope) AllowsSubscriber(id string) bool {
 	if id == "" {
 		return false
 	}
-	return s.Admin || s.SubscriberID == id
+	if s.Admin {
+		return true
+	}
+	parsed, err := uuid.Parse(id)
+	return err == nil && s.SubscriberID == parsed.String()
 }
 
 func (s Scope) AllowsOrganization(id string) bool {
@@ -166,15 +175,21 @@ func decodeWire(raw string) (wireConfig, error) {
 	if err := decoder.Decode(&wire); err != nil {
 		return wireConfig{}, fmt.Errorf("ROUTER_INTERNAL_CALLERS is not valid JSON: %w", err)
 	}
+	if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
+		return wireConfig{}, errors.New("ROUTER_INTERNAL_CALLERS must contain exactly one JSON document")
+	}
 	return wire, nil
 }
 
-func Parse(raw, legacyToken, legacyInstallationID string) (Config, error) {
+func Parse(raw, adminToken, legacyToken, legacyInstallationID string) (Config, error) {
 	wire, err := decodeWire(raw)
 	if err != nil {
 		return Config{}, err
 	}
 	builder := &configBuilder{seen: make(map[string]string)}
+	if err := builder.addAdminToken(adminToken); err != nil {
+		return Config{}, err
+	}
 	if err := builder.addScoped(wire.Scoped); err != nil {
 		return Config{}, err
 	}
@@ -218,6 +233,15 @@ func (b *configBuilder) addAdmin(entries []wireCredential) error {
 		}
 	}
 	return nil
+}
+
+func (b *configBuilder) addAdminToken(token string) error {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return nil
+	}
+	const name = "internal-admin-token"
+	return b.add(name, token, name, Scope{Admin: true})
 }
 
 func (b *configBuilder) addLegacy(token, installationID string) error {

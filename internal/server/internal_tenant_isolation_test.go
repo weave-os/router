@@ -3,6 +3,7 @@ package server_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"weave-os/router/internal/internalauth"
 	"weave-os/router/internal/policyregistry"
 	"weave-os/router/internal/server"
+	"weave-os/router/internal/server/middleware"
 	"weave-os/router/internal/subscriptions"
 
 	"github.com/gin-gonic/gin"
@@ -47,6 +49,10 @@ type stubSubscriptionAccounts struct {
 	auth.SubscriptionAccountRepository
 }
 
+func (stubSubscriptionAccounts) SubscriberEnrollmentOwner(_ context.Context, subscriberID string) (auth.SubscriptionOwner, error) {
+	return auth.SubscriptionOwner{SubscriberID: subscriberID, InstallationID: tenantAInstallationID}, nil
+}
+
 type stubLoginFlow struct{ admin.SubscriptionLoginFlow }
 
 type stubRefresher struct{}
@@ -57,11 +63,14 @@ func (stubRefresher) RefreshAccount(context.Context, auth.SubscriptionOwner, str
 
 func tenantIsolationEngine(t *testing.T) (*gin.Engine, *recordingInstallationRepo) {
 	t.Helper()
+	tokenA, _ := json.Marshal(tenantAToken)
+	tokenB, _ := json.Marshal(tenantBToken)
+	tokenAdmin, _ := json.Marshal(adminRegressionToken)
 	raw := `{"scoped":[` +
-		`{"name":"tenant-a","token":"` + tenantAToken + `","installation_id":"` + tenantAInstallationID + `","subscriber_id":"` + tenantASubscriberID + `","organization_id":"` + tenantAOrganization + `"}` +
-		`,{"name":"tenant-b","token":"` + tenantBToken + `","installation_id":"` + tenantBInstallationID + `","subscriber_id":"` + tenantBSubscriberID + `","organization_id":"` + tenantBOrganization + `"}` +
-		`],"admin":[{"name":"admin","token":"` + adminRegressionToken + `"}]}`
-	cfg, err := internalauth.Parse(raw, "", "")
+		`{"name":"tenant-a","token":` + string(tokenA) + `,"installation_id":"` + tenantAInstallationID + `","subscriber_id":"` + tenantASubscriberID + `","organization_id":"` + tenantAOrganization + `"}` +
+		`,{"name":"tenant-b","token":` + string(tokenB) + `,"installation_id":"` + tenantBInstallationID + `","subscriber_id":"` + tenantBSubscriberID + `","organization_id":"` + tenantBOrganization + `"}` +
+		`],"admin":[{"name":"admin","token":` + string(tokenAdmin) + `}]}`
+	cfg, err := internalauth.Parse(raw, "", "", "")
 	require.NoError(t, err)
 	repo := &recordingInstallationRepo{}
 	authSvc := auth.NewService(repo, nil, nil, nil, auth.NoOpAPIKeyCache{}, nil, time.Now).
@@ -81,7 +90,7 @@ func tenantIsolationEngine(t *testing.T) (*gin.Engine, *recordingInstallationRep
 
 func internalRequest(t *testing.T, engine *gin.Engine, token, method, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+	req := httptest.NewRequestWithContext(t.Context(), method, path, bytes.NewBufferString(body))
 	if token != "" {
 		req.Header.Set("X-Weave-Internal-Token", token)
 	}
@@ -140,8 +149,8 @@ func TestInternalEndpointsAllowSameTenantAndAdminOperations(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
 	rec = internalRequest(t, engine, adminRegressionToken, http.MethodGet,
-		"/internal/v1/upstream-gateway-issuers", "")
-	require.NotEqual(t, http.StatusForbidden, rec.Code, rec.Body.String())
+		"/internal/v1/analytics/usage?organization_id="+tenantBOrganization+"&start=2026-11-01&end=2026-11-30", "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 }
 
 func TestInternalEndpointsRejectMissingOrInvalidCredentials(t *testing.T) {
@@ -152,4 +161,28 @@ func TestInternalEndpointsRejectMissingOrInvalidCredentials(t *testing.T) {
 		assert.Equal(t, http.StatusUnauthorized, rec.Code, rec.Body.String())
 	}
 	assert.Empty(t, repo.updates)
+}
+
+type foreignInstallationSubscriptions struct {
+	auth.SubscriptionAccountRepository
+}
+
+func (foreignInstallationSubscriptions) SubscriberEnrollmentOwner(_ context.Context, subscriberID string) (auth.SubscriptionOwner, error) {
+	return auth.SubscriptionOwner{SubscriberID: subscriberID, InstallationID: tenantBInstallationID}, nil
+}
+
+func TestInternalSubscriptionScopeRejectsForeignInstallation(t *testing.T) {
+	raw := `{"scoped":[{"name":"tenant-a","token":"` + tenantAToken + `","installation_id":"` + tenantAInstallationID + `","subscriber_id":"` + tenantASubscriberID + `"}]}`
+	cfg, err := internalauth.Parse(raw, "", "", "")
+	require.NoError(t, err)
+	svc := auth.NewService(nil, nil, nil, nil, auth.NoOpAPIKeyCache{}, nil, time.Now).
+		WithSubscriptionAccounts(foreignInstallationSubscriptions{})
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	engine.GET("/internal/v1/subscription-accounts/:subscriberID",
+		middleware.WithInternalServiceAuth(cfg),
+		middleware.RequireInternalSubscriptionScope(svc),
+		func(c *gin.Context) { c.Status(http.StatusOK) })
+	rec := internalRequest(t, engine, tenantAToken, http.MethodGet, "/internal/v1/subscription-accounts/"+tenantASubscriberID, "")
+	require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
 }

@@ -40,7 +40,8 @@ func TestAdminConfigFromEnvParsing(t *testing.T) {
 
 func TestInternalAuthFromEnvRequiresLegacyScope(t *testing.T) {
 	t.Setenv("ROUTER_INTERNAL_CALLERS", "")
-	t.Setenv("ROUTER_INTERNAL_SERVICE_TOKEN", "synthetic-token")
+	t.Setenv("ROUTER_INTERNAL_ADMIN_TOKEN", "")
+	t.Setenv("ROUTER_INTERNAL_SERVICE_TOKEN", "  synthetic-token \n")
 	t.Setenv("ROUTER_INTERNAL_SCOPE_INSTALLATION_ID", "")
 	_, err := internalAuthFromEnv()
 	require.Error(t, err)
@@ -52,6 +53,13 @@ func TestInternalAuthFromEnvRequiresLegacyScope(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "11111111-1111-1111-1111-111111111111", caller.Scope.InstallationID)
 	assert.False(t, caller.Scope.Admin)
+
+	t.Setenv("ROUTER_INTERNAL_SERVICE_TOKEN", "   ")
+	cfg, err = internalAuthFromEnv()
+	require.NoError(t, err)
+	_, ok = cfg.Authenticate("synthetic-token")
+	assert.False(t, ok)
+	assert.False(t, internalAuthConfiguredFromEnv())
 }
 
 func TestDefaultStrategyFromEnv(t *testing.T) {

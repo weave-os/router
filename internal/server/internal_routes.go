@@ -19,11 +19,11 @@ func registerInternalRoutes(engine *gin.Engine, authSvc *auth.Service, services 
 	installationPath := middleware.RequireInternalTenant(internalauth.InstallationParam("installationID"))
 	installationBody := middleware.RequireInternalTenant(internalauth.InstallationJSON("installation_id"))
 	installationQuery := middleware.RequireInternalTenant(internalauth.InstallationQuery("installation_id"))
-	subscriberPath := middleware.RequireInternalTenant(internalauth.SubscriberParam("subscriberID"))
+	subscriptionScope := middleware.RequireInternalSubscriptionScope(authSvc)
 	registerInternalTestPlans(internalGroup, features, adminOnly)
 	internalGroup.POST("/provider-keys/models", installationBody, admin.InternalListUpstreamModelsHandler(authSvc, services.UpstreamModels))
 	registerInternalInstallationAdmin(internalGroup, authSvc, adminOnly, installationPath)
-	registerInternalSubscriptions(engine, internalGroup, authSvc, features, features.InternalAuth, subscriberPath)
+	registerInternalSubscriptions(engine, internalGroup, authSvc, features, features.InternalAuth, subscriptionScope)
 	registerInternalInferencePolicies(internalGroup, services, features, adminOnly)
 	registerInternalEscalation(internalGroup, features, adminOnly, installationQuery, installationPath)
 }

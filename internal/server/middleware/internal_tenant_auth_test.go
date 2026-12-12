@@ -2,8 +2,10 @@ package middleware_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"weave-os/router/internal/internalauth"
@@ -29,11 +31,14 @@ const (
 
 func testInternalConfig(t *testing.T) internalauth.Config {
 	t.Helper()
+	tokenA, _ := json.Marshal(tenantAToken)
+	tokenB, _ := json.Marshal(tenantBToken)
+	tokenAdmin, _ := json.Marshal(adminToken)
 	raw := `{"scoped":[` +
-		`{"name":"tenant-a","token":"` + tenantAToken + `","installation_id":"` + tenantAInstallation + `","subscriber_id":"` + tenantASubscriber + `","organization_id":"` + tenantAOrg + `"}` +
-		`,{"name":"tenant-b","token":"` + tenantBToken + `","installation_id":"` + tenantBInstallation + `","subscriber_id":"` + tenantBSubscriber + `","organization_id":"` + tenantBOrg + `"}` +
-		`],"admin":[{"name":"control-plane","token":"` + adminToken + `"}]}`
-	cfg, err := internalauth.Parse(raw, "", "")
+		`{"name":"tenant-a","token":` + string(tokenA) + `,"installation_id":"` + tenantAInstallation + `","subscriber_id":"` + tenantASubscriber + `","organization_id":"` + tenantAOrg + `"}` +
+		`,{"name":"tenant-b","token":` + string(tokenB) + `,"installation_id":"` + tenantBInstallation + `","subscriber_id":"` + tenantBSubscriber + `","organization_id":"` + tenantBOrg + `"}` +
+		`],"admin":[{"name":"control-plane","token":` + string(tokenAdmin) + `}]}`
+	cfg, err := internalauth.Parse(raw, "", "", "")
 	require.NoError(t, err)
 	return cfg
 }
@@ -60,7 +65,7 @@ func internalAuthEngine(cfg internalauth.Config, middlewareChain ...gin.HandlerF
 
 func request(t *testing.T, engine *gin.Engine, token, method, path, body string, extra map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+	req := httptest.NewRequestWithContext(t.Context(), method, path, bytes.NewBufferString(body))
 	if token != "" {
 		req.Header.Set("X-Weave-Internal-Token", token)
 	}
@@ -96,12 +101,12 @@ func TestInternalAuthConfigTwoTenantsAndAdmin(t *testing.T) {
 }
 
 func TestInternalAuthConfigFailsClosedOnLegacyWithoutScope(t *testing.T) {
-	_, err := internalauth.Parse("", legacyToken, "")
+	_, err := internalauth.Parse("", "", legacyToken, "")
 	require.Error(t, err, "a legacy shared token must not grant unrestricted tenant access")
 }
 
 func TestInternalAuthConfigBindsLegacyTokenToInstallation(t *testing.T) {
-	cfg, err := internalauth.Parse("", legacyToken, tenantAInstallation)
+	cfg, err := internalauth.Parse("", "", legacyToken, tenantAInstallation)
 	require.NoError(t, err)
 	caller, ok := cfg.Authenticate(legacyToken)
 	require.True(t, ok)
@@ -192,6 +197,37 @@ func TestInternalTenantScopeMissingContextFailsClosed(t *testing.T) {
 		c.Status(http.StatusOK)
 	})
 	rec := httptest.NewRecorder()
-	engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/probe", nil))
+	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/probe", nil))
 	assert.Equal(t, http.StatusForbidden, rec.Code)
+}
+
+func TestInternalTenantScopeCanonicalizesUUIDForms(t *testing.T) {
+	engine := internalAuthEngine(testInternalConfig(t), middleware.RequireInternalTenant(internalauth.InstallationParam("installationID")))
+	path := "/internal/v1/installations/"
+	for name, id := range map[string]string{
+		"uppercase":  strings.ToUpper(tenantAInstallation),
+		"hyphenless": strings.ReplaceAll(tenantAInstallation, "-", ""),
+		"urn":        "urn:uuid:" + tenantAInstallation,
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := request(t, engine, tenantAToken, http.MethodPut, path+id+"/route-rate-limit", `{"requests_per_minute":10}`, nil)
+			assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		})
+	}
+	rec := request(t, engine, tenantAToken, http.MethodPut, path+strings.ToUpper(tenantBInstallation)+"/route-rate-limit", `{"requests_per_minute":10}`, nil)
+	assert.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+}
+
+func TestInternalTenantScopeRejectsCaseFoldedDuplicateJSONKeys(t *testing.T) {
+	engine := internalAuthEngine(testInternalConfig(t), middleware.RequireInternalTenant(internalauth.InstallationJSON("installation_id")))
+	body := `{"installation_id":"` + tenantAInstallation + `","INSTALLATION_ID":"` + tenantBInstallation + `"}`
+	rec := request(t, engine, tenantAToken, http.MethodPost, "/internal/v1/session-issuers", body, nil)
+	assert.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+}
+
+func TestInternalTenantScopeRejectsOversizedBody(t *testing.T) {
+	engine := internalAuthEngine(testInternalConfig(t), middleware.RequireInternalTenant(internalauth.InstallationJSON("installation_id")))
+	body := `{"installation_id":"` + tenantAInstallation + `","padding":"` + strings.Repeat("x", 1<<20) + `"}`
+	rec := request(t, engine, tenantAToken, http.MethodPost, "/internal/v1/session-issuers", body, nil)
+	assert.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
 }

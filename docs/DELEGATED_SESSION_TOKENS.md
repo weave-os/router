@@ -2,9 +2,10 @@
 
 Session token verification is always on. A deployment accepts an `rs_` token
 only when its signing key is registered as a session issuer, and the issuer
-endpoints require an authenticated internal caller. That caller must be
-tenant-scoped to the installation in the request; the shared token alone no
-longer establishes authority over an installation. See
+endpoints require an authenticated internal caller authorized for the
+installation in the request: a tenant-scoped caller must match that installation,
+while an administrative caller may also use the route. The shared token alone
+no longer establishes authority over an installation. See
 [`INTERNAL_TENANT_AUTHORIZATION.md`](INTERNAL_TENANT_AUTHORIZATION.md).
 
 A delegated session token lets a trusted service give each of its client

@@ -20,16 +20,16 @@ func TestAuthorizeHelpers(t *testing.T) {
 	ctx := internalauth.WithCaller(context.Background(), tenant)
 	adminCtx := internalauth.WithCaller(context.Background(), admin)
 
-	assert.NoError(t, internalauth.AuthorizeInstallation(ctx, tenant.Scope.InstallationID))
-	assert.ErrorIs(t, internalauth.AuthorizeInstallation(ctx, "22222222-2222-2222-2222-222222222222"), internalauth.ErrTenantScopeRejected)
-	assert.ErrorIs(t, internalauth.AuthorizeInstallation(ctx, ""), internalauth.ErrTenantScopeRejected)
-	assert.ErrorIs(t, internalauth.AuthorizeSubscriber(ctx, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"), internalauth.ErrTenantScopeRejected)
-	assert.ErrorIs(t, internalauth.AuthorizeOrganization(ctx, "org-b"), internalauth.ErrTenantScopeRejected)
-	assert.NoError(t, internalauth.AuthorizeInstallation(adminCtx, "22222222-2222-2222-2222-222222222222"))
-	assert.NoError(t, internalauth.AuthorizeSubscriber(adminCtx, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"))
+	require.NoError(t, internalauth.AuthorizeInstallation(ctx, tenant.Scope.InstallationID))
+	require.ErrorIs(t, internalauth.AuthorizeInstallation(ctx, "22222222-2222-2222-2222-222222222222"), internalauth.ErrTenantScopeRejected)
+	require.ErrorIs(t, internalauth.AuthorizeInstallation(ctx, ""), internalauth.ErrTenantScopeRejected)
+	require.ErrorIs(t, internalauth.AuthorizeSubscriber(ctx, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"), internalauth.ErrTenantScopeRejected)
+	require.ErrorIs(t, internalauth.AuthorizeOrganization(ctx, "org-b"), internalauth.ErrTenantScopeRejected)
+	require.NoError(t, internalauth.AuthorizeInstallation(adminCtx, "22222222-2222-2222-2222-222222222222"))
+	require.NoError(t, internalauth.AuthorizeSubscriber(adminCtx, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"))
 
 	trustedInProcess := context.Background()
-	assert.NoError(t, internalauth.AuthorizeInstallation(trustedInProcess, "22222222-2222-2222-2222-222222222222"))
+	require.NoError(t, internalauth.AuthorizeInstallation(trustedInProcess, "22222222-2222-2222-2222-222222222222"))
 }
 
 func TestParseRejectsInvalidConfiguration(t *testing.T) {
@@ -42,7 +42,7 @@ func TestParseRejectsInvalidConfiguration(t *testing.T) {
 		"admin with tenant": `{"admin":[{"token":"t","installation_id":"11111111-1111-1111-1111-111111111111"}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := internalauth.Parse(raw, "", "")
+			_, err := internalauth.Parse(raw, "", "", "")
 			require.Error(t, err)
 		})
 	}
@@ -50,7 +50,7 @@ func TestParseRejectsInvalidConfiguration(t *testing.T) {
 
 func TestParseAcceptsScopedAndAdminCallers(t *testing.T) {
 	raw := `{"scoped":[{"token":"t","installation_id":"11111111-1111-1111-1111-111111111111","subscriber_id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","organization_id":"org-a"}],"admin":[{"token":"a"}]}`
-	cfg, err := internalauth.Parse(raw, "", "")
+	cfg, err := internalauth.Parse(raw, "", "", "")
 	require.NoError(t, err)
 	caller, ok := cfg.Authenticate("t")
 	require.True(t, ok)
@@ -58,4 +58,26 @@ func TestParseAcceptsScopedAndAdminCallers(t *testing.T) {
 	admin, ok := cfg.Authenticate("a")
 	require.True(t, ok)
 	assert.True(t, admin.Scope.Admin)
+}
+
+func TestParseRejectsTrailingJSONDocument(t *testing.T) {
+	raw := `{"admin":[{"token":"t"}]}{"admin":[{"token":"evil"}]}`
+	_, err := internalauth.Parse(raw, "", "", "")
+	require.Error(t, err)
+}
+
+func TestParseAcceptsExplicitAdminTokenEnv(t *testing.T) {
+	cfg, err := internalauth.Parse("", "admin-token", "", "")
+	require.NoError(t, err)
+	caller, ok := cfg.Authenticate("admin-token")
+	require.True(t, ok)
+	assert.True(t, caller.Scope.Admin)
+}
+
+func TestScopeCanonicalizesRequestUUIDs(t *testing.T) {
+	scope := internalauth.Scope{InstallationID: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", SubscriberID: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"}
+	assert.True(t, scope.AllowsInstallation("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"))
+	assert.True(t, scope.AllowsInstallation("AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"))
+	assert.True(t, scope.AllowsSubscriber("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
+	assert.False(t, scope.AllowsInstallation("22222222-2222-2222-2222-222222222222"))
 }

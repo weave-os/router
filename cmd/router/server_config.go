@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"weave-os/router/internal/api/admin"
 	"weave-os/router/internal/config"
@@ -34,13 +35,23 @@ func defaultStrategyFromEnv() (router.Strategy, error) {
 }
 
 func internalAuthConfiguredFromEnv() bool {
-	return os.Getenv("ROUTER_INTERNAL_CALLERS") != "" ||
-		os.Getenv("ROUTER_INTERNAL_SERVICE_TOKEN") != ""
+	raw := strings.TrimSpace(os.Getenv("ROUTER_INTERNAL_CALLERS"))
+	token := strings.TrimSpace(os.Getenv("ROUTER_INTERNAL_SERVICE_TOKEN"))
+	admin := strings.TrimSpace(os.Getenv("ROUTER_INTERNAL_ADMIN_TOKEN"))
+	if raw == "" && token == "" && admin == "" {
+		return false
+	}
+	cfg, err := internalAuthFromEnv()
+	if err != nil {
+		return true
+	}
+	return cfg.Enabled()
 }
 
 func internalAuthFromEnv() (internalauth.Config, error) {
 	return internalauth.Parse(
 		os.Getenv("ROUTER_INTERNAL_CALLERS"),
+		os.Getenv("ROUTER_INTERNAL_ADMIN_TOKEN"),
 		os.Getenv("ROUTER_INTERNAL_SERVICE_TOKEN"),
 		os.Getenv("ROUTER_INTERNAL_SCOPE_INSTALLATION_ID"),
 	)

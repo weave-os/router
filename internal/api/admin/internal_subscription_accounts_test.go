@@ -34,6 +34,10 @@ type internalSubscriptionAccountRepo struct {
 	mutationErr  error
 }
 
+func (r *internalSubscriptionAccountRepo) SubscriberEnrollmentOwner(_ context.Context, subscriberID string) (auth.SubscriptionOwner, error) {
+	return auth.SubscriptionOwner{SubscriberID: subscriberID, InstallationID: testInternalInstallationID}, nil
+}
+
 func (r *internalSubscriptionAccountRepo) UpsertSubscriptionAccount(context.Context, auth.CreateSubscriptionAccountParams) (*auth.SubscriptionAccount, auth.SubscriptionUpsertKind, error) {
 	panic("not used")
 }
@@ -99,6 +103,7 @@ func (r *internalSubscriptionAccountRepo) PersistSubscriptionTokens(context.Cont
 }
 
 func internalSubscriptionAccountsEngine(t *testing.T, repo *internalSubscriptionAccountRepo) *gin.Engine {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	authSvc := auth.NewService(nil, nil, nil, nil, auth.NoOpAPIKeyCache{}, nil, time.Now).
 		WithSubscriptionAccounts(repo)

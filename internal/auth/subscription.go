@@ -3,11 +3,11 @@ package auth
 import (
 	"context"
 	"errors"
-
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
 	"weave-os/router/internal/internalauth"
 )
 
@@ -160,14 +160,24 @@ type SubscriptionEnrollmentOwnerResolver interface {
 var ErrSubscriptionEnrollmentMembershipNotFound = errors.New("subscriber is not an active installation member")
 
 func (s *Service) SubscriberEnrollmentOwner(ctx context.Context, subscriberID string) (SubscriptionOwner, error) {
-	if err := internalauth.AuthorizeSubscriber(ctx, subscriberID); err != nil {
-		return SubscriptionOwner{}, err
+	caller, hasCaller := internalauth.CallerFromContext(ctx)
+	if hasCaller && caller.Scope.SubscriberID != "" {
+		if err := internalauth.AuthorizeSubscriber(ctx, subscriberID); err != nil {
+			return SubscriptionOwner{}, err
+		}
 	}
 	resolver, ok := s.subscriptionAccounts.(SubscriptionEnrollmentOwnerResolver)
 	if !ok {
 		return SubscriptionOwner{}, errors.New("subscription enrollment owner lookup is not configured")
 	}
-	return resolver.SubscriberEnrollmentOwner(ctx, subscriberID)
+	owner, err := resolver.SubscriberEnrollmentOwner(ctx, subscriberID)
+	if err != nil {
+		return SubscriptionOwner{}, err
+	}
+	if hasCaller && caller.Scope.InstallationID != "" && !caller.Scope.AllowsInstallation(owner.InstallationID) {
+		return SubscriptionOwner{}, internalauth.ErrTenantScopeRejected
+	}
+	return owner, nil
 }
 
 var ErrSubscriptionAccountNotFound = errors.New("subscription account not found")
