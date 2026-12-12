@@ -11,10 +11,12 @@ import (
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/dispatch"
+	"weave-os/router/internal/flags"
 	"weave-os/router/internal/inference"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/catalog"
 )
 
 type paidLaneOpenRouterFirstRouter struct{}
@@ -43,6 +45,15 @@ func (c *recordingProviderClient) Passthrough(ctx context.Context, prep provider
 }
 
 func TestSubscriptionStatePaidLanePrefersCustomerBYOKBinding(t *testing.T) {
+	checkPaidLaneBYOK(t, false)
+}
+
+func TestSubscriptionStatePaidLanePreservesOpenRouterOnlyOverflow(t *testing.T) {
+	checkPaidLaneBYOK(t, true)
+}
+
+func checkPaidLaneBYOK(t *testing.T, overflow bool) {
+	t.Helper()
 	openRouter := &recordingProviderClient{name: providers.ProviderOpenRouter}
 	concentrate := &recordingProviderClient{name: providers.ProviderConcentrate}
 
@@ -56,7 +67,9 @@ func TestSubscriptionStatePaidLanePrefersCustomerBYOKBinding(t *testing.T) {
 	))
 
 	instID := uuid.New()
-	ctx := context.Background()
+	ctx := flags.WithOverrides(t.Context(), flags.Overrides{Bools: map[flags.Key]bool{
+		flags.KeySubscriptionExhaustedOpenRouterOnly: overflow,
+	}})
 	ctx = context.WithValue(ctx, requestcontext.InstallationIDContextKey{}, instID)
 	ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionStateModelsEnabledContextKey{}, true)
 	ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenInactiveContextKey{}, []string{"deepseek/deepseek-v4-pro"})
@@ -80,14 +93,29 @@ func TestSubscriptionStatePaidLanePrefersCustomerBYOKBinding(t *testing.T) {
 		SubscriptionStateHeaders: http.Header{},
 		BuildAlternative: func(_ router.Decision) (dispatch.UpstreamAttempt, error) {
 			return func(actx context.Context, d router.Decision, p dispatch.Upstream) error {
-				return p.Proxy(actx, d, providers.PreparedRequest{}, rec, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil))
+				return p.Proxy(actx, d, providers.PreparedRequest{}, rec, httptest.NewRequestWithContext(actx, http.MethodPost, "/v1/chat/completions", nil))
 			}, nil
 		},
 	}
 
+	if overflow {
+		in.OnSubscriptionStatePaidTarget = func(d router.Decision, bindings []catalog.ProviderBinding) {
+			if d.Provider != providers.ProviderOpenRouter || len(bindings) != 1 || bindings[0].Provider != providers.ProviderOpenRouter {
+				t.Errorf("overflow paid target = %s with %d bindings, want OpenRouter with one binding", d.Provider, len(bindings))
+			}
+		}
+		// A servable paid target does not pass through the fixed fallback branch.
+		in.InitialDecision = router.Decision{Model: "deepseek/deepseek-v4-pro", Provider: providers.ProviderOpenRouter}
+	}
 	_, err := svc.dispatchSubscriptionStateModels(ctx, in)
 	if err != nil {
 		t.Fatalf("dispatchSubscriptionStateModels failed: %v", err)
+	}
+	if overflow {
+		if openRouter.callCount != 1 || concentrate.callCount != 0 {
+			t.Fatalf("OpenRouter-only overflow dispatched openrouter=%d concentrate=%d", openRouter.callCount, concentrate.callCount)
+		}
+		return
 	}
 	if concentrate.callCount != 1 || openRouter.callCount != 0 {
 		t.Fatalf("paid lane dispatched openrouter=%d concentrate=%d; want concentrate=1 (customer BYOK) before openrouter=0 (deployment)",
@@ -148,7 +176,7 @@ func TestSubscriptionStatePaidLaneHonouredPolicyPinSkipsBYOKReselection(t *testi
 		SubscriptionStateHeaders: http.Header{},
 		BuildAlternative: func(_ router.Decision) (dispatch.UpstreamAttempt, error) {
 			return func(actx context.Context, d router.Decision, p dispatch.Upstream) error {
-				return p.Proxy(actx, d, providers.PreparedRequest{}, rec, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil))
+				return p.Proxy(actx, d, providers.PreparedRequest{}, rec, httptest.NewRequestWithContext(actx, http.MethodPost, "/v1/chat/completions", nil))
 			}, nil
 		},
 	}
@@ -199,7 +227,7 @@ func TestSubscriptionStatePaidLaneSkipsUnservableBYOKSwitch(t *testing.T) {
 		SubscriptionStateHeaders: http.Header{},
 		BuildAlternative: func(_ router.Decision) (dispatch.UpstreamAttempt, error) {
 			return func(actx context.Context, d router.Decision, p dispatch.Upstream) error {
-				return p.Proxy(actx, d, providers.PreparedRequest{}, rec, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil))
+				return p.Proxy(actx, d, providers.PreparedRequest{}, rec, httptest.NewRequestWithContext(actx, http.MethodPost, "/v1/chat/completions", nil))
 			}, nil
 		},
 	}
@@ -240,7 +268,7 @@ func TestDispatchPaidLaneTargetSkipsBYOKSwitchWhenFixedTarget(t *testing.T) {
 		BuildAlternative: func(d router.Decision) (dispatch.UpstreamAttempt, error) {
 			dispatchedProvider = d.Provider
 			return func(actx context.Context, dec router.Decision, p dispatch.Upstream) error {
-				return p.Proxy(actx, dec, providers.PreparedRequest{}, rec, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil))
+				return p.Proxy(actx, dec, providers.PreparedRequest{}, rec, httptest.NewRequestWithContext(actx, http.MethodPost, "/v1/chat/completions", nil))
 			}, nil
 		},
 	}

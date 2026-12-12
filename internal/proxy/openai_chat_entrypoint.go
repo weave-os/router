@@ -206,11 +206,6 @@ func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w 
 
 	reqPricing, _ := catalog.PrimaryPriceFor(s.baselineFor(ctx, feats.Model))
 	actPricing, _ := servedPricing(decision.Provider, decision.Model, false)
-	recordDecisionSpan(ctx, s.clock, decisionSpan{
-		surface: decisionSpanWithTaskArmAndSubscriber, facts: facts, feats: feats, decision: decision, routeRes: &routeRes, taskArm: taskArm,
-		sessionKey: sessionKey, embedInput: embedInput, routeMs: routeMs,
-		reqPricing: reqPricing, actPricing: actPricing, start: requestStart,
-	})
 
 	opts := translate.EmitOptions{
 		TargetModel:              decision.Model,
@@ -226,6 +221,11 @@ func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w 
 	effortServed.Apply(&opts)
 
 	ctx = applySuppressedCodexSubscription(ctx, s, &suppressedSubscriptionTurn{log: log, headers: r.Header, respHeader: w.Header(), routeRes: &routeRes, decision: &decision, opts: &opts, actPricing: &actPricing})
+	recordDecisionSpan(ctx, s.clock, decisionSpan{
+		surface: decisionSpanWithTaskArmAndSubscriber, facts: facts, feats: feats, decision: decision, routeRes: &routeRes, taskArm: taskArm,
+		sessionKey: sessionKey, embedInput: embedInput, routeMs: routeMs,
+		reqPricing: reqPricing, actPricing: actPricing, start: requestStart,
+	})
 	resolvedCtx := s.resolveCredentials(ctx, decision.Provider, decision.Model, r.Header)
 	responsesEndpointKey := requestcontext.EffectiveBaseURL(resolvedCtx, decision.Provider)
 	openAIResponsesEndpoint := len(responsesBody) > 0

@@ -224,17 +224,17 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 
 	reqPricing, _ := catalog.PrimaryPriceFor(s.baselineFor(ctx, feats.Model))
 	actPricing, _ := servedPricing(decision.Provider, decision.Model, false)
-	recordDecisionSpan(ctx, s.clock, decisionSpan{
-		surface: decisionSpanWithTaskArmAndSubscriber, facts: facts, feats: feats, decision: decision, routeRes: &routeRes, taskArm: taskArm,
-		sessionKey: sessionKey, embedInput: embedInput, routeMs: routeMs,
-		reqPricing: reqPricing, actPricing: actPricing, start: requestStart,
-	})
 
 	opts := messagesEmitOptions(ctx, s, body, env, routeRes, outputReserve)
 	effortServed := s.resolveEffort(ctx, decision, opts.Capabilities, routeRes.EscalateEffort)
 	effortServed.Apply(&opts)
 
 	ctx = applySuppressedClaudeSubscription(ctx, s, &suppressedSubscriptionTurn{log: log, headers: r.Header, respHeader: w.Header(), routeRes: &routeRes, decision: &decision, opts: &opts, actPricing: &actPricing})
+	recordDecisionSpan(ctx, s.clock, decisionSpan{
+		surface: decisionSpanWithTaskArmAndSubscriber, facts: facts, feats: feats, decision: decision, routeRes: &routeRes, taskArm: taskArm,
+		sessionKey: sessionKey, embedInput: embedInput, routeMs: routeMs,
+		reqPricing: reqPricing, actPricing: actPricing, start: requestStart,
+	})
 	ctx = s.resolveCredentials(ctx, decision.Provider, decision.Model, r.Header)
 	opts.FastMode = fastModeForAttempt(ctx, decision.Model, decision.Provider)
 
