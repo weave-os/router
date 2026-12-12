@@ -320,6 +320,44 @@ for hooks_shape in scalar table; do
   [ ! -e "$status_helper" ] || fail "uninstall left the status helper after hooks conflict test"
 done
 
+# A user [features] table receives our hooks flag inside it. TOML also allows
+# a trailing comment on the header, whitespace inside the brackets and CRLF
+# line endings; missing any of them made the installer add a dotted
+# `features.hooks` key beside the table, which TOML rejects as a second
+# definition and Codex then refuses to start.
+for features_shape in plain commented spaced crlf; do
+  case "$features_shape" in
+    plain) printf 'model = "gpt-5"\n\n[features]\nweb_search_request = true\n' >"$config" ;;
+    commented) printf 'model = "gpt-5"\n\n[features] # experimental\nweb_search_request = true\n' >"$config" ;;
+    spaced) printf 'model = "gpt-5"\n\n[ features ]\nweb_search_request = true\n' >"$config" ;;
+    crlf) printf 'model = "gpt-5"\r\n\r\n[features]\r\nweb_search_request = true\r\n' >"$config" ;;
+  esac
+  run_hosted_install
+  python3 - "$config" <<'PY' || fail "install broke a user [features] table ($features_shape)"
+import sys, tomllib
+with open(sys.argv[1], "rb") as fh:
+    features = tomllib.load(fh)["features"]
+assert features == {"web_search_request": True, "hooks": True}, features
+PY
+  grep -q 'features\.hooks' "$config" \
+    && fail "install added a dotted features.hooks beside the user table ($features_shape)"
+  run_uninstall
+  python3 - "$config" <<'PY' || fail "uninstall did not restore the user [features] table ($features_shape)"
+import sys, tomllib
+with open(sys.argv[1], "rb") as fh:
+    features = tomllib.load(fh)["features"]
+assert features == {"web_search_request": True}, features
+PY
+done
+
+# The hooks-table conflict check must see the same header shapes.
+printf '[hooks] # mine\r\nenabled = true\r\n' >"$config"
+run_hosted_install
+if grep -Fq '[[hooks.SessionStart]]' "$config" || grep -Fq '[[hooks.Stop]]' "$config"; then
+  fail "installer added inline hooks beside a commented CRLF [hooks] table"
+fi
+run_uninstall
+
 # A user-owned status helper must not be overwritten or made executable by the
 # managed hooks. The installer refuses the install rather than wiring around it.
 mkdir -p "$(dirname "$status_helper")"
