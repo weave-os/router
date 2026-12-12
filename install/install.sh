@@ -5496,7 +5496,9 @@ run_router_status() {
     :
   elif models_api GET "/v1/subscriptions/accounts"; then
     printf '\n'
-    if [ "$(printf '%s' "$models_http_body" | jq 'length')" -eq 0 ]; then
+    if ! command -v jq >/dev/null 2>&1; then
+      printf '  Subscriptions  details unavailable (jq not installed)\n'
+    elif [ "$(printf '%s' "$models_http_body" | jq 'length')" -eq 0 ]; then
       printf '  Subscriptions  none enrolled %s(%s login claude | login codex)%s\n' "$C_DIM" "$npx" "$C_RESET"
     else
       printf '  Subscriptions\n'

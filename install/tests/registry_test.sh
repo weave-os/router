@@ -381,12 +381,17 @@ check "every \$name a Codex skill advertises is installed" "" "$bad_alias"
 # writes TOML and plain files — installing skills must not start needing it.
 nojq_bin="$work/nojq"; mkdir -p "$nojq_bin"
 cp "$fake_bin/curl" "$nojq_bin/curl"
-for tool in bash cat sed awk grep mkdir rm cp mv chmod ls dirname basename date stat cmp printf tr head tail git curl mktemp rmdir wc sort uniq diff; do
-  src="$(command -v "$tool" 2>/dev/null || true)"
-  # Best effort by design: a tool missing from PATH simply is not linked.
-  # shellcheck disable=SC2015
-  [ -n "$src" ] && ln -sf "$src" "$nojq_bin/$tool" 2>/dev/null || true
+# Wrappers keep Git Bash executables next to their DLLs on Windows.
+for tool in bash cat sed awk grep mkdir rm cp mv chmod ls dirname basename date stat cmp printf tr head tail git mktemp rmdir wc sort uniq diff uname cygpath; do
+  if src="$(type -P "$tool")"; then
+    printf '#!/bin/bash\nexec %q "$@"\n' "$src" >"$nojq_bin/$tool"
+    chmod +x "$nojq_bin/$tool"
+  fi
 done
+if PATH="$nojq_bin" command -v jq >/dev/null 2>&1; then
+  printf 'FAIL: jq is visible in the no-jq fixture\n' >&2
+  exit 1
+fi
 nojq_home="$work/codex-nojq"; mkdir -p "$nojq_home"
 HOME="$nojq_home" PATH="$nojq_bin" WEAVE_ROUTER_KEY="rk_test_key" NO_COLOR=1 \
   bash "$installer" --codex --scope user --quiet --base-url http://127.0.0.1:9 >/dev/null 2>&1 || true
@@ -395,6 +400,54 @@ if [ -f "$nojq_home/.codex/skills/force-model/SKILL.md" ]; then
 else
   no "codex installs its skills without jq on PATH" "skills installed" "missing"
 fi
+
+cat >"$nojq_bin/curl" <<'CURL'
+#!/usr/bin/env bash
+set -eu
+out="" url=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift 2 ;;
+    -X|-H|--header|-w|--max-time) shift 2 ;;
+    http*) url="$1"; shift ;;
+    *) shift ;;
+  esac
+done
+case "$url" in
+  */validate) printf '{}' >"$out" ;;
+  */validate/funding/responses) printf '{"servable":true}' >"$out" ;;
+  */v1/subscriptions/accounts) printf '%s' "${STATUS_ACCOUNTS:-[]}" >"$out" ;;
+  *) exit 22 ;;
+esac
+printf '200'
+CURL
+if nojq_status="$(HOME="$nojq_home" PATH="$nojq_bin" WEAVE_ROUTER_KEY="rk_test_key" NO_COLOR=1 \
+    bash "$installer" status --codex --scope user --non-interactive 2>&1)"; then
+  ok "codex status exits successfully without jq"
+else
+  no "codex status exits successfully without jq" "exit 0" "$nojq_status"
+fi
+for expected in 'Codex        on' 'Subscriptions  details unavailable (jq not installed)'; do
+  if [[ "$nojq_status" == *"$expected"* ]]; then
+    ok "codex status without jq prints: $expected"
+  else
+    no "codex status without jq prints: $expected" "$expected" "$nojq_status"
+  fi
+done
+
+assert_jq_subscription_status() {
+  local accounts="$1" expected="$2" status
+  if status="$(HOME="$nojq_home" PATH="$nojq_bin:$PATH" WEAVE_ROUTER_KEY="rk_test_key" NO_COLOR=1 \
+      STATUS_ACCOUNTS="$accounts" bash "$installer" status --codex --scope user --non-interactive 2>&1)" &&
+      [[ "$status" == *"$expected"* ]]; then
+    ok "codex status with jq prints: $expected"
+  else
+    no "codex status with jq prints: $expected" "$expected with exit 0" "$status"
+  fi
+}
+assert_jq_subscription_status '[]' 'Subscriptions  none enrolled'
+assert_jq_subscription_status '[{"provider":"codex","external_account_id":"synthetic-account","enabled":true}]' \
+  'codex  synthetic-account  enabled  ready'
 
 # Project scope renders the scope selector into the commands that shell out to
 # this installer, so they flip this install rather than the user-scope one.
