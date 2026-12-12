@@ -571,7 +571,7 @@ func writeGeminiFromAnthropic(jw *jsonWriter, body []byte, opts EmitOptions) err
 		jw.EndObj()
 	}
 
-	msgs := gjson.GetBytes(body, "messages")
+	msgs := anthropicMessagesInCallOrder(body)
 
 	toolNames := make(map[string]string)
 	msgs.ForEach(func(_, msg gjson.Result) bool {

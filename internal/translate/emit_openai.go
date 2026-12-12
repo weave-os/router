@@ -396,7 +396,7 @@ func writeOpenAISystemAndMessagesFromAnthropic(jw *jsonWriter, body []byte, opts
 		jw.EndObj()
 	}
 
-	gjson.GetBytes(body, "messages").ForEach(func(_, msg gjson.Result) bool {
+	anthropicMessagesInCallOrder(body).ForEach(func(_, msg gjson.Result) bool {
 		role := msg.Get("role").String()
 		switch role {
 		case "assistant":
