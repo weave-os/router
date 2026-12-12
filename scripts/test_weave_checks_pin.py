@@ -27,7 +27,9 @@ class WeaveChecksPinTests(unittest.TestCase):
         self.assertIsNotNone(pinned_sha)
         self.assertRegex(pinned_sha.group(1), r"^[0-9a-f]{40}$")
 
-        self.assertIn("needs: verify-pin", self.privileged)
+        needs = re.search(r"^ {4}needs:\s*(\S+)\s*$", self.privileged, re.MULTILINE)
+        self.assertIsNotNone(needs)
+        self.assertEqual("verify-pin", needs.group(1))
         self.assertIn(
             f"weave-os/checks/.github/workflows/weave-checks.yml@{tag.group(1)}",
             self.privileged,
