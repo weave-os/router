@@ -17,6 +17,20 @@ func HealthHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
 }
 
+func LivenessHandler(checker HealthChecker) gin.HandlerFunc {
+	if checker == nil {
+		return HealthHandler
+	}
+	return func(c *gin.Context) {
+		if err := checker.CheckHealth(c.Request.Context()); err != nil {
+			observability.FromGin(c).Warn("Liveness check failed", "err", err)
+			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "unhealthy"})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	}
+}
+
 func StartupHandler(ping func(context.Context) error) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if ping == nil {

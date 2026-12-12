@@ -81,6 +81,7 @@ func ParseDefaultStrategy(raw string) (router.Strategy, error) {
 
 type Features struct {
 	StartupDatabasePing           func(context.Context) error
+	LivenessChecker               admin.HealthChecker
 	TrafficCapture                trafficcapture.Recorder
 	PolicyPinEnabled              bool
 	ServingAdmission              *middleware.ServingAdmissionConfig
@@ -218,7 +219,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 		discovery.GET("/v1/test-plan/validate", middleware.WithTimeout(catalogModelsTimeout), admin.TestPlanValidationHandler)
 	}
 
-	engine.GET("/livez", middleware.WithTimeout(healthTimeout), admin.HealthHandler)
+	engine.GET("/livez", middleware.WithTimeout(healthTimeout), admin.LivenessHandler(features.LivenessChecker))
 	engine.GET("/health", middleware.WithTimeout(healthTimeout), admin.HealthHandler)
 	engine.GET("/readyz", middleware.WithTimeout(readinessTimeout), admin.ReadinessHandler(readinessChecker))
 	engine.GET("/startupz", middleware.WithTimeout(startupTimeout), admin.StartupHandler(features.StartupDatabasePing))
