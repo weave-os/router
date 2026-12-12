@@ -81,3 +81,80 @@ func TestAnthropicOAuthCredentialRejected(t *testing.T) {
 		})
 	}
 }
+
+func TestCodexOAuthCredentialRejected(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{
+			name: "401 with no body is a refused token",
+			err:  &providers.UpstreamErrorResponse{Status: http.StatusUnauthorized},
+			want: true,
+		},
+		{
+			name: "403 permission_error is a refused token",
+			err: &providers.UpstreamErrorResponse{
+				Status: http.StatusForbidden,
+				Body:   []byte(`{"error":{"type":"permission_error","message":"OAuth not allowed"}}`),
+			},
+			want: true,
+		},
+		{
+			name: "403 authentication_error is a refused token",
+			err: &providers.UpstreamErrorResponse{
+				Status: http.StatusForbidden,
+				Body:   []byte(`{"error":{"type":"authentication_error","message":"expired"}}`),
+			},
+			want: true,
+		},
+		{
+			name: "403 quota error keeps the recovery path",
+			err: &providers.UpstreamErrorResponse{
+				Status: http.StatusForbidden,
+				Body:   []byte(`{"error":{"type":"usage_limit_reached"}}`),
+			},
+			want: true,
+		},
+		{
+			name: "403 invalid_request_error is not a refused token",
+			err: &providers.UpstreamErrorResponse{
+				Status: http.StatusForbidden,
+				Body:   []byte(`{"error":{"type":"invalid_request_error","message":"model not allowed for this account"}}`),
+			},
+			want: false,
+		},
+		{
+			name: "403 with an unparseable body stays a refused token",
+			err: &providers.UpstreamErrorResponse{
+				Status: http.StatusForbidden,
+				Body:   []byte(`not json`),
+			},
+			want: true,
+		},
+		{
+			name: "403 without an error type stays a refused token",
+			err: &providers.UpstreamErrorResponse{
+				Status: http.StatusForbidden,
+				Body:   []byte(`{"error":{"message":"forbidden"}}`),
+			},
+			want: true,
+		},
+		{
+			name: "400 is not a refused token",
+			err:  &providers.UpstreamErrorResponse{Status: http.StatusBadRequest},
+			want: false,
+		},
+		{
+			name: "non-upstream error is not a refused token",
+			err:  errors.New("dial tcp: connection refused"),
+			want: false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, CodexOAuthCredentialRejected(tc.err))
+		})
+	}
+}
