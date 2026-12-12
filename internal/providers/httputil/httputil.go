@@ -211,15 +211,19 @@ func StartIdleWatchdog(ctx context.Context, cancel context.CancelCauseFunc, idle
 }
 
 func StartIdleWatchdogCause(ctx context.Context, cancel context.CancelCauseFunc, idleTimeout time.Duration, cause error) (mark func(), stop func()) {
+	return StartIdleWatchdogWithInitialTimeout(ctx, cancel, idleTimeout, idleTimeout, cause)
+}
+
+func StartIdleWatchdogWithInitialTimeout(ctx context.Context, cancel context.CancelCauseFunc, initialTimeout, idleTimeout time.Duration, cause error) (mark func(), stop func()) {
 	if idleTimeout <= 0 || cancel == nil {
 		return func() {}, func() {}
 	}
 	var mu sync.Mutex
-	lastProgress := time.Now()
+	deadline := time.Now().Add(initialTimeout)
 	stopped := false
 	done := make(chan struct{})
 	go func() {
-		timer := time.NewTimer(idleTimeout)
+		timer := time.NewTimer(min(initialTimeout, idleTimeout))
 		defer timer.Stop()
 		for {
 			select {
@@ -233,7 +237,7 @@ func StartIdleWatchdogCause(ctx context.Context, cancel context.CancelCauseFunc,
 					mu.Unlock()
 					return
 				}
-				remaining := idleTimeout - time.Since(lastProgress)
+				remaining := time.Until(deadline)
 				if remaining <= 0 {
 					stopped = true
 					cancel(cause)
@@ -241,13 +245,13 @@ func StartIdleWatchdogCause(ctx context.Context, cancel context.CancelCauseFunc,
 					return
 				}
 				mu.Unlock()
-				timer.Reset(remaining)
+				timer.Reset(min(remaining, idleTimeout))
 			}
 		}
 	}()
 	return func() {
 			mu.Lock()
-			lastProgress = time.Now()
+			deadline = time.Now().Add(idleTimeout)
 			mu.Unlock()
 		}, sync.OnceFunc(func() {
 			mu.Lock()
