@@ -53,9 +53,7 @@ func ClassifyDispatchError(err error) (ingress.DispatchErrorClass, bool) {
 	case credentials.SubscriptionLaneRefused(err):
 		return subscriptionLaneRefusalClass(err), true
 	case errors.Is(err, credentials.ErrWeaveCreditsDisabled):
-		return refusalClass(ingress.DispatchErrorWeaveCreditsDisabled, refusal.WeaveCreditsDisabled,
-			"Weave credits are turned off for your organization, and none of your plans or provider API keys can serve this request. Connect a provider key or plan for this model, or allow Weave credits in settings. Provider keys: "+refusal.ProvidersURL,
-			"warn", "Request refused: Weave credits disabled and no customer funding source"), true
+		return weaveCreditsDisabledClass(err), true
 	case errors.Is(err, credentials.ErrClaudeEnterpriseSubscriptionUnavailable):
 		return refusalClass(ingress.DispatchErrorClaudeEnterpriseOnly, refusal.ClaudeEnterpriseOnly,
 			"Claude Enterprise-only billing is enabled, but no usable Claude account can serve this request. Connect or reconnect a Claude account, or turn off Enterprise-only billing in settings.",
@@ -297,6 +295,18 @@ func includedAllowanceSpentMessage(e *credentials.IncludedAllowanceSpentError) s
 		return message
 	}
 	return message + " To keep routing until then, add credits: " + topUpURL
+}
+
+func weaveCreditsDisabledClass(err error) ingress.DispatchErrorClass {
+	var allowanceSpent *credentials.IncludedAllowanceSpentError
+	if errors.As(err, &allowanceSpent) && errors.Is(allowanceSpent.OrgGate, credentials.ErrWeaveCreditsDisabled) {
+		return refusalClass(ingress.DispatchErrorWeaveCreditsDisabled, refusal.WeaveCreditsDisabled,
+			includedAllowanceSpentMessage(allowanceSpent),
+			"warn", "Request refused: included allowance spent and Weave credits disabled")
+	}
+	return refusalClass(ingress.DispatchErrorWeaveCreditsDisabled, refusal.WeaveCreditsDisabled,
+		"Weave credits are turned off for your organization, and none of your plans or provider API keys can serve this request. Connect a provider key or plan for this model, or allow Weave credits in settings. Provider keys: "+refusal.ProvidersURL,
+		"warn", "Request refused: Weave credits disabled and no customer funding source")
 }
 
 func noEligibleProviderClass() ingress.DispatchErrorClass {

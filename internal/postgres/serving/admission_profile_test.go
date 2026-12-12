@@ -17,6 +17,7 @@ import (
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/policyregistry"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/sqlc"
 	"weave-os/router/internal/subscriptions/entitlement"
@@ -210,7 +211,8 @@ func TestProjectServingProfileHonoursPlansAndRoutingModelAssignments(t *testing.
 			t.Parallel()
 
 			projection := policyregistry.AdmissionProjection{Target: policyregistry.TargetStable}
-			err := projectServingProfile(context.Background(), sqlc.New(tc.db), uuid.New(), tc.subject, tc.routingModel, &projection)
+			installation := sqlc.GetServingInstallationForAdmissionRow{ID: uuid.New()}
+			err := projectAdmissionServingProfile(t.Context(), sqlc.New(tc.db), installation, tc.subject, tc.routingModel, &projection)
 			assert.Equal(t, tc.wantIssued, tc.db.issued)
 			if tc.wantErr != nil {
 				require.ErrorIs(t, err, tc.wantErr)
@@ -220,4 +222,164 @@ func TestProjectServingProfileHonoursPlansAndRoutingModelAssignments(t *testing.
 			assert.Equal(t, tc.want, projection)
 		})
 	}
+}
+
+type subscriberPlanDB struct {
+	profileProjectionDB
+	plans       map[uuid.UUID]*sqlc.GetActiveServingSubscriberPlanRow
+	planLookups []uuid.UUID
+}
+
+func (db *subscriberPlanDB) QueryRow(ctx context.Context, query string, args ...any) pgx.Row {
+	if !strings.Contains(query, "name: "+activePlanQuery+" ") {
+		return db.profileProjectionDB.QueryRow(ctx, query, args...)
+	}
+	db.issued = append(db.issued, activePlanQuery)
+	subscriber, ok := args[0].(uuid.UUID)
+	if !ok {
+		return profileProjectionRow{err: fmt.Errorf("plan lookup argument %T is not a uuid", args[0])}
+	}
+	db.planLookups = append(db.planLookups, subscriber)
+	plan := db.plans[subscriber]
+	if plan == nil {
+		return profileProjectionRow{err: sql.ErrNoRows}
+	}
+	return profileProjectionRow{values: []any{plan.Version, plan.Plan}}
+}
+
+type servingProfileKey struct {
+	credentialSubject *uuid.UUID
+	poolSubject       *uuid.UUID
+}
+
+func projectServingProfileForKey(ctx context.Context, installationID string, db *subscriberPlanDB, key servingProfileKey) (policyregistry.AdmissionProjection, error) {
+	var subject *auth.CredentialSubject
+	if key.credentialSubject != nil {
+		subject = &auth.CredentialSubject{ID: key.credentialSubject.String()}
+	}
+	var pool pgtype.UUID
+	if key.poolSubject != nil {
+		pool = pgtype.UUID{Bytes: *key.poolSubject, Valid: true}
+	}
+	projection := policyregistry.AdmissionProjection{Target: policyregistry.TargetStable}
+	installation := sqlc.GetServingInstallationForAdmissionRow{ID: uuid.MustParse(installationID), PoolSubjectID: pool}
+	err := projectAdmissionServingProfile(ctx, sqlc.New(db), installation, subject, router.ModelAutomatic, &projection)
+	return projection, err
+}
+
+func TestServingProfileSubscriberPrecedence(t *testing.T) {
+	t.Parallel()
+
+	installationID := "10000000-0000-4000-8000-000000000001"
+	pool := uuid.MustParse("10000000-0000-4000-8000-000000000004")
+	owner := uuid.MustParse("10000000-0000-4000-8000-000000000005")
+	for _, tc := range []struct {
+		name              string
+		email             string
+		credentialSubject *uuid.UUID
+		wantSubscriber    uuid.UUID
+	}{
+		{name: "credential subject wins", credentialSubject: &owner, wantSubscriber: owner},
+		{name: "member email cannot override pool", email: "member@example.test", wantSubscriber: pool},
+		{name: "seatless email uses pool", email: "seatless@example.test", wantSubscriber: pool},
+		{name: "pool wins without a resolved caller", wantSubscriber: pool},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := &subscriberPlanDB{plans: map[uuid.UUID]*sqlc.GetActiveServingSubscriberPlanRow{pool: activeMaxPlan(), owner: activeMaxPlan()}}
+			ctx := requestcontext.WithClientIdentity(t.Context(), requestcontext.ClientIdentity{Email: tc.email})
+			projection, err := projectServingProfileForKey(ctx, installationID, db, servingProfileKey{credentialSubject: tc.credentialSubject, poolSubject: &pool})
+			require.NoError(t, err)
+			assert.Equal(t, []uuid.UUID{tc.wantSubscriber}, db.planLookups)
+			assert.Equal(t, "75018458-5306-5d29-9911-ec06c5376a9f", projection.ProfileKey)
+			assert.Equal(t, "max-default", projection.ProfileName)
+			assert.Equal(t, entitlement.PlanMax, projection.Plan)
+		})
+	}
+}
+
+func TestServingProfileResolvesConvertedKeyPlanFromPool(t *testing.T) {
+	t.Parallel()
+
+	maxProfile, ok := entitlement.ServingProfileFor(entitlement.PlanMax)
+	require.True(t, ok)
+	require.Equal(t, "75018458-5306-5d29-9911-ec06c5376a9f", maxProfile.Key)
+	require.Equal(t, "max-default", maxProfile.Name)
+	maxProjection := policyregistry.AdmissionProjection{
+		Target: policyregistry.TargetStable, ProfileKey: maxProfile.Key, ProfileName: maxProfile.Name,
+		Plan: entitlement.PlanMax, EntitlementVersion: planEntitlementVersion, AssignmentGeneration: planEntitlementVersion,
+	}
+	installationProjection := policyregistry.AdmissionProjection{Target: policyregistry.TargetStable, ProfileKey: installationProfileKey, AssignmentGeneration: installationAssignmentGen}
+	seat := uuid.MustParse("5ea70000-0000-4000-8000-000000000001")
+	pool := uuid.MustParse("90010000-0000-4000-8000-000000000002")
+	retired := uuid.MustParse("4e710000-0000-4000-8000-000000000003")
+
+	for _, tc := range []struct {
+		name        string
+		key         servingProfileKey
+		plans       map[uuid.UUID]*sqlc.GetActiveServingSubscriberPlanRow
+		want        policyregistry.AdmissionProjection
+		wantLookups []uuid.UUID
+	}{
+		{
+			name:        "seat subject Max plan",
+			key:         servingProfileKey{credentialSubject: &seat, poolSubject: &pool},
+			plans:       map[uuid.UUID]*sqlc.GetActiveServingSubscriberPlanRow{seat: activeMaxPlan()},
+			want:        maxProjection,
+			wantLookups: []uuid.UUID{seat},
+		},
+		{
+			name:        "converted ownerless key uses pool subject Max plan",
+			key:         servingProfileKey{poolSubject: &pool},
+			plans:       map[uuid.UUID]*sqlc.GetActiveServingSubscriberPlanRow{pool: activeMaxPlan()},
+			want:        maxProjection,
+			wantLookups: []uuid.UUID{pool},
+		},
+		{
+			name:        "retired subject Max plan grants no profile",
+			key:         servingProfileKey{poolSubject: &pool},
+			plans:       map[uuid.UUID]*sqlc.GetActiveServingSubscriberPlanRow{retired: activeMaxPlan()},
+			want:        installationProjection,
+			wantLookups: []uuid.UUID{pool},
+		},
+		{
+			name:  "null pool subject keeps installation assignment",
+			plans: map[uuid.UUID]*sqlc.GetActiveServingSubscriberPlanRow{retired: activeMaxPlan()},
+			want:  installationProjection,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			db := &subscriberPlanDB{profileProjectionDB: profileProjectionDB{installationAssignment: installationAssignment()}, plans: tc.plans}
+			projection, err := projectServingProfileForKey(context.Background(), uuid.NewString(), db, tc.key)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, projection)
+			assert.Equal(t, tc.wantLookups, db.planLookups)
+		})
+	}
+}
+
+func TestServingPlanSubscriberOrder(t *testing.T) {
+	t.Parallel()
+
+	seat := uuid.MustParse("5ea70000-0000-4000-8000-000000000001")
+	pool := uuid.MustParse("90010000-0000-4000-8000-000000000002")
+	poolUUID := pgtype.UUID{Bytes: pool, Valid: true}
+
+	for _, tc := range []struct {
+		name    string
+		subject *auth.CredentialSubject
+		want    *uuid.UUID
+	}{
+		{name: "credential subject", subject: &auth.CredentialSubject{ID: seat.String()}, want: &seat},
+		{name: "pool subject", want: &pool},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := servingPlanSubscriber(sqlc.GetServingInstallationForAdmissionRow{ID: uuid.New(), PoolSubjectID: poolUUID}, tc.subject)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+	got := servingPlanSubscriber(sqlc.GetServingInstallationForAdmissionRow{ID: uuid.New()}, nil)
+	assert.Nil(t, got)
 }

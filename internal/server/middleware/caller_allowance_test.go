@@ -71,6 +71,7 @@ type callerAllowanceResult struct {
 	status     int
 	metered    []entitlement.SubscriberID
 	usageReads int
+	writes     int
 }
 
 func runCallerAllowance(t *testing.T, identities auth.CredentialSubjectLookup, credentialSubjectID, email string) callerAllowanceResult {
@@ -92,7 +93,7 @@ func runCallerAllowance(t *testing.T, identities auth.CredentialSubjectLookup, c
 	allowance := entitlement.NewService(entitlements, allowances).WithClock(func() time.Time { return allowanceNow })
 
 	engine := gin.New()
-	engine.Use(middleware.WithAuth(svc, false), middleware.WithCallerSubscriber(svc), middleware.WithSubscriberAllowance(allowance, credentials.RequestPresentsCoveringSubscription))
+	engine.Use(middleware.WithAuth(svc, false), middleware.WithSubscriberAllowance(allowance, credentials.RequestPresentsCoveringSubscription))
 	engine.POST("/v1/messages", func(c *gin.Context) { c.Status(http.StatusOK) })
 
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)
@@ -104,24 +105,25 @@ func runCallerAllowance(t *testing.T, identities auth.CredentialSubjectLookup, c
 	engine.ServeHTTP(recorder, request)
 	result.status = recorder.Code
 	result.usageReads = allowances.usageReads
+	result.writes = allowances.writes
 	return result
 }
 
-// One organization key serves many people: the caller's email picks whose
-// included allowance the turn spends.
-func TestSharedKeySpendsTheCallersOwnAllowance(t *testing.T) {
+func TestSharedKeyIgnoresCallerEmailForAllowance(t *testing.T) {
 	alice := runCallerAllowance(t, teamEmails(), "", "Alice@Example.test")
 	bob := runCallerAllowance(t, teamEmails(), "", "bob@example.test")
 
 	require.Equal(t, http.StatusOK, alice.status)
 	require.Equal(t, http.StatusOK, bob.status)
-	assert.Equal(t, []entitlement.SubscriberID{aliceSubjectID}, alice.metered)
-	assert.Equal(t, []entitlement.SubscriberID{bobSubjectID}, bob.metered)
+	assert.Equal(t, []entitlement.SubscriberID{callerPoolSubjectID}, alice.metered)
+	assert.Equal(t, []entitlement.SubscriberID{callerPoolSubjectID}, bob.metered)
+	assert.Zero(t, alice.writes)
+	assert.Zero(t, bob.writes)
 }
 
 // Without a projected caller there is no person to charge, so the turn has no
 // included allowance and falls through to credits; the installation pool is
-// read only for its plan and never spent.
+// read only for its plan and spent window, and never spent.
 func TestSharedKeyWithoutAProjectedCallerSpendsNoAllowance(t *testing.T) {
 	for name, email := range map[string]string{
 		"no email":                        "",
@@ -132,7 +134,8 @@ func TestSharedKeyWithoutAProjectedCallerSpendsNoAllowance(t *testing.T) {
 			result := runCallerAllowance(t, teamEmails(), "", email)
 			require.Equal(t, http.StatusOK, result.status)
 			assert.Equal(t, []entitlement.SubscriberID{callerPoolSubjectID}, result.metered)
-			assert.Zero(t, result.usageReads)
+			assert.Equal(t, 1, result.usageReads)
+			assert.Zero(t, result.writes)
 		})
 	}
 }
@@ -145,10 +148,8 @@ func TestPersonalKeyKeepsItsOwnersAllowance(t *testing.T) {
 	assert.Equal(t, []entitlement.SubscriberID{keyOwnerSubjectID}, result.metered)
 }
 
-// An unreadable projection must not silently bill credits for a person who has
-// allowance left.
-func TestSharedKeyRefusesWhenTheCallerCannotBeResolved(t *testing.T) {
+func TestSharedKeyDoesNotResolveUntrustedCaller(t *testing.T) {
 	result := runCallerAllowance(t, unavailableEmails{}, "", "alice@example.test")
-	assert.Equal(t, http.StatusServiceUnavailable, result.status)
-	assert.Empty(t, result.metered)
+	assert.Equal(t, http.StatusOK, result.status)
+	assert.Equal(t, []entitlement.SubscriberID{callerPoolSubjectID}, result.metered)
 }
