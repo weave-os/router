@@ -13,23 +13,32 @@ import (
 func servePolicyDeadlineFallback(ctx context.Context, s *Service, res *routingpolicy.TurnRoute, err error, req router.Request, sessionPins routingpolicy.SessionPins, pin *sessionpin.Pin) bool {
 	log := observability.FromContext(ctx)
 	if pin != nil && pin.Model != "" {
-		decision := pin.Decision()
-		decision.Reason = policyDeadlineFallbackReason
-		res.Decision = decision
-		res.StickyHit = true
-		res.PinTier = policyDeadlineFallbackReason
-		res.PolicyFallback = true
-		log.Warn("policy sidecar missed its deadline; serving session pin",
-			"err", err,
-			"pin_model", pin.Model,
-			"pin_provider", pin.Provider,
-			"pin_policy_group", s.strategyPorts.Facts.PinStateOf(*pin).PolicyGroup,
-			"requested_model", req.RequestedModel,
-		)
-		refreshed := decision
-		refreshed.Reason = pin.Reason
-		sessionPins.Refresh(ctx, res.InstallationID, res.SessionKey, *pin, res.PinRole, refreshed)
-		return true
+		if _, excluded := req.Candidates.HardFilterViolation(pin.Model); excluded || req.Candidates.AutomaticallyExcludes(pin.Model) {
+			log.Warn("policy sidecar missed its deadline; pinned model is no longer eligible, not serving it",
+				"err", err,
+				"pin_model", pin.Model,
+				"pin_provider", pin.Provider,
+				"requested_model", req.RequestedModel,
+			)
+		} else {
+			decision := pin.Decision()
+			decision.Reason = policyDeadlineFallbackReason
+			res.Decision = decision
+			res.StickyHit = true
+			res.PinTier = policyDeadlineFallbackReason
+			res.PolicyFallback = true
+			log.Warn("policy sidecar missed its deadline; serving session pin",
+				"err", err,
+				"pin_model", pin.Model,
+				"pin_provider", pin.Provider,
+				"pin_policy_group", s.strategyPorts.Facts.PinStateOf(*pin).PolicyGroup,
+				"requested_model", req.RequestedModel,
+			)
+			refreshed := decision
+			refreshed.Reason = pin.Reason
+			sessionPins.Refresh(ctx, res.InstallationID, res.SessionKey, *pin, res.PinRole, refreshed)
+			return true
+		}
 	}
 	if decision, ok := candidates.PolicyDeadlineDefault(s.routing.Deadline().DefaultModel, req, s.engine.Clients().Names()); ok {
 		res.Decision = decision
