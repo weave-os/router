@@ -542,6 +542,7 @@ type ResponsesWriter struct {
 	lifecycle                   *StreamLifecycle
 	toolLedger                  *ToolCallLedger
 	toolMappings                map[string]ResponsesToolMapping
+	heartbeat                   reasoningHeartbeat
 }
 
 type responsesTextItem struct {
@@ -1730,7 +1731,7 @@ func (t *ResponsesWriter) processSSEBuffer() error {
 		if n == 0 {
 			return nil
 		}
-		err := t.translateChunk(event)
+		err := t.translateChunkWithHeartbeat(event)
 		t.buf.Next(n)
 		if err != nil {
 			return err
@@ -2045,9 +2046,7 @@ func (t *ResponsesWriter) writeEvent(eventType string, payload map[string]any) e
 	if err := t.bw.Flush(); err != nil {
 		return err
 	}
-	if t.flusher != nil {
-		t.flusher.Flush()
-	}
+	t.flushEventToClient()
 	return nil
 }
 
