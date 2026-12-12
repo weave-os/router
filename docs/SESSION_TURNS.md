@@ -36,8 +36,6 @@ prints it).
       "decision_provider": "openrouter",
       "decision_reason": "cluster_argmax",
       "classifier_label": "simple",
-      "classifier_probabilities": {"simple": 0.7, "hard": 0.3},
-      "candidate_scores": {"deepseek-v4-flash": 0.82, "glm-5.1": 0.79},
       "sticky_hit": false,
       "input_tokens": 1200,
       "output_tokens": 300,
@@ -54,13 +52,15 @@ prints it).
 Turns are the session's turn-serving (`router.upstream`) spans, oldest first.
 At most 500 are returned; `truncated` is `true` when the session has more.
 
+Per-candidate scores and classifier probabilities are recorded per turn but not
+returned here, since routing keys reach this endpoint and those values expose
+internal policy ranking.
+
 | Field | Meaning |
 | --- | --- |
 | `decision_model`, `decision_provider` | The model and provider that served the turn. |
 | `decision_reason` | The router's recorded reason for the choice. |
 | `classifier_label` | The class the policy classifier predicted, when the strategy uses one. |
-| `classifier_probabilities` | The classifier's probability per class, when recorded. |
-| `candidate_scores` | The score of each candidate model the policy considered, when recorded. |
 | `fallback_reason` | Why the router fell back from its first choice, when it did. |
 | `sticky_hit` | Whether the turn reused the session's pinned model. |
 | `*_usd_micros` | Authoritative cost integers, as in [session cost](SESSION_COST.md). |
@@ -81,4 +81,5 @@ Error bodies and authentication failures follow [session cost](SESSION_COST.md#e
 | `500` | Unexpected failure. |
 
 Blind-experiment sessions read as not found, matching session cost, so the
-endpoint never reveals an experiment arm.
+endpoint never reveals an experiment arm. The check covers every upstream and
+auxiliary span of the session, not only the returned turns.

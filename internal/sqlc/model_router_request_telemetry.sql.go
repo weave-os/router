@@ -678,12 +678,10 @@ SELECT
     COALESCE(t.classifier_predicted_label, '')::text AS classifier_predicted_label,
     COALESCE(t.fallback_reason, '')::text AS fallback_reason,
     COALESCE(t.sticky_hit, false)::boolean AS sticky_hit,
-    t.classifier_probabilities,
-    t.candidate_scores,
     COALESCE(t.input_tokens, 0)::int AS input_tokens,
     COALESCE(t.output_tokens, 0)::int AS output_tokens,
-    COALESCE(t.actual_input_cost_usd + t.actual_output_cost_usd, 0)::bigint AS actual_cost_usd_micros,
-    COALESCE(t.requested_input_cost_usd + t.requested_output_cost_usd, 0)::bigint AS requested_cost_usd_micros,
+    (COALESCE(t.actual_input_cost_usd, 0) + COALESCE(t.actual_output_cost_usd, 0))::bigint AS actual_cost_usd_micros,
+    (COALESCE(t.requested_input_cost_usd, 0) + COALESCE(t.requested_output_cost_usd, 0))::bigint AS requested_cost_usd_micros,
     COALESCE(t.total_latency_ms, 0)::bigint AS total_latency_ms,
     -- Session-wide, like GetSessionCost's BOOL_OR: an arm on any upstream or
     -- auxiliary span hides the session, even outside the returned rows. The
@@ -700,7 +698,7 @@ FROM router.model_router_request_telemetry t
 WHERE t.installation_id = $1::uuid
   AND t.session_id = $2::varchar
   AND t.span_type = 'router.upstream'
-ORDER BY t.timestamp ASC, t.created_at ASC
+ORDER BY t.timestamp ASC, t.created_at ASC, t.id ASC
 LIMIT $3::int
 `
 
@@ -721,8 +719,6 @@ type GetSessionTurnsRow struct {
 	ClassifierPredictedLabel string
 	FallbackReason           string
 	StickyHit                bool
-	ClassifierProbabilities  []byte
-	CandidateScores          []byte
 	InputTokens              int32
 	OutputTokens             int32
 	ActualCostUsdMicros      int64
@@ -746,12 +742,10 @@ type GetSessionTurnsRow struct {
 //	    COALESCE(t.classifier_predicted_label, '')::text AS classifier_predicted_label,
 //	    COALESCE(t.fallback_reason, '')::text AS fallback_reason,
 //	    COALESCE(t.sticky_hit, false)::boolean AS sticky_hit,
-//	    t.classifier_probabilities,
-//	    t.candidate_scores,
 //	    COALESCE(t.input_tokens, 0)::int AS input_tokens,
 //	    COALESCE(t.output_tokens, 0)::int AS output_tokens,
-//	    COALESCE(t.actual_input_cost_usd + t.actual_output_cost_usd, 0)::bigint AS actual_cost_usd_micros,
-//	    COALESCE(t.requested_input_cost_usd + t.requested_output_cost_usd, 0)::bigint AS requested_cost_usd_micros,
+//	    (COALESCE(t.actual_input_cost_usd, 0) + COALESCE(t.actual_output_cost_usd, 0))::bigint AS actual_cost_usd_micros,
+//	    (COALESCE(t.requested_input_cost_usd, 0) + COALESCE(t.requested_output_cost_usd, 0))::bigint AS requested_cost_usd_micros,
 //	    COALESCE(t.total_latency_ms, 0)::bigint AS total_latency_ms,
 //	    -- Session-wide, like GetSessionCost's BOOL_OR: an arm on any upstream or
 //	    -- auxiliary span hides the session, even outside the returned rows. The
@@ -768,7 +762,7 @@ type GetSessionTurnsRow struct {
 //	WHERE t.installation_id = $1::uuid
 //	  AND t.session_id = $2::varchar
 //	  AND t.span_type = 'router.upstream'
-//	ORDER BY t.timestamp ASC, t.created_at ASC
+//	ORDER BY t.timestamp ASC, t.created_at ASC, t.id ASC
 //	LIMIT $3::int
 func (q *Queries) GetSessionTurns(ctx context.Context, arg GetSessionTurnsParams) ([]GetSessionTurnsRow, error) {
 	rows, err := q.db.Query(ctx, getSessionTurns, arg.InstallationID, arg.SessionID, arg.RowLimit)
@@ -790,8 +784,6 @@ func (q *Queries) GetSessionTurns(ctx context.Context, arg GetSessionTurnsParams
 			&i.ClassifierPredictedLabel,
 			&i.FallbackReason,
 			&i.StickyHit,
-			&i.ClassifierProbabilities,
-			&i.CandidateScores,
 			&i.InputTokens,
 			&i.OutputTokens,
 			&i.ActualCostUsdMicros,

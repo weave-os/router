@@ -1,7 +1,6 @@
 package admin
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
@@ -14,25 +13,23 @@ import (
 )
 
 type sessionTurnResponse struct {
-	Timestamp               string          `json:"timestamp"`
-	RequestID               string          `json:"request_id"`
-	TurnType                string          `json:"turn_type,omitempty"`
-	RequestedModel          string          `json:"requested_model,omitempty"`
-	DecisionModel           string          `json:"decision_model"`
-	DecisionProvider        string          `json:"decision_provider,omitempty"`
-	DecisionReason          string          `json:"decision_reason,omitempty"`
-	ClassifierLabel         string          `json:"classifier_label,omitempty"`
-	ClassifierProbabilities json.RawMessage `json:"classifier_probabilities,omitempty"`
-	CandidateScores         json.RawMessage `json:"candidate_scores,omitempty"`
-	FallbackReason          string          `json:"fallback_reason,omitempty"`
-	StickyHit               bool            `json:"sticky_hit"`
-	InputTokens             int32           `json:"input_tokens"`
-	OutputTokens            int32           `json:"output_tokens"`
-	ActualCostUSDMicros     int64           `json:"actual_cost_usd_micros"`
-	ActualCostUSD           float64         `json:"actual_cost_usd"`
-	RequestedCostUSDMicros  int64           `json:"requested_cost_usd_micros"`
-	RequestedCostUSD        float64         `json:"requested_cost_usd"`
-	TotalLatencyMs          int64           `json:"total_latency_ms"`
+	Timestamp              string  `json:"timestamp"`
+	RequestID              string  `json:"request_id"`
+	TurnType               string  `json:"turn_type,omitempty"`
+	RequestedModel         string  `json:"requested_model,omitempty"`
+	DecisionModel          string  `json:"decision_model"`
+	DecisionProvider       string  `json:"decision_provider,omitempty"`
+	DecisionReason         string  `json:"decision_reason,omitempty"`
+	ClassifierLabel        string  `json:"classifier_label,omitempty"`
+	FallbackReason         string  `json:"fallback_reason,omitempty"`
+	StickyHit              bool    `json:"sticky_hit"`
+	InputTokens            int32   `json:"input_tokens"`
+	OutputTokens           int32   `json:"output_tokens"`
+	ActualCostUSDMicros    int64   `json:"actual_cost_usd_micros"`
+	ActualCostUSD          float64 `json:"actual_cost_usd"`
+	RequestedCostUSDMicros int64   `json:"requested_cost_usd_micros"`
+	RequestedCostUSD       float64 `json:"requested_cost_usd"`
+	TotalLatencyMs         int64   `json:"total_latency_ms"`
 }
 
 type sessionTurnsResponse struct {
@@ -104,33 +101,22 @@ func anyBlindExperiment(turns []turnrecord.SessionTurn) bool {
 
 func sessionTurnFromRecord(t turnrecord.SessionTurn) sessionTurnResponse {
 	return sessionTurnResponse{
-		Timestamp:               t.Timestamp.UTC().Format(time.RFC3339Nano),
-		RequestID:               t.RequestID,
-		TurnType:                t.TurnType,
-		RequestedModel:          t.RequestedModel,
-		DecisionModel:           t.DecisionModel,
-		DecisionProvider:        t.DecisionProvider,
-		DecisionReason:          t.DecisionReason,
-		ClassifierLabel:         t.ClassifierLabel,
-		ClassifierProbabilities: rawJSONOrNil(t.ClassifierProbabilities),
-		CandidateScores:         rawJSONOrNil(t.CandidateScores),
-		FallbackReason:          t.FallbackReason,
-		StickyHit:               t.StickyHit,
-		InputTokens:             t.InputTokens,
-		OutputTokens:            t.OutputTokens,
-		ActualCostUSDMicros:     t.ActualCostUSDMicros,
-		ActualCostUSD:           float64(t.ActualCostUSDMicros) / usdMicrosPerUSD,
-		RequestedCostUSDMicros:  t.RequestedCostUSDMicros,
-		RequestedCostUSD:        float64(t.RequestedCostUSDMicros) / usdMicrosPerUSD,
-		TotalLatencyMs:          t.TotalLatencyMs,
+		Timestamp:              t.Timestamp.UTC().Format(time.RFC3339Nano),
+		RequestID:              t.RequestID,
+		TurnType:               t.TurnType,
+		RequestedModel:         t.RequestedModel,
+		DecisionModel:          t.DecisionModel,
+		DecisionProvider:       t.DecisionProvider,
+		DecisionReason:         t.DecisionReason,
+		ClassifierLabel:        t.ClassifierLabel,
+		FallbackReason:         t.FallbackReason,
+		StickyHit:              t.StickyHit,
+		InputTokens:            t.InputTokens,
+		OutputTokens:           t.OutputTokens,
+		ActualCostUSDMicros:    t.ActualCostUSDMicros,
+		ActualCostUSD:          float64(t.ActualCostUSDMicros) / usdMicrosPerUSD,
+		RequestedCostUSDMicros: t.RequestedCostUSDMicros,
+		RequestedCostUSD:       float64(t.RequestedCostUSDMicros) / usdMicrosPerUSD,
+		TotalLatencyMs:         t.TotalLatencyMs,
 	}
-}
-
-// rawJSONOrNil passes stored JSONB through untouched and drops values that are
-// empty, null or malformed so the field is omitted rather than invalid.
-func rawJSONOrNil(b []byte) json.RawMessage {
-	if len(b) == 0 || string(b) == "null" || !json.Valid(b) {
-		return nil
-	}
-	return json.RawMessage(b)
 }

@@ -14,23 +14,21 @@ const MaxSessionTurns = 500
 // SessionTurn is one turn-serving span of a client session and the routing
 // decision behind it.
 type SessionTurn struct {
-	Timestamp               time.Time
-	RequestID               string
-	TurnType                string
-	RequestedModel          string
-	DecisionModel           string
-	DecisionProvider        string
-	DecisionReason          string
-	ClassifierLabel         string
-	FallbackReason          string
-	StickyHit               bool
-	ClassifierProbabilities []byte
-	CandidateScores         []byte
-	InputTokens             int32
-	OutputTokens            int32
-	ActualCostUSDMicros     int64
-	RequestedCostUSDMicros  int64
-	TotalLatencyMs          int64
+	Timestamp              time.Time
+	RequestID              string
+	TurnType               string
+	RequestedModel         string
+	DecisionModel          string
+	DecisionProvider       string
+	DecisionReason         string
+	ClassifierLabel        string
+	FallbackReason         string
+	StickyHit              bool
+	InputTokens            int32
+	OutputTokens           int32
+	ActualCostUSDMicros    int64
+	RequestedCostUSDMicros int64
+	TotalLatencyMs         int64
 	// BlindExperiment is session-wide: true on every row when any upstream or
 	// auxiliary span of the session carries a blind-experiment arm.
 	BlindExperiment bool
