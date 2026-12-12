@@ -23,7 +23,17 @@ func CacheControlClientMessage(err error) string {
 
 const anthropicCacheControlCapacity = 4
 
+func mayContainCacheControl(body []byte) bool {
+	return bytes.Contains(body, []byte(`"cache_control"`)) ||
+		bytes.Contains(body, []byte(`\u005`)) ||
+		bytes.Contains(body, []byte(`\u006`)) ||
+		bytes.Contains(body, []byte(`\u007`))
+}
+
 func applyAnthropicCachePolicy(body []byte, injectRouterBreakpoints bool) ([]byte, error) {
+	if !injectRouterBreakpoints && !mayContainCacheControl(body) && validateJSONObject(body) == nil {
+		return body, nil
+	}
 	request, err := decodeAnthropicCacheRequest(body)
 	if err != nil {
 		return nil, fmt.Errorf("decode Anthropic cache policy: %w", err)
@@ -292,6 +302,9 @@ func isImmutableLatestAssistantBlock(block map[string]any) bool {
 }
 
 func AnthropicRequestCacheTTL1h(body []byte) bool {
+	if !mayContainCacheControl(body) {
+		return false
+	}
 	declared, all1h := 0, true
 	observe := func(policy gjson.Result) {
 		if !policy.Exists() {
