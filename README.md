@@ -53,6 +53,40 @@ For client-specific setup, connection checks, switching back, and uninstall, see
 [Router quickstart](https://weaveos.com/router/quickstart), [Claude Code guide](https://weaveos.com/router/claude-code),
 and [Codex CLI guide](https://weaveos.com/router/codex).
 
+### GitHub Actions
+
+Use the router in a shared workflow with a repository or organization secret
+named `WEAVE_ROUTER_KEY`. For example, this workflow turns published release
+notes into a short support-team brief in the Actions run summary:
+
+```yaml
+name: Release brief
+on:
+  release:
+    types: [published]
+permissions: {}
+jobs:
+  summarize:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: weave-os/router@main # Pin to a reviewed commit for production.
+        id: brief
+        with:
+          router-key: ${{ secrets.WEAVE_ROUTER_KEY }}
+          prompt: |
+            Write three bullets for the support team covering customer-visible
+            changes in these release notes. Use only the information provided.
+
+            ${{ github.event.release.body }}
+      - name: Show brief
+        env:
+          BRIEF: ${{ steps.brief.outputs.response }}
+        run: printf '%s\n' "$BRIEF" >> "$GITHUB_STEP_SUMMARY"
+```
+
+Each invocation sends the supplied prompt to Weave Auto. For a self-hosted
+router, set `base-url` to its API base URL ending in `/v1`.
+
 ### FreeHand (bring your own harness)
 
 Set `WEAVE_ROUTER_API_KEY` to a Weave Router routing key (`rk_…`) and use
