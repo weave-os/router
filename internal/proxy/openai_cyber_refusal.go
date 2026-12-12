@@ -68,6 +68,7 @@ type cyberRefusalGate struct {
 	failureWithheld bool
 	scanned         int
 	framing         sse.Scanner
+	released        cyberRefusalObserver
 	releaseEvent    string
 	releaseItemType string
 }
@@ -90,7 +91,7 @@ func (g *cyberRefusalGate) Write(p []byte) (int, error) {
 		return len(p), nil
 	}
 	if !g.holding {
-		g.refused = g.refused || providers.ContainsCyberPolicyRefusal(p)
+		g.refused = g.refused || g.released.observe(p)
 		return g.body.Write(p)
 	}
 	g.held.Write(p)
@@ -106,6 +107,7 @@ func (g *cyberRefusalGate) Write(p []byte) (int, error) {
 		return len(p), nil
 	case release:
 		g.holding = false
+		g.refused = g.refused || g.released.observe(g.held.Bytes()[g.scanned:])
 		return len(p), g.release()
 	}
 	return len(p), nil
@@ -166,6 +168,7 @@ func (g *cyberRefusalGate) ArmOutputProgress(mark func()) (armed bool) {
 
 func (g *cyberRefusalGate) Finalize() error {
 	if !g.holding {
+		g.refused = g.refused || g.released.finish()
 		return nil
 	}
 	g.holding = false
@@ -197,7 +200,6 @@ func (g *cyberRefusalGate) release() error {
 	}
 	out := g.held.Bytes()
 	g.discardHeld()
-	g.refused = g.refused || providers.ContainsCyberPolicyRefusal(out)
 	_, err := g.body.Write(out)
 	return err
 }
@@ -205,6 +207,41 @@ func (g *cyberRefusalGate) release() error {
 func (g *cyberRefusalGate) discardHeld() {
 	g.held.Reset()
 	g.framing.Reset()
+}
+
+type cyberRefusalObserver struct {
+	pending []byte
+	framing sse.Scanner
+}
+
+func (o *cyberRefusalObserver) observe(p []byte) (refused bool) {
+	b := p
+	if len(o.pending) > 0 {
+		o.pending = append(o.pending, p...)
+		b = o.pending
+	}
+	for {
+		event, n := o.framing.Next(b)
+		if n == 0 {
+			break
+		}
+		refused = refused || providers.ContainsCyberPolicyRefusal(event)
+		b = b[n:]
+	}
+	if len(b) >= cyberRefusalHoldCap {
+		refused = refused || providers.ContainsCyberPolicyRefusal(b)
+		b = nil
+		o.framing.Reset()
+	}
+	o.pending = append(o.pending[:0], b...)
+	return refused
+}
+
+func (o *cyberRefusalObserver) finish() bool {
+	refused := providers.ContainsCyberPolicyRefusal(o.pending)
+	o.pending = nil
+	o.framing.Reset()
+	return refused
 }
 
 func (s *Service) cyberRefusalRetryTarget(

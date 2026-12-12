@@ -35,7 +35,7 @@ Other classifiers gate narrower decisions and are deliberately not `IsRetryable`
 | `IsUpstreamOutputConfigFormatRejection`, `IsUpstreamPromptCacheKeyRejection` | the upstream's schema has no such field | one stripped retry |
 | `IsAnthropicFastModeQuotaRejection` | no fast-mode allocation, not an ordinary rate limit | one retry at standard speed |
 | `IsUpstreamResponsesUnsupported` | no usable `/v1/responses` (404, or 400/403 prose from per-account gating) | re-emit onto chat/completions |
-| `IsUpstreamCyberPolicyRefusal` | OpenAI's cybersecurity classifier declined; matched by code or message because streamed error events carry only the message | rescue elsewhere |
+| `IsUpstreamCyberPolicyRefusal` | OpenAI's cybersecurity classifier declined; matched by code or message inside an error object or error event, never in model output, because streamed error events carry only the message | rescue elsewhere |
 
 Prose classifiers substring-match upstream bodies; keep their phrases narrow, because a loose match either rescues a malformed request onto another provider (masking the bug) or fires on ordinary validation errors. `ContainsCyberPolicyRefusal` does not match the broader `invalid_prompt`/content-filter codes, since a different model would decline those too.
 
