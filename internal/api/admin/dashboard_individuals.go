@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/telemetry/turnrecord"
 )
@@ -104,15 +105,13 @@ func dashboardIndividuals(facts []turnrecord.TelemetryIndividualFact, people []t
 		cost := billedCost(fact.TelemetryDashboardFact)
 		individual.Requests += fact.RequestCount
 		individual.CostUSD += cost
-		// Resolve each model's input convention before combining providers.
 		if individual.PromptTokens != nil {
-			if fact.CacheReadTokens == 0 && fact.CacheCreationTokens == 0 {
-				*individual.PromptTokens += fact.InputTokens
-			} else if model, ok := catalog.ByID(fact.DecisionModel); ok && len(model.Providers) > 0 {
-				*individual.PromptTokens += int64(catalog.PromptTokens(int(fact.InputTokens),
-					int(fact.CacheCreationTokens), int(fact.CacheReadTokens), string(model.Providers[0].Provider)))
-			} else {
+			if providers.FamilyFor(fact.DecisionProvider) == providers.FamilyUnknown &&
+				(fact.CacheReadTokens > 0 || fact.CacheCreationTokens > 0) {
 				individual.PromptTokens = nil
+			} else {
+				*individual.PromptTokens += int64(catalog.PromptTokens(int(fact.InputTokens),
+					int(fact.CacheCreationTokens), int(fact.CacheReadTokens), fact.DecisionProvider))
 			}
 		}
 		individual.InputTokens += fact.InputTokens

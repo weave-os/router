@@ -903,6 +903,7 @@ func (r *TelemetryRepo) GetTelemetryDashboardIndividualFacts(ctx context.Context
 	}
 	return mapRows(rows, func(row sqlc.GetTelemetryDashboardIndividualFactsRow) turnrecord.TelemetryIndividualFact {
 		return turnrecord.TelemetryIndividualFact{
+			DecisionProvider: row.DecisionProvider,
 			TelemetryDashboardFact: turnrecord.TelemetryDashboardFact{
 				Bucket:                 row.Bucket.Time,
 				DecisionModel:          row.DecisionModel,

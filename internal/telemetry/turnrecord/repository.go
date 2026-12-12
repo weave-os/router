@@ -285,10 +285,11 @@ type TelemetryDrillDownRow struct {
 
 type TelemetryIndividualFact struct {
 	TelemetryDashboardFact
-	PersonID    string
-	Linked      bool
-	DisplayName string
-	Email       string
+	DecisionProvider string
+	PersonID         string
+	Linked           bool
+	DisplayName      string
+	Email            string
 }
 
 type TelemetryActiveUsers struct {
