@@ -37,6 +37,8 @@ func TestApplyAnthropicCachePolicyFastPathRejectsUnicodeEscapedKeys(t *testing.T
 	for _, body := range []string{
 		`{"messages":[{"role":"user","content":[{"type":"text","text":"hi","cache\u005fcontrol":{"type":"bad"}}]}]}`,
 		`{"messages":[{"role":"user","content":[{"type":"text","text":"hi","\u0063ache_control":{"type":"bad"}}]}]}`,
+		`{"messages":[{"role":"user","content":[{"type":"text","text":"hi","cache_cont\u0072ol":{"type":"bad"}}]}]}`,
+		`{"messages":[{"role":"user","content":[{"type":"text","text":"hi","cache_con\u0074rol":{"type":"bad"}}]}]}`,
 	} {
 		t.Run(body, func(t *testing.T) {
 			_, err := applyAnthropicCachePolicy([]byte(body), false)
@@ -56,6 +58,14 @@ func TestAnthropicRequestCacheTTL1hFastPath(t *testing.T) {
 	require.Zero(t, allocs)
 	require.False(t, got)
 
-	escaped := []byte(`{"messages":[{"role":"user","content":[{"type":"text","text":"hi","cache\u005fcontrol":{"type":"ephemeral","ttl":"1h"}}]}]}`)
-	require.True(t, AnthropicRequestCacheTTL1h(escaped))
+	for _, escaped := range []string{
+		`{"messages":[{"role":"user","content":[{"type":"text","text":"hi","cache\u005fcontrol":{"type":"ephemeral","ttl":"1h"}}]}]}`,
+		`{"messages":[{"role":"user","content":[{"type":"text","text":"hi","\u0063ache_control":{"type":"ephemeral","ttl":"1h"}}]}]}`,
+		`{"messages":[{"role":"user","content":[{"type":"text","text":"hi","cache_cont\u0072ol":{"type":"ephemeral","ttl":"1h"}}]}]}`,
+		`{"messages":[{"role":"user","content":[{"type":"text","text":"hi","cache_con\u0074rol":{"type":"ephemeral","ttl":"1h"}}]}]}`,
+	} {
+		t.Run(escaped, func(t *testing.T) {
+			require.True(t, AnthropicRequestCacheTTL1h([]byte(escaped)))
+		})
+	}
 }
