@@ -841,6 +841,8 @@ def conversation_sequence_turns(
             context_lines = []
             continue
         if role == "assistant":
+            if pending_user_turn_index is None:
+                continue
             message_groups = message_tool_groups(
                 raw_message,
                 preserve_full_canonical_data=(
