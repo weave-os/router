@@ -119,6 +119,7 @@ func TestCrossFamilyFailover_ChatCompletions_AnthropicToOpenAICompat(t *testing.
 		"response content must be preserved across Anthropic -> OpenAI-compat failover")
 
 	row := waitTelemetryRow(t, tel)
+	assert.Equal(t, providers.ProviderConcentrate, row.DecisionProvider)
 	assert.Equal(t, int32(120), row.InputTokens, "prompt_tokens must be extracted and billed on OpenAI-compat fallback")
 	assert.Equal(t, int32(45), row.OutputTokens, "completion_tokens must be extracted and billed on OpenAI-compat fallback")
 	assert.Greater(t, row.ActualInputCostUSD, 0.0, "winning fallback input cost must be non-zero")
@@ -196,6 +197,7 @@ func TestCrossFamilyFailover_Messages_AnthropicToOpenAICompat(t *testing.T) {
 		"fallback text content must be translated into Anthropic content[0].text")
 
 	row := waitTelemetryRow(t, tel)
+	assert.Equal(t, providers.ProviderConcentrate, row.DecisionProvider)
 	assert.Equal(t, int32(120), row.InputTokens, "prompt_tokens must be extracted and billed on OpenAI-compat fallback")
 	assert.Equal(t, int32(45), row.OutputTokens, "completion_tokens must be extracted and billed on OpenAI-compat fallback")
 	assert.Greater(t, row.ActualInputCostUSD, 0.0, "winning fallback input cost must be non-zero")

@@ -180,3 +180,71 @@ func TestWrapAnthropicTierAttempt_RoutesCrossFamilyFallbacks(t *testing.T) {
 	require.True(t, cf)
 	require.Equal(t, []string{providers.ProviderConcentrate}, fallbackBuilt)
 }
+
+func TestDispatchByProvider_RejectsIneligiblePrimaryBeforeBuilding(t *testing.T) {
+	for name, allowed := range map[string]map[string]struct{}{
+		"excluded": {providers.ProviderAnthropic: {}},
+		"empty":    {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cf := true
+			built := false
+			target := router.Decision{Provider: providers.ProviderConcentrate}
+			_, err := dispatchByProvider(target,
+				translate.EmitOptions{}, &cf, allowed,
+				func(router.Decision, translate.EmitOptions) (dispatch.UpstreamAttempt, error) {
+					built = true
+					return nil, nil
+				})
+			require.ErrorContains(t, err, "not translation-eligible")
+			require.False(t, built)
+			require.True(t, cf)
+		})
+	}
+}
+
+func TestDispatchByProvider_RescueStartsWithFreshFormat(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		cf := true // The previous attempt translated an Anthropic response.
+		buildErr := errors.New("rescue preparation failed")
+		attempt, err := dispatchByProvider(router.Decision{Provider: providers.ProviderConcentrate},
+			translate.EmitOptions{}, &cf, nil,
+			func(d router.Decision, opts translate.EmitOptions) (dispatch.UpstreamAttempt, error) {
+				require.False(t, cf)
+				require.Equal(t, d.Provider, opts.TargetProvider)
+				if fail {
+					return nil, buildErr
+				}
+				return func(context.Context, router.Decision, dispatch.Upstream) error { return nil }, nil
+			})
+		if fail {
+			require.ErrorIs(t, err, buildErr)
+			require.True(t, cf)
+		} else {
+			require.NoError(t, err)
+			require.NotNil(t, attempt)
+			require.False(t, cf)
+		}
+	}
+}
+
+func TestWrapAnthropicTierAttempt_EmptyAllowlist(t *testing.T) {
+	cf := true
+	wrapped := wrapAnthropicTierAttempt(
+		func(translate.EmitOptions, providers.PreparedRequest, translate.RouterNotice) dispatch.UpstreamAttempt {
+			return func(context.Context, router.Decision, dispatch.Upstream) error {
+				t.Error("ineligible native provider reached dispatch")
+				return nil
+			}
+		}, &cf, map[string]struct{}{},
+		func(router.Decision, translate.EmitOptions, string) (dispatch.UpstreamAttempt, error) {
+			t.Error("ineligible fallback reached builder")
+			return nil, errors.New("unexpected build")
+		})
+	attempt := wrapped(translate.EmitOptions{}, providers.PreparedRequest{}, translate.RouterNotice{})
+	for _, provider := range []string{providers.ProviderConcentrate, providers.ProviderAnthropic} {
+		err := attempt(t.Context(), router.Decision{Provider: provider}, dispatch.Upstream{})
+		require.ErrorContains(t, err, "not translation-eligible")
+		require.True(t, cf)
+	}
+}

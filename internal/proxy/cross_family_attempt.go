@@ -23,16 +23,23 @@ type providerAttemptCache struct {
 	targetOpts     translate.EmitOptions
 }
 
+func (c *providerAttemptCache) accepts(provider string) bool {
+	_, ok := c.allowed[provider]
+	return c.allowed == nil || ok
+}
+
+func translationEligibilityError(provider string) error {
+	return fmt.Errorf("provider %s is not translation-eligible for this request", provider)
+}
+
 func (c *providerAttemptCache) resolve(
 	d router.Decision,
 	build func(router.Decision, translate.EmitOptions) (dispatch.UpstreamAttempt, error),
 ) (dispatch.UpstreamAttempt, error) {
 	entry, ok := c.entries[d.Provider]
 	if !ok {
-		if len(c.allowed) > 0 {
-			if _, allowed := c.allowed[d.Provider]; !allowed {
-				return nil, fmt.Errorf("fallback provider %s is not translation-eligible for this request", d.Provider)
-			}
+		if !c.accepts(d.Provider) {
+			return nil, translationEligibilityError(d.Provider)
 		}
 		prevCF := *c.crossFormat
 		*c.crossFormat = false
@@ -60,18 +67,16 @@ func dispatchByProvider(
 	allowedProviders map[string]struct{},
 	build func(router.Decision, translate.EmitOptions) (dispatch.UpstreamAttempt, error),
 ) (dispatch.UpstreamAttempt, error) {
-	primaryAttempt, err := build(target, targetOpts)
-	if err != nil {
-		return nil, err
-	}
 	cache := &providerAttemptCache{
-		entries: map[string]providerAttemptEntry{
-			target.Provider: {attempt: primaryAttempt, crossFormat: *crossFormat},
-		},
-		activeProvider: target.Provider,
-		crossFormat:    crossFormat,
-		allowed:        allowedProviders,
-		targetOpts:     targetOpts,
+		entries:     make(map[string]providerAttemptEntry),
+		crossFormat: crossFormat,
+		allowed:     allowedProviders,
+		targetOpts:  targetOpts,
+	}
+	if !target.UserForcedModel() || cache.accepts(target.Provider) {
+		if _, err := cache.resolve(target, build); err != nil {
+			return nil, err
+		}
 	}
 	return func(actx context.Context, d router.Decision, p dispatch.Upstream) error {
 		attempt, err := cache.resolve(d, build)
@@ -99,6 +104,9 @@ func wrapAnthropicTierAttempt(
 		}
 		return func(actx context.Context, d router.Decision, p dispatch.Upstream) error {
 			if providers.FamilyFor(d.Provider) == providers.FamilyAnthropic {
+				if !cache.accepts(d.Provider) {
+					return translationEligibilityError(d.Provider)
+				}
 				*crossFormat = false
 				cache.activeProvider = d.Provider
 				return native(actx, d, p)
