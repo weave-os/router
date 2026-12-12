@@ -142,6 +142,11 @@ type rankedRescueFixture struct {
 
 func newRankedRescueFixture(t *testing.T) *rankedRescueFixture {
 	t.Helper()
+	return newRankedRescueFixtureWithUnavailableDeepseek(t, false)
+}
+
+func newRankedRescueFixtureWithUnavailableDeepseek(t *testing.T, deepseekUnavailable bool) *rankedRescueFixture {
+	t.Helper()
 	f := &rankedRescueFixture{}
 
 	anthropicUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -157,7 +162,7 @@ func newRankedRescueFixture(t *testing.T) *rankedRescueFixture {
 		f.mu.Lock()
 		f.fireworksModels = append(f.fireworksModels, model)
 		f.mu.Unlock()
-		if model == "moonshotai/kimi-k2.6" {
+		if model == "moonshotai/kimi-k2.6" || deepseekUnavailable && model == "deepseek/deepseek-v4-pro" {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = w.Write([]byte(`{"error":{"message":"unsupported parameter","type":"invalid_request_error"}}`))

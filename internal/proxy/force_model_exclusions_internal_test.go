@@ -33,6 +33,18 @@ func excludedProvidersCtx(names ...string) context.Context {
 		requestcontext.InstallationExcludedProvidersContextKey{}, names)
 }
 
+func TestForcedModelBindingHonorsDelegatedScope(t *testing.T) {
+	const allowed = "claude-opus-4-8"
+	svc := NewService(nil, dispatch.NewClients(nil), nil, nil, false, providers.ProviderAnthropic, allowed, nil).
+		WithDeploymentKeyedProviders(keyed(providers.ProviderAnthropic))
+	ctx := auth.WithDelegatedSession(t.Context(), &auth.DelegatedSession{AllowedModels: map[string]struct{}{allowed: {}}})
+	binding, refusal := svc.forcedModelBinding(ctx, allowed, providers.ProviderAnthropic)
+	require.Nil(t, refusal)
+	require.Equal(t, providers.ProviderAnthropic, binding)
+	_, refusal = svc.forcedModelBinding(ctx, "claude-haiku-4-5", providers.ProviderAnthropic)
+	require.ErrorIs(t, refusal, dispatch.ErrDelegatedModelNotAllowed)
+}
+
 func keyed(names ...string) map[string]struct{} {
 	out := make(map[string]struct{}, len(names))
 	for _, n := range names {

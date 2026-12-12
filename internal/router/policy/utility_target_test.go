@@ -21,6 +21,17 @@ func TestUtilityTarget_PrefersDefaultWhenServable(t *testing.T) {
 	assert.Equal(t, policy.UtilityHardPinDefaultModel, model)
 }
 
+func TestUtilityTarget_AllowedModelsSkipsDefault(t *testing.T) {
+	const allowed = "gpt-4.1-nano"
+	provider, model, ok := policy.UtilityTarget(policy.UtilityTargetRequest{
+		EnabledProviders: set(providers.ProviderAnthropic, providers.ProviderOpenAI),
+		AllowedModels:    set(allowed),
+	})
+	require.True(t, ok)
+	assert.Equal(t, providers.ProviderOpenAI, provider)
+	assert.Equal(t, allowed, model)
+}
+
 func TestUtilityTarget_ExcludedDefaultFallsToCheapestLowTier(t *testing.T) {
 	provider, model, ok := policy.UtilityTarget(policy.UtilityTargetRequest{
 		EnabledProviders: set(providers.ProviderAnthropic),

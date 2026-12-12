@@ -7,7 +7,9 @@ import (
 	"slices"
 	"strings"
 
+	"weave-os/router/internal/auth"
 	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/router/catalog"
 )
 
@@ -17,11 +19,15 @@ type ForcedModelExcludedError struct {
 	Model           string
 	Reason          string
 	CreditsDisabled bool
+	delegatedDenied bool
 }
 
 func (e *ForcedModelExcludedError) Error() string { return e.Reason }
 
 func (e *ForcedModelExcludedError) Unwrap() []error {
+	if e.delegatedDenied {
+		return []error{ErrForcedModelExcluded, dispatch.ErrDelegatedModelNotAllowed}
+	}
 	if e.CreditsDisabled {
 		return []error{ErrForcedModelExcluded, credentials.ErrWeaveCreditsDisabled}
 	}
@@ -33,6 +39,9 @@ func forcedModelExcluded(model, reason string) *ForcedModelExcludedError {
 }
 
 func (s *Service) forcedModelBinding(ctx context.Context, model, provider string) (string, *ForcedModelExcludedError) {
+	if !auth.DelegatedModelAllowed(ctx, model) {
+		return "", &ForcedModelExcludedError{Model: model, Reason: fmt.Sprintf("%s is not allowed by this delegated session token", model), delegatedDenied: true}
+	}
 	if !callerAllowsModel(ctx, model) {
 		return "", forcedModelExcluded(model, fmt.Sprintf("%s is not in this request's x-weave-allowed-models list", model))
 	}

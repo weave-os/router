@@ -107,6 +107,39 @@ func TestVerifySessionToken_AuthenticatesAsIssuer(t *testing.T) {
 	assert.Equal(t, auth.DelegatedSession{IssuerKeyID: "issuer-1", SessionID: "session-1", TaskID: "task-1", ExpiresAt: sessionClock.Add(time.Hour)}, *session)
 }
 
+func TestVerifySessionToken_ModelScope(t *testing.T) {
+	f := newSessionIssuerFixture(t)
+	svc, _ := f.service(t)
+	const model = "claude-opus-4-8"
+	claims := f.claims()
+	claims.AllowedModels = json.RawMessage(`["claude-opus-4-8"]`)
+	_, _, _, _, session, err := svc.VerifySessionToken(t.Context(), f.sign(t, claims, nil), true)
+	require.NoError(t, err)
+	ctx := auth.WithDelegatedSession(t.Context(), session)
+	assert.True(t, auth.DelegatedModelAllowed(ctx, model))
+	assert.False(t, auth.DelegatedModelAllowed(ctx, "moonshotai/kimi-k2.6"))
+
+	for _, raw := range []string{`[]`, `null`, `"claude-opus-4-8"`, `[123]`, `["opus"]`,
+		`["no-such-model"]`, `["claude-opus-4-8","claude-opus-4-8"]`} {
+		t.Run(raw, func(t *testing.T) {
+			claims := f.claims()
+			claims.AllowedModels = json.RawMessage(raw)
+			_, _, _, _, _, err := svc.VerifySessionToken(t.Context(), f.sign(t, claims, nil), true)
+			require.ErrorIs(t, err, auth.ErrInvalidToken)
+		})
+	}
+}
+
+func TestSessionClaimsRejectsAmbiguousModelScopeMember(t *testing.T) {
+	for _, raw := range []string{
+		`{"https://weave.ai/allowed_models":["claude-opus-4-8"],"https://weave.ai/allowed_models":["gpt-5-mini"]}`,
+		`{"https://weave.ai/ALLOWED_MODELS":["claude-opus-4-8"]}`,
+	} {
+		var claims auth.SessionClaims
+		require.ErrorIs(t, json.Unmarshal([]byte(raw), &claims), auth.ErrInvalidToken)
+	}
+}
+
 func TestVerifySessionToken_RejectsInvalidTokens(t *testing.T) {
 	f := newSessionIssuerFixture(t)
 	_, otherKey, err := ed25519.GenerateKey(rand.Reader)

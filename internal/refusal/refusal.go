@@ -43,6 +43,8 @@ const (
 	FlagOverridesMalformed
 	UpstreamGatewaySurfaceRejected
 	UpstreamGatewayLoopDetected
+	DelegatedModelSurfaceRejected
+	DelegatedModelRejected
 	kindCount
 )
 
@@ -91,6 +93,8 @@ var contracts = [kindCount]Contract{
 	FlagOverridesMalformed:         {Status: http.StatusBadRequest, Code: "flag_overrides_malformed", Message: "The flag overrides header is malformed."},
 	UpstreamGatewaySurfaceRejected: {Status: http.StatusForbidden, Code: "upstream_gateway_surface_rejected", Message: "This gateway credential isn't enabled for this endpoint."},
 	UpstreamGatewayLoopDetected:    {Status: http.StatusForbidden, Code: "upstream_gateway_loop_detected", NoClientRetry: true, Message: "This request was already routed by this router; refusing to route it again."},
+	DelegatedModelSurfaceRejected:  {Status: http.StatusForbidden, Code: "delegated_model_surface_rejected", NoClientRetry: true, Message: "This model-scoped session token can only be used with POST /v1/responses."},
+	DelegatedModelRejected:         {Status: http.StatusForbidden, Code: "delegated_model_rejected", NoClientRetry: true, Message: "This model is not allowed by the delegated session token."},
 }
 
 func (k Kind) Contract() Contract {

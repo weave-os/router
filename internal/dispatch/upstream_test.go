@@ -9,9 +9,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"weave-os/router/internal/auth"
 	"weave-os/router/internal/dispatch"
+	"weave-os/router/internal/inference"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/catalog"
 )
 
 func TestUpstreamProxySendsThroughWrappedClient(t *testing.T) {
@@ -22,6 +25,74 @@ func TestUpstreamProxySendsThroughWrappedClient(t *testing.T) {
 
 	require.ErrorIs(t, err, sentinel)
 	assert.Equal(t, []string{"kimi-k2.5"}, client.models)
+}
+
+func TestUpstreamEnforcesDelegatedModelScope(t *testing.T) {
+	const allowed = "claude-opus-4-8"
+	ctx := auth.WithDelegatedSession(t.Context(), &auth.DelegatedSession{AllowedModels: map[string]struct{}{allowed: {}}})
+	client := &scopedUpstreamRecorder{}
+	upstream := dispatch.NewUpstream(client)
+	decision := router.Decision{Provider: providers.ProviderAnthropic, Model: allowed}
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/responses", nil)
+
+	prep := providers.PreparedRequest{
+		Body:    []byte(`{"model":"claude-opus-4-8","fallbacks":"default","stream":true}`),
+		Headers: http.Header{"Anthropic-Beta": {"context-1m-2025-08-07", "server-side-fallback-2026-07-01"}},
+	}
+	rec := httptest.NewRecorder()
+	require.NoError(t, upstream.Proxy(ctx, decision, prep, rec, req))
+	require.Len(t, client.prepared, 1)
+	assert.JSONEq(t, `{"model":"claude-opus-4-8","stream":true}`, string(client.prepared[0].Body))
+	assert.Equal(t, []string{"context-1m-2025-08-07"}, client.prepared[0].Headers.Values("Anthropic-Beta"))
+	assert.Len(t, prep.Headers.Values("Anthropic-Beta"), 2)
+
+	mismatch := providers.PreparedRequest{Body: []byte(`{"model":"gpt-5-mini"}`)}
+	require.ErrorIs(t, upstream.Proxy(ctx, decision, mismatch, rec, req), dispatch.ErrTargetMismatch)
+	decision.Model = "gpt-5-mini"
+	require.ErrorIs(t, upstream.Proxy(ctx, decision, mismatch, rec, req), dispatch.ErrDelegatedModelNotAllowed)
+	require.ErrorIs(t, upstream.Passthrough(ctx, prep, rec, req), dispatch.ErrDelegatedModelNotAllowed)
+	assert.Len(t, client.prepared, 1, "denied attempts must never reach the client")
+	assert.Empty(t, client.bodies, "passthrough without a verified model must never reach the client")
+}
+
+func TestScopedUpstreamAcceptsPlannedWireModel(t *testing.T) {
+	const model = "gpt-5-mini"
+	ctx := auth.WithDelegatedSession(t.Context(), &auth.DelegatedSession{AllowedModels: map[string]struct{}{model: {}}})
+	client := &scopedUpstreamRecorder{}
+	target := inference.Target{CatalogID: model, Provider: providers.ProviderOpenRouter, UpstreamID: "configured-model-alias"}
+	upstream := dispatch.NewUpstream(dispatch.GuardTarget(client, target))
+	decision := router.Decision{Model: model, Provider: target.Provider}
+	prep := providers.PreparedRequest{Endpoint: providers.EndpointResponses, Body: []byte(`{"model":"configured-model-alias","models":["gpt-6-sol"],"route":"fallback","input":"synthetic"}`)}
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/responses", nil)
+	require.NoError(t, upstream.Proxy(ctx, decision, prep, httptest.NewRecorder(), req))
+	require.Len(t, client.prepared, 1)
+	assert.JSONEq(t, `{"model":"configured-model-alias","input":"synthetic"}`, string(client.prepared[0].Body))
+}
+
+func TestScopedUpstreamAcceptsDirectBindingWireModel(t *testing.T) {
+	const model = "moonshotai/kimi-k2.6"
+	const provider = providers.ProviderFireworks
+	binding, ok := catalog.BindingFor(model, provider)
+	require.True(t, ok)
+	require.NotEmpty(t, binding.UpstreamID)
+	require.NotEqual(t, model, binding.UpstreamID)
+	ctx := auth.WithDelegatedSession(t.Context(), &auth.DelegatedSession{AllowedModels: map[string]struct{}{model: {}}})
+	client := &scopedUpstreamRecorder{}
+	prep := providers.PreparedRequest{Body: []byte(`{"model":"` + binding.UpstreamID + `","input":"synthetic"}`)}
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/responses", nil)
+	require.NoError(t, dispatch.NewUpstream(client).Proxy(ctx, router.Decision{Model: model, Provider: provider}, prep, httptest.NewRecorder(), req))
+	require.Len(t, client.prepared, 1)
+	assert.JSONEq(t, string(prep.Body), string(client.prepared[0].Body))
+}
+
+type scopedUpstreamRecorder struct {
+	passthroughRecorder
+	prepared []providers.PreparedRequest
+}
+
+func (c *scopedUpstreamRecorder) Proxy(_ context.Context, _ router.Decision, prep providers.PreparedRequest, _ http.ResponseWriter, _ *http.Request) error {
+	c.prepared = append(c.prepared, prep)
+	return nil
 }
 
 func TestUpstreamKeepsTargetGuard(t *testing.T) {

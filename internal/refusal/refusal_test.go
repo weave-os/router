@@ -67,6 +67,8 @@ func TestContractTable(t *testing.T) {
 		FlagOverridesMalformed:         {Status: 400, Code: "flag_overrides_malformed"},
 		UpstreamGatewaySurfaceRejected: {Status: 403, Code: "upstream_gateway_surface_rejected"},
 		UpstreamGatewayLoopDetected:    {Status: 403, Code: "upstream_gateway_loop_detected", NoClientRetry: true},
+		DelegatedModelSurfaceRejected:  {Status: 403, Code: "delegated_model_surface_rejected", NoClientRetry: true},
+		DelegatedModelRejected:         {Status: 403, Code: "delegated_model_rejected", NoClientRetry: true},
 	}
 	assert.Len(t, want, int(kindCount), "every kind must be pinned here")
 	for kind, expected := range want {

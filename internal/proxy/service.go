@@ -381,13 +381,6 @@ func installationSubscriptionModelsWhenInactiveFromContext(ctx context.Context) 
 	return out
 }
 
-func allowedModelsForRequest(ctx context.Context) map[string]struct{} {
-	if planHasDedicatedServingPolicy(ctx) && !subscriptionStateModelsEnabled(ctx) {
-		return nil
-	}
-	return candidates.IntersectAllowed(installationAllowedModelSet(ctx), requestAllowedModelSet(ctx))
-}
-
 func installationAllowedModelSet(ctx context.Context) map[string]struct{} {
 	var allowed map[string]struct{}
 	if !planHasDedicatedServingPolicy(ctx) || subscriptionStateModelsEnabled(ctx) {
@@ -406,15 +399,6 @@ func installationAllowedModelSet(ctx context.Context) map[string]struct{} {
 		stateModels = make(map[string]struct{})
 	}
 	return candidates.IntersectAllowed(allowed, stateModels)
-}
-
-func modelPermittedByAllowlist(ctx context.Context, model string) bool {
-	allowed := installationAllowedModelSet(ctx)
-	if allowed == nil {
-		return true
-	}
-	_, ok := allowed[model]
-	return ok
 }
 
 func (s *Service) routableUniverse() map[string]struct{} {
