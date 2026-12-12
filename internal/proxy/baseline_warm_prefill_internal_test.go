@@ -53,12 +53,16 @@ func TestBaselineWarmPrefillTokens_EffortOnlyChangeIsNotASwitch(t *testing.T) {
 	assert.Zero(t, baselineWarmPrefillTokens(turnResult, time.Now(), 100_000, 0, "gpt-5.6-sol", "claude-opus-5", false))
 }
 
-// The TTL that matters is the baseline's: Anthropic holds the prefix for an
-// hour, OpenAI for five minutes.
+// The TTL that matters is the baseline's. The router injects plain 5m ephemeral
+// breakpoints on Anthropic, so Anthropic and OpenAI both default to five minutes.
 func TestBaselineWarmPrefillTokens_UsesBaselineProviderTTL(t *testing.T) {
-	turnResult := priorTurn("gpt-5.6-sol", 20*time.Minute)
+	turnResult := priorTurn("gpt-5.6-sol", 2*time.Minute)
 	assert.Equal(t, 100_000, baselineWarmPrefillTokens(turnResult, time.Now(), 100_000, 0, "claude-opus-5", "claude-opus-5", false),
-		"a 20m gap is inside the Anthropic baseline's cache TTL")
+		"a 2m gap is inside the Anthropic baseline's 5m cache TTL")
+
+	turnResult = priorTurn("gpt-5.6-sol", 20*time.Minute)
+	assert.Zero(t, baselineWarmPrefillTokens(turnResult, time.Now(), 100_000, 0, "claude-opus-5", "claude-opus-5", false),
+		"a 20m gap is past the Anthropic baseline's 5m cache TTL")
 
 	turnResult = priorTurn("claude-opus-5", 20*time.Minute)
 	assert.Zero(t, baselineWarmPrefillTokens(turnResult, time.Now(), 100_000, 0, "gpt-5.6-sol", "gpt-5.6-sol", false),

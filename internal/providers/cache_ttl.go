@@ -3,7 +3,7 @@ package providers
 import "time"
 
 var CacheTTL = map[string]time.Duration{
-	ProviderAnthropic:        time.Hour,
+	ProviderAnthropic:        5 * time.Minute,
 	ProviderOpenAI:           5 * time.Minute,
 	ProviderGoogle:           5 * time.Minute,
 	ProviderOpenRouter:       5 * time.Minute,
