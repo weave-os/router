@@ -60,7 +60,9 @@ rules; each is pinned by a translate unit test that fails when it is broken.
 
 - A stream succeeds only on an explicit upstream terminal (finish reason or
   `[DONE]`). EOF before any output defers to failover; EOF after output emits
-  an error event instead of a clean `end_turn`.
+  an error event instead of a clean `end_turn`. A Gemini failure finish reason
+  (`MALFORMED_FUNCTION_CALL`, `UNEXPECTED_TOOL_CALL` or an unrecognized one)
+  before any text or tool call is an empty completion and defers to failover.
 - An upstream error status that arrives after the SSE prelude is committed is
   surfaced as an Anthropic `error` event (429 `rate_limit_error`, 503
   `overloaded_error`, other 4xx `invalid_request_error`, else `api_error`).

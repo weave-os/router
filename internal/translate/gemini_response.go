@@ -37,15 +37,19 @@ func geminiToOpenAIResponse(body []byte, requestModel string, facts usage.Facts)
 	jw.Int(0)
 	jw.Key("message")
 	hasToolCalls, _ := writeOpenAIMessageFromGemini(jw, gjson.GetBytes(body, "candidates.0"))
-	finishReason := mapGeminiFinishReason(gjson.GetBytes(body, "candidates.0.finishReason").String(), hasToolCalls)
+	upstreamReason := gjson.GetBytes(body, "candidates.0.finishReason").String()
 	jw.Key("finish_reason")
-	jw.Str(finishReason)
+	jw.Str(mapGeminiFinishReason(upstreamReason, hasToolCalls))
 	jw.EndObj()
 	jw.EndArr()
 	jw.Key("usage")
 	writeChatUsage(jw, facts)
 	jw.EndObj()
-	return jw.Bytes(), nil
+	translated := jw.Bytes()
+	if geminiFinishReasonIsFailure(upstreamReason) && !chatCompletionHasUsableOutput(translated) {
+		return nil, emptyCompletionOpenAIError()
+	}
+	return translated, nil
 }
 
 func writeOpenAIMessageFromGemini(jw *jsonWriter, candidate gjson.Result) (hasToolCalls bool, leadingSig string) {
@@ -183,6 +187,17 @@ func mapGeminiFinishReason(reason string, hasToolCalls bool) string {
 		return "stop"
 	default:
 		return "stop"
+	}
+}
+
+func geminiFinishReasonIsFailure(reason string) bool {
+	switch reason {
+	case "", "STOP", "MAX_TOKENS", "CONTINUATION",
+		"LANGUAGE", "IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION", "IMAGE_OTHER",
+		"MODEL_ARMOR", "ESCALATION", "PUP_LIMITED_DISABLED":
+		return false
+	default:
+		return mapGeminiFinishReason(reason, false) == "stop"
 	}
 }
 
