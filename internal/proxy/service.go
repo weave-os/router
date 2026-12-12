@@ -128,17 +128,6 @@ type policyOutcomeResponse struct {
 	Truncated bool
 }
 
-func suppressMarkerIfRequested(ctx context.Context, h http.Header, marker string) string {
-	if hideTerminalSurfacesForRequest(ctx) {
-		return ""
-	}
-	switch strings.ToLower(strings.TrimSpace(h.Get(routingMarkerHeader))) {
-	case "off", "false", "0", "none":
-		return ""
-	}
-	return marker
-}
-
 func machineReadTurn(res routingpolicy.TurnRoute) bool {
 	return res.SuggestionMode || res.CallerModelPassthrough || isUnpinnedScoredTurn(res.TurnType) ||
 		res.TurnType == turntype.Probe || res.TurnType == turntype.Compaction

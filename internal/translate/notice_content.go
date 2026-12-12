@@ -22,7 +22,7 @@ const legacyNoticeExpression = `(?:\*\*WEAVE ROUTER\*\* — .*?\n\n|✦ \*\*WEAV
 
 var routerOwnedNoticePattern = regexp.MustCompile(`(?s)(?:` + regexp.QuoteMeta(routerNoticeSentinel) + `.*?\n\n|` + legacyRoutingMarkerExpression + `)` + rescueDetailExpression)
 
-var replayedNoticePattern = regexp.MustCompile(`(?s)(?:` + regexp.QuoteMeta(routerNoticeSentinel) + `.*?\n\n|` + legacyRoutingMarkerExpression + `|` + trimmedRoutingMarkerExpression + `)` + rescueDetailExpression)
+var replayedNoticePattern = regexp.MustCompile(`(?s)(?:` + regexp.QuoteMeta(routerNoticeSentinel) + `.*?\n\n|` + legacyRoutingMarkerExpression + `|` + trimmedRoutingMarkerExpression + `|` + firstRoutedPromptPattern.String() + `)` + rescueDetailExpression)
 
 var replayedSlowStartPattern = regexp.MustCompile(`\A` + regexp.QuoteMeta(routerNoticeSentinel+SlowStartPrefix) + `[^\n]+ took [0-9]+s to first output \([^\n]+\)(?:\n\n|\z)`)
 

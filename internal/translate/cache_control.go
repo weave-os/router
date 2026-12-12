@@ -24,8 +24,8 @@ func CacheControlClientMessage(err error) string {
 const anthropicCacheControlCapacity = 4
 
 func applyAnthropicCachePolicy(body []byte, injectRouterBreakpoints bool) ([]byte, error) {
-	var request map[string]any
-	if err := json.Unmarshal(body, &request); err != nil {
+	request, err := decodeAnthropicCacheRequest(body)
+	if err != nil {
 		return nil, fmt.Errorf("decode Anthropic cache policy: %w", err)
 	}
 	count, err := validateAnthropicCacheControls(request)
@@ -147,8 +147,8 @@ func dropUnsupportedCacheControlFields(body []byte, firstParty bool, beta string
 	if !bytes.Contains(body, []byte(`"scope"`)) && !bytes.Contains(body, []byte(`"evict_on_complete"`)) {
 		return body, nil
 	}
-	var request map[string]any
-	if err := json.Unmarshal(body, &request); err != nil {
+	request, err := decodeAnthropicCacheRequest(body)
+	if err != nil {
 		return nil, fmt.Errorf("decode Anthropic cache policy: %w", err)
 	}
 	dropped := false

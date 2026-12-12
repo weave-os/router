@@ -60,7 +60,7 @@ func (s *Service) ExportRoutingDecisions(ctx context.Context, p ExportParams) (P
 		from = after.RecordedAt
 	}
 	if !from.Before(to) {
-		return Page{}, nil
+		return Page{NextCursor: after.String()}, nil
 	}
 
 	rows, err := s.repo.GetRoutingDecisions(ctx, Query{
@@ -78,7 +78,7 @@ func (s *Service) ExportRoutingDecisions(ctx context.Context, p ExportParams) (P
 	if hasMore {
 		rows = rows[:limit]
 	}
-	page := Page{Decisions: rows, HasMore: hasMore}
+	page := Page{Decisions: rows, HasMore: hasMore, NextCursor: after.String()}
 	if len(rows) > 0 {
 		last := rows[len(rows)-1]
 		page.NextCursor = Cursor{RecordedAt: last.RecordedAt, ID: last.ID}.String()

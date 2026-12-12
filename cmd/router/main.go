@@ -22,7 +22,6 @@ import (
 	"weave-os/router/internal/anthropicfederation"
 	"weave-os/router/internal/api/admin"
 	"weave-os/router/internal/auth"
-	"weave-os/router/internal/billing"
 	"weave-os/router/internal/config"
 	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/credentials"
@@ -193,29 +192,7 @@ func main() {
 	anthropicPassthroughEligible := false
 	openaiPassthroughEligible := false
 
-	var billingSvc *billing.Service
-	if deploymentMode == server.DeploymentModeManaged {
-		byokFeeRate := parseEnvFloat("BYOK_FEE_RATE", billing.DefaultByokFeeRate)
-		billingRepo := postgres.NewBillingRepo(pool)
-		bootCtx, bootCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		tablesExist, billingCheckErr := billingRepo.BillingTablesExist(bootCtx)
-		bootCancel()
-		switch {
-		case billingCheckErr != nil:
-			logger.Warn("Boot billing health check errored; defaulting to billing-enabled in managed mode", "err", billingCheckErr)
-			billingSvc = billing.NewService(billingRepo).WithByokFeeRate(byokFeeRate)
-		case !tablesExist:
-			logger.Warn("Billing tables missing from router schema; staying in BYOK-only mode. Apply db migration 0006_credit_billing to enable billing.")
-		default:
-			billingSvc = billing.NewService(billingRepo).WithByokFeeRate(byokFeeRate)
-			logger.Info("Router billing enabled", "min_balance_usd_micros", billing.MinBalanceMicros, "byok_fee_rate", byokFeeRate)
-		}
-	}
-
-	if billingSvc != nil {
-		billingSvc.WithInternalTestPrepaid(servingpostgres.NewInternalTestBook(pool))
-		billingSvc.WithDelegatedSpend(postgres.NewBillingRepo(pool))
-	}
+	billingSvc := configureBilling(deploymentMode, logger, pool)
 	byokOnly := deploymentMode == server.DeploymentModeManaged && billingSvc == nil
 
 	anthropicKey := ""
@@ -632,11 +609,7 @@ func main() {
 	turnSignalCaptureEnabled := config.GetOr("ROUTER_TURN_SIGNAL_CAPTURE_ENABLED", "true") == "true"
 
 	prefixTrimFreeSwitch := config.GetOr("ROUTER_PREFIX_TRIM_FREE_SWITCH", "true") == "true"
-	hmmConfig, err := hmmConfigFromEnv()
-	if err != nil {
-		logger.Error("Invalid HMM configuration; refusing to boot", "err", err)
-		panic(err)
-	}
+	hmmConfig := hmmConfigFromEnv()
 	policyDeadlineFallback := config.GetOr("ROUTER_POLICY_DEADLINE_FALLBACK", "false") == "true"
 	policyDeadlineDefaultModel := config.GetOr("ROUTER_POLICY_DEADLINE_DEFAULT_MODEL", "")
 	handoverProviderName := config.GetOr("ROUTER_HANDOVER_PROVIDER", providers.ProviderAnthropic)
@@ -891,16 +864,9 @@ func main() {
 		flags.KeyTurnSignalCapture:                    boolDefault(turnSignalCaptureEnabled),
 		flags.KeyPlannerEnabled:                       boolDefault(continuityConfig.PlannerEnabled),
 		flags.KeyScoreToolResultTurns:                 boolDefault(continuityConfig.ScoreToolResultTurns),
-		flags.KeyHMMToolResultHold:                    boolDefault(false),
 		flags.KeyPrefixTrimFreeSwitch:                 boolDefault(prefixTrimFreeSwitch),
-		flags.KeyAuthoritativeUpgradeGate:             boolDefault(hmmConfig.UpgradeGate),
-		flags.KeyAuthoritativeUpgradePolicy:           string(hmmConfig.UpgradePolicy),
-		flags.KeyAuthoritativeUpgradeVotes:            strconv.Itoa(hmmConfig.UpgradeVotes),
 		flags.KeyAuthoritativeDowngradeGate:           boolDefault(hmmConfig.DowngradeGate),
-		flags.KeyAuthoritativeUpgradeSlidingThreshold: boolDefault(hmmConfig.UpgradeSlidingThreshold),
 		flags.KeyHMMDowngradeHysteresisTurns:          strconv.Itoa(hmmConfig.DowngradeHysteresisTurns),
-		flags.KeyHMMDowngradeHysteresisShadowTurns:    strconv.Itoa(hmmConfig.DowngradeHysteresisShadowTurns),
-		flags.KeyAuthorityCacheShadow:                 boolDefault(hmmConfig.AuthorityCacheShadow),
 		flags.KeySwitchDecideShadow:                   boolDefault(true),
 		flags.KeyAgreementShadowEpoch:                 "0",
 		flags.KeySiblingFailover:                      boolDefault(siblingFailover),
@@ -972,7 +938,7 @@ func main() {
 		Telemetry: proxy.TelemetryDeps{Clock: time.Now, SessionTurnClock: sessionTurnClock, ContentCapture: captureMode, ContentCaptureMaxBytes: captureMaxBytes, Billing: billingSvc, Flags: &proxy.TelemetryFlags{
 			TurnSignalCapture: turnSignalCaptureEnabled, NativeAnthropicResponseSignals: nativeAnthropicResponseSignals, NativeOpenAIResponseSignals: nativeOpenAIResponseSignals}},
 		Conversation: conversation.Config{Summarizer: summarizer, RouterFeedbackStore: repo.Telemetry,
-			FeedbackLinks: feedbackLinks, PiHandoffSecret: config.GetOr("ROUTER_PI_HANDOFF_SECRET", "")},
+			FeedbackLinks: feedbackLinks, PiHandoffSecret: config.GetOr("ROUTER_PI_HANDOFF_SECRET", ""), FirstRoutedPromptClaimer: repo.FirstRoutedPromptClaimer},
 		Routing: &proxy.RoutingDeps{PrefixTrimFreeSwitch: &prefixTrimFreeSwitch, EffortEscalation: effortEscalation, AvailableModels: servedModels, DefaultBaselineModel: resolveDefaultBaselineModel(), ExcludedModels: excludedModels,
 			HardPinResolver: hardPinResolver, ExplicitUtilityHardPin: hardPinOverrideConfigured, SubAgentProvider: subAgentProvider, SubAgentModel: subAgentModel,
 			Deadline: routingpolicy.PolicyDeadline{Fallback: policyDeadlineFallback, DefaultModel: policyDeadlineDefaultModel}, GlobalAutomaticExclusions: repo.GlobalAutomaticExclusions,

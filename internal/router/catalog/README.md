@@ -71,6 +71,7 @@ Why individual rows look the way they do. Re-confirm a served context window bef
 | `gpt-5.5` | Retired to priced passthrough (untiered, see above). |
 | `gpt-5.6-*` | Sol/Terra/Luna family, GA 2026-07-09. `-pro` rows are Pi roster aliases that dispatch to the native OpenAI IDs. |
 | `gpt-6-sol`/`gpt-6-luna` | Same >272K schedule (2x input, 1.5x output) and 2x fast schedule as Astra. |
+| GPT-6 / Gemini 4 on Concentrate | GPT-6.x rows carry Concentrate's >272K rate. Gemini 4 rows are force-only there: the OpenAI-compatible wire carries no thought signatures, which Gemini 4 tool history needs. |
 | `grok-*` | xAI native, plus Concentrate for `grok-4.5`–`4.7`. xAI bindings carry the above-200K long-context rate (2x); Concentrate bindings carry only the standard rate. |
 | Muse Spark / Ember / Wonder | Meta's hosted Model API at the standard (non-contributor) rate. `SourceUnknown`: no confirmed weight release, so open-source-only products must not dispatch them until the license is verified. Ember $0.10/$0.50 (reads $0.004), Wonder $4/$20 (reads $0.20). |
 | `meta/muse-spark-open` | Open-weight 816B-A42B release; every host lists $1.25/$4.25, Together is the one supported. |

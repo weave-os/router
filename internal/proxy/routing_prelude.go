@@ -167,6 +167,15 @@ func credentialFundingSource(ctx context.Context, credentialSource string) strin
 }
 
 func setFundingSource(notice translate.RouterNotice, source string) translate.RouterNotice {
+	prefix := ""
+	if strings.HasPrefix(notice.Text, translate.FirstRoutedPromptPrefix) {
+		prefix = translate.FirstRoutedPromptPrefix
+		notice.Text = strings.TrimPrefix(notice.Text, translate.FirstRoutedPromptPrefix)
+		if notice.Text == "" {
+			notice.Text = prefix
+			return notice
+		}
+	}
 	lineEnd := strings.IndexByte(notice.Text, '\n')
 	firstLine := notice.Text
 	if lineEnd >= 0 {
@@ -179,9 +188,9 @@ func setFundingSource(notice translate.RouterNotice, source string) translate.Ro
 		firstLine += " · funded by " + source
 	}
 	if lineEnd < 0 {
-		notice.Text = firstLine
+		notice.Text = prefix + firstLine
 		return notice
 	}
-	notice.Text = firstLine + notice.Text[lineEnd:]
+	notice.Text = prefix + firstLine + notice.Text[lineEnd:]
 	return notice
 }

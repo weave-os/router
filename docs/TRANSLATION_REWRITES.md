@@ -88,7 +88,7 @@ is kept.
 
 ### Router directives
 
-Directives (`/fm`, `/rf`, router-models, router-session, list-models)
+Directives (`/fm`, `/rf`, router-help, router-session, list-models)
 are recognized only on the first non-empty line of the trailing user message,
 including inside client wrappers such as a pasted-file header, and are stripped
 so no upstream sees them. Listing directives accept only the bare form: the

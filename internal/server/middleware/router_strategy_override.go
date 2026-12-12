@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/refusal"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/subscriptions/entitlement"
@@ -55,7 +56,7 @@ func WithRouterStrategyDefault(defaultStrategy router.Strategy, liveAvailability
 				"effective_strategy", decision.Strategy,
 				"managed_serving", managedServing,
 			)
-			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "routing_strategy_unavailable"})
+			abortRefusal(c, refusal.RoutingPolicyUnavailable, nil)
 			return
 		}
 		logStrategyHeader(c, installation.ID, decision)

@@ -39,8 +39,8 @@ func (c turnCommands) RouterSession(ctx context.Context) error {
 	return (routerInfoCommands{s: c.s}).session(ctx, c.w, c.env, c.inputTokens)
 }
 
-func (c turnCommands) RouterModels(ctx context.Context) error {
-	return (routerInfoCommands{s: c.s}).models(ctx, c.w, c.env, c.inputTokens)
+func (c turnCommands) RouterHelp(ctx context.Context) error {
+	return (routerInfoCommands{s: c.s}).help(ctx, c.w, c.env, c.inputTokens)
 }
 
 func (c turnCommands) ListModels(ctx context.Context) error {

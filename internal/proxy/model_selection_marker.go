@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"net/http"
 	"strings"
 	"weave-os/router/internal/routingpolicy"
 
@@ -10,6 +11,24 @@ import (
 	"weave-os/router/internal/router/continuity"
 	"weave-os/router/internal/router/turntype"
 )
+
+func routingMarkerOptedOut(ctx context.Context, h http.Header) bool {
+	if hideTerminalSurfacesForRequest(ctx) {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(h.Get(routingMarkerHeader))) {
+	case "off", "false", "0", "none":
+		return true
+	}
+	return false
+}
+
+func suppressMarkerIfRequested(ctx context.Context, h http.Header, marker string) string {
+	if routingMarkerOptedOut(ctx, h) || !requestcontext.SupportsRoutingMarker(routeClientIdentity(ctx, h, nil).ClientApp) {
+		return ""
+	}
+	return marker
+}
 
 func modelSelectionMarkerForRequest(ports continuity.StrategyPorts, ctx context.Context, res routingpolicy.TurnRoute, marker, servedModel, failoverReason string) string {
 	if res.TurnType == turntype.SubAgentDispatch {

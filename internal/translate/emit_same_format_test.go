@@ -1177,6 +1177,65 @@ func TestAnthropicSameFormat_ThinkingBlocksStrippedOnModelSwitch(t *testing.T) {
 	assert.Equal(t, "text", block["type"], "only the text block should survive the strip")
 }
 
+// signedThinkingHistory is a transcript whose assistant turn carries a thinking
+// block signed by a different Claude model than the switch target.
+var signedThinkingHistory = []byte(`{"model":"claude-opus-4-7","messages":[{"role":"user","content":"hi"},{"role":"assistant","content":[{"type":"thinking","thinking":"thought","signature":"sig-from-other-claude-model"},{"type":"text","text":"reply"}]},{"role":"user","content":"next"}],"max_tokens":1024,"thinking":{"type":"adaptive"}}`)
+
+func assistantBlockTypes(t *testing.T, out map[string]any) []string {
+	t.Helper()
+	msgs, _ := out["messages"].([]any)
+	require.Len(t, msgs, 3)
+	assistantMsg, _ := msgs[1].(map[string]any)
+	content, _ := assistantMsg["content"].([]any)
+	types := make([]string, 0, len(content))
+	for _, raw := range content {
+		block, _ := raw.(map[string]any)
+		types = append(types, fmt.Sprint(block["type"]))
+	}
+	return types
+}
+
+// First-party Anthropic accepts a thinking signature minted by any Claude
+// model, so a switch between Claude models keeps the session's reasoning.
+func TestAnthropicSameFormat_ThinkingBlocksKeptOnFirstPartyAnthropicModelSwitch(t *testing.T) {
+	opts := translate.EmitOptions{
+		TargetModel:    "claude-opus-4-7",
+		TargetProvider: providers.ProviderAnthropic,
+		Capabilities:   router.Lookup("claude-opus-4-7"),
+		ModelSwitched:  true,
+	}
+	out := parseAndEmit(t, signedThinkingHistory, "anthropic", opts)
+	assert.Equal(t, []string{"thinking", "text"}, assistantBlockTypes(t, out),
+		"a Claude-to-Claude switch on first-party Anthropic must keep signed reasoning")
+}
+
+func TestAnthropicSameFormat_ThinkingBlocksStrippedOnSwitchToOtherSigningPlatform(t *testing.T) {
+	for _, provider := range []string{providers.ProviderBedrock, providers.ProviderOpenRouter, providers.ProviderAnthropicGateway} {
+		t.Run(provider, func(t *testing.T) {
+			opts := translate.EmitOptions{
+				TargetModel:    "claude-opus-4-7",
+				TargetProvider: provider,
+				Capabilities:   router.Lookup("claude-opus-4-7"),
+				ModelSwitched:  true,
+			}
+			out := parseAndEmit(t, signedThinkingHistory, "anthropic", opts)
+			assert.Equal(t, []string{"text"}, assistantBlockTypes(t, out),
+				"signatures are platform-bound, so a switch onto another platform must strip them")
+		})
+	}
+}
+
+func TestAnthropicSameFormat_StripThinkingHistoryStripsFirstPartyAnthropic(t *testing.T) {
+	opts := translate.EmitOptions{
+		TargetModel:          "claude-opus-4-7",
+		TargetProvider:       providers.ProviderAnthropic,
+		Capabilities:         router.Lookup("claude-opus-4-7"),
+		StripThinkingHistory: true,
+	}
+	out := parseAndEmit(t, signedThinkingHistory, "anthropic", opts)
+	assert.Equal(t, []string{"text"}, assistantBlockTypes(t, out))
+}
+
 func TestAnthropicSameFormat_ThinkingBlocksKeptWhenNoModelSwitch(t *testing.T) {
 	// Same-model turn (ModelSwitched=false): valid thinking blocks must survive
 	// to keep prompt-cache hits and reasoning continuity intact.

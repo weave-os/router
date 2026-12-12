@@ -20,7 +20,7 @@ WHERE session_key = $1::bytea
     routing_strategy = $3::varchar
     OR (routing_strategy = '' AND $3::varchar NOT IN ('hmm_beta', 'hmm_qwen'))
   )
-  AND pinned_until > CURRENT_TIMESTAMP
+  AND pinned_until > (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
 RETURNING session_key, role, installation_id, pinned_provider, pinned_model, decision_reason, turn_count, pinned_until, first_pinned_at, last_seen_at, last_input_tokens, last_cached_read_tokens, last_cached_write_tokens, last_output_tokens, last_turn_ended_at, consecutive_upstream_errors, last_served_model, has_ever_switched, paired_provider, paired_model, consecutive_overload_errors, disabled_providers, policy_group, routing_strategy, pinned_effort, demoted_models, consecutive_downgrade_votes, last_output_limit_at, consecutive_upgrade_votes, demotion_cooldowns, turn_strikes, forced_thread_key, tokenizer_calibration, model_caches
 `
 
@@ -41,7 +41,7 @@ type DeleteSessionPinParams struct {
 //	    routing_strategy = $3::varchar
 //	    OR (routing_strategy = '' AND $3::varchar NOT IN ('hmm_beta', 'hmm_qwen'))
 //	  )
-//	  AND pinned_until > CURRENT_TIMESTAMP
+//	  AND pinned_until > (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
 //	RETURNING session_key, role, installation_id, pinned_provider, pinned_model, decision_reason, turn_count, pinned_until, first_pinned_at, last_seen_at, last_input_tokens, last_cached_read_tokens, last_cached_write_tokens, last_output_tokens, last_turn_ended_at, consecutive_upstream_errors, last_served_model, has_ever_switched, paired_provider, paired_model, consecutive_overload_errors, disabled_providers, policy_group, routing_strategy, pinned_effort, demoted_models, consecutive_downgrade_votes, last_output_limit_at, consecutive_upgrade_votes, demotion_cooldowns, turn_strikes, forced_thread_key, tokenizer_calibration, model_caches
 func (q *Queries) DeleteSessionPin(ctx context.Context, arg DeleteSessionPinParams) (RouterSessionPin, error) {
 	row := q.db.QueryRow(ctx, deleteSessionPin, arg.SessionKey, arg.Role, arg.ExpectedRoutingStrategy)
@@ -601,7 +601,7 @@ func (q *Queries) ResetSessionPinUpstreamErrors(ctx context.Context, arg ResetSe
 
 const sweepExpiredSessionPins = `-- name: SweepExpiredSessionPins :exec
 DELETE FROM router.session_pins
-WHERE pinned_until < now() - interval '24 hours'
+WHERE pinned_until < (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - interval '24 hours'
 `
 
 // Garbage-collects pins that have been expired for >24h. The 24h grace
@@ -610,7 +610,7 @@ WHERE pinned_until < now() - interval '24 hours'
 // session.
 //
 //	DELETE FROM router.session_pins
-//	WHERE pinned_until < now() - interval '24 hours'
+//	WHERE pinned_until < (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - interval '24 hours'
 func (q *Queries) SweepExpiredSessionPins(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, sweepExpiredSessionPins)
 	return err
@@ -751,12 +751,18 @@ SET last_input_tokens        = CASE
       WHEN last_turn_ended_at IS NULL OR $1::timestamptz >= last_turn_ended_at
         THEN $7::varchar
       ELSE last_served_model
+    END,
+    policy_group             = CASE
+      WHEN $15::boolean AND pinned_model = ''
+        AND (last_turn_ended_at IS NULL OR $1::timestamptz >= last_turn_ended_at)
+        THEN ''
+      ELSE policy_group
     END
-WHERE session_key = $15::bytea
-  AND role        = $16::varchar
+WHERE session_key = $16::bytea
+  AND role        = $17::varchar
   AND (
-    routing_strategy = $17::varchar
-    OR (routing_strategy = '' AND $17::varchar NOT IN ('hmm_beta', 'hmm_qwen'))
+    routing_strategy = $18::varchar
+    OR (routing_strategy = '' AND $18::varchar NOT IN ('hmm_beta', 'hmm_qwen'))
   )
   AND (
     $9::timestamptz IS NULL
@@ -779,6 +785,7 @@ type UpdateSessionPinUsageParams struct {
 	ExpectedServedModel     string
 	ModelCacheModel         string
 	ModelCache              []byte
+	ClearPolicyGroup        bool
 	SessionKey              []byte
 	Role                    string
 	ExpectedRoutingStrategy string
@@ -811,6 +818,10 @@ type UpdateSessionPinUsageParams struct {
 // When that decision alone introduced a switch (prior_served_model differs from
 // the decided model and session_ever_switched is false) and the report names the
 // prior model, the switch never happened and the latch is cleared.
+// policy_group is cleared on a history row (empty pinned_model) when
+// clear_policy_group says the reported served model is a different base
+// model from the decided one and the write advances last_served_model, so
+// a fallback never keeps the decided model's band.
 //
 //	UPDATE router.session_pins
 //	SET last_input_tokens        = CASE
@@ -875,12 +886,18 @@ type UpdateSessionPinUsageParams struct {
 //	      WHEN last_turn_ended_at IS NULL OR $1::timestamptz >= last_turn_ended_at
 //	        THEN $7::varchar
 //	      ELSE last_served_model
+//	    END,
+//	    policy_group             = CASE
+//	      WHEN $15::boolean AND pinned_model = ''
+//	        AND (last_turn_ended_at IS NULL OR $1::timestamptz >= last_turn_ended_at)
+//	        THEN ''
+//	      ELSE policy_group
 //	    END
-//	WHERE session_key = $15::bytea
-//	  AND role        = $16::varchar
+//	WHERE session_key = $16::bytea
+//	  AND role        = $17::varchar
 //	  AND (
-//	    routing_strategy = $17::varchar
-//	    OR (routing_strategy = '' AND $17::varchar NOT IN ('hmm_beta', 'hmm_qwen'))
+//	    routing_strategy = $18::varchar
+//	    OR (routing_strategy = '' AND $18::varchar NOT IN ('hmm_beta', 'hmm_qwen'))
 //	  )
 //	  AND (
 //	    $9::timestamptz IS NULL
@@ -902,6 +919,7 @@ func (q *Queries) UpdateSessionPinUsage(ctx context.Context, arg UpdateSessionPi
 		arg.ExpectedServedModel,
 		arg.ModelCacheModel,
 		arg.ModelCache,
+		arg.ClearPolicyGroup,
 		arg.SessionKey,
 		arg.Role,
 		arg.ExpectedRoutingStrategy,
@@ -1101,6 +1119,7 @@ type UpsertSessionPinParams struct {
 // stored one, and a model or strategy change without a group clears it.
 // The pin-sticky arm-selector guard compares it against the fresh decision's
 // group, so a stale group must never survive onto a different pinned model.
+// UpdateSessionPinUsage can also clear it on a history row; see the comment above that query.
 //
 // pinned_effort always takes the incoming value: it belongs to the pinned
 // model, so a rewrite that carries no level intentionally clears it.

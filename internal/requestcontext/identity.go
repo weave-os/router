@@ -25,6 +25,8 @@ type ClientIdentity struct {
 
 const OpenCodeSessionHeader = "X-OpenCode-Session"
 
+const OpenCodeV1SessionHeader = "X-OpenCode-Session-Id"
+
 const OpenCodeParentSessionHeader = "X-Parent-Session-Id"
 
 const EvalClientAppPrefix = "weave-eval-"

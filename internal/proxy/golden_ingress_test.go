@@ -166,6 +166,9 @@ func goldenAsResponses(scenarios []goldenScenario) []goldenScenario {
 		reqs := make([]goldenRequest, len(sc.requests))
 		for i, req := range sc.requests {
 			req.body = goldenChatToResponses(req.body)
+			if sc.name == ingressResponses+"_stream_cut_after_role_chunk" && len(req.headers) == 0 {
+				req.headers = goldenCodexHeaders
+			}
 			reqs[i] = req
 		}
 		sc.requests = reqs

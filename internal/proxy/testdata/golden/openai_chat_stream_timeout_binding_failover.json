@@ -111,27 +111,12 @@
           "X-Router-Context-Version": "1",
           "X-Router-Context-Window": "1048576",
           "X-Router-Decision": "golden_route",
+          "X-Router-Fallback-Attempt": "1",
+          "X-Router-Fallback-From": "fireworks",
           "X-Router-Model": "deepseek/deepseek-v4-pro",
-          "X-Router-Provider": "fireworks"
+          "X-Router-Provider": "openrouter"
         },
         "events": [
-          {
-            "data": {
-              "choices": [
-                {
-                  "delta": {
-                    "content": "✦ **Weave Router** → deepseek/deepseek-v4-pro · best pick for this turn\n\n",
-                    "role": "assistant"
-                  },
-                  "finish_reason": null,
-                  "index": 0
-                }
-              ],
-              "id": "chatcmpl-\u003cid\u003e",
-              "model": "deepseek/deepseek-v4-pro",
-              "object": "chat.completion.chunk"
-            }
-          },
           {
             "data": {
               "choices": [

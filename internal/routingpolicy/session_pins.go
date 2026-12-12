@@ -87,6 +87,7 @@ func (sp SessionPins) LoadWithStoreState(ctx context.Context, sessionKey [sessio
 		return sessionpin.Pin{}, false, true
 	}
 	pin.Model = catalog.CurrentModelID(pin.Model)
+	pin = withoutCollapsedBandPair(pin)
 	if !PinMatchesEffectiveStrategy(sp.strategy, pin) {
 		return sessionpin.Pin{}, false, false
 	}
@@ -96,16 +97,44 @@ func (sp SessionPins) LoadWithStoreState(ctx context.Context, sessionKey [sessio
 	return pin, true, false
 }
 
+func repairedBandPair(chosen router.Decision) (provider, model string) {
+	md := chosen.Metadata
+	if md == nil {
+		return "", ""
+	}
+	if md.PairedModel != chosen.Model {
+		return md.PairedProvider, md.PairedModel
+	}
+	peer, peerProvider := highestScoredPeer(*md, chosen.Model)
+	return peerProvider, peer
+}
+
+func highestScoredPeer(md router.RoutingMetadata, served string) (string, string) {
+	best, bestScore := "", float32(0)
+	for model, score := range md.CandidateScores {
+		if model == served || md.CandidateProviders[model] == "" {
+			continue
+		}
+		if best == "" || score > bestScore || (score == bestScore && model < best) {
+			best, bestScore = model, score
+		}
+	}
+	return best, md.CandidateProviders[best]
+}
+
+func withoutCollapsedBandPair(p sessionpin.Pin) sessionpin.Pin {
+	if p.PairedModel == p.Model {
+		p.PairedModel, p.PairedProvider = "", ""
+	}
+	return p
+}
+
 func (sp SessionPins) HistoryRows() continuity.HistoryRows {
 	return continuity.HistoryRows{Store: sp.store, Now: sp.now, Strategy: sp.strategy}
 }
 
 func (sp SessionPins) Refresh(ctx context.Context, installationID uuid.UUID, sessionKey [sessionpin.SessionKeyLen]byte, existing sessionpin.Pin, role string, chosen router.Decision) {
 	sp.RefreshVotes(ctx, installationID, sessionKey, existing, role, chosen, 0, 0)
-}
-
-func (sp SessionPins) RefreshDowngradeVotes(ctx context.Context, installationID uuid.UUID, sessionKey [sessionpin.SessionKeyLen]byte, existing sessionpin.Pin, role string, chosen router.Decision, downgradeVotes int) {
-	sp.RefreshVotes(ctx, installationID, sessionKey, existing, role, chosen, downgradeVotes, 0)
 }
 
 func (sp SessionPins) RefreshVotes(ctx context.Context, installationID uuid.UUID, sessionKey [sessionpin.SessionKeyLen]byte, existing sessionpin.Pin, role string, chosen router.Decision, downgradeVotes, upgradeVotes int) {
@@ -146,11 +175,7 @@ func (sp SessionPins) RefreshVotes(ctx context.Context, installationID uuid.UUID
 
 func (sp SessionPins) WriteNew(ctx context.Context, installationID uuid.UUID, sessionKey [sessionpin.SessionKeyLen]byte, role string, chosen router.Decision) {
 	log := observability.FromContext(ctx)
-	var pairedProvider, pairedModel string
-	if chosen.Metadata != nil {
-		pairedProvider = chosen.Metadata.PairedProvider
-		pairedModel = chosen.Metadata.PairedModel
-	}
+	pairedProvider, pairedModel := repairedBandPair(chosen)
 	log.Info("writeNewPin called", "installation_id", installationID.String(), "role", role, "model", chosen.Model, "paired_model", pairedModel, "paired_provider", pairedProvider, "session_key_hex", fmt.Sprintf("%x", sessionKey))
 	if installationID == uuid.Nil {
 		log.Info("writeNewPin: skipping because installationID is uuid.Nil")
@@ -189,6 +214,7 @@ func (sp SessionPins) WriteRepin(ctx context.Context, installationID uuid.UUID, 
 
 func (sp SessionPins) Upsert(ctx context.Context, p sessionpin.Pin) {
 	log := observability.FromContext(ctx)
+	p = withoutCollapsedBandPair(p)
 	if p.Strategy == "" {
 		p.Strategy = sp.strategy
 	}

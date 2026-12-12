@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
 	"weave-os/router/internal/providers"
@@ -35,6 +37,80 @@ var hotPathAnthropicRequest = []byte(`{
 		{"role": "user", "content": [{"type": "text", "text": "Fix it and run the tests."}]}
 	]
 }`)
+
+func benchJSONString(v any) string {
+	enc, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return string(enc)
+}
+
+// benchFileBody is a short snippet repeated to ~2 KB to build a tool_result of
+// the size a read_file call returns.
+const benchFileBody = "package main\n\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n\nfunc main() {\n\tfmt.Println(\"hello\")\n}\n\n// build wires the command entry point.\nfunc build() error {\n\treturn nil\n}\n"
+
+// hotPathAnthropicLongHistory builds the shape a long coding session sends on
+// its later turns: a system prompt, ten tools, and a forty-message history of
+// interleaved text, tool_use and tool_result blocks. It is generated in-test so
+// the payload stays deterministic and no fixture file drifts out of date.
+func hotPathAnthropicLongHistory() []byte {
+	toolNames := []string{
+		"read_file", "write_file", "list_dir", "search", "run_command",
+		"apply_patch", "git_status", "git_diff", "fetch_url", "think",
+	}
+	var fileResult strings.Builder
+	for fileResult.Len() < 2048 {
+		fileResult.WriteString(benchFileBody)
+	}
+
+	var b strings.Builder
+	b.WriteString(`{"model":"claude-sonnet-4-5","max_tokens":8192,"stream":true,`)
+	b.WriteString(`"system":[{"type":"text","text":`)
+	b.WriteString(benchJSONString("You are a coding assistant working in a Go repository. Read files before editing them."))
+	b.WriteString(`}],"tools":[`)
+	for i, name := range toolNames {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(`{"name":`)
+		b.WriteString(benchJSONString(name))
+		b.WriteString(`,"description":`)
+		b.WriteString(benchJSONString("Tool " + name + " used by the coding assistant."))
+		b.WriteString(`,"input_schema":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"},"query":{"type":"string"},"command":{"type":"string"},"timeout_ms":{"type":"integer"}},"required":["path"]}}`)
+	}
+	b.WriteString(`],"messages":[`)
+	const turns = 40
+	for i := 0; i < turns; i++ {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		if i%2 == 0 {
+			b.WriteString(`{"role":"user","content":[`)
+			if i > 0 {
+				b.WriteString(`{"type":"tool_result","tool_use_id":`)
+				b.WriteString(benchJSONString("toolu_bench_" + strconv.Itoa(i-1)))
+				b.WriteString(`,"content":`)
+				b.WriteString(benchJSONString(fileResult.String()))
+				b.WriteString(`},`)
+			}
+			b.WriteString(`{"type":"text","text":`)
+			b.WriteString(benchJSONString("Turn " + strconv.Itoa(i) + ": continue fixing the failing build and report what changed."))
+			b.WriteString(`}]}`)
+			continue
+		}
+		name := toolNames[(i/2)%len(toolNames)]
+		b.WriteString(`{"role":"assistant","content":[{"type":"text","text":`)
+		b.WriteString(benchJSONString("Turn " + strconv.Itoa(i) + ": I will inspect the code before making a change."))
+		b.WriteString(`},{"type":"tool_use","id":`)
+		b.WriteString(benchJSONString("toolu_bench_" + strconv.Itoa(i)))
+		b.WriteString(`,"name":`)
+		b.WriteString(benchJSONString(name))
+		b.WriteString(`,"input":{"path":"internal/translate/emit_openai.go","command":"go build ./...","timeout_ms":30000}}]}`)
+	}
+	b.WriteString(`]}`)
+	return []byte(b.String())
+}
 
 type hotPathHop struct {
 	name    string
@@ -185,6 +261,7 @@ func BenchmarkHotPathRequestTranslation(b *testing.B) {
 		{"openai-to-gemini", toOpenAI, []hotPathHop{hopToOpenAI, hopToGemini}},
 		{"gemini-to-gemini", toGemini, []hotPathHop{hopToGemini, hopToGemini}},
 		{"round-trip", hotPathAnthropicRequest, []hotPathHop{hopToAnthropic, hopToOpenAI, hopToAnthropic, hopToGemini}},
+		{"long-history-round-trip", hotPathAnthropicLongHistory(), []hotPathHop{hopToAnthropic, hopToOpenAI, hopToAnthropic, hopToGemini}},
 	}
 	for _, tc := range cases {
 		b.Run(tc.name, func(b *testing.B) {

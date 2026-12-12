@@ -190,6 +190,9 @@ func (e *Executor) Run(ctx context.Context, req inference.InvocationRequest, pla
 		if i > 0 {
 			transport.reset()
 		}
+		if err := ctx.Err(); err != nil {
+			return fail(err, FailureReasonCanceled)
+		}
 		client, err := e.clients.Client(target.Provider)
 		if err != nil {
 			record(attempt, inference.AttemptOutcomeSkipped, FailureReasonProviderNotConfigured, err, time.Time{})
@@ -213,9 +216,16 @@ func (e *Executor) Run(ctx context.Context, req inference.InvocationRequest, pla
 				if prepErr != nil {
 					record(attempt, inference.AttemptOutcomeAborted, FailureReasonPrepare, prepErr, time.Time{})
 					transport.reset()
+					if err := ctx.Err(); err != nil {
+						return fail(err, FailureReasonCanceled)
+					}
 					return fail(prepErr, FailureReasonPrepare)
 				}
 				attemptCtx = prepared
+			}
+			if err := ctx.Err(); err != nil {
+				transport.reset()
+				return fail(err, FailureReasonCanceled)
 			}
 			started := e.now()
 			attemptErr = transport.Attempt(attemptCtx, attempt, client)
@@ -238,6 +248,10 @@ func (e *Executor) Run(ctx context.Context, req inference.InvocationRequest, pla
 				return fail(attemptErr, FailureReasonCommitted)
 			}
 			record(attempt, inference.AttemptOutcomeFailed, reason, attemptErr, started)
+			if err := ctx.Err(); err != nil {
+				transport.reset()
+				return fail(err, FailureReasonCanceled)
+			}
 			if errors.Is(attemptErr, ErrTargetMismatch) {
 				transport.reset()
 				return fail(attemptErr, FailureReasonTargetMismatch)
@@ -246,33 +260,17 @@ func (e *Executor) Run(ctx context.Context, req inference.InvocationRequest, pla
 				transport.reset()
 				return fail(attemptErr, string(FailureReasonAuthorization))
 			}
-			if transport.Terminal != nil && transport.Terminal(attempt, attemptErr) {
+			hasAttempts := maxAttempts <= 0 || result.Outcome.AttemptCount < maxAttempts
+			delay, retry := e.sameBindingRetryDelay(transport, attempt, attemptErr, retryStart, len(targets) == 1 && hasAttempts)
+			if !retry {
 				break
-			}
-			if !isRetryableDispatchFailure(attemptErr) ||
-				errors.Is(attemptErr, providers.ErrUpstreamIdleTimeout) ||
-				errors.Is(attemptErr, providers.ErrUpstreamOutputStall) ||
-				errors.Is(attemptErr, providers.ErrUpstreamSlowThroughput) ||
-				sb >= MaxSameBindingRetries || len(targets) > 1 {
-				break
-			}
-			if maxAttempts > 0 && result.Outcome.AttemptCount >= maxAttempts {
-				break
-			}
-			spent := e.now().Sub(retryStart)
-			if spent >= sameBindingRetryBudget {
-				break
-			}
-			delay := sameBindingBackoffBase << sb
-			if transport.RetryDelay != nil {
-				chosen, retry := transport.RetryDelay(attempt, attemptErr, delay)
-				if !retry || spent+chosen > sameBindingRetryBudget {
-					break
-				}
-				delay = chosen
 			}
 			transport.reset()
-			if err := e.sleep(attemptCtx, delay); err != nil {
+			sleepErr := e.sleep(attemptCtx, delay)
+			if err := ctx.Err(); err != nil {
+				return fail(err, FailureReasonCanceled)
+			}
+			if sleepErr != nil {
 				return fail(attemptErr, reason)
 			}
 		}
@@ -292,6 +290,27 @@ func (e *Executor) Run(ctx context.Context, req inference.InvocationRequest, pla
 		}
 	}
 	return fail(fmt.Errorf("dispatch: %s", FailureReasonAttemptBudget), FailureReasonAttemptBudget)
+}
+
+func (e *Executor) sameBindingRetryDelay(transport Transport, attempt Attempt, err error, retryStart time.Time, hasAttempts bool) (time.Duration, bool) {
+	if transport.Terminal != nil && transport.Terminal(attempt, err) {
+		return 0, false
+	}
+	if !hasAttempts || attempt.SameBindingRetry >= MaxSameBindingRetries || !isRetryableDispatchFailure(err) ||
+		errors.Is(err, providers.ErrUpstreamIdleTimeout) || errors.Is(err, providers.ErrUpstreamOutputStall) ||
+		errors.Is(err, providers.ErrUpstreamSlowThroughput) {
+		return 0, false
+	}
+	spent := e.now().Sub(retryStart)
+	if spent >= sameBindingRetryBudget {
+		return 0, false
+	}
+	delay := sameBindingBackoffBase << attempt.SameBindingRetry
+	if transport.RetryDelay == nil {
+		return delay, true
+	}
+	chosen, retry := transport.RetryDelay(attempt, err, delay)
+	return chosen, retry && spent+chosen <= sameBindingRetryBudget
 }
 
 func (t Transport) committed() bool {
