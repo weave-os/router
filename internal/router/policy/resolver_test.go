@@ -647,7 +647,9 @@ func TestResolverEnforcesDocumentedInputLimit(t *testing.T) {
 		id  string
 		cap int
 	}{
+		{id: "gpt-5", cap: 272_000},
 		{id: "gpt-5-mini", cap: 272_000},
+		{id: "gpt-5-nano", cap: 272_000},
 		{id: "gpt-6.2-sol", cap: 922_000},
 		{id: "gpt-6.2-astra", cap: 922_000},
 		{id: "gpt-6.3-astra", cap: 922_000},

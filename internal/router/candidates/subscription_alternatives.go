@@ -84,7 +84,10 @@ func meetsSelectedBar(req router.Request, model string, entry, selectedEntry cat
 		req.ImageCount > 0 && !catalog.AcceptsImageCount(model, req.ImageCount, req.EnabledProviders) {
 		return false
 	}
-	if !catalog.FitsContextBudget(model, req.EstimatedInputTokens, 0, entry.ContextWindowOrDefault()) {
+	if entry.MaxInputTokens > 0 && req.EstimatedInputTokens > entry.MaxInputTokens {
+		return false
+	}
+	if !catalog.FitsContextBudget(model, req.EstimatedInputTokens, 0, MinContextWindow(model, req.EnabledProviders)) {
 		_, admitted := req.Candidates.OverflowAdmittedModels[model]
 		return admitted
 	}

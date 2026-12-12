@@ -85,12 +85,14 @@ func screenPinContextWindow(ctx context.Context, s *Service, env *translate.Requ
 			needed := pinTokenEstimate + outputReserveForPin
 			modelCW := gatewayContextWindow(cortexGatewayProvidersForRequest(ctx), tp.pin.Model, tp.pin.Provider)
 			if !catalog.FitsContextBudget(tp.pin.Model, pinTokenEstimate, outputReserveForPin, modelCW) {
+				model, _ := catalog.ByID(tp.pin.Model)
 				log.Info("Session pin excluded by context-window pre-filter; falling through to scorer",
 					"pin_model", tp.pin.Model,
 					"pin_provider", tp.pin.Provider,
 					"token_estimate", pinTokenEstimate,
 					"needed", needed,
 					"model_context_window", modelCW,
+					"max_input_tokens", model.MaxInputTokens,
 				)
 				tp.drop()
 			} else {
