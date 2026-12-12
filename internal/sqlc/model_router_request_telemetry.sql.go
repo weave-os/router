@@ -685,7 +685,17 @@ SELECT
     COALESCE(t.actual_input_cost_usd + t.actual_output_cost_usd, 0)::bigint AS actual_cost_usd_micros,
     COALESCE(t.requested_input_cost_usd + t.requested_output_cost_usd, 0)::bigint AS requested_cost_usd_micros,
     COALESCE(t.total_latency_ms, 0)::bigint AS total_latency_ms,
-    (COALESCE(t.blind_experiment_arm, '') <> '')::boolean AS blind_experiment
+    -- Session-wide, like GetSessionCost's BOOL_OR: an arm on any upstream or
+    -- auxiliary span hides the session, even outside the returned rows. The
+    -- uncorrelated EXISTS runs once as an InitPlan.
+    EXISTS (
+        SELECT 1
+        FROM router.model_router_request_telemetry b
+        WHERE b.installation_id = $1::uuid
+          AND b.session_id = $2::varchar
+          AND b.span_type IN ('router.upstream', 'router.auxiliary_inference')
+          AND COALESCE(b.blind_experiment_arm, '') <> ''
+    )::boolean AS blind_experiment
 FROM router.model_router_request_telemetry t
 WHERE t.installation_id = $1::uuid
   AND t.session_id = $2::varchar
@@ -743,7 +753,17 @@ type GetSessionTurnsRow struct {
 //	    COALESCE(t.actual_input_cost_usd + t.actual_output_cost_usd, 0)::bigint AS actual_cost_usd_micros,
 //	    COALESCE(t.requested_input_cost_usd + t.requested_output_cost_usd, 0)::bigint AS requested_cost_usd_micros,
 //	    COALESCE(t.total_latency_ms, 0)::bigint AS total_latency_ms,
-//	    (COALESCE(t.blind_experiment_arm, '') <> '')::boolean AS blind_experiment
+//	    -- Session-wide, like GetSessionCost's BOOL_OR: an arm on any upstream or
+//	    -- auxiliary span hides the session, even outside the returned rows. The
+//	    -- uncorrelated EXISTS runs once as an InitPlan.
+//	    EXISTS (
+//	        SELECT 1
+//	        FROM router.model_router_request_telemetry b
+//	        WHERE b.installation_id = $1::uuid
+//	          AND b.session_id = $2::varchar
+//	          AND b.span_type IN ('router.upstream', 'router.auxiliary_inference')
+//	          AND COALESCE(b.blind_experiment_arm, '') <> ''
+//	    )::boolean AS blind_experiment
 //	FROM router.model_router_request_telemetry t
 //	WHERE t.installation_id = $1::uuid
 //	  AND t.session_id = $2::varchar

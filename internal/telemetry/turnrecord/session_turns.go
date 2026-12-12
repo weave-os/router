@@ -31,7 +31,9 @@ type SessionTurn struct {
 	ActualCostUSDMicros     int64
 	RequestedCostUSDMicros  int64
 	TotalLatencyMs          int64
-	BlindExperiment         bool
+	// BlindExperiment is session-wide: true on every row when any upstream or
+	// auxiliary span of the session carries a blind-experiment arm.
+	BlindExperiment bool
 }
 
 // SessionTurnsRepository reads one session's turns. It is separate from

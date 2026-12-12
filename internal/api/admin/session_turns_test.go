@@ -12,6 +12,7 @@ import (
 
 	"weave-os/router/internal/api/admin"
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/telemetry/turnrecord"
 
@@ -96,7 +97,7 @@ func TestSessionTurnsHandler(t *testing.T) {
 				TurnType:                "main_loop",
 				RequestedModel:          "claude-opus",
 				DecisionModel:           "deepseek-v4-flash",
-				DecisionProvider:        "openrouter",
+				DecisionProvider:        providers.ProviderOpenRouter,
 				DecisionReason:          "cluster_argmax",
 				ClassifierLabel:         "simple",
 				ClassifierProbabilities: []byte(`{"simple":0.7,"hard":0.3}`),
@@ -137,7 +138,7 @@ func TestSessionTurnsHandler(t *testing.T) {
 					TurnType:                "main_loop",
 					RequestedModel:          "claude-opus",
 					DecisionModel:           "deepseek-v4-flash",
-					DecisionProvider:        "openrouter",
+					DecisionProvider:        providers.ProviderOpenRouter,
 					DecisionReason:          "cluster_argmax",
 					ClassifierLabel:         "simple",
 					ClassifierProbabilities: map[string]float64{"simple": 0.7, "hard": 0.3},
@@ -189,6 +190,21 @@ func TestSessionTurnsHandler(t *testing.T) {
 			{RequestID: "req-2", DecisionModel: "m", BlindExperiment: true},
 		}}
 		engine := sessionTurnsEngine(t, repo, &auth.Installation{ID: uuid.NewString()})
+
+		rec := getSessionTurns(t, engine, "session-1")
+
+		require.Equal(t, http.StatusNotFound, rec.Code)
+		require.NotContains(t, rec.Body.String(), "decision_model")
+	})
+
+	t.Run("a blind arm outside the returned turns still hides the session", func(t *testing.T) {
+		// The query reports blind_experiment session-wide, so an arm on an
+		// auxiliary span or past the turn cap marks every returned row.
+		turns := make([]turnrecord.SessionTurn, turnrecord.MaxSessionTurns+1)
+		for i := range turns {
+			turns[i] = turnrecord.SessionTurn{RequestID: "req", DecisionModel: "m", BlindExperiment: true}
+		}
+		engine := sessionTurnsEngine(t, &sessionTurnsRepo{turns: turns}, &auth.Installation{ID: uuid.NewString()})
 
 		rec := getSessionTurns(t, engine, "session-1")
 
