@@ -625,15 +625,7 @@ func writeAnthropicTools(jw *jsonWriter, body []byte) {
 		return
 	}
 	allowed, _, restricted := openAIAllowedTools(body)
-	kept := 0
-	tools.ForEach(func(_, tool gjson.Result) bool {
-		fn := tool.Get("function")
-		if fn.Exists() && (!restricted || allowed[fn.Get("name").String()]) {
-			kept++
-		}
-		return true
-	})
-	if kept == 0 {
+	if countAnthropicTools(tools, allowed, restricted) == 0 {
 		return
 	}
 	jw.Key("tools")
@@ -658,64 +650,6 @@ func writeAnthropicTools(jw *jsonWriter, body []byte) {
 		return true
 	})
 	jw.EndArr()
-}
-
-func hasAnthropicFunctionTools(body []byte) bool {
-	found := false
-	gjson.GetBytes(body, "tools").ForEach(func(_, tool gjson.Result) bool {
-		found = tool.Get("function").Exists()
-		return !found
-	})
-	return found
-}
-
-func writeAnthropicToolChoice(jw *jsonWriter, body []byte, autoOnly bool) {
-	kind, name := openAIToolChoice(body)
-	if allowed, allowedKind, restricted := openAIAllowedTools(body); restricted {
-		matched := false
-		gjson.GetBytes(body, "tools").ForEach(func(_, tool gjson.Result) bool {
-			matched = allowed[tool.Get("function.name").String()]
-			return !matched
-		})
-		if !matched {
-			return
-		}
-		kind = allowedKind
-	}
-	if autoOnly && (kind == toolChoiceRequired || kind == toolChoiceNamed) {
-		kind = toolChoiceAuto
-	}
-	parallel := gjson.GetBytes(body, "parallel_tool_calls")
-	disableParallel := isJSONBool(parallel) && !parallel.Bool() && hasAnthropicFunctionTools(body)
-	if disableParallel && kind == toolChoiceAbsent {
-		kind = toolChoiceAuto
-	}
-	var choiceType string
-	switch kind {
-	case toolChoiceAuto:
-		choiceType = "auto"
-	case toolChoiceRequired:
-		choiceType = "any"
-	case toolChoiceNamed:
-		choiceType = "tool"
-	default:
-		return
-	}
-	tw := newJSONWriter()
-	tw.Obj()
-	tw.Key("type")
-	tw.Str(choiceType)
-	if kind == toolChoiceNamed {
-		tw.Key("name")
-		tw.Str(name)
-	}
-	if disableParallel {
-		tw.Key("disable_parallel_tool_use")
-		tw.Bool(true)
-	}
-	tw.EndObj()
-	jw.Key("tool_choice")
-	jw.Raw(string(tw.Bytes()))
 }
 
 var anthropicSamplingParams = []string{"temperature", "top_p", "top_k"}
