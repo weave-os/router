@@ -17,6 +17,9 @@ import (
 const maxModelListBytes = 1 << 20
 
 func (c *Client) ListModels(ctx context.Context) ([]string, error) {
+	if creds := requestcontext.CredentialsFromContext(ctx); creds != nil && creds.CredentialError != nil {
+		return nil, creds.CredentialError
+	}
 	baseURL := c.effectiveBaseURL(ctx)
 	if baseURL == "" {
 		return nil, providers.ErrModelDiscoveryDestination

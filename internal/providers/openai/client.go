@@ -191,18 +191,33 @@ func (c *Client) setAuth(ctx context.Context, upstream *http.Request, inbound *h
 	upstream.Header.Set("Authorization", v)
 }
 
+func resolveCodexDispatch(ctx context.Context, model string, endpoint providers.Endpoint) (bool, error) {
+	if creds := requestcontext.CredentialsFromContext(ctx); creds != nil && creds.CredentialError != nil {
+		return false, creds.CredentialError
+	}
+
+	codexCreds := codexSubscriptionCreds(ctx)
+	if codexCreds != nil && endpoint != providers.EndpointResponses {
+		return false, fmt.Errorf("codex subscription credentials require a Responses endpoint")
+	}
+	if codexCreds != nil && !requestcontext.CodexSubscriptionCanAttemptModel(model) {
+		return false, fmt.Errorf("refusing Codex subscription credential for model without approved Codex funding eligibility %q", model)
+	}
+	return codexCreds != nil && endpoint == providers.EndpointResponses, nil
+}
+
 func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep providers.PreparedRequest, w http.ResponseWriter, r *http.Request) error {
+	useCodex, err := resolveCodexDispatch(ctx, decision.Model, prep.Endpoint)
+	if err != nil {
+		return err
+	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 
-	codexCreds := codexSubscriptionCreds(ctx)
-	if codexCreds != nil && prep.Endpoint != providers.EndpointResponses {
-		return fmt.Errorf("codex subscription credentials require a Responses endpoint")
+	var codexCreds *requestcontext.Credentials
+	if useCodex {
+		codexCreds = codexSubscriptionCreds(ctx)
 	}
-	if codexCreds != nil && !requestcontext.CodexSubscriptionCanAttemptModel(decision.Model) {
-		return fmt.Errorf("refusing Codex subscription credential for model without approved Codex funding eligibility %q", decision.Model)
-	}
-	useCodex := codexCreds != nil && prep.Endpoint == providers.EndpointResponses
 	baseURL := requestcontext.EffectiveBaseURL(ctx, c.baseURL)
 	path := "/v1/chat/completions"
 	if prep.Endpoint == providers.EndpointResponses {
@@ -439,6 +454,9 @@ func logStreamStall(ctx context.Context, model, path string, budget time.Duratio
 }
 
 func (c *Client) Passthrough(ctx context.Context, prep providers.PreparedRequest, w http.ResponseWriter, r *http.Request) error {
+	if creds := requestcontext.CredentialsFromContext(ctx); creds != nil && creds.CredentialError != nil {
+		return creds.CredentialError
+	}
 	url := requestcontext.EffectiveBaseURL(ctx, c.baseURL) + r.URL.Path
 	if r.URL.RawQuery != "" {
 		url += "?" + r.URL.RawQuery
