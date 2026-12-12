@@ -59,8 +59,18 @@ The cross-format stream translators in `internal/translate` keep these wire
 rules; each is pinned by a translate unit test that fails when it is broken.
 
 - A stream succeeds only on an explicit upstream terminal (finish reason or
-  `[DONE]`). EOF before any output defers to failover; EOF after output emits
-  an error event instead of a clean `end_turn`.
+  `[DONE]`); toward an Anthropic client, an OpenAI-shaped `error` frame or
+  `finish_reason: "error"` is an upstream failure instead. Its status is a
+  numeric `error.code` in 400-599, else the status OpenAI uses for a known
+  `error.code` or `error.type` (`rate_limit_exceeded`, `insufficient_quota`
+  and `rate_limit_error` 429; `context_length_exceeded` and
+  `invalid_request_error` 400; `authentication_error` 401;
+  `permission_error` 403; `not_found_error` 404), else 502. Before any output
+  it is returned as an upstream error with that status, so failover treats it
+  like the same HTTP status; after output the client receives an Anthropic
+  `error` event typed from that status as below. EOF before any output defers
+  to failover; EOF after output emits an error event instead of a clean
+  `end_turn`.
 - An upstream error status that arrives after the SSE prelude is committed is
   surfaced as an Anthropic `error` event (429 `rate_limit_error`, 503
   `overloaded_error`, other 4xx `invalid_request_error`, else `api_error`).
