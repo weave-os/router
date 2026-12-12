@@ -250,12 +250,12 @@ func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispat
 		if _, permitted := attemptReq.Candidates.AllowedModels[target.Model]; !permitted || !s.supportsSubscriptionTransport(target.Provider) {
 			break
 		}
+		attemptCtx = s.resolveCredentials(credentials.ClearCredentials(attemptCtx), target.Provider, target.Model, in.SubscriptionStateHeaders)
 		winner, err := s.dispatchSubscriptionStateTarget(attemptCtx, in, target, true)
 		if err == nil || committed(in.Prelude) || ctx.Err() != nil {
 			return winner, err
 		}
-		if !credentials.IsSubscriptionPoolError(err) && !credentials.SubscriptionLaneRefused(err) && !providers.IsRetryable(err) &&
-			!credentials.CodexSubscriptionModelRejected(err) && !credentials.AnthropicSubscriptionModelRejected(err) && !credentials.CodexOAuthCredentialRejected(err) && !credentials.AnthropicOAuthCredentialRejected(err) && !credentials.AnthropicClientAppRefused(ctx, err) {
+		if !mayTrySubscriptionAlternative(attemptCtx, target, err) {
 			return winner, err
 		}
 		if !anotherSeatPoolCanServe(ctx, seatAdmissionOf(s), includedModels, target) && credentials.WaitOutShortSeatThrottle(ctx, target.Provider, target.Model, err, s.clock.Now(), s.engine.RetrySleep(), &throttleWaited) {
@@ -309,7 +309,7 @@ func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispat
 		}
 	}
 	observability.FromContext(ctx).Info("Included subscription targets unavailable; using exhausted model set", "model", target.Model, "provider", target.Provider)
-	return s.dispatchSubscriptionStateTarget(paidCtx, in, target, false)
+	return s.dispatchSubscriptionStateTarget(s.resolveCredentials(credentials.ClearCredentials(paidCtx), target.Provider, target.Model, in.SubscriptionStateHeaders), in, target, false)
 }
 
 func includedFailureOr(includedFailure, paidErr error) error {
@@ -384,7 +384,6 @@ func (s *Service) subscriptionStatePaidTargetRefusal(ctx context.Context, header
 }
 
 func (s *Service) dispatchSubscriptionStateTarget(ctx context.Context, in dispatch.FailoverInputs, target router.Decision, usesIncludedSubscription bool) (int, error) {
-	ctx = s.resolveCredentials(credentials.ClearCredentials(ctx), target.Provider, target.Model, in.SubscriptionStateHeaders)
 	resolvedTargetBindings := s.subscriptionStateTargetBindings(ctx, target)
 	if !usesIncludedSubscription && in.OnSubscriptionStatePaidTarget != nil {
 		in.OnSubscriptionStatePaidTarget(target, resolvedTargetBindings)
