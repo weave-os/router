@@ -49,6 +49,7 @@ func PrefilteredCandidates(excluded, allowed map[string]struct{}, prefiltered Pr
 		AllowedModels:                 allowed,
 		SafetyExcludedModels:          prefiltered.Safety,
 		ContextWindowExcludedModels:   prefiltered.ContextWindowOnly,
+		InputLimitExcludedModels:      ModelSet(prefiltered.InputOverflowed),
 		ImageLimitExcludedModels:      ModelSet(prefiltered.ImageLimited),
 		UnsignedHistoryExcludedModels: ModelSet(prefiltered.UnsignedHistory),
 		OverflowAdmittedModels:        ModelSet(prefiltered.OverflowAdmitted),

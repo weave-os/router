@@ -19,6 +19,7 @@ The single source of truth for per-model data: tier, per-provider upstream IDs a
 | `CodexSubscription` | Served by native ChatGPT/Codex OAuth; OpenAI API models stay false even on the same binding. Unknown models fail closed. |
 | `CodexSubscriptionFallback` | Permits trying a Codex subscription outside the native Codex roster; unsupported targets fall back to the model's API credential. |
 | `ContextWindow` (`DefaultContextWindow`) | Total input+output budget. Never overstate it: the overflow pre-filter would route a request onto a model that hard-400s upstream with no failover. `ProviderBinding.ContextWindow` overrides it per binding. |
+| `MaxInputTokens` | Input-only token limit, separate from the total context window. Zero means no separate input limit. |
 | `ToolUseQuality` (`ToolUseUnknown`) | `ToolUseLow` flags models that hallucinate tool calls, emit malformed `tool_use` or loop; excluded from tool-bearing argmax, falling back to the unfiltered pool only if exclusion would empty it. |
 | `AgenticUse` (`AgenticUnknown`) | Stricter than tool use: `AgenticLow` models emit valid tool calls but can't sustain a harness loop (e.g. grepping for a skill instead of invoking it). Excluded alongside `ToolUseLowSet` so a cost demotion lands on a harness-capable model. |
 | `ImageInput` (`ImageInputUnknown`, image-capable) | `ImageInputUnsupported` on text-only models that 4xx on image parts. Unknown models default to image-capable so a passthrough or force-model target is never wrongly evicted. |
@@ -55,6 +56,8 @@ The single source of truth for per-model data: tier, per-provider upstream IDs a
 ## Model row notes
 
 Why individual rows look the way they do. Re-confirm a served context window before raising it.
+
+GPT‑6.2 Astra and GPT‑6.3 Astra declare their model limits separately and share the identical OpenAI pricing binding through `openAIAstraBindings`. This keeps the catalog rows explicit and avoids duplicating the pricing data.
 
 | Row | Note |
 | --- | --- |

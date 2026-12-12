@@ -71,13 +71,13 @@ func admittedBy(req router.Request) func(string) bool {
 }
 
 func subscriptionLaneContextOverflowed(req router.Request, models []string) bool {
-	if len(req.Candidates.ContextWindowExcludedModels) == 0 {
+	if len(req.Candidates.ContextWindowExcludedModels)+len(req.Candidates.InputLimitExcludedModels) == 0 {
 		return false
 	}
 	req = candidates.ReadmitForcedContextEstimate(req, req.ForceModel)
 	contextModels := make([]string, 0, len(models))
 	for _, model := range models {
-		if _, overflowed := req.Candidates.ContextWindowExcludedModels[model]; overflowed {
+		if req.Candidates.CapacityExcludes(model) {
 			contextModels = append(contextModels, model)
 		}
 	}

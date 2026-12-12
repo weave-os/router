@@ -203,7 +203,7 @@ func (s *Service) readmitForcedModel(
 	if candidates.StripsAnthropicSignatures(pin.Model) {
 		estimate -= env.SignatureTokenSavings()
 	}
-	if estimate+outputReserve > candidates.ContextWindow(pin.Model, pin.Provider) {
+	if !catalog.FitsContextBudget(pin.Model, estimate, outputReserve, gatewayContextWindow(cortexGatewayProvidersForRequest(ctx), pin.Model, pin.Provider)) {
 		return excluded
 	}
 	out := make(map[string]struct{}, len(excluded))
