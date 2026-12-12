@@ -68,6 +68,11 @@ func TestTrailingOpenAIChunks(t *testing.T) {
 	}
 }
 
+func TestTrailingOpenAIDoneAtEOF(t *testing.T) {
+	stream := openAITerminalPrefix() + openAIChunk(`"usage":{"prompt_tokens":11,"completion_tokens":7}`) + "data: [DONE]"
+	trailingWrites(t, stream, checkTrailingOpenAIUsage)
+}
+
 func checkTrailingOpenAIUsage(t *testing.T, chunks [][]byte) {
 	t.Helper()
 	rec := httptest.NewRecorder()
