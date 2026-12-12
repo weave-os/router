@@ -214,8 +214,7 @@ func joinKept(beta string, keep func(string) bool) string {
 }
 
 func (e *RequestEnvelope) buildAnthropicFromOpenAI(opts EmitOptions) []byte {
-	jw := newJSONWriter()
-	jw.Obj()
+	jw := newJSONObjectWriterWithCap(len(e.body))
 	jw.Key("model")
 	jw.Str(opts.TargetModel)
 

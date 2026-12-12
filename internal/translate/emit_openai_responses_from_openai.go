@@ -8,8 +8,7 @@ import (
 
 func (e *RequestEnvelope) buildResponsesFromOpenAI(opts EmitOptions) ([]byte, error) {
 	body := e.body
-	jw := newJSONWriter()
-	jw.Obj()
+	jw := newJSONObjectWriterWithCap(len(body))
 	jw.Key("model")
 	jw.Str(opts.TargetModel)
 	jw.Key("stream")
