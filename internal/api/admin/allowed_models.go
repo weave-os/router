@@ -70,7 +70,7 @@ func UpdateAllowedModelsHandler(authSvc *auth.Service, routable RoutableModelsSo
 		stored, err := authSvc.SetInstallationAllowedModels(c.Request.Context(), installation.ExternalID, installation.ID, req.Allowed, allowed)
 		if err != nil {
 			if errors.Is(err, auth.ErrUnknownModel) {
-				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": publicAuthErrorMessage(err)})
 				return
 			}
 			log.Error("Failed to update allowed models", "err", err, "installation_id", installation.ID)

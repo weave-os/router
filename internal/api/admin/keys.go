@@ -289,7 +289,7 @@ func UpsertExternalKeyHandler(authSvc *auth.Service, models HMMRosterSource, cfg
 				errors.Is(err, auth.ErrInvalidKeypairAuth) ||
 				errors.Is(err, auth.ErrInvalidEntraAuth) || errors.Is(err, auth.ErrInvalidAnthropicFederation) ||
 				errors.Is(err, auth.ErrInvalidFundingPriority) {
-				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": publicAuthErrorMessage(err)})
 				return
 			}
 			if errors.Is(err, auth.ErrInvalidBaseURL) {
@@ -335,7 +335,7 @@ func UpdateExternalKeyAliasesHandler(authSvc *auth.Service, models HMMRosterSour
 		key, err := authSvc.SetExternalAPIKeyModelAliases(c.Request.Context(), installation.ID, id, req.ModelAliases, allowed)
 		if err != nil {
 			if errors.Is(err, auth.ErrUnknownModel) || errors.Is(err, auth.ErrInvalidModelAlias) {
-				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": publicAuthErrorMessage(err)})
 				return
 			}
 			if errors.Is(err, auth.ErrExternalAPIKeyNotFound) {
@@ -372,7 +372,7 @@ func UpdateExternalKeyFundingPriorityHandler(authSvc *auth.Service) gin.HandlerF
 		key, err := authSvc.SetExternalAPIKeyFundingPriority(c.Request.Context(), installation.ID, id, req.FundingPriority)
 		if err != nil {
 			if errors.Is(err, auth.ErrInvalidFundingPriority) {
-				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": publicAuthErrorMessage(err)})
 				return
 			}
 			if errors.Is(err, auth.ErrExternalAPIKeyNotFound) {

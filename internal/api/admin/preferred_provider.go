@@ -70,7 +70,7 @@ func UpdatePreferredProviderHandler(authSvc *auth.Service, models HMMRosterSourc
 
 		if err := authSvc.SetInstallationPreferredProvider(c.Request.Context(), installation.ExternalID, installation.ID, req.Preferred, allowed); err != nil {
 			if errors.Is(err, auth.ErrUnknownProvider) {
-				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": publicAuthErrorMessage(err)})
 				return
 			}
 			if errors.Is(err, auth.ErrPreferredProviderExcluded) {
