@@ -36,6 +36,8 @@ type Probe struct {
 	slot    *probeSlot
 }
 
+func (p Probe) Isolated() bool { return p.circuit != nil && p.circuit.org != "" }
+
 type Transition struct {
 	Model string
 
@@ -73,7 +75,8 @@ type circuit struct {
 }
 
 type snapshot struct {
-	withdrawn map[string]map[string]struct{}
+	shared   map[string]map[string]struct{}
+	isolated map[string]map[string]struct{}
 
 	open []openCircuit
 
@@ -109,11 +112,15 @@ func New(cfg Config, now func() time.Time) *Registry {
 	return &Registry{cfg: cfg, now: now, circuits: make(map[string]*circuit)}
 }
 
-func (r *Registry) Withdrawn(org string) map[string]struct{} {
-	if snap := r.published.Load(); snap != nil {
-		return snap.withdrawn[org]
+func (r *Registry) Withdrawn(org string, isolated bool) map[string]struct{} {
+	snap := r.published.Load()
+	if snap == nil {
+		return nil
 	}
-	return nil
+	if isolated {
+		return snap.isolated[org]
+	}
+	return snap.shared[org]
 }
 
 func (r *Registry) RecordOverload(org, model string, isolated bool) Transition {
@@ -158,7 +165,7 @@ func (r *Registry) RecordOverload(org, model string, isolated bool) Transition {
 	return transition
 }
 
-func (r *Registry) ClaimProbe(org string, eligible func(model string) bool) (Probe, Transition, bool) {
+func (r *Registry) ClaimProbe(org string, isolated bool, eligible func(model string) bool) (Probe, Transition, bool) {
 	snap := r.published.Load()
 	if snap == nil || len(snap.open) == 0 {
 		return Probe{}, Transition{}, false
@@ -172,7 +179,7 @@ func (r *Registry) ClaimProbe(org string, eligible func(model string) bool) (Pro
 	for i := range snap.open {
 		candidate := &snap.open[i]
 		c := candidate.circuit
-		if now.Before(candidate.dueAt) || (c.org != "" && c.org != org) {
+		if now.Before(candidate.dueAt) || !c.claimableBy(org, isolated) {
 			continue
 		}
 		slot := c.probe.Load()
@@ -293,12 +300,12 @@ func (r *Registry) recoveryLocked(reopens int) time.Duration {
 
 func (r *Registry) publishLocked() {
 	now := r.now()
-	snap := &snapshot{withdrawn: make(map[string]map[string]struct{})}
-	withdraw := func(org, model string) {
-		if snap.withdrawn[org] == nil {
-			snap.withdrawn[org] = make(map[string]struct{})
+	snap := &snapshot{shared: make(map[string]map[string]struct{}), isolated: make(map[string]map[string]struct{})}
+	withdraw := func(byOrg map[string]map[string]struct{}, org, model string) {
+		if byOrg[org] == nil {
+			byOrg[org] = make(map[string]struct{})
 		}
-		snap.withdrawn[org][model] = struct{}{}
+		byOrg[org][model] = struct{}{}
 	}
 	for key, c := range r.circuits {
 		if c.state == StateClosed {
@@ -306,12 +313,12 @@ func (r *Registry) publishLocked() {
 		}
 		snap.open = append(snap.open, openCircuit{key: key, circuit: c, dueAt: c.openedAt.Add(r.recoveryLocked(c.reopens))})
 		if c.org != "" {
-			withdraw(c.org, c.model)
+			withdraw(snap.isolated, c.org, c.model)
 			continue
 		}
 		for org := range c.orgFailures {
 			if r.confirmedLocked(c, org, now) {
-				withdraw(org, c.model)
+				withdraw(snap.shared, org, c.model)
 			}
 		}
 	}
@@ -334,6 +341,13 @@ func circuitKey(org, model string, isolated bool) string {
 		return model
 	}
 	return org + "\x00" + model
+}
+
+func (c *circuit) claimableBy(org string, isolated bool) bool {
+	if !isolated {
+		return c.org == ""
+	}
+	return c.org != "" && c.org == org
 }
 
 func recentFailures(failures []time.Time, cutoff time.Time, limit int) []time.Time {
