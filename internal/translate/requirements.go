@@ -33,6 +33,7 @@ func (e *RequestEnvelope) TranslationRequirements(endpoint router.TranslationEnd
 		req.CitationsOrSearch = len(e.NativeServerTools()) > 0
 	case FormatGemini:
 		req.SourceFormat = router.WireFormatGemini
+		req.NativeOnly = geminiReferencesCachedContent(gjson.ParseBytes(e.body))
 		req.ReasoningSignature = containsKey(e.body, "thoughtSignature") || containsKey(e.body, "thought_signature")
 		req.StructuredOutput = geminiStructuredOutput(e.body)
 		req.CitationsOrSearch = len(e.NativeServerTools()) > 0
@@ -135,6 +136,16 @@ func geminiMediaRequirements(body []byte) (audio, files bool) {
 		return !audio || !files
 	})
 	return audio, files
+}
+
+func geminiReferencesCachedContent(root gjson.Result) bool {
+	for _, field := range [...]string{"cachedContent", "cached_content"} {
+		value := root.Get(field)
+		if value.Type != gjson.Null && (value.Type != gjson.String || value.Str != "") {
+			return true
+		}
+	}
+	return false
 }
 
 func geminiStructuredOutput(body []byte) bool {

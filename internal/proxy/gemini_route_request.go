@@ -54,7 +54,7 @@ func geminiRouteRequest(ctx context.Context, s *Service, headers http.Header, in
 
 func geminiTranslationRequirements(ctx context.Context, env *translate.RequestEnvelope) router.TranslationRequirements {
 	requirements := env.TranslationRequirements(router.EndpointGeminiGenerate)
-	requirements.CrossFormatEmit = geminiCrossFormatAllowed(ctx)
+	requirements.CrossFormatEmit = geminiCrossFormatAllowed(ctx) && !requirements.NativeOnly
 	return requirements
 }
 
