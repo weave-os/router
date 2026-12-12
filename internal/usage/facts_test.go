@@ -32,6 +32,16 @@ func TestProviderTokenInclusion(t *testing.T) {
 	}
 }
 
+func TestGeminiToolUsePromptTokensAreBilledInput(t *testing.T) {
+	facts := usage.ParseGemini(gjson.Parse(`{"promptTokenCount":100,"toolUsePromptTokenCount":40,"candidatesTokenCount":7,"cachedContentTokenCount":80,"totalTokenCount":147}`))
+	assert.Equal(t, 140, facts.PromptTokens(), "grounding tool-use prompt tokens are input the provider bills")
+	assert.Equal(t, 60, facts.FreshInputTokens())
+	assert.Equal(t, 147, facts.TotalTokens())
+
+	toolOnly := usage.ParseGemini(gjson.Parse(`{"toolUsePromptTokenCount":40}`))
+	assert.Equal(t, usage.Reported(40), toolOnly.Input)
+}
+
 func TestMergeCumulativeSnapshotsRetainsAbsentAndReplacesZero(t *testing.T) {
 	facts := usage.ParseOpenAI(gjson.Parse(`{"prompt_tokens":100,"completion_tokens":10,"prompt_tokens_details":{"cached_tokens":50,"cache_write_tokens":30},"completion_tokens_details":{"reasoning_tokens":3}}`))
 	facts.Merge(facts)
