@@ -32,9 +32,10 @@ services:
       POSTGRES_DB: router
     # Host port 5433 to avoid colliding with the Weave backend's local Postgres
     # on 5432. The router service inside the compose network still talks on the
-    # internal :5432, so this only affects manual `psql` from the host.
+    # internal :5432, so this only affects manual `psql` from the host. Bound to
+    # host loopback like the router port, so the dev credentials stay local.
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U router -d router"]
       interval: 1s
@@ -54,8 +55,9 @@ services:
   pubsub-emulator:
     image: gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators
     entrypoint: ["/entrypoint.sh"]
+    # Host loopback only; containers reach it as pubsub-emulator:8085.
     ports:
-      - "8085:8085"
+      - "127.0.0.1:8085:8085"
     environment:
       PUBSUB_PROJECT_ID: router-local
       PUBSUB_TOPIC_ROUTER_INVALIDATION: router-installation-invalidate
