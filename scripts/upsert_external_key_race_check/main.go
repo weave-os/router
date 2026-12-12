@@ -53,6 +53,27 @@ func fail(step string, err error) {
 	os.Exit(1)
 }
 
+type keyLister interface {
+	Next() bool
+	Scan(dest ...any) error
+	Err() error
+	Close()
+}
+
+func printExternalKeys(rows keyLister) error {
+	defer rows.Close()
+	for rows.Next() {
+		var id, prefix string
+		var activeRow bool
+		var created time.Time
+		if err := rows.Scan(&id, &prefix, &activeRow, &created); err != nil {
+			return err
+		}
+		fmt.Printf("  id=%s prefix=%s active=%v created_at=%s\n", id, prefix, activeRow, created.Format(time.RFC3339Nano))
+	}
+	return rows.Err()
+}
+
 func checkUpsertExternalRace(ctx context.Context, pool *pgxpool.Pool) error {
 	repo := postgres.NewRepository(pool, auth.NoOpEncryptor{})
 
@@ -176,15 +197,8 @@ func checkUpsertExternalRace(ctx context.Context, pool *pgxpool.Pool) error {
 	if err != nil {
 		return fmt.Errorf("select rows: %w", err)
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var id, prefix string
-		var activeRow bool
-		var created time.Time
-		if err := rows.Scan(&id, &prefix, &activeRow, &created); err != nil {
-			return err
-		}
-		fmt.Printf("  id=%s prefix=%s active=%v created_at=%s\n", id, prefix, activeRow, created.Format(time.RFC3339Nano))
+	if err := printExternalKeys(rows); err != nil {
+		return fmt.Errorf("list external keys: %w", err)
 	}
 
 	switch {
