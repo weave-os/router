@@ -9,6 +9,7 @@ from pathlib import Path
 WORKFLOW = (
     Path(__file__).resolve().parents[1] / ".github" / "workflows" / "weave-checks.yml"
 )
+SAME_REPOSITORY = "github.event.pull_request.head.repo.full_name == github.repository"
 
 
 class WeaveChecksPinTests(unittest.TestCase):
@@ -39,6 +40,16 @@ class WeaveChecksPinTests(unittest.TestCase):
         self.assertNotIn("id-token: write", self.verify_pin)
         self.assertNotIn("secrets:", self.verify_pin)
         self.assertNotIn("actions/checkout@", self.verify_pin)
+
+    def test_gate_cannot_be_bypassed_or_run_for_forks(self) -> None:
+        verify_if = re.search(r"^\s+if:\s*(.+)$", self.verify_pin, re.MULTILINE)
+        privileged_if = re.search(r"^\s+if:\s*(.+)$", self.privileged, re.MULTILINE)
+        self.assertIsNotNone(verify_if)
+        self.assertIsNotNone(privileged_if)
+        self.assertEqual(SAME_REPOSITORY, verify_if.group(1).strip())
+        self.assertEqual(SAME_REPOSITORY, privileged_if.group(1).strip())
+        self.assertNotIn("continue-on-error:", self.verify_pin)
+        self.assertNotIn("always()", self.privileged)
 
 
 if __name__ == "__main__":

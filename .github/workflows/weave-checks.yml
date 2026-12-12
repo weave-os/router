@@ -7,6 +7,7 @@ on:
 
 jobs:
   verify-pin:
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -39,7 +40,9 @@ jobs:
     needs: verify-pin
     if: github.event.pull_request.head.repo.full_name == github.repository
     # Keep on a release tag (not a raw SHA): OIDC token exchange validates job_workflow_ref against release tags.
-    # verify-pin blocks a retargeted tag before this job receives secrets or OIDC.
+    # verify-pin detects a tag that is already retargeted before this job receives
+    # secrets or OIDC. A retag after that check remains possible; OIDC's
+    # job_workflow_sha allowlist is the final guard.
     uses: weave-os/checks/.github/workflows/weave-checks.yml@v1.0.2
     permissions:
       id-token: write
