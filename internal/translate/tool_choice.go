@@ -118,11 +118,15 @@ func openAIAllowedTools(body []byte) (map[string]bool, toolChoiceKind, bool) {
 	return names, kind, true
 }
 
+func anthropicToolKept(tool gjson.Result, allowed map[string]bool, restricted bool) bool {
+	fn := tool.Get("function")
+	return fn.Exists() && (!restricted || allowed[fn.Get("name").String()])
+}
+
 func countAnthropicTools(tools gjson.Result, allowed map[string]bool, restricted bool) int {
 	kept := 0
 	tools.ForEach(func(_, tool gjson.Result) bool {
-		fn := tool.Get("function")
-		if fn.Exists() && (!restricted || allowed[fn.Get("name").String()]) {
+		if anthropicToolKept(tool, allowed, restricted) {
 			kept++
 		}
 		return true
@@ -142,12 +146,7 @@ func hasAnthropicFunctionTools(body []byte) bool {
 func writeAnthropicToolChoice(jw *jsonWriter, body []byte, autoOnly bool) {
 	kind, name := openAIToolChoice(body)
 	if allowed, allowedKind, restricted := openAIAllowedTools(body); restricted {
-		matched := false
-		gjson.GetBytes(body, "tools").ForEach(func(_, tool gjson.Result) bool {
-			matched = allowed[tool.Get("function.name").String()]
-			return !matched
-		})
-		if !matched {
+		if countAnthropicTools(gjson.GetBytes(body, "tools"), allowed, true) == 0 {
 			return
 		}
 		kind = allowedKind
