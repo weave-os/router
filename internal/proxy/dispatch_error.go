@@ -155,13 +155,9 @@ func ClassifyDispatchError(err error) (ingress.DispatchErrorClass, bool) {
 			Message: "Request body must be a JSON object.",
 		}, true
 	case errors.Is(err, translate.ErrResponsesChatCompletionsBody):
-		return ingress.DispatchErrorClass{
-			Kind:       ingress.DispatchErrorResponsesChatCompletionsBody,
-			Status:     http.StatusBadRequest,
-			Message:    "Unsupported parameter: 'messages'. In the Responses API, this parameter has moved to 'input'. Try again with the new parameter, or POST this body to /v1/chat/completions.",
-			LogLevel:   "warn",
-			LogMessage: "Rejected request: Chat Completions body posted to /v1/responses",
-		}, true
+		return responsesChatCompletionsBodyClass(), true
+	case errors.As(err, new(*ResponsesUnsupportedInputError)):
+		return classifyResponsesUnsupportedInput(err)
 	case errors.Is(err, translate.ErrAnthropicCacheControlOverflow), errors.Is(err, translate.ErrAnthropicCacheControlInvalid):
 		return ingress.DispatchErrorClass{
 			Kind:       ingress.DispatchErrorAnthropicCacheControlInvalid,
