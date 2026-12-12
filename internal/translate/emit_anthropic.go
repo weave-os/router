@@ -77,7 +77,7 @@ func (e *RequestEnvelope) PrepareAnthropic(in http.Header, opts EmitOptions) (pr
 	if err != nil {
 		return providers.PreparedRequest{}, err
 	}
-	if maxOutputTokens := modelOutputTokenCap(opts.TargetModel); maxOutputTokens > 0 {
+	if maxOutputTokens := modelOutputTokenCap(opts.TargetModel, opts.TargetProvider); maxOutputTokens > 0 {
 		body = clampFieldBytes(body, "max_tokens", int64(maxOutputTokens))
 	}
 	return providers.PreparedRequest{Body: body, Headers: deriveAnthropicHeaders(in, opts, body), ResponseToolNames: toolAliases}, nil
@@ -225,7 +225,7 @@ func (e *RequestEnvelope) buildAnthropicFromOpenAI(opts EmitOptions) []byte {
 	}
 
 	writeAnthropicSystemAndMessages(jw, e.body)
-	writeAnthropicMaxTokens(jw, e.body, opts.TargetModel, opts.Capabilities)
+	writeAnthropicMaxTokens(jw, e.body, opts.TargetModel, opts.TargetProvider, opts.Capabilities)
 	writeAnthropicStopSequences(jw, e.body)
 	writeAnthropicSamplingParams(jw, e.body, opts.Capabilities)
 
@@ -586,7 +586,7 @@ func buildAnthropicImageBlock(urlStr string) string {
 	return string(jw.Bytes())
 }
 
-func writeAnthropicMaxTokens(jw *jsonWriter, body []byte, targetModel string, capabilities router.ModelSpec) {
+func writeAnthropicMaxTokens(jw *jsonWriter, body []byte, targetModel, targetProvider string, capabilities router.ModelSpec) {
 	if r := gjson.GetBytes(body, "max_tokens"); r.Type == gjson.Number {
 		jw.Key("max_tokens")
 		jw.Raw(r.Raw)
@@ -598,7 +598,7 @@ func writeAnthropicMaxTokens(jw *jsonWriter, body []byte, targetModel string, ca
 		return
 	}
 	jw.Key("max_tokens")
-	jw.Int(defaultAnthropicOutputTokens(targetModel, capabilities))
+	jw.Int(defaultAnthropicOutputTokens(targetModel, targetProvider, capabilities))
 }
 
 func writeAnthropicStopSequences(jw *jsonWriter, body []byte) {

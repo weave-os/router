@@ -754,7 +754,7 @@ func resolveOpenAIOverrides(body []byte, opts EmitOptions) EmitOverrides {
 		ov.DeleteKeys = append(ov.DeleteKeys, "max_tokens")
 	}
 
-	tokenCap := modelOutputTokenLimit(opts.TargetModel)
+	tokenCap := modelOutputTokenLimit(opts.TargetModel, opts.TargetProvider)
 	maxTokensDeleted := hasMaxTokens && supportsReasoning
 	if hasMaxTokens && !maxTokensDeleted {
 		ov.ClampMaxTokensKey = "max_tokens"
@@ -903,7 +903,7 @@ func resolveAnthropicOverrides(body []byte, opts EmitOptions) EmitOverrides {
 
 	if !gjson.GetBytes(body, "max_tokens").Exists() {
 		ov.DefaultMaxTokensKey = "max_tokens"
-		ov.DefaultMaxTokensValue = defaultAnthropicOutputTokens(opts.TargetModel, opts.Capabilities)
+		ov.DefaultMaxTokensValue = defaultAnthropicOutputTokens(opts.TargetModel, opts.TargetProvider, opts.Capabilities)
 	}
 
 	return ov
