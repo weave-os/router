@@ -170,23 +170,8 @@ func ClassifyDispatchError(err error) (ingress.DispatchErrorClass, bool) {
 			LogLevel:   "warn",
 			LogMessage: "Rejected request: invalid Anthropic cache_control",
 		}, true
-	case errors.Is(err, ErrTranslationIntrinsicallyIncompatible):
-		return ingress.DispatchErrorClass{
-			Kind:       ingress.DispatchErrorTranslationIntrinsicallyIncompatible,
-			Status:     http.StatusBadRequest,
-			Message:    "This request requires a native compatibility path that the router does not support.",
-			LogLevel:   "warn",
-			LogMessage: "Translation requirements are intrinsically incompatible",
-		}, true
-	case errors.Is(err, ErrTranslationCompatibleProviderUnavailable):
-		return ingress.DispatchErrorClass{
-			Kind:       ingress.DispatchErrorTranslationProviderUnavailable,
-			Status:     http.StatusServiceUnavailable,
-			Message:    "No compatible provider is currently available for this request.",
-			RetryAfter: true,
-			LogLevel:   "warn",
-			LogMessage: "Compatible translation provider unavailable",
-		}, true
+	case errors.Is(err, ErrTranslationIntrinsicallyIncompatible), errors.Is(err, ErrTranslationCompatibleProviderUnavailable), errors.Is(err, ErrTranslationExcludedByPlan):
+		return translationPlanErrorClass(err), true
 	case translate.IsIntrinsicallyIncompatible(err):
 		return ingress.DispatchErrorClass{
 			Kind:       ingress.DispatchErrorRoutedModelIncompatible,

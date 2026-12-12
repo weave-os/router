@@ -9,6 +9,7 @@ import (
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
+	candidatefilter "weave-os/router/internal/router/candidates"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/telemetry"
 	"weave-os/router/internal/translate"
@@ -26,6 +27,8 @@ var ErrTranslationIntrinsicallyIncompatible = errors.New("translation requiremen
 
 var ErrTranslationCompatibleProviderUnavailable = errors.New("no compatible provider is available for translation requirements")
 
+var ErrTranslationExcludedByPlan = errors.New("translation requirements need providers outside the plan boundary")
+
 type TranslationExclusion struct {
 	Code     string
 	Provider string
@@ -41,6 +44,7 @@ type TranslationPlan struct {
 	Enforced         bool
 	Intrinsic        bool
 	Unavailable      bool
+	ExcludedByPlan   bool
 }
 
 type translationConstraint struct {
@@ -125,7 +129,9 @@ func (s *Service) planTranslation(req router.Request) TranslationPlan {
 		}
 		if plan.Enforced {
 			plan.EnabledProviders = filterProvidersByConstraints(candidates, constraints)
-			plan.Unavailable = len(configuredProviders(plan.EnabledProviders, s.engine.Clients().NameSet())) == 0
+			configured := configuredProviders(plan.EnabledProviders, s.engine.Clients().NameSet())
+			plan.Unavailable = len(configured) == 0
+			plan.ExcludedByPlan = !plan.Unavailable && !candidatefilter.PlanBoundaryServableOn(req, configured)
 		}
 	}
 
@@ -329,6 +335,9 @@ func (s *Service) applyTranslationPlan(ctx context.Context, req router.Request) 
 	}
 	if plan.Unavailable {
 		return req, fmt.Errorf("%w: target family %q", ErrTranslationCompatibleProviderUnavailable, familyName(plan.TargetFamily))
+	}
+	if plan.ExcludedByPlan {
+		return req, fmt.Errorf("%w: target family %q", ErrTranslationExcludedByPlan, familyName(plan.TargetFamily))
 	}
 	return req, nil
 }
