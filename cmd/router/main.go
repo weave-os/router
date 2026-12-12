@@ -409,8 +409,8 @@ func main() {
 	for name := range providerMap {
 		availableProviders[name] = struct{}{}
 	}
-	inferenceExecutor, err := dispatch.NewExecutor(dispatch.NewClients(providerMap),
-		dispatch.WithAttemptSink(proxy.NewAttemptSink(repo.Telemetry, logger)))
+	attemptTelemetry := newAttemptTelemetrySink(repo.Telemetry, logger)
+	inferenceExecutor, err := dispatch.NewExecutor(dispatch.NewClients(providerMap), dispatch.WithAttemptSink(attemptTelemetry))
 	if err != nil {
 		panic(fmt.Sprintf("inference executor: %v", err))
 	}
@@ -1103,7 +1103,7 @@ func main() {
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
-	drainServer(shutdownCtx, srv, logger, waitForKeepWarm)
+	drainServer(shutdownCtx, srv, logger, attemptTelemetry, waitForKeepWarm)
 	emitterCtx, emitterCancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer emitterCancel()
 	if err := emitter.Shutdown(emitterCtx); err != nil {

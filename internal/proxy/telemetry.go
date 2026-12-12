@@ -160,7 +160,7 @@ func (s attemptSink) RecordAttempt(ctx context.Context, event inference.AttemptE
 	if installationID == "" {
 		return
 	}
-	if err := s.store.InsertInferenceAttempt(context.WithoutCancel(ctx), telemetry.InsertInferenceAttemptParams{
+	if err := s.store.InsertInferenceAttempt(ctx, telemetry.InsertInferenceAttemptParams{
 		InstallationID: installationID,
 		Event:          event,
 	}); err != nil && s.logger != nil {
