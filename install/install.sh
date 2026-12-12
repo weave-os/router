@@ -258,7 +258,7 @@ skip() { printf "%s⊙%s %s%s%s\n" "$C_DIM" "$C_RESET" "$C_DIM" "$*" "$C_RESET";
 
 # tty_openable succeeds only when /dev/tty can actually be opened. A readable
 # device node is not enough without a controlling terminal.
-tty_openable() { { : </dev/tty; } 2>/dev/null; }
+tty_openable() { ( : </dev/tty ) 2>/dev/null; }
 
 # uninstall_cmd echoes the npx one-liner that reverses the current install,
 # matching the target (--codex/--opencode), scope, and --dir so the hint we
@@ -2179,7 +2179,7 @@ base_url="${base_url%/}"
 # behavior the script had before --codex existed, so existing pipelines
 # don't change semantics. We prompt BEFORE print_banner so the banner's
 # target label (Claude Code installer / Codex installer) reflects the choice.
-if [ "$target_explicit" = "false" ] && [ "$non_interactive" = "false" ] && [ -r /dev/tty ]; then
+if [ "$target_explicit" = "false" ] && [ "$non_interactive" = "false" ] && tty_openable; then
   printf "%sInstall target:%s\n" "$C_BOLD" "$C_RESET"
   printf "  %s1)%s Claude Code  %s— patches ~/.claude/settings.json (or <repo>/.claude/)%s\n" "$C_BRAND" "$C_RESET" "$C_DIM" "$C_RESET"
   printf "  %s2)%s Codex        %s— patches ~/.codex/config.toml (or <repo>/.codex/)%s\n" "$C_BRAND" "$C_RESET" "$C_DIM" "$C_RESET"
@@ -2217,7 +2217,7 @@ fi
 # they keep the user-scope default unless the caller explicitly selects a
 # project scope. Non-interactive installs (CI, `curl | sh --non-interactive`)
 # silently use the "user" default.
-if [ "$mode" = "install" ] && [ -z "$install_dir" ] && [ "$scope_explicit" = "false" ] && [ "$non_interactive" = "false" ] && [ "$target" != "copilot" ] && [ "$target" != "claude-desktop" ] && [ "$target" != "antigravity" ] && [ -r /dev/tty ]; then
+if [ "$mode" = "install" ] && [ -z "$install_dir" ] && [ "$scope_explicit" = "false" ] && [ "$non_interactive" = "false" ] && [ "$target" != "copilot" ] && [ "$target" != "claude-desktop" ] && [ "$target" != "antigravity" ] && tty_openable; then
   # Per-target paths so the prompt text matches what actually gets written.
   case "$target" in
     codex)
@@ -6728,7 +6728,7 @@ verify_install() {
   # key that didn't come from disk — continue, and announce_done reports the
   # failure instead of claiming success.
   if [ "$key_verdict" = "rejected" ] && [ "$api_key_source" = "disk" ] \
-     && [ "$non_interactive" != "true" ] && [ "$quiet" != "true" ] && [ -r /dev/tty ]; then
+     && [ "$non_interactive" != "true" ] && [ "$quiet" != "true" ] && tty_openable; then
     warn "The router key already installed was rejected: $(key_problem)."
     prompt_for_key
     rewrite_installed_key "$api_key"
@@ -7167,8 +7167,10 @@ emit_title() {
   esac
   if [ -n "${WEAVE_CODEX_STATUS_TITLE_FILE:-}" ]; then
     printf '%s\n' "$title" >"$WEAVE_CODEX_STATUS_TITLE_FILE"
-  elif { [ -t 2 ] || [ "${async_title_enabled:-0}" = "1" ]; } && [ -w /dev/tty ]; then
-    printf '\033]0;%s\007' "$title" >/dev/tty
+  elif [ -t 2 ] || [ "${async_title_enabled:-0}" = "1" ]; then
+    # Group the redirect so shell-level /dev/tty open errors (ENXIO without a
+    # controlling terminal) are suppressed instead of aborting under set -e.
+    { printf '\033]0;%s\007' "$title" >/dev/tty; } 2>/dev/null || true
   fi
   return 0
 }

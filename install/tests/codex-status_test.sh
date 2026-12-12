@@ -706,6 +706,76 @@ HOME="$link_home" "$helper" --sync-weave-auto true >/dev/null
 [ -L "$link_home/.codex/config.toml" ] || { echo "hiding Weave Auto replaced a linked Codex config" >&2; exit 1; }
 grep -qx 'model = "weave-auto"' "$work/dotfiles/config.toml" || { echo "hiding Weave Auto rewrote a linked config's target" >&2; exit 1; }
 
+# A detached session whose stderr is a tty (no controlling terminal) must not
+# fail trying to open /dev/tty when emitting the terminal title.
+if command -v python3 >/dev/null 2>&1; then
+  no_ctty_home="$work/home-no-ctty"
+  mkdir -p "$no_ctty_home/.codex" "$no_ctty_home/.cache"
+  if ! python3 - "$helper" "$no_ctty_home" <<'PY'
+import errno, os, pty, select, subprocess, sys, time
+
+helper, home = sys.argv[1:3]
+master, slave = pty.openpty()
+env = os.environ.copy()
+env["HOME"] = home
+env["XDG_CACHE_HOME"] = os.path.join(home, ".cache")
+env.pop("WEAVE_CODEX_STATUS_TITLE_FILE", None)
+env["WEAVE_CODEX_STATUS_UPDATE"] = "0"
+
+proc = subprocess.Popen(
+    ["bash", helper],
+    stdin=subprocess.PIPE,
+    stdout=subprocess.PIPE,
+    stderr=slave,
+    env=env,
+    start_new_session=True,
+)
+os.close(slave)
+assert proc.stdin is not None
+proc.stdin.write(b'{"hook_event_name":"SessionStart","session_id":"no-ctty-sess"}\n')
+proc.stdin.close()
+
+chunks = []
+deadline = time.monotonic() + 10.0
+eof = False
+while time.monotonic() < deadline:
+    if not eof:
+        r, _, _ = select.select([master], [], [], 0.05)
+        if r:
+            try:
+                data = os.read(master, 4096)
+            except OSError as exc:
+                if exc.errno == errno.EIO:
+                    eof = True
+                else:
+                    raise
+            else:
+                if not data:
+                    eof = True
+                else:
+                    chunks.append(data)
+    if proc.poll() is not None and (eof or not select.select([master], [], [], 0.05)[0]):
+        break
+
+if proc.poll() is None:
+    proc.kill()
+    proc.wait()
+    os.close(master)
+    sys.stderr.write("codex-status.sh timed out in detached-tty test\n")
+    sys.exit(1)
+
+os.close(master)
+err_text = b"".join(chunks).decode("utf-8", errors="replace")
+if proc.returncode != 0 or "/dev/tty" in err_text:
+    sys.stderr.write(f"rc={proc.returncode} err={err_text!r}\n")
+    sys.exit(1)
+PY
+  then
+    echo "codex-status.sh failed when stderr is a tty without a controlling terminal" >&2
+    exit 1
+  fi
+fi
+
 # install.sh embeds this helper as a heredoc so the standalone `curl | sh`
 # install has no sibling asset to copy. Nothing keeps the two copies in sync,
 # so an edit to one silently ships the other stale — which is exactly how the
