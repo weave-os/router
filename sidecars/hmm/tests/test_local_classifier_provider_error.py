@@ -26,6 +26,7 @@ from hmm_sidecar.classifier_package.gemini_embeddings import (
     EmbeddingError as PackageEmbeddingError,
 )
 from hmm_sidecar.embeddings import EmbeddingError as SidecarEmbeddingError
+from hmm_sidecar.embeddings import validate_vectors
 from hmm_sidecar.local_classifier_resolver import resolve_local_classifier_resolver
 
 
@@ -162,6 +163,7 @@ def test_v5_classify_maps_embedding_provider_error_to_503(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     exc: Exception,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     client, selection_id, release_id = _make_resolver_client(
         tmp_path, monkeypatch, _failing_runtime(exc)
@@ -173,6 +175,8 @@ def test_v5_classify_maps_embedding_provider_error_to_503(
         )
     assert response.status_code == 503
     assert response.json() == {"error": ClassifierErrorCode.UNAVAILABLE}
+    assert "classifier embedding provider failed" in caplog.text
+    assert str(exc) not in caplog.text
 
 
 def test_v5_classify_preserves_422_for_value_error(
@@ -256,12 +260,13 @@ def test_v5_classify_forwards_sanitized_json_payload_and_session_id(
         [True, 0.5],
         [float("nan"), 0.5],
         [float("inf"), 0.5],
+        [10**400, 0.5],
     ],
 )
 def test_openai_compatible_validate_vector_rejects_non_numeric_and_non_finite(
     bad_vector: list[Any],
 ) -> None:
-    with pytest.raises(PackageEmbeddingError, match="non-finite"):
+    with pytest.raises(PackageEmbeddingError, match="non-numeric or non-finite"):
         openai_compatible_embeddings._validate_vector(bad_vector, expected_dim=2)
 
 
@@ -272,6 +277,7 @@ def test_openai_compatible_validate_vector_rejects_non_numeric_and_non_finite(
         [True, 0.5],
         [float("nan"), 0.5],
         [float("inf"), 0.5],
+        [10**400, 0.5],
     ],
 )
 async def test_gemini_embed_one_rejects_non_numeric_and_non_finite(
@@ -282,7 +288,7 @@ async def test_gemini_embed_one_rejects_non_numeric_and_non_finite(
             return SimpleNamespace(embeddings=[SimpleNamespace(values=bad_values)])
 
     fake_client = SimpleNamespace(aio=SimpleNamespace(models=FakeModels()))
-    with pytest.raises(PackageEmbeddingError, match="non-finite"):
+    with pytest.raises(PackageEmbeddingError, match="non-numeric or non-finite"):
         await gemini_embeddings._embed_one(
             fake_client,
             model="gemini-embedding-2-preview",
@@ -340,3 +346,24 @@ def test_legacy_route_maps_embedding_error_to_503_and_value_error_to_422(
         resp_422 = client.post("/route", json=payload)
     assert resp_422.status_code == 422
     assert resp_422.json() == {"error": "route request rejected"}
+
+
+@pytest.mark.parametrize("operation", ["route", "preview"])
+@pytest.mark.parametrize(
+    "bad_value", ["invalid", {}, pytest.param(10**400, id="overflow")]
+)
+def test_legacy_vector_conversion_failures_are_retryable(
+    monkeypatch: pytest.MonkeyPatch, operation: str, bad_value: Any
+) -> None:
+    class MalformedResponsePolicy:
+        async def classify_with_timings(self, payload: dict[str, Any]) -> Any:
+            return validate_vectors([[bad_value]], expected_count=1, dimensions=1)
+
+    monkeypatch.setattr(api_module, "_policy_for", lambda _: MalformedResponsePolicy())
+    payload = {"schema_version": api_module.SCHEMA_VERSION, "prompt_text": "hello"}
+    if operation == "preview":
+        payload["execution_mode"] = "preview"
+    with TestClient(api_module.app) as client:
+        response = client.post(f"/{operation}", json=payload)
+    assert response.status_code == 503
+    assert response.json() == {"error": f"{operation} failed: EmbeddingError"}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 from pathlib import Path
 from typing import Literal
 
@@ -32,6 +33,8 @@ from hmm_sidecar.classifier_release import (
 from hmm_sidecar.embeddings import EmbeddingError as SidecarEmbeddingError
 from hmm_sidecar.package_policy import PackagePolicy
 from hmm_sidecar.schemas import FrozenModel
+
+log = logging.getLogger(__name__)
 
 MAX_LOCAL_MANIFEST_BYTES = 1 << 20
 
@@ -72,6 +75,10 @@ class LocalPackageClassifierRuntime:
                 session_id=session_id,
             )
         except (PackageEmbeddingError, SidecarEmbeddingError) as error:
+            # Provider exception messages can contain request data.
+            log.error(
+                "classifier embedding provider failed (%s)", type(error).__module__
+            )
             raise ClassifierVariantUnavailable(
                 "classifier embedding provider failed"
             ) from error

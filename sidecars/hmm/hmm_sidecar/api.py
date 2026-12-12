@@ -16,7 +16,6 @@ from . import SCHEMA_VERSION
 from .artifacts import ArtifactRegistry, FrozenArtifacts, resolve_artifact_registry
 from .embeddings import (
     Embedder,
-    EmbeddingError,
     build_embedder,
     verify_embedding_contract,
 )
