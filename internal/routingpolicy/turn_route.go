@@ -77,8 +77,8 @@ type TurnRoute struct {
 	SessionDemotedModels        []string
 	ObservedOverflowModels      []string
 	SessionCooldownModels       map[string]time.Time
-	CooldownProbeReleases       []func()
-	OverloadProbe               *breaker.Probe
+	CooldownProbeReleases       []func()       `json:"-"`
+	OverloadProbe               *breaker.Probe `json:"-"`
 	CooldownProbes              map[string]time.Time
 	CooldownProbeDeniedModels   []string
 	SessionStrikeReadmitModels  []string
