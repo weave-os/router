@@ -56,6 +56,26 @@ func TestStreamCostWriterPassesThroughJSONErrorEnvelope(t *testing.T) {
 	require.Contains(t, rec.Body.String(), "upstream unavailable")
 }
 
+func TestStreamCostWriterPassesThroughChunkedJSON(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writer := newStreamCostWriter(rec)
+	writer.WriteHeader(http.StatusBadGateway)
+
+	chunks := []string{
+		`{"type":"error",`,
+		`"error":{"type":"api_error",`,
+		`"message":"upstream unavailable"}}`,
+	}
+	for _, chunk := range chunks {
+		n, err := writer.Write([]byte(chunk))
+		require.NoError(t, err)
+		require.Equal(t, len(chunk), n)
+	}
+
+	require.Equal(t, http.StatusBadGateway, rec.Code)
+	require.Equal(t, `{"type":"error","error":{"type":"api_error","message":"upstream unavailable"}}`, rec.Body.String())
+}
+
 func TestResponseCostBufferFlushesAfterHeaders(t *testing.T) {
 	rec := httptest.NewRecorder()
 	buffer := newResponseCostBuffer(rec)
