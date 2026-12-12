@@ -394,10 +394,6 @@ func TestClientSelectedModelRoutesWhenNotServableAsIs(t *testing.T) {
 			RequestedModel:   catalog.ModelIDClaudeSonnet46.String(),
 			GatewayProviders: map[string]struct{}{providers.ProviderAnthropicGateway: {}},
 		}},
-		{name: "unknown model", request: router.Request{
-			RequestedModel:   "claude-not-a-model",
-			EnabledProviders: map[string]struct{}{providers.ProviderAnthropic: {}},
-		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			routerSpy := &blindExperimentRouterSpy{decision: routed}
@@ -411,6 +407,21 @@ func TestClientSelectedModelRoutesWhenNotServableAsIs(t *testing.T) {
 			assert.Equal(t, 1, routerSpy.routeCalls)
 		})
 	}
+}
+
+func TestClientSelectedUnknownModelReturnsErrorNotSilentRoute(t *testing.T) {
+	routerSpy := &blindExperimentRouterSpy{err: errors.New("router must not be called for an unknown model")}
+	service := withHMMPorts(NewService(routerSpy, dispatch.NewClients(nil), nil, newStubPinStore(), false, providers.ProviderAnthropic, catalog.ModelIDClaudeHaiku45.String(), nil))
+	envelope, err := translate.ParseAnthropic([]byte(`{"model":"claude-not-a-model","messages":[{"role":"user","content":"hello"}]}`))
+	require.NoError(t, err)
+
+	_, err = service.runTurnLoop(auth.WithClientModelPassthrough(context.Background()), envelope, envelope.RoutingFeatures(), testTurnRequest(auth.WithClientModelPassthrough(context.Background()), "api-key", uuid.New()), "", http.Header{}, router.Request{
+		RequestedModel:   "claude-not-a-model",
+		EnabledProviders: map[string]struct{}{providers.ProviderAnthropic: {}},
+	})
+
+	var unknown *PassthroughModelUnknownError
+	require.ErrorAs(t, err, &unknown, "an unknown model name must return a 400-class error through the full turn loop, not route silently")
 }
 
 func TestClientSelectedModelKeepsPolicyPassthroughStrict(t *testing.T) {
