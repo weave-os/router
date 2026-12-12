@@ -59,9 +59,14 @@ else
 fi
 packed_version="$(node -p "require('$root/package.json').version")"
 expected="@weave-os/router $packed_version"
-pack_commit="$(git -C "$npm_dir" rev-parse --short HEAD 2>/dev/null || true)"
-pack_date="$(git -C "$npm_dir" show -s --format=%cs HEAD 2>/dev/null || true)"
-[ -n "$pack_commit" ] && [ -n "$pack_date" ] && expected="$expected ($pack_commit $pack_date)"
+# The prepack hook only stamps when git tracks the installer at its canonical
+# path, so mirror that ownership guard: an enclosing host repo that does not own
+# install/npm/package.json must not be read as the packed revision.
+if [ "$(git -C "$npm_dir" ls-files --error-unmatch --full-name -- package.json 2>/dev/null)" = "install/npm/package.json" ]; then
+  pack_commit="$(git -C "$npm_dir" rev-parse --short HEAD 2>/dev/null || true)"
+  pack_date="$(git -C "$npm_dir" show -s --format=%cs HEAD 2>/dev/null || true)"
+  [ -n "$pack_commit" ] && [ -n "$pack_date" ] && expected="$expected ($pack_commit $pack_date)"
+fi
 check "the packed entrypoint reports the source revision when known" \
   "$expected" "$(node "$root/bin.js" --version)"
 

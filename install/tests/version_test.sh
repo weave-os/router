@@ -103,13 +103,20 @@ host_out="$(cd "$host" && env -u WEAVE_ROUTER_NPM_VERSION -u WEAVE_ROUTER_NPM_CO
 check "a copy inside a host project reports neither its version nor its git" \
   "@weave-os/router unknown" "$host_out"
 
-# Even when GIT_DIR/GIT_WORK_TREE point at a foreign checkout, a copy that the
-# repo does not own must not report that checkout's HEAD (the canonical-path
-# guard). Pin it: the pointed-at repo resolves, but the stamp still drops.
+# Even when GIT_DIR/GIT_WORK_TREE point at a *foreign* checkout that genuinely
+# owns install/npm/package.json (so a path-only guard would accept it), the copy
+# in $host tracks install.sh at a different path, so the canonical-path guard
+# must still drop the stamp — not report the foreign repo's HEAD.
+foreign="$work/foreign"
+mkdir -p "$foreign/install/npm"
+printf '{"name":"@weave-os/router","version":"0.0.1"}\n' >"$foreign/install/npm/package.json"
+git -C "$foreign" init -q
+git -C "$foreign" add install/npm/package.json
+git -C "$foreign" -c user.email=t@t -c user.name=t commit -qm foreign
 contaminated_out="$(cd "$host" && env -u WEAVE_ROUTER_NPM_VERSION -u WEAVE_ROUTER_NPM_COMMIT -u WEAVE_ROUTER_NPM_BUILT \
-  GIT_DIR="$host/.git" GIT_WORK_TREE="$host" HOME="$work/hosthome" NO_COLOR=1 \
+  GIT_DIR="$foreign/.git" GIT_WORK_TREE="$foreign" HOME="$work/hosthome" NO_COLOR=1 \
   bash install.sh --version </dev/null 2>/dev/null)" || contaminated_out=""
-check "a contaminated GIT_DIR still yields no foreign stamp" \
+check "a foreign GIT_DIR pointing at a canonical-path repo still yields no stamp" \
   "@weave-os/router unknown" "$contaminated_out"
 
 # An inherited GIT_CEILING_DIRECTORIES between the script and the repo root must

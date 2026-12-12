@@ -65,7 +65,9 @@ function fromGit() {
   // node_modules/, or an extracted tarball inside another repo, can be tracked
   // at a different path, and would then report that repo's HEAD as this build's
   // revision. --full-name pins the path so only the real source checkout counts.
-  if (gitRun(["ls-files", "--error-unmatch", "--full-name", "--", "version.js"]) !== "install/npm/version.js") return {};
+  // Ask about package.json (not version.js) so the guard is byte-for-byte the
+  // same path install.sh's installer_repo_owns and copy-installer.js check.
+  if (gitRun(["ls-files", "--error-unmatch", "--full-name", "--", "package.json"]) !== "install/npm/package.json") return {};
   return { commit: gitRun(["rev-parse", "--short", "HEAD"]), builtAt: gitRun(["show", "-s", "--format=%cs", "HEAD"]) };
 }
 
