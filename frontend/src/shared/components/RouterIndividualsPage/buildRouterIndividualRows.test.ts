@@ -17,6 +17,7 @@ function makeIndividual(id: string, usage: Partial<RouterIndividualUsage>): Rout
       cost: 0,
       costActivity: [],
       inputTokens: 0,
+      promptTokens: 0,
       outputTokens: 0,
       passthroughRequestActivity: [],
       passthroughRequests: 0,
@@ -28,9 +29,20 @@ function makeIndividual(id: string, usage: Partial<RouterIndividualUsage>): Rout
 }
 
 describe("cacheReadShare", () => {
+  it("does not add cache reads to an already inclusive prompt", () => {
+    const usage = {
+      inputTokens: 100,
+      cacheReadTokens: 60,
+      cacheCreationTokens: 0,
+      promptTokens: 100,
+    };
+    expect(cacheReadShare(usage)).toBe(0.6);
+  });
+
   it("includes cache writes in input and excludes output", () => {
     const usage = {
       inputTokens: 30,
+      promptTokens: 100,
       cacheReadTokens: 60,
       cacheCreationTokens: 10,
       outputTokens: 900,
@@ -39,10 +51,11 @@ describe("cacheReadShare", () => {
   });
 
   it("distinguishes zero reuse from no input", () => {
-    const empty = { inputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0 };
+    const empty = { promptTokens: 0, cacheReadTokens: 0 };
     expect(cacheReadShare(empty)).toBeNull();
-    expect(cacheReadShare({ ...empty, inputTokens: 10 })).toBe(0);
-    expect(cacheReadShare({ ...empty, cacheReadTokens: 10 })).toBe(1);
+    expect(cacheReadShare({ cacheReadTokens: 10 })).toBeNull();
+    expect(cacheReadShare({ ...empty, promptTokens: 10 })).toBe(0);
+    expect(cacheReadShare({ promptTokens: 10, cacheReadTokens: 10 })).toBe(1);
   });
 
   it("computes group row share from summed token totals across unequal row sizes", () => {
@@ -52,6 +65,7 @@ describe("cacheReadShare", () => {
       [
         makeIndividual("routed-large", {
           inputTokens: 200,
+          promptTokens: 800,
           cacheReadTokens: 600,
           cacheCreationTokens: 0,
           outputTokens: 500,
@@ -59,6 +73,7 @@ describe("cacheReadShare", () => {
         }),
         makeIndividual("routed-small", {
           inputTokens: 100,
+          promptTokens: 200,
           cacheReadTokens: 0,
           cacheCreationTokens: 100,
           outputTokens: 50,

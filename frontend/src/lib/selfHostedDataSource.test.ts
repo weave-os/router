@@ -60,6 +60,7 @@ test("individuals read /admin/v1/metrics/individuals and map activity to points"
             email: "ada@example.com",
             id: "ada",
             input_tokens: 10,
+            prompt_tokens: 10,
             last_request_at: null,
             linked: true,
             models: [],
@@ -81,6 +82,7 @@ test("individuals read /admin/v1/metrics/individuals and map activity to points"
   });
 
   expect(String(fetchMock.mock.calls[0][0])).toContain("/metrics/individuals?");
+  expect(person.usage.promptTokens).toBe(10);
   expect(person.name).toBe("ada@example.com");
   expect(person.modelMix).toBeNull();
   expect(person.usage.requestActivity).toEqual([{ x: 1, y: 3 }]);

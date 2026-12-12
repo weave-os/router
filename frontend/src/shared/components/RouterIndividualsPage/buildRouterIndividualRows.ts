@@ -16,6 +16,7 @@ import {
 const EMPTY_USAGE: RouterIndividualUsage = {
   cacheCreationTokens: 0,
   cacheReadTokens: 0,
+  promptTokens: 0,
   cost: 0,
   costActivity: [],
   inputTokens: 0,
@@ -43,12 +44,10 @@ const RANKED_FIELD: Readonly<Record<RouterRankedMetric, "cost" | "requests">> = 
 };
 
 export function cacheReadShare({
-  inputTokens,
-  cacheCreationTokens,
+  promptTokens,
   cacheReadTokens,
-}: Pick<RouterIndividualUsage, "inputTokens" | "cacheCreationTokens" | "cacheReadTokens">) {
-  const input = inputTokens + cacheCreationTokens + cacheReadTokens;
-  return input > 0 ? cacheReadTokens / input : null;
+}: Pick<RouterIndividualUsage, "promptTokens" | "cacheReadTokens">) {
+  return promptTokens != null && promptTokens > 0 ? cacheReadTokens / promptTokens : null;
 }
 
 export function totalTokens(usage: RouterIndividualUsage): number {
@@ -68,6 +67,10 @@ function sumSeries(series: readonly (readonly RouterActivityPoint[])[]) {
 function sumUsage(rows: readonly RouterIndividualRow[]): RouterIndividualUsage {
   const totalUsage = { ...EMPTY_USAGE };
   for (const { usage } of rows) {
+    totalUsage.promptTokens =
+      totalUsage.promptTokens == null || usage.promptTokens == null
+        ? null
+        : totalUsage.promptTokens + usage.promptTokens;
     for (const field of TOTAL_FIELDS) totalUsage[field] += usage[field];
   }
   for (const field of SERIES_FIELDS) {
