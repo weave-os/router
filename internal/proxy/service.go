@@ -1110,7 +1110,7 @@ func (s *Service) emitBilling(ctx context.Context, requestID, externalID, reques
 		Pricing:            actPricing,
 		UsageModifiers:     usageMods,
 		HasOverride:        hasOverride,
-		SubscriptionServed: routeRes.UsageBypass || credentials.ServedOnSubscription(ctx),
+		SubscriptionServed: credentials.ServedOnSubscription(ctx),
 		ByokServed:         credentials.ServedOnBYOK(ctx),
 		APIKeyID:           apiKeyID,
 		RouterUserID:       auth.UserIDFrom(ctx),
