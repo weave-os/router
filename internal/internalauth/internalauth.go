@@ -170,6 +170,9 @@ func decodeWire(raw string) (wireConfig, error) {
 	if strings.TrimSpace(raw) == "" {
 		return wire, nil
 	}
+	if !strings.HasPrefix(strings.TrimSpace(raw), "{") {
+		return wireConfig{}, errors.New("ROUTER_INTERNAL_CALLERS must be a JSON object")
+	}
 	decoder := json.NewDecoder(strings.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&wire); err != nil {

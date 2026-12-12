@@ -161,6 +161,9 @@ var ErrSubscriptionEnrollmentMembershipNotFound = errors.New("subscriber is not 
 
 func (s *Service) SubscriberEnrollmentOwner(ctx context.Context, subscriberID string) (SubscriptionOwner, error) {
 	caller, hasCaller := internalauth.CallerFromContext(ctx)
+	if hasCaller && !caller.Scope.Admin && caller.Scope.SubscriberID == "" && caller.Scope.InstallationID == "" {
+		return SubscriptionOwner{}, internalauth.ErrTenantScopeRejected
+	}
 	if hasCaller && caller.Scope.SubscriberID != "" {
 		if err := internalauth.AuthorizeSubscriber(ctx, subscriberID); err != nil {
 			return SubscriptionOwner{}, err

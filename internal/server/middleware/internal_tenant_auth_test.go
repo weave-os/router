@@ -231,3 +231,10 @@ func TestInternalTenantScopeRejectsOversizedBody(t *testing.T) {
 	rec := request(t, engine, tenantAToken, http.MethodPost, "/internal/v1/session-issuers", body, nil)
 	assert.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
 }
+
+func TestInternalTenantScopeRejectsExactDuplicateJSONKeys(t *testing.T) {
+	engine := internalAuthEngine(testInternalConfig(t), middleware.RequireInternalTenant(internalauth.InstallationJSON("installation_id")))
+	body := `{"installation_id":"` + tenantAInstallation + `","installation_id":"` + tenantAInstallation + `"}`
+	rec := request(t, engine, tenantAToken, http.MethodPost, "/internal/v1/session-issuers", body, nil)
+	assert.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+}

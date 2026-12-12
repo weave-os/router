@@ -25,3 +25,10 @@ func TestServiceMethodsRejectCrossTenantCallerScope(t *testing.T) {
 	_, err = svc.ListSubscriptionAccounts(ctx, auth.SubscriptionOwner{SubscriberID: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"})
 	require.ErrorIs(t, err, internalauth.ErrTenantScopeRejected)
 }
+
+func TestServiceRejectsOrganizationOnlyCallerForSubscriptionOwner(t *testing.T) {
+	svc := auth.NewService(nil, nil, nil, nil, auth.NoOpAPIKeyCache{}, nil, time.Now)
+	ctx := internalauth.WithCaller(context.Background(), internalauth.Caller{Scope: internalauth.Scope{OrganizationID: "org-a"}})
+	_, err := svc.SubscriberEnrollmentOwner(ctx, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+	require.ErrorIs(t, err, internalauth.ErrTenantScopeRejected)
+}

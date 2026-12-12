@@ -79,6 +79,7 @@ credential only for the global operations listed above. Rotate credentials by
 adding the new token alongside the old one, switching callers, then removing
 the old token.
 
-Internal routes are mounted and the self-hosted dashboard is disabled when any
-internal caller credential is configured; see
-[`CONFIGURATION.md`](CONFIGURATION.md).
+By default, internal routes are mounted and the self-hosted dashboard is
+disabled when any internal caller credential is configured. An explicit
+`ROUTER_UI_ENABLED=true|false` overrides the dashboard default; see
+[`CONFIGURATION.md`](CONFIGURATION.md) for the full reference.

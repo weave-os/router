@@ -136,30 +136,59 @@ func internalFieldValue(c *gin.Context, field internalauth.Field) string {
 			return ""
 		}
 		c.Request.Body = io.NopCloser(bytes.NewReader(body))
-		var values map[string]json.RawMessage
-		if json.Unmarshal(body, &values) != nil {
-			return ""
-		}
-		var raw json.RawMessage
-		var matched bool
-		for key, value := range values {
-			if !strings.EqualFold(key, field.Key) {
-				continue
-			}
-			if matched {
-				return ""
-			}
-			raw, matched = value, true
-		}
-		if !matched {
-			return ""
-		}
-		var value string
-		if json.Unmarshal(raw, &value) != nil {
-			return ""
-		}
-		return strings.TrimSpace(value)
+		return internalJSONField(body, field.Key)
 	default:
 		return ""
 	}
+}
+
+func internalJSONField(body []byte, key string) string {
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	opening, err := decoder.Token()
+	if err != nil || opening != json.Delim('{') {
+		return ""
+	}
+	raw, found := scanInternalJSONMembers(decoder, key)
+	if !found {
+		return ""
+	}
+	closing, err := decoder.Token()
+	if err != nil || closing != json.Delim('}') {
+		return ""
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return ""
+	}
+	var value string
+	if json.Unmarshal(raw, &value) != nil {
+		return ""
+	}
+	return strings.TrimSpace(value)
+}
+
+func scanInternalJSONMembers(decoder *json.Decoder, key string) (json.RawMessage, bool) {
+	var raw json.RawMessage
+	var matched bool
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err != nil {
+			return nil, false
+		}
+		fieldKey, ok := token.(string)
+		if !ok {
+			return nil, false
+		}
+		var value json.RawMessage
+		if decoder.Decode(&value) != nil {
+			return nil, false
+		}
+		if !strings.EqualFold(fieldKey, key) {
+			continue
+		}
+		if matched {
+			return nil, false
+		}
+		raw, matched = value, true
+	}
+	return raw, matched
 }

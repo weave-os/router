@@ -172,7 +172,9 @@ func (foreignInstallationSubscriptions) SubscriberEnrollmentOwner(_ context.Cont
 }
 
 func TestInternalSubscriptionScopeRejectsForeignInstallation(t *testing.T) {
-	raw := `{"scoped":[{"name":"tenant-a","token":"` + tenantAToken + `","installation_id":"` + tenantAInstallationID + `","subscriber_id":"` + tenantASubscriberID + `"}]}`
+	encodedToken, err := json.Marshal(tenantAToken)
+	require.NoError(t, err)
+	raw := `{"scoped":[{"name":"tenant-a","token":` + string(encodedToken) + `,"installation_id":"` + tenantAInstallationID + `","subscriber_id":"` + tenantASubscriberID + `"}]}`
 	cfg, err := internalauth.Parse(raw, "", "", "")
 	require.NoError(t, err)
 	svc := auth.NewService(nil, nil, nil, nil, auth.NoOpAPIKeyCache{}, nil, time.Now).

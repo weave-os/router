@@ -35,6 +35,9 @@ func TestAuthorizeHelpers(t *testing.T) {
 func TestParseRejectsInvalidConfiguration(t *testing.T) {
 	for name, raw := range map[string]string{
 		"unknown field":     `{"unknown":true}`,
+		"null document":     `null`,
+		"array document":    `[]`,
+		"scalar document":   `123`,
 		"duplicate token":   `{"scoped":[{"token":"t","installation_id":"11111111-1111-1111-1111-111111111111"},{"token":"t","subscriber_id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"}]}`,
 		"empty token":       `{"scoped":[{"token":"","installation_id":"11111111-1111-1111-1111-111111111111"}]}`,
 		"no tenant binding": `{"scoped":[{"token":"t"}]}`,
