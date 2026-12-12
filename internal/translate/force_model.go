@@ -48,15 +48,11 @@ func (e *RequestEnvelope) extractLeadingCommand(parse func(text string) (found b
 }
 
 func isTrailingSkillMetadata(msgs []gjson.Result, i int) bool {
-	return isSkillAttachment(msgs, i) || isAvailableSkillsAttachment(msgs, i)
+	return isSkillAttachment(msgs, i) || isTrailingUserTagBlock(msgs, i, "<available_skills>", "</available_skills>")
 }
 
 func isSkillAttachment(msgs []gjson.Result, i int) bool {
 	return isTrailingUserTagBlock(msgs, i, "<skill>", "</skill>")
-}
-
-func isAvailableSkillsAttachment(msgs []gjson.Result, i int) bool {
-	return isTrailingUserTagBlock(msgs, i, "<available_skills>", "</available_skills>")
 }
 
 func isTrailingUserTagBlock(msgs []gjson.Result, i int, openTag, closeTag string) bool {
