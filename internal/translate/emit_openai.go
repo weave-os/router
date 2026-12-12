@@ -21,59 +21,6 @@ func hasNonEmptyTools(body []byte) bool {
 	return tools.Exists() && tools.IsArray() && tools.Get("#").Int() > 0
 }
 
-func (e *RequestEnvelope) PrepareOpenAI(in http.Header, opts EmitOptions) (providers.PreparedRequest, error) {
-	if e.format == FormatGemini {
-		chat, err := e.openAIChatEnvelopeFromGemini()
-		if err != nil {
-			return providers.PreparedRequest{}, err
-		}
-		return chat.PrepareOpenAI(in, opts)
-	}
-	e, err := e.withRouterSystemAppends(opts)
-	if err != nil {
-		return providers.PreparedRequest{}, err
-	}
-	e, err = e.withUnambiguousReadPrefixes()
-	if err != nil {
-		return providers.PreparedRequest{}, err
-	}
-	var body []byte
-	var stats providers.RequestMutationStats
-	var toolNames map[string]string
-	switch e.format {
-	case FormatOpenAI:
-		body, err = e.buildOpenAIFromOpenAI(opts)
-	case FormatAnthropic:
-		body, stats, err = e.buildOpenAIFromAnthropic(opts)
-		toolNames = openAIToolNameAliases(e.body, anthropicRequestToolNamePaths)
-	default:
-		return providers.PreparedRequest{}, fmt.Errorf("unsupported source format for OpenAI emit: %d", e.format)
-	}
-	if err != nil {
-		return providers.PreparedRequest{}, err
-	}
-	body, err = ensureOpenAIToolParameters(body)
-	if err != nil {
-		return providers.PreparedRequest{}, err
-	}
-	if toolTurnNeedsExplicitEffortNone(opts, hasNonEmptyTools(body)) {
-		body, err = sjson.SetBytes(body, "reasoning_effort", "none")
-		if err != nil {
-			return providers.PreparedRequest{}, fmt.Errorf("set reasoning_effort none: %w", err)
-		}
-	}
-	headers := make(http.Header)
-	body, err = applySessionAffinity(body, headers, opts)
-	if err != nil {
-		return providers.PreparedRequest{}, err
-	}
-	body, err = ApplyOpenAIFastMode(body, opts)
-	if err != nil {
-		return providers.PreparedRequest{}, err
-	}
-	return providers.PreparedRequest{Body: body, Headers: headers, Stats: stats, ResponseToolNames: toolNames}, nil
-}
-
 func applySessionAffinity(body []byte, headers http.Header, opts EmitOptions) ([]byte, error) {
 	switch opts.TargetProvider {
 	case providers.ProviderOpenRouter:
