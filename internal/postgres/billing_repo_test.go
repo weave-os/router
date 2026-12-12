@@ -7,6 +7,7 @@ import (
 	"weave-os/router/internal/billing"
 	"weave-os/router/internal/postgres"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -45,6 +46,74 @@ func TestMalformedSpendIDsEnforceNoCapWithoutError(t *testing.T) {
 	assert.Nil(t, limit)
 	assert.Zero(t, spent)
 	assert.Zero(t, granted)
+}
+
+func TestDebitDoesNotMoveAnotherOrgsKeySpend(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	tx, err := pool.Begin(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback(ctx) })
+
+	const (
+		orgA = "tenant-scope-org-a"
+		orgB = "tenant-scope-org-b"
+	)
+	instA, instB := uuid.New(), uuid.New()
+	keyB := uuid.New()
+	_, err = tx.Exec(ctx, `
+		INSERT INTO router.model_router_installations (id, external_id, name) VALUES
+			($1, $3, 'tenant-a'),
+			($2, $4, 'tenant-b')`, instA, instB, orgA, orgB)
+	require.NoError(t, err)
+	_, err = tx.Exec(ctx, `
+		INSERT INTO router.organization_credit_balance (organization_id, balance_usd_micros)
+		VALUES ($1, 1000000)`, orgA)
+	require.NoError(t, err)
+	_, err = tx.Exec(ctx, `
+		INSERT INTO router.model_router_api_keys
+			(id, installation_id, external_id, key_prefix, key_hash, key_suffix, scope)
+		VALUES ($1, $2, 'ext', 'rk_tenant', 'hash-tenant-scope', '0000', 'routing')`, keyB, instB)
+	require.NoError(t, err)
+
+	repo := postgres.NewBillingRepo(tx)
+	balance, err := repo.DebitInference(ctx, billing.DebitParams{
+		OrganizationID: orgA,
+		APIKeyID:       keyB.String(),
+		DeltaUsdMicros: -500_000,
+		EntryType:      billing.EntryTypeInference,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(500_000), balance, "org A pays for its own debit")
+
+	spent, _, found, err := repo.GetAPIKeySpend(ctx, keyB.String())
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Zero(t, spent, "org B's key spend must not move on org A's debit")
+
+	keyA := uuid.New()
+	_, err = tx.Exec(ctx, `
+		INSERT INTO router.model_router_api_keys
+			(id, installation_id, external_id, key_prefix, key_hash, key_suffix, scope)
+		VALUES ($1, $2, 'ext-a', 'rk_tenant_a', 'hash-tenant-scope-a', '0001', 'routing')`, keyA, instA)
+	require.NoError(t, err)
+	_, err = repo.DebitInference(ctx, billing.DebitParams{
+		OrganizationID: orgA,
+		APIKeyID:       keyA.String(),
+		DeltaUsdMicros: -200_000,
+		EntryType:      billing.EntryTypeInference,
+	})
+	require.NoError(t, err)
+
+	spent, _, found, err = repo.GetAPIKeySpend(ctx, keyA.String())
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, int64(200_000), spent, "org A's own key spend still moves")
+
+	spent, _, found, err = repo.GetAPIKeySpend(ctx, keyB.String())
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Zero(t, spent, "org B's key spend must not move on org A's debit")
 }
 
 func TestMissingSpendGrantsFailsUserGateClosedWithoutDisablingBilling(t *testing.T) {

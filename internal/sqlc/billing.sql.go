@@ -127,9 +127,15 @@ key_spend AS (
     -- (the debit no-ops and the app sees ErrBalanceRowMissing) we must NOT bump
     -- the key's lifetime spend, or a capped key could trip its cap with no
     -- matching ledger debit.
-    UPDATE router.model_router_api_keys
-    SET spent_usd_micros = spent_usd_micros - $1::bigint
-    WHERE id = $10::uuid
+    -- Also gated on the key's installation belonging to the organization being
+    -- debited: a mismatched api_key_id must not move another tenant's key
+    -- spend. organization_id is the installation's external_id.
+    UPDATE router.model_router_api_keys k
+    SET spent_usd_micros = k.spent_usd_micros - $1::bigint
+    FROM router.model_router_installations i
+    WHERE k.id = $10::uuid
+      AND i.id = k.installation_id
+      AND i.external_id = $2::varchar
       AND EXISTS (SELECT 1 FROM updated)
 ),
 delegated_spend AS (
@@ -149,8 +155,10 @@ delegated_spend AS (
       AND $10::uuid IS NOT NULL
       AND EXISTS (SELECT 1 FROM updated)
       AND EXISTS (
-          SELECT 1 FROM router.model_router_api_keys
-          WHERE id = $10::uuid
+          SELECT 1 FROM router.model_router_api_keys k
+          JOIN router.model_router_installations i ON i.id = k.installation_id
+          WHERE k.id = $10::uuid
+            AND i.external_id = $2::varchar
       )
     ON CONFLICT (issuer_key_id, scope_kind, scope_id) DO UPDATE
     SET spent_usd_micros = router.delegated_token_spend.spent_usd_micros + EXCLUDED.spent_usd_micros,
@@ -172,8 +180,10 @@ user_month_spend AS (
     WHERE $13::uuid IS NOT NULL
       AND EXISTS (SELECT 1 FROM updated)
       AND EXISTS (
-          SELECT 1 FROM router.model_router_users
-          WHERE id = $13::uuid
+          SELECT 1 FROM router.model_router_users u
+          JOIN router.model_router_installations i ON i.id = u.installation_id
+          WHERE u.id = $13::uuid
+            AND i.external_id = $2::varchar
       )
     ON CONFLICT (router_user_id, month) DO UPDATE
     SET spent_usd_micros = router.model_router_user_monthly_spend.spent_usd_micros + EXCLUDED.spent_usd_micros,
@@ -312,9 +322,15 @@ type DebitOrgCreditsParams struct {
 //	    -- (the debit no-ops and the app sees ErrBalanceRowMissing) we must NOT bump
 //	    -- the key's lifetime spend, or a capped key could trip its cap with no
 //	    -- matching ledger debit.
-//	    UPDATE router.model_router_api_keys
-//	    SET spent_usd_micros = spent_usd_micros - $1::bigint
-//	    WHERE id = $10::uuid
+//	    -- Also gated on the key's installation belonging to the organization being
+//	    -- debited: a mismatched api_key_id must not move another tenant's key
+//	    -- spend. organization_id is the installation's external_id.
+//	    UPDATE router.model_router_api_keys k
+//	    SET spent_usd_micros = k.spent_usd_micros - $1::bigint
+//	    FROM router.model_router_installations i
+//	    WHERE k.id = $10::uuid
+//	      AND i.id = k.installation_id
+//	      AND i.external_id = $2::varchar
 //	      AND EXISTS (SELECT 1 FROM updated)
 //	),
 //	delegated_spend AS (
@@ -334,8 +350,10 @@ type DebitOrgCreditsParams struct {
 //	      AND $10::uuid IS NOT NULL
 //	      AND EXISTS (SELECT 1 FROM updated)
 //	      AND EXISTS (
-//	          SELECT 1 FROM router.model_router_api_keys
-//	          WHERE id = $10::uuid
+//	          SELECT 1 FROM router.model_router_api_keys k
+//	          JOIN router.model_router_installations i ON i.id = k.installation_id
+//	          WHERE k.id = $10::uuid
+//	            AND i.external_id = $2::varchar
 //	      )
 //	    ON CONFLICT (issuer_key_id, scope_kind, scope_id) DO UPDATE
 //	    SET spent_usd_micros = router.delegated_token_spend.spent_usd_micros + EXCLUDED.spent_usd_micros,
@@ -357,8 +375,10 @@ type DebitOrgCreditsParams struct {
 //	    WHERE $13::uuid IS NOT NULL
 //	      AND EXISTS (SELECT 1 FROM updated)
 //	      AND EXISTS (
-//	          SELECT 1 FROM router.model_router_users
-//	          WHERE id = $13::uuid
+//	          SELECT 1 FROM router.model_router_users u
+//	          JOIN router.model_router_installations i ON i.id = u.installation_id
+//	          WHERE u.id = $13::uuid
+//	            AND i.external_id = $2::varchar
 //	      )
 //	    ON CONFLICT (router_user_id, month) DO UPDATE
 //	    SET spent_usd_micros = router.model_router_user_monthly_spend.spent_usd_micros + EXCLUDED.spent_usd_micros,
