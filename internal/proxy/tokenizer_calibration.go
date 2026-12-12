@@ -108,7 +108,7 @@ func (s *Service) excludeObservedOverflowModels(ctx context.Context, req router.
 			provider = binding.Provider
 		}
 		projected, ok := res.TokenizerCalibration.ProjectedPrompt(tokenizerFamilyFor(provider), res.ContextEstimate)
-		if !ok || projected+outputReserve <= gatewayContextWindow(cortexGateways, model, provider) {
+		if !ok || catalog.FitsContextBudget(model, projected, outputReserve, gatewayContextWindow(cortexGateways, model, provider)) {
 			continue
 		}
 		overWindow = append(overWindow, model)

@@ -154,7 +154,7 @@ func (c compactionSession) decision(ctx context.Context, sessionKey [sessionpin.
 	}
 	pin := sessionpin.Pin{Provider: binding.Provider, Model: model, Effort: effort, Reason: compactionSessionPinTier}
 	fits := req.EstimatedInputTokens <= 0 ||
-		req.EstimatedInputTokens+contextWindowOutputReserve <= gatewayContextWindow(c.cortexGateways, model, binding.Provider)
+		catalog.FitsContextBudget(model, req.EstimatedInputTokens, contextWindowOutputReserve, gatewayContextWindow(c.cortexGateways, model, binding.Provider))
 	struck := slices.Contains(strikes.disabledProviders, binding.Provider) || slices.Contains(strikes.demotedModels, model)
 	if !fits || struck || !candidates.AutomaticPinEligible(pin, req) {
 		return router.Decision{}, strikes, false

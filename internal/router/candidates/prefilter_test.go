@@ -383,3 +383,17 @@ func TestPrefilter_AdvisorOutrankingAppliesOnlyWhenRequested(t *testing.T) {
 	assert.Equal(t, []string{"claude-opus-4-8"}, applied.AdvisorOutranking)
 	assert.Contains(t, applied.Excluded, "claude-opus-4-8")
 }
+
+func TestExcludeContextOverflowModelsKeepsAnAlternativeWhenInputExceedsTheCap(t *testing.T) {
+	const limited = "gpt-6.2-sol"
+	const alternative = "claude-opus-4-8"
+	available := map[string]struct{}{limited: {}, alternative: {}}
+	enabled := map[string]struct{}{providers.ProviderOpenAI: {}, providers.ProviderAnthropic: {}}
+	excluded, overflowed := candidates.ExcludeContextOverflowModels(922_001, 0, 8_000, enabled, nil, available)
+	assert.Equal(t, []string{limited}, overflowed)
+	assert.Equal(t, map[string]struct{}{limited: {}}, excluded)
+
+	excluded, overflowed = candidates.ExcludeContextOverflowModels(922_001, 1, 8_000, enabled, nil, available)
+	assert.Empty(t, overflowed, "the translated input fits after a signature token is stripped")
+	assert.Empty(t, excluded)
+}

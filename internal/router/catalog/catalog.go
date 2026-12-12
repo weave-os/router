@@ -33,26 +33,6 @@ func (id ModelID) String() string {
 	return string(id)
 }
 
-type Model struct {
-	ID                        string
-	Source                    Source
-	Tier                      Tier
-	HMMTarget                 bool
-	CodexSubscription         bool
-	ContextWindow             int
-	MaxOutputTokens           int
-	ToolUseQuality            ToolUseQuality
-	AgenticUse                AgenticUse
-	ImageInput                ImageInput
-	CustomToolInput           CustomToolInput
-	ThinkTagReasoning         bool
-	AdvisorRank               int
-	RequiresSignedToolHistory bool
-	ForceModelOnly            bool
-	CodexSubscriptionFallback bool
-	Providers                 []ProviderBinding
-}
-
 var Models = withConcentrateBindings(append([]Model{
 	{ID: "claude-haiku-4-5", Source: SourceClosedSource, Tier: TierLow, AdvisorRank: 1, ContextWindow: 200_000, Providers: []ProviderBinding{
 		{Provider: providers.ProviderAnthropic, AcceptsCrossModelThinkingSignatures: true, Price: Pricing{InputUSDPer1M: 1.00, OutputUSDPer1M: 5.00, CacheReadMultiplier: 0.10}},
@@ -168,16 +148,16 @@ var Models = withConcentrateBindings(append([]Model{
 		{Provider: providers.ProviderOpenRouter, UpstreamID: "openai/gpt-4o", SubscriptionOverflowOnly: true, Price: Pricing{InputUSDPer1M: 2.50, OutputUSDPer1M: 10.00, CacheReadMultiplier: 0.50}},
 	}},
 
-	{ID: "gpt-5-nano", Source: SourceClosedSource, ContextWindow: 400_000, Providers: []ProviderBinding{
+	{ID: "gpt-5-nano", Source: SourceClosedSource, ContextWindow: 400_000, MaxInputTokens: 272_000, Providers: []ProviderBinding{
 		{Provider: providers.ProviderOpenAI, Price: Pricing{InputUSDPer1M: 0.10, OutputUSDPer1M: 0.40, CacheReadMultiplier: 0.10}},
 		{Provider: providers.ProviderOpenRouter, UpstreamID: "openai/gpt-5-nano", SubscriptionOverflowOnly: true, Price: Pricing{InputUSDPer1M: 0.05, OutputUSDPer1M: 0.40, CacheReadMultiplier: 0.10}},
 	}},
-	{ID: "gpt-5-mini", Source: SourceClosedSource, ContextWindow: 400_000, Providers: []ProviderBinding{
+	{ID: "gpt-5-mini", Source: SourceClosedSource, ContextWindow: 400_000, MaxInputTokens: 272_000, Providers: []ProviderBinding{
 		{Provider: providers.ProviderOpenAI, Price: Pricing{InputUSDPer1M: 0.50, OutputUSDPer1M: 2.00, CacheReadMultiplier: 0.10}, FastPrice: Pricing{InputUSDPer1M: 0.45, OutputUSDPer1M: 3.60}},
 		{Provider: providers.ProviderOpenAIGateway, Price: Pricing{InputUSDPer1M: 0.50, OutputUSDPer1M: 2.00}},
 		{Provider: providers.ProviderOpenRouter, UpstreamID: "openai/gpt-5-mini", SubscriptionOverflowOnly: true, Price: Pricing{InputUSDPer1M: 0.25, OutputUSDPer1M: 2.00, CacheReadMultiplier: 0.10}},
 	}},
-	{ID: "gpt-5", Source: SourceClosedSource, Tier: TierHigh, ContextWindow: 400_000, Providers: []ProviderBinding{
+	{ID: "gpt-5", Source: SourceClosedSource, Tier: TierHigh, ContextWindow: 400_000, MaxInputTokens: 272_000, Providers: []ProviderBinding{
 		{Provider: providers.ProviderOpenAI, Price: Pricing{InputUSDPer1M: 2.50, OutputUSDPer1M: 10.00, CacheReadMultiplier: 0.10}, FastPrice: Pricing{InputUSDPer1M: 2.50, OutputUSDPer1M: 20.00}},
 		{Provider: providers.ProviderOpenAIGateway, Price: Pricing{InputUSDPer1M: 2.50, OutputUSDPer1M: 10.00}},
 		{Provider: providers.ProviderOpenRouter, UpstreamID: "openai/gpt-5", SubscriptionOverflowOnly: true, Price: Pricing{InputUSDPer1M: 1.25, OutputUSDPer1M: 10.00, CacheReadMultiplier: 0.10}},

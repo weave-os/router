@@ -58,12 +58,11 @@ func ExcludeContextOverflowModels(est, sigSavings, outputReserve int, enabledPro
 		if _, alreadyExcluded := excluded[model]; alreadyExcluded {
 			continue
 		}
-		needed := est + outputReserve
+		input := est
 		if sigSavings > 0 && StripsAnthropicSignatures(model) {
-			needed -= sigSavings
+			input -= sigSavings
 		}
-		cw := MinContextWindow(model, enabledProviders)
-		if needed <= cw {
+		if catalog.FitsContextBudget(model, input, outputReserve, MinContextWindow(model, enabledProviders)) {
 			continue
 		}
 		if out == nil {

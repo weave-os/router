@@ -30,7 +30,7 @@ var openAIGPT6Models = []Model{
 			LongContext: &LongContextPricing{ThresholdTokens: 272_000, InputUSDPer1M: 8.00, OutputUSDPer1M: 30.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.05},
 		}},
 	}},
-	{ID: "gpt-6.2-sol", Source: SourceClosedSource, Tier: TierHigh, CodexSubscription: true, ContextWindow: 1_050_000, Providers: []ProviderBinding{
+	{ID: "gpt-6.2-sol", Source: SourceClosedSource, Tier: TierHigh, CodexSubscription: true, ContextWindow: 1_050_000, MaxInputTokens: 922_000, Providers: []ProviderBinding{
 		{Provider: providers.ProviderOpenAI, Price: Pricing{
 			InputUSDPer1M: 2.00, OutputUSDPer1M: 10.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.05,
 			LongContext: &LongContextPricing{ThresholdTokens: 272_000, InputUSDPer1M: 4.00, OutputUSDPer1M: 15.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.05},
@@ -39,24 +39,8 @@ var openAIGPT6Models = []Model{
 			LongContext: &LongContextPricing{ThresholdTokens: 272_000, InputUSDPer1M: 8.00, OutputUSDPer1M: 30.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.05},
 		}},
 	}},
-	{ID: "gpt-6.2-astra", Source: SourceClosedSource, Tier: TierHigh, ContextWindow: 1_050_000, CodexSubscriptionFallback: true, Providers: []ProviderBinding{
-		{Provider: providers.ProviderOpenAI, Price: Pricing{
-			InputUSDPer1M: 8.00, OutputUSDPer1M: 40.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.05,
-			LongContext: &LongContextPricing{ThresholdTokens: 272_000, InputUSDPer1M: 16.00, OutputUSDPer1M: 60.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.05},
-		}, FastPrice: Pricing{
-			InputUSDPer1M: 16.00, OutputUSDPer1M: 80.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.05,
-			LongContext: &LongContextPricing{ThresholdTokens: 272_000, InputUSDPer1M: 32.00, OutputUSDPer1M: 120.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.05},
-		}},
-	}},
-	{ID: "gpt-6.3-astra", Source: SourceClosedSource, Tier: TierHigh, ContextWindow: 1_050_000, CodexSubscriptionFallback: true, Providers: []ProviderBinding{
-		{Provider: providers.ProviderOpenAI, Price: Pricing{
-			InputUSDPer1M: 8.00, OutputUSDPer1M: 40.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.05,
-			LongContext: &LongContextPricing{ThresholdTokens: 272_000, InputUSDPer1M: 16.00, OutputUSDPer1M: 60.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.05},
-		}, FastPrice: Pricing{
-			InputUSDPer1M: 16.00, OutputUSDPer1M: 80.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.05,
-			LongContext: &LongContextPricing{ThresholdTokens: 272_000, InputUSDPer1M: 32.00, OutputUSDPer1M: 120.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.05},
-		}},
-	}},
+	openAIAstraModel("gpt-6.2-astra"),
+	openAIAstraModel("gpt-6.3-astra"),
 	{ID: "gpt-6.1-terra", Source: SourceClosedSource, Tier: TierMid, CodexSubscription: true, ContextWindow: 1_050_000, Providers: []ProviderBinding{
 		{Provider: providers.ProviderOpenAI, Price: Pricing{
 			InputUSDPer1M: 1.00, OutputUSDPer1M: 5.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.05,
@@ -75,4 +59,16 @@ var openAIGPT6Models = []Model{
 			LongContext: &LongContextPricing{ThresholdTokens: 272_000, InputUSDPer1M: 0.40, OutputUSDPer1M: 1.50, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.10},
 		}},
 	}},
+}
+
+func openAIAstraModel(id string) Model {
+	return Model{ID: id, Source: SourceClosedSource, Tier: TierHigh, ContextWindow: 1_050_000, MaxInputTokens: 922_000, CodexSubscriptionFallback: true, Providers: []ProviderBinding{
+		{Provider: providers.ProviderOpenAI, Price: Pricing{
+			InputUSDPer1M: 8.00, OutputUSDPer1M: 40.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.05,
+			LongContext: &LongContextPricing{ThresholdTokens: 272_000, InputUSDPer1M: 16.00, OutputUSDPer1M: 60.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.05},
+		}, FastPrice: Pricing{
+			InputUSDPer1M: 16.00, OutputUSDPer1M: 80.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.05,
+			LongContext: &LongContextPricing{ThresholdTokens: 272_000, InputUSDPer1M: 32.00, OutputUSDPer1M: 120.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.05},
+		}},
+	}}
 }
