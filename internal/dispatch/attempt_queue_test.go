@@ -117,7 +117,7 @@ func TestAsyncAttemptSinkCountsDroppedEventsWhenQueueIsFull(t *testing.T) {
 	sink.RecordAttempt(context.Background(), inference.AttemptEvent{RequestID: "req-2"})
 	sink.RecordAttempt(context.Background(), inference.AttemptEvent{RequestID: "req-3"})
 
-	assert.GreaterOrEqual(t, sink.Dropped(), int64(1))
+	assert.Equal(t, int64(1), sink.Dropped())
 }
 
 func TestAsyncAttemptSinkDropsEventsAfterShutdown(t *testing.T) {
@@ -154,7 +154,11 @@ func TestAsyncAttemptSinkShutdownDeadlineStopsTheWriter(t *testing.T) {
 	for index := range 4 {
 		sink.RecordAttempt(ctx, inference.AttemptEvent{RequestID: "req-1", AttemptIndex: index})
 	}
-	<-entered
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("attempt event never reached the telemetry sink")
+	}
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
@@ -162,4 +166,29 @@ func TestAsyncAttemptSinkShutdownDeadlineStopsTheWriter(t *testing.T) {
 
 	require.Eventually(t, func() bool { return sink.Dropped() >= 3 }, 2*time.Second, 10*time.Millisecond,
 		"the shutdown deadline must cancel the in-flight write and drop the remaining backlog")
+}
+
+func TestAsyncAttemptSinkPersistsEventRecordedWithCancelledRequestContext(t *testing.T) {
+	var mu sync.Mutex
+	var recorded []recordedAttempt
+	var innerErr error
+	sink := dispatch.NewAsyncAttemptSink(dispatch.AttemptSinkFunc(func(ctx context.Context, event inference.AttemptEvent) {
+		mu.Lock()
+		defer mu.Unlock()
+		value, _ := ctx.Value(asyncSinkKey{}).(string)
+		recorded = append(recorded, recordedAttempt{value: value, event: event})
+		innerErr = ctx.Err()
+	}), slog.Default(), 4)
+
+	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), asyncSinkKey{}, "installation-1"))
+	cancel()
+	sink.RecordAttempt(ctx, inference.AttemptEvent{RequestID: "req-1"})
+
+	require.NoError(t, sink.Shutdown(context.Background()))
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, recorded, 1)
+	assert.Equal(t, "installation-1", recorded[0].value)
+	assert.Equal(t, "req-1", recorded[0].event.RequestID)
+	assert.NoError(t, innerErr, "the queued event must outlive the cancelled request context")
 }
