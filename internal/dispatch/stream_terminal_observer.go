@@ -33,6 +33,7 @@ type StreamTerminalObserver struct {
 	state           ingress.StreamTerminalState
 	openChoices     map[int64]struct{}
 	finishedChoices map[int64]struct{}
+	chatOverflowing bool
 }
 
 func NewStreamTerminalObserver(inner http.ResponseWriter, protocol NativeStreamProtocol) *StreamTerminalObserver {
@@ -41,9 +42,17 @@ func NewStreamTerminalObserver(inner http.ResponseWriter, protocol NativeStreamP
 
 func (o *StreamTerminalObserver) Header() http.Header { return o.inner.Header() }
 
-func (o *StreamTerminalObserver) WriteHeader(status int) { o.inner.WriteHeader(status) }
+func (o *StreamTerminalObserver) WriteHeader(status int) {
+	if o.protocol == NativeStreamOpenAIChat && status >= 200 && status < 300 {
+		o.inner.Header().Del("Content-Length")
+	}
+	o.inner.WriteHeader(status)
+}
 
 func (o *StreamTerminalObserver) Write(p []byte) (int, error) {
+	if o.protocol == NativeStreamOpenAIChat {
+		return o.writeOpenAIChat(p)
+	}
 	o.state.NoteWrite(p)
 	o.buf.Write(p)
 	for {
@@ -83,7 +92,23 @@ func (o *StreamTerminalObserver) ArmReasoningProgress(mark func()) bool {
 	return arm.ArmReasoningProgress(mark)
 }
 
+func (o *StreamTerminalObserver) FlushPending() error {
+	if o.protocol != NativeStreamOpenAIChat {
+		return nil
+	}
+	return o.flushOpenAIChatTail()
+}
+
 func (o *StreamTerminalObserver) StreamErr() error {
+	if o.protocol == NativeStreamOpenAIChat {
+		if err := o.FlushPending(); err != nil {
+			return err
+		}
+		if len(o.finishedChoices) > 0 && len(o.openChoices) == 0 {
+			o.state.MarkEnded()
+		}
+		return o.state.Err()
+	}
 	if o.buf.Len() > 0 {
 		rest := o.buf.Bytes()
 		o.buf.Reset()
@@ -95,69 +120,31 @@ func (o *StreamTerminalObserver) StreamErr() error {
 			o.state.NoteFrame(rest, eventType, payload)
 		}
 	}
-	if o.protocol == NativeStreamOpenAIChat && len(o.finishedChoices) > 0 && len(o.openChoices) == 0 {
-		o.state.MarkEnded()
-	}
 	return o.state.Err()
 }
 
 func (o *StreamTerminalObserver) observeEvent(event []byte) {
 	eventType, payload := sse.ParseEvent(event)
 	o.state.NoteFrame(event, eventType, payload)
-	switch o.protocol {
-	case NativeStreamAnthropic:
-		kind := string(eventType)
-		if kind == "" {
-			kind = gjson.GetBytes(payload, "type").String()
-		}
-		switch kind {
-		case anthropicMessageStartEvent:
-			o.state.MarkStarted()
-		case anthropicMessageStopEvent, ingress.StreamErrorEvent:
-			if !gjson.ValidBytes(payload) {
-				return
-			}
-			terminal := gjson.ParseBytes(payload)
-			if terminal.IsObject() && terminal.Get("type").Str == kind {
-				o.state.MarkEnded()
-			}
-		}
-	case NativeStreamOpenAIChat:
-		if len(payload) == 0 {
-			return
-		}
-		if string(bytes.TrimSpace(payload)) == ingress.OpenAIChatDoneSentinel {
-			o.state.MarkEnded()
-			return
-		}
-		o.state.MarkStarted()
-		if upstreamErr := gjson.GetBytes(payload, "error"); upstreamErr.Exists() && upstreamErr.Type != gjson.Null {
-			o.state.MarkEnded()
-			return
-		}
-		o.observeChatChoices(payload)
+	if o.protocol != NativeStreamAnthropic {
+		return
 	}
-}
-
-func (o *StreamTerminalObserver) observeChatChoices(payload []byte) {
-	gjson.GetBytes(payload, "choices").ForEach(func(_, choice gjson.Result) bool {
-		index := choice.Get("index").Int()
-		if choice.Get("finish_reason").String() != "" {
-			if o.finishedChoices == nil {
-				o.finishedChoices = make(map[int64]struct{})
-			}
-			o.finishedChoices[index] = struct{}{}
-			delete(o.openChoices, index)
-			return true
+	kind := string(eventType)
+	if kind == "" {
+		kind = gjson.GetBytes(payload, "type").String()
+	}
+	switch kind {
+	case anthropicMessageStartEvent:
+		o.state.MarkStarted()
+	case anthropicMessageStopEvent, ingress.StreamErrorEvent:
+		if !gjson.ValidBytes(payload) {
+			return
 		}
-		if _, finished := o.finishedChoices[index]; !finished {
-			if o.openChoices == nil {
-				o.openChoices = make(map[int64]struct{})
-			}
-			o.openChoices[index] = struct{}{}
+		terminal := gjson.ParseBytes(payload)
+		if terminal.IsObject() && terminal.Get("type").Str == kind {
+			o.state.MarkEnded()
 		}
-		return true
-	})
+	}
 }
 
 func IsStreamTerminalMissing(err error) bool {

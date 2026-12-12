@@ -226,3 +226,52 @@ func TestParseEvent_EmptyEventReturnsEmptyValues(t *testing.T) {
 	assert.Empty(t, eventType)
 	assert.Nil(t, data)
 }
+
+func TestReplaceDataPayload_RewritesOnlyDataFieldSpan(t *testing.T) {
+	cases := []struct {
+		name        string
+		record      string
+		replacement string
+		want        string
+	}{
+		{
+			name:        "does not corrupt preceding comment with identical payload",
+			record:      ": {\"model\":\"wire\"}\ndata: {\"model\":\"wire\"}\n\n",
+			replacement: `{"model":"canonical"}`,
+			want:        ": {\"model\":\"wire\"}\ndata: {\"model\":\"canonical\"}\n\n",
+		},
+		{
+			name:        "preserves event, id, and CRLF delimiters",
+			record:      "event: chunk\r\nid: 7\r\ndata: {\"a\":1}\r\n\r\n",
+			replacement: `{"a":2}`,
+			want:        "event: chunk\r\nid: 7\r\ndata: {\"a\":2}\r\n\r\n",
+		},
+		{
+			name:        "preserves no-space data prefix",
+			record:      "data:{\"a\":1}\n\n",
+			replacement: `{"a":2}`,
+			want:        "data:{\"a\":2}\n\n",
+		},
+		{
+			name:        "leaves comment-only record untouched",
+			record:      ": keepalive\n\n",
+			replacement: `{"a":2}`,
+			want:        ": keepalive\n\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := sse.ReplaceDataPayload([]byte(tc.record), []byte(tc.replacement))
+			assert.Equal(t, tc.want, string(got))
+		})
+	}
+}
+
+func TestTrailingDelimiterCarry(t *testing.T) {
+	assert.Equal(t, 0, sse.TrailingDelimiterCarry(nil))
+	assert.Equal(t, 0, sse.TrailingDelimiterCarry([]byte("data: {}")))
+	assert.Equal(t, 1, sse.TrailingDelimiterCarry([]byte("data: {}\n")))
+	assert.Equal(t, 1, sse.TrailingDelimiterCarry([]byte("data: {}\r")))
+	assert.Equal(t, 2, sse.TrailingDelimiterCarry([]byte("data: {}\r\n")))
+	assert.Equal(t, 3, sse.TrailingDelimiterCarry([]byte("data: {}\r\n\r")))
+}
