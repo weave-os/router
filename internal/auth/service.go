@@ -916,10 +916,3 @@ func (s *Service) fetchBlindExperiment(ctx context.Context, installationID, rout
 	}
 	return state, ok
 }
-
-func userIdentityKey(email, claudeAccountUUID string) string {
-	if email != "" {
-		return "email:" + email
-	}
-	return "account:" + claudeAccountUUID
-}
