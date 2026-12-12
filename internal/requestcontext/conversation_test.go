@@ -27,6 +27,8 @@ func TestCanonicalConversationIdentityGolden(t *testing.T) {
 		{"chat header before user", requestcontext.ConversationChat, map[string]string{"Session-Id": "header"}, `{"user":"body"}`, "header"},
 		{"chat user before metadata", requestcontext.ConversationChat, nil, `{"user":"body","metadata":{"user_id":"other"}}`, "body"},
 		{"chat legacy raw bound", requestcontext.ConversationChat, nil, `{"user":"` + strings.Repeat("a", 65) + `"}`, strings.Repeat("a", 64)},
+		{"oversized json session id is not a body identity", requestcontext.ConversationChat, nil, `{"user":"{\"session_id\":\"` + strings.Repeat("a", 129) + `\",\"conversationId\":\"body\"}"}`, "body"},
+		{"oversized claude metadata session id stays rejected", requestcontext.ConversationAnthropic, nil, `{"metadata":{"user_id":"{\"session_id\":\"` + strings.Repeat("a", 129) + `\",\"conversation_id\":\"body\"}"}}`, "body"},
 		{"oversized header falls through", requestcontext.ConversationResponses, map[string]string{"X-Claude-Code-Session-Id": strings.Repeat("a", 129), "Session-Id": "codex"}, `{}`, "codex"},
 		{"responses thread fallback", requestcontext.ConversationResponses, map[string]string{"Thread-Id": "thread"}, `{"input":"compacted text"}`, "thread"},
 		{"responses does not project user", requestcontext.ConversationResponses, nil, `{"user":"ignored","metadata":{"user_id":"body"}}`, "body"},
