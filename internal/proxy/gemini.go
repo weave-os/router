@@ -20,7 +20,6 @@ import (
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/telemetry"
 	"weave-os/router/internal/telemetry/capture"
-	"weave-os/router/internal/telemetry/iolog"
 	"weave-os/router/internal/telemetry/spans"
 	"weave-os/router/internal/translate"
 )
@@ -84,9 +83,7 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 		"total_input_tokens", feats.Tokens,
 	)
 
-	if s.effectiveCaptureMode(ctx) != capture.Off {
-		iolog.LogInboundRequestDiagnostics(log, env)
-	}
+	inboundSpiral := observeGeminiInboundTurn(ctx, s, log, env, feats.MessageCount)
 
 	subAgentHint := r.Header.Get("x-weave-subagent-type")
 
@@ -236,7 +233,7 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 
 	return finishGeminiTurn(ctx, s, &geminiFinishedTurn{
 		w: w, body: body, rateLimit: rateLimit, log: log, requestStart: requestStart, facts: facts, inboundLastUser: inboundLastUser,
-		inboundUserPrompt: inboundUserPrompt, responseBuffer: responseBuffer, feats: feats, promptText: promptText, embedInput: embedInput,
+		inboundUserPrompt: inboundUserPrompt, inboundSpiral: inboundSpiral, responseBuffer: responseBuffer, feats: feats, promptText: promptText, embedInput: embedInput,
 		sessionKey: sessionKey, strategy: strategy, routeRequest: routeRequest, routeMs: routeMs, routeRes: routeRes, decision: decision, tt: tt,
 		stickyHit: stickyHit, pinTier: pinTier, pinAgeSec: pinAgeSec, reqPricing: reqPricing, actPricing: actPricing, effortServed: effortServed,
 		proxyStart: proxyStart, extractor: extractor, contentCap: contentCap, preludeBuf: preludeBuf, primaryDecision: primaryDecision,
