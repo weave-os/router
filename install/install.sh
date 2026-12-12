@@ -434,6 +434,7 @@ Set up
 
 Every day
   $npx status                   is each tool routed, signed in, working?
+  $npx status --pi              inspect Pi's saved default locally (jq 1.6+; Git Bash on Windows)
   $npx off --claude             go direct to Anthropic (on --claude to undo)
   $npx beta on | off            send Claude Code to the beta channel (restart after)
   $npx models                   which models the router can pick
@@ -445,7 +446,7 @@ Accounts
   $npx accounts list            show enrolled subscriptions
 
 Options
-  --scope project | --dir <path>   install for a repo or a throwaway dir
+  --scope project | --dir <path>   select the repo or directory to install or inspect
   --base-url <url> | --local       self-hosted or local router
   --rotate-key                     replace the saved key
   --no-attribution                 don't credit Weave Router in commits
@@ -2124,13 +2125,9 @@ if [ "$mode" = "update" ]; then
   fi
 fi
 
-# Toggle verbs (off/on/status) aren't implemented for pi — its config is a
-# structural models.json/settings.json merge, reversed by the uninstaller
-# rather than a single env/key line we can park and restore. `update` is not a
-# toggle: it rewrites that same structural config in place, exactly as install
-# does, so it belongs with install here.
-if [ "$mode" != "install" ] && [ "$mode" != "update" ] && [ "$target" = "pi" ]; then
-  err "Toggle verbs (off/on/status) aren't supported for --pi. Use 'npx $npm_package_name --uninstall --pi' to remove, or re-run the installer to refresh."
+# Pi supports read-only status, but cannot toggle its merged configuration.
+if [ "$target" = "pi" ] && [ "$mode" != "install" ] && [ "$mode" != "update" ] && [ "$mode" != "status" ]; then
+  err "'$mode' isn't supported for --pi. Use 'npx $npm_package_name status --pi' to inspect, '--uninstall --pi' to remove, or re-run the installer to refresh."
   exit 2
 fi
 # Antigravity is routed by a launcher that only exists on PATH, so there is no
@@ -2308,7 +2305,13 @@ fi
 # payloads with jq regardless of which client's config supplied the endpoint,
 # so require it there too rather than dying mid-render on `jq: command not
 # found`. Installing Codex itself still needs no jq.
-if [ "$target" = "claude" ] || [ "$target" = "opencode" ] || [ "$target" = "pi" ] || [ "$target" = "copilot" ] || [ "$target" = "claude-desktop" ] \
+if [ "$mode" = "status" ] && [ "$target" = "pi" ]; then
+  # Status must not bootstrap jq or contact a router.
+  if ! jq_meets_minimum jq; then
+    jq_meets_minimum "$HOME/.weave/bin/jq" || { err "Pi status requires jq 1.6 or newer. Install or upgrade jq and add it to PATH, then retry."; exit 1; }
+    export PATH="$HOME/.weave/bin:$PATH"
+  fi
+elif [ "$target" = "claude" ] || [ "$target" = "opencode" ] || [ "$target" = "pi" ] || [ "$target" = "copilot" ] || [ "$target" = "claude-desktop" ] \
    || { [ "$mode" = "models" ] && [ "$target" = "codex" ]; }; then
   ensure_jq
 fi
@@ -2344,7 +2347,7 @@ case "$target" in
     fi
     ;;
   pi)
-    if ! command -v pi >/dev/null 2>&1; then
+    if [ "$mode" != "status" ] && ! command -v pi >/dev/null 2>&1; then
       warn "'pi' not found on PATH. Install with 'npm install -g @mariozechner/pi-coding-agent', then re-run this script."
       warn "Continuing — models.json/settings.json will be written and take effect once pi is installed."
     fi
@@ -2640,14 +2643,15 @@ elif [ "$target" = "pi" ]; then
   pi_settings_file="$pi_dir/settings.json"
   pi_key_file="$pi_dir/.weave_router_key"
 
-  if [ "$scope" = "project" ] || [ -n "$install_dir" ]; then
-    refuse_if_symlink "$pi_dir"
-    refuse_if_symlink "$pi_models_file"
-    refuse_if_symlink "$pi_settings_file"
-    refuse_if_symlink "$pi_key_file"
+  if [ "$mode" != "status" ]; then
+    if [ "$scope" = "project" ] || [ -n "$install_dir" ]; then
+      refuse_if_symlink "$pi_dir"
+      refuse_if_symlink "$pi_models_file"
+      refuse_if_symlink "$pi_settings_file"
+      refuse_if_symlink "$pi_key_file"
+    fi
+    mkdir -p "$pi_dir"
   fi
-
-  mkdir -p "$pi_dir"
 elif [ "$target" = "antigravity" ]; then
   # agy reads its Gemini API key and base URL only from the environment, so a
   # launcher named agy sets them per session and passes modelProvider through
@@ -5377,6 +5381,74 @@ print_opencode_status_row() {
   esac
 }
 
+# Pi's saved model selection is local; status does not need its endpoint or key.
+run_pi_status() {
+  local scope_flags="" config_state="absent" state="" follow_links="false"
+  # User-scope installs allow symlinks; project and --dir installs do not.
+  if [ "$scope" = "user" ] && [ -z "$install_dir" ]; then follow_links="true"; fi
+  printf '%sWeave Router status%s (%s scope; saved settings, not a running session)\n' "$C_BOLD" "$C_RESET" "$scope"
+  if { [ -L "$pi_dir" ] && [ ! -d "$pi_dir" ]; } ||
+     { [ -e "$pi_dir" ] && { [ ! -d "$pi_dir" ] || [ ! -x "$pi_dir" ]; }; } ||
+     { [ "$follow_links" = "false" ] && { [ -L "$pi_dir" ] || [ -L "$pi_models_file" ]; }; }; then
+    config_state=""
+  elif [ -e "$pi_models_file" ] || [ -L "$pi_models_file" ]; then
+    config_state=""
+    if [ -f "$pi_models_file" ]; then
+      config_state="$(jq -sj '
+        select(length == 1) | .[0] |
+        if type != "object" then empty
+        elif (has("providers") | not) then "absent"
+        elif (.providers | type) != "object" then empty
+        elif (.providers | has("weave") | not) then "absent"
+        elif (.providers.weave | type) == "object" then "installed"
+        else empty
+        end
+      ' "$pi_models_file" 2>/dev/null)" || config_state=""
+    fi
+  fi
+  if [ -z "$config_state" ]; then
+    printf '  %sPi%s           unknown (cannot read Weave provider configuration)\n' "$C_BOLD" "$C_RESET"
+    return
+  fi
+  if [ -f "$pi_settings_file" ] && { [ "$follow_links" = "true" ] || [ ! -L "$pi_settings_file" ]; }; then
+    state="$(jq -sj '
+      select(length == 1) | .[0] |
+      if .defaultProvider == "weave" then
+        if .defaultModel == "auto" then "auto"
+        elif (.defaultModel | type == "string" and length > 0) then "legacy"
+        else "weave"
+        end
+      elif (.defaultProvider | type == "string" and length > 0) and
+           (.defaultModel | type == "string" and length > 0) then "direct"
+      else empty
+      end
+    ' "$pi_settings_file" 2>/dev/null)" || state=""
+  fi
+  if [ "$config_state" = "absent" ]; then
+    case "$state" in
+      auto|legacy|weave)
+        printf '  %sPi%s           saved default selects Weave (no installer provider configuration)\n' "$C_BOLD" "$C_RESET"
+        return
+        ;;
+    esac
+    if [ -n "$install_dir" ]; then
+      scope_flags=" --dir $(printf '%q' "$install_dir")"
+    elif [ "$scope" = "project" ]; then
+      scope_flags=" --scope project"
+    fi
+    printf '  %sPi%s           not set up (add it: npx %s --pi%s)\n' "$C_BOLD" "$C_RESET" "$npm_package_name" "$scope_flags"
+    return
+  fi
+  case "$state" in
+    auto) state='on (default model weave/auto)' ;;
+    legacy) state='on (saved provider weave; legacy default)' ;;
+    weave) state='on (saved provider weave)' ;;
+    direct) state='off (Weave is not the default model)' ;;
+    *) state='installed (saved default unknown)' ;;
+  esac
+  printf '  %sPi%s           %s\n' "$C_BOLD" "$C_RESET" "$state"
+}
+
 run_router_status() {
   local npx="npx $npm_package_name" scope_flags="" redacted_key key_ok="false"
   local claude_state claude_endpoint codex_state codex_endpoint last_turn
@@ -5509,6 +5581,11 @@ run_router_status() {
   fi
   printf '\n%sRestart Claude Code after on/off; Codex picks changes up on its next run.%s\n' "$C_DIM" "$C_RESET"
 }
+
+if [ "$mode" = "status" ] && [ "$target" = "pi" ]; then
+  run_pi_status
+  exit 0
+fi
 
 if [ "$mode" = "models" ] || [ "$mode" = "accounts" ] || [ "$mode" = "login" ] || [ "$mode" = "status" ]; then
   # Which file supplied the endpoint / the key. Empty means "not from a settings

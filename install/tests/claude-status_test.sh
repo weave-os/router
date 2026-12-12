@@ -215,5 +215,98 @@ assert_contains 'empty install reports no router' "$status_output" 'Router   not
 assert_contains 'empty install lists Claude with its install command' "$status_output" 'Claude Code  not set up'
 assert_contains 'empty install lists Codex with its install command' "$status_output" 'Codex        not set up'
 assert_contains 'empty install status exits 0' "$status_rc" '0'
+
+pi_root="$work/pi"
+request_log_before="$(cat "$REQUEST_LOG")"
+mkdir -p "$pi_root/.pi"
+printf '%s\n' '{"providers":{"weave":{"baseUrl":"https://router.example.test"}}}' >"$pi_root/.pi/models.json"
+printf '%s\n' 'rk_synthetic_status_1234' >"$pi_root/.pi/.weave_router_key"
+printf '%s\n' '{"defaultProvider":"weave","defaultModel":"auto"}' >"$pi_root/.pi/settings.json"
+status_output="$(bash "$installer" status --pi --dir "$pi_root" --quiet 2>&1)" || {
+  printf 'FAIL: Pi status failed: %s\n' "$status_output" >&2
+  exit 1
+}
+assert_contains 'Pi status reports its saved Weave default' "$status_output" 'Pi           on (default model weave/auto)'
+
+pi_home="$work/pi-home"
+mkdir -p "$pi_home/.pi"
+pi_agent="$pi_home/agent-config"
+mkdir -p "$pi_agent"
+ln -s "$pi_agent" "$pi_home/.pi/agent"
+ln -s "$pi_root/.pi/models.json" "$pi_agent/models.json"
+ln -s "$pi_root/.pi/settings.json" "$pi_agent/settings.json"
+status_output="$(HOME="$pi_home" bash "$installer" status --pi --quiet 2>&1)"
+assert_contains 'Pi status follows user-scope config links' "$status_output" 'Pi           on (default model weave/auto)'
+pi_linked="$work/pi-linked"
+mkdir -p "$pi_linked"
+ln -s "$pi_agent" "$pi_linked/.pi"
+status_output="$(bash "$installer" status --pi --dir "$pi_linked" --quiet 2>&1)"
+assert_contains 'Pi status does not follow config links in an explicit directory' "$status_output" 'Pi           unknown (cannot read Weave provider configuration)'
+pi_missing_home="$work/pi-missing-home"
+pi_missing_agent="$pi_missing_home/missing-agent"
+mkdir -p "$pi_missing_home/.pi"
+ln -s "$pi_missing_agent" "$pi_missing_home/.pi/agent"
+status_output="$(HOME="$pi_missing_home" bash "$installer" status --pi --quiet 2>&1)"
+assert_contains 'Pi status does not recommend installing over a broken user agent link' "$status_output" 'Pi           unknown (cannot read Weave provider configuration)'
+if [ -e "$pi_missing_agent" ] || [ ! -L "$pi_missing_home/.pi/agent" ]; then
+  printf 'FAIL: Pi status modified a broken agent link or created its target\n' >&2
+  failures=$((failures + 1))
+fi
+
+git -C "$pi_root" init -q
+git -C "$pi_root" add -f .pi/models.json
+mv "$pi_root/.pi/.weave_router_key" "$pi_root/unused-key"
+ln -s "$pi_root/missing-key" "$pi_root/.pi/.weave_router_key"
+status_output="$(cd "$pi_root" && bash "$installer" status --pi --scope project --quiet 2>&1)"
+assert_contains 'Pi status reports the project default with a dangling key link' "$status_output" 'Pi           on (default model weave/auto)'
+
+printf '%s\n' '{"defaultProvider":"weave","defaultModel":"claude-sonnet-4-6"}' >"$pi_root/.pi/settings.json"
+status_output="$(bash "$installer" status --pi --dir "$pi_root" --quiet 2>&1)"
+assert_contains 'Pi status recognizes a legacy Weave default' "$status_output" 'Pi           on (saved provider weave; legacy default)'
+
+printf '%s\n' '{"defaultProvider":"anthropic","defaultModel":"direct-model"}' >"$pi_root/.pi/settings.json"
+status_output="$(bash "$installer" status --pi --dir "$pi_root" --quiet 2>&1)"
+assert_contains 'Pi status distinguishes a direct default' "$status_output" 'Pi           off (Weave is not the default model)'
+
+printf '%s\n' '{' >"$pi_root/.pi/settings.json"
+status_output="$(bash "$installer" status --pi --dir "$pi_root" --quiet 2>&1)"
+assert_contains 'Pi status distinguishes unreadable settings' "$status_output" 'Pi           installed (saved default unknown)'
+
+printf '%s\n' '{"defaultProvider":"weave","defaultModel":"auto"}' '{"defaultProvider":"anthropic","defaultModel":"direct-model"}' >"$pi_root/.pi/settings.json"
+status_output="$(bash "$installer" status --pi --dir "$pi_root" --quiet 2>&1)"
+assert_contains 'Pi status does not interpret concatenated settings objects as defaults' "$status_output" 'Pi           installed (saved default unknown)'
+
+pi_settings_only="$work/pi-settings-only"
+mkdir -p "$pi_settings_only/.pi"
+printf '%s\n' '{"defaultProvider":"weave","defaultModel":"auto"}' >"$pi_settings_only/.pi/settings.json"
+status_output="$(bash "$installer" status --pi --dir "$pi_settings_only" --quiet 2>&1)"
+assert_contains 'Pi status surfaces a Weave default without installer provider configuration' "$status_output" 'saved default selects Weave (no installer provider configuration)'
+
+pi_bad_dir="$work/pi-bad-dir"
+mkdir -p "$pi_bad_dir"
+: >"$pi_bad_dir/.pi"
+status_output="$(bash "$installer" status --pi --dir "$pi_bad_dir" --quiet 2>&1)"
+assert_contains 'Pi status does not recommend installing over a file' "$status_output" 'Pi           unknown (cannot read Weave provider configuration)'
+
+printf '%s\n' '{' >"$pi_root/.pi/models.json"
+status_output="$(bash "$installer" status --pi --dir "$pi_root" --quiet 2>&1)"
+assert_contains 'Pi status distinguishes unreadable provider config from an absent install' "$status_output" 'Pi           unknown (cannot read Weave provider configuration)'
+
+printf '%s\n' '{"providers":{"weave":null}}' >"$pi_root/.pi/models.json"
+status_output="$(bash "$installer" status --pi --dir "$pi_root" --quiet 2>&1)"
+assert_contains 'Pi status reports a null Weave provider as malformed' "$status_output" 'Pi           unknown (cannot read Weave provider configuration)'
+
+status_output="$(bash "$installer" status --pi --dir "$empty_root" --quiet 2>&1)"
+assert_contains 'Pi status reports an absent install' "$status_output" 'Pi           not set up'
+assert_contains 'Pi status suggests installing in the selected directory' "$status_output" "--pi --dir $empty_root"
+if [ -e "$empty_root/.pi" ]; then
+  printf 'FAIL: Pi status created a config directory\n' >&2
+  failures=$((failures + 1))
+fi
+if [ "$request_log_before" != "$(cat "$REQUEST_LOG")" ]; then
+  printf 'FAIL: Pi status contacted a router\n' >&2
+  failures=$((failures + 1))
+fi
+
 printf '\nFailures: %s\n' "$failures"
 [ "$failures" -eq 0 ]
