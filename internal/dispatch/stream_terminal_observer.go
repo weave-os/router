@@ -85,22 +85,30 @@ func (o *StreamTerminalObserver) ArmReasoningProgress(mark func()) bool {
 }
 
 func (o *StreamTerminalObserver) Finalize() error {
+	streamErr, deliveryErr := o.FinalizeWithDeliveryOutcome()
+	if streamErr != nil {
+		return streamErr
+	}
+	return deliveryErr
+}
+
+func (o *StreamTerminalObserver) FinalizeWithDeliveryOutcome() (streamErr, deliveryErr error) {
 	ending := o.acceptTail()
 	if o.protocol == NativeStreamOpenAIChat && len(o.finishedChoices) > 0 && len(o.openChoices) == 0 {
 		o.state.MarkEnded()
 	}
 	if err := o.state.Err(); err != nil || ending == "" {
-		return err
+		return err, nil
 	}
 	written, err := o.inner.Write([]byte(ending))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if written != len(ending) {
-		return io.ErrShortWrite
+		return nil, io.ErrShortWrite
 	}
 	o.Flush()
-	return nil
+	return nil, nil
 }
 
 func (o *StreamTerminalObserver) acceptTail() string {

@@ -16,6 +16,11 @@ import (
 func TestNativeStreamTailDeliversCompleteRecords(t *testing.T) {
 	const answer = "synthetic answer"
 	chatBody := strings.Replace(goldenOpenAIBody(true), `"stream":true`, `"stream":true,"stream_options":{"include_usage":true}`, 1)
+	// The fixture ends with usage followed by [DONE]. Drop only [DONE] so the
+	// usage record is the unterminated tail under test.
+	chatWithUsage := goldenCompatStream(goldenCompatWire, answer)
+	require.Contains(t, chatWithUsage[len(chatWithUsage)-1], "[DONE]")
+	chatWithUsage = chatWithUsage[:len(chatWithUsage)-1]
 	for _, tc := range []struct {
 		name, ingress, body, provider string
 		decision                      router.Decision
@@ -30,7 +35,7 @@ func TestNativeStreamTailDeliversCompleteRecords(t *testing.T) {
 			step: compatOK(true, answer), lastPayload: "[DONE]"},
 		{name: "chat usage after the final choice", ingress: ingressOpenAIHTTP, body: chatBody,
 			provider: providers.ProviderFireworks, decision: goldenCompatDecision,
-			step:        goldenOK("text/event-stream", goldenCompatStream(goldenCompatWire, answer)[:4]),
+			step:        goldenOK("text/event-stream", chatWithUsage),
 			lastPayload: `"total_tokens":19`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
