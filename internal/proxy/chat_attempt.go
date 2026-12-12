@@ -202,7 +202,7 @@ func buildChatAttempt(ctx context.Context, deps chatAttemptDeps, target router.D
 				}
 			}
 			if err == nil && chatTerminal != nil {
-				err = chatTerminal.StreamErr()
+				err = chatTerminal.Finalize()
 			}
 			if err != nil && surface != surfaceResponsesNative && deps.env.Stream() && deps.preludeBuf.Committed() {
 				_ = emitOpenAISSEErrorEvent(deps.sink, attributeStreamError(actx, d.Provider, err))

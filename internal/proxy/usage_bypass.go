@@ -272,9 +272,7 @@ func (s *Service) bypassToAnthropic(
 	}, decision, prep, newClassifierRefusalRescue(ctx, newClassifierRescuePolicy(ctx, s), turnType, decision, env, r.Header, opts), toolNames)
 	proxyErr = finalizeFirstRoutedDecorator(finalizeAfterProxy(proxyErr, toolNames.Finalize), firstRoutedDec)
 	releaseUndeliveredFirstRoutedPrompt(ctx, s, log, bypassAPIKeyID, firstRouted, firstRoutedDelivered(env.Stream(), proxyErr, preludeBuf, firstRoutedDec))
-	if proxyErr == nil && terminal != nil {
-		proxyErr = terminal.StreamErr()
-	}
+	proxyErr, deliveryErr := finalizeBypassStream(proxyErr, terminal)
 	spans.FinishInferenceSpan(inferenceSpan, decision, decision.Provider, 0, proxyErr)
 	ctx = spans.RestoreParentSpan(ctx, inferenceParentCtx)
 	var upstreamErr *providers.UpstreamErrorResponse
@@ -408,9 +406,24 @@ func (s *Service) bypassToAnthropic(
 		"proxy_ms", s.clock.Now().Sub(proxyStart).Milliseconds(),
 		"total_ms", s.clock.Now().Sub(requestStart).Milliseconds(),
 		"proxy_err", proxyErr,
+		"stream_tail_delivery_err", deliveryErr,
 		"resp_stop_reason", stopReason, "resp_refusal", passiveRefusal.Scan.Refused, "resp_refusal_category", passiveRefusal.Scan.Category,
 		"credential_source", servedCredentialSource,
 		"subscription_tier", servedSubscriptionTier,
 	)
+	return bypassDeliveryResult(proxyErr, deliveryErr)
+}
+
+func finalizeBypassStream(proxyErr error, terminal *dispatch.StreamTerminalObserver) (streamErr, deliveryErr error) {
+	if proxyErr != nil || terminal == nil {
+		return proxyErr, nil
+	}
+	return terminal.FinalizeWithDeliveryOutcome()
+}
+
+func bypassDeliveryResult(proxyErr, deliveryErr error) error {
+	if deliveryErr != nil {
+		return fmt.Errorf("deliver final SSE boundary: %w", deliveryErr)
+	}
 	return proxyErr
 }

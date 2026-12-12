@@ -1,6 +1,8 @@
 package dispatch
 
 import (
+	"errors"
+	"io"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -64,10 +66,14 @@ func TestStreamTerminalObserver(t *testing.T) {
 			}
 			assert.Equal(t, tc.body, rec.Body.String(), "the observer tees bytes unchanged")
 			if tc.want == nil {
-				assert.NoError(t, o.StreamErr())
+				require.NoError(t, o.Finalize())
+				first := rec.Body.String()
+				require.NoError(t, o.Finalize())
+				assert.Equal(t, first, rec.Body.String())
 				return
 			}
-			assert.ErrorIs(t, o.StreamErr(), tc.want)
+			require.ErrorIs(t, o.Finalize(), tc.want)
+			assert.Equal(t, tc.body, rec.Body.String(), "an incomplete stream must not gain a delimiter")
 		})
 	}
 }
@@ -82,5 +88,46 @@ func TestStreamTerminalObserverBoundsPartialFrame(t *testing.T) {
 
 	_, err = o.Write([]byte("\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"))
 	require.NoError(t, err)
-	assert.NoError(t, o.StreamErr())
+	assert.NoError(t, o.Finalize())
+}
+
+type streamTailWriteRecorder struct {
+	*httptest.ResponseRecorder
+	fail bool
+	err  error
+}
+
+func (r *streamTailWriteRecorder) Write(p []byte) (int, error) {
+	if r.fail {
+		return 0, r.err
+	}
+	return r.ResponseRecorder.Write(p)
+}
+
+func TestStreamTerminalObserverPropagatesTailWriteFailure(t *testing.T) {
+	disconnected := errors.New("simulated downstream write failure")
+	for _, tc := range []struct {
+		name string
+		err  error
+		want error
+	}{
+		{"write error", disconnected, disconnected},
+		{"short write", nil, io.ErrShortWrite},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := &streamTailWriteRecorder{ResponseRecorder: httptest.NewRecorder(), err: tc.err}
+			observer := NewStreamTerminalObserver(rec, NativeStreamOpenAIChat)
+			_, err := observer.Write([]byte("data: [DONE]"))
+			require.NoError(t, err)
+			rec.fail = true
+			require.ErrorIs(t, observer.Finalize(), tc.want)
+			rec.fail = false
+			streamErr, deliveryErr := observer.FinalizeWithDeliveryOutcome()
+			require.NoError(t, streamErr)
+			require.ErrorIs(t, deliveryErr, tc.want)
+			require.ErrorIs(t, observer.Finalize(), tc.want)
+			require.Equal(t, "data: [DONE]", rec.Body.String())
+			require.False(t, rec.Flushed)
+		})
+	}
 }
