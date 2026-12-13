@@ -207,6 +207,7 @@ key_verdict=""
 # Holds the HTTP status of the last /validate probe ("000" when unreachable).
 validate_status_file=""
 rotate_snapshot_dir=""
+rotate_snapshot_committed="false"
 rotation_jq_dir=""
 rotate_snapshot_paths=()
 rotate_snapshot_absent=()
@@ -337,6 +338,7 @@ spin_log=""
 jq_download_tmp=""
 
 _spin_cleanup() {
+  local exit_status=$?
   # Kill any active spinner child and restore the cursor. Called from the
   # global EXIT/INT/TERM/HUP trap so Ctrl-C never leaves a dangling spinner
   # process or a hidden cursor behind.
@@ -359,7 +361,15 @@ _spin_cleanup() {
     rm -f "$validate_status_file" 2>/dev/null || true
   fi
   if [ -n "${rotate_snapshot_dir:-}" ]; then
+    if [ "${rotate_snapshot_committed:-false}" != "true" ] \
+       && { [ "${1:-}" = "signal" ] || [ "$exit_status" -ne 0 ]; }; then
+      restore_rotated_config 2>/dev/null || true
+    fi
     rm -rf "$rotate_snapshot_dir" 2>/dev/null || true
+    rotate_snapshot_dir=""
+    if [ "${1:-}" = "signal" ]; then
+      exit 130
+    fi
   fi
   if [ -n "${rotation_jq_dir:-}" ]; then
     rm -rf "$rotation_jq_dir" 2>/dev/null || true
@@ -372,7 +382,8 @@ _spin_cleanup() {
     stty echo 2>/dev/null || true
   fi
 }
-trap _spin_cleanup EXIT INT TERM HUP
+trap _spin_cleanup EXIT
+trap '_spin_cleanup signal' INT TERM HUP
 
 spin() {
   local label="$1"; shift
@@ -2119,7 +2130,7 @@ snapshot_rotated_config() {
   rotate_snapshot_dir="$(mktemp -d -t weave-rotate.XXXXXX)"
   local path index=0
   case "$target" in
-    claude) rotate_snapshot_paths=("$settings_file" "$local_settings_file" "$settings_dir/.weave-parked.json" "$settings_dir/$WEAVE_BETA_SWITCH_NAME" "$settings_dir/$WEAVE_BETA_SETTINGS_NAME") ;;
+    claude) rotate_snapshot_paths=("$settings_file" "$local_settings_file" "$settings_dir/.weave-parked.json" "$settings_dir/$WEAVE_BETA_SWITCH_NAME" "$settings_dir/$WEAVE_BETA_SETTINGS_NAME" "$settings_base/.weave/bin/$WEAVE_BETA_LAUNCHER_NAME" "$settings_dir/.weave-context-window.json" "$settings_dir/.weave-auto-hidden-settings.json" "$settings_dir/.weave-auto-hidden-settings.local.json") ;;
     codex) rotate_snapshot_paths=("$codex_config_file") ;;
     opencode) rotate_snapshot_paths=("$opencode_config_file" "$(dirname "$opencode_config_file")/.weave-parked.json") ;;
     pi) rotate_snapshot_paths=("$pi_models_file" "$pi_settings_file" "$pi_key_file") ;;
@@ -2136,6 +2147,10 @@ snapshot_rotated_config() {
     fi
     index=$((index + 1))
   done
+  if [ "$target" = "claude-desktop" ] && [ "${rotate_snapshot_absent[0]:-}" != 1 ]; then
+    (start_desktop_shim_service) >/dev/null 2>&1 \
+      || warn "Restart the Claude Desktop proxy so it loads the restored key."
+  fi
 }
 
 restore_rotated_config() {
@@ -5969,7 +5984,7 @@ sign_in_with_weave() {
   trap '_spin_cleanup; sign_in_interrupted=true' INT
   local poll_status=0
   poll_device_login "$app_url" "$device_code" "$interval" "$expires_in" || poll_status=$?
-  trap _spin_cleanup INT
+  trap '_spin_cleanup signal' INT
   return "$poll_status"
 }
 
@@ -6662,7 +6677,8 @@ announce_done() {
       # router proves nothing about the key and stays a success.
       if [ "$key_verdict" = "rejected" ] && [ "$rotate_key" = "true" ]; then
         restore_rotated_config
-        printf "  The existing configuration was restored; the replacement key was rejected.\n" >&2
+        rotate_snapshot_committed="true"
+        printf "  The previous router key configuration was restored; the replacement key was rejected.\n" >&2
         exit "$EXIT_KEY_REJECTED"
       fi
       if [ "$key_verdict" = "rejected" ] && [ "$non_interactive" = "true" ]; then
@@ -6678,6 +6694,7 @@ announce_done() {
       fi
       ;;
   esac
+  rotate_snapshot_committed="true"
   open_return_url_if_verified
 }
 
@@ -10044,7 +10061,8 @@ fi
 tmp_patch="$(mktemp)"
 # Compose with the spinner cleanup trap installed above — replacing it would
 # leave the cursor hidden if Ctrl-C lands during settings.json patching.
-trap '_spin_cleanup; rm -f "$tmp_patch"' EXIT INT TERM HUP
+trap '_spin_cleanup; rm -f "$tmp_patch"' EXIT
+trap '_spin_cleanup signal; rm -f "$tmp_patch"' INT TERM HUP
 
 # write_claude_settings merges the router config into settings.json (and, in
 # project scope, the key header into settings.local.json) for the key in $1.

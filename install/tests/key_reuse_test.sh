@@ -47,7 +47,10 @@ while [ $# -gt 0 ]; do
   shift
 done
 case "$url" in
-  */health) exit 0 ;;
+  */health)
+    [ -z "${TERMINATE_INSTALLER_ON_HEALTH:-}" ] || kill -TERM "$PPID"
+    exit 0
+    ;;
   */validate)
     case "$header" in
       @-) headers="$(cat)" ;;
@@ -56,8 +59,8 @@ case "$url" in
     esac
     status=200
     case "$headers" in *rk_bad*) status="${REJECT_STATUS:-401}" ;; esac
-    if [ -n "${FLAP_FILE:-}" ]; then
-      if [ -f "$FLAP_FILE" ]; then status=401; else : >"$FLAP_FILE"; fi
+    if [ -n "${LATE_REJECT_FILE:-}" ]; then
+      if [ -f "$LATE_REJECT_FILE" ]; then status=401; else : >"$LATE_REJECT_FILE"; fi
     fi
     printf '%s' "$status"
     [ "$status" = 200 ] || exit 22
@@ -69,7 +72,8 @@ chmod +x "$reject_bin/curl"
 rotation_run() {
   local home="$1"; shift
   HOME="$home" XDG_CACHE_HOME="$home/.cache" PATH="$reject_bin:$test_path" NO_COLOR=1 \
-    WEAVE_ROUTER_KEY="${ROTATION_KEY:-rk_bad}" REJECT_STATUS="${REJECT_STATUS:-401}" FLAP_FILE="${FLAP_FILE:-}" \
+    WEAVE_ROUTER_KEY="${ROTATION_KEY:-rk_bad}" REJECT_STATUS="${REJECT_STATUS:-401}" LATE_REJECT_FILE="${LATE_REJECT_FILE:-}" \
+    TERMINATE_INSTALLER_ON_HEALTH="${TERMINATE_INSTALLER_ON_HEALTH:-}" \
     bash "$installer" "$@" --base-url http://127.0.0.1:9 </dev/null >"$work/rotation-output" 2>&1
 }
 
@@ -277,14 +281,22 @@ if command -v script >/dev/null 2>&1 && script --version 2>/dev/null | grep -q u
   check "rotation: a rejected paste creates no files" "$(listing "$rotate_home")" "$rotate_listing"
 fi
 
-flap_home="$work/rotate-flap"; mkdir -p "$flap_home"
-run "$flap_home" rk_good -- --claude --scope user --quiet --non-interactive
-printf '%s\n' '{"direct":"kept"}' >"$flap_home/.claude/.weave-parked.json"
-flap_before="$(rotation_snapshot "$flap_home")"
-FLAP_FILE="$work/flap-seen" ROTATION_KEY=rk_new rotation_run "$flap_home" --claude --scope user --non-interactive --rotate-key
+late_reject_home="$work/rotate-late-reject"; mkdir -p "$late_reject_home"
+run "$late_reject_home" rk_good -- --claude --scope user --quiet --non-interactive
+printf '%s\n' '{"direct":"kept"}' >"$late_reject_home/.claude/.weave-parked.json"
+late_reject_before="$(rotation_snapshot "$late_reject_home")"
+LATE_REJECT_FILE="$work/late-reject-seen" ROTATION_KEY=rk_new rotation_run "$late_reject_home" --claude --scope user --non-interactive --rotate-key
 check "rotation: post-write rejection exits 3" "$?" 3
-check "rotation: post-write rejection restores Claude files" "$(rotation_snapshot "$flap_home")" "$flap_before"
-check "rotation: post-write rejection restores the key" "$(installed_key "$flap_home/.claude/settings.json")" "rk_good"
+check "rotation: post-write rejection restores Claude files" "$(rotation_snapshot "$late_reject_home")" "$late_reject_before"
+check "rotation: post-write rejection restores the key" "$(installed_key "$late_reject_home/.claude/settings.json")" "rk_good"
+
+interrupt_home="$work/rotate-interrupt"; mkdir -p "$interrupt_home"
+run "$interrupt_home" rk_good -- --claude --scope user --quiet --non-interactive
+interrupt_before="$(rotation_snapshot "$interrupt_home")"
+TERMINATE_INSTALLER_ON_HEALTH=1 ROTATION_KEY=rk_new rotation_run "$interrupt_home" --claude --scope user --non-interactive --rotate-key
+check "rotation: interrupted after writing exits nonzero" "$?" 130
+check "rotation: interrupted after writing restores Claude files" "$(rotation_snapshot "$interrupt_home")" "$interrupt_before"
+check "rotation: interrupted after writing restores the key" "$(installed_key "$interrupt_home/.claude/settings.json")" "rk_good"
 
 unreachable_home="$work/rotate-unreachable"; mkdir -p "$unreachable_home"
 run "$unreachable_home" rk_good -- --claude --scope user --quiet --non-interactive
