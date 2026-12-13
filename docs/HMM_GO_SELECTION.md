@@ -162,7 +162,7 @@ Merging or deploying this code does not enable the experiment.
 The proposal is reconstructed from the returned classifier's raw group and
 effective arm order, intersected with the request's eligible roster IDs. Canonical
 effort suffixes are stripped for membership, and the actual request-resolved
-provider is used. Serving sliding thresholds cannot shape the shadow proposal.
+provider is used.
 Missing, overridden, or inconsistent selection evidence produces a gap instead
 of a guessed candidate. No prompt or response content enters shadow state or logs.
 

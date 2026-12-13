@@ -1550,6 +1550,7 @@ func TestService_ForceModelHeader_WritesUserForcedPin(t *testing.T) {
 	assert.Equal(t, providers.ProviderAnthropic, forced.Provider)
 	assert.Equal(t, 0, fr.routeCalls, "a valid force bypasses automatic routing")
 	assert.Equal(t, "claude-opus-5-5", rec.Header().Get(requestcontext.HeaderRouterModel))
+	assert.Empty(t, rec.Result().Header.Get("x-router-force-model-skipped"))
 }
 
 // An unrecognized x-weave-force-model value fails the request: routing on

@@ -134,7 +134,7 @@ func goldenCommandScenarios() []goldenScenario {
 	}
 	session := conversationScenario("router_session_command", conversationCmd(first, reply, conversationUser("/router-session")))
 	sessionWithID := conversationScenario("router_session_command_with_client_session", inSession(conversationCmd(first, reply, conversationUser("/router-session"))))
-	models := conversationScenario("router_models_command", conversationCmd(first, reply, conversationUser("/router-models")))
+	help := conversationScenario("router_help_command", conversationCmd(first, reply, conversationUser("/router-help")))
 	feedback := withConvStores(conversationScenario("router_feedback_command_records_event",
 		conversationCmd(first, reply, conversationUser("/router-feedback the parser plan was a great pick"))))
 	feedbackEmpty := withConvStores(conversationScenario("router_feedback_command_without_text",
@@ -151,7 +151,7 @@ func goldenCommandScenarios() []goldenScenario {
 		conversationReq(first, reply, conversationUser("/beta"), conversationAssistant("✦ **Weave Router** → Beta enabled. Type /beta again to turn it off.\n\n"), conversationUser("now add tests")))
 	historical := conversationScenario("historical_command_stripped_from_upstream",
 		conversationReq(first, reply, conversationUser("/router-session"), conversationAssistant("session details"), conversationUser("now add tests")))
-	return []goldenScenario{forced, forcedStream, unforce, unknown, openAIForce, session, sessionWithID, models,
+	return []goldenScenario{forced, forcedStream, unforce, unknown, openAIForce, session, sessionWithID, help,
 		feedback, feedbackEmpty, openAIFeedback, betaPrompt, legacyBeta, historical}
 }
 
@@ -167,8 +167,8 @@ func goldenContinuationScenarios() []goldenScenario {
 		conversationReq(first, reply, conversationUser("/router-session"), conversationAssistant("session details"), conversationUser("continue the refactor")))
 	forced := conversationScenario("post_command_continuation_skipped_when_forced",
 		conversationCmd(first, reply, conversationUser("/force-model "+goldenSiblingModel)),
-		conversationCmd(first, reply, conversationUser("/router-models")),
-		conversationReq(first, reply, conversationUser("/router-models"), conversationAssistant("models"), conversationUser("continue the refactor")))
+		conversationCmd(first, reply, conversationUser("/router-help")),
+		conversationReq(first, reply, conversationUser("/router-help"), conversationAssistant("help"), conversationUser("continue the refactor")))
 	expired := conversationScenario("post_command_continuation_expires",
 		conversationReq(first),
 		conversationCmd(first, reply, conversationUser("/router-session")),

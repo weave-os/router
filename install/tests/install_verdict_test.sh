@@ -161,6 +161,8 @@ echo "install.sh closing commands and no launch offer"
 
 out="$(install "$work/daily" 200 WEAVE_ROUTER_KEY=rk_daily -- --claude)"
 check "a working install lists how to check routing" has "$out" "Check routing  npx @weave-os/router status --claude"
+check "a working install explains installed Claude commands" has "$out" "Installed commands (run inside Claude Code):"
+check "a working install lists /router-help in onboarding" has "$out" "/router-help"
 check "a working install lists how to turn routing off" has "$out" "Turn off       npx @weave-os/router off --claude"
 check "a working install says how to give feedback" has "$out" "type /rf <what happened> in Claude Code"
 check "a working install folds the uninstall command into the list" lacks "$out" "To uninstall:"
@@ -168,9 +170,12 @@ check "a working install does not offer to start the client" lacks "$out" "now? 
 check "a working install does not start the client" lacks "$out" "FAKE CLAUDE STARTED"
 out="$(install "$work/daily-codex" 200 WEAVE_ROUTER_KEY=rk_daily -- --codex)"
 check "Codex feedback uses its skill syntax" has "$out" "type \$rf <what happened> in Codex"
+check "a working Codex install explains installed skills" has "$out" "Installed skills (run inside Codex):"
+check "a working Codex install lists \$router-help in onboarding" has "$out" "\$router-help"
 out="$(install "$work/daily-bad" 401 WEAVE_ROUTER_KEY=rk_daily -- --claude)"
 check "a failed install still prints the uninstall command" has "$out" "To uninstall:"
 check "a failed install skips the everyday commands" lacks "$out" "Check routing"
+check "a failed install skips the installed commands onboarding" lacks "$out" "Installed commands"
 
 if script --version 2>/dev/null | grep -q util-linux; then
   out="$(pty_install "$work/pty-install" "" -- --claude)"

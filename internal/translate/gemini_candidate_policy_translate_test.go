@@ -8,6 +8,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/router"
 )
 
 func TestGeminiCandidateCount_PreservesNativeRequestAndGuardsTranslation(t *testing.T) {
@@ -118,4 +119,15 @@ func TestGeminiCandidateCount_DeduplicatesEquivalentGenerationSettings(t *testin
 	require.False(t, config.Get("max_output_tokens").Exists())
 	require.Equal(t, `{"type":"number","enum":[0,2.00],"description":"a"}`, config.Get("responseJsonSchema").Raw)
 	require.False(t, config.Get("response_json_schema").Exists())
+}
+
+func TestGeminiCandidateCountAndCachedContentBothRequireNative(t *testing.T) {
+	body := []byte(`{"contents":[{"role":"user","parts":[{"text":"fixture"}]}],"cachedContent":"cachedContents/fixture","generationConfig":{"candidateCount":2}}`)
+	env, err := ParseGemini(body)
+	require.NoError(t, err)
+	requirements := env.TranslationRequirements(router.EndpointGeminiGenerate)
+	require.True(t, requirements.NativeOnly)
+	require.True(t, requirements.GeminiCandidateCountRequiresNative)
+	_, err = env.PrepareOpenAI(http.Header{}, EmitOptions{TargetModel: "gpt-5.5", TargetProvider: providers.ProviderOpenAI})
+	require.Error(t, err)
 }

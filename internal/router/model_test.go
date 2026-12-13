@@ -86,7 +86,7 @@ func TestLookup_GPT61SolRequiresReasoning(t *testing.T) {
 }
 
 func TestLookup_GPT62RequiresReasoning(t *testing.T) {
-	for _, id := range []string{"gpt-6.2-sol", "gpt-6.2-astra"} {
+	for _, id := range []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"} {
 		spec := router.Lookup(id)
 		assert.True(t, spec.Supports(router.CapReasoning), id)
 		assert.True(t, spec.Reasoning().AlwaysOn, id)

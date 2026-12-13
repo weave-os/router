@@ -19,6 +19,10 @@ import (
 	"weave-os/router/internal/routingpolicy/overrides"
 )
 
+func forcePinBindsNonClassifierTurn(found bool, tt turntype.TurnType) bool {
+	return found && tt != turntype.Classifier
+}
+
 func utilityHardPinTarget(ctx context.Context, req router.Request, turnType turntype.TurnType, resolver HardPinResolver, provider, model string) (string, string, error) {
 	log := observability.FromContext(ctx)
 	hardPinReq := HardPinRequest{

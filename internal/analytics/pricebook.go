@@ -50,7 +50,7 @@ func PriceBook() []ModelPrice {
 		}
 		out = append(out, ModelPrice{
 			ID:            m.ID,
-			Tier:          m.Tier.String(),
+			Tier:          catalog.ReportingTier(m).String(),
 			ContextWindow: m.ContextWindowOrDefault(),
 			Providers:     bindings,
 		})
