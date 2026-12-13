@@ -32,4 +32,5 @@ body:
     id: logs
     attributes:
       label: Relevant logs or error output
+      description: Paste only the relevant lines. Scrub API keys, bearer tokens, and request bodies first.
       render: text

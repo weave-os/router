@@ -34,8 +34,8 @@ on:
 # Force-pushes to a PR shouldn't stack runs; the nightly schedule gets its own
 # group so a manual dispatch never cancels it (and vice versa).
 concurrency:
-  group: smoke-${{ github.event_name == 'schedule' && 'nightly' || github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: smoke-${{ github.event_name == 'schedule' && 'nightly' || github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
