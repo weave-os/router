@@ -375,7 +375,7 @@ func openAIAssistantPartsGJSON(msg gjson.Result) ([]string, error) {
 		pw.Key("name")
 		pw.Str(name)
 		pw.Key("args")
-		if argsStr != "" {
+		if argsStr != "" && gjson.Parse(argsStr).IsObject() {
 			pw.Raw(argsStr)
 		} else {
 			pw.Raw("{}")
@@ -802,7 +802,7 @@ func anthropicAssistantPartsGJSON(content gjson.Result) []string {
 			case "tool_use":
 				name := block.Get("name").String()
 				inputRaw := block.Get("input").Raw
-				if inputRaw == "" || inputRaw == "null" {
+				if !gjson.Parse(inputRaw).IsObject() {
 					inputRaw = "{}"
 				}
 				pw := newJSONWriter()
