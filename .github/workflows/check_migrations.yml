@@ -166,7 +166,7 @@ jobs:
           FAILED=false
           if [ "$EVENT_NAME" = "merge_group" ]; then
             for commit in $(git rev-list --first-parent --reverse "origin/${BASE_REF}..HEAD"); do
-              COMMIT_MIGRATIONS=$(git diff-tree --no-commit-id --name-only -r -m --first-parent --diff-filter=A "$commit" -- db/migrations/*.sql)
+              COMMIT_MIGRATIONS=$(git diff --name-only --diff-filter=A "${commit}^1" "$commit" -- db/migrations/*.sql)
               if [ -z "$COMMIT_MIGRATIONS" ]; then
                 continue
               fi
