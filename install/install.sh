@@ -59,7 +59,7 @@
 #   npx @weave-os/router --non-interactive                # require WEAVE_ROUTER_KEY env var (defaults target to claude)
 #   npx @weave-os/router --quiet                          # suppress banner, ping check, and trailing tips (return-url still verifies)
 #   npx @weave-os/router --claude --no-attribution        # don't credit Weave Router in Claude Code commits/PRs (kept on reinstall)
-#   npx @weave-os/router --rotate-key                     # ignore the installed key and prompt for a new one
+#   npx @weave-os/router --rotate-key                     # validate a new key first; rejection keeps config and exits 3
 #   npx @weave-os/router --uninstall                      # remove a previous install (delegates to uninstall.sh)
 #
 # Re-running the installer reuses the key already on disk, so you only paste it
@@ -191,19 +191,26 @@ rotate_key="false"
 # Where $api_key came from: env | disk | prompt. Drives the fallback re-prompt
 # when /validate rejects a key we read back off disk.
 api_key_source=""
+api_key=""
+desktop_cli_other_base=""
 sign_in_app_url=""
 sign_in_interrupted="false"
 # Set by verify_install; a return URL is opened only after both probes pass.
 install_verification_succeeded="false"
-# Exit status of a non-interactive install whose key the router refused. It is
-# its own status so `setup` can tell it from a failed write and still install
-# the next client, which may hold a different key.
+# Exit status when the router refuses a key in a non-interactive install, or a
+# replacement key in any --rotate-key install. Ordinary setup can tell it from
+# a failed write and still try the next client; rotation stops instead.
 EXIT_KEY_REJECTED=3
 # Set by verify_install: valid | rejected | unverified (router unreachable),
 # or empty when there was no key to check.
 key_verdict=""
 # Holds the HTTP status of the last /validate probe ("000" when unreachable).
 validate_status_file=""
+rotate_snapshot_dir=""
+rotate_snapshot_committed="false"
+rotation_jq_dir=""
+rotate_snapshot_paths=()
+rotate_snapshot_absent=()
 
 # ---------- helpers ----------
 
@@ -331,6 +338,7 @@ spin_log=""
 jq_download_tmp=""
 
 _spin_cleanup() {
+  local exit_status=$?
   # Kill any active spinner child and restore the cursor. Called from the
   # global EXIT/INT/TERM/HUP trap so Ctrl-C never leaves a dangling spinner
   # process or a hidden cursor behind.
@@ -352,6 +360,20 @@ _spin_cleanup() {
   if [ -n "${validate_status_file:-}" ]; then
     rm -f "$validate_status_file" 2>/dev/null || true
   fi
+  if [ -n "${rotate_snapshot_dir:-}" ]; then
+    if [ "$rotate_snapshot_committed" != "true" ] \
+       && { [ "${1:-}" = "signal" ] || [ "$exit_status" -ne 0 ]; }; then
+      restore_rotated_config || warn "Could not restore the previous router key configuration; check the files the installer reported writing."
+    fi
+    rm -rf "$rotate_snapshot_dir" 2>/dev/null || true
+    rotate_snapshot_dir=""
+    if [ "${1:-}" = "signal" ]; then
+      exit 130
+    fi
+  fi
+  if [ -n "${rotation_jq_dir:-}" ]; then
+    rm -rf "$rotation_jq_dir" 2>/dev/null || true
+  fi
   # Also restore stty echo in case we died mid-keypaste prompt. macOS
   # `[ -r /dev/tty ]` returns true even when the underlying device errors
   # on open (ENXIO "Device not configured") under `curl | sh` and CI, so
@@ -360,7 +382,8 @@ _spin_cleanup() {
     stty echo 2>/dev/null || true
   fi
 }
-trap _spin_cleanup EXIT INT TERM HUP
+trap _spin_cleanup EXIT
+trap '_spin_cleanup signal' INT TERM HUP
 
 spin() {
   local label="$1"; shift
@@ -447,7 +470,7 @@ Accounts
 Options
   --scope project | --dir <path>   install for a repo or a throwaway dir
   --base-url <url> | --local       self-hosted or local router
-  --rotate-key                     replace the saved key
+  --rotate-key                     validate a new key first; rejection exits 3
   --no-attribution                 don't credit Weave Router in commits
   --uninstall                      remove the router from every tool
 
@@ -457,12 +480,10 @@ USAGE
 }
 
 ensure_jq() {
-  if command -v jq >/dev/null 2>&1; then
-    jq_meets_minimum jq && return 0
-    if jq_meets_minimum "$HOME/.weave/bin/jq"; then
-      export PATH="$HOME/.weave/bin:$PATH"
-      return 0
-    fi
+  jq_meets_minimum jq && return 0
+  if jq_meets_minimum "$HOME/.weave/bin/jq"; then
+    export PATH="$HOME/.weave/bin:$PATH"
+    return 0
   fi
   local asset checksum destination temporary actual_checksum
   case "$(uname -s):$(uname -m)" in
@@ -474,7 +495,7 @@ ensure_jq() {
     *) err "Automatic jq installation is unavailable for $(uname -s)/$(uname -m). Install jq 1.6 or newer and retry."; exit 1 ;;
   esac
   require_cmd curl "curl is required to download jq."
-  destination="$HOME/.weave/bin"
+  destination="${1:-$HOME/.weave/bin}"
   mkdir -p "$destination"
   temporary="$(mktemp "$destination/.jq.XXXXXX")"
   jq_download_tmp="$temporary"
@@ -1965,6 +1986,209 @@ if [ -n "$context_window" ]; then
   target_explicit="true"
 fi
 
+# probe_validate_status asks the router whether $api_key is live. The key goes over stdin
+# (`@-`) rather than a -H argument so it never appears in the process arg list,
+# where `ps` / /proc would expose it to other local users on a shared machine.
+# Wrapped in a function so the spinner's exec form sees a single command argv.
+probe_validate_status() {
+  {
+    printf '%s: %s\n' "$router_key_header" "$api_key"
+    if [ -n "${1:-}" ]; then printf 'X-Weave-User-Email: %s\n' "$1"; fi
+  } | curl -fsS --max-time 5 --header @- -o /dev/null -w '%{http_code}' \
+      "$base_url/validate" >"$validate_status_file" 2>/dev/null
+}
+
+validate_key() {
+  probe_validate_status
+}
+
+prevalidate_rotated_key() {
+  local known_email
+  if [ "$email_explicit" = "true" ]; then
+    known_email="$(normalize_email "$email")"
+  elif [ "${WEAVE_SETUP_IDENTITY_RESOLVED:-}" = "1" ]; then
+    known_email="$(normalize_email "${WEAVE_SETUP_SHARED_EMAIL:-}")"
+  else
+    known_email="$(normalize_email "${WEAVE_USER_EMAIL:-}")"
+  fi
+  [ -n "$validate_status_file" ] || validate_status_file="$(mktemp -t weave-validate.XXXXXX)"
+  if probe_validate_status "$known_email"; then
+    return 0
+  fi
+  record_key_verdict
+  case "$(validate_status)" in
+    401|403)
+      err "The replacement router key was rejected: $(key_problem). The existing key was left unchanged."
+      printf "  Fix: %s\n" "$(key_fix_hint "--$target")" >&2
+      exit "$EXIT_KEY_REJECTED"
+      ;;
+    *)
+      warn "Could not validate the replacement key: $(key_problem). Continuing; the installer will check it again after writing."
+      return 0
+      ;;
+  esac
+}
+
+# key_setup_url prints where a person gets a key for the given router endpoint.
+# A Weave-hosted endpoint is an API host, not a page anyone can use, so point at
+# the hosted setup page instead; a self-hosted router serves its own key page.
+key_setup_url() {
+  local host="${1#*://}"
+  host="${host%%/*}"
+  case "$host" in
+    router.weaveos.com|*.router.weaveos.com|router.workweave.ai|*.router.workweave.ai)
+      printf '%s' "$HOSTED_KEY_SETUP_URL" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+# prompt_for_key reads a key from the controlling terminal into $api_key. Only
+# ever called on an interactive install; callers check first.
+prompt_for_key() {
+  # Read from /dev/tty explicitly so the prompt works under `curl -fsSL ... | sh`,
+  # where stdin is the curl pipe (already at EOF by the time we get here, and
+  # `set -e` would abort on read returning 1).
+  # _spin_cleanup (installed globally above) already restores stty echo on
+  # any exit path, so we don't need a separate trap here — that would
+  # overwrite the spinner cleanup and leak the cursor / child PID on Ctrl-C.
+  if [ -n "$desktop_cli_other_base" ]; then
+    printf "%sYour Claude Code install points at %s, not %s, so its key wasn't reused.%s\n" "$C_DIM" "$desktop_cli_other_base" "$base_url" "$C_RESET"
+    printf "%sDrop --base-url to reuse that install's endpoint and key.%s\n" "$C_DIM" "$C_RESET"
+  fi
+  printf "%sGet your Weave Router API key at %s%s\n" "$C_BRAND" "$(key_setup_url "$base_url")" "$C_RESET"
+  printf "%sPaste your key here (rk_…):%s " "$C_DIM" "$C_RESET"
+  stty -echo </dev/tty 2>/dev/null || true
+  read -r api_key </dev/tty
+  stty echo </dev/tty 2>/dev/null || true
+  printf "\n"
+  api_key="$(trim_router_key "$api_key")"
+  api_key_source="prompt"
+  [ -n "$api_key" ] || { err "No key provided."; exit 1; }
+}
+
+validate_status() {
+  cat "$validate_status_file" 2>/dev/null || true
+}
+
+# key_problem explains, in plain words, why the last validate_key call failed.
+key_problem() {
+  case "$(validate_status)" in
+    401) printf 'the router did not recognize this key' ;;
+    403) printf '%s does not serve this key; it likely belongs to a different Weave Router deployment' "$base_url" ;;
+    ""|000) printf 'could not reach %s' "$base_url" ;;
+    *) printf '%s answered HTTP %s' "$base_url" "$(validate_status)" ;;
+  esac
+}
+
+# key_fix_hint prints the command that resolves key_problem for the target
+# flag in $1 (e.g. --codex).
+key_fix_hint() {
+  case "$(validate_status)" in
+    401) printf 'copy the full key from the dashboard and run: npx @weave-os/router %s --rotate-key' "$1" ;;
+    403) printf 're-run with the router URL shown next to your key: npx @weave-os/router %s --base-url <url>' "$1" ;;
+    ""|000) printf 'check your network (or --base-url), then run: npx @weave-os/router update %s' "$1" ;;
+    *) printf 'once the router is healthy, run: npx @weave-os/router update %s' "$1" ;;
+  esac
+}
+
+# record_key_verdict sets key_verdict from the last validate_key call. Only an
+# auth answer (401/403) is evidence that the key is wrong; an unreachable or
+# failing router leaves the key unverified.
+record_key_verdict() {
+  case "$(validate_status)" in
+    401|403) key_verdict="rejected" ;;
+    *) key_verdict="unverified" ;;
+  esac
+}
+
+resolve_rotation_key() {
+  if [ -n "${WEAVE_ROUTER_KEY:-}" ]; then
+    api_key="$WEAVE_ROUTER_KEY"
+    api_key_source="env"
+    info "Using WEAVE_ROUTER_KEY from environment."
+  elif [ -n "${WEAVE_SETUP_SHARED_KEY:-}" ]; then
+    api_key="$WEAVE_SETUP_SHARED_KEY"
+    api_key_source="setup"
+    [ "$quiet" = "true" ] || info "Using the router key from the Claude Code setup above."
+  elif [ "$non_interactive" = "true" ] || ! tty_openable; then
+    err "--rotate-key needs either a prompt or WEAVE_ROUTER_KEY, and neither is available. Export the new key and re-run."
+    exit 1
+  else
+    prompt_for_key
+  fi
+  api_key="$(trim_router_key "$api_key")"
+  [ -n "$api_key" ] || { err "The router key is empty once surrounding quotes and spaces are removed."; exit 1; }
+  [ "${WEAVE_SETUP_ROTATION_PREVALIDATED:-}" = "1" ] || prevalidate_rotated_key
+}
+
+create_target_dirs() {
+  case "$target" in
+    claude)
+      if [ "$statusline_install" = "true" ] \
+         && [ -f "$statusline_candidate_file" ] \
+         && [ ! -w "$statusline_candidate_file" ]; then
+        chmod u+rw "$statusline_candidate_file"
+      fi
+      mkdir -p "$settings_dir"
+      [ "$statusline_install" != "true" ] || mkdir -p "$statusline_dir"
+      ;;
+    claude-desktop)
+      mkdir -p "$desktop_shim_dir"
+      chmod 700 "$desktop_shim_dir"
+      ;;
+    codex) mkdir -p "$codex_dir" ;;
+    pi) mkdir -p "$pi_dir" ;;
+    antigravity) mkdir -p "$antigravity_dir" "$(dirname "$antigravity_launcher")" ;;
+    copilot) mkdir -p "$copilot_dir" ;;
+    opencode) mkdir -p "$opencode_dir" ;;
+  esac
+}
+
+snapshot_rotated_config() {
+  [ "$rotate_key" = "true" ] || return 0
+  rotate_snapshot_dir="$(mktemp -d -t weave-rotate.XXXXXX)"
+  local path index=0
+  case "$target" in
+    claude) rotate_snapshot_paths=("$settings_file" "$local_settings_file" "$settings_dir/.weave-parked.json" "$settings_dir/$WEAVE_BETA_SWITCH_NAME" "$settings_dir/$WEAVE_BETA_SETTINGS_NAME" "$settings_base/.weave/bin/$WEAVE_BETA_LAUNCHER_NAME" "$settings_dir/.weave-context-window.json" "$settings_dir/.weave-auto-hidden-settings.json" "$settings_dir/.weave-auto-hidden-settings.local.json") ;;
+    codex) rotate_snapshot_paths=("$codex_config_file") ;;
+    opencode) rotate_snapshot_paths=("$opencode_config_file" "$(dirname "$opencode_config_file")/.weave-parked.json") ;;
+    pi) rotate_snapshot_paths=("$pi_models_file" "$pi_settings_file" "$pi_key_file") ;;
+    copilot) rotate_snapshot_paths=("$copilot_providers_file" "$copilot_settings_file" "$copilot_parked_file") ;;
+    antigravity) rotate_snapshot_paths=("$antigravity_key_file" "$antigravity_launcher") ;;
+    claude-desktop) rotate_snapshot_paths=("$desktop_shim_config") ;;
+  esac
+  for path in "${rotate_snapshot_paths[@]}"; do
+    [ -n "$path" ] || continue
+    if [ -e "$path" ]; then
+      cp -p "$path" "$rotate_snapshot_dir/$index" || return 1
+    else
+      rotate_snapshot_absent[index]=1
+    fi
+    index=$((index + 1))
+  done
+}
+
+restore_rotated_config() {
+  [ -n "${rotate_snapshot_dir:-}" ] || return 0
+  local path index=0 restore_status=0
+  for path in "${rotate_snapshot_paths[@]}"; do
+    [ -n "$path" ] || continue
+    if [ "${rotate_snapshot_absent[$index]:-}" = 1 ]; then
+      rm -f "$path" || restore_status=1
+    elif [ -f "$rotate_snapshot_dir/$index" ]; then
+      cp -p "$rotate_snapshot_dir/$index" "$path" || restore_status=1
+    else
+      restore_status=1
+    fi
+    index=$((index + 1))
+  done
+  if [ "$target" = "claude-desktop" ] && [ "${rotate_snapshot_absent[0]:-}" != 1 ]; then
+    (start_desktop_shim_service) >/dev/null 2>&1 \
+      || warn "Restart the Claude Desktop proxy so it loads the restored key."
+  fi
+  return "$restore_status"
+}
+
 if [ "$mode" = "setup" ]; then
   if [ "$setup_claude" != "true" ] && [ "$setup_codex" != "true" ]; then
     setup_claude="true"
@@ -1980,6 +2204,14 @@ if [ "$mode" = "setup" ]; then
   if [ -n "$return_url" ] && [ "$setup_claude" = "true" ] && [ "$setup_codex" = "true" ]; then
     err "--return-url with setup requires a single target: use setup --claude or setup --codex."
     exit 2
+  fi
+  if [ "$rotate_key" = "true" ] && [ -n "${WEAVE_ROUTER_KEY:-}" ]; then
+    [ -n "$base_url" ] || base_url="$DEFAULT_BASE_URL"
+    base_url="${base_url%/}"
+    target="claude"
+    [ "$setup_claude" = "true" ] || target="codex"
+    WEAVE_SETUP_ROTATION_PREVALIDATED=0 resolve_rotation_key
+    export WEAVE_SETUP_ROTATION_PREVALIDATED=1
   fi
   [ -n "$return_url" ] && setup_args+=(--return-url "$return_url")
   [ -n "$install_dir" ] && setup_args+=(--dir "$install_dir")
@@ -2001,7 +2233,7 @@ if [ "$mode" = "setup" ]; then
   if [ "$setup_claude" = "true" ]; then
     WEAVE_SETUP_HANDOFF_FILE="$setup_handoff" bash "$0" "${setup_args[@]}" --claude \
       || setup_status=$?
-    if [ "$setup_status" -ne 0 ] && [ "$setup_status" -ne "$EXIT_KEY_REJECTED" ]; then
+    if [ "$setup_status" -ne 0 ] && { [ "$setup_status" -ne "$EXIT_KEY_REJECTED" ] || [ "$rotate_key" = "true" ]; }; then
       [ -z "$setup_handoff" ] || rm -f "$setup_handoff"
       exit "$setup_status"
     fi
@@ -2191,7 +2423,7 @@ base_url="${base_url%/}"
 # behavior the script had before --codex existed, so existing pipelines
 # don't change semantics. We prompt BEFORE print_banner so the banner's
 # target label (Claude Code installer / Codex installer) reflects the choice.
-if [ "$target_explicit" = "false" ] && [ "$non_interactive" = "false" ] && [ -r /dev/tty ]; then
+if [ "$target_explicit" = "false" ] && [ "$non_interactive" = "false" ] && tty_openable; then
   printf "%sInstall target:%s\n" "$C_BOLD" "$C_RESET"
   printf "  %s1)%s Claude Code  %s— patches ~/.claude/settings.json (or <repo>/.claude/)%s\n" "$C_BRAND" "$C_RESET" "$C_DIM" "$C_RESET"
   printf "  %s2)%s Codex        %s— patches ~/.codex/config.toml (or <repo>/.codex/)%s\n" "$C_BRAND" "$C_RESET" "$C_DIM" "$C_RESET"
@@ -2229,7 +2461,7 @@ fi
 # they keep the user-scope default unless the caller explicitly selects a
 # project scope. Non-interactive installs (CI, `curl | sh --non-interactive`)
 # silently use the "user" default.
-if [ "$mode" = "install" ] && [ -z "$install_dir" ] && [ "$scope_explicit" = "false" ] && [ "$non_interactive" = "false" ] && [ "$target" != "copilot" ] && [ "$target" != "claude-desktop" ] && [ "$target" != "antigravity" ] && [ -r /dev/tty ]; then
+if [ "$mode" = "install" ] && [ -z "$install_dir" ] && [ "$scope_explicit" = "false" ] && [ "$non_interactive" = "false" ] && [ "$target" != "copilot" ] && [ "$target" != "claude-desktop" ] && [ "$target" != "antigravity" ] && tty_openable; then
   # Per-target paths so the prompt text matches what actually gets written.
   case "$target" in
     codex)
@@ -2320,9 +2552,19 @@ fi
 # payloads with jq regardless of which client's config supplied the endpoint,
 # so require it there too rather than dying mid-render on `jq: command not
 # found`. Installing Codex itself still needs no jq.
+if [ "$mode" = "install" ] && [ "$rotate_key" = "true" ]; then
+  if [ "$target" != "claude-desktop" ] || [ "$base_url_explicit" = "true" ] || [ -n "${WEAVE_ROUTER_URL:-}" ]; then
+    resolve_rotation_key
+  fi
+fi
+
 if [ "$target" = "claude" ] || [ "$target" = "opencode" ] || [ "$target" = "pi" ] || [ "$target" = "copilot" ] || [ "$target" = "claude-desktop" ] \
    || { [ "$mode" = "models" ] && [ "$target" = "codex" ]; }; then
-  ensure_jq
+  if [ "$mode" = "install" ] && [ "$rotate_key" = "true" ] && [ -z "$api_key" ] \
+     && ! jq_meets_minimum jq && ! jq_meets_minimum "$HOME/.weave/bin/jq"; then
+    rotation_jq_dir="$(mktemp -d -t weave-rotation-jq.XXXXXX)"
+  fi
+  ensure_jq "$rotation_jq_dir"
 fi
 # curl is used by the install/update paths' health/validate probes and by every
 # `models` call. The on/off toggles only ping the router best-effort after a
@@ -2590,11 +2832,6 @@ if [ "$target" = "claude" ]; then
     statusline_install="false"
     skip "Existing Claude Code statusline detected; leaving it unchanged."
   fi
-  if [ "$statusline_install" = "true" ] \
-     && [ -f "$statusline_candidate_file" ] \
-     && [ ! -w "$statusline_candidate_file" ]; then
-    chmod u+rw "$statusline_candidate_file"
-  fi
 
   # Symlink containment: refuse if any target path is a symlink. User-scope
   # paths under $HOME are trusted; project-scope and --dir paths come from a
@@ -2609,15 +2846,9 @@ if [ "$target" = "claude" ]; then
     fi
   fi
 
-  mkdir -p "$settings_dir"
-  if [ "$statusline_install" = "true" ]; then
-    mkdir -p "$statusline_dir"
-  fi
 elif [ "$target" = "claude-desktop" ]; then
   desktop_shim_dir="$settings_base/.weave-router/desktop-shim"
   desktop_shim_config="$desktop_shim_dir/config.json"
-  mkdir -p "$desktop_shim_dir"
-  chmod 700 "$desktop_shim_dir"
 elif [ "$target" = "codex" ]; then
   # Codex CLI reads config from ~/.codex/config.toml by default. For project
   # scope we write to <repo>/.codex/config.toml; the user invokes Codex with
@@ -2642,7 +2873,6 @@ elif [ "$target" = "codex" ]; then
     refuse_if_symlink "$codex_status_disabled_marker"
   fi
 
-  mkdir -p "$codex_dir"
 elif [ "$target" = "pi" ]; then
   # pi reads ~/.pi/agent/ by default, so a plain `pi` picks up a user-scope
   # install with no env var. models.json is global-only in pi (there is no
@@ -2667,7 +2897,6 @@ elif [ "$target" = "pi" ]; then
     refuse_if_symlink "$pi_key_file"
   fi
 
-  mkdir -p "$pi_dir"
 elif [ "$target" = "antigravity" ]; then
   # agy reads its Gemini API key and base URL only from the environment, so a
   # launcher named agy sets them per session and passes modelProvider through
@@ -2682,7 +2911,6 @@ elif [ "$target" = "antigravity" ]; then
   refuse_if_symlink "$antigravity_key_file"
   refuse_if_symlink "$(dirname "$antigravity_launcher")"
   refuse_if_symlink "$antigravity_launcher"
-  mkdir -p "$antigravity_dir" "$(dirname "$antigravity_launcher")"
 elif [ "$target" = "copilot" ]; then
   # Copilot CLI reads $COPILOT_HOME (default ~/.copilot). --dir is a throwaway
   # COPILOT_HOME, launched with COPILOT_HOME=<dir>/.copilot.
@@ -2699,7 +2927,6 @@ elif [ "$target" = "copilot" ]; then
   refuse_if_symlink "$copilot_providers_file"
   refuse_if_symlink "$copilot_settings_file"
   refuse_if_symlink "$copilot_parked_file"
-  mkdir -p "$copilot_dir"
 else
   # opencode discovers config in this order: $XDG_CONFIG_HOME/opencode/opencode.json
   # (or ~/.config/opencode/opencode.json) for user scope, and opencode.json /
@@ -2727,7 +2954,6 @@ else
     refuse_if_symlink "$opencode_config_file"
   fi
 
-  mkdir -p "$opencode_dir"
 fi
 
 # ---------- beta channel (direct clients) ----------
@@ -5788,43 +6014,6 @@ fi
 # friction. --rotate-key skips the read-back so a new key can replace the old.
 # read_installed_key itself is defined above, next to the other settings readers.
 
-# key_setup_url prints where a person gets a key for the given router endpoint.
-# A Weave-hosted endpoint is an API host, not a page anyone can use, so point at
-# the hosted setup page instead; a self-hosted router serves its own key page.
-key_setup_url() {
-  local host="${1#*://}"
-  host="${host%%/*}"
-  case "$host" in
-    router.weaveos.com|*.router.weaveos.com|router.workweave.ai|*.router.workweave.ai)
-      printf '%s' "$HOSTED_KEY_SETUP_URL" ;;
-    *) printf '%s' "$1" ;;
-  esac
-}
-
-# prompt_for_key reads a key from the controlling terminal into $api_key. Only
-# ever called on an interactive install; callers check first.
-prompt_for_key() {
-  # Read from /dev/tty explicitly so the prompt works under `curl -fsSL ... | sh`,
-  # where stdin is the curl pipe (already at EOF by the time we get here, and
-  # `set -e` would abort on read returning 1).
-  # _spin_cleanup (installed globally above) already restores stty echo on
-  # any exit path, so we don't need a separate trap here — that would
-  # overwrite the spinner cleanup and leak the cursor / child PID on Ctrl-C.
-  if [ -n "$desktop_cli_other_base" ]; then
-    printf "%sYour Claude Code install points at %s, not %s, so its key wasn't reused.%s\n" "$C_DIM" "$desktop_cli_other_base" "$base_url" "$C_RESET"
-    printf "%sDrop --base-url to reuse that install's endpoint and key.%s\n" "$C_DIM" "$C_RESET"
-  fi
-  printf "%sGet your Weave Router API key at %s%s\n" "$C_BRAND" "$(key_setup_url "$base_url")" "$C_RESET"
-  printf "%sPaste your key here (rk_…):%s " "$C_DIM" "$C_RESET"
-  stty -echo </dev/tty 2>/dev/null || true
-  read -r api_key </dev/tty
-  stty echo </dev/tty 2>/dev/null || true
-  printf "\n"
-  api_key="$(trim_router_key "$api_key")"
-  api_key_source="prompt"
-  [ -n "$api_key" ] || { err "No key provided."; exit 1; }
-}
-
 # weave_app_url prints the Weave app that issues keys for this router, or
 # nothing when the router is self-hosted and no WEAVE_APP_URL says where its
 # app lives. The hosted router always pairs with the hosted app, so a key one
@@ -5970,7 +6159,7 @@ sign_in_with_weave() {
   trap '_spin_cleanup; sign_in_interrupted=true' INT
   local poll_status=0
   poll_device_login "$app_url" "$device_code" "$interval" "$expires_in" || poll_status=$?
-  trap _spin_cleanup INT
+  trap '_spin_cleanup signal' INT
   return "$poll_status"
 }
 
@@ -6029,14 +6218,21 @@ offer_sign_in() {
   return 1
 }
 
-api_key=""
+if [ "$rotate_key" = "true" ]; then
+  [ -n "$api_key" ] || resolve_rotation_key
+  if [ -n "$rotation_jq_dir" ]; then
+    mkdir -p "$HOME/.weave/bin"
+    mv -f "$rotation_jq_dir"/jq* "$HOME/.weave/bin/"
+    export PATH="$HOME/.weave/bin:$PATH"
+  fi
+else
 installed_key=""
-[ "$rotate_key" = "true" ] || installed_key="$(read_installed_key)"
-[ -n "$installed_key" ] || [ "$rotate_key" = "true" ] || installed_key="$desktop_cli_key"
+installed_key="$(read_installed_key)"
+[ -n "$installed_key" ] || installed_key="$desktop_cli_key"
 # The machine's signed-in key only fills the user's own config on an install
 # that could have prompted for it, never a checkout or --dir another party controls.
 machine_signed_in_key=""
-[ "$rotate_key" = "true" ] || [ "$mode" = "update" ] || machine_signed_in_key="$(read_signed_in_key)"
+[ "$mode" = "update" ] || machine_signed_in_key="$(read_signed_in_key)"
 # `[ -r /dev/tty ]` is true with no controlling terminal, so only an open proves one.
 # A moved XDG_CONFIG_HOME/COPILOT_HOME can point into a checkout, so only the default home counts.
 user_config_dir_default="true"
@@ -6073,11 +6269,7 @@ elif [ "$mode" = "update" ]; then
   err "No router key found for $target. Export WEAVE_ROUTER_KEY, or run the installer once to set one up."
   exit 1
 elif [ "$non_interactive" = "true" ]; then
-  if [ "$rotate_key" = "true" ]; then
-    err "--rotate-key needs either a prompt or WEAVE_ROUTER_KEY, and neither is available. Export the new key and re-run."
-  else
-    err "--non-interactive set but WEAVE_ROUTER_KEY is empty and no installed key was found. Export it and re-run."
-  fi
+  err "--non-interactive set but WEAVE_ROUTER_KEY is empty and no installed key was found. Export it and re-run."
   if [ -n "$desktop_cli_other_base" ]; then
     printf "  Your Claude Code install points at %s, not %s, so its key wasn't reused. Drop --base-url to reuse that install's endpoint and key.\n" "$desktop_cli_other_base" "$base_url" >&2
   fi
@@ -6104,6 +6296,10 @@ else
 fi
 api_key="$(trim_router_key "$api_key")"
 [ -n "$api_key" ] || { err "The router key is empty once surrounding quotes and spaces are removed."; exit 1; }
+fi
+
+snapshot_rotated_config
+create_target_dirs
 
 # A project-scoped Claude install intentionally reads its endpoint from the
 # tracked settings.json and its key from the ignored settings.local.json. An
@@ -6650,51 +6846,6 @@ EOS
 # it was just handed actually authenticates — so a working install produces the
 # same green checks regardless of which one was installed.
 
-# validate_key asks the router whether $api_key is live. The key goes over stdin
-# (`@-`) rather than a -H argument so it never appears in the process arg list,
-# where `ps` / /proc would expose it to other local users on a shared machine.
-# Wrapped in a function so the spinner's exec form sees a single command argv.
-validate_key() {
-  printf '%s: %s\n' "$router_key_header" "$api_key" \
-    | curl -fsS --max-time 5 --header @- -o /dev/null -w '%{http_code}' \
-      "$base_url/validate" >"$validate_status_file" 2>/dev/null
-}
-
-validate_status() {
-  cat "$validate_status_file" 2>/dev/null || true
-}
-
-# key_problem explains, in plain words, why the last validate_key call failed.
-key_problem() {
-  case "$(validate_status)" in
-    401) printf 'the router did not recognize this key' ;;
-    403) printf '%s does not serve this key; it likely belongs to a different Weave Router deployment' "$base_url" ;;
-    ""|000) printf 'could not reach %s' "$base_url" ;;
-    *) printf '%s answered HTTP %s' "$base_url" "$(validate_status)" ;;
-  esac
-}
-
-# key_fix_hint prints the command that resolves key_problem for the target
-# flag in $1 (e.g. --codex).
-key_fix_hint() {
-  case "$(validate_status)" in
-    401) printf 'copy the full key from the dashboard and run: npx @weave-os/router %s --rotate-key' "$1" ;;
-    403) printf 're-run with the router URL shown next to your key: npx @weave-os/router %s --base-url <url>' "$1" ;;
-    ""|000) printf 'check your network (or --base-url), then run: npx @weave-os/router update %s' "$1" ;;
-    *) printf 'once the router is healthy, run: npx @weave-os/router update %s' "$1" ;;
-  esac
-}
-
-# record_key_verdict sets key_verdict from the last validate_key call. Only an
-# auth answer (401/403) is evidence that the key is wrong; an unreachable or
-# failing router leaves the key unverified.
-record_key_verdict() {
-  case "$(validate_status)" in
-    401|403) key_verdict="rejected" ;;
-    *) key_verdict="unverified" ;;
-  esac
-}
-
 # rewrite_installed_key rewrites this target's managed config with the key in $1.
 # Used by the rejected-key fallback below to swap in a replacement without
 # re-running the whole install.
@@ -6798,6 +6949,15 @@ announce_done() {
       # A script that asked for no prompts reads the exit status, not the
       # output, so a key the router refused is a failed install. An unreachable
       # router proves nothing about the key and stays a success.
+      if [ "$key_verdict" = "rejected" ] && [ "$rotate_key" = "true" ]; then
+        rotate_snapshot_committed="true"
+        if restore_rotated_config; then
+          printf "  The previous router key configuration was restored; the replacement key was rejected.\n" >&2
+        else
+          warn "Could not restore the previous router key configuration; check the files the installer reported writing."
+        fi
+        exit "$EXIT_KEY_REJECTED"
+      fi
       if [ "$key_verdict" = "rejected" ] && [ "$non_interactive" = "true" ]; then
         print_uninstall_hint
         exit "$EXIT_KEY_REJECTED"
@@ -6811,6 +6971,7 @@ announce_done() {
       fi
       ;;
   esac
+  rotate_snapshot_committed="true"
   open_return_url_if_verified
 }
 
@@ -10359,7 +10520,8 @@ fi
 tmp_patch="$(mktemp)"
 # Compose with the spinner cleanup trap installed above — replacing it would
 # leave the cursor hidden if Ctrl-C lands during settings.json patching.
-trap '_spin_cleanup; rm -f "$tmp_patch"' EXIT INT TERM HUP
+trap '_spin_cleanup; rm -f "$tmp_patch"' EXIT
+trap '_spin_cleanup signal; rm -f "$tmp_patch"' INT TERM HUP
 
 # write_claude_settings merges the router config into settings.json (and, in
 # project scope, the key header into settings.local.json) for the key in $1.
