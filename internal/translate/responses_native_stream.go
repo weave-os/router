@@ -6,13 +6,21 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+func (t *ResponsesWriter) PreserveNativeConversationCompletion() {
+	t.preserveConversationCompletion = true
+}
+
 func (t *ResponsesWriter) validateNativeResponsesEvent(event gjson.Result) error {
 	if nativeResponsesEventHasUsableOutput(event) {
 		t.hasUpstreamOutput = true
 	}
 	switch responsesEventType(event.Get("type").Str) {
 	case responsesCompleted, responsesIncomplete:
-		if !t.hasUpstreamOutput && nativeResponsesIsEmptyTerminal(event.Get("response")) {
+		resp := event.Get("response")
+		if t.preserveConversationCompletion && event.Get("type").Str == string(responsesCompleted) && resp.Get("status").Str == "completed" {
+			return nil
+		}
+		if !t.hasUpstreamOutput && nativeResponsesIsEmptyTerminal(resp) {
 			t.nativeEmptyRejected = true
 			return emptyCompletionOpenAIError()
 		}
@@ -80,4 +88,18 @@ func (t *ResponsesWriter) shouldHoldNativeEvent(eventType responsesEventType, it
 	default:
 	}
 	return false
+}
+
+func (t *ResponsesWriter) processFinalPassthroughSSETail() error {
+	if t.buf.Len() > 0 {
+		event := append([]byte(nil), t.buf.Bytes()...)
+		t.buf.Reset()
+		t.nativeStreamScanner.Reset()
+		if err := t.writeNativeResponsesEvent(event, nil); err != nil {
+			return err
+		}
+	} else {
+		t.nativeStreamScanner.Reset()
+	}
+	return t.flushNativeHeldEvents(t.footerText != "" && !t.sawToolCall)
 }

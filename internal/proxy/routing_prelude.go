@@ -20,11 +20,14 @@ type requestNoticeStream struct {
 	lastNotice translate.RouterNotice
 	modelShown bool
 	prelude    *preludeBuffer
+
+	preserveNativeConversationCompletion bool
 }
 
 func (s *requestNoticeStream) prepare(ctx context.Context, sink http.ResponseWriter, prelude *preludeBuffer, format translate.Format, streaming bool, notice translate.RouterNotice) (http.ResponseWriter, error) {
 	if s.delivery == nil {
 		capabilities := translate.NoticeCapabilities{Format: format, Streaming: streaming, Presentation: translate.NoticeText, Eager: streaming && (format == translate.FormatOpenAI || format == translate.FormatOpenAIResponses)}
+		capabilities.PreserveNativeConversationCompletion = s.preserveNativeConversationCompletion
 		s.delivery = translate.NewNoticeDelivery(ctx, translate.NewProtocolNoticeSink(sink, capabilities), capabilities)
 	}
 	if trace := attemptTraceFromContext(ctx); trace != nil && streaming {

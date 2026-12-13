@@ -40,6 +40,9 @@ func NewProtocolNoticeSink(w http.ResponseWriter, capabilities NoticeCapabilitie
 	case FormatOpenAIResponses:
 		sink.responses = NewResponsesWriter(w, "")
 		sink.responses.SetPassthrough()
+		if capabilities.PreserveNativeConversationCompletion {
+			sink.responses.PreserveNativeConversationCompletion()
+		}
 		sink.ResponseWriter = sink.responses
 	default:
 		sink.ResponseWriter = w

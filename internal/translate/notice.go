@@ -59,6 +59,8 @@ type NoticeCapabilities struct {
 	Presentation NoticePresentation
 	Streaming    bool
 	Eager        bool
+
+	PreserveNativeConversationCompletion bool
 }
 
 func (c NoticeCapabilities) SupportsNotices() bool {

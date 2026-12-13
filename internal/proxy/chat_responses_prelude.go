@@ -11,6 +11,8 @@ import (
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/turntype"
 	"weave-os/router/internal/translate"
+
+	"github.com/tidwall/gjson"
 )
 
 type chatResponsesPreludeDeps struct {
@@ -102,6 +104,11 @@ func (p *chatResponsesPrelude) wrapResponsesNotice(ctx context.Context, d chatRe
 	rw, ok := d.contentSink.(*translate.ResponsesWriter)
 	if !ok {
 		return nil
+	}
+	conversation := gjson.GetBytes(p.responsesBody, "conversation")
+	if conversation.Str != "" || conversation.Get("id").Str != "" {
+		rw.PreserveNativeConversationCompletion()
+		p.responsesNotices.preserveNativeConversationCompletion = true
 	}
 	var noticeErr error
 	rw.WrapInner(func(inner http.ResponseWriter) http.ResponseWriter {

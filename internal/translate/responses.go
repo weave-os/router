@@ -542,6 +542,8 @@ type ResponsesWriter struct {
 	lifecycle                   *StreamLifecycle
 	toolLedger                  *ToolCallLedger
 	toolMappings                map[string]ResponsesToolMapping
+
+	preserveConversationCompletion bool
 }
 
 type responsesTextItem struct {
@@ -1562,7 +1564,10 @@ func (t *ResponsesWriter) flushBufferedNativeBody(upstreamErr error) error {
 	}
 	body := t.buf.Bytes()
 	if root := gjson.ParseBytes(body); nativeResponsesIsEmptyTerminal(root) {
-		return emptyCompletionOpenAIError()
+		okStatus := t.statusCode == 0 || t.statusCode >= http.StatusOK && t.statusCode < http.StatusMultipleChoices
+		if !t.preserveConversationCompletion || root.Get("status").Str != "completed" || !okStatus || !gjson.ValidBytes(body) {
+			return emptyCompletionOpenAIError()
+		}
 	}
 	if len(body) == 0 {
 		return nil
@@ -1592,20 +1597,6 @@ func (t *ResponsesWriter) flushBufferedNativeBody(upstreamErr error) error {
 		t.finalized = true
 	}
 	return err
-}
-
-func (t *ResponsesWriter) processFinalPassthroughSSETail() error {
-	if t.buf.Len() > 0 {
-		event := append([]byte(nil), t.buf.Bytes()...)
-		t.buf.Reset()
-		t.nativeStreamScanner.Reset()
-		if err := t.writeNativeResponsesEvent(event, nil); err != nil {
-			return err
-		}
-	} else {
-		t.nativeStreamScanner.Reset()
-	}
-	return t.flushNativeHeldEvents(t.footerText != "" && !t.sawToolCall)
 }
 
 func (t *ResponsesWriter) sealInner() {
