@@ -147,29 +147,56 @@ jobs:
           fi
           echo "  Single migration check passed"
 
-          # Check 4: New migration(s) have higher sequence numbers than all existing migrations
+          # Check 4: New migration(s) have strictly increasing sequence numbers
+          # higher than all existing migrations on the base branch (and, for
+          # merge_group batches, higher than earlier commits in the queue).
           echo ""
           echo "Checking sequence ordering..."
+          HIGHEST_NUM=0
           ALL_MIGRATIONS=$(ls db/migrations/*.sql 2>/dev/null | sort || true)
+          for file in $ALL_MIGRATIONS; do
+            if echo "$CHANGED_MIGRATIONS" | grep -qFx "$file"; then
+              continue
+            fi
+            EXISTING_NUM=$(basename "$file" | grep -oE '^[0-9]{4}' || true)
+            if [ -n "$EXISTING_NUM" ] && [ "$EXISTING_NUM" -gt "$HIGHEST_NUM" ]; then
+              HIGHEST_NUM="$EXISTING_NUM"
+            fi
+          done
           FAILED=false
-          for NEW_NUM in $UNIQUE_NUMBERS; do
-            for file in $ALL_MIGRATIONS; do
-              if echo "$CHANGED_MIGRATIONS" | grep -q "$file"; then
+          if [ "$EVENT_NAME" = "merge_group" ]; then
+            for commit in $(git rev-list --first-parent --reverse "origin/${BASE_REF}..HEAD"); do
+              COMMIT_MIGRATIONS=$(git diff-tree --no-commit-id --name-only -r -m --first-parent --diff-filter=A "$commit" -- db/migrations/*.sql | sort || true)
+              if [ -z "$COMMIT_MIGRATIONS" ]; then
                 continue
               fi
-              EXISTING_NUM=$(basename "$file" | grep -oE '^[0-9]{4}' || true)
-              if [ -n "$EXISTING_NUM" ] && [ "$EXISTING_NUM" -ge "$NEW_NUM" ]; then
+              COMMIT_NUMS=$(echo "$COMMIT_MIGRATIONS" | xargs -n1 basename | grep -oE '^[0-9]{4}' | sort -u)
+              COMMIT_MAX="$HIGHEST_NUM"
+              for NEW_NUM in $COMMIT_NUMS; do
+                if [ "$NEW_NUM" -le "$HIGHEST_NUM" ]; then
+                  echo "::error::Migration $NEW_NUM in commit $commit is not higher than previous highest migration ($HIGHEST_NUM)"
+                  FAILED=true
+                fi
+                if [ "$NEW_NUM" -gt "$COMMIT_MAX" ]; then
+                  COMMIT_MAX="$NEW_NUM"
+                fi
+              done
+              HIGHEST_NUM="$COMMIT_MAX"
+            done
+          else
+            for NEW_NUM in $UNIQUE_NUMBERS; do
+              if [ "$NEW_NUM" -le "$HIGHEST_NUM" ]; then
                 echo "::error::Existing migration has same or higher number:"
-                echo "  Existing: $file ($EXISTING_NUM)"
-                echo "  New:      $NEW_NUM"
+                echo "  Highest existing: $HIGHEST_NUM"
+                echo "  New:              $NEW_NUM"
                 FAILED=true
               fi
             done
-          done
+          fi
           if [ "$FAILED" = true ]; then
             exit 1
           fi
-          echo "  New migration(s) have higher sequence numbers than existing migrations"
+          echo "  New migration(s) have strictly increasing sequence numbers above existing migrations"
 
           # Check 5: Transaction wrapping (BEGIN/COMMIT)
           echo ""
