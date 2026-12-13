@@ -114,3 +114,15 @@ func openAIErrorBody(errType, msg string) []byte {
 	jw.EndObj()
 	return jw.Bytes()
 }
+
+func (t *ResponsesWriter) FinalizeNativeFailure(code, message string, beforeStream func()) error {
+	if t.finalized || t.completedEmitted {
+		return nil
+	}
+	if t.nativeStreamStarted || t.nativePreludeCreated {
+		t.failureCode, t.failureMessage = code, message
+		return t.FinalizeError(nil)
+	}
+	beforeStream()
+	return nil
+}

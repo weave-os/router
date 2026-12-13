@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -79,6 +80,9 @@ func (o *ChatRescue) ArmSubscriptionRetries(ctx context.Context) {
 }
 
 func (o *ChatRescue) FlushErrAsOpenAI(w http.ResponseWriter, err error) {
+	if o.IsResponses && errors.Is(err, providers.ErrConversationOutcomeUnknown) {
+		return
+	}
 	if o.IsResponses && o.ResponsesPreludeBuf != nil && o.ResponsesPreludeBuf.PreludeSent() {
 		return
 	}
@@ -97,6 +101,9 @@ func (o *ChatRescue) FlushDeferredErr() {
 		return
 	}
 	o.DeferredErrFlushed = true
+	if o.IsResponses && errors.Is(o.ProxyErr, providers.ErrConversationOutcomeUnknown) {
+		return
+	}
 	if o.IsResponses && o.ResponsesPreludeBuf != nil && o.ResponsesPreludeBuf.PreludeSent() {
 		return
 	}
