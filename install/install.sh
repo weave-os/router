@@ -554,33 +554,42 @@ refuse_if_symlink() {
   fi
 }
 
+# Inspect the repository on disk, not a caller's alternate index or worktree.
+credential_git() (
+  unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CEILING_DIRECTORIES
+  unset GIT_CONFIG GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
+  unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
+  LC_ALL=C GIT_DISCOVERY_ACROSS_FILESYSTEM=1 git "$@"
+)
+
+has_git_marker() {
+  local dir="$1"
+  while :; do
+    if [ -e "$dir/.git" ] || [ -L "$dir/.git" ]; then return 0; fi
+    [ "$dir" != / ] || return 1
+    dir="${dir%/*}"
+    dir="${dir:-/}"
+  done
+}
+
 # Project credential files must remain private even when .gitignore already
 # contains them: ignoring a tracked file does not remove it from the index.
 refuse_tracked_credential_files() {
-  local dir="$1" relative="$2" label="$3" probe top git_output tracked magic=literal
-  probe="$dir"
+  local dir="$1" relative="$2" label="$3" git_output tracked magic=literal
   if ! command -v git >/dev/null 2>&1; then
-    while :; do
-      [ -e "$probe/.git" ] || [ -L "$probe/.git" ] || {
-        [ "$probe" = "/" ] && return 0
-        probe="$(dirname "$probe")"
-        continue
-      }
-      err "Cannot safely inspect the Git index for $label: Git is unavailable. Refusing to write."
-      exit 1
-    done
+    has_git_marker "$dir" || return 0
+    err "Cannot safely inspect the Git index for $label: Git is unavailable. Refusing to write."
+    exit 1
   fi
-  if ! git_output="$(LC_ALL=C git -C "$dir" rev-parse --show-toplevel 2>&1)"; then
-    case "$git_output" in
-      *'not a git repository'*) return 0 ;;
-    esac
+  if ! git_output="$(credential_git -C "$dir" rev-parse --show-toplevel 2>&1)"; then
+    if [ "$git_output" = 'fatal: not a git repository (or any of the parent directories): .git' ] && ! has_git_marker "$dir"; then
+      return 0
+    fi
     err "Cannot safely inspect the Git index for $label; refusing to write."
     exit 1
   fi
-  top="$git_output"
-  case "$dir" in "$top") probe="$relative" ;; "$top"/*) probe="${dir#"$top"/}/$relative" ;; *) probe="$relative" ;; esac
-  [ "$(git -C "$top" config --bool core.ignorecase 2>/dev/null)" != true ] || magic="literal,icase"
-  if ! tracked="$(git -C "$top" ls-files -- ":($magic)$probe" 2>/dev/null)"; then
+  [ "$(credential_git -C "$dir" config --bool core.ignorecase 2>/dev/null)" != true ] || magic="literal,icase"
+  if ! tracked="$(credential_git -C "$dir" ls-files -z -- ":($magic)$relative" 2>/dev/null | tr -d '\000')"; then
     err "Cannot safely inspect the Git index for $label; refusing to write."
     exit 1
   fi
@@ -593,20 +602,28 @@ refuse_tracked_credential_files() {
 # User config may be deliberately linked into a dotfiles checkout. Resolve the
 # destination rather than treating a link as unsafe merely because it exists.
 refuse_repo_symlinked_credential_file() {
+  # A rename replaces a file link without following it, so its parent and
+  # the link's final destination must both be safe.
+  refuse_repo_symlinked_path "${1%/*}" "$2"
+  if [ -L "$1" ]; then refuse_repo_symlinked_path "$1" "$2"; fi
+}
+
+refuse_repo_symlinked_path() {
   local path="$1" label="$2" rest component link physical=/ found=false hops=0 probe output
   case "$path" in /*) rest="${path#/}" ;; *) rest="${PWD#/}/$path" ;; esac
   while [ -n "$rest" ]; do
     component="${rest%%/*}"
     if [ "$component" = "$rest" ]; then rest=""; else rest="${rest#*/}"; fi
-    case "$component" in ''|.) continue ;; ..) physical="$(dirname "$physical")"; continue ;; esac
+    case "$component" in ''|.) continue ;; ..) physical="${physical%/*}"; physical="${physical:-/}"; continue ;; esac
     probe="${physical%/}/$component"
     if [ -L "$probe" ]; then
       found=true
       hops=$((hops + 1))
-      if [ "$hops" -gt 40 ] || ! link="$(readlink "$probe")"; then
+      if [ "$hops" -gt 40 ] || ! link="$(readlink "$probe" 2>/dev/null && printf .)"; then
         err "Cannot safely resolve symlink for $label; refusing to write."
         exit 1
       fi
+      link="${link%$'\n.'}"
       case "$link" in /*) physical=/; link="${link#/}" ;; esac
       rest="$link${rest:+/$rest}"
     else
@@ -614,24 +631,21 @@ refuse_repo_symlinked_credential_file() {
     fi
   done
   [ "$found" = true ] || return 0
-  while [ ! -d "$physical" ]; do physical="$(dirname "$physical")"; done
+  while [ ! -d "$physical" ]; do physical="${physical%/*}"; physical="${physical:-/}"; done
   if command -v git >/dev/null 2>&1; then
-    if output="$(LC_ALL=C git -C "$physical" rev-parse --show-toplevel 2>&1)"; then
+    if output="$(credential_git -C "$physical" rev-parse --show-toplevel 2>&1)"; then
       err "Credential file $label resolves through a symlink into a Git repository; refusing to write. Move it outside the repository or remove the symlink."
       exit 1
     fi
-    case "$output" in *'not a git repository'*) return 0 ;; esac
+    if [ "$output" = 'fatal: not a git repository (or any of the parent directories): .git' ] && ! has_git_marker "$physical"; then
+      return 0
+    fi
     err "Cannot safely inspect the Git index for symlinked credential file $label; refusing to write."
     exit 1
   fi
-  while :; do
-    if [ -e "$physical/.git" ] || [ -L "$physical/.git" ]; then
-      err "Cannot safely inspect the Git index for symlinked credential file $label: Git is unavailable. Refusing to write."
-      exit 1
-    fi
-    [ "$physical" = / ] && return 0
-    physical="$(dirname "$physical")"
-  done
+  has_git_marker "$physical" || return 0
+  err "Cannot safely inspect the Git index for symlinked credential file $label: Git is unavailable. Refusing to write."
+  exit 1
 }
 
 check_credential_file() {
@@ -641,27 +655,25 @@ check_credential_file() {
   refuse_repo_symlinked_credential_file "$base/$relative" "$relative"
   probe="$base/$relative"
   case "$probe" in /*) ;; *) probe="$PWD/$probe" ;; esac
-  file_dir="$(dirname "$probe")"
+  file_dir="${probe%/*}"
   file_relative="${probe##*/}"
-  while [ ! -d "$file_dir" ]; do file_relative="${file_dir##*/}/$file_relative"; file_dir="$(dirname "$file_dir")"; done
-  if ! probe="$(cd -P "$file_dir" 2>/dev/null && pwd)"; then
+  while [ ! -d "${file_dir:-/}" ]; do file_relative="${file_dir##*/}/$file_relative"; file_dir="${file_dir%/*}"; done
+  if ! probe="$(cd -P "${file_dir:-/}" 2>/dev/null && pwd -P && printf .)"; then
     err "Cannot safely inspect the Git index for $relative; refusing to write."
     exit 1
   fi
+  probe="${probe%$'\n.'}"
   if [ "$scope" = project ] || [ -n "$install_dir" ]; then
     refuse_tracked_credential_files "$probe" "$file_relative" "$relative"
   fi
   while :; do
     if [ -e "$probe/.git" ] || [ -L "$probe/.git" ]; then
-      if command -v git >/dev/null 2>&1 && ! git -C "$probe" rev-parse --show-toplevel >/dev/null 2>&1; then
-        err "Cannot safely inspect the Git index for $relative; refusing to write."
-        exit 1
-      fi
       refuse_tracked_credential_files "$probe" "$file_relative" "$relative"
     fi
     [ "$probe" = / ] && break
     file_relative="${probe##*/}/$file_relative"
-    probe="$(dirname "$probe")"
+    probe="${probe%/*}"
+    probe="${probe:-/}"
   done
 }
 
@@ -710,20 +722,20 @@ check_target_credential_files() {
 }
 
 credential_safety_preflight() {
-  local selected="$1" base
-  if [ -n "$install_dir" ]; then
-    base="$install_dir"
-  elif [ "$scope" = project ]; then
-    base="${project_dir:-$PWD}"
-    if [ -z "${project_dir:-}" ] && command -v git >/dev/null 2>&1; then
-      base="$(git -C "$base" rev-parse --show-toplevel 2>/dev/null)" || base="$PWD"
+  local selected="$1" base="${2:-}"
+  if [ -z "$base" ]; then
+    if [ -n "$install_dir" ]; then
+      base="$install_dir"
+    elif [ "$scope" = project ]; then
+      base="$PWD"
+      base="$(credential_git -C "$base" rev-parse --show-toplevel 2>/dev/null)" || base="$PWD"
+    else
+      base="$HOME"
     fi
-  else
-    base="$HOME"
   fi
   check_target_credential_files "$selected" "$base"
   if [ "$scope" = user ] && [ -z "$install_dir" ] && { [ "$mode" = install ] || [ "$mode" = setup ]; }; then
-    refuse_repo_symlinked_credential_file "$HOME/.weave/router-keys" .weave/router-keys
+    check_credential_file "$HOME" .weave/router-keys
   fi
 }
 
@@ -2659,11 +2671,11 @@ else
       # preserved for --scope project passed on the command line).
       if [ -n "${project_dir:-}" ]; then
         settings_base="$project_dir"
-        if ! git_root="$(cd "$project_dir" && git rev-parse --show-toplevel 2>/dev/null)"; then
+        if ! git_root="$(credential_git -C "$project_dir" rev-parse --show-toplevel 2>/dev/null)"; then
           git_root=""
         fi
       else
-        if ! git_root="$(git rev-parse --show-toplevel 2>/dev/null)"; then
+        if ! git_root="$(credential_git rev-parse --show-toplevel 2>/dev/null)"; then
           err "--scope project must be run inside a git repo, or pass --dir <path>. cd into your project first, or use --dir."
           exit 1
         fi
@@ -2673,7 +2685,15 @@ else
   esac
 fi
 
-credential_safety_preflight "$target"
+case "$mode" in
+  install|update) credential_safety_preflight "$target" "$settings_base" ;;
+  on|off)
+    [ "$target" = copilot ] || credential_safety_preflight "$target" "$settings_base"
+    ;;
+  beta)
+    [ "$beta_action" = status ] || check_credential_file "$settings_base" .claude/settings.json
+    ;;
+esac
 
 # Bootstrap jq only after checking credentials: downloading it can write to HOME.
 if [ "$target" = "claude" ] || [ "$target" = "opencode" ] || [ "$target" = "pi" ] || [ "$target" = "copilot" ] || [ "$target" = "claude-desktop" ] \

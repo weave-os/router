@@ -1062,11 +1062,12 @@ Payload contracts checked against [Claude's official status-line fields](https:/
 
 ### Credential safety in Git repositories
 
-The Unix installer refuses to write a router key into a project config file
-that is already tracked by Git. Adding a tracked file to `.gitignore` does not
-remove it from the index; run `git rm --cached <file>` first, then retry the
-installer. Project installs also refuse config paths that resolve through a
-symlink into a Git repository.
+The Unix installer refuses to write a router key into a tracked config file,
+including with `--scope project` or `--dir`. Adding a tracked file to
+`.gitignore` does not remove it from the index. From the repository root, run
+`git rm --cached -- <file>` to stop tracking it without deleting your local
+copy, then retry the installer. Project installs also refuse config paths
+that resolve through a symlink into a Git repository.
 
 User-scope installs refuse to write through a credential-bearing config file,
 parent directory, or `$HOME` symlink that resolves into a Git repository (for

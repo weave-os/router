@@ -112,6 +112,37 @@ git init -q "$project/.codex"
 track "$project/.codex" config.toml
 refuses .codex/config.toml 'git rm --cached' --codex --scope project
 
+new_case inherited-git-index
+git init -q "$project"
+track "$project" .codex/config.toml
+GIT_INDEX_FILE="$case_dir/alternate-index" \
+  refuses .codex/config.toml 'git rm --cached' --codex --dir "$project"
+
+new_case inherited-git-pathspec
+git init -q "$project"
+track "$project" .codex/config.toml
+GIT_LITERAL_PATHSPECS=1 \
+  refuses .codex/config.toml 'git rm --cached' --codex --dir "$project"
+
+new_case user-symlink-parent-with-linked-file
+git init -q "$project"
+mkdir -p "$home/.weave-router" "$case_dir/outside"
+ln -s "$project" "$home/.weave-router/desktop-shim"
+ln -s "$case_dir/outside/config.json" "$project/config.json"
+refuses .weave-router/desktop-shim/config.json 'symlink' --claude-desktop --scope user
+
+new_case user-symlink-newline
+dotfiles="$case_dir/"$'dotfiles\n'
+git init -q "$dotfiles"
+ln -s "$dotfiles" "$home/.codex"
+refuses .codex/config.toml 'symlink' --codex --scope user
+
+new_case user-symlink-key-cache
+git init -q "$project"
+mkdir -p "$home/.weave"
+ln -s "$project/router-keys" "$home/.weave/router-keys"
+refuses .weave/router-keys 'symlink' --codex --scope user
+
 for pair in 'codex:.codex/config.toml' 'claude:.claude/settings.local.json' \
   'opencode:opencode.json' 'pi:.pi/models.json' 'pi:.pi/.weave_router_key'; do
   target="${pair%%:*}"
