@@ -1,0 +1,25 @@
+install/README.md
+  s_97814baf65ff66::t_62fbae071e20cd 778-785
+install/install.sh
+  s_97814baf65ff66::t_f5230e08aa5652 109-111,2707-2747,2756,2758-2760,2820,2832,2836-2844,2847-2849,2852-2854,2878-2888,2890-2892,2894-2895,2919-2924,9050-9054,9190,9207-9209,9211-9213
+install/tests/beta_channel_test.sh
+  s_97814baf65ff66::t_cc5adc381effe4 71-83,140-154,174-209,224-248
+install/uninstall.sh
+  s_97814baf65ff66::t_fcc219455d2afa 1495-1504,1509-1511,1514-1516
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1addb01b6dc67b2582ec38bb008017f7ca0110af",
+  "prompts": {},
+  "sessions": {
+    "s_97814baf65ff66": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "492d8ade-f425-4b9c-9876-99e3bb63e9e1",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "review <r@x>"
+    }
+  }
+}

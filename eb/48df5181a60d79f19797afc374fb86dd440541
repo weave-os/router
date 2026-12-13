@@ -1,0 +1,23 @@
+install/tests/cc-statusline_test.sh
+  s_49a0bd506ace1d::t_a0402ca41c58aa 7-13,124-142,146-162,431-437,496,499-502,521,530,1337-1343
+install/tests/manifest_integrity_test.sh
+  s_49a0bd506ace1d::t_a0402ca41c58aa 1-615
+install/tests/codex-status_test.sh
+  s_49a0bd506ace1d::t_a0402ca41c58aa 524-545,551,564-573,595
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "eb48df5181a60d79f19797afc374fb86dd440541",
+  "prompts": {},
+  "sessions": {
+    "s_49a0bd506ace1d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25c9b-0b41-7501-815a-c8572ec7612a",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Drew Bailey <drew@workweave.ai>"
+    }
+  }
+}

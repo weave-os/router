@@ -1,0 +1,23 @@
+internal/policyregistry/serving_routing_model_test.go
+  s_9cd3cdb867f7eb::t_7b48a3be593a98 236-247
+internal/postgres/serving/admission.go
+  s_9cd3cdb867f7eb::t_0cf707a8f35216 173-176,178
+internal/postgres/serving/admission_profile_test.go
+  s_9cd3cdb867f7eb::t_56f437d7c81a01 1-207
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b8c7ac19a18681d75768426b7e05341a05ffe6a5",
+  "prompts": {},
+  "sessions": {
+    "s_9cd3cdb867f7eb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5442e1b4-16ff-4019-a89e-413251cfac2d",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "review <r@x>"
+    }
+  }
+}
