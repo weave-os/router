@@ -11,6 +11,8 @@ import (
 
 const translatedToolsCacheSize = 128
 
+const maxCachedToolsFragmentBytes = 1 << 20
+
 var translatedToolsCache, _ = lru.New[string, []byte](translatedToolsCacheSize)
 
 var translatedToolsBuilds singleflight.Group
@@ -29,7 +31,9 @@ func cachedToolsFragment(target, toolsRaw string, build func(tools gjson.Result)
 		if err != nil {
 			return nil, err
 		}
-		translatedToolsCache.Add(key, fragment)
+		if cap(fragment) <= maxCachedToolsFragmentBytes {
+			translatedToolsCache.Add(key, fragment)
+		}
 		return fragment, nil
 	})
 	if err != nil {

@@ -23,14 +23,19 @@ func TestTranslatedToolsCacheMatchesUncachedBuild(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s uncached build: %v", target, err)
 		}
-		for range 2 {
-			cached, err := cachedToolsFragment(target, anthropicToolsRawSample, build)
-			if err != nil {
-				t.Fatalf("%s cached build: %v", target, err)
-			}
-			if len(fresh) == 0 || !bytes.Equal(cached, fresh) {
-				t.Fatalf("%s cached fragment differs: cached=%s fresh=%s", target, cached, fresh)
-			}
+		cached, err := cachedToolsFragment(target, anthropicToolsRawSample, build)
+		if err != nil {
+			t.Fatalf("%s initial lookup: %v", target, err)
+		}
+		if len(fresh) == 0 || !bytes.Equal(cached, fresh) {
+			t.Fatalf("%s cached fragment differs: cached=%s fresh=%s", target, cached, fresh)
+		}
+		warm, err := cachedToolsFragment(target, anthropicToolsRawSample, func(gjson.Result) ([]byte, error) {
+			t.Errorf("%s warm lookup rebuilt the fragment", target)
+			return nil, nil
+		})
+		if err != nil || !bytes.Equal(warm, fresh) {
+			t.Fatalf("%s warm fragment differs: warm=%s fresh=%s err=%v", target, warm, fresh, err)
 		}
 	}
 }
@@ -58,5 +63,43 @@ func TestSanitizeAnthropicToolSchemasRawCached(t *testing.T) {
 	second, _, err := sanitizeAnthropicToolSchemasRaw(tools)
 	if err != nil || first != second {
 		t.Fatalf("cached sanitize differs: %s vs %s (err %v)", first, second, err)
+	}
+}
+
+func TestTranslatedToolsCacheBuildsOncePerToolSet(t *testing.T) {
+	toolsRaw := `[{"name":"builds_once","input_schema":{"type":"object"}}]`
+	builds := 0
+	build := func(gjson.Result) ([]byte, error) {
+		builds++
+		return []byte(`[{"name":"builds_once"}]`), nil
+	}
+	for range 3 {
+		if _, err := cachedToolsFragment("test-builds-once", toolsRaw, build); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if builds != 1 {
+		t.Fatalf("builder ran %d times for one tool set, want 1", builds)
+	}
+}
+
+func TestTranslatedToolsCacheSkipsOversizedFragments(t *testing.T) {
+	toolsRaw := `[{"name":"oversized","input_schema":{"type":"object"}}]`
+	builds := 0
+	build := func(gjson.Result) ([]byte, error) {
+		builds++
+		return bytes.Repeat([]byte("x"), maxCachedToolsFragmentBytes+1), nil
+	}
+	for range 2 {
+		fragment, err := cachedToolsFragment("test-oversized", toolsRaw, build)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(fragment) != maxCachedToolsFragmentBytes+1 {
+			t.Fatalf("fragment length = %d", len(fragment))
+		}
+	}
+	if builds != 2 {
+		t.Fatalf("oversized fragment was retained: builder ran %d times, want 2", builds)
 	}
 }
