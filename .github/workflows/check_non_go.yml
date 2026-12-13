@@ -19,17 +19,90 @@ jobs:
           # both exact event SHAs are locally available without fetching a fork.
           fetch-depth: 0
 
-      - name: Test changed non-Go file discovery
-        run: bash scripts/changed_non_go_files_test.sh
+      # The selector that decides whether ShellCheck, Ruff and the frontend
+      # checks run must not be editable by the pull request it gates, or a diff
+      # could report "nothing changed" and skip its own checks (#2948). Run the
+      # base revision's selector and its regression test from a base worktree. A
+      # staging failure leaves the trusted directory unset, and the classification
+      # step below then runs every check rather than skipping any.
+      - name: Stage selectors from the base revision
+        id: trusted-base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # This workflow is pull_request-only, so a base SHA always exists. Never
+          # fall back to $GITHUB_WORKSPACE here: that is the pull request checkout.
+          if [ -z "$BASE_SHA" ]; then
+            echo "::warning::No base revision on this event; running every non-Go check"
+            exit 0
+          fi
+          dir="$RUNNER_TEMP/trusted-base"
+          rm -rf "$dir"
+          if git worktree add --detach --quiet "$dir" "$BASE_SHA"; then
+            echo "dir=$dir" >>"$GITHUB_OUTPUT"
+          else
+            echo "::warning::Could not stage base revision $BASE_SHA; running every non-Go check"
+          fi
+
+      - name: Test the trusted changed non-Go file discovery
+        env:
+          TRUSTED_BASE: ${{ steps.trusted-base.outputs.dir }}
+        run: |
+          if [ -z "$TRUSTED_BASE" ]; then
+            echo "Trusted base not staged; the classification below runs every check"
+            exit 0
+          fi
+          # A staged base without its test file is unexpected: fail rather than
+          # silently test nothing.
+          ( cd "$TRUSTED_BASE" && bash scripts/changed_non_go_files_test.sh )
 
       - name: Find changed non-Go files
         id: changes
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          TRUSTED_BASE: ${{ steps.trusted-base.outputs.dir }}
         run: |
           files_dir="$RUNNER_TEMP/changed-non-go"
-          scripts/changed_non_go_files.sh "$BASE_SHA" "$HEAD_SHA" "$files_dir"
+          if [ -z "$TRUSTED_BASE" ] || [ ! -f "$TRUSTED_BASE/scripts/changed_non_go_files.sh" ]; then
+            # No trusted selector: check every shell and Python file, the
+            # fail-closed widening changed_non_go_files.sh itself applies when
+            # ruff.toml changes (an unclassifiable diff selects every suite).
+            # The ShellCheck and Ruff steps read these lists, so they must exist
+            # or those steps fail on the redirect instead of linting anything.
+            echo "::warning::Trusted changed-file selector unavailable; checking every non-Go file"
+            mkdir -p "$files_dir"
+            : >"$files_dir/shell-files.nul"
+            : >"$files_dir/python-files.nul"
+            # Same shell-file rule as changed_non_go_files.sh: a *.sh/*.bash
+            # name, or a shell shebang on an extensionless file.
+            while IFS= read -r -d '' file; do
+              [[ -f "$file" ]] || continue
+              case "$file" in
+                *.sh | *.bash)
+                  printf '%s\0' "$file" >>"$files_dir/shell-files.nul"
+                  continue
+                  ;;
+                *.py | *.pyi)
+                  printf '%s\0' "$file" >>"$files_dir/python-files.nul"
+                  continue
+                  ;;
+              esac
+              if IFS= read -r first <"$file" 2>/dev/null &&
+                [[ "$first" =~ ^\#\!.*(ba|z|da|k)?sh([[:space:]]|$) ]]; then
+                printf '%s\0' "$file" >>"$files_dir/shell-files.nul"
+              fi
+            done < <(git ls-files -z --)
+            echo "typescript_frontend=true" >>"$GITHUB_OUTPUT"
+            echo "typescript_pi=true" >>"$GITHUB_OUTPUT"
+            echo "shell=true" >>"$GITHUB_OUTPUT"
+            echo "python=true" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Run the trusted selector, but keep the head checkout as the working
+          # directory: the selector tests each changed path with `[[ -f ]]`, so a
+          # file the pull request adds only exists under the head checkout.
+          bash "$TRUSTED_BASE/scripts/changed_non_go_files.sh" "$BASE_SHA" "$HEAD_SHA" "$files_dir"
 
           test -f "$files_dir/typescript-frontend" && echo "typescript_frontend=true" >>"$GITHUB_OUTPUT" || true
           test -f "$files_dir/typescript-pi" && echo "typescript_pi=true" >>"$GITHUB_OUTPUT" || true
@@ -109,3 +182,10 @@ jobs:
           done <"$RUNNER_TEMP/changed-non-go/python-files.nul"
           "$RUNNER_TEMP/ruff-x86_64-unknown-linux-gnu/ruff" check \
             --config ruff.toml --no-cache --output-format github -- "${files[@]}"
+
+      # The pull request's own selector test, so an edit to the selector is
+      # exercised against itself. It runs last, after the trusted classification
+      # above has already written its outputs: a pull request test could otherwise
+      # export GITHUB_ENV or PATH that the trusted `bash`/`git` calls inherit.
+      - name: Test the proposed changed non-Go file discovery
+        run: bash scripts/changed_non_go_files_test.sh
