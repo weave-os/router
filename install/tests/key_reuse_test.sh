@@ -254,7 +254,7 @@ check "rotation: --quiet rejection leaves Claude files byte-identical" "$(rotati
 
 if command -v setsid >/dev/null 2>&1; then
   HOME="$rotate_home" XDG_CACHE_HOME="$rotate_home/.cache" PATH="$reject_bin:$test_path" NO_COLOR=1 \
-    WEAVE_ROUTER_KEY=rk_bad setsid -w bash "$installer" --claude --scope user --rotate-key \
+    WEAVE_ROUTER_KEY=rk_bad setsid -w bash "$installer" --rotate-key \
     --base-url http://127.0.0.1:9 </dev/null >"$work/rotation-output" 2>&1
   check "rotation: default-mode rejection exits 3" "$?" 3
   check "rotation: default-mode rejection leaves Claude files byte-identical" "$(rotation_snapshot "$rotate_home")" "$rotate_before"
@@ -263,8 +263,23 @@ else
   echo "  skip default-mode rotation rejection case (setsid unavailable)"
 fi
 
+if command -v script >/dev/null 2>&1 && script --version 2>/dev/null | grep -q util-linux; then
+  prompt_bin="$work/prompt-bin"
+  mkdir -p "$prompt_bin"
+  printf '%s\n' '#!/usr/bin/env bash' 'echo jq-1.5' >"$prompt_bin/jq"
+  chmod +x "$prompt_bin/jq"
+  printf 'rk_bad\n' | env HOME="$rotate_home" XDG_CACHE_HOME="$rotate_home/.cache" \
+    PATH="$prompt_bin:$reject_bin:$test_path" NO_COLOR=1 WEAVE_ROUTER_KEY= WEAVE_APP_URL=https://app.test \
+    script -qec "exec bash $(printf '%q' "$installer") --claude --scope user --rotate-key --base-url http://127.0.0.1:9" \
+    /dev/null >"$work/rotation-output" 2>&1
+  check "rotation: a pasted key is rejected before jq bootstrap" "${PIPESTATUS[1]}" 3
+  check "rotation: a rejected paste leaves Claude files byte-identical" "$(rotation_snapshot "$rotate_home")" "$rotate_before"
+  check "rotation: a rejected paste creates no files" "$(listing "$rotate_home")" "$rotate_listing"
+fi
+
 flap_home="$work/rotate-flap"; mkdir -p "$flap_home"
 run "$flap_home" rk_good -- --claude --scope user --quiet --non-interactive
+printf '%s\n' '{"direct":"kept"}' >"$flap_home/.claude/.weave-parked.json"
 flap_before="$(rotation_snapshot "$flap_home")"
 FLAP_FILE="$work/flap-seen" ROTATION_KEY=rk_new rotation_run "$flap_home" --claude --scope user --non-interactive --rotate-key
 check "rotation: post-write rejection exits 3" "$?" 3
