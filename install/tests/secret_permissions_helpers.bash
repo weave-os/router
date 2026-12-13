@@ -50,7 +50,7 @@ STUB
   chmod +x "$secret_bin/curl" "$secret_bin/chmod" "$secret_bin/mv" "$secret_bin/pi"
   # shellcheck disable=SC2034
   case "$1" in
-    user|setup) secret_args=(--scope user); secret_base="$secret_home" ;;
+    user|setup|symlink) secret_args=(--scope user); secret_base="$secret_home" ;;
     project)
       git -C "$secret_project" init -q
       secret_args=(--scope project); secret_base="$secret_project" ;;
@@ -114,6 +114,27 @@ secret_assert_chmod_before_key() {
   if grep -Fxq "key already written: $1" "$secret_log"; then
     fail "wrote the key before chmod on $1"
   fi
+}
+
+secret_expect_symlink_rejected() {
+  local target="$1" linked="$secret_root/linked-secret" status=0 mode
+  shift
+  rm -f "$target"
+  printf 'linked target\n' >"$linked"
+  chmod 644 "$linked"
+  ln -s "$linked" "$target"
+  : >"$secret_log"
+  secret_run "$@" || status=$?
+  [ "$status" -ne 0 ] || fail "accepted symlinked secret target $target"
+  [ -L "$target" ] || fail "replaced symlinked secret target $target"
+  [ "$(cat "$linked")" = "linked target" ] || fail "wrote through symlinked secret target $target"
+  case "$(uname -s)" in
+    Darwin) mode="$(stat -f '%Lp' "$linked")" ;;
+    *) mode="$(stat -c '%a' "$linked")" ;;
+  esac
+  [ "$mode" = 644 ] || fail "changed the mode of symlink target for $target"
+  if grep -Fxq "600 $target" "$secret_log"; then fail "chmodded symlinked secret target $target"; fi
+  rm -f "$target" "$linked"
 }
 
 secret_expect_temp_failures() {

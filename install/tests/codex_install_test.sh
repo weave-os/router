@@ -1269,4 +1269,9 @@ chmod 644 "$config"
 secret_expect_chmod_failure "$config" setup --claude --codex
 secret_assert_no_copies "${config%/*}"
 
+secret_fixture symlink
+config="$secret_base/.codex/config.toml"
+mkdir -p "${config%/*}"
+secret_expect_symlink_rejected "$config" --codex
+
 echo "Codex installer routing regression tests passed"

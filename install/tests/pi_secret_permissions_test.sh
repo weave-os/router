@@ -43,4 +43,10 @@ for scope_case in user project dir; do
   secret_assert_no_copies "$pi_dir" "$models" "$key_file"
 done
 
+secret_fixture symlink
+pi_dir="$secret_base/.pi/agent"
+mkdir -p "$pi_dir"
+secret_expect_symlink_rejected "$pi_dir/models.json" --pi
+secret_expect_symlink_rejected "$pi_dir/.weave_router_key" --pi
+
 echo "pi secret permissions regression tests passed"
