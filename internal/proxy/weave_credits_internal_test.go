@@ -41,23 +41,28 @@ func TestWeaveCreditsFunding_FailedKeyIsNotAFundingSource(t *testing.T) {
 }
 
 func TestWeaveCreditsFunding_ReportsSpentAllowance(t *testing.T) {
-	ctx := entitlement.WithSpentWindow(deniedCtxWithKeys(), entitlement.SpentWindow{
-		Plan: entitlement.PlanMax, Kind: entitlement.PeriodKindSixHour,
-		ResetsAt: time.Date(2026, 3, 14, 12, 0, 0, 0, time.UTC),
-	})
 	svc := withHMMPorts(NewService(nil, dispatch.NewClients(map[string]providers.Client{}), nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil))
-	_, policyErr := credentials.ApplyWeaveCreditsPolicy(ctx, map[string]struct{}{providers.ProviderAnthropic: {}})
-	_, forcedErr := svc.forcedModelBinding(ctx, "gpt-5.4", providers.ProviderOpenAI)
-	fundingErr := (&credentials.Brokerage{}).AuthorizeFunding(ctx, ctx, nil, inference.Target{Provider: providers.ProviderAnthropic}, "", "")
-	for name, err := range map[string]error{"policy": policyErr, "forced model": forcedErr, "authorization": fundingErr} {
-		t.Run(name, func(t *testing.T) {
-			require.ErrorIs(t, err, credentials.ErrWeaveCreditsDisabled)
-			class, ok := ClassifyDispatchError(err)
-			require.True(t, ok)
-			assert.Equal(t, ingress.DispatchErrorWeaveCreditsDisabled, class.Kind)
-			assert.Equal(t, http.StatusPaymentRequired, class.Status)
-			assert.Contains(t, class.Message, "six-hour allowance is used up")
-			assert.Contains(t, class.Message, "12:00 UTC on Mar 14")
+	for plan, planName := range map[entitlement.Plan]string{entitlement.PlanMax: "Max", entitlement.PlanBoost: "Boost"} {
+		t.Run(string(plan), func(t *testing.T) {
+			ctx := entitlement.WithSpentWindow(deniedCtxWithKeys(), entitlement.SpentWindow{
+				Plan: plan, Kind: entitlement.PeriodKindSixHour,
+				ResetsAt: time.Date(2026, 3, 14, 12, 0, 0, 0, time.UTC),
+			})
+			_, policyErr := credentials.ApplyWeaveCreditsPolicy(ctx, map[string]struct{}{providers.ProviderAnthropic: {}})
+			_, forcedErr := svc.forcedModelBinding(ctx, "gpt-5.4", providers.ProviderOpenAI)
+			fundingErr := (&credentials.Brokerage{}).AuthorizeFunding(ctx, ctx, nil, inference.Target{Provider: providers.ProviderAnthropic}, "", "")
+			for name, err := range map[string]error{"policy": policyErr, "forced model": forcedErr, "authorization": fundingErr} {
+				t.Run(name, func(t *testing.T) {
+					require.ErrorIs(t, err, credentials.ErrWeaveCreditsDisabled)
+					class, ok := ClassifyDispatchError(err)
+					require.True(t, ok)
+					assert.Equal(t, ingress.DispatchErrorWeaveCreditsDisabled, class.Kind)
+					assert.Equal(t, http.StatusPaymentRequired, class.Status)
+					assert.Contains(t, class.Message, planName+" plan's")
+					assert.Contains(t, class.Message, "six-hour allowance is used up")
+					assert.Contains(t, class.Message, "12:00 UTC on Mar 14")
+				})
+			}
 		})
 	}
 }
