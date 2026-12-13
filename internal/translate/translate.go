@@ -221,7 +221,7 @@ func openAIToAnthropicResponse(body []byte, requestModel string, toolValidator *
 	jw.Key("content")
 	writeAnthropicContentFromOpenAI(jw, reasoning, text, calls, toolIDNonce)
 	jw.Key("stop_reason")
-	jw.Str(openAIFinishToAnthropicStopReason(finishReason))
+	jw.Str(openAIFinishToAnthropic(finishReason))
 	jw.Key("stop_sequence")
 	jw.Null()
 	jw.Key("usage")
@@ -356,19 +356,6 @@ func acceptedSeedToolCalls(seedCalls []seedToolCall, validator *toolcheck.Valida
 func isEditToolName(name string) bool {
 	_, ok := escapeNormalizeToolNames[strings.ToLower(name)]
 	return ok
-}
-
-func openAIFinishToAnthropicStopReason(s string) string {
-	switch s {
-	case "length":
-		return "max_tokens"
-	case "tool_calls":
-		return "tool_use"
-	case "stop", "":
-		return "end_turn"
-	default:
-		return "end_turn"
-	}
 }
 
 func OpenAIToAnthropicError(body []byte) []byte {
