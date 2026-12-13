@@ -28,6 +28,7 @@ type TurnRoute struct {
 	cacheShape                TurnCacheShape
 	downgradeVotes            int
 	preserveDowngradeVotes    bool
+	ordinalTailShadow         OrdinalTailShadow
 
 	Decision                    router.Decision
 	SessionKey                  [sessionpin.SessionKeyLen]byte
@@ -133,6 +134,10 @@ func (r *TurnRoute) SetDowngradeVotes(votes int) { r.downgradeVotes = votes }
 func (r TurnRoute) PreserveDowngradeVotes() bool { return r.preserveDowngradeVotes }
 
 func (r *TurnRoute) SetPreserveDowngradeVotes(preserve bool) { r.preserveDowngradeVotes = preserve }
+
+func (r TurnRoute) OrdinalTailShadow() OrdinalTailShadow { return r.ordinalTailShadow }
+
+func (r *TurnRoute) SetOrdinalTailShadow(shadow OrdinalTailShadow) { r.ordinalTailShadow = shadow }
 
 func (r TurnRoute) IsEligibleHMMDecision(ports continuity.StrategyPorts) bool {
 	return ports.Ownership.IsDecision(r.Fresh) && !r.HardPinned && !r.ForcedPinDropped && !r.PolicyFallback && !r.CallerModelPassthrough && !r.UsageBypass && !floor.RoutingApplied(r.Fresh)
