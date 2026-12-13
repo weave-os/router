@@ -245,23 +245,25 @@ one cause: the unreachable argmax band is inspected instead of the band actually
 selected. An organization override that rewrites the candidate band after
 classification is another, since `ChosenScore` still reads the pre-override
 argmax. Recording the candidate lower tail beside the mismatch flag exposes that
-gap in both cases.
+gap for organization overrides; roster-fallback rows clear `PolicyGroup`, so
+they have no candidate band and their lower tail cannot be computed.
 
 ### Calibration and taxonomy caveats
 
 Softmax calibration for the classifier is unverified in serving, and
 `P(Y > k) >= max_c p(c)` holds automatically whenever the argmax band ranks
 strictly above the pin band, so on those turns a same-threshold boolean would
-confound targeting quality with raw switch volume. The shadow logs continuous
-tail probabilities (never threshold-baked
+confound targeting quality with raw switch volume. The telemetry column stores
+continuous tail probabilities (never threshold-baked
 booleans at `0.50`), which lets an operator evaluate a rate-matched threshold
 `t*` at constant switch volume before touching any policy. Legacy `"explore"`
 normalizes to `low` for compatibility (matching `hmm.isToolExecutionResult`),
 though it historically marked a tool-execution phase rather than pure difficulty;
-`"fast"` also maps to `low` and `"balanced"` to `medium`. Unknown labels fail
+`"fast"` also maps to `low` and `"balanced"` to `medium`. Unknown pin or
+probability-map labels fail
 closed (`ordinal_tail_shadow IS NULL`), as do probabilities that are non-finite,
-negative, above one, sum away from the simplex by more than `1e-5`, or carry an
-unrecognized label key. Nothing is silently dropped.
+negative, above one, or sum away from the simplex by more than `1e-5`. Nothing
+is silently dropped.
 
 ### Isolation boundary
 
@@ -275,16 +277,10 @@ telemetry column. Every existing `router.switch_shadow` key and value is unchang
 - **Owner:** Router HMM selection / routing-policy maintainers.
 - **Evaluation and promotion:** collect at least 7 days of
   `router.model_router_request_telemetry` rows with
-  `ordinal_tail_shadow IS NOT NULL` and `turn_type = 'main_loop'`. Check
-  cumulative-tail calibration against `router.router_feedback.suggested_label`,
-  compute the rate-matched quantile threshold `t*` that matches live
-  upgrade/downgrade volume, and compare downstream outcomes on the discordant
-  turns where live `max p` gating and rate-matched tail gating disagree: escalation
-  floor firing within `N = 5` turns; `router.router_feedback.suggested_label`
-  above the served band (`source IN ('user', 'auto')`); downgrade then re-upgrade
-  churn within the session; and net billed session cost after the turn. Promote
-  ordinal tail gating to serving in a separate PR only if it improves quality and
-  churn on the discordant turns without raising billed session cost.
+  `ordinal_tail_shadow IS NOT NULL` and `turn_type = 'main_loop'`, then follow
+  the evaluation procedure below. Promote ordinal tail gating to serving in a
+  separate PR only if it improves quality and churn on the discordant turns
+  without raising billed session cost.
 - **Removal:** remove these shadow fields once ordinal tail gating is promoted to
   serving, or rejected after the 7-day evaluation window.
 

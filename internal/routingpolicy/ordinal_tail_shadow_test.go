@@ -35,13 +35,13 @@ func TestComputeOrdinalTailShadow(t *testing.T) {
 		lowerComputed      bool
 		lower              float64
 	}{
-		{"split upper tail upgrade", "medium", "high", "high", probs(0.05, 0.25, 0.45, 0.25), "medium", "high", "high", false, 0.70, false, 0},
-		{"hidden upper tail on same model stay", "medium", "medium", "medium", probs(0.10, 0.35, 0.30, 0.25), "medium", "medium", "medium", false, 0.55, false, 0},
-		{"split lower tail downgrade", "high", "medium", "medium", probs(0.30, 0.45, 0.20, 0.05), "high", "medium", "medium", false, 0.05, true, 0.75},
-		{"classifier candidate group mismatch", "high", "medium", "low", probs(0.40, 0.35, 0.20, 0.05), "high", "medium", "low", true, 0.05, true, 0.75},
-		{"pin at maximum", "maximum", "high", "high", probs(0.10, 0.20, 0.30, 0.40), "maximum", "high", "high", false, 0.00, true, 0.60},
-		{"legacy label normalization", " Balanced ", " EXPLORE ", " EXPLORE ", map[string]float64{" EXPLORE ": 0.40, "Balanced": 0.30, "high": 0.20, "maximum": 0.10}, "medium", "low", "low", false, 0.30, true, 0.40},
-		{"missing candidate group with valid pin", "medium", "", "", probs(0.05, 0.25, 0.45, 0.25), "medium", "", "", false, 0.70, false, 0},
+		{name: "split upper tail upgrade", pinRaw: "medium", cand: "high", pred: "high", probs: probs(0.05, 0.25, 0.45, 0.25), wantPin: "medium", wantCand: "high", wantPred: "high", mismatch: false, upper: 0.70, lowerComputed: false, lower: 0},
+		{name: "hidden upper tail on same model stay", pinRaw: "medium", cand: "medium", pred: "medium", probs: probs(0.10, 0.35, 0.30, 0.25), wantPin: "medium", wantCand: "medium", wantPred: "medium", mismatch: false, upper: 0.55, lowerComputed: false, lower: 0},
+		{name: "split lower tail downgrade", pinRaw: "high", cand: "medium", pred: "medium", probs: probs(0.30, 0.45, 0.20, 0.05), wantPin: "high", wantCand: "medium", wantPred: "medium", mismatch: false, upper: 0.05, lowerComputed: true, lower: 0.75},
+		{name: "classifier candidate group mismatch", pinRaw: "high", cand: "medium", pred: "low", probs: probs(0.40, 0.35, 0.20, 0.05), wantPin: "high", wantCand: "medium", wantPred: "low", mismatch: true, upper: 0.05, lowerComputed: true, lower: 0.75},
+		{name: "pin at maximum", pinRaw: "maximum", cand: "high", pred: "high", probs: probs(0.10, 0.20, 0.30, 0.40), wantPin: "maximum", wantCand: "high", wantPred: "high", mismatch: false, upper: 0.00, lowerComputed: true, lower: 0.60},
+		{name: "legacy label normalization", pinRaw: " Balanced ", cand: " EXPLORE ", pred: " EXPLORE ", probs: map[string]float64{" EXPLORE ": 0.40, "Balanced": 0.30, "high": 0.20, "maximum": 0.10}, wantPin: "medium", wantCand: "low", wantPred: "low", mismatch: false, upper: 0.30, lowerComputed: true, lower: 0.40},
+		{name: "missing candidate group with valid pin", pinRaw: "medium", cand: "", pred: "", probs: probs(0.05, 0.25, 0.45, 0.25), wantPin: "medium", wantCand: "", wantPred: "", mismatch: false, upper: 0.70, lowerComputed: false, lower: 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
