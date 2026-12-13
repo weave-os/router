@@ -1236,6 +1236,7 @@ for scope_case in user project dir; do
   config="$secret_base/.codex/config.toml"
   secret_run --codex || { cat "$secret_root/err" >&2; fail "fresh Codex install ($scope_case)"; }
   secret_assert_private "$config"
+  secret_assert_private_staging "$config"
   secret_assert_no_copies "${config%/*}" "$config"
 
   printf '[features]\n' >"$config"
@@ -1245,9 +1246,11 @@ for scope_case in user project dir; do
   secret_expect_temp_failures "$config" --codex
   chmod 644 "$config"
   : >"$secret_log"
+  : >"$secret_mktemp_log"
   secret_run --codex || fail "Codex reinstall ($scope_case)"
   secret_assert_chmod_before_key "$config"
   secret_assert_private "$config"
+  secret_assert_private_staging "$config"
   secret_assert_no_copies "${config%/*}" "$config"
 done
 

@@ -6,8 +6,10 @@ secret_fixture() {
   secret_project="$secret_root/project"
   secret_bin="$secret_root/bin"
   secret_log="$secret_root/chmod.log"
+  secret_mktemp_log="$secret_root/mktemp.log"
   mkdir -p "$secret_home" "$secret_project" "$secret_bin" "$secret_root/tmp"
   secret_real_chmod="$(command -v chmod)"
+  secret_real_mktemp="$(command -v mktemp)"
   cat >"$secret_bin/curl" <<'STUB'
 #!/usr/bin/env bash
 [ "${!#}" = "http://127.0.0.1:9/validate" ] || exit 22
@@ -35,6 +37,13 @@ if [ "$#" -eq 2 ] && [ "$1" = 600 ]; then
 fi
 exec "$SECRET_REAL_CHMOD" "$@"
 STUB
+  cat >"$secret_bin/mktemp" <<'STUB'
+#!/usr/bin/env bash
+case "${!#}" in
+  *.weave-tmp.*) printf '%s %s\n' "$(umask)" "${!#}" >>"$SECRET_MKTEMP_LOG" ;;
+esac
+exec "$SECRET_REAL_MKTEMP" "$@"
+STUB
   cat >"$secret_bin/mv" <<'STUB'
 #!/usr/bin/env bash
 if [ -n "$SECRET_FAIL_MOVE" ] && [ "${!#}" = "$SECRET_FAIL_MOVE" ]; then
@@ -47,7 +56,7 @@ exec "$SECRET_REAL_MV" "$@"
 STUB
   secret_real_mv="$(command -v mv)"
   printf '%s\n' '#!/usr/bin/env bash' 'exit 0' >"$secret_bin/pi"
-  chmod +x "$secret_bin/curl" "$secret_bin/chmod" "$secret_bin/mv" "$secret_bin/pi"
+  chmod +x "$secret_bin/curl" "$secret_bin/chmod" "$secret_bin/mktemp" "$secret_bin/mv" "$secret_bin/pi"
   # shellcheck disable=SC2034
   case "$1" in
     user|setup|symlink) secret_args=(--scope user); secret_base="$secret_home" ;;
@@ -66,10 +75,20 @@ secret_run() (
     WEAVE_CODEX_STATUS_UPDATE=0 SECRET_REAL_CHMOD="$secret_real_chmod" \
     SECRET_CHMOD_LOG="$secret_log" SECRET_FAIL_CHMOD="${secret_fail_chmod:-}" \
     SECRET_FAIL_TEMP_CHMOD="${secret_fail_temp_chmod:-}" \
+    SECRET_REAL_MKTEMP="$secret_real_mktemp" SECRET_MKTEMP_LOG="$secret_mktemp_log" \
     SECRET_REAL_MV="$secret_real_mv" SECRET_FAIL_MOVE="${secret_fail_move:-}" \
     bash "${installer:?}" "$@" "${secret_args[@]}" --quiet --non-interactive \
       --base-url http://127.0.0.1:9 </dev/null >"$secret_root/out" 2>"$secret_root/err"
 )
+
+secret_assert_private_staging() {
+  local mask template
+  [ -s "$secret_mktemp_log" ] || fail "did not create staging for $1"
+  while read -r mask template; do
+    [ "$template" = "$1.weave-tmp.XXXXXX" ] || fail "unexpected staging location: $template"
+    [ "$mask" = 0077 ] || fail "created staging for $1 with umask $mask, expected 0077"
+  done <"$secret_mktemp_log"
+}
 
 secret_assert_private() {
   local mode

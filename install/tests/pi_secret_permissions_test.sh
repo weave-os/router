@@ -20,7 +20,11 @@ for scope_case in user project dir; do
 
   secret_run --pi || { cat "$secret_root/err" >&2; fail "fresh pi install ($scope_case)"; }
   secret_assert_private "$models"
+  secret_assert_private_staging "$models"
   secret_assert_private "$key_file"
+  if grep -Fxq "600 $key_file" "$secret_log"; then
+    fail "fresh pi key file should be private without chmod ($scope_case)"
+  fi
   secret_assert_no_copies "$pi_dir" "$models" "$key_file"
 
   printf '{}\n' >"$models"
@@ -35,10 +39,12 @@ for scope_case in user project dir; do
   secret_expect_temp_failures "$models" --pi
   chmod 644 "$models" "$key_file"
   : >"$secret_log"
+  : >"$secret_mktemp_log"
   secret_run --pi || fail "pi reinstall ($scope_case)"
   secret_assert_chmod_before_key "$models"
   secret_assert_chmod_before_key "$key_file"
   secret_assert_private "$models"
+  secret_assert_private_staging "$models"
   secret_assert_private "$key_file"
   secret_assert_no_copies "$pi_dir" "$models" "$key_file"
 done
