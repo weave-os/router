@@ -9,6 +9,7 @@ import (
 	"weave-os/router/internal/router/continuity"
 	"weave-os/router/internal/router/escalation"
 	"weave-os/router/internal/router/escalation/floor"
+	"weave-os/router/internal/router/planner"
 )
 
 type OrdinalTailShadow struct {
@@ -147,7 +148,8 @@ func (s OrdinalTailShadow) JSONBytes() ([]byte, error) {
 }
 
 func (r *TurnRoute) RestoreOrdinalTailShadow(ports continuity.StrategyPorts) {
-	if floor.RoutingApplied(r.Fresh) || !ports.Ownership.IsDecision(r.Fresh) {
+	if floor.RoutingApplied(r.Fresh) || !ports.Ownership.IsDecision(r.Fresh) ||
+		r.PlannerDecision.Reason == "" || r.PlannerDecision.Reason == planner.ReasonNoPin {
 		return
 	}
 	r.ordinalTailShadow = ComputeOrdinalTailShadow(r.PinModel, r.PinPolicyGroup, r.Fresh)
