@@ -53,7 +53,11 @@ func (f *conversationWireFixture) serve(w http.ResponseWriter, r *http.Request) 
 		output = `[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"replayed answer"}]}]`
 		outputTokens = 9
 	}
-	payload := fmt.Sprintf(`{"id":"resp_wire_%d","object":"response","status":"completed","output":%s,"usage":{"input_tokens":%d,"output_tokens":%d}}`, f.calls, output, 128*f.calls, outputTokens)
+	statusField := `,"status":"completed"`
+	if f.mode == "sse_event_only" && f.calls == 1 {
+		statusField = ""
+	}
+	payload := fmt.Sprintf(`{"id":"resp_wire_%d","object":"response"%s,"output":%s,"usage":{"input_tokens":%d,"output_tokens":%d}}`, f.calls, statusField, output, 128*f.calls, outputTokens)
 	if f.mode == "json" {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, payload)
@@ -93,7 +97,7 @@ func (f *conversationWireFixture) counts() (calls, appends int) {
 }
 
 func TestResponsesConversationWireAccounting(t *testing.T) {
-	for _, mode := range []string{"json", "sse", "sse_flush"} {
+	for _, mode := range []string{"json", "sse", "sse_flush", "sse_event_only"} {
 		for _, stateful := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s/stateful_%t", mode, stateful), func(t *testing.T) {
 				verifyConversationWireCase(t, mode, stateful)
@@ -146,7 +150,11 @@ func verifyConversationWireCase(t *testing.T, mode string, stateful bool) {
 	assert.Equal(t, wantAppends, appends)
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, fmt.Sprintf("resp_wire_%d", wantAttempt), terminal.Get("id").Str)
-	assert.Equal(t, "completed", terminal.Get("status").Str)
+	if mode == "sse_event_only" && stateful {
+		assert.False(t, terminal.Get("status").Exists())
+	} else {
+		assert.Equal(t, "completed", terminal.Get("status").Str)
+	}
 	assert.EqualValues(t, 128*wantAttempt, terminal.Get("usage.input_tokens").Int())
 	assert.EqualValues(t, wantOutput, terminal.Get("usage.output_tokens").Int())
 	if mode != "json" {

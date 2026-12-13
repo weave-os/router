@@ -1562,10 +1562,19 @@ func (t *ResponsesWriter) flushBufferedNativeBody(upstreamErr error) error {
 	if t.finalized {
 		return nil
 	}
+	status := t.statusCode
+	if status == 0 {
+		status = http.StatusOK
+	}
+	if status < http.StatusBadRequest {
+		if resp, ok := upstreamErrorHTTPStatus(upstreamErr); ok {
+			status = resp
+		}
+	}
 	body := t.buf.Bytes()
 	if root := gjson.ParseBytes(body); nativeResponsesIsEmptyTerminal(root) {
-		okStatus := t.statusCode == 0 || t.statusCode >= http.StatusOK && t.statusCode < http.StatusMultipleChoices
-		if !t.preserveConversationCompletion || root.Get("status").Str != "completed" || !okStatus || !gjson.ValidBytes(body) {
+		okStatus := status >= http.StatusOK && status < http.StatusMultipleChoices
+		if !t.preserveConversationCompletion || nativeResponsesStatus(root.Get("status").Str) != nativeResponsesStatusCompleted || !okStatus || !gjson.ValidBytes(body) {
 			return emptyCompletionOpenAIError()
 		}
 	}
@@ -1575,15 +1584,6 @@ func (t *ResponsesWriter) flushBufferedNativeBody(upstreamErr error) error {
 	t.resetSSEScanState()
 	if rewritten, changed := t.rewriteNativeNonStreamingBody(body); changed {
 		body = rewritten
-	}
-	status := t.statusCode
-	if status == 0 {
-		status = http.StatusOK
-	}
-	if status < 400 {
-		if resp, ok := upstreamErrorHTTPStatus(upstreamErr); ok && resp >= 400 {
-			status = resp
-		}
 	}
 	if !t.httpHeadersSent {
 		if t.inner.Header().Get("Content-Type") == "" {

@@ -14,10 +14,12 @@ func (t *ResponsesWriter) validateNativeResponsesEvent(event gjson.Result) error
 	if nativeResponsesEventHasUsableOutput(event) {
 		t.hasUpstreamOutput = true
 	}
-	switch responsesEventType(event.Get("type").Str) {
+	switch eventType := responsesEventType(event.Get("type").Str); eventType {
 	case responsesCompleted, responsesIncomplete:
 		resp := event.Get("response")
-		if t.preserveConversationCompletion && event.Get("type").Str == string(responsesCompleted) && resp.Get("status").Str == "completed" {
+		status := resp.Get("status")
+		if t.preserveConversationCompletion && eventType == responsesCompleted &&
+			(!status.Exists() || nativeResponsesStatus(status.Str) == nativeResponsesStatusCompleted) {
 			return nil
 		}
 		if !t.hasUpstreamOutput && nativeResponsesIsEmptyTerminal(resp) {
