@@ -23,17 +23,18 @@ type OrdinalTailShadow struct {
 }
 
 func normalizeOrdinalGroup(raw string) escalation.Group {
-	group := escalation.Group(strings.ToLower(strings.TrimSpace(raw)))
-	switch group {
+	switch normalized := strings.ToLower(strings.TrimSpace(raw)); normalized {
 	case "fast", "explore":
 		return escalation.Low
 	case "balanced":
 		return escalation.Medium
+	default:
+		group := escalation.Group(normalized)
+		if rank := escalation.Rank(group); rank >= 0 && rank < 4 {
+			return group
+		}
+		return ""
 	}
-	if rank := escalation.Rank(group); rank >= 0 && rank < 4 {
-		return group
-	}
-	return ""
 }
 
 func ordinalMassByRank(probs map[string]float64) ([4]float64, bool) {
