@@ -364,7 +364,7 @@ func TestServingPlanSubscriberOrder(t *testing.T) {
 
 	seat := uuid.MustParse("5ea70000-0000-4000-8000-000000000001")
 	pool := uuid.MustParse("90010000-0000-4000-8000-000000000002")
-	poolUUID := pgtype.UUID{Bytes: pool, Valid: true}
+	poolSubjectID := pgtype.UUID{Bytes: pool, Valid: true}
 
 	for _, tc := range []struct {
 		name    string
@@ -376,7 +376,7 @@ func TestServingPlanSubscriberOrder(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := servingPlanSubscriber(sqlc.GetServingInstallationForAdmissionRow{ID: uuid.New(), PoolSubjectID: poolUUID}, tc.subject)
+			got := servingPlanSubscriber(sqlc.GetServingInstallationForAdmissionRow{ID: uuid.New(), PoolSubjectID: poolSubjectID}, tc.subject)
 			assert.Equal(t, tc.want, got)
 		})
 	}

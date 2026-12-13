@@ -60,14 +60,18 @@ func TestIncludedAllowanceSpentRefusalWhenWeaveCreditsDisabled(t *testing.T) {
 }
 
 func TestIncludedAllowanceRefusalControlWithoutSpentWindow(t *testing.T) {
-	bare, ok := ClassifyDispatchError(credentials.ErrWeaveCreditsDisabled)
-	require.True(t, ok)
 	for name, err := range creditsDisabledRefusals(billing.WithWeaveCreditsDenied(t.Context())) {
 		t.Run(name, func(t *testing.T) {
 			assert.Same(t, credentials.ErrWeaveCreditsDisabled, err)
 			class, ok := ClassifyDispatchError(err)
 			require.True(t, ok)
-			assert.Equal(t, bare, class)
+			assert.Equal(t, ingress.DispatchErrorWeaveCreditsDisabled, class.Kind)
+			assert.Equal(t, http.StatusPaymentRequired, class.Status)
+			assert.Equal(t, "Weave credits are turned off for your organization, and none of your plans or provider API keys can serve this request. Connect a provider key or plan for this model, or allow Weave credits in settings. Provider keys: "+refusal.ProvidersURL, class.Message)
+			require.NotNil(t, class.Refusal)
+			assert.Equal(t, "weave_credits_disabled", class.Refusal.Code)
+			assert.True(t, class.NoClientRetry)
+			assert.False(t, class.RetryAfter)
 		})
 	}
 }
