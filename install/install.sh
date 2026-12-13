@@ -900,16 +900,38 @@ codex_existing_option() {
 
 # codex_passthrough_installed reports whether config.toml already carries
 # X-Weave-Model-Passthrough under [model_providers.weave], i.e. this install
-# has already been through the Weave Auto rollout.
+# has already been through the Weave Auto rollout. Uses Python's stdlib tomllib
+# when available so all valid TOML table/key quoting forms work, falling back
+# to AWK on hosts without Python 3.11+.
 codex_passthrough_installed() {
   local config_file="$1"
   [ -f "$config_file" ] || return 1
+  if command -v python3 >/dev/null 2>&1; then
+    local py_status=0
+    python3 - "$config_file" <<'PY' 2>/dev/null || py_status=$?
+import sys
+try:
+    import tomllib
+except ImportError:
+    sys.exit(2)
+try:
+    with open(sys.argv[1], "rb") as f:
+        data = tomllib.load(f)
+except Exception:
+    sys.exit(2)
+headers = ((data.get("model_providers") or {}).get("weave") or {}).get("http_headers") or {}
+sys.exit(0 if headers.get("X-Weave-Model-Passthrough") == "1" else 1)
+PY
+    if [ "$py_status" -eq 0 ] || [ "$py_status" -eq 1 ]; then
+      return "$py_status"
+    fi
+  fi
   awk '
     /^[[:space:]]*\[/ {
-      in_weave = ($0 ~ /^[[:space:]]*\[[[:space:]]*model_providers[[:space:]]*\.[[:space:]]*weave([[:space:]]*\.[[:space:]]*http_headers)?[[:space:]]*\][[:space:]]*(#.*)?\r?$/)
+      in_weave = ($0 ~ /^[[:space:]]*\[[[:space:]]*["'\'']?model_providers["'\'']?[[:space:]]*\.[[:space:]]*["'\'']?weave["'\'']?([[:space:]]*\.[[:space:]]*["'\'']?http_headers["'\'']?)?[[:space:]]*\][[:space:]]*(#.*)?\r?$/)
       next
     }
-    in_weave && /"?X-Weave-Model-Passthrough"?[[:space:]]*=[[:space:]]*"1"/ { found = 1; exit }
+    in_weave && /["'\'']?X-Weave-Model-Passthrough["'\'']?[[:space:]]*=[[:space:]]*["'\'']1["'\'']/ { found = 1; exit }
     END { exit(found ? 0 : 1) }
   ' "$config_file"
 }

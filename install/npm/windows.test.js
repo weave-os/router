@@ -95,10 +95,6 @@ test("the native installer writes each client's config and keeps existing settin
   assert.equal(reinstalledCodex.model, "weave-auto");
   assert.equal(reinstalledCodex.profiles.work.instructions, "[not_a_table]\nkeep this text\n");
   assert.equal(reinstalledCodex.model_providers.weave.http_headers["X-Weave-User-Email"], "user@example.com");
-  fs.writeFileSync(codexConfigPath, fs.readFileSync(codexConfigPath, "utf8").replace('model = "weave-auto"', 'model = "gpt-6.3-astra"'));
-  await runInstaller("--codex", "--non-interactive", "--base-url", baseUrl, "--email", "user@example.com");
-  assert.equal(TOML.parse(fs.readFileSync(codexConfigPath, "utf8")).model, "gpt-6.3-astra");
-  fs.writeFileSync(codexConfigPath, fs.readFileSync(codexConfigPath, "utf8").replace('model = "gpt-6.3-astra"', 'model = "weave-auto"'));
   assert.equal(JSON.parse(fs.readFileSync(path.join(temporaryHome, ".config", "opencode", "opencode.json"), "utf8")).model, "weave/auto");
   const piModels = JSON.parse(fs.readFileSync(path.join(temporaryHome, ".pi", "agent", "models.json"), "utf8"));
   assert.equal(piModels.providers.weave.baseUrl, baseUrl);
@@ -121,6 +117,24 @@ test("native uninstall removes the managed Claude routing variables", async () =
   assert.equal(claude.custom, true);
   assert.equal(claude.model, undefined);
   assert.equal(claude.modelPicker, undefined);
+});
+
+test("Codex moves a pre-passthrough model to Weave Auto once, then keeps the user's pick through reinstall and uninstall", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "weave-router-codex-model-"));
+  try {
+    const configPath = path.join(home, ".codex", "config.toml");
+    fs.mkdirSync(path.dirname(configPath), { recursive: true });
+    fs.writeFileSync(configPath, 'model = "gpt-6-astra"\n');
+    await runInstallerAt(home, ["--codex", "--non-interactive", "--base-url", baseUrl]);
+    assert.equal(TOML.parse(fs.readFileSync(configPath, "utf8")).model, "weave-auto");
+    fs.writeFileSync(configPath, fs.readFileSync(configPath, "utf8").replace('model = "weave-auto"', 'model = "gpt-6.3-astra"'));
+    await runInstallerAt(home, ["--codex", "--non-interactive", "--base-url", baseUrl]);
+    assert.equal(TOML.parse(fs.readFileSync(configPath, "utf8")).model, "gpt-6.3-astra");
+    await runInstallerAt(home, ["--uninstall", "--codex"]);
+    assert.equal(TOML.parse(fs.readFileSync(configPath, "utf8")).model, "gpt-6.3-astra");
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test("Claude moves a pre-passthrough model to Weave Auto once, then keeps the user's pick", async () => {

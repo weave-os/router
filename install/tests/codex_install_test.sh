@@ -242,6 +242,23 @@ assert_top_level_setting model gpt-6.3-astra
 [ ! -e "$home/.codex/.weave-previous-model" ] \
   || fail "uninstall left .weave-previous-model behind after preserving user pick"
 
+# Quoted TOML table keys (e.g. [model_providers."weave".http_headers]) must
+# also be recognized as an existing passthrough install so updates keep the
+# user's selected model.
+cat >"$config" <<'EOF'
+model = "gpt-6.3-astra"
+model_provider = "weave"
+
+# >>> weave-router managed (do not edit between markers) >>>
+[model_providers."weave".http_headers]
+"X-Weave-Model-Passthrough" = "1"
+# <<< weave-router managed <<<
+EOF
+run_hosted_install
+assert_top_level_setting model gpt-6.3-astra
+run_uninstall
+assert_top_level_setting model gpt-6.3-astra
+
 # Earlier installs kept the default model inside the managed block (and did not
 # set X-Weave-Model-Passthrough). If Codex changed that line, reinstall must
 # promote effort to top-level, switch model to weave-auto, and restore the prior
