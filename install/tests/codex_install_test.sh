@@ -82,6 +82,8 @@ grep -qx 'model_provider = "weave"' "$config" \
 grep -qx 'model = "weave-auto"' "$config" \
   || fail "fresh Codex installs do not start in automatic routing mode"
 assert_top_level_setting model weave-auto
+grep -Fq '"X-Weave-Model-Passthrough" = "1"' "$config" \
+  || fail "Codex client-selected model passthrough was not enabled"
 grep -Fq '"X-Weave-Codex-Native-Model-Pin" = "1"' "$config" \
   || fail "Codex native model selection was not enabled"
 grep -qx 'requires_openai_auth = true' "$config" \

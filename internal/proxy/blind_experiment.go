@@ -188,7 +188,7 @@ func (s *Service) blindExperimentPassthroughDecision(ctx context.Context, req ro
 }
 
 func (s *Service) passthroughDecision(ctx context.Context, req router.Request) (context.Context, router.Decision, bool, error) {
-	if !auth.RoutingPassthroughFrom(ctx) {
+	if _, pinned := router.HonouredPolicyPin(ctx); pinned || !auth.RoutingPassthroughFrom(ctx) {
 		return ctx, router.Decision{}, false, nil
 	}
 	decision, err := s.callerModelPassthroughDecision(ctx, req)
