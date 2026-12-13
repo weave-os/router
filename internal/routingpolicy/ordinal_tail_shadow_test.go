@@ -4,10 +4,14 @@ import (
 	"encoding/json"
 	"math"
 	"testing"
+	"time"
 
+	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
+	"weave-os/router/internal/router/continuity"
 	"weave-os/router/internal/router/escalation"
+	"weave-os/router/internal/router/sessionpin"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -155,4 +159,65 @@ func TestOrdinalTailShadowJSONBytes(t *testing.T) {
 		require.True(t, hasLower)
 		assert.InDelta(t, 0.0, lower, 1e-12)
 	})
+}
+
+type stubCostGate struct {
+	continuity.CostGate
+	stayPin sessionpin.Pin
+}
+
+func (s stubCostGate) StayPin(continuity.CostGateConfig, router.Request, sessionpin.Pin, sessionpin.Pin, time.Time) (sessionpin.Pin, bool) {
+	return s.stayPin, s.stayPin.Model != ""
+}
+
+func (s stubCostGate) Serve(_ continuity.CostGateConfig, input continuity.CostGateInput, _ string) continuity.CostGateServe {
+	return continuity.CostGateServe{Decision: input.Fresh}
+}
+
+type stubFacts struct {
+	continuity.DecisionFacts
+	pinPolicyGroup string
+}
+
+func (s stubFacts) PinStateOf(sessionpin.Pin) continuity.PinState {
+	return continuity.PinState{PolicyGroup: s.pinPolicyGroup}
+}
+
+func TestServeCostGatePopulatesOrdinalTailShadow(t *testing.T) {
+	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	stayPin := sessionpin.Pin{
+		Model:           string(catalog.ModelIDClaudeSonnet46),
+		Provider:        providers.ProviderAnthropic,
+		LastTurnEndedAt: now.Add(-20 * time.Second),
+	}
+	turn := SessionTurn{
+		Ports: continuity.StrategyPorts{
+			CostGate: stubCostGate{stayPin: stayPin},
+			Facts:    stubFacts{pinPolicyGroup: "medium"},
+		},
+		Now:      func() time.Time { return now },
+		PinFound: true,
+		Pin:      stayPin,
+		Fresh: router.Decision{
+			Model:    string(catalog.ModelIDClaudeOpus48),
+			Provider: providers.ProviderAnthropic,
+			Metadata: &router.RoutingMetadata{
+				PolicyGroup:              "high",
+				ClassifierPredictedLabel: "high",
+				ClassifierProbabilities:  probs(0.05, 0.25, 0.45, 0.25),
+			},
+		},
+		PlannerTokens: 20_000,
+	}
+
+	var res TurnRoute
+	got := turn.serveCostGate(t.Context(), &res)
+	shadow := got.OrdinalTailShadow()
+	require.True(t, shadow.Computed)
+	assert.Equal(t, "medium", shadow.PinPolicyGroup)
+	assert.Equal(t, "high", shadow.CandidatePolicyGroup)
+	assert.Equal(t, "high", shadow.ClassifierPredictedLabel)
+	assert.False(t, shadow.ClassifierCandidateGroupMismatch)
+	assert.InDelta(t, 0.70, shadow.UpperTailProb, 1e-12)
+	assert.False(t, shadow.LowerTailComputed)
 }

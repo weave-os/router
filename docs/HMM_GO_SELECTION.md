@@ -262,8 +262,9 @@ though it historically marked a tool-execution phase rather than pure difficulty
 `"fast"` also maps to `low` and `"balanced"` to `medium`. Unknown pin or
 probability-map labels fail
 closed (`ordinal_tail_shadow IS NULL`), as do probabilities that are non-finite,
-negative, above one, or sum away from the simplex by more than `1e-5`. Nothing
-is silently dropped.
+negative, above one, or sum away from the simplex by more than `1e-5`. Such
+turns are stored as `NULL` with no log line, so check `IS NULL` rows to find
+them.
 
 ### Isolation boundary
 
