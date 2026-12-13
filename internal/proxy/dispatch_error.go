@@ -148,12 +148,8 @@ func ClassifyDispatchError(err error) (ingress.DispatchErrorClass, bool) {
 			Status:  http.StatusBadGateway,
 			Message: "Provider not configured.",
 		}, true
-	case errors.Is(err, ingress.ErrRequestNotJSONObject):
-		return ingress.DispatchErrorClass{
-			Kind:    ingress.DispatchErrorRequestNotJSONObject,
-			Status:  http.StatusBadRequest,
-			Message: "Request body must be a JSON object.",
-		}, true
+	case errors.Is(err, ingress.ErrRequestNotJSONObject), errors.Is(err, ingress.ErrInvalidClientRequest):
+		return classifyInvalidRequestError(err), true
 	case errors.Is(err, translate.ErrResponsesChatCompletionsBody):
 		return ingress.DispatchErrorClass{
 			Kind:       ingress.DispatchErrorResponsesChatCompletionsBody,
@@ -257,6 +253,28 @@ func ClassifyDispatchError(err error) (ingress.DispatchErrorClass, bool) {
 		return classifyResolutionError(resolution), true
 	default:
 		return classifyPolicyDispatchError(err)
+	}
+}
+
+func classifyInvalidRequestError(err error) ingress.DispatchErrorClass {
+	if errors.Is(err, ingress.ErrRequestNotJSONObject) {
+		return ingress.DispatchErrorClass{
+			Kind:    ingress.DispatchErrorRequestNotJSONObject,
+			Status:  http.StatusBadRequest,
+			Message: "Request body must be a JSON object.",
+		}
+	}
+	message := "Invalid request."
+	var invalid *ingress.InvalidRequestError
+	if errors.As(err, &invalid) {
+		message = invalid.Error()
+	}
+	return ingress.DispatchErrorClass{
+		Kind:       ingress.DispatchErrorInvalidRequest,
+		Status:     http.StatusBadRequest,
+		Message:    message,
+		LogLevel:   "warn",
+		LogMessage: "Rejected invalid client request",
 	}
 }
 

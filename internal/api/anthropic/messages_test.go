@@ -200,8 +200,6 @@ func TestMessagesHandler_MalformedBodyReturns400(t *testing.T) {
 	svc := newTestService(&fakeRouter{}, "", nil)
 	engine := messagesEngine(svc)
 
-	// A JSON array is valid JSON but not a JSON object, so ParseAnthropic
-	// returns translate.ErrNotJSONObject.
 	rec := postMessages(t.Context(), engine, []byte(`[]`))
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
