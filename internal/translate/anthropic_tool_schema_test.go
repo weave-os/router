@@ -39,6 +39,11 @@ func TestCrossFormat_OpenAIToAnthropic_ToolNullFieldsBecomeValidInputSchema(t *t
 			want: `{"name":"ping","input_schema":{"type":"object","properties":{"q":{"type":"string"}}}}`,
 		},
 		{
+			name: "function with non-string description",
+			tool: `{"type":"function","function":{"name":"ping","description":42,"parameters":{"type":"object","properties":{"q":{"type":"string"}}}}}`,
+			want: `{"name":"ping","input_schema":{"type":"object","properties":{"q":{"type":"string"}}}}`,
+		},
+		{
 			name: "valid function is unchanged",
 			tool: `{"type":"function","function":{"name":"search","description":"Search the web","parameters":{"type":"object","properties":{"q":{"type":"string"}},"required":["q"]}}}`,
 			want: `{"name":"search","description":"Search the web","input_schema":{"type":"object","properties":{"q":{"type":"string"}},"required":["q"]}}`,
