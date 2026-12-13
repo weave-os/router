@@ -38,8 +38,12 @@ passed through a fast hash.
 Native Responses requirements select the OpenAI-compatible family and forward
 the original client body with only the routed model changed. This preserves
 custom, namespace, built-in, and unknown Responses unions instead of reducing
-them to function tools. Gemini ingress selects the native Gemini family before
-routing; it no longer reaches the late unsupported-cross-format path.
+them to function tools. Gemini ingress normally selects a native provider.
+Antigravity can route across providers, but a `cachedContent` (`cached_content`)
+reference requires native Gemini in every rollout mode. The reference is sent
+unchanged; the router does not fetch or copy cached inputs. If there is no
+eligible native provider, the router returns a compatibility error without
+dispatching to a provider that would omit the cached context.
 
 ## Observability
 
