@@ -14,7 +14,7 @@ Gateways (`providers.ProviderAnthropicGateway`, `providers.ProviderOpenAIGateway
 
 xAI reports `completion_tokens_details.reasoning_tokens` on top of `completion_tokens` while billing reasoning at the output rate, so billed output is output + reasoning (`providers.OutputExcludesReasoning`). Every other OpenAI-compatible upstream, including OpenRouter's xAI route, folds reasoning into `completion_tokens`.
 
-`providers.CacheTTLFor` is a best-effort prompt-cache lifetime. Anthropic's 1h extended cache is what session pins are sized to; OpenAI-compatible providers cache on an undocumented minutes-scale window, so the planner stops crediting a pin with a cache-read discount once it outlives the provider's cache. Gateways publish no cache lifetime and keep the conservative `providers.DefaultCacheTTL`.
+`providers.CacheTTLFor` is a best-effort prompt-cache lifetime. Anthropic's 1h extended cache is what session pins are sized to; OpenAI-compatible providers cache on an undocumented minutes-scale window, so the planner stops crediting a pin with a cache-read discount once it outlives the provider's cache. A model whose provider documents a longer minimum sets `PromptCacheMinTTL` on its catalog binding (OpenAI's GPT-5.6 and later keep a Responses API prefix for at least 30 minutes), and callers read the lifetime through `catalog.PromptCacheTTLFor`. Gateways publish no cache lifetime and keep the conservative `providers.DefaultCacheTTL`.
 
 ## Error classification
 
