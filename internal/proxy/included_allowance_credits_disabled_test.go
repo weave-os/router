@@ -14,6 +14,7 @@ import (
 	"weave-os/router/internal/inference"
 	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/refusal"
 	"weave-os/router/internal/subscriptions/entitlement"
 )
 
@@ -48,7 +49,7 @@ func TestIncludedAllowanceSpentRefusalWhenWeaveCreditsDisabled(t *testing.T) {
 			assert.Equal(t, spentMaxSixHourWindow, spent.Window)
 			class, ok := ClassifyDispatchError(err)
 			require.True(t, ok)
-			assert.Equal(t, "Your Weave router Max plan's six-hour allowance is used up and your subscription can't serve this turn (rate-limited, or the requested model isn't subscription-covered). Included usage resumes at 00:00 UTC on Mar 15. To keep routing until then, add credits: "+topUpURL, class.Message)
+			assert.Equal(t, "Your Weave router Max plan's six-hour allowance is used up. Included usage resumes at 00:00 UTC on Mar 15. No connected provider key or plan can serve this request, and Weave credits are turned off. Connect a provider key or plan, or allow Weave credits in settings. Provider keys: "+refusal.ProvidersURL, class.Message)
 			assert.Equal(t, ingress.DispatchErrorWeaveCreditsDisabled, class.Kind)
 			assert.Equal(t, bare.Status, class.Status)
 			assert.Equal(t, bare.Refusal, class.Refusal)

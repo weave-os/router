@@ -53,7 +53,7 @@ func ClassifyDispatchError(err error) (ingress.DispatchErrorClass, bool) {
 	case credentials.SubscriptionLaneRefused(err):
 		return subscriptionLaneRefusalClass(err), true
 	case errors.Is(err, credentials.ErrWeaveCreditsDisabled):
-		return weaveCreditsDisabledClass(err), true
+		return weaveCreditsRefusalClass(err), true
 	case errors.Is(err, credentials.ErrClaudeEnterpriseSubscriptionUnavailable):
 		return refusalClass(ingress.DispatchErrorClaudeEnterpriseOnly, refusal.ClaudeEnterpriseOnly,
 			"Claude Enterprise-only billing is enabled, but no usable Claude account can serve this request. Connect or reconnect a Claude account, or turn off Enterprise-only billing in settings.",
@@ -283,10 +283,15 @@ var allowancePlanNames = map[entitlement.Plan]string{
 }
 
 func includedAllowanceSpentMessage(e *credentials.IncludedAllowanceSpentError) string {
-	message := fmt.Sprintf("Your Weave router %s plan's %s allowance is used up and your subscription can't serve this turn (rate-limited, or the requested model isn't subscription-covered).",
-		allowancePlanNames[e.Window.Plan], allowanceWindowNames[e.Window.Kind])
+	message := fmt.Sprintf("Your Weave router %s plan's %s allowance is used up.", allowancePlanNames[e.Window.Plan], allowanceWindowNames[e.Window.Kind])
+	if !errors.Is(e.OrgGate, credentials.ErrWeaveCreditsDisabled) {
+		message = fmt.Sprintf("Your Weave router %s plan's %s allowance is used up and your subscription can't serve this turn (rate-limited, or the requested model isn't subscription-covered).", allowancePlanNames[e.Window.Plan], allowanceWindowNames[e.Window.Kind])
+	}
 	if !e.Window.ResetsAt.IsZero() {
 		message += " Included usage resumes at " + e.Window.ResetsAt.UTC().Format("15:04 MST on Jan 2") + "."
+	}
+	if errors.Is(e.OrgGate, credentials.ErrWeaveCreditsDisabled) {
+		return message + " No connected provider key or plan can serve this request, and Weave credits are turned off. Connect a provider key or plan, or allow Weave credits in settings. Provider keys: " + refusal.ProvidersURL
 	}
 	if errors.Is(e.OrgGate, credentials.ErrSpendCapSubscriptionUnavailable) {
 		return message + " A Weave router spend cap blocks paid routing until then."
@@ -295,18 +300,6 @@ func includedAllowanceSpentMessage(e *credentials.IncludedAllowanceSpentError) s
 		return message
 	}
 	return message + " To keep routing until then, add credits: " + topUpURL
-}
-
-func weaveCreditsDisabledClass(err error) ingress.DispatchErrorClass {
-	var allowanceSpent *credentials.IncludedAllowanceSpentError
-	if errors.As(err, &allowanceSpent) && errors.Is(allowanceSpent.OrgGate, credentials.ErrWeaveCreditsDisabled) {
-		return refusalClass(ingress.DispatchErrorWeaveCreditsDisabled, refusal.WeaveCreditsDisabled,
-			includedAllowanceSpentMessage(allowanceSpent),
-			"warn", "Request refused: included allowance spent and Weave credits disabled")
-	}
-	return refusalClass(ingress.DispatchErrorWeaveCreditsDisabled, refusal.WeaveCreditsDisabled,
-		"Weave credits are turned off for your organization, and none of your plans or provider API keys can serve this request. Connect a provider key or plan for this model, or allow Weave credits in settings. Provider keys: "+refusal.ProvidersURL,
-		"warn", "Request refused: Weave credits disabled and no customer funding source")
 }
 
 func noEligibleProviderClass() ingress.DispatchErrorClass {
