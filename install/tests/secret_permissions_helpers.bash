@@ -24,14 +24,30 @@ STUB
 printf '%s\n' "$*" >>"$SECRET_CHMOD_LOG"
 if [ "$#" -eq 2 ] && [ "$1" = 600 ]; then
   if [ "$2" = "$SECRET_FAIL_CHMOD" ]; then exit 1; fi
+  if [ -n "$SECRET_FAIL_TEMP_CHMOD" ] && [[ "$2" == "$SECRET_FAIL_TEMP_CHMOD".weave-tmp.* ]]; then
+    [ ! -s "$2" ] || exit 2
+    printf 'blocked temp chmod: %s\n' "$2" >>"$SECRET_CHMOD_LOG"
+    exit 1
+  fi
   if grep -Fq -- "$WEAVE_ROUTER_KEY" "$2"; then
     printf 'key already written: %s\n' "$2" >>"$SECRET_CHMOD_LOG"
   fi
 fi
 exec "$SECRET_REAL_CHMOD" "$@"
 STUB
+  cat >"$secret_bin/mv" <<'STUB'
+#!/usr/bin/env bash
+if [ -n "$SECRET_FAIL_MOVE" ] && [ "${!#}" = "$SECRET_FAIL_MOVE" ]; then
+  if [ "$#" -eq 3 ] && [ "$1" = -f ] && grep -Fq -- "$WEAVE_ROUTER_KEY" "$2"; then
+    printf 'blocked rename: %s\n' "$SECRET_FAIL_MOVE" >>"$SECRET_CHMOD_LOG"
+  fi
+  exit 1
+fi
+exec "$SECRET_REAL_MV" "$@"
+STUB
+  secret_real_mv="$(command -v mv)"
   printf '%s\n' '#!/usr/bin/env bash' 'exit 0' >"$secret_bin/pi"
-  chmod +x "$secret_bin/curl" "$secret_bin/chmod" "$secret_bin/pi"
+  chmod +x "$secret_bin/curl" "$secret_bin/chmod" "$secret_bin/mv" "$secret_bin/pi"
   # shellcheck disable=SC2034
   case "$1" in
     user|setup) secret_args=(--scope user); secret_base="$secret_home" ;;
@@ -49,6 +65,8 @@ secret_run() (
     PATH="$secret_bin:$PATH" WEAVE_ROUTER_KEY="$secret_key" NO_COLOR=1 \
     WEAVE_CODEX_STATUS_UPDATE=0 SECRET_REAL_CHMOD="$secret_real_chmod" \
     SECRET_CHMOD_LOG="$secret_log" SECRET_FAIL_CHMOD="${secret_fail_chmod:-}" \
+    SECRET_FAIL_TEMP_CHMOD="${secret_fail_temp_chmod:-}" \
+    SECRET_REAL_MV="$secret_real_mv" SECRET_FAIL_MOVE="${secret_fail_move:-}" \
     bash "${installer:?}" "$@" "${secret_args[@]}" --quiet --non-interactive \
       --base-url http://127.0.0.1:9 </dev/null >"$secret_root/out" 2>"$secret_root/err"
 )
@@ -96,4 +114,27 @@ secret_assert_chmod_before_key() {
   if grep -Fxq "key already written: $1" "$secret_log"; then
     fail "wrote the key before chmod on $1"
   fi
+}
+
+secret_expect_temp_failures() {
+  local target="$1" status=0
+  shift
+  cp "$target" "$secret_root/original"
+  : >"$secret_log"
+  secret_fail_temp_chmod="$target" secret_run "$@" || status=$?
+  grep -Fq "blocked temp chmod: $target.weave-tmp." "$secret_log" \
+    || fail "did not chmod the empty temporary file for $target"
+  [ "$status" = 4 ] || fail "expected status 4 after temp chmod failure for $target; got $status"
+  grep -Fq -- "$target" "$secret_root/err" || fail "temp chmod error did not name $target"
+  cmp -s "$target" "$secret_root/original" || fail "changed $target despite temp chmod failure"
+  secret_assert_no_copies "${target%/*}"
+
+  status=0
+  : >"$secret_log"
+  secret_fail_move="$target" secret_run "$@" || status=$?
+  grep -Fxq "blocked rename: $target" "$secret_log" || fail "did not attempt to rename a key-bearing temp file for $target"
+  [ "$status" = 4 ] || fail "expected status 4 after rename failure for $target; got $status"
+  grep -Fq -- "$target" "$secret_root/err" || fail "rename error did not name $target"
+  cmp -s "$target" "$secret_root/original" || fail "changed $target despite rename failure"
+  secret_assert_no_copies "${target%/*}"
 }

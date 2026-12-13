@@ -345,6 +345,7 @@ fail_secret_write() {
 
 new_secret_temp() {
   secret_tmp="$(umask 077 && mktemp "$1.weave-tmp.XXXXXX")" || { fail_secret_write "$1"; return "$?"; }
+  chmod 600 "$secret_tmp" || { fail_secret_write "$1"; return "$?"; }
 }
 
 commit_secret_temp() {

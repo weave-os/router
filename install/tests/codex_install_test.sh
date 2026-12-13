@@ -1242,6 +1242,8 @@ for scope_case in user project dir; do
   chmod 644 "$config"
   secret_expect_chmod_failure "$config" --codex
   secret_assert_no_copies "${config%/*}"
+  secret_expect_temp_failures "$config" --codex
+  chmod 644 "$config"
   : >"$secret_log"
   secret_run --codex || fail "Codex reinstall ($scope_case)"
   secret_assert_chmod_before_key "$config"

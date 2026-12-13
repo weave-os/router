@@ -29,7 +29,11 @@ for scope_case in user project dir; do
   for target in "$models" "$key_file"; do
     secret_expect_chmod_failure "$target" --pi
     secret_assert_no_copies "$pi_dir"
+    secret_expect_chmod_failure "$target" update --pi
+    secret_assert_no_copies "$pi_dir"
   done
+  secret_expect_temp_failures "$models" --pi
+  chmod 644 "$models" "$key_file"
   : >"$secret_log"
   secret_run --pi || fail "pi reinstall ($scope_case)"
   secret_assert_chmod_before_key "$models"
