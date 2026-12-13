@@ -31,6 +31,7 @@ type ManagedSubscriptionUsage struct {
 	ClientAppRefused             bool
 	Finished                     bool
 	WinningCredentials           *requestcontext.Credentials
+	AttributeAbandoned           func()
 	ClaudeSubscriptionPlan       providers.SubscriptionPlan
 	AttemptedClaudeCredentials   *requestcontext.Credentials
 	ClaudePlanUnverified         bool

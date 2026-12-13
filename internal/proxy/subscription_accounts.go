@@ -111,6 +111,9 @@ func (l *accountLoop) serveAccount(ctx, attemptCtx context.Context, account int)
 		return nil, true, nil
 	}
 	if ctx.Err() != nil {
+		if usage := managedSubscriptionUsageOf(ctx); usage != nil && clientAbandonedTurn(ctx, attemptErr) {
+			usage.AttributeAbandoned = func() { l.recordServingCredential(ctx, credentialCtx, leased) }
+		}
 		return nil, true, attemptErr
 	}
 	attemptCtx, rotate := l.rotationAfterFailure(bookkeepingCtx, credentialCtx, attemptCtx, leased, attemptErr)
@@ -233,8 +236,7 @@ func (l *accountLoop) recordAccountAttempt(bookkeepingCtx, credentialCtx context
 	}
 }
 
-func (l *accountLoop) recordServed(ctx, credentialCtx, bookkeepingCtx context.Context, leased leasedAccount) {
-	s, decision := l.s, l.decision
+func (l *accountLoop) recordServingCredential(ctx, credentialCtx context.Context, leased leasedAccount) {
 	if usage := managedSubscriptionUsageOf(ctx); usage != nil {
 		usage.WinningCredentials = requestcontext.CredentialsFromContext(credentialCtx)
 		if usage.GoogleSignInRetryServedPaid {
@@ -243,7 +245,14 @@ func (l *accountLoop) recordServed(ctx, credentialCtx, bookkeepingCtx context.Co
 		usage.Finished = true
 	}
 	if leased.managed {
-		s.markManagedSubscriptionServed(ctx, credentialCtx, leased.lease)
+		l.s.markManagedSubscriptionServed(ctx, credentialCtx, leased.lease)
+	}
+}
+
+func (l *accountLoop) recordServed(ctx, credentialCtx, bookkeepingCtx context.Context, leased leasedAccount) {
+	s, decision := l.s, l.decision
+	l.recordServingCredential(ctx, credentialCtx, leased)
+	if leased.managed {
 		s.recordManagedSubscriptionSuccess(bookkeepingCtx, decision.Provider, decision.Model, leased.lease)
 	}
 	if l.attempt.Index > 0 {

@@ -20,3 +20,15 @@ func clientAbandonedTurn(ctx context.Context, err error) bool {
 	err = dispatch.UnwrapSyntheticStatusErrors(err)
 	return !isUpstreamWatchdogError(err) && upstreamStatus(err) == 0
 }
+
+func settleAbandonedAttempt(ctx context.Context, proxyErr error, usage settlementTurnUsage) {
+	state := managedSubscriptionUsageOf(ctx)
+	if state == nil || state.AttributeAbandoned == nil {
+		return
+	}
+	attribute := state.AttributeAbandoned
+	state.AttributeAbandoned = nil
+	if turnUsageBillable(ctx, proxyErr, usage.in, usage.out, usage.cacheCreation, usage.cacheRead) {
+		attribute()
+	}
+}

@@ -53,3 +53,25 @@ func TestGoogleSubscriptionFailureAfterCommitIsNotRetried(t *testing.T) {
 	require.ErrorIs(t, err, streamBroken)
 	assert.Equal(t, 1, attempts)
 }
+
+// The paid retry is the attempt that streamed, so a client that leaves during
+// it still leaves the turn on router funding.
+func TestGoogleSubscriptionPaidRetryInterruptedByTheClientStaysOnRouterFunding(t *testing.T) {
+	ctx, cancel := context.WithCancel(credentials.WithManagedSubscriptionUsage(context.Background()))
+	defer cancel()
+	ctx = requestcontext.WithCredentials(ctx, &requestcontext.Credentials{APIKey: []byte("google-oauth-token"), Source: requestcontext.SourceGoogleSubscription, OAuth: true})
+	attempts := 0
+	attempt := func(context.Context, router.Decision, dispatch.Upstream) error {
+		attempts++
+		if attempts == 1 {
+			return errors.New("cloud code quota exhausted")
+		}
+		cancel()
+		return context.Canceled
+	}
+
+	err := withGoogleSubscriptionPaidFallback(attempt, func() bool { return false })(ctx, router.Decision{Provider: providers.ProviderGoogle, Model: "gemini-3.8-flash"}, dispatch.Upstream{})
+
+	require.ErrorIs(t, err, context.Canceled)
+	assert.True(t, managedSubscriptionUsageOf(ctx).GoogleSignInRetryServedPaid, "billing must see that router funding served the interrupted turn")
+}

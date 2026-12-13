@@ -86,6 +86,7 @@ type settlementUpstreamFacts struct {
 }
 
 func recordSettlementUpstream(ctx context.Context, s *Service, f settlementUpstreamFacts) observationContext {
+	settleAbandonedAttempt(ctx, f.proxyErr, f.usage)
 	builder, obs := recordUpstreamSpan(ctx, s.clock, upstreamSpan{
 		extendedAttrs: f.extendedAttrs, taskArm: f.taskArm, respSummary: f.respSummary, refusal: f.refusal, fastServed: f.fastServed, crossFormat: f.crossFormat,
 		facts: f.facts, feats: f.feats, decision: f.decision, provider: f.spanProvider, routeRes: f.routeRes, sessionKey: f.sessionKey,
@@ -146,6 +147,7 @@ type settlementBillingFacts struct {
 }
 
 func settlementBilling(ctx context.Context, s *Service, f settlementBillingFacts) (subscriberSettlementState, bool) {
+	settleAbandonedAttempt(ctx, f.proxyErr, f.usage)
 	billable := turnUsageBillable(ctx, f.proxyErr, f.usage.in, f.usage.out, f.usage.cacheCreation, f.usage.cacheRead)
 	var state subscriberSettlementState
 	if billable && !f.shadowMode {
