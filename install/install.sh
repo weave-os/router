@@ -361,9 +361,9 @@ _spin_cleanup() {
     rm -f "$validate_status_file" 2>/dev/null || true
   fi
   if [ -n "${rotate_snapshot_dir:-}" ]; then
-    if [ "${rotate_snapshot_committed:-false}" != "true" ] \
+    if [ "$rotate_snapshot_committed" != "true" ] \
        && { [ "${1:-}" = "signal" ] || [ "$exit_status" -ne 0 ]; }; then
-      restore_rotated_config 2>/dev/null || true
+      restore_rotated_config || warn "Could not restore the previous router key configuration; check the files the installer reported writing."
     fi
     rm -rf "$rotate_snapshot_dir" 2>/dev/null || true
     rotate_snapshot_dir=""
@@ -2147,24 +2147,27 @@ snapshot_rotated_config() {
     fi
     index=$((index + 1))
   done
-  if [ "$target" = "claude-desktop" ] && [ "${rotate_snapshot_absent[0]:-}" != 1 ]; then
-    (start_desktop_shim_service) >/dev/null 2>&1 \
-      || warn "Restart the Claude Desktop proxy so it loads the restored key."
-  fi
 }
 
 restore_rotated_config() {
   [ -n "${rotate_snapshot_dir:-}" ] || return 0
-  local path index=0
+  local path index=0 restore_status=0
   for path in "${rotate_snapshot_paths[@]}"; do
     [ -n "$path" ] || continue
     if [ "${rotate_snapshot_absent[$index]:-}" = 1 ]; then
-      rm -f "$path"
+      rm -f "$path" || restore_status=1
     elif [ -f "$rotate_snapshot_dir/$index" ]; then
-      cp -p "$rotate_snapshot_dir/$index" "$path"
+      cp -p "$rotate_snapshot_dir/$index" "$path" || restore_status=1
+    else
+      restore_status=1
     fi
     index=$((index + 1))
   done
+  if [ "$target" = "claude-desktop" ] && [ "${rotate_snapshot_absent[0]:-}" != 1 ]; then
+    (start_desktop_shim_service) >/dev/null 2>&1 \
+      || warn "Restart the Claude Desktop proxy so it loads the restored key."
+  fi
+  return "$restore_status"
 }
 
 if [ "$mode" = "setup" ]; then
@@ -6676,9 +6679,12 @@ announce_done() {
       # output, so a key the router refused is a failed install. An unreachable
       # router proves nothing about the key and stays a success.
       if [ "$key_verdict" = "rejected" ] && [ "$rotate_key" = "true" ]; then
-        restore_rotated_config
         rotate_snapshot_committed="true"
-        printf "  The previous router key configuration was restored; the replacement key was rejected.\n" >&2
+        if restore_rotated_config; then
+          printf "  The previous router key configuration was restored; the replacement key was rejected.\n" >&2
+        else
+          warn "Could not restore the previous router key configuration; check the files the installer reported writing."
+        fi
         exit "$EXIT_KEY_REJECTED"
       fi
       if [ "$key_verdict" = "rejected" ] && [ "$non_interactive" = "true" ]; then
