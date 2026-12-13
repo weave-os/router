@@ -40,6 +40,6 @@ func TestExtractListModelsCommand_TextAfterTheDirectiveIsNotAnswered(t *testing.
 }
 
 func TestExtractListModelsCommand_DoesNotClaimOtherDirectives(t *testing.T) {
-	env := codexEnvelope(t, codexUserItem("$router-models"))
+	env := codexEnvelope(t, codexUserItem("$router-help"))
 	assert.False(t, env.ExtractListModelsCommand())
 }

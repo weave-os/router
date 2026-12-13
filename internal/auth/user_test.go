@@ -514,12 +514,76 @@ func TestResolveUserIdentityFromContext_PersonalKeyWithoutProjectedEmailFallsBac
 	})
 	require.Equal(t, "user-fallback", auth.UserIDFrom(ctx))
 	require.Len(t, repo.accountUpserts, 1)
+	require.NotNil(t, repo.accountUpserts[0].CredentialSubjectID)
+	assert.Equal(t, "subj-missing", *repo.accountUpserts[0].CredentialSubjectID)
 	assert.Empty(t, repo.upserts)
 
 	ctx = auth.ResolveUserIdentityFromContext(context.Background(), svc, inst, key, auth.Caller{})
 	require.Equal(t, "user-fallback", auth.UserIDFrom(ctx))
 	require.Len(t, repo.subjectUpserts, 1)
 	assert.Equal(t, "subj-missing", repo.subjectUpserts[0].CredentialSubjectID)
+}
+
+func TestResolveUserIdentityFromContext_PersonalKeyWithAccountUUIDUsesSeparateCacheKey(t *testing.T) {
+	repo := &fakeUserRepo{user: &auth.User{ID: "user-1"}}
+	svc := auth.NewService(
+		&fakeInstallationRepository{},
+		&fakeAPIKeyRepository{byHash: map[string]fakeKeyRow{}},
+		nil,
+		repo,
+		auth.NoOpAPIKeyCache{},
+		auth.NewLRUUserCache(16, 5*time.Minute),
+		frozenClock(),
+	)
+	inst := &auth.Installation{ID: "inst-1"}
+	const accountID = "00000000-0000-4000-8000-000000000042"
+
+	// First request arrives on a shared/team key (no credential subject).
+	teamKey := &auth.APIKey{ID: "key-team"}
+	ctx := auth.ResolveUserIdentityFromContext(context.Background(), svc, inst, teamKey, auth.Caller{AccountID: accountID})
+	require.Equal(t, "user-1", auth.UserIDFrom(ctx))
+	require.Len(t, repo.accountUpserts, 1)
+	assert.Nil(t, repo.accountUpserts[0].CredentialSubjectID)
+
+	// Second request arrives on a personal key with the same account UUID and no email.
+	// Must not hit the subject-less account cache entry so credential_subject_id is attached.
+	personalKey := &auth.APIKey{ID: "key-personal", CredentialSubjectID: "subj-1"}
+	ctx = auth.ResolveUserIdentityFromContext(context.Background(), svc, inst, personalKey, auth.Caller{AccountID: accountID})
+	require.Equal(t, "user-1", auth.UserIDFrom(ctx))
+	require.Len(t, repo.accountUpserts, 2)
+	require.NotNil(t, repo.accountUpserts[1].CredentialSubjectID)
+	assert.Equal(t, "subj-1", *repo.accountUpserts[1].CredentialSubjectID)
+
+	ctx = auth.ResolveUserIdentityFromContext(context.Background(), svc, inst, personalKey, auth.Caller{AccountID: accountID})
+	require.Equal(t, "user-1", auth.UserIDFrom(ctx))
+	assert.Len(t, repo.accountUpserts, 2, "repeat personal-key request must hit cache")
+
+	// A different personal key with the same account UUID must not collide in cache.
+	otherPersonalKey := &auth.APIKey{ID: "key-personal-2", CredentialSubjectID: "subj-2"}
+	ctx = auth.ResolveUserIdentityFromContext(context.Background(), svc, inst, otherPersonalKey, auth.Caller{AccountID: accountID})
+	require.Equal(t, "user-1", auth.UserIDFrom(ctx))
+	require.Len(t, repo.accountUpserts, 3)
+	require.NotNil(t, repo.accountUpserts[2].CredentialSubjectID)
+	assert.Equal(t, "subj-2", *repo.accountUpserts[2].CredentialSubjectID)
+}
+
+func TestResolveUserIdentityFromContext_AccountSubjectCacheKeySeparatesFields(t *testing.T) {
+	repo := &fakeUserRepo{user: &auth.User{ID: "user-1"}}
+	svc := auth.NewService(
+		&fakeInstallationRepository{},
+		&fakeAPIKeyRepository{byHash: map[string]fakeKeyRow{}},
+		nil,
+		repo,
+		auth.NoOpAPIKeyCache{},
+		auth.NewLRUUserCache(16, 5*time.Minute),
+		frozenClock(),
+	)
+	inst := &auth.Installation{ID: "inst-1"}
+
+	auth.ResolveUserIdentityFromContext(context.Background(), svc, inst, &auth.APIKey{ID: "k1", CredentialSubjectID: "bc"}, auth.Caller{AccountID: "a"})
+	auth.ResolveUserIdentityFromContext(context.Background(), svc, inst, &auth.APIKey{ID: "k2", CredentialSubjectID: "c"}, auth.Caller{AccountID: "ab"})
+
+	assert.Len(t, repo.accountUpserts, 2, "account_uuid and credential_subject_id must not concatenate into the same cache key")
 }
 
 func TestResolveUserIdentityFromContext_PersonalKeyEmailLookupErrorFallsBackWithoutCaching(t *testing.T) {

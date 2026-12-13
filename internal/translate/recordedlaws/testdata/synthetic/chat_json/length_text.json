@@ -1,0 +1,1 @@
+{"id":"chatcmpl-synthetic-len-1","object":"chat.completion","created":1,"model":"synthetic-chat-model","choices":[{"index":0,"message":{"role":"assistant","content":"Partial answer cut at token cap"},"finish_reason":"length"}],"usage":{"prompt_tokens":120,"completion_tokens":4096,"total_tokens":4216}}
