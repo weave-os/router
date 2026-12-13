@@ -89,6 +89,13 @@ setup; use it to authenticate clients. Your provider key is separate and stays i
 `.env.local`. Without an admin password, inference still works but dashboard
 administration is disabled.
 
+> [!NOTE]
+> `make full-setup` runs the local-development stack from the root
+> `docker-compose.yml`, with a stub classifier and fixed credentials. Use it to
+> try the router on your machine; don't deploy it. To run the router in
+> production on your own host, see the
+> [self-hosted production guide](docs/SELF_HOSTED.md).
+
 To connect another supported tool to the local router, add `--local` to its
 installer command, for example:
 
