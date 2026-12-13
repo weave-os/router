@@ -55,13 +55,13 @@ and [Codex CLI guide](https://weaveos.com/router/codex).
 
 ### FreeHand (bring your own harness)
 
-Set `WEAVE_ROUTER_API_KEY` to a Weave Router routing key (`rk_…`) and use
+Set `WEAVE_ROUTER_KEY` to a Weave Router routing key (`rk_…`) and use
 FreeHand's OpenAI Responses provider. No separate FreeHand login is required.
 
 ```bash
 freehand --provider openai-responses \
   --api-base https://router.weaveos.com/v1 \
-  --api-key-env WEAVE_ROUTER_API_KEY \
+  --api-key-env WEAVE_ROUTER_KEY \
   --model weave-auto
 ```
 
@@ -105,6 +105,8 @@ model named `Weave Auto` (the router also accepts `weave-auto` and rejects other
 `weave-` names). Tab
 completion and Apply stay on Cursor's own models, and BYOK needs a paid Cursor
 seat.
+
+For Freehand, see [gateway setup and session verification](docs/FREEHAND.md).
 
 The self-hosted router sends prompts to your configured provider. It also
 supports OpenTelemetry for tracing. For configuration, deployment details, and

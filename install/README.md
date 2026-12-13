@@ -884,6 +884,8 @@ What each `off` does (and `on` reverses byte-for-byte):
 - **Copilot CLI** — puts back the default model parked during install;
   `weave/auto` stays selectable in `/model`. Next `copilot` run.
 
+**Freehand** has no installer target we own; configure its OpenAI-compatible provider manually using [docs/FREEHAND.md](../docs/FREEHAND.md).
+
 **Cursor** has no config file we own — its key, base URL, and `Weave Auto`
 custom model live in Cursor's own settings UI. To toggle it, open **Settings →
 Models → Override OpenAI Base URL** and turn the override (`<base-url>/v1`) on
