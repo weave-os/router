@@ -34,25 +34,13 @@ func (c routerInfoCommands) session(
 	return writeCommandAcknowledgment(ctx, w, env, ack, inputTokens)
 }
 
-func (c routerInfoCommands) models(
+func (c routerInfoCommands) help(
 	ctx context.Context,
 	w http.ResponseWriter,
 	env *translate.RequestEnvelope,
 	inputTokens int,
 ) error {
-	log := observability.FromContext(ctx)
-	routable := NewRoutingCatalog(c.s).RoutableModels()
-	excluded := c.s.excludedModelsForRequest(ctx)
-	automaticExcluded := c.s.globalAutomaticExcludedModels(ctx)
-
-	log.Debug("/router-models: answered from the request's own routing view",
-		"routable", len(routable),
-		"excluded", len(excluded),
-		"automatic_excluded", len(automaticExcluded),
-	)
-
-	ack := newCommandAcknowledgment(translate.CommandRouterModels)
-	ack.routable, ack.excluded, ack.automaticExcluded = routable, excluded, automaticExcluded
+	ack := newCommandAcknowledgment(translate.CommandRouterHelp)
 	ack.clientApp = requestcontext.ClientIdentityFrom(ctx).ClientApp
 	return writeCommandAcknowledgment(ctx, w, env, ack, inputTokens)
 }

@@ -76,7 +76,7 @@ test-statusline: ## Run the cc-statusline.sh regression tests (offline)
 	@bash install/tests/context-status_test.sh
 
 setup-install-tests: ## Install npm dependencies before running offline installer tests
-	@npm install --prefix install/npm --ignore-scripts --package-lock=false --no-audit --no-fund
+	@npm ci --prefix install/npm --ignore-scripts --no-audit --no-fund
 
 test-install: ## Run offline installer regression tests (after make setup-install-tests)
 	@bash install/tests/jq_bootstrap_test.sh

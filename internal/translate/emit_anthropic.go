@@ -502,7 +502,7 @@ func buildAnthropicAssistantMessage(msg gjson.Result) string {
 		jw.Key("name")
 		jw.Str(name)
 		jw.Key("input")
-		if gjson.Valid(argsStr) {
+		if gjson.Valid(argsStr) && gjson.Parse(argsStr).IsObject() {
 			jw.Raw(argsStr)
 		} else {
 			jw.Raw("{}")
@@ -912,18 +912,6 @@ func hoistAnthropicSystemMessages(body []byte) ([]byte, error) {
 		return nil, fmt.Errorf("set system: %w", err)
 	}
 	return out, nil
-}
-
-func sanitizeAnthropicToolSchemasBytes(body []byte) ([]byte, error) {
-	tools := gjson.GetBytes(body, "tools")
-	if !tools.Exists() || !tools.IsArray() || tools.Get("#").Int() == 0 {
-		return body, nil
-	}
-	raw, err := json.Marshal(sanitizeAnthropicTools(tools.Value()))
-	if err != nil {
-		return nil, err
-	}
-	return sjson.SetRawBytes(body, "tools", raw)
 }
 
 const maxAnthropicHistoricalToolNameChars = 200

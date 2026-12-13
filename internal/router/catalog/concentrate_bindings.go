@@ -154,6 +154,12 @@ var concentrateBindings = map[string][]ProviderBinding{
 			LongContext: &LongContextPricing{ThresholdTokens: 272_000, InputUSDPer1M: 16.00, OutputUSDPer1M: 60.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.05},
 		}},
 	},
+	"gpt-6.3-astra": {
+		{Provider: providers.ProviderConcentrate, UpstreamID: "gpt-6.3-astra", Price: Pricing{
+			InputUSDPer1M: 8.00, OutputUSDPer1M: 40.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.05,
+			LongContext: &LongContextPricing{ThresholdTokens: 272_000, InputUSDPer1M: 16.00, OutputUSDPer1M: 60.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.05},
+		}},
+	},
 	"grok-4.5": {
 		{Provider: providers.ProviderConcentrate, UpstreamID: "grok-4.5", Price: Pricing{InputUSDPer1M: 2.00, OutputUSDPer1M: 6.00, CacheReadMultiplier: 0.15}},
 	},

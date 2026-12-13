@@ -16,9 +16,14 @@ let baseUrl;
 const server = http.createServer((request, response) => {
   const keyIsAccepted = request.headers["x-weave-router-key"] !== "rk_rejected";
   const routerIsDown = request.url.startsWith("/down/");
-  const route = request.url.replace(/^\/down/, "");
+  const hideWeaveAuto = request.url.startsWith("/hide-weave-auto/");
+  const route = request.url.replace(/^\/(down|hide-weave-auto)/, "");
   if (route === "/validate" && !keyIsAccepted) response.writeHead(401);
-  else response.writeHead((route === "/health" && !routerIsDown) || route === "/validate" ? 200 : 404);
+  else if (route === "/v1/display-settings") {
+    response.writeHead(200, { "Content-Type": "application/json" });
+    response.end(JSON.stringify({ hide_weave_auto: hideWeaveAuto }));
+    return;
+  } else response.writeHead((route === "/health" && !routerIsDown) || route === "/validate" ? 200 : 404);
   response.end("{}");
 });
 
@@ -79,14 +84,14 @@ test("the native installer writes each client's config and keeps existing settin
   assert.equal(claude.modelPicker.options[0].model, "weave-auto[1m]");
   assert.deepEqual(claude.attribution, { commit: "original commit", custom: "keep" });
   const codexConfig = fs.readFileSync(path.join(temporaryHome, ".codex", "config.toml"), "utf8");
-  assert.match(codexConfig, /model = "gpt-4.1"/);
+  assert.match(codexConfig, /model = "weave-auto"/);
   assert.match(codexConfig, /model_provider = "weave"/);
   assert.equal(TOML.parse(codexConfig).model_providers.weave.model_catalog_url, `${baseUrl}/v1/codex/models`);
   assert.equal(TOML.parse(codexConfig).model_providers.weave.http_headers["X-Weave-Codex-Model-Catalog"], "1");
   assert.equal(TOML.parse(codexConfig).profiles.work.model_provider, "openai");
   await runInstaller("--codex", "--non-interactive", "--base-url", baseUrl, "--email", "user@example.com");
   const reinstalledCodex = TOML.parse(fs.readFileSync(codexConfigPath, "utf8"));
-  assert.equal(reinstalledCodex.model, "gpt-4.1");
+  assert.equal(reinstalledCodex.model, "weave-auto");
   assert.equal(reinstalledCodex.profiles.work.instructions, "[not_a_table]\nkeep this text\n");
   assert.equal(reinstalledCodex.model_providers.weave.http_headers["X-Weave-User-Email"], "user@example.com");
   assert.equal(JSON.parse(fs.readFileSync(path.join(temporaryHome, ".config", "opencode", "opencode.json"), "utf8")).model, "weave/auto");
@@ -483,4 +488,32 @@ test("native installer rejects a non-http return URL and a return URL on uninsta
   await assert.rejects(runInstaller("--claude", "--non-interactive", "--base-url", baseUrl, "--return-url", "javascript:alert(1)"), (error) => error.stderr.includes("http:// or https://"));
   await assert.rejects(runInstaller("--claude", "--uninstall", "--return-url", "https://app.example.test"), (error) => error.stderr.includes("only for install"));
   await assert.rejects(runInstallerAt(path.join(temporaryHome, "env-return-url"), ["--claude", "--non-interactive", "--base-url", baseUrl], { envOverrides: { WEAVE_ROUTER_RETURN_URL: "file:///C:/Windows" } }), (error) => error.stderr.includes("WEAVE_ROUTER_RETURN_URL must be an http:// or https://"));
+});
+
+test("native Codex install preserves named model and omits weave-auto when hide_weave_auto is true", async () => {
+  const home = path.join(temporaryHome, "codex-hide-weave-auto");
+  const codexConfigPath = path.join(home, ".codex", "config.toml");
+  fs.mkdirSync(path.dirname(codexConfigPath), { recursive: true });
+  fs.writeFileSync(codexConfigPath, 'model = "gpt-6-astra"\nmodel_provider = "openai"\n');
+
+  await runInstallerAt(home, ["--codex", "--non-interactive", "--base-url", `${baseUrl}/hide-weave-auto`]);
+  let parsed = TOML.parse(fs.readFileSync(codexConfigPath, "utf8"));
+  assert.equal(parsed.model_provider, "weave");
+  assert.equal(parsed.model, "gpt-6-astra");
+
+  fs.writeFileSync(codexConfigPath, 'model = "weave-auto"\nmodel_provider = "weave"\n');
+  await runInstallerAt(home, ["--codex", "--non-interactive", "--base-url", `${baseUrl}/hide-weave-auto`]);
+  parsed = TOML.parse(fs.readFileSync(codexConfigPath, "utf8"));
+  assert.equal(parsed.model_provider, "weave");
+  assert.equal(Object.hasOwn(parsed, "model"), false);
+
+  const reinstallHome = path.join(temporaryHome, "codex-hide-restore");
+  const reinstallConfig = path.join(reinstallHome, ".codex", "config.toml");
+  fs.mkdirSync(path.dirname(reinstallConfig), { recursive: true });
+  fs.writeFileSync(reinstallConfig, 'model = "gpt-6-astra"\nmodel_provider = "openai"\n');
+  await runInstallerAt(reinstallHome, ["--codex", "--non-interactive", "--base-url", baseUrl]);
+  await runInstallerAt(reinstallHome, ["--codex", "--non-interactive", "--base-url", `${baseUrl}/hide-weave-auto`]);
+  await runInstallerAt(reinstallHome, ["--uninstall", "--codex"]);
+  parsed = TOML.parse(fs.readFileSync(reinstallConfig, "utf8"));
+  assert.equal(parsed.model, "gpt-6-astra");
 });

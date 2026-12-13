@@ -112,6 +112,72 @@ if run env WEAVE_ROUTER_KEY=rk_copilot_test bash "$installer" --copilot --scope 
   fail "project scope was accepted for Copilot"
 fi
 
+# Project-scope uninstall must never touch user-global Copilot config: bare
+# --scope project skips the user-only client quietly, and explicit --copilot
+# --scope project exits 2 with a user-scope-only error.
+project_repo="$work/project-repo"
+mkdir -p "$project_repo"
+git -C "$project_repo" init -q
+
+bare_project_out="$(cd "$project_repo" && run bash "$uninstaller" --scope project 2>&1)" \
+  || fail "bare --scope project uninstall failed: $bare_project_out"
+if grep -Fq "Removed Weave Router from:" <<<"$bare_project_out"; then
+  fail "bare --scope project uninstall unexpectedly removed a client: $bare_project_out"
+fi
+grep -Fq "nothing to remove" <<<"$bare_project_out" \
+  || fail "bare --scope project uninstall did not report nothing to remove: $bare_project_out"
+[ "$(jq -r '[.providers[] | select(.name == "weave")] | length' "$providers")" = "1" ] \
+  || fail "bare --scope project uninstall removed global weave provider"
+[ "$(jq -r '[.models[] | select(.provider == "weave")] | length' "$providers")" = "1" ] \
+  || fail "bare --scope project uninstall removed global weave model"
+[ "$(jq -r '.model' "$settings")" = "weave/auto" ] \
+  || fail "bare --scope project uninstall changed global settings"
+[ -f "$parked" ] || fail "bare --scope project uninstall removed global parked sidecar"
+[ -f "$copilot_dir/skills/force-model/SKILL.md" ] \
+  || fail "bare --scope project uninstall removed global managed skill"
+
+explicit_project_status=0
+explicit_project_out="$(cd "$project_repo" && run bash "$uninstaller" --copilot --scope project 2>&1)" \
+  || explicit_project_status=$?
+[ "$explicit_project_status" = "2" ] \
+  || fail "explicit --copilot --scope project exited $explicit_project_status, want 2: $explicit_project_out"
+grep -Fq "user scope only" <<<"$explicit_project_out" \
+  || fail "explicit --copilot --scope project missing user-scope-only error: $explicit_project_out"
+[ "$(jq -r '[.providers[] | select(.name == "weave")] | length' "$providers")" = "1" ] \
+  || fail "explicit --copilot --scope project removed global weave provider"
+[ "$(jq -r '.model' "$settings")" = "weave/auto" ] \
+  || fail "explicit --copilot --scope project changed global settings"
+[ -f "$parked" ] || fail "explicit --copilot --scope project removed global parked sidecar"
+[ -f "$copilot_dir/skills/force-model/SKILL.md" ] \
+  || fail "explicit --copilot --scope project removed global managed skill"
+
+# --copilot --dir <path> at user scope still installs and uninstalls cleanly
+# without touching the user-global Copilot config.
+throwaway_dir="$work/throwaway-copilot"
+mkdir -p "$throwaway_dir"
+run env WEAVE_ROUTER_KEY=rk_copilot_test bash "$installer" --copilot --dir "$throwaway_dir" \
+  --quiet --non-interactive --base-url http://127.0.0.1:9 >/dev/null 2>&1 \
+  || fail "--copilot --dir install failed"
+[ -f "$throwaway_dir/.copilot/providers.json" ] || fail "--copilot --dir install did not write providers.json"
+[ "$(jq -r '.model' "$throwaway_dir/.copilot/settings.json")" = "weave/auto" ] \
+  || fail "--copilot --dir install did not set default model"
+[ -f "$throwaway_dir/.copilot/skills/force-model/SKILL.md" ] \
+  || fail "--copilot --dir install did not write managed skills"
+run bash "$uninstaller" --copilot --dir "$throwaway_dir" >/dev/null 2>&1 \
+  || fail "--copilot --dir uninstall failed"
+[ ! -e "$throwaway_dir/.copilot/providers.json" ] \
+  || fail "--copilot --dir uninstall left empty providers.json"
+[ "$(jq -r 'has("model")' "$throwaway_dir/.copilot/settings.json")" = "false" ] \
+  || fail "--copilot --dir uninstall left weave/auto as default"
+[ ! -e "$throwaway_dir/.copilot/skills/force-model" ] \
+  || fail "--copilot --dir uninstall left managed skill"
+[ "$(jq -r '[.providers[] | select(.name == "weave")] | length' "$providers")" = "1" ] \
+  || fail "--copilot --dir uninstall touched global weave provider"
+[ "$(jq -r '.model' "$settings")" = "weave/auto" ] \
+  || fail "--copilot --dir uninstall touched global settings"
+[ -f "$copilot_dir/skills/force-model/SKILL.md" ] \
+  || fail "--copilot --dir uninstall touched global managed skill"
+
 # A user-owned skill with the same name is left alone.
 mkdir -p "$copilot_dir/skills/rf"
 printf '%s\n' 'my own rf skill' >"$copilot_dir/skills/rf/SKILL.md"

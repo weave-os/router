@@ -185,6 +185,7 @@ var registry = map[string]ModelSpec{
 	"gpt-6.1-terra":      openai61,
 	"gpt-6.2-sol":        openai61,
 	"gpt-6.2-astra":      openaiAstra,
+	"gpt-6.3-astra":      openaiAstra,
 	"gpt-6-luna":         openai6,
 	ModelGemini4Argon:    google3Base,
 	ModelGemini4Carbon:   google3Base,

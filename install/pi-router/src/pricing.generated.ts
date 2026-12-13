@@ -7,7 +7,7 @@ export interface ModelPricing {
 	cacheReadMultiplier: number;
 }
 
-export const PRICING_VERSION = "catalog-sha256:d1eb977fd45c4d98";
+export const PRICING_VERSION = "catalog-sha256:a04717f5aeb2d36b";
 
 export const MODEL_PRICING: Readonly<Record<string, ModelPricing>> = Object.freeze({
 	"claude-fable-5": { inputUsdPerMillion: 10, outputUsdPerMillion: 50, cacheReadMultiplier: 0.1 },
@@ -85,6 +85,7 @@ export const MODEL_PRICING: Readonly<Record<string, ModelPricing>> = Object.free
 	"gpt-6.1-terra": { inputUsdPerMillion: 1, outputUsdPerMillion: 5, cacheReadMultiplier: 0.05 },
 	"gpt-6.2-astra": { inputUsdPerMillion: 8, outputUsdPerMillion: 40, cacheReadMultiplier: 0.05 },
 	"gpt-6.2-sol": { inputUsdPerMillion: 2, outputUsdPerMillion: 10, cacheReadMultiplier: 0.05 },
+	"gpt-6.3-astra": { inputUsdPerMillion: 8, outputUsdPerMillion: 40, cacheReadMultiplier: 0.05 },
 	"grok-4.20": { inputUsdPerMillion: 1.25, outputUsdPerMillion: 2.5, cacheReadMultiplier: 0.16 },
 	"grok-4.5": { inputUsdPerMillion: 2, outputUsdPerMillion: 6, cacheReadMultiplier: 0.15 },
 	"grok-4.6": { inputUsdPerMillion: 2, outputUsdPerMillion: 6, cacheReadMultiplier: 0.25 },
@@ -119,6 +120,7 @@ export const MODEL_PRICING: Readonly<Record<string, ModelPricing>> = Object.free
 	"qwen/qwen3.8-flash": { inputUsdPerMillion: 0.113, outputUsdPerMillion: 0.382, cacheReadMultiplier: 0.12477876106194691 },
 	"qwen/qwen3.8-max": { inputUsdPerMillion: 2, outputUsdPerMillion: 6, cacheReadMultiplier: 0.125 },
 	"qwen/qwen4-max": { inputUsdPerMillion: 1.413, outputUsdPerMillion: 4.24, cacheReadMultiplier: 0.05024769992922859 },
+	"tencent/hy4-flash": { inputUsdPerMillion: 0.07, outputUsdPerMillion: 0.28, cacheReadMultiplier: 0.04285714285714286 },
 	"xiaomi/mimo-v2.5-pro": { inputUsdPerMillion: 1, outputUsdPerMillion: 3, cacheReadMultiplier: 0.1 },
 	"xiaomi/mimo-v2.6-flash": { inputUsdPerMillion: 0.13, outputUsdPerMillion: 0.28, cacheReadMultiplier: 0.015384615384615385 },
 	"xiaomi/mimo-v2.6-pro": { inputUsdPerMillion: 0.435, outputUsdPerMillion: 0.87, cacheReadMultiplier: 0.008275862068965517 },
