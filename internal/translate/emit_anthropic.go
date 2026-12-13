@@ -695,30 +695,6 @@ func writeAnthropicToolChoice(jw *jsonWriter, body []byte, autoOnly bool) {
 	jw.Raw(string(tw.Bytes()))
 }
 
-var anthropicSamplingParams = []string{"temperature", "top_p", "top_k"}
-
-func writeAnthropicSamplingParams(jw *jsonWriter, body []byte, capabilities router.ModelSpec) {
-	if capabilities.Supports(router.CapSamplingParamsUnsupported) {
-		return
-	}
-	dropTopP := dropsTopPForTemperature(body, capabilities)
-	for _, key := range anthropicSamplingParams {
-		if key == "top_p" && dropTopP {
-			continue
-		}
-		if value := gjson.GetBytes(body, key); value.Exists() {
-			jw.Key(key)
-			jw.Raw(value.Raw)
-		}
-	}
-}
-
-func dropsTopPForTemperature(body []byte, capabilities router.ModelSpec) bool {
-	return capabilities.Supports(router.CapTemperatureOrTopP) &&
-		gjson.GetBytes(body, "temperature").Exists() &&
-		gjson.GetBytes(body, "top_p").Exists()
-}
-
 func (e *RequestEnvelope) buildAnthropicFromAnthropic(opts EmitOptions) ([]byte, error) {
 	body, err := normalizeAnthropicSystemOnlyContentBlocks(e.body)
 	if err != nil {
