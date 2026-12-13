@@ -5,6 +5,11 @@ on:
   # No paths filter: this is a required check, so it must report on every PR. A
   # PR that adds no migration still checks the complete migration sequence.
   pull_request:
+  merge_group:
+
+concurrency:
+  group: check-migrations-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check-migrations:
@@ -26,10 +31,15 @@ jobs:
           # Ask the API rather than trusting the event payload: a stacked PR is
           # retargeted at its parent branch after creation, and the payload can
           # still carry main, which would count the parent's migration as new.
-          BASE_REF=$(gh api "repos/${{ github.repository }}/pulls/${PR_NUMBER}" --jq .base.ref 2>/dev/null || true)
-          if [ -z "$BASE_REF" ]; then
-            BASE_REF="${{ github.base_ref || 'main' }}"
+          if [ -n "$PR_NUMBER" ]; then
+            BASE_REF=$(gh api "repos/${{ github.repository }}/pulls/${PR_NUMBER}" --jq .base.ref 2>/dev/null || true)
+          else
+            BASE_REF=""
           fi
+          if [ -z "$BASE_REF" ]; then
+            BASE_REF="${{ github.event.merge_group.base_ref || github.base_ref || 'main' }}"
+          fi
+          BASE_REF="${BASE_REF#refs/heads/}"
           if ! git fetch origin "${BASE_REF}:refs/remotes/origin/${BASE_REF}"; then
             if [[ "$BASE_REF" != graphite-base/* ]]; then
               exit 1

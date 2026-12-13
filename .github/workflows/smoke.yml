@@ -18,6 +18,7 @@ name: Smoke
 # never runs on a fork.
 on:
   pull_request:
+  merge_group:
   schedule:
     # Nightly cassette-refresh: catches Anthropic-side drift the path-gated PR
     # job (replay-only, no key) can't see. Time chosen off any round hour.
@@ -59,8 +60,8 @@ jobs:
         id: select
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
         run: |
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             echo "smoke=true" >> "$GITHUB_OUTPUT"
@@ -136,6 +137,33 @@ jobs:
           SMOKE_CI_CACHE: "1"
           SMOKE_PREBUILT: "1"
         run: ./scripts/smoke/run.sh
+
+  smoke-gate:
+    name: Smoke
+    needs: [changes, smoke]
+    if: always() && github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify smoke outcome
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          SMOKE_NEEDED: ${{ needs.changes.outputs.smoke }}
+          SMOKE_RESULT: ${{ needs.smoke.result }}
+        run: |
+          printf '%s\n' \
+            "Select smoke validation: $CHANGES_RESULT" \
+            "Smoke needed: $SMOKE_NEEDED" \
+            "Smoke (replay-only): $SMOKE_RESULT"
+          if [ "$CHANGES_RESULT" != success ]; then
+            exit 1
+          fi
+          if [ "$SMOKE_NEEDED" = true ] && [ "$SMOKE_RESULT" != success ]; then
+            exit 1
+          fi
+          if [ "$SMOKE_NEEDED" != true ] && [ "$SMOKE_RESULT" != skipped ]; then
+            exit 1
+          fi
 
   refresh-cassettes:
     name: Refresh cassettes (nightly)

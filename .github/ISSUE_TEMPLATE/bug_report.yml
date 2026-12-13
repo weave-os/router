@@ -1,0 +1,35 @@
+name: Bug report
+description: Report a reproducible bug in Weave Router
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: A concise description of the bug and what you expected instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Router version / commit SHA
+      placeholder: e.g. v1.2.3 or main@abc1234
+    validations:
+      required: true
+  - type: input
+    id: client
+    attributes:
+      label: Client & provider surface
+      placeholder: e.g. Claude Code -> /v1/messages -> OpenAI / Gemini / Anthropic
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction steps
+      description: Minimal steps, request shape, or config to reproduce (scrub any API keys or secrets).
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or error output
+      render: text
