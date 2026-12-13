@@ -58,6 +58,7 @@ const (
 	DispatchErrorWeaveCreditsDisabled
 	DispatchErrorSubscriptionUnavailableForTurn
 	DispatchErrorNoEligibleArm
+	DispatchErrorDelegatedModelRejected
 )
 
 type DispatchErrorClass struct {
@@ -73,7 +74,7 @@ type DispatchErrorClass struct {
 
 func (k DispatchErrorKind) IsClientError() bool {
 	switch k {
-	case DispatchErrorClassifierHistory, DispatchErrorClassifierInputTooLong:
+	case DispatchErrorClassifierHistory, DispatchErrorClassifierInputTooLong, DispatchErrorDelegatedModelRejected:
 		return true
 	case DispatchErrorRequestNotJSONObject, DispatchErrorResponsesChatCompletionsBody, DispatchErrorNoEligibleProvider, DispatchErrorAllowlistEmptiesPool, DispatchErrorContextWindowExceeded, DispatchErrorImageLimitExceeded, DispatchErrorInvalidRoutingKnobs, DispatchErrorTranslationIntrinsicallyIncompatible, DispatchErrorAnthropicCacheControlInvalid, DispatchErrorForcedModelExcluded, DispatchErrorForcedModelUnknown, DispatchErrorPassthroughModelUnknown, DispatchErrorForcedClusterUnsupportedStrategy, DispatchErrorForcedClusterUnservable, DispatchErrorGatewayServesNoModel, DispatchErrorNoRoutableModels, DispatchErrorPlanOverrideRejected, DispatchErrorProductIneligible, DispatchErrorSubscriptionClientAppRefused, DispatchErrorNoEligibleArm:
 		return true
@@ -101,6 +102,9 @@ const OpenAIContextOverflowCode = "context_length_exceeded"
 func OpenAIErrorCode(kind DispatchErrorKind) string {
 	if kind == DispatchErrorContextWindowExceeded {
 		return OpenAIContextOverflowCode
+	}
+	if kind == DispatchErrorDelegatedModelRejected {
+		return refusal.DelegatedModelRejected.Contract().Code
 	}
 	return ""
 }

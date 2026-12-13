@@ -60,6 +60,7 @@ const (
 	FailureReasonPrepare                             = "prepare"
 	FailureReasonAttemptBudget                       = "attempt_budget_exhausted"
 	FailureReasonAuthorization         FailureReason = "funding_authorization"
+	FailureReasonDelegatedModelScope   FailureReason = "delegated_model_scope"
 )
 
 type Result struct {
@@ -256,9 +257,9 @@ func (e *Executor) Run(ctx context.Context, req inference.InvocationRequest, pla
 				transport.reset()
 				return fail(attemptErr, FailureReasonTargetMismatch)
 			}
-			if errors.Is(attemptErr, ErrAuthorizationDenied) {
+			if isAuthorizationFailureReason(reason) {
 				transport.reset()
-				return fail(attemptErr, string(FailureReasonAuthorization))
+				return fail(attemptErr, reason)
 			}
 			hasAttempts := maxAttempts <= 0 || result.Outcome.AttemptCount < maxAttempts
 			delay, retry := e.sameBindingRetryDelay(transport, attempt, attemptErr, retryStart, len(targets) == 1 && hasAttempts)
@@ -290,6 +291,10 @@ func (e *Executor) Run(ctx context.Context, req inference.InvocationRequest, pla
 		}
 	}
 	return fail(fmt.Errorf("dispatch: %s", FailureReasonAttemptBudget), FailureReasonAttemptBudget)
+}
+
+func isAuthorizationFailureReason(reason string) bool {
+	return reason == string(FailureReasonAuthorization) || reason == string(FailureReasonDelegatedModelScope)
 }
 
 func (e *Executor) sameBindingRetryDelay(transport Transport, attempt Attempt, err error, retryStart time.Time, hasAttempts bool) (time.Duration, bool) {
@@ -329,6 +334,8 @@ func failureReason(err error) string {
 		return ""
 	case errors.Is(err, ErrTargetMismatch):
 		return FailureReasonTargetMismatch
+	case errors.Is(err, ErrDelegatedModelNotAllowed):
+		return string(FailureReasonDelegatedModelScope)
 	case errors.Is(err, ErrAuthorizationDenied):
 		return string(FailureReasonAuthorization)
 	case errors.Is(err, ErrProviderNotConfigured):

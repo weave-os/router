@@ -155,6 +155,21 @@ func TestVerificationAlternativesHonorHardRequestExclusions(t *testing.T) {
 		models = append(models, alternative.Model)
 	}
 	require.Equal(t, []string{"gpt-6-sol", "gpt-6.1-sol"}, models)
+	scoped := auth.WithDelegatedSession(ctx, &auth.DelegatedSession{AllowedModels: map[string]struct{}{"gpt-6-sol": {}}})
+	alternatives := svc.subscriptionAlternativeDecisions(scoped, request, selected)
+	require.Len(t, alternatives, 1)
+	require.Equal(t, "gpt-6-sol", alternatives[0].Model)
+}
+
+func TestSubscriptionAdmissionHonorsDelegatedScope(t *testing.T) {
+	const allowed, denied = "gpt-6-sol", "gpt-6.1-sol"
+	ctx := auth.WithDelegatedSession(t.Context(), &auth.DelegatedSession{AllowedModels: map[string]struct{}{allowed: {}}})
+	req := router.Request{ForceModel: denied}
+	admit := admittedBy(ctx, req)
+	require.True(t, admit(allowed))
+	require.False(t, admit(denied))
+	req.Candidates.ContextWindowExcludedModels = map[string]struct{}{denied: {}}
+	require.False(t, subscriptionLaneContextOverflowed(ctx, req, []string{denied}))
 }
 
 func refusesWithCreditsOff(max, alternative bool) bool {

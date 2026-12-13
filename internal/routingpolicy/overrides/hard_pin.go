@@ -5,6 +5,7 @@ import "weave-os/router/internal/router/turntype"
 type HardPinRequest struct {
 	EnabledProviders map[string]struct{}
 	ExcludedModels   map[string]struct{}
+	AllowedModels    map[string]struct{}
 	CustomBindings   map[string][]string
 	GatewayProviders map[string]struct{}
 }

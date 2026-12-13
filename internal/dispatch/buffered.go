@@ -21,16 +21,13 @@ func (b Buffered) Transport() Transport {
 		if err != nil {
 			return err
 		}
-		if err := ValidatePreparedTarget(prep, attempt.Target); err != nil {
-			return err
-		}
 		rec := httptest.NewRecorder()
 		decision := router.Decision{
 			Provider: attempt.Target.Provider,
 			Model:    attempt.Target.CatalogID,
 			Reason:   b.Reason,
 		}
-		if err := NewUpstream(client).Proxy(ctx, decision, prep, rec, req); err != nil {
+		if err := NewUpstream(GuardTarget(client, attempt.Target)).Proxy(ctx, decision, prep, rec, req); err != nil {
 			return err
 		}
 		if err := ctx.Err(); err != nil {

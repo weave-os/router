@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 
+	"weave-os/router/internal/auth"
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
@@ -146,12 +148,40 @@ func requestAllowedModelSet(ctx context.Context) map[string]struct{} {
 }
 
 func modelInRequestSubset(ctx context.Context, model string) bool {
+	if !auth.DelegatedModelAllowed(ctx, model) {
+		return false
+	}
 	subset := requestAllowedModelSet(ctx)
 	if subset == nil {
 		return true
 	}
 	_, ok := subset[model]
 	return ok
+}
+
+func allowedModelsForRequest(ctx context.Context) map[string]struct{} {
+	scope := auth.DelegatedModelScopeFrom(ctx)
+	if planHasDedicatedServingPolicy(ctx) && !subscriptionStateModelsEnabled(ctx) {
+		return scope
+	}
+	allowed := candidates.IntersectAllowed(installationAllowedModelSet(ctx), requestAllowedModelSet(ctx))
+	return candidates.IntersectAllowed(allowed, scope)
+}
+
+func modelPermittedByAllowlist(ctx context.Context, model string) bool {
+	if !auth.DelegatedModelAllowed(ctx, model) {
+		return false
+	}
+	allowed := installationAllowedModelSet(ctx)
+	_, ok := allowed[model]
+	return allowed == nil || ok
+}
+
+func delegatedRouteError(ctx context.Context, model string, routeErr error) error {
+	if routeErr == nil && !auth.DelegatedModelAllowed(ctx, model) {
+		return dispatch.ErrDelegatedModelNotAllowed
+	}
+	return routeErr
 }
 
 func requestedAllowedModelsForTelemetry(ctx context.Context) []string {
@@ -225,10 +255,11 @@ type requestSubsetForcePins struct {
 }
 
 const forcedPinDropOutsideAllowedModels = "outside_request_allowed_models"
+const forcedPinDropOutsideDelegatedScope = "outside_delegated_model_scope"
 
 func callerAllowsModel(ctx context.Context, model string) bool {
 	allowed, _ := ctx.Value(requestcontext.RequestAllowedModelsContextKey{}).(RequestAllowedModels)
-	return len(allowed.Caller) == 0 || slices.Contains(allowed.Caller, model)
+	return auth.DelegatedModelAllowed(ctx, model) && (len(allowed.Caller) == 0 || slices.Contains(allowed.Caller, model))
 }
 
 func (r requestSubsetForcePins) serves(pin sessionpin.Pin) bool {
@@ -237,8 +268,12 @@ func (r requestSubsetForcePins) serves(pin sessionpin.Pin) bool {
 	}
 	r.res.ForcedPinDropped = true
 	r.res.ForcedPinModel = pin.Model
-	r.res.ForcedPinDropReason = forcedPinDropOutsideAllowedModels
-	observability.FromContext(r.ctx).Info("Forced session pin dropped for this turn", "pin_model", pin.Model, "pin_provider", pin.Provider, "drop_reason", forcedPinDropOutsideAllowedModels)
+	reason := forcedPinDropOutsideAllowedModels
+	if !auth.DelegatedModelAllowed(r.ctx, pin.Model) {
+		reason = forcedPinDropOutsideDelegatedScope
+	}
+	r.res.ForcedPinDropReason = reason
+	observability.FromContext(r.ctx).Info("Forced session pin dropped for this turn", "pin_model", pin.Model, "pin_provider", pin.Provider, "drop_reason", reason)
 	return false
 }
 

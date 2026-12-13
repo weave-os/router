@@ -8,11 +8,12 @@ import (
 type UtilityTargetRequest struct {
 	EnabledProviders map[string]struct{}
 	ExcludedModels   map[string]struct{}
+	AllowedModels    map[string]struct{}
 	Bindings         router.RequestBindings
 }
 
 func UtilityTarget(req UtilityTargetRequest) (provider, model string, ok bool) {
-	if _, excluded := req.ExcludedModels[UtilityHardPinDefaultModel]; !excluded {
+	if req.allowsModel(UtilityHardPinDefaultModel) {
 		if p, _, servable := utilityBinding(UtilityHardPinDefaultModel, req); servable {
 			return p, UtilityHardPinDefaultModel, true
 		}
@@ -22,7 +23,7 @@ func UtilityTarget(req UtilityTargetRequest) (provider, model string, ok bool) {
 		if m.Tier == catalog.TierUnknown || m.ForceModelOnly || m.ImageInput == catalog.ImageInputUnsupported {
 			continue
 		}
-		if _, excluded := req.ExcludedModels[m.ID]; excluded {
+		if !req.allowsModel(m.ID) {
 			continue
 		}
 		p, inputPrice, servable := utilityBinding(m.ID, req)
@@ -41,6 +42,12 @@ func UtilityTarget(req UtilityTargetRequest) (provider, model string, ok bool) {
 		}
 	}
 	return best.provider, best.model, ok
+}
+
+func (r UtilityTargetRequest) allowsModel(model string) bool {
+	_, allowed := r.AllowedModels[model]
+	_, excluded := r.ExcludedModels[model]
+	return !excluded && (r.AllowedModels == nil || allowed)
 }
 
 type utilityCandidate struct {

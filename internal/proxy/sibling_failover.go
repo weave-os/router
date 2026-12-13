@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"weave-os/router/internal/auth"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/observability"
@@ -27,6 +28,7 @@ const (
 	rescueSkipAutomaticExcluded rescueSkipReason = "automatic_excluded"
 	rescueSkipImageLimit        rescueSkipReason = "image_limit"
 	rescueSkipNoBinding         rescueSkipReason = "no_binding"
+	rescueSkipDelegatedScope    rescueSkipReason = "delegated_scope"
 	rescueSkipContextWindow     rescueSkipReason = "context_window"
 )
 
@@ -102,9 +104,10 @@ func (s *Service) rescueWalkOrReadmitCooling(
 	providerFor func(id string) (string, bool),
 ) []router.Decision {
 	var skipped []string
-	decisions := walkRescueCandidates(failed, candidates, reason, requestcontext.RequestImageCountFromContext(ctx), excludedModels, automaticExcluded, cortexGatewayProvidersForRequest(ctx), est, sigSavings, outputReserve, providerFor, func(model string, why rescueSkipReason) {
+	skip := func(model string, why rescueSkipReason) {
 		skipped = append(skipped, model+":"+string(why))
-	})
+	}
+	decisions := walkRescueCandidates(failed, scopedRescuePool(ctx, candidates, skip), reason, requestcontext.RequestImageCountFromContext(ctx), excludedModels, automaticExcluded, cortexGatewayProvidersForRequest(ctx), est, sigSavings, outputReserve, providerFor, skip)
 	if len(skipped) > 0 {
 		observability.FromContext(ctx).Info("Rescue candidates skipped",
 			"failed_model", failed.Model,
@@ -177,7 +180,21 @@ func (s *Service) readmissionWalk(
 			readmitExcluded[model] = struct{}{}
 		}
 	}
-	return walkRescueCandidates(failed, pool, reason, requestcontext.RequestImageCountFromContext(ctx), excludedModels, readmitExcluded, cortexGatewayProvidersForRequest(ctx), est, sigSavings, outputReserve, providerFor, nil)
+	return walkRescueCandidates(failed, scopedRescuePool(ctx, pool, nil), reason, requestcontext.RequestImageCountFromContext(ctx), excludedModels, readmitExcluded, cortexGatewayProvidersForRequest(ctx), est, sigSavings, outputReserve, providerFor, nil)
+}
+
+func scopedRescuePool(ctx context.Context, pool []string, skip func(string, rescueSkipReason)) []string {
+	if auth.DelegatedModelScopeFrom(ctx) == nil {
+		return pool
+	}
+	allowed := allowedModelsForRequest(ctx)
+	return slices.DeleteFunc(slices.Clone(pool), func(model string) bool {
+		_, permitted := allowed[model]
+		if !permitted && skip != nil {
+			skip(model, rescueSkipDelegatedScope)
+		}
+		return !permitted
+	})
 }
 
 func rosterRescueAdmits(failed router.Decision, model string) bool {

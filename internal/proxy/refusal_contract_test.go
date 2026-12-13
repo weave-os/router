@@ -7,6 +7,7 @@ import (
 
 	"weave-os/router/internal/billing"
 	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/proxy"
 	"weave-os/router/internal/router"
@@ -29,6 +30,7 @@ func TestRefusalContract_Dispatch(t *testing.T) {
 		clientError   bool
 	}{
 		{err: eligibility.ErrModelIneligible, kind: ingress.DispatchErrorProductIneligible, status: http.StatusForbidden, clientError: true},
+		{err: dispatch.ErrDelegatedModelNotAllowed, kind: ingress.DispatchErrorDelegatedModelRejected, status: http.StatusForbidden, noClientRetry: true, clientError: true},
 		{err: credentials.ErrSubscriptionClientAppRefused, kind: ingress.DispatchErrorSubscriptionClientAppRefused, status: http.StatusForbidden, clientError: true},
 		{err: credentials.ErrSpendCapSubscriptionUnavailable, kind: ingress.DispatchErrorSpendCapReached, status: http.StatusPaymentRequired, noClientRetry: true},
 		{err: credentials.ErrCreditsExhaustedSubscriptionUnavailable, kind: ingress.DispatchErrorCreditsExhausted, status: http.StatusPaymentRequired, noClientRetry: true},
@@ -50,7 +52,11 @@ func TestRefusalContract_Dispatch(t *testing.T) {
 			assert.Equal(t, scenario.retryAfter, class.RetryAfter)
 			assert.Equal(t, scenario.noClientRetry, class.NoClientRetry)
 			assert.Equal(t, scenario.clientError, class.Kind.IsClientError())
-			assert.Empty(t, ingress.OpenAIErrorCode(class.Kind))
+			if scenario.kind == ingress.DispatchErrorDelegatedModelRejected {
+				assert.Equal(t, "delegated_model_rejected", ingress.OpenAIErrorCode(class.Kind))
+			} else {
+				assert.Empty(t, ingress.OpenAIErrorCode(class.Kind))
+			}
 			assert.NotEmpty(t, class.Message)
 			require.NotNil(t, class.Refusal)
 			assert.Equal(t, class.Status, class.Refusal.Status)

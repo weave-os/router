@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -40,9 +41,10 @@ type SessionCaps struct {
 
 type SessionClaims struct {
 	jwt.RegisteredClaims
-	IssuerID string       `json:"https://weave.ai/issuer_id"`
-	Task     string       `json:"https://weave.ai/task,omitempty"`
-	Caps     *SessionCaps `json:"https://weave.ai/caps,omitempty"`
+	IssuerID      string          `json:"https://weave.ai/issuer_id"`
+	Task          string          `json:"https://weave.ai/task,omitempty"`
+	Caps          *SessionCaps    `json:"https://weave.ai/caps,omitempty"`
+	AllowedModels json.RawMessage `json:"https://weave.ai/allowed_models,omitempty"`
 }
 
 type DelegatedSession struct {
@@ -52,6 +54,7 @@ type DelegatedSession struct {
 	SessionCapMicros *int64
 	TaskCapMicros    *int64
 	ExpiresAt        time.Time
+	AllowedModels    map[string]struct{}
 }
 
 type delegatedSessionContextKey struct{}
@@ -201,11 +204,16 @@ func (s *Service) VerifySessionToken(ctx context.Context, rawToken string, inclu
 		strings.ContainsRune(claims.Subject, '\x00') || strings.ContainsRune(claims.Task, '\x00') || claims.IssuedAt == nil || claims.ExpiresAt.Sub(claims.IssuedAt.Time) > SessionTokenMaxLifetime {
 		return nil, nil, nil, nil, nil, ErrInvalidToken
 	}
+	allowedModels, err := delegatedModelScope(claims.AllowedModels)
+	if err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
 	session := &DelegatedSession{
-		IssuerKeyID: issuer.APIKey.ID,
-		SessionID:   claims.Subject,
-		TaskID:      claims.Task,
-		ExpiresAt:   claims.ExpiresAt.UTC(),
+		IssuerKeyID:   issuer.APIKey.ID,
+		SessionID:     claims.Subject,
+		TaskID:        claims.Task,
+		ExpiresAt:     claims.ExpiresAt.UTC(),
+		AllowedModels: allowedModels,
 	}
 	if claims.Caps != nil {
 		if !s.delegatedSpendCapsEnabled {

@@ -393,7 +393,7 @@ func (s *Service) subscriptionAlternativeDecisions(ctx context.Context, req rout
 		return nil
 	}
 	return candidates.SubscriptionAlternatives(req, selected, s.strategyPorts.Facts.ClassifierTelemetryOf(selected.Metadata).SelectionTrace, func(provider, model string) bool {
-		return s.supportsSubscriptionTransport(provider) && credentials.ManagedSubscriptionCanServe(ctx, provider, model)
+		return auth.DelegatedModelAllowed(ctx, model) && s.supportsSubscriptionTransport(provider) && credentials.ManagedSubscriptionCanServe(ctx, provider, model)
 	})
 }
 

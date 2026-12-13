@@ -14,7 +14,6 @@ import (
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/refusal"
 	"weave-os/router/internal/router"
-	"weave-os/router/internal/router/eligibility"
 	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/subscriptions/entitlement"
 	"weave-os/router/internal/translate"
@@ -42,10 +41,8 @@ func ClassifyDispatchError(err error) (ingress.DispatchErrorClass, bool) {
 		return ingress.DispatchErrorClass{Kind: ingress.DispatchErrorClassifierInputTooLong, Status: http.StatusRequestEntityTooLarge, Message: "Classifier input exceeds its inference limit. No history was truncated and no alternate policy was used.", LogLevel: "warn", LogMessage: "Classifier input exceeds inference limit"}, true
 	case errors.Is(err, router.ErrClassifierUnavailable):
 		return ingress.DispatchErrorClass{Kind: ingress.DispatchErrorClassifierUnavailable, Status: http.StatusServiceUnavailable, Message: "The thread's classifier release is unavailable. No alternate policy was used.", LogLevel: "warn", LogMessage: "Classifier release unavailable"}, true
-	case errors.Is(err, eligibility.ErrModelIneligible):
-		return refusalClass(ingress.DispatchErrorProductIneligible, refusal.ProductIneligible,
-			"This model is not included in your plan. Pick a model your plan covers.",
-			"warn", "Rejected request: model is not eligible for the caller's product"), true
+	case isModelAccessRefusal(err):
+		return modelAccessRefusalClass(err), true
 	case errors.Is(err, credentials.ErrSubscriptionClientAppRefused):
 		return refusalClass(ingress.DispatchErrorSubscriptionClientAppRefused, refusal.SubscriptionClientAppRefused,
 			"Anthropic only lets Claude Code use Claude subscription plan limits, so this app can't use them for the forced Claude model. Use Claude Code, add extra usage at claude.ai/settings/usage, or pick a non-Claude model.",
