@@ -121,7 +121,7 @@ func ConvertResponsesToChatCompletions(original []byte) (ResponsesConversion, er
 				result.Report = append(result.Report, ResponseTransform{Code: "responses_unknown_input_native_only", Action: "preserved", Path: "input." + strconv.Itoa(index)})
 				continue
 			}
-			messages = append(messages, msgs...)
+			messages = appendResponsesMessages(messages, msgs)
 		}
 	case input.Type == gjson.String:
 		messages = append(messages, map[string]any{
