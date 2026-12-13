@@ -1,5 +1,5 @@
 # Stub HMM classifier for the smoke stack.
-FROM golang:1.26.10-bookworm AS build
+FROM golang:1.26.12-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
