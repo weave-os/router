@@ -37,6 +37,7 @@ The single source of truth for per-model data: tier, per-provider upstream IDs a
 - `LongContext` applies alternate rates above a prompt-size threshold (`ForInputTokens`; the threshold is exclusive). `Above` chains further steps for providers with more than one long-context rate; the highest exceeded threshold wins.
 - `FastPrice` is the published rate on the provider's fast tier (OpenAI `service_tier=priority`, Anthropic `speed=fast`); zero means no fast tier. Unset `CacheReadMultiplier` and `USInferenceGeoMultiplier` inherit `Price`'s values; `CacheWriteMultiplier` does not. Routing always scores on `Price`; only post-dispatch billing sees the fast rate. `SupportsFastMode` drives the dashboard's fast-mode toggle.
 - `MaxImagesPerRequest` caps image parts per request; zero means unknown (no limit).
+- `PromptCacheMinTTL` is the provider's documented minimum prompt-cache lifetime for this model when it beats the provider-wide `providers.CacheTTLFor` (OpenAI keeps a GPT-5.6+ Responses API prefix for at least `OpenAIResponsesDefaultPromptCacheTTL`); zero means the provider default. Pin warmth, the breakpoint-cache eviction path and the warm-prefill savings baseline read it through `PromptCacheTTLFor`; the prefix-cache eviction outlook uses measured rewrite rates by gap, not a TTL. The lookup is endpoint-agnostic: a pin does not record whether its last turn used Responses or Chat Completions, so a GPT-5.6+ turn served over Chat Completions is judged by the same minimum.
 - `SubscriptionOverflowOnly` hides a binding from routing and failover; only an installation's exhausted-subscription OpenRouter lane dispatches it, or any path when the installation sets the binding's provider as its preferred provider. `BindingFor` still returns it.
 - Gateway bindings (`anthropic_gateway`, `openai_gateway`) carry indicative list prices, not invoiced ones, and trail the direct vendor binding. Anthropic-spec gateways rank above `openai_gateway` because thinking blocks and `cache_control` survive natively. Gateway-specific model IDs map via the key's `model_aliases`. Measured per-tenant gateway caps live in `gateway_context_window.go`; other gateways of the same type keep the catalog window.
 - Configuration-declared (custom) bindings rank after catalog bindings, never duplicate a catalog provider, and inherit primary pricing without the geo premium: the custom endpoint bills on its own contract and list price is the only rate we have.
@@ -57,7 +58,7 @@ The single source of truth for per-model data: tier, per-provider upstream IDs a
 
 Why individual rows look the way they do. Re-confirm a served context window before raising it.
 
-GPT‑6.2 Astra and GPT‑6.3 Astra declare their model limits separately and share the identical OpenAI pricing binding through `openAIAstraBindings`. This keeps the catalog rows explicit and avoids duplicating the pricing data.
+GPT‑6.2 Astra and GPT‑6.3 Astra declare their model limits and provider bindings separately. Provider-specific cache lifetimes remain attached to the corresponding binding.
 
 | Row | Note |
 | --- | --- |
@@ -88,5 +89,6 @@ GPT‑6.2 Astra and GPT‑6.3 Astra declare their model limits separately and sh
 | `qwen/qwen3.6-35b-a3b` | `TierLow`: active-parameter budget and AA Coding Index put it below v4-flash. |
 | MiniMax | m2.7 serves 204,800 despite "1M" marketing (requests over ~205K hard-400); Together leads (~4x Fireworks' throughput at the same price). m3.1-flash: 1,000,000 is the smallest served window, and disabling thinking is a 400. m3: the direct endpoint serves 1M but fallbacks can be limited to 512K, so the window stays conservative; it accepts images. |
 | GLM | 5.1 ships the streaming tool-call fix 5 lacks; `emit_openai` injects `tool_stream` and disables thinking for it. 5.2 confirmed at 1,048,576; Together leads on throughput at the same price. 5.3 is text-only, Fireworks-only. 5.3-Flash is natively multimodal, thinking cannot be disabled (keep it out of `openRouterReasoningHint`), Makora leads, priced post-promo. 1,310,720 is Cloudflare-only; served max is 1,048,576. |
+| `z-ai/glm-5.2` | The 131,072-token output cap matches [Together's limit](https://www.together.ai/models/glm-52) and the smallest `max_output_tokens` among [Concentrate's active routes](https://api.concentrate.ai/v1/models/glm-5.2). [Fireworks](https://fireworks.ai/models/fireworks/glm-5p2) allows output up to the remaining context on its on-demand deployment. |
 | `qwen/qwen3.7-plus` | Retired to priced passthrough, superseded by `qwen3.8-max`. |
 | `qwen/qwen3.8-max` | Fireworks-only for SOC-2. Fireworks caps at 131,069 tokens ("model maximum context length: 131069"), not the documented 1M. |
