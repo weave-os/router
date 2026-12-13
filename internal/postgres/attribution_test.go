@@ -10,6 +10,7 @@ import (
 	"weave-os/router/internal/postgres"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -174,12 +175,7 @@ func TestRotateAPIKeyKeepsAttribution(t *testing.T) {
 
 func TestAPIKeyAttributionConstraintAndUpdate(t *testing.T) {
 	ctx, tx := attributionFixture(t)
-	_, err := tx.Exec(ctx, "SAVEPOINT bad_attribution")
-	require.NoError(t, err)
-	_, err = tx.Exec(ctx, "UPDATE router.model_router_api_keys SET attribution_label = 'Not allowed' WHERE id = $1", usageAPIKeyID)
-	require.Error(t, err)
-	_, err = tx.Exec(ctx, "ROLLBACK TO SAVEPOINT bad_attribution")
-	require.NoError(t, err)
+	rejectInvalidAttribution(t, ctx, tx)
 
 	repo := postgres.NewRepository(tx, nil)
 	svc := auth.NewService(nil, repo.APIKeys, nil, nil, auth.NoOpAPIKeyCache{}, nil, time.Now)
@@ -189,4 +185,53 @@ func TestAPIKeyAttributionConstraintAndUpdate(t *testing.T) {
 	assert.Equal(t, "Games", key.AttributionLabel)
 	_, err = svc.SetAPIKeyAttribution(ctx, usageOtherInstallation, usageAPIKeyID, auth.APIKeyAttribution{Kind: auth.AttributionPerson})
 	require.ErrorIs(t, err, auth.ErrAPIKeyNotFound)
+}
+
+func rejectInvalidAttribution(t *testing.T, ctx context.Context, tx pgx.Tx) {
+	t.Helper()
+	for _, invalid := range []auth.APIKeyAttribution{
+		{Kind: auth.AttributionPerson, Label: "Not allowed"},
+		{Kind: auth.AttributionPipeline},
+		{Kind: auth.AttributionProject, Label: " "},
+		{Kind: auth.AttributionProject, Label: "0123456789012345678901234567890123456789012345678901234567890123456"},
+	} {
+		// pgx implements a nested transaction as a savepoint so each
+		// violation can be checked without aborting the test fixture.
+		savepoint, err := tx.Begin(ctx)
+		require.NoError(t, err)
+		_, err = savepoint.Exec(ctx, `UPDATE router.model_router_api_keys
+			SET attribution_kind = $2, attribution_label = NULLIF($3::text, '') WHERE id = $1`,
+			usageAPIKeyID, string(invalid.Kind), invalid.Label)
+		require.NoError(t, savepoint.Rollback(ctx))
+		var pgErr *pgconn.PgError
+		require.ErrorAs(t, err, &pgErr)
+		assert.Equal(t, "23514", pgErr.Code)
+		assert.Equal(t, "api_key_attribution_label_check", pgErr.ConstraintName)
+	}
+}
+
+func TestUsageRepoRetaggingRebucketsPastSpend(t *testing.T) {
+	ctx, tx := attributionFixture(t)
+	usage := postgres.NewUsageRepo(tx)
+	q := usageQuery(analytics.UsageGroupUser)
+	q.APIKeyIDs = []string{pipelineKeyID}
+
+	before, err := usage.GetUsageRows(ctx, q)
+	require.NoError(t, err)
+	require.Len(t, before, 1)
+	assertPipelineUsageRow(t, before[0])
+
+	repo := postgres.NewRepository(tx, nil)
+	svc := auth.NewService(nil, repo.APIKeys, nil, nil, auth.NoOpAPIKeyCache{}, nil, time.Now)
+	_, err = svc.SetAPIKeyAttribution(ctx, usageInstallation, pipelineKeyID, auth.APIKeyAttribution{Kind: auth.AttributionPerson})
+	require.NoError(t, err)
+
+	after, err := usage.GetUsageRows(ctx, q)
+	require.NoError(t, err)
+	require.Len(t, after, 1)
+	want := before[0]
+	userID, email, displayName := usageUserID, "dev@example.com", "Dev"
+	want.RouterUserID, want.Email, want.DisplayName = &userID, &email, &displayName
+	want.AttributionKind, want.AttributionLabel = "", ""
+	assert.Equal(t, want, after[0], "only the reporting bucket changes")
 }

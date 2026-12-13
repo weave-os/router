@@ -119,8 +119,8 @@ ORDER BY
     served_model,
     served_provider,
     requested_model,
-    attribution_kind,
-    attribution_label
+    a.attribution_kind,
+    a.attribution_label
 LIMIT $9::int
 OFFSET $8::int
 `
@@ -293,8 +293,8 @@ type GetAnalyticsUsageRowsRow struct {
 //	    served_model,
 //	    served_provider,
 //	    requested_model,
-//	    attribution_kind,
-//	    attribution_label
+//	    a.attribution_kind,
+//	    a.attribution_label
 //	LIMIT $9::int
 //	OFFSET $8::int
 func (q *Queries) GetAnalyticsUsageRows(ctx context.Context, arg GetAnalyticsUsageRowsParams) ([]GetAnalyticsUsageRowsRow, error) {
