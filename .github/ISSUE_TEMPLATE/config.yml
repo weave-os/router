@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Questions & Discussions
+    url: https://github.com/weave-os/router/discussions
+    about: Ask questions, share ideas, or discuss usage with maintainers and the community.
   - name: Security Vulnerability
     url: https://github.com/weave-os/router/security/advisories/new
     about: Report security vulnerabilities privately instead of opening a public issue.
