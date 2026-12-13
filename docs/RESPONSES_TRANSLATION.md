@@ -67,6 +67,10 @@ bytes.
 `translate.ResponsesWriter` renders a Chat Completions upstream as a Responses
 stream, or in passthrough mode forwards a native Responses upstream.
 
+- When Chat Completions reports `content_filter` after emitting output,
+  the translated response has status `incomplete` with
+  `incomplete_details.reason: "content_filter"`. Streams end with
+  `response.incomplete`. The partial output and reported usage remain available.
 - The badge is prepended to the first non-empty assistant text delta; a
   text-free passthrough turn gets a synthetic assistant item to carry it.
 - Chat `reasoning_content` (or `reasoning`) becomes a `reasoning` item whose
