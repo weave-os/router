@@ -217,10 +217,16 @@ jobs:
           version: v2.15.0
 
       - name: Architecture ratchet
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
-          BASE_REF: ${{ github.base_ref }}
-        run: go run ./scripts/arch_ratchet -base "origin/$BASE_REF"
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          BASE_REF: ${{ github.base_ref || github.event.merge_group.base_ref }}
+        run: |
+          if [ -n "$BASE_SHA" ]; then
+            go run ./scripts/arch_ratchet -base "$BASE_SHA"
+          else
+            go run ./scripts/arch_ratchet -base "origin/${BASE_REF#refs/heads/}"
+          fi
 
       - name: Run tests with vetting
         run: go test -vet=all -count=1 ./...
