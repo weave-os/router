@@ -12,6 +12,7 @@ import (
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/continuity"
 	"weave-os/router/internal/router/escalation/floor"
+	"weave-os/router/internal/router/planner"
 	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/router/turntype"
@@ -23,16 +24,11 @@ func (t SessionTurn) Route(ctx context.Context, res *TurnRoute) (TurnRoute, erro
 	pin := t.Pin
 	t.Request.Session.Pin = router.SessionPin{Found: t.PinFound, Provider: pin.Provider, Model: pin.Model, LastTurnEndedAt: pin.LastTurnEndedAt, LastOutputTokens: pin.LastOutputTokens}
 	req := t.Request
-	holdToolResult := res.AuthoritativePerTurn && req.Escalation == nil &&
-		res.TurnType == turntype.ToolResult && t.Settings.HMMToolResultHold
-	if holdToolResult {
-		res.AuthoritativePerTurn = false
-	}
 	if served, ok := t.unscorableSticky(ctx, res); ok {
 		return served, nil
 	}
 	turn := continuity.Turn{IsToolResult: res.TurnType == turntype.ToolResult, Escalated: req.Escalation != nil, AuthoritativePerTurn: res.AuthoritativePerTurn}
-	continuityCfg := continuity.Config{PlannerEnabled: t.Settings.PlannerEnabled, ScoreToolResultTurns: t.Settings.ScoreToolResultTurns, HoldToolResult: holdToolResult, Planner: t.Settings.ContinuityPlanner}
+	continuityCfg := continuity.Config{PlannerEnabled: t.Settings.PlannerEnabled, ScoreToolResultTurns: t.Settings.ScoreToolResultTurns, Planner: t.Settings.ContinuityPlanner}
 	if continuity.ToolResultSticky(req.Session, turn, continuityCfg) {
 		return t.reusePin(ctx, res, "postgres_tool_result_sc"), nil
 	}
@@ -59,11 +55,11 @@ func (t SessionTurn) Route(ctx context.Context, res *TurnRoute) (TurnRoute, erro
 		res.PinTier = t.Escalation.PinTier()
 		return *res, nil
 	}
-	if res.AuthoritativePerTurn {
-		return t.Serve(ctx, res)
-	}
 	if t.Ports.Ownership.IsDecision(fresh) {
 		return t.serveCostGate(ctx, res), nil
+	}
+	if res.AuthoritativePerTurn {
+		return t.Serve(ctx, res)
 	}
 	return t.SettleFresh(ctx, res)
 }
@@ -83,6 +79,7 @@ func (t SessionTurn) unscorableSticky(ctx context.Context, res *TurnRoute) (Turn
 	res.Decision = decision
 	res.StickyHit = true
 	res.PinTier = UnscorableHMMStickyReason
+	res.SetPreserveDowngradeVotes(true)
 	observability.FromContext(ctx).Info("HMM turn has no user text; preserving eligible session pin",
 		"pin_model", pin.Model, "pin_provider", pin.Provider)
 	t.Pins.Refresh(ctx, t.InstallationID, res.SessionKey, pin, res.PinRole, pin.Decision())
@@ -94,6 +91,7 @@ func (t SessionTurn) reusePin(ctx context.Context, res *TurnRoute, pinTier strin
 	res.Decision = decision
 	res.StickyHit = true
 	res.PinTier = pinTier
+	res.SetPreserveDowngradeVotes(true)
 	t.Pins.Refresh(ctx, t.InstallationID, res.SessionKey, t.Pin, res.PinRole, decision)
 	return *res
 }
@@ -150,6 +148,7 @@ func (t SessionTurn) serveCostGate(ctx context.Context, res *TurnRoute) TurnRout
 	serveInput.Now = t.Now()
 	served := t.Ports.CostGate.Serve(t.Settings.CostGate, serveInput, res.PriorServedModel)
 	res.Decision, res.PlannerDecision, res.PinTier = served.Decision, served.Planner, served.PinTier
+	res.SetDowngradeVotes(served.DowngradeVotes)
 	if served.HeldEffort != "" {
 		log.Info("HMM effort hysteresis held incumbent",
 			"incumbent", res.PriorServedModel,
@@ -190,4 +189,22 @@ func HasTextUserBoundary(messages []router.ConversationMessage) bool {
 		}
 	}
 	return false
+}
+
+func PlannerOutcome(outcome planner.Outcome) string {
+	if outcome == planner.OutcomeSwitch {
+		return "switch"
+	}
+	return "stay"
+}
+
+func PinAge(p sessionpin.Pin, now time.Time) int64 {
+	if p.FirstPinnedAt.IsZero() {
+		return 0
+	}
+	d := now.Sub(p.FirstPinnedAt)
+	if d < 0 {
+		return 0
+	}
+	return int64(d.Seconds())
 }

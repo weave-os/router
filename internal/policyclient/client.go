@@ -120,7 +120,7 @@ func New(baseURL string, client *http.Client, timeout time.Duration, opts ...Opt
 			},
 		}
 	}
-	client = observability.WrapHTTPClient(client)
+	client = observability.WrapHTTPClient(withSharedTransport(client))
 	sidecar := &Client{
 		baseURL:        strings.TrimRight(baseURL, "/"),
 		client:         client,

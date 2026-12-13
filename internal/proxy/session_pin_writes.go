@@ -42,12 +42,14 @@ func switchHistoryRecord(res routingpolicy.TurnRoute, served sessionpin.Usage) c
 	served.MessageCount = res.CacheShape().MessageCount
 	served.CacheWriteTTL = res.CacheShape().CacheWriteTTL
 	return continuity.TurnHistoryRecord{
-		SessionKey:     res.SessionKey,
-		InstallationID: res.InstallationID,
-		PinRole:        res.PinRole,
-		Fresh:          res.Fresh,
-		Decision:       res.Decision,
-		Usage:          served,
+		SessionKey:             res.SessionKey,
+		InstallationID:         res.InstallationID,
+		PinRole:                res.PinRole,
+		Fresh:                  res.Fresh,
+		Decision:               res.Decision,
+		Usage:                  served,
+		DowngradeVotes:         res.DowngradeVotes(),
+		PreserveDowngradeVotes: res.PreserveDowngradeVotes(),
 	}
 }
 
@@ -85,19 +87,4 @@ func (s *Service) bandSwapServed(ctx context.Context, turnType turntype.TurnType
 		"paired_model", pin.PairedModel,
 	)
 	return served
-}
-
-func isAuthoritativePinHoldMismatch(res routingpolicy.TurnRoute, served router.Decision) bool {
-	if served.Metadata != nil {
-		return false
-	}
-	switch routingpolicy.AuthoritativePinTier(res.PinTier) {
-	case routingpolicy.PinTierAuthoritativeExcludedPin,
-		routingpolicy.PinTierAuthoritativeUpgradeConfidenceLow,
-		routingpolicy.PinTierAuthoritativeDowngradeConfidenceLow,
-		routingpolicy.PinTierAuthoritativeDowngradeHysteresis:
-		return true
-	default:
-		return false
-	}
 }

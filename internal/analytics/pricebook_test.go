@@ -22,6 +22,15 @@ func TestPriceBook_IncludesSpendReportingModels(t *testing.T) {
 	assert.Contains(t, byID, "gpt-5.6")
 }
 
+func TestPriceBook_GivesRetiredModelsTheirSuccessorTier(t *testing.T) {
+	tiers := map[string]string{}
+	for _, m := range PriceBook() {
+		tiers[m.ID] = m.Tier
+	}
+	assert.Equal(t, "high", tiers["claude-fable-5-1"])
+	assert.Equal(t, "low", tiers["inclusionai/ling-3.0-flash"])
+}
+
 func TestPriceBook_SerializesEveryLongContextStep(t *testing.T) {
 	var qwen ModelPrice
 	for _, m := range PriceBook() {

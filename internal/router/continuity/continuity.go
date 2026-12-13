@@ -15,13 +15,12 @@ type Turn struct {
 type Config struct {
 	PlannerEnabled       bool
 	ScoreToolResultTurns bool
-	HoldToolResult       bool
 	Planner              planner.EVConfig
 }
 
 func ToolResultSticky(session router.SessionView, turn Turn, cfg Config) bool {
 	return !turn.Escalated && !turn.AuthoritativePerTurn &&
-		(!cfg.ScoreToolResultTurns || cfg.HoldToolResult) &&
+		!cfg.ScoreToolResultTurns &&
 		turn.IsToolResult && session.Pin.Found
 }
 

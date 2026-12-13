@@ -18,7 +18,7 @@ func TestGPT61SolRosterIdentity(t *testing.T) {
 }
 
 func TestGPT62RosterIdentity(t *testing.T) {
-	for _, id := range []string{"gpt-6.2-sol", "gpt-6.2-astra"} {
+	for _, id := range []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"} {
 		model, ok := catalog.ByID(id)
 		require.True(t, ok, id)
 		assert.Equal(t, "openai/"+id, ForModel(model))

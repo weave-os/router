@@ -98,7 +98,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
           cache-dependency-path: go.sum
 
       - name: Check policy registry and inference boundary
@@ -134,7 +134,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
           cache-dependency-path: go.sum
 
       - name: Test the Go CI relevance classifier
@@ -145,14 +145,19 @@ jobs:
 
       - name: Install golang-migrate
         run: |
-          curl -L https://github.com/golang-migrate/migrate/releases/download/v4.17.1/migrate.linux-amd64.tar.gz \
-            | tar xvz
-          sudo mv migrate /usr/local/bin/migrate
+          curl --fail --location --proto '=https' -o /tmp/migrate.tar.gz \
+            https://github.com/golang-migrate/migrate/releases/download/v4.17.1/migrate.linux-amd64.tar.gz
+          echo "ddb3fe2c5f7a3a87b0fbcd451f56b5630208dc0a897ea3c73b2084431f166112  /tmp/migrate.tar.gz" | sha256sum -c -
+          tar xzf /tmp/migrate.tar.gz -C /tmp
+          sudo mv /tmp/migrate /usr/local/bin/migrate
 
       - name: Install sqlc
         run: |
-          curl -L https://downloads.sqlc.dev/sqlc_1.30.0_linux_amd64.tar.gz | tar xvz
-          sudo mv sqlc /usr/local/bin/sqlc
+          curl --fail --location --proto '=https' -o /tmp/sqlc.tar.gz \
+            https://downloads.sqlc.dev/sqlc_1.30.0_linux_amd64.tar.gz
+          echo "468aecee071bfe55e97fcbcac52ea0208eeca444f67736f3b8f0f3d6a106132e  /tmp/sqlc.tar.gz" | sha256sum -c -
+          tar xzf /tmp/sqlc.tar.gz -C /tmp
+          sudo mv /tmp/sqlc /usr/local/bin/sqlc
 
       # The docker-compose stack pre-creates the router schema via an init
       # script mounted into postgres. CI's service container has no such
@@ -226,6 +231,11 @@ jobs:
           go run ./scripts/serving_admission_check
           go test ./scripts/serving_admission_check -count=1
 
+      - name: Check telemetry token totals on ephemeral Postgres
+        env:
+          ROUTER_TEST_DATABASE_URL: postgres://router:router@127.0.0.1:5432/router?sslmode=disable&search_path=router
+        run: go test -count=1 ./scripts/telemetry_aggregate_check
+
       - name: Check classifier session persistence on ephemeral Postgres
         env:
           ROUTER_TEST_DATABASE_URL: postgres://router:router@localhost:5432/router?sslmode=disable&search_path=router
@@ -240,6 +250,11 @@ jobs:
         env:
           ROUTER_TEST_DATABASE_URL: postgres://router:router@localhost:5432/router?sslmode=disable&search_path=router
         run: go run ./scripts/database_budget_check
+
+      - name: Check dashboard credential-source reads on ephemeral Postgres
+        env:
+          ROUTER_TEST_DATABASE_URL: postgres://router:router@localhost:5432/router?sslmode=disable&search_path=router
+        run: go test -count=1 ./scripts/dashboard_telemetry_check
 
       - name: Check subscriber entitlement projection on ephemeral Postgres
         env:
@@ -294,14 +309,16 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
           cache-dependency-path: go.sum
 
       - name: Install golang-migrate
         run: |
-          curl -L https://github.com/golang-migrate/migrate/releases/download/v4.17.1/migrate.linux-amd64.tar.gz \
-            | tar xvz
-          sudo mv migrate /usr/local/bin/migrate
+          curl --fail --location --proto '=https' -o /tmp/migrate.tar.gz \
+            https://github.com/golang-migrate/migrate/releases/download/v4.17.1/migrate.linux-amd64.tar.gz
+          echo "ddb3fe2c5f7a3a87b0fbcd451f56b5630208dc0a897ea3c73b2084431f166112  /tmp/migrate.tar.gz" | sha256sum -c -
+          tar xzf /tmp/migrate.tar.gz -C /tmp
+          sudo mv /tmp/migrate /usr/local/bin/migrate
 
       - name: Pre-create router schema and apply migrations
         env:
@@ -367,7 +384,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
           cache-dependency-path: go.sum
 
       - name: Run core packages under the race detector
@@ -452,7 +469,7 @@ jobs:
       - name: Run native Windows installer tests
         shell: pwsh
         run: |
-          npm install --prefix install/npm --ignore-scripts --package-lock=false --no-audit --no-fund
+          npm ci --prefix install/npm --ignore-scripts --no-audit --no-fund
           node --test install/npm/windows.test.js install/npm/vscode.test.js install/npm/copilot-app.test.js
 
       - name: Check the npm package ships the native installer
@@ -503,7 +520,7 @@ jobs:
       - name: Set up Go for the serving contract
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
           cache-dependency-path: go.sum
 
       - name: Verify Go to bundled Python contract
@@ -630,7 +647,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
           cache-dependency-path: head/go.sum
 
       - name: Install benchstat
