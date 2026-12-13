@@ -80,8 +80,9 @@ Operator-facing behavior of the same features is in [CONFIGURATION.md](CONFIGURA
    (`continuity.Plan`) and HMM cost gate decide between it and the pin.
 
 At dispatch, a selected arm's binding normally remains first. If that specific
-binding is in the local model-not-found cooldown, a healthy sibling gets the
-first attempt; the cooled binding remains available as the trailing fallback.
+deployment-key binding is in the local model-not-found cooldown, a healthy
+sibling gets the first attempt; the cooled binding remains available as the
+trailing fallback.
 
 ## Session strikes and exclusions
 

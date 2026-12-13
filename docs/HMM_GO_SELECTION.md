@@ -64,7 +64,7 @@ scores used by effort hysteresis. WPI is a normalized evaluation-workload axis,
 not a billing rate; preview dollars always come from catalog serving prices.
 
 Dispatch preserves the selected arm's binding as first choice unless that
-provider binding is in the local model-not-found cooldown. In that case, a
+deployment-key binding is in the local model-not-found cooldown. In that case, a
 healthy sibling binding takes the first attempt; the cooled binding remains as
 the trailing fallback and is retried after its cooldown expires.
 

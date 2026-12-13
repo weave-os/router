@@ -917,20 +917,20 @@ func TestResolveBindingsForDispatch(t *testing.T) {
 	})
 	t.Run("multi-binding model with both keys returns ordered list", func(t *testing.T) {
 		s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), credentials: credentials.Brokerage{KeyedProviders: map[string]struct{}{"fireworks": {}, "openrouter": {}}}}
-		bs := s.resolveBindingsForDispatch(context.Background(), router.Decision{Model: "deepseek/deepseek-v4-pro", Provider: "fireworks"})
-		require.GreaterOrEqual(t, len(bs), 2, "deepseek/deepseek-v4-pro must have at least 2 bindings in catalog")
+		bs := s.resolveBindingsForDispatch(context.Background(), router.Decision{Model: "deepseek/deepseek-v4.1-flash", Provider: "fireworks"})
+		require.GreaterOrEqual(t, len(bs), 2, "deepseek/deepseek-v4.1-flash must have at least 2 bindings in catalog")
 		assert.Equal(t, "fireworks", bs[0].Provider, "catalog order: fireworks primary")
 		assert.Equal(t, "openrouter", bs[1].Provider, "catalog order: openrouter fallback")
 	})
 	t.Run("selected temporal arm is first dispatch attempt", func(t *testing.T) {
 		s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), credentials: credentials.Brokerage{KeyedProviders: map[string]struct{}{"fireworks": {}, "openrouter": {}}}}
 		bs := s.resolveBindingsForDispatch(context.Background(), router.Decision{
-			Model:    "deepseek/deepseek-v4-pro",
+			Model:    "deepseek/deepseek-v4.1-flash",
 			Provider: "openrouter",
 			Metadata: &router.RoutingMetadata{
 				SelectedArmID:      "tq_arm_selected",
-				SelectedUpstreamID: "deepseek/deepseek-v4-pro",
-				BindingIndex:       3,
+				SelectedUpstreamID: "deepseek/deepseek-v4.1-flash",
+				BindingIndex:       2,
 			},
 		})
 		require.GreaterOrEqual(t, len(bs), 2)

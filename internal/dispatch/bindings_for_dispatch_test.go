@@ -121,9 +121,21 @@ func TestOrderedBindingsCustomerKeyedPrimaryFailsOverToDeploymentKey(t *testing.
 		Decision:                 router.Decision{Model: multiBindingModel, Provider: providers.ProviderFireworks},
 		DeploymentKeyedProviders: keyed(providers.ProviderOpenRouter),
 		CustomerKeyedProviders:   keyed(providers.ProviderFireworks),
+		Cooled:                   map[string]bool{providers.ProviderFireworks: true},
 	}
 	assert.Equal(t, []string{providers.ProviderFireworks, providers.ProviderOpenRouter}, providersOf(dispatch.OrderedBindings(req)))
 	assert.Equal(t, keyed(providers.ProviderOpenRouter), req.DeploymentKeyedProviders, "the keyed set must not be mutated")
+}
+
+func TestOrderedBindingsSharedCooldownPreservesSubscriptionPrimary(t *testing.T) {
+	req := dispatch.BindingRequest{
+		Decision:                 router.Decision{Model: multiBindingModel, Provider: providers.ProviderFireworks},
+		DeploymentKeyedProviders: keyed(providers.ProviderFireworks, providers.ProviderOpenRouter),
+		SubscriptionServes:       true,
+		Cooled:                   map[string]bool{providers.ProviderFireworks: true},
+	}
+	got := dispatch.OrderedBindings(req)
+	assert.Equal(t, []string{providers.ProviderFireworks, providers.ProviderOpenRouter}, providersOf(got))
 }
 
 func TestOrderedBindingsCustomerKeyedAlternativesPrecedeDeploymentKeys(t *testing.T) {
@@ -131,6 +143,7 @@ func TestOrderedBindingsCustomerKeyedAlternativesPrecedeDeploymentKeys(t *testin
 		Decision:                 router.Decision{Model: "moonshotai/kimi-k3", Provider: providers.ProviderOpenRouter},
 		DeploymentKeyedProviders: keyed(providers.ProviderFireworks),
 		CustomerKeyedProviders:   keyed(providers.ProviderOpenRouter, providers.ProviderWafer),
+		Cooled:                   map[string]bool{providers.ProviderWafer: true},
 	}
 	assert.Equal(t, []string{providers.ProviderOpenRouter, providers.ProviderWafer, providers.ProviderFireworks}, providersOf(dispatch.OrderedBindings(req)))
 }
