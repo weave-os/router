@@ -46,6 +46,17 @@ func upstreamErrorHTTPStatus(err error) (int, bool) {
 	return 0, false
 }
 
+func (t *ResponsesWriter) ValidateBufferedTranslatedCompletion() error {
+	body := t.buf.Bytes()
+	if t.passthrough || t.streaming || t.statusCode != http.StatusOK || !gjson.ValidBytes(body) {
+		return nil
+	}
+	if !chatCompletionHasUsableOutput(body) {
+		return emptyCompletionOpenAIError()
+	}
+	return nil
+}
+
 func chatCompletionHasUsableOutput(body []byte) bool {
 	choice := gjson.GetBytes(body, "choices.0.message")
 	if chatContentHasText(choice.Get("content")) {
