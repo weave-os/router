@@ -126,7 +126,7 @@ func policyRef(generation int64) (string, policyregistry.ObjectRef) {
 
 func TestValidationDoesNotCallStorage(t *testing.T) {
 	t.Parallel()
-	fake := &fakeGCS{status: http.StatusInternalServerError}
+	fake := &fakeGCS{status: http.StatusBadRequest}
 	registry := openRegistry(t, fake)
 	ctx := t.Context()
 	_, policy := policyRef(0)
@@ -331,6 +331,9 @@ func TestVerifyServingArtifactSizeAndDigest(t *testing.T) {
 
 	match := policyregistry.ObjectRef{URI: uri, SHA256: policyregistry.Digest([]byte("evidence")), Generation: generation}
 	require.NoError(t, registry.VerifyServingArtifact(ctx, match))
+	requests := fake.seen()
+	require.NotEmpty(t, requests)
+	require.Contains(t, requests[0], "/b/other-bucket/o/")
 
 	mismatch := match
 	mismatch.SHA256 = testDigest
