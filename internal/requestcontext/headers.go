@@ -33,6 +33,5 @@ const (
 	AgentShadowRolloutHeader         = "x-weave-agent-shadow-rollout-id"
 	AgentShadowStateHeader           = "x-weave-agent-shadow-state-id"
 	CodexNativeModelPinHeader        = "X-Weave-Codex-Native-Model-Pin"
-	CodexModelCatalogHeader          = "X-Weave-Codex-Model-Catalog"
 	RolloutIDHeader                  = "X-Weave-Rollout-Id"
 )

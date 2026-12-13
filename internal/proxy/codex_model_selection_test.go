@@ -138,21 +138,64 @@ func TestCodexNativeModelSelection_ModelInstructionsPinOnlyForCatalogClients(t *
 }
 
 func TestCodexClientModelPassthrough_ServesLaunchModelWithoutSwitch(t *testing.T) {
-	provider := &fakeProvider{proxyResponse: func(w http.ResponseWriter) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"id":"resp_1","object":"response","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"ok"}]}]}`)
-	}}
-	routerStub := &fakeRouter{decision: router.Decision{Provider: providers.ProviderOpenAI, Model: "gpt-6.2-sol", Reason: "fresh"}}
-	svc := proxy.WithStrategyPorts(proxy.NewService(routerStub, dispatch.NewClients(map[string]providers.Client{providers.ProviderOpenAI: provider}), nil, nil, false, providers.ProviderOpenAI, "gpt-6.2-sol", nil), hmm.ServingPorts())
-	ctx := auth.WithClientModelPassthrough(context.WithValue(context.Background(), proxy.ClientIdentityContextKey{}, requestcontext.ClientIdentity{ClientApp: requestcontext.ClientAppCodex}))
-	body := []byte(`{"model":"gpt-6.3-astra","input":[{"type":"message","role":"user","content":"edit this site"}],"reasoning":{"effort":"max"}}`)
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", nil)
-	rec := httptest.NewRecorder()
-	require.NoError(t, svc.ProxyOpenAIResponses(ctx, body, rec, req))
-	assert.Zero(t, routerStub.routeCalls, "client-selected Codex model must bypass automatic routing")
-	assert.Equal(t, "gpt-6.3-astra", rec.Header().Get(requestcontext.HeaderRouterModel))
-	require.Len(t, provider.proxyBodies, 1)
-	assert.Equal(t, providers.EndpointResponses, provider.proxyEndpoints[0])
-	assert.Equal(t, "gpt-6.3-astra", gjson.GetBytes(provider.proxyBodies[0], "model").String())
-	assert.Equal(t, "max", gjson.GetBytes(provider.proxyBodies[0], "reasoning.effort").String())
+	for _, tc := range []struct {
+		name              string
+		model             string
+		presetPassthrough bool
+		catalogHeader     bool
+		wantPassthrough   bool
+		wantModel         string
+	}{
+		{
+			name:              "passthrough header serves named launch model",
+			model:             "gpt-6.3-astra",
+			presetPassthrough: true,
+			wantPassthrough:   true,
+			wantModel:         "gpt-6.3-astra",
+		},
+		{
+			name:            "catalog header serves named launch model without reinstall",
+			model:           "gpt-6.3-astra",
+			catalogHeader:   true,
+			wantPassthrough: true,
+			wantModel:       "gpt-6.3-astra",
+		},
+		{
+			name:              "codex-auto-review still routes even when passthrough header was set",
+			model:             "codex-auto-review",
+			presetPassthrough: true,
+			wantPassthrough:   false,
+			wantModel:         "gpt-6.2-sol",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := &fakeProvider{proxyResponse: func(w http.ResponseWriter) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"id":"resp_1","object":"response","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"ok"}]}]}`)
+			}}
+			routerStub := &fakeRouter{decision: router.Decision{Provider: providers.ProviderOpenAI, Model: "gpt-6.2-sol", Reason: "fresh"}}
+			svc := proxy.WithStrategyPorts(proxy.NewService(routerStub, dispatch.NewClients(map[string]providers.Client{providers.ProviderOpenAI: provider}), nil, nil, false, providers.ProviderOpenAI, "gpt-6.2-sol", nil), hmm.ServingPorts())
+			ctx := context.WithValue(context.Background(), proxy.ClientIdentityContextKey{}, requestcontext.ClientIdentity{ClientApp: requestcontext.ClientAppCodex})
+			if tc.presetPassthrough {
+				ctx = auth.WithClientModelPassthrough(ctx)
+			}
+			body := []byte(`{"model":"` + tc.model + `","input":[{"type":"message","role":"user","content":"edit this site"}],"reasoning":{"effort":"max"}}`)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", nil)
+			if tc.catalogHeader {
+				req.Header.Set(ingress.CodexModelCatalogHeader, "1")
+			}
+			rec := httptest.NewRecorder()
+			require.NoError(t, svc.ProxyOpenAIResponses(ctx, body, rec, req))
+			if tc.wantPassthrough {
+				assert.Zero(t, routerStub.routeCalls, "client-selected Codex model must bypass automatic routing")
+			} else {
+				assert.Positive(t, routerStub.routeCalls, "automatic Codex model must still be routed")
+			}
+			assert.Equal(t, tc.wantModel, rec.Header().Get(requestcontext.HeaderRouterModel))
+			require.Len(t, provider.proxyBodies, 1)
+			assert.Equal(t, providers.EndpointResponses, provider.proxyEndpoints[0])
+			assert.Equal(t, tc.wantModel, gjson.GetBytes(provider.proxyBodies[0], "model").String())
+			assert.Equal(t, "max", gjson.GetBytes(provider.proxyBodies[0], "reasoning.effort").String())
+		})
+	}
 }
