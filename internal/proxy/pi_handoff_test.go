@@ -251,3 +251,34 @@ func TestForceParentDoesNotRejectChildHandoff(t *testing.T) {
 	_, err = svc.resumeHandoff(parsed, router.StrategyFromContext(parsed), env, req, false)
 	require.ErrorIs(t, err, conversation.ErrHandoffInvalid, "the force still invalidates a parent continuation")
 }
+
+func TestPiHandoffRestoresOrdinalTailShadow(t *testing.T) {
+	svc, _, _, ctx := handoffTestService()
+	prepared := prepareTestHandoff(t, svc, ctx)
+	body, err := sjson.Set(handoffTestBody, conversation.PiHandoffField, prepared.Token)
+	require.NoError(t, err)
+	parsed, clean, err := svc.parseHandoff(ctx, []byte(body))
+	require.NoError(t, err)
+	claims := conversation.HandoffFromContext(parsed)
+	claims.Route.PinModel = "claude-sonnet-4-6"
+	claims.Route.PinPolicyGroup = "medium"
+	claims.Route.Fresh = router.Decision{
+		Model: "claude-opus-4-8",
+		Metadata: &router.RoutingMetadata{
+			PolicyGroup:              "high",
+			ClassifierPredictedLabel: "high",
+			ClassifierProbabilities:  map[string]float64{"low": 0.05, "medium": 0.25, "high": 0.45, "maximum": 0.25},
+		},
+	}
+	env, err := translate.ParseAnthropic(clean)
+	require.NoError(t, err)
+	_, _, _, req, err := svc.anthropicRoutingRequest(parsed, router.EndpointAnthropicMessages, clean, nil, "handoff-test")
+	require.NoError(t, err)
+	resumed, err := svc.resumeHandoff(parsed, router.StrategyFromContext(parsed), env, req, false)
+	require.NoError(t, err)
+	shadow := resumed.OrdinalTailShadow()
+	require.True(t, shadow.Computed)
+	require.Equal(t, "medium", shadow.PinPolicyGroup)
+	require.Equal(t, "high", shadow.CandidatePolicyGroup)
+	require.InDelta(t, 0.70, shadow.UpperTailProb, 1e-12)
+}
