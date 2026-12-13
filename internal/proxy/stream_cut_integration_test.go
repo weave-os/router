@@ -243,3 +243,34 @@ func TestProxyMessages_InStreamUpstreamErrorIsNotACompletedTurn(t *testing.T) {
 		})
 	}
 }
+
+// The proxy starts another attempt only while nothing but the prelude has
+// reached the client, so the reset between attempts never runs over output
+// items a Responses client already holds.
+func TestProxyOpenAIResponses_FailureAfterAnOutputItemIsNotRedispatched(t *testing.T) {
+	const (
+		body = `{"model":"gpt-5.6-sol","stream":true,"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}]}`
+		text = "data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial answer\"},\"finish_reason\":null}]}\n\n"
+		call = "data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_a\",\"type\":\"function\",\"function\":{\"name\":\"Read\",\"arguments\":\"{}\"}}]},\"finish_reason\":null}]}\n\n"
+	)
+	for name, frames := range map[string]string{"text": text, "tool call": call, "text, tool call, text": text + call + text} {
+		t.Run(name, func(t *testing.T) {
+			provider := &fakeProvider{proxyErr: io.ErrUnexpectedEOF, proxyResponse: func(w http.ResponseWriter) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, frames)
+			}}
+			svc := makeProxyService(
+				router.Decision{Provider: providers.ProviderOpenRouter, Model: "qwen/qwen3-coder", Reason: "test"},
+				map[string]providers.Client{providers.ProviderOpenRouter: provider},
+			)
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", strings.NewReader(body))
+
+			require.Error(t, svc.ProxyOpenAIResponses(context.Background(), []byte(body), rec, req))
+
+			assert.Len(t, provider.proxyBodies, 1)
+			assert.Contains(t, rec.Body.String(), "response.failed")
+		})
+	}
+}

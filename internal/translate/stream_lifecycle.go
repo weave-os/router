@@ -34,6 +34,10 @@ func streamTerminal(l *StreamLifecycle) bool { return l.State() == StreamTermina
 
 func (l *StreamLifecycle) OutputStarted() bool { return l.outputStarted }
 
+func (l *StreamLifecycle) OutputPassed(index int) bool {
+	return l.hasOutputIdx && index < l.lastOutputIdx
+}
+
 func (l *StreamLifecycle) Start() error {
 	if l.state != StreamIdle {
 		return ErrStreamOrder
@@ -46,7 +50,7 @@ func (l *StreamLifecycle) Output(index int) error {
 	if l.state != StreamStarted {
 		return ErrStreamOrder
 	}
-	if l.hasOutputIdx && index < l.lastOutputIdx {
+	if l.OutputPassed(index) {
 		return ErrStreamOrder
 	}
 	l.hasOutputIdx = true

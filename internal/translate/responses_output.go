@@ -50,15 +50,19 @@ func (t *ResponsesWriter) assembleOutput() []any {
 		}
 		items = append(items, indexedOutputItem{reasoning.outputIndex, reasoningOutputItem(reasoning.itemID, reasoning.text)})
 	}
+	textItems := append([]*responsesTextItem(nil), t.closedTextItems...)
 	if t.textItem != nil {
-		items = append(items, indexedOutputItem{t.textItem.outputIndex, map[string]any{
-			"id":     t.textItem.itemID,
+		textItems = append(textItems, t.textItem)
+	}
+	for _, text := range textItems {
+		items = append(items, indexedOutputItem{text.outputIndex, map[string]any{
+			"id":     text.itemID,
 			"type":   "message",
 			"status": "completed",
 			"role":   "assistant",
 			"content": []any{map[string]any{
 				"type":        "output_text",
-				"text":        t.textItem.text.String(),
+				"text":        text.text.String(),
 				"annotations": []any{},
 			}},
 		}})

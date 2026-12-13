@@ -535,6 +535,7 @@ type ResponsesWriter struct {
 	finalized                   bool
 	nativeEmptyRejected         bool
 	textItem                    *responsesTextItem
+	closedTextItems             []*responsesTextItem
 	reasoningItems              []*responsesSummaryItem
 	pendingReasoning            strings.Builder
 	toolItems                   map[int]*responsesToolItem
@@ -681,6 +682,7 @@ func (t *ResponsesWriter) ResetAttempt() {
 	t.toolItems = map[int]*responsesToolItem{}
 	t.pendingReasoning.Reset()
 	t.reasoningItems = nil
+	t.textItem, t.closedTextItems, t.badgePrepended = nil, nil, false
 	t.lifecycle.ResetAttempt(t.nextOutputIndex())
 	t.providerUsageState = providerUsageState{}
 	t.toolLedger = NewToolCallLedger()
@@ -1841,21 +1843,6 @@ func (t *ResponsesWriter) translateChunk(raw []byte) error {
 	return nil
 }
 
-func (t *ResponsesWriter) appendText(s string) error {
-	if err := t.ensureBadgeItem(); err != nil {
-		return err
-	}
-	if err := t.openTextItem(); err != nil {
-		return err
-	}
-	if err := t.lifecycle.Output(t.textItem.outputIndex); err != nil {
-		return err
-	}
-
-	t.textItem.text.WriteString(s)
-	return t.emitTextDelta(t.textItem, s)
-}
-
 func (t *ResponsesWriter) openTextItem() error {
 	if t.textItem != nil {
 		return nil
@@ -1932,7 +1919,7 @@ func (t *ResponsesWriter) appendToolCall(idx int, tc gjson.Result) error {
 }
 
 func (t *ResponsesWriter) nextOutputIndex() int {
-	count := len(t.reasoningItems)
+	count := len(t.reasoningItems) + len(t.closedTextItems)
 	if t.textItem != nil {
 		count++
 	}
