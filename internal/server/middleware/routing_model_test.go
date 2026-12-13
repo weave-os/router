@@ -317,6 +317,75 @@ func TestModelPassthroughHeaderServesClientSelectedModels(t *testing.T) {
 	}
 }
 
+func TestCodexClientSelectedModelPassthrough(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		model   string
+		headers map[string]string
+		want    bool
+	}{
+		{
+			name:    "passthrough header passes through launched Codex model",
+			model:   "gpt-6.3-astra",
+			headers: map[string]string{middleware.ModelPassthroughHeader: "1"},
+			want:    true,
+		},
+		{
+			name:    "catalog header passes through launched Codex model without reinstall",
+			model:   "gpt-6.3-astra",
+			headers: map[string]string{"X-Weave-Codex-Model-Catalog": "1"},
+			want:    true,
+		},
+		{
+			name:    "weave-auto still routes with catalog header",
+			model:   string(router.ModelAutomatic),
+			headers: map[string]string{"X-Weave-Codex-Model-Catalog": "1"},
+			want:    false,
+		},
+		{
+			name:    "codex-auto-review still routes with passthrough header",
+			model:   "codex-auto-review",
+			headers: map[string]string{middleware.ModelPassthroughHeader: "1"},
+			want:    false,
+		},
+		{
+			name:    "codex-auto-review still routes with catalog header",
+			model:   "codex-auto-review",
+			headers: map[string]string{"X-Weave-Codex-Model-Catalog": "1"},
+			want:    false,
+		},
+		{
+			name:    "gpt-daybreak automatic model still routes with passthrough header",
+			model:   "gpt-daybreak-blue-latest",
+			headers: map[string]string{middleware.ModelPassthroughHeader: "1"},
+			want:    false,
+		},
+		{
+			name:  "legacy Codex install without passthrough or catalog header still routes",
+			model: "gpt-6.3-astra",
+			want:  false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gin.SetMode(gin.TestMode)
+			engine := gin.New()
+			engine.POST("/v1/responses", middleware.WithClassifierThread(&proxy.Service{}, nil), func(c *gin.Context) {
+				require.Equal(t, tc.want, auth.ClientModelPassthroughFrom(c.Request.Context()))
+				require.Equal(t, tc.want, auth.RoutingPassthroughFrom(c.Request.Context()))
+				c.Status(http.StatusOK)
+			})
+			body := `{"model":"` + tc.model + `","input":[{"type":"message","role":"user","content":"edit this site"}]}`
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", strings.NewReader(body))
+			for k, v := range tc.headers {
+				req.Header.Set(k, v)
+			}
+			recorder := httptest.NewRecorder()
+			engine.ServeHTTP(recorder, req)
+			require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+		})
+	}
+}
+
 func TestModelPassthroughKeepsSubscriptionFundingGates(t *testing.T) {
 	for _, reason := range []billing.SubscriptionOnlyReason{billing.SubscriptionOnlyLinkedFirst, billing.SubscriptionOnlyCreditsDepleted} {
 		t.Run(string(reason), func(t *testing.T) {

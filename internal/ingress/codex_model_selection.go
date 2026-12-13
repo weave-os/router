@@ -7,7 +7,7 @@ import (
 	"weave-os/router/internal/translate"
 )
 
-const CodexModelCatalogHeader = "X-Weave-Codex-Model-Catalog"
+const CodexModelCatalogHeader = requestcontext.CodexModelCatalogHeader
 
 func CodexModelSwitched(header http.Header, conversion translate.ResponsesConversion) bool {
 	if header.Get(requestcontext.CodexNativeModelPinHeader) != "1" {

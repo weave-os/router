@@ -347,6 +347,7 @@ function installCodex(paths, baseUrl, key, email, hideWeaveAuto = false) {
       "X-Weave-Router-Key": key,
       ...(email ? { "X-Weave-User-Email": email } : {}),
       "X-App": "codex",
+      "X-Weave-Model-Passthrough": "1",
       "X-Weave-Codex-Native-Model-Pin": "1",
       "X-Weave-Codex-Model-Catalog": "1",
     },

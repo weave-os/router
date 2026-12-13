@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"weave-os/router/internal/auth"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/providers"
@@ -134,4 +135,24 @@ func TestCodexNativeModelSelection_ModelInstructionsPinOnlyForCatalogClients(t *
 			assert.Equal(t, "gpt-5.6-luna", rec.Header().Get(requestcontext.HeaderRouterModel))
 		})
 	}
+}
+
+func TestCodexClientModelPassthrough_ServesLaunchModelWithoutSwitch(t *testing.T) {
+	provider := &fakeProvider{proxyResponse: func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"resp_1","object":"response","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"ok"}]}]}`)
+	}}
+	routerStub := &fakeRouter{decision: router.Decision{Provider: providers.ProviderOpenAI, Model: "gpt-6.2-sol", Reason: "fresh"}}
+	svc := proxy.WithStrategyPorts(proxy.NewService(routerStub, dispatch.NewClients(map[string]providers.Client{providers.ProviderOpenAI: provider}), nil, nil, false, providers.ProviderOpenAI, "gpt-6.2-sol", nil), hmm.ServingPorts())
+	ctx := auth.WithClientModelPassthrough(context.WithValue(context.Background(), proxy.ClientIdentityContextKey{}, requestcontext.ClientIdentity{ClientApp: requestcontext.ClientAppCodex}))
+	body := []byte(`{"model":"gpt-6.3-astra","input":[{"type":"message","role":"user","content":"edit this site"}],"reasoning":{"effort":"max"}}`)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", nil)
+	rec := httptest.NewRecorder()
+	require.NoError(t, svc.ProxyOpenAIResponses(ctx, body, rec, req))
+	assert.Zero(t, routerStub.routeCalls, "client-selected Codex model must bypass automatic routing")
+	assert.Equal(t, "gpt-6.3-astra", rec.Header().Get(requestcontext.HeaderRouterModel))
+	require.Len(t, provider.proxyBodies, 1)
+	assert.Equal(t, providers.EndpointResponses, provider.proxyEndpoints[0])
+	assert.Equal(t, "gpt-6.3-astra", gjson.GetBytes(provider.proxyBodies[0], "model").String())
+	assert.Equal(t, "max", gjson.GetBytes(provider.proxyBodies[0], "reasoning.effort").String())
 }

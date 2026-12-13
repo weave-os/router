@@ -32,7 +32,8 @@ func applyRoutingModel(c *gin.Context, body []byte, available StrategyAvailabili
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "unknown_routing_model"})
 			return false
 		}
-		if model != "" && c.GetHeader(ModelPassthroughHeader) == "1" {
+		if model != "" && !requestcontext.IsCodexAutomaticModel(string(model)) &&
+			(c.GetHeader(ModelPassthroughHeader) == "1" || c.GetHeader(requestcontext.CodexModelCatalogHeader) == "1") {
 			ctx := auth.WithClientModelPassthrough(c.Request.Context())
 			c.Request = c.Request.WithContext(ctx)
 			observability.FromGin(c).Debug("Client-selected model served without routing", "model", model)
