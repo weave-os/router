@@ -48,7 +48,7 @@ func upstreamErrorHTTPStatus(err error) (int, bool) {
 
 func (t *ResponsesWriter) ValidateBufferedTranslatedCompletion() error {
 	body := t.buf.Bytes()
-	if t.passthrough || t.streaming || t.statusCode != http.StatusOK || !gjson.ValidBytes(body) {
+	if t.passthrough || t.streaming || t.statusCode >= http.StatusBadRequest || !gjson.ValidBytes(body) {
 		return nil
 	}
 	if !chatCompletionHasUsableOutput(body) {

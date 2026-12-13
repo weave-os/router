@@ -21,7 +21,16 @@ func TestBufferedTranslatedResponsesRejectBeforeDebit(t *testing.T) {
 		{"chat", providers.ProviderOpenRouter, capChatModel, `"content":null`, `"finish_reason":"stop"`, `"finish_reason":"content_filter"`},
 		{"gemini", providers.ProviderGoogle, capGeminiModel, `"text":""`, `"finishReason":"STOP"`, `"finishReason":"SAFETY"`},
 	} {
-		for _, outcome := range []string{"empty", "filtered-empty", "healthy"} {
+		for _, scenario := range []struct {
+			outcome string
+			status  int
+		}{
+			{"empty", http.StatusOK},
+			{"filtered-empty", http.StatusOK},
+			{"empty-created", http.StatusCreated},
+			{"healthy", http.StatusOK},
+		} {
+			outcome := scenario.outcome
 			t.Run(path.wire+"/"+outcome, func(t *testing.T) {
 				wire := capWireResponse(path.wire, false, false)
 				if outcome != "healthy" {
@@ -36,7 +45,7 @@ func TestBufferedTranslatedResponsesRejectBeforeDebit(t *testing.T) {
 				}
 				client := &fakeProvider{proxyResponse: func(w http.ResponseWriter) {
 					w.Header().Set("Content-Type", "application/json")
-					w.WriteHeader(http.StatusOK)
+					w.WriteHeader(scenario.status)
 					_, _ = w.Write([]byte(wire))
 				}}
 				repo := &capturingBillingRepo{}
@@ -48,7 +57,6 @@ func TestBufferedTranslatedResponsesRejectBeforeDebit(t *testing.T) {
 				rec := httptest.NewRecorder()
 				err := svc.ProxyOpenAIResponses(proxyContextWithExternalID(t, "fixture-billing"), []byte(`{"model":"auto","input":"Summarize"}`), rec, req)
 				debits := repo.recordedDebits()
-				t.Logf("calls=%d debits=%d rejected=%t", len(client.proxyBodies), len(debits), err != nil)
 				require.Len(t, client.proxyBodies, 1)
 				if outcome == "healthy" {
 					require.NoError(t, err)

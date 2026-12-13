@@ -114,8 +114,8 @@ func dispatchChatTurn(ctx, credentialCtx context.Context, t *chatTurnDispatch) (
 	ctx, t.inferenceSpan = spans.StartInferenceSpan(ctx, t.decision, clientSessionIDForRequest(ctx, t.env))
 	defer t.inferenceSpan.End()
 	ctx, err = t.dispatchAttempts(ctx, fundingCtx)
-	if writer, ok := t.w.(*translate.ResponsesWriter); ok && err == nil && t.proxyErr == nil {
-		t.proxyErr = writer.ValidateBufferedTranslatedCompletion()
+	if t.isResponses && err == nil && t.proxyErr == nil {
+		t.proxyErr = t.responsesWriter.ValidateBufferedTranslatedCompletion()
 	}
 	t.proxyErr = finalizeFirstRoutedDecorator(t.proxyErr, t.firstRoutedDecorator)
 	releaseUndeliveredFirstRoutedPrompt(ctx, t.s, t.log, t.facts.APIKeyID, t.firstRouted, firstRoutedDelivered(t.env.Stream(), t.proxyErr, t.preludeBuf, t.firstRoutedDecorator))
