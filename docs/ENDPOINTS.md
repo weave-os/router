@@ -53,6 +53,17 @@ responses cannot carry the final cost in HTTP headers because headers flush
 before usage is known; stream clients should read the `weave_cost` object on
 the final Anthropic `message_delta` usage event.
 
+## OpenAI Responses inference
+
+`POST /v1/responses` performs routed inference. Use `POST /v1/route/responses`
+to request the routing decision alone.
+
+When the router translates a Responses request to Chat Completions, it omits
+`truncation` and `include`, including `include: ["reasoning.encrypted_content"]`.
+For requests that need to work across providers, send content directly as
+message items where possible. An `item_reference` may require a native Responses
+route. See [Responses API translation](RESPONSES_TRANSLATION.md) for supported
+input and tool shapes.
 
 ## Routing-key attribution
 

@@ -50,7 +50,7 @@ func TestSetAPIKeyAttributionHandler(t *testing.T) {
 	mgmt := engine.Group("/admin/v1", middleware.WithTimeout(time.Second), middleware.WithAdminOnly(svc), func(c *gin.Context) {
 		c.Set("router_installation", &auth.Installation{ID: testInstallationID})
 	})
-	mgmt.PUT("/keys/:id/attribution", admin.SetAPIKeyAttributionHandler(svc))
+	admin.RegisterRouterKeys(mgmt, svc)
 	token, _, err := svc.IssueAdminSession()
 	require.NoError(t, err)
 	put := func(id, body string, authenticated bool) *httptest.ResponseRecorder {

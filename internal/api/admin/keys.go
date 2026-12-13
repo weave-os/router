@@ -463,3 +463,12 @@ func DeleteExternalKeyHandler(authSvc *auth.Service) gin.HandlerFunc {
 		c.Status(http.StatusNoContent)
 	}
 }
+
+// RegisterRouterKeys adds the key routes to the admin-only management group.
+func RegisterRouterKeys(mgmt *gin.RouterGroup, authSvc *auth.Service) {
+	mgmt.GET("/keys", ListAPIKeysHandler(authSvc))
+	mgmt.POST("/keys", IssueAPIKeyHandler(authSvc))
+	mgmt.POST("/keys/:id/rotate", RotateAPIKeyHandler(authSvc))
+	mgmt.PUT("/keys/:id/attribution", SetAPIKeyAttributionHandler(authSvc))
+	mgmt.DELETE("/keys/:id", DeleteAPIKeyHandler(authSvc))
+}

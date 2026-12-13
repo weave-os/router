@@ -47,6 +47,8 @@ async function loadDrillDown(request: RouterDrillDownRequest) {
   };
 }
 
+const apiKeyAttribution = { setAttribution: api.keys.setAttribution };
+
 export const selfHostedDataSource: RouterDashboardDataSource = {
   drillDown: {
     Modal: props => createElement(RouterDrillDownModal, { ...props, load: loadDrillDown }),
@@ -125,7 +127,7 @@ export const selfHostedDataSource: RouterDashboardDataSource = {
       issue: ({ name, scope }) => api.keys.issue(name, scope),
       list: async () => (await api.keys.list()).keys,
       rotate: id => api.keys.rotate(id),
-      setAttribution: (id, kind, label) => api.keys.setAttribution(id, kind, label),
+      ...apiKeyAttribution,
     },
     models: {
       get: () => api.excludedModels.get(),

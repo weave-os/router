@@ -7,13 +7,12 @@ import type {
 } from "@/shared/data";
 import type {
   AnthropicFederationConfig,
-  APIKey,
-  APIKeyAttributionKind,
+  APIKey as SharedAPIKey,
   APIKeyScope,
   ExcludedModelsResponse,
   ExcludedProvidersResponse,
   ExternalKey,
-  IssueAPIKeyResponse,
+  IssueAPIKeyResponse as SharedIssueAPIKeyResponse,
   MeResponse,
   MetricsDetails,
   MetricsModelBreakdown,
@@ -26,6 +25,17 @@ import type {
 } from "@/shared/data/types";
 
 export type * from "@/shared/data/types";
+
+export type APIKeyAttributionKind = "person" | "pipeline" | "project";
+
+export interface APIKey extends SharedAPIKey {
+  attribution_kind?: APIKeyAttributionKind;
+  attribution_label?: string;
+}
+
+export interface IssueAPIKeyResponse extends SharedIssueAPIKeyResponse {
+  key: APIKey;
+}
 
 const BASE = "/admin/v1";
 
