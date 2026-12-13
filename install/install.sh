@@ -856,6 +856,18 @@ strip_weave_codex_hooks() {
   rm -f "$tmp" 2>/dev/null || true
 }
 
+# codex_has_features_table reports whether config.toml declares a [features]
+# table. TOML allows whitespace inside the brackets and a trailing comment,
+# and an editor on Windows saves CRLF; an exact `[features]` match misses all
+# three, and the installer then adds `features.hooks` as a dotted key beside
+# the user's table, which TOML rejects as a second definition of `features`.
+codex_has_features_table() {
+  awk '
+    /^[[:space:]]*\[[[:space:]]*features[[:space:]]*\][[:space:]]*(#.*)?\r?$/ { found=1; exit }
+    END { exit(found ? 0 : 1) }
+  ' "$1"
+}
+
 # codex_existing_option finds a Codex setting before the managed block is
 # replaced. Codex can save a selection inside our old block or immediately
 # after it, where TOML incorrectly scopes it to the preceding table.
@@ -1007,7 +1019,7 @@ write_codex_config() {
   if [ -f "$config_file" ]; then
     if awk '
       !in_section && /^[[:space:]]*hooks[[:space:]]*=/ { conflict=1 }
-      $0 == "[hooks]" { conflict=1 }
+      /^[[:space:]]*\[[[:space:]]*hooks[[:space:]]*\][[:space:]]*(#.*)?\r?$/ { conflict=1 }
       /^[[:space:]]*\[/ { in_section=1 }
       END { exit(conflict ? 0 : 1) }
     ' "$config_file"; then
@@ -1015,7 +1027,7 @@ write_codex_config() {
       hook_feature_line=""
     fi
   fi
-  if [ -f "$config_file" ] && grep -q '^\[features\]$' "$config_file"; then
+  if [ -f "$config_file" ] && codex_has_features_table "$config_file"; then
     hook_feature_line=""
   fi
   if [ "${WEAVE_CAPTURE_LLM_CLASSIFIER:-}" = "1" ] && [ "$codex_hooks_enabled" != "true" ]; then
@@ -1240,15 +1252,15 @@ EOF
   # If the user already has a [features] table, place our managed hook
   # setting in that table instead of using a duplicate dotted key. Preserve an
   # explicit user setting and mark only the line this installer owns.
-  if grep -q '^\[features\]$' "$config_file"; then
+  if codex_has_features_table "$config_file"; then
     if ! awk '
-      /^\[features\]$/ { in_features=1; next }
-      /^\[/ { in_features=0 }
+      /^[[:space:]]*\[[[:space:]]*features[[:space:]]*\][[:space:]]*(#.*)?\r?$/ { in_features=1; next }
+      /^[[:space:]]*\[/ { in_features=0 }
       in_features && /^[[:space:]]*hooks[[:space:]]*=/ { found=1 }
       END { exit(found ? 0 : 1) }
     ' "$config_file"; then
       tmp="$(mktemp -t weave-codex-features.XXXXXX)"
-      awk '/^\[features\]$/ && !inserted { print; print "hooks = true # weave-router managed codex hooks"; inserted=1; next } { print }' "$config_file" >"$tmp"
+      awk '/^[[:space:]]*\[[[:space:]]*features[[:space:]]*\][[:space:]]*(#.*)?\r?$/ && !inserted { print; print "hooks = true # weave-router managed codex hooks"; inserted=1; next } { print }' "$config_file" >"$tmp"
       mv "$tmp" "$config_file"
     fi
   fi
