@@ -1754,7 +1754,7 @@ func (t *ResponsesWriter) translateChunk(raw []byte) error {
 	if len(data) == 0 {
 		return nil
 	}
-	if bytes.Equal(bytes.TrimSpace(data), []byte("[DONE]")) {
+	if t.completesAtDone(bytes.Equal(bytes.TrimSpace(data), []byte("[DONE]"))) {
 		if err := t.closeOpenItems(); err != nil {
 			return err
 		}
