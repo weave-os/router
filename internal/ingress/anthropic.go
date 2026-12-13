@@ -7,7 +7,11 @@ import (
 	"weave-os/router/internal/translate"
 )
 
-var AnthropicPingFrame = []byte("event: ping\ndata: {\"type\":\"ping\"}\n\n")
+var (
+	AnthropicPingFrame               = []byte("event: ping\ndata: {\"type\":\"ping\"}\n\n")
+	ErrAnthropicStopSequencesInvalid = translate.ErrAnthropicStopSequencesInvalid
+	StopSequencesClientMessage       = translate.StopSequencesClientMessage
+)
 
 type MessagesRequest struct {
 	Envelope       *translate.RequestEnvelope

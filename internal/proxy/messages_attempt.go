@@ -97,7 +97,7 @@ func buildMessagesAttempt(ctx context.Context, deps messagesAttemptDeps, target 
 					WithReasoningScope(attemptOpts.ReasoningReplayScope).
 					WithEstimatedInputTokens(deps.feats.Tokens).
 					WithRequestHadTools(deps.feats.HasTools).
-					WithToolValidator(deps.toolValidator)
+					WithToolValidator(deps.toolValidator).WithStopSequences(deps.env.StopSequences())
 				if providers.OutputExcludesReasoning(d.Provider) {
 					responsesTranslator.SetUsageOutputBasis(providerusage.OutputExcludesReasoning)
 				}
@@ -113,7 +113,7 @@ func buildMessagesAttempt(ctx context.Context, deps messagesAttemptDeps, target 
 					WithThinkTagReasoning(catalog.ThinkTagReasoningFor(d.Model)).
 					WithSeedToolCallMarkup(deps.env.SeedToolCallNames(prep.ResponseToolNames)).
 					WithEscapeNormalize(flags.BoolOr(ctx, flags.KeyEscapeNormalize, deps.svc.ingress.EscapeNormalize)).
-					WithToolValidator(deps.toolValidator)
+					WithToolValidator(deps.toolValidator).WithStopSequences(deps.env.StopSequences())
 				if providers.OutputExcludesReasoning(d.Provider) {
 					chatTranslator.SetUsageOutputBasis(providerusage.OutputExcludesReasoning)
 				}

@@ -125,5 +125,6 @@ func TestPrepareOpenAI_FromAnthropic_TinyBudgetKeptForNonReasoningTarget(t *test
 	require.NoError(t, err)
 	out := mustUnmarshal(t, prep.Body)
 	assert.InDelta(t, float64(64), out["max_tokens"], 1e-9)
-	assert.Equal(t, []any{"</severity>"}, out["stop"])
+	_, hasStop := out["stop"]
+	assert.False(t, hasStop, "Anthropic stop_sequences are enforced on visible text in the response translator instead of forwarding OpenAI stop")
 }

@@ -114,14 +114,14 @@ func TestAnthropicSSETranslator_SeedToolCallUnparseableForwardedAsText(t *testin
 
 func TestOpenAIToAnthropicResponse_SeedToolCallMarkup(t *testing.T) {
 	body := []byte(`{"id":"c1","model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"<seed:tool_call><function_name>Bash</function_name><argument>{\"command\": \"echo hello\"}</argument></seed>tool_call>"},"finish_reason":"stop"}]}`)
-	out, _, err := openAIToAnthropicResponse(body, "m", nil, false, false, seedDeclared, usage.Facts{}, 1)
+	out, _, err := openAIToAnthropicResponse(body, "m", openAIAnthropicOptions{seedToolNames: seedDeclared, clientInputScale: 1}, usage.Facts{})
 	require.NoError(t, err)
 	assert.Equal(t, "tool_use", gjson.GetBytes(out, "stop_reason").String())
 	require.Len(t, gjson.GetBytes(out, "content").Array(), 1)
 	assert.Equal(t, "Bash", gjson.GetBytes(out, "content.0.name").String())
 	assert.Equal(t, "echo hello", gjson.GetBytes(out, "content.0.input.command").String())
 
-	untouched, _, err := openAIToAnthropicResponse(body, "m", nil, false, false, nil, usage.Facts{}, 1)
+	untouched, _, err := openAIToAnthropicResponse(body, "m", openAIAnthropicOptions{clientInputScale: 1}, usage.Facts{})
 	require.NoError(t, err)
 	assert.Equal(t, "end_turn", gjson.GetBytes(untouched, "stop_reason").String())
 	assert.Contains(t, gjson.GetBytes(untouched, "content.0.text").String(), "<seed:tool_call>")
