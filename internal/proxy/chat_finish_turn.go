@@ -5,22 +5,18 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
-	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/routingpolicy"
 
-	"weave-os/router/internal/auth"
 	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
-	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/router/turntype"
 	"weave-os/router/internal/telemetry"
 	"weave-os/router/internal/telemetry/capture"
 	"weave-os/router/internal/telemetry/iolog"
-	"weave-os/router/internal/telemetry/turnrecord"
 	"weave-os/router/internal/translate"
 )
 
@@ -69,39 +65,13 @@ type chatFinishedTurn struct {
 	proxyMs                 int64
 }
 
-type chatTurnUsage struct {
-	in                  int
-	out                 int
-	cacheCreation       int
-	cacheRead           int
-	usageMods           catalog.UsageModifiers
-	baselineWarmPrefill int
-	requestedInputCost  float64
-}
-
-func finishChatTurn(ctx context.Context, s *Service, t *chatFinishedTurn) error {
-	usage := chatTurnUsageFor(ctx, s, t)
-	openaiObs := recordChatUpstream(ctx, s, t, usage)
-	var subscriberSettlement subscriberSettlementState
-	if turnUsageBillable(ctx, t.proxyErr, usage.in, usage.out, usage.cacheCreation, usage.cacheRead) {
-		subscriberSettlement = s.emitBilling(ctx, t.facts.RequestID, t.facts.ExternalID, t.feats.Model, t.decision, t.actPricing, t.routeRes, usage.in, usage.out, usage.cacheCreation, usage.cacheRead, usage.usageMods)
-	}
-	armStrikeFields := strikeChatArms(ctx, s, t)
-	fireChatTelemetry(ctx, s, t, usage, openaiObs, subscriberSettlement)
-	completeChatTurn(ctx, s, t, armStrikeFields)
-	s.reportPolicyOutcome(ctx, t.routeRes, t.decision, t.effortServed, t.finalProvider, t.fastServed, t.feats.Tokens, usage.in, usage.out, usage.cacheCreation, usage.cacheRead, usage.usageMods, t.routeMs, t.proxyMs, t.proxyErr, nil)
-	return t.proxyErr
-}
-
-func chatTurnUsageFor(ctx context.Context, s *Service, t *chatFinishedTurn) chatTurnUsage {
-	in, out := t.extractor.Tokens()
-	cacheCreation, cacheRead := t.extractor.CacheTokens()
-	usageMods := t.extractor.UsageModifiers()
-	baselineWarmPrefill := baselineWarmPrefillTokens(t.routeRes, t.requestStart, cacheCreation, cacheRead, t.decision.Model, s.baselineFor(ctx, t.feats.Model), t.routeRequest.HistoryTruncated)
-	requestedInputCost := catalog.CounterfactualInputCost(in, cacheCreation, cacheRead, baselineWarmPrefill, t.reqPricing, t.decision.Provider, usageMods)
-	if !t.env.Stream() && t.proxyErr == nil {
-		setRouterCostHeaders(t.w.Header(), routerResponseCostFromPricing(t.actPricing, t.decision.Provider, in, out, cacheCreation, cacheRead, usageMods))
-	}
+func chatTurnUsageFor(ctx context.Context, s *Service, t *chatFinishedTurn) settlementTurnUsage {
+	usage := settlementUsageFor(settlementUsageFacts{
+		extractor: t.extractor, routeRes: t.routeRes, requestStart: t.requestStart,
+		decisionModel: t.decision.Model, baselineModel: s.baselineFor(ctx, t.feats.Model), historyTruncated: t.routeRequest.HistoryTruncated,
+		reqPricing: t.reqPricing, actPricing: t.actPricing, decisionProvider: t.decision.Provider,
+		setCostHeaders: !t.env.Stream() && t.proxyErr == nil, headers: t.w.Header(),
+	})
 
 	if t.respSummary.StopReason == "" && s.turnTelemetry.flags.resolveNativeOpenAIResponseSignals(ctx) {
 		if finishReason, toolCalls, observed := t.extractor.OpenAIChatResponse(); observed {
@@ -111,20 +81,31 @@ func chatTurnUsageFor(ctx context.Context, s *Service, t *chatFinishedTurn) chat
 			t.nativeRespSummary = true
 		}
 	}
-	return chatTurnUsage{in: in, out: out, cacheCreation: cacheCreation, cacheRead: cacheRead, usageMods: usageMods, baselineWarmPrefill: baselineWarmPrefill, requestedInputCost: requestedInputCost}
+	return usage
 }
 
-func recordChatUpstream(ctx context.Context, s *Service, t *chatFinishedTurn, usage chatTurnUsage) observationContext {
-	openaiUpstreamBuilder, openaiObs := recordUpstreamSpan(ctx, s.clock, upstreamSpan{
+func finishChatTurn(ctx context.Context, s *Service, t *chatFinishedTurn) error {
+	usage := chatTurnUsageFor(ctx, s, t)
+	openaiObs := recordChatUpstream(ctx, s, t, usage)
+	subscriberSettlement, billable := settlementBilling(ctx, s, settlementBillingFacts{
+		requestID: t.facts.RequestID, externalID: t.facts.ExternalID, requestedModel: t.feats.Model,
+		decision: t.decision, actPricing: t.actPricing, routeRes: t.routeRes, usage: usage,
+		proxyErr: t.proxyErr, shadowMode: false,
+	})
+	armStrikeFields := strikeChatArms(ctx, s, t)
+	fireChatTelemetry(ctx, s, t, usage, openaiObs, subscriberSettlement, billable)
+	completeChatTurn(ctx, s, t, armStrikeFields)
+	s.reportPolicyOutcome(ctx, t.routeRes, t.decision, t.effortServed, t.finalProvider, t.fastServed, t.feats.Tokens, usage.in, usage.out, usage.cacheCreation, usage.cacheRead, usage.usageMods, t.routeMs, t.proxyMs, t.proxyErr, nil)
+	return t.proxyErr
+}
+
+func recordChatUpstream(ctx context.Context, s *Service, t *chatFinishedTurn, usage settlementTurnUsage) observationContext {
+	return recordSettlementUpstream(ctx, s, settlementUpstreamFacts{
 		extendedAttrs: true, taskArm: t.taskArm, respSummary: t.respSummary, fastServed: t.fastServed, crossFormat: t.crossFormat,
-		facts: t.facts, feats: t.feats, decision: t.decision, provider: t.finalProvider, routeRes: &t.routeRes, sessionKey: t.sessionKey,
-		extractor: t.extractor, inputTokens: usage.in, outputTokens: usage.out, cacheCreation: usage.cacheCreation, cacheRead: usage.cacheRead, usageMods: usage.usageMods,
-		requestedInputCost: usage.requestedInputCost, baselineWarmPrefill: usage.baselineWarmPrefill, reqPricing: t.reqPricing, actPricing: t.actPricing,
-		subscriptionServed: s.costNeutralSubscriptionServed(ctx), proxyMs: t.proxyMs, requestStart: t.requestStart, proxyStart: t.proxyStart, proxyErr: t.proxyErr,
-		effortServed: t.effortServed, captureMode: s.effectiveCaptureMode(ctx), strategyPorts: s.strategyPorts, strategy: t.strategy,
-		subscriptionAttrs: func(b *telemetry.AttrBuilder) {
-			s.applySubscriptionSpanTelemetry(ctx, b, t.feats.Model, t.decision.Model)
-		},
+		facts: t.facts, feats: t.feats, decision: t.decision, spanProvider: t.finalProvider, finalProvider: t.finalProvider, routeRes: &t.routeRes, sessionKey: t.sessionKey,
+		extractor: t.extractor, usage: usage, reqPricing: t.reqPricing, actPricing: t.actPricing,
+		proxyMs: t.proxyMs, routeMs: t.routeMs, requestStart: t.requestStart, proxyStart: t.proxyStart, proxyErr: t.proxyErr,
+		effortServed: t.effortServed, strategy: t.strategy, deferCallLog: true, callLogBody: t.body, contentCap: t.contentCap,
 		dispatch: &upstreamSpanDispatch{
 			primaryProvider: t.rescue.PrimaryProvider, primaryModel: t.rescue.PrimaryModel, fallbackAttempts: t.winnerIdx,
 			failoverUsed: t.rescue.FailoverUsed, failoverAttempted: t.rescue.FailoverAttempted,
@@ -138,153 +119,48 @@ func recordChatUpstream(ctx context.Context, s *Service, t *chatFinishedTurn, us
 			},
 		},
 	})
-	callLogBase := append(openaiUpstreamBuilder.Build(), workMetadataAttrs(ctx, t.facts.Headers)...)
-	emitCallLog := func() {
-		reqBody := t.body
-		if h := deferredCallLogFrom(ctx); h != nil && h.requestBody != nil {
-			reqBody = h.requestBody
-		}
-		respBody, respTrunc := capturedResponse(t.contentCap)
-		s.recordCallLog(ctx, callLogBase, t.routeMs, t.proxyErr, reqBody, respBody, respTrunc)
-		telemetry.Flush(ctx)
-	}
-	if h := deferredCallLogFrom(ctx); h != nil {
-		h.fn = emitCallLog
-	} else {
-		emitCallLog()
-	}
-
-	s.recordTurnUsage(ctx, withServedCacheWriteTTL(t.routeRes, t.extractor), t.finalProvider, t.decision.ServedIdentity(), usage.in, usage.out, usage.cacheCreation, usage.cacheRead, t.extractor.OutputLimitReached())
-	clearRecoveredCooldown(ctx, s, t.routeRes, t.decision.Model, t.proxyErr)
-	return openaiObs
 }
 
 func strikeChatArms(ctx context.Context, s *Service, t *chatFinishedTurn) []any {
-	armDemotedOAI := ""
-	var armDemotionReasonOAI sessionpin.DemotionReason
-	rescuedArmDemotedOAI := ""
-	var rescuedArmDemotionReasonOAI sessionpin.DemotionReason
-	if !t.routeRes.CallerModelPassthrough {
-		s.maybeEvictPinAfterUpstreamErr(ctx, t.stickyHit, t.proxyErr, t.decision.Reason, routingpolicy.SessionTarget{Strategy: t.strategy, InstallationID: requestcontext.InstallationIDFromContext(ctx), SessionKey: t.routeRes.SessionKey}, stickyStateRole(t.routeRes))
-		armDemotedOAI = s.maybeDemoteArmAfterCommittedStreamFailure(ctx, committed(t.preludeBuf) || committed(t.responsesPreludeBuf), t.routeRes.HardPinned, t.proxyErr, t.decision.Model, t.decision.Reason, routingpolicy.SessionTarget{Strategy: t.strategy, InstallationID: requestcontext.InstallationIDFromContext(ctx), SessionKey: t.routeRes.SessionKey}, stickyStateRole(t.routeRes), t.routeRes.PinRole)
-		if armDemotedOAI != "" {
-			armDemotionReasonOAI = sessionpin.DemotionReasonCommittedStreamFailure
-		}
-		primaryModelRescueRan := t.rescue.SiblingRescueRan || t.decision.Model != t.rescue.PrimaryModel
-		if providers.IsResponseHeaderTimeout(t.rescue.PrimaryFailureErr) && (primaryModelRescueRan || t.proxyErr != nil) {
-			rescuedArmDemotedOAI, rescuedArmDemotionReasonOAI = s.maybeStrikeArmAfterRescuedFailure(ctx, primaryModelRescueRan, t.routeRes.HardPinned, t.rescue.PrimaryFailureErr, t.rescue.PrimaryDecision, routingpolicy.SessionTarget{Strategy: t.strategy, InstallationID: requestcontext.InstallationIDFromContext(ctx), SessionKey: t.routeRes.SessionKey}, stickyStateRole(t.routeRes), t.routeRes.PinRole)
-		} else {
-			rescuedArmDemotedOAI, rescuedArmDemotionReasonOAI = s.maybeStrikeArmAfterRescuedFailure(ctx, t.rescue.SiblingRescueRan, t.routeRes.HardPinned, t.rescue.RescuedPrimaryErr, t.rescue.RescuedPrimary, routingpolicy.SessionTarget{Strategy: t.strategy, InstallationID: requestcontext.InstallationIDFromContext(ctx), SessionKey: t.routeRes.SessionKey}, stickyStateRole(t.routeRes), t.routeRes.PinRole)
-		}
-		s.strikeRescuedModelsForTurn(ctx, t.proxyErr, t.decision, t.routeRes.HardPinned, t.routeRes.SessionKey, stickyStateRole(t.routeRes), t.routeRes.PinRole)
-		if t.proxyErr != nil {
-			unrescuedStallDemoted := s.maybeDemoteArmAfterUnrescuedStall(ctx, t.rescue.SiblingRescueRan, committed(t.preludeBuf) || committed(t.responsesPreludeBuf), t.routeRes.HardPinned, t.rescue.PrimarySubscriptionArmFailure, t.rescue.PrimaryDecision, routingpolicy.SessionTarget{Strategy: t.strategy, InstallationID: requestcontext.InstallationIDFromContext(ctx), SessionKey: t.routeRes.SessionKey}, stickyStateRole(t.routeRes), t.routeRes.PinRole)
-			if armDemotedOAI == "" && unrescuedStallDemoted != "" {
-				armDemotedOAI = unrescuedStallDemoted
-				armDemotionReasonOAI = sessionpin.DemotionReasonUnrescuedStall
-			}
-		}
-		s.maybeExpireSubscriptionArmPin(ctx, t.strategy, t.rescue.PrimarySubscriptionArmFailure, t.decision.Reason, requestcontext.InstallationIDFromContext(ctx), t.routeRes.SessionKey, stickyStateRole(t.routeRes))
-		s.maybeDisableProviderAfterOverload(ctx, t.stickyHit, t.proxyErr, t.finalProvider, t.decision.Reason, routingpolicy.SessionTarget{Strategy: t.strategy, InstallationID: requestcontext.InstallationIDFromContext(ctx), SessionKey: t.routeRes.SessionKey}, stickyStateRole(t.routeRes), t.routeRes.PinRole)
-	}
-	return armStrikeLogFieldsWithPrimaryReason(armDemotedOAI, armDemotionReasonOAI, rescuedArmDemotedOAI, rescuedArmDemotionReasonOAI)
+	primaryModelRescueRan := t.rescue.SiblingRescueRan || t.decision.Model != t.rescue.PrimaryModel
+	return strikeSettlementArms(ctx, s, settlementStrikeFacts{
+		run:      !t.routeRes.CallerModelPassthrough,
+		strategy: t.strategy, installationID: requestcontext.InstallationIDFromContext(ctx), routeRes: t.routeRes, decision: t.decision,
+		stickyHit: t.stickyHit, proxyErr: t.proxyErr, committed: committed(t.preludeBuf) || committed(t.responsesPreludeBuf), finalProvider: t.finalProvider,
+		siblingRescueRan: t.rescue.SiblingRescueRan, primaryModelRescueRan: primaryModelRescueRan, headerTimeoutStrikeRan: primaryModelRescueRan,
+		primaryFailureErr: t.rescue.PrimaryFailureErr, rescuedPrimaryErr: t.rescue.RescuedPrimaryErr,
+		primaryDecision: t.rescue.PrimaryDecision, rescuedPrimary: t.rescue.RescuedPrimary,
+		subscriptionArmFailureErr: t.rescue.PrimarySubscriptionArmFailure,
+		baselineAttempted:         false, overloadFirst: false,
+		includeStrikeRescuedModels: true, includeEvictPin: true, includeExpireDeadArm: false, includeExpireSubscription: true,
+		stallOverwriteDemotion: false, repinRefusalObs: nil,
+	})
 }
 
-func fireChatTelemetry(ctx context.Context, s *Service, t *chatFinishedTurn, usage chatTurnUsage, openaiObs observationContext, subscriberSettlement subscriberSettlementState) {
+func fireChatTelemetry(ctx context.Context, s *Service, t *chatFinishedTurn, usage settlementTurnUsage, openaiObs observationContext, subscriberSettlement subscriberSettlementState, billable bool) {
 	installationIDOAI, _ := ctx.Value(requestcontext.InstallationIDContextKey{}).(string)
 	if installationIDOAI != "" {
 		credentialKeyPrefix, credentialKeySuffix, credSource := s.credentialKeyParts(ctx)
 		s.markServedExternalKeyUsed(ctx, t.proxyErr)
-		telOAI := chatTelemetryRow(ctx, s, t, usage, openaiObs, installationIDOAI)
-		telOAI.CredentialKeyPrefix, telOAI.CredentialKeySuffix, telOAI.CredentialSource = credentialKeyPrefix, credentialKeySuffix, credSource
+		telOAI := settlementTelemetryRow(ctx, s, settlementRowFacts{
+			installationID: installationIDOAI, requestID: t.facts.RequestID, requestStart: t.requestStart,
+			requestedModel: t.feats.Model, decision: t.decision, decisionProvider: t.decision.Provider,
+			contextSnapshot: contextSnapshotJSONForDecision(t.w.Header(), t.facts.RequestID, t.feats.Model, t.decision.Model, t.decision.Provider, t.requestStart, s.clock.Now()),
+			stickyHit:       t.stickyHit, pinTier: t.routeRes.PinTier, pinAgeSec: t.pinAgeSec, embedInput: t.embedInput, estimatedInputTokens: int32(t.feats.Tokens),
+			usage: usage, reqPricing: t.reqPricing, actPricing: t.actPricing, routeMs: t.routeMs, upstreamLatencyMs: t.proxyMs,
+			crossFormat: t.crossFormat, statusErr: t.proxyErr, obs: openaiObs, captureMode: openaiObs.CaptureMode, extractor: t.extractor,
+			includeCache1h: true, includeSpeedGeo: true, includeLimitHeaders: true, includeFinishReasons: true, includeToolBlocks: true, includeClassifier: true,
+			respSummary: t.respSummary, nativeRespSummary: t.nativeRespSummary,
+			failoverUsed: boolPtrTrue(t.rescue.FailoverUsed), failoverAttempted: boolPtrTrue(t.rescue.FailoverAttempted),
+			sessionKey: t.sessionKey[:], role: t.routeRes.PinRole, turnType: string(t.routeRes.TurnType),
+			toolResultBytes: toolResultBytesPtr(t.inboundLastUser, t.tt), userPrompt: &t.inboundUserPromptOpenAI,
+			errorClass:   classifyTurnError(t.proxyErr, t.respSummary.StopReason, t.respSummary.InvalidToolArgsBlocks),
+			failureOwner: turnFailureOwnerAfterFinish(ctx, t.proxyErr, classifyTurnError(t.proxyErr, t.respSummary.StopReason, t.respSummary.InvalidToolArgsBlocks), t.respSummary.UpstreamFinishReason),
+			deviceID:     t.facts.Client.DeviceID, clientSessionID: t.facts.Client.SessionID, clientApp: t.facts.Client.TelemetryClientApp(),
+			credentialKeyPrefix: credentialKeyPrefix, credentialKeySuffix: credentialKeySuffix, credentialSource: credSource,
+		})
 		applyServedTurnTelemetry(ctx, s.strategyPorts, &telOAI, t.routeRes, t.decision, t.effortServed)
-		applyTelemetrySettlement(&telOAI, turnUsageBillable(ctx, t.proxyErr, usage.in, usage.out, usage.cacheCreation, usage.cacheRead), subscriberSettlement)
-		s.fireTelemetry(ctx, telOAI)
-	}
-}
-
-func chatTelemetryRow(ctx context.Context, s *Service, t *chatFinishedTurn, usage chatTurnUsage, openaiObs observationContext, installationIDOAI string) turnrecord.InsertTelemetryParams {
-	return turnrecord.InsertTelemetryParams{
-		InstallationID:           installationIDOAI,
-		APIKeyID:                 requestcontext.APIKeyIDFromContext(ctx),
-		RequestID:                t.facts.RequestID,
-		SpanType:                 "router.upstream",
-		TraceID:                  t.facts.RequestID,
-		Timestamp:                t.requestStart,
-		RequestedModel:           t.feats.Model,
-		DecisionModel:            t.decision.Model,
-		DecisionProvider:         t.decision.Provider,
-		DecisionReason:           telemetryDecisionReason(ctx, t.decision.Reason),
-		RequestedAllowedModels:   requestedAllowedModelsForTelemetry(ctx),
-		EstimatedInputTokens:     int32(t.feats.Tokens),
-		ContextSnapshot:          contextSnapshotJSONForDecision(t.w.Header(), t.facts.RequestID, t.feats.Model, t.decision.Model, t.decision.Provider, t.requestStart, s.clock.Now()),
-		StickyHit:                t.stickyHit,
-		PinTier:                  t.routeRes.PinTier,
-		EmbedInput:               t.embedInput,
-		InputTokens:              int32(usage.in),
-		OutputTokens:             int32(usage.out),
-		RequestedInputCostUSD:    usage.requestedInputCost,
-		RequestedOutputCostUSD:   catalog.EffectiveOutputCost(catalog.PromptTokens(usage.in, usage.cacheCreation, usage.cacheRead, t.decision.Provider), usage.out, t.reqPricing, usage.usageMods),
-		ActualInputCostUSD:       catalog.EffectiveInputCost(usage.in, usage.cacheCreation, usage.cacheRead, t.actPricing, t.decision.Provider, usage.usageMods),
-		ActualOutputCostUSD:      catalog.EffectiveOutputCost(catalog.PromptTokens(usage.in, usage.cacheCreation, usage.cacheRead, t.decision.Provider), usage.out, t.actPricing, usage.usageMods),
-		RouteLatencyMs:           t.routeMs,
-		UpstreamLatencyMs:        t.proxyMs,
-		TotalLatencyMs:           s.clock.Now().Sub(t.requestStart).Milliseconds(),
-		CrossFormat:              t.crossFormat,
-		UpstreamStatusCode:       int32(upstreamStatus(t.proxyErr)),
-		CandidateModels:          openaiObs.CandidateModels,
-		ChosenScore:              openaiObs.ChosenScore,
-		CandidateScores:          openaiObs.CandidateScores,
-		Propensity:               openaiObs.Propensity,
-		Strategy:                 openaiObs.Strategy,
-		RouteID:                  openaiObs.RouteID,
-		PolicyRouteKey:           openaiObs.PolicyRouteKey,
-		PolicyArtifactID:         openaiObs.PolicyArtifactID,
-		PolicyArtifactSHA256:     openaiObs.PolicyArtifactSHA256,
-		RosterVersion:            openaiObs.RosterVersion,
-		ClassifierArtifactID:     openaiObs.ClassifierArtifactID,
-		ClassifierArtifactSHA256: openaiObs.ClassifierArtifactSHA256,
-		ClassifierPredictedLabel: openaiObs.ClassifierPredictedLabel,
-		ClassifierClassOrder:     openaiObs.ClassifierClassOrder,
-		ClassifierProbabilities:  openaiObs.ClassifierProbabilities,
-		SelectionPolicyReleaseID: openaiObs.SelectionPolicyReleaseID,
-		SelectionPolicySHA256:    openaiObs.SelectionPolicySHA256,
-		SelectionHeadGeneration:  int64PtrIf(openaiObs.SelectionHeadGeneration > 0, openaiObs.SelectionHeadGeneration),
-		SelectionTrace:           openaiObs.SelectionTrace,
-		SidecarSchemaVersion:     openaiObs.SidecarSchemaVersion,
-		TrainingAllowed:          openaiObs.TrainingAllowed,
-		CaptureMode:              openaiObs.CaptureMode,
-		DebugRef:                 openaiObs.DebugRef,
-		TTFTMs:                   openaiObs.TTFTMs,
-		CacheCreationTokens:      cacheTokenPtr(usage.cacheCreation),
-		CacheCreation1hTokens:    cacheCreation1hPtr(usage.cacheCreation, usage.usageMods.CacheCreation1h),
-		CacheReadTokens:          cacheTokenPtr(usage.cacheRead),
-		Speed:                    string(t.extractor.Speed()),
-		InferenceGeo:             string(t.extractor.InferenceGeo()),
-		ReasoningTokens:          cacheTokenPtr(t.extractor.ReasoningTokens()),
-		DeviceID:                 t.facts.Client.DeviceID,
-		SessionID:                t.facts.Client.SessionID,
-		RouterUserID:             auth.UserIDFrom(ctx),
-		ClientApp:                t.facts.Client.TelemetryClientApp(),
-		TurnType:                 string(t.routeRes.TurnType),
-		RolloutID:                openaiObs.RolloutID,
-		UpstreamFinishReason:     stringPtrOrEmpty(t.respSummary.UpstreamFinishReason),
-		StopReason:               stringPtrOrEmpty(t.respSummary.StopReason),
-		ToolUseBlocks:            int32PtrIfKnown(int32(t.respSummary.ToolUseBlocks), t.respSummary.StopReason != ""),
-		InvalidToolArgsBlocks:    int32PtrIfKnown(int32(t.respSummary.InvalidToolArgsBlocks), t.respSummary.StopReason != "" && !t.nativeRespSummary),
-		FailoverUsed:             boolPtrTrue(t.rescue.FailoverUsed),
-		FailoverAttempted:        boolPtrTrue(t.rescue.FailoverAttempted),
-		SessionKey:               t.sessionKey[:],
-		Role:                     t.routeRes.PinRole,
-		FreshDecisionModel:       openaiObs.FreshDecisionModel,
-		FreshCandidateScores:     openaiObs.FreshCandidateScores,
-		PinAgeSec:                int64PtrIf(t.stickyHit && t.pinAgeSec > 0, t.pinAgeSec),
-		ToolResultBytes:          toolResultBytesPtr(t.inboundLastUser, t.tt),
-		UserPrompt:               &t.inboundUserPromptOpenAI,
-		ErrorClass:               classifyTurnError(t.proxyErr, t.respSummary.StopReason, t.respSummary.InvalidToolArgsBlocks),
-		FailureOwner:             turnFailureOwnerAfterFinish(ctx, t.proxyErr, classifyTurnError(t.proxyErr, t.respSummary.StopReason, t.respSummary.InvalidToolArgsBlocks), t.respSummary.UpstreamFinishReason),
-		UnifiedLimitHeaders:      credentials.UnifiedLimitHeadersJSON(ctx),
-		CodexLimitHeaders:        credentials.CodexLimitHeadersJSON(ctx),
+		settlementFire(ctx, s, &telOAI, billable, subscriberSettlement)
 	}
 }
 
