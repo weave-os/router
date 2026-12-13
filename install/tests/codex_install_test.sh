@@ -225,13 +225,32 @@ assert_top_level_setting model gpt-6-astra
 [ ! -e "$home/.codex/.weave-previous-model" ] \
   || fail "uninstall left .weave-previous-model behind"
 
-# Earlier installs kept the default model inside the managed block. If Codex
-# changed that line, reinstall must promote effort to top-level, switch model
-# to weave-auto, and restore the prior model on uninstall.
+# After initial weave-auto rollout, if the user picks a named model in Codex,
+# subsequent reinstalls/updates must preserve that model instead of resetting
+# it back to weave-auto.
+printf 'model = "gpt-6-astra"\n' >"$config"
+run_hosted_install
+assert_top_level_setting model weave-auto
+awk '/^model =/ { print "model = \"gpt-6.3-astra\""; next } { print }' "$config" >"$work/user-picked-model.toml"
+mv "$work/user-picked-model.toml" "$config"
+run_hosted_install
+assert_top_level_setting model gpt-6.3-astra
+grep -qx 'model = "gpt-6-astra"' "$home/.codex/.weave-previous-model" \
+  || fail "re-install overwrote the saved previous model when preserving user pick"
+run_uninstall
+assert_top_level_setting model gpt-6.3-astra
+[ ! -e "$home/.codex/.weave-previous-model" ] \
+  || fail "uninstall left .weave-previous-model behind after preserving user pick"
+
+# Earlier installs kept the default model inside the managed block (and did not
+# set X-Weave-Model-Passthrough). If Codex changed that line, reinstall must
+# promote effort to top-level, switch model to weave-auto, and restore the prior
+# model on uninstall.
 rm -f "$config"
 run_hosted_install
 awk '
   /^model = "weave-auto"$/ { next }
+  { gsub(/"X-Weave-Model-Passthrough" = "1", /, "") }
   /^# >>> weave-router managed/ {
     print
     print "model = \"gpt-6-sol\""
@@ -256,6 +275,7 @@ rm -f "$config"
 run_hosted_install
 awk '
   /^model = "weave-auto"$/ { next }
+  { gsub(/"X-Weave-Model-Passthrough" = "1", /, "") }
   /^# >>> weave-router managed/ { print; print "model = \"weave-auto\""; next }
   /^# <<< weave-router managed/ {
     print
