@@ -127,6 +127,7 @@ func verifyConversationOutcome(t *testing.T, stream bool, mode conversationOutco
 		conversation = `,"conversation":"conv_outcome_fixture"`
 	}
 	body := fmt.Sprintf(`{"model":"gpt-5.6-luna","stream":%t,"input":"one logical turn"%s}`, stream, conversation)
+	require.True(t, gjson.Valid(body))
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", strings.NewReader(body))
 	rec := httptest.NewRecorder()
 	err := svc.ProxyOpenAIResponses(proxyContextWithExternalID(t, "unknown-outcome-fixture"), []byte(body), rec, req)

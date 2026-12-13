@@ -394,7 +394,7 @@ func (c *Client) Proxy(callerCtx context.Context, decision router.Decision, prep
 	case debug:
 		log.Debug("OpenAI upstream stream complete", "bytes_total", body.n)
 	}
-	return conversationAttempt.bodyError(callerCtx, body.readErr, streamErr)
+	return conversationAttempt.bodyError(callerCtx, body.readErr, streamErr, terminalResponseError)
 }
 
 func responsesFailureStatus(failureBody []byte) int {

@@ -3,13 +3,16 @@ package openai
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/providers/httputil"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 
 	"github.com/stretchr/testify/assert"
@@ -84,4 +87,77 @@ func TestConversationOutcomeCallerCancellation(t *testing.T) {
 	err := proxyStoredConversation(t, ctx, NewClient("fixture-only", server.URL))
 	require.ErrorIs(t, err, context.Canceled)
 	require.NotErrorIs(t, err, providers.ErrConversationOutcomeUnknown)
+}
+
+func TestConversationOutcomeDisallowsHTTP1TransportReplay(t *testing.T) {
+	for _, key := range []string{"Idempotency-Key", "X-Idempotency-Key"} {
+		t.Run(key, func(t *testing.T) {
+			fixture := &conversationConnectionFixture{t: t, key: key}
+			server := httptest.NewServer(http.HandlerFunc(fixture.serve))
+			defer server.Close()
+			client := NewClient("fixture-only", server.URL)
+			ctx := context.WithValue(t.Context(), requestcontext.CredentialsContextKey{}, &requestcontext.Credentials{
+				ForwardedClientHeaders: []string{key},
+			})
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/responses", nil)
+			decision := router.Decision{Provider: providers.ProviderOpenAI, Model: "gpt-5"}
+			prep := providers.PreparedRequest{Endpoint: providers.EndpointResponses, Body: []byte(`{"model":"gpt-5","input":"warm connection"}`)}
+			require.NoError(t, client.Proxy(ctx, decision, prep, httptest.NewRecorder(), req))
+			req.Header.Set(key, "fixture-key")
+			prep.Body = []byte(`{"model":"gpt-5","input":"fixture","conversation":"conv_fixture"}`)
+			err := client.Proxy(ctx, decision, prep, httptest.NewRecorder(), req)
+			fixture.mu.Lock()
+			appends := fixture.appends
+			fixture.mu.Unlock()
+			assert.Equal(t, 1, appends)
+			require.ErrorIs(t, err, providers.ErrConversationOutcomeUnknown)
+		})
+	}
+}
+
+type conversationConnectionFixture struct {
+	t              *testing.T
+	key            string
+	mu             sync.Mutex
+	warmConnection string
+	appends        int
+}
+
+func (f *conversationConnectionFixture) serve(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, err := io.Copy(io.Discard, r.Body); err != nil {
+		f.t.Errorf("read fixture request: %v", err)
+	}
+	if f.warmConnection == "" {
+		f.warmConnection = r.RemoteAddr
+	} else {
+		assert.Equal(f.t, "fixture-key", r.Header.Get(f.key))
+		f.appends++
+		if f.appends == 1 {
+			assert.Equal(f.t, f.warmConnection, r.RemoteAddr)
+			panic(http.ErrAbortHandler)
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = io.WriteString(w, `{"status":"completed","output":[]}`)
+}
+
+func TestConversationOutcomePreservesExplicitSSETerminalOnReadReset(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Content-Length", "4096")
+		_, _ = io.WriteString(w, "event: response.failed\ndata: "+`{"type":"response.failed","response":{"status":"failed","error":{"code":"context_length_exceeded"}}}`+"\n\n")
+		if err := http.NewResponseController(w).Flush(); err != nil {
+			t.Errorf("flush explicit terminal: %v", err)
+		}
+		panic(http.ErrAbortHandler)
+	}))
+	defer server.Close()
+	err := proxyStoredConversation(t, t.Context(), NewClient("fixture-only", server.URL))
+	require.NotErrorIs(t, err, providers.ErrConversationOutcomeUnknown)
+	var upstream *providers.UpstreamErrorResponse
+	require.ErrorAs(t, err, &upstream)
+	require.Equal(t, http.StatusBadRequest, upstream.Status)
+	require.Contains(t, string(upstream.Body), "context_length_exceeded")
 }

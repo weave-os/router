@@ -104,7 +104,7 @@ func (p *chatResponsesPrelude) wrapResponsesNotice(ctx context.Context, d chatRe
 		return nil
 	}
 	var noticeErr error
-	rw.WrapInner(func(inner http.ResponseWriter) http.ResponseWriter {
+	rw.WrapInnerForNotices(func(inner http.ResponseWriter) http.ResponseWriter {
 		p.responsesPreludeBuf = newPreludeBuffer(inner)
 		preludeNotice := d.notice
 		if initialNativeResponses && !d.firstRouted && !requestcontext.SupportsResponsesTerminalSurfaces(d.facts.Client.ClientApp) {

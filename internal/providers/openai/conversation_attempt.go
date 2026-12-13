@@ -26,6 +26,9 @@ func newConversationAwareRequest(ctx context.Context, url string, endpoint provi
 		})
 	}
 	req, err := newInferenceRequest(ctx, url, body)
+	if err == nil && attempt != nil {
+		req.GetBody = nil
+	}
 	return req, attempt, err
 }
 
@@ -47,12 +50,15 @@ func (a *conversationAttempt) headersError(ctx context.Context, err error) error
 	return providers.ConversationOutcomeUnknown(err)
 }
 
-func (a *conversationAttempt) bodyError(ctx context.Context, readErr, err error) error {
+func (a *conversationAttempt) bodyError(ctx context.Context, readErr, err, terminalErr error) error {
 	if a == nil || err == nil || readErr == nil || errors.Is(readErr, io.EOF) || ctx.Err() != nil {
 		return err
 	}
 	if errors.Is(err, readErr) || errors.Is(err, httputil.ErrUpstreamIdleTimeout) ||
 		errors.Is(err, httputil.ErrUpstreamOutputStall) || errors.Is(err, httputil.ErrUpstreamSlowThroughput) {
+		if terminalErr != nil {
+			return terminalErr
+		}
 		return providers.ConversationOutcomeUnknown(err)
 	}
 	return err

@@ -88,7 +88,7 @@ func (s *Service) ProxyOpenAIResponses(ctx context.Context, body []byte, w http.
 	deferredLog.requestBody = body
 	proxyErr := s.ProxyOpenAIChatCompletion(ctx, chatBody, wrapper, r)
 	if proxyErr != nil {
-		if finErr := finalizeResponsesFailure(ctx, w, wrapper, chatBody, proxyErr); finErr != nil {
+		if finErr := finalizeResponsesFailure(ctx, wrapper, chatBody, proxyErr); finErr != nil {
 			observability.FromContext(ctx).Error("Failed to finalize Responses error stream", "err", finErr)
 		}
 		if deferredLog.escalation != nil {
@@ -105,10 +105,10 @@ func (s *Service) ProxyOpenAIResponses(ctx context.Context, body []byte, w http.
 	return finErr
 }
 
-func finalizeResponsesFailure(ctx context.Context, w http.ResponseWriter, wrapper *translate.ResponsesWriter, chatBody []byte, err error) error {
+func finalizeResponsesFailure(ctx context.Context, wrapper *translate.ResponsesWriter, chatBody []byte, err error) error {
 	if errors.Is(err, providers.ErrConversationOutcomeUnknown) {
 		observability.FromContext(ctx).Warn("Upstream conversation outcome unknown", "error_code", providers.ConversationOutcomeUnknownCode)
-		return finalizeConversationOutcome(w, wrapper, err)
+		return finalizeConversationOutcome(wrapper, err)
 	}
 	if msg := TerminalErrorMessage(err); msg != upstreamCallFailedMessage {
 		wrapper.SetUpstreamFailureMessage(msg)
@@ -119,8 +119,8 @@ func finalizeResponsesFailure(ctx context.Context, w http.ResponseWriter, wrappe
 	return wrapper.FinalizeError(err)
 }
 
-func finalizeConversationOutcome(w http.ResponseWriter, wrapper *translate.ResponsesWriter, err error) error {
-	return wrapper.FinalizeNativeFailure(providers.ConversationOutcomeUnknownCode, providers.ConversationOutcomeUnknownMessage, func() {
+func finalizeConversationOutcome(wrapper *translate.ResponsesWriter, err error) error {
+	return wrapper.FinalizeNativeFailure(providers.ConversationOutcomeUnknownCode, providers.ConversationOutcomeUnknownMessage, func(w http.ResponseWriter) {
 		for _, key := range []string{"Content-Type", "Content-Length", "Content-Encoding"} {
 			w.Header().Del(key)
 		}
