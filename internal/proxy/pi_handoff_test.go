@@ -20,6 +20,7 @@ import (
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/escalation"
 	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/translate"
@@ -263,7 +264,8 @@ func TestPiHandoffRestoresOrdinalTailShadow(t *testing.T) {
 	claims.Route.PinModel = "claude-sonnet-4-6"
 	claims.Route.PinPolicyGroup = "medium"
 	claims.Route.Fresh = router.Decision{
-		Model: "claude-opus-4-8",
+		Model:  "claude-opus-4-8",
+		Reason: "hmm_policy_upgrade",
 		Metadata: &router.RoutingMetadata{
 			PolicyGroup:              "high",
 			ClassifierPredictedLabel: "high",
@@ -281,4 +283,9 @@ func TestPiHandoffRestoresOrdinalTailShadow(t *testing.T) {
 	require.Equal(t, "medium", shadow.PinPolicyGroup)
 	require.Equal(t, "high", shadow.CandidatePolicyGroup)
 	require.InDelta(t, 0.70, shadow.UpperTailProb, 1e-12)
+
+	claims.Route.Fresh.Metadata.Escalation = &escalation.Decision{Constrained: true}
+	floorResumed, err := svc.resumeHandoff(parsed, router.StrategyFromContext(parsed), env, req, false)
+	require.NoError(t, err)
+	require.False(t, floorResumed.OrdinalTailShadow().Computed)
 }
