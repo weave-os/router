@@ -27,6 +27,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          FALLBACK_BASE_REF: ${{ github.event.merge_group.base_ref || github.base_ref || 'main' }}
         run: |
           # Ask the API rather than trusting the event payload: a stacked PR is
           # retargeted at its parent branch after creation, and the payload can
@@ -37,7 +38,7 @@ jobs:
             BASE_REF=""
           fi
           if [ -z "$BASE_REF" ]; then
-            BASE_REF="${{ github.event.merge_group.base_ref || github.base_ref || 'main' }}"
+            BASE_REF="$FALLBACK_BASE_REF"
           fi
           BASE_REF="${BASE_REF#refs/heads/}"
           if ! git fetch origin "${BASE_REF}:refs/remotes/origin/${BASE_REF}"; then
@@ -84,6 +85,8 @@ jobs:
           fi
 
       - name: Check migration format and ordering
+        env:
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -o pipefail
 
@@ -131,12 +134,12 @@ jobs:
           done
           echo "  All migrations have both .up.sql and .down.sql"
 
-          # Check 3: Single migration per PR
+          # Check 3: Single migration per PR (merge_group may batch multiple valid PRs)
           echo ""
           echo "Checking for single migration..."
           UNIQUE_NUMBERS=$(echo "$CHANGED_MIGRATIONS" | xargs -n1 basename | grep -oE '^[0-9]{4}' | sort -u)
           NUM_COUNT=$(echo "$UNIQUE_NUMBERS" | wc -l | tr -d ' ')
-          if [ "$NUM_COUNT" -gt 1 ]; then
+          if [ "$EVENT_NAME" = "pull_request" ] && [ "$NUM_COUNT" -gt 1 ]; then
             echo "::error::Multiple migrations found ($NUM_COUNT different sequence numbers)"
             echo "  Only one new migration per PR. Numbers found:"
             echo "$UNIQUE_NUMBERS"
@@ -144,28 +147,29 @@ jobs:
           fi
           echo "  Single migration check passed"
 
-          # Check 4: New migration has the highest sequence number
+          # Check 4: New migration(s) have higher sequence numbers than all existing migrations
           echo ""
           echo "Checking sequence ordering..."
-          NEW_NUM=$(echo "$UNIQUE_NUMBERS" | head -1)
           ALL_MIGRATIONS=$(ls db/migrations/*.sql 2>/dev/null | sort || true)
           FAILED=false
-          for file in $ALL_MIGRATIONS; do
-            if echo "$CHANGED_MIGRATIONS" | grep -q "$file"; then
-              continue
-            fi
-            EXISTING_NUM=$(basename "$file" | grep -oE '^[0-9]{4}' || true)
-            if [ -n "$EXISTING_NUM" ] && [ "$EXISTING_NUM" -ge "$NEW_NUM" ]; then
-              echo "::error::Existing migration has same or higher number:"
-              echo "  Existing: $file ($EXISTING_NUM)"
-              echo "  New:      $NEW_NUM"
-              FAILED=true
-            fi
+          for NEW_NUM in $UNIQUE_NUMBERS; do
+            for file in $ALL_MIGRATIONS; do
+              if echo "$CHANGED_MIGRATIONS" | grep -q "$file"; then
+                continue
+              fi
+              EXISTING_NUM=$(basename "$file" | grep -oE '^[0-9]{4}' || true)
+              if [ -n "$EXISTING_NUM" ] && [ "$EXISTING_NUM" -ge "$NEW_NUM" ]; then
+                echo "::error::Existing migration has same or higher number:"
+                echo "  Existing: $file ($EXISTING_NUM)"
+                echo "  New:      $NEW_NUM"
+                FAILED=true
+              fi
+            done
           done
           if [ "$FAILED" = true ]; then
             exit 1
           fi
-          echo "  New migration ($NEW_NUM) has the highest sequence number"
+          echo "  New migration(s) have higher sequence numbers than existing migrations"
 
           # Check 5: Transaction wrapping (BEGIN/COMMIT)
           echo ""
