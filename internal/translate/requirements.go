@@ -18,6 +18,7 @@ func (e *RequestEnvelope) TranslationRequirements(endpoint router.TranslationEnd
 	switch e.format {
 	case FormatAnthropic:
 		req.SourceFormat = router.WireFormatAnthropic
+		req.RestrictedToolCallers = anthropicRestrictedToolCallers(e.body)
 		req.ReasoningReplay = gjson.GetBytes(e.body, "thinking").Exists() || hasContentType(e.body, "thinking")
 		req.ReasoningSignature = gjson.GetBytes(e.body, "messages.#(content.#.signature!=\"\")").Exists()
 		req.PromptCacheControl = containsKey(e.body, "cache_control")
