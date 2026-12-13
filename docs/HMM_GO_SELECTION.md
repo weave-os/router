@@ -236,9 +236,10 @@ computable turn, including same-model stays that capture hidden upper-tail stays
 `candidate_lower_tail_prob = P(Y <= candidate_band)` only when the candidate band
 sits strictly below the pin; the band labels `pin_policy_group`,
 `candidate_policy_group`, `classifier_predicted_label`; and
-`classifier_candidate_group_mismatch`. That flag fires whenever the classifier's
-predicted band differs from the candidate band the gate actually inspected
-(`classifier_predicted_label != candidate_policy_group`). A roster fallback is
+`classifier_candidate_group_mismatch`. That flag fires whenever both
+`classifier_predicted_label` and `candidate_policy_group` normalize to known
+bands and differ (`classifier_predicted_label != candidate_policy_group`); if
+either label is missing or unrecognized, the flag stays `false`. A roster fallback is
 one cause: the unreachable argmax band is inspected instead of the band actually
 selected. An organization override that rewrites the candidate band after
 classification is another, since `ChosenScore` still reads the pre-override
@@ -301,7 +302,8 @@ rate.
 
 Then compare both disagreement directions (tail gate upgrades where live max-p
 held, and tail gate holds where live max-p upgraded) against request-linked
-`router.router_feedback.suggested_label` and downstream session outcomes
+`router.router_feedback.suggested_label` above the served band
+(`source IN ('user', 'auto')`) and downstream session outcomes
 (escalation-floor firing within `N = 5` turns, downgrade-then-re-upgrade churn
 within the session, and net billed session cost after the turn).
 

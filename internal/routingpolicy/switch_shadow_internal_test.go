@@ -254,6 +254,39 @@ func TestLogSwitchShadowRecordsOrdinalTailProbabilities(t *testing.T) {
 	assert.Equal(t, string(catalog.ModelIDClaudeOpus48), line["served_model"])
 }
 
+func TestLogSwitchShadowRecordsDowngradeLowerTailAndGroupMismatch(t *testing.T) {
+	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	var logs bytes.Buffer
+	ctx := observability.WithLogger(context.Background(), slog.New(slog.NewJSONHandler(&logs, nil)))
+	stayPin := sessionpin.Pin{
+		Model: string(catalog.ModelIDClaudeOpus48), Provider: providers.ProviderAnthropic,
+		LastServedModel: string(catalog.ModelIDClaudeOpus48), LastTurnEndedAt: now.Add(-20 * time.Second),
+	}
+	gate := continuity.CostGateInput{
+		Fresh: router.Decision{Model: string(catalog.ModelIDClaudeSonnet46), Metadata: &router.RoutingMetadata{
+			PolicyGroup:              "medium",
+			ClassifierPredictedLabel: "low",
+			ClassifierProbabilities:  map[string]float64{"low": 0.40, "medium": 0.35, "high": 0.20, "maximum": 0.05},
+		}},
+		EstimatedInputTokens: 20_000,
+	}
+	res := TurnRoute{Decision: router.Decision{Model: string(catalog.ModelIDClaudeSonnet46)}}
+
+	logSwitchShadow(ctx, switchShadowTurn{StayPin: stayPin, PinPolicyGroup: "high", Gate: gate, Now: now}, res)
+
+	var line map[string]any
+	require.NoError(t, json.Unmarshal(logs.Bytes(), &line))
+	assert.Equal(t, true, line["ordinal_tail_computed"])
+	assert.Equal(t, "high", line["pin_policy_group"])
+	assert.Equal(t, "medium", line["candidate_policy_group"])
+	assert.Equal(t, "low", line["classifier_predicted_label"])
+	assert.Equal(t, true, line["classifier_candidate_group_mismatch"])
+	assert.InDelta(t, 0.05, line["upper_tail_prob"], 1e-12)
+	assert.Equal(t, true, line["candidate_lower_tail_computed"])
+	assert.InDelta(t, 0.75, line["candidate_lower_tail_prob"], 1e-12)
+	assert.Equal(t, string(catalog.ModelIDClaudeSonnet46), line["served_model"])
+}
+
 func TestLogSwitchShadowMarksOrdinalTailUncomputedWhenMetadataMissing(t *testing.T) {
 	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 	cases := []struct {
