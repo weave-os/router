@@ -1,6 +1,7 @@
 package routingpolicy
 
 import (
+	"encoding/json"
 	"math"
 	"strings"
 
@@ -120,21 +121,31 @@ func ComputeOrdinalTailShadow(stayPinModel, pinPolicyGroup string, fresh router.
 	}
 }
 
-func appendOrdinalTailLogFields(fields []any, tail OrdinalTailShadow) []any {
-	fields = append(fields, "ordinal_tail_computed", tail.Computed)
-	if !tail.Computed {
-		return fields
+type ordinalTailShadowJSON struct {
+	PinPolicyGroup                   string   `json:"pin_policy_group"`
+	CandidatePolicyGroup             string   `json:"candidate_policy_group"`
+	ClassifierPredictedLabel         string   `json:"classifier_predicted_label"`
+	ClassifierCandidateGroupMismatch bool     `json:"classifier_candidate_group_mismatch"`
+	UpperTailProb                    float64  `json:"upper_tail_prob"`
+	CandidateLowerTailComputed       bool     `json:"candidate_lower_tail_computed"`
+	CandidateLowerTailProb           *float64 `json:"candidate_lower_tail_prob,omitempty"`
+}
+
+func (s OrdinalTailShadow) JSONBytes() ([]byte, error) {
+	if !s.Computed {
+		return nil, nil
 	}
-	fields = append(fields,
-		"pin_policy_group", tail.PinPolicyGroup,
-		"candidate_policy_group", tail.CandidatePolicyGroup,
-		"classifier_predicted_label", tail.ClassifierPredictedLabel,
-		"classifier_candidate_group_mismatch", tail.ClassifierCandidateGroupMismatch,
-		"upper_tail_prob", tail.UpperTailProb,
-		"candidate_lower_tail_computed", tail.LowerTailComputed,
-	)
-	if tail.LowerTailComputed {
-		fields = append(fields, "candidate_lower_tail_prob", tail.CandidateLowerTailProb)
+	payload := ordinalTailShadowJSON{
+		PinPolicyGroup:                   s.PinPolicyGroup,
+		CandidatePolicyGroup:             s.CandidatePolicyGroup,
+		ClassifierPredictedLabel:         s.ClassifierPredictedLabel,
+		ClassifierCandidateGroupMismatch: s.ClassifierCandidateGroupMismatch,
+		UpperTailProb:                    s.UpperTailProb,
+		CandidateLowerTailComputed:       s.LowerTailComputed,
 	}
-	return fields
+	if s.LowerTailComputed {
+		lower := s.CandidateLowerTailProb
+		payload.CandidateLowerTailProb = &lower
+	}
+	return json.Marshal(payload)
 }

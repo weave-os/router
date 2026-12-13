@@ -1,6 +1,7 @@
 package routingpolicy
 
 import (
+	"encoding/json"
 	"math"
 	"testing"
 
@@ -103,4 +104,55 @@ func TestComputeOrdinalTailShadowInvariants(t *testing.T) {
 		rank := escalation.Rank(group)
 		assert.InDelta(t, 1.0, sumTailUpTo(massByRank, rank)+sumTailAbove(massByRank, rank), 1e-12)
 	}
+}
+
+func TestOrdinalTailShadowJSONBytes(t *testing.T) {
+	t.Run("uncomputed returns nil", func(t *testing.T) {
+		raw, err := (OrdinalTailShadow{}).JSONBytes()
+		require.NoError(t, err)
+		assert.Nil(t, raw)
+	})
+
+	t.Run("upgrade omits lower tail probability", func(t *testing.T) {
+		shadow := ComputeOrdinalTailShadow(ordinalPinModel(), "medium", ordinalFresh("high", "high", probs(0.05, 0.25, 0.45, 0.25)))
+		raw, err := shadow.JSONBytes()
+		require.NoError(t, err)
+		var decoded map[string]any
+		require.NoError(t, json.Unmarshal(raw, &decoded))
+		assert.Equal(t, "medium", decoded["pin_policy_group"])
+		assert.Equal(t, "high", decoded["candidate_policy_group"])
+		assert.Equal(t, "high", decoded["classifier_predicted_label"])
+		assert.Equal(t, false, decoded["classifier_candidate_group_mismatch"])
+		assert.InDelta(t, 0.70, decoded["upper_tail_prob"], 1e-12)
+		assert.Equal(t, false, decoded["candidate_lower_tail_computed"])
+		_, hasLower := decoded["candidate_lower_tail_prob"]
+		assert.False(t, hasLower)
+	})
+
+	t.Run("downgrade preserves lower tail and mismatch", func(t *testing.T) {
+		shadow := ComputeOrdinalTailShadow(ordinalPinModel(), "high", ordinalFresh("medium", "low", probs(0.40, 0.35, 0.20, 0.05)))
+		raw, err := shadow.JSONBytes()
+		require.NoError(t, err)
+		var decoded map[string]any
+		require.NoError(t, json.Unmarshal(raw, &decoded))
+		assert.Equal(t, "high", decoded["pin_policy_group"])
+		assert.Equal(t, "medium", decoded["candidate_policy_group"])
+		assert.Equal(t, "low", decoded["classifier_predicted_label"])
+		assert.Equal(t, true, decoded["classifier_candidate_group_mismatch"])
+		assert.InDelta(t, 0.05, decoded["upper_tail_prob"], 1e-12)
+		assert.Equal(t, true, decoded["candidate_lower_tail_computed"])
+		assert.InDelta(t, 0.75, decoded["candidate_lower_tail_prob"], 1e-12)
+	})
+
+	t.Run("downgrade preserves zero lower tail", func(t *testing.T) {
+		shadow := ComputeOrdinalTailShadow(ordinalPinModel(), "high", ordinalFresh("low", "high", probs(0.0, 0.10, 0.80, 0.10)))
+		raw, err := shadow.JSONBytes()
+		require.NoError(t, err)
+		var decoded map[string]any
+		require.NoError(t, json.Unmarshal(raw, &decoded))
+		assert.Equal(t, true, decoded["candidate_lower_tail_computed"])
+		lower, hasLower := decoded["candidate_lower_tail_prob"]
+		require.True(t, hasLower)
+		assert.InDelta(t, 0.0, lower, 1e-12)
+	})
 }

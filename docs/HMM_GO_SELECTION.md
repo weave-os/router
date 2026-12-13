@@ -230,8 +230,9 @@ Under asymmetric ordinal loss (`L_under` for serving below the needed band,
 `L_over` for serving above it) and an amortized switch cost `E_switch / H`, the
 Bayes rule depends on cumulative tail mass rather than `max p`: upgrade when
 `P(Y > k) >= (L_over + E_switch/H) / (L_over + L_under)`, and downgrade when the
-symmetric lower-tail bound clears. The `router.switch_shadow` log now carries
-that sufficient statistic directly: `upper_tail_prob = P(Y > pin_band)` on every
+symmetric lower-tail bound clears. Postgres request telemetry now persists that
+sufficient statistic on `router.model_router_request_telemetry.ordinal_tail_shadow`
+(`jsonb`, `NULL` when uncomputed): `upper_tail_prob = P(Y > pin_band)` on every
 computable turn, including same-model stays that capture hidden upper-tail stays;
 `candidate_lower_tail_prob = P(Y <= candidate_band)` only when the candidate band
 sits strictly below the pin; the band labels `pin_policy_group`,
@@ -243,7 +244,7 @@ either label is missing or unrecognized, the flag stays `false`. A roster fallba
 one cause: the unreachable argmax band is inspected instead of the band actually
 selected. An organization override that rewrites the candidate band after
 classification is another, since `ChosenScore` still reads the pre-override
-argmax. Logging the candidate lower tail beside the mismatch flag exposes that
+argmax. Recording the candidate lower tail beside the mismatch flag exposes that
 gap in both cases.
 
 ### Calibration and taxonomy caveats
@@ -258,22 +259,23 @@ booleans at `0.50`), which lets an operator evaluate a rate-matched threshold
 normalizes to `low` for compatibility (matching `hmm.isToolExecutionResult`),
 though it historically marked a tool-execution phase rather than pure difficulty;
 `"fast"` also maps to `low` and `"balanced"` to `medium`. Unknown labels fail
-closed (`ordinal_tail_computed=false`), as do probabilities that are non-finite,
+closed (`ordinal_tail_shadow IS NULL`), as do probabilities that are non-finite,
 negative, above one, sum away from the simplex by more than `1e-5`, or carry an
 unrecognized label key. Nothing is silently dropped.
 
 ### Isolation boundary
 
-These fields are computed only inside `internal/routingpolicy`
-(`logSwitchShadow`) and written only to the `router.switch_shadow` observability
-log. No serving path reads them, so removing the call would change only the log
-line. Every existing `router.switch_shadow` key and value is unchanged.
+These fields are computed inside `internal/routingpolicy` (`serveCostGate`) and
+persisted only to `router.model_router_request_telemetry.ordinal_tail_shadow`.
+No serving path reads them, so removing the computation changes only that
+telemetry column. Every existing `router.switch_shadow` key and value is unchanged.
 
 ### Experiment hygiene
 
 - **Owner:** Router HMM selection / routing-policy maintainers.
-- **Evaluation and promotion:** collect at least 7 days of `router.switch_shadow`
-  logs with `ordinal_tail_computed = true` and `turn_type = 'main_loop'`. Check
+- **Evaluation and promotion:** collect at least 7 days of
+  `router.model_router_request_telemetry` rows with
+  `ordinal_tail_shadow IS NOT NULL` and `turn_type = 'main_loop'`. Check
   cumulative-tail calibration against `router.router_feedback.suggested_label`,
   compute the rate-matched quantile threshold `t*` that matches live
   upgrade/downgrade volume, and compare downstream outcomes on the discordant
@@ -293,7 +295,7 @@ Measure the live switch rate from the served decision relative to the incumbent
 which describe the shadow gate's own verdict rather than what serving did. Hold
 the other gate conditions fixed so the comparison isolates the tail statistic.
 Within each eligible cohort (for example by `pin_tier`, `turn_type = 'main_loop'`,
-and `ordinal_tail_computed`), set separate upgrade and downgrade rate-matched
+and `ordinal_tail_shadow IS NOT NULL`), set separate upgrade and downgrade rate-matched
 thresholds `t*`: the tail-probability value whose upgrade (or downgrade) rate
 matches the live volume in that cohort, so tail gating reproduces observed switch
 volume before any policy change. Report any residual tie mismatch when a cohort

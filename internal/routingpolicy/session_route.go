@@ -168,7 +168,8 @@ func (t SessionTurn) serveCostGate(ctx context.Context, res *TurnRoute) TurnRout
 	}
 	shadowStayPin, _ := t.Ports.CostGate.StayPin(t.Settings.CostGate, t.Request, activePin, t.SwitchHistory, t.Now())
 	pinPolicyGroup := t.Ports.Facts.PinStateOf(shadowStayPin).PolicyGroup
-	logSwitchShadow(ctx, switchShadowTurn{StayPin: shadowStayPin, PinPolicyGroup: pinPolicyGroup, Gate: gateInput, Served: served, Now: t.Now()}, *res)
+	res.SetOrdinalTailShadow(ComputeOrdinalTailShadow(shadowStayPin.Model, pinPolicyGroup, gateInput.Fresh))
+	logSwitchShadow(ctx, switchShadowTurn{StayPin: shadowStayPin, Gate: gateInput, Served: served, Now: t.Now()}, *res)
 	return *res
 }
 
