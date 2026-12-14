@@ -856,6 +856,18 @@ strip_weave_codex_hooks() {
   rm -f "$tmp" 2>/dev/null || true
 }
 
+# codex_has_features_table reports whether config.toml declares a [features]
+# table. TOML allows whitespace inside the brackets and a trailing comment,
+# and an editor on Windows saves CRLF; an exact `[features]` match misses all
+# three, and the installer then adds `features.hooks` as a dotted key beside
+# the user's table, which TOML rejects as a second definition of `features`.
+codex_has_features_table() {
+  awk '
+    /^[[:space:]]*\[[[:space:]]*features[[:space:]]*\][[:space:]]*(#.*)?\r?$/ { found=1; exit }
+    END { exit(found ? 0 : 1) }
+  ' "$1"
+}
+
 # codex_existing_option finds a Codex setting before the managed block is
 # replaced. Codex can save a selection inside our old block or immediately
 # after it, where TOML incorrectly scopes it to the preceding table.
@@ -883,6 +895,46 @@ codex_existing_option() {
       else if (misplaced != "") print "S" misplaced
       else if (managed != "") print "B" managed
     }
+  ' "$config_file"
+}
+
+# codex_passthrough_installed reports whether config.toml already carries
+# X-Weave-Model-Passthrough under [model_providers.weave], i.e. this install
+# has already been through the Weave Auto rollout. Uses Python's stdlib tomllib
+# when available so all valid TOML table/key quoting forms work, falling back
+# to AWK on hosts without Python 3.11+.
+codex_passthrough_installed() {
+  local config_file="$1"
+  [ -f "$config_file" ] || return 1
+  local py_bin
+  py_bin="$(command -v python3 2>/dev/null || true)"
+  if [ -n "$py_bin" ] && { [ "$(uname -s)" != "Darwin" ] || [ "$py_bin" != "/usr/bin/python3" ] || xcode-select -p >/dev/null 2>&1; }; then
+    local py_status=0
+    "$py_bin" -I - "$config_file" <<'PY' 2>/dev/null || py_status=$?
+import sys
+try:
+    import tomllib
+except ImportError:
+    sys.exit(2)
+try:
+    with open(sys.argv[1], "rb") as f:
+        config = tomllib.load(f)
+except Exception:
+    sys.exit(2)
+headers = ((config.get("model_providers") or {}).get("weave") or {}).get("http_headers") or {}
+sys.exit(0 if headers.get("X-Weave-Model-Passthrough") == "1" else 1)
+PY
+    if [ "$py_status" -eq 0 ] || [ "$py_status" -eq 1 ]; then
+      return "$py_status"
+    fi
+  fi
+  awk '
+    /^[[:space:]]*\[/ {
+      in_weave = ($0 ~ /^[[:space:]]*\[[[:space:]]*["'\'']?model_providers["'\'']?[[:space:]]*\.[[:space:]]*["'\'']?weave["'\'']?([[:space:]]*\.[[:space:]]*["'\'']?http_headers["'\'']?)?[[:space:]]*\][[:space:]]*(#.*)?\r?$/)
+      next
+    }
+    in_weave && /["'\'']?X-Weave-Model-Passthrough["'\'']?[[:space:]]*=[[:space:]]*["'\'']1["'\'']/ { found = 1; exit }
+    END { exit(found ? 0 : 1) }
   ' "$config_file"
 }
 
@@ -959,7 +1011,7 @@ write_codex_config() {
   # Tag the client so telemetry can attribute traffic to Codex vs other CLIs
   # that share the same router key. The router otherwise has to guess from
   # User-Agent.
-  headers_parts="${headers_parts}, \"X-App\" = \"codex\", \"X-Weave-Codex-Native-Model-Pin\" = \"1\", \"X-Weave-Codex-Model-Catalog\" = \"1\""
+  headers_parts="${headers_parts}, \"X-App\" = \"codex\", \"X-Weave-Model-Passthrough\" = \"1\", \"X-Weave-Codex-Native-Model-Pin\" = \"1\", \"X-Weave-Codex-Model-Catalog\" = \"1\""
   # No strategy header: pinning one here freezes installed clients on whatever
   # policy was current at install time, so a deployment-default change never
   # reaches them. Every endpoint, hosted or self-hosted, uses its own default.
@@ -987,13 +1039,20 @@ write_codex_config() {
       fi
     fi
   elif [ -n "$existing_model_line" ] && ! printf '%s\n' "$existing_model_line" | grep -Eq '^[[:space:]]*model[[:space:]]*=[[:space:]]*["'"'"']weave-auto["'"'"'][[:space:]]*(#.*)?$'; then
-    prev_model_file="$(dirname "$config_file")/.weave-previous-model"
-    refuse_if_symlink "$prev_model_file"
-    if [ ! -f "$prev_model_file" ]; then
-      prev_tmp="$(mktemp "$prev_model_file.XXXXXX")"
-      printf '%s\n' "$existing_model_line" >"$prev_tmp"
-      chmod 600 "$prev_tmp"
-      mv "$prev_tmp" "$prev_model_file"
+    if codex_passthrough_installed "$config_file"; then
+      case "${saved_option:0:1}" in
+        T) codex_model_line=""; strip_top_model=0 ;;
+        S|B) codex_model_line="$existing_model_line" ;;
+      esac
+    else
+      prev_model_file="$(dirname "$config_file")/.weave-previous-model"
+      refuse_if_symlink "$prev_model_file"
+      if [ ! -f "$prev_model_file" ]; then
+        prev_tmp="$(mktemp "$prev_model_file.XXXXXX")"
+        printf '%s\n' "$existing_model_line" >"$prev_tmp"
+        chmod 600 "$prev_tmp"
+        mv "$prev_tmp" "$prev_model_file"
+      fi
     fi
   fi
   saved_option="$(codex_existing_option "$config_file" model_reasoning_effort)"
@@ -1007,7 +1066,7 @@ write_codex_config() {
   if [ -f "$config_file" ]; then
     if awk '
       !in_section && /^[[:space:]]*hooks[[:space:]]*=/ { conflict=1 }
-      $0 == "[hooks]" { conflict=1 }
+      /^[[:space:]]*\[[[:space:]]*hooks[[:space:]]*\][[:space:]]*(#.*)?\r?$/ { conflict=1 }
       /^[[:space:]]*\[/ { in_section=1 }
       END { exit(conflict ? 0 : 1) }
     ' "$config_file"; then
@@ -1015,7 +1074,7 @@ write_codex_config() {
       hook_feature_line=""
     fi
   fi
-  if [ -f "$config_file" ] && grep -q '^\[features\]$' "$config_file"; then
+  if [ -f "$config_file" ] && codex_has_features_table "$config_file"; then
     hook_feature_line=""
   fi
   if [ "${WEAVE_CAPTURE_LLM_CLASSIFIER:-}" = "1" ] && [ "$codex_hooks_enabled" != "true" ]; then
@@ -1240,15 +1299,15 @@ EOF
   # If the user already has a [features] table, place our managed hook
   # setting in that table instead of using a duplicate dotted key. Preserve an
   # explicit user setting and mark only the line this installer owns.
-  if grep -q '^\[features\]$' "$config_file"; then
+  if codex_has_features_table "$config_file"; then
     if ! awk '
-      /^\[features\]$/ { in_features=1; next }
-      /^\[/ { in_features=0 }
+      /^[[:space:]]*\[[[:space:]]*features[[:space:]]*\][[:space:]]*(#.*)?\r?$/ { in_features=1; next }
+      /^[[:space:]]*\[/ { in_features=0 }
       in_features && /^[[:space:]]*hooks[[:space:]]*=/ { found=1 }
       END { exit(found ? 0 : 1) }
     ' "$config_file"; then
       tmp="$(mktemp -t weave-codex-features.XXXXXX)"
-      awk '/^\[features\]$/ && !inserted { print; print "hooks = true # weave-router managed codex hooks"; inserted=1; next } { print }' "$config_file" >"$tmp"
+      awk '/^[[:space:]]*\[[[:space:]]*features[[:space:]]*\][[:space:]]*(#.*)?\r?$/ && !inserted { print; print "hooks = true # weave-router managed codex hooks"; inserted=1; next } { print }' "$config_file" >"$tmp"
       mv "$tmp" "$config_file"
     fi
   fi
@@ -2320,10 +2379,18 @@ if [ "$mode" = "install" ] || [ "$mode" = "update" ] || [ "$mode" = "models" ]; 
 fi
 
 # Every warning below says the client's config will be written anyway, which is
-# true for install/update/toggles and false for `models` — it only reads that
-# config to find the router. Whether the client itself is installed has no
-# bearing on a model-selection call, so skip the check there entirely.
-if [ "$mode" != "models" ]; then
+# true for install/update/toggles and false for the modes that only read that
+# config: `models`, `accounts`, and `login` read it to find the router,
+# `status` reads it to report on the install, and `beta status` only reports
+# which channel is active (`beta on|off` rewrite the base URL, so they keep
+# the warning). Whether the client itself is installed has no bearing on the
+# read-only modes, so skip the check there entirely.
+config_read_only="false"
+case "$mode" in
+  models|status|accounts|login) config_read_only="true" ;;
+  beta) [ "$beta_action" = "status" ] && config_read_only="true" ;;
+esac
+if [ "$config_read_only" != "true" ]; then
 case "$target" in
   claude)
     if ! command -v claude >/dev/null 2>&1; then
@@ -2654,14 +2721,18 @@ elif [ "$target" = "antigravity" ]; then
   # --settings, leaving ~/.gemini/antigravity-cli/settings.json untouched.
   antigravity_dir="$settings_base/.weave/antigravity"
   antigravity_key_file="$antigravity_dir/router_key"
+  antigravity_settings_file="$antigravity_dir/settings.json"
   antigravity_launcher="$settings_base/.weave/bin/agy"
+  antigravity_cmd_launcher="$settings_base/.weave/bin/agy.cmd"
   antigravity_app_launcher="$settings_base/.weave/bin/antigravity-app"
   refuse_if_symlink "$antigravity_app_launcher"
   refuse_if_symlink "$settings_base/.weave"
   refuse_if_symlink "$antigravity_dir"
   refuse_if_symlink "$antigravity_key_file"
+  refuse_if_symlink "$antigravity_settings_file"
   refuse_if_symlink "$(dirname "$antigravity_launcher")"
   refuse_if_symlink "$antigravity_launcher"
+  refuse_if_symlink "$antigravity_cmd_launcher"
   mkdir -p "$antigravity_dir" "$(dirname "$antigravity_launcher")"
 elif [ "$target" = "copilot" ]; then
   # Copilot CLI reads $COPILOT_HOME (default ~/.copilot). --dir is a throwaway
@@ -2919,6 +2990,94 @@ LAUNCHER_EOF
   ok "Antigravity launcher installed at $launcher"
 }
 
+is_windows_bash() {
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+is_managed_antigravity_settings() {
+  local content
+  [ -f "$1" ] || return 1
+  content="$(tr -d ' \t\r\n' <"$1" 2>/dev/null)" || return 1
+  [ "$content" = '{"modelProvider":"gemini"}' ]
+}
+
+# write_antigravity_cmd_launcher writes agy.cmd and a session settings file so
+# PowerShell and CMD users can run agy through the router on Windows.
+write_antigravity_cmd_launcher() {
+  local launcher="$1" settings_file="$2" endpoint="$3" tmp settings_tmp
+  if [ -e "$launcher" ] && ! grep -Fq "$WEAVE_ANTIGRAVITY_LAUNCHER_MARKER" "$launcher" 2>/dev/null; then
+    err "Refusing to overwrite user-owned $launcher."
+    exit 1
+  fi
+  if [ -e "$settings_file" ] && ! is_managed_antigravity_settings "$settings_file"; then
+    err "Refusing to overwrite user-owned $settings_file."
+    exit 1
+  fi
+  settings_tmp="$(mktemp "$(dirname "$settings_file")/.settings.json.XXXXXX")"
+  printf '{"modelProvider":"gemini"}\n' >"$settings_tmp"
+  chmod 600 "$settings_tmp"
+  mv -f "$settings_tmp" "$settings_file"
+  tmp="$(mktemp "$(dirname "$launcher")/.agy.cmd.XXXXXX")"
+  # shellcheck disable=SC2016 # Batch backticks are literal in the generated .cmd file.
+  printf '%s\r\n' \
+    '@echo off' \
+    "rem $WEAVE_ANTIGRAVITY_LAUNCHER_MARKER" \
+    'rem Runs the Antigravity CLI through the Weave Router.' \
+    'rem npx @weave-os/router --uninstall --antigravity removes it.' \
+    'setlocal EnableExtensions DisableDelayedExpansion' \
+    '' \
+    'set "SELF_PATH=%~f0"' \
+    'set "SELF_DIR=%~dp0"' \
+    'for %%I in ("%~dp0..\antigravity") do set "ANTIGRAVITY_DIR=%%~fI"' \
+    'set "KEY_FILE=%ANTIGRAVITY_DIR%\router_key"' \
+    'set "SETTINGS_FILE=%ANTIGRAVITY_DIR%\settings.json"' \
+    "set \"ENDPOINT=$endpoint\"" \
+    'set "REAL_AGY="' \
+    'set "REAL_EXT="' \
+    '' \
+    'set "WHERE_EXE=%SystemRoot%\System32\where.exe"' \
+    'if not exist "%WHERE_EXE%" set "WHERE_EXE=where"' \
+    'set "FINDSTR_EXE=%SystemRoot%\System32\findstr.exe"' \
+    'if not exist "%FINDSTR_EXE%" set "FINDSTR_EXE=findstr"' \
+    'for /f "usebackq delims=" %%I in (`"%WHERE_EXE%" $PATH:agy 2^>nul`) do call :check_candidate "%%~fI" "%%~dpI" "%%~xI"' \
+    'if not defined REAL_AGY (' \
+    '  echo agy: the Antigravity CLI is not on PATH 1>&2' \
+    '  endlocal & exit /b 127' \
+    ')' \
+    '' \
+    'set "GEMINI_API_KEY="' \
+    'if exist "%KEY_FILE%" set /p "GEMINI_API_KEY="<"%KEY_FILE%"' \
+    'set "GOOGLE_GEMINI_BASE_URL=%ENDPOINT%"' \
+    'if /i "%REAL_EXT%"==".cmd" goto :run_batch' \
+    'if /i "%REAL_EXT%"==".bat" goto :run_batch' \
+    '"%REAL_AGY%" --settings "%SETTINGS_FILE%" %*' \
+    'set "EXIT_CODE=%ERRORLEVEL%"' \
+    'endlocal & exit /b %EXIT_CODE%' \
+    '' \
+    ':run_batch' \
+    'call "%REAL_AGY%" --settings "%SETTINGS_FILE%" %*' \
+    'set "EXIT_CODE=%ERRORLEVEL%"' \
+    'endlocal & exit /b %EXIT_CODE%' \
+    '' \
+    ':check_candidate' \
+    'if defined REAL_AGY goto :eof' \
+    'if /i "%~1"=="%SELF_PATH%" goto :eof' \
+    'if /i "%~2"=="%SELF_DIR%" goto :eof' \
+    'if /i not "%~3"==".exe" (' \
+    "  \"%FINDSTR_EXE%\" /c:\"$WEAVE_ANTIGRAVITY_LAUNCHER_MARKER\" \"%~1\" >nul 2>&1" \
+    '  if not errorlevel 1 goto :eof' \
+    ')' \
+    'set "REAL_AGY=%~1"' \
+    'set "REAL_EXT=%~3"' \
+    'goto :eof' >"$tmp"
+  chmod 755 "$tmp"
+  mv -f "$tmp" "$launcher"
+  ok "Windows Antigravity launcher installed at $launcher"
+}
+
 refuse_unowned_antigravity_app_file() {
   if [ -e "$1" ] && ! grep -Fq "$WEAVE_ANTIGRAVITY_APP_MARKER" "$1" 2>/dev/null; then
     err "Refusing to overwrite user-owned $1."
@@ -3012,6 +3171,7 @@ put_antigravity_launcher_first_on_path() {
 antigravity_app_entry_path() {
   case "$(uname -s)" in
     Darwin) printf '%s\n' "$HOME/Library/LaunchAgents/$antigravity_app_launchd_label.plist" ;;
+    MINGW*|MSYS*|CYGWIN*) ;;
     *) printf '%s\n' "${XDG_DATA_HOME:-$HOME/.local/share}/applications/weave-antigravity.desktop" ;;
   esac
 }
@@ -3019,6 +3179,7 @@ antigravity_app_entry_path() {
 install_antigravity_app_entry() {
   local launcher="$1" entry uid attempt=1
   entry="$(antigravity_app_entry_path)"
+  [ -n "$entry" ] || return 0
   case "$(uname -s)" in
     Darwin)
       refuse_if_symlink "$entry"
@@ -5496,7 +5657,9 @@ run_router_status() {
     :
   elif models_api GET "/v1/subscriptions/accounts"; then
     printf '\n'
-    if [ "$(printf '%s' "$models_http_body" | jq 'length')" -eq 0 ]; then
+    if ! command -v jq >/dev/null 2>&1; then
+      printf '  Subscriptions  details unavailable (jq not installed)\n'
+    elif [ "$(printf '%s' "$models_http_body" | jq 'length')" -eq 0 ]; then
       printf '  Subscriptions  none enrolled %s(%s login claude | login codex)%s\n' "$C_DIM" "$npx" "$C_RESET"
     else
       printf '  Subscriptions\n'
@@ -8475,12 +8638,42 @@ fi
 # ---------- antigravity install path (dispatch + exit before the Claude-only writes) ----------
 
 if [ "$target" = "antigravity" ]; then
-  refuse_unowned_antigravity_app_file "$antigravity_app_launcher"
-  if [ -z "$install_dir" ]; then
-    refuse_if_symlink "$(antigravity_app_entry_path)"
-    refuse_unowned_antigravity_app_file "$(antigravity_app_entry_path)"
+  if is_windows_bash; then
+    case "$base_url" in
+      http://*|https://*) ;;
+      *)
+        err "Router URL must be an http:// or https:// URL: $base_url"
+        exit 2
+        ;;
+    esac
+    case "$base_url" in
+      *"'"*|*'"'*|*'&'*|*'|'*|*'<'*|*'>'*|*'%'*|*'^'*|*'!'*|*$'\r'*|*$'\n'*)
+        err "Router URL contains characters unsupported in Windows batch launchers: $base_url"
+        exit 2
+        ;;
+    esac
+    if [ -e "$antigravity_cmd_launcher" ] && ! grep -Fq "$WEAVE_ANTIGRAVITY_LAUNCHER_MARKER" "$antigravity_cmd_launcher" 2>/dev/null; then
+      err "Refusing to overwrite user-owned $antigravity_cmd_launcher."
+      exit 1
+    fi
+    if [ -e "$antigravity_settings_file" ] && ! is_managed_antigravity_settings "$antigravity_settings_file"; then
+      err "Refusing to overwrite user-owned $antigravity_settings_file."
+      exit 1
+    fi
+  else
+    refuse_unowned_antigravity_app_file "$antigravity_app_launcher"
+    if [ -z "$install_dir" ]; then
+      antigravity_app_entry="$(antigravity_app_entry_path)"
+      if [ -n "$antigravity_app_entry" ]; then
+        refuse_if_symlink "$antigravity_app_entry"
+        refuse_unowned_antigravity_app_file "$antigravity_app_entry"
+      fi
+    fi
   fi
   write_antigravity_launcher "$antigravity_launcher" "$antigravity_key_file" "${base_url%/}/antigravity"
+  if is_windows_bash; then
+    write_antigravity_cmd_launcher "$antigravity_cmd_launcher" "$antigravity_settings_file" "${base_url%/}/antigravity"
+  fi
   if [ -n "$api_key" ]; then
     write_antigravity_key "$api_key"
     ok "Router key written to $antigravity_key_file"
@@ -8492,8 +8685,16 @@ if [ "$target" = "antigravity" ]; then
   else
     put_antigravity_launcher_first_on_path
   fi
-  write_antigravity_app_launcher "$antigravity_app_launcher" "$antigravity_key_file" "${base_url%/}/antigravity"
-  [ -n "$install_dir" ] || install_antigravity_app_entry "$antigravity_app_launcher"
+  if is_windows_bash; then
+    antigravity_win_bin="$(dirname "$antigravity_cmd_launcher")"
+    if command -v cygpath >/dev/null 2>&1; then
+      antigravity_win_bin="$(cygpath -w "$antigravity_win_bin" 2>/dev/null || printf '%s' "$antigravity_win_bin")"
+    fi
+    info "For PowerShell/CMD, put $antigravity_win_bin ahead of the Antigravity CLI on your Windows PATH."
+  else
+    write_antigravity_app_launcher "$antigravity_app_launcher" "$antigravity_key_file" "${base_url%/}/antigravity"
+    [ -n "$install_dir" ] || install_antigravity_app_entry "$antigravity_app_launcher"
+  fi
   [ "$mode" = "update" ] || print_uninstall_hint
   exit 0
 fi
@@ -10394,7 +10595,7 @@ write_claude_settings() {
         commit: "Co-Authored-By: Weave Router <router@weaveos.com>",
         pr: "🤖 Generated with [Weave Router](https://router.weaveos.com)"
       }} else {} end) + (if $statusline_install == "true" then {statusLine: { type: "command", command: $sl },
-        hooks: {UserPromptSubmit: [{hooks: [{type: "command", command: ("[ ! -x \"" + $sl + "\" ] || \"" + $sl + "\" --prompt-hook" + $prompt_hook_scope)}]}]}} else {} end)' >"$tmp_patch"
+        hooks: {UserPromptSubmit: [{hooks: [{type: "command", command: ("[ ! -x \"" + $sl + "\" ] || \"" + $sl + "\" --prompt-hook" + $prompt_hook_scope), timeout: 60}]}]}} else {} end)' >"$tmp_patch"
   else
     jq -n --arg attribution "$attribution" --arg url "$base_url" --arg header "$custom_headers" --arg sl "$statusline_path_for_settings" --arg prompt_hook_scope "$prompt_hook_scope" --arg statusline_install "$statusline_install" '{
       env: { ANTHROPIC_BASE_URL: $url, ANTHROPIC_CUSTOM_HEADERS: $header, ENABLE_TOOL_SEARCH: "true" }
@@ -10402,7 +10603,7 @@ write_claude_settings() {
         commit: "Co-Authored-By: Weave Router <router@weaveos.com>",
         pr: "🤖 Generated with [Weave Router](https://router.weaveos.com)"
       }} else {} end) + (if $statusline_install == "true" then {statusLine: { type: "command", command: $sl },
-        hooks: {UserPromptSubmit: [{hooks: [{type: "command", command: ("[ ! -x \"" + $sl + "\" ] || \"" + $sl + "\" --prompt-hook" + $prompt_hook_scope)}]}]}} else {} end)' >"$tmp_patch"
+        hooks: {UserPromptSubmit: [{hooks: [{type: "command", command: ("[ ! -x \"" + $sl + "\" ] || \"" + $sl + "\" --prompt-hook" + $prompt_hook_scope), timeout: 60}]}]}} else {} end)' >"$tmp_patch"
   fi
 
   # Merge with existing settings. Deep-merge env and replace statusLine only

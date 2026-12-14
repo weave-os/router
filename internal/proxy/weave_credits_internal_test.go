@@ -5,12 +5,16 @@ import (
 	"errors"
 	"net/http"
 	"testing"
+	"time"
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/billing"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/dispatch"
+	"weave-os/router/internal/inference"
+	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/subscriptions/entitlement"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -34,6 +38,33 @@ func TestWeaveCreditsFunding_FailedKeyIsNotAFundingSource(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, map[string]struct{}{providers.ProviderAnthropic: {}}, got)
 	assert.False(t, credentials.CustomerFunded(credentials.BuildCredentialsMap(credentials.ExternalKeysFromContext(ctx))[providers.ProviderOpenAI]))
+}
+
+func TestWeaveCreditsFunding_ReportsSpentAllowance(t *testing.T) {
+	svc := withHMMPorts(NewService(nil, dispatch.NewClients(map[string]providers.Client{}), nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil))
+	for plan, planName := range map[entitlement.Plan]string{entitlement.PlanMax: "Max", entitlement.PlanBoost: "Boost"} {
+		t.Run(string(plan), func(t *testing.T) {
+			ctx := entitlement.WithSpentWindow(deniedCtxWithKeys(), entitlement.SpentWindow{
+				Plan: plan, Kind: entitlement.PeriodKindSixHour,
+				ResetsAt: time.Date(2026, 3, 14, 12, 0, 0, 0, time.UTC),
+			})
+			_, policyErr := credentials.ApplyWeaveCreditsPolicy(ctx, map[string]struct{}{providers.ProviderAnthropic: {}})
+			_, forcedErr := svc.forcedModelBinding(ctx, "gpt-5.4", providers.ProviderOpenAI)
+			fundingErr := (&credentials.Brokerage{}).AuthorizeFunding(ctx, ctx, nil, inference.Target{Provider: providers.ProviderAnthropic}, "", "")
+			for name, err := range map[string]error{"policy": policyErr, "forced model": forcedErr, "authorization": fundingErr} {
+				t.Run(name, func(t *testing.T) {
+					require.ErrorIs(t, err, credentials.ErrWeaveCreditsDisabled)
+					class, ok := ClassifyDispatchError(err)
+					require.True(t, ok)
+					assert.Equal(t, ingress.DispatchErrorWeaveCreditsDisabled, class.Kind)
+					assert.Equal(t, http.StatusPaymentRequired, class.Status)
+					assert.Contains(t, class.Message, planName+" plan's")
+					assert.Contains(t, class.Message, "six-hour allowance is used up")
+					assert.Contains(t, class.Message, "12:00 UTC on Mar 14")
+				})
+			}
+		})
+	}
 }
 
 func TestPaidFallbackCredentials_UsesCustomerKeyWhenCreditsDenied(t *testing.T) {
