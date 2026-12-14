@@ -88,6 +88,7 @@ test-install: ## Run offline installer regression tests (after make setup-instal
 	@bash install/tests/oauth_browser_test.sh
 	@bash install/tests/copilot_install_test.sh
 	@bash install/tests/antigravity_install_test.sh
+	@bash install/tests/hermes_install_test.sh
 	@bash install/tests/claude_desktop_install_test.sh
 	@node --test install/tests/desktop_shim_test.js
 	@python3 -m unittest discover -s install/pi-router/test -p 'test_*.py'

@@ -31,6 +31,7 @@ export PATH="$PATH:$HOME/.weave/bin"
 scope="user"
 scope_explicit="false"
 install_dir=""
+hermes_profile=""
 script_dir=""
 if [ -n "${BASH_SOURCE[0]:-}" ]; then
   script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)" || script_dir=""
@@ -412,6 +413,12 @@ while [ $# -gt 0 ]; do
     --antigravity)
       target="antigravity"; target_explicit="true"; shift
       ;;
+    --hermes)
+      target="hermes"; target_explicit="true"; shift
+      ;;
+    --profile)
+      hermes_profile="${2:-}"; shift 2 || { err "--profile requires a Hermes profile name."; exit 2; }
+      ;;
     --copilot)
       target="copilot"; target_explicit="true"; shift
       ;;
@@ -455,6 +462,7 @@ client_label() {
     codex)  printf 'Codex' ;;
     copilot) printf 'Copilot CLI' ;;
     antigravity) printf 'Antigravity CLI' ;;
+    hermes) printf 'Hermes Agent' ;;
     claude-desktop) printf 'Claude Desktop' ;;
     *)      printf '%s' "$1" ;;
   esac
@@ -475,7 +483,7 @@ if [ "$target_explicit" = "false" ] && [ -z "${WEAVE_UNINSTALL_ALL_CHILD:-}" ] \
   fi
   removed=""
   failed=""
-  for client in claude codex opencode pi copilot antigravity claude-desktop; do
+  for client in claude codex opencode pi copilot antigravity hermes claude-desktop; do
     child_status=0
     WEAVE_UNINSTALL_ALL_CHILD=1 bash "$uninstall_self" "${uninstall_args[@]+"${uninstall_args[@]}"}" "--$client" || child_status=$?
     case "$child_status" in
@@ -487,7 +495,7 @@ if [ "$target_explicit" = "false" ] && [ -z "${WEAVE_UNINSTALL_ALL_CHILD:-}" ] \
   [ -z "$uninstall_self_tmp" ] || rm -f "$uninstall_self_tmp"
   printf '\n'
   if [ -z "$removed" ] && [ -z "$failed" ]; then
-    info "Weave Router isn't configured for Claude Code, Codex, opencode, pi, Copilot CLI or Claude Desktop here (scope=$scope); nothing to remove."
+    info "Weave Router isn't configured for Claude Code, Codex, opencode, pi, Copilot CLI, Antigravity CLI, Hermes Agent or Claude Desktop here (scope=$scope); nothing to remove."
   fi
   [ -z "$removed" ] || ok "Removed Weave Router from: $removed."
   if [ -n "$failed" ]; then
@@ -1213,6 +1221,102 @@ if [ "$target" = "antigravity" ]; then
       fi
       ok "Removed the Antigravity PATH line from $antigravity_rc"
     done
+  fi
+  exit 0
+fi
+
+# ---------- hermes uninstall path ----------
+#
+# Mirrors install.sh: every config change goes through `hermes config`; only
+# the WEAVE_ROUTER_API_KEY line is removed from .env directly. The model the
+# profile used before the install comes back from the parked file.
+
+if [ "$target" = "hermes" ]; then
+  if [ "$scope" = "project" ]; then
+    [ -n "${WEAVE_UNINSTALL_ALL_CHILD:-}" ] && exit 3
+    err "--hermes installs in user scope only. Drop --scope project."
+    exit 2
+  fi
+  if ! command -v hermes >/dev/null 2>&1; then
+    [ -n "${WEAVE_UNINSTALL_ALL_CHILD:-}" ] && exit 3
+    err "hermes is not on PATH; the router's Hermes config is edited through 'hermes config'. Put hermes on PATH and re-run."
+    exit 1
+  fi
+  if [ -n "$install_dir" ]; then
+    install_dir="$(cd "$install_dir" 2>/dev/null && pwd || echo "$install_dir")"
+    hermes_home="$install_dir/.hermes"
+  else
+    hermes_home="${HERMES_HOME:-$HOME/.hermes}"
+  fi
+  [ -d "$hermes_home" ] || { [ -n "${WEAVE_UNINSTALL_ALL_CHILD:-}" ] && exit 3; info "No Hermes home at $hermes_home (already uninstalled?)"; exit 0; }
+  hermes_cli() {
+    local args=()
+    [ -n "$hermes_profile" ] && args=(--profile "$hermes_profile")
+    HERMES_HOME="$hermes_home" command hermes "${args[@]+"${args[@]}"}" "$@"
+  }
+  hermes_config_file="$(hermes_cli config path 2>/dev/null | tail -n 1)" || hermes_config_file=""
+  hermes_env_file="$(hermes_cli config env-path 2>/dev/null | tail -n 1)" || hermes_env_file=""
+  if [ -z "$hermes_config_file" ] || [ -z "$hermes_env_file" ]; then
+    [ -n "${WEAVE_UNINSTALL_ALL_CHILD:-}" ] && exit 3
+    err "Could not read Hermes' config paths${hermes_profile:+ for profile $hermes_profile} ('hermes config path' failed)."
+    exit 1
+  fi
+  if [ -n "$install_dir" ]; then
+    case "$hermes_config_file" in
+      "$hermes_home"/*) ;;
+      *) err "hermes ignored HERMES_HOME=$hermes_home and reports $hermes_config_file. Refusing to edit outside the --dir sandbox."; exit 1 ;;
+    esac
+  fi
+  hermes_parked_file="$(dirname "$hermes_config_file")/.weave-router-parked"
+  for path in "$hermes_config_file" "$hermes_env_file" "$hermes_parked_file"; do
+    refuse_if_symlink "$path"
+  done
+  hermes_weave_api="$(hermes_cli config get providers.weave.api 2>/dev/null)" || hermes_weave_api=""
+  hermes_has_key="false"
+  grep -q '^WEAVE_ROUTER_API_KEY=' "$hermes_env_file" 2>/dev/null && hermes_has_key="true"
+  if [ -n "${WEAVE_UNINSTALL_ALL_CHILD:-}" ] && [ -z "$hermes_weave_api" ] \
+    && [ "$hermes_has_key" = "false" ] && [ ! -e "$hermes_parked_file" ]; then
+    exit 3
+  fi
+
+  report_uninstall_event hermes "${hermes_weave_api%/v1}" \
+    "$(sed -n 's/^WEAVE_ROUTER_API_KEY=//p' "$hermes_env_file" 2>/dev/null | tail -n 1 | tr -d "\"'")" || true
+
+  # Put the pre-install model back first, while the weave provider still
+  # exists, so the profile is never left pointing at a missing provider.
+  if [ -f "$hermes_parked_file" ]; then
+    parked_provider="$(sed -n 's/^model\.provider=//p' "$hermes_parked_file" | head -n 1)"
+    parked_default="$(sed -n 's/^model\.default=//p' "$hermes_parked_file" | head -n 1)"
+    for pair in "model.provider=$parked_provider" "model.default=$parked_default"; do
+      if [ -n "${pair#*=}" ]; then
+        hermes_cli config set "${pair%%=*}" "${pair#*=}" >/dev/null \
+          || { err "Could not restore ${pair%%=*} to ${pair#*=}; leaving the router configured."; exit 1; }
+      else
+        hermes_cli config unset "${pair%%=*}" >/dev/null 2>&1 || true
+      fi
+    done
+    rm -f "$hermes_parked_file"
+    ok "Restored the Hermes model you had before: ${parked_provider:-default provider}${parked_default:+ / $parked_default}"
+  elif [ "$(hermes_cli config get model.provider 2>/dev/null)" = "custom:weave" ]; then
+    hermes_cli config unset model.provider >/dev/null 2>&1 || true
+    hermes_cli config unset model.default >/dev/null 2>&1 || true
+    warn "No saved pre-install model; unset model.provider so Hermes falls back to its default. Pick one with: hermes model"
+  fi
+
+  if [ -n "$hermes_weave_api" ]; then
+    hermes_cli config unset providers.weave >/dev/null \
+      || { err "Could not remove providers.weave from $hermes_config_file."; exit 1; }
+    ok "Removed the weave provider from $hermes_config_file"
+  else
+    info "No weave provider in $hermes_config_file (already removed?)"
+  fi
+
+  if [ "$hermes_has_key" = "true" ]; then
+    hermes_tmp="$(mktemp "$(dirname "$hermes_env_file")/.env.weave.XXXXXX")"
+    chmod 600 "$hermes_tmp"
+    grep -v '^WEAVE_ROUTER_API_KEY=' "$hermes_env_file" >"$hermes_tmp" || true
+    mv "$hermes_tmp" "$hermes_env_file"
+    ok "Removed WEAVE_ROUTER_API_KEY from $hermes_env_file"
   fi
   exit 0
 fi

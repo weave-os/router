@@ -309,6 +309,21 @@ The Antigravity CLI (`agy`) reads its Gemini API key and base URL only from the 
 
 The Antigravity App and IDE sign in with Google and are not routed by this launcher.
 
+### Hermes Agent (`--hermes`)
+
+[Hermes Agent](https://github.com/NousResearch/hermes-agent) takes OpenAI-compatible endpoints as custom providers in its `config.yaml`. The installer never edits that file itself: every change goes through Hermes' own `hermes config set|get|unset`, which checks the value against the installed Hermes and keeps your comments. Hermes must be on `PATH`. User scope only; `--dir` is a throwaway `HERMES_HOME`, and the installer refuses to run if `hermes` reports a config path outside it (a wrapper that pins `HERMES_HOME` would otherwise send a sandbox install into your real one).
+
+| Where | What it does |
+| --- | --- |
+| `providers.weave` in the profile's `config.yaml` | A `chat_completions` provider at `<router>/v1`, key from `WEAVE_ROUTER_API_KEY`, default model `auto`. Sends `X-App: hermes` and `X-Weave-Model-Passthrough: 1`. |
+| `model.provider` / `model.default` | Set to `custom:weave` / `auto`. Fallback providers are left alone. |
+| `WEAVE_ROUTER_API_KEY` in the profile's `.env` | The router key, mode `0600`, written directly so it never appears on a command line. Other lines are kept. Re-running the installer rotates it in place. |
+| `.weave-router-parked` beside `config.yaml` | The `model.provider` / `model.default` you had before, so `--uninstall --hermes` can put them back. A re-run never overwrites it. |
+
+`--profile NAME` configures one [Hermes profile](https://github.com/NousResearch/hermes-agent) instead of the active one; pass it to `--uninstall` too.
+
+Hermes handles slash commands itself, so the router's `/force-model` never reaches it. The passthrough header serves an explicit model as asked instead: `/model custom:weave:<model id>` pins one model for the session, and `/model custom:weave:auto` goes back to routing. Off/on/status toggles are not supported yet; `/model` switches away for a session.
+
 ### GitHub Copilot CLI (`--copilot`)
 
 Weave Router shows up as a selectable model in Copilot CLI, the same way GitHub's
@@ -559,6 +574,8 @@ The same three pieces map onto standard device-management payloads:
 | `--codex`                  | (target picker if interactive) | Skip the target picker; install for the OpenAI Codex CLI.              |
 | `--opencode`               | (target picker if interactive) | Skip the target picker; install for opencode.                          |
 | `--copilot`                | (target picker if interactive) | Skip the target picker; add `weave/auto` to GitHub Copilot CLI (user scope only). |
+| `--hermes`                 | off                           | Skip the target picker; route Hermes Agent through the router (user scope only). |
+| `--profile <name>`         | the active profile            | Hermes only: the Hermes profile to configure or uninstall.              |
 | `--claude-desktop`         | (target picker if interactive) | Skip the target picker; route Claude Desktop's Code tab and Cowork through a local proxy (user scope only). |
 | `--wire anthropic\|openai` | `anthropic`                   | Copilot only: the API format Copilot uses to reach the router.          |
 | `--scope user\|project`    | interactive prompt (default `user`) | User-level install (everywhere) vs project-level (this repo only).      |
@@ -1024,6 +1041,7 @@ npx @weave-os/router --uninstall --claude              # Claude Code only
 npx @weave-os/router --uninstall --codex               # Codex, user scope
 npx @weave-os/router --uninstall --opencode            # opencode, user scope
 npx @weave-os/router --uninstall --claude-desktop      # Claude Desktop proxy
+npx @weave-os/router --uninstall --hermes              # Hermes Agent; restores the model you had before
 npx @weave-os/router --uninstall --scope project       # every client, in the repo
 npx @weave-os/router --uninstall --codex --scope project
 npx @weave-os/router --uninstall --opencode --scope project
