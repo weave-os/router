@@ -650,7 +650,7 @@ weave_hidden_gate() {
   fi
 
   # Foreground decision: a fresh cache decides. A hidden cache past the TTL
-  # stays hidden for the grace period while it refreshes, so an hourly expiry
+  # stays hidden for the grace period while it refreshes, so a TTL expiry
   # never flashes routing details to someone who must not see them. Anything
   # else renders normally so an unreachable router cannot wedge it blank.
   if [ "$fresh" = "true" ]; then
