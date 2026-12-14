@@ -611,14 +611,17 @@ was changed in the checkout, repeat it with `--base-url <url>` (or reinstall
 against that endpoint) before the update can send a local router key there.
 
 **Helper updates are explicit by default.** Run `npx @weave-os/router update`
-to refresh installed status helpers and `.claude/commands/*.md` slash-command
-wrappers. Background self-refresh is off by default so installed helpers never
-silently download or modify code after install.
+with the matching client and scope flags (for example `--claude`, `--codex`,
+`--scope project`, or `--dir <path>`) to refresh installed status helpers and
+`.claude/commands/*.md` slash-command wrappers. Background self-refresh is off
+by default so installed helpers never silently download or modify code after
+install.
 
 If you want `cc-statusline.sh` to check `raw.githubusercontent.com` in a
 detached background fork at most once every
-`$WEAVE_STATUSLINE_UPDATE_INTERVAL_DAYS` (default 7), opt in with
-`WEAVE_STATUSLINE_UPDATE=1` (and `WEAVE_COMMANDS_UPDATE=1` for the
+`$WEAVE_STATUSLINE_UPDATE_INTERVAL_DAYS` (default 7) for normal periodic checks
+(with an additional check possible when pricing data is missing for a model),
+opt in with `WEAVE_STATUSLINE_UPDATE=1` (and `WEAVE_COMMANDS_UPDATE=1` for the
 `.claude/commands/*.md` wrappers). Both swap only on a real content change and
 validate downloaded shell scripts with `bash -n`; a wrapper is replaced only
 when its bytes still match the last canonical copy — a wrapper you edited is
@@ -638,13 +641,14 @@ lands in a repo working tree.
 | `WEAVE_CODEX_STATUS_URL`                    | GitHub raw | Source for the Codex status helper (self-hosters who fork).            |
 
 **Codex status helper self-refresh is opt-in too.** When enabled with
-`WEAVE_CODEX_STATUS_UPDATE=1` (or `WEAVE_STATUSLINE_UPDATE=1`), the status
-helper checks for a newer copy of itself on the same schedule and swaps it in
-atomically after `bash -n` validation. The check runs only on a real lifecycle
-hook — never on the `off`/`on`/`status` toggles — in a detached fork, so no
-Codex turn blocks on it, and it skips the replacement when the bytes are
-unchanged. The `WEAVE_STATUSLINE_*` variables above are accepted as fallbacks
-for users who configure both clients together.
+`WEAVE_CODEX_STATUS_UPDATE=1` (or, when `WEAVE_CODEX_STATUS_UPDATE` is unset,
+`WEAVE_STATUSLINE_UPDATE=1`), the status helper checks for a newer copy of
+itself on the same schedule and swaps it in atomically after `bash -n`
+validation. The check runs only on a real lifecycle hook — never on the
+`off`/`on`/`status` toggles — in a detached fork, so no Codex turn blocks on
+it, and it skips the replacement when the bytes are unchanged. The
+`WEAVE_STATUSLINE_*` variables above are accepted as fallbacks when the
+corresponding `WEAVE_CODEX_STATUS_*` variable is unset.
 
 **Codex skill invocations are answered by the router.** `$fm`/`$force-model`, `$force-parent`,
 `$ufm`/`$unforce-model`, `$rf`/`$router-feedback`, `$router-session` and

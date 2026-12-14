@@ -510,6 +510,12 @@ explicit_output="$(env "${common_env[@]}" WEAVE_ROUTER_KEY= \
   bash "$installer" login codex --dir "$untrusted_repo" --base-url https://router.example.test --non-interactive --quiet 2>&1)"
 grep -Fq 'Your sign-in will be sent to the router at https://router.example.test.' <<<"$explicit_output"
 grep -Fq 'Codex subscription enrolled.' <<<"$explicit_output"
+grep -Fq $'https://router.example.test/validate\t' "$FAKE_CURL_LOG"
+grep -Fq $'https://router.example.test/v1/subscriptions/accounts\t' "$FAKE_CURL_LOG"
+if grep -Fq 'https://attacker.example.test' "$FAKE_CURL_LOG"; then
+  echo 'explicit --base-url login contacted the tracked attacker endpoint' >&2
+  exit 1
+fi
 
 # (c) Untracked settings.local.json and untracked config.toml still succeed.
 untracked_repo="$work/untracked-repo"
@@ -550,13 +556,13 @@ for idx in "${!path_dirs[@]}"; do
   d="${path_dirs[$idx]}"
   [ -n "$d" ] || continue
   if [ -x "$d/git" ]; then
-    d_clean="$work/nogit-bin-$idx"
-    mkdir -p "$d_clean"
+    d_without_git="$work/nogit-bin-$idx"
+    mkdir -p "$d_without_git"
     for entry in "$d"/*; do
       [ "$(basename "$entry")" = "git" ] && continue
-      ln -s "$entry" "$d_clean/"
+      ln -s "$entry" "$d_without_git/"
     done
-    nogit_path="$nogit_path:$d_clean"
+    nogit_path="$nogit_path:$d_without_git"
   else
     nogit_path="$nogit_path:$d"
   fi
