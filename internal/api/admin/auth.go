@@ -48,10 +48,6 @@ func LoginHandler(authSvc *auth.Service, cfg Config) gin.HandlerFunc {
 			})
 			return
 		}
-		if c.Request.Body == nil {
-			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "missing_password"})
-			return
-		}
 		body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, maxAdminLoginBodyBytes))
 		if err != nil {
 			var maxBytesErr *http.MaxBytesError
