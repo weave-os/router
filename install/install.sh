@@ -2659,6 +2659,11 @@ write_hermes_config() {
     models: {auto: {}},
     extra_headers: {"X-App": "hermes", "X-Weave-Model-Passthrough": "1"}
   }')"
+  # A first install over a hand-written `weave` provider replaces it; say so,
+  # since the uninstall then removes it rather than restoring the old one.
+  if [ ! -f "$hermes_parked_file" ] && [ -n "$(hermes_config_get providers.weave.api)" ]; then
+    warn "Replacing the existing providers.weave in $hermes_config_file with the router's."
+  fi
   hermes_park_model
   hermes_cli config set providers.weave "$provider_json" >/dev/null
   hermes_cli config set model.provider custom:weave >/dev/null
@@ -6995,7 +7000,7 @@ announce_done() {
     rejected|unverified)
       printf "%s✗%s %sWeave Router is configured for %s, but not working yet:%s %s.\n" \
         "$C_RED" "$C_RESET" "$C_BOLD" "$1" "$C_RESET" "$(key_problem)"
-      printf "  Fix: %s\n" "$(key_fix_hint "--$target")"
+      printf "  Fix: %s\n" "$(key_fix_hint "--$target${hermes_profile:+ --profile $hermes_profile}")"
       # A script that asked for no prompts reads the exit status, not the
       # output, so a key the router refused is a failed install. An unreachable
       # router proves nothing about the key and stays a success.

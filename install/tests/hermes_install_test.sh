@@ -136,6 +136,16 @@ run env WEAVE_ROUTER_KEY=rk_x PATH="$(dirname "$(command -v jq)"):/usr/bin:/bin"
   --non-interactive --base-url http://127.0.0.1:9 >"$work/nohermes.out" 2>&1 && fail "install without hermes succeeded"
 grep -q 'hermes is required' "$work/nohermes.out" || fail "missing-hermes message: $(cat "$work/nohermes.out")"
 
+# --- a hand-written weave provider is replaced with a warning ---
+seed_profile "$hh/profiles/handmade"
+jq '.providers.weave = {"api":"https://old.invalid/v1"}' "$hh/profiles/handmade/config.yaml" >"$work/h.json"
+mv "$work/h.json" "$hh/profiles/handmade/config.yaml"
+install_with_key rk_hand --profile handmade >"$work/hand.out" 2>&1 || fail "install over a hand-written provider failed"
+grep -q 'Replacing the existing providers.weave' "$work/hand.out" || fail "no warning before replacing providers.weave: $(cat "$work/hand.out")"
+[ "$(get "$hh/profiles/handmade/config.yaml" .providers.weave.api)" = "http://127.0.0.1:9/v1" ] || fail "hand-written provider not replaced"
+install_with_key rk_hand --profile handmade >"$work/hand2.out" 2>&1 || fail "re-install failed"
+grep -q 'Replacing the existing' "$work/hand2.out" && fail "re-install warned about its own provider"
+
 # --- --profile targets that profile only ---
 seed_profile "$hh/profiles/wizard"
 default_before="$(cat "$cfg")"
