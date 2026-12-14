@@ -98,14 +98,14 @@ func resolveSchemaRefMap(node map[string]any, defs map[string]any, visited map[s
 	if ref, ok := node["$ref"].(string); ok {
 		name := strings.TrimPrefix(ref, "#/")
 		if _, cycle := visited[name]; cycle {
-			return node
+			return deepCopyJSON(node)
 		}
 		target, ok := defs[name]
 		if !ok {
-			return node
+			return deepCopyJSON(node)
 		}
 		visited[name] = struct{}{}
-		out := resolveSchemaRefs(deepCopyJSON(target), defs, visited, budget, true, depth+1)
+		out := resolveSchemaRefs(target, defs, visited, budget, true, depth+1)
 		delete(visited, name)
 		return out
 	}

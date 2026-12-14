@@ -49,10 +49,12 @@ func TestPrepareOpenAI_SharedSchemaRefsStayWithinBudget(t *testing.T) {
 
 	var out map[string]any
 	require.NoError(t, json.Unmarshal([]byte(params.Raw), &out))
-	if _, hasRef := out["$ref"]; hasRef {
-		_, hasDefs := out["$defs"]
-		assert.True(t, hasDefs, "an unresolved $ref must keep the $defs it points at")
-	}
+	// The over-budget schema is handed on unresolved, not stripped: the $ref
+	// and the $defs it points at are both still there.
+	require.Contains(t, out, "$ref", "the over-budget schema must survive unresolved")
+	defs, ok := out["$defs"].(map[string]any)
+	require.True(t, ok, "an unresolved $ref must keep the $defs it points at")
+	assert.NotEmpty(t, defs)
 }
 
 func TestPrepareGemini_UnresolvedRefWithoutDefinitionsStillDegrades(t *testing.T) {
