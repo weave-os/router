@@ -126,6 +126,28 @@ function finalAssistantText(messages: Message[]): string {
 	return "";
 }
 
+/**
+ * Normalize and filter a subagent's requested tool list before passing it to
+ * `pi --tools`. Pi splits `--tools` on commas and trims each token, so we must
+ * split and trim here first; otherwise an entry like `"read,bash"` would pass
+ * an element-level check and still activate `bash` in the child.
+ */
+export function sanitizeSubagentTools(requestedTools: readonly string[]): string[] {
+	const seen = new Set<string>();
+	const sanitized: string[] = [];
+	for (const entry of requestedTools) {
+		for (const rawToken of entry.split(",")) {
+			const token = rawToken.trim();
+			if (!token) continue;
+			const lower = token.toLowerCase();
+			if (DANGEROUS_SUBAGENT_TOOLS.has(lower) || seen.has(lower)) continue;
+			seen.add(lower);
+			sanitized.push(token);
+		}
+	}
+	return sanitized.length > 0 ? sanitized : [...DEFAULT_READONLY_TOOLS];
+}
+
 function runChild(
 	selfPath: string,
 	task: { prompt: string; tools?: string[]; cwd?: string },
@@ -154,15 +176,12 @@ function runChild(
 		tools = undefined; // readOnly:false + opt-in => full toolset
 	}
 	if (tools && !allowDangerousTools) {
-		// Trim first: pi's `--tools` parser trims each entry, so " bash" would slip
-		// past a non-trimmed check here and then get re-enabled downstream.
-		tools = tools.map((t) => t.trim()).filter((t) => t !== "" && !DANGEROUS_SUBAGENT_TOOLS.has(t.toLowerCase()));
-		if (tools.length === 0) tools = DEFAULT_READONLY_TOOLS;
+		tools = sanitizeSubagentTools(tools);
 	}
 	// All five lsp operations are read-only, so granting it does not widen the
 	// capability gate above. Only offered when the parent actually has a broker
 	// listening; otherwise the child's tool list is exactly what it is today.
-	if (tools && lspEnv && !tools.includes("lsp")) tools = [...tools, "lsp"];
+	if (tools && lspEnv && !tools.some((t) => t.toLowerCase() === "lsp")) tools = [...tools, "lsp"];
 	if (tools) args.push("--tools", tools.join(","));
 	args.push(task.prompt);
 
