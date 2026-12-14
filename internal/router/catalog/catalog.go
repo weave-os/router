@@ -1,10 +1,6 @@
 package catalog
 
-import (
-	"slices"
-
-	"weave-os/router/internal/providers"
-)
+import "weave-os/router/internal/providers"
 
 const ModelGPT6Luna = "gpt-6-luna"
 
@@ -510,4 +506,4 @@ var Models = withConcentrateBindings(append([]Model{
 	{ID: "mistralai/mistral-small-2603", Source: SourceOpenSource, Tier: TierMid, ContextWindow: 262_144, Providers: []ProviderBinding{
 		{Provider: providers.ProviderOpenRouter, Price: Pricing{InputUSDPer1M: 0.200, OutputUSDPer1M: 0.600, CacheReadMultiplier: 0.10}},
 	}},
-}, slices.Concat(qwenModels, openAIGPT6Models, googleGemini4Models, tencentModels, forceOnlyModels)...))
+}, append(append(append(append(qwenModels, openAIGPT6Models...), googleGemini4Models...), tencentModels...), forceOnlyModels...)...))
