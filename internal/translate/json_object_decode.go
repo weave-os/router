@@ -7,7 +7,7 @@ import (
 	"io"
 )
 
-func decodeAnthropicCacheRequest(body []byte) (map[string]any, error) {
+func decodeJSONObjectWithNumbers(body []byte) (map[string]any, error) {
 	var request map[string]any
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()

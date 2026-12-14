@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"weave-os/router/internal/providers"
 	"weave-os/router/internal/sse"
 	"weave-os/router/internal/translate"
 
@@ -15,6 +16,7 @@ var errCodexStreamWithoutTerminal = fmt.Errorf("%w: Codex stream ended without a
 
 type codexResponseCollector struct {
 	w        http.ResponseWriter
+	header   http.Header
 	status   int
 	pending  []byte
 	items    translate.ResponsesItemSnapshot
@@ -26,10 +28,10 @@ type codexResponseCollector struct {
 }
 
 func newCodexResponseCollector(w http.ResponseWriter) *codexResponseCollector {
-	return &codexResponseCollector{w: w, status: http.StatusOK}
+	return &codexResponseCollector{w: w, header: make(http.Header), status: http.StatusOK}
 }
 
-func (c *codexResponseCollector) Header() http.Header { return c.w.Header() }
+func (c *codexResponseCollector) Header() http.Header { return c.header }
 
 func (c *codexResponseCollector) WriteHeader(code int) { c.status = code }
 
@@ -101,6 +103,7 @@ func (c *codexResponseCollector) finish() error {
 		return errCodexStreamWithoutTerminal
 	}
 	body, _ := c.items.Backfill(c.response, "output")
+	providers.CopyUpstreamHeaders(c.w, &http.Response{Header: c.header})
 	h := c.w.Header()
 	h.Set("Content-Type", "application/json")
 	h.Del("Content-Length")
