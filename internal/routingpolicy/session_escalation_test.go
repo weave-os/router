@@ -81,7 +81,7 @@ func TestRouteEscalatedPersistsSessionPinWhenFloorRoutingApplied(t *testing.T) {
 	assert.Equal(t, 1, stored.TurnCount)
 
 	// A subsequent escalated turn on the same model refreshes the existing pin,
-	// extending PinnedUntil while preserving its prior turn history.
+	// extending PinnedUntil while preserving its last-turn token and served-model fields.
 	now = now.Add(time.Minute)
 	stored.LastInputTokens = 4200
 	stored.LastServedModel = "gpt-5.6-sol"

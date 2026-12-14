@@ -116,3 +116,72 @@ func TestResponsesSubscriptionRerouteEmitsActualTargetMarker(t *testing.T) {
 	assert.NotContains(t, out, "Weave credits", "unserved paid funding must not be announced")
 	assert.Contains(t, out, "→ "+stateCodexModel, "actual served subscription model must be announced")
 }
+
+type twoAccountCodexLeaser struct {
+	scriptedSubscriptionLeaser
+	accounts []string
+}
+
+func (l *twoAccountCodexLeaser) Lease(_ context.Context, owner auth.SubscriptionOwner, provider subscriptions.Provider, _ string) (subscriptions.Lease, bool, error) {
+	if provider != subscriptions.ProviderCodex {
+		return subscriptions.Lease{}, true, subscriptions.ErrNoAvailableAccount
+	}
+	for _, account := range l.accounts {
+		excluded := false
+		for _, ex := range owner.ExcludedAccountIDs {
+			if ex == account {
+				excluded = true
+				break
+			}
+		}
+		if !excluded {
+			return subscriptions.Lease{AccountID: account, AccessToken: "token-" + account, ProviderAccount: "workspace-" + account, OwnerID: "synthetic-owner"}, true, nil
+		}
+	}
+	return subscriptions.Lease{}, true, subscriptions.ErrNoAvailableAccount
+}
+
+// When a non-eager Responses subscription attempt fails on the first leased
+// account and retries a second account, discarding the uncommitted prelude must
+// reset the notice writer so the retry emits response.created.
+func TestResponsesSubscriptionAccountRetryPreservesResponseCreated(t *testing.T) {
+	var attempts int
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveSyntheticCodexQuota(w, r) {
+			return
+		}
+		attempts++
+		if attempts == 1 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = io.WriteString(w, `{"error":{"message":"synthetic seat failure"}}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, syntheticNativeResponsesStream)
+	}))
+	t.Cleanup(upstream.Close)
+	codexClient := openai.NewClient("expensive-paid-key", upstream.URL)
+	codexClient.SetCodexBaseURL(upstream.URL)
+	svc := withHMMPorts(NewService(stateModelRouter{}, dispatch.NewClients(map[string]providers.Client{
+		providers.ProviderAnthropic:  anthropic.NewClient("expensive-paid-key", upstream.URL),
+		providers.ProviderOpenAI:     codexClient,
+		providers.ProviderOpenRouter: openaicompat.NewClient("cheap-paid-key", upstream.URL),
+	}), nil, nil, false, "", "", nil)).
+		WithManagedSubscriptions(&twoAccountCodexLeaser{accounts: []string{"synthetic-codex-1", "synthetic-codex-2"}}).
+		WithDeploymentKeyedProviders(candidates.ModelSet([]string{providers.ProviderAnthropic, providers.ProviderOpenAI, providers.ProviderOpenRouter}))
+
+	ctx := responsesSubscriptionMarkerTestContext(requestcontext.ClientAppDevinDesktop)
+	body := `{"model":"auto","stream":true,"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"synthetic retry turn"}]}],"tools":[{"type":"function","name":"exec","parameters":{"type":"object","properties":{}}}]}`
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, requestcontext.RoutePathResponses, strings.NewReader(body))
+	req.Header.Set("X-Routing-Marker", "true")
+
+	err := svc.ProxyOpenAIResponses(ctx, []byte(body), rec, req)
+	require.NoError(t, err)
+	require.Equal(t, 2, attempts, "expected retry on second subscription account")
+	out := rec.Body.String()
+	assert.Contains(t, out, `"type":"response.created"`, "retried stream must include response.created")
+	assert.Contains(t, out, `"type":"response.completed"`)
+	assert.Contains(t, out, "synthetic answer")
+}

@@ -81,3 +81,27 @@ func (t *ResponsesWriter) shouldHoldNativeEvent(eventType responsesEventType, it
 	}
 	return false
 }
+
+func (t *ResponsesWriter) ResetUncommitted() {
+	if t.finalized {
+		return
+	}
+	t.bw.Reset(t.inner)
+	t.httpHeadersSent = false
+	t.statusCode = 0
+	t.streaming = false
+	t.headersEmitted = false
+	t.badgePrepended = false
+	t.seq = 0
+	t.outputIndexOffset = 0
+	t.textItem = nil
+	t.nativePreludeCreated = false
+	t.nativeSequenceShift = 0
+	t.nativeOutputIndexShift = 0
+	t.nativeSyntheticBadgeEmitted = false
+	t.nativeBadgeTargetSelected = false
+	t.nativeNoticeItems = nil
+	t.lifecycle = NewStreamLifecycle()
+	t.toolLedger = NewToolCallLedger()
+	t.ResetAttempt()
+}

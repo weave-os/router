@@ -61,6 +61,15 @@ func (s *requestNoticeStream) selectModel(model string) {
 	}
 }
 
+func (s *requestNoticeStream) discardUncommitted() {
+	if s == nil || s.delivery == nil || (s.prelude != nil && s.prelude.PreludeSent()) {
+		return
+	}
+	s.delivery.ResetAttempt(false)
+	s.lastNotice = translate.RouterNotice{}
+	s.modelShown = false
+}
+
 func (s *requestNoticeStream) shownMarker() string {
 	if s == nil || s.delivery == nil || s.prelude != nil && !s.prelude.PreludeSent() && !s.prelude.Committed() {
 		return ""
